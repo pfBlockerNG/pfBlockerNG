@@ -18,6 +18,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_feed_credentials_over_http')]
 #[CoversFunction('pfb_feed_headers_parse')]
 #[CoversFunction('pfb_feed_headers_text')]
+#[CoversFunction('pfb_feed_posted_row')]
+#[CoversFunction('pfb_feed_authentication')]
 final class FeedCredentialSetsTest extends TestCase
 {
 	private const SETS = 'installedpackages/pfblockerngcredentials/config';
@@ -243,6 +245,77 @@ final class FeedCredentialSetsTest extends TestCase
 			$this->assertStringContainsString($want, $errors[0]);
 		}
 		$this->assertStringNotContainsString('s3cret', implode('', $errors));
+	}
+
+	/** @return array<string, array{0: array<string, string>, 1: array<string, mixed>}> the posted authentication cells, what the row then stores */
+	public static function authentications(): array
+	{
+		$typed = ['basic_user' => 'user', 'basic_password' => 'token', 'bearer' => 'token', 'headers' => 'X-A: b'];
+		$header = static fn(string $name, string $value): array => ['name' => $name, 'value' => $value];
+		return [
+			'none drops both'       => [['auth' => 'none'] + $typed, ['headers' => ['item' => [$header('X-A', 'b')]]]],
+			'Basic drops the token' => [['auth' => 'basic'] + $typed, ['basic_user' => 'user', 'basic_password' => 'token', 'headers' => ['item' => [$header('X-A', 'b')]]]],
+			'Bearer is a header'    => [['auth' => 'bearer'] + $typed, ['headers' => ['item' => [$header('Authorization', 'Bearer {token}'), $header('X-A', 'b')]]]],
+			'Bearer alone'          => [['auth' => 'bearer', 'bearer' => 'token'], ['headers' => ['item' => [$header('Authorization', 'Bearer {token}')]]]],
+		];
+	}
+
+	/** The selector decides what is stored, whatever the hidden fields still hold, and the stored row opens on the same choice. */
+	#[DataProvider('authentications')]
+	public function testTheSelectedAuthenticationIsStoredAndShownAgain(array $cells, array $want): void
+	{
+		$post = ['credential-3' => 'qfeeds', 'format-3' => 'auto', 'state-3' => 'Enabled', 'url-3' => 'https://f.example/l'];
+		foreach ($cells as $name => $value) {
+			$post["{$name}-3"] = $value;
+		}
+		$row = pfb_feed_posted_row($post, '3');
+		$this->assertSame([], pfb_feed_credential_errors($row));
+		$stored = pfb_feed_credential_cells($row);
+		$this->assertSame(['credential' => 'qfeeds'] + $want, $stored);
+		$this->assertSame([$cells['auth'], $cells['auth'] === 'bearer' ? 'token' : '', $cells['headers'] ?? ''], pfb_feed_authentication($stored));
+	}
+
+	/** @return array<string, array{0: array<string, string>, 1: string}> posted authentication cells that are refused, the words of the reason */
+	public static function refusedAuthentications(): array
+	{
+		return [
+			'Basic without a field'     => [['auth' => 'basic'], 'Basic auth needs'],
+			'Bearer without a field'    => [['auth' => 'bearer'], 'Bearer token needs'],
+			'a token typed as a field'  => [['auth' => 'bearer', 'bearer' => 'ey.J0-x'], 'Bearer token needs'],
+			'Bearer and an Authorization header' => [['auth' => 'bearer', 'bearer' => 'token', 'headers' => 'Authorization: x'], 'twice'],
+			'an unknown choice'         => [['auth' => 'digest'], 'not valid'],
+		];
+	}
+
+	#[DataProvider('refusedAuthentications')]
+	public function testAnIncompleteAuthenticationIsRefused(array $cells, string $reason): void
+	{
+		$post = ['credential-0' => 'qfeeds', 'format-0' => 'auto', 'state-0' => 'Disabled', 'url-0' => 'https://f.example/l'];
+		foreach ($cells as $name => $value) {
+			$post["{$name}-0"] = $value;
+		}
+		$errors = implode("\n", pfb_feed_credential_errors(pfb_feed_posted_row($post, '0')));
+		$this->assertStringContainsString($reason, $errors);
+		$this->assertStringNotContainsString('ey.J0-x', $errors);
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: array{string, string, string}}> a row, the choice, token field and headers it shows */
+	public static function shown(): array
+	{
+		$headers = static fn(string ...$values): array => ['headers' => ['item' => array_map(static fn(string $v): array => ['name' => 'Authorization', 'value' => $v], $values)]];
+		return [
+			'a feed without a set'      => [[], ['none', '', '']],
+			'another scheme is a header' => [$headers('Token {token}'), ['none', '', 'Authorization: Token {token}']],
+			'a typed-in token is a header' => [$headers('Bearer abc'), ['none', '', 'Authorization: Bearer abc']],
+			'one Basic field'           => [['basic_password' => 'token'], ['basic', '', '']],
+			'a post after an error'     => [['auth' => 'bearer', 'bearer' => '', 'headers' => 'X-A: b'], ['bearer', '', 'X-A: b']],
+		];
+	}
+
+	#[DataProvider('shown')]
+	public function testARowShowsItsAuthentication(array $row, array $want): void
+	{
+		$this->assertSame($want, pfb_feed_authentication($row));
 	}
 
 	/** Only the cells a feed fills in are stored, its headers as a list: a row that uses no set holds none of them. */

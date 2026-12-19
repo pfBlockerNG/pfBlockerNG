@@ -1,7 +1,8 @@
 """Browser proof of the credential-set rows' JavaScript (issue #4983), on the smoke VM.
 
 * Feeds > Credentials: Add field gives an empty, editable row, whatever the row above holds.
-* Groups editor: the Basic and header columns show only beside a selected set, and choosing none empties them.
+* Groups editor: the authentication and header columns show only beside a selected set, choosing none empties them, and
+  each kind of authentication shows its own fields.
 """
 
 from __future__ import annotations
@@ -109,17 +110,28 @@ def test_the_credential_columns_follow_the_selected_set(
     page = browser_page
     _open(page, webui, "/pfblockerng/pfblockerng_category_edit.php?type=ipv4&rowid=9999")
     expect(page.locator("#credential-0")).to_be_visible()
-    for column in ("basic_user", "basic_password", "headers"):
-        expect(page.locator(f"#{column}-0")).to_be_hidden()
+    columns = ("auth", "basic_user", "basic_password", "bearer", "headers")
 
+    def expect_visible(*visible: str) -> None:
+        for column in columns:
+            expect(page.locator(f"#{column}-0")).to_be_visible(visible=column in visible)
+
+    expect_visible()
     page.locator("#credential-0").select_option("smokeset")
-    expect(page.locator("#headers-0")).to_be_visible()
+    expect_visible("auth", "headers")
+    page.locator("#auth-0").select_option("basic")
+    expect_visible("auth", "headers", "basic_user", "basic_password")
+    page.locator("#auth-0").select_option("bearer")
+    expect_visible("auth", "headers", "bearer")
+    page.locator("#bearer-0").fill("token")
     page.locator("#headers-0").fill("X-Key: {token}")
     page.locator("#addrow").click()
     expect(page.locator("#credential-1")).to_have_value("")
     expect(page.locator("#headers-1")).to_be_hidden()
+    expect(page.locator("#auth-1")).to_have_value("none")
     _shot(page, screenshot_dir, "category_edit_credentials")
 
     page.locator("#credential-0").select_option("")
-    expect(page.locator("#headers-0")).to_be_hidden()
+    expect_visible()
     expect(page.locator("#headers-0")).to_have_value("")
+    expect(page.locator("#bearer-0")).to_have_value("")

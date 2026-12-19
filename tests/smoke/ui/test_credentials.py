@@ -168,6 +168,16 @@ def test_a_feed_stores_its_use_of_a_set_and_the_set_in_use_is_not_deleted(
         assert "in use" in errors and "IPv4: smokecredset / SmokePaid" in errors, errors
         assert list(_sets(vm)) == ["smokeset"]
 
+        bearer = free | {"credential": "smokeset", "auth": "bearer", "basic_user": "user", "headers": "X-List: full"}
+        post(bearer, refused="Bearer token needs")
+        post(bearer | {"bearer": "token"})
+        authorization = {"name": "Authorization", "value": "Bearer {token}"}
+        assert _read_json(vm, path) == [
+            free | {"credential": "smokeset", "headers": {"item": [authorization, {"name": "X-List", "value": "full"}]}}
+        ]
+        form = scrape_form_fields(webui.get(CATEGORY_PAGE, params={"type": "ipv4", "rowid": str(rowid)}).text)
+        assert [form[f"{k}-0"] for k in ("auth", "bearer", "headers")] == ["bearer", "token", "X-List: full"]
+
         # as on the other firewall of an HA pair: the feed came over, its set did not
         helpers.php_eval(
             vm, f"config_del_path({helpers._php_str(SECTION)});\nwrite_config('pfBlockerNG smoke: no set');"
