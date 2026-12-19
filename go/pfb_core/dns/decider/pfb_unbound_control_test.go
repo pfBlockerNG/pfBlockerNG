@@ -210,6 +210,10 @@ func TestControlDurationMatchesPythonOnTheOracleRows(t *testing.T) {
 
 // --- pfb_apply_control_command ---
 
+// ctlGoEntries are the deliberate divergences from Python's gpListDB, by scenario: Python keys a bypass by the text typed,
+// which a query's canonical client text never matches; Go keys it by the canonical text, as the loader does.
+var ctlGoEntries = map[string][]string{"addbypass-ipv6-uppercase-is-kept-verbatim": {"2001:db8::5"}}
+
 // Every scenario of the oracle: the results, the state the commands leave and the timers they start match Python's.
 func TestApplyControlCommandMatchesPythonOnTheOracleScenarios(t *testing.T) {
 	for _, row := range ctlOracle(t).Handler {
@@ -234,8 +238,12 @@ func TestApplyControlCommandMatchesPythonOnTheOracleScenarios(t *testing.T) {
 			if got := ctlGate(m); got != row.Post.Gate {
 				t.Errorf("gpListDB gate = %v, want %v", got, row.Post.Gate)
 			}
-			if got := ctlEntries(m); !slices.Equal(got, row.Post.Entries) {
-				t.Errorf("gpListDB = %v, want %v", got, row.Post.Entries)
+			wantEntries := row.Post.Entries
+			if goEntries, ok := ctlGoEntries[row.ID]; ok {
+				wantEntries = goEntries
+			}
+			if got := ctlEntries(m); !slices.Equal(got, wantEntries) {
+				t.Errorf("gpListDB = %v, want %v", got, wantEntries)
 			}
 			got := timers.all()
 			if len(got) != len(row.Post.Timers) {
@@ -778,5 +786,81 @@ func TestControlExpiriesRacingCommandsLoseNoWrite(t *testing.T) {
 				t.Errorf("gpListDB has %d entries, want %d: an expiry and a command lost a write", got, want)
 			}
 		})
+	}
+}
+
+// The Group Policy bypass list is keyed by the address's canonical text, which the loader writes and a query looks up. A
+// runtime removebypass or addbypass names the same address whatever valid spelling the admin typed (the CLI passes the text
+// verbatim): a removed bypass ends, and an added one takes effect.
+func TestBypassControlNamesTheAddressWhateverItsSpelling(t *testing.T) {
+	rlQuietLog(t)
+	boot := func(t *testing.T) *pfbUnbound {
+		t.Helper()
+		return modMust(t, modIniDir(t, "[MAIN]\npython_enable = true\n\n[GP_Bypass_List]\n0 = 2001:db8::5\n"))
+	}
+	bypassed := func(m *pfbUnbound, client string) bool {
+		return gpBypassed(m.snapshot.Load(), opQstate("listed.example.", RR_TYPE_A, client))
+	}
+	for _, spelling := range []string{"2001:db8::5", "2001:DB8::5", "2001:0db8:0:0::5", "2001:db8:0:0:0:0:0:5"} {
+		m := boot(t)
+		if !bypassed(m, "2001:db8::5") {
+			t.Fatalf("precondition: 2001:db8::5 loaded from [GP_Bypass_List] is not bypassed")
+		}
+		ok, msg := m.pfbApplyControlCommand([]string{"python_control", "removebypass", spelling})
+		if !ok || bypassed(m, "2001:db8::5") {
+			t.Errorf("removebypass %q -> (%v, %q): client 2001:db8::5 bypassed = %v; want the bypass removed",
+				spelling, ok, msg, bypassed(m, "2001:db8::5"))
+		}
+	}
+	for _, c := range []struct{ spelling, client string }{
+		{"2001:DB8::7", "2001:db8::7"},
+		{"2001:0db8:0000:0000:0000:0000:0000:0007", "2001:db8::7"},
+		{"192.168.1.9", "192.168.1.9"}, // control: IPv4 has one spelling
+	} {
+		m := boot(t)
+		ok, msg := m.pfbApplyControlCommand([]string{"python_control", "addbypass", c.spelling})
+		if !ok || !bypassed(m, c.client) {
+			t.Errorf("addbypass %q -> (%v, %q): client %s bypassed = %v; want it bypassed",
+				c.spelling, ok, msg, c.client, bypassed(m, c.client))
+		}
+	}
+}
+
+// A timed addbypass names the address by its canonical text too: the bypass takes effect, its timer is the address's one (a
+// second timed bypass of the same address in another spelling waits for it), and when it ends the address is left to the
+// settings' Group Policy list, which holds 2001:db8::5 and not 2001:db8::7.
+func TestTimedBypassControlNamesTheAddressWhateverItsSpelling(t *testing.T) {
+	rlQuietLog(t)
+	for _, c := range []struct {
+		spelling, client string
+		listed           bool
+	}{
+		{"2001:DB8::7", "2001:db8::7", false},
+		{"2001:0db8::0007", "2001:db8::7", false},
+		{"2001:DB8::5", "2001:db8::5", true},
+	} {
+		m := modMust(t, modIniDir(t, "[MAIN]\npython_enable = true\n\n[GP_Bypass_List]\n0 = 2001:db8::5\n"))
+		timers := &ctlTimers{}
+		m.afterFunc = timers.afterFunc
+		bypassed := func() bool { return gpBypassed(m.snapshot.Load(), opQstate("listed.example.", RR_TYPE_A, c.client)) }
+		ok, msg := m.pfbApplyControlCommand([]string{"python_control", "addbypass", c.spelling, "60"})
+		if !ok || !bypassed() || !m.controlThread(bypassTimer+c.client) {
+			t.Errorf("addbypass %q 60 -> (%v, %q): client %s bypassed = %v, timer %q active = %v; want both",
+				c.spelling, ok, msg, c.client, bypassed(), bypassTimer+c.client, m.controlThread(bypassTimer+c.client))
+		}
+		if ok, msg := m.pfbApplyControlCommand([]string{"python_control", "addbypass", c.client, "60"}); ok {
+			t.Errorf("addbypass %q 60 while the %q timer runs -> (true, %q); want it refused", c.client, c.spelling, msg)
+		}
+		if len(timers.all()) == 0 {
+			t.Errorf("addbypass %q 60 started no timer", c.spelling)
+			continue
+		}
+		timers.fire(t, 0)
+		if got := bypassed(); got != c.listed {
+			t.Errorf("after the %q timer ended: client %s bypassed = %v; want %v (the settings list)", c.spelling, c.client, got, c.listed)
+		}
+		if m.controlThread(bypassTimer + c.client) {
+			t.Errorf("timer %q still active after its end", bypassTimer+c.client)
+		}
 	}
 }

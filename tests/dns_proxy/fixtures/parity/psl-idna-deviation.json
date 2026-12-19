@@ -146,19 +146,17 @@
     {
       "id": "zwnj-subdomain-under-wildcard",
       "family": "psl",
-      "description": "with Wildcard Blocking on, a subdomain of the feed line xn--ab-j1t.de (a, ZWNJ (U+200C), b): Python's IDNA2003 nameprep maps or deletes the deviation character, refuses the label as non-canonical and never makes it a zone, so the subdomain relays; Go refuses the joiner label too, so both relay",
+      "description": "with Wildcard Blocking on, a subdomain of the feed line xn--ab-j1t.de (a, ZWNJ (U+200C), b) is blocked: Go's strict PSL normaliser refuses the joiner label, and the classifier then matches the build-accepted name as it stands, so the line is a zone; Python's IDNA2003 nameprep maps or deletes the deviation character, refuses the label as non-canonical and relays the subdomain",
       "query": {
         "name": "sub.xn--ab-j1t.de.",
         "type": "A"
       },
       "expect": {
-        "decision": "relay",
-        "forwards": [
-          "sub.xn--ab-j1t.de. A"
-        ],
+        "decision": "answer",
+        "forwards": [],
         "rcode": "NOERROR",
         "answer": [
-          "sub.xn--ab-j1t.de. 300 IN A 192.0.2.5"
+          "sub.xn--ab-j1t.de. 3600 IN A 0.0.0.0"
         ],
         "authority": []
       }
@@ -184,19 +182,17 @@
     {
       "id": "zwj-subdomain-under-wildcard",
       "family": "psl",
-      "description": "with Wildcard Blocking on, a subdomain of the feed line xn--ab-m1t.de (a, ZWJ (U+200D), b): Python's IDNA2003 nameprep maps or deletes the deviation character, refuses the label as non-canonical and never makes it a zone, so the subdomain relays; Go refuses the joiner label too, so both relay",
+      "description": "with Wildcard Blocking on, a subdomain of the feed line xn--ab-m1t.de (a, ZWJ (U+200D), b) is blocked: Go's strict PSL normaliser refuses the joiner label, and the classifier then matches the build-accepted name as it stands, so the line is a zone; Python's IDNA2003 nameprep maps or deletes the deviation character, refuses the label as non-canonical and relays the subdomain",
       "query": {
         "name": "sub.xn--ab-m1t.de.",
         "type": "A"
       },
       "expect": {
-        "decision": "relay",
-        "forwards": [
-          "sub.xn--ab-m1t.de. A"
-        ],
+        "decision": "answer",
+        "forwards": [],
         "rcode": "NOERROR",
         "answer": [
-          "sub.xn--ab-m1t.de. 300 IN A 192.0.2.5"
+          "sub.xn--ab-m1t.de. 3600 IN A 0.0.0.0"
         ],
         "authority": []
       }

@@ -742,3 +742,43 @@ func TestAnOversizedChaseIsAServfailAndOneLogLineHoweverOftenItIsAsked(t *testin
 		t.Errorf("Unbound was asked %q, want %q", got, want)
 	}
 }
+
+// With CNAME Validation on, an alias of a listed host is sinkholed on every lookup from any client, a repeat included: a
+// repeat is answered by the decision memo or judged again when Unbound replies, never relayed as the real address.
+func TestACnameAliasOfAListedHostIsBlockedOnEveryRepeat(t *testing.T) {
+	module := ssBoot(t)
+	recordCache(t, false)
+	zone := ssZone()
+	zone[ssKey("metrics.shop.example.", dnswire.TYPE_A)] = []string{
+		"metrics.shop.example. 300 IN CNAME blocked.example.",
+		"blocked.example. 300 IN A 203.0.113.7",
+	}
+	fwd := ssForward(t, paritycorpus.NewFakeUnbound(zone), nil)
+	f := newFrontend(module)
+	for i, client := range []string{ssClient, ssClient, "192.168.1.77"} {
+		reply := parse(t, f.Resolve(ssQuery(t, "metrics.shop.example.", dnswire.TYPE_A, ssQ{}), client, fwd, "UDP", "", ""))
+		ssWantAnswers(t, fmt.Sprintf("alias lookup %d from %s", i+1, client), reply,
+			ssRR{"metrics.shop.example.", dnswire.TYPE_A, string(ssNull4)})
+	}
+}
+
+// Unbound may answer an alias from its message cache after a reload has emptied the decision memo. That cached reply is
+// judged when it arrives and sinkholed: the gateway keeps no answer cache that could relay it unjudged.
+func TestACachedAliasReplyAfterAReloadIsStillBlocked(t *testing.T) {
+	recordCache(t, false)
+	zone := ssZone()
+	zone[ssKey("metrics.shop.example.", dnswire.TYPE_A)] = []string{
+		"metrics.shop.example. 300 IN CNAME blocked.example.",
+		"blocked.example. 300 IN A 203.0.113.7",
+	}
+	u := paritycorpus.NewFakeUnbound(zone) // Unbound's cache: the same reply bytes every time
+	for round := range 2 {
+		reply := parse(t, newFrontend(ssBoot(t)).Resolve(ssQuery(t, "metrics.shop.example.", dnswire.TYPE_A, ssQ{}), ssClient,
+			ssForward(t, u, nil), "UDP", "", ""))
+		ssWantAnswers(t, fmt.Sprintf("alias lookup after reload %d", round+1), reply,
+			ssRR{"metrics.shop.example.", dnswire.TYPE_A, string(ssNull4)})
+	}
+	if asked := ssAsked(t, u); len(asked) != 2 {
+		t.Errorf("Unbound asked %q; want 2 queries (each fresh module defers to Unbound and judges its reply)", asked)
+	}
+}

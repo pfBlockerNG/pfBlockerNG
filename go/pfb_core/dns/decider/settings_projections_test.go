@@ -129,7 +129,7 @@ func TestTheProjectionsListsFillTheirTablesWhileTheirSwitchIsOn(t *testing.T) {
 		for name, entry := range tables.userRegexDB.items() {
 			got[name] = entry.re.String()
 		}
-		if want := map[string]string{"my_ads": `(?i)^ads%[0-9]+\.`, "regex_2": `(?i)^x=;y$`}; !reflect.DeepEqual(got, want) {
+		if want := map[string]string{"my_ads": `(?is)^ads%[0-9]+\.`, "regex_2": `(?is)^x=;y$`}; !reflect.DeepEqual(got, want) {
 			t.Errorf("the Regex List = %q, want %q", got, want)
 		}
 	}

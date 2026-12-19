@@ -735,7 +735,7 @@ func TestTldWildcardClassifyBlacklistExclusionAndShapes(t *testing.T) { // oracl
 		{"münchen.de", nil, nil, true, DNSBL_CLASS_ZONE}, // returned as given, never as the punycode form
 		{"example.unknown", nil, nil, true, DNSBL_CLASS_ZONE},
 		{"a.b.unknown", nil, nil, true, DNSBL_CLASS_DATA},
-		{"foo_bar.com", nil, nil, true, DNSBL_CLASS_DATA}, // not a valid PSL name: exact DATA
+		{"foo_bar.com", nil, nil, true, DNSBL_CLASS_ZONE}, // a build-accepted name the strict PSL normaliser refuses: still a zone
 		{"a..com", nil, nil, true, DNSBL_CLASS_DATA},
 	} {
 		class, key := tldWildcardClassify(c.domain, rules, c.exclusion, c.includePrivate, c.blacklist)
