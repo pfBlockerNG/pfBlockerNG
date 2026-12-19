@@ -2,6 +2,9 @@ package update
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -254,4 +257,23 @@ func TestACategoryKeepsItsListAfterAReboot(t *testing.T) {
 	fx.reboot(t)
 	fx.update(t, manual())
 	fx.want(t, dnsbl.FeedPrefix+"UT1_games", "games.example")
+}
+
+// An Update can be stopped while it fetches the IP feeds: the DNSBL lists it has published by then are kept already.
+func TestTheDNSBLListsAreKeptBeforeTheIPFeedsRun(t *testing.T) {
+	fx := newLostListsFixture(t)
+	var kept error
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, kept = os.Stat(filepath.Join(fx.state, "lists", "dnsbl", "D.parsed.ndjson"))
+		_, _ = w.Write([]byte("93.184.216.1\n"))
+	}))
+	t.Cleanup(server.Close)
+	a := fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)
+	a["url"] = server.URL + "/A"
+	fx.reply(t)
+	kept = errors.New("feed A was never fetched")
+	fx.update(t, manual())
+	if kept != nil {
+		t.Errorf("D's copy while an IP feed is fetched: %v, want it written", kept)
+	}
 }

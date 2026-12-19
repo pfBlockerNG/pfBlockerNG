@@ -35,7 +35,7 @@ Each Update also keeps a gzip copy of every configured feed's parsed lists, DNSB
 the state folder (`go/pfb_core/update/keptlists.go`, #5002). After a reboot took the feed folders (`/var` on a RAM disk), the next
 Update that builds puts the missing lists back once its work list is decided: every feed but a held one is still fetched, and one that
 cannot be keeps its last list. A list put back has no `.orig`, so the work list keeps treating its feed as one to fetch. The copy of
-a feed no longer configured goes with the next Update that builds.
+a feed no longer configured goes with the next Update that builds its kind.
 
 ### ADR-07 — ABP / EasyList support
 

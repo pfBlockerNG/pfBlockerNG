@@ -21,19 +21,25 @@ import (
 // puts the lists back, so a feed it cannot fetch keeps its last list, as it does while its files are there.
 const KeptListsDir = "lists"
 
+// What an issue about the lists names.
+const (
+	keptIP    = "ip-set/feeds"
+	keptDNSBL = "dnsbl/feeds" // DNSBLIP's lists too
+)
+
 // keptLists are the lists files of the folder live, and their copies in the folder kept.
 type keptLists struct {
-	resource   string // what an issue names
+	resource   string // keptIP or keptDNSBL
 	live, kept string
 	files      []string
 }
 
-// keptLists are the lists an Update of any scope keeps and puts back.
+// keptLists are the lists of every scope.
 func (u *updater) keptLists() []keptLists {
 	kept := filepath.Join(u.stateDir, KeptListsDir)
-	ip := keptLists{resource: "ip-set/feeds", live: u.db("original"), kept: filepath.Join(kept, "ip")}
-	names := keptLists{resource: "dnsbl/feeds", live: u.db("dnsbl"), kept: filepath.Join(kept, "dnsbl")}
-	dnsblip := keptLists{resource: "dnsbl/feeds", live: u.loop.DBDir, kept: filepath.Join(kept, "dnsblip")}
+	ip := keptLists{resource: keptIP, live: u.db("original"), kept: filepath.Join(kept, "ip")}
+	names := keptLists{resource: keptDNSBL, live: u.db("dnsbl"), kept: filepath.Join(kept, "dnsbl")}
+	dnsblip := keptLists{resource: keptDNSBL, live: u.loop.DBDir, kept: filepath.Join(kept, "dnsblip")}
 	for _, f := range worklist.Enabled(worklist.Input{Settings: u.snap, BlacklistDir: u.loop.DBDir}, "both") {
 		k := &ip
 		if f.Kind == "dnsbl" {
@@ -57,10 +63,12 @@ func (u *updater) restoreLists() {
 	}
 }
 
-// keepLists keeps every list as the Update leaves it, whatever the scope, so the copies of a removed feed go too.
-func (u *updater) keepLists() {
+// keepLists keeps the lists of resource, once their build succeeded and before the Update does anything long.
+func (u *updater) keepLists(resource string) {
 	for _, k := range u.keptLists() {
-		u.keptIssue(k, "kept for a reboot that takes the database folder", k.keep())
+		if k.resource == resource {
+			u.keptIssue(k, "kept for a reboot that takes the database folder", k.keep())
+		}
 	}
 }
 
