@@ -15,9 +15,9 @@ import (
 // coreLogs are the logs Core trims in its log folder (issue #4450): each takes its caps from the setting the PHP log of the
 // same kind used (settings/maintenance logMaxLines<setting>, logMaxDays<setting>). Core writes its own pfblockerng.log,
 // error.log and extras.log with no timestamps, so they take the line cap alone; the others hold their timestamp where the
-// PHP log did. py_error.log and maxmind_ver have no caps, as before.
+// PHP log did. py_error.log has no setting: it takes the fixed fixedLogLines cap and no age cap. maxmind_ver has no caps.
 var coreLogs = []struct {
-	name, setting string
+	name, setting string // setting "": the fixed cap
 	mode          logtrim.Mode
 	event         bool // the event log appends to it, and is held while it is trimmed
 }{
@@ -32,7 +32,11 @@ var coreLogs = []struct {
 	{"ip_permit.log", "IpPermitlog", logtrim.Field0, true},
 	{"ip_match.log", "IpMatchlog", logtrim.Field0, true},
 	{"unified.log", "Unilog", logtrim.Field1, true},
+	{"py_error.log", "", logtrim.Unstamped, false}, // pfB-DNS's error rows, which can repeat per query
 }
+
+// fixedLogLines is the line cap of a log with no setting, the default of the logs that have one.
+const fixedLogLines = 20000
 
 // trimCoreLogs trims each of Core's logs in dir but the replaced ones with the caps settings/maintenance holds for it. A log that cannot be trimmed
 // does not stop the others; their errors are returned together.
@@ -44,6 +48,9 @@ func trimCoreLogs(dir string, values map[string]any, now time.Time, hold func(fu
 			continue
 		}
 		c := logtrim.Cap{Lines: number("logMaxLines" + l.setting), Days: number("logMaxDays" + l.setting), MarginPct: number("logTrimMarginPct")}
+		if l.setting == "" {
+			c.Lines, c.Days = fixedLogLines, 0
+		}
 		held := hold
 		if !l.event {
 			held = freely

@@ -188,7 +188,9 @@ func TestTheTrimLeavesTheLogsAJournalReplaced(t *testing.T) {
 		replaced := replacedLogs(c.firewall, c.dns)
 		values := map[string]any{}
 		for _, l := range coreLogs {
-			values["logMaxLines"+l.setting] = 1
+			if l.setting != "" { // a log with no setting keeps its fixed cap, which two lines are under
+				values["logMaxLines"+l.setting] = 1
+			}
 			writeFile(t, filepath.Join(dir, l.name), "a\nb\n")
 		}
 		lanes := laneSettingsOver(t, values, t.Logf)
@@ -198,7 +200,7 @@ func TestTheTrimLeavesTheLogsAJournalReplaced(t *testing.T) {
 		}
 		for _, l := range coreLogs {
 			want := "b\n"
-			if slices.Contains(replaced, l.name) {
+			if slices.Contains(replaced, l.name) || l.setting == "" {
 				want = "a\nb\n"
 			}
 			if got := readFile(t, filepath.Join(dir, l.name)); got != want {

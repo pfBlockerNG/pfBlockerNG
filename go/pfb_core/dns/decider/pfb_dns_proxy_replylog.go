@@ -40,8 +40,8 @@ func (m *pfbUnbound) closeReplyLog() {
 	m.closeMaxmind()
 }
 
-// logReply is ReplyLog.__call__: it logs one answered query and never fails the answer: a row that cannot be made costs
-// that row and one error line.
+// logReply is ReplyLog.__call__: it logs one answered query and never fails the answer: a reply that does not parse gets
+// the rows its header gives (replyRow), and the failure is one error line.
 func (f *Frontend) logReply(query *dnswire.Message, clientIP string, reply []byte, transport, listenerIP, listenerInterface string) {
 	if err := f.replyRow(query, clientIP, reply, transport, listenerIP, listenerInterface); err != nil {
 		f.replyLogFailed.Do(func() {
@@ -50,7 +50,7 @@ func (f *Frontend) logReply(query *dnswire.Message, clientIP string, reply []byt
 	}
 }
 
-// replyRow is ReplyLog._log; reply is nil when Unbound did not answer.
+// replyRow is ReplyLog._log; reply is nil when Unbound did not answer, else at least a header (Frontend.ask).
 func (f *Frontend) replyRow(query *dnswire.Message, clientIP string, reply []byte, transport, listenerIP, listenerInterface string) error {
 	m := f.replyLog
 	question := query.Questions[0]
@@ -60,12 +60,20 @@ func (f *Frontend) replyRow(query *dnswire.Message, clientIP string, reply []byt
 		m.fireReplyCallback("reply_servfail", qstate, nil)
 		return nil
 	}
-	parsed, err := dnswire.Parse(reply) // a reply that does not parse is still relayed; logReply reports this error once
-	if err != nil {
-		return err
+	kwargs := &logKwargs{pfbAddr: &clientIP, listenerIP: listenerIP, listenerInterface: listenerInterface}
+	parsed, err := dnswire.Parse(reply) // a reply that does not parse is still relayed
+	var message *dnsMsg
+	if err == nil {
+		message, err = dnsMsgFromMessage(parsed, &question)
 	}
-	message, err := dnsMsgFromMessage(parsed, &question)
 	if err != nil {
+		// The lookup's rows when its answer cannot be read: no answer, and the rcode as the header carries it (NXDOMAIN
+		// included). A SERVFAIL gets its servfail row as well, as one that is read does. logReply reports err once.
+		qstate.returnMsg, qstate.returnRcode = nil, int(reply[3]&0xF)
+		m.getDetailsReply("reply", nil, qstate, nil, kwargs)
+		if qstate.returnRcode == RCODE_SERVFAIL {
+			m.fireReplyCallback("reply_servfail", qstate, nil)
+		}
 		return err
 	}
 	// As the proxy's module mode: an error rcode is the returnRcode, NXDOMAIN stays in the reply flags.
@@ -74,7 +82,7 @@ func (f *Frontend) replyRow(query *dnswire.Message, clientIP string, reply []byt
 		rcode = 0
 	}
 	qstate.returnMsg, qstate.returnRcode = message, rcode
-	m.getDetailsReply("reply", nil, qstate, message.rep, &logKwargs{pfbAddr: &clientIP, listenerIP: listenerIP, listenerInterface: listenerInterface})
+	m.getDetailsReply("reply", nil, qstate, message.rep, kwargs)
 	if rcode == RCODE_SERVFAIL {
 		m.fireReplyCallback("reply_servfail", qstate, message.rep)
 	}

@@ -135,6 +135,8 @@ final class CoreMaintenanceEntrypointTest extends TestCase
 		$this->assertStringNotContainsString('apply Update', (string) file_get_contents("{$this->dir}/notices.json"), 'no apply was asked for');
 		$this->assertSame('pending apply', file_get_contents("{$this->dir}/pending"), 'the pending change waits for Core\'s apply');
 		$this->assertFileDoesNotExist("{$this->dir}/tls.pem", 'the certificate refresh works on the test\'s file, never the host\'s');
+		$coreLog = json_decode((string) file_get_contents("{$this->dir}/boundaries.json"), TRUE, 512, JSON_THROW_ON_ERROR)['core_log'];
+		$this->assertSame("{$this->dir}/log/pfblockerng/core.log", $coreLog, 'the log maintenance trims the test\'s core.log, never the host\'s');
 	}
 
 	public function testAbsentSentinelRunsTheMaintenanceWithNoStdinRequest(): void

@@ -269,7 +269,8 @@ func TestReplyLogLogsNothingForAPacketThatIsNotAnswerableByUnbound(t *testing.T)
 	}
 }
 
-// Python's ReplyLog.__call__ never raises: a reply that does not parse is relayed as it is, costs its row and one error line.
+// Python's ReplyLog.__call__ never raises: a reply that does not parse is relayed as it is, gets a row from its header only,
+// and the failure is one error line.
 func TestReplyLogFailureStillAnswersAndIsReportedOnce(t *testing.T) {
 	log := captureLog(t)
 	f, rows := replyLogRows(t, "")
@@ -279,8 +280,8 @@ func TestReplyLogFailureStillAnswersAndIsReportedOnce(t *testing.T) {
 			t.Errorf("reply = %x, want Unbound's bytes unchanged", got)
 		}
 	}
-	if len(*rows) != 0 {
-		t.Errorf("rows = %q, want none for a reply that does not parse", *rows)
+	if len(*rows) != 2 || strings.Split((*rows)[0], ",")[6] != "allowed.example" || strings.Split((*rows)[1], ",")[6] != "allowed.example" {
+		t.Errorf("rows = %q, want one row for allowed.example per reply that does not parse", *rows)
 	}
 	if got := strings.Count(log.String(), "DNS Reply logging failed, further failures are silent: "); got != 1 {
 		t.Errorf("the failure was logged %d times over two replies, want once; log = %q", got, log.String())
