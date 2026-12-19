@@ -212,6 +212,7 @@ func snapshotFromSet(set dnsbl.Set, settings *pfbSettings, userRegex *regexDB) (
 // buildFromSet is build() over set: each feed a manifest row, its rows its raw lines, TOP1M its rows (normalise strips
 // them), the PSL authority its text, and the settings' build switches.
 func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
+	set = capRegexFeeds(set) // a deny feed over a per-feed regex cap serves none of its regex rules
 	if !slices.Contains([]string{"0", "1", "2", "3", "4", "5", "6"}, set.BuiltinLogFlag) {
 		return nil, generationErrorf(`DNSBL builtin log flag must be one of "0".."6"`)
 	}

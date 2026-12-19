@@ -77,8 +77,10 @@ func RegexRulePattern(row string) (string, bool) {
 }
 
 // feedRegexRules is every feed regex rule build() compiles from set, in its order: the regex rows of each deny feed's body
-// (the last rows of its name), pruned by the feeds' $badfilter rules, that no domain can stand for.
+// (the last rows of its name), but none of a feed over a per-feed regex cap, pruned by the feeds' $badfilter rules, that no
+// domain can stand for.
 func feedRegexRules(set dnsbl.Set) []rule {
+	set = capRegexFeeds(set)
 	bodies := map[string][]string{}
 	for _, f := range set.Feeds {
 		bodies[f.Name] = f.Rows

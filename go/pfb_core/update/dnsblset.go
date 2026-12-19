@@ -194,6 +194,16 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 			refused[name] = true
 		}
 		out.Issues = append(publishIssues(feeds, refused, invalid, res.Dropped, ssRefused), unreadable...)
+		// A deny feed whose staged list is over a per-feed regex cap (staged before the caps, or while the feed permitted)
+		// serves none of its regex rules: the build leaves them out, and the admin is told why.
+		for _, over := range decider.RegexCapRefusals(res.Set) {
+			message := fmt.Sprintf("its list holds %d regex rules of %d instructions, over the cap of %d rules or the ceiling "+
+				"of %d instructions per feed: none of its regex rules is served until its download is within them", over.Rules,
+				over.Insts, regexrules.REGEX_FEED_MAX_RULES, regexrules.REGEX_FEED_MAX_INSTS)
+			fmt.Fprintf(cmp.Or(s.Log, io.Discard), "\n[ DNSBL ] %s: %s\n", over.Feed, message)
+			out.Issues = append(out.Issues, apply.Issue{Resource: "feed/dnsbl:" + over.Feed, Stage: "apply",
+				Code: "regex_cap_exceeded", Message: message})
+		}
 		// Every query walks every regex rule served: a feed of very many is served whole, and the admin is told its cost.
 		for _, load := range decider.HeavyRegexFeeds(res.Set, settingBool(in.Settings["dns"], "regexCap")) {
 			message := fmt.Sprintf("%d regex rules of %d instructions are served; over %d rules or %d instructions, every DNS "+
