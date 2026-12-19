@@ -1,6 +1,7 @@
 """issue #3841: the Core API daemon (pfb-core) on a real pfSense box, after the package install.
 
-* PHP gets the documented version reply through pfb_core_call() (docs/misc/core-api-protocol.md);
+* PHP gets the documented version reply through pfb_core_call() (docs/misc/core-api-protocol.md), and Core's version
+  is the one pfSense registered for the package (#4978);
 * pfb-core holds no network socket, so no other host can reach it: its only listener is the Unix socket;
 * the socket and its directory are root's alone (#4303: pfB-DNS runs in Core), so an unprivileged local user cannot
   connect, while root can;
@@ -215,12 +216,14 @@ def test_php_gets_the_version_reply(core_vm: SmokeVM) -> None:
     result = h.php_eval(
         core_vm,
         "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
-        f"echo '{OPEN}' . json_encode(pfb_core_call('GetVersion')) . '{CLOSE}';",
+        f"echo '{OPEN}' . json_encode([pfb_core_call('GetVersion'), pfb_pkg_ver()]) . '{CLOSE}';",
     )
     out = result.stdout
     assert OPEN in out and CLOSE in out, f"no reply printed: rc={result.returncode}\n{out}\n{result.stderr}"
-    reply = json.loads(out.split(OPEN, 1)[1].split(CLOSE, 1)[0])
-    assert reply == {"status": 200, "body": VERSION, "error": None}, f"pfb_core_call('GetVersion') = {reply}"
+    reply, installed = json.loads(out.split(OPEN, 1)[1].split(CLOSE, 1)[0])
+    assert re.match(r"v[0-9]", installed), f"pfSense knows no version of the package: pfb_pkg_ver() = {installed!r}"
+    want = {"status": 200, "body": {**VERSION, "version": installed}, "error": None}
+    assert reply == want, f"pfb_core_call('GetVersion') = {reply}, want {want}"
 
 
 def test_the_api_socket_is_the_outposts_and_neither_process_holds_a_network_socket(core_vm: SmokeVM) -> None:

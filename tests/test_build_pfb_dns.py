@@ -882,7 +882,7 @@ def test_an_unknown_target_is_refused_and_writes_nothing(tmp_path: Path) -> None
 
 # --- the package version (#4978) ---
 
-VERSION = "4.0.0.b9_98765,43"  # every kind of character a package version has
+VERSION = "4.0.0.b9+Zz_98765,43"  # every kind of character a package version has
 KNOWS_ITS_VERSION = {
     "version.go": "package main\n\nvar packageVersion string\n\nfunc init() { println(packageVersion) }\n"
 }
@@ -937,6 +937,7 @@ def test_a_package_version_for_a_source_without_the_variable_builds_and_changes_
         "4.0.0-1",
         "4.0.0$(id)",
         "4.0.0\u0660",
+        "\u0664.0.0",
     ],
 )
 def test_a_value_that_is_not_a_package_version_is_refused_before_go_runs(tmp_path: Path, value: str) -> None:
