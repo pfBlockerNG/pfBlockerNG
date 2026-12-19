@@ -7,10 +7,8 @@
 #   teardown -- removes the retired files from the chroot.
 #   restore -- stages over an empty chroot (nothing is archived since #4303).
 #
-# FORMAT-AGNOSTIC: pfb_archive_compress writes "<base>.zst" (zstd) or, if zstd is
-# missing/errors, "<base>.bz2" (bzip2); pfb_archive_extract / tar auto-detect either.
-# So the tests resolve the archive via archive_path() and never assume a codec --
-# they pass with zstd OR bzip2, exactly like the production helpers.
+# pfb_archive_compress writes "<base>.zst"; pfb_archive_extract also reads the "<base>.bz2"
+# of an older version. The tests resolve the archive via pfb_spec_archive_path().
 #
 # Off-appliance the staged-file chown to unbound:unbound fails (no such user/group);
 # that is harmless and not the behaviour under test, so each example runs the function
@@ -498,10 +496,20 @@ unbound.conf'
     The path "${pfbchroot}/lib" should be directory
     cleanup_sandbox
   End
+
+  It 'restore removes every DNSBL archive an older version left (#4303)'
+    setup_sandbox
+    for _ext in zst bz2 old; do true > "${dnsblarchive}.${_ext}"; done
+    When call dc restore
+    The path "${dnsblarchive}.zst" should not be exist
+    The path "${dnsblarchive}.bz2" should not be exist
+    The path "${dnsblarchive}.old" should not be exist
+    cleanup_sandbox
+  End
 End
 
 # The shared archive helpers (#468) back BOTH the DNSBL cache and the IP aliastables.
-# Codec-agnostic: round-trip + the legacy/fallback .bz2 read + the retire-on-write.
+# Round-trip + the read of an older .bz2 + the retire-on-write.
 Describe 'pfblockerng.sh archive helpers (#468)'
   BeforeAll 'pfb_source'
 
@@ -509,7 +517,7 @@ Describe 'pfblockerng.sh archive helpers (#468)'
   setup_arc() {
     arcbox="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/pfbarc.XXXXXX")"
     pathtar="/usr/bin/tar"
-    arc_base="${arcbox}/data.tar"   # extension-less BASE; helper appends .zst/.bz2
+    arc_base="${arcbox}/data.tar"   # extension-less BASE; compress appends .zst
     arc_bz2="${arc_base}.bz2"
     # A payload file to archive, addressed with an absolute path so -P keeps it.
     payload="${arcbox}/payload.txt"
@@ -521,7 +529,7 @@ Describe 'pfblockerng.sh archive helpers (#468)'
     setup_arc
     When call pfb_archive_compress "${arc_base}" "${payload}"
     The status should be success
-    # An archive exists (whichever codec was used).
+    # An archive exists.
     arc="$(pfb_spec_archive_path "${arc_base}")"
     The path "$arc" should be exist
     # Before: remove the payload so extract must restore it.
@@ -532,8 +540,7 @@ Describe 'pfblockerng.sh archive helpers (#468)'
   End
 
   # Wrapper: report the legacy-present before-state, then compress -- proving the legacy
-  # bz2 was there first and a verified write retired it (only meaningful when zstd is in
-  # play; with the bzip2 fallback the single .bz2 is simply overwritten, also fine).
+  # bz2 was there first and a verified write retired it.
   compress_and_report() {
     if [ -f "${arc_bz2}" ]; then echo 'PRE:legacy-present'; else echo 'PRE:legacy-absent'; fi
     pfb_archive_compress "${arc_base}" "${payload}"
@@ -584,23 +591,21 @@ EOF
     pfb_archive_compress "${arc_base}" "${payload}"
     echo "COMPRESS_RC:$?"
     pathtar='/usr/bin/tar'
-    if /usr/bin/tar -Ptjf "${arc_bz2}" >/dev/null 2>&1; then echo 'POST:bz2-valid'; else echo 'POST:bz2-invalid'; fi
+    if /usr/bin/tar -Ptjf "${arc_base}.old" >/dev/null 2>&1; then echo 'POST:old-valid'; else echo 'POST:old-invalid'; fi
   }
 
-  It 'compress never publishes a corrupt .zst and never deletes the pre-existing .bz2 when tar fails (issue #713 bug 7)'
+  It 'compress never publishes a corrupt .zst and never loses the pre-existing .bz2 when tar fails (issue #713 bug 7)'
     setup_arc
     When call faketar_compress_and_report
     The output should include 'PRE:bz2-valid'
-    # compress fails end-to-end (tar failed, so the bzip2 fallback -- itself run
-    # through the same broken ${pathtar} stand-in in this scenario -- fails too).
-    The output should include 'COMPRESS_RC:2'
-    # The pre-existing .bz2 is untouched: still a valid, complete archive.
-    The output should include 'POST:bz2-valid'
+    The output should include 'COMPRESS_RC:1'
+    # The pre-existing .bz2 is kept as .old: still a valid, complete archive.
+    The output should include 'POST:old-valid'
     # No .zst was ever published -- a truncated tar must never reach the
     # "zstd -tq passed, publish it" branch.
     The path "${arc_base}.zst" should not be exist
-    The path "${arc_bz2}" should be exist
-    payload_content="$(/usr/bin/tar -Pxjf "${arc_bz2}" -O)"
+    The path "${arc_base}.old" should be exist
+    payload_content="$(/usr/bin/tar -Pxjf "${arc_base}.old" -O)"
     The value "$payload_content" should equal 'PAYLOAD-v1'
     # No leftover mktemp temp files from the failed attempt.
     leftover="$(find "${arcbox}" -maxdepth 1 -name "$(basename "${arc_base}").??????" 2>/dev/null)"
@@ -608,7 +613,7 @@ EOF
     cleanup_arc
   End
 
-  # Wrapper: report the no-archive before-state, then extract from the bz2 fallback.
+  # Wrapper: report the no-archive before-state, then extract from the bz2.
   extract_legacy_and_report() {
     if [ -f "${arc_base}.zst" ]; then echo 'PRE:zst-present'; else echo 'PRE:zst-absent'; fi
     pfb_archive_extract "${arc_base}"
@@ -617,7 +622,7 @@ EOF
 
   It 'extract reads a bz2 archive when no zst exists (legacy install upgrade)'
     setup_arc
-    # Given: only a bz2 archive exists (no zst yet -- pre-upgrade, or zstd-less fallback).
+    # Given: only a bz2 archive exists (no zst yet -- pre-upgrade).
     /usr/bin/tar -Pjcf "${arc_bz2}" "${payload}"
     rm -f "${payload}"
     When call extract_legacy_and_report
@@ -626,11 +631,5 @@ EOF
     # Then: the payload is restored from the bz2 archive.
     The contents of file "${payload}" should equal 'PAYLOAD-v1'
     cleanup_arc
-  End
-
-  It 'thread count is ncpu-1, floored at 1 and capped at 4'
-    When call pfb_zstd_threads
-    The output should match pattern '[1234]'
-    The status should be success
   End
 End

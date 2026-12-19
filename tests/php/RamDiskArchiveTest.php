@@ -131,11 +131,11 @@ final class RamDiskArchiveTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	private function writeScript(): void
+	private function writeScript(?string $tar = NULL): void
 	{
 		$body = strtr(self::SCRIPT, [
 			'@SH@'      => escapeshellarg("{$this->repo}/src/usr/local/pkg/pfblockerng/pfblockerng.sh"),
-			'@TAR@'     => escapeshellarg(pfb_test_tar()),
+			'@TAR@'     => escapeshellarg($tar ?? pfb_test_tar()),
 			'@UNBOUND@' => escapeshellarg("{$this->dir}/unbound"),
 			'@PKG@'     => escapeshellarg("{$this->dir}/pkg"),
 			'@DB@'      => escapeshellarg("{$this->dir}/db"),
@@ -298,6 +298,38 @@ final class RamDiskArchiveTest extends TestCase
 		$this->assertSame(1000000000, filemtime($file), "the present .{$ext} archive keeps its mtime");
 		$other = $ext === 'zst' ? "{$this->aliasBase}.bz2" : "{$this->aliasBase}.zst";
 		$this->assertFileDoesNotExist($other, 'no archive in the other codec is written');
+	}
+
+	public function testTheNextPassRetriesAFailedAliastablesSave(): void
+	{
+		// Given a saved archive, and a changed file whose save failed
+		$this->ramDisk();
+		$this->aliasFile();
+		pfb_aliastables('update');
+		$this->writeScript('/nonexistent/tar');
+		$this->assertNotFalse(file_put_contents("{$this->dir}/aliastables/pfB_Test_v4.txt", 'CHANGED'), 'failed to change the file');
+		pfb_aliastables('update');
+		$this->assertNull($this->archive($this->aliasBase), 'a failed save leaves no current archive');
+		$this->assertFileExists("{$this->aliasBase}.old", 'a failed save keeps the last good archive');
+
+		// When the next pass runs with no list changed and tar works again
+		$this->writeScript();
+		pfb_aliastables('conf');
+
+		// Then the archive holds the changed file, and the older copy is gone
+		$archive = $this->archive($this->aliasBase);
+		$this->assertNotNull($archive, 'the next pass saves again');
+		$this->assertStringContainsString('CHANGED', (string) shell_exec(escapeshellarg(pfb_test_tar()) . ' -xOf ' . escapeshellarg($archive)), 'the archive holds the changed file');
+		$this->assertFileDoesNotExist("{$this->aliasBase}.old", 'a good save retires the older copy');
+	}
+
+	public function testTurningTheRamDiskOffRemovesEveryAliastablesArchive(): void
+	{
+		foreach (['zst', 'bz2', 'old'] as $ext) {
+			$this->existing($this->aliasBase, $ext);
+		}
+		pfb_aliastables('conf');
+		$this->assertSame([], glob("{$this->aliasBase}.*"), 'a disk /var keeps no aliastables archive');
 	}
 
 	public function testADiskVarNeverWritesTheAliastablesArchive(): void
