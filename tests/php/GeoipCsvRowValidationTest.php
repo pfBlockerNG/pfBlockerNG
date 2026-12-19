@@ -436,6 +436,31 @@ final class GeoipCsvRowValidationTest extends TestCase
 	}
 
 	/**
+	 * Scenario: a conversion died during its swap and also left its work folder.
+	 *   Given  a country folder holding the swap sentinel
+	 *   And    the dead conversion's backup and work folder
+	 *   When   the countries are converted
+	 *   Then   the work folder is removed and only the backup is kept.
+	 */
+	public function testAWorkFolderIsRemovedWhileAnInterruptedSwapKeepsItsBackup(): void
+	{
+		$backup = "{$this->ccdir}.old.4242.0badc0de";
+		$work = "{$this->ccdir}.work.4242.0badc0de";
+		$this->assertTrue(mkdir("{$backup}/countries", 0755, TRUE));
+		$this->assertTrue(mkdir($work, 0700, TRUE));
+		$this->assertTrue(mkdir($this->ccdir, 0755, TRUE));
+		$this->assertNotFalse(file_put_contents("{$backup}/countries/Top_Spammers_v4.info", "last good\n"));
+		$this->assertNotFalse(file_put_contents("{$work}/Asia_v4.txt", "dead\n"));
+		$this->assertNotFalse(file_put_contents("{$this->ccdir}/.pfb_generation_swapping", '4242.0badc0de'));
+
+		$this->convert($this->goodLocations(), $this->goodBlocks4(), $this->goodBlocks6());
+
+		$this->assertFileDoesNotExist($work, basename($work) . ' was left by a dead conversion and must be removed');
+		$this->assertSame("last good\n", (string) @file_get_contents("{$backup}/countries/Top_Spammers_v4.info"),
+			'the backup of an interrupted swap must stay');
+	}
+
+	/**
 	 * Scenario: a dead conversion also left generations beside the output root.
 	 *   Given  a staged and a backup generation beside the page folder
 	 *   And    an unrelated entry whose name only starts like one
