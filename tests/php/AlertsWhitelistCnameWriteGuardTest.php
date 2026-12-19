@@ -551,6 +551,32 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		$this->assertNotContains($long, $run['unlock']);
 	}
 
+	/**
+	 * Given  a domain whose CNAME chain, as drill prints it, passes through one-label targets holding a fullwidth '<', '&',
+	 *        '"', '#' or '=' (each maps to that ASCII character in punycode conversion), then a valid target
+	 * When   the domain is whitelisted, in either form
+	 * Then   none of them is written and each keeps its temporary unlock; the page and the log name each one only in its
+	 *        escaped form, as not a usable name, never as the ASCII text it maps to; the valid target is written
+	 */
+	#[DataProvider('bothForms')]
+	public function testAFullwidthPunctuationTargetIsNamedOnlyEscaped(bool $wildcard): void
+	{
+		$codes = ['<' => '156', '&' => '134', '"' => '130', '#' => '131', '=' => '157'];
+		$targets = array_map(static fn (string $code): string => "a\\239\\188\\{$code}b", $codes);
+		$run = $this->whitelist('n.example.com', $wildcard, array_merge(array_values($targets), ['edge.example.net']), []);
+		$log = is_file("{$this->tmp}/pfblockerng.log") ? (string) file_get_contents("{$this->tmp}/pfblockerng.log") : '';
+
+		$named = $wildcard ? ['.n.example.com'] : ['n.example.com', 'www.n.example.com'];
+		$this->assertSame(array_merge($named, ['edge.example.net # CNAME for (n.example.com)']), $run['stored']);
+		$this->assertStringContainsString('Not whitelisted, not a usable name: [ ' . implode(' | ', $targets) . ' ].', $run['message']);
+		$this->assertStringContainsString('CNAME [ ' . $targets['<'] . ' ]', $log);
+		foreach (array_keys($codes) as $char) {
+			$this->assertStringNotContainsString("a{$char}b", $run['message'], $char);
+			$this->assertStringNotContainsString("a{$char}b", $log, $char);
+			$this->assertNotContains("a{$char}b", $run['unlock'], $char);
+		}
+	}
+
 	/** @return array<string, array{bool}> wildcard option */
 	public static function bothForms(): array
 	{
