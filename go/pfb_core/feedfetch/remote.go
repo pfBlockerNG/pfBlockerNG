@@ -20,8 +20,8 @@ import (
 var errTooLarge = errors.New("download_too_large")
 
 // fetchHTTP is the former PHP pfb_download()'s cURL path: the connection is pinned to the vetted address, redirects are followed by
-// hand with every hop re-vetted and re-pinned (at most maxRedirects), credentials and an Authorization header reach the
-// feed's origin only (scheme, host and port: #1919, #1953), and each hop gets three attempts with the body reset between
+// hand with every hop re-vetted and re-pinned (at most maxRedirects), credentials and the request's headers reach the
+// feed's origin only (scheme, host and port: #1919, #1953, #4983), and each hop gets three attempts with the body reset between
 // them. Only the final hop's body is kept in dst.
 func (f *Fetcher) fetchHTTP(ctx context.Context, src *source, req Request, dst string, cond *validators) transfer {
 	out, err := os.Create(dst)
@@ -37,7 +37,8 @@ func (f *Fetcher) fetchHTTP(ctx context.Context, src *source, req Request, dst s
 			return transfer{reason: reason}
 		}
 	}
-	extra, offOrigin := splitHeaders(req.Headers)
+	extra := parseHeaders(req.Headers)
+	var offOrigin [][2]string
 	if cond != nil {
 		if cond.etag != "" {
 			extra = append([][2]string{{"If-None-Match", cond.etag}}, extra...)
@@ -257,18 +258,14 @@ func tlsFailure(err error) bool {
 		errors.As(err, &alert) || errors.As(err, &record)
 }
 
-// splitHeaders parses "Name: value" headers into the list sent to the origin and the one sent off it (no Authorization).
-func splitHeaders(raw []string) (all, offOrigin [][2]string) {
+// parseHeaders parses a request's "Name: value" headers.
+func parseHeaders(raw []string) (headers [][2]string) {
 	for _, h := range raw {
 		name, value, ok := strings.Cut(h, ":")
 		if !ok || strings.TrimSpace(name) == "" {
 			continue
 		}
-		kv := [2]string{strings.TrimSpace(name), strings.TrimSpace(value)}
-		all = append(all, kv)
-		if !strings.EqualFold(kv[0], "Authorization") {
-			offOrigin = append(offOrigin, kv)
-		}
+		headers = append(headers, [2]string{strings.TrimSpace(name), strings.TrimSpace(value)})
 	}
-	return all, offOrigin
+	return headers
 }

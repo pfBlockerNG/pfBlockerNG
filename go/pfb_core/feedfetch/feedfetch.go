@@ -92,7 +92,7 @@ type Request struct {
 	URL                string        // http(s):// or ftp://, a self-hosted http URL, file://, or for Rsync rsync:// or host::module
 	Rsync              bool          // the feed's format is rsync
 	Username, Password string        // Basic credentials, sent to the feed's origin only
-	Headers            []string      // extra "Name: value" headers; an Authorization header is scoped like credentials
+	Headers            []string      // extra "Name: value" headers, sent to the feed's origin only, as credentials are
 	Timeout            time.Duration // whole transfer per attempt; zero is 300 s
 	MaxBytes           int64         // transfer ceiling; zero is DefaultMaxBytes
 	Flex               bool          // after a first TLS failure, retry without verification
