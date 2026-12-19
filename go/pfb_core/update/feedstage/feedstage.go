@@ -23,6 +23,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedcred"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/digest"
@@ -57,7 +58,13 @@ type Feed struct {
 	// anything after the first space (the description the Groups editor keeps, "AS64500 Example") is cut off, as today.
 	Source string
 
-	Username, Password    string     // the source's own credentials
+	Username, Password string // the source's own credentials
+	// Credential is the credential set the feed names, "" for none. With one, Source is its URL template, Request what the
+	// transfer sends (never logged or written), and Missing the fields that have no value: such a feed has no request.
+	Credential string
+	Request    *feedcred.Request
+	Missing    []string
+
 	BindAddress           netip.Addr // the source address of the transfer (the settings' bindAddress); the zero value is none
 	PreScript, PostScript string     // file names, looked up in Paths.ScriptDirs
 
@@ -513,7 +520,13 @@ func ListsPublished(dir string, f Feed) bool {
 func (s *Stage) request(f Feed) (feedfetch.Request, string) {
 	request := feedfetch.Request{Rsync: f.Format == "rsync", Flex: f.State == "flex", Username: f.Username, Password: f.Password,
 		URL: f.Source, BindAddr: f.BindAddress}
+	if r := f.Request; r != nil {
+		request.URL, request.Username, request.Password, request.Headers = r.URL, r.Username, r.Password, r.Headers
+		request.Flex = false // a set's secrets never go to a server whose certificate does not hold
+	}
 	switch {
+	case f.Missing != nil:
+		return request, "credential_missing"
 	case f.Source == "":
 		return request, "feed_source_invalid"
 	case f.Format == "rsync" && s.Fetcher.RsyncBin == "":

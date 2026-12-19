@@ -464,7 +464,7 @@ func (u *updater) changeDetection() error {
 	for _, item := range plan.Items {
 		if item.Stopped != "" {
 			u.issues = append(u.issues, apply.Issue{Resource: u.issueResource(item.Feed), Stage: "download", Code: item.Stopped,
-				Message: "the feed is not run this Update"})
+				Message: stoppedMessage(item.Feed)})
 		}
 		// A feed the stage does not run now finished with its check.
 		if item.Outcome != "" && (plan.Decision != worklist.Now || item.Stopped != "") {
@@ -474,6 +474,14 @@ func (u *updater) changeDetection() error {
 		}
 	}
 	return nil
+}
+
+// stoppedMessage names the credential set to fill in for a feed that waits for one.
+func stoppedMessage(f feedstage.Feed) string {
+	if f.Missing == nil {
+		return "the feed is not run this Update"
+	}
+	return fmt.Sprintf("the feed is not run: the credential set %s has no value for %s", f.Credential, strings.Join(f.Missing, ", "))
 }
 
 // applyWindow is the rest of stage 7: outside the window nothing is built and the apply only records the pending work.

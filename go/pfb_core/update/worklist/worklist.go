@@ -26,6 +26,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedcred"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
@@ -220,12 +221,15 @@ func (b *builder) buildable(cands []candidate) bool {
 }
 
 // never reports whether c can never be built without a settings change: the stage refuses its source
-// (feed_source_invalid; a refusal of the stage's own configuration, such as no rsync program or no GeoIP folder, clears
+// (feed_source_invalid; its credential set lacks a value; a refusal of the stage's own configuration, such as no rsync program or no GeoIP folder, clears
 // when the Core Updater's paths change), or it is a whois or asn feed whose source today's check refuses while its list
 // stands (a name that is no word is never pending).
 func (b *builder) never(c candidate) bool {
 	if c.feed.Custom {
 		return false
+	}
+	if c.feed.Missing != nil {
+		return true
 	}
 	if c.feed.Format != "whois" && c.feed.Format != "asn" {
 		_, reason := c.stage.Request(c.feed)
@@ -604,7 +608,7 @@ func (b *builder) feeds(scope string) []listed {
 			walked := text(group, "updateFrequency") != "Never"
 			for _, row := range list(group, "feeds") {
 				if text(row, "state") != "disabled" && text(row, "url") != "" {
-					out = append(out, listed{Feed: feedFor(kind, group, row), walked: walked})
+					out = append(out, listed{Feed: feedFor(kind, group, row, b.in.Settings["credentials"]), walked: walked})
 				}
 			}
 			if custom := text(group, "customList"); custom != "" {
@@ -690,6 +694,8 @@ func (b *builder) candidates(scope string, want func(id string) bool) ([]candida
 			c.stop = "feed_name_invalid"
 		case err != nil:
 			c.stop = "feed_folder_unrecoverable"
+		case f.Missing != nil:
+			c.stop = "credential_missing"
 		}
 		out = append(out, c)
 	}
@@ -698,12 +704,18 @@ func (b *builder) candidates(scope string, want func(id string) bool) ([]candida
 
 // feedFor is a feed row as the stage reads it. The projection's format is the adapter's, lower-cased
 // (pfb_core_feed_rows_native()): a format stored "Regex", which today's pass runs as auto, arrives as regex.
-func feedFor(kind string, group, row map[string]any) feedstage.Feed {
+func feedFor(kind string, group, row, credentialSets map[string]any) feedstage.Feed {
 	name := text(row, "header") + suffix(kind)
 	f := feedstage.Feed{ID: kind + ":" + name, Kind: kind, Name: name, Group: text(group, "name"), State: text(row, "state"), Format: text(row, "format"),
 		Source: text(row, "url"), PreScript: text(group, "preScript"), PostScript: text(group, "postScript"),
 		SuppressionCIDR: number(group, "suppressionCidr")}
-	f.Username, f.Password = credentials(text(row, "credentials"))
+	if set := text(row, "credential"); set != "" {
+		f.Credential = set
+		request, missing := feedcred.Render(template(row), setValues(credentialSets, set))
+		f.Request, f.Missing = &request, missing
+	} else {
+		f.Username, f.Password = credentials(text(row, "credentials"))
+	}
 	if addr, err := netip.ParseAddr(text(group, "bindAddress")); err == nil {
 		f.BindAddress = addr
 	}
@@ -717,6 +729,28 @@ func customFeedFor(kind string, group map[string]any, custom string) feedstage.F
 	return feedstage.Feed{ID: "custom:" + kind + ":" + name, Kind: kind, Name: name + "_custom" + suffix(kind), Group: name,
 		State: "enabled", Format: "auto", Custom: true, CustomText: custom, WhoisConvert: whois,
 		PreScript: text(group, "preScript"), PostScript: text(group, "postScript"), SuppressionCIDR: number(group, "suppressionCidr")}
+}
+
+// template is how a feed row that names a credential set sends its values.
+func template(row map[string]any) feedcred.Template {
+	t := feedcred.Template{URL: text(row, "url"), BasicUser: text(row, "basicUser"), BasicPassword: text(row, "basicPassword")}
+	for _, h := range list(row, "headers") {
+		t.Headers = append(t.Headers, feedcred.Header{Name: text(h, "name"), Value: text(h, "value")})
+	}
+	return t
+}
+
+// setValues are the values of the credential set id, by field: none for a set the settings do not hold.
+func setValues(sets map[string]any, id string) map[string]string {
+	values := map[string]string{}
+	for _, set := range list(sets, "sets") {
+		if text(set, "id") == id {
+			for _, v := range list(set, "values") {
+				values[text(v, "name")] = text(v, "value")
+			}
+		}
+	}
+	return values
 }
 
 // credentials splits a URL's userinfo as cURL reads it: percent-decoded, the password after the first colon.
@@ -738,7 +772,8 @@ func (c candidate) path(suffix string) string { return filepath.Join(c.dir, c.fe
 
 // probeIdentity names the source a kept probe body stands for: the transfer request's URL, user and rsync flag, by a digest.
 // The password is no part of it: no secret is hashed or written, and a body fetched from the same URL as the same user
-// is that source's content whatever the password. A feed that transfers nothing has none.
+// is that source's content whatever the password. A feed with a credential set is named by its URL template and its set. A
+// feed that transfers nothing has none.
 func probeIdentity(c candidate) (string, bool) {
 	if c.feed.Custom || c.feed.Format == "whois" || c.feed.Format == "asn" {
 		return "", false
@@ -747,8 +782,11 @@ func probeIdentity(c candidate) (string, bool) {
 	if reason != "" {
 		return "", false
 	}
-	sum := sha256.Sum256([]byte(strings.Join([]string{request.URL, request.Username,
-		strconv.FormatBool(request.Rsync)}, "\x00")))
+	parts := []string{request.URL, request.Username, strconv.FormatBool(request.Rsync)}
+	if c.feed.Request != nil {
+		parts = []string{c.feed.Source, "", strconv.FormatBool(request.Rsync), c.feed.Credential}
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:]), true
 }
 

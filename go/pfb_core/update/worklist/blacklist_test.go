@@ -3,6 +3,7 @@ package worklist
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
@@ -80,7 +81,7 @@ func TestTheBlacklistCategoriesAreFeedsOfThePerFeedStage(t *testing.T) {
 	ads := got["UT1_ads"]
 	want := feedstage.Feed{ID: "blacklist:UT1:ads", Kind: "dnsbl", Name: "UT1_ads", State: "enabled", Format: "auto",
 		Source: "file://" + filepath.Join(c.db, "UT1", "UT1_ads")}
-	if ads.Feed != want {
+	if !reflect.DeepEqual(ads.Feed, want) {
 		t.Errorf("feed = %+v\n want %+v", ads.Feed, want)
 	}
 	if ads.Change.Verdict != feedstage.VerdictChanged || ads.Stopped != "" {

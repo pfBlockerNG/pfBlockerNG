@@ -79,7 +79,7 @@ func TestProbeSourceCoversTheWholeRequest(t *testing.T) {
 			f := newFixture(t, "http://feed.example/list")
 			f.row()["credentials"] = "user:secret"
 			f.stage.Fetcher.RsyncBin = "/nonexistent/rsync" // never run: Build transfers nothing
-			source, ok := probeIdentity(candidate{feed: feedFor("ipv4", f.group, f.row()), stage: f.stage, dir: f.dir})
+			source, ok := probeIdentity(candidate{feed: feedFor("ipv4", f.group, f.row(), nil), stage: f.stage, dir: f.dir})
 			if !ok {
 				t.Fatal("no source for a remote feed")
 			}
@@ -100,7 +100,7 @@ func TestProbeSourceRecordIgnoresThePassword(t *testing.T) {
 	record := func(credentials string) string {
 		f := newFixture(t, "http://feed.example/list")
 		f.row()["credentials"] = credentials
-		source, ok := probeIdentity(candidate{feed: feedFor("ipv4", f.group, f.row()), stage: f.stage, dir: f.dir})
+		source, ok := probeIdentity(candidate{feed: feedFor("ipv4", f.group, f.row(), nil), stage: f.stage, dir: f.dir})
 		if !ok {
 			t.Fatal("no source for a remote feed")
 		}
@@ -114,7 +114,7 @@ func TestProbeSourceRecordIgnoresThePassword(t *testing.T) {
 // A source record that is a symbolic link is not followed: the body it stands beside is of an unknown source.
 func TestProbeSourceRecordBehindALinkIsNotRead(t *testing.T) {
 	f := newFixture(t, "http://feed.example/list")
-	source, _ := probeIdentity(candidate{feed: feedFor("ipv4", f.group, f.row()), stage: f.stage, dir: f.dir})
+	source, _ := probeIdentity(candidate{feed: feedFor("ipv4", f.group, f.row(), nil), stage: f.stage, dir: f.dir})
 	elsewhere := filepath.Join(t.TempDir(), "record")
 	writeFile(t, elsewhere, source)
 	writeFile(t, f.path(".probe"), "9.9.9.9\n")
