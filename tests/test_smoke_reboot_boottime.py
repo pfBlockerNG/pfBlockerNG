@@ -37,9 +37,21 @@ class _FakeVM:
     vm_pid = None
     web_port = 8080
 
-    def __init__(self, reads: list[_Read], *, reboot_hangs: bool = False) -> None:
-        """``reads`` is every ``kern.boottime`` read in order, the pre-reboot one first; the last repeats."""
+    def __init__(
+        self,
+        reads: list[_Read],
+        *,
+        reboot_hangs: bool = False,
+        boot_failed_marks: tuple[_Read, ...] = ((0, "-\n", ""),),
+    ) -> None:
+        """``reads`` is every ``kern.boottime`` read in order, the pre-reboot one first; the last repeats.
+
+        ``boot_failed_marks`` is every read of pfSense Plus's ``pfsense:failed`` mark, the last one repeating; ``-`` is
+        what ZFS prints for a property that is not set (a boot that has ended, and every pfSense CE).
+        """
         self.reads = reads
+        self.boot_failed_marks = boot_failed_marks
+        self.mark_reads = 0
         self.reboot_hangs = reboot_hangs
         self.boottime_reads = 0
         self.calls: list[str] = []
@@ -53,6 +65,12 @@ class _FakeVM:
             if isinstance(step, Exception):
                 raise step
             return subprocess.CompletedProcess(remote, step[0], step[1], step[2])
+        if "pfsense:failed" in command:
+            mark = self.boot_failed_marks[min(self.mark_reads, len(self.boot_failed_marks) - 1)]
+            self.mark_reads += 1
+            if isinstance(mark, Exception):
+                raise mark
+            return subprocess.CompletedProcess(remote, mark[0], mark[1], mark[2])
         if command == "/sbin/reboot":
             if self.reboot_hangs:
                 raise subprocess.TimeoutExpired(remote, timeout)
@@ -240,3 +258,42 @@ def test_a_reboot_command_whose_ssh_session_hangs_is_not_a_failure(monkeypatch: 
     helpers.reboot_vm(cast(helpers.SmokeVM, fake_vm), timeout=10)
 
     assert ready_calls == [3] and boot_waits
+
+
+def test_a_boot_that_has_not_ended_is_not_rebooted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Given pfSense Plus still marks the running boot environment as failed, which it does until its boot has ended,
+    and a read of that mark that fails or hangs on the busy guest
+    When reboot_vm runs
+    Then it reboots only once the mark is gone: pfSense Plus answers an earlier reboot by going back to the previous
+    boot environment (issue #5051).
+    """
+    marks: tuple[_Read, ...] = (
+        (0, "yes\n", ""),
+        (1, "", "cannot open"),
+        subprocess.TimeoutExpired("ssh", 15.0),
+        (0, "yes\n", ""),
+        (0, "-\n", ""),
+    )
+    fake_vm = _FakeVM([(0, _BEFORE, ""), (_SSH_FAILED, "", "refused"), (0, _AFTER, "")], boot_failed_marks=marks)
+    ready_calls, _, _ = _patch_reboot_collaborators(monkeypatch, fake_vm)
+
+    helpers.reboot_vm(cast(helpers.SmokeVM, fake_vm), timeout=60)
+
+    before_reboot = fake_vm.calls[: fake_vm.calls.index("/sbin/reboot")]
+    assert sum("pfsense:failed" in call for call in before_reboot) == len(marks), f"rebooted too early: {fake_vm.calls}"
+    assert ready_calls
+
+
+def test_a_boot_that_never_ends_is_reported_and_not_rebooted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Given the running boot environment stays marked as failed
+    When reboot_vm reaches its salvage cap
+    Then the error is stuck/environment, says the boot has not ended, carries the last read, and no reboot was issued.
+    """
+    fake_vm = _FakeVM([(0, _BEFORE, "")], boot_failed_marks=((0, "yes\n", ""),))
+    _patch_reboot_collaborators(monkeypatch, fake_vm)
+
+    with pytest.raises(RuntimeError, match=r"^stuck/environment: reboot_vm: .*boot has not ended") as excinfo:
+        helpers.reboot_vm(cast(helpers.SmokeVM, fake_vm), timeout=10)
+
+    assert "yes" in str(excinfo.value)
+    assert "/sbin/reboot" not in fake_vm.calls

@@ -164,6 +164,54 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$this->assertFileExists($this->marker);
 	}
 
+	/**
+	 * Run the package's resync command as pfSense does, against a Core that answers $answers.
+	 *
+	 * @return list<string> the API methods Core was asked for, in order
+	 */
+	private function runResyncCommand(?string $lifecycle, array $answers): array
+	{
+		$xml = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng.xml');
+		$this->assertSame(1, preg_match('~<custom_php_resync_config_command>\s*<!\[CDATA\[(.*?)\]\]>~s', $xml, $m));
+		$saved = $GLOBALS['pfb']['hook_lifecycle'] ?? NULL;
+		[$call, $calls] = self::core($answers);
+		$GLOBALS['pfb_test_core_call'] = $call;
+		$GLOBALS['pfb']['hook_lifecycle'] = $lifecycle;
+		ob_start();
+		try {
+			(static function () use ($m): void { eval($m[1]); })();
+		} finally {
+			ob_end_clean();
+			unset($GLOBALS['pfb_test_core_call'], $GLOBALS['pfb']['hook_lifecycle']);
+			if ($saved !== NULL) {
+				$GLOBALS['pfb']['hook_lifecycle'] = $saved;
+			}
+		}
+		return array_column($calls->getArrayCopy(), 0);
+	}
+
+	/**
+	 * Issue #5051: every boot of the firewall.
+	 *   Given pfSense's package start, which runs the resync before it starts Core, outside any install,
+	 *   When a list still names a shell pre-script, so that the resync has two things to ask Core,
+	 *   Then each is asked once, with no wait for a Core that cannot answer: the wait held the boot open, and pfSense Plus
+	 *   goes back to the previous boot environment when the firewall reboots before its boot has ended. The change is pending.
+	 */
+	public function testTheResyncOfABootDoesNotWaitForTheCoreThatStartsAfterIt(): void
+	{
+		config_set_path('installedpackages/pfblockernglistsv4/config', [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
+
+		$this->assertSame(['ListListScripts', 'StartUpdate'], $this->runResyncCommand(NULL, [self::DOWN]));
+		$this->assertFileExists($this->marker);
+	}
+
+	/** An install or upgrade has just restarted Core: its resync does wait, and the Update starts. */
+	public function testTheResyncOfAnInstallWaitsForTheCoreItHasJustRestarted(): void
+	{
+		$this->assertSame(['StartUpdate', 'StartUpdate', 'StartUpdate'],
+			$this->runResyncCommand('install', [self::DOWN, self::DOWN, self::OK]));
+	}
+
 	/** The resync command: one Update through Core, its lifecycle from the installer; at boot the boot branch alone (no Update). */
 	public function testTheResyncCommandStartsTheUpdateAndKeepsTheBootBranchAlone(): void
 	{
