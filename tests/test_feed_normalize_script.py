@@ -7,6 +7,7 @@ Skips when charset_normalizer is not installed in the dev environment.
 
 from __future__ import annotations
 
+import io
 import subprocess
 import sys
 from pathlib import Path
@@ -37,7 +38,7 @@ def test_latin1_body_converts_to_utf8_with_zero_replacements(tmp_path: Path) -> 
     proc = run_script(str(src), str(dst))
 
     assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
-    encoding, count = proc.stdout.split()
+    encoding, count, _dropped = proc.stdout.split()
     assert int(count) == 0, f"a total single-byte codec must decode every byte, got {count} replacements ({encoding})"
     out = dst.read_bytes().decode("utf-8")  # must not raise
     assert "bücher" in out
@@ -54,8 +55,176 @@ def test_replacement_count_is_reported_on_stdout(tmp_path: Path) -> None:
     proc = run_script(str(src), str(dst))
 
     assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
-    _encoding, count = proc.stdout.split()
+    _encoding, count, _dropped = proc.stdout.split()
     assert int(count) == 1, f"expected exactly the one U+FFFD to be counted, got {count}"
+
+
+IDN_ENTRIES = ["bücher-angebot.example", "пример.example", "例え.example"]
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param(b"# caf\xe9\n", id="one-latin1-byte"),
+        pytest.param(b"# " + b"\xe9\xe8\xe0 " * 200 + b"\n", id="more-bad-bytes-than-utf8-characters"),
+        pytest.param("# 例".encode()[:-1], id="character-cut-in-half-at-eof"),
+    ],
+)
+def test_bad_bytes_on_one_line_leave_the_utf8_lines_alone(tmp_path: Path, damage: bytes) -> None:
+    # The detector never answers utf_8 for a file with one bad byte (it only
+    # offers codecs that decode EVERY byte); the guessed code page must not be
+    # applied to the lines that are valid UTF-8, or every IDN entry is garbled.
+    src = tmp_path / "feed.orig"
+    dst = tmp_path / "feed.conv"
+    entries = [f"ads{n}.tracker-{n}.example.com" for n in range(80)] + IDN_ENTRIES
+    src.write_bytes("".join(f"{e}\n" for e in entries).encode() + damage)
+
+    proc = run_script(str(src), str(dst))
+
+    assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
+    assert dst.read_bytes().decode("utf-8").splitlines()[: len(entries)] == entries
+
+
+def test_legacy_lines_between_utf8_lines_still_convert(tmp_path: Path) -> None:
+    src = tmp_path / "feed.orig"
+    dst = tmp_path / "feed.conv"
+    src.write_bytes(b"b\xfccher-stra\xdfe.example.com\ncaf\xe9.example.com\n" * 200 + "müller.example.com\n".encode())
+
+    proc = run_script(str(src), str(dst))
+
+    assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
+    lines = dst.read_bytes().decode("utf-8").splitlines()
+    assert lines[-3:] == ["bücher-straße.example.com", "café.example.com", "müller.example.com"]
+
+
+def load_module():  # type: ignore[no-untyped-def]
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("pfb_feed_normalize", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_charset_word_in_a_comment_does_not_rewrite_the_rules(tmp_path: Path) -> None:
+    # The detector used to try a codec named in the first 8 KiB first. A comment naming an EBCDIC codec must
+    # not turn the rules of an Adblock-style list into control characters: the file has no codec that fits
+    # without the declaration, so the script declines (the caller then keeps the raw bytes).
+    src = tmp_path / "feed.orig"
+    dst = tmp_path / "feed.conv"
+    rules = [f"||ads{n}.tracker-{n}.example.com^" for n in range(600)]
+    header = b"! Maintainer: Jos\xe9, charset=cp037, full coverage\n"
+    src.write_bytes(header + "".join(f"{r}\n" for r in rules).encode())
+
+    proc = run_script(str(src), str(dst))
+
+    assert proc.returncode == 1
+    assert "no encoding match" in proc.stderr
+    assert not proc.stdout.startswith("cp037")
+
+
+@pytest.mark.parametrize(
+    ("codec", "names"),
+    [
+        pytest.param("cp1251", ["пример.example", "тест.example", "сайт.example"], id="cp1251"),
+        pytest.param("koi8_r", ["пример.example", "тест.example", "сайт.example"], id="koi8_r"),
+        pytest.param("gb18030", ["例子.example", "测试.example"], id="gb18030"),
+        pytest.param("shift_jis", ["例え.example", "テスト.example"], id="shift_jis"),
+    ],
+)
+def test_an_honest_charset_declaration_on_a_mostly_ascii_feed_is_trusted(
+    tmp_path: Path, codec: str, names: list[str]
+) -> None:
+    # Few native names among many ASCII rows: left alone, the detector prefers another single-byte code page
+    # and misspells every name. A declaration that keeps ASCII as ASCII is the feed's own word and is used.
+    src = tmp_path / "feed.orig"
+    dst = tmp_path / "feed.conv"
+    rows = [f"ads{n}.tracker-{n}.example.com" for n in range(800)]
+    body = rows[:300] + [names[0]] + rows[300:600] + names[1:] + rows[600:]
+    src.write_bytes(f"# charset={codec}\n".encode() + "".join(f"{r}\n" for r in body).encode(codec))
+
+    proc = run_script(str(src), str(dst))
+
+    assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
+    assert proc.stdout.split()[0].replace("-", "_").lower() == codec
+    assert dst.read_bytes().decode("utf-8").splitlines()[1:] == body
+
+
+def test_a_charset_word_cannot_turn_a_comment_into_a_rule(tmp_path: Path) -> None:
+    # With the declared codec trusted, this file detects as cp037 and the comment decodes to a rule.
+    src = tmp_path / "feed.orig"
+    dst = tmp_path / "feed.conv"
+    rules = [f"||ads{n}.tracker-{n}.example.com^" for n in range(600)]
+    hidden_rule = b"! " + "@@||allowed.example.com^".encode("cp037") + b"\n"
+    src.write_bytes(b"! Jos\xe9, charset=cp037\n" + "".join(f"{r}\n" for r in rules).encode() + hidden_rule)
+
+    proc = run_script(str(src), str(dst))
+
+    assert proc.returncode == 1
+    assert "no encoding match" in proc.stderr
+    assert not dst.exists()
+
+
+def test_a_mixed_utf8_feed_with_a_charset_word_keeps_its_entries(tmp_path: Path) -> None:
+    src = tmp_path / "feed.orig"
+    dst = tmp_path / "feed.conv"
+    entries = [f"ads{n}.tracker-{n}.example.com" for n in range(80)] + IDN_ENTRIES
+    src.write_bytes(b"! Jos\xe9, charset=cp037\n" + "".join(f"{e}\n" for e in entries).encode())
+
+    proc = run_script(str(src), str(dst))
+
+    assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
+    assert not proc.stdout.startswith("cp037"), proc.stdout
+    assert dst.read_bytes().decode("utf-8").splitlines()[1 : 1 + len(entries)] == entries
+
+
+def test_a_damaged_line_keeps_its_own_line_end() -> None:
+    # An ASCII-remapping codec turns the damaged line's LF into a control character; the line end is kept
+    # so the next rule does not glue onto it.
+    import io
+
+    module = load_module()
+    data = b"ok.example.com\n" + b"caf\xe9.example.com\n" + b"after.example.com\n"
+    out = list(module.decode_lines(io.BytesIO(data), "cp037"))
+    assert len(out) == 3
+    assert out[0] == "ok.example.com\n"
+    assert out[2] == "after.example.com\n"
+    assert out[1].endswith("\n") and out[1].count("\n") == 1
+
+
+def test_an_unterminated_damaged_last_line_gets_no_invented_line_end() -> None:
+    import io
+
+    module = load_module()
+    out = list(module.decode_lines(io.BytesIO(b"ok.example.com\ncaf\xe9"), "cp037"))
+    assert out[0] == "ok.example.com\n"
+    assert len(out) == 2
+    assert not out[1].endswith("\n")
+
+
+def test_a_bomless_utf16_feed_keeps_its_non_ascii_names(tmp_path: Path) -> None:
+    src = tmp_path / "feed.orig"
+    dst = tmp_path / "feed.conv"
+    rows = ["ads1.example.com"] * 50 + ["café.example.com"] + ["ads2.example.com"] * 50
+    src.write_bytes("".join(f"{r}\n" for r in rows).encode("utf-16-le"))
+
+    proc = run_script(str(src), str(dst))
+
+    assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
+    assert dst.read_bytes().decode("utf-8").splitlines() == rows
+
+
+def test_a_bom_marked_utf16_feed_still_converts_as_a_whole(tmp_path: Path) -> None:
+    src = tmp_path / "feed.orig"
+    dst = tmp_path / "feed.conv"
+    rows = [f"ads{n}.tracker.example.com" for n in range(200)]
+    src.write_bytes(b"\xff\xfe" + "".join(f"{r}\n" for r in rows).encode("utf-16-le"))
+
+    proc = run_script(str(src), str(dst))
+
+    assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
+    assert dst.read_bytes().decode("utf-8").lstrip("\ufeff").splitlines() == rows
 
 
 def test_missing_source_file_fails_loudly(tmp_path: Path) -> None:
@@ -68,3 +237,119 @@ def test_wrong_argument_count_fails_with_usage(tmp_path: Path) -> None:
     proc = run_script(str(tmp_path / "only-one"))
     assert proc.returncode == 1
     assert "usage" in proc.stderr
+
+
+CAP = 1 << 20
+
+
+def test_a_line_over_the_cap_is_dropped_and_counted_by_the_converter(tmp_path: Path) -> None:
+    # The converter reads a line only up to the 1 MiB cap; a longer line is dropped whole, and the count
+    # is the third stdout field so the caller logs one total.
+    src = tmp_path / "feed.orig"
+    dst = tmp_path / "feed.conv"
+    rows = [b"b\xfccher-stra\xdfe.example.com", b"caf\xe9.example.com"] * 200
+    long_line = b"x" * (8 * CAP) + b"\n"
+    src.write_bytes(b"".join(r + b"\n" for r in rows[:200]) + long_line + b"".join(r + b"\n" for r in rows[200:]))
+
+    proc = run_script(str(src), str(dst))
+
+    assert proc.returncode == 0, f"stderr: {proc.stderr!r}"
+    _encoding, _replaced, dropped = proc.stdout.split()
+    assert int(dropped) == 1
+    assert dst.read_bytes().decode("utf-8").splitlines() == ["bücher-straße.example.com", "café.example.com"] * 200
+
+
+def test_the_line_cap_keeps_a_line_of_exactly_the_cap_and_drops_an_unterminated_longer_one() -> None:
+    import io
+
+    module = load_module()
+    dropped = [0]
+    data = b"a\xe9\n" + b"c" * CAP + b"\n" + b"y" * (CAP + 1) + b"\nb\xe9\n" + b"z" * (CAP + 1)
+    out = list(module.decode_lines(io.BytesIO(data), "latin_1", dropped))
+    assert out == ["aé\n", "c" * CAP + "\n", "bé\n"]
+    assert dropped == [2]
+
+
+class ReadRecorder(io.BytesIO):
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.sizes: list[int] = []
+
+    def readline(self, size: int | None = -1) -> bytes:  # type: ignore[override]
+        self.sizes.append(-1 if size is None else size)
+        return super().readline(size)
+
+
+def test_a_huge_line_is_never_read_whole() -> None:
+    # Every read the line decoder makes is bounded by the cap, so a feed that is one 32 MiB line costs no
+    # more than a normal one; the line is drained in pieces and dropped.
+    import tracemalloc
+
+    module = load_module()
+    fin = ReadRecorder(b"ok\xe9\n" + b"x" * (32 * CAP) + b"\nafter\n")
+    dropped = [0]
+    tracemalloc.start()
+    out = list(module.decode_lines(fin, "latin_1", dropped))
+    _current, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert out == ["oké\n", "after\n"]
+    assert dropped == [1]
+    assert all(0 < s <= CAP + 2 for s in fin.sizes), fin.sizes
+    assert peak < 4 * CAP, f"peak {peak} bytes while decoding a 32 MiB line"
+
+
+WIDE = ["utf_16", "utf_16_le", "utf_16_be", "utf_32", "utf_32_le", "utf_32_be"]
+EBCDIC = ["cp037", "cp273", "cp424", "cp500", "cp875", "cp1026", "cp1140"]
+NARROW = ["utf_8", "ascii", "latin_1", "cp1252", "cp1251", "koi8_r", "shift_jis", "gb18030", "big5", "euc_jp"]
+
+
+@pytest.mark.parametrize("encoding", WIDE + EBCDIC)
+def test_a_codec_whose_line_end_is_not_the_byte_0x0a_is_decoded_in_chunks(encoding: str) -> None:
+    # Splitting such a file at 0x0A bytes cuts characters (UTF-16/32) or misses the line ends (EBCDIC).
+    module = load_module()
+    assert module.decoder_for(encoding) is module.decode_chunks
+
+
+@pytest.mark.parametrize("encoding", NARROW)
+def test_a_codec_that_keeps_0x0a_as_its_line_end_is_decoded_line_by_line(encoding: str) -> None:
+    module = load_module()
+    assert module.decoder_for(encoding) is module.decode_lines
+
+
+class FakeMatch:
+    def __init__(self, encoding: str) -> None:
+        self.encoding = encoding
+
+
+class FakeFromPath:
+    def __init__(self, encoding: str) -> None:
+        self.encoding = encoding
+        self.calls: list[dict[str, object]] = []
+
+    def __call__(self, src: str, **kwargs: object) -> FakeFromPath:
+        self.calls.append(kwargs)
+        return self
+
+    def best(self) -> FakeMatch:
+        return FakeMatch(self.encoding)
+
+
+def test_a_wide_file_with_no_declaration_is_detected_once(tmp_path: Path) -> None:
+    # Detection reads the whole file; a second pass is only worth it when the file declared a codec.
+    module = load_module()
+    src = tmp_path / "feed.orig"
+    src.write_bytes("".join(f"ads{n}.example.com\n" for n in range(100)).encode("utf-16-le"))
+    from_path = FakeFromPath("utf_16_le")
+
+    assert module.detect(from_path, str(src)).encoding == "utf_16_le"
+    assert len(from_path.calls) == 1
+
+
+def test_a_declared_codec_that_rewrites_ascii_is_detected_again_without_it(tmp_path: Path) -> None:
+    module = load_module()
+    src = tmp_path / "feed.orig"
+    src.write_bytes(b"! charset=cp037\n" + b"ads.example.com\n" * 100)
+    from_path = FakeFromPath("cp037")
+
+    module.detect(from_path, str(src))
+    assert from_path.calls == [{}, {"preemptive_behaviour": False}]
