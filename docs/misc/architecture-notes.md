@@ -248,8 +248,8 @@ reporting the Update running and can end after it; `GetDNSStatus`'s `snapshot` s
 swap a new generation with no load, and so does any other read that moves the settings to a new revision, such as the
 quarter-hour maintenance's (issue #4623). A missing, damaged or other-version file keeps the generation served (at start: `dnsbl` reported
 degraded), and a swap that panics keeps the last good one. There is no poll, no cache folder, no `pfb_unbound.ini`, no
-manifest, no `ReportApplied` and no RAM-disk archive: the coreinput package, `--core-socket`, `--user` (Core runs as root
-until P3) and the `pfb_dns_proxy` rc service and its `pfb_dns.sh` dispatcher are gone. While it hosts pfB-DNS, Core runs a
+manifest, no `ReportApplied` and no RAM-disk archive: the coreinput package, `--core-socket`, `--user` (the Outpost
+starts Core as `_pfblockerng`) and the `pfb_dns_proxy` rc service and its `pfb_dns.sh` dispatcher are gone. While it hosts pfB-DNS, Core runs a
 GC before each load and sets a soft memory limit of half the box's RAM, so a swap's two generations do not take the box.
 A DNSBL page save marks its settings pending and tells Core; it starts no Update (issue #4706, owner 2026-12-17, as on 3.3
 and 4.0). What the build reads (Regex List, the PSL feed policies and private switches, TLD Wildcard, TLD Allow, the regex cap) reaches
@@ -272,7 +272,7 @@ Pinned by `go/pfb_core/dns_host_test.go`, the decider's snapshot tests and `pfb_
 
 *Since issue #4303 slice B-c (with #4298's forwarder), Core hosts the gateway and decides what it serves. It runs as `pfb-core` from
 `/usr/local/etc/rc.d/pfb_core.sh` (service `pfb_core`, pidfiles `/var/run/pfb_core.pid` and `/var/run/pfb_core_daemon.pid`, log
-`/var/log/pfblockerng/core.log`, as root until P3). The `pfb_dns_proxy` rc service, `pfb_dns.sh`, the `pfb-dns` binaries, `dns_proxy.log`,
+`/var/log/pfblockerng/core.log`, as `_pfblockerng`). The `pfb_dns_proxy` rc service, `pfb_dns.sh`, the `pfb-dns` binaries, `dns_proxy.log`,
 the gateway's command-line flags in any script, `RestartDNS`, and the control socket (issue #4459: its status moved to Core's `GetDNSStatus`) are gone:
 where the text below names a flag (`--listen`, `--dot-listen`, `--no-module`, ...), read the field of Core's configuration it became.*
 

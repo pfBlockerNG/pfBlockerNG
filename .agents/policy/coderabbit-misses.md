@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `2c0806313`  dns: read pfB-DNS's settings straight from Core's projections  (#4989) — quota notice; owner landed it without; Leveret triaged
 - `983aedde3`  core: write the firewall events and pfB-DNS's log rows to a journal  (#4995) — not asked, slot spent on #5019; owner landed it without; Leveret triaged
 - `34c6e0fd7`  dnsbl (4.0): answer the query when its reply cannot be logged  (#4972) — not asked, quota out on #4961; Leveret triaged
 - `3738b828d`  dns: log an address record that is too short as Unknown  (#4964) — not asked, quota out on #4961; Leveret triaged
