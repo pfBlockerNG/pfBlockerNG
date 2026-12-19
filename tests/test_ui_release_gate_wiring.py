@@ -363,7 +363,7 @@ def test_ui_run_block_writes_and_checks_the_same_junit_report() -> None:
 
 
 def _run_exit5_mapper(
-    tmp_path: Path, run_smoke_rc: int, pytest_filter: str, scope: str
+    tmp_path: Path, run_smoke_rc: int, pytest_filter: str, scope: str, shard_selection: str = "selected"
 ) -> subprocess.CompletedProcess[str]:
     script = _exit5_mapper_script()
     scripts_dir = tmp_path / "scripts"
@@ -373,6 +373,7 @@ def _run_exit5_mapper(
         "#!/bin/sh\n"
         'for arg do case "$arg" in --junitxml=*) report=${arg#*=} ;; esac; done\n'
         'printf "<testsuites/>\\n" > "$report"\n'
+        f"mkdir -p smoke-diag; echo {shard_selection} > smoke-diag/shard-selection-status\n"
         f"exit {run_smoke_rc}\n"
     )
     run_smoke.chmod(0o755)
@@ -394,6 +395,8 @@ def _run_exit5_mapper(
         "PYTEST_FILTER": pytest_filter,
         "SCOPE": scope,
         "MARKER": "ui_render",
+        "SHARD": "0",
+        "SHARD_TOTAL": "1",
         # The runner always provides GITHUB_WORKSPACE; the step's run body
         # derives its image/screenshot paths from it under set -eu (issue #2231).
         "GITHUB_WORKSPACE": str(tmp_path),
@@ -425,6 +428,13 @@ def test_exit5_impacted_scope_is_benign(tmp_path: Path) -> None:
 def test_exit5_impacted_scope_with_filter_is_also_benign(tmp_path: Path) -> None:
     completed = _run_exit5_mapper(tmp_path, run_smoke_rc=5, pytest_filter="test_foo", scope="impacted")
     assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+@pytest.mark.parametrize(("scope", "passes"), [("full", False), ("impacted", True)])
+def test_an_empty_shard_fails_only_a_full_run(tmp_path: Path, scope: str, passes: bool) -> None:
+    """run-smoke.sh exits 0 for a shard that selected no test; a full run fails on it, as on exit 5."""
+    completed = _run_exit5_mapper(tmp_path, run_smoke_rc=0, pytest_filter="", scope=scope, shard_selection="empty")
+    assert (completed.returncode == 0) is passes, completed.stdout + completed.stderr
 
 
 def test_non_five_failure_rc_stays_unmapped(tmp_path: Path) -> None:

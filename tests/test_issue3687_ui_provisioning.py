@@ -107,6 +107,8 @@ def test_every_tier_passes_prepulled_client_to_harness(tmp_path: Path, tier: str
             "PATH": f"{tmp_path}/bin:{os.environ['PATH']}",
             "GITHUB_WORKSPACE": str(tmp_path),
             "MARKER": marker,
+            "SHARD": "0",
+            "SHARD_TOTAL": "1",
             "SCOPE": "full",
             "SMOKE_CLIENT_MAC_ADDRESS": CLIENT_MAC,
         },

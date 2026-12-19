@@ -1135,7 +1135,8 @@ python -m pytest tests/smoke/ui -m ui_render --override-ini="addopts="
 ```
 
 The reusable `ui-tests.yml` (`workflow_call` + `workflow_dispatch` + daily `schedule`) is
-matrix-parametric on image-ref/version and tier-selectable, **one GH job per (tier × version)**
+matrix-parametric on image-ref/version and tier-selectable, **one GH job per (tier × version)**,
+two shards for the functional tier (`SHARDS_INPUT` in its `gen` step)
 (`fail-fast: false` → "Re-run failed jobs" re-runs only a flaky leg). Tier A gates PHP/JS PRs
 (folded into "All tests passed"); Tier B is schedule/dispatch only (non-PR-blocking);
 `release.yml` `needs:` the full suite (`tier: all`, the `ui-suite` job) before publishing, each
@@ -1144,7 +1145,7 @@ matrix (the `read-version-matrix` action — the same source `smoke.yml` fans ou
 tiers run across every `ci:true` leg (CE + Plus); adding a version is a ci-metadata matrix
 change, not a workflow edit (IMAGE_RUNBOOK).
 Diagnostics (screenshots + VM logs + smoke snapshot) upload `if: always()` as
-`ui-diagnostics-<tier>-<variant>-<version>` (variant = ce/plus, e.g. `ui-diagnostics-browser-ce-2.8`).
+`ui-diagnostics-<tier>-<variant>-<version>` (variant = ce/plus, e.g. `ui-diagnostics-browser-ce-2.8`; a shard adds `-s<index>`).
 The §7 browser reliability numbers are **CI-pending**; the
 browser leg has a one-line demote/drop switch (drop `browser` from `DEFAULT_SCHEDULE_TIERS` +
 run release `ui-suite` as `tier: functional`). Full design: `legacy/ADRs/ADR_14_UI_UX_Testing/`.
@@ -1182,7 +1183,7 @@ re-implementation: `scripts/run-smoke.sh --shard I --shard-total N` hands its `-
 module sharding (#816)" and "Hybrid test-level split (#855)" below) and splices the resulting
 slice in as the leftmost pytest args; `smoke-on-box.sh` forwards `--shard`/`--shard-total`
 unchanged and independently refuses N>1 for any non-`smoke` marker, including the UI tier (a
-small, non-module-fungible suite that always runs as one unit). Diagnostics stay per-shard: CI
+local UI run is always one unit; only `ui-tests.yml` splits functional). Diagnostics stay per-shard: CI
 names each leg's artifacts `smoke-diagnostics-<image_name>-<pfsense_version>-s<I>` and
 `pfBlockerNG-pkg-<image_name>-<pfsense_version>-s<I>` (`pfBlockerNG-deppkgs-…` likewise; two shards
 of one leg each build their own `.pkg` — a shared cross-shard build is a deferred optimisation);
