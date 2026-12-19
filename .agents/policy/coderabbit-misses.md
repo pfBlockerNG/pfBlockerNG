@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `a0f8f59b3`  dnsbl: answer a SafeSearch name with its target's own reply  (#5072) — not requested (owner); Leveret triaged
 - `b50fa73fb`  decider: block rules cross newlines, wildcard zones for every accepted domain, canonical bypass keys, one owner decode per reply  (#5071) — review fixed; re-review: quota; Codex out
 - `ab74b8f9e`  ci: build Go with 1.27.5 or newer and scan the FreeBSD builds with govulncheck  (#5066) — first review fixed; re-review: two quota notices; Codex out of quota
 - `cbe971b59`  pfblockerng.sh (4.0): keep the last good RAM-disk archive when a save fails  (#5045) — two quota notices; Codex out of quota; Leveret triaged
