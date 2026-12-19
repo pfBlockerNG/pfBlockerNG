@@ -721,12 +721,7 @@ func (u *updater) publishDNSBLStage() error {
 		DNSBLInput{Settings: u.snap, Changed: u.changed})
 	u.dnsblOut = out
 	u.issues = append(u.issues, out.Issues...)
-	if err != nil {
-		return err
-	}
-	u.keepLists(u.keptDNSBL())
-	u.keepLists(u.keptDNSBLIP(out.DNSBLIP))
-	return nil
+	return err
 }
 
 // geoSets is stage 11.
@@ -792,8 +787,8 @@ func (u *updater) publishIP() error {
 		DNSBLIP: u.dnsblOut.DNSBLIP, DNSBLIPOnly: only, Holes: LiveIPHoles(holes, loopNow())})
 	u.ipOut = out
 	u.issues = append(u.issues, out.Issues...)
+	u.keepLists()
 	if err == nil && !only {
-		u.keepLists(u.keptIP())
 		u.closing(out.Closing)
 	}
 	u.lastUpdated()

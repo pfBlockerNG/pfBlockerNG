@@ -195,3 +195,63 @@ func TestAHalfWrittenCopyIsRemoved(t *testing.T) {
 		t.Errorf("the half-written copy: %v, want it gone", err)
 	}
 }
+
+// GIVEN a feed put back after a reboot, as its server is down
+// WHEN it is removed, and configured again while its server is still down
+// THEN nothing of its old list comes back, as without the reboot.
+func TestAFeedRemovedAfterItWasPutBackLeavesNoList(t *testing.T) {
+	fx := newLostListsFixture(t)
+	fx.update(t, manual())
+	fx.reboot(t)
+	fx.down("A", "D")
+	fx.update(t, manual())
+	fx.want(t, "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1")
+	fx.configure(t, []string{"B"}, []string{"E"})
+	fx.update(t, manual())
+	fx.configure(t, []string{"A", "B"}, []string{"D", "E"})
+	fx.update(t, manual())
+	fx.want(t, "ip-set/Abuse/ipv4", "93.184.217.1")
+	if ids, err := fx.storeOf().IDs(dnsbl.FeedPrefix); err != nil || !slices.Equal(ids, []string{dnsbl.FeedPrefix + "E"}) {
+		t.Errorf("DNSBL feeds published = %q, %v; want E alone", ids, err)
+	}
+}
+
+// GIVEN feeds put back by an Update that did not run them THEN an apply fetches them, as it does a feed that has no list.
+func TestAnApplyFetchesAFeedPutBack(t *testing.T) {
+	fx := newLostListsFixture(t)
+	fx.update(t, manual())
+	fx.reboot(t)
+	fx.update(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}})
+	fx.serve("A", "93.184.216.3\n")
+	fx.serve("D", "back.example\n")
+	fx.update(t, Request{Trigger: "apply"})
+	fx.want(t, "ip-set/Abuse/ipv4", "93.184.216.3", "93.184.217.1")
+	fx.want(t, dnsbl.FeedPrefix+"D", "back.example")
+}
+
+// A feed on Hold is downloaded once: after a reboot its list is put back, and the feed is not fetched again.
+func TestAHeldFeedKeepsItsListAfterAReboot(t *testing.T) {
+	fx := newLostListsFixture(t)
+	fx.update(t, manual())
+	fx.settings["feeds/dnsbl"]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["state"] = "hold"
+	fx.reply(t)
+	fx.reboot(t)
+	fx.serve("D", "new.example\n")
+	fx.update(t, manual())
+	fx.want(t, dnsbl.FeedPrefix+"D", "ads.example")
+}
+
+// A Blacklist category is read from the database folder, so a reboot takes its source too.
+func TestACategoryKeepsItsListAfterAReboot(t *testing.T) {
+	fx := newLostListsFixture(t)
+	fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{
+		map[string]any{"id": "UT1", "title": "UT1", "selected": true, "categories": "games"}}}
+	fx.reply(t)
+	mkdirs(t, filepath.Join(fx.db, "UT1"))
+	touch(t, filepath.Join(fx.db, "UT1", "UT1_games"), "games.example\n")
+	fx.update(t, manual())
+	fx.want(t, dnsbl.FeedPrefix+"UT1_games", "games.example")
+	fx.reboot(t)
+	fx.update(t, manual())
+	fx.want(t, dnsbl.FeedPrefix+"UT1_games", "games.example")
+}

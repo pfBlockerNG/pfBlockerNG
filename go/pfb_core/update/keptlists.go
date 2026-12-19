@@ -28,41 +28,40 @@ type keptLists struct {
 	files      []string
 }
 
-func (u *updater) keptLists(scope, live string) keptLists {
-	k := keptLists{resource: "dnsbl/feeds", live: live, kept: filepath.Join(u.stateDir, KeptListsDir, scope)}
-	if scope == "ip" {
-		k.resource = "ip-set/feeds"
-	}
-	for _, f := range worklist.Enabled(worklist.Input{Settings: u.snap, BlacklistDir: u.loop.DBDir}, scope) {
+// keptLists are the lists an Update of any scope keeps and puts back.
+func (u *updater) keptLists() []keptLists {
+	kept := filepath.Join(u.stateDir, KeptListsDir)
+	ip := keptLists{resource: "ip-set/feeds", live: u.db("original"), kept: filepath.Join(kept, "ip")}
+	names := keptLists{resource: "dnsbl/feeds", live: u.db("dnsbl"), kept: filepath.Join(kept, "dnsbl")}
+	dnsblip := keptLists{resource: "dnsbl/feeds", live: u.loop.DBDir, kept: filepath.Join(kept, "dnsblip")}
+	for _, f := range worklist.Enabled(worklist.Input{Settings: u.snap, BlacklistDir: u.loop.DBDir}, "both") {
+		k := &ip
+		if f.Kind == "dnsbl" {
+			k = &names
+		}
 		if feedstage.ValidName(f.Name) { // else never joined into a path
 			k.files = append(k.files, feedstage.ListFiles(f.Kind, f.Name)...)
 		}
 	}
-	return k
-}
-
-func (u *updater) keptDNSBL() keptLists { return u.keptLists("dnsbl", u.db("dnsbl")) }
-func (u *updater) keptIP() keptLists    { return u.keptLists("ip", u.db("original")) }
-
-// keptDNSBLIP are the lists of sets, which the DNSBL build writes and an ip Update reads.
-func (u *updater) keptDNSBLIP(sets []GeoSet) keptLists {
-	k := keptLists{resource: "dnsbl/feeds", live: u.loop.DBDir, kept: filepath.Join(u.stateDir, KeptListsDir, "dnsblip")}
-	for _, s := range sets {
-		k.files = append(k.files, s.Alias+".txt")
+	for _, s := range dnsblipSets(u.snap) { // the DNSBL build writes them, and an ip Update reads them
+		dnsblip.files = append(dnsblip.files, s.Alias+".txt")
 	}
-	return k
+	return []keptLists{names, ip, dnsblip}
 }
 
 // restoreLists puts back every list a reboot took, whatever the scope: an Update reads lists of feeds it does not run. It runs
 // once the work list is decided, so a feed without its files is still one to fetch.
 func (u *updater) restoreLists() {
-	for _, k := range []keptLists{u.keptDNSBL(), u.keptIP(), u.keptDNSBLIP(dnsblipSets(u.snap))} {
+	for _, k := range u.keptLists() {
 		u.keptIssue(k, "put back after a reboot took them", k.restore())
 	}
 }
 
-func (u *updater) keepLists(k keptLists) {
-	u.keptIssue(k, "kept for a reboot that takes the database folder", k.keep())
+// keepLists keeps every list as the Update leaves it, whatever the scope, so the copies of a removed feed go too.
+func (u *updater) keepLists() {
+	for _, k := range u.keptLists() {
+		u.keptIssue(k, "kept for a reboot that takes the database folder", k.keep())
+	}
 }
 
 // keptIssue reports lists that could not be put back or kept: the Update goes on with those it has.
@@ -75,28 +74,24 @@ func (u *updater) keptIssue(k keptLists, what string, err error) {
 
 // restore writes each list that live lacks and kept has a copy of. A copy that cannot be read costs its own list alone.
 func (k keptLists) restore() (errs error) {
-	for _, name := range k.files {
-		if exists(filepath.Join(k.live, name)) {
-			continue
-		}
-		err := copyList(filepath.Join(k.kept, name), filepath.Join(k.live, name), 0o644, func(w io.Writer, r io.Reader) error {
-			z, err := gzip.NewReader(r)
-			if err != nil {
-				return err
-			}
-			_, err = io.Copy(w, z)
+	unpack := func(w io.Writer, r io.Reader) error {
+		z, err := gzip.NewReader(r)
+		if err != nil {
 			return err
-		})
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = errors.Join(errs, fmt.Errorf("%s: %w", name, err))
+		}
+		_, err = io.Copy(w, z)
+		return err
+	}
+	for _, name := range k.files {
+		if live := filepath.Join(k.live, name); !exists(live) {
+			errs = errors.Join(errs, copyList(filepath.Join(k.kept, name), live, unpack))
 		}
 	}
 	return errs
 }
 
 // keep copies each list of live, and removes every other file of kept: the copies of feeds no longer configured, and what a
-// stopped Update left half written. A copy has its list's modification time, and is not written again while that stands. A
-// list that live lacks keeps its copy.
+// stopped Update left half written. A list that live lacks keeps its copy.
 func (k keptLists) keep() error {
 	if err := os.MkdirAll(k.kept, 0o700); err != nil {
 		return err
@@ -107,29 +102,29 @@ func (k keptLists) keep() error {
 			errs = errors.Join(errs, os.Remove(filepath.Join(k.kept, e.Name())))
 		}
 	}
+	pack := func(w io.Writer, r io.Reader) error {
+		z, _ := gzip.NewWriterLevel(w, gzip.BestSpeed) // the level is valid
+		_, err := io.Copy(z, r)
+		return cmp.Or(err, z.Close())
+	}
 	for _, name := range k.files {
-		list, kept := filepath.Join(k.live, name), filepath.Join(k.kept, name)
-		info, err := os.Stat(list)
-		if err == nil {
-			if have, e := os.Stat(kept); e == nil && have.ModTime().Equal(info.ModTime()) {
-				continue
-			}
-			err = copyList(list, kept, 0o600, func(w io.Writer, r io.Reader) error {
-				z, _ := gzip.NewWriterLevel(w, gzip.BestSpeed) // the level is valid
-				_, err := io.Copy(z, r)
-				return cmp.Or(err, z.Close())
-			})
-		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = errors.Join(errs, fmt.Errorf("%s: %w", name, err))
-		}
+		errs = errors.Join(errs, copyList(filepath.Join(k.live, name), filepath.Join(k.kept, name), pack))
 	}
 	return errs
 }
 
-// copyList writes the file to with what write makes of the file from, whole or not at all, with from's modification time.
-func copyList(from, to string, mode fs.FileMode, write func(io.Writer, io.Reader) error) error {
+// copyList writes the file to with what write makes of the file from, whole or not at all, and with from's modification time:
+// while to has that time already, it is not written again. Without from there is nothing to do.
+func copyList(from, to string, write func(io.Writer, io.Reader) error) (err error) {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("%s: %w", filepath.Base(to), err)
+		}
+	}()
 	in, err := os.Open(from)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -137,6 +132,9 @@ func copyList(from, to string, mode fs.FileMode, write func(io.Writer, io.Reader
 	info, err := in.Stat()
 	if err != nil {
 		return err
+	}
+	if have, err := os.Stat(to); err == nil && have.ModTime().Equal(info.ModTime()) {
+		return nil
 	}
 	out, done, err := scratch(filepath.Dir(to), ".kept-*")
 	if err != nil {
@@ -146,7 +144,7 @@ func copyList(from, to string, mode fs.FileMode, write func(io.Writer, io.Reader
 	if err := write(out, in); err != nil {
 		return err
 	}
-	if err := errors.Join(out.Chmod(mode), out.Sync(), os.Chtimes(out.Name(), info.ModTime(), info.ModTime())); err != nil {
+	if err := errors.Join(out.Chmod(0o644), out.Sync(), os.Chtimes(out.Name(), info.ModTime(), info.ModTime())); err != nil {
 		return err
 	}
 	return os.Rename(out.Name(), to)

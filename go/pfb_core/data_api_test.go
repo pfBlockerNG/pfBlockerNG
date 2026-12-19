@@ -185,12 +185,19 @@ func TestCoreWithADatabaseFolderServesClearFeedData(t *testing.T) {
 	db := filepath.Join(dir, "db")
 	plantFeedData(t, db)
 	c := startCore(t, dir, "--db-dir", db)
+	kept := filepath.Join(c.state, update.KeptListsDir)
+	if err := os.MkdirAll(kept, 0o700); err != nil {
+		t.Fatal(err)
+	}
 
 	if r := c.post("ClearFeedData", `{"requestId":"clear-1"}`); r.status != 200 {
 		t.Fatalf("ClearFeedData = %d %s, want 200", r.status, r.body)
 	}
 	if _, err := os.Lstat(filepath.Join(db, "deny")); !os.IsNotExist(err) {
 		t.Errorf("deny after ClearFeedData: %v, want it gone", err)
+	}
+	if _, err := os.Lstat(kept); !os.IsNotExist(err) {
+		t.Errorf("the copies of the lists after ClearFeedData: %v, want them gone", err)
 	}
 }
 
