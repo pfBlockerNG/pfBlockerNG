@@ -93,6 +93,15 @@ func TestAFirewallEventIsAnEntryOfTheJournal(t *testing.T) {
 	wantEntry(t, journal.Next(), repeat)
 	r.Events([]firewall.Event{again})
 	wantEntry(t, journal.Next(), repeat) // of the first one too
+	r.Cleared()                          // a log was emptied, which no entry is in
+	r.Events([]firewall.Event{again})
+	wantEntry(t, journal.Next(), repeat)
+	elsewhere := again // the same packet on another interface
+	elsewhere.Interface = "em7"
+	r.Events([]firewall.Event{elsewhere})
+	repeat["PFB_INTERFACE"], repeat["PFB_DEVICE"] = "em7", "em7"
+	repeat["MESSAGE"] = `Blocked TCP 192.0.2.1:2 to 192.168.89.2:443 on em7: list pfB_X_v4, feed Abuse_v4, host host.example\x0aPFB_LIST=forged`
+	wantEntry(t, journal.Next(), repeat)
 
 	six := firewall.Event{Time: tcp.Time, Rule: firewall.Rule{ID: "allow", List: "pfB_Allow_v6", Side: firewall.Destination}, Action: firewall.Permit,
 		Interface: "em1", Direction: firewall.In, Protocol: firewall.Protocol{Number: 6, Name: "TCP"}, TCPFlags: "S", Source: netip.MustParseAddr("2001:db8::2"),
@@ -195,6 +204,12 @@ func TestARowOfPfBDNSIsAnEntryOfTheJournal(t *testing.T) {
 		"a reply, little known": {[]string{"DNS-reply", "2026-07-01 14:00:00", "servfail", "A", "Unknown", "Unk", "www.example", "192.168.89.15", "Unknown", "unk", "Unknown", "", ""},
 			journaltest.Entry{"PFB_KIND": "dns_reply", "PFB_REPLY_FROM": "servfail", "PFB_QTYPE": "A", "PFB_QNAME": "www.example", "PFB_CLIENT": "192.168.89.15",
 				"MESSAGE": "Answered www.example (A) for 192.168.89.15"}},
+		"a reply to a query for the root": {[]string{"DNS-reply", "2026-07-01 14:00:00", "reply", "SOA", "SOA", "60", "Unknown", "192.168.89.15", "SOA", "unk", "UDP", "", ""},
+			journaltest.Entry{"PFB_KIND": "dns_reply", "PFB_REPLY_FROM": "reply", "PFB_QTYPE": "SOA", "PFB_ANSWER_TYPE": "SOA", "PFB_TTL": "60", "PFB_CLIENT": "192.168.89.15",
+				"PFB_ANSWER": "SOA", "PFB_TRANSPORT": "UDP", "MESSAGE": "Answered a query without a name (SOA) for 192.168.89.15: SOA"}},
+		"a block without name and type": {[]string{"DNSBL-python", "2026-07-01 14:00:00", "Unknown", "192.168.89.15", "Python", "DNSBL", "G", "x", "", "+", "Unknown", "UDP", "", ""},
+			journaltest.Entry{"PFB_KIND": "dnsbl", "PFB_ACTION": "block", "PFB_REPEAT": "0", "PFB_CLIENT": "192.168.89.15", "PFB_BLOCK_TYPE": "DNSBL", "PFB_GROUP": "G",
+				"PFB_EVALUATED": "x", "PFB_TRANSPORT": "UDP", "MESSAGE": "Blocked a query without a name for 192.168.89.15: group G"}},
 	} {
 		t.Run(what, func(t *testing.T) {
 			c.want["PFB_TIME"] = "2026-07-01T12:00:00.25Z"

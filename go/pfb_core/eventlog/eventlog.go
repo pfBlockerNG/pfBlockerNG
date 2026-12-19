@@ -224,13 +224,14 @@ func (l *Log) take() {
 // unified log. A repeat whose event's row is not the last one, as that of an event that waited for its name came between or the log was cleared, is
 // written as an event: whoever reads a log counts a repeat for the row above it.
 func (l *Log) event(a arrival, name string) {
-	repeat, mark := !l.gone.Swap(false) && l.last.of == a.first, ",+"
-	if l.Journal != nil { // its entries stand alone: a repeat's has its own values
+	same := l.last.of == a.first
+	if l.Journal != nil { // its entries stand alone: a repeat's has its own values, as it can be of another interface, and needs no row above it
 		l.last = l.attribute(a.event, name)
 		l.last.of = a.first
-		l.toJournal(a.event, repeat)
+		l.toJournal(a.event, same)
 		return
 	}
+	repeat, mark := !l.gone.Swap(false) && same, ",+"
 	if !repeat {
 		l.last = l.attribute(a.event, name)
 		l.last.of = a.first

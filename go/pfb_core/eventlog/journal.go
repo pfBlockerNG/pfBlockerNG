@@ -1,6 +1,7 @@
 package eventlog
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -131,33 +132,42 @@ func DNSJournal(h slog.Handler, now func() time.Time) func(line string, columns 
 			f.add("KIND", "dnsbl")
 			f.add("ACTION", action)
 			f.add("REPEAT", repeated(c[9] == "-"))
-			f.add("QNAME", c[2])
+			f.add("QNAME", c[2], unknown)
 			f.add("CLIENT", c[3])
 			f.add("BLOCK_TYPE", c[5])
 			f.add("GROUP", c[6])
 			f.add("EVALUATED", c[7])
 			f.add("FEED", c[8])
-			f.add("QTYPE", c[10])
+			f.add("QTYPE", c[10], unknown)
 			f.listener(c[11:])
-			f.entry(h, now(), fmt.Sprintf("%s %s (%s) for %s%s", verb, c[2], c[10], c[3], f.about("GROUP", "FEED")))
+			f.entry(h, now(), fmt.Sprintf("%s %s for %s%s", verb, f.question(), c[3], f.about("GROUP", "FEED")))
 			return
 		}
 		f.add("KIND", "dns_reply")
 		f.add("REPLY_FROM", c[2])
-		f.add("QTYPE", c[3])
+		f.add("QTYPE", c[3], unknown)
 		f.add("ANSWER_TYPE", c[4], unknown)
 		f.add("TTL", c[5], unknownCountry)
-		f.add("QNAME", c[6])
+		f.add("QNAME", c[6], unknown)
 		f.add("CLIENT", c[7])
 		f.add("ANSWER", c[8], unknown)
 		f.add("COUNTRY", c[9], "unk")
 		f.listener(c[10:])
-		message := fmt.Sprintf("Answered %s (%s) for %s", c[6], c[3], c[7])
+		message := fmt.Sprintf("Answered %s for %s", f.question(), c[7])
 		if answer := f.get("ANSWER"); answer != "" {
 			message += ": " + answer
 		}
 		f.entry(h, now(), message)
 	}
+}
+
+// question is the name asked for and its type; pfB-DNS has no name for a query for the root.
+func (f entryFields) question() string {
+	q := cmp.Or(f.get("QNAME"), "a query without a name")
+	if t := f.get("QTYPE"); t != "" {
+		q += " (" + t + ")"
+	}
+	return q
 }
 
 // listener adds a row's last three columns: the transport, and the listener's address and interface.
