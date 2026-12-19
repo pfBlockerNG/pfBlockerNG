@@ -958,11 +958,15 @@ func (u *updater) applyStage() error {
 	}
 	res, err := apply.ReadResult(result, req)
 	unreadable := err != nil && !errors.Is(err, apply.ErrCut)
-	if !req.PendingOutsideWindow { // saved below, at the settle, or as the Update ends
-		u.state.Open = openFailures(u.issues, res.Failed)
-	}
 	// a failed apply whose result is not whole may have needed a firewall reload it did not launch (ErrCut's lower bounds)
 	blind := exit == apply.Failed && (err != nil || emptyFile(result))
+	if !req.PendingOutsideWindow { // saved below, at the settle, or as the Update ends
+		var kept []OpenFailure
+		if blind || err != nil { // a result that is not whole does not show that an earlier failure is gone
+			kept = u.state.Open
+		}
+		u.state.Open = openFailures(kept, u.issues, res.Failed)
+	}
 	// issue #4598: an apply that failed, or whose result cannot be read, is owed until one succeeds, with the firewall reload
 	// it reported, or may have left, not launched; recorded at once, in one write, whatever follows
 	if exit == apply.Failed || unreadable || res.ReloadOwed {

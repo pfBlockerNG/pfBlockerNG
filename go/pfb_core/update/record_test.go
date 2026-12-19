@@ -1,6 +1,7 @@
 package update
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -159,6 +160,42 @@ func TestTheRecordHoldsTheFailuresTheLastApplyLeftOpen(t *testing.T) {
 	}
 	if got := recordOf(t, fx.state).Open; len(got) != 0 {
 		t.Errorf("after an Update without a failure: %v still open", got)
+	}
+}
+
+// GIVEN a set the last apply could not load
+// WHEN the next apply runs but its result is not whole THEN the set stays open, beside what that Update and the part of the result
+// that can be read name, each once. A whole result replaces them all.
+func TestAnApplyWithoutAWholeResultClosesNoFailure(t *testing.T) {
+	const failed = `{"version":2,"failed":[{"id":"ip-set/Abuse/ipv4","stage":"%s","message":"not replaced"}]}`
+	set, feed := OpenFailure{"ip", "pfB_Abuse_v4", "apply"}, OpenFailure{"dnsbl", "feed/dnsbl:D", "download"}
+	for _, tc := range []struct {
+		name, apply string
+		want        []OpenFailure
+	}{
+		{"an empty result", "exit 1", []OpenFailure{feed, set}},
+		{"a result cut in its first line", `printf '{"version":2,"fai' >&3; exit 1`, []OpenFailure{feed, set}},
+		{"a result cut after a line", "printf '" + fmt.Sprintf(failed, "fetch") + `\n{"version":2,"fai' >&3; exit 1`,
+			[]OpenFailure{feed, set, {"ip", "pfB_Abuse_v4", "fetch"}}},
+		{"the same set in a cut result", "printf '" + fmt.Sprintf(failed, "apply") + `\n{"version":2,"fai' >&3; exit 1`, []OpenFailure{feed, set}},
+		{"a result that cannot be read", "echo '{bad}' >&3; exit 0", []OpenFailure{feed, set}},
+		{"an apply killed by a signal", "kill -KILL $$", []OpenFailure{feed, set}},
+		{"a whole result", "printf '" + fmt.Sprintf(failed, "fetch") + `\n' >&3; exit 1`, []OpenFailure{feed, {"ip", "pfB_Abuse_v4", "fetch"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newLoopFixture(t)
+			touch(t, filepath.Join(fx.state, updaterStateName), `{"pendingFeeds":[],"openFailures":[{"facility":"ip","item":"pfB_Abuse_v4","stage":"apply"}]}`)
+			if err := os.Remove(filepath.Join(fx.src, "D.txt")); err != nil {
+				t.Fatal(err)
+			}
+			script(t, filepath.Join(fx.applyDir, "apply.sh"), "cat > /dev/null; "+tc.apply)
+			if err := timedRun(t, fx, manual(), 2000, 2010); err == nil {
+				t.Fatal("run = nil, want the apply's failure")
+			}
+			if got := recordOf(t, fx.state).Open; !slices.Equal(got, tc.want) {
+				t.Errorf("open %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

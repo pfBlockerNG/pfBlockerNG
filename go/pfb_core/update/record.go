@@ -14,7 +14,7 @@ import (
 type Record struct {
 	LastStart int64         `json:"lastStart,omitempty"`
 	LastEnd   int64         `json:"lastEnd,omitempty"`
-	Open      []OpenFailure `json:"openFailures,omitempty"` // what the last apply inside the window left failed
+	Open      []OpenFailure `json:"openFailures,omitempty"` // what the applies inside the window left failed
 }
 
 // OpenFailure is one open failure, under the labels pfSense's status ledger gives it (pfb_outpost_issues()).
@@ -38,9 +38,9 @@ func openFailure(resource, stage string) OpenFailure {
 	return f
 }
 
-// openFailures is each failure once: the Update's issues, and what the apply could not load, under its table's name.
-func openFailures(issues []apply.Issue, failed []apply.Failure) []OpenFailure {
-	var open []OpenFailure
+// openFailures is each failure once: those kept, the Update's issues, and what the apply could not load, under its table's name.
+func openFailures(kept []OpenFailure, issues []apply.Issue, failed []apply.Failure) []OpenFailure {
+	open := slices.Clone(kept)
 	for _, i := range issues {
 		open = append(open, openFailure(i.Resource, i.Stage))
 	}
