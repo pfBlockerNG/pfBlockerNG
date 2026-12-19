@@ -472,9 +472,7 @@ func TestSqliteStatsMatchPython(t *testing.T) {
 						t.Errorf("step %d: the decider asked Unbound %d times, Python %d", i, next, len(step.Forwards))
 					}
 				case "details_reply":
-					if err := m.getDetailsReply(step.MType, step.Qinfo.build(), step.Qstate.build(t), nil, logKwargsOf(step.Kwargs)); err != nil {
-						t.Fatalf("step %d: %v", i, err)
-					}
+					m.getDetailsReply(step.MType, step.Qinfo.build(), step.Qstate.build(t), nil, logKwargsOf(step.Kwargs))
 				case "details_dnsbl":
 					decision := sqlDecisionOf(t, step.Dnsbl)
 					epoch := step.Epoch

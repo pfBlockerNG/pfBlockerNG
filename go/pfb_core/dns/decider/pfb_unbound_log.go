@@ -5,7 +5,6 @@
 package decider
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -30,8 +29,6 @@ type logKwargs struct {
 	listenerIP        string
 	listenerInterface string
 }
-
-var errIndexOutOfRange = errors.New("index out of range")
 
 // now is the module's clock: the local time, unless a test fixed it.
 func (m *pfbUnbound) now() time.Time {
@@ -237,24 +234,18 @@ func getRepTtl(rep *replyInfo) string {
 }
 
 // convertIpv4 is the dotted address of an rr_data payload (a 2-byte length, then the 4 octets); a payload too short for it
-// is the IndexError Python raises.
-func convertIpv4(x []byte) (string, error) {
+// is "Unknown" (#4942).
+func convertIpv4(x []byte) string {
 	ipv4 := ""
-	if len(x) > 0 {
-		if len(x) < 6 {
-			return "", errIndexOutOfRange
-		}
+	if len(x) >= 6 {
 		ipv4 = fmt.Sprintf("%d.%d.%d.%d", x[2], x[3], x[4], x[5])
 	}
-	return isUnknown(ipv4), nil
+	return isUnknown(ipv4)
 }
 
-func convertIpv6(x []byte) (string, error) {
+func convertIpv6(x []byte) string {
 	ipv6 := ""
-	if len(x) > 0 {
-		if len(x) < 18 {
-			return "", errIndexOutOfRange
-		}
+	if len(x) >= 18 {
 		var b strings.Builder
 		for i := 2; i < 18; i += 2 {
 			if i > 2 {
@@ -264,7 +255,7 @@ func convertIpv6(x []byte) (string, error) {
 		}
 		ipv6 = b.String()
 	}
-	return isUnknown(ipv6), nil
+	return isUnknown(ipv6)
 }
 
 // dnsblEvent is what get_details_dnsbl compares to the previous block to mark a duplicate: Python compares
@@ -376,8 +367,8 @@ func (m *pfbUnbound) logIdnAlert(qName, qIP string, alert idnAlert, qType, trans
 
 // getDetailsReply logs the reply the client is about to get as a dns_reply.log row. mType is reply (the module's own
 // MODDONE), or the callback that fired: reply-x (only python_control names and noAAAA AAAA queries pass), cache, local,
-// servfail. The error is the IndexError Python raises on a record too short for its type.
-func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *moduleQstate, rep *replyInfo, kwargs *logKwargs) error {
+// servfail.
+func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *moduleQstate, rep *replyInfo, kwargs *logKwargs) {
 	var qName string
 	switch {
 	case qstate != nil:
@@ -385,7 +376,7 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 	case qinfo != nil:
 		qName = getQNameQinfo(qinfo)
 	default:
-		return nil
+		return
 	}
 
 	qIP := getQIpComm(kwargs)
@@ -407,7 +398,7 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 	if mType == "reply-x" {
 		isReply := strings.HasPrefix(qName, "python_control.") || qType == "AAAA" && evaluateNoaaaa(qName, snap.noAAAADB)
 		if !isReply {
-			return nil
+			return
 		}
 		mType = "reply"
 	}
@@ -423,13 +414,10 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 
 	// Do not log Replies, if disabled.
 	if !snap.settings.pythonReply {
-		return nil
+		return
 	}
 
-	rAddr, err := replyAddress(rep)
-	if err != nil {
-		return err
-	}
+	rAddr := replyAddress(rep)
 
 	// Collect RCODE for non-NOError codes.
 	if qstate != nil && qstate.returnRcode != 0 {
@@ -463,7 +451,6 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 		"DNS-reply", m.makeTimestamp(), mType, oType, qType, ttl, logText(qName), qIP, logText(rAddr), m.geoIPCode(snap.settings, rAddr),
 		transport, listenerIP, listenerInterface,
 	})
-	return nil
 }
 
 // cacheTtl turns the unix expiry a cached reply carries into the seconds left; a TTL that is not a ten-digit timestamp is "".
@@ -481,19 +468,15 @@ func cacheTtl(ttl string, now int64) string {
 // replyAddress is the reply column before the RCODE and the noAAAA/SOA rewrites: the answer records walked in order. A
 // and AAAA give an address (the first record's) and the next rrset overwrites it; DNSKEY and DS give DNSSEC; every other
 // type is its records' names, "|"-joined onto what is there. No answer section is NXDOMAIN.
-func replyAddress(rep *replyInfo) (string, error) {
+func replyAddress(rep *replyInfo) string {
 	rAddr := ""
 	if rep == nil {
-		return rAddr, nil
+		return rAddr
 	}
 	if rep.anNumrrsets <= 0 {
-		return "NXDOMAIN", nil
+		return "NXDOMAIN"
 	}
-	for i := range rep.anNumrrsets {
-		if i >= len(rep.rrsets) {
-			return "", errIndexOutOfRange
-		}
-		set := rep.rrsets[i]
+	for _, set := range rep.rrsets[:rep.anNumrrsets] {
 		if set.entry.data == nil || set.rk.typeStr == "" {
 			continue
 		}
@@ -501,26 +484,14 @@ func replyAddress(rep *replyInfo) (string, error) {
 		if set.rk.typeStr == "CNAME" && data.count > 1 {
 			continue
 		}
-		for j := range data.count {
-			if j >= len(data.rrData) {
-				return "", errIndexOutOfRange
-			}
-			x := data.rrData[j]
+		for _, x := range data.rrData[:data.count] {
 			switch set.rk.typeStr {
 			case "A":
-				address, err := convertIpv4(x)
-				if err != nil {
-					return "", err
-				}
-				rAddr = address
+				rAddr = convertIpv4(x)
 			case "AAAA":
-				address, err := convertIpv6(x)
-				if err != nil {
-					return "", err
-				}
-				rAddr = address
-				if packed, err := pysem.IPAddress(address); err != nil {
-					pyStderr(fmt.Sprintf("[pfBlockerNG]: Failed to compress IPv6: %s, %s", address, err))
+				rAddr = convertIpv6(x)
+				if packed, err := pysem.IPAddress(rAddr); err != nil {
+					pyStderr(fmt.Sprintf("[pfBlockerNG]: Failed to compress IPv6: %s, %s", rAddr, err))
 				} else {
 					rAddr = pysem.Compressed(packed)
 				}
@@ -536,7 +507,7 @@ func replyAddress(rep *replyInfo) (string, error) {
 			break // an address or DNSSEC ends the rrset
 		}
 	}
-	return rAddr, nil
+	return rAddr
 }
 
 // replyCallbackTypes are the reply callbacks Unbound registers (inplace_cb_reply, _cache, _local, _servfail) by the kind
@@ -544,7 +515,7 @@ func replyAddress(rep *replyInfo) (string, error) {
 var replyCallbackTypes = map[string]string{"reply": "reply-x", "reply_cache": "cache", "reply_local": "local", "reply_servfail": "servfail"}
 
 // fireReplyCallback is the shim's fire_reply_callback: the registered callback of this kind gets the query's state and
-// the reply, the client in repinfo. A callback that fails is logged and the reply is still sent.
+// the reply, the client in repinfo.
 func (m *pfbUnbound) fireReplyCallback(kind string, qstate *moduleQstate, rep *replyInfo) {
 	mType, ok := replyCallbackTypes[kind]
 	if !ok {
@@ -552,7 +523,5 @@ func (m *pfbUnbound) fireReplyCallback(kind string, qstate *moduleQstate, rep *r
 	}
 	client := qstate.clientIP
 	kwargs := &logKwargs{repinfo: &client, listenerIP: qstate.pfbListenerIP, listenerInterface: qstate.pfbListenerInterface}
-	if err := m.getDetailsReply(mType, &qstate.qinfo, qstate, rep, kwargs); err != nil {
-		logErr(fmt.Sprintf("inplace callback %s failed: %v", kind, err))
-	}
+	m.getDetailsReply(mType, &qstate.qinfo, qstate, rep, kwargs)
 }

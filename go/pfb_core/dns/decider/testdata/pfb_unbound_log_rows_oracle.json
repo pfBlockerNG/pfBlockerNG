@@ -826,8 +826,8 @@
     },
     {
      "in": "0000",
-     "out": "",
-     "error": true
+     "out": "Unknown",
+     "error": false
     },
     {
      "in": "000401020304",
@@ -841,18 +841,18 @@
     },
     {
      "in": "0003010203",
-     "out": "",
-     "error": true
+     "out": "Unknown",
+     "error": false
     },
     {
      "in": "00020102",
-     "out": "",
-     "error": true
+     "out": "Unknown",
+     "error": false
     },
     {
      "in": "000101",
-     "out": "",
-     "error": true
+     "out": "Unknown",
+     "error": false
     },
     {
      "in": "0004ffffffff",
@@ -873,8 +873,8 @@
     },
     {
      "in": "0000",
-     "out": "",
-     "error": true
+     "out": "Unknown",
+     "error": false
     },
     {
      "in": "001020010db8000000000000000000000001",
@@ -888,8 +888,8 @@
     },
     {
      "in": "000f000000000000000000000000000000",
-     "out": "",
-     "error": true
+     "out": "Unknown",
+     "error": false
     },
     {
      "in": "001000000000000000000000000000000000",
@@ -10562,8 +10562,13 @@
      "kwargs": {
       "pfb_addr": "192.0.2.7"
      },
-     "raises": true,
-     "rows": []
+     "raises": false,
+     "rows": [
+      [
+       "dns_reply.log",
+       "DNS-reply,2026-10-18 12:00:00,reply,A,A,300,q.example,192.0.2.7,Unknown,unk,Unknown,,"
+      ]
+     ]
     },
     {
      "op": "details_reply",
@@ -10587,8 +10592,13 @@
      "kwargs": {
       "pfb_addr": "192.0.2.7"
      },
-     "raises": true,
-     "rows": []
+     "raises": false,
+     "rows": [
+      [
+       "dns_reply.log",
+       "DNS-reply,2026-10-18 12:00:00,reply,A,A,300,q.example,192.0.2.7,Unknown,unk,Unknown,,"
+      ]
+     ]
     },
     {
      "op": "details_reply",
@@ -10612,8 +10622,13 @@
      "kwargs": {
       "pfb_addr": "192.0.2.7"
      },
-     "raises": true,
-     "rows": []
+     "raises": false,
+     "rows": [
+      [
+       "dns_reply.log",
+       "DNS-reply,2026-10-18 12:00:00,reply,A,A,300,q.example,192.0.2.7,Unknown,unk,Unknown,,"
+      ]
+     ]
     },
     {
      "op": "details_reply",
@@ -10637,8 +10652,13 @@
      "kwargs": {
       "pfb_addr": "192.0.2.7"
      },
-     "raises": true,
-     "rows": []
+     "raises": false,
+     "rows": [
+      [
+       "dns_reply.log",
+       "DNS-reply,2026-10-18 12:00:00,reply,A,A,300,q.example,192.0.2.7,Unknown,unk,Unknown,,"
+      ]
+     ]
     }
    ]
   },
