@@ -627,7 +627,7 @@ func (u *updater) runFeeds(kinds ...string) error {
 		case "failed":
 			stage := map[string]string{"script": "script", "parse": "parse", "normalize": "parse", "publish": "parse"}[r.Stage]
 			u.issues = append(u.issues, apply.Issue{Resource: u.issueResource(item.Feed), Stage: cmp.Or(stage, "download"), Code: cmp.Or(r.Reason, "feed_failed"),
-				Message: "the feed failed at its " + cmp.Or(r.Stage, "run") + " stage; its last list stays" + refusedAccess(item.Feed, r.Reason)})
+				Message: cmp.Or(r.Detail, "the feed failed at its "+cmp.Or(r.Stage, "run")+" stage; its last list stays"+refusedAccess(item.Feed, r.Reason))})
 			if item.Feed.Format == "geoip" {
 				u.geoFailed = true
 			}
@@ -733,7 +733,8 @@ func (u *updater) publishDNSBLStage() error {
 	}
 	u.top1mWhitelist()
 	out, err := DNSBLSet{Store: u.store, FeedDir: u.db("dnsbl"), ListDir: u.loop.DBDir, Top1m: u.db("pfbalexawhitelist.txt"),
-		PSL: filepath.Join(u.loop.ShareDir, "dnsbl_psl"), SafeSearchDir: u.loop.ShareDir, Snapshot: filepath.Join(u.stateDir, "dnsbl.snapshot")}.Build(context.Background(),
+		PSL: filepath.Join(u.loop.ShareDir, "dnsbl_psl"), SafeSearchDir: u.loop.ShareDir, Snapshot: filepath.Join(u.stateDir, "dnsbl.snapshot"),
+		Log: u.lineWriter()}.Build(context.Background(),
 		DNSBLInput{Settings: u.snap, Changed: u.changed})
 	u.dnsblOut = out
 	u.issues = append(u.issues, out.Issues...)

@@ -124,7 +124,7 @@ func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, statsDi
 		return nil, nil, err
 	}
 
-	// The always-on admission gate and the opt-in length cap apply to the user's patterns, which no one vetted.
+	// The caps on each rule's program and the opt-in length cap apply to the user's patterns, which no one vetted.
 	userRegex := dnsblCompileUserRegex(loadUserRegexEntries(strings.Join(patterns, "\n")), set.regexCap)
 	regexDBUpdate(tables.userRegexDB, userRegex)
 	m.loadGpBypassList(bypass, &set, tables)

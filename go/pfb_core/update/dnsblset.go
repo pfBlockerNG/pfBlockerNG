@@ -1,10 +1,12 @@
 package update
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
@@ -35,6 +38,7 @@ type DNSBLSet struct {
 	// Snapshot is the file the build writes pfB-DNS's decider snapshot to, built from the set it published (issue #4303); ""
 	// writes none.
 	Snapshot string
+	Log      io.Writer // the Update log's lines: a feed's regex cost warning; nil discards
 }
 
 // DNSBLInput is what one Update hands the DNSBL build.
@@ -190,6 +194,15 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 			refused[name] = true
 		}
 		out.Issues = append(publishIssues(feeds, refused, invalid, res.Dropped, ssRefused), unreadable...)
+		// Every query walks every regex rule served: a feed of very many is served whole, and the admin is told its cost.
+		for _, load := range decider.HeavyRegexFeeds(res.Set, settingBool(in.Settings["dns"], "regexCap")) {
+			message := fmt.Sprintf("%d regex rules of %d instructions are served; over %d rules or %d instructions, every DNS "+
+				"lookup that reaches them slows: all are still served", load.Rules, load.Insts, regexrules.REGEX_FEED_WARN_RULES,
+				regexrules.REGEX_FEED_WARN_INSTS)
+			fmt.Fprintf(cmp.Or(s.Log, io.Discard), "\n[ DNSBL ] %s: %s\n", load.Feed, message)
+			out.Issues = append(out.Issues, apply.Issue{Resource: "feed/dnsbl:" + load.Feed, Stage: "parse", Code: "regex_feed_heavy",
+				Message: message})
+		}
 		if s.Snapshot != "" {
 			// Core serves the snapshot (#4303): a failed build is reported and keeps the file it had, which Core keeps serving.
 			if err := decider.WriteSnapshot(s.Snapshot, res.Set, in.Settings["dns"], policy); err != nil {

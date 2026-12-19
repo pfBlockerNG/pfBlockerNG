@@ -54,12 +54,11 @@ behind `^`; the per-match timer below logs a slow one), and it refuses what it d
 backreferences, atomic groups, conditionals, repeats over 1000). The DNSBL page checks its Regex
 List the same way before a save, through `pfb-core --check-regex`. (The Python-era admission gate,
 a construct allowlist and a static bound on backtracking steps, is retired: it guarded Python's
-backtracking `re`.) There is no limit on the number of rules: every rule RE2 compiles loads, and each list (including the Regex List) writes at most 20 per-rule
+backtracking `re`.) A rule over a cap on its own compiled program is not served, and a feed download of too many regex rules is refused (see "Amendment 2026-12-13" below); each list (including the Regex List) writes at most 20 per-rule
 refusal lines plus one summary line. User regex (the Regex List and the
 Custom_List `/re/` and `@@/re/` rows) live in their own containers (`userRegexDB` /
 `userAllowRegexDB`, apart from the feed ones) and every scan visits them first. The opt-in
-"Limit regex length to 200 characters" setting caps pattern length; nothing else bounds a rule (owner,
-2026-12-02), so a list scan costs the sum of its rules and nothing caps it, and an uncached numeric-precedence query scans the
+"Limit regex length to 200 characters" setting caps pattern length. Since the 2026-12-13 amendment below, a rule's compiled program and a feed's regex count are capped too, so a list scan costs the sum of the rules it serves, and an uncached numeric-precedence query scans the
 block lists twice and the allow lists once. The always-on runtime guard times every match: it
 logs one warning per slow rule per list (user/feed, block/allow) and one line per list whose scan sums over the warn ceiling
 (`REGEX_WARN_MS_DEFAULT`, 10 ms; the ini's `regex_warn_ms`, which nothing wrote, is no longer read), and never removes a rule from the live databases. Pinned by
@@ -68,6 +67,28 @@ reference oracle `tests/test_adr07_decision_spec.py`;
 the regex/ReDoS kill-gate is
 `legacy/benchmarks/spike_adr07_regex.py` — it exits non-zero on NO-GO (`--report-only` forces exit 0),
 runnable via the manual-only CI `benchmarks` job. See `legacy/ADRs/ADR_07_ABP_DNSBL_Support/`.
+
+**Amendment 2026-12-13 (owner decisions of 2026-12-12, "Keep caps, update decision", and 2026-12-13, limits per rule only;
+supersedes the 2026-12-02 decision that nothing but the 200-character option bounds a rule).** Each rule is judged on its own,
+never against the rules before it, so one harmful rule never pushes another out. A regex rule is served when RE2 compiles it
+case-insensitively to a program of at most 5,000 instructions and 32,768 character-range entries (the one-pass copy RE2
+makes of an anchored rule counts, each case-folded letter as every rune it folds to; RE2 makes none of a program of 1,000
+instructions or more, nor of one whose branches it cannot tell apart by their next rune, and a looped rule's copy can hold
+about twice its bound, so each rule is judged by the copy RE2 builds; a rule whose bound is past 8 times the cap is refused
+unbuilt, even one RE2 would make no copy of), from at most 32 `\p`/`\P` escapes. The range cap is the bound on a rule's memory: `^\pL{40}$` is 44 instructions but keeps about 380 KiB, which no
+instruction count shows; at the cap a rule keeps about what a plain rule at the instruction cap does (about 240 KiB). A rule
+over a cap is logged and dropped at build and at Core's load, and the rest loads; the save-time check
+(`pfb-core --check-regex`) reports it. The package upgrade never comments out a stored Regex List rule for its size: it runs
+`--check-regex --syntax-only`, which reports what RE2 refuses and the length cap only. There is no budget per feed or for
+the Regex List: a feed's size is bounded by the download ceiling, and a set too large for the box by the snapshot RAM gate,
+which charges every served rule its compiled program (`Program.Bytes`, after the build's feed `$badfilter` prune) and keeps
+the live set. Every query walks every regex rule served, which costs CPU the RAM gate does not see, so the per-feed stage
+counts a download's regex rules (a permit feed's are allows, never compiled, and are not counted): past 10,000 (`REGEX_FEED_MAX_RULES`) the download is refused whole at the parse, and the
+feed keeps its whole previous version (its rows, side lists and download), or serves nothing without one, with a log line
+and an issue naming the count and the cap; other feeds update as normal. A feed that serves more than 1,000 regex rules or
+50,000 instructions of them is warned of in the Update log and as an issue, and served whole. The largest real feeds
+measured serve 22 regex rules of at most 1,944 instructions; the 5,000 leaves an anchored alternation of a hundred
+eight-letter words (about 1,000 instructions) and `^([a-z0-9-]{1,63}\.){1,8}xyz$` (1,038) five times over.
 
 ### DNSBL regex case-insensitivity invariant (#2079, #2097, #2098, #2099, #2199)
 

@@ -2669,7 +2669,7 @@ $section->addInput(new Form_Checkbox(
 ))->setHelp('Drop regular expressions longer than 200 characters from feeds and from the <strong>Regex List</strong>. Default: <strong>Disabled</strong>.'
 		. '<div class="infoblock"><ul>'
 		. '<li>Feed rules are checked even when <strong>Regex Blocking</strong> is off; the <strong>Regex List</strong> only when it is on.</li>'
-		. '<li>When this is disabled, a valid pattern of any length is used; see <strong>Regex List</strong> for the syntax.</li>'
+		. '<li>When this is disabled, a valid pattern is used whatever its length, within the limits on each rule such as 5,000 instructions; see <strong>Regex List</strong>.</li>'
 		. '<li><strong>Regex List</strong> patterns are checked before feed rules.</li>'
 		. '<li>Slow rules are reported in the resolver log, never removed.</li>'
 		. '</ul></div>');
