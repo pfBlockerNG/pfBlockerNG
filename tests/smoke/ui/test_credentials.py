@@ -258,6 +258,13 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
         _del_rowid(vm, CFG_IPV4, rowid)
 
 
+def test_a_providers_set_keeps_its_name_after_a_refused_save(webui: WebUI, credentials: helpers.SmokeVM) -> None:
+    """The provider's feeds refer to the set by that name, so under another one they would stay without it."""
+    page = _save(webui, f"{PAGE}?act=edit&id=qfeeds", {"value-0": "é"}, refused="ASCII")
+    name = re.search(r'<input[^>]*\bname="id"[^>]*>', page)
+    assert name and "qfeeds" in name[0] and "readonly" in name[0], name
+
+
 def test_a_field_that_is_no_secret_shows_its_value(webui: WebUI, credentials: helpers.SmokeVM) -> None:
     """The catalog says which fields are no secret, such as a user name; the password beside it stays hidden."""
     edit = f"{PAGE}?act=edit&id=bambenek"
