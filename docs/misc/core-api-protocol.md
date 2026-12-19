@@ -1358,7 +1358,7 @@ exported. The `metricsExport` setting still only starts pfSense's job.
   not valid drops its own families and reports `pfblockerng_metrics_source_up` 0. The answer is `200` all the same, within 10 s. Core
   logs why a source is down once, until the reason changes. Requests that come while a source is read share that read. One that hangs is
   not read again beside itself, and its late answer is dropped.
-  A request whose caller went away gets `unavailable`, never part of an answer.
+  A request whose caller went away, or that Core's stop interrupts, gets `unavailable`, never part of an answer.
 
 | `source` | What Core reads |
 | --- | --- |
@@ -1372,8 +1372,9 @@ exported. The `metricsExport` setting still only starts pfSense's job.
 | `crowdsec`, `spoa` | `CrowdSecStatus` and `GetSPOAStatus`; no such source while the bouncer, or pfBlockerNG's lists on the SPOA listener, are off |
 
 - **Update times:** a start later than the end is an Update that runs or was cut short, also after Core started again.
-- **Open failures** stay until the next apply inside the apply window, which replaces them all. An Update that ends without one keeps
-  them, and an apply whose result is not whole only adds to them. A feed that failed is built again at its next check, so its entry closes also when it returns unchanged.
+- **Open failures** stay until the next apply inside the apply window, which replaces those of its scope: a manual Update of one scope
+  keeps the other's. An Update that ends without an apply keeps them all, and an apply whose result is not whole only adds to them. A
+  feed that failed is built again at its next check, so its entry closes also when it returns unchanged.
 - **Client addresses** are in the answer only while `metricsClientIp` is on and the database grants them. Right before it answers, Core
   reads the setting again and checks the epochs as `ValidateClientEpochs` does. When one no longer stands, the answer names no client:
   the counts of those lines are added up without the address.

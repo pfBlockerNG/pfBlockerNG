@@ -240,6 +240,7 @@ a label or a HELP text changes in both, with the fixture. Core's sources are in
 - `pfblockerng_info` carries the package's version, as pfSense's does. A Core built without one answers what Go recorded, else `v??`.
 - The order of the series may differ.
 - `pfblockerng_feed_failing` also has `stage="fetch"`, a resource the apply could not read. It has no `dnsbl` entry of pfSense's own apply.
+  A manual Update of one scope keeps the entries of the other, which pfSense's apply closes.
 - The update times count an Update that found nothing due. pfSense counts an Update only when its apply runs.
 - A client grant that changed while the answer was made leaves the client labels out. pfSense's job publishes nothing then.
 
