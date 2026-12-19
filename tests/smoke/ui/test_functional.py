@@ -1570,6 +1570,26 @@ def test_safesearch_enable_select_valid_and_bogus_coerces_to_disable(
         webui.post(SAFESEARCH_PAGE, {"safesearch_enable": "Disable"}, timeout=SAVE_TIMEOUT)
 
 
+def test_safesearch_enable_array_value_is_refused(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """A select posted as a list is refused: the stored value stays, never the list.
+
+    Transition: store 'Enable' through the form, then POST ``safesearch_enable[]=Disable``
+    (appended after the scraped scalar, so PHP reads the list) and require the node to still
+    hold the scalar 'Enable'.
+    """
+    vm = smoke_vm
+    cfg = "installedpackages/pfblockerngsafesearch/safesearch_enable"
+    try:
+        assert _post_and_get(webui, vm, SAFESEARCH_PAGE, {"safesearch_enable": "Enable"}, cfg) == "Enable"
+        got = _post_and_get(webui, vm, SAFESEARCH_PAGE, {"safesearch_enable[]": "Disable"}, cfg)
+        assert got == "Enable", f"a select posted as a list must be refused, stored {got!r}"
+    finally:
+        webui.post(SAFESEARCH_PAGE, {"safesearch_enable": "Disable"}, timeout=SAVE_TIMEOUT)
+
+
 def test_safesearch_youtube_select_three_branches_and_bogus(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,

@@ -768,7 +768,7 @@ function pfb_dnsbl_script_consume_staged(string $parse_path, ?string $staged_pat
  * term the IP and DNSBL loops' normalization-level reuse-skip gates (the
  * norm_reuse_skip pair, one per loop) already carry at the normalization
  * level. One helper for both loops keeps them in lock-step by construction.
- * $script_pre/$script_post stay untyped: pfb_resolve_list_script() returns
+ * $script_pre/$script_post stay untyped: pfb_list_script_path() returns
  * FALSE or a string, and both call sites hold that same union.
  */
 function pfb_list_user_script_active($script_pre, $script_post): bool {
@@ -2310,14 +2310,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 					// DNSBL Advanced Tunable - (Pre/Post Script processing) — issue #1926:
 					// pickers were saved but never executed; mirrors the IP loop.
-					$pfb_dnsbl_script_pre  = FALSE;
-					$pfb_dnsbl_script_post = FALSE;
-					if (!empty($list['script_pre'])) {
-						$pfb_dnsbl_script_pre = pfb_resolve_list_script($list['script_pre']);
-					}
-					if (!empty($list['script_post'])) {
-						$pfb_dnsbl_script_post = pfb_resolve_list_script($list['script_post']);
-					}
+					$pfb_dnsbl_script_pre  = pfb_list_script_path($list, 'dnsbl', 'pre');
+					$pfb_dnsbl_script_post = pfb_list_script_path($list, 'dnsbl', 'post');
 					foreach ($list['row'] as $key => $row) {
 						$pfb_row_script_pre  = $pfb_dnsbl_script_pre;
 						$pfb_row_script_post = $pfb_dnsbl_script_post;
@@ -4061,6 +4055,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				// issue #1958: per-alias-pass script state is independent for each alias.
 				$pfb_script_state = ['failed' => FALSE];
 
+				// IP v4/6 Advanced Tunable - (Pre/Post Script processing), resolved once per group;
+				// list_scripts/ first, legacy package root as upgrade fallback.
+				$pfb_ip_script_pre  = pfb_list_script_path($list, 'ip', 'pre');
+				$pfb_ip_script_post = pfb_list_script_path($list, 'ip', 'post');
 				foreach	($list['row'] as $row) {
 					if (!empty($row['url']) && $row['state'] != 'Disabled') {
 
@@ -4114,16 +4112,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						// cURL Source Interface (sets CURLOPT_INTERFACE)
 						$srcint = $list['srcint'] ?: FALSE;
 
-						// IP v4/6 Advanced Tunable - (Pre/Post Script processing)
-						// list_scripts/ first, legacy package root as upgrade fallback.
-						$pfb_script_pre  = FALSE;
-						$pfb_script_post = FALSE;
-						if (isset($list['script_pre']) && !empty($list['script_pre'])) {
-							$pfb_script_pre = pfb_resolve_list_script($list['script_pre']);
-						}
-						if (isset($list['script_post']) && !empty($list['script_post'])) {
-							$pfb_script_post = pfb_resolve_list_script($list['script_post']);
-						}
+						// This row's copy of the group's scripts (an unscheduled row clears it below)
+						$pfb_script_pre  = $pfb_ip_script_pre;
+						$pfb_script_post = $pfb_ip_script_post;
 						// Determine 'list' details (return array $pfbarr)
 						if (isset($list['dnsblip'])) {
 							$list_type = 'pfblockerngdnsblsettings';

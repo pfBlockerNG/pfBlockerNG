@@ -43,21 +43,17 @@ $input_errors = array();
 
 if (isset($_POST['save'])) {
 
-	// Validate Select field (array) options
+	// Validate Select field options: each is one known option; a list is refused, writing nothing
 	$select_options = array(	'safesearch_enable'	=> '',
 					'safesearch_youtube'	=> ''
 					);
 
 	foreach ($select_options as $s_option => $s_default) {
-		if (is_array($_POST[$s_option])) {
-			foreach ($_POST[$s_option] as $post_option) {
-				if (!array_key_exists($post_option, ${"options_$s_option"})) {
-					$_POST[$s_option] = $s_default;
-					break;
-			}
-			}
+		if (isset($_POST[$s_option]) && !is_string($_POST[$s_option])) {
+			$input_errors[] = gettext('Invalid value submitted; settings were not saved.');
+			break;
 		}
-		elseif (!array_key_exists($_POST[$s_option], ${"options_$s_option"})) {
+		if (!array_key_exists($_POST[$s_option] ?? '', ${"options_$s_option"})) {
 			$_POST[$s_option] = $s_default;
 		}
 	}

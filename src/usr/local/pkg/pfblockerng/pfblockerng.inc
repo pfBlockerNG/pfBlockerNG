@@ -2650,22 +2650,37 @@ function pfb_dnsbl_v6_vip_required(bool $listens_v6, bool $auto): bool {
 	return $listens_v6 && !$auto;
 }
 
+// List-script folders, searched in order: list_scripts/, then the legacy package root (upgrade fallback).
+const PFB_LIST_SCRIPT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts', '/usr/local/pkg/pfblockerng'];
+
+/*
+ * The list scripts the Groups editor's picker offers for a group type ($prefix 'ip'|'dnsbl')
+ * and slot ($when 'pre'|'post'): {prefix}_{when}_*.{sh,py} in $dirs, as { basename => basename }.
+ */
+function pfb_list_scripts(string $prefix, string $when, array $dirs = PFB_LIST_SCRIPT_DIRS): array {
+	$out = array();
+	foreach ($dirs as $dir) {
+		foreach (glob("{$dir}/{$prefix}_{$when}_*.{sh,py}", GLOB_BRACE) ?: array() as $path) {
+			$file = basename($path);
+			$out[$file] = $file;
+		}
+	}
+	return $out;
+}
+
 /*
  * Resolve a per-feed list pre/post script (config-stored basename) to its
- * absolute path, or FALSE. The script must be a regular file whose canonical
- * path sits directly in one of the allowed list-script dirs (list_scripts/,
- * with the legacy package root as upgrade fallback). realpath() + strict
- * dirname containment = parity with pfb_filter() LOCALFILE, so a symlink
- * escaping the dir is rejected. Executable bit is NOT required (presence in
- * the dir is the authorization). $dirs is overridable for off-appliance tests.
+ * absolute path, or FALSE. The name must be one the picker lists for this group
+ * type and slot (pfb_list_scripts()), and a regular file whose canonical path
+ * sits directly in one of $dirs. realpath() + strict dirname containment =
+ * parity with pfb_filter() LOCALFILE, so a symlink escaping the dir is
+ * rejected. Executable bit is NOT required (presence in the dir is the
+ * authorization).
  */
-function pfb_resolve_list_script($name, $dirs = null) {
-	$name = basename((string) $name);	// traversal defense
-	if ($name === '') {
+function pfb_resolve_list_script($name, array $dirs, string $prefix, string $when) {
+	$name = (string) $name;
+	if (!isset(pfb_list_scripts($prefix, $when, $dirs)[$name])) {	// listed names carry no path: traversal defense
 		return FALSE;
-	}
-	if ($dirs === null) {
-		$dirs = array('/usr/local/pkg/pfblockerng/list_scripts', '/usr/local/pkg/pfblockerng');
 	}
 	foreach ($dirs as $dir) {
 		$real_dir = realpath($dir);
@@ -2678,6 +2693,41 @@ function pfb_resolve_list_script($name, $dirs = null) {
 		}
 	}
 	return FALSE;
+}
+
+/*
+ * A group's stored $when-script ($list["script_{$when}"]) resolved as a $prefix script, or FALSE.
+ * A set name that does not resolve is skipped with one Update-log line, and with a GUI notice, once per Update
+ * for each group type, group and script: a script that silently stops running is easy to miss in the Update log
+ * alone. file_notice() also sends the notice through the box's notification channels, as it is not local-only.
+ * An IPv4 or IPv6 group ($prefix 'ip') carries its type in $list['vtype'] ('_v4' or '_v6').
+ */
+function pfb_list_script_path(array $list, string $prefix, string $when, array $dirs = PFB_LIST_SCRIPT_DIRS) {
+	global $pfb;
+
+	$name = $list["script_{$when}"] ?? '';
+	if (empty($name)) {
+		return FALSE;
+	}
+	$path = pfb_resolve_list_script($name, $dirs, $prefix, $when);
+	if ($path === FALSE) {
+		$shown = addcslashes((string) $name, "\0..\37\177");
+		pfb_logger("\n[ {$list['aliasname']} ] {$when}-script '{$shown}' is not a list script of this group type and slot,"
+		    . " or its file no longer exists; skipping\n", 1);
+
+		// the Groups editor's tab: groups of different types may share a name
+		$type = $prefix === 'dnsbl' ? 'dnsbl' : (($list['vtype'] ?? '') === '_v6' ? 'ipv6' : 'ipv4');
+		// $pfb is built afresh by each Update's process, so the key set lasts one Update.
+		$key = "{$type}|{$list['aliasname']}|{$when}|{$shown}";
+		if (!isset($pfb['list_script_refused'][$key])) {
+			$pfb['list_script_refused'][$key] = TRUE;
+			$label = ['ipv4' => 'IPv4', 'ipv6' => 'IPv6', 'dnsbl' => 'DNSBL'][$type];
+			$msg = "pfBlockerNG: {$label} group [ {$list['aliasname']} ] {$when}-script '{$shown}' is not a list script the"
+			    . " Groups editor offers for this group type and slot, so it was skipped. Choose a script in the group's settings.";
+			file_notice('pfBlockerNG List Script', $msg, 'pfBlockerNG', "/pfblockerng/pfblockerng_category.php?type={$type}", 2);
+		}
+	}
+	return $path;
 }
 
 /* Return the ordered list of input paths the Python DNSBL module loads.
