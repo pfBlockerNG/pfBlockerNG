@@ -94,9 +94,11 @@ eight-letter words (about 1,000 instructions) and `^([a-z0-9-]{1,63}\.){1,8}xyz$
 case-insensitively walks each rune of its character ranges that case folding may map (U+0041 to U+1E943) one by one, so a
 short class such as `[B-\x{1E942}]` costs milliseconds to parse while it compiles to a few instructions and passes every cap
 above. Before parsing, the runes a rule's classes walk (ranges and single runes in that span, and Perl and POSIX classes;
-none for a range that holds the whole span, which RE2 keeps as it is) are counted, and a rule of more than two spans' worth
-(`REGEX_MAX_RANGE_WIDTH`, 250,374) is refused for its size, at build, at Core's load and by the save check, like a rule of
-too many class escapes. (2) The per-feed stage also sums the instructions of a download's served regex rules: past 50,000
+none for a range that holds the whole span, which RE2 keeps as it is) are counted, and a rule of more than 65,536
+(`REGEX_MAX_RANGE_WIDTH`) is refused for its size, at build, at Core's load and by the save check, like a rule of too many
+class escapes. A served rule is parsed twice, once to judge it and once by `regexp.Compile` (Go builds a `Regexp` only from
+the pattern text), and the cap bounds that: a feed at the caps on its rules and instructions, every rule at the cap, loads
+in about 23 s on a review worker (about 100 s at two fold spans, 250,374). (2) The per-feed stage also sums the instructions of a download's served regex rules: past 50,000
 (`REGEX_FEED_MAX_INSTS`) the download is refused whole, as for the rule count, and the feed keeps its previous version or
 serves nothing without one; no rule is dropped for the rules before it. (3) The cost warning is given above 10,000
 instructions (`REGEX_FEED_WARN_INSTS`), not 50,000; the 1,000-rule warning and the 10,000-rule cap are unchanged. The largest

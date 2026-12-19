@@ -50,10 +50,12 @@ const (
 	_FOLD_HI = 0x1E943
 )
 
-// REGEX_MAX_RANGE_WIDTH is the most runes the parse of one rule may walk to case-fold its character classes (rangeWidth):
-// two ranges as wide as the fold span. It is checked before parsing, so the parse of a served rule costs at most a few
-// milliseconds; a realistic class walks far fewer (a CJK block 20,992, the Cyrillic letters 64).
-const REGEX_MAX_RANGE_WIDTH = 2 * (_FOLD_HI - _FOLD_LO + 1)
+// REGEX_MAX_RANGE_WIDTH is the most runes the parse of one rule may walk to case-fold its character classes (rangeWidth).
+// It is checked before parsing. A rule is parsed twice when it is judged and served (Go's regexp builds a Regexp only from
+// the pattern text), so the cap is set to bound that: a feed at the caps on its rules and instructions, every rule at this
+// width, loads in about 23 s on a review worker. A realistic class walks far fewer (a CJK block 20,992, the Cyrillic
+// letters 64).
+const REGEX_MAX_RANGE_WIDTH = 65_536
 
 // Every query walks every regex rule served, so the count of a feed's rules is its cost per query. A download of more
 // than REGEX_FEED_MAX_RULES regex rules is refused whole, and the feed keeps its last version; a feed that serves more than
