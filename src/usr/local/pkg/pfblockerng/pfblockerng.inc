@@ -16378,13 +16378,21 @@ function pfb_unbound_py_abp_line_is_built(string $line): bool {
 // The shipped files the next build reads besides the manifest -- the HSTS list
 // while HSTS is on and the file is there (the module skips a missing one), and the PSL authority
 // while any PSL gate is on -- read from the module's own ini, as it reads them. Twin of
-// pfb_unbound.py's _reload_resident_files().
-function pfb_unbound_py_resident_files(): array {
+// pfb_unbound.py's _reload_resident_files(). A missing ini means every switch off, as the module
+// starts without one; NULL when the ini is there but yields no [MAIN] section (empty, unreadable or
+// unparsable): the running module keeps the switches it read at start, so its files cannot be named.
+function pfb_unbound_py_resident_files(): ?array {
 	global $pfb;
 
 	$conf = (string) ($pfb['unbound_py_conf'] ?? '');
-	$ini = ($conf === '') ? FALSE : @parse_ini_file($conf, TRUE, INI_SCANNER_RAW);
-	$main = (is_array($ini) && is_array($ini['MAIN'] ?? NULL)) ? $ini['MAIN'] : array();
+	$main = array();
+	if ($conf !== '' && file_exists($conf)) {
+		$ini = @parse_ini_file($conf, TRUE, INI_SCANNER_RAW);
+		if (!is_array($ini) || !is_array($ini['MAIN'] ?? NULL)) {
+			return NULL;
+		}
+		$main = $ini['MAIN'];
+	}
 	$on = static function (string $key) use ($main): bool {
 		return in_array(strtolower(trim((string) ($main[$key] ?? ''))), array('1', 'yes', 'true', 'on'), TRUE);
 	};
@@ -16412,7 +16420,8 @@ function pfb_unbound_py_resident_files(): array {
 // ABP rule, else PFB_UNBOUND_PY_BYTES_PER_ENTRY; an unterminated last line is a line, and a
 // line over PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES is not classified (its bytes are in the file size).
 // A retired inline TOP1M list (an older manifest) is charged per name instead of the sidecar. NULL
-// when the manifest or a file cannot be read (an unset path, '', is one that cannot be read).
+// when the manifest or a file cannot be read (an unset path, '', is one that cannot be read), or when
+// pfb_unbound_py_resident_files() cannot name the resident files.
 // Known limit: a name listed by several feeds is charged once per file, though the build keeps it
 // once, so overlapping feeds are over-charged (four feeds of the same names cost four times one).
 // The swap gate may over-charge, since its decline only sends the update to the restart, which
@@ -16424,8 +16433,11 @@ function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
 		return NULL;
 	}
 
-	$paths = array_values(array_unique(array_merge(pfb_unbound_py_manifest_raw_paths($manifest_path),
-		pfb_unbound_py_resident_files())));
+	$resident = pfb_unbound_py_resident_files();
+	if ($resident === NULL) {
+		return NULL;
+	}
+	$paths = array_values(array_unique(array_merge(pfb_unbound_py_manifest_raw_paths($manifest_path), $resident)));
 	$charged = 0;
 	$config = is_array($manifest['config'] ?? NULL) ? $manifest['config'] : [];
 	if (($config['top1m_enabled'] ?? FALSE) === TRUE) {
