@@ -444,8 +444,8 @@ const PFB_RESYNC_START_TICK_US = 100000;
  * (pfb_pkg_operation(); '' for none), so the hooks fire once in that Update with PFB_POST_INSTALL=1 (the apply of a switched-off
  * package builds nothing and fires none, #4587). A Core that is not answering
  * yet, answers `unavailable` (starting) or `conflict` (its own due Update runs) is asked again, $sleep apart, up to
- * PFB_RESYNC_START_TRIES times: never minutes, `pkg` waits on it. With $sleep NULL (no install, issue #5051) it is asked once. The change is marked pending first, so an admitted Update that
- * dies before its apply leaves it for the next one. NULL once Core started the Update; otherwise why not, as one line, and the
+ * PFB_RESYNC_START_TRIES times: never minutes, `pkg` waits on it. With $sleep NULL (no install, issue #5051) it is asked once.
+ * The change is marked pending first, so an admitted Update that dies before its apply leaves it for the next one. NULL once Core started the Update; otherwise why not, as one line, and the
  * lifecycle, when there is one, is recorded for Core's next apply (pfb_resync_lifecycle_record()). No PHP pass applies the
  * change.
  *
@@ -13245,7 +13245,7 @@ function dnsbl_save_stats(): bool {
 
 /**
  * Issue #4454: the list scripts Core keeps, name => built-in, or NULL when Core did not answer. With $sleep, a Core that is not
- * answering yet (still starting) is asked again, PFB_RESYNC_START_TRIES times in all, as the package resync asks for its Update.
+ * answering yet (still starting) is asked again, PFB_RESYNC_START_TRIES times in all, as an install's package resync asks for its Update.
  */
 function pfb_list_scripts_core(?callable $call = NULL, ?callable $sleep = NULL): ?array {
 	$call ??= 'pfb_core_call';
@@ -13297,7 +13297,7 @@ function pfb_list_script_options(string $prefix, ?array $scripts, array $row): a
  * answered late) sends each to Core (SaveListScript) and removes it, with every copy 4.0 shadowed, so it moves once. A name Core
  * already keeps is never sent again: the files go only when Core's copy has the content of the one 4.0 ran; one saved meanwhile is
  * a conflict, left to the next run. A file with other content, or one Core does not take (no UTF-8, a built-in's name), stays,
- * logged by the resync (a $sleep given) and retried quietly by the maintenance.
+ * logged by an install's resync (a $sleep given) and retried quietly by the maintenance.
  */
 function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL, array $dirs = PFB_LIST_SCRIPT_IMPORT_DIRS): void {
 	$call ??= 'pfb_core_call';
@@ -13330,7 +13330,7 @@ function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL
 		if ($failure === NULL) {
 			array_map(static fn (string $path): bool => @unlink($path), $paths);
 			pfb_logger("\n[ pfB List Script ] '{$logged}' {$done}\n", 1);
-		} elseif ($sleep !== NULL) {	// the resync says so; the quarter-hour retry stays quiet
+		} elseif ($sleep !== NULL) {	// an install's resync says so; the quarter-hour retry stays quiet
 			pfb_logger("\n[ pfB List Script ] '{$logged}' stays: pfBlockerNG Core did not take it ({$failure})\n", 2);
 		}
 	}
