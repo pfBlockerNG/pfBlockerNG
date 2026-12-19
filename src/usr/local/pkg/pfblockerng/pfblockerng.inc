@@ -1825,6 +1825,17 @@ function pfb_idn_to_ascii_wildcard(string $host): string {
 }
 
 
+// Convert untrusted text to UTF-8 from the fixed encoding allow-list.
+// NULL (caller skips the item) on an embedded NUL byte or when no listed encoding matches.
+function pfb_to_utf8(string $s): ?string {
+	if (str_contains($s, "\0")) {
+		return NULL;
+	}
+	$enc = mb_detect_encoding($s, 'UTF-8, ASCII, ISO-8859-1', TRUE);
+	return $enc === FALSE ? NULL : mb_convert_encoding($s, 'UTF-8', $enc);
+}
+
+
 
 /**
  * The folders a file:// feed may sit directly in (issue #3975): the fixed ones, then the real path of the database folder when it
@@ -5212,7 +5223,9 @@ function pfb_core_table_line_entry(string $line): ?string {
 
 /** The lines of the text area $stored64 (base64) as pfb_text_area_decode() splits them: sanitized, blank ones included. @return list<string> */
 function pfb_core_table_text_lines(string $stored64): array {
-	$text = rtrim(pfb_sanitize_text_area((string) base64_decode($stored64)), "\n");
+	$decoded = (string) base64_decode($stored64);
+	pfb_text_area_log_nul_rows($decoded);
+	$text = rtrim(pfb_sanitize_text_area($decoded), "\n");
 	return $text === '' ? [] : explode("\n", $text);
 }
 
@@ -9210,6 +9223,10 @@ function pfb_b64_text(?string $value): string {
  * same way, so Unicode-whitespace stripping may not apply for that call.
  */
 function pfb_sanitize_text(string $text): string {
+	// An embedded NUL is never typed text: the scalar is the item, so fail closed.
+	if (str_contains($text, "\0")) {
+		return '';
+	}
 	// issue #1797 (A6): browser-fed input is UTF-8 by construction; the old
 	// mb_detect_encoding() recovery could never fail (every byte sequence is
 	// valid ISO-8859-1) and only manufactured mojibake. Scrub deterministically
@@ -9225,6 +9242,15 @@ function pfb_sanitize_text(string $text): string {
 }
 
 
+// The sanitizer drops a stored row holding a NUL on every read, and the stored text is not rewritten. Such a drop changes
+// what the list enforces (a whitelist blocks more, a blocklist less), so each read that drops rows logs one line (count only).
+function pfb_text_area_log_nul_rows(string $decoded): void {
+	if (str_contains($decoded, "\0")) {
+		$dropped = count(array_filter(preg_split('/\r\n|\r|\n/', $decoded), static fn (string $row): bool => str_contains($row, "\0")));
+		pfb_logger(sprintf("\n[ pfB ] dropped %d stored list %s holding a NUL\n", $dropped, ($dropped === 1 ? 'row' : 'rows')), 2);
+	}
+}
+
 /**
  * Sanitize a multi-line textarea blob: converts legacy encodings to UTF-8,
  * normalizes CRLF/CR/LF line endings to LF, strips every \p{C} character
@@ -9234,7 +9260,9 @@ function pfb_sanitize_text(string $text): string {
  * Unicode-aware, so NBSP/ideographic
  * space/line-separator runs are stripped like ASCII space/tab, and a row of
  * only Unicode whitespace right-strips to '' same as an ASCII-blank row. Does
- * NOT drop blank lines; that is the caller's job (issue #1707). A
+ * NOT drop blank lines; that is the caller's job (issue #1707). Rows containing a NUL byte are
+ * dropped (never typed text; for a whitelist-style field that blocks more, for a blocklist-style
+ * field less; the hook editor refuses the save instead). A
  * pathological preg_replace() failure degrades to the unstripped input (or,
  * per line, the ASCII-rtrim'd line) instead of wiping rows or fatal-ing.
  * Under a pathological (~1M-char) whitespace run the guarded preg pass
@@ -9242,9 +9270,14 @@ function pfb_sanitize_text(string $text): string {
  * apply for that call.
  */
 function pfb_sanitize_text_area(string $text): string {
+	// An embedded NUL is never typed text: drop that whole row (fail closed) instead of stripping
+	// it. NUL/CR/LF are single bytes in UTF-8 and Latin-1, so the byte-level split precedes conversion.
+	if (str_contains($text, "\0")) {
+		$text = implode("\n", array_filter(preg_split('/\r\n|\r|\n/', $text),
+			static fn (string $row): bool => !str_contains($row, "\0")));
+	}
 	if (!mb_check_encoding($text, 'UTF-8')) {
-		$text = mb_convert_encoding($text, 'UTF-8',
-			mb_detect_encoding($text, 'UTF-8, ASCII, ISO-8859-1'));
+		$text = pfb_to_utf8($text) ?? mb_convert_encoding($text, 'UTF-8', 'UTF-8');
 	}
 	$text = str_replace(array("\r\n", "\r"), "\n", $text);
 	$text = pfb_preg_replace_safe('/[^\P{C}\t\n]+/u', '', $text);
@@ -9273,7 +9306,9 @@ function pfb_text_area_decode($text, $mode=FALSE, $type=TRUE, $idn=FALSE) {
 	}
 
 	// issue #1710/#1707: split on any line ending, drop whitespace-only rows, keep '0'.
-	$customlist = explode("\n", pfb_sanitize_text_area(base64_decode($text)));
+	$decoded = (string) base64_decode($text);
+	pfb_text_area_log_nul_rows($decoded);
+	$customlist = explode("\n", pfb_sanitize_text_area($decoded));
 	if (!empty($customlist)) {
 		foreach ($customlist as $line) {
 			$trimmed_line = trim($line);
@@ -9281,8 +9316,7 @@ function pfb_text_area_decode($text, $mode=FALSE, $type=TRUE, $idn=FALSE) {
 				if ($idn && !ctype_print($line)) {
 					$line_old = $line;
 					// Convert encodings to UTF-8
-					$line = mb_convert_encoding($line, 'UTF-8',
-						mb_detect_encoding($line, 'UTF-8, ASCII, ISO-8859-1'));
+					$line = pfb_to_utf8($line) ?? '';
 					if (strpos($line, '#') !== FALSE) {
 						$tmpline = preg_split('/(?=#)/', $line);
 						$tmpline[0] = pfb_idn_to_ascii_wildcard($tmpline[0]);

@@ -9264,6 +9264,29 @@ function pfb_edit_hooks_access(bool $allowed): ?string
 	return $allowed ? NULL : '/index.php';
 }
 
+/**
+ * The refusal the hook and list-script editors show for a posted script that holds a NUL byte, naming its lines (1-based,
+ * any line ending); NULL when the script holds none. A script is code: removing a line silently would change what it does.
+ */
+function pfb_script_nul_error(string $script): ?string
+{
+	if (!str_contains($script, "\0")) {
+		return NULL;
+	}
+	$lines = [];
+	foreach (preg_split('/\r\n|\r|\n/', $script) as $i => $row) {
+		if (str_contains($row, "\0")) {
+			$lines[] = $i + 1;
+		}
+	}
+	return sprintf(
+		count($lines) === 1
+			? gettext('The script has a NUL byte on line %s -- that line was removed from the editor. Review the script before saving again.')
+			: gettext('The script has NUL bytes on lines %s -- those lines were removed from the editor. Review the script before saving again.'),
+		implode(', ', $lines)
+	);
+}
+
 /** Preserve form values exactly; Form_Input/Form_Textarea escape at render. */
 function pfb_edit_hooks_form_value(mixed $value): mixed
 {
@@ -9498,7 +9521,8 @@ function pfb_lint_py_interpreter(string $content): string {
  * the three validators above. Sanitizes via the shared pfb_sanitize_text_area() (issue
  * #1723) helper first, the same idiom pfblockerng_dnsbl.php and
  * pfblockerng_edit_hooks.php's save handlers run at ingestion -- lint must judge what
- * save would persist, not the raw POST. $python/$sh/$timeout_bin/$coreDir default
+ * a list save would persist, not the raw POST (a hook or list script with a NUL is refused, not saved).
+ * $python/$sh/$timeout_bin/$coreDir default
  * to the live appliance's (null) and exist as parameters only so tests can substitute fixture
  * interpreters and a stand-in pfb-core.
  */

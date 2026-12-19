@@ -243,9 +243,12 @@ final class DnsProxyListenerSettingsTest extends TestCase
 		$this->assertSame([], $this->errors(['pfb_dns_doh_trusted' => $clean]));
 
 		// When the rest is not an address, it is rejected
-		$junk = pfb_sanitize_text("192.0.2.10 ev\x00il\u{202E}");
+		$junk = pfb_sanitize_text("192.0.2.10 ev\x07il\u{202E}");
 		$this->assertSame('192.0.2.10 evil', $junk);
 		$this->assertNotSame([], $this->errors(['pfb_dns_doh_trusted' => $junk]));
+
+		// A value with a NUL byte is never typed text: ingestion empties it instead of stripping it
+		$this->assertSame('', pfb_sanitize_text("192.0.2.10\x00 extra"));
 	}
 
 	/** @return array<string,array{string}> */

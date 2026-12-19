@@ -257,4 +257,9 @@ final class TextAreaDecodeTest extends TestCase
 			$this->assertSame(['a.com', 'b.com'], pfb_text_area_decode($in, true, false, true));
 		});
 	}
+
+	public function testStoredNulRowIsDropped(): void
+	{
+		$this->assertSame("a.com\nc.com\n", pfb_text_area_decode(self::rawEnc("a.com\nb\0ad.com\nc.com")));
+	}
 }
