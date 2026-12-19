@@ -35,7 +35,7 @@ final class GroupsListNameFieldsTest extends TestCase
 	#[DataProvider('storedNames')]
 	public function testEveryRowCarriesItsGroupsExactNameInAHiddenFieldNamedForItsIndex(string $name): void
 	{
-		$region = pfb_test_page_region(self::PAGE, '$aliasname_raw = $row[\'aliasname\'];', '</td>');
+		$region = pfb_test_page_region(self::PAGE, '$aliasname_raw = ', '</td>');
 
 		ob_start();
 		try {

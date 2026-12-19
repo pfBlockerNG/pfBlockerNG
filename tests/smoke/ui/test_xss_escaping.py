@@ -75,9 +75,7 @@ def _seeded_xss_dnsbl_log(smoke_vm: SmokeVM) -> Iterator[None]:
     hostile domain outranks pre-existing log noise into the Top-N.
     """
     vm = smoke_vm
-    log_dir = DNSBL_LOG.rsplit("/", 1)[0]
-    ensure = vm.ssh(f"mkdir -p {log_dir} && touch {DNSBL_LOG}", timeout=15)
-    assert ensure.returncode == 0, f"failed to ensure {DNSBL_LOG} exists: {ensure.stderr!r}"
+    helpers.ensure_core_log(vm, DNSBL_LOG)
 
     size_before = vm.ssh("stat", "-f", "%z", DNSBL_LOG, timeout=15)
     assert size_before.returncode == 0, f"failed to stat {DNSBL_LOG}: stderr={size_before.stderr!r}"
@@ -208,9 +206,7 @@ def _seeded_invalid_utf8_dnsbl_log(smoke_vm: SmokeVM) -> Iterator[None]:
     append runs in binary mode (see the fixture's module-level comment for why).
     """
     vm = smoke_vm
-    log_dir = DNSBL_LOG.rsplit("/", 1)[0]
-    ensure = vm.ssh(f"mkdir -p {log_dir} && touch {DNSBL_LOG}", timeout=15)
-    assert ensure.returncode == 0, f"failed to ensure {DNSBL_LOG} exists: {ensure.stderr!r}"
+    helpers.ensure_core_log(vm, DNSBL_LOG)
 
     size_before = vm.ssh("stat", "-f", "%z", DNSBL_LOG, timeout=15)
     assert size_before.returncode == 0, f"failed to stat {DNSBL_LOG}: stderr={size_before.stderr!r}"
@@ -405,6 +401,26 @@ def test_category_description_truncates_before_html_escaping(webui: WebUI, smoke
                 failures.append(f"{label} missing or split: expected {expected!r}")
 
         assert not failures, "truncation render failures:\n" + "\n".join(f"- {failure}" for failure in failures)
+    finally:
+        _del_rowid(vm, CFG_IPV4_FEEDS, rowid)
+
+
+def test_category_lists_a_group_without_a_description(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Issues #4382 and #4699: the Groups list shows a group without a description key; PHP logs no null argument."""
+    vm = smoke_vm
+    rowid = _free_rowid(vm, CFG_IPV4_FEEDS)
+    try:
+        _seed_custom_feed_row(vm, CFG_IPV4_FEEDS, rowid, "i4699nodescr", XSS_FEED_URL)
+        present, _ = helpers.config_get_state(vm, f"{CFG_IPV4_FEEDS}/{rowid}/description")
+        assert not present, "before-state: the group has no description key"
+
+        guard = PhpErrorLogGuard(vm)
+        guard.snapshot()
+        url = "/pfblockerng/pfblockerng_category.php?type=ipv4"
+        response = webui.get(url)
+        rendered = evaluate_render(url, response.status_code, response.text, ("Summary", "i4699nodescr"))
+        assert rendered.ok, f"Groups list GET: {rendered.detail}"
+        guard.assert_no_growth()
     finally:
         _del_rowid(vm, CFG_IPV4_FEEDS, rowid)
 
