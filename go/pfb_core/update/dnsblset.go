@@ -195,23 +195,22 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		}
 		out.Issues = append(publishIssues(feeds, refused, invalid, res.Dropped, ssRefused), unreadable...)
 		// A deny feed whose staged list is over a per-feed regex cap (staged before the caps, or while the feed permitted)
-		// serves none of its regex rules: the build leaves them out, and the admin is told why. Every query walks every
-		// regex rule served: a feed of very many is served whole, and the admin is told its cost once the snapshot that
-		// serves it is written.
+		// serves none of its regex rules: the build leaves them out. Every query walks every regex rule served: a feed of
+		// very many is served whole. The admin is told of both once the snapshot that serves the build is written.
 		refusedRegex, heavy := decider.RegexFeedReport(res.Set, settingBool(in.Settings["dns"], "regexCap"))
-		for _, over := range refusedRegex {
-			message := regexCapMessage(over)
-			fmt.Fprintf(cmp.Or(s.Log, io.Discard), "\n[ DNSBL ] %s: %s\n", over.Feed, message)
-			out.Issues = append(out.Issues, apply.Issue{Resource: "feed/dnsbl:" + over.Feed, Stage: "apply",
-				Code: "regex_cap_exceeded", Message: message})
-		}
 		if s.Snapshot != "" {
 			// Core serves the snapshot (#4303): a failed build is reported and keeps the file it had, which Core keeps serving.
 			if err := decider.WriteSnapshot(s.Snapshot, res.Set, in.Settings["dns"], policy); err != nil {
 				out.Issues = append(out.Issues, apply.Issue{Resource: "dnsbl/snapshot", Stage: "apply", Code: "dnsbl_snapshot_failed",
 					Message: "the DNSBL snapshot is not written, the previous one stays: " + oneLine(err)})
-				heavy = nil // the previous snapshot is served, not these rules
+				refusedRegex, heavy = nil, nil // the previous snapshot is served, not this build
 			}
+		}
+		for _, over := range refusedRegex {
+			message := regexCapMessage(over)
+			fmt.Fprintf(cmp.Or(s.Log, io.Discard), "\n[ DNSBL ] %s: %s\n", over.Feed, message)
+			out.Issues = append(out.Issues, apply.Issue{Resource: "feed/dnsbl:" + over.Feed, Stage: "apply",
+				Code: "regex_cap_exceeded", Message: message})
 		}
 		for _, load := range heavy {
 			message := fmt.Sprintf("%d regex rules of %d instructions are served; over %d rules or %d instructions, every DNS "+
