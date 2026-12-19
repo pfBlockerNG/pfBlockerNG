@@ -53,8 +53,8 @@
 //	                    must be absolute, clean, valid UTF-8 and hold no control character
 //	--db-dir, --geoip-dir, --cc-dir, --log-dir, --asn-table PATH
 //	                    the loop's folders: the package's database folder, the GeoIP share, its country folder, the log
-//	                    folder, and the ASN choices file. Without --log-dir Core writes no log file: its logs are lines of its stderr
-//	                    (#5010). --db-dir also holds
+//	                    folder, and the ASN choices file. Without --log-dir Core's logs are lines of its stderr (#5010), but for
+//	                    update.log in --state-dir and maxmind_ver, which is then in --geoip-dir. --db-dir also holds
 //	                    the DNS statistics (#4449): the databases pfB-DNS counts into, which the DNS statistics methods
 //	                    (GetDNSBLStats, GetResolverStats, ValidateClientEpochs, ClearDNSCounters, SaveDNSBLStats,
 //	                    MetricsClientReconcile) serve; without it those methods are not served
@@ -267,7 +267,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl.Func("db-dir", "the package's database folder the Update loop builds in (an absolute path)", absolutePath(&dbDir))
 	fl.Func("geoip-dir", "the GeoIP share the Update loop converts into (an absolute path)", absolutePath(&geoipDir))
 	fl.Func("cc-dir", "the GeoIP country folder (an absolute path; default: cc in --geoip-dir)", absolutePath(&ccDir))
-	fl.Func("log-dir", "Core's log folder (an absolute path); without it Core's logs are lines of its stderr", absolutePath(&logDir))
+	fl.Func("log-dir", "Core's log folder (an absolute path)", absolutePath(&logDir))
 	fl.Func("asn-table", "the ASN choices file the Update loop writes (an absolute path)", absolutePath(&asnTable))
 	fl.Func("run-hooks", "run the pre or post hooks once and exit", func(v string) error {
 		if v != "pre" && v != "post" {
