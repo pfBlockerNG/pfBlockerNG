@@ -1311,7 +1311,10 @@ Privileged. Issue #4449: the widget, the Alerts page, the metrics job and every 
 and the Update and the client-IP setting save them, through Core, never opening the databases. Rows come as the databases hold
 them, keyed by column name. A database that does not exist yet reads as empty and is not created by a read; one Core creates is in
 WAL mode. The detail tables grow with every client and query dimension, so a read
-carries them only with `detail` `true`: the metrics job's read; the dashboard's reads carry `[]`.
+carries them only with `detail` `true`: the metrics job's read; the dashboard's reads carry `[]`. A detail read carries at
+most 20000 rows of each detail table (`dns_metric_blocks`, `dns_metric_queries`): past that it answers `unavailable` naming the
+table, until the DNSBL statistics are cleared; the read without `detail` still answers. Core logs the refusal once per
+table per episode: again only after a read of that table has fit, or once more after Core restarts.
 
 | Field | Meaning |
 | --- | --- |
