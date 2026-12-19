@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_e2e
 
 DNSBL_PAGE = "/pfblockerng/pfblockerng_dnsbl.php"
-_DOH_LIST = "installedpackages/pfblockerngsafesearch/safesearch_doh_list"
+_DOH_LIST = helpers.CFG_SAFESEARCH_DOH_LIST
 
 
 def _doh_list_undefined_key_count(vm: SmokeVM) -> int:

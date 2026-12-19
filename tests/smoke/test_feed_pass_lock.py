@@ -47,7 +47,7 @@ _STOP = "/tmp/pfb_smoke_lock_stop"
 # Since #4260 the cron verb is Core's `manual` Update; since the cutover (#3977) its program is the Outpost apply,
 # which takes the same lock as its `apply` pass (pfb_outpost_apply()).
 _SKIP_LINE = "Feed pass [ apply ] skipped -- another pfBlockerNG feed pass is running"
-# A section every proceeding sync pass logs, whether pfBlockerNG is on (UPDATE PROCESS START) or off (Saving).
+# A section every proceeding apply pass logs, whether pfBlockerNG is on or off.
 _START_LINE = "===[  Aliastables / Rules  ]"
 
 # The CLI contract for a deferred pass (5a19a2ef, issue #2945): PFB_EXIT_LOCKED for a deferral, 0 for a completed

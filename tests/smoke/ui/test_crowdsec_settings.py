@@ -9,7 +9,7 @@ Marker ``ui_e2e``: a new page, driven through the real webConfigurator form (CSR
   key; turning it off has Core stop it, and an empty key field keeps the stored key. pfBlockerNG's master enable off
   keeps it off.
 * Issues #4139, #3977: the save starts the Update that applies it, which leaves nothing pending, and the General save of
-  pfBlockerNG's master enable has Core stop the bouncer, without an Update.
+  pfBlockerNG's master enable has Core stop the bouncer at once, not through the Update it starts.
 """
 
 from __future__ import annotations
@@ -23,11 +23,12 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from .. import helpers
+from ..ha_policy import emit, php_json
 from ..test_smoke_core_api import await_core_up
 from .render_oracle import input_errors_block
 from .test_dns_readonly_save import _grant_readonly, _operator_ui, _write_state
 from .test_general_scoped_operator import _create_scoped_user, _delete_scoped_user
-from .test_update_core_progress import HELD_SALVAGE_S, held_update, package_enabled
+from .test_update_core_progress import HELD_SALVAGE_S, _wait_no_update_running, held_update, package_enabled
 from .webui import looks_like_login_page, scrape_form_fields
 
 if TYPE_CHECKING:
@@ -229,22 +230,11 @@ def test_with_pfblockerng_off_the_save_stores_the_settings_but_starts_nothing(
     assert not _running(vm), "pfBlockerNG off: Core runs no bouncer"
 
 
-def _pending(vm: helpers.SmokeVM) -> bool:
-    """``pfb_pending_changes()``: the marker file stays after an apply (#3481), so its presence says nothing."""
-    result = helpers.php_eval(
-        vm,
-        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\npfb_global();\n"
-        "echo '<<<PENDING=' . (pfb_pending_changes() ? 'yes' : 'no') . '>>>';",
-    )
-    found = re.search(r"<<<PENDING=(yes|no)>>>", result.stdout)
-    assert found, f"pfb_pending_changes() printed no answer: {result.stdout!r} {result.stderr!r}"
-    return found.group(1) == "yes"
-
-
 def test_a_policy_save_leaves_nothing_pending(webui: WebUI, crowdsec: helpers.SmokeVM) -> None:
     """The save starts an ``apply`` Update (#3977), and once that has ended no change waits for another one."""
     vm = crowdsec
     helpers.set_package_enabled(vm, True)
+    _wait_no_update_running(webui)  # the save of the test before this one starts an Update too
     before = helpers.core_update_view(vm)["update"]
 
     _save(webui, {"enable": "on", "lapi_url": LAPI, "api_key": f"smoke4139-{uuid.uuid4().hex}"})
@@ -252,7 +242,10 @@ def test_a_policy_save_leaves_nothing_pending(webui: WebUI, crowdsec: helpers.Sm
     assert helpers.config_get(vm, f"{SECTION}/enable") == "on", "vacuity guard: a policy setting changed"
     update = helpers.await_core_update_end(vm, before=before)["update"]
     assert (update["trigger"], update["result"]) == ("apply", "success"), f"the save's Update is {update}"
-    assert not _pending(vm), "the save's own Update applied it: nothing waits for another"
+    # The marker file stays after an apply (#3481): only the package's own check says whether a change waits
+    assert php_json(vm, emit("pfb_pending_changes()")) is False, (
+        "the save's own Update applied it: nothing waits for another"
+    )
 
 
 def test_turning_pfblockerng_off_on_the_general_page_stops_the_bouncer_at_once(

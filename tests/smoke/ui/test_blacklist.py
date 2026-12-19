@@ -199,7 +199,7 @@ def _provider_selected(vm: helpers.SmokeVM, xml: str = PROVIDER_XML) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# 1) Settings select toggle -- blacklist_logging (enabled <-> disabled).
+# 1) Settings select toggle -- blacklist_logging (disabled_log <-> disabled).
 #    A pure write_config() select on the SAVE path; branch coverage drives BOTH
 #    values and the transition proves each POST caused the change. Driven with a
 #    controlled payload so the scrape can't disturb blacklist_selected / item.

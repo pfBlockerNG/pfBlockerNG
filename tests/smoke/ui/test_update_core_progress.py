@@ -189,6 +189,7 @@ def test_run_now_is_followed_to_its_end_and_a_second_run_is_refused(
         f"  expected to contain: {APPLY_BANNER!r}\n"
         f"  actual tail: {log[-600:]!r}"
     )
+    assert log == helpers.core_update_log(smoke_vm), "the poll must give the Update's whole log, to its last line"
     assert last["running"] is False
     assert last["update"]["result"] == "success", f"the Update did not succeed: {last['update']!r}"
     assert last["update"]["startedAt"] == started_at, "the followed Update must be the one that was started"
