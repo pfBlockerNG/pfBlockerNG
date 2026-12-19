@@ -37,8 +37,8 @@ func (u *updater) lastUpdated() {
 }
 
 // lastUpdatedSummary is one summary of the feeds names in dir. A feed with no valid stamp shows its copy's modification
-// time, marked "(file time)", or "none yet" first when it has no copy; a stamp set where no change was seen reads
-// "since <time>".
+// time, marked "(file time)", one with only its parsed lists (put back after a reboot, issue #5002) theirs, and one with neither
+// "none yet", first; a stamp set where no change was seen reads "since <time>".
 func lastUpdatedSummary(head, dir string, names []string, zone *time.Location) string {
 	type row struct {
 		name, changed, lastMod string
@@ -63,6 +63,11 @@ func lastUpdatedSummary(head, dir string, names []string, zone *time.Location) s
 				if n, err := strconv.ParseInt(strings.TrimSpace(string(text)), 10, 64); err == nil && n > 0 {
 					r.lastMod = at(n)
 				}
+			}
+		} else if lists, _ := filepath.Glob(filepath.Join(dir, name+".parsed.*")); len(lists) > 0 {
+			if info, err := os.Stat(lists[0]); err == nil {
+				r.at = info.ModTime().Unix()
+				r.changed = at(r.at) + " (file time)"
 			}
 		}
 		rows = append(rows, r)

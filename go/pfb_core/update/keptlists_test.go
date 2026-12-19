@@ -7,9 +7,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
@@ -74,7 +76,7 @@ func TestListsThatCannotBeKeptAreReportedAndTheUpdateGoesOn(t *testing.T) {
 	issues, _ := json.Marshal(fx.request(t)["issues"])
 	for _, resource := range []string{"dnsbl/feeds", "ip-set/feeds"} {
 		if !strings.Contains(string(issues), `"resource":"`+resource+`"`) {
-			t.Errorf("issues = %s, want one of %s", issues, resource)
+			t.Errorf("issues = %s, want %s among them", issues, resource)
 		}
 	}
 }
@@ -103,6 +105,9 @@ func TestADamagedCopyCostsItsOwnFeedAlone(t *testing.T) {
 	fx.reboot(t)
 	fx.down("A", "D", "E")
 	fx.update(t, manual())
+	if ids, err := fx.storeOf().IDs(dnsbl.FeedPrefix); err != nil || !slices.Equal(ids, []string{dnsbl.FeedPrefix + "E"}) {
+		t.Errorf("DNSBL feeds published = %q, %v; want E alone", ids, err)
+	}
 	fx.want(t, dnsbl.FeedPrefix+"E", "more.example")
 	fx.want(t, "ip-set/Abuse/ipv4", "93.184.217.1")
 	if issues, _ := json.Marshal(fx.request(t)["issues"]); strings.Count(string(issues), `"code":"feed_lists_not_kept"`) != 2 {
@@ -119,9 +124,13 @@ func TestAFeedPastTheRetryCapIsFetchedAgainOnceItsServerIsBack(t *testing.T) {
 	fx.update(t, manual())
 	fx.reboot(t)
 	fx.down("A", "D")
+	marker := filepath.Join(fx.db, "original", "A_v4.fail")
 	fx.update(t, manual())
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("A's fail marker after its first failure: %v, want it there", err)
+	}
 	fx.update(t, manual())
-	if _, err := os.Stat(filepath.Join(fx.db, "original", "A_v4.fail")); !os.IsNotExist(err) {
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("A's fail marker: %v, want none past the retry cap", err)
 	}
 	fx.want(t, "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1")
@@ -275,5 +284,53 @@ func TestTheDNSBLListsAreKeptBeforeTheIPFeedsRun(t *testing.T) {
 	fx.update(t, manual())
 	if kept != nil {
 		t.Errorf("D's copy while an IP feed is fetched: %v, want it written", kept)
+	}
+}
+
+// WHEN a feed is disabled and another cannot be fetched after a reboot
+// THEN the disabled one leaves the blocklists and its copy goes, while the failed one stays.
+func TestADisabledFeedIsNotPutBack(t *testing.T) {
+	fx := newLostListsFixture(t)
+	fx.update(t, manual())
+	for _, id := range []string{"feeds/ipv4", "feeds/dnsbl"} {
+		fx.settings[id]["groups"].([]any)[0].(map[string]any)["feeds"].([]any)[0].(map[string]any)["state"] = "disabled"
+	}
+	fx.reply(t)
+	fx.reboot(t)
+	fx.down("A", "B", "D", "E")
+	fx.update(t, manual())
+	fx.want(t, "ip-set/Abuse/ipv4", "93.184.217.1")
+	if ids, err := fx.storeOf().IDs(dnsbl.FeedPrefix); err != nil || !slices.Equal(ids, []string{dnsbl.FeedPrefix + "E"}) {
+		t.Errorf("DNSBL feeds published = %q, %v; want E alone", ids, err)
+	}
+	for _, list := range []string{"ip/A_v4.parsed.ip", "dnsbl/D.parsed.ndjson"} {
+		if _, err := os.Stat(filepath.Join(fx.state, "lists", list)); !os.IsNotExist(err) {
+			t.Errorf("the copy %s of a disabled feed: %v, want it gone", list, err)
+		}
+	}
+}
+
+// WHEN a feed put back after a reboot cannot be fetched
+// THEN the closing report dates it by its list, and does not say that it has none yet.
+func TestTheClosingReportDatesAFeedPutBack(t *testing.T) {
+	fx := newLostListsFixture(t)
+	fx.update(t, manual())
+	when := time.Unix(1_000_000_000, 0)
+	for _, list := range []string{"original/A_v4.parsed.ip", "dnsbl/D.parsed.ndjson"} {
+		if err := os.Chtimes(filepath.Join(fx.db, list), when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fx.update(t, manual())
+	fx.reboot(t)
+	fx.down("A", "D")
+	fx.update(t, manual())
+	log := logText(t, fx.log)
+	log = log[strings.LastIndex(log, "[ IPv4/6 Last Updated"):]
+	for _, name := range []string{"A_v4", "D"} {
+		row := regexp.MustCompile(`(?m)^` + name + ` +.*$`).FindString(log)
+		if !strings.Contains(row, when.Format(time.DateTime)+" (file time)") {
+			t.Errorf("the report's row of %s = %q, want its list's time", name, row)
+		}
 	}
 }

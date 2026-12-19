@@ -3927,7 +3927,10 @@ def reset_pfb_baseline(vm: SmokeVM, *, timeout: float = 300.0) -> None:
         for verb in ("clearip", "cleardnsbl"):
             cleared = vm.ssh(PHP_BIN, PFB_CLI, verb, timeout=120.0)
             if cleared.returncode != 0:
-                why = vm.ssh("/usr/bin/tail", "-n", "20", "/var/log/pfblockerng/pfblockerng.log").stdout
+                try:
+                    why = vm.ssh("/usr/bin/tail", "-n", "20", "/var/log/pfblockerng/pfblockerng.log").stdout
+                except Exception as exc:  # noqa: BLE001 -- the clear's failure is what to report
+                    why = f"<unreadable: {exc}>"
                 raise RuntimeError(
                     f"reset_pfb_baseline {verb} failed: rc={cleared.returncode} stderr={cleared.stderr!r}, log: {why}"
                 )
