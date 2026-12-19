@@ -315,6 +315,8 @@ $pfb['unbound_py_zone'] = '/var/unbound/pfb_py_zone.txt';
 $pfb['unbound_py_ss']	= '/var/unbound/pfb_py_ss.txt';
 $pfb['unbound_py_hsts']	= '/var/unbound/pfb_py_hsts.txt';	// SHIPPED file re-staged by dnsbl_cache_stage() cp -f; fingerprinted so a package update ships a new list and triggers a zero-downtime reload
 $pfb['unbound_py_psl']	= '/var/unbound/dnsbl_psl';	// SHIPPED PSL authority, staged/fingerprinted exactly like unbound_py_hsts above
+$pfb['unbound_py_hsts_src']	= '/usr/local/pkg/pfblockerng/pfb_py_hsts.txt';	// the shipped copies 'dnsbl_cache stage' copies to the two above
+$pfb['unbound_py_psl_src']	= '/usr/local/pkg/pfblockerng/dnsbl_psl';
 $pfb['unbound_py_count']= '/var/unbound/pfb_py_count';
 $pfb['unbound_py_module_src']= array('/usr/local/pkg/pfblockerng/pfb_unbound.py', '/usr/local/pkg/pfblockerng/pfb_dnsbl_regex_rules.py');	// issue #3125: SHIPPED code pair, in this order -- see pfb_unbound_py_module_fingerprint()
 $pfb['unbound_py_module_applied']= '/var/unbound/pfb_py_module.applied';	// issue #3125: python-written fingerprint of the staged pair at init
@@ -379,6 +381,8 @@ const PFB_UNBOUND_PY_BYTES_PER_ENTRY = 320;
 const PFB_UNBOUND_PY_BYTES_PER_ABP_LINE = 828;
 const PFB_UNBOUND_PY_RAM_HEADROOM_BYTES = 64 * 1024 * 1024;
 const PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES = 65536;
+// The most lines pfb_unbound_py_distinct_lines_bytes() keeps in its hash set (about 20 MiB of PHP).
+const PFB_UNBOUND_PY_DISTINCT_SAMPLE = 262144;
 
 // ABP element-hiding (cosmetic) markers, AdGuard's extended ones included (issue #4272); twin of
 // pfb_unbound.py's _DNSBL_ELEMENT_HIDING_MARKERS.
@@ -16782,20 +16786,27 @@ function pfb_unbound_py_abp_line_is_built(string $line): bool {
 // The shipped files the next build reads besides the manifest -- the HSTS list
 // while HSTS is on and the file is there (the module skips a missing one), and the PSL authority
 // while any PSL gate is on -- read from the module's own ini, as it reads them. Twin of
-// pfb_unbound.py's _reload_resident_files(). A missing ini means every switch off, as the module
-// starts without one; NULL when the ini is there but yields no [MAIN] section (empty, unreadable or
-// unparsable): the running module keeps the switches it read at start, so its files cannot be named.
-function pfb_unbound_py_resident_files(): ?array {
+// pfb_unbound.py's _reload_resident_files(). With $main, the ini's [MAIN] switches before the pass
+// writes them (pfb_unbound_py_resident_switches()), the files are the shipped copies the pass then
+// stages over the staged ones ('dnsbl_cache stage'), or the staged ones where none is shipped.
+// Without $main, the switches come from the module's ini: a missing ini means every switch off, as
+// the module starts without one; NULL when the ini is there but yields no [MAIN] section (empty,
+// unreadable or unparsable): the running module keeps the switches it read at start, so its files
+// cannot be named.
+function pfb_unbound_py_resident_files(?array $main = NULL): ?array {
 	global $pfb;
 
-	$conf = (string) ($pfb['unbound_py_conf'] ?? '');
-	$main = array();
-	if ($conf !== '' && file_exists($conf)) {
-		$ini = @parse_ini_file($conf, TRUE, INI_SCANNER_RAW);
-		if (!is_array($ini) || !is_array($ini['MAIN'] ?? NULL)) {
-			return NULL;
+	$staging = ($main !== NULL);
+	if (!$staging) {
+		$conf = (string) ($pfb['unbound_py_conf'] ?? '');
+		$main = array();
+		if ($conf !== '' && file_exists($conf)) {
+			$ini = @parse_ini_file($conf, TRUE, INI_SCANNER_RAW);
+			if (!is_array($ini) || !is_array($ini['MAIN'] ?? NULL)) {
+				return NULL;
+			}
+			$main = $ini['MAIN'];
 		}
-		$main = $ini['MAIN'];
 	}
 	$on = static function (string $key) use ($main): bool {
 		return in_array(strtolower(trim((string) ($main[$key] ?? ''))), array('1', 'yes', 'true', 'on'), TRUE);
@@ -16803,14 +16814,18 @@ function pfb_unbound_py_resident_files(): ?array {
 	$policy = static function (string $key) use ($main): bool {
 		return in_array(strtolower(trim((string) ($main[$key] ?? ''))), array('ignore', 'apex'), TRUE);
 	};
+	$file = static function (string $key) use ($pfb, $staging): string {
+		$shipped = (string) ($pfb["{$key}_src"] ?? '');
+		return ($staging && $shipped !== '' && is_file($shipped)) ? $shipped : (string) ($pfb[$key] ?? '');
+	};
 
 	$files = array();
-	$hsts = (string) ($pfb['unbound_py_hsts'] ?? '');
+	$hsts = $file('unbound_py_hsts');
 	if ($on('python_hsts') && $hsts !== '' && is_file($hsts)) {
 		$files[] = $hsts;
 	}
 	if ($on('python_tld_wildcard') || $on('tld_allow') || $policy('psl_feed_private_policy') || $policy('psl_feed_icann_policy')) {
-		$files[] = (string) ($pfb['unbound_py_psl'] ?? '');
+		$files[] = $file('unbound_py_psl');
 	}
 	return $files;
 }
@@ -16883,6 +16898,134 @@ function pfb_unbound_py_incoming_bytes(string $manifest_path): ?int {
 		$charged += max($lines, $size);
 	}
 	return $charged;
+}
+
+
+// An overlap-free estimate of what the build holds from $paths: each distinct line once, at the charge
+// of a line the build surely keeps -- PFB_UNBOUND_PY_BYTES_PER_ENTRY for a plain line, and
+// PFB_UNBOUND_PY_BYTES_PER_ABP_LINE for an ABP rule of the shape parse_abp() always builds ('||host^',
+// '@@||host^', '.host^', each also with '$important'; two or more labels, a letter, a last label that is
+// not a number), and PFB_UNBOUND_PY_BYTES_PER_ENTRY for a regex rule ('/re/', '@@/re/', either with
+// '$important') whose pattern the resolver's admission rules admit (pfb_unbound_py_admitted_regex()), as
+// the swap gate charges each admitted regex. Other ABP lines, regex rules the rules refuse or cannot
+// judge, ABP lines of the $plain_only files (allow feeds), blank lines and lines over
+// PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES cost nothing. Above 4 B a line for PFB_UNBOUND_PY_DISTINCT_SAMPLE
+// lines, a seeded 1-in-$step hash sample is scaled up and lowered by four standard errors.
+// NULL when a path is not a readable file.
+function pfb_unbound_py_distinct_lines_bytes(array $paths, array $plain_only = array()): ?int {
+	$bytes = 0;
+	foreach ($paths as $path) {
+		$size = is_file($path) ? @filesize($path) : FALSE;
+		if ($size === FALSE) {
+			return NULL;
+		}
+		$bytes += $size;
+	}
+	$step = intdiv($bytes, 4 * PFB_UNBOUND_PY_DISTINCT_SAMPLE) + 1;
+	$seed = random_int(0, PHP_INT_MAX);
+
+	$seen = $regex = array();
+	$classify = PFB_UNBOUND_PY_LINE_CLASSIFY_BYTES;
+	foreach ($paths as $path) {
+		$fh = @fopen($path, 'rb');
+		if ($fh === FALSE) {
+			return NULL;
+		}
+		$abp_charged = !in_array($path, $plain_only, TRUE);
+		$at_start = TRUE;
+		while (($piece = fgets($fh, $classify + 1)) !== FALSE) {
+			$ends = str_ends_with($piece, "\n");
+			// trim() set = Python's bytes.strip(), as pfb_unbound_py_incoming_bytes() classifies.
+			$text = $at_start ? trim($piece, " \t\n\r\x0B\x0C") : '';
+			$at_start = $ends;
+			if ($text === '' || (!$ends && strlen($piece) >= $classify)) {
+				continue;
+			}
+			$key = unpack('q', hash('xxh3', $text, TRUE, array('seed' => $seed)))[1];
+			if ($key % $step !== 0) {
+				continue;
+			}
+			// Narrower than pfb_unbound_py_abp_line_is_built() (which over-charges for the swap gate): a refusal
+			// charges only the ABP shapes the build surely keeps.
+			if (!pfb_dnsbl_is_abp_rule_line($text)) {
+				$seen[$key] = PFB_UNBOUND_PY_BYTES_PER_ENTRY;
+				continue;
+			}
+			if (!$abp_charged) {
+				continue;
+			}
+			$rule = str_ends_with($text, '^$important') ? substr($text, 0, -strlen('$important')) : $text;
+			if (preg_match('/^(?:(?:@@)?\|\||\.)(?=[^^]{1,253}\^$)(?=[^^]*[A-Za-z])'
+			    . '(?![^^]*\.(?:[0-9]+|0[xX][0-9A-Fa-f]*)\.?\^$)(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.)+'
+			    . '[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.?\^$/D', $rule) === 1) {
+				$seen[$key] = PFB_UNBOUND_PY_BYTES_PER_ABP_LINE;
+			} elseif (preg_match('/^(?:@@)?\/(.+)\/(?:\$important)?$/sD', $text, $match) === 1) {
+				$regex[$key] = $match[1];
+			}
+		}
+		$ok = feof($fh);
+		fclose($fh);
+		if (!$ok) {
+			return NULL;
+		}
+	}
+
+	foreach (pfb_unbound_py_admitted_regex($regex) as $key) {
+		$seen[$key] = PFB_UNBOUND_PY_BYTES_PER_ENTRY;
+	}
+	$charged = array_sum($seen);
+	if ($step === 1) {
+		return $charged;
+	}
+	return (int) max(0, $step * $charged * (1 - 4 / sqrt(max(count($seen), 1))));
+}
+
+
+// The keys of the $patterns (key => regex rule pattern) the resolver's admission rules admit, judged by
+// pfb_dnsbl_regex_rules.py through pfb_dnsbl_regex_validation_errors() with this pass's length-cap
+// setting. A pattern with a character outside '!'..'~' is refused, as the rules refuse it (the probe
+// would strip one at an edge and judge the rest); one holding '#', which the probe reads as a
+// description marker, is not admitted; and none is when the probe cannot run: the caller's figure
+// must stay a lower bound.
+function pfb_unbound_py_admitted_regex(array $patterns): array {
+	global $pfb;
+
+	$judged = array_filter($patterns, static fn(string $pattern): bool =>
+	    preg_match('/^[!-~]+$/D', $pattern) === 1 && !str_contains($pattern, '#'));
+	if ($judged === array()) {
+		return array();
+	}
+	$keys = array_keys($judged);
+	$errors = pfb_dnsbl_regex_validation_errors(implode("\n", $judged) . "\n", (string) ($pfb['python'] ?? PFB_PYTHON_WRAPPER),
+	    ($pfb['dnsbl_regex_cap'] ?? NULL) === PfbToggle::On, (string) ($pfb['timeout'] ?? '/usr/bin/timeout'));
+	$refused = array();
+	foreach ($errors as $error) {
+		if (preg_match('/^line ([0-9]+): /', $error, $match) !== 1) {
+			return array();
+		}
+		$refused[(int) $match[1] - 1] = TRUE;
+	}
+	return array_values(array_filter($keys, static fn(int $index): bool => !isset($refused[$index]), ARRAY_FILTER_USE_KEY));
+}
+
+
+// Can the next build hold the lists in $paths (raw files, the TOP1M list, the HSTS/PSL files) and
+// $whitelist_entries whitelist entries on its own? Every restart (a swap the RAM gate declines, a
+// reboot, a service restart) frees the live set and builds the published lists with no RAM gate,
+// so lists that cannot fit alone would take the DNS service out of memory. FALSE only when the
+// overlap-free figure (pfb_unbound_py_distinct_lines_bytes(), with the $plain_only allow-feed files)
+// plus the whitelist and the headroom exceed hw.usermem; NULL when RAM or a file cannot be read,
+// which refuses nothing.
+function pfb_unbound_py_new_lists_fit_alone(array $paths, int $whitelist_entries, array $plain_only = array()): ?bool {
+	$usermem = get_single_sysctl('hw.usermem');
+	if (!is_numeric($usermem) || (int) $usermem <= 0) {
+		return NULL;
+	}
+	$lines = pfb_unbound_py_distinct_lines_bytes($paths, $plain_only);
+	if ($lines === NULL) {
+		return NULL;
+	}
+	return (int) $usermem >= $lines + $whitelist_entries * PFB_UNBOUND_PY_BYTES_PER_ENTRY + PFB_UNBOUND_PY_RAM_HEADROOM_BYTES;
 }
 
 
@@ -17205,6 +17348,33 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 	}
 	unset($manifest_feed);
 
+	// Every later restart builds the published lists with no RAM gate of its own: lists that cannot
+	// fit in RAM even alone are not published, and the previous publication stays. The HSTS/PSL files
+	// are the ones this pass's settings name: the apply writes the module ini after this.
+	$user_whitelist = pfb_dnsbl_whitelist_lines();
+	$fit_paths = array_merge(array_map(static fn($header) => "{$generation_dir}/{$header}.raw", array_keys($raw_metadata)),
+		$top1m_enabled ? array($top1m_source) : array(),
+		array_filter(pfb_unbound_py_resident_files(pfb_unbound_py_resident_switches()) ?? array(), 'is_file'));
+	$allow_paths = array();
+	foreach ($manifest_feeds as $manifest_feed) {
+		if (($manifest_feed['mode'] ?? '') === 'permit') {
+			$allow_paths[] = "{$raw_parent}/{$manifest_feed['raw']}";
+		}
+	}
+	$pfb['dnsbl_publish_refused'] = pfb_unbound_py_new_lists_fit_alone($fit_paths, count($user_whitelist), $allow_paths) === FALSE;
+	if ($pfb['dnsbl_publish_refused']) {
+		$discard_unpublished_generation();
+		pfb_logger("\nDNSBL update not published: the new lists do not fit in RAM even on their own (hw.usermem; an"
+			. " estimate with a safety margin); the previous lists are still in use", 2);
+		file_notice('pfBlockerNG DNSBL', 'DNSBL update not applied: the new lists do not fit in RAM even on their own'
+			. ' (an estimate with a safety margin, so lists close to the limit can be refused),'
+			. ' so they were not published and the previous lists are still in use. This update did not apply the whitelist'
+			. ' or DNSBL setting changes made since the last applied update either. Reduce the DNSBL lists or add RAM,'
+			. ' then run an Update.', 'pfBlockerNG',
+			'/pfblockerng/pfblockerng_dnsbl.php', 2);
+		return FALSE;
+	}
+
 	// Synthetic whole-TLD blacklist feed (DNSBL_TLD): the Python build emits these
 	// as whole-TLD ZONE entries from config.tld_wildcard_blacklist, so no raw file is needed.
 
@@ -17276,7 +17446,7 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 		'config'	=> array(
 			'tld_wildcard_blacklist'	=> array_values($tld_wildcard_blacklist),
 			'tld_wildcard_exclusion'	=> array_values($tld_wildcard_exclusion),
-			'user_whitelist'=> pfb_dnsbl_whitelist_lines(),
+			'user_whitelist'=> $user_whitelist,
 			// ADR-06 (#51): a FULL build CLEARS the temporary unlock set. A Force/Cron
 			// update deletes the pfb_unlock store (pfb_update_unbound) right after this
 			// manifest is written, so reading the live store here would bake unlocks
@@ -17415,6 +17585,32 @@ function pfb_dnsbl_ini_inputs(): void {
 	$pfb['dnsbl_control_legacy'] = pfb_cfg_toggle_read($dnsblconfig['pfb_control_legacy'] ?? '');
 }
 
+// The ini's [MAIN] switches that decide which shipped files the build reads besides the manifest
+// (pfb_unbound_py_resident_files()), from the gateway-loaded DNSBL settings. Unset settings read as off.
+function pfb_unbound_py_resident_switches(): array {
+	global $pfb;
+
+	$tld_allow = 'off';
+	$tld_allow_list = '';
+	if (($pfb['dnsbl_tld_allow'] ?? NULL) === PfbToggle::On) {
+		foreach (['tld_allow_gtld', 'tld_allow_cctld', 'tld_allow_itld', 'tld_allow_bgtld'] as $field) {
+			if (!empty($pfb['dnsblconfig'][$field])) {
+				$tld_allow = 'on';
+				$tld_allow_list .= ',' . $pfb['dnsblconfig'][$field];
+			}
+		}
+		$tld_allow_list = ltrim($tld_allow_list, ',');
+	}
+	return array(
+		'python_hsts'			=> (($pfb['dnsbl_hsts'] ?? NULL) === PfbToggle::On) ? 'on' : 'off',
+		'python_tld_wildcard'		=> !empty($pfb['dnsbl_tld_wildcard']) ? 'on' : 'off',
+		'psl_feed_private_policy'	=> ($pfb['dnsbl_psl_feed_private_policy'] ?? NULL)?->toStored() ?? '',
+		'psl_feed_icann_policy'		=> ($pfb['dnsbl_psl_feed_icann_policy'] ?? NULL)?->toStored() ?? '',
+		'tld_allow'			=> $tld_allow,
+		'tld_allow_list'		=> $tld_allow_list,
+	);
+}
+
 // Build the Python INI from the current, gateway-loaded DNSBL settings.
 function pfb_unbound_python_ini($mode, ?string $now = NULL): string {
 	global $pfb;
@@ -17423,13 +17619,16 @@ function pfb_unbound_python_ini($mode, ?string $now = NULL): string {
 	$metrics_client_ip = PfbConfig::read('gen/pfb_metrics_client_ip') === PfbToggle::On ? 'on' : 'off';
 	$python_reply = ($pfb['dnsbl_py_reply'] === PfbToggle::On) ? 'on' : 'off';
 	$python_blocking = 'on';
-	$python_hsts = ($pfb['dnsbl_hsts'] === PfbToggle::On) ? 'on' : 'off';
-	$dnsbl_tld_wildcard = $pfb['dnsbl_tld_wildcard'];
-	$python_tld_wildcard = !empty($dnsbl_tld_wildcard) ? 'on' : 'off';
+	[
+		'python_hsts'			=> $python_hsts,
+		'python_tld_wildcard'		=> $python_tld_wildcard,
+		'psl_feed_private_policy'	=> $psl_feed_private_policy,
+		'psl_feed_icann_policy'		=> $psl_feed_icann_policy,
+		'tld_allow'			=> $tld_allow,
+		'tld_allow_list'		=> $tld_allow_list,
+	] = pfb_unbound_py_resident_switches();
 	$psl_include_private = ($pfb['dnsbl_psl_include_private'] === PfbToggle::On) ? 'on' : 'off';
 	$psl_allow_private = ($pfb['dnsbl_psl_allow_private'] === PfbToggle::On) ? 'on' : 'off';
-	$psl_feed_private_policy = $pfb['dnsbl_psl_feed_private_policy']->toStored();
-	$psl_feed_icann_policy = $pfb['dnsbl_psl_feed_icann_policy']->toStored();
 
 	$idn_mode = $pfb['dnsbl_idn']->toStored();
 	$python_idn = ($pfb['dnsbl_idn'] === PfbIdnMode::All) ? 'on' : 'off';
@@ -17442,18 +17641,6 @@ function pfb_unbound_python_ini($mode, ?string $now = NULL): string {
 	$python_control = ($dnsbl_control === PfbToggle::On) ? 'on' : 'off';
 	$python_control_legacy = ($dnsbl_control === PfbToggle::On && $dnsbl_control_legacy === PfbToggle::On) ? 'on' : 'off';
 	$python_noaaaa = ($pfb['dnsbl_noaaaa'] === PfbToggle::On) ? 'on' : 'off';
-
-	$tld_allow = 'off';
-	$tld_allow_list = '';
-	if ($pfb['dnsbl_tld_allow'] === PfbToggle::On) {
-		foreach (['tld_allow_gtld', 'tld_allow_cctld', 'tld_allow_itld', 'tld_allow_bgtld'] as $field) {
-			if (!empty($pfb['dnsblconfig'][$field])) {
-				$tld_allow = 'on';
-				$tld_allow_list .= ',' . $pfb['dnsblconfig'][$field];
-			}
-		}
-		$tld_allow_list = ltrim($tld_allow_list, ',');
-	}
 
 	$python_nolog = ($pfb['dnsbl_py_nolog'] === PfbToggle::On) ? 'on' : 'off';
 	$regex_cap = ($pfb['dnsbl_regex_cap'] === PfbToggle::On) ? 'on' : 'off';
@@ -19043,12 +19230,16 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 	if ($mode == 'enabled') {
 		// If DNSBL python blocking mode enabled (the DNS proxy loads the module from these inputs too)
 
+		// The pass's publication was refused for RAM (pfb_unbound_python_sources()): its whitelist and ini
+		// are not written in this pass. A later pass writes them, with or without a publication of its own.
+		$held = !empty($pfb['dnsbl_publish_refused']);
+
 		// Create DNSBL Whitelist
 		$dnsbl_whitelist = pfb_unbound_python_whitelist();
 
 		// Compare previous DNSBL Whitelist to new Whitelist
 		$pfb_py_whitelist_ex = @file_get_contents($pfb['unbound_py_wh']);
-		if ($dnsbl_whitelist !== $pfb_py_whitelist_ex) {
+		if (!$held && $dnsbl_whitelist !== $pfb_py_whitelist_ex) {
 			$pfbpython = TRUE;
 			@file_put_contents($pfb['unbound_py_wh'], $dnsbl_whitelist, LOCK_EX);
 
@@ -19067,7 +19258,7 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 		$pfb_py_conf_ex		= @file_get_contents($pfb['unbound_py_conf']);
 		$pfb_py_conf_ex2	= preg_replace("/File created:.* ]/", "File created: {$now} ]", $pfb_py_conf_ex);
 
-		if ($pfb_py_conf !== $pfb_py_conf_ex2) {
+		if (!$held && $pfb_py_conf !== $pfb_py_conf_ex2) {
 			$pfbpython = TRUE;
 			@file_put_contents($pfb['unbound_py_conf'], $pfb_py_conf, LOCK_EX);
 		}

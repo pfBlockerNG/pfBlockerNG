@@ -1765,6 +1765,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$dnsbl_tld_group_counts		= array();	// Deferred DNSBL group counts for TLD-mode statistics
 	$pfb['domain_update']		= FALSE;	// Flag to signal update Unbound
 	$pfb['dnsbl_publish_failed']	= FALSE;	// Fixed TOP1M/manifest publication failed; suppress reload
+	$pfb['dnsbl_publish_refused']	= FALSE;	// The new lists do not fit in RAM alone: publication, whitelist and ini wait
 	$pfb['dnsbl_accounting_failed']	= FALSE;
 	$pfb_accounting_reconciled	= FALSE;
 	$pfb_dnsbl_published		= FALSE;	// issue #3539: this pass published a new DNSBL manifest
@@ -3301,14 +3302,15 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				// loaded→empty transition still diverges on the first pass (one reload), then
 				// stabilises. DO NOT delete pfb_py_wh: pfb_unbound_python() reads it to detect
 				// a whitelist change; missing=FALSE !== '' triggers $pfbpython=TRUE every pass.
+				// A refused or failed publication keeps the live lists, so their counts stay for the swap gate.
 				if (pfb_unbound_python_sources(array()) === FALSE) {
 					$pfb['dnsbl_publish_failed'] = TRUE;
 				} else {
-					$pfb_dnsbl_published = TRUE;
-				}		// valid feeds:[] manifest + empty rawdir
-				unlink_if_exists($pfb['unbound_py_count']);
-				unlink_if_exists($pfb['unbound_py_regex_count']);		// ADR-07
-				unlink_if_exists($pfb['unbound_py_resident_count']);
+					$pfb_dnsbl_published = TRUE;	// valid feeds:[] manifest + empty rawdir
+					unlink_if_exists($pfb['unbound_py_count']);
+					unlink_if_exists($pfb['unbound_py_regex_count']);		// ADR-07
+					unlink_if_exists($pfb['unbound_py_resident_count']);
+				}
 			}
 		}
 		else {
