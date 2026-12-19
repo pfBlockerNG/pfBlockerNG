@@ -49,4 +49,21 @@ Describe 'closingprocess() Empty Lists report names the file, not the matched IP
     The stdout should include 'FeedA.txt'
     The stdout should include 'FeedB.txt'
   End
+
+  It 'prints a list name holding a glob as one line, never expanded against the working directory'
+    # Given an emptied deny list whose name holds a space and a glob, and a working
+    # directory holding a file the glob would match.
+    printf '%s\n' "$ip_placeholder2" > "${pfbdeny}odd * name.txt"
+    mkdir -p "${work}/cwd"
+    printf 'x\n' > "${work}/cwd/EXPANDED_MARKER"
+    cd "${work}/cwd" || return 1
+
+    # When the final report runs.
+    When call closingprocess
+
+    # Then the list is named whole and the glob matched nothing.
+    The status should be success
+    The stdout should include 'odd * name.txt'
+    The stdout should not include 'EXPANDED_MARKER'
+  End
 End

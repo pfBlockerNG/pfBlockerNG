@@ -495,6 +495,28 @@ def test_clear_absent_scratch_log_is_noop(webui: WebUI, smoke_vm: helpers.SmokeV
         _rm(vm, target)
 
 
+def test_clear_and_download_of_an_absent_listed_log_render_the_page(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A listed log that is absent (a second Clear, a Download after Clear, a reload that sends
+    the form again) is not acted on, and the Log Browser page is shown, not an error envelope."""
+    vm = smoke_vm
+    target = _scratch_log(vm)
+    _seed_file(vm, target, f"pfb-ui-clear-twice-{helpers.unique_domain('clr2')}\n")
+    try:
+        token = _csrf(webui)
+        first = _post_clear(webui, token, target)
+        assert not looks_like_login_page(first.text), "clear POST returned the login form (session lost)"
+        assert not _exists(vm, target), "before-state: the first Clear removes wizard.log"
+
+        for label, post in (("second Clear", _post_clear), ("Download after Clear", _post_download)):
+            resp = post(webui, _csrf(webui), target)
+            assert not looks_like_login_page(resp.text), f"{label} returned the login form (session lost)"
+            assert "Invalid filename/path" not in resp.text, f"{label} was refused: {resp.text[:200]!r}"
+            assert "Log/File Browser selections" in resp.text, f"{label} did not render the page: {resp.text[:200]!r}"
+            assert not _exists(vm, target), f"{label} created wizard.log"
+    finally:
+        _rm(vm, target)
+
+
 def test_clear_rejects_path_outside_allowed_dirs(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """Clear rejects a path outside every logtype tuple and leaves it unchanged."""
     vm = smoke_vm
@@ -512,3 +534,90 @@ def test_clear_rejects_path_outside_allowed_dirs(webui: WebUI, smoke_vm: helpers
     assert _exists(vm, EVIL_PATH), "/etc/passwd was removed by a rejected clear (validator failed!)"
     assert _size(vm, EVIL_PATH) == before_size, "/etc/passwd was truncated by a rejected clear (validator failed!)"
     assert _cat(vm, EVIL_PATH) == before, "/etc/passwd content changed after a rejected clear"
+
+
+# --------------------------------------------------------------------------- #
+# links and oversized lines at a listed name
+# --------------------------------------------------------------------------- #
+
+
+def test_load_refuses_a_link_at_a_listed_name(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A link standing at a listed log name is not followed to its target."""
+    vm = smoke_vm
+    target = _scratch_log(vm)
+    kept_file = f"{LOG_DIR}/pfb-ui-link-kept.tmp"
+    marker = f"pfb-ui-link-{helpers.unique_domain('lnk')}"
+    _seed_file(vm, kept_file, f"{marker}\n")
+    link = vm.ssh("/bin/ln", "-s", kept_file, target)
+    assert link.returncode == 0, f"failed to make the link: {link.stderr!r}"
+    try:
+        assert marker in _cat(vm, target), "before-state: reading the link name does reach the kept file"
+
+        token = _csrf(webui)
+        resp = _post_load(webui, token, target)
+        assert not looks_like_login_page(resp.text), "load POST returned the login form (session lost)"
+        code, decoded = _decode_load_body(resp.text)
+        assert code != "0", f"load of a link reported success: envelope={resp.text!r}"
+        assert marker not in decoded and marker not in resp.text, "the link target's content reached the response"
+    finally:
+        _rm(vm, target)
+        _rm(vm, kept_file)
+
+
+def test_download_refuses_a_link_at_a_listed_name(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Download of a link standing at a listed log name never streams the link target."""
+    vm = smoke_vm
+    target = _scratch_log(vm)
+    kept_file = f"{LOG_DIR}/pfb-ui-dl-kept.tmp"
+    marker = f"pfb-ui-dl-{helpers.unique_domain('dl')}"
+    _seed_file(vm, kept_file, f"{marker}\n")
+    link = vm.ssh("/bin/ln", "-s", kept_file, target)
+    assert link.returncode == 0, f"failed to make the link: {link.stderr!r}"
+    try:
+        token = _csrf(webui)
+        resp = _post_download(webui, token, target)
+        assert not looks_like_login_page(resp.text), "download POST returned the login form (session lost)"
+        assert marker not in resp.text, "the link target's content was streamed by Download"
+    finally:
+        _rm(vm, target)
+        _rm(vm, kept_file)
+
+
+def test_clear_leaves_the_target_of_a_link_alone(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Clearing a link at a listed name never empties or re-creates what it points at."""
+    vm = smoke_vm
+    target = _scratch_log(vm)
+    unrelated = f"{LOG_DIR}/pfb-ui-clear-unrelated.tmp"
+    _seed_file(vm, unrelated, "unrelated-content\n")
+    link = vm.ssh("/bin/ln", "-s", unrelated, target)
+    assert link.returncode == 0, f"failed to make the link: {link.stderr!r}"
+    try:
+        token = _csrf(webui)
+        resp = _post_clear(webui, token, target)
+        assert not looks_like_login_page(resp.text), "clear POST returned the login form (session lost)"
+        assert _cat(vm, unrelated) == "unrelated-content\n", "the link target was modified by Clear"
+        assert vm.ssh("/bin/test", "-L", target).returncode == 0, (
+            "Clear removed the link itself; it must leave it alone"
+        )
+    finally:
+        _rm(vm, target)
+        _rm(vm, unrelated)
+
+
+def test_load_shows_a_bounded_excerpt_of_an_oversized_line(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """One 200 KiB line loads as a short excerpt with a visible cut marker; the next line is intact."""
+    vm = smoke_vm
+    target = _scratch_log(vm)
+    _seed_file(vm, target, "A" * 200_000 + "\nsecond-line-intact\n")
+    try:
+        token = _csrf(webui)
+        resp = _post_load(webui, token, target)
+        assert not looks_like_login_page(resp.text), "load POST returned the login form (session lost)"
+        code, decoded = _decode_load_body(resp.text)
+        assert code == "0", f"load did not report success: envelope={resp.text!r}"
+        first, _, rest = decoded.partition("\n")
+        assert len(first) <= 8192, f"the oversized line was not bounded: {len(first)} bytes"
+        assert "[line truncated]" in first, f"the cut is not visible: {first[-40:]!r}"
+        assert rest.startswith("second-line-intact"), f"the next line was lost or mangled: {rest[:40]!r}"
+    finally:
+        _rm(vm, target)

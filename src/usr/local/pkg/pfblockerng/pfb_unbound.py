@@ -3864,6 +3864,36 @@ class _PfbDropQueueHandler(logging.handlers.QueueHandler):
             pfb["log_dropped"] = pfb.get("log_dropped", 0) + 1
 
 
+def _pfb_guard_emit(handler: Any) -> Any:
+    # A reopen that fails (the name briefly unopenable) must lose only that record: left to
+    # propagate, it ends the QueueListener thread and DNSBL logging stops until a restart.
+    # The first failed write is reported in one line, later ones are only counted until a write
+    # works again: py_error.log is never trimmed, so a lasting failure must not fill it.
+    emit = handler.emit
+    lost = [0]
+
+    def failed(record: Any) -> None:
+        if lost[0] == 0:
+            sys.stderr.write("[pfBlockerNG]: failed to write {}: {}\n".format(handler.baseFilename, sys.exc_info()[1]))
+        lost[0] += 1
+
+    def guarded(record: Any) -> None:
+        before = lost[0]
+        try:
+            emit(record)
+        except Exception:
+            handler.handleError(record)
+        if before and lost[0] == before:
+            sys.stderr.write(
+                "[pfBlockerNG]: {} is written again; {} rows were lost\n".format(handler.baseFilename, before)
+            )
+            lost[0] = 0
+
+    handler.handleError = failed
+    handler.emit = guarded
+    return handler
+
+
 def pfb_setup_logging() -> None:
     # One persistent-handle file logger per app log, written from a single
     # QueueListener thread off the DNS path. WatchedFileHandler reopens the file
@@ -3882,7 +3912,7 @@ def pfb_setup_logging() -> None:
             logger.handlers = [_PfbDropQueueHandler(pfb_log_queue)]
             pfb_loggers[path] = logger
 
-            handler = logging.handlers.WatchedFileHandler(path, mode="a", encoding="utf-8", delay=True)
+            handler = _pfb_guard_emit(logging.handlers.WatchedFileHandler(path, mode="a", encoding="utf-8", delay=True))
             handler.setFormatter(logging.Formatter("%(message)s"))
             handler.addFilter(_PfbLogFilter(name))
             handlers.append(handler)

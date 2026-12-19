@@ -840,6 +840,128 @@ class TestLogging:
         with open(dnsbl + ".rotated") as f:
             assert "before" in f.read()
 
+    def test_writer_survives_a_failed_reopen(self, tmp_path: Any, monkeypatch: Any) -> None:
+        """A log swapped for something unopenable must not stop DNSBL logging for good.
+
+        The viewer's Clear used to unlink the log and re-create it; in that window the
+        listener thread's reopen failed with an exception nothing caught, the thread ended,
+        and no row was written until Unbound restarted. A reopen that fails now loses only
+        the rows meant for that moment; the next row, once the name is usable, is written.
+        """
+        import logging
+        import os
+
+        dnsbl = self._setup(tmp_path, monkeypatch)[0]
+        handler = pfb_unbound.pfb_log_listener.handlers[0]
+        errors: list[str] = []
+        monkeypatch.setattr(handler, "handleError", lambda record: errors.append(record.getMessage()))
+
+        def record(message: str) -> logging.LogRecord:
+            return logging.LogRecord(handler.filters[0]._name, logging.INFO, __file__, 0, message, None, None)
+
+        handler.handle(record("before"))
+        os.rename(dnsbl, dnsbl + ".moved")
+        os.mkdir(dnsbl)  # a name the writer cannot open for appending
+        try:
+            handler.handle(record("lost"))  # must be absorbed, not raised into the listener thread
+        finally:
+            os.rmdir(dnsbl)
+        handler.handle(record("after"))
+        pfb_unbound.pfb_log_listener.stop()
+        pfb_unbound.pfb["log_listener"] = False
+
+        assert errors == ["lost"], f"the failed write must be reported once, got {errors!r}"
+        with open(dnsbl) as f:
+            assert f.read() == "after\n", "the writer must reopen the name once it is usable again"
+
+    def test_a_lasting_write_failure_is_reported_once_then_counted(self, tmp_path: Any, monkeypatch: Any) -> None:
+        """A log the writer cannot open for a while must not write one report per lost row.
+
+        Every lost row used to put a full traceback into py_error.log, which nothing trims. The
+        first failure is reported in one line; the rows lost after it are only counted, and the
+        count is reported once a write works again.
+        """
+        import io
+        import logging
+        import os
+
+        dnsbl = self._setup(tmp_path, monkeypatch)[0]
+        handler = pfb_unbound.pfb_log_listener.handlers[0]
+        err = io.StringIO()
+        monkeypatch.setattr(sys, "stderr", err)
+
+        def record(message: str) -> logging.LogRecord:
+            return logging.LogRecord(handler.filters[0]._name, logging.INFO, __file__, 0, message, None, None)
+
+        handler.handle(record("before"))
+        os.rename(dnsbl, dnsbl + ".moved")
+        os.mkdir(dnsbl)  # a name the writer cannot open for appending
+        try:
+            for i in range(3):
+                handler.handle(record(f"lost-{i}"))
+            while_failing = err.getvalue()
+        finally:
+            os.rmdir(dnsbl)
+        handler.handle(record("after"))
+        pfb_unbound.pfb_log_listener.stop()
+        pfb_unbound.pfb["log_listener"] = False
+
+        reports = err.getvalue().splitlines()
+        assert "Traceback" not in err.getvalue(), f"a lost row must not write a traceback, got {err.getvalue()[:300]!r}"
+        assert while_failing.count("\n") == 1 and dnsbl in while_failing, (
+            f"the first failure must be reported once, naming the log, got {while_failing!r}"
+        )
+        assert len(reports) == 2 and "3 rows were lost" in reports[1] and dnsbl in reports[1], (
+            f"the recovery must report the 3 lost rows once, got {reports!r}"
+        )
+        with open(dnsbl) as f:
+            assert f.read() == "after\n", "the writer must reopen the name once it is usable again"
+
+    def test_after_a_recovery_later_rows_are_quiet_and_a_new_failure_is_reported_again(
+        self, tmp_path: Any, monkeypatch: Any
+    ) -> None:
+        """The lost-row count starts over once a write works again.
+
+        Rows written after the recovery add no line; a second outage is reported again in one
+        line, and its own recovery counts only the rows lost in that outage.
+        """
+        import io
+        import logging
+        import os
+
+        dnsbl = self._setup(tmp_path, monkeypatch)[0]
+        handler = pfb_unbound.pfb_log_listener.handlers[0]
+        err = io.StringIO()
+        monkeypatch.setattr(sys, "stderr", err)
+
+        def record(message: str) -> logging.LogRecord:
+            return logging.LogRecord(handler.filters[0]._name, logging.INFO, __file__, 0, message, None, None)
+
+        def outage(rows: int) -> None:
+            os.rename(dnsbl, dnsbl + ".moved")
+            os.mkdir(dnsbl)
+            try:
+                for i in range(rows):
+                    handler.handle(record(f"lost-{i}"))
+            finally:
+                os.rmdir(dnsbl)
+                os.remove(dnsbl + ".moved")
+
+        handler.handle(record("before"))
+        outage(3)
+        handler.handle(record("after-1"))
+        handler.handle(record("after-2"))
+        handler.handle(record("after-3"))
+        outage(2)
+        handler.handle(record("after-4"))
+        pfb_unbound.pfb_log_listener.stop()
+        pfb_unbound.pfb["log_listener"] = False
+
+        reports = err.getvalue().splitlines()
+        assert len(reports) == 4, f"one failure and one recovery line per outage, nothing more, got {reports!r}"
+        assert "failed to write" in reports[0] and "3 rows were lost" in reports[1], reports
+        assert "failed to write" in reports[2] and "2 rows were lost" in reports[3], reports
+
 
 class TestGetRepTtl:
     def test_ttl_present(self) -> None:

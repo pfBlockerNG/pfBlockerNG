@@ -402,16 +402,49 @@ final class LogValidateFilepathTest extends TestCase
 		$this->assertFileDoesNotExist($path, 'clearing an absent py_error.log must remain a no-op');
 	}
 
-	public function testClearOfDnsblLogRetouchesEmptyFile(): void
+	public function testClearOfDnsblLogEmptiesTheFileInPlace(): void
 	{
 		$path = $this->tempLog('dnsbl.log');
 		file_put_contents($path, "dnsbl\n");
+		$inode = fileinode($path);
 		$this->assertFileExists($path, 'dnsbl.log must exist before clear');
 		$this->assertGreaterThan(0, filesize($path), 'dnsbl.log must be non-empty before clear');
 
 		pfb_clear_logfile($path);
 
-		$this->assertFileExists($path, 'dnsbl.log clear must retouch the file');
+		clearstatcache();
+		$this->assertSame($inode, fileinode($path), 'dnsbl.log clear must keep the writer\'s file');
 		$this->assertSame(0, filesize($path), 'dnsbl.log clear must leave an empty file');
+	}
+
+	public function testHiddenNamesAreNotOfferedUnderAnExtensionLogtype(): void
+	{
+		// getlogs() builds each dropdown from glob(), which never lists a dot-file: a hidden
+		// name is therefore not a file the page offers, for every extension shape.
+		$this->assertFalse(
+			pfb_validate_filepath('/var/db/pfblockerng/deny/.hidden.txt', $this->logtypes(), 'clear'),
+			'a hidden name under a scalar ext must not be authorized'
+		);
+		$this->assertFalse(
+			pfb_validate_filepath('/var/db/pfblockerng/original/.hidden.orig', $this->logtypes(), 'download'),
+			'a hidden name under an array ext must not be authorized'
+		);
+		$this->assertFalse(
+			pfb_validate_filepath('/var/db/pfblockerng/feed/.hidden', $this->logtypes(), 'load'),
+			'a hidden name under the "*" ext must not be authorized'
+		);
+	}
+
+	public function testAGlobCharacterInTheNameIsNeverAuthorized(): void
+	{
+		$types = [
+			'denylogs' => ['logdir' => '/var/db/pfblockerng/deny/', 'ext' => 'txt', 'download' => TRUE, 'clear' => TRUE],
+		];
+
+		$this->assertTrue(pfb_validate_filepath('/var/db/pfblockerng/deny/List.txt', $types, 'clear'));
+		foreach (['a *.php b.txt', 'x?.txt', 'x[1].txt', 'x{a,b}.txt', 'x\\y.txt'] as $name) {
+			$this->assertFalse(pfb_validate_filepath("/var/db/pfblockerng/deny/{$name}", $types, 'clear'), "{$name} must be refused");
+			$this->assertFalse(pfb_validate_filepath("/var/db/pfblockerng/deny/{$name}", $types, 'download'), "{$name} must be refused");
+		}
 	}
 }

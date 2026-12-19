@@ -484,10 +484,12 @@ dnsbl_cache() {
 
 # Function to write IP Placeholder IP to 'empty' final blocklist files.
 emptyfiles() {
-	emptyfiles="$(find "${pfbdeny}"*.txt -size 0 2>/dev/null)"
-	for i in ${emptyfiles}; do
-		echo "${ip_placeholder}" > "${i}";
-	done
+	# find hands each name to the writer as one argument: a deny file name holding spaces or
+	# glob characters is never split or expanded. -type f skips links, so nothing is written
+	# through one.
+	find "${pfbdeny%/}" -maxdepth 1 -type f -name '*.txt' ! -name '.*' -size 0 \
+		-exec sh -c 'p="$1"; shift; for f; do printf "%s\n" "${p}" > "${f}"; done' sh "${ip_placeholder}" {} + 2>/dev/null
+	return 0
 }
 
 
@@ -2562,9 +2564,7 @@ closingprocess() {
 		emptylists="$(grep "^${ip_placeholder2}$" "${pfbdeny}"*.txt /dev/null | cut -d ':' -f1 | sed -e 's/^.*[a-zA-Z]\///')"
 		if [ -n "${emptylists}" ]; then
 			echo; echo "====================[ Empty Lists w/${ip_placeholder} ]=================="; echo
-			for list in ${emptylists}; do
-				echo "${list}"
-			done
+			printf '%s\n' "${emptylists}"
 		fi
 	fi
 	if [ -d "${pfbdomain}" ] && [ "$(ls -A "${pfbdomain}")" ]; then

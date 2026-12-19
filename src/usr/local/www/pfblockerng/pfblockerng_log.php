@@ -186,15 +186,7 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 if ($pfb['blconfig'] &&
     !empty($pfb['blconfig']['blacklist_selected']) &&
     isset($pfb['blconfig']['item'])) {
-	foreach ($pfb['blconfig']['item'] as $item) {
-		$bl_title = htmlspecialchars($item['title']);
-		$log = array( $bl_title . 'logs' => array(	'name'		=> 'Original ' . $bl_title . ' Files',
-								'ext'		=> '*',
-								'logdir'	=> "{$pfb['dbdir']}/" . strtolower($bl_title) . '/',
-								'download'	=> TRUE,
-								'clear'		=> FALSE));
-		$pfb_logtypes = array_merge($pfb_logtypes, $log);
-	}
+	$pfb_logtypes = array_merge($pfb_logtypes, pfb_log_blacklist_logtypes($pfb['blconfig']['item'], $pfb['dbdir']));
 }
 
 /*	Function to validate file/path for a requested action ('load'/'download'/'clear').
@@ -209,6 +201,11 @@ function pfb_validate_filepath($validate, $pfb_logtypes, $action) {
 
 	$path = pathinfo($validate, PATHINFO_DIRNAME) . '/';
 	$file = basename($validate);
+
+	// A name is exact: no glob metacharacter, which a later pass could expand.
+	if (strpbrk($file, '*?[]{}\\') !== FALSE) {
+		return FALSE;
+	}
 
 	if ($path == '/var/unbound/' && !str_starts_with($file, 'pfb_') && !file_exists("{$file}")) {
 		return FALSE;
@@ -232,7 +229,8 @@ function pfb_validate_filepath($validate, $pfb_logtypes, $action) {
 			}
 			continue;
 		}
-		if (isset($type['ext'])) {
+		// The dropdown lists a directory with glob(), which never offers a hidden name.
+		if (isset($type['ext']) && !str_starts_with($file, '.')) {
 			foreach ((array)$type['ext'] as $extention) {
 				if ($extention == '*' || fnmatch("*{$extention}", $file)) {
 					return TRUE;
@@ -244,25 +242,105 @@ function pfb_validate_filepath($validate, $pfb_logtypes, $action) {
 	return FALSE;
 }
 
+enum PfbLogTarget {
+	case Act;	// a listed file: an existing regular file
+	case Absent;	// nothing at the name: a second Clear, a reload that sends the form again
+	case Refuse;	// not authorized for the action, or a link, a directory or a special file
+}
+
+/*	What Clear or Download ($action) may do with the requested name: act only on a file the Log
+	Browser lists (an existing regular file, the way getlogs() offers it), do nothing when the
+	name is absent so the page just renders, and refuse anything else.	*/
+function pfb_log_action_target($path, $pfb_logtypes, $action): PfbLogTarget {
+	if (!pfb_validate_filepath($path, $pfb_logtypes, $action)) {
+		return PfbLogTarget::Refuse;
+	}
+	if (!file_exists($path) && !is_link($path)) {
+		return PfbLogTarget::Absent;
+	}
+	$st = @lstat((string)$path);
+	return ($st !== FALSE && ($st['mode'] & 0170000) === 0100000) ? PfbLogTarget::Act : PfbLogTarget::Refuse;
+}
+
+/*	The Load answer for a validated name: the |code|info|base64| envelope the page's script reads.
+	Only a regular file is opened, through the same handle that is then read.	*/
+function pfb_log_load_envelope($path) {
+	if (!file_exists($path)) {
+		return "|1|" . gettext('Log file does not exist') . "|IA==|";
+	}
+	if (($fhandle = pfb_log_open_regular($path)) === FALSE) {
+		return "|2|" . gettext('Failed to read log file') . "|IA==|";
+	}
+
+	$linecnt = pfb_count_lines($path, $fhandle);
+
+	// issue #1156/#1261: pfb_count_lines() returns NULL on a read failure; silently skipping the
+	// cap would stream the whole file unbounded, so answer with the handler's error convention.
+	if ($linecnt === NULL) {
+		@fclose($fhandle);
+		return "|2|" . gettext('Failed to determine log line count') . "|IA==|";
+	}
+	$maxcnt = 10000; // Max line limit
+
+	// Each line is kept to PFB_LOG_VIEW_LINE_MAX bytes and the window to
+	// PFB_LOG_VIEW_MAX_BYTES, so one oversized feed file cannot exhaust memory.
+	@rewind($fhandle);
+	$window = pfb_log_read_window($fhandle, $maxcnt, PFB_LOG_VIEW_MAX_BYTES, PFB_LOG_VIEW_LINE_MAX, $linecnt);
+	@fclose($fhandle);
+	$line_limit = '';
+	if ($window['lines_dropped']) {
+		$line_limit = " [ Displaying last {$maxcnt} lines only ]";
+	}
+	if ($window['bytes_dropped']) {
+		$line_limit .= ' [ Displaying the last ' . (PFB_LOG_VIEW_MAX_BYTES >> 20) . ' MiB only ]';
+	}
+
+	if ($window['lines'] > 0) {
+		return "|0|File successfully loaded: Total Lines: {$window['lines']}{$line_limit}|" . base64_encode($window['data']) . "|";
+	}
+	return "|0|File successfully loaded: Total Lines: 0|IA==|";
+}
+
+/*	Clear one listed file by its exact name. The logs the DNSBL writer holds open are emptied in
+	place, so the writer keeps appending to the same file; any other file is removed. A link,
+	a directory or an absent name is left alone, and nothing is created or re-owned.	*/
 function pfb_clear_logfile($path) {
-	// Keep the Python error log in place while clearing its contents.
-	if (strpos($path, 'py_error.log') !== FALSE) {
-		if (($fp = @fopen("{$path}", 'r+')) !== FALSE) {
+	if (in_array(basename($path), array('dnsbl.log', 'unified.log', 'dns_reply.log', 'py_error.log'), TRUE)) {
+		if (($fp = pfb_log_open_regular($path, 'r+n')) !== FALSE) {
 			@ftruncate($fp, 0);
 			@fclose($fp);
 		}
 		return;
 	}
 
-	unlink_if_exists($path);
-
-	if (strpos($path, 'dnsbl.log') !== FALSE ||
-	    strpos($path, 'unified.log') !== FALSE ||
-	    strpos($path, 'dns_reply.log') !== FALSE) {
-		touch($path);
-		@chown($path, 'unbound');
-		@chgrp($path, 'unbound');
+	$st = @lstat($path);
+	if ($st !== FALSE && ($st['mode'] & 0170000) === 0100000) {
+		@unlink($path);
 	}
+}
+
+/*	One log type per DNSBL Category row. The folder follows the row's validated `xml`
+	identity, never its display title: a title can carry a path. A row with no valid
+	identity gets no log type.	*/
+function pfb_log_blacklist_logtypes($items, $dbdir) {
+	$logtypes = array();
+	foreach ((array)$items as $item) {
+		if (!is_array($item)) {
+			continue;
+		}
+		$id = $item['xml'] ?? NULL;
+		if (!pfb_blacklist_identity_valid($id) || str_contains($id, ',')) {
+			continue;
+		}
+		// Keyed by the validated identity: a display title can never replace a built-in log type.
+		$bl_title = htmlspecialchars((string)($item['title'] ?? $id));
+		$logtypes['blacklist_' . $id] = array(	'name'		=> 'Original ' . $bl_title . ' Files',
+							'ext'		=> '*',
+							'logdir'	=> "{$dbdir}/" . strtolower($id) . '/',
+							'download'	=> TRUE,
+							'clear'		=> FALSE);
+	}
+	return $logtypes;
 }
 
 $pconfig = array();
@@ -289,59 +367,7 @@ if (isset($_REQUEST) && isset($_REQUEST['ajax'])) {
 
 	// Load log
 	if ($_REQUEST['action'] == 'load') {
-		if (!file_exists($pfb_logfilename)) {
-			print ("|1|" . gettext('Log file does not exist') . "|IA==|");
-		}
-		elseif (($fhandle = @fopen("{$pfb_logfilename}", 'r')) !== FALSE) {
-
-			$linecnt = pfb_count_lines($pfb_logfilename);
-
-			// issue #1156/#1261: pfb_count_lines() returns NULL on a read failure (e.g.
-			// a TOCTOU race after the fopen() above); silently skipping the cap would
-			// stream the whole file unbounded, so answer with the handler's error convention.
-			if ($linecnt === NULL) {
-				print ("|2|" . gettext('Failed to determine log line count') . "|IA==|");
-				exit;
-			}
-			$maxcnt = 10000; // Max line limit
-
-			$validate = FALSE;
-			$line_limit = '';
-			if ($linecnt > $maxcnt) {
-				$validate = TRUE;
-				$skipcnt = ($linecnt - $maxcnt);
-				$line_limit = " [ Displaying last {$maxcnt} lines only ]";
-			}
-
-			$data = '';
-			$linecnt = 0;
-			while (($line = @fgets($fhandle)) !== FALSE) {
-				if ($validate && $skipcnt >= $linecnt) {
-					$linecnt++;
-					continue;
-				}
-
-				// Raw: this only ever feeds the #fileContent <textarea> via JS .val()
-				// (never HTML-parsed). A future .html()/innerHTML consumer must escape
-				// at that point instead.
-				$data .= $line;
-				$linecnt++;
-			}
-
-			if ($linecnt > 0) {
-				$data = base64_encode($data);
-				print ("|0|File successfully loaded: Total Lines: {$linecnt}{$line_limit}|{$data}|");
-				if (isset($data)) {
-					unset($data);
-				}
-			}
-			else {
-				print ("|0|File successfully loaded: Total Lines: 0|IA==|");
-			}
-		}
-		else {
-			print ("|2|" . gettext('Failed to read log file') . "|IA==|");
-		}
+		print (pfb_log_load_envelope($pfb_logfilename));
 		exit;
 	}
 }
@@ -353,40 +379,40 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 	// issue #1649: validate against the capability actually requested (clear wins,
 	// mirroring the clear-then-download branch order below).
 	$pfb_log_action = !empty($pconfig['clear']) ? 'clear' : 'download';
-	if (!pfb_validate_filepath($s_logfile, $pfb_logtypes, $pfb_log_action)) {
+	$pfb_log_target = pfb_log_action_target($s_logfile, $pfb_logtypes, $pfb_log_action);
+	if ($pfb_log_target === PfbLogTarget::Refuse) {
 		print ("|3|" . gettext('Invalid filename/path') . "|IA==|");
 		exit;
 	}
 
+	// An absent name has nothing to act on: the page renders.
 	// Clear selected file
-	if ($pconfig['clear']) {
+	if ($pfb_log_target === PfbLogTarget::Act && $pconfig['clear']) {
 		pfb_clear_logfile($s_logfile);
 	}
 
 	// Download log
-	elseif($pconfig['download']) {
-		if (file_exists($s_logfile)) {
+	elseif ($pfb_log_target === PfbLogTarget::Act && $pconfig['download']) {
+		// issue #1097: a lost TOCTOU race must skip headers/exit, not throw on fpassthru(FALSE)
+		if (($fd = pfb_log_open_regular($s_logfile)) !== FALSE) {
 			session_cache_limiter('public');
-			// issue #1097: a lost TOCTOU race must skip headers/exit, not throw on fpassthru(FALSE)
-			if (($fd = @fopen($s_logfile, "rb")) !== FALSE) {
-				header("Content-Type: application/octet-stream");
-				// issue #1097: size from the open handle -- the path can vanish after fopen()
-				if (($fd_stat = fstat($fd)) !== FALSE) {
-					header("Content-Length: " . $fd_stat['size']);
-				}
-				header("Content-Disposition: attachment; filename=\"" .
-					trim(htmlentities(basename($s_logfile))) . "\"");
-				if (isset($_SERVER['HTTPS'])) {
-					header('Pragma: ');
-					header('Cache-Control: ');
-				} else {
-					header("Pragma: private");
-					header("Cache-Control: private, must-revalidate");
-				}
-				@fpassthru($fd);
-				@fclose($fd);
-				exit;
+			header("Content-Type: application/octet-stream");
+			// issue #1097: size from the open handle -- the path can vanish after fopen()
+			if (($fd_stat = fstat($fd)) !== FALSE) {
+				header("Content-Length: " . $fd_stat['size']);
 			}
+			header("Content-Disposition: attachment; filename=\"" .
+				trim(htmlentities(basename($s_logfile))) . "\"");
+			if (isset($_SERVER['HTTPS'])) {
+				header('Pragma: ');
+				header('Cache-Control: ');
+			} else {
+				header("Pragma: private");
+				header("Cache-Control: private, must-revalidate");
+			}
+			@fpassthru($fd);
+			@fclose($fd);
+			exit;
 		}
 	}
 } else {
