@@ -14402,18 +14402,45 @@ function pfb_alias_members_changed(string $alias, string $members): ?bool {
 }
 
 /**
- * Whether a member of an alias ("member,member,") has no member file. Every listed member should have one; a RAM-disk boot,
- * or a list not staged again (not due, held, at its failure threshold, a failed download), can leave it without. Such a
- * member is not an empty member, so the member-list check must not rebuild the alias from the files that are left.
+ * Whether a member of an alias ("member,member,") that had a member file in the last applied pass ($had) has none now, or
+ * one that cannot be read. A RAM-disk boot, or a list not staged again (not due, held, at its failure threshold, a failed
+ * download), leaves it without: such a member is not an empty member, so the alias must not be rebuilt from the files
+ * that are left. A member that had no file (a Custom List or feed row that yields no addresses, a member just added) is
+ * not missing.
+ *
+ * @param list<string> $had the members that had a member file in the last applied pass
  */
-function pfb_alias_members_missing(string $folder, string $members): bool {
+function pfb_alias_members_missing(string $folder, string $members, array $had = []): bool {
 	foreach (pfb_alias_members_split($members) as $member) {
-		// One that cannot be read is missing too: reading it would add nothing.
-		if (!is_readable("{$folder}/{$member}.txt")) {
+		if (in_array($member, $had, TRUE) && !is_readable("{$folder}/{$member}.txt")) {
 			return TRUE;
 		}
 	}
 	return FALSE;
+}
+
+/** @return list<string> the members of an alias ("member,member,") whose member file can be read, sorted. */
+function pfb_alias_members_with_files(string $folder, string $members): array {
+	return array_values(array_filter(pfb_alias_members_split($members), static fn (string $m): bool => is_readable("{$folder}/{$m}.txt")));
+}
+
+/**
+ * The members that had a member file in the last applied pass, for the given aliases; an alias with no usable entry is
+ * left out.
+ *
+ * @param list<string> $aliases
+ * @return array<string, list<string>>
+ */
+function pfb_alias_member_files_recorded(array $aliases): array {
+	$record = json_decode((string) @file_get_contents(pfb_alias_members_record_path()), TRUE);
+	$files = (is_array($record) && is_array($record['member_files'] ?? NULL)) ? $record['member_files'] : [];
+	$kept = [];
+	foreach ($aliases as $alias) {
+		if (is_array($files[$alias] ?? NULL)) {
+			$kept[$alias] = array_values(array_filter($files[$alias], 'is_string'));
+		}
+	}
+	return $kept;
 }
 
 /** The entries of an alias's member files ("member,member,"), concatenated; a member with no file adds nothing. */
@@ -14453,9 +14480,10 @@ function pfb_alias_members_recorded(array $aliases): array {
  * still sees the change. The record holds only this pass's aliases. A failed write is logged and returns FALSE; the next
  * pass then replaces the tables of the aliases whose list changed again, which is safe.
  *
- * @param array<string, string> $members_by_alias alias => member-list value ("member,member,")
+ * @param array<string, string>       $members_by_alias alias => member-list value ("member,member,")
+ * @param array<string, list<string>> $files_by_alias   alias => the members that had a member file this pass
  */
-function pfb_alias_members_settle(array $members_by_alias, bool $applied): bool {
+function pfb_alias_members_settle(array $members_by_alias, bool $applied, array $files_by_alias = []): bool {
 	if (!$applied) {
 		return TRUE;
 	}
@@ -14464,6 +14492,15 @@ function pfb_alias_members_settle(array $members_by_alias, bool $applied): bool 
 		$record[$alias] = pfb_alias_members_split($members);
 	}
 	ksort($record);
+	if (!empty($files_by_alias)) {
+		$files = [];
+		foreach ($files_by_alias as $alias => $had) {
+			$files[$alias] = array_values(array_unique(array_filter($had, 'is_string')));
+			sort($files[$alias]);
+		}
+		ksort($files);
+		$record['member_files'] = $files;
+	}
 	$json = json_encode($record) . "\n";
 	$path = pfb_alias_members_record_path();
 	$tmp  = "{$path}.tmp";
