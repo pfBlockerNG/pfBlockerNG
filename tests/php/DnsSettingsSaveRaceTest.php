@@ -130,14 +130,60 @@ final class DnsSettingsSaveRaceTest extends TestCase
 		$this->assertTrue($result['returned'], 'a failed save renders its errors instead of exiting through a redirect');
 	}
 
-	public function testAFailedListenerAdvertisementWriteIsAnInputErrorEvenWhenTheGeneralPageWriteSucceeds(): void
-	{
-		$result = $this->runScenario('advert_write_fails', TRUE);
+	private const GENERAL_SAVE = '[pfBlockerNG] save DNS General settings';
+	private const GEN = 'installedpackages/pfblockerng/config/0';
+	private const APPLY_ERROR = 'DNS General settings saved, but the Resolver VIP/advertisement could not be written; it is retried at the next Update or save.';
+	private const GENERAL_WRITE_ERROR = 'DNS General: the configuration could not be written, so these settings were not saved. Save again in a moment.';
 
-		$this->assertContains('pfBlockerNG: saving DNS listener advertisements', $result['writes'], 'the advertisement write was attempted');
-		$this->assertNotSame([], $result['inputErrors'], 'the operator is told the save failed');
+	/** @return array<string,array{string,string}> a Resolver apply write that fails after the page write, and that write */
+	public static function failedApplyWrites(): array
+	{
+		return [
+			'the listener VIP write is refused'    => ['vip_write_refused', 'pfBlockerNG: saving DNSBL auto-VIP changes'],
+			'the advertisement write is refused'   => ['advert_write_fails', 'pfBlockerNG: saving DNS listener advertisements'],
+		];
+	}
+
+	/**
+	 * Given a DNS General save that selects a listener VIP, When the page's own write succeeds but a Resolver VIP or
+	 * advertisement write is refused, Then the page write came first and config.xml holds the posted settings, the one
+	 * error says they are saved and the apply is retried, and the change stays pending for the next Update.
+	 */
+	#[DataProvider('failedApplyWrites')]
+	public function testAnApplyWriteThatFailsAfterTheGeneralPageWriteKeepsTheSettingsAndLeavesThemPending(string $scenario, string $failed): void
+	{
+		$result = $this->runScenario($scenario, TRUE);
+
+		$this->assertSame(self::GENERAL_SAVE, $result['writes'][0] ?? NULL, 'the page write precedes every Resolver apply write');
+		$this->assertSame($failed, $result['writes'][array_key_last($result['writes'])], 'nothing is written after the refused apply write');
+		$this->assertSame('', self::at($result['disk'], self::DNSBL . '/pfb_py_reply'), 'config.xml holds the posted DNS Reply Logging');
+		$this->assertSame('on', self::at($result['disk'], self::GEN . '/pfb_dns_listen_vip'), 'and the posted Resolver addresses');
+		$this->assertSame([self::APPLY_ERROR], $result['inputErrors'], 'one error: saved, but the apply is retried');
+		$this->assertTrue($result['pendingMarked'], 'the pending change stays marked: the next Update retries the apply');
 		$this->assertTrue($result['returned'], 'the page renders its error instead of redirecting');
-		$this->assertFalse($result['pendingMarked'], 'a failed save marks no pending change');
-		$this->assertSame(0, $result['unboundCalls'], 'Unbound is not regenerated for a save that failed');
+		$this->assertSame(0, $result['unboundCalls'], 'Unbound is not regenerated for an apply that was not written');
+	}
+
+	/** @return array<string,array{string}> a page write pfSense refuses (FALSE) or cannot write (-1) */
+	public static function failedPageWrites(): array
+	{
+		return ['refused (FALSE)' => ['page_write_refused_with_vip'], 'not written (-1)' => ['page_write_failed_with_vip']];
+	}
+
+	/**
+	 * Given a DNS General save that selects a listener VIP, When pfSense refuses the page's own write, Then the Resolver
+	 * apply never runs: no VIP or advertisement write, no live VIP change, nothing marked pending.
+	 */
+	#[DataProvider('failedPageWrites')]
+	public function testAGeneralPageWriteThatFailsNeverReachesTheListenerApplyAndMarksNothing(string $scenario): void
+	{
+		$result = $this->runScenario($scenario, TRUE);
+
+		$this->assertSame([self::GENERAL_SAVE], $result['writes'], 'the apply never ran: no VIP write, no advertisement write');
+		$this->assertSame([self::GENERAL_WRITE_ERROR], $result['inputErrors'], 'the save is an input error');
+		$this->assertFalse($result['pendingMarked'], 'nothing is marked pending');
+		$this->assertTrue($result['returned'], 'the page renders its error instead of redirecting');
+		$this->assertSame('on', self::at($result['disk'], self::DNSBL . '/pfb_py_reply'), 'config.xml keeps the stored preference');
+		$this->assertNull(self::at($result['disk'], self::GEN . '/pfb_dns_listen_added'), 'and records no advertisement');
 	}
 }

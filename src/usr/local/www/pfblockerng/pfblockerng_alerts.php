@@ -1454,21 +1454,27 @@ if (isset($_POST) && !empty($_POST)) {
 						// a failed re-add must leave the suppression entry in place.
 						$apply = pfb_pfctl_checked_op($pfb['pfctl'], trim($table, "'"), 'add', $match);
 						if ($apply['ok']) {
-							unset($clists[$supp_key]['data'][$match]);
-
 							$data = '';
-							foreach ($clists[$supp_key]['data'] as $line) {
+							foreach (array_diff_key($clists[$supp_key]['data'], [$match => TRUE]) as $line) {
 								$data .= "{$line}";
 							}
-							$clists[$supp_key]['base64'] = pfb_text_area_encode($data);
-							PfbConfig::write($cfg_key_path, $clists[$supp_key]['base64']);
+							$encoded = pfb_text_area_encode($data);
+							PfbConfig::write($cfg_key_path, $encoded);
+							if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE))) {
+								// The suppression stays stored, so the live re-add is put back.
+								$pfb_found = FALSE;
+								$restored = pfb_pfctl_checked_undo($pfb['pfctl'], trim($table, "'"), 'add', $match, $apply);
+								$savemsg = pfb_alerts_write_refused_msg("[ {$match} ] was not removed from the {$type} customlist", $table, $restored);
+								break;
+							}
+							$config_flushed = TRUE;
+							unset($clists[$supp_key]['data'][$match]);
+							$clists[$supp_key]['base64'] = $encoded;
 
 							// Keep pfbsuppression(_v6).txt in step with the config edit --
 							// same in-memory refresh the addsuppress handler applies.
 							$pfb['ipconfig'][$cfg_key] = $clists[$supp_key]['base64'];
 							pfb_create_suppression_file();
-							write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
-							$config_flushed = TRUE;
 
 							$savemsg = "Removed [ {$match} ] from {$type} customlist and re-added it back into the aliastable [ {$table} ]";
 						} else {
@@ -1512,20 +1518,26 @@ if (isset($_POST) && !empty($_POST)) {
 						// a failed delete must leave the Permit entry in place.
 						$apply = pfb_pfctl_checked_op($pfb['pfctl'], $table_2, 'delete', trim($entry, "'"));
 						if ($apply['ok']) {
-							unset($clists['ipwhitelist' . $vtype][$table_2]['data'][$ix[0]]);
-
 							$data = '';
-							foreach ($clists['ipwhitelist' . $vtype][$table_2]['data'] as $line) {
+							foreach (array_diff_key($clists['ipwhitelist' . $vtype][$table_2]['data'], [$ix[0] => TRUE]) as $line) {
 								$data .= "{$line}";
 							}
 
-							$clists['ipwhitelist' . $vtype][$table_2]['base64'] = pfb_text_area_encode($data);
 							// foreign structure: pfblockernglistsv4/v6/config/{row}/custom is a dynamic per-row key, not in registry
-							config_set_path("installedpackages/pfblockernglistsv{$vtype}/config/{$clists['ipwhitelist' . $vtype][$table_2]['base64_idx']}/custom", $clists['ipwhitelist' . $vtype][$table_2]['base64']);
+							$encoded = pfb_text_area_encode($data);
+							config_set_path("installedpackages/pfblockernglistsv{$vtype}/config/{$clists['ipwhitelist' . $vtype][$table_2]['base64_idx']}/custom", $encoded);
+							if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE))) {
+								// The Permit entry stays stored, so the live delete is put back.
+								$pfb_found = FALSE;
+								$restored = pfb_pfctl_checked_undo($pfb['pfctl'], $table_2, 'delete', trim($entry, "'"), $apply);
+								$savemsg = pfb_alerts_write_refused_msg("[ {$entry} ] was not deleted from the {$type} customlist", $table, $restored);
+								break;
+							}
+							$config_flushed = TRUE;
+							unset($clists['ipwhitelist' . $vtype][$table_2]['data'][$ix[0]]);
+							$clists['ipwhitelist' . $vtype][$table_2]['base64'] = $encoded;
 							$aname = substr(substr($table_2, 4),0, -3);					// Remove 'pfB_' and '_v4'
 							touch("{$pfb['permitdir']}/{$aname}_custom_v{$vtype}.update");			// Set Flag for Cron/Update process
-							write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
-							$config_flushed = TRUE;
 							$savemsg = "The IP [ {$entry} ] has been deleted from the [ {$table} ] Permit Alias customlist.";
 						} else {
 							$pfb_found = FALSE;

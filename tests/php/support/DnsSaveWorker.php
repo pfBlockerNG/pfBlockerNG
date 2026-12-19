@@ -11,7 +11,9 @@ declare(strict_types=1);
  * Scenarios: `interleave` (an apply's Resolver move lands on disk after this request started), `lock_taken` (another
  * process holds the config lock), `read_fails` (the fresh read fails), `write_throws` (config.xml cannot be written),
  * `write_refused` (write_config answers FALSE), `write_failed` (file write fails: -1), `advert_write_fails` (DNS General selects a
- * listener VIP whose advertisement write_config answers FALSE while every other write succeeds).
+ * listener VIP whose advertisement write_config answers FALSE while every other write succeeds), `vip_write_refused` (the same
+ * selection, but the listener VIP write is refused), `page_write_refused_with_vip` and `page_write_failed_with_vip` (the same
+ * selection, but the page's own write answers FALSE or -1).
  * The result file holds what config.xml would contain afterwards ("disk"), the lock/read/write order, the page's input
  * errors, whether the config lock is still held, the reply-logging preference the form would show ("reply"), the write_config()
  * descriptions ("writes"), how often Unbound was regenerated ("unboundCalls") and whether
@@ -136,7 +138,7 @@ if ($scenario === 'interleave') {
 	$GLOBALS['pfb_test_write_config_result'] = FALSE;
 } elseif ($scenario === 'write_failed') {
 	$GLOBALS['pfb_test_write_config_result'] = -1;
-} elseif ($scenario === 'advert_write_fails') {
+} elseif (in_array($scenario, ['advert_write_fails', 'vip_write_refused', 'page_write_refused_with_vip', 'page_write_failed_with_vip'], TRUE)) {
 	$_POST['pfb_dns_listen_vip'] = 'on';
 	$_POST['pfb_dns_listen_vip6'] = '_vipx';
 	$options_dns_listen_vip6['_vipx'] = 'fd12::53';
@@ -146,9 +148,11 @@ if ($scenario === 'interleave') {
 }
 $GLOBALS['pfb_test_write_config_hook'] = static function (string $description) use (&$disk, $scenario): void {
 	$GLOBALS['pfb_test_lock_events'][] = ['write'];
-	if ($scenario === 'advert_write_fails') {
-		$refused = str_contains($description, 'DNS listener advertisements');
-		$GLOBALS['pfb_test_write_config_result'] = !$refused;
+	$refusing = ['advert_write_fails' => 'DNS listener advertisements', 'vip_write_refused' => 'auto-VIP changes',
+		'page_write_refused_with_vip' => 'save DNS General settings', 'page_write_failed_with_vip' => 'save DNS General settings'];
+	if (isset($refusing[$scenario])) {
+		$refused = str_contains($description, $refusing[$scenario]);
+		$GLOBALS['pfb_test_write_config_result'] = $refused ? ($scenario === 'page_write_failed_with_vip' ? -1 : FALSE) : TRUE;
 		if ($refused) {
 			return;
 		}

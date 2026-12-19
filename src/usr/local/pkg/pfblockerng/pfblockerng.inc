@@ -3860,12 +3860,13 @@ function pfb_find_marked_vip(array $vips_config, string $marker, ?string $match_
 // pinned by tests/php/PfbFilterContractTest.php.
 // issue #3540: a policy receiver creates the VIP only at the synced pfb_dnsvip_auto4/6 address (not free =
 // no VIP + $pfb['dnsbl_vip_conflict'] finding); any other node publishes the address it uses.
-function pfb_manage_dnsbl_vip(string $mode, bool $listen = FALSE): void {
+// Returns FALSE iff config.xml did not take the VIP write (no VIP is brought down or up live then).
+function pfb_manage_dnsbl_vip(string $mode, bool $listen = FALSE): bool {
 	global $pfb;
 
 	// Only the two lifecycle modes drive VIP management; anything else is a no-op.
 	if ($mode !== 'enabled' && $mode !== 'disabled') {
-		return;
+		return TRUE;
 	}
 
 	$auto      = $listen || ($pfb['dnsbl_vip_auto'] ?? PfbToggle::Off) === PfbToggle::On;
@@ -3879,7 +3880,7 @@ function pfb_manage_dnsbl_vip(string $mode, bool $listen = FALSE): void {
 	if (empty(pfb_filter($interface, PFB_FILTER_WORD, 'pfb_manage_dnsbl_vip'))) {
 		pfb_logger("\npfb_manage_dnsbl_vip: DNSBL VIP interface failed validation [ " .
 			substr(htmlspecialchars((string) $interface), 0, 100) . " ] *aborting*", 2);
-		return;
+		return TRUE;
 	}
 
 	// issue #3540: a node that accepted a policy payload follows its sender's synced address.
@@ -3936,6 +3937,8 @@ function pfb_manage_dnsbl_vip(string $mode, bool $listen = FALSE): void {
 	$dnsblconfig = PfbConfig::readSection($dnsblcfg_path);
 	$changed     = FALSE;
 	$conflicts   = [];
+	// Rows to take off their interface once config.xml took the write: a refused write changes nothing live.
+	$bring_down  = [];
 	$listen_owned = $listen ? json_decode((string) PfbConfig::read('gen/pfb_dns_listen_added'), TRUE) : [];
 	$listen_owned = is_array($listen_owned) ? $listen_owned : [];
 
@@ -4020,8 +4023,8 @@ function pfb_manage_dnsbl_vip(string $mode, bool $listen = FALSE): void {
 				continue;
 			}
 
-			// Bring the alias down live, then drop it from config via the shared helper.
-			interface_vip_bring_down($found_row);
+			// Drop it from config via the shared helper; the alias goes down live after the write.
+			$bring_down[] = $found_row;
 			pfb_logger("\nDNSBL auto-VIP: removed {$fam['marker']} at {$match_ip}", 1);
 			pfb_remove_managed_obj('virtualip/vip', $fam['marker'], $guard);
 			// issue #3540: drop the same rows from $vips_config; a re-read would lose rows added earlier in this call.
@@ -4050,10 +4053,10 @@ function pfb_manage_dnsbl_vip(string $mode, bool $listen = FALSE): void {
 			}
 			// Reconcile the interface: if dnsbl_interface changed while auto stayed on, a
 			// reused VIP would otherwise keep its old interface and pfb_validate_vips()
-			// would force-disable DNSBL on the mismatch. Bring the stale alias down and
-			// repoint it (the apply block below re-adds it live on the configured interface).
+			// would force-disable DNSBL on the mismatch. Repoint it; after the write the stale
+			// alias goes down and the apply block below re-adds it live on the configured interface.
 			if (($vip['interface'] ?? '') !== $interface) {
-				interface_vip_bring_down($vips_config[$idx]);
+				$bring_down[] = $vips_config[$idx];
 				$vips_config[$idx]['interface'] = $interface;
 				$changed = TRUE;
 			}
@@ -4109,14 +4112,19 @@ function pfb_manage_dnsbl_vip(string $mode, bool $listen = FALSE): void {
 	$pfb[$listen ? 'dns_listen_vip_conflict' : 'dnsbl_vip_conflict'] = $conflicts;
 
 	if (!$changed) {
-		return;
+		return TRUE;
 	}
 
 	// Apply order mirrors upstream firewall_virtual_ip.inc: persist config first,
 	// then bring the alias(es) up.
 	config_set_path('virtualip/vip', $vips_config);
 	PfbConfig::writeSectionSystem($dnsblcfg_path, $dnsblconfig);	// registered VIP ids and synced addresses go through the gateway
-	write_config('pfBlockerNG: saving DNSBL auto-VIP changes');
+	if (pfb_dns_config_write_failed(write_config('pfBlockerNG: saving DNSBL auto-VIP changes'))) {
+		return FALSE;
+	}
+	foreach ($bring_down as $row) {
+		interface_vip_bring_down($row);
+	}
 
 	// Apply any created/ensured marked VIP live (config-first, then configure).
 	if ($mode === 'enabled' && $auto) {
@@ -4136,6 +4144,7 @@ function pfb_manage_dnsbl_vip(string $mode, bool $listen = FALSE): void {
 	if (!$listen) {
 		pfb_global();
 	}
+	return TRUE;
 }
 
 /** Active listener VIP address => core VIP id. A stale manual id is warned about, never substituted; a receiver advertises only the synced address. */
@@ -4307,10 +4316,12 @@ function pfb_dns_listen_auto_vips(): array {
 	return $auto;
 }
 
-/** Save and policy apply share the VIP lifecycle and append-only DNS-list ownership. @return bool FALSE iff config.xml did not take the advertisement write */
+/** Save and policy apply share the VIP lifecycle and append-only DNS-list ownership. @return bool FALSE iff config.xml did not take the VIP or the advertisement write */
 function pfb_dns_listen_vips_apply(): bool {
 	$before = array_column(config_get_path('virtualip/vip', []), 'subnet');
-	pfb_manage_dnsbl_vip('enabled', TRUE);
+	if (!pfb_manage_dnsbl_vip('enabled', TRUE)) {
+		return FALSE;
+	}
 	$vips = pfb_dns_listen_vips();
 	$addresses = pfb_dns_listen_family_addresses($vips);
 	$raw = (string) PfbConfig::read('gen/pfb_dns_listen_added');
@@ -7626,6 +7637,9 @@ function pfb_dns_proxy_ensure_running(string $proxyDir = PFB_DNS_PROXY_DIR): boo
 // logged and the files are removed anyway, and pfSense's rc.packages discards the hook's return value: pfblockerng.xml exits with this.
 const PFB_PKG_REMOVAL_ABORT = 3;
 
+// The pfBlockerNG setup wizard on core's wizard.php; linked only through pfb_wizard_allowed().
+const PFB_WIZARD_URL = '/wizard.php?xml=pfblockerng_wizard.xml';
+
 /**
  * Package removal: put the Resolver back whatever the disable pass did, stop the proxy, remove the rc script and the key it served with.
  * pfb_dns_proxy_resolver() stops the proxy itself, under its lock, when there is a Resolver to put back: stopping it first
@@ -9824,6 +9838,23 @@ function pfb_wizard_suppress_autolaunch(?string $get_action, $wizard_skip_flag, 
 	return $get_action === 'skip'
 		|| $wizard_skip_flag === 'on'
 		|| !empty($config_zero);
+}
+
+/*
+ * TRUE when the current user may open the setup wizard. It runs on core's wizard.php, which no
+ * pfBlockerNG privilege authorises (see pfblockerng.priv.inc): an admin, or a user also granted
+ * core's "WebCfg - Wizard Subsystem". Gates the General first-run redirect and the Wizard tabs, so a
+ * scoped operator is neither bounced to a refused page nor shown a dead-end tab.
+ */
+function pfb_wizard_allowed(): bool {
+	return isAllowedPage(PFB_WIZARD_URL);
+}
+
+/* Append the "Wizard" tab to a page's $tab_array when pfb_wizard_allowed(). */
+function pfb_wizard_add_tab(array &$tab_array): void {
+	if (pfb_wizard_allowed()) {
+		$tab_array[] = array(gettext('Wizard'), FALSE, PFB_WIZARD_URL);
+	}
 }
 
 /*
@@ -14703,7 +14734,10 @@ function pfb_create_dnsbl($mode) {
 	// is idempotent — sync_package_pfblockerng() already provisioned it before
 	// pfb_unbound_python() (so the module ini bakes the right sinkhole IP); here it covers
 	// the boot/install call path. No-op (byte-identical) when auto-create is off. Refreshes $pfb.
-	pfb_manage_dnsbl_vip($mode);
+	if (!pfb_manage_dnsbl_vip($mode)) {
+		pfb_mark_pending_changes();	// config.xml did not take the VIP change: the live VIPs stay as stored, the next apply retries
+		pfb_logger("\n DNSBL VIP changes could not be written.\n", 2);
+	}
 
 	$new_nat = $pfb_ex_nat = $dnsbl_ex_nat = array();
 	$pfbupdate = FALSE;

@@ -3364,7 +3364,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// so every consumer below sees the provisioned address. No-op when auto-create is off.
 	// pfb_create_dnsbl($mode) calls it again idempotently (covers the boot/install path).
 	if (!$pfb_dnsbl_vip_hold) {
-		pfb_manage_dnsbl_vip($mode);
+		if (!pfb_manage_dnsbl_vip($mode)) {
+			pfb_mark_pending_changes();	// config.xml did not take the VIP change: the live VIPs stay as stored, the next pass retries
+			pfb_logger("\n DNSBL VIP changes could not be written.\n", 2);
+		}
 	}
 
 	// Modify Unbound python configuration and mount lib/bin folders, as required
