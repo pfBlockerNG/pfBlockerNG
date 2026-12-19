@@ -24,8 +24,9 @@ const REGEX_STATIC_LEN_CAP = 200
 
 const _EXCERPT_CHARS = 32
 
-// Compile is pattern as the decider serves it: compiled by RE2 case-insensitively, or the reason it is not served (empty,
-// over the length cap while capped is on, or refused by RE2, whose message quotes the construct it refuses).
+// Compile is pattern as the decider serves it: compiled by RE2 case-insensitively, with '.' matching a newline (a name label
+// may hold any octet), or the reason it is not served (empty, over the length cap while capped is on, or refused by RE2,
+// whose message quotes the construct it refuses).
 func Compile(pattern string, capped bool) (*regexp.Regexp, error) {
 	if pattern == "" {
 		return nil, errors.New("empty pattern")
@@ -33,11 +34,11 @@ func Compile(pattern string, capped bool) (*regexp.Regexp, error) {
 	if capped && utf8.RuneCountInString(pattern) > REGEX_STATIC_LEN_CAP {
 		return nil, fmt.Errorf(`over the %d-character length cap ("Limit regex length to 200 characters")`, REGEX_STATIC_LEN_CAP)
 	}
-	// Parsed alone first, with the flag (?i) sets, so that a refusal quotes the pattern as written
-	if _, err := syntax.Parse(pattern, syntax.Perl|syntax.FoldCase); err != nil {
+	// Parsed alone first, with the flags (?is) sets, so that a refusal quotes the pattern as written
+	if _, err := syntax.Parse(pattern, syntax.Perl|syntax.FoldCase|syntax.DotNL); err != nil {
 		return nil, refusal(err)
 	}
-	re, err := regexp.Compile("(?i)" + pattern)
+	re, err := regexp.Compile("(?is)" + pattern)
 	if err != nil {
 		return nil, refusal(err)
 	}

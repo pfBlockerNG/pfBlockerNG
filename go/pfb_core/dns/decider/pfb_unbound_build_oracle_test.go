@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -378,7 +379,7 @@ func bldRegexDiff(label string, got *regexDB, want [][2]json.RawMessage) string 
 			return err.Error()
 		}
 		i++
-		pattern := strings.TrimPrefix(entry.re.String(), "(?i)")
+		pattern := strings.TrimPrefix(entry.re.String(), "(?is)")
 		if name != wantName || pattern != wantEntry.Pattern || entry.important != wantEntry.Important || entry.band != wantEntry.Band ||
 			wantEntry.GroupOwner == nil || entry.groupOwner != *wantEntry.GroupOwner || wantEntry.GroupOrigin == nil || entry.groupOrigin != *wantEntry.GroupOrigin {
 			return fmt.Sprintf("%s rule #%d = %q %q important=%v band=%d owner=%q origin=%q, want %q %q important=%v band=%d owner=%v origin=%v",
@@ -387,6 +388,35 @@ func bldRegexDiff(label string, got *regexDB, want [][2]json.RawMessage) string 
 		}
 	}
 	return ""
+}
+
+// bldGoZones are the deliberate divergences from Python's build, by row-name prefix: with Wildcard Blocking on, Python keeps
+// a registrable domain its strict PSL normaliser refuses (an underscore label) as exact data, so its subdomains resolve;
+// Go makes it a zone.
+var bldGoZones = map[string][]string{"2371-underscore-": {"foo_bar.com"}}
+
+// bldWantGoZones is row's Python result with bldGoZones' domains moved from data_db to zone_db, the entry unchanged.
+func bldWantGoZones(row *bldBuildRow) *bldWant {
+	for prefix, domains := range bldGoZones {
+		if !strings.HasPrefix(row.Name, prefix) {
+			continue
+		}
+		want := *row.Want
+		want.DataDB, want.ZoneDB = maps.Clone(want.DataDB), maps.Clone(want.ZoneDB)
+		if want.ZoneDB == nil {
+			want.ZoneDB = map[string]bldEntry{}
+		}
+		for _, domain := range domains {
+			entry, ok := want.DataDB[domain]
+			if !ok {
+				panic(fmt.Sprintf("bldGoZones: Python's %s build has no data_db %q to move", row.Name, domain))
+			}
+			delete(want.DataDB, domain)
+			want.ZoneDB[domain] = entry
+		}
+		return &want
+	}
+	return row.Want
 }
 
 // bldResultDiff is every way the build result differs from what Python built, "" for none.
@@ -494,7 +524,7 @@ func TestDnsblBuildFromManifestMatchesPython(t *testing.T) {
 				t.Fatalf("dnsblBuildFromManifest returned %v, want nil = %v; ledger %q, log %q", got, row.Want == nil, bldLedger(m, dir), bldGoLines(out, dir))
 			}
 			if got != nil {
-				if diff := bldResultDiff(got, row.Want); diff != "" {
+				if diff := bldResultDiff(got, bldWantGoZones(row)); diff != "" {
 					t.Errorf("the build differs from Python's:\n%s", diff)
 				}
 			}

@@ -1649,7 +1649,7 @@ func bldRegexBuild(t *testing.T, regexCap bool, userFeeds []string, lists ...bld
 func bldPatterns(db *regexDB) (names, patterns []string) {
 	for name, entry := range db.items() {
 		names = append(names, name)
-		patterns = append(patterns, strings.TrimPrefix(entry.re.String(), "(?i)"))
+		patterns = append(patterns, strings.TrimPrefix(entry.re.String(), "(?is)"))
 	}
 	return names, patterns
 }
@@ -1765,7 +1765,7 @@ func TestTheRegexListsRowsPreserveTheirNames(t *testing.T) {
 		[]string{"foo_desc", "foo_desc_2", "inline_description", "regex_4"},
 		[]string{"A%=:;\"\\D", "B%=:;\"\\D", "unnamed", "blank"})
 	for name, entry := range db.items() {
-		if !strings.HasPrefix(entry.re.String(), "(?i)") || entry.important || entry.band != PRIO_USER_BLOCK ||
+		if !strings.HasPrefix(entry.re.String(), "(?is)") || entry.important || entry.band != PRIO_USER_BLOCK ||
 			entry.groupOwner != "DNSBL_Regex" || entry.groupOrigin != "builtin" {
 			t.Errorf("%s = %+v, want a case-insensitive, non-important band-5 DNSBL_Regex builtin", name, entry)
 		}

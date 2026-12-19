@@ -825,3 +825,154 @@ func TestEncodeNameAcceptsAName255OctetsLongOnTheWire(t *testing.T) {
 		t.Fatalf("wire length = %d, want 255", len(got))
 	}
 }
+
+// replyUnderOwner is a reply to an A query for a name of n "a" labels under longname.example: the question, then as many A
+// records as fit in 65535 octets, each owner a compression pointer to the question name.
+func replyUnderOwner(n int) ([]byte, int) {
+	var name []byte
+	for range n {
+		name = append(name, 1, 'a')
+	}
+	name = append(name, 8)
+	name = append(name, "longname"...)
+	name = append(name, 7)
+	name = append(name, "example"...)
+	name = append(name, 0)
+	msg := make([]byte, 12, 65535)
+	binary.BigEndian.PutUint16(msg[0:], 0x1234)
+	binary.BigEndian.PutUint16(msg[2:], 0x8180)
+	binary.BigEndian.PutUint16(msg[4:], 1)
+	msg = append(msg, name...)
+	msg = append(msg, 0, 1, 0, 1)
+	rr := []byte{0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0x0e, 0x10, 0, 4, 192, 0, 2, 1}
+	count := 0
+	for len(msg)+len(rr) <= 65535 {
+		msg = append(msg, rr...)
+		count++
+	}
+	binary.BigEndian.PutUint16(msg[6:], uint16(count))
+	return msg, count
+}
+
+// A reply whose records all share one compressed owner costs about what a reply of the same size under a short owner does:
+// the owner's labels are decoded once, not once per record, so parse cost does not grow with owner length times record
+// count. Every record still carries the owner's full name.
+func TestParseDecodesASharedCompressedOwnerOnce(t *testing.T) {
+	short, nShort := replyUnderOwner(1)
+	long, nLong := replyUnderOwner(118) // 120 labels, 254 octets
+	wantOwner := strings.Repeat("a.", 118) + "longname.example."
+	m, err := Parse(long)
+	if err != nil || len(m.Answers) != nLong {
+		t.Fatalf("Parse(long reply) = %d answers, %v; want %d records", len(m.Answers), err, nLong)
+	}
+	for i, rr := range m.Answers {
+		if rr.Name != wantOwner || rr.Rtype != TYPE_A || !bytes.Equal(rr.Rdata, []byte{192, 0, 2, 1}) {
+			t.Fatalf("answer %d = %q %d %v; want %q A 192.0.2.1", i, rr.Name, rr.Rtype, rr.Rdata, wantOwner)
+		}
+	}
+	shortAllocs := testing.AllocsPerRun(3, func() { _, _ = Parse(short) })
+	longAllocs := testing.AllocsPerRun(3, func() { _, _ = Parse(long) })
+	if longAllocs > 2*shortAllocs {
+		t.Errorf("Parse allocations: %.0f for %d records under a 120-label owner, %.0f for %d under a 3-label owner; want at most 2x",
+			longAllocs, nLong, shortAllocs, nShort)
+	}
+}
+
+// Records whose owners point at different names each get their own name: a decoded owner is reused only for the same
+// pointer.
+func TestParseKeepsEachCompressedOwnersOwnName(t *testing.T) {
+	msg := []byte{0x12, 0x34, 0x81, 0x80, 0, 1, 0, 3, 0, 0, 0, 0}
+	msg = append(msg, 1, 'a', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0, 0, 1, 0, 1) // question a.example. at 12; example. at 14
+	for _, ptr := range []byte{0x0c, 0x0e, 0x0c} {
+		msg = append(msg, 0xc0, ptr, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1)
+	}
+	m, err := Parse(msg)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	var got []string
+	for _, rr := range m.Answers {
+		got = append(got, rr.Name)
+	}
+	if want := []string{"a.example.", "example.", "a.example."}; !slices.Equal(got, want) {
+		t.Errorf("owners = %q; want %q", got, want)
+	}
+}
+
+// replyUnderPrefixedOwner is replyUnderOwner with each record's owner one "x" label in front of the compression pointer.
+func replyUnderPrefixedOwner(n int) ([]byte, int) {
+	msg, count := replyUnderOwner(n)
+	head := len(msg) - count*16
+	out := append([]byte{}, msg[:head]...)
+	for i := range count {
+		rr := msg[head+i*16 : head+(i+1)*16]
+		out = append(out, 1, 'x')
+		out = append(out, rr...)
+	}
+	// the longer records may no longer fit: keep only whole ones within 65535 octets
+	kept := min(count, (65535-head)/18)
+	binary.BigEndian.PutUint16(out[6:], uint16(kept))
+	return out[:head+kept*18], kept
+}
+
+// An owner of a label in front of a pointer to a long name costs no more than the same reply under a short name: the long
+// tail is decoded once per pointer target, and each record still carries its own full name.
+func TestParseDecodesASharedCompressedTailOnce(t *testing.T) {
+	short, nShort := replyUnderPrefixedOwner(1)
+	long, nLong := replyUnderPrefixedOwner(117) // x. and 119 more labels: 254 octets
+	wantOwner := "x." + strings.Repeat("a.", 117) + "longname.example."
+	m, err := Parse(long)
+	if err != nil || len(m.Answers) != nLong {
+		t.Fatalf("Parse(long reply) = %v, %v; want %d records", m, err, nLong)
+	}
+	for i, rr := range m.Answers {
+		if rr.Name != wantOwner {
+			t.Fatalf("answer %d owner = %q; want %q", i, rr.Name, wantOwner)
+		}
+	}
+	shortAllocs := testing.AllocsPerRun(3, func() { _, _ = Parse(short) })
+	longAllocs := testing.AllocsPerRun(3, func() { _, _ = Parse(long) })
+	if longAllocs > 2*shortAllocs {
+		t.Errorf("Parse allocations: %.0f for %d records under x.<119-label name>, %.0f for %d under x.<3-label name>; want at most 2x",
+			longAllocs, nLong, shortAllocs, nShort)
+	}
+}
+
+// Owners that put different labels in front of one pointer each keep their own name, a label in front of a pointer to the
+// root is that label alone, and a pointer that does not point backwards is still refused.
+func TestParseKeepsEachPrefixedOwnersOwnName(t *testing.T) {
+	header := func(qname []byte, an int) []byte {
+		msg := []byte{0x12, 0x34, 0x81, 0x80, 0, 1, 0, byte(an), 0, 0, 0, 0}
+		return append(append(msg, qname...), 0, 1, 0, 1)
+	}
+	rr := []byte{0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1}
+	msg := header([]byte{1, 'a', 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 0}, 4) // a.example. at 12
+	for _, owner := range [][]byte{{1, 'x', 0xc0, 0x0c}, {1, 'y', 0xc0, 0x0c}, {0xc0, 0x0c}, {1, 'x', 0xc0, 0x0c}} {
+		msg = append(append(msg, owner...), rr...)
+	}
+	m, err := Parse(msg)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	var got []string
+	for _, a := range m.Answers {
+		got = append(got, a.Name)
+	}
+	if want := []string{"x.a.example.", "y.a.example.", "a.example.", "x.a.example."}; !slices.Equal(got, want) {
+		t.Errorf("owners = %q; want %q", got, want)
+	}
+
+	root := header([]byte{0}, 2) // the root name at 12
+	for range 2 {
+		root = append(append(root, 1, 'x', 0xc0, 0x0c), rr...)
+	}
+	if m, err := Parse(root); err != nil || len(m.Answers) != 2 || m.Answers[0].Name != "x." || m.Answers[1].Name != "x." {
+		t.Errorf("Parse(owners x + pointer to the root) = %v, %v; want two records named \"x.\"", m, err)
+	}
+
+	forward := header([]byte{1, 'a', 0}, 1)
+	forward = append(append(forward, 1, 'x', 0xc0, byte(len(forward)+4)), rr...)
+	if _, err := Parse(forward); err == nil {
+		t.Error("Parse(an owner whose pointer points forward) succeeded; want the compression error")
+	}
+}

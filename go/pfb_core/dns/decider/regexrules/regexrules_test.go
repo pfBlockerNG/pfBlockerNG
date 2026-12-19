@@ -126,3 +126,20 @@ func TestSplitRegexLine(t *testing.T) {
 		}
 	}
 }
+
+// A served rule's '.' matches every octet a name can carry, a newline included: a name label may hold any octet, and a rule
+// whose '.' stopped at a newline would not match such a name. The rule stays case-insensitive.
+func TestCompiledRuleDotMatchesANewlineInAName(t *testing.T) {
+	re, err := Compile(`^(.+\.)?tracker\.example$`, false)
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	for _, name := range []string{"x\n.tracker.example", "a\nb.tracker.example", "x.TRACKER.example"} {
+		if !re.MatchString(name) {
+			t.Errorf("rule %s does not match %q; want a match", re, name)
+		}
+	}
+	if re.MatchString("tracker.example.net") {
+		t.Errorf("rule %s matches tracker.example.net; want no match (anchors unchanged)", re)
+	}
+}

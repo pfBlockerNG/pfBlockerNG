@@ -317,9 +317,13 @@ func (m *pfbUnbound) applyControlCommand(edit *controlEdit, controlCommand []str
 				return false, "Python_control: Missing bypass IP"
 			}
 			bIP := strings.ReplaceAll(controlCommand[2], "-", ".")
-			if _, err := pysem.IPAddress(bIP); err != nil {
+			address, ok := ipNetwork(bIP)
+			if _, err := pysem.IPAddress(bIP); err != nil || !ok {
 				return false, fmt.Sprintf("Python_control: Invalid IP: [ %s ]", bIP)
 			}
+			// The list, its held entry and its timer are keyed by the canonical text the loader writes and a query looks up, not by
+			// the spelling typed; the reply still echoes the text typed
+			key := address.key
 
 			if !edit.readSettings().gpListDB {
 				edit.writeSettings().gpListDB = true
@@ -334,9 +338,9 @@ func (m *pfbUnbound) applyControlCommand(edit *controlEdit, controlCommand []str
 					// Validate Duration argument
 					if duration := controlDuration(controlCommand[3]); duration != 0 {
 						// Ensure thread is not active
-						if !m.controlThread(bypassTimer + bIP) {
-							edit.bypass(m.held, bIP, true)
-							m.controlStartThread(bypassTimer+bIP, time.Duration(duration)*time.Second)
+						if !m.controlThread(bypassTimer + key) {
+							edit.bypass(m.held, key, true)
+							m.controlStartThread(bypassTimer+key, time.Duration(duration)*time.Second)
 							controlMsg = fmt.Sprintf("%s for %d second(s)", controlMsg, duration)
 						} else {
 							controlRcd = false
@@ -348,12 +352,12 @@ func (m *pfbUnbound) applyControlCommand(edit *controlEdit, controlCommand []str
 					}
 				} else {
 					// Add bypass called without duration
-					edit.bypass(m.held, bIP, true)
+					edit.bypass(m.held, key, true)
 				}
 			} else {
-				if edit.listed(bIP) {
+				if edit.listed(key) {
 					controlMsg = fmt.Sprintf("Python_control: Remove bypass for IP: [ %s ]", bIP)
-					edit.bypass(m.held, bIP, false)
+					edit.bypass(m.held, key, false)
 				} else {
 					controlMsg = fmt.Sprintf("Python_control: IP not in Group Policy: [ %s ]", bIP)
 				}
