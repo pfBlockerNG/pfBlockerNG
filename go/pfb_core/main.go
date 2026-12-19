@@ -622,6 +622,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	var stats *dnsStats           // nil without --db-dir
 	if dbDir != "" && !*dnsOnly {
 		stats = newDNSStats(dbDir, zone)
+		stats.setLog(logger.Printf)
 		stats.wrap(methods)
 		maps.Copy(methods, dataMethods(dbDir, filepath.Join(*stateDir, update.KeptListsDir), gate))
 		clearStats = stats.counters(logger.Printf)

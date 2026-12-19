@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -28,13 +29,20 @@ const statsBusy = 5 * time.Second
 // down until the DNSBL statistics are cleared, and every other source is still collected.
 const statsDetailMaxRows = 20000
 
-// statsDetailRows is the rows of the detail table, at most statsDetailMaxRows of them; more is an error naming the table.
-func statsDetailRows(ctx context.Context, c *sql.Conn, table string) ([]map[string]any, error) {
+// detailRows is the rows of the detail table, at most statsDetailMaxRows of them; more is an error naming the table, logged once.
+func (s *dnsStats) detailRows(ctx context.Context, c *sql.Conn, table string) ([]map[string]any, error) {
 	rows, err := statsRows(ctx, c, table, "SELECT * FROM "+table+" LIMIT "+strconv.Itoa(statsDetailMaxRows+1))
-	if err == nil && len(rows) > statsDetailMaxRows {
-		return nil, fmt.Errorf("%s holds more than %d rows; clearing the DNSBL statistics empties it", table, statsDetailMaxRows)
+	if err != nil {
+		return nil, err
 	}
-	return rows, err
+	if len(rows) > statsDetailMaxRows {
+		err = fmt.Errorf("%s holds more than %d rows; clearing the DNSBL statistics empties it", table, statsDetailMaxRows)
+	}
+	s.noteCapped(table, err != nil, err)
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
 }
 
 // dnsStats is the DNSBL and Resolver statistics (#4449): the databases pfB-DNS's decider counts into, which pfBlockerNG reads,
@@ -43,6 +51,31 @@ type dnsStats struct {
 	dnsbl, resolver string
 	zone            func() *time.Location
 	now             func() time.Time
+
+	logMu  sync.Mutex
+	logf   func(string, ...any) // nil: nothing is logged
+	capped map[string]bool      // the detail tables whose refused read is logged, until a read of them fits again
+}
+
+// setLog sets where a detail read past the row limit is logged.
+func (s *dnsStats) setLog(logf func(string, ...any)) {
+	s.logMu.Lock()
+	s.logf = logf
+	s.logMu.Unlock()
+}
+
+// noteCapped logs a detail table past the row limit once, and again only after a read of it has fit.
+func (s *dnsStats) noteCapped(table string, capped bool, err error) {
+	s.logMu.Lock()
+	defer s.logMu.Unlock()
+	was := s.capped[table]
+	if s.capped == nil {
+		s.capped = map[string]bool{}
+	}
+	s.capped[table] = capped
+	if capped && !was && s.logf != nil {
+		s.logf("DNS statistics: %v", err)
+	}
 }
 
 func newDNSStats(dir string, zone func() *time.Location) *dnsStats {
@@ -236,7 +269,7 @@ func (s *dnsStats) readDNSBL(ctx context.Context, detail bool) (st dnsblStats, e
 			if st.Owners, err = statsRows(ctx, c, "dnsbl_group_epochs", "SELECT owner, origin, epoch FROM dnsbl_group_epochs"); err != nil {
 				return err
 			}
-			if st.Detail, err = statsDetailRows(ctx, c, "dns_metric_blocks"); err != nil {
+			if st.Detail, err = s.detailRows(ctx, c, "dns_metric_blocks"); err != nil {
 				return err
 			}
 		}
@@ -264,7 +297,7 @@ func (s *dnsStats) readResolver(ctx context.Context, detail bool) (st resolverSt
 			return err
 		}
 		if detail {
-			if st.Detail, err = statsDetailRows(ctx, c, "dns_metric_queries"); err != nil {
+			if st.Detail, err = s.detailRows(ctx, c, "dns_metric_queries"); err != nil {
 				return err
 			}
 		}

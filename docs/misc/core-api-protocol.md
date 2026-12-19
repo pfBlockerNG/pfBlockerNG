@@ -1313,7 +1313,8 @@ them, keyed by column name. A database that does not exist yet reads as empty an
 WAL mode. The detail tables grow with every client and query dimension, so a read
 carries them only with `detail` `true`: the metrics job's read; the dashboard's reads carry `[]`. A detail read carries at
 most 20000 rows of each detail table (`dns_metric_blocks`, `dns_metric_queries`): past that it answers `unavailable` naming the
-table, until the DNSBL statistics are cleared; the read without `detail` still answers.
+table, until the DNSBL statistics are cleared; the read without `detail` still answers. Core logs the refusal once per
+table, and again only after a read of that table has fit.
 
 | Field | Meaning |
 | --- | --- |
