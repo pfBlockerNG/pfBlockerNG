@@ -2237,7 +2237,8 @@ alone, or stores a setting for the next Update:
 - The package resync after an install or upgrade starts one `manual` Update (`pfb_resync_update_start()`, above); the boot branch
   (`pfb_outpost_boot()`) and the uninstall disable pass (`pfb_outpost_disable_pass()`) start none. pfSense clears
   `platform_booting()` before its package start, so the resync takes the boot branch while `/etc/rc`, which waits for that start,
-  still runs (`pfb_resync_at_boot()`, issue #5060). With `/var` on a RAM disk, the feed files the reboot wiped therefore come back
+  still runs (`pfb_resync_at_boot()`, issue #5060). With `/var` on a RAM disk, pfSense saves the package's
+  folder at a clean shutdown and restores it at the boot. Feed files lost without one (a power cut) come back
   with the next scheduled or manual Update; until then the tables hold what the boot restored and DNSBL serves
   from Core's state folder, which is not in `/var`. For the first reboot with RAM disks see the known gap under "One trigger-tick +
   the due-ledger". Any other resync, such
