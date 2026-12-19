@@ -192,7 +192,7 @@ func TestTheEventLogFollowsTheSettings(t *testing.T) {
 func TestFirewallEventsNeedsItsFolders(t *testing.T) {
 	var stderr strings.Builder
 	args := coreArgs(scratchDir(t), "run", append(dnsPaths(t, scratchDir(t)), "--firewall-events")...)
-	if code := run(t.Context(), args, &stderr); code != 2 || !strings.Contains(stderr.String(), "--firewall-events needs --dns-host, --log-dir, --db-dir and --geoip-dir") {
+	if code := run(t.Context(), args, &stderr); code != 2 || !strings.Contains(stderr.String(), "--firewall-events needs --dns-host, --db-dir and --geoip-dir, and --log-dir or --firewall-journal") {
 		t.Errorf("without --geoip-dir: exit %d, %q", code, stderr.String())
 	}
 }
