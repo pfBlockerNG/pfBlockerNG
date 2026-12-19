@@ -48,6 +48,7 @@ from .test_smoke_dns_proxy import (
     _capture,
     _php_ok,
     _query,
+    _serve_saved_dns,
     _set_proxy_toggle,
     _toggle_on,
     _wait_proxy_serves,
@@ -317,3 +318,44 @@ def test_the_resolver_pages_own_save_stores_custom_options_without_our_clause_an
             what="the Resolver hook named and Unbound moved again after the page's save",
         )
         h.wait_until(lambda: h.is_null_ip(_query(rig.client, rig.names.blocked)[0]), timeout=120.0, interval=3.0)
+
+
+def test_a_disabled_resolver_enabled_on_its_own_page_is_moved_at_once(rig: Rig, proxy_on: State, gui: WebUI) -> None:
+    """Given pfB-DNS on and the DNS Resolver disabled, so that nothing answers port 53 and Core knows it, When the admin
+    enables it on its own page and applies, which deletes the hook's name and tells the package nothing,
+    Then within a minute, well before the Outpost's five-minute look at the settings, Unbound is on loopback, the hook
+    is named and a listed name gets the block (#4672).
+    """
+    vm = rig.vm
+    with _unmoved_afterwards(rig):
+        try:
+            _php_ok(
+                vm,
+                "config_del_path('unbound/enable');\nwrite_config('pfBlockerNG smoke: Resolver off');\n"
+                "services_unbound_configure();",
+                "disable the Resolver",
+            )
+            _serve_saved_dns(vm)
+            h.wait_until(
+                lambda: _query(rig.client, rig.names.blocked)[0].rcode == "UNKNOWN",  # no reply at all
+                timeout=60.0,
+                interval=1.0,
+                what="nothing answers port 53 with the Resolver disabled",
+            )
+
+            assert gui.post(RESOLVER_PAGE, {"enable": "yes"}).status_code == 200
+            assert h.config_get_state(vm, "unbound/enable")[0], "before: the page's save did not enable the Resolver"
+            assert gui.post(RESOLVER_PAGE, {}, submit=("apply", "Apply Changes")).status_code == 200
+
+            h.wait_until(
+                lambda: (
+                    MARKER in _unbound_conf(vm)
+                    and h.config_get(vm, "unbound/python_script").strip() == "pfb_core"
+                    and h.is_null_ip(_query(rig.client, rig.names.blocked)[0])
+                ),
+                timeout=60.0,
+                interval=1.0,
+                what="the enabled Resolver moved and pfB-DNS blocking",
+            )
+        finally:
+            h.config_restore_state(vm, "unbound/enable", (True, ""))

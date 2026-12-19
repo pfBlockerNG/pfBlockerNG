@@ -292,6 +292,38 @@ final class DnsResolverTakeoverTest extends TestCase
 		$this->assertSame([], $this->notices());
 	}
 
+	public function testARemovalWhoseDisablePassGotNoLockStillGivesUnboundItsPortBack(): void
+	{
+		// Given the pass that turned pfBlockerNG off in this process alone, then ran into a lock an Update holds: config.xml keeps the hook
+		pfb_core_unbound('move');
+		$GLOBALS['pfb']['dns_proxy_cert'] = "{$this->dir}/tls.pem";
+		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
+		// and pfSense's regeneration, which asks in a process that reads config.xml
+		$GLOBALS['pfb_test_unbound_configure_hook'] = function (): void {
+			$moved = config_get_path('unbound/python_script') === 'pfb_core';
+			file_put_contents("{$this->dir}/unbound.conf", $moved ? "server:\n" . self::MARKER . "\n" : "server:\n");
+		};
+
+		$this->assertTrue(pfb_dns_proxy_deinstall());
+
+		$this->assertStringNotContainsString(self::MARKER, (string) file_get_contents("{$this->dir}/unbound.conf"));
+		$this->assertNotSame([], $GLOBALS['pfb_test_write_config_calls'], 'the hook is gone from config.xml, not from this process alone');
+	}
+
+	public function testTheBootCommandGoesWithPfbDnsAlsoBesideTheAdminsOwnScript(): void
+	{
+		// Given pfB-DNS on, then the admin's own script in the hook's slot
+		pfb_dns_resolver_hook_set();
+		$this->assertCount(1, config_get_path('system/earlyshellcmd'), 'premise: registered');
+		config_set_path('unbound/python_script', 'mine');
+
+		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::Off);
+
+		$this->assertTrue(pfb_dns_resolver_hook_set());
+		$this->assertSame([], config_get_path('system/earlyshellcmd'));
+		$this->assertSame('mine', config_get_path('unbound/python_script'));
+	}
+
 	/** @return array<string, array{0: callable(): mixed}> */
 	public static function staleBootCommands(): array
 	{

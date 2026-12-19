@@ -44,6 +44,8 @@ type listeners struct {
 	taken    string // a file that exists while the Outpost has Unbound stopped or moved, so that its successor gives it back
 	conf     string // the Resolver's unbound.conf (follow); "": not followed
 
+	retryWait time.Duration // how long a failed start waits for its retry; set before use
+
 	mu       sync.Mutex // the state below
 	certWhy  string     // the last reason the file could not be handed over, logged once
 	serving  bool       // Core's gateway serves: DNS listeners are wanted
@@ -55,6 +57,7 @@ type listeners struct {
 	tookOver bool        // Unbound is stopped or moved for pfB-DNS, and not given back
 	unmoved  error       // why the last move was refused, so Unbound answers on its port; nil: it was not
 	seen     os.FileInfo // conf as recheck last judged it; nil: not yet
+	retry    time.Time   // when recheck asks for Unbound's return again, after a start that failed; zero: none failed
 	closed   bool        // the Outpost stopped: a reconcile still running binds and stops nothing
 	safe     atomic.Bool // safe mode: Core runs pfB-DNS alone, so SPOA is not bound
 
@@ -66,7 +69,7 @@ type listeners struct {
 // newListeners runs the settings program in dir, keeps its own state in runDir and hands the certificate file pem.
 func newListeners(dir, runDir, pem string, logf func(string, ...any)) *listeners {
 	program := filepath.Join(dir, "pfb_core_settings.sh")
-	l := &listeners{logf: logf, pem: pem, held: map[string]*os.File{}, taken: filepath.Join(runDir, "unbound.taken"),
+	l := &listeners{logf: logf, pem: pem, held: map[string]*os.File{}, taken: filepath.Join(runDir, "unbound.taken"), retryWait: 10 * time.Second,
 		settings: func(req []byte) ([]byte, error) { return runSettings(program, req) }}
 	_, err := os.Stat(l.taken)
 	l.tookOver = err == nil // a predecessor that died with Unbound stopped or moved
@@ -182,17 +185,20 @@ func (l *listeners) aside() bool {
 // recheck takes Unbound aside again when pfSense regenerated unbound.conf without the hook's clause while the Outpost has Unbound. pfSense
 // require_once's the hook, so a second services_unbound_configure() in one PHP process (rc.linkup, an interface apply, pfB-DNS's VIP
 // apply) generates the Resolver as config.xml has it, and Unbound binds the wildcard :53 and :853. Each regeneration is judged once: in
-// Standalone the conf stays as it is while Unbound is stopped.
+// Standalone the conf stays as it is while Unbound is stopped. A start that failed is asked again here too, whatever the conf holds.
 func (l *listeners) recheck() {
 	l.mu.Lock()
-	again := false
+	again := !l.retry.IsZero() && !time.Now().Before(l.retry)
 	if info, err := os.Stat(l.conf); l.tookOver && err == nil &&
 		(l.seen == nil || !info.ModTime().Equal(l.seen.ModTime()) || info.Size() != l.seen.Size()) {
 		l.seen = info
-		if again = !l.aside(); again {
+		if !l.aside() {
 			l.logf("pfSense regenerated the DNS Resolver without pfB-DNS's Resolver hook; taking it aside again")
-			l.up = l.serving
+			again = true
 		}
+	}
+	if again {
+		l.retry, l.up = time.Time{}, l.serving
 	}
 	l.mu.Unlock()
 	if again {
@@ -402,8 +408,9 @@ func (l *listeners) release() {
 	}
 	held, err := l.unbound("start")
 	l.tookOver = held || err != nil
+	l.retry = time.Time{}
 	if err != nil {
-		l.seen = nil // recheck judges this unbound.conf again
+		l.retry = time.Now().Add(l.retryWait)
 	}
 	if !l.tookOver {
 		_ = os.Remove(l.taken)

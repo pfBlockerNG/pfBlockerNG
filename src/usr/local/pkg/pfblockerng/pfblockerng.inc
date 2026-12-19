@@ -8856,6 +8856,7 @@ function pfb_dns_proxy_deinstall(): bool {
 	}
 	pfb_dns_proxy_certificate_refresh(FALSE);
 	if (!pfb_dns_on()) { // the disable pass ran: the removal calls this before it too
+		pfb_dns_resolver_hook_write(); // a pass that got no lock left the hook named, and the regeneration would move Unbound again
 		pfb_core_unbound('start');
 	}
 	return TRUE;
@@ -14896,15 +14897,16 @@ function pfb_dns_resolver_hook_set(): bool {
 
 	$hook = pfb_dns_on() ? 'pfb_core' : '';
 	$stored = (string) config_get_path('unbound/python_script', '');
-	if (config_path_enabled('unbound', 'python') || !in_array($stored, ['', 'pfb_core'], TRUE)) {
-		return FALSE;
+	$ours = !config_path_enabled('unbound', 'python') && in_array($stored, ['', 'pfb_core'], TRUE);
+	$changed = pfb_dns_resolver_hook_boot($ours && $hook !== '');
+	if (!$ours) {
+		return $changed;
 	}
 	if ($hook !== '') {
 		pfb_dns_resolver_hook_stage();
 	} else {
 		unlink_if_exists("{$pfb['dnsbldir']}/pfb_core_include.inc");
 	}
-	$changed = pfb_dns_resolver_hook_boot($hook !== '');
 	if ($stored === $hook) {
 		return $changed;
 	}

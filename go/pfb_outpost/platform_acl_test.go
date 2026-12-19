@@ -173,3 +173,46 @@ func TestADisabledResolverHasNoACL(t *testing.T) {
 		t.Errorf("with the Resolver enabled, the acls section = %s, want its walked row", aclsOf(t, d))
 	}
 }
+
+// Scenario (#4672): the admin enables a disabled Resolver in pfSense, which tells the package nothing, and Unbound starts on port 53. The
+// rewritten config has the facts read at once, not at their five-minute clock, so that Core is told and Unbound is moved.
+func TestAResolverEnabledInPfSenseIsSeenAtOnce(t *testing.T) {
+	conf := filepath.Join(t.TempDir(), "unbound.conf")
+	write := func(s string) {
+		if err := os.WriteFile(conf, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("server:\n")
+	var enabled atomic.Bool
+	told := make(chan struct{}, 1)
+	src := newPlatformSource(func() ([]byte, error) {
+		reply := factsReply("")
+		if !enabled.Load() {
+			reply = strings.Replace(reply, `"enabled":true`, `"enabled":false`, 1)
+		}
+		return []byte(reply), nil
+	}, func() bool { told <- struct{}{}; return true }, t.Logf)
+	src.unboundConf, src.aclEvery = conf, 5*time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go src.run(ctx)
+	if d, err := askPlatform(t, src); err != nil || d.DNS.Resolver.Enabled {
+		t.Fatalf("premise: the Resolver is disabled (%v)", err)
+	}
+
+	enabled.Store(true)
+	write("server:\n\taccess-control: 192.0.2.0/24 allow\n")
+	select {
+	case <-told:
+	case <-time.After(watchdogWait):
+		t.Fatal("STUCK: Core was not told that the Resolver was enabled")
+	}
+	d, err := askPlatform(t, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.DNS.Resolver.Enabled || d.DNS.ACLs.State != platform.Loaded || len(d.DNS.ACLs.Rows) != 1 {
+		t.Errorf("the Resolver is enabled=%v with the acls section %s, want it enabled with its new row", d.DNS.Resolver.Enabled, aclsOf(t, d))
+	}
+}

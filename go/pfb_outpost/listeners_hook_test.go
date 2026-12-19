@@ -161,3 +161,22 @@ func TestAJobIsNotHeldUpByAnUnboundMove(t *testing.T) {
 		t.Error("the safe-mode check waits for the listeners")
 	}
 }
+
+// Scenario (#4672): pfB-DNS is turned off and the settings job fails once while Unbound is still moved. Nothing answers port 53 then, and
+// no regeneration may come, so the start is asked again by itself.
+func TestAFailedGiveBackIsAskedAgain(t *testing.T) {
+	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	l := newTestListeners(t, p)
+	confOf(t, l, movedConf)
+	askHeld(t, l, link.ListenersUp)
+
+	p.noStart = 1
+	askHeld(t, l, link.ListenersDown)
+	for range 4 {
+		l.recheck()
+	}
+
+	if got := p.unboundCalls(); !slices.Equal(got, []string{"move:bound", "start:free", "start:free"}) {
+		t.Errorf("Unbound calls %v, want the failed start and one more", got)
+	}
+}

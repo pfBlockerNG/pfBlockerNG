@@ -704,9 +704,10 @@ Core in the background (`pfb_core.sh start`) as soon as `services_unbound_config
 Unbound as `pfblockerng.inc`, which starts nothing, so there is no loop. The early shell command
 `pfblockerng.sh dnsbl_cache restore`, registered while pfB-DNS is on, puts the hook back before `rc.bootup` starts Unbound: a RAM-disk
 `/var` boots without it, from the boot that turns the RAM disk on. The hook stays named while the Resolver is disabled, as enabling it in
-pfSense runs nothing else of the package's. A save of pfSense's DNS Resolver page deletes the name: the Outpost's next request about
+pfSense runs nothing else of the package's; the Outpost reads the settings again at once when a disabled Resolver's `unbound.conf` is
+written (`platformSource.run`), so that Core is told. A save of pfSense's DNS Resolver page deletes the name: the Outpost's next request about
 Unbound, a second after the page's Apply, names it and moves Unbound again, and the quarter-hour maintenance names it after a save that
-was not applied (`pfb_dns_resolver_hook_keep()`). A Resolver the move refuses keeps answering on
+was not applied (`pfb_dns_resolver_hook_keep()`); with the service stopped neither runs (Known limits). A Resolver the move refuses keeps answering on
 its port from boot on, unfiltered, with the notice. Before #4303 the takeover lived in config.xml and Core was started by a boot hook
 that `unbound/python_script` named; the migration `issue4303-resolver-runtime-takeover` puts the Resolver back and keeps that name, which
 now names the Resolver hook.
@@ -735,6 +736,9 @@ Outpost running that second regeneration stands until the next one. Pinned by `D
 
 - Giving Unbound back (Core stops, pfB-DNS off) closes the client port before Unbound is regenerated onto it: lookups can fail
   for the moment in between.
+- With the service stopped, a save and Apply of pfSense's DNS Resolver page gives unfiltered answers until Core starts: the save deletes
+  the hook's name, and nothing of the package's runs to name it again. A reboot after such a save starts Unbound on its port, until Core
+  starts with the packages: `rc.bootup` read config.xml before any early shell command, so a name put back there comes too late.
 - An unmoved regeneration (a second one in a PHP process, or one that started just before the Outpost took Unbound over and wrote
   its `unbound.conf` after the move) has Unbound share port 53 with pfB-DNS for up to a second plus the Outpost's own regeneration,
   until the recheck moves it again. A Resolver that runs python, or names a script of the admin's own, never runs the hook: its

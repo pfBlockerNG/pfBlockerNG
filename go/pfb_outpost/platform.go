@@ -116,10 +116,15 @@ func (p *platformSource) run(ctx context.Context) {
 		case <-leases.C:
 			changed = p.readLeases(ctx)
 		case <-acl.C:
-			if !(walker != nil && walker.Refresh() && p.setACLs(walker)) {
+			if walker == nil || !walker.Refresh() {
 				continue // an untold Core is told again on the facts and lease clocks, not each second
 			}
-			changed = true
+			if changed = p.setACLs(walker); !changed && p.resolverOff() {
+				changed, moved = p.readFacts() // pfSense wrote a disabled Resolver's config: the admin may have enabled it (#4672)
+			}
+			if !changed {
+				continue
+			}
 		}
 		if moved {
 			changed = p.readLeases(ctx) || changed
@@ -229,11 +234,24 @@ func (p *platformSource) setACLs(w *unboundacl.Walker) bool {
 // putACLs sets the acls section: absent while the facts say the DNS Resolver is disabled, as the platform then has no Resolver
 // ACL (a config left on disk is stale, a missing one is no failure); the walker's last section otherwise. Held under mu.
 func (p *platformSource) putACLs() {
-	if r := p.doc.DNS.Resolver; r.State == platform.Loaded && !r.Enabled {
+	if p.disabled() {
 		p.doc.DNS.ACLs = platform.ACLs{Section: platform.Section{State: platform.Absent}}
 		return
 	}
 	p.doc.DNS.ACLs = p.walked
+}
+
+// disabled is whether the facts say that the DNS Resolver is disabled; held under mu.
+func (p *platformSource) disabled() bool {
+	r := p.doc.DNS.Resolver
+	return r.State == platform.Loaded && !r.Enabled
+}
+
+// resolverOff is disabled, under mu.
+func (p *platformSource) resolverOff() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.disabled()
 }
 
 // encoded is the document as Core reads it; held under mu.

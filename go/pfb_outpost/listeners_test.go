@@ -118,7 +118,7 @@ func newTestListeners(t *testing.T, p *fakePlatform) *listeners {
 	t.Helper()
 	dir := t.TempDir()
 	l := newListeners(dir, dir, "", t.Logf)
-	l.settings = p.settings(t)
+	l.settings, l.retryWait = p.settings(t), 0
 	t.Cleanup(l.stop)
 	return l
 }
