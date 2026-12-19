@@ -2171,6 +2171,12 @@ if (!class_exists('Form_Input', FALSE)) {
 			return $this;
 		}
 
+		public function setAttribute(string $name, mixed $value = NULL): static
+		{
+			$this->attributes[$name] = $value;
+			return $this;
+		}
+
 		public function __toString(): string
 		{
 			return '<input name="' . htmlspecialchars($this->name) . '" id="' . htmlspecialchars($this->name) . '" type="' . htmlspecialchars($this->type)
