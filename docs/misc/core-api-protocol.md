@@ -1377,7 +1377,7 @@ exported. The `metricsExport` setting still only starts pfSense's job.
 - **Client addresses** are in the answer only while `metricsClientIp` is on and the database grants them. Right before it answers, Core
   reads the setting again and checks the epochs as `ValidateClientEpochs` does. When one no longer stands, the answer names no client:
   the counts of those lines are added up without the address.
-- **Version:** `pfblockerng_info` carries the version the build recorded: the module's, else the first 12 digits of the commit, else `v??`.
+- **Version:** `pfblockerng_info` carries the version `GetVersion` answers.
 
 ### DNSBL Control
 

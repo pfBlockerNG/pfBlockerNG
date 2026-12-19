@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -182,6 +181,7 @@ func TestGetMetricsAnswersEverySource(t *testing.T) {
 		t.Errorf("%d sources, want 10: %v", len(up), up)
 	}
 	for name, want := range map[string][]string{
+		"pfblockerng_info":                  {`{version="v9.8.7.a1"} 1`}, // the package's, as version_test.go sets it
 		"pfblockerng_ip_table_entries":      {`{table="pfB_Abuse_v4"} 2`, `{table="pfB_Empty_v6"} 0`},
 		"pfblockerng_ip_rule_packets_total": {`{table="pfB_Abuse_v4"} 18446744073709551615`, `{table="pfB_DNSBLIP_v6"} 0`},
 		"pfblockerng_dnsbl_blocked_queries_total": {`{group="Upstream"} 4`, `{group="DNSBL_Ads"} 2`, `{group="DNSBL_Ads",origin="custom"} 2`,
@@ -638,24 +638,5 @@ func TestARunningCoreServesGetMetrics(t *testing.T) {
 	}
 	if got := down(lines); slices.Contains(got, "py_sync_status") || slices.Contains(got, "pass_status") || !slices.Contains(got, "pf_rules") {
 		t.Errorf("down: %v, want pf_rules, which this Outpost refuses, and neither pfB-DNS nor the Updates", got)
-	}
-}
-
-func TestTheVersionIsWhatTheBuildRecorded(t *testing.T) {
-	t.Parallel()
-	revision := debug.BuildSetting{Key: "vcs.revision", Value: "818be0bb9aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
-	for _, tc := range []struct {
-		info *debug.BuildInfo
-		ok   bool
-		want string
-	}{
-		{nil, false, "v??"},
-		{&debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, true, "v??"},
-		{&debug.BuildInfo{Main: debug.Module{Version: "(devel)"}, Settings: []debug.BuildSetting{revision}}, true, "818be0bb9aaa"},
-		{&debug.BuildInfo{Main: debug.Module{Version: "v4.0.1"}, Settings: []debug.BuildSetting{revision}}, true, "v4.0.1"},
-	} {
-		if got := buildVersion(tc.info, tc.ok); got != tc.want {
-			t.Errorf("version = %q, want %q", got, tc.want)
-		}
 	}
 }

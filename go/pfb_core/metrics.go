@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -93,7 +92,7 @@ func (c *coreMetrics) collect(ctx context.Context) metrics.Data {
 	for i, s := range c.sources {
 		reads[i] = c.start(s)
 	}
-	out := scrape{Data: metrics.Data{Version: buildVersion(debug.ReadBuildInfo()), SourceUp: map[string]bool{}}, epochs: map[string]string{}}
+	out := scrape{Data: metrics.Data{Version: coreVersion(), SourceUp: map[string]bool{}}, epochs: map[string]string{}}
 	for i, s := range c.sources {
 		set, err := reads[i].wait(ctx)
 		if ctx.Err() != nil {
@@ -397,19 +396,4 @@ func (c *coreMetrics) spoaCounters(context.Context) (func(*scrape), error) {
 		s.SPOA = &metrics.SPOA{Enabled: st.Enabled, EntriesV4: st.EntriesV4, EntriesV6: st.EntriesV6, Lookups: st.Lookups,
 			Blocked: st.Blocked, Errors: st.Errors}
 	}, nil
-}
-
-// buildVersion is the version the build recorded: its module's, else the start of its commit's, else pfSense's word for none.
-func buildVersion(info *debug.BuildInfo, ok bool) string {
-	if ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
-		return info.Main.Version
-	}
-	if ok {
-		for _, s := range info.Settings {
-			if s.Key == "vcs.revision" && len(s.Value) >= 12 {
-				return s.Value[:12]
-			}
-		}
-	}
-	return "v??"
 }
