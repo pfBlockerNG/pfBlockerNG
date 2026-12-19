@@ -258,3 +258,31 @@ script: <0>hooked
 		}
 	}
 }
+
+// A record of the Update's times that cannot be written (#4974) is a failure of the Update's part, at its start and at its end, each
+// one line: the first comes before the work list opens its logs, the second once the stages are over.
+func TestARecordThatIsNotWrittenIsAFailureInCoresOutput(t *testing.T) {
+	fx := newLoopFixture(t)
+	mkdirs(t, filepath.Join(fx.state, updaterStateName)) // a folder in the state's place is neither read nor replaced
+	core, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer core.Close()
+	previous := os.Stderr
+	os.Stderr = core
+	defer func() { os.Stderr = previous }()
+	c := fx.command()
+	c.Loop.LogDir, c.Loop.MainLog = "", ""
+	_, err = runCmd(t, c, manual(), fx.log)
+	var got []string
+	for line := range strings.Lines(readOr(t, core.Name())) {
+		if strings.Contains(line, "not recorded") {
+			got = append(got, line)
+		}
+	}
+	const want = "<3>update: Core Updater: the times of the Update are not recorded: "
+	if len(got) != 2 || !strings.HasPrefix(got[0], want) || !strings.HasPrefix(got[1], want) {
+		t.Errorf("the Update (%v) wrote %q, want two lines that start with %q", err, got, want)
+	}
+}
