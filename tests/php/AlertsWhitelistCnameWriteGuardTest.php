@@ -532,6 +532,25 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		$this->assertNotContains('b\\255cher.example', $run['unlock']);
 	}
 
+	/**
+	 * Given  a domain whose CNAME chain passes through name text that is not a valid name (a label longer than 63 bytes)
+	 *        and that is not a public suffix, then a valid target
+	 * When   the domain is whitelisted, in either form
+	 * Then   that target is not written, keeps its temporary unlock and is named as not a usable name; the valid one is
+	 *        written
+	 */
+	#[DataProvider('bothForms')]
+	public function testNameTextThatIsNotAValidNameIsNamed(bool $wildcard): void
+	{
+		$long = str_repeat('a', 64) . '.example.net';
+		$run = $this->whitelist('n.example.com', $wildcard, [$long, 'edge.example.net'], []);
+
+		$named = $wildcard ? ['.n.example.com'] : ['n.example.com', 'www.n.example.com'];
+		$this->assertSame(array_merge($named, ['edge.example.net # CNAME for (n.example.com)']), $run['stored']);
+		$this->assertStringContainsString("Not whitelisted, not a usable name: [ {$long} ].", $run['message']);
+		$this->assertNotContains($long, $run['unlock']);
+	}
+
 	/** @return array<string, array{bool}> wildcard option */
 	public static function bothForms(): array
 	{

@@ -498,4 +498,21 @@ test
 		$this->assertNotContains('a\\.b.example', $run['unlock']);
 		$this->assertNotContains('b\\255cher.example', $run['unlock']);
 	}
+
+	/**
+	 * Given  a domain whose CNAME chain passes through name text that is not a valid name (a label longer than 63 bytes)
+	 *        and that is not a public suffix, then a valid target
+	 * When   the domain is excluded
+	 * Then   that target is not written, keeps its temporary unlock and is named as not a usable name; the valid one is
+	 *        written
+	 */
+	public function testNameTextThatIsNotAValidNameIsNamed(): void
+	{
+		$long = str_repeat('a', 64) . '.example.net';
+		$run = $this->exclude('n.example.com', [$long, 'edge.example.net'], []);
+
+		$this->assertSame(['n.example.com', 'edge.example.net # CNAME for (n.example.com)'], $run['stored']);
+		$this->assertStringContainsString("Not excluded, not a usable name: [ {$long} ].", $run['message']);
+		$this->assertNotContains($long, $run['unlock']);
+	}
 }
