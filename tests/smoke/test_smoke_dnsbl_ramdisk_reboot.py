@@ -19,6 +19,9 @@ Issue #4449 rides it too: Core keeps the DNS statistics databases in its databas
 folder, which the wipe takes with it, so the rc start makes the folder again and the
 blocked queries of the recovery probe are counted in new databases there.
 
+Issue #5002 rides it last: the wipe takes every feed's downloaded and parsed files, so an Update after the reboot that
+cannot fetch a feed (one whose HTTP server is down, one whose local file went with /var) must keep its last good list.
+
 All slow VM I/O (inject -> reload -> reboot -> recovery poll) lives in the MODULE
 FIXTURE, never the test body: the smoke workflow caps the test BODY at 30s
 (``--timeout=30 timeout_func_only=true``) but fixtures are exempt (same reason the
@@ -40,7 +43,7 @@ from dataclasses import dataclass
 import pytest
 
 from . import helpers as h
-from .conftest import SmokeVM, _StubDnsServer
+from .conftest import FIXTURES_DIR, SmokeVM, _MockFeedServer, _StubDnsServer
 
 pytestmark = pytest.mark.reboot
 
@@ -61,6 +64,21 @@ def _resolver_count(stats: str) -> int:
 
 
 RECOVERY_DEADLINE = 240  # seconds to wait for DNSBL to self-heal post-reboot
+LOST_FEED_IP = "198.51.100.77"  # issue #5002: what the IPv4 feed lists
+
+
+@dataclass
+class LostFeeds:
+    """Issue #5002: what an Update served whose feeds' files the reboot took and whose sources are all gone."""
+
+    http_domain: str
+    http_blocked_before: bool
+    http_blocked_after: bool
+    local_blocked_after: bool
+    table_before: list[str]
+    table_after: list[str]
+    http_issue: str
+    ip_issue: str
 
 
 @dataclass
@@ -78,6 +96,7 @@ class DnsblRebootObservation:
     wild_sub_domain: str
     wild_sinkholes_before: bool
     wild_recovered: bool
+    lost: LostFeeds
 
 
 def _sinkholes(vm: SmokeVM, domain: str) -> bool:
@@ -114,8 +133,9 @@ def dnsbl_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[SmokeVM]: 
         # flipped off, the reboot alone completes the MFS-to-disk transition.
         try:
             h.reboot_vm(smoke_vm)
+            h.wait_core_api(smoke_vm)  # the baseline reset that follows calls Core, which answers later than Unbound
         except Exception as exc:  # noqa: BLE001 -- teardown cleanup, never mask the result
-            print(f"[smoke] #468 ramdisk-off teardown reboot failed (non-fatal): {exc}")
+            print(f"[smoke] #468 ramdisk-off teardown reboot, or the wait for Core after it, failed (non-fatal): {exc}")
 
 
 @pytest.fixture(scope="module")
@@ -128,7 +148,9 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
     When the guest is rebooted (MFS wipes /var/unbound; the boot re-stage runs),
     Then capture: /var really wiped (MFS), whether the domain AND the wildcard sub-domain
       self-recover to the sinkhole within RECOVERY_DEADLINE (no manual update), and whether
-      Core counted the recovery probes in its database folder (#4449).
+      Core counted the recovery probes in its database folder (#4449);
+    When an Update then runs with the HTTP feeds' server stopped and the local feed's file wiped,
+    Then capture: what DNSBL and the IPv4 table serve, and the failures Core reported (#5002).
     """
     vm = dnsbl_vm
     domain = h.unique_domain("pfb468")
@@ -142,12 +164,31 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
     # `wild_domain`, TLD-Wildcard ON, applied.
     h.set_ramdisk(vm, True)
     feed_url = h.write_local_feed(vm, "issue468.txt", f"{domain}\n{wild_domain}\n")
+    # issue #5002: one more DNSBL feed and an IPv4 feed, both over HTTP.
+    http_domain = h.unique_domain("pfb5002")
+    server = _MockFeedServer(FIXTURES_DIR)
+    http_url = server.register("issue5002.txt", f"{http_domain}\n")
+    ip_url = server.register("issue5002ip.txt", f"{LOST_FEED_IP}\n")
     spec = h.DnsblCase(
-        aliasname="smoke468", feed_url=feed_url, header="smoke468", mode=h.DnsblMode.NULL_LOG, tld_enabled=True
+        aliasname="smoke468",
+        feed_url=feed_url,
+        header="smoke468",
+        mode=h.DnsblMode.NULL_LOG,
+        tld_enabled=True,
+        extra_rows=[("smoke5002", http_url)],
     )
-    h.inject(vm, spec)
-    h.reload(vm, "update")
-    h.wait_unbound_ready(vm)
+    ip_spec = h.IpCase(aliasname="smoke5002ip", feed_url=ip_url, header="smoke5002ip")
+    server.start()
+    try:
+        h.set_feed_internal_allowlist(vm, "192.168.89.0/24")  # the mock server's side of the WAN
+        h.inject(vm, spec)
+        h.inject_ip_lists(vm, [ip_spec])
+        h.reload(vm, "update")
+        h.wait_unbound_ready(vm)
+        http_blocked_before = _sinkholes(vm, http_domain)
+        table_before = h.pfctl_table_members(vm, ip_spec.alias)
+    finally:
+        server.stop()  # down from here on: the reboot and the Update after it
 
     sinkholes_before = _sinkholes(vm, domain)
     wild_sinkholes_before = _sinkholes(vm, wild_sub_domain)
@@ -198,6 +239,20 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
         pass  # the test of the statistics reports what Core served
     db_ls = vm.ssh("/bin/ls", "-la", "/var/db/pfblockerng/core").stdout
 
+    # issue #5002: every feed's source is gone, so this Update can fetch none. The wait ends once pfB-DNS serves what
+    # the Update left.
+    h.reload(vm, "update", data_path=True)
+    lost = LostFeeds(
+        http_domain=http_domain,
+        http_blocked_before=http_blocked_before,
+        http_blocked_after=_sinkholes(vm, http_domain),
+        local_blocked_after=_sinkholes(vm, domain),
+        table_before=table_before,
+        table_after=h.pfctl_table_members(vm, ip_spec.alias),
+        http_issue=h.core_issue(vm, "feed/dnsbl:smoke5002", facility="dnsbl"),
+        ip_issue=h.core_issue(vm, "ip-set/smoke5002ip/ipv4"),
+    )
+
     return DnsblRebootObservation(
         domain=domain,
         sinkholes_before=sinkholes_before,
@@ -209,6 +264,7 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
         wild_sub_domain=wild_sub_domain,
         wild_sinkholes_before=wild_sinkholes_before,
         wild_recovered=wild_recovered,
+        lost=lost,
     )
 
 
@@ -260,3 +316,32 @@ def test_dnsbl_tld_wildcard_survives_ramdisk_var_reboot(reboot_observation: Dnsb
         f"issue #1255: {obs.wild_sub_domain} did not sinkhole again within {RECOVERY_DEADLINE}s of a "
         "RAM-disk reboot; TLD-Wildcard blocking stays down until a manual update"
     )
+
+
+def test_an_update_after_a_ramdisk_reboot_keeps_the_feeds_it_cannot_fetch(
+    reboot_observation: DnsblRebootObservation,
+) -> None:
+    """issue #5002: a feed whose files the reboot took and that cannot be fetched again keeps its last good list.
+
+    Given DNSBL feeds (one over HTTP, one local) and an IPv4 feed, all served before the reboot,
+    When an Update runs after it with every source gone,
+    Then the names stay blocked, the table keeps its address, and the HTTP feeds are reported as failed.
+    """
+    obs, lost = reboot_observation, reboot_observation.lost
+    assert obs.var_wiped, f"{VAR_WIPE_SENTINEL} survived the reboot; not a RAM-disk /var"
+    assert lost.http_blocked_before, f"precondition: {lost.http_domain} must sinkhole before the reboot"
+    assert lost.table_before == [LOST_FEED_IP], f"precondition: the IPv4 table holds {lost.table_before}"
+
+    assert lost.http_issue and lost.ip_issue, (
+        f"the failed downloads must be reported: DNSBL issue {lost.http_issue!r}, IPv4 issue {lost.ip_issue!r}"
+    )
+    served = {
+        "the HTTP DNSBL feed's name is blocked": lost.http_blocked_after,
+        "the local DNSBL feed's name is blocked": lost.local_blocked_after,
+        "the IPv4 table": lost.table_after,
+    }
+    assert served == {
+        "the HTTP DNSBL feed's name is blocked": True,
+        "the local DNSBL feed's name is blocked": True,
+        "the IPv4 table": [LOST_FEED_IP],
+    }, f"#5002: the Update dropped feeds it could not fetch: {served}"

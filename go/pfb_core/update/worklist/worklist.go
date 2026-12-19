@@ -183,7 +183,7 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 	if in.Trigger == "apply" {
 		kept := cands[:0]
 		for _, c := range cands {
-			if !c.feed.Custom && c.marker == "" && c.stop == "" && !b.never(c) && !feedstage.ListsPublished(c.dir, c.feed) {
+			if !c.feed.Custom && c.marker == "" && c.stop == "" && !b.never(c) && !fetched(c) {
 				b.pending[c.feed.ID] = true
 			}
 			if b.pending[c.feed.ID] || c.feed.Custom {
@@ -365,6 +365,11 @@ func (b *builder) deferred(plan Plan, cands []candidate, changed []string, done 
 	return plan
 }
 
+// fetched reports whether c's lists and the download they came from are there: lists put back after a reboot have none (#5002).
+func fetched(c candidate) bool {
+	return feedstage.ListsPublished(c.dir, c.feed) && present(c.path(".orig"))
+}
+
 // pass is a pass without a check (the former PHP sync_package_pfblockerng() called directly): every feed of the scope, a feed
 // with a fail marker or without its lists downloaded, any other reused, or every one parsed again for force parse.
 func (b *builder) pass(cands []candidate, force string) Plan {
@@ -383,7 +388,7 @@ func (b *builder) pass(cands []candidate, force string) Plan {
 		// A custom list compares its own text, and a Reload reads no verdict (feedstage).
 		if !c.feed.Custom && force == "none" {
 			change.Verdict = feedstage.VerdictUnchanged
-			if c.stop == "" && (present(c.path(".fail")) || !feedstage.ListsPublished(c.dir, c.feed) || c.downloaded()) {
+			if c.stop == "" && (present(c.path(".fail")) || !fetched(c) || c.downloaded()) {
 				change.Verdict = feedstage.VerdictChanged
 			}
 		}

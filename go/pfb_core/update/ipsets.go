@@ -461,7 +461,8 @@ func otherStages(name string, dnsblip bool) bool {
 }
 
 // pruneOriginals is today's prune of the IP feed folder (pfblockerng_apply.inc, "Remove orphaned IP original feed files",
-// ADR-40): every file of a feed whose download is there and whose name no list of any class holds now is removed. It keys on
+// ADR-40): every file of a feed whose download or parsed list is there (a list put
+// back after a reboot has no download, issue #5002) and whose name no list of any class holds now is removed. It keys on
 // the configuration, never on whether a list exists: a configured feed may hold nothing this Update and keeps its download.
 // A <name>.md5.orig is its feed's change-detect probe. Another stage's baseline is left to it, as prune() does.
 func (s IPSets) pruneOriginals(final map[string]map[string]string, dnsblip bool) error {
@@ -470,8 +471,12 @@ func (s IPSets) pruneOriginals(final map[string]map[string]string, dnsblip bool)
 		if err != nil {
 			return err
 		}
-		for _, d := range downloads {
-			name := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(d), ".orig"), ".md5")
+		lists, err := filepath.Glob(filepath.Join(dir, "*.parsed.ip"))
+		if err != nil {
+			return err
+		}
+		for _, d := range append(downloads, lists...) {
+			name := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(filepath.Base(d), ".orig"), ".md5"), ".parsed.ip")
 			// a name that is no feed name is never joined into a glob
 			if !feedstage.ValidName(name) || otherStages(name, dnsblip) ||
 				slices.ContainsFunc(classes, func(c string) bool { _, ok := final[c][name]; return ok }) {

@@ -31,6 +31,12 @@ Its synthetic `build()` on a generic runner is NOT the production number, so the
 real build-time/RAM regression gate is moving to the live smoke VM (timing `updatednsbl`
 start→finish + unbound RSS) — see issue #76 and `legacy/ADRs/ADR_06_DNSBL_Preprocessing_To_Python/`.
 
+Each Update also keeps a gzip copy of every configured feed's parsed lists, DNSBL and IP, and of DNSBLIP's lists, in `lists/` of
+the state folder (`go/pfb_core/update/keptlists.go`, #5002). After a reboot took the feed folders (`/var` on a RAM disk), the next
+Update that builds puts the missing lists back once its work list is decided: a feed it runs is still fetched, but for a held one,
+and one that cannot be keeps its last list. A list put back has no `.orig`, so the work list keeps treating its feed as one to fetch. The copy of
+a feed no longer configured goes with the next Update that builds its kind.
+
 ### ADR-07 — ABP / EasyList support
 
 ABP/EasyList rule shapes are parsed **entirely in the Go decider** — `parseAbp()`

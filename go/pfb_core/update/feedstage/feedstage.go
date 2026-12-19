@@ -995,12 +995,16 @@ func feedPath(feed feedfetch.Feed, suffix string) string {
 
 func fileURL(path string) string { return (&url.URL{Scheme: "file", Path: path}).String() }
 
-func parsedArtifactsExist(feed feedfetch.Feed, kind string) bool {
-	names := []string{feed.Name + ".parsed.ip"}
+// ListFiles are the names, in the feed folder, of the lists a run of the kind's feed name publishes.
+func ListFiles(kind, name string) []string {
 	if kind == "dnsbl" {
-		names = []string{feed.Name + ".parsed.ndjson", feed.Name + ".parsed.v4.ip", feed.Name + ".parsed.v6.ip"}
+		return []string{name + ".parsed.ndjson", name + ".parsed.v4.ip", name + ".parsed.v6.ip"}
 	}
-	for _, name := range names {
+	return []string{name + ".parsed.ip"}
+}
+
+func parsedArtifactsExist(feed feedfetch.Feed, kind string) bool {
+	for _, name := range ListFiles(kind, feed.Name) {
 		if !regularExists(filepath.Join(feed.Dir, name)) {
 			return false
 		}

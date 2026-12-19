@@ -683,9 +683,14 @@ func (u *updater) issueResource(f feedstage.Feed) string {
 	return "feed/" + f.ID
 }
 
-// dnsblStage is stage 8's per-feed part; the group-level part runs with the publication (stage 10).
+// dnsblStage is stage 8's per-feed part, before which the lists a reboot took are put back; the group-level part runs with the
+// publication (stage 10).
 func (u *updater) dnsblStage() error {
-	if !u.building() || u.scope() == "ip" {
+	if !u.building() {
+		return nil
+	}
+	u.restoreLists()
+	if u.scope() == "ip" {
 		return nil
 	}
 	return u.runFeeds("dnsbl")
@@ -716,6 +721,9 @@ func (u *updater) publishDNSBLStage() error {
 		DNSBLInput{Settings: u.snap, Changed: u.changed})
 	u.dnsblOut = out
 	u.issues = append(u.issues, out.Issues...)
+	if err == nil {
+		u.keepLists(keptDNSBL)
+	}
 	return err
 }
 
@@ -783,6 +791,7 @@ func (u *updater) publishIP() error {
 	u.ipOut = out
 	u.issues = append(u.issues, out.Issues...)
 	if err == nil && !only {
+		u.keepLists(keptIP)
 		u.closing(out.Closing)
 	}
 	u.lastUpdated()
