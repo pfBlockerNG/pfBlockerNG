@@ -4022,14 +4022,14 @@ def reboot_vm(
 # pfBlockerNG archives its IP aliastables + DNSBL DB here for RAMDISK installs; the
 # earlyshellcmd `pfblockerng.sh aliastables` restores it on boot (pfblockerng.inc:7791,
 # pfblockerng.sh:208). Present only after an `update` runs with use_mfs_tmpvar enabled.
-# Extension-less BASE: pfblockerng.sh's archive helper appends .zst (zstd) or .bz2
-# (bzip2 fallback / pre-#468 legacy). Use archive_exists() to check it codec-agnostically.
+# Extension-less BASE: pfblockerng.sh's archive helper appends .zst; an
+# older version left a .bz2. Use archive_exists() to check for either.
 ALIASARCHIVE = "/usr/local/etc/aliastables.tar"
 
 
 def archive_exists(vm: SmokeVM, base: str) -> bool:
-    """True if a pfBlockerNG MFS restore archive exists for ``base`` — either codec
-    (``<base>.zst`` or ``<base>.bz2``); the helper picks the codec, so never assume one."""
+    """True if a pfBlockerNG MFS restore archive exists for ``base`` — ``<base>.zst``,
+    or the ``<base>.bz2`` of an older install."""
     return vm.ssh("test", "-f", f"{base}.zst", "-o", "-f", f"{base}.bz2").returncode == 0
 
 

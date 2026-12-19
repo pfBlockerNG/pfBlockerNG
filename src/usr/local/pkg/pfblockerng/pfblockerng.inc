@@ -287,8 +287,7 @@ $pfb['ip_cache']	= "{$pfb['dbdir']}/ip_cache.sqlite";
 $pfb['script']		= '/usr/local/pkg/pfblockerng/pfblockerng.sh';
 $pfb['feeds']		= '/usr/local/www/pfblockerng/pfblockerng_feeds.json';
 // #468: extension-less BASES. pfb_archive_{compress,extract} (pfblockerng.sh) append
-// .zst (zstd) or .bz2 (bzip2 fallback / pre-#468 legacy) and pick the codec by what is
-// available; teardown removes both extensions.
+// .zst; extract also reads the .old a failed save leaves and an older version's .bz2, and teardown removes all.
 $pfb['aliasarchive']	= '/usr/local/etc/aliastables.tar';
 // #468: DNSBL python-integration cache (RAM-disk /var restore). SEPARATE base from the IP
 // aliastables archive -- managed by pfb_dnsbl_cache() / 'pfblockerng.sh dnsbl_cache'.
@@ -25509,9 +25508,8 @@ function pfb_aliastables($mode) {
 			}
 
 			// Archive IP Aliastables as required. #468: route through the shell
-			// pfb_compress helper so the codec choice (zstd, else bzip2) stays
-			// single-sourced; it appends .zst/.bz2 to the base and retires a stale
-			// .bz2 after a verified zstd write.
+			// pfb_compress helper so the compression stays single-sourced;
+			// it appends .zst to the base and retires an older .bz2 after a verified write.
 			if (!empty($files_to_backup)) {
 				exec(escapeshellarg($pfb['script']) . ' pfb_compress ' .
 					escapeshellarg($pfb['aliasarchive']) . " {$files_to_backup} >/dev/null 2>&1");
@@ -25558,9 +25556,10 @@ function pfb_aliastables($mode) {
 		}
 	}
 	else {
-		// Remove aliastables archive (both .zst and .bz2) if found
+		// Remove aliastables archive (.zst, .bz2 and .old) if found
 		unlink_if_exists("{$pfb['aliasarchive']}.zst");
 		unlink_if_exists("{$pfb['aliasarchive']}.bz2");
+		unlink_if_exists("{$pfb['aliasarchive']}.old");
 
 		// Remove earlyshellcmd settings
 		if (!empty($a_earlyshellcmd)) {
@@ -25665,9 +25664,10 @@ function pfb_dnsbl_cache($mode) {
 		}
 	}
 	else {
-		// Remove DNSBL cache archive (both .zst and .bz2) if found
+		// Remove DNSBL cache archive (.zst, .bz2 and .old) if found
 		unlink_if_exists("{$pfb['dnsblarchive']}.zst");
 		unlink_if_exists("{$pfb['dnsblarchive']}.bz2");
+		unlink_if_exists("{$pfb['dnsblarchive']}.old");
 
 		// Remove earlyshellcmd settings
 		if (!empty($a_earlyshellcmd)) {
@@ -29391,9 +29391,10 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	// #738 F7: marker must not survive uninstall (see pfb_deinstall_clear_pending_changes()).
 	pfb_deinstall_clear_pending_changes();
 
-	// Remove aliastables archive (.zst + .bz2) and earlyshellcmd if found.
+	// Remove aliastables archive (.zst + .bz2 + .old) and earlyshellcmd if found.
 	@unlink_if_exists("{$pfb['aliasarchive']}.zst");
 	@unlink_if_exists("{$pfb['aliasarchive']}.bz2");
+	@unlink_if_exists("{$pfb['aliasarchive']}.old");
 	if (config_get_path('system/earlyshellcmd') !== null) {
 		$a_earlyshellcmd = config_get_path('system/earlyshellcmd', '');
 		if (preg_grep("/pfblockerng.sh aliastables/", $a_earlyshellcmd)) {
@@ -29407,10 +29408,11 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 		}
 	}
 
-	// #468: Remove DNSBL cache archive (.zst + .bz2) + restore earlyshellcmd if found
+	// #468: Remove DNSBL cache archive (.zst + .bz2 + .old) + restore earlyshellcmd if found
 	// (separate 'dnsbl_cache restore' string from the IP aliastables hook above).
 	@unlink_if_exists("{$pfb['dnsblarchive']}.zst");
 	@unlink_if_exists("{$pfb['dnsblarchive']}.bz2");
+	@unlink_if_exists("{$pfb['dnsblarchive']}.old");
 	if (config_get_path('system/earlyshellcmd') !== null) {
 		$a_earlyshellcmd = config_get_path('system/earlyshellcmd', '');
 		if (preg_grep("/pfblockerng.sh dnsbl_cache restore/", $a_earlyshellcmd)) {
@@ -29429,7 +29431,7 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 
 	unlink_if_exists("{$pfb['dnsbl_conf']}");
 	unlink_if_exists("{$pfb['dnsbl_cert']}");
-	// aliasarchive (zst + legacy bz2) already removed above (co-located with the aliastables boot-hook teardown).
+	// aliasarchive (every suffix) already removed above (co-located with the aliastables boot-hook teardown).
 	unlink_if_exists("{$pfb['dnsbl_info']}");
 	unlink_if_exists("{$pfb['dnsbl_resolver']}");
 	pfb_metrics_configure_cron(FALSE);
