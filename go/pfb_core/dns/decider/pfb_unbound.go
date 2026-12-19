@@ -735,7 +735,7 @@ func ssAnswerHasCnameTo(qstate *moduleQstate, target string) bool {
 }
 
 // ssAnswerHasAddress is whether the resolved answer carries at least one A/AAAA RRset. On the post-restart pass this
-// means the iterator successfully chased the CNAME to the target's address; its absence means the target has none.
+// means the iterator successfully chased the CNAME to the target's address; its absence means the target gave none.
 func ssAnswerHasAddress(qstate *moduleQstate) bool {
 	rm := qstate.returnMsg
 	if rm == nil || rm.rep == nil {
@@ -774,27 +774,27 @@ func safesearchCnameRedirect(snap *snapshot, id int, qstate *moduleQstate, qType
 
 	// Post-restart pass: the iterator has chased our planted CNAME.
 	if ssAnswerHasCnameTo(qstate, target) {
-		if ssAnswerHasAddress(qstate) {
-			qstate.returnRcode = RCODE_NOERROR
-			// The orig->target hop is synthesized (unsigned); without this the validator marks a signed original zone
-			// bogus -> SERVFAIL (issue #149).
-			qstate.returnMsg.rep.security = secStatusInsecure
-			invalidateQueryInCache(qstate, qstate.qinfo)
-			// A bypassed client's answer stays out of the shared cache (issue #3508).
-			if gpBypassed(snap, qstate) {
-				qstate.extState[id] = MODULE_FINISHED
-				return true
-			}
-			qstate.noCacheStore = 0
-			if !storeQueryInCache(qstate, qstate.qinfo, qstate.returnMsg.rep, 0) {
-				// A cache-store failure must not SERVFAIL an already-built, already-validated answer -- log it and
-				// finish anyway (issue #749).
-				logInfo(fmt.Sprintf("[pfBlockerNG]: SafeSearch: failed to re-cache chased answer for %s", qstate.qinfo.qnameStr))
-			}
+		if !ssAnswerHasAddress(qstate) {
+			return false // the target's own reply stands (issue #4688)
+		}
+		qstate.returnRcode = RCODE_NOERROR
+		// The orig->target hop is synthesized (unsigned); without this the validator marks a signed original zone
+		// bogus -> SERVFAIL (issue #149).
+		qstate.returnMsg.rep.security = secStatusInsecure
+		invalidateQueryInCache(qstate, qstate.qinfo)
+		// A bypassed client's answer stays out of the shared cache (issue #3508).
+		if gpBypassed(snap, qstate) {
 			qstate.extState[id] = MODULE_FINISHED
 			return true
 		}
-		return false
+		qstate.noCacheStore = 0
+		if !storeQueryInCache(qstate, qstate.qinfo, qstate.returnMsg.rep, 0) {
+			// A cache-store failure must not SERVFAIL an already-built, already-validated answer -- log it and
+			// finish anyway (issue #749).
+			logInfo(fmt.Sprintf("[pfBlockerNG]: SafeSearch: failed to re-cache chased answer for %s", qstate.qinfo.qnameStr))
+		}
+		qstate.extState[id] = MODULE_FINISHED
+		return true
 	}
 
 	// First pass: plant the synthetic CNAME referral and restart the iterator.

@@ -839,7 +839,7 @@ Pinned by `go/pfb_core/dns/decider/pfb_dns_proxy_chase_test.go` and `pfb_dns_pro
 
 **A SafeSearch target without an address (issue #4688).** A SafeSearch name that redirects to a target (`duckduckgo.com` to
 `safe.duckduckgo.com`) is answered with the alias and the target's live answer. When the target has no address, the reply is the target's:
-its rcode (a SERVFAIL when it gives no reply), and for a negative answer the alias with the target's authority section, whose SOA a client
+its rcode (a SERVFAIL when it gives no reply, as when the redirected name itself gets none), and for a negative answer the alias with the target's authority section, whose SOA a client
 caches it by. No address is stored to answer with instead: an outage stops a redirected name as it stops any other (owner, 2026-12-19,
 which replaced the stored addresses of issue #4388). Pinned by `go/pfb_core/dns/decider/pfb_dns_proxy_chase_test.go` and
 `tests/dns_proxy/test_gateway_safesearch.py` (a real Unbound).

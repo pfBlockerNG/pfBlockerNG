@@ -552,12 +552,13 @@ func TestTheReplyAdvertises1232AndEchoesNoneOfTheClientsEdnsOptions(t *testing.T
 
 // --- the chase yields no address: the reply is the target's own (issue #4688) ---
 
-// ssNegative answers with the rcode and, as a negative answer carries it, the target zone's SOA in the authority section.
-func ssNegative(t *testing.T, rcode uint16) func([]byte) []byte {
+// ssNegative answers with the rcode, the records and, as a negative answer carries it, the target zone's SOA in the authority
+// section.
+func ssNegative(t *testing.T, rcode uint16, answers ...dnswire.RR) func([]byte) []byte {
 	return func(wire []byte) []byte {
 		q := parse(t, wire)
 		return encode(t, &dnswire.Message{ID: q.ID, Flags: dnswire.QR | dnswire.RA | dnswire.RD | rcode, Questions: q.Questions,
-			Authority: []dnswire.RR{opRR(t, ssSOA)}})
+			Answers: answers, Authority: []dnswire.RR{opRR(t, ssSOA)}})
 	}
 }
 
@@ -569,9 +570,8 @@ func TestAChaseWithoutAnAddressGivesTheClientTheTargetsReply(t *testing.T) {
 	module := ssBoot(t)
 	rcode := func(n uint16) func([]byte) []byte { return func(wire []byte) []byte { return replyTo(t, wire, n) } }
 	silent := func([]byte) []byte { return nil }
-	address := func(wire []byte) []byte {
-		return replyTo(t, wire, 0, opRR(t, "safe.duck.example. 300 IN A 192.0.2.88"))
-	}
+	ssAddress := opRR(t, "safe.duck.example. 300 IN A 192.0.2.88")
+	address := func(wire []byte) []byte { return replyTo(t, wire, 0, ssAddress) }
 	for _, row := range []struct {
 		name           string
 		source, target func([]byte) []byte
@@ -584,6 +584,9 @@ func TestAChaseWithoutAnAddressGivesTheClientTheTargetsReply(t *testing.T) {
 		{"SERVFAIL", nil, rcode(RCODE_SERVFAIL), RCODE_SERVFAIL, false, false},
 		{"REFUSED", nil, rcode(5), 5, false, false},
 		{"SERVFAIL with an SOA", nil, ssNegative(t, RCODE_SERVFAIL), RCODE_SERVFAIL, false, false},
+		{"SERVFAIL with an address", nil, ssNegative(t, RCODE_SERVFAIL, ssAddress), RCODE_SERVFAIL, false, false},
+		{"SERVFAIL with an alias of a blocked name", nil, ssNegative(t, RCODE_SERVFAIL, opRR(t, "safe.duck.example. 300 IN CNAME blocked.example.")), RCODE_SERVFAIL, false, false},
+		{"no such name, with an address", nil, ssNegative(t, RCODE_NXDOMAIN, ssAddress), RCODE_NXDOMAIN, true, true},
 		{"no reply", nil, silent, RCODE_SERVFAIL, false, false},
 		{"no data, and the name itself is a SERVFAIL", rcode(RCODE_SERVFAIL), ssNegative(t, 0), 0, true, false},
 		{"no data, and the name itself is REFUSED", rcode(5), ssNegative(t, 0), 0, true, false},
@@ -629,11 +632,7 @@ func TestAChaseWithoutAnAddressGivesTheClientTheTargetsReply(t *testing.T) {
 
 // A target that is itself an alias: the chain the target's reply holds reaches the client, with the SOA of its end.
 func TestATargetsOwnCnameChainWithoutAnAddressReachesTheClient(t *testing.T) {
-	chain := func(wire []byte) []byte {
-		q := parse(t, wire)
-		return encode(t, &dnswire.Message{ID: q.ID, Flags: dnswire.QR | dnswire.RA | dnswire.RD | RCODE_NXDOMAIN, Questions: q.Questions,
-			Answers: []dnswire.RR{opRR(t, "safe.duck.example. 300 IN CNAME gone.example.")}, Authority: []dnswire.RR{opRR(t, ssSOA)}})
-	}
+	chain := ssNegative(t, RCODE_NXDOMAIN, opRR(t, "safe.duck.example. 300 IN CNAME gone.example."))
 	reply := ssResolve(t, ssBoot(t), ssQuery(t, ssDuck, dnswire.TYPE_AAAA, ssQ{}), ssForward(t, paritycorpus.NewFakeUnbound(ssZone()), map[string]func([]byte) []byte{ssTarget: chain}), "Unknown")
 	ssWantAnswers(t, "chain", reply, ssCname(t, ssDuck, ssTarget), ssCname(t, ssTarget, "gone.example."))
 	if reply.Rcode() != RCODE_NXDOMAIN || !sameRRs(reply.Authority, []dnswire.RR{opRR(t, ssSOA)}) {

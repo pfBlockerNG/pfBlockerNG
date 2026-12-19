@@ -44,7 +44,7 @@ class _SSFixture(NamedTuple):
     vm: SmokeVM
     client_vm: SmokeVM
     forwarding_on: bool
-    src_chase: str  # the CNAME-redirect source name for the #1 chase test
+    src_chase: str  # the CNAME-redirect source name for the chase test
     target_chase: str  # the CNAME target name served with SS_TARGET_A/AAAA by the stub
     before: h.DnsAnswer  # sentinel answer for src_chase BEFORE the redirect is active
 
@@ -195,7 +195,7 @@ def test_safesearch_cname_redirect_takes_effect(safesearch_vm: _SSFixture) -> No
 
 
 def test_safesearch_cname_chase_reaches_target(safesearch_vm: _SSFixture) -> None:
-    """#1 chase: src_chase resolves to the stub-served fixture address of target_chase.
+    """src_chase resolves to the stub-served fixture address of target_chase.
 
     Scenario: CNAME iterator chase reaches the stub target address.
 
