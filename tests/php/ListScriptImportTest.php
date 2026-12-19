@@ -103,6 +103,6 @@ final class ListScriptImportTest extends TestCase
 		$import = strpos($m[1], 'pfb_list_scripts_import(');
 		$this->assertNotFalse($import, 'the resync imports the scripts');
 		$this->assertLessThan((int) strpos($m[1], 'pfb_list_scripts_star_retire('), $import, 'before the lists are rewritten');
-		$this->assertLessThan((int) strpos($m[1], 'if (platform_booting())'), $import, 'before the boot and the Update branch');
+		$this->assertLessThan((int) strpos($m[1], 'if (pfb_resync_at_boot())'), $import, 'before the boot and the Update branch');
 	}
 }

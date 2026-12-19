@@ -4067,6 +4067,27 @@ _BOOTTIME_SYSCTL = "sysctl -n kern.boottime"
 _BOOT_FAILED_MARK = "/sbin/zfs get -H -o value pfsense:failed /"
 
 
+def package_boots_and_pending_mark(vm: SmokeVM) -> tuple[int, str]:
+    """How many boots the package's own log tells of, and the version of the pending-changes mark (empty: no mark).
+
+    Each mark has a new random version, so an unchanged one across a reboot says the boot marked nothing (issue #5060).
+    """
+    out = vm.ssh(
+        "grep -c 'Sync terminated during boot process' /var/log/pfblockerng/pfblockerng.log; "
+        "cat /usr/local/etc/pfb_pending_changes 2>/dev/null"
+    ).stdout.split()
+    return int(out[0]) if out else 0, out[1] if len(out) > 1 else ""
+
+
+def assert_boot_marked_nothing_pending(vm: SmokeVM, before: tuple[int, str], *, timeout: float = 120.0) -> None:
+    """The boot since ``before`` ran the package's boot branch and marked no change pending (issue #5060)."""
+    deadline = time.monotonic() + timeout
+    while (after := package_boots_and_pending_mark(vm))[0] <= before[0] and time.monotonic() < deadline:
+        time.sleep(1.0)
+    assert after[0] == before[0] + 1, f"the package resync did not take its boot branch: {before} then {after}"
+    assert after[1] == before[1], f"the boot marked a change pending that nobody made: {before} then {after}"
+
+
 def _wait_boot_ended(vm: SmokeVM, *, timeout: float) -> None:
     """Block until a reboot starts the same boot environment again (issue #5051).
 

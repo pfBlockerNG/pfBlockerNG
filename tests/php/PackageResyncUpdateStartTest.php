@@ -190,19 +190,75 @@ final class PackageResyncUpdateStartTest extends TestCase
 		return array_column($calls->getArrayCopy(), 0);
 	}
 
+	/** Run $test while a process with the command line of pfSense's boot script runs, as at every package start of a boot. */
+	private function duringABoot(callable $test): void
+	{
+		$boot = proc_open(['bash', '-c', 'exec -a "sh /etc/rc autoboot" sleep 60'], [], $pipes);
+		$this->assertIsResource($boot);
+		try {
+			for ($i = 0; $i < 100 && !str_starts_with((string) @file_get_contents('/proc/' . proc_get_status($boot)['pid'] . '/cmdline'), 'sh /etc/rc'); $i++) {
+				usleep(20000);	// bash has not become the boot script yet
+			}
+			$test();
+		} finally {
+			proc_terminate($boot);
+			proc_close($boot);
+		}
+	}
+
 	/**
-	 * Issue #5051: every boot of the firewall.
-	 *   Given pfSense's package start, which runs the resync before it starts Core, outside any install,
-	 *   When a list still names a shell pre-script, so that the resync has two things to ask Core,
-	 *   Then each is asked once, with no wait for a Core that cannot answer: the wait held the boot open, and pfSense Plus
-	 *   goes back to the previous boot environment when the firewall reboots before its boot has ended. The change is pending.
+	 * Issue #5060: every boot of the firewall.
+	 *   Given pfSense's package start, which runs the resync after it has cleared platform_booting() and while its boot script
+	 *   still runs, with Core not started yet or (pfB-DNS on) already serving,
+	 *   When a list still names a shell pre-script, so that the resync has something to ask Core,
+	 *   Then Core is asked for that once, with no wait (issue #5051: a wait holds the boot open), but for no Update: the boot
+	 *   branch runs, and nothing is marked pending, since nobody changed anything.
+	 *
+	 * @return array<string, array{array{status: int, body: ?array, error: ?string}}>
 	 */
-	public function testTheResyncOfABootDoesNotWaitForTheCoreThatStartsAfterIt(): void
+	public static function coresAtBoot(): array
+	{
+		return ['Core not started yet' => [self::DOWN], 'Core started by the Resolver hook' => [self::OK]];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('coresAtBoot')]
+	public function testTheResyncOfABootStartsNoUpdateAndMarksNothingPending(array $core): void
 	{
 		config_set_path('installedpackages/pfblockernglistsv4/config', [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
+		config_set_path('installedpackages/pfblockerng/config/0/skipfeed', '0');
+		config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '8.8.8.8');
+		[$pfb, $g] = [$GLOBALS['pfb'], $GLOBALS['g'] ?? []];
+		$GLOBALS['pfb']['log'] = "{$this->dbdir}/pfb.log";
+		$GLOBALS['pfb']['schedule_state_dir'] = $this->dbdir;	// the locks of the boot branch
+		$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
+		try {
+			$this->duringABoot(function () use ($core): void {
+				$this->assertSame(['ListListScripts'], $this->runResyncCommand(NULL, [$core]));
+			});
+			$this->assertStringContainsString('Sync terminated during boot process.', (string) @file_get_contents("{$this->dbdir}/pfb.log"));
+		} finally {
+			[$GLOBALS['pfb'], $GLOBALS['g']] = [$pfb, $g];
+		}
+		$this->assertFileDoesNotExist($this->marker);
+	}
 
-		$this->assertSame(['ListListScripts', 'StartUpdate'], $this->runResyncCommand(NULL, [self::DOWN]));
+	/**
+	 * Outside a boot pfSense runs the resync when a WAN address changes, for one: it starts an Update, and a Core that does not
+	 * answer is asked once, with no wait (issue #5051), and leaves the change pending.
+	 */
+	public function testTheResyncOfARunningFirewallStartsAnUpdateAndAsksOnce(): void
+	{
+		$this->assertSame(['StartUpdate'], $this->runResyncCommand(NULL, [self::OK]));
+		$this->assertSame(['StartUpdate'], $this->runResyncCommand(NULL, [self::DOWN]));
 		$this->assertFileExists($this->marker);
+	}
+
+	/** An install that runs during a boot (issue #4064) still starts its Update, which carries the lifecycle. */
+	public function testAnInstallDuringABootStillStartsItsUpdate(): void
+	{
+		$this->duringABoot(function (): void {
+			$this->assertSame(['StartUpdate'], $this->runResyncCommand('install', [self::OK]));
+		});
 	}
 
 	/** An install or upgrade has just restarted Core: its resync does wait, for the list scripts and for the Update. */
@@ -222,7 +278,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$resync = $m[1];
 		$this->assertStringContainsString("pfb_resync_update_start('pfb_core_call'", $resync);
 		$this->assertStringContainsString('pfb_pkg_operation()', $resync);
-		$this->assertMatchesRegularExpression('~if \(platform_booting\(\)\) \{[^}]*pfb_outpost_boot\(\);~s', $resync,
+		$this->assertMatchesRegularExpression('~if \(pfb_resync_at_boot\(\)\) \{[^}]*pfb_outpost_boot\(\);~s', $resync,
 			'the boot branch runs only at boot');
 		$this->assertSame(1, substr_count($resync, 'pfb_outpost_boot('), 'the boot branch is the only Outpost work the resync runs itself');
 	}

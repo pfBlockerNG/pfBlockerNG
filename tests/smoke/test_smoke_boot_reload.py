@@ -162,7 +162,10 @@ def reboot_observation(request: pytest.FixtureRequest, deployed_vm: SmokeVM) -> 
 
     # When: reboot the guest, exercising the boot-time sync short-circuit and, on the
     # ramdisk leg, the /var wipe + earlyshellcmd archive restore.
+    before = h.package_boots_and_pending_mark(vm)
     h.reboot_vm(vm)
+    if not ramdisk:  # the RAM-disk leg loses the log that tells of the boot; pfB-DNS off: Core starts after the resync
+        h.assert_boot_marked_nothing_pending(vm, before)
 
     # Then (captured): the alias table + its rule reference, post-reboot.
     after_members = h.pfctl_table_members(vm, spec.alias)

@@ -35,12 +35,14 @@ def test_first_boot_serves_the_resolvers_acl_in_the_mode_set(gw: Gateway, mode: 
     When the firewall reboots,
     Then pfB-DNS takes port 53 over (Core alone holds the LAN's port 53; Unbound runs moved behind it in Unbound mode
       and is stopped in Standalone), a second LAN address of the client gets the VIP for a listed name, and
-      192.168.1.10 gets REFUSED over UDP and TCP.
+      192.168.1.10 gets REFUSED over UDP and TCP. The boot marks no change pending (issue #5060).
     """
     vm = gw.vm
     refuse = [_acl(f"{ACL_NAME} boot", "refuse", CLIENT_LAN_IP, "32")]
     with _client_alias(gw.client, BYPASSED_ALIAS_IP), _resolver_acls(vm, refuse, wait_unbound=mode == "unbound"):
+        before = h.package_boots_and_pending_mark(vm)
         h.reboot_vm(vm, wait_unbound=mode == "unbound")
+        h.assert_boot_marked_nothing_pending(vm, before)  # here the Resolver hook starts Core before the packages
         _wait(lambda: _vip_for_the_alias(gw), "pfB-DNS serves after the boot", vm, timeout=300.0)
         listeners = _listeners(vm)
         # the Outpost (sockstat: pfb-outpos) binds the sockets and keeps a copy of each (#4303); pfb-core serves them
