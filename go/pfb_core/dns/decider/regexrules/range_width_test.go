@@ -142,11 +142,17 @@ func TestLiteralRunesOutsideAClassCountNothing(t *testing.T) {
 }
 
 // The package upgrade's syntax-only check skips a rule over the width cap unparsed, as the decider does not serve it: it
-// reports nothing for it, so the upgrade never comments it out.
+// reports nothing for it, so the upgrade never comments it out. The rule is one rune over the cap and also misses a closing
+// parenthesis, so a check that parsed it would report that.
 func TestTheSyntaxCheckSkipsARuleOverTheWidthCap(t *testing.T) {
+	rule := `([\x{42}-\x{842}]`
+	if got := rangeWidth(rule); got != REGEX_MAX_RANGE_WIDTH+1 {
+		t.Fatalf("rangeWidth(the rule) = %d; want %d, one rune over the cap", got, REGEX_MAX_RANGE_WIDTH+1)
+	}
 	var out strings.Builder
-	ok, err := CheckSyntax(strings.NewReader(`[\x{42}-\x{10042}]`+"\n"), false, &out)
+	ok, err := CheckSyntax(strings.NewReader(rule+"\n"), false, &out)
 	if err != nil || !ok || out.Len() != 0 {
-		t.Errorf("CheckSyntax(a rule over the width cap) = %v, %v, %q; want it passed over, nothing reported", ok, err, out.String())
+		t.Errorf("CheckSyntax(a rule over the width cap) = %v, %v, %q; want it passed over unparsed, nothing reported", ok, err,
+			out.String())
 	}
 }
