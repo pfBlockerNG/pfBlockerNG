@@ -57,17 +57,18 @@ func TestTheRangeWidthOfARuleIsBoundedBeforeParsing(t *testing.T) {
 }
 
 // What RE2 walks is counted: each rune of a class's ranges and single runes inside the fold span, in a negated class too,
-// and the runes of a Perl (`\w`) or POSIX (`[:alpha:]`) class. What it does not walk is not: a range that holds the whole
-// fold span (RE2 keeps it as it is), the part of a range outside the span, a Unicode class escape (bounded on its own), an
-// escaped bracket, and text quoted by \Q...\E.
+// and the runes of a Perl (`\w`) or POSIX (`[:alpha:]`) class; outside a class, each literal rune whose case folds to
+// another, written or escaped or quoted by \Q...\E (RE2 merges an alternation of such runes into a class it folds rune by
+// rune). What it does not walk is not: a range that holds the whole fold span (RE2 keeps it as it is), the part of a range
+// outside the span, a Unicode class escape (bounded on its own), and a rune with no case fold.
 func TestTheRangeWidthCountsWhatRE2Walks(t *testing.T) {
 	for pattern, want := range map[string]int{
 		`[\x{0}-\x{10FFFF}]`:            0,
 		`[\x{1E944}-\x{10FFFF}]`:        0,
 		`[\x{0}-\x{40}]`:                0,
 		`[\x{0}-\x{41}]`:                1,
-		`\[a-z\]`:                       0,
-		`\Q[a-z]\E`:                     0,
+		`\[a-z\]`:                       2,
+		`\Q[a-z]\E`:                     2,
 		`[a-z]`:                         26,
 		`[^a-z]`:                        26,
 		`[]a-c]`:                        4,
@@ -83,9 +84,18 @@ func TestTheRangeWidthCountsWhatRE2Walks(t *testing.T) {
 		`[а-яё]`:                        33,
 		`[\x{4E00}-\x{9FFF}]`:           0x9FFF - 0x4E00 + 1,
 		"[" + foldSpanRange + "]":       0x1E942 - 0x42 + 1,
-		`a[b]c\Q[x-z]`:                  1,
-		`(?:[a-c]|[d-f])\.[0-9]{2,}x`:   6,
-		`^ads?[0-9]*\.(?:example|test)`: 0,
+		`a[b]c\Q[x-z]`:                  5,
+		`(?:[a-c]|[d-f])\.[0-9]{2,}x`:   7,
+		`^ads?[0-9]*\.(?:example|test)`: 14,
+		`[\x{41}-\x{1E943}]`:            0,
+		`[\x{40}-\x{1E943}]`:            0,
+		`[\x{41}-\x{1E942}]`:            0x1E942 - 0x41 + 1,
+		`[\x{42}-\x{1E943}]`:            0x1E943 - 0x42 + 1,
+		`[\x{41}]`:                      1,
+		`[\x{40}]`:                      0,
+		`[\x{1E943}]`:                   1,
+		`[\x{1E944}]`:                   0,
+		`\x41\101\pL\p{Greek}\b\d-1`:    2,
 	} {
 		if got := rangeWidth(pattern); got != want {
 			t.Errorf("rangeWidth(%s) = %d; want %d", pattern, got, want)
@@ -110,5 +120,36 @@ func TestAFeedOfWideRangeRulesIsJudgedQuickly(t *testing.T) {
 	}
 	if spent := time.Since(start); spent > 500*time.Millisecond {
 		t.Errorf("judging 100 rules of 17 fold-span ranges took %v; want under 500ms", spent)
+	}
+}
+
+// Outside a class, RE2 folds each literal rune: an alternation of single runes is merged into a class folded rune by rune,
+// and a literal repeated no times is parsed whole before it simplifies away. Both compile to almost nothing, so only the
+// count of folding runes bounds them: past the cap they are refused, for their size, before parsing.
+func TestLiteralRunesCountTowardTheRangeWidth(t *testing.T) {
+	over := REGEX_MAX_RANGE_WIDTH + 1
+	for name, pattern := range map[string]string{
+		"an alternation of single letters":   strings.Repeat("a|", over-1) + "a",
+		"a literal repeated no times":        "(?:" + strings.Repeat("a", over) + "){0}",
+		"a quoted literal repeated no times": `(?:\Q` + strings.Repeat("a", over) + `\E){0}`,
+	} {
+		_, err := Compile(pattern, false)
+		var bound *OverBound
+		if !errors.As(err, &bound) || !bound.Program || !strings.Contains(err.Error(), "range") {
+			t.Errorf("Compile(%s) = %v; want it refused for its size before parsing", name, err)
+		}
+	}
+	if _, err := Compile(strings.Repeat("a|", 999)+"a", false); err != nil {
+		t.Errorf("Compile(an alternation of 1,000 letters) = %v; want it served", err)
+	}
+}
+
+// The package upgrade's syntax-only check skips a rule over the width cap unparsed, as the decider does not serve it: it
+// reports nothing for it, so the upgrade never comments it out.
+func TestTheSyntaxCheckSkipsARuleOverTheWidthCap(t *testing.T) {
+	var out strings.Builder
+	ok, err := CheckSyntax(strings.NewReader(`[\x{42}-\x{10042}]`+"\n"), false, &out)
+	if err != nil || !ok || out.Len() != 0 {
+		t.Errorf("CheckSyntax(a rule over the width cap) = %v, %v, %q; want it passed over, nothing reported", ok, err, out.String())
 	}
 }
