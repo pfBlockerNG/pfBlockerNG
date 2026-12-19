@@ -320,8 +320,8 @@ func chaseId() uint16 {
 // post-resolution pass on the combined answer. Unbound will not chase a CNAME a module hands it, so this plays the
 // iterator: ask Unbound for the target as the same client, give the module the planted CNAME plus the target's answer
 // records, and run that pass once. The rcode is the target's, never the redirected name's own: an error one (no reply is a
-// SERVFAIL) is the bare reply, and a reply without an address carries the target's authority section, whose SOA is what a
-// client caches a negative answer by (issue #4688). The chase carries the client's CD bit and EDNS options. A chase over
+// SERVFAIL) is the bare reply, and a NOERROR or NXDOMAIN one without an address carries the target's authority section, whose
+// SOA is what a client caches a negative answer by (issue #4688). The chase carries the client's CD bit and EDNS options. A chase over
 // MAX_DNS_MESSAGE bytes is never forwarded: the state is MODULE_ERROR, a SERVFAIL. Returns the module's state.
 //
 // A failure Python raises through resolve's `except Exception` (an unreadable target, a chase that cannot be encoded,

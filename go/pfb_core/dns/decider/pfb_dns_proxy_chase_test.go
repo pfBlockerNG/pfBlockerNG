@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -645,6 +646,32 @@ func TestTheAliasOfASafeSearchNameCarriesTheRowsTtl(t *testing.T) {
 	reply := ssResolve(t, ssBoot(t), ssQuery(t, ssDuck, dnswire.TYPE_A, ssQ{}), ssForward(t, paritycorpus.NewFakeUnbound(ssZone()), nil), "Unknown")
 	if len(reply.Answers) == 0 || reply.Answers[0].Rtype != dnswire.TYPE_CNAME || reply.Answers[0].TTL != 300 {
 		t.Errorf("answers = %+v, want the CNAME first, with TTL 300", reply.Answers)
+	}
+}
+
+// The table Core publishes carries no TTL, so the alias's is a constant: every CNAME row shipped must say the same.
+func TestEveryShippedSafeSearchAliasHasTheTtlTheDeciderGives(t *testing.T) {
+	lists, err := filepath.Glob(filepath.Join("..", "..", "..", "..", "src", "usr", "local", "pkg", "pfblockerng", "core", "share", "pfb_dnsbl.*.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := 0
+	for _, list := range lists {
+		text, err := os.ReadFile(list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for line := range strings.Lines(string(text)) {
+			if !strings.Contains(line, " CNAME ") {
+				continue
+			}
+			if rows++; !strings.Contains(line, " 300 IN CNAME ") {
+				t.Errorf("%s: %q, want the TTL 300 safesearchCnameRedirect gives", filepath.Base(list), line)
+			}
+		}
+	}
+	if rows == 0 {
+		t.Error("no shipped CNAME row was read")
 	}
 }
 
