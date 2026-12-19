@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 ALERTS_PAGE = "/pfblockerng/pfblockerng_alerts.php"
 CFG_WHITELIST = "installedpackages/pfblockerngdnsblsettings/config/0/whitelist"
 CFG_DNSBL_ENABLE = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl"
-DNSBL_LOG = "/var/log/pfblockerng/dnsbl.log"
+DNSBL_LOG = helpers.pfb_log_path("dnsbl.log")  # Core's log: the Alerts page reads it through Core
 
 # Fixed, clearly synthetic timestamp (never the wall clock) so the row cannot collide with a real entry.
 FIXED_TS = "2030-03-01 09:00:07"
