@@ -4943,7 +4943,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					// that read member files above (cross-list scope, a feed change, an empty table). With no alias file
 					// there is nothing to keep, so the members that are present are published.
 					// Only a member that had a member file in the last applied pass can be missing.
-					$pfb_members_missing = pfb_alias_members_missing($pfbfolder, $urlvalue, pfb_alias_member_files_recorded([$alias])[$alias] ?? []);
+					$pfb_members_had = pfb_alias_member_files_recorded([$alias])[$alias] ?? [];
+					$pfb_members_missing = pfb_alias_members_missing($pfbfolder, $urlvalue, $pfb_members_had);
 					$pfb_members_keep = $pfb_members_missing && file_exists("{$pfb['aliasdir']}/{$alias}.txt");
 					// Only an alias kept as it is keeps its recorded entry; one published from the members present (no
 					// alias file to keep) drops it, so the next pass compares its alias file with the member files.
@@ -4952,6 +4953,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						$pfb_alias_member_files_now[$alias] = pfb_alias_members_with_files($pfbfolder, $urlvalue);
 					} elseif ($pfb_members_keep) {
 						$pfb_alias_members_held[] = $alias;
+						// The other members' updates wait for the missing file: say so on every pass that keeps the alias.
+						$pfb_members_gone = array_diff(array_intersect(pfb_alias_members_split($urlvalue), $pfb_members_had),
+						    pfb_alias_members_with_files($pfbfolder, $urlvalue));
+						pfb_logger("\n [ {$alias} ] Kept as it is: no member file for " . implode(', ', $pfb_members_gone)
+						    . "; the alias file and its table stay as last applied until that file is back.\n", 2);
 					}
 					$pfb_members_changed = $pfb_members_missing ? FALSE : pfb_alias_members_changed($alias, $urlvalue);
 					$pfb_save_unrecorded = $pfb_members_changed === NULL && !empty($pfb['save']);
@@ -5003,6 +5009,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								}
 							}
 							// When set is unchanged: aliasdir file is already correct; no reload needed.
+						} elseif ($pfb_members_keep && empty($pfctlck)) {
+							// A kept alias whose table is empty (flushed or killed outside a pass): load the table from
+							// the kept alias file, the last applied set, by a full replace.
+							$pfb_alias_prev_sets[$alias] = array();
+							$pfb_alias_lists[] = "{$alias}";
 						}
 
 						// Add '[s]' to Alias descriptions (Bypass States removal feature)
