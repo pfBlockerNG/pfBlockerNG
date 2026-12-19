@@ -422,9 +422,7 @@ def _seeded_unknown_agent_rows(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
     )
     try:
         helpers.set_dnsbl_enabled(vm, True)
-        log_dir = DNSBL_LOG.rsplit("/", 1)[0]
-        ensure = vm.ssh(f"mkdir -p {log_dir} && touch {DNSBL_LOG}", timeout=15)
-        assert ensure.returncode == 0, f"failed to ensure {DNSBL_LOG} exists: {ensure.stderr!r}"
+        helpers.ensure_core_log(vm, DNSBL_LOG)
         append = subprocess.run(
             vm.ssh_argv("tee", "-a", DNSBL_LOG), input=lines, capture_output=True, text=True, timeout=30, check=False
         )

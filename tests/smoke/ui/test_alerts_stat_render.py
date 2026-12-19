@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from .. import helpers
 from .render_oracle import PhpErrorLogGuard, evaluate_render
 from .test_dns_stats_review import _stats_data
 
@@ -57,9 +58,7 @@ def _seeded_dnsbl_log(smoke_vm: SmokeVM) -> Iterator[None]:
     sibling test.
     """
     vm = smoke_vm
-    log_dir = DNSBL_LOG.rsplit("/", 1)[0]
-    ensure = vm.ssh(f"mkdir -p {log_dir} && touch {DNSBL_LOG}", timeout=15)
-    assert ensure.returncode == 0, f"failed to ensure {DNSBL_LOG} exists: {ensure.stderr!r}"
+    helpers.ensure_core_log(vm, DNSBL_LOG)
 
     size_before = vm.ssh("stat", "-f", "%z", DNSBL_LOG, timeout=15)
     assert size_before.returncode == 0, f"failed to stat {DNSBL_LOG}: stderr={size_before.stderr!r}"

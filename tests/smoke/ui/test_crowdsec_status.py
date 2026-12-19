@@ -286,7 +286,13 @@ def test_the_status_sections_show_cores_status_and_never_the_key(webui: WebUI, s
         lambda: _status(vm)["lapi_errors"] > 0, timeout=60.0, interval=1.0, what="a pull the stub refused"
     )
     marker = f"smoke4073-{uuid.uuid4().hex}"
-    _sh(vm, f"/usr/bin/logger -p daemon.info -t pfb_crowdsec 'level=info msg={marker}'")
+    # A warning: CE 2.9 and Plus keep only notice and up in the system log by default
+    _sh(vm, f"/usr/bin/logger -p daemon.warning -t pfb_crowdsec 'level=warning msg={marker}'")
+    helpers.wait_until(
+        lambda: marker in helpers.read_log_file(vm, "/var/log/system.log"),
+        interval=0.5,
+        what="syslogd wrote the marker",
+    )
 
     # The status moves with every pull: the page shows what Core answered between these two reads
     before = _status(vm)

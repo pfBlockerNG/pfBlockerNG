@@ -718,7 +718,7 @@ def test_update_poller_hands_the_cursor_back_and_stops_once_the_log_is_drained(
     )
     assert int(core.cursor()) > 2**53, "the fake's cursor must exceed what a JS Number holds exactly"
     with pytest.raises(sync_api.TimeoutError):  # absence, asserted only after the drain barrier above
-        page.wait_for_request(lambda r: "ajax=update" in r.url, timeout=2_500)
+        page.wait_for_event("request", predicate=lambda r: "ajax=update" in r.url, timeout=2_500)
 
 
 @pytest.mark.ui_browser
@@ -792,4 +792,4 @@ def test_update_poller_reports_a_core_error_and_stops(browser_page: Page, webui:
     _wait_for_status(page, core.error)
 
     with pytest.raises(sync_api.TimeoutError):  # absence, asserted only after the status barrier above
-        page.wait_for_request(lambda r: "ajax=update" in r.url, timeout=2_500)
+        page.wait_for_event("request", predicate=lambda r: "ajax=update" in r.url, timeout=2_500)

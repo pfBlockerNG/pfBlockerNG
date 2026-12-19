@@ -192,5 +192,7 @@ def test_built_in_list_scripts_are_offered_to_lists_but_not_edited(browser_page:
     page.fill("#pfb_els_new_core", "AWS_EU")
     page.click("[name='pfb_els_create']")
     _settle(page)
-    expect(page.locator(".alert-danger")).to_contain_text("built-in", timeout=JS_TIMEOUT_MS)
+    expect(page.locator(".alert-danger")).to_contain_text(
+        "A list script pfBlockerNG ships has that name", timeout=JS_TIMEOUT_MS
+    )
     assert page.locator("#pfb_els_cur_script").input_value() == "", "a script named like a built-in was created"
