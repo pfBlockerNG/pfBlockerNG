@@ -1715,21 +1715,37 @@ SH
 
 	/**
 	 * Given a Permit customlist entry, When it is deleted but config.xml refuses the write, Then the live
-	 * delete is undone, the entry stays and the update flag is untouched.
+	 * delete is undone, the entry stays, and the update flag, the alias file and the pending mark are untouched.
 	 */
 	#[DataProvider('refusedWrites')]
 	public function testDeleteIpWhitelistRefusedWriteKeepsTheEntryAndUndoesTheDelete(mixed $refused): void
 	{
+		global $pfb;
+		$hadMarker = array_key_exists('pending_marker', $pfb);
+		$savedMarker = $pfb['pending_marker'] ?? NULL;
+		$pfb['pending_marker'] = "{$this->tmp}/pfb_pending_changes";
+		$mirror = "{$pfb['aliasdir']}/pfB_Permit_v4.txt";
+		file_put_contents($mirror, "198.51.100.1\n198.51.100.9\n");
 		$GLOBALS['pfb_test_write_config_result'] = $refused;
 		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
 
-		$result = pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
+		try {
+			$result = pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
 
-		$this->assertFalse($result['pfb_found']);
-		$this->assertStringContainsString('could not be saved', $result['savemsg']);
-		$this->assertArrayHasKey('198.51.100.9', $clists['ipwhitelist4']['pfB_Permit_v4']['data'], 'the Permit entry is kept');
-		$this->assertSame([['delete', 'pfB_Permit_v4', '198.51.100.9'], ['add', 'pfB_Permit_v4', '198.51.100.9']], $this->logRows());
-		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['permitdir']}/Permit_custom_v4.update");
+			$this->assertFalse($result['pfb_found']);
+			$this->assertStringContainsString('could not be saved', $result['savemsg']);
+			$this->assertArrayHasKey('198.51.100.9', $clists['ipwhitelist4']['pfB_Permit_v4']['data'], 'the Permit entry is kept');
+			$this->assertSame([['delete', 'pfB_Permit_v4', '198.51.100.9'], ['add', 'pfB_Permit_v4', '198.51.100.9']], $this->logRows());
+			$this->assertFileDoesNotExist("{$pfb['permitdir']}/Permit_custom_v4.update");
+			$this->assertSame("198.51.100.1\n198.51.100.9\n", file_get_contents($mirror), 'a refused write leaves the alias file, which still permits the IP');
+			$this->assertFalse(pfb_pending_changes(), 'a refused write marks nothing pending');
+		} finally {
+			if ($hadMarker) {
+				$pfb['pending_marker'] = $savedMarker;
+			} else {
+				unset($pfb['pending_marker']);
+			}
+		}
 	}
 
 	/**
