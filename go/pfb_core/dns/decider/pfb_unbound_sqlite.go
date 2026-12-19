@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -556,17 +557,33 @@ func metricTransport(transport string) string {
 	return transport
 }
 
-// metricQtype is _metric_qtype: the type name, else the number of the query's type.
+// metricAssignedTypes are the IANA-assigned type numbers from 256 up (URI to IPN, TA, DLV): each keeps its TYPE<n> label.
+var metricAssignedTypes = map[uint64]bool{256: true, 257: true, 258: true, 259: true, 260: true, 261: true, 262: true,
+	263: true, 264: true, 32768: true, 32769: true}
+
+// metricQtype is _metric_qtype: the type name, else TYPE<n> for a type below 256 or an assigned one, else OTHER. Every
+// distinct label is a detail row per transport, listener and client, so the label set stays bounded.
 func metricQtype(qstate *moduleQstate, qinfo *queryInfo, qType string) string {
+	var number uint64
 	switch {
 	case qType != "Unknown":
-		return qType
+		digits, numbered := strings.CutPrefix(qType, "TYPE")
+		n, err := strconv.ParseUint(digits, 10, 16)
+		if !numbered || err != nil {
+			return qType
+		}
+		number = n
 	case qstate != nil:
-		return fmt.Sprintf("TYPE%d", qstate.qinfo.qtype)
+		number = uint64(qstate.qinfo.qtype)
 	case qinfo != nil:
-		return fmt.Sprintf("TYPE%d", qinfo.qtype)
+		number = uint64(qinfo.qtype)
+	default:
+		return ""
 	}
-	return ""
+	if number < 256 || metricAssignedTypes[number] {
+		return fmt.Sprintf("TYPE%d", number)
+	}
+	return "OTHER"
 }
 
 // dbPrivateDetails is _db_private_details: the detail rows of a batch with every client blanked that the policy, read in

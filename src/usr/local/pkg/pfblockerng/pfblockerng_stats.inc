@@ -282,8 +282,10 @@ function pfb_stats_pie(array $summary, int $topcount, string $stat_type): ?array
 	return ['id' => 'pieChart_' . $stat_type, 'content' => $content];
 }
 
-function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbmaxtable, array $local_hosts): array {
-	$topcount = count($summary);
+// $distinct: how many distinct values a table cut to fewer rows held (pfb_dns_stats() 'distinct'); NULL when whole.
+function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbmaxtable, array $local_hosts, ?int $distinct = NULL): array {
+	$kept = count($summary);
+	$topcount = max($kept, $distinct ?? 0);
 	$height = $topcount > 0 ? 390 : 30;
 	$pie = pfb_stats_pie($summary, $topcount, $stat_type);
 	ob_start();
@@ -493,12 +495,20 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 					<small>Displaying [ <?= $pfbmaxtable; ?> ] entries.</small>
 				</span>
 			</div>
+			<?php elseif ($kept < $topcount): ?>
+			<div>
+				&emsp;
+				<span class="text-warning" style="font-size:12px; background-color: #424242;"
+					title="This table keeps its most frequent values only, whatever the 'Max table entries' limit.">
+					<small>Displaying the [ <?= $kept; ?> ] most frequent of [ <?= $topcount; ?> ] entries.</small>
+				</span>
+			</div>
 			<?php endif; ?>
 <?php
 	return ['id' => $stat_type, 'html' => (string) ob_get_clean(), 'pie' => $pie];
 }
 
-function pfb_stats_panels(array $definitions, array $summaries, array $hidden, $pfbmaxtable, array $local_hosts): array {
+function pfb_stats_panels(array $definitions, array $summaries, array $hidden, $pfbmaxtable, array $local_hosts, array $distinct = []): array {
 	global $pfb;
 	$panels = [];
 	foreach ($definitions as $id => $definition) {
@@ -508,7 +518,7 @@ function pfb_stats_panels(array $definitions, array $summaries, array $hidden, $
 		if (in_array($id, ['dnsblchart', 'replychart', 'ipchart'], TRUE)) {
 			$panels[] = ['id' => $id, 'html' => '<div id="chart" class="d3-chart" style="overflow: hidden;"></div>', 'pie' => NULL];
 		} else {
-			$panels[] = pfb_stats_panel($id, $definition, $summaries[$id] ?? [], $pfbmaxtable, $local_hosts);
+			$panels[] = pfb_stats_panel($id, $definition, $summaries[$id] ?? [], $pfbmaxtable, $local_hosts, $distinct[$id] ?? NULL);
 		}
 	}
 	return $panels;
