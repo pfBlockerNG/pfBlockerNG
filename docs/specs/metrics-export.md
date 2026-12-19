@@ -231,7 +231,8 @@ Semantics operators rely on:
 a label or a HELP text changes in both, with the fixture. Core's sources are in
 [core-api-protocol.md](../misc/core-api-protocol.md#getmetrics). The data differ from pfSense's in these points:
 
-- `pfblockerng_ip_table_entries` counts what Core published. pfSense reads the loaded tables, so the two differ until an apply ran.
+- `pfblockerng_ip_table_entries` counts what Core built. pfSense reads the loaded tables, so the two differ until an apply
+  loaded the sets; after one that failed, the kernel can still hold the sets before it.
 - `pfblockerng_ip_rule_packets_total` has no CrowdSec table; `fw_bouncer_dropped_packets` counts those.
 - `pfblockerng_feed_last_success_timestamp_seconds` leaves out feeds that are disabled, renamed or removed.
 - `pfblockerng_feed_failing` also has `stage="fetch"`, a resource the apply could not read. It has no `dnsbl` entry of pfSense's own apply.

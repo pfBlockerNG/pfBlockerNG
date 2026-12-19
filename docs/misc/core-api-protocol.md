@@ -1356,20 +1356,23 @@ exported. The `metricsExport` setting still only starts pfSense's job.
   `pfb_metrics_render()` makes; `tests/core/fixtures/metrics_render.json` pins both.
 - **Sources:** Core reads them at the same time, each for at most 5 s. One that fails, does not answer in time or holds a row that is
   not valid drops its own families and reports `pfblockerng_metrics_source_up` 0. The answer is `200` all the same, within 10 s. Core
-  logs why a source is down once, until the reason changes. A source that hangs is not read again beside itself.
+  logs why a source is down once, until the reason changes. Requests that come while a source is read share that read. One that hangs is
+  not read again beside itself, and its late answer is dropped.
 
 | `source` | What Core reads |
 | --- | --- |
-| `pfctl` | How many entries each IP set holds, from the resource store's index; no set while the package is off |
+| `pfctl` | How many entries each IP set holds, as Core last built it, from the resource store's index; no set while the package is off. After an apply that failed, the kernel can still hold the set before it |
 | `pf_rules` | The Outpost's `tables set-counters` ([nft-outpost.md](nft-outpost.md#counters)); pfSense's Outpost refuses it, so this source is down there |
 | `dnsbl_db`, `resolver_db` | The [DNS statistics](#dns-statistics) with their details; up and not read while the DNSBL is off |
 | `schedule_state` | `GetSchedule`'s `lastSuccessfulCheck`, only of feeds that are configured and enabled |
 | `sync_status` | The failures the last apply left open, from the Updater's state: its issues, and the resources it could not load |
 | `py_sync_status` | `GetDNSStatus`'s `dnsbl.ledger` |
-| `pass_status` | When the last Update started and when the last one to end ended, from the Updater's state. An `apply` Update is not counted, nor one that was skipped before it began |
+| `pass_status` | When the last Update started and when the last one to end ended, from the Updater's state. An `apply` Update is not counted, nor one that was skipped or failed at its first stage, the settings read. An Update the apply deferred is counted |
 | `crowdsec`, `spoa` | `CrowdSecStatus` and `GetSPOAStatus`; no such source while the bouncer, or pfBlockerNG's lists on the SPOA listener, are off |
 
 - **Update times:** a start later than the end is an Update that runs or was cut short, also after Core started again.
+- **Open failures** stay until the next apply inside the apply window, which replaces them all. An Update that ends without one keeps
+  them. A feed that failed is built again at its next check, so its entry closes also when it returns unchanged.
 - **Client addresses** are in the answer only while `metricsClientIp` is on and the database grants them. Right before it answers, Core
   reads the setting again and checks the epochs as `ValidateClientEpochs` does. When one no longer stands, the answer names no client:
   the counts of those lines are added up without the address.
@@ -1809,8 +1812,8 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   fresh mark and files `pending_token_invalid` (#4263), so such a marker cannot fail every Update. The Core Updater's own state is
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was
   asked to load; `requestedRemoved`, each removal), and the feeds left pending (`pendingFeeds`), which keep, until an Update's settle succeeds, the earlier
-  ones and every feed that Update ran, and the retry cap's ledger (`failures`, each feed's failed downloads on the local
-  day `failuresDay`). The Blacklist providers' `.update` markers and `geoip.update` are consumed only
+  ones and every feed that Update ran, the retry cap's ledger (`failures`, each feed's failed downloads on the local
+  day `failuresDay`), and what [GetMetrics](#getmetrics) reads: `lastStart`, `lastEnd` and `openFailures`. The Blacklist providers' `.update` markers and `geoip.update` are consumed only
   once the settle succeeded, `geoip.update` only when no geoip-format feed failed or was out of scope. The first loop run
   moves the PHP pass's DNSBL downloads from `dnsblorig` into `dnsbl` under `dbDir` (`update/dnsblorig.go`).
   The last stage, after the settle, is Kill States (`killStates` of [`policy/ip`](#projection-policyip)): it asks the Outpost to end the
