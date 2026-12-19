@@ -11,7 +11,7 @@ import (
 // repeated letter) is served.
 func TestAnAnchoredRuleOfAThousandInstructionsHasNoOnePassBound(t *testing.T) {
 	pattern := `^(?:(?:\pL|\pN)?){20}a{1000}$`
-	parsed, err := syntax.Parse(pattern, syntax.Perl|syntax.FoldCase)
+	parsed, err := syntax.Parse(pattern, syntax.Perl|syntax.FoldCase|syntax.DotNL)
 	if err != nil {
 		t.Fatal(err)
 	}

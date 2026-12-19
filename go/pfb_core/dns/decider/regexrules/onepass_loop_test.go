@@ -35,7 +35,7 @@ func TestTheOnePassBoundCoversTheCopyOfALoopFreeRule(t *testing.T) {
 		"30 branches of a class and a digit":          classAlternation(30),
 		"20 letters":                                  `^\pL{20}$`,
 	} {
-		parsed, err := syntax.Parse(pattern, syntax.Perl|syntax.FoldCase)
+		parsed, err := syntax.Parse(pattern, syntax.Perl|syntax.FoldCase|syntax.DotNL)
 		if err != nil {
 			t.Fatal(err)
 		}
