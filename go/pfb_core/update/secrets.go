@@ -3,6 +3,7 @@ package update
 import (
 	"encoding/base64"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -13,7 +14,7 @@ import (
 
 const redacted = "[redacted]"
 
-// secrets is what no line of Core's output may hold (#5010), with what stands for it: each secret of the settings, the user it goes
+// secrets is what no line of an Update in Core's output may hold (#5010), with what stands for it: each secret of the settings, the user it goes
 // with, what a feed sends of its credential set, and what urlSecrets finds in the URL of each feed and Blacklist provider.
 func secrets(st *settings.Store) map[string]string {
 	found := map[string]string{}
@@ -41,7 +42,7 @@ func secrets(st *settings.Store) map[string]string {
 				for i, header := range rows(values["headers"]) {
 					if i < len(request.Headers) && strings.Contains(str(header, "value"), "{") {
 						_, filled, _ := strings.Cut(request.Headers[i], ": ")
-						hide(found, strings.TrimSpace(filled)) // as it is sent
+						hide(found, filled)
 					}
 				}
 			case f.Secret:
@@ -59,9 +60,10 @@ func secrets(st *settings.Store) map[string]string {
 	return found
 }
 
+// hide hides texts, with the spaces around them and without: a line, a header and many a script take those away.
 func hide(found map[string]string, texts ...string) {
 	for _, text := range texts {
-		for _, form := range feedfetch.SecretForms("", text) {
+		for _, form := range append(feedfetch.SecretForms("", text), feedfetch.SecretForms("", strings.TrimSpace(text))...) {
 			found[form] = redacted
 		}
 	}
@@ -75,13 +77,25 @@ func hideLogin(found map[string]string, user, password string) {
 	}
 }
 
+var (
+	// credentialName is the name of a query parameter that says its value is a credential.
+	credentialName = regexp.MustCompile(`(?i)key|token|pass|secret|auth`)
+	// rsyncSource is the host, path and query of a source that rsync takes and Go does not parse: host::module/path, or a path with %zz.
+	rsyncSource = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.-]*://(?:[^/?#]*@)?([^/?#]+)|(?:[^/?#]*@)?([^/?#:]+::))([^?#]*)\??([^#]*)`)
+)
+
 // urlSecrets hides where a list service puts its key in the URL of the feed name: the user, the password, the query, the path after
-// its host, and, where they can be a key, a value of the query, the path alone and each folder or file of it (eight bytes or more with
+// its host, and, where they can be a key, a value of the query (always where its name says so), the path alone and each folder or file of it (eight bytes or more with
 // a digit and no dot). name itself stays: it tells what a line is about.
 func urlSecrets(found map[string]string, raw, name string) {
+	raw = strings.TrimSpace(raw) // as the download takes it
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return
+		m := rsyncSource.FindStringSubmatch(raw)
+		if m == nil {
+			return
+		}
+		u = &url.URL{Host: m[1] + m[2], Path: m[3], RawQuery: m[4]}
 	}
 	password, _ := u.User.Password()
 	hideLogin(found, u.User.Username(), password)
@@ -91,11 +105,15 @@ func urlSecrets(found map[string]string, raw, name string) {
 			found[u.Host+path] = u.Host + redacted
 		}
 	}
-	for _, values := range u.Query() {
-		texts = append(texts, values...)
-	}
 	texts = slices.DeleteFunc(texts, func(text string) bool { return !keyLike(text) })
 	texts = append(texts, u.RawQuery)
+	for name, values := range u.Query() {
+		for _, value := range values {
+			if credentialName.MatchString(name) || keyLike(value) {
+				texts = append(texts, value)
+			}
+		}
+	}
 	for _, part := range strings.Split(u.Path, "/") {
 		if len(part) >= 8 && strings.ContainsAny(part, "0123456789") && !strings.Contains(part, ".") {
 			texts = append(texts, part)

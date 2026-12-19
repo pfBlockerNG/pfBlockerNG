@@ -115,7 +115,9 @@ func loudUpdate(t *testing.T, logDir bool) (stderr, transcript string, logs map[
 	if files, err := os.ReadDir(cwd); err != nil || len(files) != 0 {
 		t.Errorf("the working directory holds %v (%v), want nothing", files, err)
 	}
-	if open := readOr(t, inherited); !strings.Contains(open, "\n") || strings.Contains(open, core.Name()) {
+	if _, err := os.Stat("/proc/self/fd"); err != nil {
+		t.Log("no /proc/self/fd to list the open descriptors")
+	} else if open := readOr(t, inherited); !strings.Contains(open, "\n") || strings.Contains(open, core.Name()) {
 		t.Errorf("a script or a hook inherits Core's output, or lists nothing: %q", open)
 	}
 	names, stamp := strings.NewReplacer(base, "BASE", fx.root, "ROOT"), regexp.MustCompile(`\d{4}-\d\d-\d\d \d\d:\d\d:\d\d`)

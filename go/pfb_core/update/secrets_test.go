@@ -2,9 +2,11 @@ package update
 
 import (
 	"encoding/json"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -64,11 +66,16 @@ func TestTheLinesShowNoKeyOfAFeedsURL(t *testing.T) {
 		{"Bare", "https://b.example/list?barequeryabc"},
 		{"File", "https://f.example/x/blocklist2024.txt"},
 		{"Root", "https://root.example/"},
+		{"Named", "https://n.example/get?Api_Key=abcdefghij&kind=klmnopqrst"},
+		{"Spaced", " https://space.example/folder/list?barespaced"},
+		{"Module", "r.example::mod/folder/list"},
+		{"Escape", "rsync://e.example/mod/%zz/list?bareescape"},
 	}), "feeds/ipv4": {"groups": []any{map[string]any{"name": "Own", "action": "Deny_Inbound", "updateFrequency": "Never", "feeds": []any{
 		map[string]any{"header": "Stored", "state": "disabled", "format": "auto", "url": "https://c.example/", "credentials": "LOWuser%2fa:LOW%2fsecret"},
 		map[string]any{"header": "setfeed_7d", "state": "disabled", "format": "auto", "url": "https://t.example/setfeed_7d/{short}", "credential": "my_set",
 			"headers": []any{map[string]any{"name": "X-Key", "value": " key-{short} "}, map[string]any{"name": "X-Kind", "value": "plainlist"}}}}}}},
-		"credentials": {"sets": []any{map[string]any{"id": "my_set", "values": []any{map[string]any{"name": "short", "value": "ab1"}}}}}, "schedule": {"categoryProviders": []any{
+		"credentials": {"sets": []any{map[string]any{"id": "my_set", "values": []any{map[string]any{"name": "short", "value": "ab1"},
+			map[string]any{"name": "padded", "value": " padded pass "}, map[string]any{"name": "unseen", "value": "zero\u200bwidth"}}}}}, "extras": {"maxmindAccount": "123456", "maxmindKey": "MMkey07"}, "schedule": {"categoryProviders": []any{
 			map[string]any{"id": "one", "title": "One", "feed": "ftp://someuser:pass%20word@h.example/a/b", "username": "", "password": ""},
 			map[string]any{"id": "two", "title": "Two", "feed": "ftp://tokenuser@h.example/a/b", "username": "", "password": ""},
 			map[string]any{"id": "three", "title": "Three", "feed": "https://h.example/a/b", "username": "onlyuser", "password": ""}}}})
@@ -94,6 +101,13 @@ func TestTheLinesShowNoKeyOfAFeedsURL(t *testing.T) {
 		{"LOWuser%2fa, LOW%2fsecret", "[redacted], [redacted]"},
 		{"feed setfeed_7d: https://t.example/setfeed_7d/ab1", "feed setfeed_7d: https://t.example[redacted]"},
 		{"X-Key is key-ab1, X-Kind is plainlist", "X-Key is [redacted], X-Kind is plainlist"},
+		{"abcdefghij of kind klmnopqrst", "[redacted] of kind klmnopqrst"},
+		{"detected= https://space.example/folder/list, barespaced", "detected= https://space.example[redacted], [redacted]"},
+		{"detected=r.example::mod/folder/list", "detected=r.example::[redacted]"},
+		{"detected=rsync://e.example/mod/%zz/list, bareescape", "detected=rsync://e.example[redacted], [redacted]"},
+		{" padded pass ", "[redacted]"},
+		{`a script's zero\u{200B}width`, "a script's [redacted]"},
+		{"123456 and MMkey07, Basic MTIzNDU2Ok1Na2V5MDc=", "[redacted] and [redacted], Basic [redacted]"},
 	} {
 		if got := redact(tc.text); got != tc.want {
 			t.Errorf("%q: %q, want %q", tc.text, got, tc.want)
@@ -125,8 +139,8 @@ func TestTheFeedsOfTheCatalogHideNoWordOfCore(t *testing.T) {
 				seen[header] = true
 				feeds = append(feeds, [2]string{header, str(v, "url")})
 			}
-			for _, item := range v {
-				walk(item)
+			for _, name := range slices.Sorted(maps.Keys(v)) { // the first URL of a header is the same in every run
+				walk(v[name])
 			}
 		}
 	}

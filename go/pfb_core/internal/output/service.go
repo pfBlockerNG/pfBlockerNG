@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -42,8 +43,13 @@ type Service struct {
 
 func NewService(w io.Writer) *Service { return &Service{w: w, hide: strings.NewReplacer()} }
 
-// Hide has every later line show, for each text secrets names, what stands for it there.
+// Hide has every later line show, for each text secrets names, what stands for it there: for the text as it is, and as a program's
+// output or an error holds it, already escaped.
 func (s *Service) Hide(secrets map[string]string) {
+	secrets = maps.Clone(secrets)
+	for _, secret := range slices.Collect(maps.Keys(secrets)) {
+		secrets[OneLine(secret, math.MaxInt)] = secrets[secret]
+	}
 	longestFirst := slices.SortedFunc(maps.Keys(secrets), func(a, b string) int { return len(b) - len(a) }) // the Replacer takes the first that matches
 	var pairs []string
 	for _, secret := range longestFirst {

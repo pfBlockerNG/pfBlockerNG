@@ -89,16 +89,17 @@ func TestSinksOfTheServicesOutput(t *testing.T) {
 	var out, transcript bytes.Buffer
 	s := NewService(&out)
 	sinks := Sinks{Log: s.Stream("update", nil), Transcript: &transcript, Errors: s.Entries("update", true)}
+	s.Hide(map[string]string{"zero\u200bwidth": "[redacted]"})
 	sinks.Line(false, "\nstarts\n")
-	if !Capture("pfb-output-test-", sinks, func(f *os.File) { f.WriteString("update: forged\n<3>update: failed\n\xe2\x82") }) {
+	if !Capture("pfb-output-test-", sinks, func(f *os.File) { f.WriteString("update: forged zero\u200bwidth\n<3>update: failed\n\xe2\x82") }) {
 		t.Fatal("no output file could be made")
 	}
 	sinks.Line(true, "failed\n")
-	want := "update: starts\nscript: update: forged\nscript: <3>update: failed\nscript: \\xE2\\x82\n<3>update: failed\n"
+	want := "update: starts\nscript: update: forged [redacted]\nscript: <3>update: failed\nscript: \\xE2\\x82\n<3>update: failed\n"
 	if out.String() != want {
 		t.Errorf("%q, want %q", out.String(), want)
 	}
-	if want := "\nstarts\nupdate: forged\n<3>update: failed\n\\xE2\\x82failed\n"; transcript.String() != want {
+	if want := "\nstarts\nupdate: forged zero\\u{200B}width\n<3>update: failed\n\\xE2\\x82failed\n"; transcript.String() != want {
 		t.Errorf("transcript: %q, want %q", transcript.String(), want)
 	}
 }
