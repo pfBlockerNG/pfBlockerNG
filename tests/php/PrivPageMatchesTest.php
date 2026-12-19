@@ -44,6 +44,7 @@ final class PrivPageMatchesTest extends TestCase
 		'pfblockerng/pfblockerng_general.php',
 		'pfblockerng/pfblockerng_update.php',
 		'pfblockerng/pfblockerng_feeds.php',
+		'pfblockerng/pfblockerng_credentials.php',
 		'pfblockerng/pfblockerng_safesearch.php',
 		'widgets/widgets/pfblockerng.widget.php',
 		'wizard.php', // core pfSense page, present on the appliance
@@ -134,6 +135,8 @@ final class PrivPageMatchesTest extends TestCase
 			'general (bare)'      => ['/pfblockerng/pfblockerng_general.php'],
 			'update (bare)'       => ['/pfblockerng/pfblockerng_update.php'],
 			'feeds (bare)'        => ['/pfblockerng/pfblockerng_feeds.php'],
+			'credentials (bare)'  => ['/pfblockerng/pfblockerng_credentials.php'],
+			'credentials editor'  => ['/pfblockerng/pfblockerng_credentials.php?act=edit&id=a'],
 			'safesearch (bare)'   => ['/pfblockerng/pfblockerng_safesearch.php'],
 			// Query-string surfaces: 403 before the fix, authorised after.
 			'general wizard hand-off' => ['/pfblockerng/pfblockerng_general.php?wizard=1'],

@@ -492,8 +492,11 @@ func (u *updater) changeDetection() error {
 	}
 	for _, item := range plan.Items {
 		if item.Stopped != "" {
-			u.issues = append(u.issues, apply.Issue{Resource: u.issueResource(item.Feed), Stage: "download", Code: item.Stopped,
-				Message: stoppedMessage(item)})
+			issue := apply.Issue{Resource: u.issueResource(item.Feed), Stage: "download", Code: item.Stopped, Message: stoppedMessage(item)}
+			if item.Stopped == "credential_missing" {
+				issue.Credential = apply.MissingCredential{Set: item.Feed.Credential, Fields: item.Feed.Missing}
+			}
+			u.issues = append(u.issues, issue)
 		}
 		// A feed the stage does not run now finished with its check.
 		if item.Outcome != "" && (plan.Decision != worklist.Now || item.Stopped != "") {

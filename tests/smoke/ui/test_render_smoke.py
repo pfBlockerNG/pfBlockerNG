@@ -187,6 +187,13 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_feeds.php?type=dnsbl",
         ("Pre-defined Feeds", "DNSBL group name(s):"),
     ),
+    # issue #4983: the credential sets of feeds, and the editor of a new one
+    Page(
+        "credentials",
+        "/pfblockerng/pfblockerng_credentials.php",
+        ("Credential Sets", "HA sync does not copy credential sets"),
+    ),
+    Page("credentials_edit", "/pfblockerng/pfblockerng_credentials.php?act=edit", ("Credential Set", "Add field")),
     Page("alerts", "/pfblockerng/pfblockerng_alerts.php", ("Alert Settings",)),
     # The Reports sub-tabs are the same page under ?view=; the stats views (IP Block
     # Stats + DNSBL Block Stats, issue #387) traverse the view switch + the per-stat-type
@@ -4682,6 +4689,7 @@ def test_page_table_covers_every_pfblockerng_page() -> None:
         "/pfblockerng/pfblockerng_dns.php",  # the retired pfB-DNS page: a redirect stub since issue #3771
         "/pfblockerng/pfblockerng_dns_general.php",  # carries the pfB-DNS settings since issue #3771
         "/pfblockerng/pfblockerng_feeds.php",
+        "/pfblockerng/pfblockerng_credentials.php",
         "/pfblockerng/pfblockerng_alerts.php",
         "/pfblockerng/pfblockerng_log.php",
         "/pfblockerng/pfblockerng_sync.php",

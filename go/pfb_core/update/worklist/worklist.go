@@ -115,7 +115,8 @@ type Plan struct {
 	// cap (its fail marker consumed, as today, so no later Update builds it past the cap). What stays are the feeds it could
 	// not build and that can be built later without a settings change: outside the scope, under a Reload, failed by its
 	// check, or stopped for a reason that can clear (its folder unrecoverable, its kept probe or its fail marker not
-	// handled). A feed that can never be built without a settings change is dropped: it left the settings, its name is no
+	// handled); and, but for an apply, every feed of a group not updated Never that waits for a value of its credential set, so
+	// that it runs once the value is there (issue #4983). A feed that can never be built without a settings change is dropped: it left the settings, its name is no
 	// word, the stage refuses its source (feed_source_invalid: today's "Invalid URL" and the like; not a refusal of the
 	// stage's own configuration, which clears when the Core Updater's paths change), or it is a whois or asn feed whose
 	// source today's check refuses while its list stands. A stopped feed stays pending but makes no scheduled Update due by
@@ -221,7 +222,7 @@ func (b *builder) buildable(cands []candidate) bool {
 }
 
 // never reports whether c can never be built without a settings change: the stage refuses its source
-// (feed_source_invalid, credential_missing; a refusal of the stage's own configuration, such as no rsync program or no GeoIP folder, clears
+// (feed_source_invalid; a refusal of the stage's own configuration, such as no rsync program or no GeoIP folder, clears
 // when the Core Updater's paths change), or it is a whois or asn feed whose source today's check refuses while its list
 // stands (a name that is no word is never pending).
 func (b *builder) never(c candidate) bool {
@@ -230,7 +231,7 @@ func (b *builder) never(c candidate) bool {
 	}
 	if c.feed.Format != "whois" && c.feed.Format != "asn" {
 		_, reason := c.stage.Request(c.feed)
-		return reason == "feed_source_invalid" || reason == "credential_missing"
+		return reason == "feed_source_invalid"
 	}
 	return refusedListSource(c)
 }
@@ -242,16 +243,16 @@ func refusedListSource(c candidate) bool {
 		feedstage.ListsPublished(c.dir, c.feed)
 }
 
-// stillPending are the feeds of the settings, in walk order, pending or in extra and not done, without those that can
-// never be built.
+// stillPending are the feeds of the settings, in walk order, pending, in extra or waiting for a value of their credential set, and
+// not done, without those that can never be built.
 func (b *builder) stillPending(cands []candidate, done map[string]bool, extra []string) []string {
-	never := map[string]bool{}
+	never, waits := map[string]bool{}, map[string]bool{}
 	for _, c := range cands {
-		never[c.feed.ID] = b.never(c)
+		never[c.feed.ID], waits[c.feed.ID] = b.never(c), c.walked && c.stop == "credential_missing"
 	}
 	var out []string
 	for _, id := range b.configured {
-		if (b.pending[id] || slices.Contains(extra, id)) && !done[id] && !never[id] {
+		if (b.pending[id] || waits[id] || slices.Contains(extra, id)) && !done[id] && !never[id] {
 			out = append(out, id)
 		}
 	}

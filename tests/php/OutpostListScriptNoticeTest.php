@@ -184,4 +184,54 @@ final class OutpostListScriptNoticeTest extends TestCase
 		pfb_outpost_issues([$failed]);
 		$this->assertNotNull($this->openEntry('ip-set/G/ipv4', 'script'));
 	}
+
+	/** Core's issue for a feed that waits for its credential set. */
+	private static function waiting(string $feed, string $set, array $fields): array
+	{
+		return ['resource' => "feed/ipv4:{$feed}", 'stage' => 'download', 'code' => 'credential_missing',
+			'message' => "Core's English text", 'credential' => ['set' => $set, 'fields' => $fields]];
+	}
+
+	/**
+	 * Given: the feeds of one Update that wait for a credential set, two of them for the same one.
+	 * Then:  each set has one notice, in the page's words and linked to the page that fixes it; the next Update adds none, and a set
+	 *        another feed waits for later still has its notice. Every feed has its status entry.
+	 */
+	public function testACredentialSetAFeedWaitsForRaisesOneNotice(): void
+	{
+		$this->dir = sys_get_temp_dir() . '/pfb_credential_notice_' . bin2hex(random_bytes(8));
+		$this->assertTrue(mkdir($this->dir, 0700));
+		$GLOBALS['pfb']['outpostdir'] = $this->dir;
+		$issues = [self::waiting('A_v4', 'qfeeds', ['user']), self::waiting('B_v4', 'qfeeds', ['api_token', 'user']), self::waiting('C_v4', 'gone', [])];
+
+		pfb_outpost_issues($issues);
+		pfb_outpost_issues($issues);
+
+		$notices = $GLOBALS['pfb_test_file_notices'];
+		$this->assertCount(2, $notices, json_encode($notices));
+		$this->assertStringContainsString('credential set qfeeds has no usable value for api_token, user', $notices[0]['notice']);
+		$this->assertStringContainsString('credential set gone does not exist on this firewall', $notices[1]['notice']);
+		foreach ($notices as $notice) {
+			$this->assertStringNotContainsString("Core's English text", $notice['notice']);
+		}
+		$this->assertSame(['/pfblockerng/pfblockerng_credentials.php?act=edit&id=qfeeds', '/pfblockerng/pfblockerng_credentials.php'],
+			array_column($notices, 'url'));
+
+		pfb_outpost_issues([...$issues, self::waiting('D_v4', 'other', ['key'])]);
+		$this->assertCount(3, $GLOBALS['pfb_test_file_notices']);
+		// an Update of fewer feeds names fewer fields, or the same ones again: nothing new to say
+		pfb_outpost_issues([self::waiting('A_v4', 'qfeeds', ['user']), self::waiting('C_v4', 'gone', []), self::waiting('D_v4', 'other', ['key'])]);
+		pfb_outpost_issues([...$issues, self::waiting('D_v4', 'other', ['key'])]);
+		$this->assertCount(3, $GLOBALS['pfb_test_file_notices'], 'a field has one notice while feeds wait for its set');
+		pfb_outpost_issues([...$issues, self::waiting('C_v4', 'gone', ['token']), self::waiting('D_v4', 'other', ['key'])]);
+		$this->assertStringContainsString('credential set gone has no usable value for token.', $GLOBALS['pfb_test_file_notices'][3]['notice'] ?? '', 'another missing field has its own notice');
+		pfb_outpost_issues([]);
+		pfb_outpost_issues($issues);
+		$this->assertCount(6, $GLOBALS['pfb_test_file_notices'], 'a set feeds wait for again has its notice again');
+		pfb_outpost_issues([...$issues, self::waiting('D_v4', 'other', ['key'])]);
+		$open = array_column(pfb_sync_status_list_open($this->dir), 'item');
+		foreach (['A_v4', 'B_v4', 'C_v4', 'D_v4'] as $feed) {
+			$this->assertContains("feed/ipv4:{$feed}", $open);
+		}
+	}
 }

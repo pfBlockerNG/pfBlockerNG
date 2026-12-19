@@ -186,7 +186,7 @@ func decodeRequest(stdin []byte) (a accepted, err error) {
 	stages := []string{"download", "script", "parse", "dedup", "apply"}
 	for i, raw := range issues {
 		at := fmt.Sprintf("issues[%d]", i)
-		o, err := object(at, raw, "resource", "stage", "code", "message")
+		o, err := object(at, raw, "resource", "stage", "code", "message", "credential")
 		if err != nil {
 			return a, err
 		}
@@ -208,6 +208,11 @@ func decodeRequest(stdin []byte) (a accepted, err error) {
 			*f.to = s
 		}
 		is.Message = phpText(is.Message, false)
+		if raw := o.get("credential"); !isNull(raw) {
+			if is.Credential, err = missingCredential(at+".credential", raw); err != nil {
+				return a, err
+			}
+		}
 		a.Issues = append(a.Issues, is)
 	}
 	return a, nil
@@ -358,6 +363,34 @@ func list(field string, raw json.RawMessage) ([]json.RawMessage, error) {
 		return nil, fmt.Errorf("%s holds more than %d entries", field, apply.MaxEntries)
 	}
 	return l, nil
+}
+
+// missingCredential is the credential set an issue names, with its fields without a value.
+func missingCredential(at string, raw json.RawMessage) (c apply.MissingCredential, err error) {
+	o, err := object(at, raw, "set", "fields")
+	if err != nil {
+		return c, err
+	}
+	c.Fields = []string{}
+	var ok bool
+	if c.Set, ok = text(o.get("set")); !ok || !issueField.MatchString(c.Set) {
+		return c, fmt.Errorf("%s.set is not %s", at, fieldRule)
+	}
+	if isNull(o.get("fields")) {
+		return c, fmt.Errorf("%s.fields is not a list", at)
+	}
+	names, err := list(at+".fields", o.get("fields"))
+	if err != nil {
+		return c, err
+	}
+	for i, raw := range names {
+		name, ok := text(raw)
+		if !ok || !issueField.MatchString(name) {
+			return c, fmt.Errorf("%s.fields[%d] is not %s", at, i, fieldRule)
+		}
+		c.Fields = append(c.Fields, name)
+	}
+	return c, nil
 }
 
 // object is the object at, with no field but known, or the validator's reason.

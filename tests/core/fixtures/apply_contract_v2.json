@@ -852,6 +852,239 @@
 			}
 		},
 		{
+			"id": "issue-credential",
+			"description": "An issue names the credential set a feed waits for and the fields without a value.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"issues": [
+					{
+						"resource": "feed/ipv4:Foo_v4",
+						"stage": "download",
+						"code": "credential_missing",
+						"message": "m",
+						"credential": {
+							"set": "qfeeds",
+							"fields": [
+								"api_token",
+								"user"
+							]
+						}
+					}
+				]
+			},
+			"accepted": {
+				"trigger": "manual",
+				"scope": "both",
+				"pendingToken": null,
+				"pendingOutsideWindow": false,
+				"reload": false,
+				"lifecycle": null,
+				"resources": [],
+				"removed": [],
+				"dnsbl": null,
+				"issues": [
+					{
+						"resource": "feed/ipv4:Foo_v4",
+						"stage": "download",
+						"code": "credential_missing",
+						"message": "m",
+						"credential": {
+							"set": "qfeeds",
+							"fields": [
+								"api_token",
+								"user"
+							]
+						}
+					}
+				]
+			}
+		},
+		{
+			"id": "issue-credential-no-set",
+			"description": "A credential set that does not exist has no field to name.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"issues": [
+					{
+						"resource": "feed/ipv4:Foo_v4",
+						"stage": "download",
+						"code": "credential_missing",
+						"message": "m",
+						"credential": {
+							"set": "gone",
+							"fields": []
+						}
+					}
+				]
+			},
+			"accepted": {
+				"trigger": "manual",
+				"scope": "both",
+				"pendingToken": null,
+				"pendingOutsideWindow": false,
+				"reload": false,
+				"lifecycle": null,
+				"resources": [],
+				"removed": [],
+				"dnsbl": null,
+				"issues": [
+					{
+						"resource": "feed/ipv4:Foo_v4",
+						"stage": "download",
+						"code": "credential_missing",
+						"message": "m",
+						"credential": {
+							"set": "gone",
+							"fields": []
+						}
+					}
+				]
+			}
+		},
+		{
+			"id": "issue-credential-null",
+			"description": "A null credential is absent.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"issues": [
+					{
+						"resource": "feed/ipv4:Foo_v4",
+						"stage": "download",
+						"code": "credential_missing",
+						"message": "m",
+						"credential": null
+					}
+				]
+			},
+			"accepted": {
+				"trigger": "manual",
+				"scope": "both",
+				"pendingToken": null,
+				"pendingOutsideWindow": false,
+				"reload": false,
+				"lifecycle": null,
+				"resources": [],
+				"removed": [],
+				"dnsbl": null,
+				"issues": [
+					{
+						"resource": "feed/ipv4:Foo_v4",
+						"stage": "download",
+						"code": "credential_missing",
+						"message": "m"
+					}
+				]
+			}
+		},
+		{
+			"id": "issue-credential-not-an-object",
+			"description": "An issue's credential is an object.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"issues": [
+					{
+						"resource": "feed/ipv4:Foo_v4",
+						"stage": "download",
+						"code": "credential_missing",
+						"message": "m",
+						"credential": "qfeeds"
+					}
+				]
+			},
+			"refused": "issues[0].credential is not an object"
+		},
+		{
+			"id": "issue-credential-unknown-field",
+			"description": "An issue's credential has no other field.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"issues": [
+					{
+						"resource": "feed/ipv4:Foo_v4",
+						"stage": "download",
+						"code": "credential_missing",
+						"message": "m",
+						"credential": {
+							"set": "q",
+							"fields": [],
+							"value": "v"
+						}
+					}
+				]
+			},
+			"refused": "issues[0].credential has the unknown field \"value\""
+		},
+		{
+			"id": "issue-credential-without-a-set",
+			"description": "An issue's credential names its set.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"issues": [
+					{
+						"resource": "feed/ipv4:Foo_v4",
+						"stage": "download",
+						"code": "credential_missing",
+						"message": "m",
+						"credential": {
+							"fields": []
+						}
+					}
+				]
+			},
+			"refused": "issues[0].credential.set is not a string of 1 to 256 printable ASCII characters"
+		},
+		{
+			"id": "issue-credential-fields-no-list",
+			"description": "An issue's credential lists its fields.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"issues": [
+					{
+						"resource": "feed/ipv4:Foo_v4",
+						"stage": "download",
+						"code": "credential_missing",
+						"message": "m",
+						"credential": {
+							"set": "q",
+							"fields": "a"
+						}
+					}
+				]
+			},
+			"refused": "issues[0].credential.fields is not a list"
+		},
+		{
+			"id": "issue-credential-field-not-a-name",
+			"description": "Each field of an issue's credential is a name.",
+			"request": {
+				"version": 2,
+				"trigger": "manual",
+				"issues": [
+					{
+						"resource": "feed/ipv4:Foo_v4",
+						"stage": "download",
+						"code": "credential_missing",
+						"message": "m",
+						"credential": {
+							"set": "q",
+							"fields": [
+								"a",
+								"a\nb"
+							]
+						}
+					}
+				]
+			},
+			"refused": "issues[0].credential.fields[1] is not a string of 1 to 256 printable ASCII characters"
+		},
+		{
 			"id": "issue-message-as-text",
 			"description": "An issue's message is text: markup is kept as it is for the page to escape, and control characters (NUL, line breaks) are stripped with the white space around the message.",
 			"request": {

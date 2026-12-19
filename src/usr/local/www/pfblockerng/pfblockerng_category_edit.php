@@ -430,6 +430,7 @@ if ($_POST && isset($_POST['save'])) {
 	// Rowhelper field names become config path segments in the persist loop.
 	// Keep only the columns this tab renders, on a canonical numeric row.
 	$pfb_row_columns = ($gtype == 'dnsbl') ? 'format|state|url|header|action' : 'format|state|url|header';
+	$pfb_row_columns .= '|' . implode('|', PFB_FEED_CREDENTIAL_CELLS);
 	foreach (array_keys($_POST) as $pfb_post_key) {
 		if (str_contains((string) $pfb_post_key, '-') &&
 		    !preg_match('/^(?:' . $pfb_row_columns . ')-(?:0|[1-9]\d*)$/D', (string) $pfb_post_key)) {
@@ -452,7 +453,7 @@ if ($_POST && isset($_POST['save'])) {
 	// see the same bytes (previously sanitized only at persist, after
 	// validation already ran on the raw value).
 	foreach ($_POST as $pfb_post_key => $pfb_post_value) {
-		if (preg_match('/^(?:header|url)-/', (string) $pfb_post_key)) {
+		if (preg_match('/^(?:header|url|' . implode('|', PFB_FEED_CREDENTIAL_CELLS) . ')-/', (string) $pfb_post_key)) {
 			$_POST[$pfb_post_key] = pfb_sanitize_text((string) $pfb_post_value);
 		}
 		// issue #4472: a non-ASN source is stored with the &amp; layers 3.1.0_14 added decoded (an ASN source is escaped at persist).
@@ -591,6 +592,10 @@ if ($_POST && isset($_POST['save'])) {
 				if ($pfb_header_reserved !== '') {
 					$input_errors[] = "{$type} Source Definitions, Line {$line}: {$pfb_header_reserved}";
 				}
+			}
+
+			foreach (pfb_feed_credential_errors(pfb_feed_posted_row($_POST, $key_1)) as $pfb_credential_error) {
+				$input_errors[] = "{$type} Source Definitions, Line {$line}: " . htmlspecialchars($pfb_credential_error);
 			}
 
 			if ($value != 'Disabled' && strpos($_POST["url-{$key_1}"], '_API_KEY_') !== FALSE) {
@@ -869,7 +874,6 @@ if ($_POST && isset($_POST['save'])) {
 
 			config_set_path("installedpackages/{$conf_type}/config/{$rowid}/custom", base64_encode($_POST['custom'] ?? ''));
 
-			$pfb_rows_was = config_get_path("installedpackages/{$conf_type}/config/{$rowid}/row", []);
 			$rowhelper_exist = array();
 			foreach ($_POST as $key => $value) {
 
@@ -879,6 +883,9 @@ if ($_POST && isset($_POST['save'])) {
 
 					// Collect all rowhelper keys
 					$rowhelper_exist[$k_field[1]] = '';
+					if (in_array($k_field[0], PFB_FEED_CREDENTIAL_CELLS, TRUE)) {
+						continue;	// stored with its row below
+					}
 
 					// issue #1737: header/url already sanitized by the ingestion
 					// prologue above -- plain read here, same bytes the validation
@@ -900,10 +907,13 @@ if ($_POST && isset($_POST['save'])) {
 				}
 			}
 
+			// A row's index names another feed once the page sorted the rows: each row's use of a credential set is the posted one, or none
 			$pfb_rows_now = config_get_path("installedpackages/{$conf_type}/config/{$rowid}/row", []);
-			if ($pfb_rows_now) {
-				config_set_path("installedpackages/{$conf_type}/config/{$rowid}/row", pfb_feed_rows_keep_credentials($pfb_rows_was, $pfb_rows_now));
+			foreach ($pfb_rows_now as $r_key => $row) {
+				config_set_path("installedpackages/{$conf_type}/config/{$rowid}/row/{$r_key}", array_diff_key($row, array_flip(PFB_FEED_CREDENTIAL_CELLS))
+					+ pfb_feed_credential_cells(pfb_feed_posted_row($_POST, (string) $r_key)));
 			}
+			$pfb_http_feeds = pfb_feed_credentials_over_http(config_get_path("installedpackages/{$conf_type}/config/{$rowid}/row", []));
 
 			// Remove unused xml tag
 			config_del_path("installedpackages/{$conf_type}/config/{$rowid}/infolists");
@@ -924,6 +934,9 @@ if ($_POST && isset($_POST['save'])) {
 			// so it does not orphan them; issue #3945: only once the write is made, never for a save that was refused.
 			if ($pfb_old_aliasname !== '' && $pfb_old_aliasname !== ($_POST['aliasname'] ?: '')) {
 				pfb_sync_status_close_removed_alias($gtype, $pfb_old_aliasname, $pfb['outpostdir']);
+			}
+			if ($pfb_http_feeds) {
+				$savemsg .= '. Warning: these feeds send their credentials unencrypted, over http://: ' . implode(', ', $pfb_http_feeds);
 			}
 			header("Location: /pfblockerng/pfblockerng_category_edit.php?type={$gtype}&rowid={$rowid}&savemsg=" . urlencode($savemsg));
 			exit;
@@ -1174,6 +1187,18 @@ if (empty($input_errors) && (empty($rowdata[$rowid]['sort']) || $rowdata[$rowid]
 }
 
 $numrows	= (count($rowdata[$rowid]['row']) -1) ?: 0;
+
+// Issue #4983: the columns of a feed's credential set, shown once this firewall has a set or a feed names one
+$pfb_credential_options = array('' => gettext('No credentials'));
+foreach (array_keys(pfb_credential_sets()) as $pfb_credential_id) {
+	$pfb_credential_options[$pfb_credential_id] = $pfb_credential_id;
+}
+foreach ($rowdata[$rowid]['row'] as $row) {
+	$pfb_credential_id = is_array($row) && is_string($row['credential'] ?? NULL) ? $row['credential'] : '';
+	$pfb_credential_options[$pfb_credential_id] ??= sprintf(gettext('%s (not on this firewall)'), $pfb_credential_id);
+}
+$pfb_show_credentials = count($pfb_credential_options) > 1;
+
 $rowcounter	= 0;
 $failed		= '';	// Failed download help text
 
@@ -1292,6 +1317,25 @@ foreach ($rowdata[$rowid] as $tags) {
 		))->removeClass('btn-primary')
 		  ->addClass('btn-warning btn-xs')->setWidth(1);
 
+		if ($pfb_show_credentials) {
+			$pfb_headers = $row['headers'] ?? '';	// the posted line after an input error, else the stored list
+			$group->add(new Form_Select(
+				'credential-' . $r_id,
+				'',
+				$row['credential'] ?? '',
+				$pfb_credential_options
+			))->setHelp(($numrows == $r_id) ? 'Credentials' : NULL)
+			  ->setAttribute('aria-label', gettext('Credential set'))
+			  ->setWidth(3);
+			foreach (array(
+			    array('basic_user', gettext('Basic user field'), $row['basic_user'] ?? '', 2),
+			    array('basic_password', gettext('Basic password field'), $row['basic_password'] ?? '', 2),
+			    array('headers', gettext('Headers'), is_string($pfb_headers) ? $pfb_headers : pfb_feed_headers_text($pfb_headers), 4)) as [$pfb_cell, $pfb_label, $pfb_value, $pfb_width]) {
+				$group->add(new Form_Input("{$pfb_cell}-{$r_id}", '', 'text', $pfb_value, array('placeholder' => $pfb_label, 'aria-label' => $pfb_label, 'autocomplete' => 'off')))
+				  ->setWidth($pfb_width);
+			}
+		}
+
 		$rowcounter++;
 		$section->add($group);
 	}
@@ -1366,7 +1410,16 @@ else {
 		</dd>';
 }
 
-$infotxt .= '<dt>Header/Label:</dt>
+$infotxt .= '<dt>Credentials:</dt>
+		<dd>The login, key or token a feed sends, kept in a set under <a href="' . PFB_CREDENTIALS_PAGE . '"><strong>Feeds &gt; Credentials</strong></a>. These columns show once a set exists.
+			<dl class="dl-horizontal">
+				<dt>Source:</dt><dd>Write <code>{field}</code> after the host where the value of that field goes, for example <code>https://example.com/list?key={token}</code></dd>
+				<dt>Basic user, password:</dt><dd>The names of the fields that hold an HTTP login, not the login itself</dd>
+				<dt>Headers:</dt><dd>Request headers, separated by a bar with a space on each side, for example <code>X-Api-Key: {token} | X-List: full</code></dd>
+			</dl>
+			Use an <code>https://</code> source: <code>http://</code> sends the values unencrypted.
+		</dd>
+	<dt>Header/Label:</dt>
 		<dd>This field must be <u>unique.</u> This names the file and is referenced in the widget
 			(for example <code>Spamhaus_drop</code>, <code>Spamhaus_edrop</code>).
 		</dd>';
@@ -1819,6 +1872,27 @@ events.push(function() {
 	$('#schedule_override, #cron').on('change', syncScheduleControls);
 	syncScheduleControls();
 });
+
+<?php if ($pfb_show_credentials) { ?>
+// Issue #4983: the Basic and header columns show only beside a selected credential set; without one they are empty
+events.push(function() {
+	function syncCredentials(select) {
+		var cells = $(select).closest('.form-group').find('[id^=basic_user-], [id^=basic_password-], [id^=headers-]');
+		if (select.value === '') {
+			cells.val('');
+		}
+		cells.parent().toggle(select.value !== '');
+	}
+	$('#sourcedefinitions [id^=credential-]').each(function() { syncCredentials(this); });
+	$('#sourcedefinitions').on('change', '[id^=credential-]', function() { syncCredentials(this); });
+	$('#addrow').click(function() {	// after pfSense's add_row, which cloned the last row's selection
+		var added = $('#sourcedefinitions .repeatable').last().find('[id^=credential-]').val('');
+		if (added.length) {
+			syncCredentials(added[0]);
+		}
+	});
+});
+<?php } ?>
 
 <?php if (($rowdata[$rowid]['sort'] ?? '') == 'no-sort') { ?>
 // ADR-63: staged reorder via shared component; renumber() keeps field names positional

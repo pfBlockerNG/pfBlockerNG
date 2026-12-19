@@ -43,9 +43,9 @@ func TestAFeedWithACredentialSetSendsItsValues(t *testing.T) {
 	}
 }
 
-// Without the value the feed is stopped: no request leaves and its list stays. Only a settings change can build it, so nothing
-// may ask for it again before its next slot: it is not kept pending, its occurrence is settled without a successful check, and
-// its fail marker, which would start a retry each quarter hour, goes.
+// Without the value the feed is stopped: no request leaves and its list stays. It stays pending, for the Update after the value is
+// filled in, but nothing asks for it before that: its occurrence is settled without a successful check, and its fail marker, which
+// would start a retry each quarter hour, goes.
 func TestAFeedWhoseCredentialIsMissingIsStoppedWithoutARequest(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
@@ -74,8 +74,8 @@ func TestAFeedWhoseCredentialIsMissingIsStoppedWithoutARequest(t *testing.T) {
 			if present(f.path(".fail")) || !feedstage.ListsPublished(f.dir, item.Feed) {
 				t.Error("the feed's fail marker is left or its list is gone")
 			}
-			if len(plan.PendingFeeds) != 0 {
-				t.Errorf("pending = %v, want none", plan.PendingFeeds)
+			if !slices.Equal(plan.PendingFeeds, []string{"ipv4:A_v4"}) {
+				t.Errorf("pending = %v, want the feed", plan.PendingFeeds)
 			}
 		})
 	}
@@ -169,5 +169,33 @@ func TestProbeSourceOfACredentialSetCoversItsHeadersAndBasicFields(t *testing.T)
 	f.row()["basicUser"] = "key"
 	if basic := record(); headers == base || basic == headers {
 		t.Errorf("the record does not cover the headers or the Basic fields: %q, %q, %q", base, headers, basic)
+	}
+}
+
+// A feed that waits for its value makes no Update due by itself. Once the value is there it runs at the next Update, due or not, and
+// then waits no more.
+func TestAFeedRunsAtTheUpdateAfterItsCredentialIsFilledIn(t *testing.T) {
+	quarterHour := Input{Trigger: "scheduled", InWindow: true}
+	f := newFixture(t, "https://feed.example/list")
+	plan := build(t, f.withSet(quarterHour, ""))
+	if plan.Decision != Nothing || !slices.Equal(plan.PendingFeeds, []string{"ipv4:A_v4"}) {
+		t.Fatalf("without the value: decision %q, pending %v; want nothing run and the feed pending", plan.Decision, plan.PendingFeeds)
+	}
+	for _, trigger := range []string{"scheduled", "apply"} {
+		filled := f.input(Input{Trigger: trigger, InWindow: true, PendingFeeds: plan.PendingFeeds})
+		filled.Settings["credentials"] = credentialSets("v")
+		got := build(t, filled)
+		if item := onlyItem(t, got); item.Stopped != "" || item.Change.Verdict != feedstage.VerdictChanged || len(got.PendingFeeds) != 0 {
+			t.Errorf("%s with the value: item %+v, pending %v; want it built and no longer pending", trigger, item, got.PendingFeeds)
+		}
+	}
+}
+
+// A feed of a group that is never updated, with its list, does not wait: filling in the value must not update it.
+func TestAFeedNeverUpdatedDoesNotWaitForItsCredential(t *testing.T) {
+	f := newFixture(t, "https://feed.example/list")
+	f.group["updateFrequency"] = "Never"
+	if plan := build(t, f.withSet(Input{Trigger: "scheduled", InWindow: true}, "")); len(plan.PendingFeeds) != 0 {
+		t.Errorf("pending = %v, want none", plan.PendingFeeds)
 	}
 }

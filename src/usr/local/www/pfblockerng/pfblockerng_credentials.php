@@ -1,0 +1,231 @@
+<?php
+/*
+ * pfblockerng_credentials.php
+ *
+ * part of pfSense (https://www.pfsense.org)
+ * Copyright (c) 2016-2026 Rubicon Communications, LLC (Netgate)
+ * Copyright (c) 2015-2024 BBcan177@gmail.com
+ * All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// Feeds > Credentials (issue #4983): the credential sets that feeds use. A stored value is never rendered back.
+
+require_once('guiconfig.inc');
+require_once('globals.inc');
+require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
+
+global $pfb;
+pfb_global();
+
+$input_errors = array();
+$savemsg = '';
+$request_id = is_string($_REQUEST['id'] ?? NULL) ? $_REQUEST['id'] : '';
+$editing = ($_REQUEST['act'] ?? '') === 'edit';
+$loaded = $editing ? $request_id : '';
+$posted = NULL;
+
+if ($_POST && isset($_POST['save'])) {
+	$post = array_diff_key($_POST, array('__csrf_magic' => '', 'save' => '', 'act' => ''));
+	$input_errors = pfb_credential_set_save($post);
+	if (!$input_errors) {
+		header('Location: ' . PFB_CREDENTIALS_PAGE . '?saved=1');
+		exit;
+	}
+	// No typed value is rendered back: without this, a blank one would keep the old value on the next save and say nothing
+	$input_errors[] = gettext('Enter any new value again, and select Clear again: they were not kept.');
+	$editing = TRUE;
+	$loaded = is_string($_POST['loaded'] ?? NULL) ? $_POST['loaded'] : '';
+	$posted = array_filter($post, 'is_string');
+} elseif ($_POST && isset($_POST['delete'])) {
+	$editing = FALSE;
+	$refused = pfb_credential_set_delete($request_id);
+	if ($refused === NULL) {
+		header('Location: ' . PFB_CREDENTIALS_PAGE . '?deleted=1');
+		exit;
+	}
+	$input_errors[] = $refused;
+}
+
+$sets = pfb_credential_sets();
+$uses = pfb_credential_set_uses();
+if ($editing && $posted === NULL && $loaded !== '' && !isset($sets[$loaded])) {
+	$input_errors[] = gettext('The credential set does not exist.');
+	$editing = FALSE;
+}
+
+$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('Feeds'), gettext('Credentials'));
+$pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_feeds.php', $editing ? PFB_CREDENTIALS_PAGE : '@self');
+if ($editing) {
+	$pgtitle[] = gettext('Edit');
+	$pglinks[] = '@self';
+}
+$shortcut_section = 'pfblockerng';
+include_once('head.inc');
+
+if ($input_errors) {
+	print_input_errors(array_map('htmlspecialchars', $input_errors));
+}
+pfb_feeds_display_tabs('credentials');
+if (isset($_GET['saved'])) {
+	print_info_box(gettext('Saved. Feeds that waited for a value run at the next Update.'), 'success');
+} elseif (isset($_GET['deleted'])) {
+	print_info_box(gettext('The credential set was deleted.'), 'success');
+}
+
+if (!$editing) {
+?>
+<div class="panel panel-default">
+	<div class="panel-heading"><h2 class="panel-title"><?=gettext('Credential Sets')?></h2></div>
+	<div class="panel-body table-responsive">
+		<table class="table table-striped table-hover table-condensed" id="credentialsets">
+			<thead><tr>
+				<th><?=gettext('Name')?></th>
+				<th><?=gettext('Fields')?></th>
+				<th><?=gettext('Used by')?></th>
+				<th><?=gettext('Actions')?></th>
+			</tr></thead>
+			<tbody>
+<?php
+	foreach ($sets as $id => $values) {
+		$id = (string) $id;
+		$fields = array();
+		foreach ($values as $name => $value) {
+			$fields[] = '<code>' . htmlspecialchars((string) $name) . '</code> ' . ($value === '' ? '<span class="text-danger">' . gettext('(no value)') . '</span>' : gettext('(stored)'));
+		}
+?>
+				<tr>
+					<td><?=htmlspecialchars($id)?></td>
+					<td><?=implode('<br />', $fields)?></td>
+					<td><?=implode('<br />', array_map('htmlspecialchars', $uses[$id] ?? array())) ?: gettext('No feed')?></td>
+					<td>
+						<form action="<?=PFB_CREDENTIALS_PAGE?>" method="post">
+							<input type="hidden" name="id" value="<?=htmlspecialchars($id)?>" />
+							<a class="btn btn-xs btn-info" href="<?=htmlspecialchars(pfb_credential_set_url($id))?>"><i class="fa-solid fa-pencil icon-embed-btn" aria-hidden="true"></i><?=gettext('Edit')?></a>
+							<button type="submit" name="delete" value="1" class="btn btn-xs btn-danger" aria-label="<?=htmlspecialchars(sprintf(gettext('Delete %s'), $id))?>"><i class="fa-solid fa-trash-can icon-embed-btn no-confirm" aria-hidden="true"></i><?=gettext('Delete')?></button>
+						</form>
+					</td>
+				</tr>
+<?php
+	}
+	if (!$sets) {
+		print('<tr><td colspan="4">' . gettext('No credential set.') . '</td></tr>');
+	}
+?>
+			</tbody>
+		</table>
+	</div>
+</div>
+<nav class="action-buttons">
+	<a class="btn btn-success btn-sm" href="<?=PFB_CREDENTIALS_PAGE?>?act=edit"><i class="fa-solid fa-plus icon-embed-btn" aria-hidden="true"></i><?=gettext('Add')?></a>
+</nav>
+<div class="infoblock">
+<?php
+	print_info_box('<p>A credential set holds the login, key or token of a feed provider. Select it on each feed of that provider, so that no secret stands in a feed\'s source.</p>'
+		. '<ul>'
+		. '<li>Stored values are never shown again.</li>'
+		. '<li>A set that a feed uses cannot be deleted.</li>'
+		. '<li>HA sync does not copy credential sets. Add the same set, with the same name, on the other firewall.</li>'
+		. '</ul>', 'info', FALSE);
+?>
+</div>
+<?php
+	include('foot.inc');
+	exit;
+}
+
+// The rows: as posted after an error, else the set's fields; a value is never rendered, only whether one is stored
+$stored = $sets[$loaded] ?? array();
+$names = array();
+if ($posted !== NULL) {
+	foreach ($posted as $key => $name) {
+		if (str_starts_with((string) $key, 'name-')) {
+			$names[] = $name;
+		}
+	}
+} else {
+	$names = array_map('strval', array_keys($stored));
+}
+$names = $names ?: array('');
+
+$form = new Form('Save');
+$form->addGlobal(new Form_Input('act', 'act', 'hidden', 'edit'));
+$form->addGlobal(new Form_Input('loaded', 'loaded', 'hidden', $loaded));
+
+$section = new Form_Section('Credential Set', 'credentialset');
+$name_input = new Form_Input('id', '*' . gettext('Name'), 'text', $posted['id'] ?? $loaded, array('maxlength' => '64'));
+if ($loaded !== '') {
+	$name_input->setAttribute('readonly', 'readonly');
+}
+$section->addInput($name_input)->setHelp('Letters, digits, <code>_</code> or <code>-</code>. Feeds refer to the set by this name, so it cannot be changed later.');
+
+$last = count($names) - 1;
+foreach ($names as $i => $name) {
+	$n = $i + 1;
+	$has_value = ($stored[$name] ?? '') !== '';
+	$group = new Form_Group($i === 0 ? gettext('Fields') : '');
+	$group->addClass('repeatable');
+	$field = new Form_Input("name-{$i}", NULL, 'text', $name, array('aria-label' => sprintf(gettext('Field %d name'), $n)));
+	if (isset($stored[$name])) {
+		$field->setAttribute('readonly', 'readonly');
+	}
+	$group->add($field)->setHelp($i === $last ? gettext('Field name') : NULL)->setWidth(3);
+	$group->add(new Form_Input("value-{$i}", NULL, 'password', '', array('autocomplete' => 'new-password',
+		'placeholder' => $has_value ? gettext('A value is stored: leave blank to keep it') : '', 'aria-label' => sprintf(gettext('Field %d value'), $n))))
+		->setHelp($i === $last ? gettext('Value') : NULL)->setWidth(4);
+	$group->add($has_value ? (new Form_Checkbox("clear-{$i}", NULL, gettext('Clear'), FALSE, 'on'))->setAttribute('aria-label', sprintf(gettext('Clear field %d'), $n))
+		: new Form_StaticText(NULL, ''))->setWidth(1);
+	$group->add(new Form_Button("deleterow{$i}", gettext('Delete'), NULL, 'fa-solid fa-trash-can'))
+		->removeClass('btn-primary')->addClass('btn-warning btn-xs no-confirm')->setAttribute('type', 'button')	// Enter in a field saves, never deletes a row
+		->setAttribute('aria-label', sprintf(gettext('Delete field %d'), $n));
+	$section->add($group);
+}
+$add = new Form_Button('addrow', gettext('Add field'), NULL, 'fa-solid fa-plus');
+$add->removeClass('btn-primary')->addClass('btn-success btn-xs')->setAttribute('type', 'button');
+$group = new Form_Group(NULL);
+$group->add(new Form_StaticText(NULL, $add))->setHelp('One field for each part of the login, for example <code>user</code> and <code>token</code>. Leave a stored value blank to keep it.'
+	. '<div class="infoblock"><p>On a feed that uses this set:</p><ul>'
+	. '<li>Write <code>{token}</code> in <strong>Source</strong>, after the host, or in <strong>Headers</strong> where the value of <code>token</code> goes.</li>'
+	. '<li>Enter a field name in <strong>Basic user field</strong> and <strong>Basic password field</strong> for an HTTP login.</li>'
+	. '</ul><p>A feed whose field has no value is not downloaded and keeps its last list.</p></div>');
+$section->add($group);
+$form->add($section);
+print($form);
+?>
+<script type="text/javascript">
+//<![CDATA[
+events.push(function() {
+	function relabel() {
+		$('#credentialset .repeatable').each(function(i) {
+			$(this).find('[id^="name-"]').attr('aria-label', 'Field ' + (i + 1) + ' name');
+			$(this).find('[id^="value-"]').attr('aria-label', 'Field ' + (i + 1) + ' value');
+			$(this).find('[id^="clear-"]').attr('aria-label', 'Clear field ' + (i + 1));
+			$(this).find('[id^="deleterow"]').attr('aria-label', 'Delete field ' + (i + 1));
+		});
+	}
+	$('#addrow').on('click', function() {	// after pfSense's add_row, which cloned the last row with its stored state
+		const added = $('#credentialset .repeatable').last();
+		added.find('[id^="name-"]').prop('readonly', false);
+		added.find('[id^="value-"]').attr('placeholder', '');
+		added.find('[id^="clear-"]').closest('label').remove();
+		added.children('label').find('span').text('');
+		relabel();
+	});
+	$(document).on('click', '[id^="deleterow"]', function() {
+		setTimeout(relabel, 0);	// once pfSense's delete_row removed the row
+	});
+});
+//]]>
+</script>
+<?php include('foot.inc'); ?>

@@ -1,0 +1,320 @@
+<?php
+/*
+ * pfblockerng_credentials.inc
+ *
+ * part of pfSense (https://www.pfsense.org)
+ * Copyright (c) 2015-2026 Rubicon Communications, LLC (Netgate)
+ * Copyright (c) 2015-2024 BBcan177@gmail.com
+ * All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+// The credential sets of feeds (issue #4983): what the Credentials page stores, and how a Groups page's feed uses a set.
+
+const PFB_CREDENTIALS_PAGE = '/pfblockerng/pfblockerng_credentials.php';
+// The config.xml section of each kind of group, by the name the pages show
+const PFB_CREDENTIALS_GROUPS = ['IPv4' => 'pfblockernglistsv4', 'IPv6' => 'pfblockernglistsv6', 'DNSBL' => 'pfblockerngdnsbl'];
+// What a secret or a header holds. pfSense 2.8 writes an accented letter as an entity XML does not know, then restores its last backup of config.xml
+const PFB_CREDENTIALS_TEXT = '/^[\x20-\x7e]*$/D';
+// The columns of a Groups page's feed row that hold its use of a credential set
+const PFB_FEED_CREDENTIAL_CELLS = ['credential', 'basic_user', 'basic_password', 'headers'];
+
+/**
+ * The stored credential sets as Core reads them: each set's values by field, '' for one that is missing. The values are secrets: a
+ * page shows only whether one is there.
+ *
+ * @return array<string, array<string, string>>
+ */
+function pfb_credential_sets(): array {
+	$sets = [];
+	foreach (pfb_core_credentials_settings()['sets'] as $set) {
+		$sets[$set['id']] = array_column($set['values'], 'value', 'name');
+	}
+	return $sets;
+}
+
+/**
+ * The feeds that name each credential set, in any state: a disabled feed keeps its set.
+ *
+ * @return array<string, list<string>> set => each feed as `<kind>: <group> / <header>`
+ */
+function pfb_credential_set_uses(): array {
+	$uses = [];
+	foreach (PFB_CREDENTIALS_GROUPS as $kind => $section) {
+		foreach (PfbConfig::readSection("installedpackages/{$section}/config") as $group) {
+			foreach (is_array($group) && is_array($group['row'] ?? NULL) ? $group['row'] : [] as $row) {
+				$set = is_array($row) ? $row['credential'] ?? '' : '';
+				if (is_string($set) && $set !== '') {
+					$uses[$set][] = "{$kind}: " . ($group['aliasname'] ?? '') . ' / ' . ($row['header'] ?? '');
+				}
+			}
+		}
+	}
+	return $uses;
+}
+
+/** The Credentials page, on the editor of the set $set when one is named. */
+function pfb_credential_set_url(string $set): string {
+	return PFB_CREDENTIALS_PAGE . ($set === '' ? '' : '?act=edit&id=' . urlencode($set));
+}
+
+/**
+ * The notice for a credential set that feeds wait for.
+ *
+ * @param list<string> $fields the fields without a usable value; none when this firewall has no such set
+ */
+function pfb_credential_missing_notice(string $set, array $fields): string {
+	return $fields === []
+		? sprintf(gettext('The credential set %s does not exist on this firewall. Feeds that use it are not downloaded and keep their last list. Add it under Feeds > Credentials.'), $set)
+		: sprintf(gettext('The credential set %1$s has no usable value for %2$s. Feeds that need it are not downloaded and keep their last list. Fill it in under Feeds > Credentials.'),
+			$set, implode(', ', $fields));
+}
+
+/**
+ * Store the sets $change makes of the stored ones, read afresh under the config lock, then tell Core and mark the change for an apply.
+ *
+ * @param callable(array<string, array<mixed>>): (array<string, array<mixed>>|string) $change stored sets by id => the new ones, or why not
+ * @return ?string why nothing was stored, NULL when it was
+ */
+function pfb_credential_sets_change(callable $change, string $description): ?string {
+	$lock = pfb_dns_config_lock();
+	if ($lock === NULL) {
+		return gettext('Credentials: another save of the pfSense configuration is in progress, so nothing was saved. Save again in a moment.');
+	}
+	try {
+		$stored = [];
+		foreach (array_filter(PfbConfig::readSection(PFB_SECTIONS['credentials']), 'is_array') as $set) {
+			$stored[$set['id'] ?? ''] ??= $set;	// the first of two with one id, as Core reads them
+		}
+		$sets = $change($stored);
+		if (is_string($sets)) {
+			return $sets;
+		}
+		PfbConfig::writeSection(PFB_SECTIONS['credentials'], array_values($sets));
+		if (pfb_dns_config_write_failed(write_config("pfBlockerNG: {$description}"))) {
+			return gettext('Credentials: the configuration could not be written, so nothing was saved. Save again in a moment.');
+		}
+	} finally {
+		unlock($lock);
+	}
+	pfb_mark_pending_changes();
+	pfb_core_settings_changed(NULL, TRUE);
+	return NULL;
+}
+
+/**
+ * Store a set as its editor posts it: `loaded` the set it was opened on ('' for a new one), `id`, and rows of `name-N`, `value-N` and
+ * `clear-N`. A blank value keeps the stored one, unless Clear removes it. A field whose row is gone is removed.
+ *
+ * @param array<mixed> $post
+ * @return list<string> why it was not stored; none when it was
+ */
+function pfb_credential_set_save(array $post): array {
+	if (array_filter($post, static fn(mixed $v): bool => !is_string($v)) !== []) {
+		return [gettext('Invalid value submitted.')];
+	}
+	$loaded = $post['loaded'] ?? '';
+	$id = trim($post['id'] ?? '');
+	$errors = [];
+	if (preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) !== 1) {
+		$errors[] = gettext('Name must be 1 to 64 letters, digits, underscores or hyphens.');
+	} elseif ($loaded !== '' && $loaded !== $id) {
+		$errors[] = gettext('A credential set cannot be renamed.');
+	}
+	$fields = [];
+	foreach ($post as $key => $name) {
+		if (preg_match('/^name-(\d+)$/D', (string) $key, $m) !== 1) {
+			continue;
+		}
+		$name = trim($name);
+		$value = $post["value-{$m[1]}"] ?? '';
+		if ($name === '' && $value === '') {
+			continue;
+		}
+		if (preg_match('/^[A-Za-z0-9_]+$/D', $name) !== 1) {
+			$errors[] = gettext('Field names must be letters, digits or underscores.');
+		} elseif (isset($fields[$name])) {
+			$errors[] = sprintf(gettext('The field %s is given twice.'), $name);
+		} elseif (preg_match(PFB_CREDENTIALS_TEXT, $value) !== 1) {
+			$errors[] = sprintf(gettext('The value of %s must be printable ASCII characters.'), $name);
+		} else {
+			$fields[$name] = [$value, isset($post["clear-{$m[1]}"])];
+		}
+	}
+	if ($fields === [] && $errors === []) {
+		$errors[] = gettext('A credential set needs at least one field.');
+	}
+	if ($errors !== []) {
+		return $errors;
+	}
+	$refused = pfb_credential_sets_change(static function (array $sets) use ($loaded, $id, $fields): array|string {
+		if ($loaded === '' && isset($sets[$id])) {
+			return sprintf(gettext('A credential set %s already exists.'), $id);
+		}
+		if ($loaded !== '' && !isset($sets[$id])) {
+			return sprintf(gettext('The credential set %s was removed by another save.'), $id);
+		}
+		$stored = pfb_credential_sets()[$id] ?? [];
+		$item = [];
+		foreach ($fields as $name => [$value, $clear]) {
+			$item[] = ['name' => (string) $name, 'value' => $value !== '' || $clear ? $value : $stored[$name] ?? ''];
+		}
+		$sets[$id] = ['id' => $id, 'item' => $item];
+		return $sets;
+	}, "saved credential set {$id}");
+	return $refused === NULL ? [] : [$refused];
+}
+
+/** Delete the set $id, unless a feed names it: why it was not deleted, NULL when it was. */
+function pfb_credential_set_delete(string $id): ?string {
+	return pfb_credential_sets_change(static function (array $sets) use ($id): array|string {
+		if (!isset($sets[$id])) {
+			return gettext('The credential set does not exist.');
+		}
+		$uses = pfb_credential_set_uses()[$id] ?? [];
+		if ($uses !== []) {
+			return sprintf(gettext('The credential set %1$s is in use and was not deleted: %2$s'), $id, implode(', ', $uses));
+		}
+		unset($sets[$id]);
+		return $sets;
+	}, "deleted credential set {$id}");
+}
+
+/**
+ * The request headers of one line, `Name: value | Other: value`; NULL when a part is none. A bar between spaces starts a new header only
+ * when a name and a colon follow; a semicolon or a comma would split common values, such as a browser's User-Agent.
+ *
+ * @return ?list<array{name: string, value: string}>
+ */
+function pfb_feed_headers_parse(string $line): ?array {
+	$headers = [];
+	foreach (trim($line) === '' ? [] : preg_split('/\s+\|\s+(?=[^\s:]+:)/', trim($line)) as $part) {
+		if (preg_match('/^([^\s:]+):\s*(.*)$/Ds', $part, $m) !== 1) {
+			return NULL;
+		}
+		$headers[] = ['name' => $m[1], 'value' => rtrim($m[2])];
+	}
+	return $headers;
+}
+
+/** A feed row's stored `headers` as the line the Groups page edits: pfb_feed_headers_parse()'s inverse. */
+function pfb_feed_headers_text(mixed $stored): string {
+	$part = static fn(mixed $header, string $key): string => is_array($header) && is_string($header[$key] ?? NULL) ? $header[$key] : '';
+	$items = is_array($stored) && is_array($stored['item'] ?? NULL) ? $stored['item'] : [];
+	return implode(' | ', array_map(static fn(mixed $h): string => $part($h, 'name') . ': ' . $part($h, 'value'), $items));
+}
+
+/**
+ * The credential cells a posted feed row stores: those it fills in, its headers as a list.
+ *
+ * @param array<string, string> $row the posted columns
+ * @return array<string, mixed>
+ */
+function pfb_feed_credential_cells(array $row): array {
+	$headers = pfb_feed_headers_parse($row['headers']) ?? [];
+	return array_filter(['credential' => $row['credential'], 'basic_user' => $row['basic_user'], 'basic_password' => $row['basic_password']],
+		static fn(string $v): bool => $v !== '') + ($headers === [] ? [] : ['headers' => ['item' => $headers]]);
+}
+
+/**
+ * Why a posted feed row cannot use its credential set as it asks to, by Core's rule (pfb_core_feed_credential_fault()). An enabled feed also
+ * needs a value for each field it uses; a disabled one may name a set or a field this firewall does not have.
+ *
+ * @param array<string, string> $row the posted columns
+ * @return list<string>
+ */
+function pfb_feed_credential_errors(array $row): array {
+	$set = $row['credential'];
+	if (preg_match('/^[A-Za-z0-9_-]{0,64}$/D', $set) !== 1) {
+		return [gettext('The credential set is not valid.')];
+	}
+	$headers = pfb_feed_headers_parse($row['headers']);
+	if ($headers === NULL) {
+		return [gettext('Headers must be written as Name: value, separated by a bar with a space on each side: Name: value | Other: value.')];
+	}
+	if (preg_match(PFB_CREDENTIALS_TEXT, $row['headers']) !== 1) {
+		return [gettext('Headers must be printable ASCII characters.')];
+	}
+	$format = strtolower($row['format']);
+	[$url, $credentials] = pfb_core_feed_url_read($row['url'], $format);
+	$basic = [$row['basic_user'], $row['basic_password']];
+	$fault = pfb_core_feed_credential_fault(['format' => $format, 'url' => $url, 'credentials' => $credentials, 'credential' => $set,
+		'basicUser' => $basic[0], 'basicPassword' => $basic[1], 'headers' => $headers]);
+	if ($fault !== NULL) {
+		return ["Credentials: {$fault}."];
+	}
+	if ($set === '' || $row['state'] === 'Disabled') {
+		return [];
+	}
+	$values = pfb_credential_sets()[$set] ?? NULL;
+	if ($values === NULL) {
+		return [sprintf(gettext('The credential set %s does not exist on this firewall.'), $set)];
+	}
+	preg_match_all('/\{([A-Za-z0-9_]+)\}/', implode("\n", [$url, ...array_column($headers, 'value')]), $m);
+	$used = array_unique(array_filter([...$m[1], ...$basic], static fn(string $v): bool => $v !== ''));
+	$unknown = array_filter($used, static fn(string $f): bool => !isset($values[$f]));
+	if ($unknown !== []) {
+		return [sprintf(gettext('The credential set %1$s has no field %2$s.'), $set, implode(', ', $unknown))];
+	}
+	$missing = array_filter($used, static fn(string $f): bool => $values[$f] === '');
+	if ($missing !== []) {
+		return [sprintf(gettext('The credential set %1$s has no value for %2$s. Fill it in under Feeds > Credentials, or disable this feed.'), $set, implode(', ', $missing))];
+	}
+	if (str_contains($values[$basic[0]] ?? '', ':')) {
+		return [sprintf(gettext('The value of %1$s in the credential set %2$s holds a colon, which a Basic user name cannot.'), $basic[0], $set)];
+	}
+	return [];
+}
+
+/**
+ * The feeds among stored $rows that send a credential set's values, or a login in their source, without encryption, by header.
+ *
+ * @param array<mixed> $rows
+ * @return list<string>
+ */
+function pfb_feed_credentials_over_http(array $rows): array {
+	return array_values(array_column(array_filter($rows, static fn(mixed $row): bool => is_array($row) && ($row['state'] ?? '') !== 'Disabled'
+		&& preg_match(($row['credential'] ?? '') !== '' ? '~^http://~i' : '~^http://[^/?#]*@~i', $row['url'] ?? '') === 1), 'header'));
+}
+
+/** The tab rows of the Feeds pages, on the sub-tab $active: `ipv4`, `ipv6`, `dnsbl` or `credentials`. */
+function pfb_feeds_display_tabs(string $active): void {
+	$tab_array	= array();
+	$tab_array[]	= array(gettext('General'),	FALSE,	'/pfblockerng/pfblockerng_general.php');
+	$tab_array[]	= array(gettext('IP'),		FALSE,	'/pfblockerng/pfblockerng_ip.php');
+	$tab_array[]	= array(gettext('DNS'),		FALSE,	'/pfblockerng/pfblockerng_dns_general.php');
+	$tab_array[]	= array(gettext('Update'),	FALSE,	'/pfblockerng/pfblockerng_update.php');
+	$tab_array[]	= array(gettext('Reports'),	FALSE,	'/pfblockerng/pfblockerng_alerts.php' . pfb_alerts_default_page());
+	$tab_array[]	= array(gettext('Feeds'),	TRUE,	'/pfblockerng/pfblockerng_feeds.php');
+	$tab_array[]	= array(gettext('Logs'),	FALSE,	'/pfblockerng/pfblockerng_log.php');
+	$tab_array[]	= array(gettext('Sync'),	FALSE,	'/pfblockerng/pfblockerng_sync.php');
+	pfb_software_add_tab($tab_array);
+	display_top_tabs($tab_array, TRUE);
+
+	$tab_array	= array();
+	$tab_array[]	= array(gettext('IPv4'),	$active === 'ipv4',	'/pfblockerng/pfblockerng_feeds.php?type=ipv4');
+	$tab_array[]	= array(gettext('IPv6'),	$active === 'ipv6',	'/pfblockerng/pfblockerng_feeds.php?type=ipv6');
+	$tab_array[]	= array(gettext('DNSBL'),	$active === 'dnsbl',	'/pfblockerng/pfblockerng_feeds.php?type=dnsbl');
+	$tab_array[]	= array(gettext('Credentials'),	$active === 'credentials',	PFB_CREDENTIALS_PAGE);
+	display_top_tabs($tab_array, TRUE);
+	pfb_print_pending_changes_box();
+}
+
+/** A posted Groups page row: its columns as text, by name. */
+function pfb_feed_posted_row(array $post, string $n): array {
+	$row = [];
+	foreach (['format', 'state', 'url', ...PFB_FEED_CREDENTIAL_CELLS] as $column) {
+		$row[$column] = (string) ($post["{$column}-{$n}"] ?? '');
+	}
+	return $row;
+}

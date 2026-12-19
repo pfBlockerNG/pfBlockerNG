@@ -259,7 +259,7 @@ func TestIssuesOverTheBoundsAreLeftOutAndCounted(t *testing.T) {
 	if kept < 400 || !reflect.DeepEqual(got[:kept], req.Issues[:kept]) || !strings.Contains(string(b), `"resources":[{"id":"ip-set/Abuse/ipv4"`) {
 		t.Fatalf("Core keeps %d issues, not the first ones in order beside the resource", kept)
 	}
-	if want := summary(5000 - kept); got[kept] != want {
+	if want := summary(5000 - kept); !reflect.DeepEqual(got[kept], want) {
 		t.Errorf("the last issue is %+v, want %+v", got[kept], want)
 	}
 	if next, _ := json.Marshal(req.Issues[kept]); len(b)+len(next)+1 <= apply.MaxRequest {
@@ -271,7 +271,7 @@ func TestIssuesOverTheBoundsAreLeftOutAndCounted(t *testing.T) {
 		small.Issues = append(small.Issues, apply.Issue{Resource: fmt.Sprint(i), Stage: "parse", Code: "c", Message: "m"})
 	}
 	b, err = apply.Encode(small)
-	if got := issuesOf(t, b); err != nil || len(got) != 4096 || got[4094].Resource != "4094" || got[4095] != summary(2) {
+	if got := issuesOf(t, b); err != nil || len(got) != 4096 || got[4094].Resource != "4094" || !reflect.DeepEqual(got[4095], summary(2)) {
 		t.Errorf("4097 issues: %d written (%v)", len(got), err)
 	}
 	small.Issues = small.Issues[:4096]
@@ -333,7 +333,7 @@ func TestTheBoundsOfARequest(t *testing.T) {
 	// the largest prefix that fits, in order, then the count of the rest: dropping every issue or too many must fail
 	got := issuesOf(t, b)
 	kept := len(got) - 1
-	if kept < 1 || kept >= 4096 || !reflect.DeepEqual(got[:kept], big.Issues[:kept]) || got[kept] != summary(4096-kept) {
+	if kept < 1 || kept >= 4096 || !reflect.DeepEqual(got[:kept], big.Issues[:kept]) || !reflect.DeepEqual(got[kept], summary(4096-kept)) {
 		t.Fatalf("Core writes %d issues, want a non-empty prefix of the 4096 in order and a summary of the rest", len(got))
 	}
 	// the estimate ignores the summary count's digits and HTML escaping, which the probe's issues do not exercise
@@ -388,7 +388,7 @@ func TestTheWorkOfEncodingIssuesIsBoundedByWhatIsKept(t *testing.T) {
 	}
 	got := issuesOf(t, b)
 	kept := len(got) - 1
-	if kept < 400 || got[kept] != summary(given-kept) {
+	if kept < 400 || !reflect.DeepEqual(got[kept], summary(given-kept)) {
 		t.Errorf("%d issues written, the last is %+v: want the count of %d given minus %d kept", len(got), got[kept], given, kept)
 	}
 	if n := after.TotalAlloc - before.TotalAlloc; n > 128<<20 {

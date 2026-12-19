@@ -6098,8 +6098,21 @@ function pfb_core_update_v2_request(string $stdin): array
 			'stage'    => ['one of ' . implode(', ', $stages), static fn (mixed $stage): bool => in_array($stage, $stages, TRUE)],
 			'code'     => $text,
 			'message'  => ['a string', 'is_string'],
+			'credential' => ['an object', static fn (mixed $credential): bool => TRUE],
 		]);
 		$issue['message'] = pfb_core_update_v2_message($issue['message']);
+		if ($issue['credential'] === NULL) {
+			unset($issue['credential']);
+		} else {
+			// issue #4983: the credential set a feed waits for, and its fields without a value
+			$at = "issues[{$i}].credential";
+			$issue['credential'] = pfb_core_update_v2_object($at, $issue['credential'], ['set' => $text, 'fields' => ['a list', 'is_array']]);
+			foreach (pfb_core_update_v2_list("{$at}.fields", $issue['credential']['fields']) as $j => $name) {
+				if (!$text[1]($name)) {
+					throw new InvalidArgumentException("{$at}.fields[{$j}] is not {$text[0]}");
+				}
+			}
+		}
 		$issues[] = $issue;
 	}
 
@@ -6773,10 +6786,10 @@ function pfb_outpost_repair_pending_marker(): array
 /**
  * File Core's issues: each one an ADR-61 ledger entry of its stage, `core` for Core's stage `apply` (facility dnsbl for a DNSBL
  * feed or resource, else ip, item its resource), which holds every issue of that stage, and, the first time an issue's code
- * appears for it, a notice. An entry this apply opened that the request no longer names is closed. The messages are already
+ * appears for it, a notice; a credential set that feeds wait for (issue #4983) has one notice. An entry this apply opened that the request no longer names is closed. The messages are already
  * bounded text (pfb_core_update_v2_message()).
  *
- * @param list<array{resource: string, stage: string, code: string, message: string}> $issues
+ * @param list<array{resource: string, stage: string, code: string, message: string, credential?: array{set: string, fields: list<string>}}> $issues
  */
 function pfb_outpost_issues(array $issues): void
 {
@@ -6786,6 +6799,10 @@ function pfb_outpost_issues(array $issues): void
 	$before = is_array($before) ? $before : [];
 	$now = [];
 	$open = [];	// each status entry the request names: facility|stage|resource => [facility, resource, stage, messages]
+	$missing = [];	// issue #4983: each credential set's fields without a usable value, whichever feeds wait for them
+	foreach (array_column($issues, 'credential') as $credential) {
+		$missing[$credential['set']] = array_unique([...$missing[$credential['set']] ?? [], ...$credential['fields']]);
+	}
 	foreach ($issues as $issue) {
 		// a Blacklist category's feed (feed/blacklist:<provider>:<category>) is a DNSBL feed
 		$facility = str_starts_with($issue['resource'], 'dnsbl/') || str_starts_with($issue['resource'], 'feed/dnsbl:')
@@ -6797,8 +6814,20 @@ function pfb_outpost_issues(array $issues): void
 		$open[$entry] ??= [$facility, $issue['resource'], $stage, []];
 		$open[$entry][3][] = "{$issue['code']}: {$issue['message']}";
 		$key = "{$entry}|{$issue['code']}";
+		$set = $issue['credential']['set'] ?? NULL;
+		if ($set !== NULL) {
+			$fields = $missing[$set];
+			sort($fields);
+			$memo = "{$issue['code']} {$set}";
+			// one notice for a set, and another for a field not named yet: an Update of fewer feeds names fewer fields
+			$known = $now[$memo]['fields'] ?? $before[$memo]['fields'] ?? [];
+			$named = $fields === [] ? [''] : $fields;	// '' is the set itself
+			if (array_diff($named, $known) !== []) {
+				file_notice('pfBlockerNG', pfb_credential_missing_notice($set, $fields), 'pfBlockerNG', pfb_credential_set_url($fields === [] ? '' : $set), 2);
+			}
+			$now[$memo] = ['fields' => array_values(array_unique([...$known, ...$named]))];	// not a status entry: nothing to close
 		// a refused list script has its own notice, raised for every Update by pfb_outpost_list_script_notices()
-		if (!isset($before[$key]) && !isset($now[$key]) && $issue['code'] !== 'list_script_refused') {
+		} elseif (!isset($before[$key]) && !isset($now[$key]) && $issue['code'] !== 'list_script_refused') {
 			file_notice('pfBlockerNG', "pfBlockerNG Update [ {$issue['resource']} ] {$issue['stage']} {$issue['code']}: {$issue['message']}",
 				'pfBlockerNG', '/pfblockerng/pfblockerng_log.php', 2);
 		}

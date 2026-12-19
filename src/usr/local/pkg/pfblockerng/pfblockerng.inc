@@ -6290,35 +6290,6 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
 }
 
 /**
- * A group's $rows as the Groups page stored them, sorted, under new indexes and without a feed's use of a credential set, each with that
- * of its row in $was, those stored before (issue #4983): the one with its header and url, else with its url when no row has both any more.
- * Another source takes no set, even on the same server, which may redirect the secret elsewhere; nor does a format that takes none.
- *
- * @param array<mixed> $was
- * @param array<mixed> $rows
- * @return array<mixed>
- */
-function pfb_feed_rows_keep_credentials(array $was, array $rows): array {
-	$keys = array_flip(['credential', 'basic_user', 'basic_password', 'headers']);
-	$id = static fn(array $row): array => [(string) ($row['header'] ?? ''), (string) ($row['url'] ?? '')];
-	$posted = array_map($id, array_filter($rows, 'is_array'));
-	foreach ($posted as $i => [$header, $url]) {
-		$feed = [];
-		foreach (in_array($rows[$i]['format'] ?? '', PFB_CORE_FEED_FORMATS_WITHOUT_SET, TRUE) ? [] : array_filter($was, 'is_array') as $old) {
-			if ($id($old) === [$header, $url]) {
-				$feed = $old;
-				break;
-			}
-			if ($feed === [] && $id($old)[1] === $url && !in_array($id($old), $posted, TRUE)) {
-				$feed = $old;
-			}
-		}
-		$rows[$i] = array_diff_key($rows[$i], $keys) + array_intersect_key($feed, $keys);
-	}
-	return $rows;
-}
-
-/**
  * One stored group's feeds as Core's native feeds, keyed by row index (issue #3937): each token as the download path reads it, and
  * a row that breaks a rule of pfb_core_feed_faults() or repeats a header before it left out.
  *
@@ -18773,6 +18744,7 @@ require_once __DIR__ . '/pfblockerng_apply.inc';
 require_once __DIR__ . '/pfblockerng_geoip.inc';
 require_once __DIR__ . '/pfblockerng_spoa.inc';
 require_once __DIR__ . '/pfblockerng_crowdsec.inc';
+require_once __DIR__ . '/pfblockerng_credentials.inc';
 
 /**
  * Core's counter lane (issue #3996): clears the platform's counters Core names, `clearip` and `cleardnsbl`, each at most once and in that

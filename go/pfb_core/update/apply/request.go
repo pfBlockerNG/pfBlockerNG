@@ -78,6 +78,15 @@ type Issue struct {
 	Stage    string `json:"stage"` // "download", "script", "parse", "dedup" or "apply"
 	Code     string `json:"code"`
 	Message  string `json:"message"`
+	// Credential is what a credential_missing issue waits for, so that a page can say it in its own words; zero for any other.
+	Credential MissingCredential `json:"credential,omitzero"`
+}
+
+// MissingCredential is a credential set and its fields without a usable value: none when the set does not exist. Encode writes
+// each name as it does a resource.
+type MissingCredential struct {
+	Set    string   `json:"set"`
+	Fields []string `json:"fields"`
 }
 
 type wireRequest struct {
@@ -198,6 +207,13 @@ func Encode(r Request) ([]byte, error) {
 	issues := make([]Issue, min(len(r.Issues), MaxEntries)) // at most the first MaxEntries are normalised: more never fit
 	for i, is := range r.Issues[:len(issues)] {
 		issues[i] = Issue{Resource: field(is.Resource), Stage: is.Stage, Code: field(is.Code), Message: BoundedText(is.Message)}
+		if is.Credential.Set != "" {
+			c := MissingCredential{Set: field(is.Credential.Set), Fields: []string{}}
+			for _, name := range is.Credential.Fields {
+				c.Fields = append(c.Fields, field(name))
+			}
+			issues[i].Credential = c
+		}
 	}
 	w.Issues = issues
 	if out := w.mustEncode(); len(r.Issues) <= MaxEntries && len(out) <= MaxRequest {

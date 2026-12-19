@@ -633,7 +633,8 @@ is named once, is none the download sets itself (`Host`, `Connection`, `If-None-
 excludes Basic credentials. They are sent to the feed's own scheme, host and port, and to the same host after a redirect from `http` on
 port 80 to `https` on port 443; no other redirect gets them, nor does a later `http` hop. Flex does not apply to such a feed. One
 whose set is missing or lacks a value is accepted but not run: it makes no request, its last list stays, no failure is counted, and the
-Update reports the issue `credential_missing`; a Reload still parses its saved download. config.xml stores these fields in the feed's row as `credential`, `basic_user`,
+Update reports the issue `credential_missing`, whose `credential` names the set and the fields. The feed stays pending, so the Update after
+the value is filled in runs it; a Reload still parses its saved download. config.xml stores these fields in the feed's row as `credential`, `basic_user`,
 `basic_password` and `headers/item`.
 
 Parity fixture: `tests/core/fixtures/settings_feeds_parity.json` (its `listClasses` rows hold the action and inversions of a
@@ -1876,7 +1877,7 @@ writes no result and exits 2. A field that is `null` is absent; an unknown field
 | `resources` | a list of resources (below) |
 | `removed` | a list of the ids whose resources left the configuration |
 | `dnsbl` | `{"generation", "groups"}`: `groups` a list of at most 4,096 `{"name", "entries", "changed"}`, a name of 1 to 128 letters, digits and underscores, each once |
-| `issues` | a list of at most 4,096 `{"resource", "stage", "code", "message"}` |
+| `issues` | a list of at most 4,096 `{"resource", "stage", "code", "message"}`; a `credential_missing` one also has `credential`, `{"set", "fields"}`: the set's id and its fields without a usable value, `[]` when the node has no such set. The Outpost writes the notice from them: one per set, and another only for a field not named yet |
 
 `resources` and `removed` hold at most 2,048 ids together, so that the report of every request accepted fits one result line
 (below). `scope` does not constrain what the request lists (`scope: "dnsbl"` with an `ip-set` is accepted): the validator

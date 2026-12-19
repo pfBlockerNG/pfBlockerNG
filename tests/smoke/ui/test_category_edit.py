@@ -792,51 +792,6 @@ def test_ipv4_alias_permit_any_guard_rejects_and_valid_persists(
         _del_rowid(vm, CFG_IPV4, rowid)
 
 
-def test_ipv4_save_keeps_a_credential_set_with_its_feed(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-) -> None:
-    """A feed's credential set follows the feed to its new row, and goes when its source moves (issue #4983).
-
-    The page posts its rows sorted, under new indexes, and without the set: the set must not reach the feed now at
-    the old index, whose server would be sent the secret, nor stay with a feed whose source is on another server.
-    """
-    vm = smoke_vm
-    rowid = _free_rowid(vm, CFG_IPV4)
-    row = f"{CFG_IPV4}/{rowid}/row"
-
-    def save(first: tuple[str, str], second: tuple[str, str]) -> None:
-        rows: dict[str, str] = {}
-        for i, (header, url) in enumerate((first, second)):
-            rows |= {f"format-{i}": "auto", f"state-{i}": "Disabled", f"url-{i}": url, f"header-{i}": header}
-        _post_form(webui, _ipv4_payload(rowid, "smokecredset", **rows))
-        stored = [helpers.config_get(vm, f"{row}/{i}/header") for i in range(2)]
-        assert stored == [first[0], second[0]], f"the save did not store its rows: {stored}"
-
-    def sets() -> list[str]:
-        return [helpers.config_get(vm, f"{row}/{i}/credential") for i in range(2)]
-
-    paid = ("Zeta", f"https://{helpers.unique_domain('pfbpaid')}/{{key}}/list")
-    free = ("Alpha", f"https://{helpers.unique_domain('pfbfree')}/list")
-    try:
-        save(paid, free)
-        result = helpers.php_eval(
-            vm,
-            f"config_set_path({helpers._php_str(f'{row}/0/credential')}, 'paid');\n"
-            "write_config('pfBlockerNG smoke: give a feed a credential set');\necho 'OK';",
-        )
-        assert result.returncode == 0 and "OK" in result.stdout, f"seed failed: {result.stderr!r} {result.stdout!r}"
-        assert sets() == ["paid", ""]
-
-        save(free, paid)
-        assert sets() == ["", "paid"], "the set must follow its feed to the new row"
-
-        save(free, ("Zeta", f"https://{helpers.unique_domain('pfbother')}/{{key}}/list"))
-        assert sets() == ["", ""], "the set must not go to another server"
-    finally:
-        _del_rowid(vm, CFG_IPV4, rowid)
-
-
 def test_ipv4_group_named_dnsblip_is_rejected_leaves_config_unchanged(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,

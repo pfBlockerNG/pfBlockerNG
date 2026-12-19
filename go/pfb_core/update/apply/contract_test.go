@@ -143,10 +143,14 @@ type rowRequest struct {
 		} `json:"groups"`
 	} `json:"dnsbl"`
 	Issues []struct {
-		Resource *string `json:"resource"`
-		Stage    *string `json:"stage"`
-		Code     *string `json:"code"`
-		Message  *string `json:"message"`
+		Resource   *string `json:"resource"`
+		Stage      *string `json:"stage"`
+		Code       *string `json:"code"`
+		Message    *string `json:"message"`
+		Credential *struct {
+			Set    string   `json:"set"`
+			Fields []string `json:"fields"`
+		} `json:"credential"`
 	} `json:"issues"`
 }
 
@@ -228,7 +232,11 @@ func asRequest(stdin []byte) (apply.Request, string) {
 		if is.Resource == nil || is.Stage == nil || is.Code == nil || is.Message == nil {
 			return apply.Request{}, "Core writes every field of an issue"
 		}
-		r.Issues = append(r.Issues, apply.Issue{Resource: *is.Resource, Stage: *is.Stage, Code: *is.Code, Message: *is.Message})
+		issue := apply.Issue{Resource: *is.Resource, Stage: *is.Stage, Code: *is.Code, Message: *is.Message}
+		if is.Credential != nil {
+			issue.Credential = apply.MissingCredential{Set: is.Credential.Set, Fields: is.Credential.Fields}
+		}
+		r.Issues = append(r.Issues, issue)
 	}
 	return r, ""
 }
@@ -437,7 +445,8 @@ var issuesNormalisedByCore = []string{"over-1-mib", "ten-mib", "issues-4097", "i
 	"issue-resource-c1-control", "issue-resource-bidi-override", "issue-code-zero-width", "issue-resource-line-separator",
 	"issue-code-paragraph-separator", "issue-code-private-use", "issue-code-long", "issue-non-ascii", "issue-resource-del",
 	"issue-code-tab", "issue-resource-e-acute", "issue-code-unit-separator", "issue-resource-257-bytes", "issue-resource-empty",
-	"issue-code-empty"}
+	"issue-code-empty", "issue-credential-without-a-set",
+	"issue-credential-field-not-a-name"}
 
 // The rows whose pendingToken is not 1 to 64 printable ASCII characters (TestTheTokenRowsAreReadAsNoToken). Core writes the
 // token as the row holds it: the token is the platform's, and Core hands back what the settings read gave it. The apply reads
