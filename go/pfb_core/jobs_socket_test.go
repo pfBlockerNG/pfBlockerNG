@@ -351,9 +351,11 @@ func TestFirewallEventsAreLoggedWithoutAnOutpost(t *testing.T) {
 	}
 	waitFor(t, func() bool { return strings.Contains(rows("ip_block.log"), "198.51.100.1") })
 	n := 0
-	waitFor(t, func() bool { // the document is read after PlatformChanged's answer: the events go on until one has the name
+	// the document is read after PlatformChanged's answer: the events go on until one has the name. None is like the one before it,
+	// as a repeat gets its first one's row again, with the names of that time (#4789).
+	waitFor(t, func() bool {
 		n++
-		h.post("FirewallEvents", eventsBody(t, "a-"+strconv.Itoa(n), 0, blocked("198.51.100.2")))
+		h.post("FirewallEvents", eventsBody(t, "a-"+strconv.Itoa(n), 0, blocked("198.51.100."+strconv.Itoa(1+n%2))))
 		return strings.Contains(rows("ip_block.log"), ",WAN,")
 	})
 	h.ask("blocked.example", dnsmessage.TypeA)

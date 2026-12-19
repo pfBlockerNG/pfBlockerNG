@@ -203,7 +203,7 @@ it binds no SPOA listener. It asks no Outpost for the platform document.
 | `SearchASN` | `term` | `{"asns": [...]}`: the first 20 lines of the ASN table (`--asn-table`) that hold `term`, ignoring case; `[]` without a table. Read-only (issue #4453) |
 | `GetGeoISOs` | none | `{"isos"}`: the GeoIP country folder's ISO list (`.geoip_isos`), as one comma-separated string; `""` before a conversion published one. Read-only (issue #4453) |
 | `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry"}]}`, in the order asked: `listed` when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. Read-only; `unavailable` in a Core without the event log (issue #4725) |
-| `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database as one text (`ASN:  AS64500 \| domain:  example.com \| name:  Example Inc. \|`); `""` for what they do not hold, and for a database that is not there. Read-only; only in a Core with `--log-dir` and `--db-dir` (issue #4724) |
+| `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database as one text (`ASN:  AS64500 \| domain:  example.com \| name:  Example Inc. \|`); `""` for what they do not hold, and for a database that is not there. Read-only; only in a Core with `--db-dir` (issue #4724) |
 | `ListListScripts` | none | `{"scripts": [{"name", "builtin"}]}`: the list scripts Core keeps, the built-ins in its share (`builtin` true) first, then the admin's, each sorted by name; an admin script a built-in shadows is not listed. Read-only (issue #4454) |
 | `ReadListScript` | `name` | `{"name", "builtin", "content"}`: the script a feed's bare `name` finds; `not_found` for none. Read-only |
 | `SaveListScript` | `requestId`, `name`, `content`, `create` (optional, default false) | `{}`: the admin's script `name` holds `content` (a shell or Python script executable, a Starlark one only read), written whole; `conflict` for a built-in's name, and with `create` true also for a name the admin already has, which keeps its content |
@@ -1490,7 +1490,8 @@ docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corp
   waits for its own host's name only, so rows can be out of order by those seconds. While 128 lookups run or 10000 events wait, a new
   host's name is `Unknown` at once. At most 10000 names are kept: when they are all in use, they are dropped and looked up again.
 - **The interface's and the client's names** come from the platform document's `firewall` section, which pfB-DNS's host reads, so the flag needs
-  `--dns-host`. A device without a name keeps its own, as `ovpns1`.
+  `--dns-host`. A device without a name keeps its own, as `ovpns1`. A repeat of the event before it gets that event's row again, marked `-`, so it has
+  the names known when that row was written, unless that row is no longer the log's last one; a journal's entry has those known when it is written itself.
 - **pfB-DNS's rows** of `dnsbl.log` and `dns_reply.log` go into `unified.log` as pfB-DNS writes them, handed over inside Core.
 - **Security events**: each block, permit and match, and each DNSBL block, goes to the platform's log port as fields. pfSense's implementation
   (`go/internal/syslogport`) sends them to the local syslog as `pfblockerng`, facility `local6`, severity `info`, while `settings/events` has
