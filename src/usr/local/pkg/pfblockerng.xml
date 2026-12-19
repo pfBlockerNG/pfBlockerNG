@@ -96,8 +96,8 @@
 		if (pfb_install_step_rerun()) {
 			return;
 		}
-		// issue #5051: only an install or upgrade has just restarted Core, so only it waits for a Core still starting. At boot pfSense
-		// starts Core after this command: a wait can only hold the boot open, and pfSense Plus goes back to the previous boot
+		// issue #5051: only an install or upgrade has just restarted Core, so only it waits for a Core still starting. At boot Core
+		// may start only after this command: a wait can only hold the boot open, and pfSense Plus goes back to the previous boot
 		// environment when the firewall reboots before its boot has ended.
 		$pfb_install = ($pfb['hook_lifecycle'] ?? '') === 'install';
 		$pfb_resync_tick = $pfb_install ? static function (): void { usleep(PFB_RESYNC_START_TICK_US); } : NULL;
@@ -105,8 +105,8 @@
 		pfb_list_scripts_import('pfb_core_call', $pfb_resync_tick);
 		// issue #4365: lists that name the retired AWS shell pre-scripts move to their .star scripts first
 		pfb_list_scripts_star_retire('pfb_core_call', $pfb_resync_tick);
-		if (pfb_resync_at_boot()) {
-			// #3977: the boot branch is Outpost work with no Update: it fetches and parses nothing
+		if (!$pfb_install && pfb_resync_at_boot()) {
+			// #3977: the boot branch is Outpost work with no Update: it fetches and parses nothing; nobody has changed anything (issue #5060)
 			pfb_outpost_boot();
 		} else {
 			// #3977 (spec section 5): one Update through Core; after an install or upgrade it carries the lifecycle, so the hooks
