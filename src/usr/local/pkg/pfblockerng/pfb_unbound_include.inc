@@ -36,19 +36,21 @@ if ($g['pfblockerng_include_verbose']) {
 	pfb_global();
 }
 
-// Ensure log file permissions are set as 'unbound:unbound'.
-// unified.log is excluded (ADR-38 Amendment 1): the host-side pfb_daemon_filterlog
-// is now its sole writer (as root, like ip_block.log); the chrooted python no
-// longer writes it, so it must not be pre-created/owned by unbound here.
-foreach (array('dnsbl.log', 'dns_reply.log') as $logfile) {
-
-	if (!file_exists("/var/log/pfblockerng/{$logfile}")) {
-		touch("/var/log/pfblockerng/{$logfile}");
+// The log folder is root's, and unbound owns only the three logs the module writes (unified.log is
+// root's: ADR-38 Amendment 1). The module can create no file in the folder, so they are made here, before
+// Unbound loads it, on every Unbound start and at boot. A folder an older release handed to unbound is moved
+// aside (pfb_log_folder.inc), here or by the install before this start. The chroot's nullfs mount still holds
+// that old folder then, so it is unmounted, and the mount below makes it again on the new one.
+function pfb_unbound_log_folder_boot(): void {
+	$lib = '/usr/local/pkg/pfblockerng/pfb_log_folder.inc';
+	if (!file_exists($lib)) {
+		return;
 	}
-
-	@chown("/var/log/pfblockerng/{$logfile}", 'unbound');
-	@chgrp("/var/log/pfblockerng/{$logfile}", 'unbound');
+	require_once($lib);
+	pfb_log_folder_reset('/var/log/pfblockerng');
+	pfb_log_folder_unmount_stale('/var/log/pfblockerng', '/var/unbound/var/log/pfblockerng');
 }
+pfb_unbound_log_folder_boot();
 
 $python_mode = FALSE;
 if (config_path_enabled('unbound', 'python') && !empty(config_get_path('unbound/python_script'))) {
@@ -112,12 +114,6 @@ function pfb_python_mount($python_mode, $verbose, $type_mount, $type_umount, $ty
 					pfb_logger("\n   {$log_err}", 1);
 				}
 			}
-			else {
-				if ($type_perms == 'rw') {
-					@chown("{$unbound_chroot_path}/{$folder}", 'unbound');
-					@chgrp("{$unbound_chroot_path}/{$folder}", 'unbound');
-				}
-			}
 		}
 	}
 
@@ -171,14 +167,6 @@ $f1 = pfb_python_mount($python_mode, $verbose, 'nullfs', 'nullfs', 'ro', 'lib', 
 $f2 = pfb_python_mount($python_mode, $verbose, 'devfs devfs', 'devfs', '', 'dev', "devfs on {$unbound_chroot_path}/dev");
 $f3 = pfb_python_mount($python_mode, $verbose, 'nullfs', 'nullfs', 'rw', 'var/log/pfblockerng', "on {$unbound_chroot_path}/var/log/pfblockerng (nullfs");
 $f4 = pfb_python_mount($python_mode, $verbose, 'nullfs', 'nullfs', 'ro', 'usr/local/share/GeoIP', "on {$unbound_chroot_path}/usr/local/share/GeoIP (nullfs");
-
-// Ensure log file permissions are set as 'unbound:unbound'
-foreach (array('dnsbl.log', 'dns_reply.log') as $logfile) {
-	if (file_exists("/var/log/pfblockerng/{$logfile}")) {
-		@chown("/var/log/pfblockerng/{$logfile}", 'unbound');
-		@chgrp("/var/log/pfblockerng/{$logfile}", 'unbound');
-	}
-}
 
 if ($verbose && !$f1 && !$f2 && !$f3 && !$f4) {
 	pfb_logger("\n  No changes required.", 1);

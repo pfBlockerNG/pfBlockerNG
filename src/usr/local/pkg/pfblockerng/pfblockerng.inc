@@ -32,6 +32,7 @@ if (file_exists('/usr/local/pkg/pfblockerng/pfblockerng_extra.inc')) {
 	require_once('/usr/local/pkg/pfblockerng/pfblockerng_extra.inc');	// 'include functions' not yet merged into pfSense
 }
 define('LOG_PREFIX_PKG_PFBLOCKERNG', 'pfBlockerNG');
+require_once __DIR__ . '/pfb_log_folder.inc';	// the log folder is root's: also run by the Unbound boot hook
 
 global $g, $pfb;
 if (!is_array($pfb)) {
@@ -8397,24 +8398,11 @@ function pfb_log_line_timestamp(string $line, string $field_mode): ?int {
 	return $dt->getTimestamp();
 }
 
-// ADR-60 S2.2 age-cutoff scan: log lines are chronologically appended, so this
-// walks from the top and stops at the first non-expired line -- everything from
-// there on is kept without re-checking. An unparseable/corrupted timestamp
-// counts as expired (safe: only ever runs on the already line-capped candidate --
-// issue #1012 moved the 'nolimit' whole-file case off this array-based path). PURE.
-function pfb_log_age_cutoff(array $lines, int $cutoff_ts, string $field_mode): array {
-	foreach ($lines as $i => $line) {
-		$ts = pfb_log_line_timestamp($line, $field_mode);
-		if ($ts !== NULL && $ts >= $cutoff_ts) {
-			return array_slice($lines, $i);
-		}
-	}
-	return array();
-}
-
-// Same leading-run drop as pfb_log_age_cutoff(), streamed line-by-line into a
-// scratch file instead of an in-memory array -- issue #1012: a 'nolimit' log
-// has no line-count cap, so the candidate can be the whole unbounded file.
+// ADR-60 S2.2 age-cutoff scan, streamed into a scratch file: log lines are chronologically
+// appended, so the leading run of expired lines is dropped and everything from the first
+// non-expired line on is kept without re-checking. An unparseable/corrupted timestamp counts as
+// expired. Streamed for every candidate (issue #1012): a 'nolimit' candidate is the whole log,
+// and a line-capped one can still hold rows of megabytes (a parse-error log).
 function pfb_log_age_trim_temp_stream(string $temp, int $cutoff_ts, string $field_mode): bool {
 	$in = @fopen($temp, 'r');
 	if ($in === FALSE) {
@@ -8431,10 +8419,19 @@ function pfb_log_age_trim_temp_stream(string $temp, int $cutoff_ts, string $fiel
 		return FALSE;
 	}
 
+	// A line is read in pieces of at most 64 KiB, so a huge row never sits in memory whole: the
+	// first piece carries the timestamp, and the rest of an expired row is dropped with it.
 	$kept = FALSE;
 	$ok = TRUE;
-	while (($line = fgets($in)) !== FALSE) {
+	$mid_line = FALSE;
+	while (($line = fgets($in, 65536)) !== FALSE) {
+		$continues = $line[strlen($line) - 1] !== "\n";
 		if (!$kept) {
+			if ($mid_line) {
+				$mid_line = $continues;
+				continue;
+			}
+			$mid_line = $continues;
 			$ts = pfb_log_line_timestamp(rtrim($line, "\r\n"), $field_mode);
 			if ($ts === NULL || $ts < $cutoff_ts) {
 				continue;
@@ -8471,30 +8468,8 @@ function pfb_log_age_trim_temp_stream(string $temp, int $cutoff_ts, string $fiel
 // FALSE on any read/write failure so the caller can gate its exec chain on it,
 // exactly like the existing tail/cat steps -- a failed pass must never reach
 // the final cat-over-the-live-log step with truncated/garbage content.
-// $unbounded_candidate (issue #1012): route 'nolimit' through the streaming
-// helper -- the array/@file() path below stays exact for the line-capped case.
-function pfb_log_age_trim_temp(string $temp, int $days, string $logtype, bool $unbounded_candidate = FALSE): bool {
-	$field_mode = pfb_log_age_field_mode($logtype);
-	$cutoff_ts = time() - ($days * 86400);
-
-	if ($unbounded_candidate) {
-		return pfb_log_age_trim_temp_stream($temp, $cutoff_ts, $field_mode);
-	}
-
-	$lines = @file($temp, FILE_IGNORE_NEW_LINES);
-	if ($lines === FALSE) {
-		return FALSE;
-	}
-	$kept = pfb_log_age_cutoff($lines, $cutoff_ts, $field_mode);
-	$content = $kept ? implode("\n", $kept) . "\n" : '';
-	return pfb_log_age_trim_write_ok(file_put_contents($temp, $content), $content);
-}
-
-// issue #1053: a short (partial, non-FALSE) write must count as failure -- else a
-// disk-full write silently truncates the candidate that then gets cat-ed over the
-// live log. Mirrors pfb_prefetch_pattern_file_write_ok()'s decision shape.
-function pfb_log_age_trim_write_ok($written, string $content): bool {
-	return $written !== FALSE && $written === strlen($content);
+function pfb_log_age_trim_temp(string $temp, int $days, string $logtype): bool {
+	return pfb_log_age_trim_temp_stream($temp, time() - ($days * 86400), pfb_log_age_field_mode($logtype));
 }
 
 // issue #1052/#1109: probe-before-copy (both branches); unparseable/empty/
@@ -8506,7 +8481,7 @@ function pfb_log_age_trim_needed(string $path, int $agedays, string $logtype, $m
 	if ($fh === FALSE) {
 		return TRUE;
 	}
-	$first = fgets($fh);
+	$first = fgets($fh, 65536);	// the timestamp is in the first piece: a huge first row is never read whole
 	fclose($fh);
 	if ($first === FALSE) {
 		return TRUE; // empty file -- let the existing pass handle it (no-op either way)
@@ -9282,12 +9257,76 @@ function pfb_log_trim_needed(int|string $logmax, int $agedays, string $path, str
 	return $agedays > 0 && pfb_log_age_trim_needed($path, $agedays, $logtype, $margin_pct);
 }
 
+// Remove the scratch files a trim pass left behind (a pass killed mid-way): only names as
+// tempnam() makes them (a random tail of at least six characters), and only once an hour old.
+function pfb_log_sweep_stale_temps(string $dir): int {
+	$swept = 0;
+	foreach ((glob(rtrim($dir, '/') . '/pfb_log*_??????*') ?: array()) as $file) {
+		if (preg_match('/\/pfb_log(?:trim)?_[A-Za-z0-9]{6,}$/', $file) !== 1) {
+			continue;
+		}
+		// unlink() removes the name only (a link is never followed; a directory just fails)
+		$st = @lstat($file);
+		if ($st !== FALSE && $st['mtime'] < time() - 3600 && @unlink($file)) {
+			$swept++;
+		}
+	}
+	return $swept;
+}
+
+// Trim ONE log to its line cap and age cap, on the host path (the chroot mount point may be
+// empty). The candidate is tail(1)'s output in the temp folder, so the scratch space holds only
+// the kept lines. The log is truncated in place (#264: a remote syslog shipper keyed on inode and
+// offset must not see a rotation), and only after every step of the candidate succeeded. $age_step
+// is the age scan (pfb_log_age_trim_temp(); tests hand in one that fails).
+function pfb_log_trim_one(string $path, $logmax, int $agedays, string $logtype, $margin_raw, ?callable $age_step = NULL): void {
+	global $g;
+
+	// issue #1109: skip this tick's whole pass unless an active cap is past its
+	// margin-widened high-water mark (the hysteresis trigger).
+	if (!pfb_log_trim_needed($logmax, $agedays, $path, $logtype, $margin_raw)) {
+		return;
+	}
+
+	$temp = @tempnam($g['tmp_path'], 'pfb_log_');
+	if ($temp === FALSE) {
+		pfb_logger("\npfb_log_mgmt: failed to produce {$path}'s truncation candidate", 2);
+		return;
+	}
+	if ($logmax === 'nolimit') {
+		// No line-count candidate exists (ADR-60 S2.2): age-cutoff scans the whole file instead.
+		$ret = @copy($path, $temp) ? 0 : 1;
+	} else {
+		exec('/usr/bin/tail -n ' . escapeshellarg((string) $logmax) . ' ' . escapeshellarg($path) . ' > ' . escapeshellarg($temp), $out, $ret);
+	}
+	if ($ret !== 0) {
+		pfb_logger("\npfb_log_mgmt: failed to produce {$path}'s truncation candidate", 2);
+	} elseif ($agedays > 0 && !($age_step ?? 'pfb_log_age_trim_temp')($temp, $agedays, $logtype)) {
+		pfb_logger("\npfb_log_mgmt: failed to age-trim {$path}'s truncation candidate", 2);
+		$ret = 1;
+	}
+	if ($ret === 0) {
+		exec('/bin/cat ' . escapeshellarg($temp) . ' > ' . escapeshellarg($path), $out, $ret);
+		if ($ret !== 0) {
+			// The log may already be cut short: the trimmed copy is kept (the stale-scratch sweep removes it after an hour)
+			pfb_logger("\npfb_log_mgmt: failed to overwrite {$path} during truncation; its trimmed copy is kept at {$temp}", 2);
+			return;
+		}
+	}
+	unlink_if_exists($temp);
+}
+
 // Manage log files line limit + age-based retention (ADR-60)
 function pfb_log_mgmt() {
 	global $g, $pfb;
 	pfb_global();
 
-	$chroot_folder = '/var/unbound';
+	if (is_string($g['tmp_path'] ?? NULL)) {
+		pfb_log_sweep_stale_temps($g['tmp_path']);
+	}
+	if (is_string($pfb['logdir'] ?? NULL)) {
+		pfb_log_sweep_stale_temps($pfb['logdir']);	// an older trim made its scratch files beside the DNS logs
+	}
 
 	// The RAW value, never a parsed one: the guards clamp it themselves (#1258), so no
 	// caller can hand them an out-of-range margin. Hoisting the read is fine; hoisting
@@ -9311,83 +9350,7 @@ function pfb_log_mgmt() {
 		}
 
 		if (file_exists($pfb[$logtype])) {
-			if ($logtype == 'dnslog' || $logtype == 'dnsreplylog' || $logtype == 'unilog') {
-
-				// Set DNSBL python logfile permissions using chroot folder
-				if (is_dir("{$chroot_folder}/var/log/pfblockerng")) {
-					$final_log_file = "{$chroot_folder}{$pfb[$logtype]}";
-					$temp = tempnam("{$chroot_folder}/var/log/pfblockerng", 'pfb_log_');
-				} else {
-					$final_log_file = $pfb[$logtype];
-					$temp = tempnam("{$g['tmp_path']}/", 'pfb_log_');
-				}
-
-				if (file_exists($final_log_file)) {
-					// issue #1109: skip this tick's whole pass unless an active cap is
-					// past its margin-widened high-water mark (the hysteresis trigger).
-					if (!pfb_log_trim_needed($logmax, $agedays, $final_log_file, $logtype, $margin_raw)) {
-						unlink_if_exists($temp);
-						continue;
-					}
-
-					// Truncate in place to preserve the inode (#264): mv replaces the
-					// inode, so a remote syslog shipper keyed on (inode, offset) treats
-					// it as a rotation and re-sends the whole log. cat over '>' keeps the
-					// same inode - the file just shrinks - and so keeps its ownership.
-					// Gate on each exit code: unlike the atomic mv, '>' truncates first,
-					// so a failed tail/cat must not be allowed to leave an empty/partial log.
-					if ($logmax === 'nolimit') {
-						// No line-count candidate exists (ADR-60 S2.2): age-cutoff
-						// scans the whole file instead of a tail(1) candidate.
-						$ret = @copy($final_log_file, $temp) ? 0 : 1;
-					} else {
-						exec("/usr/bin/tail -n " . escapeshellarg($logmax) . " " . escapeshellarg($final_log_file) . " > " . escapeshellarg($temp), $out, $ret);
-					}
-					if ($ret !== 0) {
-						pfb_logger("\npfb_log_mgmt: failed to produce {$final_log_file}'s truncation candidate", 2);
-					} elseif ($agedays > 0 && !pfb_log_age_trim_temp($temp, $agedays, $logtype, $logmax === 'nolimit')) {
-						pfb_logger("\npfb_log_mgmt: failed to age-trim {$final_log_file}'s truncation candidate", 2);
-						$ret = 1;
-					}
-					if ($ret === 0) {
-						exec("/bin/cat " . escapeshellarg($temp) . " > " . escapeshellarg($final_log_file), $out, $ret);
-						if ($ret === 0) {
-							@chown($final_log_file, 'unbound');
-							@chgrp($final_log_file, 'unbound');
-						} else {
-							pfb_logger("\npfb_log_mgmt: failed to overwrite {$final_log_file} during truncation", 2);
-						}
-					}
-				}
-			}
-			else {
-				$temp = tempnam("{$g['tmp_path']}/", 'pfb_log_');
-				// issue #1109: same unified high-water guard as the chroot branch above.
-				if (!pfb_log_trim_needed($logmax, $agedays, $pfb[$logtype], $logtype, $margin_raw)) {
-					unlink_if_exists($temp);
-					continue;
-				}
-				// Truncate in place to preserve the inode (#264) - see above. Gate on
-				// each exit code so a failed tail/cat cannot truncate the live log.
-				if ($logmax === 'nolimit') {
-					$ret = @copy($pfb[$logtype], $temp) ? 0 : 1;
-				} else {
-					exec("/usr/bin/tail -n " . escapeshellarg($logmax) . " {$pfb[$logtype]} > " . escapeshellarg($temp), $out, $ret);
-				}
-				if ($ret !== 0) {
-					pfb_logger("\npfb_log_mgmt: failed to produce {$pfb[$logtype]}'s truncation candidate", 2);
-				} elseif ($agedays > 0 && !pfb_log_age_trim_temp($temp, $agedays, $logtype, $logmax === 'nolimit')) {
-					pfb_logger("\npfb_log_mgmt: failed to age-trim {$pfb[$logtype]}'s truncation candidate", 2);
-					$ret = 1;
-				}
-				if ($ret === 0) {
-					exec("/bin/cat " . escapeshellarg($temp) . " > {$pfb[$logtype]}", $out, $ret);
-					if ($ret !== 0) {
-						pfb_logger("\npfb_log_mgmt: failed to overwrite {$pfb[$logtype]} during truncation", 2);
-					}
-				}
-			}
-			unlink_if_exists($temp);
+			pfb_log_trim_one($pfb[$logtype], $logmax, $agedays, $logtype, $margin_raw);
 		}
 	}
 }
@@ -19304,20 +19267,18 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 	$module = $mode == 'enabled' && !$owned;
 	$observer = $owned;
 
-	// Ensure log file permissions are set as 'unbound:unbound' (unified.log excluded:
-	// the host daemon is now its sole writer, as root — ADR-38 Amendment 1).
-	foreach (array('dnsbl.log', 'dns_reply.log') as $logfile) {
-
-		if (!file_exists("{$pfb['logdir']}/{$logfile}")) {
-			touch("{$pfb['logdir']}/{$logfile}");
-		}
-
-		@chown("{$pfb['logdir']}/{$logfile}", 'unbound');
-		@chgrp("{$pfb['logdir']}/{$logfile}", 'unbound');
-	}
+	// The log folder is root's; the DNSBL module and the DNS proxy write only their own logs in it.
+	pfb_log_folder_reset($pfb['logdir']);
 
 	// Add python settings to DNS Resolver configuration: the DNSBL module, or the proxy mode's upstream observer
 	$script = $module ? 'pfb_unbound' : ($observer ? PFB_DNS_PROXY_OBSERVER : NULL);
+
+	// A chroot mount of the log folder made before the reset moved it aside shows the old folder: Unbound's start
+	// unmounts it (pfb_unbound_include.inc), so Unbound is restarted rather than reloaded.
+	if ($script !== NULL && pfb_log_folder_mount_stale($pfb['logdir'], "{$pfb['dnsbldir']}/var/log/pfblockerng")) {
+		$pfbpython = TRUE;
+		pfb_logger("\nThe DNS Resolver's mount of the log folder shows the folder moved aside: the Resolver is restarted", 1);
+	}
 	if ($script !== NULL) {
 		if (!config_path_enabled('unbound', 'python') ||
 		    config_get_path('unbound/python_script') != $script) {
@@ -29483,6 +29444,7 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 		// Remove pfBlockerNG log and DB folder
 		rmdir_recursive("{$pfb['dbdir']}");
 		rmdir_recursive("{$pfb['logdir']}");
+		pfb_log_folder_remove_old($pfb['logdir']);	// what a move-aside kept of an older release's folder
 
 		// ADR-38: remove the dedicated syslog-export log + its newsyslog rotations.
 		// It lives at /var/log/pfblockerng_syslog.log (outside logdir), so it is not

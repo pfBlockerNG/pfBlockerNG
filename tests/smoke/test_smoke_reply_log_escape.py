@@ -187,3 +187,161 @@ class TestDnsReplyLogEscape:
             assert len(row) == 14 and row[11] == "Unknown", row
             assert row[2] == seed, row
             assert row[8] == "smokereplylog", row  # the header= of the fixture's feed
+
+
+_LOG_FOLDER = "/var/log/pfblockerng"
+
+
+class TestLogFolderOwner:
+    def test_an_unbound_start_moves_the_account_folder_aside_and_keeps_logging_to_the_three_files(
+        self, deployed_vm: tuple[SmokeVM, SmokeVM], stub_dns: _StubDnsServer
+    ) -> None:
+        vm, cvm = deployed_vm
+        seed: str = vm._pfb_replylog_seed  # type: ignore[attr-defined]
+        unrelated = "/root/pfb-smoke-folder-owner-unrelated"
+        placed = f"{_LOG_FOLDER}/pfb-smoke-placed.log"
+        link_unrelated = "/root/pfb-smoke-folder-owner-link-unrelated"
+        hard_unrelated = "/var/log/pfb-smoke-folder-owner-hard-unrelated"
+
+        # Given: a box upgraded from a release that handed the folder to unbound, with what the account could
+        # leave in it: a link, links and a hard link at the module's own log names, a directory at one, and
+        # unified.log handed to it with a mode it chose
+        assert vm.ssh("/usr/sbin/chown", "unbound:unbound", _LOG_FOLDER).returncode == 0
+        seed_targets = (
+            f"echo unrelated > {unrelated}; echo unrelated > {link_unrelated}; echo unrelated > {hard_unrelated}; "
+            f"chown root:wheel {unrelated} {link_unrelated} {hard_unrelated}"
+        )
+        assert vm.ssh("/bin/sh", "-c", seed_targets).returncode == 0
+        assert vm.ssh("/bin/ln", "-sf", unrelated, placed).returncode == 0
+        assert vm.ssh("/bin/ln", "-sf", link_unrelated, f"{_LOG_FOLDER}/dns_reply.log").returncode == 0
+        assert vm.ssh("/bin/ln", "-f", hard_unrelated, f"{_LOG_FOLDER}/py_error.log").returncode == 0
+        placed_dir = f"/bin/rm -f {_LOG_FOLDER}/dnsbl.log; mkdir -p {_LOG_FOLDER}/dnsbl.log/inner"
+        assert vm.ssh("/bin/sh", "-c", placed_dir).returncode == 0
+        handed = f"{_LOG_FOLDER}/unified.log"
+        seed_handed = f"echo row > {handed}; chown unbound:unbound {handed}; chmod 4766 {handed}"
+        assert vm.ssh("/bin/sh", "-c", seed_handed).returncode == 0
+        inode_before = vm.ssh("/usr/bin/stat", "-f", "%i", _LOG_FOLDER).stdout.strip()
+        assert vm.ssh("/bin/sh", "-c", f"ls -d {_LOG_FOLDER}.old.* 2>/dev/null").stdout.strip() == "", (
+            "before-state: an old folder is already there"
+        )
+        try:
+            # When: Unbound restarts (its python hook runs as root before the module loads)
+            res = h.php_eval(vm, 'require_once("unbound.inc");\nservices_unbound_configure();\necho "OK";', timeout=180)
+            assert "OK" in res.stdout, f"services_unbound_configure failed: {res.stderr!r} {res.stdout[-500:]!r}"
+            h.wait_unbound_ready(vm)
+
+            # Then: the folder was moved aside whole, root:wheel 0700, with what the account left in it
+            old = vm.ssh("/bin/sh", "-c", f"ls -d {_LOG_FOLDER}.old.*").stdout.split()
+            assert len(old) == 1, f"one old folder expected: {old!r}"
+            moved = vm.ssh("/usr/bin/stat", "-f", "%i %Su:%Sg %Lp", old[0]).stdout.strip()
+            assert moved == f"{inode_before} root:wheel 700", f"the old folder is {moved!r}"
+            kind = vm.ssh("/usr/bin/stat", "-f", "%HT", f"{old[0]}/pfb-smoke-placed.log").stdout.strip()
+            assert kind == "Symbolic Link", f"the placed link was not moved aside as it was: {kind!r}"
+            # And: a fresh folder of root's, where unbound owns only its three logs and can create nothing
+            folder = vm.ssh("/usr/bin/stat", "-f", "%i %Su:%Sg %Lp", _LOG_FOLDER).stdout.strip()
+            assert folder.split(" ", 1)[1] == "root:wheel 755", f"log folder is {folder!r}"
+            assert folder.split(" ", 1)[0] != inode_before, "the folder of the account was kept"
+            for name in ("dnsbl.log", "dns_reply.log", "py_error.log"):
+                owner = vm.ssh("/usr/bin/stat", "-f", "%Su:%Sg %HT %l", f"{_LOG_FOLDER}/{name}").stdout.strip()
+                assert owner == "unbound:unbound Regular File 1", f"{name} is {owner!r}"
+            probe = vm.ssh("/usr/bin/su", "-m", "unbound", "-c", f"/usr/bin/touch {_LOG_FOLDER}/pfb-smoke-probe")
+            assert probe.returncode != 0, "the unbound account can still create a name in the log folder"
+            # And: nothing was written through, or handed over by, what the account left
+            for target in (unrelated, link_unrelated, hard_unrelated):
+                state = vm.ssh("/bin/sh", "-c", f"stat -f %Su:%Sg {target}; cat {target}").stdout
+                assert state == "root:wheel\nunrelated\n", f"{target} was changed: {state!r}"
+            # And: one system-log line names the old folder
+            logged = vm.ssh("/usr/bin/grep", "-cF", old[0], "/var/log/system.log").stdout.strip()
+            assert logged == "1", f"the system log names the old folder {logged!r} times"
+
+            # When: the next DNSBL update runs
+            h.reload(vm, "updatednsbl")
+            # Then: the folder stays; it is not moved again
+            again = vm.ssh("/bin/sh", "-c", f"ls -d {_LOG_FOLDER}.old.*").stdout.split()
+            assert again == old, f"the update moved the folder again: {again!r}"
+            after = vm.ssh("/usr/bin/stat", "-f", "%i %Su:%Sg %Lp", _LOG_FOLDER).stdout.strip()
+            assert after == folder, f"log folder after the update is {after!r}"
+            for name in ("dnsbl.log", "dns_reply.log", "py_error.log"):
+                kept = vm.ssh("/usr/bin/stat", "-f", "%Su:%Sg %HT %l", f"{_LOG_FOLDER}/{name}").stdout.strip()
+                assert kept == "unbound:unbound Regular File 1", f"{name} after the update is {kept!r}"
+
+            # And: the restarted module writes to its logs in the new folder (the chroot's mount follows it)
+            name = h.unique_domain("pfbsmoke-owner-a")
+            stub_dns.register_a(name, "203.0.113.42")
+            assert h.dns_probe_client(cvm, name, "A").records == ["203.0.113.42"]
+            _wait_rows(vm, _DNS_REPLY_LOG, "DNS-reply,", name, 6)
+            h.flush_unbound_name(vm, seed)
+            assert h.is_vip(h.dns_probe_client(cvm, seed, "A")), f"DNSBL seed {seed} not blocked after the restart"
+            before = len(_rows(vm, _DNSBL_LOG, "DNSBL-python,", seed, 2))
+            h.flush_unbound_name(vm, seed)
+            h.dns_probe_client(cvm, seed, "A")
+            deadline = time.monotonic() + 15.0
+            while len(_rows(vm, _DNSBL_LOG, "DNSBL-python,", seed, 2)) <= before:
+                assert time.monotonic() < deadline, f"no new DNSBL row for {seed} after the restart"
+                time.sleep(0.5)
+        finally:
+            vm.ssh("/bin/sh", "-c", f"chflags -R 0 {_LOG_FOLDER}.old.*; rm -rf {_LOG_FOLDER}.old.*")
+            vm.ssh("/bin/rm", "-rf", unrelated, link_unrelated, hard_unrelated, f"{_LOG_FOLDER}/pfb-smoke-probe")
+
+
+class TestLogFolderFlags:
+    """The account may set user flags on what it owns (UFS, tmpfs: uunlnk, uappnd, uchg), which stop root from
+    renaming it. The move-aside clears the folder's own flags first; ZFS does not support them."""
+
+    @pytest.mark.parametrize("fs", ["tmpfs", "ufs"])
+    def test_flags_the_account_set_on_its_folder_do_not_keep_it_from_being_moved_aside(
+        self, deployed_vm: tuple[SmokeVM, SmokeVM], fs: str
+    ) -> None:
+        vm, _cvm = deployed_vm
+        scratch = f"/var/tmp/pfb-smoke-flags-{fs}"
+        folder = f"{scratch}/log"
+        unrelated = f"/root/pfb-smoke-flags-unrelated-{fs}"
+        md = ""
+        try:
+            assert vm.ssh("/bin/mkdir", "-p", scratch).returncode == 0
+            if fs == "tmpfs":
+                assert vm.ssh("/sbin/mount", "-t", "tmpfs", "tmpfs", scratch).returncode == 0
+            else:
+                md = vm.ssh("/sbin/mdconfig", "-a", "-t", "malloc", "-s", "16m").stdout.strip()
+                assert md.startswith("md"), f"no memory disk: {md!r}"
+                assert vm.ssh("/sbin/newfs", "-U", f"/dev/{md}").returncode == 0
+                assert vm.ssh("/sbin/mount", f"/dev/{md}", scratch).returncode == 0
+            # Given a folder an older release gave to unbound, which the account flagged, with a flagged link in it
+            assert vm.ssh("/bin/sh", "-c", f"echo unrelated > {unrelated}").returncode == 0
+            assert vm.ssh("/bin/mkdir", "-m", "755", folder).returncode == 0
+            assert vm.ssh("/usr/sbin/chown", "unbound:unbound", folder).returncode == 0
+            seed = (
+                f"ln -s {unrelated} {folder}/error.log && chflags -h uunlnk {folder}/error.log && "
+                f"chflags uappnd,uunlnk {folder}"
+            )
+            assert vm.ssh("/usr/bin/su", "-m", "unbound", "-c", seed).returncode == 0, (
+                "the account could not seed its flags"
+            )
+            flags = vm.ssh("/bin/ls", "-ldo", folder).stdout
+            assert "uappnd" in flags and "uunlnk" in flags, f"the seed did not take on {fs}: {flags!r}"
+            inode = vm.ssh("/usr/bin/stat", "-f", "%i", folder).stdout.strip()
+
+            # When root runs the reset
+            res = h.php_eval(
+                vm,
+                'require_once("/usr/local/pkg/pfblockerng/pfb_log_folder.inc");\n'
+                f'$ok = pfb_log_folder_reset("{folder}");\necho "RESULT=" . var_export($ok, TRUE);',
+                timeout=120,
+            )
+            assert "RESULT=true" in res.stdout, f"the reset failed: {res.stderr!r} {res.stdout[-300:]!r}"
+
+            # Then the flagged folder is the old folder, root's and closed, its link kept and never followed
+            old = vm.ssh("/bin/sh", "-c", f"ls -d {folder}.old.*").stdout.split()
+            assert len(old) == 1, f"one old folder expected: {old!r}"
+            moved = vm.ssh("/usr/bin/stat", "-f", "%i %Su:%Sg %Lp", old[0]).stdout.strip()
+            assert moved == f"{inode} root:wheel 700", f"the old folder is {moved!r}"
+            assert vm.ssh("/bin/test", "-L", f"{old[0]}/error.log").returncode == 0, "the link was not moved with it"
+            assert vm.ssh("/bin/cat", unrelated).stdout == "unrelated\n", "the link target was changed"
+            fresh = vm.ssh("/usr/bin/stat", "-f", "%Su:%Sg %Lp", folder).stdout.strip()
+            assert fresh == "root:wheel 755", f"the new folder is {fresh!r}"
+        finally:
+            vm.ssh("/bin/chflags", "-R", "0", scratch)
+            vm.ssh("/sbin/umount", "-f", scratch)
+            if md:
+                vm.ssh("/sbin/mdconfig", "-d", "-u", md)
+            vm.ssh("/bin/rm", "-rf", scratch, unrelated)
