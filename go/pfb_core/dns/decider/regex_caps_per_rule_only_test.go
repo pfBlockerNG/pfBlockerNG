@@ -71,17 +71,19 @@ func TestCoresLoadServesEveryRuleWithinTheRuleCaps(t *testing.T) {
 	}
 }
 
-// The RAM gate charges every rule the build serves its compiled program: a feed of 60 rules of 999 instructions and a
-// Regex List of 60 such rules cost 120 programs beside the rows.
+// The RAM gate charges every rule the build serves its compiled program: a feed of 50 rules of 999 instructions (within
+// the feed's instruction ceiling) and a Regex List of 60 such rules cost 110 programs beside the rows.
 func TestTheRAMGateChargesEveryRuleTheBuildServes(t *testing.T) {
-	rows, userRegex := make([]string, 60), make([]string, 60)
+	rows, userRegex := make([]string, 50), make([]string, 60)
 	for i := range rows {
 		rows[i] = fmt.Sprintf("/%s/", wideRule)
+	}
+	for i := range userRegex {
 		userRegex[i] = wideRule
 	}
 	set := dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{{Name: "Wide", Group: "DNSBL_W", LogFlag: "1", Rows: rows}}}
 	retained, entries := snapshotRetainedBytes(set, userRegex, false, 1<<40)
-	if want := uint64(entries)*RELOAD_BYTES_PER_ENTRY + 120*regexrules.RetainedBytes(wideRule, false); retained != want {
-		t.Errorf("snapshotRetainedBytes = %d; want %d: all 120 rules' programs and the rows", retained, want)
+	if want := uint64(entries)*RELOAD_BYTES_PER_ENTRY + 110*regexrules.RetainedBytes(wideRule, false); retained != want {
+		t.Errorf("snapshotRetainedBytes = %d; want %d: all 110 rules' programs and the rows", retained, want)
 	}
 }

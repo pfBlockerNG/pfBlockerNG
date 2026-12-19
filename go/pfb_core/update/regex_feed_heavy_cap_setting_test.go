@@ -8,14 +8,14 @@ import (
 )
 
 // The warning counts the rules the decider serves, under the length cap when "Limit regex length to 200 characters" is
-// on: a feed of 1,001 rules of more than 200 characters is warned of with the cap off, and not with it on, which serves none
-// of them.
+// on: a feed of 1,001 rules of more than 200 characters (and few instructions, within the feed's ceiling) is warned of
+// with the cap off, and not with it on, which serves none of them.
 func TestTheRegexCostWarningFollowsTheLengthCapSetting(t *testing.T) {
 	for _, capped := range []bool{false, true} {
 		s := dnsblTree(t)
 		long := make([]string, 1001)
 		for i := range long {
-			long[i] = fmt.Sprintf(`^%s[0-9]x%d\.example$`, strings.Repeat("a", 200), i)
+			long[i] = fmt.Sprintf(`^x%d(?:%s){0}[0-9]$`, i, strings.Repeat("a", 200))
 		}
 		stagedRegex(t, s, "Long", long)
 		settings := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Long", "enabled", "deny"))}, dnsblPolicy(nil))

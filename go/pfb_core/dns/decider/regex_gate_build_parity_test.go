@@ -39,9 +39,10 @@ func gateAndBuildCharges(t *testing.T, set dnsbl.Set) (gate, build uint64) {
 	return retained - uint64(entries)*RELOAD_BYTES_PER_ENTRY, build
 }
 
-// The RAM gate charges the rules the build serves, and a rule a feed's $badfilter prunes in neither: feed F's ten heavy
-// rules are pruned by a $badfilter in F or in another feed G; a Custom_List's $badfilter prunes nothing, and a feed's never
-// prunes a Custom_List's rule; an allow's $badfilter prunes allows only.
+// The RAM gate charges the rules the build serves, and a rule a feed's $badfilter prunes in neither: feed F's nine
+// heavy rules (within the feed's instruction ceiling, as is every feed below) are pruned by a $badfilter in F or in
+// another feed G; a Custom_List's $badfilter prunes nothing, and a feed's never prunes a Custom_List's rule; an allow's
+// $badfilter prunes allows only.
 func TestTheRAMGateChargesTheRulesTheBuildServesAfterABadfilter(t *testing.T) {
 	heavy := func(prefix string, n int) []string {
 		rows := make([]string, n)
@@ -67,22 +68,22 @@ func TestTheRAMGateChargesTheRulesTheBuildServesAfterABadfilter(t *testing.T) {
 	badfilter := "/" + heavyRule + "/$badfilter"
 	for name, feeds := range map[string][]dnsbl.Feed{
 		"a $badfilter in the feed": {
-			{Name: "F", Group: "DNSBL_F", LogFlag: "1", Rows: join(heavy("", 10), []string{badfilter}, big("", 100))},
+			{Name: "F", Group: "DNSBL_F", LogFlag: "1", Rows: join(heavy("", 9), []string{badfilter}, big("", 100))},
 		},
 		"a $badfilter in another feed": {
-			{Name: "F", Group: "DNSBL_F", LogFlag: "1", Rows: join(heavy("", 10), big("", 100))},
+			{Name: "F", Group: "DNSBL_F", LogFlag: "1", Rows: join(heavy("", 9), big("", 100))},
 			{Name: "G", Group: "DNSBL_G", LogFlag: "1", Rows: []string{badfilter}},
 		},
 		"a Custom_List's $badfilter prunes nothing": {
-			{Name: "F", Group: "DNSBL_F", LogFlag: "1", Rows: join(heavy("", 10), big("", 100))},
+			{Name: "F", Group: "DNSBL_F", LogFlag: "1", Rows: join(heavy("", 9), big("", 100))},
 			{Name: "F_custom", Group: "DNSBL_F", LogFlag: "1", Provenance: "user", Rows: []string{badfilter}},
 		},
 		"a feed's $badfilter never prunes a Custom_List's rule": {
 			{Name: "G", Group: "DNSBL_G", LogFlag: "1", Rows: []string{badfilter}},
-			{Name: "U_custom", Group: "DNSBL_U", LogFlag: "1", Provenance: "user", Rows: join(heavy("", 10), big("", 100))},
+			{Name: "U_custom", Group: "DNSBL_U", LogFlag: "1", Provenance: "user", Rows: join(heavy("", 9), big("", 100))},
 		},
 		"an allow's $badfilter prunes allows only": {
-			{Name: "F", Group: "DNSBL_F", LogFlag: "1", Rows: join(heavy("", 10), heavy("@@", 10), []string{"@@" + badfilter},
+			{Name: "F", Group: "DNSBL_F", LogFlag: "1", Rows: join(heavy("", 4), heavy("@@", 4), []string{"@@" + badfilter},
 				big("", 100), big("@@", 100))},
 		},
 	} {
@@ -97,8 +98,8 @@ func TestTheRAMGateChargesTheRulesTheBuildServesAfterABadfilter(t *testing.T) {
 // The rule set of each case above differs from the one without the $badfilter, so the test above checks the prune, not
 // only two empty sets: with the $badfilter the build serves less.
 func TestABadfilterChangesWhatTheBuildServes(t *testing.T) {
-	rows := make([]string, 0, 111)
-	for range 10 {
+	rows := make([]string, 0, 110)
+	for range 9 {
 		rows = append(rows, "/"+heavyRule+"/")
 	}
 	for i := range 100 {
