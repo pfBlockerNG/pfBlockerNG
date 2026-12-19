@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import platform
 import shlex
@@ -149,18 +150,24 @@ def _install_govulncheck(root: Path) -> None:
     env = {**os.environ, **environment(root), "GOBIN": str(go_bin)}
     try:
         # The scanner runs here: a caller's cross-build target (GOOS/GOARCH, exported or in its go env file) would make
-        # go refuse the install ("cannot install cross-compiled binaries when GOBIN is set").
+        # go refuse the install ("cannot install cross-compiled binaries when GOBIN is set"). JSON, and -changed=false
+        # on the command line, keep a -json or -changed in the caller's GOFLAGS from changing the answer.
         host = subprocess.run(
-            [str(go_bin / "go"), "env", "GOHOSTOS", "GOHOSTARCH"],
+            [str(go_bin / "go"), "env", "-json", "-changed=false", "GOHOSTOS", "GOHOSTARCH"],
             env=env,
             capture_output=True,
             text=True,
             timeout=60,
             check=False,
         )
-        goos, goarch = (host.stdout.split() + ["", ""])[:2]
-        if host.returncode != 0 or not goos or not goarch:
-            raise ToolchainError(f"`go env GOHOSTOS GOHOSTARCH` failed: {host.stdout!r} {host.stderr!r}")
+        try:
+            answer = json.loads(host.stdout)
+        except ValueError:
+            answer = None
+        goos = answer.get("GOHOSTOS") if isinstance(answer, dict) else None
+        goarch = answer.get("GOHOSTARCH") if isinstance(answer, dict) else None
+        if host.returncode != 0 or not isinstance(goos, str) or not goos or not isinstance(goarch, str) or not goarch:
+            raise ToolchainError(f"`go env -json GOHOSTOS GOHOSTARCH` failed: {host.stdout!r} {host.stderr!r}")
         env.update(GOOS=goos, GOARCH=goarch)
         built = subprocess.run(
             [str(go_bin / "go"), "install", f"{GOVULNCHECK}@{GOVULNCHECK_VERSION}"],
