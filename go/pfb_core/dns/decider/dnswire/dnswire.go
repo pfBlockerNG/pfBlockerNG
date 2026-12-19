@@ -461,6 +461,9 @@ func ownerName(data []byte, pos int, tails map[int]nameTail) (string, int, error
 			break
 		}
 		wire += 1 + octet
+		if 1+wire > _MAX_NAME {
+			break
+		}
 		prefix = append(prefix, data[cur+1:cur+1+octet])
 		cur += 1 + octet
 	}
