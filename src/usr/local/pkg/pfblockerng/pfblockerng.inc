@@ -1632,6 +1632,18 @@ function pfb_archive_member_names(string $file, string $canonical_type): ?array 
 	}));
 }
 
+// The last member name `tar -tf` lists for $file, or '' when the listing fails or times out.
+// The listing goes through tail(1), so PHP holds one line however many members the archive
+// lists; a failed listing appends an empty line, which then is the last one.
+function pfb_archive_last_member_name(string $file): string {
+	global $pfb;
+	$tar_bin = escapeshellcmd($pfb['tar'] ?? '/usr/bin/tar');
+	$output = array();
+	$retval = pfb_archive_exec("{ {$tar_bin} -tf " . escapeshellarg($file) . ' 2>/dev/null || echo; } | tail -n 1',
+	    'member listing', $output);
+	return ($retval === 0) ? (string) end($output) : '';
+}
+
 // The total size the regular members of an archive declare, from a bounded verbose
 // listing (libarchive reads tar, its compressed forms and zip alike), or NULL when the
 // listing fails. A sparse member counts at its logical size, which is what extraction
@@ -24915,8 +24927,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			$tar_bin = escapeshellcmd($pfb['tar'] ?? '/usr/bin/tar');
 			// The last member listed decides, as the bare `tar -tf` it replaces did; an
 			// unlistable or timed-out container is not a workbook.
-			$xlsx_names = pfb_archive_member_names($file_download, 'application/x-tar') ?? array();
-			$xlsxtest = (string) end($xlsx_names);
+			$xlsxtest = pfb_archive_last_member_name($file_download);
 			if (strpos($xlsxtest, '.xlsx') !== FALSE) {
 				// issue #2684: the helper unpacks the workbook into its OWN per-run temp
 				// directory (`mktemp -d "${TMPDIR:-/tmp}/pfb.XXXXXXXX"`), which the
