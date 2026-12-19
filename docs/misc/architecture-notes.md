@@ -898,8 +898,9 @@ row never reaches the conversion: ingestion drops it first, with no error. Feed 
 
 The same rule applies to the unit each sanitizer owns. `pfb_sanitize_text_area()` drops every row holding a NUL (a
 browser cannot type one; for a whitelist-style field that blocks more, for a blocklist-style field less), and
-`pfb_text_area_decode()` re-applies it on every read of a stored list, with no migration of the stored text; each read
-that drops rows writes one line to the pfBlockerNG and error logs. `pfb_sanitize_text()` returns `''` for a scalar
+`pfb_text_area_decode()` and Core's settings projection (`pfb_core_table_text_lines()`) re-apply it on every read of a
+stored list, with no migration of the stored text; each read that drops rows writes one line to the pfBlockerNG and
+error logs (`pfb_text_area_log_nul_rows()`, count only). `pfb_sanitize_text()` returns `''` for a scalar
 holding a NUL, so each field's existing empty/invalid path handles it. The hook and list-script editors refuse a Save
 holding a NUL (`pfb_script_nul_error()`), name the offending lines and leave the script untouched, because silently
 dropping a line of a script would change what it does. New and Delete never write the posted buffer; they show the

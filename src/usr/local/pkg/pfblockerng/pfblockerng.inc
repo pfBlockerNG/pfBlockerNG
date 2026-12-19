@@ -5223,7 +5223,9 @@ function pfb_core_table_line_entry(string $line): ?string {
 
 /** The lines of the text area $stored64 (base64) as pfb_text_area_decode() splits them: sanitized, blank ones included. @return list<string> */
 function pfb_core_table_text_lines(string $stored64): array {
-	$text = rtrim(pfb_sanitize_text_area((string) base64_decode($stored64)), "\n");
+	$decoded = (string) base64_decode($stored64);
+	pfb_text_area_log_nul_rows($decoded);
+	$text = rtrim(pfb_sanitize_text_area($decoded), "\n");
 	return $text === '' ? [] : explode("\n", $text);
 }
 
@@ -9240,6 +9242,15 @@ function pfb_sanitize_text(string $text): string {
 }
 
 
+// The sanitizer drops a stored row holding a NUL on every read, and the stored text is not rewritten. Such a drop changes
+// what the list enforces (a whitelist blocks more, a blocklist less), so each read that drops rows logs one line (count only).
+function pfb_text_area_log_nul_rows(string $decoded): void {
+	if (str_contains($decoded, "\0")) {
+		$dropped = count(array_filter(preg_split('/\r\n|\r|\n/', $decoded), static fn (string $row): bool => str_contains($row, "\0")));
+		pfb_logger(sprintf("\n[ pfB ] dropped %d stored list %s holding a NUL\n", $dropped, ($dropped === 1 ? 'row' : 'rows')), 2);
+	}
+}
+
 /**
  * Sanitize a multi-line textarea blob: converts legacy encodings to UTF-8,
  * normalizes CRLF/CR/LF line endings to LF, strips every \p{C} character
@@ -9296,12 +9307,7 @@ function pfb_text_area_decode($text, $mode=FALSE, $type=TRUE, $idn=FALSE) {
 
 	// issue #1710/#1707: split on any line ending, drop whitespace-only rows, keep '0'.
 	$decoded = (string) base64_decode($text);
-	// The sanitizer drops a row holding a NUL on every read, and the stored text is not rewritten. Such a drop changes
-	// what the list enforces (a whitelist blocks more, a blocklist less), so each read that drops rows logs one line.
-	if (str_contains($decoded, "\0")) {
-		$dropped = count(array_filter(preg_split('/\r\n|\r|\n/', $decoded), static fn (string $row): bool => str_contains($row, "\0")));
-		pfb_logger(sprintf("\n[ pfB ] dropped %d stored list %s holding a NUL\n", $dropped, ($dropped === 1 ? 'row' : 'rows')), 2);
-	}
+	pfb_text_area_log_nul_rows($decoded);
 	$customlist = explode("\n", pfb_sanitize_text_area($decoded));
 	if (!empty($customlist)) {
 		foreach ($customlist as $line) {
