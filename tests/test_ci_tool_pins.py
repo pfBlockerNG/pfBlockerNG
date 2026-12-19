@@ -1,7 +1,14 @@
+import json
+import os
 import re
+import subprocess
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
 
 from scripts import go_toolchain
 
@@ -11,6 +18,12 @@ SHELLCHECK_PIN = "v0.11.0"
 SHELLSPEC_PIN = "0.28.1"
 KCOV_PIN = "a39874f938ce13f7a65f253120d1ec946b349ffe"  # the commit tag v43 pointed at
 GO_PIN = "1.27.5"  # the compiler that cross-builds the pfB-DNS payload (issue #3513)
+# The oldest Go whose standard library holds every fix govulncheck finds reachable from Core and pfb-dns.
+# Chosen by hand: no test scans with this Go. Re-check it with `GOTOOLCHAIN=local sh ../scripts/govulncheck-scan.sh`
+# in go/ under the floor's own toolchain whenever the database gains a standard-library entry (go1.27.4 still reached
+# GO-2026-7037, -7038, -7049, -7051 and -7052, all fixed in go1.27.5).
+GO_FIXES_FLOOR = "1.27.5"
+GOVULNCHECK_PIN = "v1.11.0"  # the scanner the Go vulnerability scan runs
 UV_PIN = "0.13.9"  # the uv that syncs the locked dependency-package toolchain
 
 
@@ -84,6 +97,7 @@ def test_gate_deciding_pins_agree_wherever_they_appear() -> None:
         ("SHELLSPEC_VERSION", SHELLSPEC_PIN),
         ("KCOV_COMMIT", KCOV_PIN),
         ("GO_VERSION", GO_PIN),
+        ("GOVULNCHECK_VERSION", GOVULNCHECK_PIN),
         ("UV_VERSION", UV_PIN),
     ):
         assert name in pins, f"nothing pins {name} any more — the install moved; retarget this gate"
@@ -348,16 +362,40 @@ def test_the_go_quality_canary_declares_the_baked_go() -> None:
     assert set(directives) == {_image_pin("GO_VERSION")}, (
         f"test.yml's go-quality canary declares go {directives}, the ci image bakes {_image_pin('GO_VERSION')}"
     )
+    scan = (_WORKFLOWS / "govulncheck.yml").read_text(encoding="utf-8")
+    scan_directives = re.findall(r"module canary\\n\\ngo (\d+\.\d+\.\d+)\\n", scan)
+    assert scan_directives == [_image_pin("GO_VERSION")], (
+        f"govulncheck.yml's scan canary declares go {scan_directives}, the ci image bakes {_image_pin('GO_VERSION')}"
+    )
 
 
-def test_core_and_pfb_dns_require_the_go_minor_the_image_bakes() -> None:
-    """x/net picks its IDNA tables by compiler (go1.27 selects Unicode 17, issue #3982), so the
-    `go` directive is the floor every builder must meet: CI, and a ports `make package` whose
-    lang/goNNN would otherwise build Core and pfb-dns with older tables (GOTOOLCHAIN=local)."""
-    minor = ".".join(_image_pin("GO_VERSION").split(".")[:2])
+def test_the_contributing_go_row_names_the_pinned_govulncheck() -> None:
+    """The Go row says which govulncheck the scan runs; a row that lags a GOVULNCHECK_VERSION bump sends a
+    contributor's local scan to another scanner than CI's."""
+    rows = re.findall(r"^\| Go \| [^|]+ \| ([^|]+) \|", _contributing(), re.M)
+    assert len(rows) == 1, f"CONTRIBUTING.md's Go row moved: {rows}"
+    named = re.findall(r"govulncheck (v\d+\.\d+\.\d+)", rows[0])
+    assert named == [_image_pin("GOVULNCHECK_VERSION")], f"CONTRIBUTING.md's Go row names govulncheck {named}"
+
+
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in text.split("."))
+
+
+def test_core_and_pfb_dns_require_a_go_with_every_reachable_fix() -> None:
+    """The `go` directive is the floor every builder must meet: CI, and a ports `make package` whose lang/goNNN
+    builds Core and pfb-dns with GOTOOLCHAIN=local. It names the image's minor, because x/net picks its IDNA tables
+    by compiler (go1.27 selects Unicode 17, issue #3982), and a patch release no older than the one holding every
+    standard-library fix the Go gate's govulncheck finds reachable, so an older Go refuses to build them."""
+    image = _image_pin("GO_VERSION")
     go_mod = (ROOT / "go" / "go.mod").read_text(encoding="utf-8")  # the one module of all three binaries (#4303)
     directives = re.findall(r"^go (\S+)$", go_mod, re.MULTILINE)
-    assert directives == [f"{minor}.0"], f"go/go.mod declares go {directives}, the ci image bakes {minor}"
+    assert len(directives) == 1, f"go/go.mod declares go {directives}; want one directive"
+    floor = directives[0]
+    assert _version(floor)[:2] == _version(image)[:2], f"go/go.mod declares go {floor}, the ci image bakes {image}"
+    assert _version(GO_FIXES_FLOOR) <= _version(floor) <= _version(image), (
+        f"go/go.mod declares go {floor}; want at least {GO_FIXES_FLOOR} (every reachable fix) and at most {image}"
+    )
 
 
 def test_the_go_toolchain_helper_installs_the_archive_the_image_bakes() -> None:
@@ -369,3 +407,275 @@ def test_the_go_toolchain_helper_installs_the_archive_the_image_bakes() -> None:
     assert sha256 == _image_pin("GO_SHA256"), (
         f"go_toolchain.py pins sha256 {sha256}, the Dockerfile {_image_pin('GO_SHA256')}"
     )
+
+
+_SCAN_WORKFLOW = _WORKFLOWS / "govulncheck.yml"
+_VULNDB_CANARY = ROOT / "tests/fixtures/govulndb-canary"
+
+
+def _workflow(path: Path) -> dict[str, Any]:
+    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(loaded, dict), f"{path.name} is not a workflow mapping"
+    # YAML 1.1 reads the bare key `on` as True.
+    return {("on" if key is True else key): value for key, value in loaded.items()}
+
+
+def test_the_vulnerability_scan_runs_nightly_and_on_pull_requests_that_touch_go() -> None:
+    """Owner decision: the scan runs nightly, and on a pull request only when it touches go/ (or the scan itself): a
+    newly published advisory would otherwise turn every open pull request red with nothing in it changed. The scan runs
+    in the ci image, so a pull request that changes the image (its Go judges the stdlib, and it pins govulncheck) runs
+    it too. Every run scans the commit it was started on; there is no branch matrix, because release/4.0's module sits
+    in another folder and must be judged by its own image and Go."""
+    on = _workflow(_SCAN_WORKFLOW)["on"]
+    assert set(on) == {"schedule", "workflow_dispatch", "pull_request"}, f"govulncheck.yml triggers: {sorted(on)}"
+    assert len(on["schedule"]) == 1, on["schedule"]
+    assert set(on["pull_request"]) == {"paths"}, on["pull_request"]
+    assert set(on["pull_request"]["paths"]) == {
+        "go/**",
+        "scripts/govulncheck-scan.sh",
+        "tests/fixtures/govulndb-canary/**",
+        ".github/workflows/govulncheck.yml",
+        ".github/docker/Dockerfile",
+        ".github/workflows/ci-image.yml",
+    }
+    job = _workflow(_SCAN_WORKFLOW)["jobs"]["scan"]
+    assert "strategy" not in job, f"the scan has no branch matrix: {job.get('strategy')}"
+    (checkout,) = [step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/checkout@")]
+    assert checkout["with"]["ref"] == "${{ github.sha }}", f"a run must scan its own commit: {checkout['with']}"
+    test_yml = (_WORKFLOWS / "test.yml").read_text(encoding="utf-8")
+    assert "govulncheck" not in test_yml, "test.yml runs on every pull request; the scan must not"
+
+
+def _release_4_0_job() -> dict[str, Any]:
+    jobs = _workflow(_SCAN_WORKFLOW)["jobs"]
+    starters = [
+        job
+        for job in jobs.values()
+        if any("gh workflow run" in str(step.get("run", "")) for step in job.get("steps", []))
+    ]
+    assert len(starters) == 1, f"one job starts release/4.0's scan, found {len(starters)}"
+    return starters[0]
+
+
+def test_the_nightly_scan_then_starts_release_4_0s_own_scan_and_waits_for_it() -> None:
+    """Owner decision: GitHub fires a schedule only from devel's copy, so devel's nightly scans devel, then starts
+    release/4.0's copy of this workflow with `gh workflow run`, which scans with release/4.0's own image, Go and
+    folder. It does so only on the schedule, after devel's scan, and also when devel's scan failed: a finding on
+    devel must not hide one on release/4.0. It then waits for that run with `gh run watch --exit-status` and fails
+    with it, because GitHub starts no `workflow_run` workflow (the nightly alert) for a run started with
+    `github.token`; its time limit covers release/4.0's image build and scan."""
+    job = _release_4_0_job()
+    (run,) = [step["run"] for step in job["steps"] if "gh workflow run" in str(step.get("run", ""))]
+    assert re.search(r"gh workflow run govulncheck\.yml (--repo \S+ )?--ref release/4\.0\b", run), run
+    assert re.search(r"gh run watch \S+ .*--exit-status", run), f"the job must wait for the run it started: {run}"
+    needs = job["needs"] if isinstance(job["needs"], list) else [job["needs"]]
+    assert "scan" in needs, f"release/4.0's scan starts after devel's: {needs}"
+    condition = job["if"]
+    for event in ("schedule", "workflow_dispatch", "pull_request"):
+        for cancelled in ("true", "false"):
+            runs = _evaluate(condition, {"github.event_name": event, "cancelled()": cancelled})
+            assert runs == (event == "schedule" and cancelled == "false"), (event, cancelled, condition)
+    # actions: write starts the run; checks: read lets `gh run watch` read the run's annotations.
+    assert job["permissions"] == {"actions": "write", "checks": "read"}, job["permissions"]
+    image_build = _workflow(_WORKFLOWS / "ci-image.yml")["jobs"]["build"]["timeout-minutes"]
+    scan = _workflow(_SCAN_WORKFLOW)["jobs"]["scan"]["timeout-minutes"]
+    assert job["timeout-minutes"] >= image_build + scan, (
+        f"the wait ({job['timeout-minutes']} min) is shorter than an image build ({image_build}) plus a scan ({scan})"
+    )
+
+
+def _wait_for_release_4_0_scan(tmp_path: Path, runs: str, watch_status: int) -> tuple[int, list[str]]:
+    """Run the release-4-0 job's step as the runner would (bash -eo pipefail), with a `gh` double that logs its calls,
+    lists RUNS (JSON) for `gh run list` and exits WATCH_STATUS from `gh run watch`; `sleep` does nothing."""
+    (step,) = [step for step in _release_4_0_job()["steps"] if "gh workflow run" in str(step.get("run", ""))]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "gh.log"
+    (tmp_path / "runs.json").write_text(runs, encoding="utf-8")
+    (bin_dir / "gh").write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> "{log}"\n'
+        'case "$1 $2" in\n'
+        f'  "run list") cat "{tmp_path}/runs.json" ;;\n'
+        f'  "run watch") exit {watch_status} ;;\n'
+        "esac\n",
+        encoding="utf-8",
+    )
+    (bin_dir / "sleep").write_text("#!/bin/sh\n", encoding="utf-8")
+    for tool in ("gh", "sleep"):
+        (bin_dir / tool).chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GH_TOKEN": "t", "REPO": "o/r"}
+    proc = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    return proc.returncode, calls
+
+
+# An older dispatched run (before the step started), the run the step started, and a later one somebody else started.
+_RELEASE_RUNS = json.dumps(
+    [
+        {"databaseId": 11, "createdAt": "2000-01-01T00:00:00Z"},
+        {"databaseId": 33, "createdAt": "2999-06-01T00:00:00Z"},
+        {"databaseId": 22, "createdAt": "2999-01-01T00:00:00Z"},
+    ]
+)
+
+
+@pytest.mark.parametrize(("watch_status", "fails"), [(1, True), (0, False)])
+def test_the_nightly_fails_with_the_release_4_0_scan_it_started(tmp_path: Path, watch_status: int, fails: bool) -> None:
+    status, calls = _wait_for_release_4_0_scan(tmp_path, _RELEASE_RUNS, watch_status)
+
+    assert (status != 0) == fails, (status, calls)
+    assert calls[0] == "workflow run govulncheck.yml --repo o/r --ref release/4.0", calls
+    (watch,) = [call for call in calls if call.startswith("run watch ")]
+    assert watch.split()[2] == "22", f"the step must watch the first run started after it, not {watch}"
+    assert "--exit-status" in watch.split(), watch
+    (listed,) = {call for call in calls if call.startswith("run list ")}
+    for want in ("--workflow govulncheck.yml", "--branch release/4.0", "--event workflow_dispatch"):
+        assert want in listed, f"{want} missing from {listed}"
+
+
+def test_the_nightly_fails_when_the_release_4_0_run_never_appears(tmp_path: Path) -> None:
+    status, calls = _wait_for_release_4_0_scan(
+        tmp_path, json.dumps([{"databaseId": 11, "createdAt": "2000-01-01T00:00:00Z"}]), 0
+    )
+
+    assert status != 0, calls
+    assert not [call for call in calls if call.startswith("run watch ")], calls
+    lookups = [call for call in calls if call.startswith("run list ")]
+    assert 1 < len(lookups) <= 60, f"the lookup must retry a bounded number of times: {len(lookups)}"
+
+
+def test_the_scan_runs_the_shipped_freebsd_builds_and_its_canary_must_fail_first() -> None:
+    """The scan reads the FreeBSD builds the package ships (scripts/govulncheck-scan.sh), and its red canary runs
+    first: a module whose vulnerable call exists only in its FreeBSD build must make the same script exit 3 against
+    the committed offline database, so a scan of the host's build, a crash or a missing scanner cannot pass."""
+    job = _workflow(_SCAN_WORKFLOW)["jobs"]["scan"]
+    runs = [step["env"]["SCAN"] for step in job["steps"] if "SCAN" in step.get("env", {})]
+    assert len(runs) == 1, "the scan step moved; retarget this check"
+    script = runs[0]
+    canary = script.index('VULNDB="file://$PWD/tests/fixtures/govulndb-canary"')
+    real = script.index("cd go && sh ../scripts/govulncheck-scan.sh")
+    assert canary < real, "the canary must run before the real scan"
+    assert re.search(r'\[ "\$canary_status" -eq 3 \]', script), "the scan canary must require exit 3"
+    assert "//go:build freebsd" in script and "//go:build !freebsd" in script, "the canary's call must be FreeBSD-only"
+
+
+# A GitHub Actions `if:` expression of the shapes the alert uses: context paths, '...' literals, ==, &&, || and
+# parentheses. Anything else fails the parse, so a rewrite into another shape retargets this check loudly.
+_EXPR_TOKEN = re.compile(
+    r"\s*(?:(?P<op>==|&&|\|\||\(|\))|(?P<call>!?cancelled\(\))|'(?P<lit>[^']*)'|(?P<path>[a-z_][a-z0-9_.]*))"
+)
+
+
+def _evaluate(expression: str, context: dict[str, str]) -> bool:
+    tokens: list[tuple[str, str]] = []
+    rest = expression.strip()
+    if rest.startswith("${{") and rest.endswith("}}"):
+        rest = rest[3:-2].strip()
+    while rest:
+        match = _EXPR_TOKEN.match(rest)
+        assert match and match.end() > 0, f"unexpected expression text: {rest!r}"
+        if match.group("op"):
+            tokens.append(("op", match.group("op")))
+        elif match.group("call"):
+            cancelled = context.get("cancelled()", "") == "true"
+            tokens.append(("bool", str(cancelled != match.group("call").startswith("!"))))
+        elif match.group("lit") is not None:
+            tokens.append(("value", match.group("lit")))
+        else:
+            tokens.append(("value", context.get(match.group("path"), "")))
+        rest = rest[match.end() :].lstrip()
+    position = 0
+
+    def take(kind: str, text: str | None = None) -> str:
+        nonlocal position
+        assert position < len(tokens), f"expression ends early: {expression!r}"
+        got_kind, got = tokens[position]
+        assert got_kind == kind and text in (None, got), f"expected {text or kind} at {got!r} in {expression!r}"
+        position += 1
+        return got
+
+    def peek(text: str) -> bool:
+        return position < len(tokens) and tokens[position] == ("op", text)
+
+    def term() -> bool:
+        if position < len(tokens) and tokens[position][0] == "bool":
+            return take("bool") == "True"
+        if peek("("):
+            take("op", "(")
+            value = either()
+            take("op", ")")
+            return value
+        left = take("value")
+        take("op", "==")
+        return left == take("value")
+
+    def both() -> bool:
+        value = term()
+        while peek("&&"):
+            take("op", "&&")
+            value = term() and value
+        return value
+
+    def either() -> bool:
+        value = both()
+        while peek("||"):
+            take("op", "||")
+            value = both() or value
+        return value
+
+    result = either()
+    assert position == len(tokens), f"trailing tokens in {expression!r}"
+    return result
+
+
+def _alert_jobs_started(event: str, conclusion: str, workflow: str) -> set[str]:
+    """The nightly-failure-alert jobs a completed run of WORKFLOW (started by EVENT) starts."""
+    context = {
+        "github.event_name": "workflow_run",
+        "github.event.workflow_run.event": event,
+        "github.event.workflow_run.conclusion": conclusion,
+        "github.event.workflow_run.name": workflow,
+    }
+    jobs = _workflow(_WORKFLOWS / "nightly-failure-alert.yml")["jobs"]
+    return {name for name, job in jobs.items() if _evaluate(job["if"], context)}
+
+
+def test_only_a_scheduled_scan_files_the_nightly_alert_and_nothing_turns_a_finding_green() -> None:
+    """A scan that finds a reachable vulnerability fails where nobody is watching a pull request: the shared nightly
+    alert watches the scheduled scan like every other scheduled workflow. Owner decision: a failed release/4.0 scan
+    reaches the alert through devel's scheduled run, which waits for it and fails with it; the alert accepts no
+    dispatched run, because a run started with `github.token` never reaches it. So nothing in the scan workflow may
+    turn a finding into a green run."""
+    workflow = _workflow(_SCAN_WORKFLOW)
+    name = workflow["name"]
+    watched = _workflow(_WORKFLOWS / "nightly-failure-alert.yml")["on"]["workflow_run"]["workflows"]
+    assert name in watched, f"nightly-failure-alert.yml does not watch {name!r}: {watched}"
+    assert _alert_jobs_started("schedule", "failure", name) == {"alert"}
+    assert _alert_jobs_started("schedule", "success", name) == {"recovery"}
+    for event in ("workflow_dispatch", "pull_request"):
+        for conclusion in ("failure", "success"):
+            assert _alert_jobs_started(event, conclusion, name) == set(), (event, conclusion)
+    for job_name, job in workflow["jobs"].items():
+        assert "continue-on-error" not in job, f"job {job_name} lets a failed scan pass"
+        for step in job.get("steps", []):
+            assert "continue-on-error" not in step, f"step {step.get('name')!r} of {job_name} lets a failed scan pass"
+
+
+def test_the_vulndb_canary_fixture_marks_only_strings_repeat() -> None:
+    """Vacuity guard for the canary's database: its index lists the one entry, and that entry marks
+    strings.Repeat in every Go release, so the canary module's call is always reachable and always reported."""
+    modules = json.loads((_VULNDB_CANARY / "index/modules.json").read_text(encoding="utf-8"))
+    assert [(m["path"], [v["id"] for v in m["vulns"]]) for m in modules] == [("stdlib", ["GO-0000-0001"])]
+    entry = json.loads((_VULNDB_CANARY / "ID/GO-0000-0001.json").read_text(encoding="utf-8"))
+    (affected,) = entry["affected"]
+    assert affected["package"] == {"name": "stdlib", "ecosystem": "Go"}
+    assert affected["ranges"] == [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "99.0.0"}]}]
+    assert affected["ecosystem_specific"]["imports"] == [{"path": "strings", "symbols": ["Repeat"]}]

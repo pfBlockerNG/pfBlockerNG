@@ -9,7 +9,8 @@ with a fake download (a few bytes of tarball, a `go` that is a shell script), ne
 * a name that appears twice is refused, and nothing is extracted without `tarfile.data_filter`, the stdlib check
   that follows links;
 * a platform with no pinned archive fails by name, without a download and without picking another archive;
-* a failed install leaves nothing behind, and `remove` deletes only a directory this helper made.
+* a failed install leaves nothing behind, and `remove` deletes only a directory this helper made;
+* govulncheck, the Go gate's scanner, is installed beside go at its pinned version, and another version is refused.
 """
 
 from __future__ import annotations
@@ -28,10 +29,20 @@ from typing import Any
 import pytest
 
 from scripts import go_toolchain
-from tests.test_ci_tool_pins import GO_PIN
+from tests.test_ci_tool_pins import GO_PIN, GOVULNCHECK_PIN
 
 ARCHIVE = f"{go_toolchain.GO_VERSION}.linux-amd64.tar.gz"
-GO_SCRIPT = "#!/bin/sh\necho 'go version {version} linux/amd64'\n"
+GOVULNCHECK = "golang.org/x/vuln/cmd/govulncheck"
+# A `go` double: `go install` records its arguments and GOBIN, and writes a govulncheck that names {scanner}.
+GO_SCRIPT = """#!/bin/sh
+if [ "$1" = install ]; then
+  printf '%s|%s\\n' "$*" "$GOBIN" >> "$GOBIN/../../go-install.log"
+  printf '#!/bin/sh\\necho "Scanner: govulncheck@{scanner}"\\n' > "$GOBIN/govulncheck"
+  chmod +x "$GOBIN/govulncheck"
+  exit 0
+fi
+echo 'go version {version} linux/amd64'
+"""
 
 
 def add_file(tar: tarfile.TarFile, name: str, data: bytes, mode: int = 0o644) -> None:
@@ -49,11 +60,13 @@ def add_special(tar: tarfile.TarFile, name: str, kind: bytes, target: str = "") 
 
 
 def archive_bytes(
-    version: str = go_toolchain.GO_VERSION, extra: Callable[[tarfile.TarFile], None] | None = None
+    version: str = go_toolchain.GO_VERSION,
+    extra: Callable[[tarfile.TarFile], None] | None = None,
+    scanner: str = GOVULNCHECK_PIN,
 ) -> bytes:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
-        add_file(tar, "go/bin/go", GO_SCRIPT.format(version=version).encode(), 0o755)
+        add_file(tar, "go/bin/go", GO_SCRIPT.format(version=version, scanner=scanner).encode(), 0o755)
         add_file(tar, "go/VERSION", f"{version}\n".encode())
         if extra:
             extra(tar)
@@ -319,6 +332,33 @@ def test_a_compiler_that_reports_another_version_is_refused(tmp_path: Path, pin:
     pin(payload)
 
     with pytest.raises(go_toolchain.ToolchainError, match=go_toolchain.GO_VERSION):
+        install(tmp_path, Fetch(payload))
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_it_installs_the_pinned_govulncheck_beside_go(tmp_path: Path, pin: Callable[[bytes], None]) -> None:
+    # Given the pinned archive
+    payload = archive_bytes()
+    pin(payload)
+
+    # When it is installed
+    root = install(tmp_path, Fetch(payload))
+
+    # Then go installed the pinned scanner into go/bin, which the run environment puts on PATH
+    bin_dir = root / "go" / "bin"
+    assert (root / "go-install.log").read_text().splitlines() == [f"install {GOVULNCHECK}@{GOVULNCHECK_PIN}|{bin_dir}"]
+    assert (bin_dir / "govulncheck").stat().st_mode & stat.S_IXUSR
+    assert go_toolchain.environment(root)["PATH"].startswith(f"{bin_dir}{os.pathsep}")
+
+
+def test_a_govulncheck_that_reports_another_version_is_refused_and_leaves_nothing(
+    tmp_path: Path, pin: Callable[[bytes], None]
+) -> None:
+    payload = archive_bytes(scanner="v1.0.0")
+    pin(payload)
+
+    with pytest.raises(go_toolchain.ToolchainError, match=f"govulncheck@{GOVULNCHECK_PIN}"):
         install(tmp_path, Fetch(payload))
 
     assert list(tmp_path.iterdir()) == []

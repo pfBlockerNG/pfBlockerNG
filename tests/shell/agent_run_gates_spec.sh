@@ -1006,7 +1006,7 @@ CHECK
   shellspec_gate='shellspec --shell $(command -v dash || command -v sh)'
   reentry_gate='uv run --locked python scripts/check_reentry_bounds.py --self-test && uv run --locked python scripts/check_reentry_bounds.py'
   # shellcheck disable=SC2016 # the literal $( ) is the pinned command text
-  go_gate='cd go && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && GORACE=atexit_sleep_ms=0 go test -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./...'
+  go_gate='cd go && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && GORACE=atexit_sleep_ms=0 go test -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./... && sh ../scripts/govulncheck-scan.sh'
 
   It 'plans ShellSpec for a committed deletion of a config only ShellSpec reads'
     seed .agents/model-tiers.conf
@@ -1153,15 +1153,15 @@ Describe 'run-gates.sh run_gate() TOOL-MISSING path for a GENERIC gate'
   End
 End
 
-# issue #3513: a diff touching go/** (one module since #4303) runs the Go gate -- gofmt, vet, tests and both FreeBSD
-# cross-builds -- ahead of ShellSpec, selected by path like every other bucket.
+# issue #3513: a diff touching go/** (one module since #4303) runs the Go gate -- gofmt, vet, tests, both FreeBSD
+# cross-builds and the reachable-vulnerability scan -- ahead of ShellSpec, selected by path like every other bucket.
 Describe 'run-gates.sh Go gate selection'
   # shellcheck disable=SC2034 # consumed by the Included script's source-only guard
   AGENT_SOURCE_ONLY=1
   Include scripts/agent/run-gates.sh
 
   # shellcheck disable=SC2016 # the literal $( ) is the pinned command text
-  go_gate='cd go && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && GORACE=atexit_sleep_ms=0 go test -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./...'
+  go_gate='cd go && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && GORACE=atexit_sleep_ms=0 go test -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./... && sh ../scripts/govulncheck-scan.sh'
   # shellcheck disable=SC2016 # the literal $( ) is the pinned command text
   shellspec_gate='shellspec --shell $(command -v dash || command -v sh)'
 
@@ -1242,7 +1242,8 @@ Describe 'run-gates.sh Go gate toolchain resolution'
   setup() {
     workdir=$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gogate.XXXXXX")
     worktree=$workdir
-    mkdir -p "$workdir/go/pfb_dns_gateway" "$workdir/reports" "$workdir/path_bin" "$workdir/fallback_bin" "$workdir/bare_bin"
+    mkdir -p "$workdir/go/pfb_dns_gateway" "$workdir/scripts" "$workdir/reports" "$workdir/path_bin" "$workdir/fallback_bin" "$workdir/bare_bin"
+    cp scripts/govulncheck-scan.sh "$workdir/scripts/"
     skip_report_dir=$workdir/reports
     gate_timeout=60 allow_missing=0 overall=0
     calls=$workdir/calls
@@ -1251,16 +1252,19 @@ Describe 'run-gates.sh Go gate toolchain resolution'
     bare_path=$workdir/bare_bin
     go_fallback=$workdir/fallback_bin
     go_gate=$(printf 'go/pfb_dns_gateway/acl.go\n' | gates_for | sed -n 1p)
+    unset VULNDB
   }
   cleanup() { rm -rf "$workdir"; }
   Before 'setup'
   After 'cleanup'
 
-  # stub_toolchain DIR LABEL [GOFMT_OUTPUT] [FAIL_SUBCOMMAND]
+  # stub_toolchain DIR LABEL [GOFMT_OUTPUT] [FAIL_SUBCOMMAND]: FAIL_SUBCOMMAND govulncheck makes the scan of the arm64
+  # build report a reachable vulnerability (its exit 3).
   stub_toolchain() {
     printf '#!/bin/sh\nprintf "gofmt[%s] %%s\\n" "$*" >> "%s"\nprintf "%%s" "%s"\n' "$2" "$calls" "${3-}" > "$1/gofmt"
     printf '#!/bin/sh\nprintf "go[%s] %%s|%%s|%%s|%%s\\n" "$*" "${CGO_ENABLED-}" "${GOOS-}" "${GOARCH-}" >> "%s"\n[ "$1" != "%s" ]\n' "$2" "$calls" "${4-none}" > "$1/go"
-    chmod +x "$1/gofmt" "$1/go"
+    printf '#!/bin/sh\nprintf "govulncheck[%s] %%s|%%s|%%s|%%s\\n" "$*" "${CGO_ENABLED-}" "${GOOS-}" "${GOARCH-}" >> "%s"\n[ "%s:$GOARCH" != govulncheck:arm64 ] || exit 3\n' "$2" "$calls" "${4-none}" > "$1/govulncheck"
+    chmod +x "$1/gofmt" "$1/go" "$1/govulncheck"
   }
   # Run the gate with PATH narrowed in a subshell; report the verdict variable the runner sets.
   run_go_gate() {
@@ -1300,7 +1304,44 @@ Describe 'run-gates.sh Go gate toolchain resolution'
 go[fallback] vet ./...|||
 go[fallback] test -race -count=1 -timeout 20m ./...|||
 go[fallback] build -o /dev/null ./...|0|freebsd|amd64
-go[fallback] build -o /dev/null ./...|0|freebsd|arm64'
+go[fallback] build -o /dev/null ./...|0|freebsd|arm64
+govulncheck[fallback] -db https://vuln.go.dev ./...|0|freebsd|amd64
+govulncheck[fallback] -db https://vuln.go.dev ./...|0|freebsd|arm64'
+  End
+
+  # The scan is the gate's last step, for the FreeBSD builds the package ships: a vulnerable call that only the arm64
+  # build reaches fails it, a missing scanner fails it too (never a skip), and VULNDB names another database only for
+  # the red canary's offline fixture.
+  It 'fails when the scan of a FreeBSD build reports a reachable vulnerability'
+    stub_toolchain "$go_fallback" fallback '' govulncheck
+    When call run_go_gate "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE FAIL: $go_gate"
+    The output should include 'overall=1'
+    The contents of file "$calls" should include 'go[fallback] build -o /dev/null ./...|0|freebsd|arm64
+govulncheck[fallback] -db https://vuln.go.dev ./...|0|freebsd|amd64
+govulncheck[fallback] -db https://vuln.go.dev ./...|0|freebsd|arm64'
+  End
+
+  It 'fails (never skips) the gate when go resolves but govulncheck is absent'
+    stub_toolchain "$go_fallback" fallback
+    rm "$go_fallback/govulncheck"
+    When call run_go_gate "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include 'TOOL-MISSING: govulncheck'
+    The output should include "GATE FAIL: $go_gate"
+    The output should not include 'GATE SKIP'
+    The output should include 'overall=1'
+    Assert [ ! -e "$calls" ]
+  End
+
+  It 'scans the database VULNDB names'
+    stub_toolchain "$go_fallback" fallback
+    run_with_vulndb() { VULNDB=file:///fixture/db run_go_gate "$1"; }
+    When call run_with_vulndb "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE PASS: $go_gate"
+    The contents of file "$calls" should include 'govulncheck[fallback] -db file:///fixture/db ./...|0|freebsd|amd64'
   End
 
   It 'prefers go on PATH over the fallback directory'
@@ -1348,13 +1389,14 @@ go[fallback] test -race -count=1 -timeout 20m ./...|||'
   # issue #4303: Go's tests write through rename-atomic, synced files; the gate gives them the tmpfs /dev/shm as TMPDIR when it
   # is a writable sticky folder, else keeps the caller's. Not a folder of its own under it: a unix socket path holds 107 bytes,
   # and t.TempDir's folder (a 64-character test name, 10 digits, /001/) plus pfb_upstream.sock leave room for /dev/shm/ alone.
-  # stub_tmpdir_toolchain: a gofmt that lists nothing and a go that records each call's TMPDIR.
+  # stub_tmpdir_toolchain: a gofmt that lists nothing, a go that records each call's TMPDIR and a clean govulncheck.
   stub_tmpdir_toolchain() {
     printf '#!/bin/sh\n' > "$go_fallback/gofmt"
     printf '#!/bin/sh\nprintf "go %%s TMPDIR=%%s GOTMPDIR=%%s\\n" "$1" "$TMPDIR" "$GOTMPDIR" >> "%s"\n' "$calls" > "$go_fallback/go"
     # findmnt reports the tmpfs folder's mount options: an executable mount unless a row says otherwise.
     printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "${1:-rw,nosuid,nodev}" > "$go_fallback/findmnt"
-    chmod +x "$go_fallback/gofmt" "$go_fallback/go" "$go_fallback/findmnt"
+    printf '#!/bin/sh\n' > "$go_fallback/govulncheck"
+    chmod +x "$go_fallback/gofmt" "$go_fallback/go" "$go_fallback/findmnt" "$go_fallback/govulncheck"
   }
   run_with_caller_tmp() { TMPDIR=$workdir/caller_tmp run_go_gate "$1"; }
 
