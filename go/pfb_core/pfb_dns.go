@@ -37,6 +37,9 @@ import (
 // snapshotFile is the DNSBL snapshot the Update worker writes into Core's state directory (update.DNSBLSet.Snapshot).
 const snapshotFile = "dnsbl.snapshot"
 
+// safeSearchFile keeps the last good addresses of the SafeSearch targets in Core's state directory (dns.Paths.SafeSearch).
+const safeSearchFile = "safesearch-addresses.json"
+
 // dnsPlatform is the DNS platform driver (outpostDNS on pfSense, fileDNS elsewhere): the platform document pfB-DNS is configured
 // from (go/internal/platform, #4448), and pfB-DNS's notice. The Outpost stops and starts Unbound for Standalone (#4303).
 type dnsPlatform interface {
@@ -726,6 +729,7 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 	_, _ = rand.Read(instance) // crypto/rand never fails
 	h.instance = hex.EncodeToString(instance)
 	h.own, _ = binder.(*ownListeners)
+	paths.SafeSearch = filepath.Join(stateDir, safeSearchFile)
 	h.gateway = dns.NewGateway(paths, h.source, h.dnsSettings, h.booted, binder, h.notice, logger.Printf)
 	h.tell(func(w *wants) { w.config = true })
 	if st != nil { // issue #4623: every change of the settings Core holds is served, as SettingsChanged serves it, whoever read it

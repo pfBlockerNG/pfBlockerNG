@@ -9,7 +9,8 @@
 //
 //	--socket PATH       the API's Unix socket: its directory is made 0700 and the socket 0600, the server's user's alone
 //	                    (without --socket-group)
-//	--state-dir DIR     Core's own storage: core.lock, dnsbl.snapshot (what pfB-DNS serves) and, without
+//	--state-dir DIR     Core's own storage: core.lock, dnsbl.snapshot (what pfB-DNS serves), safesearch-addresses.json (the
+//	                    SafeSearch targets' last good addresses) and, without
 //	                    --settings-backend-cmd or --settings-file, settings.json; --update-cmd adds
 //	                    schedule_state.json, update.log, Update receipts and lists (a copy of each feed's last parsed lists,
 //	                    put back when a reboot took those of --db-dir); --maintenance-cmd adds maintenance.log and its
