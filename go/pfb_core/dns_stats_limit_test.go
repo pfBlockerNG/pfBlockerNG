@@ -90,3 +90,51 @@ func TestAMetricsSourcePastTheDetailRowLimitIsDownAlone(t *testing.T) {
 		})
 	}
 }
+
+// Scenario: the metrics job reads the detail tables every minute. Given a detail table past the row limit, the refusal is logged
+// once per table, naming it, however often it is read; a table that fits again and then grows past the limit again is logged
+// again; the other table is logged on its own.
+func TestADetailTablePastTheRowLimitIsLoggedOncePerTable(t *testing.T) {
+	h, s := statsHost(t, true)
+	var lines []string
+	setter, ok := any(s).(interface{ setLog(func(string, ...any)) })
+	if !ok {
+		t.Fatal("the DNS statistics take no log: a refused detail read is never logged")
+	}
+	setter.setLog(func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) })
+	count := func(table string) int {
+		n := 0
+		for _, l := range lines {
+			if strings.Contains(l, table) && strings.Contains(l, "20000") {
+				n++
+			}
+		}
+		return n
+	}
+
+	statsFill(t, s.resolver, "resolver", 1, 20000)
+	for range 3 {
+		wantError(t, h.post("/v1/GetResolverStats", `{"detail": true}`), 503, codeUnavailable)
+	}
+	if count("dns_metric_queries") != 1 || len(lines) != 1 {
+		t.Fatalf("three refused reads of dns_metric_queries logged %q, want one line naming it and the limit", lines)
+	}
+
+	statsDB(t, s.resolver, "DELETE FROM dns_metric_queries WHERE qtype LIKE 'TYPE%'")
+	if r := h.post("/v1/GetResolverStats", `{"detail": true}`); r.status != 200 || len(lines) != 1 {
+		t.Fatalf("a read that fits = %d, logged %q, want 200 and nothing more", r.status, lines)
+	}
+	statsFill(t, s.resolver, "resolver", 1, 20000)
+	wantError(t, h.post("/v1/GetResolverStats", `{"detail": true}`), 503, codeUnavailable)
+	if count("dns_metric_queries") != 2 {
+		t.Errorf("past the limit again after a read that fit: logged %q, want a second line", lines)
+	}
+
+	statsFill(t, s.dnsbl, "dnsbl", 1, 20000)
+	for range 2 {
+		wantError(t, h.post("/v1/GetDNSBLStats", `{"detail": true}`), 503, codeUnavailable)
+	}
+	if count("dns_metric_blocks") != 1 || len(lines) != 3 {
+		t.Errorf("two refused reads of dns_metric_blocks logged %q, want one line of its own", lines)
+	}
+}
