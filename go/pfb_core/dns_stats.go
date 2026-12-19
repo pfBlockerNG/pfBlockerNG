@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -21,6 +22,20 @@ import (
 
 // statsBusy is how long a statistics read or clear waits for the decider's writer: never its 100 s.
 const statsBusy = 5 * time.Second
+
+// statsDetailMaxRows is the most rows a detail read carries from one detail table. The table grows with every query type,
+// listener and client counted and its rows never expire, so a read past it is refused: the metrics source of that database is
+// down until the DNSBL statistics are cleared, and every other source is still collected.
+const statsDetailMaxRows = 20000
+
+// statsDetailRows is the rows of the detail table, at most statsDetailMaxRows of them; more is an error naming the table.
+func statsDetailRows(ctx context.Context, c *sql.Conn, table string) ([]map[string]any, error) {
+	rows, err := statsRows(ctx, c, table, "SELECT * FROM "+table+" LIMIT "+strconv.Itoa(statsDetailMaxRows+1))
+	if err == nil && len(rows) > statsDetailMaxRows {
+		return nil, fmt.Errorf("%s holds more than %d rows; clearing the DNSBL statistics empties it", table, statsDetailMaxRows)
+	}
+	return rows, err
+}
 
 // dnsStats is the DNSBL and Resolver statistics (#4449): the databases pfB-DNS's decider counts into, which pfBlockerNG reads,
 // validates and clears only through Core's API. zone is the zone of the clear stamps (nil: the local zone).
@@ -221,7 +236,7 @@ func (s *dnsStats) readDNSBL(ctx context.Context, detail bool) (st dnsblStats, e
 			if st.Owners, err = statsRows(ctx, c, "dnsbl_group_epochs", "SELECT owner, origin, epoch FROM dnsbl_group_epochs"); err != nil {
 				return err
 			}
-			if st.Detail, err = statsRows(ctx, c, "dns_metric_blocks", "SELECT * FROM dns_metric_blocks"); err != nil {
+			if st.Detail, err = statsDetailRows(ctx, c, "dns_metric_blocks"); err != nil {
 				return err
 			}
 		}
@@ -249,7 +264,7 @@ func (s *dnsStats) readResolver(ctx context.Context, detail bool) (st resolverSt
 			return err
 		}
 		if detail {
-			if st.Detail, err = statsRows(ctx, c, "dns_metric_queries", "SELECT * FROM dns_metric_queries"); err != nil {
+			if st.Detail, err = statsDetailRows(ctx, c, "dns_metric_queries"); err != nil {
 				return err
 			}
 		}

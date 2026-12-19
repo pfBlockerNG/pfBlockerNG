@@ -255,6 +255,9 @@ and sets `pfblockerng_metrics_source_up{source="…"} 0`. A source fails when:
 - `pfctl` exits non-zero, even if it printed some tables first (a zero exit with no
   output is up with an empty table set);
 - Core does not answer the call for the DNSBL or the resolver statistics, or answers it with an error;
+- a DNS detail table (`dns_metric_blocks`, `dns_metric_queries`) holds more than 20000 rows: Core refuses that
+  detail read and names the table, so that source (`dnsbl_db`, `resolver_db`) reports `source_up 0` and the other
+  sources are still exported. Detail rows never expire; clearing the DNSBL statistics empties the table;
 - a status or state file fails to parse, including `pfb_sync_status.json` that is
   unreadable, is not JSON, or is not an object, or whose read lock times out;
 - the source's collection code throws.
