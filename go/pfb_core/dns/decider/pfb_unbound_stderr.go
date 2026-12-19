@@ -39,6 +39,12 @@ var stderrTouch = touch
 // resets pfb["p_err"]. A file it cannot open is removed once and opened again, as Python does for one that unbound does not
 // own; one that still cannot be opened is said once on the process stderr, and the module's errors stay there.
 func (m *pfbUnbound) redirectStderr() {
+	if m.logDir == "" { // no py_error.log: the errors are lines of Core's output
+		stderrRedirect.mu.Lock()
+		defer stderrRedirect.mu.Unlock()
+		stderrRedirect.owner, stderrRedirect.path, stderrRedirect.last = m, "", ""
+		return
+	}
 	path := m.logPath(pyErrorLogName)
 	err := stderrTouch(path)
 	if err != nil {
@@ -85,6 +91,12 @@ func pyStderr(msg string) {
 	stderrRedirect.mu.Lock()
 	defer stderrRedirect.mu.Unlock()
 	if stderrRedirect.path == "" {
+		if stderrRedirect.owner != nil { // no log folder: a repeat is dropped as py_error.log drops it
+			if msg == stderrRedirect.last {
+				return
+			}
+			stderrRedirect.last = msg
+		}
 		logErr(strings.TrimRight(msg, "\n"))
 		return
 	}

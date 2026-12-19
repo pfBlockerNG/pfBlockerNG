@@ -12,10 +12,12 @@ import (
 	"io"
 	"os"
 	"slices"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 )
 
 const MODULE_ID = 0
@@ -80,8 +82,15 @@ const moduleCount = 16
 // logOutput is where the log lines go: Python's sys.__stderr__. Tests swap it.
 var logOutput io.Writer = os.Stderr
 
+// noLogDir is whether Core has no log folder (#5010): its output is then its only log, of one line for each entry.
+var noLogDir atomic.Bool
+
 // logLine is Python's _log; named so that no declaration of ours takes the standard `log` package's name.
 func logLine(level, msg string) {
+	if noLogDir.Load() {
+		io.WriteString(logOutput, output.Entry("pfb_dns_proxy "+level, level == "error", msg))
+		return
+	}
 	fmt.Fprintf(logOutput, "pfb_dns_proxy %s: %s\n", level, msg)
 }
 
