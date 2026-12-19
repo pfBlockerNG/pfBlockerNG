@@ -52,7 +52,8 @@ func redactor(t *testing.T, changed map[string]map[string]any) func(text string)
 }
 
 // What a line keeps and loses of a URL: a list service puts its key in the query, in a folder or in a file's name. With its host, a
-// path is hidden whatever it is; alone, it and a query's value are hidden where they can be a key.
+// path is hidden whatever it is; alone, it and a query's value are hidden where they can be a key. The login and the headers of a feed
+// are hidden as they are stored and as they are sent, but for a header that takes nothing of a credential set.
 func TestTheLinesShowNoKeyOfAFeedsURL(t *testing.T) {
 	redact := redactor(t, map[string]map[string]any{"feeds/dnsbl": feedsOfAGroup([][2]string{
 		{"ET", "https://h.example/1234567890123456/reputation/list.txt.gz?key=to%2Fken99"},
@@ -60,10 +61,17 @@ func TestTheLinesShowNoKeyOfAFeedsURL(t *testing.T) {
 		{"Letters", "https://q.example/get?key=abcdefghijklmnop&word=malware_domains&type=domain"},
 		{"dshield_7d", "https://d.example/dshield_7d?list=dshield_7d"},
 		{"Local", "file:///var/db/secret99"},
-	}), "schedule": {"categoryProviders": []any{
-		map[string]any{"id": "one", "title": "One", "feed": "ftp://someuser:pass%20word@h.example/a/b", "username": "", "password": ""},
-		map[string]any{"id": "two", "title": "Two", "feed": "ftp://tokenuser@h.example/a/b", "username": "", "password": ""},
-		map[string]any{"id": "three", "title": "Three", "feed": "https://h.example/a/b", "username": "onlyuser", "password": ""}}}})
+		{"Bare", "https://b.example/list?barequeryabc"},
+		{"File", "https://f.example/x/blocklist2024.txt"},
+		{"Root", "https://root.example/"},
+	}), "feeds/ipv4": {"groups": []any{map[string]any{"name": "Own", "action": "Deny_Inbound", "updateFrequency": "Never", "feeds": []any{
+		map[string]any{"header": "Stored", "state": "disabled", "format": "auto", "url": "https://c.example/", "credentials": "LOWuser%2fa:LOW%2fsecret"},
+		map[string]any{"header": "setfeed_7d", "state": "disabled", "format": "auto", "url": "https://t.example/setfeed_7d/{short}", "credential": "my_set",
+			"headers": []any{map[string]any{"name": "X-Key", "value": " key-{short} "}, map[string]any{"name": "X-Kind", "value": "plainlist"}}}}}}},
+		"credentials": {"sets": []any{map[string]any{"id": "my_set", "values": []any{map[string]any{"name": "short", "value": "ab1"}}}}}, "schedule": {"categoryProviders": []any{
+			map[string]any{"id": "one", "title": "One", "feed": "ftp://someuser:pass%20word@h.example/a/b", "username": "", "password": ""},
+			map[string]any{"id": "two", "title": "Two", "feed": "ftp://tokenuser@h.example/a/b", "username": "", "password": ""},
+			map[string]any{"id": "three", "title": "Three", "feed": "https://h.example/a/b", "username": "onlyuser", "password": ""}}}})
 	for _, tc := range []struct{ text, want string }{
 		{"https://h.example/1234567890123456/reputation/list.txt.gz?[redacted]", "https://h.example[redacted]?[redacted]"},
 		{"no /1234567890123456/reputation/list.txt.gz", "no [redacted]"},
@@ -79,6 +87,13 @@ func TestTheLinesShowNoKeyOfAFeedsURL(t *testing.T) {
 		{"someuser, pass word, pass%20word, Basic c29tZXVzZXI6cGFzcyB3b3Jk", "[redacted], [redacted], [redacted], Basic [redacted]"},
 		{"tokenuser, Basic dG9rZW51c2VyOg==", "[redacted], Basic [redacted]"},
 		{"onlyuser, Basic b25seXVzZXI6", "[redacted], Basic [redacted]"},
+		{"rawq=barequeryabc", "rawq=[redacted]"},
+		{"https://f.example/x/blocklist2024.txt is no blocklist2024.txt", "https://f.example[redacted] is no blocklist2024.txt"},
+		{"https://root.example/", "https://root.example/"},
+		{"LOWuser%2fa:LOW%2fsecret", "[redacted]"},
+		{"LOWuser%2fa, LOW%2fsecret", "[redacted], [redacted]"},
+		{"feed setfeed_7d: https://t.example/setfeed_7d/ab1", "feed setfeed_7d: https://t.example[redacted]"},
+		{"X-Key is key-ab1, X-Kind is plainlist", "X-Key is [redacted], X-Kind is plainlist"},
 	} {
 		if got := redact(tc.text); got != tc.want {
 			t.Errorf("%q: %q, want %q", tc.text, got, tc.want)

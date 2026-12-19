@@ -34,14 +34,14 @@ func secrets(st *settings.Store) map[string]string {
 				hideLogin(found, user, password)
 				user, password = worklist.Credentials(value)
 				hideLogin(found, user, password)
-			case f.Name == "credential" && value != "": // the set's values go with its projection; here, what a feed makes of them
+			case f.Name == "credential": // the set's values go with its projection; here, what a feed makes of them
 				request, _ := worklist.Rendered(values, sets)
 				hideLogin(found, request.Username, request.Password)
 				urlSecrets(found, request.URL, str(values, "header"))
 				for i, header := range rows(values["headers"]) {
 					if i < len(request.Headers) && strings.Contains(str(header, "value"), "{") {
 						_, filled, _ := strings.Cut(request.Headers[i], ": ")
-						hide(found, filled)
+						hide(found, strings.TrimSpace(filled)) // as it is sent
 					}
 				}
 			case f.Secret:
@@ -70,7 +70,7 @@ func hide(found map[string]string, texts ...string) {
 // hideLogin hides a user, a password and the Basic authorization they make, which a user alone makes too: it may be a token.
 func hideLogin(found map[string]string, user, password string) {
 	hide(found, user, password)
-	if auth := base64.StdEncoding.EncodeToString([]byte(user + ":" + password)); len(auth) >= 8 && user+password != "" {
+	if auth := base64.StdEncoding.EncodeToString([]byte(user + ":" + password)); len(auth) >= 8 {
 		found[auth] = redacted
 	}
 }
@@ -95,9 +95,7 @@ func urlSecrets(found map[string]string, raw, name string) {
 		texts = append(texts, values...)
 	}
 	texts = slices.DeleteFunc(texts, func(text string) bool { return !keyLike(text) })
-	if strings.Contains(u.RawQuery, "=") || keyLike(u.RawQuery) {
-		texts = append(texts, u.RawQuery)
-	}
+	texts = append(texts, u.RawQuery)
 	for _, part := range strings.Split(u.Path, "/") {
 		if len(part) >= 8 && strings.ContainsAny(part, "0123456789") && !strings.Contains(part, ".") {
 			texts = append(texts, part)
