@@ -21,7 +21,8 @@ func TestASafeSearchNameIsAnsweredWhileUpstreamIsSilent(t *testing.T) {
 	after := func(d time.Duration, answer func([]byte) []byte) func([]byte) []byte {
 		return func(wire []byte) []byte { time.Sleep(d); return answer(wire) }
 	}
-	silent := after(5*time.Second, func([]byte) []byte { return nil })
+	failing := func([]byte) []byte { return nil }
+	silent := after(5*time.Second, failing)
 	slow := after(400*time.Millisecond, func(wire []byte) []byte {
 		return replyTo(t, wire, 0, dnswire.RR{Name: ssTarget, Rtype: dnswire.TYPE_A, Rclass: dnswire.CLASS_IN, TTL: 300, Rdata: ssTargetA})
 	})
@@ -42,6 +43,8 @@ func TestASafeSearchNameIsAnsweredWhileUpstreamIsSilent(t *testing.T) {
 	}{
 		{"the name is silent", "silent.example.", dnswire.TYPE_A, upstream{"silent.example.": silent}, nil,
 			500 * time.Millisecond, 0, addr("silent.example.", dnswire.TYPE_A, "198.51.100.12"), 0, "silent-target.example"},
+		{"both fail at once", ssDuck, dnswire.TYPE_A, upstream{ssDuck: failing, ssTarget: failing}, nil,
+			0, 0, addr(ssDuck, dnswire.TYPE_A, "198.51.100.7"), 0, ""},
 		{"the target is silent", ssDuck, dnswire.TYPE_AAAA, upstream{ssTarget: silent}, nil,
 			500 * time.Millisecond, 0, addr(ssDuck, dnswire.TYPE_AAAA, "2001:db8::7"), 0, "safe.duck.example"},
 		{"both are silent, the name in capitals", "DUCK.example.", dnswire.TYPE_A, upstream{ssDuck: silent, ssTarget: silent}, nil,
@@ -85,34 +88,23 @@ func TestASafeSearchNameIsAnsweredWhileUpstreamIsSilent(t *testing.T) {
 	}
 }
 
-// A panic of the gateway's forward reaches Resolve's caller, which answers it, though the forward runs on a goroutine of its own.
-func TestAPanicOfAnImpatientForwardReachesTheCaller(t *testing.T) {
-	defer func() {
-		if r := recover(); r != "broken forward" {
-			t.Errorf("recovered %v, want the forward's panic", r)
-		}
-	}()
-	ssResolveWire(t, ssBoot(t), ssQuery(t, ssDuck, dnswire.TYPE_A, ssQ{}), func([]byte) []byte { panic("broken forward") }, "UDP")
-	t.Error("Resolve returned")
-}
-
-// A panic of a forward already given up on has no caller to reach: it is logged, and not on every query.
-func TestAPanicOfAForwardGivenUpOnIsLogged(t *testing.T) {
+// A panic of the forward leaves the held address to answer, and is logged, though not on every query: in time, and once it is given up on.
+func TestAPanicOfAnImpatientForwardIsLogged(t *testing.T) {
 	module := ssBoot(t)
-	synctest.Test(t, func(t *testing.T) {
-		out := captureLog(t)
-		f := newFrontend(module)
-		for range 2 {
-			reply := f.Resolve(ssQuery(t, ssDuck, dnswire.TYPE_A, ssQ{}), "192.0.2.1",
-				func([]byte) []byte { time.Sleep(2 * time.Second); panic("broken forward") }, "UDP", "", "")
-			if reply == nil {
-				t.Error("no answer from the held address")
+	for _, after := range []time.Duration{0, 2 * time.Second} {
+		synctest.Test(t, func(t *testing.T) {
+			out := captureLog(t)
+			f := newFrontend(module)
+			for range 2 {
+				reply := f.Resolve(ssQuery(t, ssDuck, dnswire.TYPE_A, ssQ{}), "192.0.2.1",
+					func([]byte) []byte { time.Sleep(after); panic("broken forward") }, "UDP", "", "")
+				ssWantAnswers(t, "a panic after "+after.String(), parse(t, reply), ssRR{ssDuck, dnswire.TYPE_A, "\xc6\x33\x64\x07"})
+				time.Sleep(2 * time.Second) // the forward ends
+				synctest.Wait()
 			}
-			time.Sleep(2 * time.Second) // the forward ends
-			synctest.Wait()
-		}
-		if lines := logLines(out); len(lines) != 1 || !strings.Contains(lines[0], "broken forward") {
-			t.Errorf("logged %q, want one line with the panic", lines)
-		}
-	})
+			if lines := logLines(out); len(lines) != 1 || !strings.Contains(lines[0], "broken forward") {
+				t.Errorf("a panic after %s: logged %q, want one line with it", after, lines)
+			}
+		})
+	}
 }

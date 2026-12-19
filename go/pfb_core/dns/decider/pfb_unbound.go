@@ -451,7 +451,7 @@ func (m *pfbUnbound) safesearchCname(snap *snapshot, qNameOriginal string) (entr
 		return entry, false
 	}
 	if entry, found = m.safesearchEntry(snap, qNameOriginal); !found || entry.a != "cname" {
-		return entry, false
+		return safeSearchEntry{}, false
 	}
 	if m.safeSearchAddrs != nil {
 		entry.v4, entry.v6 = m.safeSearchAddrs(entry.aaaa)

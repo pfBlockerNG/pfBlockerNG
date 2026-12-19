@@ -100,10 +100,22 @@ func TestASafeSearchTargetIsLookedUpOnceAtATime(t *testing.T) {
 		ask("during a refresh", 1)
 		time.Sleep(1500 * time.Millisecond)
 		ask("after it", 2)
-		s.wake() // a refresh meets the late lookup
-		synctest.Wait()
-		ask("during both", 2)
 		time.Sleep(1500 * time.Millisecond)
-		ask("after both", 3)
+		ask("after that", 3)
+	})
+}
+
+// The refresh waits for a late lookup and then makes its own, which has the time to get a slow upstream's answer.
+func TestTheRefreshLooksASafeSearchTargetUpAfterALateLookup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		up := &ssSlow{delay: 3 * time.Second}
+		s := runSafeSearch(t, "", up)
+		s.late("safe.example")
+		synctest.Wait()
+		s.refresh(t.Context(), []string{"safe.example"}, up.ask)
+		requireSafeSearch(t, s, "after the refresh", "198.51.100.2", "")
+		if up.asked != 2 || up.most != 1 {
+			t.Errorf("asked %d times, at most %d at once, want 2 and 1", up.asked, up.most)
+		}
 	})
 }

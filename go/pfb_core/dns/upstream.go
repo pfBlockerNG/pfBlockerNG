@@ -282,12 +282,12 @@ type tcpPool struct {
 	header []byte
 	mu     sync.Mutex
 	idle   []*tcpUpstream
-	closed bool
 }
 
 func (u *upstream) newPool(header []byte) *tcpPool { return &tcpPool{u: u, header: header} }
 
-// exchange sends wire on an idle connection, or on a new one. A connection that failed is closed and not put back.
+// exchange sends wire on an idle connection, or on a new one. A connection that failed is closed and not put back, and so is one whose query
+// is over: the decider gave up on it (issue #5031), so the pool may be closed, and the cancel may still set the connection's deadline.
 func (p *tcpPool) exchange(ctx context.Context, wire []byte) []byte {
 	var t *tcpUpstream
 	p.mu.Lock()
@@ -299,26 +299,25 @@ func (p *tcpPool) exchange(ctx context.Context, wire []byte) []byte {
 		t = p.u.newTCP(p.header)
 	}
 	reply := t.exchange(ctx, wire)
+	if ctx.Err() != nil {
+		t.close()
+	}
 	if t.conn != nil {
 		p.mu.Lock()
-		defer p.mu.Unlock()
-		if p.closed {
-			t.close()
-		} else {
-			p.idle = append(p.idle, t)
-		}
+		p.idle = append(p.idle, t)
+		p.mu.Unlock()
 	}
 	return reply
 }
 
-// close closes the idle connections. One that an exchange still uses, which the decider gave up on (issue #5031), is closed after it.
+// close closes the idle connections; call it once the query of every exchange is over.
 func (p *tcpPool) close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, t := range p.idle {
 		t.close()
 	}
-	p.idle, p.closed = nil, true
+	p.idle = nil
 }
 
 var errMismatchedID = errors.New("upstream reply does not carry the query id")

@@ -34,7 +34,7 @@ var (
 )
 
 // fakeResolver is Unbound's PROXYv2 port over UDP: it strips the header and answers each A and AAAA question, a name under
-// fail.example with a SERVFAIL, and one under slow.example too at first: from its second question of a type on it answers after 700 ms.
+// fail.example with a SERVFAIL, and one under slow.example too at first: from its second question of a type on it answers after 1.2 s.
 func fakeResolver(t *testing.T) string {
 	t.Helper()
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -63,7 +63,7 @@ func fakeResolver(t *testing.T) string {
 			failing := strings.HasSuffix(q.Questions[0].Name.String(), ".fail.example.")
 			delay := time.Duration(0)
 			if question := q.Questions[0]; strings.HasSuffix(question.Name.String(), ".slow.example.") {
-				failing, delay, asked[question] = !asked[question], 700*time.Millisecond, true
+				failing, delay, asked[question] = !asked[question], 1200*time.Millisecond, true
 			}
 			switch q.Questions[0].Type {
 			case dnsmessage.TypeA:

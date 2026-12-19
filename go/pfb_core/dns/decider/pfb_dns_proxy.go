@@ -147,8 +147,8 @@ type Frontend struct {
 	monotonic      func() time.Duration
 
 	mu sync.Mutex
-	// when "no reply from Unbound", an oversized SafeSearch chase and a panic of a forward given up on were last logged
-	silence, oversizedChase, latePanic logLatch
+	// when "no reply from Unbound", an oversized SafeSearch chase and a panic of a SafeSearch name's forward were last logged
+	silence, oversizedChase, forwardPanic logLatch
 }
 
 // logLatch limits one log line to one per SILENCE_LOG_INTERVAL. Python starts at -inf; a Duration has no such value.
@@ -337,29 +337,24 @@ func (f *Frontend) patiently(fwd forward, target string) forward {
 		if left <= 0 {
 			return nil
 		}
-		var reply []byte
-		var panicked any
-		done := make(chan struct{})
+		answered := make(chan []byte, 1)
 		go func() {
-			defer close(done)
-			defer func() { panicked = recover() }()
+			var reply []byte
+			defer func() {
+				if r := recover(); r != nil && f.due(&f.forwardPanic) {
+					logErr(fmt.Sprintf("the forward of a SafeSearch name failed: %v", r))
+				}
+				answered <- reply
+			}()
 			reply = fwd(wire)
 		}()
 		select {
-		case <-done:
-			if panicked != nil {
-				panic(panicked) // for the gateway, which answers the query SERVFAIL
-			}
+		case reply := <-answered:
 			return reply
 		case <-time.After(left):
 			if f.module.safeSearchLate != nil {
 				f.module.safeSearchLate(target)
 			}
-			go func() { // its panic no longer reaches the gateway, which would log it
-				if <-done; panicked != nil && f.due(&f.latePanic) {
-					logErr(fmt.Sprintf("a forward given up on failed: %v", panicked))
-				}
-			}()
 			return nil
 		}
 	}

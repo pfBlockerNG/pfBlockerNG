@@ -7,20 +7,34 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// Issue #5031: the decider gives a forward up once it answers without it, so a client's connection can be over, and its pool closed, while a
-// retry still runs. The pool closes the retry's connection then, as nothing else would.
-func TestARetryThatEndsAfterItsPoolClosedLeavesNoConnection(t *testing.T) {
+// givenUp is a context that is over once its flag is set, with nothing told of it: the moment between a cancel and what it stops.
+type givenUp struct {
+	context.Context
+	over atomic.Bool
+}
+
+func (g *givenUp) Err() error {
+	if g.over.Load() {
+		return context.Canceled
+	}
+	return nil
+}
+
+// Issue #5031: the decider gives a forward up once it answers without it, and the client's connection may be over then, its pool closed. A
+// retry whose reply arrives at that moment closes its connection: nothing else would, and the cancel may still spoil it for another query.
+func TestARetryWhoseQueryIsOverLeavesNoConnection(t *testing.T) {
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.Close()
 	header, query := headerFor(t, "ipv4 tcp"), buildQuery(t, 0x5031, "late.example.", true)
-	closed := make(chan error, 1)
+	ctx, closed := &givenUp{Context: t.Context()}, make(chan error, 1)
 	go func() {
 		conn, err := l.Accept()
 		if err != nil {
@@ -28,19 +42,18 @@ func TestARetryThatEndsAfterItsPoolClosedLeavesNoConnection(t *testing.T) {
 			return
 		}
 		defer conn.Close()
-		_ = conn.SetDeadline(time.Now().Add(watchdog))
+		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 		if _, err := io.ReadFull(conn, make([]byte, len(header)+2+len(query))); err != nil {
 			closed <- err
 			return
 		}
+		ctx.over.Store(true)
 		reply := echoWithQR(seenQuery{wire: query})[0]
 		_, _ = conn.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(reply))), reply...))
 		_, err = conn.Read(make([]byte, 1))
 		closed <- err
 	}()
-	p := newUpstream(l.Addr().String(), watchdog).newPool(header)
-	p.close()
-	if p.exchange(t.Context(), query) == nil {
+	if newUpstream(l.Addr().String(), watchdog).newPool(header).exchange(ctx, query) == nil {
 		t.Fatal("no reply: the retry did not run")
 	}
 	if err := <-closed; !errors.Is(err, io.EOF) {

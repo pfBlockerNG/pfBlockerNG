@@ -40,13 +40,13 @@ type safeSearch struct {
 
 	mu      sync.Mutex
 	addrs   map[string]safeSearchAddrs
-	unsaved bool            // an address changed since the last save that worked
-	asking  map[string]bool // the targets being looked up: one lookup of each at a time
+	unsaved bool                     // an address changed since the last save that worked
+	turns   map[string]chan struct{} // full while the target is looked up: one lookup of each at a time
 }
 
 func newSafeSearch(path string, logf func(format string, args ...any)) *safeSearch {
 	s := &safeSearch{path: path, logf: logf, kick: make(chan struct{}, 1), slow: make(chan string, 16),
-		addrs: map[string]safeSearchAddrs{}, asking: map[string]bool{}}
+		addrs: map[string]safeSearchAddrs{}, turns: map[string]chan struct{}{}}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) { // "" too
 		return s
@@ -104,7 +104,14 @@ func (s *safeSearch) run(ctx context.Context, targets func() []string, ask forwa
 			case <-ctx.Done():
 				return
 			case target := <-s.slow:
+				turn := s.turn(target)
+				select {
+				case turn <- struct{}{}:
+				default: // it is being looked up
+					continue
+				}
 				late.Go(func() {
+					defer func() { <-turn }()
 					ctx, cancel := context.WithCancel(ctx) // not a deadline, which would count against the server's health
 					defer cancel()
 					defer time.AfterFunc(safeSearchLateFor, cancel).Stop()
@@ -129,21 +136,27 @@ func (s *safeSearch) refresh(ctx context.Context, targets []string, ask forwarde
 	s.refreshing.Lock()
 	defer s.refreshing.Unlock()
 	for _, target := range targets {
+		turn := s.turn(target)
+		turn <- struct{}{} // after a late lookup, which may have had too little time
 		s.update(ctx, target, ask)
+		<-turn
 	}
 	s.save()
 }
 
-// update resolves target's A and AAAA through ask, unless that is under way. A target that gives neither keeps both; one that gives one of
-// them loses the other when it answers that it has none.
-func (s *safeSearch) update(ctx context.Context, target string, ask forwarder) {
+// turn is what a lookup of target holds.
+func (s *safeSearch) turn(target string) chan struct{} {
 	s.mu.Lock()
-	busy := s.asking[target]
-	s.asking[target] = true
-	s.mu.Unlock()
-	if busy {
-		return
+	defer s.mu.Unlock()
+	if s.turns[target] == nil {
+		s.turns[target] = make(chan struct{}, 1)
 	}
+	return s.turns[target]
+}
+
+// update resolves target's A and AAAA through ask, for a caller that has its turn. A target that gives neither keeps both; one that gives
+// one of them loses the other when it answers that it has none.
+func (s *safeSearch) update(ctx context.Context, target string, ask forwarder) {
 	var v4, v6 netip.Addr
 	var answered4, answered6 bool
 	var both sync.WaitGroup
@@ -152,7 +165,6 @@ func (s *safeSearch) update(ctx context.Context, target string, ask forwarder) {
 	both.Wait()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.asking, target)
 	if !v4.IsValid() && !v6.IsValid() {
 		return
 	}
