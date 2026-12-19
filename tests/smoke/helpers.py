@@ -4074,6 +4074,32 @@ def pfb_config_digest(vm: SmokeVM, *, timeout: float = 30.0) -> str:
 
 
 _BOOTTIME_SYSCTL = "sysctl -n kern.boottime"
+_BOOT_FAILED_MARK = "/sbin/zfs get -H -o value pfsense:failed /"
+
+
+def _wait_boot_ended(vm: SmokeVM, *, timeout: float) -> None:
+    """Block until a reboot starts the same boot environment again (issue #5051).
+
+    pfSense Plus marks the running boot environment ``pfsense:failed=yes`` at the start of its boot. A SIGTERM before
+    ``/etc/pfSense-rc`` has ended, which is what a reboot sends, makes it activate the previous boot environment. It
+    drops that handler and then the mark, after the package start: later than ``/var/run/booting`` and the web port.
+    ``bectl list`` does not tell the two states apart. pfSense CE has no such mark.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            mark = vm.ssh(_BOOT_FAILED_MARK, timeout=15.0)
+            last = f"rc={mark.returncode} stdout={mark.stdout!r} stderr={mark.stderr!r}"
+            if mark.returncode == 0 and mark.stdout.strip() != "yes":
+                return
+        except subprocess.TimeoutExpired as exc:
+            last = str(exc)
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"stuck/environment: reboot_vm: the guest's boot has not ended before the salvage cap "
+                f"({timeout:.0f}s): a reboot now would start the previous boot environment; pfsense:failed {last}"
+            )
+        time.sleep(1.0)
 
 
 def reboot_vm(
@@ -4083,7 +4109,7 @@ def reboot_vm(
     require_pkg_metadata: bool = False,
     wait_unbound: bool = True,
 ) -> None:
-    """Reboot, observe the guest go offline, then a new ``kern.boottime``, then await full readiness.
+    """Let the current boot end, reboot, observe the guest go offline and a new ``kern.boottime``, then await readiness.
 
     Offline, a changed ``kern.boottime`` and readiness are the events, in that order; ``timeout`` supplies independent
     salvage caps for the reboot (offline, then the new boot) and for the readiness gate. No duration is asserted, and
@@ -4115,6 +4141,8 @@ def reboot_vm(
             f"stdout={before_read.stdout!r} stderr={before_read.stderr!r}) -- refusing to reboot "
             "without the before-side of the proof"
         )
+
+    _wait_boot_ended(vm, timeout=timeout)
 
     # Issue the reboot; it drops (or hangs) our SSH connection, so a non-zero/dropped/hung result is EXPECTED. Whether
     # the guest really went down is the next loop's question, not this call's.
@@ -4594,7 +4622,7 @@ def wait_boot_complete(
 ) -> None:
     """Block until pfSense has finished booting and, when requested, metadata has settled.
 
-    pfSense's rc removes ``/var/run/booting`` only at the very END of bootup -- AFTER
+    pfSense's rc removes ``/var/run/booting`` late in bootup, before the package start -- AFTER
     the web port (which ``wait_ready.sh`` keys on) already answers. So a fast box can
     reach "ready" and run a pfBlockerNG update while ``is_platform_booting()`` is still
     true, and pfBlockerNG ABORTS every sync during boot ("Sync terminated during boot
