@@ -823,8 +823,20 @@ def convert_geoip_through_core(vm: SmokeVM, *, timeout: float = 120.0) -> None:
     missing data never makes it run. Core is stopped, extra:dcc is dropped from its scheduler state (an Extra that never
     completed is due) and ``geoip.update`` is set (it converts even over existing lists), then Core starts again and a
     retry Update runs: the quarter-hour evaluation plans the due Extras, a manual Update none. The apply that ends
-    it renders the GeoIP pages from Core's new catalog.
+    it renders the GeoIP pages from Core's new catalog. Core skips a retry Update while pfBlockerNG is disabled (#4563),
+    so the package is on until the Update ends, then as it was.
     """
+    enable_path = f"{CFG_GLOBAL}/enable_cb"
+    enabled = config_get_state(vm, enable_path)
+    set_package_enabled(vm, True, timeout=timeout)
+    try:
+        _convert_geoip_through_core(vm, timeout=timeout)
+    finally:
+        config_restore_state(vm, enable_path, enabled, timeout=timeout)
+
+
+def _convert_geoip_through_core(vm: SmokeVM, *, timeout: float) -> None:
+    """:func:`convert_geoip_through_core` with the package on."""
     old_pid = vm.ssh("/bin/cat", "/var/run/pfb_core.pid", timeout=timeout).stdout.strip()
     stop = vm.ssh(PFB_CORE_RC, "stop", timeout=timeout)
     if stop.returncode != 0:

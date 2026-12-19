@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from .. import helpers
+from ..ha_policy import APPLY_BANNER
 from .test_functional import SAVE_TIMEOUT, UPDATE_PAGE
 
 if TYPE_CHECKING:
@@ -27,8 +28,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.ui_e2e
 
-# The line a finished pass logs last (pfblockerng_apply.inc); it reaches the page through Core's update.log.
-END_LINE = "UPDATE PROCESS ENDED"
 # Generous salvage caps, never assertions: an expiry is a stuck run (stuck/environment), not a verdict.
 HELD_SALVAGE_S = 90.0
 FINISH_SALVAGE_S = 300.0
@@ -123,7 +122,7 @@ def _run_now(webui: WebUI, scope: str = "dnsbl", force: str = "none") -> str:
 def test_run_now_is_followed_to_its_end_and_a_second_run_is_refused(
     smoke_vm: helpers.SmokeVM, webui: WebUI, held_update: tuple[str, str]
 ) -> None:
-    """Run Now starts Core's Update; the poll shows it running, then its end line; a second Run Now is refused.
+    """Run Now starts Core's Update; the poll shows it running, then its apply; a second Run Now is refused.
 
     Scenario:
       Given no Update is running and a pre-update hook holds the next one,
@@ -136,8 +135,8 @@ def test_run_now_is_followed_to_its_end_and_a_second_run_is_refused(
         "An Update is running." (Core's conflict) -- and the first Update is still the one running;
 
       When the hold is released and the poll follows its cursor until Core reports done and the log is drained,
-      Then the log (read in cursor order, each ``next`` sent back as ``after``) holds the update's end line, the
-        Update's result is success and no Update runs.
+      Then the log (read in cursor order, each ``next`` sent back as ``after``) holds the section the apply
+        writes after the hold, the Update's result is success and no Update runs.
 
     Fail-before: the page dispatched a detached ``pfb_trigger`` and tailed a run log by byte offset, so the poll
     endpoint answered no ``update`` object and a second Run Now was skipped by a process-table scan.
@@ -185,9 +184,9 @@ def test_run_now_is_followed_to_its_end_and_a_second_run_is_refused(
         return last["done"] and last["log"] == ""
 
     helpers.wait_until(drained, timeout=FINISH_SALVAGE_S, interval=1.0)
-    assert END_LINE in log, (
-        f"the Update's end line never reached the poll\n"
-        f"  expected to contain: {END_LINE!r}\n"
+    assert APPLY_BANNER in log, (
+        f"what the Update logged after the hold never reached the poll\n"
+        f"  expected to contain: {APPLY_BANNER!r}\n"
         f"  actual tail: {log[-600:]!r}"
     )
     assert last["running"] is False

@@ -1,4 +1,4 @@
-"""Tier-B proof that TOP1M auth changes retain active data."""
+"""Tier-B proof that a TOP1M token save leaves Core's TOP1M files alone."""
 
 from __future__ import annotations
 
@@ -8,10 +8,7 @@ import pytest
 
 from .. import helpers
 from .test_dnsbl_top1m_retention import (
-    ACTIVE_TOP1M_FILES,
     DNSBL_PAGE,
-    TOP1M_BASE,
-    TOP1M_FILES,
     TOP1M_PROVIDER_CFG,
     _detector_fixture,
     _restore_guest_files,
@@ -28,10 +25,8 @@ pytestmark = pytest.mark.ui_e2e
 TOP1M_TOKEN_CFG = "installedpackages/pfblockerngdnsblsettings/config/0/top1m_token"
 
 
-def test_dnsbl_top1m_token_save_retains_active_files_and_invalidates_baseline(
-    webui: WebUI, smoke_vm: helpers.SmokeVM
-) -> None:
-    """Replacing Cloudflare auth keeps active bytes and drops stale detector state."""
+def test_dnsbl_top1m_token_save_leaves_cores_top1m_files_alone(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Replacing the Cloudflare token leaves every TOP1M file in Core's folder as it was (issue #4450)."""
     vm = smoke_vm
     original = _snapshot_guest_files(vm)
     old_token = "issue1542OldTokenA"
@@ -47,16 +42,7 @@ def test_dnsbl_top1m_token_save_retains_active_files_and_invalidates_baseline(
         assert helpers.config_get(vm, TOP1M_PROVIDER_CFG) == "cloudflare"
         assert helpers.config_get(vm, TOP1M_TOKEN_CFG) == old_token
 
-        seeded = {
-            f"{helpers.PFB_COREDBDIR}/top-1m.csv": "1,active.example\n",
-            f"{helpers.PFB_COREDBDIR}/pfbalexawhitelist.txt": "active.example\n",
-            f"{TOP1M_BASE}.orig": "1,active.example\n",
-            f"{TOP1M_BASE}.xxhash128": "0123456789abcdef0123456789abcdef\n",
-            f"{TOP1M_BASE}.md5": "fedcba9876543210fedcba9876543210\n",
-            f"{TOP1M_BASE}.source": '{"provider":"cloudflare"}\n',
-            f"{TOP1M_BASE}.orig.etag": '"top1m-cloudflare"\n',
-            f"{TOP1M_BASE}.orig.lastmod": "1700000000\n",
-        }
+        seeded = _detector_fixture("cloudflare")
         for path, content in seeded.items():
             _write_guest_file(vm, path, content)
 
@@ -65,14 +51,8 @@ def test_dnsbl_top1m_token_save_retains_active_files_and_invalidates_baseline(
         assert helpers.config_get(vm, TOP1M_TOKEN_CFG) == new_token
         assert new_token not in response.text, "TOP1M token was echoed into the rendered page"
 
-        for path in ACTIVE_TOP1M_FILES:
-            assert helpers.read_log_file(vm, path) == seeded[path], (
-                f"TOP1M bytes changed after auth save at {path}; active data must remain until replacement"
-            )
-        for path in TOP1M_FILES[2:]:
-            assert vm.ssh("test", "-e", path).returncode != 0, (
-                f"TOP1M detector sidecar {path} survived auth identity change"
-            )
+        for path, content in seeded.items():
+            assert helpers.read_log_file(vm, path) == content, f"{path} changed by a token save"
     finally:
         _restore_guest_files(vm, original)
 

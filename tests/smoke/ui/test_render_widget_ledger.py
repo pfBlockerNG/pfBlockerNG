@@ -565,8 +565,8 @@ def test_get_failed_names_the_feed_or_set_of_each_core_issue(
 
 
 # --------------------------------------------------------------------------- #
-# pfB-DNS row (issue #3588) -- config-only: the Resolver is not moved, so the
-# status is "Not in use" and the row's colours do not depend on a running proxy.
+# pfB-DNS row (issue #3588) -- config-only: the Resolver is disabled in the config, so
+# the status is "Not in use" and the row's colours do not depend on a running proxy.
 # --------------------------------------------------------------------------- #
 
 _DNS_ANCHORS = [f"PFBDNSSTATUS_{key}" for key in ("service", "plain", "dot", "doh", "doq")]
@@ -589,7 +589,7 @@ def test_pfb_dns_row_shows_only_while_pfb_dns_is_on(
 ) -> None:
     """The pfB-DNS status row sits above the IP row while pfB-DNS is on, and is absent (page and poll) while off.
 
-    Off first, so the on assertions prove the toggle CAUSED the row. On with the Resolver not moved: the
+    Off first, so the on assertions prove the toggle CAUSED the row. On with the Resolver disabled: the
     service icon is yellow ("Not in use"), plain DNS (always on with pfB-DNS) yellow, DoT, DoH and DoQ (their toggles
     off) red, and the poll carries the same five anchors in the same order.
     """
@@ -598,7 +598,9 @@ def test_pfb_dns_row_shows_only_while_pfb_dns_is_on(
     # A stored interface makes the stored transport toggles authoritative (else the Resolver's settings seed them)
     settings = {"pfb_dns_interface": "lan", "pfb_dns_dot": "", "pfb_dns_doh": "", "pfb_dns_doq": ""}
     originals = {key: helpers.config_get_state(vm, helpers.dns_config_path(key)) for key in [*settings, "pfb_dns"]}
+    resolver = helpers.config_get_state(vm, "unbound/enable")
     try:
+        helpers.config_restore_state(vm, "unbound/enable", (False, ""))
         for key, value in settings.items():
             helpers.config_set(vm, helpers.dns_config_path(key), value)
         helpers.config_set(vm, CFG_PFB_DNS, "")
@@ -636,5 +638,6 @@ def test_pfb_dns_row_shows_only_while_pfb_dns_is_on(
         assert lines[0].split("||")[1] == ICON_YELLOW
         assert lines[0].split("||")[2].startswith("Not in use: ")
     finally:
+        helpers.config_restore_state(vm, "unbound/enable", resolver)
         for key, state in originals.items():
             helpers.config_restore_state(vm, helpers.dns_config_path(key), state)

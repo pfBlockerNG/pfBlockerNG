@@ -171,7 +171,7 @@ def _save_payload(**fields: str) -> dict[str, str]:
         "blacklist_lang": "EN",
         "blacklist_selected": PROVIDER_XML,
         "blacklist_freq": "Never",
-        "blacklist_logging": "enabled",
+        "blacklist_logging": "disabled_log",
         "save": "save",
     }
     base.update(fields)
@@ -210,20 +210,21 @@ def test_blacklist_logging_select_toggles_both_ways(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """``blacklist_logging`` stores 'enabled' and 'disabled' -- both save-path arms.
+    """``blacklist_logging`` stores 'disabled_log' and 'disabled': a valid key is stored verbatim.
 
-    Options include ``enabled`` and ``disabled``. A valid key is stored verbatim.
     True transition: assert the original, flip to the OTHER value (assert), flip
     back (assert), restore the exact original.
     """
     vm = smoke_vm
     existed = _config_path_exists(vm, CFG_LOGGING)
     original = helpers.config_get(vm, CFG_LOGGING)
-    assert original in ("", "default", "enabled", "disabled"), f"unexpected blacklist_logging baseline {original!r}"
+    assert original in ("", "default", "disabled_log", "disabled"), (
+        f"unexpected blacklist_logging baseline {original!r}"
+    )
     # Flip between the two stored tokens this test owns; any other original (absent,
-    # 'default') starts from 'enabled'. The exact original is restored in `finally`.
-    baseline = original if original in ("enabled", "disabled") else "enabled"
-    other = "disabled" if baseline == "enabled" else "enabled"
+    # 'default') starts from 'disabled_log'. The exact original is restored in `finally`.
+    baseline = original if original in ("disabled_log", "disabled") else "disabled_log"
+    other = "disabled" if baseline == "disabled_log" else "disabled_log"
     try:
         # Flip to the other value.
         _direct_post(webui, _save_payload(blacklist_logging=other))

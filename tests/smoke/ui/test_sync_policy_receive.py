@@ -54,6 +54,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from .. import helpers
+from ..ha_policy import APPLY_BANNER
 from .conftest import _redact_values_from_env
 from .test_sync import CFG_SYNC, _seed_sync
 from .test_sync_status_panels import (
@@ -97,8 +98,6 @@ GATE_PATH = "installedpackages/pfblockerngsync/config/0/syncscope"
 V4_LISTS = "installedpackages/pfblockernglistsv4/config"
 CROWDSEC = "installedpackages/pfblockerngcrowdsec/config/0"
 CROWDSEC_PAGE = "/pfblockerng/pfblockerng_crowdsec.php"
-# Written once per pass by sync_package_pfblockerng(); with cron inhibited, nothing else prints it.
-APPLY_BANNER = "UPDATE PROCESS START"
 # Salvage cap for the receive-triggered apply (an update pass + filter reload), never an assertion.
 SETTLE_TIMEOUT = 300.0
 MEMBER_TIMEOUT = 60.0  # the apply's own filter reload is detached; the table fills a few seconds after the pass ends

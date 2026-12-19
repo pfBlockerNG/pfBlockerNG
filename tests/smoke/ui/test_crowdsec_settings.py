@@ -8,7 +8,7 @@ Marker ``ui_e2e``: a new page, driven through the real webConfigurator form (CSR
   settings when the save returns (never the key) and runs the bouncer with pfBlockerNG on, the CrowdSec enable on and a
   key; turning it off has Core stop it, and an empty key field keeps the stored key. pfBlockerNG's master enable off
   keeps it off.
-* Issue #4139: the save marks no pending changes (it syncs at once, as the General save does), and the General save of
+* Issues #4139, #3977: the save starts the Update that applies it, which leaves nothing pending, and the General save of
   pfBlockerNG's master enable has Core stop the bouncer, without an Update.
 """
 
@@ -42,7 +42,6 @@ SECTION = "installedpackages/pfblockerngcrowdsec/config/0"
 MASTER = f"{helpers.CFG_GLOBAL}/enable_cb"
 GENERAL = "/pfblockerng/pfblockerng_general.php"
 IP_PAGE = "/pfblockerng/pfblockerng_ip.php"
-PENDING = "/usr/local/etc/pfb_pending_changes"
 IP_SPOA_LISTEN = "installedpackages/pfblockerngipsettings/config/0/spoa_listen"
 IP_SPOA_ENABLE = "installedpackages/pfblockerngipsettings/config/0/spoa_enable"
 # An address nothing answers on (RFC 5737): the bouncer runs and retries its first pull, which is all this test needs.
@@ -230,17 +229,30 @@ def test_with_pfblockerng_off_the_save_stores_the_settings_but_starts_nothing(
     assert not _running(vm), "pfBlockerNG off: Core runs no bouncer"
 
 
+def _pending(vm: helpers.SmokeVM) -> bool:
+    """``pfb_pending_changes()``: the marker file stays after an apply (#3481), so its presence says nothing."""
+    result = helpers.php_eval(
+        vm,
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\npfb_global();\n"
+        "echo '<<<PENDING=' . (pfb_pending_changes() ? 'yes' : 'no') . '>>>';",
+    )
+    found = re.search(r"<<<PENDING=(yes|no)>>>", result.stdout)
+    assert found, f"pfb_pending_changes() printed no answer: {result.stdout!r} {result.stderr!r}"
+    return found.group(1) == "yes"
+
+
 def test_a_policy_save_leaves_nothing_pending(webui: WebUI, crowdsec: helpers.SmokeVM) -> None:
+    """The save starts an ``apply`` Update (#3977), and once that has ended no change waits for another one."""
     vm = crowdsec
     helpers.set_package_enabled(vm, True)
-    vm.ssh("/bin/rm", "-f", PENDING)
-    assert vm.ssh("/bin/sh", "-c", f"test -e {PENDING}").returncode != 0, "before-state: nothing is pending"
+    before = helpers.core_update_view(vm)["update"]
 
     _save(webui, {"enable": "on", "lapi_url": LAPI, "api_key": f"smoke4139-{uuid.uuid4().hex}"})
 
     assert helpers.config_get(vm, f"{SECTION}/enable") == "on", "vacuity guard: a policy setting changed"
-    pending = vm.ssh("/bin/sh", "-c", f"test -e {PENDING}").returncode == 0
-    assert not pending, "the save syncs at once: nothing waits for an Update"
+    update = helpers.await_core_update_end(vm, before=before)["update"]
+    assert (update["trigger"], update["result"]) == ("apply", "success"), f"the save's Update is {update}"
+    assert not _pending(vm), "the save's own Update applied it: nothing waits for another"
 
 
 def test_turning_pfblockerng_off_on_the_general_page_stops_the_bouncer_at_once(
