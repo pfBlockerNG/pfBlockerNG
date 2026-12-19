@@ -58,8 +58,8 @@ func TestTheRangeWidthOfARuleIsBoundedBeforeParsing(t *testing.T) {
 
 // What RE2 walks is counted: each rune of a class's ranges and single runes inside the fold span, in a negated class too,
 // and the runes of a Perl (`\w`) or POSIX (`[:alpha:]`) class; outside a class, each literal rune whose case folds to
-// another, written or escaped or quoted by \Q...\E, twice (RE2 merges an alternation of such runes into a class it folds
-// rune by rune, at about twice the cost of a range's rune). What it does not walk is not: a range that holds the whole fold span (RE2 keeps it as it is), the part of a range
+// another, written or escaped or quoted by \Q...\E, three times (RE2 merges an alternation of such runes into a class it
+// folds rune by rune, at about three times the cost of a range's rune). What it does not walk is not: a range that holds the whole fold span (RE2 keeps it as it is), the part of a range
 // outside the span, a Unicode class escape (bounded on its own), and a rune with no case fold.
 func TestTheRangeWidthCountsWhatRE2Walks(t *testing.T) {
 	for pattern, want := range map[string]int{
@@ -67,8 +67,8 @@ func TestTheRangeWidthCountsWhatRE2Walks(t *testing.T) {
 		`[\x{1E944}-\x{10FFFF}]`:        0,
 		`[\x{0}-\x{40}]`:                0,
 		`[\x{0}-\x{41}]`:                1,
-		`\[a-z\]`:                       4,
-		`\Q[a-z]\E`:                     4,
+		`\[a-z\]`:                       6,
+		`\Q[a-z]\E`:                     6,
 		`[a-z]`:                         26,
 		`[^a-z]`:                        26,
 		`[]a-c]`:                        4,
@@ -84,9 +84,9 @@ func TestTheRangeWidthCountsWhatRE2Walks(t *testing.T) {
 		`[а-яё]`:                        33,
 		`[\x{4E00}-\x{9FFF}]`:           0x9FFF - 0x4E00 + 1,
 		"[" + foldSpanRange + "]":       0x1E942 - 0x42 + 1,
-		`a[b]c\Q[x-z]`:                  9,
-		`(?:[a-c]|[d-f])\.[0-9]{2,}x`:   8,
-		`^ads?[0-9]*\.(?:example|test)`: 28,
+		`a[b]c\Q[x-z]`:                  13,
+		`(?:[a-c]|[d-f])\.[0-9]{2,}x`:   9,
+		`^ads?[0-9]*\.(?:example|test)`: 42,
 		`[\x{41}-\x{1E943}]`:            0,
 		`[\x{40}-\x{1E943}]`:            0,
 		`[\x{41}-\x{1E942}]`:            0x1E942 - 0x41 + 1,
@@ -95,7 +95,7 @@ func TestTheRangeWidthCountsWhatRE2Walks(t *testing.T) {
 		`[\x{40}]`:                      0,
 		`[\x{1E943}]`:                   1,
 		`[\x{1E944}]`:                   0,
-		`\x41\101\pL\p{Greek}\b\d-1`:    4,
+		`\x41\101\pL\p{Greek}\b\d-1`:    6,
 	} {
 		if got := rangeWidth(pattern); got != want {
 			t.Errorf("rangeWidth(%s) = %d; want %d", pattern, got, want)
@@ -125,10 +125,10 @@ func TestAFeedOfWideRangeRulesIsJudgedQuickly(t *testing.T) {
 
 // Outside a class, RE2 folds each literal rune: an alternation of single runes is merged into a class folded rune by rune,
 // and a literal repeated no times is parsed whole before it simplifies away. Both compile to almost nothing, so only the
-// count of folding runes bounds them. A literal letter counts twice, as its parse costs about twice a range's rune: 32,768
-// letters are served, and one more is refused, for its size, before parsing.
+// count of folding runes bounds them. A literal letter counts three times, as its parse costs about three times a range's
+// rune: 21,845 letters are served, and one more is refused, for its size, before parsing.
 func TestLiteralRunesCountTowardTheRangeWidth(t *testing.T) {
-	at := REGEX_MAX_RANGE_WIDTH / 2
+	at := REGEX_MAX_RANGE_WIDTH / 3
 	if _, err := Compile("(?:"+strings.Repeat("a", at)+"){0}", false); err != nil {
 		t.Errorf("Compile(a literal of %d letters repeated no times) = %v; want it served at the cap", at, err)
 	}
