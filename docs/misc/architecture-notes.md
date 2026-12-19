@@ -106,8 +106,8 @@ below).
 Core's `isABPRuleLine()` (`go/pfb_core/feedparse`, ported from PHP's `pfb_dnsbl_is_abp_rule_line()`), is the single
 capture guard of the feed parse, mirrored by the decider's per-line routing in `build()` (the ADR-21 `||`/`@@||` short-circuit, broadened to the
 full shape set: `||…`, `@@…`, `/regex/…$options`, and the element-hiding family
-`##`/`#@#`/`#?#`/`#%#`/`#$#`). A matching line is captured verbatim, but for a Unicode host, which
-becomes punycode (valid UTF-8 only, issue #4089), and reaches `parse_abp()`
+`##`/`#@#`/`#?#`/`#%#`/`#$#`). A matching line is captured verbatim, but for the
+Unicode host of a `||host`, `@@||host` or `.host^` rule (staged as punycode, valid UTF-8 only, issue #4089), and reaches `parse_abp()`
 regardless of which feed it sits in; the feed parse never interprets the shapes — it is a capture guard,
 not a parser, so `parse_abp()` stays the sole ABP authority. `isSkippableControlLine()`
 gives the plain path the same `''`/`!`/`[…]` comment/control skip the old ABP branch had, with a
@@ -184,7 +184,7 @@ JSON value per physical line, a compact two-string array with one of two tags.
 ["a",R]
 ```
 
-`d` carries a cleaned domain; `a` carries a verbatim ABP rule. There is no wildcard tag: the decider's build classifies
+`d` carries a cleaned domain; `a` carries an ABP rule, verbatim but for a Unicode host (punycode). There is no wildcard tag: the decider's build classifies
 each `d` row as an exact domain or a wildcard/ZONE entry. The reader (`dnsbl.ReadStaged`, `go/pfb_core/dnsbl`) also takes
 the issue #1083 objects (`{"kind":"domain","domain":D,"log":L,"feed":F,"group":G}`, `{"kind":"abp","raw":R}`) and
 rejects every other shape. The schema carries no version field, so any change must stay backwards-compatible:

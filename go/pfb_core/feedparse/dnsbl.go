@@ -15,7 +15,7 @@ type DNSBLConfig struct {
 	ICANN                        *ICANNTLDs
 }
 
-// DNSBLRow is a row of the staged feed: a domain, or a verbatim ABP rule for the decider.
+// DNSBLRow is a row of the staged feed: a domain, or an ABP rule for the decider, verbatim but for a Unicode host.
 type DNSBLRow struct {
 	ABP  bool
 	Text string
@@ -137,7 +137,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 
 	line = abpHostToASCII(line, &out)
 
-	// Any self-identifying ABP shape is staged as it is now, except a '#'-led one: a banner or a generic element-hiding rule
+	// Any self-identifying ABP shape is staged without further change, except a '#'-led one: a banner or a generic element-hiding rule
 	// the decider ignores and the store refuses (issue #4468).
 	if !strings.HasPrefix(line, "#") && isABPRuleLine(line) {
 		out.Rows = []DNSBLRow{{ABP: true, Text: rowText(line)}}

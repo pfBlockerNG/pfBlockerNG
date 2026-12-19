@@ -113,7 +113,7 @@ per-feed state (CSV detection, reverse format, the hpHosts end marker) carried b
   collects no `0.0.0.0`; the old path collected it (`old_expect`). Loopback (`::1`, `127.0.0.0/8`) is still collected.
 - Owner sign-off (2026-12-19, #4089): the Unicode host of a `||host`, `@@||host` or `.host^` rule is staged as punycode, as the
   decider takes ASCII names only; the old path staged the rule as written (`old_expect`) and the decider dropped it. Valid
-  UTF-8 only: a rule in another encoding stays as it is.
+  UTF-8 only: a host in another encoding is not converted.
 - Known limits of the ABP regex-IP gate (RE2 stands in for PCRE): a possessive quantifier (`*+`, `++`) in an octet pattern
   is refused by Core and accepted by PCRE; `{,n}` is read as `{0,n}`, which is PCRE2 >= 10.43 (probed on 10.46); an older
   PCRE2 may read it differently.

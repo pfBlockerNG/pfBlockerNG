@@ -97,25 +97,27 @@ func isABPRuleLine(line string) bool {
 	return false
 }
 
-// abpHostRE cuts a '||host', '@@||host' or '.host^' rule into its marker, its host and the rest, where the decider does.
+// abpHostRE cuts a '||host', '@@||host' or '.host^' rule into its marker, its host and the rest. The host ends at
+// the first '^' or '$', as in the decider's parseAbp().
 var abpHostRE = regexp.MustCompile(`(?s)^((?:@@)?\|\||\.)([^^$]+)(.*)$`)
 
 // abpHostToASCII is the rule with its Unicode host as punycode, the only form the decider takes (issue #4089). Any other
 // line, and a rule whose host is not valid UTF-8 or does not convert to a domain, is returned as it is.
 func abpHostToASCII(line string, out *DNSBLLine) string {
-	if ctypePrint(line) {
+	if ctypePrint(line) { // nearly every line: skip the regexp
 		return line
 	}
 	m := abpHostRE.FindStringSubmatch(line)
-	if m == nil || ctypePrint(m[2]) || m[1] == "." && !strings.HasPrefix(m[3], "^") {
+	if m == nil || ctypePrint(m[2]) {
 		return line
 	}
 	ascii := idnToASCIIWildcard(m[2])
-	if !domainOK(ascii) {
+	rule := m[1] + ascii + m[3]
+	if !domainOK(ascii) || !isABPRuleLine(rule) {
 		return line
 	}
 	out.Messages = append(out.Messages, "\n  IDN converted: [ "+m[2]+" ]\t [ "+ascii+" ]")
-	return m[1] + ascii + m[3]
+	return rule
 }
 
 var (
