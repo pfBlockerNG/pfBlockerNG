@@ -37,6 +37,13 @@ final class BlacklistDownloadNameTest extends TestCase
 			['masterfile.tar.gz', null],
 			['mastercat.tar', null],
 			['pfb_filter_reload_owed.tar.gz', null],
+			['ip_unlock.tar.gz', null],
+			['dnsbl_unlock.tar', null],
+			['DNSBL_Unlock.tar.gz', null],
+			['dnsbl_unlock.data.tar.gz', null],
+			['pfb_debug.tar.gz', null],
+			['pfb_continent.tar.gz', null],
+			['pfb_states.tar', null],
 			['ut1.tar.tar.gz', null],
 			['ut1', null],
 			['/var/db/pfblockerng/../../tmp/ut1.tar.gz', 'ut1'],
@@ -77,6 +84,24 @@ final class BlacklistDownloadNameTest extends TestCase
 			$arms++;
 		}
 		$this->assertSame(2, $arms, 'the gzip and the uncompressed arms each rename the download');
+	}
+
+	/**
+	 * The work files kept in the database folder under fixed names are one list: the legacy /tmp
+	 * sweep and the category check read the same constant, so a name added to one is refused by both.
+	 */
+	public function testTheCategoryCheckAndTheLegacySweepShareOneWorkFileList(): void
+	{
+		$src = self::source('/src/usr/local/pkg/pfblockerng/pfblockerng.inc');
+
+		$this->assertMatchesRegularExpression('/^const PFB_DBDIR_WORK_FILES = array\(/m', $src);
+		$this->assertStringContainsString('foreach (PFB_DBDIR_WORK_FILES as $name) {', $src, 'the legacy sweep reads the shared list');
+		$this->assertSame(1, substr_count($src, "'ip_unlock', 'dnsbl_unlock', 'dnsbl_unlock.data'"), 'no second hand-kept copy of the list');
+		$start = strpos($src, 'function pfb_blacklist_category_name(');
+		$this->assertNotFalse($start);
+		$end = strpos($src, "\n}\n", $start);
+		$this->assertNotFalse($end);
+		$this->assertStringContainsString('PFB_DBDIR_WORK_FILES', substr($src, $start, $end - $start), 'the category check refuses the shared list');
 	}
 
 	public function testDownloadIsNamedAfterTheProviderIdForEveryProvider(): void
