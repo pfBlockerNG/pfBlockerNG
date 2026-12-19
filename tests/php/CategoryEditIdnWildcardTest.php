@@ -23,6 +23,8 @@ final class CategoryEditIdnWildcardTest extends TestCase
 {
 	private static string $region;
 
+	private static string $ingest;
+
 	private array $savedPost = [];
 
 	public static function setUpBeforeClass(): void
@@ -43,6 +45,10 @@ final class CategoryEditIdnWildcardTest extends TestCase
 			throw new RuntimeException('test bootstrap: IDN conversion disappeared from custom-list region');
 		}
 		self::$region = $m[1];
+		if (!preg_match('/\$_POST\[\x27custom\x27\] = pfb_sanitize_text_area\([^;]*\);/', $src, $m)) {
+			throw new RuntimeException('test bootstrap: custom-list ingestion statement not found');
+		}
+		self::$ingest = $m[0];
 	}
 
 	protected function setUp(): void
@@ -62,7 +68,7 @@ final class CategoryEditIdnWildcardTest extends TestCase
 	 * pfSense's PHP runs under the C locale (high bytes non-printable), so pin
 	 * that to make the conversion deterministic on any host.
 	 */
-	private function validateRow(string $gtype, string $row, string $whoisConvert = ''): array
+	private function validateRow(string $gtype, string $row, string $whoisConvert = '', bool $ingest = FALSE): array
 	{
 		$_POST = ['custom' => $row, 'whois_convert' => $whoisConvert];
 		$input_errors = array();
@@ -70,6 +76,9 @@ final class CategoryEditIdnWildcardTest extends TestCase
 		$prev = setlocale(LC_CTYPE, '0');
 		setlocale(LC_CTYPE, 'C');
 		try {
+			if ($ingest) {
+				eval(self::$ingest);
+			}
 			eval(self::$region);
 		} finally {
 			setlocale(LC_CTYPE, $prev);
@@ -120,5 +129,23 @@ final class CategoryEditIdnWildcardTest extends TestCase
 			['Customlist: Invalid Domain name entry: [ ..example.com ]'],
 			$this->validateRow('dnsbl', '..example.com')
 		);
+	}
+
+	/**
+	 * Scenario: a posted custom list holds one row with a NUL byte between two valid rows.
+	 * Given the page's own custom-list ingestion statement and its validator,
+	 * when the list is saved,
+	 * then the NUL row is dropped whole, the other rows are kept unchanged, and no error is raised.
+	 */
+	public function testNulRowIsDroppedAtIngestionForDnsbl(): void
+	{
+		$this->assertSame([], $this->validateRow('dnsbl', "good.example\nb\xC3\xBC\0cher.de\nok.example", '', TRUE));
+		$this->assertSame("good.example\nok.example", $_POST['custom']);
+	}
+
+	public function testNulRowIsDroppedAtIngestionForIpv4Whois(): void
+	{
+		$this->assertSame([], $this->validateRow('ipv4', "good.example\nb\xC3\xBC\0cher.de\nok.example", 'on', TRUE));
+		$this->assertSame("good.example\nok.example", $_POST['custom']);
 	}
 }

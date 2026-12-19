@@ -23,7 +23,13 @@ final class PfbSanitizeTextTest extends TestCase
 
 	public function testSanitizeTextRemovesC0ControlChars(): void
 	{
-		$this->assertSame('hello', pfb_sanitize_text("h\x00e\x1Bl\x07lo"));
+		$this->assertSame('hello', pfb_sanitize_text("he\x1Bl\x07lo"));
+	}
+
+	public function testSanitizeTextFailsClosedOnNul(): void
+	{
+		$this->assertSame('', pfb_sanitize_text("h\x00ello"));
+		$this->assertSame('', pfb_sanitize_text("\x00"));
 	}
 
 	public function testSanitizeTextRemovesEscButKeepsPrintableRemainder(): void
@@ -228,7 +234,7 @@ final class PfbSanitizeTextTest extends TestCase
 		// A pathological run of control chars must not blow up the alternation
 		// pattern (JIT stack exhaustion -> NULL -> whole blob wiped to '').
 		$in = "keep\n" . str_repeat("\x00", 20000) . "\nalso";
-		$this->assertSame("keep\n\nalso", pfb_sanitize_text_area($in));
+		$this->assertSame("keep\nalso", pfb_sanitize_text_area($in));
 	}
 
 	public function testSanitizeTextAreaSurvivesHugeSpaceRunMidLine(): void
@@ -305,5 +311,16 @@ final class PfbSanitizeTextTest extends TestCase
 			"pfb_text_area_decode(NULL) must emit zero diagnostics, got:\n" . implode("\n", $diagnostics)
 		);
 		$this->assertSame('', $result);
+	}
+
+	public function testSanitizeTextAreaDropsNulRowKeepsOthers(): void
+	{
+		$this->assertSame("ok\nb\xC3\xBCcher", pfb_sanitize_text_area("ok\nb\xFC\0cher\nb\xFCcher"));
+	}
+
+	public function testNulRowDropHonoursCrSeparators(): void
+	{
+		$this->assertSame("keep\nok", pfb_sanitize_text_area("keep\rba\0d\rok"));
+		$this->assertSame("keep\nok", pfb_sanitize_text_area("keep\r\nba\0d\r\nok"));
 	}
 }

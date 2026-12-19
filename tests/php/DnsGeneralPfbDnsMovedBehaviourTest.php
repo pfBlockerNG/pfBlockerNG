@@ -75,9 +75,9 @@ final class DnsGeneralPfbDnsMovedBehaviourTest extends TestCase
 		// Given a pfB-DNS post whose ports, trusted front ends and DNS Name carry control characters
 		$_POST = [
 			'save' => 'Save DNS settings',
-			'pfb_dns_dot_port' => "853\x1b", 'pfb_dns_dot_port6' => "\x00", 'pfb_dns_doh_port' => "\t4443 ",
+			'pfb_dns_dot_port' => "853\x1b", 'pfb_dns_dot_port6' => "8\x0053", 'pfb_dns_doh_port' => "\t4443 ",
 			'pfb_dns_doh_port6' => '', 'pfb_dns_doq_port' => "8853\x07", 'pfb_dns_doq_port6' => '',
-			'pfb_dns_doh_trusted' => "10.0.0.0/8\x07 192.0.2.1\x00", 'pfb_dns_name' => "fw.example.lan\x07",
+			'pfb_dns_doh_trusted' => "10.0.0.0/8\x07 192.0.2.1\x1b", 'pfb_dns_name' => "fw.example.lan\x07",
 		];
 
 		// When the save's ingestion step runs
@@ -85,7 +85,7 @@ final class DnsGeneralPfbDnsMovedBehaviourTest extends TestCase
 
 		// Then every text field is the plain text the validator expects
 		$this->assertSame('853', $_POST['pfb_dns_dot_port']);
-		$this->assertSame('', $_POST['pfb_dns_dot_port6']);
+		$this->assertSame('', $_POST['pfb_dns_dot_port6'], 'a value with a NUL byte is emptied, never stripped');
 		$this->assertSame('4443', $_POST['pfb_dns_doh_port']);
 		$this->assertSame('8853', $_POST['pfb_dns_doq_port']);
 		$this->assertSame('10.0.0.0/8 192.0.2.1', $_POST['pfb_dns_doh_trusted']);

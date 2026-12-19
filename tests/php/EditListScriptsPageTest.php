@@ -225,4 +225,45 @@ final class EditListScriptsPageTest extends TestCase
 		$this->assertSame(['Edit List Scripts', TRUE, '/pfblockerng/pfblockerng_edit_list_scripts.php'], $tabs[3]);
 		$this->assertSame([FALSE, FALSE, FALSE, TRUE], array_map(static fn (array $tab): bool => $tab[1], $tabs));
 	}
+
+	/**
+	 * Scenario: a list script is code, so a posted script holding a NUL byte is refused, not saved with that line removed.
+	 * Given Core holds the admin's ip_pre_mine.star,
+	 * When a Save posts a script whose second line holds a NUL,
+	 * Then the page names the line, Core is not asked to save, and the stored script is unchanged.
+	 */
+	public function testSaveRefusesNulContentAndLeavesTheScriptUntouched(): void
+	{
+		$this->core->scripts['ip_pre_mine.star'] = ["before\n", FALSE];
+		$state = $this->request(['pfb_els_save' => '1', 'pfb_els_cur_group' => 'ip_pre', 'pfb_els_cur_script' => 'ip_pre_mine.star',
+			'pfb_els_content' => "def transform(text, family):\n    a\0b\n    return []\n"]);
+		$this->assertCount(1, $state['errors']);
+		$this->assertStringContainsString('NUL byte on line 2', $state['errors'][0]);
+		$this->assertNull($state['redirect']);
+		$this->assertNotContains('SaveListScript', $this->core->methods(), 'a refused save asks Core nothing');
+		$this->assertSame(['ip_pre_mine.star' => "before\n"], $this->stored());
+		$this->assertSame("def transform(text, family):\n    return []\n", $state['content'], 'the editor buffer is the row-dropped view');
+	}
+
+	public function testSaveNamesEveryLineHoldingANul(): void
+	{
+		$this->core->scripts['ip_pre_mine.star'] = ["before\n", FALSE];
+		$state = $this->request(['pfb_els_save' => '1', 'pfb_els_cur_group' => 'ip_pre', 'pfb_els_cur_script' => 'ip_pre_mine.star',
+			'pfb_els_content' => "a\0\nok\r\nb\0\n"]);
+		$this->assertStringContainsString('NUL bytes on lines 1, 3', implode("\n", $state['errors']));
+		$this->assertSame(['ip_pre_mine.star' => "before\n"], $this->stored());
+	}
+
+	public function testAFailedCreateOrDeleteWithANulInTheBufferShowsTheRefusal(): void
+	{
+		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'bad name',
+			'pfb_els_new_lang' => 'star', 'pfb_els_content' => "a\0\nok\n"]);
+		$this->assertStringContainsString('NUL byte on line 1', implode("\n", $state['errors']));
+		$this->assertSame("ok\n", $state['content']);
+
+		$state = $this->request(['pfb_els_delete' => '1', 'pfb_els_del_group' => 'ip_pre', 'pfb_els_del_script' => 'ip_pre_absent.star',
+			'pfb_els_content' => "ok\nb\0\n"]);
+		$this->assertStringContainsString('NUL byte on line 2', implode("\n", $state['errors']));
+		$this->assertSame("ok\n", $state['content']);
+	}
 }

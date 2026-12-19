@@ -338,6 +338,35 @@ def test_category_edit_custom_list_accepts_idn_row(
         tce._del_rowid(vm, tce.CFG_DNSBL, rowid)
 
 
+def test_category_edit_custom_list_nul_row_is_dropped(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """A custom-list row holding a NUL byte is dropped by the ingestion sanitizer; the others save.
+
+    A browser cannot type a NUL, so the row is hand-made: fail closed on that row only.
+    RED before the fix: the sanitizer stripped the NUL and stored both rows.
+    """
+    vm = smoke_vm
+    rowid = tce._free_rowid(vm, tce.CFG_DNSBL)
+    base = f"{tce.CFG_DNSBL}/{rowid}"
+    aliasname = "smokenulrow"
+    keep = "keep." + helpers.unique_domain("pfbnul")
+    bad = "b\u00fc\x00" + helpers.unique_domain("pfbnul")
+    try:
+        assert helpers.config_get(vm, f"{base}/aliasname") == "", f"rowid {rowid} not free (aliasname already set)"
+
+        tce._post_form(
+            webui,
+            tce._dnsbl_payload(rowid, aliasname, custom=keep + "\n" + bad),
+        )
+
+        assert helpers.config_get(vm, f"{base}/aliasname") == aliasname, "the save did not land"
+        assert _decoded(helpers.config_get(vm, f"{base}/custom")) == keep
+    finally:
+        tce._del_rowid(vm, tce.CFG_DNSBL, rowid)
+
+
 def test_category_edit_crlf_resave_keeps_the_custom_list(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
@@ -724,6 +753,40 @@ def test_edit_hooks_save_sanitizes_the_written_script(
         after = _hook_script_bytes(vm, path)
         assert after != before, "the hook script did not change -- the save did not take (POST must CAUSE the change)"
         assert after == expected, f"hook script not sanitized on save: expected {expected!r}, got {after!r}"
+    finally:
+        vm.ssh("/bin/rm", "-f", path, timeout=60.0)
+
+
+def test_edit_hooks_save_refuses_a_script_with_a_nul_byte(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """The Edit Hooks save refuses a script holding a NUL byte and leaves the file untouched.
+
+    A script is code: silently dropping the NUL line would change what it does, so the page
+    names the line in an error banner instead. RED before the fix: the sanitizer stripped the
+    NUL and wrote the script.
+    """
+    vm = smoke_vm
+    script = f"hook_pre_smoke{uuid.uuid4().hex[:12]}.sh"
+    path = f"{helpers.HOOK_SCRIPT_DIR}/{script}"
+    seed = "#!/bin/sh\necho seed\n"
+
+    helpers.install_hook_script(vm, script, seed)
+    try:
+        resp = webui.post(
+            EDIT_HOOKS_PAGE,
+            {
+                "pfb_eh_cur_when": "pre",
+                "pfb_eh_cur_script": script,
+                "pfb_eh_content": "#!/bin/sh\necho a\x00b\n",
+            },
+            submit=("pfb_eh_save", "Save"),
+            timeout=SETTINGS_SAVE_TIMEOUT,
+        )
+        assert not looks_like_login_page(resp.text), "Edit Hooks POST returned the login form (session lost)"
+        assert "NUL byte" in resp.text, "the refusal banner is missing"
+        assert _hook_script_bytes(vm, path) == seed, "a refused save must not change the script"
     finally:
         vm.ssh("/bin/rm", "-f", path, timeout=60.0)
 

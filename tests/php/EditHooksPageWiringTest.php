@@ -351,4 +351,58 @@ PHP;
 		$this->assertSame('', $state['sel_script']);
 		$this->assertSame('', $state['content']);
 	}
+
+	public function testSaveRefusesNulContentAndLeavesScriptUntouched(): void
+	{
+		$seed = "#!/bin/sh\necho seed\n";
+		$path = $this->makeHook('hook_post_nul.sh', $seed);
+		$state = pfb_edit_hooks_request(
+			['pfb_eh_save' => '1', 'pfb_eh_cur_when' => 'post', 'pfb_eh_cur_script' => basename($path),
+				'pfb_eh_content' => "#!/bin/sh\necho a\0b\nexit 0\n"],
+			[],
+			$this->dir
+		);
+		$this->assertCount(1, $state['errors']);
+		$this->assertStringContainsString('line 2', $state['errors'][0]);
+		$this->assertStringContainsString('NUL', $state['errors'][0]);
+		$this->assertSame($seed, file_get_contents($path), 'a refused save must not touch the script');
+		$this->assertSame("#!/bin/sh\nexit 0\n", $state['content'], 'the editor buffer is the row-dropped view');
+		$this->assertEmpty($state['redirect'] ?? NULL);
+	}
+
+	public function testSaveNamesEveryDroppedLine(): void
+	{
+		$path = $this->makeHook('hook_post_nul2.sh');
+		$state = pfb_edit_hooks_request(
+			['pfb_eh_save' => '1', 'pfb_eh_cur_when' => 'post', 'pfb_eh_cur_script' => basename($path),
+				'pfb_eh_content' => "a\0\nok\nb\0\n"],
+			[],
+			$this->dir
+		);
+		$this->assertStringContainsString('lines 1, 3', $state['errors'][0]);
+	}
+
+	public function testNewBranchWithNulInTheBufferShowsTheRefusal(): void
+	{
+		$state = pfb_edit_hooks_request(
+			['pfb_eh_create' => '1', 'pfb_eh_new_when' => 'bogus', 'pfb_eh_new_core' => 'x', 'pfb_eh_new_lang' => 'sh',
+				'pfb_eh_content' => "a\0\nok\n"],
+			[],
+			$this->dir
+		);
+		$this->assertStringContainsString('NUL byte on line 1', implode("\n", $state['errors']));
+		$this->assertSame("ok\n", $state['content']);
+	}
+
+	public function testDeleteBranchWithNulInTheBufferShowsTheRefusal(): void
+	{
+		$state = pfb_edit_hooks_request(
+			['pfb_eh_delete' => '1', 'pfb_eh_del_when' => 'post', 'pfb_eh_del_script' => 'hook_post_absent.sh',
+				'pfb_eh_content' => "ok\nb\0\n"],
+			[],
+			$this->dir
+		);
+		$this->assertStringContainsString('NUL byte on line 2', implode("\n", $state['errors']));
+		$this->assertSame("ok\n", $state['content']);
+	}
 }
