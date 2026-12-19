@@ -718,6 +718,18 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 	// Build a complete private generation before replacing the live last-known-good data.
 	$live_ccdir = $pfb['ccdir'];
 	$live_geoip_isos = $pfb['geoip_isos'];
+	// A conversion that died (timeout, kill, reboot) leaves its generations and work folder
+	// behind. The dispatcher lock serializes conversions, so none of these belongs to a live one.
+	// A conversion that died during its swap leaves the swap sentinel; its backups are then the
+	// only last good copy, so they stay until a swap completes.
+	$kinds = is_file("{$live_ccdir}/.pfb_generation_swapping") ? 'new|work' : 'new|old|work';
+	foreach (array_filter(array($live_ccdir, $live_geoip_isos, $output_root)) as $base) {
+		$pattern = '/^' . preg_quote(basename($base), '/') . "\\.({$kinds})\\.\\d+\\.[0-9a-f]{8}$/D";
+		foreach (preg_grep($pattern, @scandir(dirname($base)) ?: array()) as $entry) {
+			$stale = dirname($base) . "/{$entry}";
+			is_dir($stale) && !is_link($stale) ? rmdir_recursive($stale) : unlink_if_exists($stale);
+		}
+	}
 	$generation = getmypid() . '.' . bin2hex(random_bytes(4));
 	$stage_ccdir = "{$live_ccdir}.new.{$generation}";
 	$stage_geoip_isos = "{$live_geoip_isos}.new.{$generation}";
@@ -1351,6 +1363,8 @@ function pfblockerng_uc_countries(?string $output_root = NULL) {
 	rmdir_recursive("{$pfb['ccdir_tmp']}");
 	$required_files = array($stage_geoip_isos);
 	foreach (array('4', '6') as $type) {
+		// sync_package_pfblockerng() reads Top_Spammers_v4.info as the installed marker.
+		$required_files[] = "{$stage_ccdir}/Top_Spammers_v{$type}.info";
 		foreach (array('Africa', 'Antarctica', 'Asia', 'Europe', 'North_America', 'Oceania', 'South_America', 'Proxy_and_Satellite') as $continent) {
 			$required_files[] = "{$stage_ccdir}/{$continent}_v{$type}.txt";
 		}

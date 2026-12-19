@@ -1007,6 +1007,155 @@ final class DownloadGeoipStagePublishTest extends TestCase
 		$this->assertSame($top, $served($this->entries($this->share)), 'the served top-level entries must be unchanged');
 	}
 
+	/** @return array<string,array{0:string}> */
+	public static function foreignMemberNames(): array
+	{
+		return array(
+			'the IPinfo ASN table' => array('asn.csv'),
+			'the IPinfo ASN database' => array('asn.mmdb'),
+			'the change-check body of another download' => array('asn.csv.gz.md5.raw'),
+			'the scratch file of another download' => array('asn.csv.gz.raw'),
+			'a database MaxMind ships in another archive' => array('GeoLite2-City.mmdb'),
+		);
+	}
+
+	/**
+	 * Scenario: a GeoIP archive carries a plain file under a name MaxMind does not
+	 * ship in it.
+	 *   Given  a GeoIP share in service that also holds the IPinfo ASN files
+	 *   And    a gzip archive holding the database plus a member under that name
+	 *   When   it extracts through the GeoIP tar branch
+	 *   Then   the download fails and every served byte is what it was.
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('foreignMemberNames')]
+	public function testAGeoipArchiveMemberUnderAForeignNameRefusesThePublication(string $name): void
+	{
+		$this->skipUnlessTarRunsTheShippedExtractionFlags();
+		$this->seedServedShare();
+		$this->assertNotFalse(file_put_contents("{$this->share}/asn.csv", "last-good-asn-table\n"));
+		$before = $this->snapshot($this->share);
+		$archive = $this->buildArchive(array(
+			'GeoLite2-Country.mmdb' => "fresh-mmdb\n",
+			$name => "unexpected\n",
+		));
+		$retval = pfb_download_initial_retval();
+
+		$result = pfb_geoip_extract_tar_to_share('GeoIP', $archive, escapeshellarg($archive), $retval);
+
+		$this->assertFalse($result->success, "a member named {$name} must refuse the GeoIP publication");
+		$this->assertSame(0, $retval, 'tar itself succeeded; the refusal came from the publication');
+		$this->assertSame($before, $this->snapshot($this->share),
+			'a refused publication must leave the share exactly as it was');
+	}
+
+	/**
+	 * Scenario: the database archive as MaxMind documents it.
+	 *   Given  a gzip archive holding the database and its three text files
+	 *   When   it extracts through the GeoIP tar branch
+	 *   Then   every member reaches the share, so no real archive is refused.
+	 */
+	public function testEveryMemberOfTheGeoLite2CountryDatabaseLayoutIsPublished(): void
+	{
+		$this->skipUnlessTarRunsTheShippedExtractionFlags();
+		$this->seedServedShare();
+		$members = array();
+		foreach (array('GeoLite2-Country.mmdb', 'COPYRIGHT.txt', 'LICENSE.txt', 'README.txt') as $name) {
+			$members[$name] = "fresh {$name}\n";
+		}
+		$archive = $this->buildArchive($members);
+		$retval = pfb_download_initial_retval();
+
+		$result = pfb_geoip_extract_tar_to_share('GeoIP', $archive, escapeshellarg($archive), $retval);
+
+		$this->assertTrue($result->success, 'a real-shaped database archive must publish');
+		foreach ($members as $name => $contents) {
+			$this->assertSame($contents, @file_get_contents("{$this->share}/{$name}"), "{$name} must be published");
+		}
+	}
+
+	/** @return array<string,array{0:callable(string):void}> */
+	public static function nonPlainEntriesUnderMaxMindNames(): array
+	{
+		return array(
+			'a link named like a MaxMind file' => array(static function (string $staged): void {
+				symlink(sys_get_temp_dir(), "{$staged}/LICENSE.txt");
+			}),
+			'a directory named like a MaxMind file' => array(static function (string $staged): void {
+				mkdir("{$staged}/README.txt", 0755);
+				file_put_contents("{$staged}/README.txt/inner", "inner\n");
+			}),
+			'a named pipe named like a MaxMind file' => array(static function (string $staged): void {
+				posix_mkfifo("{$staged}/README.txt", 0644);
+			}),
+		);
+	}
+
+	/**
+	 * Scenario: a staged entry carries a MaxMind name but is not a plain file.
+	 *   Given  a GeoIP share in service
+	 *   And    a staged tree with the database plus a link, directory or pipe
+	 *          under a name on the GeoIP list
+	 *   When   it is published as the GeoIP arms publish
+	 *   Then   the whole publication is refused and the share is unchanged.
+	 *
+	 * @param callable(string):void $addEntry
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('nonPlainEntriesUnderMaxMindNames')]
+	public function testANonPlainEntryUnderAMaxMindNameRefusesTheGeoipPublication(callable $addEntry): void
+	{
+		$this->seedServedShare();
+		$before = $this->layout($this->share);
+
+		$published = pfb_stage_publish_dir_merge($this->share, static function (string $staged) use ($addEntry): int {
+			file_put_contents("{$staged}/GeoLite2-Country.mmdb", "fresh-mmdb\n");
+			$addEntry($staged);
+			return 0;
+		}, TRUE, PFB_GEOIP_MEMBER_NAMES);
+
+		$this->assertFalse($published, 'only a plain file may be published under a MaxMind name');
+		$this->assertSame($before, $this->layout($this->share), 'a refused publication must leave the share unchanged');
+	}
+
+	/**
+	 * Scenario: an archive is refused for a member name.
+	 *   Given  a gzip archive holding the database plus a member named asn.csv
+	 *   When   it extracts through the GeoIP tar branch
+	 *   Then   the log names the refused member, so an operator can see why
+	 *          the refresh stopped.
+	 */
+	public function testARefusedGeoipMemberNameIsLogged(): void
+	{
+		$this->skipUnlessTarRunsTheShippedExtractionFlags();
+		$this->seedServedShare();
+		$archive = $this->buildArchive(array('GeoLite2-Country.mmdb' => "fresh-mmdb\n", 'asn.csv' => "unexpected\n"));
+		$retval = pfb_download_initial_retval();
+
+		$result = pfb_geoip_extract_tar_to_share('GeoIP', $archive, escapeshellarg($archive), $retval);
+
+		$this->assertFalse($result->success);
+		$this->assertStringContainsString("refused member 'asn.csv'", (string) @file_get_contents($GLOBALS['pfb']['log']));
+	}
+
+	/**
+	 * Scenario: a refused member differs from a listed name only by trailing white space.
+	 *   Given an archive whose extra member is "LICENSE.txt " (a trailing space)
+	 *   When  the GeoIP tar arm publishes it
+	 *   Then  the publication is refused and the log quotes the name exactly, space included,
+	 *         so it never reads as a name MaxMind ships.
+	 */
+	public function testARefusedMemberIsLoggedExactlyAsNamed(): void
+	{
+		$this->skipUnlessTarRunsTheShippedExtractionFlags();
+		$this->seedServedShare();
+		$archive = $this->buildArchive(array('GeoLite2-Country.mmdb' => "fresh-mmdb\n", 'LICENSE.txt ' => "unexpected\n"));
+		$retval = pfb_download_initial_retval();
+
+		$result = pfb_geoip_extract_tar_to_share('GeoIP', $archive, escapeshellarg($archive), $retval);
+
+		$this->assertFalse($result->success);
+		$this->assertStringContainsString("refused member 'LICENSE.txt '", (string) @file_get_contents($GLOBALS['pfb']['log']));
+	}
+
 	private function functionBody(string $name): string
 	{
 		$this->assertTrue(function_exists($name), "{$name}() must exist");

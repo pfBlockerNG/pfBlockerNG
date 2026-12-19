@@ -129,6 +129,7 @@ final class GeoipCsvRowValidationTest extends TestCase
 		return [
 			['2077456', 'en', 'OC', 'Oceania', 'AU', 'Australia', '0'],
 			['49518', 'en', 'AF', 'Africa', 'RW', 'Rwanda', '0'],
+			['2921044', 'en', 'EU', 'Europe', 'DE', 'Germany', '1'],
 		];
 	}
 
@@ -241,6 +242,7 @@ final class GeoipCsvRowValidationTest extends TestCase
 		$locations = [
 			['2077456', 'en', 'OC', "Oceania\n# Continent en: update", 'AU', "Australia\n# ISO Code: ZZ\n# Total Networks: 0", '0'],
 			['49518', 'en', 'AF', "Africa\x1b[31m", 'RW', "Rwanda\x1b[31m", '0'],
+			['2921044', 'en', 'EU', 'Europe', 'DE', 'Germany', '1'],
 		];
 
 		$this->assertTrue($this->convert($locations, $this->goodBlocks4(), $this->goodBlocks6()));
@@ -300,6 +302,7 @@ final class GeoipCsvRowValidationTest extends TestCase
 		$locations = [
 			['2077456', 'de', 'OC', 'Ozeanien', 'AU', 'Australien', '0'],
 			['49518', 'de', 'AF', 'Afrika', 'RW', 'Ruanda', '0'],
+			['2921044', 'de', 'EU', 'Europa', 'DE', 'Deutschland', '1'],
 		];
 
 		$this->assertTrue($this->convert($locations, $this->goodBlocks4(), $this->goodBlocks6(), 'de'));
@@ -328,5 +331,162 @@ final class GeoipCsvRowValidationTest extends TestCase
 		$this->lacks('9.9.8.0/24', $this->everyOutput());
 		$this->has("1.0.0.0/24\n", $this->ccFile('Oceania_v4.txt'));
 		$this->assertSame(1, substr_count($this->extrasLog(), 'Skipped 2 invalid rows in GeoLite2-Country-Blocks-IPv4.csv'));
+	}
+
+	/**
+	 * Scenario: a Locations file names none of the Top Spammers countries.
+	 *   Given  a generation published by an earlier run
+	 *   And    location rows with no Top Spammers country
+	 *   When   the countries are converted
+	 *   Then   the conversion fails and the earlier generation stays published,
+	 *          since a generation without Top_Spammers_v4.info reads as not installed.
+	 */
+	public function testAGenerationWithoutTheTopSpammersFilesIsNotPublished(): void
+	{
+		$this->assertTrue(mkdir($this->ccdir, 0755, TRUE));
+		$this->assertNotFalse(file_put_contents("{$this->ccdir}/Top_Spammers_v4.info", "earlier generation\n"));
+		$locations = [
+			['2077456', 'en', 'OC', 'Oceania', 'AU', 'Australia', '0'],
+			['49518', 'en', 'AF', 'Africa', 'RW', 'Rwanda', '0'],
+		];
+
+		$this->assertFalse($this->convert($locations, $this->goodBlocks4(), $this->goodBlocks6()),
+			'a generation without the Top Spammers files must not be published');
+
+		$this->assertSame("earlier generation\n", $this->ccFile('Top_Spammers_v4.info'));
+		$this->assertSame('', $this->ccFile('Oceania_v4.txt'), 'nothing from the refused generation may be published');
+	}
+
+	/**
+	 * Scenario: an earlier conversion died before it could discard its generation.
+	 *   Given  a staged and a backup generation named by a dead conversion beside
+	 *          the country folder, and a staged ISO list beside the live one
+	 *   And    an unrelated entry whose name only starts like one
+	 *   When   the countries are converted
+	 *   Then   the dead generations are gone and the unrelated entry stays.
+	 */
+	public function testGenerationsLeftByADeadConversionAreRemoved(): void
+	{
+		$stale = ["{$this->ccdir}.new.4242.0badc0de", "{$this->ccdir}.old.4242.0badc0de"];
+		$this->assertTrue(mkdir("{$stale[0]}", 0755, TRUE));
+		$this->assertTrue(mkdir("{$stale[1]}/countries", 0755, TRUE));
+		$this->assertNotFalse(file_put_contents("{$stale[0]}/Asia_v4.txt", "dead\n"));
+		$this->assertNotFalse(file_put_contents("{$stale[1]}/countries/Asia_v4.txt", "dead\n"));
+		$stale[] = "{$this->dir}/geoip_isos.new.4242.0badc0de";
+		$this->assertNotFalse(file_put_contents($stale[2], "dead\n"));
+		$unrelated = "{$this->ccdir}.new.4242.0badc0de.keep";
+		$this->assertNotFalse(file_put_contents($unrelated, "kept\n"));
+
+		$this->assertTrue($this->convert($this->goodLocations(), $this->goodBlocks4(), $this->goodBlocks6()));
+
+		foreach ($stale as $path) {
+			$this->assertFileDoesNotExist($path, basename($path) . ' was left by a dead conversion and must be removed');
+		}
+		$this->assertSame("kept\n", (string) @file_get_contents($unrelated), 'an entry that is not a generation must stay');
+	}
+
+	/**
+	 * Scenario: an earlier conversion died while it still held its work folder.
+	 *   Given  a work folder named by a dead conversion beside the country folder
+	 *   When   the countries are converted
+	 *   Then   that work folder is gone, like the dead staged and backup generations.
+	 */
+	public function testAWorkFolderLeftByADeadConversionIsRemoved(): void
+	{
+		$stale = "{$this->ccdir}.work.4242.0badc0de";
+		$this->assertTrue(mkdir($stale, 0700, TRUE));
+		$this->assertNotFalse(file_put_contents("{$stale}/Asia_v4.txt", "dead\n"));
+
+		$this->assertTrue($this->convert($this->goodLocations(), $this->goodBlocks4(), $this->goodBlocks6()));
+
+		$this->assertFileDoesNotExist($stale, basename($stale) . ' was left by a dead conversion and must be removed');
+	}
+
+	/**
+	 * Scenario: a conversion died during its swap, after it wrote the swap sentinel.
+	 *   Given  a half-published country folder holding the swap sentinel
+	 *   And    the dead conversion's backup of the last good generation and its staged generation
+	 *   When   the next conversion fails
+	 *   Then   the backup still holds the last good generation, while the sentinel
+	 *          still keeps readers away from the half-published folder
+	 *   And    the dead conversion's staged generation is still removed.
+	 */
+	public function testABackupNamedByAnInterruptedSwapIsKeptWhenTheRetryFails(): void
+	{
+		$backup = "{$this->ccdir}.old.4242.0badc0de";
+		$staged = "{$this->ccdir}.new.4242.0badc0de";
+		$this->assertTrue(mkdir("{$backup}/countries", 0755, TRUE));
+		$this->assertTrue(mkdir($staged, 0755, TRUE));
+		$this->assertTrue(mkdir($this->ccdir, 0755, TRUE));
+		$this->assertNotFalse(file_put_contents("{$backup}/countries/Top_Spammers_v4.info", "last good\n"));
+		$this->assertNotFalse(file_put_contents("{$backup}/geoip_isos", "last good\n"));
+		$this->assertNotFalse(file_put_contents("{$staged}/Asia_v4.txt", "dead\n"));
+		$this->assertNotFalse(file_put_contents("{$this->ccdir}/Top_Spammers_v4.info", "half published\n"));
+		$this->assertNotFalse(file_put_contents("{$this->ccdir}/.pfb_generation_swapping", '4242.0badc0de'));
+		$locations = [['2077456', 'en', 'OC', 'Oceania', 'AU', 'Australia', '0']];
+
+		$this->assertFalse($this->convert($locations, $this->goodBlocks4(), $this->goodBlocks6()),
+			'a generation without the Top Spammers files must not be published');
+
+		$this->assertSame("last good\n", (string) @file_get_contents("{$backup}/countries/Top_Spammers_v4.info"),
+			'the backup of an interrupted swap is the only last good copy and must stay');
+		$this->assertSame("last good\n", (string) @file_get_contents("{$backup}/geoip_isos"));
+		$this->assertFileExists("{$this->ccdir}/.pfb_generation_swapping");
+		$this->assertFileDoesNotExist($staged, basename($staged) . ' was left by a dead conversion and must be removed');
+	}
+
+	/**
+	 * Scenario: a conversion died during its swap and also left its work folder.
+	 *   Given  a country folder holding the swap sentinel
+	 *   And    the dead conversion's backup and work folder
+	 *   When   the countries are converted
+	 *   Then   the work folder is removed and only the backup is kept.
+	 */
+	public function testAWorkFolderIsRemovedWhileAnInterruptedSwapKeepsItsBackup(): void
+	{
+		$backup = "{$this->ccdir}.old.4242.0badc0de";
+		$work = "{$this->ccdir}.work.4242.0badc0de";
+		$this->assertTrue(mkdir("{$backup}/countries", 0755, TRUE));
+		$this->assertTrue(mkdir($work, 0700, TRUE));
+		$this->assertTrue(mkdir($this->ccdir, 0755, TRUE));
+		$this->assertNotFalse(file_put_contents("{$backup}/countries/Top_Spammers_v4.info", "last good\n"));
+		$this->assertNotFalse(file_put_contents("{$work}/Asia_v4.txt", "dead\n"));
+		$this->assertNotFalse(file_put_contents("{$this->ccdir}/.pfb_generation_swapping", '4242.0badc0de'));
+
+		$this->convert($this->goodLocations(), $this->goodBlocks4(), $this->goodBlocks6());
+
+		$this->assertFileDoesNotExist($work, basename($work) . ' was left by a dead conversion and must be removed');
+		$this->assertSame("last good\n", (string) @file_get_contents("{$backup}/countries/Top_Spammers_v4.info"),
+			'the backup of an interrupted swap must stay');
+	}
+
+	/**
+	 * Scenario: a dead conversion also left generations beside the output root.
+	 *   Given  a staged and a backup generation beside the page folder
+	 *   And    an unrelated entry whose name only starts like one
+	 *   When   the countries are converted into that page folder
+	 *   Then   the dead generations are gone and the unrelated entry stays.
+	 */
+	public function testOutputRootGenerationsLeftByADeadConversionAreRemoved(): void
+	{
+		$root = "{$this->dir}/www";
+		$this->assertTrue(mkdir($root, 0755, TRUE));
+		$stale = ["{$root}.new.4242.0badc0de", "{$root}.old.4242.0badc0de"];
+		foreach ($stale as $path) {
+			$this->assertTrue(mkdir($path, 0755));
+			$this->assertNotFalse(file_put_contents("{$path}/Asia.txt", "dead\n"));
+		}
+		$unrelated = "{$root}.new.keep";
+		$this->assertNotFalse(file_put_contents($unrelated, "kept\n"));
+		$this->writeCsv("{$this->share}/GeoLite2-Country-Locations-en.csv", self::LOC_HEADER, $this->goodLocations());
+		$this->writeCsv("{$this->share}/GeoLite2-Country-Blocks-IPv4.csv", self::BLK_HEADER, $this->goodBlocks4());
+		$this->writeCsv("{$this->share}/GeoLite2-Country-Blocks-IPv6.csv", self::BLK_HEADER, $this->goodBlocks6());
+
+		pfblockerng_uc_countries($root);
+
+		foreach ($stale as $path) {
+			$this->assertFileDoesNotExist($path, basename($path) . ' was left by a dead conversion and must be removed');
+		}
+		$this->assertSame("kept\n", (string) @file_get_contents($unrelated), 'an entry that is not a generation must stay');
 	}
 }

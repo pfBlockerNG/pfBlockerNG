@@ -4362,8 +4362,8 @@ def test_geoip_healthy_archive_still_publishes_every_member(deployed_vm: SmokeVM
     target = f"{workdir}/share"
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("d/pfb2668_a.csv", "192.0.2.31\n")  # inert RFC 5737 data
-        z.writestr("d/pfb2668_b.csv", "192.0.2.32\n")
+        z.writestr("d/GeoLite2-Country-Blocks-IPv4.csv", "192.0.2.31\n")  # inert RFC 5737 data
+        z.writestr("d/GeoLite2-Country-Blocks-IPv6.csv", "192.0.2.32\n")
     feed_url = mock_feeds.register("pfb2668_healthy.zip", buf.getvalue())
     try:
         deployed_vm.ssh(f"/bin/rm -rf {workdir} && /bin/mkdir -p {target}")
@@ -4376,7 +4376,7 @@ def test_geoip_healthy_archive_still_publishes_every_member(deployed_vm: SmokeVM
             f"expected pfb_download success flag TRUE for a healthy GeoIP archive; got: {out!r}"
         )
         published = sorted(deployed_vm.ssh(f"/bin/ls -A {target}").stdout.split())
-        assert published == ["pfb2668_a.csv", "pfb2668_b.csv", "served.dat"], (
+        assert published == ["GeoLite2-Country-Blocks-IPv4.csv", "GeoLite2-Country-Blocks-IPv6.csv", "served.dat"], (
             f"expected both members published beside the tree in service; found: {published!r}"
         )
         assert "  ./served.dat" in _published_tree(deployed_vm, target), "the file in service was dropped"
@@ -5259,8 +5259,8 @@ def test_scan_on_keeps_ut1_and_geoip_archives_ingesting(deployed_vm: SmokeVM, mo
     geoip_target = f"{workdir}/share"
     geoip_zip = io.BytesIO()
     with zipfile.ZipFile(geoip_zip, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("d/pfb2660_a.csv", "192.0.2.31\n")  # inert RFC 5737 data
-        zf.writestr("d/pfb2660_b.csv", "192.0.2.32\n")
+        zf.writestr("d/GeoLite2-Country-Blocks-IPv4.csv", "192.0.2.31\n")  # inert RFC 5737 data
+        zf.writestr("d/GeoLite2-Country-Blocks-IPv6.csv", "192.0.2.32\n")
     try:
         deployed_vm.ssh(f"/bin/rm -rf {workdir} {category_dir} && /bin/mkdir -p {workdir} {geoip_target}")
         h.set_feed_sanity(deployed_vm, True)
@@ -5283,7 +5283,7 @@ def test_scan_on_keeps_ut1_and_geoip_archives_ingesting(deployed_vm: SmokeVM, mo
             f"a real GeoIP archive must still ingest with the scan on; got stdout: {out_geoip!r}"
         )
         published = sorted(deployed_vm.ssh(f"/bin/ls -A {geoip_target}").stdout.split())
-        assert published == ["pfb2660_a.csv", "pfb2660_b.csv"], (
+        assert published == ["GeoLite2-Country-Blocks-IPv4.csv", "GeoLite2-Country-Blocks-IPv6.csv"], (
             f"expected both GeoIP members published with the scan on; found: {published!r}"
         )
 
