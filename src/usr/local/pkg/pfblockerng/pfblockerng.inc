@@ -330,6 +330,7 @@ $pfb['dnsbl_safesearch']		= '/usr/local/pkg/pfblockerng/pfb_dnsbl.safesearch.con
 $pfb['dnsbl_youtube_restrict']		= '/usr/local/pkg/pfblockerng/pfb_dnsbl.youtube_restrict.conf';
 $pfb['dnsbl_youtube_restrictmoderate']	= '/usr/local/pkg/pfblockerng/pfb_dnsbl.youtube_restrictmoderate.conf';
 $pfb['dnsbl_doh']			= '/usr/local/pkg/pfblockerng/pfb_dnsbl.doh.conf';
+$pfb['dnsbl_psl']			= '/usr/local/pkg/pfblockerng/dnsbl_psl';	// the shipped Public Suffix List authority (both sections)
 
 // tmp files
 $pfb['geoip_tmp']		= "{$pfb['dbdir']}/pfb_continent";
@@ -15014,7 +15015,8 @@ function pfb_dnsbl_whitelist_lines() {
 // user_unlock and re-locks every unlock (documented in the alerts icon tooltip); only the
 // incremental alerts path feeds the live store into the manifest. PFBL-01: the store is a plain
 // file re-read here, so this reader is its own trust boundary — each domain re-validates via
-// pfb_filter(PFB_FILTER_DOMAIN) before entering the manifest; a failing row is SKIPPED + logged.
+// pfb_alerts_post_domain() before entering the manifest (a single host name: no leading '.', which
+// the manifest reads as a wildcard, and no leading '-'); a failing row is SKIPPED + logged.
 function pfb_dnsbl_unlock_lines() {
 	global $pfb;
 
@@ -15028,7 +15030,7 @@ function pfb_dnsbl_unlock_lines() {
 			}
 			// PFBL-01: the store is re-read from a plain file; re-validate each
 			// domain before it enters the manifest (skip the row + log on failure).
-			if (empty(pfb_filter($domain, PFB_FILTER_DOMAIN, 'pfb_dnsbl_unlock_lines'))) {
+			if (pfb_alerts_post_domain($domain, 'pfb_dnsbl_unlock_lines') === '') {
 				pfb_logger("\npfb_dnsbl_unlock_lines: Unlock domain failed validation [ " .
 					substr(htmlspecialchars($domain), 0, 100) . " ] *skipping*", 2);
 				continue;
@@ -27839,6 +27841,13 @@ function pfb_unlock_pending(string $store): bool {
 }
 
 
+// Whether lstat()/fstat() result $st is a store pfb_unlock() reads: a regular file with a single link, owned by $euid
+// (the user the page runs as, which wrote it). A hard link to another file or a file another user put there is not.
+function pfb_unlock_store_stat_ok(array|false $st, int $euid): bool {
+	return $st !== FALSE && (($st['mode'] ?? 0) & 0170000) === 0100000 && ($st['nlink'] ?? 0) === 1 && ($st['uid'] ?? -1) === $euid;
+}
+
+
 // Function to read/lock/unlock IP/Domains from Aliastables/DNSBL (Called via Alerts Page)
 function pfb_unlock($mode, $type, $filename_unlock, $remove='', $r_type='') {
 	global $pfb;
@@ -27853,10 +27862,30 @@ function pfb_unlock($mode, $type, $filename_unlock, $remove='', $r_type='') {
 
 	if ($mode == 'read') {
 		$filename_unlock = array();
-		if (($handle = @fopen("{$filename}", 'r')) !== FALSE) {
+		// Read the store only when its path holds our own single-link regular file. A link, a FIFO, a
+		// hard link, another user's file or anything else there reads as an empty store; the open does not block, and
+		// must reach the file lstat() saw.
+		$handle = FALSE;
+		$st = @lstat($filename);
+		$euid = function_exists('posix_geteuid') ? posix_geteuid() : 0;
+		if (pfb_unlock_store_stat_ok($st, $euid) && ($handle = @fopen($filename, 'rn')) !== FALSE) {
+			$fst = @fstat($handle);
+			if ($fst === FALSE || $fst['dev'] !== $st['dev'] || $fst['ino'] !== $st['ino']) {
+				@fclose($handle);
+				$handle = FALSE;
+			}
+		}
+		if ($handle !== FALSE) {
+			// Keep only the IP,table or domain,type rows the Unlock action writes. A leading '.' or '-' domain kept
+			// from before the Unlock action refused those is still read, so it stays listed (and can be locked again)
+			// and keeps the store file; pfb_dnsbl_unlock_lines() keeps it out of the build manifest.
 			while (($line = @fgetcsv($handle)) !== FALSE) {
-				if (!empty($line)) {
-					$filename_unlock[$line[0]] = $line[1];
+				$entry = (string) ($line[0] ?? '');
+				$entry_type = (string) ($line[1] ?? '');
+				$entry_ok = ($type == 'ip') ? !empty(pfb_filter($entry, PFB_FILTER_IP, 'pfb_unlock'))
+				    : !empty(pfb_filter($entry, PFB_FILTER_DOMAIN, 'pfb_unlock'));
+				if ($entry_ok && !empty(pfb_filter($entry_type, PFB_FILTER_WORD, 'pfb_unlock'))) {
+					$filename_unlock[$entry] = $entry_type;
 				}
 			}
 		}
@@ -27876,8 +27905,10 @@ function pfb_unlock($mode, $type, $filename_unlock, $remove='', $r_type='') {
 		return;
 	}
 
-	// Add/Remove IP/Domain in unlock file
-	if (($pfb_output = @fopen("{$filename}", 'w')) !== FALSE) {
+	// Add/Remove IP/Domain in unlock file: a new file renamed into place, so the store path is never opened here, and
+	// a link or FIFO at that path is replaced, never written through.
+	$tmp_unlock = "{$filename}." . bin2hex(random_bytes(6));
+	if (($pfb_output = @fopen($tmp_unlock, 'x')) !== FALSE) {
 		foreach ($filename_unlock as $key => $line) {
 
 			// 'Remove locked IP/Domains' or 'Add existing unlocked IP/Domain' in unlock file
@@ -27891,9 +27922,10 @@ function pfb_unlock($mode, $type, $filename_unlock, $remove='', $r_type='') {
 			$filename_unlock[$remove] = $r_type;
 			@fwrite($pfb_output, "{$remove},{$r_type}\n");
 		}
-	}
-	if ($pfb_output) {
 		@fclose($pfb_output);
+		if (!@rename($tmp_unlock, $filename)) {
+			@unlink($tmp_unlock);
+		}
 	}
 
 	if (empty($filename_unlock)) {

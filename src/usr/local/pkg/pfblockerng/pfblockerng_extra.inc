@@ -9178,6 +9178,310 @@ function pfb_alerts_unlock_drop(string $type, array $store, array $tokens): arra
 }
 
 /**
+ * The domain an Alerts whitelist or Lock/Unlock POST acts on: $value when PFB_FILTER_DOMAIN accepts it, otherwise ''. Also ''
+ * for a leading '.' (the filter's wildcard form, which admits a bare public suffix such as '.com'; the wildcard whitelist
+ * has its own flag) or a leading '-' (no host name starts with one).
+ */
+function pfb_alerts_post_domain($value, string $context): string
+{
+	$domain = (string) pfb_filter($value, PFB_FILTER_DOMAIN, $context);
+	return ($domain === '' || $domain[0] === '.' || $domain[0] === '-') ? '' : $domain;
+}
+
+/**
+ * The domain a DNSBL Lock/Unlock POST acts on, by direction ($mode from pfb_dnsbl_unlock_action()). Adding to the set of
+ * temporary unlocks ('unlock') takes the pfb_alerts_post_domain() gate. Removing ('lock') takes any domain
+ * PFB_FILTER_DOMAIN accepts, so an entry already in the set stays removable whatever its leading character.
+ */
+function pfb_alerts_unlock_post_domain($value, string $mode, string $context): string
+{
+	if ($mode === 'lock') {
+		return (string) pfb_filter($value, PFB_FILTER_DOMAIN, $context);
+	}
+	return pfb_alerts_post_domain($value, $context);
+}
+
+/**
+ * The public-suffix rules of the shipped Public Suffix List ($psl_file, default $pfb['dnsbl_psl']), as a set of
+ * its rule lines: the ICANN section, and the PRIVATE section when $include_private (default: the DNSBL setting
+ * pfb_psl_include_private). NULL when the list cannot be read or is read with no ICANN section (logged, saying which),
+ * so a caller can refuse.
+ *
+ * @return array<string, int>|null
+ */
+function pfb_psl_suffix_rules(?string $psl_file = NULL, ?bool $include_private = NULL): ?array
+{
+	static $sections = [];
+	$psl_file ??= (string) ($GLOBALS['pfb']['dnsbl_psl'] ?? '');
+	$include_private ??= PfbConfig::read('dnsbl/pfb_psl_include_private') === PfbToggle::On;
+	if (!array_key_exists($psl_file, $sections)) {
+		$lines = @file($psl_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+		$found = array('ICANN' => array(), 'PRIVATE' => array());
+		$section = '';
+		foreach ($lines ?: array() as $line) {
+			$line = trim($line);
+			if (preg_match('#^// ===(BEGIN|END) (ICANN|PRIVATE) DOMAINS===$#', $line, $m)) {
+				$section = $m[1] === 'BEGIN' ? $m[2] : '';
+			} elseif ($section !== '' && $line !== '' && !str_starts_with($line, '//')) {
+				$found[$section][] = $line;
+			}
+		}
+		if (empty($found['ICANN'])) {
+			$why = $lines === FALSE ? "cannot read the Public Suffix List [ {$psl_file} ]"
+				: "the Public Suffix List [ {$psl_file} ] has no ICANN section";
+			pfb_logger("\n[pfb_psl_suffix_rules] {$why}\n", 2);
+			$sections[$psl_file] = NULL;
+		} else {
+			$sections[$psl_file] = array('ICANN' => array_flip($found['ICANN']),
+				'ALL' => array_flip(array_merge($found['ICANN'], $found['PRIVATE'])));
+		}
+	}
+	if ($sections[$psl_file] === NULL) {
+		return NULL;
+	}
+	return $sections[$psl_file][$include_private ? 'ALL' : 'ICANN'];
+}
+
+/**
+ * $name as the Public Suffix List spells its rules: no trailing dot, lower case, punycode for an IDN (converted as
+ * PFB_FILTER_DOMAIN validates). NULL when an IDN has no punycode form.
+ */
+function pfb_psl_rule_name(string $name): ?string
+{
+	$name = rtrim($name, '.');
+	if (preg_match('/[^\x00-\x7F]/', $name)) {
+		$name = pfb_idn_to_ascii($name, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+		if ($name === FALSE || $name === '') {
+			return NULL;
+		}
+	}
+	return strtolower($name);
+}
+
+/**
+ * Whether $name is a public suffix under pfb_psl_suffix_rules() (same $psl_file and $include_private): an exact rule names
+ * it, or a wildcard rule ('*.' + its parent) covers it and no exception rule ('!' + name) lifts it. NULL when the list
+ * cannot be read or $name has no punycode form (pfb_psl_rule_name()), so it cannot be checked.
+ */
+function pfb_psl_is_public_suffix(string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): ?bool
+{
+	$set = pfb_psl_suffix_rules($psl_file, $include_private);
+	if ($set === NULL) {
+		return NULL;
+	}
+
+	$name = pfb_psl_rule_name($name);
+	if ($name === NULL) {
+		return NULL;
+	}
+	if (isset($set[$name])) {
+		return TRUE;
+	}
+	$dot = strpos($name, '.');
+	return $dot !== FALSE && isset($set['*' . substr($name, $dot)]) && !isset($set["!{$name}"]);
+}
+
+/**
+ * The names with a public suffix under pfb_psl_suffix_rules() (same $psl_file and $include_private) at or below them, as
+ * a set: each exact rule's name and every name above it, and each wildcard rule's parent ('*.' + parent, whose every
+ * child is a public suffix) and every name above that. An exception rule ('!' + name) adds none. NULL when the list
+ * cannot be read. Built once per list and section choice.
+ *
+ * @return array<string, bool>|null
+ */
+function pfb_psl_suffix_ancestors(?string $psl_file = NULL, ?bool $include_private = NULL): ?array
+{
+	static $sets = [];
+	$psl_file ??= (string) ($GLOBALS['pfb']['dnsbl_psl'] ?? '');
+	$include_private ??= PfbConfig::read('dnsbl/pfb_psl_include_private') === PfbToggle::On;
+	$rules = pfb_psl_suffix_rules($psl_file, $include_private);
+	if ($rules === NULL) {
+		return NULL;
+	}
+	$key = ($include_private ? 'ALL:' : 'ICANN:') . $psl_file;
+	if (!isset($sets[$key])) {
+		$names = array();
+		foreach ($rules as $rule => $unused) {
+			$rule = (string) $rule;
+			if ($rule === '' || $rule[0] === '!') {
+				continue;
+			}
+			$name = str_starts_with($rule, '*.') ? substr($rule, 2) : $rule;
+			// A name already in the set has every name above it there too.
+			while ($name !== '' && !isset($names[$name])) {
+				$names[$name] = TRUE;
+				$dot = strpos($name, '.');
+				$name = $dot === FALSE ? '' : substr($name, $dot + 1);
+			}
+		}
+		$sets[$key] = $names;
+	}
+	return $sets[$key];
+}
+
+/**
+ * Whether a wildcard entry for $name ('.' + $name, which covers the name and everything under it) would cover a whole
+ * public suffix: TRUE when $name has no dot, is a public suffix (pfb_psl_is_public_suffix()), or has any counted public
+ * suffix below it (pfb_psl_suffix_ancestors(): an exact rule such as 's3.amazonaws.com' under 'amazonaws.com', or the
+ * children of a wildcard rule such as '*.kawasaki.jp' under 'kawasaki.jp'). NULL when it has a dot and cannot be checked.
+ * An exact entry takes pfb_psl_is_public_suffix() instead: only the name itself counts there.
+ */
+function pfb_alerts_wildcard_covers_suffix(string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): ?bool
+{
+	if (!str_contains(rtrim($name, '.'), '.')) {
+		return TRUE;
+	}
+	$suffix = pfb_psl_is_public_suffix($name, $psl_file, $include_private);
+	if ($suffix !== FALSE) {
+		return $suffix;
+	}
+	return isset(pfb_psl_suffix_ancestors($psl_file, $include_private)[pfb_psl_rule_name($name)]);
+}
+
+/**
+ * Whether an exact entry for $name (the single name it is: an exact whitelist entry, a CNAME target, or a TLD Exclusion
+ * entry) would be for a whole public suffix: TRUE when $name has no dot (a top-level label) or is a public suffix
+ * (pfb_psl_is_public_suffix()). A suffix below the name does not count: the entry does not cover it. NULL when it has a
+ * dot and cannot be checked.
+ */
+function pfb_alerts_exact_is_suffix(string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): ?bool
+{
+	if (!str_contains(rtrim($name, '.'), '.')) {
+		return TRUE;
+	}
+	return pfb_psl_is_public_suffix($name, $psl_file, $include_private);
+}
+
+/**
+ * Whether $target, a CNAME target that PFB_FILTER_DOMAIN rejects, is still name text: ASCII letters, digits, '_', '-' and
+ * '.', and valid UTF-8 letters, marks, numbers and symbols (plus the two joiners). Such a target still takes
+ * pfb_alerts_exact_is_suffix(), so the Alerts page can name it: a single label is a whole public suffix, and a name with no
+ * punycode form cannot be checked. Anything else is not a usable name (pfb_alerts_cname_target()).
+ */
+function pfb_alerts_cname_is_name_text(string $target): bool
+{
+	return preg_match('/^(?:[a-zA-Z0-9_.\-]|[^\x00-\x7F\p{C}\p{Z}]|[\x{200C}\x{200D}])+$/u', $target) === 1;
+}
+
+/**
+ * A CNAME target as drill prints it ($presented, RFC 1035 presentation format: a byte outside printable ASCII as '\DDD', three
+ * decimal digits, and a special character as '\X'), read back as the name it is. Each label's escapes decode to its bytes. A
+ * Unicode name (valid UTF-8) is given in punycode, converted as PFB_FILTER_DOMAIN validates, the form the whitelist and the TLD
+ * Exclusion list hold once read; one with no punycode form stays Unicode, for the suffix check to name. Plain ASCII is unchanged.
+ *
+ * 'name' is NULL when the target is not a usable name: an escape is malformed, a label holds a '.' (escaped, or one the punycode
+ * conversion maps a Unicode full stop to), the bytes are not UTF-8, the text is not name text (pfb_alerts_cname_is_name_text()),
+ * or its punycode form holds anything but ASCII letters, digits, '_', '-' and '.' (a fullwidth '<' maps to '<').
+ * 'shown' is the form the page and the log name it by: its bytes, each one other than an ASCII letter, digit, '_' or '-' written
+ * as '\DDD', and its labels joined by '.'.
+ *
+ * @return array{name: ?string, shown: string}
+ */
+function pfb_alerts_cname_target(string $presented): array
+{
+	$labels = array('');
+	$length = strlen($presented);
+	for ($i = 0; $i < $length; $i++) {
+		$char = $presented[$i];
+		$last = count($labels) - 1;
+		if ($char === '.') {
+			$labels[] = '';
+		} elseif ($char !== '\\') {
+			$labels[$last] .= $char;
+		} elseif (preg_match('/\G[0-9]{3}/', $presented, $digits, 0, $i + 1) === 1 && (int) $digits[0] <= 255) {
+			$labels[$last] .= chr((int) $digits[0]);
+			$i += 3;
+		} elseif ($i + 1 < $length && !ctype_digit($presented[$i + 1])) {
+			$labels[$last] .= $presented[++$i];
+		} else {
+			$labels[$last] .= '\\';	// a malformed escape: kept as a byte, which is not name text
+		}
+	}
+
+	$shown = implode('.', array_map(static fn(string $label): string => (string) preg_replace_callback('/[^A-Za-z0-9_\-]/',
+		static fn(array $byte): string => sprintf('\\%03d', ord($byte[0])), $label), $labels));
+
+	// A '.' inside a label is not a separator, so the name it would read as is not this one. Name text is valid UTF-8.
+	$name = implode('.', $labels);
+	if (substr_count($name, '.') !== count($labels) - 1 || !pfb_alerts_cname_is_name_text($name)) {
+		return array('name' => NULL, 'shown' => $shown);
+	}
+	if (preg_match('/[^\x00-\x7F]/', $name)) {
+		$ascii = pfb_idn_to_ascii($name, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+		if (is_string($ascii) && $ascii !== '') {
+			// The conversion maps a fullwidth '.', '<', '&', '"', '#' or '=' to ASCII: such a name is not one.
+			if (substr_count($ascii, '.') !== count($labels) - 1 || preg_match('/^[A-Za-z0-9_.\-]+$/', $ascii) !== 1) {
+				return array('name' => NULL, 'shown' => $shown);
+			}
+			$name = $ascii;
+		}
+	}
+	return array('name' => $name, 'shown' => $shown);
+}
+
+/**
+ * The name the Alerts whitelist stores for posted $domain: $domain without a leading 'www.'.
+ */
+function pfb_alerts_whitelist_name(string $domain): string
+{
+	return str_starts_with($domain, 'www.') ? substr($domain, 4) : $domain;
+}
+
+/**
+ * Why the Alerts whitelist refuses a wildcard entry for $name (posted as $posted), or '' when it takes it. A posted
+ * 'www.com' or 'co.uk' never becomes '.com' or '.co.uk' (pfb_alerts_wildcard_covers_suffix()); when the list cannot be
+ * read, the name cannot be checked and the wildcard is refused too.
+ */
+function pfb_alerts_wildcard_refusal(string $posted, string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): string
+{
+	$covers = pfb_alerts_wildcard_covers_suffix($name, $psl_file, $include_private);
+	if ($covers === TRUE) {
+		return sprintf(gettext('Cannot Wildcard Whitelist [ %s ]: it would cover a whole public suffix.'), $posted);
+	}
+	if ($covers === NULL) {
+		return sprintf(gettext('Cannot Wildcard Whitelist [ %s ]: the Public Suffix List cannot be read, so it cannot be checked.'),
+			$posted);
+	}
+	return '';
+}
+
+/**
+ * Why the Alerts whitelist refuses an exact entry for $name (posted as $posted), or '' when it takes it. The entry is the
+ * single name it is (pfb_alerts_exact_is_suffix()): a name that is itself a whole public suffix is refused, and so is
+ * every name while it cannot be checked. A name with public suffixes below it is taken.
+ */
+function pfb_alerts_exact_refusal(string $posted, string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): string
+{
+	$suffix = pfb_alerts_exact_is_suffix($name, $psl_file, $include_private);
+	if ($suffix === TRUE) {
+		return sprintf(gettext('Cannot Whitelist [ %s ]: it is a whole public suffix.'), $posted);
+	}
+	if ($suffix === NULL) {
+		return sprintf(gettext('Cannot Whitelist [ %s ]: the Public Suffix List cannot be read, so it cannot be checked.'), $posted);
+	}
+	return '';
+}
+
+/**
+ * Why the Alerts page refuses to add $name (posted as $posted) to the TLD Exclusion customlist, or '' when it takes it.
+ * An exclusion entry acts only on the name itself (as a public suffix, a TLD or the one domain), but for a public suffix
+ * it turns wildcard blocking off for every zone under it: a name that is itself a public suffix (pfb_alerts_exact_is_suffix())
+ * is refused, and so is a name that cannot be checked. A name with suffixes below it is taken.
+ */
+function pfb_alerts_exclude_refusal(string $posted, string $name, ?string $psl_file = NULL, ?bool $include_private = NULL): string
+{
+	$covers = pfb_alerts_exact_is_suffix($name, $psl_file, $include_private);
+	if ($covers === TRUE) {
+		return sprintf(gettext('Cannot add [ %s ] to the TLD Exclusion customlist: it is a whole public suffix.'), $posted);
+	}
+	if ($covers === NULL) {
+		return sprintf(gettext('Cannot add [ %s ] to the TLD Exclusion customlist: the Public Suffix List cannot be read, '
+			. 'so it cannot be checked.'), $posted);
+	}
+	return '';
+}
+
+/**
  * Whether Reports/Alerts addwhitelistdom must append to the DNSBL whitelist.
  *
  * Decode keys are the line host: exact "example.com" vs wildcard ".example.com".
@@ -9198,6 +9502,42 @@ function pfb_alerts_whitelist_needs_write(array $data, string $domain, bool $wil
 		return TRUE;
 	}
 	return !isset($data[$domain]);
+}
+
+/**
+ * The associated CNAMEs of $qname for the Alerts whitelist: the targets of the CNAME chain that starts at $qname,
+ * in chain order. $records are the ANSWER-section CNAME records as "owner target" lines. A record is taken only
+ * when its owner is $qname or the previous target (names compare without case or trailing dot), and a name met
+ * again ends the chain, so records for other owners never become whitelist entries.
+ *
+ * @param array<int, string> $records
+ * @return list<string>
+ */
+function pfb_alerts_cname_chain(array $records, string $qname): array
+{
+	$next = array();
+	foreach ($records as $record) {
+		$fields = preg_split('/\s+/', trim((string) $record));
+		if (count($fields) !== 2) {
+			continue;
+		}
+		$owner = strtolower(rtrim($fields[0], '.'));
+		$next[$owner] ??= rtrim($fields[1], '.');
+	}
+
+	$chain = array();
+	$name  = strtolower(rtrim($qname, '.'));
+	$seen  = array($name => TRUE);
+	while (isset($next[$name])) {
+		$target = $next[$name];
+		$name   = strtolower($target);
+		if (isset($seen[$name])) {
+			break;
+		}
+		$seen[$name] = TRUE;
+		$chain[]     = $target;
+	}
+	return $chain;
 }
 
 /**

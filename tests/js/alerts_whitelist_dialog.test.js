@@ -33,7 +33,8 @@ function topLevelFunction(name) {
 }
 
 const HANDLER = between("\t$('[id^=DNSBLWT]').click(", "\t$('[id^=PFBIPSUP]').click(");
-const HELPERS = topLevelFunction('add_description') + topLevelFunction('dnsbl_whitelist');
+const HELPERS = topLevelFunction('add_description') + topLevelFunction('dnsbl_whitelist')
+	+ topLevelFunction('pfb_alerts_id_operands');
 
 const TLD_ICON = 'DNSBLWT|tld|bad.example|www.bad.example';
 const ADD_ICON = 'DNSBLWT|add|bad.example|FeedA|DNSBL';
@@ -53,6 +54,8 @@ function loadPage() {
 			click(fn) { handler = fn; return el; },
 			val(v) { if (v === undefined) return vals[selector]; vals[selector] = v; return el; },
 			appendTo() { return el; },
+			append() { return el; },
+			text() { return el; },
 			html(h) { el.markup = h; return el; },
 			// $(this).dialog('close') passes a string; only an options object opens a dialog.
 			dialog(opts) { if (typeof opts === 'object') dialogs.push({ markup: el.markup, opts }); return el; },
@@ -110,7 +113,7 @@ test('TLD dialog on a fresh page is labelled and whitelists into the DNSBL White
 	assert.equal(page.submits[0]['#addwhitelistdom'], 'true');
 	assert.equal(page.submits[0]['#domain'], 'bad.example');
 	assert.equal(page.submits[0]['#table'], 'www.bad.example');
-	assert.equal(page.submits[0]['#dnsbl_exclude'] || '', '');
+	assert.ok(['', 'false'].includes(page.submits[0]['#dnsbl_exclude'] || ''), 'the whitelist choice must not request the TLD exclusion');
 	assert.ok(['', 'false'].includes(page.submits[0]['#dnsbl_wildcard'] || ''), 'exact choice must not request the wildcard');
 	assert.equal(page.submits[0]['#dnsbl_add'], undefined);
 	assert.equal(page.submits[0]['#ip_white'], undefined);
@@ -126,7 +129,7 @@ test('TLD wildcard button whitelists the wildcard into the DNSBL Whitelist', () 
 	assert.equal(page.submits[0]['#addwhitelistdom'], 'true');
 	assert.equal(page.submits[0]['#domain'], 'bad.example');
 	assert.equal(page.submits[0]['#table'], 'www.bad.example');
-	assert.equal(page.submits[0]['#dnsbl_exclude'] || '', '');
+	assert.ok(['', 'false'].includes(page.submits[0]['#dnsbl_exclude'] || ''), 'the whitelist choice must not request the TLD exclusion');
 });
 
 test('add dialog keeps its whitelist labels and feed target', () => {

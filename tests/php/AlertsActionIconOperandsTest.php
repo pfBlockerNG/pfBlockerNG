@@ -1,0 +1,198 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Feature: an Alerts action icon acts on exactly the name its row shows
+ *
+ * The page script reads an icon's operands back from its id, `ACTION|operand|operand…`, split on '|'. A logged DNS
+ * name may itself hold a '|' (any printable byte is a legal label byte), so every operand is written with '%' and '|'
+ * percent-encoded (`%25`, `%7C`) and the script decodes each field after the split. A name therefore always comes back
+ * whole, in its own field, and can never push the feed, type or another name into its place.
+ *
+ * Every writer of DNSBLWT, DNSBL_ULCK, DNSBL_LCK, DNSBL_RELCK, DNSBL_REULCK, IPLCK and PFBIPSUP ids that a log-derived
+ * or stored name reaches is rendered here with a name holding '|', and its id decoded the way the page script does.
+ */
+#[CoversFunction('convert_dnsbl_log')]
+#[CoversFunction('convert_dns_reply_log')]
+#[CoversFunction('dnsbl_whitelist_type')]
+#[CoversFunction('pfb_alerts_unlocked_entry_actions')]
+#[CoversFunction('pfb_whitelist_trash_icon')]
+final class AlertsActionIconOperandsTest extends TestCase
+{
+	private const NAME = 'a|b.example';
+
+	/** @var array<string, mixed> */
+	private array $savedGlobals = [];
+
+	public static function setUpBeforeClass(): void
+	{
+		require_once __DIR__ . '/AlertsPageLoader.php';
+		pfb_test_load_alerts_page_functions();
+	}
+
+	protected function setUp(): void
+	{
+		foreach ([
+			'pfb', 'local_hosts', 'dnsbl_int', 'filterfieldsarray', 'clists', 'dnsbl_unlock', 'dup', 'counter',
+			'pfbentries', 'skipcount', 'dnsblfilterlimit', 'dnsblfilterlimitentries', 'dnsfilterlimit',
+			'dnsfilterlimitentries',
+		] as $g) {
+			$this->savedGlobals[$g] = $GLOBALS[$g] ?? NULL;
+		}
+		$GLOBALS['pfb'] = ['filterlogentries' => FALSE, 'dnsbl_py_blacklist' => FALSE];
+		$GLOBALS['local_hosts'] = ['10.0.0.9' => ''];
+		$GLOBALS['dnsbl_int'] = [];
+		$GLOBALS['filterfieldsarray'] = [];
+		$GLOBALS['clists'] = [
+			'dnsbl'                  => ['options' => ['GroupA']],
+			'dnsblwhitelist'         => ['data' => []],
+			'tld_wildcard_exclusion' => ['data' => []],
+		];
+		$GLOBALS['dnsbl_unlock'] = [];
+		$GLOBALS['dup'] = ['DNSBL' => 0];
+		$GLOBALS['counter'] = ['DNSBL' => 0, 'DNS' => 0, 'Unified' => 0];
+		$GLOBALS['pfbentries'] = 1000;
+		$GLOBALS['skipcount'] = 0;
+		$GLOBALS['dnsblfilterlimit'] = FALSE;
+		$GLOBALS['dnsblfilterlimitentries'] = 100;
+		$GLOBALS['dnsfilterlimit'] = FALSE;
+		$GLOBALS['dnsfilterlimitentries'] = 100;
+	}
+
+	protected function tearDown(): void
+	{
+		foreach ($this->savedGlobals as $g => $v) {
+			if ($v === NULL) {
+				unset($GLOBALS[$g]);
+			} else {
+				$GLOBALS[$g] = $v;
+			}
+		}
+	}
+
+	/**
+	 * The operands of every `$action|…` icon id in $html, read back as the page script reads them: the attribute
+	 * entity-decoded, split on '|', and each field percent-decoded.
+	 *
+	 * @return list<list<string>>
+	 */
+	private static function iconOperands(string $html, string $action): array
+	{
+		preg_match_all('/ id="' . preg_quote($action, '/') . '\|([^"]*)"/', $html, $m);
+		return array_map(static fn(string $id): array => array_map(
+			static fn(string $field): string => strtr($field, ['%7C' => '|', '%25' => '%']),
+			explode('|', html_entity_decode($id, ENT_QUOTES | ENT_HTML5, 'UTF-8'))
+		), $m[1]);
+	}
+
+	/** A python-mode dnsbl.log row for $domain (field layout per convert_dnsbl_log()). */
+	private static function dnsblRow(string $domain): array
+	{
+		return [
+			0 => 'DNSBL-python', 1 => '2026-01-01 00:00:00', 2 => $domain, 3 => '10.0.0.5', 4 => '', 5 => 'Python A',
+			6 => 'GroupA', 7 => $domain, 8 => 'FeedA', 9 => 0, 10 => 'A',
+		];
+	}
+
+	private static function renderDnsblRow(string $domain): string
+	{
+		ob_start();
+		convert_dnsbl_log('Reports', self::dnsblRow($domain));
+		return (string) ob_get_clean();
+	}
+
+	public function testLockedRowIconsCarryTheWholeName(): void
+	{
+		$html = self::renderDnsblRow(self::NAME);
+
+		$this->assertSame([[self::NAME, 'python']], self::iconOperands($html, 'DNSBL_ULCK'), $html);
+		$this->assertSame([['add', self::NAME, 'FeedA']], self::iconOperands($html, 'DNSBLWT'), $html);
+	}
+
+	public function testUnlockedRowRelockIconCarriesTheWholeName(): void
+	{
+		$GLOBALS['dnsbl_unlock'] = [self::NAME => 'python'];
+
+		$this->assertSame([[self::NAME, 'python']], self::iconOperands(self::renderDnsblRow(self::NAME), 'DNSBL_LCK'));
+	}
+
+	public function testWhitelistedRowIconsCarryTheWholeName(): void
+	{
+		$GLOBALS['clists']['dnsblwhitelist']['data'] = [self::NAME => self::NAME . "\r\n"];
+		$html = self::renderDnsblRow(self::NAME);
+
+		$this->assertSame([[self::NAME, 'python']], self::iconOperands($html, 'DNSBL_RELCK'), $html);
+		$this->assertSame([['delete_domain', self::NAME]], self::iconOperands($html, 'DNSBLWT'), $html);
+
+		$GLOBALS['dnsbl_unlock'] = [self::NAME => 'python'];
+		$this->assertSame([[self::NAME, 'python']], self::iconOperands(self::renderDnsblRow(self::NAME), 'DNSBL_REULCK'));
+	}
+
+	public function testPercentInANameSurvivesTheRoundTrip(): void
+	{
+		$literal = 'a%7Cb.example';
+
+		$this->assertSame([[$literal, 'python']], self::iconOperands(self::renderDnsblRow($literal), 'DNSBL_ULCK'),
+			'a literal %7C in a logged name must come back as written, never as a separator');
+	}
+
+	public function testWhitelistIconVariantsCarryTheWholeName(): void
+	{
+		$tld_add = [2 => 'www.' . self::NAME, 5 => 'TLD', 6 => 'GroupA', 7 => self::NAME, 8 => 'FeedA'];
+		[$icon] = dnsbl_whitelist_type($tld_add, $GLOBALS['clists'], FALSE, TRUE, self::NAME);
+		$this->assertSame([['add', self::NAME, 'FeedA', 'TLD']], self::iconOperands($icon, 'DNSBLWT'), $icon);
+
+		$whole_tld = [2 => self::NAME, 5 => 'DNSBL_TLD', 6 => 'TLD', 7 => 'b|c.example', 8 => 'TLD'];
+		[$icon] = dnsbl_whitelist_type($whole_tld, $GLOBALS['clists'], FALSE, FALSE, self::NAME);
+		$this->assertSame([['tld', self::NAME, 'b|c.example']], self::iconOperands($icon, 'DNSBLWT'), $icon);
+
+		$clists = $GLOBALS['clists'];
+		$clists['dnsblwhitelist']['data'] = ['.' . self::NAME => '.' . self::NAME . "\r\n"];
+		$wildcard = [2 => 'www.' . self::NAME, 5 => 'DNSBL', 6 => 'GroupA', 7 => 'www.' . self::NAME, 8 => 'FeedA'];
+		[$icon] = dnsbl_whitelist_type($wildcard, $clists, FALSE, FALSE, 'www.' . self::NAME);
+		$this->assertSame([['delete_domainwildcard', self::NAME]], self::iconOperands($icon, 'DNSBLWT'), $icon);
+
+		$clists = $GLOBALS['clists'];
+		$clists['tld_wildcard_exclusion']['data'] = [self::NAME => self::NAME . "\r\n"];
+		[, $exclusion] = dnsbl_whitelist_type($tld_add, $clists, TRUE, TRUE, self::NAME);
+		$this->assertSame([['delete_exclusion', self::NAME]], self::iconOperands($exclusion, 'DNSBLWT'), $exclusion);
+	}
+
+	public function testDnsReplyBlockIconCarriesTheWholeName(): void
+	{
+		$fields = [
+			0 => 'DNS-Reply', 1 => '2026-01-01 00:00:00', 2 => 'Reply', 3 => 'A', 4 => 'A', 5 => '300', 6 => self::NAME,
+			7 => '10.0.0.9', 8 => '198.51.100.9', 9 => 'US',
+		];
+		ob_start();
+		convert_dns_reply_log('Reports', $fields);
+		$html = (string) ob_get_clean();
+
+		$this->assertSame([['dnsbl_add', self::NAME, 'GroupA']], self::iconOperands($html, 'DNSBLWT'), $html);
+	}
+
+	public function testUnlockedPanelIconsCarryTheWholeStoredValues(): void
+	{
+		$domain = pfb_alerts_unlocked_entry_actions('dnsbl', self::NAME, 'DNSBL_TLD', []);
+		$this->assertSame([[self::NAME, 'DNSBL_TLD']], self::iconOperands($domain['unlock'], 'DNSBL_LCK'));
+		$this->assertSame([['add', self::NAME, 'DNSBL_TLD', 'TLD']], self::iconOperands($domain['supp'], 'DNSBLWT'));
+
+		$clists = ['ipwhitelist4' => ['options' => ['pfB_Permit_v4']]];
+		$ip = pfb_alerts_unlocked_entry_actions('ip', '192.0.2.1', 'pfB_A|B', $clists);
+		$this->assertSame([['192.0.2.1', 'pfB_A|B']], self::iconOperands($ip['unlock'], 'IPLCK'));
+		$this->assertSame([['add', '192.0.2.1', 'pfB_A|B', 'pfB_Permit_v4']], self::iconOperands($ip['supp'], 'PFBIPSUP'));
+	}
+
+	public function testPermitWhitelistTrashIconCarriesTheWholeValues(): void
+	{
+		$host = '192.0.2.1|x';
+		$wlists = ['pfB_P|1' => ['data' => [$host => $host . "\r\n"]]];
+		$icon = (string) pfb_whitelist_trash_icon($wlists, $host, 4, '192.0.2.0/24');
+
+		$this->assertSame([['delete_ipwhitelist', $host, 'pfB_P|1']], self::iconOperands($icon, 'DNSBLWT'), $icon);
+	}
+}
