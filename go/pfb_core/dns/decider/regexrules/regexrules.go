@@ -35,12 +35,13 @@ const _EXCERPT_CHARS = 32
 // keeps about 380 KiB; at the cap a rule keeps about what a plain rule at the instruction cap does (about 240 KiB). Realistic
 // rules hold far fewer: an IDN rule of three Unicode classes 7,250 in its one-pass copy, the host-name rule 6,059, and real
 // feeds' rules at most 1,352. REGEX_MAX_CLASS_ESCAPES is the most `\p` and `\P` escapes a rule holds: parsing one builds its
-// whole rune table (about 20 KB for a folded `\pL`) before any other bound can be checked, so a rule of more is refused
-// unparsed (a realistic IDN rule holds 3).
+// whole rune table (about 20 KB for a folded `\pL`, up to about a fifth of a millisecond to parse) before any other bound
+// can be checked, so a rule of more is refused unparsed. A realistic IDN rule holds 3; no regex rule RE2 accepts in the
+// catalog's feeds and the common ad-block lists holds one.
 const (
 	REGEX_MAX_PROGRAM       = 5000
 	REGEX_MAX_RANGES        = 32_768
-	REGEX_MAX_CLASS_ESCAPES = 32
+	REGEX_MAX_CLASS_ESCAPES = 4
 )
 
 // _FOLD_LO and _FOLD_HI are the first and the last rune whose case folds to another (minFold and maxFold in Go's
@@ -52,17 +53,20 @@ const (
 )
 
 // REGEX_MAX_PATTERN_BYTES is the longest pattern, in bytes, that is read at all. RE2's parse of a rule costs time in its
-// length whatever it compiles to, so the length is what bounds the parse of every rule; it is checked first, before
-// anything else reads the pattern. A feed at the caps on its rules and instructions, every rule at this length, loads in
-// about 21 s on a review worker. The longest regex rule measured in real feeds is 14,021 bytes (one RE2 refuses); the
-// longest RE2 accepts, 268.
-const REGEX_MAX_PATTERN_BYTES = 16_384
+// length whatever it compiles to, and more than linearly for some constructs, so the length is what bounds the parse of
+// every rule. It is checked before anything else reads the pattern (after the opt-in 200-character cap, when that is on).
+// The longest regex rule RE2 accepts in the catalog's feeds and the common ad-block lists is 268 bytes (the longest of any
+// kind, 14,021, is a lookahead RE2 refuses), so the cap leaves about four times that. With this cap, REGEX_MAX_CLASS_ESCAPES
+// and REGEX_MAX_RANGE_WIDTH, a feed at the caps on its rules and instructions loads in at most about 29 s on a review worker
+// (every rule a class of 4 Unicode class escapes, a range near the width cap and letters to the length cap), and in about
+// 1 s when its rules are alternations of 1,024 bytes.
+const REGEX_MAX_PATTERN_BYTES = 1_024
 
-// REGEX_MAX_RANGE_WIDTH is the most case folding the parse of one rule may do (rangeWidth): each rune of its character
-// ranges and classes once, and each letter outside them three times. It is checked before parsing. A rule is parsed twice when it is judged and served (Go's regexp builds a Regexp only from
-// the pattern text), so the cap is set to bound that: a feed at the caps on its rules and instructions, every rule at this
-// width, loads in about 23 s on a review worker. A realistic class walks far fewer (a CJK block 20,992, the Cyrillic
-// letters 64).
+// REGEX_MAX_RANGE_WIDTH is the most runes the parse of one rule may walk to case-fold its character ranges and classes
+// (rangeWidth). It is checked before parsing. A rule is parsed twice when it is judged and served (Go's regexp builds a
+// Regexp only from the pattern text), so the cap is set to bound that: a feed at the caps on its rules and instructions,
+// every rule at this width, loads in about 18 s on a review worker. A realistic class walks far fewer (a CJK block 20,992,
+// the Cyrillic letters 64).
 const REGEX_MAX_RANGE_WIDTH = 65_536
 
 // Every query walks every regex rule served, so the count of a feed's rules is its cost per query. A download of more
@@ -139,8 +143,7 @@ func measure(pattern string, capped bool) (Program, *regexp.Regexp, error) {
 		return Program{}, nil, overProgram(`holds %d Unicode class escapes (\p, \P), over the %d-escape cap`, n, REGEX_MAX_CLASS_ESCAPES)
 	}
 	if n := rangeWidth(pattern); n > REGEX_MAX_RANGE_WIDTH {
-		return Program{}, nil, overProgram("its case folding counts %d (each character of its character ranges and classes once, "+
-			"each letter outside them three times), over the %d cap", n,
+		return Program{}, nil, overProgram("its character ranges and classes hold %d characters to case-fold, over the %d-character cap", n,
 			REGEX_MAX_RANGE_WIDTH)
 	}
 	// Parsed with the flag (?i) sets, so that a refusal quotes the pattern as written
@@ -206,9 +209,8 @@ func classEscapes(pattern string) int {
 
 // rangeWidth is the runes the case-insensitive parse of pattern walks one by one: in each character class, the part of each
 // range and single rune inside the fold span (none for a range that holds the whole span, which RE2 keeps as it is), and the
-// runes of each Perl or POSIX class, in a class or not; outside a class, each literal rune that has a case fold, written,
-// escaped or quoted by \Q...\E, counted three times (literalWidth). A Unicode
-// class escape is bounded by REGEX_MAX_CLASS_ESCAPES. A pattern RE2 refuses is counted up to where it reads wrong; the parse
+// runes of each Perl or POSIX class, in a class or not. A literal outside a class counts nothing: within
+// REGEX_MAX_PATTERN_BYTES its parse costs little. A Unicode class escape is bounded by REGEX_MAX_CLASS_ESCAPES. A pattern RE2 refuses is counted up to where it reads wrong; the parse
 // refuses it.
 func rangeWidth(pattern string) int {
 	n := 0
@@ -216,14 +218,7 @@ func rangeWidth(pattern string) int {
 		switch pattern[i] {
 		case '\\':
 			if strings.HasPrefix(pattern[i+1:], "Q") {
-				quoted := pattern[i+2:]
-				end := strings.Index(quoted, `\E`)
-				if end >= 0 {
-					quoted = quoted[:end]
-				}
-				for _, r := range quoted {
-					n += literalWidth(r)
-				}
+				end := strings.Index(pattern[i+2:], `\E`)
 				if end < 0 {
 					return n
 				}
@@ -241,8 +236,8 @@ func rangeWidth(pattern string) int {
 				i = afterUnicodeClass(pattern, i)
 				continue
 			}
-			if r, next, ok := classChar(pattern, i); ok {
-				n, i = n+literalWidth(r), next
+			if _, next, ok := classChar(pattern, i); ok {
+				i = next
 				continue
 			}
 			i += 2
@@ -251,21 +246,11 @@ func rangeWidth(pattern string) int {
 			w, i = classWidth(pattern, i+1)
 			n += w
 		default:
-			r, size := utf8.DecodeRuneInString(pattern[i:])
-			n, i = n+literalWidth(r), i+size
+			_, size := utf8.DecodeRuneInString(pattern[i:])
+			i += size
 		}
 	}
 	return n
-}
-
-// literalWidth is what RE2's parse of a literal rune r counts toward REGEX_MAX_RANGE_WIDTH: three when its case folds to
-// another rune, as folding a literal (merged into a class when it is an alternation of single runes) costs about three
-// times a range's rune (measured), and none otherwise.
-func literalWidth(r rune) int {
-	if unicode.SimpleFold(r) != r {
-		return 3
-	}
-	return 0
 }
 
 // afterUnicodeClass is the index after the Unicode class escape (`\pL`, `\p{Greek}`, `\P...`) at s[j].

@@ -94,29 +94,29 @@ eight-letter words (about 1,000 instructions) and `^([a-z0-9-]{1,63}\.){1,8}xyz$
 case-insensitively walks each rune of its character ranges that case folding may map (U+0041 to U+1E943) one by one, so a
 short class such as `[B-\x{1E942}]` costs milliseconds to parse while it compiles to a few instructions and passes every cap
 above. Before parsing, the runes a rule's classes walk (ranges and single runes in that span, and Perl and POSIX classes;
-none for a range that holds the whole span, which RE2 keeps as it is), and outside classes each literal letter with a case
-fold, three times (RE2 merges an alternation of single letters into a class it folds rune by rune, at about three times
-the cost),
-are counted, and a rule of more than 65,536
+none for a range that holds the whole span, which RE2 keeps as it is) are counted, and a rule of more than 65,536
 (`REGEX_MAX_RANGE_WIDTH`) is refused for its size, at build, at Core's load and by the save check, like a rule of too many
 class escapes. A served rule is parsed twice, once to judge it and once by `regexp.Compile` (Go builds a `Regexp` only from
 the pattern text), and the cap bounds that: a feed at the caps on its rules and instructions, every rule at the cap, loads
-in about 23 s on a review worker (about 100 s at two fold spans, 250,374). (2) The per-feed stage also sums the instructions of a download's served regex rules: past 50,000
+in about 18 s on a review worker (about 100 s at two fold spans, 250,374). (2) The per-feed stage also sums the instructions of a download's served regex rules: past 50,000
 (`REGEX_FEED_MAX_INSTS`) the download is refused whole, as for the rule count, and the feed keeps its previous version or
 serves nothing without one; no rule is dropped for the rules before it. (3) The cost warning is given above 10,000
 instructions (`REGEX_FEED_WARN_INSTS`), not 50,000; the 1,000-rule warning and the 10,000-rule cap are unchanged. The largest
 real feed measured holds 1,944 instructions: the warning sits at about 5 times it and the ceiling at about 26 times.
 
-**Amendment 2026-12-19 (owner decision of 2026-12-19).** Every rule is also bounded by its length: a pattern of more than
-16,384 bytes (`REGEX_MAX_PATTERN_BYTES`) is refused for its size, at build, at Core's load and by the save check, before
-anything else reads it, and the syntax-only check skips it, as it does a rule over the other caps checked before parsing.
-The width count bounds the case folding of ranges and letters, but not every parse that grows with the pattern (a
-non-folding rune counts nothing, yet costs a parse step); the length bounds them all. The opt-in 200-character cap
-(`REGEX_STATIC_LEN_CAP`) is unchanged and is checked first when on. The longest regex rule measured across the catalog's
-feeds and the common ad-block lists is 14,021 bytes (a lookahead RE2 refuses anyway); the longest RE2 accepts is 268. At
-the cap, a feed at the caps on its rules and instructions loads in at most about 21 s on a review worker, whatever the
-rule's shape. The letter weight of three stays: without it, a range near the width cap together with a letter alternation
-to the length cap parses and compiles in about 3.1 ms, about 31 s for such a feed.
+**Amendment 2026-12-19 (owner decisions of 2026-12-19).** Two caps are added before parsing, both sized from the
+catalog's feeds and the common ad-block lists, and the escape cap is lowered. (1) A pattern of more than 1,024 bytes
+(`REGEX_MAX_PATTERN_BYTES`) is refused for its size, at build, at Core's load and by the save check, before anything else
+reads it (after the opt-in 200-character cap, `REGEX_STATIC_LEN_CAP`, when that is on), and the syntax-only check skips
+it, as it does a rule over the other caps checked before parsing. The parse of a rule costs time in its length whatever it
+compiles to, and more than linearly for some constructs, so the length bounds the parse of every rule. The longest regex
+rule RE2 accepts in those lists is 268 bytes (the longest of any kind, 14,021, is a lookahead RE2 refuses); the cap leaves
+about four times that. (2) A rule of more than 4 `\p`/`\P` escapes (`REGEX_MAX_CLASS_ESCAPES`, 32 before) is refused
+unparsed: a large Unicode table costs up to about a fifth of a millisecond to parse, and no rule RE2 accepts in those lists
+holds one. (3) Within the length cap a literal outside a class costs little to parse, so it counts nothing toward the range
+width. Measured on a review worker, a feed at the caps on its rules and instructions loads in at most about 29 s (every
+rule a class of 4 Unicode class escapes, a range near the width cap and letters to the length cap), in about 18 s when
+every rule is a range at the width cap, and in about 1 s when every rule is an alternation of 1,024 bytes.
 
 ### DNSBL regex case-insensitivity invariant (#2079, #2097, #2098, #2099, #2199)
 
