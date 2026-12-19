@@ -418,7 +418,9 @@ $section->addInput(new Form_Checkbox(
 	pfb_cfg_toggle_read($pconfig['pfb_feed_internal_filter']) === PfbToggle::On,
 	'on'
 ))->setHelp('Restrict feeds from being fetched from non-public/internal addresses. '
-		. 'Use <strong>Block Private-Address Exceptions</strong> to allow additional internal feed hosts.'
+		. 'Use <strong>Block Private-Address Exceptions</strong> to allow additional internal feed hosts. '
+		. 'Through a system proxy, each feed host name is still checked, but the proxy resolves it itself, '
+		. 'so the address it connects to is not.'
 );
 
 $section->addInput(new Form_Textarea(

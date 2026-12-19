@@ -468,10 +468,13 @@ $pfb['curl_defaults'] = array(  CURLOPT_USERAGENT	=> 'pfSense/pfBlockerNG cURL d
 				// server silent for 60 s is treated as stalled and retried); PFB_DOWNLOAD_DEADLINE is the backstop.
 				CURLOPT_LOW_SPEED_LIMIT	=> 1024,
 				CURLOPT_LOW_SPEED_TIME	=> 60,
-				CURLOPT_AUTOREFERER	=> TRUE,
+				CURLOPT_AUTOREFERER	=> FALSE,	// send no Referer on a followed redirect
 				CURLOPT_MAXREDIRS	=> 10,
 				CURLOPT_HTTP_VERSION	=> CURL_HTTP_VERSION_NONE,
 				CURLOPT_FORBID_REUSE	=> TRUE,
+				// Only the configured system proxy (pfb_global() sets it) is used; without one, no proxy
+				// is used, including one from the environment (http_proxy and the like).
+				CURLOPT_PROXY		=> '',
 				CURLOPT_SSL_ENABLE_ALPN	=> TRUE,
 				CURLOPT_SSL_ENABLE_NPN	=> TRUE,
 				// issue #2634: no Accept-Encoding is offered -- a decoded body breaks both the
@@ -2468,8 +2471,13 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				// Strict containment: the canonical file must sit DIRECTLY in
 				// one of the allowed directories (no subfolder support), and be
 				// a regular file.
+				// A settings snapshot (every pfBlockerNG section, keys included) lives in the database
+				// folder and is never a Source. The canonical name is checked, so a link cannot reach
+				// it either. Every snapshot name is refused, a later line's included (a downgrade
+				// leaves one here); an operator's list named 'settings-<words>.xml' stays a Source.
+				$snapshot = preg_match('/^settings-\d+\.\d+\.xml$/', $base) === 1;
 				$real_dir = rtrim(dirname($real), '/') . '/';
-				if (in_array($real_dir, $allowed_path, TRUE) && is_file($real)) {
+				if (in_array($real_dir, $allowed_path, TRUE) && is_file($real) && !$snapshot) {
 					$url_route = 'local';
 					return TRUE;
 				}
@@ -23054,30 +23062,60 @@ function pfb_rsync_transfer_cmd(string $src, string $dst, int $blocks, int $budg
 	$dst_esc     = escapeshellarg($dst);
 
 	return pfb_extract_cmd("{$timeout_esc} -s TERM -k " . PFB_HOOK_KILL_GRACE . ' ' .
-		max(1, $budget) . " {$rsync_esc} --timeout=5 {$src_esc} {$dst_esc}", $blocks);
+		max(1, $budget) . " {$rsync_esc} --timeout=5 {$src_esc} {$dst_esc} 2>&1", $blocks);
+}
+
+
+// Downloads through the system proxy: Block Private-Address checks each feed host name here, but the
+// proxy resolves the name itself, so the address it connects to is not checked. One notice says so; it
+// is filed again only when no notice with this text stands (pfSense stores id and text encoded).
+function pfb_feed_proxy_notice(): void {
+	$id   = 'pfBlockerNG Proxy';
+	$text = 'Feed downloads go through the system proxy. Block Private-Address still checks each feed host name, '
+	    . 'but the proxy resolves the name itself, so the address it connects to is not checked.';
+	foreach (get_notices() ?: [] as $row) {
+		if (($row['id'] ?? NULL) === htmlentities($id) && ($row['notice'] ?? NULL) === htmlentities($text)) {
+			return;
+		}
+	}
+	file_notice($id, $text, 'pfBlockerNG', '/pfblockerng/pfblockerng_general.php', 2);
 }
 
 
 // Issue #890: redact the query string and userinfo ('user:pass@') from a feed/download URL
 // before it is written to any log — either can carry a credential, and log files ship inside
-// pfSense support bundles. scheme/host/port/path are kept for diagnosability. A well-formed
+// pfSense support bundles. A key can also sit in a path segment (PhishTank, ETPRO), so only the
+// last path segment is kept and the segments before it become one '…'. A well-formed
 // http(s)/ftp/rsync:// URL is rebuilt from parse_url() (userinfo dropped, query replaced with
-// '[redacted]'); anything parse_url() can't parse (malformed input, or the '[user@]host::module'
-// rsync shorthand) falls back to a regex strip — when in doubt this over-redacts.
+// '[redacted]'). A URL whose userinfo cannot be bounded keeps only its scheme and '…'. Input
+// parse_url() finds no host in (the '[user@]host::module' rsync shorthand, other text) falls
+// back to a regex strip.
+function pfb_redact_url_path(string $path): string {
+	$last = strrpos($path, '/');
+	return ($last === FALSE || $last === 0 || $last === strpos($path, '/')) ? $path : "/\u{2026}" . substr($path, $last);
+}
+
 function pfb_redact_url($url) {
 	if (!is_string($url) || $url === '') {
 		return (string) $url;
 	}
 
-	$parts = parse_url($url);
-	if (is_array($parts) && !empty($parts['host'])) {
+	// When parse_url() fails, or an '@' follows a '/', '?' or '#' (a password may hold any of them),
+	// the password's end cannot be told, so the URL is logged as its scheme only.
+	$scheme_prefix	= preg_match('#^[a-z][a-z0-9+.-]*://#i', $url, $m) === 1 ? $m[0] : '';
+	$after_scheme	= substr($url, strlen($scheme_prefix));
+	$parts		= parse_url($url);
+	if ($parts === FALSE || str_contains(substr($after_scheme, strcspn($after_scheme, '/?#')), '@')) {
+		return $scheme_prefix . "\u{2026}";
+	}
+	if (!empty($parts['host'])) {
 		$scheme		= $parts['scheme'] ?? '';
 		$redacted	= ($scheme !== '' ? "{$scheme}://" : '//') . $parts['host'];
 		if (isset($parts['port'])) {
 			$redacted .= ":{$parts['port']}";
 		}
-		$redacted .= $parts['path'] ?? '';
-		if (isset($parts['query'])) {
+		$redacted .= pfb_redact_url_path($parts['path'] ?? '');
+		if (isset($parts['query']) || isset($parts['fragment'])) {
 			$redacted .= '?[redacted]';
 		}
 		return $redacted;
@@ -23102,12 +23140,9 @@ function pfb_redact_url($url) {
 	if ($at !== FALSE) {
 		$authority = substr($authority, $at + 1);
 	}
-	$redacted	= $prefix . $authority . $tail;
-	$cut		= strcspn($redacted, '?#');		// truncate a query OR fragment
-	if ($cut < strlen($redacted)) {
-		$redacted = substr($redacted, 0, $cut) . '?[redacted]';
-	}
-	return $redacted;
+	$path_end	= strcspn($tail, '?#');		// a query OR fragment is cut
+	return $prefix . $authority . pfb_redact_url_path(substr($tail, 0, $path_end))
+	    . ($path_end < strlen($tail) ? '?[redacted]' : '');
 }
 
 
@@ -23399,7 +23434,9 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			unlink_if_exists("{$file_dwn}.raw");
 			return PfbDownloadResult::failure();
 		} else {
-			$rsync_msg = trim(implode(' ', $rsync_output));
+			// rsync names the module and path on its errors, in its own spelling of the URL: its text
+			// is logged only when the logged URL hides nothing.
+			$rsync_msg = (pfb_redact_url($list_url) === $list_url) ? trim(implode(' ', $rsync_output)) : '';
 			$log = "\n  RSYNC Failed (exit {$rsync_rc})" . ($rsync_msg !== '' ? ": {$rsync_msg}" : '') . "...\n";
 			pfb_logger("{$log}", "{$logtype}");
 			return PfbDownloadResult::failure();
@@ -23467,9 +23504,14 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				return PfbDownloadResult::failure();
 			}
 			if ($local_in === FALSE) {
-				$error = error_get_last();
-				$error['message'] = preg_replace('/[\x00-\x1F\x7F]/', ' ', (string) ($error['message'] ?? '')) ?? '';
-				$log = "\n[ {$header} ] {$error['message']}\n";
+				// PHP's text is 'fopen(<URL>): Failed to open stream: <reason>' and names the whole URL,
+				// query included: only the reason after the last marker is logged, beside the redacted URL.
+				$open_error	= (string) (error_get_last()['message'] ?? '');
+				$open_marker	= 'failed to open stream: ';
+				$open_at	= strripos($open_error, $open_marker);
+				$open_reason	= ($open_at !== FALSE) ? substr($open_error, $open_at + strlen($open_marker)) : 'failed to open stream';
+				$open_reason	= preg_replace('/[\x00-\x1F\x7F]/', ' ', $open_reason) ?? '';
+				$log = "\n[ {$header} ] local feed could not be opened [ " . pfb_redact_url($list_download) . " ]: {$open_reason}\n";
 				pfb_logger("{$log}", "{$logtype}");
 				return PfbDownloadResult::failure();
 			}
@@ -23560,6 +23602,12 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			// and the IP pin entirely (pre-filter fetch behaviour); $feed_filter
 			// also selects manual (re-vetted) vs cURL-native redirect following.
 			$feed_filter	= pfb_feed_filter_enabled();
+			// A proxy resolves the feed host itself, so the vetted-address pin cannot hold for the
+			// first request or any redirect hop. The host name is still checked below; one notice
+			// says what the guard cannot check through the proxy.
+			if ($feed_filter && !empty($pfb['curl_defaults'][CURLOPT_PROXY])) {
+				pfb_feed_proxy_notice();
+			}
 			$url_parts	= parse_url($list_download);
 			$feed_host	= $url_parts['host'] ?? '';
 			$feed_scheme	= strtolower($url_parts['scheme'] ?? '');

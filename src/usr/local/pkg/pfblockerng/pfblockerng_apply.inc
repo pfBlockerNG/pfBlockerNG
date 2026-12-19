@@ -2323,7 +2323,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// Empty header field validation check
 							$header		= pfb_filter($row['header'], PFB_FILTER_WORD, 'DNSBL - Processes');
 							if (empty($header)) {
-								$log = "\n[ {$row['url']} ]{$logtab} Header Field cannot be empty. *Skipping* \n";
+								$log = "\n[ " . pfb_redact_url($row['url']) . " ]{$logtab} Header Field cannot be empty. *Skipping* \n";
 								pfb_logger("{$log}", 2);
 								continue;
 							}
