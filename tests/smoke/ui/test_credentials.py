@@ -7,6 +7,8 @@ read back.
 * A set that a feed names is not deleted; one that no feed names is.
 * The Groups editor stores how a feed uses a set with that feed, whichever row it is posted in, and refuses an enabled
   feed whose set lacks a value it needs.
+* A feed added from the catalog uses its provider's set, the Credentials page offers that set with its fields, and the
+  Feeds page finds the feed whether its key is in the set or still in its source.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ import pytest
 from .. import helpers
 from .render_oracle import input_errors_block
 from .test_category_edit import CATEGORY_PAGE, CFG_IPV4, _del_rowid, _free_rowid, _ipv4_payload, _post_form
-from .webui import looks_like_login_page
+from .webui import looks_like_login_page, row_containing, scrape_form_fields
 
 if TYPE_CHECKING:
     from .webui import WebUI
@@ -165,7 +167,97 @@ def test_a_feed_stores_its_use_of_a_set_and_the_set_in_use_is_not_deleted(
         assert "in use" in errors and "IPv4: smokecredset / SmokePaid" in errors, errors
         assert list(_sets(vm)) == ["smokeset"]
 
+        # as on the other firewall of an HA pair: the feed came over, its set did not
+        helpers.php_eval(
+            vm, f"config_del_path({helpers._php_str(SECTION)});\nwrite_config('pfBlockerNG smoke: no set');"
+        )
+        editor = f'href="{PAGE}?act=edit&amp;id=smokeset"'
+        assert editor in webui.get(CATEGORY_PAGE, params={"type": "ipv4", "rowid": str(rowid)}).text
+        form = scrape_form_fields(webui.get(f"{PAGE}?act=edit&id=smokeset").text)
+        assert (form["loaded"], form["id"], form["name-0"]) == ("", "smokeset", "")
+
         post(free)
         assert _read_json(vm, path) == [free]
     finally:
         _del_rowid(vm, CFG_IPV4, rowid)
+
+
+ALT_PHISHTANK = "installedpackages/pfblockerngglobal/feed_alt_phishtank"
+
+
+@pytest.fixture
+def phishtank_alternate(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
+    """The Feeds page's choice of PhishTank's alternate, which needs a key its main feed does not."""
+    path = helpers._php_str(ALT_PHISHTANK)
+    write = "write_config('pfBlockerNG smoke: the PhishTank alternate');\necho 'OK';"
+    result = helpers.php_eval(smoke_vm, f"config_set_path({path}, 'alt_PhishTank_R');\n{write}")
+    assert result.returncode == 0 and "OK" in result.stdout, result.stderr
+    try:
+        yield
+    finally:
+        helpers.php_eval(smoke_vm, f"config_del_path({path});\n{write}")
+
+
+def _added_row(webui: WebUI, ftype: str, header: str) -> tuple[str, dict[str, str]]:
+    """The page that the Feeds page's Add of ``header`` opens, and the row it fills in, by column."""
+    response = webui.get(f"{CATEGORY_PAGE}?type={ftype}&act=add&atype={header}")
+    assert response.status_code == 200 and not looks_like_login_page(response.text)
+    fields = {k: v for k, v in scrape_form_fields(response.text).items() if isinstance(v, str)}
+    index = next(k.removeprefix("header-") for k, v in fields.items() if k.startswith("header-") and v == header)
+    return response.text, {k.removesuffix(f"-{index}"): v for k, v in fields.items() if k.endswith(f"-{index}")}
+
+
+def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
+    webui: WebUI, credentials: helpers.SmokeVM, phishtank_alternate: None
+) -> None:
+    vm = credentials
+    _, basic = _added_row(webui, "ipv4", "BBC_C2")
+    assert basic["url"] == "https://faf.bambenekconsulting.com/feeds/dga/c2-ipmasterlist-high.txt"
+    assert [basic[k] for k in ("credential", "basic_user", "basic_password")] == ["bambenek", "username", "password"]
+    _, alternate = _added_row(webui, "dnsbl", "PhishTank_R")
+    assert alternate["url"] == "https://data.phishtank.com/data/{app_key}/online-valid.csv.bz2"
+    assert alternate["credential"] == "phishtank"
+
+    page, qfeeds = _added_row(webui, "ipv4", "QFeeds_Malware_IP")
+    assert qfeeds["state"] == "Disabled" and qfeeds["credential"] == "qfeeds"
+    edit = f"{PAGE}?act=edit&id=qfeeds"
+    assert "credentials are not on this firewall" in page and f'href="{edit.replace("&", "&amp;")}">Q-Feeds</a>' in page
+
+    listed = row_containing(webui.get(PAGE).text, "<code>qfeeds</code>")
+    assert "Q-Feeds" in listed and "API token" in listed and 'href="https://tip.qfeeds.com/"' in listed, listed
+    form = scrape_form_fields(webui.get(edit).text)
+    assert (form["loaded"], form["id"], form["name-0"], form["value-0"]) == ("", "qfeeds", "api_token", "")
+
+    marker = uuid.uuid4().hex
+    _save(webui, edit, {"value-0": marker})
+    assert _sets(vm) == {"qfeeds": {"api_token": marker}}
+
+    rowid = _free_rowid(vm, CFG_IPV4)
+    try:
+        row = {f"{k}-0": v for k, v in (qfeeds | {"state": "Hold"}).items()}
+        _post_form(webui, _ipv4_payload(rowid, "smokecatalog", **row))
+        stored = _read_json(vm, f"{CFG_IPV4}/{rowid}/row")
+        assert isinstance(stored, list) and stored[0]["credential"] == "qfeeds" and marker not in stored[0]["url"]
+        feeds = webui.get("/pfblockerng/pfblockerng_feeds.php?type=ipv4").text
+        assert "Feed exists in [ smokecatalog ]" in row_containing(feeds, ">QFeeds_Malware_IP\n")
+
+        # as a feed added before the catalog had credential sets holds its key
+        old = {"format": "auto", "state": "Disabled", "credential": "", "header": "QFeeds_Malware_IP"}
+        old["url"] = qfeeds["url"].replace("{api_token}", "0ldkey")
+        _post_form(webui, _ipv4_payload(rowid, "smokecatalog", **{f"{k}-0": v for k, v in old.items()}))
+        feeds = webui.get("/pfblockerng/pfblockerng_feeds.php?type=ipv4").text
+        assert "Feed exists in [ smokecatalog ] but is Disabled" in row_containing(feeds, ">QFeeds_Malware_IP\n")
+        assert "0ldkey" not in feeds
+    finally:
+        _del_rowid(vm, CFG_IPV4, rowid)
+
+
+def test_a_field_that_is_no_secret_shows_its_value(webui: WebUI, credentials: helpers.SmokeVM) -> None:
+    """The catalog says which fields are no secret, such as a user name; the password beside it stays hidden."""
+    edit = f"{PAGE}?act=edit&id=bambenek"
+    _save(webui, edit, {"value-0": 'me&"<b>', "value-1": "s3cret"})
+    page = webui.get(edit).text
+    assert "me&amp;&quot;&lt;b&gt; is stored" in page
+    assert "s3cret" not in page and "s3cret" not in webui.get(PAGE).text
+    _save(webui, edit, {})
+    assert _sets(credentials) == {"bambenek": {"username": 'me&"<b>', "password": "s3cret"}}

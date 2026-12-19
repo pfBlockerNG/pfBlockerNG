@@ -162,10 +162,11 @@ if (!empty($gtype)) {
 if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_POST['save'])) {
 
 	$pfb_found	= FALSE;
-	$all_group	= $new_group = array();
+	$all_group	= array();
 	// issue #1496: reads at 275-284/319-321 when a stale-atype add/addgroup
 	// (bookmarked link after a catalog change) finds no matching feed/alias below.
-	$a_aliasname	= $a_description = $a_cron = $a_url = $a_header = '';
+	$a_aliasname	= $a_description = $a_cron = '';
+	$a_feed		= array();
 
 	$rowdata	= PfbConfig::readSection("installedpackages/{$conf_type}/config");
 
@@ -195,8 +196,7 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 						if ($feed['header'] != $selected) {
 							foreach ($feed['alternate'] as $alt) {
 								if ($alt['header'] == $selected) {
-									$feed['header'] = $alt['header'];
-									$feed['url']	= $alt['url'];
+									$feed = $alt;	// with its own use of a credential set, or none
 								}
 							}
 						}
@@ -209,8 +209,7 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 							foreach ($rowdata as $rowid => $row) {
 								if ($row['aliasname'] == $aliasname) {
 									$pfb_found	= TRUE;
-									$a_url		= $feed['url'];
-									$a_header	= $feed['header'];
+									$a_feed		= $feed;
 									break 4;
 								}
 							}
@@ -220,8 +219,7 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 						$a_aliasname	= $aliasname;
 						$a_description	= $data['description'];
 						$a_cron		= $data['cron'];
-						$a_url		= $feed['url'];
-						$a_header	= $feed['header'];
+						$a_feed		= $feed;
 					}
 					elseif ($action == 'addgroup' && $atype == $aliasname) {
 
@@ -229,10 +227,7 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 						$a_description	= $data['description'];
 						$a_cron		= $data['cron'];
 
-						$new_group = array ( array(	'state' => 'Disabled',
-										'url'	=> $feed['url'],
-										'header'=> $feed['header'] ));
-						$all_group = array_merge($all_group, $new_group);
+						$all_group[] = pfb_catalog_feed_row($feed);
 					}
 				}
 			}
@@ -254,9 +249,7 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 		if (!is_array($rowdata[$rowid]['row'])) {
 			$rowdata[$rowid]['row'] = array();
 		}
-		$rowdata[$rowid]['row'][] = array(	'state' => 'Disabled',
-							'url'	=> $a_url,
-							'header'=> $a_header );
+		$rowdata[$rowid]['row'][] = pfb_catalog_feed_row($a_feed);
 	}
 	elseif ($action == 'addgroup') {
 		$rowid = count($rowdata);
@@ -1196,6 +1189,17 @@ foreach ($rowdata[$rowid]['row'] as $row) {
 	$pfb_credential_options[$pfb_credential_id] ??= sprintf(gettext('%s (not on this firewall)'), $pfb_credential_id);
 }
 $pfb_show_credentials = count($pfb_credential_options) > 1;
+// The sets this group's feeds name that this firewall does not have: a feed added from the catalog names its provider's
+$pfb_credential_links = array();
+foreach (array_diff_key($pfb_credential_options, pfb_credential_sets(), array('' => '')) as $pfb_credential_id => $pfb_option) {
+	$pfb_credential_id = (string) $pfb_credential_id;
+	$pfb_credential_links[] = '<a href="' . htmlspecialchars(pfb_credential_set_url($pfb_credential_id)) . '">'
+		. htmlspecialchars(pfb_catalog_text(pfb_catalog_credentials()[$pfb_credential_id]['label'] ?? NULL, $pfb_credential_id)) . '</a>';
+}
+if ($pfb_credential_links) {
+	print_info_box(sprintf(gettext('This group has a feed whose credentials are not on this firewall: %s. Save the group, enter them, then enable the feed.'),
+		implode(', ', $pfb_credential_links)), 'warning', FALSE);
+}
 
 $rowcounter	= 0;
 $failed		= '';	// Failed download help text

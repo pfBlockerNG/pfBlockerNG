@@ -1,0 +1,15 @@
+{
+	"credentials.bambenek.label": "Bambenek Consulting",
+	"credentials.bambenek.username.label": "User name",
+	"credentials.bambenek.password.label": "Password",
+	"credentials.malwarepatrol.label": "Malware Patrol",
+	"credentials.malwarepatrol.receipt.label": "Receipt number",
+	"credentials.phishtank.label": "PhishTank",
+	"credentials.phishtank.app_key.label": "Application key",
+	"credentials.pulsedive.label": "Pulsedive",
+	"credentials.pulsedive.api_key.label": "API key",
+	"credentials.qfeeds.label": "Q-Feeds",
+	"credentials.qfeeds.api_token.label": "API token",
+	"credentials.sixint.label": "SixInt CautiousConnect",
+	"credentials.sixint.api_key.label": "API key"
+}

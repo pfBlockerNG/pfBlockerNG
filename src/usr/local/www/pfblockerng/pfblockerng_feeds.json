@@ -22,6 +22,51 @@
 			"* limitations under the License.",
 			"*"
 			],
+	"credentials": {
+		"bambenek": {
+			"label":	{"i18n": "credentials.bambenek.label"},
+			"register":	"mailto:sales@bambenekconsulting.com?Subject=Access%20Request%20(pfBlockerNG)",
+			"fields": {
+				"username": {"label": {"i18n": "credentials.bambenek.username.label"}, "secret": false},
+				"password": {"label": {"i18n": "credentials.bambenek.password.label"}, "secret": true}
+			}
+		},
+		"malwarepatrol": {
+			"label":	{"i18n": "credentials.malwarepatrol.label"},
+			"register":	"https://malwareblocklist.org/",
+			"fields": {
+				"receipt": {"label": {"i18n": "credentials.malwarepatrol.receipt.label"}, "secret": true}
+			}
+		},
+		"phishtank": {
+			"label":	{"i18n": "credentials.phishtank.label"},
+			"register":	"https://www.phishtank.com/register.php",
+			"fields": {
+				"app_key": {"label": {"i18n": "credentials.phishtank.app_key.label"}, "secret": true}
+			}
+		},
+		"pulsedive": {
+			"label":	{"i18n": "credentials.pulsedive.label"},
+			"register":	"https://pulsedive.com/premium/purchase.php",
+			"fields": {
+				"api_key": {"label": {"i18n": "credentials.pulsedive.api_key.label"}, "secret": true}
+			}
+		},
+		"qfeeds": {
+			"label":	{"i18n": "credentials.qfeeds.label"},
+			"register":	"https://tip.qfeeds.com/",
+			"fields": {
+				"api_token": {"label": {"i18n": "credentials.qfeeds.api_token.label"}, "secret": true}
+			}
+		},
+		"sixint": {
+			"label":	{"i18n": "credentials.sixint.label"},
+			"register":	"https://sixint.io/products/cautiousconnect.php",
+			"fields": {
+				"api_key": {"label": {"i18n": "credentials.sixint.api_key.label"}, "secret": true}
+			}
+		}
+	},
 	"ipv4": {
 		"PRI1": {
 			"info":		"PRI1 alias is a Primary Tier collection of Feeds from the most reputable blocklist providers.-LB-False positives should be minimal due to feed maintainers responsiveness.-LB-The frequency of updates is set to once per hour.",
@@ -105,16 +150,16 @@
 				{
 					"feed":		"Pulsedive",
 					"website":	"https://pulsedive.com/products/feed.php",
-					"url":		"https://pulsedive.com/premium?key=_API_KEY_&types=ip",
-					"register":	"https://pulsedive.com/premium/purchase.php",
+					"url":		"https://pulsedive.com/premium?key={api_key}&types=ip",
+					"credential":	"pulsedive",
 					"info":		"Subscription based feed only!",
 					"header":	"Pulsedive"
 				},
 				{
 					"feed":		"Q-Feeds",
 					"website":	"https://qfeeds.com/",
-					"url":		"https://api.qfeeds.com/api?feed_type=malware_ip&api_token=_API_KEY_",
-					"register":	"https://tip.qfeeds.com/",
+					"url":		"https://api.qfeeds.com/api?feed_type=malware_ip&api_token={api_token}",
+					"credential":	"qfeeds",
 					"info":		"API token required (free Community license available). Community data refreshes daily: set 'Update Frequency' to 'Once a day'. Plus refreshes every 4 hours, Premium every 20 minutes.",
 					"header":	"QFeeds_Malware_IP"
 				},
@@ -179,13 +224,16 @@
 					"feed":		"Bambenek Consulting",
 					"website":	"https://faf.bambenekconsulting.com/feeds/",
 					"contact":	"https://www.bambenekconsulting.com/contact/",
-					"url":		"https://_API_KEY_@faf.bambenekconsulting.com/feeds/dga/c2-ipmasterlist-high.txt",
+					"url":		"https://faf.bambenekconsulting.com/feeds/dga/c2-ipmasterlist-high.txt",
+					"credential":	"bambenek",
+					"basic":	["username", "password"],
 					"header":	"BBC_C2",
-					"info":		"Replace '_API_KEY_' with 'USER:PASS' in the URL after Registration (Replace @ to %40). https://faf.bambenekconsulting.com/feeds/license.txt",
-					"register":	"mailto:sales@bambenekconsulting.com?Subject=Access%20Request%20(pfBlockerNG)",
+					"info":		"Registration required. https://faf.bambenekconsulting.com/feeds/license.txt",
 					"alternate": [
 							{
-							"url":		"https://_API_KEY_@faf.bambenekconsulting.com/feeds/dga/c2-ipmasterlist.txt",
+							"url":		"https://faf.bambenekconsulting.com/feeds/dga/c2-ipmasterlist.txt",
+							"credential":	"bambenek",
+							"basic":	["username", "password"],
 							"header":	"BBC_C2_Agr"
 							}
 						]
@@ -922,8 +970,8 @@
 				{
 					"feed":		"Q-Feeds",
 					"website":	"https://qfeeds.com/",
-					"url":		"https://api.qfeeds.com/api?feed_type=malware_ip&api_token=_API_KEY_",
-					"register":	"https://tip.qfeeds.com/",
+					"url":		"https://api.qfeeds.com/api?feed_type=malware_ip&api_token={api_token}",
+					"credential":	"qfeeds",
 					"info":		"API token required (free Community license available). Community data refreshes daily: set 'Update Frequency' to 'Once a day'. Plus refreshes every 4 hours, Premium every 20 minutes.",
 					"header":	"QFeeds_Malware_IP6"
 				},
@@ -1065,8 +1113,8 @@
 				{
 					"feed":		"SixInt CautiousConnect",
 					"website":	"https://sixint.io/products/cc_docs/about.html",
-					"url":		"https://block.sixint.io/cc/cautiousconnect-block.txt.gz?key=_API_KEY_",
-					"register":	"https://sixint.io/products/cautiousconnect.php",
+					"url":		"https://block.sixint.io/cc/cautiousconnect-block.txt.gz?key={api_key}",
+					"credential":	"sixint",
 					"info":		"Free list; registration required.",
 					"header":	"CC6"
 				}
@@ -1488,8 +1536,8 @@
 				{
 					"feed":		"Q-Feeds",
 					"website":	"https://qfeeds.com/",
-					"url":		"https://api.qfeeds.com/api?feed_type=malware_domains&api_token=_API_KEY_",
-					"register":	"https://tip.qfeeds.com/",
+					"url":		"https://api.qfeeds.com/api?feed_type=malware_domains&api_token={api_token}",
+					"credential":	"qfeeds",
 					"info":		"API token required (free Community license available). Community data refreshes daily: set 'Update Frequency' to 'Once a day'. Plus refreshes every 4 hours, Premium every 20 minutes.",
 					"header":	"QFeeds_Malware_Domains"
 				},
@@ -1546,13 +1594,16 @@
 				{
 					"feed":		"Bambenek Consulting",
 					"website":	"https://faf.bambenekconsulting.com/feeds/",
-					"url":		"https://_API_KEY_@faf.bambenekconsulting.com/feeds/dga/c2-dommasterlist-high.txt",
+					"url":		"https://faf.bambenekconsulting.com/feeds/dga/c2-dommasterlist-high.txt",
+					"credential":	"bambenek",
+					"basic":	["username", "password"],
 					"header":	"BBC_DC2",
-					"info":		"Replace '_API_KEY_' with 'USER:PASS' in the URL after Registration (Replace @ to %40). https://faf.bambenekconsulting.com/feeds/license.txt",
-					"register":	"mailto:sales@bambenekconsulting.com?Subject=Access%20Request%20(pfBlockerNG)",
+					"info":		"Registration required. https://faf.bambenekconsulting.com/feeds/license.txt",
 					"alternate": [
 							{
-							"url":		"https://_API_KEY_@faf.bambenekconsulting.com/feeds/dga/c2-dommasterlist.txt",
+							"url":		"https://faf.bambenekconsulting.com/feeds/dga/c2-dommasterlist.txt",
+							"credential":	"bambenek",
+							"basic":	["username", "password"],
 							"header":	"BBC_DC2_Agr"
 							}
 						]
@@ -1578,8 +1629,8 @@
 				{
 					"feed":		"Malware Patrol",
 					"website":	"https://lists.malwarepatrol.net/",
-					"register":	"https://malwareblocklist.org/",
-					"url":		"https://lists.malwarepatrol.net/cgi/getfile?receipt=_API_KEY_&product=37&list=pfblockerng",
+					"url":		"https://lists.malwarepatrol.net/cgi/getfile?receipt={receipt}&product=37&list=pfblockerng",
+					"credential":	"malwarepatrol",
 					"header":	"MPatrol"
 				},
 				{
@@ -1595,10 +1646,10 @@
 					"header":	"PhishTank",
 					"alternate": [
 							{
-							"url":		"https://data.phishtank.com/data/_API_KEY_/online-valid.csv.bz2",
+							"url":		"https://data.phishtank.com/data/{app_key}/online-valid.csv.bz2",
+							"credential":	"phishtank",
 							"header":	"PhishTank_R",
-							"info":		"Register for an API key to download more frequently.",
-							"register":	"https://www.phishtank.com/register.php"
+							"info":		"Register for an API key to download more frequently."
 							}
 					]
 				}
@@ -1718,13 +1769,16 @@
 				{
 					"feed":		"Bambenek Consulting",
 					"website":	"https://faf.bambenekconsulting.com/feeds/",
-					"url":		"https://_API_KEY_@faf.bambenekconsulting.com/feeds/dga-feed-high.gz",
+					"url":		"https://faf.bambenekconsulting.com/feeds/dga-feed-high.gz",
+					"credential":	"bambenek",
+					"basic":	["username", "password"],
 					"header":	"BBC_DGA",
-					"info":		"Replace '_API_KEY_' with 'USER:PASS' in the URL after Registration (Replace @ to %40). https://faf.bambenekconsulting.com/feeds/license.txt",
-					"register":	"mailto:sales@bambenekconsulting.com?Subject=Access%20Request%20(pfBlockerNG)",
+					"info":		"Registration required. https://faf.bambenekconsulting.com/feeds/license.txt",
 					"alternate": [
 							{
-							"url":		"https://_API_KEY_@faf.bambenekconsulting.com/feeds/dga-feed.gz",
+							"url":		"https://faf.bambenekconsulting.com/feeds/dga-feed.gz",
+							"credential":	"bambenek",
+							"basic":	["username", "password"],
 							"header":	"BBC_DGA_Agr"
 							}
 						]
@@ -1826,8 +1880,8 @@
 				{
 					"feed":		"Pulsedive",
 					"website":	"https://pulsedive.com/products/feed.php",
-					"url":		"https://pulsedive.com/premium?key=_API_KEY_&types=domain",
-					"register":	"https://pulsedive.com/premium/purchase.php",
+					"url":		"https://pulsedive.com/premium?key={api_key}&types=domain",
+					"credential":	"pulsedive",
 					"info":		"Subscription based feed only!",
 					"header":	"Pulsedive_BD"
 				},

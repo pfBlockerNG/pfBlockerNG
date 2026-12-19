@@ -72,6 +72,29 @@ def test_an_added_field_row_is_empty_and_editable(
     expect(page.locator("[id^=clear-]")).to_have_attribute("aria-label", "Clear field 1")
 
 
+def test_a_field_added_below_a_providers_is_an_empty_secret(
+    browser_page: Page, webui: WebUI, stored_set: None, screenshot_dir: Path
+) -> None:
+    """The row above is the catalog's: its name is fixed, and its user name is typed in the open."""
+    page = browser_page
+    _open(page, webui, f"{PAGE}?act=edit&id=bambenek")
+    expect(page.locator("#id")).to_have_value("bambenek")
+    expect(page.locator("#value-0")).to_have_attribute("type", "text")
+    expect(page.locator("#value-1")).to_have_attribute("type", "password")
+    _shot(page, screenshot_dir, "credentials_provider")
+
+    page.locator("#deleterow1").click()
+    page.locator("#addrow").click()
+
+    expect(page.locator("#name-1")).to_be_editable()
+    expect(page.locator("#name-1")).to_have_value("")
+    expect(page.locator("#value-1")).to_have_attribute("type", "password")
+    expect(page.locator("#credentialset .repeatable").nth(1)).not_to_contain_text("User name")
+
+    _open(page, webui, "/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=add&atype=QFeeds_Malware_IP")
+    _shot(page, screenshot_dir, "category_edit_add_catalog_feed")
+
+
 def test_the_credential_columns_follow_the_selected_set(
     browser_page: Page, webui: WebUI, stored_set: None, screenshot_dir: Path
 ) -> None:

@@ -208,13 +208,8 @@ function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url,
 	global $ex_feeds, $alt_feeds;
 	$x_icon = '';
 
-	// Convert user defined URLs with '_API_KEY' to baseline URL format
-	if (strpos($feed_url, '_API_KEY_') !== FALSE) {
-		$ex = explode('_API_KEY_', preg_quote($feed_url, '/'));
-		if (preg_match('/' . $ex[0] . '(.*)' . $ex[1] . '/', $row_url, $pm)) {
-			$row_url = str_replace($pm[1], '_API_KEY_', $row_url);
-		}
-	}
+	// A source with a key or login of its own is compared as the catalog writes it (issue #4983)
+	$row_url = pfb_catalog_feed_url((string) $row_url, $feed_url);
 
 	// Check for http/https Feed mismatch
 	$x_url_mismatch = '';
@@ -266,7 +261,7 @@ function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url,
 		if ($alternate) {
 			if (!isset($alt_feeds[$ftype][$aliasname][$alt_header])) {
 				$alt_feeds[$ftype][$aliasname][$feed_header][$a_key] = array(	'icon' => $x_icon, 'url' => $feed_url, 'header' => $alt_header,
-												'info' => $alt_info, 'register' => !empty($alt_register) ? TRUE : FALSE);
+												'info' => $alt_info, 'register' => $alt_register);
 				$alt_feeds[$ftype][$aliasname][$alt_header] = TRUE;
 			} else {
 				if (isset($alt_feeds[$ftype][$aliasname][$feed_header])) {
@@ -279,7 +274,7 @@ function url_compare($ftype, $key, $rowid, $aliasname, $row_aliasname, $row_url,
 	else {
 		if ($alternate && isset($alt_feeds[$ftype]) && isset($alt_feeds[$ftype][$aliasname]) && empty($alt_feeds[$ftype][$aliasname][$alt_header])) {
 			$alt_feeds[$ftype][$aliasname][$feed_header][$a_key] = array(	'icon' => $x_icon, 'url' => $feed_url, 'header' => $alt_header,
-											'info' => $alt_info, 'register' => !empty($alt_register) ? TRUE : FALSE );
+											'info' => $alt_info, 'register' => $alt_register );
 		}
 	}
 
@@ -358,7 +353,7 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 						foreach ($feed['alternate'] as $a_key => $alt) {
 							url_compare($ftype, $key, $row['rowid'], $aliasname, $row['aliasname'], $row['url'],
 								$alt['url'], $row['state'], $feed['header'], $a_key, TRUE, $alt['header'],
-								isset($alt['info']) ? $alt['info'] : '', isset($alt['register']) ? 'register' : '');
+								isset($alt['info']) ? $alt['info'] : '', $alt['register'] ?? '');
 						}
 					}
 				}
@@ -587,7 +582,7 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 						}
 
 						// Add link to Feed registration
-						if ($feed['register']) {
+						if (!empty($feed['register'])) {
 							print ("&emsp;<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"{$feed['register']}\" title=\"Click to register\">
 								<i class=\"fa-solid fa-right-to-bracket\"></i></a>");
 						}

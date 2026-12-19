@@ -1080,6 +1080,7 @@ The credential sets feeds name (issue #4983), published as `settings/credentials
 | `values` | list keyed by `name`, `[]`: `name` a string `[A-Za-z0-9_]+`, `value` a secret string without control characters, `""` |
 
 A set or a value whose id or name breaks its rule or repeats an earlier one is left out; a value with a control character reads as `""`.
+A field that the feeds catalog renamed is listed by its old and its new name, with one value ([feeds-catalog.md](feeds-catalog.md)).
 
 Parity fixture: `tests/core/fixtures/settings_credentials_parity.json`, with the feed rows that use a set and the verdict on each.
 `CoreSettingsCredentialsParityTest` (PHPUnit) holds the adapter to it, `go/pfb_core/settings/credentials_parity_test.go` Core.

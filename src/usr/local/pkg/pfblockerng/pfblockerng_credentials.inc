@@ -30,6 +30,78 @@ const PFB_CREDENTIALS_TEXT = '/^[\x20-\x7e]*$/D';
 const PFB_FEED_CREDENTIAL_CELLS = ['credential', 'basic_user', 'basic_password', 'headers'];
 
 /**
+ * The credential sets the feeds catalog declares, by ID: each provider's label, registration page and fields. docs/misc/feeds-catalog.md
+ * has the format.
+ *
+ * @return array<string, array{label: mixed, register?: string, fields: array<string, array{label: mixed, secret: bool, was?: list<string>}>}>
+ */
+function pfb_catalog_credentials(): array {
+	global $pfb;
+	$sets = json_decode((string) @file_get_contents($pfb['feeds'] ?? ''), TRUE)['credentials'] ?? NULL;
+	return is_array($sets) ? $sets : [];
+}
+
+/**
+ * A text of the catalog, as plain text: a plain string as it is; of `{"i18n": key}` the translation into the UI's language, else into its
+ * base language (`pt` for `pt_BR`), else English; $id when there is none.
+ */
+function pfb_catalog_text(mixed $text, string $id): string {
+	global $pfb;
+	if (!is_array($text)) {
+		return is_string($text) ? $text : $id;
+	}
+	$language = (string) config_get_path('system/language', '');
+	foreach ([$language, explode('_', $language)[0], 'en'] as $locale) {
+		if (preg_match('/^[A-Za-z_]+$/D', $locale) === 1) {
+			$found = json_decode((string) @file_get_contents(dirname($pfb['feeds']) . "/i18n/{$locale}.json"), TRUE)[$text['i18n'] ?? ''] ?? '';
+			if (is_string($found) && $found !== '') {
+				return $found;
+			}
+		}
+	}
+	return $id;
+}
+
+/**
+ * The fields of the credential set $id by name, each with what the catalog says of it: the catalog's, stored or not, then those only the
+ * stored set has, with NULL. A renamed field's old name is none.
+ *
+ * @param array<string, string> $values the set's values by field
+ * @return array<string, ?array{label: mixed, secret: bool, was?: list<string>}>
+ */
+function pfb_credential_set_fields(string $id, array $values): array {
+	$fields = pfb_catalog_credentials()[$id]['fields'] ?? [];
+	return $fields + array_fill_keys(array_diff(array_keys($values), ...array_column($fields, 'was')), NULL);
+}
+
+/**
+ * A catalog feed, or an alternate of one, as a group's new row: disabled, with its use of its credential set.
+ *
+ * @param array<string, mixed> $feed
+ * @return array<string, mixed>
+ */
+function pfb_catalog_feed_row(array $feed): array {
+	$headers = [];
+	foreach ($feed['headers'] ?? [] as $name => $value) {
+		$headers[] = ['name' => (string) $name, 'value' => $value];
+	}
+	return ['state' => 'Disabled', 'url' => $feed['url'] ?? '', 'header' => $feed['header'] ?? '']
+		+ array_filter(['credential' => $feed['credential'] ?? '', 'basic_user' => $feed['basic'][0] ?? '', 'basic_password' => $feed['basic'][1] ?? ''],
+			static fn(string $v): bool => $v !== '')
+		+ ($headers === [] ? [] : ['headers' => ['item' => $headers]]);
+}
+
+/**
+ * A stored feed's source $url as the source $catalog_url of a catalog feed, keeping its own http or https, when the two differ only in a
+ * key or login in $url, as feeds added before the catalog had credential sets hold it; else $url.
+ */
+function pfb_catalog_feed_url(string $url, string $catalog_url): string {
+	$rest = explode('://', $catalog_url, 2)[1] ?? '';
+	$pattern = preg_replace('/\\\\\{\w+\\\\\}/', '[^&#]+', preg_quote($rest, '~'));
+	return $rest !== '' && preg_match("~^(https?://)(?:[^/?#]*@)?{$pattern}$~D", $url, $m) === 1 ? $m[1] . $rest : $url;
+}
+
+/**
  * The stored credential sets as Core reads them: each set's values by field, '' for one that is missing. The values are secrets: a
  * page shows only whether one is there.
  *
@@ -258,7 +330,7 @@ function pfb_feed_credential_errors(array $row): array {
 	}
 	$values = pfb_credential_sets()[$set] ?? NULL;
 	if ($values === NULL) {
-		return [sprintf(gettext('The credential set %s does not exist on this firewall.'), $set)];
+		return [sprintf(gettext('The credential set %s does not exist on this firewall. Add it under Feeds > Credentials, or disable this feed.'), $set)];
 	}
 	preg_match_all('/\{([A-Za-z0-9_]+)\}/', implode("\n", [$url, ...array_column($headers, 'value')]), $m);
 	$used = array_unique(array_filter([...$m[1], ...$basic], static fn(string $v): bool => $v !== ''));

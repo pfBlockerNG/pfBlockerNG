@@ -6021,12 +6021,14 @@ function pfb_core_settings(?callable $interfaces = NULL): array {
 /**
  * The read-only `credentials` projection (issue #4983): the credential sets config.xml holds, in order, each with its values by field. A
  * set with no usable or a repeated id, and a field with no usable or a repeated name, are left out; a value no request can carry reads as
- * none. The values are secrets: Core's API hides them, not this read.
+ * none. A field the catalog renamed (`was`) is there by each of its names, so a feed and a set work whichever one they hold. The values
+ * are secrets: Core's API hides them, not this read.
  *
  * @return array{sets: list<array{id: string, values: list<array{name: string, value: string}>}>}
  */
 function pfb_core_credentials_settings(): array {
 	$sets = [];
+	$catalog = NULL;
 	foreach (PfbConfig::readSection(PFB_SECTIONS['credentials']) as $stored) {
 		$id = is_array($stored) ? $stored['id'] ?? NULL : NULL;
 		if (!is_string($id) || preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) !== 1 || isset($sets[$id])) {
@@ -6038,6 +6040,14 @@ function pfb_core_credentials_settings(): array {
 			if (is_string($name) && preg_match('/^[A-Za-z0-9_]+$/D', $name) === 1 && !isset($values[$name])) {
 				$value = $item['value'] ?? NULL;
 				$values[$name] = ['name' => $name, 'value' => is_string($value) && preg_match('/^[^\x00-\x1f\x7f]*$/Du', $value) === 1 ? $value : ''];
+			}
+		}
+		$catalog ??= pfb_catalog_credentials();
+		foreach ($catalog[$id]['fields'] ?? [] as $name => $field) {
+			$names = [$name, ...$field['was'] ?? []];
+			$held = array_values(array_intersect_key($values, array_flip($names)));
+			foreach ($held === [] ? [] : $names as $alias) {
+				$values[$alias] ??= ['name' => $alias, 'value' => ($values[$name] ?? $held[0])['value']];
 			}
 		}
 		$sets[$id] = ['id' => $id, 'values' => array_values($values)];
@@ -18094,6 +18104,10 @@ function convert_feeds_json() {
 		return array('blank' => '');
 	}
 
+	// Issue #4983: the credential sets are no feed category; a feed of one registers where its set does
+	$credentials = $feed_info_raw['credentials'] ?? array();
+	unset($feed_info_raw['credentials']);
+
 	$feed_count = array();
 	foreach ($feed_info_raw as $type => $info) {
 
@@ -18115,9 +18129,13 @@ function convert_feeds_json() {
 					continue;
 				}
 
-				if (isset($feed['alternate'])) {
-					foreach ($feed['alternate'] as $alternate) {
-						$feed_count[$type]++;
+				if (isset($credentials[$feed['credential'] ?? '']['register'])) {
+					$data['feeds'][$key]['register'] = $credentials[$feed['credential']]['register'];
+				}
+				foreach ($feed['alternate'] ?? array() as $a_key => $alternate) {
+					$feed_count[$type]++;
+					if (isset($credentials[$alternate['credential'] ?? '']['register'])) {
+						$data['feeds'][$key]['alternate'][$a_key]['register'] = $credentials[$alternate['credential']]['register'];
 					}
 				}
 			}
