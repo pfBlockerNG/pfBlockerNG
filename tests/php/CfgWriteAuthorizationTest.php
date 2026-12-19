@@ -1,5 +1,6 @@
 <?php
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -528,8 +529,7 @@ final class CfgWriteAuthorizationTest extends TestCase
 	// M - non-scalar values under a plain (adapter-less) registered key must
 	//     compare by SHAPE in the delta gate, not by PHP's string cast: a
 	//     (string) cast collapses every array to 'Array' (warning + two
-	//     different arrays comparing "unchanged" while writeSectionRaw()
-	//     persists them verbatim) -- CodeRabbit finding on PR #1903.
+	//     different arrays comparing "unchanged") -- CodeRabbit finding on PR #1903.
 	// -----------------------------------------------------------------------
 
 	public function testWriteSectionNonScalarChangeUnderPlainKeyIsAnAuthorizationEvent(): void
@@ -586,5 +586,94 @@ final class CfgWriteAuthorizationTest extends TestCase
 		$this->assertSame(['a'], config_get_path(self::GEN . '/pfb_schedule_hour'),
 			'identical non-scalar pass-through must persist verbatim'
 		);
+	}
+
+	// -----------------------------------------------------------------------
+	// N - section writes refuse a NEW non-scalar value for an adapter-less
+	//     registered field (delta rule); nothing is written.
+	// -----------------------------------------------------------------------
+
+	/**
+	 * Page saves (writeSection) refuse a new non-scalar for an adapter-less field.
+	 *
+	 * @return array<string, array{array, array}>  stored section, incoming section
+	 */
+	public static function refusedPageWrites(): array
+	{
+		return [
+			'new array over scalar'      => [['pfb_schedule_hour' => '3', 'other' => 'x'], ['pfb_schedule_hour' => ['b'], 'other' => 'y']],
+			'array differing from stored' => [['pfb_schedule_hour' => ['a']], ['pfb_schedule_hour' => ['b']]],
+			'empty array, stored absent' => [['other' => 'x'], ['pfb_schedule_hour' => [], 'other' => 'y']],
+		];
+	}
+
+	#[DataProvider('refusedPageWrites')]
+	public function testWriteSectionRefusesNewArrayForAdapterlessField(array $stored, array $incoming): void
+	{
+		config_set_path(self::GEN, $stored);
+		try {
+			PfbConfig::writeSection(self::GEN, $incoming);
+			$this->fail('expected InvalidArgumentException, none thrown');
+		} catch (InvalidArgumentException $e) {
+			$this->assertStringContainsString('pfb_schedule_hour', $e->getMessage());
+		}
+		$this->assertSame($stored, config_get_path(self::GEN), 'nothing may be written');
+	}
+
+	public function testWriteSectionSystemStoresNewArrayForAdapterlessField(): void
+	{
+		config_set_path(self::GEN, ['pfb_schedule_hour' => '3']);
+		PfbConfig::writeSectionSystem(self::GEN, ['pfb_schedule_hour' => ['b']]);
+		$this->assertSame(['b'], config_get_path(self::GEN . '/pfb_schedule_hour'));
+	}
+
+	public function testInstallWritebackStoresArrayMovedFromRetiredKey(): void
+	{
+		$section = PFB_SECTIONS['dnsbl'];
+		$flushed = 0;
+		pfb_install_registry_writeback(
+			[$section => ['suppression' => ['x'], 'other' => 'y']],
+			NULL,
+			'pfb_registry_pass',
+			'PfbConfig::writeSectionSystem',
+			static function () use (&$flushed): void { $flushed++; }
+		);
+		$this->assertSame(1, $flushed);
+		$this->assertSame(['x'], config_get_path("{$section}/whitelist"));
+	}
+
+	public function testWriteSectionScalarNullAndUnregisteredArrayPassThroughUnchanged(): void
+	{
+		$data = [
+			'pfb_schedule_hour' => 0,
+			'pfb_schedule_minute' => 'x',
+			'pfb_keep_unregistered_list' => ['a', 'b'],
+		];
+		PfbConfig::writeSection(self::GEN, $data);
+		$this->assertSame($data, config_get_path(self::GEN));
+
+		PfbConfig::writeSection(self::GEN, ['pfb_schedule_hour' => NULL, 'z' => ['q']]);
+		$this->assertSame(['pfb_schedule_hour' => NULL, 'z' => ['q']], config_get_path(self::GEN));
+	}
+
+	public function testWriteSectionAdapterlessDefaultsSaveByteIdenticalInEverySection(): void
+	{
+		$checked = 0;
+		foreach (PFB_SECTIONS as $alias => $section) {
+			$data = [];
+			foreach (pfb_cfg_registry() as $key => $entry) {
+				[$a, $bare] = explode('/', $key, 2);
+				if ($a === $alias && ($entry['read_adapter'] === NULL || $entry['write_adapter'] === NULL)) {
+					$data[$bare] = $entry['default'];
+				}
+			}
+			if ($data === []) {
+				continue; // section has only adapter-bearing fields
+			}
+			$checked++;
+			PfbConfig::writeSection($section, $data);
+			$this->assertSame($data, config_get_path($section), "section {$alias}");
+		}
+		$this->assertGreaterThan(3, $checked);
 	}
 }
