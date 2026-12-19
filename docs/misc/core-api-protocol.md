@@ -2244,14 +2244,19 @@ systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing 
 
   Core's daemon writes its own lines (`pfb_core: <date> <time> <text>`) as it does with `--log-dir`, without a mark.
 - **One entry of these parts is one line.** Control characters, a TAB, a line break and malformed UTF-8 are escaped as `\xNN` or `\u{HEX}`, and blank lines are left
-  out. A text past 4000 bytes is cut and ends in `…`: journald splits a longer line, and the rest would be a line that a feed wrote. So no
+  out. A text past 4000 bytes is cut and ends in `…`, so that a line is one write to a pipe and stays far below the 48 KiB at which journald splits one. So no
   text of a feed, a server or a script starts a line, or passes for the line of another part or priority.
-- **Credentials.** In the lines of an Update, `[redacted]` stands for each secret of the settings, the user name that goes with it, and what the URL of
-  a feed or a Blacklist provider holds: the user, the password, the query and its values, and the path, whole and each folder or file name
-  in it that looks like a key (eight bytes or more with a digit and no dot), unless it is the feed's own name. Raw, percent-encoded and Basic authorization forms are covered. A value
-  under six bytes is not: it would hide ordinary words.
+- **Credentials.** In the lines of an Update, `[redacted]` stands for each secret of the settings and the user name that goes with it, as stored,
+  as sent, percent-encoded, and as the Basic authorization they make. Of the URL of a feed or a Blacklist provider it stands for the user and the
+  password, for the path after its host, and for the query. Three parts of it are hidden alone as well: the path and a query's value of
+  sixteen bytes or more, or of eight or more with a digit, and a folder or file name of the path of eight or more with a digit and no dot.
+
+  What stays visible: the host; the feed's own name, where a part of its URL is the same; a shorter part of a path or a query that stands
+  alone, such as `domain` of `?types=domain`; a file name with a dot that stands alone; and a secret under six bytes, but in its Basic
+  authorization. They are also ordinary words, which Core's other lines hold.
 - **What stays a file.** `update.log`, the transcript of one Update, with its limits, and `maxmind_ver`, which is in `--geoip-dir`, beside the CSVs it
-  describes.
+  describes, and which no type of the log methods serves there.
+- **An Update waits for the output**, as any service does: while nothing reads it, the Update stands still.
 
 journald limits a service to 10000 lines in 30 seconds by default and logs how many it dropped. A large feed of unusable lines can pass
 that: set `LogRateLimitIntervalSec=` and `LogRateLimitBurst=` for the unit.
