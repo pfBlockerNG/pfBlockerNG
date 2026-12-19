@@ -358,3 +358,37 @@ func TestWithALogFolderTheOutputIsAsBefore(t *testing.T) {
 		t.Errorf("py_error.log is %q", got)
 	}
 }
+
+// stuckOutput is an output whose writes say they began and then wait.
+type stuckOutput struct{ began, release chan struct{} }
+
+func (o stuckOutput) Write(p []byte) (int, error) {
+	o.began <- struct{}{}
+	<-o.release
+	return len(p), nil
+}
+
+// Without a log folder an output that takes nothing holds only who writes to it: a repeat of the error returns at once.
+func TestARepeatedErrorDoesNotWaitForAStuckOutput(t *testing.T) {
+	captureLog(t) // gives logOutput back
+	m := &pfbUnbound{}
+	m.redirectStderr()
+	t.Cleanup(m.restoreStderr)
+	out := stuckOutput{make(chan struct{}, 2), make(chan struct{})}
+	logOutput = out
+	first, repeat := make(chan struct{}), make(chan struct{})
+	go func() { defer close(first); pyStderr("one\n") }()
+	<-out.began
+	go func() { defer close(repeat); pyStderr("one\n") }()
+	select {
+	case <-repeat:
+	case <-time.After(30 * time.Second):
+		t.Error("a repeat waits for the first error's write")
+	}
+	close(out.release)
+	<-first
+	<-repeat
+	if len(out.began) != 0 {
+		t.Error("the repeat was written")
+	}
+}
