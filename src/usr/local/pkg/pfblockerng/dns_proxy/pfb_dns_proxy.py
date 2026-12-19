@@ -144,9 +144,11 @@ ReplyLogger = Callable[[dnswire.Message, str, bytes | None, str, str, str], None
 
 
 def ensure_stderr_sink() -> None:
-    """init_standard() points sys.stderr at a logger writing to py_error.log. If LOG_DIR is unusable no handler is
-    installed, and the logger's last-resort handler writes back into sys.stderr: endless recursion. Give it one."""
-    if not os.access(LOG_DIR, os.W_OK):
+    """init_standard() points sys.stderr at a logger writing to py_error.log. If that file is unusable no handler is
+    installed, and the logger's last-resort handler writes back into sys.stderr: endless recursion. Give it one.
+    The folder is root's, which makes the file for this account; a folder this account may write needs no file yet."""
+    py_error = os.path.join(LOG_DIR, "py_error.log")
+    if not (os.access(py_error, os.W_OK) or (not os.path.lexists(py_error) and os.access(LOG_DIR, os.W_OK))):
         logging.basicConfig(stream=sys.__stderr__, format="%(asctime)s|%(levelname)s| %(message)s")
 
 

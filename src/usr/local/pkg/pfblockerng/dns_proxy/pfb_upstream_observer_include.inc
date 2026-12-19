@@ -45,6 +45,13 @@
  * Core functions only: on the non-verbose boot path none of pfBlockerNG's own includes are loaded. This file runs inside
  * pfSense's function, so it must leave no variable behind.
  */
+// The log folder is root's, and the proxy's module writes only its three logs, made here before it starts
+// (pfb_log_folder.inc; the DNSBL module's hook does the same for Unbound's own module).
+$pfb_log_lib = defined('PFB_LOG_FOLDER_LIB') ? PFB_LOG_FOLDER_LIB : '/usr/local/pkg/pfblockerng/pfb_log_folder.inc';
+if (file_exists($pfb_log_lib)) {
+	require_once($pfb_log_lib);
+	pfb_log_folder_reset(defined('PFB_LOG_FOLDER') ? PFB_LOG_FOLDER : '/var/log/pfblockerng');
+}
 $pfb_dns_rc = defined('PFB_DNS_PROXY_RCFILE') ? PFB_DNS_PROXY_RCFILE : '/usr/local/etc/rc.d/pfb_dns_proxy.sh';
 if (is_executable($pfb_dns_rc) && !isvalidpid('/var/run/pfb_dns_proxy.pid') && !isvalidpid('/var/run/pfb_dns_proxy_daemon.pid')) {
 	// The gateway log's size from before the start, handed to the check so that it judges only the lines this start writes: taken
@@ -53,4 +60,4 @@ if (is_executable($pfb_dns_rc) && !isvalidpid('/var/run/pfb_dns_proxy.pid') && !
 	mwexec_bg($pfb_dns_rc . ' start');
 	mwexec_bg('/usr/bin/timeout --foreground -s TERM -k 5 420 /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_check ' . $pfb_dns_since);
 }
-unset($pfb_dns_rc, $pfb_dns_since);
+unset($pfb_log_lib, $pfb_dns_rc, $pfb_dns_since);
