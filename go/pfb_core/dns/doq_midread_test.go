@@ -59,19 +59,14 @@ func TestDoQPathMovedToADeniedAddressMidReadClosesTheConnection(t *testing.T) {
 		t.Fatalf("before the path change the decider saw %s, want %s", q.ip, clientAllowed)
 	}
 	pc.bind(otherClient)
-	moved := false
-	for range 16 {
+	// How many probes this takes is not fixed. The client drops the gateway's PATH_CHALLENGE when its new socket's reader
+	// delivers it after later packets, and quic-go sends the next one only 100 ms later, then after twice as long each time.
+	eventually(t, "a probe stream to be screened at "+otherClient+" after the path moved", func() bool {
 		if _, err := doqRound(t, c, doqQuery(t, "probe.example.")); err != nil {
 			t.Fatalf("probe after the path change: %v", err)
 		}
-		if r.nextQuery().ip == otherClient {
-			moved = true
-			break
-		}
-	}
-	if !moved {
-		t.Fatalf("no probe stream was screened at %s after the path moved", otherClient)
-	}
+		return r.nextQuery().ip == otherClient
+	})
 	rewriteACL(t, r, aclMixed+"access-control: "+otherClient+"/32 deny\n")
 	put(t, s, []byte{0, 0}) // the read ends on the denied current address
 	_ = s.Close()
