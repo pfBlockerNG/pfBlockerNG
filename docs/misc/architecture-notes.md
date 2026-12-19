@@ -737,8 +737,8 @@ Outpost running that second regeneration stands until the next one. Pinned by `D
 - Giving Unbound back (Core stops, pfB-DNS off) closes the client port before Unbound is regenerated onto it: lookups can fail
   for the moment in between.
 - With the service stopped, a save and Apply of pfSense's DNS Resolver page gives unfiltered answers until Core starts: the save deletes
-  the hook's name, and nothing of the package's runs to name it again. A reboot after such a save starts Unbound on its port, until Core
-  starts with the packages: `rc.bootup` read config.xml before any early shell command, so a name put back there comes too late.
+  the hook's name, and nothing of the package's runs to name it again. A reboot after such a save, or before the quarter-hour maintenance
+  found one that was not applied, starts Unbound on its port, until Core starts with the packages: `rc.bootup` read config.xml before any early shell command, so a name put back there comes too late.
 - An unmoved regeneration (a second one in a PHP process, or one that started just before the Outpost took Unbound over and wrote
   its `unbound.conf` after the move) has Unbound share port 53 with pfB-DNS for up to a second plus the Outpost's own regeneration,
   until the recheck moves it again. A Resolver that runs python, or names a script of the admin's own, never runs the hook: its

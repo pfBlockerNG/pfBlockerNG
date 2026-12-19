@@ -384,6 +384,26 @@ final class DnsResolverTakeoverTest extends TestCase
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'written once');
 	}
 
+	public function testAReturnThatCouldNotNameTheHookIsRefusedSoThatTheOutpostAsksAgain(): void
+	{
+		// Given the page's save and Apply with Core down, and another process on the config lock
+		config_del_path('unbound/python_script');
+		file_put_contents("{$this->dir}/unbound.conf", "server:\n");
+		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
+		try {
+			$this->assertStringContainsString('not named yet', (string) pfb_core_unbound('start'));
+		} finally {
+			unset($GLOBALS['pfb_test_try_lock_fail']);
+		}
+		$this->assertSame([], $GLOBALS['pfb_test_unbound_configure_calls'], 'Unbound is not given port 53 meanwhile');
+
+		// When the Outpost asks again
+		$this->assertNull(pfb_core_unbound('start', $held));
+
+		$this->assertTrue($held);
+		$this->assertStringContainsString(self::MARKER, (string) file_get_contents("{$this->dir}/unbound.conf"));
+	}
+
 	public function testTheHookIsNotNamedWhilePfbDnsIsOffOrOverTheAdminsScript(): void
 	{
 		config_set_path('unbound/python_script', 'mine');

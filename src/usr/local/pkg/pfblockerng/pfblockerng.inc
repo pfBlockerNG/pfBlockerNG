@@ -5867,7 +5867,7 @@ function pfb_core_kea_paths(): array {
  * cannot be moved (pfb_dns_resolver_takeover()) is not regenerated, and a regeneration the hook did not move is refused. `start` asks
  * for Unbound's return: while pfB-DNS is on and the Resolver can be moved it is kept off port 53 ($held), regenerated only when its
  * unbound.conf is unmoved, also when it does not run yet (pfSense may be about to start it); otherwise it is given back as config.xml has it, started when stopped and regenerated when moved, never while the Resolver
- * is disabled.
+ * is disabled. A `start` that could not name the hook (the config lock was taken) is refused, and the Outpost asks again.
  *
  * @return string|null why the move was refused (the operator gets a notice; Unbound keeps its port), NULL when done
  */
@@ -5893,6 +5893,9 @@ function pfb_core_unbound(string $action, ?bool &$held = NULL): ?string {
 			if (pfb_dns_wanted()) {
 				pfb_dns_resolver_move_notice($why);
 			}
+			return $why;
+		}
+		if (pfb_dns_wanted() && (string) config_get_path('unbound/python_script', '') === '' && pfb_dns_proxy_move_refusal() === NULL) {
 			return $why;
 		}
 		if (config_path_enabled('unbound') && (!$running || $moved)) {

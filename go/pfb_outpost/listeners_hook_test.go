@@ -180,3 +180,23 @@ func TestAFailedGiveBackIsAskedAgain(t *testing.T) {
 		t.Errorf("Unbound calls %v, want the failed start and one more", got)
 	}
 }
+
+// Scenario (#4672): a start fails as Core exits, and the next Core serves before the retry is due: that takeover settles it, and nothing is
+// asked again.
+func TestATakeoverSettlesAFailedStart(t *testing.T) {
+	p := &fakePlatform{mode: "unbound", port: freePort(t), keep: true}
+	l := newTestListeners(t, p)
+	confOf(t, l, movedConf)
+	askHeld(t, l, link.ListenersUp)
+	p.noStart = 1
+	askHeld(t, l, link.ListenersDown)
+
+	askHeld(t, l, link.ListenersUp)
+	for range 4 {
+		l.recheck()
+	}
+
+	if got := p.unboundCalls(); !slices.Equal(got, []string{"move:bound", "start:free", "move:bound"}) {
+		t.Errorf("Unbound calls %v, want nothing after the second takeover", got)
+	}
+}

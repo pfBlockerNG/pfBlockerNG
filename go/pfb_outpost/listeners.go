@@ -69,7 +69,7 @@ type listeners struct {
 // newListeners runs the settings program in dir, keeps its own state in runDir and hands the certificate file pem.
 func newListeners(dir, runDir, pem string, logf func(string, ...any)) *listeners {
 	program := filepath.Join(dir, "pfb_core_settings.sh")
-	l := &listeners{logf: logf, pem: pem, held: map[string]*os.File{}, taken: filepath.Join(runDir, "unbound.taken"), retryWait: 10 * time.Second,
+	l := &listeners{logf: logf, pem: pem, held: map[string]*os.File{}, taken: filepath.Join(runDir, "unbound.taken"), retryWait: 2 * time.Second, // Unbound may be answering unfiltered
 		settings: func(req []byte) ([]byte, error) { return runSettings(program, req) }}
 	_, err := os.Stat(l.taken)
 	l.tookOver = err == nil // a predecessor that died with Unbound stopped or moved
@@ -338,7 +338,7 @@ func (l *listeners) run() {
 					}
 				}
 			}
-			l.unmoved = nil
+			l.unmoved, l.retry = nil, time.Time{}
 			if plan.Standalone {
 				_, _ = l.unbound("stop")
 			} else if _, l.unmoved = l.unbound("move"); l.unmoved != nil {

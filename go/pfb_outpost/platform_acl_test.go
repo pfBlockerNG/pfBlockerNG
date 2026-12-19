@@ -216,3 +216,31 @@ func TestAResolverEnabledInPfSenseIsSeenAtOnce(t *testing.T) {
 		t.Errorf("the Resolver is enabled=%v with the acls section %s, want it enabled with its new row", d.DNS.Resolver.Enabled, aclsOf(t, d))
 	}
 }
+
+// Scenario (#4672): the settings read for a disabled Resolver's rewritten config finds nothing new for the document but other Kea paths,
+// which the document does not hold: the leases are read at once, as after any read of the facts.
+func TestNewKeaPathsFoundWithADisabledResolversConfigAreReadAtOnce(t *testing.T) {
+	conf := filepath.Join(t.TempDir(), "unbound.conf")
+	if err := os.WriteFile(conf, []byte("server:\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	off := func(reply string) string { return strings.Replace(reply, `"enabled":true`, `"enabled":false`, 1) }
+	reply := atomic.Value{}
+	reply.Store(off(factsReply("")))
+	src := newPlatformSource(func() ([]byte, error) { return []byte(reply.Load().(string)), nil }, func() bool { return true }, t.Logf)
+	src.unboundConf, src.aclEvery, src.leasesEvery = conf, 5*time.Millisecond, time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go src.run(ctx)
+	<-src.ready
+
+	reply.Store(off(factsReply(filepath.Join(t.TempDir(), "kea4.sock")))) // nothing listens: the IPv4 family fails
+	if err := os.WriteFile(conf, []byte("server:\n# written again\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, func() bool {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		return src.doc.DNS.DHCP.Leases.V4.State == platform.Failed
+	})
+}

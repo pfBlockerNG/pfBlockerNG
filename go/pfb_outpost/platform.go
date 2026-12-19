@@ -122,7 +122,7 @@ func (p *platformSource) run(ctx context.Context) {
 			if changed = p.setACLs(walker); !changed && p.resolverOff() {
 				changed, moved = p.readFacts() // pfSense wrote a disabled Resolver's config: the admin may have enabled it (#4672)
 			}
-			if !changed {
+			if !changed && !moved {
 				continue
 			}
 		}
