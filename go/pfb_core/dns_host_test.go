@@ -188,8 +188,9 @@ func dnsPaths(t *testing.T, dir string) []string {
 // dnsPorts counts the ports freeDNSPort tried.
 var dnsPorts atomic.Int32
 
-// freeDNSPort is a loopback port free for UDP and TCP, and no other test's until t ends (#4408): it is below the ports the kernel
-// gives out, so that no other socket gets it before the test binds it, and an abstract Unix socket keeps the other test processes off it.
+// freeDNSPort is a loopback port free for UDP and TCP, and no other test's until t ends (#4408): it is below the ports Linux
+// gives out by default (from 32768), so that no other socket gets it before the test binds it, and an abstract Unix socket keeps the other
+// test processes off it.
 func freeDNSPort(t *testing.T) int {
 	t.Helper()
 	const first, ports = 20000, 10000
