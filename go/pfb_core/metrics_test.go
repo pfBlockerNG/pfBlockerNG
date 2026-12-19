@@ -22,6 +22,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/crowdsec"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/metrics"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
@@ -438,6 +439,32 @@ func TestASourceThatHangsIsDownAndIsNeverReadTwiceAtOnce(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Scenario (#4974): a scrape joins a read that hangs past its bound and waits for another source meanwhile. The late answer of the
+// hung read is older than the bound, so the scrape does not get it.
+func TestAnAnswerThatComesAfterTheBoundIsDropped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release, other := make(chan struct{}), make(chan struct{})
+		c := bareMetrics(t, metricsSource{"pfctl", func(context.Context) (func(*scrape), error) {
+			<-other
+			return func(*scrape) {}, nil
+		}}, metricsSource{"py_sync_status", func(context.Context) (func(*scrape), error) {
+			<-release
+			return func(s *scrape) { s.fail("dnsbl", "x", "parse") }, nil
+		}})
+		hung := c.start(c.sources[1])
+		<-hung.ctx.Done()
+		answer := make(chan metrics.Data, 1)
+		go func() { answer <- c.collect(t.Context()) }()
+		synctest.Wait() // the scrape joined the hung read and waits for the other source
+		close(release)
+		synctest.Wait() // the hung read is over
+		close(other)
+		if d := <-answer; !d.SourceUp["pfctl"] || d.SourceUp["py_sync_status"] || len(d.FeedFailing) != 0 {
+			t.Errorf("with an answer that came after its bound: %+v", d)
+		}
+	})
 }
 
 // Scenario (#4974): two scrapes at the same time share one read; the first caller goes away, and the second still gets the answer.

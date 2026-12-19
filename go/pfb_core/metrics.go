@@ -129,6 +129,9 @@ func (c *coreMetrics) start(s metricsSource) *metricsRead {
 			if p := recover(); p != nil {
 				r.set, r.err = nil, fmt.Errorf("panicked: %v", p)
 			}
+			if ctx.Err() != nil { // a scrape that joined the read late gets no answer older than metricsBound
+				r.set, r.err = nil, errNoAnswer
+			}
 			c.mu.Lock()
 			delete(c.reads, s.name)
 			c.mu.Unlock()
@@ -138,6 +141,8 @@ func (c *coreMetrics) start(s metricsSource) *metricsRead {
 	}()
 	return r
 }
+
+var errNoAnswer = errors.New("no answer in time")
 
 // wait is what the read answers, or an error once its time is up or ctx ends.
 func (r *metricsRead) wait(ctx context.Context) (func(*scrape), error) {
@@ -149,7 +154,7 @@ func (r *metricsRead) wait(ctx context.Context) (func(*scrape), error) {
 		select {
 		case <-r.done: // an answered read's context ends too
 		default:
-			return nil, errors.New("no answer in time")
+			return nil, errNoAnswer
 		}
 	}
 	return r.set, r.err
@@ -192,9 +197,9 @@ func (c *coreMetrics) tables(context.Context) (func(*scrape), error) {
 	if err != nil {
 		return nil, err
 	}
-	tables := map[string]int{}
+	tables, off := map[string]int{}, c.on("ingest", "packageDisabled")
 	for id, n := range entries {
-		if alias, ok := apply.Alias(id); ok && !c.on("ingest", "packageDisabled") {
+		if alias, ok := apply.Alias(id); ok && !off {
 			tables[alias] = n
 		}
 	}
