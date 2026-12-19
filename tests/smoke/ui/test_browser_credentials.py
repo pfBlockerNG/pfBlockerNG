@@ -89,7 +89,15 @@ def test_a_field_added_below_a_providers_is_an_empty_secret(
     expect(page.locator("#name-1")).to_be_editable()
     expect(page.locator("#name-1")).to_have_value("")
     expect(page.locator("#value-1")).to_have_attribute("type", "password")
-    expect(page.locator("#credentialset .repeatable").nth(1)).not_to_contain_text("User name")
+    rows = page.locator("#credentialset .repeatable")
+    expect(rows.nth(1)).not_to_contain_text("User name")
+
+    _open(page, webui, f"{PAGE}?act=edit&id=bambenek")
+    page.locator("#deleterow0").click()
+    expect(rows).to_have_count(1)
+    expect(page.locator("#name-0")).to_have_value("password")
+    expect(rows.nth(0)).to_contain_text("Password")
+    expect(rows.nth(0)).not_to_contain_text("User name")
 
     _open(page, webui, "/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=add&atype=QFeeds_Malware_IP")
     _shot(page, screenshot_dir, "category_edit_add_catalog_feed")

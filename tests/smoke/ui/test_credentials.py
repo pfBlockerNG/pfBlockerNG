@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import uuid
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
@@ -231,6 +232,10 @@ def test_a_catalog_feed_is_added_with_the_credential_set_of_its_provider(
     marker = uuid.uuid4().hex
     _save(webui, edit, {"value-0": marker})
     assert _sets(vm) == {"qfeeds": {"api_token": marker}}
+    again = {"id": "qfeeds", "name-0": "key", "value-0": "x"}
+    page = _save(webui, f"{PAGE}?act=edit", again, refused="already exists")
+    name = re.search(r'<input[^>]*\bname="id"[^>]*>', page)
+    assert name and "qfeeds" in name[0] and "readonly" not in name[0], "a name typed and refused can be changed"
 
     link = f'href="{qfeeds["url"]}"'
     rowid = _free_rowid(vm, CFG_IPV4)
