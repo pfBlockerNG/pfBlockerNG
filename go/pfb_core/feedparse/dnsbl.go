@@ -135,8 +135,10 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 		}
 	}
 
-	// Any self-identifying ABP shape is staged verbatim, except a '#'-led one: a banner or a generic element-hiding rule the
-	// decider ignores and the store refuses (issue #4468).
+	line = abpHostToASCII(line, &out)
+
+	// Any self-identifying ABP shape is staged as it is now, except a '#'-led one: a banner or a generic element-hiding rule
+	// the decider ignores and the store refuses (issue #4468).
 	if !strings.HasPrefix(line, "#") && isABPRuleLine(line) {
 		out.Rows = []DNSBLRow{{ABP: true, Text: rowText(line)}}
 		return out

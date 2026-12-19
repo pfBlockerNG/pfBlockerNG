@@ -106,7 +106,8 @@ below).
 Core's `isABPRuleLine()` (`go/pfb_core/feedparse`, ported from PHP's `pfb_dnsbl_is_abp_rule_line()`), is the single
 capture guard of the feed parse, mirrored by the decider's per-line routing in `build()` (the ADR-21 `||`/`@@||` short-circuit, broadened to the
 full shape set: `||…`, `@@…`, `/regex/…$options`, and the element-hiding family
-`##`/`#@#`/`#?#`/`#%#`/`#$#`). A matching line is captured verbatim and reaches `parse_abp()`
+`##`/`#@#`/`#?#`/`#%#`/`#$#`). A matching line is captured verbatim, but for a Unicode host, which
+becomes punycode (valid UTF-8 only, issue #4089), and reaches `parse_abp()`
 regardless of which feed it sits in; the feed parse never interprets the shapes — it is a capture guard,
 not a parser, so `parse_abp()` stays the sole ABP authority. `isSkippableControlLine()`
 gives the plain path the same `''`/`!`/`[…]` comment/control skip the old ABP branch had, with a
