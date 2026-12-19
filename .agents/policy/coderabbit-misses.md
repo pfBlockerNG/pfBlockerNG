@@ -13,6 +13,9 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `34c6e0fd7`  dnsbl (4.0): answer the query when its reply cannot be logged  (#4972) — not asked, quota out on #4961; Leveret triaged
+- `3738b828d`  dns: log an address record that is too short as Unknown  (#4964) — not asked, quota out on #4961; Leveret triaged
+- `b41e66b63`  dnsbl (3.3): answer the query when its reply cannot be logged  (#4961) — two quota notices; Leveret triaged
 - `070b63273`  help text: short, without internals, with lists and info blocks  (#4863) — quota notice; owner landed it without; Neon and Leveret triaged
 - `d3415497e`  pkg (4.0): list the general and the architecture catalogue in every channel's conf  (#4866) — not asked; backport of #4856; Leveret triaged
 - `3ef74a8ba`  install: send no settings notice to the Core the installer has just started  (#4857) — two quota notices; Codex out of quota; Leveret triaged
