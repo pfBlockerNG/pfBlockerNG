@@ -1750,19 +1750,25 @@ function pfb_feed_normalize_commit(array $norm): void {
 
 // issue #1797: the normalize pipeline body -- $src (.orig bytes) -> $dst (UTF-8,
 // control-stripped, per-line right-trimmed). Ordering is load-bearing:
-//   (a) lines over 1 MiB are dropped first, counted and logged once (pfb_feed_drop_long_lines);
-//   (b) whole-file iconv validity gate first -- a server-declared charset is
+//   (a) whole-file iconv validity gate first -- a server-declared charset is
 //       NOT trusted over provable UTF-8 validity (a wrong ISO-8859-1 label on
 //       a UTF-8 body would double-encode it), and iconv -c can never be the
 //       converter (it DELETES undecodable bytes silently, no signal);
-//   (c) only an invalid file reaches the Python detector/converter
+//   (b) only an invalid file reaches the Python detector/converter
 //       (charset_normalizer whole-file detection + errors='replace' decode of
 //       the lines that are not valid UTF-8 -- one stray byte must not re-read
 //       the Unicode entries on every other line; U+FFFD replacements counted
-//       and logged as the wrong-guess signal);
-//       if conversion is unavailable the raw bytes fall through to (d) --
+//       and logged as the wrong-guess signal; a line is read only up to 1 MiB
+//       and a longer one is dropped and counted; a UTF-16/32 or EBCDIC file is
+//       decoded whole, 1 MiB at a time);
+//       if conversion is unavailable the raw bytes fall through to (c) --
 //       sed passes invalid sequences through untouched while still stripping
 //       controls, graceful degradation rather than an empty feed;
+//   (c) lines over 1 MiB of the UTF-8 text (of the raw bytes when no conversion
+//       ran) are dropped, and the total with the converter's drops is logged
+//       once (pfb_feed_drop_long_lines). The cap splits at 0x0A bytes, so it
+//       runs after the conversion: in a UTF-16/32 file a 0x0A byte can sit
+//       inside a character or be one byte of a wider line end;
 //   (d) one C.UTF-8 sed pass strips every non-printable except tab (Cc, Cf
 //       incl. BOM/ZWJ, C1, NUL, mid-line CR) and right-trims [[:space:]] runs
 //       per line -- interior tabs (hosts/TSV) and interior NBSP survive as
@@ -1788,7 +1794,7 @@ function pfb_feed_normalize_timed_out(int $ret): bool {
 	return $ret === 124 || $ret === 137;
 }
 
-// The longest line a feed may carry into the normalizer, in bytes (the parse loops cap at the same size).
+// The longest line the normalizer hands to its strip pass, in bytes (the parse loops cap at the same size).
 define('PFB_FEED_NORMALIZE_MAX_LINE', 1 << 20);
 
 // Count the lines of $src longer than PFB_FEED_NORMALIZE_MAX_LINE and, when $dst is given, copy every
@@ -1843,75 +1849,79 @@ function pfb_feed_drop_long_lines(string $src, ?string $dst = NULL): int|false {
 	return $dropped;
 }
 
-// Drop the lines over the cap, then normalize what is left (every step below holds a whole line).
+// Normalize $src into $dst: the encoding check, the conversion of an invalid file, the line cap on the
+// UTF-8 result (the raw bytes when no conversion ran), then the strip.
 function pfb_feed_normalize_generate(string $src, string $dst, ?string $interpreter = NULL): bool {
-	$dropped = pfb_feed_drop_long_lines($src);
-	if ($dropped === FALSE) {
-		return FALSE;
-	}
-	if ($dropped === 0) {
-		return pfb_feed_normalize_steps($src, $dst, $interpreter);
-	}
-	$capped = "{$dst}.cap";
-	if (pfb_feed_drop_long_lines($src, $capped) === FALSE) {
-		@unlink($capped);
-		return FALSE;
-	}
-	pfb_logger("\n[ pfb_feed_normalize ] dropped {$dropped} line(s) over " . PFB_FEED_NORMALIZE_MAX_LINE . " bytes from {$src}\n", 2);
-	$ok = pfb_feed_normalize_steps($capped, $dst, $interpreter);
-	@unlink($capped);
-	return $ok;
-}
-
-function pfb_feed_normalize_steps(string $src, string $dst, ?string $interpreter = NULL): bool {
-	$src_esc = escapeshellarg($src);
-	$dst_esc = escapeshellarg($dst);
-
 	$ret = 1;
-	exec(pfb_feed_normalize_timeout_cmd() . " /usr/bin/iconv -f UTF-8 -t UTF-8 < {$src_esc} > /dev/null 2>&1", $unused_out, $ret);
+	exec(pfb_feed_normalize_timeout_cmd() . ' /usr/bin/iconv -f UTF-8 -t UTF-8 < ' . escapeshellarg($src) . ' > /dev/null 2>&1', $unused_out, $ret);
 	if (pfb_feed_normalize_timed_out($ret)) {
 		pfb_logger("\n[ pfb_feed_normalize ] TIMED OUT checking the encoding of {$src}\n", 2);
 		return FALSE;
 	}
 
-	$strip_src = $src;
-	$conv_tmp  = '';
-	if ($ret !== 0) {
-		$conv_tmp = "{$dst}.conv";
-		$timed_out = FALSE;
-		if (pfb_feed_convert_encoding($src, $conv_tmp, $interpreter, $timed_out)) {
-			$strip_src = $conv_tmp;
-		} elseif ($timed_out) {
+	$text    = $src;
+	$temps   = array();
+	$dropped = 0;	// lines over the cap that the converter already left out
+	try {
+		if ($ret !== 0) {
+			$temps[]   = "{$dst}.conv";
+			$timed_out = FALSE;
+			if (pfb_feed_convert_encoding($src, "{$dst}.conv", $interpreter, $timed_out, $dropped)) {
+				$text = "{$dst}.conv";
+			} elseif ($timed_out) {
+				return FALSE;
+			} else {
+				pfb_logger("\n[ pfb_feed_normalize ] encoding conversion unavailable for {$src} -- stripping raw bytes\n", 2);
+			}
+		}
+
+		// The cap splits lines at 0x0A bytes, which is only safe once the text is UTF-8.
+		$over = pfb_feed_drop_long_lines($text);
+		if ($over === FALSE) {
 			return FALSE;
-		} else {
-			pfb_logger("\n[ pfb_feed_normalize ] encoding conversion unavailable for {$src} -- stripping raw bytes\n", 2);
+		}
+		if ($over > 0) {
+			$temps[] = "{$dst}.cap";
+			if (pfb_feed_drop_long_lines($text, "{$dst}.cap") === FALSE) {
+				return FALSE;
+			}
+			$text = "{$dst}.cap";
+		}
+		if ($dropped + $over > 0) {
+			pfb_logger("\n[ pfb_feed_normalize ] dropped " . ($dropped + $over) . " line(s) over " . PFB_FEED_NORMALIZE_MAX_LINE . " bytes from {$src}\n", 2);
+		}
+		return pfb_feed_normalize_strip($text, $dst);
+	} finally {
+		foreach ($temps as $temp) {
+			@unlink($temp);
 		}
 	}
+}
 
+function pfb_feed_normalize_strip(string $src, string $dst): bool {
 	$sed_strip = "s/[^[:print:]\t]+//g";
 	$sed_rtrim = "s/[[:space:]]*\$//";
-	$ret2 = 1;
+	$ret = 1;
 	exec('LC_ALL=C.UTF-8 ' . pfb_feed_normalize_timeout_cmd() . ' /usr/bin/sed -E -e ' . escapeshellarg($sed_strip) . ' -e ' . escapeshellarg($sed_rtrim) . ' < ' .
-		escapeshellarg($strip_src) . " > {$dst_esc} 2>/dev/null", $unused_out2, $ret2);
-	if ($conv_tmp !== '') {
-		@unlink($conv_tmp);
-	}
-	if (pfb_feed_normalize_timed_out($ret2)) {
+		escapeshellarg($src) . ' > ' . escapeshellarg($dst) . ' 2>/dev/null', $unused_out, $ret);
+	if (pfb_feed_normalize_timed_out($ret)) {
 		pfb_logger("\n[ pfb_feed_normalize ] TIMED OUT stripping {$src}\n", 2);
 		return FALSE;
 	}
-	return $ret2 === 0 && file_exists($dst);
+	return $ret === 0 && file_exists($dst);
 }
 
 
 // issue #1797: detect + convert a non-UTF-8 feed file to UTF-8 via
 // pfb_feed_normalize.py (charset_normalizer, a RUN_DEPENDS). The wrapper
 // resolves the interpreter on the appliance ($interpreter is a test seam).
+// The script leaves out lines over the cap and reports how many ($dropped).
 // U+FFFD replacements reported by the script are logged: a high
 // count means the detection was probably wrong, and silence here would be
 // silent data corruption.
-function pfb_feed_convert_encoding(string $src, string $dst, ?string $interpreter = NULL, ?bool &$timed_out = NULL): bool {
+function pfb_feed_convert_encoding(string $src, string $dst, ?string $interpreter = NULL, ?bool &$timed_out = NULL, ?int &$dropped = NULL): bool {
 	$timed_out = FALSE;
+	$dropped   = 0;
 	$py = $interpreter ?? PFB_PYTHON_WRAPPER;
 	if ($py === '') {
 		return FALSE;
@@ -1934,6 +1944,7 @@ function pfb_feed_convert_encoding(string $src, string $dst, ?string $interprete
 	$fields   = explode(' ', trim((string) end($out)));
 	$encoding = $fields[0] ?? '?';
 	$replaced = (int) ($fields[1] ?? 0);
+	$dropped  = (int) ($fields[2] ?? 0);
 	pfb_logger("\n[ pfb_feed_normalize ] converted {$src} from '{$encoding}' to UTF-8\n", 1);
 	if ($replaced > 0) {
 		pfb_logger("[ pfb_feed_normalize ] {$replaced} undecodable byte sequence(s) replaced with U+FFFD in {$src} -- the detected encoding '{$encoding}' may be wrong\n", 2);
