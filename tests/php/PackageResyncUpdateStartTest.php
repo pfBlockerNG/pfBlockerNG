@@ -190,20 +190,49 @@ final class PackageResyncUpdateStartTest extends TestCase
 		return array_column($calls->getArrayCopy(), 0);
 	}
 
-	/** Run $test while a process with the command line of pfSense's boot script runs, as at every package start of a boot. */
-	private function duringABoot(callable $test): void
+	/**
+	 * Run $test while a process with the command line $command runs: `%s` in it is the boot script, a path of this test's own,
+	 * so that no other test run on this machine sees a boot. The default is how init starts /etc/rc, which is not executable.
+	 */
+	private function whileRunning(callable $test, string $command = '/bin/sh -o verify %s autoboot'): void
 	{
-		$boot = proc_open(['bash', '-c', 'exec -a "sh /etc/rc autoboot" sleep 60'], [], $pipes);
-		$this->assertIsResource($boot);
+		$pfb = $GLOBALS['pfb'];
+		$GLOBALS['pfb']['boot_script'] = "{$this->dbdir}/rc";
+		$command = sprintf($command, $GLOBALS['pfb']['boot_script']);
+		$process = proc_open(['bash', '-c', 'exec -a "$0" sleep 60', $command], [], $pipes);
+		$this->assertIsResource($process);
 		try {
-			for ($i = 0; $i < 100 && !str_starts_with((string) @file_get_contents('/proc/' . proc_get_status($boot)['pid'] . '/cmdline'), 'sh /etc/rc'); $i++) {
-				usleep(20000);	// bash has not become the boot script yet
+			$cmdline = '/proc/' . proc_get_status($process)['pid'] . '/cmdline';
+			for ($i = 0; $i < 250 && !str_starts_with((string) @file_get_contents($cmdline), $command); $i++) {
+				usleep(20000);	// bash has not become $command yet
 			}
+			$this->assertStringStartsWith($command, (string) @file_get_contents($cmdline));
 			$test();
 		} finally {
-			proc_terminate($boot);
-			proc_close($boot);
+			proc_terminate($process);
+			proc_close($process);
+			$GLOBALS['pfb'] = $pfb;
 		}
+	}
+
+	/** @return array<string, array{string, bool}> */
+	public static function bootScripts(): array
+	{
+		return [
+			'init, the script not executable' => ['/bin/sh -o verify %s autoboot', TRUE],
+			'init without verification' => ['sh %s autoboot', TRUE],
+			'another script beside it' => ['/bin/sh %s.newwanip', FALSE],
+			'a command that names it' => ['vi %s', FALSE],
+		];
+	}
+
+	/** Issue #5060: pfSense's boot script tells a boot, however init starts it, and nothing else does. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('bootScripts')]
+	public function testABootIsToldByPfsensesBootScriptAlone(string $command, bool $boot): void
+	{
+		$this->whileRunning(function () use ($boot): void {
+			$this->assertSame($boot, pfb_resync_at_boot());
+		}, $command);
 	}
 
 	/**
@@ -232,7 +261,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$GLOBALS['pfb']['schedule_state_dir'] = $this->dbdir;	// the locks of the boot branch
 		$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
 		try {
-			$this->duringABoot(function () use ($core): void {
+			$this->whileRunning(function () use ($core): void {
 				$this->assertSame(['ListListScripts'], $this->runResyncCommand(NULL, [$core]));
 			});
 			$this->assertStringContainsString('Sync terminated during boot process.', (string) @file_get_contents("{$this->dbdir}/pfb.log"));
@@ -256,7 +285,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 	/** An install that runs during a boot (issue #4064) still starts its Update, which carries the lifecycle. */
 	public function testAnInstallDuringABootStillStartsItsUpdate(): void
 	{
-		$this->duringABoot(function (): void {
+		$this->whileRunning(function (): void {
 			$this->assertSame(['StartUpdate'], $this->runResyncCommand('install', [self::OK]));
 		});
 	}
@@ -278,7 +307,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$resync = $m[1];
 		$this->assertStringContainsString("pfb_resync_update_start('pfb_core_call'", $resync);
 		$this->assertStringContainsString('pfb_pkg_operation()', $resync);
-		$this->assertMatchesRegularExpression('~if \(pfb_resync_at_boot\(\)\) \{[^}]*pfb_outpost_boot\(\);~s', $resync,
+		$this->assertMatchesRegularExpression('~if \(!\$pfb_install && pfb_resync_at_boot\(\)\) \{[^}]*pfb_outpost_boot\(\);~s', $resync,
 			'the boot branch runs only at boot');
 		$this->assertSame(1, substr_count($resync, 'pfb_outpost_boot('), 'the boot branch is the only Outpost work the resync runs itself');
 	}

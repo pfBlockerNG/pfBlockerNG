@@ -126,7 +126,7 @@ final class ListScriptStarMigrateTest extends TestCase
 		$this->assertSame(1, preg_match('~<custom_php_resync_config_command>(.*?)</custom_php_resync_config_command>~s', $xml, $m));
 		$retire = strpos($m[1], 'pfb_list_scripts_star_retire(');
 		$this->assertNotFalse($retire, 'the resync rewrites the lists');
-		$this->assertLessThan((int) strpos($m[1], 'if (pfb_resync_at_boot())'), $retire, 'before the boot and the Update branch');
+		$this->assertLessThan((int) strpos($m[1], 'pfb_resync_at_boot()'), $retire, 'before the boot and the Update branch');
 	}
 
 	// An HA receive has Core start its Update, not the package resync, so it rewrites the received lists itself first: a
