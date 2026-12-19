@@ -1,86 +1,135 @@
 package update
 
 import (
+	"cmp"
 	"compress/gzip"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
 
-// keptLists is a folder of Core's state with a gzip copy of each configured feed's parsed lists, under the list's file
-// name (issue #5002). A reboot of a box whose /var is a RAM disk takes the feed folders but not Core's state: until a feed is
-// fetched again, its last list is read from here. The feed folder itself is left as it is, so the feed still counts as one
-// without a list and the next Update fetches it. "" keeps none.
-type keptLists string
+// KeptListsDir is the folder of Core's state with a gzip copy of each configured feed's parsed lists and of DNSBLIP's lists
+// (issue #5002). A reboot of a box whose /var is a RAM disk takes the database folder but not Core's state: the next Update
+// puts the lists back, so a feed it cannot fetch keeps its last list, as it does while its files are there.
+const KeptListsDir = "lists"
 
-func (k keptLists) path(list string) string { return filepath.Join(string(k), filepath.Base(list)) }
-
-// open opens the parsed list at path, or its kept copy when there is no such file; fs.ErrNotExist when there is neither.
-func (k keptLists) open(path string) (io.ReadCloser, error) {
-	f, err := os.Open(path)
-	if k == "" || !errors.Is(err, fs.ErrNotExist) {
-		return f, err
-	}
-	if f, err = os.Open(k.path(path)); err != nil {
-		return nil, err
-	}
-	z, err := gzip.NewReader(f)
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	return struct {
-		io.Reader
-		io.Closer
-	}{z, f}, nil
+// keptLists are the lists files of the folder live, and their copies in the folder kept.
+type keptLists struct {
+	resource   string // what an issue names
+	live, kept string
+	files      []string
 }
 
-// read is the whole of what open opens.
-func (k keptLists) read(path string) ([]byte, error) {
-	f, err := k.open(path)
-	if err != nil {
-		return nil, err
+func (u *updater) keptLists(scope, live string) keptLists {
+	k := keptLists{resource: "dnsbl/feeds", live: live, kept: filepath.Join(u.stateDir, KeptListsDir, scope)}
+	if scope == "ip" {
+		k.resource = "ip-set/feeds"
 	}
-	defer f.Close()
-	return io.ReadAll(f)
-}
-
-// keep copies every list of dir with one of suffixes and whose feed (the file name up to its first dot) is configured,
-// and removes the copies of every other feed. A copy carries its list's modification time, so a list whose copy has the
-// same one is not copied again. A list that is gone from dir keeps its copy.
-func (k keptLists) keep(dir string, configured func(feed string) bool, suffixes ...string) error {
-	if k == "" {
-		return nil
-	}
-	if err := os.MkdirAll(string(k), 0o700); err != nil {
-		return err
-	}
-	feed := func(path string) string { name, _, _ := strings.Cut(filepath.Base(path), "."); return name }
-	held, errs := os.ReadDir(string(k))
-	for _, e := range held {
-		if !configured(feed(e.Name())) { // a copy a stopped Update left half written has no feed name
-			errs = errors.Join(errs, os.Remove(k.path(e.Name())))
+	for _, f := range worklist.Enabled(worklist.Input{Settings: u.snap, BlacklistDir: u.loop.DBDir}, scope) {
+		if feedstage.ValidName(f.Name) { // else never joined into a path
+			k.files = append(k.files, feedstage.ListFiles(f.Kind, f.Name)...)
 		}
 	}
-	for _, suffix := range suffixes {
-		lists, err := filepath.Glob(filepath.Join(dir, "*"+suffix))
-		errs = errors.Join(errs, err)
-		for _, list := range lists {
-			if configured(feed(list)) {
-				errs = errors.Join(errs, k.copy(list))
+	return k
+}
+
+func (u *updater) keptDNSBL() keptLists { return u.keptLists("dnsbl", u.db("dnsbl")) }
+func (u *updater) keptIP() keptLists    { return u.keptLists("ip", u.db("original")) }
+
+// keptDNSBLIP are the lists of sets, which the DNSBL build writes and an ip Update reads.
+func (u *updater) keptDNSBLIP(sets []GeoSet) keptLists {
+	k := keptLists{resource: "dnsbl/feeds", live: u.loop.DBDir, kept: filepath.Join(u.stateDir, KeptListsDir, "dnsblip")}
+	for _, s := range sets {
+		k.files = append(k.files, s.Alias+".txt")
+	}
+	return k
+}
+
+// restoreLists puts back every list a reboot took, whatever the scope: an Update reads lists of feeds it does not run. It runs
+// once the work list is decided, so a feed without its files is still one to fetch.
+func (u *updater) restoreLists() {
+	for _, k := range []keptLists{u.keptDNSBL(), u.keptIP(), u.keptDNSBLIP(dnsblipSets(u.snap))} {
+		u.keptIssue(k, "put back after a reboot took them", k.restore())
+	}
+}
+
+func (u *updater) keepLists(k keptLists) {
+	u.keptIssue(k, "kept for a reboot that takes the database folder", k.keep())
+}
+
+// keptIssue reports lists that could not be put back or kept: the Update goes on with those it has.
+func (u *updater) keptIssue(k keptLists, what string, err error) {
+	if err != nil {
+		u.issues = append(u.issues, apply.Issue{Resource: k.resource, Stage: "apply", Code: "feed_lists_not_kept",
+			Message: "lists could not be " + what + ": " + oneLine(err)})
+	}
+}
+
+// restore writes each list that live lacks and kept has a copy of. A copy that cannot be read costs its own list alone.
+func (k keptLists) restore() (errs error) {
+	for _, name := range k.files {
+		if exists(filepath.Join(k.live, name)) {
+			continue
+		}
+		err := copyList(filepath.Join(k.kept, name), filepath.Join(k.live, name), 0o644, func(w io.Writer, r io.Reader) error {
+			z, err := gzip.NewReader(r)
+			if err != nil {
+				return err
 			}
+			_, err = io.Copy(w, z)
+			return err
+		})
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = errors.Join(errs, fmt.Errorf("%s: %w", name, err))
 		}
 	}
 	return errs
 }
 
-func (k keptLists) copy(list string) (err error) {
-	in, err := os.Open(list)
+// keep copies each list of live, and removes every other file of kept: the copies of feeds no longer configured, and what a
+// stopped Update left half written. A copy has its list's modification time, and is not written again while that stands. A
+// list that live lacks keeps its copy.
+func (k keptLists) keep() error {
+	if err := os.MkdirAll(k.kept, 0o700); err != nil {
+		return err
+	}
+	held, errs := os.ReadDir(k.kept)
+	for _, e := range held {
+		if !slices.Contains(k.files, e.Name()) {
+			errs = errors.Join(errs, os.Remove(filepath.Join(k.kept, e.Name())))
+		}
+	}
+	for _, name := range k.files {
+		list, kept := filepath.Join(k.live, name), filepath.Join(k.kept, name)
+		info, err := os.Stat(list)
+		if err == nil {
+			if have, e := os.Stat(kept); e == nil && have.ModTime().Equal(info.ModTime()) {
+				continue
+			}
+			err = copyList(list, kept, 0o600, func(w io.Writer, r io.Reader) error {
+				z, _ := gzip.NewWriterLevel(w, gzip.BestSpeed) // the level is valid
+				_, err := io.Copy(z, r)
+				return cmp.Or(err, z.Close())
+			})
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = errors.Join(errs, fmt.Errorf("%s: %w", name, err))
+		}
+	}
+	return errs
+}
+
+// copyList writes the file to with what write makes of the file from, whole or not at all, with from's modification time.
+func copyList(from, to string, mode fs.FileMode, write func(io.Writer, io.Reader) error) error {
+	in, err := os.Open(from)
 	if err != nil {
 		return err
 	}
@@ -89,27 +138,16 @@ func (k keptLists) copy(list string) (err error) {
 	if err != nil {
 		return err
 	}
-	if held, err := os.Stat(k.path(list)); err == nil && held.ModTime().Equal(info.ModTime()) {
-		return nil
-	}
-	out, err := os.CreateTemp(string(k), ".*")
+	out, done, err := scratch(filepath.Dir(to), ".kept-*")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(out.Name()) // nothing is left of it after the rename
-	defer out.Close()
-	z, _ := gzip.NewWriterLevel(out, gzip.BestSpeed) // the level is valid
-	if _, err := io.Copy(z, in); err != nil {
+	defer done()
+	if err := write(out, in); err != nil {
 		return err
 	}
-	if err := errors.Join(z.Close(), out.Sync(), os.Chtimes(out.Name(), info.ModTime(), info.ModTime())); err != nil {
+	if err := errors.Join(out.Chmod(mode), out.Sync(), os.Chtimes(out.Name(), info.ModTime(), info.ModTime())); err != nil {
 		return err
 	}
-	return os.Rename(out.Name(), k.path(list))
-}
-
-// keptIssue reports lists that could not be kept: the Update goes on, as it has published them.
-func keptIssue(resource string, err error) apply.Issue {
-	return apply.Issue{Resource: resource, Stage: "apply", Code: "feed_lists_not_kept",
-		Message: "the feeds' lists are not all kept for a reboot that takes the database folder: " + oneLine(err)}
+	return os.Rename(out.Name(), to)
 }

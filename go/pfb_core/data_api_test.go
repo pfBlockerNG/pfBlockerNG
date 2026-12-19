@@ -15,6 +15,9 @@ import (
 // feedData is every list folder and file ClearFeedData empties (issue #4450): root writes nothing in Core's database folder.
 var feedData = []string{"original", "dnsbl", "dnsblorig", "deny", "permit", "match", "native", "ET", "snapshot", "masterfile", "mastercat"}
 
+// keptLists is the folder of the copies of db's lists in these tests: in Core's state folder, beside db.
+func keptLists(db string) string { return db + "-state/lists" }
+
 func plantFeedData(t *testing.T, db string) {
 	t.Helper()
 	for _, name := range feedData {
@@ -33,7 +36,7 @@ func plantFeedData(t *testing.T, db string) {
 
 func clearFeedData(t *testing.T, db string, gate *update.Gate) error {
 	t.Helper()
-	m, ok := dataMethods(db, gate)["ClearFeedData"]
+	m, ok := dataMethods(db, keptLists(db), gate)["ClearFeedData"]
 	if !ok || !m.mutating {
 		t.Fatalf("ClearFeedData = %+v (served %v), want a mutating method", m, ok)
 	}
@@ -52,8 +55,19 @@ func TestClearFeedDataRemovesTheListsAndKeepsTheRest(t *testing.T) {
 		}
 	}
 
+	kept := filepath.Join(keptLists(db), "ip", "A_v4.parsed.ip") // issue #5002: else the next Update puts the list back
+	if err := os.MkdirAll(filepath.Dir(kept), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kept, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := clearFeedData(t, db, update.New(filepath.Join(t.TempDir(), "update.log"), nil, nil)); err != nil {
 		t.Fatalf("ClearFeedData = %v, want success", err)
+	}
+	if _, err := os.Lstat(keptLists(db)); !os.IsNotExist(err) {
+		t.Errorf("the copies of the lists after ClearFeedData: %v, want them gone", err)
 	}
 
 	for _, name := range feedData {
@@ -142,7 +156,7 @@ func TestClearFeedDataRefusesAnUnknownParameter(t *testing.T) {
 	db := t.TempDir()
 	plantFeedData(t, db)
 
-	_, err := dataMethods(db, nil)["ClearFeedData"].call(context.Background(), []byte(`{"requestId":"clear-1","keep":["deny"]}`))
+	_, err := dataMethods(db, keptLists(db), nil)["ClearFeedData"].call(context.Background(), []byte(`{"requestId":"clear-1","keep":["deny"]}`))
 
 	if apiCode(err) != codeInvalidArgument {
 		t.Errorf("ClearFeedData with an unknown parameter = %v, want invalid argument", err)

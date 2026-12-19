@@ -23,9 +23,6 @@ builds the decider's snapshot from the set it published and the Update's setting
 state folder (removed while DNSBL is off): a magic and version header, gob tables in sorted chunks that the loader fills the
 maps from one at a time, and an xxh3-128 trailer; each regex stored as text and compiled again on load, a file that does not
 verify refused whole (`go/pfb_core/dns/decider/snapshot_file.go`; #4303 slice B-b). Core's pfB-DNS serves it (slice B-c).
-Each Update also keeps a gzip copy of every configured feed's parsed lists, DNSBL and IP, in `lists/` of the state folder
-(`go/pfb_core/update/keptlists.go`, #5002). When a RAM-disk reboot took the feed folders and a feed cannot be fetched again,
-the DNSBL build and the IP sets read its last list from there; the copy goes when the feed is disabled or removed.
 Its tests run the build oracle and the parity corpus through it. Decision-equivalence is pinned by the Go decider's tests (`TestDnsblBuildFromManifestMatchesPython`,
 `TestBuild*`, the parity corpus, over the `tests/fixtures/adr06_golden/` and `tests/fixtures/dnsbl_corpus/` fixtures); the init/peak-RAM kill-gate is
 `legacy/benchmarks/spike_adr06_build.py` — it exits non-zero on NO-GO (`--report-only` forces exit 0).
@@ -33,6 +30,12 @@ Its synthetic `build()` on a generic runner is NOT the production number, so the
 `benchmarks` job is **manual-only** (dispatch Tests with `run_benchmarks`, default off); the
 real build-time/RAM regression gate is moving to the live smoke VM (timing `updatednsbl`
 start→finish + unbound RSS) — see issue #76 and `legacy/ADRs/ADR_06_DNSBL_Preprocessing_To_Python/`.
+
+Each Update also keeps a gzip copy of every configured feed's parsed lists, DNSBL and IP, and of DNSBLIP's lists, in `lists/` of
+the state folder (`go/pfb_core/update/keptlists.go`, #5002). After a reboot took the feed folders (`/var` on a RAM disk), the next
+Update that builds puts the missing lists back once its work list is decided: every feed is still fetched, and one that cannot be
+keeps its last list. A list put back has no `.orig`, so the work list keeps treating its feed as one to fetch. The copy goes when
+the feed is disabled or removed.
 
 ### ADR-07 — ABP / EasyList support
 

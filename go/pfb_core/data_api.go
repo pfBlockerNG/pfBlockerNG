@@ -18,9 +18,9 @@ var feedDataNames = []string{
 var removeAll = os.RemoveAll
 
 // dataMethods is ClearFeedData (issue #4450): the wizard reset has Core empty its lists, since root writes nothing in Core's
-// database folder db. The lists are an Update's: while one runs, nothing is removed and the answer is conflict (gate nil: no
-// Updates). A link is removed as a link. Root only: the wizard runs as root.
-func dataMethods(db string, gate *update.Gate) map[string]method {
+// database folder db; their copies in the folder kept go too. The lists are an Update's: while one runs, nothing is removed and
+// the answer is conflict (gate nil: no Updates). A link is removed as a link. Root only: the wizard runs as root.
+func dataMethods(db, kept string, gate *update.Gate) map[string]method {
 	return map[string]method{
 		"ClearFeedData": {mutating: true, call: func(_ context.Context, params []byte) (any, error) {
 			var p struct {
@@ -32,7 +32,7 @@ func dataMethods(db string, gate *update.Gate) map[string]method {
 			ran := false
 			remove := func() error {
 				ran = true
-				var errs []error
+				errs := []error{removeAll(kept)} // else the next Update puts them back
 				for _, name := range feedDataNames {
 					errs = append(errs, removeAll(filepath.Join(db, name)))
 				}

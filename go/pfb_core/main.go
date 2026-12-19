@@ -12,7 +12,7 @@
 //	--state-dir DIR     Core's own storage: core.lock, dnsbl.snapshot (what pfB-DNS serves) and, without
 //	                    --settings-backend-cmd or --settings-file, settings.json; --update-cmd adds
 //	                    schedule_state.json, update.log, Update receipts and lists (a copy of each feed's last parsed lists,
-//	                    read when a reboot took those of --db-dir); --maintenance-cmd adds maintenance.log and its
+//	                    put back when a reboot took those of --db-dir); --maintenance-cmd adds maintenance.log and its
 //	                    private receipts. The directory is made 0700 and is the server user's alone.
 //	--jobs-socket PATH  ask the Outpost for its jobs (a program setting outpost:<job>, the firewall's tables, IP unlocks) at the Unix
 //	                    SOCK_SEQPACKET socket at the absolute PATH, where it listens (#4759), instead of on an end of the link that
@@ -595,7 +595,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if dbDir != "" {
 		stats = newDNSStats(dbDir, zone)
 		stats.wrap(methods)
-		maps.Copy(methods, dataMethods(dbDir, gate))
+		maps.Copy(methods, dataMethods(dbDir, filepath.Join(*stateDir, update.KeptListsDir), gate))
 		clearStats = stats.counters(logger.Printf)
 	}
 	if logDir != "" && dbDir != "" {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,5 +73,125 @@ func TestListsThatCannotBeKeptAreReportedAndTheUpdateGoesOn(t *testing.T) {
 		if !strings.Contains(string(issues), `"resource":"`+resource+`"`) {
 			t.Errorf("issues = %s, want one of %s", issues, resource)
 		}
+	}
+}
+
+// GIVEN a reboot that took the feed folder
+// WHEN a feed is fetched again but holds no domain (an error page)
+// THEN its last rows stay, as they do while its files are there, and so does their copy.
+func TestAFeedFetchedWithNoDomainAfterARebootKeepsItsLastRows(t *testing.T) {
+	fx := newLostListsFixture(t)
+	fx.update(t, manual())
+	for range 2 {
+		fx.reboot(t)
+		fx.serve("D", "# nothing today\n")
+		fx.update(t, manual())
+		fx.want(t, dnsbl.FeedPrefix+"D", "ads.example")
+	}
+}
+
+// WHEN the copy of a feed that cannot be fetched is damaged THEN that feed alone is missing, and it is reported.
+func TestADamagedCopyCostsItsOwnFeedAlone(t *testing.T) {
+	fx := newLostListsFixture(t)
+	fx.update(t, manual())
+	for _, list := range []string{"dnsbl/D.parsed.ndjson", "ip/A_v4.parsed.ip"} {
+		touch(t, filepath.Join(fx.state, "lists", list), "no gzip")
+	}
+	fx.reboot(t)
+	fx.down("A", "D", "E")
+	fx.update(t, manual())
+	fx.want(t, dnsbl.FeedPrefix+"E", "more.example")
+	fx.want(t, "ip-set/Abuse/ipv4", "93.184.217.1")
+	if issues, _ := json.Marshal(fx.request(t)["issues"]); strings.Count(string(issues), `"code":"feed_lists_not_kept"`) != 2 {
+		t.Errorf("issues = %s, want one for each kind's damaged copy", issues)
+	}
+}
+
+// GIVEN a feed past the retry cap of failed downloads, which clears its fail marker, after a reboot took its files
+// WHEN its server is back THEN the next manual Update fetches it: a list put back from its copy is no fetched feed.
+func TestAFeedPastTheRetryCapIsFetchedAgainOnceItsServerIsBack(t *testing.T) {
+	fx := newLostListsFixture(t)
+	fx.settings["ingest"]["skipFeedLimit"] = 1
+	fx.reply(t)
+	fx.update(t, manual())
+	fx.reboot(t)
+	fx.down("A", "D")
+	fx.update(t, manual())
+	fx.update(t, manual())
+	if _, err := os.Stat(filepath.Join(fx.db, "original", "A_v4.fail")); !os.IsNotExist(err) {
+		t.Fatalf("A's fail marker: %v, want none past the retry cap", err)
+	}
+	fx.want(t, "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1")
+	fx.serve("A", "93.184.216.3\n")
+	fx.serve("D", "back.example\n")
+	fx.update(t, manual())
+	fx.want(t, "ip-set/Abuse/ipv4", "93.184.216.3", "93.184.217.1")
+	fx.want(t, dnsbl.FeedPrefix+"D", "back.example")
+}
+
+// GIVEN a reboot that took the database folder
+// WHEN an Update of the IP lists alone runs THEN DNSBLIP, which only a DNSBL build makes, is what the last one made.
+func TestAnIPUpdateAfterARebootKeepsDNSBLIP(t *testing.T) {
+	fx := newLostListsFixture(t)
+	fx.update(t, manual())
+	fx.reboot(t)
+	fx.update(t, Request{Trigger: "manual", Scope: "ip"})
+	fx.want(t, "ip-set/Abuse/ipv4", "93.184.216.1", "93.184.217.1")
+	if ids, err := fx.storeOf().IDs("ip-set/DNSBLIP/"); err != nil || len(ids) == 0 {
+		t.Fatalf("DNSBLIP's sets = %q, %v; want them published", ids, err)
+	}
+	fx.want(t, "ip-set/DNSBLIP/ipv4", "151.101.1.7")
+}
+
+// DNSBLIP's IPv6 addresses come from a list of their own, which is kept as the others are.
+func TestAFeedsIPv6AddressesStayInDNSBLIPAfterAReboot(t *testing.T) {
+	fx := newLostListsFixture(t)
+	fx.serve("D", "ads.example\n2606:4700::5\n")
+	fx.update(t, manual())
+	fx.want(t, "ip-set/DNSBLIP/ipv6", "2606:4700::5")
+	fx.reboot(t)
+	fx.down("D")
+	fx.update(t, manual())
+	fx.want(t, "ip-set/DNSBLIP/ipv6", "2606:4700::5")
+}
+
+// GIVEN Kill States on and a Permit group with a custom list, and a reboot that took the database folder
+// WHEN an Update runs that does not build that list
+// THEN the connections to its addresses are still left alone.
+func TestAPermitListIsExemptFromKillStatesAfterAReboot(t *testing.T) {
+	for name, req := range map[string]Request{
+		"one feed": {Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}},
+		"DNSBL":    {Trigger: "manual", Scope: "dnsbl"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newLostListsFixture(t)
+			fx.settings["feeds/ipv4"]["groups"] = append(fx.settings["feeds/ipv4"]["groups"].([]any), map[string]any{"name": "Good",
+				"action": "Permit_Both", "listClass": "permit", "updateFrequency": "01hour", "customList": "93.184.223.2"})
+			k := fx.killStates(t)
+			fx.update(t, manual())
+			fx.reboot(t)
+			fx.update(t, req)
+			sent := k.sent("exempt")
+			if len(sent) != 2 {
+				t.Fatalf("kill-listed was asked %d times, want once for each Update", len(sent))
+			}
+			for i, exempt := range sent {
+				if !slices.Contains(exempt, "93.184.223.2") {
+					t.Errorf("Update %d exempts %q, want the Permit list's 93.184.223.2 too", i+1, exempt)
+				}
+			}
+		})
+	}
+}
+
+// WHEN an Update was stopped while it wrote a copy THEN the next one removes what it left.
+func TestAHalfWrittenCopyIsRemoved(t *testing.T) {
+	fx := newLostListsFixture(t)
+	fx.update(t, manual())
+	left := filepath.Join(fx.state, "lists", "ip", ".kept-123")
+	touch(t, left, "half")
+	fx.update(t, manual())
+	if _, err := os.Stat(left); !os.IsNotExist(err) {
+		t.Errorf("the half-written copy: %v, want it gone", err)
 	}
 }
