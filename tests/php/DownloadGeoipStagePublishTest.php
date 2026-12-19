@@ -1156,6 +1156,25 @@ final class DownloadGeoipStagePublishTest extends TestCase
 		$this->assertStringContainsString("refused member 'LICENSE.txt '", (string) @file_get_contents($GLOBALS['pfb']['log']));
 	}
 
+	/**
+	 * Scenario: a refused member name carries a C1 control character (U+0085, UTF-8 C2 85).
+	 *   Then  the GeoIP refusal log shows it as "?", like the other control bytes.
+	 */
+	public function testARefusedMemberNameHasItsC1ControlCharacterMasked(): void
+	{
+		$this->skipUnlessTarRunsTheShippedExtractionFlags();
+		$this->seedServedShare();
+		$archive = $this->buildArchive(array('GeoLite2-Country.mmdb' => "fresh-mmdb\n", "asn\xC2\x85.csv" => "extra\n"));
+		$retval = pfb_download_initial_retval();
+
+		$result = pfb_geoip_extract_tar_to_share('GeoIP', $archive, escapeshellarg($archive), $retval);
+
+		$this->assertFalse($result->success);
+		$logged = (string) @file_get_contents($GLOBALS['pfb']['log']);
+		$this->assertStringContainsString("refused member 'asn?.csv'", $logged);
+		$this->assertStringNotContainsString("\xC2\x85", $logged);
+	}
+
 	private function functionBody(string $name): string
 	{
 		$this->assertTrue(function_exists($name), "{$name}() must exist");
