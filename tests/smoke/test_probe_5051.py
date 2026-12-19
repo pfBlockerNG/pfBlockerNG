@@ -39,53 +39,45 @@ def _say(title: str, vm: SmokeVM, cmd: str, out: list[str]) -> None:
     out.append(f"\n######## {title} rc={r.returncode}\n{r.stdout}\n{r.stderr}")
 
 
+_STATE = r"""
+echo "up=$(( $(date +%s) - $(sysctl -n kern.boottime | sed 's/.*sec = \([0-9]*\),.*/\1/') ))"
+pgrep -lf 'rc.start_package[s]'; pgrep -lf 'bootonce_verif[y]'
+grep -c 'Bootup complete' /var/log/system.log
+bectl list -H
+zpool get -H bootfs
+zfs get -H -d 1 -t filesystem -o name,property,value,source all pfSense/ROOT | grep -i 'pfsense:'
+zfsbootcfg -p 2>&1; zfsbootcfg 2>&1
+ls -la /var/run | grep -i 'boot\|verif'; ls -la /cf/conf /conf 2>/dev/null | grep -i boot
+"""
+
+
 def test_probe_5051(deployed_vm: SmokeVM) -> None:  # noqa: F811
     vm = deployed_vm
     out: list[str] = []
     try:
+        _say("pfSense-rc head", vm, "sed -n '60,300p' /etc/pfSense-rc", out)
+        _say("rc.bootonce_verify", vm, "cat /etc/rc.bootonce_verify", out)
         _say(
-            "pfSense-rc end",
+            "who uses failed",
             vm,
-            "cat /etc/version; grep -n 'varrunpath/booting' /etc/pfSense-rc; sed -n '/^# Start packages/,$p' /etc/pfSense-rc",
+            "grep -rnI 'pfsense:failed\\|pfsense:prevboot\\|be_activate\\|nextboot\\|bootonce' /etc/rc* /etc/pfSense-rc* /etc/inc /boot/lua /boot/*.conf /usr/local/share/pfSense /usr/local/sbin /usr/local/libexec 2>/dev/null | cut -c1-220 | head -150",
             out,
         )
-        _say("start_packages", vm, "sed -n '/Restarting.Starting all/,$p' /etc/rc.start_packages", out)
+        _say("rc.reboot", vm, "cat /etc/rc.reboot; cat /etc/rc.shutdown | tail -60", out)
         _say(
-            "who verifies",
+            "be funcs",
             vm,
-            "grep -rnIl 'boot verification' /etc /usr/local/etc /usr/local/sbin /usr/local/libexec /usr/local/share/pfSense 2>/dev/null | head; grep -rnI -A12 'function be_verif\\|boot verification' /etc/inc /etc/pfSense-rc /etc/rc.* /usr/local/sbin 2>/dev/null | head -120",
+            "grep -rnI -A22 '^be_activate()\\|^be_set_prop()\\|^be_reset\\|^be_get_previous\\|^be_temp_activate' /etc/pfSense-rc* /etc/rc.* /usr/local/libexec /usr/local/share 2>/dev/null | head -200",
             out,
         )
-        _say(
-            "platform_booting",
-            vm,
-            "grep -rn -A14 'function platform_booting' /etc/inc; grep -rn -A6 'function is_platform_booting' /etc/inc",
-            out,
-        )
-        h.set_ramdisk(vm, True)
-        h.reload(vm, "update")
-        _say("BE before", vm, "bectl list", out)
+        _say("state before", vm, _STATE, out)
         h.reboot_vm(vm)
-        _say("A: shipped package, RAM disk, nobody reboots", vm, _MON, out)
-        inc = "/usr/local/pkg/pfblockerng/pfblockerng.inc"
-        _say(
-            "patch",
-            vm,
-            f"sed -i '' 's/^const PFB_RESYNC_START_TRIES = 50;/const PFB_RESYNC_START_TRIES = 1;/' {inc}; grep -n 'const PFB_RESYNC_START_TRIES' {inc}",
-            out,
+        _say("state right after reboot_vm returns", vm, _STATE, out)
+        vm.ssh(
+            "i=0; while [ $i -lt 120 ] && pgrep -f 'rc.start_package[s]' >/dev/null; do sleep 1; i=$((i+1)); done; sleep 5",
+            timeout=150,
         )
-        h.reboot_vm(vm)
-        _say("B: resync asks Core once, RAM disk", vm, _MON, out)
-        _say(
-            "unpatch",
-            vm,
-            f"sed -i '' 's/^const PFB_RESYNC_START_TRIES = 1;/const PFB_RESYNC_START_TRIES = 50;/' {inc}; grep -n 'const PFB_RESYNC_START_TRIES' {inc}",
-            out,
-        )
-        h.set_ramdisk(vm, False)
-        h.reload(vm, "update")
-        h.reboot_vm(vm)
-        _say("C: shipped package, no RAM disk", vm, _MON, out)
+        _say("state once the boot ended", vm, _STATE, out)
     finally:
         text = "\n".join(out)
     pytest.fail("PROBE OUTPUT\n" + text, pytrace=False)
