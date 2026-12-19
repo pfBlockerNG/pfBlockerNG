@@ -2247,11 +2247,14 @@ systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing 
   out. A text past 4000 bytes is cut and ends in `…`, so that a line is one write to a pipe and stays far below the 48 KiB at which journald splits one. So no
   text of a feed, a server or a script starts a line, or passes for the line of another part or priority.
 - **Credentials.** In the lines of an Update, `[redacted]` stands for each secret of the settings and the user name that goes with it, as stored,
-  as sent, percent-encoded, and as the Basic authorization they make. Of the URL of a feed or a Blacklist provider it stands for the user and the
+  as sent, percent-encoded, and as the Basic authorization they make. With a [credential set](#projection-credentials), that is each value of the set,
+  and the login, the URL and the header values that a feed makes of them. Of the URL of a feed or a Blacklist provider it stands for the user and the
   password, for the path after its host, and for the query. Three parts of it are hidden alone as well: the path and a query's value of
   sixteen bytes or more, or of eight or more with a digit, and a folder or file name of the path of eight or more with a digit and no dot.
 
-  What stays visible: the host; the feed's own name, where a part of its URL is the same; a shorter part of a path or a query that stands
+  The second field of a parse-error row, the parser's own form of the line, is `[redacted]` whole when the line holds any of these.
+
+  What stays visible: the host; the names of credential sets and their fields; the feed's own name, where a part of its URL is the same; a shorter part of a path or a query that stands
   alone, such as `domain` of `?types=domain`; a file name with a dot that stands alone; and a secret under six bytes, but in its Basic
   authorization. They are also ordinary words, which Core's other lines hold.
 - **What stays a file.** `update.log`, the transcript of one Update, with its limits, and `maxmind_ver`, which is in `--geoip-dir`, beside the CSVs it
