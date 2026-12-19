@@ -607,6 +607,10 @@ function pfb_dnsbl_regex_help_text(): string
 		. '<ul>'
 		. '<li>Patterns use <a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">RE2 syntax</a> and match names without regard to case. <strong>Limit regex length to 200 characters</strong> refuses longer patterns.</li>'
 		. '<li>RE2 does not support lookarounds or backreferences.</li>'
+		. '<li>Each rule is judged on its own, never against the rules before it. A rule is not used when it is longer than 1,024 bytes, compiles to more than 5,000 instructions, holds more than 32,768 character-range entries (a Unicode class such as <code>\pL</code> holds many), holds more than 4 <code>\p</code> or <code>\P</code> escapes, or holds more than 2,048 characters to case-fold in its character ranges and classes.</li>'
+		. '<li>The save check names such a rule, and the resolver log reports it. A stored rule is never commented out for its size. This list has no limit on the number of rules.</li>'
+		. '<li>Every lookup checks every regex rule in use. A feed download is refused whole, and the feed keeps its previous version, when it holds more than 10,000 regex rules or regex rules of more than 50,000 instructions in all.</li>'
+		. '<li>A feed that uses more than 1,000 regex rules or 10,000 instructions is reported in the update log and as a notice. All of its rules are still used.</li>'
 		. '</ul>'
 		. '<p>Descriptions should be 15 characters or fewer. Invalid patterns are rejected when saved; editor warnings are advisory.</p>';
 }
@@ -4720,11 +4724,12 @@ function pfb_dnsbl_regex_description_warnings(string $contents): array
  * on stdin and names each pattern RE2 does not compile, `line <n>: <excerpt>: <reason>` on stderr. Bounded by timeout(1).
  *
  * @param string $coreDir the package's Core folder (a test points it at a stand-in)
+ * @param bool $syntax_only ask for `--syntax-only`: report what RE2 refuses (and the cap), never a rule for the size of its program
  * @return array<int, string> one line per refused pattern, or one line saying why the check could not run; [] when the list is
  *     served whole
  */
 function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, string $coreDir = PFB_CORE_DIR,
-    string $timeout_bin = '/usr/bin/timeout'): array
+    string $timeout_bin = '/usr/bin/timeout', bool $syntax_only = FALSE): array
 {
 	if ($contents === '') {
 		return [];
@@ -4739,6 +4744,9 @@ function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, st
 	$command = [$timeout_bin, '-s', 'TERM', '-k', '1', '5', $binary, '--check-regex'];
 	if ($regex_cap) {
 		$command[] = '--regex-cap';
+	}
+	if ($syntax_only) {
+		$command[] = '--syntax-only';
 	}
 	$run = pfb_lint_probe_run($command, $contents);
 	if ($run['failure'] !== '') {
@@ -4757,11 +4765,24 @@ function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, st
 }
 
 /**
+ * The package upgrade's check of the stored Regex List: the syntax-only check, which never reports a rule for the size of its
+ * program (the upgrade comments out what it reports).
+ *
+ * @return array<int, string> as pfb_dnsbl_regex_validation_errors()
+ */
+function pfb_dnsbl_regex_upgrade_probe(string $contents, bool $regex_cap, string $coreDir = PFB_CORE_DIR): array
+{
+	return pfb_dnsbl_regex_validation_errors($contents, $regex_cap, $coreDir, '/usr/bin/timeout', TRUE);
+}
+
+/**
  * pfb_dnsbl_regex_upgrade_comment_out — issue #3194: on package install/upgrade,
  * comment out stored Regex List lines the save-time check (pfb-core --check-regex)
  * would reject. Empty list, infrastructure-only diagnostics, and a missing pfb-core
  * skip silently. Already-`#` lines are skipped by the check, so a second upgrade is a
  * no-op without a special case. Feed regex is not this list and is never rewritten.
+ * A rule is never commented out for the size of its program (the syntax-only check):
+ * the decider logs and drops it, and the admin's text stays as written.
  */
 function pfb_dnsbl_regex_upgrade_comment_out(
 	?callable $read = NULL,
@@ -4778,7 +4799,7 @@ function pfb_dnsbl_regex_upgrade_comment_out(
 	$status ??= 'update_status';
 	$notice ??= 'file_notice';
 	$probe ??= static function (string $contents, bool $cap): array {
-		return pfb_dnsbl_regex_validation_errors($contents, $cap);
+		return pfb_dnsbl_regex_upgrade_probe($contents, $cap);
 	};
 	$regex_cap ??= PfbConfig::read('dnsbl/pfb_regex_cap') === PfbToggle::On;
 
@@ -6939,9 +6960,11 @@ function pfb_outpost_issues(array $issues): void
 		$missing[$credential['set']] = array_unique([...$missing[$credential['set']] ?? [], ...$credential['fields']]);
 	}
 	foreach ($issues as $issue) {
-		// a Blacklist category's feed (feed/blacklist:<provider>:<category>) is a DNSBL feed
+		// a Blacklist category's feed (feed/blacklist:<provider>:<category>) and a DNSBL group's custom list
+		// (feed/custom:dnsbl:<group>) are DNSBL feeds
 		$facility = str_starts_with($issue['resource'], 'dnsbl/') || str_starts_with($issue['resource'], 'feed/dnsbl:')
-			|| str_starts_with($issue['resource'], 'feed/blacklist:') ? 'dnsbl' : 'ip';
+			|| str_starts_with($issue['resource'], 'feed/blacklist:') || str_starts_with($issue['resource'], 'feed/custom:dnsbl:')
+			? 'dnsbl' : 'ip';
 		// an open ip or dnsbl apply entry is a table's or the Resolver's, which an apply closes: Core's is neither
 		$stage = $issue['stage'] === 'apply' ? 'core' : $issue['stage'];
 		// one status entry per stage of a resource holds each of its issues; each issue code has its own notice

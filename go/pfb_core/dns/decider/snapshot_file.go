@@ -26,13 +26,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
 
 	"github.com/zeebo/xxh3"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
@@ -138,32 +138,86 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any) (err 
 			err = fmt.Errorf("the DNSBL snapshot build panicked: %v", v)
 		}
 	}()
+	total, known := snapshotTotalRAM()
+	if !known {
+		return errors.New("the box's total RAM is unknown, so the RAM gate declines the build")
+	}
+	// The rows alone are judged before the settings are read: the Regex List is compiled only for a set whose rows fit.
 	entries, counted := len(set.Top1m), map[string]bool{}
 	for _, f := range set.Feeds {
 		if !counted[f.Name] { // two feeds of one name share one body
 			counted[f.Name], entries = true, entries+len(f.Rows)
 		}
 	}
-	if _, known := snapshotTotalRAM(); !known {
-		return errors.New("the box's total RAM is unknown, so the RAM gate declines the build")
-	}
-	if !reloadRAMGateOK(entries, snapshotTotalRAM) {
+	if rows := uint64(entries) * RELOAD_BYTES_PER_ENTRY; !reloadRAMGateBytesOK(rows, func() (uint64, bool) { return total, true }) {
 		return fmt.Errorf("RAM-constrained box: the build of %d entries (projected ~%d MiB) would not fit total RAM", entries,
-			reloadProjectedBytes(entries)>>20)
+			2*rows>>20)
 	}
 	settings, tables, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
 	if err != nil {
 		return err
 	}
-	s, err := snapshotFromSet(set, settings, tables.userRegexDB)
+	var userRegex []string
+	for _, entry := range tables.userRegexDB.items() {
+		userRegex = append(userRegex, strings.TrimPrefix(entry.re.String(), regexrules.REGEX_SERVED_FLAGS))
+	}
+	// A deny feed over a per-feed regex cap serves none of its regex rules: the gate and the build read the capped set.
+	set, _ = capRegexFeeds(set, settings.regexCap)
+	retained, entries := cappedRetainedBytes(set, userRegex, settings.regexCap, reloadRAMBudget(total))
+	if !reloadRAMGateBytesOK(retained, func() (uint64, bool) { return total, true }) {
+		return fmt.Errorf("RAM-constrained box: the build of %d entries (projected over ~%d MiB) would not fit total RAM",
+			entries, 2*retained>>20)
+	}
+	s, err := cappedSnapshot(set, settings, tables.userRegexDB)
 	if err != nil {
 		return err
 	}
 	return writeSnapshotFile(path, s)
 }
 
+// snapshotRetainedBytes is what set's rows and the user regex retain once built, as the RAM gate charges them, and the
+// count of entries. build() reads one body per feed name (the last feed's rows) and keeps an entry per row of it once, and
+// compiles each feed regex rule it serves (feedRegexRules); the Regex List compiles each pattern. Each served rule is charged
+// its compiled program. It stops adding once past budget.
+func snapshotRetainedBytes(set dnsbl.Set, userRegex []string, regexCap bool, budget uint64) (retained uint64, entries int) {
+	capped, _ := capRegexFeeds(set, regexCap)
+	return cappedRetainedBytes(capped, userRegex, regexCap, budget)
+}
+
+// cappedRetainedBytes is snapshotRetainedBytes of a set capRegexFeeds has capped.
+func cappedRetainedBytes(set dnsbl.Set, userRegex []string, regexCap bool, budget uint64) (retained uint64, entries int) {
+	bodies := map[string][]string{}
+	for _, f := range set.Feeds {
+		bodies[f.Name] = f.Rows
+	}
+	entries = len(set.Top1m)
+	for _, rows := range bodies {
+		entries += len(rows)
+	}
+	retained = uint64(entries) * RELOAD_BYTES_PER_ENTRY
+	if retained > budget {
+		return retained, entries
+	}
+	patterns := slices.Clone(userRegex)
+	for _, r := range feedRegexRules(set) {
+		patterns = append(patterns, r.keyOrPattern)
+	}
+	for _, pattern := range patterns {
+		if retained += regexrules.RetainedBytes(pattern, regexCap); retained > budget {
+			return retained, entries
+		}
+	}
+	return retained, entries
+}
+
 // snapshotFromSet is the snapshot of set, with settings and the settings' user regex: its tables and SafeSearch.
 func snapshotFromSet(set dnsbl.Set, settings *pfbSettings, userRegex *regexDB) (*snapshot, error) {
+	capped, _ := capRegexFeeds(set, settings.regexCap) // a deny feed over a per-feed regex cap serves none of its regex rules
+	return cappedSnapshot(capped, settings, userRegex)
+}
+
+// cappedSnapshot is snapshotFromSet of a set capRegexFeeds has capped.
+func cappedSnapshot(set dnsbl.Set, settings *pfbSettings, userRegex *regexDB) (*snapshot, error) {
 	build, err := buildFromSet(set, settings)
 	if err != nil {
 		return nil, err
@@ -180,8 +234,8 @@ func snapshotFromSet(set dnsbl.Set, settings *pfbSettings, userRegex *regexDB) (
 	return s, nil
 }
 
-// buildFromSet is build() over set: each feed a manifest row, its rows its raw lines, TOP1M its rows (normalise strips
-// them), the PSL authority its text, and the settings' build switches.
+// buildFromSet is build() over set, a set capRegexFeeds has capped: each feed a manifest row, its rows its raw lines,
+// TOP1M its rows (normalise strips them), the PSL authority its text, and the settings' build switches.
 func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 	if !slices.Contains([]string{"0", "1", "2", "3", "4", "5", "6"}, set.BuiltinLogFlag) {
 		return nil, generationErrorf(`DNSBL builtin log flag must be one of "0".."6"`)
@@ -581,13 +635,24 @@ func decodeSnapshot(path string) (*snapshot, error) {
 	}
 	for i, dst := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
 		for _, row := range hdr.Regex[i] {
-			// A file written before every served rule crossed newlines stores (?i): it serves as (?is), as a rule built now does
-			pattern := row.Pattern
-			if rest, old := strings.CutPrefix(pattern, "(?i)"); old {
-				pattern = "(?is)" + rest
+			// A rule is stored with REGEX_SERVED_FLAGS; a file written before every served rule crossed newlines stores (?i),
+			// and its rule serves as one built now does. A rule over a cap of its program is dropped and logged, compiled once
+			// at most; the rest loads. A rule stored with neither, which the build never writes, refuses the file.
+			inner, served := strings.CutPrefix(row.Pattern, regexrules.REGEX_SERVED_FLAGS)
+			if !served {
+				inner, served = strings.CutPrefix(row.Pattern, "(?i)")
 			}
-			re, err := regexp.Compile(pattern)
-			if err != nil {
+			if !served {
+				return nil, fmt.Errorf("regex %s: stored with neither %s nor (?i)", row.Name, regexrules.REGEX_SERVED_FLAGS)
+			}
+			re, err := compileRegexText(inner, false)
+			var over *regexrules.OverBound
+			switch {
+			case errors.As(err, &over):
+				pyStderr(fmt.Sprintf("[pfBlockerNG]: dropping snapshot regex %s pattern [ %s ] (%v)\n", row.Name,
+					regexrules.Excerpt(row.Pattern), err))
+				continue
+			case err != nil:
 				return nil, fmt.Errorf("regex %s: %w", row.Name, err)
 			}
 			dst.set(row.Name, &regexEntry{re: re, important: row.Important, band: row.Band, groupOwner: row.GroupOwner,

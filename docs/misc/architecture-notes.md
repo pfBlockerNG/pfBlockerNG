@@ -54,12 +54,11 @@ behind `^`; the per-match timer below logs a slow one), and it refuses what it d
 backreferences, atomic groups, conditionals, repeats over 1000). The DNSBL page checks its Regex
 List the same way before a save, through `pfb-core --check-regex`. (The Python-era admission gate,
 a construct allowlist and a static bound on backtracking steps, is retired: it guarded Python's
-backtracking `re`.) There is no limit on the number of rules: every rule RE2 compiles loads, and each list (including the Regex List) writes at most 20 per-rule
+backtracking `re`.) A rule over a cap on its own compiled program is not served, and a feed download of too many regex rules, or of too many instructions in them, is refused (see the amendments of 2026-12-13, 2026-12-18 and 2026-12-19 below); each list (including the Regex List) writes at most 20 per-rule
 refusal lines plus one summary line. User regex (the Regex List and the
 Custom_List `/re/` and `@@/re/` rows) live in their own containers (`userRegexDB` /
 `userAllowRegexDB`, apart from the feed ones) and every scan visits them first. The opt-in
-"Limit regex length to 200 characters" setting caps pattern length; nothing else bounds a rule (owner,
-2026-12-02), so a list scan costs the sum of its rules and nothing caps it, and an uncached numeric-precedence query scans the
+"Limit regex length to 200 characters" setting caps pattern length. Since the 2026-12-13 amendment below, a rule's compiled program and a feed's regex count are capped too, so a list scan costs the sum of the rules it serves, and an uncached numeric-precedence query scans the
 block lists twice and the allow lists once. The always-on runtime guard times every match: it
 logs one warning per slow rule per list (user/feed, block/allow) and one line per list whose scan sums over the warn ceiling
 (`REGEX_WARN_MS_DEFAULT`, 10 ms; the ini's `regex_warn_ms`, which nothing wrote, is no longer read), and never removes a rule from the live databases. Pinned by
@@ -68,6 +67,61 @@ reference oracle `tests/test_adr07_decision_spec.py`;
 the regex/ReDoS kill-gate is
 `legacy/benchmarks/spike_adr07_regex.py` — it exits non-zero on NO-GO (`--report-only` forces exit 0),
 runnable via the manual-only CI `benchmarks` job. See `legacy/ADRs/ADR_07_ABP_DNSBL_Support/`.
+
+**Amendment 2026-12-13 (owner decisions of 2026-12-12, "Keep caps, update decision", and 2026-12-13, limits per rule only;
+supersedes the 2026-12-02 decision that nothing but the 200-character option bounds a rule).** Each rule is judged on its own,
+never against the rules before it, so one oversized rule never pushes another out. A regex rule is served when RE2 compiles it
+case-insensitively to a program of at most 5,000 instructions and 32,768 character-range entries (the one-pass copy RE2
+makes of an anchored rule counts, each case-folded letter as every rune it folds to; RE2 makes none of a program of 1,000
+instructions or more, nor of one whose branches it cannot tell apart by their next rune, and a looped rule's copy can hold
+about twice its bound, so each rule is judged by the copy RE2 builds; a rule whose bound is past 8 times the cap is refused
+unbuilt, even one RE2 would make no copy of), from at most 32 `\p`/`\P` escapes. The range cap is the bound on a rule's memory: `^\pL{40}$` is 44 instructions but keeps about 380 KiB, which no
+instruction count shows; at the cap a rule keeps about what a plain rule at the instruction cap does (about 240 KiB). A rule
+over a cap is logged and dropped at build and at Core's load, and the rest loads; the save-time check
+(`pfb-core --check-regex`) reports it. The package upgrade never comments out a stored Regex List rule for its size: it runs
+`--check-regex --syntax-only`, which reports what RE2 refuses and the length cap only. There is no budget per feed or for
+the Regex List: a feed's size is bounded by the download ceiling, and a set too large for the box by the snapshot RAM gate,
+which charges every served rule its compiled program (`Program.Bytes`, after the build's feed `$badfilter` prune) and keeps
+the live set. Every query walks every regex rule served, which costs CPU the RAM gate does not see, so the per-feed stage
+counts a download's regex rules (a permit feed's are allows, never compiled, and are not counted): past 10,000 (`REGEX_FEED_MAX_RULES`) the download is refused whole at the parse, and the
+feed keeps its whole previous version (its rows, side lists and download), or serves nothing without one, with a log line
+and an issue naming the count and the cap; other feeds update as normal. A feed that serves more than 1,000 regex rules or
+50,000 instructions of them is warned of in the Update log and as an issue, and served whole. The largest real feeds
+measured serve 22 regex rules of at most 1,944 instructions; the 5,000 leaves an anchored alternation of a hundred
+eight-letter words (about 1,000 instructions) and `^([a-z0-9-]{1,63}\.){1,8}xyz$` (1,038) five times over.
+
+**Amendment 2026-12-18 (owner decisions of 2026-12-18).** Two bounds are added and one threshold lowered. (1) Parsing a rule
+case-insensitively walks each rune of its character ranges that case folding may map (U+0041 to U+1E943) one by one, so a
+short class such as `[B-\x{1E942}]` costs milliseconds to parse while it compiles to a few instructions and passes every cap
+above. Before parsing, the runes a rule's classes walk (ranges and single runes in that span, and Perl and POSIX classes;
+none for a range that holds the whole span, which RE2 keeps as it is) are counted, and a rule of more than 65,536
+(`REGEX_MAX_RANGE_WIDTH`) is refused for its size, at build, at Core's load and by the save check, like a rule of too many
+class escapes. A served rule is parsed twice, once to judge it and once by `regexp.Compile` (Go builds a `Regexp` only from
+the pattern text), and the cap bounds that: a feed at the caps on its rules and instructions, every rule at the cap, loads
+in about 18 s on a review worker (about 100 s at two fold spans, 250,374). (2) The per-feed stage also sums the instructions of a download's served regex rules: past 50,000
+(`REGEX_FEED_MAX_INSTS`) the download is refused whole, as for the rule count, and the feed keeps its previous version or
+serves nothing without one; no rule is dropped for the rules before it. (3) The cost warning is given above 10,000
+instructions (`REGEX_FEED_WARN_INSTS`), not 50,000; the 1,000-rule warning and the 10,000-rule cap are unchanged. The largest
+real feed measured holds 1,944 instructions: the warning sits at about 5 times it and the ceiling at about 26 times.
+
+**Amendment 2026-12-19 (owner decisions of 2026-12-19).** One cap is added before parsing and two are lowered, all three
+sized from the regex rules RE2 accepts in the catalog's feeds and the common ad-block lists (444 rules). (1) A pattern
+of more than 1,024 bytes (`REGEX_MAX_PATTERN_BYTES`) is refused for its size, at build, at Core's load and by the save
+check, before anything else reads it (after the opt-in 200-character cap, `REGEX_STATIC_LEN_CAP`, when that is on), and
+the syntax-only check skips it, as it does a rule over the other caps checked before parsing. The parse of a rule costs
+time in its length whatever it compiles to, and more than linearly for some constructs. The longest rule measured is 268
+bytes (the longest of any kind, 14,021, is a lookahead RE2 refuses). (2) A rule of more than 4 `\p`/`\P` escapes
+(`REGEX_MAX_CLASS_ESCAPES`) is refused unparsed: a large Unicode table costs up to about a fifth of a millisecond to
+parse, and no rule measured holds one. (3) A rule whose ranges and classes walk more than 2,048 runes to case-fold
+(`REGEX_MAX_RANGE_WIDTH`) is refused unparsed: a rune that folds costs several times one that does not, and the widest
+rule measured walks 468. The length and width caps are about four times what the rules measured need; the escape cap is
+4, where no rule measured uses any. Within these caps a literal outside a class costs little to parse, so it counts
+nothing toward the range width. Measured on a review worker, one feed at the caps on its rules and instructions,
+whatever its rules hold, takes at most about 10 s at Core's load of its served rules, and about 1 s when every rule is an
+alternation of 1,024 bytes. That is per feed: each feed at the caps adds as much, and no cap bounds the feeds together.
+
+Current caps on each regex rule (2026-12-19), superseding the figures in the amendments above: 1,024 bytes, 4 `\p`/`\P`
+escapes, 2,048 runes of range width, 5,000 instructions, 32,768 character-range entries in the program or its one-pass copy.
 
 ### DNSBL regex case-insensitivity invariant (#2079, #2097, #2098, #2099, #2199)
 

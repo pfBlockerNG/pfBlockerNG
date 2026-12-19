@@ -229,7 +229,8 @@ func (u *updater) workList() error {
 	}
 	ingest := u.snap["ingest"]
 	cfg := feedstage.Config{Suppression: flag(ingest, "suppression"), FloorV4: num(ingest, "suppressionCidrV4"),
-		FloorV6: num(ingest, "suppressionCidrV6"), DNSBLIP: flag(ingest, "dnsblIp"), ParseMode: feedparse.ParseMode(str(ingest, "dnsblParseMode"))}
+		FloorV6: num(ingest, "suppressionCidrV6"), DNSBLIP: flag(ingest, "dnsblIp"), ParseMode: feedparse.ParseMode(str(ingest, "dnsblParseMode")),
+		RegexCap: settingBool(u.snap["dns"], "regexCap")}
 	// An Adblock feed keeps a hostname only under an ICANN TLD of the shipped PSL (pfb_psl_icann_tlds(), issue #4272).
 	if cfg.ICANN, err = feedparse.LoadICANNTLDs(filepath.Join(u.loop.ShareDir, "dnsbl_psl")); err != nil {
 		u.sinks.Line(true, "\n  [ dnsbl_psl ] unreadable (%s): Adblock feeds keep no hostnames, hosts lines or hostname masks\n", oneLine(err))
@@ -627,7 +628,7 @@ func (u *updater) runFeeds(kinds ...string) error {
 		case "failed":
 			stage := map[string]string{"script": "script", "parse": "parse", "normalize": "parse", "publish": "parse"}[r.Stage]
 			u.issues = append(u.issues, apply.Issue{Resource: u.issueResource(item.Feed), Stage: cmp.Or(stage, "download"), Code: cmp.Or(r.Reason, "feed_failed"),
-				Message: "the feed failed at its " + cmp.Or(r.Stage, "run") + " stage; its last list stays" + refusedAccess(item.Feed, r.Reason)})
+				Message: cmp.Or(r.Detail, "the feed failed at its "+cmp.Or(r.Stage, "run")+" stage; its last list stays"+refusedAccess(item.Feed, r.Reason))})
 			if item.Feed.Format == "geoip" {
 				u.geoFailed = true
 			}
@@ -733,7 +734,8 @@ func (u *updater) publishDNSBLStage() error {
 	}
 	u.top1mWhitelist()
 	out, err := DNSBLSet{Store: u.store, FeedDir: u.db("dnsbl"), ListDir: u.loop.DBDir, Top1m: u.db("pfbalexawhitelist.txt"),
-		PSL: filepath.Join(u.loop.ShareDir, "dnsbl_psl"), SafeSearchDir: u.loop.ShareDir, Snapshot: filepath.Join(u.stateDir, "dnsbl.snapshot")}.Build(context.Background(),
+		PSL: filepath.Join(u.loop.ShareDir, "dnsbl_psl"), SafeSearchDir: u.loop.ShareDir, Snapshot: filepath.Join(u.stateDir, "dnsbl.snapshot"),
+		Log: u.lineWriter()}.Build(context.Background(),
 		DNSBLInput{Settings: u.snap, Changed: u.changed})
 	u.dnsblOut = out
 	u.issues = append(u.issues, out.Issues...)

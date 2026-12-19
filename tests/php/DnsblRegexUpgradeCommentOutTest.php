@@ -391,14 +391,29 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 		$next = strpos($src, "\nfunction ", $start + 1);
 		$body = $next === FALSE ? substr($src, $start) : substr($src, $start, $next - $start);
 		$this->assertStringContainsString(
-			'pfb_dnsbl_regex_validation_errors(',
+			'pfb_dnsbl_regex_upgrade_probe(',
 			$body,
-			'upgrade comment-out must reuse pfb_dnsbl_regex_validation_errors(), not a second engine'
+			'upgrade comment-out must reuse the save-time check through pfb_dnsbl_regex_upgrade_probe(), not a second engine'
 		);
 		$this->assertStringContainsString(
 			'pfb_lint_parse_regex_errors(',
 			$body,
 			'line N: diagnostics must be counted via pfb_lint_parse_regex_errors()'
+		);
+	}
+
+	/** A rule is never commented out for the size of its program: the upgrade asks for the syntax-only check. */
+	public function testTheUpgradeNeverCommentsOutARuleForItsSize(): void
+	{
+		$src = self::source(self::EXTRA);
+		$start = strpos($src, 'function pfb_dnsbl_regex_upgrade_comment_out(');
+		$this->assertNotFalse($start);
+		$next = strpos($src, "\nfunction ", $start + 1);
+		$body = $next === FALSE ? substr($src, $start) : substr($src, $start, $next - $start);
+		$this->assertMatchesRegularExpression(
+			'/pfb_dnsbl_regex_upgrade_probe\(\$contents, \$cap\)/',
+			$body,
+			'the upgrade probe must ask pfb-core for the syntax-only check'
 		);
 	}
 

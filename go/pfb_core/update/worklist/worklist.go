@@ -720,7 +720,7 @@ func feedFor(kind string, group, row, credentialSets map[string]any) feedstage.F
 	name := text(row, "header") + suffix(kind)
 	f := feedstage.Feed{ID: kind + ":" + name, Kind: kind, Name: name, Group: text(group, "name"), State: text(row, "state"), Format: text(row, "format"),
 		Source: text(row, "url"), PreScript: text(group, "preScript"), PostScript: text(group, "postScript"),
-		SuppressionCIDR: number(group, "suppressionCidr")}
+		SuppressionCIDR: number(group, "suppressionCidr"), Permit: kind == "dnsbl" && text(row, "action") == "permit"}
 	if set := text(row, "credential"); set != "" {
 		request, missing := Rendered(row, credentialSets)
 		f.Credential, f.Template, f.Request, f.Missing = set, template(row), &request, missing

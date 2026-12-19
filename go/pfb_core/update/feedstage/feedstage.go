@@ -7,8 +7,10 @@
 package feedstage
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +25,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedcred"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
@@ -44,6 +48,7 @@ type Config struct {
 	DNSBLIP          bool
 	ParseMode        feedparse.ParseMode  // the Feed Line Parsing mode (issue #4272)
 	ICANN            *feedparse.ICANNTLDs // the TLDs an Adblock feed's hostnames need; nil keeps none
+	RegexCap         bool                 // dns.regexCap: the decider serves no regex rule over 200 characters
 }
 
 // Feed is one feed as the caller resolved it from the settings.
@@ -72,6 +77,7 @@ type Feed struct {
 
 	Custom          bool
 	CustomText      string // the custom list, decoded
+	Permit          bool   // a DNSBL feed of the permit action: its rows are allows, and the decider compiles no regex rule of it
 	WhoisConvert    bool   // a custom list of domains and AS numbers to resolve
 	SuppressionCIDR int    // the group's IPv4 Suppression CIDR Limit, over Config.FloorV4 when set
 	// SkipFeedPassed: the feed's failures today are past the skipfeed threshold, so a failed transfer removes the fail marker
@@ -101,6 +107,8 @@ type Result struct {
 	UpdateIP          bool   `json:"updateIP"`
 	SchemeSkipped     int    `json:"schemeSkipped"`
 	HPHostsStop       bool   `json:"hpHostsStop"`
+	// Detail is what a failed run's issue says, when its reason has more to tell than the stage it failed at.
+	Detail string `json:"detail,omitempty"`
 }
 
 // Stage runs feeds one at a time: a feed has one run folder, and the scripts assume no concurrent run on the same feed
@@ -745,6 +753,16 @@ func (s *Stage) sinks() output.Sinks {
 // parseSettings is every setting the parse of f reads, as its configuration.
 func (s *Stage) parseSettings(f Feed) string {
 	if f.Kind == "dnsbl" {
+		// A permit feed is not held to the regex caps: its action is part of the input, so that a feed turned to deny
+		// parses its download again and meets them. A deny feed's term is unchanged, so its recorded source still matches.
+		if f.Permit {
+			return fmt.Sprintf("%+v permit", s.dnsblConfig(f))
+		}
+		// The length cap decides which rules count toward the instruction ceiling: a change of it parses the download
+		// again. Off, the term is unchanged, so a deny feed's recorded source still matches.
+		if s.Config.RegexCap {
+			return fmt.Sprintf("%+v regexCap", s.dnsblConfig(f))
+		}
 		return fmt.Sprintf("%+v", s.dnsblConfig(f))
 	}
 	return fmt.Sprintf("%+v", s.ipConfig(f))
@@ -876,9 +894,34 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 	cfg.ABPFeed = abp
 	// The rows are written only when the parse yields one: rows the run does not publish are never in its folder.
 	rows := &lazyFile{path: feedPath(feed, ".parsed.ndjson")}
-	parsed, err := feedparse.ParseDNSBLFeed(input, cfg, rows, sink)
+	regex := &regexRowCount{w: rows, measure: !f.Permit, capped: s.Config.RegexCap}
+	parsed, err := feedparse.ParseDNSBLFeed(input, cfg, regex, sink)
 	if errors.Join(err, rows.Close()) != nil {
 		return failedFeed(f.ID, "parse", "dnsbl_parse_failed")
+	}
+	// Every query walks every regex rule served: a download of more than a feed may hold is refused whole, never cut to
+	// its first rules, and the feed keeps its last version, or serves nothing without one. A permit feed serves no regex rule.
+	if regex.n > regexrules.REGEX_FEED_MAX_RULES && !f.Permit {
+		refused, list := failedFeed(f.ID, "parse", "regex_cap_exceeded"), "the download"
+		if f.Custom {
+			list = "the custom list"
+		}
+		refused.Detail = fmt.Sprintf("%s holds %d regex rules, over the cap of %d per feed: it is refused, and the feed's "+
+			"last version stays", list, regex.n, regexrules.REGEX_FEED_MAX_RULES)
+		s.sinks().Line(true, "\n[ %s ] %s\n", f.Name, refused.Detail)
+		return refused
+	}
+	// The instructions of a download's regex rules in all are what each query that reaches them runs: over the ceiling, the
+	// download is refused whole as above.
+	if regex.insts > regexrules.REGEX_FEED_MAX_INSTS { // a permit feed measures no rule: its sum is 0
+		refused, list := failedFeed(f.ID, "parse", "regex_cap_exceeded"), "the download"
+		if f.Custom {
+			list = "the custom list"
+		}
+		refused.Detail = fmt.Sprintf("%s holds regex rules of %d instructions in all, over the ceiling of %d per feed: it is "+
+			"refused, and the feed's last version stays", list, regex.insts, regexrules.REGEX_FEED_MAX_INSTS)
+		s.sinks().Line(true, "\n[ %s ] %s\n", f.Name, refused.Detail)
+		return refused
 	}
 	for _, side := range []struct {
 		suffix string
@@ -915,6 +958,57 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 		}
 	}
 	return withRecord(feed, source, result)
+}
+
+// regexRowCount passes a DNSBL parse's staged rows on to w and counts those that are regex rules the decider compiles, and
+// the instructions of those it serves (a rule over a cap of its own is dropped, and counts none).
+type regexRowCount struct {
+	w        io.Writer
+	partial  []byte // the start of a row a later write ends
+	n, insts int
+	// measure is off for a permit feed, whose rules the decider never compiles. Past REGEX_FEED_MAX_RULES no rule is
+	// measured either: the count refuses the download, and measuring costs a parse.
+	measure bool
+	// capped is the opt-in length cap: a rule over it is not served, so it adds no instructions.
+	capped bool
+}
+
+// measureRegex is regexrules.Measure; a test counts its calls.
+var measureRegex = regexrules.Measure
+
+func (c *regexRowCount) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	for rest := p[:n]; len(rest) > 0; {
+		end := bytes.IndexByte(rest, '\n')
+		if end < 0 {
+			c.partial = append(c.partial, rest...)
+			break
+		}
+		line := rest[:end]
+		if len(c.partial) > 0 {
+			line = append(c.partial, line...)
+		}
+		c.count(line)
+		c.partial, rest = c.partial[:0], rest[end+1:]
+	}
+	return n, err
+}
+
+// count counts one staged row: only an Adblock row, ["a",rule], can be a regex rule.
+func (c *regexRowCount) count(line []byte) {
+	var row [2]string
+	if !bytes.HasPrefix(line, []byte(`["a",`)) || json.Unmarshal(line, &row) != nil {
+		return
+	}
+	if pattern, ok := decider.RegexRulePattern(row[1]); ok {
+		c.n++
+		if !c.measure || c.n > regexrules.REGEX_FEED_MAX_RULES {
+			return
+		}
+		if p, err := measureRegex(pattern, c.capped); err == nil {
+			c.insts += p.Insts
+		}
+	}
 }
 
 // withRecord writes the record of the input the run's lists stand for ("" for none) beside them in the run folder. One

@@ -562,7 +562,7 @@ final class PfbWidgetOracleTest extends TestCase
 		$pfb = $this->basePfb();
 		$pfb['maxfails'] = 3;
 		$facility = str_starts_with($item, 'dnsbl/') || str_starts_with($item, 'feed/dnsbl:')
-			|| str_starts_with($item, 'feed/blacklist:') ? 'dnsbl' : 'ip';
+			|| str_starts_with($item, 'feed/blacklist:') || str_starts_with($item, 'feed/custom:dnsbl:') ? 'dnsbl' : 'ip';
 		pfb_sync_status_open($facility, $item, 'core', $message, $this->dir);
 		$GLOBALS['pfb'] = $pfb;
 

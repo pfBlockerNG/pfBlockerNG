@@ -3,7 +3,7 @@
 //
 //	pfb-core --socket PATH [--socket-group GROUP] --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH] [--dns-only]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)
-//	pfb-core --check-regex [--regex-cap]
+//	pfb-core --check-regex [--regex-cap] [--syntax-only]
 //	pfb-core --check-settings [--current-settings PATH]
 //	pfb-core --move-earlier --state-dir DIR [CORE-FLAGS...]
 //
@@ -85,8 +85,10 @@
 //	                    run the hooks of that fire point once and exit, with the context as one JSON object on stdin
 //	                    (docs/misc/core-api-protocol.md "Hooks outside an Update"): no socket, no lock, nothing published
 //	--check-regex       check the DNSBL regex list on stdin as the decider serves it (#4322) and exit: one
-//	                    `line <n>: <excerpt>: <reason>` on stderr for each pattern RE2 does not compile; no socket, no lock
+//	                    `line <n>: <excerpt>: <reason>` on stderr for each pattern it does not serve; no socket, no lock
 //	--regex-cap         with --check-regex: the opt-in 200-character cap is on
+//	--syntax-only       with --check-regex: report what RE2 refuses (and the cap), never a rule for the size of its program;
+//	                    the package upgrade, which comments out what is reported, asks
 //	--check-settings    check the candidate settings document on stdin, {projection: {field: value}} as a settings backend
 //	                    holds it (#4548), as Core checks the settings it reads, and exit: nothing is read from or written to
 //	                    a backend, no socket, no lock, nothing published or applied. Prints one JSON object on stdout,
@@ -293,6 +295,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	})
 	checkRegex := fl.Bool("check-regex", false, "check the DNSBL regex list on stdin and exit")
 	regexCap := fl.Bool("regex-cap", false, "with --check-regex: the 200-character cap is on")
+	syntaxOnly := fl.Bool("syntax-only", false, "with --check-regex: report no rule for the size of its program")
 	checkSettings := fl.Bool("check-settings", false, "check the candidate settings document on stdin and exit")
 	moveEarlier := fl.Bool("move-earlier", false, "move what an earlier install kept (the --*-from flags) and exit")
 	if err := fl.Parse(args); err != nil {
@@ -316,17 +319,19 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return checkSettingsDocument(os.Stdin, currentSettings, os.Stdout, stderr)
 	}
 	others := false // a flag of another mode, given with --check-regex or --regex-cap
-	fl.Visit(func(f *flag.Flag) { others = others || f.Name != "check-regex" && f.Name != "regex-cap" })
-	if *regexCap && !*checkRegex {
-		fmt.Fprintln(stderr, "pfb-core: --regex-cap needs --check-regex")
+	fl.Visit(func(f *flag.Flag) {
+		others = others || f.Name != "check-regex" && f.Name != "regex-cap" && f.Name != "syntax-only"
+	})
+	if (*regexCap || *syntaxOnly) && !*checkRegex {
+		fmt.Fprintln(stderr, "pfb-core: --regex-cap and --syntax-only need --check-regex")
 		return 2
 	}
 	if *checkRegex {
 		if fl.NArg() != 0 || others {
-			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --check-regex [--regex-cap]")
+			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --check-regex [--regex-cap] [--syntax-only]")
 			return 2
 		}
-		return checkRegexList(os.Stdin, *regexCap, stderr)
+		return checkRegexList(os.Stdin, *regexCap, *syntaxOnly, stderr)
 	}
 	if runHooksWhen != "" {
 		if fl.NArg() != 0 || hookDir == "" || *stateDir == "" && settingsFile == "" && *backendCmd == "" || settingsFile != "" && *backendCmd != "" {
@@ -849,8 +854,12 @@ func main() {
 }
 
 // checkRegexList is --check-regex: the DNSBL page's save-time check of its regex list (#4322).
-func checkRegexList(list io.Reader, capped bool, stderr io.Writer) int {
-	ok, err := regexrules.Check(list, capped, stderr)
+func checkRegexList(list io.Reader, capped, syntaxOnly bool, stderr io.Writer) int {
+	check := regexrules.Check
+	if syntaxOnly {
+		check = regexrules.CheckSyntax
+	}
+	ok, err := check(list, capped, stderr)
 	switch {
 	case err != nil:
 		fmt.Fprintf(stderr, "pfb-core: the regex list cannot be read: %v\n", err)

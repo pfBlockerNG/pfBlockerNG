@@ -585,9 +585,10 @@ type reconcileResult struct {
 	skippedBadfilter      int
 }
 
-// reconcile never reads tlds (Python keeps it for signature stability) and mutates no argument.
-func reconcile(rules []rule, tlds map[string]map[string]string, exclusion map[string]struct{}, tally rejectTally) reconcileResult {
-	// --- Step 1: feed-only $badfilter prune
+// pruneBadfilter is reconcile's first step, which the RAM gate shares: rules without the $badfilter rules (skipped) and
+// without the feed rules a feed $badfilter of their kind and signature names (pruned). A USER rule is never pruned, and a
+// USER $badfilter prunes nothing.
+func pruneBadfilter(rules []rule) (survivors []rule, skipped, pruned int) {
 	// issue #4286: keyed by kind too, so an allow's $badfilter never prunes a block, nor the reverse.
 	type kindSignature struct {
 		kind      string
@@ -599,19 +600,26 @@ func reconcile(rules []rule, tlds map[string]map[string]string, exclusion map[st
 			badSigs[kindSignature{r.kind, r.signature}] = struct{}{}
 		}
 	}
-	var result reconcileResult
-	var survivors []rule
 	for _, r := range rules {
 		if r.badfilter {
-			result.skippedBadfilter++
+			skipped++
 			continue // the $badfilter rule itself never emits a decision
 		}
-		if _, pruned := badSigs[kindSignature{r.kind, r.signature}]; r.provenance == RULE_PROV_FEED && pruned {
-			result.pruned++
+		if _, bad := badSigs[kindSignature{r.kind, r.signature}]; r.provenance == RULE_PROV_FEED && bad {
+			pruned++
 			continue // pruned by a feed $badfilter (USER rules are never here)
 		}
 		survivors = append(survivors, r)
 	}
+	return survivors, skipped, pruned
+}
+
+// reconcile never reads tlds (Python keeps it for signature stability) and mutates no argument.
+func reconcile(rules []rule, tlds map[string]map[string]string, exclusion map[string]struct{}, tally rejectTally) reconcileResult {
+	// --- Step 1: feed-only $badfilter prune
+	var result reconcileResult
+	survivors, skipped, pruned := pruneBadfilter(rules)
+	result.skippedBadfilter, result.pruned = skipped, pruned
 
 	// --- Steps 2-4: reduce, classify, band
 	for _, r := range survivors {
