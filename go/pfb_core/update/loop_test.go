@@ -105,12 +105,13 @@ const secretReply = `{"version":1,"revision":9,"settings":{
 "feeds/ipv6":{"groups":[{"name":"Beta","action":"Deny_Inbound","feeds":[{"header":"SixB","url":"https://example.org/b","credentials":"u:FEEDSIXsecret06"}]}]},
 "feeds/dnsbl":{"groups":[{"name":"Ads","action":"unbound","feeds":[{"header":"DnsC","url":"https://example.org/c","credentials":"u:DNSBLsecret07"}]}]},
 "schedule":{"categoryProviders":[{"id":"prov","selected":true,"categories":"cat1","password":"PROVIDERsecret08"}]},
-"crowdsec":{"apiKey":"CROWDSECsecret10","captchaSecret":"CAPTCHAsecret11"}},
+"crowdsec":{"apiKey":"CROWDSECsecret10","captchaSecret":"CAPTCHAsecret11"},
+"credentials":{"sets":[{"id":"s","values":[{"name":"key","value":"SETsecret12"}]}]}},
 "platform":{"pendingToken":"TOKENsecret09"}}`
 
 var plantedSecrets = []string{"MMKEYsecret01", "IPINFOsecret02", "TOP1Msecret03", "PROXYsecret04", "u:FEEDFOURsecret05",
 	"u:FEEDSIXsecret06", "u:DNSBLsecret07", "PROVIDERsecret08", "CROWDSECsecret10",
-	"CAPTCHAsecret11"}
+	"CAPTCHAsecret11", "SETsecret12"}
 
 // recordBoundaries records every stage boundary the loop reaches while the test runs.
 func recordBoundaries(t *testing.T) *[]string {

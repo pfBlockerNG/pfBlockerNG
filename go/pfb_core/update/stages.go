@@ -478,8 +478,11 @@ func (u *updater) changeDetection() error {
 
 // stoppedMessage names the credential set to fill in for a feed that waits for one.
 func stoppedMessage(f feedstage.Feed) string {
-	if f.Missing == nil {
+	switch {
+	case f.Missing == nil:
 		return "the feed is not run this Update"
+	case len(f.Missing) == 0:
+		return fmt.Sprintf("the feed is not run: the credential set %s does not exist", f.Credential)
 	}
 	return fmt.Sprintf("the feed is not run: the credential set %s has no value for %s", f.Credential, strings.Join(f.Missing, ", "))
 }

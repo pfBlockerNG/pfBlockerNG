@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -37,17 +38,15 @@ func (f *Fetcher) fetchHTTP(ctx context.Context, src *source, req Request, dst s
 			return transfer{reason: reason}
 		}
 	}
-	extra := parseHeaders(req.Headers)
-	var offOrigin [][2]string
+	var offOrigin [][2]string // what every hop gets
 	if cond != nil {
 		if cond.etag != "" {
-			extra = append([][2]string{{"If-None-Match", cond.etag}}, extra...)
-			offOrigin = append([][2]string{{"If-None-Match", cond.etag}}, offOrigin...)
+			offOrigin = [][2]string{{"If-None-Match", cond.etag}}
 		} else if !cond.lastMod.IsZero() {
-			ims := [2]string{"If-Modified-Since", cond.lastMod.UTC().Format(http.TimeFormat)}
-			extra, offOrigin = append([][2]string{ims}, extra...), append([][2]string{ims}, offOrigin...)
+			offOrigin = [][2]string{{"If-Modified-Since", cond.lastMod.UTC().Format(http.TimeFormat)}}
 		}
 	}
+	all := slices.Concat(offOrigin, parseHeaders(req.Headers))
 
 	var t transfer
 	current, scheme, host, port := src.path, src.scheme, src.host, src.port
@@ -57,9 +56,9 @@ func (f *Fetcher) fetchHTTP(ctx context.Context, src *source, req Request, dst s
 	for hop := 0; ; hop++ {
 		secure = secure || scheme == "https"
 		upgraded := src.scheme == "http" && src.port == 80 && scheme == "https" && port == 443
-		onOrigin := strings.EqualFold(host, src.host) &&
-			(upgraded || scheme == src.scheme && port == src.port && (scheme == "https" || !secure))
-		headers := extra
+		downgraded := secure && scheme == "http"
+		onOrigin := strings.EqualFold(host, src.host) && (upgraded || scheme == src.scheme && port == src.port && !downgraded)
+		headers := all
 		if !onOrigin {
 			headers = offOrigin
 		}
@@ -139,7 +138,7 @@ func (f *Fetcher) attempt(ctx context.Context, req Request, target string, pin n
 	}
 	hasAuth := false
 	for _, h := range headers {
-		r.Header.Add(h[0], h[1])
+		r.Header.Set(h[0], h[1]) // in place of the default Accept and User-Agent
 		hasAuth = hasAuth || strings.EqualFold(h[0], "Authorization")
 	}
 	if onOrigin && !hasAuth && (req.Username != "" || req.Password != "") {

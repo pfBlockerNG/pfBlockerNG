@@ -871,6 +871,7 @@ if ($_POST && isset($_POST['save'])) {
 
 			config_set_path("installedpackages/{$conf_type}/config/{$rowid}/custom", base64_encode($_POST['custom'] ?? ''));
 
+			$pfb_rows_was = config_get_path("installedpackages/{$conf_type}/config/{$rowid}/row", []);
 			$rowhelper_exist = array();
 			foreach ($_POST as $key => $value) {
 
@@ -899,6 +900,11 @@ if ($_POST && isset($_POST['save'])) {
 				if (!isset($rowhelper_exist[$r_key])) {
 					config_del_path("installedpackages/{$conf_type}/config/{$rowid}/row/{$r_key}");
 				}
+			}
+
+			$pfb_rows_now = config_get_path("installedpackages/{$conf_type}/config/{$rowid}/row", []);
+			if ($pfb_rows_now) {
+				config_set_path("installedpackages/{$conf_type}/config/{$rowid}/row", pfb_feed_rows_keep_credentials($pfb_rows_was, $pfb_rows_now));
 			}
 
 			// Remove unused xml tag

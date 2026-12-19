@@ -59,9 +59,11 @@ type Feed struct {
 	Source string
 
 	Username, Password string // the source's own credentials
-	// Credential is the credential set the feed names, "" for none. With one, Source is its URL template, Request what the
-	// transfer sends (never logged or written), and Missing the fields that have no value: such a feed has no request.
+	// Credential is the credential set the feed names, "" for none. With one, Template is how it sends the set's values, Source
+	// the template's URL, and Request what the transfer sends (never logged or written). A Missing that is not nil names the
+	// fields that have no value, none when the set does not exist: such a feed has no request.
 	Credential string
+	Template   feedcred.Template
 	Request    *feedcred.Request
 	Missing    []string
 

@@ -6153,14 +6153,6 @@ function pfb_core_object_faults(mixed $object, array $fields, string $prefix): a
 	return $faults;
 }
 
-/** A feed's fields that use a credential set (issue #4983): native field => [its stored key, its default]. */
-const PFB_CORE_FEED_CREDENTIAL_FIELDS = [
-	'credential'    => ['credential', ''],
-	'basicUser'     => ['basic_user', ''],
-	'basicPassword' => ['basic_password', ''],
-	'headers'       => ['headers', []],
-];
-
 /** The request headers the download sets itself or that change how it is framed or routed: Core's list (go/pfb_core/feedcred). */
 const PFB_CORE_FEED_RESERVED_HEADERS = ['accept-encoding', 'connection', 'content-length', 'expect', 'host', 'if-modified-since', 'if-none-match',
 	'keep-alive', 'proxy-authorization', 'proxy-connection', 'range', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
@@ -6182,7 +6174,7 @@ function pfb_core_feed_credential_fault(array $feed): ?string {
 	return match (TRUE) {
 		$feed['credentials'] !== ''
 			=> 'a feed has a credential set or credentials of its own, not both',
-		in_array($feed['format'], ['geoip', 'asn', 'whois'], TRUE)
+		in_array($feed['format'], ['geoip', 'asn', 'whois', 'rsync'], TRUE)
 			=> 'a feed of this format takes no credential set',
 		preg_match('/\{[A-Za-z0-9_]+\}/', $host === '' ? $feed['url'] : $host) === 1
 			=> 'a credential field can stand only after the URL\'s host',
@@ -6213,6 +6205,7 @@ function pfb_core_feed_credential_fault(array $feed): ?string {
  */
 function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $stored = FALSE): array {
 	$text = static fn(mixed $v): ?string => is_string($v) && preg_match('/[\p{C}<>"]/u', $v) === 0 ? NULL : 'holds a control character, < > or "';
+	$string = static fn(mixed $v): ?string => is_string($v) ? NULL : 'not a string';
 	$fields = [
 		// a header as stored goes to Core as it is (issue #3977: Core strips what is not a word character); Core writes a word
 		'header'      => static fn(mixed $v): ?string => is_string($v) && $v !== '' && ($stored || preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1)
@@ -6221,10 +6214,10 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
 		'format'      => static fn(mixed $v): ?string => in_array($v, pfb_core_feed_formats($gtype), TRUE) ? NULL : 'not a valid value',
 		'url'         => $text,
 		'credentials' => $text,
-		'credential'    => static fn(mixed $v): ?string => is_string($v) && preg_match('/^[A-Za-z0-9_-]{0,64}$/D', $v) === 1 ? NULL : 'not a valid value',
-		'basicUser'     => static fn(mixed $v): ?string => is_string($v) ? NULL : 'not a string',
-		'basicPassword' => static fn(mixed $v): ?string => is_string($v) ? NULL : 'not a string',
-		'headers'       => static fn(mixed $v): ?string => is_array($v) && array_is_list($v) && array_filter($v, static fn(mixed $h): bool => !is_array($h)
+		'credential'  => static fn(mixed $v): ?string => is_string($v) && preg_match('/^[A-Za-z0-9_-]{0,64}$/D', $v) === 1 ? NULL : 'not a valid value',
+		'basicUser'     => $string,
+		'basicPassword' => $string,
+		'headers'     => static fn(mixed $v): ?string => is_array($v) && array_is_list($v) && array_filter($v, static fn(mixed $h): bool => !is_array($h)
 			|| count($h) !== 2 || !is_string($h['name'] ?? NULL) || !is_string($h['value'] ?? NULL)) === [] ? NULL : 'not a list of name and value',
 	];
 	if ($gtype === 'dnsbl') {
@@ -6250,6 +6243,28 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
 		$faults[] = ['field' => "{$prefix}.url", 'message' => 'does not read back as written: credentials need a scheme:// url without userinfo, a local path is a file:/// url'];
 	}
 	return $faults;
+}
+
+/**
+ * A group's $rows as the Groups page stored them, with each feed's use of a credential set taken from $was, the rows stored before
+ * (issue #4983): the page posts its rows sorted, under new indexes, and without these keys. A feed is its header, or its url when the
+ * header was changed.
+ *
+ * @param array<mixed> $was
+ * @param array<mixed> $rows
+ * @return array<mixed>
+ */
+function pfb_feed_rows_keep_credentials(array $was, array $rows): array {
+	$keys = array_flip(['credential', 'basic_user', 'basic_password', 'headers']);
+	$byHeader = array_column($was, NULL, 'header');
+	$renamed = array_column(array_diff_key($byHeader, array_column($rows, NULL, 'header')), NULL, 'url');
+	foreach ($rows as $i => $row) {
+		if (is_array($row)) {
+			$old = $byHeader[$row['header'] ?? ''] ?? $renamed[$row['url'] ?? ''] ?? [];
+			$rows[$i] = array_diff_key($row, $keys) + array_intersect_key($old, $keys);
+		}
+	}
+	return $rows;
 }
 
 /**
@@ -6521,22 +6536,20 @@ function pfb_core_feed_group_patch(array $stored, array $current, array $wanted,
 	$was = $current['feeds'] ?? [];
 	$merged = pfb_core_merge_keyed($rows, $was, $wanted['feeds'], 'header', 'header', static function (?int $r, array $feed) use ($rows, $was): array {
 		$row = $r === NULL ? [] : $rows[$r];
-		$old = $r === NULL ? [] : $was[$r];
+		// A new row stores no key for a credential field left at its default
+		$old = $r === NULL ? ['credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []] : $was[$r];
 		$url = pfb_core_feed_url_stored($feed['url'], $feed['credentials'], $feed['format']);
 		// The order the Groups editor stores a row in; the stored url depends on the format too (an ASN source is escaped)
 		$cells = ['format' => ['format', $feed['format']], 'state' => ['state', PFB_CORE_FEED_STATES[$feed['state']]], 'url' => ['url', $url],
-			'credentials' => ['url', $url], 'header' => ['header', $feed['header']]];
+			'credentials' => ['url', $url], 'header' => ['header', $feed['header']], 'credential' => ['credential', $feed['credential']],
+			'basicUser' => ['basic_user', $feed['basicUser']], 'basicPassword' => ['basic_password', $feed['basicPassword']],
+			'headers' => ['headers', $feed['headers'] === [] ? '' : ['item' => $feed['headers']]]];
 		if (array_key_exists('action', $feed)) {
 			$cells['action'] = ['action', ucfirst($feed['action'])];
 		}
 		foreach ($cells as $field => [$key, $token]) {
 			if ($feed[$field] !== ($old[$field] ?? NULL) || ($key === 'url' && $feed['format'] !== ($old['format'] ?? NULL))) {
 				$row[$key] = $token;
-			}
-		}
-		foreach (PFB_CORE_FEED_CREDENTIAL_FIELDS as $field => [$key, $default]) {
-			if ($feed[$field] !== ($old[$field] ?? $default)) {
-				$row[$key] = is_array($feed[$field]) && $feed[$field] !== [] ? ['item' => $feed[$field]] : ($feed[$field] ?: '');
 			}
 		}
 		return $row;

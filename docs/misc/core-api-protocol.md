@@ -590,7 +590,7 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | `format` | enum: IP `auto` `geoip` `regex` `whois` `asn` `rsync`; DNSBL `auto` `rsync`; `auto` |
 | `url` | string without control characters or `<>"`, no userinfo, a local file as `file://`; unless `disabled`, required and without `_API_KEY_`; `""` |
 | `credentials` | secret string: the URL's userinfo (only beside a `scheme://` url; no `/`, `?`, `#`), `""` |
-| `credential` | string `[A-Za-z0-9_-]{0,64}`: the id of a [credential set](#projection-credentials), `""` for none; not beside `credentials`, nor with the formats `geoip`, `asn` and `whois`; `""` |
+| `credential` | string `[A-Za-z0-9_-]{0,64}`: the id of a [credential set](#projection-credentials), `""` for none; not beside `credentials`, nor with the formats `geoip`, `asn`, `whois` and `rsync`; `""` |
 | `basicUser`, `basicPassword` | string: the set's fields sent as Basic credentials, `""` |
 | `headers` | list keyed by `name` of `{name, value}`: the request headers; `[]` |
 | `action` (DNSBL) | enum `deny` `permit`, `deny` |
@@ -628,7 +628,7 @@ is named once, is none the download sets itself (`Host`, `Connection`, `If-None-
 excludes Basic credentials. They are sent to the feed's own scheme, host and port, and to the same host after a redirect from `http` on
 port 80 to `https` on port 443; no other redirect gets them, nor does a later `http` hop. Flex does not apply to such a feed. One
 whose set is missing or lacks a value is accepted but not run: it makes no request, its last list stays, no failure is counted, and the
-Update reports the issue `credential_missing`. config.xml stores these fields in the feed's row as `credential`, `basic_user`,
+Update reports the issue `credential_missing`; a Reload still parses its saved download. config.xml stores these fields in the feed's row as `credential`, `basic_user`,
 `basic_password` and `headers/item`.
 
 Parity fixture: `tests/core/fixtures/settings_feeds_parity.json` (its `listClasses` rows hold the action and inversions of a

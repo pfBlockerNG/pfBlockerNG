@@ -6,6 +6,8 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 /**
  * Issue #4983: the settings adapter's read-only `credentials` projection and the feed fields that use a credential set, held to the
  * parity fixture tests/core/fixtures/settings_credentials_parity.json, which go/pfb_core/settings passes too.
@@ -131,9 +133,47 @@ final class CoreSettingsCredentialsParityTest extends TestCase
 		$this->assertSame(['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://feed.example/list', 'header' => 'F', 'own' => 'x', 'credential' => 's',
 			'basic_user' => 'username', 'basic_password' => 'password', 'headers' => ['item' => [['name' => 'X-Key', 'value' => '{key}']]]], $row());
 
+		$write(['credential' => '0', 'basicUser' => '0', 'basicPassword' => '0', 'headers' => []]);
+		$this->assertSame(['0', '0', '0', ''], [$row()['credential'], $row()['basic_user'], $row()['basic_password'], $row()['headers']], '0 is a name like any other');
+
 		$write(['credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []]);
 		$this->assertSame(['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://feed.example/list', 'header' => 'F', 'own' => 'x', 'credential' => '',
 			'basic_user' => '', 'basic_password' => '', 'headers' => ''], $row());
+	}
+
+	/** A value that is not UTF-8 reads as none: one such byte would leave the whole reply without its JSON. */
+	public function testAValueThatIsNotUtf8ReadsAsNone(): void
+	{
+		config_set_path(self::SETS, [['id' => 's', 'item' => [['name' => 'key', 'value' => "a\xff"]]]]);
+
+		$this->assertSame(['sets' => [['id' => 's', 'values' => [['name' => 'key', 'value' => '']]]]], $this->read()['settings']['credentials']);
+	}
+
+	/** The Groups page posts its rows sorted, under new indexes: a credential set stays with its feed, by header or else by url, and reaches no other. */
+	public function testAGroupsPageSaveKeepsEachCredentialSetWithItsFeed(): void
+	{
+		$set = ['credential' => 'paid', 'basic_user' => 'user', 'headers' => ['item' => [['name' => 'X-Key', 'value' => '{key}']]]];
+		$row = static fn(string $header, string $url): array => ['format' => 'auto', 'state' => 'Enabled', 'url' => $url, 'header' => $header];
+		config_set_path(self::GROUPS, [['aliasname' => 'G', 'row' => [$row('Zeta', 'https://paid.example/{key}') + $set, $row('Alpha', 'https://other.example/list'),
+			$row('Gone', 'https://gone.example/{key}') + ['credential' => 'third'], $row('Off', 'https://off.example/list'),
+			$row('Beta', 'https://old.example/{key}') + ['credential' => 'second']]]]);
+		$post = [];
+		foreach ([$row('Alpha', 'https://other.example/list'), $row('Renamed', 'https://old.example/{key}'), $row('New', 'https://new.example/list'), $row('Zeta', 'https://paid.example/{key}')] as $i => $posted) {
+			foreach ($posted as $key => $value) {
+				$post["{$key}-{$i}"] = $value;
+			}
+		}
+		$priorPost = $_POST;
+		$_POST = $post;
+		try {
+			pfb_test_page_eval(pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_category_edit.php', 'config_set_path("installedpackages/{$conf_type}/config/{$rowid}/custom", base64_encode($_POST[\'custom\'] ?? \'\'));',
+				'// Remove unused xml tag'), ['conf_type' => 'pfblockernglistsv4', 'rowid' => 0]);
+		} finally {
+			$_POST = $priorPost;
+		}
+
+		$this->assertEquals([$row('Alpha', 'https://other.example/list'), $row('Renamed', 'https://old.example/{key}') + ['credential' => 'second'],
+			$row('New', 'https://new.example/list'), $row('Zeta', 'https://paid.example/{key}') + $set], config_get_path(self::GROUPS . '/0/row'));
 	}
 
 	/** Core cannot change a set, and the refusal names no value. */

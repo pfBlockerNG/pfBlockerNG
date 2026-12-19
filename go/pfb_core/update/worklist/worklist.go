@@ -221,19 +221,16 @@ func (b *builder) buildable(cands []candidate) bool {
 }
 
 // never reports whether c can never be built without a settings change: the stage refuses its source
-// (feed_source_invalid; its credential set lacks a value; a refusal of the stage's own configuration, such as no rsync program or no GeoIP folder, clears
+// (feed_source_invalid, credential_missing; a refusal of the stage's own configuration, such as no rsync program or no GeoIP folder, clears
 // when the Core Updater's paths change), or it is a whois or asn feed whose source today's check refuses while its list
 // stands (a name that is no word is never pending).
 func (b *builder) never(c candidate) bool {
 	if c.feed.Custom {
 		return false
 	}
-	if c.feed.Missing != nil {
-		return true
-	}
 	if c.feed.Format != "whois" && c.feed.Format != "asn" {
 		_, reason := c.stage.Request(c.feed)
-		return reason == "feed_source_invalid"
+		return reason == "feed_source_invalid" || reason == "credential_missing"
 	}
 	return refusedListSource(c)
 }
@@ -468,6 +465,9 @@ func (b *builder) prepare(c candidate, change feedstage.Change) Item {
 	switch source, ok := probeIdentity(c); {
 	case c.stop != "":
 		item = Item{Feed: c.feed, Stopped: c.stop}
+		if c.stop == "credential_missing" {
+			item.Outcome = OutcomeRetryCapReach // settles the occurrence: else the feed is due again each quarter hour
+		}
 	case ok && dropStaleProbe(c, source) != nil:
 		item = Item{Feed: c.feed, Stopped: "probe_unavailable"}
 	}
@@ -694,8 +694,12 @@ func (b *builder) candidates(scope string, want func(id string) bool) ([]candida
 			c.stop = "feed_name_invalid"
 		case err != nil:
 			c.stop = "feed_folder_unrecoverable"
-		case f.Missing != nil:
-			c.stop = "credential_missing"
+		case f.Missing != nil && !(b.in.Force == "parse" && regularExists(c.path(".orig"))) &&
+			!(f.State == "hold" && feedstage.ListsPublished(c.dir, f.Feed)): // neither makes a request
+			// Its fail marker goes: it would start a retry each quarter hour, and no retry can download the feed.
+			if c.stop = "credential_missing"; removeIfExists(c.path(".fail")) != nil {
+				c.stop = "fail_marker_remove_failed"
+			}
 		}
 		out = append(out, c)
 	}
@@ -710,8 +714,12 @@ func feedFor(kind string, group, row, credentialSets map[string]any) feedstage.F
 		Source: text(row, "url"), PreScript: text(group, "preScript"), PostScript: text(group, "postScript"),
 		SuppressionCIDR: number(group, "suppressionCidr")}
 	if set := text(row, "credential"); set != "" {
-		f.Credential = set
-		request, missing := feedcred.Render(template(row), setValues(credentialSets, set))
+		f.Credential, f.Template = set, template(row)
+		values, found := setValues(credentialSets, set)
+		request, missing := feedcred.Render(f.Template, values)
+		if !found {
+			missing = []string{}
+		}
 		f.Request, f.Missing = &request, missing
 	} else {
 		f.Username, f.Password = credentials(text(row, "credentials"))
@@ -740,17 +748,18 @@ func template(row map[string]any) feedcred.Template {
 	return t
 }
 
-// setValues are the values of the credential set id, by field: none for a set the settings do not hold.
-func setValues(sets map[string]any, id string) map[string]string {
-	values := map[string]string{}
+// setValues are the values of the credential set id, by field, and whether the settings hold the set.
+func setValues(sets map[string]any, id string) (values map[string]string, found bool) {
+	values = map[string]string{}
 	for _, set := range list(sets, "sets") {
 		if text(set, "id") == id {
+			found = true
 			for _, v := range list(set, "values") {
 				values[text(v, "name")] = text(v, "value")
 			}
 		}
 	}
-	return values
+	return values, found
 }
 
 // credentials splits a URL's userinfo as cURL reads it: percent-decoded, the password after the first colon.
@@ -772,7 +781,7 @@ func (c candidate) path(suffix string) string { return filepath.Join(c.dir, c.fe
 
 // probeIdentity names the source a kept probe body stands for: the transfer request's URL, user and rsync flag, by a digest.
 // The password is no part of it: no secret is hashed or written, and a body fetched from the same URL as the same user
-// is that source's content whatever the password. A feed with a credential set is named by its URL template and its set. A
+// is that source's content whatever the password. A feed with a credential set is named by its template and its set. A
 // feed that transfers nothing has none.
 func probeIdentity(c candidate) (string, bool) {
 	if c.feed.Custom || c.feed.Format == "whois" || c.feed.Format == "asn" {
@@ -784,7 +793,7 @@ func probeIdentity(c candidate) (string, bool) {
 	}
 	parts := []string{request.URL, request.Username, strconv.FormatBool(request.Rsync)}
 	if c.feed.Request != nil {
-		parts = []string{c.feed.Source, "", strconv.FormatBool(request.Rsync), c.feed.Credential}
+		parts = []string{fmt.Sprintf("%q", c.feed.Template), c.feed.Credential}
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:]), true

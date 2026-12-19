@@ -6,8 +6,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedcred"
 )
 
-const credentialField = `^[A-Za-z0-9_]+$` // feedcred's {field}
-
 // credentialsProjection is settings/credentials: the credential sets feeds name (issue #4983), each a list of values by field. It is
 // read-only: the Outpost stores them, on this node only, and a read through the API shows a value as its presence.
 // tests/core/fixtures/settings_credentials_parity.json is the parity fixture.
@@ -16,7 +14,7 @@ func credentialsProjection() Projection {
 		{Name: "sets", Type: TypeList, Default: []any{}, Key: "id", Items: []Field{
 			{Name: "id", Type: TypeString, Default: "", Pattern: `^[A-Za-z0-9_-]{1,64}$`},
 			{Name: "values", Type: TypeList, Default: []any{}, Key: "name", Items: []Field{
-				{Name: "name", Type: TypeString, Default: "", Pattern: credentialField},
+				{Name: "name", Type: TypeString, Default: "", Pattern: word}, // feedcred's {field}
 				{Name: "value", Type: TypeString, Default: "", Pattern: `^[^\x00-\x1f\x7f]*$`, Secret: true},
 			}},
 		}},
@@ -45,13 +43,14 @@ func checkCredential(item map[string]any) string {
 		t.Headers = append(t.Headers, feedcred.Header{Name: h["name"].(string), Value: h["value"].(string)})
 	}
 	switch {
-	case item["credential"] == "" && (t.BasicUser != "" || t.BasicPassword != "" || t.Headers != nil):
-		return "headers and Basic credentials need a credential set"
 	case item["credential"] == "":
+		if t.BasicUser != "" || t.BasicPassword != "" || t.Headers != nil {
+			return "headers and Basic credentials need a credential set"
+		}
 		return ""
 	case item["credentials"] != "":
 		return "a feed has a credential set or credentials of its own, not both"
-	case slices.Contains([]any{"geoip", "asn", "whois"}, item["format"]):
+	case slices.Contains([]any{"geoip", "asn", "whois", "rsync"}, item["format"]): // rsync's source is an argument any user can list
 		return "a feed of this format takes no credential set"
 	}
 	return feedcred.Check(t)

@@ -33,7 +33,7 @@ func TestNoFileOfAnUpdateHoldsACredentialSetsValue(t *testing.T) {
 	replace(`{{FEEDS}}/e2e1_v4a"`, `{{FEEDS}}/e2e1_v4a?k={key}"`, 1)
 	replace(`{{FEEDS}}/e2e1_v4b"`, `{{FEEDS}}/{key}/refused"`, 1)
 	replace(`{{FEEDS}}/e2e1_dns"`, `{{FEEDS}}/{key}/broken"`, 1)
-	replace(`"feeds/ipv6":`, `"credentials":{"sets":[{"id":"my_set","values":[{"name":"key","value":"`+value+`"}]}]},"feeds/ipv6":`, 1)
+	replace(`"feeds/ipv6":`, `"credentials":{"sets":[{"id":"my_set","values":[{"name":"key","value":"`+value+`"}]},{"id":"empty_set","values":[]}]},"feeds/ipv6":`, 1)
 	v6 := strings.Index(text, `"feeds/ipv6":`)
 	text = text[:v6] + strings.Replace(text[v6:], `"credential":"my_set"`, `"credential":"empty_set"`, 1)
 	c.Expect[0].Snapshot = json.RawMessage(text)
