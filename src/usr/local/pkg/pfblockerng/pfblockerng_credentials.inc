@@ -37,7 +37,7 @@ const PFB_FEED_CREDENTIAL_CELLS = ['credential', 'basic_user', 'basic_password',
  */
 function pfb_catalog_credentials(): array {
 	global $pfb;
-	$sets = json_decode((string) @file_get_contents($pfb['feeds'] ?? ''), TRUE)['credentials'] ?? NULL;
+	$sets = json_decode((string) @file_get_contents($pfb['feeds']), TRUE)['credentials'] ?? NULL;
 	return is_array($sets) ? $sets : [];
 }
 

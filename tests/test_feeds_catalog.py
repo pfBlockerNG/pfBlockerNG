@@ -262,7 +262,8 @@ def catalog_credential_faults(catalog: dict[str, Any], texts: dict[str, dict[str
             faults.append(f"{where}: a text must be {{'i18n': key}}, not {value!r}")
             return
         keys.add(value["i18n"])
-        if not texts["en"].get(value["i18n"]):
+        english = texts["en"].get(value["i18n"])
+        if not (english and isinstance(english, str)):
             faults.append(f"{where}: {value['i18n']} has no English text")
 
     for set_id, provider in sets.items():

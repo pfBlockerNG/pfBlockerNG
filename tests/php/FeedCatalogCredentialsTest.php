@@ -213,6 +213,7 @@ final class FeedCatalogCredentialsTest extends TestCase
 			'the old login placeholder' => ['https://_API_KEY_@a.example/list.txt', $basic, $basic],
 			'over http'                 => ['http://me:s3cret@a.example/list.txt', $basic, 'http://a.example/list.txt'],
 			'another type'              => ['https://a.example/api?type=domain&token=s3cret', $query, 'https://a.example/api?type=domain&token=s3cret'],
+			'a path that names the host' => ['https://b.example/x@a.example/list.txt', $basic, 'https://b.example/x@a.example/list.txt'],
 			'another host'              => ['https://b.example/list.txt', $basic, 'https://b.example/list.txt'],
 			'the feed without a key'    => ['https://a.example/data/list.bz2', $path, 'https://a.example/data/list.bz2'],
 			'a local file'              => ['/var/db/x.txt', '/var/db/x.txt', '/var/db/x.txt'],
