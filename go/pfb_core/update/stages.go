@@ -237,8 +237,12 @@ func (u *updater) workList() error {
 		u.sinks.Line(true, "\n  [ dnsbl_psl ] has no ICANN TLDs: Adblock feeds keep no hostnames, hosts lines or hostname masks\n")
 	}
 	stage := func(dir string, parseErrors io.Writer) *feedstage.Stage {
-		return &feedstage.Stage{Paths: feedstage.Paths{FeedDir: dir, ScriptDirs: u.loop.ScriptDirs, GeoIPDir: u.ccDir()}, Fetcher: fetcher,
+		st := &feedstage.Stage{Paths: feedstage.Paths{FeedDir: dir, ScriptDirs: u.loop.ScriptDirs, GeoIPDir: u.ccDir()}, Fetcher: fetcher,
 			Config: cfg, Log: u.lineWriter(), Errors: u.errors, Transcript: u.sinks.Transcript, ParseErrors: parseErrors}
+		if u.service != nil {
+			st.Redact = u.service.Redact
+		}
+		return st
 	}
 	ip := stage(u.db("original"), u.ipParseLog)
 	u.stages = map[string]*feedstage.Stage{"ipv4": ip, "ipv6": ip, "dnsbl": stage(u.db("dnsbl"), u.dnsblParseLog)}

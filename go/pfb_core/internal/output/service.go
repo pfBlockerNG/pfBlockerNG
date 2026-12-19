@@ -54,6 +54,13 @@ func (s *Service) Hide(secrets map[string]string) {
 	s.hide = strings.NewReplacer(pairs...)
 }
 
+// Redact is text as a line shows it, before it is escaped and cut.
+func (s *Service) Redact(text string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hide.Replace(text)
+}
+
 // Close writes the line that has not ended.
 func (s *Service) Close() {
 	s.mu.Lock()

@@ -115,6 +115,9 @@ type Stage struct {
 	// ParseErrors takes one record per parse failure, as pfb_parse_fail_log() writes them; the caller owns the file and its
 	// cap. A nil writer discards.
 	ParseErrors io.Writer
+	// Redact is what ParseErrors shows of a text (#5010); nil: all of it. The parser's form of a line may hold a secret in no form
+	// Redact knows, so it is left out of the record of a line that holds one.
+	Redact func(text string) string
 }
 
 // Verdict is stage 6's change detection answer for a transferred feed (sub-slice 9d produces it): Run never probes.
@@ -669,6 +672,9 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 		},
 		Fail: func(record feedparse.FailRecord) {
 			if s.ParseErrors != nil {
+				if s.Redact != nil && s.Redact(record.Raw) != record.Raw {
+					record.Line = "[redacted]"
+				}
 				fmt.Fprintf(s.ParseErrors, "%s,%s,%s,%s,%d\n", time.Now().Format(time.DateTime), f.Name, record.Line, record.Raw,
 					record.LineNo)
 			}

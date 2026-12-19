@@ -721,13 +721,8 @@ func feedFor(kind string, group, row, credentialSets map[string]any) feedstage.F
 		Source: text(row, "url"), PreScript: text(group, "preScript"), PostScript: text(group, "postScript"),
 		SuppressionCIDR: number(group, "suppressionCidr")}
 	if set := text(row, "credential"); set != "" {
-		f.Credential, f.Template = set, template(row)
-		values, found := setValues(credentialSets, set)
-		request, missing := feedcred.Render(f.Template, values)
-		if !found {
-			missing = []string{}
-		}
-		f.Request, f.Missing = &request, missing
+		request, missing := Rendered(row, credentialSets)
+		f.Credential, f.Template, f.Request, f.Missing = set, template(row), &request, missing
 	} else {
 		f.Username, f.Password = Credentials(text(row, "credentials"))
 	}
@@ -744,6 +739,17 @@ func customFeedFor(kind string, group map[string]any, custom string) feedstage.F
 	return feedstage.Feed{ID: "custom:" + kind + ":" + name, Kind: kind, Name: name + "_custom" + suffix(kind), Group: name,
 		State: "enabled", Format: "auto", Custom: true, CustomText: custom, WhoisConvert: whois,
 		PreScript: text(group, "preScript"), PostScript: text(group, "postScript"), SuppressionCIDR: number(group, "suppressionCidr")}
+}
+
+// Rendered is the request of a feed row that names a credential set, the set's values in place, and the fields without a usable value:
+// with any, or with a set that does not exist (none, not nil), there is no request.
+func Rendered(row, credentialSets map[string]any) (feedcred.Request, []string) {
+	values, found := setValues(credentialSets, text(row, "credential"))
+	request, missing := feedcred.Render(template(row), values)
+	if !found {
+		missing = []string{}
+	}
+	return request, missing
 }
 
 // template is how a feed row that names a credential set sends its values.

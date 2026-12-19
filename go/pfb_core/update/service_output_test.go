@@ -25,6 +25,10 @@ func loudUpdate(t *testing.T, logDir bool) (stderr, transcript string, logs map[
 		switch {
 		case strings.Contains(r.URL.Path, "big"):
 			w.Header().Set("Content-Length", strconv.Itoa(math.MaxInt64)) // past every ceiling: refused at once, without a retry
+		case strings.Contains(r.URL.Path, "mirror"):
+			user, password, _ := r.BasicAuth()
+			fmt.Fprintf(w, "mirrored.example\nasked_ %s as %s, %s, %s, %s; set my_set of token, tag\n", r.RequestURI, r.URL.Path, r.Header.Get("X-Key"),
+				r.Header.Get("Authorization"), user+" "+password)
 		case strings.Contains(r.URL.Path, "echo"):
 			user, password, _ := r.BasicAuth()
 			fmt.Fprintf(w, "echoed.example\nkey_%s of %s, %s and %s, BLuser05, PROXYuser08\n", r.URL.Query().Get("key"), r.Header.Get("Authorization"),
@@ -52,6 +56,12 @@ func loudUpdate(t *testing.T, logDir bool) (stderr, transcript string, logs map[
 	feed := func(header, url, credentials string) map[string]any {
 		return map[string]any{"header": header, "state": "enabled", "format": "auto", "url": url, "credentials": credentials}
 	}
+	withSet := func(header, url, user, password string) map[string]any {
+		f := feed(header, url, "")
+		f["credential"], f["basicUser"], f["basicPassword"] = "my_set", user, password
+		f["headers"] = []any{map[string]any{"name": "X-Key", "value": "key-{tag}"}}
+		return f
+	}
 	file := "file://" + filepath.Join(fx.src, "A.txt")
 	group := func(name, script string, feeds ...any) map[string]any {
 		return map[string]any{"name": name, "action": "Deny_Inbound", "listClass": "deny", "updateFrequency": "01hour", "preScript": script, "feeds": feeds}
@@ -61,7 +71,11 @@ func loudUpdate(t *testing.T, logDir bool) (stderr, transcript string, logs map[
 	fx.settings["feeds/dnsbl"] = map[string]any{"groups": []any{map[string]any{"name": "Ads", "action": "unbound", "updateFrequency": "01hour", "feeds": []any{
 		feed("D", "file://"+filepath.Join(fx.src, "D.txt"), ""), feed("Echo_list1", base+"/echo?key=QUERYsecret04&list=Echo_list1", "FEEDuser02:FEEDsecret03"),
 		feed("Pct", base+"/echo", "PCTuser13:PCT%secret14"), feed("Caret", base+"/echo", "CARETuser16:CARET^secret17 x"),
-		feed("Enc", base+"/echo", "ENCuser18:ENC%40secret19"), feed("Token", base+"/echo", "TOKENuser20")}}}}
+		feed("Enc", base+"/echo", "ENCuser18:ENC%40secret19"), feed("Token", base+"/echo", "TOKENuser20"),
+		withSet("Set", base+"/mirror/{token}/list?a=b&k={token}", "user", "password"), withSet("SetUser", base+"/mirror", "user", "")}}}}
+	fx.settings["credentials"] = map[string]any{"sets": []any{map[string]any{"id": "my_set", "values": []any{
+		map[string]any{"name": "token", "value": "SETtoken 21/é"}, map[string]any{"name": "tag", "value": "t24"},
+		map[string]any{"name": "user", "value": "SETuser22"}, map[string]any{"name": "password", "value": "SETsecret23"}}}}}
 	fx.settings["hooks"] = map[string]any{"rows": []any{map[string]any{"id": "0", "when": "post", "script": "hook_post_loud.sh", "enabled": true}}}
 	fx.settings["ingest"]["feedHostFilter"], fx.settings["ingest"]["proxyUser"] = false, "PROXYuser08"
 	fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{map[string]any{"id": "lists", "title": "Lists",
@@ -152,8 +166,13 @@ func TestAnUpdateWithALogFolderWritesItsFilesAsBefore(t *testing.T) {
 			"TIME,Pct,of,key_ of Basic UENUdXNlcjEzOlBDVCVzZWNyZXQxNA==, PCTuser13 and PCT%secret14, BLuser05, PROXYuser08,2\n" +
 			"TIME,Caret,of,key_ of Basic Q0FSRVR1c2VyMTY6Q0FSRVRec2VjcmV0MTcgeA==, CARETuser16 and CARET^secret17 x, BLuser05, PROXYuser08,2\n" +
 			"TIME,Enc,of,key_ of Basic RU5DdXNlcjE4OkVOQ0BzZWNyZXQxOQ==, ENCuser18 and ENC@secret19, BLuser05, PROXYuser08,2\n" +
-			"TIME,Token,of,key_ of Basic VE9LRU51c2VyMjA6, TOKENuser20 and , BLuser05, PROXYuser08,2\n",
-		"pfblockerng.log": "Core Updater: settings revision 3\n<0>first\nupdate: second\nno endfeed ipv4:A_v4: \n" +
+			"TIME,Token,of,key_ of Basic VE9LRU51c2VyMjA6, TOKENuser20 and , BLuser05, PROXYuser08,2\n" +
+			"TIME,Set,/mirror/SETtoken21%2F%C3%A9/list?a=b&k=SETtoken+21%2F%C3%A9,asked_ /mirror/SETtoken%2021%2F%C3%A9/list?a=b&k=SETtoken+21%2F%C3%A9 as /mirror/SETtoken 21/é/list, key-t24, " +
+			"Basic U0VUdXNlcjIyOlNFVHNlY3JldDIz, SETuser22 SETsecret23; set my_set of token, tag,2\n" +
+			"TIME,SetUser,/mirror,asked_ /mirror as /mirror, key-t24, Basic U0VUdXNlcjIyOg==, SETuser22 ; set my_set of token, tag,2\n",
+		"pfblockerng.log": "Core Updater: settings revision 3\n" +
+			"\n[ DNSBL ] Set: 1 line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)\n" +
+			"\n[ DNSBL ] SetUser: 1 line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)\n<0>first\nupdate: second\nno endfeed ipv4:A_v4: \n" +
 			"  Feed /0 CIDR clamped to single host: 93.184.216.0/0\n" + loudParse + loudReject +
 			"\n===[ FINAL Processing ]=====================================\n   [ Original IP count   ]  [ 2 ]\n   [ Final IP Count  ]  [ 2 ]\n" +
 			"Database Sanity check [  PASSED  ]\n" +
@@ -161,7 +180,7 @@ func TestAnUpdateWithALogFolderWritesItsFilesAsBefore(t *testing.T) {
 			"Feed    Last new content     Server Last-Modified\nBig_v4  none yet             -\nA_v4    TIME  -\n" +
 			"\n====================[ DNSBL Last Updated List Summary ]==============\n" +
 			"Feed        Last new content     Server Last-Modified\nLists_ads   none yet             -\nD           TIME  -\nEcho_list1  TIME  -\n" +
-			"Pct         TIME  -\nCaret       TIME  -\nEnc         TIME  -\nToken       TIME  -\n" +
+			"Pct         TIME  -\nCaret       TIME  -\nEnc         TIME  -\nToken       TIME  -\nSet         TIME  -\nSetUser     TIME  -\n" +
 			"\n[ pfB Hook ] post #0 (hook_post_loud.sh, timeout 60s)\n<0>hooked\n" + loudHook,
 	}
 	for name, text := range want {
@@ -187,11 +206,15 @@ extras: MaxMind locale changed ("fr" to "en"): converting the country lists agai
 extras: Country code update Start
 <3>extras: [ MAXMIND UPDATE FAIL, malformed row in GeoLite2-Country-Locations-en.csv, using previous Country code database ]
 dnsbl_parse_error: TIME,D,domain,<0>not_a domain,2
-dnsbl_parse_error: TIME,Echo_list1,of,key_[redacted] of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
-dnsbl_parse_error: TIME,Pct,of,key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
-dnsbl_parse_error: TIME,Caret,of,key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
-dnsbl_parse_error: TIME,Enc,of,key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
-dnsbl_parse_error: TIME,Token,of,key_ of Basic [redacted], [redacted] and , [redacted], [redacted],2
+dnsbl_parse_error: TIME,Echo_list1,[redacted],key_[redacted] of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
+dnsbl_parse_error: TIME,Pct,[redacted],key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
+dnsbl_parse_error: TIME,Caret,[redacted],key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
+dnsbl_parse_error: TIME,Enc,[redacted],key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
+dnsbl_parse_error: TIME,Token,[redacted],key_ of Basic [redacted], [redacted] and , [redacted], [redacted],2
+dnsbl_parse_error: TIME,Set,[redacted],asked_ [redacted]?[redacted] as [redacted], [redacted], Basic [redacted], [redacted] [redacted]; set my_set of token, tag,2
+update: [ DNSBL ] Set: 1 line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)
+dnsbl_parse_error: TIME,SetUser,[redacted],asked_ /mirror as /mirror, [redacted], Basic [redacted], [redacted] ; set my_set of token, tag,2
+update: [ DNSBL ] SetUser: 1 line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)
 script: <0>first
 script: update: second
 script: no end
@@ -217,6 +240,8 @@ update: Pct         TIME  -
 update: Caret       TIME  -
 update: Enc         TIME  -
 update: Token       TIME  -
+update: Set         TIME  -
+update: SetUser     TIME  -
 update: [ pfB Hook ] post #0 (hook_post_loud.sh, timeout 60s)
 script: <0>hooked
 <3>update: [ pfB Hook ] post #0 exited non-zero [ 3 ]; continuing

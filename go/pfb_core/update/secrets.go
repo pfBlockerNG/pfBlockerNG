@@ -14,9 +14,10 @@ import (
 const redacted = "[redacted]"
 
 // secrets is what no line of Core's output may hold (#5010), with what stands for it: each secret of the settings, the user it goes
-// with, and what urlSecrets finds in the URL of each feed and Blacklist provider.
+// with, what a feed sends of its credential set, and what urlSecrets finds in the URL of each feed and Blacklist provider.
 func secrets(st *settings.Store) map[string]string {
 	found := map[string]string{}
+	sets, _ := st.GetClear("credentials")
 	var walk func(fields []settings.Field, values map[string]any)
 	walk = func(fields []settings.Field, values map[string]any) {
 		user := str(values, "username") + str(values, "proxyUser") + str(values, "maxmindAccount") // a projection has one of them
@@ -33,6 +34,16 @@ func secrets(st *settings.Store) map[string]string {
 				hideLogin(found, user, password)
 				user, password = worklist.Credentials(value)
 				hideLogin(found, user, password)
+			case f.Name == "credential" && value != "": // the set's values go with its projection; here, what a feed makes of them
+				request, _ := worklist.Rendered(values, sets)
+				hideLogin(found, request.Username, request.Password)
+				urlSecrets(found, request.URL, str(values, "header"))
+				for i, header := range rows(values["headers"]) {
+					if i < len(request.Headers) && strings.Contains(str(header, "value"), "{") {
+						_, filled, _ := strings.Cut(request.Headers[i], ": ")
+						hide(found, filled)
+					}
+				}
 			case f.Secret:
 				hideLogin(found, user, value)
 			case f.Name == "url" || f.Name == "feed":
