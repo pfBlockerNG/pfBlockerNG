@@ -26,7 +26,7 @@ IP logs self-sufficient for rendering complete table; render-time pass is freshn
 | `ip_block/permit/match.log` | Core's event log (`go/pfb_core/eventlog`), from what the Outpost reads in the filter log | pf tracker → pfB rule/alias, matching feed + IP/CIDR entry, GeoIP, rDNS, ASN (3 CSV columns, issue #1369 — see below) |
 | `unified.log` | Core's event log (sole writer) | reformatted IP rows; byte-identical RFC4180 DNSBL and DNS-reply rows |
 
-The logs are in Core's log folder (`/var/log/pfblockerng/core`), which Core owns; the pages read them through Core's `ReadLog` (#4725), never by opening a file: `pfb_core_log()` keeps one private copy of a log per page load. See "The event log" in `core-api-protocol.md`.
+The logs are in Core's log folder (`/var/log/pfblockerng/core`), which Core owns; the pages read them through Core's `ReadLog` (#4725), never by opening a file: `pfb_core_log()` keeps one private copy of a log per page load. See "The event log" in `core-api-protocol.md`. With a journal flag, which pfSense does not pass, the rows it covers go to a journal instead ([The journal](core-api-protocol.md#the-journal)).
 
 The CrowdSec bouncer's rules (#4164) resolve too: the Outpost knows them under their table (`crowdsec_v4`/`crowdsec_v6`), and Core logs their drops with feed `CrowdSec` and IP evaluated `Unknown` (no feed file holds the bouncer's decisions, and the log does not say which one matched). `pfb_ip_render_attribution()` renders such a row as logged, with no re-check, and `convert_ip_log()` offers the CrowdSec Status lookup instead of the suppress/unlock/whitelist actions. Spec: `docs/specs/crowdsec-integration.md`, #4164 amendment.
 

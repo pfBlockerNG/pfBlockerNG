@@ -55,7 +55,7 @@ type config struct {
 	dohPort6           int
 	doqPort6           int
 	statsDir           string          // Paths.StatsDir: the folder of the DNS statistics databases the decider counts into
-	logDir             string          // Paths.LogDir: where the decider writes dnsbl.log and dns_reply.log
+	logDir             string          // Paths.LogDir: where the decider writes dnsbl.log and dns_reply.log, unless RowsOnly
 	maxmindDB          string          // Paths.MaxmindDB: the GeoIP country database reply logging reads; "" = none
 	ready              func(frontend)  // called with the decider booted, before any listener answers a query; nil: nothing
 	source             decider.Options // what Core gives the decider: the snapshot file, the settings and the unlocks

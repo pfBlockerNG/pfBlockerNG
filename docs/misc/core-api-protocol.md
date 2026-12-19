@@ -1411,7 +1411,8 @@ On pfSense the Outpost is started with `--filter-log <path>` (`go/pfb_outpost/fi
 #### The event log
 
 Issue #4724 (`go/pfb_core/eventlog`). Core started with `--firewall-events` attributes the events and is the only writer of `ip_block.log`,
-`ip_permit.log`, `ip_match.log` and `unified.log` in `--log-dir`, unless they go to [a journal](#the-journal). The rows are those of the PHP filterlog daemon it replaced (issue #4725;
+`ip_permit.log`, `ip_match.log` and `unified.log` in `--log-dir`. What goes to [a journal](#the-journal)
+goes neither to these files nor to the platform's log port. The rows are those of the PHP filterlog daemon it replaced (issue #4725;
 docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corpus.json` holds the rows and syslog lines it made.
 
 - **The feed and its entry** come from an index, in memory, of the lists in `--db-dir`. Core reads them again for the first event after the
@@ -1452,7 +1453,7 @@ name one socket.
 What is logged at all stays with the settings per list, per DNSBL group and `replyLogging`.
 
 **Entries** (`go/internal/journalport`) are in [journald's native protocol](https://systemd.io/JOURNAL_NATIVE_PROTOCOL/). Their fields are a
-contract. A value Core does not know has no field, where the rows say `Unknown`, `Unk` or `null`. Every entry has:
+contract. A value Core does not know has no field, where the rows say `Unknown`, `Unk`, `unk` or `null`. Every entry has:
 
 | Field | Value |
 |---|---|
@@ -1467,7 +1468,7 @@ A `firewall` entry, with the column of the block, permit and match logs (from 0)
 | Field | Column | Value |
 |---|---|---|
 | `PFB_ACTION` | 4 | `block`, `permit` (the rows say `pass`) or `match` |
-| `PFB_REPEAT` | 22 | `1` when it repeats the event before it (same rule, action, addresses and destination port), else `0` |
+| `PFB_REPEAT` | 22 | `1` when it repeats the event before it (same rule, action, addresses and destination port; without ports, `PFB_DETAIL_2` stands in for the port), else `0` |
 | `PFB_RULE` | 1 | the rule's lasting number or name |
 | `PFB_LIST` | 14 | the address list the rule matches |
 | `PFB_FEED`, `PFB_ENTRY` | 16, 15 | the feed and its entry that hold the address |
@@ -1521,6 +1522,8 @@ A `dns_reply` entry, with the columns of `dns_reply.log`:
   can follow an event whose entry was lost; it has all its fields itself.
 - **journald's own rate limit** (`RateLimitIntervalSec=`, `RateLimitBurst=`) drops entries after Core sent them, and Core cannot count those. The platform
   sets it for the journals it gives.
+- **A journal that stands still** can leave entries unread in its socket. When that socket is replaced or closed they are lost, and Core cannot count
+  those either: the kernel had taken them.
 - **A stopping Core** gives each journal about a second to take what waits.
 
 ### CrowdSecStatus

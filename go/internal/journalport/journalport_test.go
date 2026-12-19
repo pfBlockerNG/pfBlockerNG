@@ -333,7 +333,8 @@ func TestAFloodPastAFullJournalIsCounted(t *testing.T) {
 	}
 }
 
-// A journal that stands still with its socket in place is left for the one that took its path.
+// A journal that stands still with its socket in place is left for the one that took its path, which gets what the old
+// socket did not take. What the old socket took and nobody read is lost, and no count shows it.
 func TestAFullJournalIsLeftForItsSuccessor(t *testing.T) {
 	t.Parallel() // it waits out a port's own bound
 	path := socketPath(t)
@@ -351,7 +352,7 @@ func TestAFullJournalIsLeftForItsSuccessor(t *testing.T) {
 	for successor.Next()["PFB_N"] != strconv.Itoa(entries-1) {
 	}
 	if n := h.lost.Load(); n != 0 {
-		t.Errorf("%d entries are lost", n)
+		t.Errorf("%d entries are counted as lost", n)
 	}
 }
 
