@@ -255,13 +255,21 @@ func TestTheLossesAreSaidOnceAMinute(t *testing.T) {
 		if got := log.all(); len(got) != 1 || !strings.HasPrefix(got[0], "3 ") {
 			t.Errorf("logged %q, want the 3 lost entries in one line", got)
 		}
-		time.Sleep(time.Hour)
+		numbered(t, h, 3) // the losses before the report have no other report coming, so this one waits a minute too
+		time.Sleep(reportEvery - 1)
 		synctest.Wait()
-		numbered(t, h, 3)
-		time.Sleep(reportEvery)
+		if got := log.all(); len(got) != 1 {
+			t.Errorf("logged %q, want no second line within the minute", got)
+		}
+		time.Sleep(1)
 		synctest.Wait()
 		if got := log.all(); len(got) != 2 || !strings.HasPrefix(got[1], "1 ") {
 			t.Errorf("logged %q, want one more line, with the one entry lost since", got)
+		}
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if got := log.all(); len(got) != 2 {
+			t.Errorf("logged %q without a further loss", got)
 		}
 	})
 }
