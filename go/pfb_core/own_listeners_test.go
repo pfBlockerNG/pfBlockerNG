@@ -88,8 +88,7 @@ func startOwnCore(t *testing.T, pfbdns map[string]any, extra ...string) (*dnsHos
 	return startOwnCoreOn(t, upstream, freeDNSPort(t), pfbdns, extra...), upstream
 }
 
-// startOwnCoreOn is startOwnCore with plain DNS on port and Unbound's fake backend at upstream, which the caller starts before it picks
-// a port: the kernel could give the backend a port that is only picked.
+// startOwnCoreOn is startOwnCore with plain DNS on port and Unbound's fake backend at upstream.
 func startOwnCoreOn(t *testing.T, upstream string, port int, pfbdns map[string]any, extra ...string) *dnsHost {
 	t.Helper()
 	dir := scratchDir(t)
