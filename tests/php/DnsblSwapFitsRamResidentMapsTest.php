@@ -293,6 +293,42 @@ final class DnsblSwapFitsRamResidentMapsTest extends TestCase
 			'the manifest path is the only parameter');
 	}
 
+	/** @return array<string, array{0: string}> */
+	public static function unreadableInis(): array
+	{
+		return [
+			'an empty ini' => [''],
+			'an ini with no [MAIN] section' => ["; pfBlockerNG DNSBL Unbound python configuration file\n[noAAAA]\n0 = a.example,0\n"],
+		];
+	}
+
+	#[DataProvider('unreadableInis')]
+	public function testAnIniThatIsThereButHoldsNoSwitchesCannotBeMeasured(string $body): void
+	{
+		// The running module keeps the switches it read at start; an ini emptied since then says
+		// nothing about them, so the resident files it may still rebuild cannot be measured.
+		$this->publish(['a.txt' => self::text(self::names(10, 'n'))]);
+		file_put_contents($GLOBALS['pfb']['unbound_py_hsts'], self::text(['h0.example', 'h1.example', 'h2.example']));
+		file_put_contents($GLOBALS['pfb']['unbound_py_psl'], self::psl(['p0']));
+		file_put_contents($GLOBALS['pfb']['unbound_py_conf'], $body);
+		$this->assertNull(pfb_unbound_py_incoming_bytes($GLOBALS['pfb']['unbound_py_sources']));
+		// Unmeasured new lists are charged as the live set again: 2000 live entries take 4000.
+		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "2000\n");
+		$this->assertTrue($this->fitsWith(4000), 'the live set twice fits RAM for 4000');
+		$this->assertFalse($this->fitsWith(3999), 'the ten measured rows are not what is charged');
+	}
+
+	public function testAMissingIniStillMeansNoResidentMaps(): void
+	{
+		// The module starts with every switch off when its ini is not there.
+		$this->publish(['a.txt' => self::text(self::names(10, 'n'))]);
+		file_put_contents($GLOBALS['pfb']['unbound_py_hsts'], self::text(['h0.example', 'h1.example', 'h2.example']));
+		file_put_contents($GLOBALS['pfb']['unbound_py_psl'], self::psl(['p0']));
+		unlink($GLOBALS['pfb']['unbound_py_conf']);
+		$this->assertSame(10 * self::BYTES_PER_ENTRY, pfb_unbound_py_incoming_bytes($GLOBALS['pfb']['unbound_py_sources']),
+			'the ten rows only');
+	}
+
 	public function testAnAnchorRuleCarryingACosmeticMarkerIsChargedAsAPlainLine(): void
 	{
 		// The build drops any line holding an element-hiding marker, an anchored one included.
