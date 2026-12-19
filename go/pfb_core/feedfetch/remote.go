@@ -21,8 +21,8 @@ var errTooLarge = errors.New("download_too_large")
 
 // fetchHTTP is the former PHP pfb_download()'s cURL path: the connection is pinned to the vetted address, redirects are followed by
 // hand with every hop re-vetted and re-pinned (at most maxRedirects), credentials and the request's headers reach the
-// feed's origin only (scheme, host and port: #1919, #1953, #4983), and each hop gets three attempts with the body reset between
-// them. Only the final hop's body is kept in dst.
+// feed's origin only (scheme, host and port: #1919, #1953, #4983) or the same host's move from http to https, and each hop
+// gets three attempts with the body reset between them. Only the final hop's body is kept in dst.
 func (f *Fetcher) fetchHTTP(ctx context.Context, src *source, req Request, dst string, cond *validators) transfer {
 	out, err := os.Create(dst)
 	if err != nil {
@@ -53,8 +53,12 @@ func (f *Fetcher) fetchHTTP(ctx context.Context, src *source, req Request, dst s
 	current, scheme, host, port := src.path, src.scheme, src.host, src.port
 	chains := 0
 	flex := false
+	secure := false // a hop was https: no later http hop gets the credentials back
 	for hop := 0; ; hop++ {
-		onOrigin := strings.EqualFold(host, src.host) && scheme == src.scheme && port == src.port
+		secure = secure || scheme == "https"
+		upgraded := src.scheme == "http" && src.port == 80 && scheme == "https" && port == 443
+		onOrigin := strings.EqualFold(host, src.host) &&
+			(upgraded || scheme == src.scheme && port == src.port && (scheme == "https" || !secure))
 		headers := extra
 		if !onOrigin {
 			headers = offOrigin
@@ -109,6 +113,7 @@ func (f *Fetcher) fetchHTTP(ctx context.Context, src *source, req Request, dst s
 			case <-ctx.Done():
 			}
 			current, scheme, host, port, pin, hop = src.path, src.scheme, src.host, src.port, netip.Addr{}, -1
+			secure = false
 			continue
 		}
 		target, next, nextPin, reason := f.redirectTarget(ctx, location, current)
