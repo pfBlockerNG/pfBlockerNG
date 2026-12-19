@@ -15,7 +15,8 @@ use PHPUnit\Framework\TestCase;
  * alias dropped from the rules.
  *
  * With a member file missing and an alias file to keep, the alias file is kept, the alias stays registered, the table is
- * not replaced and the member list is not recorded. With no alias file at all there is nothing to keep, and the members
+ * not built from the member files that are left (an empty table is loaded from the kept alias file) and the member
+ * list is not recorded. With no alias file at all there is nothing to keep, and the members
  * that are present are published as before.
  *
  * The alias-build region runs extracted from the real source, up to the alias registration.
@@ -215,7 +216,10 @@ final class AliasMissingMemberFileReadTest extends TestCase
 		$out = $this->runRegion(NULL, [['feeda', 'Enabled'], ['feedb', 'Enabled']], $custom, $mirror, $crossList, $feedChanged);
 
 		$this->assertSame($mirror, $out['mirror'], 'the alias file is kept, not rebuilt from the member files that are left');
-		$this->assertSame([], $out['lists'], 'the table is not replaced from members that could not be read');
+		// An empty table is loaded from the kept alias file (the last applied set) by a full replace; a table with
+		// entries is left as it is. Neither is built from the member files that are left.
+		$this->assertSame($emptyTable ? [self::ALIAS] : [], $out['lists'], 'the table is not replaced from members that could not be read');
+		$this->assertSame($emptyTable ? [self::ALIAS => []] : [], $out['prev']);
 		$this->assertSame([self::ALIAS], $out['registered'], 'the alias stays registered, so its rules stay');
 		$this->assertArrayNotHasKey(self::ALIAS, $out['now'], 'the member list is not recorded as applied');
 	}

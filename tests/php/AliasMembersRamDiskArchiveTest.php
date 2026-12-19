@@ -328,7 +328,7 @@ final class AliasMembersRamDiskArchiveTest extends TestCase
 		$out = $this->runRegion(NULL, [['feeda', 'Enabled'], ['feedb', 'Enabled']], '', NULL);
 
 		$this->assertSame($applied, $out['mirror'], 'the restored alias file is not shortened or deleted');
-		$this->assertSame([], $out['lists'], 'the table is not replaced');
+		$this->assertSame($emptyTable ? [self::ALIAS] : [], $out['lists'], 'an empty table is loaded from the restored alias file; one with entries is left as it is');
 		$this->assertSame([self::ALIAS], $out['registered'], 'the alias keeps its rules');
 		$this->assertSame([self::ALIAS], $out['held']);
 		$this->assertFileExists($this->recordPath(), 'the record was restored by the boot');
