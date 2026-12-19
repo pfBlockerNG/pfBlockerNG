@@ -1248,6 +1248,68 @@ def test_delete_ipwhitelist_noop_paths_skip_config_write(
         helpers.php_eval(vm, f"@unlink({helpers._php_str(update_flag)}); echo 'OK';")
 
 
+def test_delete_ipwhitelist_drops_the_ip_from_the_alias_mirror_and_marks_pending(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """A Permit delete from Alerts leaves the live table and its mirror, and stays pending.
+
+    Given: a Permit v4 alias whose customlist, pf table and alias file (the table's mirror, which a filter reload
+    loads the table from) all hold ``192.0.2.160`` and ``192.0.2.161``, and nothing pending.
+    When: ``entry_delete=delete_ipwhitelist`` is posted for ``192.0.2.160``.
+    Then: the table and the alias file no longer hold it, both keep ``192.0.2.161``, and the change is pending for
+    the next update pass.
+    """
+    vm = smoke_vm
+    host, other = "192.0.2.160", "192.0.2.161"  # RFC 5737 TEST-NET-1 -- unused elsewhere in this module
+    aliasname = "Wl94"
+    table = f"pfB_{aliasname}_v4"
+    mirror = f"/var/db/aliastables/{table}.txt"
+    marker = "/usr/local/etc/pfb_pending_changes"
+    markers = (marker, f"{marker}.applied")
+
+    rowid = _free_list_rowid(vm, CFG_IPV4_LISTS)
+    base = f"{CFG_IPV4_LISTS}/{rowid}"
+    permit_row = {
+        "aliasname": aliasname,
+        "action": "Permit_Inbound",
+        "custom": helpers._b64_textarea([host, other]),
+    }
+    update_flag = f"{helpers.PFB_DBDIR}/permit/{aliasname}_custom_v4.update"
+    for path in markers:
+        vm.ssh(f"rm -f {path}.smk94; [ ! -e {path} ] || cp -p {path} {path}.smk94")
+
+    try:
+        setup_result = helpers.php_eval(
+            vm,
+            f"config_set_path({helpers._php_str(base)}, {helpers._php_kv_array(permit_row)});\n"
+            "write_config('pfBlockerNG smoke: seed a Permit alias for the mirror delete');\n"
+            "echo 'OK';",
+        )
+        assert setup_result.returncode == 0 and "OK" in setup_result.stdout, setup_result.stderr
+        seeded = vm.ssh(
+            f"pfctl -t {table} -T add {host} {other} && printf '%s\\n%s\\n' {host} {other} > {mirror}"
+            f" && printf seen > {marker} && printf seen > {marker}.applied"
+        )
+        assert seeded.returncode == 0, seeded.stderr
+
+        resp = _post_action(webui, {"entry_delete": "delete_ipwhitelist", "domain": host, "table": table})
+        assert not looks_like_login_page(resp.text), "delete_ipwhitelist POST returned the login form (session lost)"
+        assert "has been deleted" in resp.text, "the Permit delete did not report success"
+
+        members = helpers.pfctl_table_members(vm, table)
+        assert not helpers.member_present(members, host), f"the table still permits {host}: {members}"
+        assert helpers.member_present(members, other), f"the table lost {other}: {members}"
+        assert vm.ssh(f"cat {mirror}").stdout == f"{other}\n", "the alias file must drop the deleted IP, keep the rest"
+        pending = vm.ssh(f"cmp -s {marker} {marker}.applied").returncode != 0
+        assert pending, "the Permit delete must stay pending until an update pass rebuilds the alias"
+    finally:
+        _del_list_row(vm, CFG_IPV4_LISTS, rowid)
+        vm.ssh(f"pfctl -t {table} -T kill; rm -f {mirror} {update_flag}")
+        for path in markers:
+            vm.ssh(f"rm -f {path}; [ ! -e {path}.smk94 ] || mv -f {path}.smk94 {path}")
+
+
 # --------------------------------------------------------------------------- #
 # ip_remove (alerts.php:1490 -- ADR-53 parity, issue #1412): the temporary IP
 # Unlock/Re-Lock action. The retired handler deleted/added a SINGLE token

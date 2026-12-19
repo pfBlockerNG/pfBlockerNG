@@ -296,7 +296,7 @@ final class AliasMirrorPublishFailureTest extends TestCase
 			pfb_test_page_region(self::APPLY, '$canonical_set = pfb_canonical_alias_set($alias_ips);', '// When set is unchanged: aliasdir file is already correct; no reload needed.'),
 			[
 				'alias_ips' => "192.0.2.1\n192.0.2.2\n", 'alias_mirror' => $mirror, 'pfctlck' => '2', 'alias' => 'pfB_Test_v4',
-				'pfb_alias_prev_sets' => [], 'pfb_alias_lists' => [],
+				'pfb_alias_prev_sets' => [], 'pfb_alias_lists' => [], 'pfb_members_changed' => FALSE, 'pfb_alias_members_now' => [],
 			]
 		);
 	}

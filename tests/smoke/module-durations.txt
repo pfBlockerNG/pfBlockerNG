@@ -185,6 +185,8 @@ test_smoke_aggregate.py::test_aggregate_none_selected_is_noop 18.28
 test_smoke_aggregate.py::test_aggregate_permit_does_not_leak_into_deny 2.12
 test_smoke_aggregate.py::test_aggregate_post_hook_sees_fresh_table_and_changed_alias 4.57
 test_smoke_aggregate.py::test_aggregate_teardown_on_deselect 3.31
+test_smoke_alias_member_list.py 73.13
+test_smoke_alias_member_list.py::test_deleted_feed_leaves_its_alias 71.24
 test_smoke_alias_rename.py 12.80
 test_smoke_alias_rename.py::test_alias_rename_followup_leaves_unrelated_alias_unchanged 1.74
 test_smoke_alias_rename.py::test_alias_rename_followup_rewrites_addr_and_port_keys 1.72
