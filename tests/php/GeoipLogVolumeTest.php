@@ -76,7 +76,7 @@ final class GeoipLogVolumeTest extends TestCase
 		$logged = $this->errorLog();
 		$this->assertStringContainsString('Failed validation', $logged);
 		$this->assertLessThan(500, strlen($logged), 'the value must not be written in full');
-		$this->assertStringContainsString('4000 bytes', $logged);
+		$this->assertStringContainsString(str_repeat('!', 256) . ' ... (4000 bytes)', $logged, 'one format: the kept bytes, " ... ", then the real size');
 	}
 
 	/**
@@ -146,7 +146,7 @@ final class GeoipLogVolumeTest extends TestCase
 		$logged = $this->errorLog();
 		$this->assertStringContainsString($line, $logged, 'the rejection is logged');
 		$this->assertLessThan(900, strlen($logged), 'the values must not be written in full');
-		$this->assertStringContainsString('bytes)', $logged, 'a long value names its length');
+		$this->assertStringContainsString(' ... (', $logged, 'a long value names its length, in the one format');
 	}
 
 	/**

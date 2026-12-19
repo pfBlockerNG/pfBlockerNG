@@ -123,18 +123,21 @@ final class PfbParseFailLogTest extends TestCase
 		);
 	}
 
-	public function testOlineEmbeddedMidStringNewlineIsKept(): void
+	public function testOlineEmbeddedMidStringNewlineIsShownEscapedNotWritten(): void
 	{
 		$logfile = $this->mktemp('pfb_parsefail_midnl_');
 
 		pfb_parse_fail_log('TestFeed', 'line', "before\nafter", $logfile, 6);
 
 		$logged = $this->readFile($logfile);
+		// Only a TRAILING \r\n is stripped (above). A newline inside the value is kept as the text
+		// \x0A: written raw it would end the row and start a false one.
 		$this->assertStringContainsString(
-			"before\nafter,6\n",
+			'before\\x0Aafter,6' . "\n",
 			$logged,
-			"only a TRAILING \\r\\n on \$oline is stripped -- a mid-string embedded \\n must survive verbatim; got: {$logged}"
+			"a mid-string embedded newline must be shown escaped, one row per call; got: {$logged}"
 		);
+		$this->assertSame(1, substr_count($logged, "\n"), 'one call writes one row');
 	}
 
 	public function testUtf8LineIsPreservedRaw(): void
