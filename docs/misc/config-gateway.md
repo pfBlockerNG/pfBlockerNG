@@ -560,6 +560,8 @@ left untouched) and carrying **both** read and write adapter, value round-trips
 pair (plain string) or not present in `$data` passes through byte-identical; `writeSection()`
 never calls `write_config()`.
 
+A page save (`writeSection()`) throws `InvalidArgumentException` (nothing written) when `$data` carries a non-null, non-scalar value for an adapter-less registered key that differs from the stored value; an unchanged stored array re-saves fine. `writeSectionSystem()` (installer, migrations) does not refuse. Page callers build single values for these keys before the save, so none reaches the refusal; it stops a page that does not from storing a list.
+
 For adapter-bearing key, explicit `NULL` removes that key from section before
 section persisted; omitted key remains omitted. Matches single-key `write(NULL)`
 deletion. Plain registered scalars retain existing byte-preserving section behavior.
