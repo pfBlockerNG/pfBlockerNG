@@ -8471,11 +8471,65 @@ function pfb_alerts_exact_is_suffix(string $name, ?string $psl_file = NULL, ?boo
  * Whether $target, a CNAME target that PFB_FILTER_DOMAIN rejects, is still name text: ASCII letters, digits, '_', '-' and
  * '.', and valid UTF-8 letters, marks, numbers and symbols (plus the two joiners). Such a target still takes
  * pfb_alerts_exact_is_suffix(), so the Alerts page can name it: a single label is a whole public suffix, and a name with no
- * punycode form cannot be checked. Anything else is not a name; it is left out of the page.
+ * punycode form cannot be checked. Anything else is not a usable name (pfb_alerts_cname_target()).
  */
 function pfb_alerts_cname_is_name_text(string $target): bool
 {
 	return preg_match('/^(?:[a-zA-Z0-9_.\-]|[^\x00-\x7F\p{C}\p{Z}]|[\x{200C}\x{200D}])+$/u', $target) === 1;
+}
+
+/**
+ * A CNAME target as drill prints it ($presented, RFC 1035 presentation format: a byte outside printable ASCII as '\DDD', three
+ * decimal digits, and a special character as '\X'), read back as the name it is. Each label's escapes decode to its bytes. A
+ * Unicode name (valid UTF-8) is given in punycode, converted as PFB_FILTER_DOMAIN validates, the form the whitelist and the TLD
+ * Exclusion list hold once read; one with no punycode form stays Unicode, for the suffix check to name. Plain ASCII is unchanged.
+ *
+ * 'name' is NULL when the target is not a usable name: an escape is malformed, a label holds a '.' (escaped, or one the punycode
+ * conversion maps a Unicode full stop to), the bytes are not UTF-8, or the text is not name text (pfb_alerts_cname_is_name_text()).
+ * 'shown' is the form the page and the log name it by: its bytes, each one other than an ASCII letter, digit, '_' or '-' written
+ * as '\DDD', and its labels joined by '.'.
+ *
+ * @return array{name: ?string, shown: string}
+ */
+function pfb_alerts_cname_target(string $presented): array
+{
+	$labels = array('');
+	$length = strlen($presented);
+	for ($i = 0; $i < $length; $i++) {
+		$char = $presented[$i];
+		$last = count($labels) - 1;
+		if ($char === '.') {
+			$labels[] = '';
+		} elseif ($char !== '\\') {
+			$labels[$last] .= $char;
+		} elseif (preg_match('/\G[0-9]{3}/', $presented, $digits, 0, $i + 1) === 1 && (int) $digits[0] <= 255) {
+			$labels[$last] .= chr((int) $digits[0]);
+			$i += 3;
+		} elseif ($i + 1 < $length && !ctype_digit($presented[$i + 1])) {
+			$labels[$last] .= $presented[++$i];
+		} else {
+			$labels[$last] .= '\\';	// a malformed escape: kept as a byte, which is not name text
+		}
+	}
+
+	$shown = implode('.', array_map(static fn(string $label): string => (string) preg_replace_callback('/[^A-Za-z0-9_\-]/',
+		static fn(array $byte): string => sprintf('\\%03d', ord($byte[0])), $label), $labels));
+
+	// A '.' inside a label is not a separator, so the name it would read as is not this one. Name text is valid UTF-8.
+	$name = implode('.', $labels);
+	if (substr_count($name, '.') !== count($labels) - 1 || !pfb_alerts_cname_is_name_text($name)) {
+		return array('name' => NULL, 'shown' => $shown);
+	}
+	if (preg_match('/[^\x00-\x7F]/', $name)) {
+		$ascii = idn_to_ascii($name, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+		if (is_string($ascii) && $ascii !== '') {
+			if (substr_count($ascii, '.') !== count($labels) - 1) {
+				return array('name' => NULL, 'shown' => $shown);
+			}
+			$name = $ascii;
+		}
+	}
+	return array('name' => $name, 'shown' => $shown);
 }
 
 /**

@@ -298,4 +298,22 @@ final class AlertsExactSuffixTargetTest extends TestCase
 		$this->assertStringNotContainsString('\\195', $run['message']);
 		$this->assertStringContainsString('CNAME [ a\\046b.example ] for [ x.example.com ]', $run['log']);
 	}
+
+	/**
+	 * Given  a domain whose CNAME chain passes through name text that is not a valid name (a label longer than 63 bytes)
+	 *        and that is not a public suffix, then a valid target
+	 * When   the domain is whitelisted (either form) or excluded
+	 * Then   that target is not written and the page names it as not a usable name; the valid one is written
+	 */
+	#[DataProvider('dialogChoices')]
+	public function testNameTextThatIsNotAValidNameIsNamed(bool $exclude, bool $wildcard): void
+	{
+		$long = str_repeat('a', 64) . '.example.net';
+		$run = $this->post('x.example.com', $exclude, $wildcard, ["{$long}.", 'cdn.example.net.'], PfbToggle::On);
+
+		$named = $exclude ? ['x.example.com'] : ($wildcard ? ['.x.example.com'] : ['x.example.com', 'www.x.example.com']);
+		$this->assertSame(array_merge($named, ['cdn.example.net # CNAME for (x.example.com)']), $run['stored']);
+		$not = $exclude ? 'Not excluded' : 'Not whitelisted';
+		$this->assertStringContainsString("{$not}, not a usable name: [ {$long} ].", $run['message']);
+	}
 }

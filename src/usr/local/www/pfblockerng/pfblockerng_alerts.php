@@ -1046,6 +1046,7 @@ if (isset($_POST) && !empty($_POST)) {
 			$wl_listed	= array();
 			$wl_refused	= array();
 			$wl_unchecked	= array();
+			$wl_unusable	= array();
 			$wl_seen	= $wildcard ? array(".{$domain}" => TRUE) : array($domain => TRUE, "www.{$domain}" => TRUE);
 
 			if (pfb_alerts_whitelist_needs_write($clists['dnsblwhitelist']['data'], $domain, $wildcard)) {
@@ -1062,16 +1063,22 @@ if (isset($_POST) && !empty($_POST)) {
 
 			foreach ($cname_list as $cname) {
 
-				// Stored whitelist keys are lower case, so a target is compared, checked, named and written in lower case.
-				$cname = strtolower($cname);
-
-				// An invalid CNAME is never written. One that is still name text (a single label, or a name with no
-				// punycode form) takes the suffix check below, so the page names it as refused or not checked;
-				// anything else is left out.
-				$valid = !empty(pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom'));
-				if (!$valid && !pfb_alerts_cname_is_name_text($cname)) {
+				// drill prints the target with its bytes escaped: read it back as the name it is (a Unicode name in
+				// punycode). One that is not a usable name is never written; the page names it, escaped.
+				$target = pfb_alerts_cname_target($cname);
+				if ($target['name'] === NULL) {
+					pfb_logger("\npfblockerng_alerts: CNAME [ {$target['shown']} ] for [ {$domain} ] not whitelisted: it is not a usable name\n", 2);
+					$wl_unusable[] = $target['shown'];
 					continue;
 				}
+
+				// Stored whitelist keys are lower case, so a target is compared, checked, named and written in lower case.
+				$cname = strtolower($target['name']);
+
+				// An invalid CNAME is never written. One that is still name text (a single label, or a name with no
+				// punycode form) takes the suffix check below, so the page names it as refused or not checked; any
+				// other is named as not a usable name.
+				$valid = !empty(pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom'));
 				if ($valid && (isset($wl_seen[$cname]) || isset($wl_seen[".{$cname}"]))) {
 					continue;
 				}
@@ -1091,6 +1098,8 @@ if (isset($_POST) && !empty($_POST)) {
 					continue;
 				}
 				if (!$valid) {
+					pfb_logger("\npfblockerng_alerts: CNAME [ {$target['shown']} ] for [ {$domain} ] not whitelisted: it is not a usable name\n", 2);
+					$wl_unusable[] = $target['shown'];
 					continue;
 				}
 
@@ -1116,6 +1125,9 @@ if (isset($_POST) && !empty($_POST)) {
 			if (!empty($wl_unchecked)) {
 				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Not whitelisted, the Public Suffix List cannot be read: [ ')
 					. implode(' | ', $wl_unchecked) . ' ].';
+			}
+			if (!empty($wl_unusable)) {
+				$savemsg .= ($savemsg !== '' ? ' ' : '') . gettext('Not whitelisted, not a usable name: [ ') . implode(' | ', $wl_unusable) . ' ].';
 			}
 			if (!empty($wl_added)) {
 				$savemsg .= gettext(' You may need to flush your OS/Browser DNS Cache!');
@@ -1185,16 +1197,24 @@ if (isset($_POST) && !empty($_POST)) {
 			$exclude_lines	= array(!empty($descr) ? "{$domain} # {$descr}" : "{$domain}");
 			$ex_refused	= array();
 			$ex_unchecked	= array();
+			$ex_unusable	= array();
 
 			foreach ($cname_list as $cname) {
 
-				// An invalid CNAME is never written. One that is still name text (a single label, or a name with no
-				// punycode form) takes the suffix check below, so the page names it as refused or not checked;
-				// anything else is left out.
-				$valid = !empty(pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom'));
-				if (!$valid && !pfb_alerts_cname_is_name_text($cname)) {
+				// drill prints the target with its bytes escaped: read it back as the name it is (a Unicode name in
+				// punycode). One that is not a usable name is never written; the page names it, escaped.
+				$target = pfb_alerts_cname_target($cname);
+				if ($target['name'] === NULL) {
+					pfb_logger("\npfblockerng_alerts: CNAME [ {$target['shown']} ] for [ {$domain} ] not excluded: it is not a usable name\n", 2);
+					$ex_unusable[] = $target['shown'];
 					continue;
 				}
+				$cname = $target['name'];
+
+				// An invalid CNAME is never written. One that is still name text (a single label, or a name with no
+				// punycode form) takes the suffix check below, so the page names it as refused or not checked; any
+				// other is named as not a usable name.
+				$valid = !empty(pfb_filter($cname, PFB_FILTER_DOMAIN, 'alerts addwhitelistdom'));
 
 				// An exclusion entry for a public suffix turns TLD-wildcard blocking off for every name under it: a target
 				// that is itself a whole public suffix, or one that cannot be checked, is not written; say so.
@@ -1210,6 +1230,8 @@ if (isset($_POST) && !empty($_POST)) {
 					continue;
 				}
 				if (!$valid) {
+					pfb_logger("\npfblockerng_alerts: CNAME [ {$target['shown']} ] for [ {$domain} ] not excluded: it is not a usable name\n", 2);
+					$ex_unusable[] = $target['shown'];
 					continue;
 				}
 
@@ -1230,6 +1252,9 @@ if (isset($_POST) && !empty($_POST)) {
 			}
 			if (!empty($ex_unchecked)) {
 				$savemsg .= ' ' . gettext('Not excluded, the Public Suffix List cannot be read: [ ') . implode(' | ', $ex_unchecked) . ' ].';
+			}
+			if (!empty($ex_unusable)) {
+				$savemsg .= ' ' . gettext('Not excluded, not a usable name: [ ') . implode(' | ', $ex_unusable) . ' ].';
 			}
 
 			if (!isset($clists['tld_wildcard_exclusion']['data'][$domain])) {
