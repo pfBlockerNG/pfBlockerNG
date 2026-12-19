@@ -1425,9 +1425,11 @@ $infotxt .= '<dt>Credentials:</dt>
 			<dl class="dl-horizontal">
 				<dt>Source:</dt><dd>Write <code>{field}</code> after the host where the value of that field goes, for example <code>https://example.com/list?key={token}</code></dd>
 				<dt>Authentication:</dt><dd>How the feed logs in. Enter the names of the fields that hold the login or the token, not the values themselves.
-					<strong>None</strong>: the key goes in <strong>Source</strong> or <strong>Headers</strong>.
-					<strong>Basic auth</strong>: a user and a password.
-					<strong>Bearer token</strong>: sent as <code>Authorization: Bearer</code>.</dd>
+					<ul>
+						<li><strong>None</strong>: the key goes in <strong>Source</strong> or <strong>Headers</strong>.</li>
+						<li><strong>Basic auth</strong>: a user and a password.</li>
+						<li><strong>Bearer token</strong>: sent as <code>Authorization: Bearer</code>.</li>
+					</ul></dd>
 				<dt>Headers:</dt><dd>Any other request headers, separated by a bar with a space on each side, for example <code>X-Api-Key: {token} | X-List: full</code></dd>
 			</dl>
 			Use an <code>https://</code> source: <code>http://</code> sends the values unencrypted.
@@ -1890,26 +1892,22 @@ events.push(function() {
 // Issue #4983: the authentication and header columns show only beside a selected credential set, without one they are empty; each kind of
 // authentication shows its own fields
 events.push(function() {
-	function syncCredentials(select) {
-		var row = $(select).closest('.form-group');
+	function syncCredentials() {
+		var row = $(this).closest('.form-group');
+		var set = row.find('[id^=credential-]').val();
 		var auth = row.find('[id^=auth-]');
-		var cells = row.find('[id^=basic_user-], [id^=basic_password-], [id^=bearer-], [id^=headers-]');
-		if (select.value === '') {
+		if (set === '') {
 			auth.val('none');
-			cells.val('');
+			row.find('[id^=basic_], [id^=bearer-], [id^=headers-]').val('');
 		}
-		auth.add(cells).parent().toggle(select.value !== '');
+		row.find('[id^=auth-], [id^=headers-]').parent().toggle(set !== '');
 		row.find('[id^=basic_]').parent().toggle(auth.val() === 'basic');
 		row.find('[id^=bearer-]').parent().toggle(auth.val() === 'bearer');
 	}
-	$('#sourcedefinitions [id^=credential-]').each(function() { syncCredentials(this); });
-	$('#sourcedefinitions').on('change', '[id^=credential-]', function() { syncCredentials(this); });
-	$('#sourcedefinitions').on('change', '[id^=auth-]', function() { syncCredentials($(this).closest('.form-group').find('[id^=credential-]')[0]); });
+	$('#sourcedefinitions [id^=credential-]').each(syncCredentials);
+	$('#sourcedefinitions').on('change', '[id^=credential-], [id^=auth-]', syncCredentials);
 	$('#addrow').click(function() {	// after pfSense's add_row, which cloned the last row's selection
-		var added = $('#sourcedefinitions .repeatable').last().find('[id^=credential-]').val('');
-		if (added.length) {
-			syncCredentials(added[0]);
-		}
+		$('#sourcedefinitions .repeatable').last().find('[id^=credential-]').val('').each(syncCredentials);
 	});
 });
 <?php } ?>

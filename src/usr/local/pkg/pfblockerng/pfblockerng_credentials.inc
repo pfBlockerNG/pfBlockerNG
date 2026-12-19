@@ -419,7 +419,7 @@ function pfb_feed_posted_row(array $post, string $n): array {
 	if (in_array($row['auth'], ['none', 'bearer'], TRUE)) {
 		$row['basic_user'] = $row['basic_password'] = '';
 	}
-	if ($row['auth'] === 'bearer') {
+	if ($row['auth'] === 'bearer' && pfb_feed_headers_parse($row['headers']) !== NULL) {	// else it would hide the malformed line
 		$row['headers'] = "Authorization: Bearer {{$row['bearer']}}" . ($row['headers'] === '' ? '' : " | {$row['headers']}");
 	}
 	return $row;
