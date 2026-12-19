@@ -892,8 +892,8 @@ legitimate set, 6/6 homographs caught. Guards: the Go `TestAnalyzer*` tests and 
 ### Text is UTF-8 only, NUL fails closed
 
 Nothing guesses an encoding (issue #5053): `mb_detect_encoding()` with ISO-8859-1 in its list scored some valid UTF-8 names as
-Latin-1 and so produced another domain. `pfb_sanitize_text()` and `pfb_sanitize_text_area()` replace each byte that is
-not UTF-8 with `?`, so the text after them is valid UTF-8 and goes to `pfb_idn_to_ascii_wildcard()` as it is. Feed text is
+Latin-1 and so produced another domain. `pfb_sanitize_text()` and `pfb_sanitize_text_area()` replace each invalid
+UTF-8 sequence with `?`, so the text after them is valid UTF-8 and goes to `pfb_idn_to_ascii_wildcard()` as it is. Feed text is
 Core's (`go/pfb_core/feedparse`): a plain or hosts line whose name is not UTF-8 is a parse failure, and a feed line
 holding a NUL is dropped.
 
@@ -907,8 +907,8 @@ holding a NUL (`pfb_script_nul_error()`), name the offending lines and leave the
 dropping a line of a script would change what it does. New and Delete never write the posted buffer; they show the
 refusal only when their own action fails and the editor is shown again.
 
-`tests/php/MbEncodingCallSiteTest.php` pins the rule at source level: every `mb_detect_encoding()` call is strict with a
-literal list, and none is nested in `mb_convert_encoding()`.
+`tests/php/MbEncodingCallSiteTest.php` pins the rule at source level: every `mb_detect_encoding()` call is strict and may
+only ask whether text is ASCII.
 
 ### ADR-12 — update hooks (Starlark, shell, Python)
 

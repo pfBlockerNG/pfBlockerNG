@@ -297,9 +297,10 @@ def test_category_edit_custom_list_accepts_idn_row(
     NOT a persist-boundary sanitization test -- step 1 (the pfb_filter
     IDN/Unicode commit, same branch) already widened ``pfb_filter()``/the
     category-edit custom-list
-    validator to accept IDN/Unicode domains; this is already GREEN at red
-    time and stays green through commit 2 (the encode wiring never touches
-    this validator). It exists so #1723 pins BOTH halves of the "standardize
+    validator to accept IDN/Unicode domains; the first row was already
+    GREEN at red time and stays green through commit 2 (the encode wiring never
+    touches this validator); the second row was refused before #5053.
+    It exists so #1723 pins BOTH halves of the "standardize
     text fields" story with one live CI guard each.
 
     Given a free DNSBL rowid, saving a custom-list row whose label is a

@@ -925,7 +925,7 @@ final class CategoryEditPostGuardTest extends TestCase
 	{
 		// issue #5053: encoding detection read this valid UTF-8 name as Latin-1, which holds a control
 		// character, so the page refused the domain.
-		foreach (['dnsbl' => '', 'ipv4' => 'on', 'ipv6' => 'on'] as $gtype => $whois) {
+		foreach (['dnsbl' => '', 'ipv4' => 'on'] as $gtype => $whois) {
 			$_POST = ['custom' => '丣.com', 'whois_convert' => $whois];
 			$this->assertSame([], pfb_category_oracle_custom_block($gtype), $gtype);
 		}

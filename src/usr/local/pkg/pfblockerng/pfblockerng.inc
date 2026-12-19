@@ -9170,8 +9170,8 @@ function pfb_b64_text(?string $value): string {
 
 
 /**
- * Sanitize a single-line/scalar text field: converts legacy encodings to
- * UTF-8, strips every \p{C} character (Cc/Cf/Co/Cs/Cn -- includes CR/LF/TAB
+ * Sanitize a single-line/scalar text field: replaces invalid UTF-8
+ * with '?', strips every \p{C} character (Cc/Cf/Co/Cs/Cn -- includes CR/LF/TAB
  * and the BOM, since this contract is single-line), then trims (Unicode
  * whitespace \p{Z}/tab, then the ASCII trim() backstop). issue #1795: this
  * package has no use for Unicode format characters (ZWJ/ZWNJ/bidi marks)
@@ -9210,7 +9210,7 @@ function pfb_text_area_log_nul_rows(string $decoded): void {
 }
 
 /**
- * Sanitize a multi-line textarea blob: replaces bytes that are not UTF-8 with '?',
+ * Sanitize a multi-line textarea blob: replaces invalid UTF-8 with '?',
  * normalizes CRLF/CR/LF line endings to LF, strips every \p{C} character
  * (Cc/Cf/Co/Cs/Cn, plus the BOM) except \n/\t -- so VT/FF/NEL/ZWJ/etc. never
  * become row separators or survive as data (issue #1795) -- then
