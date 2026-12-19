@@ -353,7 +353,11 @@ func resolvePublicSuffix(name string, rules pslRules) (pslResolution, error) {
 	if err != nil {
 		return pslResolution{}, err
 	}
-	labels := strings.Split(normalized, ".")
+	return pslResolveLabels(strings.Split(normalized, "."), rules), nil
+}
+
+// pslResolveLabels is resolvePublicSuffix's resolution of a label list with no empty label; it does not normalize them.
+func pslResolveLabels(labels []string, rules pslRules) pslResolution {
 	icannSets, combinedSets := rules.index()
 	icannSuffix, publicSuffix := pslPrevailing(labels, icannSets, combinedSets)
 	suffixLabels := strings.Split(publicSuffix, ".")
@@ -366,7 +370,7 @@ func resolvePublicSuffix(name string, rules pslRules) (pslResolution, error) {
 		publicSuffix:      publicSuffix,
 		registrableDomain: registrable,
 		privateActive:     len(suffixLabels) > len(strings.Split(icannSuffix, ".")),
-	}, nil
+	}
 }
 
 // parsePslAuthority is the rules of a PSL authority's text: UTF-8 without NUL.
@@ -402,7 +406,13 @@ func tldWildcardClassify(domain string, rules pslRules, exclusion map[string]str
 	}
 	resolution, err := resolvePublicSuffix(domain, rules)
 	if err != nil {
-		return DNSBL_CLASS_DATA, domain
+		// A name the build accepted but the strict PSL normaliser refuses (an underscore, an IDNA label that fails its
+		// round trip) is matched as it stands, so Wildcard Blocking never quietly falls back to an exact name
+		labels := strings.Split(pysem.Lower(domain), ".")
+		if slices.Contains(labels, "") {
+			return DNSBL_CLASS_DATA, domain
+		}
+		resolution = pslResolveLabels(labels, rules)
 	}
 	suffix := resolution.icannSuffix
 	if includePrivate {

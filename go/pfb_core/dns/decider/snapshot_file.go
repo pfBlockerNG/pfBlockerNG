@@ -28,6 +28,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"sync/atomic"
 
 	"github.com/zeebo/xxh3"
@@ -580,7 +581,12 @@ func decodeSnapshot(path string) (*snapshot, error) {
 	}
 	for i, dst := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
 		for _, row := range hdr.Regex[i] {
-			re, err := regexp.Compile(row.Pattern)
+			// A file written before every served rule crossed newlines stores (?i): it serves as (?is), as a rule built now does
+			pattern := row.Pattern
+			if rest, old := strings.CutPrefix(pattern, "(?i)"); old {
+				pattern = "(?is)" + rest
+			}
+			re, err := regexp.Compile(pattern)
 			if err != nil {
 				return nil, fmt.Errorf("regex %s: %w", row.Name, err)
 			}

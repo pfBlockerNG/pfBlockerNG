@@ -10,6 +10,7 @@
 package dnswire
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -257,6 +258,12 @@ func NameFromRdata(rdata []byte) (string, error) {
 }
 
 func readLabels(data []byte, pos int) ([][]byte, int, error) {
+	labels, next, _, err := readLabelsHops(data, pos)
+	return labels, next, err
+}
+
+// readLabelsHops is readLabels, plus the count of compression pointers the name followed.
+func readLabelsHops(data []byte, pos int) ([][]byte, int, int, error) {
 	var labels [][]byte
 	wireLen := 1 // root octet
 	end := -1    // Python's None: no pointer followed yet
@@ -264,42 +271,42 @@ func readLabels(data []byte, pos int) ([][]byte, int, error) {
 	cur := pos
 	for {
 		if cur >= len(data) {
-			return nil, 0, &WireError{"truncated name"}
+			return nil, 0, 0, &WireError{"truncated name"}
 		}
 		octet := int(data[cur])
 		if octet == 0 {
 			if end != -1 {
-				return labels, end, nil
+				return labels, end, hops, nil
 			}
-			return labels, cur + 1, nil
+			return labels, cur + 1, hops, nil
 		}
 		if octet&0xC0 == 0xC0 {
 			if cur+1 >= len(data) {
-				return nil, 0, &WireError{"truncated compression pointer"}
+				return nil, 0, 0, &WireError{"truncated compression pointer"}
 			}
 			target := (octet&0x3F)<<8 | int(data[cur+1])
 			if end == -1 {
 				end = cur + 2
 			}
 			if target >= cur {
-				return nil, 0, &WireError{"compression pointer does not point backwards"}
+				return nil, 0, 0, &WireError{"compression pointer does not point backwards"}
 			}
 			hops++
 			if hops > _MAX_HOPS {
-				return nil, 0, &WireError{fmt.Sprintf("more than %d compression pointers in one name", _MAX_HOPS)}
+				return nil, 0, 0, &WireError{fmt.Sprintf("more than %d compression pointers in one name", _MAX_HOPS)}
 			}
 			cur = target
 			continue
 		}
 		if octet&0xC0 != 0 {
-			return nil, 0, &WireError{"reserved label type or label longer than 63 octets"}
+			return nil, 0, 0, &WireError{"reserved label type or label longer than 63 octets"}
 		}
 		if cur+1+octet > len(data) {
-			return nil, 0, &WireError{"truncated label"}
+			return nil, 0, 0, &WireError{"truncated label"}
 		}
 		wireLen += 1 + octet
 		if wireLen > _MAX_NAME {
-			return nil, 0, &WireError{fmt.Sprintf("name longer than %d octets", _MAX_NAME)}
+			return nil, 0, 0, &WireError{fmt.Sprintf("name longer than %d octets", _MAX_NAME)}
 		}
 		labels = append(labels, data[cur+1:cur+1+octet])
 		cur += 1 + octet
@@ -376,9 +383,10 @@ func Parse(data []byte) (*Message, error) {
 		section *[]RR
 		count   int
 	}{{&message.Answers, ancount}, {&message.Authority, nscount}, {&message.Additional, arcount}}
+	tails := map[int]nameTail{}
 	for _, s := range sections {
 		for range s.count {
-			labels, next, err := readLabels(data, pos)
+			owner, next, err := ownerName(data, pos, tails)
 			if err != nil {
 				return nil, err
 			}
@@ -398,11 +406,69 @@ func Parse(data []byte) (*Message, error) {
 			if err != nil {
 				return nil, err
 			}
-			*s.section = append(*s.section, RR{LabelsToText(labels), rtype, rclass, ttl, rdata})
+			*s.section = append(*s.section, RR{owner, rtype, rclass, ttl, rdata})
 			pos += rdlength
 		}
 	}
 	return message, nil
+}
+
+// nameTail is the name a compression pointer target reads as: its text, its labels' octets (the root's not counted) and the
+// pointers it follows.
+type nameTail struct {
+	text       string
+	wire, hops int
+}
+
+// ownerName is a record owner's text and the offset after it, as readLabels and LabelsToText give them. The name a pointer
+// target reads as is decoded once per reply and kept in tails, so records whose owners share a long compressed tail do not
+// cost records x labels. The kept tail is used only when the whole name stays within the length and pointer limits and
+// the pointer points backwards; anything else is decoded in full, so an error is readLabels' own.
+func ownerName(data []byte, pos int, tails map[int]nameTail) (string, int, error) {
+	var prefix [][]byte
+	wire := 0
+	for cur := pos; cur < len(data); {
+		octet := int(data[cur])
+		if octet&0xC0 == 0xC0 && cur+1 < len(data) {
+			target := (octet&0x3F)<<8 | int(data[cur+1])
+			if target >= cur {
+				break
+			}
+			tail, seen := tails[target]
+			if !seen {
+				labels, _, hops, err := readLabelsHops(data, target)
+				if err != nil {
+					break
+				}
+				tail = nameTail{"", 0, hops}
+				if len(labels) > 0 {
+					tail.text = LabelsToText(labels)
+				}
+				for _, label := range labels {
+					tail.wire += 1 + len(label)
+				}
+				tails[target] = tail
+			}
+			if 1+wire+tail.wire > _MAX_NAME || 1+tail.hops > _MAX_HOPS {
+				break
+			}
+			if len(prefix) == 0 {
+				return cmp.Or(tail.text, "."), cur + 2, nil
+			}
+			return LabelsToText(prefix) + tail.text, cur + 2, nil
+		}
+		if octet == 0 || octet&0xC0 != 0 || cur+1+octet > len(data) {
+			break
+		}
+		wire += 1 + octet
+		prefix = append(prefix, data[cur+1:cur+1+octet])
+		cur += 1 + octet
+	}
+	labels, next, err := readLabels(data, pos)
+	if err != nil {
+		return "", 0, err
+	}
+	return LabelsToText(labels), next, nil
 }
 
 // errStructH is the struct.error Python raises when a count or length does not fit a 16-bit wire field.
