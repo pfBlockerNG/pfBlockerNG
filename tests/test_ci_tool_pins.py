@@ -484,21 +484,35 @@ def test_the_nightly_scan_then_starts_release_4_0s_own_scan_and_waits_for_it() -
     )
 
 
-def _wait_for_release_4_0_scan(tmp_path: Path, runs: str, watch_status: int) -> tuple[int, list[str]]:
-    """Run the release-4-0 job's step as the runner would (bash -eo pipefail), with a `gh` double that logs its calls,
-    lists RUNS (JSON) for `gh run list` and exits WATCH_STATUS from `gh run watch`; `sleep` does nothing."""
+def _wait_for_release_4_0_scan(
+    tmp_path: Path, before: list[dict[str, Any]], after: list[dict[str, Any]], watch_status: int, dispatch_out: str = ""
+) -> tuple[int, list[str]]:
+    """Run the release-4-0 job's step as the runner would (bash -eo pipefail), with a `gh` double that logs its calls.
+    `gh run list` lists BEFORE until `gh workflow run` was called, AFTER from then on, keeping only the runs whose
+    actor is the one `--user` names; `gh workflow run` prints DISPATCH_OUT; `gh run watch` exits WATCH_STATUS; `sleep`
+    does nothing. Every run's createdAt is long past, so a step that compares times with its own clock finds nothing."""
     (step,) = [step for step in _release_4_0_job()["steps"] if "gh workflow run" in str(step.get("run", ""))]
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "gh.log"
-    (tmp_path / "runs.json").write_text(runs, encoding="utf-8")
+    for name, runs in (("before", before), ("after", after)):
+        dated = [{**run, "createdAt": "2000-01-01T00:00:00Z"} for run in runs]
+        (tmp_path / f"{name}.json").write_text(json.dumps(dated), encoding="utf-8")
+    (tmp_path / "dispatch_out").write_text(dispatch_out, encoding="utf-8")
     (bin_dir / "gh").write_text(
-        "#!/bin/sh\n"
-        f'printf "%s\\n" "$*" >> "{log}"\n'
-        'case "$1 $2" in\n'
-        f'  "run list") cat "{tmp_path}/runs.json" ;;\n'
-        f'  "run watch") exit {watch_status} ;;\n'
-        "esac\n",
+        f"""#!/bin/sh
+printf '%s\\n' "$*" >> "{log}"
+user=""
+prev=""
+for arg; do [ "$prev" = --user ] && user=$arg; prev=$arg; done
+case "$1 $2" in
+  "workflow run") true > "{tmp_path}/dispatched"; cat "{tmp_path}/dispatch_out" ;;
+  "run list")
+    if [ -e "{tmp_path}/dispatched" ]; then runs="{tmp_path}/after.json"; else runs="{tmp_path}/before.json"; fi
+    jq --arg user "$user" '[.[] | select($user == "" or .actor == $user) | del(.actor)]' "$runs" ;;
+  "run watch") exit {watch_status} ;;
+esac
+""",
         encoding="utf-8",
     )
     (bin_dir / "sleep").write_text("#!/bin/sh\n", encoding="utf-8")
@@ -517,39 +531,61 @@ def _wait_for_release_4_0_scan(tmp_path: Path, runs: str, watch_status: int) -> 
     return proc.returncode, calls
 
 
-# An older dispatched run (before the step started), the run the step started, and a later one somebody else started.
-_RELEASE_RUNS = json.dumps(
-    [
-        {"databaseId": 11, "createdAt": "2000-01-01T00:00:00Z"},
-        {"databaseId": 33, "createdAt": "2999-06-01T00:00:00Z"},
-        {"databaseId": 22, "createdAt": "2999-01-01T00:00:00Z"},
-    ]
-)
+_BOT = "github-actions[bot]"
+# Before the dispatch: an earlier nightly's run and a run a person started.
+_RUNS_BEFORE = [{"databaseId": 11, "actor": _BOT}, {"databaseId": 15, "actor": "someone"}]
+# After it: a person's run started in the gap, the run the step started (22), and a later one (33).
+_RUNS_AFTER = [*_RUNS_BEFORE, {"databaseId": 33, "actor": _BOT}, {"databaseId": 18, "actor": "someone"}]
+_RUNS_AFTER.append({"databaseId": 22, "actor": _BOT})
+
+
+def _watched(calls: list[str]) -> list[str]:
+    return [call for call in calls if call.startswith("run watch ")]
 
 
 @pytest.mark.parametrize(("watch_status", "fails"), [(1, True), (0, False)])
 def test_the_nightly_fails_with_the_release_4_0_scan_it_started(tmp_path: Path, watch_status: int, fails: bool) -> None:
-    status, calls = _wait_for_release_4_0_scan(tmp_path, _RELEASE_RUNS, watch_status)
+    """The step watches the first run the nightly's own token dispatched after the newest one it saw before the
+    dispatch: not a person's run started in the gap, not a later one, and with no clock comparison (a runner clock
+    ahead of GitHub's would otherwise miss the run)."""
+    status, calls = _wait_for_release_4_0_scan(tmp_path, _RUNS_BEFORE, _RUNS_AFTER, watch_status)
 
     assert (status != 0) == fails, (status, calls)
-    assert calls[0] == "workflow run govulncheck.yml --repo o/r --ref release/4.0", calls
-    (watch,) = [call for call in calls if call.startswith("run watch ")]
-    assert watch.split()[2] == "22", f"the step must watch the first run started after it, not {watch}"
+    (dispatch,) = [index for index, call in enumerate(calls) if call.startswith("workflow run ")]
+    assert calls[dispatch] == "workflow run govulncheck.yml --repo o/r --ref release/4.0", calls
+    assert any(call.startswith("run list ") for call in calls[:dispatch]), f"no lookup before the dispatch: {calls}"
+    (watch,) = _watched(calls)
+    assert watch.split()[2] == "22", f"the step must watch the run it started, not {watch}"
     assert "--exit-status" in watch.split(), watch
-    (listed,) = {call for call in calls if call.startswith("run list ")}
-    for want in ("--workflow govulncheck.yml", "--branch release/4.0", "--event workflow_dispatch"):
-        assert want in listed, f"{want} missing from {listed}"
+    for listed in {call for call in calls if call.startswith("run list ")}:
+        for want in (
+            "--workflow govulncheck.yml",
+            "--branch release/4.0",
+            "--event workflow_dispatch",
+            f"--user {_BOT}",
+        ):
+            assert want in listed, f"{want} missing from {listed}"
+
+
+def test_the_nightly_watches_the_run_gh_workflow_run_names(tmp_path: Path) -> None:
+    status, calls = _wait_for_release_4_0_scan(
+        tmp_path, _RUNS_BEFORE, _RUNS_AFTER, 0, dispatch_out="https://github.com/o/r/actions/runs/44\n"
+    )
+
+    assert status == 0, calls
+    (watch,) = _watched(calls)
+    assert watch.split()[2] == "44", watch
 
 
 def test_the_nightly_fails_when_the_release_4_0_run_never_appears(tmp_path: Path) -> None:
     status, calls = _wait_for_release_4_0_scan(
-        tmp_path, json.dumps([{"databaseId": 11, "createdAt": "2000-01-01T00:00:00Z"}]), 0
+        tmp_path, _RUNS_BEFORE, [*_RUNS_BEFORE, {"databaseId": 18, "actor": "x"}], 0
     )
 
     assert status != 0, calls
-    assert not [call for call in calls if call.startswith("run watch ")], calls
+    assert not _watched(calls), calls
     lookups = [call for call in calls if call.startswith("run list ")]
-    assert 1 < len(lookups) <= 60, f"the lookup must retry a bounded number of times: {len(lookups)}"
+    assert 2 < len(lookups) <= 61, f"the lookup must retry a bounded number of times: {len(lookups)}"
 
 
 def test_the_scan_runs_the_shipped_freebsd_builds_and_its_canary_must_fail_first() -> None:
