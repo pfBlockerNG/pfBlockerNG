@@ -76,13 +76,12 @@ per-feed state (CSV detection, reverse format, the hpHosts end marker) carried b
   `custom` (bool: a user list), `suppression` (bool: the global Suppression setting, `$pfb['supp']`).
 - `lines`: non-empty; each `{"line" | "line_hex", "expect", optional "old_expect", optional "appliance"}`, the line as
   `fgets()` returns it (its `\n` included). `old_expect` has the shape of `expect` and is present only where Core differs from
-  the old path on purpose (never equal to `expect`): the Go runner asserts `expect`, the PHP runner `old_expect`, the smoke
-  replay `old_expect` too. `"appliance": true` (only ever `true`): the old path's expectation (`old_expect` when present) is the
-  pfSense appliance's result, which the PHP runner's host may not reproduce (the appliance's `is_ipaddrv6` is Net_IPv6, its
-  ICU does transitional UTS46, its PCRE2/ICU classify U+180E differently); the PHP runner replays the line in its own test and
-  skips it where the host differs, the Go runner always asserts `expect`.
+  the old path on purpose (never equal to `expect`): the Go runner asserts `expect` and only checks
+  the shape of `old_expect`, whose PHP runner is gone. `"appliance": true` (only ever `true`): the old path's expectation (`old_expect` when present) is the
+  pfSense appliance's result, which a PHP run on another host may not give (the appliance's `is_ipaddrv6` is Net_IPv6, its
+  ICU does transitional UTS46, its PCRE2/ICU classify U+180E differently).
   `expect` is `{"rows", "ip4", "ip6", "fail", "scheme_skipped", "stop"}` for this line alone:
-  - `rows`: the NDJSON rows written, each `["d" | "a", text]` (domain or verbatim ABP rule); `text` is what the row
+  - `rows`: the NDJSON rows written, each `["d" | "a", text]` (domain or ABP rule); `text` is what the row
     carries after the writer's invalid-UTF-8 substitution (U+FFFD), so it is always valid UTF-8.
   - `ip4`, `ip6`: the entries appended to the feed's IPv4 / IPv6 lists, before the feed's de-duplication.
   - `fail`: the `line` field of each parse-failure record (`pfb_parse_fail_log()`) written for this line; `"null"` is
@@ -95,7 +94,7 @@ per-feed state (CSV detection, reverse format, the hpHosts end marker) carried b
   `go/pfb_core/dns/decider/pfb_unbound_psl.go`: `MapForLookup`, `BidiRule`, `StrictDomainName(false)`,
   `CheckHyphens(false)`, `VerifyDNSLength(true)`; UTS #46 non-transitional), not a port of ICU's default
   `idn_to_ascii()`. The Unicode tables come from the pinned x/net and the Go toolchain (go1.27 selects Unicode 17). The `old_expect`
-  lines are where the two differ:
+  lines without another sign-off are where the two differ:
   - ZWNJ/ZWJ: the appliance's transitional ICU drops them (`ab.com`), the profile rejects the label.
   - Hyphens: ICU rejects a leading or trailing hyphen and `--` at positions 3 and 4 of a label, the profile converts it.
   - Bidi: the profile applies the RFC 5893 rule (`אa.com` fails), ICU's default does not.
@@ -107,10 +106,16 @@ per-feed state (CSV detection, reverse format, the hpHosts end marker) carried b
   A trailing root dot is not a divergence: ICU accepts it and Core strips one before converting and puts it back. Sharp s and
   final sigma (`idn_uts46`) are the non-transitional answers; the appliance's transitional ICU probably answers `ss` and `σ`,
   which no replay confirmed before the old path was removed; Core's answer does not depend on the appliance.
+- Owner sign-off (2026-12-19, #5053): a domain on a plain or hosts line is UTF-8 or, outside
+  an Adblock feed (which skips a line that does not convert), a parse failure. The old path picked UTF-8,
+  ASCII or ISO-8859-1 by `mb_detect_encoding()`'s scoring, which also read valid UTF-8 as Latin-1 and so named another domain.
 - Owner sign-off (2026-12-07, #4468): a line led by `#` is never staged as an ABP row (the old path's row is its
   `old_expect`), so a non-Adblock feed's `### Append critical updates below` now stops the feed.
 - Owner sign-off (2026-12-07, #4469): Core collects no unspecified IPv6 address (`::`, `[::]`, `0:0:0:0:0:0:0:0`), as it
   collects no `0.0.0.0`; the old path collected it (`old_expect`). Loopback (`::1`, `127.0.0.0/8`) is still collected.
+- Owner sign-off (2026-12-19, #4089): the Unicode host of a `||host`, `@@||host` or `.host^` rule is staged as punycode, as the
+  decider takes ASCII names only. The old path (`old_expect`) staged a `||` rule as written, which the decider dropped, and
+  failed a `.host^` line as a domain. Valid UTF-8 only: a host in another encoding is not converted.
 - Known limits of the ABP regex-IP gate (RE2 stands in for PCRE): a possessive quantifier (`*+`, `++`) in an octet pattern
   is refused by Core and accepted by PCRE; `{,n}` is read as `{0,n}`, which is PCRE2 >= 10.43 (probed on 10.46); an older
   PCRE2 may read it differently.

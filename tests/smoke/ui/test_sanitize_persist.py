@@ -292,14 +292,15 @@ def test_category_edit_custom_list_accepts_idn_row(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """A Unicode-label custom-list row saves cleanly (live pin of step 1's IDN change).
+    """Unicode-label custom-list rows save cleanly (live pin of step 1's IDN change).
 
     NOT a persist-boundary sanitization test -- step 1 (the pfb_filter
     IDN/Unicode commit, same branch) already widened ``pfb_filter()``/the
     category-edit custom-list
-    validator to accept IDN/Unicode domains; this is already GREEN at red
-    time and stays green through commit 2 (the encode wiring never touches
-    this validator). It exists so #1723 pins BOTH halves of the "standardize
+    validator to accept IDN/Unicode domains; the first row was already
+    GREEN at red time and stays green through commit 2 (the encode wiring never
+    touches this validator); the second row was refused before #5053.
+    It exists so #1723 pins BOTH halves of the "standardize
     text fields" story with one live CI guard each.
 
     Given a free DNSBL rowid, saving a custom-list row whose label is a
@@ -313,7 +314,8 @@ def test_category_edit_custom_list_accepts_idn_row(
     rowid = tce._free_rowid(vm, tce.CFG_DNSBL)
     base = f"{tce.CFG_DNSBL}/{rowid}"
     aliasname = "smokeidnrow"
-    custom_row = "bü" + helpers.unique_domain("pfbidn")
+    # The second name is valid UTF-8 that encoding detection read as Latin-1, so the page refused it (#5053).
+    custom_row = "bü" + helpers.unique_domain("pfbidn") + "\n丣." + helpers.unique_domain("pfbidn")
     try:
         assert helpers.config_get(vm, f"{base}/aliasname") == "", f"rowid {rowid} not free (aliasname already set)"
 
@@ -326,9 +328,9 @@ def test_category_edit_custom_list_accepts_idn_row(
             "IDN custom-list row aborted the whole save (aliasname did not persist) -- "
             "the custom-list validator rejected the Unicode label"
         )
-        # The single-line row carries no CR/LF/control chars/trailing whitespace, so
+        # The rows carry no CR/control chars/trailing whitespace, so
         # pfb_text_area_encode()'s pfb_sanitize_text_area() pass is a no-op -- the
-        # decoded persisted value must equal the typed row exactly, not merely be
+        # decoded persisted value must equal the typed rows exactly, not merely be
         # non-empty.
         assert _decoded(helpers.config_get(vm, f"{base}/custom")) == custom_row, (
             f"IDN custom-list row: 'custom' field does not match the typed row, "

@@ -1824,18 +1824,6 @@ function pfb_idn_to_ascii_wildcard(string $host): string {
 }
 
 
-// Convert untrusted text to UTF-8 from the fixed encoding allow-list.
-// NULL (caller skips the item) on an embedded NUL byte or when no listed encoding matches.
-function pfb_to_utf8(string $s): ?string {
-	if (str_contains($s, "\0")) {
-		return NULL;
-	}
-	$enc = mb_detect_encoding($s, 'UTF-8, ASCII, ISO-8859-1', TRUE);
-	return $enc === FALSE ? NULL : mb_convert_encoding($s, 'UTF-8', $enc);
-}
-
-
-
 /**
  * The folders a file:// feed may sit directly in (issue #3975): the fixed ones, then the real path of the database folder when it
  * resolves. pfb_core_service() tells the Outpost these folders by flag, and its localfeed job holds a local feed's real path to
@@ -9182,8 +9170,8 @@ function pfb_b64_text(?string $value): string {
 
 
 /**
- * Sanitize a single-line/scalar text field: converts legacy encodings to
- * UTF-8, strips every \p{C} character (Cc/Cf/Co/Cs/Cn -- includes CR/LF/TAB
+ * Sanitize a single-line/scalar text field: replaces invalid UTF-8
+ * with '?', strips every \p{C} character (Cc/Cf/Co/Cs/Cn -- includes CR/LF/TAB
  * and the BOM, since this contract is single-line), then trims (Unicode
  * whitespace \p{Z}/tab, then the ASCII trim() backstop). issue #1795: this
  * package has no use for Unicode format characters (ZWJ/ZWNJ/bidi marks)
@@ -9222,7 +9210,7 @@ function pfb_text_area_log_nul_rows(string $decoded): void {
 }
 
 /**
- * Sanitize a multi-line textarea blob: converts legacy encodings to UTF-8,
+ * Sanitize a multi-line textarea blob: replaces invalid UTF-8 with '?',
  * normalizes CRLF/CR/LF line endings to LF, strips every \p{C} character
  * (Cc/Cf/Co/Cs/Cn, plus the BOM) except \n/\t -- so VT/FF/NEL/ZWJ/etc. never
  * become row separators or survive as data (issue #1795) -- then
@@ -9241,13 +9229,13 @@ function pfb_text_area_log_nul_rows(string $decoded): void {
  */
 function pfb_sanitize_text_area(string $text): string {
 	// An embedded NUL is never typed text: drop that whole row (fail closed) instead of stripping
-	// it. NUL/CR/LF are single bytes in UTF-8 and Latin-1, so the byte-level split precedes conversion.
+	// it. NUL/CR/LF are single bytes in UTF-8, so the byte-level split precedes the scrub below.
 	if (str_contains($text, "\0")) {
 		$text = implode("\n", array_filter(preg_split('/\r\n|\r|\n/', $text),
 			static fn (string $row): bool => !str_contains($row, "\0")));
 	}
 	if (!mb_check_encoding($text, 'UTF-8')) {
-		$text = pfb_to_utf8($text) ?? mb_convert_encoding($text, 'UTF-8', 'UTF-8');
+		$text = mb_convert_encoding($text, 'UTF-8', 'UTF-8');
 	}
 	$text = str_replace(array("\r\n", "\r"), "\n", $text);
 	$text = pfb_preg_replace_safe('/[^\P{C}\t\n]+/u', '', $text);
@@ -9285,8 +9273,6 @@ function pfb_text_area_decode($text, $mode=FALSE, $type=TRUE, $idn=FALSE) {
 			if (!str_starts_with($trimmed_line, '#') && ($trimmed_line !== '')) {
 				if ($idn && !ctype_print($line)) {
 					$line_old = $line;
-					// Convert encodings to UTF-8
-					$line = pfb_to_utf8($line) ?? '';
 					if (strpos($line, '#') !== FALSE) {
 						$tmpline = preg_split('/(?=#)/', $line);
 						$tmpline[0] = pfb_idn_to_ascii_wildcard($tmpline[0]);

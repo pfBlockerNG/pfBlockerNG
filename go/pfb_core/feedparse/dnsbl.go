@@ -15,7 +15,7 @@ type DNSBLConfig struct {
 	ICANN                        *ICANNTLDs
 }
 
-// DNSBLRow is a row of the staged feed: a domain, or a verbatim ABP rule for the decider.
+// DNSBLRow is a row of the staged feed: a domain, or an ABP rule for the decider, verbatim but for a Unicode host.
 type DNSBLRow struct {
 	ABP  bool
 	Text string
@@ -135,8 +135,10 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 		}
 	}
 
-	// Any self-identifying ABP shape is staged verbatim, except a '#'-led one: a banner or a generic element-hiding rule the
-	// decider ignores and the store refuses (issue #4468).
+	line = abpHostToASCII(line, &out)
+
+	// Any self-identifying ABP shape is staged without further change, except a '#'-led one: a banner or a generic element-hiding rule
+	// the decider ignores and the store refuses (issue #4468).
 	if !strings.HasPrefix(line, "#") && isABPRuleLine(line) {
 		out.Rows = []DNSBLRow{{ABP: true, Text: rowText(line)}}
 		return out
@@ -238,15 +240,15 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 		return out
 	}
 
-	// Unicode domains become punycode, after the encoding is settled.
+	// Unicode domains become punycode. Feeds are UTF-8: a name that is not valid UTF-8 does not convert and fails (issue #5053).
 	if !phpEmpty(line) && !ctypePrint(line) {
-		utf8 := mbConvertToUTF8(line)
-		line = idnToASCIIWildcard(utf8)
+		before := line
+		line = idnToASCIIWildcard(before)
 		if phpEmpty(line) {
 			p.fail(&out, "")
 			return out
 		}
-		out.Messages = append(out.Messages, "\n  IDN converted: [ "+utf8+" ]\t [ "+line+" ]")
+		out.Messages = append(out.Messages, "\n  IDN converted: [ "+before+" ]\t [ "+line+" ]")
 	}
 
 	line = strings.Trim(line, ".")

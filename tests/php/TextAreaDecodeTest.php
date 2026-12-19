@@ -262,4 +262,16 @@ final class TextAreaDecodeTest extends TestCase
 	{
 		$this->assertSame("a.com\nc.com\n", pfb_text_area_decode(self::rawEnc("a.com\nb\0ad.com\nc.com")));
 	}
+
+	public function testIdnRowIsReadAsUtf8Only(): void
+	{
+		// issue #5053: encoding detection scored these valid UTF-8 names as Latin-1 and stored another domain.
+		self::underCLocale(function (): void {
+			$in = self::enc('ġ.com', '妳.com # note', '丣.com');
+			$this->assertSame(
+				['xn--vea.com', 'xn--pws.com', 'xn--4hq.com'],
+				pfb_text_area_decode($in, true, false, true)
+			);
+		});
+	}
 }

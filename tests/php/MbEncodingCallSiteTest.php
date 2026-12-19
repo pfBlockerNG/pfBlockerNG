@@ -5,11 +5,10 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 /**
- * Source-level guard for the mbstring call sites. Strict detection and the
- * fixed allow-list change nothing observable (ISO-8859-1 accepts every byte
- * string), so the only regression a behavioural test could see is none: the
- * rule is pinned structurally, with the tokenizer (a comment may name the
- * function, so grep would false-positive).
+ * Source-level guard for the mbstring call sites: text is UTF-8 only, so no
+ * call chooses between encodings (issue #5053). Pinned
+ * with the tokenizer (a comment may name the function, so grep would
+ * false-positive).
  */
 final class MbEncodingCallSiteTest extends TestCase
 {
@@ -89,25 +88,14 @@ final class MbEncodingCallSiteTest extends TestCase
 		$this->assertSame([], $bad, 'mb_detect_encoding() without strict=TRUE');
 	}
 
-	public function testNoInlineDetectThenConvert(): void
-	{
-		$bad = [];
-		foreach (self::calls('mb_convert_encoding') as $c) {
-			if (str_contains(implode(',', $c['args']), 'mb_detect_encoding(')) {
-				$bad[] = "{$c['file']}:{$c['line']}";
-			}
-		}
-		$this->assertSame([], $bad, 'inline detect-then-convert; use pfb_to_utf8()');
-	}
-
-	public function testEncodingAllowListIsFixed(): void
+	public function testDetectionOnlyAsksWhetherTextIsAscii(): void
 	{
 		$bad = [];
 		foreach (self::calls('mb_detect_encoding') as $c) {
-			if (!preg_match('/^([\'"])[A-Za-z0-9, -]+\1$/', $c['args'][1] ?? '')) {
+			if (trim($c['args'][1] ?? '', '\'"') !== 'ASCII') {
 				$bad[] = "{$c['file']}:{$c['line']}";
 			}
 		}
-		$this->assertSame([], $bad, 'encoding list must be a string literal');
+		$this->assertSame([], $bad, 'mb_detect_encoding() choosing between encodings; text is UTF-8 only');
 	}
 }

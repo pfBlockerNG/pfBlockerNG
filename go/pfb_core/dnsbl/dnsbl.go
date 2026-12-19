@@ -6,7 +6,7 @@
 //	dnsbl/manifest     JSON Lines: one config row; one whitelist, unlock, lock, tld_blacklist or tld_exclusion row per entry;
 //	                   one feed row per feed (position, attributes, and its body's resource, generation, digest and
 //	                   entries); one member row per other body. Metadata: the per-group entry counts.
-//	dnsbl/feed-<name>  plain text: the feed's rows, each a domain or a verbatim ABP rule, as a .raw file holds them.
+//	dnsbl/feed-<name>  plain text: the feed's rows, each a domain or an ABP rule, as a .raw file holds them.
 //	dnsbl/top1m        plain text: the TOP1M whitelist, one domain per line.
 //	dnsbl/safesearch   JSON Lines: {"host", "a", "aaaa", "v4", "v6"}, v4 and v6 only on a CNAME row.
 //	dnsbl/psl          JSON Lines: {"section": "icann" or "private", "rule"}.
@@ -55,7 +55,7 @@ type Feed struct {
 	Provenance string   // "user" for a Custom_List; anything else is "feed"
 	Mode       string   // "permit" for a permit feed; anything else is "deny"
 	Top1m      bool     // the group's "TOP1M Whitelist" box
-	Rows       []string // domains and verbatim ABP rules, in any order; Publish filters and sorts them in place
+	Rows       []string // domains and ABP rules, in any order; Publish filters and sorts them in place
 }
 
 // SafeSearch is one row of the SafeSearch table: an A and AAAA rewrite, or a CNAME redirect with its baked addresses.

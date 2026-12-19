@@ -208,14 +208,11 @@ final class PfbSanitizeTextTest extends TestCase
 		$this->assertSame("café\n日本語\n🎉", pfb_sanitize_text_area("café\n日本語\n🎉"));
 	}
 
-	public function testSanitizeTextAreaConvertsInvalidUtf8FromIso88591(): void
+	public function testSanitizeTextAreaScrubsInvalidUtf8WithoutTouchingOtherRows(): void
 	{
-		// issue #1797 (A6): the textarea helper KEEPS its legacy-encoding
-		// conversion -- pfb_text_area_decode() feeds it config.xml blobs
-		// written by older versions / restores / XMLRPC sync, and its docblock
-		// promises legacy conversion. Only browser-fed pfb_sanitize_text()
-		// dropped the guessing branch.
-		$this->assertSame('bücher', pfb_sanitize_text_area("b\xFCcher"));
+		// issue #5053: no ISO-8859-1 guessing. The old conversion read the whole text as Latin-1 when one
+		// byte was invalid, and so turned the valid rows beside it into other names.
+		$this->assertSame("b?cher.de\nbücher.de", pfb_sanitize_text_area("b\xFCcher.de\nbücher.de"));
 	}
 
 	public function testSanitizeTextAreaEmptyInputReturnsEmptyString(): void
@@ -315,7 +312,7 @@ final class PfbSanitizeTextTest extends TestCase
 
 	public function testSanitizeTextAreaDropsNulRowKeepsOthers(): void
 	{
-		$this->assertSame("ok\nb\xC3\xBCcher", pfb_sanitize_text_area("ok\nb\xFC\0cher\nb\xFCcher"));
+		$this->assertSame("ok\nb?cher", pfb_sanitize_text_area("ok\nb\xFC\0cher\nb\xFCcher"));
 	}
 
 	public function testNulRowDropHonoursCrSeparators(): void
