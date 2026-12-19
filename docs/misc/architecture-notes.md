@@ -95,7 +95,8 @@ case-insensitively walks each rune of its character ranges that case folding may
 short class such as `[B-\x{1E942}]` costs milliseconds to parse while it compiles to a few instructions and passes every cap
 above. Before parsing, the runes a rule's classes walk (ranges and single runes in that span, and Perl and POSIX classes;
 none for a range that holds the whole span, which RE2 keeps as it is), and outside classes each literal letter with a case
-fold, twice (RE2 merges an alternation of single letters into a class it folds rune by rune, at about twice the cost),
+fold, three times (RE2 merges an alternation of single letters into a class it folds rune by rune, at about three times
+the cost),
 are counted, and a rule of more than 65,536
 (`REGEX_MAX_RANGE_WIDTH`) is refused for its size, at build, at Core's load and by the save check, like a rule of too many
 class escapes. A served rule is parsed twice, once to judge it and once by `regexp.Compile` (Go builds a `Regexp` only from
