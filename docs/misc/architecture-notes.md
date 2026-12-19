@@ -108,7 +108,7 @@ capture guard of the feed parse, mirrored by the decider's per-line routing in `
 full shape set: `||…`, `@@…`, `/regex/…$options`, and the element-hiding family
 `##`/`#@#`/`#?#`/`#%#`/`#$#`). A matching line is captured verbatim, but for the
 Unicode host of a `||host`, `@@||host` or `.host^` rule (staged as punycode, valid UTF-8 only, issue #4089), and reaches `parse_abp()`
-regardless of which feed it sits in; the feed parse never interprets the shapes — it is a capture guard,
+regardless of which feed it sits in; apart from that host the feed parse never interprets the shapes — it is a capture guard,
 not a parser, so `parse_abp()` stays the sole ABP authority. `isSkippableControlLine()`
 gives the plain path the same `''`/`!`/`[…]` comment/control skip the old ABP branch had, with a
 bracketed-IPv6 carve-out: `unbracketIP6()` runs FIRST, so `[2604:2dc0::]` unwraps and
@@ -190,8 +190,8 @@ the issue #1083 objects (`{"kind":"domain","domain":D,"log":L,"feed":F,"group":G
 rejects every other shape. The schema carries no version field, so any change must stay backwards-compatible:
 issue #1177 changed the writer to compact arrays while the reader kept the object shapes.
 
-Core's DNSBL publication turns the staged rows into `dnsbl/feed-<name>` bodies (a domain or a verbatim ABP rule per
-line, as the `.raw` files hold them) and `dnsbl/manifest`; pfB-DNS's Core input writes them out as the manifest and
+Core's DNSBL publication turns the staged rows into `dnsbl/feed-<name>` bodies (a domain or an ABP rule per line,
+as the `.raw` files hold them) and `dnsbl/manifest`; pfB-DNS's Core input writes them out as the manifest and
 the `.raw` files the build reads.
 
 ### Feed-at-suffix policy — issue #2371

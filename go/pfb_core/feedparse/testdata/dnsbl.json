@@ -291,7 +291,7 @@
   },
   {
    "id": "abp_rules",
-   "description": "ABP-shaped lines captured verbatim (anchors, exceptions, regex, cosmetic) with dnsbl_ip on. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
+   "description": "ABP-shaped lines captured verbatim (anchors, exceptions, regex, cosmetic) with dnsbl_ip on. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows. The other lines with an old_expect are Unicode hosts, staged as punycode, owner sign-off 2026-12-19 (#4089).",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -2267,7 +2267,7 @@
   },
   {
    "id": "idn",
-   "description": "Non-ASCII domains converted to punycode (UTS46); conversion failures are logged without the line text. Lines with an old_expect are divergences of Core's IDN profile, owner sign-off 2026-11-12 (#3906): Core uses golang.org/x/net/idna, the pfb-dns profile: ZWNJ/ZWJ, hyphen placement",
+   "description": "Non-ASCII domains converted to punycode (UTS46); conversion failures are logged without the line text. Lines with an old_expect are divergences of Core's IDN profile, owner sign-off 2026-11-12 (#3906): Core uses golang.org/x/net/idna, the pfb-dns profile: ZWNJ/ZWJ, hyphen placement. The ABP rule's old_expect: its Unicode host is staged as punycode, owner sign-off 2026-12-19 (#4089)",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -5295,6 +5295,7 @@
     {"line": "||ads.example.com^$denyallow=bücher.de\n", "expect": {"rows": [["a", "||ads.example.com^$denyallow=bücher.de"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "||bücher.de/ads^\n", "expect": {"rows": [["a", "||bücher.de/ads^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "||bücher*.de^\n", "expect": {"rows": [["a", "||bücher*.de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "||bücher^\n", "expect": {"rows": [["a", "||bücher^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "||bücher..de^\n", "expect": {"rows": [["a", "||bücher..de^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "||bücher.de＾$important\n", "expect": {"rows": [["a", "||bücher.de＾$important"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "/^bücher\\.de$/\n", "expect": {"rows": [["a", "/^bücher\\.de$/"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
