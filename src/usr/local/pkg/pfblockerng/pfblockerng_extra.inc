@@ -5207,7 +5207,7 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 		// row as the whole table does: under the empty value, which sorts after every other value its count ties with.
 		$empty = unpack('q', hash('xxh64', '', TRUE, ['seed' => $seed]))[1];
 		$named = unpack('q', hash('xxh64', $unknown, TRUE, ['seed' => $seed]))[1];
-		if (isset($table['ids'][$empty], $table['ids'][$named]) && $held - 1 > $max_buckets) {
+		if (isset($table['ids'][$empty], $table['ids'][$named]) && $held > $max_buckets) {
 			$table['ids'][$empty] += $table['ids'][$named];
 			$table['ids'][$named] = 0;
 			$held--;
