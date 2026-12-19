@@ -162,6 +162,83 @@ func TestTheRecordHoldsTheFailuresTheLastApplyLeftOpen(t *testing.T) {
 	}
 }
 
+// GIVEN a feed whose failed download is open
+// WHEN it answers again with the content it had before, so that no set changes THEN the next check of it closes its entry.
+func TestAFeedThatRecoversUnchangedClosesItsEntry(t *testing.T) {
+	fx := newLoopFixture(t)
+	if err := timedRun(t, fx, manual(), 1000, 1010); err != nil {
+		t.Fatal(err)
+	}
+	feed := filepath.Join(fx.src, "A.txt")
+	content, err := os.ReadFile(feed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(feed); err != nil {
+		t.Fatal(err)
+	}
+	check := Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}
+	if err := timedRun(t, fx, check, 2000, 2010); err != nil {
+		t.Fatal(err)
+	}
+	if got := recordOf(t, fx.state).Open; !slices.Contains(got, OpenFailure{"ip", "ip-set/Abuse/ipv4", "download"}) {
+		t.Fatalf("after the failed download: open %v", got)
+	}
+	touch(t, feed, string(content))
+	if err := timedRun(t, fx, check, 3000, 3010); err != nil {
+		t.Fatal(err)
+	}
+	if got := recordOf(t, fx.state).Open; len(got) != 0 {
+		t.Errorf("after the feed answered again: %v still open", got)
+	}
+}
+
+// GIVEN a state that cannot be read
+// WHEN an Update fails before a stage writes the state THEN the file is as it was: the times alone never replace it. Once a stage
+// replaced it, the times are recorded.
+func TestTheTimesAloneNeverReplaceADamagedState(t *testing.T) {
+	const damaged = `{"pendingFeeds":["ipv4:A_v4"],"applyOwed":tru`
+	fx := newLoopFixture(t)
+	state := filepath.Join(fx.state, updaterStateName)
+	touch(t, state, damaged)
+	logs := fx.logs
+	fx.logs = filepath.Join(fx.state, "missing") // the work list fails at its logs
+	if err := timedRun(t, fx, manual(), 1000, 1010); err == nil {
+		t.Fatal("run = nil, want the work list's failure")
+	}
+	if b, err := os.ReadFile(state); err != nil || string(b) != damaged {
+		t.Errorf("the state is %q (%v), want it as it was", b, err)
+	}
+	fx.logs = logs
+	if err := timedRun(t, fx, manual(), 2000, 2010); err != nil {
+		t.Fatal(err)
+	}
+	if got := recordOf(t, fx.state); got.LastStart != 2000 || got.LastEnd != 2010 {
+		t.Errorf("after an Update that wrote the state: start %d, end %d; want 2000 and 2010", got.LastStart, got.LastEnd)
+	}
+}
+
+// GIVEN failed downloads counted on an earlier day
+// WHEN the state goes missing after the start was recorded THEN the Update does not count them as today's.
+func TestTheStartKeepsNoCountsOfAnEarlierDay(t *testing.T) {
+	fx := newLoopFixture(t)
+	state := filepath.Join(fx.state, updaterStateName)
+	touch(t, state, `{"pendingFeeds":[],"failuresDay":"1969-01-01","failures":{"A_v4":3}}`)
+	prev := boundary
+	t.Cleanup(func() { boundary = prev })
+	boundary = func(name string) {
+		if name == "change-detection" {
+			os.Remove(state)
+		}
+	}
+	if err := timedRun(t, fx, manual(), 1_000_000, 1_000_010); err != nil {
+		t.Fatal(err)
+	}
+	if st := readUpdaterState(fx.state); len(st.Failures) != 0 || st.FailuresDay == "1969-01-01" {
+		t.Errorf("the counts of %s are %v, want none", st.FailuresDay, st.Failures)
+	}
+}
+
 // The facility and the stage of an issue are those pfb_outpost_issues() files it under.
 func TestAnIssuesLabelsAreThoseOfPfSensesLedger(t *testing.T) {
 	t.Parallel()

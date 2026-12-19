@@ -135,6 +135,7 @@ type updater struct {
 	snap     map[string]map[string]any // the projections the stages read
 	recorded bool                      // the Update's record has begun
 	state    updaterState              // the Updater's state, as read at the start; its failure counts are the work list's
+	stateErr error                     // why the state could not be read at the start
 	added    map[string]int            // the failed downloads counted and not written yet (saveState)
 	written  map[string]int            // the counts saveState last wrote
 	pending  []string                  // the Updater state's pending feeds

@@ -59,13 +59,27 @@ type updaterState struct {
 	Record
 }
 
+// loadUpdaterState is the Updater's state in dir, which it only reads: empty before the first Update, and with the error for one
+// that cannot be read.
+func loadUpdaterState(dir string) (updaterState, error) {
+	var st updaterState
+	b, err := os.ReadFile(filepath.Join(dir, updaterStateName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return st, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &st)
+	}
+	if err != nil {
+		return updaterState{}, fmt.Errorf("%s cannot be read: %w", updaterStateName, err)
+	}
+	return st, nil
+}
+
 // readUpdaterState is the Updater's state in dir; a missing or unreadable one is empty: a change no Update built left its
 // baseline's validators as they were, so the next check finds it again.
 func readUpdaterState(dir string) updaterState {
-	var st updaterState
-	if b, err := os.ReadFile(filepath.Join(dir, updaterStateName)); err != nil || json.Unmarshal(b, &st) != nil {
-		return updaterState{}
-	}
+	st, _ := loadUpdaterState(dir)
 	return st
 }
 
@@ -186,7 +200,7 @@ func (u *updater) workList() error {
 		}
 		u.snap[id] = v
 	}
-	u.state = readUpdaterState(u.stateDir)
+	u.state, u.stateErr = loadUpdaterState(u.stateDir)
 	u.pending = u.state.PendingFeeds
 	u.begin()
 	u.geoMarker = exists(u.db("geoip.update"))
@@ -431,7 +445,7 @@ func (u *updater) changeDetection() error {
 	u.inWindow = schedule.InApplyWindow(loopNow().Unix(), settingText(u.snap["ingest"], "applyWindow"), zone)
 	// The failed downloads of today only, as pfb_failures() greps the error log for today's date.
 	if day := loopNow().In(zone).Format(time.DateOnly); u.state.FailuresDay != day {
-		u.state.FailuresDay, u.state.Failures = day, nil
+		u.state.FailuresDay, u.state.Failures, u.written = day, nil, nil
 	}
 	if u.off {
 		// A switched-off package builds nothing, and the pending feeds wait for it to be on again. Its apply runs at once,

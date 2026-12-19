@@ -2,12 +2,6 @@ package update
 
 import (
 	"cmp"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -60,21 +54,10 @@ func openFailures(issues []apply.Issue, failed []apply.Failure) []OpenFailure {
 	return slices.Compact(open)
 }
 
-// ReadRecord is the record of the Updater's state in dir, which it only reads: empty before the first Update, an error for a
-// state that cannot be read.
+// ReadRecord is the record of the Updater's state in dir, as loadUpdaterState reads it.
 func ReadRecord(dir string) (Record, error) {
-	var rec Record
-	b, err := os.ReadFile(filepath.Join(dir, updaterStateName))
-	if errors.Is(err, fs.ErrNotExist) {
-		return rec, nil
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &rec)
-	}
-	if err != nil {
-		return Record{}, fmt.Errorf("%s cannot be read: %w", updaterStateName, err)
-	}
-	return rec, nil
+	st, err := loadUpdaterState(dir)
+	return st.Record, err
 }
 
 // begin records the start of an Update that does feed work. A record that cannot be written stops no Update.
@@ -97,8 +80,13 @@ func (u *updater) finish() {
 	u.saveRecord()
 }
 
+// saveRecord writes the state for its record. A state that could not be read is left as it is until a stage has replaced it.
 func (u *updater) saveRecord() {
-	if err := u.saveState(); err != nil {
+	err := u.stateErr
+	if err == nil || u.written != nil {
+		err = u.saveState()
+	}
+	if err != nil {
 		u.sinks.Line(true, "Core Updater: the times of the Update are not recorded: %s\n", oneLine(err))
 	}
 }
