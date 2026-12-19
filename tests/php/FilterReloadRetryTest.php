@@ -47,6 +47,7 @@ final class FilterReloadRetryTest extends TestCase
 
 		$this->dir = sys_get_temp_dir() . '/pfb_reload_retry_' . getmypid() . '_' . bin2hex(random_bytes(4));
 		mkdir("{$this->dir}/state", 0755, TRUE);
+		mkdir("{$this->dir}/bin", 0755, TRUE);	// the doubles are no log, so they stay out of the log folder
 		$pfb = &$GLOBALS['pfb'];
 		foreach (['denydir' => 'deny', 'matchdir' => 'match', 'permitdir' => 'permit', 'nativedir' => 'native', 'dnsdir' => 'dnsbl',
 			'aliasdir' => 'aliastables', 'origdir' => 'orig'] as $key => $sub) {
@@ -67,7 +68,7 @@ final class FilterReloadRetryTest extends TestCase
 		foreach (['metrics_enabled', 'metrics_lock', 'metrics_dir_missing', 'metrics_sentinel_missing'] as $key) {
 			$pfb[$key] = "{$this->dir}/{$key}";
 		}
-		$pfb['pfctl']              = "{$this->dir}/pfctl.sh";
+		$pfb['pfctl']              = "{$this->dir}/bin/pfctl.sh";
 		$pfb['enable']             = PfbToggle::On;
 		$pfb['blconfig']           = [];
 		$pfb['install']            = FALSE;
@@ -75,11 +76,11 @@ final class FilterReloadRetryTest extends TestCase
 		$pfb['save']               = FALSE;
 		unset($pfb);
 
-		file_put_contents("{$this->dir}/reload.sh", "#!/bin/sh\necho launched >> " . escapeshellarg("{$this->dir}/reload.log") . "\n");
-		file_put_contents("{$this->dir}/pfctl.sh", "#!/bin/sh\necho \"\$*\" >> " . escapeshellarg("{$this->dir}/pfctl.log")
+		file_put_contents("{$this->dir}/bin/reload.sh", "#!/bin/sh\necho launched >> " . escapeshellarg("{$this->dir}/reload.log") . "\n");
+		file_put_contents("{$this->dir}/bin/pfctl.sh", "#!/bin/sh\necho \"\$*\" >> " . escapeshellarg("{$this->dir}/pfctl.log")
 			. "\n[ \"\$1\" = -s ] && cat " . escapeshellarg("{$this->dir}/tables") . " 2>/dev/null\nexit 0\n");
-		chmod("{$this->dir}/reload.sh", 0755);
-		chmod("{$this->dir}/pfctl.sh", 0755);
+		chmod("{$this->dir}/bin/reload.sh", 0755);
+		chmod("{$this->dir}/bin/pfctl.sh", 0755);
 
 		$GLOBALS['config'] = [];
 		$GLOBALS['g']['pfblockerng_install'] = FALSE;
@@ -134,7 +135,7 @@ final class FilterReloadRetryTest extends TestCase
 			'aaddr_in' => '', 'aports_in' => '', 'autoproto_out' => '', 'agateway_out' => 'default', 'aaddr_out' => '', 'aports_out' => '',
 			'custom' => base64_encode("192.0.2.1\n"), 'row' => [['format' => 'auto', 'state' => 'Disabled', 'url' => '', 'header' => '']],
 		]]);
-		$GLOBALS['pfb']['filter_configure_sync'] = $reloadPresent ? "{$this->dir}/reload.sh" : "{$this->dir}/missing.sh";
+		$GLOBALS['pfb']['filter_configure_sync'] = $reloadPresent ? "{$this->dir}/bin/reload.sh" : "{$this->dir}/bin/missing.sh";
 		@unlink("{$this->dir}/reload.log");
 		@unlink("{$this->dir}/pfctl.log");
 		@unlink($GLOBALS['pfb']['log']);

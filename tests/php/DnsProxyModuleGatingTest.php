@@ -57,7 +57,7 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$GLOBALS['pfb_test_unbound_configure_resolver'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
 		$this->tmp = sys_get_temp_dir() . '/pfb_dns_proxy_gate_' . uniqid('', TRUE);
-		mkdir($this->tmp, 0777, TRUE);
+		mkdir($this->tmp, 0755, TRUE);	// the log folder: one open to another account is moved aside
 		$GLOBALS['pfb'] = array_merge($this->originalPfb, [
 			'logdir'          => $this->tmp,
 			'log'             => "{$this->tmp}/pfb.log",
@@ -103,9 +103,10 @@ final class DnsProxyModuleGatingTest extends TestCase
 	private function useMountState(bool $mounted): void
 	{
 		$out = $mounted ? "printf '%s\\n' mounted" : 'exit 0';
-		file_put_contents("{$this->tmp}/grep_double", "#!/bin/sh\n{$out}\n");
-		chmod("{$this->tmp}/grep_double", 0755);
-		$GLOBALS['pfb']['grep'] = "{$this->tmp}/grep_double";
+		@mkdir("{$this->tmp}/bin", 0777, TRUE);	// not in the log folder: the doubles are no log
+		file_put_contents("{$this->tmp}/bin/grep_double", "#!/bin/sh\n{$out}\n");
+		chmod("{$this->tmp}/bin/grep_double", 0755);
+		$GLOBALS['pfb']['grep'] = "{$this->tmp}/bin/grep_double";
 	}
 
 	private function seedPackageConfig(bool $proxy): void

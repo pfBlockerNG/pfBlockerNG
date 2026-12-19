@@ -46,6 +46,7 @@ final class DnsblPublishRefusalHoldsInputsTest extends TestCase
 		$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
 		$GLOBALS['pfb_test_file_notices'] = [];
 		$this->tmp = sys_get_temp_dir() . '/pfb_refusal_holds_' . getmypid() . '_' . uniqid();
+		mkdir($this->tmp, 0755, TRUE);	// the log folder: one open to another account is moved aside
 		mkdir("{$this->tmp}/dnsbl", 0777, TRUE);
 		mkdir("{$this->tmp}/db", 0777, TRUE);
 		$GLOBALS['pfb'] = array_merge($this->originalPfb, [

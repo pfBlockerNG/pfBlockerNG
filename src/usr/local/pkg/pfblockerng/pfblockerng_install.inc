@@ -26,11 +26,18 @@ require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
 global $g, $pfb;
 pfb_global();
 
+// An older release handed the log folder to the Unbound account: it is moved aside before this install
+// writes any log or restarts the DNS proxy (which opens its log by name), not on the first update after it.
+// The hold below logs by name before it has the lock, so this comes first; it comes again once the hold is
+// taken, because a pass of the older release that was still running may have handed the folder back meanwhile.
+pfb_log_folder_reset($pfb['logdir']);
+
 // issue #3062: serialise this install against feed passes BEFORE anything it shares with
 // one is touched (config surgery, service restarts, the chroot restage below). The hold
 // lasts until this process exits, so the post-install resync reenters it.
 update_status("\nSerialising against any in-flight pfBlockerNG feed pass...");
 update_status(pfb_install_feed_pass_hold() ? " done.\n" : " lock not taken; continuing anyway.\n");
+pfb_log_folder_reset($pfb['logdir']);
 
 // issue #2371: capture DNSBL freshness before settings-family restore or migrations mutate it.
 $pfb_psl_feed_policy_fresh_install = pfb_psl_feed_policy_is_fresh_install(

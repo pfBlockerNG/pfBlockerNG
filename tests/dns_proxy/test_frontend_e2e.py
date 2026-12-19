@@ -452,6 +452,40 @@ def test_module_without_a_log_dir_gets_a_stderr_sink_instead_of_recursing(
     assert logging.root.handlers == []
 
 
+def test_a_root_owned_log_folder_with_a_writable_py_error_log_keeps_the_file_sink(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The log folder is root's; root creates py_error.log for the proxy's account before the proxy starts. The
+    # module's errors then belong in that file, not on the proxy's standard error.
+    folder = tmp_path / "log"
+    folder.mkdir()
+    (folder / "py_error.log").write_text("")
+    folder.chmod(0o555)
+    try:
+        monkeypatch.setattr(pfb_dns_proxy, "LOG_DIR", str(folder))
+        monkeypatch.setattr(logging.root, "handlers", [])
+        pfb_dns_proxy.ensure_stderr_sink()
+        assert logging.root.handlers == [], (
+            f"py_error.log is writable, yet a stderr sink was added: {logging.root.handlers!r}"
+        )
+    finally:
+        folder.chmod(0o755)
+
+
+def test_a_dangling_link_at_py_error_log_in_a_writable_folder_still_gets_the_stderr_sink(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A name that is a link to nowhere cannot be opened for appending, whatever the folder allows: the module
+    # would be left with no handler, and its last-resort handler writes back into stderr.
+    folder = tmp_path / "log"
+    folder.mkdir()
+    (folder / "py_error.log").symlink_to(folder / "never-created")
+    monkeypatch.setattr(pfb_dns_proxy, "LOG_DIR", str(folder))
+    monkeypatch.setattr(logging.root, "handlers", [])
+    pfb_dns_proxy.ensure_stderr_sink()
+    assert len(logging.root.handlers) == 1, f"no stderr sink for a dangling py_error.log: {logging.root.handlers!r}"
+
+
 # --- a module that rebuilds a relayed reply -----------------------------------------------------------
 
 

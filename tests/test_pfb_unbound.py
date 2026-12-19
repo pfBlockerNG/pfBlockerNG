@@ -3100,6 +3100,95 @@ class TestOperateDnsbl:
         )
 
 
+class TestInitInARootOwnedLogFolder:
+    """The log folder is root's: the module owns only dnsbl.log, dns_reply.log and py_error.log,
+    and can rename, remove or create nothing in the folder. Its start must neither try (a rename
+    of unified.log, which root writes, moved the report history aside on every start) nor fail
+    when the folder refuses it."""
+
+    LOG_DIR = "/var/log/pfblockerng/"
+
+    @contextlib.contextmanager
+    def _booted(self, tmp_path: Any, monkeypatch: Any, unwritable: set[str]) -> Iterator[dict[str, Any]]:
+        import io
+        import logging
+        import os
+
+        (tmp_path / "pfb_unbound.ini").write_text("[MAIN]\npython_enable = true\n")
+        (tmp_path / "pfb_py_sources.json").write_text(json.dumps({"version": 1, "config": {}, "feeds": []}))
+        monkeypatch.chdir(tmp_path)
+        unbound_stderr = io.StringIO()  # where Unbound sends the module's stderr
+        monkeypatch.setattr(sys, "stderr", unbound_stderr)  # init_standard() may replace it
+        # As under Unbound: no logging handler until the module installs its own (the test
+        # runner's capture handlers would hide a start that depends on one).
+        monkeypatch.setattr(logging.root, "handlers", [])
+        for key in ("mod_maxminddb_e", "mod_threading_e", "mod_sqlite3_e"):
+            pfb_unbound.pfb[key] = "stub"
+        pfb_unbound.pfb["mod_sqlite3"] = False
+        pfb_unbound.pfb["mod_threading"] = False
+
+        calls: dict[str, Any] = {"rename": [], "remove": [], "stderr": unbound_stderr}
+        real_isfile, real_access, real_rename, real_remove = os.path.isfile, os.access, os.rename, os.remove
+        real_basic = logging.basicConfig
+
+        def in_folder(path: Any) -> bool:
+            return str(path).startswith(self.LOG_DIR)
+
+        def denied(op: str, path: Any) -> None:
+            calls[op].append(str(path))
+            raise PermissionError(13, "Permission denied", str(path))
+
+        def basic_config(**kwargs: Any) -> None:
+            filename = str(kwargs.get("filename", ""))
+            if in_folder(filename) and filename.rsplit("/", 1)[1] in unwritable:
+                raise PermissionError(13, "Permission denied", filename)
+            if in_folder(filename):  # a writable log: open a stand-in for it
+                kwargs["filename"] = str(tmp_path / filename.rsplit("/", 1)[1])
+            real_basic(**kwargs)
+
+        monkeypatch.setattr(os.path, "isfile", lambda p: True if in_folder(p) else real_isfile(p))
+        monkeypatch.setattr(
+            os,
+            "access",
+            lambda p, m, **kw: (
+                (str(p).rsplit("/", 1)[1] not in unwritable) if in_folder(p) else real_access(p, m, **kw)
+            ),
+        )
+        monkeypatch.setattr(
+            os, "rename", lambda a, b, **kw: denied("rename", a) if in_folder(a) else real_rename(a, b, **kw)
+        )
+        monkeypatch.setattr(os, "remove", lambda p, **kw: denied("remove", p) if in_folder(p) else real_remove(p, **kw))
+        monkeypatch.setattr(logging, "basicConfig", basic_config)
+        try:
+            assert pfb_unbound.init_standard(0, unboundmodule.module_env()) is True, "the module must start"
+            yield calls
+        finally:
+            pfb_unbound.deinit(0)
+
+    def test_a_root_owned_unified_log_is_left_alone(self, tmp_path: Any, monkeypatch: Any) -> None:
+        with self._booted(tmp_path, monkeypatch, {"unified.log"}) as calls:
+            assert calls["rename"] == [], f"unified.log is root's and must not be moved aside, got {calls!r}"
+
+    def test_an_unwritable_dns_log_does_not_stop_the_start(self, tmp_path: Any, monkeypatch: Any) -> None:
+        with self._booted(tmp_path, monkeypatch, {"dnsbl.log", "dns_reply.log"}) as calls:
+            assert calls["rename"] == [], f"nothing can be renamed in a root-owned folder, got {calls!r}"
+            said = (tmp_path / "py_error.log").read_text()  # the module's own log: a stand-in for py_error.log
+            for name in ("dnsbl.log", "dns_reply.log"):
+                assert f"Cannot write /var/log/pfblockerng/{name}" in said, (
+                    f"the start must say that {name} cannot be written, got {said[:300]!r}"
+                )
+
+    def test_a_py_error_log_that_cannot_be_opened_does_not_stop_the_start(
+        self, tmp_path: Any, monkeypatch: Any
+    ) -> None:
+        with self._booted(tmp_path, monkeypatch, {"py_error.log"}) as calls:
+            assert calls["remove"] == [], f"nothing can be removed in a root-owned folder, got {calls!r}"
+            said = calls["stderr"].getvalue()
+            assert "Cannot write /var/log/pfblockerng/py_error.log" in said, (
+                f"the start must say, in Unbound's own log, that py_error.log cannot be written, got {said[:300]!r}"
+            )
+
+
 class TestGroupPolicyBypassCidr:
     """issue #3508: the Group Policy bypass list accepts IPv4/IPv6 CIDR entries as well as
     bare IPs. Every verdict is observed through operate() on a name that IS on the
