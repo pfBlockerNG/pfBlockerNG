@@ -218,18 +218,6 @@ final class SyncPageSaveGateTest extends TestCase
 	}
 
 	/**
-	 * Given  a stored target password
-	 * When   the page is rendered for a user allowed core's HA Sync page
-	 * Then   the password field still carries the stored value
-	 */
-	public function testAUserAllowedHaSyncStillGetsTheStoredPasswordField(): void
-	{
-		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => TRUE];
-
-		$this->assertSame('stored-secret', $this->renderedPassword($this->runSaveRegion([])));
-	}
-
-	/**
 	 * Given  a user refused core's HA Sync page, who may open the Sync page but not save it
 	 * When   the page is rendered for that user (a plain view, with no Save attempted)
 	 * Then   a notice says the settings cannot be saved and that the recovery is granting the

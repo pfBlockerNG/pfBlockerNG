@@ -20,9 +20,9 @@ below depend on these; they are not guessed):
   ``varsyncpassword`` / ``varsyncdestinenable``).
 * ROWHELPER NAMING (the ``.addClass('repeatable')`` rowhelper): every per-row
   control is named ``<field>-<index>`` (e.g. ``varsyncipaddress-0``). The handler
-  finds rows by scanning every POST key containing ``-`` and splitting on it, so a
-  row is POSTed by sending its ``<field>-<index>`` inputs; an index that appears in
-  ANY ``<field>-<index>`` key is recorded as "present".
+  takes a POST key only when it is one known field name, ``-`` and a decimal row
+  number, so a row is POSTed by sending its ``<field>-<index>`` inputs; an index that
+  appears in ANY such key is recorded as "present".
 * UNDEFINED-ROW PRUNE: after the field loop, every ``row`` index in config that
   was NOT present in the POST is ``config_del_path``'d -- so omitting a row's
   fields from the POST deletes that row.
@@ -408,10 +408,10 @@ def test_sync_target_row_add_persists(webui: WebUI, smoke_vm: helpers.SmokeVM) -
     ``row/0/<field>`` in config.xml. Then prune it (POST with no row keys) and
     assert the row is gone -- both the add and the remove direction.
 
-    Field naming assumption (read from the PHP rowhelper): per-row controls are
-    ``varsync<field>-<index>``; the handler splits on the LAST?... it uses
-    ``explode('-', $key)`` taking element [0]=field, [1]=index, so the index must
-    be an integer with no extra ``-`` in the field name (true for these names).
+    Field naming (read from the PHP rowhelper): per-row controls are
+    ``varsync<field>-<index>``; the handler takes a key only when it is one known
+    field name, ``-`` and a decimal row number, so the index must be a plain
+    integer (``0`` here).
     The hostname must pass ``is_hostname`` and the port ``is_port``, so a plain
     label host and a 1..65535 port are used. ``varsynconchanges='manual'`` so the
     target row is the configured-target mode (not strictly required for the row
@@ -475,12 +475,13 @@ def test_sync_target_row_add_persists(webui: WebUI, smoke_vm: helpers.SmokeVM) -
 def test_sync_free_text_row_fields_sanitize_before_validation_and_persist(
     webui: WebUI, smoke_vm: helpers.SmokeVM
 ) -> None:
-    """Free-text target columns sanitize once before validation and storage.
+    """Free-text target columns sanitize once before validation and storage; the password only loses its ends.
 
     The hostname and username arrive with Unicode boundary whitespace that their
-    validators reject unless ingestion sanitization runs first. The password
-    carries a Unicode format control plus HTML-special characters: only the
-    control is removed, while the credential's remaining bytes persist verbatim.
+    validators reject unless ingestion sanitization runs first. The password is
+    another firewall's login: only the whitespace at its two ends (a space, a no-break
+    space) is stripped, and its HTML-special characters persist as typed. (A format
+    control is refused; see the PHPUnit leg.)
     """
     vm = smoke_vm
     _seed_sync(vm)
@@ -497,7 +498,7 @@ def test_sync_free_text_row_fields_sanitize_before_validation_and_persist(
                 "varsyncipaddress-0": " example.com ",
                 "varsyncport-0": "443",
                 "varsyncusername-0": "\u3000syncuser\u00a0",
-                "varsyncpassword-0": "P@ss&\u200dword<>'",
+                "varsyncpassword-0": " P@ss&word<>'\u00a0",
                 "varsyncdestinenable-0": "on",
             },
         )
@@ -690,12 +691,13 @@ def test_sync_save_needs_the_ha_sync_privilege(
     webgui_protocol: str,
     webui: WebUI,
 ) -> None:
-    """Only a user who also holds core's HA Sync privilege can repoint a target or read its password.
+    """Only a user who also holds core's HA Sync privilege can repoint a target.
 
     Given an administrator's stored target:
 
-    * a webConfigurator user holding only ``page-firewall-pfblockerng`` opens the Sync page and
-      the stored password is not in it; that user's Save repointing the target at another host
+    * no render carries the stored password: the administrator's page has the empty password
+      field, and a webConfigurator user holding only ``page-firewall-pfblockerng`` opens the Sync
+      page and the stored password is not in it; that user's Save repointing the target at another host
       with scope ``all`` is refused with the page's input error, and config.xml keeps the
       administrator's row and scope, and the page shows a notice naming the "WebCfg - System: High Availability Sync"
       privilege to grant (an administrator's render carries no such notice);
@@ -735,9 +737,10 @@ def test_sync_save_needs_the_ha_sync_privilege(
                 "varsyncdestinenable": "on",
             },
         )
-        # Before: the administrator's render carries the stored value, so its absence below is not vacuous.
+        # The administrator's render has the target's password field, and not the stored password.
         admin_page = webui.get(SYNC_PAGE).text
-        assert secret in admin_page, "setup: the admin render of the seeded target lacks its password"
+        assert "varsyncpassword-0" in admin_page, "setup: the admin render lacks the target's password field"
+        assert secret not in admin_page, "the admin render must not carry the stored target password"
         assert SYNC_SAVE_NOTICE not in admin_page, "the admin render must not carry the save-privilege notice"
 
         # Recorded before the call: a half-made user (config written, OS account not) is still removed.
