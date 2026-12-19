@@ -9476,7 +9476,7 @@ function pfb_log_mgmt() {
 	$margin_raw = PfbConfig::read('gen/pfb_log_trim_margin_pct');
 
 	// issue #4450: the driver's own logs; Core trims its own (the DNS, the block, permit, match and unified and the parse-error logs) after its tick
-	foreach (array('log', 'errlog', 'extraslog') as $logtype) {
+	foreach (array('log', 'errlog', 'extraslog', 'debuglog') as $logtype) {
 
 		// Max lines in Log file
 		$logmax = pfb_log_max_lines($pfb['config']['log_max_' . $logtype] ?? '');
