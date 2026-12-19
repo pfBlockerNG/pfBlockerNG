@@ -320,7 +320,8 @@ func TestStopClosesDoQConnections(t *testing.T) {
 }
 
 // A denied current address closes the connection whatever the stream holds. The ACL is applied before the stream is
-// parsed or dropped as short, so a malformed stream cannot keep the connection and its admission slot.
+// parsed or dropped as short, so a malformed stream cannot keep the connection and its admission slot. The deny is served
+// unannounced, so the stream's own check is what acts.
 func TestDoQDeniedAddressClosesTheConnectionWhateverTheStream(t *testing.T) {
 	response := doqQuery(t, "denied.example.")
 	response[2] |= 0x80
@@ -347,7 +348,7 @@ func TestDoQDeniedAddressClosesTheConnectionWhateverTheStream(t *testing.T) {
 			c := dialDoQ(t, addr, m, clientAllowed)
 			c.query(doqQuery(t, "before.example."))
 			r.nextQuery()
-			rewriteACL(t, r, aclMixed+"access-control: "+clientAllowed+"/32 deny\n")
+			serveRowsUnannounced(t, r.g.acl, aclMixed+"access-control: "+clientAllowed+"/32 deny\n")
 			tc.send(t, c.stream())
 			requireDeniedConnClosed(t, r, c)
 		})

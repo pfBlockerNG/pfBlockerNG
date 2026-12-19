@@ -4,7 +4,7 @@ import "testing"
 
 // A deny that lands while the gateway reads a stream is judged when that read ends, before the stream is parsed or
 // dropped. Each row is synchronized the same way: the head of the stream is sent, one round trip on a second stream
-// follows, the ACL then denies the client, and the tail and the FIN arrive. The round trip cannot start until the
+// follows, the ACL then denies the client (unannounced: only the stream's own checks act), and the tail and the FIN arrive. The round trip cannot start until the
 // gateway has accepted the first stream, so the first stream's admission check has run while its client was allowed.
 // The short frame, the runt and the non-zero Message ID never reach screen, so only the check at the end of the read
 // can close them.
@@ -29,7 +29,7 @@ func TestDoQDenyLandingMidReadClosesTheConnection(t *testing.T) {
 			put(t, s, row.head)
 			c.query(doqQuery(t, "sync.example."))
 			r.nextQuery()
-			rewriteACL(t, r, aclMixed+"access-control: "+clientAllowed+"/32 deny\n")
+			serveRowsUnannounced(t, r.g.acl, aclMixed+"access-control: "+clientAllowed+"/32 deny\n")
 			if len(row.tail) > 0 {
 				put(t, s, row.tail)
 			}
@@ -67,8 +67,8 @@ func TestDoQPathMovedToADeniedAddressMidReadClosesTheConnection(t *testing.T) {
 		}
 		return r.nextQuery().ip == otherClient
 	})
-	rewriteACL(t, r, aclMixed+"access-control: "+otherClient+"/32 deny\n")
-	put(t, s, []byte{0, 0}) // the read ends on the denied current address
+	serveRowsUnannounced(t, r.g.acl, aclMixed+"access-control: "+otherClient+"/32 deny\n") // only the read's own check acts
+	put(t, s, []byte{0, 0})                                                                // the read ends on the denied current address
 	_ = s.Close()
 	requireDeniedConnClosed(t, r, c)
 }

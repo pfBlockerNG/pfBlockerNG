@@ -69,13 +69,14 @@ func TestDoQFailedHandshakesDoNotHoldSlots(t *testing.T) {
 }
 
 // F-2: a deny rule that arrives on an open connection closes it. Admission screened the address at connect time;
-// the next stream is screened as the current address, and a deny ends the connection so the slot is released.
+// the next stream is screened as the current address, and a deny ends the connection so the slot is released. The deny
+// is served unannounced, so the stream's own check is what acts.
 func TestDoQDenyRuleArrivingOnAnOpenConnectionCancelsItsStreams(t *testing.T) {
 	r, m, addr := newDoQRig(t, rigConfig{})
 	r.autoAnswer(echoAnswer)
 	c := dialDoQ(t, addr, m, clientAllowed)
 	c.query(doqQuery(t, "before.example."))
-	rewriteACL(t, r, aclMixed+"access-control: "+clientAllowed+"/32 deny\n")
+	serveRowsUnannounced(t, r.g.acl, aclMixed+"access-control: "+clientAllowed+"/32 deny\n")
 	s := c.stream()
 	sendDoQ(t, s, doqQuery(t, "after.example."))
 	requireConnClosed(t, c.conn, rfcDoQRequestCancelled)

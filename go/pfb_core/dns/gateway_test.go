@@ -616,8 +616,7 @@ func TestACLRewrittenWhileServingApplies(t *testing.T) {
 	requireRefused(t, query, r.roundTrip(transport{"udp", false}, "", query))
 
 	rewrite("access-control: 127.0.0.1/32 deny\n")
-	tcpSend(t, c, query)
-	requireTCPClosed(t, c) // deny closes a connection that was open when the rule arrived
+	requireTCPClosed(t, c) // deny closes a connection that was open when the rule arrived, with nothing sent on it
 
 	rewrite("access-control: 127.0.0.0/8 allow_snoop\n")
 	if got := r.roundTrip(transport{"tcp", true}, "", query); !bytes.Equal(got, echoWithQR(seenQuery{wire: query})[0]) {
