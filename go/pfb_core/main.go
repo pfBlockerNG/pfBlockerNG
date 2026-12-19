@@ -1,7 +1,7 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH [--socket-group GROUP] --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
+//	pfb-core --socket PATH [--socket-group GROUP] --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
 //	pfb-core --check-settings [--current-settings PATH]
@@ -122,6 +122,13 @@
 //	--firewall-events   Core attributes the firewall events its privileged caller sends (FirewallEvents), and writes the block, permit, match and unified logs
 //	                    in --log-dir (#4724). Needs --dns-host, whose reader of the platform
 //	                    document gives it the names, --log-dir, --db-dir and --geoip-dir; without it FirewallEvents is unavailable
+//	--firewall-journal PATH
+//	                    the native socket of a systemd journal that takes the firewall events (#4980), in place of the block, permit and match
+//	                    logs, their rows in the unified log, and the platform's log of security events. Needs --firewall-events. The
+//	                    socket need not be there yet; what its journal does not take is lost, and Core logs how much
+//	--dns-journal PATH
+//	                    the same for pfB-DNS's blocks and replies, in place of dnsbl.log and dns_reply.log. Needs --dns-host, not
+//	                    --firewall-events. Both flags may name one socket; with both, Core writes no unified log
 //	--dns-stats-from PATH
 //	                    the folder an earlier install kept the DNS statistics in (an upgrade from 4.0, #4449): at start, each
 //	                    database --db-dir does not have yet moves from there into --db-dir, with its counters. Only a regular
@@ -186,6 +193,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/journalport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/syslogport"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unixsock"
@@ -234,6 +242,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	dnsHost := fl.Bool("dns-host", false, "host pfB-DNS, as the settings and the platform document say")
 	var dnsPaths dns.Paths
 	firewallLogs := fl.Bool("firewall-events", false, "attribute the firewall events FirewallEvents is given, and write their logs")
+	var firewallJournal, dnsJournal string
+	fl.Func("firewall-journal", "the native socket of the journal that takes the firewall events instead of their logs (an absolute path)", absolutePath(&firewallJournal))
+	fl.Func("dns-journal", "the native socket of the journal that takes pfB-DNS's blocks and replies instead of their logs (an absolute path)", absolutePath(&dnsJournal))
 	var dnsPEM, statsFrom string
 	fl.Func("dns-tls-pem", "the certificate of the DNS listeners Core binds itself (an absolute path)", absolutePath(&dnsPEM))
 	fl.Func("dns-maxmind-db", "pfB-DNS's GeoIP database (an absolute path)", absolutePath(&dnsPaths.MaxmindDB))
@@ -364,6 +375,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		reason = "--update-loop needs --update-cmd"
 	case *firewallLogs && (!*dnsHost || logDir == "" || dbDir == "" || geoipDir == ""):
 		reason = "--firewall-events needs --dns-host, --log-dir, --db-dir and --geoip-dir"
+	case firewallJournal != "" && !*firewallLogs:
+		reason = "--firewall-journal needs --firewall-events"
+	case dnsJournal != "" && !*dnsHost:
+		reason = "--dns-journal needs --dns-host"
 	case mainLog != "" && !*updateLoop:
 		reason = "--main-log needs --update-loop"
 	case *updateLoop && *backendCmd != "" && update.CheckProgram(*backendCmd) != nil:
@@ -387,7 +402,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if (*socket == "") == (*linkFD < 0) || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH [--socket-group GROUP] | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH [--socket-group GROUP] | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
 		return 2
 	}
 	if ownSignals {
@@ -505,15 +520,28 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	var events *eventlog.Log // nil without --firewall-events
 	if *firewallLogs {
 		// not ctx: it ends with Stop, once nothing sends it events any more
-		events = eventlog.Start(context.WithoutCancel(ctx), eventLogConfig(logDir, dbDir, geoipDir, countriesDir, zone, store, logger.Printf))
+		config := eventLogConfig(logDir, dbDir, geoipDir, countriesDir, zone, store, logger.Printf)
+		if firewallJournal != "" {
+			journal := journalport.Open(firewallJournal, logger.Printf)
+			defer journal.Stop() // after events.Stop
+			config.Journal = journal
+		}
+		events = eventlog.Start(context.WithoutCancel(ctx), config)
 		defer events.Stop()
 		lanes.events = events
 		onUpdateDone = append(onUpdateDone, events.ListsChanged)
 	}
+	lanes.replaced = replacedLogs(firewallJournal != "", dnsJournal != "")
 	// pfB-DNS: what it serves comes from the settings and the platform document (#4303, #4448), on the sockets the Outpost binds, or
 	// without --jobs-fd on Core's own (#4740); Core without --dns-host never serves it
 	var host *pfbDNS
 	if *dnsHost {
+		var rows func(string, []string) // nil: pfB-DNS's rows stay in its logs
+		if dnsJournal != "" {
+			journal := journalport.Open(dnsJournal, logger.Printf)
+			defer journal.Stop() // after host.stop
+			rows = eventlog.DNSJournal(journal, time.Now)
+		}
 		dnsPaths.LogDir, dnsPaths.StatsDir = logDir, dbDir
 		var dnsDriver dnsPlatform = fileDNS{dir: *stateDir, logger: logger}
 		var binder dns.Binder = &ownListeners{pem: dnsPEM, logf: logger.Printf, held: map[string]*os.File{}}
@@ -523,7 +551,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 				dnsDriver = outpostDNS{&settings.AdapterDNS{Path: *backendCmd}}
 			}
 		}
-		host = newPfbDNS(ctx, dnsPaths, *stateDir, dnsDriver, binder, store, resourceStore, events, log.New(stderr, "", 0))
+		host = newPfbDNS(ctx, dnsPaths, *stateDir, dnsDriver, binder, store, resourceStore, events, rows, log.New(stderr, "", 0))
 		onUpdateDone = append(onUpdateDone, host.reload)
 	}
 	// an Update has the bouncer read its settings again
@@ -569,7 +597,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		clearStats = stats.counters(logger.Printf)
 	}
 	if logDir != "" && dbDir != "" {
-		files := &logFiles{logDir: logDir, dbDir: dbDir, ccDir: countriesDir, asnTable: asnTable, geoipDir: geoipDir, shareDir: share}
+		files := &logFiles{logDir: logDir, dbDir: dbDir, ccDir: countriesDir, asnTable: asnTable, geoipDir: geoipDir, shareDir: share, replaced: lanes.replaced}
 		if events != nil {
 			files.cleared = events.Cleared
 		}

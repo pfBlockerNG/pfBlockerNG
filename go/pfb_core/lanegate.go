@@ -19,6 +19,7 @@ type maintenanceSettings struct {
 type laneSettings struct {
 	st                *settings.Store
 	events            *eventlog.Log // appends to some of the logs the maintenance lane trims; nil: nothing does
+	replaced          []string      // the logs a journal replaced, which are not trimmed (#4980)
 	logf              func(string, ...any)
 	unusable, stalled atomic.Bool
 }

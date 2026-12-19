@@ -21,6 +21,8 @@ type logFiles struct {
 	geoipDir             string // the GeoIP and the ASN databases, which GeoLookup reads
 	cleared              func() // told after a log was emptied; nil without an event log
 	shareDir             string // Core's share: the PSL and the SafeSearch lists it ships (#4454); "": neither type
+
+	replaced []string // the logs a journal replaced, which are not served (#4980)
 }
 
 // logType is one type of the Logs page: its folder and the files it offers, exact names or name suffixes.
@@ -61,6 +63,9 @@ func (l *logFiles) types() map[string]logType {
 		"nativelogs":   list(db("native"), "txt"),
 		"etiprep":      {dir: db("ET"), suffixes: []string{""}},
 	}
+	logs := types["corelogs"]
+	logs.names = slices.DeleteFunc(logs.names, func(name string) bool { return slices.Contains(l.replaced, name) })
+	types["corelogs"] = logs
 	if l.shareDir != "" {
 		types["psl"] = logType{dir: l.shareDir, names: []string{"dnsbl_psl"}}
 		types["safesearch"] = logType{dir: l.shareDir, names: []string{"pfb_dnsbl.doh.conf", "pfb_dnsbl.safesearch.conf",

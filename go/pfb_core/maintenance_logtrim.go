@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/logtrim"
@@ -33,12 +34,15 @@ var coreLogs = []struct {
 	{"unified.log", "Unilog", logtrim.Field1, true},
 }
 
-// trimCoreLogs trims each of Core's logs in dir with the caps settings/maintenance holds for it. A log that cannot be trimmed
+// trimCoreLogs trims each of Core's logs in dir but the replaced ones with the caps settings/maintenance holds for it. A log that cannot be trimmed
 // does not stop the others; their errors are returned together.
-func trimCoreLogs(dir string, values map[string]any, now time.Time, hold func(func() error) error) error {
+func trimCoreLogs(dir string, values map[string]any, now time.Time, hold func(func() error) error, replaced ...string) error {
 	number := func(name string) int64 { n, _ := values[name].(int64); return n }
 	var errs []error
 	for _, l := range coreLogs {
+		if slices.Contains(replaced, l.name) {
+			continue
+		}
 		c := logtrim.Cap{Lines: number("logMaxLines" + l.setting), Days: number("logMaxDays" + l.setting), MarginPct: number("logTrimMarginPct")}
 		held := hold
 		if !l.event {
@@ -49,6 +53,22 @@ func trimCoreLogs(dir string, values map[string]any, now time.Time, hold func(fu
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// replacedLogs are the row files that Core neither writes nor trims nor serves while the firewall events, or pfB-DNS's rows, go to a
+// journal (#4980). The unified log has the rows of both.
+func replacedLogs(firewall, dns bool) []string {
+	var logs []string
+	if firewall {
+		logs = append(logs, "ip_block.log", "ip_permit.log", "ip_match.log")
+	}
+	if dns {
+		logs = append(logs, "dnsbl.log", "dns_reply.log")
+	}
+	if firewall && dns {
+		logs = append(logs, "unified.log")
+	}
+	return logs
 }
 
 // freely runs a trim that nothing has to wait for.
@@ -87,6 +107,6 @@ func logTrimmer(dir string, lanes *laneSettings) func() error {
 		if lanes.events != nil {
 			hold = lanes.events.Hold
 		}
-		return trimCoreLogs(dir, values, time.Now(), hold)
+		return trimCoreLogs(dir, values, time.Now(), hold, lanes.replaced...)
 	}
 }
