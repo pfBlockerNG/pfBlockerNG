@@ -10,15 +10,15 @@ use PHPUnit\Framework\TestCase;
  *
  *   pfb_log_age_field_mode(string $logtype): string
  *   pfb_log_line_timestamp(string $line, string $field_mode): ?int
- *   pfb_log_age_cutoff(array $lines, int $cutoff_ts, string $field_mode): array
+ *   pfb_log_age_trim_temp_stream(string $temp, int $cutoff_ts, string $field_mode): bool
  *
- * All three are pure (no I/O) -- pfb_log_mgmt()'s integration with real files
- * (LogMgmtAgeCutoffTest.php) exercises the wiring; this suite pins the parsing
- * and scan logic in isolation, including every S2.6 hostile-input row.
+ * pfb_log_mgmt()'s integration with real files (LogMgmtAgeCutoffTest.php)
+ * exercises the wiring; this suite pins the parsing and the leading-run scan
+ * in isolation, including every S2.6 input row.
  */
 #[CoversFunction('pfb_log_age_field_mode')]
 #[CoversFunction('pfb_log_line_timestamp')]
-#[CoversFunction('pfb_log_age_cutoff')]
+#[CoversFunction('pfb_log_age_trim_temp_stream')]
 final class LogAgeCutoffTest extends TestCase
 {
 	// -----------------------------------------------------------------------
@@ -142,15 +142,28 @@ final class LogAgeCutoffTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// pfb_log_age_cutoff() -- the leading-run scan.
+	// pfb_log_age_trim_temp_stream() -- the leading-run scan.
 	// -----------------------------------------------------------------------
+
+	/** The scan over $lines, through a scratch file as the trim runs it. */
+	private function cutoff(array $lines, int $cutoff_ts, string $field_mode): array
+	{
+		$temp = tempnam(sys_get_temp_dir(), 'pfb_cutoff_');
+		file_put_contents($temp, $lines ? implode("\n", $lines) . "\n" : '');
+		try {
+			$this->assertTrue(pfb_log_age_trim_temp_stream($temp, $cutoff_ts, $field_mode), 'the scan must succeed');
+			return file($temp, FILE_IGNORE_NEW_LINES);
+		} finally {
+			@unlink($temp);
+		}
+	}
 
 	/**
 	 * S2.6 hostile row -- an empty candidate (empty file) yields an empty result.
 	 */
 	public function testEmptyLinesArrayReturnsEmptyArray(): void
 	{
-		$this->assertSame([], pfb_log_age_cutoff([], time(), 'prefix'), 'empty input must yield empty output');
+		$this->assertSame([], $this->cutoff([], time(), 'prefix'), 'empty input must yield empty output');
 	}
 
 	/**
@@ -160,7 +173,7 @@ final class LogAgeCutoffTest extends TestCase
 	public function testAllLegacyFormatLinesAreAllDropped(): void
 	{
 		$lines = ['legacy line one', 'legacy line two', 'legacy line three'];
-		$this->assertSame([], pfb_log_age_cutoff($lines, time(), 'prefix'),
+		$this->assertSame([], $this->cutoff($lines, time(), 'prefix'),
 			'a file with only unparseable lines must be entirely dropped (unparseable = expired)'
 		);
 	}
@@ -176,7 +189,7 @@ final class LogAgeCutoffTest extends TestCase
 			date('Y-m-d H:i:s', $now - 30) . ' two',
 			date('Y-m-d H:i:s', $now)      . ' three',
 		];
-		$this->assertSame($lines, pfb_log_age_cutoff($lines, $now - 3600, 'prefix'),
+		$this->assertSame($lines, $this->cutoff($lines, $now - 3600, 'prefix'),
 			'all lines within the window must be kept, in order'
 		);
 	}
@@ -188,7 +201,7 @@ final class LogAgeCutoffTest extends TestCase
 	 *
 	 * Scenario:
 	 *   Given 2 legacy lines (no timestamp) followed by 2 fresh ISO lines.
-	 *   When  pfb_log_age_cutoff() scans with a cutoff well in the past.
+	 *   When  the scan runs with a cutoff well in the past.
 	 *   Then  only the 2 fresh lines survive.
 	 */
 	public function testMixedLegacyAndNewFormatDropsOnlyTheLegacyLines(): void
@@ -198,7 +211,7 @@ final class LogAgeCutoffTest extends TestCase
 		$fresh2 = date('Y-m-d H:i:s', $now)      . ' fresh two';
 		$lines  = ['legacy one', 'legacy two', $fresh1, $fresh2];
 
-		$this->assertSame([$fresh1, $fresh2], pfb_log_age_cutoff($lines, $now - 3600, 'prefix'),
+		$this->assertSame([$fresh1, $fresh2], $this->cutoff($lines, $now - 3600, 'prefix'),
 			'the leading legacy run must be dropped; both fresh lines must survive'
 		);
 	}
@@ -218,7 +231,7 @@ final class LogAgeCutoffTest extends TestCase
 		$lines = [$expired1, $expired2, $fresh1, $fresh2];
 		$cutoff = $now - (10 * 86400); // 10-day window
 
-		$this->assertSame([$fresh1, $fresh2], pfb_log_age_cutoff($lines, $cutoff, 'prefix'),
+		$this->assertSame([$fresh1, $fresh2], $this->cutoff($lines, $cutoff, 'prefix'),
 			'the leading 40/35-day-old lines must be dropped; the fresh tail must survive in order'
 		);
 	}
@@ -233,7 +246,7 @@ final class LogAgeCutoffTest extends TestCase
 		$cutoff = time() - (10 * 86400);
 		$line   = date('Y-m-d H:i:s', $cutoff) . ' boundary';
 
-		$this->assertSame([$line], pfb_log_age_cutoff([$line], $cutoff, 'prefix'),
+		$this->assertSame([$line], $this->cutoff([$line], $cutoff, 'prefix'),
 			'a line timestamped exactly at the cutoff must be kept (not "older than")'
 		);
 	}
@@ -247,7 +260,7 @@ final class LogAgeCutoffTest extends TestCase
 		$cutoff = time() - (10 * 86400);
 		$line   = date('Y-m-d H:i:s', $cutoff - 1) . ' just too old';
 
-		$this->assertSame([], pfb_log_age_cutoff([$line], $cutoff, 'prefix'),
+		$this->assertSame([], $this->cutoff([$line], $cutoff, 'prefix'),
 			'a line one second older than the cutoff must be dropped'
 		);
 	}
@@ -263,7 +276,7 @@ final class LogAgeCutoffTest extends TestCase
 		$fresh  = date('Y-m-d H:i:s', $now) . ' fresh';
 		$lines  = ['2026-07-08 14:3', $fresh]; // truncated, then a fresh line
 
-		$this->assertSame([$fresh], pfb_log_age_cutoff($lines, $now - 3600, 'prefix'),
+		$this->assertSame([$fresh], $this->cutoff($lines, $now - 3600, 'prefix'),
 			'a corrupted/truncated leading timestamp must be treated as expired and dropped'
 		);
 	}
@@ -282,7 +295,7 @@ final class LogAgeCutoffTest extends TestCase
 
 		$lines = [$keeper, $garbled];
 
-		$this->assertSame([$keeper, $garbled], pfb_log_age_cutoff($lines, $now - 3600, 'prefix'),
+		$this->assertSame([$keeper, $garbled], $this->cutoff($lines, $now - 3600, 'prefix'),
 			'a garbled line AFTER the first keeper must be kept unconditionally, not re-validated'
 		);
 	}

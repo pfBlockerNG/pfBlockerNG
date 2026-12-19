@@ -146,6 +146,27 @@ final class LogMgmtAgeCutoffTest extends TestCase
 	// S2.5 coverage matrix -- log_max_log x log_max_days_log (type 'log', prefix mode)
 	// -----------------------------------------------------------------------
 
+	/** The periodic pass removes the scratch files a killed trim pass left in the temp folder. */
+	public function testMgmtSweepsStaleScratchFilesOfAKilledPass(): void
+	{
+		global $g, $pfb;
+		$this->seedMinimalConfig();
+		$this->ensureLogDir();
+		pfb_global();
+		$stale = tempnam($g['tmp_path'], 'pfb_log_');
+		$this->assertNotFalse($stale);
+		touch($stale, time() - 7200);
+		// An older trim made its scratch files beside the DNS logs
+		$beside = tempnam($pfb['logdir'], 'pfb_log_');
+		$this->assertNotFalse($beside);
+		touch($beside, time() - 7200);
+
+		pfb_log_mgmt();
+
+		$this->assertFileDoesNotExist($stale);
+		$this->assertFileDoesNotExist($beside, 'a scratch file an older trim left in the log folder is swept as well');
+	}
+
 	/**
 	 * off x off: neither cap configured (registry defaults: log_max_log=20000,
 	 * log_max_days_log='0'). Must be BYTE-IDENTICAL to pre-ADR-60 behaviour --
@@ -634,7 +655,7 @@ final class LogMgmtAgeCutoffTest extends TestCase
 	 * Adversarial review finding (PR #1005): an oversized-but-all-digit
 	 * log_max_days_<type> value used to crash pfb_log_mgmt() with an uncaught
 	 * TypeError (days*86400 overflowing int into a float, rejected by
-	 * pfb_log_age_cutoff()'s typed int parameter) -- aborting the whole
+	 * the age scan's typed int parameter) -- aborting the whole
 	 * foreach loop and leaving every subsequent log type untrimmed. Red-proof:
 	 * this test crashed with "TypeError: pfb_log_age_cutoff(): Argument #2
 	 * ($cutoff_ts) must be of type int, float given" against the pre-fix
@@ -844,32 +865,6 @@ final class LogMgmtAgeCutoffTest extends TestCase
 		} finally {
 			chmod($logPath, 0644);
 		}
-	}
-
-	/**
-	 * Issue #1053: pfb_log_age_trim_temp()'s array path must treat a SHORT
-	 * (partial, non-FALSE) file_put_contents() write as failure, not success --
-	 * a genuine disk-full short write cannot be forced deterministically/
-	 * portably in a unit test (same constraint documented at
-	 * IpPrefetchTest's write-outcome predicate tests),
-	 * so this pins the extracted write-outcome predicate directly with
-	 * fabricated byte counts -- the "testable shape" fallback for an
-	 * unforceable OS failure. The predicate is new code: it does not exist
-	 * pre-fix (calling it errors on the old source), so red<->green here is
-	 * "did not exist" -> "exists and rules correctly" for every input shape.
-	 */
-	public function testAgeTrimWriteOkFlagsAShortWriteAsIncomplete(): void
-	{
-		$content = "line-one\nline-two\n";
-
-		$short = pfb_log_age_trim_write_ok(strlen($content) - 3, $content);
-		$this->assertFalse($short, 'expected a short byte count to be flagged as an incomplete write');
-
-		$failed = pfb_log_age_trim_write_ok(FALSE, $content);
-		$this->assertFalse($failed, 'expected FALSE to be flagged as an incomplete write');
-
-		$complete = pfb_log_age_trim_write_ok(strlen($content), $content);
-		$this->assertTrue($complete, 'expected an exact full-length write to be flagged as complete');
 	}
 
 	// -----------------------------------------------------------------------
