@@ -30,7 +30,7 @@ whether pfB-DNS is enabled or not.
   `not_found`, an unknown version included.
 - A Core started with `--dns-only` (issue #4986: the Outpost's crash-loop safe mode) serves the settings and resource reads,
   `SettingsChanged` and pfB-DNS's own methods. Any other mutating method is `unavailable`, and the methods of the parts it
-  leaves out (the logs, the DNS statistics, CrowdSec, the list scripts) are `not_found`.
+  leaves out (the logs, the DNS statistics, the metrics, CrowdSec, the list scripts) are `not_found`.
 
 The method names and shapes are transport-neutral (map #3813, accepted proposal): a gRPC adapter can serve the same methods.
 
