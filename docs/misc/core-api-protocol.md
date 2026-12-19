@@ -552,15 +552,15 @@ its switch is off.
   no query. A bypass entry in netmask form (`10.0.0.0/255.255.255.0`) or with an IPv6 zone (`fe80::1%em0`): the DNSBL page
   never saves either.
 - On a write, the Outpost merges each list into its text area: a line whose entry stays is kept, a line holding no entry
-  Core can hold (a comment, a departure above) is kept, a line whose entry went is dropped, and a new entry is appended.
+  Core can hold (a comment, an entry of a kind above) is kept, a line whose entry went is dropped, and a new entry is appended.
   A list is compared as a set, so a write that only reorders it changes nothing.
 
 Parity fixture: `tests/core/fixtures/settings_dns_parity.json`. `CoreSettingsDnsParityTest` (PHPUnit) freezes it against
 today's PHP. `go/pfb_core/settings/parity_test.go` runs Core against it: a posted case is saved, and a stored case is loaded
 as the adapter's read brings it in, then written back. Its `refused` rows are values of the noAAAA and Group Policy fields
 that both the Outpost's write and Core refuse, naming the field. A case of those fields also holds, under `ini`, the raw
-text of the `[noAAAA]` and `[GP_Bypass_List]` sections today's writer gives for its stored values (null: no section), which
-`CoreSettingsDnsParityTest` freezes, so that pfB-DNS's decider can be shown to build the same tables from either input.
+text of the `[noAAAA]` and `[GP_Bypass_List]` sections for its stored values (null: no section), as
+the retired ini writer gave it; pfB-DNS no longer reads that form (issue #4356).
 
 ### Projections `feeds/ipv4`, `feeds/ipv6`, `feeds/dnsbl`
 

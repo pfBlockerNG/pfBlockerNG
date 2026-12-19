@@ -4615,8 +4615,8 @@ function pfb_outpost_cursor_drop(string $id, ?string $path = NULL): ?string {
 /**
  * Core's native `settings/dns` fields (docs/misc/core-api-protocol.md, issue #3913), from config.xml: each value is what
  * the retired PHP ini writer wrote for it (#3977), so the in-memory config of a page that has not saved yet answers too. The noAAAA and
- * Group Policy switches and lists (issue #4036) are what pfB-DNS takes from the ini's [noAAAA] and [GP_Bypass_List] sections,
- * which the ini carries while the switch is on: pfb_core_dns_list_fields() describes them.
+ * Group Policy switches and lists (issue #4036) are those of pfB-DNS's noAAAA and Group Policy bypass tables:
+ * pfb_core_dns_list_fields() describes them.
  *
  * The pfB-DNS switch (issue #4038) is today's reader as pfb_dnsbl_active() compares it; the adapter's write refuses a change to it.
  *
@@ -4666,9 +4666,9 @@ function pfb_core_dns_list_fields(): array {
 }
 
 /**
- * The noAAAA entry of one text area line as pfB-DNS takes it from the ini: the row the retired PHP ini writer wrote (lower-cased, comment
+ * The noAAAA entry of one text area line as pfB-DNS takes it: the row the retired PHP ini writer wrote (lower-cased, comment
  * cut, IDN punycoded), its one leading dot kept as the wildcard flag. NULL for no entry, and for a row pfB-DNS skips or can never match:
- * a second leading dot (the writer skips it), a comma (the row splits in three), a `%` (pfB-DNS refuses the whole ini), white space.
+ * a second leading dot (the writer skips it), a comma (the row splits in three), a `%`, white space.
  */
 function pfb_core_noaaaa_entry(string $line): ?string {
 	$row = (string) (pfb_text_area_decode(base64_encode($line), TRUE, TRUE, TRUE)[0][0] ?? '');
@@ -4697,8 +4697,8 @@ function pfb_core_noaaaa_list(string $stored64): array {
 }
 
 /**
- * The Group Policy bypass entry of one text area line as pfB-DNS takes it from the ini: the row the retired PHP ini writer wrote, stripped
- * as configparser strips a value, when pfb_core_gp_entry_valid() holds it; NULL otherwise.
+ * The Group Policy bypass entry of one text area line as pfB-DNS takes it: the row the retired PHP ini writer wrote, stripped,
+ * when pfb_core_gp_entry_valid() holds it; NULL otherwise.
  */
 function pfb_core_gp_entry(string $line): ?string {
 	$entry = pfb_core_regex_entry((string) (pfb_text_area_decode(base64_encode($line), TRUE, TRUE, FALSE)[0][0] ?? ''));

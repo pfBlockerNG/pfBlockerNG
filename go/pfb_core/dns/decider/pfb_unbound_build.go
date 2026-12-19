@@ -221,7 +221,7 @@ func dnsblCompileRegexRules(regexRules []regexRule, staticCap bool) (*regexDB, i
 	return db, admitted
 }
 
-// dnsblCompileUserRegex compiles admin-owned MAIN.regex_list rows into band-5 (user block) regex-DB entries. A row
+// dnsblCompileUserRegex compiles the admin's Regex List rows into band-5 (user block) regex-DB entries. A row
 // regexrules.Compile refuses (with the opt-in length cap regexCap) is skipped and logged by excerpt with its 1-based row
 // number.
 func dnsblCompileUserRegex(entries []userRegexEntry, regexCap bool) *regexDB {

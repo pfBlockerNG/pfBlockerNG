@@ -74,10 +74,21 @@ func (m *pfbUnbound) settingsFromIni(text, statsDir string) (*pfbSettings, *snap
 		option, value, _ := strings.Cut(line, "=")
 		option, value = strings.TrimSpace(option), strings.TrimSpace(value)
 		on := value == "true" || value == "on"
-		switch name, isSwitch := iniSwitches[option]; {
+		name, isSwitch := iniSwitches[option]
+		if section == "MAIN" && (isSwitch || option == "python_enable" || option == "tld_allow") && !on && value != "false" && value != "off" {
+			return nil, nil, fmt.Errorf("the fixture's ini has %s = %q", option, value)
+		}
+		switch {
 		case section == "noAAAA":
 			domain, flag, _ := strings.Cut(value, ",")
-			noAAAA = append(noAAAA, map[string]any{"domain": strings.Repeat(".", strings.Count(flag, "1")) + domain})
+			switch flag {
+			case "0":
+			case "1":
+				domain = "." + domain
+			default:
+				return nil, nil, fmt.Errorf("the fixture's ini has a noAAAA row %q", value)
+			}
+			noAAAA = append(noAAAA, map[string]any{"domain": domain})
 		case section == "GP_Bypass_List":
 			bypass = append(bypass, map[string]any{"cidr": value})
 		case section != "MAIN":

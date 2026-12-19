@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 )
 
 // readProjections is what a module loads from Core's default projections under the given changes.
@@ -90,6 +91,7 @@ func TestTheProjectionsValuesReachTheirSettings(t *testing.T) {
 		}},
 		{"TLD Allow with no TLD selected is off", func(_, policy map[string]any) { policy["tldAllow"] = true }, func(*pfbSettings) {}},
 		{"TLDs selected with TLD Allow off", func(_, policy map[string]any) { policy["tldAllowGtld"] = items("tld", "com") }, func(*pfbSettings) {}},
+		{"noAAAA with an empty list is off", func(dns, _ map[string]any) { dns["noAaaa"] = true }, func(*pfbSettings) {}},
 	} {
 		want, _ := readProjections(t, func(_, _ map[string]any) {})
 		c.want(want)
@@ -134,15 +136,30 @@ func TestTheProjectionsListsFillTheirTablesWhileTheirSwitchIsOn(t *testing.T) {
 	}
 }
 
+// The length cap applies to the Regex List while its switch is on.
+func TestTheRegexCapDropsALongRuleOfTheRegexList(t *testing.T) {
+	_ = modCaptureLog(t)
+	for capped, want := range map[bool]int{true: 1, false: 2} {
+		_, tables := readProjections(t, func(dns, policy map[string]any) {
+			dns["regexCap"], policy["regex"] = capped, true
+			policy["regexList"] = items("pattern", "^"+strings.Repeat("a", regexrules.REGEX_STATIC_LEN_CAP)+"$", "^ads")
+		})
+		if got := tables.userRegexDB.len(); got != want {
+			t.Errorf("regexCap %v: %d rules, want %d", capped, got, want)
+		}
+	}
+}
+
 // Projections that lack a field, or hold one of another type, do not read: the error names the field, and no setting is given.
 func TestProjectionsThatDoNotReadNameTheField(t *testing.T) {
 	for want, change := range map[string]func(dns, policy map[string]any){
-		"dns.idnMode":            func(dns, _ map[string]any) { delete(dns, "idnMode") },
-		"dns.replyLogging":       func(dns, _ map[string]any) { dns["replyLogging"] = "on" },
-		"dns.decisionCacheMax":   func(dns, _ map[string]any) { dns["decisionCacheMax"] = 1.5 },
-		"dns.noAaaaList":         func(dns, _ map[string]any) { dns["noAaaaList"] = "a.example" },
-		"policy/dnsbl.regexList": func(_, policy map[string]any) { policy["regexList"] = items("pattern", "a\nb") },
-		"policy/dnsbl.tldAllow":  func(_, policy map[string]any) { delete(policy, "tldAllow") },
+		"dns.idnMode":               func(dns, _ map[string]any) { delete(dns, "idnMode") },
+		"dns.replyLogging":          func(dns, _ map[string]any) { dns["replyLogging"] = "on" },
+		"dns.decisionCacheMax":      func(dns, _ map[string]any) { dns["decisionCacheMax"] = 1.5 },
+		"dns.noAaaaList":            func(dns, _ map[string]any) { dns["noAaaaList"] = "a.example" },
+		"policy/dnsbl.regexList":    func(_, policy map[string]any) { policy["regexList"] = items("pattern", "a\nb") },
+		"dns.groupPolicyBypassList": func(dns, _ map[string]any) { dns["groupPolicyBypassList"] = items("address", "192.0.2.7") },
+		"policy/dnsbl.tldAllow":     func(_, policy map[string]any) { delete(policy, "tldAllow") },
 	} {
 		dns, policy := coretest.Settings()
 		change(dns, policy)
@@ -150,8 +167,10 @@ func TestProjectionsThatDoNotReadNameTheField(t *testing.T) {
 			t.Errorf("settings %v, error %v; want an error that names %s", set, err, want)
 		}
 	}
-	dns, _ := coretest.Settings()
-	if _, _, err := (&pfbUnbound{}).settingsFromProjections(dns, nil, ""); err == nil {
-		t.Error("no policy/dnsbl projection: no error")
+	dns, policy := coretest.Settings()
+	for _, missing := range [][2]map[string]any{{dns, nil}, {nil, policy}} {
+		if _, _, err := (&pfbUnbound{}).settingsFromProjections(missing[0], missing[1], ""); err == nil || !strings.Contains(err.Error(), "projection is missing") {
+			t.Errorf("a projection is nil: error %v, want one that says it is missing", err)
+		}
 	}
 }

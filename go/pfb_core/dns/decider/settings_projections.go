@@ -72,8 +72,8 @@ func (f *fields) list(name, key string) []string {
 }
 
 // settingsFromProjections is the settings and the settings' tables (user regex, noAAAA, Group Policy bypass) the dns and
-// policy/dnsbl projections give, with the statistics databases in statsDir. Core's settings store has validated the values; one
-// that is missing or of another type is an error.
+// policy/dnsbl projections give, with the statistics databases in statsDir. Core's settings store has validated the values; a
+// value read that is missing or of another type is an error.
 func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, statsDir string) (*pfbSettings, *snapshot, error) {
 	if dns == nil || policy == nil {
 		return nil, nil, errors.New("the dns or policy/dnsbl projection is missing")

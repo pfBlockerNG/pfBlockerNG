@@ -577,10 +577,9 @@ func TestInitStandardGroupPolicyReloadDropsEntriesRemovedFromTheIni(t *testing.T
 func TestInitStandardInstallsOneSnapshotOnEveryPath(t *testing.T) {
 	modCaptureLog(t)
 	for name, dir := range map[string]string{
-		"no ini":         t.TempDir(),
-		"python_enable":  modIniDir(t, "[MAIN]\npython_enable = true\n"),
-		"disabled":       modIniDir(t, "[MAIN]\npython_enable = false\n"),
-		"without a MAIN": modIniDir(t, "[X]\nk = v\n"),
+		"no ini":        t.TempDir(),
+		"python_enable": modIniDir(t, "[MAIN]\npython_enable = true\n"),
+		"disabled":      modIniDir(t, "[MAIN]\npython_enable = false\n"),
 	} {
 		m := modMust(t, dir)
 		snap := m.snapshot.Load()

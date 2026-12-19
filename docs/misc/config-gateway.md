@@ -385,7 +385,7 @@ Authorization = property of **write**, not call site (generalises
     cases `'on'` (= All), `'confusable'`, Off. `All` **reuses original `'on'`** block-all
     token, so current code reading pre-4.0.0 configuration preserves block-all with no
     migration. `PfbConfig::read('dnsbl/pfb_idn')` returns enum;
-    `PfbConfig::write()` and `py_unbound.ini` build both emit `toStored()`: Off → `''`,
+    `PfbConfig::write()` emits `toStored()`: Off → `''`,
     All → `'on'`, Confusable → `'confusable'`. Reads accept both `''` and legacy `'off'`
     as Off. 4.0.0-alpha-only `'all'` token **not** carried (alpha compatibility
     intentionally not maintained) — like other unrecognised junk, keeps enum's
@@ -423,10 +423,8 @@ Authorization = property of **write**, not call site (generalises
     global limits. The shared parser applies them only while IP-tab Suppression is on, and a changed
     limit takes effect on the next IP reparse (Run Now with Force: Parse, scope IP or Both).
 - **Gateway decider** (Go, `decider/pfb_unbound_idn.go`): **`IdnMode` enum** keeps internal cases
-  `All = 'on'`, `Confusable = 'confusable'`, `Off = 'off'`. Present empty or legacy
-  `'off'` ini value reads Off, and so do an absent `idn_mode` and unrecognised junk: the legacy
-  `python_idn` is neither written nor read (issue #4036, owner 2026-11-25). Toggle enum has
-  **no Python consumer** (`config.getboolean()` reads all bool toggles), so PHP-only adapter.
+  `All = 'on'`, `Confusable = 'confusable'`, `Off = 'off'`. It is Core's `idnMode` setting as it is:
+  Core's schema admits only those three values. The Toggle enum is a PHP-only adapter: Core holds each toggle as a bool.
 
 ## Adding a new registered field
 
