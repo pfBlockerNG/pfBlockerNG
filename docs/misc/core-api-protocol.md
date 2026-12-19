@@ -1490,7 +1490,7 @@ A `dnsbl` entry, with the columns of `dnsbl.log`. Column 4 has no field: it is a
 |---|---|---|
 | `PFB_ACTION` | 5 | `block`; `alert` for a lookalike name (`Homoglyph_Alert`), which still resolves |
 | `PFB_REPEAT` | 9 | `1` when it repeats the block before it, else `0` |
-| `PFB_QNAME`, `PFB_QTYPE` | 2, 10 | the name and the type asked for |
+| `PFB_QNAME`, `PFB_QTYPE` | 2, 10 | the name and the type asked for; no name for the DNS root |
 | `PFB_CLIENT` | 3 | the client's address |
 | `PFB_BLOCK_TYPE` | 5 | the kind of block |
 | `PFB_GROUP`, `PFB_FEED` | 6, 8 | the DNSBL group and feed |
@@ -1503,7 +1503,7 @@ A `dns_reply` entry, with the columns of `dns_reply.log`:
 | Field | Column | Value |
 |---|---|---|
 | `PFB_REPLY_FROM` | 2 | `reply`, `cache`, `local`, `servfail`, or `resolver` for the box's own query |
-| `PFB_QNAME`, `PFB_QTYPE` | 6, 3 | the name and the type asked for |
+| `PFB_QNAME`, `PFB_QTYPE` | 6, 3 | the name and the type asked for; no name for the DNS root |
 | `PFB_CLIENT` | 7 | the client's address |
 | `PFB_ANSWER`, `PFB_ANSWER_TYPE` | 8, 4 | the answer or why there is none, as `NXDOMAIN`, and its type |
 | `PFB_TTL` | 5 | seconds |
@@ -1511,10 +1511,12 @@ A `dns_reply` entry, with the columns of `dns_reply.log`:
 | `PFB_TRANSPORT`, `PFB_LISTENER`, `PFB_LISTENER_INTERFACE` | 10, 11, 12 | as above |
 
 - **Text:** every value is one line of UTF-8. A control character is written as `\x0a`, a byte that is no UTF-8 as U+FFFD, so no value makes a field or an
-  entry. DNS names and answers have the rows' escapes: a control character, a backslash and `< > & ' "` as a backslash and three decimal digits.
+  entry. DNS names and answers have the rows' escapes: a control character, a backslash and `< > & ' "` as a backslash and three decimal digits; but a
+  carriage return is `\x0d` and a line feed `\x0a`, where the rows have a space.
 - **Length:** a value past 4000 bytes is cut and ends in `…`. `journalctl -o json` shows no longer value than 4096 bytes, and an entry always
   fits in one datagram.
-- **Losses:** nothing waits for a journal. Up to 10000 entries wait for each socket; past that the newest are lost. So is an entry while there is no socket.
+- **Losses:** nothing waits for a journal. Up to 10000 entries wait for each flag, also when both name one socket: a few MiB, and about 90 MiB if
+  all are DNS replies of the greatest length. Past that the newest are lost. So is an entry while there is no socket.
   Core logs how many were lost, at most once a minute and when it stops. It finds a journal that comes, or comes back, with the next entry. A repeat
   can follow an event whose entry was lost; it has all its fields itself.
 - **journald's own rate limit** (`RateLimitIntervalSec=`, `RateLimitBurst=`) drops entries after Core sent them, and Core cannot count those. The platform
