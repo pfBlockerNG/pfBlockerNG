@@ -847,6 +847,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	global $g, $pfb, $pfbarr;
 	$deferred_by = NULL;
 	$pfb_pending_seen = pfb_pending_changes_token();	// a mark taken after this survives the pass; config is reloaded later, in pfb_global()
+	$pfb_scheduled_seen = pfb_scheduled_changes_token();
 	// A received policy's apply record moved after this point is left for the next pass.
 	// shortcut: second resolution, a receive whose record opens in the pass's first second has it settled here, while its surviving pending mark re-applies it next pass.
 	$pfb_pass_started = time();
@@ -2371,10 +2372,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							$logtab		= $pfbarr['logtab'];
 
 							$txt_exists	= file_exists("{$pfbfolder}/{$header}.txt");
-							$scheduled_selected = pfb_schedule_feed_selected('dnsbl', $header);
-							if (!$scheduled_selected && !$txt_exists) {
-								continue;
-							}
+							// A row with nothing staged (RAM-disk boot, staging folder cleared) is rebuilt, never dropped. One that is
+							// not due keeps its schedule: rebuilt from its previous download, or left for its schedule without one.
+							$pfb_feed_due	= pfb_schedule_feed_selected('dnsbl', $header);
+							$scheduled_selected = !$txt_exists || $pfb_feed_due;
+							$pfb_unstaged_not_due = !$txt_exists && !$pfb_feed_due;
 							$reuse_unset	= $pfbreuse == '';
 							$staging_current_generation = pfb_dnsbl_staging_is_current_generation(
 								pfb_dnsbl_staging_first_line("{$pfbfolder}/{$header}.txt"));
@@ -2388,7 +2390,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// protected ONLY by this fast path -- so the script term may push a row
 							// off it solely when a local '.orig' baseline exists to reparse (routes
 							// to the existing local-reuse branch below, never the network). No
-							// baseline -> stay on the fast path; no Hold-specific branch anywhere.
+							// baseline -> stay on the fast path. A Hold row with nothing staged is routed below.
 							// (the #1083 stale-generation re-call below is a DIFFERENT question
 							// and stays deliberately ungated -- see the comment there).
 							$pfb_dnsbl_verbatim_reuse = pfb_dnsbl_verbatim_reuse_active(
@@ -2453,10 +2455,15 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 										TRUE);
 								// issue #1278: OR in the script-reparse route so a scripted row with
 								// a local '.orig' baseline reuses it (Reload, never a network
-								// refetch); a Hold row with no baseline never reaches this branch at
-								// all (see the fast path above).
+								// refetch).
+								// A Hold row with nothing staged is rebuilt from its previous download only (downloaded once, never again).
 								$pfbreuse_effective = $pfbreuse == 'on' || $stale_generation_rebuild ||
-									$pfb_dnsbl_script_reparse;
+									$pfb_dnsbl_script_reparse || $pfb_unstaged_not_due || (!$txt_exists && $row['state'] == 'Hold');
+								if (!$txt_exists && !empty($pfb['scheduled_runtime_cron']) && !$custom
+								    && !file_exists("{$pfborig}/{$header}.orig")
+								    && pfb_unstaged_fetch_skipped($header, $logtab, (string) ($row['state'] ?? ''), $pfb_feed_due)) {
+									continue;
+								}
 
 								if ($stale_generation_rebuild) {
 									$log = "\n[ {$header} ]{$logtab} Rebuild";
@@ -2489,6 +2496,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									// Determine if list needs to be downloaded or reuse previously downloaded file.
 									if ($pfbreuse_effective && file_exists("{$file_dwn}.orig")) {
 										// File exists/reuse
+										if (!$txt_exists) {
+											pfb_unstaged_reload_complete('dnsbl', $header, $pfbfolder, $row['state'] == 'Hold', $pfb_feed_due);
+										}
 										pfb_logger(' completed .', 1);
 									} else {
 										// Download file
@@ -4143,10 +4153,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						$pfbreuse	= $pfbarr['reuse'];
 						$logtab		= $pfbarr['logtab'];
 						$scheduled_family = $list['vtype'] === '_v4' ? 'ipv4' : 'ipv6';
-						$scheduled_selected = pfb_schedule_feed_selected($scheduled_family, $header);
-						if (!$scheduled_selected && !file_exists("{$pfbfolder}/{$header}.txt")) {
-							continue;
-						}
+						// A row with nothing staged is rebuilt, never dropped from the published state. One that is not due
+						// keeps its schedule: rebuilt from its previous download, or left for its schedule without one.
+						$pfb_feed_due	= pfb_schedule_feed_selected($scheduled_family, $header);
+						$pfb_unstaged	= !file_exists("{$pfbfolder}/{$header}.txt");
+						$scheduled_selected = $pfb_unstaged || $pfb_feed_due;
+						$pfb_unstaged_not_due = $pfb_unstaged && !$pfb_feed_due;
 						if (!$scheduled_selected) {
 							$pfb_script_pre = $pfb_script_post = FALSE;
 						}
@@ -4167,7 +4179,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						// protected ONLY by this fast path -- so the script term may push a row
 						// off it solely when a local '.orig' baseline exists to reparse (routes
 						// to the existing local-reuse branch below, never the network). No
-						// baseline -> stay on the fast path; no Hold-specific branch anywhere.
+						// baseline -> stay on the fast path. A Hold row with nothing staged is routed below.
 						$pfb_ip_verbatim_reuse = file_exists("{$pfbfolder}/{$header}.txt") &&
 						    (!$scheduled_selected || !file_exists("{$pfbfolder}/{$header}.update")) &&
 						    (!$scheduled_selected || !file_exists("{$pfbfolder}/{$header}.fail")) &&
@@ -4191,9 +4203,14 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// Short-circuit: skip the stat() below when reuse is off (ADR-28);
 							// FALSE here is truth-functionally identical since the callee ANDs $reuse_on anyway.
 							// issue #1278: OR in the script-reparse route -- a scripted row with a
-							// local '.orig' baseline reuses it (never a network refetch); a Hold row
-							// with no baseline never reaches this branch (see the fast path above).
-							$pfbreuse_on = $pfbreuse == 'on' || $pfb_script_reparse;
+							// local '.orig' baseline reuses it (never a network refetch).
+							// A Hold row with nothing staged is rebuilt from its previous download only (downloaded once, never again).
+							$pfbreuse_on = $pfbreuse == 'on' || $pfb_script_reparse || $pfb_unstaged_not_due || ($pfb_unstaged && $row['state'] == 'Hold');
+							if ($pfb_unstaged && !empty($pfb['scheduled_runtime_cron']) && !$custom
+							    && !file_exists("{$pfborig}/{$header}.orig")
+							    && pfb_unstaged_fetch_skipped($header, $logtab, (string) ($row['state'] ?? ''), $pfb_feed_due)) {
+								continue;
+							}
 							$orig_exists_if_reused = $pfbreuse_on && file_exists("{$pfborig}/{$header}.orig");
 							if (pfb_ip_reuse_skip_active($pfbreuse_on, $orig_exists_if_reused, isset($list['dnsblip']))) {
 								$log = "\n[ {$header} ]{$logtab} Reload";
@@ -4243,6 +4260,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								$orig_exists_if_reused = $pfbreuse_on && file_exists("{$file_dwn}.orig");
 								if (pfb_ip_reuse_skip_active($pfbreuse_on, $orig_exists_if_reused, isset($list['dnsblip']))) {
 									// File exists/reuse
+									$pfb_reuse_ok = TRUE;
 
 									// Process Emerging Threats IQRisk if required
 								if (strpos($row['url'], 'iprepdata.txt') !== FALSE) {
@@ -4266,6 +4284,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									if ($et_raw_exists && !$et_pipeline_ok) {
 										pfb_logger("\n[ {$header} ] ET reuse staging failed ({$file_dwn}.raw publish skipped, pfB_Match_ET_* not refreshed)", 2);
 										$pfb_dl_failed = TRUE;
+										$pfb_reuse_ok = FALSE;
 										pfb_download_ledger_failure('ip', $alias, $header, $pfb['dbdir']);
 									}
 									// issue #2776: an aborted reuse pass must not read as completed -- the
@@ -4274,9 +4293,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									elseif (!pfb_download_extraction_succeeded($et_status)) {
 										pfb_logger("\n[ {$header} ] ET processet failed on reuse (script exit {$et_status})" . pfb_extract_cap_note($et_status), 2);
 										$pfb_dl_failed = TRUE;
+										$pfb_reuse_ok = FALSE;
 										pfb_download_ledger_failure('ip', $alias, $header, $pfb['dbdir']);
 									}
 								}
+									if ($pfb_unstaged && $pfb_reuse_ok) {
+										pfb_unstaged_reload_complete($scheduled_family, $header, $pfbfolder, $row['state'] == 'Hold', $pfb_feed_due);
+									}
 								}
 								else {
 									// Download list
@@ -4580,6 +4603,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								}
 							} else {
 								if (!$custom) {
+									// A row with nothing staged gets an empty list, so it waits for its feed to be due; a list
+									// already staged, or an alias file that still holds entries (restored at boot), is the last
+									// good one and stays as it is. The empty-file filler writes the IPv4 placeholder, so an
+									// IPv6 row gets its own placeholder here.
+									if (!file_exists("{$pfbfolder}/{$header}.txt") && !@filesize("{$pfb['aliasdir']}/{$alias}.txt")) {
+										@file_put_contents("{$pfbfolder}/{$header}.txt", $list['vtype'] == '_v6' ? "::{$pfb['ip_ph']}\n" : '', LOCK_EX);
+									}
 									$log = "[ {$alias} {$header} ] No IPs found! Ensure only IP based Feeds are used! ]\n";
 								} else {
 									$log = "[ {$alias} {$header} ] Custom List: No IPs found! Ensure only IP based Feeds are used! ]\n";
@@ -5640,9 +5670,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// the dispatched process exiting (its pidfile), not on this marker, but keeping the
 	// marker last preserves a clean end-of-run boundary in the log.
 	// A real Update pass (NOT a settings-save sync, $pfb['save']) has rebuilt from the current
-	// config, so the deferred-settings changes it saw at its start are now applied: settle the GUI
-	// "pending changes" mark it saw (a later mark survives) unless this pass's filter reload expired
+	// config, so the deferred-settings changes it saw at its start are now applied: settle the
+	// "pending changes" marks it saw (a later mark survives) unless this pass's filter reload expired
 	// or failed to launch (firewall state unknown; the pending mark must survive so the next tick re-applies).
+	// A limited scheduled pass settles only the change check's own mark and leaves the HA apply record alone.
 
 	if (!$pfb['save']) {
 		$pending_cleared = !$pfb_accounting_pending && (
@@ -5658,12 +5689,19 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			)
 		);
 		if ($pending_cleared && !$pfb_filter_reload_unknown) {
-			pfb_settle_pending_changes($pfb_pending_seen);
-			pfb_sync_apply_record('applied', $pfb['filter_configure'] ? 'update pass completed; firewall reload started' : 'update pass completed', $pfb['dbdir'], FALSE, $pfb_pass_started);
+			$pfb_settled = pfb_settle_pending_changes($pfb_pending_seen, $pfb_scheduled_seen);
+			if (empty($pfb['scheduled_runtime_cron'])) {
+				if ($pfb_settled) {
+					pfb_sync_apply_record('applied', $pfb['filter_configure'] ? 'update pass completed; firewall reload started' : 'update pass completed', $pfb['dbdir'], FALSE, $pfb_pass_started);
+				}
+			} elseif (pfb_pending_marker_pending(pfb_pending_changes_marker())) {
+				// A limited pass applies no saved change or received policy: its record stays open for the full pass.
+				pfb_logger("\n Saved changes stay pending: this scheduled pass rebuilt only the due feeds.\n", 1);
+			}
 			if (pfb_sync_receive_state_read($pfb['dbdir'])['accepted_digest'] !== NULL) {	// only a node holding an accepted policy reports what of it cannot take effect
 				pfb_sync_findings_record(pfb_sync_effective_findings(pfb_sync_effective_facts()), $pfb['dbdir']);
 			}
-		} else {
+		} elseif (empty($pfb['scheduled_runtime_cron'])) {
 			$reason = $pfb_accounting_pending ? 'DNSBL accounting or reload not confirmed; pending changes kept'
 				: 'firewall reload not confirmed; pending changes kept';
 			pfb_sync_apply_record('failed', $reason, $pfb['dbdir'], FALSE, $pfb_pass_started);

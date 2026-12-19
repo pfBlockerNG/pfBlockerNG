@@ -10906,31 +10906,73 @@ function pfb_pending_changes_marker(): string {
 function pfb_mark_pending_changes(): void {
 	@file_put_contents(pfb_pending_changes_marker(), bin2hex(random_bytes(8)));
 }
-// The version a pass applies, NULL without a marker. A pre-upgrade or touched empty marker is
-// versioned first; any mark this overwrites saved its config before marking, so the pass applies it.
-function pfb_pending_changes_token(): ?string {
-	$token = @file_get_contents(pfb_pending_changes_marker());
+// The scheduled change check marks a feed update in its own marker, which nothing else writes: a GUI
+// save can never be replaced by it, and a limited pass settles only this one.
+function pfb_scheduled_changes_marker(): string {
+	return pfb_pending_changes_marker() . '.scheduled';
+}
+function pfb_mark_scheduled_pending_changes(): void {
+	@file_put_contents(pfb_scheduled_changes_marker(), bin2hex(random_bytes(8)));
+}
+// The version of one marker a pass applies, NULL without a marker. An empty marker (pre-upgrade,
+// touched, or left by a mark that failed after truncating it) is versioned first; any mark this
+// overwrites saved its config before marking, so the pass applies it. '' when it cannot be versioned.
+function pfb_pending_marker_token(string $marker): ?string {
+	$token = @file_get_contents($marker);
 	if ($token === '') {
-		pfb_mark_pending_changes();
-		$token = @file_get_contents(pfb_pending_changes_marker());
+		@file_put_contents($marker, bin2hex(random_bytes(8)));
+		$token = @file_get_contents($marker);
 	}
 	return $token === FALSE ? NULL : $token;
 }
-// Writes only a new version: a routine pass with nothing pending leaves persistent storage alone.
-function pfb_settle_pending_changes(?string $seen): void {
-	$applied = pfb_pending_changes_marker() . '.applied';
-	if ($seen !== NULL && @file_get_contents($applied) !== $seen) {
-		@file_put_contents($applied, $seen);
+function pfb_pending_changes_token(): ?string {
+	return pfb_pending_marker_token(pfb_pending_changes_marker());
+}
+function pfb_scheduled_changes_token(): ?string {
+	return pfb_pending_marker_token(pfb_scheduled_changes_marker());
+}
+// Records $seen as applied for one marker; writes only a new version, so a routine pass with nothing
+// pending leaves persistent storage alone. FALSE when the record could not be written whole, or when
+// the marker could not be versioned (an empty marker stays pending).
+function pfb_pending_marker_settle(string $marker, ?string $seen): bool {
+	$applied = "{$marker}.applied";
+	if ($seen === '') {
+		pfb_logger("\n Failed to version {$marker}: the changes it marks stay pending.\n", 2);
+		return FALSE;
 	}
+	if ($seen === NULL || @file_get_contents($applied) === $seen) {
+		return TRUE;
+	}
+	if (@file_put_contents($applied, $seen) !== strlen($seen)) {
+		pfb_logger("\n Failed to write {$applied}: the changes this pass applied stay pending.\n", 2);
+		return FALSE;
+	}
+	return TRUE;
+}
+// A full pass settles both marks it saw. A limited scheduled pass reused every row that was not due,
+// so it settles only the scheduler's mark and leaves a saved change for the full pass. FALSE when a
+// record could not be written.
+function pfb_settle_pending_changes(?string $seen, ?string $scheduled_seen = NULL): bool {
+	global $pfb;
+	$settled = pfb_pending_marker_settle(pfb_scheduled_changes_marker(), $scheduled_seen);
+	if (!empty($pfb['scheduled_runtime_cron'])) {
+		return $settled;
+	}
+	return pfb_pending_marker_settle(pfb_pending_changes_marker(), $seen) && $settled;
 }
 function pfb_clear_pending_changes(): void {
-	@unlink(pfb_pending_changes_marker());
-	@unlink(pfb_pending_changes_marker() . '.applied');
+	foreach ([pfb_pending_changes_marker(), pfb_scheduled_changes_marker()] as $marker) {
+		@unlink($marker);
+		@unlink("{$marker}.applied");
+	}
 }
 // An empty (unversioned) marker is always pending: a pass versions it before applying it.
+function pfb_pending_marker_pending(string $marker): bool {
+	$version = @file_get_contents($marker);
+	return $version === '' || $version !== FALSE && $version !== @file_get_contents("{$marker}.applied");
+}
 function pfb_pending_changes(): bool {
-	$version = @file_get_contents(pfb_pending_changes_marker());
-	return $version === '' || $version !== FALSE && $version !== @file_get_contents(pfb_pending_changes_marker() . '.applied');
+	return pfb_pending_marker_pending(pfb_pending_changes_marker()) || pfb_pending_marker_pending(pfb_scheduled_changes_marker());
 }
 
 /*
@@ -24424,6 +24466,46 @@ function pfb_download_failure($alias, $header, $pfbfolder, $list_url, $format, $
 	return;
 }
 
+
+// A row with neither a staged list nor a previous download (a RAM-disk boot wipes both) on a limited scheduled pass. One that is
+// not due is fetched, as a full pass would, so a scheduled pass never publishes without it. A Hold row waits for a full pass
+// (downloaded once, never again), due or not, and a feed whose download failures today reached the Download Failure Threshold is
+// not fetched, also when the pass selected it. TRUE: skip the row.
+function pfb_unstaged_fetch_skipped(string $header, string $logtab, string $state, bool $due): bool {
+	global $pfb;
+	$why = $due ? '' : ' not due,';
+	if ($state == 'Hold') {
+		pfb_logger("\n[ {$header} ]{$logtab}{$why} no previous download: a Hold row waits for a full pass.", 1);
+		return TRUE;
+	}
+	if (!empty($pfb['skipfeed'])) {
+		pfb_failures();
+		if (($pfb['failed'][$header] ?? 0) >= $pfb['skipfeed']) {
+			pfb_logger("\n[ {$header} ]{$logtab}{$why} download failure threshold reached: not fetched.", 1);
+			return TRUE;
+		}
+	}
+	if (!$due) {
+		pfb_logger("\n[ {$header} ]{$logtab} not due, nothing staged and no previous download: fetching it.", 1);
+	}
+	return FALSE;
+}
+
+// A Hold row that had nothing staged was rebuilt from its previous download. A Hold row is never downloaded again, so its
+// failed-download marker goes, as cron's Hold shortcut does; its scheduled change check found the missing list and recorded
+// no outcome, so on a limited pass a due Hold row's rebuild completes its occurrence (else the next tick runs the same pass
+// again). Any other row reloaded here was neither checked nor downloaded: its retry stays open.
+function pfb_unstaged_reload_complete(string $family, string $header, string $folder, bool $hold, bool $due): void {
+	global $pfb;
+	if (!$hold) {
+		return;
+	}
+	unlink_if_exists("{$folder}/{$header}.fail");
+	if ($due && !empty($pfb['scheduled_runtime_cron'])) {
+		pfb_schedule_state_record_outcome("{$family}:{$header}", PfbScheduleTerminalResult::Success,
+		    (string) ($pfb['schedule_state_dir'] ?? '/usr/local/etc'));
+	}
+}
 
 // Collect all previously failed daily download notices
 function pfb_failures() {
