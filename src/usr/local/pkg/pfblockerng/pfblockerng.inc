@@ -6019,10 +6019,9 @@ function pfb_core_settings(?callable $interfaces = NULL): array {
 }
 
 /**
- * The read-only `credentials` projection (issue #4983): the credential sets config.xml holds, in order, each with its values by field. A
- * set with no usable or a repeated id, and a field with no usable or a repeated name, are left out; a value no request can carry reads as
- * none. A field the catalog renamed (`was`) is there by each of its names, so a feed and a set work whichever one they hold. The values
- * are secrets: Core's API hides them, not this read.
+ * The read-only `credentials` projection (issue #4983): config.xml's credential sets, in order, as values by field, without an unusable or
+ * repeated id or name; a value no request can carry reads as none. A field the catalog renamed (`was`) is there by each of its names.
+ * The values are secrets: Core's API hides them, not this read.
  *
  * @return array{sets: list<array{id: string, values: list<array{name: string, value: string}>}>}
  */

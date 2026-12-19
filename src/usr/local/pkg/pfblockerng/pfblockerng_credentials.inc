@@ -89,11 +89,11 @@ function pfb_catalog_feed_row(array $feed): array {
 
 /**
  * A stored feed's source $url as the source $catalog_url of a catalog feed, keeping its own http or https, when the two differ only in a
- * key or login in $url, as feeds added before the catalog had credential sets hold it; else $url.
+ * login, or in a key and what $url adds right after it, as feeds added before the catalog had credential sets do; else $url.
  */
 function pfb_catalog_feed_url(string $url, string $catalog_url): string {
 	$rest = explode('://', $catalog_url, 2)[1] ?? '';
-	$pattern = preg_replace('/\\\\\{\w+\\\\\}/', '.+', preg_quote($rest, '~'));
+	$pattern = preg_replace('/\\\\\{\w+\\\\\}|_API_KEY_/', '.+', preg_quote($rest, '~'));
 	return $rest !== '' && preg_match("~^(https?://)(?:[^/?#]*@)?{$pattern}$~D", $url, $m) === 1 ? $m[1] . $rest : $url;
 }
 

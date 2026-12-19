@@ -1184,7 +1184,7 @@ $pfb_credential_options = array('' => gettext('No credentials'));
 foreach (array_keys(pfb_credential_sets()) as $pfb_credential_id) {
 	$pfb_credential_options[$pfb_credential_id] = $pfb_credential_id;
 }
-// The sets this group's feeds name that this firewall does not have: a feed added from the catalog names its provider's
+// A link to each set that this group's feeds name and this firewall does not have, such as that of a feed just added from the catalog
 $pfb_credential_links = array();
 foreach ($rowdata[$rowid]['row'] as $row) {
 	$pfb_credential_id = is_array($row) && is_string($row['credential'] ?? NULL) ? $row['credential'] : '';

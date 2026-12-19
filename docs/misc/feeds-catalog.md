@@ -31,7 +31,8 @@ fields go:
 - A feed that uses a set must use HTTPS.
 - Adding the feed fills in the group's row (`pfb_catalog_feed_row()`). The values come from the set that the user stores on
   **Feeds > Credentials** under the same ID.
-- `"secret": false` is for a field such as a user name: the Credentials page shows its stored value.
+- `"secret": false` makes the Credentials page show the stored value. The catalog check accepts it only for `username`
+  (`_SHOWN_FIELDS` in `tests/test_feeds_catalog.py`).
 
 ## Changing a set
 
