@@ -1,7 +1,8 @@
 // Package regexrules decides whether a DNSBL regex pattern is served, for the decider when it builds and for the save-time
 // check (pfb-core --check-regex) and Core's load: a pattern is served when RE2 compiles it, case-insensitively (#4322), to a
-// program within REGEX_MAX_PROGRAM instructions and REGEX_MAX_RANGES range entries, from at most REGEX_MAX_CLASS_ESCAPES
-// Unicode class escapes and REGEX_MAX_RANGE_WIDTH runes to case-fold. Each rule is judged on its own, never against the rules before it. RE2 matches in time linear in
+// program within REGEX_MAX_PROGRAM instructions and REGEX_MAX_RANGES range entries, from a pattern of at most
+// REGEX_MAX_PATTERN_BYTES bytes, REGEX_MAX_CLASS_ESCAPES Unicode class escapes and REGEX_MAX_RANGE_WIDTH of case folding.
+// Each rule is judged on its own, never against the rules before it. RE2 matches in time linear in
 // the name (no backtracking) times the program's size, so the caps bound each rule's share of a query's regex work. It also
 // holds the per-feed regex count limits, the log excerpt and the pattern/description line splitter.
 package regexrules
@@ -50,8 +51,15 @@ const (
 	_FOLD_HI = 0x1E943
 )
 
-// REGEX_MAX_RANGE_WIDTH is the most runes the parse of one rule may walk to case-fold its character classes (rangeWidth).
-// It is checked before parsing. A rule is parsed twice when it is judged and served (Go's regexp builds a Regexp only from
+// REGEX_MAX_PATTERN_BYTES is the longest pattern, in bytes, that is read at all. RE2's parse of a rule costs time in its
+// length whatever it compiles to, so the length is what bounds the parse of every rule; it is checked first, before
+// anything else reads the pattern. A feed at the caps on its rules and instructions, every rule at this length, loads in
+// about 21 s on a review worker. The longest regex rule measured in real feeds is 14,021 bytes (one RE2 refuses); the
+// longest RE2 accepts, 268.
+const REGEX_MAX_PATTERN_BYTES = 16_384
+
+// REGEX_MAX_RANGE_WIDTH is the most case folding the parse of one rule may do (rangeWidth): each rune of its character
+// ranges and classes once, and each letter outside them three times. It is checked before parsing. A rule is parsed twice when it is judged and served (Go's regexp builds a Regexp only from
 // the pattern text), so the cap is set to bound that: a feed at the caps on its rules and instructions, every rule at this
 // width, loads in about 23 s on a review worker. A realistic class walks far fewer (a CJK block 20,992, the Cyrillic
 // letters 64).
@@ -124,11 +132,15 @@ func measure(pattern string, capped bool) (Program, *regexp.Regexp, error) {
 	if capped && utf8.RuneCountInString(pattern) > REGEX_STATIC_LEN_CAP {
 		return Program{}, nil, overBound(`over the %d-character length cap ("Limit regex length to 200 characters")`, REGEX_STATIC_LEN_CAP)
 	}
+	if n := len(pattern); n > REGEX_MAX_PATTERN_BYTES {
+		return Program{}, nil, overProgram("is %d bytes long, over the %d-byte length cap", n, REGEX_MAX_PATTERN_BYTES)
+	}
 	if n := classEscapes(pattern); n > REGEX_MAX_CLASS_ESCAPES {
 		return Program{}, nil, overProgram(`holds %d Unicode class escapes (\p, \P), over the %d-escape cap`, n, REGEX_MAX_CLASS_ESCAPES)
 	}
 	if n := rangeWidth(pattern); n > REGEX_MAX_RANGE_WIDTH {
-		return Program{}, nil, overProgram("its character ranges span %d characters to case-fold, over the %d-character cap", n,
+		return Program{}, nil, overProgram("its case folding counts %d (each character of its character ranges and classes once, "+
+			"each letter outside them three times), over the %d cap", n,
 			REGEX_MAX_RANGE_WIDTH)
 	}
 	// Parsed with the flag (?i) sets, so that a refusal quotes the pattern as written
@@ -569,7 +581,8 @@ func Check(r io.Reader, capped bool, w io.Writer) (bool, error) { return check(r
 
 // CheckSyntax is Check without the bounds of the compiled program: it reports what RE2 refuses and the
 // opt-in length cap, never a rule for its size. The package upgrade, which comments out what it reports, uses it. A rule
-// of more than REGEX_MAX_CLASS_ESCAPES escapes or REGEX_MAX_RANGE_WIDTH runes to case-fold is skipped unparsed (parsing it
+// longer than REGEX_MAX_PATTERN_BYTES, or of more than REGEX_MAX_CLASS_ESCAPES escapes or REGEX_MAX_RANGE_WIDTH of case
+// folding, is skipped unparsed (parsing it
 // is what the caps avoid), so a syntax error in one is not reported: the decider does not serve such a rule either way.
 func CheckSyntax(r io.Reader, capped bool, w io.Writer) (bool, error) {
 	return check(r, capped, true, w)

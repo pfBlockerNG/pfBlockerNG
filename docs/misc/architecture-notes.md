@@ -107,6 +107,17 @@ serves nothing without one; no rule is dropped for the rules before it. (3) The 
 instructions (`REGEX_FEED_WARN_INSTS`), not 50,000; the 1,000-rule warning and the 10,000-rule cap are unchanged. The largest
 real feed measured holds 1,944 instructions: the warning sits at about 5 times it and the ceiling at about 26 times.
 
+**Amendment 2026-12-19 (owner decision of 2026-12-19).** Every rule is also bounded by its length: a pattern of more than
+16,384 bytes (`REGEX_MAX_PATTERN_BYTES`) is refused for its size, at build, at Core's load and by the save check, before
+anything else reads it, and the syntax-only check skips it, as it does a rule over the other caps checked before parsing.
+The width count bounds the case folding of ranges and letters, but not every parse that grows with the pattern (a
+non-folding rune counts nothing, yet costs a parse step); the length bounds them all. The opt-in 200-character cap
+(`REGEX_STATIC_LEN_CAP`) is unchanged and is checked first when on. The longest regex rule measured across the catalog's
+feeds and the common ad-block lists is 14,021 bytes (a lookahead RE2 refuses anyway); the longest RE2 accepts is 268. At
+the cap, a feed at the caps on its rules and instructions loads in at most about 21 s on a review worker, whatever the
+rule's shape. The letter weight of three stays: without it, a range near the width cap together with a letter alternation
+to the length cap parses and compiles in about 3.1 ms, about 31 s for such a feed.
+
 ### DNSBL regex case-insensitivity invariant (#2079, #2097, #2098, #2099, #2199)
 
 Domain names are case-insensitive, so **everything that evaluates a domain-matching regex
