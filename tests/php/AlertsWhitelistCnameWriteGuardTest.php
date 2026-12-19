@@ -214,14 +214,16 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 	/**
 	 * Given  a CNAME chain whose first target is not a valid domain name
 	 * When   the domain is whitelisted
-	 * Then   that target is neither written nor named in the message; the valid target after it is
+	 * Then   that target is not written, and the message names it as not a usable name only in its escaped form; the
+	 *        valid target after it is written
 	 */
-	public function testAnInvalidCnameTargetIsNeitherWrittenNorNamed(): void
+	public function testAnInvalidCnameTargetIsNotWrittenAndIsNamedEscaped(): void
 	{
 		$run = $this->whitelist('i.example.com', FALSE, ['bad&x=1.example.net', 'good.example.org'], []);
 
 		$this->assertSame(['i.example.com', 'www.i.example.com', 'good.example.org # CNAME for (i.example.com)'], $run['stored']);
-		$this->assertStringNotContainsString('bad', $run['message']);
+		$this->assertStringContainsString('Not whitelisted, not a usable name: [ bad\\038x\\0611.example.net ].', $run['message']);
+		$this->assertStringNotContainsString('&', $run['message']);
 		$this->assertStringContainsString('Added to the DNSBL Whitelist: [ i.example.com | good.example.org ].', $run['message']);
 	}
 
