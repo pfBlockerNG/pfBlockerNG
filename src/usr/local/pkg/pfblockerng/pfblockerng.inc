@@ -429,6 +429,14 @@ const PFB_GEOIP_MEMBER_NAMES = array(
 	'GeoLite2-Country-Locations-ru.csv', 'GeoLite2-Country-Locations-zh-CN.csv',
 );
 
+// One live-tail poll reads at most this many bytes, so a run log inflated by a very large feed
+// cannot exhaust PHP memory in one request.
+define('PFB_LOG_TAIL_MAX_BYTES', 1048576);
+
+// Log Browser view: bytes kept of one line, and bytes kept of the whole window.
+define('PFB_LOG_VIEW_LINE_MAX', 4096);
+define('PFB_LOG_VIEW_MAX_BYTES', 8388608);
+
 // Default cURL options
 $pfb['curl_defaults'] = array(  CURLOPT_USERAGENT	=> 'pfSense/pfBlockerNG cURL download agent-' . system_get_uniqueid(),
 				CURLOPT_SSL_CIPHER_LIST	=> 'TLSv1.3, TLSv1.2',
@@ -8460,10 +8468,15 @@ function pfb_log_age_trim_needed(string $path, int $agedays, string $logtype, $m
 // issue #1257: ONE line-count primitive, replacing two counters that disagreed.
 // Streamed, tail(1)/grep -c ^ semantics: an unterminated final line IS a line.
 // NULL = could not count reliably -- the CALLER picks the safe fail direction.
-function pfb_count_lines(string $path): ?int {
-	$fh = @fopen($path, 'rb');
+// $handle: an already verified open handle of $path (rewound here, left open) -- a caller that
+// opened the log once by name counts through it, not through the name again.
+function pfb_count_lines(string $path, $handle = NULL): ?int {
+	$fh = $handle ?? @fopen($path, 'rb');
 	if ($fh === FALSE) {
 		return NULL;
+	}
+	if ($handle !== NULL) {
+		@rewind($fh);
 	}
 
 	$lines = 0;
@@ -8474,7 +8487,9 @@ function pfb_count_lines(string $path): ?int {
 	}
 	$read_failed = $chunk === FALSE;
 	$ok = feof($fh);
-	fclose($fh);
+	if ($handle === NULL) {
+		fclose($fh);
+	}
 
 	if ($read_failed || !$ok) {
 		return NULL;
@@ -11632,10 +11647,17 @@ function pfb_run_hooks($when, $ctx = array()) {
 					}
 					usleep(200000);
 				}
-				$chunk = pfb_log_tail_chunk($logtarget, $off, TRUE);
-				if ($chunk['data'] !== '') {
-					print $chunk['data'];
-					pfb_stdout_mid_line($chunk['data']);	// issue #3216
+				// Drain what is left: one read is capped, so read until the offset stops moving.
+				for ($drain = 0; $drain < 64; $drain++) {
+					$chunk = pfb_log_tail_chunk($logtarget, $off, TRUE);
+					if ($chunk['data'] !== '') {
+						print $chunk['data'];
+						pfb_stdout_mid_line($chunk['data']);	// issue #3216
+					}
+					if ($chunk['offset'] <= $off) {
+						break;
+					}
+					$off = $chunk['offset'];
 				}
 				if (!$exited) {
 					// Cap exhausted with the child still "running" -- a pathologically wedged process.
@@ -27856,13 +27878,115 @@ function pfb_js_string(string $text): string {
 }
 
 
+// Open $path only when the name is a regular file (not a link, FIFO, directory or device)
+// and the opened handle is that same file. Non-blocking, so a FIFO swapped in after the check
+// cannot park the request. Returns the handle, or FALSE.
+function pfb_log_open_regular(string $path, string $mode = 'rn') {
+	$before = @lstat($path);
+	if ($before === FALSE || ($before['mode'] & 0170000) !== 0100000) {
+		return FALSE;
+	}
+	$fh = @fopen($path, $mode);
+	if ($fh === FALSE) {
+		return FALSE;
+	}
+	$after = @fstat($fh);
+	if ($after === FALSE || ($after['mode'] & 0170000) !== 0100000 ||
+	    $after['ino'] !== $before['ino'] || $after['dev'] !== $before['dev']) {
+		@fclose($fh);
+		return FALSE;
+	}
+	return $fh;
+}
+
+// Read one line from $fh, keeping at most $max bytes of it. The rest of an overlong line is
+// read and dropped, and the kept part ends with a visible marker. FALSE at EOF.
+function pfb_log_view_line($fh, int $max = PFB_LOG_VIEW_LINE_MAX) {
+	// One byte past the cap, so a line of exactly $max bytes (with or without its newline) is whole.
+	$line = @fgets($fh, $max + 2);
+	if ($line === FALSE) {
+		return FALSE;
+	}
+	if (strlen($line) <= $max || (strlen($line) === $max + 1 && str_ends_with($line, "\n"))) {
+		return $line;
+	}
+	while (($rest = @fgets($fh, 8192)) !== FALSE && !str_ends_with($rest, "\n")) {
+		// drop the remainder of the line
+	}
+	return substr($line, 0, $max) . " [line truncated]\n";
+}
+
+// The Log Browser's window of an open log: at most $max_lines last lines and
+// $max_bytes bytes, each line cut at $max_line bytes. Returns the text, the total lines read, and
+// whether the line or the byte cap dropped anything.
+function pfb_log_read_window($fh, int $max_lines, int $max_bytes, int $max_line, ?int $total_lines = NULL): array {
+	$skip = ($total_lines !== NULL && $total_lines > $max_lines) ? $total_lines - $max_lines : 0;
+	$data = '';
+	$count = 0;
+	$bytes_dropped = FALSE;
+	while (($line = pfb_log_view_line($fh, $max_line)) !== FALSE) {
+		$count++;
+		if ($count <= $skip) {
+			continue;
+		}
+		$data .= $line;
+		if (strlen($data) > 2 * $max_bytes) {
+			$data = pfb_log_keep_tail($data, $max_bytes);
+			$bytes_dropped = TRUE;
+		}
+	}
+	if (strlen($data) > $max_bytes) {
+		$data = pfb_log_keep_tail($data, $max_bytes);
+		$bytes_dropped = TRUE;
+	}
+	return array('data' => $data, 'lines' => $count, 'lines_dropped' => $skip > 0, 'bytes_dropped' => $bytes_dropped);
+}
+
+// Keep the last $max bytes of $data, starting on a line start. A window that holds no line
+// start is dropped whole.
+function pfb_log_keep_tail(string $data, int $max): string {
+	if (strlen($data) <= $max) {
+		return $data;
+	}
+	$cut = strlen($data) - $max;
+	if ($data[$cut - 1] === "\n") {
+		return substr($data, $cut);
+	}
+	$nl = strpos($data, "\n", $cut);
+	return ($nl === FALSE) ? '' : substr($data, $nl + 1);
+}
+
+// Drop a trailing UTF-8 character that $text ends in the middle of (a window cut), so a piece
+// of a long line never splits a character.
+function pfb_log_utf8_whole(string $text): string {
+	if (preg_match('/[\xC2-\xF4][\x80-\xBF]{0,2}\z/', $text, $m, PREG_OFFSET_CAPTURE) !== 1) {
+		return $text;
+	}
+	$lead = ord($m[0][0][0]);
+	$need = ($lead >= 0xF0) ? 4 : (($lead >= 0xE0) ? 3 : 2);
+	return (strlen($m[0][0]) < $need) ? substr($text, 0, $m[0][1]) : $text;
+}
+
+// Make a chunk safe to show in the live log: bidirectional controls are dropped (they reorder
+// the text after them) and line/paragraph separators become spaces (they split a row).
+// Byte-exact, so an invalid UTF-8 byte elsewhere in the chunk cannot switch the clean-up off.
+function pfb_log_tail_display(string $text): string {
+	return strtr($text, array(
+		"\r" => '', "\u{061C}" => '', "\u{200E}" => '', "\u{200F}" => '',
+		"\u{202A}" => '', "\u{202B}" => '', "\u{202C}" => '', "\u{202D}" => '', "\u{202E}" => '',
+		"\u{2066}" => '', "\u{2067}" => '', "\u{2068}" => '', "\u{2069}" => '',
+		"\u{2028}" => ' ', "\u{2029}" => ' ',
+	));
+}
+
 // Read the next slice of a live log file for the AJAX tail endpoint, starting at byte $offset.
-// Returns ['data' => <new text>, 'offset' => <next byte offset to request>]. Whole lines only
-// by default — a trailing partial line is held back ($offset advances only past the last
-// newline) so a multibyte UTF-8 char is never split across two polls; pass $flush = TRUE on the
-// FINAL read to emit the trailing partial line too. $offset is a RAW byte position (the
-// returned data has CR stripped for display only, so the count is computed BEFORE stripping).
-// $offset past EOF (file truncated/rotated) resets to 0 so the tail re-reads from the new start.
+// Returns ['data' => <new text>, 'offset' => <next byte offset to request>]. At most
+// PFB_LOG_TAIL_MAX_BYTES per poll. Whole lines only by default -- a trailing partial line is
+// held back ($offset advances only past the last newline) so a multibyte UTF-8 char is never
+// split across two polls; pass $flush = TRUE on the FINAL read to emit the trailing partial
+// line too. A line longer than the window is emitted in pieces cut on a character boundary.
+// $offset is a RAW byte position (the returned data has CR stripped for display only, so the
+// count is computed BEFORE stripping). $offset past EOF (file truncated/rotated) resets to 0.
 function pfb_log_tail_chunk(string $file, int $offset, bool $flush = FALSE): array {
 	clearstatcache(FALSE, $file);
 	$len = @filesize($file);
@@ -27876,31 +28000,37 @@ function pfb_log_tail_chunk(string $file, int $offset, bool $flush = FALSE): arr
 		return ['data' => '', 'offset' => $len];	// nothing new
 	}
 
-	$f = @fopen($file, 'rb');
+	$f = pfb_log_open_regular($file);
 	if ($f === FALSE) {
 		return ['data' => '', 'offset' => $offset];
 	}
 	@fseek($f, $offset);
 	$raw = '';
-	while (!feof($f)) {
-		$buf = @fread($f, 8192);
-		if ($buf === FALSE) {
+	while (!feof($f) && strlen($raw) < PFB_LOG_TAIL_MAX_BYTES) {
+		$buf = @fread($f, min(8192, PFB_LOG_TAIL_MAX_BYTES - strlen($raw)));
+		if ($buf === FALSE || $buf === '') {
 			break;
 		}
 		$raw .= $buf;
 	}
+	$more = strlen($raw) >= PFB_LOG_TAIL_MAX_BYTES;
 	@fclose($f);
 
-	if (!$flush) {
+	if (!$flush || $more) {
 		// Emit up to the last complete line; hold the trailing partial for the next poll.
 		$nl = strrpos($raw, "\n");
-		if ($nl === FALSE) {
+		if ($nl !== FALSE) {
+			$raw = substr($raw, 0, $nl + 1);
+		} elseif ($more) {
+			// One line longer than the window: emit a piece, dropping only a UTF-8 character
+			// the window cut in two.
+			$raw = pfb_log_utf8_whole($raw);
+		} else {
 			return ['data' => '', 'offset' => $offset];
 		}
-		$raw = substr($raw, 0, $nl + 1);
 	}
 
-	return ['data' => str_replace("\r", '', $raw), 'offset' => $offset + strlen($raw)];
+	return ['data' => pfb_log_tail_display($raw), 'offset' => $offset + strlen($raw)];
 }
 
 
@@ -27949,12 +28079,22 @@ function pfb_log_tail_payload(string $which, int $offset, bool $has_offset): arr
 			}
 			return ['data' => '', 'offset' => 0, 'running' => $running, 'done' => !$running, 'source' => 'none'];
 		}
-		$offset = 0;
+		// A run log past the poll window is shown from its last PFB_LOG_TAIL_MAX_BYTES, saying so.
+		$offset = max(0, (int) $runsize - PFB_LOG_TAIL_MAX_BYTES);
 	}
 
 	// Follow the run log; flush the final partial line once the process is gone.
 	$chunk = pfb_log_tail_chunk($runfile, $offset, !$running);
-	return ['data' => $chunk['data'], 'offset' => $chunk['offset'], 'running' => $running, 'done' => !$running, 'source' => 'run'];
+	// A poll is capped at PFB_LOG_TAIL_MAX_BYTES: the client stops only when the run is over and
+	// nothing is left unread.
+	clearstatcache(FALSE, $runfile);
+	// A finished run whose log cannot be opened makes no progress: that ends the poll, it is not 'more to read'.
+	$left = !$running && $chunk['offset'] < (int) @filesize($runfile) && ($chunk['data'] !== '' || $chunk['offset'] > $offset);
+	if (!$has_offset && $offset > 0 && $chunk['data'] !== '') {
+		// The window may start inside a character: drop its continuation bytes from the display.
+		$chunk['data'] = "[ earlier output not shown ]\n" . preg_replace('/^[\x80-\xBF]{1,3}/', '', $chunk['data']);
+	}
+	return ['data' => $chunk['data'], 'offset' => $chunk['offset'], 'running' => $running, 'done' => !$running && !$left, 'source' => 'run'];
 }
 
 
