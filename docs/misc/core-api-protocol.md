@@ -1314,7 +1314,7 @@ WAL mode. The detail tables grow with every client and query dimension, so a rea
 carries them only with `detail` `true`: the metrics job's read; the dashboard's reads carry `[]`. A detail read carries at
 most 20000 rows of each detail table (`dns_metric_blocks`, `dns_metric_queries`): past that it answers `unavailable` naming the
 table, until the DNSBL statistics are cleared; the read without `detail` still answers. Core logs the refusal once per
-table, and again only after a read of that table has fit.
+table per episode: again only after a read of that table has fit, or once more after Core restarts.
 
 | Field | Meaning |
 | --- | --- |
