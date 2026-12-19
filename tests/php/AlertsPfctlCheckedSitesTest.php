@@ -529,6 +529,148 @@ SH
 		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls'] ?? []);
 	}
 
+	/**
+	 * The alias file is the table's last-applied mirror, which a filter reload loads the table from. A Permit entry deleted
+	 * from the table must leave the mirror too, or the next filter reload permits it again, and the change must stay
+	 * pending until an update pass rebuilds the alias from the edited Custom List.
+	 */
+	public function testDeleteIpWhitelistSuccessDropsTheIpFromTheMirrorAndMarksPending(): void
+	{
+		global $pfb;
+		$hadMarker = array_key_exists('pending_marker', $pfb);
+		$savedMarker = $pfb['pending_marker'] ?? NULL;
+		$pfb['pending_marker'] = "{$this->tmp}/pfb_pending_changes";
+		$mirror = "{$pfb['aliasdir']}/pfB_Permit_v4.txt";
+		file_put_contents($mirror, "198.51.100.1\n198.51.100.9\n198.51.100.20\n");
+		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
+
+		try {
+			$result = $this->withWriteConfigLockProbe(
+				function () use (&$clists): array {
+					return pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
+				}
+			);
+
+			$this->assertTrue($result['pfb_found']);
+			$this->assertSame("198.51.100.1\n198.51.100.20\n", file_get_contents($mirror), 'the mirror must lose the IP and keep the rest');
+			$this->assertTrue(pfb_pending_changes(), 'the deleted entry must stay pending until an update pass rebuilds the alias');
+		} finally {
+			if ($hadMarker) {
+				$pfb['pending_marker'] = $savedMarker;
+			} else {
+				unset($pfb['pending_marker']);
+			}
+		}
+	}
+
+	public function testDeleteIpWhitelistFailureLeavesTheMirrorAndNothingPending(): void
+	{
+		global $pfb;
+		$hadMarker = array_key_exists('pending_marker', $pfb);
+		$savedMarker = $pfb['pending_marker'] ?? NULL;
+		$pfb['pending_marker'] = "{$this->tmp}/pfb_pending_changes";
+		$mirror = "{$pfb['aliasdir']}/pfB_Permit_v4.txt";
+		file_put_contents($mirror, "198.51.100.1\n198.51.100.9\n");
+		$this->scriptFailure('delete', '198.51.100.9');
+		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
+
+		try {
+			$result = pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
+
+			$this->assertFalse($result['pfb_found']);
+			$this->assertSame("198.51.100.1\n198.51.100.9\n", file_get_contents($mirror), 'a failed delete leaves the table and its mirror alone');
+			$this->assertFalse(pfb_pending_changes(), 'a failed delete marks nothing pending');
+		} finally {
+			if ($hadMarker) {
+				$pfb['pending_marker'] = $savedMarker;
+			} else {
+				unset($pfb['pending_marker']);
+			}
+		}
+	}
+
+	/**
+	 * A Permit delete whose alias file cannot be updated still deletes the entry, but the next filter reload would permit
+	 * the IP again until an update pass rebuilds the alias: the message says so, as the Permit add does.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public static function unwritablePermitMirrorProvider(): array
+	{
+		return [
+			'a folder in the alias file\'s place' => ['folder'],
+			'the alias file cannot be read'      => ['unreadable'],
+			'the alias file cannot be written'   => ['read-only folder'],
+		];
+	}
+
+	#[DataProvider('unwritablePermitMirrorProvider')]
+	public function testDeleteIpWhitelistWhoseMirrorCannotBeUpdatedSaysSo(string $how): void
+	{
+		global $pfb;
+		if ($how !== 'folder' && function_exists('posix_geteuid') && posix_geteuid() === 0) {
+			$this->markTestSkipped('root reads a file of mode 0000 and writes into a folder of mode 0555; the ci image runs as root');
+		}
+		$hadMarker = array_key_exists('pending_marker', $pfb);
+		$savedMarker = $pfb['pending_marker'] ?? NULL;
+		$pfb['pending_marker'] = "{$this->tmp}/pfb_pending_changes";
+		$mirror = "{$pfb['aliasdir']}/pfB_Permit_v4.txt";
+		if ($how === 'folder') {
+			$this->assertTrue(mkdir($mirror), 'setup: a folder in the alias file\'s place cannot be read');
+		} elseif ($how === 'unreadable') {
+			file_put_contents($mirror, "198.51.100.1\n198.51.100.9\n");
+			$this->assertTrue(chmod($mirror, 0000), 'setup: an alias file with no read permission');
+		} else {
+			file_put_contents($mirror, "198.51.100.1\n198.51.100.9\n");
+			$this->assertTrue(chmod($pfb['aliasdir'], 0555), 'setup: a read-only folder takes no new alias file');
+		}
+		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
+
+		try {
+			$result = pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
+
+			$this->assertTrue($result['pfb_found'], 'the delete itself succeeded');
+			$this->assertStringContainsString('has been deleted', $result['savemsg']);
+			$this->assertStringContainsString('alias file [ pfB_Permit_v4.txt ] could not be updated', $result['savemsg']);
+			$this->assertTrue(pfb_pending_changes(), 'the change stays pending, so an update pass rebuilds the alias');
+			if ($how !== 'folder') {
+				chmod($mirror, 0644);
+				$this->assertSame("198.51.100.1\n198.51.100.9\n", file_get_contents($mirror), 'an alias file not updated is left as it was');
+			}
+		} finally {
+			chmod($pfb['aliasdir'], 0777);
+			if ($hadMarker) {
+				$pfb['pending_marker'] = $savedMarker;
+			} else {
+				unset($pfb['pending_marker']);
+			}
+		}
+	}
+
+	/** Control: the success message of a Permit delete whose alias file was updated carries no warning. */
+	public function testDeleteIpWhitelistWithAWrittenMirrorRaisesNoWarning(): void
+	{
+		global $pfb;
+		$hadMarker = array_key_exists('pending_marker', $pfb);
+		$savedMarker = $pfb['pending_marker'] ?? NULL;
+		$pfb['pending_marker'] = "{$this->tmp}/pfb_pending_changes";
+		file_put_contents("{$pfb['aliasdir']}/pfB_Permit_v4.txt", "198.51.100.1\n198.51.100.9\n");
+		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
+
+		try {
+			$result = pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
+
+			$this->assertTrue($result['pfb_found']);
+			$this->assertStringNotContainsString('could not be updated', $result['savemsg']);
+		} finally {
+			if ($hadMarker) {
+				$pfb['pending_marker'] = $savedMarker;
+			} else {
+				unset($pfb['pending_marker']);
+			}
+		}
+	}
+
 	public function testDeleteIpWhitelistV6FailureKeepsEntryAndSkipsWrite(): void
 	{
 		$this->scriptFailure('delete', '2001:db8::9');
@@ -1576,21 +1718,37 @@ SH
 
 	/**
 	 * Given a Permit customlist entry, When it is deleted but config.xml refuses the write, Then the live
-	 * delete is undone, the entry stays and the update flag is untouched.
+	 * delete is undone, the entry stays, and the update flag, the alias file and the pending mark are untouched.
 	 */
 	#[DataProvider('refusedWrites')]
 	public function testDeleteIpWhitelistRefusedWriteKeepsTheEntryAndUndoesTheDelete(mixed $refused): void
 	{
+		global $pfb;
+		$hadMarker = array_key_exists('pending_marker', $pfb);
+		$savedMarker = $pfb['pending_marker'] ?? NULL;
+		$pfb['pending_marker'] = "{$this->tmp}/pfb_pending_changes";
+		$mirror = "{$pfb['aliasdir']}/pfB_Permit_v4.txt";
+		file_put_contents($mirror, "198.51.100.1\n198.51.100.9\n");
 		$GLOBALS['pfb_test_write_config_result'] = $refused;
 		$clists = ['ipwhitelist4' => ['pfB_Permit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.9' => "198.51.100.9\r\n"]]]];
 
-		$result = pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
+		try {
+			$result = pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.9'", "'pfB_Permit_v4'", $clists);
 
-		$this->assertFalse($result['pfb_found']);
-		$this->assertStringContainsString('could not be saved', $result['savemsg']);
-		$this->assertArrayHasKey('198.51.100.9', $clists['ipwhitelist4']['pfB_Permit_v4']['data'], 'the Permit entry is kept');
-		$this->assertSame([['delete', 'pfB_Permit_v4', '198.51.100.9'], ['add', 'pfB_Permit_v4', '198.51.100.9']], $this->logRows());
-		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['permitdir']}/Permit_custom_v4.update");
+			$this->assertFalse($result['pfb_found']);
+			$this->assertStringContainsString('could not be saved', $result['savemsg']);
+			$this->assertArrayHasKey('198.51.100.9', $clists['ipwhitelist4']['pfB_Permit_v4']['data'], 'the Permit entry is kept');
+			$this->assertSame([['delete', 'pfB_Permit_v4', '198.51.100.9'], ['add', 'pfB_Permit_v4', '198.51.100.9']], $this->logRows());
+			$this->assertFileDoesNotExist("{$pfb['permitdir']}/Permit_custom_v4.update");
+			$this->assertSame("198.51.100.1\n198.51.100.9\n", file_get_contents($mirror), 'a refused write leaves the alias file, which still permits the IP');
+			$this->assertFalse(pfb_pending_changes(), 'a refused write marks nothing pending');
+		} finally {
+			if ($hadMarker) {
+				$pfb['pending_marker'] = $savedMarker;
+			} else {
+				unset($pfb['pending_marker']);
+			}
+		}
 	}
 
 	/**

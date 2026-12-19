@@ -1244,6 +1244,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$new_aliases_list	= array();		// An array of alias names
 	$pfb_alias_lists	= array();		// An array of aliases whose lists were updated during this pass. ('Reputation' disabled)
 	$pfb_alias_lists_all	= array();		// An array of all active aliases. ('Reputation' enabled)
+	$pfb_alias_members_now	= array();		// IP alias => its member list this pass (recorded once the tables are applied).
+	$pfb_alias_members_held	= array();		// IP aliases left as they are this pass: they keep their recorded member list.
+	$pfb_alias_member_files_now	= array();	// IP alias => its members that have a member file this pass.
 
 	$ip_types		= array( 'pfblockernglistsv4' => '_v4', 'pfblockernglistsv6' => '_v6');
 	$cont_types		= array( 'countries4' => '_v4', 'countries6' => '_v6');
@@ -1680,27 +1683,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					break;
 			}
 
-			// Allow rebuilding of changed Alias to purge 'SKIP' Lists (when pfBlockerNG is enabled)
-			if ($pfb['enable'] === PfbToggle::On && $pftype != 'dnsbl') {
-				foreach ($ip_types as $ltype => $vtype) {
-					foreach ($results as $removed_header) {
-						foreach (config_get_path("installedpackages/{$ltype}/config", []) as $list) {
-							if (!empty($list['row'])) {
-								foreach ($list['row'] as $row) {
-									$removed = rtrim($removed_header, ',');
-									if ($row['header'] == $removed) {
-										$pfb['summary'] = $pfb['remove'] = TRUE;
-
-										// Add Alias to update array
-										$pfb_alias_lists[]	= "pfB_{$list['aliasname']}{$vtype}";
-										$pfb_alias_lists_all[]	= "pfB_{$list['aliasname']}{$vtype}";
-									}
-								}
-							}
-						}
-					}
-				}
-			}
+			// An alias that loses a removed list is rebuilt by the member-list check in the alias build below
+			// (pfb_alias_members_changed()): a removed list's header no longer appears in its member list.
 		}
 
 		// Remove orphaned IP "original" feed files -- but ONLY for feeds no longer CONFIGURED,
@@ -4946,8 +4930,46 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						}
 					}
 
+					// A member list that changed since the last applied pass (a row turned off, deleted or moved in or out, or
+					// the Custom List emptied) rebuilds the alias from every current member, though no member's content changed,
+					// and replaces its table: a save pass may already have written the alias file without applying it.
+					// With no recorded list (first pass after an upgrade, a lost record), the alias file is compared with the
+					// member files: only one that disagrees is rebuilt, so an upgrade replaces no table needlessly. A save pass
+					// applies no table, so with no record it does not publish that file (unless the table is empty): the next
+					// applying pass still finds it disagreeing.
+					// A member with no member file (a RAM-disk boot, a list not staged again) is not an empty member: the
+					// alias file and the table are kept, nothing is rebuilt from the files that are left, and the alias
+					// keeps its last recorded member list, so the next pass that finds every file checks again. This holds on every path
+					// that read member files above (cross-list scope, a feed change, an empty table). With no alias file
+					// there is nothing to keep, so the members that are present are published.
+					// Only a member that had a member file in the last applied pass can be missing.
+					$pfb_members_had = pfb_alias_member_files_recorded([$alias])[$alias] ?? [];
+					$pfb_members_missing = pfb_alias_members_missing($pfbfolder, $urlvalue, $pfb_members_had);
+					$pfb_members_keep = $pfb_members_missing && file_exists("{$pfb['aliasdir']}/{$alias}.txt");
+					// Only an alias kept as it is keeps its recorded entry; one published from the members present (no
+					// alias file to keep) drops it, so the next pass compares its alias file with the member files.
+					if (!$pfb_members_missing) {
+						$pfb_alias_members_now[$alias] = $urlvalue;
+						$pfb_alias_member_files_now[$alias] = pfb_alias_members_with_files($pfbfolder, $urlvalue);
+					} elseif ($pfb_members_keep) {
+						$pfb_alias_members_held[] = $alias;
+						// The other members' updates wait for the missing file: say so on every pass that keeps the alias.
+						$pfb_members_gone = array_diff(array_intersect(pfb_alias_members_split($urlvalue), $pfb_members_had),
+						    pfb_alias_members_with_files($pfbfolder, $urlvalue));
+						pfb_logger("\n [ {$alias} ] Kept as it is: no member file for " . implode(', ', $pfb_members_gone)
+						    . "; the alias file and its table stay as last applied until that file is back.\n", 2);
+					}
+					$pfb_members_changed = $pfb_members_missing ? FALSE : pfb_alias_members_changed($alias, $urlvalue);
+					$pfb_save_unrecorded = $pfb_members_changed === NULL && !empty($pfb['save']);
+					$pfb_members_changed ??= !$pfb_save_unrecorded && pfb_alias_set_different(pfb_canonical_alias_set(pfb_alias_members_content($pfbfolder, $urlvalue)),
+					    "{$pfb['aliasdir']}/{$alias}.txt");
+					if (!$pfbupdate && $pfb_members_changed) {
+						$alias_ips .= pfb_alias_members_content($pfbfolder, $urlvalue);
+						$pfbupdate = TRUE;
+					}
+
 					// Determine validity of alias URL tables/rules. ie: Don't create empty URL tables or aliases
-					if (empty($alias_ips) && empty($pfctlck)) {
+					if (empty($alias_ips) && empty($pfctlck) && !$pfb_members_keep) {
 						unlink_if_exists("{$pfb['aliasdir']}/{$alias}.txt");
 					}
 					else {
@@ -4955,10 +4977,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						// against the last-applied mirror (the existing aliasdir file), and write
 						// only when the set changed.  This replaces the old pfbupdate flag write
 						// (which wrote on every feed-fetch) with a content-addressed gate.
-						if ($pfbupdate) {
+						if ($pfbupdate && !$pfb_members_keep && (!$pfb_save_unrecorded || empty($pfctlck))) {
 							$alias_mirror  = "{$pfb['aliasdir']}/{$alias}.txt";
 							$canonical_set = pfb_canonical_alias_set($alias_ips);
-							if (pfb_alias_set_different($canonical_set, $alias_mirror) || empty($pfctlck)) {
+							$pfb_set_changed = pfb_alias_set_different($canonical_set, $alias_mirror);
+							if ($pfb_set_changed || empty($pfctlck) || $pfb_members_changed) {
 								// ADR-40: capture the previous canonical set before overwriting
 								// the mirror, so the reload site has last_set for delta computation.
 								// When the kernel table is empty (empty($pfctlck)), stash an empty
@@ -4968,15 +4991,29 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// When the kernel table is non-empty, stash the mirror content as
 								// the true previous set for an accurate forward delta.
 								$prev_raw = file_exists($alias_mirror) ? @file_get_contents($alias_mirror) : '';
-								$pfb_alias_prev_sets[$alias] = empty($pfctlck) ? array() : pfb_canonical_alias_set($prev_raw ?: '');
 								// Set changed (or kernel table is empty) → write the new canonical
-								// mirror and flag this alias for pfctl reload.
-								// issue #4191: a mirror that still holds the previous set is not reported as updated
-								if (pfb_write_canonical_alias($alias_mirror, $canonical_set)) {
+								// mirror and flag this alias for pfctl reload. A mirror that could not be
+								// written (issue #4191: it still holds the previous set) is never loaded
+								// into the table, and the member list is not recorded, so the next pass
+								// retries the change. No apply entry is opened:
+								// its retry would replace the table from the old file and close it.
+								// A file that already holds the set is not rewritten (a save pass may have written it). A missing
+								// file "holds" an empty set too, so it is written.
+								if ((!$pfb_set_changed && is_readable($alias_mirror)) || pfb_write_canonical_alias($alias_mirror, $canonical_set)) {
+									$pfb_alias_prev_sets[$alias] = (empty($pfctlck) || $pfb_members_changed) ? array() : pfb_canonical_alias_set($prev_raw ?: '');
 									$pfb_alias_lists[] = "{$alias}";
+								} else {
+									pfb_logger("\n Failed to write {$alias_mirror}: the {$alias} table is left as it is until the next pass.\n", 2);
+									unset($pfb_alias_members_now[$alias], $pfb_alias_member_files_now[$alias]);
+									$pfb_alias_members_held[] = $alias;
 								}
 							}
 							// When set is unchanged: aliasdir file is already correct; no reload needed.
+						} elseif ($pfb_members_keep && empty($pfctlck)) {
+							// A kept alias whose table is empty (flushed or killed outside a pass): load the table from
+							// the kept alias file, the last applied set, by a full replace.
+							$pfb_alias_prev_sets[$alias] = array();
+							$pfb_alias_lists[] = "{$alias}";
 						}
 
 						// Add '[s]' to Alias descriptions (Bypass States removal feature)
@@ -5366,19 +5403,21 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				foreach ($final_alias as $final) {
 					if (file_exists("{$pfb['aliasdir']}/{$final}.txt")) {
 						// ADR-40: compute delta from the stashed previous canonical set.
-						// Two cases always get force_rpl = TRUE here:
-						//   • ip_unlock-widened aliases: not in $pfb_alias_prev_sets (added
-						//     after the write loop), so ?? NULL → empty(NULL) = TRUE.
+						// Three cases always get force_rpl = TRUE here:
+						//   • every alias in the pass that consumed an ip_unlock, content-changed
+						//     or not: the unlock removed a host from the live table only, so a
+						//     delta from the mirror's last set never adds it back.
 						//   • Empty-kernel aliases: stashed as [] explicitly (M1 fix), so
 						//     empty([]) = TRUE → full -T replace repopulates the kernel.
-						// Content-changed aliases stash their actual previous set (non-empty
-						// array), so force_rpl = FALSE and the delta path applies normally.
+						//   • Aliases with no stashed previous set: ?? NULL → empty(NULL) = TRUE.
+						// Otherwise a content-changed alias stashes its actual previous set
+						// (non-empty array), so force_rpl = FALSE and the delta path applies.
 						$mirror_path = "{$pfb['aliasdir']}/{$final}.txt";
 						$desired     = pfb_canonical_alias_set(@file_get_contents($mirror_path) ?: '');
 						$previous    = $pfb_alias_prev_sets[$final] ?? $desired;
 						// Boot / empty-table signal: if the alias was not in the prev-set stash
 						// and the kernel table was empty, force a full replace.
-						$force_rpl   = empty($pfb_alias_prev_sets[$final] ?? NULL);
+						$force_rpl   = $pfb_ip_unlock_forced || empty($pfb_alias_prev_sets[$final] ?? NULL);
 						pfb_apply_alias_delta(
 							$pfb['pfctl'],
 							$final,
@@ -5527,6 +5566,15 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		pfb_logger("\n\n** {$log} **\n", 1);
 		logger(LOG_NOTICE, localize_text($log), LOG_PREFIX_PKG_PFBLOCKERNG);
 	}
+
+	// The tables are applied now (the delta/replace above, or the filter reload just launched): record each IP alias's
+	// member list. A save pass applies no table, so it leaves the record for the next applied pass.
+	$pfb_alias_members_before = (string) @file_get_contents(pfb_alias_members_record_path());
+	// An alias left as it is applied nothing: it keeps its last applied member list and member files.
+	$pfb_alias_member_files_now += pfb_alias_member_files_recorded(array_values(array_unique($pfb_alias_members_held)));
+	$pfb_alias_members_now += pfb_alias_members_recorded(array_values(array_unique($pfb_alias_members_held)));
+	pfb_alias_members_settle($pfb_alias_members_now, !$pfb['save'] && !$pfb_filter_reload_unknown, $pfb_alias_member_files_now);
+	pfb_alias_members_archive_changed($pfb_alias_members_before);
 
 
 	#################################

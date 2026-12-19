@@ -20,9 +20,10 @@ use PHPUnit\Framework\TestCase;
  *     Returns TRUE when the canonical set differs from the last-applied mirror,
  *     or when the mirror does not exist (boot/empty-table repopulation path).
  *
- *   pfb_write_canonical_alias(string $path, array $canonical_set): void
+ *   pfb_write_canonical_alias(string $path, array $canonical_set, ?callable $write = NULL): bool
  *     Writes the canonical set to the given path (one entry per line, trailing
- *     newline). The written file becomes the new last-applied mirror for
+ *     newline), whole or not at all: a short or failed write leaves the previous
+ *     file and returns FALSE. The written file becomes the new last-applied mirror for
  *     pfb_alias_set_different() on the next pass.
  *
  *   pfb_cross_list_scope(bool $dup_on, bool $rep_on): bool
@@ -769,5 +770,35 @@ final class AliasContentGateTest extends TestCase
 			"new set: " . implode(', ', $newSet) . "\n" .
 			"changed: " . ($changed ? 'true' : 'false')
 		);
+	}
+
+	/** @return array<string, array{callable(string, string): (int|false)}> */
+	public static function failedAliasWriteProvider(): array
+	{
+		return [
+			'short write'  => [static fn (string $path, string $data): int|false => file_put_contents($path, substr($data, 0, 3))],
+			'write fails'  => [static fn (string $path, string $data): int|false => FALSE],
+		];
+	}
+
+	/** An alias file written short (a full disk) or not at all is never published: the previous file stays. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('failedAliasWriteProvider')]
+	public function testAnAliasFileNotWrittenWholeLeavesThePreviousFile(callable $write): void
+	{
+		$path = "{$this->tmp}/pfB_Short_v4.txt";
+		file_put_contents($path, "192.0.2.1\n");
+
+		$this->assertFalse(pfb_write_canonical_alias($path, ['192.0.2.1', '192.0.2.2'], $write));
+		$this->assertSame("192.0.2.1\n", file_get_contents($path), 'the previous alias file stays');
+		$this->assertSame(['pfB_Short_v4.txt'], array_values(array_diff(scandir($this->tmp), ['.', '..'])), 'no staged file is left');
+	}
+
+	public function testAnAliasFileWrittenWholeIsPublished(): void
+	{
+		$path = "{$this->tmp}/pfB_Whole_v4.txt";
+		$write = static fn (string $staged, string $data): int|false => file_put_contents($staged, $data);
+
+		$this->assertTrue(pfb_write_canonical_alias($path, ['192.0.2.1', '192.0.2.2'], $write));
+		$this->assertSame("192.0.2.1\n192.0.2.2\n", file_get_contents($path));
 	}
 }
