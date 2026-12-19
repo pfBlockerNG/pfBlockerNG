@@ -4937,8 +4937,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					// applying pass still finds it disagreeing.
 					// A member with no member file (a RAM-disk boot, a list not staged again) is not an empty member: the
 					// alias file and the table are kept, nothing is rebuilt from the files that are left, and the member
-					// list is not recorded, so the next pass that finds every file checks again.
+					// list is not recorded, so the next pass that finds every file checks again. This holds on every path
+					// that read member files above (cross-list scope, a feed change, an empty table). With no alias file
+					// there is nothing to keep, so the members that are present are published.
 					$pfb_members_missing = pfb_alias_members_missing($pfbfolder, $urlvalue);
+					$pfb_members_keep = $pfb_members_missing && file_exists("{$pfb['aliasdir']}/{$alias}.txt");
 					if (!$pfb_members_missing) {
 						$pfb_alias_members_now[$alias] = $urlvalue;
 					}
@@ -4952,7 +4955,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					}
 
 					// Determine validity of alias URL tables/rules. ie: Don't create empty URL tables or aliases
-					if (empty($alias_ips) && empty($pfctlck)) {
+					if (empty($alias_ips) && empty($pfctlck) && !$pfb_members_keep) {
 						unlink_if_exists("{$pfb['aliasdir']}/{$alias}.txt");
 					}
 					else {
@@ -4960,7 +4963,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						// against the last-applied mirror (the existing aliasdir file), and write
 						// only when the set changed.  This replaces the old pfbupdate flag write
 						// (which wrote on every feed-fetch) with a content-addressed gate.
-						if ($pfbupdate && (!$pfb_save_unrecorded || empty($pfctlck))) {
+						if ($pfbupdate && !$pfb_members_keep && (!$pfb_save_unrecorded || empty($pfctlck))) {
 							$alias_mirror  = "{$pfb['aliasdir']}/{$alias}.txt";
 							$canonical_set = pfb_canonical_alias_set($alias_ips);
 							$pfb_set_changed = pfb_alias_set_different($canonical_set, $alias_mirror);
