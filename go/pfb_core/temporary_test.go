@@ -52,6 +52,19 @@ func (c *wallClock) After(d time.Duration) <-chan time.Time {
 	return w.ch
 }
 
+// runUntil moves the clock on, a second at a time, until cond holds, as a real clock runs on. One move is not enough when Core may be
+// reading the clock at that moment: Core then asks for the rest of the time it read before the move, from the moved clock (#4862).
+func (c *wallClock) runUntil(t *testing.T, cond func() bool) {
+	t.Helper()
+	waitFor(t, func() bool {
+		if cond() {
+			return true
+		}
+		c.set(c.Now().Add(time.Second))
+		return false
+	})
+}
+
 // waitsFor says whether a wait ends at at: the sign that whoever asked for it is armed.
 func (c *wallClock) waitsFor(at time.Time) bool {
 	c.mu.Lock()
@@ -130,7 +143,7 @@ func TestATemporaryUnlockEndsAtItsExpiryWhileAnUpdateRuns(t *testing.T) {
 	t.Cleanup(func() { f.release(); h.waitFinished("manual") })
 
 	clk.set(expires)
-	waitFor(t, func() bool { return h.blocked("locked.example") })
+	clk.runUntil(t, func() bool { return h.blocked("locked.example") })
 	var v updateView
 	if got := h.post("GetUpdate", `{}`); got.status != 200 || json.Unmarshal(got.body, &v) != nil || !v.Running {
 		t.Errorf("GetUpdate = %d %s; want the Update still running when the domain is blocked again", got.status, got.body)

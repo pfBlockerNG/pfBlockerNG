@@ -248,7 +248,7 @@ func TestATemporaryLockEndsAtItsExpiryWhileAnUpdateRuns(t *testing.T) {
 	t.Cleanup(func() { f.release(); h.waitFinished("manual") })
 
 	clk.set(expires)
-	waitFor(t, func() bool { return h.forwarded("relocked.example") })
+	clk.runUntil(t, func() bool { return h.forwarded("relocked.example") })
 	var v updateView
 	if got := h.post("GetUpdate", `{}`); got.status != 200 || json.Unmarshal(got.body, &v) != nil || !v.Running {
 		t.Errorf("GetUpdate = %d %s; want the Update still running when the domain is allowed again", got.status, got.body)

@@ -38,6 +38,19 @@ func newResRig(t *testing.T) *resRig {
 	return &resRig{t: t, dir: store, store: resources.Open(store), core: startCore(t, dir, "--resource-dir", store)}
 }
 
+// newStoreRig is a resRig whose API serves GetResources alone, over the same socket: a Core also runs workers that write to its
+// store (the temporary-action ledger's first read clears a damaged index, #4860), and a test that damages the store must not race them.
+func newStoreRig(t *testing.T) *resRig {
+	t.Helper()
+	dir := filepath.Join(scratchDir(t), "store")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store := resources.Open(dir)
+	h := start(t, func(o *options) { o.methods = resourceMethods(store) }, nil)
+	return &resRig{t: t, dir: dir, store: store, core: &runningCore{t: t, client: h.client}}
+}
+
 // pub publishes members under id and returns the generation.
 func (r *resRig) pub(id string, meta map[string]any, members ...string) uint64 {
 	r.t.Helper()
@@ -306,7 +319,7 @@ func TestGetResourcesAnUnreadableStoreAnswersUnavailablePerResource(t *testing.T
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := newResRig(t)
+			r := newStoreRig(t)
 			r.pub(bad, nil, "10.0.0.1", "10.0.0.2")
 			r.pub(ok, nil, "ok.example")
 			okDigest := r.digest(ok)
