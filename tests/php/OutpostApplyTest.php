@@ -831,6 +831,27 @@ final class OutpostApplyTest extends TestCase
 		$this->assertFalse($r['resultLines'][0]['ipChanged']);
 	}
 
+	/**
+	 * Review of #4994: a re-block marker an earlier release left, which an install without the feed-pass lock did not act on, is
+	 * the apply's under that lock: each loaded table gets its alias file back whole and the marker goes, so the next apply puts
+	 * back nothing.
+	 */
+	public function testAnApplyPutsBackTheTablesOfAReblockMarkerAndConsumesIt(): void
+	{
+		$apply = self::at([self::ABUSE => ['2', self::OLD], self::BETA => ['1', self::OLD]]);
+		$apply['kernel']['pfB_Beta_v4'] = ['192.0.2.1', '198.51.100.0/24'];	// 192.0.2.2 still out of its table, unlocked before the upgrade
+		$apply['files']['{dbdir}/../ip_unlock.reblock'] = [''];	// the marker sits in the package's database folder
+		$apply['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::unchanged(self::ABUSE, '2')]];
+		[, $first, $second] = $this->runSteps([self::prime([self::group('Abuse'), self::group('Beta')]), $apply,
+			['apply' => $apply['apply']]]);
+
+		$this->assertSame(0, $first['exit'], $first['log']);
+		$this->assertContains('pfB_Beta_v4 replace', self::verbs($first), 'the marker did not put the Beta table back');
+		$this->assertSame(self::OLD, $first['kernel']['pfB_Beta_v4'], 'the Beta table is not its alias file again');
+		$this->assertSame(0, $second['exit'], $second['log']);
+		$this->assertSame([], self::pushes($second), 'the marker stayed: the next apply put the tables back again');
+	}
+
 	/** An empty kernel table is replaced from the mirror, though the cursor would allow a delta. */
 	public function testAnEmptyKernelTableIsReplacedWhateverTheMode(): void
 	{

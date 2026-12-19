@@ -6282,6 +6282,8 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 	$carried = FALSE;	// the apply went past the window check: the lifecycle it carries is dropped once it applied
 	try {
 		pfb_global();
+		// what an earlier release left of its IP unlocks, when the install could not put it back without the lock
+		pfb_ip_unlock_upgrade_retire();
 		$timed = $request['trigger'] !== 'apply' && pfb_pass_status_record('last_start', $started);
 		$pfb['save'] = FALSE;
 		// first: the deferrals below write a mark over a bad token, and its issue is filed with Core's wherever they are
@@ -8262,17 +8264,27 @@ function pfb_ip_hole_run(string $pfctl, string $aliasdir, string $dbdir, string 
 }
 
 /**
- * The upgrade's end of the IP unlocks a release before issue #1508 kept in $path (/tmp/ip_unlock, "address,table" rows): they
- * took the address out of the live table alone, and that release's next Update put each back. Core holds none of them, so where
- * the table's alias file still holds the address, the live table gets back the alias file's containing entries in place of the
- * rest the punch left (pfb_live_punch_undo()), and $path is removed. Run under the feed-pass lock (the install holds it).
+ * The upgrade's end of the IP unlocks a release before issue #1508 kept in $path ("address,table" rows: /tmp/ip_unlock, or the
+ * package's database folder on 4.0; one path or a list): they took the address out of the live table alone, and that release's
+ * next Update put each back. Core holds none of them, so where the table's alias file still holds the address, the live table
+ * gets back the alias file's containing entries in place of the rest the punch left (pfb_live_punch_undo()), and $path is
+ * removed. Run under the feed-pass lock (pfb_ip_unlock_upgrade_retire()).
  *
- * NOT pure -- execs pfctl, removes $path.
+ * Each $path is read only when it is a regular file of $root's (the running user by default) with no other name: /tmp is shared,
+ * so a name there may already exist. An unlock whose put-back fails is kept in $keep, in the package's own folder, and tried again from there;
+ * $path is removed only once that is written, and stays as it was when it cannot be.
+ *
+ * NOT pure -- execs pfctl, removes $path, writes $keep.
+ *
+ * @param string|list<string> $path
  */
-function pfb_ip_unlock_retire(string $pfctl, string $aliasdir, string $path): void
+function pfb_ip_unlock_retire(string $pfctl, string $aliasdir, string|array $path, string $keep, ?int $root = NULL): void
 {
 	$failed = [];
-	foreach (file_exists($path) ? (array) @file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : [] as $row) {
+	$paths = (array) $path;
+	$stored = array_unique(array_merge(...array_map(static fn (string $p): array => pfb_ip_unlock_store_rows($p, $root),
+	    [...$paths, $keep])));
+	foreach ($stored as $row) {
 		[$ip, $table] = array_map('trim', explode(',', (string) $row, 2)) + [1 => ''];
 		$mirror = "{$aliasdir}/{$table}.txt";
 		if (filter_var($ip, FILTER_VALIDATE_IP) === FALSE || preg_match('/^pfB_\w{1,24}_v[46]$/D', $table) !== 1 || !is_file($mirror)) {
@@ -8281,16 +8293,164 @@ function pfb_ip_unlock_retire(string $pfctl, string $aliasdir, string $path): vo
 		$rows = pfb_canonical_alias_set((string) @file_get_contents($mirror));
 		$plan = pfb_live_punch_plan($ip, $rows);
 		// A failed put-back keeps its record: Core never learns of it, and the unchanged alias file makes no later Update
-		// replace the table, so the next install tries it again (a reboot loads the table from the alias file anyway).
+		// replace the table, so the next install or Update apply tries it again (a reboot loads the table from the alias file anyway).
 		if ($plan['delete'] !== [] && !pfb_live_punch_undo($pfctl, $table, $plan, $rows)['ok']) {
 			$failed[] = "{$ip},{$table}";
 		}
 	}
+	// The old store goes only once what failed is kept in $keep: if it cannot be kept, the old store stays for the next try
 	if ($failed === []) {
-		unlink_if_exists($path);
-	} else {
-		@file_put_contents($path, implode("\n", $failed) . "\n");
+		@unlink($keep);
+	} elseif (!pfb_ip_unlock_keep($keep, $failed, $root)) {
+		pfb_logger("\nThe IP unlocks of an earlier release that could not be blocked again were not kept for the next install: " .
+		    implode(' ', $failed), 2);
+		return;
 	}
+	foreach ($paths as $old) {
+		if (!is_dir($old) || is_link($old)) {
+			@unlink($old);
+		}
+	}
+}
+
+/**
+ * The re-block marker a 4.0 release leaves at $marker ("{store}.reblock") when it could not trust an old IP unlock store:
+ * some unknown addresses may be out of any of its tables. Each loaded pfB table with an alias file in $aliasdir gets the alias
+ * file back whole (pfctl -T replace -f; Core's own holes are carved into the alias file as well, so they stay). The marker's
+ * content is never read, and the put-back runs for one that is not a regular file of $root's (the running user by default) all
+ * the same. The marker goes (by name, never through a link) once every table is put back; otherwise (a table failed, or the
+ * loaded tables could not be listed) it stays for the next try, written anew as $root's own file when it was not, and what
+ * failed is logged. A marker that cannot be written anew stays as it was, and that is logged. Run under the feed-pass lock.
+ *
+ * NOT pure -- execs pfctl, removes or writes $marker.
+ */
+function pfb_ip_unlock_reblock_retire(string $pfctl, string $aliasdir, string $marker, ?int $root = NULL): void
+{
+	$seen = @lstat($marker);
+	if ($seen === FALSE) {
+		return;
+	}
+	$trusted = ($seen['mode'] & 0170000) === 0100000 && $seen['uid'] === ($root ?? posix_geteuid());
+	$live = [];
+	$list_rc = 0;
+	exec("{$pfctl} -s Tables 2>/dev/null", $live, $list_rc);
+	$live = array_flip(array_map('trim', $live));
+	$failed = [];
+	foreach ($list_rc === 0 ? (glob("{$aliasdir}/pfB_*.txt") ?: []) : [] as $file) {
+		$table = basename($file, '.txt');
+		if (preg_match('/^pfB_\w{1,24}_v[46]$/D', $table) !== 1 || !isset($live[$table]) || !is_file($file)) {
+			continue;
+		}
+		$out = [];
+		$rc = 0;
+		exec("{$pfctl} -t " . escapeshellarg($table) . ' -T replace -f ' . escapeshellarg($file) . ' 2>&1', $out, $rc);
+		if ($rc !== 0) {
+			$failed[] = $table;
+		}
+	}
+	if ($list_rc === 0 && $failed === []) {
+		($seen['mode'] & 0170000) === 0040000 ? @rmdir($marker) : @unlink($marker);
+		return;
+	}
+	if ($list_rc !== 0) {
+		pfb_logger("\nThe re-block marker of an earlier release stays: the loaded tables could not be listed (pfctl exit {$list_rc})", 2);
+	} else {
+		pfb_logger("\nThe tables an earlier release's re-block marker stands for were not put back from their alias files: " .
+		    implode(' ', $failed), 2);
+	}
+	if (!$trusted && !pfb_ip_unlock_keep($marker, [], $root)) {
+		pfb_logger("\nThe re-block marker could not be written again as root's own file, so it stays as it was: {$marker}", 2);
+	}
+}
+
+/**
+ * The upgrade's put-back of what an earlier release left of its IP unlocks: the old stores (pfb_ip_unlock_retire()) and 4.0's
+ * re-block marker (pfb_ip_unlock_reblock_retire()). Both change live pf tables from their alias files, which a feed pass writes
+ * too, so they run only while this process holds the feed-pass lock. Without it nothing is changed and one line says the put-back
+ * waits: the next Update's apply holds the lock and calls this again (pfb_outpost_apply()). TRUE when it ran.
+ *
+ * NOT pure -- execs pfctl, removes or writes the stores and the marker.
+ */
+function pfb_ip_unlock_upgrade_retire(): bool
+{
+	global $pfb;
+	if (!isset($GLOBALS['pfb_feed_pass_lock']) || !is_resource($GLOBALS['pfb_feed_pass_lock'])) {
+		pfb_logger("\nThe put-back of an earlier release's IP unlocks is deferred to the next Update: the feed-pass lock is not held.\n", 1);
+		return FALSE;
+	}
+	pfb_ip_unlock_retire($pfb['pfctl'], $pfb['aliasdir'], [$pfb['ip_unlock_tmp'], "{$pfb['pkgdbdir']}/ip_unlock"],
+	    "{$pfb['pkgdbdir']}/ip_unlock.pending");
+	pfb_ip_unlock_reblock_retire($pfb['pfctl'], $pfb['aliasdir'], "{$pfb['pkgdbdir']}/ip_unlock.reblock");
+	return TRUE;
+}
+
+/**
+ * The DNSBL unlock files a 4.0 release keeps in its database folder $dir: Core holds the DNSBL unlocks now, so the upgrade
+ * removes them (each name itself, never through a link).
+ *
+ * NOT pure -- removes files.
+ */
+function pfb_dnsbl_unlock_retire(string $dir): void
+{
+	foreach (['dnsbl_unlock', 'dnsbl_unlock.data', 'dnsbl_unlock.reblock'] as $name) {
+		if (!is_dir("{$dir}/{$name}") || is_link("{$dir}/{$name}")) {
+			@unlink("{$dir}/{$name}");
+		}
+	}
+}
+
+/**
+ * Keep $rows in $keep: written whole beside it (tempnam(): mode 0600) and renamed over it, so whatever is at that name is
+ * replaced, never written through. Its folder is made when missing, and used only when it is $root's (the running user by default) and
+ * no one else can write to it.
+ *
+ * @param list<string> $rows
+ */
+function pfb_ip_unlock_keep(string $keep, array $rows, ?int $root = NULL): bool
+{
+	$dir = dirname($keep);
+	if (@lstat($dir) === FALSE) {
+		@mkdir($dir, 0755, TRUE);
+	}
+	$seen = @lstat($dir);
+	if ($seen === FALSE || ($seen['mode'] & 0170000) !== 0040000 || $seen['uid'] !== ($root ?? posix_geteuid()) ||
+	    ($seen['mode'] & 0022) !== 0) {
+		return FALSE;
+	}
+	$tmp = @tempnam($dir, '.ip_unlock.');
+	if ($tmp === FALSE) {
+		return FALSE;
+	}
+	$payload = implode("\n", $rows) . "\n";
+	if (@file_put_contents($tmp, $payload) !== strlen($payload) || !@rename($tmp, $keep)) {
+		@unlink($tmp);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+/**
+ * The rows of an unlock store at $path, read only when it is a regular file of $root's (the running user by default) with no other
+ * name, checked on the file opened (a link is never followed); none otherwise.
+ *
+ * @return list<string>
+ */
+function pfb_ip_unlock_store_rows(string $path, ?int $root = NULL): array
+{
+	$root ??= posix_geteuid();
+	$seen = @lstat($path);
+	if ($seen === FALSE || ($seen['mode'] & 0170000) !== 0100000 || $seen['uid'] !== $root) {
+		return [];
+	}
+	$fh = @fopen($path, 'rb');
+	if ($fh === FALSE) {
+		return [];
+	}
+	$opened = fstat($fh);
+	$body = ($opened !== FALSE && $opened['dev'] === $seen['dev'] && $opened['ino'] === $seen['ino'] && $opened['nlink'] === 1)
+	    ? (string) stream_get_contents($fh) : '';
+	fclose($fh);
+	return array_values(array_filter(array_map('trim', explode("\n", $body)), static fn (string $row): bool => $row !== ''));
 }
 
 /**

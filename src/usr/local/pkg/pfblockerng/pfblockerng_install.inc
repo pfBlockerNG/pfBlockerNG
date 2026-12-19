@@ -31,8 +31,11 @@ pfb_global();
 // lasts until the post-install resync releases it, before it asks Core for the Update (#3977).
 update_status("\nSerialising against any in-flight pfBlockerNG feed pass...");
 update_status(pfb_install_feed_pass_hold() ? " done.\n" : " lock not taken; continuing anyway.\n");
-// Review of #4702: the IP unlocks an earlier release kept in /tmp/ip_unlock are blocked again; Core holds them no more
-pfb_ip_unlock_retire($pfb['pfctl'], $pfb['aliasdir'], '/tmp/ip_unlock');
+// Review of #4702: the IP unlocks an earlier release kept in /tmp/ip_unlock (4.0: its database folder) are blocked again, and 4.0's
+// re-block marker puts its tables back, only under the feed-pass lock (else the next Update's apply does it); its DNSBL unlock
+// files go: Core holds them no more
+pfb_ip_unlock_upgrade_retire();
+pfb_dnsbl_unlock_retire($pfb['pkgdbdir']);
 
 // issue #4450: the driver files a 4.0 install kept in its database folder, now root's, are copied to the driver's before anything
 // reads them (the ledgers); the settings snapshots a build after #4530 kept in the driver's folder go back to the top of root's,
@@ -129,6 +132,9 @@ if (strpos($widgets, 'pfblockerng') === FALSE) {
 
 // issue #4725: Core logs the firewall events; an earlier install's filterlog daemon ends here, with its files
 pfb_filter_service_retire();
+
+// Former root work files in /tmp (Kill States, DNSBL unlock store, debug log, GeoIP).
+pfb_sweep_legacy_tmp();
 
 // Remove cache databases
 foreach (array($pfb['dnsbl_cache'], "{$pfb['dnsbl_cache']}-wal", "{$pfb['dnsbl_cache']}-shm") as $legacy_cache) {
