@@ -104,10 +104,13 @@
 		// issue #4454: 4.0's admin list scripts move into Core, once
 		pfb_list_scripts_import('pfb_core_call', $pfb_resync_tick);
 		// issue #4365: lists that name the retired AWS shell pre-scripts move to their .star scripts first
-		pfb_list_scripts_star_retire('pfb_core_call', $pfb_resync_tick);
+		$pfb_lists_moved = pfb_list_scripts_star_retire('pfb_core_call', $pfb_resync_tick);
 		if (!$pfb_install && pfb_resync_at_boot()) {
-			// #3977: the boot branch is Outpost work with no Update: it fetches and parses nothing; nobody has changed anything (issue #5060)
+			// #3977: the boot branch is Outpost work with no Update: it fetches and parses nothing. Only lists just moved are a change (issue #5060)
 			pfb_outpost_boot();
+			if ($pfb_lists_moved) {
+				pfb_mark_pending_changes();
+			}
 		} else {
 			// #3977 (spec section 5): one Update through Core; after an install or upgrade it carries the lifecycle, so the hooks
 			// fire once in it with PFB_POST_INSTALL=1. A Core that does not start it leaves the change pending; no PHP pass runs.

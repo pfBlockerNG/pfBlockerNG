@@ -13368,8 +13368,8 @@ function pfb_list_scripts_star_migrate(array $sections, callable $exists): ?arra
 // HA receive (pfblockerng_plugin_xmlrpc_recv_done()) so that an upgrade, a restored backup or a primary naming the retired
 // shell scripts is moved before its Update. Only a section that changed is written back. Issue #4454: what exists is what Core
 // lists, asked (through $call, with $sleep as pfb_list_scripts_core()) only when a list names a shell pre-script; a Core that
-// does not answer moves nothing.
-function pfb_list_scripts_star_retire(?callable $call = NULL, ?callable $sleep = NULL): void {
+// does not answer moves nothing. TRUE when it moved one.
+function pfb_list_scripts_star_retire(?callable $call = NULL, ?callable $sleep = NULL): bool {
 	$read = static function (): array {
 		$sections = [];
 		foreach (['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config',
@@ -13385,19 +13385,19 @@ function pfb_list_scripts_star_retire(?callable $call = NULL, ?callable $sleep =
 	};
 	// Nothing to move in this process's copy: no wait on the lock
 	if (pfb_list_scripts_star_migrate($read(), $exists) === NULL) {
-		return;
+		return FALSE;
 	}
 	// #3945: read afresh under the lock the package's other config writers hold, so no save that landed meanwhile is lost;
 	// a lock held elsewhere leaves the rewrite to the next resync or receive
 	$lock = pfb_dns_config_lock();
 	if ($lock === NULL) {
-		return;
+		return FALSE;
 	}
 	try {
 		$sections = $read();
 		$migrated = pfb_list_scripts_star_migrate($sections, $exists);
 		if ($migrated === NULL) {
-			return;
+			return FALSE;
 		}
 		foreach ($migrated as $path => $rows) {
 			if ($rows !== $sections[$path]) {
@@ -13405,6 +13405,7 @@ function pfb_list_scripts_star_retire(?callable $call = NULL, ?callable $sleep =
 			}
 		}
 		write_config('pfBlockerNG: pointed lists at the Starlark pre-scripts that replaced their shell scripts (issue #4365)');
+		return TRUE;
 	} finally {
 		unlock($lock);
 	}

@@ -2238,7 +2238,8 @@ alone, or stores a setting for the next Update:
   (`pfb_outpost_boot()`) and the uninstall disable pass (`pfb_outpost_disable_pass()`) start none. pfSense clears
   `platform_booting()` before its package start, so the resync takes the boot branch while `/etc/rc`, which waits for that start,
   still runs (`pfb_resync_at_boot()`, issue #5060). With `/var` on a RAM disk, the feed files the reboot wiped therefore come back
-  with the next scheduled or manual Update; the tables and DNSBL serve from what the boot restored. Any other resync, such
+  with the next scheduled or manual Update; the tables and DNSBL serve from what the boot restored, but for the
+  known gap of the first reboot with RAM disks (see "One trigger-tick + the due-ledger"). Any other resync, such
   as the one pfSense runs when a WAN address changes, starts an Update.
 - The `runhooks` verb fires the hooks through `pfb-core --run-hooks`.
 - The Extras verbs (`dc`, `dcc`, `bu`, `al`, `asn`, `asn_shell`, `bl`, `bls`, `uc`, `gc`, `ugc`) and the TOP1M trigger are
