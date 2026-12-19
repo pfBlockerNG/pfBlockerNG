@@ -538,505 +538,8 @@ $networks_list			= implode(',', array_keys($pfb_ac_lists['networks']));
 $options_autoproto_in		= $options_autoproto_out	= get_ipprotocols();
 $options_agateway_in		= $options_agateway_out		= pfb_get_gateways();
 
-// $input_errors and $savemsg are read unconditionally in the render section below,
-// so they must be defined on every request path. Initialise them once.
-$input_errors = array();
-$savemsg = '';
-
-// Validate input fields and save
-if ($_POST) {
-	if (isset($_POST['save'])) {
-
-		// issue #1723: sanitize at ingestion -- first step, before any evaluation.
-		foreach (array('pfb_dnsvip4', 'pfb_dnsvip6', 'dnsbl_webpage', 'dnsbl_redir_exclude', 'dnsbl_dot_block_exclude',
-				'top1m_token', 'aliasaddr_in', 'aliasaddr_out', 'aliasports_in', 'aliasports_out') as $pfb_text_field) {
-			$_POST[$pfb_text_field] = pfb_sanitize_text((string) ($_POST[$pfb_text_field] ?? ''));
-		}
-		foreach (array('pfb_regex_list', 'pfb_noaaaa_list', 'pfb_gp_bypass_list', 'whitelist', 'tld_wildcard_exclusion', 'tld_wildcard_blacklist') as $pfb_text_area_field) {
-			$_POST[$pfb_text_area_field] = pfb_sanitize_text_area((string) ($_POST[$pfb_text_area_field] ?? ''));
-		}
-
-		// Validate Select field options
-		$select_options = array(						'dnsbl_interface'	=> 'lo0',
-						'global_log'		=> $pconfig['global_log'],
-						'global_log_mode'	=> $pconfig['global_log_mode'],
-						'pfb_dnsbl_parse_mode'	=> $pconfig['pfb_dnsbl_parse_mode'],
-						'dnsbl_webpage'		=> 'dnsbl_default.php',
-						'top1m_source'		=> 'tranco',
-						'top1m_count'		=> '1000',
-						'action'		=> 'Disabled',
-						'aliaslog'		=> 'enabled',
-						'aliasports_in'		=> '',
-						'aliasports_out'	=> '',
-						'aliasaddr_in'		=> '',
-						'aliasaddr_out'		=> '',
-						'autoproto_in'		=> 'any',
-						'autoproto_out'		=> 'any',
-						'agateway_in'		=> 'default',
-						'agateway_out'		=> 'default',
-						'dnsbl_dot_block_action'=> 'reject'
-						);
-
-		foreach ($select_options as $s_option => $s_default) {
-			if (is_array($_POST[$s_option])) {
-				$_POST[$s_option] = $s_default;
-			}
-			elseif (!array_key_exists($_POST[$s_option], ${"options_$s_option"})) {
-				$_POST[$s_option] = $s_default;
-			}
-		}
-
-		// Validate Select field (array) options
-		$select_options = array(	'dnsbl_allow_int'	=> '',
-						'top1m_inclusion'	=> $default_tlds
-						);
-
-		foreach ($select_options as $s_option => $s_default) {
-			if (is_array($_POST[$s_option])) {
-				foreach ($_POST[$s_option] as $post_option) {
-					if (!array_key_exists($post_option, ${"options_$s_option"})) {
-						$_POST[$s_option] = $s_default;
-						break;
-					}
-				}
-			}
-			elseif (!array_key_exists($_POST[$s_option], ${"options_$s_option"})) {
-				$_POST[$s_option] = $s_default;
-			}
-		}
-
-		// Validate DNSBL webserver block page
-		$dnsbl_webpage		= FALSE;
-		// issue #1723: already sanitized by the ingestion prologue above -- plain read.
-		$dnsbl_webpage_file	= pfb_filter(basename($_POST['dnsbl_webpage'] ?? ''), PFB_FILTER_WORD_DOT, 'dnsbl', 'dnsbl_default.php');
-		if (pfb_dnsbl_webpage_accepts("/usr/local/www/pfblockerng/www/{$dnsbl_webpage_file}")) {
-
-			// Check if DNSBL Webpage has been changed.
-			if ($dnsbl_webpage_file != $pfb['dconfig']['dnsbl_webpage']) {
-				$dnsbl_webpage = TRUE;
-			}
-			$pfb['dconfig']['dnsbl_webpage'] = $dnsbl_webpage_file;
-			// foreign key — out of ADR-29 gateway scope (dnsbl_webpage is out-of-scope; see CfgGatewayTest $out_of_scope)
-			config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/dnsbl_webpage', $pfb['dconfig']['dnsbl_webpage']);
-		}
-		else {
-			$input_errors[] = 'DNSBL Web Server page is invalid!';
-		}
-
-		foreach (array('aliasports_in', 'aliasaddr_in', 'aliasports_out', 'aliasaddr_out') as $value) {
-			if (!empty($_POST[$value]) && !is_validaliasname($_POST[$value])) {
-				$input_errors[] = 'Settings: Advanced In/Outbound Aliasname error - ' . invalidaliasnamemsg($_POST[$value]);
-			}
-		}
-
-		if (isset($_POST['pfb_py_cache_max']) && $_POST['pfb_py_cache_max'] !== '' &&
-			(!ctype_digit((string) $_POST['pfb_py_cache_max']) || (int) $_POST['pfb_py_cache_max'] < 1000 || (int) $_POST['pfb_py_cache_max'] > 5000000)) {
-			$input_errors[] = 'DNSBL Decision cache max entries must be a whole number between 1000 and 5000000.';
-		}
-
-		// Non-ascii characters are not allowed for DNSBL Regex
-		if (!mb_detect_encoding($_POST['pfb_regex_list'], 'ASCII', TRUE)) {
-			$input_errors[] = 'DNSBL Regex list contains non-ascii characters';
-		}
-
-		// ADR-08: IDN Blocking mode must be one of the <select> options. PFB_FILTER_WORD
-		// only checks shape, so without this an out-of-vocabulary value (e.g. a tampered
-		// POST) would canonicalise to Off and silently disable IDN blocking.
-		if (!in_array(pfb_filter($_POST['pfb_idn'] ?? '', PFB_FILTER_WORD, 'dnsbl'),
-			array('off', 'confusable', 'on'), TRUE)) {
-			$input_errors[] = 'DNSBL IDN Blocking mode is invalid!';
-		}
-
-		// ADR-59: top1m_token is a masked, write-only field -- a blank POST means
-		// "leave the stored token unchanged" (never overwrite/clear it), so only a
-		// NON-EMPTY submission is validated. PFB_FILTER_WORD (used by asn_token) would
-		// reject a real base64url/JWT token -- PFB_FILTER_TOKEN accepts that charset.
-		// Reference 'top1m_token' suppresses pfb_filter()'s failed-validation log line
-		// -- the token itself must never reach a log, even a rejected one.
-		// issue #1723: already sanitized by the ingestion prologue above -- plain read.
-		$pfb_top1m_token_post = (string) ($_POST['top1m_token'] ?? '');
-		if ($pfb_top1m_token_post !== '' && empty(pfb_filter($pfb_top1m_token_post, PFB_FILTER_TOKEN, 'top1m_token'))) {
-			$input_errors[] = 'DNSBL TOP1M Token is invalid!';
-		}
-
-		// Validate customlists
-		foreach (array(
-				'pfb_noaaaa_list'	=> 'domain',
-				'pfb_gp_bypass_list'	=> 'ip',
-				'whitelist'		=> 'domain',
-				'tld_wildcard_exclusion'		=> 'hostname',
-				'tld_wildcard_blacklist'		=> 'tld' ) as $custom_type => $custom_format) {
-
-				if (!empty($_POST[$custom_type])) {
-					// issue #1723: the ingestion prologue already normalized CRLF/CR to LF,
-					// so per-line validation now splits on "\n" (the pre-#1723 "\r\n" split
-					// matched a browser's raw CRLF submission; that separator no longer
-					// survives ingestion).
-					$customlist = explode("\n", $_POST[$custom_type]);
-					if (!empty($customlist)) {
-						foreach ($customlist as $line) {
-
-							if (str_starts_with($line, '#') || empty($line)) {
-								continue;
-							}
-							$value = array_map('trim', preg_split('/(?=#)/', $line));
-
-							switch ($custom_format) {
-								case 'hostname':
-									$value[0] = trim($value[0], '.');
-									if (empty(pfb_filter($value[0], PFB_FILTER_HOSTNAME, 'dnsbl'))) {
-										$input_errors[] = "Customlist {$custom_type}: Invalid  Hostname entry: [ " . htmlspecialchars($line) . " ]";
-									}
-									break;
-								case 'domain':
-									// issue #1741: only the trailing dot(s) come off -- pfb_filter()
-									// takes the leading-dot wildcard form itself, and stripping that
-									// here would validate an invalid '..host' row as a legal one.
-									$value[0] = rtrim($value[0], '.');
-									if (empty(pfb_filter($value[0], PFB_FILTER_DOMAIN, 'dnsbl'))) {
-										$input_errors[] = "Customlist {$custom_type}: Invalid Domain name entry: [ " . htmlspecialchars($line) . " ]";
-									}
-									break;
-								case 'ip':
-									// issue #3508: a bare IP or an IPv4/IPv6 CIDR; is_subnet() first so a valid CIDR never logs a pfb_filter() rejection.
-									if (!is_subnet($value[0]) && empty(pfb_filter($value[0], PFB_FILTER_IP, 'dnsbl'))) {
-										$input_errors[] = "Customlist {$custom_type}: Invalid IP or CIDR entry: [ " . htmlspecialchars($line) . " ]";
-									}
-									break;
-								case 'tld':
-									if (empty(pfb_filter($value[0], PFB_FILTER_TLD, 'dnsbl'))) {
-										$input_errors[] = "Customlist {$custom_type}: Invalid TLD entry: [ " . htmlspecialchars($line) . " ]";
-									}
-									break;
-								default:
-									break;
-							}
-						}
-					}
-				}
-		}
-		// A usable validator always runs, so an entry the resolver would drop is reported
-		// whether or not the feature is on yet. Only the fail-closed branch is gated: with
-		// no usable interpreter, pfb_unbound.py loads Regex List patterns solely when this
-		// toggle is on, so an unloaded list must not make the whole page unsavable.
-		$pfb_regex_python = pfb_python_interpreter();
-		$pfb_regex_ready = $pfb_regex_python !== '';
-		if (pfb_dnsbl_regex_validation_required_page(
-			$pfb_regex_ready,
-			$_POST['pfb_regex'] ?? ''
-		)) {
-			foreach (pfb_dnsbl_regex_validation_errors((string) ($_POST['pfb_regex_list'] ?? ''), PFB_PYTHON_WRAPPER, ($_POST['pfb_regex_cap'] ?? '') === 'on') as $regex_error) {
-				$input_errors[] = 'Customlist pfb_regex_list: ' . htmlspecialchars($regex_error, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-			}
-		}
-
-		// Validate DNSBL VIP address
-		// [ ADR-13 ] Auto-create mode: pfBlockerNG owns the DNSBL sinkhole VIP(s) and
-		// provisions them server side on the next pfb_create_dnsbl('enabled') pass
-		// (pfb_manage_dnsbl_vip). The manual dropdowns are disabled in the UI (a disabled
-		// control is not submitted), so the manual VIP validation (existence / interface /
-		// overlap) does NOT apply — the package picks a conflict-free address and
-		// provisions the v6 VIP itself when the resolver listens on IPv6. In manual mode
-		// (box off) the validator runs, but only while a block answers with the VIP (issue #3539); a missing IPv6 VIP is NOT a save
-		// error (ADR-13 §7 pivot — it is a non-blocking runtime warning from pfb_global).
-		$pfb_auto = (isset($_POST['pfb_dnsvip_auto']) && $_POST['pfb_dnsvip_auto'] == 'on');
-		// issue #3539: the saved configuration needs a VIP only while a block answers with it.
-		$pfb_posted_policy = pfb_dnsbl_policy_from_post($_POST, $local_tld, $default_tlds);
-		$pfb_vip_demand = pfb_dnsbl_candidate_vip_demand($pfb['dconfig'], $pfb_posted_policy);
-		if (!$pfb_auto) {
-			// issue #1723: already sanitized by the ingestion prologue above.
-			if (($_POST['pfb_dnsvip4'] ?? '') == 'none') {
-				$_POST['pfb_dnsvip4'] = '';
-			}
-			if (($_POST['pfb_dnsvip6'] ?? '') == 'none') {
-				$_POST['pfb_dnsvip6'] = '';
-			}
-			if ($pfb_vip_demand) {
-				list($vips_valid, $error) = pfb_validate_vips($_POST['dnsbl_interface'], $_POST['pfb_dnsvip4'] ?? '', $_POST['pfb_dnsvip6'] ?? '');
-				if (!$vips_valid) {
-					$input_errors[] = "DNSBL: {$error}";
-				}
-			}
-		}
-
-		// The web server ports are required only while a block answers with the VIP; a value given must still be valid.
-		foreach (array('pfb_dnsport' => 'DNSBL Port', 'pfb_dnsport_ssl' => 'DNSBL SSL Port') as $port_key => $port_label) {
-			if (($pfb_vip_demand || ($_POST[$port_key] ?? '') !== '') && !is_port($_POST[$port_key] ?? '')) {
-				$input_errors[] = "{$port_label} is invalid!";
-			}
-		}
-
-		// Validate Adv. firewall rule 'Protocol' setting
-		if (!empty($_POST['autoports_in']) || !empty($_POST['autoaddr_in'])) {
-			if (empty($_POST['autoproto_in']) || $_POST['autoproto_in'] == 'any') {
-				$input_errors[] = "Settings: Protocol setting cannot be set to 'Any' with Advanced Inbound firewall rule settings.";
-			}
-		}
-		if (!empty($_POST['autoports_out']) || !empty($_POST['autoaddr_out'])) {
-			if (empty($_POST['autoproto_out']) || $_POST['autoproto_out'] == 'any') {
-				$input_errors[] = "Settings: Protocol setting cannot be set to 'Any' with Advanced Outbound firewall rule settings.";
-			}
-		}
-
-		// Validate DoH/DoT/DoQ blocking fields (stored in pfblockerngsafesearch — foreign section)
-		if (($_POST['safesearch_doh'] ?? '') == 'Enable' && empty($_POST['safesearch_doh_list'])) {
-			$input_errors[] = 'Warning: With DoH/DoT/DoQ Blocking enabled, you must select at least one List';
-		}
-
-		if (!array_key_exists($_POST['safesearch_doh'] ?? '', $options_safesearch_doh)) {
-			$_POST['safesearch_doh'] = 'Disable';
-		}
-
-		if (is_array($_POST['safesearch_doh_list'] ?? '')) {
-			foreach ($_POST['safesearch_doh_list'] as $validate) {
-				if (!array_key_exists($validate, $options_safesearch_doh_list)) {
-					$_POST['safesearch_doh_list'] = '';
-					break;
-				}
-			}
-		}
-		elseif (!array_key_exists($_POST['safesearch_doh_list'] ?? '', $options_safesearch_doh_list)) {
-			$_POST['safesearch_doh_list'] = '';
-		}
-
-		// Validate DNS Redirect fields.
-		$redir_ifaces_raw = (array)($_POST['dnsbl_redir_int'] ?? []);
-		// issue #1723: already sanitized by the ingestion prologue above -- plain read.
-		$redir_alias_raw  = (string)($_POST['dnsbl_redir_exclude'] ?? '');
-		$redir_errors     = pfb_validate_dns_redirect_post(
-			$redir_ifaces_raw,
-			array_keys($options_dnsbl_redir_int),
-			$redir_alias_raw
-		);
-		$input_errors = array_merge($input_errors, $redir_errors);
-
-		// Validate DoT/DoQ Block fields.
-		$dot_block_ifaces_raw = (array)($_POST['dnsbl_dot_block_int'] ?? []);
-		// issue #1723: already sanitized by the ingestion prologue above -- plain read.
-		$dot_block_alias_raw  = (string)($_POST['dnsbl_dot_block_exclude'] ?? '');
-		$dot_block_action_raw = (string)($_POST['dnsbl_dot_block_action'] ?? 'reject');
-		$dot_block_errors     = pfb_validate_dot_block_post(
-			$dot_block_ifaces_raw,
-			array_keys($options_dnsbl_dot_block_int),
-			$dot_block_alias_raw,
-			$dot_block_action_raw
-		);
-		$input_errors = array_merge($input_errors, $dot_block_errors);
-
-		if (!$input_errors) {
-			// issue #3515: the pfB-DNS page and the Resolver move write config.xml under this lock; this whole-section save, and
-			// write_config() with it (it writes the whole copy this request read), must not put back what they wrote since.
-			$pfb_config_lock = pfb_dns_config_lock();
-			if ($pfb_config_lock === NULL) {
-				$input_errors[] = 'DNSBL: another save of the pfSense configuration is in progress, so these settings were not saved. Save again in a moment.';
-			}
-		}
-
-		if (!$input_errors) {
-			// The fresh read replaced the config the validation above chose the block page in: take the section from it again.
-			// foreign key — out of ADR-29 gateway scope (dnsbl_webpage is out-of-scope; see CfgGatewayTest $out_of_scope)
-			config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/dnsbl_webpage', $dnsbl_webpage_file);
-			$pfb['dconfig'] = PfbConfig::readSection('installedpackages/pfblockerngdnsblsettings/config/0');
-
-			// issue #3288: facade runs BEFORE persisting the submitted policy choice.
-			// Refresh $pfb['dconfig'] if it changed -- the pre-facade snapshot would
-			// otherwise clobber a NEWCFG-seeded bystander field at writeSection() below.
-			if (pfb_dnsbl_policy_upgrade()) {
-				$pfb['dconfig'] = PfbConfig::readSection('installedpackages/pfblockerngdnsblsettings/config/0');
-			}
-
-			$pfb_top1m_settings_before = array(
-				'enable'   => PfbConfig::read('dnsbl/top1m_enable')->toStored(),
-				'count'    => PfbConfig::read('dnsbl/top1m_count'),
-				'tld'      => PfbConfig::read('dnsbl/top1m_inclusion'),
-				'provider' => PfbConfig::read('dnsbl/top1m_source')->toStored(),
-			);
-
-			$pfb['dconfig']['pfb_dnsbl']		= pfb_filter($_POST['pfb_dnsbl'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
-			$pfb['dconfig'] = array_replace($pfb['dconfig'], $pfb_posted_policy);
-			$psl_include_private = pfb_filter($_POST['pfb_psl_include_private'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
-			$psl_allow_private = pfb_filter($_POST['pfb_psl_allow_private'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
-			// issue #2371: feed-at-suffix policy selects. PFB_FILTER_WORD only checks shape
-			// (word chars) -- the canonicalisation to the three-token vocabulary (anything
-			// else -> Honor) happens in PfbConfig::write()'s write_adapter
-			// (pfb_cfg_feed_suffix_policy_write -> PfbFeedSuffixPolicy::fromStored), same
-			// fail-safe principle as PfbToggle/PfbIdnMode's unknown-token fallback.
-			$psl_feed_private_policy = pfb_filter($_POST['pfb_psl_feed_private_policy'] ?? '', PFB_FILTER_WORD, 'dnsbl') ?: '';
-			$psl_feed_icann_policy = pfb_filter($_POST['pfb_psl_feed_icann_policy'] ?? '', PFB_FILTER_WORD, 'dnsbl') ?: '';
-			$pfb['dconfig']['pfb_control']		= pfb_filter($_POST['pfb_control'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
-			$pfb['dconfig']['pfb_control_legacy']	= pfb_filter($_POST['pfb_control_legacy'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
-			$pfb['dconfig']['pfb_dnsbl_nonat']	= pfb_filter($_POST['pfb_dnsbl_nonat'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
-
-			// [ ADR-13 ] Persist the auto-create decision. When ON, leave the stored
-			// pfb_dnsvip4/6 ids untouched here (the manual dropdowns are disabled): the
-			// next pfb_create_dnsbl('enabled') pass (pfb_manage_dnsbl_vip) provisions the
-			// marked VIP(s) and repoints pfb_dnsvip4/6 to the new _vip{uniqid} ids. When
-			// OFF, the manual dropdown selections are saved below exactly as before.
-			$pfb['dconfig']['pfb_dnsvip_auto']	= $pfb_auto ? 'on' : '';
-			if (!$pfb_auto) {
-				$pfb['dconfig']['pfb_dnsvip6'] = $_POST['pfb_dnsvip6'] ?: '';
-			}
-
-			$pfb['dconfig']['pfb_dnsport']		= $_POST['pfb_dnsport']							?: '8081';
-			$pfb['dconfig']['pfb_dnsport_ssl']	= $_POST['pfb_dnsport_ssl']						?: '8443';
-			$pfb['dconfig']['pfb_dnsbl_rule']	= pfb_filter($_POST['pfb_dnsbl_rule'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
-			$pfb['dconfig']['dnsbl_allow_int']	= implode(',', (array)$_POST['dnsbl_allow_int'])			?: '';
-			unset($pfb['dconfig']['pfb_cache']);
-			$pfb['dconfig']['pfb_cache_flush']	= pfb_filter($_POST['pfb_cache_flush'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
-
-			// issue #1907: checkbox-absent is the owner-ruled empty Off token.
-			$pfb['dconfig']['pfb_hsts']		= pfb_filter($_POST['pfb_hsts'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
-			// issue #1887: checkbox-absent is the owner-ruled empty Off token.
-			$pfb['dconfig']['pfb_idn_block_malicious']	= pfb_filter($_POST['pfb_idn_block_malicious'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
-			$pfb['dconfig']['pfb_idn_escalate_suspicious']	= pfb_filter($_POST['pfb_idn_escalate_suspicious'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
-			$pfb['dconfig']['pfb_regex_cap']	= pfb_filter($_POST['pfb_regex_cap'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
-			$pfb['dconfig']['pfb_cname']		= pfb_filter($_POST['pfb_cname'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
-			$pfb['dconfig']['pfb_dnsbl_parse_mode']	= $_POST['pfb_dnsbl_parse_mode'];
-			$pfb['dconfig']['pfb_noaaaa']		= pfb_filter($_POST['pfb_noaaaa'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
-			$pfb['dconfig']['pfb_gp']		= pfb_filter($_POST['pfb_gp'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
-
-			$pfb['dconfig']['tld_allow_sort']	= pfb_filter($_POST['tld_allow_sort'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
-			$pfb['dconfig']['pfb_py_nolog']		= pfb_filter($_POST['pfb_py_nolog'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
-
-			$pfb['dconfig']['action']		= $_POST['action']							?: 'Disabled';
-			$pfb['dconfig']['aliaslog']		= $_POST['aliaslog']							?: 'enabled';
-
-			$pfb['dconfig']['autoaddrnot_in']	= pfb_filter($_POST['autoaddrnot_in'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
-			$pfb['dconfig']['autoports_in']		= pfb_filter($_POST['autoports_in'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
-			// issue #1723: aliasaddr_in/out, aliasports_in/out already sanitized by the
-			// ingestion prologue above -- plain read.
-			$pfb['dconfig']['aliasports_in']	= $_POST['aliasports_in']						?: '';
-			$pfb['dconfig']['autoaddr_in']		= pfb_filter($_POST['autoaddr_in'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
-			$pfb['dconfig']['autonot_in']		= pfb_filter($_POST['autonot_in'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
-			$pfb['dconfig']['aliasaddr_in']		= $_POST['aliasaddr_in']						?: '';
-			$pfb['dconfig']['autoproto_in']		= $_POST['autoproto_in']						?: 'any';
-			$pfb['dconfig']['agateway_in']		= $_POST['agateway_in']							?: 'default';
-
-			$pfb['dconfig']['autoaddrnot_out']	= pfb_filter($_POST['autoaddrnot_out'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
-			$pfb['dconfig']['autoports_out']	= pfb_filter($_POST['autoports_out'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
-			$pfb['dconfig']['aliasports_out']	= $_POST['aliasports_out']						?: '';
-			$pfb['dconfig']['autoaddr_out']		= pfb_filter($_POST['autoaddr_out'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
-			$pfb['dconfig']['autonot_out']		= pfb_filter($_POST['autonot_out'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
-			$pfb['dconfig']['aliasaddr_out']	= $_POST['aliasaddr_out']						?: '';
-			$pfb['dconfig']['autoproto_out']	= $_POST['autoproto_out']						?: 'any';
-			$pfb['dconfig']['agateway_out']		= $_POST['agateway_out']						?: 'default';
-
-			$pfb['dconfig']['top1m_enable']		= pfb_filter($_POST['top1m_enable'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
-
-			// issue #1723: already sanitized by the ingestion prologue above -- plain encode.
-			$pfb['dconfig']['pfb_noaaaa_list']	= base64_encode($_POST['pfb_noaaaa_list'] ?? '');
-			$pfb['dconfig']['pfb_gp_bypass_list']	= base64_encode($_POST['pfb_gp_bypass_list'] ?? '');
-			$pfb['dconfig']['whitelist']		= base64_encode($_POST['whitelist'] ?? '');
-			$pfb['dconfig']['tld_wildcard_exclusion']		= base64_encode($_POST['tld_wildcard_exclusion'] ?? '');
-
-			// A provider/auth identity change invalidates only the download detector
-			// baseline. Keep the active source and derived whitelist available until
-			// the replacement download has been validated and published.
-			$pfb_top1m_provider = $_POST['top1m_source'] ?: 'tranco';
-			$pfb_top1m_identity_changed =
-				(PfbConfig::read('dnsbl/top1m_source')->toStored() !== $pfb_top1m_provider) ||
-				($pfb_top1m_token_post !== '' &&
-					PfbConfig::read('dnsbl/top1m_token') !== $pfb_top1m_token_post);
-			$pfb['dconfig']['top1m_source'] = $pfb_top1m_provider;
-
-			// top1m_token: masked/write-only -- blank means "keep the existing stored
-			// token" (never clear it via a blank submit, e.g. an unrelated settings
-			// save re-posting this always-blank-rendered field). $pfb['dconfig']
-			// ['top1m_token'] already holds the current stored value from the
-			// readSection() at the top of this page, so skip the assignment entirely
-			// when the field was left blank.
-			if ($pfb_top1m_token_post !== '') {
-				$pfb['dconfig']['top1m_token'] = $pfb_top1m_token_post;
-			}
-			if ($pfb_top1m_identity_changed) {
-				pfb_top1m_invalidate_baseline("{$pfb['dbdir']}/top-1m.csv.zip");
-			}
-
-			$pfb['dconfig']['top1m_count']		= $_POST['top1m_count']							?: '1000';
-			$pfb['dconfig']['top1m_inclusion']	= implode(',', (array) $_POST['top1m_inclusion']);
-			$pfb_top1m_settings_after = array(
-				'enable'   => $pfb['dconfig']['top1m_enable'],
-				'count'    => $pfb['dconfig']['top1m_count'],
-				'tld'      => $pfb['dconfig']['top1m_inclusion'],
-				'provider' => $pfb['dconfig']['top1m_source'],
-			);
-			if (pfb_top1m_settings_reprocess($pfb_top1m_settings_before, $pfb_top1m_settings_after)) {
-				touch("{$pfb['dbdir']}/top-1m.update");
-			}
-			// Validated above: blank or 1000 to 5000000; blank stores the default.
-			$pfb['dconfig']['pfb_py_cache_max']	= ctype_digit((string) $_POST['pfb_py_cache_max']) ? (string) ((int) $_POST['pfb_py_cache_max']) : '10000';
-
-
-			if (!$pfb_auto) {
-				$pfb['dconfig']['pfb_dnsvip4']	= $_POST['pfb_dnsvip4']							?: '';
-			}
-			$pfb['dconfig']['dnsbl_interface']	= $_POST['dnsbl_interface']						?: 'lo0';
-
-			// Replace DNSBL active blocked webpage with user selection
-			if ($dnsbl_webpage || !file_exists('/usr/local/www/pfblockerng/www/dnsbl_active.php')) {
-				@copy("/usr/local/www/pfblockerng/www/{$pfb['dconfig']['dnsbl_webpage']}", '/usr/local/www/pfblockerng/www/dnsbl_active.php');
-			}
-
-			// Flush the bulk DNSBL settings snapshot FIRST. writeSection() replaces the whole
-			// pfblockerngdnsblsettings/config/0 section with $pfb['dconfig'], which does NOT carry
-			// the per-field registered keys written via PfbConfig::write() below (dnsbl_redir*,
-			// dnsbl_dot_block*). Those leaf writes MUST therefore follow the section write — done
-			// before it they are silently clobbered before write_config() flushes, so enabling DNS
-			// Redirect or DoT/DoQ Block never persists. (safesearch_doh* target a different section.)
-			$pfb_section_refused = FALSE;
-			try {
-				PfbConfig::writeSection('installedpackages/pfblockerngdnsblsettings/config/0', $pfb['dconfig']);
-			} catch (InvalidArgumentException $e) {
-				$pfb_section_refused = TRUE;	// nothing written; the leaf writes below stay in memory, never flushed
-			}
-			PfbConfig::write('dnsbl/pfb_psl_include_private', $psl_include_private);
-			PfbConfig::write('dnsbl/pfb_psl_allow_private', $psl_allow_private);
-			PfbConfig::write('dnsbl/pfb_psl_feed_private_policy', $psl_feed_private_policy);
-			PfbConfig::write('dnsbl/pfb_psl_feed_icann_policy', $psl_feed_icann_policy);
-
-			// Save DoH/DoT/DoQ blocking fields via gateway (registered keys in pfblockerngsafesearch)
-			PfbConfig::write('ss/safesearch_doh', $_POST['safesearch_doh'] ?: 'Disable');
-			PfbConfig::write('ss/safesearch_doh_list', implode(',', (array)$_POST['safesearch_doh_list']) ?: '');
-
-			// [ ADR-36 ] Save DNS Redirect fields via gateway (registered keys in pfblockerngdnsblsettings)
-			PfbConfig::write('dnsbl/dnsbl_redir', pfb_filter($_POST['dnsbl_redir'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '');
-			PfbConfig::write('dnsbl/dnsbl_redir_int', implode(',', $redir_ifaces_raw));
-			PfbConfig::write('dnsbl/dnsbl_redir_exclude', $redir_alias_raw);
-
-			// [ ADR-37 ] Save DoT/DoQ Block fields via gateway (registered keys in pfblockerngdnsblsettings)
-			PfbConfig::write('dnsbl/dnsbl_dot_block', pfb_filter($_POST['dnsbl_dot_block'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '');
-			PfbConfig::write('dnsbl/dnsbl_dot_block_int', implode(',', $dot_block_ifaces_raw));
-			PfbConfig::write('dnsbl/dnsbl_dot_block_exclude', $dot_block_alias_raw);
-			PfbConfig::write('dnsbl/dnsbl_dot_block_action', pfb_dot_block_action($dot_block_action_raw));
-			PfbConfig::write('dnsbl/dnsbl_dot_block_floating', pfb_filter($_POST['dnsbl_dot_block_floating'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '');
-
-			$pfb_written = FALSE;
-			try {
-				if (!$pfb_section_refused) {
-					$pfb_written = write_config('[pfBlockerNG] save DNSBL settings');
-				}
-			} finally {
-				unlock($pfb_config_lock);
-			}
-			if ($pfb_section_refused) {
-				$input_errors[] = gettext('Invalid value submitted; settings were not saved.');
-			} elseif ($pfb_written !== FALSE && $pfb_written !== -1) {
-				pfb_mark_pending_changes();	// applies on the next Update, not on save
-				header('Location: /pfblockerng/pfblockerng_dnsbl.php');
-				exit;
-			} else {
-				$input_errors[] = 'DNSBL: the configuration could not be written, so these settings were not saved. Save again in a moment.';
-			}
-		}
-		if ($input_errors) {
-			$pconfig = $_POST;	// Restore $_POST data on input errors
-		}
-	}
-}
-
-// TLD data. Defined before the GUI block so $tld_total is in scope for the
-// TLD Allow help text below -- the reorganisation moved that control above
-// where these arrays used to sit, which made the count unrenderable there.
+// TLD data. Defined before the save so the TLD Allow pickers are validated against it,
+// and before the GUI block so $tld_total is in scope for the TLD Allow help text below.
 
 $tld_list = array();
 
@@ -2586,6 +2089,515 @@ $tld_info['iTLD']	= 'List of Internationalized (IDN) Top-Level-Domains (iTLD)';
 $tld_info['bgTLD']	= 'List of Branded Generic Top-Level-Domains (bgTLD)';
 
 $tld_total = array_sum(array_map('count', $tld_list));
+$options_tld_allow_gtld		= $tld_list['gTLD'];
+$options_tld_allow_cctld	= $tld_list['ccTLD'];
+$options_tld_allow_itld		= $tld_list['iTLD'];
+$options_tld_allow_bgtld	= $tld_list['bgTLD'];
+
+// $input_errors and $savemsg are read unconditionally in the render section below,
+// so they must be defined on every request path. Initialise them once.
+$input_errors = array();
+$savemsg = '';
+$refused_select = array();	// multi-selects whose posted value was refused; they re-render their stored value
+
+// Validate input fields and save
+if ($_POST) {
+	if (isset($_POST['save'])) {
+
+		// issue #1723: sanitize at ingestion -- first step, before any evaluation.
+		foreach (array('pfb_dnsvip4', 'pfb_dnsvip6', 'dnsbl_webpage', 'dnsbl_redir_exclude', 'dnsbl_dot_block_exclude',
+				'top1m_token', 'aliasaddr_in', 'aliasaddr_out', 'aliasports_in', 'aliasports_out') as $pfb_text_field) {
+			$_POST[$pfb_text_field] = pfb_sanitize_text((string) ($_POST[$pfb_text_field] ?? ''));
+		}
+		foreach (array('pfb_regex_list', 'pfb_noaaaa_list', 'pfb_gp_bypass_list', 'whitelist', 'tld_wildcard_exclusion', 'tld_wildcard_blacklist') as $pfb_text_area_field) {
+			$_POST[$pfb_text_area_field] = pfb_sanitize_text_area((string) ($_POST[$pfb_text_area_field] ?? ''));
+		}
+
+		// Validate Select field options
+		$select_options = array(						'dnsbl_interface'	=> 'lo0',
+						'global_log'		=> $pconfig['global_log'],
+						'global_log_mode'	=> $pconfig['global_log_mode'],
+						'pfb_dnsbl_parse_mode'	=> $pconfig['pfb_dnsbl_parse_mode'],
+						'dnsbl_webpage'		=> 'dnsbl_default.php',
+						'top1m_source'		=> 'tranco',
+						'top1m_count'		=> '1000',
+						'action'		=> 'Disabled',
+						'aliaslog'		=> 'enabled',
+						'aliasports_in'		=> '',
+						'aliasports_out'	=> '',
+						'aliasaddr_in'		=> '',
+						'aliasaddr_out'		=> '',
+						'autoproto_in'		=> 'any',
+						'autoproto_out'		=> 'any',
+						'agateway_in'		=> 'default',
+						'agateway_out'		=> 'default',
+						'dnsbl_dot_block_action'=> 'reject',
+						'safesearch_doh'	=> 'Disable'
+						);
+
+		foreach ($select_options as $s_option => $s_default) {
+			if (is_array($_POST[$s_option] ?? '')) {
+				$_POST[$s_option] = $s_default;
+			}
+			elseif (!array_key_exists($_POST[$s_option] ?? '', ${"options_$s_option"})) {
+				$_POST[$s_option] = $s_default;
+			}
+		}
+
+		// Validate Select field (array) options
+		$select_options = array(	'dnsbl_allow_int'	=> '',
+						'top1m_inclusion'	=> $default_tlds,
+						'safesearch_doh_list'	=> '',
+						'tld_allow_gtld'	=> '',
+						'tld_allow_cctld'	=> '',
+						'tld_allow_itld'	=> '',
+						'tld_allow_bgtld'	=> ''
+						);
+
+		$unknown_entry = array();
+		foreach ($select_options as $s_option => $s_default) {
+			// A nested member is not an option key (array_key_exists() throws on it): refuse the request.
+			if (is_array($_POST[$s_option] ?? '') && array_filter($_POST[$s_option], 'is_array')) {
+				$input_errors[] = "DNSBL: the {$s_option} selection is invalid!";
+				$refused_select[] = $s_option;
+				$_POST[$s_option] = $s_default;
+			}
+			elseif (is_array($_POST[$s_option] ?? '')) {
+				foreach ($_POST[$s_option] as $post_option) {
+					if (!array_key_exists($post_option, ${"options_$s_option"})) {
+						$_POST[$s_option] = $s_default;
+						$unknown_entry[$s_option] = TRUE;
+						break;
+					}
+				}
+			}
+			elseif (!array_key_exists($_POST[$s_option] ?? '', ${"options_$s_option"})) {
+				$unknown_entry[$s_option] = ($_POST[$s_option] ?? '') !== '';
+				$_POST[$s_option] = $s_default;
+			}
+			// An unknown entry (e.g. an interface removed since page load) refuses the save, never a silent reset.
+			if (!empty($unknown_entry[$s_option])) {
+				$input_errors[] = "DNSBL: the {$s_option} selection is invalid!";
+				$refused_select[] = $s_option;
+			}
+		}
+
+		// Validate DNSBL webserver block page
+		$dnsbl_webpage		= FALSE;
+		// issue #1723: already sanitized by the ingestion prologue above -- plain read.
+		$dnsbl_webpage_file	= pfb_filter(basename($_POST['dnsbl_webpage'] ?? ''), PFB_FILTER_WORD_DOT, 'dnsbl', 'dnsbl_default.php');
+		if (pfb_dnsbl_webpage_accepts("/usr/local/www/pfblockerng/www/{$dnsbl_webpage_file}")) {
+
+			// Check if DNSBL Webpage has been changed.
+			if ($dnsbl_webpage_file != $pfb['dconfig']['dnsbl_webpage']) {
+				$dnsbl_webpage = TRUE;
+			}
+			$pfb['dconfig']['dnsbl_webpage'] = $dnsbl_webpage_file;
+			// foreign key — out of ADR-29 gateway scope (dnsbl_webpage is out-of-scope; see CfgGatewayTest $out_of_scope)
+			config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/dnsbl_webpage', $pfb['dconfig']['dnsbl_webpage']);
+		}
+		else {
+			$input_errors[] = 'DNSBL Web Server page is invalid!';
+		}
+
+		foreach (array('aliasports_in', 'aliasaddr_in', 'aliasports_out', 'aliasaddr_out') as $value) {
+			if (!empty($_POST[$value]) && !is_validaliasname($_POST[$value])) {
+				$input_errors[] = 'Settings: Advanced In/Outbound Aliasname error - ' . invalidaliasnamemsg($_POST[$value]);
+			}
+		}
+
+		if (isset($_POST['pfb_py_cache_max']) && $_POST['pfb_py_cache_max'] !== '' &&
+			(!ctype_digit((string) $_POST['pfb_py_cache_max']) || (int) $_POST['pfb_py_cache_max'] < 1000 || (int) $_POST['pfb_py_cache_max'] > 5000000)) {
+			$input_errors[] = 'DNSBL Decision cache max entries must be a whole number between 1000 and 5000000.';
+		}
+
+		// Non-ascii characters are not allowed for DNSBL Regex
+		if (!mb_detect_encoding($_POST['pfb_regex_list'], 'ASCII', TRUE)) {
+			$input_errors[] = 'DNSBL Regex list contains non-ascii characters';
+		}
+
+		// ADR-08: IDN Blocking mode must be one of the <select> options. PFB_FILTER_WORD
+		// only checks shape, so without this an out-of-vocabulary value (e.g. a tampered
+		// POST) would canonicalise to Off and silently disable IDN blocking.
+		if (!in_array(pfb_filter($_POST['pfb_idn'] ?? '', PFB_FILTER_WORD, 'dnsbl'),
+			array('off', 'confusable', 'on'), TRUE)) {
+			$input_errors[] = 'DNSBL IDN Blocking mode is invalid!';
+		}
+
+		// ADR-59: top1m_token is a masked, write-only field -- a blank POST means
+		// "leave the stored token unchanged" (never overwrite/clear it), so only a
+		// NON-EMPTY submission is validated. PFB_FILTER_WORD (used by asn_token) would
+		// reject a real base64url/JWT token -- PFB_FILTER_TOKEN accepts that charset.
+		// Reference 'top1m_token' suppresses pfb_filter()'s failed-validation log line
+		// -- the token itself must never reach a log, even a rejected one.
+		// issue #1723: already sanitized by the ingestion prologue above -- plain read.
+		$pfb_top1m_token_post = (string) ($_POST['top1m_token'] ?? '');
+		if ($pfb_top1m_token_post !== '' && empty(pfb_filter($pfb_top1m_token_post, PFB_FILTER_TOKEN, 'top1m_token'))) {
+			$input_errors[] = 'DNSBL TOP1M Token is invalid!';
+		}
+
+		// Validate customlists
+		foreach (array(
+				'pfb_noaaaa_list'	=> 'domain',
+				'pfb_gp_bypass_list'	=> 'ip',
+				'whitelist'		=> 'domain',
+				'tld_wildcard_exclusion'		=> 'hostname',
+				'tld_wildcard_blacklist'		=> 'tld' ) as $custom_type => $custom_format) {
+
+				if (!empty($_POST[$custom_type])) {
+					// issue #1723: the ingestion prologue already normalized CRLF/CR to LF,
+					// so per-line validation now splits on "\n" (the pre-#1723 "\r\n" split
+					// matched a browser's raw CRLF submission; that separator no longer
+					// survives ingestion).
+					$customlist = explode("\n", $_POST[$custom_type]);
+					if (!empty($customlist)) {
+						foreach ($customlist as $line) {
+
+							if (str_starts_with($line, '#') || empty($line)) {
+								continue;
+							}
+							$value = array_map('trim', preg_split('/(?=#)/', $line));
+
+							switch ($custom_format) {
+								case 'hostname':
+									$value[0] = trim($value[0], '.');
+									if (empty(pfb_filter($value[0], PFB_FILTER_HOSTNAME, 'dnsbl'))) {
+										$input_errors[] = "Customlist {$custom_type}: Invalid  Hostname entry: [ " . htmlspecialchars($line) . " ]";
+									}
+									break;
+								case 'domain':
+									// issue #1741: only the trailing dot(s) come off -- pfb_filter()
+									// takes the leading-dot wildcard form itself, and stripping that
+									// here would validate an invalid '..host' row as a legal one.
+									$value[0] = rtrim($value[0], '.');
+									if (empty(pfb_filter($value[0], PFB_FILTER_DOMAIN, 'dnsbl'))) {
+										$input_errors[] = "Customlist {$custom_type}: Invalid Domain name entry: [ " . htmlspecialchars($line) . " ]";
+									}
+									break;
+								case 'ip':
+									// issue #3508: a bare IP or an IPv4/IPv6 CIDR; is_subnet() first so a valid CIDR never logs a pfb_filter() rejection.
+									if (!is_subnet($value[0]) && empty(pfb_filter($value[0], PFB_FILTER_IP, 'dnsbl'))) {
+										$input_errors[] = "Customlist {$custom_type}: Invalid IP or CIDR entry: [ " . htmlspecialchars($line) . " ]";
+									}
+									break;
+								case 'tld':
+									if (empty(pfb_filter($value[0], PFB_FILTER_TLD, 'dnsbl'))) {
+										$input_errors[] = "Customlist {$custom_type}: Invalid TLD entry: [ " . htmlspecialchars($line) . " ]";
+									}
+									break;
+								default:
+									break;
+							}
+						}
+					}
+				}
+		}
+		// A usable validator always runs, so an entry the resolver would drop is reported
+		// whether or not the feature is on yet. Only the fail-closed branch is gated: with
+		// no usable interpreter, pfb_unbound.py loads Regex List patterns solely when this
+		// toggle is on, so an unloaded list must not make the whole page unsavable.
+		$pfb_regex_python = pfb_python_interpreter();
+		$pfb_regex_ready = $pfb_regex_python !== '';
+		if (pfb_dnsbl_regex_validation_required_page(
+			$pfb_regex_ready,
+			$_POST['pfb_regex'] ?? ''
+		)) {
+			foreach (pfb_dnsbl_regex_validation_errors((string) ($_POST['pfb_regex_list'] ?? ''), PFB_PYTHON_WRAPPER, ($_POST['pfb_regex_cap'] ?? '') === 'on') as $regex_error) {
+				$input_errors[] = 'Customlist pfb_regex_list: ' . htmlspecialchars($regex_error, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+			}
+		}
+
+		// Validate DNSBL VIP address
+		// [ ADR-13 ] Auto-create mode: pfBlockerNG owns the DNSBL sinkhole VIP(s) and
+		// provisions them server side on the next pfb_create_dnsbl('enabled') pass
+		// (pfb_manage_dnsbl_vip). The manual dropdowns are disabled in the UI (a disabled
+		// control is not submitted), so the manual VIP validation (existence / interface /
+		// overlap) does NOT apply — the package picks a conflict-free address and
+		// provisions the v6 VIP itself when the resolver listens on IPv6. In manual mode
+		// (box off) the validator runs, but only while a block answers with the VIP (issue #3539); a missing IPv6 VIP is NOT a save
+		// error (ADR-13 §7 pivot — it is a non-blocking runtime warning from pfb_global).
+		$pfb_auto = (isset($_POST['pfb_dnsvip_auto']) && $_POST['pfb_dnsvip_auto'] == 'on');
+		// issue #3539: the saved configuration needs a VIP only while a block answers with it.
+		$pfb_posted_policy = pfb_dnsbl_policy_from_post($_POST, $local_tld, $default_tlds);
+		$pfb_vip_demand = pfb_dnsbl_candidate_vip_demand($pfb['dconfig'], $pfb_posted_policy);
+		if (!$pfb_auto) {
+			// issue #1723: already sanitized by the ingestion prologue above.
+			if (($_POST['pfb_dnsvip4'] ?? '') == 'none') {
+				$_POST['pfb_dnsvip4'] = '';
+			}
+			if (($_POST['pfb_dnsvip6'] ?? '') == 'none') {
+				$_POST['pfb_dnsvip6'] = '';
+			}
+			if ($pfb_vip_demand) {
+				list($vips_valid, $error) = pfb_validate_vips($_POST['dnsbl_interface'], $_POST['pfb_dnsvip4'] ?? '', $_POST['pfb_dnsvip6'] ?? '');
+				if (!$vips_valid) {
+					$input_errors[] = "DNSBL: {$error}";
+				}
+			}
+		}
+
+		// The web server ports are required only while a block answers with the VIP; a value given must still be valid.
+		foreach (array('pfb_dnsport' => 'DNSBL Port', 'pfb_dnsport_ssl' => 'DNSBL SSL Port') as $port_key => $port_label) {
+			if (($pfb_vip_demand || ($_POST[$port_key] ?? '') !== '') && !is_port($_POST[$port_key] ?? '')) {
+				$input_errors[] = "{$port_label} is invalid!";
+			}
+		}
+
+		// Validate Adv. firewall rule 'Protocol' setting
+		if (!empty($_POST['autoports_in']) || !empty($_POST['autoaddr_in'])) {
+			if (empty($_POST['autoproto_in']) || $_POST['autoproto_in'] == 'any') {
+				$input_errors[] = "Settings: Protocol setting cannot be set to 'Any' with Advanced Inbound firewall rule settings.";
+			}
+		}
+		if (!empty($_POST['autoports_out']) || !empty($_POST['autoaddr_out'])) {
+			if (empty($_POST['autoproto_out']) || $_POST['autoproto_out'] == 'any') {
+				$input_errors[] = "Settings: Protocol setting cannot be set to 'Any' with Advanced Outbound firewall rule settings.";
+			}
+		}
+
+		// DoH/DoT/DoQ blocking fields (foreign section) are cleaned by the select loops above.
+		// Judged after the cleanup: an unknown entry resets the List, so DoH enabled must still have one left.
+		if ($_POST['safesearch_doh'] == 'Enable' && $_POST['safesearch_doh_list'] === '') {
+			$input_errors[] = !empty($unknown_entry['safesearch_doh_list'])
+				? 'Warning: With DoH/DoT/DoQ Blocking enabled, the List held an unknown entry; select at least one valid List'
+				: 'Warning: With DoH/DoT/DoQ Blocking enabled, you must select at least one List';
+		}
+
+		// Validate DNS Redirect fields.
+		$redir_ifaces_raw = (array)($_POST['dnsbl_redir_int'] ?? []);
+		// issue #1723: already sanitized by the ingestion prologue above -- plain read.
+		$redir_alias_raw  = (string)($_POST['dnsbl_redir_exclude'] ?? '');
+		$redir_errors     = pfb_validate_dns_redirect_post(
+			$redir_ifaces_raw,
+			array_keys($options_dnsbl_redir_int),
+			$redir_alias_raw
+		);
+		$input_errors = array_merge($input_errors, $redir_errors);
+
+		// Validate DoT/DoQ Block fields.
+		$dot_block_ifaces_raw = (array)($_POST['dnsbl_dot_block_int'] ?? []);
+		// issue #1723: already sanitized by the ingestion prologue above -- plain read.
+		$dot_block_alias_raw  = (string)($_POST['dnsbl_dot_block_exclude'] ?? '');
+		$dot_block_action_raw = (string)($_POST['dnsbl_dot_block_action'] ?? 'reject');
+		$dot_block_errors     = pfb_validate_dot_block_post(
+			$dot_block_ifaces_raw,
+			array_keys($options_dnsbl_dot_block_int),
+			$dot_block_alias_raw,
+			$dot_block_action_raw
+		);
+		$input_errors = array_merge($input_errors, $dot_block_errors);
+
+		if (!$input_errors) {
+			// issue #3515: the pfB-DNS page and the Resolver move write config.xml under this lock; this whole-section save, and
+			// write_config() with it (it writes the whole copy this request read), must not put back what they wrote since.
+			$pfb_config_lock = pfb_dns_config_lock();
+			if ($pfb_config_lock === NULL) {
+				$input_errors[] = 'DNSBL: another save of the pfSense configuration is in progress, so these settings were not saved. Save again in a moment.';
+			}
+		}
+
+		if (!$input_errors) {
+			// The fresh read replaced the config the validation above chose the block page in: take the section from it again.
+			// foreign key — out of ADR-29 gateway scope (dnsbl_webpage is out-of-scope; see CfgGatewayTest $out_of_scope)
+			config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/dnsbl_webpage', $dnsbl_webpage_file);
+			$pfb['dconfig'] = PfbConfig::readSection('installedpackages/pfblockerngdnsblsettings/config/0');
+
+			// issue #3288: facade runs BEFORE persisting the submitted policy choice.
+			// Refresh $pfb['dconfig'] if it changed -- the pre-facade snapshot would
+			// otherwise clobber a NEWCFG-seeded bystander field at writeSection() below.
+			if (pfb_dnsbl_policy_upgrade()) {
+				$pfb['dconfig'] = PfbConfig::readSection('installedpackages/pfblockerngdnsblsettings/config/0');
+			}
+
+			$pfb_top1m_settings_before = array(
+				'enable'   => PfbConfig::read('dnsbl/top1m_enable')->toStored(),
+				'count'    => PfbConfig::read('dnsbl/top1m_count'),
+				'tld'      => PfbConfig::read('dnsbl/top1m_inclusion'),
+				'provider' => PfbConfig::read('dnsbl/top1m_source')->toStored(),
+			);
+
+			$pfb['dconfig']['pfb_dnsbl']		= pfb_filter($_POST['pfb_dnsbl'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
+			$pfb['dconfig'] = array_replace($pfb['dconfig'], $pfb_posted_policy);
+			$psl_include_private = pfb_filter($_POST['pfb_psl_include_private'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
+			$psl_allow_private = pfb_filter($_POST['pfb_psl_allow_private'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
+			// issue #2371: feed-at-suffix policy selects. PFB_FILTER_WORD only checks shape
+			// (word chars) -- the canonicalisation to the three-token vocabulary (anything
+			// else -> Honor) happens in PfbConfig::write()'s write_adapter
+			// (pfb_cfg_feed_suffix_policy_write -> PfbFeedSuffixPolicy::fromStored), same
+			// fail-safe principle as PfbToggle/PfbIdnMode's unknown-token fallback.
+			$psl_feed_private_policy = pfb_filter($_POST['pfb_psl_feed_private_policy'] ?? '', PFB_FILTER_WORD, 'dnsbl') ?: '';
+			$psl_feed_icann_policy = pfb_filter($_POST['pfb_psl_feed_icann_policy'] ?? '', PFB_FILTER_WORD, 'dnsbl') ?: '';
+			$pfb['dconfig']['pfb_control']		= pfb_filter($_POST['pfb_control'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
+			$pfb['dconfig']['pfb_control_legacy']	= pfb_filter($_POST['pfb_control_legacy'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
+			$pfb['dconfig']['pfb_dnsbl_nonat']	= pfb_filter($_POST['pfb_dnsbl_nonat'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
+
+			// [ ADR-13 ] Persist the auto-create decision. When ON, leave the stored
+			// pfb_dnsvip4/6 ids untouched here (the manual dropdowns are disabled): the
+			// next pfb_create_dnsbl('enabled') pass (pfb_manage_dnsbl_vip) provisions the
+			// marked VIP(s) and repoints pfb_dnsvip4/6 to the new _vip{uniqid} ids. When
+			// OFF, the manual dropdown selections are saved below exactly as before.
+			$pfb['dconfig']['pfb_dnsvip_auto']	= $pfb_auto ? 'on' : '';
+			if (!$pfb_auto) {
+				$pfb['dconfig']['pfb_dnsvip6'] = $_POST['pfb_dnsvip6'] ?: '';
+			}
+
+			$pfb['dconfig']['pfb_dnsport']		= $_POST['pfb_dnsport']							?: '8081';
+			$pfb['dconfig']['pfb_dnsport_ssl']	= $_POST['pfb_dnsport_ssl']						?: '8443';
+			$pfb['dconfig']['pfb_dnsbl_rule']	= pfb_filter($_POST['pfb_dnsbl_rule'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
+			$pfb['dconfig']['dnsbl_allow_int']	= implode(',', (array)$_POST['dnsbl_allow_int'])			?: '';
+			unset($pfb['dconfig']['pfb_cache']);
+			$pfb['dconfig']['pfb_cache_flush']	= pfb_filter($_POST['pfb_cache_flush'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
+
+			// issue #1907: checkbox-absent is the owner-ruled empty Off token.
+			$pfb['dconfig']['pfb_hsts']		= pfb_filter($_POST['pfb_hsts'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
+			// issue #1887: checkbox-absent is the owner-ruled empty Off token.
+			$pfb['dconfig']['pfb_idn_block_malicious']	= pfb_filter($_POST['pfb_idn_block_malicious'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
+			$pfb['dconfig']['pfb_idn_escalate_suspicious']	= pfb_filter($_POST['pfb_idn_escalate_suspicious'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '';
+			$pfb['dconfig']['pfb_regex_cap']	= pfb_filter($_POST['pfb_regex_cap'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
+			$pfb['dconfig']['pfb_cname']		= pfb_filter($_POST['pfb_cname'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
+			$pfb['dconfig']['pfb_dnsbl_parse_mode']	= $_POST['pfb_dnsbl_parse_mode'];
+			$pfb['dconfig']['pfb_noaaaa']		= pfb_filter($_POST['pfb_noaaaa'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
+			$pfb['dconfig']['pfb_gp']		= pfb_filter($_POST['pfb_gp'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
+
+			$pfb['dconfig']['tld_allow_sort']	= pfb_filter($_POST['tld_allow_sort'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
+			$pfb['dconfig']['pfb_py_nolog']		= pfb_filter($_POST['pfb_py_nolog'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
+
+			$pfb['dconfig']['action']		= $_POST['action']							?: 'Disabled';
+			$pfb['dconfig']['aliaslog']		= $_POST['aliaslog']							?: 'enabled';
+
+			$pfb['dconfig']['autoaddrnot_in']	= pfb_filter($_POST['autoaddrnot_in'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
+			$pfb['dconfig']['autoports_in']		= pfb_filter($_POST['autoports_in'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
+			// issue #1723: aliasaddr_in/out, aliasports_in/out already sanitized by the
+			// ingestion prologue above -- plain read.
+			$pfb['dconfig']['aliasports_in']	= $_POST['aliasports_in']						?: '';
+			$pfb['dconfig']['autoaddr_in']		= pfb_filter($_POST['autoaddr_in'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
+			$pfb['dconfig']['autonot_in']		= pfb_filter($_POST['autonot_in'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
+			$pfb['dconfig']['aliasaddr_in']		= $_POST['aliasaddr_in']						?: '';
+			$pfb['dconfig']['autoproto_in']		= $_POST['autoproto_in']						?: 'any';
+			$pfb['dconfig']['agateway_in']		= $_POST['agateway_in']							?: 'default';
+
+			$pfb['dconfig']['autoaddrnot_out']	= pfb_filter($_POST['autoaddrnot_out'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
+			$pfb['dconfig']['autoports_out']	= pfb_filter($_POST['autoports_out'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
+			$pfb['dconfig']['aliasports_out']	= $_POST['aliasports_out']						?: '';
+			$pfb['dconfig']['autoaddr_out']		= pfb_filter($_POST['autoaddr_out'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
+			$pfb['dconfig']['autonot_out']		= pfb_filter($_POST['autonot_out'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
+			$pfb['dconfig']['aliasaddr_out']	= $_POST['aliasaddr_out']						?: '';
+			$pfb['dconfig']['autoproto_out']	= $_POST['autoproto_out']						?: 'any';
+			$pfb['dconfig']['agateway_out']		= $_POST['agateway_out']						?: 'default';
+
+			$pfb['dconfig']['top1m_enable']		= pfb_filter($_POST['top1m_enable'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
+
+			// issue #1723: already sanitized by the ingestion prologue above -- plain encode.
+			$pfb['dconfig']['pfb_noaaaa_list']	= base64_encode($_POST['pfb_noaaaa_list'] ?? '');
+			$pfb['dconfig']['pfb_gp_bypass_list']	= base64_encode($_POST['pfb_gp_bypass_list'] ?? '');
+			$pfb['dconfig']['whitelist']		= base64_encode($_POST['whitelist'] ?? '');
+			$pfb['dconfig']['tld_wildcard_exclusion']		= base64_encode($_POST['tld_wildcard_exclusion'] ?? '');
+
+			// A provider/auth identity change invalidates only the download detector
+			// baseline. Keep the active source and derived whitelist available until
+			// the replacement download has been validated and published.
+			$pfb_top1m_provider = $_POST['top1m_source'] ?: 'tranco';
+			$pfb_top1m_identity_changed =
+				(PfbConfig::read('dnsbl/top1m_source')->toStored() !== $pfb_top1m_provider) ||
+				($pfb_top1m_token_post !== '' &&
+					PfbConfig::read('dnsbl/top1m_token') !== $pfb_top1m_token_post);
+			$pfb['dconfig']['top1m_source'] = $pfb_top1m_provider;
+
+			// top1m_token: masked/write-only -- blank means "keep the existing stored
+			// token" (never clear it via a blank submit, e.g. an unrelated settings
+			// save re-posting this always-blank-rendered field). $pfb['dconfig']
+			// ['top1m_token'] already holds the current stored value from the
+			// readSection() at the top of this page, so skip the assignment entirely
+			// when the field was left blank.
+			if ($pfb_top1m_token_post !== '') {
+				$pfb['dconfig']['top1m_token'] = $pfb_top1m_token_post;
+			}
+			if ($pfb_top1m_identity_changed) {
+				pfb_top1m_invalidate_baseline("{$pfb['dbdir']}/top-1m.csv.zip");
+			}
+
+			$pfb['dconfig']['top1m_count']		= $_POST['top1m_count']							?: '1000';
+			$pfb['dconfig']['top1m_inclusion']	= implode(',', (array) $_POST['top1m_inclusion']);
+			$pfb_top1m_settings_after = array(
+				'enable'   => $pfb['dconfig']['top1m_enable'],
+				'count'    => $pfb['dconfig']['top1m_count'],
+				'tld'      => $pfb['dconfig']['top1m_inclusion'],
+				'provider' => $pfb['dconfig']['top1m_source'],
+			);
+			if (pfb_top1m_settings_reprocess($pfb_top1m_settings_before, $pfb_top1m_settings_after)) {
+				touch("{$pfb['dbdir']}/top-1m.update");
+			}
+			// Validated above: blank or 1000 to 5000000; blank stores the default.
+			$pfb['dconfig']['pfb_py_cache_max']	= ctype_digit((string) $_POST['pfb_py_cache_max']) ? (string) ((int) $_POST['pfb_py_cache_max']) : '10000';
+
+
+			if (!$pfb_auto) {
+				$pfb['dconfig']['pfb_dnsvip4']	= $_POST['pfb_dnsvip4']							?: '';
+			}
+			$pfb['dconfig']['dnsbl_interface']	= $_POST['dnsbl_interface']						?: 'lo0';
+
+			// Replace DNSBL active blocked webpage with user selection
+			if ($dnsbl_webpage || !file_exists('/usr/local/www/pfblockerng/www/dnsbl_active.php')) {
+				@copy("/usr/local/www/pfblockerng/www/{$pfb['dconfig']['dnsbl_webpage']}", '/usr/local/www/pfblockerng/www/dnsbl_active.php');
+			}
+
+			// Flush the bulk DNSBL settings snapshot FIRST. writeSection() replaces the whole
+			// pfblockerngdnsblsettings/config/0 section with $pfb['dconfig'], which does NOT carry
+			// the per-field registered keys written via PfbConfig::write() below (dnsbl_redir*,
+			// dnsbl_dot_block*). Those leaf writes MUST therefore follow the section write — done
+			// before it they are silently clobbered before write_config() flushes, so enabling DNS
+			// Redirect or DoT/DoQ Block never persists. (safesearch_doh* target a different section.)
+			$pfb_section_refused = FALSE;
+			try {
+				PfbConfig::writeSection('installedpackages/pfblockerngdnsblsettings/config/0', $pfb['dconfig']);
+			} catch (InvalidArgumentException $e) {
+				$pfb_section_refused = TRUE;	// nothing written; the leaf writes below stay in memory, never flushed
+			}
+			PfbConfig::write('dnsbl/pfb_psl_include_private', $psl_include_private);
+			PfbConfig::write('dnsbl/pfb_psl_allow_private', $psl_allow_private);
+			PfbConfig::write('dnsbl/pfb_psl_feed_private_policy', $psl_feed_private_policy);
+			PfbConfig::write('dnsbl/pfb_psl_feed_icann_policy', $psl_feed_icann_policy);
+
+			// Save DoH/DoT/DoQ blocking fields via gateway (registered keys in pfblockerngsafesearch)
+			PfbConfig::write('ss/safesearch_doh', $_POST['safesearch_doh'] ?: 'Disable');
+			PfbConfig::write('ss/safesearch_doh_list', implode(',', (array)$_POST['safesearch_doh_list']) ?: '');
+
+			// [ ADR-36 ] Save DNS Redirect fields via gateway (registered keys in pfblockerngdnsblsettings)
+			PfbConfig::write('dnsbl/dnsbl_redir', pfb_filter($_POST['dnsbl_redir'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '');
+			PfbConfig::write('dnsbl/dnsbl_redir_int', implode(',', $redir_ifaces_raw));
+			PfbConfig::write('dnsbl/dnsbl_redir_exclude', $redir_alias_raw);
+
+			// [ ADR-37 ] Save DoT/DoQ Block fields via gateway (registered keys in pfblockerngdnsblsettings)
+			PfbConfig::write('dnsbl/dnsbl_dot_block', pfb_filter($_POST['dnsbl_dot_block'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '');
+			PfbConfig::write('dnsbl/dnsbl_dot_block_int', implode(',', $dot_block_ifaces_raw));
+			PfbConfig::write('dnsbl/dnsbl_dot_block_exclude', $dot_block_alias_raw);
+			PfbConfig::write('dnsbl/dnsbl_dot_block_action', pfb_dot_block_action($dot_block_action_raw));
+			PfbConfig::write('dnsbl/dnsbl_dot_block_floating', pfb_filter($_POST['dnsbl_dot_block_floating'] ?? '', PFB_FILTER_ON_OFF, 'dnsbl') ?: '');
+
+			$pfb_written = FALSE;
+			try {
+				if (!$pfb_section_refused) {
+					$pfb_written = write_config('[pfBlockerNG] save DNSBL settings');
+				}
+			} finally {
+				unlock($pfb_config_lock);
+			}
+			if ($pfb_section_refused) {
+				$input_errors[] = gettext('Invalid value submitted; settings were not saved.');
+			} elseif ($pfb_written !== FALSE && $pfb_written !== -1) {
+				pfb_mark_pending_changes();	// applies on the next Update, not on save
+				header('Location: /pfblockerng/pfblockerng_dnsbl.php');
+				exit;
+			} else {
+				$input_errors[] = 'DNSBL: the configuration could not be written, so these settings were not saved. Save again in a moment.';
+			}
+		}
+		if ($input_errors) {
+			// Restore $_POST data on input errors; a refused multi-select re-renders its stored value, never its default.
+			$pconfig = array_replace($_POST, array_intersect_key($pconfig, array_flip($refused_select)));
+		}
+	}
+}
 
 $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('DNS'), gettext('DNSBL'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_dns_general.php', '@self');
