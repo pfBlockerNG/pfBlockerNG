@@ -45,6 +45,7 @@ type ExtrasVerb struct {
 	GeoIPShare, DBDir string
 	Settings          ExtrasSettings
 	Log               io.Writer // what PHP's pfb_logger() writes to extraslog, whatever its log type; nil discards it
+	Errors            io.Writer // a failure's lines; nil: Log
 	ASNTable          func(ctx context.Context)
 	// Convert is the former PHP pfblockerng_uc_countries(), which dc and dcc run after their download (#4034); nil converts nothing.
 	Convert func(ctx context.Context) bool
@@ -59,11 +60,15 @@ func (f *Fetcher) RunExtras(ctx context.Context, v ExtrasVerb) (int, ExtrasResul
 			io.WriteString(v.Log, m)
 		}
 	}
+	fail := log
+	if v.Errors != nil {
+		fail = func(m string) { io.WriteString(v.Errors, m) }
+	}
 	if !slices.Contains([]string{"dc", "dcc", "bu", "al", "asn", "asn_shell", "bl", "bls"}, v.Name) {
-		log("\nUnknown Extras verb [ " + v.Name + " ]\n")
+		fail("\nUnknown Extras verb [ " + v.Name + " ]\n")
 		return 1, ExtrasResult{OK: false}
 	}
-	extras := v.plan(log)
+	extras := v.plan(fail)
 	if len(extras) == 0 && v.Name != "dcc" { // dcc downloads an empty table, then converts (dc always has a row)
 		return 0, ExtrasResult{OK: true}
 	}
@@ -71,7 +76,7 @@ func (f *Fetcher) RunExtras(ctx context.Context, v ExtrasVerb) (int, ExtrasResul
 	res := f.DownloadExtras(ctx, v.config(), extras)
 	for i, r := range res.Rows {
 		if !r.OK {
-			log(fmt.Sprintf("\nFailed to Download %s [ stage=%s reason=%s detected=%s ]\n",
+			fail(fmt.Sprintf("\nFailed to Download %s [ stage=%s reason=%s detected=%s ]\n",
 				cmp.Or(extras[i].File, extras[i].Download), r.Stage, r.Reason, r.Detected))
 		}
 	}

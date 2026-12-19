@@ -39,6 +39,12 @@ var stderrTouch = touch
 // resets pfb["p_err"]. A file it cannot open is removed once and opened again, as Python does for one that unbound does not
 // own; one that still cannot be opened is said once on the process stderr, and the module's errors stay there.
 func (m *pfbUnbound) redirectStderr() {
+	if m.logDir == "" { // no py_error.log: the errors are lines of Core's output
+		stderrRedirect.mu.Lock()
+		defer stderrRedirect.mu.Unlock()
+		stderrRedirect.owner, stderrRedirect.path, stderrRedirect.last = m, "", ""
+		return
+	}
 	path := m.logPath(pyErrorLogName)
 	err := stderrTouch(path)
 	if err != nil {
@@ -78,11 +84,22 @@ func touch(path string) error {
 // pyStderr is sys.stderr.write(msg): msg is exactly what Python writes, with its trailing newline where it has one (it
 // takes part in the comparison with the message before). Without a redirect it is a line of the process stderr, as
 // logErr writes it: the standalone reply log, which Python never redirects, and a module that is not booted yet.
-// The mutex is held across the file write on purpose: the comparison with the message before, the update of it and the append
+// Without a log folder the mutex covers the comparison alone, so that an output which takes nothing holds no other caller, and two
+// errors at the same time may be written in either order.
+// With one it is held across the file write on purpose: the comparison with the message before, the update of it and the append
 // are one step, so concurrent writers cannot reorder rows against it or log a repeat (Python's logging handler lock covers the
 // same write). A repeat returns before any I/O, and the callers are the module's error paths.
 func pyStderr(msg string) {
 	stderrRedirect.mu.Lock()
+	if stderrRedirect.path == "" && stderrRedirect.owner != nil { // no log folder: a repeat is dropped as py_error.log drops it
+		repeat := msg == stderrRedirect.last
+		stderrRedirect.last = msg
+		stderrRedirect.mu.Unlock()
+		if !repeat {
+			logErr(strings.TrimRight(msg, "\n"))
+		}
+		return
+	}
 	defer stderrRedirect.mu.Unlock()
 	if stderrRedirect.path == "" {
 		logErr(strings.TrimRight(msg, "\n"))

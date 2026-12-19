@@ -36,6 +36,7 @@ type Conversion struct {
 	Locale string    // the MaxMind locale (extras.maxmindLocale)
 	Now    time.Time // the continent files' "Generated" stamp
 	Log    io.Writer // the Extras log
+	Errors io.Writer // a failure's lines; nil: Log
 }
 
 //go:embed countries.json
@@ -83,7 +84,7 @@ const maxFailedLogged = 20
 // them that spans lines forges headers, and a network that is not one breaks the list it lands in (#4127). The
 // conversion stops and the previous generation stays; today's PHP writes the row as it was read.
 func (c Conversion) malformed(path string) error {
-	c.log(" [ MAXMIND UPDATE FAIL, malformed row in %s, using previous Country code database ]\n", filepath.Base(path))
+	c.fail(" [ MAXMIND UPDATE FAIL, malformed row in %s, using previous Country code database ]\n", filepath.Base(path))
 	return errMalformed
 }
 
@@ -173,6 +174,13 @@ func (c Conversion) log(format string, args ...any) {
 	}
 }
 
+func (c Conversion) fail(format string, args ...any) {
+	if c.Errors != nil {
+		c.Log = c.Errors
+	}
+	c.log(format, args...)
+}
+
 // eachRow calls row for every record of path, read as fgetcsv() reads it; false when the file cannot be opened or read
 // to its end.
 func eachRow(ctx context.Context, path string, row func([]string) error) (bool, error) {
@@ -220,7 +228,7 @@ func (c Conversion) Run(ctx context.Context) bool {
 	locations := filepath.Join(c.Share, "GeoLite2-Country-Locations-"+c.Locale+".csv")
 	info, err := os.Stat(locations)
 	if err != nil {
-		c.log(" [ MAXMIND UPDATE FAIL, Language File Missing, using previous Country code database ]\n")
+		c.fail(" [ MAXMIND UPDATE FAIL, Language File Missing, using previous Country code database ]\n")
 		return false
 	}
 	maxmindVer := filepath.Join(c.LogDir, "maxmind_ver")
@@ -268,7 +276,7 @@ func (c Conversion) build(ctx context.Context, locations, maxmindVer string) (st
 		}
 		if !isoCodes[cc[4]] {
 			if len(isoCodes) >= maxISOCodes {
-				c.log(" [ MAXMIND UPDATE FAIL, more than %d country codes in %s, using previous Country code database ]\n",
+				c.fail(" [ MAXMIND UPDATE FAIL, more than %d country codes in %s, using previous Country code database ]\n",
 					maxISOCodes, filepath.Base(locations))
 				return errTooMany
 			}
@@ -317,7 +325,7 @@ func (c Conversion) build(ctx context.Context, locations, maxmindVer string) (st
 	}
 	if slices.ContainsFunc(cs.keys, maxmind) && !slices.ContainsFunc(cs.keys, placed) {
 		// Today's PHP publishes the generation without MaxMind's countries, deleting their previous lists (#4125).
-		c.log(" [ MAXMIND UPDATE FAIL, no MaxMind country has a continent file, using previous Country code database ]\n")
+		c.fail(" [ MAXMIND UPDATE FAIL, no MaxMind country has a continent file, using previous Country code database ]\n")
 		return nil, false, nil
 	}
 
@@ -431,7 +439,7 @@ func (c Conversion) build(ctx context.Context, locations, maxmindVer string) (st
 			return nil, false, err
 		}
 		if !read {
-			c.log("\n Failed to load file: %s\n", blocks)
+			c.fail("\n Failed to load file: %s\n", blocks)
 			generationOK = false
 			continue
 		}
@@ -449,7 +457,7 @@ func (c Conversion) build(ctx context.Context, locations, maxmindVer string) (st
 		c.continents(cs, s, tmp, family, stamp, &failedFiles)
 	}
 	if failedFiles > maxFailedLogged {
-		c.log("\n %d more countries without a Continent file not listed", failedFiles-maxFailedLogged)
+		c.fail("\n %d more countries without a Continent file not listed", failedFiles-maxFailedLogged)
 	}
 
 	if ctx.Err() != nil {
@@ -500,7 +508,7 @@ func (c Conversion) continents(cs *countries, s stage, tmp map[string][]byte, fa
 		}
 		if !slices.Contains(continentStems, g.continentEn) {
 			if *failed++; *failed <= maxFailedLogged {
-				c.log("\n Failed to create Continent file: %s", output.OneLine(g.continent, logValueMax))
+				c.fail("\n Failed to create Continent file: %s", output.OneLine(g.continent, logValueMax))
 			}
 			continue
 		}
@@ -809,7 +817,7 @@ func (c Conversion) publish(ctx context.Context, s stage) bool {
 	if os.Symlink(filepath.Base(genDir), link) != nil || rename(link, c.CCDir) != nil {
 		os.Remove(link)
 		if aside != "" && os.Rename(aside, c.CCDir) != nil {
-			c.log(" [ GeoIP publication failed, previous Country code database left at %s ]\n", aside)
+			c.fail(" [ GeoIP publication failed, previous Country code database left at %s ]\n", aside)
 		}
 		os.RemoveAll(genDir)
 		return false

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -204,5 +205,101 @@ func TestTheTrimLeavesTheLogsAJournalReplaced(t *testing.T) {
 				t.Errorf("%+v: %s = %q, want %q", c, l.name, got, want)
 			}
 		}
+	}
+}
+
+// Scenario (#5010): Core without --log-dir takes only flags that need no file of it, and each refusal names what is missing.
+func TestWhatNeedsALogFolderIsRefusedWithoutOne(t *testing.T) {
+	stopped, stop := context.WithCancel(t.Context())
+	stop() // a Core that takes the flags ends at once
+	t.Chdir(t.TempDir())
+	dir := scratchDir(t)
+	logs, host := []string{"--log-dir", filepath.Join(dir, "log")}, []string{"--dns-host", "--db-dir", filepath.Join(dir, "db")}
+	events := append(slices.Clone(host), "--firewall-events", "--geoip-dir", filepath.Join(dir, "geoip"))
+	loop := []string{"--update-cmd", "/bin/true", "--update-loop"}
+	mainLog := append(slices.Clone(loop), "--main-log", filepath.Join(dir, "main.log"))
+	firewallJournal, dnsJournal := []string{"--firewall-journal", "/run/j"}, []string{"--dns-journal", "/run/j"}
+	const (
+		needsDNS    = "--dns-host needs --log-dir or --dns-journal"
+		needsEvents = "--firewall-events needs --dns-host, --db-dir and --geoip-dir, and --log-dir or --firewall-journal"
+		needsMain   = "--main-log needs --log-dir"
+	)
+	for _, c := range []struct {
+		name       string
+		args       []string
+		bare, logs string // why it is refused without and with --log-dir; "": it is not
+	}{
+		{"the loop", loop, "", ""},
+		{"the main log", mainLog, needsMain, ""},
+		{"pfB-DNS", host, needsDNS, ""},
+		{"pfB-DNS, journal", slices.Concat(host, dnsJournal), "", ""},
+		{"events", events, needsEvents, ""},
+		{"events, their journal", slices.Concat(events, firewallJournal), needsDNS, ""},
+		{"events, pfB-DNS's journal", slices.Concat(events, dnsJournal), needsEvents, ""},
+		{"events, both journals", slices.Concat(events, firewallJournal, dnsJournal), "", ""},
+	} {
+		for _, run1 := range []struct {
+			args []string
+			want string
+		}{{c.args, c.bare}, {slices.Concat(c.args, logs), c.logs}} {
+			var stderr strings.Builder
+			code := run(stopped, coreArgs(scratchDir(t), "run", run1.args...), &stderr)
+			if run1.want == "" && code == 2 || run1.want != "" && (code != 2 || !strings.Contains(stderr.String(), "pfb-core: "+run1.want+"\n")) {
+				t.Errorf("%s: %q: exit %d, %q; want %q", c.name, run1.args, code, stderr.String(), run1.want)
+			}
+		}
+	}
+}
+
+// Scenario (#5010): Core without --log-dir makes no log file, not in its working directory either, while it takes firewall events and
+// answers queries, and its API serves every log type but Core's own logs.
+func TestCoreWithoutALogFolderKeepsNoLog(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	dir := scratchDir(t)
+	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked.example"))
+	firewallPath, dnsPath := filepath.Join(dir, "journal.fw"), filepath.Join(dir, "journal.dns")
+	firewallJournal, dnsJournal := journaltest.Listen(t, firewallPath), journaltest.Listen(t, dnsPath)
+	writeFile(t, filepath.Join(dir, "db", "deny", "A_v4.txt"), "192.0.2.1\n")
+	core := startDNSCoreOn(t, dir, []string{"--dns-host", "--db-dir", filepath.Join(dir, "db")}, map[string]any{"replyLogging": true}, nil,
+		"--geoip-dir", filepath.Join(dir, "geoip"), "--firewall-events", "--firewall-journal", firewallPath, "--dns-journal", dnsPath)
+	waitFor(t, core.ready)
+	core.addr = lastListener(t, core.runningCore)
+
+	wantJSON(t, core.post("FirewallEvents", eventsBody(t, "a-1", 0, blocked("198.51.100.1"))), 200, `{}`)
+	if e := firewallJournal.Next(); e["PFB_DESTINATION"] != "198.51.100.1" {
+		t.Errorf("the firewall's journal got %q", e)
+	}
+	core.ask("blocked.example", dnsmessage.TypeA)
+	core.ask("allowed.example", dnsmessage.TypeA)
+	for _, want := range [][2]string{{"dnsbl", "blocked.example"}, {"dns_reply", "allowed.example"}} {
+		for { // Core's own probes make replies too
+			if e := dnsJournal.Next(); e["PFB_KIND"] == want[0] && e["PFB_QNAME"] == want[1] {
+				break
+			}
+		}
+	}
+	wantJSON(t, core.post("ListLogs", `{"type":"denylogs"}`), 200, `{"files":["A_v4.txt"]}`)
+	for _, call := range [][2]string{{"ListLogs", `{"type":"corelogs"}`}, {"ReadLog", `{"type":"corelogs","name":"error.log"}`},
+		{"ClearLog", `{"requestId":"c1","type":"corelogs","name":"error.log"}`}} {
+		if r := core.post(call[0], call[1]); r.status != 400 {
+			t.Errorf("%s of Core's logs: %d %s, want 400", call[0], r.status, r.body)
+		}
+	}
+	core.stop()
+	files, err := os.ReadDir(cwd)
+	if err != nil || len(files) != 0 {
+		t.Errorf("the working directory holds %v (%v), want nothing", files, err)
+	}
+	if err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+		if filepath.Ext(path) == ".log" {
+			t.Errorf("Core made %s", path)
+		}
+		return err
+	}); err != nil {
+		t.Error(err)
+	}
+	if trim := logTrimmer("", laneSettingsOver(t, map[string]any{}, t.Logf)); trim != nil {
+		t.Error("the trim works without a log folder")
 	}
 }

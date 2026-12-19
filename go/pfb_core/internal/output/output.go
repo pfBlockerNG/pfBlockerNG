@@ -34,10 +34,13 @@ type Sinks struct {
 	Errors     io.Writer // one line for each of the two that fails a write
 }
 
-// Line writes one runner line to Log and Transcript, and a failure's to Errors too.
+// Line writes one runner line to Log and Transcript, and a failure's to Errors too. On the service's output, which has one line for
+// it, a failure's goes to Errors alone of the two.
 func (s Sinks) Line(failure bool, format string, args ...any) {
 	text := fmt.Sprintf(format, args...)
-	io.WriteString(orDiscard(s.Log), text)
+	if _, service := s.Log.(*stream); !service || !failure || s.Errors == nil {
+		io.WriteString(orDiscard(s.Log), text)
+	}
 	io.WriteString(orDiscard(s.Transcript), text)
 	if failure {
 		io.WriteString(orDiscard(s.Errors), text)
@@ -117,7 +120,7 @@ type drain struct {
 
 func newDrain(f *os.File, s Sinks) *drain {
 	limit := &io.LimitedReader{R: f}
-	return &drain{limit: limit, in: bufio.NewReaderSize(limit, 64<<10), log: bufio.NewWriter(orDiscard(s.Log)),
+	return &drain{limit: limit, in: bufio.NewReaderSize(limit, 64<<10), log: bufio.NewWriter(orDiscard(Program(s.Log))),
 		transcript: bufio.NewWriter(orDiscard(s.Transcript)), errs: orDiscard(s.Errors), left: allowance}
 }
 

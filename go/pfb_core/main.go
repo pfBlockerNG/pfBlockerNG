@@ -49,11 +49,12 @@
 //	                    without --resource-dir, --db-dir and --geoip-dir, or when Core could not find its share (its log
 //	                    says why)
 //	--main-log PATH     the absolute path of Core's main log, which the loop appends its lines to beside update.log.
-//	                    Needs --update-loop. With the switch on, every path the loop is given (--settings-backend-cmd too)
+//	                    Needs --update-loop and --log-dir. With the switch on, every path the loop is given (--settings-backend-cmd too)
 //	                    must be absolute, clean, valid UTF-8 and hold no control character
 //	--db-dir, --geoip-dir, --cc-dir, --log-dir, --asn-table PATH
 //	                    the loop's folders: the package's database folder, the GeoIP share, its country folder, the log
-//	                    folder, and the ASN choices file. --db-dir also holds
+//	                    folder, and the ASN choices file. Without --log-dir Core's logs are lines of its stderr (#5010), but for
+//	                    update.log in --state-dir and maxmind_ver, which is then in --geoip-dir. --db-dir also holds
 //	                    the DNS statistics (#4449): the databases pfB-DNS counts into, which the DNS statistics methods
 //	                    (GetDNSBLStats, GetResolverStats, ValidateClientEpochs, ClearDNSCounters, SaveDNSBLStats,
 //	                    MetricsClientReconcile) serve; without it those methods are not served
@@ -114,7 +115,8 @@
 //	--dns-host          Core hosts pfB-DNS (#4448), serving what its settings and the platform document say (the Outpost's, or
 //	                    dns_platform.json in the state directory), ACL included, from <state-dir>/dnsbl.snapshot, on the sockets
 //	                    and with the certificate the Outpost hands it; without --jobs-fd Core binds the
-//	                    sockets itself (#4740), and leaves the platform's own resolver alone. Without it Core never serves DNS
+//	                    sockets itself (#4740), and leaves the platform's own resolver alone. Needs --log-dir or
+//	                    --dns-journal, for its rows. Without it Core never serves DNS
 //	--dns-tls-pem PATH
 //	                    the certificate DoT, DoH and DoQ serve on the sockets Core binds itself: a PEM file, the chain, then
 //	                    the key, read again whenever pfB-DNS asks for its listeners. With --jobs-fd it is ignored
@@ -122,7 +124,8 @@
 //	                    the GeoIP database pfB-DNS's DNS Reply Logging reads (#4303)
 //	--firewall-events   Core attributes the firewall events its privileged caller sends (FirewallEvents), and writes the block, permit, match and unified logs
 //	                    in --log-dir (#4724). Needs --dns-host, whose reader of the platform
-//	                    document gives it the names, --log-dir, --db-dir and --geoip-dir; without it FirewallEvents is unavailable
+//	                    document gives it the names, --db-dir and --geoip-dir, and --log-dir or --firewall-journal; without it
+//	                    FirewallEvents is unavailable
 //	--firewall-journal PATH
 //	                    the native socket of a systemd journal that takes the firewall events (#4980), in place of the block, permit and match
 //	                    logs, their rows in the unified log, and the platform's log of security events. Needs --firewall-events. The
@@ -264,7 +267,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl.Func("db-dir", "the package's database folder the Update loop builds in (an absolute path)", absolutePath(&dbDir))
 	fl.Func("geoip-dir", "the GeoIP share the Update loop converts into (an absolute path)", absolutePath(&geoipDir))
 	fl.Func("cc-dir", "the GeoIP country folder (an absolute path; default: cc in --geoip-dir)", absolutePath(&ccDir))
-	fl.Func("log-dir", "Core's log folder the Update loop logs to (an absolute path)", absolutePath(&logDir))
+	fl.Func("log-dir", "Core's log folder (an absolute path)", absolutePath(&logDir))
 	fl.Func("asn-table", "the ASN choices file the Update loop writes (an absolute path)", absolutePath(&asnTable))
 	fl.Func("run-hooks", "run the pre or post hooks once and exit", func(v string) error {
 		if v != "pre" && v != "post" {
@@ -374,14 +377,18 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		reason = "--update-cmd needs --update-loop"
 	case *updateLoop && updateCmd == "":
 		reason = "--update-loop needs --update-cmd"
-	case *firewallLogs && (!*dnsHost || logDir == "" || dbDir == "" || geoipDir == ""):
-		reason = "--firewall-events needs --dns-host, --log-dir, --db-dir and --geoip-dir"
+	case *firewallLogs && (!*dnsHost || logDir == "" && firewallJournal == "" || dbDir == "" || geoipDir == ""):
+		reason = "--firewall-events needs --dns-host, --db-dir and --geoip-dir, and --log-dir or --firewall-journal"
 	case firewallJournal != "" && !*firewallLogs:
 		reason = "--firewall-journal needs --firewall-events"
 	case dnsJournal != "" && !*dnsHost:
 		reason = "--dns-journal needs --dns-host"
 	case mainLog != "" && !*updateLoop:
 		reason = "--main-log needs --update-loop"
+	case mainLog != "" && logDir == "":
+		reason = "--main-log needs --log-dir"
+	case *dnsHost && logDir == "" && dnsJournal == "":
+		reason = "--dns-host needs --log-dir or --dns-journal"
 	case *updateLoop && *backendCmd != "" && update.CheckProgram(*backendCmd) != nil:
 		reason = fmt.Sprintf("--settings-backend-cmd %q %v", *backendCmd, update.CheckProgram(*backendCmd))
 	case *updateLoop:
@@ -598,7 +605,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		maps.Copy(methods, dataMethods(dbDir, filepath.Join(*stateDir, update.KeptListsDir), gate))
 		clearStats = stats.counters(logger.Printf)
 	}
-	if logDir != "" && dbDir != "" {
+	if dbDir != "" {
 		files := &logFiles{logDir: logDir, dbDir: dbDir, ccDir: countriesDir, asnTable: asnTable, geoipDir: geoipDir, shareDir: share, replaced: lanes.replaced}
 		if events != nil {
 			files.cleared = events.Cleared

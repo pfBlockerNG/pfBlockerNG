@@ -89,6 +89,9 @@ func (l *Loop) validate() error {
 	return nil
 }
 
+// toOutput is whether the loop's logs are lines of Core's output: it has no log folder (#5010).
+func (l *Loop) toOutput() bool { return l.LogDir == "" }
+
 func hasControl(s string) bool { return strings.IndexFunc(s, unicode.IsControl) >= 0 }
 
 // maxFailure bounds the failure line of a stage: an adapter's stderr tail may run to 4 KiB.
@@ -123,8 +126,9 @@ type updater struct {
 	req         Request
 	stateDir    string
 	sinks       output.Sinks
-	started     int64         // when the gate started this Update, in Unix seconds
-	readTimeout time.Duration // the adapter's read bound; 0 is its default
+	started     int64           // when the gate started this Update, in Unix seconds
+	service     *output.Service // Core's output, when the logs go there (Loop.toOutput)
+	readTimeout time.Duration   // the adapter's read bound; 0 is its default
 	settings    *settings.Store
 	token       json.RawMessage
 	// The worker's: the apply program (Command.Path), the Update log, the lifetime lock the apply's holder inherits, and
@@ -208,6 +212,9 @@ func (u *updater) snapshot() error {
 		return errors.New("the settings are not initialized")
 	}
 	u.settings = st
+	if u.service != nil {
+		u.service.Hide(secrets(st))
+	}
 	// Only a walk of every feed of this snapshot, an apply Update or a manual Update of both scopes, builds all a pending
 	// change added, so only its apply may settle the change (issue #4621): a retry, scheduled or one-scope Update leaves it
 	// pending, for the apply Update it asks for.
@@ -236,9 +243,15 @@ func (u *updater) snapshot() error {
 
 // runLoop runs the loop for the worker in the state directory dir, its lines in the transcript log and the main log, its
 // outcomes in result, and records the Update's end in state as an exit status: 0, or 75 for a skipped Update, and its
-// outcomes as read back.
-func runLoop(dir string, state *workerState, lock, result, log *os.File) error {
+// outcomes as read back. out is Core's output, nil when the logs do not go there.
+func runLoop(dir string, state *workerState, lock, result, log, out *os.File) error {
 	sinks := output.Sinks{Transcript: log}
+	var service *output.Service
+	if out != nil {
+		service = output.NewService(out)
+		defer service.Close()
+		sinks.Log, sinks.Errors = service.Stream("update", nil), service.Entries("update", true)
+	}
 	if state.Loop.MainLog != "" {
 		main, err := openMainLog(state.Loop.MainLog)
 		if err != nil {
@@ -249,7 +262,7 @@ func runLoop(dir string, state *workerState, lock, result, log *os.File) error {
 		defer main.Close()
 		sinks.Log = main
 	}
-	err := (&updater{loop: *state.Loop, req: state.Request, started: state.StartedAt, stateDir: dir, sinks: sinks, program: state.Path, logPath: log.Name(),
+	err := (&updater{loop: *state.Loop, req: state.Request, started: state.StartedAt, stateDir: dir, sinks: sinks, service: service, program: state.Path, logPath: log.Name(),
 		lock: lock, result: result, log: log}).run()
 	res, readErr := readResult(result)
 	state.Result, err = res, errors.Join(err, readErr)

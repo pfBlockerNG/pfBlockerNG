@@ -346,7 +346,8 @@ changes and tried again each second. The jobs go on.
 - Optionally a journal for the events, with its native socket in Core's `--firewall-journal`
   ([The journal](core-api-protocol.md#the-journal)). The socket must be there for Core to write to: Core's user needs the right to write to it,
   and the unit's sandbox must show its path and allow `AF_UNIX`. Set the journal's `RateLimitIntervalSec=` and `RateLimitBurst=` for the packets you log, as its defaults drop a
-  flood without Core knowing. Without a journal Core writes files in its `--log-dir`.
+  flood without Core knowing. Without a journal Core writes files in its `--log-dir`. With
+  one for `--dns-journal` too, start Core without `--log-dir`: its own logs then go to [its output](core-api-protocol.md#logs-in-the-services-output).
 
 ## Set files
 

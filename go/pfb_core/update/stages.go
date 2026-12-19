@@ -213,6 +213,12 @@ func (u *updater) workList() error {
 			return fmt.Errorf("the log %s cannot be used: %w", name, err)
 		}
 	}
+	extrasErrors := u.extrasLog
+	if u.service != nil {
+		u.errors, u.extrasLog = u.sinks.Errors, u.service.Entries("extras", false)
+		u.ipParseLog, u.dnsblParseLog = u.service.Entries("ip_parse_error", false), u.service.Entries("dnsbl_parse_error", false)
+		extrasErrors = u.service.Entries("extras", true)
+	}
 	u.sinks.Errors = u.errors
 	if err := u.moveDNSBLOrig(); err != nil {
 		return err
@@ -231,8 +237,12 @@ func (u *updater) workList() error {
 		u.sinks.Line(true, "\n  [ dnsbl_psl ] has no ICANN TLDs: Adblock feeds keep no hostnames, hosts lines or hostname masks\n")
 	}
 	stage := func(dir string, parseErrors io.Writer) *feedstage.Stage {
-		return &feedstage.Stage{Paths: feedstage.Paths{FeedDir: dir, ScriptDirs: u.loop.ScriptDirs, GeoIPDir: u.ccDir()}, Fetcher: fetcher,
+		st := &feedstage.Stage{Paths: feedstage.Paths{FeedDir: dir, ScriptDirs: u.loop.ScriptDirs, GeoIPDir: u.ccDir()}, Fetcher: fetcher,
 			Config: cfg, Log: u.lineWriter(), Errors: u.errors, Transcript: u.sinks.Transcript, ParseErrors: parseErrors}
+		if u.service != nil {
+			st.Redact = u.service.Redact
+		}
+		return st
 	}
 	ip := stage(u.db("original"), u.ipParseLog)
 	u.stages = map[string]*feedstage.Stage{"ipv4": ip, "ipv6": ip, "dnsbl": stage(u.db("dnsbl"), u.dnsblParseLog)}
@@ -243,12 +253,12 @@ func (u *updater) workList() error {
 		},
 		GeoIPShare: u.loop.GeoIPDir, DBDir: u.loop.DBDir, CCDir: u.ccDir(), Settings: extrasSettings(u.snap), Enabled: true,
 		Locale: locale,
-		Convert: geoip.Conversion{Share: u.loop.GeoIPDir, CCDir: u.ccDir(), LogDir: u.loop.LogDir,
-			Locale: locale, Now: now, Log: u.extrasLog}.Run,
+		Convert: geoip.Conversion{Share: u.loop.GeoIPDir, CCDir: u.ccDir(), LogDir: cmp.Or(u.loop.LogDir, u.loop.GeoIPDir),
+			Locale: locale, Now: now, Log: u.extrasLog, Errors: extrasErrors}.Run,
 		ASNTable: func(ctx context.Context) {
 			u.asnConversion(now).Run(ctx)
 		},
-		Log: u.extrasLog,
+		Log: u.extrasLog, Errors: extrasErrors,
 	}
 	return nil
 }
@@ -260,6 +270,9 @@ func (u *updater) asnConversion(now time.Time) geoip.ASNTable {
 
 // lineWriter is the main log and the transcript, as one writer.
 func (u *updater) lineWriter() io.Writer {
+	if u.service != nil {
+		return u.service.Stream("update", u.sinks.Transcript)
+	}
 	var ws []io.Writer
 	for _, w := range []io.Writer{u.sinks.Log, u.sinks.Transcript} {
 		if w != nil {

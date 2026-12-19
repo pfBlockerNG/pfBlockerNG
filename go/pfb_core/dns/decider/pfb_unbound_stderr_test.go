@@ -309,3 +309,86 @@ func drainPyError() string {
 	stderrRedirect.mu.Unlock()
 	return rows
 }
+
+// Without a log folder (#5010) the module's errors are lines of Core's output, each marked as an error and repeated as little as in
+// py_error.log, and no file is made, in the working directory either. An error is one line, whatever a name in it holds.
+func TestWithoutALogFolderTheErrorsAreLinesOfCoresOutput(t *testing.T) {
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	out := captureLog(t)
+	f, err := Open(Options{StatsDir: t.TempDir(), RowsOnly: true, Rows: func(string, []string) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { noLogDir.Store(false) })
+	defer f.Close()
+	out.Reset()
+	for _, msg := range []string{"[pfBlockerNG]: one\n", "[pfBlockerNG]: one\n", "bad name a\n<0>pfb_dns_proxy info: b\x1b\n", "[pfBlockerNG]: one\n"} {
+		pyStderr(msg)
+	}
+	logInfo("a\nb")
+	logWarn("slow")
+	want := "<3>pfb_dns_proxy error: [pfBlockerNG]: one\n" + `<3>pfb_dns_proxy error: bad name a\x0A<0>pfb_dns_proxy info: b\x1B` + "\n" +
+		"<3>pfb_dns_proxy error: [pfBlockerNG]: one\n" + `pfb_dns_proxy info: a\x0Ab` + "\npfb_dns_proxy warning: slow\n"
+	if out.String() != want {
+		t.Errorf("output:\n%s\nwant:\n%s", out, want)
+	}
+	if files, err := os.ReadDir(cwd); err != nil || len(files) != 0 {
+		t.Errorf("the working directory holds %v (%v), want nothing", files, err)
+	}
+}
+
+// With a log folder, after a decider without one too, the output's lines are as they were: no mark, the text as it is.
+func TestWithALogFolderTheOutputIsAsBefore(t *testing.T) {
+	out := captureLog(t)
+	noLogDir.Store(true)
+	logDir := t.TempDir()
+	f, err := Open(Options{StatsDir: t.TempDir(), LogDir: logDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	out.Reset()
+	logErr("a\nb")
+	pyStderr("[pfBlockerNG]: one\n")
+	if want := "pfb_dns_proxy error: a\nb\n"; out.String() != want {
+		t.Errorf("output %q, want %q", out, want)
+	}
+	if got := readPyError(t, logDir); !strings.HasSuffix(got, "|ERROR| [pfBlockerNG]: one\n") {
+		t.Errorf("py_error.log is %q", got)
+	}
+}
+
+// stuckOutput is an output whose writes say they began and then wait.
+type stuckOutput struct{ began, release chan struct{} }
+
+func (o stuckOutput) Write(p []byte) (int, error) {
+	o.began <- struct{}{}
+	<-o.release
+	return len(p), nil
+}
+
+// Without a log folder an output that takes nothing holds only who writes to it: a repeat of the error returns at once.
+func TestARepeatedErrorDoesNotWaitForAStuckOutput(t *testing.T) {
+	captureLog(t) // gives logOutput back
+	m := &pfbUnbound{}
+	m.redirectStderr()
+	t.Cleanup(m.restoreStderr)
+	out := stuckOutput{make(chan struct{}, 2), make(chan struct{})}
+	logOutput = out
+	first, repeat := make(chan struct{}), make(chan struct{})
+	go func() { defer close(first); pyStderr("one\n") }()
+	<-out.began
+	go func() { defer close(repeat); pyStderr("one\n") }()
+	select {
+	case <-repeat:
+	case <-time.After(30 * time.Second):
+		t.Error("a repeat waits for the first error's write")
+	}
+	close(out.release)
+	<-first
+	<-repeat
+	if len(out.began) != 0 {
+		t.Error("the repeat was written")
+	}
+}

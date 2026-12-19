@@ -214,11 +214,17 @@ func startDNSCore(t *testing.T, dir string, dns map[string]any, extra ...string)
 // startDNSCoreOff starts Core as startDNSCore does, with pfbdns over the pfbdns settings, without waiting for pfB-DNS.
 func startDNSCoreOff(t *testing.T, dir string, dns, pfbdns map[string]any, extra ...string) *dnsHost {
 	t.Helper()
+	return startDNSCoreOn(t, dir, dnsPaths(t, dir), dns, pfbdns, extra...)
+}
+
+// startDNSCoreOn is startDNSCoreOff with paths in place of dnsPaths.
+func startDNSCoreOn(t *testing.T, dir string, paths []string, dns, pfbdns map[string]any, extra ...string) *dnsHost {
+	t.Helper()
 	h := &dnsHost{adapter: dnsAdapter(t, dnsReadReply(t, 1, dns, pfbdns)), dir: dir}
 	writeFacts(t, h.adapter, freeDNSPort(t), fakeResolver(t), nil)
 	o := &fakeOutpost{t: t, adapter: h.adapter} // binds pfB-DNS's sockets, as the Outpost does
 	h.outpost = o
-	args := append(dnsPaths(t, dir), append([]string{"--settings-backend-cmd", h.adapter.path, "--jobs-fd", o.jobs()}, extra...)...)
+	args := append(paths, append([]string{"--settings-backend-cmd", h.adapter.path, "--jobs-fd", o.jobs()}, extra...)...)
 	h.runningCore = startCore(t, dir, args...)
 	h.snapshot = filepath.Join(h.state, "dnsbl.snapshot")
 	return h

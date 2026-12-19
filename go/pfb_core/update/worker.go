@@ -492,6 +492,9 @@ func (a *Admission) Launch(ctx context.Context, c *Command, req Request, log *os
 	cmd := exec.Command(self, workerArg, log.Name())
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, log, log
 	cmd.ExtraFiles = []*os.File{request, lock, log, result, readyW, release}
+	if c.Loop != nil && c.Loop.toOutput() {
+		cmd.ExtraFiles = append(cmd.ExtraFiles, os.Stderr) // the worker's fd 9: its own stderr is the Update log
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	defer process.WithLink(cmd)() // the settings and the apply are Outpost jobs (#4303)
 	if err := cmd.Start(); err != nil {
@@ -577,7 +580,12 @@ func runWorker(logPath string) int {
 	release.Close()
 	var remove func()
 	if state.Loop != nil {
-		err = runLoop(filepath.Dir(logPath), &state, lock, result, log)
+		var out *os.File
+		if state.Loop.toOutput() {
+			syscall.CloseOnExec(9)
+			out = os.NewFile(9, "output")
+		}
+		err = runLoop(filepath.Dir(logPath), &state, lock, result, log, out)
 		state.Loop = nil
 	} else {
 		remove, err = runProgram(logPath, &state, lock, result, log)

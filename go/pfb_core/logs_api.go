@@ -66,6 +66,9 @@ func (l *logFiles) types() map[string]logType {
 	logs := types["corelogs"]
 	logs.names = slices.DeleteFunc(logs.names, func(name string) bool { return slices.Contains(l.replaced, name) })
 	types["corelogs"] = logs
+	if l.logDir == "" { // Core's logs are lines of its output (#5010)
+		delete(types, "corelogs")
+	}
 	if l.shareDir != "" {
 		types["psl"] = logType{dir: l.shareDir, names: []string{"dnsbl_psl"}}
 		types["safesearch"] = logType{dir: l.shareDir, names: []string{"pfb_dnsbl.doh.conf", "pfb_dnsbl.safesearch.conf",
