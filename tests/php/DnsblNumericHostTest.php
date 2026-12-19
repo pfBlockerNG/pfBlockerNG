@@ -216,7 +216,8 @@ final class DnsblNumericHostTest extends TestCase
 	{
 		$out = $this->runRegion(self::$plainRegion, $feedLine);
 		$this->assertSame([[], [], []], [$out['rows'], $out['ip4'], $out['ip6']], "line {$feedLine}: rows=" . json_encode($out['rows']));
-		$this->assertStringContainsString($feedLine, $out['fail'], "line {$feedLine} missing from the parse-error log");
+		// A control character is shown escaped in the log (a raw one would end the row); the rest is verbatim.
+		$this->assertStringContainsString(str_replace("\x00", '\\x00', $feedLine), $out['fail'], "line {$feedLine} missing from the parse-error log");
 	}
 
 	/** @return array<string, array{string, string}> */
@@ -296,7 +297,8 @@ final class DnsblNumericHostTest extends TestCase
 				[$out['rows'], $out['ip4'], $out['ip6']],
 				"line {$feedLine} lenient=" . var_export($lenient, TRUE) . ': rows=' . json_encode($out['rows']) . ' ip4=' . json_encode($out['ip4'])
 			);
-			$this->assertStringContainsString($feedLine, $out['fail'], "line {$feedLine} missing from the parse-error log");
+			// A control character is shown escaped in the log (a raw one would end the row); the rest is verbatim.
+			$this->assertStringContainsString(str_replace("\x00", '\\x00', $feedLine), $out['fail'], "line {$feedLine} missing from the parse-error log");
 		}
 	}
 
@@ -570,7 +572,8 @@ final class DnsblNumericHostTest extends TestCase
 	{
 		$out = $this->runRegion(self::$plainRegion, $feedLine, lenient: FALSE);
 		$this->assertSame([[], [], []], [$out['rows'], $out['ip4'], $out['ip6']], "line {$feedLine}: rows=" . json_encode($out['rows']));
-		$this->assertStringContainsString($feedLine, $out['fail'], "line {$feedLine} missing from the parse-error log");
+		// A control character is shown escaped in the log (a raw one would end the row); the rest is verbatim.
+		$this->assertStringContainsString(str_replace("\x00", '\\x00', $feedLine), $out['fail'], "line {$feedLine} missing from the parse-error log");
 	}
 
 	/**

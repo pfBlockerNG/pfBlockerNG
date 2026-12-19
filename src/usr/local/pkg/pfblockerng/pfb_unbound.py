@@ -3780,6 +3780,13 @@ _LOG_TEXT_ESCAPE = str.maketrans(
 )
 
 
+def _cap_escaped(text: str, cap: int) -> str:
+    """Keep an escaped log field to `cap` characters, never ending inside a \\DDD escape."""
+    if len(text) <= cap:
+        return text
+    return re.sub(r"\\\d{0,2}$", "", text[: cap - 3]) + "..."
+
+
 def _log_text(v: str) -> str:
     """Escape one attacker-controlled log field before it is written.
 
@@ -3838,6 +3845,9 @@ def _log_entry_direct(line: str, log: str) -> None:
 
 
 PFB_LOG_QUEUE_MAXSIZE = 5000
+
+# Longest reply column written to dns_reply.log; an answer carries third-party data of any size.
+PFB_REPLY_LOG_MAX = 1000
 
 PFB_LOG_FILES = (
     "/var/log/pfblockerng/dnsbl.log",
@@ -4124,7 +4134,7 @@ def get_details_reply(
             ttl,
             _log_text(q_name),
             q_ip,
-            _log_text(r_addr),
+            _cap_escaped(_log_text(r_addr), PFB_REPLY_LOG_MAX),
             iso_code,
             transport,
             listener_ip,
