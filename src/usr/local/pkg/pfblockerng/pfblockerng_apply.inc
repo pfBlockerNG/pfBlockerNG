@@ -2523,12 +2523,21 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 											$pfb_dl_failed = TRUE;
 											pfb_download_ledger_failure('dnsbl', $alias, $header, $pfb['dbdir']);
 
-											// Utilize previously download file (If 'fail' marker exists)
-											if (file_exists("{$pfbfolder}/{$header}.fail") &&
-											    file_exists("{$file_dwn}.orig")) {
+											// Keep the last good list at any failure count: reprocess the previous download,
+											// else keep a list staged for the current generation; with neither, publish nothing.
+											if (file_exists("{$file_dwn}.orig")) {
 												pfb_logger("\n  Restoring previously downloaded file\n ", 2);
 												$orig_content_stale = TRUE;
 											} else {
+												if ($txt_exists && $staging_current_generation) {
+													pfb_logger("\n  Keeping the published list\n ", 2);
+													$lists_dnsbl_all[]	= "{$row['header']}.txt";
+													$pfb_py_feeds[]		= pfb_feed_manifest_row(
+														$header, $alias, $logging_type,
+														$custom ? 'user' : 'feed',
+														$mode, $filter_top1m);
+													$alias_cnt		= pfb_dnsbl_alias_count_verbatim("{$pfbfolder}/{$header}.txt", $alias_cnt);
+												}
 												continue;
 											}
 										}
@@ -4298,20 +4307,15 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 										$pfb_dl_failed = TRUE;
 											pfb_download_ledger_failure('ip', $alias, $header, $pfb['dbdir']);
 
-										// Utilize previously download file (If 'fail' marker exists)
-										if (file_exists("{$pfbfolder}/{$header}.fail") &&
-										    file_exists("{$file_dwn}.orig")) {
+										// Keep the last good list at any failure count: reprocess the previous download,
+										// else a staged list stays in its alias; with neither, publish nothing.
+										if (file_exists("{$file_dwn}.orig")) {
 											pfb_logger("\n  Restoring previously downloaded file contents...", 2);
 											$orig_content_stale = TRUE;
 										}
 										else {
-											if ($pfbadv) {
-												// Script to Remove failed lists from masterfile
-												exec("{$pfb['script']} remove x x x {$header_esc} {$elog}");
-												// issue #1084: drop the stale recompute snapshot too;
-												// repcheck so the recompute pass rebuilds without it.
-												pfb_ip_recompute_forget_header($header, $pfb['snapdir'], $pfb['origdir']);
-												$pfb['repcheck'] = TRUE;
+											if (file_exists("{$pfbfolder}/{$header}.txt")) {
+												pfb_logger("\n  Keeping the published list\n ", 2);
 											}
 											continue;
 										}
