@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -604,14 +605,17 @@ func TestGetMetricsOverTheAPI(t *testing.T) {
 		t.Error("a refused request read the sources")
 	}
 
-	entered, release := make(chan struct{}, 1), make(chan struct{})
+	entered, held := make(chan struct{}, 1), make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	defer release()
 	tables := b.sources[0].read
 	b.sources[0].read = func(ctx context.Context) (func(*scrape), error) {
 		entered <- struct{}{}
-		<-release
+		<-held
 		return tables(ctx)
 	}
 	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
 	gone := make(chan error, 1)
 	go func() {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://pfb-core/v1/GetMetrics", strings.NewReader(`{}`))
@@ -622,12 +626,16 @@ func TestGetMetricsOverTheAPI(t *testing.T) {
 		}
 		gone <- err
 	}()
-	<-entered
+	select {
+	case <-entered:
+	case err := <-gone:
+		t.Fatalf("the request ended before it read a source: %v", err)
+	}
 	leave()
 	if err := <-gone; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the caller that left got %v", err)
 	}
-	close(release)
+	release()
 	if got := h.post("/v1/GetMetrics", `{}`); string(got.body) != text {
 		t.Errorf("after a caller went away:\n%s\nwant the same text as before", got.body)
 	}
