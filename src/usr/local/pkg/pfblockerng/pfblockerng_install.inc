@@ -507,7 +507,7 @@ if ($ufound) {
 }
 
 /* #468: 'pfblockerng.sh dnsbl_cache stage' mkdirs the chroot + nullfs mount-point dirs
- * (a fresh RAM-disk /var after an upgrade has none) and drops the retired chroot files. */
+ * (a fresh RAM-disk /var after an upgrade has none), puts the Resolver hook there and drops the retired chroot files. */
 exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1');
 
 // The package services, registered now: an upgrade runs this before install_package_xml() registers the services its removal deleted,
@@ -574,7 +574,7 @@ if (pfb_dns_proxy_unbound_serves()) {
 	}
 } else {
 	pfb_core_service();
-	// issue #4451: between two starts of safe mode's DNS-only Core there is no Core pid, and restart_service() would only start the live Outpost: a no-op
+	// issue #4451: not restart_service(), as in pfb_core_safe_mode_reset()
 	$pfb_core_was_safe ? mwexec(PFB_CORE_RCFILE . ' restart') : restart_service('pfb_core');
 }
 update_status(" done.\n");

@@ -701,8 +701,10 @@ after `interfaces_configure()`), and runs package rc scripts only afterwards, fr
 While pfB-DNS is on the Resolver hook moves that first Unbound to loopback, so port 53 answers nothing rather than unfiltered, and starts
 Core in the background (`pfb_core.sh start`) as soon as `services_unbound_configure()` returns, Unbound running; the gateway's first
 `ListenersUp` then binds 53. `rc.start_packages` finds Core running and keeps it. Core's own start and its settings job regenerate
-Unbound as `pfblockerng.inc`, which starts nothing, so there is no loop. On a RAM-disk `/var` the early shell command
-`pfblockerng.sh dnsbl_cache restore` puts the hook back before `rc.bootup` starts Unbound. A Resolver the move refuses keeps answering on
+Unbound as `pfblockerng.inc`, which starts nothing, so there is no loop. The early shell command
+`pfblockerng.sh dnsbl_cache restore`, registered while pfB-DNS is on, puts the hook back before `rc.bootup` starts Unbound: a RAM-disk
+`/var` boots without it, from the boot that turns the RAM disk on. The hook stays named while the Resolver is disabled, as enabling it in
+pfSense runs nothing else of the package's. A Resolver the move refuses keeps answering on
 its port from boot on, unfiltered, with the notice. Before #4303 the takeover lived in config.xml and Core was started by a boot hook
 that `unbound/python_script` named; the migration `issue4303-resolver-runtime-takeover` puts the Resolver back and keeps that name, which
 now names the Resolver hook.

@@ -96,7 +96,7 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_unbound_serves(), 'before: pfB-DNS serves in Unbound mode');
 	}
 
-	/** pfB-DNS on but not serving: Standalone mode with no usable DNS server to forward to (no System server configured). */
+	/** pfB-DNS on but not serving: the DNS Resolver is disabled. */
 	private function pfbDnsDoesNotServe(): void
 	{
 		$GLOBALS['pfb']['unbound_state'] = PfbToggle::Off;

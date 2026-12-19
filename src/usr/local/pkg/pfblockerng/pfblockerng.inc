@@ -835,8 +835,7 @@ $pfb['feeds']		= '/usr/local/www/pfblockerng/pfblockerng_feeds.json';
 // .zst (zstd) or .bz2 (bzip2 fallback / pre-#468 legacy) and pick the codec by what is
 // available; teardown removes both extensions.
 $pfb['aliasarchive']	= '/usr/local/etc/aliastables.tar';
-// #468: DNSBL python-integration cache (RAM-disk /var restore). SEPARATE base from the IP
-// aliastables archive -- managed by pfb_dnsbl_cache() / 'pfblockerng.sh dnsbl_cache'.
+// #468: the DNSBL archive an earlier version wrote for a RAM-disk /var; 'pfblockerng.sh dnsbl_cache restore' and the removal delete it.
 $pfb['dnsblarchive']	= '/usr/local/etc/pfb_dnsbl_cache.tar';
 // "Pending changes" marker (deferred DNSBL/IP/Feeds settings await the next Update). Kept in
 // /usr/local/etc, NOT $pfb['dbdir'] (/var/db): use_mfs_tmpvar RAM-disks only /var + /tmp, so a
@@ -5866,8 +5865,8 @@ function pfb_core_kea_paths(): array {
  * `move` has it run on loopback: regenerated, when it does not already run so for this takeover, so that the Resolver hook
  * (pfb_core_include.inc) moves the Resolver, as it does at pfSense's own regenerations; config.xml is never written. A Resolver that
  * cannot be moved (pfb_dns_resolver_takeover()) is not regenerated, and a regeneration the hook did not move is refused. `start` asks
- * for Unbound's return: while pfB-DNS is on and the Resolver can be moved it is kept off port 53 ($held), regenerated only when it runs
- * unmoved; otherwise it is given back as config.xml has it, started when stopped and regenerated when moved, never while the Resolver
+ * for Unbound's return: while pfB-DNS is on and the Resolver can be moved it is kept off port 53 ($held), regenerated only when its
+ * unbound.conf is unmoved, also when it does not run yet (pfSense may be about to start it); otherwise it is given back as config.xml has it, started when stopped and regenerated when moved, never while the Resolver
  * is disabled.
  *
  * @return string|null why the move was refused (the operator gets a notice; Unbound keeps its port), NULL when done
@@ -5901,7 +5900,7 @@ function pfb_core_unbound(string $action, ?bool &$held = NULL): ?string {
 		pfb_core_dns_notice('', PFB_DNS_STOPPED_NOTICE);
 		return NULL;
 	}
-	if ($action === 'move' ? !$running || !str_contains($conf, "\n# takeover " . json_encode($takeover) . "\n") : $running && !$moved) {
+	if ($action === 'move' ? !$running || !str_contains($conf, "\n# takeover " . json_encode($takeover) . "\n") : !$moved) {
 		pfb_dns_resolver_hook_stage();
 		services_unbound_configure(FALSE);
 		if (!str_contains((string) @file_get_contents("{$pfb['dnsbldir']}/unbound.conf"), PFB_DNS_PROXY_MARKER)) {
@@ -5910,17 +5909,21 @@ function pfb_core_unbound(string $action, ?bool &$held = NULL): ?string {
 			return $action === 'move' ? $why : NULL;
 		}
 	}
-	$held = TRUE;
-	if ($action === 'move') {
+	if ($action === 'start') {
+		$held = TRUE;
+	} else {
 		pfb_core_dns_notice('', PFB_DNS_STOPPED_NOTICE);
 	}
 	return NULL;
 }
 
-/** The admin stopped the service (issue #4672): while pfB-DNS is on, nothing answers on port 53, and a notice on this box says so. */
+/**
+ * The admin stopped the service (issue #4672): while pfB-DNS is on, nothing answers on port 53, and a notice on this box says so; also in
+ * Standalone with the Resolver disabled, where there is no Unbound to hold.
+ */
 function pfb_core_stopped(): void {
 	pfb_core_unbound('start', $held);
-	if ($held) {
+	if ($held || (!config_path_enabled('unbound') && pfb_dns_proxy_standalone_serves())) {
 		pfb_dns_proxy_notify(PFB_DNS_STOPPED_NOTICE, 'pfB-DNS is stopped: nothing answers DNS on port 53 until the pfBlockerNG Core service starts again. ' .
 		    'Start pfb_core in Status > Services, or turn pfB-DNS off in Firewall > pfBlockerNG > DNS > General.',
 		    '/pfblockerng/pfblockerng_dns_general.php', TRUE);
@@ -7088,7 +7091,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	if ($request['op'] === 'unbound') {
 		$why = pfb_core_unbound($request['action'], $held);
 		// issue #4672: a start that kept Unbound off port 53 says so, and the Outpost asks again
-		return $why !== NULL ? pfb_core_settings_refusal('unavailable', $why) : ['version' => 1] + ($request['action'] === 'start' && $held ? ['held' => TRUE] : []);
+		return $why !== NULL ? pfb_core_settings_refusal('unavailable', $why) : ['version' => 1] + ($held ? ['held' => TRUE] : []);
 	}
 	if ($request['op'] === 'dns_notice') {
 		pfb_core_dns_notice($request['text']);
@@ -7320,7 +7323,7 @@ function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE, 
 		return NULL;
 	}
 	// issue #4672: with no Core to have the Outpost do it, pfB-DNS turned off gives Unbound port 53 back here
-	if (!pfb_dns_wanted()) {
+	if (!pfb_dns_on()) {
 		pfb_core_unbound('start');
 	}
 	pfb_metrics_log_once($pfb['core_settings_failed'], "Core settings: pfBlockerNG Core was not told that the settings changed: {$reason}\n");
@@ -8176,10 +8179,7 @@ function pfb_dns_proxy_certificate_sync(): void {
  * learned one comes back with no apply, and the gateway then serves with the file this keeps.
  */
 function pfb_dns_proxy_certificate_wanted(): bool {
-	global $pfb;
-
-	return pfb_dns_proxy_tls_wanted() && (pfb_dns_standalone()
-	    ? ($pfb['enable'] ?? NULL) === PfbToggle::On && ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On : pfb_dns_proxy_unbound_serves());
+	return pfb_dns_proxy_tls_wanted() && (pfb_dns_standalone() ? pfb_dns_on() : pfb_dns_proxy_unbound_serves());
 }
 
 /**
@@ -8840,8 +8840,8 @@ const PFB_PKG_REMOVAL_ABORT = 3;
 const PFB_WIZARD_URL = '/wizard.php?xml=pfblockerng_wizard.xml';
 
 /**
- * Package removal: the certificate the proxy served with goes. Core's stop gives Unbound back as config.xml has it (the Outpost, and
- * the rc stop after it, issue #4303), as the disable pass took the Resolver hook's name out: config.xml never records the Resolver moved.
+ * Package removal: the certificate the proxy served with goes, and Unbound gets its port back as config.xml has it (issue #4672). pfSense
+ * stopped Core before the disable pass, with pfB-DNS still on, so that stop held Unbound aside; config.xml never records it moved.
  *
  * @return bool FALSE iff the disable pass could not remove Unbound's python settings ($pfb['python_removal_failed']): the scripts those
  *         settings name are kept (the pass's own staging follows config.xml, pfb_unbound_dnsbl()) until the teardown that follows this
@@ -8854,6 +8854,9 @@ function pfb_dns_proxy_deinstall(): bool {
 		return FALSE;
 	}
 	pfb_dns_proxy_certificate_refresh(FALSE);
+	if (!pfb_dns_on()) { // the disable pass ran: the removal calls this before it too
+		pfb_core_unbound('start');
+	}
 	return TRUE;
 }
 
@@ -13652,7 +13655,7 @@ function pfb_unbound_dnsbl($mode) {
 		}
 
 		if ($mode == 'enabled' || $script !== NULL) {
-			// #468: 'dnsbl_cache stage' mkdirs the chroot + nullfs mount-point dirs and drops the retired chroot files.
+			// #468: 'dnsbl_cache stage' mkdirs the chroot + nullfs mount-point dirs, puts the Resolver hook there and drops the retired chroot files.
 			// It stays staged while Unbound is given any python script.
 			exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1');
 		} else {
@@ -14123,7 +14126,7 @@ function pfb_dns_status_service(?array $applied, bool $ready): string {
 /**
  * What the DNS General page's status panel (pfb_dns_status_panel()) shows: the service, the mode as text, and for each transport (plain DNS,
  * DoT, DoH, DoQ) its state. pfB-DNS that does not serve (pfb_dns_proxy_unbound_serves(), pfb_dns_proxy_standalone_serves()) is said not
- * to be active, with the reason (pfB-DNS off, pfBlockerNG or the Resolver disabled, or Standalone with no server to forward to), and claims
+ * to be active, with the reason (pfB-DNS off, or pfBlockerNG or the Resolver disabled), and claims
  * no transport (`transports` is NULL).
  * Applied listeners, the DNS Name and DDR rows share one validated control snapshot. An unavailable snapshot never supplies an applied
  * value; command addresses may still be labelled configured/not confirmed. Backend readiness is Unbound running (pfb_dns_proxy_upstream_ready()).
@@ -14880,16 +14883,17 @@ function pfb_dns_resolver_move_notice(string $why): void {
 
 /**
  * Name the Resolver hook (issue #4303) in this process's copy of config.xml: pfSense's regeneration runs
- * /var/unbound/<python_script>_include.inc with python off too, so while pfB-DNS is wanted, in either mode and with DNSBL on or off, the
- * script slot names it and the package's copy is staged there, and no regeneration, the boot's included, gives Unbound port 53. Core is refused the port without
- * it, so it is named before Core is told (issue #4798). An administrator's own script stays. Judged by $pfb (pfb_global()).
+ * /var/unbound/<python_script>_include.inc with python off too, so while pfB-DNS is on, in either mode and with DNSBL on or off, the
+ * script slot names it, the package's copy is staged there and each boot stages it again, and no regeneration, the boot's included, gives
+ * Unbound port 53. With the Resolver disabled too: enabling it in pfSense runs nothing else of the package's. Core is refused the port
+ * without it, so it is named before Core is told (issue #4798). An administrator's own script stays. Judged by $pfb (pfb_global()).
  *
- * @return bool TRUE iff the slot changed: the caller writes config.xml
+ * @return bool TRUE iff config.xml's copy changed: the caller writes it
  */
 function pfb_dns_resolver_hook_set(): bool {
 	global $pfb;
 
-	$hook = pfb_dns_wanted() ? 'pfb_core' : '';
+	$hook = pfb_dns_on() ? 'pfb_core' : '';
 	$stored = (string) config_get_path('unbound/python_script', '');
 	if (config_path_enabled('unbound', 'python') || !in_array($stored, ['', 'pfb_core'], TRUE)) {
 		return FALSE;
@@ -14899,11 +14903,35 @@ function pfb_dns_resolver_hook_set(): bool {
 	} else {
 		unlink_if_exists("{$pfb['dnsbldir']}/pfb_core_include.inc");
 	}
+	$changed = pfb_dns_resolver_hook_boot($hook !== '');
 	if ($stored === $hook) {
-		return FALSE;
+		return $changed;
 	}
 	config_set_path('unbound/python_script', $hook);
 	return TRUE;
+}
+
+/**
+ * Register, in this process's copy of config.xml, the command that stages the Resolver hook before rc.bootup starts Unbound, or drop it. A
+ * RAM-disk /var boots with an empty /var/unbound, at the very boot that turns the RAM disk on, so it is registered whatever /var is now.
+ *
+ * @return bool TRUE iff something changed
+ */
+function pfb_dns_resolver_hook_boot(bool $want): bool {
+	$command = '/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache restore';
+	$ours = static fn($row): bool => str_contains((string) (is_array($row) ? ($row['cmd'] ?? '') : $row), 'pfblockerng.sh dnsbl_cache restore');
+	$changed = FALSE;
+	// the command pfSense runs, and its row in the Shellcmd package's list
+	foreach (['system/earlyshellcmd' => $command, 'installedpackages/shellcmdsettings/config' => ['cmd' => $command,
+	    'cmdtype' => 'earlyshellcmd', 'description' => 'pfBlockerNG DNS Resolver hook earlyshellcmd. DO NOT EDIT/DELETE!']] as $path => $entry) {
+		$rows = (array) (config_get_path($path) ?: []);
+		$found = array_filter($rows, $ours);
+		if ($want !== ($found !== [])) {
+			config_set_path($path, $want ? [...$rows, $entry] : array_values(array_diff_key($rows, $found)));
+			$changed = TRUE;
+		}
+	}
+	return $changed;
 }
 
 /** Stage the package's Resolver hook where pfSense loads it, whole: pfSense lints it and then require_once's it. */
@@ -17165,93 +17193,6 @@ function pfb_aliastables($mode) {
 }
 
 
-// #468: DNSBL python-integration cache for RAM-disk /var (use_mfs_tmpvar) installs. SEPARATE
-// from pfb_aliastables() on purpose — the IP-alias archive and the DNSBL archive have different
-// lifecycles. All file ops live in 'pfblockerng.sh dnsbl_cache' (one home, in shell). 'conf':
-// register the boot 'dnsbl_cache restore' earlyshellcmd (it stages the observer's files) when DNSBL is enabled AND /var is a RAM
-// disk; otherwise remove it and delete the archive an earlier version wrote. Nothing is archived since Core holds the DNSBL
-// snapshot outside /var (#4303).
-function pfb_dnsbl_cache($mode) {
-	global $pfb;
-
-	$earlyshellcmd = '/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache restore';
-
-	// $mode == 'conf'
-	// Reload config.xml to get any recent changes (parity with pfb_aliastables()).
-	config_read_file(FALSE, TRUE);
-
-	$msg = '';
-	$a_earlyshellcmd = config_get_path('system/earlyshellcmd', []);
-	$a_shellcmdsettings = config_get_path('installedpackages/shellcmdsettings/config', []);
-
-	// Register only while DNSBL or pfB-DNS is on AND /var is a RAM disk; else deregister.
-	$want = (($pfb['dnsbl'] === PfbToggle::On || pfb_dns_wanted()) && config_path_enabled('system', 'use_mfs_tmpvar'));
-
-	if ($want) {
-		// Add earlyshellcmd settings (distinct 'dnsbl_cache restore' string).
-		if (!empty($a_earlyshellcmd)) {
-			if (!preg_grep("/pfblockerng.sh dnsbl_cache restore/", $a_earlyshellcmd)) {
-				$a_earlyshellcmd[] = "{$earlyshellcmd}";
-				$msg = "\n** Adding DNSBL cache earlyshellcmd settings **\n";
-			}
-		} else {
-			$a_earlyshellcmd = "{$earlyshellcmd}";
-			$msg = "\n** Adding DNSBL cache earlyshellcmd settings **\n";
-		}
-
-		// Add shellcmd package settings
-		$found = FALSE;
-		if (!empty($a_shellcmdsettings)) {
-			foreach ($a_shellcmdsettings as $shellcmd) {
-				if (strpos($shellcmd['cmd'], 'pfblockerng.sh dnsbl_cache restore') !== FALSE) {
-					$found = TRUE;
-					break;
-				}
-			}
-		}
-
-		if (!$found) {
-			$add = array(	'cmd'		=> $earlyshellcmd,
-					'cmdtype'	=> 'earlyshellcmd',
-					'description'	=> 'pfBlockerNG DNSBL cache earlyshellcmd. DO NOT EDIT/DELETE!');
-
-			$a_shellcmdsettings[] = $add;
-			$msg .= "\n** Adding DNSBL cache shellcmd package settings **\n";
-		}
-	}
-	else {
-		// Remove DNSBL cache archive (both .zst and .bz2) if found
-		unlink_if_exists("{$pfb['dnsblarchive']}.zst");
-		unlink_if_exists("{$pfb['dnsblarchive']}.bz2");
-
-		// Remove earlyshellcmd settings
-		if (!empty($a_earlyshellcmd)) {
-			if (preg_grep("/pfblockerng.sh dnsbl_cache restore/", $a_earlyshellcmd)) {
-				$a_earlyshellcmd = preg_grep("/pfblockerng.sh dnsbl_cache restore/", $a_earlyshellcmd, PREG_GREP_INVERT);
-				$msg = "\n** Removing DNSBL cache earlyshellcmd settings **\n";
-			}
-		}
-
-		// Remove shellcmd package settings
-		if (!empty($a_shellcmdsettings)) {
-			foreach ($a_shellcmdsettings as $key => $shellcmd) {
-				if (strpos($shellcmd['cmd'], 'pfblockerng.sh dnsbl_cache restore') !== FALSE) {
-					unset($a_shellcmdsettings[$key]);
-					$msg .= "\n** Removing DNSBL cache shellcmd package settings **\n";
-				}
-			}
-		}
-	}
-
-	if (!empty($msg)) {
-		pfb_logger("{$msg}", 1);
-		config_set_path('system/earlyshellcmd', $a_earlyshellcmd);
-		config_set_path('installedpackages/shellcmdsettings/config', $a_shellcmdsettings);
-		write_config('pfBlockerNG: saving DNSBL cache earlyshellcmd');
-	}
-}
-
-
 /** @return list<string> the interfaces of the loaded pfB rules */
 function pfb_rule_interfaces(): array {
 	global $pfb;
@@ -18929,8 +18870,7 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	update_status(pfb_schedule_dispatch_begin(PFB_INSTALL_FEED_PASS_WAIT, $pfb_dispatch_contended)
 		? " done.\n" : " lock not taken; continuing anyway.\n");
 
-	// issue #3515: the proxy's certificate goes before the disable pass tears anything down (Core's stop already gave Unbound back as
-	// config.xml has it, issue #4303); a failed python-settings removal of an earlier pass stops the removal here, before any of that.
+	// issue #3515: the proxy's certificate goes before the disable pass tears anything down; a failed python-settings removal of an earlier pass stops the removal here, before any of that.
 	if (!pfb_dns_proxy_deinstall()) {
 		return pfb_package_removal_stopped();
 	}

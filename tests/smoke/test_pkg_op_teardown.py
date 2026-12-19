@@ -87,8 +87,8 @@ def _marker_exists(vm: SmokeVM) -> bool:
     return probe.stdout.strip() == "YES"
 
 
-def _enable_dnsbl(vm: SmokeVM) -> None:
-    """Set the DNSBL master enable chain (enable_cb + pfb_dnsbl) in config.xml.
+def _enable_dnsbl(vm: SmokeVM, *, dnsbl: bool = True) -> None:
+    """Set the DNSBL master enable chain (enable_cb + pfb_dnsbl) in config.xml; ``dnsbl`` False: all but DNSBL.
 
     ``h.inject`` writes the DNSBL LIST/settings config but not the two master switches;
     A reload then makes the block live. Mirrors the enable chain
@@ -101,7 +101,7 @@ def _enable_dnsbl(vm: SmokeVM) -> None:
         "$g['enable_cb'] = 'on';\n"
         f"config_set_path({h._php_str(h.CFG_GLOBAL)}, $g);\n"
         f"$s = config_get_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, array());\n"
-        "$s['pfb_dnsbl'] = 'on';\n"
+        f"$s['pfb_dnsbl'] = '{'on' if dnsbl else ''}';\n"
         f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, $s);\n"
         f"{h._pfb_dns_on_php()}"
         "write_config('pfBlockerNG #697 pkg-op smoke: enable DNSBL');\n"
@@ -257,4 +257,43 @@ def test_pkg_reinstall_keeps_live_delete_tears_down(repo_vm: SmokeVM) -> None:
         )
     finally:
         vm.ssh("/bin/sh", "-c", f"rm -f {_PENDING_MARKER}")
+        pkg_delete(vm)
+
+
+@pytest.mark.timeout(900)
+def test_pkg_delete_with_dnsbl_off_gives_unbound_port_53_back(repo_vm: SmokeVM) -> None:
+    """Removing the package gives the DNS Resolver port 53 back with DNSBL off too (#4672).
+
+    pfSense stops Core before the removal's disable pass, while pfB-DNS is still on, so that stop holds Unbound aside.
+    With DNSBL on the pass restarts Unbound anyway; with it off nothing else does.
+
+    Given the package installed, pfB-DNS on and DNSBL off, and Unbound on loopback behind pfB-DNS,
+    When ``pkg delete`` removes the package,
+    Then the firewall's port 53 answers (Unbound, whose config has no clause of ours), and no notice says that pfB-DNS
+      is stopped.
+    """
+    vm = repo_vm
+    pfsense_prio = repo_priority(vm, NETGATE_REPO_NAME)
+    aside = f"grep -q '^# pfBlockerNG DNS proxy' {h.UNBOUND_CONF}"
+    try:
+        pkg_delete(vm)
+        write_repo_conf(vm, OURS_REPO_DIR, ours_priority=pfsense_prio + 100)
+        pkg_update(vm)
+        pkg_install_from_repo(vm)
+        _enable_dnsbl(vm, dnsbl=False)
+        h.reload(vm, "update")
+        h.wait_until(lambda: vm.ssh(aside).returncode == 0, timeout=120.0, what="Unbound moved behind pfB-DNS")
+        given = h.dns_probe(vm, "localhost", "A")
+        assert given.rcode != "UNKNOWN", "GIVEN: pfB-DNS does not answer on port 53"
+
+        pkg_delete_capture(vm)
+
+        assert pkg_installed_version(vm) is None, "`pkg delete` did not remove the package"
+        h.wait_unbound_ready(vm)
+        after = h.dns_probe(vm, "localhost", "A")
+        assert after.rcode != "UNKNOWN", "AFTER `pkg delete`: nothing answers on port 53"
+        assert vm.ssh(aside).returncode != 0, "AFTER `pkg delete`: unbound.conf still has pfB-DNS's clause"
+        notices = h._php_read_scalar(vm, "", "json_encode(array_column(get_notices() ?: array(), 'id'))")
+        assert "pfB-DNS stopped" not in notices, f"AFTER `pkg delete`: a notice still stands: {notices}"
+    finally:
         pkg_delete(vm)

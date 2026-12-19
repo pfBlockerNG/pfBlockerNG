@@ -1,12 +1,9 @@
 """Issue #468 — DNSBL survives a RAM-disk /var reboot (python integration re-staged).
 
 On a RAM-disk /var (``use_mfs_tmpvar``) a reboot wipes ``/var/unbound``, so DNSBL
-came up dead after every reboot. The fix adds a DEDICATED DNSBL cache, independent
-of the IP-alias archive: ``pfb_dnsbl_cache('save')`` archives the generated python
-integration (``/var/unbound/pfb_unbound*`` + ``pfb_py_*``) whenever DNSBL actually
-changes, and a separate boot ``earlyshellcmd`` (``pfblockerng.sh dnsbl_cache
-restore``) untars it — pure file ops, no reload.
-Unbound's normal start then loads the restored files.
+came up dead after every reboot. Core keeps the DNSBL snapshot outside ``/var``
+(#4303), and the boot ``earlyshellcmd`` (``pfblockerng.sh dnsbl_cache restore``)
+puts the Resolver hook back (#4672) — pure file ops, no reload.
 
 REPRODUCE-FIRST: assert the domain sinkholes BEFORE the reboot, then require it to
 still sinkhole AFTER a RAM-disk reboot, with NO manual update. Verified RED on pre-fix code.

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
@@ -104,5 +105,59 @@ func TestANewOutpostGivesBackAnUnboundTheHookMovedAtBoot(t *testing.T) {
 				t.Errorf("Unbound calls %v, want %v", got, c.want)
 			}
 		})
+	}
+}
+
+// Scenario (#4672): the settings job fails once while pfSense's regeneration has Unbound on its port. The same unbound.conf is asked about
+// again, as no other regeneration may come.
+func TestAFailedRetakeIsAskedAgain(t *testing.T) {
+	p := &fakePlatform{mode: "unbound", port: freePort(t), keep: true}
+	l := newTestListeners(t, p)
+	write := confOf(t, l, movedConf)
+	askHeld(t, l, link.ListenersUp)
+	askHeld(t, l, link.ListenersDown)
+	before := len(p.unboundCalls())
+
+	p.noStart = 1
+	write(unmovedConf)
+	for range 4 {
+		l.recheck()
+	}
+
+	if got := p.unboundCalls()[before:]; !slices.Equal(got, []string{"start:free", "start:free"}) {
+		t.Errorf("Unbound calls %v, want the failed start and one more", got)
+	}
+}
+
+// Scenario (#4672): the move was refused, so Unbound was given back; the admin corrects the Resolver, which the hook then moves, and turns
+// pfB-DNS off before Core asked again. The Outpost sees in unbound.conf that Unbound is aside and gives it back.
+func TestAnUnboundTheHookMovedAfterARefusalIsGivenBack(t *testing.T) {
+	p := &fakePlatform{mode: "unbound", port: freePort(t), noMove: "the Custom Options hold a port: line"}
+	l := newTestListeners(t, p)
+	write := confOf(t, l, unmovedConf)
+	askHeld(t, l, link.ListenersUp)
+
+	write(movedConf)
+	askHeld(t, l, link.ListenersDown)
+
+	if got := p.unboundCalls(); !slices.Equal(got, []string{"move:bound", "start:free", "start:free"}) {
+		t.Errorf("Unbound calls %v, want it given back once more", got)
+	}
+}
+
+// Scenario (#4986): a job is judged for safe mode while Unbound is being moved, which can take half a minute: it does not wait for it.
+func TestAJobIsNotHeldUpByAnUnboundMove(t *testing.T) {
+	l := newTestListeners(t, &fakePlatform{mode: "unbound", port: freePort(t)})
+	l.mu.Lock() // as run() holds it over the settings job
+	defer l.mu.Unlock()
+	done := make(chan bool, 1)
+	go func() { done <- l.inSafeMode() }()
+	select {
+	case safe := <-done:
+		if safe {
+			t.Error("in safe mode, want not")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the safe-mode check waits for the listeners")
 	}
 }

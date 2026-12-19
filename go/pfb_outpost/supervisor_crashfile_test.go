@@ -17,10 +17,9 @@ func TestACoreThatKeepsExitingEndsInSafeModeThroughAnOutpostRestartUntilReset(t 
 	crashes := filepath.Join(dir, "crashes")
 	core := crashingCore(t, dir, 3)
 	p := &fakePlatform{mode: "standalone", port: freePort(t)}
-	l := newTestListeners(t, p)
 
-	outpost := func() func() {
-		return runSupervisor(t, &supervisor{core: core, pidfile: filepath.Join(dir, "core.pid"), logf: t.Logf, listeners: l, crashFile: crashes})
+	outpost := func() func() { // each a process of its own: nothing but the crash file outlives it
+		return runSupervisor(t, &supervisor{core: core, pidfile: filepath.Join(dir, "core.pid"), logf: t.Logf, listeners: newTestListeners(t, p), crashFile: crashes})
 	}
 	stop := outpost()
 	waitFor(t, func() bool { _, err := os.Stat(filepath.Join(dir, "core.pid")); return starts(dir) == 3 && err == nil })

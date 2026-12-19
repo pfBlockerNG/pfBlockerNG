@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -52,10 +53,10 @@ type listeners struct {
 	refused  map[string]string
 	err      string      // the last reconcile that could not read its inputs
 	tookOver bool        // Unbound is stopped or moved for pfB-DNS, and not given back
-	unmoved  bool        // the last move was refused: Unbound answers on its port
+	unmoved  error       // why the last move was refused, so Unbound answers on its port; nil: it was not
 	seen     os.FileInfo // conf as recheck last judged it; nil: not yet
 	closed   bool        // the Outpost stopped: a reconcile still running binds and stops nothing
-	safe     bool        // safe mode: Core runs pfB-DNS alone, so SPOA is not bound
+	safe     atomic.Bool // safe mode: Core runs pfB-DNS alone, so SPOA is not bound
 
 	runMu   sync.Mutex // running, next
 	running bool
@@ -235,17 +236,12 @@ func (l *listeners) undoUp(gen uint64) {
 // safeMode is crash-loop safe mode from now on: the SPOA socket goes, so that HAProxy is refused at once, and only the jobs pfB-DNS
 // needs run (serveJobs).
 func (l *listeners) safeMode() {
-	l.mu.Lock()
-	l.safe = true
-	l.mu.Unlock()
+	l.safe.Store(true)
 	l.reconcile()
 }
 
-func (l *listeners) inSafeMode() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.safe
-}
+// inSafeMode takes no lock: a job is judged by it while Unbound is being moved.
+func (l *listeners) inSafeMode() bool { return l.safe.Load() }
 
 // coreGone is Core's exit: its gateway serves no more.
 func (l *listeners) coreGone() {
@@ -318,7 +314,6 @@ func (l *listeners) run() {
 	}
 	l.err = ""
 	var plan *dnslisten.Plan
-	var unmoved error // why the Resolver keeps its port: every DNS listener is refused with it
 	if dns {
 		plan, _ = dnslisten.PlanOf(dnslisten.Inputs{PfbDNS: in.PfbDNS, On: in.On, Enabled: in.Enabled}, &in.Facts) // Core logs the warnings: it derives the same plan
 		if plan != nil {
@@ -331,23 +326,23 @@ func (l *listeners) run() {
 			// while Unbound holds it is bound once Unbound is out of the way, below. After a refused move Unbound answers: a socket beside
 			// it would take queries from it.
 			for _, w := range l.wants(plan, "") {
-				if key := w.Key(); !l.unmoved && (w.Kind == "udp" || w.Kind == "tcp") && l.held[key] == nil {
+				if key := w.Key(); l.unmoved == nil && (w.Kind == "udp" || w.Kind == "tcp") && l.held[key] == nil {
 					if f, err := w.Open(); err == nil {
 						l.held[key] = f
 					}
 				}
 			}
+			l.unmoved = nil
 			if plan.Standalone {
 				_, _ = l.unbound("stop")
-			} else if _, unmoved = l.unbound("move"); unmoved != nil {
-				l.release()
+			} else if _, l.unmoved = l.unbound("move"); l.unmoved != nil {
+				l.release() // every DNS listener is refused with the reason, below
 			}
-			l.unmoved = unmoved != nil
 		} else {
 			l.release()
 		}
 	}
-	if l.safe {
+	if l.safe.Load() {
 		in.SPOA = ""
 	}
 	wants := l.wants(plan, in.SPOA)
@@ -368,7 +363,7 @@ func (l *listeners) run() {
 			continue
 		}
 		var f *os.File
-		err := unmoved
+		err := l.unmoved
 		if err == nil || isSPOA(key) {
 			f, err = w.Open()
 		}
@@ -402,11 +397,15 @@ func (l *listeners) release() {
 			delete(l.refused, key)
 		}
 	}
-	if !l.tookOver {
+	if !l.tookOver && !l.aside() { // aside: the hook moved it after a refused move gave it back
 		return
 	}
-	if held, err := l.unbound("start"); err == nil && !held {
-		l.tookOver = false
+	held, err := l.unbound("start")
+	l.tookOver = held || err != nil
+	if err != nil {
+		l.seen = nil // recheck judges this unbound.conf again
+	}
+	if !l.tookOver {
 		_ = os.Remove(l.taken)
 	}
 }

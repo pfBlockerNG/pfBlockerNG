@@ -85,10 +85,6 @@ function pfb_apply_settings(): array {
 	// Call function for Ramdisk processes.
 	pfb_aliastables('conf');
 
-	// #468: keep the DNSBL RAM-disk restore earlyshellcmd in sync with DNSBL state
-	// (registered iff DNSBL enabled AND use_mfs_tmpvar; removed + archive deleted else).
-	pfb_dnsbl_cache('conf');
-
 	// If table limit not defined, set default to 2M
 	if (empty(config_get_path('system/maximumtableentries'))) {
 		config_set_path('system/maximumtableentries', '2000000');

@@ -48,6 +48,17 @@ final class DnsResolverTakeoverTest extends TestCase
 		};
 	}
 
+	/** A Standalone pfB-DNS with a server of its own and the Resolver disabled: it serves port 53 with no Unbound at all. */
+	private function standaloneWithoutTheResolver(): void
+	{
+		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		PfbConfig::write('dns/pfb_dns_servers', 'custom');
+		PfbConfig::write('dns/pfb_dns_custom_servers', pfb_dns_custom_rows_stored([['transport' => 'normal', 'host' => '', 'address' => '192.0.2.53', 'descr' => '']]));
+		config_del_path('unbound/enable');
+		$GLOBALS['pfb_test_service_running']['unbound'] = FALSE;
+		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'premise: pfB-DNS serves');
+	}
+
 	protected function tearDown(): void
 	{
 		[$GLOBALS['config'], $GLOBALS['pfb'], $GLOBALS['pfb_test_interface_ip'], $GLOBALS['pfb_test_service_running']] = $this->saved;
@@ -195,5 +206,120 @@ final class DnsResolverTakeoverTest extends TestCase
 
 		$this->assertCount(1, $GLOBALS['pfb_test_unbound_configure_calls'], 'the move alone');
 		$this->assertStringContainsString(self::MARKER, (string) file_get_contents("{$this->dir}/unbound.conf"));
+	}
+
+	public function testADisabledResolverKeepsTheHookForWhenItIsEnabledAgain(): void
+	{
+		// Given pfB-DNS on and an apply while the Resolver is disabled
+		config_del_path('unbound/enable');
+		config_set_path('unbound/python_script', '');
+		pfb_dns_resolver_hook_set();
+		$this->assertNull(pfb_dns_resolver_takeover(), 'nothing is moved while the Resolver is disabled');
+
+		// When the admin enables it in Services > DNS Resolver, which runs no code of pfBlockerNG's but the hook
+		config_set_path('unbound/enable', '');
+
+		// Then that regeneration moves it
+		$this->assertFileExists("{$this->dir}/pfb_core_include.inc");
+		$this->assertNotNull(pfb_dns_resolver_takeover());
+	}
+
+	public function testEveryBootPutsTheHookBackBeforeUnboundStartsWhilePfbDnsIsOn(): void
+	{
+		// Given /var on disk, as a RAM disk turned on later empties /var/unbound at the very next boot, and the admin's own command
+		$restore = '/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache restore';
+		config_set_path('system/earlyshellcmd', ['/usr/local/bin/other']);
+
+		// When the hook is named, as each save that turns pfB-DNS on does
+		$this->assertTrue(pfb_dns_resolver_hook_set());
+
+		// Then the boot restores it, registered once, and a second call has nothing to write
+		$this->assertSame(['/usr/local/bin/other', $restore], config_get_path('system/earlyshellcmd'));
+		$this->assertSame([$restore], array_column(config_get_path('installedpackages/shellcmdsettings/config'), 'cmd'));
+		$this->assertFalse(pfb_dns_resolver_hook_set());
+
+		// And it goes with pfB-DNS
+		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::Off);
+		$this->assertTrue(pfb_dns_resolver_hook_set());
+		$this->assertSame(['/usr/local/bin/other'], config_get_path('system/earlyshellcmd'));
+		$this->assertSame([], config_get_path('installedpackages/shellcmdsettings/config'));
+	}
+
+	public function testAStoppedStandaloneWithTheResolverDisabledLeavesTheNoticeToo(): void
+	{
+		$this->standaloneWithoutTheResolver();
+
+		pfb_core_stopped();
+		$this->assertSame([PFB_DNS_STOPPED_NOTICE], $this->notices());
+
+		// And a save while it is stopped changes nothing about that; turning pfB-DNS off closes it
+		$down = static fn(): array => ['status' => 0, 'body' => NULL, 'error' => 'no socket'];
+		pfb_core_settings_changed($down, TRUE);
+		$this->assertSame([PFB_DNS_STOPPED_NOTICE], $this->notices());
+		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::Off);
+		pfb_core_settings_changed($down, TRUE);
+		$this->assertSame([], $this->notices());
+	}
+
+	public function testAnUnmovedConfIsRegeneratedAlsoWhileUnboundIsNotUpYet(): void
+	{
+		// Given a later regeneration of one PHP process, which the hook did not see, with its Unbound about to start
+		file_put_contents("{$this->dir}/unbound.conf", "server:\n");
+		$GLOBALS['pfb_test_service_running']['unbound'] = FALSE;
+
+		$this->assertNull(pfb_core_unbound('start', $held));
+
+		$this->assertTrue($held);
+		$this->assertStringContainsString(self::MARKER, (string) file_get_contents("{$this->dir}/unbound.conf"));
+	}
+
+	public function testRemovingThePackageGivesUnboundItsPortBack(): void
+	{
+		// Given pfSense's removal, which stops the service while pfB-DNS is still on, and then the disable pass with DNSBL off, which
+		// regenerates nothing
+		pfb_core_unbound('move');
+		pfb_core_stopped();
+		$this->assertCount(1, $this->notices(), 'premise: the service stopped with pfB-DNS on');
+		$GLOBALS['pfb']['dns_proxy_cert'] = "{$this->dir}/tls.pem";
+		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
+		pfb_dns_resolver_hook_set();
+
+		$this->assertTrue(pfb_dns_proxy_deinstall());
+
+		$this->assertStringNotContainsString(self::MARKER, (string) file_get_contents("{$this->dir}/unbound.conf"));
+		$this->assertSame([], $this->notices());
+	}
+
+	/** @return array<string, array{0: callable(): mixed}> */
+	public static function staleBootCommands(): array
+	{
+		return ['pfB-DNS off' => [static fn() => PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::Off)],
+			'pfBlockerNG off' => [static fn() => PfbConfig::writeSystem('gen/enable_cb', PfbToggle::Off)],
+			'DNSBL on alone, as an earlier version registered it' => [static function (): void {
+				PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::Off);
+				PfbConfig::writeSystem('dnsbl/pfb_dnsbl', PfbToggle::On);
+			}]];
+	}
+
+	#[DataProvider('staleBootCommands')]
+	public function testTheBootCommandOfAnEarlierVersionGoesWhilePfbDnsIsOff(callable $off): void
+	{
+		config_set_path('system/use_mfs_tmpvar', '');
+		config_set_path('system/earlyshellcmd', ['/usr/local/bin/other', '/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache restore']);
+		$off();
+
+		$this->assertTrue(pfb_dns_resolver_hook_set());
+
+		$this->assertSame(['/usr/local/bin/other'], config_get_path('system/earlyshellcmd'));
+	}
+
+	public function testTheInstallNamesTheHookBeforeItStartsCore(): void
+	{
+		// An upgrade's removal pass may have cleared the name; the new Core asks for the move at once, and the next boot needs it
+		$install = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
+		$named = strpos($install, "\npfb_dns_resolver_hook_write();");
+		$this->assertNotFalse($named);
+		$this->assertGreaterThan($named, strpos($install, "mwexec(PFB_DNS_PROXY_RCFILE . ' restart')"));
+		$this->assertGreaterThan($named, strpos($install, "restart_service('pfb_core')"));
 	}
 }

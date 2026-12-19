@@ -1747,8 +1747,19 @@ class BootProbe:
     pids: tuple[str, str]  # Core, supervisor: the same in every sample from `listening` to the end
 
 
-def _probe_log_of_this_boot(log: str, boot: int) -> tuple[list[ProbeRow], str]:
-    """The probe's rows and their digest, once it is sure that the probe ran in this boot and ended by itself."""
+@dataclass(frozen=True)
+class ProbeLog:
+    """The probe's rows, its query and its state rows, each row's place in the log (by id), and the digest to report."""
+
+    rows: list[ProbeRow]
+    queries: list[ProbeRow]
+    states: list[ProbeRow]
+    position: dict[int, int]
+    digest: str
+
+
+def _probe_log_of_this_boot(log: str, boot: int) -> ProbeLog:
+    """The probe's log, once it is sure that the probe ran in this boot and ended by itself."""
     rows = _probe_rows(log)
     assert rows and rows[0][2] == "start", f"the early-boot probe never started; its log:\n{log}"
     digest = _digest(rows)
@@ -1756,7 +1767,13 @@ def _probe_log_of_this_boot(log: str, boot: int) -> tuple[list[ProbeRow], str]:
         f"records of another boot (this one began at {boot}):\n{digest}"
     )
     assert rows[-1][2] == "end", f"STUCK/ENVIRONMENT: the early-boot probe did not finish (it was killed?):\n{digest}"
-    return rows, digest
+    return ProbeLog(
+        rows=rows,
+        queries=[row for row in rows if row[2] == "query"],
+        states=[row for row in rows if row[2] == "state"],
+        position={id(row): at for at, row in enumerate(rows)},
+        digest=digest,
+    )
 
 
 def _judge_boot_probe(log: str, *, boot: int, listed_address: str, upstream_address: str) -> BootProbe:
@@ -1768,10 +1785,8 @@ def _judge_boot_probe(log: str, *, boot: int, listed_address: str, upstream_addr
     listening) comes before every answer that may have been given after it. No epoch and no other clock decides an
     order.
     """
-    rows, digest = _probe_log_of_this_boot(log, boot)
-    position = {id(row): at for at, row in enumerate(rows)}
-    queries = [row for row in rows if row[2] == "query"]
-    states = [row for row in rows if row[2] == "state"]
+    probe = _probe_log_of_this_boot(log, boot)
+    rows, queries, states, position, digest = probe.rows, probe.queries, probe.states, probe.position, probe.digest
 
     heard = next((i for i, row in enumerate(states) if row[3].get("listening") == "1"), None)
     early = [
@@ -1849,10 +1864,8 @@ def _judge_boot_probe(log: str, *, boot: int, listed_address: str, upstream_addr
 
 def _judge_refused_boot(log: str, *, boot: int, upstream_address: str) -> None:
     """Raise AssertionError unless Unbound answered port 53 from before the package stage on, but for one query."""
-    rows, digest = _probe_log_of_this_boot(log, boot)
-    position = {id(row): at for at, row in enumerate(rows)}
-    queries = [row for row in rows if row[2] == "query"]
-    states = [row for row in rows if row[2] == "state"]
+    probe = _probe_log_of_this_boot(log, boot)
+    queries, states, position, digest = probe.queries, probe.states, probe.position, probe.digest
 
     def answered(row: ProbeRow) -> bool:
         return all(_answered(row[3].get(key, ""), upstream_address) for key in ("listed", "answer"))
@@ -1951,9 +1964,9 @@ def test_after_a_reboot_port_53_is_silent_until_pfb_dns_serves(
     pfSense starts Unbound in rc.bootup, the packages later. The Resolver hook puts that first Unbound on loopback and
     starts Core, so nothing but pfB-DNS ever answers port 53.
 
-    Given pfB-DNS on, with DNSBL on or off, applied, `/var` on disk or on a RAM disk (where the early shell command
-      puts the hook back), and a bounded probe in /etc/rc.custom_boot_early that asks 127.0.0.1:53 from early boot for
-      a listed name and for a fresh allowed name (the upstream is a stub on the host),
+    Given pfB-DNS on, with DNSBL on or off, applied, `/var` on disk or just switched to a RAM disk (where the early
+      shell command puts the hook back), and a bounded probe in /etc/rc.custom_boot_early that asks 127.0.0.1:53 from
+      early boot for a listed name and for a fresh allowed name (the upstream is a stub on the host),
     When the firewall reboots,
     Then no query is answered before pfB-DNS holds 127.0.0.1:53, and the listed name never gets another answer than
       pfB-DNS's own (the DNSBL's null address, or the upstream's with DNSBL off);
@@ -1968,12 +1981,13 @@ def test_after_a_reboot_port_53_is_silent_until_pfb_dns_serves(
     expected = h.NULL_IP4 if dnsbl_on else STUB_DNS_A
     _set_dnsbl(vm, dnsbl_on)
     try:
+        _apply(vm)
+        if dnsbl_on:
+            _wait_proxy_serves(rig)
+        else:
+            _wait_forwards(rig, rig.names.dnsbl_off_client)
+        # no Update after the switch to a RAM disk: the boot that makes /var one is the first without the staged hook
         with _ramdisk_var(rig) if ramdisk else contextlib.nullcontext():
-            _apply(vm)
-            if dnsbl_on:
-                _wait_proxy_serves(rig)
-            else:
-                _wait_forwards(rig, rig.names.dnsbl_off_client)
             log, boot, events = _reboot_under_probe(rig)
             probe = _judge_boot_probe(log, boot=boot, listed_address=expected, upstream_address=STUB_DNS_A)
             state = _capture(vm)

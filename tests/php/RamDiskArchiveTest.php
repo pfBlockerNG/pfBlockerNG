@@ -14,7 +14,6 @@ use PHPUnit\Framework\TestCase;
  * The sandbox takes pfB-DNS's manifest at the shipped path moved under its own chroot.
  */
 #[CoversFunction('pfb_aliastables')]
-#[CoversFunction('pfb_dnsbl_cache')]
 #[CoversFunction('pfb_core_service')]
 final class RamDiskArchiveTest extends TestCase
 {
@@ -266,14 +265,6 @@ final class RamDiskArchiveTest extends TestCase
 		return ['zst' => ['zst'], 'bz2' => ['bz2']];
 	}
 
-	public static function noManifestProvider(): array
-	{
-		return [
-			'DNSBL on, never built' => [TRUE, FALSE],
-			'pfB-DNS only' => [FALSE, TRUE],
-		];
-	}
-
 	public function testAnUnchangedPassWritesTheMissingAliastablesArchive(): void
 	{
 		// Given a RAM-disk /var with an IP aliastable file and no archive yet
@@ -319,54 +310,6 @@ final class RamDiskArchiveTest extends TestCase
 
 		// Then no aliastables archive is written
 		$this->assertNull($this->archive($this->aliasBase), 'a disk /var writes no aliastables archive');
-	}
-
-	/**
-	 * issue #3977: on the Core input pfB-DNS writes its cache folder on its own poll, with no lock the save shares, so only
-	 * pfB-DNS's stop (pfb_dns_proxy, DnsProxyStopArchiveTest), with pfB-DNS stopped, writes the DNSBL archive. A pass's 'conf'
-	 * step only registers the boot's restore.
-	 */
-	public function testAPassLeavesTheMissingDnsblArchiveToPfbDnsStop(): void
-	{
-		// Given a RAM-disk /var with pfB-DNS's manifest and no archive yet
-		$this->ramDisk();
-		$this->manifest();
-		$this->assertNull($this->archive($this->dnsblBase), 'precondition: no DNSBL archive');
-
-		// When the every-pass 'conf' step runs
-		pfb_dnsbl_cache('conf');
-
-		// Then no archive is written while pfB-DNS may be writing the folder
-		$this->assertNull($this->archive($this->dnsblBase), 'a pass must not archive the folder pfB-DNS writes');
-	}
-
-	#[DataProvider('noManifestProvider')]
-	public function testNoDnsblArchiveWithoutAManifest(bool $dnsbl, bool $pfbDns): void
-	{
-		// Given a RAM-disk /var, DNSBL or pfB-DNS wanted, a generated status file that a save would archive, and no manifest
-		$this->ramDisk();
-		$GLOBALS['pfb']['dnsbl'] = $dnsbl ? PfbToggle::On : PfbToggle::Off;
-		$GLOBALS['pfb']['pfb_dns'] = $pfbDns ? PfbToggle::On : PfbToggle::Off;
-		$this->assertNotFalse(file_put_contents("{$this->dir}/unbound/pfb_py_status.json", '{}'), 'failed to write pfb_py_status.json');
-		$this->assertFileDoesNotExist("{$this->dir}/unbound/pfb_dns/pfb_py_sources.json", 'precondition: no manifest');
-
-		// When the every-pass 'conf' step runs
-		pfb_dnsbl_cache('conf');
-
-		// Then no DNSBL archive is written
-		$this->assertNull($this->archive($this->dnsblBase), 'a cache without a manifest restores no DNSBL');
-	}
-
-	public function testADiskVarNeverWritesTheDnsblArchive(): void
-	{
-		// Given a disk /var (no RAM-disk flag) with a DNSBL manifest
-		$this->manifest();
-
-		// When the 'conf' step runs
-		pfb_dnsbl_cache('conf');
-
-		// Then no DNSBL archive is written
-		$this->assertNull($this->archive($this->dnsblBase), 'a disk /var writes no DNSBL archive');
 	}
 
 	public function testTheRcStopEntryPointWritesTheAliastablesArchive(): void

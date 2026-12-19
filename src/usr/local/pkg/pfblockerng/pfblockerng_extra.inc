@@ -6250,7 +6250,7 @@ function pfb_outpost_report($out, array $report): bool
  *
  * @param resource $out
  * @param array<string, callable> $seams test seams, each replacing a step that reaches the host: `dns` (pfb_apply_dns()),
- *   `unbound` (pfb_update_unbound()), `cache` (pfb_dnsbl_cache()), `fetch` (pfb_outpost_fetch()) and `report` (the last result line, pfb_outpost_report())
+ *   `unbound` (pfb_update_unbound()), `fetch` (pfb_outpost_fetch()) and `report` (the last result line, pfb_outpost_report())
  */
 function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $seams = []): int
 {

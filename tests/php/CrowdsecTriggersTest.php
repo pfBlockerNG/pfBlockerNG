@@ -53,7 +53,7 @@ final class CrowdsecTriggersTest extends TestCase
 		$this->assertTrue(mkdir($this->dir, 0700, TRUE));
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb'] = [
-			'dbdir'           => $this->dir, 'outpostdir' => $this->dir,
+			'dbdir'           => $this->dir, 'outpostdir' => $this->dir, 'dnsbldir' => $this->dir,
 			'log'             => "{$this->dir}/pfblockerng.log", 'errlog' => "{$this->dir}/error.log", 'runlog' => "{$this->dir}/run.log",
 			'pending_marker'  => "{$this->dir}/pfb_pending_changes",
 			'crowdsec_rules_mark'  => "{$this->dir}/crowdsec_rules.on",

@@ -112,7 +112,7 @@ trait DnsProxyRcSandboxTrait
 			exit 1
 			;;
 		grep)
-			# the stop's look for the boot's archive restore in config.xml (pfb_dnsbl_cache('conf') registers it): GATE_RESTORE answers
+			# the stop's look for the boot's restore in config.xml (pfb_dns_resolver_hook_boot() registers it): GATE_RESTORE answers
 			{ [ "$#" -eq 4 ] && [ "$1" = -q ] && [ "$2" = -F ] && [ "$3" = 'pfblockerng.sh dnsbl_cache restore' ] && [ "$4" = /cf/conf/config.xml ]; } ||
 				{ ev bad-grep; exit 2; }
 			[ -n "$GATE_RESTORE" ]

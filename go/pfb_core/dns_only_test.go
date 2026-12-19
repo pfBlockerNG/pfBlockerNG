@@ -75,20 +75,6 @@ func TestDNSOnlyModeFollowsTheSettingsAndRefusesEveryOtherChange(t *testing.T) {
 	waitFor(t, func() bool { return h.dnsStatus().Outcome.State == "stopped" })
 }
 
-// The SPOA socket an Outpost still hands over is closed: HAProxy must be refused at once, not left waiting on a socket nobody reads.
-func TestDNSOnlyModeClosesASPOASocketItIsHanded(t *testing.T) {
-	o := &outpostListeners{logf: t.Logf}
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer w.Close()
-	o.spoa.use("127.0.0.1:9", r, "")
-	if _, err := r.Stat(); err == nil {
-		t.Error("the socket is still open")
-	}
-}
-
 func TestDNSOnlyModeNeedsPfbDNS(t *testing.T) {
 	var stderr strings.Builder
 	if code := run(t.Context(), []string{"--socket", "/nonexistent/s", "--state-dir", "/nonexistent/d", "--dns-only"}, &stderr); code != 2 ||

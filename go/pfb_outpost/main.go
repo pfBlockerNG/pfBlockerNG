@@ -194,8 +194,6 @@ type supervisor struct {
 
 	jobsMu sync.Mutex
 	jobs   map[*net.UnixConn]bool // the Outpost's ends of the job links still served: Cores' and their workers'
-
-	dnsOnly bool // safe mode: Core runs pfB-DNS alone
 }
 
 // run keeps Core running until ctx ends, then stops it, or until Core spends its crash budget: then safe mode.
@@ -233,7 +231,6 @@ func (s *supervisor) safe(ctx context.Context, c crashes) {
 		"pfB-DNS keeps filtering with the DNSBL on disk. No Update, firewall or settings change, hook, CrowdSec or HAProxy check runs. "+
 		"Reset safe mode in Firewall > pfBlockerNG > General.",
 		len(c.Exits), int(crashWindow.Minutes()), time.Unix(c.Safe, 0).Format(time.DateTime), c.Last)
-	s.dnsOnly = true
 	s.listeners.safeMode()
 	s.jobsMu.Lock()
 	for l := range s.jobs {
@@ -248,7 +245,7 @@ func (s *supervisor) safe(ctx context.Context, c crashes) {
 		if ctx.Err() != nil {
 			return
 		}
-		if was := again.Safe; again.exited(time.Now(), why) && was == 0 {
+		if again.Safe == 0 && again.exited(time.Now(), why) {
 			text = fmt.Sprintf("The pfBlockerNG service keeps stopping in safe mode too, so DNS may not answer while pfB-DNS is enabled. Last exit: %s. "+
 				"Reset safe mode in Firewall > pfBlockerNG > General, or turn pfB-DNS off in Firewall > pfBlockerNG > DNS.", why)
 			s.logf("safe mode: %s", text)
@@ -308,7 +305,7 @@ func (s *supervisor) once(ctx context.Context) string {
 		s.jobsMu.Unlock()
 	}()
 	args := []string{"--link-fd", "3", "--jobs-fd", "4"}
-	if s.dnsOnly {
+	if s.listeners.inSafeMode() {
 		args = append(args, "--dns-only")
 	}
 	cmd := exec.Command(s.core, append(args, s.args...)...)
