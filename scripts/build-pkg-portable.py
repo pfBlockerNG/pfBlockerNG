@@ -1066,7 +1066,12 @@ _GO_TARGETS = {"amd64": "freebsd-amd64", "aarch64": "freebsd-arm64"}
 
 
 def _run_pfb_dns_helper(
-    source_tree: Path, out_dir: Path, freebsd_major: str, modules_txt: Path | None = None, target: str | None = None
+    source_tree: Path,
+    out_dir: Path,
+    freebsd_major: str,
+    pkgversion: str,
+    modules_txt: Path | None = None,
+    target: str | None = None,
 ) -> dict[str, Any]:
     """Run this checkout's build-pfb-dns.py (never the source's) on the acquired source; returns its record."""
     argv = [
@@ -1075,6 +1080,7 @@ def _run_pfb_dns_helper(
         "--source-root", str(source_tree),
         "--out-dir", str(out_dir),
         "--freebsd-major", freebsd_major,
+        "--package-version", pkgversion,
     ]  # fmt: skip
     if modules_txt is not None:
         argv += ["--modules-txt", str(modules_txt)]
@@ -1093,6 +1099,7 @@ def stage_pfb_dns(
     source_tree: Path | None,
     workdir: Path,
     freebsd_major: str,
+    pkgversion: str,
     target: str | None = None,
 ) -> None:
     """Cross-build the one Go module from the acquired source and stage its binaries under ``pkg_dir``.
@@ -1106,7 +1113,8 @@ def stage_pfb_dns(
     (a one-architecture nightly, #4322), only that binary is built and it lands at core/bin/pfb-core. The
     binaries are built here, never read from the source, so a tree that already carries a bin/ fails.
     A port that installs no pfblockerng package dir, or a legacy source without the Go module, gets none.
-    The leg's ``freebsd_major`` goes to the helper, which refuses a binary linked for a newer FreeBSD.
+    The leg's ``freebsd_major`` goes to the helper, which refuses a binary linked for a newer FreeBSD,
+    and ``pkgversion`` too, which pfb-core answers as its version (#4978).
     """
     core_bin = pkg_dir / _CORE_DIR / "bin"
     if core_bin.exists():
@@ -1116,7 +1124,7 @@ def stage_pfb_dns(
         )
     if source_tree is None or not pkg_dir.is_dir():
         return
-    record = _run_pfb_dns_helper(source_tree, workdir, freebsd_major, target=target)
+    record = _run_pfb_dns_helper(source_tree, workdir, freebsd_major, pkgversion, target=target)
     for key in ("pfb_core", "pfb_outpost"):  # #4303: pfb-outpost, which owns the API socket and runs Core, beside it
         for built_target, built in record[key].items():
             recipe._cmd_install_script([built["path"], f"{core_bin if target else core_bin / built_target}/"])
@@ -1248,12 +1256,13 @@ def _refuse_committed_binaries(wrksrc: Path) -> None:
         )
 
 
-def run_do_build(mk: Makefile, source_tree: Path | None, freebsd_major: str) -> None:
+def run_do_build(mk: Makefile, source_tree: Path | None, freebsd_major: str, pkgversion: str) -> None:
     """Emulate the go recipe's `do-build`: build pfb-dns into its ${WRKDIR}/pfb-dns, as `make` would.
 
     The recipe runs the source's `build-pfb-dns.py --vendored` over GH_TUPLE's vendor tree; here the
     builder's own copy builds the same module from go.mod, and the shared checks (modules.txt, the
     leg's FreeBSD, the ELF facts) hold either way. The recipe's tuples must agree with modules.txt first.
+    pfb-core is given ``pkgversion``, which the recipe's own line does not pass yet (#4978).
     """
     out_dir, modules_txt = _parse_do_build(mk)
     _check_gh_tuple_parity(mk, modules_txt)
@@ -1262,7 +1271,7 @@ def run_do_build(mk: Makefile, source_tree: Path | None, freebsd_major: str) -> 
             f"this FreeBSD-ports recipe builds pfb-dns, but the source has no {_GO_MODULE}/go.mod "
             "(it predates the one Go module, #4303): rebase onto a commit that carries it"
         )
-    record = _run_pfb_dns_helper(source_tree, out_dir, freebsd_major, modules_txt)
+    record = _run_pfb_dns_helper(source_tree, out_dir, freebsd_major, pkgversion, modules_txt)
     if modules_txt is None and record.get("modules_txt_sha256") is not None:
         raise BuildError(
             "the source vendors modules, but the recipe's do-build names no --modules-txt: "
@@ -2135,7 +2144,7 @@ def run_build(args: argparse.Namespace) -> Build:
     source_tree = getattr(args, "_source_tree", None)
     if "do-build" in mk.recipes:
         _refuse_committed_binaries(Path(mk.get("WRKSRC")))
-        run_do_build(mk, source_tree, freebsd_major)
+        run_do_build(mk, source_tree, freebsd_major, pkgversion)
     if "do-install" not in mk.recipes:
         raise BuildError("port has no do-install target — unexpected for a pfSense pkg port")
     recipe.run("do-install")
@@ -2148,6 +2157,7 @@ def run_build(args: argparse.Namespace) -> Build:
             source_tree,
             workdir / "pfb-dns",
             freebsd_major,
+            pkgversion,
         )
 
     if project_record:
@@ -2311,9 +2321,8 @@ def run_packaging_build(args: argparse.Namespace) -> Build:
             recipe.modes[recipe._install_path(path)] = "0555"
     staged_share = stagedir / "usr/local/share" / portname
     recipe._apply_sed(staged_share / "info.xml", [f"s|%%PKGVERSION%%|{pkgversion}|"], "")
-    stage_pfb_dns(
-        recipe, stagedir / "usr/local" / _PKG_DIR, args._source_tree, workdir / "pfb-dns", major, _GO_TARGETS[cpu]
-    )
+    pkg_dir = stagedir / "usr/local" / _PKG_DIR
+    stage_pfb_dns(recipe, pkg_dir, args._source_tree, workdir / "pfb-dns", major, pkgversion, _GO_TARGETS[cpu])
     if project_record:
         _stamp_project_mtimes(stagedir, project_record)
 

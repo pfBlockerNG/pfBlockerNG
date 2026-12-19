@@ -3,7 +3,7 @@
 # FreeBSD architectures.
 #
 # usage: build-pfb-dns.py --source-root DIR --out-dir DIR --freebsd-major N [--go GO] [--vendored]
-#                         [--modules-txt FILE]
+#                         [--modules-txt FILE] [--package-version VERSION]
 #
 #   --source-root  a source tree holding go/go.mod (the one Go module, #4303, with its committed go.sum) and its
 #                  main package go/pfb_core (a go/go.mod without it exits 1). A tree
@@ -24,6 +24,9 @@
 #                  With --vendored and no vendor/modules.txt it is installed there; otherwise the
 #                  module's vendor/modules.txt must be byte-equal to it. Either way a mismatch
 #                  exits 1 before Go compiles anything.
+#   --package-version  the version of the package pfb-core ships in, without a leading "v" (#4978): linked into
+#                  pfb-core's main.packageVersion, which a source older than that variable ignores. Without it
+#                  pfb-core answers what Go recorded. A value that is not a package version exits 2.
 #   --freebsd-major  N, the FreeBSD major the binaries are built for (a CI leg's ABI, a port's
 #                  ${OSREL:R}). Required: the ELF checks below fail closed against it.
 #
@@ -81,6 +84,8 @@ _LEVELS = {"amd64": ("GOAMD64", "v1"), "arm64": ("GOARM64", "v8.0")}
 _KEPT_GO_ENV = frozenset(
     {"GOPATH", "GOMODCACHE", "GOCACHE", "GOTMPDIR", "GOPROXY", "GOSUMDB", "GONOSUMDB", "GOPRIVATE", "GONOPROXY"}
 )
+# What a package version is made of. Go splits -ldflags at spaces and quotes, so none may pass (#4978).
+_PACKAGE_VERSION = re.compile(r"[0-9][0-9A-Za-z.+_,]*")
 
 
 class BuildError(Exception):
@@ -221,14 +226,32 @@ def _settle_modules_txt(tree: Path, wanted: bytes | None, *, install: bool) -> s
 
 
 def _build_one(
-    go: str, tree: Path, package: str, dest: Path, target: str, goarch: str, machine: int, major: int, stamp: int
+    go: str,
+    tree: Path,
+    package: str,
+    dest: Path,
+    target: str,
+    goarch: str,
+    machine: int,
+    major: int,
+    stamp: int,
+    ldflags: str,
 ) -> dict[str, object]:
-    """Build the main package ``package`` of the module at ``tree`` into ``dest`` for one target, check the output,
-    and describe it."""
+    """Build the main package ``package`` of the module at ``tree`` into ``dest`` for one target with ``ldflags``, check
+    the output, and describe it."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     _run_go(
         go,
-        ["build", "-mod=vendor", "-buildvcs=false", "-trimpath", "-ldflags=-s -w", "-o", str(dest), f"./{package}"],
+        [
+            "build",
+            "-mod=vendor",
+            "-buildvcs=false",
+            "-trimpath",
+            f"-ldflags={ldflags}",
+            "-o",
+            str(dest),
+            f"./{package}",
+        ],
         tree,
         goarch,
         f"{dest.name} {target} build",
@@ -255,6 +278,7 @@ def build_pfb_dns(
     vendored: bool = False,
     modules_txt: Path | None = None,
     targets: tuple[str, ...] = tuple(TARGETS),
+    package_version: str | None = None,
 ) -> dict[str, object]:
     module = source_root / MODULE
     if not (module / "go.mod").is_file():
@@ -283,9 +307,11 @@ def build_pfb_dns(
         for target in targets:
             goarch, machine = TARGETS[target]
             for package, binary, key in PROGRAMS:
-                done = _build_one(
-                    go, tree, package, out_dir / target / binary, target, goarch, machine, freebsd_major, stamp
-                )
+                ldflags = "-s -w"
+                if package_version is not None and key == "pfb_core":
+                    ldflags += f" -X main.packageVersion={package_version}"
+                dest = out_dir / target / binary
+                done = _build_one(go, tree, package, dest, target, goarch, machine, freebsd_major, stamp, ldflags)
                 records[key][target] = done
                 sys.stderr.write(f"==> {binary} {target}: sha256={done['sha256']} ({done['size']} bytes, {version})\n")
     except BaseException:
@@ -303,6 +329,12 @@ def _positive_int(text: str) -> int:
     return int(text)
 
 
+def _package_version(text: str) -> str:
+    if not _PACKAGE_VERSION.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a package version")
+    return text
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(
         prog="build-pfb-dns.py",
@@ -316,6 +348,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument(
         "--freebsd-major", type=_positive_int, required=True, metavar="N", help="the FreeBSD major to build for"
     )
+    ap.add_argument(
+        "--package-version",
+        type=_package_version,
+        metavar="VERSION",
+        help="the version of the package pfb-core ships in",
+    )
     ap.add_argument("--target", choices=TARGETS, help="build only this architecture (default: every one)")
     args = ap.parse_args(argv)
     try:
@@ -327,6 +365,7 @@ def main(argv: list[str]) -> int:
             vendored=args.vendored,
             modules_txt=args.modules_txt,
             targets=(args.target,) if args.target else tuple(TARGETS),
+            package_version=args.package_version,
         )
     except BuildError as exc:
         sys.stderr.write(f"build-pfb-dns: {exc}\n")

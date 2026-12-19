@@ -49,10 +49,10 @@ final class PfbCoreCallTest extends TestCase
 
 	public function testTheVersionCallPostsAnEmptyObjectToTheVersionedPathAndReturnsTheDecodedReply(): void
 	{
-		$reply = '{"service":"pfblockerng-core","apiVersion":"v1","status":"serving"}';
+		$reply = '{"service":"pfblockerng-core","apiVersion":"v1","version":"v4.0.0","status":"serving"}';
 		[$result, $request] = $this->exchange(200, $reply, static fn (string $s): array => pfb_core_call('GetVersion', [], $s));
 
-		$this->assertSame(['status' => 200, 'body' => ['service' => 'pfblockerng-core', 'apiVersion' => 'v1', 'status' => 'serving'], 'error' => NULL], $result);
+		$this->assertSame(['status' => 200, 'body' => ['service' => 'pfblockerng-core', 'apiVersion' => 'v1', 'version' => 'v4.0.0', 'status' => 'serving'], 'error' => NULL], $result);
 		$this->assertStringStartsWith("POST /v1/GetVersion HTTP/1.1\r\n", $request);
 		$this->assertMatchesRegularExpression('~^Content-Type: application/json\r$~mi', $request);
 		$this->assertStringEndsWith("\r\n\r\n{}", $request, 'the empty parameters were not sent as the empty JSON object');

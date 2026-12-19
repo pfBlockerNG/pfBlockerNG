@@ -396,6 +396,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		defer stop()
 	}
 	logger := log.New(stderr, "pfb_core: ", log.LstdFlags)
+	logger.Printf("version %s", coreVersion())
 	var linkLn net.Listener // #4303: Core is the Outpost's child; its end going away stops Core as TERM does
 	if *linkFD >= 0 {
 		var outpostGone context.CancelFunc

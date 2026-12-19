@@ -154,7 +154,7 @@ it binds no SPOA listener. It asks no Outpost for the platform document.
 
 | Method | Parameters | Reply |
 |---|---|---|
-| `GetVersion` | none | `{"service": "pfblockerng-core", "apiVersion": "v1", "status": "serving"}` |
+| `GetVersion` | none | `{"service": "pfblockerng-core", "apiVersion": "v1", "version": "v4.0.0", "status": "serving"}` |
 | `GetSettingsSchema` | none | the native schema: `{"schemaVersion", "projections": [{"id", "fields": [...]}]}` |
 | `GetSettings` | `projectionIds` (optional; none: all) | `{"initialized", "revision", "projections": [{"resourceId", "generation", "value"}]}` |
 | `InitializeSettings` | `requestId`, `settings` | `{"revision": 1, "projections": [...]}`: every projection |
@@ -205,7 +205,10 @@ it binds no SPOA listener. It asks no Outpost for the platform document.
 | `DeleteListScript` | `requestId`, `name` | `{}`: the admin's script is gone; `not_found` for none, `conflict` for a built-in |
 | `CheckFeedURL` | `url`, `rsync` (optional boolean: the feed's format is rsync) | `{"allowed": bool, "reason"}`: whether a feed download would accept `url`, by the download's own gate (`feedfetch.Policy.Check`) over the `ingest` and `schedule` projections' feed-host policy; `reason`, only on a refusal, says why. Literal hosts are vetted as written, names are resolved by Core. Read-only; only in a Core started with `--update-loop` (issue #4510) |
 
-`GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests.
+`GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests. `version` (issue #4978) is the
+version of the package Core ships in, with `v` before it, linked in when the package is built; a build without one answers
+what Go recorded (the module's version, else the first 12 digits of the commit, with `+dirty` after them when the checkout
+was modified), else `v??`.
 
 pfB-DNS's methods (`PlatformChanged`, `ClearDNSCache`, `GetDNSStatus`, `DNSBLDisable`, `DNSBLEnable`, `AddBypass`,
 `RemoveBypass`, `GetUpstreamState` and `CheckUpstreamServers`) exist only in a Core
@@ -2244,7 +2247,7 @@ system without that user starts Core with no client.*
   Core shares with pfB-DNS and the CrowdSec bouncer (#4303). `go/pfb_core/boundary_test.go` enforces this, on Core's imports and
   on the packages Core links (`go list -deps`), build-constrained files included, and fails on a violation. The CI Go gate (`test.yml` `go-quality`, `scripts/agent/run-gates.sh`) runs it.
 
-Log lines (stderr): `serving API v1 on <socket | the Outpost's link> for uids [<uids>]` once it listens (pfSense runs
+Log lines (stderr): `version <version>` first, the one `GetVersion` answers; `serving API v1 on <socket | the Outpost's link> for uids [<uids>]` once it listens (pfSense runs
 Core on the Outpost's link); per refused request, `refused a caller of uid <uid>: it is not one of the privileged uids
 [<uids>]`, or `refused a caller whose credential cannot be read: <error>`; `<Method> failed: ...` for an internal
 error; `stopped` after a clean stop.
@@ -2253,7 +2256,7 @@ error; `stopped` after a clean stop.
 
 ```php
 $r = pfb_core_call('GetVersion');
-// ['status' => 200, 'body' => ['service' => 'pfblockerng-core', 'apiVersion' => 'v1', 'status' => 'serving'], 'error' => NULL]
+// ['status' => 200, 'body' => ['service' => 'pfblockerng-core', 'apiVersion' => 'v1', 'version' => 'v4.0.0', 'status' => 'serving'], 'error' => NULL]
 ```
 
 `pfb_core_call($method, $params)` posts `$params` as one JSON object. It returns the HTTP status and the decoded reply
