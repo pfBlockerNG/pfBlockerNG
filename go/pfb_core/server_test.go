@@ -201,7 +201,7 @@ func wantError(t *testing.T, got reply, status int, code string, fields ...strin
 	}
 }
 
-const versionReply = `{"service":"pfblockerng-core","apiVersion":"v1","status":"serving"}`
+const versionReply = `{"service":"pfblockerng-core","apiVersion":"v1","version":"v9.8.7.a1","status":"serving"}`
 
 func TestGetVersionAnswersTheDocumentedResponse(t *testing.T) {
 	h := start(t, nil, nil)

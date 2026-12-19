@@ -88,7 +88,7 @@ func productionMethods() map[string]method {
 			if err := decodeParams(params, &struct{}{}); err != nil {
 				return nil, err
 			}
-			return map[string]string{"service": "pfblockerng-core", "apiVersion": apiVersion, "status": "serving"}, nil
+			return map[string]string{"service": "pfblockerng-core", "apiVersion": apiVersion, "version": coreVersion(), "status": "serving"}, nil
 		}},
 	}
 }
