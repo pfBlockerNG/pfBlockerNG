@@ -259,16 +259,43 @@ final class AlertsExactSuffixTargetTest extends TestCase
 	/**
 	 * Given  a domain whose CNAME chain passes through a single "label" that is not name text, then a valid target
 	 * When   the domain is whitelisted (either form) or excluded
-	 * Then   that target is neither written nor named; the valid one is written
+	 * Then   that target is not written; the page names it as not a usable name, in its escaped form, so none of its
+	 *        text reaches the page as it came; the valid one is written
 	 */
 	#[DataProvider('dialogChoices')]
-	public function testATargetThatIsNotNameTextIsLeftOutUnnamed(bool $exclude, bool $wildcard): void
+	public function testATargetThatIsNotNameTextIsNamedEscaped(bool $exclude, bool $wildcard): void
 	{
 		$run = $this->post('x.example.com', $exclude, $wildcard, ['bad&savemsg=x.', 'cdn.example.net.'], PfbToggle::On);
 
 		$named = $exclude ? ['x.example.com'] : ($wildcard ? ['.x.example.com'] : ['x.example.com', 'www.x.example.com']);
 		$this->assertSame(array_merge($named, ['cdn.example.net # CNAME for (x.example.com)']), $run['stored']);
-		$this->assertStringNotContainsString('savemsg', $run['message']);
-		$this->assertStringNotContainsString('Not ', $run['message']);
+		$not = $exclude ? 'Not excluded' : 'Not whitelisted';
+		$this->assertStringContainsString("{$not}, not a usable name: [ bad\\038savemsg\\061x ].", $run['message']);
+		$this->assertStringNotContainsString('&', $run['message']);
+		$this->assertStringNotContainsString('=', $run['message']);
+	}
+
+	/**
+	 * Given  a domain whose CNAME chain, as drill prints it, passes through a Unicode name (its UTF-8 bytes as '\DDD'
+	 *        escapes), a name with an escaped '.' inside a label, a name whose bytes are not UTF-8, and a plain name
+	 * When   the domain is whitelisted (either form) or excluded
+	 * Then   the Unicode name is written and named in its punycode form; the two others are not written and the page names
+	 *        them as not usable names, escaped; the plain name is written as it is
+	 */
+	#[DataProvider('dialogChoices')]
+	public function testADrillEscapedTargetIsReadBackAsTheNameItIs(bool $exclude, bool $wildcard): void
+	{
+		$run = $this->post('x.example.com', $exclude, $wildcard,
+			['b\\195\\188cher.example.', 'a\\.b.example.', 'b\\255cher.example.', 'cdn.example.net.'], PfbToggle::On);
+
+		$named = $exclude ? ['x.example.com'] : ($wildcard ? ['.x.example.com'] : ['x.example.com', 'www.x.example.com']);
+		$this->assertSame(array_merge($named, ['xn--bcher-kva.example # CNAME for (x.example.com)',
+			'cdn.example.net # CNAME for (x.example.com)']), $run['stored']);
+		$this->assertStringContainsString($exclude ? '| xn--bcher-kva.example | cdn.example.net |' : '| xn--bcher-kva.example | cdn.example.net ]',
+			$run['message']);
+		$not = $exclude ? 'Not excluded' : 'Not whitelisted';
+		$this->assertStringContainsString("{$not}, not a usable name: [ a\\046b.example | b\\255cher.example ].", $run['message']);
+		$this->assertStringNotContainsString('\\195', $run['message']);
+		$this->assertStringContainsString('CNAME [ a\\046b.example ] for [ x.example.com ]', $run['log']);
 	}
 }
