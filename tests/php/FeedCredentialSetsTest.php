@@ -283,6 +283,7 @@ final class FeedCredentialSetsTest extends TestCase
 			'Bearer without a field'    => [['auth' => 'bearer'], 'Bearer token needs'],
 			'a token typed as a field'  => [['auth' => 'bearer', 'bearer' => 'ey.J0-x'], 'Bearer token needs'],
 			'Bearer and an Authorization header' => [['auth' => 'bearer', 'bearer' => 'token', 'headers' => 'Authorization: x'], 'twice'],
+			'Bearer and a header without its colon' => [['auth' => 'bearer', 'bearer' => 'token', 'headers' => 'X-A b'], 'Headers must be written'],
 			'an unknown choice'         => [['auth' => 'digest'], 'not valid'],
 		];
 	}
@@ -307,6 +308,7 @@ final class FeedCredentialSetsTest extends TestCase
 			'a feed without a set'      => [[], ['none', '', '']],
 			'another scheme is a header' => [$headers('Token {token}'), ['none', '', 'Authorization: Token {token}']],
 			'a typed-in token is a header' => [$headers('Bearer abc'), ['none', '', 'Authorization: Bearer abc']],
+			'a Bearer header in lower case' => [['headers' => ['item' => [['name' => 'authorization', 'value' => 'bearer {token}']]]], ['bearer', 'token', '']],
 			'one Basic field'           => [['basic_password' => 'token'], ['basic', '', '']],
 			'a post after an error'     => [['auth' => 'bearer', 'bearer' => '', 'headers' => 'X-A: b'], ['bearer', '', 'X-A: b']],
 		];
