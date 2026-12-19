@@ -29,6 +29,7 @@ import pytest
 
 from . import helpers as h
 from .conftest import SmokeVM
+from .ha_policy import APPLY_BANNER
 
 pytestmark = pytest.mark.smoke
 
@@ -48,7 +49,7 @@ _STOP = "/tmp/pfb_smoke_lock_stop"
 # which takes the same lock as its `apply` pass (pfb_outpost_apply()).
 _SKIP_LINE = "Feed pass [ apply ] skipped -- another pfBlockerNG feed pass is running"
 # A section every proceeding apply pass logs, whether pfBlockerNG is on or off.
-_START_LINE = "===[  Aliastables / Rules  ]"
+_START_LINE = APPLY_BANNER
 
 # The CLI contract for a deferred pass (5a19a2ef, issue #2945): PFB_EXIT_LOCKED for a deferral, 0 for a completed
 # pass and 1 for a failed one. The exact code is asserted, not "non-zero", so the three stay apart. Since #4260 the
