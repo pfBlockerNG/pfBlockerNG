@@ -133,6 +133,7 @@ def dnsbl_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[SmokeVM]: 
         # flipped off, the reboot alone completes the MFS-to-disk transition.
         try:
             h.reboot_vm(smoke_vm)
+            h.wait_core_api(smoke_vm)  # the baseline reset that follows calls Core, which answers later than Unbound
         except Exception as exc:  # noqa: BLE001 -- teardown cleanup, never mask the result
             print(f"[smoke] #468 ramdisk-off teardown reboot failed (non-fatal): {exc}")
 
