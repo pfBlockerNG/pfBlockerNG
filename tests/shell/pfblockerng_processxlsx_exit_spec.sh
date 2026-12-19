@@ -46,7 +46,7 @@ Describe 'processxlsx() exit contract (issue #2666)'
 #!/bin/sh
 PFB_SOURCED=1
 . "${PFB_PKGDIR}/pfblockerng.sh"
-pathtar="\${1:-$(command -v tar)}"
+pathtar="\${1:-$(command -v bsdtar)}"
 pfborig="${orig}"
 alias="${alias}"
 tmpxlsx="${work}/scratch/"
