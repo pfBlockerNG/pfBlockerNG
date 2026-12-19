@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -36,21 +37,13 @@ var (
 	ssECS = []byte{0, 8, 0, 7, 0, 1, 24, 0, 192, 0, 2}
 )
 
-// ssCsv is pfb_py_ss.txt as pfb_ss_csv_rows() writes a CNAME redirect: domain,cname,target,baked_v4,baked_v6, as
-// tests/dns_proxy/frontend_constants.py SAFESEARCH_CSV does. The baked addresses differ from every address the fake
-// authoritative serves, so an answer shows whether the target was chased or the module's baked fallback ran. odd.example
-// has a target whose planted CNAME the module cannot read back as its own (the label holds a dot).
+// ssCsv is the SafeSearch CNAME rows, domain,cname,target. odd.example has a target whose planted CNAME the module cannot
+// read back as its own (the label holds a dot).
 var ssCsv = []string{
-	"duck.example,cname,safe.duck.example,198.51.100.7,2001:db8::7",
-	"www.duck.example,cname,safe.duck.example,198.51.100.7,2001:db8::7",
-	"nodata.example,cname,nodata-target.example,198.51.100.8,2001:db8::8",
-	"nx.example,cname,nx-target.example,198.51.100.10,2001:db8::10",
-	"servfail.example,cname,servfail-target.example,198.51.100.11,2001:db8::11",
-	"silent.example,cname,silent-target.example,198.51.100.12,2001:db8::12",
-	"nobaked.example,cname,nodata-target.example,,",
-	"trap.example,cname,blocked.example,198.51.100.9,2001:db8::9",
-	"big.example,cname,big-target.example,198.51.100.13,2001:db8::13",
-	`odd.example,cname,safe\.duck.example,198.51.100.14,2001:db8::14`,
+	"duck.example,cname,safe.duck.example",
+	"www.duck.example,cname,safe.duck.example",
+	"trap.example,cname,blocked.example",
+	`odd.example,cname,safe\.duck.example`,
 }
 
 // ssBoot is a module dir shaped like /var/unbound, as write_module_dir shapes it: python_cname on,
@@ -88,29 +81,19 @@ func ssKey(name string, qtype uint16) paritycorpus.UpstreamKey {
 }
 
 // ssZone is what Unbound's upstream serves: the ZONE of tests/dns_proxy/test_safesearch.py (removed in #3791). An empty list is a NOERROR answer
-// without records; nil, no reply at all.
+// without records.
 func ssZone() map[paritycorpus.UpstreamKey][]string {
 	const a, aaaa, txt = dnswire.TYPE_A, dnswire.TYPE_AAAA, dnswire.TYPE_TXT
 	return map[paritycorpus.UpstreamKey][]string{
-		ssKey(ssDuck, a):                      {ssDuck + " 300 IN A 192.0.2.50"},
-		ssKey(ssDuck, aaaa):                   {ssDuck + " 300 IN AAAA 2001:db8::50"},
-		ssKey("www.duck.example.", a):         {"www.duck.example. 300 IN A 192.0.2.50"},
-		ssKey(ssTarget, a):                    {ssTarget + " 300 IN A 192.0.2.88"},
-		ssKey(ssTarget, aaaa):                 {ssTarget + " 300 IN AAAA 2001:db8::88"},
-		ssKey("nodata.example.", a):           {"nodata.example. 300 IN A 192.0.2.51"},
-		ssKey("nodata.example.", aaaa):        {"nodata.example. 300 IN AAAA 2001:db8::51"},
-		ssKey("nodata-target.example.", a):    {},
-		ssKey("nodata-target.example.", aaaa): {},
-		ssKey("nx.example.", a):               {"nx.example. 300 IN A 192.0.2.52"},
-		ssKey("nx.example.", aaaa):            {"nx.example. 300 IN AAAA 2001:db8::52"},
-		ssKey("servfail.example.", a):         {"servfail.example. 300 IN A 192.0.2.53"},
-		ssKey("silent.example.", a):           {"silent.example. 300 IN A 192.0.2.54"},
-		ssKey("silent-target.example.", a):    nil,
-		ssKey("nobaked.example.", a):          {"nobaked.example. 300 IN A 192.0.2.55"},
-		ssKey("trap.example.", a):             {"trap.example. 300 IN A 192.0.2.56"},
-		ssKey("blocked.example.", a):          {"blocked.example. 300 IN A 192.0.2.99"},
-		ssKey("odd.example.", a):              {"odd.example. 300 IN A 192.0.2.57"},
-		ssKey(ssDuck, txt):                    {},
+		ssKey(ssDuck, a):              {ssDuck + " 300 IN A 192.0.2.50"},
+		ssKey(ssDuck, aaaa):           {ssDuck + " 300 IN AAAA 2001:db8::50"},
+		ssKey("www.duck.example.", a): {"www.duck.example. 300 IN A 192.0.2.50"},
+		ssKey(ssTarget, a):            {ssTarget + " 300 IN A 192.0.2.88"},
+		ssKey(ssTarget, aaaa):         {ssTarget + " 300 IN AAAA 2001:db8::88"},
+		ssKey("trap.example.", a):     {"trap.example. 300 IN A 192.0.2.56"},
+		ssKey("blocked.example.", a):  {"blocked.example. 300 IN A 192.0.2.99"},
+		ssKey("odd.example.", a):      {"odd.example. 300 IN A 192.0.2.57"},
+		ssKey(ssDuck, txt):            {},
 		ssKey("chain.example.", a): {
 			"chain.example. 300 IN CNAME other.example.",
 			"other.example. 300 IN A 192.0.2.60",
@@ -568,52 +551,128 @@ func TestTheReplyAdvertises1232AndEchoesNoneOfTheClientsEdnsOptions(t *testing.T
 	wantOnlyOpt(t, "reply", reply.Additional, true)
 }
 
-// --- the chase yields no address: the module's own baked fallback ---
+// --- the chase yields no address: the reply is the target's own (issue #4688) ---
 
-func TestAChaseWithoutAnAddressGetsTheBakedAddress(t *testing.T) {
+// ssNegative answers with the rcode, the records and, as a negative answer carries it, the target zone's SOA in the authority
+// section.
+func ssNegative(t *testing.T, rcode uint16, answers ...dnswire.RR) func([]byte) []byte {
+	return func(wire []byte) []byte {
+		q := parse(t, wire)
+		return encode(t, &dnswire.Message{ID: q.ID, Flags: dnswire.QR | dnswire.RA | dnswire.RD | rcode, Questions: q.Questions,
+			Answers: answers, Authority: []dnswire.RR{opRR(t, ssSOA)}})
+	}
+}
+
+const ssSOA = "example. 900 IN SOA ns.example. admin.example. 1 3600 600 86400 300"
+
+// The reply is the target's: its rcode, and the SOA a resolver caches a negative answer by. The rcode of the name itself never
+// shows: it is the redirected name's, which the client is not given.
+func TestAChaseWithoutAnAddressGivesTheClientTheTargetsReply(t *testing.T) {
 	module := ssBoot(t)
-	servfail := func(wire []byte) []byte { return replyTo(t, wire, 2) }
+	rcode := func(n uint16) func([]byte) []byte { return func(wire []byte) []byte { return replyTo(t, wire, n) } }
+	silent := func([]byte) []byte { return nil }
+	ssAddress := opRR(t, "safe.duck.example. 300 IN A 192.0.2.88")
+	address := func(wire []byte) []byte { return replyTo(t, wire, 0, ssAddress) }
 	for _, row := range []struct {
-		name  string
-		baked netip.Addr
-		over  map[string]func([]byte) []byte
+		name           string
+		source, target func([]byte) []byte
+		rcode          uint16
+		cname          bool // the reply carries the CNAME; with an SOA unless the target has an address
+		address        bool
 	}{
-		{"nodata.example.", netip.MustParseAddr("198.51.100.8"), nil},
-		{"nx.example.", netip.MustParseAddr("198.51.100.10"), nil},
-		{"servfail.example.", netip.MustParseAddr("198.51.100.11"), map[string]func([]byte) []byte{"servfail-target.example.": servfail}},
-		{"silent.example.", netip.MustParseAddr("198.51.100.12"), nil}, // the zone lists its target as never answering
+		{"no data", nil, ssNegative(t, 0), 0, true, false},
+		{"no such name", nil, ssNegative(t, RCODE_NXDOMAIN), RCODE_NXDOMAIN, true, false},
+		{"SERVFAIL", nil, rcode(RCODE_SERVFAIL), RCODE_SERVFAIL, false, false},
+		{"REFUSED", nil, rcode(5), 5, false, false},
+		{"SERVFAIL with an SOA", nil, ssNegative(t, RCODE_SERVFAIL), RCODE_SERVFAIL, false, false},
+		{"SERVFAIL with an address", nil, ssNegative(t, RCODE_SERVFAIL, ssAddress), RCODE_SERVFAIL, false, false},
+		{"SERVFAIL with an alias of a blocked name", nil, ssNegative(t, RCODE_SERVFAIL, opRR(t, "safe.duck.example. 300 IN CNAME blocked.example.")), RCODE_SERVFAIL, false, false},
+		{"no such name, with an address", nil, ssNegative(t, RCODE_NXDOMAIN, ssAddress), RCODE_NXDOMAIN, true, true},
+		{"no reply", nil, silent, RCODE_SERVFAIL, false, false},
+		{"no data, and the name itself is a SERVFAIL", rcode(RCODE_SERVFAIL), ssNegative(t, 0), 0, true, false},
+		{"no data, and the name itself is REFUSED", rcode(5), ssNegative(t, 0), 0, true, false},
+		{"no data, and the name itself does not exist", rcode(RCODE_NXDOMAIN), ssNegative(t, 0), 0, true, false},
+		{"no such name, and the name itself is a SERVFAIL", rcode(RCODE_SERVFAIL), ssNegative(t, RCODE_NXDOMAIN), RCODE_NXDOMAIN, true, false},
+		{"an address, and the name itself does not exist", rcode(RCODE_NXDOMAIN), address, 0, true, true},
 	} {
-		// The gateway's two transports give the same answer (test_gateway_safesearch.py runs both).
 		for _, transport := range []string{"UDP", "TCP"} {
+			what := row.name + " over " + transport
 			out := captureLog(t)
 			u := paritycorpus.NewFakeUnbound(ssZone())
-			reply := ssResolve(t, module, ssQuery(t, row.name, dnswire.TYPE_A, ssQ{}), ssForward(t, u, row.over), transport)
-			if reply.Rcode() != 0 {
-				t.Errorf("%s over %s: rcode %d, want NOERROR", row.name, transport, reply.Rcode())
+			over := map[string]func([]byte) []byte{ssTarget: row.target}
+			if row.source != nil {
+				over[ssDuck] = row.source
 			}
-			ssWantAnswers(t, row.name+" over "+transport, reply, ssRR{row.name, dnswire.TYPE_A, string(row.baked.AsSlice())})
+			reply := ssResolve(t, module, ssQuery(t, ssDuck, dnswire.TYPE_A, ssQ{}), ssForward(t, u, over), transport)
+			if reply.Rcode() != int(row.rcode) {
+				t.Errorf("%s: rcode %d, want the target's %d", what, reply.Rcode(), row.rcode)
+			}
+			var answers []ssRR
+			var authority []dnswire.RR
+			if row.cname {
+				answers = append(answers, ssCname(t, ssDuck, ssTarget))
+			}
+			if row.address {
+				answers = append(answers, ssRR{ssTarget, dnswire.TYPE_A, string(ssTargetA)})
+			} else if row.cname {
+				authority = []dnswire.RR{opRR(t, ssSOA)}
+			}
+			ssWantAnswers(t, what, reply, answers...)
+			if !sameRRs(reply.Authority, authority) {
+				t.Errorf("%s: authority = %+v, want %+v", what, reply.Authority, authority)
+			}
 			if got := ssAsked(t, u); len(got) != 2 { // the original name and exactly one chase
-				t.Errorf("%s over %s: Unbound was asked %q, want the name and one chase", row.name, transport, got)
+				t.Errorf("%s: Unbound was asked %q, want the name and one chase", what, got)
 			}
 			if lines := logLines(out); len(lines) != 0 { // a chase that finds nothing is not Unbound's silence
-				t.Errorf("%s over %s: logged %q, want nothing", row.name, transport, lines)
+				t.Errorf("%s: logged %q, want nothing", what, lines)
 			}
 		}
 	}
 }
 
-func TestAaaaWithoutAnAddressGetsTheBakedV6(t *testing.T) {
-	reply := ssResolve(t, ssBoot(t), ssQuery(t, "nodata.example.", dnswire.TYPE_AAAA, ssQ{}), ssForward(t, paritycorpus.NewFakeUnbound(ssZone()), nil), "Unknown")
-	ssWantAnswers(t, "nodata", reply, ssRR{"nodata.example.", dnswire.TYPE_AAAA, string(netip.MustParseAddr("2001:db8::8").AsSlice())})
+// A target that is itself an alias: the chain the target's reply holds reaches the client, with the SOA of its end.
+func TestATargetsOwnCnameChainWithoutAnAddressReachesTheClient(t *testing.T) {
+	chain := ssNegative(t, RCODE_NXDOMAIN, opRR(t, "safe.duck.example. 300 IN CNAME gone.example."))
+	reply := ssResolve(t, ssBoot(t), ssQuery(t, ssDuck, dnswire.TYPE_AAAA, ssQ{}), ssForward(t, paritycorpus.NewFakeUnbound(ssZone()), map[string]func([]byte) []byte{ssTarget: chain}), "Unknown")
+	ssWantAnswers(t, "chain", reply, ssCname(t, ssDuck, ssTarget), ssCname(t, ssTarget, "gone.example."))
+	if reply.Rcode() != RCODE_NXDOMAIN || !sameRRs(reply.Authority, []dnswire.RR{opRR(t, ssSOA)}) {
+		t.Errorf("(rcode, authority) = (%d, %+v), want NXDOMAIN with the SOA", reply.Rcode(), reply.Authority)
+	}
 }
 
-// The module declines (no baked address for the type) and finishes with what the chase gave it: the CNAME.
-func TestNoChasedAddressAndNoBakedAddressLeavesTheClientTheLoneCname(t *testing.T) {
-	reply := ssResolve(t, ssBoot(t), ssQuery(t, "nobaked.example.", dnswire.TYPE_A, ssQ{}), ssForward(t, paritycorpus.NewFakeUnbound(ssZone()), nil), "Unknown")
-	if reply.Rcode() != 0 {
-		t.Errorf("rcode %d, want NOERROR", reply.Rcode())
+// Issue #4688: the alias lives as long as the shipped rows say, 300 seconds, not an hour.
+func TestTheAliasOfASafeSearchNameCarriesTheRowsTtl(t *testing.T) {
+	reply := ssResolve(t, ssBoot(t), ssQuery(t, ssDuck, dnswire.TYPE_A, ssQ{}), ssForward(t, paritycorpus.NewFakeUnbound(ssZone()), nil), "Unknown")
+	if len(reply.Answers) == 0 || reply.Answers[0].Rtype != dnswire.TYPE_CNAME || reply.Answers[0].TTL != 300 {
+		t.Errorf("answers = %+v, want the CNAME first, with TTL 300", reply.Answers)
 	}
-	ssWantAnswers(t, "nobaked", reply, ssCname(t, "nobaked.example.", "nodata-target.example."))
+}
+
+// The table Core publishes carries no TTL, so the alias's is a constant: every CNAME row shipped must say the same.
+func TestEveryShippedSafeSearchAliasHasTheTtlTheDeciderGives(t *testing.T) {
+	lists, err := filepath.Glob(filepath.Join("..", "..", "..", "..", "src", "usr", "local", "pkg", "pfblockerng", "core", "share", "pfb_dnsbl.*.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := 0
+	for _, list := range lists {
+		text, err := os.ReadFile(list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for line := range strings.Lines(string(text)) {
+			if !strings.Contains(line, " CNAME ") {
+				continue
+			}
+			if rows++; !strings.Contains(line, " 300 IN CNAME ") {
+				t.Errorf("%s: %q, want the TTL 300 safesearchCnameRedirect gives", filepath.Base(list), line)
+			}
+		}
+	}
+	if rows == 0 {
+		t.Error("no shipped CNAME row was read")
+	}
 }
 
 // --- guards ---

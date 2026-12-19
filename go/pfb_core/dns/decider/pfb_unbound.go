@@ -133,8 +133,6 @@ type pfbUnbound struct {
 
 	// statsDir is the folder of the statistics databases (Core's, #4449); maxmindDB the GeoIP country database DNS Reply Logging reads ("": none).
 	statsDir, maxmindDB string
-	// safeSearchAddrs is Options.SafeSearchAddrs.
-	safeSearchAddrs func(target string) (v4, v6 string)
 	// overlay is what each generation is composed from (snapshot_host.go).
 	overlay        overlay
 	snapshotServed atomic.Bool // DNSBLStatus.SnapshotServed
@@ -237,7 +235,7 @@ func initModule(opts Options) (*pfbUnbound, error) {
 // initModuleWith is initModule with the settings and their tables read by settings.
 func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *snapshot, error)) (module *pfbUnbound, err error) {
 	m := &pfbUnbound{regexRuntime: newRegexRuntime(), readFile: os.ReadFile, logDir: opts.LogDir, statsDir: opts.StatsDir,
-		maxmindDB: opts.MaxmindDB, rows: opts.Rows, rowsOnly: opts.RowsOnly, held: &Held{}, safeSearchAddrs: opts.SafeSearchAddrs}
+		maxmindDB: opts.MaxmindDB, rows: opts.Rows, rowsOnly: opts.RowsOnly, held: &Held{}}
 	m.redirectStderr() // sys.stderr is py_error.log from here on, as in init_standard
 	defer func() {
 		if err != nil {
@@ -740,8 +738,7 @@ func ssAnswerHasCnameTo(qstate *moduleQstate, target string) bool {
 }
 
 // ssAnswerHasAddress is whether the resolved answer carries at least one A/AAAA RRset. On the post-restart pass this
-// means the iterator successfully chased the CNAME to the target's address (the #1 live path); its absence means the
-// chase produced only a bare CNAME and the #2 baked fallback must answer.
+// means the iterator successfully chased the CNAME to the target's address; its absence means the target gave none.
 func ssAnswerHasAddress(qstate *moduleQstate) bool {
 	rm := qstate.returnMsg
 	if rm == nil || rm.rep == nil {
@@ -756,32 +753,6 @@ func ssAnswerHasAddress(qstate *moduleQstate) bool {
 	return false
 }
 
-// safesearchBakedFallback is the #2 fallback: answer a SafeSearch CNAME name with the baked target IP. Used when the #1
-// live chase yields no address (this Unbound refuses to chase a module-planted CNAME, or the target failed to resolve).
-// The baked v4/v6 are the target's last good addresses, which Core keeps (Options.SafeSearchAddrs, issue #4388). Returns true
-// if it answered (the caller must return true), false to fall through (no baked IP available for this qtype).
-func safesearchBakedFallback(id int, qstate *moduleQstate, qType uint16, isSafeSearch safeSearchEntry) bool {
-	ip, rrtype := isSafeSearch.v6, "AAAA"
-	if qType == RR_TYPE_A {
-		ip, rrtype = isSafeSearch.v4, "A"
-	}
-	if ip == "" {
-		return false
-	}
-	qname := qstate.qinfo.qnameStr
-	msg := newDNSMessage(qname, qType, RR_CLASS_IN, PKT_QR|PKT_RA)
-	msg.answer = append(msg.answer, fmt.Sprintf("%s 300 IN %s %s", qname, rrtype, ip))
-	if !msg.setReturnMsg(qstate) {
-		qstate.extState[id] = MODULE_ERROR
-		return true
-	}
-	qstate.returnRcode = RCODE_NOERROR
-	// Synthesized, deliberately unsigned -> stop the validator marking it bogus.
-	qstate.returnMsg.rep.security = secStatusInsecure
-	qstate.extState[id] = MODULE_FINISHED
-	return true
-}
-
 // safesearchCnameRedirect is the SafeSearch CNAME redirect (e.g. duckduckgo.com -> safe.duckduckgo.com). Unbound will
 // not chase a CNAME a module hands it (NLnetLabs/unbound #976), so this uses the field-proven nxforward technique
 // post-resolution (MODDONE):
@@ -789,13 +760,12 @@ func safesearchBakedFallback(id int, qstate *moduleQstate, qType uint16, isSafeS
 //  1. First pass: plant the synthetic orig -> CNAME -> target into Unbound's message cache as a REFERRAL and restart
 //     the iterator (MODULE_RESTART_NEXT) so the ITERATOR chases the target's A/AAAA itself. If the plant fails to
 //     store (real Unbound's silent falsy failure -- issue #749), restarting would chase a referral that was never
-//     actually cached, so this falls back to the baked target IP (#2) instead -- never MODULE_RESTART_NEXT on a
-//     failed store.
+//     actually cached, so the query ends in MODULE_ERROR -- never MODULE_RESTART_NEXT on a failed store.
 //  2. Post-restart pass (the answer now carries our CNAME): if the chase produced an address, force rep.security so
 //     the unsigned synthesized hop is not marked bogus (the historical DNSSEC blocker, issue #149), re-cache as a
 //     final answer and finish -- a failure to re-cache here (issue #749) only means the chased answer isn't cached,
 //     not that the already-built, already-validated reply is invalid, so it still finishes; if the chase produced no
-//     address, fall back to the baked target IP (#2).
+//     address, the target's own reply stands (issue #4688) and normal processing logs and finishes it.
 //
 // Runs only for A/AAAA queries. Returns true if it took over the query (the caller must return true), false to let
 // normal processing continue. snap is the query's own snapshot, which Group Policy is read from.
@@ -807,34 +777,33 @@ func safesearchCnameRedirect(snap *snapshot, id int, qstate *moduleQstate, qType
 
 	// Post-restart pass: the iterator has chased our planted CNAME.
 	if ssAnswerHasCnameTo(qstate, target) {
-		if ssAnswerHasAddress(qstate) {
-			qstate.returnRcode = RCODE_NOERROR
-			// The orig->target hop is synthesized (unsigned); without this the validator marks a signed original zone
-			// bogus -> SERVFAIL (issue #149).
-			qstate.returnMsg.rep.security = secStatusInsecure
-			invalidateQueryInCache(qstate, qstate.qinfo)
-			// A bypassed client's answer stays out of the shared cache (issue #3508).
-			if gpBypassed(snap, qstate) {
-				qstate.extState[id] = MODULE_FINISHED
-				return true
-			}
-			qstate.noCacheStore = 0
-			if !storeQueryInCache(qstate, qstate.qinfo, qstate.returnMsg.rep, 0) {
-				// A cache-store failure must not SERVFAIL an already-built, already-validated answer -- log it and
-				// finish anyway (issue #749).
-				logInfo(fmt.Sprintf("[pfBlockerNG]: SafeSearch: failed to re-cache chased answer for %s", qstate.qinfo.qnameStr))
-			}
+		if !ssAnswerHasAddress(qstate) {
+			return false // the target's own reply stands (issue #4688)
+		}
+		qstate.returnRcode = RCODE_NOERROR
+		// The orig->target hop is synthesized (unsigned); without this the validator marks a signed original zone
+		// bogus -> SERVFAIL (issue #149).
+		qstate.returnMsg.rep.security = secStatusInsecure
+		invalidateQueryInCache(qstate, qstate.qinfo)
+		// A bypassed client's answer stays out of the shared cache (issue #3508).
+		if gpBypassed(snap, qstate) {
 			qstate.extState[id] = MODULE_FINISHED
 			return true
 		}
-		// #1 chase yielded only a bare CNAME -> #2 baked fallback.
-		return safesearchBakedFallback(id, qstate, qType, isSafeSearch)
+		qstate.noCacheStore = 0
+		if !storeQueryInCache(qstate, qstate.qinfo, qstate.returnMsg.rep, 0) {
+			// A cache-store failure must not SERVFAIL an already-built, already-validated answer -- log it and
+			// finish anyway (issue #749).
+			logInfo(fmt.Sprintf("[pfBlockerNG]: SafeSearch: failed to re-cache chased answer for %s", qstate.qinfo.qnameStr))
+		}
+		qstate.extState[id] = MODULE_FINISHED
+		return true
 	}
 
 	// First pass: plant the synthetic CNAME referral and restart the iterator.
 	qname := qstate.qinfo.qnameStr
 	cnameMsg := newDNSMessage(qname, qType, RR_CLASS_IN, PKT_QR|PKT_RD|PKT_RA)
-	cnameMsg.answer = append(cnameMsg.answer, fmt.Sprintf("%s 3600 IN CNAME %s", qname, target))
+	cnameMsg.answer = append(cnameMsg.answer, fmt.Sprintf("%s 300 IN CNAME %s", qname, target)) // 300: the TTL of every shipped row
 	if !cnameMsg.setReturnMsg(qstate) {
 		qstate.extState[id] = MODULE_ERROR
 		return true
@@ -842,11 +811,8 @@ func safesearchCnameRedirect(snap *snapshot, id int, qstate *moduleQstate, qType
 	invalidateQueryInCache(qstate, qstate.returnMsg.qinfo)
 	if !storeQueryInCache(qstate, qstate.returnMsg.qinfo, qstate.returnMsg.rep, 1) {
 		// The planted referral isn't actually in cache -- restarting the iterator would chase nothing and fruitlessly
-		// loop back into this first pass (issue #749). Fall back to the baked target IP instead of restarting.
+		// loop back into this first pass (issue #749).
 		logInfo(fmt.Sprintf("[pfBlockerNG]: SafeSearch: failed to store planted CNAME referral for %s", qname))
-		if safesearchBakedFallback(id, qstate, qType, isSafeSearch) {
-			return true
-		}
 		qstate.extState[id] = MODULE_ERROR
 		return true
 	}
@@ -1151,13 +1117,9 @@ func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any)
 		// SafeSearch CNAME redirect (every CNAME row). Handled here, post-resolution: the first pass plants the
 		// synthetic CNAME and asks for a restart, and pfB-DNS answers that restart by asking Unbound for the target itself
 		// (Frontend.chaseCname; the cache store is a no-op there). The first pass (plant + restart) and the second pass
-		// (fix DNSSEC + finish, or the baked fallback) are distinguished inside safesearchCnameRedirect by the resolved
-		// answer.
+		// (fix DNSSEC + finish) are distinguished inside safesearchCnameRedirect by the resolved answer.
 		if qstateValid && settings.safeSearchDB {
 			if isSafeSearch, found := m.safesearchEntry(snap, qNameOriginal); found && isSafeSearch.a == "cname" {
-				if m.safeSearchAddrs != nil {
-					isSafeSearch.v4, isSafeSearch.v6 = m.safeSearchAddrs(isSafeSearch.aaaa)
-				}
 				if safesearchCnameRedirect(snap, id, qstate, qType, isSafeSearch) {
 					return true
 				}

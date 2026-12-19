@@ -8,9 +8,7 @@ the stub with distinct RFC 5737 / RFC 3849 fixture IPs.
 Mechanism under test: pfBlockerNG plants a synthetic ``src -> CNAME -> target``
 redirect in Unbound's message cache (via ``safesearch_cname_redirect`` in
 ``pfb_unbound.py``) and restarts the iterator so the iterator chases the target
-name.  The stub serves the target's address, so ``src`` resolves to that address
-(#1 chase outcome).  The fallback to the target's last good address (issue #4388)
-is tested in ``go/pfb_core/dns_host_safesearch_test.go``, not here.
+name.  The stub serves the target's address, so ``src`` resolves to that address.
 
 Both resolver modes are covered (the fixture is parametrized):
 
@@ -46,7 +44,7 @@ class _SSFixture(NamedTuple):
     vm: SmokeVM
     client_vm: SmokeVM
     forwarding_on: bool
-    src_chase: str  # the CNAME-redirect source name for the #1 chase test
+    src_chase: str  # the CNAME-redirect source name for the chase test
     target_chase: str  # the CNAME target name served with SS_TARGET_A/AAAA by the stub
     before: h.DnsAnswer  # sentinel answer for src_chase BEFORE the redirect is active
 
@@ -197,7 +195,7 @@ def test_safesearch_cname_redirect_takes_effect(safesearch_vm: _SSFixture) -> No
 
 
 def test_safesearch_cname_chase_reaches_target(safesearch_vm: _SSFixture) -> None:
-    """#1 chase: src_chase resolves to the stub-served fixture address of target_chase.
+    """src_chase resolves to the stub-served fixture address of target_chase.
 
     Scenario: CNAME iterator chase reaches the stub target address.
 

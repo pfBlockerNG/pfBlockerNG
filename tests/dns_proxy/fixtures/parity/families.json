@@ -19,7 +19,7 @@
     "cname": "operate: python_cname CNAME-chain validation in the MODDONE pass",
     "noaaaa": "evaluate_noaaaa and find_noaaaa_wildcard_parent: AAAA answered NODATA for listed names",
     "safesearch": "safesearch_entry and operate: A/AAAA rewrite, nxdomain row and www. fallback",
-    "safesearch_cname": "safesearch_cname_redirect and _safesearch_baked_fallback (Frontend._chase_cname plays the iterator)",
+    "safesearch_cname": "safesearch_cname_redirect (Frontend._chase_cname plays the iterator)",
     "control": "operate: the python_control TXT branch and pfb_apply_control_command",
     "top1m": "build: the per-Group TOP1M filter (_top1m_listed)",
     "frontend": "Frontend.resolve in dns_proxy/pfb_dns_proxy.py, before pfb_unbound.py runs: the header guards, _module_decides, Unbound's silence, and _rendered's UDP and stream size limits"

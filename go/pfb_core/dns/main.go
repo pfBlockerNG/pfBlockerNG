@@ -72,8 +72,6 @@ type config struct {
 	forward            *forward.Config
 	notify             func(text string) // what the forwarder tells the user (a fallback, and the return to Unbound)
 
-	safeSearch *safeSearch // the SafeSearch targets' last good addresses, which the server refreshes; nil: nobody does
-
 	interrupt <-chan struct{} // closed when Core stops: start stops waiting for the decider
 
 	seams // a test's; a Restart keeps them
@@ -299,13 +297,6 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		logf("listening udp+tcp %s", l.addr())
 	}
 	secure.report(logf)
-	if d, ok := fe.(interface{ SafeSearchTargets() []string }); ok && cfg.safeSearch != nil {
-		g.wg.Go(func() {
-			t := time.NewTicker(safeSearchEvery)
-			defer t.Stop()
-			cfg.safeSearch.run(g.ctx, d.SafeSearchTargets, g.askSelf, t.C)
-		})
-	}
 	logf("ready upstream %s pid %d", cfg.upstream, os.Getpid())
 	return s, nil
 }

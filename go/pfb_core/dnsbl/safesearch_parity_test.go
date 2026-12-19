@@ -3,7 +3,7 @@ package dnsbl_test
 // The SafeSearch corpus of sub-slice 9g (issue #4038): tests/core/fixtures/dnsbl_safesearch_parity.json, frozen against
 // the retired PHP SafeSearch stage. Each case's lists are written to a folder and read
 // by SafeSearchTable, which resolves nothing: the fixture resolver is today's PHP's alone (owner, 2026-11-23: pfB-DNS
-// resolves a CNAME row's fallback addresses). Its rows are written as the decider's CSV, as pfb_ss_csv_rows() writes them,
+// asks for a CNAME row's target). Its rows are written as the decider's CSV, as pfb_ss_csv_rows() writes them,
 // and compared with expect.csv, the hosts it leaves out with expect.refused.
 
 import (
@@ -38,13 +38,13 @@ type safeSearchCase struct {
 	} `json:"old_expect"`
 }
 
-// csvOf writes rows as the decider's SafeSearch CSV (pfb_ss_csv_rows()): a CNAME row with its baked addresses, any other
-// with its A and AAAA.
+// csvOf writes rows as the decider's SafeSearch CSV (pfb_ss_csv_rows()): a CNAME row ends with the two address
+// columns PHP wrote, empty.
 func csvOf(rows []dnsbl.SafeSearch) string {
 	var b strings.Builder
 	for _, r := range rows {
 		if r.A == "cname" {
-			b.WriteString(strings.Join([]string{r.Host, r.A, r.AAAA, r.V4, r.V6}, ",") + "\n")
+			b.WriteString(strings.Join([]string{r.Host, r.A, r.AAAA, "", ""}, ",") + "\n")
 		} else {
 			b.WriteString(strings.Join([]string{r.Host, r.A, r.AAAA}, ",") + "\n")
 		}
@@ -97,11 +97,6 @@ func TestSafeSearchTableMatchesTheParityFixture(t *testing.T) {
 			}
 			if c.Expect.CSV == "" && rows != nil {
 				t.Errorf("rows = %v, want nil: no host publishes no SafeSearch body", rows)
-			}
-			for _, r := range rows {
-				if r.V4 != "" || r.V6 != "" {
-					t.Errorf("row %+v carries a fallback address: Core resolves nothing", r)
-				}
 			}
 		})
 	}

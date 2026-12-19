@@ -45,12 +45,9 @@ AUTHORITATIVE = {
     (ALLOWED, 1): [f"{ALLOWED} 300 IN A 192.0.2.77"],
     ("alias.example.", 1): ["alias.example. 300 IN CNAME blocked.example.", "blocked.example. 300 IN A 192.0.2.99"],
     (BLOCKED, 1): ["blocked.example. 300 IN A 192.0.2.99"],
-    # SafeSearch (SAFESEARCH_CSV): the redirected names, their CNAME targets, and targets with no address.
+    # SafeSearch (SAFESEARCH_CSV); test_gateway_safesearch.py adds the targets without an address.
     ("duck.example.", 1): ["duck.example. 300 IN A 192.0.2.50"],
     ("safe.duck.example.", 1): ["safe.duck.example. 300 IN A 192.0.2.88"],
-    ("nodata.example.", 1): ["nodata.example. 300 IN A 192.0.2.51"],
-    ("nodata-target.example.", 1): [],
-    ("nx.example.", 1): ["nx.example. 300 IN A 192.0.2.52"],  # nx-target.example. is absent: NXDOMAIN
 }
 # SafeSearch target with 94 addresses: 1,569 bytes in the reply, more than any UDP size the proxy advertises (1232).
 BIG_ADDRESSES = [bytes([10, 1, 0, n]) for n in range(1, 95)]

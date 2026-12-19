@@ -1,6 +1,6 @@
 {
   "schema": 4,
-  "description": "5-column SafeSearch CNAME rows (domain,cname,target,baked_v4,baked_v6): the decider chases the target as Unbound's iterator would",
+  "description": "SafeSearch CNAME rows (domain,cname,target): the decider chases the target as Unbound's iterator would; the CNAME's TTL is the shipped rows' 300 (issue #4688)",
   "module": {
     "ini": {
       "MAIN": {
@@ -17,11 +17,10 @@
     "files": {
       "pfb_py_raw/vip.txt": ["blocked.example"],
       "pfb_py_ss.txt": [
-        "duck.example,cname,safe.duck.example,198.51.100.7,2001:db8::7",
-        "nx.example,cname,nx-target.example,198.51.100.10,2001:db8::10",
-        "nodata.example,cname,nodata-target.example,198.51.100.8,2001:db8::8",
-        "nobaked.example,cname,nodata-target.example,,",
-        "trap.example,cname,blocked.example,198.51.100.9,2001:db8::9"
+        "duck.example,cname,safe.duck.example",
+        "nx.example,cname,nx-target.example",
+        "nodata.example,cname,nodata-target.example",
+        "trap.example,cname,blocked.example"
       ]
     }
   },
@@ -35,7 +34,6 @@
     "nodata.example. AAAA": ["nodata.example. 300 IN AAAA 2001:db8::51"],
     "nodata-target.example. A": [],
     "nodata-target.example. AAAA": [],
-    "nobaked.example. A": ["nobaked.example. 300 IN A 192.0.2.55"],
     "trap.example. A": ["trap.example. 300 IN A 192.0.2.56"],
     "blocked.example. A": ["blocked.example. 300 IN A 192.0.2.99"]
   },
@@ -49,7 +47,7 @@
         "decision": "rewrite",
         "forwards": ["duck.example. A", "safe.duck.example. A"],
         "rcode": "NOERROR",
-        "answer": ["duck.example. 3600 IN CNAME safe.duck.example.", "safe.duck.example. 300 IN A 192.0.2.88"],
+        "answer": ["duck.example. 300 IN CNAME safe.duck.example.", "safe.duck.example. 300 IN A 192.0.2.88"],
         "authority": []
       }
     },
@@ -62,46 +60,33 @@
         "decision": "rewrite",
         "forwards": ["duck.example. AAAA", "safe.duck.example. AAAA"],
         "rcode": "NOERROR",
-        "answer": ["duck.example. 3600 IN CNAME safe.duck.example.", "safe.duck.example. 300 IN AAAA 2001:db8::88"],
+        "answer": ["duck.example. 300 IN CNAME safe.duck.example.", "safe.duck.example. 300 IN AAAA 2001:db8::88"],
         "authority": []
       }
     },
     {
-      "id": "target-nxdomain-gets-the-baked-ipv4-address",
+      "id": "target-nxdomain-gets-the-cname-and-nxdomain",
       "family": "safesearch_cname",
-      "description": "the target does not exist, so the A answer is the row's baked IPv4 address, TTL 300",
+      "description": "the target does not exist: the client gets the CNAME and the target's NXDOMAIN (owner, 2026-12-19, issue #4688: no stored address answers instead)",
       "query": {"name": "nx.example.", "type": "A"},
       "expect": {
         "decision": "rewrite",
         "forwards": ["nx.example. A", "nx-target.example. A"],
-        "rcode": "NOERROR",
-        "answer": ["nx.example. 300 IN A 198.51.100.10"],
+        "rcode": "NXDOMAIN",
+        "answer": ["nx.example. 300 IN CNAME nx-target.example."],
         "authority": []
       }
     },
     {
-      "id": "target-without-an-address-gets-the-baked-ipv6-address",
+      "id": "target-without-an-address-gets-the-lone-cname",
       "family": "safesearch_cname",
-      "description": "the target exists but has no AAAA, so the AAAA answer is the row's baked IPv6 address",
+      "description": "the target exists but has no AAAA: the client gets the CNAME alone (owner, 2026-12-19, issue #4688: no stored address answers instead)",
       "query": {"name": "nodata.example.", "type": "AAAA"},
       "expect": {
         "decision": "rewrite",
         "forwards": ["nodata.example. AAAA", "nodata-target.example. AAAA"],
         "rcode": "NOERROR",
-        "answer": ["nodata.example. 300 IN AAAA 2001:db8::8"],
-        "authority": []
-      }
-    },
-    {
-      "id": "no-chased-and-no-baked-address-leaves-the-lone-cname",
-      "family": "safesearch_cname",
-      "description": "no address from the chase and none baked in the row: the client gets the CNAME alone",
-      "query": {"name": "nobaked.example.", "type": "A"},
-      "expect": {
-        "decision": "rewrite",
-        "forwards": ["nobaked.example. A", "nodata-target.example. A"],
-        "rcode": "NOERROR",
-        "answer": ["nobaked.example. 3600 IN CNAME nodata-target.example."],
+        "answer": ["nodata.example. 300 IN CNAME nodata-target.example."],
         "authority": []
       }
     },

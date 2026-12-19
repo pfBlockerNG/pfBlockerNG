@@ -23,14 +23,14 @@ from test_integration_unbound import (  # noqa: F401
 
 
 @pytest.mark.parametrize(("edns_size", "limit"), [(None, 512), (1232, 1232)], ids=["no-edns", "edns-1232"])
-def test_a_udp_client_is_sent_tc_when_the_safesearch_target_is_too_big_for_a_datagram_not_the_baked_address(
+def test_a_udp_client_is_sent_tc_when_the_safesearch_target_is_too_big_for_a_datagram(
     safesearch_csv: None,
     gateway: Running,
     edns_size: int | None,
     limit: int,
 ) -> None:
     """Issue #3517 review: Unbound truncated the chase over UDP (TC, no answers), the decider read that as 'no
-    address' and answered with the baked 198.51.100.13, TC clear."""
+    address' and answered with TC clear."""
     query = (
         build_query("big.example.") if edns_size is None else build_query("big.example.", edns=True, udp_size=edns_size)
     )

@@ -553,7 +553,8 @@ func pyListRepr(row []string) string {
 }
 
 // loadSafesearchDb parses the SafeSearch Redirection CSV into safeSearchDB: 3 columns (domain, A, AAAA: an A/AAAA
-// rewrite or nxdomain) or 5 (domain, cname, target, baked v4, baked v6: a CNAME redirect, issue #149).
+// rewrite or nxdomain, or "cname" and the target) or 5 (a CNAME redirect as PHP wrote it until #4599, with two addresses
+// of the target, which nothing reads since #4688).
 // shortcut: encoding/csv skips a blank line where Python's csv.reader yields an empty row that is reported as
 // "Failed to parse ...: []", and it reads `"a"b,c,d` as the one field `a"b,c,d` where Python reads the three columns
 // ab, c and d. Probed on both; every other row shape the loader meets (quoted separators, doubled quotes, empty and
@@ -583,10 +584,8 @@ func (m *pfbUnbound) readSafesearch(safeSearchDB map[string]safeSearchEntry) boo
 				break
 			}
 			switch len(row) {
-			case 3:
+			case 3, 5:
 				safeSearchDB[row[0]] = safeSearchEntry{a: row[1], aaaa: row[2]}
-			case 5:
-				safeSearchDB[row[0]] = safeSearchEntry{a: row[1], aaaa: row[2], v4: row[3], v6: row[4]}
 			default:
 				pyStderr(fmt.Sprintf("[pfBlockerNG]: Failed to parse: %s: %s", ss, pyListRepr(row)))
 			}

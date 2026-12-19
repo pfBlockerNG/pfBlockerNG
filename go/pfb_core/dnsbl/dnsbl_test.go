@@ -72,7 +72,7 @@ func sampleSet() dnsbl.Set {
 			{Name: "Ads_1", Group: "Ads", LogFlag: "2", Mode: "permit", Top1m: true, Rows: []string{"b.example", "c.example"}},
 		},
 		Top1m:      []string{"google.com", "bing.com"},
-		SafeSearch: []dnsbl.SafeSearch{{Host: "www.bing.com", A: "cname", AAAA: "strict.bing.com", V4: "204.79.197.220", V6: "::1"}, {Host: "duckduckgo.com", A: "1.2.3.4", AAAA: "nxdomain"}, {Host: "duckduckgo.com", A: "5.6.7.8", AAAA: "nxdomain"}},
+		SafeSearch: []dnsbl.SafeSearch{{Host: "www.bing.com", A: "cname", AAAA: "strict.bing.com"}, {Host: "duckduckgo.com", A: "1.2.3.4", AAAA: "nxdomain"}, {Host: "duckduckgo.com", A: "5.6.7.8", AAAA: "nxdomain"}},
 		PSL:        []byte(psl),
 	}
 }
@@ -93,7 +93,7 @@ func TestPublishWritesEveryBodyAndAManifestNamingThem(t *testing.T) {
 		dnsbl.Top1mID:      {"bing.com", "google.com"},
 		dnsbl.SafeSearchID: {
 			`{"host":"duckduckgo.com","a":"5.6.7.8","aaaa":"nxdomain"}`,
-			`{"host":"www.bing.com","a":"cname","aaaa":"strict.bing.com","v4":"204.79.197.220","v6":"::1"}`,
+			`{"host":"www.bing.com","a":"cname","aaaa":"strict.bing.com"}`,
 		},
 		dnsbl.PSLID: {
 			`{"section":"icann","rule":"!www.ck"}`,

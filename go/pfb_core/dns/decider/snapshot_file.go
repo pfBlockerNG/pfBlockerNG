@@ -127,7 +127,7 @@ type fileBucket struct {
 	Count int
 }
 
-type fileSafeSearch struct{ Host, A, AAAA, V4, V6 string }
+type fileSafeSearch struct{ Host, A, AAAA string }
 
 // WriteSnapshot builds the decider's snapshot from set, the DNSBL set Publish published (its Result.Set), and the dns and
 // policy/dnsbl settings of the same Update, and writes it to path. A box the reload's RAM gate says cannot hold the build, a
@@ -174,7 +174,7 @@ func snapshotFromSet(set dnsbl.Set, settings *pfbSettings, userRegex *regexDB) (
 	if set.SafeSearch != nil {
 		s.safeSearchDB = make(map[string]safeSearchEntry, len(set.SafeSearch))
 		for _, row := range set.SafeSearch {
-			s.safeSearchDB[row.Host] = safeSearchEntry{a: row.A, aaaa: row.AAAA, v4: row.V4, v6: row.V6}
+			s.safeSearchDB[row.Host] = safeSearchEntry{a: row.A, aaaa: row.AAAA}
 		}
 	}
 	return s, nil
@@ -412,7 +412,7 @@ func encodeSnapshot(out io.Writer, s *snapshot) error {
 		out := make([]fileSafeSearch, len(part))
 		for i, host := range part {
 			e := s.safeSearchDB[host]
-			out[i] = fileSafeSearch{host, e.a, e.aaaa, e.v4, e.v6}
+			out[i] = fileSafeSearch{host, e.a, e.aaaa}
 		}
 		if err := enc.Encode(out); err != nil {
 			return err
@@ -557,7 +557,7 @@ func decodeSnapshot(path string) (*snapshot, error) {
 			return errors.New("SafeSearch rows where Core published none")
 		}
 		for _, e := range fs {
-			s.safeSearchDB[e.Host] = safeSearchEntry{a: e.A, aaaa: e.AAAA, v4: e.V4, v6: e.V6}
+			s.safeSearchDB[e.Host] = safeSearchEntry{a: e.A, aaaa: e.AAAA}
 		}
 		return nil
 	}); err != nil {
