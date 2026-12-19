@@ -1247,6 +1247,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb_alias_members_now	= array();		// IP alias => its member list this pass (recorded once the tables are applied).
 	$pfb_alias_members_held	= array();		// IP aliases left as they are this pass: they keep their recorded member list.
 	$pfb_alias_member_files_now	= array();	// IP alias => its members that have a member file this pass.
+	// Ramdisk: TRUE once an alias table changed this pass; the aliastables archive is written after the record is.
+	$pfb_archive_due = FALSE;
 
 	$ip_types		= array( 'pfblockernglistsv4' => '_v4', 'pfblockernglistsv6' => '_v6');
 	$cont_types		= array( 'countries4' => '_v4', 'countries6' => '_v6');
@@ -5346,8 +5348,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 		$pfb['filter_configure'] = TRUE;		// Set flag for filter_configure which will create the pfctl tables
 
-		// Call function for Ramdisk processes.
-		pfb_aliastables('update');
+		// Ramdisk: archived once the member-list record is written, below.
+		$pfb_archive_due = TRUE;
 	}
 	else {
 		// Don't execute on user 'save'
@@ -5424,8 +5426,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				pfb_logger("\n", 1);
 				unset($pfb_delta_mode, $pfb_delta_batch, $desired, $previous, $mirror_path, $force_rpl);
 
-				// Call function for Ramdisk processes.
-				pfb_aliastables('update');
+				// Ramdisk: archived once the member-list record is written, below.
+				$pfb_archive_due = TRUE;
 			} else {
 				$log = "No changes to Aliases, skipping pfctl Update\n";
 				pfb_logger("{$log}", 1);
@@ -5559,11 +5561,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// The tables are applied now (the delta/replace above, or the filter reload just launched): record each IP alias's
 	// member list. A save pass applies no table, so it leaves the record for the next applied pass.
 	$pfb_alias_members_before = (string) @file_get_contents(pfb_alias_members_record_path());
+	$pfb_alias_members_since = time();
 	// An alias left as it is applied nothing: it keeps its last applied member list and member files.
 	$pfb_alias_member_files_now += pfb_alias_member_files_recorded(array_values(array_unique($pfb_alias_members_held)));
 	$pfb_alias_members_now += pfb_alias_members_recorded(array_values(array_unique($pfb_alias_members_held)));
 	pfb_alias_members_settle($pfb_alias_members_now, !$pfb['save'] && !$pfb_filter_reload_unknown, $pfb_alias_member_files_now);
-	pfb_alias_members_archive_changed($pfb_alias_members_before);
+	pfb_alias_members_archive($pfb_archive_due, $pfb_alias_members_before, $pfb_alias_members_since);
 
 
 	#################################
