@@ -275,8 +275,8 @@ func (t *tcpUpstream) close() {
 }
 
 // tcpPool is the upstream TCP connections of one client connection, for the answers Unbound truncates over UDP:
-// single-flight tcpUpstreams, one taken per retry and put back after it. At most connPipeline retries are in flight, so
-// the pool never holds more. It dials nothing until the first truncated or oversized answer.
+// single-flight tcpUpstreams, one taken per retry and put back after it. At most connPipeline retries are in flight, and
+// those the decider gave up on, which end with their query's context. It dials nothing until the first truncated or oversized answer.
 type tcpPool struct {
 	u      *upstream
 	header []byte

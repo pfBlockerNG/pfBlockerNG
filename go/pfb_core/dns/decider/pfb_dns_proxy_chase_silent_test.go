@@ -2,6 +2,7 @@ package decider
 
 import (
 	"net/netip"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -16,6 +17,7 @@ import (
 func TestASafeSearchNameIsAnsweredWhileUpstreamIsSilent(t *testing.T) {
 	module := ssBoot(t)
 	onlyV4 := func(string) (v4, v6 string) { return "198.51.100.7", "" }
+	onlyV6 := func(string) (v4, v6 string) { return "", "2001:db8::7" }
 	after := func(d time.Duration, answer func([]byte) []byte) func([]byte) []byte {
 		return func(wire []byte) []byte { time.Sleep(d); return answer(wire) }
 	}
@@ -46,6 +48,8 @@ func TestASafeSearchNameIsAnsweredWhileUpstreamIsSilent(t *testing.T) {
 		{"the target answers in time", ssDuck, dnswire.TYPE_A, upstream{ssTarget: slow}, nil,
 			1500 * time.Millisecond, 0, []ssRR{ssCname(t, ssDuck, ssTarget), {ssTarget, dnswire.TYPE_A, string(ssTargetA)}}, 0},
 		{"the address held is of the other type", ssDuck, dnswire.TYPE_AAAA, upstream{ssDuck: silent}, onlyV4,
+			5 * time.Second, RCODE_SERVFAIL, nil, 1},
+		{"the address held is of the other type, for an A query", ssDuck, dnswire.TYPE_A, upstream{ssDuck: silent}, onlyV6,
 			5 * time.Second, RCODE_SERVFAIL, nil, 1},
 		{"no address is held for a silent target", "nobaked.example.", dnswire.TYPE_A, upstream{"nodata-target.example.": silent}, nil,
 			5 * time.Second, 0, []ssRR{ssCname(t, "nobaked.example.", "nodata-target.example.")}, 0},
@@ -85,4 +89,25 @@ func TestAPanicOfAnImpatientForwardReachesTheCaller(t *testing.T) {
 	}()
 	ssResolveWire(t, ssBoot(t), ssQuery(t, ssDuck, dnswire.TYPE_A, ssQ{}), func([]byte) []byte { panic("broken forward") }, "UDP")
 	t.Error("Resolve returned")
+}
+
+// A panic of a forward already given up on has no caller to reach: it is logged, and not on every query.
+func TestAPanicOfAForwardGivenUpOnIsLogged(t *testing.T) {
+	module := ssBoot(t)
+	synctest.Test(t, func(t *testing.T) {
+		out := captureLog(t)
+		f := newFrontend(module)
+		for range 2 {
+			reply := f.Resolve(ssQuery(t, ssDuck, dnswire.TYPE_A, ssQ{}), "192.0.2.1",
+				func([]byte) []byte { time.Sleep(2 * time.Second); panic("broken forward") }, "UDP", "", "")
+			if reply == nil {
+				t.Error("no answer from the held address")
+			}
+			time.Sleep(time.Second) // the forward ends
+			synctest.Wait()
+		}
+		if lines := logLines(out); len(lines) != 1 || !strings.Contains(lines[0], "broken forward") {
+			t.Errorf("logged %q, want one line with the panic", lines)
+		}
+	})
 }

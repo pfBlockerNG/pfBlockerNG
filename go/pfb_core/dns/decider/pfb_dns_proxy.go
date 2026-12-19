@@ -136,7 +136,7 @@ func moduleDecides(query *dnswire.Message) bool {
 
 // Frontend decides one client query at a time: the module answers it, or Unbound does through the gateway's forward.
 // Resolve is safe for concurrent use by any number of goroutines: the module takes its decisions from one immutable
-// snapshot and guards its memo, and what a Frontend keeps of its own (the rate limits of three log lines) is under mu.
+// snapshot and guards its memo, and what a Frontend keeps of its own (the rate limits of its log lines) is under mu.
 type Frontend struct {
 	module *pfbUnbound // nil: no module, every query is forwarded (Python --no-module)
 	held   *Held       // without a module: what Hold gave, which the settings still change
@@ -147,8 +147,8 @@ type Frontend struct {
 	monotonic      func() time.Duration
 
 	mu sync.Mutex
-	// when "no reply from Unbound" and an oversized SafeSearch chase were last logged
-	silence, oversizedChase logLatch
+	// when "no reply from Unbound", an oversized SafeSearch chase and a panic of a forward given up on were last logged
+	silence, oversizedChase, latePanic logLatch
 }
 
 // logLatch limits one log line to one per SILENCE_LOG_INTERVAL. Python starts at -inf; a Duration has no such value.
@@ -262,7 +262,7 @@ func (f *Frontend) Resolve(wire []byte, clientIP string, fwd forward, transport,
 	if state == MODULE_WAIT_MODULE {
 		held := f.module.holdsSafeSearchAddr(qstate)
 		if held {
-			fwd = patiently(fwd)
+			fwd = f.patiently(fwd)
 		}
 		upstreamReply := f.ask(fwd, wire, question, held)
 		if upstreamReply == nil && held {
@@ -329,7 +329,7 @@ const safeSearchPatience = 1800 * time.Millisecond
 // patiently is fwd with safeSearchPatience for all its calls together: one not answered by then gets no reply. Its fwd goes on, on a
 // goroutine nobody waits for, until it notices that the client's query is over (gateway.resolve cancels its context). wire stays its own:
 // no caller of Resolve writes to a query afterwards.
-func patiently(fwd forward) forward {
+func (f *Frontend) patiently(fwd forward) forward {
 	end := time.Now().Add(safeSearchPatience)
 	return func(wire []byte) []byte {
 		left := time.Until(end)
@@ -351,6 +351,11 @@ func patiently(fwd forward) forward {
 			}
 			return reply
 		case <-time.After(left):
+			go func() { // its panic no longer reaches the gateway, which would log it
+				if <-done; panicked != nil && f.due(&f.latePanic) {
+					logErr(fmt.Sprintf("a forward given up on failed: %v", panicked))
+				}
+			}()
 			return nil
 		}
 	}
