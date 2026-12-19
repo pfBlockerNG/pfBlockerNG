@@ -86,8 +86,9 @@ function pfb_log_folder_close(string $old): void {
 }
 
 // Rename the folder $dir aside and make a new one in its place. Returns the old folder, or NULL when the folder
-// could not be renamed (or no new one made).
-function pfb_log_folder_move_aside(string $dir): ?string {
+// could not be renamed. $made: whether the new folder was made.
+function pfb_log_folder_move_aside(string $dir, ?bool &$made = NULL): ?string {
+	$made = FALSE;
 	$old = pfb_log_folder_old_name($dir);
 	if ($old === NULL) {
 		return NULL;
@@ -98,10 +99,11 @@ function pfb_log_folder_move_aside(string $dir): ?string {
 	}
 	pfb_log_folder_close($old);
 	if (!@mkdir($dir, 0755)) {
-		return NULL;
+		return $old;
 	}
 	@chmod($dir, 0755);
 	@chgrp($dir, 'wheel');
+	$made = TRUE;
 	return $old;
 }
 
@@ -163,9 +165,13 @@ function pfb_log_folder_reset(string $dir, ?int $root = NULL): bool {
 		pfb_log_folder_syslog(LOG_ERR, "The log folder {$dir} is not a folder (a link is never followed): no log is made in it");
 		return FALSE;
 	} elseif ($st['uid'] !== $root || ($st['mode'] & 0002) !== 0 || (($st['mode'] & 0020) !== 0 && $st['gid'] !== 0)) {
-		$old = pfb_log_folder_move_aside($dir);
+		$old = pfb_log_folder_move_aside($dir, $made);
 		if ($old === NULL) {
 			pfb_log_folder_syslog(LOG_ERR, "The log folder {$dir} is open to another account and could not be moved aside; the next pass tries again");
+			return FALSE;
+		}
+		if (!$made) {
+			pfb_log_folder_syslog(LOG_ERR, "The log folder {$dir} was open to another account: moved aside to {$old}, unread, but a new folder could not be made; the next pass tries again");
 			return FALSE;
 		}
 		pfb_log_folder_syslog(LOG_NOTICE, "The log folder {$dir} was open to another account: moved aside to {$old}, unread, and a new folder made");
