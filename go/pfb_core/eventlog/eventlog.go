@@ -1,7 +1,7 @@
 // Package eventlog makes Core's logs of security events (#4724): it attributes each firewall event (go/internal/firewall) to the feed,
 // the country, the AS and the host names behind it, and is the only writer of the block, permit, match and unified logs. The unified
 // log also gets the rows of pfB-DNS's two logs. Each block, permit and match, and each DNSBL block, also goes to the platform's log of
-// security events, as fields.
+// security events, as fields. On a platform with a journal the firewall events go there instead (journal.go).
 package eventlog
 
 import (
@@ -42,6 +42,7 @@ type Config struct {
 	Zone             func() *time.Location // of the rows' time
 	Settings         func() Settings
 	Security         slog.Handler                                    // the platform's log of security events
+	Journal          slog.Handler                                    // takes the firewall events in place of the logs and Security; nil: none
 	LookupAddr       func(context.Context, string) ([]string, error) // net.Resolver's
 	Logf             func(string, ...any)
 }
@@ -224,6 +225,12 @@ func (l *Log) take() {
 // written as an event: whoever reads a log counts a repeat for the row above it.
 func (l *Log) event(a arrival, name string) {
 	repeat, mark := !l.gone.Swap(false) && l.last.of == a.first, ",+"
+	if l.Journal != nil { // its entries stand alone: a repeat's has its own values
+		l.last = l.attribute(a.event, name)
+		l.last.of = a.first
+		l.toJournal(a.event, repeat)
+		return
+	}
 	if !repeat {
 		l.last = l.attribute(a.event, name)
 		l.last.of = a.first
@@ -262,9 +269,9 @@ func (l *Log) attribute(e *firewall.Event, name string) row {
 	if r.iface == "" {
 		r.iface = e.Interface
 	}
-	entry := unknown // CrowdSec's: its decisions are no list of a feed
+	r.entry = unknown // CrowdSec's: its decisions are no list of a feed
 	if e.Rule.List != "crowdsec_v4" && e.Rule.List != "crowdsec_v6" {
-		r.feed, entry = l.index().attribute(e.Action, e.Rule.List, settings.ETHeader, host)
+		r.feed, r.entry = l.index().attribute(e.Action, e.Rule.List, settings.ETHeader, host)
 	}
 	country, err := l.country.Country(host.String())
 	l.report("the GeoIP database", noDatabase(err))
@@ -272,11 +279,14 @@ func (l *Log) attribute(e *firewall.Event, name string) row {
 		r.country = unknownCountry
 	}
 	if settings.ASN {
-		blob, err := l.asn.ASN(host.String())
+		r.as, err = l.asn.ASN(host.String())
 		l.report("the ASN database", noDatabase(err))
-		r.asn = asText(blob)
+		r.asn = asText(r.as)
 	}
-	r.render(e, l.Zone(), entry, client(e, other, known.Clients))
+	r.client = client(e, other, known.Clients)
+	if l.Journal == nil {
+		r.render(e, l.Zone())
+	}
 	return r
 }
 

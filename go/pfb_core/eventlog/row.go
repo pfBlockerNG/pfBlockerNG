@@ -1,6 +1,7 @@
 package eventlog
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"net/netip"
@@ -33,6 +34,8 @@ var words = map[firewall.Action]struct{ row, unified, log string }{
 type row struct {
 	of                                          *firewall.Event
 	dir, iface, proto, country, feed, name, asn string
+	entry, client                               string
+	as                                          string // the AS's record as the database has it
 	line                                        string
 }
 
@@ -89,7 +92,7 @@ func client(e *firewall.Event, addr netip.Addr, names map[string]string) string 
 }
 
 // render completes r with its line.
-func (r *row) render(e *firewall.Event, zone *time.Location, entry, client string) {
+func (r *row) render(e *firewall.Event, zone *time.Location) {
 	family := "6"
 	if e.Source.Is4() {
 		family = "4"
@@ -98,7 +101,7 @@ func (r *row) render(e *firewall.Event, zone *time.Location, entry, client strin
 	as, domain, org := asColumns(r.asn)
 	r.line = strings.Join([]string{e.Time.In(zone).Format(time.DateTime), e.Rule.ID, e.Interface, csvField(r.iface), words[e.Action].row, family,
 		fmt.Sprint(e.Protocol.Number), r.proto, e.Source.String(), e.Destination.String(), sport, dport,
-		r.dir, r.country, e.Rule.List, entry, csvField(r.feed), csvField(r.name), csvField(client), as, domain, org}, ",")
+		r.dir, r.country, e.Rule.List, r.entry, csvField(r.feed), csvField(r.name), csvField(r.client), as, domain, org}, ",")
 }
 
 // fields are the event's fields for the security events' log, each that Core does not know left out. A duplicate names its
@@ -145,15 +148,21 @@ func asColumns(asn string) (number, domain, name string) {
 	if !strings.HasPrefix(asn, "|") {
 		return asn, "", ""
 	}
-	column := map[string]string{"asn": unknown}
-	for part := range strings.SplitSeq(asn, "|") {
+	as := asValues(asn)
+	return cmp.Or(spaceField(as["asn"]), unknown), spaceField(as["domain"]), spaceField(as["name"])
+}
+
+// asValues are the values of an AS's record: asn, domain and name.
+func asValues(record string) map[string]string {
+	values := map[string]string{}
+	for part := range strings.SplitSeq(record, "|") {
 		if key, value, ok := strings.Cut(part, ":"); ok {
 			if value = strings.TrimSpace(value); value != "" {
-				column[strings.ToLower(strings.TrimSpace(key))] = spaceField(value)
+				values[strings.ToLower(strings.TrimSpace(key))] = value
 			}
 		}
 	}
-	return column["asn"], column["domain"], column["name"]
+	return values
 }
 
 var newlines = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
