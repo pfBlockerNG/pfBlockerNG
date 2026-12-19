@@ -147,8 +147,11 @@ type pfbUnbound struct {
 	logSink  func(name, line string)
 	rows     func(line string, columns []string) // Options.Rows
 	rowsOnly bool                                // Options.RowsOnly
-	// clock is the time source of the rows' timestamp and the cache TTL; nil is the local time.
+	// clock is the time source of the rows' timestamp, the cache TTL and the GeoIP failure line's floor; nil is the local time.
 	clock func() time.Time
+	// geoIPFloor holds the failure line of a GeoIP lookup, which each distinct answer can bring about, to one per
+	// SILENCE_LOG_INTERVAL (logFloor).
+	geoIPFloor logFloor
 	// maxmind is maxmindReader, nil when python_maxmind is off.
 	maxmind   *maxminddb.Reader
 	maxmindMu sync.RWMutex // guards maxmind: a lookup holds it for reading, closing the reader takes it for writing

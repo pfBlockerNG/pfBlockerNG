@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -36,6 +37,25 @@ func (m *pfbUnbound) now() time.Time {
 		return m.clock()
 	}
 	return time.Now()
+}
+
+// logFloor holds an error line that can repeat on every query to one per SILENCE_LOG_INTERVAL: a row per query would
+// grow the log, which is not rotated. The zero value lets the first line through.
+type logFloor struct {
+	mu     sync.Mutex
+	logged time.Time
+	seen   bool
+}
+
+// due is whether the line may be logged at now; it is then taken.
+func (f *logFloor) due(now time.Time) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.seen && now.Sub(f.logged) < SILENCE_LOG_INTERVAL {
+		return false
+	}
+	f.logged, f.seen = now, true
+	return true
 }
 
 func (m *pfbUnbound) makeTimestamp() string {

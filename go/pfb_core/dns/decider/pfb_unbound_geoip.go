@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/oschwald/maxminddb-golang/v2"
 
@@ -53,18 +54,68 @@ func (m *pfbUnbound) closeMaxmind() {
 	}
 }
 
-// geoIPShownMax is the most bytes of rAddr the failure line shows; a longer value is cut there and its length given.
-const geoIPShownMax = 64
-
 // geoIPCode is the country (else the continent) of the address in the reply column: prv for a private one, l.b. for a
 // loopback one, unk for anything that is not an address, is not in the database or fails to look up (a scope id the
-// reader refuses is such a failure).
+// reader refuses is such a failure). rAddr comes from the answer: a failure is written at most once per
+// SILENCE_LOG_INTERVAL, else each distinct answer would add a py_error.log row.
 func (m *pfbUnbound) geoIPCode(settings *pfbSettings, rAddr string) string {
 	code, failure := m.geoIPLookup(settings, rAddr)
-	if failure != "" {
+	if failure != "" && m.geoIPFloor.due(m.now()) {
 		pyStderr(failure) // after the reader is released: a write that waits does not hold Close off
 	}
 	return code
+}
+
+// geoIPLineBreaks writes CR and LF in logText's \DDD form. The reply row folds them to a space instead (csvRow); the
+// failure line is not a CSV row, so it keeps them visible.
+var geoIPLineBreaks = strings.NewReplacer("\r", `\013`, "\n", `\010`)
+
+// geoIPShownMax is the most bytes of rAddr the failure line shows; a longer value is cut there and its length given.
+const geoIPShownMax = 64
+
+// geoIPShown is rAddr as the failure line names it: whole up to geoIPShownMax bytes, else its first bytes (cut at a
+// character boundary) and "...(<length> bytes)", so that the row stays short whatever the answer holds.
+func geoIPShown(rAddr string) string {
+	if len(rAddr) <= geoIPShownMax {
+		return rAddr
+	}
+	cut := geoIPShownMax
+	for cut > 0 && !utf8.RuneStart(rAddr[cut]) {
+		cut--
+	}
+	return fmt.Sprintf("%s...(%d bytes)", rAddr[:cut], len(rAddr))
+}
+
+// geoIPLineText is rAddr for the failure line: logText, with CR and LF escaped as well, so that the line stays one row,
+// and each byte that is not UTF-8 as its \DDD, so that the row is valid UTF-8.
+func geoIPLineText(rAddr string) string {
+	return withInvalidBytes(geoIPLineBreaks.Replace(logText(rAddr)), func(b *strings.Builder, c byte) {
+		fmt.Fprintf(b, "\\%03d", c)
+	})
+}
+
+// geoIPRepr is pysem.Repr of rAddr for the failure line, each byte that is not UTF-8 taken as Python's surrogateescape
+// decodes it (U+DC80 to U+DCFF): repr writes it as \udcXX, and the row stays valid UTF-8.
+func geoIPRepr(rAddr string) string {
+	return pysem.Repr(withInvalidBytes(rAddr, func(b *strings.Builder, c byte) { pysem.WriteRune(b, 0xDC00|rune(c)) }))
+}
+
+// withInvalidBytes is v with each byte that is not part of valid UTF-8 written by write instead.
+func withInvalidBytes(v string, write func(b *strings.Builder, c byte)) string {
+	if utf8.ValidString(v) {
+		return v
+	}
+	var b strings.Builder
+	for i := 0; i < len(v); {
+		r, size := utf8.DecodeRuneInString(v[i:])
+		if r == utf8.RuneError && size == 1 {
+			write(&b, v[i])
+		} else {
+			b.WriteString(v[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
 }
 
 // geoIPLookup is geoIPCode's lookup under the reader's lock; failure is the stderr line of a lookup that failed, for the
@@ -94,13 +145,14 @@ func (m *pfbUnbound) geoIPLookup(settings *pfbSettings, rAddr string) (code, fai
 	// (what an interface name is), as a ValueError: unk. pysem drops the scope from the packed address.
 	if _, scope, scoped := strings.Cut(rAddr, "%"); scoped {
 		if _, err := strconv.ParseUint(scope, 10, 32); err != nil {
-			return unknown, fmt.Sprintf("[pfBlockerNG]: MaxMind Reader failed: %s does not appear to be an IPv4 or IPv6 address.: IP: %s", pysem.Repr(rAddr), rAddr)
+			shown := geoIPShown(rAddr)
+			return unknown, fmt.Sprintf("[pfBlockerNG]: MaxMind Reader failed: %s does not appear to be an IPv4 or IPv6 address.: IP: %s", geoIPRepr(shown), geoIPLineText(shown))
 		}
 	}
 	addr, _ := netip.AddrFromSlice(packed)
 	var record geoRecord
 	if err := m.maxmind.Lookup(addr).Decode(&record); err != nil {
-		return unknown, fmt.Sprintf("[pfBlockerNG]: MaxMind Reader failed: %v: IP: %s", err, rAddr)
+		return unknown, fmt.Sprintf("[pfBlockerNG]: MaxMind Reader failed: %v: IP: %s", err, geoIPLineText(geoIPShown(rAddr)))
 	}
 	return record.code(), ""
 }

@@ -136,7 +136,7 @@ func moduleDecides(query *dnswire.Message) bool {
 
 // Frontend decides one client query at a time: the module answers it, or Unbound does through the gateway's forward.
 // Resolve is safe for concurrent use by any number of goroutines: the module takes its decisions from one immutable
-// snapshot and guards its memo, and what a Frontend keeps of its own (the rate limits of three log lines) is under mu.
+// snapshot and guards its memo, and what a Frontend keeps of its own (the rate limits of its log lines) is under mu.
 type Frontend struct {
 	module *pfbUnbound // nil: no module, every query is forwarded (Python --no-module)
 	held   *Held       // without a module: what Hold gave, which the settings still change
@@ -147,8 +147,8 @@ type Frontend struct {
 	monotonic      func() time.Duration
 
 	mu sync.Mutex
-	// when "no reply from Unbound" and an oversized SafeSearch chase were last logged
-	silence, oversizedChase logLatch
+	// when "no reply from Unbound", an oversized SafeSearch chase and a reply of Unbound's that does not parse were last logged
+	silence, oversizedChase, malformedReply logLatch
 }
 
 // logLatch limits one log line to one per SILENCE_LOG_INTERVAL. Python starts at -inf; a Duration has no such value.
@@ -269,7 +269,9 @@ func (f *Frontend) Resolve(wire []byte, clientIP string, fwd forward, transport,
 				msg, err = dnsMsgFromMessage(reply, &question)
 			}
 			if err != nil {
-				logErr(err.Error())
+				if f.due(&f.malformedReply) { // the zone's server can repeat it on every query
+					logErr(err.Error())
+				}
 				state = MODULE_ERROR
 			} else {
 				// An error rcode from Unbound (SERVFAIL, REFUSED...) is the module's returnRcode; NXDOMAIN stays in
@@ -359,7 +361,9 @@ func (f *Frontend) chaseCname(query *dnswire.Message, qstate *moduleQstate, fwd 
 	if reply := fwd(wire); reply != nil {
 		message, err := dnswire.Parse(reply) // an unparseable reply is a SERVFAIL, as above
 		if err != nil {
-			logErr(err.Error())
+			if f.due(&f.malformedReply) {
+				logErr(err.Error())
+			}
 			return MODULE_ERROR
 		}
 		answers = message.Answers

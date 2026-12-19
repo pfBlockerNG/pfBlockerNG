@@ -9635,15 +9635,18 @@ function pfb_log_mgmt() {
 	// the parse is what let an unclamped margin reach the window arithmetic.
 	$margin_raw = PfbConfig::read('gen/pfb_log_trim_margin_pct');
 
-	// issue #4450: the driver's own logs; Core trims its own (the DNS, the block, permit, match and unified and the parse-error logs) after its tick
-	foreach (array('log', 'errlog', 'extraslog', 'debuglog') as $logtype) {
+	// issue #4450: the driver's own logs; Core trims its own (the DNS, the block, permit, match and unified and the parse-error logs) after its tick.
+	// core.log, daemon(8)'s -o output of Core, has no Log Settings row: it gets the default line cap and no age cap. daemon(8) holds it open
+	// for appending, which the in-place truncation below keeps.
+	foreach (array('log', 'errlog', 'extraslog', 'debuglog', 'core_log') as $logtype) {
+		$caps = ($logtype === 'core_log') ? array() : $pfb['config'];
 
 		// Max lines in Log file
-		$logmax = pfb_log_max_lines($pfb['config']['log_max_' . $logtype] ?? '');
+		$logmax = pfb_log_max_lines($caps['log_max_' . $logtype] ?? '');
 
 		// ADR-60 S2.2/S2.3 item 3: age cap is independent of $logmax/'nolimit' --
 		// 'nolimit' only opts this type out of the LINE-COUNT step below.
-		$agedays = pfb_log_max_days($pfb['config']['log_max_days_' . $logtype] ?? '');
+		$agedays = pfb_log_max_days($caps['log_max_days_' . $logtype] ?? '');
 
 		// Neither cap active for this type: nothing to do (byte-identical to
 		// pre-ADR-60 behaviour for every operator who has not opted in).

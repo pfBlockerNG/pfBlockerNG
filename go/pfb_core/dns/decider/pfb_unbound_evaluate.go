@@ -610,12 +610,10 @@ func (m *pfbUnbound) evaluateCfg(snap *snapshot) evaluateConfig {
 func getTld(qstate *moduleQstate) string {
 	tld := ""
 	if qstate != nil {
-		labels, err := qstate.qinfo.qnameList()
-		if err != nil {
-			// A qname carrying invalid UTF-8 makes Unbound's qname_list raise while decoding the labels; fall back to an
-			// empty TLD rather than crashing the module on that query (mirrors get_q_name_qstate).
-			pyStderr("[pfBlockerNG]: Failed get_tld: " + err.Error() + "\n")
-		} else if len(labels) > 1 {
+		// A qname carrying invalid UTF-8 makes Unbound's qname_list raise while decoding the labels; fall back to an empty
+		// TLD rather than crashing the module on that query (mirrors get_q_name_qstate). Not logged: a row per query would
+		// grow the log.
+		if labels, err := qstate.qinfo.qnameList(); err == nil && len(labels) > 1 {
 			tld = pysem.Lower(labels[len(labels)-2])
 		}
 	}
