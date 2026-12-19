@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `ab74b8f9e`  ci: build Go with 1.27.5 or newer and scan the FreeBSD builds with govulncheck  (#5066) — first review fixed; re-review: two quota notices; Codex out of quota
 - `cbe971b59`  pfblockerng.sh (4.0): keep the last good RAM-disk archive when a save fails  (#5045) — two quota notices; Codex out of quota; Leveret triaged
 - `62b7fd3d7`  pfblockerng.sh: keep the last good RAM-disk archive when a save fails  (#5044) — not asked, quota out on #5045; Leveret triaged
 - `27fdc5f56`  tests: make the failing live smoke tests follow deliberate product changes (#4625, #4626, #4861, #4817)  (#5050) — two quota notices; Codex out of quota; Leveret triaged
