@@ -1,7 +1,11 @@
+import json
 import re
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
+
+import yaml
 
 from scripts import go_toolchain
 
@@ -11,6 +15,11 @@ SHELLCHECK_PIN = "v0.11.0"
 SHELLSPEC_PIN = "0.28.1"
 KCOV_PIN = "a39874f938ce13f7a65f253120d1ec946b349ffe"  # the commit tag v43 pointed at
 GO_PIN = "1.27.5"  # the compiler that cross-builds the pfB-DNS payload (issue #3513)
+# The oldest Go whose standard library holds every fix govulncheck finds reachable from pfb-dns. Chosen by hand: no
+# test scans with this Go. Re-check it with `GOTOOLCHAIN=local govulncheck ./...` under the floor's own toolchain
+# whenever the database gains a standard-library entry (go1.27.4 still reached GO-2026-7052, fixed in go1.27.5).
+GO_FIXES_FLOOR = "1.27.5"
+GOVULNCHECK_PIN = "v1.11.0"  # the scanner the Go vulnerability scan runs
 UV_PIN = "0.12.6"  # the uv that syncs the locked dependency-package toolchain
 
 
@@ -84,6 +93,7 @@ def test_gate_deciding_pins_agree_wherever_they_appear() -> None:
         ("SHELLSPEC_VERSION", SHELLSPEC_PIN),
         ("KCOV_COMMIT", KCOV_PIN),
         ("GO_VERSION", GO_PIN),
+        ("GOVULNCHECK_VERSION", GOVULNCHECK_PIN),
         ("UV_VERSION", UV_PIN),
     ):
         assert name in pins, f"nothing pins {name} any more — the install moved; retarget this gate"
@@ -372,3 +382,111 @@ def test_the_go_toolchain_helper_installs_the_archive_the_image_bakes() -> None:
     assert sha256 == _image_pin("GO_SHA256"), (
         f"go_toolchain.py pins sha256 {sha256}, the Dockerfile {_image_pin('GO_SHA256')}"
     )
+
+
+def test_the_contributing_go_row_names_the_pinned_govulncheck() -> None:
+    """The Go row says which govulncheck the scan runs; a row that lags a GOVULNCHECK_VERSION bump sends a
+    contributor's local scan to another scanner than CI's."""
+    rows = re.findall(r"^\| Go \| [^|]+ \| ([^|]+) \|", _contributing(), re.M)
+    assert len(rows) == 1, f"CONTRIBUTING.md's Go row moved: {rows}"
+    named = re.findall(r"govulncheck (v\d+\.\d+\.\d+)", rows[0])
+    assert named == [_image_pin("GOVULNCHECK_VERSION")], f"CONTRIBUTING.md's Go row names govulncheck {named}"
+
+
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in text.split("."))
+
+
+_GO_MOD = ROOT / "go/pfb_dns_gateway/go.mod"
+
+
+def test_pfb_dns_requires_a_go_with_every_reachable_fix() -> None:
+    """The `go` directive is the floor every builder must meet: CI, and a ports `make package` whose lang/goNNN
+    builds pfb-dns with GOTOOLCHAIN=local. It is no older than the patch release holding every standard-library fix
+    govulncheck finds reachable, and no newer than the image's Go, so an older Go refuses to build."""
+    image = _image_pin("GO_VERSION")
+    directives = re.findall(r"^go (\S+)$", _GO_MOD.read_text(encoding="utf-8"), re.MULTILINE)
+    assert len(directives) == 1, f"go/pfb_dns_gateway/go.mod declares go {directives}; want one directive"
+    floor = directives[0]
+    assert _version(GO_FIXES_FLOOR) <= _version(floor) <= _version(image), (
+        f"go.mod declares go {floor}; want at least {GO_FIXES_FLOOR} (every reachable fix) and at most {image}"
+    )
+
+
+_SCAN_WORKFLOW = _WORKFLOWS / "govulncheck.yml"
+_VULNDB_CANARY = ROOT / "tests/fixtures/govulndb-canary"
+
+
+def _workflow(path: Path) -> dict[str, Any]:
+    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(loaded, dict), f"{path.name} is not a workflow mapping"
+    # YAML 1.1 reads the bare key `on` as True.
+    return {("on" if key is True else key): value for key, value in loaded.items()}
+
+
+def test_the_vulnerability_scan_runs_on_dispatch_and_on_pull_requests_that_touch_go() -> None:
+    """Owner decision: the scan runs nightly, and on a pull request only when it touches go/ (or the scan itself): a
+    newly published advisory would otherwise turn every open pull request red with nothing in it changed. GitHub fires
+    a schedule only from the default branch's copy, so devel's nightly starts this workflow on release/4.0 with
+    `gh workflow run` and waits for it; this copy has no schedule and no branch matrix, and every run scans the commit
+    it was started on, with this line's own image, Go and folder. The scan runs in the ci image, so a pull request that
+    changes the image (its Go judges the stdlib, and it pins govulncheck) runs it too."""
+    on = _workflow(_SCAN_WORKFLOW)["on"]
+    assert set(on) == {"workflow_dispatch", "pull_request"}, f"govulncheck.yml triggers: {sorted(on)}"
+    assert set(on["pull_request"]) == {"paths"}, on["pull_request"]
+    assert set(on["pull_request"]["paths"]) == {
+        "go/**",
+        "scripts/govulncheck-scan.sh",
+        "tests/fixtures/govulndb-canary/**",
+        ".github/workflows/govulncheck.yml",
+        ".github/docker/Dockerfile",
+        ".github/workflows/ci-image.yml",
+    }
+    (job,) = [job for name, job in _workflow(_SCAN_WORKFLOW)["jobs"].items() if name != "ci-image"]
+    assert "strategy" not in job, f"the scan has no branch matrix: {job.get('strategy')}"
+    (checkout,) = [step for step in job["steps"] if str(step.get("uses", "")).startswith("actions/checkout@")]
+    assert checkout["with"]["ref"] == "${{ github.sha }}", f"a run must scan its own commit: {checkout['with']}"
+    test_yml = (_WORKFLOWS / "test.yml").read_text(encoding="utf-8")
+    assert "govulncheck" not in test_yml, "test.yml runs on every pull request; the scan must not"
+
+
+def test_the_scan_runs_the_shipped_freebsd_builds_and_its_canary_must_fail_first() -> None:
+    """The scan reads the FreeBSD builds the package ships (scripts/govulncheck-scan.sh), and its red canary runs
+    first: a module whose vulnerable call exists only in its FreeBSD build must make the same script exit 3 against
+    the committed offline database, so a scan of the host's build, a crash or a missing scanner cannot pass."""
+    (job,) = [job for name, job in _workflow(_SCAN_WORKFLOW)["jobs"].items() if name != "ci-image"]
+    runs = [step["env"]["SCAN"] for step in job["steps"] if "SCAN" in step.get("env", {})]
+    assert len(runs) == 1, "the scan step moved; retarget this check"
+    script = runs[0]
+    canary = script.index('VULNDB="file://$PWD/tests/fixtures/govulndb-canary"')
+    real = script.index("cd go/pfb_dns_gateway && sh ../../scripts/govulncheck-scan.sh")
+    assert canary < real, "the canary must run before the real scan"
+    assert re.search(r'\[ "\$canary_status" -eq 3 \]', script), "the scan canary must require exit 3"
+    assert "//go:build freebsd" in script and "//go:build !freebsd" in script, "the canary's call must be FreeBSD-only"
+
+
+def test_a_failed_scan_fails_the_run_that_started_it_and_this_alert_does_not_watch_it() -> None:
+    """Owner decision: devel's nightly starts this workflow on release/4.0 with `gh workflow run` and waits for that run
+    with `gh run watch --exit-status`, so a scan that finds a reachable vulnerability turns devel's scheduled run red,
+    and the alert files it there. This line's nightly alert does not watch the scan: GitHub starts no `workflow_run`
+    workflow for a run started with `github.token`, and it reads only the default branch's copy of the alert. So the
+    scan's own conclusion is the report, and nothing in it may turn a finding into a green run."""
+    workflow = _workflow(_SCAN_WORKFLOW)
+    watched = _workflow(_WORKFLOWS / "nightly-failure-alert.yml")["on"]["workflow_run"]["workflows"]
+    assert workflow["name"] not in watched, f"nightly-failure-alert.yml watches {workflow['name']!r}: {watched}"
+    for job_name, job in workflow["jobs"].items():
+        assert "continue-on-error" not in job, f"job {job_name} lets a failed scan pass"
+        for step in job.get("steps", []):
+            assert "continue-on-error" not in step, f"step {step.get('name')!r} of {job_name} lets a failed scan pass"
+
+
+def test_the_vulndb_canary_fixture_marks_only_strings_repeat() -> None:
+    """Vacuity guard for the canary's database: its index lists the one entry, and that entry marks
+    strings.Repeat in every Go release, so the canary module's call is always reachable and always reported."""
+    modules = json.loads((_VULNDB_CANARY / "index/modules.json").read_text(encoding="utf-8"))
+    assert [(m["path"], [v["id"] for v in m["vulns"]]) for m in modules] == [("stdlib", ["GO-0000-0001"])]
+    entry = json.loads((_VULNDB_CANARY / "ID/GO-0000-0001.json").read_text(encoding="utf-8"))
+    (affected,) = entry["affected"]
+    assert affected["package"] == {"name": "stdlib", "ecosystem": "Go"}
+    assert affected["ranges"] == [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "99.0.0"}]}]
+    assert affected["ecosystem_specific"]["imports"] == [{"path": "strings", "symbols": ["Repeat"]}]

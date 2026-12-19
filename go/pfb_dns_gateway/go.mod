@@ -1,6 +1,6 @@
 module github.com/pfBlockerNG/pfBlockerNG/go/pfb_dns_gateway
 
-go 1.26.9
+go 1.27.5
 
 require (
 	github.com/pires/go-proxyproto v0.16.0
