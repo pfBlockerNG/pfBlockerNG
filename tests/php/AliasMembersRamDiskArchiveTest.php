@@ -11,9 +11,8 @@ use PHPUnit\Framework\TestCase;
  * On a RAM-disk /var the boot restores the alias files and the due ledger from the aliastables archive, but not the
  * member files. The record of the last applied pass (its member lists and the members that had a member file) is what
  * tells the first pass after the boot that a member's file is missing rather than never there. It is archived with the
- * alias files, as the due ledger is. The pass archives once, after it writes the record; a pass that does not write it
- * (a save pass, a filter reload that did not launch, a failed write) leaves the archive as it is, so the archive never
- * holds alias files newer than its record.
+ * alias files, as the due ledger is. The pass keeps the archive points release/4.0 has, and archives once more after it
+ * writes a changed record, so a normal pass leaves its alias files archived with their own record.
  *
  * The reboot is simulated: the archive is written by the shipped pfb_compress helper, the database and list folders
  * are wiped, and the archive is restored by the shipped pfb_archive_extract helper, as the boot's earlyshellcmd does.
@@ -239,111 +238,67 @@ final class AliasMembersRamDiskArchiveTest extends TestCase
 		return (string) file_get_contents($this->recordPath());
 	}
 
+	/** A pass that rewrote the record archives the alias files again with it. */
 	public function testARewrittenRecordIsArchivedWithItsAliasFiles(): void
 	{
 		$before = $this->earlierPair();
-		$since = time();
 		file_put_contents($this->aliasPath(), "192.0.2.1\n192.0.2.2\n");
 		$this->assertTrue(pfb_alias_members_settle([self::ALIAS => 'feeda_v4,feedb_v4,'], TRUE, [self::ALIAS => ['feeda_v4', 'feedb_v4']]));
 
-		$this->assertTrue(pfb_alias_members_archive(FALSE, $before, $since));
+		$this->assertTrue(pfb_alias_members_archive_changed($before));
 
 		$this->assertSame(file_get_contents($this->recordPath()), $this->archived($this->recordPath()), 'the archive holds the record just written');
 		$this->assertSame("192.0.2.1\n192.0.2.2\n", $this->archived($this->aliasPath()), 'with the alias files of the same pass');
 	}
 
-	/** An applied pass that changed an alias file archives it, with the record it just wrote, even when the record reads the same. */
-	public function testAnAliasChangeIsArchivedWithTheRecordJustWritten(): void
+	/**
+	 * A pass that left the record as it was (nothing changed, a save pass, a filter reload that did not launch, a failed
+	 * write) does not archive again: the pass's own archive points, kept as release/4.0 has them, already did.
+	 */
+	public function testARecordLeftAsItWasIsNotArchivedAgain(): void
 	{
 		$before = $this->earlierPair();
-		$since = time();
-		file_put_contents($this->aliasPath(), "192.0.2.9\n");
-		$this->assertTrue(pfb_alias_members_settle([self::ALIAS => 'feeda_v4,'], TRUE, [self::ALIAS => ['feeda_v4']]));
-
-		$this->assertTrue(pfb_alias_members_archive(TRUE, $before, $since));
-		$this->assertSame("192.0.2.9\n", $this->archived($this->aliasPath()));
-	}
-
-	public function testNoAliasChangeAndAnUnchangedRecordArchivesNothing(): void
-	{
-		$before = $this->earlierPair();
-		$since = time();
-		$this->assertTrue(pfb_alias_members_settle([self::ALIAS => 'feeda_v4,'], TRUE, [self::ALIAS => ['feeda_v4']]));
+		$this->assertTrue(pfb_alias_members_settle([self::ALIAS => 'feedc_v4,'], FALSE, [self::ALIAS => ['feedc_v4']]));
 		$mtime = filemtime($this->archive());
 		$this->assertTrue(touch($this->archive(), $mtime - 60));
 
-		$this->assertFalse(pfb_alias_members_archive(FALSE, $before, $since));
+		$this->assertFalse(pfb_alias_members_archive_changed($before));
 		clearstatcache();
 		$this->assertSame($mtime - 60, filemtime($this->archive()), 'the archive is not written again');
-	}
-
-	/** @return array<string, array{bool}> */
-	public static function unsettledProvider(): array
-	{
-		return [
-			'a save pass, a filter reload that did not launch or a failed write (older record left)' => [FALSE],
-			'no record on disk' => [TRUE],
-		];
-	}
-
-	/**
-	 * A pass that did not write the record (a save pass that changed rules, a filter reload that did not launch, a failed
-	 * record write) leaves the archive as it is: the new alias files are never archived beside an older record.
-	 */
-	#[DataProvider('unsettledProvider')]
-	public function testAPassThatDidNotWriteTheRecordLeavesTheArchiveAsItIs(bool $noRecord): void
-	{
-		$before = $this->earlierPair();
-		$since = time();
-		file_put_contents($this->aliasPath(), "192.0.2.7\n");
-		if ($noRecord) {
-			$this->assertTrue(unlink($this->recordPath()));
-		} else {
-			$this->assertTrue(pfb_alias_members_settle([self::ALIAS => 'feedc_v4,'], FALSE, [self::ALIAS => ['feedc_v4']]));
-		}
-
-		$this->assertFalse(pfb_alias_members_archive(TRUE, $before, $since));
-		$this->assertSame("192.0.2.1\n", $this->archived($this->aliasPath()), 'the archive keeps the alias file of its record');
-		$this->assertSame($before, $this->archived($this->recordPath()));
 	}
 
 	public function testADiskVarArchivesNothing(): void
 	{
 		unset($GLOBALS['config']['system']['use_mfs_tmpvar']);
-		$since = time();
 		$this->assertTrue(pfb_alias_members_settle([self::ALIAS => 'feeda_v4,'], TRUE, [self::ALIAS => ['feeda_v4']]));
 
-		$this->assertFalse(pfb_alias_members_archive(TRUE, '', $since));
+		$this->assertFalse(pfb_alias_members_archive_changed(''));
 		$this->assertFileDoesNotExist($this->archive());
 	}
 
 	/**
-	 * The pass archives once, after it writes the record: its alias-table updates only mark the archive due, and the
-	 * record is read and the time taken before the record is written.
+	 * The pass keeps every archive point release/4.0 has (rules changed, including on a save; alias tables updated), and
+	 * archives once more after it writes the record when the record changed, so a normal pass leaves its alias files
+	 * archived with their own record.
 	 */
-	public function testThePassArchivesOnceAfterItWritesTheRecord(): void
+	public function testThePassKeepsItsArchivePointsAndArchivesAgainAfterTheRecord(): void
 	{
-		$this->assertSame(0, substr_count(self::$src, "pfb_aliastables('update')"), 'no archive before the record is written');
-		$this->assertSame(2, substr_count(self::$src, "\$pfb_archive_due = TRUE;"), 'both alias-table updates mark the archive due');
-		$this->assertSame(1, preg_match('/\n\t\$pfb_archive_due = FALSE;\n/', self::$src, $init, PREG_OFFSET_CAPTURE));
-		$this->assertLessThan(strpos(self::$src, "\$pfb_archive_due = TRUE;"), $init[0][1], 'cleared at the start of the pass');
+		$this->assertSame(2, substr_count(self::$src, "pfb_aliastables('update');"), 'the two archive points of release/4.0');
+		$this->assertSame(1, preg_match("/\\t\\t\\\$pfb\\['filter_configure'\\] = TRUE;\\t\\t\\/\\/ Set flag for filter_configure which will create the pfctl tables\\n\\n\\t\\t\\/\\/ Call function for Ramdisk processes.\\n\\t\\tpfb_aliastables\\('update'\\);\\n/", self::$src), 'rules changed (any pass, a save included)');
+		$this->assertSame(1, preg_match("/\\t\\t\\t\\tunset\\(\\\$pfb_delta_mode, [^\\n]+\\n\\n\\t\\t\\t\\t\\/\\/ Call function for Ramdisk processes.\\n\\t\\t\\t\\tpfb_aliastables\\('update'\\);\\n/", self::$src), 'alias tables updated');
+		$this->assertStringNotContainsString('$pfb_archive_due', self::$src);
 
 		$this->assertSame(1, preg_match('/\n\t(\$pfb_alias_members_before = .+?;)\n/', self::$src, $before, PREG_OFFSET_CAPTURE));
-		$this->assertSame(1, preg_match('/\n\t(\$pfb_alias_members_since = .+?;)\n/', self::$src, $since, PREG_OFFSET_CAPTURE));
 		$this->assertSame(1, preg_match('/\n\tpfb_alias_members_settle\(\$pfb_alias_members_now, /', self::$src, $settle, PREG_OFFSET_CAPTURE));
-		$this->assertSame(1, preg_match('/\n\tpfb_alias_members_archive\(\$pfb_archive_due, \$pfb_alias_members_before, \$pfb_alias_members_since\);/', self::$src, $archive, PREG_OFFSET_CAPTURE));
+		$this->assertSame(1, preg_match('/\n\tpfb_alias_members_archive_changed\(\$pfb_alias_members_before\);/', self::$src, $archive, PREG_OFFSET_CAPTURE));
 		$this->assertLessThan($settle[0][1], $before[0][1], 'the record is read before it is written');
-		$this->assertLessThan($settle[0][1], $since[0][1], 'the time is taken before the record is written');
 		$this->assertGreaterThan($settle[0][1], $archive[0][1], 'and archived after');
+		$this->assertGreaterThan((int) strrpos(self::$src, "pfb_aliastables('update');"), $archive[0][1], 'after the pass\'s own archive points');
 
 		file_put_contents($this->recordPath(), "OLD\n");
 		$pfb_alias_members_before = NULL;
-		$pfb_alias_members_since = NULL;
 		eval($before[1][0]);
-		eval($since[1][0]);
 		$this->assertSame("OLD\n", $pfb_alias_members_before);
-		$this->assertIsInt($pfb_alias_members_since);
-		$this->assertEqualsWithDelta(time(), $pfb_alias_members_since, 5);
 	}
 
 	/** @return array<string, array{bool}> */
