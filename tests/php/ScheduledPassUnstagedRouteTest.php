@@ -13,7 +13,8 @@ use PHPUnit\Framework\TestCase;
  *   wipes both) is fetched, as a full pass would, so the pass never publishes without it; while
  *   today's download failures have reached the Download Failure Threshold it is not fetched;
  * - a Hold row with nothing staged is rebuilt from its previous download only ("download once,
- *   never again"); with none it waits for a full pass, due or not;
+ *   never again"); with none it has no copy left to hold, so it is fetched once like any other row,
+ *   due or not, and held again once staged;
  * - a row with neither a staged list nor a previous download is not fetched while today's download
  *   failures have reached the threshold, also when the pass selected it (cron selects a feed whose
  *   last download failed);
@@ -160,20 +161,20 @@ final class ScheduledPassUnstagedRouteTest extends TestCase
 			'DNSBL Hold row not due, with its download'        => ['dnsbl', 'later', 'Hold', TRUE, FALSE, 'reload'],
 			'DNSBL feed not due, with its download'            => ['dnsbl', 'later', 'Enabled', TRUE, FALSE, 'reload'],
 			'DNSBL feed not due, never downloaded'             => ['dnsbl', 'later', 'Enabled', FALSE, FALSE, 'download'],
-			'DNSBL Hold row not due, never downloaded'         => ['dnsbl', 'later', 'Hold', FALSE, FALSE, 'skipped'],
+			'DNSBL Hold row not due, never downloaded'         => ['dnsbl', 'later', 'Hold', FALSE, FALSE, 'download'],
 			'DNSBL Custom_List not due'                        => ['dnsbl', 'later', 'Enabled', FALSE, TRUE, 'rebuilt'],
 			'DNSBL due feed, with its download'                => ['dnsbl', 'due', 'Enabled', TRUE, FALSE, 'download'],
 			'DNSBL due Hold row, with its download'            => ['dnsbl', 'due', 'Hold', TRUE, FALSE, 'reload'],
-			'DNSBL due Hold row, never downloaded'             => ['dnsbl', 'due', 'Hold', FALSE, FALSE, 'skipped'],
+			'DNSBL due Hold row, never downloaded'             => ['dnsbl', 'due', 'Hold', FALSE, FALSE, 'download'],
 			'DNSBL due feed, never downloaded'                 => ['dnsbl', 'due', 'Enabled', FALSE, FALSE, 'download'],
 			'IPv4 Hold row not due, with its download'         => ['ip', 'later_v4', 'Hold', TRUE, FALSE, 'reload'],
 			'IPv4 feed not due, with its download'             => ['ip', 'later_v4', 'Enabled', TRUE, FALSE, 'reload'],
 			'IPv4 feed not due, never downloaded'              => ['ip', 'later_v4', 'Enabled', FALSE, FALSE, 'download'],
-			'IPv4 Hold row not due, never downloaded'          => ['ip', 'later_v4', 'Hold', FALSE, FALSE, 'skipped'],
+			'IPv4 Hold row not due, never downloaded'          => ['ip', 'later_v4', 'Hold', FALSE, FALSE, 'download'],
 			'IPv4 Custom_List not due'                         => ['ip', 'later_v4', 'Enabled', FALSE, TRUE, 'rebuilt'],
 			'IPv4 due feed, with its download'                 => ['ip', 'due_v4', 'Enabled', TRUE, FALSE, 'download'],
 			'IPv4 due Hold row, with its download'             => ['ip', 'due_v4', 'Hold', TRUE, FALSE, 'reload'],
-			'IPv4 due Hold row, never downloaded'              => ['ip', 'due_v4', 'Hold', FALSE, FALSE, 'skipped'],
+			'IPv4 due Hold row, never downloaded'              => ['ip', 'due_v4', 'Hold', FALSE, FALSE, 'download'],
 			'IPv4 due feed, never downloaded'                  => ['ip', 'due_v4', 'Enabled', FALSE, FALSE, 'download'],
 		];
 	}
@@ -195,8 +196,10 @@ final class ScheduledPassUnstagedRouteTest extends TestCase
 	{
 		$this->assertStringContainsString("[ {$header} ] not due, nothing staged and no previous download: fetching it.",
 			$this->routeRow($loop, $header)['log']);
-		$this->assertStringContainsString("[ {$header} ] not due, no previous download: a Hold row waits for a full pass.",
-			$this->routeRow($loop, $header, ['state' => 'Hold'])['log']);
+		$hold = $this->routeRow($loop, $header, ['state' => 'Hold'])['log'];
+		$this->assertStringContainsString("[ {$header} ] not due, nothing staged and no previous download: fetching it.", $hold,
+			'a Hold row with no copy left is fetched like any other row');
+		$this->assertStringNotContainsString('waits for a full pass', $hold);
 	}
 
 	#[DataProvider('loopProvider')]
@@ -215,12 +218,14 @@ final class ScheduledPassUnstagedRouteTest extends TestCase
 	}
 
 	#[DataProvider('dueLoopProvider')]
-	public function testADueUnstagedHoldRowWithNoDownloadWaitsForAFullPass(string $loop, string $header): void
+	public function testADueUnstagedHoldRowWithNoDownloadIsFetchedOnceThenHeld(string $loop, string $header): void
 	{
 		$result = $this->routeRow($loop, $header, ['state' => 'Hold']);
-		$this->assertSame('skipped', $result['route']);
-		$this->assertStringContainsString("[ {$header} ] no previous download: a Hold row waits for a full pass.", $result['log']);
+		$this->assertSame('download', $result['route'], 'a Hold row with no copy left is downloaded once');
+		$this->assertStringNotContainsString('waits for a full pass', $result['log']);
 		$this->assertStringNotContainsString('not due', $result['log']);
+		$this->assertSame('exists', $this->routeRow($loop, $header, ['state' => 'Hold', 'staged' => TRUE, 'orig' => TRUE])['route'],
+			'once staged, it is held again');
 	}
 
 	#[DataProvider('dueLoopProvider')]

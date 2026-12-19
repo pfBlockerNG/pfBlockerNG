@@ -8,11 +8,11 @@ use PHPUnit\Framework\TestCase;
 /**
  * The scheduled change check and a Hold row ("download once, never again").
  *
- * On a scheduled tick, a Hold row with neither a staged list nor a previous download (a RAM-disk boot wipes both) is not
- * checked for an update: the limited pass would not fetch it (it waits for a full pass), so the check must not start a
- * feed pass for it, and its occurrence completes as a Hold row's always does. Without that, the occurrence stays pending
- * and every tick runs the same feed pass again. A Hold row with its previous download is still checked, so the pass
- * rebuilds it from that download; a full (non-scheduled) pass still checks it, so it is downloaded.
+ * Only a staged Hold row skips the check, and its occurrence completes. A Hold row with neither a staged list nor a
+ * previous download (a RAM-disk boot wipes both) has no copy left to hold: a due one is checked on a scheduled tick, so
+ * the pass downloads it once and it is held again from then on, and one that is not due is checked only to retry a failed
+ * download, as any row is. A Hold row with its previous download is still checked, so the pass rebuilds it from that
+ * download; a full (non-scheduled) pass still checks it, so it is downloaded.
  *
  * The row region of pfblockerng_sync_cron() (Hold bypass through the update checks) is eval-extracted verbatim; the
  * change check is a stub that finds an update, as a missing list makes pfb_update_check() do.
@@ -107,15 +107,14 @@ final class ScheduledHoldCronCheckTest extends TestCase
 
 	/** @param array<string, bool> $o */
 	#[DataProvider('nothingOnDiskProvider')]
-	public function testAScheduledHoldRowWithNothingOnDiskIsNotCheckedAndCompletesItsOccurrence(array $o): void
+	public function testAScheduledDueHoldRowWithNothingOnDiskIsCheckedSoThePassDownloadsIt(array $o): void
 	{
 		$result = $this->tick($o);
 
-		$this->assertSame(0, $result['checked'], 'no change check for a row the limited pass will not fetch');
-		$this->assertFalse($GLOBALS['pfb']['update_cron'], 'the row starts no feed pass');
-		$this->assertFalse($result['pending'], 'the occurrence completes, so the next tick does not run it again');
-		$this->assertFileDoesNotExist("{$this->dir}/folder/held_v4.fail");
-		$this->assertStringContainsString('[ held_v4 ] Hold, no previous download: waits for a full pass.', $result['log']);
+		$this->assertSame(1, $result['checked'], 'a Hold row with no copy left is checked, so the pass downloads it once');
+		$this->assertTrue($GLOBALS['pfb']['update_cron'], 'the row starts a feed pass');
+		$this->assertTrue($result['pending'], 'the occurrence stays pending until the pass records its download');
+		$this->assertStringNotContainsString('waits for a full pass', $result['log']);
 	}
 
 	public function testAScheduledHoldRowWithItsPreviousDownloadIsStillChecked(): void
@@ -142,13 +141,11 @@ final class ScheduledHoldCronCheckTest extends TestCase
 		$this->assertSame(1, $this->tick(['state' => 'Enabled'])['checked']);
 	}
 
-	public function testAHoldRowThatIsNotDueLogsNoWaitLineOnEveryTick(): void
+	public function testAHoldRowThatIsNotDueWithNothingOnDiskIsCheckedOnlyToRetryAFailedDownload(): void
 	{
-		$result = $this->tick(['due' => FALSE]);
-
-		$this->assertSame(0, $result['checked']);
-		$this->assertStringNotContainsString('waits for a full pass', $result['log'], 'only a row this tick would have checked says why it is not');
-		$this->assertStringContainsString('waits for a full pass', $this->tick(['due' => FALSE, 'fail' => TRUE])['log'],
-			'a failed download this tick would retry says it waits');
+		$this->assertSame(0, $this->tick(['due' => FALSE])['checked'], 'a row that is not due is not checked');
+		$result = $this->tick(['due' => FALSE, 'fail' => TRUE]);
+		$this->assertSame(1, $result['checked'], 'a failed download is retried, as for any row');
+		$this->assertStringNotContainsString('waits for a full pass', $result['log']);
 	}
 }
