@@ -42,14 +42,16 @@ final class EtReuseProcessetStatusTest extends TestCase
 	 * The reuse consumer captures processet()'s exit status under the same
 	 * pfb_extract_cmd() ceiling every pfb_download() extraction runs under
 	 * (issue #2683's shape); a bare exec with no capture reads as completed.
+	 * Like the download arm's ET call, it is not an archive command, so it opts
+	 * out of the archive time limit ($bounded FALSE).
 	 */
 	public function testReuseEtClosureCapturesExitStatusUnderExtractCeiling(): void
 	{
 		$this->assertStringContainsString(
 			'exec(pfb_extract_cmd("{$pfb[\'script\']} et {$header_esc} x x x x x '
-			. '{$pfb[\'etblock\']} {$pfb[\'etmatch\']} {$elog}"), $et_output, $et_status);',
+			. '{$pfb[\'etblock\']} {$pfb[\'etmatch\']} {$elog}", PFB_EXTRACT_MAX_BLOCKS, FALSE), $et_output, $et_status);',
 			self::reuseEtScope(),
-			'the reuse ET exec must capture its exit status under the extraction ceiling'
+			'the reuse ET exec must capture its exit status under the extraction ceiling, outside the archive time limit'
 		);
 	}
 
