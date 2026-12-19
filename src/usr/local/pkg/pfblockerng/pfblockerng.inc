@@ -2545,12 +2545,12 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			unset($retval);
 			unset($output);
 			if (!file_exists($input[0])) {
-				pfb_logger("{$header} Invalid Mime-type (file missing): [" .  htmlspecialchars($input[0]) . "|" . htmlspecialchars($input[1]) . "]", 2);
+				pfb_logger("{$header} Invalid Mime-type (file missing): [" .  pfb_filter_log_value($input[0]) . "|" . pfb_filter_log_value($input[1]) . "]", 2);
 				return FALSE;
 			}
 			exec("/usr/bin/file -b --mime-type " . escapeshellarg($input[0]) . " 2>&1", $output, $retval);
 			if ($retval != 0 || empty($output[0]) || $output[0] !== $input[1]) {
-				pfb_logger("{$header} Invalid Mime-type: [" .  htmlspecialchars($input[0]) . "|" . htmlspecialchars($input[1]) . "]", 2);
+				pfb_logger("{$header} Invalid Mime-type: [" .  pfb_filter_log_value($input[0]) . "|" . pfb_filter_log_value($input[1]) . "]", 2);
 				return FALSE;
 			}
 			return TRUE;
@@ -2570,7 +2570,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				if (is_array($reject_detail)) {
 					$reject_detail = array('mime_raw' => 'file-not-found', 'mime' => '', 'retval' => -1);
 				} else {
-					pfb_logger("{$header} Downloaded file not found: [" .  htmlspecialchars($input[0]) . "|" . htmlspecialchars($input[1]) . "]", 2);
+					pfb_logger("{$header} Downloaded file not found: [" .  pfb_filter_log_value($input[0]) . "|" . pfb_filter_log_value($input[1]) . "]", 2);
 				}
 				return FALSE;
 			}
@@ -2637,7 +2637,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				if (is_array($reject_detail)) {
 					$reject_detail = array('mime_raw' => 'file-not-found', 'mime' => '', 'retval' => -1);
 				} else {
-					pfb_logger("{$header} Downloaded file not found: [" .  htmlspecialchars($input[0]) . "|" . htmlspecialchars($input[1]) . "]", 2);
+					pfb_logger("{$header} Downloaded file not found: [" .  pfb_filter_log_value($input[0]) . "|" . pfb_filter_log_value($input[1]) . "]", 2);
 				}
 				return FALSE;
 			}
