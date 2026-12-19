@@ -607,8 +607,10 @@ function pfb_dnsbl_regex_help_text(): string
 		. '<ul>'
 		. '<li>Patterns use <a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">RE2 syntax</a> and match names without regard to case. <strong>Limit regex length to 200 characters</strong> refuses longer patterns.</li>'
 		. '<li>RE2 does not support lookarounds or backreferences.</li>'
-		. '<li>A rule is not served when its compiled program is over 5,000 instructions, holds over 32,768 character-range entries (each Unicode class such as <code>\pL</code> holds many), or holds more than 32 <code>\p</code> or <code>\P</code> escapes. Each rule is judged on its own, never against the rules before it. The save check reports such a rule and the resolver log names it; a stored rule is never commented out for its size. This list has no limit on the number of rules.</li>'
-		. '<li>Every lookup scans every regex rule served. A feed download of more than 10,000 regex rules is refused whole, and the feed keeps its previous version; a feed that serves more than 1,000 regex rules, or 50,000 instructions of them, is reported in the update log and as a notice, and is still served.</li>'
+		. '<li>Each rule is judged on its own, never against the rules before it. A rule is not used when it compiles to more than 5,000 instructions, holds more than 32,768 character-range entries (a Unicode class such as <code>\pL</code> holds many), holds more than 32 <code>\p</code> or <code>\P</code> escapes, or has character ranges that span more than 250,374 characters to case-fold.</li>'
+		. '<li>The save check names such a rule, and the resolver log reports it. A stored rule is never commented out for its size. This list has no limit on the number of rules.</li>'
+		. '<li>Every lookup checks every regex rule in use. A feed download is refused whole, and the feed keeps its previous version, when it holds more than 10,000 regex rules or regex rules of more than 50,000 instructions in all.</li>'
+		. '<li>A feed that uses more than 1,000 regex rules or 10,000 instructions is reported in the update log and as a notice. All of its rules are still used.</li>'
 		. '</ul>'
 		. '<p>Descriptions should be 15 characters or fewer. Invalid patterns are rejected when saved; editor warnings are advisory.</p>';
 }

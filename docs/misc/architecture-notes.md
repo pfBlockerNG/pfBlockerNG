@@ -54,7 +54,7 @@ behind `^`; the per-match timer below logs a slow one), and it refuses what it d
 backreferences, atomic groups, conditionals, repeats over 1000). The DNSBL page checks its Regex
 List the same way before a save, through `pfb-core --check-regex`. (The Python-era admission gate,
 a construct allowlist and a static bound on backtracking steps, is retired: it guarded Python's
-backtracking `re`.) A rule over a cap on its own compiled program is not served, and a feed download of too many regex rules is refused (see "Amendment 2026-12-13" below); each list (including the Regex List) writes at most 20 per-rule
+backtracking `re`.) A rule over a cap on its own compiled program is not served, and a feed download of too many regex rules, or of too many instructions in them, is refused (see the amendments of 2026-12-13 and 2026-12-18 below); each list (including the Regex List) writes at most 20 per-rule
 refusal lines plus one summary line. User regex (the Regex List and the
 Custom_List `/re/` and `@@/re/` rows) live in their own containers (`userRegexDB` /
 `userAllowRegexDB`, apart from the feed ones) and every scan visits them first. The opt-in
@@ -70,7 +70,7 @@ runnable via the manual-only CI `benchmarks` job. See `legacy/ADRs/ADR_07_ABP_DN
 
 **Amendment 2026-12-13 (owner decisions of 2026-12-12, "Keep caps, update decision", and 2026-12-13, limits per rule only;
 supersedes the 2026-12-02 decision that nothing but the 200-character option bounds a rule).** Each rule is judged on its own,
-never against the rules before it, so one harmful rule never pushes another out. A regex rule is served when RE2 compiles it
+never against the rules before it, so one oversized rule never pushes another out. A regex rule is served when RE2 compiles it
 case-insensitively to a program of at most 5,000 instructions and 32,768 character-range entries (the one-pass copy RE2
 makes of an anchored rule counts, each case-folded letter as every rune it folds to; RE2 makes none of a program of 1,000
 instructions or more, nor of one whose branches it cannot tell apart by their next rune, and a looped rule's copy can hold
@@ -89,6 +89,18 @@ and an issue naming the count and the cap; other feeds update as normal. A feed 
 50,000 instructions of them is warned of in the Update log and as an issue, and served whole. The largest real feeds
 measured serve 22 regex rules of at most 1,944 instructions; the 5,000 leaves an anchored alternation of a hundred
 eight-letter words (about 1,000 instructions) and `^([a-z0-9-]{1,63}\.){1,8}xyz$` (1,038) five times over.
+
+**Amendment 2026-12-18 (owner decisions of 2026-12-18).** Two bounds are added and one threshold lowered. (1) Parsing a rule
+case-insensitively walks each rune of its character ranges that case folding may map (U+0041 to U+1E943) one by one, so a
+short class such as `[B-\x{1E942}]` costs milliseconds to parse while it compiles to a few instructions and passes every cap
+above. Before parsing, the runes a rule's classes walk (ranges and single runes in that span, and Perl and POSIX classes;
+none for a range that holds the whole span, which RE2 keeps as it is) are counted, and a rule of more than two spans' worth
+(`REGEX_MAX_RANGE_WIDTH`, 250,374) is refused for its size, at build, at Core's load and by the save check, like a rule of
+too many class escapes. (2) The per-feed stage also sums the instructions of a download's served regex rules: past 50,000
+(`REGEX_FEED_MAX_INSTS`) the download is refused whole, as for the rule count, and the feed keeps its previous version or
+serves nothing without one; no rule is dropped for the rules before it. (3) The cost warning is given above 10,000
+instructions (`REGEX_FEED_WARN_INSTS`), not 50,000; the 1,000-rule warning and the 10,000-rule cap are unchanged. The largest
+real feed measured holds 1,944 instructions: the warning sits at about 5 times it and the ceiling at about 26 times.
 
 ### DNSBL regex case-insensitivity invariant (#2079, #2097, #2098, #2099, #2199)
 

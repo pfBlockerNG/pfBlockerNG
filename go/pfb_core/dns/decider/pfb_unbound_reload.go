@@ -62,8 +62,18 @@ func reloadRuleCompiled(r rule) bool {
 // rule, block or allow, that is no $badfilter and that no domain can stand for. The per-feed stage counts a download's
 // regex rules with it against regexrules.REGEX_FEED_MAX_RULES.
 func IsRegexRule(row string) bool {
+	_, ok := RegexRulePattern(row)
+	return ok
+}
+
+// RegexRulePattern is the pattern of a feed's staged row when IsRegexRule holds for it: the pattern the decider compiles.
+// The per-feed stage measures it against regexrules.REGEX_FEED_MAX_INSTS.
+func RegexRulePattern(row string) (string, bool) {
 	r := reloadRowRegex(row, RULE_PROV_FEED, "")
-	return r != nil && !r.badfilter && reloadRuleCompiled(*r)
+	if r == nil || r.badfilter || !reloadRuleCompiled(*r) {
+		return "", false
+	}
+	return r.keyOrPattern, true
 }
 
 // feedRegexRules is every feed regex rule build() compiles from set, in its order: the regex rows of each deny feed's body

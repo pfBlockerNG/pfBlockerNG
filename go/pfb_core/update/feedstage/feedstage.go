@@ -900,6 +900,18 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 		s.sinks().Line(true, "\n[ %s ] %s\n", f.Name, refused.Detail)
 		return refused
 	}
+	// The instructions of a download's regex rules in all are what each query that reaches them runs: over the ceiling, the
+	// download is refused whole as above.
+	if regex.insts > regexrules.REGEX_FEED_MAX_INSTS && !f.Permit {
+		refused, list := failedFeed(f.ID, "parse", "regex_cap_exceeded"), "the download"
+		if f.Custom {
+			list = "the custom list"
+		}
+		refused.Detail = fmt.Sprintf("%s holds regex rules of %d instructions in all, over the ceiling of %d per feed: it is "+
+			"refused, and the feed's last version stays", list, regex.insts, regexrules.REGEX_FEED_MAX_INSTS)
+		s.sinks().Line(true, "\n[ %s ] %s\n", f.Name, refused.Detail)
+		return refused
+	}
 	for _, side := range []struct {
 		suffix string
 		lines  []string
@@ -937,11 +949,12 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 	return withRecord(feed, source, result)
 }
 
-// regexRowCount passes a DNSBL parse's staged rows on to w and counts those that are regex rules the decider compiles.
+// regexRowCount passes a DNSBL parse's staged rows on to w and counts those that are regex rules the decider compiles, and
+// the instructions of those it serves (a rule over a cap of its own is dropped, and counts none).
 type regexRowCount struct {
-	w       io.Writer
-	partial []byte // the start of a row a later write ends
-	n       int
+	w        io.Writer
+	partial  []byte // the start of a row a later write ends
+	n, insts int
 }
 
 func (c *regexRowCount) Write(p []byte) (int, error) {
@@ -965,8 +978,14 @@ func (c *regexRowCount) Write(p []byte) (int, error) {
 // count counts one staged row: only an Adblock row, ["a",rule], can be a regex rule.
 func (c *regexRowCount) count(line []byte) {
 	var row [2]string
-	if bytes.HasPrefix(line, []byte(`["a",`)) && json.Unmarshal(line, &row) == nil && decider.IsRegexRule(row[1]) {
+	if !bytes.HasPrefix(line, []byte(`["a",`)) || json.Unmarshal(line, &row) != nil {
+		return
+	}
+	if pattern, ok := decider.RegexRulePattern(row[1]); ok {
 		c.n++
+		if p, err := regexrules.Measure(pattern, false); err == nil {
+			c.insts += p.Insts
+		}
 	}
 }
 

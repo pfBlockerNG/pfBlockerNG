@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"regexp"
 	"regexp/syntax"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -41,14 +42,29 @@ const (
 	REGEX_MAX_CLASS_ESCAPES = 32
 )
 
+// _FOLD_LO and _FOLD_HI are the first and the last rune whose case folds to another (minFold and maxFold in Go's
+// regexp/syntax). Parsing a rule case-insensitively walks every rune of a character range between them one by one, so a
+// short class such as `[B-\x{1E942}]` costs milliseconds to parse while it compiles to a few instructions.
+const (
+	_FOLD_LO = 0x0041
+	_FOLD_HI = 0x1E943
+)
+
+// REGEX_MAX_RANGE_WIDTH is the most runes the parse of one rule may walk to case-fold its character classes (rangeWidth):
+// two ranges as wide as the fold span. It is checked before parsing, so the parse of a served rule costs at most a few
+// milliseconds; a realistic class walks far fewer (a CJK block 20,992, the Cyrillic letters 64).
+const REGEX_MAX_RANGE_WIDTH = 2 * (_FOLD_HI - _FOLD_LO + 1)
+
 // Every query walks every regex rule served, so the count of a feed's rules is its cost per query. A download of more
 // than REGEX_FEED_MAX_RULES regex rules is refused whole, and the feed keeps its last version; a feed that serves more than
-// REGEX_FEED_WARN_RULES regex rules, or more than REGEX_FEED_WARN_INSTS instructions of them, is warned of and served. The
-// largest real feeds measured serve 22 rules of at most 1,944 instructions in all.
+// REGEX_FEED_WARN_RULES regex rules, or more than REGEX_FEED_WARN_INSTS instructions of them, is warned of and served. A
+// download whose regex rules hold more than REGEX_FEED_MAX_INSTS instructions in all is refused whole the same way: no rule
+// is dropped for the rules before it. The largest real feeds measured serve 22 rules of at most 1,944 instructions in all.
 const (
 	REGEX_FEED_MAX_RULES  = 10_000
+	REGEX_FEED_MAX_INSTS  = 50_000
 	REGEX_FEED_WARN_RULES = 1_000
-	REGEX_FEED_WARN_INSTS = 50_000
+	REGEX_FEED_WARN_INSTS = 10_000
 )
 
 // OverBound is the reason a rule is not served for its size (the length cap, a program bound, the class escapes), not for
@@ -108,6 +124,10 @@ func measure(pattern string, capped bool) (Program, *regexp.Regexp, error) {
 	}
 	if n := classEscapes(pattern); n > REGEX_MAX_CLASS_ESCAPES {
 		return Program{}, nil, overProgram(`holds %d Unicode class escapes (\p, \P), over the %d-escape cap`, n, REGEX_MAX_CLASS_ESCAPES)
+	}
+	if n := rangeWidth(pattern); n > REGEX_MAX_RANGE_WIDTH {
+		return Program{}, nil, overProgram("its character ranges span %d characters to case-fold, over the %d-character cap", n,
+			REGEX_MAX_RANGE_WIDTH)
 	}
 	// Parsed with the flag (?i) sets, so that a refusal quotes the pattern as written
 	parsed, err := syntax.Parse(pattern, syntax.Perl|syntax.FoldCase)
@@ -169,6 +189,179 @@ func classEscapes(pattern string) int {
 	}
 	return n
 }
+
+// rangeWidth is the runes the case-insensitive parse of pattern walks one by one: in each character class, the part of each
+// range and single rune inside the fold span (none for a range that holds the whole span, which RE2 keeps as it is), and the
+// runes of each Perl or POSIX class, in a class or not. A Unicode class escape is bounded by REGEX_MAX_CLASS_ESCAPES, and text
+// quoted by \Q...\E is no class. A pattern RE2 refuses is counted up to where it reads wrong; the parse refuses it.
+func rangeWidth(pattern string) int {
+	n := 0
+	for i := 0; i < len(pattern); {
+		switch pattern[i] {
+		case '\\':
+			if strings.HasPrefix(pattern[i+1:], "Q") {
+				end := strings.Index(pattern[i+2:], `\E`)
+				if end < 0 {
+					return n
+				}
+				i += 2 + end + 2
+				continue
+			}
+			if i+1 < len(pattern) {
+				n += perlClassWidth[pattern[i+1]]
+			}
+			i += 2
+		case '[':
+			var w int
+			w, i = classWidth(pattern, i+1)
+			n += w
+		default:
+			i++
+		}
+	}
+	return n
+}
+
+// classWidth is rangeWidth of the class whose text starts at s[j], after its `[`, and the index after its `]`.
+func classWidth(s string, j int) (int, int) {
+	n := 0
+	if j < len(s) && s[j] == '^' {
+		j++
+	}
+	for first := true; j < len(s); first = false {
+		if s[j] == ']' && !first {
+			return n, j + 1
+		}
+		if strings.HasPrefix(s[j:], "[:") {
+			if end := strings.Index(s[j+2:], ":]"); end >= 0 {
+				if w, ok := posixClassWidth[strings.TrimPrefix(s[j+2:j+2+end], "^")]; ok {
+					n, j = n+w, j+2+end+2
+					continue
+				}
+			}
+		}
+		if s[j] == '\\' && j+1 < len(s) {
+			if c := s[j+1]; c == 'p' || c == 'P' {
+				j += 2
+				if j < len(s) && s[j] == '{' {
+					if end := strings.IndexByte(s[j:], '}'); end >= 0 {
+						j += end
+					}
+				}
+				_, size := utf8.DecodeRuneInString(s[j:])
+				j += size
+				continue
+			}
+			if w, ok := perlClassWidth[s[j+1]]; ok {
+				n, j = n+w, j+2
+				continue
+			}
+		}
+		lo, next, ok := classChar(s, j)
+		if !ok {
+			return n, len(s)
+		}
+		hi := lo
+		if next+1 < len(s) && s[next] == '-' && s[next+1] != ']' {
+			if hi, next, ok = classChar(s, next+1); !ok {
+				return n, len(s)
+			}
+		}
+		n, j = n+foldWidth(lo, hi), next
+	}
+	return n, len(s)
+}
+
+// classChar is the rune of a class's single character or escape at s[j], as RE2 reads it, and the index after it.
+func classChar(s string, j int) (rune, int, bool) {
+	if j >= len(s) {
+		return 0, j, false
+	}
+	if s[j] != '\\' {
+		r, size := utf8.DecodeRuneInString(s[j:])
+		return r, j + size, true
+	}
+	if j+1 >= len(s) {
+		return 0, j, false
+	}
+	c, k := s[j+1], j+2
+	switch {
+	case c >= '0' && c <= '7':
+		// RE2 reads up to three octal digits; a lone digit other than 0 is a backreference, which it refuses
+		if c != '0' && (k >= len(s) || s[k] < '0' || s[k] > '7') {
+			return 0, k, false
+		}
+		r := rune(c - '0')
+		for d := 0; d < 2 && k < len(s) && s[k] >= '0' && s[k] <= '7'; d++ {
+			r, k = r*8+rune(s[k]-'0'), k+1
+		}
+		return r, k, true
+	case c == 'x':
+		digits, end := "", k+2
+		if k < len(s) && s[k] == '{' {
+			close := strings.IndexByte(s[k:], '}')
+			if close < 0 {
+				return 0, k, false
+			}
+			digits, end = s[k+1:k+close], k+close+1
+		} else if end <= len(s) {
+			digits = s[k:end]
+		}
+		v, err := strconv.ParseInt(digits, 16, 32)
+		if err != nil || v < 0 || v > unicode.MaxRune {
+			return 0, k, false
+		}
+		return rune(v), end, true
+	case strings.IndexByte("afnrtv", c) >= 0:
+		return rune("\a\f\n\r\t\v"[strings.IndexByte("afnrtv", c)]), k, true
+	case c < utf8.RuneSelf && !('0' <= c && c <= '9' || 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z'):
+		return rune(c), k, true
+	}
+	return 0, k, false
+}
+
+// foldWidth is the runes of lo-hi that RE2 case-folds one by one: those inside the fold span, or none when the range holds
+// the whole span.
+func foldWidth(lo, hi rune) int {
+	if lo > hi || lo <= _FOLD_LO && hi >= _FOLD_HI || hi < _FOLD_LO || lo > _FOLD_HI {
+		return 0
+	}
+	return int(min(hi, _FOLD_HI) - max(lo, _FOLD_LO) + 1)
+}
+
+// classesWidth is foldWidth of each range, pairs of lo and hi.
+func classesWidth(ranges ...rune) int {
+	n := 0
+	for i := 0; i+1 < len(ranges); i += 2 {
+		n += foldWidth(ranges[i], ranges[i+1])
+	}
+	return n
+}
+
+// perlClassWidth and posixClassWidth are the runes RE2 walks to case-fold each Perl and POSIX class (a negated one is
+// folded as the class it negates), from the tables of Go's regexp/syntax.
+var (
+	perlClassWidth = map[byte]int{
+		'd': 0, 'D': 0, 's': 0, 'S': 0,
+		'w': classesWidth('0', '9', 'A', 'Z', '_', '_', 'a', 'z'), 'W': classesWidth('0', '9', 'A', 'Z', '_', '_', 'a', 'z'),
+	}
+	posixClassWidth = map[string]int{
+		"alnum":  classesWidth('0', '9', 'A', 'Z', 'a', 'z'),
+		"alpha":  classesWidth('A', 'Z', 'a', 'z'),
+		"ascii":  classesWidth(0x00, 0x7F),
+		"blank":  0,
+		"cntrl":  classesWidth(0x00, 0x1F, 0x7F, 0x7F),
+		"digit":  0,
+		"graph":  classesWidth('!', '~'),
+		"lower":  classesWidth('a', 'z'),
+		"print":  classesWidth(' ', '~'),
+		"punct":  classesWidth('!', '/', ':', '@', '[', '`', '{', '~'),
+		"space":  0,
+		"upper":  classesWidth('A', 'Z'),
+		"word":   classesWidth('0', '9', 'A', 'Z', '_', '_', 'a', 'z'),
+		"xdigit": classesWidth('0', '9', 'A', 'F', 'a', 'f'),
+	}
+)
 
 // _EXPAND_LIMIT is how large mostInsts may say a rule is before it is simplified: well above REGEX_MAX_PROGRAM, so a rule
 // the estimate overstates is still compiled and measured, and small enough that simplifying it stays cheap.
