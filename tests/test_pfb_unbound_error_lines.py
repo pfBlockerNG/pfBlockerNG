@@ -10,6 +10,7 @@ raises nothing. U+DCFF, the surrogateescape of byte 0xFF, is written as \\255.
 
 from __future__ import annotations
 
+import threading
 import types
 
 import pytest
@@ -193,3 +194,80 @@ def test_a_failed_geoip_lookup_cuts_before_a_character_it_would_split(
         raise AssertionError(f"expected a valid UTF-8 row, got {got!r}: {exc}") from exc
     assert "é" not in got, f"the cut split or kept é: {got!r}"
     assert got == want, f"expected the row cut before é {want!r}, got {got!r}"
+
+
+class _WindowTime(float):
+    """One sample of the floor's clock. Its upper comparison waits until release.
+
+    The floor reads the clock, then compares, then stores. Waiting before the clock returns lets the
+    other lookup store first, and the row is already one. The wait is the upper bound, whose right side
+    was read before the wait, and it is bounded so a lock around that check cannot sit forever.
+    """
+
+    def __new__(cls, value: float, entered: threading.Event, release: threading.Event) -> _WindowTime:
+        obj = float.__new__(cls, value)
+        obj._entered = entered
+        obj._release = release
+        obj._paused = False
+        return obj
+
+    def __ge__(self, other: float) -> bool:
+        return float.__ge__(self, other)
+
+    def __lt__(self, other: float) -> bool:
+        if not self._paused:
+            self._paused = True
+            self._entered.set()
+            self._release.wait(2.0)
+        return float.__lt__(self, other)
+
+
+class _InterleavingClock:
+    def __init__(self) -> None:
+        self.now = 5_000_000.0
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self._first = True
+        self._mu = threading.Lock()
+
+    def __call__(self) -> float:
+        with self._mu:
+            first = self._first
+            self._first = False
+            current = self.now
+        if not first:
+            return current
+        return _WindowTime(current, self.entered, self.release)
+
+
+def test_two_threads_in_one_interval_log_one_geoip_failure_row(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Two lookups in one interval write one row. The first waits inside its window check until the
+    # second has logged, or 0.5 s. The bound is what lets the second proceed when it needs a lock the
+    # first still holds.
+    clock = _InterleavingClock()
+    monkeypatch.setattr(pfb_unbound.time, "monotonic", clock)
+    want = "[pfBlockerNG]: MaxMind Reader failed: lookup failed: IP: 8.8.8.8\n"
+    second_done = threading.Event()
+
+    def log_first() -> None:
+        pfb_unbound._log_geoip_failure(RuntimeError("lookup failed"), "8.8.8.8")
+
+    def log_second() -> None:
+        pfb_unbound._log_geoip_failure(RuntimeError("lookup failed"), "8.8.8.8")
+        second_done.set()
+
+    first = threading.Thread(target=log_first)
+    second = threading.Thread(target=log_second)
+    first.start()
+    assert clock.entered.wait(2.0), "the first lookup did not reach its window check"
+    second.start()
+    second_done.wait(0.5)
+    clock.release.set()
+    first.join(2.0)
+    second.join(2.0)
+    assert not first.is_alive()
+    assert not second.is_alive()
+    got = capsys.readouterr().err
+    assert got == want, f"expected one row {want!r}, got {got!r}"
