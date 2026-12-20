@@ -1404,7 +1404,7 @@ nothing is. It survives a restart of Core. Each failure is:
 
 | Field | Value |
 |---|---|
-| `resource` | what failed: `feed/<feed id>`, `group/<kind>:<group>` (its list scripts), an `ip-set/*`, `ip-aggregate/*` or `dnsbl/*` id, `geoip`, `ip-set/feeds` and `dnsbl/feeds` (the kept lists), or an Extra: `extra/geoip/<file>`, `extra/geoip/countries`, `extra/asn/<file>`, `extra/top1m`, `extra/blacklist/<provider id>` |
+| `resource` | what failed: `feed/<feed id>`, `group/<kind>:<group>` (its list scripts), an `ip-set/*`, `ip-aggregate/*` or `dnsbl/*` id, `geoip`, `ip-set/feeds` and `dnsbl/feeds` (the kept lists), `ip-holes` (the temporary IP unlocks), or an Extra: `extra/geoip/<file>`, `extra/geoip/countries`, `extra/asn/<file>`, `extra/top1m`, `extra/blacklist/<provider id>` |
 | `stage` | `download`, `script`, `parse`, `dedup` or `apply` |
 | `code` | one of the codes below; a client decides and translates on it |
 | `status` | the HTTP status, only with `http_status` |
@@ -1412,6 +1412,9 @@ nothing is. It survives a restart of Core. Each failure is:
 | `since` | when the Update started that found the resource failing first, in Unix seconds; kept while later ones fail, even with another code |
 | `feed`, `group`, `provider` | the names a text needs, each only when there is one: the feed's header (none for a group's custom list), its group, and the Blacklist provider's id or the TOP1M provider |
 | `credential` | `{"set", "fields"}`, only with `credential_missing` |
+
+`resource`, `stage` and `code` together identify a failure, and it is open while any entry has those three. Two entries can share them:
+keeping lists and putting them back fail separately, and so do a group's pre- and post-script.
 
 A failure closes when an Update does the failed work again without it, or when its feed, group or Extra left the settings or was
 switched off there, which the next Update sees:
@@ -1422,8 +1425,9 @@ switched off there, which the next Update sees:
 - **A set** that was not loaded closes with the next apply that reports a whole result and covers the set.
 - **An Extra** closes with its next download, and every other failure when its part of the build runs again.
 
-An Update that ends before it reaches the work, is skipped, or is killed closes nothing, and neither does one while
-pfBlockerNG is off. An Update that fails as a whole is `failed` in [GetUpdate](#getupdate), and is no entry here.
+An Update that ends before it reaches the work, is skipped, or is killed closes nothing. While pfBlockerNG is off, no source is
+asked and nothing is built, but the apply that takes the sets down closes their failures. An Update that fails as a whole is `failed`
+in [GetUpdate](#getupdate), and is no entry here.
 
 Only an Update changes the answer, and before `GetUpdate` shows it finished: a client that follows Updates reads the failures again
 when `update.finishedAt` appears or `update.startedAt` moves, and needs no other signal.
