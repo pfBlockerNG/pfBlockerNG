@@ -57,15 +57,15 @@ func pfx(s ...string) (out []netip.Prefix) {
 // at is one condition on an address: literals, or sets as "<name>"; a first "!" negates it.
 func at(s ...string) Addrs {
 	var out Addrs
-	if strings.HasPrefix(s[0], "!") {
-		out.Not, s[0] = true, s[0][1:]
-	}
-	for _, x := range s {
+	for i, x := range s {
+		if i == 0 && strings.HasPrefix(x, "!") {
+			out.Not, x = true, x[1:]
+		}
 		if strings.HasPrefix(x, "<") {
 			out.Any = append(out.Any, Addr{Set: strings.Trim(x, "<>")})
 			continue
 		}
-		p := netip.MustParsePrefix(x)
+		p := netip.MustParsePrefix(x).Masked()
 		out.Any = append(out.Any, Addr{First: p.Addr(), Last: netipx.PrefixLastIP(p)})
 	}
 	return out
@@ -132,7 +132,10 @@ func show(r Result) string {
 			b.WriteString(" reset")
 		}
 		for _, g := range s.Routes {
-			b.WriteString(" via " + g.Out)
+			b.WriteString(" via")
+			if g.Out != "" {
+				b.WriteString(" " + g.Out)
+			}
 			if g.NextHop.IsValid() {
 				b.WriteString("@" + g.NextHop.String())
 			}
@@ -199,8 +202,8 @@ func andaru() (*Ruleset, fakeEnv) {
 		}}},
 		Local: []List{{Default: Drop, DefaultID: "policy:input", Rules: []Rule{
 			{ID: "recovery", Action: Pass, Final: true, Match: Match{In: []Names{{}}, Proto: tcp, DstPort: port(22)}}, // an empty set
-			{ID: "management", Action: Pass, Final: true, Match: Match{In: on("lan"), Proto: tcp, DstPort: port(22), Src: []Addrs{at("192.168.1.10/32")}}},
-			{ID: "management", Action: Drop, Final: true, Match: Match{Proto: tcp, DstPort: port(22), Src: []Addrs{at("!192.168.1.10/32")}}},
+			{ID: "management", Action: Pass, Final: true, Match: Match{In: on("lan"), Proto: tcp, DstPort: port(22, 8443), Src: []Addrs{at("192.168.1.10/32")}}},
+			{ID: "management", Action: Drop, Final: true, Match: Match{Proto: tcp, DstPort: port(22, 8443), Src: []Addrs{at("!192.168.1.10/32")}}},
 			{ID: "rul_dns_vip", Action: Pass, Final: true, Match: Match{In: on("lan"), Proto: udp, DstPort: port(53)}},
 		}}},
 		Forward: []List{{Default: Drop, DefaultID: "policy:forward", Rules: []Rule{
@@ -307,7 +310,7 @@ func TestAndaru(t *testing.T) {
 			blocked: 192.168.1.10 > 8.8.8.8#53`},
 		{"a redirect to the firewall", pkt("lan", "udp", "192.168.1.50", "8.8.8.8:53"), `
 			ingress translation none pfw_dns_redir = 192.168.1.50 > 192.168.1.1#53
-			routing route none self via 
+			routing route none self via
 			local filter pass rul_dns_vip
 			passed: 192.168.1.50 > 192.168.1.1#53`},
 		{"a redirect where the interface has no address", pkt("dmz", "udp", "fd00:2::9", "[2001:db8::1]:53"), `
@@ -315,22 +318,32 @@ func TestAndaru(t *testing.T) {
 			blocked: fd00:2::9 > 2001:db8::1#53`},
 		{"a virtual address is the firewall", pkt("lan", "udp", "192.168.1.50", "172.16.53.53:53"), `
 			ingress translation none  default
-			routing route none vip_dns via 
+			routing route none vip_dns via
 			local filter pass rul_dns_vip
 			passed: 192.168.1.50 > 172.16.53.53#53`},
 		{"management from an allowed source", pkt("lan", "tcp", "192.168.1.10", "192.168.1.1:22"), `
 			ingress translation none  default
-			routing route none self via 
+			routing route none self via
 			local filter pass management
 			passed: 192.168.1.10 > 192.168.1.1#22`},
+		{"the web interface from an allowed source", pkt("lan", "tcp", "192.168.1.10", "192.168.1.1:8443"), `
+			ingress translation none  default
+			routing route none self via
+			local filter pass management
+			passed: 192.168.1.10 > 192.168.1.1#8443`},
+		{"the web interface from another", pkt("lan", "tcp", "192.168.1.50", "192.168.1.1:8443"), `
+			ingress translation none  default
+			routing route none self via
+			local filter drop management
+			blocked: 192.168.1.50 > 192.168.1.1#8443`},
 		{"management from another, with no recovery interface", pkt("lan", "tcp", "192.168.1.50", "192.168.1.1:22"), `
 			ingress translation none  default
-			routing route none self via 
+			routing route none self via
 			local filter drop management
 			blocked: 192.168.1.50 > 192.168.1.1#22`},
 		{"the policy", pkt("wan", "icmp", "1.1.1.1", "203.0.113.2"), `
 			ingress translation none  default
-			routing route none self via 
+			routing route none self via
 			local filter drop policy:input default
 			blocked: 1.1.1.1 > 203.0.113.2`},
 		{"from the firewall", pkt("", "udp", "203.0.113.2", "9.9.9.9:53"), `
@@ -338,14 +351,13 @@ func TestAndaru(t *testing.T) {
 			output filter pass policy:output default
 			egress translation none  default
 			passed: 203.0.113.2 > 9.9.9.9#53`},
-		{"no route", pkt("lan", "tcp", "fd00:1::50", "2001:db8::1:443"), ""},
+		{"no route", pkt("lan", "tcp", "fd00:1::50", "[2001:db8::1]:443"), `
+			ingress translation none  default
+			routing route none none via
+			no route: fd00:1::50 > 2001:db8::1#443`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rs, env := andaru()
-			if c.want == "" {
-				c.p.Dst = Endpoint{Addr: addr("2001:db8::1"), Port: Ports{443, 443}}
-				c.want = "ingress translation none  default\nrouting route none none via \nno route: fd00:1::50 > 2001:db8::1#443"
-			}
 			check(t, rs, env, c.p, c.want)
 		})
 	}
@@ -669,7 +681,7 @@ func TestSetsOfARuleThatCannotBeTold(t *testing.T) {
 	rs, env := filter(Rule{ID: "a", Action: Drop, Match: Match{Src: []Addrs{at("<held>")}, Dst: []Addrs{at("<loading>")}}})
 	got := check(t, rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), "ingress filter none a why=not_loaded\nunknown: 10.0.0.20 > 9.9.9.9#443")
 	if sets := got.Steps[0].Sets; len(sets) != 2 || sets[1] != (InSet{"loading", addr("9.9.9.9"), Holding{Why: "not_loaded"}}) {
-		t.Errorf("got %+v", sets)
+		t.Errorf("got %+v\nwant two, the last %+v", sets, InSet{"loading", addr("9.9.9.9"), Holding{Why: "not_loaded"}})
 	}
 }
 
@@ -867,10 +879,10 @@ func TestRoutes(t *testing.T) {
 		p     Packet
 		want  string
 	}{
-		{"not known", Route{ID: "r", Why: "ipsec"}, p, "routing route none r via  why=ipsec\nunknown: 10.0.0.20 > 9.9.9.9#443"},
-		{"not known, without a code", Route{}, p, "routing route none  via  why=route\nunknown: 10.0.0.20 > 9.9.9.9#443"},
-		{"out of no interface", Route{ID: "r", Kind: RouteForward}, p, "routing route none r via  why=route\nunknown: 10.0.0.20 > 9.9.9.9#443"},
-		{"to the firewall, from the firewall", Route{ID: "r", Kind: RouteLocal}, pkt("", "tcp", "10.0.0.20", "9.9.9.9:443"), "routing route none r via  why=to_itself\nunknown: 10.0.0.20 > 9.9.9.9#443"},
+		{"not known", Route{ID: "r", Why: "ipsec"}, p, "routing route none r via why=ipsec\nunknown: 10.0.0.20 > 9.9.9.9#443"},
+		{"not known, without a code", Route{}, p, "routing route none  via why=route\nunknown: 10.0.0.20 > 9.9.9.9#443"},
+		{"out of no interface", Route{ID: "r", Kind: RouteForward}, p, "routing route none r via why=route\nunknown: 10.0.0.20 > 9.9.9.9#443"},
+		{"to the firewall, from the firewall", Route{ID: "r", Kind: RouteLocal}, pkt("", "tcp", "10.0.0.20", "9.9.9.9:443"), "routing route none r via why=to_itself\nunknown: 10.0.0.20 > 9.9.9.9#443"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			check(t, &Ruleset{}, fakeEnv{routes: map[string]Route{"0.0.0.0/0": c.route}}, c.p, c.want)
@@ -878,7 +890,7 @@ func TestRoutes(t *testing.T) {
 	}
 	t.Run("gateways at the ingress that all have no route", func(t *testing.T) {
 		rs, env := filter(Rule{ID: "out", Action: Pass, Gateways: []Route{{Kind: RouteNone}, {Kind: RouteNone}}}, Rule{ID: "log", Gateways: []Route{}})
-		check(t, rs, env, p, "ingress filter pass out\nrouting route none out via  via \nno route: 10.0.0.20 > 9.9.9.9#443")
+		check(t, rs, env, p, "ingress filter pass out\nrouting route none out via via\nno route: 10.0.0.20 > 9.9.9.9#443")
 	})
 	// pf_route() moves a packet that is already outbound to the rule's interface and does not filter it there.
 	t.Run("a gateway at the egress", func(t *testing.T) {
@@ -962,6 +974,10 @@ func TestErrors(t *testing.T) {
 	}
 }
 
+// pure is the standard library that the package may link: none of it reads a file, the network or the clock.
+var pure = map[string]bool{"cmp": true, "errors": true, "iter": true, "math": true, "math/bits": true, "net/netip": true, "runtime": true,
+	"slices": true, "strconv": true, "sync": true, "sync/atomic": true, "unicode/utf8": true, "unique": true, "unsafe": true, "weak": true}
+
 // Andaru imports the package, and it reads nothing by itself: it links the standard library only, and no package of ours.
 func TestLinksOnlyTheStandardLibrary(t *testing.T) {
 	for goos, deps := range boundary.ListDeps(t, false) {
@@ -969,8 +985,8 @@ func TestLinksOnlyTheStandardLibrary(t *testing.T) {
 			t.Errorf("GOOS=%q: %s", goos, v)
 		}
 		for _, d := range deps {
-			if d == "\tos" || d == "\tnet" || d == "\ttime" {
-				t.Errorf("GOOS=%q: links %s", goos, strings.TrimSpace(d))
+			if d := strings.TrimSpace(d); !pure[d] && !strings.HasPrefix(d, "internal/") && !strings.Contains(d, ".") && !strings.Contains(d, "/internal/") {
+				t.Errorf("GOOS=%q: links %s", goos, d)
 			}
 		}
 	}
@@ -997,10 +1013,10 @@ func TestEgressGatewaysWithoutARoute(t *testing.T) {
 		gateways []Route
 		want     string
 	}{
-		{[]Route{none}, "pass out via \nno route"},
-		{[]Route{none, none}, "pass out via  via \nno route"},
-		{[]Route{none, up}, "pass out via  via wan2 why=one_of_routes\nunknown"},
-		{[]Route{unknown, up}, "pass out via  via wan2 why=gateway_down\nunknown"},
+		{[]Route{none}, "pass out via\nno route"},
+		{[]Route{none, none}, "pass out via via\nno route"},
+		{[]Route{none, up}, "pass out via via wan2 why=one_of_routes\nunknown"},
+		{[]Route{unknown, up}, "pass out via via wan2 why=gateway_down\nunknown"},
 	} {
 		rs, env := filter()
 		rs.Egress = []List{{Default: Pass, Rules: []Rule{{ID: "out", Action: Pass, Gateways: c.gateways}}}}
@@ -1037,7 +1053,7 @@ func TestAMasqueradeOfTheOtherFamily(t *testing.T) {
 		unknown: 10.0.0.20 > 9.9.9.9#443`)
 }
 
-// pf's `block return` resets TCP and answers others with ICMP; the policy decides where a rule only ended the list.
+// pf's `block return` resets TCP and answers UDP with an ICMP error; the policy decides where a rule only ended the list.
 func TestResetAndPolicy(t *testing.T) {
 	rs, env := filter(Rule{ID: "r", Action: Reject, Reset: true})
 	check(t, rs, env, pkt("lan", "udp", "10.0.0.20", "9.9.9.9:53"), "ingress filter reject r\nrejected: 10.0.0.20 > 9.9.9.9#53")

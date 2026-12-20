@@ -61,12 +61,18 @@ func checkPacket(p Packet) error {
 func checkRuleset(rs *Ruleset) error {
 	for at, lists := range [...][]List{Ingress: rs.Ingress, Local: rs.Local, Forward: rs.Forward, Output: rs.Output, Egress: rs.Egress} {
 		for i, l := range lists {
+			if l.Kind > Translation {
+				return errors.New("fwsim: a list is a filter or a translation list")
+			}
 			if (l.Kind == Filter) != (l.Default != None) {
 				return errors.New("fwsim: a filter list has a default, and a translation list none")
 			}
 			for _, rule := range l.Rules {
 				if err := cmp.Or(checkRule(&rule, Point(at), l.Kind), checkMatch(&rule.Match)); err != nil {
 					return err
+				}
+				if rule.Match.Out != nil && (Point(at) == Ingress || Point(at) == Local) {
+					return errors.New("fwsim: the egress interface is known only after the routing, and not for the firewall")
 				}
 				if len(rule.Gateways) > 0 && Point(at) == Egress && i < len(lists)-1 {
 					return errors.New("fwsim: at Egress only the last list has gateways")
@@ -93,9 +99,11 @@ func checkRule(rule *Rule, at Point, kind Kind) error {
 		return errors.New("fwsim: a translation is in a translation list at Ingress or Egress, final and without an action")
 	case rw.Masquerade && at == Ingress:
 		return errors.New("fwsim: a masquerade is for the source")
-	case rw.KeepHost && len(rw.To) != 1 || slices.ContainsFunc(rw.To, func(n netip.Prefix) bool { return !n.IsValid() }):
+	case rw.Masquerade && (rw.To != nil || rw.KeepHost):
+		return errors.New("fwsim: a masquerade takes the route's address, instead of To")
+	case rw.KeepHost && len(rw.To) != 1 || slices.ContainsFunc(rw.To, func(n netip.Prefix) bool { return !n.IsValid() || n.Addr().Is4In6() }):
 		return errors.New("fwsim: a translation is to valid networks, and to one when the host stays")
-	case rw.Port.First > rw.Port.Last || rw.PortFrom != 0 && (at == Egress || rw.Port == Ports{}):
+	case rw.Port.First > rw.Port.Last || rw.Port.First == 0 && rw.Port != Ports{} || rw.PortFrom != 0 && (at == Egress || rw.Port == Ports{}):
 		return errors.New("fwsim: a range of ports does not end before it starts, and only a destination port keeps its distance, in a range")
 	}
 	return nil
@@ -225,7 +233,7 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 	case len(by.Gateways) > 0 && at == Ingress:
 		r.gateway = by
 	case len(by.Gateways) > 0:
-		s.Routes = by.Gateways
+		s.Routes = slices.Clone(by.Gateways)
 		if noRoute(s.Routes) {
 			finish(by)
 			r.verdict = NoRoute
@@ -252,7 +260,7 @@ func (r *run) routing() (done bool) {
 	s := Step{Point: Routing, Kind: StepRoute}
 	switch {
 	case r.gateway != nil:
-		s.Rule, s.Routes = r.gateway.ID, r.gateway.Gateways
+		s.Rule, s.Routes = r.gateway.ID, slices.Clone(r.gateway.Gateways)
 		if len(s.Routes) > 1 && !noRoute(s.Routes) {
 			s.Why = WhyOneOf
 			return r.step(s)
@@ -284,7 +292,7 @@ func noRoute(routes []Route) bool {
 
 // whyNot is why a route does not say where the packet goes, "" when it does.
 func whyNot(g Route) string {
-	if g.Kind == RouteUnknown || g.Kind == RouteForward && g.Out == "" {
+	if g.Kind == RouteUnknown || g.Kind > RouteForward || g.Kind == RouteForward && g.Out == "" {
 		return cmp.Or(g.Why, WhyRoute)
 	}
 	return ""
@@ -329,21 +337,28 @@ func named(conds []Names, name string) bool {
 	return !slices.ContainsFunc(conds, func(c Names) bool { return slices.Contains(c.Any, name) == c.Not })
 }
 
-// inPorts is whether the port, or every port it may be, is one of them.
+// inPorts is whether the port, or every port it may be, is in them.
 func inPorts(list []Ports, p Ports) Truth {
 	if p == (Ports{}) {
 		p = Ports{1, 65535}
 	}
-	is := No
-	for _, x := range list {
-		if x.First <= p.First && p.Last <= x.Last {
-			return Yes
-		}
-		if x.First <= p.Last && p.First <= x.Last {
-			is = Maybe
-		}
+	list = slices.DeleteFunc(slices.Clone(list), func(x Ports) bool { return x.First > x.Last || x.Last < p.First || p.Last < x.First })
+	if len(list) == 0 {
+		return No
 	}
-	return is
+	// Together the ranges hold every port it may be when they leave no hole from its first to its last.
+	slices.SortFunc(list, func(a, b Ports) int { return cmp.Compare(a.First, b.First) })
+	next := uint32(p.First)
+	for _, x := range list {
+		if uint32(x.First) > next {
+			break
+		}
+		next = max(next, uint32(x.Last)+1)
+	}
+	if next > uint32(p.Last) {
+		return Yes
+	}
+	return Maybe
 }
 
 func (r *run) inAddrs(c Addrs, e Endpoint) (is Truth, why string, asked []InSet) {
@@ -374,6 +389,9 @@ func (r *run) inAddrs(c Addrs, e Endpoint) (is Truth, why string, asked []InSet)
 
 // inRange is whether the address, or every address it may be, is in the range. Compare puts every IPv4 address before the IPv6 ones.
 func inRange(a Addr, e Endpoint) Truth {
+	if a.First.Compare(a.Last) > 0 {
+		return No
+	}
 	if e.Addr.IsValid() {
 		if a.First.Compare(e.Addr) <= 0 && e.Addr.Compare(a.Last) <= 0 {
 			return Yes
@@ -418,7 +436,7 @@ func (r *run) translate(at Point, rw *Rewrite) (changed Truth, why string) {
 	}
 	switch {
 	case rw.Masquerade && r.route.Source.IsValid():
-		if to.Addr = r.route.Source; to.Addr.Is4() != r.is4 {
+		if to.Addr = r.route.Source; to.Addr.Is4() != r.is4 || to.Addr.Is4In6() || to.Addr.Zone() != "" {
 			return Maybe, WhyTranslation
 		}
 	case rw.Masquerade && r.is4:
@@ -430,7 +448,7 @@ func (r *run) translate(at Point, rw *Rewrite) (changed Truth, why string) {
 	case len(rw.To) == 1 && rw.To[0].IsSingleIP():
 		to.Addr = rw.To[0].Addr()
 	case rw.To != nil:
-		to.Addr, to.Among = netip.Addr{}, rw.To
+		to.Addr, to.Among = netip.Addr{}, slices.Clone(rw.To)
 	}
 	if to.Addr != e.Addr {
 		changed = Yes

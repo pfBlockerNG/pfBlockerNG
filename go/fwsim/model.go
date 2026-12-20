@@ -57,7 +57,7 @@ type Rule struct {
 
 	SetTag     string   // at every match, also when another rule decides
 	Translate  *Rewrite // in a Translation list, for a rule with Final and without an action
-	SkipFilter bool     // with Translate, when it changed the packet: the Filter lists of this point are skipped
+	SkipFilter bool     // with Translate, when it changed the packet: the Filter lists after it at this point are skipped
 	Gateways   []Route  // for Pass, when the rule decides, at Ingress for the routing table's answer and at Egress for the route; of several the platform picks one
 	Reset      bool     // with Reject: TCP is refused with a reset
 
