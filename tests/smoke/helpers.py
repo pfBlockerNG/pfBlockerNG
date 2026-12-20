@@ -4635,7 +4635,7 @@ def wait_boot_complete(
     pfSense's rc removes ``/var/run/booting`` late in bootup, before the package start -- AFTER
     the web port (which ``wait_ready.sh`` keys on) already answers. So a fast box can
     reach "ready" and run a pfBlockerNG update while ``is_platform_booting()`` is still
-    true, and pfBlockerNG ABORTS every sync during boot ("Sync terminated during boot
+    true, and pfBlockerNG then ABORTED every sync during boot ("Sync terminated during boot
     process.", pfblockerng.inc) -- a silent no-op: no feed load, no rule, then a later
     reload trips "pfctl: Table does not exist". Observed live: at 35s uptime the flag was
     still set; it cleared by 40s. We gate on pfSense's own function, not on the bare

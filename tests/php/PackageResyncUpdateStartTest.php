@@ -94,12 +94,14 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$this->assertFileExists($this->marker, 'marked before Core is asked: the admitted apply settles it');
 	}
 
-	public function testAResyncOutsideAnInstallCarriesNoLifecycle(): void
+	/** `manual`, not `apply`: an apply would not run a fetched feed whose list script has just moved (issue #5060). */
+	public function testAResyncOutsideAnInstallStartsAManualUpdateWithNoLifecycle(): void
 	{
 		[$call, $calls] = self::core([self::OK]);
 		$this->assertNull(pfb_resync_update_start($call, static function (): void {}, NULL, ''));
-		$this->assertArrayNotHasKey('lifecycle', $calls[0][1]);
-		$this->assertArrayNotHasKey('pkgOp', $calls[0][1]);
+		$params = $calls[0][1];
+		unset($params['requestId']);
+		$this->assertSame(['trigger' => 'manual', 'scope' => 'both', 'force' => 'none'], $params);
 	}
 
 	public function testACoreThatIsStillStartingIsAskedAgainOnAShortTick(): void
