@@ -82,7 +82,7 @@ func newRig(t *testing.T, cfg rigConfig) *rig {
 		g.tcpIdle = cfg.tcpIdle
 	}
 	if cfg.perAddr != 0 {
-		g.udpPerAddr, g.tcpPerAddr, g.muxPerAddr = cfg.perAddr, cfg.perAddr, cfg.perAddr
+		g.udpPerAddr, g.tcpPerAddr, g.dohPerAddr, g.doqPerAddr = cfg.perAddr, cfg.perAddr, cfg.perAddr, cfg.perAddr
 	}
 	l, err := bindPlain("127.0.0.1", 0)
 	if err != nil {

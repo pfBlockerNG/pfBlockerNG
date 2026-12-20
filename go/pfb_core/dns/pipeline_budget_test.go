@@ -2,12 +2,8 @@ package dns
 
 import (
 	"bytes"
-	"encoding/binary"
-	"io"
-	"net"
 	"sync"
 	"testing"
-	"time"
 )
 
 // Issue #5174: a client that sends every query over one connection (a DoT stub resolver does) is not held up by a few
@@ -94,16 +90,4 @@ func TestTruncatedAnswersOfOneConnectionShareFourUpstreamConnections(t *testing.
 	if conns, _ := r.up.counts(); conns != 4 {
 		t.Fatalf("the retries used %d upstream TCP connections, want 4", conns)
 	}
-}
-
-// readFramed is tcpReply for a goroutine other than the test's.
-func readFramed(c net.Conn) ([]byte, error) {
-	_ = c.SetReadDeadline(time.Now().Add(watchdog))
-	var size [2]byte
-	if _, err := io.ReadFull(c, size[:]); err != nil {
-		return nil, err
-	}
-	wire := make([]byte, binary.BigEndian.Uint16(size[:]))
-	_, err := io.ReadFull(c, wire)
-	return wire, err
 }

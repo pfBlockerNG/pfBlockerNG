@@ -58,24 +58,24 @@ func TestAConnectionBurstInsideTheFloorIsLoggedOnceTheFloorHasPassed(t *testing.
 	g := newGateway(nil, nil, nil, time.Second, logs.logf)
 	clock := newStepClock()
 	g.now = clock.read
-	lines := func() int { return strings.Count(logs.joined(), "DoH and DoQ client limit") }
+	lines := func() int { return strings.Count(logs.joined(), "DoH client limit") }
 	fill := func(what string) {
 		t.Helper()
-		for i := range maxMuxConns {
-			if !g.muxConns.take(g.logf) {
-				t.Fatalf("%s: connection %d of %d was refused", what, i+1, maxMuxConns)
+		for i := range maxDoHConns {
+			if !g.dohConns.take(g.logf) {
+				t.Fatalf("%s: connection %d of %d was refused", what, i+1, maxDoHConns)
 			}
 		}
 	}
 	refuse := func(what string) {
 		t.Helper()
-		if g.muxConns.take(g.logf) {
+		if g.dohConns.take(g.logf) {
 			t.Fatalf("%s: a connection over the limit was granted", what)
 		}
 	}
 	drain := func() {
-		for range maxMuxConns {
-			g.muxConns.release()
+		for range maxDoHConns {
+			g.dohConns.release()
 		}
 	}
 	fill("burst A")

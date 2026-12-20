@@ -333,8 +333,9 @@ func (g *gateway) handshakeTLS(tc *tls.Conn) bool {
 // (RFC 7766 6.2.1.1). Unbound is asked over UDP, as a DoH or DoQ client's query is; a truncated reply is asked again
 // over the connection's own Unbound TCP connections. At the limit the connection is not read until a query is
 // answered, nor while a query waits for a slot of the budget all TCP and DoT connections share: one that finds none
-// within its whole-query limit is answered SERVFAIL. A client that closes its sending side between frames still gets its answers before the connection is
-// closed, and so does one whose next read hits the idle timeout while a query is still running. Any other read
+// within its whole-query limit is answered SERVFAIL. A client that closes its sending side between frames still gets
+// its answers before the connection is closed, and so does one whose next read hits the idle timeout while a query is
+// still running. Any other read
 // error, a timeout with nothing running, or a reply that cannot be written, abandons what is in flight. The slot
 // was taken at accept, so the TLS handshake (bounded by g.handshake) happens inside it.
 func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls.Config) {
@@ -436,9 +437,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 				<-slots
 				continue
 			}
-			handlers.Add(1)
-			go func() {
-				defer handlers.Done()
+			handlers.Go(func() {
 				defer func() {
 					done()
 					g.tcpQueries.release()
@@ -447,7 +446,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 				if reply := g.resolve(qctx, src.Addr(), listener.Addr(), transport, wire, fwd); reply != nil {
 					write(reply)
 				}
-			}()
+			})
 		}
 	}
 }

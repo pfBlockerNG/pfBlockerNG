@@ -44,7 +44,8 @@ const (
 	maxTCPInflight   = 512                    // TCP and DoT queries in flight together; more wait for a slot
 	maxMuxInflight   = 512                    // DoH and DoQ queries in flight together; more wait for a slot
 	maxTCPConns      = 128                    // TCP and DoT connections at once; more are closed at accept
-	maxMuxConns      = 128                    // DoH and DoQ connections at once; more are closed at accept (DoH) or refused before their handshake (DoQ)
+	maxDoHConns      = 128                    // DoH connections at once; more are closed at accept
+	maxDoQConns      = 128                    // DoQ connections at once; more are refused before their handshake
 	connPipeline     = 32                     // queries of one TCP or DoT connection in flight at once; the connection is not read past them
 	defaultTCPIdle   = 30 * time.Second       // Unbound's tcp-idle-timeout default
 	defaultGrace     = time.Second            // added to 2 x timeout for the whole query
@@ -56,7 +57,8 @@ const (
 	// Budgets that wait have none: a query over one is not refused, and every client waits its turn.
 	maxUDPPerAddr = maxUDPInflight / 2
 	maxTCPPerAddr = maxTCPConns / 2
-	maxMuxPerAddr = maxMuxConns / 2
+	maxDoHPerAddr = maxDoHConns / 2
+	maxDoQPerAddr = maxDoQConns / 2
 )
 
 // limitLogInterval is the least time between two lines of one limit: its latch re-arms when the clients drain, which
@@ -169,21 +171,21 @@ func (l *addrLimit) release(a netip.Addr) {
 
 // gateway is the serving state shared by every listener: who may ask, who decides, where Unbound is.
 type gateway struct {
-	acl                                *ACL
-	decide                             decideFunc // the in-process decider's Resolve
-	up                                 *upstream
-	timeout                            time.Duration // wait for Unbound per exchange
-	grace                              time.Duration
-	tcpIdle                            time.Duration // idle limit for reading a query and for writing a reply
-	handshake                          time.Duration // limit for a TLS handshake, a PROXY header, request headers and a DoQ query read
-	doqHandshakeIdle                   time.Duration // QUIC handshake idle timeout, read when the DoQ listener starts; production is 5s
-	closeBound                         time.Duration // limit for sending close_notify
-	stopBound                          time.Duration // limit for each of stop()'s waits for the serving goroutines
-	logf                               func(format string, args ...any)
-	udpPerAddr, tcpPerAddr, muxPerAddr int    // per-address shares of the budgets below; a test lifts one to look at the global cap alone
-	doqAccepted                        func() // test seam: DoQ's accept loop calls it with a connection taken and not yet registered
-	doqListenerClosed                  func() // test seam: DoQ's closer calls it once ln.Close() has returned, before it waits for the accept loop
-	clientsClosed                      func() // test seam: stop() calls it once it has closed the client connections, before its second wait
+	acl                                            *ACL
+	decide                                         decideFunc // the in-process decider's Resolve
+	up                                             *upstream
+	timeout                                        time.Duration // wait for Unbound per exchange
+	grace                                          time.Duration
+	tcpIdle                                        time.Duration // idle limit for reading a query and for writing a reply
+	handshake                                      time.Duration // limit for a TLS handshake, a PROXY header, request headers and a DoQ query read
+	doqHandshakeIdle                               time.Duration // QUIC handshake idle timeout, read when the DoQ listener starts; production is 5s
+	closeBound                                     time.Duration // limit for sending close_notify
+	stopBound                                      time.Duration // limit for each of stop()'s waits for the serving goroutines
+	logf                                           func(format string, args ...any)
+	udpPerAddr, tcpPerAddr, dohPerAddr, doqPerAddr int    // per-address shares of the budgets below; a test lifts one to look at the global cap alone
+	doqAccepted                                    func() // test seam: DoQ's accept loop calls it with a connection taken and not yet registered
+	doqListenerClosed                              func() // test seam: DoQ's closer calls it once ln.Close() has returned, before it waits for the accept loop
+	clientsClosed                                  func() // test seam: stop() calls it once it has closed the client connections, before its second wait
 
 	ddr                *ddr         // issue #3583: answers resolver.arpa. itself, after the ACL and before the decider; nil = off
 	names              *nameAnswers // issue #3694: answers A and AAAA for the DNS name, after the ACL and DDR; nil = no DNS name
@@ -196,12 +198,12 @@ type gateway struct {
 	wg      sync.WaitGroup // every serving goroutine; stop() waits for them
 	queries idleGroup      // UDP queries from their datagram to the end of their handler, reply included
 
-	udpInflight, tcpConns        atomic.Int64
-	udpOverload, tcpOverload     atomic.Bool // one log line per burst: set when logged, cleared when drained
-	udpFloor, tcpFloor           logFloor    // and at most one per limitLogInterval
-	tcpQueries, muxQueries       *queryBudget
-	muxConns                     *connLimit
-	udpAddrs, tcpAddrs, muxAddrs addrLimit // what each client address holds of the budgets above
+	udpInflight, tcpConns                  atomic.Int64
+	udpOverload, tcpOverload               atomic.Bool // one log line per burst: set when logged, cleared when drained
+	udpFloor, tcpFloor                     logFloor    // and at most one per limitLogInterval
+	tcpQueries, muxQueries                 *queryBudget
+	dohConns, doqConns                     *connLimit
+	udpAddrs, tcpAddrs, dohAddrs, doqAddrs addrLimit // what each client address holds of the budgets above
 
 	mu      sync.Mutex
 	closers []*closer // what stop() closes besides client connections: listeners, servers
@@ -251,15 +253,15 @@ func newGateway(acl *ACL, decide decideFunc, up *upstream, timeout time.Duration
 	g := &gateway{
 		acl: acl, up: up, timeout: timeout, grace: defaultGrace, tcpIdle: defaultTCPIdle, handshake: defaultHandshake, doqHandshakeIdle: defaultDoQHandshakeIdle, logf: logf,
 		closeBound: defaultCloseWait, stopBound: defaultStopWait,
-		udpPerAddr: maxUDPPerAddr, tcpPerAddr: maxTCPPerAddr, muxPerAddr: maxMuxPerAddr,
+		udpPerAddr: maxUDPPerAddr, tcpPerAddr: maxTCPPerAddr, dohPerAddr: maxDoHPerAddr, doqPerAddr: maxDoQPerAddr,
 		clients:    map[net.Conn]struct{}{},
 		tcpQueries: newQueryBudget("TCP and DoT queries", maxTCPInflight), muxQueries: newQueryBudget("DoH and DoQ queries", maxMuxInflight),
-		muxConns: newConnLimit("DoH and DoQ", maxMuxConns),
+		dohConns: newConnLimit("DoH", maxDoHConns), doqConns: newConnLimit("DoQ", maxDoQConns),
 	}
 	g.now = time.Now
 	clock := func() time.Time { return g.now() }
-	for _, f := range []*logFloor{&g.udpFloor, &g.tcpFloor, &g.tcpQueries.floor, &g.muxQueries.floor, &g.muxConns.floor,
-		&g.udpAddrs.floor, &g.tcpAddrs.floor, &g.muxAddrs.floor} {
+	for _, f := range []*logFloor{&g.udpFloor, &g.tcpFloor, &g.tcpQueries.floor, &g.muxQueries.floor, &g.dohConns.floor, &g.doqConns.floor,
+		&g.udpAddrs.floor, &g.tcpAddrs.floor, &g.dohAddrs.floor, &g.doqAddrs.floor} {
 		f.now = clock
 	}
 	g.ctx, g.cancel = context.WithCancel(context.Background())

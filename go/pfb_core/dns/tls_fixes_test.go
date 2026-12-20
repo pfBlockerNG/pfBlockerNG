@@ -59,12 +59,12 @@ func requireDoQRefusedBeforeTheHandshake(t *testing.T, addr netip.AddrPort, m tl
 func TestDoQFailedHandshakesDoNotHoldSlots(t *testing.T) {
 	r, m, addr := newDoQRig(t, rigConfig{})
 	r.autoAnswer(echoAnswer)
-	for range 2 * maxMuxConns {
+	for range 2 * maxDoQConns {
 		if _, err := tryDialDoQ(t, addr, m.clientConfig("h3"), ""); err == nil {
 			t.Fatal("ALPN h3 must be refused")
 		}
 	}
-	eventually(t, "the failed handshakes to free their slots", func() bool { return r.g.muxConns.n.Load() == 0 })
+	eventually(t, "the failed handshakes to free their slots", func() bool { return r.g.doqConns.n.Load() == 0 })
 	dialDoQ(t, addr, m, "").query(doqQuery(t, "after.example."))
 }
 

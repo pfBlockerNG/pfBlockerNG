@@ -21,15 +21,20 @@ import (
 // address may use the whole budget: queries have no share per address.
 func TestADoHOrDoQQueryOverTheSharedBudgetWaitsForASlot(t *testing.T) {
 	r := newRig(t, rigConfig{acl: aclMixed})
-	tokens := make(chan struct{}, maxMuxInflight) // each one lets one held query finish
+	var held sync.WaitGroup
+	t.Cleanup(held.Wait)                                                       // runs after the gate below opens: no held query reports after the test ends
+	tokens, failed := make(chan struct{}, maxMuxInflight), make(chan struct{}) // each token lets one held query finish
+	t.Cleanup(func() { close(failed) })                                        // a test that stops early frees every held query
 	r.autoAnswer(func(q decidedQuery) []byte {
 		if bytes.Contains(q.wire, []byte("held")) {
-			<-tokens
+			select {
+			case <-tokens:
+			case <-failed:
+			}
 		}
 		return echoAnswer(q)
 	})
 	client := netip.MustParseAddr(clientAllowed)
-	var held sync.WaitGroup
 	for i := range maxMuxInflight {
 		wire := buildQuery(t, uint16(i+1), fmt.Sprintf("held%d.example.", i), true)
 		held.Go(func() {
@@ -87,8 +92,22 @@ func TestADoHOrDoQQueryThatWaitsPastItsTimeLimitIsRefused(t *testing.T) {
 	for range maxMuxInflight {
 		r.nextQuery()
 	}
-	if reply, ok := r.g.resolveShared(r.g.ctx, client, netip.Addr{}, clientDoH, buildQuery(t, 1, "over.example.", true), noForward(t)); ok || reply != nil {
-		t.Fatalf("a query that found no slot within its time limit got ok=%v reply=%x, want it refused", ok, reply)
+	start := time.Now()
+	refused := make(chan bool, 1)
+	go func() {
+		reply, ok := r.g.resolveShared(r.g.ctx, client, netip.Addr{}, clientDoH, buildQuery(t, 1, "over.example.", true), noForward(t))
+		refused <- !ok && reply == nil
+	}()
+	select {
+	case ok := <-refused:
+		if !ok {
+			t.Fatal("a query that found no slot within its time limit was admitted, want it refused")
+		}
+	case <-time.After(watchdog):
+		t.Fatal("STUCK/ENVIRONMENT: a query over the budget waited past its time limit")
+	}
+	if waited, limit := time.Since(start), 2*r.g.timeout+r.g.grace; waited < limit {
+		t.Fatalf("the query was refused after %s, want it to wait its whole limit of %s first", waited, limit)
 	}
 	r.requireNoOtherQuery()
 	release()
@@ -102,10 +121,14 @@ func TestDoHAndDoQQueriesOverTheBudgetAreAnsweredOnceASlotFrees(t *testing.T) {
 	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap})
 	m := newTLSMaterial(t)
 	dohAddr, doqAddr := r.serveDoH(m), r.serveDoQ(m)
-	tokens := make(chan struct{}, maxMuxInflight)
+	tokens, failed := make(chan struct{}, maxMuxInflight), make(chan struct{})
+	t.Cleanup(func() { close(failed) })
 	r.autoAnswer(func(q decidedQuery) []byte {
 		if bytes.Contains(q.wire, []byte("held")) {
-			<-tokens
+			select {
+			case <-tokens:
+			case <-failed:
+			}
 		}
 		return echoAnswer(q)
 	})
@@ -214,7 +237,10 @@ func TestTCPAndDoTQueriesShareABudgetOf512AndWaitForASlot(t *testing.T) {
 		defer now.Add(-1)
 		switch {
 		case bytes.Contains(q.wire, []byte("held")):
-			<-tokens
+			select {
+			case <-tokens:
+			case <-slow:
+			}
 		case bytes.Contains(q.wire, []byte("slow")):
 			<-slow
 		}
@@ -309,26 +335,47 @@ func TestADoHConnectionTakesAtMost32Streams(t *testing.T) {
 	}
 }
 
-// DoH and DoQ share 128 connections, as plain TCP and DoT do: with 64 of each open, one more of either is refused.
-func TestDoHAndDoQShare128Connections(t *testing.T) {
-	r, m, doqAddr := newDoQRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap})
+// The overload answer of each transport, for a query that waited its whole time limit for a slot: SERVFAIL with the
+// query's ID on TCP and DoT, SERVFAIL with ID 0 on DoQ, 503 with Retry-After: 1 on DoH. The decider never sees one.
+func TestAQueryThatWaitedPastItsLimitGetsItsTransportsOverloadAnswer(t *testing.T) {
+	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap, timeout: 100 * time.Millisecond, grace: 50 * time.Millisecond})
 	r.autoAnswer(echoAnswer)
-	dohAddr := r.serveDoH(m)
-	for range 64 {
-		c, err := net.DialTimeout("tcp4", dohAddr.String(), watchdog)
-		if err != nil {
-			t.Fatal(err)
+	m := newTLSMaterial(t)
+	dotAddr, dohAddr, doqAddr := r.serveDoT(m), r.serveDoH(m), r.serveDoQ(m)
+	for _, b := range []*queryBudget{r.g.tcpQueries, r.g.muxQueries} { // both budgets full, held by nobody's query
+		for range cap(b.slots) {
+			if !b.take(r.g.ctx, r.g.logf) {
+				t.Fatal("could not fill the budget")
+			}
 		}
-		t.Cleanup(func() { _ = c.Close() })
+		t.Cleanup(func() {
+			for range cap(b.slots) {
+				b.release()
+			}
+		})
 	}
-	for range 64 {
-		dialDoQ(t, doqAddr, m, "")
+	wantTCP := func(what string, c net.Conn) {
+		t.Helper()
+		query := buildQuery(t, 7, what+".example.", true)
+		tcpSend(t, c, query)
+		if got := tcpReply(t, c); !bytes.Equal(got, buildServfail(query)) {
+			t.Errorf("%s: got %x, want SERVFAIL %x", what, got, buildServfail(query))
+		}
 	}
-	over, err := net.DialTimeout("tcp4", dohAddr.String(), watchdog)
-	if err != nil {
-		t.Fatal(err)
+	wantTCP("tcp", r.tcpClient(""))
+	wantTCP("dot", dialDoT(t, dotAddr, m, ""))
+
+	doh := newDoHClient(t, dohAddr, m, dohOptions{h2: true})
+	resp, _ := doh.do(doh.get(dnsParam(buildQuery(t, 0, "doh.example.", true))))
+	if resp.StatusCode != 503 || resp.Header.Get("Retry-After") != "1" {
+		t.Errorf("doh: got %d with Retry-After %q, want 503 with 1", resp.StatusCode, resp.Header.Get("Retry-After"))
 	}
-	t.Cleanup(func() { _ = over.Close() })
-	requireTCPClosed(t, over)
-	requireDoQRefusedBeforeTheHandshake(t, doqAddr, m, "")
+
+	query := doqQuery(t, "doq.example.")
+	s := dialDoQ(t, doqAddr, m, "").stream()
+	sendDoQ(t, s, query)
+	if data, err := readDoQ(t, s); !errors.Is(err, io.EOF) || len(data) < 2 || !bytes.Equal(data[2:], buildServfail(query)) {
+		t.Errorf("doq: got %x (%v), want SERVFAIL %x", data, err, buildServfail(query))
+	}
+	r.requireNoOtherQuery()
 }
