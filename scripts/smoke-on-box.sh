@@ -55,8 +55,9 @@
 #                     ${PFB_LAN_REGISTRY}/pfblockerng/geoip-seed:latest, best effort) of the lab GeoIP seed (a tarball rooted at
 #                     geoip/). When set it is pulled into out/geoip-seed (same --plain-http
 #                     handling as the images) and SMOKE_GEOIP_SEED=<tarball> is exported, so
-#                     test_714_c8 extracts it instead of downloading from MaxMind. Unset keeps
-#                     the download. Lab-only under the MaxMind licence; never committed.
+#                     test_714_c8 extracts it instead of downloading from MaxMind. Unset with no
+#                     LAN registry, or the value none, keeps the download. Lab-only under the
+#                     MaxMind licence; never committed.
 #   PFB_GIT_REMOTE    the remote local-smoke.sh fetched the ref from; build-prev-pkg.sh
 #                     fetches the previous-devel commit from it when the clone lacks it
 #                     (default origin).
@@ -384,13 +385,17 @@ fi
 # ── Step 3b: the lab GeoIP seed (issue #4649) ──────────────────────────────── #
 # Lets test_714_c8 start from the lab's own GeoLite2 data instead of downloading it from MaxMind
 # on every run (downloads count against the account's daily limit). The seed is lab-only under
-# the MaxMind licence: it is pulled at run time and never committed. Unset keeps the download.
+# the MaxMind licence: it is pulled at run time and never committed.
 # A box with a LAN registry seeds by default from that registry's geoip-seed:latest, so a run
 # needs no per-run setting. That default is best effort (a missing artifact leaves c8 on the
-# download path); an explicit SMOKE_GEOIP_SEED_REF must pull or the run stops.
+# download path); an explicit SMOKE_GEOIP_SEED_REF must pull or the run stops. The value none,
+# or no ref on a box without a LAN registry, keeps the download.
 _seed_ref="${SMOKE_GEOIP_SEED_REF:-}"
 _seed_explicit=1
-if [ -z "$_seed_ref" ] && pfb_lan_registry_active; then
+if [ "$_seed_ref" = none ]; then
+    printf 'smoke-on-box: GeoIP seed off (SMOKE_GEOIP_SEED_REF=none); c8 will download\n' >&2
+    _seed_ref=""
+elif [ -z "$_seed_ref" ] && pfb_lan_registry_active; then
     _seed_ref="${PFB_LAN_REGISTRY}/pfblockerng/geoip-seed:latest"
     _seed_explicit=0
 fi
