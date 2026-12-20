@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
@@ -23,11 +24,14 @@ func TestAnUpdateRunsItsStarlarkHooksWhereTheOutpostRunsNone(t *testing.T) {
 	}
 	fx := newLoopFixture(t)
 	const none = "is no Starlark hook"
+	var mu sync.Mutex // the fake Outpost answers each job in a goroutine of its own
 	var jobs []string
 	process.SetLink(linktest.Outpost(t, func(j link.Job, c *net.UnixConn, files []*os.File) link.Outcome {
 		if j.Name != "hook" {
 			return fx.serveHook(j, c, files)
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		jobs = append(jobs, strings.Join(j.Args, " "))
 		return link.Outcome{Exit: 126, Skipped: none}
 	}, nil))
@@ -58,6 +62,8 @@ func TestAnUpdateRunsItsStarlarkHooksWhereTheOutpostRunsNone(t *testing.T) {
 			t.Errorf("want %q once in the log:\n%s", want, log)
 		}
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	if want := []string{"pre hook_pre_s.sh", "pre hook_pre_s.py", "post hook_post_s.sh", "post hook_post_s.py"}; !slices.Equal(jobs, want) {
 		t.Errorf("the Outpost's hook jobs = %q, want %q", jobs, want)
 	}

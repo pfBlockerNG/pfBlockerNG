@@ -225,7 +225,8 @@ func (r Runner) credential() (cred *syscall.Credential, why string) {
 // hookCommand runs the hook argv names: as the Outpost's hook job (#4303), argv being the fire point and the hook's name; else
 // the vetted file at argv's path, a .star one as a pfb-core child (starscript.Main) with cred. A child that drops root gets a
 // session of its own, as a hook job does, so that it has no terminal of root's; any other stays in the process group of the
-// Update's worker, which dies as a whole (update.runWorker).
+// Update's worker. Either dies with the process that started it, which alone enforces its timeout, and its run() program then
+// ends through its own watchdog (process.Run).
 func hookCommand(job bool, argv []string, cred *syscall.Credential) *exec.Cmd {
 	if job {
 		return process.Command(process.JobPrefix+"hook", argv...)
@@ -238,6 +239,7 @@ func hookCommand(job bool, argv []string, cred *syscall.Credential) *exec.Cmd {
 	cmd := exec.Command(self, starscript.Arg, starscript.HookArg, path)
 	cmd.Err = err
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: cred != nil, Credential: cred}
+	process.DieWithParent(cmd.SysProcAttr)
 	return cmd
 }
 
@@ -266,7 +268,11 @@ func (r Runner) exec(ctx context.Context, job bool, argv, env []string, cred *sy
 					if r.Hold != nil {
 						cmd.ExtraFiles = []*os.File{r.Hold} // a .star hook's child alone gets here with one; it passes it to nothing
 					}
-					return process.RunSurvivor(ctx, cmd, r.grace())
+					o := process.RunSurvivor(ctx, cmd, r.grace())
+					if strings.HasSuffix(argv[0], ".star") && cmd.Process == nil && ctx.Err() == nil { // not started: no process has said why
+						fmt.Fprintln(hook, o.CommandErr)
+					}
+					return o
 				}
 				report, w, err := os.Pipe()
 				if err != nil {
@@ -355,13 +361,13 @@ func environ(when string, c Context) []string {
 	return env
 }
 
-// withoutRoots is env, root's, for a hook that drops root: what a program needs to run and to reach the network, and the PFB_*
-// entries. Root's shell may have exported a secret, and its HOME is closed to the hook.
+// withoutRoots is env, root's, for a hook that drops root: what a program needs to run and to reach the network (a proxy,
+// an own CA), and the PFB_* entries. Root's shell may have exported a secret, and its HOME is closed to the hook.
 func withoutRoots(env []string) []string {
 	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(name) {
-		case "PATH", "TZ", "LANG", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY":
+		case "PATH", "TZ", "LANG", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR":
 			return false
 		}
 		return !strings.HasPrefix(name, "LC_") && !strings.HasPrefix(name, "PFB_")
