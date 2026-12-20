@@ -46,8 +46,8 @@ func TestTheRowsThatCountTowardsAReputationLimit(t *testing.T) {
 			[][]string{{"198.51.100.1"}, {"198.51.100.1"}}},
 		{"one row twice in one list", 1, []Feed{{Name: "A_v4", Text: "198.51.100.1\n198.51.100.1\n", Scope: in}, {Name: "B_v4", Text: "203.0.113.1\n", Scope: out}},
 			[][]string{{"198.51.100.0/24"}, {"203.0.113.1"}}},
-		{"the total range in two lists of one direction", 1, []Feed{{Name: "A_v4", Text: "0.0.0.0/0\n", Scope: in}, {Name: "B_v4", Text: "0.0.0.0/0\n", Scope: in}},
-			[][]string{{"0.0.0.0/24"}, {}}},
+		{"the total range in two lists of one direction", 2, []Feed{{Name: "A_v4", Text: "0.0.0.0/0\n0.0.0.1\n", Scope: in}, {Name: "B_v4", Text: "0.0.0.0/0\n", Scope: in}},
+			[][]string{{"0.0.0.0/0", "0.0.0.0/24"}, {"0.0.0.0/0"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := Recompute(RecomputeIn{Family: V4, Dedup: true, Mode: RepPMax, Rep: Reputation{Max: tc.max}, Feeds: tc.feeds})
