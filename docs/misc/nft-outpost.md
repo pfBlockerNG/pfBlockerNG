@@ -100,7 +100,8 @@ ip saddr @pfB_Abuse_v4 counter name "pfB_Abuse_v4" drop
 ```
 
 - **One read:** each request runs `nft -j list counters table inet andaru` once and lists no set, so its cost grows with
-  the number of counters, not with the sets' entries. It takes no set lock and changes nothing: no counter is reset.
+  the number of counters, not with the sets' entries. It takes no set lock and changes nothing: no counter is reset. A
+  scheduled IP counter clear (`clearIpCounters`) is therefore not carried out on this platform, and Core logs each one that is due.
 - **`counters`** answers as on pfSense, in `counters`: both families, each with the packets and bytes of `crowdsec_v4` or `crowdsec_v6`. A
   missing counter is 0, as a family without a rule is on pfSense.
 - **`set-counters`** answers in `setCounters` the counter of every set that Core can name: `pfB_`, 1 to 24 letters, digits or underscores, then

@@ -601,6 +601,94 @@ func TestRunStartsTheClockLanesAsTheMaintenanceSettingsDecide(t *testing.T) {
 	}
 }
 
+// Scenario (#5091): the platform gives Core no --counters-cmd, as Andaru does. At the day change Core still clears and stamps its own
+// DNSBL statistics when they are due. It says that nothing cleared the firewall's IP counters, and leaves their stamp alone.
+func TestRunClearsItsOwnCountersWithoutACountersProgram(t *testing.T) {
+	const noProgram = "the day changed: clearip is due, but the platform gives Core no program that clears the IP counters"
+	for _, c := range []struct {
+		name    string
+		values  map[string]any
+		cleared bool
+		logs    map[string]bool // a line, and whether it is logged
+	}{
+		{"the DNSBL counters are due", map[string]any{"clearDnsblCounters": "daily"}, true, map[string]bool{"the counters lane clears cleardnsbl": true, noProgram: false}},
+		{"the IP counters are due", map[string]any{"clearIpCounters": "daily"}, false, map[string]bool{"the counters lane clears": false, noProgram: true}},
+		{"both are due", map[string]any{"clearIpCounters": "daily", "clearDnsblCounters": "weekly"}, true, map[string]bool{"the counters lane clears cleardnsbl": true, noProgram: true}},
+		{"none is due", nil, false, map[string]bool{"no counter is due to clear": true, noProgram: false}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			oldNow, oldAfter := clockNow, clockAfter
+			t.Cleanup(func() { clockNow, clockAfter = oldNow, oldAfter })
+			clockNow = func() time.Time { return time.Date(2024, 3, 9, 23, 59, 30, 0, time.Local) } // a Saturday: the next boundary is Sunday
+			asked, boundary := make(chan struct{}, 2), make(chan time.Time, 1)
+			boundary <- time.Time{} // one boundary comes; the second wait shows that it was decided
+			clockAfter = func(time.Duration) <-chan time.Time { asked <- struct{}{}; return boundary }
+
+			dir := scratchDir(t)
+			state, db := filepath.Join(dir, "state"), filepath.Join(dir, "db")
+			for _, d := range []string{state, db} {
+				if err := os.MkdirAll(d, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			doc, _ := json.Marshal(map[string]any{"format": 1, "revision": 1, "projections": map[string]any{"maintenance": map[string]any{"values": c.values}}})
+			if err := os.WriteFile(filepath.Join(state, "settings.json"), doc, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s := newDNSStats(db, nil)
+			statsDB(t, s.dnsbl, statsSchema["dnsbl"]...)
+			statsDB(t, s.resolver, statsSchema["resolver"]...)
+			if got := statsDB(t, s.dnsbl, "SELECT sum(counter) FROM dnsbl"); got != int64(11) {
+				t.Fatalf("DNSBL counters = %v before the day change, want 11", got)
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			code := make(chan int, 1)
+			var stderr syncBuffer
+			go func() {
+				code <- run(ctx, []string{"--socket", filepath.Join(dir, "run", "api.sock"), "--state-dir", state, "--db-dir", db}, &stderr)
+			}()
+			ended := false
+			for range 2 {
+				select {
+				case <-asked:
+				case <-time.After(20 * time.Second):
+					t.Errorf("the clock did not decide the day change; stderr %s", stderr.String())
+				case got := <-code:
+					ended = true
+					t.Errorf("run = %d before the day change; stderr %s", got, stderr.String())
+				}
+				if t.Failed() {
+					break
+				}
+			}
+			cancel()
+			if !ended {
+				select {
+				case <-code:
+				case <-time.After(20 * time.Second):
+					t.Fatal("STUCK/ENVIRONMENT: run did not return after its context was cancelled")
+				}
+			}
+
+			if got := statsDB(t, s.dnsbl, "SELECT sum(counter) FROM dnsbl"); (got == int64(0)) != c.cleared {
+				t.Errorf("DNSBL counters = %v after the day change, want them cleared: %t", got, c.cleared)
+			}
+			if got := statsDB(t, s.resolver, "SELECT lastdnsblclear FROM lastclear"); (got != "Unknown") != c.cleared {
+				t.Errorf("lastdnsblclear = %v, want it stamped: %t", got, c.cleared)
+			}
+			if got := statsDB(t, s.resolver, "SELECT lastipclear FROM lastclear"); got != "2026-11-30 00:00:00" {
+				t.Errorf("lastipclear = %v, want it unchanged: nothing cleared the IP counters", got)
+			}
+			for line, want := range c.logs {
+				if got := strings.Contains(stderr.String(), line); got != want {
+					t.Errorf("logged %q: %t, want %t; stderr %s", line, got, want, stderr.String())
+				}
+			}
+		})
+	}
+}
+
 // Core whose API server stops with an error returns 1 with a clock lane configured, as it does without one: the clock
 // is told to stop too, so run never waits on it (#4440). The server's error is a real one: the listener's next accept
 // fails.
