@@ -42,10 +42,14 @@ final class ListScriptImportQuietTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->dir}/pfblockerng.log");
 	}
 
+	/** It names the file, also when Core refuses the name (issue #5137): the admin has to find it to rename it. */
 	public function testTheResyncSaysAFileStays(): void
 	{
+		file_put_contents("{$this->dir}/ip_pre_pfb_mine.sh", "mine\n");
 		pfb_list_scripts_import(new FakeListScriptCore(), static function (): void {
 		}, [$this->dir]);
-		$this->assertStringContainsString("'ip_pre_latin1.sh' stays", (string) @file_get_contents("{$this->dir}/error.log"));
+		$log = (string) @file_get_contents("{$this->dir}/error.log");
+		$this->assertStringContainsString("'ip_pre_latin1.sh' stays at {$this->dir}/ip_pre_latin1.sh:", $log);
+		$this->assertStringContainsString("'ip_pre_pfb_mine.sh' stays at {$this->dir}/ip_pre_pfb_mine.sh:", $log);
 	}
 }

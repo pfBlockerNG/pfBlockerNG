@@ -13525,7 +13525,7 @@ function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL
 		if (($kept[$name] ?? TRUE) === FALSE) {	// Core already keeps an admin script of that name; a failed read is no match
 			$answer = $call('ReadListScript', ['name' => $name], NULL, PFB_CORE_PAGE_TIMEOUT);
 			$failure = is_string($content) && ($answer['body']['content'] ?? NULL) === $content ? NULL
-			    : "the name is taken there with different content; kept the 4.0 file " . str_replace(["\r", "\n"], ' ', $paths[0]);
+			    : 'the name is taken there with different content';
 			$done = 'is already in pfBlockerNG Core: removed the 4.0 copy';
 		} else {
 			$failure = is_string($content) && mb_check_encoding($content, 'UTF-8') ? pfb_update_core_failure(pfb_list_script_save($call, $name, $content, TRUE))
@@ -13537,7 +13537,8 @@ function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL
 			array_map(static fn (string $path): bool => @unlink($path), $paths);
 			pfb_logger("\n[ pfB List Script ] '{$logged}' {$done}\n", 1);
 		} elseif ($sleep !== NULL) {	// an install's resync says so; the quarter-hour retry stays quiet
-			pfb_logger("\n[ pfB List Script ] '{$logged}' stays: pfBlockerNG Core did not take it ({$failure})\n", 2);
+			$path = str_replace(["\r", "\n"], ' ', $paths[0]);
+			pfb_logger("\n[ pfB List Script ] '{$logged}' stays at {$path}: pfBlockerNG Core did not take it ({$failure})\n", 2);
 		}
 	}
 }
