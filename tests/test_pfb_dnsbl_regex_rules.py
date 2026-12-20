@@ -1114,6 +1114,7 @@ NEWLINE_NAMES = [
     "x\n.microsoft.com",
     "a\n",
     "\na",
+    "\nb",
     "foo\n.ads.example\n",
 ]
 
