@@ -13,6 +13,9 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `6a2e5f90e`  hooks: run Starlark hooks in Core, never as root  (#5112) — not requested (owner); Leveret triaged
+- `055e8f4f1`  nft outpost: serve local file feeds  (#5108) — not requested (owner); Leveret triaged
+- `3edf9ebcd`  core: run waits for its CrowdSec worker on every return  (#5109) — not requested (owner); Leveret triaged
 - `8c9bef843`  core: a recovery wakes an IP unlock it kept waiting  (#5105) — not requested (owner); Leveret triaged
 - `720e73e20`  core: clear Core's own counters on schedule without a counters program  (#5102) — not requested (owner); Leveret triaged
 - `a0f8f59b3`  dnsbl: answer a SafeSearch name with its target's own reply  (#5072) — not requested (owner); Leveret triaged
