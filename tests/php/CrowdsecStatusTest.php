@@ -344,7 +344,6 @@ final class CrowdsecStatusTest extends TestCase
 		file_put_contents("{$this->root}/plain", implode('', array_map(static fn (int $i): string => $line($i) . "\n" . $other, range(1, 60))));
 		exec("{$write} " . escapeshellarg("{$this->root}/plain") . ' > ' . escapeshellarg("{$log}.0{$suffix}"), $out, $rc);
 		$this->assertSame(0, $rc, 'fixture: the rotated log is written');
-		file_put_contents("{$log}.1", $line(999) . "\n");
 
 		file_put_contents($log, $other);
 		$this->assertSame(array_map($line, range(11, 60)), pfb_crowdsec_log_tail($log), 'a new log without a line of ours');
@@ -361,6 +360,8 @@ final class CrowdsecStatusTest extends TestCase
 		file_put_contents("{$log}.0", '');
 		exec('echo ' . escapeshellarg($line) . ' | bzip2 -c > ' . escapeshellarg("{$log}.0.bz2"));
 
+		// An older rotation is never read, also when the two newest files hold too few lines
+		file_put_contents("{$log}.1", "Nov 18 10:00:00 pfSense pfb_crowdsec[42]: level=info msg=older\n");
 		$this->assertSame([$line], pfb_crowdsec_log_tail($log), 'as when the compression ends between finding the file and reading it');
 	}
 

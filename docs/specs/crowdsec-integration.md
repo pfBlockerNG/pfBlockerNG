@@ -472,7 +472,7 @@ stay banned and a missed ban would stay missing until the next restart.
   matches, and the page shows that as "No decision".
 - **Log.** The page reads the last 1 MiB of `/var/log/system.log` and keeps the lines whose program is
   `pfb_crowdsec`, in either the BSD or the RFC 5424 log format. It drops the partial line where that window
-  starts.
+  starts. When that gives fewer than 50 lines, the newest rotated log, compressed or not, is read the same way (#5131).
 
 ## Amendment 2026-11-20 — two starts at once leave one bouncer (#4123)
 
