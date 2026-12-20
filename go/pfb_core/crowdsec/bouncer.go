@@ -46,15 +46,15 @@ func start(cfg Config, port slog.Handler, level *slog.LevelVar, tables Tables, p
 		return nil, err
 	}
 	d := newDaemon(&cfg, log, tables, api, time.Now)
-	if prev != nil && prev.d.spoa != nil && d.spoa != nil && SameLAPI(prev.d.cfg, &cfg) {
-		d.spoa.trees.Store(prev.d.spoa.trees.Load())
-	} else {
-		d.loadSaved() // a new Core, or another LAPI: the saved decisions, when they are this LAPI's (#4391)
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := d.setup(ctx); err != nil {
 		cancel()
 		return nil, err
+	}
+	if prev != nil && prev.d.spoa != nil && d.spoa != nil && SameLAPI(prev.d.cfg, &cfg) {
+		d.spoa.trees.Store(prev.d.spoa.trees.Load())
+	} else {
+		d.loadSaved() // a new Core, or another LAPI: the saved decisions, when they are this LAPI's (#4391)
 	}
 	d.publishStatus() // Core reports the bouncer running before its first pull ends
 	b := &Bouncer{d: d, cancel: cancel, done: make(chan struct{}), reloaded: make(chan struct{}, 1)}

@@ -35,6 +35,7 @@ type daemon struct {
 	window    [2]RuleCounters // drops counted since the last usage post, across counter resets
 	unsaved   bool            // a pull changed the decisions since they were last saved
 	savedAt   time.Time       // the last attempt to save them
+	savedSum  [32]byte        // the SHA-256 of what was last saved
 }
 
 func newDaemon(cfg *Config, log *slog.Logger, pf Tables, api *lapiClient, now func() time.Time) *daemon {
@@ -42,9 +43,7 @@ func newDaemon(cfg *Config, log *slog.Logger, pf Tables, api *lapiClient, now fu
 	if cfg != nil && cfg.SPOA {
 		sp = newSPOAState(cfg, log)
 	}
-	bans := newBanSet()
-	bans.now = now
-	return &daemon{cfg: cfg, log: log, pf: pf, api: api, bans: bans, spoa: sp, now: now, started: now()}
+	return &daemon{cfg: cfg, log: log, pf: pf, api: api, bans: newBanSet(now), spoa: sp, now: now, started: now()}
 }
 
 func (d *daemon) refreshSPOA() {
@@ -102,8 +101,8 @@ func (d *daemon) finishPull(ctx context.Context, full bool, resp *streamResponse
 	d.reconcile(ctx)
 	d.killStates(ctx, fresh)
 	d.readCounters(ctx)
-	d.publishStatus()
 	d.saveDecisions(false)
+	d.publishStatus()
 	return err
 }
 
@@ -139,8 +138,7 @@ func (d *daemon) apply(ctx context.Context, resp *streamResponse) []netip.Addr {
 // addresses that were not banned before, whose states are to be killed.
 func (d *daemon) replace(ctx context.Context, resp *streamResponse) []netip.Addr {
 	old := d.bans
-	d.bans = newBanSet()
-	d.bans.now = d.now
+	d.bans = newBanSet(d.now)
 	res := d.bans.apply(resp)
 	d.unsaved = true
 	d.refreshSPOA()
@@ -416,7 +414,6 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 			next()
 		case <-status:
 			d.publishStatus()
-			d.saveDecisions(false)
 			notify("status")
 		}
 	}

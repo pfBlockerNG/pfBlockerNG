@@ -866,18 +866,22 @@ an upgrade or a restart of Core.
   replaced through a temporary file in the same folder. It holds a format version, a hash of the LAPI's address and key,
   and each ban and captcha value with its origin (hidden when it repeats the key, as the SPOA tells it), its scenario and
   the time its last decision expires: the pull's time plus the decision's `duration`.
-- **When it is written.** Only while the SPOA is on, after a pull that changed the decisions, at most once a minute, and
-  when the bouncer stops with a change not yet written. A bouncer that has not pulled yet writes nothing, so it never
-  replaces the saved decisions with none.
+- **When it is written.** Only while the SPOA is on, after a pull that changed the decisions, at most once every ten
+  minutes, and when the bouncer stops with a change not yet written. Each write holds the whole set (about 120 bytes a
+  value), so the interval bounds the writes to flash. A crash of Core loses at most the changes of those ten minutes; a
+  stop loses none. A bouncer that has not pulled yet writes nothing, so it never replaces the saved decisions with none.
 - **When it is read.** When a bouncer starts with the SPOA on and takes no decisions over from a bouncer of the same LAPI
   in the same Core. Decisions whose expiry has passed are dropped, and so is one whose `duration` did not parse. The first
-  successful pull replaces the rest entirely, as it replaces the tables' content.
+  successful pull replaces the rest entirely, as it replaces the tables' content. Until then a loaded decision answers even
+  past its expiry, as the tables keep their bans while the LAPI cannot be reached.
 - **When it is not used.** A file that is missing starts the SPOA empty, as before. One that cannot be read, does not
   parse, has another format version or names another LAPI address or key is logged once and starts it empty; it never
   keeps the bouncer from starting.
 - **Removal.** Turning CrowdSec off (or a configuration it refuses) removes the file, as it empties the tables. So does a
   bouncer started with the SPOA off: its decisions would be stale when the SPOA is turned on again. Deinstall without
   "keep settings" removes it with Core's database folder.
-- **pfSense's RAM disk.** The file sits beside Core's other database files and needs nothing of its own: with `/var` on a
-  RAM disk it lasts as long as they do, and without it the SPOA starts empty, as before.
+- **pfSense's RAM disk.** With `/var` on a RAM disk, a reboot loses the file: the package's archive, written at an Update,
+  holds the alias tables and not Core's database folder, and a copy that old would miss every unban since. After such a
+  reboot the SPOA starts empty, as before. A restart of Core without a reboot keeps the file.
+- **No database folder.** A Core given no `--db-dir` keeps no file, and never writes one into its working folder.
 - **Andaru.** The same, in the database folder Core is given there.

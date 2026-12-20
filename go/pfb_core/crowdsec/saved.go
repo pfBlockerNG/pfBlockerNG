@@ -17,8 +17,8 @@ import (
 // The SPOA decisions are kept in Config.DecisionsFile across restarts of Core, so that a new Core answers from them until its first
 // pull, as the pf tables keep their bans (#4391).
 const (
-	savedVersion = 1           // the file's format; a file of another is not used
-	saveEvery    = time.Minute // changes are written at most this often, and when the bouncer stops
+	savedVersion = 1                // the file's format; a file of another is not used
+	saveEvery    = 10 * time.Minute // changes are written at most this often (the whole set: flash wear), and when the bouncer stops
 )
 
 type savedFile struct {
@@ -35,7 +35,7 @@ type savedDecision struct {
 	Until    int64  `json:"until"` // Unix seconds when its last decision expires
 }
 
-// lapiID names a LAPI connection as SameLAPI compares it, without the key.
+// lapiID names a LAPI connection as SameLAPI compares it, without storing its key.
 func lapiID(c *lapiClient) string {
 	sum := sha256.Sum256([]byte(c.streamURL + "\n" + c.key))
 	return hex.EncodeToString(sum[:])
@@ -124,14 +124,15 @@ func (d *daemon) saveDecisions(final bool) {
 	}
 	d.savedAt = d.now()
 	raw, err := json.Marshal(savedFile{Version: savedVersion, LAPI: lapiID(d.api), Decisions: d.bans.saved(d.cfg.APIKey)})
-	if err == nil {
+	sum := sha256.Sum256(raw)
+	if err == nil && sum != d.savedSum { // a pull may name decisions and change none
 		err = writePrivate(d.cfg.DecisionsFile, raw)
 	}
 	if err != nil {
 		d.log.Error("saving the SPOA decisions: {err}", "err", err)
 		return
 	}
-	d.unsaved = false
+	d.unsaved, d.savedSum = false, sum
 }
 
 // writePrivate replaces path with data, mode 0600, through a temporary file in its folder.

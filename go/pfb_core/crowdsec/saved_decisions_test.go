@@ -60,12 +60,6 @@ func waitStatus(t *testing.T, b *Bouncer, what string, done func(*Status) bool) 
 	}
 }
 
-func (l *lockedWriter) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.w.(*bytes.Buffer).String()
-}
-
 // editSaved rewrites the saved file's JSON through edit.
 func editSaved(t *testing.T, path string, edit func(map[string]any)) {
 	t.Helper()
@@ -96,11 +90,7 @@ func savedValues(t *testing.T, path string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var doc struct {
-		Decisions []struct {
-			Value string `json:"value"`
-		} `json:"decisions"`
-	}
+	var doc savedFile
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("the saved decisions do not parse: %v\n%s", err, raw)
 	}
@@ -229,13 +219,13 @@ func TestABouncerWithTheSPOAOffRemovesTheSavedDecisions(t *testing.T) {
 	}
 }
 
-// The decisions are written when a pull changed them, at most once a minute: a change within a minute of the last write waits for
-// the minute to pass, an unchanged set is not written again, and a stop writes what still waits.
-func TestTheDecisionsAreWrittenWhenTheyChangedAtMostOnceAMinute(t *testing.T) {
+// The decisions are written when a pull changed them, at most once every ten minutes (saveEvery): a change within that time of the
+// last write waits for it to pass, an unchanged set is not written again, and a stop writes what still waits.
+func TestTheDecisionsAreWrittenWhenTheyChangedAtMostOnceEveryTenMinutes(t *testing.T) {
 	addX := `{"new":[{"id":7,"origin":"crowdsec","type":"ban","scope":"Ip","value":"203.0.113.7","duration":"4h","scenario":"s"}],"deleted":[]}`
 	addY := `{"new":[{"id":8,"origin":"crowdsec","type":"ban","scope":"Ip","value":"203.0.113.8","duration":"4h","scenario":"s"}],"deleted":[]}`
 	addZ := `{"new":[{"id":9,"origin":"crowdsec","type":"ban","scope":"Ip","value":"203.0.113.9","duration":"4h","scenario":"s"}],"deleted":[]}`
-	h := newHarness(t, ok(handoverBody), ok(emptyDelta), ok(addX), ok(emptyDelta), ok(emptyDelta), ok(addZ), ok(addY))
+	h := newHarness(t, ok(handoverBody), ok(emptyDelta), ok(addX), ok(emptyDelta), ok(emptyDelta), ok(emptyDelta), ok(addZ), ok(addY))
 	h.cfg.SPOA, h.cfg.DecisionsFile = true, filepath.Join(t.TempDir(), "decisions.json")
 	h.d = newDaemon(h.cfg, h.d.log, h.pf, h.d.api, func() time.Time { return h.now })
 	ctx, cancel := context.WithCancel(context.Background())
@@ -274,21 +264,25 @@ func TestTheDecisionsAreWrittenWhenTheyChangedAtMostOnceAMinute(t *testing.T) {
 	if got := savedValues(t, path); !slices.Equal(got, both) {
 		t.Errorf("20 s after the last write the file holds %q; want it unchanged, %q", got, both)
 	}
-	pull(time.Minute) // nothing new, but the change waits and the minute has passed
+	pull(time.Minute) // nothing new, and the change waits: 80 s after the write
+	if got := savedValues(t, path); !slices.Equal(got, both) {
+		t.Errorf("80 s after the last write the file holds %q; want it unchanged, %q", got, both)
+	}
+	pull(10 * time.Minute) // nothing new, but the change waits and ten minutes have passed
 	withX := []string{"192.0.2.50", "198.51.100.10", "203.0.113.7"}
 	if got := savedValues(t, path); !slices.Equal(got, withX) {
-		t.Errorf("a minute after the last write the file holds %q; want %q", got, withX)
+		t.Errorf("ten minutes after the last write the file holds %q; want %q", got, withX)
 	}
 	written := stat()
-	pull(5 * time.Minute) // nothing changed since that write
+	pull(10 * time.Minute) // nothing changed since that write
 	if !os.SameFile(written, stat()) {
 		t.Error("a pull that changed nothing since the last write wrote the file again")
 	}
 
-	pull(0) // 203.0.113.9 added, five minutes after the last write
+	pull(0) // 203.0.113.9 added, ten minutes after the last write
 	withZ := append(slices.Clone(withX), "203.0.113.9")
 	if got := savedValues(t, path); !slices.Equal(got, withZ) {
-		t.Errorf("five minutes after the last write, a change leaves the file holding %q; want %q", got, withZ)
+		t.Errorf("ten minutes after the last write, a change leaves the file holding %q; want %q", got, withZ)
 	}
 
 	// a change within the minute of that write, then the bouncer stops: the stop writes it

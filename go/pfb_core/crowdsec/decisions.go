@@ -141,24 +141,20 @@ func (e *banEntry) origin() string { return e.lowestMeta().origin }
 type banSet struct {
 	entries  map[string]*banEntry
 	captchas map[string]*banEntry
-	now      func() time.Time // nil: time.Now
+	now      func() time.Time // when a decision's duration starts
 }
 
 // meta is what the set keeps of a new decision.
 func (s *banSet) meta(d decision) decisionMeta {
 	m := decisionMeta{origin: d.Origin, scenario: d.Scenario}
 	if left, err := time.ParseDuration(d.Duration); err == nil {
-		now := time.Now
-		if s.now != nil {
-			now = s.now
-		}
-		m.until = now().Add(left)
+		m.until = s.now().Add(left)
 	}
 	return m
 }
 
-func newBanSet() *banSet {
-	return &banSet{entries: map[string]*banEntry{}, captchas: map[string]*banEntry{}}
+func newBanSet(now func() time.Time) *banSet {
+	return &banSet{entries: map[string]*banEntry{}, captchas: map[string]*banEntry{}, now: now}
 }
 
 // applyResult is the net change of one pull, per family and sorted, plus what was not used.
