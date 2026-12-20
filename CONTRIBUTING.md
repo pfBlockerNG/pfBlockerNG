@@ -611,9 +611,9 @@ cost/frequency:
 
 | Tier | Marker | What it does | When |
 |------|--------|--------------|------|
-| **A — render-smoke** | `ui_render` | Authenticated-HTTP GET of every pfBlockerNG page (the 14 main paths + the dashboard widget + the two DNSBL-VIP sinkhole pages) → 200, body free of `Fatal error`/`Parse error`/`Warning`/`Notice`/`Uncaught`, a page-specific marker present, **and** no new `php_error.log` line during the sweep. Cheap/hermetic. | **Per-PR** when PHP/JS files change (blocking); release |
-| **B — functional** | `ui_e2e` | CSRF-POST flows (save General; add/save an IP feed/alias; toggle a DNSBL setting) → assert the **effective** `config.xml`/`pfctl`/unbound state via `helpers.config_get`, never the HTTP response alone. | Daily/on-demand; release |
-| **B — browser** | `ui_browser` | Headless Playwright/Chromium reusing the auth session (injected `PHPSESSID` cookie — no second login) to exercise the JS-only UX (`enable_change_*`, `pfb_autocomplete*`, `pfb_chg_state_bkgd`, the dashboard widget) and capture **per-page screenshots** as artifacts. | Daily/on-demand; release |
+| **A — render-smoke** | `ui_render` | Authenticated-HTTP GET of every pfBlockerNG page (the 14 main paths + the dashboard widget + the two DNSBL-VIP sinkhole pages) → 200, body free of `Fatal error`/`Parse error`/`Warning`/`Notice`/`Uncaught`, a page-specific marker present, **and** no new `php_error.log` line during the sweep. Cheap/hermetic. | On PRs with the `ui-tests` label (blocking); daily/on-demand; release |
+| **B — functional** | `ui_e2e` | CSRF-POST flows (save General; add/save an IP feed/alias; toggle a DNSBL setting) → assert the **effective** `config.xml`/`pfctl`/unbound state via `helpers.config_get`, never the HTTP response alone. | On PRs with the `ui-tests` label (blocking); daily/on-demand; release |
+| **B — browser** | `ui_browser` | Headless Playwright/Chromium reusing the auth session (injected `PHPSESSID` cookie — no second login) to exercise the JS-only UX (`enable_change_*`, `pfb_autocomplete*`, `pfb_chg_state_bkgd`, the dashboard widget) and capture **per-page screenshots** as artifacts. | On PRs with the `ui-tests` label (blocking); daily/on-demand; release |
 
 The pass/fail oracle is **never HTTP 200 alone** (a 200 can carry a rendered PHP
 warning or a blank body) — Tier A reads the body + the page marker + the on-box
@@ -643,10 +643,13 @@ only on boot/login). Diagnostics (screenshots + VM/boot logs + the smoke state
 snapshot) upload `if: always()` as `ui-diagnostics-<tier>-<variant>-<version>`
 (variant = ce/plus, e.g. `ui-diagnostics-browser-ce-2.8`; a shard adds `-s<index>`). Wiring:
 
-- **Tier A** runs per-PR (`test.yml`) on PRs touching `src/**/*.php`, `**/*.inc`,
-  `src/**/*.js`, folded into the **"All tests passed"** aggregate (blocking).
-- **Tier B** (functional + browser) runs on the daily `schedule` (skipped when no
-  commit landed in 24 h) and on `workflow_dispatch` — **never** gating a PR.
+- **Pull requests** run no UI tier unless they carry the `ui-tests` label. With it,
+  `test.yml` runs every tier on every CI version, folded into the **"All tests
+  passed"** aggregate (blocking). Without it the job is skipped and the aggregate
+  still passes, so green checks alone do not mean that a page was rendered. Add the
+  label to a PR that affects the WebUI.
+- **Daily `schedule`** (skipped when no commit landed in 24 h) and
+  **`workflow_dispatch`** run every tier by default.
 - **Release** (`release.yml`) `needs:` the full suite (`tier: all`) via the
   `ui-suite` job before `release`/`sync-ports-fork` — each leg re-runnable in isolation
   (a flaky browser leg costs one re-run, not a republish).

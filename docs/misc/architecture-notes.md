@@ -1149,7 +1149,7 @@ The Web-UI suite **reuses** the smoke `smoke_vm` fixture + `helpers.py` (no sepa
 to drive the live webConfigurator. It is off the default `pytest` like the rest of
 `tests/smoke/`. Three tiers, each its own pytest marker:
 
-- **Tier A — `ui_render`** (cheap/hermetic, the **PR gate**): authenticated-HTTP GET of every
+- **Tier A — `ui_render`** (cheap/hermetic): authenticated-HTTP GET of every
   pfBlockerNG page → 200, body free of `Fatal error`/`Parse error`/`Warning`/`Notice`/`Uncaught`,
   a page-specific marker present, **and** no new on-box `php_error.log` diagnostic in a
   **gated class** from a pfBlockerNG file. **Never HTTP 200 alone** — body + marker +
@@ -1176,9 +1176,9 @@ to drive the live webConfigurator. It is off the default `pytest` like the rest 
   reports entries it never observed as removal candidates. Never re-mask a class in
   `helpers.STRICT_PHP_ERROR_REPORTING` to quiet a noisy log — that blinds the gate for our
   code too; scope it in the guard.
-- **Tier B — `ui_e2e`** (daily/on-demand): CSRF-POST flows asserting the **effective**
+- **Tier B — `ui_e2e`**: CSRF-POST flows asserting the **effective**
   `config.xml`/`pfctl`/unbound state via `helpers.config_get`, not the HTTP response.
-- **Tier B — `ui_browser`** (daily/on-demand): headless Playwright/Chromium reusing the auth
+- **Tier B — `ui_browser`**: headless Playwright/Chromium reusing the auth
   session (injected `PHPSESSID` cookie — **no second login**), exercising the JS-only UX and
   capturing per-page screenshots. Needs the separately-downloaded Chromium binary
   (`python -m playwright install chromium`); module-level `importorskip` SKIPs cleanly without it.
@@ -1194,8 +1194,9 @@ python -m pytest tests/smoke/ui -m ui_render --override-ini="addopts="
 The reusable `ui-tests.yml` (`workflow_call` + `workflow_dispatch` + daily `schedule`) is
 matrix-parametric on image-ref/version and tier-selectable, **one GH job per (tier × version)**,
 two shards for the functional tier (`SHARDS_INPUT` in its `gen` step)
-(`fail-fast: false` → "Re-run failed jobs" re-runs only a flaky leg). Tier A gates PHP/JS PRs
-(folded into "All tests passed"); Tier B is schedule/dispatch only (non-PR-blocking);
+(`fail-fast: false` → "Re-run failed jobs" re-runs only a flaky leg). A PR runs the
+tiers only with the `ui-tests` label: then all of them run and block (folded into "All tests
+passed"); without it none runs. The daily schedule and a dispatch run all tiers by default;
 `release.yml` `needs:` the full suite (`tier: all`, the `ui-suite` job) before publishing, each
 leg re-runnable in isolation. The version axis is read from the ci-metadata CI
 matrix (the `read-version-matrix` action — the same source `smoke.yml` fans out over), so the
