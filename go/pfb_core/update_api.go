@@ -395,6 +395,17 @@ func updateMethods(stateDir string, sched *scheduler.Scheduler, gate *update.Gat
 			}
 			return view, nil
 		}},
+		// issue #5121: only an Update changes the answer
+		"GetUpdateFailures": {call: func(_ context.Context, params []byte) (any, error) {
+			if err := decodeParams(params, &struct{}{}); err != nil {
+				return nil, err
+			}
+			failures, err := update.ReadFailures(stateDir)
+			if err != nil {
+				return nil, newError(codeUnavailable, err.Error())
+			}
+			return map[string][]update.Failure{"failures": failures}, nil
+		}},
 		"GetSchedule": {call: func(_ context.Context, params []byte) (any, error) {
 			if err := decodeParams(params, &struct{}{}); err != nil {
 				return nil, err

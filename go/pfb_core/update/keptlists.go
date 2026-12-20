@@ -59,7 +59,7 @@ func (u *updater) keptLists() []keptLists {
 // once the work list is decided, so a feed without its files is still one to fetch.
 func (u *updater) restoreLists() {
 	for _, k := range u.keptLists() {
-		u.keptIssue(k, "put back after a reboot took them", k.restore())
+		u.keptIssue(k, "restore", "put back after a reboot took them", k.restore())
 	}
 }
 
@@ -67,16 +67,20 @@ func (u *updater) restoreLists() {
 func (u *updater) keepLists(resource string) {
 	for _, k := range u.keptLists() {
 		if k.resource == resource {
-			u.keptIssue(k, "kept for a reboot that takes the database folder", k.keep())
+			u.keptIssue(k, "keep", "kept for a reboot that takes the database folder", k.keep())
 		}
 	}
 }
 
 // keptIssue reports lists that could not be put back or kept: the Update goes on with those it has.
-func (u *updater) keptIssue(k keptLists, what string, err error) {
+func (u *updater) keptIssue(k keptLists, verb, what string, err error) {
+	work := "lists/" + verb + "/" + filepath.Base(k.kept)
+	u.did(work)
 	if err != nil {
-		u.issues = append(u.issues, apply.Issue{Resource: k.resource, Stage: "apply", Code: "feed_lists_not_kept",
-			Message: "lists could not be " + what + ": " + oneLine(err)})
+		issue := apply.Issue{Resource: k.resource, Stage: "apply", Code: "feed_lists_not_kept",
+			Message: "lists could not be " + what + ": " + oneLine(err)}
+		u.issues = append(u.issues, issue)
+		u.did(work, u.buildFailures([]apply.Issue{issue})...)
 	}
 }
 

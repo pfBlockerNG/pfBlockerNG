@@ -55,12 +55,20 @@ type ExtrasOutcome struct {
 	GeoIPChanged bool
 	// Changed: extra:dcc changed Extras data (today's $dcc_changed, worklist.Input.ExtrasChanged).
 	Changed bool
+	// Rows are the downloads that ran, and Converted whether the last country conversion that ran succeeded; nil: none ran.
+	Rows      []feedfetch.ExtrasRow
+	Converted *bool
 }
 
 // Stage runs the Extras of due (schedule.ExtraPlan's ids) and those whose data is missing, extra:dcc first. A failed
 // due Extra is attempted, keeps its previous data and does not stop the stage.
 func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 	var out ExtrasOutcome
+	convert := func(ctx context.Context) bool {
+		ok := x.Convert(ctx)
+		out.Converted = &ok
+		return ok
+	}
 	marker := x.geoIPUpdate()
 	for _, id := range []string{"extra:dcc", "extra:bl"} {
 		isDue := slices.Contains(due, id)
@@ -89,11 +97,12 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 				if !exists(marker) && !x.countriesMissing() {
 					return true
 				}
-				converted = x.Convert != nil && x.Convert(ctx)
+				converted = x.Convert != nil && convert(ctx)
 				return converted
 			}
 		}
-		code, _ := x.RunVerb(ctx, v)
+		code, res := x.RunVerb(ctx, v)
+		out.Rows = append(out.Rows, res.Rows...)
 		out.GeoIPChanged = out.GeoIPChanged || converted
 		out.Changed = out.Changed || id == "extra:dcc" && (code == 2 || code == 3)
 		if !isDue {
@@ -110,7 +119,7 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 		if x.Log != nil {
 			fmt.Fprintf(x.Log, "\n  MaxMind locale changed (%q to %q): converting the country lists again\n", recorded, x.Locale)
 		}
-		out.GeoIPChanged = x.Convert(ctx) || out.GeoIPChanged
+		out.GeoIPChanged = convert(ctx) || out.GeoIPChanged
 	}
 	return out
 }

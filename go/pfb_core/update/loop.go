@@ -159,6 +159,7 @@ type updater struct {
 	changed                                      map[string]bool // the feeds (names) parsed this Update
 	markers                                      map[string]bool // Blacklist provider markers: whether a category of it failed
 	issues                                       []apply.Issue
+	works                                        map[string][]Failure   // the work this Update did, and what of it failed (did)
 	refusedScripts                               map[refusedScript]bool // the list scripts this Update named refused
 	dnsblOut                                     DNSBLOut
 	geoSetsOut                                   []GeoSet

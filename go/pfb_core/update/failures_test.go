@@ -1,0 +1,500 @@
+package update
+
+import (
+	"context"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
+)
+
+// openAt is the failures open in fx's state, one line each: the resource, its stage, code and since.
+func openAt(t *testing.T, fx *loopFixture) []string {
+	t.Helper()
+	failures, err := ReadFailures(fx.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{}
+	for _, f := range failures {
+		lines = append(lines, fmt.Sprintf("%s %s %s %d", f.Resource, f.Stage, f.Code, f.Since))
+	}
+	return lines
+}
+
+func wantOpen(t *testing.T, fx *loopFixture, when string, want ...string) {
+	t.Helper()
+	if got := openAt(t, fx); !slices.Equal(got, want) {
+		t.Errorf("%s: open\n got  %q\n want %q", when, got, want)
+	}
+}
+
+// must runs req and wants it to end without an error, or with one.
+func must(t *testing.T, fx *loopFixture, req Request, at int64, fails bool) {
+	t.Helper()
+	if err := timedRun(t, fx, req, at, at+10); (err != nil) != fails {
+		t.Fatalf("the Update at %d = %v, want failing %t", at, err, fails)
+	}
+}
+
+func lose(t *testing.T, paths ...string) {
+	t.Helper()
+	for _, path := range paths {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func groupOf(fx *loopFixture, projection string) map[string]any {
+	return fx.settings[projection]["groups"].([]any)[0].(map[string]any)
+}
+
+const (
+	openA = "feed/ipv4:A_v4 download feed_fetch_failed 1000"
+	openD = "feed/dnsbl:D download feed_fetch_failed 1000"
+)
+
+// failingFeeds is a box whose feeds A (IPv4) and D (DNSBL) were published, and then failed to download at 1000.
+func failingFeeds(t *testing.T) *loopFixture {
+	t.Helper()
+	fx := newLoopFixture(t)
+	must(t, fx, manual(), 500, false)
+	lose(t, filepath.Join(fx.src, "A.txt"), filepath.Join(fx.src, "D.txt"))
+	must(t, fx, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4", "dnsbl:D"}}, 1000, false)
+	wantOpen(t, fx, "after the failed downloads", openD, openA)
+	return fx
+}
+
+// GIVEN feeds that failed to download
+// THEN each is open under its own feed, with the names a text needs, though an IP feed's issue names the set of its group.
+func TestAnOpenFailureNamesTheFeedAndItsGroup(t *testing.T) {
+	fx := failingFeeds(t)
+	got, err := ReadFailures(fx.state)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("failures %+v, %v; want two", got, err)
+	}
+	if d := got[0]; d.Feed != "D" || d.Group != "Ads" || d.Message == "" {
+		t.Errorf("the DNSBL feed's: %+v", d)
+	}
+	if a := got[1]; a.Feed != "A" || a.Group != "Abuse" || a.Message == "" {
+		t.Errorf("the IPv4 feed's: %+v", a)
+	}
+}
+
+// GIVEN open failures of feeds
+// WHEN an Update does not download them THEN they stay, with the time they opened at.
+func TestAnUpdateThatDoesNotTryAFeedLeavesItsFailureOpen(t *testing.T) {
+	markers := func(fx *loopFixture) []string {
+		return []string{filepath.Join(fx.db, "original", "A_v4.fail"), filepath.Join(fx.db, "dnsbl", "D.fail")}
+	}
+	for _, tc := range []struct {
+		name  string
+		given func(t *testing.T, fx *loopFixture)
+		req   Request
+		fails bool
+	}{
+		{"another feed is due", func(t *testing.T, fx *loopFixture) { lose(t, markers(fx)...) },
+			Request{Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}}, false},
+		{"a manual Update that uses the lists it has", func(t *testing.T, fx *loopFixture) { lose(t, markers(fx)...) }, manual(), false},
+		{"a Reload", func(t *testing.T, fx *loopFixture) {}, Request{Trigger: "manual", Scope: "both", Force: "parse"}, false},
+		{"nothing is due", func(t *testing.T, fx *loopFixture) { lose(t, markers(fx)...) }, Request{Trigger: "scheduled"}, false},
+		{"past the retry cap", func(t *testing.T, fx *loopFixture) { fx.settings["ingest"]["skipFeedLimit"] = 1 },
+			Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4", "dnsbl:D"}}, false},
+		{"the Update fails before its feeds", func(t *testing.T, fx *loopFixture) { fx.logs = filepath.Join(fx.state, "missing") }, manual(), true},
+		{"pfBlockerNG is switched off", func(t *testing.T, fx *loopFixture) { fx.settings["ingest"]["packageDisabled"] = true },
+			Request{Trigger: "apply"}, false},
+		{"outside the apply window", func(t *testing.T, fx *loopFixture) { fx.settings["ingest"]["applyWindow"] = "05:00-06:00" },
+			Request{Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := failingFeeds(t)
+			tc.given(t, fx)
+			fx.reply(t)
+			at := time.Date(1970, 1, 1, 12, 0, 0, 0, time.Local).Unix() // the day of the failures, outside the window
+			must(t, fx, tc.req, at, tc.fails)
+			wantOpen(t, fx, tc.name, openD, openA)
+		})
+	}
+}
+
+// GIVEN open failures of an IP and a DNSBL feed
+// WHEN a feed downloads again THEN its failure closes and the other's stays; one that still fails keeps its time.
+func TestAFeedThatDownloadsClosesItsOwnFailure(t *testing.T) {
+	fx := failingFeeds(t)
+	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.216.1\n")
+	must(t, fx, Request{Trigger: "manual", Scope: "ip", Force: "none"}, 2000, false)
+	wantOpen(t, fx, "after an Update of the IP feeds", openD)
+	must(t, fx, Request{Trigger: "scheduled", Feeds: []string{"dnsbl:D"}}, 3000, false)
+	wantOpen(t, fx, "after D failed again", openD)
+	touch(t, filepath.Join(fx.src, "D.txt"), "ads.example\n")
+	must(t, fx, Request{Trigger: "scheduled", Feeds: []string{"dnsbl:D"}}, 4000, false)
+	wantOpen(t, fx, "after D answered")
+	lose(t, filepath.Join(fx.src, "D.txt"))
+	must(t, fx, Request{Trigger: "scheduled", Feeds: []string{"dnsbl:D"}}, 5000, false)
+	wantOpen(t, fx, "after D failed anew", "feed/dnsbl:D download feed_fetch_failed 5000")
+}
+
+// WHEN the feed leaves the settings, or is disabled THEN the next Update, whatever it runs, closes its failure.
+func TestAFeedThatLeavesTheSettingsClosesItsFailure(t *testing.T) {
+	for name, change := range map[string]func(fx *loopFixture){
+		"removed": func(fx *loopFixture) {
+			groupOf(fx, "feeds/ipv4")["feeds"] = groupOf(fx, "feeds/ipv4")["feeds"].([]any)[1:]
+		},
+		"disabled": func(fx *loopFixture) {
+			groupOf(fx, "feeds/ipv4")["feeds"].([]any)[0].(map[string]any)["state"] = "disabled"
+		},
+		"its group disabled": func(fx *loopFixture) {
+			groupOf(fx, "feeds/ipv4")["action"] = "Disabled"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := failingFeeds(t)
+			change(fx)
+			fx.reply(t)
+			must(t, fx, Request{Trigger: "apply"}, 2000, false)
+			wantOpen(t, fx, name, openD)
+		})
+	}
+}
+
+// A feed on hold that has its list is not downloaded again: no later Update could close its failure.
+func TestAHeldFeedClosesItsFailure(t *testing.T) {
+	fx := failingFeeds(t)
+	groupOf(fx, "feeds/ipv4")["feeds"].([]any)[0].(map[string]any)["state"] = "hold"
+	fx.reply(t)
+	must(t, fx, manual(), 2000, false)
+	wantOpen(t, fx, "on hold", openD)
+}
+
+// GIVEN an open failure of a check, outside the apply window, which no build follows
+// WHEN the feed answers again, unchanged THEN its failure closes: the check settled it.
+func TestACheckOutsideTheWindowOpensAndClosesAFailure(t *testing.T) {
+	fx := newLoopFixture(t)
+	must(t, fx, manual(), 500, false)
+	fx.settings["ingest"]["applyWindow"] = "05:00-06:00"
+	fx.reply(t)
+	noon := time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local).Unix()
+	check := Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4", "ipv4:B_v4"}}
+	baseline := filepath.Join(fx.db, "original", "A_v4.orig")
+	held := baseline + ".held"
+	if err := os.Rename(baseline, held); err != nil {
+		t.Fatal(err)
+	}
+	mkdirs(t, baseline) // a baseline that is no file fails the check
+	touch(t, filepath.Join(fx.src, "B.txt"), "93.184.217.2\n")
+	must(t, fx, check, noon, false)
+	want := fmt.Sprintf("feed/ipv4:A_v4 download baseline_unavailable %d", noon)
+	wantOpen(t, fx, "after the failed check", want)
+	lose(t, baseline)
+	if err := os.Rename(held, baseline); err != nil {
+		t.Fatal(err)
+	}
+	must(t, fx, check, noon+900, false)
+	wantOpen(t, fx, "after a check that found it unchanged")
+}
+
+// GIVEN sets the last apply could not load
+// THEN only an apply with a whole result, of the scope that holds the set, closes their failures.
+func TestASetStaysOpenUntilAnApplyLoadsIt(t *testing.T) {
+	fx := newLoopFixture(t)
+	failApply(t, fx, `{"version":2,"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply","message":"table limit"},`+
+		`{"id":"ip-set/DNSBLIP/ipv4","stage":"fetch","message":"no body"}]}`, "1")
+	must(t, fx, manual(), 1000, true)
+	abuse, dnsblip := "ip-set/Abuse/ipv4 apply set_not_applied 1000", "ip-set/DNSBLIP/ipv4 apply set_not_read 1000"
+	wantOpen(t, fx, "after the failed apply", abuse, dnsblip)
+	if got, _ := ReadFailures(fx.state); len(got) != 2 || got[0].Group != "Abuse" || got[0].Message != "table limit" {
+		t.Errorf("failures %+v, want the group and the apply's message", got)
+	}
+	failApply(t, fx, "", "1")
+	must(t, fx, manual(), 2000, true)
+	wantOpen(t, fx, "after an apply without a result", abuse, dnsblip)
+	succeedApply(t, fx)
+	must(t, fx, Request{Trigger: "manual", Scope: "dnsbl", Force: "none"}, 3000, false)
+	wantOpen(t, fx, "after an apply of the DNSBL's sets", abuse)
+	must(t, fx, manual(), 4000, false)
+	wantOpen(t, fx, "after an apply of every set")
+}
+
+// extrasAnswer makes every Extras verb answer rows, by the verb's name, while the test runs.
+func extrasAnswer(t *testing.T) map[string][]feedfetch.ExtrasRow {
+	t.Helper()
+	prev, rows := extrasRun, map[string][]feedfetch.ExtrasRow{}
+	t.Cleanup(func() { extrasRun = prev })
+	extrasRun = func(_ *feedfetch.Fetcher, _ context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+		for _, row := range rows[v.Name] {
+			if !row.OK {
+				return 1, feedfetch.ExtrasResult{Rows: rows[v.Name]}
+			}
+		}
+		return 0, feedfetch.ExtrasResult{OK: true, Rows: rows[v.Name]}
+	}
+	return rows
+}
+
+// GIVEN a GeoIP and a Blacklist download that fail, one with an error that quotes its URL
+// THEN both are open without the log being read, and no user, password, key or token of them is in the state or the answer;
+// an Update that does not run them leaves them, one that downloads them closes them, and so does switching one off.
+func TestAnExtrasFailureIsOpenWithoutASecret(t *testing.T) {
+	const password, key = "hunter2-PROVIDER", "TOKENsecret0123"
+	setup := func(t *testing.T) (*loopFixture, map[string][]feedfetch.ExtrasRow) {
+		fx := newLoopFixture(t)
+		fx.settings["extras"] = map[string]any{"maxmindAccount": "12345678", "maxmindKey": "MMKEYsecret01"}
+		fx.settings["schedule"] = map[string]any{"categoryUpdates": true, "categoryProviders": []any{map[string]any{"id": "ut1",
+			"title": "UT1", "selected": true, "categories": "ads", "feed": "https://lists.example/k/ut1.tar.gz?token=" + key,
+			"username": "listuser", "password": password}}}
+		fx.reply(t)
+		rows := extrasAnswer(t)
+		rows["dcc"] = []feedfetch.ExtrasRow{{Kind: "geoip", Download: "GeoLite2-Country.tar.gz",
+			Result: feedfetch.Result{Stage: "fetch", Reason: "401 Unauthorized", Status: 401}}}
+		rows["bl"] = []feedfetch.ExtrasRow{{Kind: "blacklist", Download: "ut1.tar.gz", Provider: "ut1", Result: feedfetch.Result{Stage: "fetch",
+			Reason: `Get "https://listuser:` + password + `@lists.example/k/ut1.tar.gz?token=` + key + `": refused MMKEYsecret01`}}}
+		must(t, fx, Request{Trigger: "scheduled", Extras: []string{"extra:dcc", "extra:bl"}}, 1000, false)
+		wantOpen(t, fx, "after the failed Extras", "extra/blacklist/ut1 download extra_failed 1000",
+			"extra/geoip/GeoLite2-Country.tar.gz download http_status 1000")
+		return fx, rows
+	}
+	t.Run("no secret", func(t *testing.T) {
+		fx, _ := setup(t)
+		got, _ := ReadFailures(fx.state)
+		if len(got) != 2 || got[0].Provider != "ut1" || got[1].Status != 401 {
+			t.Errorf("failures %+v, want the provider and the HTTP status in fields", got)
+		}
+		state, err := os.ReadFile(filepath.Join(fx.state, updaterStateName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range []string{password, key, "listuser", "MMKEYsecret01"} {
+			if strings.Contains(string(state)+fmt.Sprint(got), secret) {
+				t.Errorf("%q is in the state or the answer:\n%s\n%+v", secret, state, got)
+			}
+		}
+		if len(got) > 0 && !strings.Contains(got[0].Message, "lists.example") {
+			t.Errorf("the message %q does not tell the host", got[0].Message)
+		}
+	})
+	t.Run("closes", func(t *testing.T) {
+		fx, rows := setup(t)
+		must(t, fx, Request{Trigger: "apply"}, 2000, false)
+		wantOpen(t, fx, "after an Update without Extras", "extra/blacklist/ut1 download extra_failed 1000",
+			"extra/geoip/GeoLite2-Country.tar.gz download http_status 1000")
+		rows["dcc"][0].Result = feedfetch.Result{OK: true}
+		must(t, fx, Request{Trigger: "scheduled", Extras: []string{"extra:dcc"}}, 3000, false)
+		wantOpen(t, fx, "after the GeoIP download", "extra/blacklist/ut1 download extra_failed 1000")
+		fx.settings["schedule"]["categoryUpdates"] = false
+		fx.reply(t)
+		must(t, fx, Request{Trigger: "apply"}, 4000, false)
+		wantOpen(t, fx, "after the Blacklist was switched off")
+	})
+}
+
+// A feed that waits for a value of its credential set says which in a field of its own.
+func TestAFeedWithoutItsCredentialSaysWhich(t *testing.T) {
+	fx := newLoopFixture(t)
+	feed := groupOf(fx, "feeds/ipv4")["feeds"].([]any)[0].(map[string]any)
+	feed["url"], feed["credential"] = "https://lists.example/{key}", "vendor"
+	fx.reply(t)
+	must(t, fx, manual(), 1000, false)
+	got, err := ReadFailures(fx.state)
+	if err != nil || len(got) != 1 || got[0].Code != "credential_missing" || got[0].Credential.Set != "vendor" || got[0].Credential.Fields == nil {
+		t.Errorf("failures %+v, %v; want credential_missing with the set", got, err)
+	}
+}
+
+// GIVEN a group whose stored list script does not exist
+// THEN the failure is the group's, whichever feed of it ran, and closes once any feed of the group runs without it.
+func TestARefusedListScriptIsItsGroups(t *testing.T) {
+	fx := newLoopFixture(t)
+	groupOf(fx, "feeds/ipv4")["preScript"] = "gone.star"
+	fx.reply(t)
+	must(t, fx, manual(), 1000, false)
+	wantOpen(t, fx, "with the script", "group/ipv4:Abuse script list_script_refused 1000")
+	groupOf(fx, "feeds/ipv4")["preScript"] = ""
+	fx.reply(t)
+	must(t, fx, Request{Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}}, 2000, false)
+	wantOpen(t, fx, "without it")
+}
+
+// GIVEN a group whose name is reserved for a set of all Deny groups, so it cannot be published
+// THEN an Update of the DNSBL alone, which builds no other set, leaves it open, and a whole one without the group closes it.
+func TestAnIPSetsFailureStaysOverADNSBLUpdate(t *testing.T) {
+	fx := newLoopFixture(t)
+	group := groupOf(fx, "feeds/ipv4")
+	group["name"] = "Deny_Aggregated"
+	fx.reply(t)
+	must(t, fx, manual(), 1000, false)
+	want := "ip-set/Deny_Aggregated/ipv4 apply set_unpublishable 1000"
+	wantOpen(t, fx, "with a name no table takes", want)
+	must(t, fx, Request{Trigger: "manual", Scope: "dnsbl", Force: "none"}, 2000, false)
+	wantOpen(t, fx, "after a DNSBL Update", want)
+	group["name"] = "Abuse"
+	fx.reply(t)
+	must(t, fx, manual(), 3000, false)
+	wantOpen(t, fx, "renamed")
+}
+
+// GIVEN a state an earlier version wrote THEN it loads, with no failure in the answer; what it kept for the metrics stays.
+func TestAStateOfAnEarlierVersionLoads(t *testing.T) {
+	fx := newLoopFixture(t)
+	touch(t, filepath.Join(fx.state, updaterStateName),
+		`{"pendingFeeds":["ipv4:A_v4"],"openFailures":[{"facility":"ip","item":"ip-set/Abuse/ipv4","stage":"download"}]}`)
+	if got, err := ReadFailures(fx.state); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("failures %+v, %v; want an empty list", got, err)
+	}
+	if got := recordOf(t, fx.state).Open; len(got) != 1 {
+		t.Errorf("the metrics' record %v, want its failure kept", got)
+	}
+	must(t, fx, manual(), 1000, false)
+	wantOpen(t, fx, "after an Update")
+	touch(t, filepath.Join(fx.state, updaterStateName), "{bad")
+	if _, err := ReadFailures(fx.state); err == nil {
+		t.Error("a damaged state gave no error")
+	}
+}
+
+// The reasons of a download are words for a log: each has one code a client can act on.
+func TestAReasonHasACode(t *testing.T) {
+	t.Parallel()
+	for reason, want := range map[string]string{"curl_incomplete": "curl_incomplete 0", "404 Not Found": "http_status 404",
+		"Unknown Failure Code [599]": "http_status 599", "feed host did not resolve": "feed_host_unresolved 0",
+		"feed host resolves to a non-permitted address": "feed_host_refused 0", "feed ftp URL names no file": "feed_source_invalid 0",
+		"invalid feed URL": "feed_source_invalid 0", "feed redirect has no target": "feed_redirect_refused 0", "too many redirects": "feed_redirect_refused 0",
+		"rsync exit 23: x": "rsync_failed 0", "local feed read timed out": "local_feed_failed 0",
+		"geoip extraction failed (tar exit 1)": "extraction_failed 0", "et processing failed (script exit 1)": "extraction_failed 0",
+		"not_a_code_of_the_list": "other 0", "anything else": "other 0", "": "other 0"} {
+		if code, status := failureCode(reason, "other"); fmt.Sprint(code, " ", status) != want {
+			t.Errorf("%q: %s %d, want %s", reason, code, status, want)
+		}
+	}
+}
+
+// What a run says about the feed's own failures and about those of runs that used the copy Core has: each is closed by its own kind.
+func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
+	t.Parallel()
+	ip := feedstage.Feed{ID: "ipv6:A_v6", Kind: "ipv6", Name: "A_v6", Group: "G", Format: "auto", State: "enabled"}
+	custom := feedstage.Feed{ID: "custom:ipv4:G", Kind: "ipv4", Name: "G_custom_v4", Group: "G", Custom: true}
+	category := feedstage.Feed{ID: "blacklist:ut1:ads", Kind: "dnsbl", Name: "UT1_ads", Format: "auto"}
+	issue := &apply.Issue{Stage: "parse", Code: "ip_parse_failed"}
+	unchanged, changed := feedstage.Change{Force: "none", Verdict: feedstage.VerdictUnchanged}, feedstage.Change{Force: "none", Verdict: feedstage.VerdictChanged}
+	for name, tc := range map[string]struct {
+		item   worklist.Item
+		r      feedstage.Result
+		issue  *apply.Issue
+		source string // the failures found by a run that asked the source, "none" when it did not ask
+		copied int    // those of one that used the copy
+	}{
+		"downloaded":                {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{}, nil, "0", 0},
+		"downloaded, not parsed":    {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{}, issue, "1", 0},
+		"checked, unchanged":        {worklist.Item{Feed: ip, Change: unchanged, Checked: true}, feedstage.Result{}, nil, "0", 0},
+		"not checked":               {worklist.Item{Feed: ip, Change: unchanged}, feedstage.Result{}, nil, "none", 0},
+		"not checked, not parsed":   {worklist.Item{Feed: ip, Change: unchanged}, feedstage.Result{}, issue, "none", 1},
+		"a Reload that fails":       {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}}, feedstage.Result{}, issue, "none", 1},
+		"a Reload that downloads":   {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}}, feedstage.Result{SourceChanged: true}, nil, "0", 0},
+		"past the retry cap":        {worklist.Item{Feed: ip, Change: unchanged, Checked: true, Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{}, nil, "none", 0},
+		"stopped for its set":       {worklist.Item{Feed: ip, Stopped: "credential_missing", Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{}, issue, "1", 0},
+		"a custom list":             {worklist.Item{Feed: custom, Change: feedstage.Change{Force: "none"}}, feedstage.Result{}, nil, "0", 0},
+		"a category, not parsed":    {worklist.Item{Feed: category, Change: changed}, feedstage.Result{}, issue, "1", 0},
+		"a custom list, not parsed": {worklist.Item{Feed: custom, Change: feedstage.Change{Force: "none"}}, feedstage.Result{}, issue, "1", 0},
+	} {
+		u := &updater{}
+		u.didFeed(tc.item, tc.r, tc.issue)
+		found, ok := u.works["feed/"+tc.item.Feed.ID]
+		source := "none"
+		if ok {
+			source = strconv.Itoa(len(found))
+		}
+		if copied := len(u.works["reload/"+tc.item.Feed.ID]); source != tc.source || copied != tc.copied {
+			t.Errorf("%s: source %s, copy %d; want %s and %d", name, source, copied, tc.source, tc.copied)
+		}
+	}
+	for _, tc := range []struct {
+		feed feedstage.Feed
+		want string
+	}{{ip, "A|G|"}, {custom, "|G|"}, {category, "UT1_ads||ut1"}} {
+		f := feedFailure(tc.feed, *issue)
+		if got := f.Feed + "|" + f.Group + "|" + f.Provider; got != tc.want || f.Resource != "feed/"+tc.feed.ID {
+			t.Errorf("%s: resource %s, names %s; want %s", tc.feed.ID, f.Resource, got, tc.want)
+		}
+	}
+}
+
+// notCodes are the words of the sources below that look like a code and are none.
+var notCodes = []string{"asn_shell", "rank_domain", "normalized_unchanged", "alias_only", "iso_code", "ip_parse_error", "dnsbl_parse_error",
+	"nxdomain_log", "nodata_log", "dnsbl_psl"}
+
+// Every code the sources of an Update name is in failureCodes, which names no other, and the protocol document explains each.
+func TestTheListOfCodesIsComplete(t *testing.T) {
+	t.Parallel()
+	code := regexp.MustCompile(`^[a-z0-9]+(_[a-z0-9]+)+$`)
+	named := map[string]string{"cancelled": ""}
+	for _, dir := range []string{".", "feedstage", "worklist", "../feedfetch"} {
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil || len(files) == 0 {
+			t.Fatalf("no sources in %s: %v", dir, err)
+		}
+		for _, path := range files {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				if spec, ok := n.(*ast.ValueSpec); ok && spec.Names[0].Name == "failureCodes" {
+					return false
+				}
+				if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					if text, _ := strconv.Unquote(lit.Value); code.MatchString(text) && !slices.Contains(notCodes, text) {
+						named[text] = path
+					}
+				}
+				return true
+			})
+		}
+	}
+	for text, path := range named {
+		if !slices.Contains(failureCodes, text) {
+			t.Errorf("%s names the code %q, which is not in failureCodes (or is no code: then in notCodes)", path, text)
+		}
+	}
+	doc, err := os.ReadFile("../../../docs/misc/core-api-protocol.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := strings.Cut(string(doc), "\n### GetUpdateFailures\n")
+	section, _, _ = strings.Cut(section, "\n### ")
+	documented := []string{}
+	for _, row := range regexp.MustCompile("(?m)^\\| `([a-z0-9_]+)` \\| [a-z, ]+ \\| .+ \\|$").FindAllStringSubmatch(section, -1) {
+		documented = append(documented, row[1])
+	}
+	for _, text := range failureCodes {
+		if _, ok := named[text]; !ok {
+			t.Errorf("no source names the code %q", text)
+		}
+		if !slices.Contains(documented, text) {
+			t.Errorf("the protocol document does not explain the code %q", text)
+		}
+	}
+	for _, text := range documented {
+		if !slices.Contains(failureCodes, text) {
+			t.Errorf("the protocol document explains %q, which is no code", text)
+		}
+	}
+	if len(failureCodes) == 0 {
+		t.Error("no code is listed")
+	}
+}

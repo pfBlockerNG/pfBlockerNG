@@ -89,6 +89,7 @@ func (u *updater) finish() {
 	if u.req.Trigger != "apply" {
 		u.state.LastEnd = max(loopNow().Unix(), u.started) // a clock set back never ends it before it started
 	}
+	u.leaveOpen()
 	u.saveRecord()
 }
 
