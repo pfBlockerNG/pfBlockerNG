@@ -56,7 +56,8 @@ var iblockRe = regexp.MustCompile(`^.*:((?:[0-9]{1,3}\.){3}[0-9]{1,3}-(?:[0-9]{1
 func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 	line := phpTrim(rawLine)
 	res := ipParsed{line: line}
-	if isBlankOrComment(line) {
+	// A bracket alone is the frame of a record in a printed array, the ISC threat lists' text form (#5136).
+	if isBlankOrComment(line) || line == "(" || line == ")" {
 		return res
 	}
 	v4, v6 := cfg.VType == "_v4", cfg.VType == "_v6"

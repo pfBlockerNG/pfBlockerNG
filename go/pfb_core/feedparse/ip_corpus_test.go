@@ -370,3 +370,16 @@ func TestIPCorpusLoaderIsStrict(t *testing.T) {
 		}
 	}
 }
+
+// The text form of the ISC threat lists puts each record between two lines that hold only a bracket (#5136).
+func TestABracketAloneIsNoParseFailure(t *testing.T) {
+	for _, vtype := range []string{"_v4", "_v6"} {
+		for _, pftype := range []string{"auto", "regex"} {
+			for line, want := range map[string]int{"(": 0, "        )": 0, "( 1.2.3.999": 1, "()": 1} {
+				if got := ParseIPLine(line, IPConfig{VType: vtype, PFType: pftype}); got.ParseFail != want || len(got.Entries) != 0 {
+					t.Errorf("%s %s %q: %d failures and entries %v, want %d and none", vtype, pftype, line, got.ParseFail, got.Entries, want)
+				}
+			}
+		}
+	}
+}
