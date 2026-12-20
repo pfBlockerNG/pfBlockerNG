@@ -18,6 +18,7 @@ Pure pytest, no live Unbound.
 from __future__ import annotations
 
 import re
+import threading
 import time
 from collections import defaultdict
 from configparser import ConfigParser
@@ -262,9 +263,18 @@ def test_addbypass_takes_effect_for_any_spelling(spelling: str) -> None:
     assert dict(P.gpListDB) == {"2001:db8::7": 0}, f"after addbypass {spelling!r}: {dict(P.gpListDB)!r}"
 
 
-def test_a_timed_addbypass_names_the_address_whatever_its_spelling() -> None:
+def test_a_timed_addbypass_names_the_address_whatever_its_spelling(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The timer ends when the test releases it, not after a second of wall clock, and it removes the key it
+    # was given, as python_control_addbypass does.
     P.pfb["mod_threading"] = True
     timer = "addbypass2001:db8::7"
+    release = threading.Event()
+
+    def held_addbypass(duration: int, b_ip: str) -> bool:
+        release.wait(timeout=10)
+        return P.gpListDB.pop(b_ip, None) is not None
+
+    monkeypatch.setattr(P, "python_control_addbypass", held_addbypass)
     assert P.python_control_thread(timer) is False
 
     applied, msg = P.pfb_apply_control_command(["python_control", "addbypass", "2001:DB8::7", "1"])
@@ -277,6 +287,7 @@ def test_a_timed_addbypass_names_the_address_whatever_its_spelling() -> None:
         assert again is False, again_msg
         assert again_msg.endswith("Previous call still in progress"), again_msg
     finally:
+        release.set()
         _await_thread_stopped(timer)
         _await_thread_stopped("addbypass2001:DB8::7")
         _await_thread_stopped("addbypass2001:0db8::7")
