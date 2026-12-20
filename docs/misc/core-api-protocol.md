@@ -1718,7 +1718,7 @@ Issue #4724 (`go/pfb_core/eventlog`). Core started with `--firewall-events` attr
 goes neither to these files nor to the platform's log port. The rows are those of the PHP filterlog daemon it replaced (issue #4725;
 docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corpus.json` holds the rows and syslog lines it made.
 
-- **The feed and its entry** come from an index, in memory, of the lists in `--db-dir`. Core reads them again for the first event after the
+- **The feed and its entry** come from an index, in memory, of the lists in `--db-dir`. Core reads them again for the first events after the
   lists' digest there (`ip_lists.xxhash128`) was replaced, which an Update does as soon as they are published, and after each Update, for the
   countries' lists and the ET IQRisk categories. The address looked up is the one the rule matches its list against (`rule.side`).
   The lists of the group whose rule matched are looked in first (issue #5133): the last that holds the address itself, else the first
@@ -1728,7 +1728,10 @@ docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corp
   `{"pfB_A_v4": ["deny/A1_v4", "deny/A_custom_v4"]}`. Each Update of scope `ip` or `both` writes it with the lists and the digest covers it, so a
   feed that moved to another group counts from the next Update on. A continent, DNSBLIP and a combined list have no entry there, so all lists are
   looked in for them; a continent's networks are still named by the country.
-- **The country and the AS** come from the databases in `--geoip-dir`, which stay open and are opened again when their file changes.
+- **The country and the AS** come from the databases in `--geoip-dir`, which stay open and are opened again when their file changes. The answers
+  for at most 4096 recent addresses are kept for each database, until it changes; the AS's also only while its lookup is on.
+- **Changes** of the lists, the databases and the settings above are looked for once for the events that came together, as those of one call, and
+  for each host name that comes (issue #5161). An event that comes after a change has it; those of one lot have the same lists and databases.
 - **The host's name** is looked up with at most 128 lookups at a time, 5 s each, and is kept for 24 hours (a failed lookup for 5 minutes). An event
   waits for its own host's name only, so rows can be out of order by those seconds. While 128 lookups run or 10000 events wait, a new
   host's name is `Unknown` at once. At most 10000 names are kept: when they are all in use, they are dropped and looked up again.

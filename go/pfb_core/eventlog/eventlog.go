@@ -73,7 +73,9 @@ type Log struct {
 	digest  os.FileInfo // ListsDigest, as it was when lists were read
 
 	// the writer's own
-	country, asn geoip.Database
+	now          Settings // as of the last look
+	feeds        *index   // the lists, once an event needed them after the last look
+	country, asn answers
 	names        names
 	came         *firewall.Event             // the event that came last, but for repeats of it
 	last         row                         // the one written last
@@ -93,7 +95,8 @@ type dnsRow struct {
 // Start starts a Log, which works until Stop. Its first row waits for SetNames.
 func Start(ctx context.Context, c Config) *Log {
 	l := &Log{Config: c, security: slog.New(c.Security), named: make(chan struct{}), kick: make(chan struct{}, 1),
-		country: geoip.Database{Path: c.CountryDB}, asn: geoip.Database{Path: c.ASNDB}, names: newNames(c.LookupAddr),
+		country: answers{db: geoip.Database{Path: c.CountryDB}, ask: (*geoip.Database).Country},
+		asn:     answers{db: geoip.Database{Path: c.ASNDB}, ask: (*geoip.Database).ASN}, names: newNames(c.LookupAddr),
 		out: map[string]*strings.Builder{}, failing: map[string]string{}}
 	l.ctx, l.cancel = context.WithCancel(ctx)
 	l.known.Store(&platform.Firewall{})
@@ -149,7 +152,7 @@ func (l *Log) SetNames(known platform.Firewall) {
 	l.nameOnce.Do(func() { close(l.named) })
 }
 
-// ListsChanged has the next event read the lists again: an Update ended, and ListsDigest is of the feeds' lists and their
+// ListsChanged has the next events read the lists again: an Update ended, and ListsDigest is of the feeds' lists and their
 // groups only, not of the countries' lists and the ET IQRisk categories.
 func (l *Log) ListsChanged() { l.stale.Store(true) }
 
@@ -165,8 +168,8 @@ func (l *Log) Hold(trim func() error) error {
 
 // write is the writer.
 func (l *Log) write() {
-	defer l.country.Close()
-	defer l.asn.Close()
+	defer l.country.close()
+	defer l.asn.close()
 	for {
 		select {
 		case <-l.ctx.Done():
@@ -178,6 +181,7 @@ func (l *Log) write() {
 			return
 		case a := <-l.names.answers:
 			name, waited := l.names.answer(a, time.Now())
+			l.look()
 			for _, a := range waited {
 				l.event(a, name)
 			}
@@ -185,6 +189,19 @@ func (l *Log) write() {
 			l.take()
 		}
 		l.flush()
+		l.feeds = nil // an index that is replaced is not kept until the next event
+	}
+}
+
+// look has the next events use the settings and the files that are there now. It runs once for the events that came together, and after
+// they were taken: one that comes after an Update published its files never gets the earlier ones (#5161).
+func (l *Log) look() {
+	l.now, l.feeds = l.Settings(), nil
+	l.country.refresh()
+	if l.now.ASN {
+		l.asn.refresh()
+	} else {
+		l.asn.close()
 	}
 }
 
@@ -197,13 +214,15 @@ func (l *Log) take() {
 	if lost > 0 {
 		l.Logf("%d security events came faster than they can be logged, and are lost", lost)
 	}
-	rdns := l.Settings().RDNS
+	if len(events) > 0 { // pfB-DNS's rows come one by one, and need none of it
+		l.look()
+	}
 	for _, e := range events {
-		if l.came == nil || duplicateKey(&e) != duplicateKey(l.came) {
+		if l.came == nil || !repeats(&e, l.came) {
 			l.came = &e
 		}
 		a, name := arrival{&e, l.came}, unknown
-		if rdns {
+		if l.now.RDNS {
 			host, _ := listed(&e)
 			var ok bool
 			if name, ok = l.names.name(l.ctx, host, a, time.Now()); !ok {
@@ -261,7 +280,7 @@ func (l *Log) index() *index {
 
 // attribute is e's row.
 func (l *Log) attribute(e *firewall.Event, name string) row {
-	settings, known := l.Settings(), l.known.Load()
+	known := l.known.Load()
 	host, other := listed(e)
 	r := row{of: e, dir: "out", iface: known.Interfaces[e.Interface], proto: protocol(e), name: name, asn: asnOff, feed: crowdSec}
 	if e.Rule.Side == firewall.Source {
@@ -272,15 +291,18 @@ func (l *Log) attribute(e *firewall.Event, name string) row {
 	}
 	r.entry = unknown // CrowdSec's: its decisions are no list of a feed
 	if e.Rule.List != "crowdsec_v4" && e.Rule.List != "crowdsec_v6" {
-		r.feed, r.entry = l.index().attribute(e.Action, e.Rule.List, settings.ETHeader, host)
+		if l.feeds == nil {
+			l.feeds = l.index()
+		}
+		r.feed, r.entry = l.feeds.attribute(e.Action, e.Rule.List, l.now.ETHeader, host)
 	}
-	country, err := l.country.Country(host.String())
+	country, err := l.country.of(host)
 	l.report("the GeoIP database", noDatabase(err))
 	if r.country = country; country == "" {
 		r.country = unknownCountry
 	}
-	if settings.ASN {
-		r.as, err = l.asn.ASN(host.String())
+	if l.now.ASN {
+		r.as, err = l.asn.of(host)
 		l.report("the ASN database", noDatabase(err))
 		r.asn = asText(r.as)
 	}

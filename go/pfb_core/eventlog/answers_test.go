@@ -1,0 +1,179 @@
+package eventlog
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
+)
+
+// counted are answers whose lookups are counted.
+func counted(path string) (a *answers, asked *int) {
+	asked = new(int)
+	return &answers{db: geoip.Database{Path: path}, ask: func(db *geoip.Database, addr string) (string, error) {
+		*asked++
+		return db.Country(addr)
+	}}, asked
+}
+
+// Issue #5161: a database is asked once for an address, also for one it has no record for, until its file is another one or it is closed.
+func TestAnAnswerIsKeptUntilTheDatabaseChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "country.mmdb")
+	a, asked := counted(path)
+	defer a.close()
+	listed, none := netip.MustParseAddr("2.125.160.216"), netip.MustParseAddr("192.0.2.7")
+	expect := func(when, want string, lookups int) {
+		t.Helper()
+		*asked = 0
+		for range 3 {
+			a.refresh()
+			if got, err := a.of(listed); got != want || err != nil {
+				t.Errorf("%s: %q, %v; want %q", when, got, err, want)
+			}
+			if got, err := a.of(none); got != "" || err != nil {
+				t.Errorf("%s: %q, %v for an address without a record", when, got, err)
+			}
+		}
+		if *asked != lookups {
+			t.Errorf("%s: %d lookups, want %d", when, *asked, lookups)
+		}
+	}
+	replace(t, path, countryDB)
+	expect("the first", "GB", 2)
+	expect("the same", "GB", 0)
+	replace(t, path, asnDB)
+	expect("another one", "", 2)
+	a.close()
+	expect("closed and opened again", "", 2)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	a.refresh()
+	*asked = 0
+	if got, err := a.of(listed); !errors.Is(err, os.ErrNotExist) || got != "" || *asked != 0 {
+		t.Errorf("removed: %q, %v after %d lookups, want the error that it is not there without one", got, err, *asked)
+	}
+}
+
+// A lookup that fails is tried again for the next event.
+func TestAFailedLookupIsNotKept(t *testing.T) {
+	fail := errors.New("a damaged record")
+	a, _ := counted(countryDB)
+	defer a.close()
+	a.ask = func(*geoip.Database, string) (string, error) { return "half", fail }
+	a.refresh()
+	addr := netip.MustParseAddr("2.125.160.216")
+	if got, err := a.of(addr); got != "" || !errors.Is(err, fail) {
+		t.Errorf("%q, %v; want the lookup's error", got, err)
+	}
+	a.ask = (*geoip.Database).Country
+	if got, err := a.of(addr); got != "GB" || err != nil {
+		t.Errorf("%q, %v; want GB", got, err)
+	}
+}
+
+// A flood of addresses keeps no more than maxAnswers.
+func TestTheKeptAnswersAreBounded(t *testing.T) {
+	a, asked := counted(countryDB)
+	defer a.close()
+	a.refresh()
+	for i := range 3 * maxAnswers {
+		if _, err := a.of(netip.AddrFrom4([4]byte{10, 0, byte(i >> 8), byte(i)})); err != nil {
+			t.Fatal(err)
+		}
+		if len(a.kept) > maxAnswers {
+			t.Fatalf("%d answers kept after %d addresses, want at most %d", len(a.kept), i+1, maxAnswers)
+		}
+	}
+	if *asked != 3*maxAnswers {
+		t.Errorf("%d lookups for %d addresses", *asked, 3*maxAnswers)
+	}
+}
+
+// The AS's switch counts for the next events, and a database that was replaced while it was off is the one they are looked up in.
+func TestTheASNSwitchCountsForTheNextEvents(t *testing.T) {
+	var asn string
+	r := start(t, func(r *rig, c *Config) {
+		asn = filepath.Join(r.dir, "asn.mmdb")
+		replace(t, asn, countryDB) // knows no AS
+		c.ASNDB = asn
+	})
+	var want []string
+	for i, step := range []struct {
+		on     bool
+		put    string
+		expect string
+	}{{false, "", asnOff}, {true, "", unknown}, {false, asnDB, asnOff}, {true, "", "AS64500"}, {false, "", asnOff}} {
+		if step.put != "" {
+			replace(t, asn, step.put)
+		}
+		r.settings.Store(&Settings{ASN: step.on})
+		r.Events([]firewall.Event{block("192.0.2.7", uint16(i))})
+		want = append(want, step.expect)
+		if got := column(r.rows("ip_block.log", i+1), 19); !slices.Equal(got, want) {
+			t.Fatalf("AS %q, want %q", got, want)
+		}
+	}
+}
+
+// An event that waited for its host's name gets the feed and the country of the files that are there when the name comes.
+func TestAnEventThatWaitedForANameIsOfTheFilesOfThatTime(t *testing.T) {
+	answer := make(chan struct{})
+	var country string
+	r := start(t, func(r *rig, c *Config) {
+		country = filepath.Join(r.dir, "country.mmdb")
+		replace(t, country, asnDB) // knows no country
+		c.CountryDB = country
+		writeLists(t, r.dir, map[string][]string{"deny/Old_v4.txt": {"2.125.160.216", "192.0.2.2"}})
+		r.settings.Store(&Settings{RDNS: true})
+		c.LookupAddr = func(_ context.Context, addr string) ([]string, error) {
+			if addr != "192.0.2.2" {
+				<-answer
+			}
+			return []string{"a.example."}, nil
+		}
+	})
+	r.Events([]firewall.Event{block("2.125.160.216", 1), block("192.0.2.2", 1)})
+	if got := column(r.rows("ip_block.log", 1), 16); !slices.Equal(got, []string{"Old_v4"}) {
+		t.Errorf("feeds %q before the change", got)
+	}
+	writeLists(t, r.dir, map[string][]string{"deny/Old_v4.txt": nil, "deny/New_v4.txt": {"2.125.160.216"}})
+	replace(t, country, countryDB)
+	r.ListsChanged()
+	close(answer)
+	rows := r.rows("ip_block.log", 2)
+	if feeds, countries := column(rows, 16), column(rows, 13); feeds[1] != "New_v4" || countries[1] != "GB" {
+		t.Errorf("feed %q and country %q, want New_v4 and GB", feeds[1], countries[1])
+	}
+}
+
+// While the AS's lookup is off, neither its database nor its answers take memory.
+func TestTheASNDatabaseIsClosedWhileItsLookupIsOff(t *testing.T) {
+	on := true
+	asn, asked := counted(asnDB)
+	l := &Log{Config: Config{Settings: func() Settings { return Settings{ASN: on} }}, asn: *asn}
+	defer l.asn.close()
+	ask := func() {
+		if _, err := l.asn.of(netip.MustParseAddr("192.0.2.7")); err != nil {
+			t.Error(err)
+		}
+	}
+	l.look()
+	ask()
+	l.look()
+	ask()
+	if *asked != 1 || len(l.asn.kept) != 1 {
+		t.Fatalf("%d lookups and %d answers kept while it is on, want 1 and 1", *asked, len(l.asn.kept))
+	}
+	on = false
+	l.look()
+	if len(l.asn.kept) != 0 {
+		t.Errorf("%d answers kept while it is off", len(l.asn.kept))
+	}
+}

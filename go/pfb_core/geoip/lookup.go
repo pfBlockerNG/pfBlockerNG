@@ -71,8 +71,8 @@ func (d *Database) ASN(ip string) (string, error) {
 	return blob.String(), nil
 }
 
-// Database is a database that stays open between lookups, for a caller with many: each lookup is in the file Path names now. It is
-// for one goroutine.
+// Database is a database that stays open between lookups, for a caller with many: each lookup is in the file that Path named at the last
+// Refresh, or at the first lookup. It is for one goroutine.
 type Database struct {
 	Path string
 
@@ -88,20 +88,31 @@ func (d *Database) Close() {
 	}
 }
 
-// lookup decodes the record the database holds for ip into rec, leaving rec alone when ip is not an address or it holds none.
-func (d *Database) lookup(ip string, rec any) error {
+// Refresh opens the file Path names now, when it is not the one that is open: changed. With an error none is open.
+func (d *Database) Refresh() (changed bool, err error) {
 	now, err := os.Stat(d.Path)
 	if err != nil {
 		d.Close()
-		return err
+		return true, err
 	}
-	if d.reader == nil || !os.SameFile(now, d.file) || !now.ModTime().Equal(d.file.ModTime()) || now.Size() != d.file.Size() {
-		d.Close()
-		if d.reader, err = maxminddb.Open(d.Path); err != nil {
-			d.reader = nil
+	if d.reader != nil && os.SameFile(now, d.file) && now.ModTime().Equal(d.file.ModTime()) && now.Size() == d.file.Size() {
+		return false, nil
+	}
+	d.Close()
+	if d.reader, err = maxminddb.Open(d.Path); err != nil {
+		d.reader = nil
+		return true, err
+	}
+	d.file = now
+	return true, nil
+}
+
+// lookup decodes the record the database holds for ip into rec, leaving rec alone when ip is not an address or it holds none.
+func (d *Database) lookup(ip string, rec any) error {
+	if d.reader == nil {
+		if _, err := d.Refresh(); err != nil {
 			return err
 		}
-		d.file = now
 	}
 	addr, err := netip.ParseAddr(ip)
 	if err != nil {
