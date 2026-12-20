@@ -5,8 +5,7 @@ however often the label is read. A MaxMind lookup that fails writes one row: the
 exception text has CR and LF escaped (\\013 and \\010), that text is cut at 64 bytes,
 and the row is written at most once per 30 seconds of time.monotonic.
 A failure whose text holds a lone surrogate still writes one row, valid UTF-8, and
-raises nothing. The surrogate is the \\DDD spelling devel uses for a byte that is
-not UTF-8 (U+DCFF, the surrogateescape of byte 0xFF, is \\255).
+raises nothing. U+DCFF, the surrogateescape of byte 0xFF, is written as \\255.
 """
 
 from __future__ import annotations
@@ -93,8 +92,10 @@ def test_a_failed_geoip_lookup_is_one_escaped_row_per_interval(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     message = "lookup failed\n" + ("x" * 80)
-    addr = "8.8.8.8"
-    want = _failure_line(message, addr)
+    want = (
+        "[pfBlockerNG]: MaxMind Reader failed: lookup failed\\010"
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...(97 bytes): IP: 8.8.8.8\n"
+    )
     clock = _Clock()
     monkeypatch.setattr(pfb_unbound.time, "monotonic", clock)
     monkeypatch.setitem(pfb_unbound.pfb, "python_reply", True)
@@ -128,8 +129,7 @@ def test_a_failed_geoip_lookup_is_one_escaped_row_per_interval(
 def test_a_failed_geoip_lookup_whose_text_holds_a_lone_surrogate_writes_one_valid_row(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # U+DCFF is the surrogateescape of byte 0xFF. devel writes that byte as \255
-    # (pfb_unbound_geoip_utf8_test.go).
+    # U+DCFF is the surrogateescape of byte 0xFF. The failure row writes that byte as \255.
     message = "bad \udcff value"
     addr = "8.8.8.8"
     want = f"[pfBlockerNG]: MaxMind Reader failed: bad \\255 value: IP: {addr}\n"
