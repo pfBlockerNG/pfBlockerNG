@@ -198,7 +198,7 @@ func (p *DNSBLParser) csvExtract(line string, csvline []string, out *DNSBLLine) 
 		if n == 9 {
 			line, found = csvline[2], true
 			if p.cfg.DNSBLIP {
-				p.collectFeedIP(csvline[0], line, out)
+				p.collectFeedIP(csvline[0], unbracketIP6(line), out)
 			}
 		}
 	case "et":

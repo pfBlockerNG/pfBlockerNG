@@ -8,7 +8,8 @@ import (
 )
 
 // TestDNSBLIPv6BlankIsNoPartOfTheAddress pins issue #5160: a bare IPv6 address with a form feed or a vertical tab behind it goes
-// to the feed's IPv6 list as the address alone, on every kind of line that names one.
+// to the feed's IPv6 list as the address alone, on every kind of line that names one in a feed that is not an Adblock list (which
+// takes no bare address).
 func TestDNSBLIPv6BlankIsNoPartOfTheAddress(t *testing.T) {
 	const addr = "2606:4700::1"
 	for _, tc := range []struct {

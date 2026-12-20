@@ -1,6 +1,7 @@
 package feedparse
 
 import (
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -11,13 +12,23 @@ import (
 func unbracketIP6(line string) string {
 	const blanks = " \t\n\v\f\r"
 	ip := strings.TrimRight(line, blanks)
+	padded := ip != line
 	if strings.HasPrefix(ip, "[") && strings.HasSuffix(ip, "]") {
-		ip = strings.TrimRight(ip[1:len(ip)-1], blanks)
+		inner := ip[1 : len(ip)-1]
+		ip = strings.TrimRight(inner, blanks)
+		padded = padded || ip != inner
 	}
-	if ip != line && isIPAddrV6(ip) {
-		return ip
+	if ip == line || !isIPAddrV6(ip) {
+		return line
 	}
-	return line
+	if padded {
+		// The loose check also passes groups such as "\f1" and "+123", and a zone, which no set takes: those stay as they were.
+		if addr, err := netip.ParseAddr(ip); err != nil || addr.Zone() != "" {
+			return line
+		}
+		return strings.Clone(ip) // not a slice of a line padded up to the reader's limit
+	}
+	return ip
 }
 
 // pfb_strip_trailing_port(): ":<1-5 digits>" at the end, never from an IPv6 literal.
