@@ -78,12 +78,14 @@ func at(field string, r *reason.Reason) FieldError {
 	return FieldError{Field: field, Message: r.Message, Code: r.Code, Params: r.Params}
 }
 
-// under is errs with prefix before each field.
+// under is a copy of errs, which may be a check's own list, with prefix before each field; nil when there is none.
 func under(prefix string, errs []FieldError) []FieldError {
-	for i := range errs {
-		errs[i].Field = prefix + errs[i].Field
+	var out []FieldError
+	for _, e := range errs {
+		e.Field = prefix + e.Field
+		out = append(out, e)
 	}
-	return errs
+	return out
 }
 
 // staleAt is the conflict of a write made against another revision than the one in force.

@@ -22,7 +22,7 @@ func TestRenderPutsEachValueInItsPlace(t *testing.T) {
 			Request{URL: "https://h.example/l", Username: "me", Password: "p:w@d"}},
 		{"braces that name no field", Template{URL: "https://h.example/{}/{a-b}"}, Request{URL: "https://h.example/{}/{a-b}"}},
 	} {
-		if why := Refusal(tc.t); why != nil {
+		if why := Check(tc.t); why != nil {
 			t.Errorf("%s: refused: %s", tc.name, why.Message)
 		}
 		if got, missing := Render(tc.t, values); missing != nil || !reflect.DeepEqual(got, tc.want) {
@@ -78,12 +78,12 @@ func TestCheckRefusesWhatIsNoTemplate(t *testing.T) {
 		"header twice":             {Template{URL: web, Headers: []Header{{"Key", "v"}, {"KEY", "w"}}}, "given twice"},
 		"authorization and basic":  {Template{URL: web, BasicPassword: "p", Headers: []Header{{"authorization", "v"}}}, "exclude each other"},
 	} {
-		if why := Refusal(tc.t); why == nil || !strings.Contains(why.Message, tc.why) {
+		if why := Check(tc.t); why == nil || !strings.Contains(why.Message, tc.why) {
 			t.Errorf("%s: got %+v, want a refusal that says %q", name, why, tc.why)
 		}
 	}
 	for _, url := range []string{"HTTPS://h.example/{k}", "ftp://h.example/{k}/l", "rsync://h.example/{k}"} {
-		if why := Refusal(Template{URL: url}); why != nil {
+		if why := Check(Template{URL: url}); why != nil {
 			t.Errorf("%s: refused: %s", url, why.Message)
 		}
 	}

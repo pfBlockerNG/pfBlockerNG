@@ -54,5 +54,5 @@ func checkCredential(item map[string]any) *reason.Reason {
 	case slices.Contains([]any{"geoip", "asn", "whois", "rsync"}, item["format"]): // rsync's source is an argument any user can list
 		return credentialSetFormat.With()
 	}
-	return feedcred.Refusal(t)
+	return feedcred.Check(t)
 }

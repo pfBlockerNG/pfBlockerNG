@@ -51,8 +51,8 @@ var (
 	invalidContents = reason.New("invalid_header_value", "the value of the header %s holds a control character", "header")
 )
 
-// Refusal is the reason t is no template, or nil.
-func Refusal(t Template) *reason.Reason {
+// Check is the reason t is no template, or nil.
+func Check(t Template) *reason.Reason {
 	host := authority.FindString(t.URL)
 	web := strings.HasPrefix(strings.ToLower(host), "http://") || strings.HasPrefix(strings.ToLower(host), "https://")
 	switch {
@@ -85,7 +85,7 @@ func Refusal(t Template) *reason.Reason {
 
 func control(r rune) bool { return r < 0x20 || r == 0x7f }
 
-// Render is t, which Refusal has nothing against, with values in place, and the fields it names that have no value, sorted: with any, or
+// Render is t, which Check has nothing against, with values in place, and the fields it names that have no value, sorted: with any, or
 // with a value no request can carry, there is no request.
 func Render(t Template, values map[string]string) (r Request, missing []string) {
 	value := func(field string) string {

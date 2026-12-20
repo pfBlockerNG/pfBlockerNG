@@ -232,3 +232,31 @@ func TestTheRefusalsNoDocumentReachesHaveACode(t *testing.T) {
 		t.Errorf("params %s", got)
 	}
 }
+
+// #5120: a list without errors is no refusal, whether a check answers nil or an empty list, and a check's own list stays as it is, so
+// that one it answers twice is not prefixed twice.
+func TestUnderPrefixesACopyAndAnswersNilForNoErrors(t *testing.T) {
+	one := []FieldError{at("name", required.With())}
+	for _, tc := range []struct {
+		name     string
+		errs     []FieldError
+		in, want []string // fields
+	}{
+		{"nil", nil, nil, nil},
+		{"empty", []FieldError{}, nil, nil},
+		{"one", one, []string{"name"}, []string{"dns.name"}},
+		{"the same again", one, []string{"name"}, []string{"dns.name"}},
+	} {
+		got := under("dns.", tc.errs)
+		if (got == nil) != (tc.want == nil) || !slices.Equal(fieldsOf(got), tc.want) || !slices.Equal(fieldsOf(tc.errs), tc.in) {
+			t.Errorf("%s: under = %#v, its input now %#v; want fields %q and the input's still %q", tc.name, got, tc.errs, tc.want, tc.in)
+		}
+	}
+}
+
+func fieldsOf(errs []FieldError) (fields []string) {
+	for _, e := range errs {
+		fields = append(fields, e.Field)
+	}
+	return fields
+}

@@ -488,7 +488,9 @@ pfb-core --check-settings [--current-settings PATH] < document
   settings in force hold the same value in the same place: the same field, and for a list entry the entry stored under the same
   key, each of which stands for one entry. Anywhere else it is validated as given. So an added or changed value gets the verdict and
   the field errors `SaveSettings` gives it, except that a retired field is still dropped and a read-only projection still
-  checked, where `SaveSettings` refuses both by name.
+  checked, where `SaveSettings` refuses both by name. The check does not know the platform either: `SaveSettings` also refuses
+  an alias in a User Group or a Schedule in a Group Policy on a platform without them, and one a change adds that the platform does not hold
+  (`platform_without_aliases`, `platform_without_schedules`, `missing_alias`, `missing_schedule`).
   One more case differs: when an added entry takes the name or header that a stored one is cleaned to, `SaveSettings` refuses the
   added entry, while the check leaves the stored one out and names it in `faults`, so a platform shows `faults` as well as
   `fieldErrors` before it stores the candidate. An entry a load leaves out is only named in `faults`: what else it holds is not
@@ -534,10 +536,14 @@ unknown, mistyped or missing one) is a client's mistake, not a setting's: its fi
   to say something else gets a new code.
 - `params` is an object of named strings, numbers and lists of strings, left out when the code has none. It holds nothing that
   `message` does not show, so no secret.
-- `platform_refused` is every refusal in the platform adapter's own words, which are its `detail` and its `message`.
+- `platform_refused` is a `conflict` or an `invalid_argument` that the platform's adapter answers. The adapter's text is its `detail`
+  and its `message`; a conflict without a text gets one from Core. Any other error of the adapter makes the call fail with
+  `unavailable`, without a field error.
 - The `detail` of `invalid_regex` is the English reason the decider does not serve the pattern, which may quote the pattern.
+- `invalid_no_aaaa_domain` is also the refusal of a name over 254 characters, its trailing dots not counted.
 
-In the text below, `{name}` is where `message` shows the param; a list reads `[a b]` there.
+In the text below, `{name}` is where `message` shows the param; a list reads `[a b]` there. Where the text has `"{name}"`, `message`
+escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the param is the value as it is.
 
 | Code | Params | `message` |
 |---|---|---|
@@ -660,7 +666,7 @@ its switch is off.
   case, and no second leading dot. A leading dot is the wildcard flag (the stored row's `domain,1`). The table keeps one flag
   per domain, the last row's, so the list names each domain once, plain or as a wildcard, never both.
 - A write may add only a noAAAA entry the DNSBL page saves: `pfb_filter()`'s domain rule once its trailing dots are off
-  (letters, digits, `_` and `-` in labels of at most 63 characters joined by dots, none empty). A stored entry outside
+  (letters, digits, `_` and `-` in labels of at most 63 characters joined by dots, none empty, 254 characters in all). A stored entry outside
   that rule would make every later save of the page fail. An entry the list already holds stays writable whatever it is,
   so a client can write back what it read: Core's load takes the list the Outpost reads, and only an item a write adds is
   held to the page's rule. The rule applies to a write (`SaveSettings`, and the adapter's write), not to the
@@ -2524,7 +2530,7 @@ Every error is the same envelope, with the HTTP status its code maps to:
 ```
 
 `fieldErrors` is present only when a named parameter is at fault. `message` is for people; a client decides on `code`.
-The field error of a setting also has a `code` and `params` of its own ([Codes of the settings checks](#codes-of-the-settings-checks)).
+The field error of a setting also has a `code` of its own, and `params` when that code has any ([Codes of the settings checks](#codes-of-the-settings-checks)).
 
 A refusal's `message` never quotes an id that is not a resource id (longer than 128 bytes, or of another shape). A
 `field` name may carry the key as sent: a mistyped entry is reported under `resources.<key>` before the key is

@@ -2,10 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
@@ -22,6 +24,11 @@ func TestCheckSettingsAnswersACodeWithEachRefusalOfAGroupPolicy(t *testing.T) {
 			`],"policies":[` + policies + `]}}`
 	}
 	rules := func(members string) string { return clients(user, group, `{`+policy+`,`+members+`}`) }
+	_, unserved := regexrules.Compile("a(b", false) // the decider's words, which hold those of Go's parser
+	if unserved == nil {
+		t.Fatal("the decider serves a(b")
+	}
+	detail, _ := json.Marshal(map[string]string{"detail": unserved.Error()})
 	for _, tc := range []struct{ doc, field, code, params, message string }{
 		{clients(`{"name":"U"}`, ``, ``), "users[0].identifiers", "identifiers_required", "", "needs at least one IP address, network or MAC address"},
 		{clients(`{"name":"U","identifiers":[{"identifier":"phone.lan"}]}`, ``, ``), "users[0].identifiers[0].identifier", "invalid_identifier", "",
@@ -53,8 +60,7 @@ func TestCheckSettingsAnswersACodeWithEachRefusalOfAGroupPolicy(t *testing.T) {
 		{rules(`"permit":[{"domain":"-a.example"}]`), "policies[0].permit[0].domain", "domain_not_permittable", "", "is not a domain that DNSBL can permit"},
 		{rules(`"deny":[{"domain":"-a.example"}]`), "policies[0].deny[0].domain", "domain_not_blockable", "", "is not a domain that DNSBL can block"},
 		{rules(`"denyRegex":[{"pattern":"a(b # why"}]`), "policies[0].denyRegex[0].pattern", "invalid_regex",
-			"{\"detail\":\"RE2 refuses it: error parsing regexp: missing closing ): `a(b`\"}",
-			"is refused: RE2 refuses it: error parsing regexp: missing closing ): `a(b`"},
+			string(detail), "is refused: " + unserved.Error()},
 		{strings.Replace(rules(`"denyRegex":[{"pattern":"`+strings.Repeat("a", 201)+`"}]`), `{`, `{"dns":{"regexCap":true},`, 1),
 			"policies[0].denyRegex[0].pattern", "regex_too_long", `{"max":200}`,
 			`is refused: over the 200-character length cap ("Limit regex length to 200 characters")`},
@@ -83,14 +89,14 @@ func TestCheckSettingsAnswersACodeWithEachRefusalOfAGroupPolicy(t *testing.T) {
 func TestASaveThePlatformCannotHoldAnswersACode(t *testing.T) {
 	const (
 		aliasField, scheduleField = "userGroups[0].aliases[0].alias", "policies[0].schedule"
+		alias                     = `{"userGroups":[{"id":"g","name":"G","aliases":[{"alias":"Phones"}]}]}`
+		schedule                  = `{"userGroups":[{"id":"g","name":"G","networks":[{"network":"192.0.2.1"}]}],"policies":[{"id":"p","name":"P",` +
+			`"userGroups":[{"group":"g"}],"deny":[{"domain":"a.example"}],"schedule":"Work"}]}`
 	)
-	alias := map[string]any{"userGroups": []any{map[string]any{"id": "g", "name": "G", "aliases": []any{map[string]any{"alias": "Phones", "label": ""}}}}}
-	schedule := map[string]any{"policies": []any{map[string]any{"id": "p", "name": "P", "enabled": true, "schedule": "Work", "scheduleLabel": ""}}}
 	for _, tc := range []struct {
-		code      string
-		values    map[string]any
-		aliases   platform.Aliases
-		schedules platform.Schedules
+		code, values string
+		aliases      platform.Aliases
+		schedules    platform.Schedules
 
 		field, params, message string
 	}{
@@ -100,11 +106,17 @@ func TestASaveThePlatformCannotHoldAnswersACode(t *testing.T) {
 		{"missing_schedule", schedule, loadedAliases(nil), loadedSchedules(noSchedules), scheduleField, `{"schedule":"Work"}`, `there is no Schedule "Work"`},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
-			h := &pfbDNS{}
-			h.held.Store(&clientSections{tc.aliases, tc.schedules})
-			err := settingsError(&settings.ValidationError{Fields: h.refuseClients("policy/clients", nil, tc.values)}, "changes.")
-			list, _ := json.Marshal(err.(*apiError).FieldErrors)
-			wantOneFieldError(t, list, "changes."+tc.field, tc.code, tc.params, tc.message)
+			st, err := settings.Open(t.TempDir(), settings.Production())
+			if err != nil {
+				t.Fatal(err)
+			}
+			host := &pfbDNS{}
+			host.held.Store(&clientSections{tc.aliases, tc.schedules})
+			st.Refuse(host.refuseClients)
+			h := start(t, func(o *options) { maps.Copy(o.methods, settingsMethods(st)) }, nil)
+			h.post("/v1/InitializeSettings", `{"requestId":"i1","settings":{}}`)
+			got := h.post("/v1/SaveSettings", `{"requestId":"s1","expectedRevision":1,"changes":{"policy/clients":`+tc.values+`}}`)
+			wantOneFieldError(t, json.RawMessage(fieldErrorsOf(t, got)), "changes.policy/clients."+tc.field, tc.code, tc.params, tc.message)
 		})
 	}
 }

@@ -150,14 +150,18 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 
 // #5120: a secret that its own field refuses is named by neither the message nor the params, as before.
 func TestCheckSettingsNamesNoRefusedSecret(t *testing.T) {
-	for _, doc := range []string{
-		ipv4Feed(`"url":"https://a.example/l","credentials":"hunter2<"`),
-		`{"schedule":{"categoryProviders":[{"id":"p","password":"hunter2\u0001"}]}}`,
-		`{"credentials":{"sets":[{"id":"c","values":[{"name":"k","value":"hunter2\u0001"}]}]}}`,
+	for _, tc := range []struct{ doc, field string }{
+		{ipv4Feed(`"url":"https://a.example/l","credentials":"hunter2<"`), "feeds/ipv4.groups[0].feeds[0].credentials"},
+		{`{"schedule":{"categoryProviders":[{"id":"p","password":"hunter2\u0001"}]}}`, "schedule.categoryProviders[0].password"},
+		{`{"credentials":{"sets":[{"id":"c","values":[{"name":"k","value":"hunter2\u0001"}]}]}}`, "credentials.sets[0].values[0].value"},
 	} {
-		code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, doc)
-		if code != 1 || !strings.Contains(stdout, `"code":"pattern_mismatch","params":{"pattern":`) || strings.Contains(stdout+stderr, "hunter2") {
-			t.Errorf("%s: exit %d, stdout %q, stderr %q; want 1, the pattern alone and no secret", doc, code, stdout, stderr)
+		code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, tc.doc)
+		if code != 1 || strings.Contains(stdout+stderr, "hunter2") {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want 1 and no secret", tc.doc, code, stdout, stderr)
+		}
+		errs := report(t, stdout).FieldErrors
+		if len(errs) != 1 || errs[0].Field != tc.field || errs[0].Code != "pattern_mismatch" || len(errs[0].Params) != 1 || errs[0].Params["pattern"] == nil {
+			t.Errorf("%s: field errors %+v, want one, %s with the pattern alone", tc.doc, errs, tc.field)
 		}
 	}
 }
