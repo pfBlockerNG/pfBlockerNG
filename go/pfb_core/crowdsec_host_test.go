@@ -418,22 +418,19 @@ func TestTheSPOAListenerAsksTheRunningBouncer(t *testing.T) {
 // THEN run waits for the worker, and returns 1 once the Outpost answered (#5104).
 func TestRunWaitsForTheCrowdSecWorkerWhenTheAPIFails(t *testing.T) {
 	for name, tc := range map[string]struct {
-		fail func(t *testing.T, socket string, stderr *syncBuffer) // has the server fail; nil: the API cannot listen
-		log  string
+		serves bool // the API listens, and its server fails later
+		log    string
 	}{
-		"the API cannot listen": {nil, "cannot listen on"},
-		"the server fails": {func(t *testing.T, socket string, stderr *syncBuffer) {
-			within(t, "Core to serve its API", func() bool { return strings.Contains(stderr.String(), "serving API") })
-			breakListener(t, socket)
-		}, "stopped serving"},
+		"the API cannot listen": {false, "cannot listen on"},
+		"the server fails":      {true, "stopped serving"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if tc.fail != nil && runtime.GOOS != "linux" {
+			if tc.serves && runtime.GOOS != "linux" {
 				t.Skip("breakListener needs Linux epoll")
 			}
 			dir := scratchDir(t)
 			socket := filepath.Join(dir, "run", "api.sock")
-			if tc.fail == nil { // a file where the socket's directory goes
+			if !tc.serves { // a file where the socket's directory goes
 				if err := os.WriteFile(filepath.Dir(socket), nil, 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -471,10 +468,11 @@ func TestRunWaitsForTheCrowdSecWorkerWhenTheAPIFails(t *testing.T) {
 					t.Errorf("STUCK/ENVIRONMENT: run did not return; stderr %s", stderr.String())
 				}
 			})
-			if tc.fail != nil {
-				tc.fail(t, socket, &stderr)
+			if tc.serves {
+				within(t, "Core to serve its API", func() bool { return strings.Contains(stderr.String(), "serving API") })
+				breakListener(t, socket)
 			}
-			within(t, "run returning, or waiting for the worker", func() bool {
+			within(t, "run returning, or waiting in crowdSecHost.stop,", func() bool {
 				stacks := make([]byte, 1<<20)
 				return len(code) == 1 || strings.Contains(string(stacks[:runtime.Stack(stacks, true)]), "(*crowdSecHost).stop(")
 			})
