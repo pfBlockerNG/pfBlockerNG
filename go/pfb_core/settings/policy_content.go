@@ -154,35 +154,41 @@ func DNSBLGroups(feeds, schedule map[string]any) map[string]bool {
 	return on
 }
 
-// checkPolicies is the schema's check of the Group Policies against the other projections.
+// checkPolicies is the schema's check of Baseline's Regex List, and of the Group Policies against the other projections.
 func checkPolicies(before, after map[string]map[string]any) []FieldError {
 	return append(checkGroupReferences(before, after), checkRegexes(before, after)...)
 }
 
-// checkRegexes refuses a pattern that a policy gains and that the decider does not serve, or that the 200-character limit of `dns`
-// leaves out of the build.
+// checkRegexes refuses a pattern that a policy, or Baseline's Regex List, gains and that the decider does not serve, or that the
+// 200-character limit of `dns` leaves out of the build.
 func checkRegexes(before, after map[string]map[string]any) []FieldError {
-	lists := []string{"permitRegex", "denyRegex"}
-	type pattern struct{ policy, list, line string }
-	held := map[pattern]bool{}
+	capped := after["dns"]["regexCap"] == true
+	was := map[any]map[string]any{}
 	for _, p := range items(before["policy/clients"], "policies") {
-		for _, list := range lists {
-			for _, line := range texts(p, list, "pattern") {
-				held[pattern{p["id"].(string), list, line}] = true
-			}
+		was[p["id"]] = p
+	}
+	errs := refusedRegexes(before["policy/dnsbl"], after["policy/dnsbl"], "regexList", "policy/dnsbl.", capped)
+	for i, p := range items(after["policy/clients"], "policies") {
+		for _, list := range []string{"permitRegex", "denyRegex"} {
+			errs = append(errs, refusedRegexes(was[p["id"]], p, list, fmt.Sprintf("policy/clients.policies[%d].", i), capped)...)
 		}
 	}
+	return errs
+}
+
+// refusedRegexes refuses each pattern of list that after has, before has not, and the decider does not serve.
+func refusedRegexes(before, after map[string]any, list, prefix string, capped bool) []FieldError {
+	held := map[string]bool{}
+	for _, line := range texts(before, list, "pattern") {
+		held[line] = true
+	}
 	var errs []FieldError
-	for i, p := range items(after["policy/clients"], "policies") {
-		for _, list := range lists {
-			for j, line := range texts(p, list, "pattern") {
-				if held[pattern{p["id"].(string), list, line}] {
-					continue
-				}
-				if why := regexRefusal(line, after["dns"]["regexCap"] == true); why != nil {
-					errs = append(errs, at(fmt.Sprintf("policy/clients.policies[%d].%s[%d].pattern", i, list, j), why))
-				}
-			}
+	for i, line := range texts(after, list, "pattern") {
+		if held[line] {
+			continue
+		}
+		if why := regexRefusal(line, capped); why != nil {
+			errs = append(errs, at(fmt.Sprintf("%s%s[%d].pattern", prefix, list, i), why))
 		}
 	}
 	return errs

@@ -1,7 +1,9 @@
 package settings
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -54,5 +56,55 @@ func TestSavingPolicyDnsblRefusesAHostileValueNamingItsFieldAndKeepsTheStoredVal
 				t.Errorf("the refused Save changed the settings\nbefore %s\nafter  %s", jsonOf(t, before), jsonOf(t, after))
 			}
 		})
+	}
+}
+
+// Scenario (#5179): the Regex List of Baseline is held to what a Group Policy's regular expressions are: a pattern a change adds is one the
+// decider serves, whether the list is on or not, and within the length limit while that is on. One stored before stands in no way.
+func TestARegexListGainsOnlyPatternsThatAreServed(t *testing.T) {
+	long := strings.Repeat("a", 201)
+	list := func(patterns ...string) string {
+		for i, p := range patterns {
+			patterns[i] = `{"pattern": "` + p + `"}`
+		}
+		return `"regexList": [` + strings.Join(patterns, ", ") + `]`
+	}
+	for _, c := range []struct{ why, change, field, code string }{
+		{"a pattern that is served", `{"policy/dnsbl": {"regex": true, ` + list("^ads # why") + `}}`, "", ""},
+		{"one that is not", `{"policy/dnsbl": {"regex": true, ` + list("^ads", "c(d") + `}}`, "regexList[1].pattern", "invalid_regex"},
+		{"one that is not, in a list that is off", `{"policy/dnsbl": {` + list("c(d") + `}}`, "regexList[0].pattern", "invalid_regex"},
+		{"the stored one", `{"policy/dnsbl": {` + list("a(b", "^ads") + `}}`, "", ""},
+		{"a new one beside the stored one", `{"policy/dnsbl": {` + list("a(b", "c(d") + `}}`, "regexList[1].pattern", "invalid_regex"},
+		{"another field", `{"policy/dnsbl": {"regex": true}}`, "", ""},
+		{"another projection", `{"dns": {"replyLogging": false}}`, "", ""},
+		{"a long one without the limit", `{"policy/dnsbl": {` + list(long) + `}}`, "", ""},
+		{"a long one with the limit", `{"dns": {"regexCap": true}, "policy/dnsbl": {` + list(long) + `}}`, "regexList[0].pattern", "regex_too_long"},
+		{"the limit alone", `{"dns": {"regexCap": true}}`, "", ""},
+	} {
+		st, _ := initialized(t)
+		st.values["policy/dnsbl"]["regexList"] = []any{map[string]any{"pattern": "a(b"}} // as an older version stored it
+		dry := st.Validate(changes(t, c.change))
+		_, saved := st.Save(t.Context(), 1, changes(t, c.change))
+		for how, err := range map[string]error{"dry run": dry, "save": saved} {
+			var invalid *ValidationError
+			if c.field == "" && err != nil || c.field != "" && (!errors.As(err, &invalid) || len(invalid.Fields) != 1 ||
+				invalid.Fields[0].Field != "policy/dnsbl."+c.field || invalid.Fields[0].Code != c.code) {
+				t.Errorf("%s: the %s answers %v, want %q at %q", c.why, how, err, c.code, c.field)
+			}
+		}
+	}
+}
+
+// A stored list with such a pattern still loads (#5179).
+func TestAStoredRegexListThatIsNotServedLoads(t *testing.T) {
+	document := map[string]map[string]json.RawMessage{"policy/dnsbl": {"regexList": json.RawMessage(`[{"pattern": "a(b"}]`)}}
+	if errs, faults, _ := Check(Production(), document, nil); errs != nil || faults != nil {
+		t.Errorf("a load answers %v %v, want it taken", errs, faults)
+	}
+	if errs, _, _ := Check(Production(), document, document); errs != nil {
+		t.Errorf("the same document over itself answers %v, want it taken", errs)
+	}
+	if errs, _, _ := Check(Production(), document, map[string]map[string]json.RawMessage{}); len(errs) != 1 || errs[0].Field != "policy/dnsbl.regexList[0].pattern" {
+		t.Errorf("the same document over none answers %v, want the pattern refused", errs)
 	}
 }

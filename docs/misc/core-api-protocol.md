@@ -504,7 +504,7 @@ pfb-core --check-settings [--current-settings PATH] < document
   on a whole reply is not applied.
 - **Against the settings in force** (issue #4752). `--current-settings` names a file (an absolute path) that holds the settings
   in force, a document of the same shape as the candidate (not the settings file's, which wraps each projection in `values`). What the candidate adds or changes is then held to
-  the rules of a write. An added list entry must pass the rules for one (`noAaaaList`, IP groups, the regexes of a Group Policy), and
+  the rules of a write. An added list entry must pass the rules for one (`noAaaaList`, IP groups, the regexes of a Group Policy and of the Regex List), and
   no Group Policy may lose a DNSBL group it names. A value a load would
   clean or convert (a group name, a feed header, a legacy token, an integer outside its range) is accepted only where the
   settings in force hold the same value in the same place: the same field, and for a list entry the entry stored under the same
@@ -1034,7 +1034,7 @@ the only projection of the IDN mode.
 | `tldAllow` | bool, `false` | dnsbl `tld_allow` |
 | `tldAllowGtld`, `tldAllowCctld`, `tldAllowItld`, `tldAllowBgtld` | list keyed by `tld`, `[]`; item without control character, space or comma | dnsbl `tld_allow_gtld`, `_cctld`, `_itld`, `_bgtld` (CSV, no whole-CSV rule) |
 | `regex` | bool, `false` | dnsbl `pfb_regex` |
-| `regexList` | list keyed by `pattern`, `[]`; item trimmed, not starting with `#`, no control character | dnsbl `pfb_regex_list` (base64 text), the lines pfB-DNS loads |
+| `regexList` | list keyed by `pattern`, `[]`; item trimmed, not starting with `#`, no control character; one a write adds must be one pfB-DNS serves, one stored before still loads and saves | dnsbl `pfb_regex_list` (base64 text), the lines pfB-DNS loads |
 | `safeSearch` | bool, `false` | SafeSearch `safesearch_enable` is exactly `Enable` |
 | `safeSearchYoutube` | enum `Disable` `Moderate` `Strict`, `Disable` | SafeSearch `safesearch_youtube`, the exact token |
 | `safeSearchDoh` | bool, `false` | SafeSearch `safesearch_doh` is exactly `Enable` |
