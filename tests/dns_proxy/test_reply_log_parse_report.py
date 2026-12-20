@@ -54,7 +54,8 @@ def test_an_unreadable_reply_is_reported_once_and_a_later_failure_still_is(
         zone = {(ALLOWED, dnswire.TYPE_A): [f"{ALLOWED} 300 IN A 192.0.2.77"]}
 
         async def answered(query: bytes) -> bytes:
-            return FakeUnbound(zone)(query)
+            # FakeUnbound.__call__ is async. Returning the call without awaiting hands the proxy a coroutine.
+            return await FakeUnbound(zone)(query)
 
         answered_reply = asyncio.run(frontend.resolve(build_query(ALLOWED), CLIENT, answered))
         assert answered_reply is not None, "expected the answer through, got no reply"

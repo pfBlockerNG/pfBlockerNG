@@ -40,8 +40,7 @@ class _Chase:
         return True
 
 
-def _ask(module: Any, forward: Any) -> bytes:
-    frontend = pfb_dns_proxy.Frontend(module)
+def _ask(frontend: pfb_dns_proxy.Frontend, forward: Any) -> bytes:
     reply = asyncio.run(frontend.resolve(build_query(NAME), CLIENT, forward))
     assert reply is not None, "expected a SERVFAIL, got no reply"
     parsed = dnswire.parse(reply)
@@ -50,20 +49,22 @@ def _ask(module: Any, forward: Any) -> bytes:
 
 
 def _floor(clock: Any, module: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The floor belongs to one Frontend. This test keeps that one object for every ask (#5064).
     logged: list[object] = []
     monkeypatch.setattr(shim, "log_err", logged.append)
     garbage = _unreadable()
+    frontend = pfb_dns_proxy.Frontend(module)
 
     async def forward(_wire: bytes) -> bytes:
         return garbage
 
-    _ask(module, forward)
-    _ask(module, forward)
+    _ask(frontend, forward)
+    _ask(frontend, forward)
     clock.advance(pfb_dns_proxy.SILENCE_LOG_INTERVAL - 0.001)
-    _ask(module, forward)
+    _ask(frontend, forward)
     assert len(logged) == 1, f"expected 1 traceback inside the interval, got {len(logged)}: {logged!r}"
     clock.advance(0.001)
-    _ask(module, forward)
+    _ask(frontend, forward)
     assert len(logged) == 2, f"expected 2 tracebacks once the interval has passed, got {len(logged)}: {logged!r}"
 
 
