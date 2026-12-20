@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -234,8 +235,8 @@ func TestADNSBLUpdateAndAFailedOneLeaveTheMatchListsAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	mkdirs(t, list) // a folder in the list's place cannot be read as one
-	if _, err := s.Build(context.Background(), in); err == nil {
-		t.Fatal("an unreadable list did not fail the Update")
+	if _, err := s.Build(context.Background(), in); err == nil || !strings.Contains(err.Error(), "B_v4.parsed.ip") {
+		t.Fatalf("Build with an unreadable B_v4.parsed.ip = %v, want an error that names it", err)
 	}
 	wantGenerated(t, s, "after a failed Update", want)
 }

@@ -215,7 +215,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		if err := s.pruneOriginals(final, in.DNSBLIP != nil); err != nil {
 			return out, err
 		}
-		if err := s.writeMatchLists(next); err != nil {
+		if err := s.writeMatchLists(matchLists(st.MatchRep, st.MatchExempt), matchLists(next.MatchRep, next.MatchExempt)); err != nil {
 			return out, err
 		}
 	}
@@ -468,33 +468,32 @@ func (s IPSets) prune(final map[string]map[string]string, dnsblip, only bool) er
 	return nil
 }
 
-// writeMatchLists writes Reputation's Match lists, which an Alias Match group may have as its source (issue #5158), and removes
-// each one st does not hold. The Reputation page names the excluded countries' file. Any other file of the folder, as the
-// Match list of ET IQRisk, is left alone.
-func (s IPSets) writeMatchLists(st ipset.State) error {
-	const exempt, rep = "pfB_Match_Exempt_v4.txt", "pfB_Match_Rep_"
+// matchLists is the Match lists of Reputation by file name, which an Alias Match group may have as its source (issue #5158). The
+// Reputation page names the excluded countries' file.
+func matchLists(rep map[string]string, exempt string) map[string]string {
 	lists := map[string]string{}
-	if st.MatchExempt != "" {
-		lists[exempt] = st.MatchExempt
+	if exempt != "" {
+		lists["pfB_Match_Exempt_v4.txt"] = exempt
 	}
-	for feed, text := range st.MatchRep {
-		lists[rep+feed+".txt"] = text
+	for feed, text := range rep {
+		lists["pfB_Match_Rep_"+feed+".txt"] = text
 	}
+	return lists
+}
+
+// writeMatchLists writes the Match lists next and removes each one of prev, the lists the last Update wrote, that next does not
+// hold. A file no Update of Core wrote, as ET IQRisk's Match list or one moved there from an earlier version, is left alone.
+func (s IPSets) writeMatchLists(prev, next map[string]string) error {
 	dir := filepath.Join(s.Folders["match"], "generated")
-	files, err := filepath.Glob(filepath.Join(dir, "*.txt"))
-	if err != nil {
-		return err
-	}
-	for _, f := range files {
-		name := filepath.Base(f)
-		if _, ok := lists[name]; ok || name != exempt && !strings.HasPrefix(name, rep) {
+	for name := range prev {
+		if _, ok := next[name]; ok {
 			continue
 		}
-		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
-	for name, text := range lists {
+	for name, text := range next {
 		if err := writeList(filepath.Join(dir, name), text); err != nil {
 			return err
 		}

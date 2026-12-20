@@ -85,7 +85,7 @@ func TestAFeedsMatchListGoesWithItsSettingWhileTheDatabaseIsMissing(t *testing.T
 			s, in := matchFixture(t, tc.before)
 			build(t, s, in)
 			if files, err := os.ReadDir(generatedDir(s)); err != nil || len(files) == 0 {
-				t.Fatal("before: match/generated holds no list")
+				t.Fatalf("before: match/generated holds %d files, %v; want a list", len(files), err)
 			}
 			s.Geo = nil
 			in.Settings["policy/ip"] = matchPolicy(tc.then)
