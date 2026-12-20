@@ -3,7 +3,6 @@ package crowdsec
 import (
 	"cmp"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,7 +25,7 @@ const (
 
 type savedFile struct {
 	Version   int             `json:"version"`
-	LAPI      string          `json:"lapi"` // lapiID of the connection the decisions came from
+	LAPI      string          `json:"lapi"` // the LAPI's decision stream URL they came from: the same for every bouncer key
 	Decisions []savedDecision `json:"decisions"`
 }
 
@@ -36,12 +35,6 @@ type savedDecision struct {
 	Origin   string `json:"origin"`
 	Scenario string `json:"scenario"`
 	Until    int64  `json:"until"` // Unix seconds when its last decision expires
-}
-
-// lapiID names a LAPI connection as SameLAPI compares it, without storing its key.
-func lapiID(c *lapiClient) string {
-	sum := sha256.Sum256([]byte(c.streamURL + "\n" + c.key))
-	return hex.EncodeToString(sum[:])
 }
 
 // saved is what the SPOA answers from (buildSPOATrees), with when each value expires, in a fixed order: the same set gives the
@@ -103,8 +96,8 @@ func (d *daemon) readSaved(path string) (int, error) {
 	if f.Version != savedVersion {
 		return 0, fmt.Errorf("%s: format version %d, not %d", path, f.Version, savedVersion)
 	}
-	if f.LAPI != lapiID(d.api) {
-		return 0, fmt.Errorf("%s: saved from another LAPI address or key", path)
+	if f.LAPI != d.api.streamURL {
+		return 0, fmt.Errorf("%s: saved from another LAPI address", path)
 	}
 	now := d.now().Unix()
 	trees := map[string]*spoa.RadixBuilder[spoaDecision]{"ban": spoa.NewRadixBuilder[spoaDecision](), "captcha": spoa.NewRadixBuilder[spoaDecision]()}
@@ -129,7 +122,7 @@ func (d *daemon) saveDecisions(final bool) {
 	if !d.unsaved || d.spoa == nil || d.cfg.DecisionsFile == "" || !final && d.now().Sub(d.savedAt) < saveEvery {
 		return
 	}
-	raw, err := json.Marshal(savedFile{Version: savedVersion, LAPI: lapiID(d.api), Decisions: d.bans.saved(d.cfg.APIKey)})
+	raw, err := json.Marshal(savedFile{Version: savedVersion, LAPI: d.api.streamURL, Decisions: d.bans.saved(d.cfg.APIKey)})
 	sum := sha256.Sum256(raw)
 	if err == nil && sum == d.savedSum { // a pull may name decisions and change none: no write, and no new wait
 		d.unsaved = false

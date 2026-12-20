@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -169,20 +170,40 @@ func TestAnUnusableSavedFileStartsEmptyAndSaysWhy(t *testing.T) {
 	}
 }
 
-// Decisions saved from one LAPI connection are never answered on another (a new URL or key), as #4792's hand-over decides.
-func TestSavedDecisionsOfAnotherLAPIAreNotUsed(t *testing.T) {
-	for name, change := range map[string]func(*Config){
-		"key": func(c *Config) { c.APIKey = testKey + "-new" },
-		"url": func(c *Config) { c.APIURL += "v2/" },
+// Saved decisions belong to the LAPI address they came from, whatever the key: the decision stream is the LAPI's, the same for every
+// bouncer key. Another address does not use them; another spelling of the same address (its trailing slash) does.
+func TestSavedDecisionsAreBoundToTheLAPIAddressAlone(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*Config)
+		want   string
+	}{
+		"another key":          {func(c *Config) { c.APIKey = testKey + "-new" }, "ban"},
+		"no trailing slash":    {func(c *Config) { c.APIURL = strings.TrimSuffix(c.APIURL, "/") }, "ban"},
+		"another address path": {func(c *Config) { c.APIURL += "v2/" }, "bypass"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg, _ := savedRun(t)
-			change(&cfg)
+			tc.change(&cfg)
 			b, _ := restarted(t, cfg, "the failed first pull after the restart", failedPull)
-			if got := remediation(b, "198.51.100.10"); got != "bypass" {
-				t.Errorf("after a change of the LAPI %s, the restarted bouncer answers 198.51.100.10 with %q; want bypass", name, got)
+			if got := remediation(b, "198.51.100.10"); got != tc.want {
+				t.Errorf("after %s, the restarted bouncer answers 198.51.100.10 with %q; want %q", name, got, tc.want)
 			}
 		})
+	}
+}
+
+// The saved file holds nothing derived from the API key: neither the key nor a hash of anything.
+func TestTheSavedDecisionsHoldNothingOfTheKey(t *testing.T) {
+	cfg, _ := savedRun(t)
+	raw, err := os.ReadFile(cfg.DecisionsFile)
+	if err != nil {
+		t.Fatalf("the first run saved no decisions: %v", err)
+	}
+	if strings.Contains(string(raw), testKey) {
+		t.Errorf("the saved decisions hold the API key:\n%s", raw)
+	}
+	if hash := regexp.MustCompile(`[0-9a-fA-F]{32,}`).Find(raw); hash != nil {
+		t.Errorf("the saved decisions hold a hash, %s:\n%s", hash, raw)
 	}
 }
 
