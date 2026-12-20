@@ -26,7 +26,7 @@ final class ListScriptStarMigrateTest extends TestCase
 	{
 		require_once __DIR__ . '/FakeListScriptCore.php';
 		$this->core = new FakeListScriptCore();
-		foreach (['ip_pre_pfB_AWS_EU.star' => TRUE, 'ip_pre_pfB_AWS_US.star' => TRUE, 'ip_pre_custom.sh' => FALSE, 'ip_pre_gone.star' => FALSE, 'dnsbl_pre_pfB_AWS_EU.star' => TRUE] as $name => $builtin) {
+		foreach (['ip_pre_pfB_AWS_EU.star' => TRUE, 'ip_pre_pfB_AWS_US.star' => TRUE, 'ip_pre_custom.sh' => FALSE, 'ip_pre_pfB_gone.star' => TRUE, 'dnsbl_pre_pfB_AWS_EU.star' => TRUE] as $name => $builtin) {
 			$this->core->scripts[$name] = ["x\n", $builtin];
 		}
 	}
@@ -43,11 +43,11 @@ final class ListScriptStarMigrateTest extends TestCase
 			self::V4 => [
 				['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh'],
 				['aliasname' => 'custom', 'script_pre' => 'ip_pre_custom.sh'],	// still exists: kept
-				['aliasname' => 'gone', 'script_pre' => 'ip_pre_gone.sh'],	// its .star script is the admin's, not shipped: kept
+				['aliasname' => 'gone', 'script_pre' => 'ip_pre_gone.sh'],	// the admin's, no retired AWS script: a shipped script of that name is another one: kept
 				['aliasname' => 'none', 'script_pre' => ''],
 			],
 			self::V6 => [['aliasname' => 'aws_us', 'script_pre' => 'ip_pre_AWS_US.py']],	// no shipped .py was replaced: kept
-			self::DNSBL => [['aliasname' => 'dns', 'script_pre' => 'dnsbl_pre_AWS_EU.sh']],
+			self::DNSBL => [['aliasname' => 'dns', 'script_pre' => 'dnsbl_pre_AWS_EU.sh']],	// no DNSBL script was ever shipped: kept
 		];
 
 		$migrated = pfb_list_scripts_star_migrate($sections, $this->exists());
@@ -55,7 +55,7 @@ final class ListScriptStarMigrateTest extends TestCase
 		$this->assertNotNull($migrated);
 		$this->assertSame(['ip_pre_pfB_AWS_EU.star', 'ip_pre_custom.sh', 'ip_pre_gone.sh', ''], array_column($migrated[self::V4], 'script_pre'));
 		$this->assertSame('ip_pre_AWS_US.py', $migrated[self::V6][0]['script_pre']);
-		$this->assertSame('dnsbl_pre_pfB_AWS_EU.star', $migrated[self::DNSBL][0]['script_pre']);
+		$this->assertSame('dnsbl_pre_AWS_EU.sh', $migrated[self::DNSBL][0]['script_pre']);
 		$this->assertSame('aws_eu', $migrated[self::V4][0]['aliasname'], 'the rest of the row is untouched');
 
 		// A second run finds nothing left to move.
@@ -76,14 +76,14 @@ final class ListScriptStarMigrateTest extends TestCase
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 		config_set_path(self::V4, [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
-		config_set_path(self::DNSBL, [['aliasname' => 'dns', 'script_pre' => 'dnsbl_pre_AWS_EU.sh']]);
+		config_set_path(self::V6, [['aliasname' => 'aws_us', 'script_pre' => 'ip_pre_AWS_US.sh']]);
 
 		pfb_list_scripts_star_retire($this->core);
 
 		$this->assertSame('ip_pre_pfB_AWS_EU.star', config_get_path(self::V4 . '/0/script_pre'));
-		$this->assertSame('dnsbl_pre_pfB_AWS_EU.star', config_get_path(self::DNSBL . '/0/script_pre'));
+		$this->assertSame('ip_pre_pfB_AWS_US.star', config_get_path(self::V6 . '/0/script_pre'));
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
-		$this->assertNull(config_get_path(self::V6), 'a section the box never had is not created');
+		$this->assertNull(config_get_path(self::DNSBL), 'a section the box never had is not created');
 		$this->assertSame(['ListListScripts'], $this->core->methods(), 'Core is asked once');
 
 		$GLOBALS['pfb_test_lock_events'] = [];

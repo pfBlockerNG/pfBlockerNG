@@ -136,7 +136,7 @@ $section = new Form_Section('Create a New List Script');
 $section->addInput(new Form_StaticText(
 	'About',
 	'<small>' . gettext('The file is named <code>&lt;group&gt;_&lt;name&gt;.&lt;ext&gt;</code>, for example '
-		. '<code>ip_pre_my_feed.star</code>; a name already in use is refused, and one that starts with <code>pfB_</code> is kept '
+		. '<code>ip_pre_my_feed.star</code>; a name already in use is refused, and one that starts with <code>pfB_</code> (in any letter case) is kept '
 		. 'for the scripts pfBlockerNG ships. A Starlark script defines '
 		. '<code>transform(text, family)</code>, which returns the lines to keep.') . '</small>'
 ));

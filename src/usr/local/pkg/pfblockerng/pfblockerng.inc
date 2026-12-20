@@ -13542,16 +13542,15 @@ function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL
 	}
 }
 
-// Issue #4365: a list whose pre-script is a .sh file that no longer exists ($exists, by name), while its .star script ships under the
-// reserved name (ip_pre_pfB_AWS_EU.star for ip_pre_AWS_EU.sh, issue #5137), is pointed at the .star script. NULL: no change.
+// Issue #4365: a list whose pre-script is one of the AWS region shell scripts 4.0 shipped (ip_pre_AWS_EU.sh) is pointed at the .star script
+// that replaced it (ip_pre_pfB_AWS_EU.star, issue #5137), unless the admin has a script of the old name ($exists). NULL: no change.
 function pfb_list_scripts_star_migrate(array $sections, callable $exists): ?array {
 	$changed = FALSE;
 	foreach ($sections as $section => $rows) {
 		foreach (is_array($rows) ? $rows : [] as $id => $row) {
 			$script = is_array($row) && is_string($row['script_pre'] ?? NULL) ? $row['script_pre'] : '';
-			$star = preg_replace('/^(ip|dnsbl)_pre_(.+)\.sh$/D', '$1_pre_pfB_$2.star', $script);
-			if ($star !== $script && !$exists($script) && $exists($star)) {
-				$sections[$section][$id]['script_pre'] = $star;
+			if (preg_match('/^ip_pre_(AWS_.+)\.sh$/D', $script, $m) === 1 && !$exists($script) && $exists("ip_pre_pfB_{$m[1]}.star")) {
+				$sections[$section][$id]['script_pre'] = "ip_pre_pfB_{$m[1]}.star";
 				$changed = TRUE;
 			}
 		}

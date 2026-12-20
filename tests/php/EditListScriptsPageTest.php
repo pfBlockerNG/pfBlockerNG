@@ -195,6 +195,11 @@ final class EditListScriptsPageTest extends TestCase
 		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'AWS_EU',
 			'pfb_els_new_lang' => 'sh']);
 		$this->assertSame([], $state['errors'], 'another name, even with the same core, is no built-in');
+
+		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'pfb_mine',
+			'pfb_els_new_lang' => 'star']);
+		$this->assertStringContainsString('Core says invalid_argument', implode(' ', $state['errors']), 'a reserved name no built-in has: why Core refuses it');
+		$this->assertArrayNotHasKey('ip_pre_pfb_mine.star', $this->stored());
 		$this->assertArrayHasKey('ip_pre_AWS_EU.sh', $this->stored());
 	}
 

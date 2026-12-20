@@ -555,7 +555,7 @@ def test_edit_list_scripts_says_which_names_are_reserved(webui: WebUI) -> None:
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Create a New List Script",))
     assert result.ok, f"Edit List Scripts render oracle failed: {result.detail}"
-    assert "<code>pfB_</code>" in resp.text, "the editor does not say that pfB_ names are reserved"
+    assert "<code>pfB_</code> (in any letter case)" in resp.text, "the editor does not say that pfB_ names are reserved"
 
 
 def test_edit_list_scripts_says_a_script_runs_as_cores_account(webui: WebUI) -> None:

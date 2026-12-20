@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
@@ -132,8 +133,8 @@ func TestListScriptNamesOfPfBlockerNGAreReserved(t *testing.T) {
 	r := newScriptRig(t)
 	for _, name := range []string{"ip_pre_pfB_x.star", "ip_post_pfB_x.sh", "dnsbl_pre_pfb_x.py", "dnsbl_post_PFB_.star", " ip_pre_pfB_x.star "} {
 		for _, create := range []string{"false", "true"} {
-			if _, err := r.call(t, "SaveListScript", `{"requestId":"r","name":"`+name+`","content":"x","create":`+create+`}`); apiCode(err) != codeInvalidArgument {
-				t.Errorf("SaveListScript %q, create %s: %v, want invalid_argument", name, create, err)
+			if _, err := r.call(t, "SaveListScript", `{"requestId":"r","name":"`+name+`","content":"x","create":`+create+`}`); apiCode(err) != codeInvalidArgument || !strings.Contains(err.Error(), "pfB_") {
+				t.Errorf("SaveListScript %q, create %s: %v, want invalid_argument that names pfB_", name, create, err)
 			}
 		}
 	}
@@ -154,8 +155,9 @@ func TestShippedListScriptsHaveReservedNames(t *testing.T) {
 	if err != nil || len(names) == 0 {
 		t.Fatalf("shipped list scripts = %q, %v; want some", names, err)
 	}
+	reserved := regexp.MustCompile(`^(ip|dnsbl)_(pre|post)_pfB_.`)
 	for _, name := range names {
-		if !regexp.MustCompile(`^(ip|dnsbl)_(pre|post)_pfB_.`).MatchString(name) {
+		if !reserved.MatchString(name) {
 			t.Errorf("shipped list script %q is not named <type>_pfB_*", name)
 		}
 	}

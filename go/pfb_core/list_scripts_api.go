@@ -152,8 +152,8 @@ func (s listScripts) wrap(methods map[string]method) {
 			return nil, err
 		}
 		if reservedScript.MatchString(name) {
-			return nil, newError(codeInvalidArgument, "that list script name is reserved", fieldError{Field: "name",
-				Message: "pfB_ after the group prefix is for the scripts pfBlockerNG ships"})
+			return nil, newError(codeInvalidArgument, "names with pfB_ after the group prefix, in any letter case, are reserved for the scripts pfBlockerNG ships",
+				fieldError{Field: "name", Message: "must not have pfB_ after the group prefix"})
 		}
 		mode := os.FileMode(0o755) // a shell or Python script runs; a Starlark one Core reads
 		if strings.HasSuffix(name, ".star") {

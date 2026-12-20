@@ -83,14 +83,16 @@ final class ListScriptImportTest extends TestCase
 		$this->assertNotContains('SaveListScript', $this->core->methods());
 	}
 
-	/** A script Core refuses (a built-in has its name) or one that is not UTF-8 stays where it is. */
+	/** A script Core refuses (a reserved name, issue #5137, whether a built-in has it or not) or one that is not UTF-8 stays where it is. */
 	public function testAScriptCoreCannotTakeStays(): void
 	{
 		$this->core->scripts['ip_pre_pfB_AWS_EU.star'] = ["shipped\n", TRUE];
 		file_put_contents("{$this->dir}/list_scripts/ip_pre_pfB_AWS_EU.star", "mine\n");
+		file_put_contents("{$this->dir}/list_scripts/ip_pre_pfb_mine.sh", "mine\n");
 		file_put_contents("{$this->dir}/list_scripts/ip_pre_latin1.sh", "caf\xe9\n");
 		$this->import();
 		$this->assertFileExists("{$this->dir}/list_scripts/ip_pre_pfB_AWS_EU.star");
+		$this->assertFileExists("{$this->dir}/list_scripts/ip_pre_pfb_mine.sh");
 		$this->assertFileExists("{$this->dir}/list_scripts/ip_pre_latin1.sh");
 		$this->assertSame(['ip_pre_pfB_AWS_EU.star' => ["shipped\n", TRUE]], $this->core->scripts);
 	}
