@@ -279,15 +279,15 @@ func TestAnExtrasFailureIsOpenWithoutASecret(t *testing.T) {
 		fx, _ := setup(t)
 		got, _ := ReadFailures(fx.state)
 		if len(got) != 2 || got[0].Provider != "ut1" || fmt.Sprint(got[1].Params) != "map[status:401]" {
-			t.Errorf("failures %+v, want the provider and the HTTP status", got)
+			t.Errorf("failures of %d entries, want the provider and the HTTP status", len(got))
 		}
 		state, err := os.ReadFile(filepath.Join(fx.state, updaterStateName))
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, secret := range []string{password, key, "listuser", "MMKEYsecret01"} {
+		for i, secret := range []string{password, key, "listuser", "MMKEYsecret01"} {
 			if strings.Contains(string(state)+fmt.Sprint(got), secret) {
-				t.Errorf("%q is in the state or the answer:\n%s\n%+v", secret, state, got)
+				t.Errorf("secret %d of the fixture is in the state or the answer", i) // which, not the text around it
 			}
 		}
 		if len(got) > 0 && !strings.Contains(got[0].Message, "lists.example") {
@@ -316,7 +316,7 @@ func TestAPartOfABuildOpensAndClosesItsFailure(t *testing.T) {
 		policy := fx.settings["policy/dnsbl"]
 		policy["top1m"], policy["top1mCount"], policy["top1mInclusions"] = true, int64(2), []any{map[string]any{"tld": "com"}}
 	}
-	europe := func(fx *loopFixture) {
+	europe := func(t *testing.T, fx *loopFixture) {
 		groups := []any{}
 		for _, name := range continents {
 			groups = append(groups, map[string]any{"name": name, "action": "Disabled"})
@@ -354,11 +354,11 @@ func TestAPartOfABuildOpensAndClosesItsFailure(t *testing.T) {
 		},
 			func(t *testing.T, fx *loopFixture) { touch(t, filepath.Join(fx.db, "top-1m.csv"), "1,www.new.com\n") },
 			[]string{"dnsbl/top1m parse top1m_whitelist_failed 1000"}},
-		{"the country data", func(t *testing.T, fx *loopFixture) { europe(fx) },
+		{"the country data", func(t *testing.T, fx *loopFixture) { europe(t, fx) },
 			func(t *testing.T, fx *loopFixture) { touch(t, filepath.Join(fx.geoip, "cc", ".geoip_isos"), "DE\n") },
 			[]string{"geoip parse country_data_missing 1000"}},
 		{"a continent set", func(t *testing.T, fx *loopFixture) {
-			europe(fx)
+			europe(t, fx)
 			touch(t, filepath.Join(fx.geoip, "cc", ".geoip_isos"), "DE\n")
 			mkdirs(t, filepath.Join(fx.db, "original", "pfB_Europe_v4.orig")) // a folder where its baseline belongs
 		}, func(t *testing.T, fx *loopFixture) { lose(t, filepath.Join(fx.db, "original", "pfB_Europe_v4.orig")) },
@@ -390,10 +390,31 @@ func TestAFailedCountryConversionIsOpen(t *testing.T) {
 	}
 	must(t, fx, Request{Trigger: "scheduled", Extras: []string{"extra:dcc"}}, 1000, false)
 	wantOpen(t, fx, "after the conversion", conversionWork+" parse country_conversion_failed 1000")
+	fx.settings["extras"] = map[string]any{} // TOP1M alone: dcc converts all the same, but no GeoIP is asked for
+	policy := fx.settings["policy/dnsbl"]
+	policy["top1m"], policy["top1mCount"], policy["top1mInclusions"] = true, int64(2), []any{map[string]any{"tld": "com"}}
+	fx.reply(t)
+	touch(t, filepath.Join(fx.db, "top-1m.csv"), "1,top.com\n") // without its archive's copy, which has dcc run
+	must(t, fx, Request{Trigger: "scheduled", Extras: []string{"extra:dcc"}}, 2000, false)
+	wantOpen(t, fx, "with TOP1M alone")
 	u := &updater{}
 	u.didExtras(ExtrasOutcome{Converted: new(true)})
 	if found, ok := u.works[conversionWork]; !ok || len(found) != 0 {
 		t.Errorf("after one that succeeds: %v, %t; want it done without a failure", found, ok)
+	}
+}
+
+// A check that finds the feed unchanged, which no run follows, settles its download and nothing the run does.
+func TestAnUnchangedCheckSettlesTheDownloadAlone(t *testing.T) {
+	t.Parallel()
+	row := func(stage, code string) openWork {
+		return openWork{"feed/ipv4:A_v4", Failure{Resource: "feed/ipv4:A_v4", Stage: stage, Code: code, Since: 1000}}
+	}
+	u := &updater{state: updaterState{OpenWork: []openWork{row("download", "http_status"), row("script", "script_failed"),
+		{"feed/ipv4:B_v4", Failure{Resource: "feed/ipv4:B_v4", Stage: "parse", Code: "ip_parse_failed"}}}}}
+	u.checked("ipv4:A_v4")
+	if got := u.works["feed/ipv4:A_v4"]; len(got) != 1 || got[0].Code != "script_failed" || len(u.works) != 1 {
+		t.Errorf("work %+v, want the script's failure alone, of A alone", u.works)
 	}
 }
 
@@ -404,24 +425,33 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 		return map[string]map[string]any{
 			"extras":       {"maxmindAccount": "1", "maxmindKey": "key", "ipinfoToken": "token"},
 			"policy/dnsbl": {"enabled": true, "top1m": true},
-			"schedule":     {"categoryUpdates": true, "categoryProviders": []any{map[string]any{"id": "ut1", "selected": true, "categories": "ads"}}},
-			"feeds/ipv4": {"groups": []any{map[string]any{"name": "Abuse", "action": "Deny_Inbound", "listClass": "deny",
+			"schedule": {"categoryUpdates": true, "categoryProviders": []any{map[string]any{"id": "ut1", "title": "UT1", "selected": true,
+				"categories": "ads"}}},
+			"feeds/ipv4": {"groups": []any{map[string]any{"name": "Abuse", "action": "Deny_Inbound", "listClass": "deny", "preScript": "pre.sh",
 				"feeds": []any{map[string]any{"header": "A", "state": "enabled", "format": "auto", "url": "https://lists.example/a"}}}}},
+			// a feed that holds the name of the selected category, which is not run then, but still asked for
+			"feeds/dnsbl": {"groups": []any{map[string]any{"name": "Ads", "action": "unbound",
+				"feeds": []any{map[string]any{"header": "UT1_ads", "state": "enabled", "url": "https://lists.example/d"}}}}},
+			"policy/clients": {"policies": []any{map[string]any{"id": "p1", "name": "Kids", "enabled": true}}},
 		}
 	}
 	all := []string{"feed/ipv4:A_v4", "reload/ipv4:A_v4", "group/ipv4:Abuse", "extra/top1m", "extra/asn/asn.csv.gz", "extra/geoip/GeoLite2-Country.tar.gz",
-		"extra/geoip/" + feedfetch.GeoIPCSV, conversionWork, "extra/blacklist/ut1", "dnsbl", "dnsbl/top1m", "geoip", "ip-sets", "apply/ip-set/Abuse/ipv4"}
+		"extra/geoip/" + feedfetch.GeoIPCSV, conversionWork, "extra/blacklist/ut1", "feed/blacklist:ut1:ads", "dnsbl/top1m", "policy/p1",
+		"dnsbl", "geoip", "ip-sets", "apply/ip-set/Abuse/ipv4", "ip-set/Abuse/ipv4", "dnsbl/safesearch"}
 	for name, tc := range map[string]struct {
 		off  func(s map[string]map[string]any)
 		gone []string
 	}{
 		"nothing off":   {func(map[string]map[string]any) {}, nil},
-		"TOP1M":         {func(s map[string]map[string]any) { s["policy/dnsbl"]["top1m"] = false }, all[3:4]},
+		"TOP1M":         {func(s map[string]map[string]any) { s["policy/dnsbl"]["top1m"] = false }, []string{all[3], all[10]}},
 		"ASN":           {func(s map[string]map[string]any) { s["extras"]["ipinfoToken"] = "" }, all[4:5]},
 		"GeoIP account": {func(s map[string]map[string]any) { s["extras"]["maxmindAccount"] = "" }, all[5:8]},
 		"GeoIP key":     {func(s map[string]map[string]any) { s["extras"]["maxmindKey"] = "" }, all[5:8]},
 		"GeoIP CSV":     {func(s map[string]map[string]any) { s["extras"]["maxmindCsvDisabled"] = true }, all[6:7]},
-		"Blacklist":     {func(s map[string]map[string]any) { s["schedule"]["categoryUpdates"] = false }, all[8:9]},
+		"Blacklist":     {func(s map[string]map[string]any) { s["schedule"]["categoryUpdates"] = false }, all[8:10]},
+		"category":      {func(s map[string]map[string]any) { rows(s["schedule"]["categoryProviders"])[0]["categories"] = "games" }, all[9:10]},
+		"policy":        {func(s map[string]map[string]any) { rows(s["policy/clients"]["policies"])[0]["enabled"] = false }, all[11:12]},
+		"scripts":       {func(s map[string]map[string]any) { rows(s["feeds/ipv4"]["groups"])[0]["preScript"] = "" }, all[2:3]},
 		"group":         {func(s map[string]map[string]any) { s["feeds/ipv4"]["groups"] = []any{} }, all[:3]},
 	} {
 		s := settings()
@@ -456,6 +486,9 @@ func TestARefusedListScriptIsItsGroups(t *testing.T) {
 	fx.reply(t)
 	must(t, fx, manual(), 1000, false)
 	wantOpen(t, fx, "with the script", "group/ipv4:Abuse script list_script_refused 1000")
+	if got, _ := ReadFailures(fx.state); len(got) != 1 || fmt.Sprint(got[0].Params) != "map[script:gone.star slot:pre]" {
+		t.Errorf("failures %+v, want the slot and the script in params", got)
+	}
 	groupOf(fx, "feeds/ipv4")["preScript"] = ""
 	fx.reply(t)
 	must(t, fx, Request{Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}}, 2000, false)
@@ -591,12 +624,14 @@ func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
 		source string // the failures found by a run that asked the source, "none" when it did not ask
 		copied int    // those of one that used the copy
 	}{
-		"downloaded":                {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{}, nil, "0", 0},
-		"downloaded, not parsed":    {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{}, issue, "1", 0},
-		"checked, unchanged":        {worklist.Item{Feed: ip, Change: unchanged, Checked: true}, feedstage.Result{}, nil, "0", 0},
-		"not checked":               {worklist.Item{Feed: ip, Change: unchanged}, feedstage.Result{}, nil, "none", 0},
-		"not checked, not parsed":   {worklist.Item{Feed: ip, Change: unchanged}, feedstage.Result{}, issue, "none", 1},
-		"a Reload that fails":       {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}}, feedstage.Result{}, issue, "none", 1},
+		"downloaded":              {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{}, nil, "0", 0},
+		"downloaded, not parsed":  {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{}, issue, "1", 0},
+		"checked, unchanged":      {worklist.Item{Feed: ip, Change: unchanged, Checked: true}, feedstage.Result{}, nil, "0", 0},
+		"not checked":             {worklist.Item{Feed: ip, Change: unchanged}, feedstage.Result{}, nil, "none", 0},
+		"not checked, not parsed": {worklist.Item{Feed: ip, Change: unchanged}, feedstage.Result{}, issue, "none", 1},
+		"a Reload that fails":     {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}}, feedstage.Result{}, issue, "none", 1},
+		"a Reload that had to download, and failed": {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}},
+			feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "404 Not Found"}, issue, "1", 0},
 		"a Reload that downloads":   {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}}, feedstage.Result{SourceChanged: true}, nil, "0", 0},
 		"past the retry cap":        {worklist.Item{Feed: ip, Change: unchanged, Checked: true, Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{}, nil, "none", 0},
 		"stopped for its set":       {worklist.Item{Feed: ip, Stopped: "credential_missing", Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{}, issue, "1", 0},

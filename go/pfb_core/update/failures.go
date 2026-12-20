@@ -93,7 +93,9 @@ func ReadFailures(dir string) ([]Failure, error) {
 	for _, w := range st.OpenWork {
 		failures = append(failures, w.Failure)
 	}
-	slices.SortStableFunc(failures, func(a, b Failure) int { return cmp.Compare(a.Resource, b.Resource) })
+	slices.SortStableFunc(failures, func(a, b Failure) int {
+		return cmp.Or(cmp.Compare(a.Resource, b.Resource), cmp.Compare(a.Stage, b.Stage), cmp.Compare(a.Code, b.Code))
+	})
 	return failures, nil
 }
 
@@ -119,11 +121,23 @@ func (u *updater) didFeed(item worklist.Item, r feedstage.Result, issue *apply.I
 	u.did("reload/"+item.Feed.ID, found...)
 }
 
+// checked records a check that found the feed unchanged, with no run after it: it settles the download, not what a run does.
+func (u *updater) checked(id string) {
+	work := "feed/" + id
+	var kept []Failure
+	for _, was := range u.state.OpenWork {
+		if was.Work == work && was.Stage != "download" {
+			kept = append(kept, was.Failure)
+		}
+	}
+	u.did(work, kept...)
+}
+
 // asked is whether item's run asked the feed's source, or settled that none will be asked: a feed stopped, or on hold with its list.
 func asked(item worklist.Item, r feedstage.Result) bool {
 	f, c := item.Feed, item.Change
 	switch {
-	case item.Stopped != "" || r.SourceChanged:
+	case item.Stopped != "" || r.SourceChanged || failedTransfer(r): // a Reload without a copy downloads
 		return true
 	case item.Outcome == worklist.OutcomeRetryCapReach || c.Force == "parse":
 		return false
@@ -161,6 +175,9 @@ func (u *updater) buildFailures(issues []apply.Issue) []Failure {
 	feeds := map[string]feedstage.Feed{}
 	for _, f := range u.enabledFeeds() {
 		feeds["feed/"+f.Kind+":"+f.Name] = f
+	}
+	if len(issues) == 0 {
+		return nil
 	}
 	var out []Failure
 	for _, issue := range issues {
@@ -250,18 +267,35 @@ func (u *updater) didExtras(out ExtrasOutcome) {
 
 const conversionWork = "extra/geoip/countries"
 
-// configured is whether the settings still ask for work. Builds and applies are asked for always: the next one closes what left.
+// configured is whether the settings still ask for work, or for a failure's resource. Builds and applies are asked for always: the
+// next one closes what left.
 func (u *updater) configured() func(work string) bool {
 	feeds := map[string]bool{}
 	for _, f := range u.enabledFeeds() {
-		feeds["feed/"+f.ID], feeds["reload/"+f.ID], feeds[scriptWork(f)] = true, true, true
+		feeds["feed/"+f.ID], feeds["reload/"+f.ID] = true, true
+		feeds[scriptWork(f)] = feeds[scriptWork(f)] || f.PreScript != "" || f.PostScript != ""
 	}
 	x := Extras{Settings: extrasSettings(u.snap)}
+	policies := map[string]bool{}
+	for _, p := range rows(u.snap["policy/clients"]["policies"]) {
+		policies[settingText(p, "id")] = policies[settingText(p, "id")] || settingBool(p, "enabled")
+	}
 	return func(work string) bool {
 		kind, rest, _ := strings.Cut(work, "/")
 		switch kind {
-		case "feed", "reload", "group":
+		case "feed", "reload":
+			id, _ := strings.CutPrefix(rest, "blacklist:") // a category another feed's name stops is still selected
+			provider, category, _ := strings.Cut(id, ":")
+			return feeds[work] || id != rest && x.Settings.BlacklistEnabled && slices.ContainsFunc(x.Settings.Providers,
+				func(p feedfetch.BlacklistProvider) bool {
+					return p.ID == provider && p.Selected && slices.Contains(strings.Split(p.Categories, ","), category)
+				})
+		case "group":
 			return feeds[work]
+		case "policy":
+			return policies[rest]
+		case "dnsbl":
+			return rest != "top1m" || flag(u.snap["policy/dnsbl"], "top1m")
 		case "extra":
 			kind, name, _ := strings.Cut(rest, "/")
 			switch kind {
@@ -285,16 +319,20 @@ func scriptWork(f feedstage.Feed) string { return "group/" + f.Kind + ":" + f.Gr
 // others those stay whose work the settings still ask for.
 func (u *updater) leaveOpen() {
 	configured, since, open := u.configured(), map[[2]string]int64{}, []openWork{}
+	asked := func(work string, f Failure) bool { return configured(work) && configured(f.Resource) }
 	for _, was := range u.state.OpenWork {
 		if _, again := u.works[was.Work]; again {
 			since[[2]string{was.Work, was.Resource}] = was.Since
-		} else if configured(was.Work) {
+		} else if asked(was.Work, was.Failure) {
 			open = append(open, was)
 		}
 	}
 	hide := u.service
 	for _, work := range slices.Sorted(maps.Keys(u.works)) {
 		for _, f := range u.works[work] {
+			if !asked(work, f) { // such as a conversion that dcc runs for TOP1M alone
+				continue
+			}
 			if hide == nil { // the logs go to files, which show what Core's output does not
 				hide = output.NewService(io.Discard)
 				hide.Hide(secrets(u.settings))

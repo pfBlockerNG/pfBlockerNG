@@ -100,6 +100,6 @@ func (u *updater) saveRecord() {
 		err = u.saveState()
 	}
 	if err != nil {
-		u.sinks.Line(true, "Core Updater: the times of the Update are not recorded: %s\n", oneLine(err))
+		u.sinks.Line(true, "Core Updater: the times and the open failures of the Update are not recorded: %s\n", oneLine(err))
 	}
 }

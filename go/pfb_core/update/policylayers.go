@@ -41,9 +41,10 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 			continue
 		}
 		groups := settingItems(p["dnsblGroups"], "group")
+		name := settingText(p, "name")
 		if i := slices.IndexFunc(groups, func(name string) bool { return !groupsOn[name] }); i >= 0 {
-			issue("policy_group_missing", map[string]any{"policy": settingText(p, "name"), "group": groups[i]}, "the Group Policy %q does not apply: the DNSBL group %q, which it uses, does not exist or is disabled",
-				settingText(p, "name"), groups[i])
+			issue("policy_group_missing", map[string]any{"policy": name, "group": groups[i]}, "the Group Policy %q does not apply: the DNSBL group %q, which it uses, does not exist or is disabled",
+				name, groups[i])
 			continue
 		}
 		on := func(feature string) bool { return settingText(p, feature) == "on" }
@@ -63,7 +64,7 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 			var err error
 			if l.Set.Top1m, err = feedfetch.Top1MDomains(feedfetch.Top1MWhitelistConfig{DBDir: s.ListDir, Provider: settingText(snap["extras"], "top1mProvider"),
 				Inclusions: settingItems(p["top1mInclusions"], "tld"), Count: num(p, "top1mCount")}); err != nil {
-				issue("policy_top1m_missing", map[string]any{"policy": settingText(p, "name")}, "the Group Policy %q has no TOP1M list, and blocks what it would permit: %s", settingText(p, "name"), oneLine(err))
+				issue("policy_top1m_missing", map[string]any{"policy": name}, "the Group Policy %q has no TOP1M list, and blocks what it would permit: %s", name, oneLine(err))
 			}
 		}
 		for _, f := range set.Feeds {

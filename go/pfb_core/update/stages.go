@@ -517,7 +517,7 @@ func (u *updater) changeDetection() error {
 			u.did("feed/"+item.Feed.ID, feedFailure(item.Feed, apply.Issue{Stage: "download", Code: item.Change.Reason,
 				Message: "the feed failed at its check; its last list stays"}))
 		} else if plan.Decision != worklist.Now && item.Change.Verdict == feedstage.VerdictUnchanged && asked(item, feedstage.Result{}) {
-			u.did("feed/" + item.Feed.ID)
+			u.checked(item.Feed.ID)
 		}
 		// A feed the stage does not run now finished with its check.
 		if item.Outcome != "" && (plan.Decision != worklist.Now || item.Stopped != "") {
@@ -703,7 +703,8 @@ func (u *updater) noteRefusedScripts(f feedstage.Feed) {
 			Message: fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; it was skipped",
 				f.Group, slot, name)}
 		u.issues = append(u.issues, issue)
-		u.did(scriptWork(f), Failure{Resource: scriptWork(f), Stage: issue.Stage, Code: issue.Code, Message: issue.Message, Group: f.Group})
+		u.did(scriptWork(f), Failure{Resource: scriptWork(f), Stage: issue.Stage, Code: issue.Code, Message: issue.Message, Group: f.Group,
+			Params: map[string]any{"slot": slot, "script": name}})
 	}
 }
 
