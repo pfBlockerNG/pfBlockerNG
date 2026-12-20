@@ -20,7 +20,7 @@ These tests verify the fix is active on the live page by:
    (columns stack per ``@media print``).
 
 Cleanup: every test restores the log to its pre-seed size in ``finally``.
-Marker: ``ui_browser`` — schedule/dispatch only, never a PR gate.
+Marker: ``ui_browser`` — on a PR only with the ``ui-tests`` label.
 """
 
 from __future__ import annotations

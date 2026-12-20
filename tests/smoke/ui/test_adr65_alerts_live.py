@@ -8,7 +8,7 @@ wrote for a genuine live DNSBL block -- the durable end-to-end proof the seeded
 harness cannot give (SS7 checklist row (d)).
 
 Tier B (``ui_e2e``): causes a real DNS block (mutating, needs a live Unbound) --
-daily/on-demand only, never the Tier-A PR gate.
+on a PR only with the ``ui-tests`` label.
 
 DESELECTED from the default ``python -m pytest`` (``--ignore=tests/smoke``). Run
 via the ui-tests workflow or locally::

@@ -4800,7 +4800,7 @@ def test_reputation_page_help_text_names_relocated_matchgen_paths(
 
 
 # ---------------------------------------------------------------------------
-# Tier-B tests — ui_e2e marker; schedule/dispatch-only, NOT PR-blocking.
+# Tier-B tests — ui_e2e marker; on a PR only with the `ui-tests` label.
 # These require VM state setup (seeding files or multi-step POST → GET flows).
 # ---------------------------------------------------------------------------
 

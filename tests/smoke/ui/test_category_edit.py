@@ -1,6 +1,6 @@
 """Tier-B functional WebUI flows for the alias CRUD page (ADR-14 Phase 3).
 
-Marker ``ui_e2e`` -- daily / on-demand, NOT in the default run nor the PR gate
+Marker ``ui_e2e`` -- NOT in the default run; on a PR only with the ``ui-tests`` label
 (the whole ``tests/smoke`` tree is ``--ignore``d in the default
 ``python -m pytest``; this tier is run with
 ``pytest tests/smoke -m ui_e2e --override-ini="addopts="``).
@@ -1394,7 +1394,7 @@ def test_ipv6_alias_has_no_per_list_suppression_cidr_limit(
 
 
 # --------------------------------------------------------------------------- #
-# ui_render tier (PR gate): GET the IPv4 category-edit page and assert the
+# ui_render tier: GET the IPv4 category-edit page and assert the
 # alias-type help-text and <select> fields added by issue #356.
 # --------------------------------------------------------------------------- #
 

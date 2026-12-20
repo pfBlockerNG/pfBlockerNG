@@ -1,7 +1,7 @@
 """Strict PHP error reporting on the smoke VM — evidence tests.
 
 Marker ``ui_render`` — collected by the smoke/ui workflow
-(``pytest tests/smoke -m ui_render --override-ini="addopts="``), the same PR gate
+(``pytest tests/smoke -m ui_render --override-ini="addopts="``), the same tier
 as the render sweep. These pin the two halves of what makes the render tier's
 ``php_error.log`` guard meaningful:
 

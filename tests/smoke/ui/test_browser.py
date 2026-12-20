@@ -40,9 +40,9 @@ pixel baselines).
 §7 RELIABILITY/BUDGET (the ADR-01-analog kill gate) is MEASURED in CI, not here:
 this dev box has no live VM and cannot run repeated browser legs. The procedure,
 the measured numbers, and the keep/demote/drop decision are recorded in
-``legacy/ADRs/ADR_14_UI_UX_Testing/RESULTS/04_Results.txt``. The tier is daily/on-demand
-and NEVER a PR gate (marker ``ui_browser``, off default collection), so it cannot
-block fast iteration regardless of the §7 outcome.
+``legacy/ADRs/ADR_14_UI_UX_Testing/RESULTS/04_Results.txt``. The tier is off default
+collection (marker ``ui_browser``) and runs on a PR only with the ``ui-tests`` label, so it
+cannot block fast iteration on any other PR regardless of the §7 outcome.
 
 Playwright is imported lazily via ``pytest.importorskip`` (in ``conftest`` and
 here) so importing/collecting this module does not hard-error when Playwright is

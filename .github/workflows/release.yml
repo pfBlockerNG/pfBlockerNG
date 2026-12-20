@@ -423,9 +423,9 @@ jobs:
   # re-run — and since issue #1855 it costs it BEFORE anything is tagged.
   #
   # This is a SEPARATE gate ALONGSIDE the CI check asserted by prepare-release
-  # (which still asserts the "All tests passed" branch-tip check, covering the
-  # Tier-A PR fold). It does not weaken that gate — tag-release `needs:` BOTH
-  # this AND smoke-suite (issue #1855: the tag itself, and therefore the draft,
+  # (which still asserts the "All tests passed" branch-tip check; that one
+  # can be green without any UI tier having run). It does not weaken that gate —
+  # tag-release `needs:` BOTH this AND smoke-suite (issue #1855: the tag itself, and therefore the draft,
   # the assets and everything after them, wait on every leg).
   #
   # Whether this job runs at all is read-matrix's `run_suites` decision: an
@@ -437,9 +437,9 @@ jobs:
   # JS/screenshot coverage). Per ADR §7, if the first CI evidence misses the
   # reliability threshold (≥ 4/5 clean at ≤ ~25 min/leg), demote it out of the
   # release gate by dropping `browser` from DEFAULT_SCHEDULE_TIERS in ui-tests.yml
-  # AND running this with `tier: functional` instead of `tier: all` here — the
-  # render + functional legs keep gating the release, the browser leg goes
-  # dispatch-only. Tier A + B-HTTP retain full standalone value.
+  # AND calling this once with `tier: render` and once with `tier: functional`
+  # instead of `tier: all` here — those legs keep gating the release, the browser
+  # leg runs only on a dispatch or a labeled PR. Tier A + B-HTTP retain full standalone value.
   #
   # Deliberately carries no reference to the dispatch's dry-run input (kept OUT
   # of the mutation-jobs gate set): this runs in BOTH dry-run and real modes,

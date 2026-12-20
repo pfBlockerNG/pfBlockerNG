@@ -17,15 +17,14 @@ name: UI tests fan-out (all CI legs, live pfSense VM)
 # It is the ADR-14 sibling of smoke-single.yml; the assertions live in tests/smoke/ui/.
 #
 # TIERING (ADR §2):
-#   * Tier A (render) is the cheap/hermetic PR gate — test.yml runs it per-PR on
-#     PHP/JS changes and folds it into the "All tests passed" aggregate.
-#   * Tier B (functional + browser) is daily/on-demand and NEVER gates a PR:
-#     the `schedule` (daily; it also rides a Tier A render leg — see
-#     DEFAULT_SCHEDULE_TIERS below) + `workflow_dispatch` triggers here, plus the
-#     marker being off the default collection, keep it non-blocking by
-#     construction (RESULTS/04 §6). The browser leg's §7 demote/drop is a
-#     ONE-LINE switch: drop `browser` from DEFAULT_SCHEDULE_TIERS below to stop
-#     the nightly browser leg without touching anything else.
+#   * A PR runs no tier unless it carries the `ui-tests` label. With it, test.yml
+#     calls this workflow with `tier: all` and folds the result into the "All tests
+#     passed" aggregate (blocking).
+#   * The daily `schedule` runs DEFAULT_SCHEDULE_TIERS below, and a
+#     `workflow_dispatch` runs the tier it names; neither blocks a PR.
+#   * A release that runs the live suites runs every tier and waits for it
+#     (release.yml's `ui-suite`, which also describes the §7 demote/drop of the browser leg). Dropping `browser`
+#     from DEFAULT_SCHEDULE_TIERS below stops only the nightly browser leg.
 #
 # RE-RUN GRANULARITY (ADR §2 C1): the matrix produces ONE GH job per
 # (tier × version), or per shard of functional, so GitHub's "Re-run failed jobs" re-runs ONLY the flaky leg.
@@ -277,9 +276,9 @@ jobs:
           set -eu
 
           # Tier set the daily schedule runs. DROP `browser` here to disable the
-          # nightly browser leg (§7 demote/drop one-liner). `render` rides along
-          # (issue #809 post-mortem): Tier A otherwise only runs on PR gates, so a
-          # red render tier on devel could sit unnoticed between PRs.
+          # nightly browser leg. `render` rides along
+          # (issue #809 post-mortem): nothing else runs Tier A regularly on devel, so
+          # a red render tier there could sit unnoticed.
           DEFAULT_SCHEDULE_TIERS="render functional browser"
 
           # Decide the tier set.

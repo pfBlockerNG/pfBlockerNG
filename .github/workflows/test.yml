@@ -55,8 +55,8 @@ on:
 # Least-privilege GITHUB_TOKEN: every job only reads the repo (checkout, tests,
 # lint) — upload-artifact uses the Actions runtime token, not GITHUB_TOKEN — so
 # read-only is sufficient. Matches the other workflows (build-*/smoke).
-# packages:read is for the ADR-14 Tier-A UI gate (ui-tests.yml pulls the pfSense
-# image from private GHCR); it runs only when a PR/push touches PHP/JS.
+# packages:read is for the ADR-14 UI gate (ui-tests.yml pulls the pfSense image
+# from private GHCR); it runs only on a PR with the `ui-tests` label.
 permissions:
   contents: read
   packages: read
