@@ -116,9 +116,11 @@ func TestUDPQueriesOverTheInflightCapAreDropped(t *testing.T) {
 	}
 }
 
-// G17: the over-limit line is one per flood, however many queries the flood loses, and the next flood logs again.
+// The over-limit line is one per flood, however many queries the flood loses. A flood right after the last one
+// drained is not logged again (clients could re-arm the line round after round); one after the interval is.
 func TestUDPOverloadIsLoggedAgainForTheNextFlood(t *testing.T) {
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap})
+	clock := newStepClock()
+	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap, beforeServe: func(g *gateway) { g.now = clock.read }})
 	var gate atomic.Pointer[chan struct{}] // what the decider's queries wait for: one channel per flood
 	r.autoAnswer(func(q decidedQuery) []byte {
 		<-*gate.Load()
@@ -131,7 +133,11 @@ func TestUDPOverloadIsLoggedAgainForTheNextFlood(t *testing.T) {
 		}
 	}
 	refused := r.udpClient(clientRefused)
-	for flood := 1; flood <= 2; flood++ {
+	for i, wantLines := range []int{1, 1, 2} {
+		flood := i + 1
+		if flood == 3 {
+			clock.advance(time.Hour)
+		}
 		hold := make(chan struct{})
 		gate.Store(&hold)
 		for batch := 0; batch < maxUDPInflight; batch += 8 { // paced, so the kernel's socket buffer never drops one
@@ -148,8 +154,8 @@ func TestUDPOverloadIsLoggedAgainForTheNextFlood(t *testing.T) {
 		// A refused client is answered by the read loop itself: once its REFUSED arrives, the datagrams above (read
 		// earlier, in order) have been judged.
 		udpJudged(t, refused)
-		if n := strings.Count(r.logs.joined(), "UDP queries in flight"); n != flood {
-			t.Fatalf("flood %d: %d over-limit lines so far, want %d (one per flood, three queries lost in each): %s", flood, n, flood, r.logs.joined())
+		if n := strings.Count(r.logs.joined(), "UDP queries in flight"); n != wantLines {
+			t.Fatalf("flood %d: %d over-limit lines so far, want %d (three queries lost in each flood): %s", flood, n, wantLines, r.logs.joined())
 		}
 		r.requireNoOtherQuery()
 

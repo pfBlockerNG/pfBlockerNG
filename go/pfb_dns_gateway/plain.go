@@ -280,7 +280,7 @@ func (g *gateway) startUDPQuery(conn *net.UDPConn, from, src, dst netip.AddrPort
 	if g.udpInflight.Add(1) > maxUDPInflight {
 		g.udpInflight.Add(-1)
 		g.udpAddrs.release(src.Addr())
-		if g.udpOverload.CompareAndSwap(false, true) {
+		if g.udpFloor.arm(&g.udpOverload) {
 			g.logf("%d UDP queries in flight: dropping new ones until they drain", maxUDPInflight)
 		}
 		return
@@ -339,7 +339,7 @@ func (g *gateway) serveTCP(ln *net.TCPListener, tlsConf *tls.Config) {
 		if g.tcpConns.Add(1) > maxTCPConns {
 			g.tcpConns.Add(-1)
 			g.tcpAddrs.release(peer.Addr())
-			if g.tcpOverload.CompareAndSwap(false, true) {
+			if g.tcpFloor.arm(&g.tcpOverload) {
 				g.logf("TCP client limit of %d reached: closing new connections until the clients drain", maxTCPConns)
 			}
 			_ = conn.Close()

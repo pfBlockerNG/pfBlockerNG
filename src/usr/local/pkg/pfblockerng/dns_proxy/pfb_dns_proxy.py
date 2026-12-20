@@ -126,6 +126,7 @@ LOG_DIR = "/var/log/pfblockerng"
 RCODE_FORMERR = 1
 RCODE_SERVFAIL = 2
 SILENCE_LOG_INTERVAL = 30.0  # seconds between two "no reply from Unbound" lines, whatever Unbound answers in between
+_parse_error_logged = float("-inf")  # when a reply that does not parse was last logged
 UNBOUND_TIMEOUT = 5.0  # the gateway's default wait for Unbound (--timeout): a FORWARD waits twice that for the REPLY
 OBSERVER_SOCKET = (
     "pfb_upstream.sock"  # in --module-dir, which is the working directory; pfb_upstream_observer.py SOCKET
@@ -138,6 +139,17 @@ MAX_REPORT_QNAME = 1024  # a name in text form with every byte escaped as \DDD i
 MAX_DNS_MESSAGE = 65535  # one DNS message; a longer ANSWER is a protocol error at the gateway
 Forward = Callable[[bytes], Awaitable[bytes | None]]
 ReplyLogger = Callable[[dnswire.Message, str, bytes | None, str, str, str], None]
+
+
+def _log_unreadable_reply() -> None:
+    """A client can repeat a reply that does not parse. One traceback per SILENCE_LOG_INTERVAL."""
+    global _parse_error_logged
+    now = monotonic()
+    # The window is this clock's [logged, logged + interval). A step backwards is outside it.
+    if _parse_error_logged <= now < _parse_error_logged + SILENCE_LOG_INTERVAL:
+        return
+    _parse_error_logged = now
+    shim.log_err(traceback.format_exc())
 
 
 # --- module lifecycle ----------------------------------------------------------------------------
@@ -420,16 +432,21 @@ class Frontend:
                 if upstream_reply is None:
                     state = shim.MODULE_ERROR
                 else:
-                    reply = dnswire.parse(upstream_reply)
-                    # An error rcode from Unbound (SERVFAIL, REFUSED...) is the module's return_rcode; NXDOMAIN stays
-                    # in the reply flags, as Unbound's iterator leaves it.
-                    base_rcode = reply.rcode if reply.rcode not in (shim.RCODE_NOERROR, shim.RCODE_NXDOMAIN) else 0
-                    qstate.return_msg = shim.DnsMsg.from_message(reply, question)
-                    qstate.return_rcode = base_rcode
-                    unchanged = qstate.return_msg
-                    state = self._operate(qstate, shim.MODULE_EVENT_MODDONE)
-                    if qstate.return_msg is unchanged and qstate.return_rcode == base_rcode:
-                        relay = upstream_reply  # the module left Unbound's answer alone: pass its bytes through
+                    try:
+                        reply = dnswire.parse(upstream_reply)
+                    except dnswire.WireError:
+                        _log_unreadable_reply()
+                        state = shim.MODULE_ERROR
+                    else:
+                        # An error rcode from Unbound (SERVFAIL, REFUSED...) is the module's return_rcode;
+                        # NXDOMAIN stays in the reply flags, as Unbound's iterator leaves it.
+                        base_rcode = reply.rcode if reply.rcode not in (shim.RCODE_NOERROR, shim.RCODE_NXDOMAIN) else 0
+                        qstate.return_msg = shim.DnsMsg.from_message(reply, question)
+                        qstate.return_rcode = base_rcode
+                        unchanged = qstate.return_msg
+                        state = self._operate(qstate, shim.MODULE_EVENT_MODDONE)
+                        if qstate.return_msg is unchanged and qstate.return_rcode == base_rcode:
+                            relay = upstream_reply  # the module left Unbound's answer alone: pass its bytes through
             if state == shim.MODULE_RESTART_NEXT:
                 state = await self._chase_cname(query, qstate, forward)
         except Exception:
@@ -469,7 +486,11 @@ class Frontend:
                 shim.log_err(f"SafeSearch chase for {target.name} is {len(wire)} bytes, over one DNS message; SERVFAIL")
             return shim.MODULE_ERROR
         reply = await forward(wire)
-        message = None if reply is None else dnswire.parse(reply)  # an unparseable reply is a SERVFAIL, as above
+        try:
+            message = None if reply is None else dnswire.parse(reply)  # an unparseable reply is a SERVFAIL, as above
+        except dnswire.WireError:
+            _log_unreadable_reply()
+            return shim.MODULE_ERROR
         answers = [] if message is None else message.answers
         qstate.return_msg = shim.DnsMsg(planted.qinfo, planted.rep.flags, [cname, *answers], [], [])
         # A module that asks for yet another restart is not obeyed: the chased answer is final, so that is a SERVFAIL.

@@ -2859,11 +2859,10 @@ def get_tld(qstate: module_qstate) -> str:
             # hsts_tlds are stored lowercase-only, so lowercase here at the source rather
             # than at every membership-test call site (#720).
             tld = qstate.qinfo.qname_list[-2].lower()
-    except Exception as e:
-        # A qname carrying invalid UTF-8 bytes makes Unbound's qname_list access raise
-        # while decoding the labels; swallow it and fall back to an empty TLD rather than
-        # crashing the Python module on that query (mirrors get_q_name_qstate).
-        sys.stderr.write("[pfBlockerNG]: Failed get_tld: {}\n".format(e))
+    except Exception:
+        # A label that is not UTF-8 raises here on every query of it. The empty TLD is
+        # the answer; a row per query would fill py_error.log (#5064).
+        pass
     return tld
 
 
@@ -3943,6 +3942,35 @@ def pfb_log(log: str, line: str) -> None:
         _log_entry_direct(line, log)
 
 
+# A MaxMind failure can repeat on every reply. One row per 30s, with CR/LF escaped and the
+# exception text cut at 64 bytes on a UTF-8 boundary, so the row stays one line (#5064).
+_GEOIP_SHOWN_MAX = 64
+_GEOIP_FAIL_INTERVAL = 30.0
+_geoip_fail_logged = float("-inf")
+
+
+def _geoip_failure_text(message: str) -> str:
+    escaped = message.replace("\r", "\\013").replace("\n", "\\010")
+    raw = escaped.encode()
+    if len(raw) <= _GEOIP_SHOWN_MAX:
+        return escaped
+    cut = _GEOIP_SHOWN_MAX
+    # A continuation byte means the character started earlier; leave that character out whole.
+    while cut > 0 and raw[cut] & 0xC0 == 0x80:
+        cut -= 1
+    return "{}...({} bytes)".format(raw[:cut].decode(), len(raw))
+
+
+def _log_geoip_failure(exc: BaseException, addr: str) -> None:
+    global _geoip_fail_logged
+    now = time.monotonic()
+    # The window is this clock's [logged, logged + interval). A step backwards is outside it.
+    if _geoip_fail_logged <= now < _geoip_fail_logged + _GEOIP_FAIL_INTERVAL:
+        return
+    _geoip_fail_logged = now
+    sys.stderr.write("[pfBlockerNG]: MaxMind Reader failed: {}: IP: {}\n".format(_geoip_failure_text(str(exc)), addr))
+
+
 def get_details_reply(
     m_type: str,
     qinfo: query_info | None,
@@ -4103,7 +4131,7 @@ def get_details_reply(
                         iso_code = "unk"
 
             except Exception as e:
-                sys.stderr.write("[pfBlockerNG]: MaxMind Reader failed: {}: IP: {}".format(e, r_addr))
+                _log_geoip_failure(e, r_addr)
                 iso_code = "unk"
                 pass
         else:

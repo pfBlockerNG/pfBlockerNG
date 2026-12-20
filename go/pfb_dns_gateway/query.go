@@ -32,12 +32,42 @@ const (
 	limitLogInterval = 30 * time.Second // one limit line per this long
 )
 
-// connLimit caps the connections of one transport; the refusals of one burst are logged once.
+// logFloor holds a limit's line to one per limitLogInterval of now (the gateway's clock; nil is time.Now).
+type logFloor struct {
+	now    func() time.Time
+	mu     sync.Mutex
+	logged time.Time
+}
+
+// due is whether the line may be logged now; it is then taken.
+func (f *logFloor) due() bool {
+	now := time.Now
+	if f.now != nil {
+		now = f.now
+	}
+	t := now()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.logged.IsZero() && t.Sub(f.logged) < limitLogInterval {
+		return false
+	}
+	f.logged = t
+	return true
+}
+
+// arm sets the burst latch over when the burst's line is to be logged now. A burst the floor holds back stays unlatched,
+// so that a refusal of it once the floor has passed is logged.
+func (f *logFloor) arm(over *atomic.Bool) bool {
+	return !over.Load() && f.due() && over.CompareAndSwap(false, true)
+}
+
+// connLimit caps the connections of one transport; the refusals of one burst are logged once, at most once per floor.
 type connLimit struct {
-	what string
-	max  int64
-	n    atomic.Int64
-	over atomic.Bool // set when the burst is logged, cleared when the clients have drained
+	what  string
+	max   int64
+	n     atomic.Int64
+	over  atomic.Bool // set when the burst is logged, cleared when the clients have drained
+	floor logFloor
 }
 
 func newConnLimit(what string, max int64) *connLimit { return &connLimit{what: what, max: max} }
@@ -48,7 +78,7 @@ func (c *connLimit) take(logf func(format string, args ...any)) bool {
 		return true
 	}
 	c.n.Add(-1)
-	if c.over.CompareAndSwap(false, true) {
+	if c.floor.arm(&c.over) {
 		logf("%s client limit of %d reached: refusing new connections until the clients drain", c.what, c.max)
 	}
 	return false
@@ -61,12 +91,13 @@ func (c *connLimit) release() {
 }
 
 // addrLimit caps what one client address holds of a shared budget. A newcomer over its share is refused; what the address
-// already holds is never touched. The refusals of one burst are logged once, without naming the address, and the latch
-// re-arms when nothing is held any more.
+// already holds is never touched. The refusals of one burst are logged once, without naming the address, at most once per
+// floor, and the latch re-arms when nothing is held any more.
 type addrLimit struct {
-	mu   sync.Mutex
-	held map[netip.Addr]int
-	over bool
+	mu    sync.Mutex
+	held  map[netip.Addr]int
+	over  bool
+	floor logFloor
 }
 
 // addrKey is the address as the ACL and the decider see it: IPv4-mapped IPv6 is IPv4, a zone is not part of who it is.
@@ -84,7 +115,7 @@ func (l *addrLimit) take(a netip.Addr, max int, what string, logf func(format st
 		l.held[a]++
 		return true
 	}
-	if !l.over {
+	if !l.over && l.floor.due() {
 		l.over = true
 		logf("client address limit of %d %s reached: refusing that address's new ones until they drain", max, what)
 	}
@@ -133,9 +164,10 @@ type gateway struct {
 	queries idleGroup      // UDP queries from their datagram to the end of their handler, reply included
 
 	udpInflight, tcpConns                            atomic.Int64
-	udpOverload, tcpOverload                         atomic.Bool // one log line per burst: set when logged, cleared when drained
+	udpOverload, tcpOverload                         atomic.Bool // set when the burst is logged, cleared when the clients have drained
 	muxInflight                                      atomic.Int64
 	muxOverload                                      atomic.Bool
+	udpFloor, tcpFloor, muxFloor                     logFloor // and at most one line per limitLogInterval
 	dohConns, doqConns                               *connLimit
 	udpAddrs, muxAddrs, tcpAddrs, dohAddrs, doqAddrs addrLimit // what each client address holds of the budgets above
 
@@ -186,6 +218,13 @@ func newGateway(acl *ACL, dec *Decider, up *upstream, timeout time.Duration, log
 		udpPerAddr: maxUDPPerAddr, muxPerAddr: maxMuxPerAddr, tcpPerAddr: maxTCPPerAddr, dohPerAddr: maxDoHPerAddr, doqPerAddr: maxDoQPerAddr,
 		clients:  map[net.Conn]struct{}{},
 		dohConns: newConnLimit("DoH", maxDoHConns), doqConns: newConnLimit("DoQ", maxDoQConns),
+	}
+	g.now = time.Now
+	// Read g.now at log time: a test replaces it after newGateway returns.
+	clock := func() time.Time { return g.now() }
+	for _, f := range []*logFloor{&g.udpFloor, &g.tcpFloor, &g.muxFloor, &g.dohConns.floor, &g.doqConns.floor,
+		&g.udpAddrs.floor, &g.muxAddrs.floor, &g.tcpAddrs.floor, &g.dohAddrs.floor, &g.doqAddrs.floor} {
+		f.now = clock
 	}
 	g.ctx, g.cancel = context.WithCancel(context.Background())
 	g.dec.Store(dec)
@@ -274,7 +313,7 @@ func (g *gateway) resolveShared(ctx context.Context, client, listener netip.Addr
 	defer g.muxAddrs.release(client)
 	if g.muxInflight.Add(1) > maxMuxInflight {
 		g.muxInflight.Add(-1)
-		if g.muxOverload.CompareAndSwap(false, true) {
+		if g.muxFloor.arm(&g.muxOverload) {
 			g.logf("%d DoH and DoQ queries in flight: refusing new ones until they drain", maxMuxInflight)
 		}
 		return nil, false
