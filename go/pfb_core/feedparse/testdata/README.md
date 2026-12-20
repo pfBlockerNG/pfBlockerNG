@@ -61,8 +61,11 @@ Case: `id`, `description`, `config` and `rows`.
   [...]}`: the entries appended to the list, the line as the parse-error log shows it, and the replay's other fields for
   this line alone (`parse_fail` is this line's increment).
   `messages_hex` (hex of each message) replaces `messages` when one is not valid UTF-8.
-- Core differs from the old path on purpose in one row, the first of `v6a-comments` (#5178): the old path dropped
-  `2001:0db8::1 # note` as suppressed, Core keeps the address.
+- Core differs from the old path on purpose in 11 rows (#5178), where the old path lost an IPv6 address to the text behind it.
+  It dropped `2001:0db8::1 # note` (`v6a-comments`) as suppressed, and it dropped a line with one `-` that is no range of two
+  addresses. Core keeps the addresses of such a line, reads `a - b` as the range, and counts a line with no address, such as
+  `1234:5678-1234:5678`, as a parse failure: rows 6 to 10 and 12 to 14 of `v6a-range`, `2606:4700::1111-` in `v6r-extract` and
+  `2606:4700::1111;rm -rf /` in `v6r-hostile`.
 
 Type (`IPParseType()`, the parser the apply script picks for a feed): `id`, `description`, `format` (the list's
 `format`), `url`, `expect` (`auto`/`regex`). The PHP runner cuts the dispatch block out of the apply script and
