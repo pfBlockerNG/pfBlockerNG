@@ -655,6 +655,17 @@ def test_ip_page_rule_order_help_states_the_order_zero_default(webui: WebUI) -> 
     assert _IP_ORDER_DEFAULT_LABEL in body, "the rule-order help no longer states the verbatim order_0 default label"
 
 
+def test_dedup_and_reputation_help_state_the_direction_rule(webui: WebUI) -> None:
+    """De-Duplication and Reputation help state which directions an earlier list must block (#5119)."""
+    for path, text in (
+        (_IP_PAGE, "when an earlier one keeps it and blocks at least the same directions"),
+        ("/pfblockerng/pfblockerng_reputation.php", "in every direction the replaced addresses were blocked in"),
+    ):
+        resp = webui.get(path)
+        assert resp.status_code == 200, f"{path}: expected HTTP 200, actual {resp.status_code}"
+        assert text in resp.text, f"{path}: expected the help to hold {text!r}, actual: it does not"
+
+
 def test_ip_page_renders_v6_suppression_section(webui: WebUI) -> None:
     """The IP page renders the new IPv6 Suppression section (ADR-53 Phase 6).
 
