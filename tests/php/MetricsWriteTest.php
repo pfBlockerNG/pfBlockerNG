@@ -608,6 +608,61 @@ final class MetricsWriteTest extends TestCase
 		$this->assertSame([2, 2], $logged(), 're-enabling must log the outage that is still there, actual ' . json_encode($logged()));
 	}
 
+	// Scenario: disable runs from the snapshot open, after the read has started and before the ceiling marker is touched.
+	// Re-enabling while the table is still past the ceiling logs that outage again.
+	public function testADisableDuringTheDetailReadLogsTheOutageAgainAfterReEnable(): void
+	{
+		$dir = "{$this->root}/export";
+		mkdir($dir);
+		$this->enableExport($dir);
+		$this->resolverDetailRows(self::DETAIL_CEILING + 1);
+		$needle = "dns_metric_queries in {$GLOBALS['pfb']['dnsbl_resolver']} has more than " . self::DETAIL_CEILING . ' rows';
+		$open = function (string $path) use ($dir): SQLite3 {
+			pfb_metrics_configure_cron(FALSE, $dir);
+			return new SQLite3($path, SQLITE3_OPEN_READONLY);
+		};
+
+		pfb_metrics_sqlite_snapshot($GLOBALS['pfb']['dnsbl_resolver'],
+			'SELECT totalqueries, queries FROM resolver WHERE row = 0',
+			'dns_metric_queries', 'SELECT * FROM dns_metric_queries', $open);
+		$markers = glob("{$GLOBALS['pfb']['metrics_detail_capped']}*") ?: [];
+		$this->assertSame(1, $this->logCount($needle), 'after the racing read: expected 1 ceiling log, actual ' . $this->logCount($needle) . ' markers ' . json_encode($markers));
+
+		$this->enableExport($dir);
+		$this->assertTrue(pfb_metrics_write($dir));
+		$this->assertSame(2, $this->logCount($needle), 'after re-enable + write: expected 2 ceiling logs, actual ' . $this->logCount($needle) . ' markers ' . json_encode($markers));
+	}
+
+	// Scenario: the once-only ceiling line tells the operator what empties the detail table.
+	public function testTheCeilingLogSaysClearingDnsblStatisticsEmptiesTheTable(): void
+	{
+		$this->resolverDetailRows(self::DETAIL_CEILING + 1);
+		$needle = "dns_metric_queries in {$GLOBALS['pfb']['dnsbl_resolver']} has more than " . self::DETAIL_CEILING . ' rows';
+		$remedy = 'clearing the DNSBL statistics empties the table';
+
+		pfb_metrics_collect();
+		$log = is_file($GLOBALS['pfb']['errlog']) ? (string) file_get_contents($GLOBALS['pfb']['errlog']) : '';
+		$this->assertStringContainsString($needle, $log, "expected a ceiling line, actual log {$log}");
+		$this->assertStringContainsString($remedy, $log, "expected the ceiling log to say {$remedy}, actual log {$log}");
+	}
+
+	// Scenario: disable removes the per-table ceiling markers and leaves a neighbouring file whose name only shares the prefix.
+	public function testDisableRemovesCeilingMarkersAndLeavesAPrefixSibling(): void
+	{
+		$dir = "{$this->root}/export";
+		mkdir($dir);
+		$base = $GLOBALS['pfb']['metrics_detail_capped'];
+		$sibling = $base . 'X';
+		$marker = $base . '.dns_metric_queries';
+		touch($sibling);
+		touch($marker);
+
+		pfb_metrics_configure_cron(FALSE, $dir);
+
+		$this->assertFileDoesNotExist($marker, "expected {$marker} removed by disable");
+		$this->assertFileExists($sibling, "expected prefix sibling {$sibling} to survive disable");
+	}
+
 	public function testMalformedDetailTableIsNotTreatedAsALegacyDatabase(): void
 	{
 		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [

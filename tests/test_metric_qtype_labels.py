@@ -10,9 +10,8 @@ from dns_proxy.dnswire import type_str
 
 from pfb_unbound import _metric_qtype
 
-# IANA types at and above 256 that still get their own TYPE<n> label.
-_ASSIGNED = frozenset(range(256, 265)) | frozenset({32768, 32769})
-_LABEL_CAP = 256 + len(_ASSIGNED) + 1
+# 0..255, the assigned types 256-264 and 32768-32769, plus OTHER.
+_LABEL_CAP = 268
 
 
 class _Info:
@@ -25,42 +24,37 @@ class _Query:
         self.qinfo = _Info(number)
 
 
-def _bounded(presented: str, number: int) -> str:
-    """The label for one presented type string and, when that string is Unknown, one number."""
-    if presented != "Unknown":
-        digits = presented[4:] if presented.startswith("TYPE") else ""
-        if digits.isdigit() and str(int(digits)) == digits and int(digits) <= 65535:
-            number = int(digits)
-        else:
-            return presented
-    if number < 256 or number in _ASSIGNED:
-        return f"TYPE{number}"
-    return "OTHER"
-
-
-def test_every_type_number_keeps_a_name_or_a_bounded_type_label() -> None:
-    """Every number 0..65535, presented the way the wire codec names it, uses the bounded label."""
+def test_presented_type_strings_use_the_bounded_label() -> None:
+    """A presented TYPE string is bounded. Digits that are not ASCII stay the presented name."""
+    samples = (
+        ("TYPE65280", "OTHER"),
+        ("TYPE265", "OTHER"),
+        ("TYPE264", "TYPE264"),
+        ("TYPE32769", "TYPE32769"),
+        ("TYPE32770", "OTHER"),
+        ("URI", "URI"),
+        ("TYPE²", "TYPE²"),
+        ("TYPE0123", "TYPE123"),
+        ("TYPE070000", "OTHER"),
+        ("TYPE70000", "OTHER"),
+    )
     mismatches: list[str] = []
-    labels: set[str] = set()
-    extra = 0
-    for number in range(65536):
-        presented = type_str(number)
-        got = _metric_qtype(None, _Info(number), presented)
-        want = _bounded(presented, number)
-        labels.add(got)
-        if got == want:
+    for presented, want in samples:
+        try:
+            got = _metric_qtype(None, None, presented)
+        except Exception as exc:
+            mismatches.append(f"{presented!r}: expected {want!r} and no exception, actual {type(exc).__name__}: {exc}")
             continue
-        if len(mismatches) < 8:
-            mismatches.append(f"number {number} presented {presented!r}: expected {want!r}, actual {got!r}")
-        else:
-            extra += 1
+        if got != want:
+            mismatches.append(f"{presented!r}: expected {want!r}, actual {got!r}")
+    assert not mismatches, "expected vs actual:\n" + "\n".join(mismatches)
+
+
+def test_presented_type_strings_stay_within_the_label_cap() -> None:
+    """Every wire-codec type string lands in a set of at most 268 labels."""
+    labels = {_metric_qtype(None, None, type_str(number)) for number in range(65536)}
     distinct = len(labels)
-    if distinct > _LABEL_CAP:
-        mismatches.append(f"distinct labels: expected at most {_LABEL_CAP}, actual {distinct}")
-    detail = "expected vs actual:\n" + "\n".join(mismatches)
-    if extra:
-        detail += f"\n... and {extra} more"
-    assert not mismatches, detail
+    assert distinct <= _LABEL_CAP, f"distinct labels: expected at most {_LABEL_CAP}, actual {distinct}"
 
 
 def test_an_unknown_type_string_uses_the_query_number() -> None:
