@@ -46,12 +46,22 @@ const (
 // NoProbe is the content argument of ParseIPFeed when there was nothing to count: no file to probe, or one of zero bytes.
 const NoProbe = -1
 
+// Reading is what a feed's lines with content gave the parser, before any rule takes an entry away (issue #5126).
+type Reading struct {
+	Unread int  // lines that are no comment and gave no entry
+	Valid  bool // an entry was read, kept or left out by Suppression or another setting
+}
+
+// NoUsableEntry reports a feed that has content, of which the parser could read none.
+func (r Reading) NoUsableEntry() bool { return r.Unread > 0 && !r.Valid }
+
 // IPFeed is what the IP loop keeps of one feed: the entry count, the failed lines, whether Suppression dropped valid IPv6
 // entries and the placeholder written instead of an empty result ("" for none).
 type IPFeed struct {
 	Entries, ParseFail int
 	Suppressed         bool
 	Placeholder        string
+	Reading
 }
 
 // ParseIPFeed is pfb_ip_parse_feed() and the empty-feed block after it, over the whole feed r: every entry goes to out, one
@@ -68,9 +78,12 @@ func ParseIPFeed(r io.Reader, cfg IPConfig, ph string, content int, out io.Write
 	var feed IPFeed
 	lineNo := 0
 	w := bufio.NewWriter(out)
-	err := eachLine(r, func(line string, overlong, _ bool) error {
+	err := eachLine(r, func(line string, overlong, content bool) error {
 		lineNo++
 		if overlong {
+			if content {
+				feed.Unread++
+			}
 			feed.ParseFail++
 			sink.fail(FailRecord{LineNo: lineNo, Line: "line over 1 MiB", Raw: "line over 1 MiB"})
 			return nil
@@ -82,6 +95,15 @@ func ParseIPFeed(r io.Reader, cfg IPConfig, ph string, content int, out io.Write
 				return err
 			}
 			feed.Entries++
+		}
+		switch {
+		case feed.Valid:
+		case len(l.Entries) > 0 || l.Suppressed:
+			feed.Valid = true
+		case isContentLine(line) && !isBlankOrComment(line):
+			if feed.Valid = leftOutIP(line, cfg); !feed.Valid {
+				feed.Unread++
+			}
 		}
 		feed.Suppressed = feed.Suppressed || l.Suppressed
 		feed.ParseFail += l.ParseFail
@@ -111,6 +133,17 @@ func ParseIPFeed(r io.Reader, cfg IPConfig, ph string, content int, out io.Write
 		w.WriteByte('\n')
 	}
 	return feed, w.Flush()
+}
+
+// leftOutIP reports whether line, which gave no entry, holds one that Suppression or the list's family leaves out.
+func leftOutIP(line string, cfg IPConfig) bool {
+	cfg.Suppression = false
+	for _, cfg.VType = range []string{"_v4", "_v6"} {
+		if len(ParseIPLine(line, cfg).Entries) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // CountContent is the empty-feed probe, pfb_ip_feed_content_count() behind the old path's file_exists() and filesize() > 0 gate:
@@ -162,6 +195,7 @@ type DNSBLFeed struct {
 	UpdateIP      bool
 	SchemeSkipped int
 	Stopped       bool
+	Reading
 }
 
 var errFeedEnd = errors.New("end of feed")
@@ -250,9 +284,12 @@ func ParseDNSBLFeed(r io.Reader, cfg DNSBLConfig, out io.Writer, sink Sink) (DNS
 			*dst = append(*dst, ip)
 		}
 	}
-	err := eachLine(r, func(line string, overlong, _ bool) error {
+	err := eachLine(r, func(line string, overlong, content bool) error {
 		lineNo++
 		if overlong {
+			if content {
+				feed.Unread++
+			}
 			sink.fail(FailRecord{LineNo: lineNo, Line: "line over 1 MiB", Raw: "line over 1 MiB"})
 			return nil
 		}
@@ -263,6 +300,14 @@ func ParseDNSBLFeed(r io.Reader, cfg DNSBLConfig, out io.Writer, sink Sink) (DNS
 		if l.Stop {
 			feed.Stopped = true
 			return errFeedEnd
+		}
+		switch {
+		case l.Unread:
+			if isContentLine(stripBOM(line)) {
+				feed.Unread++
+			}
+		case l.Address || len(l.Rows) > 0:
+			feed.Valid = true
 		}
 		for _, f := range l.Fail {
 			sink.fail(FailRecord{LineNo: lineNo, Line: f, Raw: rawLine(line)})

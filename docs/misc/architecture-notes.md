@@ -2015,8 +2015,8 @@ implementation (`logFiltered` in `go/pfb_core/crowdsec/log.go`).
 ## Feed content-sanity scan (ADR-49)
 
 **The scan is opt-in and its registered default is OFF.** `gen/pfb_feed_sanity` (a `PfbToggle`,
-default `''` ⇒ `Off`) gates the feed scan, there is no GUI checkbox, and on a default install no feed gets a content
-verdict. The TOP1M candidate check consults the same scanner unconditionally. Turning the flag on is a deliberate
+default `''` ⇒ `Off`) gates the feed scan, there is no GUI checkbox, and on a default install no download is refused for
+its text before the parse. The TOP1M candidate check consults the same scanner unconditionally. Turning the flag on is a deliberate
 operator choice; the default is an ADR-28 convention-2 decision (an off install pays no cost).
 
 Core runs the scanner (`go/pfb_core/feedfetch/sanity.go`, ported from PHP's `pfb_text_sanity()`): on a text or HTML
@@ -2026,6 +2026,13 @@ compressed-inner and ZIP inner-content MIME checks), that gate keeps its own rea
 archives that publish something other than a text list (GeoIP, ASN, TOP1M, Blacklist category trees), which keep their
 own validation, and a ZIP workbook, whose list is the addresses of its shared strings and which already refuses an
 addressless workbook (issue #2682).
+
+**The parse has a verdict of its own, whatever the flag says** (issue #5126): a feed with content lines of which none is
+an entry fails at `parse` with `no_usable_entry` (`feedparse.Reading`). It is judged on what the group's list script
+leaves, so a script may turn a web page into a list. Comments, blank lines and a script that returns nothing are no
+content, and an entry that Suppression, DNSBL IP or the other address family leaves out still counts as read. Like any
+failed parse it publishes nothing of the run: the last list, download and validators stay, so the next Update asks for
+the list again. One entry is enough to pass, so a page that holds a bare address or domain is still taken as a list.
 
 ## Change detection / content hashing (ADR-42)
 
