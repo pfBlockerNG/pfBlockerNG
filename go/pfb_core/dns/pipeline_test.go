@@ -29,7 +29,7 @@ var streamKinds = []streamKind{
 
 // pipelineDepth is how many queries one TCP or DoT connection has in flight at once; the next one is not read
 // until one of them is answered.
-const pipelineDepth = 4
+const pipelineDepth = 32
 
 func queryID(wire []byte) uint16 { return binary.BigEndian.Uint16(wire) }
 
@@ -64,7 +64,7 @@ func TestAQueryBehindASlowOneIsAnsweredFirst(t *testing.T) {
 
 // A connection has pipelineDepth queries in flight; the ones behind them stay unread (TCP's flow control pushes back)
 // until one is answered, and none is dropped.
-func TestAConnectionHasAtMostFourQueriesInFlightAndReadsOnWhenOneFinishes(t *testing.T) {
+func TestAConnectionHasAtMostPipelineDepthQueriesInFlightAndReadsOnWhenOneFinishes(t *testing.T) {
 	const total = pipelineDepth + 3
 	for _, k := range streamKinds {
 		t.Run(k.name, func(t *testing.T) {

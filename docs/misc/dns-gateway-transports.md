@@ -114,7 +114,7 @@ directory is a separate hardening and is not part of this change.
 
 | Transport | Flags (fields of Core's configuration) | Socket | TLS | Cap |
 |---|---|---|---|---|
-| DoT | `--dot-listen`, `--dot-listen-853` (repeatable), `--dot-port` (853) | TCP | 1.2+ | 128 connections, shared with plain TCP, checked at accept before the handshake; handshake 10 s; 4 queries in flight per connection |
+| DoT | `--dot-listen`, `--dot-listen-853` (repeatable), `--dot-port` (853) | TCP | 1.2+ | 128 connections, shared with plain TCP, checked at accept before the handshake; handshake 10 s; 32 queries in flight per connection, those above 4 within a budget of 256 shared with plain TCP (over it: the connection waits) |
 | DoH | `--doh-listen` (repeatable), `--doh-listen-443` (repeatable), `--doh-port` (4443), `--doh-trusted` (repeatable) | TCP, HTTP/1.1 and HTTP/2 (ALPN `h2`, `http/1.1`) | 1.2+ | 128 connections of their own, closed at accept; read-header 10 s, idle 30 s, 100 streams per connection; 512 queries in flight, shared with DoQ and apart from UDP's (over it: 503 with `Retry-After: 1`) |
 | DoQ | `--doq-listen`, `--doq-listen-853` (repeatable), `--doq-port` (853) | UDP, ALPN `doq` | 1.3 | 128 connections of their own, admitted before the handshake (the 129th, and an address the ACL denies, are refused with `CONNECTION_REFUSED`); 100 streams, idle `max(30 s, 2*timeout+grace)` (the query budget, so an in-flight query is not cut off) and no keepalive; receive window one message (65535 bytes) per stream and 100 messages per connection; 512 queries in flight, shared with DoH (over it: SERVFAIL on the stream) |
 
@@ -139,16 +139,16 @@ DoH and DoQ ports are their own, so nothing collides with the plain DNS listener
 
 The caps in the table are global. On top of them one client address may hold at most half of each shared budget, so that
 one host cannot fill it: 256 of the 512 UDP queries in flight, 256 of the 512 DoH and DoQ queries in flight (one share for
-both transports together), 64 of the 128 TCP and DoT connections (plain TCP and DoT count together), 64 of the 128 DoH
-connections and 64 of the 128 DoQ connections. The share is counted per full address, never per prefix: a pfSense LAN is
+both transports together), 128 of the 256 TCP and DoT queries above their connection's own 4, 64 of the 128 TCP and DoT
+connections (plain TCP and DoT count together in both), 64 of the 128 DoH connections and 64 of the 128 DoQ connections. The share is counted per full address, never per prefix: a pfSense LAN is
 normally one /64, and prefix keying would make every IPv6 host on it share one share. For DoH behind a trusted front end the
 address of a query is the client the front end names, not the front end; the front end's own connections, which carry many
 clients, hold no connection share (a peer in `--doh-trusted` is exempt, an address that is not in it is not, whatever
 header it sends). DoQ has no front end: its client is the QUIC peer, so it has no exemption.
 
 A query over its address's share is refused as one over the global cap is (UDP: dropped; DoH: 503 with `Retry-After: 1`;
-DoQ: SERVFAIL on the stream); a connection over it is refused as one over the global cap is (TCP, DoT and DoH: closed at
-accept; DoQ: `CONNECTION_REFUSED` before the handshake). Nothing already accepted is ever evicted to
+DoQ: SERVFAIL on the stream; TCP and DoT: not refused, the connection waits, see below); a connection over it is refused
+as one over the global cap is (TCP, DoT and DoH: closed at accept; DoQ: `CONNECTION_REFUSED` before the handshake). Nothing already accepted is ever evicted to
 make room: a newcomer is refused, queries that were accepted are answered. The first refusal of a burst is logged
 (`client address limit of N <what> reached`, without the address) and the log re-arms once nothing is held.
 
@@ -158,16 +158,22 @@ others' accepted queries are not displaced, but new ones from everyone are refus
 
 ## TCP and DoT connections
 
-One connection carries up to 4 queries at once (RFC 7766 6.2.1.1: a server SHOULD process them concurrently and MAY
+One connection carries up to 32 queries at once (RFC 7766 6.2.1.1: a server SHOULD process them concurrently and MAY
 answer out of order). Each is decided and forwarded on its own and its reply is written when it is ready, so replies
-can come in another order than the queries. At 4 the connection is not read until one query is answered: TCP's flow
+can come in another order than the queries. At 32 the connection is not read until one query is answered: TCP's flow
 control pushes back, and nothing already accepted is dropped.
+
+4 of the 32 are the connection's own. The ones above them come out of a budget of 256 that all TCP and DoT connections
+share, so that 128 connections hold at most 128 * 4 + 256 = 768 queries in flight and not 4096. When the budget, or the
+client address's share of it, is used up, a connection that has 4 queries in flight waits until one of its own is
+answered. Nothing is refused and nothing is logged. A client that sends everything on one connection, as a DoT stub
+resolver does, therefore needs 32 slow names at once, not 4, to hold up its other queries (issue #5174).
 
 Unbound is asked over UDP first, as for a DoH or DoQ client: a PROXYv2 header for UDP naming the client, one datagram
 exchange. Unbound counts every TCP connection against its few TCP slots (`incoming-num-tcp`, 10 per thread by default
 in pfSense), so clients that ask small names open none. Only a reply with TC set is asked again over TCP, on one of the
-connection's own Unbound TCP connections: opened behind a TCP PROXYv2 header naming the same client, kept for that
-client's next truncated answer, used for one exchange at a time; a connection that fails or times out is closed and
+connection's own Unbound TCP connections, at most 4 of them (further retries wait for one): opened behind a TCP PROXYv2
+header naming the same client, kept for that client's next truncated answer, used for one exchange at a time; a connection that fails or times out is closed and
 never reused. The client gets the whole TCP answer. The one consequence: a client that a custom `allow_cookie` ACL
 covers (the pfSense GUI does not offer it) is refused over UDP, where a native Unbound would answer it over TCP. DoH and
 DoQ clients already behave this way.
@@ -176,7 +182,7 @@ A client that closes its sending side between two frames (a FIN, or a TLS close_
 queries it sent are decided and answered, then the connection is closed. A read that hits the idle timeout does the same:
 a query still in flight runs to its own budget and is answered, then the connection is closed; with nothing in flight the
 connection is closed at once. Any other end of the client's stream (a reset, an end inside a frame) and a reply that
-cannot be written abandon what is in flight and free the slot. A connection at its 4 queries is not read, so it learns of
+cannot be written abandon what is in flight and free the slot. A connection at its limit is not read, so it learns of
 such an end when one of them finishes (at most one whole-query limit).
 
 A DoT connection ends with a TLS close_notify (RFC 8446 6.1) whatever ends it: the idle timeout, a failed write, or

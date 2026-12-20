@@ -332,7 +332,7 @@ func (g *gateway) handshakeTLS(tc *tls.Conn) bool {
 // serveConn answers one client connection: up to connPipeline queries at once, each reply written when it is ready
 // (RFC 7766 6.2.1.1). Unbound is asked over UDP, as a DoH or DoQ client's query is; a truncated reply is asked again
 // over the connection's own Unbound TCP connections. At the limit the connection is not read until a query is
-// answered. A client that closes its sending side between frames still gets its answers before the connection is
+// answered; nor is it when a query above connOwn finds the budget such queries share used up. A client that closes its sending side between frames still gets its answers before the connection is
 // closed, and so does one whose next read hits the idle timeout while a query is still running. Any other read
 // error, a timeout with nothing running, or a reply that cannot be written, abandons what is in flight. The slot
 // was taken at accept, so the TLS handshake (bounded by g.handshake) happens inside it.
@@ -386,6 +386,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 		wmu      sync.Mutex // frames are written one at a time, each by one Write
 		broken   bool       // a reply could not be written; guarded by wmu
 		slots    = make(chan struct{}, connPipeline)
+		finished = make(chan struct{}, 1) // a query has given its slot back since this was last read
 	)
 	defer func() { // the handlers end before the stream closes: a Close during a Write sends no close_notify
 		cancel()
@@ -425,10 +426,29 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 		case discard:
 			<-slots
 		case toDecider:
+			extra := false
+			for len(slots) > connOwn && !extra { // this query's slot included
+				if extra = g.takeTCPExtra(src.Addr()); !extra {
+					select {
+					case <-finished:
+					case <-ctx.Done():
+						return
+					}
+				}
+			}
 			handlers.Add(1)
 			go func() {
 				defer handlers.Done()
-				defer func() { <-slots }()
+				defer func() {
+					if extra {
+						g.releaseTCPExtra(src.Addr())
+					}
+					<-slots
+					select {
+					case finished <- struct{}{}:
+					default:
+					}
+				}()
 				if reply := g.resolve(ctx, src.Addr(), listener.Addr(), transport, wire, fwd); reply != nil {
 					write(reply)
 				}

@@ -275,19 +275,28 @@ func (t *tcpUpstream) close() {
 }
 
 // tcpPool is the upstream TCP connections of one client connection, for the answers Unbound truncates over UDP:
-// single-flight tcpUpstreams, one taken per retry and put back after it. At most connPipeline retries are in flight, so
-// the pool never holds more. It dials nothing until the first truncated or oversized answer.
+// single-flight tcpUpstreams, one taken per retry and put back after it. Unbound has few TCP slots, so at most connOwn
+// retries are in flight, the others wait, and the pool never holds more. It dials nothing until the first truncated or oversized answer.
 type tcpPool struct {
 	u      *upstream
 	header []byte
+	slots  chan struct{}
 	mu     sync.Mutex
 	idle   []*tcpUpstream
 }
 
-func (u *upstream) newPool(header []byte) *tcpPool { return &tcpPool{u: u, header: header} }
+func (u *upstream) newPool(header []byte) *tcpPool {
+	return &tcpPool{u: u, header: header, slots: make(chan struct{}, connOwn)}
+}
 
 // exchange sends wire on an idle connection, or on a new one. A connection that failed is closed and not put back.
 func (p *tcpPool) exchange(ctx context.Context, wire []byte) []byte {
+	select {
+	case p.slots <- struct{}{}:
+		defer func() { <-p.slots }()
+	case <-ctx.Done():
+		return nil
+	}
 	var t *tcpUpstream
 	p.mu.Lock()
 	if n := len(p.idle); n > 0 {
