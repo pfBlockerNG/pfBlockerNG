@@ -3,6 +3,7 @@ package eventlog
 import (
 	"bufio"
 	"cmp"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"math"
@@ -22,7 +23,19 @@ type index struct {
 	native  *table                     // those of every action
 	et      *table                     // the ET IQRisk categories
 	country func() *table              // the countries' lists, read at their first use: only a continent's rule needs them
+	groups  map[string]group           // by alias, as the rules have it: the feeds' lists it was made from
 }
+
+// group is the lists of one group of feeds: their numbers in table, which its own class chose and not the rule's action, as the
+// administrator's own rules may do anything with an alias.
+type group struct {
+	table *table
+	lists []uint32 // sorted, never empty
+}
+
+// groupsFile, beside the list folders, is what each alias of a group was made from, as the Update that published the lists wrote it
+// (update.IPSets): {"pfB_A_v4": ["deny/A1_v4"]}. An alias that is not there is of no group: a continent's, DNSBLIP's or a combined list's.
+const groupsFile = "ip_lists.groups"
 
 // table is the entries of some lists, in the lists' order. An IPv4 entry takes 8 bytes and an IPv6 one 20; a prefix trie (bart) took
 // eight times the memory.
@@ -56,7 +69,7 @@ func loadIndex(dbDir, ccDir string, logf func(string, ...any)) *index {
 		}
 		return read(nil, dirs...)
 	}
-	return &index{
+	x := &index{
 		classes: map[firewall.Action]*table{
 			firewall.Block:  in("deny"),
 			firewall.Permit: in("permit"),
@@ -65,7 +78,41 @@ func loadIndex(dbDir, ccDir string, logf func(string, ...any)) *index {
 		native:  in("native"),
 		et:      in("ET"),
 		country: sync.OnceValue(func() *table { return read(noCountry, ccDir) }),
+		groups:  map[string]group{},
 	}
+	if err := x.readGroups(filepath.Join(dbDir, groupsFile)); err != nil && !errors.Is(err, fs.ErrNotExist) { // an earlier Core wrote none
+		logf("the groups of the firewall events' lists cannot be read: %v", err)
+	}
+	return x
+}
+
+// readGroups reads the groups' lists from path; one that was not read itself is left out.
+func (x *index) readGroups(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var aliases map[string][]string
+	if err := json.Unmarshal(b, &aliases); err != nil {
+		return err
+	}
+	folders := map[string]*table{"deny": x.classes[firewall.Block], "permit": x.classes[firewall.Permit], "match": x.classes[firewall.Match], "native": x.native}
+	for alias, lists := range aliases {
+		var g group
+		for _, l := range lists { // all of one folder
+			folder, name, _ := strings.Cut(l, "/")
+			if t := folders[folder]; t != nil {
+				if i := slices.Index(t.names, name); i >= 0 {
+					g.table, g.lists = t, append(g.lists, uint32(i))
+				}
+			}
+		}
+		if g.table != nil {
+			slices.Sort(g.lists)
+			x.groups[alias] = g
+		}
+	}
+	return nil
 }
 
 // noCountry is whether a list of the country folder is a continent's or a group's, which holds its countries' entries again.
@@ -170,47 +217,73 @@ func key4(a netip.Addr) uint64 {
 	return uint64(b[0])<<56 | uint64(b[1])<<48 | uint64(b[2])<<40 | uint64(b[3])<<32
 }
 
+// The lookups below take the numbers of the lists to look in, sorted; nil: all.
+
+// find is the list that holds addr, and its entry: the one exact names, else the one network does; "" for both when there is none.
+func (t *table) find(addr netip.Addr, only []uint32) (name, entry string) {
+	if name = t.exact(addr, only); name != "" {
+		return name, addr.String()
+	}
+	return t.network(addr, only)
+}
+
 // exact is the last list that holds addr itself, "" when none does.
-func (t *table) exact(addr netip.Addr) string {
-	if _, last, ok := t.holders(addr, addr.BitLen()+1); ok {
+func (t *table) exact(addr netip.Addr, only []uint32) string {
+	if _, last, ok := t.holders(addr, addr.BitLen()+1, only); ok {
 		return t.names[last]
 	}
 	return ""
 }
 
 // network is the first list with a network that holds addr, and that network: the widest of them when the list has more.
-func (t *table) network(addr netip.Addr) (name string, entry netip.Prefix) {
+func (t *table) network(addr netip.Addr, only []uint32) (name, entry string) {
 	found := uint32(len(t.names))
+	var widest netip.Prefix
 	for bits := range addr.BitLen() + 1 {
 		p := netip.PrefixFrom(addr, bits).Masked()
-		if first, _, ok := t.holders(p.Addr(), bits); ok && first < found {
-			found, entry = first, p
+		if first, _, ok := t.holders(p.Addr(), bits, only); ok && first < found {
+			found, widest = first, p
 		}
 	}
-	if !entry.IsValid() {
-		return "", entry
+	if !widest.IsValid() {
+		return "", ""
 	}
-	return t.names[found], entry
+	return t.names[found], widest.String()
 }
 
 // holders are the first and the last list with the entry addr among those of the length bits.
-func (t *table) holders(addr netip.Addr, bits int) (first, last uint32, ok bool) {
+func (t *table) holders(addr netip.Addr, bits int, only []uint32) (first, last uint32, ok bool) {
 	if addr.Is4() {
 		entries, key := t.v4[bits], key4(addr)
 		i, _ := slices.BinarySearch(entries, key)
 		j, _ := slices.BinarySearch(entries, key|math.MaxUint32)
-		if i == j {
-			return 0, 0, false
-		}
-		return uint32(entries[i]), uint32(entries[j-1]), true
+		return ends(entries[i:j], only, func(e uint64) uint32 { return uint32(e) })
 	}
 	entries, key := t.v6[bits], addr.As16()
 	i, _ := slices.BinarySearchFunc(entries, entry6{key, 0}, compare6)
 	j, _ := slices.BinarySearchFunc(entries, entry6{key, ^uint32(0)}, compare6)
-	if i == j {
+	return ends(entries[i:j], only, func(e entry6) uint32 { return e.list })
+}
+
+// ends are the first and the last list of entries, which are in the lists' order, that is one of only.
+func ends[E any](entries []E, only []uint32, list func(E) uint32) (first, last uint32, ok bool) {
+	in := func(e E) bool {
+		if only == nil {
+			return true
+		}
+		_, ok := slices.BinarySearch(only, list(e))
+		return ok
+	}
+	for len(entries) > 0 && !in(entries[0]) {
+		entries = entries[1:]
+	}
+	if len(entries) == 0 {
 		return 0, 0, false
 	}
-	return entries[i].list, entries[j-1].list, true
+	for !in(entries[len(entries)-1]) {
+		entries = entries[:len(entries)-1]
+	}
+	return list(entries[0]), list(entries[len(entries)-1]), true
 }
 
 // continents are the GeoIP lists, whose rows name the country's list instead; pfB_PS is none of them, as it never was.
@@ -221,33 +294,39 @@ func ofContinent(list string) bool {
 	return slices.Contains(continents, strings.TrimSuffix(strings.TrimSuffix(list, "_v4"), "_v6"))
 }
 
-// attribute is the feed, and the entry of it, that made a rule of list act on addr, or Unknown for both. As the log has always
-// named them: the last list that holds the address itself, else the first one with a network around it, of which the widest is named; a
-// /32 or /128 is a network. A feed whose name holds etHeader names the ET IQRisk category of the address, when it has one.
+// attribute is the feed, and the entry of it, that made a rule of list act on addr, or Unknown for both. A feed whose name holds
+// etHeader names the ET IQRisk category of the address, when it has one.
 func (x *index) attribute(action firewall.Action, list, etHeader string, addr netip.Addr) (feed, entry string) {
-	t := x.classes[action]
-	if feed = cmp.Or(x.native.exact(addr), t.exact(addr)); feed != "" {
-		entry = addr.String()
-	} else {
-		var name string
-		var network netip.Prefix
-		if ofContinent(list) {
-			name, network = x.country().network(addr)
-		} else if name, network = t.network(addr); name == "" {
-			name, network = x.native.network(addr)
-		}
-		if name == "" {
-			return unknown, unknown
-		}
-		feed, entry = name, network.String()
+	feed, entry = x.find(action, list, addr)
+	if feed == "" {
+		return unknown, unknown
 	}
 	if etHeader != "" && strings.Contains(feed, etHeader) {
-		if category := x.et.exact(addr); category != "" {
-			return etHeader + ":" + category, addr.String()
-		}
-		if category, network := x.et.network(addr); category != "" {
-			return etHeader + ":" + category, network.String()
+		if category, held := x.et.find(addr, nil); category != "" {
+			return etHeader + ":" + category, held
 		}
 	}
 	return feed, entry
+}
+
+// find is the feed's list that holds addr for a rule of list, and its entry, "" for both when none does. The lists of the rule's own
+// group go first (#5133). Else, as the log has always named them, it is of all lists of the action the last that holds the address
+// itself, else the first one with a network around it, of which the widest is named; a /32 or /128 is a network.
+func (x *index) find(action firewall.Action, list string, addr netip.Addr) (feed, entry string) {
+	if g, ok := x.groups[list]; ok {
+		if feed, entry = g.table.find(addr, g.lists); feed != "" {
+			return feed, entry
+		}
+	}
+	t := x.classes[action]
+	if feed = cmp.Or(x.native.exact(addr, nil), t.exact(addr, nil)); feed != "" {
+		return feed, addr.String()
+	}
+	if ofContinent(list) {
+		return x.country().network(addr, nil)
+	}
+	if feed, entry = t.network(addr, nil); feed != "" {
+		return feed, entry
+	}
+	return x.native.network(addr, nil)
 }
