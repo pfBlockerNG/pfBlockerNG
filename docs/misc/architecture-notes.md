@@ -1369,7 +1369,8 @@ pick action icons. The page asks Core (`CheckListed`) about the rows of a Block,
 calls of up to 2000, elsewhere (Unified, no limit) about each row it has not asked about yet, and greps the
 alias tables only for addresses that moved. After each Update's IP sets Core writes `ip_lists.xxhash128`
 beside the deny, permit, match and native folders: the xxh128 of each list's class, name and xxh128 in that
-order, rewritten (rename-atomic) only when a list changed; the event log reads the lists again when that
+order, and that of `ip_lists.groups` (the lists behind each group's alias, issue #5133), rewritten
+(rename-atomic) only when one of them changed; the event log reads the lists again when that
 file was replaced. Full model, cost table, IP ordering constraints (the IP filter gate
 matches *corrected* fields and cannot be hoisted), and the day-to-day variability mechanics:
 [`alerts-reports-pipeline.md`](alerts-reports-pipeline.md). Perf work: issue #809. The

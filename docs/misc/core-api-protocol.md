@@ -240,7 +240,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `ClearLog` | `requestId`, `type`, `folder`, `name` | `{"cleared": true}`: the file emptied (a log Core keeps open) or removed; `invalid_argument` for a type that is never cleared |
 | `SearchASN` | `term` | `{"asns": [...]}`: the first 20 lines of the ASN table (`--asn-table`) that hold `term`, ignoring case; `[]` without a table. Read-only (issue #4453) |
 | `GetGeoISOs` | none | `{"isos"}`: the GeoIP country folder's ISO list (`.geoip_isos`), as one comma-separated string; `""` before a conversion published one. Read-only (issue #4453) |
-| `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry"}]}`, in the order asked: `listed` when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. Read-only; `unavailable` in a Core without the event log (issue #4725) |
+| `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry"}]}`, in the order asked: `listed` when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does, the feeds of the group of `list` first, as [the event log](#the-event-log) looks for it. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. Read-only; `unavailable` in a Core without the event log (issue #4725) |
 | `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database as one text (`ASN:  AS64500 \| domain:  example.com \| name:  Example Inc. \|`); `""` for what they do not hold, and for a database that is not there. Read-only; only in a Core with `--db-dir` (issue #4724) |
 | `ListListScripts` | none | `{"scripts": [{"name", "builtin"}]}`: the list scripts Core keeps, the built-ins in its share (`builtin` true) first, then the admin's, each sorted by name; an admin script a built-in shadows is not listed. Read-only (issue #4454) |
 | `ReadListScript` | `name` | `{"name", "builtin", "content"}`: the script a feed's bare `name` finds; `not_found` for none. Read-only |
@@ -1721,6 +1721,13 @@ docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corp
 - **The feed and its entry** come from an index, in memory, of the lists in `--db-dir`. Core reads them again for the first event after the
   lists' digest there (`ip_lists.xxhash128`) was replaced, which an Update does as soon as they are published, and after each Update, for the
   countries' lists and the ET IQRisk categories. The address looked up is the one the rule matches its list against (`rule.side`).
+  The lists of the group whose rule matched are looked in first (issue #5133): the last that holds the address itself, else the first
+  with a network around it, of which the widest is named. Only when none of them holds it are all lists of the rule's action, and the native ones,
+  looked in, in the same order: by name, the lists that Core generates after the others. `ip_lists.groups` there says which lists each
+  group's alias was published from, as JSON:
+  `{"pfB_A_v4": ["deny/A1_v4", "deny/A_custom_v4"]}`. Each Update of scope `ip` or `both` writes it with the lists and the digest covers it, so a
+  feed that moved to another group counts from the next Update on. A continent, DNSBLIP and a combined list have no entry there, so all lists are
+  looked in for them; a continent's networks are still named by the country.
 - **The country and the AS** come from the databases in `--geoip-dir`, which stay open and are opened again when their file changes.
 - **The host's name** is looked up with at most 128 lookups at a time, 5 s each, and is kept for 24 hours (a failed lookup for 5 minutes). An event
   waits for its own host's name only, so rows can be out of order by those seconds. While 128 lookups run or 10000 events wait, a new

@@ -122,3 +122,99 @@ func TestALoggedRowIsCheckedAgainstTheListsOfNow(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#5133): the lists of the group whose rule matched are looked in first: for the address itself, then for a network around it.
+// Only when none of them holds it, or the alias is of no known group, all lists of the action are, as ever.
+func TestTheListsOfTheRulesGroupAreLookedInFirst(t *testing.T) {
+	dir := t.TempDir()
+	writeLists(t, dir, map[string][]string{
+		"deny/A1_v4.txt":            {"192.0.2.1", "192.0.2.3", "198.51.100.0/25", "203.0.113.0/24"},
+		"deny/A2_v4.txt":            {"192.0.2.1", "198.51.100.0/24", "203.0.112.0/20"},
+		"deny/B1_v4.txt":            {"192.0.2.1", "192.0.2.2", "198.51.100.7", "198.51.0.0/16"},
+		"deny/A1_v6.txt":            {"2001:db8::1", "2001:db8:1::/48"},
+		"deny/B1_v6.txt":            {"2001:db8::1", "2001:db8:1::1", "2001:db8::/32"},
+		"deny/ET_v4.txt":            {"192.0.2.20", "192.0.2.21"},
+		"deny/pfB_Europe_v4.txt":    {"203.0.113.0/24"},
+		"native/N1_v4.txt":          {"192.0.2.1", "192.0.2.2"},
+		"native/N2_v4.txt":          {"192.0.2.1"},
+		"match/M1_v4.txt":           {"192.0.2.1"},
+		"permit/P1_v4.txt":          {"192.0.2.40"},
+		"match/generated/M1_v4.txt": {"192.0.2.30"},
+		"ET/ET_Bot.txt":             {"192.0.2.20"},
+		"cc/GB_v4.txt":              {"203.0.113.0/24"},
+		"ip_lists.groups": {`{"pfB_A_v4": ["deny/A2_v4", "deny/A1_v4"], "pfB_A_v6": ["deny/A1_v6"], "pfB_B_v4": ["deny/B1_v4"], "pfB_N_v4": ["native/N1_v4"],
+			"pfB_M_v4": ["match/M1_v4"], "pfB_E_v4": ["deny/ET_v4"], "pfB_Gone_v4": ["deny/Gone_v4", "none/A1_v4", "A1_v4"], "pfB_Empty_v4": [], "pfB_Asia_v4": ["permit/P1_v4"]}`},
+	})
+	l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: t.Logf}}
+	x := l.index()
+	for _, c := range []struct {
+		what        string
+		action      firewall.Action
+		list, addr  string
+		feed, entry string
+	}{
+		{"the address, the last of the group's lists", firewall.Block, "pfB_A_v4", "192.0.2.1", "A2_v4", "192.0.2.1"},
+		{"the address, in one of the group's lists", firewall.Block, "pfB_A_v4", "192.0.2.3", "A1_v4", "192.0.2.3"},
+		{"the group's network, not another's address", firewall.Block, "pfB_A_v4", "198.51.100.7", "A1_v4", "198.51.100.0/25"},
+		{"the group's network, not another's wider one", firewall.Block, "pfB_A_v4", "198.51.100.200", "A2_v4", "198.51.100.0/24"},
+		{"the group's network, not an earlier list's of another group", firewall.Block, "pfB_B_v4", "198.51.100.200", "B1_v4", "198.51.0.0/16"},
+		{"the first of the group's lists with a network", firewall.Block, "pfB_A_v4", "203.0.113.5", "A1_v4", "203.0.113.0/24"},
+		{"IPv6, the address", firewall.Block, "pfB_A_v6", "2001:db8::1", "A1_v6", "2001:db8::1"},
+		{"IPv6, the group's network", firewall.Block, "pfB_A_v6", "2001:db8:1::1", "A1_v6", "2001:db8:1::/48"},
+		{"a native group, with a rule of an action", firewall.Permit, "pfB_N_v4", "192.0.2.1", "N1_v4", "192.0.2.1"},
+		{"a rule of another action on the group's alias", firewall.Permit, "pfB_A_v4", "192.0.2.3", "A1_v4", "192.0.2.3"},
+		{"a match group", firewall.Match, "pfB_M_v4", "192.0.2.1", "M1_v4", "192.0.2.1"},
+		{"a list of one name in the generated folder is not the group's", firewall.Match, "pfB_M_v4", "192.0.2.30", "M1_v4", "192.0.2.30"},
+		{"none of the group's lists", firewall.Block, "pfB_A_v4", "192.0.2.2", "N1_v4", "192.0.2.2"},
+		{"none of the group's lists, a network", firewall.Block, "pfB_A_v4", "198.51.7.7", "B1_v4", "198.51.0.0/16"},
+		{"no list at all", firewall.Block, "pfB_A_v4", "100.64.0.1", unknown, unknown},
+		{"a group whose lists are gone", firewall.Block, "pfB_Gone_v4", "192.0.2.1", "N2_v4", "192.0.2.1"},
+		{"a group without a list", firewall.Block, "pfB_Empty_v4", "192.0.2.1", "N2_v4", "192.0.2.1"},
+		{"a combined list", firewall.Block, "pfB_Deny_Aggregated_v4", "192.0.2.1", "N2_v4", "192.0.2.1"},
+		{"a group from before its name was reserved for a continent", firewall.Block, "pfB_Asia_v4", "192.0.2.40", "P1_v4", "192.0.2.40"},
+		{"none of that group's lists, but a country's", firewall.Block, "pfB_Asia_v4", "203.0.113.5", "GB_v4", "203.0.113.0/24"},
+		{"a continent", firewall.Block, "pfB_Europe_v4", "203.0.113.5", "GB_v4", "203.0.113.0/24"},
+		{"an ET IQRisk group's category", firewall.Block, "pfB_E_v4", "192.0.2.20", "ET_v4:ET_Bot", "192.0.2.20"},
+		{"an ET IQRisk group's address without a category", firewall.Block, "pfB_E_v4", "192.0.2.21", "ET_v4", "192.0.2.21"},
+	} {
+		addr := netip.MustParseAddr(c.addr)
+		if feed, entry := x.attribute(c.action, c.list, "ET_v4", addr); feed != c.feed || entry != c.entry {
+			t.Errorf("%s: %s %s is (%s, %s), want (%s, %s)", c.what, c.action, c.addr, feed, entry, c.feed, c.entry)
+		}
+		if c.feed == unknown {
+			continue
+		}
+		if got := l.Check(Logged{Action: c.action, List: c.list, Feed: c.feed, Entry: c.entry, Address: addr}); got != (Current{Listed: true}) {
+			t.Errorf("%s: checked as %+v, want it listed", c.what, got)
+		}
+		if strings.Contains(c.feed, ":") {
+			continue
+		}
+		// a row of a feed that is gone is now the feed's that attribute names
+		if got := l.Check(Logged{Action: c.action, List: c.list, Feed: "Was_v4", Entry: c.entry, Address: addr}); got != (Current{Feed: c.feed, Entry: c.entry}) {
+			t.Errorf("%s: a feed that is gone is checked as %+v, want (%s, %s)", c.what, got, c.feed, c.entry)
+		}
+	}
+}
+
+// WHEN the file of the groups' lists is missing, as with the lists of an earlier Core, or damaged THEN all lists are looked in, and
+// only the damage is logged.
+func TestWithoutTheGroupsListsAllListsAreLookedIn(t *testing.T) {
+	for name, text := range map[string]string{"missing": "", "damaged": `{"pfB_A_v4": ["deny/A1_v4"`} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeLists(t, dir, map[string][]string{"deny/A1_v4.txt": {"192.0.2.1"}, "deny/B1_v4.txt": {"192.0.2.1"}})
+			if text != "" {
+				writeLists(t, dir, map[string][]string{"ip_lists.groups": {text}})
+			}
+			logged := 0
+			l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: func(string, ...any) { logged++ }}}
+			if feed, _ := l.index().attribute(firewall.Block, "pfB_A_v4", "", netip.MustParseAddr("192.0.2.1")); feed != "B1_v4" {
+				t.Errorf("expected B1_v4, actual %s", feed)
+			}
+			if want := len(text) > 0; logged > 1 || (logged == 1) != want {
+				t.Errorf("expected a line logged: %t, actual %d", want, logged)
+			}
+		})
+	}
+}

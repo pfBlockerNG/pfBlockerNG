@@ -210,6 +210,12 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			return out, err
 		}
 	}
+	claims, heldIDs := claimIDs(groups)
+	if !in.DNSBLIPOnly { // which knows no group's lists
+		if err := s.writeListGroups(groups, claims); err != nil {
+			return out, err
+		}
+	}
 	if err := s.writeListsDigest(); err != nil {
 		return out, err
 	}
@@ -231,7 +237,6 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		}
 		return err
 	}
-	claims, heldIDs := claimIDs(groups)
 	for _, c := range claims {
 		g := groups[c.group]
 		switch {
@@ -586,9 +591,31 @@ func dnsblipClamped(text, kind string, ingest map[string]any) string {
 	return b.String()
 }
 
+// listGroupsFile, beside the list folders, holds the lists, as <class>/<name>, that each configured group's alias is published from:
+// a rule's alias leads Core's event log, which reads the file (eventlog's groupsFile), to the feeds of its group (issue #5133).
+const listGroupsFile = "ip_lists.groups"
+
+func (s IPSets) writeListGroups(groups []ipGroup, claims []claim) error {
+	aliases := map[string][]string{}
+	for _, c := range claims {
+		g := groups[c.group]
+		if g.generated || !c.ok || c.taken {
+			continue
+		}
+		for _, l := range g.lists {
+			aliases[c.set.Name] = append(aliases[c.set.Name], g.class+"/"+l.name)
+		}
+	}
+	b, err := json.Marshal(aliases)
+	if err != nil {
+		return err
+	}
+	return writeList(filepath.Join(filepath.Dir(s.Folders["deny"]), listGroupsFile), string(b))
+}
+
 // ListsDigestFile, beside the list folders, holds the lists' combined digest (issue #3977): the xxh128 of each list's class,
-// name and xxh128, in class and name order. Core's event log (#4724) reads the lists again when it moves; it stays, and the file is
-// not rewritten, while no list's content changed.
+// name and xxh128, in class and name order, and that of listGroupsFile. Core's event log (#4724) reads the lists again when it moves;
+// it stays, and the file is not rewritten, while no list's content and no group's lists changed.
 const ListsDigestFile = "ip_lists.xxhash128"
 
 func (s IPSets) writeListsDigest() error {
@@ -607,7 +634,13 @@ func (s IPSets) writeListsDigest() error {
 			fmt.Fprintf(&b, "%s/%s %s\n", class, filepath.Base(f), sum)
 		}
 	}
-	return writeList(filepath.Join(filepath.Dir(s.Folders["deny"]), ListsDigestFile), digest.Bytes([]byte(b.String())))
+	db := filepath.Dir(s.Folders["deny"])
+	groups, err := readList(filepath.Join(db, listGroupsFile)) // a dnsbl Update after an upgrade finds none
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(&b, "%s %s\n", listGroupsFile, digest.Bytes([]byte(groups)))
+	return writeList(filepath.Join(db, ListsDigestFile), digest.Bytes([]byte(b.String())))
 }
 
 func writeList(path, text string) error {
