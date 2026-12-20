@@ -223,7 +223,7 @@ func (h *pfbDNS) serve() {
 			taken = asked
 		}
 		if want.config {
-			h.configure(taken)
+			h.configure(taken, !want.reload)
 		} else if want.leases {
 			h.serveLeases()
 		}
@@ -243,8 +243,9 @@ func (h *pfbDNS) serve() {
 // driver cannot give keeps the last and is asked for again, and a failed section keeps its last good data (merged). pfB-DNS serves nothing until every section
 // but the leases has had good data (#4448): Unbound keeps its port meanwhile. Standalone first makes sure Unbound runs, so that it
 // answers until pfB-DNS takes over (after a crash, Unbound is down). The gateway reports generation applied once it serves what
-// they make.
-func (h *pfbDNS) configure(generation uint64) {
+// they make. It compiles the Group Policies by the document read, unless a snapshot comes in the same change (compile false): those of
+// the snapshot that snapshot replaces must not be judged by a platform that changed after the Update, they are compiled once it is served (#5197).
+func (h *pfbDNS) configure(generation uint64, compile bool) {
 	ctx, cancel := context.WithTimeout(h.ctx, dnsPlatformWait)
 	doc, err := h.readPlatform(ctx)
 	cancel()
@@ -262,7 +263,9 @@ func (h *pfbDNS) configure(generation uint64) {
 		}
 		h.takeClients(doc)
 	}
-	h.compileClients()
+	if compile {
+		h.compileClients()
+	}
 	if h.events != nil {
 		h.events.SetNames(h.names) // without a document too: its rows wait for the first names
 	}

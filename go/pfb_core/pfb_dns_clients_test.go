@@ -35,10 +35,11 @@ func (p clientsPlatform) Neighbours(context.Context) (map[netip.Addr]string, err
 	return p.macs, nil
 }
 
-// noticed keeps the faults the store told its notifier last.
+// noticed keeps the faults the store told its notifier last, and each text it was told.
 type noticed struct {
 	mu   sync.Mutex
 	last []string
+	told []string
 	hold atomic.Pointer[chan struct{}] // a notifier that hangs until it is closed
 }
 
@@ -52,7 +53,21 @@ func (n *noticed) Notify(ctx context.Context, faults []string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.last = faults
+	n.told = append(n.told, strings.Join(faults, "\n"))
 	return nil
+}
+
+// since is each text told after the first n.
+func (n *noticed) since(i int) []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.told[i:])
+}
+
+func (n *noticed) count() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return len(n.told)
 }
 
 func (n *noticed) text() string {
@@ -300,20 +315,19 @@ func TestADeletedReferenceEndsThePolicyWithANotice(t *testing.T) {
 		waitFor(t, func() bool { return r.notices.text() == "" })
 	}
 
-	// a policy that is off does not apply anyway: nobody is told
-	if err := r.save(strings.Replace(clientPolicies, `"enabled":true`, `"enabled":false`, 1)); err != nil {
+	// a policy that is off does not apply anyway: nobody is told, not even while the Update that switches it off is served after the
+	// platform changed (#5197); the group LAN moves with it, so that its policy ending says the Update is served
+	from := r.notices.count()
+	off := strings.Replace(clientPolicies, `"enabled":true`, `"enabled":false`, 1)
+	if err := r.save(strings.Replace(off, "198.51.100.0/24", "192.0.2.0/24", 1)); err != nil {
 		t.Fatal(err)
 	}
-	r.update()
 	r.document(loadedAliases(nil), loadedSchedules(nil))
-	for range 2 { // the notice goes out after the policies: the second change comes after the first's
-		before := r.h.clients.Load()
-		r.h.platformChanged()
-		waitFor(t, func() bool { return r.h.clients.Load() != before })
-	}
-	r.becomes(lan, working, "p.lan")
-	if text := r.notices.text(); text != "" {
-		t.Errorf("a notice of a policy that is off: %s", text)
+	r.update()
+	r.becomes(lan, working)
+	r.store.Notify(t.Context()) // in turn after every notice Core started: one that read an older report is told before it
+	if told := r.notices.since(from); len(told) != 0 {
+		t.Errorf("notices of a policy that is off: %q", told)
 	}
 }
 
@@ -370,9 +384,8 @@ func TestASaveThatAddsAMissingReferenceIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.document(loadedAliases(consoles), loadedSchedules(nil))
-	before := r.h.held.Load()
 	r.h.platformChanged()
-	waitFor(t, func() bool { return r.h.held.Load() != before })
+	waitFor(t, func() bool { _, work := r.h.held.Load().schedules.Schedules["Work"]; return !work })
 	if err := r.save(strings.Replace(clientPolicies, "LAN always", "LAN", 1)); err != nil {
 		t.Errorf("an edit beside the missing Schedule = %v", err)
 	}
@@ -572,6 +585,7 @@ func TestARestartLeavesThePoliciesAndTheirNotice(t *testing.T) {
 	if got := r.h.client(t.Context(), r.h.clients.Load().policies, lan, working).Policies; !slices.Contains(got, "p.lan") {
 		t.Errorf("the policies of a LAN client are %v", got)
 	}
+	r.store.Notify(t.Context()) // the notifier has what Core reports now
 	if text := r.notices.text(); !strings.Contains(text, `"Consoles"`) {
 		t.Errorf("the notice is gone: %q", text)
 	}
