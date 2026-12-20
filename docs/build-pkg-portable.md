@@ -456,7 +456,7 @@ repository a tuple fetches: whoever reviews the ports PR confirms that every `GH
 
 ### Regenerating GH_TUPLE, GL_TUPLE and modules.txt
 
-Do this whenever `go/go.mod` or `go/go.sum` changes:
+Do this whenever `go/go.mod` or `go/go.sum` changes on a release line:
 
 1. `cd go`
 2. `go mod vendor -o "$VENDOR"` (any empty directory)
@@ -469,15 +469,10 @@ Do this whenever `go/go.mod` or `go/go.sum` changes:
 
 ### Paired-PR rule
 
-A change to `go.mod` or `go.sum` needs a paired FreeBSD-ports PR that updates `GH_TUPLE` and
-`files/modules.txt` of every recipe that tracks that source: nightly for `devel`, edge for its
-release line. Until both repositories agree the builder fails closed. The nightly package itself
-builds from `packaging/` and no longer reads the recipe (#4322), but the check below still holds
-`devel` to it.
-A devel PR that changes `go/go.mod`, `go/go.sum` or a `.go` file under `go/` runs
-`ports-modules-txt.yml`, which fails until the nightly recipe's `files/modules.txt` equals the PR's
-`go mod vendor` output and its tuples pass the builder's tuple check against that modules.txt
-(`scripts/check_nightly_tuples.py`, #4007).
+On a release line, a change to `go.mod` or `go.sum` needs a paired FreeBSD-ports PR that updates
+`GH_TUPLE` and `files/modules.txt` of the edge recipe. Until both repositories agree the builder
+fails closed. `devel` needs none: the nightly package builds from `packaging/` and reads no recipe
+(#4322).
 `release-published.yml` bumps only `PORTVERSION` (and re-pins the edge port's own tarball in its
 `distinfo`), so a release whose
 `go.mod` differs from the edge recipe fails at build time, before anything is published.
