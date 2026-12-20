@@ -190,6 +190,10 @@ class _WindowTime(float):
     was read before the wait, and it is bounded so a lock around that check cannot sit forever.
     """
 
+    _entered: threading.Event
+    _release: threading.Event
+    _paused: bool
+
     def __new__(cls, value: float, entered: threading.Event, release: threading.Event) -> _WindowTime:
         obj = float.__new__(cls, value)
         obj._entered = entered
