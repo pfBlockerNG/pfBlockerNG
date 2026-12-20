@@ -35,8 +35,9 @@ type compiledClients struct {
 	config   clientpolicy.Config
 	policies *clientpolicy.Generation
 	problems []clientpolicy.Problem
-	fault    error // the text does not read: no policy applies
-	early    bool  // compiled before the aliases and the Schedules were read: a policy that points at one does not apply yet
+	fault    error           // the text does not read: no policy applies
+	early    bool            // compiled before the aliases and the Schedules were read: a policy that points at one does not apply yet
+	held     *clientSections // the platform sections it was compiled on
 }
 
 // clientSections are the parts of the platform document Group Policies point at.
@@ -105,7 +106,7 @@ func (h *pfbDNS) migrateBypass(served clientpolicy.Config) {
 	if h.ctx.Err() != nil {
 		return
 	}
-	values, err := h.settings.BypassMigrated()
+	values, revision, err := h.settings.BypassMigrated()
 	if values == nil || err != nil { // the Update reports why it cannot be stored
 		return
 	}
@@ -122,7 +123,7 @@ func (h *pfbDNS) migrateBypass(served clientpolicy.Config) {
 	if bypass(served) != bypass(settings.ClientPolicies(values)) {
 		return
 	}
-	if err := h.settings.MigrateBypass(h.ctx); err != nil {
+	if err := h.settings.MigrateBypass(h.ctx, revision); err != nil {
 		h.log.Printf("pfB-DNS: the bypass list is a Group Policy now, but cannot be emptied, which is tried again later: %v", err)
 	}
 }
@@ -131,9 +132,9 @@ func (h *pfbDNS) migrateBypass(served clientpolicy.Config) {
 func (h *pfbDNS) compile(text []byte, again bool) *compiledClients {
 	h.compiling.Lock() // what is stored last is of the last platform document
 	defer h.compiling.Unlock()
-	held := h.held.Load()
-	early := held == nil || !held.aliases.Good() || !held.schedules.Good()
-	if c := h.clients.Load(); !again && c != nil && bytes.Equal(c.text, text) && c.early == early {
+	sections := h.held.Load()
+	held, early := sections, sections == nil || !sections.aliases.Good() || !sections.schedules.Good()
+	if c := h.clients.Load(); !again && c != nil && bytes.Equal(c.text, text) && c.held == sections {
 		return c
 	}
 	if held == nil {
@@ -143,7 +144,7 @@ func (h *pfbDNS) compile(text []byte, again bool) *compiledClients {
 	if h.zone != nil {
 		zone = h.zone()
 	}
-	c := &compiledClients{text: text, early: early}
+	c := &compiledClients{text: text, early: early, held: sections}
 	if len(text) > 0 {
 		if c.fault = json.Unmarshal(text, &c.config); c.fault != nil {
 			c.config = clientpolicy.Config{}

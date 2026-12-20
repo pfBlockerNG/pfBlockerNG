@@ -466,7 +466,7 @@ func TestTheBypassListIsEmptiedOnceItsPolicyIsServed(t *testing.T) {
 	if list() != 1 {
 		t.Fatal("the list is empty before its policy is served")
 	}
-	clients, err := r.store.BypassMigrated()
+	clients, _, err := r.store.BypassMigrated()
 	if err != nil {
 		t.Fatal(err)
 	}

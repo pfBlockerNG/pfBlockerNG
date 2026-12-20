@@ -114,14 +114,15 @@ func TestTheStepsEndWithTheBypassAll(t *testing.T) {
 	}
 }
 
-// Scenario (#1617): the DNSBL status counts the entries and regular expressions the policies serve too.
+// Scenario (#1617): the DNSBL status counts the entries the policies serve too, and the Regex List alone as its expressions.
 func TestTheDNSBLStatusCountsThePolicies(t *testing.T) {
 	b := baseline()
 	b.set.Feeds = nil
 	b.with(kid, layer("p.kid", nil, func(l *Layer) { l.Deny = []string{"one.example"}; l.PermitRegex = []string{`^cdn[0-9]\.example$`} }))
 	f := b.open(t)
-	if s := f.DNSBL(); s.Entries != 1 || s.Regex != 1 {
-		t.Errorf("entries %d, regular expressions %d, want 1 each", s.Entries, s.Regex)
+	// Regex is the Regex List's own count: the Outpost shows it as the DNSBL_Regex row, which a policy's expression is not part of
+	if s := f.DNSBL(); s.Entries != 1 || s.Regex != 0 {
+		t.Errorf("entries %d, regular expressions %d, want 1 and 0", s.Entries, s.Regex)
 	}
 }
 

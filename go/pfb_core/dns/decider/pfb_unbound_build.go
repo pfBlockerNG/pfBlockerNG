@@ -624,10 +624,16 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				payload.regex = b.regex || prev != nil && prev.regex || spared != nil && spared.regex
 				top1mSpared[b.key] = payload
 			} else {
-				// The last rule for a key wins, but the regex mark of an earlier one stays, a spared one's too.
+				// The last rule for a key wins, but the regex mark of an earlier one stays. A spared one's stays only for the
+				// layers with TOP1M off, which read the spared entry first.
 				prev, spared := dataDB[b.key], top1mSpared[b.key]
-				payload.regex = b.regex || prev != nil && prev.regex || spared != nil && spared.regex
+				payload.regex = b.regex || prev != nil && prev.regex
 				delete(top1mSpared, b.key)
+				if spared != nil && spared.regex && !payload.regex {
+					marked := *payload
+					marked.regex = true
+					top1mSpared[b.key] = &marked
+				}
 				dataDB[b.key] = payload
 			}
 		}

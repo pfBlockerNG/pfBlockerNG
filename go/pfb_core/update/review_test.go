@@ -3,6 +3,7 @@ package update
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -48,5 +49,23 @@ func TestOnlyADNSBLUpdateAnnouncesTheBypassMigration(t *testing.T) {
 		if log, _ := os.ReadFile(fx.log.Name()); strings.Contains(string(log), "becomes the Group Policy") != want {
 			t.Errorf("a %s Update says the DNSBL bypass list becomes the Group Policy: %t, want %t", scope, !want, want)
 		}
+	}
+}
+
+// Scenario (#1617): with DNSBL off, a DNSBL Update writes no DNSBL snapshot, so it does not say that the bypass list becomes a Group
+// Policy.
+func TestAnUpdateWithDNSBLOffDoesNotAnnounceTheBypassMigration(t *testing.T) {
+	fx := newLoopFixture(t)
+	fx.settings["dns"]["groupPolicy"], fx.settings["dns"]["groupPolicyBypassList"] = true, []any{map[string]any{"cidr": "192.0.2.1"}}
+	fx.settings["policy/dnsbl"]["enabled"] = false
+	fx.reply(t)
+	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "dnsbl", Force: "none"}); err != nil {
+		t.Fatal(err)
+	}
+	if log, _ := os.ReadFile(fx.log.Name()); strings.Contains(string(log), "becomes the Group Policy") {
+		t.Error("with DNSBL off, the Update says the DNSBL bypass list becomes the Group Policy")
+	}
+	if _, err := os.Stat(filepath.Join(fx.state, "dnsbl.snapshot")); err == nil {
+		t.Error("with DNSBL off, the Update wrote a DNSBL snapshot")
 	}
 }

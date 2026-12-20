@@ -200,7 +200,7 @@ func (u *updater) workList() error {
 		}
 		u.snap[id] = v
 	}
-	switch clients, err := u.settings.BypassMigrated(); { // Core stores it once it serves this Update's snapshot
+	switch clients, _, err := u.settings.BypassMigrated(); { // Core stores it once it serves this Update's snapshot
 	case err != nil:
 		u.issues = append(u.issues, apply.Issue{Resource: "dnsbl", Stage: "apply", Code: "bypass_migration_refused",
 			Message: "the DNSBL bypass list cannot become a Group Policy, and goes on as it is until the User Groups and Group Policies leave room for it: " + oneLine(err)})
@@ -749,7 +749,7 @@ func (u *updater) publishDNSBLStage() error {
 	u.issues = append(u.issues, out.Issues...)
 	if err == nil {
 		u.keepLists(keptDNSBL)
-		if u.migrates != "" {
+		if u.migrates != "" && dnsblActive(u.snap) && !slices.ContainsFunc(out.Issues, func(i apply.Issue) bool { return i.Code == "dnsbl_snapshot_failed" }) {
 			u.sinks.Line(false, "Core Updater: the DNSBL bypass list becomes the Group Policy %q: SafeSearch and No AAAA no longer apply to its clients either\n", u.migrates)
 		}
 	}

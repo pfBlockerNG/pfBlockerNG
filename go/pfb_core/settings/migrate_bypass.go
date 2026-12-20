@@ -19,33 +19,34 @@ const (
 // and empties the list, in one save (issue #1621). With an empty list it changes nothing, so it may run again, also after a
 // save that failed: the backend may have stored that one. Core
 // calls it once it serves a snapshot with that policy, which the Update builds ahead (BypassMigrated): the clients never lose their bypass.
-func (s *Store) MigrateBypass(ctx context.Context) error {
-	revision, change, err := s.bypassChange()
-	if err != nil || change == nil {
+// It stores nothing when the settings are no longer of revision, the one Core compared the served policy with.
+func (s *Store) MigrateBypass(ctx context.Context, revision uint64) error {
+	now, change, err := s.bypassChange()
+	if err != nil || change == nil || now != revision { // a save since: the next Update migrates the list as it is then
 		return err
 	}
 	_, err = s.Save(ctx, revision, change)
 	return err
 }
 
-// BypassMigrated is policy/clients as MigrateBypass will store it, nil when there is nothing to migrate.
-func (s *Store) BypassMigrated() (map[string]any, error) {
-	_, change, err := s.bypassChange()
+// BypassMigrated is policy/clients as MigrateBypass will store it, nil when there is nothing to migrate, and the revision it is of.
+func (s *Store) BypassMigrated() (map[string]any, uint64, error) {
+	revision, change, err := s.bypassChange()
 	if err != nil || change == nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if err := s.Validate(change); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	now, err := s.GetClear("policy/clients")
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	values, errs := apply(policyClientsProjection(), now, change["policy/clients"], "policy/clients")
 	if errs != nil {
-		return nil, &ValidationError{Fields: errs}
+		return nil, 0, &ValidationError{Fields: errs}
 	}
-	return values, nil
+	return values, revision, nil
 }
 
 // bypassChange is the change that MigrateBypass saves, nil for none, and the revision it is of.
