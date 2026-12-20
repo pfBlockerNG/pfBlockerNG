@@ -17,7 +17,7 @@ func Simulate(rs *Ruleset, env Env, p Packet) (Result, error) {
 	if err := cmp.Or(checkPacket(p), checkRuleset(rs)); err != nil {
 		return Result{}, err
 	}
-	r := &run{env: env, p: p, is4: p.Src.Addr.Is4()}
+	r := &run{env: env, p: p, is4: p.Src.Addr.Is4(), dnat: No}
 	done := !p.FromFirewall && r.point(Ingress, rs.Ingress) || r.routing()
 	switch {
 	case done:
@@ -50,7 +50,7 @@ func checkPacket(p Packet) error {
 		return errors.New("fwsim: the protocol needs one destination port, and takes one source port")
 	case !hasPorts(p.Proto) && (p.Src.Port != Ports{} || p.Dst.Port != Ports{}):
 		return errors.New("fwsim: the protocol has no ports")
-	case (p.Proto == icmp || p.Proto == icmp6) != (p.ICMP != nil):
+	case (p.Proto == icmp || p.Proto == icmp6) != (p.ICMPType != 0):
 		return errors.New("fwsim: ICMP has a type, and other protocols have none")
 	case p.Proto == icmp && !src.Is4() || p.Proto == icmp6 && src.Is4():
 		return errors.New("fwsim: ICMP is for IPv4 and ICMPv6 for IPv6")
@@ -59,14 +59,52 @@ func checkPacket(p Packet) error {
 }
 
 func checkRuleset(rs *Ruleset) error {
-	for i, lists := range [][]List{rs.Ingress, rs.Egress, rs.Local, rs.Forward, rs.Output} {
-		for j, l := range lists {
-			if l.Kind == Filter && l.Default == None {
-				return errors.New("fwsim: a filter list has a default")
+	for at, lists := range [...][]List{Ingress: rs.Ingress, Local: rs.Local, Forward: rs.Forward, Output: rs.Output, Egress: rs.Egress} {
+		for i, l := range lists {
+			if (l.Kind == Filter) != (l.Default != None) {
+				return errors.New("fwsim: a filter list has a default, and a translation list none")
 			}
-			if (i == 1 && j < len(lists)-1 || i > 1) && slices.ContainsFunc(l.Rules, func(r Rule) bool { return len(r.Gateways) > 0 }) {
-				return errors.New("fwsim: only rules at Ingress and in the last list of Egress have gateways")
+			for _, rule := range l.Rules {
+				if err := cmp.Or(checkRule(&rule, Point(at), l.Kind), checkMatch(&rule.Match)); err != nil {
+					return err
+				}
+				if len(rule.Gateways) > 0 && Point(at) == Egress && i < len(lists)-1 {
+					return errors.New("fwsim: at Egress only the last list has gateways")
+				}
 			}
+		}
+	}
+	return nil
+}
+
+func checkRule(rule *Rule, at Point, kind Kind) error {
+	ends := at == Ingress || at == Egress
+	if rule.Gateways != nil && (!ends || kind != Filter || rule.Action != Pass ||
+		slices.ContainsFunc(rule.Gateways, func(g Route) bool { return g.Kind == RouteLocal })) {
+		return errors.New("fwsim: gateways are for a filter rule that passes, at Ingress or Egress, and not the firewall")
+	}
+	rw := rule.Translate
+	switch {
+	case rw == nil:
+	case !ends || kind != Translation || !rule.Final || rule.Action != None:
+		return errors.New("fwsim: a translation is in a translation list at Ingress or Egress, final and without an action")
+	case rw.Masquerade && at == Ingress:
+		return errors.New("fwsim: a masquerade is for the source")
+	case rw.KeepHost && len(rw.To) != 1 || slices.ContainsFunc(rw.To, func(n netip.Prefix) bool { return !n.IsValid() }):
+		return errors.New("fwsim: a translation is to valid networks, and to one when the host stays")
+	case rw.Port.First > rw.Port.Last || rw.PortFrom != 0 && at == Egress:
+		return errors.New("fwsim: a range of ports does not end before it starts, and only a destination port keeps its distance")
+	}
+	return nil
+}
+
+func checkMatch(m *Match) error {
+	if m.Family != 0 && m.Family != 4 && m.Family != 6 {
+		return errors.New("fwsim: a family is 4, 6 or 0")
+	}
+	for _, c := range slices.Concat(m.Src, m.Dst) {
+		if slices.ContainsFunc(c.Any, func(a Addr) bool { return a.Set == "" && !(a.First.IsValid() && a.Last.IsValid()) }) {
+			return errors.New("fwsim: a condition on an address has a set, or a first and a last address")
 		}
 	}
 	return nil
@@ -74,16 +112,15 @@ func checkRuleset(rs *Ruleset) error {
 
 // run is one simulation: the packet as it is now, what later steps need of earlier ones, and the steps so far.
 type run struct {
-	env      Env
-	p        Packet
-	is4      bool // the family, which no translation changes
-	tag      string
-	dnat     bool
-	route    Route
-	gateways []Route // of the rule gateway, for the routing
-	gateway  string
-	steps    []Step
-	verdict  Verdict
+	env     Env
+	p       Packet
+	is4     bool // the family, which no translation changes
+	tag     string
+	dnat    Truth
+	route   Route
+	gateway *Rule // of Ingress, whose Gateways are the route
+	steps   []Step
+	verdict Verdict
 }
 
 // step adds the step and says whether it ends the path.
@@ -122,54 +159,39 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 	if l.Kind == Translation {
 		s.Kind = StepTranslation
 	}
-	unknown := func(rule *Rule, why string) bool {
-		return r.step(Step{Point: at, Kind: s.Kind, Rule: rule.ID, Why: why, Also: s.Also})
-	}
-	apply := func(rule *Rule) (why string) {
-		if rule.Translate == nil {
-			return ""
+	var tagged []*Rule
+	// finish adds the step for the rule, or for the default when it is nil.
+	finish := func(rule *Rule) bool {
+		for _, t := range tagged {
+			if t != rule {
+				s.Also = append(s.Also, t.ID)
+				s.assume(t)
+			}
 		}
-		changed, why := r.translate(rule.Translate)
-		if why == "" && l.Kind == Translation {
-			*translated = true
+		if rule != nil {
+			s.Rule = rule.ID
+			s.assume(rule)
 		}
-		*skipFilter = *skipFilter || rule.SkipFilter && changed
-		return why
+		return r.step(s)
 	}
 
-	var by *Rule // what decided; or, without an action, what ended the list or translated
-	var sets []InSet
+	var by *Rule // what decided; or, without an action, what ended the list
 	for i := range l.Rules {
 		rule := &l.Rules[i]
 		is, why, asked := r.match(&rule.Match)
-		if is == No {
+		if is == No || is == Maybe && rule.Action == None && !rule.Final && rule.SetTag == "" && rule.Unknown == "" {
 			continue
 		}
-		if is == Yes {
-			why = rule.Unknown
-		} else if rule.Action == None && !rule.Final && rule.SetTag == "" && rule.Translate == nil && rule.Unknown == "" {
-			continue
-		}
-		if why != "" {
-			return unknown(rule, why)
+		if why = cmp.Or(why, rule.Unknown); why != "" {
+			s.Why, s.Sets = why, asked
+			return finish(rule)
 		}
 		if rule.SetTag != "" {
 			r.tag = rule.SetTag
+			tagged = append(tagged, rule)
 		}
-		if rule.Action == None {
-			if why := apply(rule); why != "" {
-				return unknown(rule, why)
-			}
-		}
-		effect := rule.SetTag != "" || rule.Action == None && rule.Translate != nil
-		switch {
-		case rule.Action != None, by == nil && (rule.Final || rule.Translate != nil):
-			if by != nil && (by.SetTag != "" || by.Action == None && by.Translate != nil) {
-				s.Also = append(s.Also, by.ID)
-			}
-			by, sets = rule, asked
-		case effect:
-			s.Also = append(s.Also, rule.ID)
+		if rule.Action != None || rule.Final && by == nil {
+			by, s.Sets = rule, asked
 		}
 		if rule.Final {
 			break
@@ -178,37 +200,54 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 
 	// A rule that only ended the list does not stand in for a policy that blocks.
 	if by == nil || by.Action == None && l.Default != None && l.Default != Pass {
-		s.Action, s.Rule, s.Default = l.Default, l.DefaultID, true
-		return r.step(s)
+		s.Action, s.Rule, s.Default, s.Sets = l.Default, l.DefaultID, true, nil
+		return finish(nil)
 	}
-	s.Action, s.Rule, s.Sets = by.Action, by.ID, sets
+	s.Action = by.Action
 	s.Reset = by.Action == Reject && by.Reset && r.p.Proto == tcp
-	if by.Assumes != "" {
-		s.Assumes = []string{by.Assumes}
-	}
-	if by.Action == Pass {
-		if why := apply(by); why != "" {
-			return unknown(by, why)
+	switch {
+	case by.Translate != nil:
+		changed, why := r.translate(at, by.Translate)
+		if s.Why = why; by.SkipFilter && changed == Maybe {
+			s.Why = cmp.Or(why, WhyMayNotChange)
 		}
-		if len(by.Gateways) > 0 && at == Ingress {
-			r.gateways, r.gateway = by.Gateways, by.ID
-		} else if len(by.Gateways) > 0 {
-			s.Routes = by.Gateways
-			for _, g := range by.Gateways {
-				s.Why = cmp.Or(s.Why, whyNot(g))
+		*translated, *skipFilter = true, by.SkipFilter && changed == Yes
+	case len(by.Gateways) > 0 && at == Ingress:
+		r.gateway = by
+	case len(by.Gateways) > 0:
+		s.Routes = by.Gateways
+		none := 0
+		for _, g := range by.Gateways {
+			s.Why = cmp.Or(s.Why, whyNot(g))
+			if g.Kind == RouteNone {
+				none++
 			}
 		}
+		if none == len(by.Gateways) {
+			finish(by)
+			r.verdict = NoRoute
+			return true
+		}
+		if none > 0 {
+			s.Why = cmp.Or(s.Why, WhyOneOf)
+		}
 	}
-	return r.step(s)
+	return finish(by)
+}
+
+func (s *Step) assume(rule *Rule) {
+	if rule.Assumes != "" {
+		s.Assumes = append(s.Assumes, rule.Assumes)
+	}
 }
 
 // routing sets the route: that of a rule at Ingress, also for the firewall's own address, else the platform's.
 func (r *run) routing() (done bool) {
 	s := Step{Point: Routing, Kind: StepRoute}
 	switch {
-	case len(r.gateways) > 0:
-		s.Rule, s.Routes = r.gateway, r.gateways
-		if len(r.gateways) > 1 {
+	case r.gateway != nil:
+		s.Rule, s.Routes = r.gateway.ID, r.gateway.Gateways
+		if len(s.Routes) > 1 {
 			s.Why = WhyOneOf
 			return r.step(s)
 		}
@@ -247,19 +286,15 @@ func (r *run) match(m *Match) (is Truth, why string, asked []InSet) {
 	and := func(t Truth, w string) bool {
 		if t == Maybe && is == Yes {
 			is, why = Maybe, w
-		} else if t == No {
-			is = No
 		}
-		return is != No
+		return t != No
 	}
 	p := &r.p
 	ported := hasPorts(p.Proto)
 	ok := (m.Family == 0 || (m.Family == 4) == r.is4) &&
 		(m.Proto == nil || slices.Contains(m.Proto, p.Proto)) &&
-		(m.ICMP == nil || p.ICMP != nil && slices.ContainsFunc(m.ICMP, func(i ICMPMatch) bool {
-			return i.Type == p.ICMP.Type && (!i.HasCode || i.Code == p.ICMP.Code)
-		})) &&
-		(!m.DNAT || r.dnat) &&
+		(m.ICMPType == nil || p.ICMPType != 0 && slices.Contains(m.ICMPType, p.ICMPType)) &&
+		(!m.DNAT || and(r.dnat, WhyMayNotChange)) &&
 		named(m.In, p.In) && named(m.Out, r.route.Out) && named(m.Tag, r.tag) &&
 		(m.SrcPort == nil || ported && and(inPorts(m.SrcPort, p.Src.Port), WhySourcePort)) &&
 		(m.DstPort == nil || ported && and(inPorts(m.DstPort, p.Dst.Port), WhyPort))
@@ -335,7 +370,7 @@ func inRange(a Addr, e Endpoint) Truth {
 		}
 		return No
 	}
-	var all, some = len(e.Among) > 0, len(e.Among) == 0
+	all, some := true, false
 	for _, n := range e.Among {
 		first, last := n.Masked().Addr(), lastAddr(n)
 		all = all && a.First.Compare(first) <= 0 && last.Compare(a.Last) <= 0
@@ -359,71 +394,69 @@ func lastAddr(n netip.Prefix) netip.Addr {
 	return a
 }
 
-// translate changes both sides or, when it gives a code, none.
-func (r *run) translate(t *Translate) (changed bool, why string) {
-	p := r.p
-	for _, side := range []struct {
-		rw *Rewrite
-		e  *Endpoint
-	}{{t.Src, &p.Src}, {t.Dst, &p.Dst}} {
-		if side.rw != nil && !r.rewrite(side.rw, side.e) {
-			return false, WhyTranslation
-		}
+// translate changes the destination at Ingress and the source at Egress, and says whether that changed the packet. It gives a code when
+// the translation does not fit. Each side is translated once, so the address before is known; a source port may not be.
+func (r *run) translate(at Point, rw *Rewrite) (changed Truth, why string) {
+	e := &r.p.Dst
+	if at == Egress {
+		e = &r.p.Src
 	}
-	same := func(a, b Endpoint) bool {
-		return a.Addr == b.Addr && slices.Equal(a.Among, b.Among) && a.Port == b.Port
+	to := *e
+	changed = No
+	if rw.To != nil && len(rw.To) == 0 || slices.ContainsFunc(rw.To, func(n netip.Prefix) bool { return n.Addr().Is4() != r.is4 }) {
+		return Maybe, WhyTranslation
 	}
-	dst := !same(p.Dst, r.p.Dst)
-	changed = dst || !same(p.Src, r.p.Src)
-	r.dnat = r.dnat || dst
-	r.p = p
-	return changed, ""
-}
-
-// rewrite is false for a translation that does not fit the packet.
-func (r *run) rewrite(rw *Rewrite, e *Endpoint) bool {
 	switch {
+	case rw.Masquerade && r.route.Source.IsValid():
+		if to.Addr = r.route.Source; to.Addr.Is4() != r.is4 {
+			return Maybe, WhyTranslation
+		}
+	case rw.Masquerade && r.is4:
+		to.Addr, to.Among = netip.Addr{}, []netip.Prefix{netip.PrefixFrom(netip.IPv4Unspecified(), 0)}
 	case rw.Masquerade:
-		if a := r.route.Source; a.IsValid() && a.Is4() != r.is4 {
-			return false
-		}
-		e.Addr, e.Among = r.route.Source, nil
+		to.Addr, to.Among = netip.Addr{}, []netip.Prefix{netip.PrefixFrom(netip.IPv6Unspecified(), 0)}
+	case rw.KeepHost:
+		to.Addr = keepHost(rw.To[0], e.Addr)
+	case len(rw.To) == 1 && rw.To[0].IsSingleIP():
+		to.Addr = rw.To[0].Addr()
 	case rw.To != nil:
-		if len(rw.To) == 0 || slices.ContainsFunc(rw.To, func(n netip.Prefix) bool { return n.Addr().Is4() != r.is4 }) {
-			return false
-		}
-		switch to := rw.To[0]; {
-		case rw.KeepHost && (len(rw.To) > 1 || !e.Addr.IsValid()):
-			return false
-		case rw.KeepHost:
-			e.Addr = keepHost(to, e.Addr)
-		case len(rw.To) == 1 && to.IsSingleIP():
-			e.Addr, e.Among = to.Addr(), nil
-		default:
-			e.Addr, e.Among = netip.Addr{}, rw.To
+		to.Addr, to.Among = netip.Addr{}, rw.To
+	}
+	if to.Addr != e.Addr {
+		changed = Yes
+		if slices.ContainsFunc(to.Among, func(n netip.Prefix) bool { return n.Contains(e.Addr) }) {
+			changed = Maybe
 		}
 	}
-	if rw.Port == (Ports{}) || !hasPorts(r.p.Proto) {
-		return true
+	if rw.Port != (Ports{}) && hasPorts(r.p.Proto) {
+		to.Port = rw.Port
+		if rw.PortFrom != 0 {
+			if e.Port.First < rw.PortFrom {
+				return Maybe, WhyTranslation
+			}
+			n := uint32(rw.Port.First) + uint32(e.Port.First-rw.PortFrom)%(uint32(rw.Port.Last-rw.Port.First)+1)
+			to.Port = Ports{uint16(n), uint16(n)}
+		}
+		switch is := inPorts([]Ports{to.Port}, e.Port); {
+		case is == No:
+			changed = Yes
+		case to.Port != e.Port && changed == No:
+			changed = Maybe
+		}
 	}
-	if old := e.Port; rw.PortFrom != 0 && old.First == old.Last && old.First >= rw.PortFrom && rw.Port.First <= rw.Port.Last {
-		n := uint32(rw.Port.First) + uint32(old.First-rw.PortFrom)%(uint32(rw.Port.Last-rw.Port.First)+1)
-		e.Port = Ports{uint16(n), uint16(n)}
-		return true
+	if at == Ingress {
+		r.dnat = changed
 	}
-	e.Port = rw.Port
-	return rw.PortFrom == 0
+	*e = to
+	return changed, ""
 }
 
 // keepHost is the address with its network replaced.
 func keepHost(to netip.Prefix, a netip.Addr) netip.Addr {
 	n, h := to.Addr().AsSlice(), a.AsSlice()
-	for i := range n {
-		mask := byte(0xff)
-		if bits := to.Bits() - i*8; bits < 8 {
-			mask <<= 8 - max(bits, 0)
-		}
-		n[i] = n[i]&mask | h[i]&^mask
+	for i := to.Bits(); i < len(n)*8; i++ {
+		bit := byte(0x80) >> (i % 8)
+		n[i/8] = n[i/8]&^bit | h[i/8]&bit
 	}
 	out, _ := netip.AddrFromSlice(n)
 	return out

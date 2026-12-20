@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/boundary"
+	"go4.org/netipx"
 )
 
 // fakeEnv answers from tables: sets by name, and the longest route that holds the destination.
@@ -65,18 +66,9 @@ func at(s ...string) Addrs {
 			continue
 		}
 		p := netip.MustParsePrefix(x)
-		out.Any = append(out.Any, Addr{First: p.Addr(), Last: lastOf(p)})
+		out.Any = append(out.Any, Addr{First: p.Addr(), Last: netipx.PrefixLastIP(p)})
 	}
 	return out
-}
-
-func lastOf(p netip.Prefix) netip.Addr {
-	b := p.Addr().AsSlice()
-	for i := p.Bits(); i < len(b)*8; i++ {
-		b[i/8] |= 0x80 >> (i % 8)
-	}
-	a, _ := netip.AddrFromSlice(b)
-	return a
 }
 
 func on(names ...string) []Names { return []Names{{Any: names}} }
@@ -102,9 +94,9 @@ func pkt(in, proto, src, dst string) Packet {
 	case "udp":
 		p.Proto = 17
 	case "icmp":
-		p.Proto, p.ICMP = 1, &ICMP{Type: 8}
+		p.Proto, p.ICMPType = 1, 8
 	case "icmp6":
-		p.Proto, p.ICMP = 58, &ICMP{Type: 128}
+		p.Proto, p.ICMPType = 58, 128
 	case "esp":
 		p.Proto = 50
 	}
@@ -141,6 +133,9 @@ func show(r Result) string {
 		}
 		for _, g := range s.Routes {
 			b.WriteString(" via " + g.Out)
+			if g.NextHop.IsValid() {
+				b.WriteString("@" + g.NextHop.String())
+			}
 		}
 		if s.Why != "" {
 			b.WriteString(" why=" + s.Why)
@@ -150,6 +145,9 @@ func show(r Result) string {
 		}
 		if s.Assumes != nil {
 			fmt.Fprintf(&b, " assumes=%v", s.Assumes)
+		}
+		if s.Kind == StepTranslation && s.Rule != "" && s.Why == "" {
+			fmt.Fprintf(&b, " = %s > %s", s.After.Src.show(), s.After.Dst.show())
 		}
 		b.WriteString("\n")
 	}
@@ -167,6 +165,15 @@ func check(t *testing.T, rs *Ruleset, env Env, p Packet, want string) Result {
 	if g := show(got); g != want {
 		t.Errorf("got:\n%s\nwant:\n%s", g, want)
 	}
+	for i, s := range got.Steps {
+		if s.Kind != StepTranslation && !reflect.DeepEqual(s.After, p) {
+			t.Errorf("step %d: only a translation changes the packet, but it is\n%+v\nafter\n%+v", i, s.After, p)
+		}
+		p = s.After
+	}
+	if !reflect.DeepEqual(got.After, p) {
+		t.Errorf("the packet that came out is\n%+v\nnot that of the last step\n%+v", got.After, p)
+	}
 	return got
 }
 
@@ -179,11 +186,15 @@ func andaru() (*Ruleset, fakeEnv) {
 	tcp, udp := []uint8{6}, []uint8{17}
 	rs := &Ruleset{
 		Ingress: []List{{Kind: Translation, Rules: []Rule{
-			{ID: "pfw_https", Final: true, SetTag: "pfw_https", Translate: &Translate{Dst: &https},
+			{ID: "pfw_https", Final: true, SetTag: "pfw_https", Translate: &https,
 				Match: Match{In: on("wan"), Proto: tcp, DstPort: port(443), Dst: []Addrs{at("<self>")}}},
-			{ID: "pfw_https", Final: true, SetTag: "pfw_https", Translate: &Translate{Dst: &https},
+			{ID: "pfw_https", Final: true, SetTag: "pfw_https", Translate: &https,
 				Match: Match{In: on("lan", "dmz"), Proto: tcp, DstPort: port(443), Dst: []Addrs{at("<self>"), at("!<internal>")}}},
-			{ID: "oto_dmz", Final: true, Translate: &Translate{Dst: &dmzIn},
+			{ID: "pfw_bypass", Final: true, Match: Match{In: on("lan"), Proto: udp, DstPort: port(53), Src: []Addrs{at("192.168.1.10/32")}, Dst: []Addrs{at("!<self>")}}},
+			{ID: "pfw_dns_redir", Final: true, Translate: &Rewrite{To: pfx("192.168.1.1/32")},
+				Match: Match{In: on("lan"), Family: 4, Proto: udp, DstPort: port(53), Dst: []Addrs{at("!<self>")}}},
+			{ID: "pfw_dns_redir", Action: Drop, Final: true, Match: Match{In: on("dmz"), Family: 6, Proto: udp, DstPort: port(53)}}, // a redirect where the interface has no address
+			{ID: "oto_dmz", Final: true, Translate: &dmzIn,
 				Match: Match{In: on("wan"), Dst: []Addrs{at("203.0.113.64/28"), at("!203.0.113.66/32")}}},
 		}}},
 		Local: []List{{Default: Drop, DefaultID: "policy:input", Rules: []Rule{
@@ -203,9 +214,9 @@ func andaru() (*Ruleset, fakeEnv) {
 		}}},
 		Output: []List{{Default: Pass, DefaultID: "policy:output"}},
 		Egress: []List{{Kind: Translation, Rules: []Rule{
-			{ID: "oto_dmz", Final: true, Translate: &Translate{Src: &dmzOut}, Match: Match{Out: on("wan"), Src: []Addrs{at("10.20.0.48/28"), at("!10.20.0.50/32")}}},
-			{ID: "reflection", Final: true, Translate: &Translate{Src: &Rewrite{Masquerade: true}}, Match: Match{Out: on("dmz"), DNAT: true, Src: []Addrs{at("10.20.0.0/24")}}},
-			{ID: "outbound", Final: true, Translate: &Translate{Src: &Rewrite{Masquerade: true}}, Match: Match{Out: on("wan"), Family: 4, Src: []Addrs{at("!<self>")}}},
+			{ID: "oto_dmz", Final: true, Translate: &dmzOut, Match: Match{Out: on("wan"), Src: []Addrs{at("10.20.0.48/28"), at("!10.20.0.50/32")}}},
+			{ID: "reflection", Final: true, Translate: &Rewrite{Masquerade: true}, Match: Match{Out: on("dmz"), DNAT: true, Src: []Addrs{at("10.20.0.0/24")}}},
+			{ID: "outbound", Final: true, Translate: &Rewrite{Masquerade: true}, Match: Match{Out: on("wan"), Family: 4, Src: []Addrs{at("!<self>")}}},
 		}}},
 	}
 	return rs, fakeEnv{
@@ -234,56 +245,74 @@ func TestAndaru(t *testing.T) {
 	}{
 		{"out with a masquerade", pkt("lan", "tcp", "192.168.1.50:54321", "1.1.1.1:443"), `
 			ingress translation none  default
-			routing route none default via wan
+			routing route none default via wan@203.0.113.1
 			forward filter pass rul_lan_out
-			egress translation none outbound
+			egress translation none outbound = 203.0.113.2#54321 > 1.1.1.1#443
 			passed: 203.0.113.2#54321 > 1.1.1.1#443`},
 		{"rejected with a reset", pkt("lan", "tcp", "192.168.1.50", "198.51.100.25:443"), `
 			ingress translation none  default
-			routing route none default via wan
+			routing route none default via wan@203.0.113.1
 			forward filter reject rul_block_tcp_https reset
 			rejected: 192.168.1.50 > 198.51.100.25#443`},
 		{"rejected without one", pkt("lan", "tcp", "192.168.1.50", "198.51.100.25:80"), `
 			ingress translation none  default
-			routing route none default via wan
+			routing route none default via wan@203.0.113.1
 			forward filter reject rul_block_bad
 			rejected: 192.168.1.50 > 198.51.100.25#80`},
 		{"a port forward and the rule it brings", pkt("wan", "tcp", "198.51.100.9:40000", "203.0.113.2:443"), `
-			ingress translation none pfw_https
+			ingress translation none pfw_https = 198.51.100.9#40000 > 10.20.0.15#8443
 			routing route none dmz via dmz
 			forward filter pass pfw_https
 			egress translation none  default
 			passed: 198.51.100.9#40000 > 10.20.0.15#8443`},
 		{"a reflected port forward needs the LAN's own rule", pkt("lan", "tcp", "192.168.1.50", "203.0.113.2:443"), `
-			ingress translation none pfw_https
+			ingress translation none pfw_https = 192.168.1.50 > 10.20.0.15#8443
 			routing route none dmz via dmz
 			forward filter pass rul_lan_dmz
 			egress translation none  default
 			passed: 192.168.1.50 > 10.20.0.15#8443`},
 		{"a reflected port forward into its own network", pkt("dmz", "tcp", "10.20.0.99", "203.0.113.2:443"), `
-			ingress translation none pfw_https
+			ingress translation none pfw_https = 10.20.0.99 > 10.20.0.15#8443
 			routing route none dmz via dmz
 			forward filter pass rul_dmz
-			egress translation none reflection
+			egress translation none reflection = 10.20.0.1 > 10.20.0.15#8443
 			passed: 10.20.0.1 > 10.20.0.15#8443`},
 		{"1:1 inbound", pkt("wan", "tcp", "1.1.1.1", "203.0.113.68:80"), `
-			ingress translation none oto_dmz
+			ingress translation none oto_dmz = 1.1.1.1 > 10.20.0.52#80
 			routing route none dmz via dmz
 			forward filter pass rul_wan_dmz
 			egress translation none  default
 			passed: 1.1.1.1 > 10.20.0.52#80`},
 		{"1:1 outbound", pkt("dmz", "tcp", "10.20.0.52", "1.1.1.1:80"), `
 			ingress translation none  default
-			routing route none default via wan
+			routing route none default via wan@203.0.113.1
 			forward filter pass rul_dmz
-			egress translation none oto_dmz
+			egress translation none oto_dmz = 203.0.113.68 > 1.1.1.1#80
 			passed: 203.0.113.68 > 1.1.1.1#80`},
 		{"1:1 leaves one host out", pkt("dmz", "tcp", "10.20.0.50", "1.1.1.1:80"), `
 			ingress translation none  default
-			routing route none default via wan
+			routing route none default via wan@203.0.113.1
 			forward filter pass rul_dmz
-			egress translation none outbound
+			egress translation none outbound = 203.0.113.2 > 1.1.1.1#80
 			passed: 203.0.113.2 > 1.1.1.1#80`},
+		{"1:1 inbound leaves one host out", pkt("wan", "tcp", "1.1.1.1", "203.0.113.66:80"), `
+			ingress translation none  default
+			routing route none wan via wan
+			forward filter drop policy:forward default
+			blocked: 1.1.1.1 > 203.0.113.66#80`},
+		{"an exception to a redirect", pkt("lan", "udp", "192.168.1.10", "8.8.8.8:53"), `
+			ingress translation none pfw_bypass = 192.168.1.10 > 8.8.8.8#53
+			routing route none default via wan@203.0.113.1
+			forward filter drop policy:forward default
+			blocked: 192.168.1.10 > 8.8.8.8#53`},
+		{"a redirect to the firewall", pkt("lan", "udp", "192.168.1.50", "8.8.8.8:53"), `
+			ingress translation none pfw_dns_redir = 192.168.1.50 > 192.168.1.1#53
+			routing route none self via 
+			local filter pass rul_dns_vip
+			passed: 192.168.1.50 > 192.168.1.1#53`},
+		{"a redirect where the interface has no address", pkt("dmz", "udp", "fd00:2::9", "[2001:db8::1]:53"), `
+			ingress translation drop pfw_dns_redir = fd00:2::9 > 2001:db8::1#53
+			blocked: fd00:2::9 > 2001:db8::1#53`},
 		{"a virtual address is the firewall", pkt("lan", "udp", "192.168.1.50", "172.16.53.53:53"), `
 			ingress translation none  default
 			routing route none vip_dns via 
@@ -305,7 +334,7 @@ func TestAndaru(t *testing.T) {
 			local filter drop policy:input default
 			blocked: 1.1.1.1 > 203.0.113.2`},
 		{"from the firewall", pkt("", "udp", "203.0.113.2", "9.9.9.9:53"), `
-			routing route none default via wan
+			routing route none default via wan@203.0.113.1
 			output filter pass policy:output default
 			egress translation none  default
 			passed: 203.0.113.2 > 9.9.9.9#53`},
@@ -350,24 +379,24 @@ func pfSense() (*Ruleset, fakeEnv) {
 			{Kind: Translation, Rules: []Rule{
 				{ID: "no rdr", Final: true, Match: Match{In: on("wan"), Dst: []Addrs{at("203.0.113.9/32")}, Proto: []uint8{6}, DstPort: port(80)}},
 				{ID: "rdr", Final: true, Match: Match{In: on("wan"), Dst: []Addrs{at("203.0.113.0/24")}, Proto: []uint8{6}, DstPort: port(80)},
-					Translate: &Translate{Dst: &Rewrite{To: pfx("10.0.0.5/32")}}},
+					Translate: &Rewrite{To: pfx("10.0.0.5/32")}},
 				{ID: "rdr pass", Final: true, SkipFilter: true, Match: Match{In: on("wan"), Dst: []Addrs{at("203.0.113.2/32")}, Proto: []uint8{17}, DstPort: []Ports{{2000, 2009}}},
-					Translate: &Translate{Dst: &Rewrite{To: pfx("10.0.0.6/32"), Port: Ports{3000, 3009}, PortFrom: 2000}}},
+					Translate: &Rewrite{To: pfx("10.0.0.6/32"), Port: Ports{3000, 3009}, PortFrom: 2000}},
 			}},
 			{Kind: Translation, Rules: []Rule{
-				{ID: "binat", Final: true, Match: Match{In: on("wan"), Dst: []Addrs{at("203.0.113.9/32")}}, Translate: &Translate{Dst: one("10.0.0.9/32")}},
-				{ID: "npt", Final: true, Match: Match{In: on("wan"), Dst: []Addrs{at("2001:db8:1::/48")}}, Translate: &Translate{Dst: one("fd00:1::/48")}},
+				{ID: "binat", Final: true, Match: Match{In: on("wan"), Dst: []Addrs{at("203.0.113.9/32")}}, Translate: one("10.0.0.9/32")},
+				{ID: "npt", Final: true, Match: Match{In: on("wan"), Dst: []Addrs{at("2001:db8:1::/48")}}, Translate: one("fd00:1::/48")},
 			}},
 			{Default: Pass, DefaultID: "pf", Rules: in},
 		},
 		Egress: []List{
 			{Kind: Translation, Rules: []Rule{
 				{ID: "no binat", Final: true, Match: Match{Out: on("wan"), Src: []Addrs{at("10.0.0.9/32")}, Dst: []Addrs{at("9.9.9.9/32")}}},
-				{ID: "binat", Final: true, Match: Match{Out: on("wan"), Src: []Addrs{at("10.0.0.9/32")}}, Translate: &Translate{Src: one("203.0.113.9/32")}},
+				{ID: "binat", Final: true, Match: Match{Out: on("wan"), Src: []Addrs{at("10.0.0.9/32")}}, Translate: one("203.0.113.9/32")},
 			}},
 			{Kind: Translation, Rules: []Rule{
 				{ID: "nat", Final: true, Match: Match{Out: on("wan", "wan2"), Src: []Addrs{at("10.0.0.0/24")}},
-					Translate: &Translate{Src: &Rewrite{To: pfx("203.0.113.2/32"), Port: Ports{1024, 65535}}}},
+					Translate: &Rewrite{To: pfx("203.0.113.2/32"), Port: Ports{1024, 65535}}},
 			}},
 			{Default: Pass, DefaultID: "pf", Rules: out},
 		},
@@ -394,9 +423,9 @@ func TestPfSense(t *testing.T) {
 			ingress translation none  default
 			ingress translation none  default
 			ingress filter pass lan assumes=[source_limit]
-			routing route none default via wan
+			routing route none default via wan@203.0.113.1
 			egress translation none  default
-			egress translation none nat
+			egress translation none nat = 203.0.113.2#1024-65535 > 9.9.9.9#443
 			egress filter pass let out
 			passed: 203.0.113.2#1024-65535 > 9.9.9.9#443`},
 		{"a list blocks", pkt("lan", "tcp", "10.0.0.20", "192.0.2.7:443"), `
@@ -410,7 +439,7 @@ func TestPfSense(t *testing.T) {
 			ingress filter drop deny
 			blocked: 9.9.9.9 > 203.0.113.2#22`},
 		{"a port forward: the filter sees the new address, and binat is not tried", pkt("wan", "tcp", "9.9.9.9", "203.0.113.7:80"), `
-			ingress translation none rdr
+			ingress translation none rdr = 9.9.9.9 > 10.0.0.5#80
 			ingress filter pass web
 			routing route none lan via lan
 			egress translation none  default
@@ -418,12 +447,12 @@ func TestPfSense(t *testing.T) {
 			egress filter pass let out
 			passed: 9.9.9.9 > 10.0.0.5#80`},
 		{"after no rdr binat is still tried", pkt("wan", "tcp", "9.9.9.9", "203.0.113.9:80"), `
-			ingress translation none no rdr
-			ingress translation none binat
+			ingress translation none no rdr = 9.9.9.9 > 203.0.113.9#80
+			ingress translation none binat = 9.9.9.9 > 10.0.0.9#80
 			ingress filter drop deny
 			blocked: 9.9.9.9 > 10.0.0.9#80`},
 		{"rdr pass skips the filter of its point, and the port keeps its place", pkt("wan", "udp", "9.9.9.9", "203.0.113.2:2003"), `
-			ingress translation none rdr pass
+			ingress translation none rdr pass = 9.9.9.9 > 10.0.0.6#3003
 			routing route none lan via lan
 			egress translation none  default
 			egress translation none  default
@@ -433,44 +462,44 @@ func TestPfSense(t *testing.T) {
 			ingress translation none  default
 			ingress translation none  default
 			ingress filter pass lan assumes=[source_limit]
-			routing route none default via wan
-			egress translation none binat
+			routing route none default via wan@203.0.113.1
+			egress translation none binat = 203.0.113.9#5000 > 8.8.8.8#443
 			egress filter pass let out
 			passed: 203.0.113.9#5000 > 8.8.8.8#443`},
 		{"after no binat nat is still tried", pkt("lan", "tcp", "10.0.0.9:5000", "9.9.9.9:443"), `
 			ingress translation none  default
 			ingress translation none  default
 			ingress filter pass lan assumes=[source_limit]
-			routing route none default via wan
-			egress translation none no binat
-			egress translation none nat
+			routing route none default via wan@203.0.113.1
+			egress translation none no binat = 10.0.0.9#5000 > 9.9.9.9#443
+			egress translation none nat = 203.0.113.2#1024-65535 > 9.9.9.9#443
 			egress filter pass let out
 			passed: 203.0.113.2#1024-65535 > 9.9.9.9#443`},
 		{"a tag of one point blocks at another", pkt("lan", "tcp", "10.0.0.66", "9.9.9.9:443"), `
 			ingress translation none  default
 			ingress translation none  default
 			ingress filter pass vpn
-			routing route none default via wan
+			routing route none default via wan@203.0.113.1
 			egress translation none  default
-			egress translation none nat
+			egress translation none nat = 203.0.113.2#1024-65535 > 9.9.9.9#443
 			egress filter drop nowan
 			blocked: 203.0.113.2#1024-65535 > 9.9.9.9#443`},
 		{"a rule's gateway", pkt("lan", "tcp", "10.0.0.77", "9.9.9.9:443"), `
 			ingress translation none  default
 			ingress translation none  default
 			ingress filter pass wan2
-			routing route none wan2 via wan2
+			routing route none wan2 via wan2@198.51.100.1
 			egress translation none  default
-			egress translation none nat
+			egress translation none nat = 203.0.113.2#1024-65535 > 9.9.9.9#443
 			egress filter pass let out
 			passed: 203.0.113.2#1024-65535 > 9.9.9.9#443`},
 		{"a rule's gateway goes before the firewall's own address", pkt("lan", "tcp", "10.0.0.77", "10.0.0.1:443"), `
 			ingress translation none  default
 			ingress translation none  default
 			ingress filter pass wan2
-			routing route none wan2 via wan2
+			routing route none wan2 via wan2@198.51.100.1
 			egress translation none  default
-			egress translation none nat
+			egress translation none nat = 203.0.113.2#1024-65535 > 10.0.0.1#443
 			egress filter pass let out
 			passed: 203.0.113.2#1024-65535 > 10.0.0.1#443`},
 		{"one of two gateways", pkt("lan", "tcp", "10.0.0.88", "9.9.9.9:443"), `
@@ -490,7 +519,7 @@ func TestPfSense(t *testing.T) {
 		p := pkt("wan", "icmp6", "2001:db8:9::1", "2001:db8:1::53")
 		check(t, rs, env, p, `
 			ingress translation none  default
-			ingress translation none npt
+			ingress translation none npt = 2001:db8:9::1 > fd00:1::53
 			ingress filter drop deny
 			blocked: 2001:db8:9::1 > fd00:1::53`)
 	})
@@ -509,6 +538,8 @@ func TestMatch(t *testing.T) {
 	four := pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443")
 	six := pkt("lan", "icmp6", "fd00::20", "2001:db8::1")
 	given := pkt("lan", "udp", "10.0.0.20:68", "9.9.9.9:67")
+	sctp := four
+	sctp.Proto = 132
 	for _, c := range []struct {
 		name string
 		p    Packet
@@ -548,12 +579,13 @@ func TestMatch(t *testing.T) {
 		{"any source port but 0", four, Match{SrcPort: []Ports{{1, 65535}}}, yes},
 		{"a source port that was given", given, Match{SrcPort: port(68)}, yes},
 		{"a port of a protocol without ports", six, Match{DstPort: []Ports{{0, 65535}}}, no},
-		{"ICMP type", six, Match{ICMP: []ICMPMatch{{Type: 128}}}, yes},
-		{"other ICMP type", six, Match{ICMP: []ICMPMatch{{Type: 129}}}, no},
-		{"other ICMP code", six, Match{ICMP: []ICMPMatch{{Type: 128, Code: 1, HasCode: true}}}, no},
-		{"ICMP type of another protocol", four, Match{ICMP: []ICMPMatch{{Type: 0}}}, no},
+		{"ICMP type", six, Match{ICMPType: []uint8{1, 128}}, yes},
+		{"other ICMP type", six, Match{ICMPType: []uint8{129}}, no},
+		{"ICMP type of another protocol", four, Match{ICMPType: []uint8{0}}, no},
 		{"tag", four, Match{Tag: on("x")}, no},
 		{"not a tag", four, Match{Tag: []Names{{Not: true, Any: []string{"x"}}}}, yes},
+		{"two that cannot tell: the first is told", four, Match{SrcPort: port(68), Dst: []Addrs{at("<loading>")}}, "source_port"},
+		{"SCTP has ports", sctp, Match{DstPort: port(443)}, yes},
 		{"translated destination", four, Match{DNAT: true}, no},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -590,6 +622,10 @@ func TestLists(t *testing.T) {
 		{"a final one without action first skips the list", []Rule{{ID: "skip", Final: true}, {ID: "b", Action: Drop}}, "ingress filter none skip"},
 		{"a tag of a rule that does not decide", []Rule{{ID: "a", Action: Pass, SetTag: "x"}, {ID: "b", Action: Drop, Match: Match{Tag: on("x")}}}, "ingress filter drop b also=[a]"},
 		{"the later tag counts", []Rule{{ID: "a", SetTag: "x"}, {ID: "b", SetTag: "y"}, {ID: "c", Action: Drop, Match: Match{Tag: on("x")}}}, "ingress filter pass policy default also=[a b]"},
+		{"a tag of the rule that stands before the policy", []Rule{{ID: "a", Action: Pass, SetTag: "x", Assumes: "m"}, {ID: "b", SetTag: "y"}, {ID: "c", Action: Drop, Match: Match{Tag: on("y")}}}, "ingress filter drop c also=[a b] assumes=[m]"},
+		{"a rule that cannot be told, after one that set a tag", []Rule{{ID: "a", Action: Pass, SetTag: "x"}, {ID: "b", Action: Pass, Unknown: "af_to"}}, "ingress filter none b why=af_to also=[a]"},
+		{"one that may match and whose effect is unknown", []Rule{{ID: "a", Unknown: "af_to", Match: maybe}}, "ingress filter none a why=not_loaded"},
+		{"assumptions of a rule whose tag counts", []Rule{{ID: "a", SetTag: "x", Assumes: "m"}, {ID: "b", Action: Drop, Assumes: "n", Match: Match{Tag: on("x")}}}, "ingress filter drop b also=[a] assumes=[m n]"},
 		{"a rule that cannot be told", []Rule{{ID: "a", Action: Pass}, {ID: "b", Action: Pass, Unknown: "af_to"}, {ID: "c", Action: Drop, Final: true}}, "ingress filter none b why=af_to"},
 		{"one that does not match is no matter", []Rule{{ID: "a", Action: Drop, Unknown: "af_to", Match: no}}, "ingress filter pass policy default"},
 		{"one after the end is no matter", []Rule{{ID: "a", Action: Pass, Final: true}, {ID: "b", Unknown: "af_to"}}, "ingress filter pass a"},
@@ -628,6 +664,15 @@ func TestSetsOfTheDecidingRule(t *testing.T) {
 	}
 }
 
+// The page says which list has to be loaded first.
+func TestSetsOfARuleThatCannotBeTold(t *testing.T) {
+	rs, env := filter(Rule{ID: "a", Action: Drop, Match: Match{Src: []Addrs{at("<held>")}, Dst: []Addrs{at("<loading>")}}})
+	got := check(t, rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), "ingress filter none a why=not_loaded\nunknown: 10.0.0.20 > 9.9.9.9#443")
+	if sets := got.Steps[0].Sets; len(sets) != 2 || sets[1] != (InSet{"loading", addr("9.9.9.9"), Holding{Why: "not_loaded"}}) {
+		t.Errorf("got %+v", sets)
+	}
+}
+
 // A set can depend on the ingress interface: nftables' `fib daddr . iif type local`.
 func TestASetCanDependOnTheInterface(t *testing.T) {
 	rs, env := filter(Rule{ID: "a", Action: Drop, Match: Match{Dst: []Addrs{at("<local>")}}})
@@ -643,27 +688,30 @@ func TestTranslate(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		p     Packet
-		tr    Translate
+		at    Point
+		rw    Rewrite
 		after string
 		why   string
 	}{
-		{"address", tcp, Translate{Dst: &Rewrite{To: pfx("1.2.3.4/32")}}, "10.0.0.20 > 1.2.3.4#2025", ""},
-		{"port only", tcp, Translate{Dst: &Rewrite{Port: Ports{22, 22}}}, "10.0.0.20 > 9.9.9.9#22", ""},
-		{"network, the host stays", tcp, Translate{Src: &Rewrite{To: pfx("172.16.0.0/12"), KeepHost: true}}, "172.16.0.20 > 9.9.9.9#2025", ""},
-		{"one of some addresses", tcp, Translate{Src: &Rewrite{To: pfx("1.0.0.1/32", "1.0.0.2/32")}}, "[1.0.0.1/32 1.0.0.2/32] > 9.9.9.9#2025", ""},
-		{"one of a network", tcp, Translate{Src: &Rewrite{To: pfx("1.0.0.0/30")}}, "[1.0.0.0/30] > 9.9.9.9#2025", ""},
-		{"some port of a range", with(tcp, 5000), Translate{Src: &Rewrite{Port: Ports{1024, 65535}}}, "10.0.0.20#1024-65535 > 9.9.9.9#2025", ""},
-		{"a range of ports starts again at its end", tcp, Translate{Dst: &Rewrite{Port: Ports{3000, 3009}, PortFrom: 2000}}, "10.0.0.20 > 9.9.9.9#3005", ""},
-		{"a port stays away from a protocol without ports", pkt("lan", "icmp", "10.0.0.20", "9.9.9.9"), Translate{Src: &Rewrite{To: pfx("1.0.0.1/32"), Port: Ports{1024, 65535}}}, "1.0.0.1 > 9.9.9.9", ""},
-		{"an address of the other family", tcp, Translate{Dst: &Rewrite{To: pfx("fd00::1/128")}}, "10.0.0.20 > 9.9.9.9#2025", "translation"},
-		{"no address", tcp, Translate{Dst: &Rewrite{To: pfx()[:0:0]}}, "10.0.0.20 > 9.9.9.9#2025", ""},
-		{"an empty pool", tcp, Translate{Dst: &Rewrite{To: []netip.Prefix{}}}, "10.0.0.20 > 9.9.9.9#2025", "translation"},
-		{"a port before the range", tcp, Translate{Dst: &Rewrite{Port: Ports{3000, 3009}, PortFrom: 2030}}, "10.0.0.20 > 9.9.9.9#2025", "translation"},
-		{"two networks that keep the host", tcp, Translate{Src: &Rewrite{To: pfx("1.0.0.0/8", "2.0.0.0/8"), KeepHost: true}}, "10.0.0.20 > 9.9.9.9#2025", "translation"},
+		{"address", tcp, Ingress, Rewrite{To: pfx("1.2.3.4/32")}, "10.0.0.20 > 1.2.3.4#2025", ""},
+		{"port only", tcp, Ingress, Rewrite{Port: Ports{22, 22}}, "10.0.0.20 > 9.9.9.9#22", ""},
+		{"network, the host stays", tcp, Egress, Rewrite{To: pfx("172.16.0.0/12"), KeepHost: true}, "172.16.0.20 > 9.9.9.9#2025", ""},
+		{"one of some addresses", tcp, Egress, Rewrite{To: pfx("1.0.0.1/32", "1.0.0.2/32")}, "[1.0.0.1/32 1.0.0.2/32] > 9.9.9.9#2025", ""},
+		{"one of a network", tcp, Egress, Rewrite{To: pfx("1.0.0.0/30")}, "[1.0.0.0/30] > 9.9.9.9#2025", ""},
+		{"some port of a range", with(tcp, 5000), Egress, Rewrite{Port: Ports{1024, 65535}}, "10.0.0.20#1024-65535 > 9.9.9.9#2025", ""},
+		{"a range of ports starts again at its end", tcp, Ingress, Rewrite{Port: Ports{3000, 3009}, PortFrom: 2000}, "10.0.0.20 > 9.9.9.9#3005", ""},
+		{"a port stays away from a protocol without ports", pkt("lan", "icmp", "10.0.0.20", "9.9.9.9"), Egress, Rewrite{To: pfx("1.0.0.1/32"), Port: Ports{1024, 65535}}, "1.0.0.1 > 9.9.9.9", ""},
+		{"an address of the other family", tcp, Ingress, Rewrite{To: pfx("fd00::1/128")}, "10.0.0.20 > 9.9.9.9#2025", "translation"},
+		{"no address", tcp, Ingress, Rewrite{To: pfx()[:0:0]}, "10.0.0.20 > 9.9.9.9#2025", ""},
+		{"an empty pool", tcp, Ingress, Rewrite{To: []netip.Prefix{}}, "10.0.0.20 > 9.9.9.9#2025", "translation"},
+		{"a port before the range", tcp, Ingress, Rewrite{Port: Ports{3000, 3009}, PortFrom: 2030}, "10.0.0.20 > 9.9.9.9#2025", "translation"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rs, env := filter()
-			rs.Egress = []List{{Kind: Translation, Rules: []Rule{{ID: "t", Final: true, Translate: &c.tr}}}}
+			lists := []List{{Kind: Translation, Rules: []Rule{{ID: "t", Final: true, Translate: &c.rw}}}}
+			if rs.Egress = lists; c.at == Ingress {
+				rs.Ingress, rs.Egress = lists, nil
+			}
 			got, err := Simulate(rs, env, c.p)
 			if err != nil || len(got.Steps) == 0 {
 				t.Fatalf("got %+v, %v", got, err)
@@ -687,14 +735,17 @@ func TestAfterAnOpenTranslation(t *testing.T) {
 		{"none of it", Match{Src: []Addrs{at("2.0.0.0/24")}}, "egress filter pass  default"},
 		{"not any of it", Match{Src: []Addrs{at("!2.0.0.0/24")}}, "egress filter drop r"},
 		{"some of it", Match{Src: []Addrs{at("1.0.0.1/32")}}, "egress filter none r why=address"},
+		{"the last of it", Match{Src: []Addrs{at("1.0.0.2/32")}}, "egress filter none r why=address"},
 		{"a set", Match{Src: []Addrs{at("<held>")}}, "egress filter none r why=address"},
+		{"the first port that may be", Match{SrcPort: []Ports{{1, 1024}}}, "egress filter none r why=source_port"},
+		{"the last port that may be", Match{SrcPort: port(65535)}, "egress filter none r why=source_port"},
 		{"ports that cannot be", Match{SrcPort: port(0)}, "egress filter pass  default"},
 		{"ports that may be", Match{SrcPort: port(2000)}, "egress filter none r why=source_port"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rs, env := filter()
 			rs.Egress = []List{
-				{Kind: Translation, Rules: []Rule{{ID: "t", Final: true, Translate: &Translate{Src: &Rewrite{To: pfx("1.0.0.1/32", "1.0.0.2/32"), Port: Ports{1024, 65535}}}}}},
+				{Kind: Translation, Rules: []Rule{{ID: "t", Final: true, Translate: &Rewrite{To: pfx("1.0.0.1/32", "1.0.0.2/32"), Port: Ports{1024, 65535}}}}},
 				{Default: Pass, Rules: []Rule{{ID: "r", Action: Drop, Match: c.m}}},
 			}
 			got, err := Simulate(rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"))
@@ -708,34 +759,102 @@ func TestAfterAnOpenTranslation(t *testing.T) {
 	}
 	t.Run("a destination that is open cannot be routed", func(t *testing.T) {
 		rs, env := filter()
-		rs.Ingress = append([]List{{Kind: Translation, Rules: []Rule{{ID: "t", Final: true, Translate: &Translate{Dst: &Rewrite{To: pfx("1.0.0.0/30")}}}}}}, rs.Ingress...)
+		rs.Ingress = append([]List{{Kind: Translation, Rules: []Rule{{ID: "t", Final: true, Translate: &Rewrite{To: pfx("1.0.0.0/30")}}}}}, rs.Ingress...)
 		check(t, rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), `
-			ingress translation none t
+			ingress translation none t = 10.0.0.20 > [1.0.0.0/30]#443
 			ingress filter pass policy default
 			routing route none  why=address
 			unknown: 10.0.0.20 > [1.0.0.0/30]#443`)
 	})
 	t.Run("a masquerade whose address is not known", func(t *testing.T) {
 		rs, env := filter()
-		rs.Egress = []List{{Kind: Translation, Rules: []Rule{{ID: "t", Final: true, Translate: &Translate{Src: &Rewrite{Masquerade: true}}}}}}
+		rs.Egress = []List{{Kind: Translation, Rules: []Rule{{ID: "t", Final: true, Translate: &Rewrite{Masquerade: true}}}}}
 		check(t, rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), `
 			ingress filter pass policy default
 			routing route none gw via wan
-			egress translation none t
-			passed: ? > 9.9.9.9#443`)
+			egress translation none t = [0.0.0.0/0] > 9.9.9.9#443
+			passed: [0.0.0.0/0] > 9.9.9.9#443`)
+		check(t, &Ruleset{Egress: rs.Egress}, env, pkt("lan", "tcp", "fd00::20", "[2001:db8::1]:443"), `
+			routing route none gw via wan
+			egress translation none t = [::/0] > 2001:db8::1#443
+			passed: [::/0] > 2001:db8::1#443`)
+		for m, want := range map[string]string{"1.0.0.0/24": "none r why=address", "2001:db8::/32": "pass  default", "0.0.0.0/0": "drop r"} {
+			rs.Egress = append(rs.Egress[:1], List{Default: Pass, Rules: []Rule{{ID: "r", Action: Drop, Match: Match{Src: []Addrs{at(m)}}}}})
+			got, err := Simulate(rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(show(got), "\negress filter "+want+"\n") {
+				t.Errorf("%s: got\n%s\nwant %s", m, show(got), want)
+			}
+		}
 	})
 }
 
 // A translation that leaves the packet as it is has been chosen, so no other is tried, but it skips no filter and is no DNAT.
 func TestATranslationThatChangesNothing(t *testing.T) {
 	rs, env := filter(Rule{ID: "dnat", Action: Pass, Final: true, Match: Match{DNAT: true}}, Rule{ID: "deny", Action: Drop})
-	same := Rule{ID: "same", Final: true, SkipFilter: true, Translate: &Translate{Dst: &Rewrite{To: pfx("9.9.9.9/32")}}}
-	other := Rule{ID: "other", Final: true, Translate: &Translate{Dst: &Rewrite{To: pfx("1.1.1.1/32")}}}
+	same := Rule{ID: "same", Final: true, SkipFilter: true, Translate: &Rewrite{To: pfx("9.9.9.9/32")}}
+	other := Rule{ID: "other", Final: true, Translate: &Rewrite{To: pfx("1.1.1.1/32")}}
 	rs.Ingress = append([]List{{Kind: Translation, Rules: []Rule{same}}, {Kind: Translation, Rules: []Rule{other}}}, rs.Ingress...)
 	check(t, rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), `
-		ingress translation none same
+		ingress translation none same = 10.0.0.20 > 9.9.9.9#443
 		ingress filter drop deny
 		blocked: 10.0.0.20 > 9.9.9.9#443`)
+}
+
+// Where the platform may pick what the packet already has, whether the packet was translated is not known.
+func TestATranslationThatMayChangeNothing(t *testing.T) {
+	given, open := pkt("lan", "tcp", "10.0.0.20:5000", "9.9.9.9:443"), pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443")
+	for _, c := range []struct {
+		name string
+		at   Point
+		p    Packet
+		rw   Rewrite
+		want Verdict // passed: changed, so the filter is skipped; blocked: not changed
+	}{
+		{"another address", Egress, given, Rewrite{To: pfx("1.0.0.1/32")}, Passed},
+		{"its own address", Egress, given, Rewrite{To: pfx("10.0.0.20/32")}, Blocked},
+		{"a pool with its own address", Egress, given, Rewrite{To: pfx("10.0.0.20/32", "10.0.0.21/32")}, VerdictUnknown},
+		{"a network with its own address", Egress, given, Rewrite{To: pfx("10.0.0.0/24")}, VerdictUnknown},
+		{"a pool without it", Egress, given, Rewrite{To: pfx("1.0.0.0/24")}, Passed},
+		{"a masquerade that is not known", Egress, given, Rewrite{Masquerade: true}, VerdictUnknown},
+		{"its own network", Egress, given, Rewrite{To: pfx("10.0.0.0/24"), KeepHost: true}, Blocked},
+		{"its own port", Egress, given, Rewrite{Port: Ports{5000, 5000}}, Blocked},
+		{"another port", Egress, given, Rewrite{Port: Ports{5001, 5001}}, Passed},
+		{"ports with its own", Egress, given, Rewrite{Port: Ports{1024, 65535}}, VerdictUnknown},
+		{"ports without it", Egress, given, Rewrite{Port: Ports{6000, 65535}}, Passed},
+		{"a port, and its own was not given", Egress, open, Rewrite{Port: Ports{5000, 5000}}, VerdictUnknown},
+		{"another address, and ports with its own", Egress, given, Rewrite{To: pfx("1.0.0.1/32"), Port: Ports{1024, 65535}}, Passed},
+		{"a pool with its own address, and another port", Egress, given, Rewrite{To: pfx("10.0.0.0/24"), Port: Ports{5001, 5001}}, Passed},
+		{"a destination pool with its own address", Ingress, given, Rewrite{To: pfx("9.9.9.8/31")}, VerdictUnknown},
+		{"only the destination port", Ingress, given, Rewrite{Port: Ports{444, 444}}, Passed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			lists := []List{{Kind: Translation, Rules: []Rule{{ID: "t", Final: true, SkipFilter: true, Translate: &c.rw}}}, {Default: Drop}}
+			rs := &Ruleset{Egress: lists}
+			if c.at == Ingress {
+				rs = &Ruleset{Ingress: lists}
+			}
+			_, env := filter()
+			got, err := Simulate(rs, env, c.p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if last := got.Steps[len(got.Steps)-1]; got.Verdict != c.want || c.want == VerdictUnknown && last.Why != WhyMayNotChange {
+				t.Errorf("got\n%s\nwant verdict %d", show(got), c.want)
+			}
+			if c.at == Egress {
+				return
+			}
+			// The same question asked by a later rule.
+			lists[0].Rules[0].SkipFilter = false
+			lists[1].Rules = []Rule{{ID: "dnat", Action: Pass, Match: Match{DNAT: true}, Gateways: []Route{{Kind: RouteForward, Out: "wan2"}}}}
+			if got, err = Simulate(rs, env, c.p); err != nil || got.Verdict != c.want {
+				t.Errorf("a rule for translated connections: got %v\n%s\nwant verdict %d", err, show(got), c.want)
+			}
+		})
+	}
 }
 
 func TestRoutes(t *testing.T) {
@@ -771,6 +890,14 @@ func TestErrors(t *testing.T) {
 	good := pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443")
 	with := func(f func(*Packet)) Packet { p := good; f(&p); return p }
 	gateway := []Rule{{ID: "g", Action: Pass, Gateways: []Route{{Kind: RouteForward, Out: "wan"}}}}
+	to := &Rewrite{To: pfx("1.1.1.1/32")}
+	in := func(k Kind, rules ...Rule) *Ruleset {
+		l := List{Kind: k, Rules: rules}
+		if k == Filter {
+			l.Default = Pass
+		}
+		return &Ruleset{Ingress: []List{l}}
+	}
 	for _, c := range []struct {
 		name string
 		rs   *Ruleset
@@ -789,10 +916,30 @@ func TestErrors(t *testing.T) {
 		{"a range of ports", nil, with(func(p *Packet) { p.Src.Port = Ports{1, 2} })},
 		{"ports without a protocol that has them", nil, with(func(p *Packet) { p.Proto = 50 })},
 		{"ICMP without a type", nil, with(func(p *Packet) { p.Proto, p.Dst.Port = 1, Ports{} })},
-		{"ICMPv6 over IPv4", nil, with(func(p *Packet) { p.Proto, p.Dst.Port, p.ICMP = 58, Ports{}, &ICMP{} })},
-		{"an ICMP type for TCP", nil, with(func(p *Packet) { p.ICMP = &ICMP{} })},
+		{"ICMPv6 over IPv4", nil, with(func(p *Packet) { p.Proto, p.Dst.Port, p.ICMPType = 58, Ports{}, 128 })},
+		{"ICMP over IPv6", nil, with(func(p *Packet) {
+			p.Proto, p.ICMPType, p.Src, p.Dst = 1, 8, Endpoint{Addr: addr("fd00::1")}, Endpoint{Addr: addr("fd00::2")}
+		})},
+		{"an ICMP type for TCP", nil, with(func(p *Packet) { p.ICMPType = 8 })},
 		{"a filter without a default", &Ruleset{Local: []List{{}}}, good},
 		{"a gateway at a point without one", &Ruleset{Forward: []List{{Default: Pass, Rules: gateway}}}, good},
+		{"a gateway of a rule that does not pass", in(Filter, Rule{Action: Drop, Gateways: gateway[0].Gateways}), good},
+		{"a gateway in a translation list", in(Translation, gateway...), good},
+		{"a gateway that is the firewall", in(Filter, Rule{Action: Pass, Gateways: []Route{{Kind: RouteLocal}}}), good},
+		{"a translation in a filter list", in(Filter, Rule{Final: true, Translate: to}), good},
+		{"a translation at another point", &Ruleset{Output: []List{{Kind: Translation, Rules: []Rule{{Final: true, Translate: to}}}}}, good},
+		{"a translation that does not end the list", in(Translation, Rule{Translate: to}), good},
+		{"a translation of a rule with an action", in(Translation, Rule{Action: Drop, Final: true, Translate: to}), good},
+		{"a translation list with a default", &Ruleset{Ingress: []List{{Kind: Translation, Default: Drop}}}, good},
+		{"a masquerade of the destination", in(Translation, Rule{Final: true, Translate: &Rewrite{Masquerade: true}}), good},
+		{"a network that cannot be", in(Translation, Rule{Final: true, Translate: &Rewrite{To: []netip.Prefix{netip.PrefixFrom(addr("1.0.0.1"), 33)}}}), good},
+		{"two networks that keep the host", in(Translation, Rule{Final: true, Translate: &Rewrite{To: pfx("1.0.0.0/8", "2.0.0.0/8"), KeepHost: true}}), good},
+		{"no network that keeps the host", in(Translation, Rule{Final: true, Translate: &Rewrite{KeepHost: true}}), good},
+		{"a range of ports that ends before it starts", in(Translation, Rule{Final: true, Translate: &Rewrite{Port: Ports{2000, 1000}}}), good},
+		{"a source port that keeps its distance", &Ruleset{Egress: []List{{Kind: Translation, Rules: []Rule{{Final: true, Translate: &Rewrite{Port: Ports{1, 2}, PortFrom: 1}}}}}}, good},
+		{"a family that is none", in(Filter, Rule{Action: Drop, Match: Match{Family: 2}}), good},
+		{"a range without its end", in(Filter, Rule{Action: Drop, Match: Match{Src: []Addrs{{Any: []Addr{{First: addr("10.0.0.0")}}}}}}), good},
+		{"a range without its start", in(Filter, Rule{Action: Drop, Match: Match{Dst: []Addrs{{Any: []Addr{{Last: addr("10.0.0.0")}}}}}}), good},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rs, env := filter()
@@ -835,6 +982,24 @@ func TestAnEgressGatewayThatIsNotKnown(t *testing.T) {
 	}
 }
 
+func TestEgressGatewaysWithoutARoute(t *testing.T) {
+	up, none, unknown := Route{ID: "up", Kind: RouteForward, Out: "wan2"}, Route{ID: "none", Kind: RouteNone}, Route{ID: "down", Why: "gateway_down"}
+	for _, c := range []struct {
+		gateways []Route
+		want     string
+	}{
+		{[]Route{none}, "pass out via \nno route"},
+		{[]Route{none, none}, "pass out via  via \nno route"},
+		{[]Route{none, up}, "pass out via  via wan2 why=one_of_routes\nunknown"},
+		{[]Route{unknown, up}, "pass out via  via wan2 why=gateway_down\nunknown"},
+	} {
+		rs, env := filter()
+		rs.Egress = []List{{Default: Pass, Rules: []Rule{{ID: "out", Action: Pass, Gateways: c.gateways}}}}
+		check(t, rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"),
+			"ingress filter pass policy default\nrouting route none gw via wan\negress filter "+c.want+": 10.0.0.20 > 9.9.9.9#443")
+	}
+}
+
 // No list can follow a choice of routes: which interface it would be for is not known.
 func TestAnEgressGatewayIsForTheLastList(t *testing.T) {
 	rs, env := filter()
@@ -852,23 +1017,10 @@ func TestAnEgressGatewayIsForTheLastList(t *testing.T) {
 		passed: 10.0.0.20 > 9.9.9.9#443`)
 }
 
-// A filter rule can translate too (pf's nat-to): only the one that decides does, and a rule without action does so at once.
-func TestAFilterRuleThatTranslates(t *testing.T) {
-	to := func(s string) *Translate { return &Translate{Dst: &Rewrite{To: pfx(s)}} }
-	p := pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443")
-	rs, env := filter(Rule{ID: "a", Action: Pass, Translate: to("1.1.1.1/32")}, Rule{ID: "b", Action: Pass, Translate: to("2.2.2.2/32")},
-		Rule{ID: "c", Action: Drop, Match: Match{Dst: []Addrs{at("2.2.2.2/32")}}})
-	check(t, rs, env, p, "ingress filter pass b\nrouting route none gw via wan\npassed: 10.0.0.20 > 2.2.2.2#443")
-	rs, env = filter(Rule{ID: "a", Translate: to("1.1.1.1/32")}, Rule{ID: "c", Action: Drop, Match: Match{Dst: []Addrs{at("1.1.1.1/32")}}})
-	check(t, rs, env, p, "ingress filter drop c also=[a]\nblocked: 10.0.0.20 > 1.1.1.1#443")
-	rs, env = filter(Rule{ID: "a", Action: Pass, Translate: to("fd00::1/128")})
-	check(t, rs, env, p, "ingress filter none a why=translation\nunknown: 10.0.0.20 > 9.9.9.9#443")
-}
-
 func TestAMasqueradeOfTheOtherFamily(t *testing.T) {
 	rs, env := filter()
 	env.routes["0.0.0.0/0"] = Route{ID: "gw", Kind: RouteForward, Out: "wan", Source: addr("fd00::1")}
-	rs.Egress = []List{{Kind: Translation, Rules: []Rule{{ID: "m", Final: true, Translate: &Translate{Src: &Rewrite{Masquerade: true}}}}}}
+	rs.Egress = []List{{Kind: Translation, Rules: []Rule{{ID: "m", Final: true, Translate: &Rewrite{Masquerade: true}}}}}
 	check(t, rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), `
 		ingress filter pass policy default
 		routing route none gw via wan
@@ -876,26 +1028,24 @@ func TestAMasqueradeOfTheOtherFamily(t *testing.T) {
 		unknown: 10.0.0.20 > 9.9.9.9#443`)
 }
 
-// DNAT is about the destination: pf's and nftables' source translations do not count.
-func TestASourceTranslationIsNoDNAT(t *testing.T) {
-	rs, env := filter(Rule{ID: "dnat", Action: Drop, Match: Match{DNAT: true}})
-	rs.Ingress = append([]List{{Kind: Translation, Rules: []Rule{{ID: "snat", Final: true, Translate: &Translate{Src: &Rewrite{To: pfx("1.1.1.1/32")}}}}}}, rs.Ingress...)
-	if got := check(t, rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), `
-		ingress translation none snat
-		ingress filter pass policy default
-		routing route none gw via wan
-		passed: 1.1.1.1 > 9.9.9.9#443`); got.Verdict != Passed {
-		t.Errorf("verdict %d, want %d", got.Verdict, Passed)
-	}
-}
-
 // pf's `block return` resets TCP and answers others with ICMP; the policy decides where a rule only ended the list.
 func TestResetAndPolicy(t *testing.T) {
 	rs, env := filter(Rule{ID: "r", Action: Reject, Reset: true})
 	check(t, rs, env, pkt("lan", "udp", "10.0.0.20", "9.9.9.9:53"), "ingress filter reject r\nrejected: 10.0.0.20 > 9.9.9.9#53")
 	rs, env = filter(Rule{ID: "end", Final: true}, Rule{ID: "never", Action: Pass})
-	rs.Ingress[0].Default = Drop
-	check(t, rs, env, pkt("lan", "udp", "10.0.0.20", "9.9.9.9:53"), "ingress filter drop policy default\nblocked: 10.0.0.20 > 9.9.9.9#53")
+	for _, c := range []struct {
+		action Action
+		want   string
+	}{{Reject, "reject policy default\nrejected"}, {Drop, "drop policy default\nblocked"}} {
+		rs.Ingress[0].Default = c.action
+		check(t, rs, env, pkt("lan", "udp", "10.0.0.20", "9.9.9.9:53"), "ingress filter "+c.want+": 10.0.0.20 > 9.9.9.9#53")
+	}
+	rs.Ingress[0].Rules[0].Match.Src = []Addrs{at("<held>")}
+	if got := check(t, rs, env, pkt("lan", "udp", "10.0.0.20", "9.9.9.9:53"), "ingress filter drop policy default\nblocked: 10.0.0.20 > 9.9.9.9#53"); got.Steps[0].Sets != nil {
+		t.Errorf("the policy asked no set, but got %+v", got.Steps[0].Sets)
+	}
+	rs.Ingress[0].Default, rs.Ingress[0].Rules[0].SetTag = Reject, "x"
+	check(t, rs, env, pkt("lan", "udp", "10.0.0.20", "9.9.9.9:53"), "ingress filter reject policy default also=[end]\nrejected: 10.0.0.20 > 9.9.9.9#53")
 }
 
 func TestARuleThatMayEndTheList(t *testing.T) {
@@ -905,16 +1055,38 @@ func TestARuleThatMayEndTheList(t *testing.T) {
 
 // The bounds of a pool that is a network are its first and last address.
 func TestAPoolThatIsANetwork(t *testing.T) {
-	for last, want := range map[string]string{"1.0.0.3": "blocked", "1.0.0.2": "unknown"} {
+	for _, c := range []struct {
+		first, last string
+		want        Verdict
+	}{{"1.0.0.0", "1.0.0.3", Blocked}, {"1.0.0.0", "1.0.0.2", VerdictUnknown}, {"1.0.0.1", "1.0.0.3", VerdictUnknown}} {
 		rs, env := filter()
-		rs.Egress = []List{{Kind: Translation, Rules: []Rule{{ID: "t", Final: true, Translate: &Translate{Src: &Rewrite{To: pfx("1.0.0.1/30")}}}}},
-			{Default: Pass, Rules: []Rule{{ID: "r", Action: Drop, Match: Match{Src: []Addrs{{Any: []Addr{{First: addr("1.0.0.0"), Last: addr(last)}}}}}}}}}
+		rs.Egress = []List{{Kind: Translation, Rules: []Rule{{ID: "t", Final: true, Translate: &Rewrite{To: pfx("1.0.0.1/30")}}}},
+			{Default: Pass, Rules: []Rule{{ID: "r", Action: Drop, Match: Match{Src: []Addrs{{Any: []Addr{{First: addr(c.first), Last: addr(c.last)}}}}}}}}}
 		got, err := Simulate(rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if have := map[Verdict]string{Blocked: "blocked", VerdictUnknown: "unknown", Passed: "passed"}[got.Verdict]; have != want {
-			t.Errorf("1.0.0.0-%s: got %s, want %s", last, have, want)
+		if err != nil || got.Verdict != c.want {
+			t.Errorf("%s-%s: got %v\n%s\nwant verdict %d", c.first, c.last, err, show(got), c.want)
 		}
 	}
+}
+
+func TestADestinationPortThatIsOpen(t *testing.T) {
+	rs, env := filter(Rule{ID: "r", Action: Drop, Match: Match{DstPort: port(3001)}})
+	rs.Ingress = append([]List{{Kind: Translation, Rules: []Rule{{ID: "t", Final: true, Translate: &Rewrite{Port: Ports{3000, 3009}}}}}}, rs.Ingress...)
+	check(t, rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), `
+		ingress translation none t = 10.0.0.20 > 9.9.9.9#3000-3009
+		ingress filter none r why=port
+		unknown: 10.0.0.20 > 9.9.9.9#3000-3009`)
+}
+
+// DNAT is about the destination: a source translation does not count.
+func TestASourceTranslationIsNoDNAT(t *testing.T) {
+	rs, env := filter()
+	rs.Egress = []List{{Kind: Translation, Rules: []Rule{{ID: "snat", Final: true, Translate: &Rewrite{To: pfx("1.1.1.1/32")}}}},
+		{Default: Pass, Rules: []Rule{{ID: "dnat", Action: Drop, Match: Match{DNAT: true}}}}}
+	check(t, rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), `
+		ingress filter pass policy default
+		routing route none gw via wan
+		egress translation none snat = 1.1.1.1 > 9.9.9.9#443
+		egress filter pass  default
+		passed: 1.1.1.1 > 9.9.9.9#443`)
 }
