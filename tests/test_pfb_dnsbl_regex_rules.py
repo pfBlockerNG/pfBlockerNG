@@ -611,19 +611,19 @@ UNANCHORED_DOT_ROWS = [
 # The compile text (third item of the admission result): the text a pattern is compiled from. A pattern
 # that is anchored only through a leading `.*` / `.+` is compiled behind a written `^` so the engine
 # itself skips every other start position, and each such leading run is spelled so that it crosses a
-# newline exactly as an unanchored search does: `.*` as `(?s:.*)`, `.+` as `(?s:.*)[^\n]` (lazy forms
-# likewise). Every other pattern is compiled as written.
+# newline exactly as an unanchored search under the served flags (IGNORECASE | DOTALL) does: `.*` as
+# `(?s:.*)`, `.+` as `(?s:.+)` (lazy forms likewise). Every other pattern is compiled as written.
 COMPILE_TEXT = [
-    (".*a|.+b", r"^(?:(?s:.*)a|(?s:.*)[^\n]b)"),
+    (".*a|.+b", r"^(?:(?s:.*)a|(?s:.+)b)"),
     (r".*\.microsoft\.com$", r"^(?:(?s:.*)\.microsoft\.com$)"),
-    (".+?a", r"^(?:(?s:.*?)[^\n]a)"),
+    (".+?a", r"^(?:(?s:.+?)a)"),
     (".*?a", r"^(?:(?s:.*?)a)"),
-    (".+a", r"^(?:(?s:.*)[^\n]a)"),
+    (".+a", r"^(?:(?s:.+)a)"),
     ("^a|.*b", r"^(?:^a|(?s:.*)b)"),
     (".*a|^b", r"^(?:(?s:.*)a|^b)"),
     (".*ads.*", r"^(?:(?s:.*)ads.*)"),  # only the leading run is rewritten
     (".*", r"^(?:(?s:.*))"),
-    (".+", r"^(?:(?s:.*)[^\n])"),
+    (".+", r"^(?:(?s:.+))"),
     # compiled as written: not anchored, anchored by `^` alone, or refused
     ("a|.*b", "a|.*b"),
     ("(.*)x", "(.*)x"),
@@ -1022,7 +1022,7 @@ def test_the_compile_text_is_wrapped_behind_a_caret_only_when_a_leading_dot_run_
 # The admission result is one parse of the text: ``(cost, reason, compile_text)``. A refused pattern costs
 # 0 and carries its own text as the compile text (nothing compiles it).
 ADMISSION_RESULTS = [
-    (".*a|.+b", (1027, None, r"^(?:(?s:.*)a|(?s:.*)[^\n]b)")),
+    (".*a|.+b", (1027, None, r"^(?:(?s:.*)a|(?s:.+)b)")),
     (r"^keep\.example$", (None, None, r"^keep\.example$")),
     ("a|.*b", (131584, None, "a|.*b")),
     ("(a+)+", (0, "quantified group", "(a+)+")),
@@ -1103,8 +1103,9 @@ EQUIVALENCE_NAMES = [
 ]
 
 
-# Names that carry a newline (a CNAME target is decoded from Latin-1 bytes and may hold one): the compile
-# text must match exactly the names the pattern as written matches, newline or not.
+# Names that carry a newline (a CNAME target is decoded from Latin-1 bytes and may hold one): compiled with
+# the served flags, the compile text must match exactly the names the pattern as written matches, newline
+# or not -- including a newline that is the one character a leading `.+` must consume ("\na", "b\nads").
 NEWLINE_NAMES = [
     "x\n.ads.example",
     "b\nads",
@@ -1130,8 +1131,8 @@ MATCHES_EVERY_NAME = {".*"}
 def test_the_compile_text_and_the_pattern_as_written_agree_on_every_name_newline_or_not(pattern: str) -> None:
     import re
 
-    original = re.compile(pattern, re.IGNORECASE)
-    compiled = re.compile(rules.pfb_regex_admission(pattern)[2], re.IGNORECASE)
+    original = re.compile(pattern, rules.REGEX_FLAGS)
+    compiled = re.compile(rules.pfb_regex_admission(pattern)[2], rules.REGEX_FLAGS)
     verdicts = {
         name: (original.search(name) is not None, compiled.search(name) is not None)
         for name in [*EQUIVALENCE_NAMES, *NEWLINE_NAMES]

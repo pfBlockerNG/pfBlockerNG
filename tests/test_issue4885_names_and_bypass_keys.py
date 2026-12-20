@@ -138,6 +138,24 @@ def test_a_regex_list_row_crosses_a_newline_in_a_label() -> None:
         assert compiled.search(name), f"Regex List row {compiled.pattern!r} does not match {name!r}; want a match"
 
 
+@pytest.mark.parametrize("run", [".+", ".+?"])
+def test_a_leading_plus_run_crosses_a_newline_in_its_one_required_character(run: str) -> None:
+    """An unanchored rule that starts with ``.+`` is compiled behind a written ``^``; the newline just
+    before ``.tracker`` is the one character the run must consume, and it must still match."""
+    pattern = run + r"\.tracker\.adnet\.example$"
+    name = "x\n.tracker.adnet.example"
+    assert re.search(pattern, name, re.IGNORECASE | re.DOTALL), f"{pattern!r} as written misses {name!r}"
+
+    feed = _build([{"raw": "F", "feed": "Feed", "group": "G", "log_flag": "1"}], {"F": [f"/{pattern}/"]})
+    assert len(feed.regex_db) == 1, f"the rule did not reach regexDB as a regex: {feed.regex_db!r}"
+    assert _blocked(feed.regex_db, name), f"feed rule {pattern!r} does not block {name!r}; want it blocked"
+
+    row = P._dnsbl_compile_user_regex([("Row", pattern)], False)
+    assert list(row) == ["Row"], f"the Regex List row did not load: {row!r}"
+    compiled = row["Row"]["re"]
+    assert compiled.search(name), f"Regex List row {compiled.pattern!r} does not match {name!r}; want a match"
+
+
 # --------------------------------------------------------------------------- #
 # 2. Wildcard Blocking zones every accepted registrable domain
 # --------------------------------------------------------------------------- #
