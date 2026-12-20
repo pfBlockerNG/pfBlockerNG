@@ -417,7 +417,7 @@ func TestAFilterReloadHasTheZoneReadAgain(t *testing.T) {
 
 // Scenario (#1617): a client gets the answers of its own policies, and of its Schedules now; the same question of another client does not.
 func TestAClientIsAnsweredByItsPolicies(t *testing.T) {
-	always := map[string][]platform.ScheduleRange{"Always": {{Hour: "0:00-23:59"}}, "Never": nil}
+	always := map[string][]platform.ScheduleRange{"Always": {{Hour: "0:00-24:00"}}, "Never": nil}
 	r := newClientsRig(t, loadedAliases(nil), loadedSchedules(always))
 	resolver := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, fmt.Sprintf("127.0.0.1:%d", r.port))

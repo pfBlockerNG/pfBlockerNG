@@ -1077,8 +1077,8 @@ def test_each_client_gets_what_its_own_group_policy_decides(rig: Rig, proxy_on: 
         for name, source, blocked in (
             (names.permitted, POLICY_ALIAS_IP, False),
             (names.permitted, None, True),
-            (names.denied, POLICY_ALIAS_IP, True),
             (names.denied, None, False),
+            (names.denied, POLICY_ALIAS_IP, True),  # blocked last: a stray row lands first
         ):
             answer, raw = _query(rig.client, name, source=source)
             as_decided = h.is_null_ip(answer) if blocked else h.resolves_to(answer, STUB_DNS_A)

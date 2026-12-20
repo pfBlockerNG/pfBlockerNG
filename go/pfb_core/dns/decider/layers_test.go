@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -341,6 +342,12 @@ func TestBypass(t *testing.T) {
 		t.Fatalf("removebypass: %s %v", text, err)
 	}
 	check("the bypass is removed", parent, decided)
+	for _, command := range []string{"addbypass", "removebypass"} {
+		if ok, text, err := f.Control(command, strings.ReplaceAll(kid, ".", "-")); !ok || err != nil {
+			t.Fatalf("%s: %s %v", command, text, err)
+		}
+	}
+	check("a temporary bypass removed from a client of Bypass all", kid, map[string]string{"games.example": "block", "late.example": real, "ads.example": real})
 }
 
 // A feature that a policy turns off is off in every layer after it, for its clients alone; one it does not name goes on.
@@ -474,18 +481,19 @@ func TestNoClientGetsAnothersVerdict(t *testing.T) {
 		}
 	}
 	f := newDecider()
-	var wg sync.WaitGroup
-	for i := range 200 {
-		wg.Go(func() {
-			client := clients[i%len(clients)]
-			for name, want := range want {
-				if got := asks(t, f, client, name, RR_TYPE_A); got != want[client] {
-					t.Errorf("%s asks %s beside the others: %s, want %s", client, name, got, want[client])
+	t.Run("at once", func(t *testing.T) {
+		for i := range 200 {
+			t.Run(strconv.Itoa(i), func(t *testing.T) {
+				t.Parallel()
+				client := clients[i%len(clients)]
+				for name, want := range want {
+					if got := asks(t, f, client, name, RR_TYPE_A); got != want[client] {
+						t.Errorf("%s asks %s beside the others: %s, want %s", client, name, got, want[client])
+					}
 				}
-			}
-		})
-	}
-	wg.Wait()
+			})
+		}
+	})
 }
 
 // A query keeps the policies and the generation it began with, also when both change before its answer comes back, and the next query
@@ -652,24 +660,24 @@ func TestNoAlertWhileDNSBLIsOff(t *testing.T) {
 	b.dns["control"] = true
 	b.with(kid, layer("p.kid", nil, func(l *Layer) { l.DNS["idnMode"], l.DNS["idnBlockMalicious"] = "confusable", false }))
 	f := b.open(t)
-	alerts := func() int {
+	alerts := func() []string {
 		b.rowsMu.Lock()
 		defer b.rowsMu.Unlock()
-		return len(slices.DeleteFunc(slices.Clone(b.rows), func(row string) bool { return !strings.Contains(row, "Homoglyph_Alert") }))
+		return slices.DeleteFunc(slices.Clone(b.rows), func(row string) bool { return !strings.Contains(row, "Homoglyph_Alert") })
 	}
 	if ok, text, err := f.Control("disable"); !ok || err != nil {
 		t.Fatal(text, err)
 	}
 	asks(t, f, kid, name, RR_TYPE_A)
-	if n := alerts(); n != 0 {
-		t.Errorf("%d alerts while DNSBL is off", n)
+	if rows := alerts(); len(rows) != 0 {
+		t.Errorf("%q while DNSBL is off", rows)
 	}
 	if ok, text, err := f.Control("enable"); !ok || err != nil {
 		t.Fatal(text, err)
 	}
 	asks(t, f, kid, name, RR_TYPE_A)
-	if n := alerts(); n != 1 || !strings.Contains(strings.Join(b.rows, "\n"), ",Homoglyph_Alert,") || !strings.HasSuffix(b.rows[len(b.rows)-2], ",p.kid") {
-		t.Errorf("%d alerts once it is on again, want 1 that names the policy: %q", n, b.rows)
+	if rows := alerts(); len(rows) != 1 || !strings.Contains(rows[0], ",Homoglyph_Alert,") || !strings.HasSuffix(rows[0], ",p.kid") {
+		t.Errorf("%q once it is on again, want 1 alert that names the policy", rows)
 	}
 }
 

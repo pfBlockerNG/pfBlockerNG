@@ -589,6 +589,7 @@ function pfb_policy_features(): array {
 			$features[$field] = array_replace($settings, array_intersect_key($names, $settings));
 		}
 	}
+	$features['idnMode']['on'] = gettext('All IDN names');
 	return $features;
 }
 
@@ -660,7 +661,7 @@ function pfb_policy_missing(array $policy, array $clients, array $aliases, array
 	return $missing;
 }
 
-/** The tab rows of DNS > User Groups and DNS > Group Policies. The other DNS pages link neither until queries use the policies (issue #1617). */
+/** The tab rows of DNS > User Groups and DNS > Group Policies. */
 function pfb_policy_display_tabs(string $active): void {
 	$tab_array	= array();
 	$tab_array[]	= array(gettext('General'),	FALSE,	'/pfblockerng/pfblockerng_general.php');

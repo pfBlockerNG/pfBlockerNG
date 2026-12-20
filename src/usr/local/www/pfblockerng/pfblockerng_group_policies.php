@@ -227,7 +227,7 @@ $section->addInput(new Form_Select('schedule', $label('schedule'), $schedule, $s
 	->setHelp('When the policy applies, by one of the <a href="/firewall_schedule.php" target="_blank" rel="noopener noreferrer">Firewall Schedules</a>. It starts and ends on time, without an Update.'
 		. '<div class="infoblock">A change of the Schedule takes effect here without a new save. If it is deleted or renamed, the policy does not apply, and a notice says so.</div>');
 $section->addInput($check('bypassAll', gettext('DNSBL never blocks or changes an answer for these clients')))
-	->setHelp('SafeSearch and No AAAA do not apply either, and the policy decides nothing else. <strong>DNSBLIP</strong> still applies.');
+	->setHelp('A policy before this one still decides for these clients. After it, SafeSearch, No AAAA, every later policy and Baseline do not apply. <strong>DNSBLIP</strong> still applies.');
 $form->add($section);
 
 $section = new Form_Section('DNSBL Groups and Rules');
@@ -244,16 +244,16 @@ $form->add($section);
 
 $section = new Form_Section('Features');
 $section->addClass('decides');
-$section->addInput(new Form_StaticText(gettext('Settings'), '<strong>Fall through</strong>: this policy says nothing about the feature. The next policy of the client decides, and Baseline is the last.<br />'
-	. '<strong>On</strong>: the feature works as set here, and the later policies and Baseline still add theirs.<br />'
-	. '<strong>Off</strong>: the feature is off for these clients, in every later policy and in Baseline too.<br />'
+$section->addInput(new Form_StaticText(gettext('Settings'), '<ul><li><strong>Fall through</strong>: this policy says nothing about the feature. The next policy of the client decides, and Baseline is the last.</li>'
+	. '<li><strong>On</strong>: the feature works as set here, and the later policies and Baseline still add theirs.</li>'
+	. '<li><strong>Off</strong>: the feature is off for these clients, in every later policy and in Baseline too.</li></ul>'
 	. 'A list below counts only while its feature is <strong>On</strong>.'));
 $section->addInput($feature('regex'))->setHelp('Block the names that match a regular expression.');
 $section->addInput($lines('denyRegex'))->setHelp('One regular expression per line. Text after <code>#</code> is a description.');
 $section->addInput($feature('tldWildcard'))
 	->setHelp('Block every subdomain of the domains in the DNSBL groups of this policy. With <strong>Fall through</strong>, they are blocked as Baseline blocks its own. <strong>Off</strong> is for the groups of this policy alone: the later policies and Baseline keep theirs.');
 $section->addInput($lines('tldExclusions'))->setHelp('One domain or TLD per line that <strong>' . $label('tldWildcard') . '</strong> leaves alone.');
-$section->addInput($feature('tldAllow'))->setHelp('Block every TLD that is not in the list.');
+$section->addInput($feature('tldAllow'))->setHelp('Block every TLD that is not in the list. Names under shared-hosting suffixes such as <code>github.io</code> are allowed as Baseline allows them, by <strong>Allow Shared-Hosting Suffixes</strong> on the DNSBL page.');
 $section->addInput($lines('tldAllowList'))->setHelp('One TLD per line, for example <code>com</code>.');
 $section->addInput($feature('top1m'))->setHelp('Permit the most visited domains: no DNSBL group of this policy, no later policy and not Baseline blocks them. The domains that this policy denies, and those in the Custom List of its groups, stay blocked.');
 $section->addInput(new Form_Input('top1mCount', $label('top1mCount'), 'number', $value('top1mCount'), array('min' => '1', 'max' => '1000000')));
