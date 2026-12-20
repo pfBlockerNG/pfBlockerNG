@@ -5,14 +5,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link/linktest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/crowdsec"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
@@ -402,5 +410,79 @@ func TestTheSPOAListenerAsksTheRunningBouncer(t *testing.T) {
 	acts, blocked := h.host.checkSPOA(context.Background(), ip, spoa.Message{}, false)
 	if want := "https://lapi.test/ 203.0.113.9 false"; !blocked || len(acts) != 1 || acts[0].Value.String != want {
 		t.Fatalf("running: checkSPOA = (%+v, %v); want the bouncer's answer %q", acts, blocked, want)
+	}
+}
+
+// GIVEN Core whose CrowdSec worker is emptying the tables, which the Outpost holds up
+// WHEN the API cannot listen, or its server fails, while Core's own context goes on
+// THEN run waits for the worker, and returns 1 once the Outpost answered (#5104).
+func TestRunWaitsForTheCrowdSecWorkerWhenTheAPIFails(t *testing.T) {
+	for name, tc := range map[string]struct {
+		serves bool // the API listens, and its server fails later
+		log    string
+	}{
+		"the API cannot listen": {false, "cannot listen on"},
+		"the server fails":      {true, "stopped serving"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.serves && runtime.GOOS != "linux" {
+				t.Skip("breakListener needs Linux epoll")
+			}
+			dir := scratchDir(t)
+			socket := filepath.Join(dir, "run", "api.sock")
+			if !tc.serves { // a file where the socket's directory goes
+				if err := os.WriteFile(filepath.Dir(socket), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			asked, answer := make(chan struct{}), make(chan struct{})
+			ask, release := sync.OnceFunc(func() { close(asked) }), sync.OnceFunc(func() { close(answer) })
+			jobs := linktest.Outpost(t, func(_ link.Job, ctrl *net.UnixConn, _ []*os.File) link.Outcome {
+				ask()
+				<-answer
+				_ = link.WriteTables(ctrl, link.TablesAnswer{})
+				return link.Outcome{}
+			}, func(string) (link.Bound, []*os.File) {
+				<-asked // Core's start waits for this answer, so the API fails only once the worker is at its tables
+				return link.Bound{}, nil
+			})
+			fd, err := syscall.Dup(int(jobs.Fd())) // Core's own, which it closes
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			code := make(chan int, 1)
+			done := make(chan struct{})
+			var stderr syncBuffer
+			go func() {
+				defer close(done)
+				code <- run(ctx, []string{"--socket", socket, "--state-dir", filepath.Join(dir, "state"), "--jobs-fd", strconv.Itoa(fd)}, &stderr)
+			}()
+			t.Cleanup(func() {
+				ask()
+				release()
+				cancel()
+				select {
+				case <-done:
+				case <-time.After(watchdog):
+					t.Errorf("STUCK/ENVIRONMENT: run did not return; stderr %s", stderr.String())
+				}
+			})
+			if tc.serves {
+				within(t, "Core to serve its API", func() bool { return strings.Contains(stderr.String(), "serving API") })
+				breakListener(t, socket)
+			}
+			within(t, "run returning, or waiting in crowdSecHost.stop,", func() bool {
+				stacks := make([]byte, 1<<20)
+				return len(code) == 1 || strings.Contains(string(stacks[:runtime.Stack(stacks, true)]), "(*crowdSecHost).stop(")
+			})
+			if len(code) == 1 {
+				t.Errorf("run returned while its CrowdSec worker was still emptying the tables; stderr %s", stderr.String())
+			}
+			release()
+			if got := exitCode(t, code); got != 1 || !strings.Contains(stderr.String(), tc.log) {
+				t.Errorf("run = %d, stderr %s; want 1 and %q", got, stderr.String(), tc.log)
+			}
+		})
 	}
 }
