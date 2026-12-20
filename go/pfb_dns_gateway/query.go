@@ -24,11 +24,12 @@ const (
 	defaultStopWait  = 500 * time.Millisecond // each of stop()'s two waits; with the decider's 3 s, under the rc stop loop's 5 s KILL
 	// What one client address may hold of each shared budget, keyed by the full address (a pfSense LAN is one /64: keying by
 	// prefix would make every IPv6 host there share one budget). Half of each budget, so no address takes a whole one.
-	maxUDPPerAddr = maxUDPInflight / 2
-	maxMuxPerAddr = maxMuxInflight / 2
-	maxTCPPerAddr = maxTCPConns / 2
-	maxDoHPerAddr = maxDoHConns / 2
-	maxDoQPerAddr = maxDoQConns / 2
+	maxUDPPerAddr    = maxUDPInflight / 2
+	maxMuxPerAddr    = maxMuxInflight / 2
+	maxTCPPerAddr    = maxTCPConns / 2
+	maxDoHPerAddr    = maxDoHConns / 2
+	maxDoQPerAddr    = maxDoQConns / 2
+	limitLogInterval = 30 * time.Second // one limit line per this long
 )
 
 // connLimit caps the connections of one transport; the refusals of one burst are logged once.
@@ -141,6 +142,8 @@ type gateway struct {
 	mu      sync.Mutex
 	closers []*closer // what stop() closes besides client connections: listeners, servers
 	clients map[net.Conn]struct{}
+
+	now func() time.Time
 }
 
 // idleGroup is a WaitGroup whose Add may race with Wait: a test waits for the queries sent so far, then sends
