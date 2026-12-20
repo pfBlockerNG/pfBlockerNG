@@ -40,7 +40,9 @@ const (
 	maxUDPInflight   = 512                    // concurrent UDP queries, each holding an upstream socket; more are dropped
 	maxMuxInflight   = 512                    // DoH and DoQ queries in flight together; more get 503 (DoH) or SERVFAIL (DoQ)
 	maxTCPConns      = 128                    // TCP and DoT connections at once; more are closed at accept
-	connPipeline     = 4                      // queries of one TCP or DoT connection in flight at once; the connection is not read past them
+	connPipeline     = 32                     // queries of one TCP or DoT connection in flight at once; the connection is not read past them
+	connOwn          = 4                      // of those, what every connection has whatever the others do; the rest come out of maxTCPExtra
+	maxTCPExtra      = 256                    // queries above connOwn in flight on all TCP and DoT connections; over it a connection waits for its own
 	maxDoHConns      = 128                    // DoH connections at once; more are closed at accept
 	maxDoQConns      = 128                    // DoQ connections at once; more are refused before their handshake
 	defaultTCPIdle   = 30 * time.Second       // Unbound's tcp-idle-timeout default
@@ -50,11 +52,12 @@ const (
 	defaultStopWait  = 500 * time.Millisecond // each of stop()'s two waits; under the rc stop loop's 5 s KILL
 	// What one client address may hold of each shared budget, keyed by the full address (a pfSense LAN is one /64: keying by
 	// prefix would make every IPv6 host there share one budget). Half of each budget, so no address takes a whole one.
-	maxUDPPerAddr = maxUDPInflight / 2
-	maxMuxPerAddr = maxMuxInflight / 2
-	maxTCPPerAddr = maxTCPConns / 2
-	maxDoHPerAddr = maxDoHConns / 2
-	maxDoQPerAddr = maxDoQConns / 2
+	maxUDPPerAddr      = maxUDPInflight / 2
+	maxMuxPerAddr      = maxMuxInflight / 2
+	maxTCPPerAddr      = maxTCPConns / 2
+	maxTCPExtraPerAddr = maxTCPExtra / 2
+	maxDoHPerAddr      = maxDoHConns / 2
+	maxDoQPerAddr      = maxDoQConns / 2
 )
 
 // limitLogInterval is the least time between two lines of one limit: its latch re-arms when the clients drain, which
@@ -194,13 +197,14 @@ type gateway struct {
 	wg      sync.WaitGroup // every serving goroutine; stop() waits for them
 	queries idleGroup      // UDP queries from their datagram to the end of their handler, reply included
 
-	udpInflight, tcpConns                            atomic.Int64
+	udpInflight, tcpConns, tcpExtra                  atomic.Int64
 	udpOverload, tcpOverload                         atomic.Bool // one log line per burst: set when logged, cleared when drained
 	muxInflight                                      atomic.Int64
 	muxOverload                                      atomic.Bool
 	udpFloor, tcpFloor, muxFloor                     logFloor // and at most one per limitLogInterval
 	dohConns, doqConns                               *connLimit
 	udpAddrs, muxAddrs, tcpAddrs, dohAddrs, doqAddrs addrLimit // what each client address holds of the budgets above
+	tcpExtraAddrs                                    addrLimit // likewise, of tcpExtra
 
 	mu      sync.Mutex
 	closers []*closer // what stop() closes besides client connections: listeners, servers
@@ -384,6 +388,24 @@ func (g *gateway) decideSafely(wire []byte, clientIP string, fwd func([]byte) []
 		}
 	}()
 	return g.decide(wire, clientIP, fwd, transport, listenerIP, listenerInterface)
+}
+
+// takeTCPExtra reserves one of the maxTCPExtra queries that TCP and DoT connections share for a connection that has its
+// connOwn in flight. Nothing is logged when none is left: the caller waits, it refuses nothing.
+func (g *gateway) takeTCPExtra(client netip.Addr) bool {
+	if !g.tcpExtraAddrs.take(client, maxTCPExtraPerAddr, "", func(string, ...any) {}) {
+		return false
+	}
+	if g.tcpExtra.Add(1) > maxTCPExtra {
+		g.releaseTCPExtra(client)
+		return false
+	}
+	return true
+}
+
+func (g *gateway) releaseTCPExtra(client netip.Addr) {
+	g.tcpExtra.Add(-1)
+	g.tcpExtraAddrs.release(client)
 }
 
 // resolveShared is resolve under the cap DoH and DoQ share: they carry many queries on one connection, so their

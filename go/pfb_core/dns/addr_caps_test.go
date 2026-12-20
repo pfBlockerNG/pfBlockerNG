@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -437,5 +438,39 @@ func TestAddrLimitKeepsEachFullIPv6AddressApart(t *testing.T) {
 	}
 	if l.take(host1, 1, "queries", t.Logf) {
 		t.Errorf("%s took a second slot of its own share; want refused", host1)
+	}
+}
+
+// An address that used up its share of the queries above a connection's own 4 gets all of it back when they finish: the
+// same 5 connections have 5 x 4 + 128 queries in flight in the second round as in the first.
+func TestAnAddressGetsItsShareOfTheQueriesAboveFourBackWhenTheyFinish(t *testing.T) {
+	const conns, perConn, inFlight = 5, 32, 5*4 + 128
+	r := newRig(t, rigConfig{acl: aclMixed})
+	gates := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+	var held atomic.Int64
+	r.autoAnswer(func(q decidedQuery) []byte {
+		held.Add(1)
+		<-gates[queryID(q.wire)>>8]
+		held.Add(-1)
+		return echoAnswer(q)
+	})
+	var clients [conns]net.Conn
+	for i := range clients {
+		clients[i] = r.tcpClient("")
+	}
+	for round, gate := range gates {
+		for _, c := range clients {
+			for id := range perConn {
+				tcpSend(t, c, buildQuery(t, uint16(round<<8|id), "held.example.", true))
+			}
+		}
+		eventually(t, fmt.Sprintf("round %d to have the address's whole share in flight", round+1), func() bool { return held.Load() == inFlight })
+		close(gate)
+		for _, c := range clients {
+			for range perConn {
+				tcpReply(t, c)
+			}
+		}
+		eventually(t, "the finished queries to leave the budget", func() bool { return r.g.tcpExtra.Load() == 0 }) // a reply is written before
 	}
 }
