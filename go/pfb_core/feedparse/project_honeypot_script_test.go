@@ -53,6 +53,11 @@ func TestProjectHoneyPotScriptFailsWithoutAnItem(t *testing.T) {
 		"a feed behind an XML declaration": {"<?xml version=\"1.0\"?>\n" + honeyPotFeed(""), "no address"},
 		"a web page":                       {"\n<!DOCTYPE html>\n<html>\n<body>\n192.0.2.1\n</body>\n</html>\n", "a web page"},
 		"a web page without its doctype":   {"<HTML>\n192.0.2.1\n</HTML>\n", "a web page"},
+		"a web page without its html tag":  {"<h4>Sorry</h4>\n192.0.2.1\n", "a web page"},
+		"a page behind a byte-order mark":  {"\xef\xbb\xbf \n<div>\n192.0.2.1\n</div>\n", "a web page"},
+		"another XML document":             {"<?xml version=\"1.0\"?>\n<list>\n198.51.100.7\n</list>\n", "a web page"},
+		"a feed cut short": {strings.TrimSuffix(honeyPotFeed(honeyPotItem("a", "http://www.projecthoneypot.org/ip_198.51.100.7")), "</rss>\n"),
+			"cut short"},
 	} {
 		if r, rows, log := runShippedStar(t, projectHoneyPotScript, tc.text, "_v4"); r.OK || r.Reason != PreScriptExit || !strings.Contains(log, tc.says) {
 			t.Errorf("%s = %+v rows %q (log %q), want the script failed, saying %q", name, r, rows, log, tc.says)
@@ -65,10 +70,10 @@ func TestProjectHoneyPotScriptFailsWithoutAnItem(t *testing.T) {
 func TestProjectHoneyPotScriptLeavesOtherFeedsAlone(t *testing.T) {
 	t.Parallel()
 	for name, text := range map[string]string{
-		"a list":                   "# see https://www.projecthoneypot.org/ip_192.0.2.1\n\n198.51.100.7\n 198.51.100.7 # <item>\n2001:db8::/32\n\n",
-		"an XML document":          "<?xml version=\"1.0\"?>\n<list>\n198.51.100.7\n</list>\n",
-		"lines of JSON":            "{\"cidr\":\"198.51.100.0/24\"}\n{\"cidr\":\"203.0.113.0/24\"}\n",
-		"a list in another letter": "\xff 198.51.100.7\n",
+		"a list":                          "# see https://www.projecthoneypot.org/ip_192.0.2.1\n\n198.51.100.7\n 198.51.100.7 # <item>\n2001:db8::/32\n\n",
+		"a list behind a byte-order mark": "\xef\xbb\xbf198.51.100.7\n",
+		"lines of JSON":                   "{\"cidr\":\"198.51.100.0/24\"}\n{\"cidr\":\"203.0.113.0/24\"}\n",
+		"a list in another letter":        "\xff 198.51.100.7\n",
 	} {
 		if r, rows, log := runShippedStar(t, projectHoneyPotScript, text, "_v4"); !r.OK || rows != text {
 			t.Errorf("%s = %+v rows %q (log %q), want it unchanged", name, r, rows, log)

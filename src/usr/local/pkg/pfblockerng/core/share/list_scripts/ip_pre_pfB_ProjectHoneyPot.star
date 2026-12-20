@@ -1,5 +1,5 @@
 # ip_pre_pfB_ProjectHoneyPot.star - the addresses of a Project Honey Pot feed (list_of_ips.php?rss=1), for pfb-core.
-# A group's script runs on each of its feeds, so any other text but a web page goes through unchanged.
+# A group's script runs on each of its feeds, so text that opens with no tag goes through unchanged but for its final line end.
 
 load("aws_region_prefixes.star", "is_prefix")
 
@@ -10,11 +10,13 @@ def _address(item):
     return link.partition("://www.projecthoneypot.org/ip_")[2].strip() if end and closed else ""
 
 def transform(text, family):
-    head = text[:1024].lstrip().lower()
-    if head.startswith(("<!doctype html", "<html")):
-        fail("the download is a web page, not a list")
-    if not head.startswith("<") or "<rss" not in head or "projecthoneypot.org/" not in head:
+    head = text[:1024].lstrip().removeprefix("\ufeff").lstrip().lower()
+    if not head.startswith("<"):
         return [text.removesuffix("\n")]  # one string, however many lines: it costs no more than the text
+    if "<rss" not in head or "projecthoneypot.org/" not in head:
+        fail("the download is a web page or another document, neither a list nor a feed of Project Honey Pot")
+    if not text.rstrip().endswith("</rss>"):
+        fail("the feed is cut short")
     rows, dropped = {}, 0
     for item in text.split("<item>")[1:]:
         address = _address(item)
