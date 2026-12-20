@@ -465,10 +465,11 @@ func (l *listeners) bound() (link.Bound, []*os.File) {
 	for _, key := range keys {
 		f, err := link.Dup(l.held[key])
 		if err != nil {
-			l.logf("cannot hand %s over: %v", key, err)
-			if isSPOA(key) { // neither handed over nor refused would tell Core that SPOA is off
+			if isSPOA(key) { // neither handed over nor refused would tell Core that SPOA is off; Core logs it, once
 				b.Refused[key] = dnslisten.Reason(err)
+				continue
 			}
+			l.logf("cannot hand %s over: %v", key, err)
 			continue
 		}
 		kind, addr, _ := strings.Cut(key, " ")

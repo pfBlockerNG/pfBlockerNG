@@ -130,7 +130,8 @@ func (e *spoaEngine) feedCatalog() map[string]ipMatch {
 				continue
 			}
 			alias := "pfB_" + name + fam.suffix
-			if custom, _ := g["customList"].(string); custom != "" {
+			// named even when empty, as an earlier Update's list of it may still be there; a feed of that name has its own
+			if _, feed := out[name+"_custom"+fam.suffix]; !feed {
 				out[name+"_custom"+fam.suffix] = ipMatch{Alias: alias, Feed: name + "_custom", Action: "deny"}
 			}
 			feeds, _ := g["feeds"].([]any)

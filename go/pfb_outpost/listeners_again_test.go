@@ -72,7 +72,10 @@ func TestTheOutpostRefusesASPOASocketItCannotHandOver(t *testing.T) {
 	if got := askHeld(t, l, link.Listeners); !slices.Equal(got, []string{"spoa " + addr}) {
 		t.Fatalf("the Outpost hands over %v, want the SPOA socket", got)
 	}
-	_ = l.held["spoa "+addr].Close() // no copy of a closed file can be made
+	_ = l.held["spoa "+addr].Close()         // no copy of a closed file can be made
+	l.logf = func(format string, a ...any) { // Core asks again and again, and logs the refusal once
+		t.Errorf("the Outpost logs "+format, a...)
+	}
 	b, files, _ := l.ask(link.Listeners)
 	if got := held(t, b, files); len(got) != 0 || b.Refused["spoa "+addr] == "" {
 		t.Errorf("the answer holds %v and refuses %v; want no socket, and %s refused", got, b.Refused, addr)

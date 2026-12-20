@@ -141,6 +141,17 @@ func TestAFeedHeaderTakesNoOtherListsAlias(t *testing.T) {
 	}
 }
 
+// GIVEN a custom list an Update wrote, which the settings no longer hold WHEN SPOA reads the lists before the next Update THEN the list still
+// answers for its group's pf alias, as the pf table still holds it (#4391).
+func TestAClearedCustomListKeepsItsAliasUntilTheNextUpdate(t *testing.T) {
+	db := spoaListFiles(t, map[string]string{"deny/Foo_custom_v4.txt": "198.51.100.3\n"})
+	eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith("", ipGroupOf("Foo", "Deny_Inbound", "Feed", ""))})
+	eng.Reload()
+	if got := spoaBlock(t, eng, "198.51.100.3", "pfB_Foo_v4"); got != "pfB_Foo_v4" {
+		t.Errorf("blocked by %q, want pfB_Foo_v4", got)
+	}
+}
+
 // spoaLogged is an engine over db and b's settings, which follows nothing on its own, and the lines it logs.
 func spoaLogged(t *testing.T, db string, b *csBackend) (*spoaEngine, *[]string) {
 	t.Helper()
