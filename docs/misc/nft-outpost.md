@@ -70,18 +70,18 @@ Core's next reconcile replaces the set again.
 
 **Bounds.** A request runs at most 90 seconds from its turn, the wait for the lock included. When that bound kills its
 `nft`, the wait for `nft`'s output (at most 10 seconds) can come on top, so the request answers within 100 seconds,
-under Core's own two-minute wait for it. Each refill and each `nft` run is bounded to one minute; an `nft` that overruns is killed. When Core
+under Core's own two-minute wait for it. Each refill, up to its send, and each `nft` run is bounded to one minute; an `nft` that overruns is killed. When Core
 hangs up (it gave up, or the bouncer stopped) before a request's turn, the request never runs: the Outpost checks for
 the hang-up when the turn comes. A hang-up while the request runs is noticed asynchronously: the request ends soon
 after, and its `nft` is killed, but it may still take the lock and its refill or `nft` run may still start in between. The
 answer's write is bounded to 10 seconds.
 
 **A refill cut short.** A hang-up or the bound ends a refill that is not sent yet, and nothing changes. The kernel carries out a
-transaction within the call that sends it, which nothing but the end of the process stops. A request that ends meanwhile
-answers at once, as failed, without waiting for the kernel, and the set lock stays held until the kernel is done, so that no later refill and no
-load of the platform comes before this one. The transaction may then still commit. The set holds the new body and
-the file the old one, until Core's next reconcile replaces the set again or the platform's next load fills it from the
-file: the same window as a crash between the refill and the file write. Core's next reconcile also repairs a set that a
+transaction within the call that sends it, and nothing but the end of the process cuts that call short. The Outpost waits for its answer,
+past the bounds above if it must, and holds the set lock until then. The result is therefore always what the kernel did: a refill it carried out
+has its file written, also when Core hung up meanwhile, and one it refused leaves the file as it was. Only a crash between the
+refill and the file write leaves the set with the new body and the file with the old one, until Core's next reconcile replaces the set again or the
+platform's next load fills it from the file. Core's next reconcile also repairs a set that a
 request it gave up on changed; when the bouncer stopped, the flush Core sends next runs after that request.
 
 Refused for now, each in the form Core reads its answer in:
@@ -395,7 +395,7 @@ changes and tried again each second. The jobs go on.
   lines, zones or IPv4-mapped IPv6 addresses. An empty file is an empty set.
 - **Overlap:** lines may overlap, such as a `/24` and a host inside it. The platform declares each set with
   `flags interval; auto-merge`, so that its own load of the file with `nft` merges overlapping and adjacent members; without `auto-merge`
-  `nft` refuses such a list (`Error: conflicting intervals specified`). The Outpost's refill leaves the covered ones out (below).
+  `nft` refuses such a list (`Error: conflicting intervals specified`). The Outpost's refill merges them itself (below).
 - **Atomic write:** `<set-dir>/.<set>.tmp` is written and synced, renamed over `<set-dir>/<set>`, and the folder is
   synced.
 
@@ -405,17 +405,17 @@ The Outpost sends a refill to the kernel itself, over netlink, with `github.com/
 reads the members of every other set of ranges in the table before it adds to one, so a list of 100 addresses took half a
 minute beside one of a million.
 
-- **One batch:** the flush of the set, then its new members, 1000 a message. The kernel carries out all of it or nothing. It
+- **One batch:** the flush of the set, then its new ranges, 1000 a message. The kernel carries out all of it or nothing. It
   names its set alone and changes neither the set's definition nor its counter.
-- **Members stay as they are:** each address and network is an entry of its own. Adjacent ones are not merged; Core aggregates a
-  list when the administrator asks for it.
-- **Covered members are left out:** the kernel refuses overlapping entries in one set, so a line that a wider network of the same
-  list covers is not sent. The set matches the same addresses, and the file keeps the line.
-- **An entry** is its first address and, as the end, the address after its last one. One that reaches the last address of its
-  family has no end, as `nft` writes it.
+- **Ranges:** the set is given the list's addresses as the fewest ranges, with overlapping and adjacent members merged, as `auto-merge` makes `nft` do when the
+  platform loads the file. Both ways give the same set. The kernel refuses overlapping ranges, and `nft add element` on a
+  set whose ranges lie next to each other loses some of them. Only the kernel's set is merged: the file, the counts and the cursors keep each
+  member as Core sent it.
+- **A range** is its first address and, as the end, the address after its last one. One that reaches the last address of its
+  family has no end.
 - **Errors:** the kernel answers with an error number: `ENOENT` is a missing set or table, any other number a failure. No answer is a
   success. An answer that is lost for lack of memory comes as `ENOBUFS`, which is a failure.
-- **The socket** is opened for one refill and closed after it. Its send buffer is raised to the size of the batch, at most 72 bytes a member, over the
+- **The socket** is opened for one refill and closed after it. Its send buffer is raised to the size of the batch, at most 72 bytes a range, over the
   system's limit, which takes `CAP_NET_ADMIN` in the host's user namespace.
 
 The platform's own unit needs nothing more for it than `AF_NETLINK` sockets and `CAP_NET_ADMIN`, which the other netlink uses
@@ -454,7 +454,7 @@ saying why, without root, `nft`, `unshare`, or the right to make a network names
 against 200,000 connections. It is no gate.
 
 On Linux 6.12 (amd64, 6 busy CPUs) a refill of 100 addresses took under 0.1 s beside a set of 1,000,000, and one of 1,000,000 IPv4 addresses
-4.3 to 6.8 s with a peak of 260 to 270 MB; 1,000,000 IPv6 addresses took 7.5 s and 480 MB.
+3.0 to 6.8 s with a peak of 240 to 390 MiB; 1,000,000 IPv6 addresses took 7.5 s and 480 MiB. None of them lay next to another, the case with the most ranges.
 
 Ending 10,000 connections out of a table of 200,000 took 0.33 s (Linux 6.12, amd64, 6 CPUs), of which reading the table took about 0.28 s.
 On the same host a `kill-listed` of a 1,000,000-address set against 200,000 connections, 2,000 of which it ended, took 0.9 to 1.1 s, and the process
