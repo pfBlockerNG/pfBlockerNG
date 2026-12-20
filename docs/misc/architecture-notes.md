@@ -1141,6 +1141,15 @@ lists owns cross-feed dedup and v4 dMax/pMax reputation; the parity corpus in `g
 result, member for member. The pipeline's state lives in Core's state folder; the lists the Outpost's pages read are
 copies. The PHP recompute pass, its snapshot store and its invocation matrix were removed by the cutover (#3977).
 
+**Directions (issue #5119).** An address leaves a Deny list only for one earlier list that keeps it and blocks at least the same
+directions (`ipset.Scope`): Deny Both stands in for every rule action, Deny Inbound and Deny Outbound for their own, and an Alias
+Deny group for itself alone, since the administrator's own rules decide what its alias blocks. Two lists that block both
+directions only together do not stand in for a Deny Both list. The /24 that dMax or pMax puts in the place of rows is in the
+first list that held one, and in each later one no earlier holder of it stands in for. An address kept for two directions counts
+once towards the /24's limit, and the closing check reports a repeated row only within one scope. A continent and DNSBLIP follow
+their own action. Core does not know a group's advanced rule settings (ports, protocol, addresses, gateway), so a group whose
+rule they narrow still stands in for another one.
+
 ---
 
 ## Web UI test tiers (ADR-14) — `tests/smoke/ui/`

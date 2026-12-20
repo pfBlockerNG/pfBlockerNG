@@ -142,11 +142,12 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		}
 		for _, l := range g.lists {
 			cfg.Feeds = append(cfg.Feeds, ipset.PipelineFeed{Name: l.name, Alias: strconv.Itoa(i), Text: l.text, Prepared: l.geo,
-				NoSuppress: l.geo || l.custom})
+				NoSuppress: l.geo || l.custom, Scope: scopeOf(g.action, i)})
 			order = append(order, l.name)
 			// a change the caller did not name (an Update that failed before its state was saved) is found here, and so is a
-			// member whose processing flags changed with its list unchanged (a feed that became a custom list)
-			if inputs[l.name] = digestOf(fmt.Sprintf("prepared=%t nosuppress=%t\n", l.geo, l.geo || l.custom) + l.text); l.changed || st.Inputs[l.name] != inputs[l.name] {
+			// member whose processing flags changed with its list unchanged (a feed that became a custom list, or whose group's
+			// action did): the recompute that one changed member starts covers every list
+			if inputs[l.name] = digestOf(fmt.Sprintf("prepared=%t nosuppress=%t action=%s group=%q\n", l.geo, l.geo || l.custom, g.action, g.group) + l.text); l.changed || st.Inputs[l.name] != inputs[l.name] {
 				changed = append(changed, l.name)
 			}
 		}
@@ -537,6 +538,16 @@ func actionOf(action string) (string, []string) {
 		return "alias_only", nil
 	}
 	return strings.ToLower(verb), map[string][]string{"Inbound": {"ingress"}, "Outbound": {"egress"}, "Both": {"egress", "ingress"}}[way]
+}
+
+// scopeOf is what the lists of the group number i block: the directions of its action's rule, or, with an Alias Deny action, what
+// the administrator's own rules make of that group's alias.
+func scopeOf(action string, i int) ipset.Scope {
+	_, way := actionOf(action)
+	if way == nil {
+		return ipset.Scope{Group: strconv.Itoa(i)}
+	}
+	return ipset.Scope{Ingress: slices.Contains(way, "ingress"), Egress: slices.Contains(way, "egress")}
 }
 
 func (s IPSets) loadState() ipState {

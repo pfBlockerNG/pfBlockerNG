@@ -21,4 +21,7 @@
 //
 // Union, subtraction and the minimal prefixes of a set go through go4.org/netipx (netset.go). The covered-row prune of Recompute
 // does not: a row is pruned only under ONE earlier network at least as wide as itself, which a set union cannot answer.
+//
+// A list's Scope, what it blocks, is Core's own addition (issue #5119): Recompute, PMax and Closing let a list stand in for
+// another one only if it blocks at least as much. Lists of one scope give today's results.
 package ipset

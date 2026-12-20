@@ -14,7 +14,7 @@ import (
 // WHEN the closing pass runs without a placeholder THEN an empty deny list stays empty and is not named empty; with today's
 // placeholder the same list is refilled with it.
 func TestClosingWithoutAPlaceholderLeavesAnEmptyListEmpty(t *testing.T) {
-	deny := []Feed{{"A_v4", ""}, {"B_v4", "192.0.2.1\n"}, {"C_v6", ""}}
+	deny := []Feed{{Name: "A_v4", Text: ""}, {Name: "B_v4", Text: "192.0.2.1\n"}, {Name: "C_v6", Text: ""}}
 	today := Closing(ClosingIn{Deny: deny, Placeholder: defaultPH})
 	if got := today.Lists[0].Lines; !slices.Equal(got, []string{defaultPH}) {
 		t.Fatalf("with the placeholder: A_v4 = %q, want %q", got, []string{defaultPH})
@@ -33,12 +33,12 @@ func TestClosingWithoutAPlaceholderLeavesAnEmptyListEmpty(t *testing.T) {
 // WHEN legacy pMax empties a feed without a placeholder THEN the feed's list stays empty; with today's placeholder it holds
 // the placeholder.
 func TestPMaxWithoutAPlaceholderLeavesAnEmptiedListEmpty(t *testing.T) {
-	deny := []Feed{{"A_v4", "198.51.100.1\n198.51.100.2\n"}, {"B_v4", "198.51.100.3\n"}}
-	today := PMax(deny, nil, 2, defaultPH)
+	deny := []Feed{{Name: "A_v4", Text: "198.51.100.1\n198.51.100.2\n"}, {Name: "B_v4", Text: "198.51.100.3\n"}}
+	today := PMax(deny, nil, 2, defaultPH, false)
 	if got := today.Lists[1].Lines; !slices.Equal(got, []string{defaultPH}) {
 		t.Fatalf("with the placeholder: B_v4 = %q, want %q", got, []string{defaultPH})
 	}
-	core := PMax(deny, nil, 2, "")
+	core := PMax(deny, nil, 2, "", false)
 	if got := core.Lists[0].Lines; !slices.Equal(got, []string{"198.51.100.0/24"}) {
 		t.Errorf("without a placeholder: A_v4 = %q, want the /24", got)
 	}
@@ -117,7 +117,7 @@ func TestCoreRunsTheCorpusWithoutAPlaceholderAsTheDepartureFixtureSays(t *testin
 			checkDir(c, "deny", c.Expect.dir("deny"), folder(Closing(in).Lists, ".txt"), false)
 		case "pmax":
 			in := c.In.(pmaxIn)
-			checkDir(c, "deny", c.Expect.dir("deny"), folder(PMax(feeds(in.deny), rowsOf(in.master), in.max, "").Lists, ".txt"), false)
+			checkDir(c, "deny", c.Expect.dir("deny"), folder(PMax(feeds(in.deny), rowsOf(in.master), in.max, "", false).Lists, ".txt"), false)
 		case "pipeline":
 			in := c.In.(pipeIn)
 			cfg := PipelineConfig{Settings: Settings{Dup: in.dup, Agg: in.agg, Rep: in.rep, DRep: in.drep, PRep: in.prep, Supp: in.supp,

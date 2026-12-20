@@ -9,8 +9,24 @@ const (
 )
 
 // Feed is one named member list as the raw text of its file. CRLF, a missing final newline, blank lines and order are
-// significant.
-type Feed struct{ Name, Text string }
+// significant. Scope is what the list blocks.
+type Feed struct {
+	Name, Text string
+	Scope      Scope
+}
+
+// Scope is what a deny list blocks, which decides the lists it stands in for: connections that come in, that go out, or both.
+// Group is set for a list whose use Core does not know (an Alias Deny group's, for the administrator's own rules): it stands in
+// for the lists of its group alone, and they for it. Lists with the same scope, the zero one too, stand in for each other.
+type Scope struct {
+	Ingress, Egress bool
+	Group           string
+}
+
+// covers reports whether a list of scope s blocks at least what one of scope o does.
+func (s Scope) covers(o Scope) bool {
+	return s.Group == o.Group && (s.Ingress || !o.Ingress) && (s.Egress || !o.Egress)
+}
 
 // List is one named member list as the lines of its file: the text split at "\n", a final unterminated line counted, "\r"
 // kept in its line.

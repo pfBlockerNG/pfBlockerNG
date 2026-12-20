@@ -302,7 +302,7 @@ func folder(lists []List, ext string) map[string][]string {
 func feeds(nt []namedText) []Feed {
 	out := make([]Feed, len(nt))
 	for i, n := range nt {
-		out[i] = Feed{n.name, n.text.String()}
+		out[i] = Feed{Name: n.name, Text: n.text.String()}
 	}
 	return out
 }
@@ -388,9 +388,9 @@ func runRecompute(t *testing.T, c *corpusCase) {
 	for _, m := range in.members {
 		switch live, ok := denyPre[m.name]; {
 		case !m.missing:
-			members = append(members, Feed{m.name, m.text.String()})
+			members = append(members, Feed{Name: m.name, Text: m.text.String()})
 		case ok:
-			members = append(members, Feed{m.name, live})
+			members = append(members, Feed{Name: m.name, Text: live})
 			wantLog = append(wantLog, fmt.Sprintf("recompute [ %s ]: snapshot missing for [ %s ]; falling back to the live deny file", c.Family, m.name))
 		default:
 			wantLog = append(wantLog, fmt.Sprintf("recompute [ %s ]: snapshot missing for [ %s ] and no live deny file to fall back to; skipping", c.Family, m.name))
@@ -479,7 +479,7 @@ func TestPMaxCorpus(t *testing.T) { runGroup(t, "pmax", runPMax) }
 
 func runPMax(t *testing.T, c *corpusCase) {
 	in := c.In.(pmaxIn)
-	got := PMax(feeds(in.deny), rowsOf(in.master), in.max, defaultPH)
+	got := PMax(feeds(in.deny), rowsOf(in.master), in.max, defaultPH, false)
 	e := c.Expect
 	rcOK(t, e)
 	e.dir("deny").check(t, "deny", folder(got.Lists, ".txt"), false)
@@ -738,7 +738,7 @@ func classFolder(files []namedText, ext string) []Feed {
 	var out []Feed
 	for _, f := range files {
 		if a, ok := strings.CutSuffix(f.name, ext); ok {
-			out = append(out, Feed{a, f.text.String()})
+			out = append(out, Feed{Name: a, Text: f.text.String()})
 		}
 	}
 	return out

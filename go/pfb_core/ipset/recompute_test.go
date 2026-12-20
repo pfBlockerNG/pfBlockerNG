@@ -9,8 +9,8 @@ import (
 // earlier network at least as wide as itself (pfb_cidr_dedup with grepcidr 2.0, issue #3606), never by a union of narrower ones.
 func TestRecomputeKeepsARowItsEarlierHalvesOnlyCoverTogether(t *testing.T) {
 	out := Recompute(RecomputeIn{Family: V4, Dedup: true, Feeds: []Feed{
-		{"X_v4", "1.2.3.0/25\n1.2.3.128/25\n"},
-		{"Y_v4", "1.2.3.0/24\n1.2.3.7\n1.2.4.0/24\n"},
+		{Name: "X_v4", Text: "1.2.3.0/25\n1.2.3.128/25\n"},
+		{Name: "Y_v4", Text: "1.2.3.0/24\n1.2.3.7\n1.2.4.0/24\n"},
 	}})
 	if want, got := []string{"1.2.3.0/24", "1.2.4.0/24"}, out.Lists[1].Lines; !slices.Equal(want, got) {
 		t.Errorf("Y_v4: expected %q, actual %q", want, got)
@@ -47,7 +47,7 @@ func TestAReputationLimitOfZeroWidensNoHost(t *testing.T) {
 
 // The legacy pMax pass with a limit of 0 finds no offender, so it applies nothing and leaves the masterfile as it is (#4596).
 func TestPMaxWithALimitOfZeroAppliesNothing(t *testing.T) {
-	out := PMax([]Feed{{"Abuse_v4", "198.51.100.7\n198.51.100.9\n"}}, []string{"Abuse_v4 198.51.100.7", "Abuse_v4 198.51.100.9"}, 0, "")
+	out := PMax([]Feed{{Name: "Abuse_v4", Text: "198.51.100.7\n198.51.100.9\n"}}, []string{"Abuse_v4 198.51.100.7", "Abuse_v4 198.51.100.9"}, 0, "", false)
 	if want := []string{"Abuse_v4 198.51.100.7", "Abuse_v4 198.51.100.9"}; out.Applied || !slices.Equal(want, out.Master) {
 		t.Errorf("limit 0: expected nothing applied and master %q, actual applied %t and master %q", want, out.Applied, out.Master)
 	}
