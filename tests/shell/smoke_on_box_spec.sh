@@ -443,6 +443,33 @@ STUBEOF
     The stdout should not include 'seed='
   End
 
+  It 'fails the run when the seed artifact carries no file at all'
+    geoip_seed_setup
+    SMOKE_GEOIP_SEED_REF=10.0.0.111/pfblockerng/geoip-seed:latest
+    # A blank (not empty) list makes the oras stub write no file for the seed.
+    ORAS_SEED_FILES=' '
+    export SMOKE_GEOIP_SEED_REF ORAS_SEED_FILES
+
+    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    The status should equal 1
+    The stderr should include 'exactly one file'
+    The stdout should not include 'seed='
+  End
+
+  It 'neither pulls a seed nor exports SMOKE_GEOIP_SEED when SMOKE_GEOIP_SEED_REF is none, even with a LAN registry'
+    geoip_seed_setup
+    SMOKE_GEOIP_SEED_REF=none
+    SMOKE_GEOIP_SEED=/stale/seed.tgz
+    export SMOKE_GEOIP_SEED_REF SMOKE_GEOIP_SEED
+
+    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    The status should equal 0
+    The stderr should include 'GeoIP seed off'
+    The stdout should include 'seed=unset'
+    The contents of file "$ORAS_ARGV_LOG" should not include 'geoip-seed'
+    The contents of file "$ORAS_ARGV_LOG" should not include 'pull --plain-http none'
+  End
+
   It 'pulls only pfSense when --no-two-vm is set'
     printf '0\n' > "${WORK}/port-floor"
     cat > "${FAKE_ROOT}/scripts/build-leg.sh" <<'STUBEOF'
