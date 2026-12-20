@@ -107,11 +107,11 @@ final class StarlarkHookEditorTest extends TestCase
 	 * Scenario: an admin saves a hook through a symlink of the folder whose suffix is another language's (issue #5107).
 	 * Given a link to a hook in the same folder,
 	 * When the hook is saved under the link's name,
-	 * Then the file it leads to, which is what is written, gets its own language's permissions.
+	 * Then the file it leads to gets the permissions of the link's language, in which the runner runs a hook of that name.
 	 */
-	#[\PHPUnit\Framework\Attributes\TestWith(['hook_post_link.sh', 'hook_post_real.star', 0640])]
-	#[\PHPUnit\Framework\Attributes\TestWith(['hook_post_link.star', 'hook_post_real.sh', 0700])]
-	public function testSavingThroughALinkGivesTheFileItsOwnPermissions(string $link, string $file, int $mode): void
+	#[\PHPUnit\Framework\Attributes\TestWith(['hook_post_link.sh', 'hook_post_real.star', 0700])]
+	#[\PHPUnit\Framework\Attributes\TestWith(['hook_post_link.star', 'hook_post_real.sh', 0640])]
+	public function testSavingThroughALinkGivesTheFileThePermissionsOfTheLinksLanguage(string $link, string $file, int $mode): void
 	{
 		file_put_contents("{$this->dir}/{$file}", "old\n");
 		symlink($file, "{$this->dir}/{$link}");

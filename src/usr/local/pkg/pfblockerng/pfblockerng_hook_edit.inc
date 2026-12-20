@@ -153,7 +153,7 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 				} else {
 					$tmp = @tempnam(dirname($path), '.pfbeh_');
 					$written = $tmp !== FALSE ? @file_put_contents($tmp, $post_content) : FALSE;
-					if ($tmp === FALSE || $written !== strlen($post_content) || !pfb_hook_editor_permit($tmp, $path) || !@rename($tmp, $path)) {
+					if ($tmp === FALSE || $written !== strlen($post_content) || !pfb_hook_editor_permit($tmp, $post_script) || !@rename($tmp, $path)) {
 						if ($tmp !== FALSE) {
 							@unlink($tmp);
 						}
