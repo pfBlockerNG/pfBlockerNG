@@ -618,7 +618,7 @@ func TestLists(t *testing.T) {
 		{"a final one ends the list", []Rule{{ID: "a", Action: Drop, Final: true}, {ID: "b", Action: Pass}}, "ingress filter drop a"},
 		{"the default", []Rule{{ID: "a", Action: Drop, Match: no}}, "ingress filter pass policy default"},
 		{"a rule without action decides nothing", []Rule{{ID: "a", Action: Drop}, {ID: "b"}}, "ingress filter drop a"},
-		{"a final one without action leaves what was decided", []Rule{{ID: "a", Action: Drop}, {ID: "b", Final: true}, {ID: "c", Action: Pass}}, "ingress filter drop a"},
+		{"a final one without action leaves what was decided", []Rule{{ID: "a", Action: Drop}, {ID: "b", Final: true}, {ID: "c", Action: Pass}}, "ingress filter drop a also=[b]"},
 		{"a final one without action first skips the list", []Rule{{ID: "skip", Final: true}, {ID: "b", Action: Drop}}, "ingress filter none skip"},
 		{"a tag of a rule that does not decide", []Rule{{ID: "a", Action: Pass, SetTag: "x"}, {ID: "b", Action: Drop, Match: Match{Tag: on("x")}}}, "ingress filter drop b also=[a]"},
 		{"the later tag counts", []Rule{{ID: "a", SetTag: "x"}, {ID: "b", SetTag: "y"}, {ID: "c", Action: Drop, Match: Match{Tag: on("x")}}}, "ingress filter pass policy default also=[a b]"},
@@ -696,6 +696,8 @@ func TestTranslate(t *testing.T) {
 		{"address", tcp, Ingress, Rewrite{To: pfx("1.2.3.4/32")}, "10.0.0.20 > 1.2.3.4#2025", ""},
 		{"port only", tcp, Ingress, Rewrite{Port: Ports{22, 22}}, "10.0.0.20 > 9.9.9.9#22", ""},
 		{"network, the host stays", tcp, Egress, Rewrite{To: pfx("172.16.0.0/12"), KeepHost: true}, "172.16.0.20 > 9.9.9.9#2025", ""},
+		{"network, a host in its upper half", pkt("lan", "tcp", "10.20.0.60", "9.9.9.9:2025"), Egress, Rewrite{To: pfx("203.0.113.64/28"), KeepHost: true}, "203.0.113.76 > 9.9.9.9#2025", ""},
+		{"the first port of a range", tcp, Ingress, Rewrite{Port: Ports{3000, 3009}, PortFrom: 2025}, "10.0.0.20 > 9.9.9.9#3000", ""},
 		{"one of some addresses", tcp, Egress, Rewrite{To: pfx("1.0.0.1/32", "1.0.0.2/32")}, "[1.0.0.1/32 1.0.0.2/32] > 9.9.9.9#2025", ""},
 		{"one of a network", tcp, Egress, Rewrite{To: pfx("1.0.0.0/30")}, "[1.0.0.0/30] > 9.9.9.9#2025", ""},
 		{"some port of a range", with(tcp, 5000), Egress, Rewrite{Port: Ports{1024, 65535}}, "10.0.0.20#1024-65535 > 9.9.9.9#2025", ""},
@@ -874,6 +876,10 @@ func TestRoutes(t *testing.T) {
 			check(t, &Ruleset{}, fakeEnv{routes: map[string]Route{"0.0.0.0/0": c.route}}, c.p, c.want)
 		})
 	}
+	t.Run("gateways at the ingress that all have no route", func(t *testing.T) {
+		rs, env := filter(Rule{ID: "out", Action: Pass, Gateways: []Route{{Kind: RouteNone}, {Kind: RouteNone}}}, Rule{ID: "log", Gateways: []Route{}})
+		check(t, rs, env, p, "ingress filter pass out\nrouting route none out via  via \nno route: 10.0.0.20 > 9.9.9.9#443")
+	})
 	// pf_route() moves a packet that is already outbound to the rule's interface and does not filter it there.
 	t.Run("a gateway at the egress", func(t *testing.T) {
 		rs, env := filter()
@@ -924,7 +930,7 @@ func TestErrors(t *testing.T) {
 		{"a filter without a default", &Ruleset{Local: []List{{}}}, good},
 		{"a gateway at a point without one", &Ruleset{Forward: []List{{Default: Pass, Rules: gateway}}}, good},
 		{"a gateway of a rule that does not pass", in(Filter, Rule{Action: Drop, Gateways: gateway[0].Gateways}), good},
-		{"a gateway in a translation list", in(Translation, gateway...), good},
+		{"a gateway in a translation list", in(Translation, Rule{Action: Pass, Final: true, Gateways: gateway[0].Gateways}), good},
 		{"a gateway that is the firewall", in(Filter, Rule{Action: Pass, Gateways: []Route{{Kind: RouteLocal}}}), good},
 		{"a translation in a filter list", in(Filter, Rule{Final: true, Translate: to}), good},
 		{"a translation at another point", &Ruleset{Output: []List{{Kind: Translation, Rules: []Rule{{Final: true, Translate: to}}}}}, good},
@@ -937,9 +943,12 @@ func TestErrors(t *testing.T) {
 		{"no network that keeps the host", in(Translation, Rule{Final: true, Translate: &Rewrite{KeepHost: true}}), good},
 		{"a range of ports that ends before it starts", in(Translation, Rule{Final: true, Translate: &Rewrite{Port: Ports{2000, 1000}}}), good},
 		{"a source port that keeps its distance", &Ruleset{Egress: []List{{Kind: Translation, Rules: []Rule{{Final: true, Translate: &Rewrite{Port: Ports{1, 2}, PortFrom: 1}}}}}}, good},
+		{"a distance without a range of ports", in(Translation, Rule{Final: true, Translate: &Rewrite{To: pfx("1.0.0.1/32"), PortFrom: 1}}), good},
+		{"a rule with an action that does not end a translation list", in(Translation, Rule{Action: Pass}), good},
+		{"a range from one family to the other", in(Filter, Rule{Action: Drop, Match: Match{Src: []Addrs{{Any: []Addr{{First: addr("9.0.0.0"), Last: addr("fd00::")}}}}}}), good},
 		{"a family that is none", in(Filter, Rule{Action: Drop, Match: Match{Family: 2}}), good},
 		{"a range without its end", in(Filter, Rule{Action: Drop, Match: Match{Src: []Addrs{{Any: []Addr{{First: addr("10.0.0.0")}}}}}}), good},
-		{"a range without its start", in(Filter, Rule{Action: Drop, Match: Match{Dst: []Addrs{{Any: []Addr{{Last: addr("10.0.0.0")}}}}}}), good},
+		{"a range without its start", in(Filter, Rule{Action: Drop, Match: Match{Dst: []Addrs{{Any: []Addr{{Last: addr("fd00::")}}}}}}), good},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rs, env := filter()
@@ -1032,20 +1041,20 @@ func TestAMasqueradeOfTheOtherFamily(t *testing.T) {
 func TestResetAndPolicy(t *testing.T) {
 	rs, env := filter(Rule{ID: "r", Action: Reject, Reset: true})
 	check(t, rs, env, pkt("lan", "udp", "10.0.0.20", "9.9.9.9:53"), "ingress filter reject r\nrejected: 10.0.0.20 > 9.9.9.9#53")
-	rs, env = filter(Rule{ID: "end", Final: true}, Rule{ID: "never", Action: Pass})
+	rs, env = filter(Rule{ID: "end", Final: true, Assumes: "limit"}, Rule{ID: "never", Action: Pass})
 	for _, c := range []struct {
 		action Action
 		want   string
-	}{{Reject, "reject policy default\nrejected"}, {Drop, "drop policy default\nblocked"}} {
+	}{{Reject, "reject policy default also=[end] assumes=[limit]\nrejected"}, {Drop, "drop policy default also=[end] assumes=[limit]\nblocked"}} {
 		rs.Ingress[0].Default = c.action
 		check(t, rs, env, pkt("lan", "udp", "10.0.0.20", "9.9.9.9:53"), "ingress filter "+c.want+": 10.0.0.20 > 9.9.9.9#53")
 	}
 	rs.Ingress[0].Rules[0].Match.Src = []Addrs{at("<held>")}
-	if got := check(t, rs, env, pkt("lan", "udp", "10.0.0.20", "9.9.9.9:53"), "ingress filter drop policy default\nblocked: 10.0.0.20 > 9.9.9.9#53"); got.Steps[0].Sets != nil {
+	if got := check(t, rs, env, pkt("lan", "udp", "10.0.0.20", "9.9.9.9:53"), "ingress filter drop policy default also=[end] assumes=[limit]\nblocked: 10.0.0.20 > 9.9.9.9#53"); got.Steps[0].Sets != nil {
 		t.Errorf("the policy asked no set, but got %+v", got.Steps[0].Sets)
 	}
 	rs.Ingress[0].Default, rs.Ingress[0].Rules[0].SetTag = Reject, "x"
-	check(t, rs, env, pkt("lan", "udp", "10.0.0.20", "9.9.9.9:53"), "ingress filter reject policy default also=[end]\nrejected: 10.0.0.20 > 9.9.9.9#53")
+	check(t, rs, env, pkt("lan", "udp", "10.0.0.20", "9.9.9.9:53"), "ingress filter reject policy default also=[end] assumes=[limit]\nrejected: 10.0.0.20 > 9.9.9.9#53")
 }
 
 func TestARuleThatMayEndTheList(t *testing.T) {

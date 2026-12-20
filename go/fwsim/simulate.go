@@ -79,9 +79,12 @@ func checkRuleset(rs *Ruleset) error {
 
 func checkRule(rule *Rule, at Point, kind Kind) error {
 	ends := at == Ingress || at == Egress
-	if rule.Gateways != nil && (!ends || kind != Filter || rule.Action != Pass ||
+	if len(rule.Gateways) > 0 && (!ends || kind != Filter || rule.Action != Pass ||
 		slices.ContainsFunc(rule.Gateways, func(g Route) bool { return g.Kind == RouteLocal })) {
 		return errors.New("fwsim: gateways are for a filter rule that passes, at Ingress or Egress, and not the firewall")
+	}
+	if kind == Translation && rule.Action != None && !rule.Final {
+		return errors.New("fwsim: in a translation list the first rule with an action decides, so it is final")
 	}
 	rw := rule.Translate
 	switch {
@@ -92,8 +95,8 @@ func checkRule(rule *Rule, at Point, kind Kind) error {
 		return errors.New("fwsim: a masquerade is for the source")
 	case rw.KeepHost && len(rw.To) != 1 || slices.ContainsFunc(rw.To, func(n netip.Prefix) bool { return !n.IsValid() }):
 		return errors.New("fwsim: a translation is to valid networks, and to one when the host stays")
-	case rw.Port.First > rw.Port.Last || rw.PortFrom != 0 && at == Egress:
-		return errors.New("fwsim: a range of ports does not end before it starts, and only a destination port keeps its distance")
+	case rw.Port.First > rw.Port.Last || rw.PortFrom != 0 && (at == Egress || rw.Port == Ports{}):
+		return errors.New("fwsim: a range of ports does not end before it starts, and only a destination port keeps its distance, in a range")
 	}
 	return nil
 }
@@ -103,8 +106,10 @@ func checkMatch(m *Match) error {
 		return errors.New("fwsim: a family is 4, 6 or 0")
 	}
 	for _, c := range slices.Concat(m.Src, m.Dst) {
-		if slices.ContainsFunc(c.Any, func(a Addr) bool { return a.Set == "" && !(a.First.IsValid() && a.Last.IsValid()) }) {
-			return errors.New("fwsim: a condition on an address has a set, or a first and a last address")
+		if slices.ContainsFunc(c.Any, func(a Addr) bool {
+			return a.Set == "" && (!a.First.IsValid() || !a.Last.IsValid() || a.First.Is4() != a.Last.Is4())
+		}) {
+			return errors.New("fwsim: a condition on an address has a set, or a first and a last address of one family")
 		}
 	}
 	return nil
@@ -159,10 +164,10 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 	if l.Kind == Translation {
 		s.Kind = StepTranslation
 	}
-	var tagged []*Rule
+	var acted []*Rule // that set a tag, or ended the list without an action
 	// finish adds the step for the rule, or for the default when it is nil.
 	finish := func(rule *Rule) bool {
-		for _, t := range tagged {
+		for _, t := range acted {
 			if t != rule {
 				s.Also = append(s.Also, t.ID)
 				s.assume(t)
@@ -188,7 +193,9 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 		}
 		if rule.SetTag != "" {
 			r.tag = rule.SetTag
-			tagged = append(tagged, rule)
+		}
+		if rule.SetTag != "" || rule.Action == None && rule.Final {
+			acted = append(acted, rule)
 		}
 		if rule.Action != None || rule.Final && by == nil {
 			by, s.Sets = rule, asked
@@ -219,19 +226,15 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 		r.gateway = by
 	case len(by.Gateways) > 0:
 		s.Routes = by.Gateways
-		none := 0
-		for _, g := range by.Gateways {
-			s.Why = cmp.Or(s.Why, whyNot(g))
-			if g.Kind == RouteNone {
-				none++
-			}
-		}
-		if none == len(by.Gateways) {
+		if noRoute(s.Routes) {
 			finish(by)
 			r.verdict = NoRoute
 			return true
 		}
-		if none > 0 {
+		for _, g := range s.Routes {
+			s.Why = cmp.Or(s.Why, whyNot(g))
+		}
+		if slices.ContainsFunc(s.Routes, func(g Route) bool { return g.Kind == RouteNone }) {
 			s.Why = cmp.Or(s.Why, WhyOneOf)
 		}
 	}
@@ -250,7 +253,7 @@ func (r *run) routing() (done bool) {
 	switch {
 	case r.gateway != nil:
 		s.Rule, s.Routes = r.gateway.ID, r.gateway.Gateways
-		if len(s.Routes) > 1 {
+		if len(s.Routes) > 1 && !noRoute(s.Routes) {
 			s.Why = WhyOneOf
 			return r.step(s)
 		}
@@ -273,6 +276,10 @@ func (r *run) routing() (done bool) {
 		s.Why = whyNot(r.route)
 	}
 	return r.step(s)
+}
+
+func noRoute(routes []Route) bool {
+	return !slices.ContainsFunc(routes, func(g Route) bool { return g.Kind != RouteNone })
 }
 
 // whyNot is why a route does not say where the packet goes, "" when it does.

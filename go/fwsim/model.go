@@ -11,7 +11,7 @@ type Packet struct {
 	In           string // the ingress interface
 	Proto        uint8  // the IP protocol number
 	Src, Dst     Endpoint
-	ICMPType     uint8 // for ICMP and ICMPv6; not 0, an answer of IPv4's ping, which opens no connection
+	ICMPType     uint8 // for ICMP and ICMPv6, of a message that opens a connection; so not 0, the answer to a ping
 }
 
 // Endpoint is an address and a port. A translation can leave either open, because the platform picks one when it happens.
@@ -106,12 +106,13 @@ type Addr struct {
 	Set         string
 }
 
-// Rewrite changes an address and a port.
+// Rewrite changes an address and a port. It changes the port of TCP, UDP and SCTP alike: where the platform keeps SCTP's, as pf does, that
+// takes a rule of its own without Port.
 type Rewrite struct {
 	To         []netip.Prefix // the platform picks an address in them; nil keeps the address
 	KeepHost   bool           // with one To: only the network changes (1:1 NAT, NPt)
 	Masquerade bool           // at Egress, instead of To: Route.Source
-	Port       Ports          // for TCP, UDP and SCTP: the platform picks a port in it; the zero value keeps the port
+	Port       Ports          // the platform picks a port in it, and one port is First and Last; the zero value keeps the port
 	PortFrom   uint16         // at Ingress, not 0: the port keeps its distance, PortFrom becomes Port.First, and past Port.Last it starts again
 }
 
