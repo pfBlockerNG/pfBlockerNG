@@ -869,8 +869,9 @@ an upgrade or a restart of Core.
 - **When it is written.** Only while the SPOA is on, after a pull that changed the decisions, at most once every ten
   minutes, and when the bouncer stops with a change not yet written. Each write holds the whole set, about 120 bytes a
   value, so the interval bounds the writes to flash. The values are written in a fixed order, and a set that is the same
-  as the one last written is not written again. A crash of Core loses the changes not yet written; a stop loses none. A
-  failed write is tried again ten minutes later. A bouncer that has not pulled yet writes nothing, so it never replaces
+  as the one the bouncer last wrote is not written again (a full pull counts the expiries again, so it writes once). A
+  crash of Core loses the changes not yet written; a stop loses none. A failed write while the bouncer runs is tried
+  again ten minutes later; a failed write at its stop leaves the file as it was. A bouncer that has not pulled yet writes nothing, so it never replaces
   the saved decisions with none.
 - **When it is read.** When a bouncer starts with the SPOA on and takes no decisions over from a bouncer of the same LAPI
   in the same Core. Decisions whose expiry has passed are dropped, and so is one whose `duration` did not parse. The first

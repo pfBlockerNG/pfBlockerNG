@@ -129,10 +129,14 @@ func (d *daemon) saveDecisions(final bool) {
 	if !d.unsaved || d.spoa == nil || d.cfg.DecisionsFile == "" || !final && d.now().Sub(d.savedAt) < saveEvery {
 		return
 	}
-	d.savedAt = d.now()
 	raw, err := json.Marshal(savedFile{Version: savedVersion, LAPI: lapiID(d.api), Decisions: d.bans.saved(d.cfg.APIKey)})
 	sum := sha256.Sum256(raw)
-	if err == nil && sum != d.savedSum { // a pull may name decisions and change none
+	if err == nil && sum == d.savedSum { // a pull may name decisions and change none: no write, and no new wait
+		d.unsaved = false
+		return
+	}
+	d.savedAt = d.now()
+	if err == nil {
 		err = writePrivate(d.cfg.DecisionsFile, raw)
 	}
 	if err != nil {
