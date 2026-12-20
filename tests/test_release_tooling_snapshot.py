@@ -8,7 +8,8 @@ from pathlib import Path
 SOURCE_REVISION = "59450c63a2229779516eccd067ae9eaa54fa17b4"
 EXPECTED = {
     "scripts/build-leg.sh": "2a570cc897e6cecf8faeb71e7c842dbc7d580324c03f4aa455bc8b7f704b48b8",
-    "scripts/build-pkg-portable.py": "33211c4dfc686306bbce87336f7c49b5e47d387b3dc67682ec9c81a9b5d5a059",
+    # Backport from devel: a failed build removes its work directory (#5110).
+    "scripts/build-pkg-portable.py": "c2de1407576549813d044ef1c4e07523d171748a6a5d0b538cd13bc165d06f03",
     "scripts/lib/git-env-scrub.sh": "d9b324f0b543a6b47c9bdd9ffaf9b73ba4ebeb838ef6e49f4ebf2475f3f2f84b",
     "scripts/lib/run-id.sh": "c1fce16985e0f2a8efc68a9dc6f26c5e06687435868ce50a6d50e6dbe844485c",
     # Backport from the devel build-record validator for the unified product.
