@@ -9801,7 +9801,8 @@ function pfb_alerts_table_refused_msg(string $table): string
 
 /**
  * TRUE when the logged-in user has "User - Config: Deny Config Write", by the same test pfSense's
- * write_config() applies. Unlock and Lock change a live table without a config write, so they check it.
+ * write_config() applies. Unlock and Lock change a live table without a config write, so they check it, and
+ * so do Suppress and Whitelist of an address already stored, which write no config either.
  */
 function pfb_alerts_user_config_readonly(): bool
 {
@@ -9817,7 +9818,8 @@ function pfb_alerts_user_config_readonly(): bool
  * Apply an Alerts IP mutation after the page has filtered its inputs.
  *
  * Refuses a table that is not a pfBlockerNG feed alias for every action (Whitelist also takes a
- * Permit list the page offers), and refuses Unlock and Lock for a user with "Deny Config Write".
+ * Permit list the page offers), and refuses Unlock and Lock for a user with "Deny Config Write". For
+ * that user, Suppress or Whitelist of an address already stored changes no live table and no unlock row.
  *
  * @return array{redirect: bool, savemsg: string}
  */
@@ -9845,6 +9847,13 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		$supp_data      = isset($clists[$supp_key]['data']) && is_array($clists[$supp_key]['data'])
 			? $clists[$supp_key]['data'] : [];
 		$stored = isset($supp_data[$host_line]) ? 'exists' : (pfb_ip_suppressed($ip, array_keys($supp_data)) ? 'covered' : 'new');
+		$stored_msg = $stored === 'exists'
+			? gettext("Host IP address {$ip} already exists in the IPv{$family} Suppression customlist.")
+			: gettext("Host IP address {$ip} is already covered by an existing IPv{$family} Suppression entry.");
+		if ($stored !== 'new' && pfb_alerts_user_config_readonly()) {
+			$result['savemsg'] = $stored_msg;
+			return $result;
+		}
 
 		// Store first: the live table changes only once config.xml holds the suppression.
 		if ($stored === 'new') {
@@ -9888,10 +9897,8 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 				break;
 		}
 
-		if ($stored === 'exists') {
-			$result['savemsg'] = gettext("Host IP address {$ip} already exists in the IPv{$family} Suppression customlist.");
-		} elseif ($stored === 'covered') {
-			$result['savemsg'] = gettext("Host IP address {$ip} is already covered by an existing IPv{$family} Suppression entry.");
+		if ($stored !== 'new') {
+			$result['savemsg'] = $stored_msg;
 		} else {
 			$result['savemsg'] = $apply['status'] === 'lock_error'
 				? gettext($savemsg2)
@@ -9974,7 +9981,9 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		$data = isset($metadata['data']) && is_array($metadata['data']) ? $metadata['data'] : [];
 		if (isset($data[$ip])) {
 			// issue #2670: already permitted — still drop the stale unlock row
-			pfb_unlock('lock', 'ip', $ip_unlock, $ip, $table);
+			if (!pfb_alerts_user_config_readonly()) {
+				pfb_unlock('lock', 'ip', $ip_unlock, $ip, $table);
+			}
 			$result['redirect'] = FALSE;
 			return $result;
 		}
