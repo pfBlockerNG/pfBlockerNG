@@ -184,6 +184,50 @@ final class FeedsUrlCompareIconRenderTest extends TestCase
 		$this->assertStringNotContainsString('fa-solid fa-check', $cell, 'a feed with no existing alias match must NOT render the checkmark icon');
 	}
 
+	// Issue #5136: the catalog moved the feed to another URL; a group with the old one has the feed, so it is not offered
+	// again (its header would be refused) and is no custom feed.
+	public function testAFeedStoredWithAPastUrlRendersCheckmarkAndIsFound(): void
+	{
+		$url  = 'https://example.test/api/list?text';
+		$past = 'https://example.test/api/list';
+		$info = ['PastAlias' => ['action' => 'block', 'info' => 'x', 'feeds' => [
+			$this->buildFeed('Past', $url, 'https://example.test/', ['past_urls' => ['https://example.test/older', $past]]),
+		]]];
+		$row = ['aliasname' => 'PastAlias', 'action' => 'block', 'state' => 'Enabled', 'header' => 'Past', 'rowid' => 1];
+
+		$cell = $this->iconCellForRow($this->renderType('ipv4', $info, [['url' => $past] + $row]), $url);
+		$this->assertStringContainsString('Feed exists in [ PastAlias ]', $cell);
+		$this->assertStringNotContainsString('fa-plus-circle', $cell);
+		$this->assertStringNotContainsString('protocol mismatch', $cell);
+		$this->assertTrue($GLOBALS['ex_feeds']['ipv4'][0]['found'] ?? FALSE, 'the feed must not stand under Custom Feeds');
+
+		$cell = $this->iconCellForRow($this->renderType('ipv4', $info, [['url' => 'https://example.test/other'] + $row]), $url);
+		$this->assertStringContainsString('fa-plus-circle', $cell);
+		$this->assertArrayNotHasKey('found', $GLOBALS['ex_feeds']['ipv4'][0]);
+	}
+
+	// Issue #5136: each row names the script of its own feed, and the text is escaped.
+	public function testAnAlternateRowNamesItsOwnScriptOnly(): void
+	{
+		$info = ['ScriptAlias' => ['action' => 'block', 'info' => 'x', 'feeds' => [
+			$this->buildFeed('Primary', 'https://example.test/primary', 'https://example.test/', [
+				'info' => 'A "quoted" <text>', 'script' => 'ip_pre_primary.star', 'alternate' => [
+					['url' => 'https://example.test/plain', 'header' => 'Plain'],
+					['url' => 'https://example.test/other', 'header' => 'Other', 'info' => 'Other info.', 'script' => 'ip_pre_other.star'],
+				]]),
+		]]];
+		// the page lists the alternates of a feed once a group has one of them
+		$custom = ['aliasname' => 'Mine', 'action' => 'block', 'state' => 'Enabled', 'url' => 'https://example.test/plain', 'header' => 'Plain', 'rowid' => 1];
+		$html = $this->renderType('ipv4', $info, [$custom]);
+		preg_match_all('/<tr[^>]*>.*?<\/tr>/s', $html, $rows);
+		$this->assertCount(3, $rows[0]);
+		[$primary, $plain, $other] = $rows[0];
+		$this->assertStringContainsString('title="A &quot;quoted&quot; &lt;text&gt; This feed needs the Pre-process Script ip_pre_primary.star.', $primary);
+		$this->assertStringNotContainsString('Pre-process Script', $plain);
+		$this->assertStringContainsString('title="Other info. This feed needs the Pre-process Script ip_pre_other.star.', $other);
+		$this->assertStringNotContainsString('ip_pre_primary.star', $other);
+	}
+
 	// Issue #1657 coverage-matrix row 5: url_compare()'s $a_key moved from
 	// trailing (after $alternate/$alt_header/$alt_info/$alt_register) to just
 	// before $alternate, so the required parameter no longer sits after four

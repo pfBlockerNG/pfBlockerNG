@@ -19,12 +19,16 @@ fails without one while **Require Converter Scripts** is on:
 - A group has one Pre-process Script, so its feeds name at most one. It runs on every feed of the group, at every Update. So a feed
   that needs one stands in a group of its own, as Project HoneyPot's and AWS's do: other feeds beside it would be parsed again each time
   and no longer be judged by Require Converter Scripts. An administrator may still mix them, so a script that can tell its own
-  provider's document leaves any other text unchanged.
+  provider's document passes other text on, unchanged but for the final line end. Project HoneyPot's refuses whatever else opens with a
+  tag. A script reads at most 128 MiB: a larger list beside it fails.
+- pfBlockerNG's sync with the scope **Policy and lists** never sends a group's scripts, as they are files of one firewall. A group
+  that is new on the receiver arrives without one, and its feed fails there while **Require Converter Scripts** is on, until an
+  administrator selects the script on that firewall.
 - `tests/test_feeds_catalog.py` refuses a script that is not among the built-ins (`core/share/list_scripts/`). A new one is named
   `<type>_pre_pfB_<Name>.star`.
 
-The Feeds page compares a group's sources with `url` only. A group with an older URL of a feed (`past_urls`, which no code reads) keeps
-that URL, is listed under **Custom Feeds**, and is not offered the new one.
+When a feed moves, its former URL goes into `past_urls`. The Feeds page takes a source with one of them for the feed: it shows the feed as
+present and does not offer it again. The group keeps the URL it has, until an administrator changes it.
 
 ## Credential sets
 

@@ -342,7 +342,9 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 					}
 
 					// Determine all Aliases that reference the Feed URL
-					$row_icon = url_compare($ftype, $key, $row['rowid'], $aliasname, $row['aliasname'], $row['url'], $feed['url'],
+					// issue #5136: a source that the catalog has since moved is still this feed
+					$row_url = in_array($row['url'], $feed['past_urls'] ?? [], TRUE) ? $feed['url'] : $row['url'];
+					$row_icon = url_compare($ftype, $key, $row['rowid'], $aliasname, $row['aliasname'], $row_url, $feed['url'],
 							$row['state'], $feed['header'], 0, FALSE, '', '', '');
 					if (!empty($row_icon)) {
 						$icon = $row_icon;
@@ -565,14 +567,17 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 							}
 						}
 
-						// issue #5136: the pre-script that reads a feed that is no plain text
-						if (isset($feed['script'])) {
-							$feed['info'] = ltrim(($feed['info'] ?? '') . ' ' . sprintf(gettext('This feed needs the Pre-process Script %s. Adding the feed selects it, unless the group already has another.'), $feed['script']));
+						// issue #5136: the pre-script that reads a feed that is no plain text; an alternate names its own or none
+						$script = $i === 0 ? ($feed['script'] ?? '')
+							: (array_column($feed['alternate'] ?? [], 'script', 'header')[$feed_header] ?? '');
+						$info_text = $feed['info'] ?? '';
+						if ($script !== '') {
+							$info_text = ltrim($info_text . ' ' . sprintf(gettext('This feed needs the Pre-process Script %s. Adding the feed selects it, unless the group already has another.'), $script));
 						}
 
 						// Print info about Feed if available
-						if (isset($feed['info']) && !empty($feed['info'])) {
-							print ("&emsp;<i class=\"fa-solid fa-info-circle\" title=\"{$feed['info']}\"></i>");
+						if ($info_text !== '') {
+							print ("&emsp;<i class=\"fa-solid fa-info-circle\" title=\"" . htmlspecialchars($info_text) . "\"></i>");
 						}
 
 						// Print Feed offline status
