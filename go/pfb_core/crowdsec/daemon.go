@@ -33,6 +33,8 @@ type daemon struct {
 	errors    uint64          // of which failed
 	dropped   [2]RuleCounters // the inbound rules' counters at the last read
 	window    [2]RuleCounters // drops counted since the last usage post, across counter resets
+	unsaved   bool            // a pull changed the decisions since they were last saved
+	savedAt   time.Time       // the last attempt to save them
 }
 
 func newDaemon(cfg *Config, log *slog.Logger, pf Tables, api *lapiClient, now func() time.Time) *daemon {
@@ -40,7 +42,9 @@ func newDaemon(cfg *Config, log *slog.Logger, pf Tables, api *lapiClient, now fu
 	if cfg != nil && cfg.SPOA {
 		sp = newSPOAState(cfg, log)
 	}
-	return &daemon{cfg: cfg, log: log, pf: pf, api: api, bans: newBanSet(), spoa: sp, now: now, started: now()}
+	bans := newBanSet()
+	bans.now = now
+	return &daemon{cfg: cfg, log: log, pf: pf, api: api, bans: bans, spoa: sp, now: now, started: now()}
 }
 
 func (d *daemon) refreshSPOA() {
@@ -99,6 +103,7 @@ func (d *daemon) finishPull(ctx context.Context, full bool, resp *streamResponse
 	d.killStates(ctx, fresh)
 	d.readCounters(ctx)
 	d.publishStatus()
+	d.saveDecisions(false)
 	return err
 }
 
@@ -106,6 +111,7 @@ func (d *daemon) finishPull(ctx context.Context, full bool, resp *streamResponse
 // the tables are reconciled (so also when a patch failed and the reconcile installed them).
 func (d *daemon) apply(ctx context.Context, resp *streamResponse) []netip.Addr {
 	res := d.bans.apply(resp)
+	d.unsaved = d.unsaved || len(resp.New)+len(resp.Deleted) > 0
 	d.refreshSPOA()
 	d.logUnused(res)
 	tables := d.tables()
@@ -134,7 +140,9 @@ func (d *daemon) apply(ctx context.Context, resp *streamResponse) []netip.Addr {
 func (d *daemon) replace(ctx context.Context, resp *streamResponse) []netip.Addr {
 	old := d.bans
 	d.bans = newBanSet()
+	d.bans.now = d.now
 	res := d.bans.apply(resp)
+	d.unsaved = true
 	d.refreshSPOA()
 	d.logUnused(res)
 	tables := d.tables()
@@ -390,6 +398,7 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 	for {
 		select {
 		case <-ctx.Done():
+			d.saveDecisions(true)
 			return
 		case handle := <-finished:
 			busy = false
@@ -407,6 +416,7 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 			next()
 		case <-status:
 			d.publishStatus()
+			d.saveDecisions(false)
 			notify("status")
 		}
 	}

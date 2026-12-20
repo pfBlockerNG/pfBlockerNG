@@ -855,3 +855,29 @@ This narrows "While no bouncer runs, the CrowdSec check sets nothing and fails o
   is off, and once the bouncer is off or its settings are refused. A LAPI URL that differs only in its trailing slash is the same
   address.
 - **Status.** `CrowdSecStatus` says that no bouncer runs. `GetSPOAStatus` counts the answers.
+
+## Amendment 2026-12-20 — the SPOA decisions across a restart of Core (#4391)
+
+Owner decision of 2026-12-20 on #4391: Core saves the decisions the SPOA answers from to a file, so that a new Core answers
+from them until its first pull. This extends the amendment of 2026-12-17 (#4805) past the end of Core's process: a reboot,
+an upgrade or a restart of Core.
+
+- **The file.** `crowdsec_decisions.json` in Core's database folder (`/var/db/pfblockerng/core` on pfSense), mode 0600,
+  replaced through a temporary file in the same folder. It holds a format version, a hash of the LAPI's address and key,
+  and each ban and captcha value with its origin (hidden when it repeats the key, as the SPOA tells it), its scenario and
+  the time its last decision expires: the pull's time plus the decision's `duration`.
+- **When it is written.** Only while the SPOA is on, after a pull that changed the decisions, at most once a minute, and
+  when the bouncer stops with a change not yet written. A bouncer that has not pulled yet writes nothing, so it never
+  replaces the saved decisions with none.
+- **When it is read.** When a bouncer starts with the SPOA on and takes no decisions over from a bouncer of the same LAPI
+  in the same Core. Decisions whose expiry has passed are dropped, and so is one whose `duration` did not parse. The first
+  successful pull replaces the rest entirely, as it replaces the tables' content.
+- **When it is not used.** A file that is missing starts the SPOA empty, as before. One that cannot be read, does not
+  parse, has another format version or names another LAPI address or key is logged once and starts it empty; it never
+  keeps the bouncer from starting.
+- **Removal.** Turning CrowdSec off (or a configuration it refuses) removes the file, as it empties the tables. So does a
+  bouncer started with the SPOA off: its decisions would be stale when the SPOA is turned on again. Deinstall without
+  "keep settings" removes it with Core's database folder.
+- **pfSense's RAM disk.** The file sits beside Core's other database files and needs nothing of its own: with `/var` on a
+  RAM disk it lasts as long as they do, and without it the SPOA starts empty, as before.
+- **Andaru.** The same, in the database folder Core is given there.

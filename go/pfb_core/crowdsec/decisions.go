@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
@@ -29,6 +30,7 @@ type decision struct {
 	Type     string `json:"type"`
 	Scope    string `json:"scope"`
 	Value    string `json:"value"`
+	Duration string `json:"duration"` // what remains of it, as Go's time.Duration prints it
 }
 
 // streamResponse is the LAPI's DecisionsStreamResponse.
@@ -112,6 +114,7 @@ func parseBan(d decision) (b ban, use bool, err error) {
 type decisionMeta struct {
 	origin   string
 	scenario string
+	until    time.Time // zero: its duration did not parse
 }
 
 type banEntry struct {
@@ -138,6 +141,20 @@ func (e *banEntry) origin() string { return e.lowestMeta().origin }
 type banSet struct {
 	entries  map[string]*banEntry
 	captchas map[string]*banEntry
+	now      func() time.Time // nil: time.Now
+}
+
+// meta is what the set keeps of a new decision.
+func (s *banSet) meta(d decision) decisionMeta {
+	m := decisionMeta{origin: d.Origin, scenario: d.Scenario}
+	if left, err := time.ParseDuration(d.Duration); err == nil {
+		now := time.Now
+		if s.now != nil {
+			now = s.now
+		}
+		m.until = now().Add(left)
+	}
+	return m
 }
 
 func newBanSet() *banSet {
@@ -208,7 +225,7 @@ func (s *banSet) apply(r *streamResponse) applyResult {
 					e = &banEntry{ban: b, ids: map[int64]decisionMeta{}}
 					s.captchas[b.key] = e
 				}
-				e.ids[d.ID] = decisionMeta{origin: d.Origin, scenario: d.Scenario}
+				e.ids[d.ID] = s.meta(d)
 			}
 			res.skipped++
 			continue
@@ -222,7 +239,7 @@ func (s *banSet) apply(r *streamResponse) applyResult {
 			e = &banEntry{ban: b, ids: map[int64]decisionMeta{}}
 			s.entries[b.key] = e
 		}
-		e.ids[d.ID] = decisionMeta{origin: d.Origin, scenario: d.Scenario}
+		e.ids[d.ID] = s.meta(d)
 	}
 	for key, t := range seen {
 		_, now := s.entries[key]
@@ -283,19 +300,21 @@ type spoaDecision struct {
 // buildSPOATrees constructs immutable radix trees of the active bans and captchas: a lookup tries the bans first, so a ban wins over
 // a captcha whatever the prefix lengths (#4767).
 func (s *banSet) buildSPOATrees(secret string) (bans, captchas *spoa.RadixTree[spoaDecision]) {
-	redact := func(origin string) string {
-		if secret != "" && strings.Contains(origin, secret) {
-			return "(hidden)"
-		}
-		return origin
-	}
 	build := func(entries map[string]*banEntry, remediation string) *spoa.RadixTree[spoaDecision] {
 		b := spoa.NewRadixBuilder[spoaDecision]()
 		for _, e := range entries {
 			m := e.lowestMeta()
-			b.Insert(e.prefix, spoaDecision{Remediation: remediation, Origin: redact(m.origin), Scenario: m.scenario}, true)
+			b.Insert(e.prefix, spoaDecision{Remediation: remediation, Origin: redactOrigin(m.origin, secret), Scenario: m.scenario}, true)
 		}
 		return b.Build()
 	}
 	return build(s.entries, "ban"), build(s.captchas, "captcha")
+}
+
+// redactOrigin is the origin as the SPOA tells it: "(hidden)" when it repeats the API key.
+func redactOrigin(origin, secret string) string {
+	if secret != "" && strings.Contains(origin, secret) {
+		return "(hidden)"
+	}
+	return origin
 }
