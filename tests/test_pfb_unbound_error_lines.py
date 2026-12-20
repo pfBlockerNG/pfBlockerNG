@@ -154,3 +154,35 @@ def test_a_failed_geoip_lookup_whose_text_holds_a_lone_surrogate_writes_one_vali
     except UnicodeEncodeError as exc:
         raise AssertionError(f"expected a valid UTF-8 row, got {got!r}: {exc}") from exc
     assert got == want, f"expected one escaped row {want!r}, got {got!r}"
+
+
+def test_a_failed_geoip_lookup_cuts_before_a_character_it_would_split(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 63 ASCII bytes, then é (C3 A9 at offsets 63 and 64): a cut at 64 would split it.
+    head = "a" * 63
+    message = head + "é" + ("b" * 16)
+    addr = "8.8.8.8"
+    want = _failure_line(message, addr)
+    clock = _Clock()
+    clock.now = 3_000_000.0
+    monkeypatch.setattr(pfb_unbound.time, "monotonic", clock)
+    monkeypatch.setitem(pfb_unbound.pfb, "python_reply", True)
+    monkeypatch.setitem(pfb_unbound.pfb, "python_maxmind", True)
+    monkeypatch.setitem(pfb_unbound.pfb, "sqlite3_resolver_con", False)
+    monkeypatch.setattr(pfb_unbound, "maxmindReader", _FailingReader(message), raising=False)
+    monkeypatch.setattr(pfb_unbound, "pfb_log", lambda *_args, **_kwargs: None)
+    qstate = types.SimpleNamespace(
+        qinfo=types.SimpleNamespace(qname_str="example.com.", qtype_str="A"),
+        return_msg=None,
+        return_rcode=0,
+    )
+
+    pfb_unbound.get_details_reply("reply", None, qstate, _a_reply((8, 8, 8, 8)), {"pfb_addr": "192.0.2.10"})
+    got = capsys.readouterr().err
+    try:
+        got.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise AssertionError(f"expected a valid UTF-8 row, got {got!r}: {exc}") from exc
+    assert "é" not in got, f"the cut split or kept é: {got!r}"
+    assert got == want, f"expected the row cut before é {want!r}, got {got!r}"
