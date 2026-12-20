@@ -155,7 +155,6 @@ func TestDoHRejectsWhatIsNotADoHQuery(t *testing.T) {
 				{"GET with a response packet", c.get(dnsParam(response)), 400},
 				{"POST with an empty body", c.post("/dns-query", "application/dns-message", nil), 400},
 				{"POST with fewer bytes than a header", c.post("/dns-query", "application/dns-message", query[:11]), 400},
-				{"GET over 65535 bytes", c.get(dnsParam(make([]byte, 65536))), 413},
 				{"POST over 65535 bytes", c.post("/dns-query", "application/dns-message", make([]byte, 65536)), 413},
 			}
 			for _, tc := range cases {
@@ -165,6 +164,13 @@ func TestDoHRejectsWhatIsNotADoHQuery(t *testing.T) {
 				}
 				if tc.status == 405 && resp.Header.Get("Allow") != "GET, POST" {
 					t.Fatalf("%s: Allow %q, want %q", tc.name, resp.Header.Get("Allow"), "GET, POST")
+				}
+			}
+			// a GET whose URL is over the 16 KiB header cap: 431, or refused by an HTTP/2 client from the server's SETTINGS
+			if resp, err := c.http.Do(c.get(dnsParam(make([]byte, 24<<10)))); err == nil {
+				_ = resp.Body.Close()
+				if resp.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
+					t.Fatalf("GET over the header cap: status %d, want 431", resp.StatusCode)
 				}
 			}
 			// the barrier: the first query the decider ever sees is this one
@@ -180,20 +186,25 @@ func TestDoHRejectsWhatIsNotADoHQuery(t *testing.T) {
 	}
 }
 
-// 65535 bytes is the largest DoH query and is accepted, in both forms.
+// 65535 bytes is the largest DoH query and is accepted over POST; a GET carries its query in the URL, within the 16 KiB
+// header cap, and one of 8 KB is accepted.
 func TestDoHLargestQueryIsAccepted(t *testing.T) {
 	r, m, addr := newDoHRig(t)
 	r.autoAnswer(echoAnswer)
 	c := newDoHClient(t, addr, m, dohOptions{source: clientAllowed})
-	big := make([]byte, 65535)
+	big, get := make([]byte, 65535), make([]byte, 8000)
 	copy(big, buildQuery(t, 0, "big.example.", true))
-	for name, req := range map[string]*http.Request{"GET": c.get(dnsParam(big)), "POST": c.post("/dns-query", "application/dns-message", big)} {
-		resp, body := c.do(req)
-		if resp.StatusCode != 200 || len(body) != len(big) {
-			t.Fatalf("%s of 65535 bytes: status %d, body %d bytes, want 200 and %d bytes", name, resp.StatusCode, len(body), len(big))
+	copy(get, buildQuery(t, 0, "get.example.", true))
+	for name, q := range map[string]struct {
+		req  *http.Request
+		wire []byte
+	}{"GET": {c.get(dnsParam(get)), get}, "POST": {c.post("/dns-query", "application/dns-message", big), big}} {
+		resp, body := c.do(q.req)
+		if resp.StatusCode != 200 || len(body) != len(q.wire) {
+			t.Fatalf("%s of %d bytes: status %d, body %d bytes, want 200 and %d bytes", name, len(q.wire), resp.StatusCode, len(body), len(q.wire))
 		}
-		if q := r.nextQuery(); !bytes.Equal(q.wire, big) {
-			t.Fatalf("%s: the decider got %d bytes, want the %d-byte query intact", name, len(q.wire), len(big))
+		if got := r.nextQuery(); !bytes.Equal(got.wire, q.wire) {
+			t.Fatalf("%s: the decider got %d bytes, want the %d-byte query intact", name, len(got.wire), len(q.wire))
 		}
 	}
 }
