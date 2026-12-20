@@ -205,3 +205,28 @@ func TestAFeedFolderIsAnAbsolutePath(t *testing.T) {
 		t.Errorf("exit %d, %q; want a usage error that names the flag", got, stderr.String())
 	}
 }
+
+// A path that climbs with ".." is refused before anything is looked up, so the answer never tells whether a name exists in a
+// folder that the Outpost may search and Core may not.
+func TestTheLocalFeedJobDoesNotTellWhatAnotherFolderHolds(t *testing.T) {
+	base := t.TempDir()
+	allowed := filepath.Join(base, "feeds")
+	for _, d := range []string{allowed, filepath.Join(base, "private", "exists")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFeed(t, filepath.Join(allowed, "a..b.txt"), "192.0.2.1\n", 0o644)
+	c := feedOutpost(t, "--feed-local-dir", allowed)
+	for _, up := range []string{"..", "%2e%2e"} {
+		for _, name := range []string{"exists", "missing"} {
+			path := base + "/private/" + name + "/" + up + "/" + up + "/feeds/a..b.txt"
+			if o, got, _ := runFeed(t, c, feedJob(path)); o.Exit != 1 || got != "" {
+				t.Errorf("%s: outcome %+v, served %q; want it refused whether the name exists or not", path, o, got)
+			}
+		}
+	}
+	if o, got, why := runFeed(t, c, feedJob(filepath.Join(allowed, "a..b.txt"))); o.Exit != 0 || got != "192.0.2.1\n" {
+		t.Errorf("a name with two dots: outcome %+v, served %q, stderr %q; want its bytes", o, got, why)
+	}
+}

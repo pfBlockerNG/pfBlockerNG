@@ -42,7 +42,8 @@ const (
 	reapWait = 10 * time.Second
 )
 
-// server answers Core's requests, each kind (tables, apply, iphole) one at a time, in arrival order.
+// server answers Core's requests, each kind (tables, apply, iphole) one at a time, in arrival order; the localfeed
+// jobs run at once.
 type server struct {
 	dir     string // the set files' folder
 	table   string // the nftables family and table, as "inet andaru"
