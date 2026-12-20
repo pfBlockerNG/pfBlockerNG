@@ -250,8 +250,9 @@ and the result line is still written. A hang-up is ignored, as on pfSense. The s
    fails fails its resource with `nft`'s reason, and the file and cursor keep the old body, so the next apply fetches the
    change again. An unchanged set is applied without a refill.
 9. The result line reports the resources applied at the request's generation, the removals, the aliases refilled
-   (`changedAliases`), `ipChanged` (a set was refilled or removed), `dnsblChanged` (a DNSBL group changed; not for scope
-   `ip`) and every failure.
+   (`changedAliases`), `ipChanged` (a set with no cursor was loaded, a set was removed, or the reload below was asked for;
+   new contents alone leave it `false`), `dnsblChanged` (a DNSBL group changed; not for scope `ip`) and every failure.
+   The Outpost does not see the platform's rules: a change from one action to another leaves `ipChanged` `false`.
 
 **The reload.** On nftables a full refill of every set stands for pfSense's filter reload (owner, 2026-12-17). A request
 with `reload: true` sends no cursor, so every set is fetched whole and refilled, and the line says `reloadLaunched: true`
@@ -260,7 +261,8 @@ resource it would report applied. Without `reload: true`, and for a `dnsbl` Upda
 the reload stays owed), the line has no `reloadLaunched`.
 
 **Not on this platform:** the expected-alias and table-limit checks (Andaru declares the sets and their rules, and no set
-has a size cap), the pending-changes marker and its settle, the due ledger, the install lifecycle record and hooks.
+has a size cap), the pending-changes marker and its settle, the due ledger, the install lifecycle record
+and the hooks job (Core runs the Starlark hooks itself).
 pfBlockerNG switched off sends no resource and no removal, and the set files are left as they are.
 
 **The cursor file** `<set-dir>/.cursors.json` holds, per resource id, the generation, digest and entries of the body the

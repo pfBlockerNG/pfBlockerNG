@@ -9344,7 +9344,7 @@ function pfb_hook_editor_template(string $when, string $lang): string {
 		"  PFB_PKG_OP             -- install|upgrade|reinstall|delete, or '' outside a pkg op\n" .
 		"\n" .
 		"Set on 'post' hooks only (nothing has changed yet when 'pre' runs):\n" .
-		"  PFB_IP_CHANGED         -- 1 if the IP/firewall side changed this pass, else 0\n" .
+		"  PFB_IP_CHANGED         -- 1 if a firewall rule changed this pass, else 0 (new contents: PFB_CHANGED_IP_ALIASES)\n" .
 		"  PFB_DNSBL_CHANGED      -- 1 if the DNSBL side changed this pass, else 0\n" .
 		"  PFB_STATUS             -- overall pass status (currently always 'ok')\n" .
 		"  PFB_CHANGED_IP_ALIASES   -- space-separated pfB_* aliases updated this pass\n" .
@@ -9388,7 +9388,7 @@ function pfb_hook_editor_star_template(string $when_label): string {
 		"#   ctx[\"pre_uninstall\"]        True on the pre-deinstall teardown\n" .
 		"#   ctx[\"pkg_op\"]               \"install\", \"upgrade\", \"reinstall\", \"delete\" or \"\"\n" .
 		"# ctx on 'post' hooks only:\n" .
-		"#   ctx[\"ip_changed\"]           True if the IP side changed this pass\n" .
+		"#   ctx[\"ip_changed\"]           True if a firewall rule changed this pass (new contents: changed_ip_aliases)\n" .
 		"#   ctx[\"dnsbl_changed\"]        True if the DNSBL side changed this pass\n" .
 		"#   ctx[\"status\"]               the pass status (currently always \"ok\")\n" .
 		"#   ctx[\"changed_ip_aliases\"]   list of the pfB_* aliases updated this pass\n" .

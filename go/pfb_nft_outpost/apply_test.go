@@ -547,7 +547,7 @@ func TestAnApplyMergesADeltaIntoTheSetFile(t *testing.T) {
 	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: now, baseGen: "41", baseBody: old} })
 	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
 	wantExit(t, a, 0)
-	wantLine(t, a, `{"version":2,"applied":{"ip-set/Abuse/ipv4":"42"},"changedAliases":["pfB_Abuse_v4"],"ipChanged":true,"dnsblChanged":false}`)
+	wantLine(t, a, `{"version":2,"applied":{"ip-set/Abuse/ipv4":"42"},"changedAliases":["pfB_Abuse_v4"],"ipChanged":false,"dnsblChanged":false}`)
 	if got, want := r.core.sent(abuse), []string{fmt.Sprintf(`{"generation":"41","digest":%q}`, xxh128(old))}; !slices.Equal(got, want) {
 		t.Errorf("the cursors sent = %v; want %v", got, want)
 	}
@@ -672,6 +672,54 @@ func TestAnApplyDefersWhenCoreDoesNotServe(t *testing.T) {
 			}
 			if _, ok := fileOf(t, r.dir, otherSet); ok {
 				t.Errorf("a deferred apply wrote %s", otherSet)
+			}
+		})
+	}
+}
+
+// ipChanged means what it means on pfSense, that the firewall's rules changed (issue #5113). A set is new when no apply has
+// loaded it (it has no cursor), whatever its file says. The tests beside this one pin the plain cases: a new set, new
+// contents, a removal and a reload.
+func TestAnApplyReportsIPChangedForASetNoApplyHasLoaded(t *testing.T) {
+	const dnsblip, dnsblipSet = "ip-set/DNSBLIP/ipv4", "pfB_DNSBLIP_v4"
+	for _, tc := range []struct {
+		name, id, alias, extra string
+		loaded, file, refused  bool
+		want                   bool
+	}{
+		{name: "new, with the empty file that ensure made", id: abuse, alias: abuseSet, file: true, want: true},
+		{name: "loaded before, its file lost", id: abuse, alias: abuseSet, loaded: true},
+		{name: "new, but nft refuses it", id: abuse, alias: abuseSet, refused: true},
+		{name: "loaded before, a dnsbl Update that leaves the reload owed", id: dnsblip, alias: dnsblipSet,
+			extra: `,"scope":"dnsbl","reload":true`, loaded: true, file: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newApplyRig(t, nil)
+			path := filepath.Join(r.dir, tc.alias)
+			if tc.loaded {
+				r.write(t, tc.id, tc.alias, "41", "192.0.2.1\n")
+			} else if tc.file {
+				if err := os.WriteFile(path, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !tc.file {
+				if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
+			exit := 0
+			if tc.refused {
+				exit = 1
+				r.nft.mu.Lock()
+				r.nft.out, r.nft.err = "Error: Could not process rule: Cannot allocate memory", errors.New("exit status 1")
+				r.nft.mu.Unlock()
+			}
+			r.core.with(func(c *fakeCore) { c.res[tc.id] = published{gen: "42", body: "192.0.2.2\n"} })
+			a := r.apply(t, request("manual", []string{set(tc.id, "42")}, tc.extra))
+			wantExit(t, a, exit)
+			if want := fmt.Sprintf(`"ipChanged":%t,`, tc.want); !strings.Contains(a.line, want) {
+				t.Errorf("the line = %s; want it to hold %s", a.line, want)
 			}
 		})
 	}
@@ -1113,8 +1161,8 @@ func TestAReloadNotLaunchedFailsTheApply(t *testing.T) {
 	cancel()
 	var log, out bytes.Buffer
 	exit := r.s.apply(ctx, strings.NewReader(request("manual", nil, `,"scope":"ip","reload":true`)), &log, &out)
-	if exit != 1 || out.String() != `{"version":2,"ipChanged":false,"reloadLaunched":false}`+"\n" {
-		t.Fatalf("the apply = %d, %q; want exit 1 and the reload not launched", exit, out.String())
+	if exit != 1 || out.String() != `{"version":2,"ipChanged":true,"reloadLaunched":false}`+"\n" {
+		t.Fatalf("the apply = %d, %q; want exit 1, ipChanged and the reload not launched", exit, out.String())
 	}
 }
 
