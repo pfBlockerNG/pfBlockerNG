@@ -166,11 +166,6 @@ func DNSBLGroups(feeds, schedule map[string]any) map[string]bool {
 	return on
 }
 
-// checkPolicies is the schema's check of Baseline's Regex List, and of the Group Policies against the other projections.
-func checkPolicies(before, after map[string]map[string]any) []FieldError {
-	return append(checkGroupReferences(before, after), checkRegexes(before, after)...)
-}
-
 // checkRegexes refuses a pattern that a policy, or Baseline's Regex List, gains and that the 200-character limit of `dns` leaves out of
 // the build.
 func checkRegexes(before, after map[string]map[string]any) []FieldError {

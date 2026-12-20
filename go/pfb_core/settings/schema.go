@@ -97,9 +97,9 @@ func Production() Schema {
 	return Schema{Version: 1, Check: checkChange, Projections: []Projection{dnsProjection(), feeds("ipv4"), feeds("ipv6"), feeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection(), crowdSecProjection(), eventsProjection(), spoaProjection(), credentialsProjection(), policyClientsProjection()}}
 }
 
-// checkChange is the schema's check of a change.
+// checkChange is the schema's check of a change: the feed headers, the Regex Lists, and the Group Policies against the other projections.
 func checkChange(before, after map[string]map[string]any) []FieldError {
-	return append(checkCustomHeaders(before, after), checkPolicies(before, after)...)
+	return slices.Concat(checkCustomHeaders(before, after), checkGroupReferences(before, after), checkRegexes(before, after))
 }
 
 func dnsProjection() Projection {
