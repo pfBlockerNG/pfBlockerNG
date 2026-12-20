@@ -2477,6 +2477,7 @@ function convert_dnsbl_log($mode, $fields) {
 		[8]	= Feed Name
 		[9]	= Duplicate ID indicator / Count
 		[10]	= Query Type - Python mode only: 'A', 'AAAA', 'ANY', ... (absent on older/Unbound-mode lines, where A/AAAA is carried in the b_type suffix [5])
+		[14]	= ID of the Group Policy that decided (absent when Baseline did)
 
 	pfbalertdnsbl fields array reference (Used for filter functionality)
 
@@ -2605,7 +2606,7 @@ function convert_dnsbl_log($mode, $fields) {
 	$pfbalertdnsbl[15]	= pfb_hsc($fields[8]);
 
 	// Group the Feed/Group cell by record; no previous value to strike anymore (ADR-65).
-	$feed_group_cell = pfb_dnsbl_feed_group_cell('', pfb_hsc($fields[8]), '', pfb_hsc($fields[6]));
+	$feed_group_cell = pfb_dnsbl_feed_group_cell('', pfb_hsc($fields[8]), '', pfb_hsc($fields[6])) . pfb_policy_log_note(array_slice($fields, 14));
 
 	// Query type suffix (Python mode logs the record type as field [10]; older
 	// Unbound-mode lines carry it in the b_type suffix [5] and lack field [10]).
@@ -2794,6 +2795,7 @@ function convert_dns_reply_log($mode, $fields) {
 	list($listener_ip, $listener_interface) = pfb_report_listener($fields[11] ?? NULL, $fields[12] ?? NULL);
 	$listener_ip_display = pfb_hsc($listener_ip);
 	$listener_interface_display = pfb_hsc($listener_interface);
+	$policy_note = pfb_policy_log_note(array_slice($fields, 13));
 
 	$pfbalertreply		= array();
 	$pfbalertreply[81]	= $fields[2];	// DNS Reply Type
@@ -2946,7 +2948,7 @@ function convert_dns_reply_log($mode, $fields) {
 			<td style=\"text-align: center\">{$fields[3]}</td>
 			<td style=\"text-align: center\">{$fields[4]}</td>
 			<td style=\"white-space: nowrap;\">{$icons}</td>
-			<td title=\"{$pfb_title6}\">{$fields[6]}</td>
+			<td title=\"{$pfb_title6}\">{$fields[6]}{$policy_note}</td>
 			<td title=\"{$pfb_title5}\">{$fields[5]}</td>
 			<td title=\"{$pfb_title8}\">{$fields[8]}</td>
 			<td>{$fields[9]}</td>
@@ -2974,7 +2976,7 @@ function convert_dns_reply_log($mode, $fields) {
 			<td>{$fields[2]}<br /><small>{$fields[3]} | {$fields[4]}</small></td>
 			<td title=\"{$pfb_title5}\"><small>{$fields[5]}</small></td>
 			<td style=\"text-align: center; white-space: nowrap;\">{$icons}</td>
-			<td title=\"{$pfb_title6}\">{$fields[6]}</td>
+			<td title=\"{$pfb_title6}\">{$fields[6]}{$policy_note}</td>
 			<td title=\"{$pfb_title8}\">{$fields[8]}</td>
 			<td>{$fields[9]}</td>
 			<td>{$transport_display}</td>

@@ -319,8 +319,21 @@ and CNAME Validation are read at query time, so the file carries the values the 
 restart too, whatever the settings say meanwhile (issues #4806, #4828). A file an earlier version wrote can lack them: the
 settings' values are served for what it lacks until the next Update, as that version did. While no file has loaded (none yet, or
 a damaged one), TLD Allow and IDN Blocking block nothing.
-What the snapshot file leaves to Core's settings (noAAAA, the Group Policy bypass: `snapshot_file.go`) and the
+What the snapshot file leaves to Core's settings (Baseline's noAAAA, the old bypass list until it is a Group Policy: `snapshot_file.go`) and the
 decision cache cap (`snapshot_host.go`) take effect when Core is told, before that Update.
+
+**Group Policies** (issue #1617): each policy that is on is a layer of the snapshot, beside Baseline. `PoliciesOf` names the policies of
+the client of a query, in order, from the text of the same snapshot; Baseline is always the last layer. A layer is asked for No AAAA, a
+block, SafeSearch with the DNS over HTTPS list, and a permit, in that order; the first layer that decides ends it. `Bypass all` ends it
+with the upstream's answer: no block, SafeSearch or No AAAA, and so does a temporary bypass. A feature a layer has off is off in every
+layer after it. A name that no policy decides gets Baseline's answer; a client without policies asks Baseline alone. A layer's answer is
+remembered per name and policies asked so far. A name of a CNAME chain is asked the same way. Temporary unlocks and locks count in every
+layer. `dnsbl.log` and `dns_reply.log` name the policy that decided ([alerts-reports-pipeline.md](alerts-reports-pipeline.md)).
+
+The bypass list that versions before this had on the DNSBL page becomes a User Group and a first policy with `Bypass all`
+(`settings.MigrateBypass`): the Update builds the policy into its snapshot, and Core stores it and empties the list once it serves that
+snapshot, so its clients never lose their bypass. When the policy cannot be stored, the Update reports `bypass_migration_refused` and
+the list stays in force.
 
 Boot (issues #4303, #4672): config.xml keeps the DNS Resolver on its Listen Port, and the Resolver hook has `rc.bootup` start Unbound on
 loopback instead while pfB-DNS is on, then starts Core, whose gateway takes 53 at its first `ListenersUp` ("Boot: no unfiltered

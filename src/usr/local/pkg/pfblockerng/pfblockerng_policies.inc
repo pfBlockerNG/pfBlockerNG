@@ -703,3 +703,24 @@ function pfb_policy_row_buttons(string $page, string $act, string $kind, string 
 function pfb_policy_done_url(string $page, string $said): string {
 	return "{$page}?savemsg=" . urlencode("{$said} " . gettext('It applies with the next Update.'));
 }
+
+/**
+ * What a row of the Alerts and Reports pages says of the Group Policy that decided it (issue #1617); '' for Baseline's, which names none.
+ *
+ * @param list<string> $said the row's columns on it: the policy's ID and, of a DNS reply, what it did and by which rule
+ */
+function pfb_policy_log_note(array $said): string {
+	static $names = [];
+	if (!is_string($said[0] ?? NULL) || $said[0] === '') {
+		return '';
+	}
+	$stored = pfb_core_table_text('dnsbl/pfb_client_policies');
+	$names[$stored] ??= array_column(pfb_core_policy_clients_settings()['policies'], 'name', 'id');
+	$policy = htmlspecialchars($names[$stored][$said[0]] ?? $said[0]);
+	if (isset($names[$stored][$said[0]])) {
+		$policy = '<a href="' . PFB_GROUP_POLICIES_PAGE . '?act=policy&amp;id=' . rawurlencode($said[0]) . "\">{$policy}</a>";
+	}
+	$did = ['permit' => gettext('Permitted'), 'safesearch' => gettext('SafeSearch'), 'noaaaa' => gettext('No AAAA'), 'bypass' => gettext('Bypass All')][$said[1] ?? ''] ?? '';
+	$title = $did === '' || ($said[2] ?? '') === '' ? '' : ' title="' . htmlspecialchars("{$did}: {$said[2]}") . '"';
+	return "<br /><small{$title}>" . gettext('Policy') . ": {$policy}" . ($did === '' ? '' : " ({$did})") . '</small>';
+}

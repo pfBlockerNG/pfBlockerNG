@@ -1237,8 +1237,8 @@ Parity fixture: `tests/core/fixtures/settings_credentials_parity.json`, with the
 ### Projection `policy/clients`
 
 Who is who on the network, and which DNS policies apply to whom and when (issue #1621), published as `settings/policy/clients`;
-writable. `go/pfb_core/clientpolicy` holds the rules and works out the answer for a client. **No query is answered by it yet**: the
-bypass list of `dns` still applies (issue #1617).
+writable. `go/pfb_core/clientpolicy` holds the rules and works out the policies of a client; pfB-DNS answers its queries by them (issue #1617,
+[architecture-notes.md](architecture-notes.md)).
 
 | Field | Item fields |
 |---|---|
@@ -1255,22 +1255,25 @@ bypass list of `dns` still applies (issue #1617).
   against the lists it leaves out. Aliases and Schedules are the platform's, and names only: a save is refused when the platform has
   none of the kind at all, or when it adds a name the platform does not have. A name that goes later stays stored and keeps its
   policies from applying ([PlatformChanged](#platformchanged)). An alias that pfBlockerNG makes (`pfB_*`) is refused.
-- **What a policy decides.** Its fields are named as Baseline's own in `dns` and `policy/dnsbl` where they say the same, and an empty
-  list is off:
+- **What a policy decides.** Its fields are named as Baseline's own in `dns` and `policy/dnsbl` where they say the same. A switch is
+  `fallthrough` (the default: the policy says nothing of the feature), `on`, or `off`: the feature is off for the client in every later
+  policy and in Baseline too. A list counts only while its switch is on, and a switch that is on needs an entry in its list:
 
   | Field | Type, default |
   |---|---|
   | `dnsblGroups` | list of `{group}`: names of groups of `feeds/dnsbl`, or titles of Blacklist category providers of `schedule` |
   | `permit`, `deny` | lists of `{domain}`, each held to the rules of `policy/dnsbl`'s `whitelist`: a domain alone, or with a leading dot itself and all its subdomains (`.xyz` is a whole TLD). One a write adds to `deny` is one a query can have |
   | `permitRegex`, `denyRegex` | lists of `{pattern}`, as `policy/dnsbl`'s `regexList`; one a write adds must compile |
-  | `tldWildcard`, `tldExclusions` | bool, `false`; list of `{domain}` |
-  | `tldAllow` | list of `{tld}`, of every kind of TLD |
-  | `top1m`, `top1mCount`, `top1mInclusions` | bool, `false`; 1 to 1000000, `1000`; list of `{tld}`, needed with `top1m`. It covers every group of the policy, but not the domains of a group's own custom list |
-  | `idnMode`, `idnBlockMalicious`, `idnEscalateSuspicious`, `cnameValidation`, `noAaaaList` | as in `dns` |
-  | `safeSearch`, `safeSearchYoutube`, `safeSearchDoh`, `safeSearchDohList` | as in `policy/dnsbl` |
+  | `regex` | switches `denyRegex` |
+  | `tldWildcard`, `tldExclusions` | a switch; list of `{domain}`. Falling through, the policy's groups are blocked as Baseline's are |
+  | `tldAllow`, `tldAllowList` | a switch; list of `{tld}`, of every kind of TLD |
+  | `top1m`, `top1mCount`, `top1mInclusions` | a switch; 1 to 1000000, `1000`; list of `{tld}`, needed with `top1m`. It covers every group of the policy, but not the domains of a group's own custom list |
+  | `idnMode`, `idnBlockMalicious`, `idnEscalateSuspicious` | as in `dns`; `idnMode` can fall through |
+  | `cnameValidation`, `noAaaa`, `noAaaaList` | switches; the list as in `dns` |
+  | `safeSearch`, `safeSearchYoutube`, `safeSearchDoh`, `safeSearchDohList` | as in `policy/dnsbl`, the first and the third switches; `safeSearchYoutube` can fall through |
   | `logging` | how the policy's own rules and features answer and log, as in `policy/dnsbl`; a group keeps its own |
 
-  A policy needs something that can decide, also while it is off; `tldWildcard` and `cnameValidation` alone cannot. One that bypasses
+  A policy needs something that can decide, also while it is off; `tldWildcard`, and `cnameValidation` on, alone cannot. One that bypasses
   all holds nothing else that decides. A rule cannot be permitted and denied by one policy.
 - **Baseline** is not listed: it is what `dns` and `policy/dnsbl` say, over every DNSBL group that is on but `policyOnlyGroups`. With no
   policies, that is all there is.
@@ -1443,7 +1446,7 @@ not end an unlock: it runs to its expiry.
 An entry with `"lock": true` is a temporary lock instead (issue #1508: the page's Relock of a whitelisted domain), stored as
 a `lock` row: pfB-DNS blocks a name at or under that domain that its DNSBL validation would block (a feed listing, or a TLD
 Allow, IDN or block-regex match) though the whitelist or an allow rule allows it, and the entry closest to the name wins between a lock and an
-unlock. A query pfB-DNS does not validate against DNSBL (a Group Policy bypass client, a SafeSearch redirect) is not
+unlock. A query pfB-DNS does not validate against DNSBL (a client of a Group Policy that bypasses all, a SafeSearch redirect) is not
 affected. A lock follows the unlock's rules: it lasts until its `expires`, Updates keep it
 (the whitelist does not end it, nor an unlock below a live lock), a Set records only the locks it adds, pfB-DNS stops serving one at its expiry even while an
 Update runs, and its ledger row has the `kind` `dnsbl-lock`, whose timer republishes the manifest without that domain's lock
@@ -1641,7 +1644,8 @@ The change lasts through a restart of pfB-DNS inside Core, an Update and a setti
 - DNSBL Control is turned off in the settings, which clears everything held, the running times included;
 - for `AddBypass` and `RemoveBypass`, a settings change takes exactly that address into the settings' Group Policy list, or drops it
   from there: the list then decides. An address range in the list that covers the client does not count as that address.
-  Turning Group Policy off or on counts as dropping or taking in every address of the list;
+  Turning Group Policy off or on counts as dropping or taking in every address of the list. The list is empty once it is a Group Policy
+  (issue #1617), and a command does not end the bypass that a Group Policy gives;
 - Core restarts.
 
 - `DNSBLDisable` stops blocking; with `seconds`, for that long. `DNSBLEnable` blocks again.
@@ -1818,6 +1822,7 @@ A `dnsbl` entry, with the columns of `dnsbl.log`. Column 4 has no field: it is a
 | `PFB_EVALUATED` | 7 | the domain or rule that matched |
 | `PFB_TRANSPORT` | 11 | `UDP`, `TCP`, `DoT`, `DoH` or `DoQ` |
 | `PFB_LISTENER`, `PFB_LISTENER_INTERFACE` | 12, 13 | the address asked, and its interface |
+| `PFB_POLICY` | 14 | the ID of the Group Policy that decided; Baseline's rows have no such column |
 
 A `dns_reply` entry, with the columns of `dns_reply.log`:
 
@@ -1830,6 +1835,7 @@ A `dns_reply` entry, with the columns of `dns_reply.log`:
 | `PFB_TTL` | 5 | seconds |
 | `PFB_COUNTRY` | 9 | the ISO code of the address answered |
 | `PFB_TRANSPORT`, `PFB_LISTENER`, `PFB_LISTENER_INTERFACE` | 10, 11, 12 | as above |
+| `PFB_POLICY`, `PFB_POLICY_ACTION`, `PFB_POLICY_RULE` | 13, 14, 15 | the ID of the Group Policy that decided, what it did (`permit`, `safesearch`, `noaaaa`, `bypass`) and by which rule; only in a row that a policy decided |
 
 - **Text:** every value is one line of UTF-8. A control character is written as `\x0a`, a byte that is no UTF-8 as U+FFFD, so no value makes a field or an
   entry. DNS names and answers have the rows' escapes: a control character, a backslash and `< > & ' "` as a backslash and three decimal digits; but a

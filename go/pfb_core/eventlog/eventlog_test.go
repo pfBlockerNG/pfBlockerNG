@@ -325,7 +325,11 @@ func TestTheSyslogToggleStopsTheSyslogLinesAlone(t *testing.T) {
 		t.Errorf("sent %q", got)
 	}
 	r.DNSRow("", dnsbl)
-	if got := r.sent(); !strings.HasPrefix(got, "act=dnsbl qname=a.example ") {
+	if got := r.sent(); !strings.HasPrefix(got, "act=dnsbl qname=a.example ") || strings.Contains(got, "policy=") {
+		t.Errorf("sent %q", got)
+	}
+	r.DNSRow("", append(dnsbl, "p1"))
+	if got := r.sent(); !strings.HasSuffix(strings.TrimSpace(got), " policy=p1") {
 		t.Errorf("sent %q", got)
 	}
 	r.on.Store(false)

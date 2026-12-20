@@ -16,7 +16,9 @@ Module setup, put back in ``finally``::
               ``server:`` clause pfSense documents), Listen Port and Network Interfaces absent (their defaults)
     LAN:      a static IPv6 address (the IPv6 locality tests' 2001:db8:51:1::1/64), so pfSense grants the LAN's IPv6
               subnet to Unbound clients
-    DNSBL:    one feed listing the test names, Group Policy on with 192.168.1.12 on the bypass list
+    DNSBL:    one feed listing the test names, 192.168.1.12 on the bypass list of old versions, which the first Update
+              makes a Group Policy (#1617), and a Group Policy for 192.168.1.13 that permits one listed name and
+              denies another
     Package:  the installed ``dns_proxy/bin`` (the pfb-dns payload) is asserted present: pfB-DNS runs only through
               the Go gateway, the one process that decides, and a package without it cannot start it
 
@@ -36,7 +38,8 @@ What it proves, in file order:
   has no IPv6 address on the LAN, and ``PfbCoreIncludeHookTest`` pins the hook that asks pfSense for the grants;
 * from the LAN client (192.168.1.10): a listed name gets the VIP and a feed-attributed ``dnsbl.log`` row, and Unbound
   never sees it; a Group Policy bypassed address (192.168.1.12, an alias on the client) and the filtered client asking
-  for the same names at the same moment each get their own answer (the #3508 shape);
+  for the same names at the same moment each get their own answer (the #3508 shape); a third address gets what its own
+  Group Policy permits and denies, the filtered client does not (#1617);
 * the Alerts page's whitelist reload takes the zero-downtime swap: neither the proxy nor Unbound restarts;
 * pfB-DNS on, DNSBL off: the proxy runs with ``--no-module``, Unbound loads no python, a listed name is NOT blocked
   (UDP, TCP, DoT), Unbound's log names the real client, the firewall's own
@@ -146,6 +149,7 @@ LISTENER_KEYS = (*LISTENER_LISTS, "pfb_dns_dot", "pfb_dns_dot_port", "pfb_dns_ss
 CFG_DNSBL = f"{h.CFG_DNSBL_SETTINGS}/pfb_dnsbl"
 CFG_GROUP_POLICY = f"{h.CFG_DNSBL_SETTINGS}/pfb_gp"
 CFG_GROUP_POLICY_LIST = f"{h.CFG_DNSBL_SETTINGS}/pfb_gp_bypass_list"
+CFG_CLIENT_POLICIES = f"{h.CFG_DNSBL_SETTINGS}/pfb_client_policies"
 CFG_WHITELIST = f"{h.CFG_DNSBL_SETTINGS}/whitelist"
 CFG_FORWARDING = "unbound/forwarding"  # present ('') while the Resolver forwards to the System DNS server
 OBSERVER_SCRIPT = "pfb_upstream_observer.py"  # an older version's Unbound python-script (#4303 removed it)
@@ -167,7 +171,8 @@ DNS_PORTS = (53, 853, 5353, 5354)
 CERT_NAME = "pfsense-3515.pfb.localdomain"
 FEED_HEADER = "smoke3515"
 FEED_FILE = "smoke_3515_dns_proxy.txt"
-BYPASSED_ALIAS_IP = "192.168.1.12"  # a second LAN address on the client; on the Group Policy bypass list
+BYPASSED_ALIAS_IP = "192.168.1.12"  # a second LAN address on the client; on the bypass list
+POLICY_ALIAS_IP = "192.168.1.13"  # a third one, with a Group Policy of its own
 DONE = "PFB3515-DONE"
 
 # What a python-module Unbound carries in unbound.conf (module-config + the python clause). Since #3770 DNSBL runs only
@@ -193,6 +198,7 @@ SNAPSHOT_PATHS = (
     CFG_DNSBL,
     CFG_GROUP_POLICY,
     CFG_GROUP_POLICY_LIST,
+    CFG_CLIENT_POLICIES,
     CFG_WHITELIST,
     f"{h.CFG_DNSBL_SETTINGS}/pfb_py_reply",
     *(h.dns_config_path(key) for key in LISTENER_KEYS),
@@ -258,6 +264,8 @@ class Names:
     blocked: str  # listed; the plain-query tests
     whitelisted: str  # listed; the whitelist-reload test
     group_policy: tuple[str, ...]  # listed; one per Group Policy round
+    permitted: str  # listed; the Group Policy of 192.168.1.13 permits it
+    denied: str  # not listed; the same policy denies it
     firewall: str  # listed; only the firewall's own lookups ask for it
     dnsbl_off_client: str  # listed; only the DNSBL-off test asks for it, from the client
     dnsbl_off_firewall: str  # listed; only the DNSBL-off test asks for it, from the firewall
@@ -389,8 +397,8 @@ def _configure_resolver(vm: SmokeVM, refid: str) -> None:
     h.wait_unbound_ready(vm)
 
 
-def _configure_group_policy(vm: SmokeVM) -> None:
-    """Group Policy on, with the client's alias address as the one bypassed address."""
+def _configure_group_policy(vm: SmokeVM, names: Names) -> None:
+    """The client's alias address as the one bypassed address, and a Group Policy for its third one."""
     bypass = h._b64_textarea([BYPASSED_ALIAS_IP])
     _php_ok(
         vm,
@@ -398,7 +406,15 @@ def _configure_group_policy(vm: SmokeVM) -> None:
         "$d['pfb_gp'] = 'on';\n"
         f"$d['pfb_gp_bypass_list'] = {h._php_str(bypass)};\n"
         f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, $d);\n"
-        "write_config('pfBlockerNG smoke: Group Policy bypass list for the #3515 smoke');",
+        "write_config('pfBlockerNG smoke: Group Policy bypass list for the #3515 smoke');\n"
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
+        f"$no = pfb_policy_user_group_save(['name' => 'Kids', 'networks' => '{POLICY_ALIAS_IP}']);\n"
+        "$group = array_column(pfb_core_policy_clients_settings()['userGroups'], 'id', 'name')['Kids'] ?? '';\n"
+        "$post = ['name' => 'Kids', 'enabled' => 'on', 'userGroups' => [$group], 'top1mCount' => '1000',\n"
+        "    'logging' => 'disabled_log'] + array_fill_keys(array_keys(pfb_policy_features()), 'fallthrough');\n"
+        f"$post += ['permit' => '{names.permitted}', 'deny' => '{names.denied}'];\n"
+        "$no = array_merge($no, pfb_policy_save($post));\n"
+        "if ($no) { throw new Exception(implode('; ', $no)); }",
         "Group Policy settings",
     )
 
@@ -734,6 +750,8 @@ def rig(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iter
         blocked=h.unique_domain("blocked"),
         whitelisted=h.unique_domain("whitelisted"),
         group_policy=tuple(h.unique_domain("gp") for _ in range(3)),
+        permitted=h.unique_domain("permitted"),
+        denied=h.unique_domain("denied"),
         firewall=h.unique_domain("firewall"),
         dnsbl_off_client=h.unique_domain("dnsbloff"),
         dnsbl_off_firewall=h.unique_domain("dnsbloff-fw"),
@@ -747,6 +765,7 @@ def rig(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iter
         names.dnsbl_off_firewall,
         names.boot_probe,
         *names.group_policy,
+        names.permitted,
     )
     feed_url = h.write_local_feed(vm, FEED_FILE, "".join(f"{name}\n" for name in listed))
     _snapshot_config(vm)
@@ -769,7 +788,7 @@ def rig(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iter
         _discard_own_feed_cache(vm)
         h.force_dnsbl_refetch(vm, FEED_HEADER)
         h.reload(vm, "update")
-        _configure_group_policy(vm)
+        _configure_group_policy(vm, names)
         _apply(vm)  # toggle off: DNSBL is off with it (#3770), Unbound runs plain
         before = _capture(vm)
         baseline = {
@@ -1037,6 +1056,56 @@ def test_group_policy_bypassed_and_filtered_clients_asking_at_once_each_get_thei
         _wait_dnsbl_row(rig.vm, name)
         assert {row[3] for row in _dnsbl_rows(rig.vm, name)} == {CLIENT_LAN_IP}, _dnsbl_rows(rig.vm, name)
         assert _wait_unbound_logged(rig.vm, name) == [BYPASSED_ALIAS_IP], _unbound_clients(rig.vm, name)
+
+
+def test_each_client_gets_what_its_own_group_policy_decides(rig: Rig, proxy_on: State) -> None:
+    """Issue #1617: a listed name, and one no list has, asked by a client under a Group Policy and by one that is not.
+
+    Given a Group Policy for 192.168.1.13 that permits the listed name and denies the other,
+    Then that client gets the upstream's address for the first and a block for the second, the other the reverse;
+      And dnsbl.log names the policy in its client's row and in no other.
+    """
+    names = rig.names
+    policies = h.php_eval(
+        rig.vm,
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
+        "echo json_encode(array_column(pfb_core_policy_clients_settings()['policies'], 'id', 'name'));",
+    )
+    policy = json.loads(policies.stdout)["Kids"]
+    with _client_alias(rig.client, POLICY_ALIAS_IP):
+        for name, source, blocked in (
+            (names.permitted, POLICY_ALIAS_IP, False),
+            (names.permitted, None, True),
+            (names.denied, POLICY_ALIAS_IP, True),
+            (names.denied, None, False),
+        ):
+            answer, raw = _query(rig.client, name, source=source)
+            as_decided = h.is_null_ip(answer) if blocked else h.resolves_to(answer, STUB_DNS_A)
+            assert as_decided, f"{name} for {source or CLIENT_LAN_IP}, blocked {blocked}: got {answer}\n{raw}"
+    for name, client, decided in ((names.permitted, CLIENT_LAN_IP, []), (names.denied, POLICY_ALIAS_IP, [policy])):
+        _wait_dnsbl_row(rig.vm, name)
+        rows = _dnsbl_rows(rig.vm, name)
+        assert {row[3] for row in rows} == {client} and all(row[14:] == decided for row in rows), rows
+
+
+def test_the_bypass_list_of_old_versions_is_a_group_policy_after_the_update(rig: Rig, proxy_on: State) -> None:
+    """Issue #1617: once Core serves the policy that the list became, the list is empty and the policy is the first."""
+
+    def state() -> dict:
+        out = h.php_eval(
+            rig.vm,
+            "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
+            "$c = pfb_core_policy_clients_settings();\n"
+            "echo json_encode(['list' => PfbConfig::read('dnsbl/pfb_gp_bypass_list'), 'policy' => $c['policies'][0],"
+            " 'groups' => array_column($c['userGroups'], 'networks', 'id')]);",
+        )
+        return json.loads(out.stdout)
+
+    h.wait_until(lambda: base64.b64decode(state()["list"]).strip() == b"", timeout=60.0, interval=3.0)
+    now = state()
+    policy = now["policy"]
+    assert policy["bypassAll"] and policy["enabled"], policy
+    assert now["groups"][policy["userGroups"][0]["group"]] == [{"network": BYPASSED_ALIAS_IP}], now
 
 
 # --------------------------------------------------------------------------- #

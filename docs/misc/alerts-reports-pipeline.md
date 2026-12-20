@@ -57,6 +57,12 @@ quote and backslash value. This avoids FreeBSD syslogd's byte-oriented C1 transf
 and Prometheus retain the original UTF-8 values, and other syslog tokens keep their existing escaping.
 The separate opt-in client-metrics setting does not remove client addresses from logs.
 
+### Group Policy (issue #1617)
+
+A row that a Group Policy decided ends in more columns: DNSBL index **14** is the policy's ID; DNS Reply indexes **13/14/15** are
+the ID, what the policy did (`permit`, `safesearch`, `noaaaa`, `bypass`) and the rule it did it by. Baseline's rows do not have them.
+Reports and Unified name the policy under the group or the domain, with a link to it, or show its ID once it is deleted.
+
 ### ASN CSV columns, no back-compat for log entries (issue #1369, ADR-38 Amendment 3)
 
 IP feature logs and `unified.log` used to embed ASN metadata as single pipe-delimited blob field (`|ASN:  AS50360 | domain:  4vendeta.com | name:  Tamatiya EOOD |` — flattened `mmdblookup` output of the former `pfblockerng.sh` `iptoasn()`). That field now **three plain CSV columns** — `asn`, `asn_domain`, `asn_name` — RFC4180 quoted, with CR/LF normalized to space first, so row always stays one physical line. Feature-log rows go from 21 to 23 fields; `unified.log` IP rows (leading event-type field included) go from 22 to 24. The syslog `asn=` value (ADR-38 §2.1) keeps the pipe blob; only *log-line* representation changed.

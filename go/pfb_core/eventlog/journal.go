@@ -170,9 +170,13 @@ func (f entryFields) question() string {
 	return q
 }
 
-// listener adds a row's last three columns: the transport, and the listener's address and interface.
+// listener adds a row's last columns: the transport, the listener's address and interface, and when a Group Policy decided, its ID and, of a
+// reply, what it did and the rule.
 func (f *entryFields) listener(c []string) {
 	f.add("TRANSPORT", c[0], unknown)
 	f.add("LISTENER", c[1])
 	f.add("LISTENER_INTERFACE", c[2])
+	for i, v := range c[3:] {
+		f.add([]string{"POLICY", "POLICY_ACTION", "POLICY_RULE"}[i], v)
+	}
 }

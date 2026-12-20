@@ -98,6 +98,31 @@ final class AlertsTransportTest extends TestCase
 		}
 	}
 
+	/** Issue #1617: a row that a Group Policy decided names it and links to it; one of a policy that is gone shows its ID, and Baseline's says nothing. */
+	public function testARowNamesTheGroupPolicyThatDecidedIt(): void
+	{
+		$clients = json_decode((string) file_get_contents(dirname(__DIR__) . '/core/fixtures/settings_policy_clients_parity.json'), TRUE);
+		$policies = array_column($clients['cases'], NULL, 'id')['every-field']['policyClients'];
+		$policies['policies'][0]['id'] = 'p1';
+		$policies['policies'][0]['name'] = 'Kids & Co';
+		$GLOBALS['config'] = [];
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/pfb_client_policies', pfb_core_policy_clients_stored($policies));
+		foreach (['Reports', 'Unified'] as $mode) {
+			$link = '<a href="/pfblockerng/pfblockerng_group_policies.php?act=policy&amp;id=p1">Kids &amp; Co</a>';
+			$blocked = [...$this->row(false), 'UDP', '192.0.2.53', 'LAN'];
+			$this->assertStringContainsString("Policy: {$link}</small>", $this->render(false, $mode, [...$blocked, 'p1']));
+			$this->assertStringContainsString('Policy: &lt;gone&gt;</small>', $this->render(false, $mode, [...$blocked, '<gone>']));
+			$this->assertStringNotContainsString('Policy:', $this->render(false, $mode, $blocked));
+
+			$answered = [...$this->row(true), 'UDP', '192.0.2.53', 'LAN'];
+			foreach (['permit' => 'Permitted', 'safesearch' => 'SafeSearch', 'noaaaa' => 'No AAAA', 'bypass' => 'Bypass All'] as $action => $word) {
+				$html = $this->render(true, $mode, [...$answered, 'p1', $action, '.a"b.example']);
+				$this->assertStringContainsString("title=\"{$word}: .a&quot;b.example\">Policy: {$link} ({$word})</small>", $html);
+			}
+			$this->assertStringNotContainsString('Policy:', $this->render(true, $mode, $answered));
+		}
+	}
+
 	public function testReceivingEndpointsPreserveEventSnapshotAndAnswerAcrossReportsAndFilters(): void
 	{
 		foreach ([false, true] as $reply) {

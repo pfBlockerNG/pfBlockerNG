@@ -214,5 +214,8 @@ func dnsblFields(r []string) []slog.Attr {
 	if r[13] != "" {
 		attrs = append(attrs, slog.String("listener_interface", r[13]))
 	}
+	if len(r) > 14 {
+		attrs = append(attrs, slog.String("policy", r[14]))
+	}
 	return attrs
 }
