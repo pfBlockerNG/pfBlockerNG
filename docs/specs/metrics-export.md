@@ -234,7 +234,7 @@ and sets `pfblockerng_metrics_source_up{source="…"} 0`. A source fails when:
 - a DNS detail table (`dns_metric_blocks`, `dns_metric_queries`) holds more than
   20000 rows: that source (`dnsbl_db`, `resolver_db`) reports `source_up 0` and the
   other sources are still exported. The refusal is logged once per table, and again
-  only after a read of that table fits or after the export is turned off and on.
+  after a read of that table fits or after the export is turned on from off.
   Detail rows never expire; clearing the DNSBL statistics empties the table.
 
 A source that is absent because its feature is off (a missing SQLite or status file, an
