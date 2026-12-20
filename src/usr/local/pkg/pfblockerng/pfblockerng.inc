@@ -16184,17 +16184,21 @@ function pfb_ip_prefetch(array $asks): void {
 
 /**
  * The alias table of the group that has the IP feed $feed (<header>_v4 or _v6), '' when that table is not built, NULL when no group
- * has the feed. Other tables may hold an entry of the feed too, and with CIDR Aggregation on this one may hold it inside a merged
- * network only (issue #5132).
+ * builds a list from the feed, as the Updater reads them: a Disabled group or feed builds none. Other tables may hold an entry of the
+ * feed too, and with CIDR Aggregation on this one may hold it inside a merged network only (issue #5132).
  */
 function pfb_ip_feed_table(string $feed): ?string {
 	global $pfb;
 
 	[$header, $family] = [substr($feed, 0, -3), substr($feed, -3)];
-	$table = str_starts_with($feed, 'pfB_') ? $feed : ($header === 'DNSBLIP' ? "pfB_{$feed}" : '');
+	$table = in_array($header, $pfb['continents'], TRUE) ? $feed : ($header === 'DNSBLIP' ? "pfB_{$feed}" : '');
 	$groups = $table === '' && in_array($family, ['_v4', '_v6'], TRUE) ? config_get_path("installedpackages/pfblockernglists{$family[1]}{$family[2]}/config", []) : [];
 	foreach (is_array($groups) ? $groups : [] as $group) {
-		if ($header === "{$group['aliasname']}_custom" || in_array($header, array_column($group['row'] ?? [], 'header'), TRUE)) {
+		if (!is_array($group) || !is_string($group['aliasname'] ?? NULL) || !pfb_group_action_valid($group['action'] ?? NULL, 'ipv4') || $group['action'] === 'Disabled') {
+			continue;
+		}
+		$rows = array_filter(is_array($group['row'] ?? NULL) ? $group['row'] : [], static fn (mixed $row): bool => is_array($row) && ($row['state'] ?? '') !== 'Disabled');
+		if ($header === "{$group['aliasname']}_custom" || in_array($header, array_column($rows, 'header'), TRUE)) {
 			$table = "pfB_{$group['aliasname']}{$family}";
 			break;
 		}
