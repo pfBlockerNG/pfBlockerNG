@@ -238,8 +238,9 @@ func TestTheLocalFeedJobDoesNotTellWhatAnotherFolderHolds(t *testing.T) {
 	for _, up := range []string{"..", "%2e%2e"} {
 		for _, name := range []string{"exists", "missing"} {
 			path := base + "/private/" + name + "/" + up + "/" + up + "/feeds/a..b.txt"
-			if o, got, _ := runFeed(t, c, feedJob(path)); o.Exit != 1 || got != "" {
-				t.Errorf("%s: outcome %+v, served %q; want it refused whether the name exists or not", path, o, got)
+			want := "file://" + path + " has a \"..\" in its path, which this platform does not follow\n"
+			if o, got, why := runFeed(t, c, feedJob(path)); o.Exit != 1 || got != "" || why != want {
+				t.Errorf("%s: outcome %+v, served %q, stderr %q; want %q whether the name exists or not", path, o, got, why, want)
 			}
 		}
 	}

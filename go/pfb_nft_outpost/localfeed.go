@@ -19,8 +19,8 @@ import (
 const localFeedJob = "localfeed"
 
 // answerLocalFeed runs one localfeed job (#5092): it writes the bytes of the local feed j names to the job's stdout, or why
-// it refuses the feed to its stderr with exit 1. When Core hangs up it closes both at once, which ends the copy and, where the
-// feed's disk does not answer, Core's wait for them.
+// it refuses the feed to its stderr with exit 1. When Core hangs up it closes both at once, so that a feed's disk
+// that does not answer holds up no wait of Core for them. A write that waits for Core ends when Core closes or drains the pipe.
 func (s *server) answerLocalFeed(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 	defer ctrl.Close()
 	defer closeAll(files)
@@ -42,11 +42,13 @@ func (s *server) answerLocalFeed(j link.Job, ctrl *net.UnixConn, files []*os.Fil
 
 // copyLocalFeed writes the file the local feed URL raw names to w. This Outpost cannot take Core's account, as pfSense's does:
 // it serves only a file that its group and everyone may read (a group denied is denied though everyone is not), and looks up no
-// path that climbs with "..", whose answer would tell Core what a folder it may not search holds.
+// path that climbs with "..", whose answer would tell Core any name in a folder it may not search. A symlink is followed.
 func copyLocalFeed(raw string, dirs []string, w io.Writer) error {
 	refused := fmt.Errorf("%s is not a regular file that its group and everyone may read, directly in a folder a local feed may sit in", raw)
-	if u, err := url.Parse(raw); err != nil || slices.Contains(strings.Split(u.Path, "/"), "..") {
+	if u, err := url.Parse(raw); err != nil {
 		return refused
+	} else if slices.Contains(strings.Split(u.Path, "/"), "..") {
+		return fmt.Errorf("%s has a \"..\" in its path, which this platform does not follow", raw)
 	}
 	f, err := localfeed.Open(raw, dirs)
 	if err != nil {
