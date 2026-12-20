@@ -40,15 +40,12 @@ type noticed struct {
 	mu   sync.Mutex
 	last []string
 	told []string
-	hold atomic.Pointer[chan struct{}] // a notifier that hangs until it is closed
+	hold atomic.Pointer[chan struct{}] // a notifier that hangs until it is closed, whatever its deadline
 }
 
-func (n *noticed) Notify(ctx context.Context, faults []string) error {
+func (n *noticed) Notify(_ context.Context, faults []string) error {
 	if hold := n.hold.Load(); hold != nil {
-		select {
-		case <-*hold:
-		case <-ctx.Done():
-		}
+		<-*hold
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -319,9 +316,12 @@ func TestADeletedReferenceEndsThePolicyWithANotice(t *testing.T) {
 	// platform changed (#5197); the group LAN moves with it, so that its policy ending says the Update is served
 	from := r.notices.count()
 	off := strings.Replace(clientPolicies, `"enabled":true`, `"enabled":false`, 1)
+	before := r.h.held.Load()
 	if err := r.save(strings.Replace(off, "198.51.100.0/24", "192.0.2.0/24", 1)); err != nil {
 		t.Fatal(err)
 	}
+	// the save's own pass has read the platform: one that reads it changed before the Update is served judges what is served then
+	waitFor(t, func() bool { return r.h.held.Load() != before })
 	r.document(loadedAliases(nil), loadedSchedules(nil))
 	r.update()
 	r.becomes(lan, working)
@@ -639,7 +639,9 @@ func TestAFailedReloadJudgesTheServedPoliciesByTheNewPlatform(t *testing.T) {
 	replaceFile(t, filepath.Join(r.state, snapshotFile), "not a snapshot", 0o600)
 	r.h.reload()
 	r.becomes(console, working)
-	waitFor(t, func() bool { return strings.Contains(r.notices.text(), `"Kids at work"`) && strings.Contains(r.notices.text(), `"Consoles"`) })
+	waitFor(t, func() bool {
+		return strings.Contains(r.notices.text(), `"Kids at work"`) && strings.Contains(r.notices.text(), `"Consoles"`)
+	})
 	if st, err := r.h.gateway.Status(); err != nil || st.DNSBL == nil || st.DNSBL.SnapshotServed {
 		t.Errorf("the status after a snapshot that cannot be loaded = %+v, %v; want the generation before it served, the load failed", st.DNSBL, err)
 	}
@@ -655,6 +657,8 @@ func TestANotifierThatHangsHoldsNothingUp(t *testing.T) {
 	r.update()
 	r.becomes(console, working, "p.kids")
 	hold := make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(release) // before the rig's stop, which waits for the notices
 	r.notices.hold.Store(&hold)
 	// each change is served while the notifier hangs: one the notice held up would leave becomes waiting
 	for _, missing := range []bool{true, false, true} {
@@ -666,6 +670,6 @@ func TestANotifierThatHangsHoldsNothingUp(t *testing.T) {
 		r.h.platformChanged()
 		r.becomes(console, working, want...)
 	}
-	close(hold)
+	release()
 	waitFor(t, func() bool { return strings.Contains(r.notices.text(), `"Consoles"`) })
 }
