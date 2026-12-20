@@ -103,6 +103,9 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 			l.settings = &set
 			l.useSettings(&set)
 			next.layers[id] = &l
+			// The status counts the entries of every policy, as Baseline's
+			next.counts += len(l.dataDB) + len(l.zoneDB)
+			next.regexCount += l.regexDB.len() + l.allowRegexDB.len() + l.userRegexDB.len() + l.userAllowRegexDB.len()
 		}
 	}
 	return &next

@@ -1001,6 +1001,11 @@ func (m *pfbUnbound) evaluateLayer(q *layerQuery, l *queryLayer) layerVerdict {
 		}
 		if blocked, _ := dec.getNoaaaa().(bool); blocked {
 			v.action, v.rule = "noaaaa", q.name
+			if wild, exact := snap.noAAAADB[q.name]; exact && wild {
+				v.rule = "." + q.name
+			} else if parent, found := findNoaaaaWildcardParent(q.name, snap.noAAAADB); !exact && found {
+				v.rule = "." + parent
+			}
 			return v
 		}
 	}
@@ -1039,7 +1044,7 @@ func (m *pfbUnbound) act(q *layerQuery, l *queryLayer, v layerVerdict) (answered
 		listenerIP, listenerInterface := getQListener(qstate, nil)
 		m.logIdnAlert(a.name, q.client, a.idnAlert, getQType(qstate, nil), getQTransport(qstate, nil), listenerIP, listenerInterface)
 	}
-	if v.alias != "" {
+	if v.alias != "" && qstate.by.action != "bypass" {
 		q.decided(l, "permit", v.alias)
 	}
 	if v.action == "block" {
@@ -1097,8 +1102,12 @@ func (m *pfbUnbound) steps(q *layerQuery, layers []queryLayer) (steps []layerVer
 			v.dnsbl = &allowed
 		}
 		if steps = append(steps, v); v.action != "" {
-			break
+			return steps
 		}
+	}
+	// A bypass list's policy ends the layers it is in front of: its clients skip every later one, Baseline too.
+	if _, bypassed := m.layersOf(q.qstate.snap, q.qstate); bypassed != "" {
+		steps = append(steps, layerVerdict{policyID: bypassed, action: "bypass"})
 	}
 	return steps
 }
@@ -1245,6 +1254,7 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 		}
 		switch {
 		case dnsbl.permit == "":
+		case isCNAME && lockedDomain(qNameOriginal, snap.lockDB):
 		case isCNAME:
 			q.settled, v.alias = append(q.settled, target), dnsbl.permit
 		default:

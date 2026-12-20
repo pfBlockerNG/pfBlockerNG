@@ -78,6 +78,7 @@ func (h *Held) putOn(next *snapshot, set *pfbSettings) {
 	defer h.mu.Unlock()
 	if !set.pythonControl {
 		h.disabled, h.bypass, h.ends = false, nil, nil
+		set.dnsblDisabled = false
 		return
 	}
 	now := time.Now()
@@ -87,7 +88,7 @@ func (h *Held) putOn(next *snapshot, set *pfbSettings) {
 			h.clear(name)
 		}
 	}
-	if h.disabled {
+	if set.dnsblDisabled = h.disabled; h.disabled {
 		set.blocking(false)
 	}
 	if len(h.bypass) == 0 {

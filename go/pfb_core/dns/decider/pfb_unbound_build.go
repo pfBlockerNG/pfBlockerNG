@@ -357,6 +357,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		if top1mRow && top1mListed(name, top1m) {
 			return top1mSpared
 		}
+		delete(top1mSpared, name)
 		return dataDB
 	}
 	top1mRows := map[feedGroup]struct{}{}
@@ -619,11 +620,14 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 				}
 				zoneDB[b.key] = payload
 			} else if top1mRow && top1mListed(b.key, top1m) {
+				prev, spared := dataDB[b.key], top1mSpared[b.key]
+				payload.regex = b.regex || prev != nil && prev.regex || spared != nil && spared.regex
 				top1mSpared[b.key] = payload
 			} else {
-				// The last rule for a key wins, but the regex mark of an earlier one stays.
-				prev := dataDB[b.key]
-				payload.regex = b.regex || prev != nil && prev.regex
+				// The last rule for a key wins, but the regex mark of an earlier one stays, a spared one's too.
+				prev, spared := dataDB[b.key], top1mSpared[b.key]
+				payload.regex = b.regex || prev != nil && prev.regex || spared != nil && spared.regex
+				delete(top1mSpared, b.key)
 				dataDB[b.key] = payload
 			}
 		}

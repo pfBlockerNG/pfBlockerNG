@@ -375,11 +375,10 @@ func (cfg evaluateConfig) turnOff(off Features) evaluateConfig {
 
 // dataEntry is the exact-match entry that lists a name, also one that TOP1M spared where it is off.
 func (cfg evaluateConfig) dataEntry(qName string, dataDB map[string]*blockEntry) *blockEntry {
-	entry := dataDB[qName]
-	if entry == nil && cfg.top1mOff {
-		entry = cfg.top1mSpared[qName]
+	if spared := cfg.top1mSpared[qName]; spared != nil && cfg.top1mOff {
+		return spared // a name in both was spared by its later feed
 	}
-	return entry
+	return dataDB[qName]
 }
 
 // layerPermit is what of a policy's layer permits qName, and at which band: its own rules and lists, not the temporary unlocks, and its
