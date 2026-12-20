@@ -2696,9 +2696,9 @@ function convert_dnsbl_log($mode, $fields) {
 					. '" title="Unlock Domain: [ ' . $h_qdomain . '] from DNSBL?' . $tnote . '" ></i>';
 		}
 	} else {
-		if ($isWhitelist_found) {
-			$s_txt = "\n\nNote:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
-				. "Whitelisted:&emsp;[ " . pfb_hsc($wt_line) . " ]\n\n"
+		if ($isWhitelist_found || isset($dnsbl_unlock[$qdomain]['lock'])) {	// a policy's row has the lock alone
+			$s_txt = ($isWhitelist_found ? "\n\nNote:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
+				. "Whitelisted:&emsp;[ " . pfb_hsc($wt_line) . " ]\n\n" : "Domain:&emsp;[ {$h_qdomain} ]\n\n")
 				. "End its temporary lock by selecting the Lock Icon!";
 
 			$unlock_dom = '<i class="fa-solid fa-lock text-warning" id="DNSBL_REULCK|'

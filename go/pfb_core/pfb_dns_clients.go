@@ -148,7 +148,19 @@ func (h *pfbDNS) compile(text []byte, again bool) *compiledClients {
 			c.config = clientpolicy.Config{}
 		}
 	}
-	c.policies, c.problems = clientpolicy.Compile(c.config, clientpolicy.Platform{Aliases: held.aliases.Aliases, Schedules: held.schedules.Schedules}, zone)
+	p := clientpolicy.Platform{Aliases: held.aliases.Aliases, Schedules: held.schedules.Schedules}
+	c.policies, c.problems = clientpolicy.Compile(c.config, p, zone)
+	if early { // whose a policy is that waits for the platform is not known: the ones after it may be laxer, so they wait too
+		waits := slices.IndexFunc(c.config.Policies, func(policy clientpolicy.Policy) bool {
+			return policy.Enabled && slices.ContainsFunc(c.problems, func(problem clientpolicy.Problem) bool {
+				return problem.Policy == policy.ID && problem.Kind != clientpolicy.MissingGroup
+			})
+		})
+		if waits >= 0 {
+			c.config.Policies = c.config.Policies[:waits]
+			c.policies, c.problems = clientpolicy.Compile(c.config, p, zone)
+		}
+	}
 	h.clients.Store(c)
 	return c
 }

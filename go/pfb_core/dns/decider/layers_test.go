@@ -579,7 +579,7 @@ func TestAPolicyBlocksWhereBaselineHasNothing(t *testing.T) {
 // The log says which policy decided, how and by what; a row that Baseline alone decided is as it was.
 func TestTheLogSaysWhichPolicyDecided(t *testing.T) {
 	b := baseline("ads.example", "tracker.example")
-	b.set.SafeSearch = search
+	b.set.SafeSearch = append(slices.Clone(search), dnsbl.SafeSearch{Host: "news.example", A: "cname", AAAA: "strict.example", List: "safesearch"})
 	b.dns["cnameValidation"] = true
 	b.with(other, layer("p.alias", nil, func(l *Layer) { l.DNS["cnameValidation"] = true; l.Set.Whitelist = []string{"tracker.example"} }))
 	b.with(kid, layer("p.first", []string{"games.example"}, func(l *Layer) {
@@ -607,6 +607,7 @@ func TestTheLogSaysWhichPolicyDecided(t *testing.T) {
 		{kid, "own.example", RR_TYPE_A, "em0,p.first,safesearch,own.example", "DNS-reply"},
 		{kid, "v4.example", RR_TYPE_AAAA, "em0,p.first,noaaaa,v4.example", "DNS-reply"},
 		{other, "shop.example", RR_TYPE_A, "em0,p.alias,permit,tracker.example", "DNS-reply"},
+		{other, "news.example", RR_TYPE_A, "", ""}, // the policy permits its alias, then SafeSearch of Baseline answers, which has no row
 		{kid, "ads.example", RR_TYPE_A, "em0,p.bypass,bypass,", "DNS-reply"},
 		{parent, "ads.example", RR_TYPE_A, "ads.example,Base,+,A,UDP,192.0.2.1,em0", "DNSBL-python"},
 		{parent, "free.example", RR_TYPE_A, "em0", "DNS-reply"},
@@ -619,6 +620,12 @@ func TestTheLogSaysWhichPolicyDecided(t *testing.T) {
 		b.rowsMu.Lock()
 		rows := slices.Clone(b.rows)
 		b.rowsMu.Unlock()
+		if c.row == "" {
+			if len(rows) != 0 {
+				t.Errorf("%s asks %s: %q, want no row", c.client, c.name, rows)
+			}
+			continue
+		}
 		if len(rows) != 1 || !strings.HasPrefix(rows[0], c.kind) || !strings.HasSuffix(rows[0], ","+c.row) {
 			t.Errorf("%s asks %s: %q, want one %s row ending in %q", c.client, c.name, rows, c.kind, c.row)
 		}

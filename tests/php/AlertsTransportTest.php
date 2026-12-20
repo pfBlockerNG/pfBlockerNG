@@ -135,6 +135,11 @@ final class AlertsTransportTest extends TestCase
 				$html = $this->render(false, $mode, [...$blocked, 'p1']);
 				$this->assertStringNotContainsString('id="DNSBLWT|', $html, $what);
 				$this->assertStringContainsString('id="DNSBL_ULCK|', $html, $what);
+				$GLOBALS['dnsbl_unlock'] = ['a,"b.test' => ['type' => 'python', 'expires' => time() + 600, 'lock' => TRUE]];
+				$html = $this->render(false, $mode, [...$blocked, 'p1']);
+				$this->assertStringContainsString('id="DNSBL_REULCK|', $html, "{$what}, blocked by a temporary lock");
+				$this->assertStringNotContainsString('id="DNSBL_LCK|', $html, $what);
+				$GLOBALS['dnsbl_unlock'] = [];
 			}
 		}
 	}

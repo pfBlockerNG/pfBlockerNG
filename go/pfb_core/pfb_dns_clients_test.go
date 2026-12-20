@@ -506,19 +506,22 @@ func TestAQueryGetsThePoliciesOfItsOwnSnapshot(t *testing.T) {
 }
 
 // Scenario (#1617): Core starts while the platform cannot give its aliases. A policy that needs none applies, so that a migrated bypass
-// client keeps its bypass over a restart; one that needs them waits, and no notice calls them missing.
+// client keeps its bypass over a restart. One that needs them waits, and so does every policy after it: its clients are not known, and
+// must not get a laxer policy instead. No notice calls the aliases missing.
 func TestAPolicyThatNeedsNothingOfThePlatformAppliesWithoutIt(t *testing.T) {
 	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
-	if err := r.save(clientPolicies); err != nil {
+	first := `{"id":"p.first","name":"First","enabled":true,"userGroups":[{"group":"g.lan"}],"schedule":"","bypassAll":true},`
+	if err := r.save(strings.Replace(clientPolicies, `"policies":[`, `"policies":[`+first, 1)); err != nil {
 		t.Fatal(err)
 	}
 	r.update()
 	r.becomes(console, working, "p.kids")
+	r.becomes(lan, working, "p.first", "p.lan")
 	failed := clientSections{aliases: platform.Aliases{Section: platform.Section{State: platform.Failed, Reason: "busy"}}, schedules: loadedSchedules(workRanges)}
 	for what, held := range map[string]*clientSections{"nothing was read": nil, "the aliases failed": &failed} {
 		r.h.held.Store(held)
 		r.h.compileClients()
-		r.becomes(lan, working, "p.lan")
+		r.becomes(lan, working, "p.first")
 		r.becomes(console, working)
 		r.h.notices.Wait()
 		if text := r.notices.text(); text != "" {

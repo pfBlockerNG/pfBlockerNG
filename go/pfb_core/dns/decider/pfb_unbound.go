@@ -959,8 +959,9 @@ func noData(msg *DNSMessage, name string) *DNSMessage {
 	return msg
 }
 
-// decided records that a policy's layer ended the evaluation, for the reply's log row.
+// decided records that a policy's layer ended the evaluation, for the reply's log row, which names no policy where Baseline ended it.
 func (q *layerQuery) decided(l *queryLayer, action, rule string) {
+	q.qstate.by = decidedBy{} // a policy that permitted an alias
 	if l.snap.policyID != "" {
 		q.qstate.by = decidedBy{l.snap.policyID, action, rule}
 	}
