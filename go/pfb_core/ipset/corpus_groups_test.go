@@ -522,9 +522,12 @@ func runSuppress(t *testing.T, c *corpusCase) {
 		return
 	}
 	rcOK(t, e)
-	got := Suppress(SuppressIn{Family: V4, Alias: "Feed_v4", Members: members, Holes: holes, Master: rowsOf(in.master), Dedup: in.dedup})
+	got := Suppress(SuppressIn{Family: V4, Members: members, Holes: holes})
 	e.list("members").check(t, "members", got.Members, false)
-	master := got.Master
+	master := rowsOf(in.master)
+	if got.Applied && in.dedup {
+		master = withRows(master, map[string][]string{"Feed_v4": got.Members})
+	}
 	if c.ID == "supp4_master_alias_inside_sibling" {
 		// Today's verb empties the masterfile of every other list here; Core leaves it as it is (issue #5129).
 		checkStrs(t, "master", rowsOf(in.master), master, true)

@@ -195,8 +195,8 @@ Each is today's result, pinned by the named case; none is a recommendation.
   empties the feed when the only over-full keys are not octet prefixes (`pre_255_non_octet_key`); the `suppress` masterfile
   rewrite empties the masterfile when the alias has no row of its own but its name sits inside a sibling's
   (`supp4_master_alias_inside_sibling`); and the legacy `pmax` verb empties it when it holds no row of an offender /24
-  (`pmax_master_no_matching_row`). Core reproduces the first and the last; the defect is tracked in issue #4050. Core's `Suppress`
-  leaves the masterfile as it is instead (issue #5129), and the runner names that case.
+  (`pmax_master_no_matching_row`). Core reproduces the first and the last; the defect is tracked in issue #4050. Core leaves
+  the masterfile as it is instead (issue #5129), and the runner names that case.
 - `pfb_suppress_file_v6` leaves the masterfile as it was, so the closing check fails although nothing is wrong
   (`pipe_sibling_recompute_v6`, `pipe_all_suppressed_v6`). Core's masterfile follows the suppression and its check passes
   (issue #5129): `coreClosing` in the runner names both cases and Core's final count.

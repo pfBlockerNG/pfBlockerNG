@@ -221,6 +221,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 	}
 
 	// Suppression comes after the recompute, which rewrote every feed of the family from its pre-suppression snapshot.
+	suppressed := map[string][]string{} // by list name
 	for _, family := range []Family{V4, V6} {
 		holes, ran := cfg.SuppV4, out.RanV4
 		if family == V6 {
@@ -243,13 +244,16 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 				continue
 			}
 			if cfg.Supp && trigger && !f.NoSuppress && (touched[f.Alias] || ran) && holes != nil && *holes != "" {
-				if s := Suppress(SuppressIn{Family: family, Alias: f.Name, Members: text, Holes: holes, Master: p.master, Dedup: cfg.Dup}); s.Applied {
+				if s := Suppress(SuppressIn{Family: family, Members: text, Holes: holes}); s.Applied {
 					text = fileOf(s.Members)
-					p.deny[f.Name], p.master = text, s.Master
+					p.deny[f.Name], suppressed[f.Name] = text, s.Members
 				}
 			}
 			out.Canonical[key] = append(out.Canonical[key], text)
 		}
+	}
+	if cfg.Dup && len(suppressed) > 0 {
+		p.master = withRows(p.master, suppressed)
 	}
 	for key, texts := range out.Canonical {
 		out.Canonical[key] = Canonical(strings.Join(texts, ""))

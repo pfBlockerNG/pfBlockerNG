@@ -7,22 +7,18 @@ import (
 	"strings"
 )
 
-// SuppressIn is one feed's suppression. Holes is the suppression list as text, nil when there is no list. With Dedup on, the
-// Alias rows of Master are replaced by the surviving rows; a Master without any stays as it is.
+// SuppressIn is one feed's suppression. Holes is the suppression list as text, nil when there is no list.
 type SuppressIn struct {
 	Family  Family
-	Alias   string
 	Members string
 	Holes   *string
-	Master  []string
-	Dedup   bool
 }
 
-// Suppressed is the result. Applied is false when there is no list, or a v4 list names no entry: Members and Master are then as
-// they were (a v6 list, even an empty one, is always applied). BadHoles are the hole entries dropped as malformed and BadMembers the member rows dropped: v4 drops
+// Suppressed is the result. Applied is false when there is no list, or a v4 list names no entry: Members are then as they
+// were (a v6 list, even an empty one, is always applied). BadHoles are the hole entries dropped as malformed and BadMembers the member rows dropped: v4 drops
 // them before the subtraction and reads a CRLF row as malformed, v6 while normalising the rows it keeps.
 type Suppressed struct {
-	Members, Master      []string
+	Members              []string
 	Applied              bool
 	BadHoles, BadMembers []string
 }
@@ -63,7 +59,7 @@ func isNetToken(s string, mask bool) bool {
 }
 
 func suppressV4(in SuppressIn) Suppressed {
-	out := Suppressed{Members: textRows(in.Members), Master: slices.Clone(in.Master)}
+	out := Suppressed{Members: textRows(in.Members)}
 	if in.Holes == nil {
 		return out
 	}
@@ -95,25 +91,29 @@ func suppressV4(in SuppressIn) Suppressed {
 		}
 	}
 	out.Members = v4Rows(set.prefixes())
-	out.Master = in.masterOf(out.Members)
 	return out
 }
 
-// masterOf is the masterfile once the alias holds rows: they replace the ones that start with "alias" and a blank.
-func (in SuppressIn) masterOf(rows []string) []string {
-	own := func(r string) bool {
-		rest, ok := strings.CutPrefix(r, in.Alias)
-		return ok && rest != "" && isSpace(rest[0])
+// withRows is master with the rows of each list that lists names replaced by its rows there; a list without a row in master
+// gets none.
+func withRows(master []string, lists map[string][]string) []string {
+	out := make([]string, 0, len(master))
+	done := map[string]bool{}
+	for _, r := range master {
+		name, _, row := strings.Cut(r, " ")
+		rows, replaced := lists[name]
+		if !row || !replaced {
+			out = append(out, r)
+			continue
+		}
+		if !done[name] {
+			done[name] = true
+			for _, l := range rows {
+				out = append(out, name+" "+l)
+			}
+		}
 	}
-	master := slices.Clone(in.Master)
-	if !in.Dedup || !slices.ContainsFunc(master, own) {
-		return master
-	}
-	master = slices.DeleteFunc(master, own)
-	for _, r := range rows {
-		master = append(master, in.Alias+" "+r)
-	}
-	return master
+	return out
 }
 
 // v6Range reads one v6 member or hole token as pfb_v6_cidr_to_range does: trimmed, a bare address its own /128, otherwise
@@ -153,7 +153,7 @@ func v6Row(dst []string, a netip.Addr, bits int) []string {
 // suppressV6 carves each entry on its own, so entries are never merged and a duplicate stays.
 func suppressV6(in SuppressIn) Suppressed {
 	if in.Holes == nil {
-		return Suppressed{Members: textRows(in.Members), Master: in.Master}
+		return Suppressed{Members: textRows(in.Members)}
 	}
 	out := Suppressed{Applied: true, Members: []string{}}
 	type entry struct {
@@ -198,6 +198,5 @@ func suppressV6(in SuppressIn) Suppressed {
 			out.Members = v6Row(out.Members, p.Addr(), p.Bits())
 		}
 	}
-	out.Master = in.masterOf(out.Members)
 	return out
 }
