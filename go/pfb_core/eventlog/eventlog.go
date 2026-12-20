@@ -149,8 +149,8 @@ func (l *Log) SetNames(known platform.Firewall) {
 	l.nameOnce.Do(func() { close(l.named) })
 }
 
-// ListsChanged has the next event read the lists again: an Update ended, and ListsDigest is of the feeds' lists only, not of the
-// countries' and the ET IQRisk categories.
+// ListsChanged has the next event read the lists again: an Update ended, and ListsDigest is of the feeds' lists and their
+// groups only, not of the countries' lists and the ET IQRisk categories.
 func (l *Log) ListsChanged() { l.stale.Store(true) }
 
 // Cleared says that a log was emptied, so the row a repeat counts for may be gone.

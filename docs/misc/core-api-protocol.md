@@ -1610,9 +1610,10 @@ docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corp
 - **The feed and its entry** come from an index, in memory, of the lists in `--db-dir`. Core reads them again for the first event after the
   lists' digest there (`ip_lists.xxhash128`) was replaced, which an Update does as soon as they are published, and after each Update, for the
   countries' lists and the ET IQRisk categories. The address looked up is the one the rule matches its list against (`rule.side`).
-  The lists of the group whose rule matched are looked in first (issue #5133): the last by name that holds the address itself, else the first
+  The lists of the group whose rule matched are looked in first (issue #5133): the last that holds the address itself, else the first
   with a network around it, of which the widest is named. Only when none of them holds it are all lists of the rule's action, and the native ones,
-  looked in, in the same order. `ip_lists.groups` there says which lists each group's alias was published from, as JSON:
+  looked in, in the same order: by name, the lists that Core generates after the others. `ip_lists.groups` there says which lists each
+  group's alias was published from, as JSON:
   `{"pfB_A_v4": ["deny/A1_v4", "deny/A_custom_v4"]}`. Each Update of scope `ip` or `both` writes it with the lists and the digest covers it, so a
   feed that moved to another group counts from the next Update on. A continent, DNSBLIP and a combined list have no entry there, so all lists are
   looked in for them; a continent's networks are still named by the country.

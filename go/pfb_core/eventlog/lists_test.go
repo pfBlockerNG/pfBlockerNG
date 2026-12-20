@@ -138,11 +138,12 @@ func TestTheListsOfTheRulesGroupAreLookedInFirst(t *testing.T) {
 		"native/N1_v4.txt":          {"192.0.2.1", "192.0.2.2"},
 		"native/N2_v4.txt":          {"192.0.2.1"},
 		"match/M1_v4.txt":           {"192.0.2.1"},
+		"permit/P1_v4.txt":          {"192.0.2.40"},
 		"match/generated/M1_v4.txt": {"192.0.2.30"},
 		"ET/ET_Bot.txt":             {"192.0.2.20"},
 		"cc/GB_v4.txt":              {"203.0.113.0/24"},
 		"ip_lists.groups": {`{"pfB_A_v4": ["deny/A2_v4", "deny/A1_v4"], "pfB_A_v6": ["deny/A1_v6"], "pfB_B_v4": ["deny/B1_v4"], "pfB_N_v4": ["native/N1_v4"],
-			"pfB_M_v4": ["match/M1_v4"], "pfB_E_v4": ["deny/ET_v4"], "pfB_Gone_v4": ["deny/Gone_v4", "none/A1_v4", "A1_v4"], "pfB_Empty_v4": []}`},
+			"pfB_M_v4": ["match/M1_v4"], "pfB_E_v4": ["deny/ET_v4"], "pfB_Gone_v4": ["deny/Gone_v4", "none/A1_v4", "A1_v4"], "pfB_Empty_v4": [], "pfB_Asia_v4": ["permit/P1_v4"]}`},
 	})
 	l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: t.Logf}}
 	x := l.index()
@@ -170,6 +171,7 @@ func TestTheListsOfTheRulesGroupAreLookedInFirst(t *testing.T) {
 		{"a group whose lists are gone", firewall.Block, "pfB_Gone_v4", "192.0.2.1", "N2_v4", "192.0.2.1"},
 		{"a group without a list", firewall.Block, "pfB_Empty_v4", "192.0.2.1", "N2_v4", "192.0.2.1"},
 		{"a combined list", firewall.Block, "pfB_Deny_Aggregated_v4", "192.0.2.1", "N2_v4", "192.0.2.1"},
+		{"a group from before its name was reserved for a continent", firewall.Block, "pfB_Asia_v4", "192.0.2.40", "P1_v4", "192.0.2.40"},
 		{"a continent", firewall.Block, "pfB_Europe_v4", "203.0.113.5", "GB_v4", "203.0.113.0/24"},
 		{"an ET IQRisk group's category", firewall.Block, "pfB_E_v4", "192.0.2.20", "ET_v4:ET_Bot", "192.0.2.20"},
 		{"an ET IQRisk group's address without a category", firewall.Block, "pfB_E_v4", "192.0.2.21", "ET_v4", "192.0.2.21"},
