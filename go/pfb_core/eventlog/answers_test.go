@@ -67,8 +67,11 @@ func TestAFailedLookupIsNotKept(t *testing.T) {
 	fail := errors.New("a damaged record")
 	a, _ := counted(countryDB)
 	defer a.close()
-	a.ask = func(*geoip.Database, string) (string, error) { return "half", fail }
 	a.refresh()
+	if _, err := a.of(netip.MustParseAddr("192.0.2.7")); err != nil || len(a.kept) != 1 {
+		t.Fatalf("%d answers kept, %v; want that of an address before the damaged one", len(a.kept), err)
+	}
+	a.ask = func(*geoip.Database, string) (string, error) { return "half", fail }
 	addr := netip.MustParseAddr("2.125.160.216")
 	if got, err := a.of(addr); got != "" || !errors.Is(err, fail) {
 		t.Errorf("%q, %v; want the lookup's error", got, err)
