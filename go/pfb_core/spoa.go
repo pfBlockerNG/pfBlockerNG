@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unixsock"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
@@ -56,10 +57,18 @@ type spoaEngine struct {
 	srv     *spoa.Server // nil: none
 	stopSrv func()       // stops srv and waits for it
 	refusal string       // the Outpost's refusal last logged
+	own     *spoaSocket  // nil: the Outpost hands over the listener
+	fault   string       // why own is not listened on though SPOA is on; "" while it is, or SPOA is off
 
 	hitsMu  sync.Mutex
 	byAlias map[string]uint64
 	byFeed  map[string]uint64
+}
+
+// spoaSocket is the Unix socket Core listens on itself where no Outpost hands it a listener (#5093).
+type spoaSocket struct {
+	path string // "": none was given
+	gid  int    // the group that may connect; -1: none
 }
 
 // spoaMaxFrame takes the frames of the snippet's tune.bufsize 65536, which carry a request body of up to 51,200 bytes (#4767).
@@ -191,8 +200,10 @@ func actionClass(action string) string {
 func (e *spoaEngine) Reload() *spoaSnapshot { return e.apply(true) }
 
 // follow publishes the tree the settings ask for once they changed the lists' switch or alias filter (#4454), with the feed
-// catalog the lists were last read with: a feeds change waits for the Update that applies it; nil: nothing was rebuilt.
+// catalog the lists were last read with: a feeds change waits for the Update that applies it; nil: nothing was rebuilt. Core's own
+// listener follows them next.
 func (e *spoaEngine) follow() *spoaSnapshot {
+	defer e.listenOwn()
 	s := e.apply(false)
 	if s != nil {
 		e.logf("spoa follows the settings: lists %t, %d aliases, gen %d (%d v4, %d v6 prefixes)", s.lists, len(s.aliases), s.generation, s.entriesV4, s.entriesV6)
@@ -412,6 +423,7 @@ func (e *spoaEngine) recordHit(alias, feed string) {
 type spoaStatusResp struct {
 	Enabled    bool              `json:"enabled"`
 	Listen     string            `json:"listen"`
+	ListenErr  string            `json:"listenError,omitempty"` // spoaEngine.fault
 	Generation uint64            `json:"generation"`
 	LoadedAt   int64             `json:"loadedAt"`
 	EntriesV4  int               `json:"entriesV4"`
@@ -431,7 +443,7 @@ func (e *spoaEngine) status() spoaStatusResp {
 	}
 	snap := e.snap.Load()
 	e.srvMu.Lock()
-	listen, srv := e.listen, e.srv
+	listen, srv, fault := e.listen, e.srv, e.fault
 	e.srvMu.Unlock()
 	var loadedAt int64
 	if !snap.loadedAt.IsZero() {
@@ -440,6 +452,7 @@ func (e *spoaEngine) status() spoaStatusResp {
 	resp := spoaStatusResp{
 		Enabled:    snap.lists,
 		Listen:     listen,
+		ListenErr:  fault,
 		Generation: snap.generation,
 		LoadedAt:   loadedAt,
 		EntriesV4:  snap.entriesV4,
@@ -495,14 +508,51 @@ func (e *spoaEngine) use(addr string, f *os.File, refused string) {
 	e.refusal = ""
 	ln, err := net.FileListener(f)
 	_ = f.Close()
-	var srv *spoa.Server
-	if err == nil {
-		srv, err = spoa.NewServer(spoa.ServerConfig{Logf: e.logf, Handler: e.Handle, MaxFrameSize: spoaMaxFrame}, ln)
-	}
 	if err != nil {
-		if ln != nil {
-			_ = ln.Close()
-		}
+		e.logf("cannot serve SPOA on %s: %v", addr, err)
+		return
+	}
+	e.serve(addr, ln)
+}
+
+// listenOwn has Core's own SPOA socket follow the settings (#5093): it is there while they have SPOA on, for the lists or for
+// CrowdSec, as the Outpost's is on pfSense. One that cannot be made is tried again at the next settings change.
+func (e *spoaEngine) listenOwn() {
+	e.srvMu.Lock()
+	defer e.srvMu.Unlock()
+	if e.own == nil {
+		return
+	}
+	fault := ""
+	if !e.on() {
+		e.stop()
+	} else if e.srv != nil {
+		return
+	} else if e.own.path == "" {
+		fault = "Core was given no --spoa-socket"
+	} else if ln, err := unixsock.Listen(e.own.path, e.own.gid); err != nil {
+		fault = err.Error()
+	} else {
+		e.serve(e.own.path, ln)
+	}
+	if fault != "" && fault != e.fault {
+		e.logf("cannot listen for SPOA: %s", fault)
+	}
+	e.fault = fault
+}
+
+// on reports whether the settings ask for a SPOA listener: for pfBlockerNG's lists, or for CrowdSec while it is enabled.
+func (e *spoaEngine) on() bool {
+	lists, _ := e.store.GetClear("spoa") // settings not initialized yet: nil, and SPOA is off
+	crowdSec, _ := e.store.GetClear("crowdsec")
+	return lists["enabled"] == true || crowdSec["enabled"] == true && crowdSec["spoa"] == true
+}
+
+// serve serves SPOA on ln, the listener of addr; e.srvMu is held and no other listener is served.
+func (e *spoaEngine) serve(addr string, ln net.Listener) {
+	srv, err := spoa.NewServer(spoa.ServerConfig{Logf: e.logf, Handler: e.Handle, MaxFrameSize: spoaMaxFrame}, ln)
+	if err != nil {
+		_ = ln.Close()
 		e.logf("cannot serve SPOA on %s: %v", addr, err)
 		return
 	}
@@ -523,6 +573,7 @@ func (e *spoaEngine) use(addr string, f *os.File, refused string) {
 func (e *spoaEngine) close() {
 	e.srvMu.Lock()
 	defer e.srvMu.Unlock()
+	e.own = nil // a follow still running makes no socket again
 	e.stop()
 }
 
@@ -559,7 +610,7 @@ func spoaMethods(e *spoaEngine) map[string]method {
 }
 
 // wrap has SettingsChanged answer once settings/spoa is applied (#4454): a change of the lists' switch or alias filter
-// rebuilds the tree before it answers, any other change leaves it as it is.
+// rebuilds the tree before it answers, any other change leaves it as it is. Core's own listener (#5093) follows before it answers too.
 func (e *spoaEngine) wrap(methods map[string]method) {
 	m := methods["SettingsChanged"]
 	call := m.call

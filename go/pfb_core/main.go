@@ -1,7 +1,7 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH [--socket-group GROUP] --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--hook-dir PATH] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH] [--dns-only]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
+//	pfb-core --socket PATH [--socket-group GROUP] --state-dir DIR [--jobs-socket PATH] [--spoa-socket PATH [--spoa-socket-group GROUP]] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--hook-dir PATH] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH] [--dns-only]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
 //	pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap] [--syntax-only]
 //	pfb-core --check-settings [--current-settings PATH]
@@ -118,6 +118,15 @@
 //	                    need search permission on every directory above the socket's. The socket's directory is this
 //	                    Core's alone (no other server's socket) and may not be --state-dir or inside it. Giving the files
 //	                    to GROUP needs root, CAP_CHOWN or membership of GROUP
+//	--spoa-socket PATH  the Unix socket, an absolute path, HAProxy asks Core's SPOA at (#5093), for a platform whose Outpost hands
+//	                    Core no listener (without --jobs-fd, which it excludes). Core makes it while the settings have SPOA on, for
+//	                    the lists (spoa.enabled) or for CrowdSec (crowdsec.enabled and crowdsec.spoa), and removes it once
+//	                    they turn it off. Its folder is as --socket's, made 0700 with the socket 0600 and this Core's alone, and may not be in,
+//	                    nor hold, --socket's folder or --state-dir. A socket Core cannot make does not stop it: the log and
+//	                    GetSPOAStatus say why, as they do when SPOA is on without this flag, and the next SettingsChanged tries again
+//	--spoa-socket-group GROUP
+//	                    --socket-group for --spoa-socket: the group (name or number) whose members may connect, the socket then
+//	                    0660 and its folder 0750. The group is all that decides who is answered
 //	--dns-host          Core hosts pfB-DNS (#4448), serving what its settings and the platform document say (the Outpost's, or
 //	                    dns_platform.json in the state directory), ACL included, from <state-dir>/dnsbl.snapshot, on the sockets
 //	                    and with the certificate the Outpost hands it; without --jobs-fd Core binds the
@@ -298,6 +307,13 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		socketGroup = &v
 		return nil
 	})
+	var spoaSocketPath string
+	fl.Func("spoa-socket", "the Unix socket Core's SPOA listens on while the settings have it on (an absolute path)", absolutePath(&spoaSocketPath))
+	var spoaGroup *string // as socketGroup
+	fl.Func("spoa-socket-group", "a group whose members may connect to --spoa-socket (name or number)", func(v string) error {
+		spoaGroup = &v
+		return nil
+	})
 	checkRegex := fl.Bool("check-regex", false, "check the DNSBL regex list on stdin and exit")
 	regexCap := fl.Bool("regex-cap", false, "with --check-regex: the 200-character cap is on")
 	syntaxOnly := fl.Bool("syntax-only", false, "with --check-regex: report no rule for the size of its program")
@@ -372,6 +388,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		gid, err := groupID(*socketGroup)
 		socketGID, groupErr = &gid, err
 	}
+	spoaGID := -1 // no --spoa-socket-group
+	var spoaGroupErr error
+	if spoaGroup != nil {
+		spoaGID, spoaGroupErr = groupID(*spoaGroup)
+	}
 	var reason string
 	switch {
 	case hookDir != "" && !*updateLoop:
@@ -384,6 +405,15 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		reason = fmt.Sprintf("--socket-group %q: %v", *socketGroup, groupErr)
 	case socketGroup != nil && *stateDir != "" && dirWithin(filepath.Dir(*socket), *stateDir):
 		reason = "--socket-group needs a --socket outside --state-dir: the group would reach Core's state"
+	case spoaGroup != nil && spoaSocketPath == "":
+		reason = "--spoa-socket-group needs --spoa-socket"
+	case spoaGroupErr != nil:
+		reason = fmt.Sprintf("--spoa-socket-group %q: %v", *spoaGroup, spoaGroupErr)
+	case spoaSocketPath != "" && *jobsFD >= 0:
+		reason = "--spoa-socket and --jobs-fd exclude each other"
+	case spoaSocketPath != "" && (*socket != "" && nested(filepath.Dir(spoaSocketPath), filepath.Dir(*socket)) ||
+		*stateDir != "" && nested(filepath.Dir(spoaSocketPath), *stateDir)):
+		reason = "--spoa-socket needs a folder of its own, apart from --socket's and --state-dir"
 	case jobsSocket != "" && *jobsFD >= 0:
 		reason = "--jobs-socket and --jobs-fd exclude each other"
 	case settingsFile != "" && *backendCmd != "":
@@ -429,7 +459,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if (*socket == "") == (*linkFD < 0) || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH [--socket-group GROUP] | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--hook-dir PATH] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH] [--dns-only]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH [--socket-group GROUP] | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--spoa-socket PATH [--spoa-socket-group GROUP]] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--hook-dir PATH] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH] [--dns-only]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
 		return 2
 	}
 	if *dnsOnly { // what the other flags ask for is left out, whatever it is
@@ -520,11 +550,16 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		bouncerCtx, endBouncer := context.WithCancel(ctx)
 		bouncerHost = newCrowdSecHost(bouncerCtx, store, dbDir, bouncerLog, logger.Printf)
 		defer func() { endBouncer(); bouncerHost.stop() }() // run may return with ctx live (the API cannot listen, or its server failed)
-		// One SPOA listener (#4303 slice D), for pfBlockerNG's IP lists (settings/spoa, #4454) and CrowdSec, on the socket the Outpost binds
+		// One SPOA listener (#4303 slice D), for pfBlockerNG's IP lists (settings/spoa, #4454) and CrowdSec, on the socket the Outpost
+		// binds, or without --jobs-fd on Core's own (#5093)
 		spoaEng = newSPOAEngine(ctx, dbDir, store, logger.Printf)
 		spoaEng.crowdSec = bouncerHost.checkSPOA
 		spoaEng.Reload()
 		defer spoaEng.close()
+		if *jobsFD < 0 {
+			spoaEng.own = &spoaSocket{path: spoaSocketPath, gid: spoaGID}
+			spoaEng.listenOwn()
+		}
 	}
 	var outpost *outpostListeners // nil without --jobs-fd: Core is handed no listener
 	if *jobsFD >= 0 {
@@ -857,6 +892,9 @@ func dirWithin(dir, base string) bool {
 	rel, err := filepath.Rel(base, dir)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
+
+// nested reports whether one of two directories is the other or inside it.
+func nested(a, b string) bool { return dirWithin(a, b) || dirWithin(b, a) }
 
 func main() {
 	ownSignals = true

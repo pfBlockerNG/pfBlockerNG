@@ -38,7 +38,7 @@ type Metrics struct {
 	ActiveConns int64
 }
 
-// Server serves HAProxy SPOP v2.0 connections over loopback TCP.
+// Server serves HAProxy SPOP v2.0 connections, over the listener it is given.
 type Server struct {
 	cfg ServerConfig
 	ln  net.Listener
@@ -51,7 +51,7 @@ type Server struct {
 	wg sync.WaitGroup
 }
 
-// NewServer serves cfg on ln, a listener the Outpost bound (#4303): Serve accepts on it until its context ends.
+// NewServer serves cfg on ln, a listener the Outpost (#4303) or Core itself (#5093) bound: Serve accepts on it until its context ends.
 func NewServer(cfg ServerConfig, ln net.Listener) (*Server, error) {
 	if cfg.Handler == nil {
 		return nil, errors.New("spoa: handler is required")
