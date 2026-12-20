@@ -855,3 +855,39 @@ This narrows "While no bouncer runs, the CrowdSec check sets nothing and fails o
   is off, and once the bouncer is off or its settings are refused. A LAPI URL that differs only in its trailing slash is the same
   address.
 - **Status.** `CrowdSecStatus` says that no bouncer runs. `GetSPOAStatus` counts the answers.
+
+## Amendment 2026-12-20 — the SPOA decisions across a restart of Core (#4391)
+
+Owner decision of 2026-12-20 on #4391: Core saves the decisions the SPOA answers from to a file, so that a new Core answers
+from them until its first pull. This extends the amendment of 2026-12-17 (#4805) past the end of Core's process: a reboot,
+an upgrade or a restart of Core.
+
+- **The file.** `crowdsec_decisions.json` in Core's database folder (`/var/db/pfblockerng/core` on pfSense), mode 0600,
+  replaced through a temporary file in the same folder. It holds a format version, the LAPI's decision stream URL (the
+  settings refuse credentials in it), and nothing of the key: the stream is the LAPI's, the same for every bouncer key,
+  and the first pull replaces the saved set anyway. Then each ban and captcha value with its origin (hidden when it
+  repeats the key, as the SPOA tells it), its scenario and the time its last decision expires: the pull's time plus the
+  decision's `duration`.
+- **When it is written.** Only while the SPOA is on, after a pull that changed the decisions, at most once every ten
+  minutes, and when the bouncer stops with a change not yet written. Each write holds the whole set, about 120 bytes a
+  value, so the interval bounds the writes to flash. The values are written in a fixed order, and a set that is the same
+  as the one the bouncer last wrote is not written again (a full pull counts the expiries again, so it writes once). A
+  crash of Core loses the changes not yet written; a stop loses none. A failed write while the bouncer runs is tried
+  again ten minutes later; a failed write at its stop leaves the file as it was. A bouncer that has not pulled yet writes
+  nothing, so it never replaces the saved decisions with none.
+- **When it is read.** When a bouncer starts with the SPOA on and takes no decisions over from a bouncer of the same LAPI
+  in the same Core (#4810 compares the address and the key). A file saved under another key of the same address is used.
+  Decisions whose expiry has passed are dropped, and so is one whose `duration` did not parse. The first successful pull
+  replaces the rest entirely, as it replaces the tables' content. Until then a loaded decision answers even past its
+  expiry, as the tables keep their bans while the LAPI cannot be reached.
+- **When it is not used.** A file that is missing starts the SPOA empty, as before. One that cannot be read, does not
+  parse, has another format version or names another LAPI address is logged once and starts it empty; it never
+  keeps the bouncer from starting.
+- **Removal.** Turning CrowdSec off (or a configuration it refuses) removes the file, as it empties the tables. So does a
+  bouncer started with the SPOA off: its decisions would be stale when the SPOA is turned on again. Deinstall without
+  "keep settings" removes it with Core's database folder.
+- **pfSense's RAM disk.** With `/var` on a RAM disk, a reboot loses the file: the package's archive, written at an Update,
+  holds the alias tables and not Core's database folder, and a copy that old would miss every unban since. After such a
+  reboot the SPOA starts empty, as before. A restart of Core without a reboot keeps the file.
+- **No database folder.** A Core given no `--db-dir` keeps no file, and never writes or removes one in its working folder.
+- **Andaru.** The same, in the database folder Core is given there.

@@ -21,7 +21,8 @@ func TestTheCaptchaSettingsReachTheBouncerWithSPOA(t *testing.T) {
 	h.next()
 	b := <-h.started
 	want := crowdsec.Config{APIURL: "https://lapi.test/", APIKey: "s3cretBouncerKey-1234567890", LogLevel: "info", SPOA: true,
-		CaptchaProvider: "turnstile", CaptchaSiteKey: "site", CaptchaSecret: "secret", CaptchaKeyFile: "/db/crowdsec_captcha.key"}
+		CaptchaProvider: "turnstile", CaptchaSiteKey: "site", CaptchaSecret: "secret", CaptchaKeyFile: "/db/crowdsec_captcha.key",
+		DecisionsFile: h.host.decisionsFile}
 	if b.cfg != want {
 		t.Fatalf("config = %+v; want %+v", b.cfg, want)
 	}

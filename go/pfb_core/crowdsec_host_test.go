@@ -108,6 +108,12 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 // newCSHarnessRetrying is newCSHarness with the host's wait before it tries again.
 func newCSHarnessRetrying(t *testing.T, crowdsecValues map[string]any, enabled bool, retry time.Duration) *csHarness {
 	t.Helper()
+	return newCSHarnessSaving(t, crowdsecValues, enabled, retry, filepath.Join(t.TempDir(), "crowdsec_decisions.json"))
+}
+
+// newCSHarnessSaving is newCSHarnessRetrying with the host's file of saved SPOA decisions.
+func newCSHarnessSaving(t *testing.T, crowdsecValues map[string]any, enabled bool, retry time.Duration, decisionsFile string) *csHarness {
+	t.Helper()
 	b := &csBackend{values: map[string]map[string]any{"crowdsec": crowdsecValues, "maintenance": {"enabled": enabled}}}
 	st, err := settings.Load(b, settings.Production())
 	if err != nil {
@@ -129,6 +135,7 @@ func newCSHarnessRetrying(t *testing.T, crowdsecValues map[string]any, enabled b
 	}
 	h.host = &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: retry, kick: make(chan struct{}, 1),
 		stopped: make(chan struct{}), captchaKeyFile: "/db/crowdsec_captcha.key",
+		decisionsFile: decisionsFile,
 		start: func(cfg crowdsec.Config, prev bouncer) (bouncer, error) {
 			h.mu.Lock()
 			failing := h.failing
@@ -228,7 +235,7 @@ func TestTheBouncerStartsWithTheConfigItsSettingsMake(t *testing.T) {
 		t.Fatalf("event = %q; want the bouncer started", e)
 	}
 	b := <-h.started
-	want := crowdsec.Config{APIURL: "https://lapi.test/", APIKey: "s3cretBouncerKey-1234567890", LogLevel: "debug"}
+	want := crowdsec.Config{APIURL: "https://lapi.test/", APIKey: "s3cretBouncerKey-1234567890", LogLevel: "debug", DecisionsFile: h.host.decisionsFile}
 	if b.cfg != want {
 		t.Fatalf("config = %+v; want %+v (no SPOA or AppSec while SPOA is off)", b.cfg, want)
 	}
