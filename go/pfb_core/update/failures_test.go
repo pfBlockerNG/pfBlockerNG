@@ -227,6 +227,14 @@ func TestASetStaysOpenUntilAnApplyLoadsIt(t *testing.T) {
 	wantOpen(t, fx, "after an apply of the DNSBL's sets", abuse)
 	must(t, fx, manual(), 4000, false)
 	wantOpen(t, fx, "after an apply of every set")
+	failApply(t, fx, `{"version":2,"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply","message":"table limit"}]}`, "1")
+	must(t, fx, Request{Trigger: "manual", Scope: "both", Force: "parse"}, 5000, true)
+	wantOpen(t, fx, "after it failed again", "ip-set/Abuse/ipv4 apply set_not_applied 5000")
+	succeedApply(t, fx)
+	fx.settings["ingest"]["packageDisabled"] = true
+	fx.reply(t)
+	must(t, fx, Request{Trigger: "apply"}, 6000, false)
+	wantOpen(t, fx, "after the apply that takes the sets down")
 }
 
 // extrasAnswer makes every Extras verb answer rows, by the verb's name, while the test runs.
@@ -301,6 +309,132 @@ func TestAnExtrasFailureIsOpenWithoutASecret(t *testing.T) {
 	})
 }
 
+// GIVEN a part of a build that fails
+// THEN it is open; an Update in which the part works again closes it.
+func TestAPartOfABuildOpensAndClosesItsFailure(t *testing.T) {
+	top1m := func(fx *loopFixture) {
+		policy := fx.settings["policy/dnsbl"]
+		policy["top1m"], policy["top1mCount"], policy["top1mInclusions"] = true, int64(2), []any{map[string]any{"tld": "com"}}
+	}
+	europe := func(fx *loopFixture) {
+		groups := []any{}
+		for _, name := range continents {
+			groups = append(groups, map[string]any{"name": name, "action": "Disabled"})
+		}
+		groups[slices.Index(continents, "pfB_Europe")] = map[string]any{"name": "pfB_Europe", "action": "Deny_Inbound", "listClass": "deny",
+			"countriesV4": []any{map[string]any{"code": "DE"}}}
+		fx.settings["feeds/geoip"] = map[string]any{"groups": groups}
+		mkdirs(t, filepath.Join(fx.geoip, "cc"))
+		touch(t, filepath.Join(fx.geoip, "cc", "DE_v4.txt"), "93.184.218.0/24\n")
+	}
+	for _, tc := range []struct {
+		name        string
+		breaks, fix func(t *testing.T, fx *loopFixture)
+		want        []string
+	}{
+		{"the country lookup", func(t *testing.T, fx *loopFixture) {
+			touch(t, filepath.Join(fx.geoip, "GeoLite2-Country.mmdb"), "not a MaxMind database")
+		}, func(t *testing.T, fx *loopFixture) { lose(t, filepath.Join(fx.geoip, "GeoLite2-Country.mmdb")) },
+			[]string{"geoip dedup country_lookup_failed 1000"}},
+		{"the DNSBL", func(t *testing.T, fx *loopFixture) {
+			fx.settings["policy/dnsbl"]["safeSearch"] = true
+			touch(t, filepath.Join(fx.share, "pfb_dnsbl.safesearch.conf"), "local-data: \"a,b.example A 192.0.2.1\"\n")
+		}, func(t *testing.T, fx *loopFixture) {
+			touch(t, filepath.Join(fx.share, "pfb_dnsbl.safesearch.conf"), "local-data: \"ok.example A 192.0.2.1\"\n")
+		}, []string{"dnsbl/safesearch parse safesearch_row_refused 1000"}},
+		{"the kept lists", func(t *testing.T, fx *loopFixture) {
+			touch(t, filepath.Join(fx.state, "lists"), "a file, so no folder can be made")
+		},
+			func(t *testing.T, fx *loopFixture) { lose(t, filepath.Join(fx.state, "lists")) },
+			append(slices.Repeat([]string{"dnsbl/feeds apply feed_lists_not_kept 1000"}, 4), // put back and kept: the feeds', and DNSBLIP's
+				slices.Repeat([]string{"ip-set/feeds apply feed_lists_not_kept 1000"}, 2)...)},
+		{"the TOP1M whitelist", func(t *testing.T, fx *loopFixture) {
+			top1m(fx)
+			touch(t, filepath.Join(fx.db, "pfbalexawhitelist.txt"), "kept.com\n")
+		},
+			func(t *testing.T, fx *loopFixture) { touch(t, filepath.Join(fx.db, "top-1m.csv"), "1,www.new.com\n") },
+			[]string{"dnsbl/top1m parse top1m_whitelist_failed 1000"}},
+		{"the country data", func(t *testing.T, fx *loopFixture) { europe(fx) },
+			func(t *testing.T, fx *loopFixture) { touch(t, filepath.Join(fx.geoip, "cc", ".geoip_isos"), "DE\n") },
+			[]string{"geoip parse country_data_missing 1000"}},
+		{"a continent set", func(t *testing.T, fx *loopFixture) {
+			europe(fx)
+			touch(t, filepath.Join(fx.geoip, "cc", ".geoip_isos"), "DE\n")
+			mkdirs(t, filepath.Join(fx.db, "original", "pfB_Europe_v4.orig")) // a folder where its baseline belongs
+		}, func(t *testing.T, fx *loopFixture) { lose(t, filepath.Join(fx.db, "original", "pfB_Europe_v4.orig")) },
+			[]string{"geoip parse continent_set_failed 1000"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newLoopFixture(t)
+			extrasAnswer(t)
+			tc.breaks(t, fx)
+			fx.reply(t)
+			must(t, fx, manual(), 1000, false)
+			wantOpen(t, fx, "broken", tc.want...)
+			tc.fix(t, fx)
+			must(t, fx, manual(), 2000, false)
+			wantOpen(t, fx, "mended")
+		})
+	}
+}
+
+// GIVEN a country conversion that fails THEN it is open, and the next one that succeeds closes it.
+func TestAFailedCountryConversionIsOpen(t *testing.T) {
+	fx := newLoopFixture(t)
+	fx.settings["extras"] = map[string]any{"maxmindAccount": "12345678", "maxmindKey": "key"}
+	fx.reply(t)
+	prev := extrasRun
+	t.Cleanup(func() { extrasRun = prev })
+	extrasRun = func(_ *feedfetch.Fetcher, ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+		return 2, feedfetch.ExtrasResult{OK: v.Convert(ctx)} // there is no file to convert
+	}
+	must(t, fx, Request{Trigger: "scheduled", Extras: []string{"extra:dcc"}}, 1000, false)
+	wantOpen(t, fx, "after the conversion", conversionWork+" parse country_conversion_failed 1000")
+	u := &updater{}
+	u.didExtras(ExtrasOutcome{Converted: new(true)})
+	if found, ok := u.works[conversionWork]; !ok || len(found) != 0 {
+		t.Errorf("after one that succeeds: %v, %t; want it done without a failure", found, ok)
+	}
+}
+
+// A failure of work the settings no longer ask for closes: each switch, for its own work alone.
+func TestWhatTheSettingsStillAskFor(t *testing.T) {
+	t.Parallel()
+	settings := func() map[string]map[string]any {
+		return map[string]map[string]any{
+			"extras":       {"maxmindAccount": "1", "maxmindKey": "key", "ipinfoToken": "token"},
+			"policy/dnsbl": {"enabled": true, "top1m": true},
+			"schedule":     {"categoryUpdates": true, "categoryProviders": []any{map[string]any{"id": "ut1", "selected": true, "categories": "ads"}}},
+			"feeds/ipv4": {"groups": []any{map[string]any{"name": "Abuse", "action": "Deny_Inbound", "listClass": "deny",
+				"feeds": []any{map[string]any{"header": "A", "state": "enabled", "format": "auto", "url": "https://lists.example/a"}}}}},
+		}
+	}
+	all := []string{"feed/ipv4:A_v4", "reload/ipv4:A_v4", "group/ipv4:Abuse", "extra/top1m", "extra/asn/asn.csv.gz", "extra/geoip/GeoLite2-Country.tar.gz",
+		"extra/geoip/" + feedfetch.GeoIPCSV, conversionWork, "extra/blacklist/ut1", "dnsbl", "dnsbl/top1m", "geoip", "ip-sets", "apply/ip-set/Abuse/ipv4"}
+	for name, tc := range map[string]struct {
+		off  func(s map[string]map[string]any)
+		gone []string
+	}{
+		"nothing off":   {func(map[string]map[string]any) {}, nil},
+		"TOP1M":         {func(s map[string]map[string]any) { s["policy/dnsbl"]["top1m"] = false }, all[3:4]},
+		"ASN":           {func(s map[string]map[string]any) { s["extras"]["ipinfoToken"] = "" }, all[4:5]},
+		"GeoIP account": {func(s map[string]map[string]any) { s["extras"]["maxmindAccount"] = "" }, all[5:8]},
+		"GeoIP key":     {func(s map[string]map[string]any) { s["extras"]["maxmindKey"] = "" }, all[5:8]},
+		"GeoIP CSV":     {func(s map[string]map[string]any) { s["extras"]["maxmindCsvDisabled"] = true }, all[6:7]},
+		"Blacklist":     {func(s map[string]map[string]any) { s["schedule"]["categoryUpdates"] = false }, all[8:9]},
+		"group":         {func(s map[string]map[string]any) { s["feeds/ipv4"]["groups"] = []any{} }, all[:3]},
+	} {
+		s := settings()
+		tc.off(s)
+		configured := (&updater{snap: s}).configured()
+		for _, work := range all {
+			if got, want := configured(work), !slices.Contains(tc.gone, work); got != want {
+				t.Errorf("%s: %s configured %t, want %t", name, work, got, want)
+			}
+		}
+	}
+}
+
 // A feed that waits for a value of its credential set says which in a field of its own.
 func TestAFeedWithoutItsCredentialSaysWhich(t *testing.T) {
 	fx := newLoopFixture(t)
@@ -369,15 +503,74 @@ func TestAStateOfAnEarlierVersionLoads(t *testing.T) {
 func TestAReasonHasACode(t *testing.T) {
 	t.Parallel()
 	for reason, want := range map[string]string{"curl_incomplete": "curl_incomplete 0", "404 Not Found": "http_status 404",
-		"Unknown Failure Code [599]": "http_status 599", "feed host did not resolve": "feed_host_unresolved 0",
-		"feed host resolves to a non-permitted address": "feed_host_refused 0", "feed ftp URL names no file": "feed_source_invalid 0",
-		"invalid feed URL": "feed_source_invalid 0", "feed redirect has no target": "feed_redirect_refused 0", "too many redirects": "feed_redirect_refused 0",
-		"rsync exit 23: x": "rsync_failed 0", "local feed read timed out": "local_feed_failed 0",
-		"geoip extraction failed (tar exit 1)": "extraction_failed 0", "et processing failed (script exit 1)": "extraction_failed 0",
-		"not_a_code_of_the_list": "other 0", "anything else": "other 0", "": "other 0"} {
+		"Unknown Failure Code [599]": "http_status 599", "rsync exit 23: x": "rsync_failed 0", "not_a_code_of_the_list": "other 0", "anything else": "other 0", "": "other 0"} {
 		if code, status := failureCode(reason, "other"); fmt.Sprint(code, " ", status) != want {
 			t.Errorf("%q: %s %d, want %s", reason, code, status, want)
 		}
+	}
+}
+
+// The words of feedfetch that failureCode reads, each as often as its sources write it: one written anew there, in whichever place,
+// must be looked at here, or its failures would lose their code unseen.
+func TestTheWordsOfADownloadHaveTheirCodes(t *testing.T) {
+	t.Parallel()
+	want := map[string][]string{
+		"http_status":          {"Unknown Failure Code [%d]"},
+		"feed_host_unresolved": {"feed host did not resolve", "feed host did not resolve"},
+		"feed_host_refused": {"feed host could not be pinned", "feed host is a bracketed IPv6 literal", "feed host is a non-canonical IP literal",
+			"feed host is empty", "feed host is not a valid IDN name", "feed host is not a valid IDN name", "feed host is percent-encoded",
+			"feed host resolves to a non-permitted address"},
+		"feed_redirect_refused": {"feed redirect has no target", "feed redirect target could not be resolved", "feed redirect target is not an http(s) URL",
+			"too many redirects"},
+		"feed_source_invalid": {"feed ftp URL has a type suffix", "feed ftp URL names no file", "feed ftp credentials contain a control character",
+			"feed ftp path contains a control character", "invalid feed URL"},
+		"rsync_failed": {"rsync could not run: ", "rsync exit ", "rsync needs a Unix host", "rsync transfer timed out"},
+		"local_feed_failed": {"local feed answered with ", "local feed body incomplete (%d of %d bytes)", "local feed changed during the check",
+			"local feed could not be saved", "local feed could not be saved", "local feed could not be saved", "local feed read timed out",
+			"local feed read timed out", "local feed read timed out"},
+		"extraction_failed": {"asn extraction failed (gunzip exit %d)", "blacklist extraction failed (tar exit %d)", "bzip2 extraction failed (bzip2 exit %d)",
+			"et processing failed (script exit 1)", "geoip extraction failed (tar exit %d)", "geoip zip extraction failed (tar exit %d)",
+			"gzip extraction failed (gunzip exit %d)", "tar extraction failed (tar exit %d)", "top1m extraction failed (gunzip exit %d)",
+			"top1m extraction failed (tar exit %d)", "top1m zip extraction failed (tar exit %d)", "xlsx extraction failed (script exit %d)"},
+	}
+	got := map[string][]string{}
+	eachLiteral(t, "../feedfetch", func(_, text string) {
+		if code, _ := failureCode(strings.ReplaceAll(text, "%d", "7"), ""); code != "" && code != text {
+			got[code] = append(got[code], text)
+		}
+	})
+	for _, code := range failureCodes {
+		if slices.Sort(got[code]); !slices.Equal(got[code], want[code]) {
+			t.Errorf("%s is the code of\n got  %q\n want %q", code, got[code], want[code])
+		}
+	}
+}
+
+// eachLiteral calls see with every string literal of the sources in dir but failureCodes', and the file that has it.
+func eachLiteral(t *testing.T, dir string, see func(path, text string)) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no sources in %s: %v", dir, err)
+	}
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			if spec, ok := n.(*ast.ValueSpec); ok && spec.Names[0].Name == "failureCodes" {
+				return false
+			}
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				text, _ := strconv.Unquote(lit.Value)
+				see(path, text)
+			}
+			return true
+		})
 	}
 }
 
@@ -386,6 +579,8 @@ func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
 	t.Parallel()
 	ip := feedstage.Feed{ID: "ipv6:A_v6", Kind: "ipv6", Name: "A_v6", Group: "G", Format: "auto", State: "enabled"}
 	custom := feedstage.Feed{ID: "custom:ipv4:G", Kind: "ipv4", Name: "G_custom_v4", Group: "G", Custom: true}
+	whois, asn := ip, ip
+	whois.Format, asn.Format = "whois", "asn"
 	category := feedstage.Feed{ID: "blacklist:ut1:ads", Kind: "dnsbl", Name: "UT1_ads", Format: "auto"}
 	issue := &apply.Issue{Stage: "parse", Code: "ip_parse_failed"}
 	unchanged, changed := feedstage.Change{Force: "none", Verdict: feedstage.VerdictUnchanged}, feedstage.Change{Force: "none", Verdict: feedstage.VerdictChanged}
@@ -405,7 +600,9 @@ func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
 		"a Reload that downloads":   {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}}, feedstage.Result{SourceChanged: true}, nil, "0", 0},
 		"past the retry cap":        {worklist.Item{Feed: ip, Change: unchanged, Checked: true, Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{}, nil, "none", 0},
 		"stopped for its set":       {worklist.Item{Feed: ip, Stopped: "credential_missing", Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{}, issue, "1", 0},
-		"a custom list":             {worklist.Item{Feed: custom, Change: feedstage.Change{Force: "none"}}, feedstage.Result{}, nil, "0", 0},
+		"a custom list":             {worklist.Item{Feed: custom, Change: unchanged}, feedstage.Result{}, nil, "0", 0},
+		"a whois list":              {worklist.Item{Feed: whois, Change: unchanged}, feedstage.Result{}, nil, "0", 0},
+		"an ASN list":               {worklist.Item{Feed: asn, Change: unchanged}, feedstage.Result{}, nil, "0", 0},
 		"a category, not parsed":    {worklist.Item{Feed: category, Change: changed}, feedstage.Result{}, issue, "1", 0},
 		"a custom list, not parsed": {worklist.Item{Feed: custom, Change: feedstage.Change{Force: "none"}}, feedstage.Result{}, issue, "1", 0},
 	} {
@@ -441,30 +638,11 @@ func TestTheListOfCodesIsComplete(t *testing.T) {
 	code := regexp.MustCompile(`^[a-z0-9]+(_[a-z0-9]+)+$`)
 	named := map[string]string{"cancelled": ""}
 	for _, dir := range []string{".", "feedstage", "worklist", "../feedfetch"} {
-		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
-		if err != nil || len(files) == 0 {
-			t.Fatalf("no sources in %s: %v", dir, err)
-		}
-		for _, path := range files {
-			if strings.HasSuffix(path, "_test.go") {
-				continue
+		eachLiteral(t, dir, func(path, text string) {
+			if code.MatchString(text) && !slices.Contains(notCodes, text) {
+				named[text] = path
 			}
-			file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ast.Inspect(file, func(n ast.Node) bool {
-				if spec, ok := n.(*ast.ValueSpec); ok && spec.Names[0].Name == "failureCodes" {
-					return false
-				}
-				if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-					if text, _ := strconv.Unquote(lit.Value); code.MatchString(text) && !slices.Contains(notCodes, text) {
-						named[text] = path
-					}
-				}
-				return true
-			})
-		}
+		})
 	}
 	for text, path := range named {
 		if !slices.Contains(failureCodes, text) {
