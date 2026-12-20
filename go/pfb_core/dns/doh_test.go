@@ -205,26 +205,26 @@ func TestDoHACLDenyClosesAtAcceptBeforeEitherConnectionCap(t *testing.T) {
 	r.autoAnswer(echoAnswer)
 	denied := netip.MustParseAddr(clientDenied)
 
-	held := make([]net.Conn, 0, maxMuxPerAddr)
-	for range maxMuxPerAddr {
+	held := make([]net.Conn, 0, maxDoHPerAddr)
+	for range maxDoHPerAddr {
 		held = append(held, dialRawFrom(t, addr.String(), clientDenied))
 	}
 	for range 2 { // accepted in order: once these are shut, every earlier peer has been through Accept
 		requireTCPClosed(t, dialRawFrom(t, addr.String(), clientDenied))
 	}
-	if n := r.g.muxConns.n.Load(); n != 0 {
+	if n := r.g.dohConns.n.Load(); n != 0 {
 		t.Fatalf("%d DoH connections counted, want 0: a denied peer must not hold a slot", n)
 	}
-	r.g.muxAddrs.mu.Lock()
-	share := r.g.muxAddrs.held[denied]
-	r.g.muxAddrs.mu.Unlock()
+	r.g.dohAddrs.mu.Lock()
+	share := r.g.dohAddrs.held[denied]
+	r.g.dohAddrs.mu.Unlock()
 	if share != 0 {
 		t.Fatalf("denied peer holds %d of its address share, want 0: Accept took a slot before the ACL", share)
 	}
 	if n := addrLimitLogs(r); n != 0 {
 		t.Fatalf("a denied peer reached the address cap (%d lines): %s", n, r.logs.joined())
 	}
-	if n := strings.Count(r.logs.joined(), "DoH and DoQ client limit"); n != 0 {
+	if n := strings.Count(r.logs.joined(), "DoH client limit"); n != 0 {
 		t.Fatalf("a denied peer reached the DoH connection cap (%d lines): %s", n, r.logs.joined())
 	}
 	for _, c := range held {
@@ -748,7 +748,7 @@ func TestDoHRequestHeadersThatNeverEndAreCutAtTheReadHeaderTimeout(t *testing.T)
 		// a 408 response may precede the close; what matters is that the server ends the connection
 		t.Log("the server answered before closing")
 	}
-	eventually(t, "the connection to be dropped", func() bool { return r.g.muxConns.n.Load() == 0 })
+	eventually(t, "the connection to be dropped", func() bool { return r.g.dohConns.n.Load() == 0 })
 }
 
 // A PROXYv2 header that arrives one byte at a time from a trusted peer is assembled.
@@ -827,8 +827,8 @@ func TestDoHConnectionsOverTheCapAreClosedAtAccept(t *testing.T) {
 	m := newTLSMaterial(t)
 	addr := r.serveDoH(m)
 	r.autoAnswer(echoAnswer)
-	conns := make([]net.Conn, 0, maxMuxConns)
-	for range maxMuxConns {
+	conns := make([]net.Conn, 0, maxDoHConns)
+	for range maxDoHConns {
 		c, err := net.DialTimeout("tcp4", addr.String(), watchdog)
 		if err != nil {
 			t.Fatal(err)
@@ -844,11 +844,11 @@ func TestDoHConnectionsOverTheCapAreClosedAtAccept(t *testing.T) {
 		t.Cleanup(func() { _ = over.Close() })
 		requireTCPClosed(t, over) // accepted in order: once this one is shut, the first 128 hold their slots
 	}
-	if n := strings.Count(r.logs.joined(), "DoH and DoQ client limit"); n != 1 {
+	if n := strings.Count(r.logs.joined(), "DoH client limit"); n != 1 {
 		t.Fatalf("two connections turned away in one burst must log once, got %d lines: %s", n, r.logs.joined())
 	}
 	_ = conns[7].Close()
-	eventually(t, "the closed connection's slot to be freed", func() bool { return r.g.muxConns.n.Load() == maxMuxConns-1 })
+	eventually(t, "the closed connection's slot to be freed", func() bool { return r.g.dohConns.n.Load() == maxDoHConns-1 })
 	c := newDoHClient(t, addr, m, dohOptions{source: clientAllowed})
 	if resp, _ := c.do(c.get(dnsParam(buildQuery(t, 0, "example.", true)))); resp.StatusCode != 200 {
 		t.Fatalf("a connection that arrives after a slot was freed got status %d", resp.StatusCode)
@@ -857,8 +857,8 @@ func TestDoHConnectionsOverTheCapAreClosedAtAccept(t *testing.T) {
 	for _, c := range conns {
 		_ = c.Close()
 	}
-	eventually(t, "every connection to drain", func() bool { return r.g.muxConns.n.Load() == 0 })
-	if r.g.muxConns.over.Load() {
+	eventually(t, "every connection to drain", func() bool { return r.g.dohConns.n.Load() == 0 })
+	if r.g.dohConns.over.Load() {
 		t.Fatal("the over-limit log latch must reset once the clients have drained")
 	}
 }

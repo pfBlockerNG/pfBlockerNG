@@ -175,16 +175,16 @@ func (g *gateway) admitDoQ(ctx context.Context, info *quic.ClientInfo) (context.
 		return nil, errors.New("client denied by the ACL")
 	}
 	peer := addrPortOf(info.RemoteAddr).Addr()
-	if !g.muxAddrs.take(peer, g.muxPerAddr, "DoH and DoQ connections", g.logf) {
+	if !g.doqAddrs.take(peer, g.doqPerAddr, "DoQ connections", g.logf) {
 		return nil, errors.New("DoQ connection limit of the address reached")
 	}
-	if !g.muxConns.take(g.logf) {
-		g.muxAddrs.release(peer)
+	if !g.doqConns.take(g.logf) {
+		g.doqAddrs.release(peer)
 		return nil, errors.New("DoQ connection limit reached")
 	}
 	context.AfterFunc(ctx, func() {
-		g.muxConns.release()
-		g.muxAddrs.release(peer)
+		g.doqConns.release()
+		g.doqAddrs.release(peer)
 	})
 	return ctx, nil
 }

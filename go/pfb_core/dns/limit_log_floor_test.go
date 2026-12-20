@@ -45,7 +45,8 @@ func TestAnAddressThatDrainsCannotReArmItsLimitLineWithinTheInterval(t *testing.
 		what string
 		l    *addrLimit
 	}{
-		{"UDP queries", &g.udpAddrs}, {"TCP and DoT connections", &g.tcpAddrs}, {"DoH and DoQ connections", &g.muxAddrs},
+		{"UDP queries", &g.udpAddrs}, {"TCP and DoT connections", &g.tcpAddrs},
+		{"DoH connections", &g.dohAddrs}, {"DoQ connections", &g.doqAddrs},
 	} {
 		round := func() {
 			t.Helper()
@@ -83,7 +84,7 @@ func TestClientsThatDrainCannotReArmAConnectionLimitLineWithinTheInterval(t *tes
 		what string
 		l    *connLimit
 		max  int
-	}{{"DoH and DoQ", g.muxConns, maxMuxConns}} {
+	}{{"DoH", g.dohConns, maxDoHConns}, {"DoQ", g.doqConns, maxDoQConns}} {
 		round := func() {
 			t.Helper()
 			for i := range limit.max {

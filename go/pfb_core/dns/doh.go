@@ -24,8 +24,9 @@ import (
 const (
 	dohPath       = "/dns-query"
 	dohMediaType  = "application/dns-message"
-	maxDoHParam   = 87380 // 65535 bytes in unpadded base64url: ceil(65535 * 4 / 3)
-	maxDoHStreams = 32    // concurrent HTTP/2 streams per connection, as DoQ's and a TCP or DoT connection's queries
+	maxDoHParam   = 87380    // 65535 bytes in unpadded base64url: ceil(65535 * 4 / 3)
+	maxDoHStreams = 32       // concurrent HTTP/2 streams per connection, as DoQ's and a TCP or DoT connection's queries
+	maxDoHHeaders = 16 << 10 // request headers: a request keeps them while it waits for a slot; a GET of a larger query has POST
 )
 
 // parseTrusted turns --doh-trusted values into prefixes: a prefix is masked, a bare address is /32 or /128. A value
@@ -78,7 +79,7 @@ func (l *limitedListener) Accept() (net.Conn, error) {
 			_ = conn.Close()
 			continue
 		}
-		if metered && !l.addrs.take(peer, l.perAddr, "DoH and DoQ connections", l.logf) {
+		if metered && !l.addrs.take(peer, l.perAddr, "DoH connections", l.logf) {
 			_ = conn.Close()
 			continue
 		}
@@ -140,7 +141,7 @@ func rawConnInfo(c net.Conn) connInfo {
 // serveDoH answers DoH on ln until stop() or the returned closeNow. Connections: TCP, the cap, PROXY header parsing for
 // trusted peers only (everyone else's bytes are never parsed as one), TLS, HTTP.
 func (g *gateway) serveDoH(ln *net.TCPListener, conf *tls.Config, trusted []netip.Prefix) (closeNow func()) {
-	limited := &limitedListener{Listener: ln, limit: g.muxConns, addrs: &g.muxAddrs, perAddr: g.muxPerAddr, trusted: trusted, acl: g.acl, logf: g.logf}
+	limited := &limitedListener{Listener: ln, limit: g.dohConns, addrs: &g.dohAddrs, perAddr: g.dohPerAddr, trusted: trusted, acl: g.acl, logf: g.logf}
 	proxied := &proxyproto.Listener{
 		Listener:          limited,
 		ReadHeaderTimeout: g.handshake,
@@ -157,6 +158,7 @@ func (g *gateway) serveDoH(ln *net.TCPListener, conf *tls.Config, trusted []neti
 		ReadTimeout:       g.tcpIdle,
 		WriteTimeout:      2*g.timeout + g.grace + g.tcpIdle,
 		IdleTimeout:       g.tcpIdle,
+		MaxHeaderBytes:    maxDoHHeaders,
 		HTTP2:             &http.HTTP2Config{MaxConcurrentStreams: maxDoHStreams},
 		ErrorLog:          log.New(io.Discard, "", 0), // handshake failures of hostile clients are not events
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {

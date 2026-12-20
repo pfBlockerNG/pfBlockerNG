@@ -49,7 +49,7 @@ func TestDoQStalledHandshakeFreesItsConnectionSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = udp.Close() })
-	pc := &stallDoQPackets{PacketConn: udp, admitted: func() bool { return r.g.muxConns.n.Load() > 0 }}
+	pc := &stallDoQPackets{PacketConn: udp, admitted: func() bool { return r.g.doqConns.n.Load() > 0 }}
 	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
 	t.Cleanup(cancel)
 	go func() {
@@ -59,12 +59,12 @@ func TestDoQStalledHandshakeFreesItsConnectionSlot(t *testing.T) {
 		}
 	}()
 
-	eventually(t, "the stalled handshake to take a DoQ connection slot", func() bool { return r.g.muxConns.n.Load() > 0 })
+	eventually(t, "the stalled handshake to take a DoQ connection slot", func() bool { return r.g.doqConns.n.Load() > 0 })
 	// Past the shortened idle timeout, short of quic-go's implicit 5s. A slot still held means the shorten did not apply.
 	deadline := time.Now().Add(2 * time.Second)
-	for r.g.muxConns.n.Load() > 0 {
+	for r.g.doqConns.n.Load() > 0 {
 		if !time.Now().Before(deadline) {
-			t.Fatalf("a handshake that never finishes still holds %d DoQ connection slots past the shortened idle timeout (%s); the implicit 5s timeout would still be holding it", r.g.muxConns.n.Load(), idle)
+			t.Fatalf("a handshake that never finishes still holds %d DoQ connection slots past the shortened idle timeout (%s); the implicit 5s timeout would still be holding it", r.g.doqConns.n.Load(), idle)
 		}
 		time.Sleep(time.Millisecond)
 	}
