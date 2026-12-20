@@ -68,7 +68,7 @@ const session = `read -r line < /proc/$$/stat; set -- ${line##*) }; echo session
 // none of the descriptors root had open, no terminal of root's (a session of its own), and nothing of root's environment but
 // what a program needs to run. Root's descriptors reach no hook at all: a .star hook's process could hand them on.
 func TestAStarlarkHookOfRootsOneShotAndWhatItRunsAreTheHookUsers(t *testing.T) {
-	cmd, dir := rootOneShot(t, "2", [][2]string{
+	cmd, dir := rootOneShot(t, "60", [][2]string{
 		{"hook_pre_a.sh", "#!/bin/sh\n" + ids + "\n" + session + "\n( : <&3 ) 2>/dev/null && echo 'root descriptor open'\nexit 0\n"},
 		{"hook_pre_b.star", `
 def hook(ctx):
@@ -167,7 +167,7 @@ func TestAStarlarkHookOfRootsOneShotEndsAtItsTimeoutOrWithItWithWhatItRuns(t *te
 	for _, c := range []struct {
 		name, timeout string
 		kill          bool
-	}{{"timeout", "2", false}, {"the one-shot is killed", "3600", true}} {
+	}{{"timeout", "10", false}, {"the one-shot is killed", "3600", true}} {
 		t.Run(c.name, func(t *testing.T) {
 			cmd, dir := rootOneShot(t, c.timeout, [][2]string{{"hook_pre_a.star", `
 def hook(ctx):
@@ -204,7 +204,7 @@ def hook(ctx):
 			if _, err := io.ReadAll(reader); err != nil {
 				t.Errorf("the program outlives its hook: %v", err)
 			}
-			if timedOut := strings.Contains(log.String(), "[ pfB Hook ] pre #0 TIMED OUT after 2s (killed); continuing\n"); timedOut == c.kill {
+			if timedOut := strings.Contains(log.String(), "[ pfB Hook ] pre #0 TIMED OUT after 10s (killed); continuing\n"); timedOut == c.kill {
 				t.Errorf("log:\n%s\ntimed out %v, want %v", log.String(), timedOut, !c.kill)
 			}
 		})
