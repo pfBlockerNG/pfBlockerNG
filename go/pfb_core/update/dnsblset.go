@@ -43,7 +43,8 @@ type DNSBLSet struct {
 
 // DNSBLInput is what one Update hands the DNSBL build.
 type DNSBLInput struct {
-	// Settings are the snapshot's projections: feeds/dnsbl, policy/dnsbl, dns and schedule (the Blacklist categories).
+	// Settings are the snapshot's projections: feeds/dnsbl, policy/dnsbl, dns, schedule (the Blacklist categories), and for the Group
+	// Policies policy/clients and extras.
 	Settings map[string]map[string]any
 	Changed  map[string]bool // the DNSBL feeds (their names) the per-feed stage parsed this Update
 }
@@ -116,9 +117,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		if set.PSL, err = os.ReadFile(s.PSL); err != nil {
 			return out, err
 		}
-		set.SafeSearch, ssRefused = dnsbl.SafeSearchTable(s.SafeSearchDir, dnsbl.SafeSearchPolicy{Enable: settingBool(policy, "safeSearch"),
-			YouTube: settingText(policy, "safeSearchYoutube"), DoH: settingBool(policy, "safeSearchDoh"),
-			DoHList: settingItems(policy["safeSearchDohList"], "host")})
+		set.SafeSearch, ssRefused = s.safeSearch(policy)
 		for _, f := range feeds {
 			if !feedstage.ValidName(f.Name) {
 				refused[f.Name] = true // never joined into a path
@@ -200,7 +199,9 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		refusedRegex, heavy := decider.RegexFeedReport(res.Set, settingBool(in.Settings["dns"], "regexCap"))
 		if s.Snapshot != "" {
 			// Core serves the snapshot (#4303): a failed build is reported and keeps the file it had, which Core keeps serving.
-			if err := decider.WriteSnapshot(s.Snapshot, res.Set, in.Settings["dns"], policy); err != nil {
+			base, policies, issues := s.policyLayers(in.Settings, res.Set)
+			out.Issues = append(out.Issues, issues...)
+			if err := decider.WriteSnapshot(s.Snapshot, base, in.Settings["dns"], policy, policies); err != nil {
 				out.Issues = append(out.Issues, apply.Issue{Resource: "dnsbl/snapshot", Stage: "apply", Code: "dnsbl_snapshot_failed",
 					Message: "the DNSBL snapshot is not written, the previous one stays: " + oneLine(err)})
 				refusedRegex, heavy = nil, nil // the previous snapshot is served, not this build

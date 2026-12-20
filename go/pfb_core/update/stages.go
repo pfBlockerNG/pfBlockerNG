@@ -39,7 +39,7 @@ import (
 
 // loopProjections are the projections the loop reads of its snapshot, in clear.
 var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "feeds/geoip", "schedule", "ingest", "policy/ip",
-	"policy/dnsbl", "extras", "hooks", "credentials"}
+	"policy/dnsbl", "policy/clients", "extras", "hooks", "credentials"}
 
 // updaterStateName is the Core Updater's own state in Core's state folder: the feeds earlier Updates left to the apply
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
@@ -359,6 +359,7 @@ func extrasSettings(snap map[string]map[string]any) feedfetch.ExtrasSettings {
 	s := feedfetch.ExtrasSettings{MaxMindAccount: str(x, "maxmindAccount"), MaxMindKey: str(x, "maxmindKey"),
 		MaxMindCSVDisabled: flag(x, "maxmindCsvDisabled"), ASNToken: str(x, "ipinfoToken"), Top1M: flag(snap["policy/dnsbl"], "top1m"),
 		Top1MProvider: str(x, "top1mProvider"), Top1MToken: str(x, "top1mToken"), BlacklistEnabled: flag(sched, "categoryUpdates")}
+	s.Top1M = s.Top1M || slices.ContainsFunc(rows(snap["policy/clients"]["policies"]), func(p map[string]any) bool { return flag(p, "enabled") && flag(p, "top1m") })
 	for _, p := range rows(sched["categoryProviders"]) {
 		s.Providers = append(s.Providers, feedfetch.BlacklistProvider{ID: str(p, "id"), Title: str(p, "title"), Feed: str(p, "feed"),
 			Username: str(p, "username"), Password: str(p, "password"), Selected: flag(p, "selected"), Categories: str(p, "categories")})
@@ -430,10 +431,10 @@ func (u *updater) extrasStage() error {
 // top1mWhitelist builds pfbalexawhitelist.txt from top-1m.csv before each DNSBL build that reads it (TOP1M on), as the
 // former PHP pass did (#4522); a build that fails keeps the previous whitelist.
 func (u *updater) top1mWhitelist() {
-	if !u.extras.Settings.Top1M {
+	p := u.snap["policy/dnsbl"]
+	if !flag(p, "top1m") {
 		return
 	}
-	p := u.snap["policy/dnsbl"]
 	res := feedfetch.Top1MWhitelist(feedfetch.Top1MWhitelistConfig{DBDir: u.loop.DBDir, Provider: u.extras.Settings.Top1MProvider,
 		Inclusions: settingItems(p["top1mInclusions"], "tld"), Count: num(p, "top1mCount")})
 	if !res.Published {

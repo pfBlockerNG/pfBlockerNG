@@ -2203,3 +2203,19 @@ if (!class_exists('Form_Input', FALSE)) {
 		}
 	}
 }
+
+// Stand-ins for the functions of pfSense that expand a firewall alias.
+
+if (!function_exists('alias_make_table')) {
+	/** pfSense's util.inc: fills $aliastable, which the expansion reads. */
+	function alias_make_table() { $GLOBALS['aliastable'] = array_column($GLOBALS['config']['aliases']['alias'] ?? [], 'address', 'name'); }
+}
+if (!function_exists('filter_expand_alias_array')) {
+	/** pfSense's filter.inc: the members, those of nested aliases too, and one empty string when a host name is among them, or nothing is. */
+	function filter_expand_alias_array($name) {
+		if (($GLOBALS['pfb_test_expand_throws'] ?? FALSE) === TRUE) {
+			throw new RuntimeException('no expansion');
+		}
+		return isset($GLOBALS['aliastable'][$name]) ? ($GLOBALS['pfb_test_expanded'][$name] ?? ['']) : ['no alias table'];
+	}
+}

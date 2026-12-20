@@ -114,7 +114,7 @@ func TestAFailedPlatformReadIsTriedAgain(t *testing.T) {
 	defer func(d time.Duration) { dnsPlatformRetry = d }(dnsPlatformRetry)
 	dnsPlatformRetry = time.Millisecond
 	p := &countingPlatform{}
-	h := newPfbDNS(context.Background(), dns.Paths{}, t.TempDir(), p, nil, nil, nil, nil, nil, log.New(io.Discard, "", 0))
+	h := newPfbDNS(context.Background(), dns.Paths{}, t.TempDir(), p, nil, nil, nil, nil, nil, nil, log.New(io.Discard, "", 0))
 	defer h.stop()
 	waitFor(t, func() bool { return p.reads.Load() >= 3 })
 }
@@ -164,7 +164,7 @@ func TestFailedPlatformReadsKeepOneRetry(t *testing.T) {
 	defer func(d time.Duration) { dnsPlatformRetry = d }(dnsPlatformRetry)
 	dnsPlatformRetry = 20 * time.Millisecond
 	p := &countingPlatform{}
-	h := newPfbDNS(context.Background(), dns.Paths{}, t.TempDir(), p, nil, nil, nil, nil, nil, log.New(io.Discard, "", 0))
+	h := newPfbDNS(context.Background(), dns.Paths{}, t.TempDir(), p, nil, nil, nil, nil, nil, nil, log.New(io.Discard, "", 0))
 	defer h.stop()
 	for range 10 {
 		before := p.reads.Load()

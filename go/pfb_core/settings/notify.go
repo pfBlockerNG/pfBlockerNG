@@ -3,7 +3,11 @@ package settings
 import (
 	"context"
 	"slices"
+	"time"
 )
+
+// notifyWait bounds one call of the platform's notifier.
+const notifyWait = 20 * time.Second
 
 // Notifier is a platform's notification driver: how Core tells the user what it works around. Notify gets every fault that
 // stands now (none: nothing does), one line of text each; the driver shows the user what is new and withdraws what is gone.
@@ -28,15 +32,28 @@ func LoadOn(p Platform, schema Schema) (*Store, error) {
 	return s, nil
 }
 
-// notify hands the notifier the faults of a load when they differ from the last it took; a call it fails is made again by
-// the next load.
-func (s *Store) notify(ctx context.Context, faults []string) {
+// Report replaces the faults the host finds in settings that load (#1621), as a reference to what the platform does not have. The next
+// Notify tells them.
+func (s *Store) Report(faults []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reported = faults
+}
+
+// Notify hands the notifier the faults of the last load and the reported ones when they differ from the last it took; a call it
+// fails is made again by the next load or report.
+func (s *Store) Notify(ctx context.Context) {
 	if s.notifier == nil {
 		return
 	}
+	s.nmu.Lock()
+	defer s.nmu.Unlock()
 	s.mu.Lock()
+	faults := slices.Concat(s.faults, s.reported)
 	same := slices.Equal(*s.notified, faults)
 	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, notifyWait) // from its turn on: the notice before it may have taken as long
+	defer cancel()
 	if same || s.notifier.Notify(ctx, faults) != nil {
 		return
 	}

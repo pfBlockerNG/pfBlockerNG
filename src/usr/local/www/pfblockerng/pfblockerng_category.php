@@ -193,7 +193,12 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 				} elseif (pfb_filter($_POST['aliasname'] ?? '', PFB_FILTER_WORD, 'Category') !== $name) {
 					// issue #3945: the row index alone can be another group by now (the one the page showed was deleted since)
 					$savemsg = 'The group was not deleted: it was changed by another save. Reload the page and try again.';
+				} elseif ($gtype == 'dnsbl' && ($pfb_in_policy = pfb_policy_dnsbl_group_refusal($name)) !== NULL) {	// issue #1621
+					$savemsg = $pfb_in_policy;
 				} else {
+					if ($gtype == 'dnsbl') {
+						pfb_policy_dnsbl_group_removed($name);
+					}
 					if (isset($rowdata_path)) {
 						unset($rowdata[$rowid]);
 						config_set_path($rowdata_path, array_values($rowdata));
@@ -303,6 +308,9 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 									case 'action':
 										if (!pfb_group_action_valid($value, $gtype)) {
 											$input_errors[] = "Failed Action: " . htmlspecialchars($value);
+										} elseif ($gtype === 'dnsbl' && $value !== 'unbound' && ($rowdata[$rowid]['action'] ?? '') === 'unbound'
+										    && ($pfb_in_policy = pfb_policy_dnsbl_group_refusal((string) ($rowdata[$rowid]['aliasname'] ?? ''))) !== NULL) {	// issue #1621
+											$input_errors[] = htmlspecialchars($pfb_in_policy, ENT_NOQUOTES);
 										}
 										break;
 									case 'cron':

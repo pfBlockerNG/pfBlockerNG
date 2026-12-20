@@ -37,9 +37,33 @@ func Fail(err error) Section { return Section{State: Failed, Reason: err.Error()
 
 // Document is one platform document.
 type Document struct {
-	Version  int      `json:"version"`
-	DNS      DNS      `json:"dns"`
-	Firewall Firewall `json:"firewall"`
+	Version   int       `json:"version"`
+	DNS       DNS       `json:"dns"`
+	Firewall  Firewall  `json:"firewall"`
+	Aliases   Aliases   `json:"aliases"`
+	Schedules Schedules `json:"schedules"`
+}
+
+// Aliases are the platform's address aliases that a User Group may point at (#1621), by name: each one's current members, whether
+// or not a stored User Group names it: the policies served are those of the last Update. Absent: the platform has no aliases.
+type Aliases struct {
+	Section
+	Aliases map[string][]netip.Prefix `json:"aliases,omitempty"`
+}
+
+// Schedules are the Schedules a Group Policy may point at (#1621), by name. Absent: the platform has no Schedules.
+type Schedules struct {
+	Section
+	Schedules map[string][]ScheduleRange `json:"schedules,omitempty"`
+}
+
+// ScheduleRange is one time range of a Schedule, as pfSense stores it: comma-separated months (1 to 12), days of the month
+// and weekdays (1 Monday to 7 Sunday), and "H:MM-H:MM". A list or the hours left empty allow every value.
+type ScheduleRange struct {
+	Month    string `json:"month,omitempty"`
+	Day      string `json:"day,omitempty"`
+	Position string `json:"position,omitempty"`
+	Hour     string `json:"hour,omitempty"`
 }
 
 // Firewall is what the platform calls the things a firewall event (go/internal/firewall) names (#4724).
@@ -201,7 +225,8 @@ func Decode(raw []byte) (Document, error) {
 	if d.Version != Version {
 		return Document{}, fmt.Errorf("the platform document's version is %d, not %d", d.Version, Version)
 	}
-	for _, s := range append(d.DNS.Sections(), Named{"firewall", false, &d.Firewall.Section}) {
+	for _, s := range append(d.DNS.Sections(), Named{"firewall", false, &d.Firewall.Section}, Named{"aliases", false, &d.Aliases.Section},
+		Named{"schedules", false, &d.Schedules.Section}) {
 		switch s.State {
 		case "", Loaded, Absent, Failed:
 		default:
@@ -220,6 +245,8 @@ func Decode(raw []byte) (Document, error) {
 	loadedOnly(&d.DNS.DHCP.Leases.V4)
 	loadedOnly(&d.DNS.DHCP.Leases.V6)
 	loadedOnly(&d.Firewall)
+	loadedOnly(&d.Aliases)
+	loadedOnly(&d.Schedules)
 	for _, r := range d.DNS.ACLs.Rows {
 		if !r.Netblock.IsValid() {
 			return Document{}, fmt.Errorf("the platform document's acls section has a row without a netblock")

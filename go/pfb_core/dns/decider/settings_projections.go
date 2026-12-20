@@ -113,7 +113,8 @@ func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, statsDi
 		set.noAAAADB = true
 		for _, domain := range domains {
 			name, wildcard := strings.CutPrefix(domain, ".")
-			tables.noAAAADB[name] = wildcard
+			name = strings.TrimRight(name, ".") // a domain with and without its dot can both be there: the wildcard covers either
+			tables.noAAAADB[name] = wildcard || tables.noAAAADB[name]
 		}
 	}
 	bypass := d.list("groupPolicyBypassList", "cidr")

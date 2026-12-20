@@ -1,0 +1,503 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+)
+
+// clientsPlatform is the file platform with a neighbour table.
+type clientsPlatform struct {
+	fileDNS
+	macs map[netip.Addr]string
+}
+
+func (p clientsPlatform) Neighbours(context.Context) (map[netip.Addr]string, error) {
+	return p.macs, nil
+}
+
+// noticed keeps the faults the store told its notifier last.
+type noticed struct {
+	mu   sync.Mutex
+	last []string
+	hold atomic.Pointer[chan struct{}] // a notifier that hangs until it is closed
+}
+
+func (n *noticed) Notify(ctx context.Context, faults []string) error {
+	if hold := n.hold.Load(); hold != nil {
+		select {
+		case <-*hold:
+		case <-ctx.Done():
+		}
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.last = faults
+	return nil
+}
+
+func (n *noticed) text() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return strings.Join(n.last, "\n")
+}
+
+// clientsRig is pfB-DNS's host with one policy for the group Kids (the alias Consoles and a User known by a MAC address) in the
+// Schedule Work, and one for the group LAN.
+type clientsRig struct {
+	t       *testing.T
+	h       *pfbDNS
+	store   *settings.Store
+	state   string
+	notices noticed
+	log     syncBuffer
+	zone    atomic.Pointer[time.Location]
+}
+
+var (
+	workRanges = map[string][]platform.ScheduleRange{"Work": {{Hour: "9:00-17:00"}}}
+	consoles   = map[string][]netip.Prefix{"Consoles": {netip.MustParsePrefix("203.0.113.8/30")}}
+	console    = netip.MustParseAddr("203.0.113.9")
+	lan        = netip.MustParseAddr("198.51.100.5")
+	working    = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	evening    = time.Date(2026, 12, 18, 20, 0, 0, 0, time.UTC)
+)
+
+const clientPolicies = `{"policy/clients":{"users":[{"name":"Kid","identifiers":[{"identifier":"02:00:00:00:00:01"}]}],
+ "userGroups":[{"id":"g.kids","name":"Kids","users":[{"user":"Kid"}],"networks":[],"aliases":[{"alias":"Consoles"}]},
+  {"id":"g.lan","name":"LAN","users":[],"networks":[{"network":"198.51.100.0/24"}],"aliases":[]}],
+ "policies":[{"id":"p.kids","name":"Kids at work","enabled":true,"userGroups":[{"group":"g.kids"}],"schedule":"Work","deny":[{"domain":"bad.example"}]},
+  {"id":"p.lan","name":"LAN always","enabled":true,"userGroups":[{"group":"g.lan"}],"schedule":"","deny":[{"domain":"bad.example"}]}]}}`
+
+func loadedAliases(m map[string][]netip.Prefix) platform.Aliases {
+	return platform.Aliases{Section: platform.Section{State: platform.Loaded}, Aliases: m}
+}
+
+func loadedSchedules(m map[string][]platform.ScheduleRange) platform.Schedules {
+	return platform.Schedules{Section: platform.Section{State: platform.Loaded}, Schedules: m}
+}
+
+func newClientsRig(t *testing.T, a platform.Aliases, s platform.Schedules) *clientsRig {
+	t.Helper()
+	r := &clientsRig{t: t, state: scratchDir(t)}
+	storeOwnSettings(t, r.state, 1, nil)
+	storeOwnPlatform(t, r.state, freeDNSPort(t), "127.0.0.1:53")
+	r.document(a, s)
+	var err error
+	r.store, err = settings.LoadOn(settings.Platform{Settings: settings.NewFileBackend(r.state), Notifier: &r.notices}, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := log.New(&r.log, "", 0)
+	p := clientsPlatform{fileDNS{dir: r.state, logger: logger}, map[netip.Addr]string{otherAddr: "02:00:00:00:00:01"}}
+	r.zone.Store(time.UTC)
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("pfB-DNS's log:\n%s", r.log.String())
+		}
+	})
+	r.h = newPfbDNS(t.Context(), dns.Paths{StatsDir: r.state, LogDir: r.state}, r.state, p,
+		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, r.store, nil, nil, nil, r.zone.Load, logger)
+	t.Cleanup(r.h.stop)
+	waitFor(t, func() bool { return r.h.clients.Load() != nil })
+	return r
+}
+
+// document puts a and s in the platform document.
+func (r *clientsRig) document(a platform.Aliases, s platform.Schedules) {
+	r.t.Helper()
+	file := filepath.Join(r.state, "dns_platform.json")
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var d platform.Document
+	if err := json.Unmarshal(raw, &d); err != nil {
+		r.t.Fatal(err)
+	}
+	d.Aliases, d.Schedules = a, s
+	if raw, err = json.Marshal(d); err != nil {
+		r.t.Fatal(err)
+	}
+	replaceFile(r.t, file, string(raw), 0o600)
+}
+
+func (r *clientsRig) save(change string) error {
+	r.t.Helper()
+	var changes map[string]map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(change), &changes); err != nil {
+		r.t.Fatal(err)
+	}
+	snap, err := r.store.Get(nil)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	_, err = r.store.Save(r.t.Context(), snap.Revision, changes)
+	return err
+}
+
+// update does what an Update leaves of the settings saved until now: the snapshot file, and Core told of it.
+func (r *clientsRig) update() {
+	r.t.Helper()
+	config := settings.ClientPolicies(r.h.projection("policy/clients"))
+	config.DNSBLGroups = settings.DNSBLGroups(r.h.projection("feeds/dnsbl"), r.h.projection("schedule"))
+	clients, err := json.Marshal(config)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	dnsValues, policy := r.h.dnsSettings()
+	if err := decider.WriteSnapshot(filepath.Join(r.state, snapshotFile), blockingSet("blocked.example"), dnsValues, policy, decider.Policies{Clients: clients}); err != nil {
+		r.t.Fatal(err)
+	}
+	r.h.reload()
+}
+
+// stays is becomes for policies that a save must not have changed: it looks again once Core has served the settings saved.
+func (r *clientsRig) stays(addr netip.Addr, now time.Time, want ...string) {
+	r.t.Helper()
+	for range 2 { // a compile that began before the save may still end
+		before := r.h.clients.Load()
+		r.h.platformChanged()
+		waitFor(r.t, func() bool { return r.h.clients.Load() != before })
+	}
+	if got := r.h.client(r.t.Context(), addr, now).Policies; !slices.Equal(got, append(want, clientpolicy.Baseline)) {
+		r.t.Errorf("before the Update the policies are %v, want %v as they were", got, want)
+	}
+}
+
+// becomes waits until the policies of addr at now are want, Baseline aside.
+func (r *clientsRig) becomes(addr netip.Addr, now time.Time, want ...string) {
+	r.t.Helper()
+	want = append(want, clientpolicy.Baseline)
+	waitFor(r.t, func() bool { return slices.Equal(r.h.client(r.t.Context(), addr, now).Policies, want) })
+}
+
+// Scenario (#1621): whatever a save changes of the policies waits for the next Update, in both directions: a policy switched on or off, one
+// deleted, and who is in a group.
+func TestASavedPolicyChangeWaitsForTheUpdate(t *testing.T) {
+	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
+	off := strings.ReplaceAll(clientPolicies, `"enabled":true`, `"enabled":false`)
+	moved := strings.Replace(clientPolicies, "198.51.100.0/24", "192.0.2.0/24", 1)
+	var was []string
+	for _, c := range []struct {
+		why, change string
+		becomes     []string
+	}{
+		{"switched on", clientPolicies, []string{"p.lan"}}, {"switched off", off, nil}, {"on again", clientPolicies, []string{"p.lan"}},
+		{"the group changed", moved, nil}, {"and back", clientPolicies, []string{"p.lan"}}, {"deleted", `{"policy/clients":{"policies":[]}}`, nil},
+	} {
+		t.Log(c.why)
+		if err := r.save(c.change); err != nil {
+			t.Fatal(err)
+		}
+		r.stays(lan, working, was...)
+		r.update()
+		r.becomes(lan, working, c.becomes...)
+		was = c.becomes
+	}
+}
+
+// Scenario (#1621): a policy applies by the alias's members, by the MAC address the platform gives for a client's address, and in its
+// Schedule; and an edit on the platform takes effect as soon as Core is told, without an Update.
+func TestClientsGetTheirPoliciesFromTheSettingsAndThePlatform(t *testing.T) {
+	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
+	r.becomes(console, working)
+	if err := r.save(clientPolicies); err != nil {
+		t.Fatal(err)
+	}
+	r.update()
+	r.becomes(console, working, "p.kids")
+	r.becomes(console, evening)
+	r.becomes(lan, evening, "p.lan")
+	if got, want := r.h.client(t.Context(), otherAddr, working), (clientpolicy.Client{User: "Kid", Groups: []string{"g.kids"},
+		Policies: []string{"p.kids", clientpolicy.Baseline}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("the client known by its MAC address = %+v, want %+v", got, want)
+	}
+	r.document(loadedAliases(map[string][]netip.Prefix{"Consoles": {netip.PrefixFrom(lan, 32)}}),
+		loadedSchedules(map[string][]platform.ScheduleRange{"Work": {{Hour: "19:00-21:00"}}}))
+	r.h.platformChanged()
+	r.becomes(lan, evening, "p.kids", "p.lan")
+	r.becomes(console, evening)
+	if text := r.notices.text(); text != "" {
+		t.Errorf("a notice with nothing wrong: %s", text)
+	}
+}
+
+// Scenario (#1621): a deleted alias or Schedule ends its policy and tells the administrator, and one that comes back ends both. A
+// platform that cannot read them now changes nothing.
+func TestADeletedReferenceEndsThePolicyWithANotice(t *testing.T) {
+	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
+	if err := r.save(clientPolicies); err != nil {
+		t.Fatal(err)
+	}
+	r.update()
+	r.becomes(console, working, "p.kids")
+
+	failed := platform.Fail(os.ErrDeadlineExceeded)
+	r.document(platform.Aliases{Section: failed}, platform.Schedules{Section: failed})
+	r.h.platformChanged()
+	waitFor(t, func() bool { return strings.Contains(r.log.String(), "cannot give aliases") })
+	r.becomes(console, working, "p.kids")
+	// an Update meanwhile applies, by what the platform gave last
+	if err := r.save(strings.Replace(clientPolicies, "198.51.100.0/24", "192.0.2.0/24", 1)); err != nil {
+		t.Fatal(err)
+	}
+	r.update()
+	r.becomes(lan, working)
+	r.becomes(console, working, "p.kids")
+	if err := r.save(clientPolicies); err != nil {
+		t.Fatal(err)
+	}
+	r.update()
+	r.becomes(lan, working, "p.lan")
+
+	for _, c := range []struct {
+		a    platform.Aliases
+		s    platform.Schedules
+		name string
+	}{{loadedAliases(nil), loadedSchedules(workRanges), `"Consoles"`}, {loadedAliases(consoles), loadedSchedules(nil), `"Work"`}} {
+		r.document(c.a, c.s)
+		r.h.platformChanged()
+		r.becomes(console, working)
+		waitFor(t, func() bool {
+			text := r.notices.text()
+			return strings.Contains(text, `"Kids at work"`) && strings.Contains(text, c.name)
+		})
+		r.document(loadedAliases(consoles), loadedSchedules(workRanges))
+		r.h.platformChanged()
+		r.becomes(console, working, "p.kids")
+		waitFor(t, func() bool { return r.notices.text() == "" })
+	}
+
+	// a policy that is off does not apply anyway: nobody is told
+	if err := r.save(strings.Replace(clientPolicies, `"enabled":true`, `"enabled":false`, 1)); err != nil {
+		t.Fatal(err)
+	}
+	r.update()
+	r.document(loadedAliases(nil), loadedSchedules(nil))
+	for range 2 { // the notice goes out after the policies: the second change comes after the first's
+		before := r.h.clients.Load()
+		r.h.platformChanged()
+		waitFor(t, func() bool { return r.h.clients.Load() != before })
+	}
+	r.becomes(lan, working, "p.lan")
+	if text := r.notices.text(); text != "" {
+		t.Errorf("a notice of a policy that is off: %s", text)
+	}
+}
+
+// Scenario (#1621): a platform whose aliases and Schedules are named by IDs gives each a label, and the notice of one that is gone says
+// the label alone, as the administrator knows no ID.
+func TestANoticeSaysTheLabelOfAnID(t *testing.T) {
+	r := newClientsRig(t, loadedAliases(nil), loadedSchedules(nil))
+	labelled := strings.NewReplacer(`{"alias":"Consoles"}`, `{"alias":"alias-7f3a","label":"Game consoles"}`,
+		`"schedule":"Work"`, `"schedule":"sched-91bc","scheduleLabel":"Office hours"`).Replace(clientPolicies)
+	if err := r.save(labelled); err != nil {
+		t.Fatal(err)
+	}
+	r.update()
+	waitFor(t, func() bool {
+		text := r.notices.text()
+		return strings.Contains(text, `"Game consoles"`) && strings.Contains(text, `"Office hours"`)
+	})
+	if text := r.notices.text(); strings.Contains(text, "alias-7f3a") || strings.Contains(text, "sched-91bc") {
+		t.Errorf("the notice names an ID: %s", text)
+	}
+}
+
+// Scenario (#1621): a platform without aliases or Schedules refuses a save that points at one.
+func TestAPlatformWithoutAliasesRefusesTheSave(t *testing.T) {
+	r := newClientsRig(t, platform.Aliases{}, loadedSchedules(workRanges))
+	if err := r.save(clientPolicies); err == nil || !strings.Contains(err.Error(), "policy/clients.userGroups[0].aliases[0].alias") {
+		t.Errorf("a group that points at an alias = %v, want it refused", err)
+	}
+	if err := r.save(strings.Replace(clientPolicies, `{"alias":"Consoles"}`, "", 1)); err != nil {
+		t.Errorf("without the alias = %v, want it saved", err)
+	}
+}
+
+// Scenario (#1621): a save that adds a reference to what the platform does not have is refused; an edit of the policy beside one whose
+// Schedule was deleted since is not, and neither is a page's dry run of what the platform stores.
+func TestASaveThatAddsAMissingReferenceIsRefused(t *testing.T) {
+	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
+	for field, change := range map[string]string{
+		"policy/clients.policies[0].schedule":           strings.Replace(clientPolicies, `"Work"`, `"Wrok"`, 1),
+		"policy/clients.userGroups[0].aliases[0].alias": strings.Replace(clientPolicies, `"Consoles"`, `"Console"`, 1),
+	} {
+		if err := r.save(change); err == nil || !strings.Contains(err.Error(), field) {
+			t.Errorf("save = %v, want %s refused", err, field)
+		}
+		var changes map[string]map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(change), &changes); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.store.Validate(changes); err != nil {
+			t.Errorf("the dry run = %v", err)
+		}
+	}
+	if err := r.save(clientPolicies); err != nil {
+		t.Fatal(err)
+	}
+	r.document(loadedAliases(consoles), loadedSchedules(nil))
+	before := r.h.held.Load()
+	r.h.platformChanged()
+	waitFor(t, func() bool { return r.h.held.Load() != before })
+	if err := r.save(strings.Replace(clientPolicies, "LAN always", "LAN", 1)); err != nil {
+		t.Errorf("an edit beside the missing Schedule = %v", err)
+	}
+}
+
+// Scenario (#1621, #4986): in crash-loop safe mode no bouncer answers FilterReloaded, and the time zone is still read again.
+func TestAFilterReloadHasTheZoneReadAgainWithoutTheBouncer(t *testing.T) {
+	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
+	if err := r.save(clientPolicies); err != nil {
+		t.Fatal(err)
+	}
+	r.update()
+	r.becomes(console, working, "p.kids")
+	r.zone.Store(time.FixedZone("east", 8*3600))
+	methods := map[string]method{"SettingsChanged": {}, "SetTemporaryUnlocks": {}}
+	r.h.wrap(methods)
+	if methods["FilterReloaded"].call == nil {
+		t.Fatal("FilterReloaded is not served")
+	}
+	if _, err := methods["FilterReloaded"].call(t.Context(), []byte(`{}`)); err != nil {
+		t.Errorf("FilterReloaded = %v", err)
+	}
+	r.becomes(console, working) // 20:00 there
+}
+
+// Scenario (#1621): pfSense reloads its filter once its time zone changed, and Core then reads the Schedules in the new one.
+func TestAFilterReloadHasTheZoneReadAgain(t *testing.T) {
+	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
+	if err := r.save(clientPolicies); err != nil {
+		t.Fatal(err)
+	}
+	r.update()
+	r.becomes(console, working, "p.kids")
+	r.zone.Store(time.FixedZone("east", 8*3600))
+	methods := map[string]method{"SettingsChanged": {}, "SetTemporaryUnlocks": {}}
+	bouncer := false
+	methods["FilterReloaded"] = method{call: func(context.Context, []byte) (any, error) { bouncer = true; return struct{}{}, nil }}
+	r.h.wrap(methods)
+	if _, err := methods["FilterReloaded"].call(t.Context(), []byte(`{}`)); err != nil || !bouncer {
+		t.Errorf("FilterReloaded = %v, the bouncer told %v", err, bouncer)
+	}
+	r.becomes(console, working) // 20:00 there
+}
+
+// Scenario (#1621): while pfB-DNS cannot start on a new port nothing serves, which says nothing of the policies: they stay, and so does the
+// notice of one that does not apply.
+func TestARestartLeavesThePoliciesAndTheirNotice(t *testing.T) {
+	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
+	if err := r.save(clientPolicies); err != nil {
+		t.Fatal(err)
+	}
+	r.update()
+	r.becomes(console, working, "p.kids")
+	r.document(loadedAliases(nil), loadedSchedules(workRanges))
+	r.h.platformChanged()
+	waitFor(t, func() bool { return strings.Contains(r.notices.text(), `"Consoles"`) })
+	busy, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	if six, err := net.Listen("tcp6", fmt.Sprintf("[::1]:%d", busy.Addr().(*net.TCPAddr).Port)); err == nil {
+		defer six.Close()
+	}
+	storeOwnPlatform(t, r.state, busy.Addr().(*net.TCPAddr).Port, "127.0.0.1:53")
+	r.document(loadedAliases(nil), loadedSchedules(workRanges))
+	r.h.platformChanged()
+	waitFor(t, func() bool { st, err := r.h.gateway.Status(); return err == nil && st.Outcome.State == "failed" })
+	before := r.h.held.Load()
+	r.h.platformChanged()
+	waitFor(t, func() bool { return r.h.held.Load() != before })
+	r.h.compileClients()
+	if got := r.h.client(t.Context(), lan, working).Policies; !slices.Contains(got, "p.lan") {
+		t.Errorf("the policies of a LAN client are %v", got)
+	}
+	if text := r.notices.text(); !strings.Contains(text, `"Consoles"`) {
+		t.Errorf("the notice is gone: %q", text)
+	}
+}
+
+// Scenario (#1621): a DNSBL group that a policy uses goes behind Core's back, as when a configuration is restored: the policy ends, and
+// the notice names both.
+func TestAMissingDNSBLGroupEndsThePolicyWithANotice(t *testing.T) {
+	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
+	policies := strings.Replace(clientPolicies, `"deny":[{"domain":"bad.example"}]}]`, `"dnsblGroups":[{"group":"Ads"}]}]`, 1)
+	if err := r.save(strings.Replace(policies, "{", `{"feeds/dnsbl":{"groups":[{"name":"Ads","action":"unbound"}]},`, 1)); err != nil {
+		t.Fatal(err)
+	}
+	r.update()
+	r.becomes(lan, working, "p.lan")
+	unchecked := settings.Production()
+	unchecked.Check = nil
+	behind, err := settings.Open(r.state, unchecked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := behind.Get(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := behind.Save(t.Context(), snap.Revision, map[string]map[string]json.RawMessage{"feeds/dnsbl": {"groups": json.RawMessage("[]")}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.store.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r.update()
+	r.becomes(lan, working)
+	r.becomes(console, working, "p.kids")
+	waitFor(t, func() bool {
+		text := r.notices.text()
+		return strings.Contains(text, `"LAN always"`) && strings.Contains(text, `"Ads"`)
+	})
+}
+
+// Scenario (#1621): a platform whose notifier hangs holds nothing else up, and is told the latest once it answers.
+func TestANotifierThatHangsHoldsNothingUp(t *testing.T) {
+	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
+	if err := r.save(clientPolicies); err != nil {
+		t.Fatal(err)
+	}
+	r.update()
+	r.becomes(console, working, "p.kids")
+	hold := make(chan struct{})
+	r.notices.hold.Store(&hold)
+	began := time.Now()
+	for _, missing := range []bool{true, false, true} {
+		a, want := loadedAliases(consoles), []string{"p.kids"}
+		if missing {
+			a, want = loadedAliases(nil), nil
+		}
+		r.document(a, loadedSchedules(workRanges))
+		r.h.platformChanged()
+		r.becomes(console, working, want...)
+	}
+	if took := time.Since(began); took > 10*time.Second {
+		t.Errorf("three changes of the platform took %v", took)
+	}
+	close(hold)
+	waitFor(t, func() bool { return strings.Contains(r.notices.text(), `"Consoles"`) })
+}

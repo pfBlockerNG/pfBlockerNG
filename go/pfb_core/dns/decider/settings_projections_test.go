@@ -103,7 +103,7 @@ func TestTheProjectionsValuesReachTheirSettings(t *testing.T) {
 func TestTheProjectionsListsFillTheirTablesWhileTheirSwitchIsOn(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		set, tables := readProjections(t, func(dns, policy map[string]any) {
-			dns["noAaaa"], dns["noAaaaList"] = on, items("domain", "exact.example", ".wild.example")
+			dns["noAaaa"], dns["noAaaaList"] = on, items("domain", "exact.example.", ".wild.example", "wild.example.")
 			dns["groupPolicy"], dns["groupPolicyBypassList"] = on, items("cidr", "192.0.2.7", "198.51.100.0/24", "2001:db8::/32")
 			policy["regex"], policy["regexList"] = on, items("pattern", "# a comment", `^ads%[0-9]+\.# My ads`, `^x=;y$`)
 		})

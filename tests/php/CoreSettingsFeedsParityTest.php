@@ -207,6 +207,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 		$settings['extras'] = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_extras_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 		$settings['hooks'] = ['rows' => []];
 		$settings['credentials'] = ['sets' => []];
+		$settings['policy/clients'] = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_policy_clients_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 
 		$refusal = pfb_core_settings_request_refusal(['version' => 1, 'op' => 'write', 'expectedRevision' => 1, 'settings' => $settings]);
 

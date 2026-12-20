@@ -2,6 +2,7 @@ package feedfetch
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -40,12 +41,6 @@ func Top1MWhitelist(cfg Top1MWhitelistConfig) Top1MWhitelistResult {
 		return Top1MWhitelistResult{Reason: "no TLD inclusions"}
 	}
 	defer os.Remove(filepath.Join(cfg.DBDir, "top-1m.update"))
-	include := map[string]bool{}
-	for _, tld := range cfg.Inclusions {
-		include[tld] = true
-	}
-	p := top1mProviderOf(cfg.Provider)
-
 	src, err := os.Open(filepath.Join(cfg.DBDir, "top-1m.csv"))
 	if err != nil {
 		return Top1MWhitelistResult{Reason: "top-1m.csv not found"}
@@ -61,28 +56,11 @@ func Top1MWhitelist(cfg Top1MWhitelistConfig) Top1MWhitelistResult {
 
 	var res Top1MWhitelistResult
 	var werr, rerr error
-	rd := bufio.NewReader(top1mWhitelistReader(src))
-	header := p.header
-	for res.Found < cfg.Count && werr == nil {
-		line, err := rd.ReadString('\n')
-		if line != "" {
-			if header {
-				header = false
-			} else if domain, ok := top1mRow(line, p); ok {
-				res.Parsed++
-				if include[domain[strings.LastIndexByte(domain, '.')+1:]] {
-					res.Found++
-					_, werr = out.WriteString(strings.TrimPrefix(domain, "www.") + "\n")
-				}
-			}
-		}
-		if err != nil {
-			if err != io.EOF {
-				rerr = err
-			}
-			break
-		}
-	}
+	res.Parsed, rerr = top1mDomains(cfg, src, func(domain string) bool {
+		res.Found++
+		_, werr = out.WriteString(domain + "\n")
+		return werr == nil
+	})
 	if werr == nil {
 		werr = out.Flush()
 	}
@@ -102,4 +80,55 @@ func Top1MWhitelist(cfg Top1MWhitelistConfig) Top1MWhitelistResult {
 		res.Published = true
 	}
 	return res
+}
+
+// Top1MDomains is the list Top1MWhitelist would write for cfg, without writing it.
+func Top1MDomains(cfg Top1MWhitelistConfig) (domains []string, err error) {
+	src, err := os.Open(filepath.Join(cfg.DBDir, "top-1m.csv"))
+	if err != nil {
+		return nil, errors.New("top-1m.csv not found")
+	}
+	defer src.Close()
+	parsed, err := top1mDomains(cfg, src, func(domain string) bool { domains = append(domains, domain); return true })
+	if err != nil {
+		return domains, errors.New("could not read top-1m.csv")
+	}
+	if parsed == 0 {
+		return nil, errors.New("top-1m.csv holds no valid row")
+	}
+	return domains, nil
+}
+
+// top1mDomains hands yield each domain of cfg's list, read from src, until it answers false, and answers the count of valid rows read.
+func top1mDomains(cfg Top1MWhitelistConfig, src *os.File, yield func(string) bool) (parsed int, err error) {
+	include := map[string]bool{}
+	for _, tld := range cfg.Inclusions {
+		include[tld] = true
+	}
+	p := top1mProviderOf(cfg.Provider)
+	rd := bufio.NewReader(top1mWhitelistReader(src))
+	header := p.header
+	for found := 0; found < cfg.Count; {
+		line, err := rd.ReadString('\n')
+		if line != "" {
+			if header {
+				header = false
+			} else if domain, ok := top1mRow(line, p); ok {
+				parsed++
+				if include[domain[strings.LastIndexByte(domain, '.')+1:]] {
+					found++
+					if !yield(strings.TrimPrefix(domain, "www.")) {
+						return parsed, nil
+					}
+				}
+			}
+		}
+		if err == io.EOF {
+			return parsed, nil
+		}
+		if err != nil {
+			return parsed, err
+		}
+	}
+	return parsed, nil
 }

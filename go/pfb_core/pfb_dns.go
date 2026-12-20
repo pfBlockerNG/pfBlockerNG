@@ -42,6 +42,8 @@ const snapshotFile = "dnsbl.snapshot"
 type dnsPlatform interface {
 	Platform(ctx context.Context) (json.RawMessage, error)
 	Notice(ctx context.Context, text string) error
+	// Neighbours is which MAC address holds each client address now (#1621)
+	Neighbours(ctx context.Context) (map[netip.Addr]string, error)
 }
 
 // dnsPlatformWait bounds a read of the platform document, the driver's first pass over the platform included; a read that fails
@@ -63,6 +65,7 @@ type pfbDNS struct {
 	rows     func(line string, columns []string) // takes the rows of pfB-DNS's logs instead of these and events (#4980); nil: nothing does
 	names    platform.Firewall                   // those it held last; the worker's alone
 	log      *log.Logger                         // the gateway's lines, without Core's prefix: pfBlockerNG reads them as pfb-dns wrote them
+	zone     func() *time.Location               // the platform's time zone, read at every call; nil: the process's own
 	ctx      context.Context                     // Core's run, until stop
 	cancel   context.CancelFunc
 	done     chan struct{}  // closed once the worker (serve) has returned
@@ -89,6 +92,8 @@ type pfbDNS struct {
 	endWait  context.CancelFunc             // stops the wait for the first expiry of the unlocks read last (rereadAtFirstExpiry)
 	asked    uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
 	instance string                         // this Core's run, as GetDNSStatus names it: a restart is another (#4459)
+
+	clientState
 }
 
 // dnsSettings is the dns and policy/dnsbl projections Core holds; their defaults while the settings are not initialized.
@@ -228,6 +233,9 @@ func (h *pfbDNS) serve() {
 			h.loading = false
 		}
 		h.mu.Unlock()
+		if want.reload {
+			h.compileClients() // the snapshot brought the Group Policies
+		}
 	}
 }
 
@@ -252,7 +260,9 @@ func (h *pfbDNS) configure(generation uint64) {
 		if doc.Firewall.Good() {
 			h.names = doc.Firewall
 		}
+		h.takeClients(doc)
 	}
+	h.compileClients()
 	if h.events != nil {
 		h.events.SetNames(h.names) // without a document too: its rows wait for the first names
 	}
@@ -568,6 +578,20 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		h.platformChanged()
 		return struct{}{}, nil
 	}}
+	// the platform does so when its time zone changed, which the Schedules are read in; without the bouncer (--dns-only) it means that alone
+	if reloaded, ok := methods["FilterReloaded"]; !ok {
+		methods["FilterReloaded"] = methods["PlatformChanged"]
+	} else {
+		bouncer := reloaded.call
+		reloaded.call = func(ctx context.Context, params []byte) (any, error) {
+			res, err := bouncer(ctx, params)
+			if err == nil {
+				h.platformChanged()
+			}
+			return res, err
+		}
+		methods["FilterReloaded"] = reloaded
+	}
 	methods["GetUpstreamState"] = method{call: func(_ context.Context, params []byte) (any, error) {
 		if err := decodeParams(params, &struct{}{}); err != nil {
 			return nil, err
@@ -715,12 +739,12 @@ func (h *pfbDNS) dnsblControl(command string) method {
 }
 
 // newPfbDNS is pfB-DNS in Core: paths are its files, platform its DNS platform driver, binder what binds its sockets (the Outpost, or
-// Core's own ownListeners), rows what takes the rows of its logs in their place (nil: nothing); it serves nothing until its first
-// configure.
+// Core's own ownListeners), rows what takes the rows of its logs in their place (nil: nothing), zone the platform's time zone (nil: the process's); it
+// serves nothing until its first configure.
 func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform dnsPlatform, binder dns.Binder, st *settings.Store,
-	store *resources.Store, events *eventlog.Log, rows func(string, []string), logger *log.Logger) *pfbDNS {
+	store *resources.Store, events *eventlog.Log, rows func(string, []string), zone func() *time.Location, logger *log.Logger) *pfbDNS {
 	ctx, cancel := context.WithCancel(ctx)
-	h := &pfbDNS{snapshot: filepath.Join(stateDir, snapshotFile), settings: st, store: store, platform: platform, events: events, rows: rows, log: logger, ctx: ctx,
+	h := &pfbDNS{snapshot: filepath.Join(stateDir, snapshotFile), settings: st, store: store, platform: platform, events: events, rows: rows, zone: zone, log: logger, ctx: ctx,
 		cancel: cancel, done: make(chan struct{}), kick: make(chan struct{}, 1)}
 	instance := make([]byte, 16)
 	_, _ = rand.Read(instance) // crypto/rand never fails
@@ -728,7 +752,10 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 	h.own, _ = binder.(*ownListeners)
 	h.gateway = dns.NewGateway(paths, h.source, h.dnsSettings, h.booted, binder, h.notice, logger.Printf)
 	h.tell(func(w *wants) { w.config = true })
-	if st != nil { // issue #4623: every change of the settings Core holds is served, as SettingsChanged serves it, whoever read it
+	h.neighbours = newNeighbours(platform.Neighbours, logger.Printf)
+	if st != nil {
+		st.Refuse(h.refuseClients)
+		// issue #4623: every change of the settings Core holds is served, as SettingsChanged serves it, whoever read it
 		st.Watch(func() { h.tell(func(w *wants) { w.config, w.settings = true, true }) })
 	}
 	go h.serve()
@@ -774,6 +801,10 @@ func (outpostDNS) Platform(ctx context.Context) (json.RawMessage, error) {
 	return process.Platform(ctx)
 }
 
+func (outpostDNS) Neighbours(ctx context.Context) (map[netip.Addr]string, error) {
+	return process.Neighbours(ctx)
+}
+
 // fileDNS is the file platform's DNS driver: dns_platform.json in Core's state directory is its platform document, and a missing file
 // is an error, as absent acls would allow every client; it has no Unbound, and its notices are log lines.
 type fileDNS struct {
@@ -790,4 +821,8 @@ func (f fileDNS) Notice(_ context.Context, text string) error {
 		f.logger.Printf("notice: %s", text)
 	}
 	return nil
+}
+
+func (fileDNS) Neighbours(ctx context.Context) (map[netip.Addr]string, error) {
+	return process.Neighbours(ctx)
 }

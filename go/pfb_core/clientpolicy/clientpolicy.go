@@ -1,0 +1,84 @@
+// Package clientpolicy says which User a client is, which User Groups it is in, and which DNS policies apply to it at a given
+// time (issue #1621). It reads nothing itself: the host gives it the configuration, the platform's aliases and Schedules, and
+// each client's address and MAC address. What a policy decides is not its concern (issue #1617).
+package clientpolicy
+
+import (
+	"net/netip"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
+)
+
+// Baseline is the ID of the reserved policy that applies to every client, last and always.
+const Baseline = "group-policy.dnsbl.baseline"
+
+// Config is what the administrator defines. Policies are in the order they apply.
+type Config struct {
+	Users    []User
+	Groups   []Group
+	Policies []Policy
+
+	DNSBLGroups map[string]bool // the DNSBL groups that are on
+}
+
+// User is a person or a device. An identifier is an address, a network or a MAC address, and belongs to one User.
+type User struct {
+	Name        string
+	Identifiers []string
+}
+
+// Group is a User Group: a client is in it when it is one of Users (by name), or its address is in Networks (addresses and networks)
+// or in one of Aliases (the platform's, by name).
+type Group struct {
+	ID, Name                 string
+	Users, Networks, Aliases []string
+	AliasLabels              map[string]string // what the administrator calls an alias, by its name; those without a label left out
+}
+
+// Policy is who an upper policy applies to, and when. Groups are Group IDs; Schedule is the platform's, by name, "" for always, and
+// ScheduleLabel what the administrator calls it, "" for its name.
+type Policy struct {
+	ID, Name string
+	Enabled  bool
+	Groups   []string
+	Schedule string
+
+	ScheduleLabel string
+	DNSBLGroups   []string // those it decides by
+}
+
+// Platform is what the platform holds: each alias's current members and each Schedule. A nil map is a platform without them.
+type Platform struct {
+	Aliases   map[string][]netip.Prefix
+	Schedules map[string][]PlatformRange
+}
+
+// PlatformRange is one time range of a Schedule, as the platform document gives it.
+type PlatformRange = platform.ScheduleRange
+
+// Client is what Resolve answers: the User's name ("" for none), the IDs of the groups in their configured order, and the IDs of
+// the policies that apply, in order, Baseline last.
+type Client struct {
+	User     string
+	Groups   []string
+	Policies []string
+}
+
+// ProblemKind says what a policy refers to that is not there.
+type ProblemKind string
+
+const (
+	MissingAlias    ProblemKind = "missing-alias"
+	MissingSchedule ProblemKind = "missing-schedule"
+	MissingGroup    ProblemKind = "missing-dnsbl-group" // gone or off in the settings
+)
+
+// Problem is why a policy does not apply at all, enabled or not. Group is the group that names the alias.
+type Problem struct {
+	Policy, Group string
+	Kind          ProblemKind
+	Name          string
+}
+
+// FieldError is one refused field of a Config, named as the settings projection policy/clients names it.
+type FieldError struct{ Field, Message string }

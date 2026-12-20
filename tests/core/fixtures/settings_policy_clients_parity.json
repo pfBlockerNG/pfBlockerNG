@@ -1,0 +1,1757 @@
+{
+	"schema": 1,
+	"projection": "policy/clients",
+	"defaults": {
+		"users": [],
+		"userGroups": [],
+		"policies": [],
+		"policyOnlyGroups": []
+	},
+	"cases": [
+		{
+			"id": "never-saved",
+			"description": "A configuration without the key holds nothing.",
+			"stored": null,
+			"policyClients": {}
+		},
+		{
+			"id": "every-field",
+			"description": "Users, groups and policies in their order, text outside ASCII included; a policy without a Schedule always applies. Labels say what the administrator calls an alias and a Schedule.",
+			"stored": {
+				"users": [
+					{
+						"name": "Kid",
+						"description": "Zoë – “phone”",
+						"identifiers": [
+							{
+								"identifier": "02:00:00:00:00:01"
+							},
+							{
+								"identifier": "192.0.2.10"
+							},
+							{
+								"identifier": "2001:db8::10"
+							}
+						]
+					},
+					{
+						"name": "Guest",
+						"description": "",
+						"identifiers": [
+							{
+								"identifier": "198.51.100.102"
+							}
+						]
+					}
+				],
+				"userGroups": [
+					{
+						"id": "g.kids",
+						"name": "Kids",
+						"description": "The children's devices",
+						"users": [
+							{
+								"user": "Kid"
+							}
+						],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							},
+							{
+								"network": "2001:db8::10"
+							}
+						],
+						"aliases": [
+							{
+								"alias": "Consoles",
+								"label": "Game “consoles” – ü"
+							}
+						]
+					},
+					{
+						"id": "g.empty",
+						"name": "Draft",
+						"description": "",
+						"users": [],
+						"networks": [],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p.night",
+						"name": "Night",
+						"description": "",
+						"enabled": true,
+						"userGroups": [
+							{
+								"group": "g.kids"
+							}
+						],
+						"schedule": "Bedtime – ü",
+						"scheduleLabel": "After 9 pm",
+						"bypassAll": false,
+						"dnsblGroups": [
+							{
+								"group": "Ads"
+							},
+							{
+								"group": "UT1"
+							}
+						],
+						"permit": [
+							{
+								"domain": "ok.example"
+							},
+							{
+								"domain": ".school.example"
+							}
+						],
+						"deny": [
+							{
+								"domain": "bad.example"
+							},
+							{
+								"domain": ".xyz"
+							}
+						],
+						"permitRegex": [
+							{
+								"pattern": "^cdn[0-9]+\\.example$ # why"
+							}
+						],
+						"denyRegex": [
+							{
+								"pattern": "^ads?\\."
+							}
+						],
+						"tldWildcard": true,
+						"tldExclusions": [
+							{
+								"domain": "co.example"
+							}
+						],
+						"tldAllow": [
+							{
+								"tld": "com"
+							},
+							{
+								"tld": "xn--p1ai"
+							}
+						],
+						"top1m": true,
+						"top1mCount": 5000,
+						"top1mInclusions": [
+							{
+								"tld": "com"
+							},
+							{
+								"tld": "net"
+							}
+						],
+						"idnMode": "confusable",
+						"idnBlockMalicious": false,
+						"idnEscalateSuspicious": true,
+						"cnameValidation": true,
+						"noAaaaList": [
+							{
+								"domain": "v4.example"
+							},
+							{
+								"domain": ".v4only.example"
+							}
+						],
+						"safeSearch": true,
+						"safeSearchYoutube": "Strict",
+						"safeSearchDoh": true,
+						"safeSearchDohList": [
+							{
+								"host": "dns.google"
+							}
+						],
+						"logging": "nxdomain_log"
+					},
+					{
+						"id": "p.office",
+						"name": "Office",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g.kids"
+							}
+						],
+						"schedule": "Work hours",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					},
+					{
+						"id": "p.all",
+						"name": "Everything else",
+						"description": "",
+						"enabled": true,
+						"userGroups": [
+							{
+								"group": "g.kids"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": true,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					}
+				],
+				"policyOnlyGroups": [
+					{
+						"group": "UT1"
+					}
+				]
+			},
+			"policyClients": {
+				"users": [
+					{
+						"name": "Kid",
+						"description": "Zoë – “phone”",
+						"identifiers": [
+							{
+								"identifier": "02:00:00:00:00:01"
+							},
+							{
+								"identifier": "192.0.2.10"
+							},
+							{
+								"identifier": "2001:db8::10"
+							}
+						]
+					},
+					{
+						"name": "Guest",
+						"description": "",
+						"identifiers": [
+							{
+								"identifier": "198.51.100.102"
+							}
+						]
+					}
+				],
+				"userGroups": [
+					{
+						"id": "g.kids",
+						"name": "Kids",
+						"description": "The children's devices",
+						"users": [
+							{
+								"user": "Kid"
+							}
+						],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							},
+							{
+								"network": "2001:db8::10"
+							}
+						],
+						"aliases": [
+							{
+								"alias": "Consoles",
+								"label": "Game “consoles” – ü"
+							}
+						]
+					},
+					{
+						"id": "g.empty",
+						"name": "Draft",
+						"description": "",
+						"users": [],
+						"networks": [],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p.night",
+						"name": "Night",
+						"description": "",
+						"enabled": true,
+						"userGroups": [
+							{
+								"group": "g.kids"
+							}
+						],
+						"schedule": "Bedtime – ü",
+						"scheduleLabel": "After 9 pm",
+						"bypassAll": false,
+						"dnsblGroups": [
+							{
+								"group": "Ads"
+							},
+							{
+								"group": "UT1"
+							}
+						],
+						"permit": [
+							{
+								"domain": "ok.example"
+							},
+							{
+								"domain": ".school.example"
+							}
+						],
+						"deny": [
+							{
+								"domain": "bad.example"
+							},
+							{
+								"domain": ".xyz"
+							}
+						],
+						"permitRegex": [
+							{
+								"pattern": "^cdn[0-9]+\\.example$ # why"
+							}
+						],
+						"denyRegex": [
+							{
+								"pattern": "^ads?\\."
+							}
+						],
+						"tldWildcard": true,
+						"tldExclusions": [
+							{
+								"domain": "co.example"
+							}
+						],
+						"tldAllow": [
+							{
+								"tld": "com"
+							},
+							{
+								"tld": "xn--p1ai"
+							}
+						],
+						"top1m": true,
+						"top1mCount": 5000,
+						"top1mInclusions": [
+							{
+								"tld": "com"
+							},
+							{
+								"tld": "net"
+							}
+						],
+						"idnMode": "confusable",
+						"idnBlockMalicious": false,
+						"idnEscalateSuspicious": true,
+						"cnameValidation": true,
+						"noAaaaList": [
+							{
+								"domain": "v4.example"
+							},
+							{
+								"domain": ".v4only.example"
+							}
+						],
+						"safeSearch": true,
+						"safeSearchYoutube": "Strict",
+						"safeSearchDoh": true,
+						"safeSearchDohList": [
+							{
+								"host": "dns.google"
+							}
+						],
+						"logging": "nxdomain_log"
+					},
+					{
+						"id": "p.office",
+						"name": "Office",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g.kids"
+							}
+						],
+						"schedule": "Work hours",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					},
+					{
+						"id": "p.all",
+						"name": "Everything else",
+						"description": "",
+						"enabled": true,
+						"userGroups": [
+							{
+								"group": "g.kids"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": true,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					}
+				],
+				"policyOnlyGroups": [
+					{
+						"group": "UT1"
+					}
+				]
+			}
+		},
+		{
+			"id": "same-user-and-alias-name",
+			"description": "A User and an alias may have one name.",
+			"stored": {
+				"users": [
+					{
+						"name": "Kid",
+						"description": "",
+						"identifiers": [
+							{
+								"identifier": "198.51.100.101"
+							}
+						]
+					}
+				],
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [
+							{
+								"user": "Kid"
+							}
+						],
+						"networks": [],
+						"aliases": [
+							{
+								"alias": "Kid",
+								"label": ""
+							}
+						]
+					}
+				],
+				"policies": [],
+				"policyOnlyGroups": []
+			},
+			"policyClients": {
+				"users": [
+					{
+						"name": "Kid",
+						"description": "",
+						"identifiers": [
+							{
+								"identifier": "198.51.100.101"
+							}
+						]
+					}
+				],
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [
+							{
+								"user": "Kid"
+							}
+						],
+						"networks": [],
+						"aliases": [
+							{
+								"alias": "Kid",
+								"label": ""
+							}
+						]
+					}
+				]
+			}
+		},
+		{
+			"id": "not-base64",
+			"description": "A value that is no base64 text reads as nothing, and the log says so.",
+			"raw": "%%%",
+			"unreadable": true,
+			"policyClients": {}
+		},
+		{
+			"id": "not-json",
+			"description": "Text that is no JSON reads as nothing, and the log says so.",
+			"raw": "bm90IGpzb24=",
+			"unreadable": true,
+			"policyClients": {}
+		},
+		{
+			"id": "a-missing-field",
+			"description": "A document of another shape reads as nothing whole: no part of it is guessed.",
+			"stored": {
+				"users": []
+			},
+			"unreadable": true,
+			"policyClients": {}
+		},
+		{
+			"id": "a-wrong-type",
+			"description": "The same for a field of another type.",
+			"stored": {
+				"users": [
+					{
+						"name": "Kid",
+						"description": "",
+						"identifiers": "192.0.2.1"
+					}
+				],
+				"userGroups": [],
+				"policies": [],
+				"policyOnlyGroups": []
+			},
+			"unreadable": true,
+			"policyClients": {}
+		}
+	],
+	"refused": [
+		{
+			"id": "not-a-list",
+			"description": "A list is an array.",
+			"policyClients": {
+				"users": "Kid"
+			},
+			"field": "users",
+			"adapter": true
+		},
+		{
+			"id": "user-control-character",
+			"description": "A name holds no control character.",
+			"policyClients": {
+				"users": [
+					{
+						"name": "a\nb",
+						"description": "",
+						"identifiers": [
+							{
+								"identifier": "198.51.100.101"
+							}
+						]
+					}
+				]
+			},
+			"field": "users[0].name",
+			"adapter": true
+		},
+		{
+			"id": "user-markup",
+			"description": "Nor markup.",
+			"policyClients": {
+				"users": [
+					{
+						"name": "<b>",
+						"description": "",
+						"identifiers": [
+							{
+								"identifier": "198.51.100.101"
+							}
+						]
+					}
+				]
+			},
+			"field": "users[0].name",
+			"adapter": true
+		},
+		{
+			"id": "user-name-empty",
+			"description": "A User has a name.",
+			"policyClients": {
+				"users": [
+					{
+						"name": "",
+						"description": "",
+						"identifiers": [
+							{
+								"identifier": "198.51.100.101"
+							}
+						]
+					}
+				]
+			},
+			"field": "users[0].name",
+			"adapter": true
+		},
+		{
+			"id": "user-name-twice",
+			"description": "A name is one User's.",
+			"policyClients": {
+				"users": [
+					{
+						"name": "Kid",
+						"description": "",
+						"identifiers": [
+							{
+								"identifier": "198.51.100.101"
+							}
+						]
+					},
+					{
+						"name": "Kid",
+						"description": "",
+						"identifiers": [
+							{
+								"identifier": "198.51.100.102"
+							}
+						]
+					}
+				]
+			},
+			"field": "users[1].name",
+			"adapter": true
+		},
+		{
+			"id": "user-name-case",
+			"description": "Whatever its case.",
+			"policyClients": {
+				"users": [
+					{
+						"name": "Kid",
+						"description": "",
+						"identifiers": [
+							{
+								"identifier": "198.51.100.101"
+							}
+						]
+					},
+					{
+						"name": "KID",
+						"description": "",
+						"identifiers": [
+							{
+								"identifier": "198.51.100.102"
+							}
+						]
+					}
+				]
+			},
+			"field": "users[1].name",
+			"adapter": false
+		},
+		{
+			"id": "identifier-host-name",
+			"description": "A host name identifies nobody.",
+			"policyClients": {
+				"users": [
+					{
+						"name": "Kid",
+						"description": "",
+						"identifiers": [
+							{
+								"identifier": "phone.lan"
+							}
+						]
+					}
+				]
+			},
+			"field": "users[0].identifiers[0].identifier",
+			"adapter": false
+		},
+		{
+			"id": "identifier-shared",
+			"description": "An identifier is one User's.",
+			"policyClients": {
+				"users": [
+					{
+						"name": "A",
+						"description": "",
+						"identifiers": [
+							{
+								"identifier": "192.0.2.1"
+							}
+						]
+					},
+					{
+						"name": "B",
+						"description": "",
+						"identifiers": [
+							{
+								"identifier": "192.0.2.1"
+							}
+						]
+					}
+				]
+			},
+			"field": "users[1].identifiers[0].identifier",
+			"adapter": false
+		},
+		{
+			"id": "group-id",
+			"description": "An ID is a plain token.",
+			"policyClients": {
+				"userGroups": [
+					{
+						"id": "a b",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [],
+						"aliases": []
+					}
+				]
+			},
+			"field": "userGroups[0].id",
+			"adapter": true
+		},
+		{
+			"id": "group-unknown-user",
+			"description": "A group names a User there is.",
+			"policyClients": {
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [
+							{
+								"user": "Nobody"
+							}
+						],
+						"networks": [],
+						"aliases": []
+					}
+				]
+			},
+			"field": "userGroups[0].users[0].user",
+			"adapter": false
+		},
+		{
+			"id": "group-own-alias",
+			"description": "pfBlockerNG's own aliases are no members.",
+			"policyClients": {
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [],
+						"aliases": [
+							{
+								"alias": "pfB_Europe_v4",
+								"label": ""
+							}
+						]
+					}
+				]
+			},
+			"field": "userGroups[0].aliases[0].alias",
+			"adapter": false
+		},
+		{
+			"id": "policy-unknown-group",
+			"description": "A policy names a group there is.",
+			"policyClients": {
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": true,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					}
+				]
+			},
+			"field": "policies[0].userGroups[0].group",
+			"adapter": false
+		},
+		{
+			"id": "policy-for-nobody",
+			"description": "A policy names a group at all.",
+			"policyClients": {
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": true,
+						"userGroups": [],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					}
+				]
+			},
+			"field": "policies[0].userGroups",
+			"adapter": false
+		},
+		{
+			"id": "policy-schedule-markup",
+			"description": "A Schedule's name holds no markup.",
+			"policyClients": {
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.1"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": true,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "<b>",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					}
+				]
+			},
+			"field": "policies[0].schedule",
+			"adapter": true
+		},
+		{
+			"id": "policy-baseline",
+			"description": "Baseline is reserved.",
+			"policyClients": {
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.1"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p",
+						"name": "Baseline",
+						"description": "",
+						"enabled": true,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					}
+				]
+			},
+			"field": "policies[0].name",
+			"adapter": false
+		},
+		{
+			"id": "alias-label-with-markup",
+			"description": "A label holds no <, > or \".",
+			"policyClients": {
+				"users": [
+					{
+						"name": "Kid",
+						"description": "",
+						"identifiers": [
+							{
+								"identifier": "198.51.100.101"
+							}
+						]
+					}
+				],
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [
+							{
+								"user": "Kid"
+							}
+						],
+						"networks": [],
+						"aliases": [
+							{
+								"alias": "Kid",
+								"label": "<b>"
+							}
+						]
+					}
+				]
+			},
+			"field": "userGroups[0].aliases[0].label",
+			"adapter": true
+		},
+		{
+			"id": "policy-decides-nothing",
+			"description": "A policy needs something that can decide, also while it is off: how CNAMEs and wildcards count decides nothing alone.",
+			"policyClients": {
+				"users": [],
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": true,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": true,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					}
+				]
+			},
+			"field": "policies[0].dnsblGroups",
+			"adapter": false
+		},
+		{
+			"id": "policy-bypass-with-content",
+			"description": "Bypass all excludes everything else that decides.",
+			"policyClients": {
+				"users": [],
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": true,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					}
+				]
+			},
+			"field": "policies[0].bypassAll",
+			"adapter": false
+		},
+		{
+			"id": "policy-opposite-domains",
+			"description": "One domain cannot be permitted and denied.",
+			"policyClients": {
+				"users": [],
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					}
+				]
+			},
+			"field": "policies[0].deny[0].domain",
+			"adapter": false
+		},
+		{
+			"id": "policy-opposite-subtrees",
+			"description": "The same for a domain with its subdomains, with a dot at its end or not.",
+			"policyClients": {
+				"users": [],
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [
+							{
+								"domain": ".bad.example."
+							}
+						],
+						"deny": [
+							{
+								"domain": ".bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					}
+				]
+			},
+			"field": "policies[0].deny[0].domain",
+			"adapter": false
+		},
+		{
+			"id": "policy-opposite-regex",
+			"description": "The same for a regular expression.",
+			"policyClients": {
+				"users": [],
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [
+							{
+								"pattern": "^a"
+							}
+						],
+						"denyRegex": [
+							{
+								"pattern": "^a"
+							}
+						],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					}
+				]
+			},
+			"field": "policies[0].denyRegex[0].pattern",
+			"adapter": false
+		},
+		{
+			"id": "policy-domain-shape",
+			"description": "A domain is held to the whitelist's rules.",
+			"policyClients": {
+				"users": [],
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [
+							{
+								"domain": "nodot"
+							}
+						],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					}
+				]
+			},
+			"field": "policies[0].permit[0].domain",
+			"adapter": true
+		},
+		{
+			"id": "policy-regex-invalid",
+			"description": "A new regular expression must compile.",
+			"policyClients": {
+				"users": [],
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [
+							{
+								"pattern": "(a"
+							}
+						],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					}
+				]
+			},
+			"field": "policies[0].denyRegex[0].pattern",
+			"adapter": false
+		},
+		{
+			"id": "policy-top1m-without-tlds",
+			"description": "TOP1M without a TLD lists nothing.",
+			"policyClients": {
+				"users": [],
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": true,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					}
+				]
+			},
+			"field": "policies[0].top1mInclusions",
+			"adapter": false
+		},
+		{
+			"id": "policy-logging",
+			"description": "Only a logging mechanism.",
+			"policyClients": {
+				"users": [],
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 1000,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "enabled"
+					}
+				]
+			},
+			"field": "policies[0].logging",
+			"adapter": true
+		},
+		{
+			"id": "policy-count",
+			"description": "From 1 to 1000000.",
+			"policyClients": {
+				"users": [],
+				"userGroups": [
+					{
+						"id": "g",
+						"name": "G",
+						"description": "",
+						"users": [],
+						"networks": [
+							{
+								"network": "192.0.2.0/24"
+							}
+						],
+						"aliases": []
+					}
+				],
+				"policies": [
+					{
+						"id": "p",
+						"name": "P",
+						"description": "",
+						"enabled": false,
+						"userGroups": [
+							{
+								"group": "g"
+							}
+						],
+						"schedule": "",
+						"scheduleLabel": "",
+						"bypassAll": false,
+						"dnsblGroups": [],
+						"permit": [],
+						"deny": [
+							{
+								"domain": "bad.example"
+							}
+						],
+						"permitRegex": [],
+						"denyRegex": [],
+						"tldWildcard": false,
+						"tldExclusions": [],
+						"tldAllow": [],
+						"top1m": false,
+						"top1mCount": 0,
+						"top1mInclusions": [],
+						"idnMode": "off",
+						"idnBlockMalicious": true,
+						"idnEscalateSuspicious": false,
+						"cnameValidation": false,
+						"noAaaaList": [],
+						"safeSearch": false,
+						"safeSearchYoutube": "Disable",
+						"safeSearchDoh": false,
+						"safeSearchDohList": [],
+						"logging": "disabled_log"
+					}
+				]
+			},
+			"field": "policies[0].top1mCount",
+			"adapter": true
+		}
+	]
+}

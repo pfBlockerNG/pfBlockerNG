@@ -1,0 +1,249 @@
+"""Tier-B proof of DNS > User Groups and DNS > Group Policies (issue #1621).
+
+Marker ``ui_e2e``: the pages are driven through their real forms (CSRF round trip) on the smoke VM, whose own
+``pfb-core`` checks each save, and config.xml is read back.
+
+* A User, a User Group and a Group Policy are stored, shown, edited and deleted; what is in use is not deleted.
+* Policies move up and down; Baseline stays last and has no Delete.
+* A refused save stores nothing, shows what was typed, and names the line.
+* A User Group takes an alias without members only once that is confirmed.
+* A policy whose Schedule is gone says that it does not apply.
+* Baseline stores the DNSBL groups that only Group Policies use.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from .. import helpers
+from .render_oracle import input_errors_block
+from .webui import looks_like_login_page, row_containing, scrape_form_fields, selected_options
+
+if TYPE_CHECKING:
+    from .webui import WebUI
+
+pytestmark = pytest.mark.ui_e2e
+
+GROUPS = "/pfblockerng/pfblockerng_user_groups.php"
+POLICIES = "/pfblockerng/pfblockerng_group_policies.php"
+POLICY = f"{POLICIES}?act=policy"
+KEY = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_client_policies"
+DNSBL_GROUPS = "installedpackages/pfblockerngdnsbl/config"
+SCHEDULES = "schedules/schedule"
+ALIASES = "aliases/alias"
+
+
+def _php(vm: helpers.SmokeVM, code: str) -> None:
+    write = "$ok = write_config('pfBlockerNG smoke: issue 1621');"
+    result = helpers.php_eval(vm, f"{code}\n{write}\necho $ok === FALSE || $ok === -1 ? 'REFUSED' : 'DONE';")
+    assert result.returncode == 0 and "DONE" in result.stdout, f"{result.stdout}\n{result.stderr}"
+
+
+def stored(vm: helpers.SmokeVM) -> dict[str, Any]:
+    """The stored Users, User Groups and Group Policies."""
+    encoded = helpers._php_read_scalar(
+        vm,
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');",
+        "base64_encode(json_encode(pfb_core_policy_clients_settings()))",
+    )
+    document = json.loads(base64.b64decode(encoded))
+    assert isinstance(document, dict), document
+    return document
+
+
+@pytest.fixture
+def policies_vm(smoke_vm: helpers.SmokeVM) -> Iterator[helpers.SmokeVM]:
+    """The firewall without Users, User Groups and Group Policies, with a Schedule, an alias without members and an
+    enabled DNSBL group."""
+    paths = (KEY, DNSBL_GROUPS, SCHEDULES, ALIASES)
+    before = {
+        path: helpers._php_read_scalar(
+            smoke_vm, "", f"base64_encode(json_encode(config_get_path({helpers._php_str(path)})))"
+        )
+        for path in paths
+    }
+    _php(
+        smoke_vm,
+        f"config_del_path('{KEY}');\n"
+        f"config_set_path('{DNSBL_GROUPS}', [['aliasname' => 'Smoke1621', 'action' => 'unbound', 'row' => []]]);\n"
+        f"config_set_path('{ALIASES}', [['name' => 'smoke1621', 'type' => 'host', 'address' => '']]);\n"
+        f"config_set_path('{SCHEDULES}', [['name' => 'smoke1621', 'descr' => '', "
+        "'timerange' => [['position' => '1,2', 'hour' => '8:00-17:00']]]]);",
+    )
+    try:
+        yield smoke_vm
+    finally:
+        restore = "".join(
+            f"$was = json_decode(base64_decode('{value}'), TRUE);\n"
+            f"$was === NULL ? config_del_path('{path}') : config_set_path('{path}', $was);\n"
+            for path, value in before.items()
+        )
+        _php(smoke_vm, restore)
+
+
+def _post(webui: WebUI, path: str, fields: dict[str, Any], *refused: str, submit: tuple[str, str] | None = None) -> str:
+    response = webui.post(path, fields, submit=submit or ("save", "Save"), timeout=120.0)
+    assert response.status_code == 200 and not looks_like_login_page(response.text)
+    errors = input_errors_block(response.text) or ""
+    if refused:
+        assert all(words in errors for words in refused), f"errors: {errors!r}"
+    else:
+        assert not errors, errors
+        assert "It applies with the next Update." in response.text, response.text[:1500]
+    return response.text
+
+
+def _names(vm: helpers.SmokeVM) -> list[str]:
+    return [policy["name"] for policy in stored(vm)["policies"]]
+
+
+def test_a_policy_is_made_from_a_user_up_and_taken_down_again(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
+    vm = policies_vm
+    _post(webui, f"{GROUPS}?act=user", {"name": "Alice & Bob", "identifiers": " 192.0.2.7 \n00:11:22:AA:BB:CC"})
+    page = _post(
+        webui,
+        f"{GROUPS}?act=group",
+        {"name": "Kids", "users[]": ["Alice & Bob"], "networks": "198.51.100.0/24"},
+    )
+    listed = page[page.index('id="usergroups"') :]  # the list of Users above names the group too
+    assert "User Alice &amp; Bob<br />198.51.100.0/24" in row_containing(listed, "<td>Kids</td>")
+    group = stored(vm)["userGroups"][0]["id"]
+
+    page = _post(
+        webui,
+        POLICY,
+        {
+            "name": "Evening",
+            "userGroups[]": [group],
+            "schedule": "smoke1621",
+            "dnsblGroups[]": ["Smoke1621"],
+            "deny": ".example.com",
+            "safeSearchDoh": "on",
+            "safeSearchDohList[]": ["dns.google"],
+        },
+    )
+    row = row_containing(page, "<td>Evening")
+    assert all(cell in row for cell in ("Enabled", "<td>Kids</td>", "<td>smoke1621</td>")), row
+    assert "Does not apply" not in row
+    policy = stored(vm)["policies"][0]
+    assert [policy[k] for k in ("enabled", "schedule", "dnsblGroups", "deny", "safeSearchDohList")] == [
+        True,
+        "smoke1621",
+        [{"group": "Smoke1621"}],
+        [{"domain": ".example.com"}],
+        [{"host": "dns.google"}],
+    ]
+
+    edit = f"{POLICY}&id={policy['id']}"
+    html = webui.get(edit).text
+    assert selected_options(html, "dnsblGroups[]") == ["Smoke1621"] and selected_options(html, "userGroups[]") == [
+        group
+    ]
+    _post(webui, edit, {"description": "After dinner"})
+    assert stored(vm)["policies"] == [policy | {"description": "After dinner"}], "a save changes only what was changed"
+
+    _post(webui, GROUPS, {"id": "Alice & Bob"}, "Kids", submit=("delete", "users"))
+    _post(webui, GROUPS, {"id": group}, "Evening", submit=("delete", "userGroups"))
+    _post(webui, POLICIES, {"id": policy["id"]}, submit=("delete", "policies"))
+    _post(webui, GROUPS, {"id": group}, submit=("delete", "userGroups"))
+    _post(webui, GROUPS, {"id": "Alice & Bob"}, submit=("delete", "users"))
+    assert not any(stored(vm).values()), stored(vm)
+
+
+def test_a_form_opened_before_another_save_is_refused(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
+    """Given the editor of a User is open while another save changes it, its own save stores nothing and says why."""
+    vm = policies_vm
+    _post(webui, f"{GROUPS}?act=user", {"name": "Alice", "identifiers": "198.51.100.7"})
+    edit = f"{GROUPS}?act=user&id=Alice"
+    opened = scrape_form_fields(webui.get(edit).text)["seen"]
+    _post(webui, edit, {"identifiers": "198.51.100.8"})
+    _post(webui, edit, {"seen": opened, "identifiers": "198.51.100.9"}, "changed by another save")
+    assert stored(vm)["users"][0]["identifiers"] == [{"identifier": "198.51.100.8"}]
+
+
+def test_policies_keep_their_order_and_baseline_is_last(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
+    vm = policies_vm
+    _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
+    group = stored(vm)["userGroups"][0]["id"]
+    for name in ("First", "Second"):
+        _post(webui, POLICY, {"name": name, "userGroups[]": [group], "deny": "example.com"})
+    assert _names(vm) == ["First", "Second"]
+    second = stored(vm)["policies"][1]["id"]
+
+    page = _post(webui, POLICIES, {"id": second}, submit=("move", "up"))
+    assert _names(vm) == ["Second", "First"]
+    assert page.index("Second") < page.index("First") < page.index('<tr id="baseline">')
+    _post(webui, POLICIES, {"id": second}, submit=("move", "down"))
+    assert _names(vm) == ["First", "Second"]
+    baseline = row_containing(page, "<strong>Baseline</strong>")
+    assert "act=baseline" in baseline and "delete" not in baseline and "move" not in baseline
+
+
+def test_a_refused_policy_stores_nothing_and_names_the_line(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
+    vm = policies_vm
+    assert "Add a User Group first" in webui.get(POLICIES).text
+    _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
+    _post(
+        webui, f"{GROUPS}?act=group", {"name": "Bad", "networks": "198.51.100.0/24\n300.1.1.1"}, "line 2", "300.1.1.1"
+    )
+    assert [g["name"] for g in stored(vm)["userGroups"]] == ["Kids"]
+    group = stored(vm)["userGroups"][0]["id"]
+    base = {"name": "Evening", "userGroups[]": [group]}
+
+    _post(webui, POLICY, base, "decides nothing")
+    page = _post(webui, POLICY, base | {"denyRegex": "^ads\nads("}, "Denied Regular Expressions", "ads(")
+    assert scrape_form_fields(page)["denyRegex"] == "^ads\nads(", "the form keeps what was typed"
+    _post(webui, POLICY, base | {"deny": ".co.uk"}, "line 1", ".co.uk", "confirm")
+    assert _names(vm) == []
+
+    _post(webui, POLICY, base | {"deny": ".co.uk", "confirm_suffix": "on"})
+    assert "confirm_suffix" not in stored(vm)["policies"][0]
+
+
+def test_an_alias_without_members_needs_a_confirmation(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
+    vm = policies_vm
+    kids = {"name": "Kids", "aliases[]": ["smoke1621"]}
+    page = _post(webui, f"{GROUPS}?act=group", kids, "smoke1621", "no members")
+    assert selected_options(page, "aliases[]") == ["smoke1621"], "the form keeps what was selected"
+    assert stored(vm)["userGroups"] == []
+
+    page = _post(webui, f"{GROUPS}?act=group", kids | {"confirm_empty": "on"})
+    assert "Alias smoke1621 <span" in row_containing(page[page.index('id="usergroups"') :], "<td>Kids</td>")
+    group = stored(vm)["userGroups"][0]
+    assert group["aliases"] == [{"alias": "smoke1621", "label": ""}]
+    _post(webui, f"{GROUPS}?act=group&id={group['id']}", {"description": "No tablets yet"})
+
+
+def test_a_policy_without_its_schedule_says_that_it_does_not_apply(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
+    vm = policies_vm
+    _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
+    group = stored(vm)["userGroups"][0]["id"]
+    _post(webui, POLICY, {"name": "Evening", "userGroups[]": [group], "schedule": "smoke1621", "bypassAll": "on"})
+    _php(vm, f"config_set_path('{SCHEDULES}', []);")
+    row = row_containing(webui.get(POLICIES).text, "<td>Evening")
+    assert "Does not apply:" in row and "the Schedule &quot;smoke1621&quot; does not exist" in row, row
+
+
+def test_baseline_leaves_a_dnsbl_group_to_the_policies(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
+    vm = policies_vm
+    edit = f"{POLICIES}?act=baseline"
+    _post(webui, edit, {"policyOnlyGroups[]": ["Smoke1621"]})
+    assert stored(vm)["policyOnlyGroups"] == [{"group": "Smoke1621"}]
+    assert selected_options(webui.get(edit).text, "policyOnlyGroups[]") == ["Smoke1621"]
+    _post(webui, edit, {"policyOnlyGroups[]": []})
+    assert stored(vm)["policyOnlyGroups"] == []
+
+    _php(vm, f"config_set_path('{DNSBL_GROUPS}/0/action', 'Disabled');")
+    _post(webui, edit, {"policyOnlyGroups[]": ["Smoke1621"]})
+    assert stored(vm)["policyOnlyGroups"] == [{"group": "Smoke1621"}], "a group can be left out before it is enabled"
+
+
+def test_the_pages_say_that_the_stored_policies_cannot_be_read(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
+    _php(policies_vm, f"config_set_path('{KEY}', 'bm90IGpzb24=');")
+    for page in (GROUPS, POLICIES):
+        assert "cannot be read" in (input_errors_block(webui.get(page).text) or ""), page

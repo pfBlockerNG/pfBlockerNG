@@ -151,7 +151,7 @@ func loadUserRegexEntries(text string) []userRegexEntry {
 			name = fmt.Sprintf("Regex_%d", rowNumber)
 		}
 		name = pysem.Lower(name)
-		if _, taken := names[name]; taken {
+		for _, taken := names[name]; taken; _, taken = names[name] { // the new name may be another's description
 			name = fmt.Sprintf("%s_%d", name, rowNumber)
 		}
 		names[name] = struct{}{}

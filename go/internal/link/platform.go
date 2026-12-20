@@ -26,20 +26,28 @@ func WritePlatform(ctrl *net.UnixConn, a PlatformAnswer) error { return writeFra
 // AskPlatform sends the platform request on Core's job link l and returns the document, waiting until ctx ends at the latest. A
 // refused request, or an answer over MaxPlatform or cut short, is an error.
 func AskPlatform(ctx context.Context, l *net.UnixConn) (json.RawMessage, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	ctrl, err := Start(l, Job{Name: Platform}, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer ctrl.Close()
 	var a PlatformAnswer
-	if err := await(ctx, ctrl, func() error { return readFrameCap(ctrl, &a, MaxPlatform) }); err != nil {
+	if err := ask(ctx, l, Platform, &a, &a.Err); err != nil {
 		return nil, err
-	}
-	if a.Err != "" {
-		return nil, errors.New(a.Err)
 	}
 	return a.Document, nil
+}
+
+// ask sends the data-free request name on l and reads its answer into a; refused, a field of a, is why the Outpost refused it.
+func ask(ctx context.Context, l *net.UnixConn, name string, a any, refused *string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctrl, err := startWithin(ctx, l, Job{Name: name}, nil)
+	if err != nil {
+		return err
+	}
+	defer ctrl.Close()
+	if err := await(ctx, ctrl, func() error { return readFrameCap(ctrl, a, MaxPlatform) }); err != nil {
+		return err
+	}
+	if *refused != "" {
+		return errors.New(*refused)
+	}
+	return nil
 }

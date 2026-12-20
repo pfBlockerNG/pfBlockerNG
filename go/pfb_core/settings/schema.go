@@ -66,12 +66,17 @@ type Projection struct {
 	Fields   []Field `json:"fields"`
 	// Retired names fields the schema dropped: a store written before drops them on load instead of refusing to load.
 	Retired []string `json:"-"`
+	// Check (not published) refuses fields that are valid each on its own and do not hold together.
+	Check func(values map[string]any) []FieldError `json:"-"`
 }
 
 // Schema is what GetSettingsSchema answers.
 type Schema struct {
 	Version     int          `json:"schemaVersion"`
 	Projections []Projection `json:"projections"`
+	// Check (not published) refuses a change, from before to after by projection, whose projections are valid each on its own and do not
+	// hold together: its field names start with the projection's. A load does not run it.
+	Check func(before, after map[string]map[string]any) []FieldError `json:"-"`
 }
 
 // Production is Core's schema. dns: the DNSBL resolver settings pfB-DNS reads, each with
@@ -85,8 +90,9 @@ type Schema struct {
 // extras: the Extras credentials and options (tests/core/fixtures/settings_extras_parity.json).
 // hooks: the Update hook rows (tests/core/fixtures/settings_hooks_parity.json).
 // credentials: the credential sets feeds name (tests/core/fixtures/settings_credentials_parity.json).
+// policy/clients: who is who, and which DNS policies apply to whom (tests/core/fixtures/settings_policy_clients_parity.json).
 func Production() Schema {
-	return Schema{Version: 1, Projections: []Projection{dnsProjection(), feeds("ipv4"), feeds("ipv6"), feeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection(), crowdSecProjection(), eventsProjection(), spoaProjection(), credentialsProjection()}}
+	return Schema{Version: 1, Check: checkPolicies, Projections: []Projection{dnsProjection(), feeds("ipv4"), feeds("ipv6"), feeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection(), crowdSecProjection(), eventsProjection(), spoaProjection(), credentialsProjection(), policyClientsProjection()}}
 }
 
 func dnsProjection() Projection {
@@ -98,7 +104,7 @@ func dnsProjection() Projection {
 		{Name: "pslAllowPrivate", Type: TypeBool, Default: false},
 		{Name: "pslFeedPrivatePolicy", Type: TypeEnum, Default: "honor", Enum: policy},
 		{Name: "pslFeedIcannPolicy", Type: TypeEnum, Default: "honor", Enum: policy},
-		{Name: "idnMode", Type: TypeEnum, Default: "off", Enum: []string{"off", "confusable", "on"}},
+		{Name: "idnMode", Type: TypeEnum, Default: "off", Enum: idnModes},
 		{Name: "idnBlockMalicious", Type: TypeBool, Default: true},
 		{Name: "idnEscalateSuspicious", Type: TypeBool, Default: false},
 		{Name: "decisionCacheMax", Type: TypeInt, Default: int64(10000), Min: new(int64(1000)), Max: new(int64(5000000)), OutOfRangeDefault: true},
@@ -108,10 +114,7 @@ func dnsProjection() Projection {
 		{Name: "regexCap", Type: TypeBool, Default: false},
 		{Name: "metricsClientIp", Type: TypeBool, Default: false},
 		{Name: "noAaaa", Type: TypeBool, Default: false},
-		// A noAAAA entry is a domain as pfB-DNS keys it, a leading dot for its wildcard flag: printable ASCII but for , % # and upper case
-		// (the stored row is split at the comma, and the Outpost cuts a line at # and lowers it; no domain the DNSBL page saves has a %), no second leading dot.
-		{Name: "noAaaaList", Type: TypeList, Default: []any{}, Key: "domain", CheckList: checkNoAaaaDomains, Admit: admitNoAaaaDomain, Items: []Field{
-			{Name: "domain", Type: TypeString, Default: "", Pattern: `^\.?[\x21\x22\x24\x26-\x2b\x2d\x2f-\x40\x5b-\x7e][\x21\x22\x24\x26-\x2b\x2d-\x40\x5b-\x7e]*$`}}},
+		noAaaaList(),
 		{Name: "groupPolicy", Type: TypeBool, Default: false},
 		{Name: "groupPolicyBypassList", Type: TypeList, Default: []any{}, Key: "cidr", Check: checkBypassEntry,
 			Items: []Field{{Name: "cidr", Type: TypeString, Default: ""}}},
@@ -119,6 +122,16 @@ func dnsProjection() Projection {
 		// (pfb_dnsbl_active()). tests/core/fixtures/settings_pfb_dns_parity.json is its parity fixture.
 		{Name: "pfbDnsEnabled", Type: TypeBool, Default: false},
 	}, Retired: []string{"logViaWebserver", "hstsNullBlocking"}} // #4054, #4056
+}
+
+var idnModes = []string{"off", "confusable", "on"}
+
+// noAaaaList is the noAAAA list. An entry is a domain as pfB-DNS keys it, a leading dot for its wildcard flag: printable ASCII but for
+// , % # and upper case (the stored row is split at the comma, and the Outpost cuts a line at # and lowers it; no domain the DNSBL page
+// saves has a %), no second leading dot.
+func noAaaaList() Field {
+	return Field{Name: "noAaaaList", Type: TypeList, Default: []any{}, Key: "domain", CheckList: checkNoAaaaDomains, Admit: admitNoAaaaDomain, Items: []Field{
+		{Name: "domain", Type: TypeString, Default: "", Pattern: `^\.?[\x21\x22\x24\x26-\x2b\x2d\x2f-\x40\x5b-\x7e][\x21\x22\x24\x26-\x2b\x2d-\x40\x5b-\x7e]*$`}}}
 }
 
 // checkNoAaaaDomains refuses each item of a noAAAA list that names the domain of an earlier one, plain and as a wildcard: pfB-DNS

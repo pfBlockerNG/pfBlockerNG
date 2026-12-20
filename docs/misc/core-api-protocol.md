@@ -29,7 +29,7 @@ whether pfB-DNS is enabled or not.
 - Any HTTP method but `POST` is `method_not_allowed` (`Allow: POST`). A path that is not `/v1/<a method Core has>` is
   `not_found`, an unknown version included.
 - A Core started with `--dns-only` (issue #4986: the Outpost's crash-loop safe mode) serves the settings and resource reads,
-  `SettingsChanged` and pfB-DNS's own methods. Any other mutating method is `unavailable`, and the methods of the parts it
+  `SettingsChanged` and pfB-DNS's own methods; `FilterReloaded` does what `PlatformChanged` does. Any other mutating method is `unavailable`, and the methods of the parts it
   leaves out (the logs, the DNS statistics, the metrics, CrowdSec, the list scripts) are `not_found`.
 
 The method names and shapes are transport-neutral (map #3813, accepted proposal): a gRPC adapter can serve the same methods.
@@ -344,7 +344,7 @@ Protocol, version 1:
 
 | Request | Reply |
 |---|---|
-| `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}, "pfbdns": {...}, "crowdsec": {...}, "events": {...}, "spoa": {...}, "credentials": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
+| `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}, "pfbdns": {...}, "crowdsec": {...}, "events": {...}, "spoa": {...}, "credentials": {...}, "policy/clients": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
 | `{"version": 1, "op": "write", "expectedRevision": N, "settings": {...every projection, every field}, "renamed": {...}}` (`renamed` optional) | `{"version": 1, "revision": M}` |
 
 A write may hold `renamed` (issue #3977): for each value Core's read sanitised, the value stored, as
@@ -359,7 +359,7 @@ feed out of its settings, keeps running, maps the stored value to `""`, and the 
 included, as it is. Core tells the user through its platform's notification driver (below).
 
 | `{"version": 1, "op": "notify", "faults": ["...", ...]}` | `{"version": 1}` |
-| `{"version": 1, "op": "dns"}` | `{"version": 1, "dns": {...}, "firewall": {...}}`: the Outpost's own op, which its platform document is made from |
+| `{"version": 1, "op": "dns"}` | `{"version": 1, "dns": {...}, "firewall": {...}, "aliases": {...}, "schedules": {...}}`: the Outpost's own op, which its platform document is made from |
 | `{"version": 1, "op": "unbound", "action": "stop"}` (or `"move"`, `"start"`) | `{"version": 1}`, with `"held": true` for a `start` that kept Unbound off port 53 |
 | `{"version": 1, "op": "dns_notice", "text": "..."}` | `{"version": 1}` |
 | `{"version": 1, "op": "core_notice", "text": "..."}` | `{"version": 1}` |
@@ -482,7 +482,8 @@ pfb-core --check-settings [--current-settings PATH] < document
   on a whole reply is not applied.
 - **Against the settings in force** (issue #4752). `--current-settings` names a file (an absolute path) that holds the settings
   in force, a document of the same shape as the candidate (not the settings file's, which wraps each projection in `values`). What the candidate adds or changes is then held to
-  the rules of a write. An added list entry must pass the rules for one (`noAaaaList`, IP groups). A value a load would
+  the rules of a write. An added list entry must pass the rules for one (`noAaaaList`, IP groups, the regexes of a Group Policy), and
+  no Group Policy may lose a DNSBL group it names. A value a load would
   clean or convert (a group name, a feed header, a legacy token, an integer outside its range) is accepted only where the
   settings in force hold the same value in the same place: the same field, and for a list entry the entry stored under the same
   key, each of which stands for one entry. Anywhere else it is validated as given. So an added or changed value gets the verdict and
@@ -1101,6 +1102,66 @@ A field that the feeds catalog renamed is listed by its old and its new name, wi
 Parity fixture: `tests/core/fixtures/settings_credentials_parity.json`, with the feed rows that use a set and the verdict on each.
 `CoreSettingsCredentialsParityTest` (PHPUnit) holds the adapter to it, `go/pfb_core/settings/credentials_parity_test.go` Core.
 
+### Projection `policy/clients`
+
+Who is who on the network, and which DNS policies apply to whom and when (issue #1621), published as `settings/policy/clients`;
+writable. `go/pfb_core/clientpolicy` holds the rules and works out the answer for a client. **No query is answered by it yet**: the
+bypass list of `dns` still applies (issue #1617).
+
+| Field | Item fields |
+|---|---|
+| `users` | list keyed by `name`: `name`, `description`, `identifiers` (list of `{identifier}`: an IP address, a network or a MAC address), at least one |
+| `userGroups` | list keyed by `id`: `id`, `name`, `description`, `users` (list of `{user}`, a User's name), `networks` (list of `{network}`, an IP address or a network), `aliases` (list of `{alias, label}`, a name on the platform and what to call it) |
+| `policies` | list keyed by `id`, in the order they apply: `id`, `name`, `description`, `enabled` (bool, `false`), `userGroups` (list of `{group}`, a group's ID), `schedule` (the name of a Schedule on the platform, `""` for always), `scheduleLabel` (what to call it), `bypassAll` (bool, `false`), and what it decides (below) |
+| `policyOnlyGroups` | list keyed by `group`: `group`, the name of a DNSBL group that serves only the policies that name it |
+
+- **Names and IDs.** A name has 1 to 128 characters, no control character and none of `<>"`, and is unique in its list whatever its
+  case. An ID is `[A-Za-z0-9._-]{1,128}` and stays when the name changes. The name `Baseline` and the ID
+  `group-policy.dnsbl.baseline` are reserved for the policy that always applies last, which is not listed.
+- **Addresses** are in lower case and their shortest form, a network without host bits. An identifier belongs to one User.
+- **References.** A group names Users there are; a policy names at least one group, each with a member. A change set is checked
+  against the lists it leaves out. Aliases and Schedules are the platform's, and names only: a save is refused when the platform has
+  none of the kind at all, or when it adds a name the platform does not have. A name that goes later stays stored and keeps its
+  policies from applying ([PlatformChanged](#platformchanged)). An alias that pfBlockerNG makes (`pfB_*`) is refused.
+- **What a policy decides.** Its fields are named as Baseline's own in `dns` and `policy/dnsbl` where they say the same, and an empty
+  list is off:
+
+  | Field | Type, default |
+  |---|---|
+  | `dnsblGroups` | list of `{group}`: names of groups of `feeds/dnsbl`, or titles of Blacklist category providers of `schedule` |
+  | `permit`, `deny` | lists of `{domain}`, each held to the rules of `policy/dnsbl`'s `whitelist`: a domain alone, or with a leading dot itself and all its subdomains (`.xyz` is a whole TLD). One a write adds to `deny` is one a query can have |
+  | `permitRegex`, `denyRegex` | lists of `{pattern}`, as `policy/dnsbl`'s `regexList`; one a write adds must compile |
+  | `tldWildcard`, `tldExclusions` | bool, `false`; list of `{domain}` |
+  | `tldAllow` | list of `{tld}`, of every kind of TLD |
+  | `top1m`, `top1mCount`, `top1mInclusions` | bool, `false`; 1 to 1000000, `1000`; list of `{tld}`, needed with `top1m`. It covers every group of the policy, but not the domains of a group's own custom list |
+  | `idnMode`, `idnBlockMalicious`, `idnEscalateSuspicious`, `cnameValidation`, `noAaaaList` | as in `dns` |
+  | `safeSearch`, `safeSearchYoutube`, `safeSearchDoh`, `safeSearchDohList` | as in `policy/dnsbl` |
+  | `logging` | how the policy's own rules and features answer and log, as in `policy/dnsbl`; a group keeps its own |
+
+  A policy needs something that can decide, also while it is off; `tldWildcard` and `cnameValidation` alone cannot. One that bypasses
+  all holds nothing else that decides. A rule cannot be permitted and denied by one policy.
+- **Baseline** is not listed: it is what `dns` and `policy/dnsbl` say, over every DNSBL group that is on but `policyOnlyGroups`. With no
+  policies, that is all there is.
+- **DNSBL groups stay.** A save of `feeds/dnsbl`, `schedule` or `policy/clients` after which a policy names a group that is not on is
+  refused at `policy/clients.policies[i].dnsblGroups[j].group`; to rename a group, send both projections in one save. A reference that
+  was broken already (a restored configuration) refuses nothing: the policy does not apply, with a notice. A save that leaves a group
+  in `policyOnlyGroups` that is not there, on or off, is refused too, but for one that was missing already.
+- **When it takes effect.** Whatever a save changes here takes effect with the next Update, all of it together: a policy switched on or
+  off, added, deleted or moved, what it decides, the Users and the User Groups. The Update writes who the policies apply to, and a
+  layer for each policy that is on, into the DNSBL snapshot. What the platform changes (an alias's members, a Schedule's times, which
+  MAC address holds an address) takes effect once Core has read it, a MAC address within 5 seconds. The Update reports a policy without
+  its group (`policy_group_missing`, no layer) or without its TOP1M list (`policy_top1m_missing`).
+- **Labels.** A platform whose aliases and Schedules have IDs sends the IDs as names and saves with each reference a label: what the
+  administrator calls it (0 to 128 characters, held to the rules of a name; `""` where the name says it already). A notice says the
+  label in place of the name, also once the alias or Schedule is gone from the platform. The platform saves a label again when the
+  administrator renames the object.
+- **Storage.** The adapter keeps the projection as one JSON document, base64 in dnsbl `pfb_client_policies` (empty for empty
+  lists), and holds a write to its shape; Core holds it to the rules above. A stored document that does not read, or has another
+  shape, reads as empty lists, with an error in the log. It stays stored until a write changes the projection.
+
+Parity fixture: `tests/core/fixtures/settings_policy_clients_parity.json`. `CoreSettingsPolicyClientsParityTest` (PHPUnit) holds the
+adapter to it, `go/pfb_core/settings/policy_clients_parity_test.go` Core.
+
 ### Projection `spoa`
 
 What Core's one SPOA listener answers from pfBlockerNG's IP lists (issue #4454), published as `settings/spoa`. It is **read-only**: the
@@ -1294,6 +1355,30 @@ The `firewall` section (issue #4724), beside `dns`, is what the platform calls t
 mappings, host overrides, virtual IPs) and of each port forward's target, `<address>:<port>`. The `dns` op's reply carries it as
 `firewall`.
 
+The `aliases` and `schedules` sections (issue #1621), beside `dns`, are what [`policy/clients`](#projection-policyclients) points at,
+each by name:
+
+- **`aliases.aliases`:** an alias's current members, as networks. pfSense sends each Host or Network alias but pfBlockerNG's own,
+  nested aliases expanded, with the addresses its firewall table holds when a host name is among the members. Those of a host name
+  follow at the next read of the facts, which is due every 5 minutes.
+- **`schedules.schedules`:** a Schedule's time ranges, each with `month`, `day`, `position` (weekdays, 1 Monday to 7 Sunday) and `hour`
+  (`"8:00-17:00"`, the end not included, up to `24:00`). A field left out allows every value.
+
+Neither holds pfB-DNS back: until both have had good data once, only Baseline applies to a client. A name that is not in a loaded
+section is an alias or a Schedule that does not exist: its policies do not apply, and the administrator gets a notice (`notify`). An
+`absent` section, or one left out, is a platform that has none at all: Core refuses a save that points at one. Core also
+refuses a save that adds a reference to a name a loaded section does not have; a dry run does not check that. For `FilterReloaded`, which
+pfSense causes when a change of an alias, a Schedule or the time zone is applied, the Outpost reads the facts again without holding the call back,
+and Core reads the document and the time zone again.
+
+A client's MAC address is not in the document, as it must be known at the first query. Core asks the Outpost for the kernel's ARP and NDP
+table (the `neighbours` request on the job link, data-free, `go/internal/link`) when a query needs it, and only while a User has a MAC
+address. The nftables Outpost answers the request too ([nft-outpost.md](nft-outpost.md)). Core never reads the table
+itself: while the Outpost is down, the addresses it knows stay. An answer holds for
+5 seconds, and reading it holds a query back 250 ms at most. An address the kernel has no entry for any more stays its last device's for
+24 hours, until another device has it: a device that was silent for a while may ask before the kernel knows it again. An IPv6 link-local
+address that two devices hold, on two networks, has no MAC address.
+
 ### ClearDNSCache
 
 Privileged; mutating (`requestId`). Issue #4298: empties pfB-DNS's reply cache (the forwarder's otter cache) at once; Clear cache on
@@ -1444,7 +1529,7 @@ The change lasts through a restart of pfB-DNS inside Core, an Update and a setti
 
 Privileged; not mutating. Issue #4303 slice C: pfSense reloaded its filter, which empties the CrowdSec bouncer's tables. The running
 bouncer checks them at once and refills a missing or short one from memory, with no LAPI request; with no bouncer running it is a
-no-op. The reply does not wait for the check. The bouncer's rule hook sends it when the PHP process of any reload ends, with the bouncer on
+no-op. The reply does not wait for the check. pfB-DNS reads the platform document again ([PlatformChanged](#platformchanged)). The bouncer's rule hook sends it when the PHP process of any reload ends, with the bouncer on
 or off, since the Outpost reads pf's rules again on it ([FirewallEvents](#firewallevents)). A missed one costs the bouncer at most one
 pull, which reconciles the tables too.
 

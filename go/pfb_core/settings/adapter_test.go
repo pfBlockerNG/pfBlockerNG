@@ -387,6 +387,7 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 		`"pfbdns":{"cacheMaxTime":3600,"cacheSize":10000,"customServers":"","ddr":false,"ddrDoH443Interfaces":"","dnsName":"","doh":false,"dohInterfaces":"all",` +
 		`"dohPort":"4443","dohPort6":"","dohTrusted":"","doq":false,"doqInterfaces":"all","doqPort":"853","doqPort6":"","dot":false,"dotInterfaces":"all","dotPort":"853","dotPort6":"",` +
 		`"interfaces":"all","mode":"unbound","servers":"system","transport":"normal","vipOnly":false},` +
+		`"policy/clients":{"policies":[],"policyOnlyGroups":[],"userGroups":[],"users":[]},` +
 		`"policy/dnsbl":{"blacklistLogging":"disabled_log","dnsblIpAction":"Disabled","enabled":false,"groups":[],"logging":"disabled_log","regex":false,"regexList":[],` +
 		`"safeSearch":false,"safeSearchDoh":false,"safeSearchDohList":[],"safeSearchYoutube":"Disable","tldAllow":false,"tldAllowBgtld":[],"tldAllowCctld":[],"tldAllowGtld":[],` +
 		`"tldAllowItld":[],"tldBlacklist":[],"tldExclusions":[],"top1m":false,"top1mCount":1000,"top1mInclusions":[],"whitelist":[]},` +

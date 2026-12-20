@@ -195,7 +195,7 @@ final class CoreSettingsBackendTest extends TestCase
 			'pfbdns' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_pfbdns_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'],
 			'crowdsec' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_crowdsec_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'],
 			'events' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_events_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'],
-			'spoa' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_spoa_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'], 'credentials' => ['sets' => []]];
+			'spoa' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_spoa_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'], 'credentials' => ['sets' => []], 'policy/clients' => ['users' => [], 'userGroups' => [], 'policies' => [], 'policyOnlyGroups' => []]];
 	}
 
 	/** @return array<string, mixed> */
@@ -767,6 +767,17 @@ final class CoreSettingsBackendTest extends TestCase
 			$run['stdout'],
 			'nothing but the reply on stdout: ' . $run['stderr']
 		);
+	}
+
+	/** Issue #1621: the verb ends before the last includes of pfblockerng.inc, and its dns op needs what lists the aliases. */
+	public function testTheVerbsDnsFactsHoldTheAliases(): void
+	{
+		$run = $this->verb('{"version":1,"op":"dns"}');
+
+		$this->assertSame(0, $run['exit'], $run['stderr']);
+		$reply = json_decode($run['stdout'], TRUE);
+		$this->assertArrayHasKey('dns', $reply, $run['stdout']);
+		$this->assertArrayHasKey('aliases', $reply, $run['stderr']);
 	}
 
 	/** @return array<string, array{0: string}> what stdin can hold that is no request */

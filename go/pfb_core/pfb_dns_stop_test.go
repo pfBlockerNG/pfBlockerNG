@@ -16,6 +16,7 @@ import (
 // blockingPlatform is a platform whose reads last until their context ends and release closes, and whose notices until
 // releaseNotice closes, whatever their context.
 type blockingPlatform struct {
+	fileDNS
 	entered                chan struct{} // closed once the first read or notice starts
 	once                   sync.Once
 	release, releaseNotice chan struct{}
@@ -39,7 +40,7 @@ func (p *blockingPlatform) Notice(context.Context, string) error {
 
 func newStopRig(t *testing.T) (*pfbDNS, *blockingPlatform) {
 	p := &blockingPlatform{entered: make(chan struct{}), release: make(chan struct{}), releaseNotice: make(chan struct{})}
-	return newPfbDNS(context.Background(), dns.Paths{}, t.TempDir(), p, nil, nil, nil, nil, nil, log.New(io.Discard, "", 0)), p
+	return newPfbDNS(context.Background(), dns.Paths{}, t.TempDir(), p, nil, nil, nil, nil, nil, nil, log.New(io.Discard, "", 0)), p
 }
 
 // Scenario (#4439): stop ends pfB-DNS's worker and waits for it, even while Core's run goes on (the API server failed): no
@@ -72,6 +73,7 @@ func TestStopWaitsForTheNoticesItFiled(t *testing.T) {
 // filingPlatform files each notice only while the context it was handed lasts: the adapter's command never starts on an
 // ended one. With hold set, a notice waits for hold to close or its context to end.
 type filingPlatform struct {
+	fileDNS
 	hold  chan struct{}
 	mu    sync.Mutex
 	filed []string
@@ -109,7 +111,7 @@ func (p *filingPlatform) Notice(ctx context.Context, text string) error {
 // stopAfterTERM has Core's run end (TERM), the forwarder file texts as the gateway stops, and pfB-DNS stop.
 func stopAfterTERM(t *testing.T, p *filingPlatform, texts ...string) {
 	core, term := context.WithCancel(context.Background())
-	h := newPfbDNS(core, dns.Paths{}, t.TempDir(), p, nil, nil, nil, nil, nil, log.New(io.Discard, "", 0))
+	h := newPfbDNS(core, dns.Paths{}, t.TempDir(), p, nil, nil, nil, nil, nil, nil, log.New(io.Discard, "", 0))
 	term()
 	for _, text := range texts {
 		h.notice(text)
@@ -142,7 +144,7 @@ func TestAFallbackFiledAfterTERMCannotOutliveItsDismissal(t *testing.T) {
 // still being filed when the stop begins, still reaches the platform (Router.Close files none: the fallback has ended).
 func TestADismissalInFlightAtTheStopReachesThePlatform(t *testing.T) {
 	p := &filingPlatform{hold: make(chan struct{})}
-	h := newPfbDNS(context.Background(), dns.Paths{}, t.TempDir(), p, nil, nil, nil, nil, nil, log.New(io.Discard, "", 0))
+	h := newPfbDNS(context.Background(), dns.Paths{}, t.TempDir(), p, nil, nil, nil, nil, nil, nil, log.New(io.Discard, "", 0))
 	h.notice("")
 	go func() { <-h.ctx.Done(); close(p.hold) }() // the platform answers only once the stop has begun
 	h.stop()

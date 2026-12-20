@@ -125,3 +125,15 @@ func TestATop1MListThatCannotBeReadKeepsThePrevious(t *testing.T) {
 		t.Errorf("dir holds %v, want %v", got, want)
 	}
 }
+
+// A Group Policy's list read from a file without one valid row, as one of another provider has, is missing and not empty (#1621).
+func TestATop1MFileWithoutAValidRowIsNoList(t *testing.T) {
+	for _, rows := range []string{"", "rank;domain\n"} {
+		if got, err := Top1MDomains(Top1MWhitelistConfig{DBDir: top1mWhitelistDir(t, rows), Provider: "tranco", Inclusions: []string{"com"}, Count: 10}); err == nil {
+			t.Errorf("%q gives %v, want an error", rows, got)
+		}
+	}
+	if got, err := Top1MDomains(Top1MWhitelistConfig{DBDir: top1mWhitelistDir(t, "1,a.org\n"), Provider: "tranco", Inclusions: []string{"com"}, Count: 10}); err != nil || len(got) > 0 {
+		t.Errorf("a list without a domain of the TLDs = %v, %v", got, err)
+	}
+}

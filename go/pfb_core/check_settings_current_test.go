@@ -223,3 +223,29 @@ func TestCheckSettingsRefusesCurrentSettingsItCannotUse(t *testing.T) {
 		}
 	}
 }
+
+// #1621: the pfSense pages check a change to the Users, User Groups and Group Policies this way before they store it. The check says
+// what a save says: a policy may not take up a DNSBL group that is not on, nor a regex the decider does not serve. What the
+// settings in force already held stays.
+func TestCheckSettingsHoldsAGroupPolicyToASavesRules(t *testing.T) {
+	doc := func(groups, pattern string) string {
+		return `{"feeds/dnsbl":{"groups":[{"name":"Ads","action":"unbound"},{"name":"Off","action":"Disabled"}]},
+			"policy/clients":{"userGroups":[{"id":"g","name":"G","networks":[{"network":"192.0.2.0/24"}]}],
+			"policies":[{"id":"p","name":"Kids","userGroups":[{"group":"g"}],"dnsblGroups":[` + groups + `],"denyRegex":[{"pattern":"` + pattern + `"}]}]}}`
+	}
+	const ads, off = `{"group":"Ads"}`, `{"group":"Ads"},{"group":"Off"}`
+	for why, tc := range map[string]struct{ current, candidate, field string }{
+		"a group that is on":                {`{}`, doc(ads, "a"), ""},
+		"a group that is off":               {doc(ads, "a"), doc(off, "a"), "policy/clients.policies[0].dnsblGroups[1].group"},
+		"a group that is off, in force":     {doc(off, "a"), doc(off, "a"), ""},
+		"a regex that does not compile":     {doc(ads, "a"), doc(ads, "a("), "policy/clients.policies[0].denyRegex[0].pattern"},
+		"one in a policy that is new":       {`{}`, doc(ads, "a("), "policy/clients.policies[0].denyRegex[0].pattern"},
+		"one that does not compile, stored": {doc(ads, "a("), doc(ads, "a("), ""},
+	} {
+		code, stdout, stderr := checkAgainst(t, tc.current, tc.candidate)
+		if r := report(t, stdout); tc.field == "" && (code != 0 || len(r.FieldErrors) != 0) ||
+			tc.field != "" && (code != 1 || len(r.FieldErrors) != 1 || r.FieldErrors[0].Field != tc.field) {
+			t.Errorf("%s: exit %d, field errors %v, stderr %q; want %q refused", why, code, r.FieldErrors, stderr, tc.field)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -218,6 +219,16 @@ func Platform(ctx context.Context) (json.RawMessage, error) {
 	}
 	defer c.Close()
 	return link.AskPlatform(ctx, c)
+}
+
+// Neighbours asks the Outpost for the platform's neighbour table (link.AskNeighbours, #1621).
+func Neighbours(ctx context.Context) (map[netip.Addr]string, error) {
+	c, err := conn()
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	return link.AskNeighbours(ctx, c)
 }
 
 // OnHangup runs f once the Outpost's end of the link is gone: the Outpost stopped, or it hung up in safe mode (#4451). Without

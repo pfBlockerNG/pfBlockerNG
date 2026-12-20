@@ -269,6 +269,8 @@ type DNSBLStatus struct {
 	Ledger  []LedgerEntry `json:"ledger"`
 	// SnapshotServed is whether the latest load of the snapshot file, at Open or by Reload, is served (GetDNSStatus's snapshot, #4850).
 	SnapshotServed bool `json:"-"`
+	// Clients is who the Group Policies of the snapshot served apply to (Policies.Clients); nil without any.
+	Clients []byte `json:"-"`
 }
 
 // ErrNoModule is a decider booted without the DNSBL module: it has no DNSBL to report or control.
@@ -282,5 +284,5 @@ func (f *Frontend) DNSBL() *DNSBLStatus {
 	}
 	s := m.snapshot.Load()
 	return &DNSBLStatus{Entries: s.counts, Regex: s.regexCount, Rejects: rejectRows(s.rejects), Ledger: m.pfbPyStatusEntries(),
-		SnapshotServed: m.snapshotServed.Load()}
+		SnapshotServed: m.snapshotServed.Load(), Clients: s.clients}
 }

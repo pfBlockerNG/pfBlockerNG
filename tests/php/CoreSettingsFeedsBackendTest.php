@@ -131,7 +131,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 	private function read(): array
 	{
 		$reply = $this->backend(['version' => 1, 'op' => 'read']);
-		$this->assertSame(['dns', 'feeds/ipv4', 'feeds/ipv6', 'feeds/dnsbl', 'schedule', 'ingest', 'policy/ip', 'feeds/geoip', 'policy/dnsbl', 'extras', 'hooks', 'maintenance', 'pfbdns', 'crowdsec', 'events', 'spoa', 'credentials'], array_keys($reply['settings'] ?? []), 'the read answers: ' . json_encode($reply));
+		$this->assertSame(['dns', 'feeds/ipv4', 'feeds/ipv6', 'feeds/dnsbl', 'schedule', 'ingest', 'policy/ip', 'feeds/geoip', 'policy/dnsbl', 'extras', 'hooks', 'maintenance', 'pfbdns', 'crowdsec', 'events', 'spoa', 'credentials', 'policy/clients'], array_keys($reply['settings'] ?? []), 'the read answers: ' . json_encode($reply));
 		return $reply;
 	}
 

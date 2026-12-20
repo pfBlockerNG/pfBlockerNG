@@ -184,6 +184,9 @@ test_smoke_autorule_immutable.py::test_user_rules_preserved_after_force_update 9
 test_smoke_boot.py 2.51
 test_smoke_boot.py::test_control_name_resolves 2.32
 test_smoke_boot.py::test_pfctl_ruleset_nonempty 0.19
+test_smoke_client_policies.py 76.77
+test_smoke_client_policies.py::test_the_dns_op_gives_the_aliases_and_schedules_of_pfsense 57.08
+test_smoke_client_policies.py::test_the_outpost_reads_the_kernels_neighbour_table 19.69
 test_smoke_core_api.py 68.08
 test_smoke_core_api.py::test_php_gets_the_version_reply 59.72
 test_smoke_core_api.py::test_an_unprivileged_user_cannot_reach_the_api_and_root_can 8.02

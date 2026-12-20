@@ -193,6 +193,13 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_credentials.php",
         ("Credential Sets", "HA sync does not copy credential sets"),
     ),
+    # issue #1621: Users, User Groups and Group Policies, with the editor of each
+    Page("user_groups", "/pfblockerng/pfblockerng_user_groups.php", ("A whole network needs no User",)),
+    Page("user_edit", "/pfblockerng/pfblockerng_user_groups.php?act=user", ("MAC address per line",)),
+    Page("user_group_edit", "/pfblockerng/pfblockerng_user_groups.php?act=group", ("Addresses and Networks",)),
+    Page("group_policies", "/pfblockerng/pfblockerng_group_policies.php", ("The policies of a client are asked",)),
+    Page("group_policy_edit", "/pfblockerng/pfblockerng_group_policies.php?act=policy", ("DNSBL Groups and Rules",)),
+    Page("baseline_edit", "/pfblockerng/pfblockerng_group_policies.php?act=baseline", ("Baseline does not block by",)),
     Page("credentials_edit", "/pfblockerng/pfblockerng_credentials.php?act=edit", ("Credential Set", "Add field")),
     Page("alerts", "/pfblockerng/pfblockerng_alerts.php", ("Alert Settings",)),
     # The Reports sub-tabs are the same page under ?view=; the stats views (IP Block
@@ -4702,6 +4709,8 @@ def test_page_table_covers_every_pfblockerng_page() -> None:
         "/pfblockerng/pfblockerng_dns_general.php",  # carries the pfB-DNS settings since issue #3771
         "/pfblockerng/pfblockerng_feeds.php",
         "/pfblockerng/pfblockerng_credentials.php",
+        "/pfblockerng/pfblockerng_user_groups.php",
+        "/pfblockerng/pfblockerng_group_policies.php",
         "/pfblockerng/pfblockerng_alerts.php",
         "/pfblockerng/pfblockerng_log.php",
         "/pfblockerng/pfblockerng_sync.php",

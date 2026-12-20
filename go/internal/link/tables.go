@@ -74,7 +74,7 @@ func AskTables(ctx context.Context, l *net.UnixConn, args []string, list []byte)
 		files = []*os.File{r}
 		args = append(args[:len(args):len(args)], strconv.Itoa(len(list)))
 	}
-	ctrl, err := Start(l, Job{Name: Tables, Args: args}, files)
+	ctrl, err := startWithin(ctx, l, Job{Name: Tables, Args: args}, files)
 	if err != nil {
 		return TablesAnswer{}, err
 	}

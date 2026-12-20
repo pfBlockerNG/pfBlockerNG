@@ -177,6 +177,8 @@ Authorization = property of **write**, not call site (generalises
     `PfbConfig::writeSystem()`; a list is merged into its text area, so comment lines and
     lines Core does not hold stay as they are. A write adds only a noAAAA entry the DNSBL
     page would save.
+    `dnsbl/pfb_client_policies` (issue #1621) is one JSON document in base64: Core's
+    `settings/policy/clients`. The adapter compares and stores it whole.
     Page checkbox rendering accepts either the enum from GET or raw POST redisplay
     through the same adapter; TOP1M comparison snapshots use `toStored()` to keep
     both sides scalar (`''`, not the enum's backing `'off'`).

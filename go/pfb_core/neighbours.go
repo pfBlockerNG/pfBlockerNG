@@ -1,0 +1,105 @@
+package main
+
+import (
+	"context"
+	"maps"
+	"net/netip"
+	"sync"
+	"time"
+)
+
+const (
+	neighboursFor  = 5 * time.Second        // how long an answer about an address holds, and a failed read is not tried again
+	neighboursKept = 24 * time.Hour         // how long an address without an entry stays its last device's
+	neighboursWait = 250 * time.Millisecond // how long the table may hold a query back
+)
+
+// neighbours is which MAC address holds each client address (#1621), from the platform's neighbour table. It is read when a query
+// needs it and not on a clock: a new address is known at its first query, as the client asked for the platform's own MAC address before
+// it. A client that was silent for a while may ask without that, and the kernel has dropped its entry meanwhile: the address stays its.
+type neighbours struct {
+	read    func(context.Context) (map[netip.Addr]string, error)
+	logf    func(string, ...any)
+	reading chan struct{} // holds a token while a read runs: one at a time
+
+	mu     sync.Mutex
+	at     time.Time // when the last read began
+	failed bool      // it failed: table is as before
+	table  map[netip.Addr]holder
+	absent map[netip.Addr]time.Time // the addresses a query asked for and the table read then did not hold
+}
+
+// holder is the device that held an address, and the read that saw it last.
+type holder struct {
+	mac string
+	at  time.Time
+}
+
+func newNeighbours(read func(context.Context) (map[netip.Addr]string, error), logf func(string, ...any)) *neighbours {
+	return &neighbours{read: read, logf: logf, reading: make(chan struct{}, 1), table: map[netip.Addr]holder{}, absent: map[netip.Addr]time.Time{}}
+}
+
+// mac is the MAC address that holds addr, "" for none. A platform that does not answer holds the query back neighboursWait at most.
+func (n *neighbours) mac(ctx context.Context, addr netip.Addr) string {
+	addr = addr.Unmap().WithZone("")
+	came := time.Now()
+	mac, known := n.known(addr, came)
+	if known {
+		return mac
+	}
+	wait, cancel := context.WithTimeout(ctx, neighboursWait)
+	defer cancel()
+	select {
+	case n.reading <- struct{}{}:
+		defer func() { <-n.reading }()
+	case <-wait.Done():
+		return mac
+	}
+	if mac, known = n.known(addr, came); known { // the read waited for answers this query too
+		return mac
+	}
+	began := time.Now()
+	table, err := n.read(wait)
+	if err != nil && ctx.Err() != nil { // the query was given up: that says nothing of the table
+		return mac
+	}
+	n.took(began, table, err)
+	mac, _ = n.known(addr, came)
+	return mac
+}
+
+// took records a read that began then.
+func (n *neighbours) took(began time.Time, table map[netip.Addr]string, err error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if err != nil && !n.failed {
+		n.logf("pfB-DNS: the clients' MAC addresses cannot be read, those known stay: %v", err)
+	}
+	if n.at, n.failed = began, err != nil; err == nil {
+		for addr, mac := range table {
+			n.table[addr] = holder{mac, began}
+		}
+	}
+	maps.DeleteFunc(n.table, func(_ netip.Addr, h holder) bool { return began.Sub(h.at) >= neighboursKept })
+	maps.DeleteFunc(n.absent, func(_ netip.Addr, at time.Time) bool { return began.Sub(at) >= neighboursFor })
+}
+
+// known is the MAC address that holds addr, or held it last, and whether a query that came at came can be answered with it: the last read
+// began since then; or it is recent, and saw addr or failed; or a recent one was asked for addr and did not see it.
+func (n *neighbours) known(addr netip.Addr, came time.Time) (string, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	last, found := n.table[addr]
+	held := found && last.at.Equal(n.at)
+	recent := func(at time.Time) bool { return came.Sub(at) < neighboursFor }
+	switch {
+	case !n.at.Before(came):
+		if !held && !n.failed {
+			n.absent[addr] = n.at
+		}
+		return last.mac, true
+	case held || n.failed:
+		return last.mac, recent(n.at)
+	}
+	return last.mac, recent(n.absent[addr])
+}

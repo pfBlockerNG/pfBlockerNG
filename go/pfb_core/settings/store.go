@@ -73,6 +73,10 @@ type Store struct {
 	lifecycle    [2]string                 // Stored.Lifecycle and Stored.PkgOp of the last read
 	renamed      Renamed                   // what the last read sanitised (nil: nothing); every write names it until a read finds none
 	notifier     Notifier                  // nil: no one is told
+	nmu          sync.Mutex                // held across a call of the notifier, so that the last one told is the latest
+	faults       []string                  // what the last load left out
+	reported     []string                  // what the host finds wrong (Report)
+	refuse       Refusal                   // nil: the host refuses nothing
 	notified     *[]string                 // the faults the notifier last took (at start: none)
 	watch        []func()                  // who is told a revision moved
 }
@@ -115,8 +119,9 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 	if len(r.renamed) > 0 {
 		s.renamed = r.renamed
 	}
+	s.faults = r.faults
 	s.mu.Unlock()
-	s.notify(ctx, r.faults)
+	s.Notify(ctx)
 	return nil
 }
 
@@ -173,6 +178,9 @@ func Check(schema Schema, projections, current map[string]map[string]json.RawMes
 	r := readDocument(schema, projections, stored, inForce)
 	for _, id := range r.unknown {
 		r.errs = append(r.errs, FieldError{Field: id, Message: "no such projection"})
+	}
+	if current != nil && r.errs == nil && schema.Check != nil {
+		r.errs = schema.Check(inForce, r.values)
 	}
 	return r.errs, r.faults, r.values
 }
@@ -402,6 +410,31 @@ func (s *Store) Watch(fn func()) {
 	s.watch = append(s.watch, fn)
 }
 
+// Refusal names the fields, as the projection names them, of a projection's valid new values that this host cannot hold. before is
+// what it held; a dry run gives values there, as they may be what the platform stores and Core has not loaded.
+type Refusal func(projection string, before, values map[string]any) []FieldError
+
+// Refuse has every later save and dry run of a projection ask refuse about its values (#1621). A stored value is never refused: what
+// cannot be used of it is the host's to Report. refuse must not call the store.
+func (s *Store) Refuse(refuse Refusal) {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refuse = refuse
+}
+
+func (s *Store) refused(projection string, before, values map[string]any) []FieldError {
+	if s.refuse == nil {
+		return nil
+	}
+	errs := s.refuse(projection, before, values)
+	for i := range errs {
+		errs[i].Field = projection + "." + errs[i].Field
+	}
+	return errs
+}
+
 // Schema is the store's schema.
 func (s *Store) Schema() Schema { return s.schema }
 
@@ -549,9 +582,15 @@ func (s *Store) Initialize(ctx context.Context, settings map[string]map[string]j
 		v, perr := apply(p, defaults(p), change, p.ID)
 		errs = append(errs, refused...)
 		errs = append(errs, perr...)
+		if len(change) > 0 && perr == nil {
+			errs = append(errs, s.refused(p.ID, defaults(p), v)...)
+		}
 		values[p.ID] = v
 	}
 	errs = append(errs, unknownProjections(s, settings)...)
+	if errs == nil && s.schema.Check != nil {
+		errs = s.schema.Check(nil, values)
+	}
 	if errs != nil {
 		return Result{}, &ValidationError{Fields: errs}
 	}
@@ -591,9 +630,15 @@ func (s *Store) Save(ctx context.Context, expected uint64, changes map[string]ma
 		v, perr := apply(p, s.values[p.ID], change, p.ID)
 		errs = append(errs, refused...)
 		errs = append(errs, perr...)
+		if len(change) > 0 && perr == nil {
+			errs = append(errs, s.refused(p.ID, s.values[p.ID], v)...)
+		}
 		values[p.ID] = v
 	}
 	errs = append(errs, unknownProjections(s, changes)...)
+	if errs == nil && s.schema.Check != nil {
+		errs = s.schema.Check(s.values, values)
+	}
 	if errs != nil {
 		return Result{}, &ValidationError{Fields: errs}
 	}
@@ -633,6 +678,7 @@ func (s *Store) Reload(ctx context.Context) (Snapshot, error) {
 func (s *Store) Validate(changes map[string]map[string]json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	values := make(map[string]map[string]any, len(s.schema.Projections))
 	var errs []FieldError
 	for _, p := range s.schema.Projections {
 		base := defaults(p)
@@ -640,11 +686,18 @@ func (s *Store) Validate(changes map[string]map[string]json.RawMessage) error {
 			base = s.values[p.ID]
 		}
 		change, refused := changeFor(p, changes)
-		_, perr := applyAs(p, base, change, p.ID, false, false)
+		v, perr := applyAs(p, base, change, p.ID, false, false)
+		values[p.ID] = v
 		errs = append(errs, refused...)
 		errs = append(errs, perr...)
+		if len(change) > 0 && perr == nil {
+			errs = append(errs, s.refused(p.ID, v, v)...)
+		}
 	}
 	errs = append(errs, unknownProjections(s, changes)...)
+	if errs == nil && s.schema.Check != nil {
+		errs = s.schema.Check(s.values, values)
+	}
 	if errs != nil {
 		return &ValidationError{Fields: errs}
 	}
@@ -726,6 +779,11 @@ func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage
 	for _, f := range p.Fields {
 		if f.Requires != "" && values[f.Requires] == false {
 			values[f.Name] = false
+		}
+	}
+	if errs == nil && p.Check != nil {
+		for _, e := range p.Check(values) {
+			errs = append(errs, FieldError{Field: prefix + "." + e.Field, Message: e.Message})
 		}
 	}
 	return values, errs

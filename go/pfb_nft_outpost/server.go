@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/neighbours"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/turn"
 )
 
@@ -41,6 +42,8 @@ const (
 	// long enough to read what nft wrote, short against requestWait.
 	reapWait = 10 * time.Second
 )
+
+var readNeighbours = neighbours.Read // only a test replaces it
 
 // server answers Core's requests, each kind (tables, apply, iphole) one at a time, in arrival order; the localfeed
 // jobs run at once.
@@ -118,6 +121,13 @@ func (s *server) read(c *net.UnixConn) {
 			inTurn(&s.ops, func() { s.answer(j, ctrl, files) }, ctrl, files)
 		case j.Name == localFeedJob && len(s.feeds) > 0:
 			go s.answerLocalFeed(j, ctrl, files)
+		case j.Name == link.Neighbours:
+			go func() {
+				defer ctrl.Close()
+				if err := link.AnswerNeighbours(j, ctrl, files, readNeighbours); err != nil {
+					s.logf("cannot answer neighbours: %v", err)
+				}
+			}()
 		default:
 			go refuse(j, ctrl, files)
 		}

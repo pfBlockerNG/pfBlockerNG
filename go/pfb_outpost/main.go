@@ -424,8 +424,11 @@ func (s *supervisor) proxy() http.Handler {
 			s.platform.refresh(ctx) // Core reads the platform document on this notice: it holds what PHP just changed
 			cancel()
 		}
-		if r.URL.Path == "/v1/FilterReloaded" && s.firewall != nil {
-			s.firewall.rules.reloaded()
+		if r.URL.Path == "/v1/FilterReloaded" {
+			if s.firewall != nil {
+				s.firewall.rules.reloaded()
+			}
+			s.platform.ask() // an alias or a Schedule may have changed (#1621); Core is told once the facts are read
 		}
 		rp.ServeHTTP(w, r)
 	})

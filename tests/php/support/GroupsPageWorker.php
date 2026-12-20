@@ -19,7 +19,8 @@ declare(strict_types=1);
  * `ledger` TRUE (an open download entry for DNSBL_Bravo) or a list of group names with one in the sync-status ledger, `core.socket` the Core API socket the notice talks to
  * (default: none listens), `timeline` a file every lock/read/write event is appended to as {"event": ...} (a Core stand-in given the
  * same file as its record puts the notice on the same line of events), and for `blacklist` `arm` (`save`, the default, posts the Save button
- * with every field; `auto` posts the Enable select alone, as its auto-submit does; `post` still overrides either, null leaves a field out).
+ * with every field; `auto` posts the Enable select alone, as its auto-submit does; `post` still overrides either, null leaves a field out),
+ * `config` values the request's config.xml holds besides, by path (issue #1621).
  *
  * Scenarios: `plain` (nothing else wrote), `interleave` (Core patched another group and appended a group after this request read
  * config.xml), `row_deleted` (the group this request addresses was removed on disk), `first_deleted` (the first group, Alpha, was
@@ -155,6 +156,9 @@ if ($page === 'blacklist') {
 		'item' => [['xml' => 'ut1', 'title' => 'UT1', 'selected' => ''], ['xml' => 'other', 'title' => 'Other', 'selected' => '']],
 	]);
 }
+foreach ($case['config'] ?? [] as $path => $value) {
+	config_set_path($path, $value);
+}
 $tmp = $GLOBALS['pfb_test_tmp'];
 $pfb['pending_marker'] = "{$tmp}/pending";
 $pfb['dbdir'] = $tmp;
@@ -261,8 +265,8 @@ if ($page === 'blacklist') {
 	$source = (string) file_get_contents($repo . '/src/usr/local/www/pfblockerng/pfblockerng_blacklist.php');
 	eval(groups_worker_between($source, "// Select field options\n", "\n// Unconditional"));
 	$blacklist_types = [
-		'ut1'   => ['TITLE' => 'UT1', 'XML' => 'ut1', 'CATEGORIES' => ['adult', 'ads', 'porn']],
-		'other' => ['TITLE' => 'Other', 'XML' => 'other', 'CATEGORIES' => ['adult', 'ads', 'porn']],
+		'ut1'   => ['TITLE' => 'UT1', 'XML' => 'ut1', 'FEED' => 'https://example.invalid/ut1.tgz', 'CATEGORIES' => ['adult', 'ads', 'porn']],
+		'other' => ['TITLE' => 'Other', 'XML' => 'other', 'FEED' => 'https://example.invalid/other.tgz', 'CATEGORIES' => ['adult', 'ads', 'porn']],
 	];
 	$blacklist_options = ['ut1' => 'UT1', 'other' => 'Other'];
 	$pfb['bconfig'] = PfbConfig::readSection('installedpackages/pfblockerngblacklist');

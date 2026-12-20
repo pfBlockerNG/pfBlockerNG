@@ -5860,6 +5860,86 @@ function pfb_core_firewall_platform(): array {
 }
 
 /**
+ * The entries of alias $name's firewall table, none when there is no such table.
+ *
+ * @return list<string>
+ * @throws RuntimeException when pfctl cannot read it
+ */
+function pfb_core_alias_table(string $name): array {
+	global $pfb;
+
+	$entries = pfb_crowdsec_table_entries($name);
+	if ($entries === NULL) {
+		exec(escapeshellarg($pfb['pfctl'] ?? '/sbin/pfctl') . ' -s Tables 2>/dev/null', $tables, $rc);
+		// one that is listed now may have been made since the first question
+		if ($rc !== 0 || (in_array($name, array_map('trim', $tables), TRUE) && ($entries = pfb_crowdsec_table_entries($name)) === NULL)) {
+			throw new RuntimeException("pfctl cannot read the table {$name}");
+		}
+	}
+	return $entries ?? [];
+}
+
+/**
+ * The current members of each alias a User Group can point at (issue #1621), as networks, those of nested aliases and resolved host names
+ * too. All of them, not those the stored User Groups name: until the next Update Core serves the policies of the last one. NULL when they
+ * cannot be read: pfB-DNS's facts are in the same answer, and go without them.
+ *
+ * @return object|null alias name => list of networks
+ */
+function pfb_core_client_policy_aliases(): ?object {
+	$aliases = [];
+	try {
+		alias_make_table();
+		foreach (pfb_policy_alias_names() as $name) {
+			// pfSense expands to nothing an alias with a host name among its members: what that resolves to is in the alias's table only
+			$networks = pfb_core_networks(filter_expand_alias_array($name));
+			$aliases[$name] = $networks !== [] ? $networks : pfb_core_networks(pfb_core_alias_table($name));
+		}
+	} catch (Throwable $e) {
+		pfb_logger("\nThe firewall aliases cannot be read: " . $e->getMessage(), 6);
+		return NULL;
+	}
+	return (object) $aliases;
+}
+
+/**
+ * The addresses and networks among $entries, once each, as networks Core can parse; anything else is dropped.
+ *
+ * @param array<mixed> $entries
+ * @return list<string>
+ */
+function pfb_core_networks(array $entries): array {
+	$networks = [];
+	foreach ($entries as $entry) {
+		[$address, $bits] = explode('/', trim((string) $entry), 2) + [1 => NULL];
+		$packed = str_contains($address, '%') ? FALSE : @inet_pton($address);
+		$bits ??= $packed === FALSE ? '' : (string) (strlen($packed) * 8);
+		if ($packed !== FALSE && ctype_digit($bits) && (int) $bits <= strlen($packed) * 8) {
+			$networks[inet_ntop($packed) . '/' . (int) $bits] = TRUE;
+		}
+	}
+	return array_keys($networks);
+}
+
+/**
+ * pfSense's Schedules (issue #1621) as Core evaluates them: each one's time ranges, with the fields config.xml holds.
+ *
+ * @return object Schedule name => list of time ranges
+ */
+function pfb_core_client_policy_schedules(): object {
+	$schedules = [];
+	foreach ((array) config_get_path('schedules/schedule', []) as $schedule) {
+		if (!is_array($schedule) || (string) ($schedule['name'] ?? '') === '') {
+			continue;
+		}
+		$ranges = array_filter((array) ($schedule['timerange'] ?? []), 'is_array');
+		$schedules[$schedule['name']] = array_values(array_map(static fn(array $range): object =>
+			(object) array_map('strval', array_intersect_key($range, ['month' => 1, 'day' => 1, 'position' => 1, 'hour' => 1])), $ranges));
+	}
+	return (object) $schedules;
+}
+
+/**
  * Kea's control sockets and lease files, as its own configuration names them (pfSense writes it): empty strings for what it lacks.
  *
  * @return array{socket4: string, socket6: string, file4: string, file6: string}
@@ -6002,7 +6082,7 @@ function pfb_core_safe_mode_reset(bool $restart = TRUE): bool {
  * as `groups`, config.xml's groups that project (pfb_core_feed_groups()) with their feeds, in config order, then `schedule` (issue #3941)
  * the read-only `ingest` (issue #3975), then the table-driven projections (pfb_core_table_projections(), issue #4031) and `feeds/geoip`
  * (pfb_core_geoip_groups(), issue #4031), the read-only `hooks` (pfb_core_hooks_settings()), the read-only `maintenance` (issue #3996), and the read-only
- * `pfbdns`, `crowdsec` (issue #4303), `events` (issue #4724) and `credentials` (issue #4983).
+ * `pfbdns`, `crowdsec` (issue #4303), `events` (issue #4724) and `credentials` (issue #4983), then `policy/clients` (issue #1621).
  *
  * @param ?callable(): array<string, string> $interfaces realif => IPv4 address; pfb_core_interface_addresses() by default (a test seam)
  * @return array<string, array<string, mixed>>
@@ -6030,7 +6110,111 @@ function pfb_core_settings(?callable $interfaces = NULL): array {
 	$settings['events'] = pfb_core_events_settings();
 	$settings['spoa'] = pfb_core_spoa_settings();
 	$settings['credentials'] = pfb_core_credentials_settings();
+	$settings['policy/clients'] = pfb_core_policy_clients_settings();
 	return $settings;
+}
+
+/**
+ * The fields of the `policy/clients` projection (issue #1621), nested tables for pfb_core_table_faults(). They hold a value to its
+ * shape alone: whether its parts fit together is Core's to say (go/pfb_core/clientpolicy).
+ *
+ * @return array<string, array{0: string, 1: string, 2: mixed}>
+ */
+function pfb_core_policy_clients_fields(): array {
+	$matches = static fn(string $pattern): array => ['', 'string', static fn(string $v): bool => preg_match($pattern, $v) === 1];
+	$name = $matches('/^[^\p{C}<>"]{1,128}$/Du');
+	$id = $matches('/^[A-Za-z0-9._-]{1,128}$/D');
+	$nameOrNone = $matches('/^[^\p{C}<>"]{0,128}$/Du');
+	$text = $matches('/^[^\p{C}<>"]*$/Du');
+	$list = static fn(string $key, array $fields): array => ['', 'objects', [$key, $fields]];
+	$refs = static fn(string $field): array => $list($field, [$field => $name]);
+	return [
+		'users'      => $list('name', ['name' => $name, 'description' => $text, 'identifiers' => $refs('identifier')]),
+		'userGroups' => $list('id', ['id' => $id, 'name' => $name, 'description' => $text,
+			'users' => $refs('user'), 'networks' => $refs('network'), 'aliases' => $list('alias', ['alias' => $name, 'label' => $nameOrNone])]),
+		'policies'   => $list('id', ['id' => $id, 'name' => $name, 'description' => $text, 'enabled' => ['', 'toggle', NULL], 'userGroups' => $refs('group'),
+			'schedule' => $nameOrNone, 'scheduleLabel' => $nameOrNone, 'bypassAll' => ['', 'toggle', NULL], 'dnsblGroups' => $refs('group')] + pfb_core_policy_content_fields()),
+		'policyOnlyGroups' => $refs('group'),
+	];
+}
+
+/**
+ * The fields of what one Group Policy decides by beside its DNSBL groups (issue #1621), named as Baseline's own settings in `dns` and
+ * `policy/dnsbl` where they say the same, and held to the same shape.
+ *
+ * @return array<string, array{0: string, 1: string, 2: mixed}>
+ */
+function pfb_core_policy_content_fields(): array {
+	$toggle = ['', 'toggle', NULL];
+	$list = static fn(string $key, string $pattern, ?callable $also = NULL): array => ['', 'objects', [$key, [$key => ['', 'string',
+		static fn(string $v): bool => preg_match($pattern, $v) === 1 && ($also === NULL || $also($v))]]]];
+	$domain = $list('domain', '/^[a-z0-9_.-]{1,254}$/D', static fn(string $v): bool => str_contains($v, '.') && !str_contains($v, '..')
+		&& max(array_map('strlen', explode('.', $v))) <= 63);
+	$regex = $list('pattern', '/^[^\p{C}\p{Z}#](?:[^\p{C}]*[^\p{C}\p{Z}])?$/Du');
+	$listed = '/^[^\p{C}\p{Z},]+$/Du';
+	$enum = static fn(string ...$tokens): array => ['', 'enum', array_fill_keys($tokens, '')];
+	return [
+		'permit'                => $domain,
+		'deny'                  => $domain,
+		'permitRegex'           => $regex,
+		'denyRegex'             => $regex,
+		'tldWildcard'           => $toggle,
+		'tldExclusions'         => $list('domain', '/^[^\p{C}\p{Z}A-Z#]+$/Du'),
+		'tldAllow'              => $list('tld', $listed),
+		'top1m'                 => $toggle,
+		'top1mCount'            => ['', 'range', [1, 1000000, 1000]],
+		'top1mInclusions'       => $list('tld', '/^[A-Za-z0-9_-]+$/D'),
+		'idnMode'               => $enum('off', 'confusable', 'on'),
+		'idnBlockMalicious'     => $toggle,
+		'idnEscalateSuspicious' => $toggle,
+		'cnameValidation'       => $toggle,
+		'noAaaaList'            => $list('domain', '/^\.?[\x21\x22\x24\x26-\x2b\x2d\x2f-\x40\x5b-\x7e][\x21\x22\x24\x26-\x2b\x2d-\x40\x5b-\x7e]*$/D'),
+		'safeSearch'            => $toggle,
+		'safeSearchYoutube'     => $enum('Disable', 'Moderate', 'Strict'),
+		'safeSearchDoh'         => $toggle,
+		'safeSearchDohList'     => $list('host', $listed),
+		'logging'               => $enum(...PFB_DNSBL_CONCRETE_MECHANISMS),
+	];
+}
+
+/**
+ * The `policy/clients` projection: the JSON document in dnsbl/pfb_client_policies (base64), or its lists empty for none. One that does
+ * not read, or has another shape, reads as none too and the log says so: Core would refuse it, and every other setting with it.
+ *
+ * @return array<string, list<array<string, mixed>>>
+ */
+function pfb_core_policy_clients_settings(): array {
+	$fields = pfb_core_policy_clients_fields();
+	$stored = pfb_core_table_text('dnsbl/pfb_client_policies');
+	if ($stored !== '') {
+		$value = json_decode((string) base64_decode($stored, TRUE), TRUE);
+		if (pfb_core_table_faults($value, $fields, 'policy/clients') === []) {
+			return pfb_core_table_ordered($value, $fields);
+		}
+		pfb_logger("\nThe stored client policies cannot be read: no User, User Group or Group Policy is in force\n", 2);
+	}
+	return array_fill_keys(array_keys($fields), []);
+}
+
+/** The text dnsbl/pfb_client_policies holds for $clients, which pfb_core_policy_clients_settings() reads back; '' for none. */
+function pfb_core_policy_clients_stored(array $clients): string {
+	return array_filter($clients) === [] ? '' : base64_encode((string) json_encode($clients, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+}
+
+/**
+ * $value with the fields of each object in the order of their table, whatever order they came in: Core sorts them, and a comparison
+ * or the revision must not see that as a change.
+ *
+ * @param array<string, mixed> $value a value pfb_core_table_faults() accepts
+ * @param array<string, array{0: string, 1: string, 2: mixed}> $fields
+ * @return array<string, mixed>
+ */
+function pfb_core_table_ordered(array $value, array $fields): array {
+	$ordered = [];
+	foreach ($fields as $name => [, $kind, $arg]) {
+		$ordered[$name] = $kind === 'objects' ? array_map(static fn(array $item): array => pfb_core_table_ordered($item, $arg[1]), $value[$name]) : $value[$name];
+	}
+	return $ordered;
 }
 
 /**
@@ -6937,7 +7121,7 @@ function pfb_core_settings_refusal(string $code, string $message, array $fieldEr
  * range, the lists as pfb_core_table_faults() holds them, no noAAAA domain listed twice), the feed projections
  * (pfb_core_feed_projection_faults(), issue #3937), `schedule` (pfb_core_schedule_faults(), issue #3941) and `ingest` (an object
  * here; pfb_core_settings_backend() holds it to what config.xml and the platform project, issue #3975) and the table-driven
- * projections (pfb_core_table_faults(), issue #4031) and `feeds/geoip` (pfb_core_geoip_faults()).
+ * projections (pfb_core_table_faults(), issue #4031), `feeds/geoip` (pfb_core_geoip_faults()) and `policy/clients` (its shape).
  *
  * @param array<mixed> $request
  * @param ?callable(): array<string, string> $interfaces realif => IPv4 address; pfb_core_interface_addresses() by default (a test seam)
@@ -6991,7 +7175,7 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		return pfb_core_settings_refusal('invalid_argument', 'expectedRevision must be a non-negative integer', [['field' => 'expectedRevision', 'message' => 'must be a non-negative integer']]);
 	}
 	$settings = $request['settings'];
-	$projections = ['dns', ...array_keys(PFB_CORE_FEED_SECTIONS), 'schedule', 'ingest', ...array_keys(pfb_core_table_projections()), 'feeds/geoip', 'hooks', 'maintenance', 'pfbdns', 'crowdsec', 'spoa', 'events', 'credentials'];
+	$projections = ['dns', ...array_keys(PFB_CORE_FEED_SECTIONS), 'schedule', 'ingest', ...array_keys(pfb_core_table_projections()), 'feeds/geoip', 'hooks', 'maintenance', 'pfbdns', 'crowdsec', 'spoa', 'events', 'credentials', 'policy/clients'];
 	if (!is_array($settings) || count($settings) !== count($projections) || array_diff($projections, array_keys($settings)) !== [] || !is_array($settings['dns'])
 	    || !is_array($settings['ingest']) || !is_array($settings['maintenance']) || !is_array($settings['hooks']) || !is_array($settings['pfbdns'])
 	    || !is_array($settings['crowdsec']) || !is_array($settings['spoa']) || !is_array($settings['events'])
@@ -7049,7 +7233,8 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 	foreach (pfb_core_table_projections() as $id => $fields) {
 		$faults = array_merge($faults, pfb_core_table_faults($settings[$id], $fields, $id));
 	}
-	$faults = array_merge($faults, pfb_core_geoip_faults($settings['feeds/geoip']));
+	$faults = array_merge($faults, pfb_core_geoip_faults($settings['feeds/geoip']),
+		pfb_core_table_faults($settings['policy/clients'], pfb_core_policy_clients_fields(), 'policy/clients'));
 	return $faults === [] ? NULL : pfb_core_settings_refusal('invalid_argument', 'the settings are not valid', $faults);
 }
 
@@ -7087,7 +7272,9 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	}
 	// issues #4303, #4298: the DNS platform driver
 	if ($request['op'] === 'dns') {
-		return ['version' => 1, 'dns' => pfb_core_dns_platform(), 'firewall' => pfb_core_firewall_platform()];
+		$aliases = pfb_core_client_policy_aliases();
+		return ['version' => 1, 'dns' => pfb_core_dns_platform(), 'firewall' => pfb_core_firewall_platform()]
+			+ ($aliases === NULL ? [] : ['aliases' => $aliases]) + ['schedules' => pfb_core_client_policy_schedules()];
 	}
 	if ($request['op'] === 'unbound') {
 		$why = pfb_core_unbound($request['action'], $held);
@@ -7198,6 +7385,10 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		}
 		pfb_core_geoip_merge($request['settings']['feeds/geoip'], $now['feeds/geoip'], $sections);
 		$keys += pfb_core_table_merge(array_intersect_key($wanted, $dnsLists), array_intersect_key($current, $dnsLists), $dnsLists, $sections);
+		$clients = pfb_core_table_ordered($request['settings']['policy/clients'], pfb_core_policy_clients_fields());
+		if ($clients !== $now['policy/clients']) {
+			$keys['dnsbl/pfb_client_policies'] = pfb_core_policy_clients_stored($clients);
+		}
 		if ($changed === [] && $sections === [] && $keys === []) {
 			return ['version' => 1, 'revision' => $request['expectedRevision']];
 		}
@@ -7253,7 +7444,7 @@ function pfb_core_settings_notify(array $faults): void {
 	$id = 'pfBlockerNG Core settings';
 	if ($faults !== []) {
 		pfb_dns_proxy_notify($id, 'pfBlockerNG ignores stored settings it cannot use: ' . implode(' ', array_map(static fn(string $f): string =>
-			rtrim($f, '.') . '.', $faults)) . ' Correct them on the Firewall > pfBlockerNG group pages.', '/pfblockerng/pfblockerng_category.php');
+			rtrim($f, '.') . '.', $faults)) . ' Correct them on the pages of Firewall > pfBlockerNG: DNS > Group Policies for a Group Policy, the group pages for the rest.', '/pfblockerng/pfblockerng_category.php');
 		return;
 	}
 	foreach (get_notices() ?: [] as $key => $row) {
@@ -9047,6 +9238,7 @@ if (isset($argv[1])) {
 			// The crowdsec projection (#4303): this branch exits before the includes at the end of this file
 			require_once __DIR__ . '/pfblockerng_spoa.inc';
 			require_once __DIR__ . '/pfblockerng_crowdsec.inc';
+			require_once __DIR__ . '/pfblockerng_policies.inc';	// the aliases of the dns op (issue #1621)
 			fwrite(STDOUT, pfb_core_settings_serve((string) stream_get_contents(STDIN, PFB_CORE_SETTINGS_MAX_REQUEST + 1)));
 			exit(0);
 	}
@@ -18767,6 +18959,7 @@ require_once __DIR__ . '/pfblockerng_geoip.inc';
 require_once __DIR__ . '/pfblockerng_spoa.inc';
 require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 require_once __DIR__ . '/pfblockerng_credentials.inc';
+require_once __DIR__ . '/pfblockerng_policies.inc';
 
 /**
  * Core's counter lane (issue #3996): clears the platform's counters Core names, `clearip` and `cleardnsbl`, each at most once and in that

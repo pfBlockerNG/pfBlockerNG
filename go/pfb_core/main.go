@@ -588,7 +588,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 				dnsDriver = outpostDNS{&settings.AdapterDNS{Path: *backendCmd}}
 			}
 		}
-		host = newPfbDNS(ctx, dnsPaths, *stateDir, dnsDriver, binder, store, resourceStore, events, rows, log.New(stderr, "", 0))
+		host = newPfbDNS(ctx, dnsPaths, *stateDir, dnsDriver, binder, store, resourceStore, events, rows, zone, log.New(stderr, "", 0))
 		onUpdateDone = append(onUpdateDone, host.reload)
 	}
 	// an Update has the bouncer read its settings again

@@ -1,0 +1,539 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Issue #1621 -- what DNS > User Groups and DNS > Group Policies store. Core checks each change before it is stored (go/pfb_core tests
+ * what it refuses): here a stand-in answers for it and keeps the two documents it was given.
+ */
+#[CoversFunction('pfb_policy_user_save')]
+#[CoversFunction('pfb_policy_user_group_save')]
+#[CoversFunction('pfb_policy_save')]
+#[CoversFunction('pfb_policy_only_groups_save')]
+#[CoversFunction('pfb_policy_delete')]
+#[CoversFunction('pfb_policy_move')]
+#[CoversFunction('pfb_policy_clients_change')]
+#[CoversFunction('pfb_policy_clients_check')]
+#[CoversFunction('pfb_policy_error_text')]
+#[CoversFunction('pfb_policy_identifier')]
+#[CoversFunction('pfb_policy_list_parse')]
+#[CoversFunction('pfb_policy_doh_servers')]
+#[CoversFunction('pfb_policy_dnsbl_groups')]
+#[CoversFunction('pfb_policy_dnsbl_group_refusal')]
+#[CoversFunction('pfb_policy_dnsbl_group_renamed')]
+#[CoversFunction('pfb_policy_dnsbl_group_removed')]
+#[CoversFunction('pfb_policy_summary')]
+#[CoversFunction('pfb_policy_alias_names')]
+#[CoversFunction('pfb_policy_alias_sizes')]
+#[CoversFunction('pfb_policy_missing')]
+#[CoversFunction('pfb_policy_row_buttons')]
+#[CoversFunction('pfb_policy_done_url')]
+final class GroupPolicyPagesTest extends TestCase
+{
+	private const KEY = 'installedpackages/pfblockerngdnsblsettings/config/0/pfb_client_policies';
+
+	private array $priorConfig;
+	private array $priorPfb;
+	private string $dir;
+
+	protected function setUp(): void
+	{
+		$this->priorConfig = $GLOBALS['config'] ?? [];
+		$this->priorPfb = $GLOBALS['pfb'];
+		$this->dir = sys_get_temp_dir() . '/pfb_policy_pages_' . bin2hex(random_bytes(8));
+		mkdir("{$this->dir}/core/bin", 0700, TRUE);
+		mkdir("{$this->dir}/core/share");
+		file_put_contents("{$this->dir}/core/share/pfb_dnsbl.doh.conf", "local-zone: \"dns.google\" always_nxdomain\nlocal-zone: \"doh.pub\" always_nxdomain\n");
+		file_put_contents("{$this->dir}/psl", "// ===BEGIN ICANN DOMAINS===\ncom\nuk\nco.uk\nxyz\n// ===END ICANN DOMAINS===\n");
+		$GLOBALS['pfb'] = ['log' => "{$this->dir}/p.log", 'errlog' => "{$this->dir}/e.log", 'runlog' => '', 'dnsbl_psl' => "{$this->dir}/psl",
+			'pending_marker' => "{$this->dir}/pending", 'core_settings_failed' => "{$this->dir}/failed",
+			'pfctl' => 'true'] + $this->priorPfb; // it lists no table
+		$GLOBALS['pfb_test_write_config_calls'] = [];
+		$GLOBALS['config'] = ['schedules' => ['schedule' => [['name' => 'School']]]];
+		config_set_path('installedpackages/pfblockerngdnsbl/config', [['aliasname' => 'Ads', 'action' => 'unbound'], ['aliasname' => 'Off', 'action' => 'Disabled']]);
+		config_set_path('installedpackages/pfblockerngblacklist', ['blacklist_enable' => 'Enable', 'blacklist_selected' => 'ut1',
+			'item' => [['title' => 'UT1', 'xml' => 'ut1', 'feed' => 'https://example.com/b.tgz', 'selected' => 'ut1_adult', 'password' => 's3cret']]]);
+		$this->core(0, []);
+	}
+
+	protected function tearDown(): void
+	{
+		$GLOBALS['config'] = $this->priorConfig;
+		$GLOBALS['pfb'] = $this->priorPfb;
+		unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_try_lock_fail'], $GLOBALS['pfb_test_expanded']);
+		rmdir_recursive($this->dir);
+	}
+
+	/** The stand-in for pfb-core --check-settings: it answers with $errors (field => message) and exits with $status. */
+	private function core(int $status, array $errors): void
+	{
+		$report = ['fieldErrors' => [], 'faults' => [], 'sets' => []];
+		foreach ($errors as $field => $message) {
+			$report['fieldErrors'][] = ['field' => $field, 'message' => $message];
+		}
+		file_put_contents("{$this->dir}/report", (string) json_encode($report));
+		$bin = "{$this->dir}/core/bin/pfb-core";
+		file_put_contents($bin, "#!/bin/sh\n[ \"\$1 \$2\" = '--check-settings --current-settings' ] || exit 3\ncat \"\$3\" > '{$this->dir}/before'\ncat > '{$this->dir}/after'\n"
+			. "cat '{$this->dir}/report'\nexit {$status}\n");
+		chmod($bin, 0755);
+	}
+
+	private function coreDir(): string
+	{
+		return "{$this->dir}/core";
+	}
+
+	/** @return array<string, mixed> the document Core was given: `before` or `after` */
+	private function given(string $which): array
+	{
+		return json_decode((string) file_get_contents("{$this->dir}/{$which}"), TRUE);
+	}
+
+	/** The stored Users, User Groups and Group Policies. */
+	private static function stored(): array
+	{
+		return pfb_core_policy_clients_settings();
+	}
+
+	private function user(string $name, string $identifiers = '', string $loaded = ''): array
+	{
+		return pfb_policy_user_save(['loaded' => $loaded, 'name' => $name, 'description' => '', 'identifiers' => $identifiers], $this->coreDir());
+	}
+
+	private function group(string $name, array $post = []): array
+	{
+		return pfb_policy_user_group_save($post + ['loaded' => '', 'name' => $name, 'description' => '', 'networks' => '192.0.2.0/24'], $this->coreDir());
+	}
+
+	private function policy(string $name, array $post = []): array
+	{
+		return pfb_policy_save($post + ['loaded' => '', 'name' => $name, 'description' => '', 'enabled' => 'on', 'userGroups' => [self::stored()['userGroups'][0]['id']],
+			'dnsblGroups' => ['Ads']] + ['schedule' => '', 'top1mCount' => '1000', 'idnMode' => 'off', 'safeSearchYoutube' => 'Disable', 'logging' => 'disabled_log'], $this->coreDir());
+	}
+
+	public function testAUserIsStoredAsCoreReadsItAndKeepsItsGroupsWhenRenamed(): void
+	{
+		$this->assertSame([], $this->user(' Alice ', " 192.0.2.7 \r\n\n2001:DB8:0::7\nAA-BB-cc-00-11-22\naa:bb:cc:00:11:22\n10.0.0.0/8"));
+		$this->assertSame([['name' => 'Alice', 'description' => '', 'identifiers' => [['identifier' => '192.0.2.7'], ['identifier' => '2001:db8::7'],
+			['identifier' => 'aa:bb:cc:00:11:22'], ['identifier' => '10.0.0.0/8']]]], self::stored()['users'], 'stripped, in one spelling, each once');
+		$this->assertFileExists("{$this->dir}/pending", 'it applies with the next Update');
+		$this->assertFileExists("{$this->dir}/failed", 'Core is told');
+
+		$this->assertSame([], $this->group('Kids', ['users' => ['Alice']]));
+		$this->assertSame([], $this->user('Alicia', '192.0.2.7', 'Alice'));
+		$this->assertSame(['Alicia'], array_column(self::stored()['users'], 'name'));
+		$this->assertSame([['user' => 'Alicia']], self::stored()['userGroups'][0]['users']);
+	}
+
+	/** @return array<string, array{0: string, 1: list<string>}> a line of addresses, words of the refusal */
+	public static function identifiers(): array
+	{
+		return [
+			'a network with host bits'  => ["192.0.2.1\n192.0.2.9/24", ['line 2', '192.0.2.0/24', '192.0.2.9']],
+			'an IPv6 one'               => ['2001:db8::9/64', ['line 1', '2001:db8::/64']],
+			'a host name'               => ['phone.lan', ['line 1', 'phone.lan']],
+			'a zone'                    => ['fe80::1%em0', ['line 1']],
+			'a prefix that is too long' => ['192.0.2.0/33', ['line 1']],
+			'a short MAC address'       => ['aa:bb:cc', ['line 1']],
+		];
+	}
+
+	#[DataProvider('identifiers')]
+	public function testAnAddressThatCannotBeUsedIsRefusedWithItsLine(string $text, array $words): void
+	{
+		$errors = implode("\n", $this->user('Alice', $text));
+		foreach ($words as $word) {
+			$this->assertStringContainsString($word, $errors);
+		}
+		$this->assertSame([], self::stored()['users']);
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	public function testAUserGroupHoldsUsersNetworksAndAliasesAndKeepsItsID(): void
+	{
+		$this->user('Alice');
+		config_set_path('aliases/alias', [['name' => 'Consoles', 'type' => 'host', 'address' => '192.0.2.7']]);
+		$GLOBALS['pfb_test_expanded'] = ['Consoles' => ['192.0.2.7']];
+		$this->assertSame([], $this->group('Kids', ['users' => ['Alice'], 'aliases' => ['Consoles'], 'networks' => '192.0.2.0/24']));
+		$group = self::stored()['userGroups'][0];
+		$this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/D', $group['id']);
+		$this->assertSame(['id' => $group['id'], 'name' => 'Kids', 'description' => '', 'users' => [['user' => 'Alice']], 'networks' => [['network' => '192.0.2.0/24']],
+			'aliases' => [['alias' => 'Consoles', 'label' => '']]], $group);
+
+		$this->assertSame([], $this->group('Children', ['loaded' => $group['id'], 'networks' => '']));
+		$this->assertSame(['id' => $group['id'], 'name' => 'Children', 'description' => '', 'users' => [], 'networks' => [], 'aliases' => []], self::stored()['userGroups'][0]);
+
+		$this->assertStringContainsString('line 1', implode("\n", $this->group('MAC', ['networks' => 'aa:bb:cc:00:11:22'])), 'a MAC address belongs to a User');
+	}
+
+	public function testAPolicyIsStoredWithWhatItDecides(): void
+	{
+		$this->group('Kids');
+		$this->assertSame([], $this->policy('Evening', ['description' => ' late ', 'schedule' => 'School', 'dnsblGroups' => ['Ads', 'UT1'],
+			'permit' => "Example.COM\n.Example.org.\nbücher.example\nexample.com", 'deny' => '.games.example', 'denyRegex' => " ^ads\\. # adverts \n\n", 'permitRegex' => '',
+			'tldWildcard' => 'on', 'tldExclusions' => 'Example.net', 'tldAllow' => ".COM\norg", 'top1m' => 'on', 'top1mCount' => '5000', 'top1mInclusions' => 'com',
+			'idnMode' => 'confusable', 'idnBlockMalicious' => 'on', 'noAaaaList' => ".Example.com", 'safeSearch' => 'on', 'safeSearchYoutube' => 'Strict',
+			'safeSearchDoh' => 'on', 'safeSearchDohList' => ['dns.google'], 'logging' => 'nxdomain']));
+		$stored = self::stored()['policies'][0];
+		$this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/D', $stored['id']);
+		$list = static fn(string $key, string ...$values): array => array_map(static fn(string $v): array => [$key => $v], $values);
+		$this->assertSame(['id' => $stored['id'], 'name' => 'Evening', 'description' => 'late', 'enabled' => TRUE,
+			'userGroups' => $list('group', self::stored()['userGroups'][0]['id']), 'schedule' => 'School', 'scheduleLabel' => '', 'bypassAll' => FALSE,
+			'dnsblGroups' => $list('group', 'Ads', 'UT1'), 'permit' => $list('domain', 'example.com', '.example.org', 'xn--bcher-kva.example'),
+			'deny' => $list('domain', '.games.example'), 'permitRegex' => [], 'denyRegex' => $list('pattern', '^ads\. # adverts'), 'tldWildcard' => TRUE,
+			'tldExclusions' => $list('domain', 'example.net'), 'tldAllow' => $list('tld', 'com', 'org'), 'top1m' => TRUE, 'top1mCount' => 5000,
+			'top1mInclusions' => $list('tld', 'com'), 'idnMode' => 'confusable', 'idnBlockMalicious' => TRUE, 'idnEscalateSuspicious' => FALSE,
+			'cnameValidation' => FALSE, 'noAaaaList' => $list('domain', '.example.com'), 'safeSearch' => TRUE, 'safeSearchYoutube' => 'Strict', 'safeSearchDoh' => TRUE,
+			'safeSearchDohList' => $list('host', 'dns.google'), 'logging' => 'nxdomain'], $stored);
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: list<string>}> what a policy is posted with, words of the refusal */
+	public static function refusals(): array
+	{
+		return [
+			'no name'                      => [['name' => ' '], ['Name']],
+			'a name with a tag'            => [['name' => '<b>'], ['Name']],
+			'a name that is too long'      => [['name' => str_repeat('a', 129)], ['Name']],
+			'no domain'                    => [['deny' => "example.com\nlocalhost"], ['Denied Domains, line 2', 'localhost']],
+			'a comment'                    => [['permit' => 'example.com # mine'], ['Permitted Domains, line 1']],
+			'a TLD list with a path'       => [['tldAllow' => "com\na/b"], ['TLD Allow, line 2', 'a/b']],
+			'a count that is no number'    => [['top1mCount' => '5k'], ['TOP1M']],
+			'a count out of range'         => [['top1mCount' => '1000001'], ['TOP1M']],
+			'a mode that does not exist'   => [['idnMode' => 'all'], ['IDN']],
+			'a Schedule that is not there' => [['schedule' => 'Holidays'], ['Schedule', 'Holidays']],
+			'a server Core does not know'  => [['safeSearchDohList' => ['dns.google', 'doh.corp.example']], ['DNS over HTTPS Servers', 'doh.corp.example']],
+			'a list where text belongs'    => [['deny' => ['x']], ['Invalid']],
+			'text where a list belongs'    => [['dnsblGroups' => 'Ads'], ['Invalid']],
+			'a list in a list'             => [['dnsblGroups' => [['Ads']]], ['Invalid']],
+			'a whole suffix'               => [['deny' => ".co.uk\n.example.com"], ['Denied Domains, line 1', '.co.uk', 'confirm']],
+			'a whole TLD, permitted'       => [['permit' => '.xyz'], ['Permitted Domains, line 1', '.xyz', 'confirm']],
+		];
+	}
+
+	#[DataProvider('refusals')]
+	public function testAPolicyThatCannotBeUsedIsRefused(array $post, array $words): void
+	{
+		$this->group('Kids');
+		$GLOBALS['pfb_test_write_config_calls'] = [];
+		$errors = implode("\n", $this->policy('Evening', $post));
+		foreach ($words as $word) {
+			$this->assertStringContainsString($word, $errors);
+		}
+		$this->assertSame([], self::stored()['policies']);
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	/** A rule for a whole public suffix is confirmed once: the policy keeps it in later saves. */
+	public function testARuleForAWholeSuffixIsConfirmedOnce(): void
+	{
+		$this->group('Kids');
+		$this->assertSame([], $this->policy('Evening', ['deny' => '.xyz', 'confirm_suffix' => 'on']));
+		$id = self::stored()['policies'][0]['id'];
+		$this->assertSame([], $this->policy('Evening', ['loaded' => $id, 'deny' => ".xyz\nexample.com"]));
+		$this->assertStringContainsString('.com', implode("\n", $this->policy('Evening', ['loaded' => $id, 'deny' => ".xyz\n.com"])));
+		$this->assertSame([['domain' => '.xyz'], ['domain' => 'example.com']], self::stored()['policies'][0]['deny']);
+	}
+
+	/** Core gets the settings as they are and as they would be, without a feed or a password, and its refusal stores nothing. */
+	public function testCoreChecksAChangeBeforeItIsStored(): void
+	{
+		$this->group('Kids');
+		$id = self::stored()['userGroups'][0]['id'];
+		$this->core(1, ['policy/clients.policies[0].denyRegex[1].pattern' => 'is refused: missing )', 'policy/clients.policies[0].userGroups[0].group' => 'names no User Group',
+			'policy/clients.policies[0].bypassAll' => 'why']);
+		$errors = $this->policy('Evening', ['denyRegex' => "ok\nads("]);
+		$this->assertSame(['Group Policy "Evening", Denied Regular Expressions "ads(": is refused: missing )', 'Group Policy "Evening", User Groups "Kids": names no User Group',
+			'Group Policy "Evening", Bypass All: why'], $errors);
+		$this->assertSame([], self::stored()['policies']);
+		$this->assertSame([], $this->given('before')['policy/clients']['policies']);
+		$this->assertSame('Evening', $this->given('after')['policy/clients']['policies'][0]['name']);
+		$this->assertSame($id, $this->given('after')['policy/clients']['userGroups'][0]['id']);
+		$this->assertEquals([['name' => 'Ads', 'action' => 'unbound'], ['name' => 'Off', 'action' => 'Disabled']], $this->given('after')['feeds/dnsbl']['groups']);
+		$this->assertEquals(['categoryUpdates' => TRUE, 'categoryProviders' => [['id' => 'ut1', 'title' => 'UT1', 'selected' => TRUE]]], $this->given('after')['schedule']);
+		$this->assertStringNotContainsString('s3cret', (string) file_get_contents("{$this->dir}/after"));
+	}
+
+	public function testARefusedGroupForPoliciesOnlyIsNamedAsThePageDoes(): void
+	{
+		$this->core(1, ['policy/clients.policyOnlyGroups[0].group' => 'there is no DNSBL group "Ads"']);
+		$this->assertSame(['DNSBL Groups for Policies Only: there is no DNSBL group "Ads"'], pfb_policy_only_groups_save(['policyOnlyGroups' => ['Ads']], $this->coreDir()));
+	}
+
+	/** Baseline's form opened before another save of it stores nothing, as a policy's does. */
+	public function testAStaleBaselineFormStoresNothing(): void
+	{
+		$save = fn(array $groups, array $seen): array => pfb_policy_only_groups_save(['policyOnlyGroups' => $groups, 'seen' => pfb_policy_seen($seen)], $this->coreDir());
+		$this->assertSame([], $save(['Ads'], []));
+		$this->assertStringContainsString('changed by another save', implode($save(['UT1'], [])));
+		$this->assertSame([['group' => 'Ads']], self::stored()['policyOnlyGroups']);
+		$this->assertSame([], $save(['UT1'], [['group' => 'Ads']]));
+	}
+
+	public function testWithoutAnAnswerFromCoreNothingIsStored(): void
+	{
+		$this->core(2, []);
+		$this->assertStringContainsString('could not be checked', implode("\n", $this->user('Alice')));
+		unlink("{$this->dir}/core/bin/pfb-core");
+		$this->assertStringContainsString('Reinstall', implode("\n", $this->user('Alice')));
+		$this->assertSame([], self::stored()['users']);
+	}
+
+	/** @return array<string, array{0: string, 1: mixed, 2: string}> */
+	public static function failures(): array
+	{
+		return ['the lock is held' => ['pfb_test_try_lock_fail', TRUE, 'another save'], 'the write fails' => ['pfb_test_write_config_result', FALSE, 'could not be written']];
+	}
+
+	#[DataProvider('failures')]
+	public function testASaveThatCouldNotBeWrittenSaysSo(string $fault, mixed $value, string $reason): void
+	{
+		$GLOBALS[$fault] = $value;
+		$this->assertStringContainsString($reason, implode("\n", $this->user('Alice')));
+		$this->assertFileDoesNotExist("{$this->dir}/pending");
+	}
+
+	/** A stored document that cannot be read is not replaced by one without its entries. */
+	public function testAStoredDocumentThatCannotBeReadIsKept(): void
+	{
+		config_set_path(self::KEY, 'bm90IGpzb24=');
+		$this->assertStringContainsString('cannot be read', implode("\n", $this->user('Alice')));
+		$this->assertSame('bm90IGpzb24=', config_get_path(self::KEY));
+	}
+
+	public function testWhatIsInUseIsNotDeletedAndTheRefusalSaysWhere(): void
+	{
+		$this->user('Alice');
+		$this->group('Kids', ['users' => ['Alice']]);
+		$this->policy('Evening');
+		['userGroups' => [['id' => $group]], 'policies' => [['id' => $policy]]] = self::stored();
+
+		$this->assertStringContainsString('Kids', (string) pfb_policy_delete('users', 'Alice', $this->coreDir()));
+		$this->assertStringContainsString('Evening', (string) pfb_policy_delete('userGroups', $group, $this->coreDir()));
+		$this->assertCount(1, self::stored()['users']);
+		$this->assertNull(pfb_policy_delete('policies', $policy, $this->coreDir()));
+		$this->assertNull(pfb_policy_delete('userGroups', $group, $this->coreDir()));
+		$this->assertNull(pfb_policy_delete('users', 'Alice', $this->coreDir()));
+		$this->assertSame('', config_get_path(self::KEY), 'nothing is left of an empty document');
+		$this->assertStringContainsString('does not exist', (string) pfb_policy_delete('users', 'Alice', $this->coreDir()));
+	}
+
+	public function testAnEntryAnotherSaveRemovedIsNotAddedAgain(): void
+	{
+		$this->assertStringContainsString('another save', implode("\n", $this->user('Alice', '', 'Alice')));
+		$this->assertStringContainsString('another save', implode("\n", $this->group('Kids', ['loaded' => 'gone'])));
+		$this->assertSame('', pfb_core_table_text('dnsbl/pfb_client_policies'));
+	}
+
+	/** A form is saved over the entry it was opened on: one that another save changed since is not put back. */
+	public function testAFormOpenedBeforeAnotherSaveIsRefused(): void
+	{
+		$this->user('Alice', '192.0.2.7');
+		$this->group('Kids', ['users' => ['Alice']]);
+		$this->policy('Evening');
+		['users' => [$user], 'userGroups' => [$group], 'policies' => [$policy]] = self::stored();
+		$alice = fn(string $address, array $seen): array => pfb_policy_user_save(['loaded' => 'Alice', 'seen' => pfb_policy_seen($seen), 'name' => 'Alice', 'identifiers' => $address],
+			$this->coreDir());
+
+		$this->assertSame([], $this->policy('Evening', ['loaded' => $policy['id'], 'seen' => pfb_policy_seen($policy), 'description' => 'later', 'deny' => 'example.com']));
+		$this->assertSame([], $this->group('Children', ['loaded' => $group['id'], 'seen' => pfb_policy_seen($group), 'users' => ['Alice']]));
+		$this->assertSame([], $alice('192.0.2.8', $user));
+		$now = self::stored();
+		foreach ([$this->policy('Night', ['loaded' => $policy['id'], 'seen' => pfb_policy_seen($policy)]),
+			$this->group('Adults', ['loaded' => $group['id'], 'seen' => pfb_policy_seen($group)]), $alice('192.0.2.9', $user)] as $errors) {
+			$this->assertCount(1, $errors);
+			$this->assertStringContainsString('changed by another save', $errors[0]);
+		}
+		$this->assertSame($now, self::stored());
+	}
+
+	/** The pages say when what is stored cannot be read, and not that there is nothing. */
+	public function testAStoredDocumentThatCannotBeReadIsSaid(): void
+	{
+		$this->assertNull(pfb_policy_clients_fault(), 'nothing is stored');
+		$this->group('Kids');
+		$this->assertNull(pfb_policy_clients_fault());
+		config_set_path(self::KEY, 'bm90IGpzb24=');
+		$this->assertStringContainsString('cannot be read', (string) pfb_policy_clients_fault());
+	}
+
+	public function testPoliciesMoveOneRowAndStopAtTheEnds(): void
+	{
+		$this->group('Kids');
+		foreach (['A', 'B', 'C'] as $name) {
+			$this->policy($name);
+		}
+		$names = static fn(): string => implode('', array_column(self::stored()['policies'], 'name'));
+		$ids = array_column(self::stored()['policies'], 'id', 'name');
+		$this->assertSame('ABC', $names(), 'a new one is the last before Baseline');
+		$this->assertNull(pfb_policy_move($ids['C'], -1, $this->coreDir()));
+		$this->assertSame('ACB', $names());
+		$this->assertNull(pfb_policy_move($ids['A'], 1, $this->coreDir()));
+		$this->assertSame('CAB', $names());
+		$this->assertNull(pfb_policy_move($ids['C'], -1, $this->coreDir()));
+		$this->assertNull(pfb_policy_move($ids['B'], 1, $this->coreDir()));
+		$this->assertSame('CAB', $names(), 'the first and the last stay');
+		$this->assertNotNull(pfb_policy_move('gone', 1, $this->coreDir()));
+	}
+
+	/** The groups a policy can name are the DNSBL groups and the Blacklist categories, and whether each is on. */
+	public function testTheDnsblGroupsAPolicyCanName(): void
+	{
+		$this->assertSame(['Ads' => TRUE, 'Off' => FALSE, 'UT1' => TRUE], pfb_policy_dnsbl_groups());
+		config_set_path('installedpackages/pfblockerngblacklist/blacklist_enable', 'Disable');
+		$this->assertSame(['Ads' => TRUE, 'Off' => FALSE, 'UT1' => FALSE], pfb_policy_dnsbl_groups());
+	}
+
+	/** Core knows a group by its name alone: one name of a feed group and a category is on when either is. */
+	public function testADnsblGroupAndACategoryOfOneName(): void
+	{
+		config_set_path('installedpackages/pfblockerngdnsbl/config', [['aliasname' => 'UT1', 'action' => 'Disabled']]);
+		$this->assertSame(['UT1' => TRUE], pfb_policy_dnsbl_groups(), 'only the category is on');
+		config_set_path('installedpackages/pfblockerngdnsbl/config', [['aliasname' => 'UT1', 'action' => 'unbound']]);
+		config_set_path('installedpackages/pfblockerngblacklist/blacklist_enable', 'Disable');
+		$this->assertSame(['UT1' => TRUE], pfb_policy_dnsbl_groups(), 'only the feed group is on');
+	}
+
+	/** Renaming a DNSBL group takes its policies along; a policy's group cannot go; the caller writes config.xml. */
+	public function testADnsblGroupThatAPolicyUsesIsRenamedAndNotRemoved(): void
+	{
+		$this->group('Kids');
+		$this->policy('Evening');
+		$this->assertSame([], pfb_policy_only_groups_save(['policyOnlyGroups' => ['Ads', 'UT1']], $this->coreDir()));
+		$calls = count($GLOBALS['pfb_test_write_config_calls']);
+
+		$this->assertNull(pfb_policy_dnsbl_group_refusal('UT1'));
+		$this->assertStringContainsString('"Evening"', (string) pfb_policy_dnsbl_group_refusal('Ads'));
+		pfb_policy_dnsbl_group_renamed('Ads', 'Adverts');
+		$this->assertSame([['group' => 'Adverts']], self::stored()['policies'][0]['dnsblGroups']);
+		$this->assertSame([['group' => 'Adverts'], ['group' => 'UT1']], self::stored()['policyOnlyGroups']);
+		$this->assertNull(pfb_policy_dnsbl_group_refusal('Ads'));
+		pfb_policy_dnsbl_group_removed('UT1');
+		$this->assertSame([['group' => 'Adverts']], self::stored()['policyOnlyGroups'], 'another group of that name later serves Baseline');
+		$this->assertCount($calls, $GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	public function testTheSummarySaysWhatAPolicyDecides(): void
+	{
+		$this->group('Kids');
+		$this->policy('All', ['bypassAll' => 'on', 'dnsblGroups' => []]);
+		$this->policy('Evening', ['permit' => 'example.com', 'deny' => "a.example\nb.example", 'safeSearch' => 'on', 'top1m' => 'on', 'top1mInclusions' => 'com']);
+		[$all, $evening] = self::stored()['policies'];
+		$this->assertSame(['Bypass All'], pfb_policy_summary($all));
+		$this->assertSame(['DNSBL Groups: Ads', 'Permitted Domains: 1', 'Denied Domains: 2', 'TOP1M', 'SafeSearch'], pfb_policy_summary($evening));
+	}
+
+	/** The aliases a User Group can name, and how many entries each holds: none is not the same as no alias. */
+	public function testTheAliasesAUserGroupCanNameAreCounted(): void
+	{
+		$alias = static fn(string $name, string $type, string $address): array => ['name' => $name, 'type' => $type, 'address' => $address];
+		config_set_path('aliases/alias', [$alias('Tablets', 'host', '192.0.2.7 192.0.2.8'), $alias('Labs', 'network', '198.51.100.0/24'),
+			$alias('Empty', 'host', ''), $alias('Web', 'port', '80'), $alias('pfB_Deny_v4', 'network', '203.0.113.0/24')]);
+		$GLOBALS['pfb_test_expanded'] = ['Tablets' => ['192.0.2.7', '192.0.2.8']];
+		$this->assertSame(['Tablets', 'Labs', 'Empty'], pfb_policy_alias_names());
+		$this->assertSame(['Tablets' => 2, 'Labs' => 0, 'Empty' => 0], pfb_policy_alias_sizes());
+		$GLOBALS['pfb']['pfctl'] = 'false';
+		$this->assertSame(['Tablets' => NULL, 'Labs' => NULL, 'Empty' => NULL], pfb_policy_alias_sizes(), 'they are there, and cannot be read');
+	}
+
+	/** A User Group takes a new alias that is there, and one without members once that is confirmed; what it has stays in later saves. */
+	public function testAUserGroupsNewAliasIsThereAndHasMembers(): void
+	{
+		$alias = static fn(string $name, string $type, string $address): array => ['name' => $name, 'type' => $type, 'address' => $address];
+		config_set_path('aliases/alias', [$alias('Tablets', 'host', '192.0.2.7'), $alias('Empty', 'host', ''), $alias('Web', 'port', '80')]);
+		$GLOBALS['pfb_test_expanded'] = ['Tablets' => ['192.0.2.7']];
+		foreach (['Gone' => 'does not exist', 'Web' => 'does not exist', 'Empty' => 'no members'] as $name => $why) {
+			$errors = implode("\n", $this->group('Kids', ['aliases' => ['Tablets', $name]]));
+			$this->assertStringContainsString("\"{$name}\"", $errors);
+			$this->assertStringContainsString($why, $errors);
+			$this->assertStringNotContainsString('Tablets', $errors);
+		}
+		$this->assertSame([], self::stored()['userGroups']);
+
+		$this->assertSame([], $this->group('Kids', ['aliases' => ['Tablets', 'Empty'], 'confirm_empty' => 'on']));
+		config_set_path('aliases/alias', [$alias('Empty', 'host', '')]);
+		$id = self::stored()['userGroups'][0]['id'];
+		$this->assertSame([], $this->group('Children', ['loaded' => $id, 'aliases' => ['Tablets', 'Empty']]));
+		$this->assertSame(['Tablets', 'Empty'], array_column(self::stored()['userGroups'][0]['aliases'], 'alias'));
+	}
+
+	/** Whether an alias has members is not guessed while pfSense cannot say. */
+	public function testANewAliasWhoseMembersCannotBeReadIsRefused(): void
+	{
+		config_set_path('aliases/alias', [['name' => 'Tablets', 'type' => 'host', 'address' => '192.0.2.7']]);
+		$GLOBALS['pfb_test_expand_throws'] = TRUE;
+		try {
+			$this->assertStringContainsString('"Tablets" cannot be read', implode("\n", $this->group('Kids', ['aliases' => ['Tablets']])));
+		} finally {
+			unset($GLOBALS['pfb_test_expand_throws']);
+		}
+		$this->assertSame([], self::stored()['userGroups']);
+	}
+
+	/** A save that changes nothing writes nothing, and no Update has to apply it. */
+	public function testASaveWithoutAChangeWritesNothing(): void
+	{
+		$this->user('Alice', '192.0.2.7');
+		$this->group('Kids', ['users' => ['Alice']]);
+		$this->policy('Evening');
+		['userGroups' => [['id' => $group]], 'policies' => [['id' => $policy]]] = self::stored();
+		$GLOBALS['pfb_test_write_config_calls'] = [];
+		unlink("{$this->dir}/pending");
+		$this->assertSame([], $this->user('Alice', '192.0.2.7', 'Alice'));
+		$this->assertSame([], $this->group('Kids', ['loaded' => $group, 'users' => ['Alice']]));
+		$this->assertSame([], $this->policy('Evening', ['loaded' => $policy]));
+		$this->assertSame([], pfb_policy_only_groups_save([], $this->coreDir()));
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+		$this->assertFileDoesNotExist("{$this->dir}/pending");
+	}
+
+	/** A policy whose Schedule was deleted can still be edited: the page says what it misses. */
+	public function testAPolicyKeepsAScheduleThatIsGone(): void
+	{
+		$this->group('Kids');
+		$this->policy('Evening', ['schedule' => 'School']);
+		config_set_path('schedules/schedule', []);
+		$this->assertSame([], $this->policy('Evening', ['loaded' => self::stored()['policies'][0]['id'], 'schedule' => 'School', 'description' => 'edited']));
+		$this->assertSame(['School', 'edited'], [self::stored()['policies'][0]['schedule'], self::stored()['policies'][0]['description']]);
+	}
+
+	/** Each server of the list the package installs is one to choose, by the name Core finds it by. */
+	public function testTheServersOfTheInstalledList(): void
+	{
+		$servers = pfb_policy_doh_servers(__DIR__ . '/../../src/usr/local/pkg/pfblockerng/core');
+		$this->assertContains('dns.google', $servers);
+		$this->assertCount(substr_count((string) file_get_contents(__DIR__ . '/../../src/usr/local/pkg/pfblockerng/core/share/pfb_dnsbl.doh.conf'), 'always_nxdomain'), $servers);
+		$this->assertSame(['dns.google', 'doh.pub'], pfb_policy_doh_servers($this->coreDir()));
+	}
+
+	/** The page names each thing a policy points at that is gone, and no more. */
+	public function testAPolicyNamesWhatItMisses(): void
+	{
+		$tablets = ['name' => 'Tablets', 'type' => 'host', 'address' => '192.0.2.7'];
+		config_set_path('aliases/alias', [$tablets, ['name' => 'Gone'] + $tablets]);
+		$this->group('Kids', ['aliases' => ['Tablets'], 'confirm_empty' => 'on']);
+		$this->group('Staff', ['aliases' => ['Gone'], 'confirm_empty' => 'on']);
+		config_set_path('aliases/alias', [$tablets]);
+		$this->policy('Evening', ['schedule' => 'School', 'dnsblGroups' => ['Ads']]);
+		$clients = self::stored();
+		$missing = static fn(): array => pfb_policy_missing($clients['policies'][0], $clients, pfb_policy_alias_names(), pfb_policy_dnsbl_groups());
+		$this->assertSame([], $missing());
+		config_set_path('aliases/alias', []);
+		config_set_path('schedules/schedule', []);
+		config_set_path('installedpackages/pfblockerngdnsbl/config/0/action', 'Disabled');
+		$this->assertSame(['the alias "Tablets" of the User Group "Kids" does not exist', 'the Schedule "School" does not exist',
+			'the DNSBL group "Ads" does not exist or is disabled'], $missing());
+	}
+
+	public function testANameInARowsButtonsOrInTheAnswerCannotBreakOut(): void
+	{
+		$buttons = pfb_policy_row_buttons('/p.php', 'user', 'users', 'A&B "<i>', 'A&B "<i>');
+		$this->assertStringContainsString('href="/p.php?act=user&amp;id=A%26B+%22%3Ci%3E"', $buttons);
+		$this->assertStringContainsString('value="A&amp;B &quot;&lt;i&gt;"', $buttons);
+		$this->assertStringNotContainsString('<i>', $buttons);
+		$this->assertSame('/p.php?savemsg=A%26B+was+saved.+It+applies+with+the+next+Update.', pfb_policy_done_url('/p.php', 'A&B was saved.'));
+	}
+}

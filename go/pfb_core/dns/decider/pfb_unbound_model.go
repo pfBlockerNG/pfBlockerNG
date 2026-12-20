@@ -213,6 +213,10 @@ type snapshot struct {
 	rejects          rejectTally
 	groupEpochs      map[[2]string]string
 	pslRules         pslRules
+	// layers are what each Group Policy decides, by its ID, nil for one that bypasses all; only Baseline's snapshot has them. No query
+	// reads them yet (issue #1617).
+	layers  map[string]*snapshot
+	clients []byte // Policies.Clients
 	// tldAllowBuilt and idnCnameBuilt are the settings the snapshot file was built with, which compose serves; nil: the file does not say.
 	tldAllowBuilt *fileTLDAllow
 	idnCnameBuilt *fileIDNCname

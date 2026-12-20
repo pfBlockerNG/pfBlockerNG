@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"sync"
 	"time"
@@ -65,10 +66,7 @@ func (p *platformSource) refresh(ctx context.Context) {
 	p.mu.Lock()
 	done := p.read
 	p.mu.Unlock()
-	select {
-	case p.kick <- struct{}{}:
-	default: // one is pending: it has not started, so it reads after this ask
-	}
+	p.ask()
 	select {
 	case <-p.ready:
 	default:
@@ -77,6 +75,17 @@ func (p *platformSource) refresh(ctx context.Context) {
 	select {
 	case <-done:
 	case <-ctx.Done():
+	}
+}
+
+// ask asks for a read of the facts and returns at once; run tells Core when it changed the document.
+func (p *platformSource) ask() {
+	if p == nil {
+		return
+	}
+	select {
+	case p.kick <- struct{}{}:
+	default: // one is pending: it has not started, so it reads after this ask
 	}
 }
 
@@ -150,8 +159,10 @@ func (p *platformSource) readFacts() (changed, moved bool) {
 				File6   string `json:"file6"`
 			} `json:"kea"`
 		} `json:"dns"`
-		Firewall platform.Firewall `json:"firewall"`
-		Error    *struct {
+		Firewall  platform.Firewall                   `json:"firewall"`
+		Aliases   map[string][]netip.Prefix           `json:"aliases"`   // nil: they could not be read
+		Schedules map[string][]platform.ScheduleRange `json:"schedules"` // nil likewise
+		Error     *struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
@@ -190,8 +201,21 @@ func (p *platformSource) readFacts() (changed, moved bool) {
 	} else {
 		p.doc.Firewall.Section = platform.Section{State: platform.Loaded}
 	}
+	p.doc.Aliases = platform.Aliases{Section: given(err, reply.Aliases != nil), Aliases: reply.Aliases}
+	p.doc.Schedules = platform.Schedules{Section: given(err, reply.Schedules != nil), Schedules: reply.Schedules}
 	p.putACLs()
 	return p.encoded() != before, moved
+}
+
+// given is the state of a section of the facts: failed with err, or when the reply is without it.
+func given(err error, there bool) platform.Section {
+	if err == nil && !there {
+		err = errors.New("the settings job could not read them")
+	}
+	if err != nil {
+		return platform.Fail(err)
+	}
+	return platform.Section{State: platform.Loaded}
 }
 
 // readLeases reads each Kea family on its own and reports whether the document changed.

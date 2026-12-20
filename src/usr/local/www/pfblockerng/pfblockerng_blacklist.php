@@ -180,6 +180,7 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 
 	if ($pfb_config_lock !== NULL) {
 		try {
+			$pfb_groups_on = array_filter(pfb_policy_dnsbl_groups());
 			if (isset($_POST['blacklist_enable'])) {
 				if (!array_key_exists($_POST['blacklist_enable'], $options_blacklist_enable)) {
 					$_POST['blacklist_enable'] = 'Disable';
@@ -315,6 +316,12 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 			// issue #1496: $input_errors is now unconditionally an array (see top-of-file
 			// init) -- isset() would always be TRUE and permanently block save; empty()
 			// preserves the original "no errors were recorded" semantics.
+			foreach (array_keys(array_diff_key($pfb_groups_on, array_filter(pfb_policy_dnsbl_groups()))) as $pfb_group_off) {	// issue #1621
+				$pfb_in_policy = pfb_policy_dnsbl_group_refusal((string) $pfb_group_off);
+				if ($pfb_in_policy !== NULL) {
+					$input_errors[] = 'DNSBL Category: ' . htmlspecialchars($pfb_in_policy, ENT_NOQUOTES);
+				}
+			}
 			if ($config_mod && empty($input_errors)) {
 				$pfb_written = write_config('[ pfBlockerNG ] save DNSBL Category settings');
 				$pfb_write_failed = pfb_dns_config_write_failed($pfb_written);

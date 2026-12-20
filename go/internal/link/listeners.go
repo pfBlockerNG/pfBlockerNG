@@ -140,7 +140,7 @@ func readRights(ctrl *net.UnixConn) ([]*os.File, error) {
 // Ask sends the listener request name (Listeners, ListenersUp or ListenersDown) on Core's job link l and returns the Outpost's
 // answer, waiting until ctx ends at the latest.
 func Ask(ctx context.Context, l *net.UnixConn, name string) (Bound, []*os.File, error) {
-	ctrl, err := Start(l, Job{Name: name}, nil)
+	ctrl, err := startWithin(ctx, l, Job{Name: name}, nil)
 	if err != nil {
 		return Bound{}, nil, err
 	}
@@ -151,7 +151,13 @@ func Ask(ctx context.Context, l *net.UnixConn, name string) (Bound, []*os.File, 
 	return b, files, err
 }
 
-// await runs read, which reads ctrl, until ctx ends at the latest: then its error is ctx's.
+// startWithin is Start on l, until ctx ends at the latest: a full link takes no request.
+func startWithin(ctx context.Context, l *net.UnixConn, j Job, files []*os.File) (ctrl *net.UnixConn, err error) {
+	err = await(ctx, l, func() (err error) { ctrl, err = Start(l, j, files); return err })
+	return ctrl, err
+}
+
+// await runs read, which reads or writes ctrl, until ctx ends at the latest: then its error is ctx's.
 func await(ctx context.Context, ctrl *net.UnixConn, read func() error) error {
 	deadline, _ := ctx.Deadline()
 	_ = ctrl.SetDeadline(deadline)

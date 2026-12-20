@@ -74,21 +74,17 @@ var dnsblMechanisms = []string{"disabled_log", "disabled", "nxdomain_log", "nxdo
 // three fields are derived: the Outpost answers them and ignores what a client sends back. The Regex list is the lines pfB-DNS loads.
 // tests/core/fixtures/settings_policy_dnsbl_parity.json is the parity fixture.
 func policyDNSBLProjection() Projection {
-	const (
-		lowerToken = `^[^\p{C}\p{Z}A-Z#]+$` // the Outpost's text area cuts a line at #
-		listToken  = `^[^\p{C}\p{Z},]+$`
-	)
 	logging := func(name string) Field {
 		return Field{Name: name, Type: TypeEnum, Default: "disabled_log", Enum: dnsblMechanisms,
 			Legacy: map[string]string{"enabled": "disabled_log"}} // the VIP response (#4060), as config.xml's migration
 	}
-	whitelist := stringList("whitelist", "domain", `^[a-z0-9_.-]{1,254}$`)
+	whitelist := stringList("whitelist", "domain", domainToken)
 	whitelist.Check = checkWhitelistDomain
 	return Projection{ID: "policy/dnsbl", Fields: []Field{
 		{Name: "enabled", Type: TypeBool, Default: false},
 		whitelist,
 		{Name: "top1m", Type: TypeBool, Default: false},
-		{Name: "top1mCount", Type: TypeInt, Default: int64(1000), Min: new(int64(1)), Max: new(int64(1000000))},
+		top1mCount(),
 		stringList("top1mInclusions", "tld", `^[A-Za-z0-9_-]+$`),
 		stringList("tldBlacklist", "tld", lowerToken),
 		stringList("tldExclusions", "domain", lowerToken),
@@ -98,9 +94,9 @@ func policyDNSBLProjection() Projection {
 		stringList("tldAllowItld", "tld", listToken),
 		stringList("tldAllowBgtld", "tld", listToken),
 		{Name: "regex", Type: TypeBool, Default: false},
-		stringList("regexList", "pattern", `^[^\p{C}\p{Z}#](?:[^\p{C}]*[^\p{C}\p{Z}])?$`),
+		stringList("regexList", "pattern", regexLine),
 		{Name: "safeSearch", Type: TypeBool, Default: false},
-		{Name: "safeSearchYoutube", Type: TypeEnum, Default: "Disable", Enum: []string{"Disable", "Moderate", "Strict"}},
+		safeSearchYoutube(),
 		{Name: "safeSearchDoh", Type: TypeBool, Default: false},
 		stringList("safeSearchDohList", "host", listToken),
 		{Name: "dnsblIpAction", Type: TypeEnum, Default: "Disabled", Enum: ipActions},
@@ -113,6 +109,14 @@ func policyDNSBLProjection() Projection {
 			{Name: "top1mFilter", Type: TypeBool, Default: false},
 		}},
 	}}
+}
+
+func top1mCount() Field {
+	return Field{Name: "top1mCount", Type: TypeInt, Default: int64(1000), Min: new(int64(1)), Max: new(int64(1000000))}
+}
+
+func safeSearchYoutube() Field {
+	return Field{Name: "safeSearchYoutube", Type: TypeEnum, Default: "Disable", Enum: []string{"Disable", "Moderate", "Strict"}}
 }
 
 // checkWhitelistDomain holds a whitelist entry to the shape the Outpost's domain filter accepts: a dot inside, no label empty

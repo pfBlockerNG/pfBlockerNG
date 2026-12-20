@@ -86,6 +86,10 @@ Refused for now, each in the form Core reads its answer in:
   `Outcome` of exit 126 and an error starting with `refused:`;
 - listener and platform requests, with an answer whose error starts with `refused:`.
 
+A `neighbours` request is answered with the kernel's ARP and NDP table as it is then: which MAC address holds each client address, for
+the Users known by one ([PlatformChanged](core-api-protocol.md#platformchanged)). It needs `AF_NETLINK` sockets in the unit's sandbox, no
+capability, and the network namespace the clients are on.
+
 A `hook` job is skipped with exit 126 and the reason `is no Starlark (.star) hook, the only kind this platform runs`, which Core
 logs. An Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
 

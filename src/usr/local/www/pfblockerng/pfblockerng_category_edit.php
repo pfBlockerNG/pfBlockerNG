@@ -792,6 +792,13 @@ if ($_POST && isset($_POST['save'])) {
 		} elseif (!is_string($pfb_loaded_name) || $pfb_loaded_name !== config_get_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname", '')) {
 			unlock($pfb_config_lock);
 			$input_errors[] = 'Groups: this group was changed by another save, so these settings were not saved. Reload the Groups page.';
+		} elseif ($gtype == 'dnsbl' && $_POST['action'] !== 'unbound' && config_get_path("installedpackages/{$conf_type}/config/{$rowid}/action") === 'unbound'
+		    && ($pfb_in_policy = pfb_policy_dnsbl_group_refusal($pfb_loaded_name)) !== NULL) {	// issue #1621
+			unlock($pfb_config_lock);
+			$input_errors[] = 'Groups: ' . htmlspecialchars($pfb_in_policy, ENT_NOQUOTES);
+		} elseif ($gtype == 'dnsbl' && $_POST['aliasname'] !== $pfb_loaded_name && strlen($_POST['aliasname']) > 128) {	// a Group Policy holds no longer name
+			unlock($pfb_config_lock);
+			$input_errors[] = 'Info: Name field cannot exceed 128 characters.';
 		}
 	}
 
@@ -909,6 +916,9 @@ if ($_POST && isset($_POST['save'])) {
 			// Remove unused xml tag
 			config_del_path("installedpackages/{$conf_type}/config/{$rowid}/infolists");
 
+			if ($gtype == 'dnsbl' && $pfb_old_aliasname !== '' && $pfb_old_aliasname !== $_POST['aliasname']) {
+				pfb_policy_dnsbl_group_renamed($pfb_old_aliasname, $_POST['aliasname']);	// issue #1621: in the write that renames the group
+			}
 			$name = config_get_path("installedpackages/{$conf_type}/config/{$rowid}/aliasname") ?: 'Unknown';
 			$savemsg = "Saved [ Type:{$type}, Name:{$name} ] configuration";
 			$pfb_written = write_config("pfBlockerNG: {$savemsg}");

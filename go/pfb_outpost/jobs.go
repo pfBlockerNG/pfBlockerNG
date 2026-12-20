@@ -164,6 +164,15 @@ func serveJobs(l *net.UnixConn, dir string, feeds localFeeds, lst *listeners, sr
 			go answerPlatform(j, ctrl, files, src, logf)
 			continue
 		}
+		if j.Name == link.Neighbours {
+			go func() {
+				defer ctrl.Close()
+				if err := link.AnswerNeighbours(j, ctrl, files, readNeighbours); err != nil {
+					logf("cannot answer neighbours: %v", err)
+				}
+			}()
+			continue
+		}
 		if j.Name != "settings" && lst != nil && lst.inSafeMode() { // a DNS-only Core reads its settings, and does nothing else (#4986)
 			closeAll(files)
 			_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 126, Err: "refused: the " + j.Name + " job does not run in safe mode"})

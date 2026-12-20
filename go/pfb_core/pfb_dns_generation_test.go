@@ -101,7 +101,7 @@ func newGenerationRig(t *testing.T, schema settings.Schema) *generationRig {
 	logger := log.New(pfbLog, "", 0)
 	r.platform = &steppedPlatform{fileDNS: fileDNS{dir: state, logger: logger}}
 	r.dns = newPfbDNS(t.Context(), dns.Paths{StatsDir: dir, LogDir: dir}, state, r.platform,
-		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, store, nil, nil, nil, logger)
+		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, store, nil, nil, nil, nil, logger)
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("pfB-DNS's log:\n%s", pfbLog.String())

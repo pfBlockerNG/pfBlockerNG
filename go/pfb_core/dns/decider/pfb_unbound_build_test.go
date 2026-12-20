@@ -2139,3 +2139,9 @@ func TestDecodeReplaceKnownRows(t *testing.T) {
 		}
 	}
 }
+
+// A description that reads as the name another rule gets for a repeated one takes no rule's place (#1621).
+func TestNoRegexListRowTakesAnothersName(t *testing.T) {
+	db := dnsblCompileUserRegex(loadUserRegexEntries("one#label_3\ntwo#label\nthree#label"), false)
+	bldWantRegexDB(t, "userRegexDB", db, []string{"label_3", "label", "label_3_3"}, []string{"one", "two", "three"})
+}

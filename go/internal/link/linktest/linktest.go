@@ -139,7 +139,7 @@ func answer(outpost *net.UnixConn, answering *sync.Mutex, serve func(j link.Job,
 			for _, f := range files {
 				_ = f.Close()
 			}
-			if j.Name == link.Platform || j.Name == link.Tables {
+			if j.Name == link.Platform || j.Name == link.Neighbours || j.Name == link.Tables {
 				return
 			}
 			_ = json.NewEncoder(ctrl).Encode(o)

@@ -1,0 +1,212 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+var (
+	phoneAddr, otherAddr = netip.MustParseAddr("192.0.2.7"), netip.MustParseAddr("192.0.2.8")
+	phoneMAC, otherMAC   = "02:00:00:00:00:01", "02:00:00:00:00:02"
+)
+
+// tableRig is a neighbour table a test sets, and how often it was read.
+type tableRig struct {
+	mu    sync.Mutex
+	table map[netip.Addr]string
+	err   error
+	reads atomic.Int32
+	logs  atomic.Int32
+	*neighbours
+}
+
+func newTableRig() *tableRig {
+	r := &tableRig{table: map[netip.Addr]string{}}
+	r.neighbours = newNeighbours(func(context.Context) (map[netip.Addr]string, error) {
+		r.reads.Add(1)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.table, r.err
+	}, func(string, ...any) { r.logs.Add(1) })
+	return r
+}
+
+func (r *tableRig) set(table map[netip.Addr]string, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.table, r.err = table, err
+}
+
+func (r *tableRig) want(t *testing.T, why string, a netip.Addr, mac string, reads int32) {
+	t.Helper()
+	if got := r.mac(t.Context(), a); got != mac || r.reads.Load() != reads {
+		t.Errorf("%s: %s has %q after %d reads, want %q after %d", why, a, got, r.reads.Load(), mac, reads)
+	}
+}
+
+// Scenario (#1621): a client's MAC address is known for its first query, and its next queries cost no read; an address that moves
+// to another device, or that had no entry, is seen within neighboursFor.
+func TestAClientsMACAddressIsKnownAtItsFirstQuery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newTableRig()
+		r.set(map[netip.Addr]string{phoneAddr: phoneMAC}, nil)
+		r.want(t, "the first query", phoneAddr, phoneMAC, 1)
+		r.want(t, "the next query", phoneAddr, phoneMAC, 1)
+		r.want(t, "another zone and form", netip.MustParseAddr("::ffff:192.0.2.7"), phoneMAC, 1)
+		time.Sleep(time.Millisecond) // the fake clock stands still: a query at the instant of a read shares it
+		r.want(t, "an address without an entry", otherAddr, "", 2)
+		r.want(t, "its next query", otherAddr, "", 2)
+		third := netip.MustParseAddr("192.0.2.9")
+		time.Sleep(time.Millisecond)
+		r.want(t, "a third, without one too", third, "", 3)
+		r.want(t, "the second again", otherAddr, "", 3)
+		r.set(map[netip.Addr]string{phoneAddr: otherMAC, otherAddr: phoneMAC}, nil)
+		time.Sleep(neighboursFor)
+		r.want(t, "the address moved to another device", phoneAddr, otherMAC, 4)
+		r.want(t, "the address has an entry now", otherAddr, phoneMAC, 4)
+	})
+}
+
+// Scenario (#1621): the kernel drops the entry of a device that was silent for a while, and the device's next query does not bring it
+// back before it is answered: the address is still that device's, until another one has it, or for neighboursKept.
+func TestASilentDeviceKeepsItsMACAddress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newTableRig()
+		r.set(map[netip.Addr]string{phoneAddr: phoneMAC}, nil)
+		r.want(t, "the first query", phoneAddr, phoneMAC, 1)
+		r.set(nil, nil)
+		time.Sleep(time.Hour)
+		r.want(t, "silent for an hour", phoneAddr, phoneMAC, 2)
+		r.want(t, "its next query", phoneAddr, phoneMAC, 2)
+		r.set(map[netip.Addr]string{phoneAddr: otherMAC}, nil)
+		time.Sleep(neighboursFor)
+		r.want(t, "another device has the address", phoneAddr, otherMAC, 3)
+		r.set(nil, nil)
+		time.Sleep(neighboursKept)
+		r.want(t, "silent for too long", phoneAddr, "", 4)
+		r.set(map[netip.Addr]string{phoneAddr: phoneMAC}, nil)
+		time.Sleep(neighboursFor)
+		r.want(t, "back", phoneAddr, phoneMAC, 5)
+		r.set(nil, errors.New("down"))
+		time.Sleep(neighboursKept)
+		r.want(t, "silent for too long while the table cannot be read", phoneAddr, "", 6)
+	})
+}
+
+// Scenario (#1621): an address that two devices hold now is no longer its last device's, until one of them alone has it.
+func TestAnAddressThatTwoDevicesHoldLosesItsLastOne(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newTableRig()
+		r.set(map[netip.Addr]string{phoneAddr: phoneMAC}, nil)
+		r.want(t, "one device", phoneAddr, phoneMAC, 1)
+		r.set(map[netip.Addr]string{phoneAddr: ""}, nil)
+		time.Sleep(neighboursFor)
+		r.want(t, "two devices", phoneAddr, "", 2)
+		r.want(t, "the next query", phoneAddr, "", 2)
+		r.set(map[netip.Addr]string{phoneAddr: otherMAC}, nil)
+		time.Sleep(neighboursFor)
+		r.want(t, "the other device alone", phoneAddr, otherMAC, 3)
+	})
+}
+
+// Scenario (#1621): the queries that wait for a table share one read made after they came.
+func TestQueriesAtOnceShareARead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newTableRig()
+		read := r.read
+		r.read = func(ctx context.Context) (map[netip.Addr]string, error) {
+			time.Sleep(time.Millisecond)
+			return read(ctx)
+		}
+		r.set(map[netip.Addr]string{phoneAddr: phoneMAC}, nil)
+		var wg sync.WaitGroup
+		for i := range 50 {
+			a := netip.AddrFrom4([4]byte{198, 51, 100, byte(i)})
+			if i%2 == 0 {
+				a = phoneAddr
+			}
+			wg.Go(func() {
+				if got := r.mac(t.Context(), a); (got == phoneMAC) != (a == phoneAddr) {
+					t.Errorf("%s has %q", a, got)
+				}
+			})
+		}
+		wg.Wait()
+		if n := r.reads.Load(); n > 2 {
+			t.Errorf("50 queries at once made %d reads, want one, and one for those that came while it ran", n)
+		}
+	})
+}
+
+// Scenario (#1621): an Outpost that does not answer holds a query back neighboursWait at most, and the next ones not at all until
+// neighboursFor has passed; the addresses last read stay, and one outage is one log line.
+func TestATableThatCannotBeReadHoldsNoQueryBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newTableRig()
+		r.set(map[netip.Addr]string{phoneAddr: phoneMAC}, nil)
+		r.want(t, "a good read", phoneAddr, phoneMAC, 1)
+		read := r.read
+		r.read = func(ctx context.Context) (map[netip.Addr]string, error) {
+			r.reads.Add(1)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		time.Sleep(time.Millisecond)
+		start := time.Now()
+		r.want(t, "a read that hangs", otherAddr, "", 2)
+		if d := time.Since(start); d != neighboursWait {
+			t.Errorf("the query was held back %v, want %v", d, neighboursWait)
+		}
+		r.want(t, "the next query, of another address", netip.MustParseAddr("192.0.2.9"), "", 2)
+		r.want(t, "the address read before", phoneAddr, phoneMAC, 2)
+		if d := time.Since(start); d != neighboursWait {
+			t.Errorf("the next queries were held back too: %v in all", d)
+		}
+		time.Sleep(neighboursFor)
+		r.want(t, "tried again", phoneAddr, phoneMAC, 3)
+		if n := r.logs.Load(); n != 1 {
+			t.Errorf("one outage made %d log lines, want 1", n)
+		}
+		r.read = read
+		r.set(nil, nil)
+		time.Sleep(neighboursFor)
+		r.want(t, "a table again, without the address: it stays the device's", phoneAddr, phoneMAC, 4)
+		r.set(nil, errors.New("down"))
+		time.Sleep(neighboursFor)
+		r.want(t, "a second outage", phoneAddr, phoneMAC, 5)
+		if n := r.logs.Load(); n != 2 {
+			t.Errorf("a second outage: %d log lines in all, want 2", n)
+		}
+	})
+}
+
+// Scenario (#1621): a query given up while the table is read says nothing of the table: the next one reads it.
+func TestAQueryGivenUpIsNoFailedRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newTableRig()
+		r.set(map[netip.Addr]string{otherAddr: otherMAC}, nil)
+		read := r.read
+		ctx, cancel := context.WithCancel(t.Context())
+		r.read = func(readCtx context.Context) (map[netip.Addr]string, error) {
+			r.reads.Add(1)
+			cancel()
+			<-readCtx.Done()
+			return nil, readCtx.Err()
+		}
+		if got := r.mac(ctx, phoneAddr); got != "" {
+			t.Errorf("the query given up has %q", got)
+		}
+		r.read = read
+		time.Sleep(time.Millisecond)
+		r.want(t, "the next query", otherAddr, otherMAC, 2)
+		if n := r.logs.Load(); n != 0 {
+			t.Errorf("%d log lines, want none", n)
+		}
+	})
+}

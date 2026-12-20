@@ -1661,6 +1661,16 @@ function pfb_cfg_registry(): array
 			'no_grandfather' => 'v3.2.16 absent-key fallback equals current default',
 		],
 
+		// issue #1621: the Users, User Groups and Group Policies, one JSON document (base64) that Core's settings
+		// projection policy/clients reads and writes. Default '' = none.
+		'dnsbl/pfb_client_policies' => [
+			'default'       => '',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'policy',
+			'no_grandfather' => 'new key; absent reads \'\' = no User, User Group or Group Policy',
+		],
+
 		// TLD blacklist (textarea). Default ''.
 		'dnsbl/tld_wildcard_blacklist' => [
 			'default'       => '',
