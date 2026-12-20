@@ -504,7 +504,8 @@ func octets3(row string) (string, bool) {
 	return strings.Join(f[:3], "."), true
 }
 
-// mixed reports whether feeds differ in scope: only then does the dedup leave a row in two of them.
+// mixed reports whether feeds differ in scope: only then does the dedup leave a row in two of them, but for a total-range one,
+// which it never drops and which counts in each feed, as it always did.
 func mixed(feeds []Feed) bool {
 	return slices.ContainsFunc(feeds, func(f Feed) bool { return f.Scope != feeds[0].Scope })
 }
@@ -699,7 +700,8 @@ type PMaxOut struct {
 // becomes one "x.y.z.0/24" row in the first feed, in byte order of name with DNSBLIP last, that held it, and in each later one
 // that held it and that no earlier holder of the row covers: a dnsbl Update publishes DNSBLIP's own rows alone, so no other
 // feed's may rest on its set (#4564). dedup is whether the folder is deduplicated: a row two feeds hold for two directions then
-// counts once. A feed left empty gets the placeholder, unless placeholder is "" (none: Core's, #4038). A max below 1 is unset:
+// counts once. The first holder may be narrower than a later one, whose row then makes its own redundant: no address is lost.
+// A feed left empty gets the placeholder, unless placeholder is "" (none: Core's, #4038). A max below 1 is unset:
 // nothing changes and Applied is false.
 // The masterfile loses the rows of those /24s and gains the new ones; when it held none of them it is emptied first.
 func PMax(deny []Feed, master []string, max int, placeholder string, dedup bool) PMaxOut {
