@@ -408,6 +408,8 @@ def _configure_group_policy(vm: SmokeVM, names: Names) -> None:
         f"config_set_path({h._php_str(h.CFG_DNSBL_SETTINGS)}, $d);\n"
         "write_config('pfBlockerNG smoke: Group Policy bypass list for the #3515 smoke');\n"
         "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
+        # As the page's administrator: PfbConfig::write() refuses a caller without a web session
+        "if (!function_exists('isAllowedPage')) { function isAllowedPage($page) { return TRUE; } }\n"
         f"$no = pfb_policy_user_group_save(['name' => 'Kids', 'networks' => '{POLICY_ALIAS_IP}']);\n"
         "$group = array_column(pfb_core_policy_clients_settings()['userGroups'], 'id', 'name')['Kids'] ?? '';\n"
         "$post = ['name' => 'Kids', 'enabled' => 'on', 'userGroups' => [$group], 'top1mCount' => '1000',\n"
