@@ -1151,6 +1151,10 @@ count as two rows, and with De-Duplication off every row counts. The closing che
 scope. A continent and DNSBLIP follow their own action. Core does not know a group's advanced rule settings (ports, protocol,
 addresses, gateway), so a group whose rule they narrow still stands in for another one.
 
+**Networks wider than a /24 (issue #5128).** A pass that replaces the rows of a /24 by one `x.y.z.0/24` row (the full /24 of a
+feed, a feed's Reputation, dMax, pMax) takes only the rows inside that /24: hosts and prefixes of 24 bits or more. A wider network
+that starts there stays in its list. It still counts as one row towards the limit.
+
 ---
 
 ## Web UI test tiers (ADR-14) — `tests/smoke/ui/`

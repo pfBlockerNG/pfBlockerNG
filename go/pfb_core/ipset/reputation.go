@@ -75,10 +75,17 @@ func sortUniq(rows []string) []string {
 	return slices.Compact(rows)
 }
 
-// in24 reports whether row is written under one of the /24 keys: the key, then a ".".
+// within24 reports whether a row lies inside the /24 its address is in: a host or a prefix of 24 bits or more. A wider network
+// only starts there, so a "key.0/24" row cannot stand in for it (#5128). The parser writes every network as "a.b.c.d/bits".
+func within24(row string) bool {
+	_, bits := awkClass(field1(row))
+	return bits >= 24
+}
+
+// in24 reports whether row is one of the /24 keys' rows: written under the key (the key, then a "."), and inside its /24.
 func in24(row string, keys map[string]bool) bool {
 	k := cut3(row)
-	return keys[k] && len(row) > len(k)
+	return keys[k] && len(row) > len(k) && within24(row)
 }
 
 func keySet(keys []string) map[string]bool {
@@ -107,7 +114,7 @@ func minus(rows []string, remove func(string) bool) []string {
 	return kept
 }
 
-// full24 is the _255 stage: a /24 key held by more than 253 rows becomes the one row "key.0/24".
+// full24 is the _255 stage: the rows inside a /24 whose key more than 253 rows have become the one row "key.0/24".
 func full24(rows []string) []string {
 	count := map[string]int{}
 	for _, r := range rows {
@@ -117,8 +124,11 @@ func full24(rows []string) []string {
 	if !any {
 		return rows
 	}
+	if len(keys) == 0 {
+		return rows[:0:0] // the shell's filter with nothing to remove, as in minus
+	}
 	set := keySet(keys)
-	return append(minus(rows, func(r string) bool { return in24(r, set) }), cidr24(keys)...)
+	return append(slices.DeleteFunc(slices.Clone(rows), func(r string) bool { return in24(r, set) }), cidr24(keys)...)
 }
 
 // feedReputation is the _rep stage (reputation_max). An offender /24 outside the country list, or of unknown country, is
@@ -625,7 +635,7 @@ func Recompute(in RecomputeIn) RecomputeOut {
 		}
 		keep[i] = slices.DeleteFunc(keep[i], func(r string) bool {
 			key, ok := octets3(r)
-			if _, hit := action[key]; !ok || !hit {
+			if _, hit := action[key]; !ok || !hit || !within24(r) {
 				return false
 			}
 			windows[key] = append(windows[key], diverted{field1(r), i})
@@ -703,7 +713,8 @@ type PMaxOut struct {
 // counts once. The first holder may be narrower than a later one, whose row then makes its own redundant: no address is lost.
 // A feed left empty gets the placeholder, unless placeholder is "" (none: Core's, #4038). A max below 1 is unset:
 // nothing changes and Applied is false.
-// The masterfile loses the rows of those /24s and gains the new ones; when it held none of them it is emptied first.
+// The masterfile loses the rows of those /24s and gains the new ones; when it held none of them it is emptied first. A /24 over
+// max by wider networks alone has no row to replace.
 func PMax(deny []Feed, master []string, max int, placeholder string, dedup bool) PMaxOut {
 	out := PMaxOut{Lists: make([]List, len(deny)), Master: slices.Clone(master)}
 	var scanned []int
@@ -749,9 +760,12 @@ func PMax(deny []Feed, master []string, max int, placeholder string, dedup bool)
 			}
 		}
 	}
-	out.Master = append(minus(out.Master, func(r string) bool {
-		return slices.ContainsFunc(held, func(h string) bool { return strings.HasPrefix(r, h) })
-	}), added...)
+	if len(held) > 0 || len(offenders) == 0 {
+		out.Master = append(minus(out.Master, func(r string) bool {
+			_, member, _ := strings.Cut(r, " ")
+			return slices.ContainsFunc(held, func(h string) bool { return strings.HasPrefix(r, h) }) && within24(member)
+		}), added...)
+	}
 	for i := range out.Lists {
 		if len(out.Lists[i].Lines) == 0 && placeholder != "" {
 			out.Lists[i].Lines = []string{placeholder}
