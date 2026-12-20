@@ -8,6 +8,8 @@ puts the Resolver hook back (#4672) — pure file ops, no reload.
 REPRODUCE-FIRST: assert the domain sinkholes BEFORE the reboot, then require it to
 still sinkhole AFTER a RAM-disk reboot, with NO manual update. Verified RED on pre-fix code.
 
+The reboot is a power cut (#5100): a clean shutdown saves ``/var/db/pfblockerng``, and the boot puts it back.
+
 Issue #1255 rides the SAME reboot cycle: TLD-Wildcard blocking reads the package's
 public-suffix list (``dnsbl_psl``), so a wildcard-blocked sub-domain must ALSO still
 sinkhole post-reboot.
@@ -87,6 +89,8 @@ class DnsblRebootObservation:
     var_wiped: bool
     stats_after: str
     db_ls: str
+    files_before: list[str]
+    files_after: list[str]
     recovered: bool
     recovered_after_s: int
     # issue #1255: TLD-Wildcard blocking observed over the SAME reboot cycle.
@@ -94,6 +98,16 @@ class DnsblRebootObservation:
     wild_sinkholes_before: bool
     wild_recovered: bool
     lost: LostFeeds
+
+
+def _feed_files(vm: SmokeVM) -> list[str]:
+    """The files of this module's feeds in the database folder: their sources, downloads and parsed lists."""
+    found = vm.ssh(
+        "/usr/bin/find", "/var/db/pfblockerng", "-type", "f", "(", "-name", "smoke*", "-o", "-name", "issue468.txt", ")"
+    )
+    if found.returncode != 0:
+        raise RuntimeError(f"the feed files could not be listed: rc={found.returncode} {found.stderr!r}")
+    return sorted(found.stdout.split())
 
 
 def _sinkholes(vm: SmokeVM, domain: str) -> bool:
@@ -142,7 +156,7 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
     Given a DNSBL feed blocking a unique domain (TLD-Wildcard ON, so a second listed
       2-label domain wildcard-blocks a never-listed sub-domain too) with RAM-disk
       /var enabled, and both sinkhole (DNSBL works before the reboot),
-    When the guest is rebooted (MFS wipes /var/unbound; the boot re-stage runs),
+    When the guest loses power and boots (MFS wipes /var/unbound; the boot re-stage runs),
     Then capture: /var really wiped (MFS), whether the domain AND the wildcard sub-domain
       self-recover to the sinkhole within RECOVERY_DEADLINE (no manual update), and whether
       Core counted the recovery probes in its database folder (#4449);
@@ -191,8 +205,9 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
     wild_sinkholes_before = _sinkholes(vm, wild_sub_domain)
 
     # MFS proof sentinel, then reboot.
+    files_before = _feed_files(vm)
     vm.ssh("/usr/bin/touch", VAR_WIPE_SENTINEL)
-    h.reboot_vm(vm)
+    h.reboot_vm(vm, power_cut=True)
     h.wait_unbound_ready(vm)
 
     var_wiped = vm.ssh("test", "-e", VAR_WIPE_SENTINEL).returncode != 0
@@ -236,6 +251,8 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
         pass  # the test of the statistics reports what Core served
     db_ls = vm.ssh("/bin/ls", "-la", "/var/db/pfblockerng/core").stdout
 
+    files_after = _feed_files(vm)
+
     # issue #5002: every feed's source is gone, so this Update can fetch none. The wait ends once pfB-DNS serves what
     # the Update left.
     h.reload(vm, "update", data_path=True)
@@ -256,6 +273,8 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
         var_wiped=var_wiped,
         stats_after=stats_after,
         db_ls=db_ls,
+        files_before=files_before,
+        files_after=files_after,
         recovered=recovered,
         recovered_after_s=waited,
         wild_sub_domain=wild_sub_domain,
@@ -329,6 +348,8 @@ def test_an_update_after_a_ramdisk_reboot_keeps_the_feeds_it_cannot_fetch(
     assert lost.http_blocked_before, f"precondition: {lost.http_domain} must sinkhole before the reboot"
     assert lost.table_before == [LOST_FEED_IP], f"precondition: the IPv4 table holds {lost.table_before}"
 
+    assert obs.files_before, "precondition: the feeds must have files before the reboot"
+    assert not obs.files_after, f"precondition: the reboot must take the feeds' files, still there: {obs.files_after}"
     assert lost.http_issue and lost.ip_issue, (
         f"the failed downloads must be reported: DNSBL issue {lost.http_issue!r}, IPv4 issue {lost.ip_issue!r}"
     )

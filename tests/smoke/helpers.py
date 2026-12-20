@@ -4118,6 +4118,7 @@ def reboot_vm(
     timeout: float = DEFAULT_BOOT_TIMEOUT,
     require_pkg_metadata: bool = False,
     wait_unbound: bool = True,
+    power_cut: bool = False,
 ) -> None:
     """Let the current boot end, reboot, observe the guest go offline and a new ``kern.boottime``, then await readiness.
 
@@ -4131,6 +4132,9 @@ def reboot_vm(
     reboot caller performs one after its own reboot -- requiring it deadlocks
     the reboot tests (issue #2624). A caller that pkg-adds after its reboot
     passes True explicitly.
+
+    ``power_cut`` reboots with ``-q``, which runs no shutdown script: pfSense saves nothing of a RAM-disk /var to
+    ``/cf/conf/RAM_Disk_Store``, so the next boot finds nothing to restore there. The disks are still synced.
     """
     # Fail FAST on an unreadable before-side: without it the proof is already lost, so
     # refusing to reboot saves the whole reboot+readiness cycle and leaves the box up in
@@ -4157,7 +4161,7 @@ def reboot_vm(
     # Issue the reboot; it drops (or hangs) our SSH connection, so a non-zero/dropped/hung result is EXPECTED. Whether
     # the guest really went down is the next loop's question, not this call's.
     try:
-        vm.ssh("/sbin/reboot", timeout=30.0)
+        vm.ssh("/sbin/reboot", *(["-q"] if power_cut else []), timeout=30.0)
     except subprocess.TimeoutExpired:
         pass
 
