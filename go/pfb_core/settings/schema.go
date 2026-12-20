@@ -55,8 +55,9 @@ type Field struct {
 	Check             func(item map[string]any) []FieldError `json:"-"`
 	CheckList         func(list []any) []FieldError          `json:"-"` // field names relative to the list: "[i].…"
 	Admit             func(item map[string]any) []FieldError `json:"-"`
-	// Added refuses an item a change adds to a list, as Admit does, and in a dry run too: no page's dry run sends such a list.
-	Added func(item map[string]any) []FieldError `json:"-"`
+	// Added refuses an item a change adds to a list, as Admit does, and in a dry run too: no page's dry run sends such a list. It gets the
+	// list's current items, for an item that says what one of them says under another key.
+	Added func(item map[string]any, current []any) []FieldError `json:"-"`
 }
 
 // Projection is a group of fields read and versioned together, published as the resource settings/<ID>. A ReadOnly projection

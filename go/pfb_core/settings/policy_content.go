@@ -126,8 +126,13 @@ func regexPattern(line string) string {
 	return strings.TrimSpace(pattern)
 }
 
-// addedRegex holds a pattern a change adds to what the decider serves.
-func addedRegex(item map[string]any) []FieldError {
+// addedRegex holds a pattern a change adds to what the decider serves. A line is its pattern: one whose description alone changed adds
+// none, and one without a pattern is the list's key rule's to refuse.
+func addedRegex(item map[string]any, current []any) []FieldError {
+	pattern := regexPattern(item["pattern"].(string))
+	if pattern == "" || slices.ContainsFunc(current, func(c any) bool { return regexPattern(c.(map[string]any)["pattern"].(string)) == pattern }) {
+		return nil
+	}
 	if why := regexRefusal(item["pattern"].(string), false); why != nil {
 		return []FieldError{at("pattern", why)}
 	}
@@ -187,13 +192,13 @@ func checkRegexes(before, after map[string]map[string]any) []FieldError {
 
 // refusedRegexes refuses each pattern of list that after has, before has not, and the length limit leaves out.
 func refusedRegexes(before, after map[string]any, list, prefix string) []FieldError {
-	held := map[string]bool{}
+	held := map[string]bool{} // by pattern: a description is no part of it
 	for _, line := range texts(before, list, "pattern") {
-		held[line] = true
+		held[regexPattern(line)] = true
 	}
 	var errs []FieldError
 	for i, line := range texts(after, list, "pattern") {
-		if held[line] {
+		if held[regexPattern(line)] {
 			continue
 		}
 		if why := regexRefusal(line, true); why != nil {
