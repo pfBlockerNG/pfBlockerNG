@@ -923,7 +923,7 @@ type layerQuery struct {
 	id, event    int
 	qType        uint16
 	name, client string
-	settled      map[string]bool // the CNAME targets a policy permitted: no layer after it judges them
+	settled      []string // the CNAME targets a policy permitted: no layer after it judges them
 }
 
 // unresolved is whether Unbound has not been asked yet.
@@ -1005,20 +1005,22 @@ func (m *pfbUnbound) evaluateLayer(q *layerQuery, l *queryLayer) (answered, deci
 			}
 
 		case q.unresolved() && address:
+			rrType, rewrite := "A", entry.a
+			if q.qType == RR_TYPE_AAAA {
+				rrType, rewrite = "AAAA", entry.aaaa
+			}
+			if rewrite == "" && q.qType == RR_TYPE_A {
+				break
+			}
 			msg := newDNSMessage(qstate.qinfo.qnameStr, q.qType, RR_CLASS_IN, PKT_QR|PKT_RA)
-			switch rewrite := map[uint16]string{RR_TYPE_A: entry.a, RR_TYPE_AAAA: entry.aaaa}[q.qType]; {
-			case rewrite != "":
-				msg.answer = append(msg.answer, fmt.Sprintf("%s 300 IN %s %s", qstate.qinfo.qnameStr, map[uint16]string{RR_TYPE_A: "A", RR_TYPE_AAAA: "AAAA"}[q.qType], rewrite))
-			case q.qType == RR_TYPE_AAAA:
+			if rewrite != "" {
+				msg.answer = append(msg.answer, fmt.Sprintf("%s 300 IN %s %s", qstate.qinfo.qnameStr, rrType, rewrite))
+			} else {
 				noData(msg, q.name) // a row without IPv6 answers AAAA with NODATA (issue #4679): no address, not the real one
-			default:
-				msg = nil
 			}
-			if msg != nil {
-				q.decided(l, "safesearch", q.name)
-				q.answer(msg)
-				return true, true
-			}
+			q.decided(l, "safesearch", q.name)
+			q.answer(msg)
+			return true, true
 		}
 	}
 
@@ -1067,14 +1069,13 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer) (permit string,
 	} else if !blocks {
 		return "", false
 	}
+	cfg := m.evaluateCfg(snap).turnOff(l.off)
 	// Not evaluated, nor the CNAMES of its answer: an 'in-addr.arpa' name, and DS or DNSKEY of a name only an exact-match entry
 	// lists: those go to Unbound (issue #4606).
 	if strings.HasSuffix(qNameOriginal, ".in-addr.arpa") ||
-		(q.qType == RR_TYPE_DS || q.qType == RR_TYPE_DNSKEY) && m.onlyExactEntryBlocks(qNameOriginal, getTld(qstate), l) {
+		(q.qType == RR_TYPE_DS || q.qType == RR_TYPE_DNSKEY) && onlyExactEntryBlocks(qNameOriginal, getTld(qstate), snap, cfg) {
 		return "", false
 	}
-	cfg := m.evaluateCfg(snap).turnOff(l.off)
-
 	// Create list of Domain/CNAMES to be evaluated
 	validate := []string{qNameOriginal}
 	if snap.settings.pythonCname && l.off&FeatureCNAME == 0 && qstate.returnMsg != nil {
@@ -1087,7 +1088,7 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer) (permit string,
 				for j := range rr.entry.data.count {
 					// #714 FIX #3: compare the is_unknown() sentinel BEFORE lowering it: convert_other returns the
 					// literal "Unknown" on a decode failure, which lowered never equals it.
-					if domain := convertOther(rr.entry.data.rrData[j]); domain != "Unknown" && !q.settled[pysem.Lower(domain)] {
+					if domain := convertOther(rr.entry.data.rrData[j]); domain != "Unknown" && !slices.Contains(q.settled, pysem.Lower(domain)) {
 						validate = append(validate, pysem.Lower(domain))
 					}
 				}
@@ -1095,7 +1096,6 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer) (permit string,
 		}
 	}
 
-	var settled []string
 	for valCounter, qName := range validate {
 		isCNAME := valCounter > 0
 
@@ -1162,16 +1162,10 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer) (permit string,
 		switch {
 		case dnsbl.permit == "":
 		case isCNAME:
-			settled = append(settled, target)
+			q.settled = append(q.settled, target)
 		default:
 			permit = dnsbl.permit
 		}
-	}
-	for _, target := range settled {
-		if q.settled == nil {
-			q.settled = map[string]bool{}
-		}
-		q.settled[target] = true
 	}
 	return permit, false
 }

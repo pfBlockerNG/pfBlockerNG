@@ -196,7 +196,7 @@ func scanBlockBand(qName string, cfg evaluateConfig, dataDB, zoneDB map[string]*
 	if cfg.zoneDB {
 		for q := range iterDomainSuffixes(qName) {
 			if entry := zoneDB[q]; entry != nil {
-				if entry = cfg.zoneEntryFor()(qName, q, entry); entry != nil {
+				if entry = zoneEntryFor(qName, q, entry, cfg.top1mOff); entry != nil {
 					if band := blockEntryBand(entry); band > best {
 						best, bestMeta = band, &blockMeta{kind: "zone", block: entry, matched: q}
 					}
@@ -370,14 +370,6 @@ func (cfg evaluateConfig) turnOff(off Features) evaluateConfig {
 	return cfg
 }
 
-// zoneEntryFor is how a zone's payload for a name is picked.
-func (cfg evaluateConfig) zoneEntryFor() zonePick {
-	if cfg.top1mOff {
-		return zoneEntryWithoutTop1m
-	}
-	return zoneEntryFor
-}
-
 // dataEntry is the exact-match entry that lists a name, also one that TOP1M spared where it is off.
 func (cfg evaluateConfig) dataEntry(qName string, dataDB map[string]*blockEntry) *blockEntry {
 	entry := dataDB[qName]
@@ -455,7 +447,7 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 	}
 
 	if !isFound && cfg.zoneDB {
-		matchedQ, zoneEntry := findZoneMatch(qName, containers.zoneDB, cfg.zoneEntryFor())
+		matchedQ, zoneEntry := findZoneMatch(qName, containers.zoneDB, cfg.top1mOff)
 		if zoneEntry != nil {
 			isFound = true
 			logType = zoneEntry.log
@@ -652,8 +644,7 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 // onlyExactEntryBlocks reports whether an exact-match entry lists qName and nothing else matches it. The names below such
 // a name are not listed, and a client that validates them needs its DS and DNSKEY. Discovery stops at the exact entry, so
 // the name is evaluated again without those entries.
-func (m *pfbUnbound) onlyExactEntryBlocks(qName, tld string, l *queryLayer) bool {
-	snap, cfg := l.snap, m.evaluateCfg(l.snap).turnOff(l.off)
+func onlyExactEntryBlocks(qName, tld string, snap *snapshot, cfg evaluateConfig) bool {
 	entry := cfg.dataEntry(qName, snap.dataDB)
 	if entry == nil || entry.regex {
 		return false

@@ -202,12 +202,11 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, polic
 			return l.fault(fmt.Errorf("RAM-constrained box: the build of %d entries (projected over ~%d MiB) would not fit total RAM",
 				entries, 2*retained>>20))
 		}
-		permits := l.Set.Whitelist
+		set := l.Set
 		if i > 0 {
-			l.Set.Whitelist = slices.DeleteFunc(slices.Clone(permits), func(rule string) bool { return !strings.HasPrefix(rule, ".") }) // the rest: addRules
+			set.Whitelist = slices.DeleteFunc(slices.Clone(set.Whitelist), func(rule string) bool { return !strings.HasPrefix(rule, ".") }) // the rest: addRules
 		}
-		s, err := cappedSnapshot(l.Set, settings, tables.userRegexDB)
-		l.Set.Whitelist = permits
+		s, err := cappedSnapshot(set, settings, tables.userRegexDB)
 		if err != nil {
 			return l.fault(err)
 		}
@@ -480,10 +479,11 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 	r := s.pslRules
 	hdr.PSL = [6][]string{r.icannExact, r.icannWildcard, r.icannException, r.privateExact, r.privateWildcard, r.privateException}
 	for _, id := range slices.Sorted(maps.Keys(s.layers)) {
-		hdr.Layers = append(hdr.Layers, fileLayer{ID: id, Bypass: s.layers[id] == nil})
-		if l := s.layers[id]; l != nil {
-			hdr.Layers[len(hdr.Layers)-1].Off = l.off
+		layer := fileLayer{ID: id, Bypass: s.layers[id] == nil}
+		if !layer.Bypass {
+			layer.Off = s.layers[id].off
 		}
+		hdr.Layers = append(hdr.Layers, layer)
 	}
 	hdr.Permit = slices.Sorted(maps.Keys(s.permitExact))
 	for _, name := range slices.Sorted(maps.Keys(s.noAAAADB)) {
@@ -752,9 +752,6 @@ func (s *snapshot) takeHeader(hdr snapshotHeader) error {
 		s.noAAAADB[domain] = wildcard
 	}
 	for _, name := range hdr.Permit {
-		if s.permitExact == nil {
-			s.permitExact = map[string]bool{}
-		}
 		s.permitExact[name] = true
 	}
 	for index, fg := range hdr.FeedGroups {

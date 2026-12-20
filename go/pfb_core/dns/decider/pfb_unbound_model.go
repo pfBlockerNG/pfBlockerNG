@@ -286,6 +286,7 @@ func newSnapshot() *snapshot {
 		noAAAADB:             map[string]bool{},
 		safeSearchDB:         map[string]safeSearchEntry{},
 		gpListDB:             map[string]int{},
+		permitExact:          map[string]bool{},
 	}
 }
 
@@ -582,12 +583,12 @@ func iterDomainSuffixes(name string) iter.Seq[string] {
 // Group yields, for a name TOP1M lists, to the key's last unfiltered writer, or blocks nothing (nil) when there is none.
 // issue #4284: a '.host^' entry blocks key itself only through its apex payload, and nil means none did. An apex
 // payload's fallback can be filtered too, so each fallback is resolved like the entry.
-func zoneEntryFor(qName, key string, entry *blockEntry) *blockEntry {
-	if entry.hasTop1m && top1mListed(qName, entry.top1m) {
+func zoneEntryFor(qName, key string, entry *blockEntry, top1mOff bool) *blockEntry {
+	if !top1mOff && entry.hasTop1m && top1mListed(qName, entry.top1m) {
 		if entry.top1mFallback == nil {
 			return nil
 		}
-		return zoneEntryFor(qName, key, entry.top1mFallback)
+		return zoneEntryFor(qName, key, entry.top1mFallback, top1mOff)
 	}
 	if key != qName || !entry.subdomainsOnly {
 		return entry
@@ -595,25 +596,14 @@ func zoneEntryFor(qName, key string, entry *blockEntry) *blockEntry {
 	if entry.apex == nil {
 		return nil
 	}
-	return zoneEntryFor(qName, key, entry.apex)
-}
-
-// zonePick is zoneEntryFor, or zoneEntryWithoutTop1m.
-type zonePick = func(qName, key string, entry *blockEntry) *blockEntry
-
-// zoneEntryWithoutTop1m is zoneEntryFor for a client whose TOP1M a policy turned off: the key's last writer blocks, listed or not.
-func zoneEntryWithoutTop1m(qName, key string, entry *blockEntry) *blockEntry {
-	for entry != nil && key == qName && entry.subdomainsOnly {
-		entry = entry.apex
-	}
-	return entry
+	return zoneEntryFor(qName, key, entry.apex, top1mOff)
 }
 
 // findZoneMatch returns the matching zone key and its payload; a nil payload is Python's (None, None).
-func findZoneMatch(qName string, zoneDB map[string]*blockEntry, entryFor zonePick) (string, *blockEntry) {
+func findZoneMatch(qName string, zoneDB map[string]*blockEntry, top1mOff bool) (string, *blockEntry) {
 	for q := range iterDomainSuffixes(qName) {
 		if entry := zoneDB[q]; entry != nil {
-			if entry = entryFor(qName, q, entry); entry != nil {
+			if entry = zoneEntryFor(qName, q, entry, top1mOff); entry != nil {
 				return q, entry
 			}
 		}
@@ -716,27 +706,8 @@ func resolveFeedGroup(index int, feedGroupIndexDB map[int]feedGroup) (string, st
 // suffix walk up to the TLD); 0 if none matches. All matching entries compete, so an exact feed allow cannot hide
 // a higher-band user wildcard (#3648).
 func whitelistLookupBand(name string, whiteDB map[string]whiteEntry) int {
-	best := 0
-	if entry, ok := whiteDB[name]; ok {
-		best = whiteEntryBand(entry)
-		if best == PRIO_USER_ALLOW {
-			return best
-		}
-	}
-	if rest, found := strings.CutPrefix(name, "www."); found {
-		if entry, ok := whiteDB[rest]; ok {
-			best = max(best, whiteEntryBand(entry))
-			if best == PRIO_USER_ALLOW {
-				return best
-			}
-		}
-	}
-	for q := range iterDomainSuffixes(dropFirstLabel(name)) {
-		if entry, ok := whiteDB[q]; ok && whiteEntryWildcard(entry) {
-			best = max(best, whiteEntryBand(entry))
-		}
-	}
-	return best
+	band, _ := whitelistLookupRule(name, whiteDB)
+	return band
 }
 
 // whitelistLookupRule is whitelistLookupBand with the entry that has the band, a wildcard one with a leading dot; the closest one when

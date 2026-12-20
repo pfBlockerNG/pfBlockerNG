@@ -176,7 +176,7 @@ func TestSnapshotSwapRace(t *testing.T) {
 					t.Errorf("torn read: dataDB index %d but feed/group (%q, %q)", tag, feed, group)
 					return
 				}
-				if key, entry := findZoneMatch("a.zone.example", snap.zoneDB, zoneEntryFor); key != "zone.example" || entry.index != tag {
+				if key, entry := findZoneMatch("a.zone.example", snap.zoneDB, false); key != "zone.example" || entry.index != tag {
 					t.Errorf("torn read: zone entry (%q, %+v) not from snapshot %d", key, entry, tag)
 					return
 				}

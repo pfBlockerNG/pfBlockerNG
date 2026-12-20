@@ -381,7 +381,7 @@ func TestFindZoneMatch(t *testing.T) {
 		{"matched string is the zone key", map[string]*blockEntry{"example.com": entry(0)}, "deep.sub.example.com", "example.com", 0},
 		{"most specific match wins", map[string]*blockEntry{"sub.example.com": entry(1), "example.com": entry(2)}, "sub.example.com", "sub.example.com", 1},
 	} {
-		key, got := findZoneMatch(c.query, c.zone, zoneEntryFor)
+		key, got := findZoneMatch(c.query, c.zone, false)
 		if c.index < 0 {
 			if got != nil || key != "" {
 				t.Errorf("%s: findZoneMatch(%q) = (%q, %+v), want no match", c.name, c.query, key, got)
@@ -433,7 +433,7 @@ func TestFindZoneMatchTop1mOracleRows(t *testing.T) {
 		{"www.", "", -1},
 		{"a..shared.example", "shared.example", 3},
 	} {
-		key, got := findZoneMatch(r.query, zone, zoneEntryFor)
+		key, got := findZoneMatch(r.query, zone, false)
 		if r.index < 0 {
 			if got != nil || key != "" {
 				t.Errorf("findZoneMatch(%q) = (%q, %+v), want no match", r.query, key, got)
@@ -473,7 +473,7 @@ func TestZoneEntryFor(t *testing.T) {
 		{"fallback not used for an unlisted name", "evil.example", shadowing, shadowing},
 		{"empty TOP1M set lists nothing", "popular.example", empty, empty},
 	} {
-		if got := zoneEntryFor(c.query, c.query, c.entry); got != c.want {
+		if got := zoneEntryFor(c.query, c.query, c.entry, false); got != c.want {
 			t.Errorf("%s: zoneEntryFor(%q) = %+v, want %+v", c.name, c.query, got, c.want)
 		}
 	}
@@ -644,7 +644,7 @@ func TestPureMatcherProperties(t *testing.T) {
 					break
 				}
 			}
-			if got, _ := findZoneMatch(q, zone, zoneEntryFor); got != want {
+			if got, _ := findZoneMatch(q, zone, false); got != want {
 				t.Errorf("findZoneMatch(%q) = %q, want %q", q, got, want)
 			}
 		}

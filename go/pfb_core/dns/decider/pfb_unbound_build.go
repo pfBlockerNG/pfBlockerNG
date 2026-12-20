@@ -352,6 +352,13 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			return nil, err
 		}
 	}
+	// exactDB is where an exact entry goes: a name that TOP1M takes out of its group's rows is kept aside.
+	exactDB := func(name string, top1mRow bool) map[string]*blockEntry {
+		if top1mRow && top1mListed(name, top1m) {
+			return top1mSpared
+		}
+		return dataDB
+	}
 	top1mRows := map[feedGroup]struct{}{}
 	if len(top1m) > 0 {
 		for _, row := range manifest.feeds {
@@ -553,20 +560,14 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			payload := &blockEntry{log: logFlag, index: idx, important: false, band: blockBand}
 			if cls == DNSBL_CLASS_ZONE && policy == "apex" {
 				tallyReject(rejects, feed, group, "suffix_demote")
-				if top1mRow && top1mListed(domain, top1m) {
-					top1mSpared[domain] = payload
-				} else {
-					dataDB[domain] = payload
-				}
+				exactDB(domain, top1mRow)[domain] = payload
 			} else if cls == DNSBL_CLASS_ZONE {
 				if len(top1mRows) > 0 {
 					trackZoneTop1m(key, top1mRow)
 				}
 				zoneDB[key] = payload // last-wins (dict; ADR-06 SS2 attribution change)
-			} else if top1mRow && top1mListed(key, top1m) {
-				top1mSpared[key] = payload
 			} else {
-				dataDB[key] = payload
+				exactDB(key, top1mRow)[key] = payload
 			}
 		}
 	}

@@ -80,9 +80,6 @@ func Permits(rule string) bool {
 func (l Layer) addRules(s *snapshot, regexCap bool) {
 	for _, rule := range l.Set.Whitelist {
 		if domain, _ := normaliseVerdict(rule, false); domain != "" && !strings.HasPrefix(rule, ".") {
-			if s.permitExact == nil {
-				s.permitExact = map[string]bool{}
-			}
 			s.permitExact[domain] = true
 		}
 	}
