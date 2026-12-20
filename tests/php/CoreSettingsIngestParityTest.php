@@ -196,18 +196,20 @@ final class CoreSettingsIngestParityTest extends TestCase
 			'package-on', 'package-off', 'scheduled-work-no-marker', 'scheduled-work-empty-marker', 'scheduled-work-marker-with-content', 'scheduled-work-marker-is-a-directory',
 			'scheduled-work-marker-is-a-symlink', 'skipfeed-blank', 'skipfeed-no-limit', 'skipfeed-lowest', 'skipfeed-fresh-default', 'skipfeed-highest',
 			'skipfeed-words', 'skipfeed-array', 'skipfeed-beyond-page', 'skipfeed-leading-zero', 'skipfeed-fraction', 'skipfeed-negative',
-			'feed-sanity-on', 'feed-sanity-off', 'feed-sanity-upper-case', 'feed-sanity-yes', 'pending-none', 'pending-marker', 'pending-marker-applied',
+			'feed-sanity-on', 'feed-sanity-off', 'feed-sanity-upper-case', 'feed-sanity-yes',
+			'converter-scripts-absent', 'converter-scripts-on', 'converter-scripts-off', 'pending-none', 'pending-marker', 'pending-marker-applied',
 			'pending-marker-newer', 'pending-empty-marker', 'pending-ledger', 'pending-ledger-cleared'] as $id) {
 			$this->assertContains($id, $ids, "the coverage matrix row {$id}");
 		}
 		$refused = array_column($doc['refused'], 'id');
 		$this->assertSame(array_values(array_unique($refused)), $refused, 'a refused row id appears once');
 		foreach (['proxy-url-with-userinfo', 'proxy-url-with-crlf', 'allowlist-with-spaces', 'allowlist-ipv6-zone', 'self-unspecified-v4', 'self-unspecified-v6', 'self-mapped-ipv4',
-			'package-disabled-string', 'scheduled-work-disabled-string', 'dnsbl-parse-mode-unknown', 'dnsbl-parse-mode-bool', 'skipfeed-limit-beyond-page', 'skipfeed-limit-negative', 'skipfeed-limit-string', 'feed-sanity-string'] as $id) {
+			'package-disabled-string', 'scheduled-work-disabled-string', 'dnsbl-parse-mode-unknown', 'dnsbl-parse-mode-bool', 'skipfeed-limit-beyond-page', 'skipfeed-limit-negative', 'skipfeed-limit-string', 'feed-sanity-string', 'converter-scripts-string'] as $id) {
 			$this->assertContains($id, $refused, "the hostile row {$id}");
 		}
 		$this->assertSame(['suppression', 'suppressionCidrV4', 'suppressionCidrV6', 'dnsblIp', 'dnsblParseMode', 'feedHostFilter', 'feedHostAllowlist', 'selfAddresses',
-			'proxyUrl', 'proxyUser', 'proxyPassword', 'proxyUnusable', 'scheduledWorkDisabled', 'packageDisabled', 'applyWindow', 'skipFeedLimit', 'feedSanity'], array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
+			'proxyUrl', 'proxyUser', 'proxyPassword', 'proxyUnusable', 'scheduledWorkDisabled', 'packageDisabled', 'applyWindow', 'skipFeedLimit', 'feedSanity',
+			'requireConverterScripts'], array_keys($doc['defaults']), 'the defaults name every field in the protocol order');
 	}
 
 	/** @param array<string, mixed> $case */
@@ -233,6 +235,7 @@ final class CoreSettingsIngestParityTest extends TestCase
 			'skipfeedCap' => static fn(): array => array_map(static fn(int $failed): bool => $pfb['skipfeed'] != 0 && $failed >= $pfb['skipfeed'],
 				self::fixture()['skipFeedFailures']),
 			'feedSanity'   => static fn(): bool => PfbConfig::read('gen/pfb_feed_sanity') === PfbToggle::On,
+			'requireConverterScripts' => static fn(): bool => PfbConfig::read('gen/pfb_require_converter_scripts') === PfbToggle::On,
 			'pendingApply' => static fn(): bool => pfb_core_update_pending_apply(),
 			'proxy'   => static fn(): array => ['host' => $curl[CURLOPT_PROXY] ?? NULL, 'port' => $curl[CURLOPT_PROXYPORT] ?? NULL, 'userpwd' => $curl[CURLOPT_PROXYUSERPWD] ?? NULL],
 		];

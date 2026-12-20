@@ -49,6 +49,8 @@ type Config struct {
 	ParseMode        feedparse.ParseMode  // the Feed Line Parsing mode (issue #4272)
 	ICANN            *feedparse.ICANNTLDs // the TLDs an Adblock feed's hostnames need; nil keeps none
 	RegexCap         bool                 // dns.regexCap: the decider serves no regex rule over 200 characters
+	// ConverterScripts: a download that is no plain text fails before its parse unless a pre-script runs (issue #5136).
+	ConverterScripts bool
 }
 
 // Feed is one feed as the caller resolved it from the settings.
@@ -628,6 +630,17 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 	}
 	if norm.DroppedNUL > 0 {
 		s.sinks().Line(true, "\n[ %s ] dropped %d of %d lines holding a NUL\n", f.Name, norm.DroppedNUL, norm.Lines)
+	}
+	// Before the reuse below, so that the setting takes effect on a stored download too. A custom list is no download: its text is the
+	// administrator's own.
+	if s.Config.ConverterScripts && pre == "" && !f.Custom {
+		if what := feedparse.NotPlainText(norm.Path); what != "" {
+			refused := failedFeed(f.ID, "parse", "converter_script_needed")
+			refused.Detail = "the download is " + what + ", not a list in plain text: it needs a script that takes the list out of it, selected as the " +
+				"Pre-process Script of its group; the feed's last list, if any, stays"
+			s.sinks().Line(true, "\n[ %s ] %s\n", f.Name, refused.Detail)
+			return refused
+		}
 	}
 	// The input the lists will stand for: the normalized download, when no script takes part (issue #1960: a configured
 	// script runs every pass, so a feed with one is never reused), with every setting the parse reads, so that a changed

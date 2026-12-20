@@ -2310,6 +2310,26 @@ def set_feed_sanity(vm: SmokeVM, on: bool, *, timeout: float = 60.0) -> None:
         raise RuntimeError(f"set_feed_sanity({on}) failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
 
 
+def set_require_converter_scripts(vm: SmokeVM, on: bool, *, timeout: float = 60.0) -> None:
+    """Set the General page's Require Converter Scripts (``pfb_require_converter_scripts``, issue #5136; default ON).
+
+    ON refuses a feed that is a web page, or JSON or XML Core has no reader for, unless a pre-script runs. Call BEFORE
+    the Update under test.
+    """
+    value = "PfbToggle::On" if on else "PfbToggle::Off"
+    snippet = (
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng_extra.inc');\n"
+        f"PfbConfig::writeSystem('gen/pfb_require_converter_scripts', {value});\n"
+        "write_config('pfBlockerNG smoke: set pfb_require_converter_scripts');\n"
+        "echo 'OK';"
+    )
+    result = php_eval(vm, snippet, timeout=timeout)
+    if result.returncode != 0 or "OK" not in result.stdout:
+        raise RuntimeError(
+            f"set_require_converter_scripts({on}) failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}"
+        )
+
+
 _DNS_CONFIG_KEYS = (
     "system/dnsserver",
     "system/dnsallowoverride",
@@ -3764,6 +3784,8 @@ _BASELINE_GLOBAL_KEYS = (
     # reject branch; unset so a later module's healthy text/html-ish feed is not
     # spuriously rejected by a leaked-forward flag (default is OFF).
     "pfb_feed_sanity",
+    # issue #5136: test_smoke_feeds turns it off to load web page, JSON and XML bodies; unset is the default, ON.
+    "pfb_require_converter_scripts",
 )
 
 
@@ -5598,7 +5620,7 @@ def dnsbl_entry_rejects(vm: SmokeVM, feed: str) -> dict[str, int]:
     return {k: v for row in rows if row.get("feed") == feed for k, v in row.items() if k not in ("feed", "group")}
 
 
-def assert_ip_feed_refused(vm: SmokeVM, spec: IpCase, reason: str) -> None:
+def assert_ip_feed_refused(vm: SmokeVM, spec: IpCase, reason: str, *, stage: str = "download") -> None:
     """Core refused the case's feed: its set's table holds nothing of it, and the Update filed the refusal's ``reason``.
 
     The Core Updater publishes an enabled group whose feeds hold nothing as an empty set (#4038, no placeholder), so the
@@ -5608,7 +5630,7 @@ def assert_ip_feed_refused(vm: SmokeVM, spec: IpCase, reason: str) -> None:
     assert set(members) <= {IP_PLACEHOLDER}, f"{spec.alias} loaded the refused feed: {members}"
     family = "ipv4" if spec.family == "v4" else "ipv6"
     resource = f"ip-set/{spec.aliasname}/{family}"
-    message = core_issue(vm, resource)
+    message = core_issue(vm, resource, stage=stage)
     assert message.startswith(f"{reason}: "), (
         f"expected Core's issue on {resource} to name {reason!r}; the ledger holds {message!r}"
     )

@@ -17,6 +17,8 @@ import (
 func TestAFeedWithoutAUsableEntryIsOpenUntilItIsRepaired(t *testing.T) {
 	const a, d = "feed/ipv4:A_v4 parse no_usable_entry 1000", "feed/dnsbl:D parse no_usable_entry 1000"
 	fx := newLoopFixture(t)
+	fx.settings["ingest"]["requireConverterScripts"] = false // on, the web page fails before its parse
+	fx.reply(t)
 	must(t, fx, manual(), 500, false)
 	both := Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4", "dnsbl:D"}}
 	touch(t, filepath.Join(fx.src, "A.txt"), "<html>\n<body>This list has moved</body>\n<p>Ask us</p>\n</html>\n")

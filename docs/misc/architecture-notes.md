@@ -2095,8 +2095,25 @@ no source, and a Blacklist category waits for its provider's next archive. A hea
 without a letter or digit (`[]`), an XML list without elements and an address that stands for nothing (`0.0.0.0`) are no
 failure; any other form of an empty list, such as `{"prefixes": []}` or a lone metadata line, is one, and needs a list
 script. An error of bare words between commas, such as `error,forbidden`, reads as a header and is no failure when it is
-all the feed holds. One entry is enough to pass, so a page that holds a bare address or domain is still taken as a list,
-and an Adblock rule is one whether or not pfB-DNS can use it.
+all the feed holds. One entry is enough to pass, so a page that holds a bare address or domain is still taken as a list
+while the setting below is off, and an Adblock rule is one whether or not pfB-DNS can use it.
+
+**A feed that is no plain text needs a converter script** (issue #5136) while `gen/pfb_require_converter_scripts`
+(`requireConverterScripts`) is on: the default for a new install and in Core, off for an upgrade. `feedparse.NotPlainText`
+judges the normalized download, so decompressed and decoded, before the reuse rule and the parse, and only when no
+pre-script runs; a script that is configured but missing is none. The feed then fails at `parse` with `converter_script_needed`,
+and as for `no_usable_entry` nothing of the run is published. The two never come together: this one ends the run before the parse. Because the stored download is judged on every run, a switched
+setting takes effect at the next Update without a download. A custom list is no download and is not judged; the text Core
+makes itself (whois, ASN, GeoIP, a workbook's addresses) is in lines. The MIME gates and `pfb_feed_sanity` are as before and come first.
+
+- **A web page** opens with `<!doctype html>`, `<html>` or another tag that opens a page (`<head>`, `<title>`, `<div>`, ...), after
+  blanks, comments or an XML declaration. A page within a list, and a list in `<pre>`, are text.
+- **XML** opens with an element behind an XML declaration or another document type, or ends with the closing tag of the
+  element it opens with. One without elements is no plain text either, though it is no `no_usable_entry`.
+- **JSON** is one whole object or array that spans lines, or that is alone on its line and holds another. A value on each
+  line is text in lines, as Spamhaus serves it, whatever the values hold; so is one flat value on one line, and an empty one.
+
+Anything in doubt, such as a document cut short, is plain text: a wrong verdict would cost a good list its updates.
 
 ## Change detection / content hashing (ADR-42)
 

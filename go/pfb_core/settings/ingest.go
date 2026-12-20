@@ -39,6 +39,8 @@ func ingestProjection() Projection {
 		{Name: "skipFeedLimit", Type: TypeInt, Default: int64(0), Min: new(int64(0)), Max: new(int64(6))},
 		// The ADR-49 feed sanity scan gen/pfb_feed_sanity.
 		{Name: "feedSanity", Type: TypeBool, Default: false},
+		// gen/pfb_require_converter_scripts: a feed that is no plain text needs a pre-script (issue #5136).
+		{Name: "requireConverterScripts", Type: TypeBool, Default: true},
 	}, Retired: []string{"sinkholeV4", "sinkholeV6", "dnsblLenient"}} // #4054; dnsblLenient: #4273
 }
 

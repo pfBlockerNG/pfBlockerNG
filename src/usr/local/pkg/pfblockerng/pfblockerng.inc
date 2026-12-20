@@ -4903,9 +4903,9 @@ function pfb_core_ingest_entry_valid(string $entry): bool {
  * `applyWindow` is the apply window `gen/pfb_quiet_hours` as pfb_quiet_hours_bounds() reads it, zero-padded, or '' for every value
  * today's reader takes as no window (tests/core/fixtures/settings_apply_window_parity.json). `skipFeedLimit` is the retry cap
  * `gen/skipfeed` (0: none) when it is one the General page offers, else 0. `feedSanity` is the ADR-49 switch
- * `gen/pfb_feed_sanity`.
+ * `gen/pfb_feed_sanity`, `requireConverterScripts` the General page's `gen/pfb_require_converter_scripts`.
  *
- * @return array<string, mixed> the 17 fields, in the protocol's order
+ * @return array<string, mixed> the 18 fields, in the protocol's order
  */
 function pfb_core_ingest_settings(): array {
 	$on = static fn(string $key): bool => PfbConfig::read($key) === PfbToggle::On;
@@ -4931,6 +4931,7 @@ function pfb_core_ingest_settings(): array {
 		'applyWindow'           => $window === NULL ? '' : sprintf('%02d:%02d-%02d:%02d', intdiv($window[0], 60), $window[0] % 60, intdiv($window[1], 60), $window[1] % 60),
 		'skipFeedLimit'         => (int) (pfb_schedule_numeric_token(pfb_core_table_text('gen/skipfeed'), 0, 6) ?? 0),
 		'feedSanity'            => $on('gen/pfb_feed_sanity'),
+		'requireConverterScripts' => $on('gen/pfb_require_converter_scripts'),
 	];
 }
 

@@ -45,6 +45,7 @@ type entryCase struct {
 	pre, post         string // bodies of shell scripts
 	star              string // the body of a Starlark pre-script
 	suppression, ips  bool
+	converters        bool // the setting Require Converter Scripts
 	mode              feedparse.ParseMode
 	postFailed        bool   // of a run that fails
 	disposition, list string // of a run that does not fail; list is checked when it is not ""
@@ -57,6 +58,7 @@ func runEntryCase(t *testing.T, tc entryCase) (result Result, before, after, log
 	t.Helper()
 	stage, _, source := localStage(t)
 	stage.Config.Suppression, stage.Config.DNSBLIP, stage.Config.ParseMode = tc.suppression, tc.ips, tc.mode
+	stage.Config.ConverterScripts = tc.converters
 	feed := testFeed(tc.kind, "enabled", "auto", "file://"+source)
 	feed.Custom, feed.CustomText = tc.custom, firstList[tc.kind]
 	if tc.format == "geoip" {

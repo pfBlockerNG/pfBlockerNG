@@ -206,10 +206,10 @@ Authorization = property of **write**, not call site (generalises
     of `on` → `lists`, anything else or absent → `all`) and deletes it; a node with no saved
     Sync section takes the default. Both send transports read the stored leaf, never the
     default: an unstored or unknown value sends nothing.
-  - **Eight adapter-bearing toggles default On:** `pfb_keep`, `pfb_software_check`,
+  - **Nine adapter-bearing toggles default On:** `pfb_keep`, `pfb_software_check`,
     `pfb_feed_internal_filter`, `pfb_syntax_highlight`, `pfb_py_reply`,
-    `pfb_idn_block_malicious`, ip-section `suppression`, and (since #2123)
-    `global/alertrefresh`. For all eight,
+    `pfb_idn_block_malicious`, ip-section `suppression`, (since #2123)
+    `global/alertrefresh`, and (since #5136) `pfb_require_converter_scripts`. For all nine,
     absence reads On while stored `''` reads Off. Six former `'' => 'off'`
     grandfather arms (`pfb_keep`, `pfb_cache`, `pfb_py_reply`, `pfb_hsts`,
     `pfb_idn_block_malicious`, `suppression`; `pfb_hsts` itself went with #4053) retired by #2120 because runtime
@@ -525,6 +525,7 @@ Gateway preserves existing behaviour while configurations move forward:
   | --- | --- | --- |
   | `gen/pfb_keep` | `[ABSENT => 'on']` | #281 upgrade keeps settings; #2120's runtime adapter owns the legacy `''` uncheck |
   | `gen/pfb_alias_delta_mode` | `[ABSENT => 'replace']` | ADR-40 — an upgrade keeps the pre-ADR-40 full replace |
+  | `gen/pfb_require_converter_scripts` | `[ABSENT => 'off']` | #5136 — an upgrade keeps reading web pages, JSON and XML as lists, so that no feed stops updating; a fresh install requires a script |
   | `dnsbl/pfb_dnsbl_parse_mode` | `[ABSENT => 'lenient']` | #4272 — renamed from ADR-22's `pfb_dnsbl_lenient` (`old_name`); an upgrade keeps permissive parsing, and the old strict, which kept ports, becomes Allow Ports (the checkbox's `'on'` / `''` / `'off'` reach the read adapter and write back as `'lenient'` / `'ports'` / `'ports'`) |
   | `ip/autorule_suffix` | `[ABSENT => 'standard', '' => 'standard']` | #3450 — the runtime read the raw value with no default, so an absent or `''` suffix generated none; an upgrade keeps that, a fresh install takes the page default `autorule` |
 

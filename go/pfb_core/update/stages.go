@@ -242,7 +242,7 @@ func (u *updater) workList() error {
 	ingest := u.snap["ingest"]
 	cfg := feedstage.Config{Suppression: flag(ingest, "suppression"), FloorV4: num(ingest, "suppressionCidrV4"),
 		FloorV6: num(ingest, "suppressionCidrV6"), DNSBLIP: flag(ingest, "dnsblIp"), ParseMode: feedparse.ParseMode(str(ingest, "dnsblParseMode")),
-		RegexCap: settingBool(u.snap["dns"], "regexCap")}
+		RegexCap: settingBool(u.snap["dns"], "regexCap"), ConverterScripts: flag(ingest, "requireConverterScripts")}
 	// An Adblock feed keeps a hostname only under an ICANN TLD of the shipped PSL (pfb_psl_icann_tlds(), issue #4272).
 	if cfg.ICANN, err = feedparse.LoadICANNTLDs(filepath.Join(u.loop.ShareDir, "dnsbl_psl")); err != nil {
 		u.sinks.Line(true, "\n  [ dnsbl_psl ] unreadable (%s): Adblock feeds keep no hostnames, hosts lines or hostname masks\n", oneLine(err))

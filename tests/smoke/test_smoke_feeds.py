@@ -2873,6 +2873,9 @@ def test_structured_text_feed_imports(
 
     The table is then compared as a SET. A member-only assertion cannot fail when a feed
     imports more than it should, and the addresses here are the whole feed.
+
+    Require Converter Scripts (issue #5136) is off: on, the JSON and XML documents are refused before their parse
+    (test_feed_that_is_no_plain_text_needs_a_converter_script).
     """
     feed_url = mock_feeds.feed_url(fixture)
     spec = h.IpCase(aliasname=f"smokemime{label}", feed_url=feed_url, header=f"smokemime{label}", family="v4")
@@ -2888,13 +2891,34 @@ def test_structured_text_feed_imports(
         f"{spec.alias} present before the {label} feed was ever loaded"
     )
 
+    try:
+        h.set_require_converter_scripts(deployed_vm, False)
+        with h.CaseContext(deployed_vm, spec):
+            # pf reports a /32 host route bare, so the expected set holds plain addresses.
+            members = h.pfctl_table_members(deployed_vm, spec.alias)
+            assert sorted(members) == sorted(expected_members), (
+                f"{spec.alias} must hold exactly the {label} feed's addresses; "
+                f"expected {sorted(expected_members)}, got {sorted(members)}"
+            )
+    finally:
+        h.set_require_converter_scripts(deployed_vm, True)
+
+
+@pytest.mark.smoke
+@pytest.mark.timeout(120)
+@pytest.mark.parametrize("fixture", ["ip_json.json", "ip_xml.xml", "html_error_page.html"])
+def test_feed_that_is_no_plain_text_needs_a_converter_script(
+    deployed_vm: SmokeVM, mock_feeds: _MockFeedServer, fixture: str
+) -> None:
+    """issue #5136: with Require Converter Scripts on, a web page, JSON or XML without a pre-script is refused.
+
+    test_structured_text_feed_imports loads the same JSON and XML with the setting off.
+    """
+    name = "smokeconv" + fixture.rsplit(".", 1)[1]
+    spec = h.IpCase(aliasname=name, feed_url=mock_feeds.feed_url(fixture), header=name, family="v4")
+    h.set_require_converter_scripts(deployed_vm, True)
     with h.CaseContext(deployed_vm, spec):
-        # pf reports a /32 host route bare, so the expected set holds plain addresses.
-        members = h.pfctl_table_members(deployed_vm, spec.alias)
-        assert sorted(members) == sorted(expected_members), (
-            f"{spec.alias} must hold exactly the {label} feed's addresses; "
-            f"expected {sorted(expected_members)}, got {sorted(members)}"
-        )
+        h.assert_ip_feed_refused(deployed_vm, spec, "converter_script_needed", stage="parse")
 
 
 @pytest.mark.smoke

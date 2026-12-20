@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "projection": "ingest",
-  "defaults": {"suppression": true, "suppressionCidrV4": 0, "suppressionCidrV6": 0, "dnsblIp": false, "dnsblParseMode": "ports", "feedHostFilter": true, "feedHostAllowlist": [], "selfAddresses": [], "proxyUrl": "", "proxyUser": "", "proxyPassword": "", "proxyUnusable": false, "scheduledWorkDisabled": false, "packageDisabled": false, "applyWindow": "", "skipFeedLimit": 0, "feedSanity": false},
+  "defaults": {"suppression": true, "suppressionCidrV4": 0, "suppressionCidrV6": 0, "dnsblIp": false, "dnsblParseMode": "ports", "feedHostFilter": true, "feedHostAllowlist": [], "selfAddresses": [], "proxyUrl": "", "proxyUser": "", "proxyPassword": "", "proxyUnusable": false, "scheduledWorkDisabled": false, "packageDisabled": false, "applyWindow": "", "skipFeedLimit": 0, "feedSanity": false, "requireConverterScripts": true},
   "skipFeedFailures": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
   "cases": [
     {"id":"defaults","description":"Nothing stored: suppression on with no CIDR limit, the DNSBL IP action off and Allow Ports parsing, the feed-host filter on with an empty allowlist, no address of the box, no proxy.","config":{},"ingest":{},"php":{"supp":true,"floors":["Disabled","Disabled"],"dnsblIp":false,"parseMode":"ports","filter":true,"allow":[],"proxy":{"host":null,"port":null,"userpwd":null}}},
@@ -108,6 +108,9 @@
     {"id":"feed-sanity-on","description":"The General page's ADR-49 feed sanity scan switched on.","config":{"gen":{"pfb_feed_sanity":"on"}},"ingest":{"feedSanity":true},"php":{"feedSanity":true}},
     {"id":"feed-sanity-off","description":"The switch off stores an empty string.","config":{"gen":{"pfb_feed_sanity":""}},"ingest":{},"php":{"feedSanity":false}},
     {"id":"feed-sanity-upper-case","description":"Hand-edited ON.","config":{"gen":{"pfb_feed_sanity":"ON"}},"ingest":{"feedSanity":true},"php":{"feedSanity":true}},
+    {"id":"converter-scripts-absent","description":"Not stored: the registered default, on.","config":{"gen":{"pfb_feed_sanity":""}},"ingest":{},"php":{"requireConverterScripts":true}},
+    {"id":"converter-scripts-on","description":"The General page's Require Converter Scripts switched on.","config":{"gen":{"pfb_require_converter_scripts":"on"}},"ingest":{},"php":{"requireConverterScripts":true}},
+    {"id":"converter-scripts-off","description":"Switched off, or an upgraded install.","config":{"gen":{"pfb_require_converter_scripts":""}},"ingest":{"requireConverterScripts":false},"php":{"requireConverterScripts":false}},
     {"id":"feed-sanity-yes","description":"Hostile: yes is no toggle value.","config":{"gen":{"pfb_feed_sanity":"yes"}},"ingest":{},"php":{"feedSanity":false}},
     {"id":"pending-none","description":"No pending marker and no ledger flag: nothing waits for an apply.","config":{},"pending":{},"ingest":{},"php":{"pendingApply":false}},
     {"id":"pending-marker","description":"A save marked a change the apply has not taken.","config":{},"pending":{"marker":"0123456789abcdef"},"ingest":{},"php":{"pendingApply":true}},
@@ -163,6 +166,7 @@
     {"id":"skipfeed-limit-beyond-page","description":"skipFeedLimit is 0 to 6, as the page offers.","ingest":{"skipFeedLimit":7},"field":"skipFeedLimit"},
     {"id":"skipfeed-limit-negative","description":"skipFeedLimit is 0 to 6.","ingest":{"skipFeedLimit":-1},"field":"skipFeedLimit"},
     {"id":"skipfeed-limit-string","description":"skipFeedLimit is an int.","ingest":{"skipFeedLimit":"3"},"field":"skipFeedLimit"},
-    {"id":"feed-sanity-string","description":"feedSanity is a bool.","ingest":{"feedSanity":"on"},"field":"feedSanity"}
+    {"id":"feed-sanity-string","description":"feedSanity is a bool.","ingest":{"feedSanity":"on"},"field":"feedSanity"},
+    {"id":"converter-scripts-string","description":"requireConverterScripts is a bool.","ingest":{"requireConverterScripts":"on"},"field":"requireConverterScripts"}
   ]
 }
