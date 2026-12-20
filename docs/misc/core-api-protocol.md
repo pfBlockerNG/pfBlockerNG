@@ -2038,8 +2038,8 @@ appear in this order; a field is left out when the apply has nothing to say in i
 |---|---|
 | `applied` | each resource applied, its id mapped to the generation string the request gave |
 | `removed` | each removal applied, the ids as the request gave them |
-| `changedAliases` | the alias of every table the apply pushed to pf and whose push succeeded: the `post` hook's `PFB_CHANGED_IP_ALIASES` |
-| `ipChanged` | the `post` hook's `PFB_IP_CHANGED`: the firewall's rules changed, on every platform (#5113). On pfSense, the apply needed a filter reload; on nftables, where the platform owns the rules, a set is new or was removed, or `reload: true` asked for the refill of every set (not in a `dnsbl` Update). New contents alone leave it `false`: they are in `changedAliases` |
+| `changedAliases` | the alias of every table (on nftables, set) the apply replaced or refilled with success: the `post` hook's `PFB_CHANGED_IP_ALIASES` |
+| `ipChanged` | the `post` hook's `PFB_IP_CHANGED`: the firewall's rules changed, on every platform (#5113). On pfSense, the apply needed a filter reload; on nftables, where the platform owns the rules, a new set was loaded, a set was removed, or `reload: true` asked for the refill of every set (not in a `dnsbl` Update). New contents alone leave it `false`: they are in `changedAliases` |
 | `dnsblChanged` | the `post` hook's `PFB_DNSBL_CHANGED` |
 | `reloadLaunched` | written only when a filter reload was needed: whether it was launched. `false` fails every resource the apply would report applied, and Core owes the reload: its next request carries `reload: true` until an apply that succeeded launched one (issue #4598) |
 | `failed` | `{"id", "stage", "message"}` per resource not applied, `stage` being `fetch` or `apply`, the message bounded as an issue's is, except that its 1,024 bytes are counted as written on the line, JSON escapes included |

@@ -1162,7 +1162,7 @@ func TestAReloadNotLaunchedFailsTheApply(t *testing.T) {
 	var log, out bytes.Buffer
 	exit := r.s.apply(ctx, strings.NewReader(request("manual", nil, `,"scope":"ip","reload":true`)), &log, &out)
 	if exit != 1 || out.String() != `{"version":2,"ipChanged":true,"reloadLaunched":false}`+"\n" {
-		t.Fatalf("the apply = %d, %q; want exit 1 and the reload not launched", exit, out.String())
+		t.Fatalf("the apply = %d, %q; want exit 1, ipChanged and the reload not launched", exit, out.String())
 	}
 }
 
