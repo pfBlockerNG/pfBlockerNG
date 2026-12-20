@@ -3989,14 +3989,15 @@ def _geoip_value(addr: str) -> str:
 
 def _log_geoip_failure(exc: BaseException, addr: str) -> None:
     global _geoip_fail_logged
-    row = "[pfBlockerNG]: MaxMind Reader failed: {}: IP: {}\n".format(_geoip_failure_text(str(exc)), _geoip_value(addr))
     with _geoip_fail_lock:
         now = time.monotonic()
         # The window is this clock's [logged, logged + interval). A step backwards is outside it.
         if _geoip_fail_logged <= now < _geoip_fail_logged + _GEOIP_FAIL_INTERVAL:
             return
         _geoip_fail_logged = now
-    sys.stderr.write(row)
+    sys.stderr.write(
+        "[pfBlockerNG]: MaxMind Reader failed: {}: IP: {}\n".format(_geoip_failure_text(str(exc)), _geoip_value(addr))
+    )
 
 
 def get_details_reply(
