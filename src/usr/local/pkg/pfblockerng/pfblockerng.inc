@@ -12811,6 +12811,8 @@ function pfb_metrics_sqlite_snapshot(string $path, string $sql, string $detail_t
 		return array('aggregate' => array(), 'detail' => array()) + ($owned ? array('totals' => array(), 'epochs' => array()) : array());
 	}
 	$db = NULL;
+	// Sampled before $open: a disable inside the open hook removes the sentinel before the ceiling latch is touched.
+	$export_was_on = is_file($pfb['metrics_enabled']);
 	try {
 		$db = $open === NULL ? new SQLite3($path, SQLITE3_OPEN_READONLY) : $open($path);
 		$db->enableExceptions(TRUE);
@@ -12823,18 +12825,21 @@ function pfb_metrics_sqlite_snapshot(string $path, string $sql, string $detail_t
 			$rows['aggregate'][] = $row;
 		}
 		$result->finalize();
-		$table = SQLite3::escapeString($detail_table);
 		// #5065: past 20000 detail rows the source is down. Count before fetch so those rows are not built in PHP.
 		if (!preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/', $detail_table)) {
 			throw new UnexpectedValueException('Invalid DNS metric detail table');
 		}
 		$detail_ceiling = 20000;
 		$ceiling_marker = $pfb['metrics_detail_capped'] . '.' . $detail_table;
-		if ($db->querySingle("SELECT count(*) FROM sqlite_master WHERE name = '{$table}'") > 0) {
+		if ($db->querySingle("SELECT count(*) FROM sqlite_master WHERE name = '{$detail_table}'") > 0) {
 			$detail_count = (int) $db->querySingle("SELECT count(*) FROM {$detail_table}");
 			if ($detail_count > $detail_ceiling) {
 				// During collect, before pfb_metrics_lock: this read must not block an enable or a disable.
-				pfb_metrics_log_once($ceiling_marker, "{$detail_table} in {$path} has more than {$detail_ceiling} rows\n");
+				pfb_metrics_log_once($ceiling_marker, "{$detail_table} in {$path} has more than {$detail_ceiling} rows; clearing the DNSBL statistics empties the table\n");
+				// The sentinel was on at open and a disable cleared it: drop the latch this read just wrote.
+				if ($export_was_on && !is_file($pfb['metrics_enabled'])) {
+					unlink_if_exists($ceiling_marker);
+				}
 				return NULL;
 			}
 			$result = $db->query($detail_sql);
@@ -13274,7 +13279,8 @@ function pfb_metrics_client_save(PfbToggle $desired, callable $persist, string $
 	}
 }
 
-// One log line per outage: $marker stays until a publish succeeds or the export is turned off.
+// One log line per outage. A successful publish or a disable clears the directory and sentinel markers.
+// A detail read that fits, or a disable, clears the ceiling marker.
 function pfb_metrics_log_once(string $marker, string $message): void {
 	if (!file_exists($marker)) {
 		pfb_logger($message, 2);
@@ -13410,7 +13416,7 @@ function pfb_metrics_configure_cron(bool $enabled, string $dir = '/var/tmp/node_
 			// Re-enabling must log the next outage, not inherit this one's markers.
 			unlink_if_exists($pfb['metrics_dir_missing']);
 			unlink_if_exists($pfb['metrics_sentinel_missing']);
-			foreach (glob($pfb['metrics_detail_capped'] . '*') ?: array() as $capped) {
+			foreach (glob($pfb['metrics_detail_capped'] . '.*') ?: array() as $capped) {
 				unlink_if_exists($capped);
 			}
 		}

@@ -230,7 +230,12 @@ and sets `pfblockerng_metrics_source_up{source="…"} 0`. A source fails when:
   `$pfb['sqlite_timeout']`, capped at 5 seconds, before it counts as a failure);
 - a status or state file fails to parse, including `pfb_sync_status.json` that is
   unreadable, is not JSON, or is not an object, or whose read lock times out;
-- the source's collection code throws.
+- the source's collection code throws;
+- a DNS detail table (`dns_metric_blocks`, `dns_metric_queries`) holds more than
+  20000 rows: that source (`dnsbl_db`, `resolver_db`) reports `source_up 0` and the
+  other sources are still exported. The refusal is logged once per table, and again
+  only after a read of that table fits or after the export is turned off and on.
+  Detail rows never expire; clearing the DNSBL statistics empties the table.
 
 A source that is absent because its feature is off (a missing SQLite or status file, an
 absent or empty `pfb_sync_status.json`, an empty Python status file) reports
