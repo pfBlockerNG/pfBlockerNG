@@ -17,6 +17,13 @@ import pytest
 
 import pfb_unbound
 
+
+@pytest.fixture(autouse=True)
+def _reset_geoip_fail_logged() -> None:
+    # The floor is module-global. A test must not inherit a latch another test left (#5064).
+    pfb_unbound._geoip_fail_logged = float("-inf")
+
+
 _INTERVAL = 30.0
 _SHOWN_MAX = 64
 
