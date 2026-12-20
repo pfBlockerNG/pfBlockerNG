@@ -432,8 +432,10 @@ func TestEverythingElseIsRefused(t *testing.T) {
 	if o := job(link.Job{Name: "iphole"}); o.Exit != 2 || !strings.HasPrefix(o.Err, "refused: ") || o.Skipped != "" {
 		t.Errorf("the iphole job = %+v; want exit 2, refused", o)
 	}
-	if o := job(link.Job{Name: "hook", Args: []string{"pre", "x.sh"}}); o != (link.Outcome{Exit: 126, Skipped: "hooks do not run on this platform"}) {
-		t.Errorf("the hook job = %+v; want it skipped", o)
+	for _, name := range []string{"hook_pre_x.sh", "hook_pre_x.py"} { // Core logs: script '<name>' <why>; skipping
+		if o := job(link.Job{Name: "hook", Args: []string{"pre", name}}); o != (link.Outcome{Exit: 126, Skipped: "is no Starlark (.star) hook, the only kind this platform runs"}) {
+			t.Errorf("the hook job of %s = %+v; want it skipped", name, o)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

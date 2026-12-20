@@ -25,7 +25,7 @@ func servingFeeds(t *testing.T, feeds localFeeds) *net.UnixConn {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	go serveJobs(mine, dir, "", feeds, newListeners(dir, dir, "", t.Logf), nil, t.Logf)
+	go serveJobs(mine, dir, feeds, newListeners(dir, dir, "", t.Logf), nil, t.Logf)
 	c, err := net.FileConn(theirs)
 	_ = theirs.Close()
 	if err != nil {
@@ -145,7 +145,7 @@ func TestTheLocalFeedJobsLookupTouchesNoPath(t *testing.T) {
 	feeds := localFeeds{dirs: []string{allowed}, cred: cred}
 	var specs []spec
 	for _, p := range []string{filepath.Join(allowed, "list.txt"), "/nonexistent/x/../../" + allowed + "/list.txt", "/nonexistent/list.txt"} {
-		s, err := lookup(link.Job{Name: "localfeed", Args: []string{"file://" + p}}, t.TempDir(), "", feeds)
+		s, err := lookup(link.Job{Name: "localfeed", Args: []string{"file://" + p}}, t.TempDir(), feeds)
 		if err != nil || s.cred != cred || s.hangup != killOwn || s.env == nil || len(s.env) > 0 {
 			t.Fatalf("%s: lookup = %+v, %v; want the reader, run with Core's credential and an empty environment", p, s, err)
 		}

@@ -58,7 +58,7 @@ func serving(t *testing.T, dir string) *net.UnixConn {
 			}
 		}
 	})
-	go serveJobs(mine, dir, filepath.Join(dir, "pfb-core"), localFeeds{}, newListeners(dir, dir, "", t.Logf), nil, t.Logf)
+	go serveJobs(mine, dir, localFeeds{}, newListeners(dir, dir, "", t.Logf), nil, t.Logf)
 	c, err := net.FileConn(theirs)
 	_ = theirs.Close()
 	if err != nil {

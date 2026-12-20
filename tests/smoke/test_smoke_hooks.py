@@ -3,7 +3,8 @@
 pfBlockerNG runs admin-configured commands once per update pass: a ``pre`` hook at
 the TOP of ``sync_package_pfblockerng`` (``pfblockerng.inc:7388``) and a ``post``
 hook at the closing tail (``:11227``), via ``pfb_run_hooks($when, $ctx)``. Each
-enabled hook runs AS ROOT in the HOST context (NOT chrooted) under
+enabled shell or Python hook runs AS ROOT in the HOST context (NOT chrooted), and a Starlark one in
+Core as ``_pfblockerng`` (issue #5107), under
 ``PFB_<K>=<v> … /usr/bin/timeout --foreground -s TERM -k 5 <timeout> <script> > <tmp> 2>&1 < /dev/null``.
 ``--foreground`` stops timeout(1) (a FreeBSD process reaper in its default mode) from
 waiting for descendants the hook spawns, and the temp-FILE capture (not exec()'s pipe)
@@ -255,8 +256,8 @@ def test_starlark_post_hook_gets_typed_context(deployed_vm: SmokeVM, mock_feeds:
     """A ``.star`` post hook runs on the box with its context as typed values (issue #4365).
 
     The hook's ``hook(ctx)`` writes its context through the ``run()`` builtin, so the marker proves the hook
-    ran as root through the Outpost's hook job, that ``ip_changed`` is a bool and that the changed IP aliases are
-    a list holding the updated table.
+    ran, that what it started is Core's account and not root (issue #5107), that ``ip_changed`` is a bool and that
+    the changed IP aliases are a list holding the updated table.
     """
     token = "star"
     marker = h.hook_marker_path(token, "post")
@@ -272,6 +273,7 @@ def test_starlark_post_hook_gets_typed_context(deployed_vm: SmokeVM, mock_feeds:
                     "def hook(ctx):\n"
                     '    lines = ["PFB_WHEN=" + ctx["when"], "PFB_IP_CHANGED_TYPE=" + type(ctx["ip_changed"]),\n'
                     '             "PFB_ALIASES=" + json.encode(ctx["changed_ip_aliases"])]\n'
+                    '    lines.append("PFB_USER=" + run(["/usr/bin/id", "-un"])["output"].strip())\n'
                     f'    r = run(["/bin/sh", "-c", "printf \'%s\\\\n\' \\"$@\\" > {marker}", "sh"] + lines)\n'
                     '    if r["status"] != 0:\n'
                     '        fail(r["output"])\n'
@@ -290,6 +292,7 @@ def test_starlark_post_hook_gets_typed_context(deployed_vm: SmokeVM, mock_feeds:
     env = h.read_hook_env(deployed_vm, marker)
     assert env is not None, "the Starlark post hook did not run (no marker)"
     assert env.get("PFB_WHEN") == "post", f"Starlark hook ctx wrong: {env}"
+    assert env.get("PFB_USER") == "_pfblockerng", f"the Starlark hook's program is not Core's account: {env}"
     assert env.get("PFB_IP_CHANGED_TYPE") == "bool", f"ip_changed is not a bool: {env}"
     aliases = json.loads(env.get("PFB_ALIASES", "null"))
     assert isinstance(aliases, list), f"changed_ip_aliases is not a list: {env}"

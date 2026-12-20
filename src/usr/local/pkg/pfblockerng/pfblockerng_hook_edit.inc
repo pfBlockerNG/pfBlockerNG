@@ -61,6 +61,12 @@ function pfb_edit_hooks_controller(bool $allowed, callable $post, callable $get,
 	return pfb_edit_hooks_request((array) $post(), (array) $get(), $dir);
 }
 
+/** A hook script's file mode: Core reads a Starlark one as its own account (issue #5107); root alone runs the others. */
+function pfb_hook_editor_mode(string $script): int
+{
+	return str_ends_with($script, '.star') ? 0644 : 0700;
+}
+
 /** Shared Edit Hooks request path; returns state plus a PRG redirect when complete. */
 function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): array
 {
@@ -92,7 +98,7 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 					$template = pfb_hook_editor_template($post_when, $post_lang);
 					$written = @fwrite($handle, $template);
 					@fclose($handle);
-					if ($written !== strlen($template) || !@chmod($path, 0700)) {
+					if ($written !== strlen($template) || !@chmod($path, pfb_hook_editor_mode($filename))) {
 						@unlink($path);
 						$state['errors'][] = gettext('Failed to write the hook script file -- check that the hook-script directory is writable.');
 					} else {
@@ -140,7 +146,7 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 				} else {
 					$tmp = @tempnam(dirname($path), '.pfbeh_');
 					$written = $tmp !== FALSE ? @file_put_contents($tmp, $post_content) : FALSE;
-					if ($tmp === FALSE || $written !== strlen($post_content) || !@chmod($tmp, 0700) || !@rename($tmp, $path)) {
+					if ($tmp === FALSE || $written !== strlen($post_content) || !@chmod($tmp, pfb_hook_editor_mode($post_script)) || !@rename($tmp, $path)) {
 						if ($tmp !== FALSE) {
 							@unlink($tmp);
 						}

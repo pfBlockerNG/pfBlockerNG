@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -32,7 +31,7 @@ func hookOutcome(t *testing.T, dir string, args ...string) (exit int, skipped, e
 func TestAHookTheOutpostDoesNotRunIsAnsweredWithWhy(t *testing.T) {
 	const ran = "#!/bin/sh\ntouch \"$RAN\"\n"
 	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": ran, "hooks/hook_pre_b.txt": ran, "hooks/hook_post_c.sh": ran,
-		"hooks/hook_pre_i.sh": "#!/nonexistent/python3 -u\n", "hooks/hook_pre_i.py": "#! /nonexistent/python3\n"})
+		"hooks/hook_pre_s.star": ran, "pfb-core": ran, "hooks/hook_pre_i.sh": "#!/nonexistent/python3 -u\n", "hooks/hook_pre_i.py": "#! /nonexistent/python3\n"})
 	t.Setenv("RAN", filepath.Join(dir, "ran"))
 	if err := os.Symlink(filepath.Join(dir, "pfb_core_settings.sh"), filepath.Join(dir, "hooks", "hook_pre_out.sh")); err != nil {
 		t.Fatal(err)
@@ -51,6 +50,7 @@ func TestAHookTheOutpostDoesNotRunIsAnsweredWithWhy(t *testing.T) {
 		{"a folder", "hook_pre_dir.sh", invalid},
 		{"a missing interpreter, with an argument", "hook_pre_i.sh", interpreter},
 		{"a missing interpreter of a .py hook", "hook_pre_i.py", interpreter},
+		{"a Starlark hook, which runs in Core (#5107)", "hook_pre_s.star", "is a Starlark hook, which the Outpost does not run"},
 	} {
 		if exit, skipped, errText := hookOutcome(t, dir, "pre", c.script); exit != 126 || skipped != c.want || errText != "" {
 			t.Errorf("%s: exit %d, skipped %q, err %q; want 126 and skipped %q", c.name, exit, skipped, errText, c.want)
@@ -61,20 +61,11 @@ func TestAHookTheOutpostDoesNotRunIsAnsweredWithWhy(t *testing.T) {
 	}
 }
 
-// A hook that is not skipped runs whatever its #! line looks like to a careless reader: a Starlark hook's is a comment, and
-// a hook without the executable bit is no skip but a start that failed.
-func TestAStarlarkHooksShebangIsNoInterpreterAndANonExecutableHookFailsToStart(t *testing.T) {
-	dir := jobRoot(t, map[string]string{"pfb-core": "#!/bin/sh\necho \"$3\"\n", "hooks/hook_post_s.star": "#!/nonexistent/starlark\n",
-		"hooks/hook_post_x.sh": "#!/bin/sh\n"})
+// A hook without the executable bit is no skip but a start that failed.
+func TestANonExecutableHookFailsToStart(t *testing.T) {
+	dir := jobRoot(t, map[string]string{"hooks/hook_post_x.sh": "#!/bin/sh\n"})
 	if err := os.Chmod(filepath.Join(dir, "hooks", "hook_post_x.sh"), 0o644); err != nil {
 		t.Fatal(err)
-	}
-	ctrl, out := startJob(t, dir, link.Job{Name: "hook", Args: []string{"post", "hook_post_s.star"}})
-	if o := outcome(t, ctrl); o.Exit != 0 || o.Err != "" {
-		t.Fatalf("outcome %+v, want the Starlark hook run", o)
-	}
-	if got, want := line(t, bufio.NewReader(out)), filepath.Join(dir, "hooks", "hook_post_s.star"); got != want {
-		t.Errorf("ran %q, want %q", got, want)
 	}
 	exit, skipped, errText := hookOutcome(t, dir, "post", "hook_post_x.sh")
 	if exit != 126 || skipped != "" || !strings.Contains(errText, "permission denied") {

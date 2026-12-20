@@ -116,7 +116,7 @@ func TestSafeModeServesOnlyTheJobsDNSNeeds(t *testing.T) {
 	defer core.Close()
 	p := &fakePlatform{mode: "unbound", port: freePort(t), spoa: fmt.Sprintf("127.0.0.1:%d", freePort(t))}
 	l := newTestListeners(t, p)
-	go serveJobs(mine, dir, "", localFeeds{}, l, nil, t.Logf)
+	go serveJobs(mine, dir, localFeeds{}, l, nil, t.Logf)
 	if got := askHeld(t, l, link.Listeners); len(got) != 1 || !strings.HasPrefix(got[0], "spoa ") {
 		t.Fatalf("before safe mode: %v, want the SPOA socket", got)
 	}

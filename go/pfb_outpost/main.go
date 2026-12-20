@@ -299,7 +299,7 @@ func (s *supervisor) once(ctx context.Context) string {
 	s.jobs[jobs] = true
 	s.jobsMu.Unlock()
 	go func() {
-		serveJobs(jobs, pkgDir, s.core, localFeeds{dirs: s.feedDirs, cred: cred}, s.listeners, s.platform, s.logf)
+		serveJobs(jobs, pkgDir, localFeeds{dirs: s.feedDirs, cred: cred}, s.listeners, s.platform, s.logf)
 		s.jobsMu.Lock()
 		delete(s.jobs, jobs)
 		s.jobsMu.Unlock()

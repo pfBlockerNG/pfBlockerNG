@@ -66,6 +66,7 @@ final class StarlarkHookEditorTest extends TestCase
 		$this->assertStringContainsString('ctx["trigger"]', $template);
 		$this->assertStringNotContainsString('#!', $template, 'a Starlark hook runs in pfb-core, never through a #! line');
 		$this->assertStringNotContainsString('DEPRECATED', $template);
+		$this->assertSame(0644, fileperms($path) & 0777, 'Core reads it as its own account (issue #5107)');
 
 		$state = pfb_edit_hooks_request(
 			['pfb_eh_save' => '1', 'pfb_eh_cur_when' => 'post', 'pfb_eh_cur_script' => 'hook_post_notify.star',
@@ -75,6 +76,8 @@ final class StarlarkHookEditorTest extends TestCase
 		);
 		$this->assertSame([], $state['errors']);
 		$this->assertSame("def hook(ctx):\n    print(ctx[\"when\"])\n", file_get_contents($path));
+		clearstatcache();
+		$this->assertSame(0644, fileperms($path) & 0777, 'Core reads it as its own account (issue #5107)');
 	}
 
 	public function testTheStarlarkTemplateDocumentsTheHookContract(): void

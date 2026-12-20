@@ -17,11 +17,15 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks/hookstest"
 )
 
 // A program a .star hook started with run() dies with the hook: killing the hook kills it too. The program holds a FIFO
 // open for writing, so the FIFO's reader gets EOF only once it is dead.
 func TestAProgramAStarlarkHookRunsDiesWithTheHook(t *testing.T) {
+	if hookstest.AsUser(t) {
+		return
+	}
 	dir := t.TempDir()
 	held := filepath.Join(dir, "held")
 	if err := syscall.Mkfifo(held, 0o600); err != nil {
@@ -57,6 +61,9 @@ def hook(ctx):
 
 // run() reports a program a signal ended as 128+n, one that cannot start as 126 and one that does not exist as 127.
 func TestRunReportsHowAProgramEnded(t *testing.T) {
+	if hookstest.AsUser(t) {
+		return
+	}
 	dir := t.TempDir()
 	notExec := filepath.Join(dir, "not-exec")
 	writeFile(t, notExec, "#!/bin/sh\n", 0o644)
@@ -75,6 +82,9 @@ def hook(ctx):
 
 // A hook's load() reads the other .star files of the hook folder.
 func TestAStarlarkHookLoadsFromTheHookFolder(t *testing.T) {
+	if hookstest.AsUser(t) {
+		return
+	}
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "lib.star"), "greeting = \"from lib\"\n", 0o644)
 	writeFile(t, filepath.Join(dir, "hook_pre_t.star"), "load(\"lib.star\", \"greeting\")\n\ndef hook(ctx):\n    print(greeting)\n", 0o644)
@@ -88,6 +98,9 @@ func TestAStarlarkHookLoadsFromTheHookFolder(t *testing.T) {
 
 // http cuts a response body at 16 MiB.
 func TestAStarlarkHookGetsAtMost16MiBOfABody(t *testing.T) {
+	if hookstest.AsUser(t) {
+		return
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(bytes.Repeat([]byte("x"), 17<<20))
 	}))
@@ -101,6 +114,9 @@ func TestAStarlarkHookGetsAtMost16MiBOfABody(t *testing.T) {
 
 // A #! line in a .star hook is a Starlark comment: Core runs the hook whatever interpreter the line names.
 func TestAStarlarkHooksHashBangLineIsAComment(t *testing.T) {
+	if hookstest.AsUser(t) {
+		return
+	}
 	log := starHook(t, "pre", "#!/nonexistent/starlark\ndef hook(ctx):\n    print(\"ran\")\n", 0, hooks.Context{})
 	if !strings.Contains(log, "ran") || !strings.Contains(log, "pre #0 completed") {
 		t.Fatalf("log:\n%s\nwant the hook ran", log)

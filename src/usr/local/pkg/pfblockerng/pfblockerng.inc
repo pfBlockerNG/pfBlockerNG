@@ -393,7 +393,7 @@ function pfb_core_run_hooks(string $when, array $context, string $coreDir = PFB_
 		pfb_logger("\n[ hooks ] no pfb-core installed: the {$when} hooks did not run\n", 1);
 		return 1;
 	}
-	$process = proc_open([$binary, '--run-hooks', $when, '--hook-dir', PFB_HOOK_SCRIPT_DIR, '--settings-backend-cmd', PFB_CORE_SETTINGS_CMD],
+	$process = proc_open([$binary, '--run-hooks', $when, '--hook-dir', PFB_HOOK_SCRIPT_DIR, '--hook-user', PFB_CORE_USER, '--settings-backend-cmd', PFB_CORE_SETTINGS_CMD],
 	    [0 => ['pipe', 'r'], 1 => ['file', 'php://stdout', 'w'], 2 => ['file', $pfb['log'], 'a']], $pipes);
 	if (!is_resource($process)) {
 		pfb_logger("\n[ hooks ] pfb-core could not be started: the {$when} hooks did not run\n", 1);
@@ -3575,6 +3575,8 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	    'asn-table-seed' => '/usr/local/www/pfblockerng/pfblockerng_asn.txt'] as $flag => $path) {
 		$loopFlags .= " --{$flag} " . escapeshellarg($path);
 	}
+	// issue #5107: Core runs the Starlark update hooks of an Update itself
+	$loopFlags .= ' --hook-dir ' . escapeshellarg(PFB_HOOK_SCRIPT_DIR);
 	$loopFlags .= ' --update-loop --main-log ' . escapeshellarg("{$pfb['corelogdir']}/pfblockerng.log");
 	$binary = escapeshellarg("{$coreDir}/bin/pfb-outpost");
 	$coreBinary = escapeshellarg("{$coreDir}/bin/pfb-core");

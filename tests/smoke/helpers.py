@@ -2723,7 +2723,8 @@ def restore_safesearch_source(vm: SmokeVM, previous: tuple[bool, str], *, timeou
 # whose ``when`` matches the fire point and whose ``script`` is non-empty; the
 # runner additionally requires that ``script`` be a hook_<when>_*.{sh,py,star} file
 # present in HOOK_SCRIPT_DIR (ADR-12 security model: a hook runs an on-box script,
-# never a GUI-typed command). Each hook runs AS ROOT in the HOST context (NOT
+# never a GUI-typed command). A shell or Python hook runs AS ROOT, a Starlark one as
+# Core's account (issue #5107), in the HOST context (NOT
 # chrooted) via ``PFB_<K>=<v> … /usr/bin/timeout … <script>`` — so a hook that
 # writes /tmp/<file> on the guest is plainly readable back over SSH, which is
 # exactly how these smoke tests observe a hook's environment and that it ran. The
@@ -2770,8 +2771,8 @@ def install_hook_script(vm: SmokeVM, name: str, body: str, *, timeout: float = 6
 def hook_marker_path(token: str, when: str) -> str:
     """Path of a hook's marker file on the guest, e.g. ``/tmp/pfb_hook_<token>_<when>``.
 
-    The marker lives under ``/tmp`` on the HOST (not a chroot): a hook runs as root
-    in host context, so an env-dump hook writing here is read straight back over
+    The marker lives under ``/tmp`` on the HOST (not a chroot): a hook runs in
+    host context, so an env-dump hook writing here is read straight back over
     SSH. ``token`` is per-test (unique) so concurrent/leftover markers can't collide;
     ``when`` ('pre'/'post' or any label) lets one test use distinct pre/post markers.
     """

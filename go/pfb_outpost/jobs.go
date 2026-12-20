@@ -76,9 +76,9 @@ func readLocalFeed(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// lookup maps a request to its job in the package folder dir, with core Core's program and feeds what the localfeed job
-// reads with, or says why it is refused.
-func lookup(j link.Job, dir, core string, feeds localFeeds) (spec, error) {
+// lookup maps a request to its job in the package folder dir, with feeds what the localfeed job reads with, or says why it is
+// refused.
+func lookup(j link.Job, dir string, feeds localFeeds) (spec, error) {
 	program := func(name string) string { return filepath.Join(dir, name) }
 	noData := func(s spec) (spec, error) {
 		if len(j.Args) > 0 || len(j.Env) > 0 {
@@ -126,15 +126,14 @@ func lookup(j link.Job, dir, core string, feeds localFeeds) (spec, error) {
 				return spec{}, fmt.Errorf("the hook job takes PFB_* environment entries only, not %q", e)
 			}
 		}
+		if strings.HasSuffix(j.Args[1], ".star") { // Core runs it, never as root (#5107)
+			return spec{skipped: "is a Starlark hook, which the Outpost does not run"}, nil
+		}
 		path, why := hookfile.Vet(filepath.Join(dir, "hooks"), j.Args[0], j.Args[1])
 		if why != "" {
 			return spec{skipped: why}, nil
 		}
-		argv := []string{path}
-		if strings.HasSuffix(path, ".star") { // Core's Starlark child on the vetted path: starscript.Arg, starscript.HookArg
-			argv = []string{core, "--star-script", "--hook", path}
-		}
-		return spec{argv: argv, hangup: killOwn, env: append(env, j.Env...)}, nil
+		return spec{argv: []string{path}, hangup: killOwn, env: append(env, j.Env...)}, nil
 	}
 	return spec{}, fmt.Errorf("no job is named %q", j.Name)
 }
@@ -147,10 +146,9 @@ var settingsTurn turn.Queue
 // address out of its table with nothing to put it back.
 var ipHoleTurn turn.Queue
 
-// serveJobs runs each job request on l, from the package folder dir, with core Core's program and feeds what the localfeed job
-// reads with, until every holder of Core's end has closed it (a worker of an earlier Core may
+// serveJobs runs each job request on l, from the package folder dir, with feeds what the localfeed job reads with, until every holder of Core's end has closed it (a worker of an earlier Core may
 // still hold one), then closes l. A platform request is answered from src (nil: refused). In safe mode only the settings job runs.
-func serveJobs(l *net.UnixConn, dir, core string, feeds localFeeds, lst *listeners, src *platformSource, logf func(string, ...any)) {
+func serveJobs(l *net.UnixConn, dir string, feeds localFeeds, lst *listeners, src *platformSource, logf func(string, ...any)) {
 	defer l.Close()
 	for {
 		j, ctrl, files, err := link.ReadJob(l)
@@ -194,7 +192,7 @@ func serveJobs(l *net.UnixConn, dir, core string, feeds localFeeds, lst *listene
 			if after != nil {
 				<-after
 			}
-			o := runJob(j, dir, core, feeds, ctrl, files)
+			o := runJob(j, dir, feeds, ctrl, files)
 			if done != nil {
 				close(done)
 			}
@@ -233,13 +231,13 @@ func closeAll(files []*os.File) {
 
 // runJob runs j with files as its fds 0, 1, 2, 3... and waits for its own process. TERM read on ctrl goes to that
 // process; a hangup on ctrl is answered by the job's policy.
-func runJob(j link.Job, dir, core string, feeds localFeeds, ctrl *net.UnixConn, files []*os.File) link.Outcome {
+func runJob(j link.Job, dir string, feeds localFeeds, ctrl *net.UnixConn, files []*os.File) link.Outcome {
 	defer func() {
 		for _, f := range files {
 			_ = f.Close()
 		}
 	}()
-	s, err := lookup(j, dir, core, feeds)
+	s, err := lookup(j, dir, feeds)
 	if err == nil && len(files) < 3 {
 		err = errors.New("the request has no stdin, stdout and stderr")
 	}

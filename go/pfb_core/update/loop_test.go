@@ -778,6 +778,7 @@ func TestAWorkerStateWithAHostileLoopIsRefused(t *testing.T) {
 		{"relative settings program", encode(&Loop{SettingsCmd: "adapter.sh"})},
 		{"relative settings file", encode(&Loop{SettingsFile: "settings.json"})},
 		{"empty script folder", encode(&Loop{ScriptDirs: []string{""}})},
+		{"relative hook folder", encode(&Loop{HookDir: "hooks"})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := decodeWorkerState(strings.NewReader(tc.body)); err == nil {
