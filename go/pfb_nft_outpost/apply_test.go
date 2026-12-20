@@ -547,7 +547,7 @@ func TestAnApplyMergesADeltaIntoTheSetFile(t *testing.T) {
 	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: now, baseGen: "41", baseBody: old} })
 	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
 	wantExit(t, a, 0)
-	wantLine(t, a, `{"version":2,"applied":{"ip-set/Abuse/ipv4":"42"},"changedAliases":["pfB_Abuse_v4"],"ipChanged":true,"dnsblChanged":false}`)
+	wantLine(t, a, `{"version":2,"applied":{"ip-set/Abuse/ipv4":"42"},"changedAliases":["pfB_Abuse_v4"],"ipChanged":false,"dnsblChanged":false}`)
 	if got, want := r.core.sent(abuse), []string{fmt.Sprintf(`{"generation":"41","digest":%q}`, xxh128(old))}; !slices.Equal(got, want) {
 		t.Errorf("the cursors sent = %v; want %v", got, want)
 	}
@@ -672,6 +672,35 @@ func TestAnApplyDefersWhenCoreDoesNotServe(t *testing.T) {
 			}
 			if _, ok := fileOf(t, r.dir, otherSet); ok {
 				t.Errorf("a deferred apply wrote %s", otherSet)
+			}
+		})
+	}
+}
+
+// ipChanged means what it means on pfSense, that the firewall's rules changed (issue #5113): here, a set is new or gone, or
+// the refill of every set that stands for the filter reload was asked for. New contents of a known set are in
+// changedAliases only.
+func TestAnApplyReportsIPChangedAsPfSenseDoes(t *testing.T) {
+	const dnsblip = "ip-set/DNSBLIP/ipv4"
+	for _, tc := range []struct {
+		name, id, alias, extra string
+		known, want            bool
+	}{
+		{"a new set", abuse, abuseSet, "", false, true},
+		{"new contents of a known set", abuse, abuseSet, "", true, false},
+		{"a reload of a known set", abuse, abuseSet, `,"reload":true`, true, true},
+		{"a dnsbl Update, which leaves the reload owed", dnsblip, "pfB_DNSBLIP_v4", `,"scope":"dnsbl","reload":true`, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newApplyRig(t, nil)
+			if tc.known {
+				r.write(t, tc.id, tc.alias, "41", "192.0.2.1\n")
+			}
+			r.core.with(func(c *fakeCore) { c.res[tc.id] = published{gen: "42", body: "192.0.2.2\n"} })
+			a := r.apply(t, request("manual", []string{set(tc.id, "42")}, tc.extra))
+			wantExit(t, a, 0)
+			if want := fmt.Sprintf(`"changedAliases":[%q],"ipChanged":%t,`, tc.alias, tc.want); !strings.Contains(a.line, want) {
+				t.Errorf("the line = %s; want it to hold %s", a.line, want)
 			}
 		})
 	}
@@ -1113,7 +1142,7 @@ func TestAReloadNotLaunchedFailsTheApply(t *testing.T) {
 	cancel()
 	var log, out bytes.Buffer
 	exit := r.s.apply(ctx, strings.NewReader(request("manual", nil, `,"scope":"ip","reload":true`)), &log, &out)
-	if exit != 1 || out.String() != `{"version":2,"ipChanged":false,"reloadLaunched":false}`+"\n" {
+	if exit != 1 || out.String() != `{"version":2,"ipChanged":true,"reloadLaunched":false}`+"\n" {
 		t.Fatalf("the apply = %d, %q; want exit 1 and the reload not launched", exit, out.String())
 	}
 }

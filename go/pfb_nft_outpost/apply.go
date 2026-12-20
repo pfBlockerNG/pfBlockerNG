@@ -619,7 +619,12 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 		rep.DNSBLChanged = &changed
 	}
 
-	ipChanged, setFailed := false, false
+	// On nftables the full refill of every set stands for pfSense's filter reload (owner, 2026-12-17). A dnsbl Update refills
+	// DNSBLIP's sets alone: the reload stays owed.
+	reload := req.Reload && req.Scope != "dnsbl"
+	// ipChanged is pfSense's "a rule changed" (issue #5113): a set is new or gone, or a reload was asked for. New contents
+	// alone are in changedAliases.
+	ipChanged, setFailed := reload, false
 	for _, gone := range req.Removed {
 		if gone.Alias != "" {
 			if err := s.remove(ctx, gone.Alias); err != nil {
@@ -641,6 +646,7 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 
 	for _, l := range fetched {
 		if !l.unchanged {
+			_, statErr := os.Stat(filepath.Join(s.dir, l.alias))
 			rctx, cancel := context.WithTimeout(ctx, requestWait)
 			err := s.load(rctx, l.alias, l.body, false)
 			cancel()
@@ -651,7 +657,7 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 				continue
 			}
 			rep.ChangedAliases = append(rep.ChangedAliases, l.alias)
-			ipChanged = true
+			ipChanged = ipChanged || errors.Is(statErr, os.ErrNotExist)
 			cursors[l.id] = l.next
 			if err := writeCursors(s.dir, cursors); err != nil {
 				fail(l.id, "apply", err.Error())
@@ -663,9 +669,9 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 		}
 	}
 	rep.IPChanged = &ipChanged
-	// On nftables the full refill of every set stands for pfSense's filter reload (owner, 2026-12-17): it is launched when no
-	// refill or removal tried failed and TERM did not stop the apply; else nothing is reported applied (core-api-protocol.md).
-	if req.Reload && req.Scope != "dnsbl" { // a dnsbl Update refills DNSBLIP's sets alone: the reload stays owed
+	// The reload is launched when no refill or removal tried failed and TERM did not stop the apply; else nothing is reported
+	// applied (core-api-protocol.md).
+	if reload {
 		launched := !setFailed && ctx.Err() == nil
 		rep.ReloadLaunched = &launched
 		if !launched {

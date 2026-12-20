@@ -250,8 +250,9 @@ and the result line is still written. A hang-up is ignored, as on pfSense. The s
    fails fails its resource with `nft`'s reason, and the file and cursor keep the old body, so the next apply fetches the
    change again. An unchanged set is applied without a refill.
 9. The result line reports the resources applied at the request's generation, the removals, the aliases refilled
-   (`changedAliases`), `ipChanged` (a set was refilled or removed), `dnsblChanged` (a DNSBL group changed; not for scope
-   `ip`) and every failure.
+   (`changedAliases`), `ipChanged` (a set is new, as it had no file, or was removed, or `reload: true` asked for the refill
+   of every set; new contents alone leave it `false`), `dnsblChanged` (a DNSBL group changed; not for scope `ip`) and
+   every failure.
 
 **The reload.** On nftables a full refill of every set stands for pfSense's filter reload (owner, 2026-12-17). A request
 with `reload: true` sends no cursor, so every set is fetched whole and refilled, and the line says `reloadLaunched: true`
