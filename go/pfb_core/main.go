@@ -510,7 +510,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	var spoaEng *spoaEngine
 	if !*dnsOnly {
 		bouncerLog := func(level slog.Leveler) slog.Handler { return syslogport.CrowdSec(level, stderr) }
-		bouncerHost = newCrowdSecHost(ctx, store, dbDir, bouncerLog, logger.Printf)
+		bouncerCtx, endBouncer := context.WithCancel(ctx)
+		bouncerHost = newCrowdSecHost(bouncerCtx, store, dbDir, bouncerLog, logger.Printf)
+		defer func() { endBouncer(); bouncerHost.stop() }() // run may return with ctx live (the API cannot listen, or its server failed)
 		// One SPOA listener (#4303 slice D), for pfBlockerNG's IP lists (settings/spoa, #4454) and CrowdSec, on the socket the Outpost binds
 		spoaEng = newSPOAEngine(ctx, dbDir, store, logger.Printf)
 		spoaEng.crowdSec = bouncerHost.checkSPOA
