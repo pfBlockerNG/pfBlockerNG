@@ -870,6 +870,27 @@ if (!function_exists('isAllowedPage')) {
 	}
 }
 
+if (!function_exists('getUserEntry')) {
+	// pfSense auth.inc (CE 2.8): ['idx' => N, 'item' => user] for a local user from config
+	// system/user, NULL when there is none. Tests seed $GLOBALS['config']['system']['user'].
+	function getUserEntry($name) {
+		foreach ($GLOBALS['config']['system']['user'] ?? [] as $idx => $user) {
+			if (($user['name'] ?? NULL) === $name) {
+				return ['idx' => $idx, 'item' => $user];
+			}
+		}
+		return NULL;
+	}
+}
+
+if (!function_exists('userHasPrivilege')) {
+	// pfSense auth.inc: TRUE when the user entry lists $privid (group privileges and the
+	// admins-group exemption for user-config-readonly are not modelled).
+	function userHasPrivilege($userent, $privid = false) {
+		return $privid && is_array($userent) && in_array($privid, $userent['priv'] ?? [], TRUE);
+	}
+}
+
 // --- pfb_collect_localip() doubles ---
 //
 // These support testing the local-IP collection logic off-appliance.
