@@ -1,0 +1,115 @@
+"""Repeatable py_error.log rows from the Unbound module.
+
+A label that is not UTF-8 makes get_tld return "" and writes no Failed get_tld row,
+however often the label is read. A MaxMind lookup that fails writes one row: the
+exception text has CR and LF escaped (\\013 and \\010), that text is cut at 64 bytes,
+and the row is written at most once per 30 seconds of time.monotonic.
+"""
+
+from __future__ import annotations
+
+import types
+
+import pytest
+
+import pfb_unbound
+
+_INTERVAL = 30.0
+_SHOWN_MAX = 64
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class _RaisingQinfo:
+    @property
+    def qname_list(self) -> list[str]:
+        raise UnicodeDecodeError("utf-8", b"\xdc", 0, 1, "invalid continuation byte")
+
+
+class _FailingReader:
+    def __init__(self, message: str) -> None:
+        self.message = message
+
+    def get(self, _addr: str) -> None:
+        raise RuntimeError(self.message)
+
+
+def _shown(text: str) -> str:
+    """The exception text on the failure row: CR and LF escaped, then cut at 64 bytes."""
+    escaped = text.replace("\r", "\\013").replace("\n", "\\010")
+    raw = escaped.encode()
+    if len(raw) <= _SHOWN_MAX:
+        return escaped
+    cut = _SHOWN_MAX
+    while cut > 0 and raw[cut] & 0xC0 == 0x80:
+        cut -= 1
+    return f"{raw[:cut].decode()}...({len(raw)} bytes)"
+
+
+def _failure_line(message: str, addr: str) -> str:
+    return f"[pfBlockerNG]: MaxMind Reader failed: {_shown(message)}: IP: {addr}\n"
+
+
+def _a_reply(addr: tuple[int, int, int, int]) -> types.SimpleNamespace:
+    body = bytes((0, 4, *addr))
+    rrset = types.SimpleNamespace(
+        rk=types.SimpleNamespace(type_str="A"),
+        entry=types.SimpleNamespace(data=types.SimpleNamespace(count=1, rr_data=[body])),
+    )
+    return types.SimpleNamespace(an_numrrsets=1, rrsets=[rrset], ttl=60)
+
+
+def test_a_label_that_is_not_utf8_writes_no_failed_get_tld_row(capsys: pytest.CaptureFixture[str]) -> None:
+    qstate = types.SimpleNamespace(qinfo=_RaisingQinfo())
+    for _ in range(3):
+        got = pfb_unbound.get_tld(qstate)
+        assert got == "", f"expected '', got {got!r}"
+
+    err = capsys.readouterr().err
+    rows = [line for line in err.splitlines() if "Failed get_tld" in line]
+    assert rows == [], f"expected no Failed get_tld row, got {rows!r}"
+
+
+def test_a_failed_geoip_lookup_is_one_escaped_row_per_interval(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    message = "lookup failed\n" + ("x" * 80)
+    addr = "8.8.8.8"
+    want = _failure_line(message, addr)
+    clock = _Clock()
+    monkeypatch.setattr(pfb_unbound.time, "monotonic", clock)
+    monkeypatch.setitem(pfb_unbound.pfb, "python_reply", True)
+    monkeypatch.setitem(pfb_unbound.pfb, "python_maxmind", True)
+    monkeypatch.setitem(pfb_unbound.pfb, "sqlite3_resolver_con", False)
+    monkeypatch.setattr(pfb_unbound, "maxmindReader", _FailingReader(message), raising=False)
+    monkeypatch.setattr(pfb_unbound, "pfb_log", lambda *_args, **_kwargs: None)
+    qstate = types.SimpleNamespace(
+        qinfo=types.SimpleNamespace(qname_str="example.com.", qtype_str="A"),
+        return_msg=None,
+        return_rcode=0,
+    )
+    rep = _a_reply((8, 8, 8, 8))
+
+    def lookup() -> None:
+        pfb_unbound.get_details_reply("reply", None, qstate, rep, {"pfb_addr": "192.0.2.10"})
+
+    lookup()
+    lookup()
+    clock.advance(_INTERVAL - 0.001)
+    lookup()
+    got = capsys.readouterr().err
+    assert got == want, f"expected one escaped row {want!r}, got {got!r}"
+
+    clock.advance(0.001)
+    lookup()
+    got = capsys.readouterr().err
+    assert got == want, f"expected a second row once the interval has passed, got {got!r}"
