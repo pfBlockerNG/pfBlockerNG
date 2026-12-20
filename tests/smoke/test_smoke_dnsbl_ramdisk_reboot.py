@@ -102,8 +102,9 @@ class DnsblRebootObservation:
 
 def _feed_files(vm: SmokeVM) -> list[str]:
     """The files of this module's feeds in the database folder: their sources, downloads and parsed lists."""
+    # Core writes and removes files of its own there meanwhile.
     found = vm.ssh(
-        "/usr/bin/find", "/var/db/pfblockerng", "-type", "f", "(", "-name", "smoke*", "-o", "-name", "issue468.txt", ")"
+        "/usr/bin/find /var/db/pfblockerng -ignore_readdir_race -type f '(' -name 'smoke*' -o -name issue468.txt ')'"
     )
     if found.returncode != 0:
         raise RuntimeError(f"the feed files could not be listed: rc={found.returncode} {found.stderr!r}")

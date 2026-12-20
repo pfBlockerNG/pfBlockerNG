@@ -4134,7 +4134,7 @@ def reboot_vm(
     passes True explicitly.
 
     ``power_cut`` reboots with ``-q``, which runs no shutdown script: pfSense saves nothing of a RAM-disk /var to
-    ``/cf/conf/RAM_Disk_Store``, so the next boot finds nothing to restore there. The disks are still synced.
+    ``/cf/conf/RAM_Disk_Store`` for the next boot to restore. The disks are still synced.
     """
     # Fail FAST on an unreadable before-side: without it the proof is already lost, so
     # refusing to reboot saves the whole reboot+readiness cycle and leaves the box up in
@@ -4161,7 +4161,11 @@ def reboot_vm(
     # Issue the reboot; it drops (or hangs) our SSH connection, so a non-zero/dropped/hung result is EXPECTED. Whether
     # the guest really went down is the next loop's question, not this call's.
     try:
-        vm.ssh("/sbin/reboot", *(["-q"] if power_cut else []), timeout=30.0)
+        if power_cut:
+            # Nothing closes this connection: waiting longer for it could outlast the offline phase observed below.
+            vm.ssh("/sbin/reboot", "-q", timeout=5.0)
+        else:
+            vm.ssh("/sbin/reboot", timeout=30.0)
     except subprocess.TimeoutExpired:
         pass
 
