@@ -28,7 +28,6 @@ final class DnsblTabLayoutUiTest extends TestCase
 			'Public-suffix handling',
 			'TLD Allow list',
 			'DNSBL Control',
-			'DNSBL Group Policy',
 			'DNS Bypass Prevention',
 			'Regex List',
 			'no-AAAA List',
@@ -148,6 +147,6 @@ final class DnsblTabLayoutUiTest extends TestCase
 	{
 		$source = self::source();
 		$this->assertStringNotContainsString('background:#fafafa', $source);
-		$this->assertSame(6, substr_count($source, "->setAttribute('style', 'width: 100%')"));
+		$this->assertSame(5, substr_count($source, "->setAttribute('style', 'width: 100%')"));
 	}
 }

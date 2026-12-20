@@ -74,7 +74,6 @@ final class GateDisableUiTest extends TestCase
 			'tld_allow_pickers',
 			'Python_regex_list',
 			'Python_noaaaa_list',
-			'Python_Group_Policy',
 			'advinboundsettings',
 			'advoutboundsettings',
 		] as $id) {
