@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks/hookstest"
@@ -190,10 +192,19 @@ def hook(ctx):
 		}
 		return err == nil
 	}
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	defer lock.Close()
+	held := int(lock.Fd())
 	var log bytes.Buffer
 	done := start(context.Background(), hooks.Runner{Dir: dir, Log: &log, Grace: time.Second, Hold: lock}, pre("hook_pre_t.star"), hooks.Context{})
 	awaitLine(t, "the hook to start", started)
-	_ = lock.Close() // as the death of the caller closes it
+	if err := unix.Dup2(int(null.Fd()), held); err != nil { // the caller no longer has the lock, as after its death; Close would race with the runner
+		t.Fatal(err)
+	}
 	if free() {
 		t.Error("the lock is free while the hook runs")
 	}
