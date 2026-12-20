@@ -61,6 +61,8 @@ Case: `id`, `description`, `config` and `rows`.
   [...]}`: the entries appended to the list, the line as the parse-error log shows it, and the replay's other fields for
   this line alone (`parse_fail` is this line's increment).
   `messages_hex` (hex of each message) replaces `messages` when one is not valid UTF-8.
+- Core differs from the old path on purpose in one row, the first of `v6a-comments` (#5178): the old path dropped
+  `2001:0db8::1 # note` as suppressed, Core keeps the address.
 
 Type (`IPParseType()`, the parser the apply script picks for a feed): `id`, `description`, `format` (the list's
 `format`), `url`, `expect` (`auto`/`regex`). The PHP runner cuts the dispatch block out of the apply script and

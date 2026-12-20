@@ -236,14 +236,16 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 	if v6 {
 		if auto && strings.IndexByte(line, ':') >= 0 {
 			line, _, _ = strings.Cut(line, "#")
-			if validateIPv6(line) {
-				v6Entry(&res, line, cfg)
-				res.line = line
-				return res
-			}
+		}
+		// validateIPv6 reads the blanks a comment leaves behind as part of some addresses, which sanitizeIPv6 then refuses (issue #5178).
+		ip := strings.Trim(line, " \t\n\v\f\r")
+		if auto && validateIPv6(ip) {
+			v6Entry(&res, ip, cfg)
+			res.line = line
+			return res
 		}
 		if strings.Contains(line, "-") && strings.Contains(line, ":") {
-			m := strings.Split(line, "-")
+			m := strings.Split(ip, "-")
 			if len(m) == 2 && strings.IndexByte(rawLine, 0) < 0 {
 				for _, cidr := range ipRangeToSubnets(m[0], m[1]) {
 					if phpEmpty(cidr) {

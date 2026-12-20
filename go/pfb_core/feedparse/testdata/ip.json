@@ -2497,7 +2497,7 @@
 			"description": "IPv6 lines with comments and edge whitespace on the auto parser: the cut keeps its trailing space in the logged line.",
 			"config": {"vtype":"_v6","pftype":"auto","custom":false,"cidr_floor_v4":"Disabled","cidr_floor_v6":"Disabled","suppression":false},
 			"rows": [
-				{"line": "2001:0db8::1 # note\n", "appliance": true, "expect": {"entries":[],"line":"2001:0db8::1 ","suppressed":true,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
+				{"line": "2001:0db8::1 # note\n", "appliance": true, "expect": {"entries":["2001:db8::1"],"line":"2001:0db8::1 ","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::1111#note\n", "expect": {"entries":["2606:4700::1111"],"line":"2606:4700::1111","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::1111 ; x\n", "expect": {"entries":["2606:4700::1111"],"line":"2606:4700::1111 ; x","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
 				{"line": "2606:4700::1111,x\n", "expect": {"entries":["2606:4700::1111"],"line":"2606:4700::1111,x","suppressed":false,"parse_fail":0,"detailed_parse_fail":false,"messages":[]}},
