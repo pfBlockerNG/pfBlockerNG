@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -14,10 +15,10 @@ import (
 )
 
 const (
-	// perMessage is the entries of one message: their elements, at most 64 bytes an entry, stay under the 64 KiB of one netlink
-	// attribute, so that the library does not cut an entry's start from its end.
+	// perMessage is the ranges turned into the library's elements at a time, each of which takes several times the memory of a
+	// range. The library makes one message of them: their at most 64 bytes a range stay under its limit, 64,511 bytes.
 	perMessage = 1000
-	entrySize  = 72 // the bytes an entry takes of the batch at most, its share of the message around it included
+	rangeSize  = 72 // the bytes a range takes of the batch at most, its share of the message around it included
 )
 
 // nftFamilies are nftables' table families by the names nft gives them.
@@ -30,11 +31,11 @@ var nftFamilies = map[string]nftables.TableFamily{"inet": nftables.TableFamilyIN
 func replaceOverNetlink(table string, opts ...nftables.ConnOption) func(ctx context.Context, set string, body []byte) error {
 	family, name, _ := strings.Cut(table, " ")
 	return func(ctx context.Context, set string, body []byte) error {
-		entries, err := uncovered(body)
+		all, err := ranges(body)
 		if err != nil {
 			return err
 		}
-		size := len(entries)*entrySize + 4096 // of the batch, at most; not taken in the socket's option, which would keep the entries in memory
+		size := len(all)*rangeSize + 4096 // of the batch, at most; not taken in the socket's option, which would keep the ranges in memory
 		// The library opens the socket in Flush and closes it there.
 		c, err := nftables.New(append(opts, nftables.WithSockOptions(func(sock *netlink.Conn) error {
 			// The kernel answers each message that fails, and with the whole message unless told not to: a long list for a missing
@@ -50,16 +51,13 @@ func replaceOverNetlink(table string, opts ...nftables.ConnOption) func(ctx cont
 		to := &nftables.Set{Table: &nftables.Table{Family: nftFamilies[family], Name: name}, Name: set}
 		c.FlushSet(to)
 		elements := make([]nftables.SetElement, 0, 2*perMessage)
-		for part := range slices.Chunk(entries, perMessage) {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
+		for part := range slices.Chunk(all, perMessage) {
 			elements = elements[:0]
-			for _, p := range part {
-				end := after(p)
-				elements = append(elements, nftables.SetElement{Key: p.Addr().AsSlice(), IntervalOpen: end == nil})
-				if end != nil {
-					elements = append(elements, nftables.SetElement{Key: end, IntervalEnd: true})
+			for _, r := range part {
+				end := r.last.Next() // a range ends at the address after it; one up to the family's last address has no end
+				elements = append(elements, nftables.SetElement{Key: r.first.AsSlice()})
+				if end.IsValid() {
+					elements = append(elements, nftables.SetElement{Key: end.AsSlice(), IntervalEnd: true})
 				}
 			}
 			if err := c.SetAddElements(to, elements); err != nil {
@@ -73,40 +71,45 @@ func replaceOverNetlink(table string, opts ...nftables.ConnOption) func(ctx cont
 	}
 }
 
-// uncovered is the members of body in the order of their addresses, without each one that another member covers: the kernel
-// refuses overlapping entries. Members next to each other stay separate.
-func uncovered(body []byte) ([]netip.Prefix, error) {
-	all := make([]netip.Prefix, 0, bytes.Count(body, []byte("\n")))
+// addrRange is the addresses from first to last, both included.
+type addrRange struct{ first, last netip.Addr }
+
+// ranges is the addresses of body's members as the fewest ranges, by address: what the platform's own load of the file makes of
+// them in an auto-merge set. The kernel refuses overlapping ranges, and the nft program, changing a set whose ranges lie next to
+// each other, loses some of them.
+func ranges(body []byte) ([]addrRange, error) {
+	all := make([]addrRange, 0, bytes.Count(body, []byte("\n")))
 	for line := range bytes.Lines(body) {
 		m := string(bytes.TrimSuffix(line, []byte("\n")))
-		a, err := netip.ParseAddr(m)
-		p := netip.PrefixFrom(a, a.BitLen())
-		if err != nil {
-			p, err = netip.ParsePrefix(m)
+		p, ok := prefix(m)
+		if !ok {
+			return nil, fmt.Errorf("%s is no address or prefix", quote(m))
 		}
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, p)
+		all = append(all, addrRange{p.Addr(), lastOf(p)})
 	}
-	slices.SortFunc(all, netip.Prefix.Compare) // a network before all it covers
-	kept := all[:0]
-	for _, p := range all {
-		if len(kept) == 0 || !kept[len(kept)-1].Overlaps(p) {
-			kept = append(kept, p)
+	slices.SortFunc(all, func(a, b addrRange) int { return a.first.Compare(b.first) })
+	merged := all[:0]
+	for _, r := range all {
+		if n := len(merged) - 1; n >= 0 && (r.first.Compare(merged[n].last) <= 0 || r.first == merged[n].last.Next()) {
+			if r.last.Compare(merged[n].last) > 0 {
+				merged[n].last = r.last
+			}
+			continue
 		}
+		merged = append(merged, r)
 	}
-	return kept, nil
+	return merged, nil
 }
 
-// after is the address after p's last one, nil when p holds the last address of its family.
-func after(p netip.Prefix) []byte {
-	a := p.Addr().AsSlice()
-	for i := p.Bits() - 1; i >= 0; i-- { // add one to the network's bits
-		bit := byte(0x80 >> (i % 8))
-		if a[i/8] ^= bit; a[i/8]&bit != 0 {
-			return a
-		}
+// lastOf is the last address of p.
+func lastOf(p netip.Prefix) netip.Addr {
+	if p.IsSingleIP() {
+		return p.Addr()
 	}
-	return nil
+	b := p.Addr().AsSlice()
+	for i := p.Bits(); i < len(b)*8; i++ {
+		b[i/8] |= 0x80 >> (i % 8)
+	}
+	a, _ := netip.AddrFromSlice(b)
+	return a
 }

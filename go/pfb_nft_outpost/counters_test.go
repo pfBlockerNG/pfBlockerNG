@@ -154,7 +154,7 @@ func TestAHangUpEndsTheReadOfTheCounters(t *testing.T) {
 	for _, op := range []string{"counters", "set-counters"} {
 		s, _ := newTestServer(t, t.TempDir())
 		inNft, ended := make(chan struct{}), make(chan error, 1)
-		s.nft = func(ctx context.Context, _ []byte, args ...string) ([]byte, error) {
+		s.nft = func(ctx context.Context, args ...string) ([]byte, error) {
 			if args[0] == "-j" {
 				close(inNft)
 				<-ctx.Done()

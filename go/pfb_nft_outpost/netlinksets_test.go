@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -17,45 +16,33 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// What the kernel is given: the lines that no other line covers, by address. Lines next to each other stay separate.
-func TestARefillLeavesOutOnlyWhatAnotherLineCovers(t *testing.T) {
+// What the kernel is given: the list's addresses as the fewest ranges, by address.
+func TestARefillGivesTheKernelTheFewestRanges(t *testing.T) {
 	for _, c := range []struct{ name, body, want string }{
 		{"nothing", "", ""},
-		{"one host", "192.0.2.7\n", "192.0.2.7/32"},
-		{"by address, not by text", "10.0.0.1\n192.0.2.7\n9.0.0.0/8\n", "9.0.0.0/8 10.0.0.1/32 192.0.2.7/32"},
-		{"next to each other", "10.0.0.0/25\n10.0.0.128/25\n192.0.2.6\n192.0.2.7\n", "10.0.0.0/25 10.0.0.128/25 192.0.2.6/32 192.0.2.7/32"},
-		{"a line twice", "192.0.2.7\n192.0.2.7\n", "192.0.2.7/32"},
-		{"the network's first and last address", "10.0.0.0\n10.0.0.0/8\n10.255.255.255\n11.0.0.0\n", "10.0.0.0/8 11.0.0.0/32"},
-		{"networks within networks", "10.0.0.0/16\n10.0.0.0/8\n10.1.0.0/16\n10.1.2.3\n192.0.2.0/25\n192.0.2.0/24\n", "10.0.0.0/8 192.0.2.0/24"},
-		{"every address", "0.0.0.0\n0.0.0.0/0\n128.0.0.0/1\n255.255.255.255\n", "0.0.0.0/0"},
-		{"IPv6", "2001:db8:1::1\n2001:db8::/32\n2001:db9::\nfe80::1\nfe80::/10\n", "2001:db8::/32 2001:db9::/128 fe80::/10"},
-		{"every IPv6 address", "2001:db8::1\n::/0\nffff::\n", "::/0"},
+		{"one host", "192.0.2.7\n", "192.0.2.7-192.0.2.7"},
+		{"by address, not by text", "10.0.0.1\n192.0.2.7\n9.0.0.0/8\n", "9.0.0.0-9.255.255.255 10.0.0.1-10.0.0.1 192.0.2.7-192.0.2.7"},
+		{"next to each other", "10.0.0.0/25\n10.0.0.128/25\n10.0.1.0\n192.0.2.6\n192.0.2.7\n192.0.2.9\n", "10.0.0.0-10.0.1.0 192.0.2.6-192.0.2.7 192.0.2.9-192.0.2.9"},
+		{"a line twice", "192.0.2.7\n192.0.2.7\n", "192.0.2.7-192.0.2.7"},
+		{"the network's first and last address", "10.0.0.0\n10.0.0.0/8\n10.255.255.255\n11.0.0.1\n", "10.0.0.0-10.255.255.255 11.0.0.1-11.0.0.1"},
+		{"networks within networks", "10.0.0.0/16\n10.0.0.0/8\n10.1.0.0/16\n10.1.2.3\n192.0.2.0/25\n192.0.2.0/24\n", "10.0.0.0-10.255.255.255 192.0.2.0-192.0.2.255"},
+		{"after a network within a network", "10.0.0.0/8\n10.0.0.1\n11.0.0.0\n", "10.0.0.0-11.0.0.0"},
+		{"every address", "0.0.0.0\n0.0.0.0/0\n128.0.0.0/1\n255.255.255.255\n", "0.0.0.0-255.255.255.255"},
+		{"every address, in halves", "0.0.0.0/1\n128.0.0.0/1\n", "0.0.0.0-255.255.255.255"},
+		{"IPv6", "2001:db8:1::1\n2001:db8::/32\n2001:db9::\nfe80::1\nfe80::/10\n", "2001:db8::-2001:db9:: fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff"},
+		{"every IPv6 address", "2001:db8::1\n::/0\nffff::\n", "::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"},
 	} {
-		got, err := uncovered([]byte(c.body))
-		if s := strings.Trim(fmt.Sprint(got), "[]"); err != nil || s != c.want {
+		got, err := ranges([]byte(c.body))
+		var all []string
+		for _, r := range got {
+			all = append(all, r.first.String()+"-"+r.last.String())
+		}
+		if s := strings.Join(all, " "); err != nil || s != c.want {
 			t.Errorf("%s: %q, %v; want %q", c.name, s, err, c.want)
 		}
 	}
-	if got, err := uncovered([]byte("192.0.2.7\nno address\n")); err == nil {
+	if got, err := ranges([]byte("192.0.2.7\nno address\n")); err == nil {
 		t.Errorf("a line that is no address = %v; want an error", got)
-	}
-}
-
-// The address after an entry's last one, where its interval ends: none after the last address of the family.
-func TestTheEndOfAnEntryIsTheAddressAfterIt(t *testing.T) {
-	for entry, want := range map[string]string{
-		"192.0.2.7/32": "192.0.2.8", "192.0.2.255/32": "192.0.3.0", "10.0.0.0/8": "11.0.0.0", "10.0.0.128/25": "10.0.1.0", "0.0.0.0/1": "128.0.0.0",
-		"127.255.255.255/32": "128.0.0.0", "255.255.255.254/32": "255.255.255.255", "255.255.255.255/32": "", "255.0.0.0/8": "", "128.0.0.0/1": "", "0.0.0.0/0": "",
-		"2001:db8::1/128": "2001:db8::2", "2001:db8::/32": "2001:db9::", "::ffff:ffff/128": "::1:0:0", "ffff::/16": "", "::/0": "",
-		"ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128": "",
-	} {
-		got := ""
-		if end, ok := netip.AddrFromSlice(after(netip.MustParsePrefix(entry))); ok {
-			got = end.String()
-		}
-		if got != want {
-			t.Errorf("after %s = %q; want %q", entry, got, want)
-		}
 	}
 }
 
@@ -103,17 +90,17 @@ func sentElements(t *testing.T, m netlink.Message) (set string, elements []strin
 	return set, elements
 }
 
-// A refill is one batch that names its set alone: the flush, then the entries, perMessage a message, each entry whole in one.
-func TestARefillIsOneBatchOfAFlushAndItsEntries(t *testing.T) {
+// A refill is one batch that names its set alone: the flush, then the ranges, perMessage a message, each range whole in one.
+func TestARefillIsOneBatchOfAFlushAndItsRanges(t *testing.T) {
 	for name, c := range map[string]struct {
 		body     string
 		messages []int // the elements of each
 	}{
-		"none":                           {"", nil},
-		"one, up to the last address":    {"255.255.255.0/24\n", []int{1}},
-		"one message":                    {hosts("10.0.0.0", perMessage), []int{2 * perMessage}},
-		"one more":                       {hosts("10.0.0.0", perMessage+1), []int{2 * perMessage, 2}},
-		"IPv6, whose entries are larger": {hosts("2001:db8::", 2*perMessage+3), []int{2 * perMessage, 2 * perMessage, 6}},
+		"none":                          {"", nil},
+		"one, up to the last address":   {"255.255.255.0/24\n", []int{1}},
+		"one message":                   {hosts("10.0.0.0", perMessage), []int{2 * perMessage}},
+		"one more":                      {hosts("10.0.0.0", perMessage+1), []int{2 * perMessage, 2}},
+		"IPv6, whose ranges are larger": {hosts("2001:db8::", 2*perMessage+3), []int{2 * perMessage, 2 * perMessage, 6}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			batches := 0
@@ -146,15 +133,12 @@ func TestARefillIsOneBatchOfAFlushAndItsEntries(t *testing.T) {
 					t.Errorf("the messages have %v elements; want %v", counts, c.messages)
 				}
 				var want []string
-				entries, err := uncovered([]byte(c.body))
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, p := range entries {
-					want = append(want, p.Addr().String())
-					if end, ok := netip.AddrFromSlice(after(p)); ok {
-						want = append(want, end.String()+")")
+				for _, line := range strings.Fields(c.body) {
+					if line == "255.255.255.0/24" { // up to the last address: no end
+						want = append(want, "255.255.255.0")
+						continue
 					}
+					want = append(want, line, netip.MustParseAddr(line).Next().String()+")")
 				}
 				if !slices.Equal(all, want) {
 					t.Errorf("the elements = %.300v; want %.300v", all, want)
@@ -171,7 +155,7 @@ func TestARefillIsOneBatchOfAFlushAndItsEntries(t *testing.T) {
 // The kernel's error number comes through, whichever message it answers: a missing set is told from any other failure.
 func TestTheKernelsErrorNumberOfARefillComesThrough(t *testing.T) {
 	for _, errno := range []unix.Errno{unix.ENOENT, unix.EEXIST, unix.ENOMEM, unix.ENOBUFS, unix.EPERM} {
-		for _, message := range []int{0, 1, 2} { // the batch, the flush, the entries
+		for _, message := range []int{0, 1, 2} { // the batch, the flush, the range
 			answered := false
 			replace := replaceOverNetlink("inet andaru", nftables.WithTestDial(func(sent []netlink.Message) ([]netlink.Message, error) {
 				if len(sent) > 0 {

@@ -59,7 +59,7 @@ func (f *fakeNft) replace(ctx context.Context, set string, body []byte) error {
 	return f.err
 }
 
-func (f *fakeNft) run(ctx context.Context, _ []byte, args ...string) ([]byte, error) {
+func (f *fakeNft) run(ctx context.Context, args ...string) ([]byte, error) {
 	f.start(ctx, false)
 	f.mu.Lock()
 	defer f.mu.Unlock()

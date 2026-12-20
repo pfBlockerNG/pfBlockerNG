@@ -192,16 +192,22 @@ func TestAHangUpWhileWaitingForTheLockChangesNothing(t *testing.T) {
 	}
 }
 
-// Core hanging up a request while the kernel carries out its refill ends the request: it writes no file, and the next one runs.
-// The kernel cannot be stopped, so the set lock stays held until it is done: nothing comes before that refill afterwards.
-func TestAHangUpDuringARefillEndsTheRequestAndKeepsTheLockUntilTheKernelIsDone(t *testing.T) {
+// Core hanging up a request while the kernel carries out its refill does not stop the refill: the request ends with what the
+// kernel did, its file written, and holds the set lock until then.
+func TestAHangUpDuringARefillLeavesTheFileAsTheKernelsSet(t *testing.T) {
 	dir := t.TempDir()
-	s, _ := newTestServer(t, dir)
-	running, release := make(chan struct{}), make(chan struct{})
-	s.replace = func(context.Context, string, []byte) error {
-		close(running)
-		<-release
-		return nil
+	s, nft := newTestServer(t, dir)
+	running, release, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	nft.before = func(refill bool) {
+		if refill {
+			close(running)
+			<-release
+		}
+	}
+	var once sync.Once
+	s.watch = func(ctrl *net.UnixConn, cancel context.CancelFunc) {
+		watchHangUp(ctrl, cancel)
+		once.Do(func() { close(ended) }) // the first request's
 	}
 	dial := listening(t, s)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -214,16 +220,16 @@ func TestAHangUpDuringARefillEndsTheRequestAndKeepsTheLockUntilTheKernelIsDone(t
 	await(t, running, gone, "its refill ran")
 	cancel()
 	<-gone
-	if _, err := askFor(t, dial, []string{"counts"}, nil); err != nil { // runs only once the abandoned request ended
-		t.Fatalf("counts = %v", err)
-	}
+	<-ended
 	if lockIsFree(t, dir) {
-		t.Error("the set lock is free while the kernel still carries out the abandoned refill")
+		t.Error("the set lock is free while the kernel carries out the refill")
 	}
 	close(release)
-	holdLock(t, dir) // returns once the refill gave the lock back
-	if _, ok := fileOf(t, dir, "crowdsec_v4"); ok {
-		t.Error("the abandoned refill wrote the file")
+	if a, err := askFor(t, dial, []string{"counts"}, nil); err != nil || a.Counts["v4"].N != 1 { // runs only once the abandoned request ended
+		t.Errorf("counts = %+v, %v; want the refill's one entry", a, err)
+	}
+	if got, _ := fileOf(t, dir, "crowdsec_v4"); got != "192.0.2.7\n" {
+		t.Errorf("the file = %q; want what the kernel's set holds", got)
 	}
 }
 

@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// hosts is a list of n single addresses from first on, every other one, so that none is next to another.
+// hosts is a list of n single addresses from first on, every other one, so that none is next to another and each stays an entry.
 func hosts(first string, n int) string {
 	var b strings.Builder
 	for a := netip.MustParseAddr(first); n > 0; n-- {
@@ -28,17 +28,20 @@ func liveRefill(t *testing.T, nftPath string) {
 	nftRun(t, nftPath, `table inet refill {
 	set pfB_A_v4 { type ipv4_addr; flags interval; auto-merge; }
 	set pfB_A_v6 { type ipv6_addr; flags interval; auto-merge; }
+	set pfB_Nft_v4 { type ipv4_addr; flags interval; auto-merge; }
+	set pfB_Nft_v6 { type ipv6_addr; flags interval; auto-merge; }
 	set pfB_Big_v4 { type ipv4_addr; flags interval; auto-merge; }
+	set pfB_Big_v6 { type ipv6_addr; flags interval; auto-merge; }
 	set pfB_Full_v4 { type ipv4_addr; size 1500; flags interval; auto-merge; }
 }
 `)
 	defer nftRun(t, nftPath, "delete table inet refill\n")
 	dir, program := t.TempDir(), runNft(nftPath)
-	s := newServer(dir, "inet refill", 0, func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	s := newServer(dir, "inet refill", 0, func(ctx context.Context, args ...string) ([]byte, error) {
 		if slices.Contains(args, "-f") {
 			t.Errorf("a refill ran nft %q", args)
 		}
-		return program(ctx, stdin, args...)
+		return program(ctx, args...)
 	}, t.Logf)
 	holds := func(when, set string, want []string) {
 		t.Helper()
@@ -49,18 +52,18 @@ func liveRefill(t *testing.T, nftPath string) {
 
 	for _, c := range []struct {
 		name, set, body string
-		want            []string // each entry that no other covers, by address; entries next to each other stay separate
+		want            []string // the list's addresses as the fewest ranges
 	}{
 		{"hosts and networks", "pfB_A_v4", "10.0.0.0/8\n192.0.2.7\n198.51.100.0/24\n", []string{"10.0.0.0/8", "192.0.2.7", "198.51.100.0/24"}},
-		{"entries next to each other", "pfB_A_v4", "10.0.0.0/25\n10.0.0.128/25\n192.0.2.6\n192.0.2.7\n", []string{"10.0.0.0/25", "10.0.0.128/25", "192.0.2.6", "192.0.2.7"}},
+		{"entries next to each other", "pfB_A_v4", "10.0.0.0/25\n10.0.0.128/25\n192.0.2.5\n192.0.2.6\n192.0.2.7\n192.0.2.9\n", []string{"10.0.0.0/24", "192.0.2.5-192.0.2.7", "192.0.2.9"}},
 		{"entries inside others", "pfB_A_v4", "10.0.0.0/16\n10.0.0.0/8\n10.0.0.1\n10.255.255.255\n192.0.2.0/24\n192.0.2.0/25\n192.0.3.0\n",
-			[]string{"10.0.0.0/8", "192.0.2.0/24", "192.0.3.0"}},
+			[]string{"10.0.0.0/8", "192.0.2.0-192.0.3.0"}},
 		{"no entry", "pfB_A_v4", "", []string{}},
 		{"the first and the last address", "pfB_A_v4", "0.0.0.0\n255.255.255.255\n", []string{"0.0.0.0", "255.255.255.255"}},
 		{"the last network", "pfB_A_v4", "192.0.2.7\n255.255.255.0/24\n", []string{"192.0.2.7", "255.255.255.0/24"}},
 		{"every address", "pfB_A_v4", "0.0.0.0/0\n192.0.2.7\n255.255.255.255\n", []string{"0.0.0.0/0"}},
 		{"IPv6 hosts and networks", "pfB_A_v6", "2001:db8:1::7\n2001:db8::/64\n2001:db8::1\nfe80::/10\n", []string{"2001:db8::/64", "2001:db8:1::7", "fe80::/10"}},
-		{"IPv6 entries next to each other", "pfB_A_v6", "2001:db8::\n2001:db8::1\n", []string{"2001:db8::", "2001:db8::1"}},
+		{"IPv6 entries next to each other", "pfB_A_v6", "2001:db8::\n2001:db8::1\n", []string{"2001:db8::/127"}},
 		{"the first and the last IPv6 address", "pfB_A_v6", "::\nffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff\n",
 			[]string{"::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"}},
 		{"every IPv6 address", "pfB_A_v6", "2001:db8::1\n::/0\n", []string{"::/0"}},
@@ -73,17 +76,31 @@ func liveRefill(t *testing.T, nftPath string) {
 		if got, _ := fileOf(t, dir, c.set); got != c.body {
 			t.Errorf("%s: the file = %q; want the list as it came, %q", c.name, got, c.body)
 		}
+
+		// the platform's own load of the file, with nft, gives the same set, and nft keeps all of it when it adds a member again
+		byNft := strings.Replace(c.set, "pfB_A", "pfB_Nft", 1)
+		nftRun(t, nftPath, "flush set inet refill "+byNft+"\n")
+		lines := strings.Fields(c.body)
+		if len(lines) > 0 {
+			nftRun(t, nftPath, "add element inet refill "+byNft+" { "+strings.Join(lines, ", ")+" }\n")
+		}
+		holds(c.name+", loaded by nft", byNft, c.want)
+		for _, line := range lines {
+			nftRun(t, nftPath, "add element inet refill "+c.set+" { "+line+" }\n")
+			holds(c.name+", after nft added "+line, c.set, c.want)
+		}
 	}
 
-	// a small list beside a large one: each set has its own list alone
-	big := hosts("10.0.0.0", 100_000)
-	for set, body := range map[string]string{"pfB_Big_v4": big, "pfB_A_v4": "192.0.2.7\n"} {
+	// a small list beside large ones, whose batches are over the socket's usual send buffer: each set has its own list alone
+	big, bigV6 := hosts("10.0.0.0", 100_000), hosts("2001:db8::", 100_000)
+	for set, body := range map[string]string{"pfB_Big_v4": big, "pfB_Big_v6": bigV6, "pfB_A_v4": "192.0.2.7\n"} {
 		if err := s.load(t.Context(), set, []byte(body), false); err != nil {
 			t.Fatalf("the refill of %s = %v", set, err)
 		}
 	}
 	holds("beside a large list", "pfB_A_v4", []string{"192.0.2.7"})
 	holds("the large list", "pfB_Big_v4", strings.Fields(big))
+	holds("the large IPv6 list", "pfB_Big_v6", strings.Fields(bigV6))
 
 	// a list the kernel refuses past its first entries, as the set is full, changes nothing
 	if err := s.load(t.Context(), "pfB_Full_v4", []byte("192.0.2.7\n"), false); err != nil {

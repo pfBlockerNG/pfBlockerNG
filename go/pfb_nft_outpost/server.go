@@ -34,9 +34,9 @@ const (
 	// requestWait bounds a request from its turn on, lock wait included. When it kills nft, the wait for nft's output
 	// (reapWait) can come on top, so the request answers within 100 s, and its write (answerWait) ends within 110 s: under
 	// Core's own wait for it (tablesWait, 2 min), so a request Core gave up on ends soon after. Core's hang-up ends it
-	// once noticed.
+	// once noticed. Only a refill the kernel is carrying out goes on past both.
 	requestWait = 90 * time.Second
-	nftWait     = time.Minute            // bounds each refill and each nft run, as pfctl's on pfSense
+	nftWait     = time.Minute            // bounds each refill up to its send and each nft run, as pfctl's on pfSense
 	answerWait  = 10 * time.Second       // bounds writing the answer
 	lockPoll    = 100 * time.Millisecond // how often a request tries the set lock again while another holds it
 	// reapWait bounds waiting for nft's output after nft ends or is killed, when a child it left still holds the pipe:
@@ -53,10 +53,10 @@ type server struct {
 	table   string // the nftables family and table, as "inet andaru"
 	coreUID uint32 // the one user id admitted
 	peerUID func(*net.UnixConn) (uint32, error)
-	nft     func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) // runs nft with args and stdin: its output
-	replace func(ctx context.Context, set string, body []byte) error                // replaces a set's members whole with body's, or changes nothing; an unix.ENOENT: there is no such set
-	flows   func() (netfilter, error)                                               // opens a socket to the kernel's connection tracking table
-	own     func() ([]net.Addr, error)                                              // the addresses of the platform's own interfaces, with their masks
+	nft     func(ctx context.Context, args ...string) ([]byte, error) // runs nft with args: its output
+	replace func(ctx context.Context, set string, body []byte) error  // replaces a set's members whole with body's, or changes nothing; an unix.ENOENT: there is no such set
+	flows   func() (netfilter, error)                                 // opens a socket to the kernel's connection tracking table
+	own     func() ([]net.Addr, error)                                // the addresses of the platform's own interfaces, with their masks
 	logf    func(string, ...any)
 	waiting func()                                              // an operation found the set lock, or an apply the pass, held and waits for it
 	watch   func(ctrl *net.UnixConn, cancel context.CancelFunc) // calls cancel once Core hangs up ctrl
@@ -74,16 +74,15 @@ type server struct {
 	unheld map[string][sha256.Size]byte
 }
 
-func newServer(dir, table string, coreUID uint32, nft func(context.Context, []byte, ...string) ([]byte, error), logf func(string, ...any)) *server {
+func newServer(dir, table string, coreUID uint32, nft func(context.Context, ...string) ([]byte, error), logf func(string, ...any)) *server {
 	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, waiting: func() {}, watch: watchHangUp, replace: replaceOverNetlink(table),
 		flows: func() (netfilter, error) { return openNetfilter() }, own: net.InterfaceAddrs, now: time.Now, pass: make(chan struct{}, 1), unheld: map[string][sha256.Size]byte{}}
 }
 
 // runNft is the nft runner: the program at path, never through a shell, killed when ctx ends.
-func runNft(path string) func(context.Context, []byte, ...string) ([]byte, error) {
-	return func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+func runNft(path string) func(context.Context, ...string) ([]byte, error) {
+	return func(ctx context.Context, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, path, args...)
-		cmd.Stdin = bytes.NewReader(stdin)
 		cmd.WaitDelay = reapWait // a child left holding its output does not hold the request
 		return cmd.CombinedOutput()
 	}
@@ -336,7 +335,7 @@ func (s *server) counts(ctx context.Context) (link.TablesAnswer, error) {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return link.TablesAnswer{}, err
 		}
-		out, err := s.runNft(ctx, nil, "-t", "list", "set", table[0], table[1], tableOf[f])
+		out, err := s.runNft(ctx, "-t", "list", "set", table[0], table[1], tableOf[f])
 		if err != nil && !missing(out) {
 			return link.TablesAnswer{}, fmt.Errorf("nft: %v: %s", err, bytes.TrimSpace(out))
 		}
@@ -351,7 +350,7 @@ var setName = regexp.MustCompile(`^pfB_[A-Za-z0-9_]{1,24}_v[46]$`)
 // counters is every named counter of the table, by name: none when nft holds no such table. Output that does not read whole
 // is an error, never a counter of zero.
 func (s *server) counters(ctx context.Context) (map[string]link.RuleCounters, error) {
-	out, err := s.runNft(ctx, nil, append([]string{"-j", "list", "counters", "table"}, strings.Fields(s.table)...)...)
+	out, err := s.runNft(ctx, append([]string{"-j", "list", "counters", "table"}, strings.Fields(s.table)...)...)
 	if err != nil {
 		if missing(out) {
 			return nil, nil
@@ -399,11 +398,11 @@ func counterValue(raw json.RawMessage) (uint64, error) {
 
 // ensure makes set's file, empty, when there is none; the platform declares the set and fills it from the file.
 func (s *server) ensure(ctx context.Context, set string) error {
-	lock, err := s.lock(ctx)
+	unlock, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer unlock()
 	if _, err := os.Stat(filepath.Join(s.dir, set)); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -428,20 +427,20 @@ func (s *server) refill(ctx context.Context, set string, body []byte) error {
 // load refills set whole from body under the set lock, nft holding no such set being fine, and writes its file. With
 // remember, a set nft does not hold is noted in unheld for refill.
 func (s *server) load(ctx context.Context, set string, body []byte, remember bool) error {
-	lock, err := s.lock(ctx)
+	unlock, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	return s.loadLocked(ctx, lock, set, body, remember)
+	defer unlock()
+	return s.loadLocked(ctx, set, body, remember)
 }
 
-// loadLocked is load for a caller that holds the set lock, in lock.
-func (s *server) loadLocked(ctx context.Context, lock *os.File, set string, body []byte, remember bool) error {
+// loadLocked is load for a caller that holds the set lock.
+func (s *server) loadLocked(ctx context.Context, set string, body []byte, remember bool) error {
 	s.mu.Lock()
 	delete(s.unheld, set)
 	s.mu.Unlock()
-	unheld, err := s.replaceLocked(ctx, lock, set, body)
+	unheld, err := s.replaceLocked(ctx, set, body)
 	if err != nil {
 		return err
 	}
@@ -456,27 +455,13 @@ func (s *server) loadLocked(ctx context.Context, lock *os.File, set string, body
 	return nil
 }
 
-// replaceLocked replaces set's members in nftables for a caller that holds the set lock, in lock, bounded by nftWait. unheld:
-// nftables holds no such set. The kernel cannot be stopped within a transaction, so when ctx ends first the request goes on
-// without the result, and the set lock stays held until the kernel is done: no later refill or load comes before this one.
-func (s *server) replaceLocked(ctx context.Context, lock *os.File, set string, body []byte) (unheld bool, err error) {
+// replaceLocked replaces set's members in nftables for a caller that holds the set lock. unheld: nftables holds no such set.
+// nftWait, or an earlier end of ctx, stops a refill up to its send; the kernel's answer to a sent one is waited for, so the
+// result is always what the kernel did.
+func (s *server) replaceLocked(ctx context.Context, set string, body []byte) (unheld bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, nftWait)
 	defer cancel()
-	fd, err := unix.FcntlInt(lock.Fd(), unix.F_DUPFD_CLOEXEC, 0) // a lock is held until its last descriptor is closed
-	if err != nil {
-		return false, fmt.Errorf("the set lock: %w", err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		err := s.replace(ctx, set, body)
-		_ = unix.Close(fd)
-		done <- err
-	}()
-	select {
-	case err = <-done:
-	case <-ctx.Done():
-		err = ctx.Err()
-	}
+	err = s.replace(ctx, set, body)
 	if errors.Is(err, unix.ENOENT) {
 		return true, nil
 	}
@@ -487,10 +472,10 @@ func (s *server) replaceLocked(ctx context.Context, lock *os.File, set string, b
 }
 
 // runNft runs nft for a request, bounded by nftWait.
-func (s *server) runNft(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+func (s *server) runNft(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, nftWait)
 	defer cancel()
-	return s.nft(ctx, stdin, args...)
+	return s.nft(ctx, args...)
 }
 
 // members reads a list of the family's addresses and prefixes, one per line, each in its one spelling (a host as
@@ -566,9 +551,9 @@ func canonical(member string, v6 bool) bool {
 }
 
 // lock takes the set lock, <dir>/lock, which the platform also takes while it reads the files and loads the table. It
-// waits until ctx ends at the latest, and a ctx that has ended takes no lock: the request then changes nothing. Closing the
-// file releases it.
-func (s *server) lock(ctx context.Context) (*os.File, error) {
+// waits until ctx ends at the latest, and a ctx that has ended takes no lock: the request then changes nothing. unlock
+// releases it.
+func (s *server) lock(ctx context.Context) (unlock func(), err error) {
 	f, err := os.OpenFile(filepath.Join(s.dir, "lock"), os.O_RDONLY|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, err
@@ -584,7 +569,7 @@ func (s *server) lock(ctx context.Context) (*os.File, error) {
 				_ = f.Close()
 				return nil, fmt.Errorf("the set lock: %w", err)
 			}
-			return f, nil
+			return func() { _ = f.Close() }, nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
 			_ = f.Close()

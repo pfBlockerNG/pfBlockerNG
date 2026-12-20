@@ -692,15 +692,15 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 func (s *server) remove(ctx context.Context, set string) error {
 	ctx, cancel := context.WithTimeout(ctx, requestWait)
 	defer cancel()
-	lock, err := s.lock(ctx)
+	unlock, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer unlock()
 	s.mu.Lock()
 	delete(s.unheld, set)
 	s.mu.Unlock()
-	if _, err := s.replaceLocked(ctx, lock, set, nil); err != nil {
+	if _, err := s.replaceLocked(ctx, set, nil); err != nil {
 		return err
 	}
 	if err := os.Remove(filepath.Join(s.dir, set)); err != nil && !errors.Is(err, os.ErrNotExist) {

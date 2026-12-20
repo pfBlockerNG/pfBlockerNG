@@ -127,11 +127,11 @@ func TestLiveNftables(t *testing.T) {
 
 	liveRefill(t, nftPath)
 
-	// Overlapping lines, a prefix and a host inside it, and adjacent prefixes load in the one transaction; the kernel holds the
-	// host as part of its prefix, the file as they were sent.
+	// Overlapping lines, a prefix and a host inside it, and adjacent prefixes load in the one transaction; the kernel holds
+	// them merged, the file as they were sent.
 	all := "10.0.0.0/25\n10.0.0.128/25\n192.0.2.0/24\n192.0.2.7\n198.51.100.7\n"
 	change("replace", "v4", all, all)
-	kernelIs("crowdsec_v4", "10.0.0.0/25", "10.0.0.128/25", "192.0.2.0/24", "198.51.100.7")
+	kernelIs("crowdsec_v4", "10.0.0.0/24", "192.0.2.0/24", "198.51.100.7")
 
 	// A patch merges into the file, and the set is refilled whole from it.
 	change("patch", "v4", "+203.0.113.5\n-198.51.100.7\n-10.0.0.0/25\n-10.0.0.128/25\n", "192.0.2.0/24\n192.0.2.7\n203.0.113.5\n")
@@ -247,20 +247,18 @@ func TestLiveNftables(t *testing.T) {
 	kernelIs("pfB_Abuse_v4", "10.0.0.0/25", "192.0.2.7", "198.51.100.0/24")
 
 	// A temporary IP unlock: the punch takes one address out of the range in the kernel, the restore puts it back.
-	before, after := []string{"198.51.100.0/30", "198.51.100.4/31", "198.51.100.6"},
-		[]string{"198.51.100.8/29", "198.51.100.16/28", "198.51.100.32/27", "198.51.100.64/26", "198.51.100.128/25"}
 	nftRun(t, nftPath, "add set inet andaru pfB_Abuse_v6 { type ipv6_addr; flags interval; auto-merge; }\n")
 	putSet(t, dir, "pfB_Abuse_v6", "2001:db8::/126\n")
 	for _, step := range []struct {
 		op, set, address string
 		want             []string
 	}{
-		{"punch", "pfB_Abuse_v4", "198.51.100.7", slices.Concat([]string{"10.0.0.0/25", "192.0.2.7"}, before, after)},
-		{"punch", "pfB_Abuse_v4", "192.0.2.7", slices.Concat([]string{"10.0.0.0/25"}, before, after)},
-		{"restore", "pfB_Abuse_v4", "198.51.100.7", slices.Concat([]string{"10.0.0.0/25"}, before, []string{"198.51.100.7"}, after)},
-		{"restore", "pfB_Abuse_v4", "192.0.2.7", slices.Concat([]string{"10.0.0.0/25", "192.0.2.7"}, before, []string{"198.51.100.7"}, after)},
+		{"punch", "pfB_Abuse_v4", "198.51.100.7", []string{"10.0.0.0/25", "192.0.2.7", "198.51.100.0-198.51.100.6", "198.51.100.8-198.51.100.255"}},
+		{"punch", "pfB_Abuse_v4", "192.0.2.7", []string{"10.0.0.0/25", "198.51.100.0-198.51.100.6", "198.51.100.8-198.51.100.255"}},
+		{"restore", "pfB_Abuse_v4", "198.51.100.7", []string{"10.0.0.0/25", "198.51.100.0/24"}},
+		{"restore", "pfB_Abuse_v4", "192.0.2.7", []string{"10.0.0.0/25", "192.0.2.7", "198.51.100.0/24"}},
 		{"punch", "pfB_Abuse_v6", "2001:db8::1", []string{"2001:db8::", "2001:db8::2/127"}},
-		{"restore", "pfB_Abuse_v6", "2001:db8::1", []string{"2001:db8::", "2001:db8::1", "2001:db8::2/127"}},
+		{"restore", "pfB_Abuse_v6", "2001:db8::1", []string{"2001:db8::/126"}},
 	} {
 		if o := hole(t, applyDial, step.op, step.set, step.address); o != (link.Outcome{}) {
 			t.Fatalf("%s %s %s = %+v; want exit 0", step.op, step.set, step.address, o)
