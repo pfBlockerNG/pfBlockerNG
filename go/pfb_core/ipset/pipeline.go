@@ -76,33 +76,45 @@ type PipelineConfig struct {
 }
 
 // Pipeline carries the state that survives from pass to pass: each feed's parsed text, its snapshot and row count, the deny
-// folder and the masterfile.
+// folder, the masterfile and the Match lists.
 type Pipeline struct {
 	cfg              PipelineConfig
 	text, snap, deny map[string]string
 	rows             map[string]int
 	master           []string
+	matchRep         map[string]string
+	matchExempt      string
 }
 
 // NewPipeline starts a run with an empty deny folder and masterfile.
 func NewPipeline(cfg PipelineConfig) *Pipeline { return ResumePipeline(cfg, State{}) }
 
 // State is what a Pipeline carries from one pass to the next, for a caller that keeps it between runs: the snapshot of
-// each feed that changed once, the deny folder and the masterfile.
+// each feed that changed once, the deny folder, the masterfile and the Match lists (issue #5158). MatchRep holds the feeds'
+// (RecomputeOut.MatchRep, and Prepped.Match without dMax), MatchExempt the excluded countries', "" for none.
 type State struct {
-	Snap, Deny map[string]string
-	Master     []string
+	Snap, Deny  map[string]string
+	Master      []string
+	MatchRep    map[string]string
+	MatchExempt string
 }
 
 // State is the pipeline's state after its last pass.
 func (p *Pipeline) State() State {
-	return State{Snap: maps.Clone(p.snap), Deny: maps.Clone(p.deny), Master: slices.Clone(p.master)}
+	return State{Snap: maps.Clone(p.snap), Deny: maps.Clone(p.deny), Master: slices.Clone(p.master),
+		MatchRep: maps.Clone(p.matchRep), MatchExempt: p.matchExempt}
 }
 
 // ResumePipeline continues a run from st with cfg's feeds and texts. A feed of st that cfg does not list has left: its
-// snapshot and deny file go, and so do its masterfile rows (the remove verb).
+// snapshot and deny file go, and so do its masterfile rows (the remove verb) and its Match list. A Match list cfg's settings do
+// not ask for goes too.
 func ResumePipeline(cfg PipelineConfig, st State) *Pipeline {
-	p := &Pipeline{cfg: cfg, text: map[string]string{}, snap: map[string]string{}, deny: map[string]string{}, rows: map[string]int{}}
+	p := &Pipeline{cfg: cfg, text: map[string]string{}, snap: map[string]string{}, deny: map[string]string{}, rows: map[string]int{},
+		matchRep: map[string]string{}}
+	white, black := strings.ToLower(cfg.CCWhite) == "match", strings.ToLower(cfg.CCBlack) == "match"
+	if cfg.DRep && white {
+		p.matchExempt = st.MatchExempt
+	}
 	var gone []string
 	for name := range st.Snap {
 		if !slices.ContainsFunc(cfg.Feeds, func(f PipelineFeed) bool { return f.Name == name }) {
@@ -116,6 +128,9 @@ func ResumePipeline(cfg PipelineConfig, st State) *Pipeline {
 		}
 		if text, ok := st.Deny[f.Name]; ok {
 			p.deny[f.Name] = text
+		}
+		if text, ok := st.MatchRep[f.Name]; ok && (cfg.DRep && black || !cfg.DRep && cfg.Rep && white) {
+			p.matchRep[f.Name] = text
 		}
 	}
 	p.master = slices.Clone(st.Master)
@@ -150,6 +165,15 @@ func (p *Pipeline) store(lists []List) {
 	}
 }
 
+// setMatchRep sets the Match list of the feed name; no rows are no list.
+func (p *Pipeline) setMatchRep(name string, rows []string) {
+	if len(rows) == 0 {
+		delete(p.matchRep, name)
+		return
+	}
+	p.matchRep[name] = fileOf(rows)
+}
+
 // PassOut is one pass. Canonical is the canonical set per alias and family ("AliasA_v4"), Union the Uber union per family (nil
 // without PipelineConfig.Union), Closing the verdict (nil when closing did not run) and Deny the deny folder after the pass.
 type PassOut struct {
@@ -181,8 +205,12 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 			// A stage that leaves the rows as they are leaves the file as it is.
 			feedRep := rep
 			feedRep.Max = cfg.Max
-			if pre := Preprocess(text, PrepIn{Dup: cfg.Dup, Agg: cfg.Agg, Rep: cfg.Rep, DRep: cfg.DRep, Reputation: feedRep}); !slices.Equal(pre.Members, textRows(text)) {
+			pre := Preprocess(text, PrepIn{Dup: cfg.Dup, Agg: cfg.Agg, Rep: cfg.Rep, DRep: cfg.DRep, Reputation: feedRep})
+			if !slices.Equal(pre.Members, textRows(text)) {
 				text = fileOf(pre.Members)
+			}
+			if !cfg.DRep && cfg.Geo != nil { // with dMax the recompute owns the Match lists; without a country lookup the last stays
+				p.setMatchRep(f.Name, pre.Match)
 			}
 		}
 		p.deny[f.Name], p.snap[f.Name], p.rows[f.Name] = text, text, len(textRows(text))
@@ -212,6 +240,15 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 		rec := Recompute(in)
 		p.store(rec.Lists)
 		p.master = rec.Master
+		for _, name := range rec.DropRep {
+			p.setMatchRep(name, nil)
+		}
+		for _, l := range rec.MatchRep {
+			p.setMatchRep(l.Name, l.Lines)
+		}
+		if rec.DropExempt || rec.MatchExempt != nil {
+			p.matchExempt = fileOf(rec.MatchExempt)
+		}
 		out.RanV4, out.RanV6 = out.RanV4 || family == V4, out.RanV6 || family == V6
 	}
 	if out.Matrix.LegacyPMax {

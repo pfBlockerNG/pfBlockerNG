@@ -99,6 +99,9 @@ type ipState struct {
 	Snap   map[string]string `json:"snap"`
 	Deny   map[string]string `json:"deny"`
 	Master []string          `json:"master"`
+
+	MatchRep    map[string]string `json:"matchRep,omitempty"`
+	MatchExempt string            `json:"matchExempt,omitempty"`
 }
 
 var classes = []string{"deny", "permit", "match", "native"}
@@ -157,17 +160,19 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	// the one after a loss build every member. Today's pass waits for a feed change or a Force Reload after a policy change.
 	settings := cfg.Settings
 	settings.Geo = nil
-	// "dnsblip-last" names pMax's ownership order: a state saved under the order before issue #4564 is recomputed
-	policyDigest := digestOf(fmt.Sprintf("dnsblip-last %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
+	// "dnsblip-last" names pMax's ownership order: a state saved under the order before issue #4564 is recomputed, and so is
+	// one saved before it held the Match lists ("match-lists", issue #5158)
+	policyDigest := digestOf(fmt.Sprintf("dnsblip-last match-lists %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
 	if !slices.Equal(order, st.Order) || policyDigest != st.Policy {
 		changed = order
 	}
-	p := ipset.ResumePipeline(cfg, ipset.State{Snap: st.Snap, Deny: st.Deny, Master: st.Master})
+	p := ipset.ResumePipeline(cfg, ipset.State{Snap: st.Snap, Deny: st.Deny, Master: st.Master, MatchRep: st.MatchRep, MatchExempt: st.MatchExempt})
 	pass := p.Pass(changed, nil)
 	out.Closing = pass.Closing
 	next := p.State()
 	if !in.DNSBLIPOnly {
-		if err := s.saveState(ipState{Order: order, Inputs: inputs, Policy: policyDigest, Snap: next.Snap, Deny: next.Deny, Master: next.Master}); err != nil {
+		if err := s.saveState(ipState{Order: order, Inputs: inputs, Policy: policyDigest, Snap: next.Snap, Deny: next.Deny, Master: next.Master,
+			MatchRep: next.MatchRep, MatchExempt: next.MatchExempt}); err != nil {
 			return out, err
 		}
 	}
@@ -207,6 +212,9 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	}
 	if !in.DNSBLIPOnly {
 		if err := s.pruneOriginals(final, in.DNSBLIP != nil); err != nil {
+			return out, err
+		}
+		if err := s.writeMatchLists(next); err != nil {
 			return out, err
 		}
 	}
@@ -454,6 +462,40 @@ func (s IPSets) prune(final map[string]map[string]string, dnsblip, only bool) er
 			if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// writeMatchLists writes Reputation's Match lists, which an Alias Match group may have as its source (issue #5158), and removes
+// each one st does not hold. The Reputation page names the excluded countries' file. Any other file of the folder, as the
+// Match list of ET IQRisk, is left alone.
+func (s IPSets) writeMatchLists(st ipset.State) error {
+	const exempt, rep = "pfB_Match_Exempt_v4.txt", "pfB_Match_Rep_"
+	lists := map[string]string{}
+	if st.MatchExempt != "" {
+		lists[exempt] = st.MatchExempt
+	}
+	for feed, text := range st.MatchRep {
+		lists[rep+feed+".txt"] = text
+	}
+	dir := filepath.Join(s.Folders["match"], "generated")
+	files, err := filepath.Glob(filepath.Join(dir, "*.txt"))
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		name := filepath.Base(f)
+		if _, ok := lists[name]; ok || name != exempt && !strings.HasPrefix(name, rep) {
+			continue
+		}
+		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	for name, text := range lists {
+		if err := writeList(filepath.Join(dir, name), text); err != nil {
+			return err
 		}
 	}
 	return nil
