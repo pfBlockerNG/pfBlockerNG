@@ -175,8 +175,10 @@ Semantics operators rely on:
   scheduled `cleardnsbl` / `pfctl -z`). Prometheus `rate()` and `increase()` treat that
   as a counter reset.
 - DNS query breakdowns cover every query type; types without a known mnemonic use
-  `TYPE<number>`. Only known original client transports (`UDP`, `TCP`, `DoT`, `DoH`,
-  `DoQ`) receive a `transport` label. Known receiving endpoints add `listener_ip` and their event-time address-owner
+  `TYPE<number>` below 256 and for the IANA-assigned types from 256 up (256-264, 32768, 32769); every other type
+  number is counted as `OTHER`, so the `qtype` label set stays bounded. Detail rows written before this rule keep
+  their `TYPE<number>` label until the statistics are cleared. Only known original client transports (`UDP`, `TCP`,
+  `DoT`, `DoH`, `DoQ`) receive a `transport` label. Known receiving endpoints add `listener_ip` and their event-time address-owner
   `listener_interface`; unavailable/native observer metadata omits these labels. Neither upstream sockets nor query
   types infer an endpoint or transport. Accounting does not change DNSBL query-type eligibility or DNS decisions.
   Missing upstream-client metadata omits `client_ip`, even where the legacy CSV row displays its loopback fallback;

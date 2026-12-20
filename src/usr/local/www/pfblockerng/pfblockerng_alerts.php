@@ -1970,6 +1970,11 @@ if ($alert_summary) {
 			if ($visible_stats) {
 				$alert_stats['count'][$alert_view] = $dns_stats['count'];
 			}
+			// Tables cut to their kept values; the windowed group panel is rebuilt from its rows below.
+			$cut_stats = array_diff_key($dns_stats['distinct'] ?? [], ['dnsblgpblock' => TRUE]);
+			if ($cut_stats) {
+				$alert_stats['distinct'][$alert_view] = $cut_stats;
+			}
 			foreach ($dns_stats['chart'] as $hour => $count) {
 				$date_hour = explode(' ', $hour, 2);
 				$stats_timeline[] = ['edate' => $date_hour[0] . ' (' . ($date_hour[1] ?? '') . ')', 'ecount' => (int) $count];
@@ -2164,7 +2169,7 @@ if ($stats_data) {
 		'total' => $alert_stats['count'][$alert_view] ?? NULL,
 		'timeline' => $stats_timeline,
 		'panels' => pfb_stats_panels(pfb_stats_definitions($alert_view, $stats_range), $alert_stats[$alert_view],
-			$stat_hidden, $pfbmaxtable, $local_hosts),
+			$stat_hidden, $pfbmaxtable, $local_hosts, $alert_stats['distinct'][$alert_view] ?? []),
 	];
 	echo json_encode($stats_payload, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE);
 	exit;

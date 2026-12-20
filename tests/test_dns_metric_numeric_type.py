@@ -1,4 +1,4 @@
-"""Unknown DNS RR numbers remain distinct in query metrics."""
+"""Unassigned DNS RR numbers share one OTHER query-metric label (#5065)."""
 
 from __future__ import annotations
 
@@ -21,10 +21,8 @@ def test_unnamed_rr_type_is_recorded_by_number(tmp_path: Path) -> None:
             assert pfb_unbound.get_details_reply("cache", None, state, None, {"pfb_addr": "192.0.2.10"})
         with sqlite3.connect(path) as con:
             assert con.execute("SELECT qtype, transport, count FROM dns_metric_queries ORDER BY qtype").fetchall() == [
+                ("OTHER", "", 3),
                 ("TYPE0", "", 1),
-                ("TYPE65400", "", 1),
-                ("TYPE65401", "", 1),
-                ("TYPE65535", "", 1),
             ]
     finally:
         pfb_unbound._db_close(pfb_unbound.DB_RESOLVER)
