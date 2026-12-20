@@ -21,8 +21,7 @@ type outpostListeners struct {
 	logf func(string, ...any)
 	mu   sync.Mutex
 
-	failed string // why the last request failed, logged once while it repeats
-	held   string // why the Outpost last held its listeners as they were, logged once while it repeats
+	failed string // why the last request failed, or left the listeners as they were; logged once while it repeats
 
 	kick    chan struct{} // a settings change the SPOA listener has yet to follow
 	stopRun func()        // ends follow's worker and waits for it
@@ -100,14 +99,13 @@ func (o *outpostListeners) tell(ctx context.Context, name, failed string) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	h, spoaOK, err := o.ask(ctx, name)
-	why := ""
 	if err != nil {
-		why = fmt.Sprintf(failed, err)
+		why := fmt.Sprintf(failed, err)
+		if why != o.failed {
+			o.logf("%s", why)
+		}
+		o.failed = why
 	}
-	if why != "" && why != o.failed {
-		o.logf("%s", why)
-	}
-	o.failed = why
 	for _, s := range h.Sockets {
 		_ = s.File.Close()
 	}
@@ -120,10 +118,10 @@ func (o *outpostListeners) ask(ctx context.Context, name string) (h dns.Handed, 
 	if err != nil {
 		return dns.Handed{}, false, err
 	}
-	if b.Err != "" && b.Err != o.held {
+	if b.Err != "" && b.Err != o.failed {
 		o.logf("the Outpost holds its listeners as they were: %s", b.Err)
 	}
-	o.held = b.Err
+	o.failed = b.Err
 	var socks []dns.Socket
 	var spoaFile *os.File
 	spoaAddr := ""

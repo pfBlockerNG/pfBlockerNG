@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,5 +61,20 @@ func TestTheOutpostLogsAFailedSPOAListenerOnceWhileCoreAsksAgain(t *testing.T) {
 				t.Errorf("logged %d times once the cause came back, want twice", logged)
 			}
 		})
+	}
+}
+
+// GIVEN an Outpost that holds the SPOA socket and cannot copy it for the answer, being short of descriptors WHEN Core asks for its listener
+// THEN the address is refused with the reason: without it Core would take SPOA for turned off and stop its listener (#4391).
+func TestTheOutpostRefusesASPOASocketItCannotHandOver(t *testing.T) {
+	addr := fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	l := newTestListeners(t, &fakePlatform{mode: "unbound", port: freePort(t), spoa: addr})
+	if got := askHeld(t, l, link.Listeners); !slices.Equal(got, []string{"spoa " + addr}) {
+		t.Fatalf("the Outpost hands over %v, want the SPOA socket", got)
+	}
+	_ = l.held["spoa "+addr].Close() // no copy of a closed file can be made
+	b, files, _ := l.ask(link.Listeners)
+	if got := held(t, b, files); len(got) != 0 || b.Refused["spoa "+addr] == "" {
+		t.Errorf("the answer holds %v and refuses %v; want no socket, and %s refused", got, b.Refused, addr)
 	}
 }

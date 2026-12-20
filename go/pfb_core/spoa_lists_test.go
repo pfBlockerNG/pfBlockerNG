@@ -19,13 +19,7 @@ func spoaListFiles(t *testing.T, files map[string]string) string {
 	t.Helper()
 	db := t.TempDir()
 	for name, text := range files {
-		path := filepath.Join(db, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeFile(t, filepath.Join(db, name), text)
 	}
 	return db
 }
@@ -51,6 +45,12 @@ func spoaBlock(t *testing.T, eng *spoaEngine, ip, alias string) string {
 	v := actionVars(acts)
 	if err != nil || blocked != v["blocked"].Bool {
 		t.Fatalf("Handle(%s, alias %q) = blocked %t, %+v, %v; want txn.pfb.blocked to say the same", ip, alias, blocked, v, err)
+	}
+	if !blocked {
+		return ""
+	}
+	if v["alias"].String == "" {
+		t.Fatalf("Handle(%s, alias %q) blocks and names no alias: %+v", ip, alias, v)
 	}
 	return v["alias"].String
 }
@@ -92,11 +92,15 @@ func TestSPOANamesACustomListAndDNSBLIPByTheirPFAliases(t *testing.T) {
 		"deny/Foo_custom_v4.txt": "198.51.100.2\n",
 		"deny/DNSBLIP_v4.txt":    "198.51.100.3\n",
 		"deny/DNSBLIP_v6.txt":    "2001:db8::3\n",
+		"deny/pfB_Africa_v4.txt": "198.51.100.5\n",
+		"deny/Aliased_v4.txt":    "198.51.100.6\n",
 		"deny/Other_v4.txt":      "198.51.100.4\n",
 	})
-	groups := []any{ipGroupOf("Foo", "Deny_Inbound", "Feed", "198.51.100.2"), ipGroupOf("Other", "Deny_Inbound", "Other", "")}
-	want := map[string]string{"198.51.100.1": "pfB_Foo_v4", "198.51.100.2": "pfB_Foo_v4", "198.51.100.3": "pfB_DNSBLIP_v4", "2001:db8::3": "pfB_DNSBLIP_v6"}
-	for filter, other := range map[string]string{"": "pfB_Other_v4", "pfB_Foo_v4,pfB_DNSBLIP_v4,pfB_DNSBLIP_v6": ""} {
+	groups := []any{ipGroupOf("Foo", "Deny_Inbound", "Feed", "198.51.100.2"), ipGroupOf("Other", "Deny_Inbound", "Other", ""),
+		ipGroupOf("Own", "Alias_Deny", "Aliased", "")}
+	want := map[string]string{"198.51.100.1": "pfB_Foo_v4", "198.51.100.2": "pfB_Foo_v4", "198.51.100.3": "pfB_DNSBLIP_v4", "2001:db8::3": "pfB_DNSBLIP_v6",
+		"198.51.100.5": "pfB_Africa_v4", "198.51.100.6": "pfB_Own_v4"}
+	for filter, other := range map[string]string{"": "pfB_Other_v4", "pfB_Foo_v4,pfB_DNSBLIP_v4,pfB_DNSBLIP_v6,pfB_Africa_v4,pfB_Own_v4": ""} {
 		t.Run("filter "+filter, func(t *testing.T) {
 			eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith(filter, groups...)})
 			eng.Reload()
@@ -111,6 +115,29 @@ func TestSPOANamesACustomListAndDNSBLIPByTheirPFAliases(t *testing.T) {
 				t.Errorf("198.51.100.4 is blocked by %q, want %q", got, other)
 			}
 		})
+	}
+}
+
+// GIVEN feeds whose headers look like another list's file name WHEN SPOA answers THEN each list keeps its own pf alias: a feed's list is
+// always its header and the family's suffix, and a group has a custom list only when it holds one (#4391).
+func TestAFeedHeaderTakesNoOtherListsAlias(t *testing.T) {
+	db := spoaListFiles(t, map[string]string{
+		"deny/DNSBLIP_v4.txt":       "198.51.100.1\n",
+		"deny/DNSBLIP_v4_v4.txt":    "198.51.100.2\n",
+		"deny/Foo_custom_v4.txt":    "198.51.100.3\n",
+		"deny/Foo_custom_v4_v4.txt": "198.51.100.4\n",
+		"deny/Baz_custom_v4.txt":    "198.51.100.5\n",
+	})
+	eng, _, _ := spoaOver(t, db, &csBackend{values: spoaWith("",
+		ipGroupOf("Foo", "Deny_Inbound", "Feed", "198.51.100.3"), ipGroupOf("One", "Deny_Inbound", "DNSBLIP_v4", ""),
+		ipGroupOf("Two", "Deny_Inbound", "Foo_custom_v4", ""), ipGroupOf("Three", "Deny_Inbound", "Baz_custom", ""),
+		ipGroupOf("Baz", "Deny_Inbound", "Plain", ""))})
+	eng.Reload()
+	for ip, want := range map[string]string{"198.51.100.1": "pfB_DNSBLIP_v4", "198.51.100.2": "pfB_One_v4", "198.51.100.3": "pfB_Foo_v4",
+		"198.51.100.4": "pfB_Two_v4", "198.51.100.5": "pfB_Three_v4"} {
+		if got := spoaBlock(t, eng, ip, want); got != want {
+			t.Errorf("%s with alias %q is blocked by %q, want %s", ip, want, got, want)
+		}
 	}
 }
 
@@ -169,12 +196,7 @@ func TestAReloadThatCannotReadTheListsKeepsTheLastOnes(t *testing.T) {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.MkdirAll(filepath.Join(db, "deny"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(db, "deny", "B_v4.txt"), []byte("198.51.100.3\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			writeFile(t, filepath.Join(db, "deny", "B_v4.txt"), "198.51.100.3\n")
 			eng.Reload()
 			if spoaBlock(t, eng, "198.51.100.3", "") == "" || spoaBlock(t, eng, "198.51.100.2", "") != "" || eng.status().Generation != 2 {
 				t.Errorf("once the lists can be read again: %+v; want generation 2, from the new lists", eng.status())
@@ -194,21 +216,16 @@ func TestASPOAFilterChangeThatCannotReadTheListsIsTriedAgain(t *testing.T) {
 	if _, err := eng.store.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	deny, aside := filepath.Join(db, "deny"), filepath.Join(db, "aside")
-	if err := os.Rename(deny, aside); err != nil {
-		t.Fatal(err)
-	}
-	unopenable(t, deny)
+	list := filepath.Join(db, "deny", "A_v4.txt")
+	unopenable(t, list)
 	eng.follow()
 	if spoaBlock(t, eng, "198.51.100.1", "") == "" {
 		t.Error("198.51.100.1 is not blocked while the lists cannot be read, want the last lists served")
 	}
-	if err := os.Remove(deny); err != nil {
+	if err := os.Remove(list); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(aside, deny); err != nil {
-		t.Fatal(err)
-	}
+	writeFile(t, list, "198.51.100.1\n")
 	eng.follow()
 	if a, other := spoaBlock(t, eng, "198.51.100.1", ""), spoaBlock(t, eng, "198.51.100.2", ""); a != "pfB_A_v4" || other != "" {
 		t.Errorf("under the filter pfB_A_v4: 198.51.100.1 blocked by %q, 198.51.100.2 by %q; want pfB_A_v4 and no list", a, other)
@@ -227,6 +244,17 @@ func TestTheFirstSPOALoadServesWhatItCanRead(t *testing.T) {
 	}
 	if !slices.ContainsFunc(*logged, func(l string) bool { return strings.Contains(l, broken) }) {
 		t.Errorf("logged %q, want a line that names %s", *logged, broken)
+	}
+
+	// an incomplete load is no last good one: later lists replace it though B still cannot be read, at a settings change too
+	writeFile(t, filepath.Join(db, "deny", "A_v4.txt"), "198.51.100.3\n")
+	eng.follow()
+	if spoaBlock(t, eng, "198.51.100.3", "") == "" || spoaBlock(t, eng, "198.51.100.1", "") != "" {
+		t.Errorf("after the settings were followed: %+v; want A's new list served", eng.status())
+	}
+	writeFile(t, filepath.Join(db, "deny", "C_v4.txt"), "198.51.100.4\n")
+	if s := eng.Reload(); s == nil || spoaBlock(t, eng, "198.51.100.4", "") == "" {
+		t.Errorf("after the next Update: %+v; want C served", eng.status())
 	}
 
 	if err := os.RemoveAll(filepath.Join(db, "deny")); err != nil {

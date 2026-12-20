@@ -130,9 +130,9 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
   Outpost hands it other sockets than its start was handed. When the Outpost is refused the address Core's SPOA listener
   serves, because Core itself still holds it, Core keeps that listener and logs nothing (issue #4804); the
   Outpost logs the refusal.
-- **A SPOA listener Core did not get** (the address is refused, the Outpost's settings cannot be read, or the request fails) is asked for
+- **A SPOA listener Core did not get** (the address is refused or its socket cannot be handed over, the Outpost's settings cannot be read, or the request fails) is asked for
   again after 1 second, then after twice the last delay, at most a minute, until Core has it or the settings change (issue #4391). Core
-  and the Outpost each log the cause once while it repeats.
+  logs the cause once while it repeats, and so does the Outpost for a refused address and unreadable settings.
 
 Without `--jobs-fd`, and so with `--jobs-socket` too, a Core started with `--dns-host` binds pfB-DNS's listeners itself (issue #4740, `go/pfb_core/own_listeners.go`),
 so it needs the right to bind their ports. It binds the same plan, from the settings and from `dns_platform.json` in the state
@@ -1192,8 +1192,8 @@ filter changed: no restart. Any other read of the settings that finds them chang
 Update) rebuilds it too. That rebuild names the list files by the feeds of the Update that wrote them: a feeds change waits for
 its Update. An Update's end reads the lists again while they are on, or were on until then; with the lists off nothing is read.
 A build that finds the settings changed while it ran is dropped, not served. One that cannot read the Deny folder or a list in it is
-dropped too while lists are served (issue #4391): they stay until the next Update, `ReloadSPOA` or change of the filter. With none served yet, as
-at Core's start, the lists that could be read are served. A missing folder holds no lists.
+dropped too, once every list was read before (issue #4391): those lists stay, all of them, until an Update, `ReloadSPOA` or a change of the filter
+finds every list readable. Until then, as at Core's start, the lists that could be read are served. A missing folder holds no lists.
 
 | Field | Type, default | config.xml (PHP reader `pfb_core_spoa_settings()`) |
 |---|---|---|

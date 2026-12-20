@@ -7,26 +7,23 @@ import (
 	"net"
 	"os"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 // failingListener fails its accepts with fail(n), n counting them from 0, and takes a connection whenever fail gives nil.
 type failingListener struct {
 	net.Listener
-	fail   func(n int) error
-	n      int
-	failed chan struct{} // closed at the first failure
-	once   sync.Once
+	fail func(n int) error
+	n    int
 }
 
 func (l *failingListener) Accept() (net.Conn, error) {
 	n := l.n
 	l.n++
 	if err := l.fail(n); err != nil {
-		l.once.Do(func() { close(l.failed) })
 		return nil, err
 	}
 	return l.Listener.Accept()
@@ -40,19 +37,18 @@ func accept(cause syscall.Errno) error {
 // served is a running server on a listener that fails as fail says.
 type served struct {
 	*Server
-	failed chan struct{}
-	stop   context.CancelFunc
-	ended  chan error
-	log    []string // read it once Serve ended
+	stop  context.CancelFunc
+	ended chan error
+	log   []string // read it once Serve ended
 }
 
 func serveFailing(t *testing.T, readTimeout time.Duration, fail func(n int) error) *served {
 	t.Helper()
-	s := &served{failed: make(chan struct{}), ended: make(chan error, 1)}
+	s := &served{ended: make(chan error, 1)}
 	srv, err := NewServer(ServerConfig{ReadTimeout: readTimeout,
 		Handler: func(context.Context, []Message) ([]Action, bool, error) { return nil, false, nil },
 		Logf:    func(format string, a ...any) { s.log = append(s.log, fmt.Sprintf(format, a...)) },
-	}, &failingListener{Listener: listen(t), fail: fail, failed: s.failed})
+	}, &failingListener{Listener: listen(t), fail: fail})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,14 +113,36 @@ func TestServeOutlivesTemporaryAcceptErrors(t *testing.T) {
 	}
 }
 
-// GIVEN accepts that keep failing WHEN the server is stopped THEN Serve ends without an error (#4391).
-func TestServeEndsAtAStopWhileAcceptsFail(t *testing.T) {
-	s := serveFailing(t, 0, func(int) error { return accept(syscall.EMFILE) })
-	<-s.failed
-	s.stop()
-	if err := s.end(t); err != nil {
-		t.Errorf("Serve = %v, want nil after a stop", err)
-	}
+// shortListener is a listener of a host that stays short of descriptors.
+type shortListener struct{ accepts int }
+
+func (l *shortListener) Accept() (net.Conn, error) { l.accepts++; return nil, accept(syscall.EMFILE) }
+func (l *shortListener) Close() error              { return nil }
+func (l *shortListener) Addr() net.Addr            { return &net.TCPAddr{} }
+
+// GIVEN accepts that keep failing WHEN ten minutes pass and the server is stopped THEN it tried about once a second and logged about once a
+// minute, and Serve ends at once without an error (#4391). The clock is the test's.
+func TestServeWaitsBetweenFailingAcceptsAndEndsAtAStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ln, logged := &shortListener{}, 0
+		srv, err := NewServer(ServerConfig{Handler: func(context.Context, []Message) ([]Action, bool, error) { return nil, false, nil },
+			Logf: func(string, ...any) { logged++ }}, ln)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		ended := make(chan error, 1)
+		go func() { ended <- srv.Serve(ctx) }()
+		time.Sleep(10*time.Minute + time.Millisecond)
+		stopped := time.Now()
+		cancel()
+		if err := <-ended; err != nil || time.Since(stopped) != 0 {
+			t.Errorf("Serve = %v, %s after the stop; want nil at once", err, time.Since(stopped))
+		}
+		if ln.accepts < 600 || ln.accepts > 620 || logged < 9 || logged > 11 {
+			t.Errorf("%d accepts and %d log lines in ten minutes, want about 607 and 10", ln.accepts, logged)
+		}
+	})
 }
 
 // GIVEN a connection HAProxy keeps open WHEN the listener fails for good THEN Serve says so at once, and ends the connection and the

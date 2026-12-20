@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -57,4 +58,21 @@ func TestASPOAListenerThatEndedIsNotReportedAsListening(t *testing.T) {
 			t.Errorf("after the next settings change: listen %q, listenError %q; want %s and no error", st.Listen, st.ListenErr, socket)
 		}
 	})
+}
+
+// GIVEN a socket from the Outpost that Core cannot listen on WHEN the Outpost hands it over again and again, as Core asks until it listens
+// THEN the cause is logged once (#4391).
+func TestASocketCoreCannotListenOnIsLoggedOnce(t *testing.T) {
+	logged := 0
+	eng := newSPOAEngine(t.Context(), t.TempDir(), nil, func(string, ...any) { logged++ })
+	for range 3 {
+		f, err := os.Open(os.DevNull) // no socket
+		if err != nil {
+			t.Fatal(err)
+		}
+		eng.use("127.0.0.1:10090", f, "")
+	}
+	if got := eng.status().Listen; got != "" || logged != 1 {
+		t.Errorf("listen %q, logged %d times; want no listener and one line", got, logged)
+	}
 }

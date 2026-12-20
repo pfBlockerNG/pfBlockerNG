@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -68,4 +69,33 @@ func TestCoreAsksAgainForASPOAListenerTheOutpostCouldNotGive(t *testing.T) {
 			}
 		})
 	}
+}
+
+// GIVEN an Outpost that does not answer at all WHEN it is there again THEN Core asked again and serves, with no settings change (#4391).
+func TestCoreAsksAgainAfterARequestThatFailed(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	addr := ln.Addr().String()
+	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, nil)
+	defer eng.close()
+	sock := filepath.Join(t.TempDir(), "outpost.sock") // nothing listens on it yet: the request fails
+	process.SetSocket(sock)
+	t.Cleanup(func() { process.SetSocket("") })
+	o := newOutpostListeners(context.Background(), eng, func(string, ...any) {})
+	defer o.stop()
+	if got := eng.status().Listen; got != "" {
+		t.Fatalf("without an Outpost the status names %q", got)
+	}
+	linktest.Listen(t, sock, func(link.Job, *net.UnixConn, []*os.File) link.Outcome { return link.Outcome{Exit: 127} },
+		func(string) (link.Bound, []*os.File) {
+			f, err := ln.(*net.TCPListener).File()
+			if err != nil {
+				t.Error(err)
+			}
+			return link.Bound{Sockets: []link.Socket{{Kind: "spoa", Addr: addr}}}, []*os.File{f}
+		})
+	waitFor(t, func() bool { return eng.status().Listen == addr })
 }
