@@ -648,12 +648,21 @@ func TestRunClearsItsOwnCountersWithoutACountersProgram(t *testing.T) {
 			}
 
 			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			code := make(chan int, 1)
+			code, done := make(chan int, 1), make(chan struct{})
 			var stderr syncBuffer
 			go func() {
+				defer close(done)
 				code <- run(ctx, []string{"--socket", filepath.Join(dir, "run", "api.sock"), "--state-dir", state, "--db-dir", db}, &stderr)
 			}()
+			// runs before the clock is restored (cleanups are last in, first out): a t.Fatal below must not race a live run
+			t.Cleanup(func() {
+				cancel()
+				select {
+				case <-done:
+				case <-time.After(20 * time.Second):
+					t.Errorf("STUCK/ENVIRONMENT: run did not return after its context was cancelled")
+				}
+			})
 			within(t, "the clock to decide the day change", func() bool { return asked.Load() >= 2 })
 			cancel()
 			select {
@@ -703,10 +712,9 @@ func TestTheDayChangeUsesTheCountersProgramWhenThereIsOne(t *testing.T) {
 	rec := &logRecorder{}
 	out := filepath.Join(t.TempDir(), "out")
 	var own []string
-	counters := &lane{name: "counters", path: laneProgram(t, t.TempDir(), "prog", `echo "$*" >> `+out), logf: rec.logf,
+	counters := &lane{name: "counters", path: laneProgram(t, t.TempDir(), "prog", `echo "$*" >> '`+out+`'`), logf: rec.logf,
 		own: func(verbs []string) { own = append(own, strings.Join(verbs, " ")) }}
-	drive(t, start, 3, utc, &lane{}, counters, newLaneSettings(st, rec.logf))
-	within(t, "the lane to be reaped", idle(counters))
+	drive(t, start, 3, utc, &lane{}, counters, newLaneSettings(st, rec.logf)) // returns with the lanes idle
 	if want := []string{"clearip cleardnsbl"}; !reflect.DeepEqual(own, want) || !reflect.DeepEqual(lines(readFile(t, out)), want) {
 		t.Errorf("Core's half ran with %q and the program with %q, want each once with %q", own, readFile(t, out), want)
 	}

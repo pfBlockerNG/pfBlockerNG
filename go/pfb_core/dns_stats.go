@@ -378,7 +378,8 @@ func (s *dnsStats) clear(ctx context.Context, ip, dnsbl bool) error {
 	})
 }
 
-// counters is the counters lane's own half (#4449): Core clears the statistics of the verbs due before the platform's program runs.
+// counters is the counters lane's own half (#4449): Core clears the statistics of the verbs due before the platform's
+// program runs, or alone on a platform without one.
 func (s *dnsStats) counters(logf func(string, ...any)) func(verbs []string) {
 	return func(verbs []string) {
 		if err := s.clear(context.Background(), slices.Contains(verbs, "clearip"), slices.Contains(verbs, "cleardnsbl")); err != nil {

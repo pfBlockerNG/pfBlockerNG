@@ -22,7 +22,7 @@ var (
 type lane struct {
 	name, path   string
 	logf         func(string, ...any)
-	own          func(args []string) // Core's own half of a run, done before the program starts; nil: none
+	own          func(args []string) // Core's own half of a run, done before the program starts, or alone without one (runClock); nil: none
 	busy, failed atomic.Bool
 }
 
