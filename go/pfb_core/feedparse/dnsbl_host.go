@@ -6,12 +6,16 @@ import (
 	"strings"
 )
 
-// pfb_dnsbl_unbracket_ip6(): '[' ... ']' around a valid IPv6 literal is removed, anything else is returned as is.
+// unbracketIP6 is pfb_dnsbl_unbracket_ip6(): '[' ... ']' around a valid IPv6 literal is removed, and so are the blanks behind it,
+// which isIPAddrV6 reads as part of some addresses (issue #5160). Anything else is returned as is.
 func unbracketIP6(line string) string {
-	if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") && len(line) >= 2 {
-		if inner := line[1 : len(line)-1]; isIPAddrV6(inner) {
-			return inner
-		}
+	const blanks = " \t\n\v\f\r"
+	ip := strings.TrimRight(line, blanks)
+	if strings.HasPrefix(ip, "[") && strings.HasSuffix(ip, "]") {
+		ip = strings.TrimRight(ip[1:len(ip)-1], blanks)
+	}
+	if ip != line && isIPAddrV6(ip) {
+		return ip
 	}
 	return line
 }
