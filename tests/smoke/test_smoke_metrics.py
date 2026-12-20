@@ -777,7 +777,8 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
             for labels, value in _samples(final, _BLOCKED)
             if labels.get("group") == groups[0] and labels.get("qtype") == "TXT" and value
         ), _samples(final, _BLOCKED)
-        native_key = {"qtype": "TYPE65280"}
+        # A private-use type is counted as OTHER (#5065), under the resolver's own labels.
+        native_key = {"qtype": "OTHER"}
         before_value = sum(value for labels, value in _samples(before_native, _RESOLVER) if labels == native_key)
         numeric = h.unique_domain("metric-numeric")
         reply = _dig(gw.client, "udp", "TYPE65280", numeric)

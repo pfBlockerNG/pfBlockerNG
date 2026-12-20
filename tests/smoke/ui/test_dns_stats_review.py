@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
-from .render_oracle import evaluate_render
+from .render_oracle import PhpErrorLogGuard, evaluate_render
 from .test_alerts_render_verify import _backup_seeded_files, _restore_seeded_files
 from .test_browser_stats import _open
 
@@ -120,3 +120,67 @@ def test_dns_stats_unterminated_csv_total(webui: WebUI, smoke_vm: helpers.SmokeV
         result = evaluate_render(path, response.status_code, response.text, ("DNS Reply Stats",))
         assert result.ok, result.detail
         assert _stats_data(webui, "dnsbl_reply_stat")["total"] == lines
+
+
+@pytest.mark.ui_render
+@pytest.mark.parametrize(
+    ("limit", "notice"),
+    [
+        ("max", "Displaying the [ 10002 ] most frequent of [ 10003 ] entries."),
+        ("1000", "Displaying [ 1000 ] entries."),
+    ],
+)
+def test_reply_stats_cut_table_shows_its_distinct_count(
+    webui: WebUI, smoke_vm: helpers.SmokeVM, limit: str, notice: str
+) -> None:
+    """A Reply Stats table cut to its 10002 kept values still shows how many names the log held (#5065).
+
+    Scenario:
+      Given 10003 distinct names in dns_reply.log and "Max table entries" set to the parametrized limit.
+      When  GET the DNS Reply Stats page and its stats data.
+      Then  the page renders clean, the domain panel's label shows 10003, its pie's Other slice holds the names the
+            pie does not name, and the panel says what it lists.
+    """
+    names = 10003
+    contents = "".join(
+        _csv(
+            [
+                "DNS-reply",
+                "2030-01-15 09:00:00",
+                "NXDOMAIN",
+                "A",
+                "A",
+                "0",
+                f"n{i:05d}.test",
+                "192.0.2.1",
+                "192.0.2.53",
+                "US",
+            ]
+        )
+        for i in range(names)
+    )
+    key = "installedpackages/pfblockerngglobal/pfbmaxtable"
+    prior = helpers.config_get_state(smoke_vm, key)
+    try:
+        helpers.config_set(smoke_vm, key, limit)
+        with _stats_log(smoke_vm, "dns_reply.log", "pfbdnsblreplystat", contents):
+            guard = PhpErrorLogGuard(smoke_vm)
+            guard.snapshot()
+            path = "/pfblockerng/pfblockerng_alerts.php?view=dnsbl_reply_stat"
+            response = webui.get(path)
+            result = evaluate_render(path, response.status_code, response.text, ("DNS Reply Stats",))
+            assert result.ok, result.detail
+
+            payload = _stats_data(webui, "dnsbl_reply_stat")
+            assert payload["total"] == names, f"expected total {names}, actual {payload['total']}"
+            panel = next(panel for panel in payload["panels"] if panel["id"] == "replydomain")
+            assert f"&emsp;[ {names} ]&emsp;" in panel["html"], (
+                f"expected the distinct count {names} in the panel, actual html {panel['html']}"
+            )
+            assert notice in panel["html"], f"expected {notice!r} in the panel, actual html {panel['html']}"
+            assert panel["pie"]["content"][-1] == {"label": "Other", "value": names - 9, "color": "#6ada6a"}, (
+                f"expected the unnamed names in Other, actual {panel['pie']['content'][-1]!r}"
+            )
+            guard.assert_no_growth()
+    finally:
+        helpers.config_restore_state(smoke_vm, key, prior)
