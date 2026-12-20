@@ -2164,7 +2164,7 @@ def test_feed_that_needs_a_script_names_it_and_adding_it_selects_it(
     webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
     """issue #5136: the Feeds tab names the pre-script a feed needs, and the form that adds it has it selected."""
-    script = "ip_pre_ProjectHoneyPot.star"
+    script = "ip_pre_pfB_ProjectHoneyPot.star"
     path = "/pfblockerng/pfblockerng_feeds.php?type=ipv4"
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))

@@ -440,6 +440,7 @@
 					"header":	"Darklist"
 				},
 				{
+					"status":	"discontinued",
 					"feed":		"Internet Storm Center",
 					"website":	"https://isc.sans.edu/",
 					"url":		"https://isc.sans.edu/api/threatlist/miner",
@@ -489,55 +490,91 @@
 				{
 					"feed":		"Project HoneyPot",
 					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
 					"header":	"HoneyPot_IPs"
 				},
 				{
 					"feed":		"Project HoneyPot",
 					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=b",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=b&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=b"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
 					"header":	"HoneyPot_Bad"
 				},
 				{
 					"feed":		"Project HoneyPot",
 					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=p",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=p&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=p"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
 					"header":	"HoneyPot_Com"
 				},
 				{
 					"feed":		"Project HoneyPot",
 					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=d",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=d&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=d"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
 					"header":	"HoneyPot_Dict"
 				},
 				{
 					"feed":		"Project HoneyPot",
 					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=h",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=h&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=h"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
 					"header":	"HoneyPot_Harv"
 				},
 				{
 					"feed":		"Project HoneyPot",
 					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=w",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=w&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=w"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
 					"header":	"HoneyPot_Mal"
 				},
 				{
 					"feed":		"Project HoneyPot",
 					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=r",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=r&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=r"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
 					"header":	"HoneyPot_Rule"
 				},
 				{
 					"feed":		"Project HoneyPot",
 					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=se",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=se&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=se"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
 					"header":	"HoneyPot_Search"
 				},
 				{
 					"feed":		"Project HoneyPot",
 					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=s",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=s&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=s"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
 					"header":	"HoneyPot_Spam"
 				}
 			]
@@ -585,31 +622,46 @@
 				{
 					"feed":		"Internet Storm Center - Errata Security Masscan",
 					"website":	"https://blog.erratasec.com/",
-					"url":		"https://isc.sans.edu/api/threatlist/erratasec",
+					"url":		"https://isc.sans.edu/api/threatlist/erratasec?text",
+					"past_urls": [
+							"https://isc.sans.edu/api/threatlist/erratasec"
+						],
 					"header":	"ISC_Errata"
 				},
 				{
 					"feed":		"Internet Storm Center - Shodan",
 					"website":	"https://isc.sans.edu/",
-					"url":		"https://isc.sans.edu/api/threatlist/shodan/",
+					"url":		"https://isc.sans.edu/api/threatlist/shodan?text",
+					"past_urls": [
+							"https://isc.sans.edu/api/threatlist/shodan/"
+						],
 					"header":	"ISC_Shodan"
 				},
 				{
 					"feed":		"Internet Storm Center - Rapid7 Sonar",
 					"website":	"https://www.rapid7.com/research/project-sonar/",
-					"url":		"https://isc.sans.edu/api/threatlist/rapid7sonar",
+					"url":		"https://isc.sans.edu/api/threatlist/rapid7sonar?text",
+					"past_urls": [
+							"https://isc.sans.edu/api/threatlist/rapid7sonar"
+						],
 					"header":	"ISC_Rapid7Sonar"
 				},
 				{
 					"feed":		"Internet Storm Center - ShadowServer",
 					"website":	"https://www.shadowserver.org/",
-					"url":		"https://isc.sans.edu/api/threatlist/shadowserver",
+					"url":		"https://isc.sans.edu/api/threatlist/shadowserver?text",
+					"past_urls": [
+							"https://isc.sans.edu/api/threatlist/shadowserver"
+						],
 					"header":	"ISC_Shadowserver"
 				},
 				{
 					"feed":		"Internet Storm Center - Onyphe",
 					"website":	"https://isc.sans.edu/",
-					"url":		"https://isc.sans.edu/api/threatlist/onyphe",
+					"url":		"https://isc.sans.edu/api/threatlist/onyphe?text",
+					"past_urls": [
+							"https://isc.sans.edu/api/threatlist/onyphe"
+						],
 					"header":	"ISC_Onyphe"
 				},
 				{
@@ -705,7 +757,10 @@
 				{
 					"feed":		"Internet Storm Center",
 					"website":	"https://isc.sans.edu/",
-					"url":		"https://isc.sans.edu/api/threatlist/torexit",
+					"url":		"https://isc.sans.edu/api/threatlist/torexit?text",
+					"past_urls": [
+							"https://isc.sans.edu/api/threatlist/torexit"
+						],
 					"header":	"ISC_TOR"
 				}
 			]
@@ -934,7 +989,7 @@
 			]
 		},
 		"AWS_4": {
-			"info":		"IP ranges for Amazon AWS. Use the 'Advanced Settings' section of 'IPv4' to select a 'Pre-process Script' that collects the AWS Region IPs",
+			"info":		"IP ranges for Amazon AWS. Use the 'Advanced Settings' section of 'IPv4' to select the 'Pre-process Script' of one AWS Region; adding the feed selects the one of all Regions",
 			"description":	"IP ranges for Amazon AWS.",
 			"action":	"permit",
 			"cron":		"Weekly",
@@ -943,6 +998,7 @@
 					"feed":		"AWS",
 					"website":	"https://docs.aws.amazon.com/general/latest/gr/aws-ip-ranges.html",
 					"url":		"https://ip-ranges.amazonaws.com/ip-ranges.json",
+					"script":	"ip_pre_pfB_AWS_ALL_REGIONS.star",
 					"header":	"AWS"
 				}
 			]
@@ -1091,7 +1147,7 @@
 			]
 		},
 		"AWS_6": {
-			"info":		"IP ranges for Amazon AWS. Use the 'Advanced Settings' section of 'IPv6' to select a 'Pre-process Script' that collects the AWS Region IPs",
+			"info":		"IP ranges for Amazon AWS. Use the 'Advanced Settings' section of 'IPv6' to select the 'Pre-process Script' of one AWS Region; adding the feed selects the one of all Regions",
 			"description":	"IP ranges for Amazon AWS.",
 			"action":	"permit",
 			"cron":		"Weekly",
@@ -1100,6 +1156,7 @@
 					"feed":		"AWS",
 					"website":	"https://docs.aws.amazon.com/general/latest/gr/aws-ip-ranges.html",
 					"url":		"https://ip-ranges.amazonaws.com/ip-ranges.json",
+					"script":	"ip_pre_pfB_AWS_ALL_REGIONS.star",
 					"header":	"AWS6"
 				}
 			]

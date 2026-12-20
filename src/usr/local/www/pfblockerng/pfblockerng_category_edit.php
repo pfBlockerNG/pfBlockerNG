@@ -165,7 +165,7 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 	$all_group	= array();
 	// issue #1496: reads at 275-284/319-321 when a stale-atype add/addgroup
 	// (bookmarked link after a catalog change) finds no matching feed/alias below.
-	$a_aliasname	= $a_description = $a_cron = '';
+	$a_aliasname	= $a_description = $a_cron = $a_script = '';
 	$a_feed		= array();
 
 	$rowdata	= PfbConfig::readSection("installedpackages/{$conf_type}/config");
@@ -227,6 +227,7 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 						$a_description	= $data['description'];
 						$a_cron		= $data['cron'];
 
+						$a_script	= $a_script ?: ($feed['script'] ?? '');
 						$all_group[] = pfb_catalog_feed_row($feed);
 					}
 				}
@@ -250,6 +251,8 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 			$rowdata[$rowid]['row'] = array();
 		}
 		$rowdata[$rowid]['row'][] = pfb_catalog_feed_row($a_feed);
+		// issue #5136: a feed that is no plain text names the built-in pre-script that reads it; the group's own choice stays
+		$rowdata[$rowid]['script_pre'] = ($rowdata[$rowid]['script_pre'] ?? '') ?: ($a_feed['script'] ?? '');
 	}
 	elseif ($action == 'addgroup') {
 		$rowid = count($rowdata);
@@ -288,6 +291,7 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 			$rowdata[$rowid]['description']	= $a_description;
 			$rowdata[$rowid]['cron']	= $a_cron;
 			$rowdata[$rowid]['row']		= $all_group;
+			$rowdata[$rowid]['script_pre']	= $a_script;
 		}
 	}
 }

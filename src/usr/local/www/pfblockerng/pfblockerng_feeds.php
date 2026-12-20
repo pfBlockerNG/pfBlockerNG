@@ -565,6 +565,11 @@ function pfb_feeds_render_predefined_type($ftype, $info) {
 							}
 						}
 
+						// issue #5136: the pre-script that reads a feed that is no plain text
+						if (isset($feed['script'])) {
+							$feed['info'] = ltrim(($feed['info'] ?? '') . ' ' . sprintf(gettext('This feed needs the Pre-process Script %s. Adding the feed selects it, unless the group already has another.'), $feed['script']));
+						}
+
 						// Print info about Feed if available
 						if (isset($feed['info']) && !empty($feed['info'])) {
 							print ("&emsp;<i class=\"fa-solid fa-info-circle\" title=\"{$feed['info']}\"></i>");

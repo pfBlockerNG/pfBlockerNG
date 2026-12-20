@@ -3,6 +3,27 @@
 `src/usr/local/www/pfblockerng/pfblockerng_feeds.json` lists the feeds that the Feeds page offers. This note covers the part added by
 issue #4983: the credentials a feed needs, and the texts that name them.
 
+## What a feed serves
+
+A feed should be plain text, the same list in text where the provider offers it: the Internet Storm Center's `api/threatlist` answers in
+XML unless the URL ends in `?text`. A feed of the catalog that is no plain text names a script that we ship (issue #5136), because it
+fails without one while **Require Converter Scripts** is on:
+
+```json
+"url": "https://www.projecthoneypot.org/list_of_ips.php?rss=1",
+"script": "ip_pre_pfB_ProjectHoneyPot.star"
+```
+
+- Adding the feed, or its whole group, from the Feeds page selects the script as the group's **Pre-process Script**. A script that the
+  group already has stays, and the feed's info text on that page names the one it needs.
+- A group has one Pre-process Script, so its feeds name at most one. It runs on every feed of the group, at every Update. In a group with
+  other feeds it must leave their text unchanged.
+- `tests/test_feeds_catalog.py` refuses a script that is not among the built-ins (`core/share/list_scripts/`). A new one is named
+  `<type>_pre_pfB_<Name>.star`.
+
+The Feeds page compares a group's sources with `url` only. A group with an older URL of a feed (`past_urls`, which no code reads) keeps
+that URL, is listed under **Custom Feeds**, and is not offered the new one.
+
 ## Credential sets
 
 The top-level `credentials` object declares each provider's set once. A feed, or an alternate of one, names the set and says where its

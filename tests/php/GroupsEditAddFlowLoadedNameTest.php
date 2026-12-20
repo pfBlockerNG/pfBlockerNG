@@ -24,6 +24,8 @@ require_once __DIR__ . '/PageStatementLoader.php';
  * Scenario A3: addgroup onto an empty list -> no name
  * Scenario A4: add of a feed whose alias is not stored -> a new group at the next row, no name
  * Scenario A5: add of a feed whose alias is stored at row 1 -> that row, and its stored name
+ *
+ * issue #5136 -- the same flows select the pre-script that a catalog feed names, in a group that has none.
  */
 final class GroupsEditAddFlowLoadedNameTest extends TestCase
 {
@@ -48,6 +50,13 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 				['header' => 'Feed_One', 'url' => 'https://example.invalid/one.txt'],
 				['header' => 'Feed_Two', 'url' => 'https://example.invalid/two.txt'],
 			],
+		]], 'ipv4' => ['Mixed' => [
+			'description' => 'A list and a document',
+			'cron' => 'EveryDay',
+			'feeds' => [
+				['header' => 'Plain', 'url' => 'https://example.invalid/plain.txt'],
+				['header' => 'Document', 'url' => 'https://example.invalid/document.xml', 'script' => 'ip_pre_document.star'],
+			],
 		]]], JSON_THROW_ON_ERROR));
 		$pfb['feeds'] = $this->catalog;
 	}
@@ -65,12 +74,12 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 	}
 
 	/**
-	 * @param list<string> $stored the names of the groups stored in the section, in row order
+	 * @param list<string|array<string, mixed>> $stored the groups stored in the section, in row order: each by its name, or whole
 	 * @return array{rowid: int|string, loaded: mixed, rowdata: array<mixed>} the row the form edits, the name it is to carry, the page's in-memory groups
 	 */
 	private function addFlow(string $gtype, string $conf, array $stored, string $action, string $atype): array
 	{
-		$GLOBALS['config'] = $stored === [] ? [] : ['installedpackages' => [$conf => ['config' => array_map(static fn (string $name): array => ['aliasname' => $name, 'row' => []], $stored)]]];
+		$GLOBALS['config'] = $stored === [] ? [] : ['installedpackages' => [$conf => ['config' => array_map(static fn (string|array $group): array => is_array($group) ? $group : ['aliasname' => $group, 'row' => []], $stored)]]];
 		unset($_POST['save']);
 		$prologue = pfb_test_page_region(self::PAGE, "if ((\$action == 'add' || \$action == 'addgroup') && !empty(\$atype)", '// Catalog links prepopulate $rowdata');
 		// act=add onto an alias that is not stored yet reads the new group's 'row' before it exists: a notice of the page, not of this test
@@ -136,5 +145,30 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 
 		$this->assertSame(1, $form['rowid'], 'before-state: the form edits the stored group, row 1');
 		$this->assertSame('ADs', $form['loaded'], 'the group is loaded: the save checks that row 1 still holds it');
+	}
+
+	/** @return array<string, array{string, string, list<array<string, mixed>>, string}> the flow, what it adds, the stored groups, the form's pre-script */
+	public static function addFlowsAndTheirPreScript(): array
+	{
+		$mixed = static fn (array $stored): array => [['aliasname' => 'Mixed', 'row' => []] + $stored];
+		return [
+			'the whole group' => ['addgroup', 'Mixed', [], 'ip_pre_document.star'],
+			'the feed into a new group' => ['add', 'Document', [], 'ip_pre_document.star'],
+			'the feed into a group that never had one' => ['add', 'Document', $mixed([]), 'ip_pre_document.star'],
+			'the feed into a group saved without one' => ['add', 'Document', $mixed(['script_pre' => '']), 'ip_pre_document.star'],
+			'the feed into a group with its own' => ['add', 'Document', $mixed(['script_pre' => 'ip_pre_mine.sh']), 'ip_pre_mine.sh'],
+			'a feed without one' => ['add', 'Plain', $mixed([]), ''],
+			'a feed without one into a group with its own' => ['add', 'Plain', $mixed(['script_pre' => 'ip_pre_mine.sh']), 'ip_pre_mine.sh'],
+		];
+	}
+
+	/** @param list<array<string, mixed>> $stored */
+	#[DataProvider('addFlowsAndTheirPreScript')]
+	public function testAFeedThatNamesItsPreScriptSelectsItInAGroupThatHasNone(string $action, string $atype, array $stored, string $want): void
+	{
+		$form = $this->addFlow('ipv4', self::IPV4, $stored, $action, $atype);
+
+		$this->assertSame('Mixed', $form['rowdata'][$form['rowid']]['aliasname'] ?? NULL, 'before-state: the form edits the catalog\'s group');
+		$this->assertSame($want, $form['rowdata'][$form['rowid']]['script_pre'] ?? '');
 	}
 }
