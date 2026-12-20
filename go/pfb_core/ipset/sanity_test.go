@@ -39,21 +39,46 @@ func wantMaster(t *testing.T, what string, deny []List, master []string) {
 // WHEN an IPv6 list is suppressed with De-Duplication on THEN its masterfile rows are the rows left, spelled as they are, with
 // no row for a malformed one or for a list left empty; another list's rows stay. With it off the masterfile is not touched.
 func TestAnIPv6SuppressionKeepsTheMasterfileInStep(t *testing.T) {
-	master := []string{"A_v6 2001:db8::/126", "A_v6 bogus", "BadA_v6 2001:db8:1::1", "A_v4 192.0.2.1"}
-	others := []string{"BadA_v6 2001:db8:1::1", "A_v4 192.0.2.1"}
+	before := []string{"A_v4 192.0.2.1", "A_v6 2001:db8::/126", "A_v6 bogus", "BadA_v6 2001:db8:1::1"}
 	for _, tc := range []struct {
 		name, holes string
 		dedup       bool
 		want        []string
 	}{
-		{"a part", "2001:db8::2/127\n", true, append(slices.Clone(others), "A_v6 2001:db8::/127")},
-		{"all of it", "2001:db8::/64\n", true, others},
-		{"nothing, a malformed row dropped", "2001:db8:f::/64\n", true, append(slices.Clone(others), "A_v6 2001:db8::/126")},
-		{"De-Duplication off", "2001:db8::/64\n", false, master},
+		{"a part", "2001:db8::2/127\n", true, []string{"A_v4 192.0.2.1", "A_v6 2001:db8::/127", "BadA_v6 2001:db8:1::1/128"}},
+		{"all of it", "2001:db8::/64\n", true, []string{"A_v4 192.0.2.1", "BadA_v6 2001:db8:1::1/128"}},
+		{"nothing, a malformed row dropped", "2001:db8:f::/64\n", true, []string{"A_v4 192.0.2.1", "A_v6 2001:db8::/126", "BadA_v6 2001:db8:1::1/128"}},
+		{"De-Duplication off", "2001:db8::/64\n", false, before},
 	} {
-		got := Suppress(SuppressIn{Family: V6, Alias: "A_v6", Members: "2001:db8::/126\nbogus\n", Holes: &tc.holes, Master: master, Dedup: tc.dedup})
-		if !slices.Equal(tc.want, got.Master) {
-			t.Errorf("%s: expected master %q, actual %q", tc.name, tc.want, got.Master)
+		p := ResumePipeline(PipelineConfig{Settings: Settings{Dup: tc.dedup, Supp: true}, SuppV6: &tc.holes, Feeds: []PipelineFeed{
+			{Name: "BadA_v6", Alias: "BadA", Text: "2001:db8:1::1\n"}, {Name: "A_v6", Alias: "A", Text: "2001:db8::/126\nbogus\n"},
+			{Name: "A_v4", Alias: "A", Text: "192.0.2.1\n"}}}, State{Master: before})
+		p.Pass([]string{"BadA_v6", "A_v6", "A_v4"}, nil)
+		if got := slices.Sorted(slices.Values(p.State().Master)); !slices.Equal(tc.want, got) {
+			t.Errorf("%s: expected master %q, actual %q", tc.name, tc.want, got)
+		}
+	}
+}
+
+// Scenario: a row with blanks around it counts the same on both sides of the closing check
+// GIVEN De-Duplication on, and lists whose rows start or end with a blank
+// WHEN the pass runs
+// THEN the closing check passes; a masterfile that lacks one of those rows, or holds one more, fails it.
+func TestARowWithBlanksIsNoFaultOfTheClosingCheck(t *testing.T) {
+	for family, text := range map[Family]string{V4: " 192.0.2.3 \n 192.0.2.4\n192.0.2.1\n", V6: " 2001:db8::3 \n 2001:db8::4\n2001:db8::1\n"} {
+		name := "A_" + string(family)
+		p := NewPipeline(PipelineConfig{Settings: Settings{Dup: true}, Feeds: []PipelineFeed{{Name: name, Alias: "A", Text: text}}})
+		got, master := p.Pass([]string{name}, nil), p.State().Master
+		wantMaster(t, name, got.Deny, master)
+		if c := got.Closing; !c.Passed || c.MasterCat != 3 || c.Deny != 3 {
+			t.Errorf("%s: closing check: expected 3 rows on both sides and a pass, actual %+v", name, *c)
+		}
+		deny := []Feed{{Name: name, Text: text}}
+		for what, other := range map[string][]string{"a row short": master[1:], "a row more": append(slices.Clone(master), name+"  192.0.2.9"),
+			"an empty row more": append(slices.Clone(master), name+" ")} {
+			if c := Closing(ClosingIn{Deny: deny, Master: other, Dedup: true}).Sanity; c.Passed {
+				t.Errorf("%s, %s in the masterfile: expected the check to fail, actual %+v", name, what, c)
+			}
 		}
 	}
 }
@@ -90,14 +115,14 @@ func randomUpdates(seed uint64, visit func(update int, cfg PipelineConfig, out P
 		case 4:
 			return pick("198.51.100.0/22", "198.51.0.0/16", "0.0.0.0/0")
 		case 5:
-			return pick("bogus", net+".7\r", net+".7/32", "")
+			return pick("bogus", net+".7\r", net+".7/32", "", " ", " "+net+".7", net+".7 ", " "+net+".0/25 ")
 		}
 		return fmt.Sprintf("%s.%d", net, r.IntN(24))
 	}
 	row6 := func() string {
 		switch r.IntN(8) {
 		case 0:
-			return pick("bogus", "2001:DB8::1", "2001:db8::1\r", "2001:db8::1/64", "::/0", "")
+			return pick("bogus", "2001:DB8::1", "2001:db8::1\r", "2001:db8::1/64", "::/0", "", " ", " 2001:db8::3 ", " 2001:db8::4", "2001:db8::5 ")
 		case 1, 2, 3:
 			return netip.MustParsePrefix(fmt.Sprintf("2001:db8::%x/%d", r.IntN(32), 120+r.IntN(9))).Masked().String()
 		}

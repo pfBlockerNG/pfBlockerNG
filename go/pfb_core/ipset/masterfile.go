@@ -173,7 +173,11 @@ func leadingNumber(s string) float64 {
 	return 0
 }
 
+// countNot is how many rows are not the placeholder not; with none, all of them: a row that starts with a blank has an empty category.
 func countNot(rows []string, not string) int {
+	if not == "" {
+		return len(rows)
+	}
 	n := 0
 	for _, r := range rows {
 		if r != not {
