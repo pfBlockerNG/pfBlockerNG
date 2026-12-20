@@ -12811,8 +12811,6 @@ function pfb_metrics_sqlite_snapshot(string $path, string $sql, string $detail_t
 		return array('aggregate' => array(), 'detail' => array()) + ($owned ? array('totals' => array(), 'epochs' => array()) : array());
 	}
 	$db = NULL;
-	// Sampled before $open: a disable inside the open hook removes the sentinel before the ceiling latch is touched.
-	$export_was_on = is_file($pfb['metrics_enabled']);
 	try {
 		$db = $open === NULL ? new SQLite3($path, SQLITE3_OPEN_READONLY) : $open($path);
 		$db->enableExceptions(TRUE);
@@ -12836,10 +12834,6 @@ function pfb_metrics_sqlite_snapshot(string $path, string $sql, string $detail_t
 			if ($detail_count > $detail_ceiling) {
 				// During collect, before pfb_metrics_lock: this read must not block an enable or a disable.
 				pfb_metrics_log_once($ceiling_marker, "{$detail_table} in {$path} has more than {$detail_ceiling} rows; clearing the DNSBL statistics empties the table\n");
-				// The sentinel was on at open and a disable cleared it: drop the latch this read just wrote.
-				if ($export_was_on && !is_file($pfb['metrics_enabled'])) {
-					unlink_if_exists($ceiling_marker);
-				}
 				return NULL;
 			}
 			$result = $db->query($detail_sql);
@@ -13280,7 +13274,7 @@ function pfb_metrics_client_save(PfbToggle $desired, callable $persist, string $
 }
 
 // One log line per outage. A successful publish or a disable clears the directory and sentinel markers.
-// A detail read that fits, or a disable, clears the ceiling marker.
+// A detail read that fits, a disable, or turning the export on clears the ceiling marker.
 function pfb_metrics_log_once(string $marker, string $message): void {
 	if (!file_exists($marker)) {
 		pfb_logger($message, 2);
@@ -13407,6 +13401,12 @@ function pfb_metrics_configure_cron(bool $enabled, string $dir = '/var/tmp/node_
 	$lock = pfb_metrics_lock($enabled ? $lock_wait_s : 60.0);
 	try {
 		if ($enabled) {
+			// Only the off-to-on transition. A save while the sentinel is already present must leave the markers.
+			if (!file_exists($sentinel)) {
+				foreach (glob($pfb['metrics_detail_capped'] . '.*') ?: array() as $capped) {
+					unlink_if_exists($capped);
+				}
+			}
 			@touch($sentinel);
 		} else {
 			unlink_if_exists($sentinel);

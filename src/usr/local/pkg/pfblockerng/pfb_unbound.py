@@ -2821,7 +2821,7 @@ _METRIC_ASSIGNED_QTYPES = frozenset(range(256, 265)) | frozenset({32768, 32769})
 def _metric_qtype(qstate: module_qstate | None, qinfo: query_info | None, q_type: str) -> str:
     if q_type != "Unknown":
         digits = q_type[4:] if q_type.startswith("TYPE") else ""
-        # ASCII digits only: a non-ASCII digit is a name, and the number is parsed once (#5065).
+        # A TYPE name with ASCII digits is bounded by its number; other digits are a name.
         if not (digits.isascii() and digits.isdigit()):
             return q_type
         number = int(digits)
