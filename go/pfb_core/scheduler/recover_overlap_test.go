@@ -1,6 +1,8 @@
 package scheduler
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -136,6 +138,9 @@ func TestARecoveryReportsTheLockReleasedOnceItIsFree(t *testing.T) {
 			runs := 0
 			f.s.cfg.Released = func() {
 				runs++
+				if state, err := os.ReadFile(f.s.cfg.LogPath + ".status"); err != nil || strings.Contains(string(state), `"settled":true`) == (name == "not recorded") {
+					t.Errorf("the receipt as Released runs = %s, %v; want the recovery over", state, err)
+				}
 				lock, err := (&update.Command{}).Admit(f.s.cfg.LogPath)
 				if err != nil {
 					t.Errorf("the admission as Released runs = %v, want it free", err)
@@ -148,6 +153,42 @@ func TestARecoveryReportsTheLockReleasedOnceItIsFree(t *testing.T) {
 			}
 			if runs != 1 {
 				t.Errorf("Released ran %d times, want once", runs)
+			}
+		})
+	}
+}
+
+// WHEN a Start recovers before it asks the gate THEN Released runs after its last try, so the writer it wakes cannot take the gate
+// from that Start; a Start the gate refuses with ErrRunning leaves the wake to whoever has the gate (issue #4993).
+func TestAStartReportsItsRecoveriesReleasedOnlyAfterItsLastTry(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answers []error // the gate's, one for each try
+		want    int
+	}{
+		{"started", []error{nil}, 1},
+		{"recovers again", []error{update.ErrRecoveryRequired, nil}, 1},
+		{"stopped", []error{update.ErrStopped}, 1},
+		{"running", []error{update.ErrRunning}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, allEntries(), stateText(map[string]string{feedA: pending(occ10)}))
+			f.s.cfg.LogPath = filepath.Join(t.TempDir(), "update.log")
+			writeReceipt(t, f.s.cfg.LogPath, receipt(occ10))
+			runs, tries := 0, 0
+			f.s.cfg.Released = func() { runs++ }
+			f.s.Bind(func(update.Request, func() (map[string]int64, error)) error {
+				if runs != 0 {
+					t.Errorf("Released ran %d times before try %d asked the gate, want none", runs, tries+1)
+				}
+				tries++
+				return tc.answers[tries-1]
+			})
+			if err := f.s.Start("apply", "", ""); !errors.Is(err, tc.answers[len(tc.answers)-1]) {
+				t.Fatalf("Start = %v, want %v", err, tc.answers[len(tc.answers)-1])
+			}
+			if tries != len(tc.answers) || runs != tc.want {
+				t.Errorf("the gate was asked %d times and Released ran %d times, want %d and %d", tries, runs, len(tc.answers), tc.want)
 			}
 		})
 	}

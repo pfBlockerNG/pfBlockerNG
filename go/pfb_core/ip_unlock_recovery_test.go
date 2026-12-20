@@ -6,16 +6,18 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
 
 // recoveryRig is a scheduler and gate over a finished Update's unsettled receipt, with Core's IP unlocks woken by the gate as
 // main wires them. refused gets a value when the gate refuses a try and the worker asks for its backoff, which never ends.
-func recoveryRig(t *testing.T, recorded func()) (sched interface{ Recover() error }, gate *update.Gate, getUpdate func() error, logPath string, h *ipHoles, tables *fakeTables, refused chan struct{}) {
+func recoveryRig(t *testing.T, recorded func()) (sched *scheduler.Scheduler, gate *update.Gate, getUpdate func() error, logPath string, h *ipHoles, tables *fakeTables, refused chan struct{}) {
 	t.Helper()
 	stateDir := scratchDir(t)
 	st, err := settings.Open(stateDir, settings.Production())
@@ -25,7 +27,7 @@ func recoveryRig(t *testing.T, recorded func()) (sched interface{ Recover() erro
 	if _, err := st.Initialize(t.Context(), map[string]map[string]json.RawMessage{}); err != nil {
 		t.Fatal(err)
 	}
-	s, gate := newUpdates(newFakeUpdate(t).path, "", "", stateDir, nil, st, newLaneSettings(st, t.Logf), t.Logf, nil, recorded)
+	sched, gate = newUpdates(newFakeUpdate(t).path, "", "", stateDir, nil, st, newLaneSettings(st, t.Logf), t.Logf, nil, recorded)
 	t.Cleanup(gate.Stop)
 	logPath = filepath.Join(stateDir, "update.log")
 	writeUnsettledReceipt(t, logPath)
@@ -35,10 +37,10 @@ func recoveryRig(t *testing.T, recorded func()) (sched interface{ Recover() erro
 	refused = make(chan struct{}, 16)
 	h.after = func(time.Duration) <-chan time.Time { refused <- struct{}{}; return nil }
 	getUpdate = func() error {
-		_, err := updateMethods(stateDir, s, gate)["GetUpdate"].call(t.Context(), []byte(`{}`))
+		_, err := updateMethods(stateDir, sched, gate)["GetUpdate"].call(t.Context(), []byte(`{}`))
 		return err
 	}
-	return s, gate, getUpdate, logPath, h, tables, refused
+	return sched, gate, getUpdate, logPath, h, tables, refused
 }
 
 // refuseUnlock sends an unlock the gate must refuse because a recovery has the operation lock, and waits for that refusal.
@@ -70,9 +72,17 @@ func TestAnIPUnlockRefusedDuringAPollsRecoveryIsCarriedOutWhenItEnds(t *testing.
 	_, _, getUpdate, _, h, tables, refused := recoveryRig(t, steps.wait)
 	polled := make(chan error, 1)
 	go func() { polled <- getUpdate() }()
-	<-steps.reached
+	proceed := sync.OnceFunc(func() { close(steps.proceed) })
+	t.Cleanup(proceed) // a failed check still lets the poll end
+	select {
+	case <-steps.reached:
+	case err := <-polled:
+		t.Fatalf("GetUpdate ended without recording the Update: %v", err)
+	case <-time.After(watchdog):
+		t.Fatal("STUCK: the poll did not reach its record step")
+	}
 	refuseUnlock(t, h, tables, refused)
-	close(steps.proceed)
+	proceed()
 	if err := <-polled; err != nil {
 		t.Fatalf("GetUpdate = %v", err)
 	}
