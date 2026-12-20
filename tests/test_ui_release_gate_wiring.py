@@ -342,7 +342,7 @@ def test_all_ui_passed_result_case(ui_result: str, expect_pass: bool) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# exit-5 mapper: lifted verbatim, run-smoke.sh stubbed, truth table
+# exit-5 mapper: lifted, report path made relative, run-smoke.sh stubbed, truth table
 # --------------------------------------------------------------------------- #
 
 
@@ -366,7 +366,7 @@ def _run_exit5_mapper(
     tmp_path: Path, run_smoke_rc: int, pytest_filter: str, scope: str, shard_selection: str = "selected"
 ) -> subprocess.CompletedProcess[str]:
     # The step's report path is fixed: one job has the runner to itself, parallel tests do not.
-    script = _exit5_mapper_script().replace("/tmp/ui-junit.xml", str(tmp_path / "ui-junit.xml"))
+    script = _exit5_mapper_script().replace("/tmp/ui-junit.xml", "ui-junit.xml")
     scripts_dir = tmp_path / "scripts"
     scripts_dir.mkdir(exist_ok=True)
     run_smoke = scripts_dir / "run-smoke.sh"
