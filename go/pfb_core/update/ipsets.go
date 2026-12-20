@@ -103,6 +103,9 @@ type ipState struct {
 	MatchRep     map[string]string `json:"matchRep,omitempty"`
 	MatchRepDRep bool              `json:"matchRepDRep,omitempty"`
 	MatchExempt  string            `json:"matchExempt,omitempty"`
+
+	// Geo is whether the last recompute had a country lookup. A state saved before issue #5159 does not say, which is no.
+	Geo bool `json:"geo"`
 }
 
 var classes = []string{"deny", "permit", "match", "native"}
@@ -161,11 +164,14 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	// the one after a loss build every member. Today's pass waits for a feed change or a Force Reload after a policy change.
 	settings := cfg.Settings
 	settings.Geo = nil
-	// "dnsblip-last" names pMax's ownership order: a state saved under the order before issue #4564 is recomputed, and so is
-	// one saved before it held the Match lists ("match-lists", issue #5158)
-	policyDigest := digestOf(fmt.Sprintf("dnsblip-last match-lists %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
-	if !slices.Equal(order, st.Order) || policyDigest != st.Policy {
+	// "dnsblip-last" names pMax's ownership order: a state saved under the order before issue #4564 is recomputed
+	policyDigest := digestOf(fmt.Sprintf("dnsblip-last %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
+	// What was recomputed without a country lookup is recomputed once there is one, and not again for a new database (issue #5159).
+	if !slices.Equal(order, st.Order) || policyDigest != st.Policy || s.Geo != nil && !st.Geo {
 		changed = order
+	}
+	if len(changed) > 0 {
+		st.Geo = s.Geo != nil
 	}
 	p := ipset.ResumePipeline(cfg, ipset.State{Snap: st.Snap, Deny: st.Deny, Master: st.Master, MatchRep: st.MatchRep, MatchRepDRep: st.MatchRepDRep, MatchExempt: st.MatchExempt})
 	pass := p.Pass(changed, nil)
@@ -178,7 +184,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			return out, err
 		}
 		if err := s.saveState(ipState{Order: order, Inputs: inputs, Policy: policyDigest, Snap: next.Snap, Deny: next.Deny, Master: next.Master,
-			MatchRep: next.MatchRep, MatchRepDRep: next.MatchRepDRep, MatchExempt: next.MatchExempt}); err != nil {
+			MatchRep: next.MatchRep, MatchRepDRep: next.MatchRepDRep, MatchExempt: next.MatchExempt, Geo: st.Geo}); err != nil {
 			return out, err
 		}
 	}
