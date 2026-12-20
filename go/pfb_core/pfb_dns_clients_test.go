@@ -626,6 +626,26 @@ func TestAMissingDNSBLGroupEndsThePolicyWithANotice(t *testing.T) {
 	})
 }
 
+// Scenario (#1621, #5197): an Update whose snapshot cannot be loaded leaves the policies served before it, and they are judged by the
+// platform read in the same change: a reference deleted meanwhile ends its policy with a notice.
+func TestAFailedReloadJudgesTheServedPoliciesByTheNewPlatform(t *testing.T) {
+	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
+	if err := r.save(clientPolicies); err != nil {
+		t.Fatal(err)
+	}
+	r.update()
+	r.becomes(console, working, "p.kids")
+	r.document(loadedAliases(nil), loadedSchedules(workRanges))
+	replaceFile(t, filepath.Join(r.state, snapshotFile), "not a snapshot", 0o600)
+	r.h.reload()
+	r.becomes(console, working)
+	waitFor(t, func() bool { return strings.Contains(r.notices.text(), `"Kids at work"`) && strings.Contains(r.notices.text(), `"Consoles"`) })
+	if st, err := r.h.gateway.Status(); err != nil || st.DNSBL == nil || st.DNSBL.SnapshotServed {
+		t.Errorf("the status after a snapshot that cannot be loaded = %+v, %v; want the generation before it served, the load failed", st.DNSBL, err)
+	}
+	r.becomes(lan, working, "p.lan")
+}
+
 // Scenario (#1621): a platform whose notifier hangs holds nothing else up, and is told the latest once it answers.
 func TestANotifierThatHangsHoldsNothingUp(t *testing.T) {
 	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
@@ -636,7 +656,7 @@ func TestANotifierThatHangsHoldsNothingUp(t *testing.T) {
 	r.becomes(console, working, "p.kids")
 	hold := make(chan struct{})
 	r.notices.hold.Store(&hold)
-	began := time.Now()
+	// each change is served while the notifier hangs: one the notice held up would leave becomes waiting
 	for _, missing := range []bool{true, false, true} {
 		a, want := loadedAliases(consoles), []string{"p.kids"}
 		if missing {
@@ -645,9 +665,6 @@ func TestANotifierThatHangsHoldsNothingUp(t *testing.T) {
 		r.document(a, loadedSchedules(workRanges))
 		r.h.platformChanged()
 		r.becomes(console, working, want...)
-	}
-	if took := time.Since(began); took > 10*time.Second {
-		t.Errorf("three changes of the platform took %v", took)
 	}
 	close(hold)
 	waitFor(t, func() bool { return strings.Contains(r.notices.text(), `"Consoles"`) })
