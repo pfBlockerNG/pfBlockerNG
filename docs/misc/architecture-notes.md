@@ -43,9 +43,9 @@ nodes, `REGEX_COST_MAX`; a quantified atom multiplies the work after it unless a
 mandatory atom follows or only `$` does) or over a bound on the ASCII characters its bracket
 classes list (`REGEX_CLASS_WIDTH_MAX`; compile time), judging the pattern text without
 compiling or matching it. A pattern the bound counts as anchored only through a leading `.*` /
-`.+` is compiled behind a written `^`, with each such run spelled `(?s:.*)` / `(?s:.*)[^\n]`
-(lazy forms likewise), so the engine skips every later start position without changing which
-names match, including CNAME targets decoded from Latin-1 that carry a newline. A pattern over
+`.+` is compiled behind a written `^`, with each such run spelled `(?s:.*)` / `(?s:.+)`
+(lazy forms likewise), so under the served flags (`REGEX_FLAGS`, IGNORECASE and DOTALL) the
+engine skips every later start position without changing which names match, including CNAME targets decoded from Latin-1 that carry a newline. A pattern over
 the matching bound only because it is unanchored is refused with the remedy: anchor it with `^`.
 Unanchored open runs before a literal tail, such as `\S+\.example\.com` or `ad.*\.example\.com`,
 need that anchor. There is no limit on the number of rules or on their summed cost: every rule
