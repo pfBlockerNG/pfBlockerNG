@@ -3949,11 +3949,39 @@ _GEOIP_FAIL_INTERVAL = 30.0
 _geoip_fail_logged = float("-inf")
 
 
+def _geoip_escaped(message: str) -> str:
+    # CR and LF stay one row. A lone surrogate is the byte it stands for, written as \\DDD,
+    # so the row is valid UTF-8 (a strict encode of the surrogate raises).
+    text = message.replace("\r", "\\013").replace("\n", "\\010")
+    raw = text.encode("utf-8", "surrogateescape")
+    parts: list[str] = []
+    i = 0
+    while i < len(raw):
+        size = 0
+        for n in range(1, 5):
+            end = i + n
+            if end > len(raw):
+                break
+            try:
+                raw[i:end].decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            size = n
+            break
+        if size:
+            parts.append(raw[i : i + size].decode("utf-8"))
+            i += size
+        else:
+            parts.append("\\{:03d}".format(raw[i]))
+            i += 1
+    return "".join(parts)
+
+
 def _geoip_failure_text(message: str) -> str:
-    escaped = message.replace("\r", "\\013").replace("\n", "\\010")
-    raw = escaped.encode()
+    shown = _geoip_escaped(message)
+    raw = shown.encode("utf-8")
     if len(raw) <= _GEOIP_SHOWN_MAX:
-        return escaped
+        return shown
     cut = _GEOIP_SHOWN_MAX
     # A continuation byte means the character started earlier; leave that character out whole.
     while cut > 0 and raw[cut] & 0xC0 == 0x80:
