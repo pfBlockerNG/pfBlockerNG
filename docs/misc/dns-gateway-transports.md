@@ -248,7 +248,8 @@ hung up on whatever it sends, before its frame is checked. DoH judges a request 
 a denied client is aborted, a wrong path gets 404, the address's share is taken first (503 with `Retry-After: 1` when
 it is full), and a POST reserves its length, or one DNS message without one, from a budget of 512 DNS messages for all
 bodies held at once (413 over the message size, 503 over the budget). HTTP/1.x request headers over about 20 KiB (16 KiB
-and Go's 4 KiB allowance) get 431; over HTTP/2 an over-long request ends the connection. HTTP/2 flow-control windows are
+and Go's 4 KiB allowance) get 431; over HTTP/2 a header list over 16 KiB gets 431 on its stream, and a single header
+longer than about 16 KiB ends the whole connection, every stream on it included. HTTP/2 flow-control windows are
 one DNS message. A refusal over HTTP/1.x is answered, the write side is half-closed, what still arrives is dropped for at
 most 500 ms, and then the connection is closed (#5157).
 
