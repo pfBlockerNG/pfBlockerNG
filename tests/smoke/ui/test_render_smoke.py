@@ -675,15 +675,12 @@ def test_dedup_and_reputation_help_state_the_direction_rule(webui: WebUI) -> Non
         assert text in resp.text, f"{path}: expected the help to hold {text!r}, actual: it does not"
 
 
-def test_aggregation_help_covers_both_families(webui: WebUI) -> None:
-    """The help of CIDR Aggregation and of the aggregated aliases says what happens to IPv6 networks (#5130)."""
+def test_aggregated_aliases_help_states_what_is_merged(webui: WebUI) -> None:
+    """The help of the aggregated aliases says which networks are merged, with CIDR Aggregation on and off (#5130)."""
     resp = webui.get(_IP_PAGE)
     assert resp.status_code == 200, f"{_IP_PAGE}: expected HTTP 200, actual {resp.status_code}"
-    for text in (
-        "Merge adjacent and overlapping networks of each IPv4 and IPv6 list",
-        "IPv4 networks are only merged within each feed, not across feeds",
-    ):
-        assert text in resp.text, f"{_IP_PAGE}: expected the help to hold {text!r}, actual: it does not"
+    text = "IPv4 networks are only merged within each feed, not across feeds"
+    assert text in resp.text, f"{_IP_PAGE}: expected the help to hold {text!r}, actual: it does not"
 
 
 def test_ip_page_renders_v6_suppression_section(webui: WebUI) -> None:

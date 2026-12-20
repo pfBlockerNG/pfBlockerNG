@@ -5,7 +5,6 @@ import (
 	"math/big"
 	"math/rand/v2"
 	"net/netip"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +12,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
-// CIDR Aggregation of IPv6 (issue #5130): the fewest networks that hold exactly the addresses of the rows.
+// The aggregation of IPv6 (issue #5130): the fewest networks that hold exactly the addresses of the rows.
 
 // cells is a window of 64 equal networks of /bits, from base on, small enough to check each of them without the set algebra.
 type cells struct {
@@ -143,91 +142,8 @@ func TestIPv6RowsThatCannotMergeStay(t *testing.T) {
 		{"blank rows and comments", "\n# c\n2001:db8::1\n", "2001:db8::1"},
 		{"nothing", "", ""},
 	} {
-		p := NewPipeline(PipelineConfig{Settings: Settings{Agg: true}, Feeds: []PipelineFeed{{Name: "A_v6", Alias: "A", Text: tc.text}}})
-		deny := p.Pass([]string{"A_v6"}, nil).Deny
-		if got := strings.Join(deny[0].Lines, " "); got != tc.want {
+		if got := strings.Join(Aggregate(V6, tc.text), " "); got != tc.want {
 			t.Errorf("%s: %q became %q, want %q", tc.name, tc.text, got, tc.want)
-		}
-	}
-}
-
-// WHEN CIDR Aggregation is on THEN every IPv6 Deny list holds exactly the addresses it holds with it off, in the fewest networks,
-// whatever De-Duplication and suppression did, and the closing check finds what it finds without it.
-func TestIPv6AggregationChangesNoListsAddresses(t *testing.T) {
-	w := cells{"2001:db8::", 128}
-	scopes := []Scope{{Ingress: true}, {Egress: true}, {Ingress: true, Egress: true}, {Group: "1"}}
-	fewer, suppressed := 0, 0
-	for seed := range uint64(400) {
-		rng := rand.New(rand.NewPCG(seed, 5130))
-		var names []string
-		var feeds []PipelineFeed
-		for f := range 4 {
-			var text string
-			for range rng.IntN(25) {
-				up := min(rng.IntN(cellBits), rng.IntN(cellBits))
-				p := w.net(rng.IntN(1<<cellBits), up)
-				text += strings.TrimSuffix(p.String(), "/128") + "\n"
-			}
-			name := fmt.Sprintf("F%d_v6", f)
-			names = append(names, name)
-			feeds = append(feeds, PipelineFeed{Name: name, Alias: fmt.Sprint(f), Text: text, NoSuppress: rng.IntN(3) == 0, Scope: scopes[rng.IntN(len(scopes))]})
-		}
-		var holes string
-		for range rng.IntN(4) {
-			holes += w.net(rng.IntN(1<<cellBits), rng.IntN(3)).String() + "\n"
-		}
-		run := func(agg bool) PassOut {
-			cfg := PipelineConfig{Settings: Settings{Agg: agg, Dup: seed%4 != 0, Supp: true}, SuppV6: &holes, Feeds: feeds}
-			p := NewPipeline(cfg)
-			p.Pass(names, nil)
-			// a later pass of the saved state, with one changed feed, gives the same lists
-			return ResumePipeline(cfg, p.State()).Pass(names[:1], nil)
-		}
-		off, on := run(false), run(true)
-		if !reflect.DeepEqual(on.Closing, off.Closing) {
-			t.Fatalf("seed %d: closing check %+v, without CIDR Aggregation %+v", seed, on.Closing, off.Closing)
-		}
-		for i := range off.Deny {
-			plain := make([]string, len(off.Deny[i].Lines))
-			for j, r := range off.Deny[i].Lines {
-				plain[j] = strings.TrimSuffix(r, "/128")
-			}
-			want, got := w.held(t, plain), w.held(t, on.Deny[i].Lines)
-			if got != want {
-				t.Fatalf("seed %d: %s holds %q, without CIDR Aggregation %q", seed, names[i], on.Deny[i].Lines, plain)
-			}
-			if n := least(want[:]); len(on.Deny[i].Lines) != n {
-				t.Fatalf("seed %d: %s has the %d rows %q, want %d", seed, names[i], len(on.Deny[i].Lines), on.Deny[i].Lines, n)
-			}
-			if c := on.Canonical[fmt.Sprintf("%d_v6", i)]; !slices.Equal(c, sortUniq(on.Deny[i].Lines)) {
-				t.Fatalf("seed %d: %s is published as %q, its list is %q", seed, names[i], c, on.Deny[i].Lines)
-			}
-			if len(on.Deny[i].Lines) < len(plain) {
-				fewer++
-			}
-		}
-		if holes != "" {
-			suppressed++
-		}
-	}
-	if fewer < 200 || suppressed < 100 {
-		t.Errorf("%d lists got shorter and %d runs suppressed: the inputs test nothing", fewer, suppressed)
-	}
-}
-
-// GIVEN an IPv6 feed with the two halves of a network that a custom list, which is never suppressed, holds whole
-// WHEN an address of it is suppressed, with De-Duplication and CIDR Aggregation on
-// THEN the custom list still blocks the address: merging the halves first would let the feed stand in for the custom list, and the
-// suppression then open the address.
-func TestIPv6AggregationLeavesACustomListsAddressBlocked(t *testing.T) {
-	holes := "2001:db8::1/128\n"
-	p := NewPipeline(PipelineConfig{Settings: Settings{Dup: true, Agg: true, Supp: true}, SuppV6: &holes, Feeds: []PipelineFeed{
-		{Name: "A_v6", Alias: "A", Text: "2001:db8::/127\n2001:db8::2/127\n2001:db8::4/127\n2001:db8::6/127\n"},
-		{Name: "C_custom_v6", Alias: "C", Text: "2001:db8::/126\n", NoSuppress: true}}})
-	got := p.Pass([]string{"A_v6", "C_custom_v6"}, nil).Canonical
-	for alias, want := range map[string][]string{"A_v6": {"2001:db8::", "2001:db8::2/127", "2001:db8::4/126"}, "C_v6": {"2001:db8::/126"}} {
-		if !slices.Equal(got[alias], want) {
-			t.Errorf("%s = %q, want %q", alias, got[alias], want)
 		}
 	}
 }

@@ -413,7 +413,7 @@ $section->addInput(new Form_Checkbox(
 	pfb_cfg_toggle_read($pconfig['enable_agg'] ?? NULL) === PfbToggle::On,
 	'on'
 ))->setHelp('Default: <strong>Off</strong><br />'
-		. 'Merge adjacent and overlapping networks of each IPv4 and IPv6 list into fewer, larger ones that cover exactly the same addresses.');
+		. 'Merge contiguous IPv4 CIDRs into larger blocks. IPv6 entries are not CIDR-aggregated.');
 
 $section->addInput(new Form_Checkbox(
 	'suppression',

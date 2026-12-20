@@ -190,12 +190,8 @@ type PassOut struct {
 }
 
 // Pass is one update pass. A feed in set takes the new text; a feed in changed is preprocessed and snapshotted. Then, in order:
-// the recompute per RecomputeMatrix and the legacy pMax pass, per alias the suppression, CIDR Aggregation of v6 and the
-// canonical set, the Uber union, and the closing pass.
-//
-// v4 is aggregated per feed, before the recompute; v6 after the suppression, so that each list blocks exactly what it blocks
-// without it. Merged first, a feed can stand in for a custom list that holds the whole of its halves, and the suppression, which
-// spares the custom list alone, then opens the address for both (issue #5130).
+// the recompute per RecomputeMatrix and the legacy pMax pass, per alias the suppression and the canonical set, the Uber union,
+// and the closing pass.
 func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 	cfg := p.cfg
 	rep := Reputation{Max: cfg.DMax, CC: cfg.CC, CCWhite: cfg.CCWhite, CCBlack: cfg.CCBlack, Geo: cfg.Geo}
@@ -269,7 +265,6 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 
 	// Suppression comes after the recompute, which rewrote every feed of the family from its pre-suppression snapshot.
 	suppressed := map[string][]string{} // by list name
-	merged := map[string]string{} // the aggregated v6 lists; the deny folder takes them after the closing pass
 	for _, family := range []Family{V4, V6} {
 		holes, ran := cfg.SuppV4, out.RanV4
 		if family == V6 {
@@ -296,10 +291,6 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 					text = fileOf(s.Members)
 					p.deny[f.Name], suppressed[f.Name] = text, s.Members
 				}
-			}
-			if cfg.Agg && family == V6 && text != "" && (touched[f.Alias] || ran) {
-				text = fileOf(Aggregate(V6, text))
-				merged[f.Name] = text
 			}
 			out.Canonical[key] = append(out.Canonical[key], text)
 		}
@@ -329,8 +320,6 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 		p.master = c.Master
 		out.Closing = &c.Sanity
 	}
-	// The closing pass compares the rows the masterfile holds, which the recompute wrote unmerged.
-	maps.Copy(p.deny, merged)
 	for _, f := range p.folder() {
 		out.Deny = append(out.Deny, List{f.Name, textRows(f.Text)})
 	}

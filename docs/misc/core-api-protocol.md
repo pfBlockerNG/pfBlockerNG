@@ -931,7 +931,7 @@ the write validation and the merge, and Core's schema (`go/pfb_core/settings/pol
 | Field | Type, default | config.xml (PHP reader) |
 |---|---|---|
 | `dedup` | bool, `false` | ip `enable_dup` is `on`, any case (`$pfb['dup']`) |
-| `aggregate` | bool, `false` | ip `enable_agg` (`$pfb['agg']`): each IPv4 and IPv6 list is merged into the fewest networks that hold the same addresses (IPv6 since issue #5130) |
+| `aggregate` | bool, `false` | ip `enable_agg` (`$pfb['agg']`) |
 | `killStates` | bool, `false` | none: pfSense's adapter has no such field |
 | `max` | bool, `false` | Reputation `enable_rep` (`$pfb['rep']`) |
 | `maxLimit` | int 0 to 50 (0: none), `0` | Reputation `p24_max_var`: plain decimal digits 1 to 50 as typed, else 0 |
@@ -966,8 +966,9 @@ the write validation and the merge, and Core's schema (`go/pfb_core/settings/pol
   (blank, comment, invalid) is kept, a line whose entry went is dropped and each new entry is appended as a line; a reorder alone
   writes nothing. Kept lines are written back as the text-area sanitizer leaves them (control characters stripped, line ends
   normalized), as every page save stores them.
-- **Uber aggregates.** `aggregates` is the Outpost's answer: a write never stores it, and the next read answers config.xml
-  again (issue #4038). A token today's reader ignores (lower case, unknown, padded with a space) selects nothing. Parity
+- **Uber aggregates.** Core publishes each as the fewest networks that hold the addresses of its lists; with `aggregate` on,
+  IPv4 ones are merged within each list alone, not across lists (issue #5130). `aggregates` is the Outpost's answer: a write never stores it, and the next
+  read answers config.xml again (issue #4038). A token today's reader ignores (lower case, unknown, padded with a space) selects nothing. Parity
   fixture: `tests/core/fixtures/settings_aggregate_types_parity.json`, frozen by `CoreSettingsAggregateTypesParityTest`;
   `go/pfb_core/settings/aggregate_types_parity_test.go` runs Core against it.
 - **Core refuses what it reads.** A limit outside 0 to 50, an action outside its tokens, a country code or ET category outside

@@ -1197,13 +1197,10 @@ keeps its last one; such a failure counts toward the daily retry cap, which can 
 group's parse skips the `!` rows: its set holds the whole /24. An Update removes only the lists the last one wrote: any other file
 of the folder, as ET IQRisk's `pfB_Match_ET_v4.txt` or one moved there by the upgrade from 4.0, stays.
 
-**CIDR Aggregation (issue #5130).** IPv4 and IPv6 lists are merged into the fewest networks that hold the same addresses
-(`ipset.Aggregate`), IPv4 in the per-feed stage before the recompute, IPv6 after the suppression. Merged first, a feed with both
-halves of a network would stand in for a custom list that holds it whole, and the suppression, which spares only the custom list,
-would open the suppressed address for both. Merged last, each IPv6 list blocks exactly what it blocks with the setting off. The
-closing check compares the IPv6 rows as they were before they were merged. The combined aliases are merged across
-feeds with the setting off, and for IPv6 with it on too; an IPv4 one is then the union of the merged feeds. An IPv6 row that is
-no network, or whose network starts at `::`, is merged with nothing: the publication leaves it out with a `member_refused` issue.
+**Aggregated aliases (issue #5130).** `ipset.Union` merges the lists of a class into the fewest networks that hold the same
+addresses (`ipset.Aggregate`), both families, with CIDR Aggregation on or off; an IPv4 union with it on is the plain union of
+lists that were each merged already. An IPv6 row that is no network, or whose network starts at `::`, is merged with nothing: the
+publication leaves it out with a `member_refused` issue, and a network merged with it would be lost too.
 
 ---
 

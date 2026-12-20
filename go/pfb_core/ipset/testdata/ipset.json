@@ -17957,7 +17957,7 @@
   },
   {
    "id": "pipe_agg_on_v6_feed_untouched",
-   "description": "CIDR Aggregation on, dedup and reputation off: the IPv4 feed is preprocessed; the IPv6 feed has nothing to merge, so it keeps its rows (#5130).",
+   "description": "CIDR Aggregation on, dedup and reputation off: only the IPv4 feed is preprocessed; the IPv6 feed's parsed text is its deny file.",
    "op": "pipeline",
    "family": "v4",
    "input": {

@@ -168,9 +168,8 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	// the one after a loss build every member. Today's pass waits for a feed change or a Force Reload after a policy change.
 	settings := cfg.Settings
 	settings.Geo = nil
-	// "dnsblip-last" names pMax's ownership order: a state saved under the order before issue #4564 is recomputed; so is one
-	// saved before CIDR Aggregation merged IPv6 (issue #5130), which "ipv6-merged" names
-	policyDigest := digestOf(fmt.Sprintf("dnsblip-last ipv6-merged %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
+	// "dnsblip-last" names pMax's ownership order: a state saved under the order before issue #4564 is recomputed
+	policyDigest := digestOf(fmt.Sprintf("dnsblip-last %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
 	// the last case: "Without the country database" in docs/misc/architecture-notes.md
 	if !slices.Equal(order, st.Order) || policyDigest != st.Policy ||
 		s.Geo != nil && !st.Geo && !in.HoldGeoRecompute && (cfg.Rep || cfg.DRep) {
@@ -382,10 +381,9 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 				}
 				text = dnsblipClamped(text, kind, in.Settings["ingest"])
 			}
-			// DNSBLIP is aggregated here as a feed is: outside deny, where the pipeline does it. So is an IPv6 continent; an IPv4
-			// one is aggregated here in any class (the GeoIP block)
-			if agg && (g.ListClass != "deny" || kind == "ipv4" && !dnsblip) {
-				text = lines(ipset.Aggregate(ipset.Family(short(kind)), text))
+			// a continent is aggregated in any class (the GeoIP block), DNSBLIP as a feed is: outside deny
+			if agg && kind == "ipv4" && (!dnsblip || g.ListClass != "deny") {
+				text = lines(ipset.CIDRAggregate(text))
 			}
 			group := generatedGroup(g)
 			group.lists = []ipList{{name: g.Alias, text: text, geo: !dnsblip, changed: g.Changed, dnsblip: dnsblip}}
@@ -416,8 +414,8 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 					return nil, err
 				}
 				// Today's per-feed stage aggregates a list of another class than deny (cidr_aggregate).
-				if agg && g.class != "deny" {
-					text = lines(ipset.Aggregate(ipset.Family(short(kind)), text))
+				if agg && kind == "ipv4" && g.class != "deny" {
+					text = lines(ipset.CIDRAggregate(text))
 				}
 				l.text, l.changed = text, in.Changed[l.name]
 				g.lists = append(g.lists, l)
