@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -604,25 +605,29 @@ func TestRunStartsTheClockLanesAsTheMaintenanceSettingsDecide(t *testing.T) {
 // Scenario (#5091): the platform gives Core no --counters-cmd, as Andaru does. At the day change Core still clears and stamps its own
 // DNSBL statistics when they are due. It says that nothing cleared the firewall's IP counters, and leaves their stamp alone.
 func TestRunClearsItsOwnCountersWithoutACountersProgram(t *testing.T) {
-	const noProgram = "the day changed: clearip is due, but the platform gives Core no program that clears the IP counters"
+	const (
+		clears    = "the day changed: the counters lane clears cleardnsbl"
+		noProgram = "the day changed: clearip is due, but the platform gives Core no program that clears the IP counters"
+	)
 	for _, c := range []struct {
 		name    string
 		values  map[string]any
 		cleared bool
-		logs    map[string]bool // a line, and whether it is logged
+		logged  []string // the day change's lines
 	}{
-		{"the DNSBL counters are due", map[string]any{"clearDnsblCounters": "daily"}, true, map[string]bool{"the counters lane clears cleardnsbl": true, noProgram: false}},
-		{"the IP counters are due", map[string]any{"clearIpCounters": "daily"}, false, map[string]bool{"the counters lane clears": false, noProgram: true}},
-		{"both are due", map[string]any{"clearIpCounters": "daily", "clearDnsblCounters": "weekly"}, true, map[string]bool{"the counters lane clears cleardnsbl": true, noProgram: true}},
-		{"none is due", nil, false, map[string]bool{"no counter is due to clear": true, noProgram: false}},
+		{"the DNSBL counters are due", map[string]any{"clearDnsblCounters": "daily"}, true, []string{clears}},
+		{"the IP counters are due", map[string]any{"clearIpCounters": "daily"}, false, []string{noProgram}},
+		{"both are due", map[string]any{"clearIpCounters": "daily", "clearDnsblCounters": "weekly"}, true, []string{noProgram, clears}},
+		{"none is due", nil, false, []string{"the day changed: no counter is due to clear"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			oldNow, oldAfter := clockNow, clockAfter
 			t.Cleanup(func() { clockNow, clockAfter = oldNow, oldAfter })
 			clockNow = func() time.Time { return time.Date(2024, 3, 9, 23, 59, 30, 0, time.Local) } // a Saturday: the next boundary is Sunday
-			asked, boundary := make(chan struct{}, 2), make(chan time.Time, 1)
+			var asked atomic.Int32
+			boundary := make(chan time.Time, 1)
 			boundary <- time.Time{} // one boundary comes; the second wait shows that it was decided
-			clockAfter = func(time.Duration) <-chan time.Time { asked <- struct{}{}; return boundary }
+			clockAfter = func(time.Duration) <-chan time.Time { asked.Add(1); return boundary }
 
 			dir := scratchDir(t)
 			state, db := filepath.Join(dir, "state"), filepath.Join(dir, "db")
@@ -643,49 +648,77 @@ func TestRunClearsItsOwnCountersWithoutACountersProgram(t *testing.T) {
 			}
 
 			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			code := make(chan int, 1)
 			var stderr syncBuffer
 			go func() {
 				code <- run(ctx, []string{"--socket", filepath.Join(dir, "run", "api.sock"), "--state-dir", state, "--db-dir", db}, &stderr)
 			}()
-			ended := false
-			for range 2 {
-				select {
-				case <-asked:
-				case <-time.After(20 * time.Second):
-					t.Errorf("the clock did not decide the day change; stderr %s", stderr.String())
-				case got := <-code:
-					ended = true
-					t.Errorf("run = %d before the day change; stderr %s", got, stderr.String())
-				}
-				if t.Failed() {
-					break
-				}
-			}
+			within(t, "the clock to decide the day change", func() bool { return asked.Load() >= 2 })
 			cancel()
-			if !ended {
-				select {
-				case <-code:
-				case <-time.After(20 * time.Second):
-					t.Fatal("STUCK/ENVIRONMENT: run did not return after its context was cancelled")
+			select {
+			case got := <-code:
+				if got != 0 {
+					t.Errorf("run = %d, want 0; stderr %s", got, stderr.String())
 				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("STUCK/ENVIRONMENT: run did not return after its context was cancelled")
 			}
 
-			if got := statsDB(t, s.dnsbl, "SELECT sum(counter) FROM dnsbl"); (got == int64(0)) != c.cleared {
-				t.Errorf("DNSBL counters = %v after the day change, want them cleared: %t", got, c.cleared)
+			counters := int64(11)
+			if c.cleared {
+				counters = 0
 			}
-			if got := statsDB(t, s.resolver, "SELECT lastdnsblclear FROM lastclear"); (got != "Unknown") != c.cleared {
-				t.Errorf("lastdnsblclear = %v, want it stamped: %t", got, c.cleared)
+			if got := statsDB(t, s.dnsbl, "SELECT sum(counter) FROM dnsbl"); got != counters {
+				t.Errorf("DNSBL counters = %v after the day change, want %d", got, counters)
+			}
+			stamp, _ := statsDB(t, s.resolver, "SELECT lastdnsblclear FROM lastclear").(string)
+			if _, err := time.Parse(time.DateTime, stamp); (err == nil) != c.cleared || (!c.cleared && stamp != "Unknown") {
+				t.Errorf("lastdnsblclear = %q, want the time of the clear: %t, otherwise Unknown", stamp, c.cleared)
 			}
 			if got := statsDB(t, s.resolver, "SELECT lastipclear FROM lastclear"); got != "2026-11-30 00:00:00" {
 				t.Errorf("lastipclear = %v, want it unchanged: nothing cleared the IP counters", got)
 			}
-			for line, want := range c.logs {
-				if got := strings.Contains(stderr.String(), line); got != want {
-					t.Errorf("logged %q: %t, want %t; stderr %s", line, got, want, stderr.String())
+			var logged []string
+			for _, line := range lines(stderr.String()) {
+				if at := strings.Index(line, "the day changed: "); at >= 0 {
+					logged = append(logged, line[at:])
 				}
 			}
+			if !reflect.DeepEqual(logged, c.logged) {
+				t.Errorf("logged %q, want %q; stderr %s", logged, c.logged, stderr.String())
+			}
 		})
+	}
+}
+
+// Scenario (#5091): a counters program is still started with every verb due after Core's own half of them, as on pfSense; a Core with
+// neither a program nor statistics of its own does nothing.
+func TestTheDayChangeUsesTheCountersProgramWhenThereIsOne(t *testing.T) {
+	due := map[string]any{"clearIpCounters": "daily", "clearDnsblCounters": "daily"}
+	start := time.Date(2024, 3, 5, 23, 58, 30, 0, time.UTC) // the second of 3 boundaries is the day change
+	utc := func() *time.Location { return time.UTC }
+
+	st, _ := laneStoreOver(t, due)
+	rec := &logRecorder{}
+	out := filepath.Join(t.TempDir(), "out")
+	var own []string
+	counters := &lane{name: "counters", path: laneProgram(t, t.TempDir(), "prog", `echo "$*" >> `+out), logf: rec.logf,
+		own: func(verbs []string) { own = append(own, strings.Join(verbs, " ")) }}
+	drive(t, start, 3, utc, &lane{}, counters, newLaneSettings(st, rec.logf))
+	within(t, "the lane to be reaped", idle(counters))
+	if want := []string{"clearip cleardnsbl"}; !reflect.DeepEqual(own, want) || !reflect.DeepEqual(lines(readFile(t, out)), want) {
+		t.Errorf("Core's half ran with %q and the program with %q, want each once with %q", own, readFile(t, out), want)
+	}
+	if want := []string{"the day changed: the counters lane clears clearip cleardnsbl"}; !reflect.DeepEqual(rec.lines, want) {
+		t.Errorf("logged %q, want %q", rec.lines, want)
+	}
+
+	st, _ = laneStoreOver(t, due)
+	rec = &logRecorder{}
+	drive(t, start, 3, utc, &lane{}, &lane{name: "counters", logf: rec.logf}, newLaneSettings(st, rec.logf))
+	if len(rec.lines) != 0 {
+		t.Errorf("without a program or statistics Core logged %q, want nothing", rec.lines)
 	}
 }
 

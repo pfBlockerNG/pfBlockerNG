@@ -68,9 +68,9 @@
 //	--counters-cmd PATH optional program Core starts at the first minute boundary of each local calendar day (--zoneinfo's
 //	                    zone), after reading the settings again, with the verbs due as arguments: clearip, then cleardnsbl
 //	                    (each daily, or weekly on a Sunday), once Core, with --db-dir, tried to clear the DNS
-//	                    statistics of those verbs itself (#4449; a failed clear is logged); nothing due starts nothing. Without
-//	                    it Core clears the DNSBL statistics alone, and logs an IP clear that is due (#5091). The lanes are started and observed,
-//	                    never signalled: a run still alive skips the boundary, output is discarded, a failure is logged once
+//	                    statistics of those verbs itself (#4449; a failed clear is logged); nothing due starts nothing. Without it
+//	                    Core, with --db-dir, clears its DNSBL statistics alone and logs an IP clear that is due (#5091).
+//	                    The lanes are started and observed, never signalled: a run still alive skips the boundary, output is discarded, a failure is logged once
 //	                    per outage, and a Core stop leaves a running program alone
 //	--zoneinfo PATH     the host's time zone file (a TZif file): the scheduler reads the schedule in its zone, re-reading it at
 //	                    every evaluation, so a change of the host's zone applies without a restart. Without it, or when the file

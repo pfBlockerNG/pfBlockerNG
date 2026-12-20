@@ -78,9 +78,8 @@ func cadencesDue(prev, boundary time.Time, loc *time.Location) []string {
 
 // runClock, until ctx ends, starts metrics at each Unix minute boundary when ls (from memory, never reloaded per minute) says the
 // package is enabled and exports metrics, and counters at each boundary whose local date in zone() (nil func or result: the local
-// zone) is later than the previous boundary's, kept in memory only, with the counter verbs due, after reading ls again; a counters
-// lane without a program does only its own half of cleardnsbl. With
-// no usable ls values nothing starts. It logs each flip of the metrics lane between starting and skipping and each day change's
+// zone) is later than the previous boundary's, kept in memory only, with the counter verbs due, after reading ls again. Without
+// a counters program it clears only Core's own DNSBL statistics, and logs a clearip that is due. With no usable ls values nothing starts. It logs each flip of the metrics lane between starting and skipping and each day change's
 // counters decision, so an observer can wait for a decision instead of a margin. It never touches a running child.
 func runClock(ctx context.Context, now func() time.Time, after func(time.Duration) <-chan time.Time, zone func() *time.Location, metrics, counters *lane, ls *laneSettings) {
 	var prev time.Time
