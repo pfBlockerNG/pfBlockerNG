@@ -31,10 +31,13 @@ func (l *Log) Check(row Logged) Current {
 	_, category, et := strings.Cut(row.Feed, ":")
 	if et {
 		tables, feed = []*table{x.et}, category
-	} else if g, ok := x.groups[row.List]; ok { // first, as in find
-		tables = append(tables, g.table)
-	} else if ofContinent(row.List) {
-		tables = append(tables, x.country())
+	} else {
+		if g, ok := x.groups[row.List]; ok {
+			tables = append(tables, g.table)
+		}
+		if ofContinent(row.List) { // also an older group of that name, for which find goes on to the countries
+			tables = append(tables, x.country())
+		}
 	}
 	if slices.ContainsFunc(tables, func(t *table) bool { return t.has(feed, row.Entry) }) {
 		return Current{Listed: true}

@@ -172,6 +172,7 @@ func TestTheListsOfTheRulesGroupAreLookedInFirst(t *testing.T) {
 		{"a group without a list", firewall.Block, "pfB_Empty_v4", "192.0.2.1", "N2_v4", "192.0.2.1"},
 		{"a combined list", firewall.Block, "pfB_Deny_Aggregated_v4", "192.0.2.1", "N2_v4", "192.0.2.1"},
 		{"a group from before its name was reserved for a continent", firewall.Block, "pfB_Asia_v4", "192.0.2.40", "P1_v4", "192.0.2.40"},
+		{"none of that group's lists, but a country's", firewall.Block, "pfB_Asia_v4", "203.0.113.5", "GB_v4", "203.0.113.0/24"},
 		{"a continent", firewall.Block, "pfB_Europe_v4", "203.0.113.5", "GB_v4", "203.0.113.0/24"},
 		{"an ET IQRisk group's category", firewall.Block, "pfB_E_v4", "192.0.2.20", "ET_v4:ET_Bot", "192.0.2.20"},
 		{"an ET IQRisk group's address without a category", firewall.Block, "pfB_E_v4", "192.0.2.21", "ET_v4", "192.0.2.21"},
