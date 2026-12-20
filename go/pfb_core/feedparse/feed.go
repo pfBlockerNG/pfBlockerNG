@@ -7,7 +7,11 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // FailRecord is one parse-error record of a feed (pfb_parse_fail_log()): the line number, the line as the parser shows it
@@ -48,12 +52,43 @@ const NoProbe = -1
 
 // Reading is what a feed's lines with content gave the parser, before any rule takes an entry away (issue #5126).
 type Reading struct {
-	Unread int  // lines that are no comment and gave no entry
+	Unread int  // lines that gave no entry and are neither a comment nor a header
 	Valid  bool // an entry was read, kept or left out by Suppression or another setting
+	begun  bool // a line with content was read
 }
 
 // NoUsableEntry reports a feed that has content, of which the parser could read none.
 func (r Reading) NoUsableEntry() bool { return r.Unread > 0 && !r.Valid }
+
+// noEntry counts line, which gave no entry, as unread unless the parser knows what it is. A comment, a line without a letter or
+// digit and a header that opens the feed are no unread content; domains is whether a domain is an entry, and so no header's field.
+func (r *Reading) noEntry(line string, known, domains bool) {
+	line = pfbStrip(line)
+	if !isContentLine(line) || !strings.ContainsFunc(line, func(c rune) bool {
+		return unicode.IsLetter(c) || unicode.IsDigit(c) || c == utf8.RuneError // a byte of an unknown encoding
+	}) {
+		return
+	}
+	if !known && (r.begun || !isHeader(line, domains)) {
+		r.Unread++
+	}
+	r.begun = true
+}
+
+var headerFieldRE = regexp.MustCompile(`^[A-Za-z0-9_.-]*[A-Za-z][A-Za-z0-9_.-]*$`)
+
+// isHeader reports a line of two or more names between tabs or commas, each with quotes and blanks around it or without.
+func isHeader(line string, domains bool) bool {
+	sep := ","
+	if strings.Contains(line, "\t") {
+		sep = "\t"
+	}
+	fields := strings.Split(line, sep)
+	return len(fields) > 1 && !slices.ContainsFunc(fields, func(f string) bool {
+		f = strings.Trim(f, ` "'`)
+		return !headerFieldRE.MatchString(f) || domains && domainOK(f)
+	})
+}
 
 // IPFeed is what the IP loop keeps of one feed: the entry count, the failed lines, whether Suppression dropped valid IPv6
 // entries and the placeholder written instead of an empty result ("" for none).
@@ -98,12 +133,10 @@ func ParseIPFeed(r io.Reader, cfg IPConfig, ph string, content int, out io.Write
 		}
 		switch {
 		case feed.Valid:
-		case len(l.Entries) > 0 || l.Suppressed:
+		case len(l.Entries) > 0 || leftOutIP(line, cfg):
 			feed.Valid = true
-		case isContentLine(line) && !isBlankOrComment(line):
-			if feed.Valid = leftOutIP(line, cfg); !feed.Valid {
-				feed.Unread++
-			}
+		default:
+			feed.noEntry(line, false, false)
 		}
 		feed.Suppressed = feed.Suppressed || l.Suppressed
 		feed.ParseFail += l.ParseFail
@@ -135,8 +168,16 @@ func ParseIPFeed(r io.Reader, cfg IPConfig, ph string, content int, out io.Write
 	return feed, w.Flush()
 }
 
-// leftOutIP reports whether line, which gave no entry, holds one that Suppression or the list's family leaves out.
+// leftOutIP reports whether line, which gave no entry, holds one that Suppression or the list's family leaves out, or opens with
+// an address no list takes, such as the 0.0.0.0 of a feed that has nothing today. A comment holds none.
 func leftOutIP(line string, cfg IPConfig) bool {
+	stripped := pfbStrip(line)
+	if !isContentLine(stripped) {
+		return false
+	}
+	if tokens := strings.Fields(stripped); len(tokens) > 0 && (validateIPv4(tokens[0]) || validateIPv6(tokens[0])) {
+		return true
+	}
 	cfg.Suppression = false
 	for _, cfg.VType = range []string{"_v4", "_v6"} {
 		if len(ParseIPLine(line, cfg).Entries) > 0 {
@@ -301,13 +342,10 @@ func ParseDNSBLFeed(r io.Reader, cfg DNSBLConfig, out io.Writer, sink Sink) (DNS
 			feed.Stopped = true
 			return errFeedEnd
 		}
-		switch {
-		case l.Unread:
-			if isContentLine(stripBOM(line)) {
-				feed.Unread++
-			}
-		case l.Address || len(l.Rows) > 0:
+		if l.Address || len(l.Rows) > 0 && !l.Unread {
 			feed.Valid = true
+		} else {
+			feed.noEntry(line, !l.Unread, true)
 		}
 		for _, f := range l.Fail {
 			sink.fail(FailRecord{LineNo: lineNo, Line: f, Raw: rawLine(line)})

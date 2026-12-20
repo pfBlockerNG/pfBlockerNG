@@ -136,7 +136,9 @@
       "source": "not an address\n",
       "pre": null,
       "post": null,
-      "expect": {"outcome": "failed", "stage": "parse", "postFailed": false, "entries": ["198.51.100.1"], "placeholder": "", "orig": "198.51.100.1\n"}
+      "expect": {"outcome": "failed", "stage": "parse", "postFailed": false, "entries": ["198.51.100.1"], "placeholder": "", "orig": "198.51.100.1\n"},
+      "old_expect": {"outcome": "empty", "stage": "", "orig": "not an address\n"},
+      "departure": "Issue #5126: a download with content of which the parser reads no entry is a failure of its parse, and as for any other nothing of the run is published. The retired block kept the last list without saying so, and the new download."
     },
     {
       "id": "ip_empty_placeholder",
@@ -246,7 +248,9 @@
       "source": "not an address\n",
       "pre": null,
       "post": "printf '# nothing listed\\n' > \"$1\"; exit 1",
-      "expect": {"outcome": "failed", "stage": "parse", "postFailed": false, "entries": ["198.51.100.1"], "placeholder": "", "orig": "198.51.100.1\n"}
+      "expect": {"outcome": "failed", "stage": "parse", "postFailed": true, "entries": ["198.51.100.1"], "placeholder": "", "orig": "198.51.100.1\n"},
+      "old_expect": {"outcome": "empty", "stage": "", "orig": "not an address\n"},
+      "departure": "Issue #5126: a download with content of which the parser reads no entry is a failure of its parse, and as for any other nothing of the run is published. The retired block kept the last list without saying so, and the new download."
     },
     {
       "id": "dnsbl_success",

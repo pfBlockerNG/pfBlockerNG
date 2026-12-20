@@ -41,7 +41,7 @@ func TestAFeedWithoutAUsableEntryIsAnIssueOfTheUpdate(t *testing.T) {
 	}
 	issues := b.update(t, map[string]string{"One": "Rate limit exceeded\n", "Two": "ads.example\n"})
 	if len(issues) != 1 || issues[0].Resource != "feed/dnsbl:One" || issues[0].Stage != "parse" || issues[0].Code != "no_usable_entry" ||
-		!strings.Contains(issues[0].Message, "last list stays") {
+		!strings.Contains(issues[0].Message, "last list, if any, stays") {
 		t.Errorf("issues = %+v, want One's no_usable_entry, which says that its last list stays", issues)
 	}
 	if got := b.body(t, "One"); len(got) != 1 || got[0] != "ads.example" {

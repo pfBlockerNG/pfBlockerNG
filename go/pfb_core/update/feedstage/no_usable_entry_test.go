@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/digest"
 )
 
@@ -44,6 +45,8 @@ type entryCase struct {
 	pre, post         string // bodies of shell scripts
 	star              string // the body of a Starlark pre-script
 	suppression, ips  bool
+	mode              feedparse.ParseMode
+	postFailed        bool   // of a run that fails
 	disposition, list string // of a run that does not fail; list is checked when it is not ""
 }
 
@@ -53,7 +56,7 @@ var firstList = map[string]string{"ipv4": "93.184.216.1\n", "ipv6": "2606:4700::
 func runEntryCase(t *testing.T, tc entryCase) (result Result, before, after, log string) {
 	t.Helper()
 	stage, _, source := localStage(t)
-	stage.Config.Suppression, stage.Config.DNSBLIP = tc.suppression, tc.ips
+	stage.Config.Suppression, stage.Config.DNSBLIP, stage.Config.ParseMode = tc.suppression, tc.ips, tc.mode
 	feed := testFeed(tc.kind, "enabled", "auto", "file://"+source)
 	feed.Custom, feed.CustomText = tc.custom, firstList[tc.kind]
 	if tc.format == "geoip" {
@@ -129,6 +132,13 @@ func TestADownloadWithContentAndNoUsableEntryFails(t *testing.T) {
 		{name: "a sentence under comments", text: "# My list\n\n; updated daily\nService unavailable\n"},
 		{name: "a custom list of one word", custom: true, text: "nothing\n"},
 		{name: "a compressed sentence", text: zipped(t, strings.Repeat("This list has been discontinued\n", 4))},
+		{name: "a CSV header above rows no one reads", text: "\"first_seen\",\"target\"\n\"2026-01-01\",\"gone\"\n"},
+		{name: "a sentence above a CSV header", text: "Service unavailable\nfirst_seen,target\n"},
+		{name: "fields that are no header", text: "Service unavailable, sorry\n"},
+		{name: "JSON without an entry", text: "{\"prefixes\": []}\n"},
+		{name: "a script of other letters", text: "サービス停止中\n"},
+		{name: "words in an unknown encoding", pre: "printf '\\304\\372\\272\\303\\n' > \"$1\"\n", text: webPage},
+		{name: "a line over the limit", text: strings.Repeat("nothing ", 1<<18) + "\n"},
 		{name: "a web page its script leaves as it is", pre: "exit 0\n", text: webPage},
 	}
 	var all []entryCase
@@ -146,15 +156,21 @@ func TestADownloadWithContentAndNoUsableEntryFails(t *testing.T) {
 		entryCase{name: "a changed format: a known CSV with other columns", kind: "dnsbl",
 			text: "domain, category, score\n1,ads.example,malware,127\n2,bad.example,malware,127\n"},
 		entryCase{name: "Adblock rules Core does not support only", kind: "dnsbl", text: "[Adblock Plus 2.0]\n! Title: paths\n-banner-ads.\n/ads/banner.gif?\n"},
+		entryCase{name: "a known CSV header above another header", kind: "dnsbl", text: "domain, category, score\nname,kind\n"},
+		entryCase{name: "names in fields of which none is a header", kind: "dnsbl", text: "ads.example,bad.example\n"},
+		entryCase{name: "a word the failure log skips", kind: "dnsbl", mode: feedparse.ParseLenient, text: "status : down\n"},
+		entryCase{name: "a zero", kind: "dnsbl", text: "0\n"},
+		entryCase{name: "a post-script that fails and takes the way back", kind: "ipv4", post: ": > \"$1\"\nrm -f \"$1.post\"\nexit 1\n", text: webPage, postFailed: true},
 		entryCase{name: "a post-script that leaves its copy", kind: "ipv4", post: "exit 0\n", text: webPage},
+		entryCase{name: "a comment that names a private address", kind: "ipv4", suppression: true, text: "; 10.0.0.1\nwhat is this\n"},
 		entryCase{name: "a script that writes a sentence", kind: "ipv4", pre: "echo 'nothing found' > \"$1\"\n", text: "198.51.100.7\n"},
 	)
 	for _, tc := range all {
 		t.Run(tc.kind+"/"+tc.name, func(t *testing.T) {
 			t.Parallel()
 			r, before, after, log := runEntryCase(t, tc)
-			if r.Disposition != "failed" || r.Stage != "parse" || r.Reason != "no_usable_entry" {
-				t.Errorf("the run = %+v, want failed at parse with no_usable_entry", r)
+			if r.Disposition != "failed" || r.Stage != "parse" || r.Reason != "no_usable_entry" || r.PostScriptFailed != tc.postFailed {
+				t.Errorf("the run = %+v, want failed at parse with no_usable_entry, the post-script failed %t", r, tc.postFailed)
 			}
 			if after != before {
 				t.Errorf("the list = %q, want the last one %q", after, before)
@@ -173,6 +189,7 @@ func TestAListWithoutAnEntryForAReasonDoesNotFail(t *testing.T) {
 	t.Parallel()
 	const comments = "# a\n  # b\n! c\n// d\n; e\n\n \t\n"
 	const hosts = "127.0.0.1 localhost\n::1 ip6-localhost ip6-loopback\n255.255.255.255 broadcasthost\n"
+	const feodo = "################\n# Feodo Tracker #\n################\n\"first_seen_utc\",\"dst_ip\",\"dst_port\",\"c2_status\",\"last_online\",\"malware\"\n# END 0 entries\n"
 	all := []entryCase{
 		// Nothing in it.
 		{name: "only comments and blank lines", kind: "ipv4", text: comments, disposition: "changed"},
@@ -187,6 +204,20 @@ func TestAListWithoutAnEntryForAReasonDoesNotFail(t *testing.T) {
 		{name: "a CSV header", kind: "dnsbl", text: "domain, category, score\n", disposition: "empty"},
 		{name: "the hosts file's own names", kind: "dnsbl", text: hosts, disposition: "empty"},
 		{name: "a country without networks", kind: "ipv6", format: "geoip", text: "# Country: Antarctica (6697173)\n# ISO Code: AQ\n# Total Networks: 0\n", disposition: "changed"},
+		{name: "a comment over the line limit", kind: "ipv4", text: "# " + strings.Repeat("nothing ", 1<<18) + "\n", disposition: "changed"},
+		{name: "a comment over the line limit", kind: "dnsbl", text: "# " + strings.Repeat("nothing ", 1<<18) + "\n", disposition: "empty"},
+		{name: "a tab header with a field like a domain", kind: "ipv4", text: "dst.ip\tlast-seen\n", disposition: "empty"},
+		{name: "a comment in UTF-16", kind: "ipv4", text: "\xff\xfe#\x00 \x00x\x00\n\x00", disposition: "changed"},
+		{name: "a wide blank between form feeds", kind: "ipv4", pre: "printf '\\f\\302\\240\\f\\n' > \"$1\"\n", text: webPage, disposition: "empty"},
+		// The address that stands for nothing, and the other family's.
+		{name: "no address", kind: "ipv4", text: "0.0.0.0\n", disposition: "empty"},
+		{name: "no address", kind: "ipv6", text: "::\n", disposition: "changed"},
+		{name: "no address as /32", kind: "ipv4", text: "0.0.0.0/32\n", disposition: "empty"},
+		{name: "no address as /8, with a note", kind: "ipv4", text: "0.0.0.0/8 ; nothing today\n", disposition: "empty"},
+		{name: "no address as /0", kind: "ipv4", text: "0.0.0.0/0\n", disposition: "empty"},
+		{name: "no IPv6 address as /128", kind: "ipv4", text: "::/128\n", disposition: "empty"},
+		{name: "no IPv6 address", kind: "ipv4", text: "::\n", disposition: "empty"},
+		{name: "no IPv4 address", kind: "ipv6", text: "0.0.0.0\n", disposition: "empty"},
 		// A rule or a setting took every entry.
 		{name: "private addresses under Suppression", kind: "ipv4", suppression: true, text: "10.0.0.1\n192.168.0.0/16\n127.0.0.1\n", disposition: "empty"},
 		{name: "private ranges under Suppression", kind: "ipv4", suppression: true, text: "10.0.0.0-10.0.0.255\n", disposition: "empty"},
@@ -210,7 +241,18 @@ func TestAListWithoutAnEntryForAReasonDoesNotFail(t *testing.T) {
 		{name: "a script that reads the page", kind: "dnsbl", text: webPage, disposition: "changed", list: "[\"d\",\"bad.example\"]\n",
 			star: "def transform(text, family):\n    return [l[4:-5].replace(\"[.]\", \".\") for l in text.splitlines() if l.startswith(\"<li>bad\")]\n"},
 		{name: "one entry among lines no one reads", kind: "ipv4", text: "what is this\n198.51.100.7\nnor this\n", disposition: "changed", list: "198.51.100.7\n"},
+		{name: "one entry below a line no one reads", kind: "dnsbl", text: "what is this\nads.example\n", disposition: "changed", list: "[\"d\",\"ads.example\"]\n"},
+		{name: "one address below a line no one reads", kind: "dnsbl", text: "what is this\n198.51.100.7\n", disposition: "empty"},
+		{name: "one rule's address below a line no one reads", kind: "dnsbl", ips: true, text: "what is this\n||198.51.100.7^\n", disposition: "empty"},
 		{name: "Adblock exceptions only", kind: "dnsbl", text: "! exceptions\n@@||good.example^\n", disposition: "changed", list: "[\"a\",\"@@||good.example^\"]\n"},
+	}
+	for _, kind := range []string{"ipv4", "ipv6", "dnsbl"} {
+		all = append(all,
+			entryCase{name: "a quoted CSV header between comments", kind: kind, text: feodo, disposition: "empty"},
+			entryCase{name: "a tab header", kind: kind, text: "# x\nip\tlast-seen \n", disposition: "empty"},
+			entryCase{name: "an empty JSON list", kind: kind, text: "[]\n", disposition: "empty"},
+			entryCase{name: "a comment after a wide blank", kind: kind, text: "\u00a0# nothing today\n", disposition: "empty"},
+			entryCase{name: "a comment after a byte-order mark", kind: kind, pre: "printf '\\357\\273\\277; nothing\\n' > \"$1\"\n", text: webPage, disposition: "empty"})
 	}
 	for _, tc := range all {
 		t.Run(tc.kind+"/"+tc.name, func(t *testing.T) {
@@ -223,6 +265,20 @@ func TestAListWithoutAnEntryForAReasonDoesNotFail(t *testing.T) {
 				t.Errorf("the list = %q, want %q", after, tc.list)
 			}
 		})
+	}
+}
+
+// GIVEN a DNSBL feed of which strict parsing reads no line THEN the failure's text says how many the setting skipped, and is true
+// of a feed that never had a list.
+func TestAListThatStrictParsingSkipsNamesTheSetting(t *testing.T) {
+	t.Parallel()
+	stage, _, source := localStage(t)
+	writeFile(t, source, "http://a.example/x/y\nhttp://b.example/x/y\nnothing\n")
+	r := run(stage, testFeed("dnsbl", "enabled", "auto", "file://"+source), "none")
+	const want = "the list has 3 lines with content, and none is an entry Core can use (the Feed Line Parsing setting skipped 2 of them): " +
+		"the feed's last list, if any, stays"
+	if r.Reason != "no_usable_entry" || r.Detail != want {
+		t.Errorf("the run = %+v, want no_usable_entry with the text %q", r, want)
 	}
 }
 

@@ -2032,7 +2032,9 @@ an entry fails at `parse` with `no_usable_entry` (`feedparse.Reading`). It is ju
 leaves, so a script may turn a web page into a list. Comments, blank lines and a script that returns nothing are no
 content, and an entry that Suppression, DNSBL IP or the other address family leaves out still counts as read. Like any
 failed parse it publishes nothing of the run: the last list, download and validators stay, so the next Update asks for
-the list again. One entry is enough to pass, so a page that holds a bare address or domain is still taken as a list.
+the list again. A header line that opens the feed, a line without a letter or digit (`[]`) and an address that stands for
+nothing (`0.0.0.0`) are no failure; any other form of an empty list, such as `{"prefixes": []}` or a lone metadata line,
+is one, and needs a list script. One entry is enough to pass, so a page that holds a bare address or domain is still taken as a list.
 
 ## Change detection / content hashing (ADR-42)
 
