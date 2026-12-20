@@ -141,7 +141,7 @@ func TestTheListsOfTheRulesGroupAreLookedInFirst(t *testing.T) {
 		"match/generated/M1_v4.txt": {"192.0.2.30"},
 		"ET/ET_Bot.txt":             {"192.0.2.20"},
 		"cc/GB_v4.txt":              {"203.0.113.0/24"},
-		"ip_lists.groups": {`{"pfB_A_v4": ["deny/A1_v4", "deny/A2_v4"], "pfB_A_v6": ["deny/A1_v6"], "pfB_B_v4": ["deny/B1_v4"], "pfB_N_v4": ["native/N1_v4"],
+		"ip_lists.groups": {`{"pfB_A_v4": ["deny/A2_v4", "deny/A1_v4"], "pfB_A_v6": ["deny/A1_v6"], "pfB_B_v4": ["deny/B1_v4"], "pfB_N_v4": ["native/N1_v4"],
 			"pfB_M_v4": ["match/M1_v4"], "pfB_E_v4": ["deny/ET_v4"], "pfB_Gone_v4": ["deny/Gone_v4", "none/A1_v4", "A1_v4"], "pfB_Empty_v4": []}`},
 	})
 	l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: t.Logf}}
@@ -156,6 +156,7 @@ func TestTheListsOfTheRulesGroupAreLookedInFirst(t *testing.T) {
 		{"the address, in one of the group's lists", firewall.Block, "pfB_A_v4", "192.0.2.3", "A1_v4", "192.0.2.3"},
 		{"the group's network, not another's address", firewall.Block, "pfB_A_v4", "198.51.100.7", "A1_v4", "198.51.100.0/25"},
 		{"the group's network, not another's wider one", firewall.Block, "pfB_A_v4", "198.51.100.200", "A2_v4", "198.51.100.0/24"},
+		{"the group's network, not an earlier list's of another group", firewall.Block, "pfB_B_v4", "198.51.100.200", "B1_v4", "198.51.0.0/16"},
 		{"the first of the group's lists with a network", firewall.Block, "pfB_A_v4", "203.0.113.5", "A1_v4", "203.0.113.0/24"},
 		{"IPv6, the address", firewall.Block, "pfB_A_v6", "2001:db8::1", "A1_v6", "2001:db8::1"},
 		{"IPv6, the group's network", firewall.Block, "pfB_A_v6", "2001:db8:1::1", "A1_v6", "2001:db8:1::/48"},
