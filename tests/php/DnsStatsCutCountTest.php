@@ -72,7 +72,7 @@ final class DnsStatsCutCountTest extends TestCase
 	{
 		$summary = ['a.test' => 9, 'b.test' => 7, 'c.test' => 5, 'd.test' => 3, 'e.test' => 2];
 
-		$panel = $this->cutPanel('replydomain', ['', 'Domain', 'Names', FALSE, ''], $summary, 'max', 17472);
+		$panel = pfb_stats_panel('replydomain', ['', 'Domain', 'Names', FALSE, ''], $summary, 'max', [], 17472);
 
 		$this->assertStringContainsString('&emsp;[ 17472 ]&emsp;', $panel['html']);
 		$this->assertStringContainsString('Displaying the [ 5 ] most frequent of [ 17472 ] entries.', $panel['html']);
@@ -85,7 +85,7 @@ final class DnsStatsCutCountTest extends TestCase
 	{
 		$summary = ['a.test' => 9, 'b.test' => 7, 'c.test' => 5, 'd.test' => 3, 'e.test' => 2];
 
-		$html = $this->cutPanel('replydomain', ['', 'Domain', 'Names', FALSE, ''], $summary, '2', 17472)['html'];
+		$html = pfb_stats_panel('replydomain', ['', 'Domain', 'Names', FALSE, ''], $summary, '2', [], 17472)['html'];
 
 		$this->assertStringContainsString('&emsp;[ 17472 ]&emsp;', $html);
 		$this->assertStringContainsString('Displaying [ 2 ] entries.', $html);
@@ -98,43 +98,11 @@ final class DnsStatsCutCountTest extends TestCase
 		$definitions = ['replydomain' => ['', 'Domain', 'Names', FALSE, ''], 'replytype' => ['', 'Type', 'Types', FALSE, '']];
 		$summaries = ['replydomain' => ['a.test' => 2], 'replytype' => ['NXDOMAIN' => 2]];
 
-		$panels = $this->cutPanels($definitions, $summaries, 'max', ['replydomain' => 10005]);
+		$panels = pfb_stats_panels($definitions, $summaries, [], 'max', [], ['replydomain' => 10005]);
 
 		$this->assertStringContainsString('&emsp;[ 10005 ]&emsp;', $panels[0]['html']);
 		$this->assertStringContainsString('&emsp;[ 1 ]&emsp;', $panels[1]['html']);
 		$this->assertStringNotContainsString('most frequent of', $panels[1]['html']);
-	}
-
-	/**
-	 * The distinct count is an optional last argument (#5065). Until that parameter exists the call omits it, so a
-	 * missing count fails the assertion on the rendered panel.
-	 *
-	 * @param array{0:string,1:string,2:string,3:bool,4:string} $stype
-	 * @param array<string,int> $summary
-	 * @return array{html:string,pie:array<string,mixed>}
-	 */
-	private function cutPanel(string $stat_type, array $stype, array $summary, string $pfbmaxtable, int $distinct): array
-	{
-		$args = [$stat_type, $stype, $summary, $pfbmaxtable, []];
-		if ((new ReflectionFunction('pfb_stats_panel'))->getNumberOfParameters() >= 6) {
-			$args[] = $distinct;
-		}
-		return pfb_stats_panel(...$args);
-	}
-
-	/**
-	 * @param array<string,array{0:string,1:string,2:string,3:bool,4:string}> $definitions
-	 * @param array<string,array<string,int>> $summaries
-	 * @param array<string,int> $distinct
-	 * @return list<array{html:string,pie:array<string,mixed>}>
-	 */
-	private function cutPanels(array $definitions, array $summaries, string $pfbmaxtable, array $distinct): array
-	{
-		$args = [$definitions, $summaries, [], $pfbmaxtable, []];
-		if ((new ReflectionFunction('pfb_stats_panels'))->getNumberOfParameters() >= 6) {
-			$args[] = $distinct;
-		}
-		return pfb_stats_panels(...$args);
 	}
 
 	/**

@@ -14,7 +14,7 @@ import pfb_unbound
 from tests.test_pfb_unbound import make_qstate
 
 
-def test_upstream_callback_keeps_numeric_metric_type_and_csv_unknown(
+def test_upstream_callback_counts_unassigned_types_as_other_and_keeps_csv_unknown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "dnsbl.sqlite"
