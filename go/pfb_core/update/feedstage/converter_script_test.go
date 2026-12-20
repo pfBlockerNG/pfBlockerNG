@@ -1,6 +1,9 @@
 package feedstage
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,6 +77,37 @@ func TestAFeedThatNeedsNoConverterScriptIsParsed(t *testing.T) {
 				t.Errorf("the list = %q, want %q", after, tc.list)
 			}
 		})
+	}
+}
+
+// GIVEN an ISC threat list as the Feeds page stores it: the catalog's URL and the format Auto
+// WHEN it is downloaded, with the setting on
+// THEN its addresses are the list, and no line of the API's text is a parse error. The URL picks the parser's form here: a
+// local copy whose name has an extension takes the other one, which counts each record's header line.
+func TestAnISCThreatListHasNoParseError(t *testing.T) {
+	t.Parallel()
+	var text strings.Builder
+	text.WriteString("Array\n(\n")
+	for i := range 3 {
+		fmt.Fprintf(&text, "    [%d] => Array\n        (\n            [ipv4] => 93.184.218.%d\n            [date] => 2022-02-21\n"+
+			"            [lastseen] => 2026-12-20\n        )\n\n", i, i+1)
+	}
+	text.WriteString(")\n")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RequestURI() != "/api/threatlist/torexit?text" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(text.String()))
+	}))
+	defer server.Close()
+	stage := testStage(t)
+	stage.Config.ConverterScripts = true
+	var records strings.Builder
+	stage.ParseErrors = &records
+	r := run(stage, testFeed("ipv4", "enabled", "auto", server.URL+"/api/threatlist/torexit?text"), "none")
+	if r.Disposition != "changed" || r.Entries != 3 || r.ParseFailures != 0 || records.Len() != 0 {
+		t.Errorf("the run = %+v with the records %q, want 3 entries and no parse error", r, records.String())
 	}
 }
 
