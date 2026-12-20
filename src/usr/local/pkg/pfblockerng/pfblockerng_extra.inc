@@ -9771,7 +9771,53 @@ function pfb_ip_unlock_store_rows(string $path, ?int $root = NULL): array
 }
 
 /**
+ * TRUE when $table is a pfBlockerNG feed alias table: the package's 'pfB_' prefix and a urltable
+ * alias of that name in config.xml. The Alerts actions change only these tables, never another
+ * subsystem's, and never pfBlockerNG's own DNSBL VIP (host) or port aliases.
+ */
+function pfb_alerts_table_owned(string $table): bool
+{
+	return str_starts_with($table, PFB_MANAGED_FILTER_PFX) && pfb_alias_type($table) === 'urltable';
+}
+
+/**
+ * TRUE when $table is one of the Permit lists the Alerts page offers in $clists[$list_key], which the
+ * page builds from pfBlockerNG's own Permit rows ("pfB_<alias name>_v4" or "_v6"). A new or empty
+ * Permit group has no alias until an update pass registers one, and Whitelist from Alerts is how it
+ * gets its first entry, so Whitelist and its delete accept such a list. The other actions take their
+ * table from the alert row. The prefix keeps an offered list inside pfBlockerNG's namespace whatever
+ * builds the keys.
+ */
+function pfb_alerts_permit_table_offered(string $table, array $clists, string $list_key): bool
+{
+	return str_starts_with($table, PFB_MANAGED_FILTER_PFX) && isset($clists[$list_key][$table]['base64_idx']);
+}
+
+/** The message for a posted table that pfb_alerts_table_owned() refuses. */
+function pfb_alerts_table_refused_msg(string $table): string
+{
+	return "Table [ {$table} ] is not a pfBlockerNG alias table; nothing was changed.";
+}
+
+/**
+ * TRUE when the logged-in user has "User - Config: Deny Config Write", by the same test pfSense's
+ * write_config() applies. Unlock and Lock change a live table without a config write, so they check it.
+ */
+function pfb_alerts_user_config_readonly(): bool
+{
+	$name = $_SESSION['Username'] ?? '';
+	if ($name === '' || $name === 'admin') {
+		return FALSE;
+	}
+	$user = getUserEntry($name)['item'] ?? NULL;
+	return is_array($user) && userHasPrivilege($user, 'user-config-readonly');
+}
+
+/**
  * Apply an Alerts IP mutation after the page has filtered its inputs.
+ *
+ * Refuses a table that is not a pfBlockerNG feed alias for every action (Whitelist also takes a
+ * Permit list the page offers), and refuses Unlock and Lock for a user with "Deny Config Write".
  *
  * @return array{redirect: bool, savemsg: string}
  */
@@ -9780,6 +9826,13 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 	global $pfb;
 
 	$result = ['redirect' => TRUE, 'savemsg' => ''];
+
+	$offered = $action === 'ip_white'
+	    && pfb_alerts_permit_table_offered($table, $clists, 'ipwhitelist' . (strpos($table, '_v4') !== FALSE ? '4' : '6'));
+	if (!$offered && !pfb_alerts_table_owned($table)) {
+		$result['savemsg'] = pfb_alerts_table_refused_msg($table);
+		return $result;
+	}
 
 	if ($action === 'addsuppress') {
 		$is_v6  = strpos($ip, ':') !== FALSE;
@@ -9851,6 +9904,11 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		}
 		// issue #2670: durable suppress replaces the temporary unlock row
 		pfb_unlock('lock', 'ip', $ip_unlock, $ip, $table);
+		return $result;
+	}
+
+	if (($action === 'unlock' || $action === 'lock') && pfb_alerts_user_config_readonly()) {
+		$result['savemsg'] = "Your account has 'Deny Config Write': table [ {$table} ] was not changed.";
 		return $result;
 	}
 
