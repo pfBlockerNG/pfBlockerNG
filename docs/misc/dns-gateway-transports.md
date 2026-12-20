@@ -114,9 +114,9 @@ directory is a separate hardening and is not part of this change.
 
 | Transport | Flags (fields of Core's configuration) | Socket | TLS | Cap |
 |---|---|---|---|---|
-| DoT | `--dot-listen`, `--dot-listen-853` (repeatable), `--dot-port` (853) | TCP | 1.2+ | 128 connections, shared with plain TCP, checked at accept before the handshake; handshake 10 s; 32 queries in flight per connection, those above 4 within a budget of 256 shared with plain TCP (over it: the connection waits) |
-| DoH | `--doh-listen` (repeatable), `--doh-listen-443` (repeatable), `--doh-port` (4443), `--doh-trusted` (repeatable) | TCP, HTTP/1.1 and HTTP/2 (ALPN `h2`, `http/1.1`) | 1.2+ | 128 connections of their own, closed at accept; read-header 10 s, idle 30 s, 100 streams per connection; 512 queries in flight, shared with DoQ and apart from UDP's (over it: 503 with `Retry-After: 1`) |
-| DoQ | `--doq-listen`, `--doq-listen-853` (repeatable), `--doq-port` (853) | UDP, ALPN `doq` | 1.3 | 128 connections of their own, admitted before the handshake (the 129th, and an address the ACL denies, are refused with `CONNECTION_REFUSED`); 100 streams, idle `max(30 s, 2*timeout+grace)` (the query budget, so an in-flight query is not cut off) and no keepalive; receive window one message (65535 bytes) per stream and 100 messages per connection; 512 queries in flight, shared with DoH (over it: SERVFAIL on the stream) |
+| DoT | `--dot-listen`, `--dot-listen-853` (repeatable), `--dot-port` (853) | TCP | 1.2+ | 128 connections, shared with plain TCP, checked at accept before the handshake; handshake 10 s; 32 queries in flight per connection; 512 queries in flight, shared with plain TCP (over it: the query waits) |
+| DoH | `--doh-listen` (repeatable), `--doh-listen-443` (repeatable), `--doh-port` (4443), `--doh-trusted` (repeatable) | TCP, HTTP/1.1 and HTTP/2 (ALPN `h2`, `http/1.1`) | 1.2+ | 128 connections, shared with DoQ, closed at accept; read-header 10 s, idle 30 s, 32 streams per connection; 512 queries in flight, shared with DoQ and apart from UDP's (over it: the query waits) |
+| DoQ | `--doq-listen`, `--doq-listen-853` (repeatable), `--doq-port` (853) | UDP, ALPN `doq` | 1.3 | 128 connections, shared with DoH, admitted before the handshake (the 129th, and an address the ACL denies, are refused with `CONNECTION_REFUSED`); 32 streams, idle `max(30 s, 2*timeout+grace)` (the query budget, so an in-flight query is not cut off) and no keepalive; receive window one message (65535 bytes) per stream and 32 messages per connection; 512 queries in flight, shared with DoH (over it: the query waits) |
 
 A listener that cannot be bound is logged and skipped. Every start logs `starting pid <pid>` first (before any bind error), so
 that a reader of the log finds where a start begins; then, before `ready upstream`, the readiness lines in the order udp+tcp,
@@ -137,24 +137,65 @@ DoH and DoQ ports are their own, so nothing collides with the plain DNS listener
 
 ## Fairness: what one address may hold
 
-The caps in the table are global. On top of them one client address may hold at most half of each shared budget, so that
-one host cannot fill it: 256 of the 512 UDP queries in flight, 256 of the 512 DoH and DoQ queries in flight (one share for
-both transports together), 128 of the 256 TCP and DoT queries above their connection's own 4, 64 of the 128 TCP and DoT
-connections (plain TCP and DoT count together in both), 64 of the 128 DoH connections and 64 of the 128 DoQ connections. The share is counted per full address, never per prefix: a pfSense LAN is
-normally one /64, and prefix keying would make every IPv6 host on it share one share. For DoH behind a trusted front end the
+The caps in the table are global. On top of them one client address may hold at most half of a budget that refuses, so
+that one host cannot fill it: 256 of the 512 UDP queries in flight, 64 of the 128 TCP and DoT connections (plain TCP and
+DoT count together) and 64 of the 128 DoH and DoQ connections (DoH and DoQ count together). The query budgets of TCP,
+DoT, DoH and DoQ have no share: a query over them waits instead of being refused (see "Waiting for a slot"), and an
+address already holds at most 64 connections of 32 queries each. The share is counted per full address, never per
+prefix: a pfSense LAN is normally one /64, and prefix keying would make every IPv6 host on it share one share. For DoH behind a trusted front end the
 address of a query is the client the front end names, not the front end; the front end's own connections, which carry many
 clients, hold no connection share (a peer in `--doh-trusted` is exempt, an address that is not in it is not, whatever
 header it sends). DoQ has no front end: its client is the QUIC peer, so it has no exemption.
 
-A query over its address's share is refused as one over the global cap is (UDP: dropped; DoH: 503 with `Retry-After: 1`;
-DoQ: SERVFAIL on the stream; TCP and DoT: not refused, the connection waits, see below); a connection over it is refused
-as one over the global cap is (TCP, DoT and DoH: closed at accept; DoQ: `CONNECTION_REFUSED` before the handshake). Nothing already accepted is ever evicted to
-make room: a newcomer is refused, queries that were accepted are answered. The first refusal of a burst is logged
+A UDP query over its address's share is dropped, as one over the global cap is; a connection over its address's share is
+refused as one over the global cap is (TCP, DoT and DoH: closed at accept; DoQ: `CONNECTION_REFUSED` before the
+handshake). Nothing already accepted is ever evicted to make room: a newcomer is refused, queries that were accepted are answered. The first refusal of a burst is logged
 (`client address limit of N <what> reached`, without the address) and the log re-arms once nothing is held.
 
 Known limit: a client that rotates its source address (many /128s of one /64, spoofed UDP sources) is held to the global
 cap only, because each address has a share of its own; the cap then bounds the gateway, and since nothing is evicted the
-others' accepted queries are not displaced, but new ones from everyone are refused until the flood drains.
+others' accepted queries are not displaced, but new ones from everyone are refused (UDP, new connections) or wait
+(queries on accepted connections) until the flood drains.
+
+## Waiting for a slot
+
+TCP, DoT, DoH and DoQ queries that find their transport's budget of 512 in flight used up wait for a slot; UDP queries
+are dropped, because a UDP client retries on its own and a dropped datagram costs nothing. TCP and DoT share one budget
+of 512, DoH and DoQ another. Nothing in RFC 7766, 7858, 8484 or 9250 asks a server to refuse a query it cannot run yet;
+Knot Resolver, BIND and PowerDNS Recursor stop reading a connection at their limit, which is waiting by another name.
+
+A query waits within its own whole-query limit (`2*timeout+grace`, 11 s by default), and the wait counts against it:
+a query that waited 4 s has 7 s left to be decided and forwarded. One that is still waiting when its limit ends gets a
+SERVFAIL (TCP, DoT, DoQ) or 503 with `Retry-After: 1` (DoH; RFC 8484 4.2.1 has a client treat a non-2xx status like any
+HTTP client, so an overloaded gateway is not a SERVFAIL body). A query whose client goes away while it waits stops
+waiting at once; it held no slot. The first wait of a burst is logged (`512 <what> in flight: new ones wait for a
+slot`) and the log re-arms once nothing is in flight.
+
+The stream and pipelining limits per connection stay: they bound what one connection can make the gateway read and
+hold, while the budget bounds what all of them run at once.
+
+## Memory
+
+The limits aim at about 1 GB for queries in flight in the worst case, below CoreDNS's defaults (DoH 250 streams, DoQ
+256 streams, 200 connections, quic-go's 6 MB stream and 15 MB connection windows).
+
+Measured on Linux loopback (Go 1.27.5), 64 queries held at the decider, client side included, bytes per query:
+
+| Query size | TCP | DoT | DoH | DoQ |
+|---|---|---|---|---|
+| 64 bytes | 9,600 | 25,728 | 71,552 | 16,640 |
+| 65,000 bytes | 74,496 | 78,848 | 162,560 | 88,960 |
+
+A running query costs about 230 to 290 KB at worst once its reply and the upstream buffer are added. A TCP or DoT
+connection waits for a slot before it reads its next query, so it holds at most one waiting query and leaves the rest
+unread in the kernel: the 128 connections hold 512 running queries (about 0.15 GB) and 128 waiting ones (about 0.01 GB).
+A DoH or DoQ stream is read before it waits, so a waiting query holds what its transport read, about 100 to 160 KB at
+worst: the 128 connections at 32 streams each hold 512 running (about 0.15 GB) and up to 3,584 waiting (about 0.36 to
+0.58 GB). Both pools full together come to about 0.7 to 0.9 GB.
+
+HTTP/2 recommends a stream limit of at least 100 (RFC 9113 6.5.2, "so as to not unnecessarily limit parallelism"). DoH
+takes 32 instead, as DoT and DoQ do, so that the three transports hold the same and the memory bound above holds; a
+client that needs more opens another connection.
 
 ## TCP and DoT connections
 
@@ -163,11 +204,9 @@ answer out of order). Each is decided and forwarded on its own and its reply is 
 can come in another order than the queries. At 32 the connection is not read until one query is answered: TCP's flow
 control pushes back, and nothing already accepted is dropped.
 
-4 of the 32 are the connection's own. The ones above them come out of a budget of 256 that all TCP and DoT connections
-share, so that 128 connections hold at most 128 * 4 + 256 = 768 queries in flight and not 4096. When the budget, or the
-client address's share of it, is used up, a connection that has 4 queries in flight waits until one of its own is
-answered. Nothing is refused and nothing is logged. A client that sends everything on one connection, as a DoT stub
-resolver does, therefore needs 32 slow names at once, not 4, to hold up its other queries (issue #5174).
+Each query also takes a slot of the 512 that all TCP and DoT connections share; over it, the query waits (see "Waiting
+for a slot"). A client that sends everything on one connection, as a DoT stub resolver does, therefore needs 32 slow
+names at once, not 4, to hold up its other queries (issue #5174).
 
 Unbound is asked over UDP first, as for a DoH or DoQ client: a PROXYv2 header for UDP naming the client, one datagram
 exchange. Unbound counts every TCP connection against its few TCP slots (`incoming-num-tcp`, 10 per thread by default
@@ -299,8 +338,9 @@ same directory.
   parsed. A path that moves onto a denied address is judged the same way. A stream already being read when the deny
   arrives is judged when its read ends, which the read deadline bounds (the shorter of `--timeout` and the handshake
   budget). A decider DROP cancels only its stream, with the same code.
-- Over the 512 queries in flight that DoQ shares with DoH, a stream is answered with a SERVFAIL (Message ID 0) built by
-  the gateway, without asking the decider or Unbound; one log line per flood. DoQ has no status code to use instead.
+- Over the 512 queries in flight that DoQ shares with DoH, a stream waits for a slot (see "Waiting for a slot"); one
+  still waiting at its whole-query limit is answered with a SERVFAIL (Message ID 0) built by the gateway, without asking
+  the decider or Unbound. DoQ has no status code to use instead.
 - A query is resolved on a context that ends with its connection or its stream (the client's STOP_SENDING), so a
   connection that drops, or a stream the client abandons, while the query waits for the decider or
   Unbound frees its in-flight slot at once instead of holding it for the whole wait.
@@ -314,10 +354,10 @@ a response. Answers are 200 `application/dns-message` with `Cache-Control: max-a
 it: it says that a server that "customizes a response based on the client's identity" "would not want to allow global
 reuse of that response" and names a `max-age` of 0 as one way; the DNSBL answer does depend on the client.
 ACL deny, and a decider DROP, abort the request (the client sees a reset). A reply with TC set by Unbound's UDP
-answer is asked for again over TCP. Over the 512 queries in flight that DoH shares with DoQ, a request gets 503 with
-`Retry-After: 1` and one log line per flood. RFC 8484 4.2.1 has 2xx for any valid DNS response, SERVFAIL included, and
-has a client treat other statuses like any HTTP client (retry later, or ask another server); an overloaded gateway is
-that second case, so it is not a SERVFAIL body.
+answer is asked for again over TCP. Over the 512 queries in flight that DoH shares with DoQ, a request waits for a
+slot (see "Waiting for a slot"); one still waiting at its whole-query limit gets 503 with `Retry-After: 1`. RFC 8484
+4.2.1 has 2xx for any valid DNS response, SERVFAIL included, and has a client treat other statuses like any HTTP client
+(retry later, or ask another server); an overloaded gateway is that second case, so it is not a SERVFAIL body.
 
 ## Front ends: what HAProxy can do (verified against the HAProxy 3.4.7 manual, 2026-10-17)
 

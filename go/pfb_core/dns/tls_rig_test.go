@@ -20,9 +20,9 @@ import (
 
 // Numbers from RFC 9250 section 4.3, written out so no test trusts the constants of the code under test.
 const (
-	rfcDoQProtocolError     = 0x2
-	rfcDoQRequestCancelled  = 0x3
-	rfcMaxIncomingDoQStream = 100
+	rfcDoQProtocolError    = 0x2
+	rfcDoQRequestCancelled = 0x3
+	wantDoQStreams         = 32 // a literal: the stream cap the gateway advertises, not an RFC value
 )
 
 // autoForward plays a decider that forwards every query to Unbound unchanged and answers the client with Unbound's

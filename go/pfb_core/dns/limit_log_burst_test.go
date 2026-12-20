@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/netip"
@@ -57,24 +58,24 @@ func TestAConnectionBurstInsideTheFloorIsLoggedOnceTheFloorHasPassed(t *testing.
 	g := newGateway(nil, nil, nil, time.Second, logs.logf)
 	clock := newStepClock()
 	g.now = clock.read
-	lines := func() int { return strings.Count(logs.joined(), "DoH client limit") }
+	lines := func() int { return strings.Count(logs.joined(), "DoH and DoQ client limit") }
 	fill := func(what string) {
 		t.Helper()
-		for i := range maxDoHConns {
-			if !g.dohConns.take(g.logf) {
-				t.Fatalf("%s: connection %d of %d was refused", what, i+1, maxDoHConns)
+		for i := range maxMuxConns {
+			if !g.muxConns.take(g.logf) {
+				t.Fatalf("%s: connection %d of %d was refused", what, i+1, maxMuxConns)
 			}
 		}
 	}
 	refuse := func(what string) {
 		t.Helper()
-		if g.dohConns.take(g.logf) {
+		if g.muxConns.take(g.logf) {
 			t.Fatalf("%s: a connection over the limit was granted", what)
 		}
 	}
 	drain := func() {
-		for range maxDoHConns {
-			g.dohConns.release()
+		for range maxMuxConns {
+			g.muxConns.release()
 		}
 	}
 	fill("burst A")
@@ -131,6 +132,8 @@ func TestATCPBurstInsideTheFloorIsLoggedOnceTheFloorHasPassed(t *testing.T) {
 
 func TestADoHAndDoQQueryBurstInsideTheFloorIsLoggedOnceTheFloorHasPassed(t *testing.T) {
 	clock := newStepClock()
+	ended, end := context.WithCancel(context.Background()) // a query over the full budget waits: one whose context has ended is refused at once
+	end()
 	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap, beforeServe: func(g *gateway) { g.now = clock.read }})
 	gates := map[byte]chan struct{}{'a': make(chan struct{}), 'b': make(chan struct{})} // first letter of a burst's names
 	r.autoAnswer(func(q decidedQuery) []byte {
@@ -160,7 +163,7 @@ func TestADoHAndDoQQueryBurstInsideTheFloorIsLoggedOnceTheFloorHasPassed(t *test
 	}
 	refuse := func(what string) {
 		t.Helper()
-		if reply, ok := r.g.resolveShared(r.g.ctx, client, netip.Addr{}, clientDoH, buildQuery(t, 1, "over.example.", true), noForward(t)); ok || reply != nil {
+		if reply, ok := r.g.resolveShared(ended, client, netip.Addr{}, clientDoH, buildQuery(t, 1, "over.example.", true), noForward(t)); ok || reply != nil {
 			t.Fatalf("%s: a query over the cap got ok=%v, want it refused", what, ok)
 		}
 	}

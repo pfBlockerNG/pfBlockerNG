@@ -235,12 +235,12 @@ func TestDoQConcurrentStreamsEachGetTheirOwnAnswer(t *testing.T) {
 	}
 }
 
-// Hostile: 100 streams in flight are served; the 101st is refused by the stream limit the server advertises.
+// Hostile: 32 half-sent streams are held; the 33rd is refused by the stream limit the server advertises.
 func TestDoQStreamLimitIsHonoured(t *testing.T) {
 	r, m, addr := newDoQRig(t, rigConfig{})
 	r.autoAnswer(echoAnswer)
 	c := dialDoQ(t, addr, m, clientAllowed)
-	for range rfcMaxIncomingDoQStream {
+	for range wantDoQStreams {
 		s, err := c.conn.OpenStream()
 		if err != nil {
 			t.Fatalf("stream within the limit: %v", err)
@@ -250,7 +250,7 @@ func TestDoQStreamLimitIsHonoured(t *testing.T) {
 	_, err := c.conn.OpenStream()
 	var limit *quic.StreamLimitReachedError
 	if !errors.As(err, &limit) {
-		t.Fatalf("the %dst stream: got %v, want the stream limit error", rfcMaxIncomingDoQStream+1, err)
+		t.Fatalf("stream %d: got %v, want the stream limit error", wantDoQStreams+1, err)
 	}
 }
 
@@ -283,14 +283,14 @@ func TestDoQRefusesAnotherALPN(t *testing.T) {
 func TestDoQConnectionsOverTheCapAreRefusedBeforeTheHandshake(t *testing.T) {
 	r, m, addr := newDoQRig(t, rigConfig{perAddr: noAddrCap})
 	r.autoAnswer(echoAnswer)
-	conns := make([]*doqClient, 0, maxDoQConns)
-	for range maxDoQConns {
+	conns := make([]*doqClient, 0, maxMuxConns)
+	for range maxMuxConns {
 		conns = append(conns, dialDoQ(t, addr, m, ""))
 	}
 	for range 2 {
 		requireDoQRefusedBeforeTheHandshake(t, addr, m, "")
 	}
-	if n := strings.Count(r.logs.joined(), "DoQ client limit"); n != 1 {
+	if n := strings.Count(r.logs.joined(), "DoH and DoQ client limit"); n != 1 {
 		t.Fatalf("two connections turned away in one burst must log once, got %d lines: %s", n, r.logs.joined())
 	}
 	conns[3].query(doqQuery(t, "inside.example.")) // a connection inside the cap is untouched
@@ -299,12 +299,12 @@ func TestDoQConnectionsOverTheCapAreRefusedBeforeTheHandshake(t *testing.T) {
 	// it cannot take the slot freed next
 	requireDoQRefusedBeforeTheHandshake(t, addr, m, clientDenied)
 	_ = conns[7].conn.CloseWithError(0, "")
-	eventually(t, "the closed connection's slot to be freed", func() bool { return r.g.doqConns.n.Load() == maxDoQConns-1 })
+	eventually(t, "the closed connection's slot to be freed", func() bool { return r.g.muxConns.n.Load() == maxMuxConns-1 })
 	dialDoQ(t, addr, m, "").query(doqQuery(t, "after.example."))
 	for _, c := range conns {
 		_ = c.conn.CloseWithError(0, "")
 	}
-	eventually(t, "every connection to drain", func() bool { return r.g.doqConns.n.Load() <= 1 })
+	eventually(t, "every connection to drain", func() bool { return r.g.muxConns.n.Load() <= 1 })
 }
 
 // Stopping the gateway closes the DoQ connections.
@@ -379,7 +379,7 @@ func requireDeniedConnClosed(t *testing.T, r *rig, c *doqClient) {
 	}
 	requireConnClosed(t, c.conn, rfcDoQRequestCancelled)
 	eventually(t, "the closed connection to free its admission slot", func() bool {
-		return r.g.doqConns.n.Load() == 0 && doqHeld(r.g, clientAllowed) == 0
+		return r.g.muxConns.n.Load() == 0 && doqHeld(r.g, clientAllowed) == 0
 	})
 	r.requireNoOtherQuery()
 }

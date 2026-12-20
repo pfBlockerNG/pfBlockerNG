@@ -1,20 +1,11 @@
 package dns
 
 import (
-	"bytes"
-	"context"
 	"crypto/tls"
-	"errors"
-	"fmt"
-	"io"
 	"net"
-	"net/http"
 	"net/netip"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
-	"time"
 )
 
 // One address cannot take the whole of a shared budget: a newcomer over its share is refused, nothing already accepted
@@ -177,161 +168,6 @@ func TestOneAddressCannotHoldMoreThanItsShareOfDoTConnections(t *testing.T) {
 	}
 }
 
-// DoH and DoQ queries share one budget, and an address's share of it is the same for both: queries it holds on either
-// count together. This goes straight to resolveShared, which both call. Two IPv6 addresses of one /64 have a share each.
-func TestOneAddressCannotHoldMoreThanItsShareOfTheDoHAndDoQBudget(t *testing.T) {
-	r := newRig(t, rigConfig{acl: aclMixed})
-	hold, held := make(chan struct{}), make(chan string, 2*maxMuxInflight)
-	r.autoAnswer(func(q decidedQuery) []byte {
-		held <- q.ip
-		<-hold
-		return echoAnswer(q)
-	})
-	noForward := func(context.Context, []byte) []byte { t.Error("nothing is forwarded"); return nil }
-	a, b := netip.MustParseAddr("2001:db8::1"), netip.MustParseAddr("2001:db8::2") // one /64
-	var wg sync.WaitGroup
-	hold256 := func(client netip.Addr, tag string) {
-		for i := range maxMuxInflight / 2 {
-			wire := buildQuery(t, uint16(i+1), fmt.Sprintf("%s%d.example.", tag, i), true)
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				if reply, ok := r.g.resolveShared(r.g.ctx, client, netip.Addr{}, clientDoH, wire, noForward); !ok || len(reply) == 0 {
-					t.Errorf("%s %d: ok=%v, want it admitted and answered", client, i, ok)
-				}
-			}()
-		}
-		for range maxMuxInflight / 2 {
-			select {
-			case <-held:
-			case <-time.After(watchdog):
-				t.Fatalf("STUCK/ENVIRONMENT: the decider never saw the %s queries: they were refused or are still waiting", client)
-			}
-		}
-	}
-	hold256(a, "a")
-	over := buildQuery(t, 1, "over.example.", true)
-	for range 2 {
-		if reply, ok := r.g.resolveShared(r.g.ctx, a, netip.Addr{}, clientDoH, over, noForward); ok || reply != nil {
-			t.Fatalf("a 257th query of one address got ok=%v reply=%x, want it refused", ok, reply)
-		}
-	}
-	if n := strings.Count(r.logs.joined(), "client address limit"); n != 1 {
-		t.Fatalf("two refusals in one burst must log once, got %d lines: %s", n, r.logs.joined())
-	}
-	if strings.Contains(r.logs.joined(), "2001:db8") {
-		t.Fatalf("the log line must not name the client: %s", r.logs.joined())
-	}
-	hold256(b, "b") // the same /64: its own share, and the global budget is then full
-	if reply, ok := r.g.resolveShared(r.g.ctx, netip.MustParseAddr(otherClient), netip.Addr{}, clientDoQ, over, noForward); ok || reply != nil {
-		t.Fatalf("with the global budget full a third address got ok=%v, want it refused too", ok)
-	}
-	close(hold)
-	wg.Wait()
-	if n := r.g.muxInflight.Load(); n != 0 {
-		t.Fatalf("%d queries still counted after every one was answered", n)
-	}
-	if reply, ok := r.g.resolveShared(r.g.ctx, a, netip.Addr{}, clientDoH, over, noForward); !ok || len(reply) == 0 {
-		t.Fatalf("the address must have its share back after the drain: ok=%v", ok)
-	}
-}
-
-// The same on the real DoH and DoQ transports: one address holds 258 queries across both, the 257th is refused with each
-// transport's own overload answer, and another address is answered on both.
-func TestOneAddressIsRefusedOnDoHAndDoQOnceItHoldsItsShare(t *testing.T) {
-	r := newRig(t, rigConfig{acl: aclMixed})
-	m := newTLSMaterial(t)
-	dohAddr, doqAddr := r.serveDoH(m), r.serveDoQ(m)
-	release := make(chan struct{})
-	r.autoAnswer(func(q decidedQuery) []byte {
-		if bytes.Contains(q.wire, []byte("held")) {
-			<-release
-		}
-		return echoAnswer(q)
-	})
-	const clients, perClient = 3, 43 // 3 DoH + 3 DoQ connections x 43 = 258 from one address
-	var held sync.WaitGroup
-	failures := make(chan string, 2*clients*perClient)
-	var dohClients []*dohClient
-	var doqClients []*doqClient
-	for range clients {
-		c := newDoHClient(t, dohAddr, m, dohOptions{h2: true, source: clientAllowed})
-		if resp, _ := c.do(c.get(dnsParam(buildQuery(t, 0, "warm.example.", true)))); resp.StatusCode != 200 {
-			t.Fatalf("warm-up request: status %d", resp.StatusCode)
-		}
-		r.nextQuery()
-		dohClients = append(dohClients, c)
-		doqClients = append(doqClients, dialDoQ(t, doqAddr, m, clientAllowed))
-	}
-	admitted := 0
-	for i, c := range dohClients {
-		for j := range perClient {
-			query := buildQuery(t, 0, fmt.Sprintf("held%d-%d.example.", i, j), true)
-			req := c.get(dnsParam(query))
-			held.Add(1)
-			go func() {
-				defer held.Done()
-				resp, err := c.http.Do(req)
-				if err != nil {
-					failures <- "DoH: " + err.Error()
-					return
-				}
-				defer resp.Body.Close()
-				if _, err := io.ReadAll(resp.Body); err != nil || resp.StatusCode != http.StatusOK {
-					failures <- fmt.Sprintf("DoH held query %d-%d: status %d, err %v, want 200", i, j, resp.StatusCode, err)
-				}
-			}()
-			r.nextQuery()
-			admitted++
-		}
-	}
-	for i, c := range doqClients {
-		for j := range perClient {
-			if admitted == maxMuxInflight/2 {
-				break
-			}
-			query := doqQuery(t, fmt.Sprintf("held%d-%d.example.", i, j))
-			s := c.stream()
-			sendDoQ(t, s, query)
-			held.Add(1)
-			go func() {
-				defer held.Done()
-				if data, err := readDoQ(t, s); !errors.Is(err, io.EOF) || len(data) < 2 {
-					failures <- fmt.Sprintf("DoQ held query %d-%d: err %v, data %x, want the echo", i, j, err, data)
-				}
-			}()
-			r.nextQuery()
-			admitted++
-		}
-	}
-	if admitted != maxMuxInflight/2 {
-		t.Fatalf("%d queries admitted before the check, want %d", admitted, maxMuxInflight/2)
-	}
-
-	over := dohClients[0]
-	resp, _ := over.do(over.get(dnsParam(buildQuery(t, 0, "over.example.", true))))
-	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") != "1" {
-		t.Fatalf("DoH query over the address's share: status %d, Retry-After %q, want 503 and 1", resp.StatusCode, resp.Header.Get("Retry-After"))
-	}
-	servfailFor(t, doqClients[0].query(doqQuery(t, "over.example.")))
-	r.requireNoOtherQuery()
-
-	otherDoH := newDoHClient(t, dohAddr, m, dohOptions{h2: true, source: otherClient})
-	if resp, _ := otherDoH.do(otherDoH.get(dnsParam(buildQuery(t, 0, "fine.example.", true)))); resp.StatusCode != http.StatusOK {
-		t.Fatalf("another address over DoH: status %d, want 200", resp.StatusCode)
-	}
-	if got := dialDoQ(t, doqAddr, m, otherClient).query(doqQuery(t, "fine.example.")); len(got) < 2 {
-		t.Fatalf("another address over DoQ: reply %x", got)
-	}
-
-	close(release)
-	held.Wait()
-	close(failures)
-	for f := range failures {
-		t.Error(f)
-	}
-}
-
 // A query or connection that the global budget refuses must not cost its address a share: the address took one before
 // the global check and gives it back when that refuses. If it did not, a flood from other addresses that fills the global
 // budget would also use up the shares of everyone who asked meanwhile, for as long as the process runs.
@@ -438,39 +274,5 @@ func TestAddrLimitKeepsEachFullIPv6AddressApart(t *testing.T) {
 	}
 	if l.take(host1, 1, "queries", t.Logf) {
 		t.Errorf("%s took a second slot of its own share; want refused", host1)
-	}
-}
-
-// An address that used up its share of the queries above a connection's own 4 gets all of it back when they finish: the
-// same 5 connections have 5 x 4 + 128 queries in flight in the second round as in the first.
-func TestAnAddressGetsItsShareOfTheQueriesAboveFourBackWhenTheyFinish(t *testing.T) {
-	const conns, perConn, inFlight = 5, 32, 5*4 + 128
-	r := newRig(t, rigConfig{acl: aclMixed})
-	gates := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
-	var held atomic.Int64
-	r.autoAnswer(func(q decidedQuery) []byte {
-		held.Add(1)
-		<-gates[queryID(q.wire)>>8]
-		held.Add(-1)
-		return echoAnswer(q)
-	})
-	var clients [conns]net.Conn
-	for i := range clients {
-		clients[i] = r.tcpClient("")
-	}
-	for round, gate := range gates {
-		for _, c := range clients {
-			for id := range perConn {
-				tcpSend(t, c, buildQuery(t, uint16(round<<8|id), "held.example.", true))
-			}
-		}
-		eventually(t, fmt.Sprintf("round %d to have the address's whole share in flight", round+1), func() bool { return held.Load() == inFlight })
-		close(gate)
-		for _, c := range clients {
-			for range perConn {
-				tcpReply(t, c)
-			}
-		}
-		eventually(t, "the finished queries to leave the budget", func() bool { return r.g.tcpExtra.Load() == 0 }) // a reply is written before
 	}
 }
