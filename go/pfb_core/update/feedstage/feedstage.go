@@ -109,6 +109,8 @@ type Result struct {
 	HPHostsStop       bool   `json:"hpHostsStop"`
 	// Detail is what a failed run's issue says, when its reason has more to tell than the stage it failed at.
 	Detail string `json:"detail,omitempty"`
+	// UnreadLines are the lines with content of a list refused as no_usable_entry; SchemeSkipped says how many strict parsing skipped.
+	UnreadLines int `json:"unreadLines,omitempty"`
 }
 
 // Stage runs feeds one at a time: a feed has one run folder, and the scripts assume no concurrent run on the same feed
@@ -878,6 +880,7 @@ func (s *Stage) noUsableEntry(f Feed, read feedparse.Reading, strict int) Result
 	}
 	refused.Detail = fmt.Sprintf("the list has %d lines with content, and none is an entry Core can use%s: the feed's last list, if any, stays",
 		read.Unread, skipped)
+	refused.UnreadLines, refused.SchemeSkipped = read.Unread, strict
 	s.sinks().Line(true, "\n[ %s ] %s\n", f.Name, refused.Detail)
 	return refused
 }

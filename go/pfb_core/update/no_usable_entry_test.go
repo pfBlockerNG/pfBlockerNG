@@ -1,6 +1,7 @@
 package update
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,6 +20,10 @@ func TestAFeedWithoutAUsableEntryIsOpenUntilItIsRepaired(t *testing.T) {
 	touch(t, filepath.Join(fx.src, "D.txt"), "This list has been discontinued\n")
 	must(t, fx, both, 1000, false)
 	wantOpen(t, fx, "after the first Update", d, a)
+	got, err := ReadFailures(fx.state)
+	if err != nil || len(got) != 2 || fmt.Sprint(got[0].Params) != "map[lines:1 skipped:0]" || fmt.Sprint(got[1].Params) != "map[lines:3 skipped:0]" {
+		t.Errorf("failures %+v, %v; want the lines with content of each as its params", got, err)
+	}
 	must(t, fx, both, 2000, false)
 	wantOpen(t, fx, "after the next Update", d, a)
 	must(t, fx, Request{Trigger: "manual", Scope: "both", Force: "parse"}, 3000, false)

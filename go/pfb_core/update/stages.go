@@ -648,6 +648,9 @@ func (u *updater) runFeeds(kinds ...string) error {
 			stage := map[string]string{"script": "script", "parse": "parse", "normalize": "parse", "publish": "parse"}[r.Stage]
 			failed = &apply.Issue{Resource: u.issueResource(item.Feed), Stage: cmp.Or(stage, "download"), Code: cmp.Or(r.Reason, "feed_failed"),
 				Message: cmp.Or(r.Detail, "the feed failed at its "+cmp.Or(r.Stage, "run")+" stage; its last list stays"+refusedAccess(item.Feed, r.Reason))}
+			if r.Reason == "no_usable_entry" {
+				failed.Params = map[string]any{"lines": r.UnreadLines, "skipped": r.SchemeSkipped}
+			}
 			u.issues = append(u.issues, *failed)
 			if item.Feed.Format == "geoip" {
 				u.geoFailed = true
