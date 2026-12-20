@@ -12,6 +12,8 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
@@ -141,6 +143,31 @@ type read struct {
 	faults  []*reason.Reason
 	errs    []FieldError
 	unknown []string
+	left    map[string][]int // the places, in projections, of the rows left out of each list, by the list's path
+}
+
+// place has each error name the row of projections that it is about, as the rows after one that was left out moved up.
+func (r read) place(errs []FieldError) []FieldError {
+	for i, e := range errs {
+		path, rest := "", e.Field
+		for {
+			list, after, _ := strings.Cut(rest, "[")
+			index, more, ok := strings.Cut(after, "]")
+			n, err := strconv.Atoi(index)
+			if !ok || err != nil {
+				break
+			}
+			path += list
+			for _, gone := range r.left[path] {
+				if gone <= n {
+					n++
+				}
+			}
+			path, rest = fmt.Sprintf("%s[%d]", path, n), more
+		}
+		errs[i].Field = path + rest
+	}
+	return errs
 }
 
 // readDocument reads projections, a backend's whole document, under schema: a projection or field it does not hold is its
@@ -149,7 +176,7 @@ type read struct {
 // where stored, the document in force, holds it in the same place. A load gives projections themselves as stored, and no
 // inForce: it adds no item, so no list item is held to its Admit. With inForce, what a load makes of stored, an added one is.
 func readDocument(schema Schema, projections, stored map[string]map[string]json.RawMessage, inForce map[string]map[string]any) read {
-	r := read{values: make(map[string]map[string]any, len(schema.Projections)), renamed: Renamed{}}
+	r := read{values: make(map[string]map[string]any, len(schema.Projections)), renamed: Renamed{}, left: map[string][]int{}}
 	for _, p := range schema.Projections {
 		z := newSanitizer(p, projections[p.ID])
 		base := defaults(p)
@@ -163,7 +190,9 @@ func readDocument(schema Schema, projections, stored map[string]map[string]json.
 			r.renamed[p.ID] = z.renamed
 		}
 		r.faults = append(r.faults, z.faults...)
+		maps.Copy(r.left, z.left)
 	}
+	r.errs = r.place(r.errs)
 	for _, id := range slices.Sorted(maps.Keys(projections)) {
 		if _, ok := r.values[id]; !ok {
 			r.unknown = append(r.unknown, id)
@@ -188,7 +217,7 @@ func Check(schema Schema, projections, current map[string]map[string]json.RawMes
 		r.errs = append(r.errs, at(id, unknownProjection.With()))
 	}
 	if current != nil && r.errs == nil && schema.Check != nil {
-		r.errs = schema.Check(inForce, r.values)
+		r.errs = r.place(schema.Check(inForce, r.values))
 	}
 	return r.errs, r.faults, r.values
 }
@@ -208,17 +237,18 @@ func renamesAny(r Renamed) bool {
 }
 
 // sanitizer is a load's sanitising of one projection (Field.Sanitize): what it renamed (field → stored → clean, "" for a
-// stored value it left out), the values of each field already held, and why it left each value out.
+// stored value it left out), the values of each field already held, why it left each value out, and which rows of each list went with one.
 type sanitizer struct {
 	projection string
 	renamed    map[string]map[string]string
 	taken      map[string]map[string]bool
 	faults     []*reason.Reason
+	left       map[string][]int
 }
 
 // newSanitizer holds every stored value that needs no sanitising: a value stripped to one of them is another's.
 func newSanitizer(p Projection, given map[string]json.RawMessage) *sanitizer {
-	z := &sanitizer{projection: p.ID, renamed: map[string]map[string]string{}, taken: map[string]map[string]bool{}}
+	z := &sanitizer{projection: p.ID, renamed: map[string]map[string]string{}, taken: map[string]map[string]bool{}, left: map[string][]int{}}
 	for _, f := range p.Fields {
 		if raw, ok := given[f.Name]; ok {
 			z.hold(f, raw)
@@ -302,7 +332,7 @@ func upgraded(p Projection, given, stored map[string]json.RawMessage, z *sanitiz
 	}
 	for _, f := range p.Fields {
 		if raw, ok := out[f.Name]; ok {
-			out[f.Name] = upgradedValue(f, raw, stored[f.Name], z)
+			out[f.Name] = upgradedValue(f, p.ID+"."+f.Name, raw, stored[f.Name], z)
 		}
 	}
 	return out
@@ -314,7 +344,8 @@ func holds[T comparable](stored json.RawMessage, v T) bool {
 	return json.Unmarshal(stored, &s) == nil && s != nil && *s == v
 }
 
-func upgradedValue(f Field, raw, stored json.RawMessage, z *sanitizer) json.RawMessage {
+// upgradedValue is upgraded for the value of f, which path names.
+func upgradedValue(f Field, path string, raw, stored json.RawMessage, z *sanitizer) json.RawMessage {
 	if f.Type == TypeList {
 		var items []map[string]json.RawMessage
 		if json.Unmarshal(raw, &items) != nil {
@@ -329,7 +360,7 @@ func upgradedValue(f Field, raw, stored json.RawMessage, z *sanitizer) json.RawM
 		}
 		kept := make([]map[string]json.RawMessage, 0, len(items))
 		changed := false
-		for _, item := range items {
+		for i, item := range items {
 			before := maps.Clone(item)
 			var was map[string]json.RawMessage
 			if k := key(item); len(inForce[k]) > 0 {
@@ -337,11 +368,12 @@ func upgradedValue(f Field, raw, stored json.RawMessage, z *sanitizer) json.RawM
 			}
 			if !z.keep(f.Items, item, was) {
 				changed = true
+				z.left[path] = append(z.left[path], i)
 				continue
 			}
 			for _, sub := range f.Items {
 				if v, ok := item[sub.Name]; ok {
-					if u := upgradedValue(sub, v, was[sub.Name], z); !bytes.Equal(u, v) {
+					if u := upgradedValue(sub, fmt.Sprintf("%s[%d].%s", path, i, sub.Name), v, was[sub.Name], z); !bytes.Equal(u, v) {
 						item[sub.Name] = u
 					}
 				}

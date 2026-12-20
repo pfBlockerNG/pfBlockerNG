@@ -518,7 +518,8 @@ pfb-core --check-settings [--current-settings PATH] < document
   `fieldErrors` before it stores the candidate. An entry a load leaves out is only named in `faults`: what else it holds is not
   validated. A field the candidate leaves out is still its default, never the value in force.
 - **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "...", "code": "...", "params": {...}}], "faults": [...],
-  "faultCodes": [{"code": "...", "params": {...}}], "sets": [...]}`, all four lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it; the
+  "faultCodes": [{"code": "...", "params": {...}}], "sets": [...]}`, all four lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it, each item by its
+  place in the candidate, also beside entries that are left out; the
   projections in schema order, each one's fields by name, then each projection Core does not know,
   `"message": "no such projection"`), and the values a load would leave out (the faults it notifies), whatever the verdict. With
   `--current-settings`, a name refused as a field error is not left out, so it is not a fault too. `faultCodes` holds the code and
