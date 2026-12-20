@@ -27,6 +27,7 @@ func TestDNSBLIPv6BlankIsNoPartOfTheAddress(t *testing.T) {
 		{"behind the brackets", "[" + addr + "]\f", nil, []string{addr}},
 		{"in a URL", "http://[" + addr + "\f]/", nil, []string{addr}},
 		{"Adblock anchor", "||" + addr + "\f^", nil, []string{addr}},
+		{"Adblock anchor, space and form feed", "||" + addr + " \f^", nil, []string{addr}},
 		{"Adblock anchor in brackets", "||[" + addr + "\v]^", nil, []string{addr}},
 		{"IPv4-mapped", "::ffff:102:304\f", []string{"1.2.3.4"}, nil},
 		{"unspecified", "0:0:0:0:0:0:0:0\f", nil, nil},
