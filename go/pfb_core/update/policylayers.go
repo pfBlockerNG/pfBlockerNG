@@ -24,9 +24,9 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 	}
 	base = set
 	base.Feeds = slices.DeleteFunc(slices.Clone(set.Feeds), of(settingItems(clients["policyOnlyGroups"], "group")))
-	on := settings.DNSBLGroups(snap["feeds/dnsbl"], snap["schedule"])
+	groupsOn := settings.DNSBLGroups(snap["feeds/dnsbl"], snap["schedule"])
 	config := settings.ClientPolicies(clients)
-	config.DNSBLGroups = on
+	config.DNSBLGroups = groupsOn
 	policies.Clients, _ = json.Marshal(config) // names and flags alone: it cannot fail
 	for _, p := range rows(clients["policies"]) {
 		if !settingBool(p, "enabled") {
@@ -41,7 +41,7 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 			continue
 		}
 		groups := settingItems(p["dnsblGroups"], "group")
-		if i := slices.IndexFunc(groups, func(name string) bool { return !on[name] }); i >= 0 {
+		if i := slices.IndexFunc(groups, func(name string) bool { return !groupsOn[name] }); i >= 0 {
 			issue("policy_group_missing", "the Group Policy %q does not apply: the DNSBL group %q, which it uses, does not exist or is disabled",
 				settingText(p, "name"), groups[i])
 			continue

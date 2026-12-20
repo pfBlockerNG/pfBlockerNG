@@ -3,7 +3,6 @@ package settings
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -18,7 +17,7 @@ const (
 
 // MigrateBypass makes of dns's Group Policy bypass list a User Group and a first policy that bypasses all, on as the list's switch was,
 // and empties the list, in one save (issue #1621). With an empty list it changes nothing, so it may run again, also after a
-// save that failed: the backend may have stored that one. A list that has filled again goes into the group and the policy there are. Core
+// save that failed: the backend may have stored that one. Core
 // calls it once it serves a snapshot with that policy, which the Update builds ahead (BypassMigrated): the clients never lose their bypass.
 func (s *Store) MigrateBypass(ctx context.Context) error {
 	revision, change, err := s.bypassChange()
@@ -67,24 +66,10 @@ func (s *Store) bypassChange() (uint64, map[string]map[string]json.RawMessage, e
 			networks = append(networks, map[string]any{"network": network})
 		}
 	}
-	groups, policies := slices.Clone(clients["userGroups"].([]any)), slices.Clone(clients["policies"].([]any))
-	at := func(list []any, id string) int {
-		return slices.IndexFunc(list, func(item any) bool { return item.(map[string]any)["id"] == id })
-	}
-	if i := at(groups, migratedGroup); i >= 0 {
-		g := maps.Clone(groups[i].(map[string]any))
-		g["networks"], groups[i] = networks, g
-	} else {
-		groups = append(groups, map[string]any{"id": migratedGroup, "name": "Migrated DNSBL Bypass", "networks": networks})
-	}
-	if i := at(policies, MigratedBypass); i >= 0 {
-		p := maps.Clone(policies[i].(map[string]any))
-		p["enabled"], policies[i] = dns["groupPolicy"], p
-	} else {
-		policies = slices.Insert(policies, 0, any(map[string]any{"id": MigratedBypass, "name": "DNSBL: Bypass all",
-			"description": "Made from the bypass list of the DNSBL page. SafeSearch and No AAAA no longer apply to these clients either.",
-			"enabled":     dns["groupPolicy"], "userGroups": []any{map[string]any{"group": migratedGroup}}, "bypassAll": true}))
-	}
+	groups := append(slices.Clone(clients["userGroups"].([]any)), map[string]any{"id": migratedGroup, "name": "Migrated DNSBL Bypass", "networks": networks})
+	policies := slices.Insert(slices.Clone(clients["policies"].([]any)), 0, any(map[string]any{"id": MigratedBypass, "name": "DNSBL: Bypass all",
+		"description": "Made from the bypass list of the DNSBL page. SafeSearch and No AAAA no longer apply to these clients either.",
+		"enabled":     dns["groupPolicy"], "userGroups": []any{map[string]any{"group": migratedGroup}}, "bypassAll": true}))
 	change := map[string]map[string]json.RawMessage{"dns": {}, "policy/clients": {}}
 	for _, f := range []struct {
 		projection, field string

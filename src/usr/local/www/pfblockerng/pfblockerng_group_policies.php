@@ -251,11 +251,11 @@ $section->addInput(new Form_StaticText(gettext('Settings'), '<strong>Fall throug
 $section->addInput($feature('regex'))->setHelp('Block the names that match a regular expression.');
 $section->addInput($lines('denyRegex'))->setHelp('One regular expression per line. Text after <code>#</code> is a description.');
 $section->addInput($feature('tldWildcard'))
-	->setHelp('Block every subdomain of the domains in the DNSBL groups of this policy. With <strong>Fall through</strong>, they are blocked as Baseline blocks its own.');
+	->setHelp('Block every subdomain of the domains in the DNSBL groups of this policy. With <strong>Fall through</strong>, they are blocked as Baseline blocks its own. <strong>Off</strong> is for the groups of this policy alone: the later policies and Baseline keep theirs.');
 $section->addInput($lines('tldExclusions'))->setHelp('One domain or TLD per line that <strong>' . $label('tldWildcard') . '</strong> leaves alone.');
 $section->addInput($feature('tldAllow'))->setHelp('Block every TLD that is not in the list.');
 $section->addInput($lines('tldAllowList'))->setHelp('One TLD per line, for example <code>com</code>.');
-$section->addInput($feature('top1m'))->setHelp('Permit the most visited domains when a DNSBL group of this policy lists them.');
+$section->addInput($feature('top1m'))->setHelp('Permit the most visited domains: no DNSBL group of this policy, no later policy and not Baseline blocks them. The domains that this policy denies, and those in the Custom List of its groups, stay blocked.');
 $section->addInput(new Form_Input('top1mCount', $label('top1mCount'), 'number', $value('top1mCount'), array('min' => '1', 'max' => '1000000')));
 $section->addInput($lines('top1mInclusions'))->setHelp('One TLD per line. Only domains of these TLDs are permitted.');
 $section->addInput($feature('idnMode'))->setHelp('Block internationalized domain names.');

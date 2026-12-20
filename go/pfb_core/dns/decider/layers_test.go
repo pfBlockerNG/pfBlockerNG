@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -413,13 +414,19 @@ func TestTheAliasesOfAnAnswer(t *testing.T) {
 		l.Deny = []string{"tracker.example"}
 		l.Set.Whitelist = []string{"news.example"}
 	}))
+	const pattern = "192.0.2.23" // a regular expression permits the name asked as a domain does
+	b.with(pattern, layer("p.pattern", nil, func(l *Layer) {
+		cname(l)
+		l.Deny, l.PermitRegex = []string{"tracker.example"}, []string{`^news\.example$`}
+	}))
 	b.with(unseen, layer("p.unseen", nil, func(l *Layer) { l.Set.Whitelist = []string{"tracker.example"} })) // off: no word on the alias
 	f := b.open(t)
 	through := "tracker.example " + real
 	for _, round := range []string{"", " again"} {
 		for _, c := range []struct{ client, name, want string }{
 			{other, "shop.example", "block"}, {kid, "shop.example", "block"}, {parent, "shop.example", through}, {asked, "shop.example", through},
-			{asked, "news.example", "block"}, {denied, "shop.example", "nxdomain"}, {denied, "news.example", through}, {unseen, "shop.example", "block"},
+			{asked, "news.example", "block"}, {denied, "shop.example", "nxdomain"}, {denied, "news.example", through},
+			{pattern, "shop.example", "nxdomain"}, {pattern, "news.example", through}, {unseen, "shop.example", "block"},
 			{unseen, "tracker.example", real}, {other, "tracker.example", "block"},
 		} {
 			if got := asks(t, f, c.client, c.name, RR_TYPE_A); got != c.want {
@@ -436,10 +443,10 @@ func TestNoClientGetsAnothersVerdict(t *testing.T) {
 		b := baseline("ads.example", "tracker.example")
 		b.dns["cnameValidation"] = true
 		b.set.SafeSearch = search
-		b.with(kid, layer("p.kid", []string{"games.example"}, func(l *Layer) { l.DNS["cnameValidation"] = true }))
+		b.with(kid, layer("p.kid", []string{"games.example", "order.example"}, func(l *Layer) { l.DNS["cnameValidation"] = true }))
 		b.with(parent, layer("p.parent", nil, func(l *Layer) {
 			l.DNS["cnameValidation"] = true
-			l.Set.Whitelist = []string{"ads.example", "tracker.example"}
+			l.Set.Whitelist = []string{"ads.example", "tracker.example", "order.example"}
 			l.Off = FeatureSafeSearch
 		}))
 		b.of["192.0.2.13"] = []string{"p.kid", "p.parent"}
@@ -450,6 +457,7 @@ func TestNoClientGetsAnothersVerdict(t *testing.T) {
 	want := map[string]map[string]string{
 		"ads.example":    {kid: "block", parent: real, other: "block", "192.0.2.13": real, "192.0.2.14": real},
 		"games.example":  {kid: "block", parent: real, other: real, "192.0.2.13": "block", "192.0.2.14": "block"},
+		"order.example":  {kid: "block", parent: real, other: real, "192.0.2.13": "block", "192.0.2.14": real}, // the first policy decides
 		"shop.example":   {kid: "block", parent: through, other: "block", "192.0.2.13": through, "192.0.2.14": through},
 		"search.example": {kid: safe, parent: real, other: safe, "192.0.2.13": real, "192.0.2.14": real},
 	}
@@ -570,8 +578,10 @@ func TestAPolicyBlocksWhereBaselineHasNothing(t *testing.T) {
 
 // The log says which policy decided, how and by what; a row that Baseline alone decided is as it was.
 func TestTheLogSaysWhichPolicyDecided(t *testing.T) {
-	b := baseline("ads.example")
+	b := baseline("ads.example", "tracker.example")
 	b.set.SafeSearch = search
+	b.dns["cnameValidation"] = true
+	b.with(other, layer("p.alias", nil, func(l *Layer) { l.DNS["cnameValidation"] = true; l.Set.Whitelist = []string{"tracker.example"} }))
 	b.with(kid, layer("p.first", []string{"games.example"}, func(l *Layer) {
 		l.Deny = []string{".denied.example"}
 		l.Set.Whitelist = []string{"fine.example", ".wide.example"}
@@ -596,6 +606,7 @@ func TestTheLogSaysWhichPolicyDecided(t *testing.T) {
 		{kid, "cdn7.example", RR_TYPE_A, "em0,p.first,permit,permit_regex_1", "DNS-reply"},
 		{kid, "own.example", RR_TYPE_A, "em0,p.first,safesearch,own.example", "DNS-reply"},
 		{kid, "v4.example", RR_TYPE_AAAA, "em0,p.first,noaaaa,v4.example", "DNS-reply"},
+		{other, "shop.example", RR_TYPE_A, "em0,p.alias,permit,tracker.example", "DNS-reply"},
 		{kid, "ads.example", RR_TYPE_A, "em0,p.bypass,bypass,", "DNS-reply"},
 		{parent, "ads.example", RR_TYPE_A, "ads.example,Base,+,A,UDP,192.0.2.1,em0", "DNSBL-python"},
 		{parent, "free.example", RR_TYPE_A, "em0", "DNS-reply"},
@@ -611,5 +622,131 @@ func TestTheLogSaysWhichPolicyDecided(t *testing.T) {
 		if len(rows) != 1 || !strings.HasPrefix(rows[0], c.kind) || !strings.HasSuffix(rows[0], ","+c.row) {
 			t.Errorf("%s asks %s: %q, want one %s row ending in %q", c.client, c.name, rows, c.kind, c.row)
 		}
+	}
+}
+
+// The statistics count a block under the group's owner and origin: an exact Deny of a policy has those of a subtree's.
+func TestAnExactDenyIsCountedAsASubtreesIs(t *testing.T) {
+	b := baseline().with(kid, layer("p.kid", nil, func(l *Layer) { l.Deny = []string{"bad.example", ".worse.example"} }))
+	m := b.open(t).module
+	snap := m.snapshot.Load().layers["p.kid"]
+	for _, name := range []string{"bad.example", "a.worse.example"} {
+		d := evaluateDomain(name, name, "example", false, m.evaluateCfg(snap), snap.containers())
+		if d.groupOwner != "DNSBL_Policy" || d.groupOrigin != "builtin" {
+			t.Errorf("%s is counted under (%s, %s)", name, d.groupOwner, d.groupOrigin)
+		}
+	}
+}
+
+// While DNSBL Control has DNSBL off, a policy raises no IDN alert, as Baseline raises none.
+func TestNoAlertWhileDNSBLIsOff(t *testing.T) {
+	const name = "xn--pple-43d.example" // a Cyrillic letter among Latin ones
+	b := baseline()
+	b.dns["control"] = true
+	b.with(kid, layer("p.kid", nil, func(l *Layer) { l.DNS["idnMode"], l.DNS["idnBlockMalicious"] = "confusable", false }))
+	f := b.open(t)
+	alerts := func() int {
+		b.rowsMu.Lock()
+		defer b.rowsMu.Unlock()
+		return len(slices.DeleteFunc(slices.Clone(b.rows), func(row string) bool { return !strings.Contains(row, "Homoglyph_Alert") }))
+	}
+	if ok, text, err := f.Control("disable"); !ok || err != nil {
+		t.Fatal(text, err)
+	}
+	asks(t, f, kid, name, RR_TYPE_A)
+	if n := alerts(); n != 0 {
+		t.Errorf("%d alerts while DNSBL is off", n)
+	}
+	if ok, text, err := f.Control("enable"); !ok || err != nil {
+		t.Fatal(text, err)
+	}
+	asks(t, f, kid, name, RR_TYPE_A)
+	if n := alerts(); n != 1 {
+		t.Errorf("%d alerts once it is on again, want 1", n)
+	}
+}
+
+// Issue #4299 asks the same evaluator what each layer says: the steps end in what the client gets, name the rule, the feed and the group
+// also of a name that is allowed, and leave no row, counter, warning or verdict behind.
+func TestTheStepsOfAnEvaluation(t *testing.T) {
+	b := baseline("ads.example", "spared.example", "tracker.example")
+	b.dns["noAaaa"], b.dns["noAaaaList"], b.dns["cnameValidation"] = true, listOf("domain", "v4.example"), true
+	b.set.Whitelist = []string{".spared.example"}
+	b.set.SafeSearch = search
+	b.with(kid, layer("p.first", []string{"games.example"}, func(l *Layer) { l.Off = FeatureSafeSearch; l.PermitRegex = []string{`^cdn\.example$`} }))
+	b.with(kid, layer("p.second", []string{"fine.example"}, func(l *Layer) {
+		l.DNS["cnameValidation"], l.DNS["idnMode"], l.DNS["idnBlockMalicious"] = true, "confusable", false
+		l.Set.Whitelist = []string{"fine.example"}
+	}))
+	b.with(parent, layer("p.alias", nil, func(l *Layer) { l.DNS["cnameValidation"] = true; l.Set.Whitelist = []string{"tracker.example"} }))
+	f := b.open(t)
+	m := f.module
+	m.regexRuntime.timedSearch = func(re *regexp.Regexp, name string) (bool, float64) {
+		return re.MatchString(name), 2 * REGEX_WARN_MS_DEFAULT
+	}
+	say := func(steps []layerVerdict) (said []string) {
+		for _, v := range steps {
+			text := v.policyID + ":" + v.action + ":" + v.rule
+			if d := v.dnsbl; d != nil && d.isFound {
+				text += fmt.Sprintf("[%s %s %s]", d.feed, d.group, d.permit)
+			}
+			if v.alias != "" {
+				text += "[alias " + v.alias + "]"
+			}
+			if len(v.alerts) > 0 {
+				text += "[alert]"
+			}
+			said = append(said, text)
+		}
+		return said
+	}
+	for _, c := range []struct {
+		client, name string
+		qtype        uint16
+		alias        string // what Unbound's answer is an alias of; "" asks before there is one
+		want         string
+	}{
+		{kid, "games.example", RR_TYPE_A, "", "p.first:block:[Kids DNSBL_Kids ]"},
+		{kid, "cdn.example", RR_TYPE_A, "", "p.first:permit:permit_regex_1"},
+		{kid, "fine.example", RR_TYPE_A, "", "p.first::, p.second:permit:fine.example[Kids DNSBL_Kids fine.example]"},
+		{kid, "ads.example", RR_TYPE_A, "", "p.first::, p.second::, :block:[Base DNSBL_Base ]"},
+		{kid, "a.spared.example", RR_TYPE_A, "", "p.first::, p.second::, ::"},
+		{kid, "spared.example", RR_TYPE_A, "", "p.first::, p.second::, ::[Base DNSBL_Base .spared.example]"},
+		{kid, "v4.example", RR_TYPE_AAAA, "", "p.first::, p.second::, :noaaaa:v4.example"},
+		{kid, "search.example", RR_TYPE_A, "", "p.first::, p.second::, ::"},
+		{other, "search.example", RR_TYPE_A, "", ":safesearch:search.example"},
+		{kid, "xn--pple-43d.example", RR_TYPE_A, "", "p.first::, p.second::[alert], ::"},
+		{kid, "shop.example", RR_TYPE_A, "tracker.example", "p.first::, p.second::, :block:[Base DNSBL_Base ]"},
+		{parent, "shop.example", RR_TYPE_A, "tracker.example", "p.alias::[alias tracker.example], ::"},
+	} {
+		qstate := newModuleQstate(queryInfo{c.name + ".", c.qtype, RR_CLASS_IN}, c.client, 0, dnswire.RD, "UDP", "192.0.2.1", "em0")
+		qstate.snap = m.snapshot.Load()
+		qstate.layers, _ = m.layersOf(qstate.snap, qstate)
+		q := &layerQuery{qstate: qstate, event: MODULE_EVENT_NEW, qType: c.qtype, name: c.name, client: c.client}
+		if c.alias != "" {
+			msg := newDNSMessage(c.name+".", c.qtype, RR_CLASS_IN, PKT_QR|PKT_RA)
+			msg.answer = []string{c.name + ". 300 IN CNAME " + c.alias + ".", c.alias + ". 300 IN A " + real}
+			if !msg.setReturnMsg(qstate) {
+				t.Fatal(c.name)
+			}
+			q.event = MODULE_EVENT_MODDONE
+		}
+		if got := strings.Join(say(m.steps(q, qstate.layers)), ", "); got != c.want {
+			t.Errorf("%s asks %s: %s, want %s", c.client, c.name, got, c.want)
+		}
+		if n := len(m.decisionDB.items); n != 0 || len(b.rows) != 0 || len(m.regexRuntime.warned) != 0 || qstate.by != (decidedBy{}) {
+			t.Fatalf("%s: the steps left %d verdicts, the rows %q, the warnings %v and %v behind", c.name, n, b.rows, m.regexRuntime.warned, qstate.by)
+		}
+	}
+	for _, c := range []struct{ client, name, want string }{
+		{kid, "games.example", "block"}, {kid, "cdn.example", real}, {kid, "fine.example", real}, {kid, "ads.example", "block"}, {kid, "spared.example", real},
+		{kid, "search.example", real}, {other, "search.example", safe}, {kid, "shop.example", "block"}, {parent, "shop.example", "tracker.example " + real},
+	} {
+		if got := asks(t, f, c.client, c.name, RR_TYPE_A); got != c.want {
+			t.Errorf("%s gets %s for %s, and the steps end in %s", c.client, got, c.name, c.want)
+		}
+	}
+	if len(m.decisionDB.items) == 0 || len(b.rows) == 0 || len(m.regexRuntime.warned) == 0 {
+		t.Error("the queries left nothing behind, so this test shows nothing")
 	}
 }

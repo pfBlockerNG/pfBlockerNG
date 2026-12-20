@@ -45,6 +45,9 @@ func (r *regexRuntime) reset() {
 
 // firstWarning adds key to the warned set and reports whether it was not in it yet.
 func (r *regexRuntime) firstWarning(key string) bool {
+	if r.warned == nil { // a trace's: it warns of nothing
+		return false
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, ok := r.warned[key]; ok {
@@ -439,7 +442,7 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 			isFound = true
 			logType = dataEntry.log
 			feed, group = resolveFeedGroup(dataEntry.index, containers.feedGroupIndexDB)
-			groupOwner, groupOrigin = group, "custom"
+			groupOwner, groupOrigin = blockGroupFields(dataEntry, group)
 			bType = "DNSBL"
 			bEval = qName
 			blockBand = blockEntryBand(dataEntry)
@@ -599,7 +602,11 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 			}
 			inWhitelist = resolveNumericAllow(qName, qNameOriginal, isCname, cfg, containers.whiteDB, containers.allowRegexDB, containers.userAllowRegexDB, blockBand)
 			if !inWhitelist && cfg.policyID != "" {
-				inWhitelist = permitBand >= blockBand || isCname && containers.permitExact[qNameOriginal]
+				inWhitelist = permitBand >= blockBand
+				if !inWhitelist && isCname { // a Permit of the administrator for the name asked covers its aliases, as the whitelist's does
+					band, _ := layerPermit(qNameOriginal, cfg, containers)
+					inWhitelist = band == PRIO_USER_ALLOW
+				}
 			}
 		}
 		if inWhitelist && (lockedDomain(qName, containers.lockDB) || isCname && lockedDomain(qNameOriginal, containers.lockDB)) {

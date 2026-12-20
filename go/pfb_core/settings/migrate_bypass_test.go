@@ -2,7 +2,6 @@ package settings
 
 import (
 	"errors"
-	"strings"
 	"testing"
 )
 
@@ -67,32 +66,6 @@ func TestTheBypassListBecomesAPolicy(t *testing.T) {
 		if err := st.MigrateBypass(t.Context()); err != nil || st.revision != revision {
 			t.Errorf("a second run: %v, revision %d, want %d", err, st.revision, revision)
 		}
-	}
-}
-
-// A list that fills again, as a sync from an earlier version does, replaces the group's networks and leaves the rest as the administrator made it.
-func TestAListThatIsBackUpdatesItsPolicy(t *testing.T) {
-	st := bypassStore(t, `{"dns": {"groupPolicy": true, "groupPolicyBypassList": [{"cidr": "192.0.2.1"}]}}`)
-	if err := st.MigrateBypass(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	groups := held(t, st, "policy/clients")["userGroups"].([]any)
-	if _, err := st.Save(t.Context(), st.revision, changes(t, `{"policy/clients": {"userGroups": `+strings.Replace(jsonOf(t, groups), "Migrated DNSBL Bypass", "Servers", 1)+`,
-		"policies": [{"id": "p", "name": "P", "userGroups": [{"group": "user-group.migrated-dnsbl-bypass"}], "deny": [{"domain": "a.example"}]},
-			{"id": "group-policy.dnsbl.migrated-bypass", "name": "Servers", "enabled": false, "userGroups": [{"group": "user-group.migrated-dnsbl-bypass"}], "bypassAll": true}]},
-		"dns": {"groupPolicy": true, "groupPolicyBypassList": [{"cidr": "192.0.2.2"}]}}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.MigrateBypass(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	clients := held(t, st, "policy/clients")
-	g, p := items(clients, "userGroups"), items(clients, "policies")
-	if len(g) != 1 || g[0]["name"] != "Servers" || jsonOf(t, texts(g[0], "networks", "network")) != `["192.0.2.2"]` {
-		t.Errorf("the groups %v", g)
-	}
-	if len(p) != 2 || p[0]["id"] != "p" || p[1]["name"] != "Servers" || p[1]["enabled"] != true {
-		t.Errorf("the policies %v", p)
 	}
 }
 

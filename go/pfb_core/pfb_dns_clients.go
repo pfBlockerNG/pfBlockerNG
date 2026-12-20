@@ -21,7 +21,7 @@ import (
 // clientState is pfB-DNS's part of who each client is and which Group Policies apply to it (issue #1621): the Users, User
 // Groups and policies the last Update took from the settings, on the platform's aliases, Schedules, time zone and neighbour table.
 type clientState struct {
-	clients    atomic.Pointer[compiledClients] // the last compiled; nil until the platform's aliases and Schedules were read
+	clients    atomic.Pointer[compiledClients] // the last compiled; nil before the first
 	compiling  sync.Mutex
 	migrating  sync.Mutex
 	neighbours *neighbours
@@ -36,6 +36,7 @@ type compiledClients struct {
 	policies *clientpolicy.Generation
 	problems []clientpolicy.Problem
 	fault    error // the text does not read: no policy applies
+	early    bool  // compiled before the aliases and the Schedules were read: a policy that points at one does not apply yet
 }
 
 // clientSections are the parts of the platform document Group Policies point at.
@@ -68,7 +69,7 @@ func (h *pfbDNS) takeClients(doc platform.Document) {
 
 // compileClients has client answer by the Group Policies of the snapshot served, as the last Update took them from the settings, and by
 // the platform as it is now, and tells the administrator which policies do not apply, and why, without waiting for the platform's
-// notifier. Until the aliases and the Schedules have been read once, it changes nothing: a reference that is not there yet is not one that
+// notifier. Until the aliases and the Schedules have been read once, it tells nothing: a reference that is not there yet is not one that
 // is gone.
 func (h *pfbDNS) compileClients() {
 	if h.settings == nil {
@@ -83,7 +84,7 @@ func (h *pfbDNS) compileClients() {
 		text = st.DNSBL.Clients
 	}
 	c := h.compile(text, true)
-	if c == nil {
+	if c.early {
 		return
 	}
 	if c.fault != nil {
@@ -125,8 +126,7 @@ func (h *pfbDNS) migrateBypass(served clientpolicy.Config) {
 	}
 }
 
-// compile is the Group Policies that text holds on the platform as it is now, nil until that was read. Without again, what was compiled of
-// the same text last will do.
+// compile is the Group Policies that text holds on the platform as it is now. Without again, what was compiled of the same text last will do.
 func (h *pfbDNS) compile(text []byte, again bool) *compiledClients {
 	h.compiling.Lock() // what is stored last is of the last platform document
 	defer h.compiling.Unlock()
@@ -134,14 +134,15 @@ func (h *pfbDNS) compile(text []byte, again bool) *compiledClients {
 		return c
 	}
 	held := h.held.Load()
-	if held == nil || !held.aliases.Good() || !held.schedules.Good() {
-		return nil
+	early := held == nil || !held.aliases.Good() || !held.schedules.Good()
+	if held == nil {
+		held = &clientSections{}
 	}
 	zone := time.Local
 	if h.zone != nil {
 		zone = h.zone()
 	}
-	c := &compiledClients{text: text}
+	c := &compiledClients{text: text, early: early}
 	if len(text) > 0 {
 		if c.fault = json.Unmarshal(text, &c.config); c.fault != nil {
 			c.config = clientpolicy.Config{}
@@ -206,9 +207,7 @@ func (h *pfbDNS) refuseClients(projection string, before, values map[string]any)
 func (h *pfbDNS) policiesOf(text []byte, addr netip.Addr) []string {
 	c := h.clients.Load()
 	if c == nil || !bytes.Equal(c.text, text) {
-		if c = h.compile(text, false); c == nil {
-			return nil
-		}
+		c = h.compile(text, false)
 	}
 	return h.client(h.ctx, c.policies, addr, time.Now()).Policies
 }

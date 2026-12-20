@@ -1265,9 +1265,9 @@ writable. `go/pfb_core/clientpolicy` holds the rules and works out the policies 
   | `permit`, `deny` | lists of `{domain}`, each held to the rules of `policy/dnsbl`'s `whitelist`: a domain alone, or with a leading dot itself and all its subdomains (`.xyz` is a whole TLD). One a write adds to `deny` is one a query can have |
   | `permitRegex`, `denyRegex` | lists of `{pattern}`, as `policy/dnsbl`'s `regexList`; one a write adds must compile |
   | `regex` | switches `denyRegex` |
-  | `tldWildcard`, `tldExclusions` | a switch; list of `{domain}`. Falling through, the policy's groups are blocked as Baseline's are |
+  | `tldWildcard`, `tldExclusions` | a switch; list of `{domain}`. Falling through, the policy's groups are blocked as Baseline's are. `off` is for the policy's own groups alone |
   | `tldAllow`, `tldAllowList` | a switch; list of `{tld}`, of every kind of TLD |
-  | `top1m`, `top1mCount`, `top1mInclusions` | a switch; 1 to 1000000, `1000`; list of `{tld}`, needed with `top1m`. It covers every group of the policy, but not the domains of a group's own custom list |
+  | `top1m`, `top1mCount`, `top1mInclusions` | a switch; 1 to 1000000, `1000`; list of `{tld}`, needed with `top1m`. A domain it lists is permitted, so no later policy and not Baseline blocks it; `deny`, `denyRegex` and a group's own custom list do |
   | `idnMode`, `idnBlockMalicious`, `idnEscalateSuspicious` | as in `dns`; `idnMode` can fall through |
   | `cnameValidation`, `noAaaa`, `noAaaaList` | switches; the list as in `dns` |
   | `safeSearch`, `safeSearchYoutube`, `safeSearchDoh`, `safeSearchDohList` | as in `policy/dnsbl`, the first and the third switches; `safeSearchYoutube` can fall through |
@@ -1446,7 +1446,7 @@ not end an unlock: it runs to its expiry.
 An entry with `"lock": true` is a temporary lock instead (issue #1508: the page's Relock of a whitelisted domain), stored as
 a `lock` row: pfB-DNS blocks a name at or under that domain that its DNSBL validation would block (a feed listing, or a TLD
 Allow, IDN or block-regex match) though the whitelist or an allow rule allows it, and the entry closest to the name wins between a lock and an
-unlock. A query pfB-DNS does not validate against DNSBL (a client of a Group Policy that bypasses all, a SafeSearch redirect) is not
+unlock. A query pfB-DNS does not validate against DNSBL (a client of a Group Policy that bypasses all) is not
 affected. A lock follows the unlock's rules: it lasts until its `expires`, Updates keep it
 (the whitelist does not end it, nor an unlock below a live lock), a Set records only the locks it adds, pfB-DNS stops serving one at its expiry even while an
 Update runs, and its ledger row has the `kind` `dnsbl-lock`, whose timer republishes the manifest without that domain's lock

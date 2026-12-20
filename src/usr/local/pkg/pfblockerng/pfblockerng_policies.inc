@@ -716,8 +716,9 @@ function pfb_policy_log_note(array $said): string {
 	}
 	$stored = pfb_core_table_text('dnsbl/pfb_client_policies');
 	$names[$stored] ??= array_column(pfb_core_policy_clients_settings()['policies'], 'name', 'id');
-	$policy = htmlspecialchars($names[$stored][$said[0]] ?? $said[0]);
-	if (isset($names[$stored][$said[0]])) {
+	$name = $names[$stored][$said[0]] ?? NULL;
+	$policy = htmlspecialchars($name ?? $said[0]);
+	if ($name !== NULL) {
 		$policy = '<a href="' . PFB_GROUP_POLICIES_PAGE . '?act=policy&amp;id=' . rawurlencode($said[0]) . "\">{$policy}</a>";
 	}
 	$did = ['permit' => gettext('Permitted'), 'safesearch' => gettext('SafeSearch'), 'noaaaa' => gettext('No AAAA'), 'bypass' => gettext('Bypass All')][$said[1] ?? ''] ?? '';

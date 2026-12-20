@@ -121,7 +121,7 @@ func newClientsRig(t *testing.T, a platform.Aliases, s platform.Schedules) *clie
 	r.h = newPfbDNS(t.Context(), dns.Paths{StatsDir: r.state, LogDir: r.state}, r.state, p,
 		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, r.store, nil, nil, nil, r.zone.Load, logger)
 	t.Cleanup(r.h.stop)
-	waitFor(t, func() bool { return r.h.clients.Load() != nil })
+	waitFor(t, func() bool { c := r.h.clients.Load(); return c != nil && !c.early })
 	return r
 }
 
@@ -500,9 +500,33 @@ func TestAQueryGetsThePoliciesOfItsOwnSnapshot(t *testing.T) {
 	}
 	r.h.clients.Store(nil)
 	r.h.held.Store(nil)
-	if got := r.h.policiesOf(text("new"), lan); len(got) > 0 {
+	if got := r.h.policiesOf(text("new"), lan); !slices.Equal(got, []string{"new", clientpolicy.Baseline}) {
 		t.Errorf("before the platform was read: %v", got)
 	}
+}
+
+// Scenario (#1617): Core starts while the platform cannot give its aliases. A policy that needs none applies, so that a migrated bypass
+// client keeps its bypass over a restart; one that needs them waits, and no notice calls them missing.
+func TestAPolicyThatNeedsNothingOfThePlatformAppliesWithoutIt(t *testing.T) {
+	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
+	if err := r.save(clientPolicies); err != nil {
+		t.Fatal(err)
+	}
+	r.update()
+	r.becomes(console, working, "p.kids")
+	failed := clientSections{aliases: platform.Aliases{Section: platform.Section{State: platform.Failed, Reason: "busy"}}, schedules: loadedSchedules(workRanges)}
+	for what, held := range map[string]*clientSections{"nothing was read": nil, "the aliases failed": &failed} {
+		r.h.held.Store(held)
+		r.h.compileClients()
+		r.becomes(lan, working, "p.lan")
+		r.becomes(console, working)
+		r.h.notices.Wait()
+		if text := r.notices.text(); text != "" {
+			t.Errorf("%s: a notice: %q", what, text)
+		}
+	}
+	r.h.platformChanged()
+	r.becomes(console, working, "p.kids")
 }
 
 // Scenario (#1621): while pfB-DNS cannot start on a new port nothing serves, which says nothing of the policies: they stay, and so does the

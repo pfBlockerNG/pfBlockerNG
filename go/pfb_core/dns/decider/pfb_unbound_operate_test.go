@@ -315,7 +315,7 @@ func TestSafesearchEntry(t *testing.T) {
 		{"a miss", "nomatch.com", safeSearchEntry{}, false},
 		{"a www. query tries no second www.", "www.y.com", safeSearchEntry{}, false},
 	} {
-		got, found := m.safesearchEntry(&queryLayer{snap: snap}, tc.query)
+		got, found := safesearchEntry(m.decisionDB, &queryLayer{snap: snap}, tc.query)
 		if found != tc.found || got != tc.want {
 			t.Errorf("%s: safesearchEntry(%q) = (%v, %v), want (%v, %v)", tc.name, tc.query, got, found, tc.want, tc.found)
 		}
