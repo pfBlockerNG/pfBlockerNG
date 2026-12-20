@@ -217,7 +217,8 @@ func TestDoTACLDenyClosesAtAcceptAndRefuseAnswersRefused(t *testing.T) {
 	r.requireNoOtherQuery()
 }
 
-// A deny that arrives while the TLS connection is open closes it, as for plain TCP.
+// A deny the next frame of an open TLS connection meets closes it, as for plain TCP: the frame's own check, apart from
+// the hang-up a reload does.
 func TestDoTDenyRuleArrivingOnAnOpenConnectionClosesIt(t *testing.T) {
 	m := newTLSMaterial(t)
 	r := newRig(t, rigConfig{acl: "access-control: 127.0.0.0/8 allow\n"})
@@ -227,7 +228,7 @@ func TestDoTDenyRuleArrivingOnAnOpenConnectionClosesIt(t *testing.T) {
 	query := buildQuery(t, 1, "example.", true)
 	tcpSend(t, c, query)
 	tcpReply(t, c)
-	rewriteACL(t, r, "access-control: 127.0.0.1/32 deny\n")
+	serveRowsUnannounced(t, r.g.acl, "access-control: 127.0.0.1/32 deny\n")
 	tcpSend(t, c, query)
 	requireTCPClosed(t, c)
 }
@@ -247,4 +248,12 @@ func rewriteACL(t *testing.T, r *rig, content string) {
 		t.Fatal(err)
 	}
 	r.g.acl.Refresh()
+}
+
+// serveRowsUnannounced serves content's rows as a reload does, but not through Refresh, so a later change that ends
+// open connections on Refresh does not end them here. A frame or a stream then meets the new rows on its own check.
+func serveRowsUnannounced(t *testing.T, a *ACL, content string) {
+	t.Helper()
+	loaded := NewACL(writeACLFile(t, content), a.logf)
+	a.snap.Store(loaded.snap.Load())
 }

@@ -176,11 +176,13 @@ func doqRound(t *testing.T, c *doqClient, wire []byte) ([]byte, error) {
 	return unframe(t, data), nil
 }
 
-func doqHeld(g *gateway, ip string) int {
-	key := netip.MustParseAddr(ip)
-	g.doqAddrs.mu.Lock()
-	defer g.doqAddrs.mu.Unlock()
-	return g.doqAddrs.held[key]
+func doqHeld(g *gateway, ip string) int { return addrHeld(&g.doqAddrs, ip) }
+
+// addrHeld is what ip holds of l.
+func addrHeld(l *addrLimit, ip string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.held[netip.MustParseAddr(ip)]
 }
 
 // TestDoQScreensEachStreamAtItsCurrentAddress: the address copied at the handshake is not the address of every

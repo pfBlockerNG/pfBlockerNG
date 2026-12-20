@@ -155,7 +155,6 @@ func TestDoHRejectsWhatIsNotADoHQuery(t *testing.T) {
 				{"GET with a response packet", c.get(dnsParam(response)), 400},
 				{"POST with an empty body", c.post("/dns-query", "application/dns-message", nil), 400},
 				{"POST with fewer bytes than a header", c.post("/dns-query", "application/dns-message", query[:11]), 400},
-				{"GET over 65535 bytes", c.get(dnsParam(make([]byte, 65536))), 413},
 				{"POST over 65535 bytes", c.post("/dns-query", "application/dns-message", make([]byte, 65536)), 413},
 			}
 			for _, tc := range cases {
@@ -180,22 +179,33 @@ func TestDoHRejectsWhatIsNotADoHQuery(t *testing.T) {
 	}
 }
 
-// 65535 bytes is the largest DoH query and is accepted, in both forms.
+// 65535 bytes is the largest DoH query and a POST of it is accepted. A GET carries its query in the request line, which
+// counts against the request headers' 16 KiB: a GET of 8 KiB is accepted, one of 65535 bytes gets 431.
 func TestDoHLargestQueryIsAccepted(t *testing.T) {
 	r, m, addr := newDoHRig(t)
 	r.autoAnswer(echoAnswer)
 	c := newDoHClient(t, addr, m, dohOptions{source: clientAllowed})
 	big := make([]byte, 65535)
 	copy(big, buildQuery(t, 0, "big.example.", true))
-	for name, req := range map[string]*http.Request{"GET": c.get(dnsParam(big)), "POST": c.post("/dns-query", "application/dns-message", big)} {
-		resp, body := c.do(req)
-		if resp.StatusCode != 200 || len(body) != len(big) {
-			t.Fatalf("%s of 65535 bytes: status %d, body %d bytes, want 200 and %d bytes", name, resp.StatusCode, len(body), len(big))
+	get := make([]byte, 8<<10)
+	copy(get, buildQuery(t, 0, "get.example.", true))
+	for _, tc := range []struct {
+		name  string
+		req   *http.Request
+		query []byte
+	}{{"POST of 65535 bytes", c.post("/dns-query", "application/dns-message", big), big}, {"GET of 8 KiB", c.get(dnsParam(get)), get}} {
+		resp, body := c.do(tc.req)
+		if resp.StatusCode != 200 || len(body) != len(tc.query) {
+			t.Fatalf("%s: status %d, body %d bytes, want 200 and %d bytes", tc.name, resp.StatusCode, len(body), len(tc.query))
 		}
-		if q := r.nextQuery(); !bytes.Equal(q.wire, big) {
-			t.Fatalf("%s: the decider got %d bytes, want the %d-byte query intact", name, len(q.wire), len(big))
+		if q := r.nextQuery(); !bytes.Equal(q.wire, tc.query) {
+			t.Fatalf("%s: the decider got %d bytes, want the %d-byte query intact", tc.name, len(q.wire), len(tc.query))
 		}
 	}
+	if resp, _ := c.do(c.get(dnsParam(big))); resp.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
+		t.Fatalf("GET of 65535 bytes: status %d, want 431: its request line is over the request headers' bound", resp.StatusCode)
+	}
+	r.requireNoOtherQuery()
 }
 
 // A denied DoH peer is closed inside Accept, before the address share or the connection budget takes a slot.
