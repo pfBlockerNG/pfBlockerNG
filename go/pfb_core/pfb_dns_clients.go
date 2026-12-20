@@ -126,13 +126,9 @@ func (h *pfbDNS) refuseClients(projection string, before, values map[string]any)
 	if held.schedules.State == platform.Loaded {
 		known.Schedules = held.schedules.Schedules
 	}
-	var errs []settings.FieldError
 	after := settings.ClientPolicies(values)
-	for _, e := range append(clientpolicy.Unsupported(after, has(held.aliases.Section), has(held.schedules.Section)),
-		clientpolicy.Dangling(settings.ClientPolicies(before), after, known)...) {
-		errs = append(errs, settings.FieldError(e))
-	}
-	return errs
+	return settings.ClientErrors(append(clientpolicy.Unsupported(after, has(held.aliases.Section), has(held.schedules.Section)),
+		clientpolicy.Dangling(settings.ClientPolicies(before), after, known)...))
 }
 
 // client is who the client at addr is at now, and the policies that apply to it: only Baseline until the platform was read. No

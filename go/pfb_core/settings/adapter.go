@@ -234,11 +234,14 @@ func parseReply(out []byte) (*reply, error) {
 func (e *replyError) refusal() error {
 	switch e.Code {
 	case "conflict":
-		return &ConflictError{Field: "expectedRevision", Message: cmp.Or(e.Message, "the adapter holds the settings at another revision")}
+		return staleAt(platformRefused.With(cmp.Or(e.Message, "the adapter holds the settings at another revision")))
 	case "invalid_argument":
-		fields := e.FieldErrors
-		if len(fields) == 0 {
-			fields = []FieldError{{Field: "settings", Message: e.Message}}
+		if len(e.FieldErrors) == 0 {
+			e.FieldErrors = []FieldError{{Field: "settings", Message: e.Message}}
+		}
+		fields := make([]FieldError, len(e.FieldErrors))
+		for i, f := range e.FieldErrors {
+			fields[i] = at(f.Field, platformRefused.With(f.Message))
 		}
 		return &ValidationError{Fields: fields}
 	}

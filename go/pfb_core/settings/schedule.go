@@ -41,7 +41,7 @@ func slotFields() []Field {
 
 func quarterHour(v map[string]any) []FieldError {
 	if v["minute"].(int64)%15 != 0 {
-		return []FieldError{{Field: "minute", Message: "must be 0, 15, 30 or 45"}}
+		return []FieldError{at("minute", notAQuarterHour.With())}
 	}
 	return nil
 }

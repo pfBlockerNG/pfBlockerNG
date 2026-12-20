@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
 // notifyWait bounds one call of the platform's notifier.
@@ -30,6 +32,15 @@ func LoadOn(p Platform, schema Schema) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// messages is the line of text of each fault.
+func messages(faults []*reason.Reason) []string {
+	var lines []string
+	for _, f := range faults {
+		lines = append(lines, f.Message)
+	}
+	return lines
 }
 
 // Report replaces the faults the host finds in settings that load (#1621), as a reference to what the platform does not have. The next

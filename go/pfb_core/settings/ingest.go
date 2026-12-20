@@ -51,7 +51,7 @@ func checkAllowEntry(item map[string]any) []FieldError {
 	if a, err := netip.ParseAddr(entry); err == nil && a.Zone() == "" {
 		return nil
 	}
-	return []FieldError{{Field: "cidr", Message: "must be an IP address or a CIDR"}}
+	return []FieldError{at("cidr", invalidAddressOrCIDR.With())}
 }
 
 // checkSelfAddress holds a listed address of the box to an IP address that is none of: with a zone, unspecified, link-local, or
@@ -60,9 +60,9 @@ func checkSelfAddress(item map[string]any) []FieldError {
 	a, err := netip.ParseAddr(item["address"].(string))
 	switch {
 	case err != nil || a.Zone() != "":
-		return []FieldError{{Field: "address", Message: "must be an IP address without a zone"}}
+		return []FieldError{at("address", invalidAddress.With())}
 	case a.IsUnspecified() || a.IsLinkLocalUnicast() || a.Is4In6():
-		return []FieldError{{Field: "address", Message: "must be an address of the box: not unspecified, link-local or IPv4-mapped"}}
+		return []FieldError{at("address", notABoxAddress.With())}
 	}
 	return nil
 }
@@ -80,5 +80,5 @@ func checkProxyURL(v map[string]any) []FieldError {
 			return nil
 		}
 	}
-	return []FieldError{{Field: "proxyUrl", Message: "must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query"}}
+	return []FieldError{at("proxyUrl", invalidProxyURL.With())}
 }

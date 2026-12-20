@@ -27,12 +27,17 @@ func policyClientsProjection() Projection {
 			{Name: "bypassAll", Type: TypeBool, Default: false}}, policyContentFields()...)},
 		refs("policyOnlyGroups", "group"), // the DNSBL groups that serve only the policies that name them: Baseline, which has every other one, leaves them out
 	}, Check: func(values map[string]any) []FieldError {
-		var errs []FieldError
-		for _, e := range clientpolicy.Validate(ClientPolicies(values)) {
-			errs = append(errs, FieldError(e))
-		}
-		return errs
+		return ClientErrors(clientpolicy.Validate(ClientPolicies(values)))
 	}}
+}
+
+// ClientErrors is clientpolicy's refusals as field errors of policy/clients.
+func ClientErrors(refused []clientpolicy.FieldError) []FieldError {
+	var errs []FieldError
+	for _, e := range refused {
+		errs = append(errs, at(e.Field, e.Reason))
+	}
+	return errs
 }
 
 // ClientPolicies is the value of the projection policy/clients as clientpolicy takes it.

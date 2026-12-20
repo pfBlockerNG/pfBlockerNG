@@ -510,16 +510,19 @@ pfb-core --check-settings [--current-settings PATH] < document
   settings in force hold the same value in the same place: the same field, and for a list entry the entry stored under the same
   key, each of which stands for one entry. Anywhere else it is validated as given. So an added or changed value gets the verdict and
   the field errors `SaveSettings` gives it, except that a retired field is still dropped and a read-only projection still
-  checked, where `SaveSettings` refuses both by name.
+  checked, where `SaveSettings` refuses both by name. The check does not know the platform either: `SaveSettings` also refuses
+  an alias in a User Group or a Schedule in a Group Policy on a platform without them, and one a change adds that the platform does not hold
+  (`platform_without_aliases`, `platform_without_schedules`, `missing_alias`, `missing_schedule`).
   One more case differs: when an added entry takes the name or header that a stored one is cleaned to, `SaveSettings` refuses the
   added entry, while the check leaves the stored one out and names it in `faults`, so a platform shows `faults` as well as
   `fieldErrors` before it stores the candidate. An entry a load leaves out is only named in `faults`: what else it holds is not
   validated. A field the candidate leaves out is still its default, never the value in force.
-- **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "..."}], "faults": [...], "sets": [...]}`,
-  all three lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it; the
+- **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "...", "code": "...", "params": {...}}], "faults": [...],
+  "faultCodes": [{"code": "...", "params": {...}}], "sets": [...]}`, all four lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it; the
   projections in schema order, each one's fields by name, then each projection Core does not know,
   `"message": "no such projection"`), and the values a load would leave out (the faults it notifies), whatever the verdict. With
-  `--current-settings`, a name refused as a field error is not left out, so it is not a fault too.
+  `--current-settings`, a name refused as a field error is not left out, so it is not a fault too. `faultCodes` holds the code and
+  the params of each of the `faults`, in the same order ([Codes of the settings checks](#codes-of-the-settings-checks)).
 - **Firewall sets** (issue #4839). `sets` names every firewall set an Update of the document publishes, so that a platform that owns
   its firewall table can declare them before the first Update fills them: the GeoIP continents, the IP groups, DNSBLIP and the
   selected aggregates, in `resource` order.
@@ -542,6 +545,109 @@ pfb-core --check-settings [--current-settings PATH] < document
   not; 2 for a usage error (any other flag or an argument), input that is not such an object (nothing on stdout, the reason on
   stderr; nothing is read past the refused value), settings in force that cannot be read or that Core would not load (likewise),
   or a report it cannot write.
+
+### Codes of the settings checks
+
+A client that shows its own text (issue #5120) looks it up by `code` and fills in `params`. `message` stays for people, for logs and
+for a client that does not know a code. The codes come with every field error of `--check-settings`, with its faults
+(`faultCodes`), and with the field errors that `GetSettings`, `InitializeSettings`, `SaveSettings` and `ValidateSettings` answer
+for what they name, for a setting and for a conflict over `expectedRevision`. A request whose parameters are malformed (an
+unknown, mistyped or missing one) is a client's mistake, not a setting's: its field errors have no `code`.
+
+- A code stands for one sentence, and what varies in it is a param. The wording of `message` may change; a sentence that comes
+  to say something else gets a new code.
+- `params` is an object of named strings, numbers and lists of strings, left out when the code has none. It holds nothing that
+  `message` does not show, so no secret.
+- `platform_refused` is a `conflict` or an `invalid_argument` that the platform's adapter answers. The adapter's text is its `detail`
+  and its `message`; a conflict without a text gets one from Core. Any other error of the adapter makes the call fail with
+  `unavailable`, without a field error.
+- The `detail` of `invalid_regex` is the English reason the decider does not serve the pattern, which may quote the pattern.
+- `invalid_no_aaaa_domain` is also the refusal of a name over 254 characters, its trailing dots not counted.
+
+In the text below, `{name}` is where `message` shows the param; a list reads `[a b]` there. Where the text has `"{name}"`, `message`
+escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the param is the value as it is.
+
+| Code | Params | `message` |
+|---|---|---|
+| `above_maximum` | `max` (number) | `must be at most {max}` |
+| `already_listed` | | `is in the list already` |
+| `api_key_placeholder` | | `holds the _API_KEY_ placeholder: add the API key or disable the feed` |
+| `authorization_and_basic` | | `an Authorization header and Basic credentials exclude each other` |
+| `baseline_id` | | `is the ID of Baseline` |
+| `basic_field_name` | | `a Basic credential names a credential field` |
+| `below_minimum` | `min` (number) | `must be at least {min}` |
+| `bypass_all_alone` | | `Bypass all permits every domain: the policy can hold nothing else that decides` |
+| `continents_incomplete` | `count` (number) | `must hold each of the {count} continents once` |
+| `credential_field_in_host` | | `a credential field can stand only after the URL's host` |
+| `credential_set_and_own` | | `a feed has a credential set or credentials of its own, not both` |
+| `credential_set_format` | | `a feed of this format takes no credential set` |
+| `credential_set_missing` | | `headers and Basic credentials need a credential set` |
+| `credentials_in_url` | | `holds credentials: put them in credentials` |
+| `credentials_need_http` | | `headers and Basic credentials need an http:// or https:// URL` |
+| `credentials_need_scheme` | | `need a scheme:// url` |
+| `dnsbl_group_in_use` | `policy` (string), `group` (string) | `the Group Policy "{policy}" uses the DNSBL group "{group}", which would not exist or be disabled` |
+| `domain_not_blockable` | | `is not a domain that DNSBL can block` |
+| `domain_not_permittable` | | `is not a domain that DNSBL can permit` |
+| `duplicate_domain` | | `names the domain of an earlier item` |
+| `duplicate_header` | | `repeats a header of another group: it names one file of the type` |
+| `duplicate_key` | | `repeats an earlier item's` |
+| `empty_user_group` | | `names a User Group without members` |
+| `hook_script_name` | | `must be named for the row's fire point: hook_<when>_` |
+| `identifier_taken` | `user` (string) | `belongs to the User "{user}" already` |
+| `identifiers_required` | | `needs at least one IP address, network or MAC address` |
+| `invalid_address` | | `must be an IP address without a zone` |
+| `invalid_address_or_cidr` | | `must be an IP address or a CIDR` |
+| `invalid_bind_address` | | `must be an IP address or empty` |
+| `invalid_domain` | | `must be a domain: labels of at most 63 characters joined by dots, none empty` |
+| `invalid_header_name` | | `a header's name is not valid` |
+| `invalid_header_value` | `header` (string) | `the value of the header {header} holds a control character` |
+| `invalid_identifier` | | `must be an IP address, a network without host bits or a MAC address, in lower case and its shortest form` |
+| `invalid_network` | | `must be an IP address or a network without host bits, in lower case and its shortest form` |
+| `invalid_no_aaaa_domain` | | `must be a domain the DNSBL page accepts: letters, digits, _ and -, in labels of at most 63 characters joined by dots, none empty` |
+| `invalid_proxy_url` | | `must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query` |
+| `invalid_regex` | `detail` (string) | `is refused: {detail}` |
+| `invalid_suppression_cidr` | `family` (string), `min` (number), `max` (number) | `must be a lower-case {family} CIDR with a prefix length from {min} to {max}` |
+| `left_out_empty` | `projection` (string), `field` (string), `value` (string) | `{projection}: the {field} "{value}" is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed` |
+| `left_out_reserved` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which pfBlockerNG reserves` |
+| `left_out_taken` | `projection` (string), `field` (string), `value` (string), `becomes` (string) | `{projection}: the {field} "{value}" is left out: it becomes "{becomes}", which another one holds` |
+| `local_path` | | `a local file is a file:// url` |
+| `missing_alias` | `alias` (string) | `there is no Host or Network alias "{alias}"` |
+| `missing_schedule` | `schedule` (string) | `there is no Schedule "{schedule}"` |
+| `name_required` | | `is required` |
+| `name_taken` | | `is used already` |
+| `not_a_boolean` | | `must be true or false` |
+| `not_a_box_address` | | `must be an address of the box: not unspecified, link-local or IPv4-mapped` |
+| `not_a_list` | | `must be a list` |
+| `not_a_quarter_hour` | | `must be 0, 15, 30 or 45` |
+| `not_a_string` | | `must be a string` |
+| `not_allowed` | `allowed` (list of strings) | `must be one of {allowed}` |
+| `not_an_integer` | | `must be a whole number` |
+| `not_an_object` | | `must be an object` |
+| `pattern_mismatch` | `pattern` (string) | `must match {pattern}` |
+| `permitted_too` | | `the policy permits it too` |
+| `platform_refused` | `detail` (string) | `{detail}` |
+| `platform_without_aliases` | | `this platform has no aliases` |
+| `platform_without_schedules` | | `this platform has no Schedules` |
+| `policy_decides_nothing` | | `the policy decides nothing: it needs a DNSBL group, a rule, another feature that decides, or Bypass all` |
+| `read_only_projection` | | `is read-only: Core reads it from the platform and does not change it` |
+| `regex_too_long` | `max` (number) | `is refused: over the {max}-character length cap ("Limit regex length to {max} characters")` |
+| `repeated_header` | `header` (string) | `the header {header} is given twice` |
+| `required` | | `required` |
+| `reserved_alias` | | `must be an alias that pfBlockerNG does not make` |
+| `reserved_group_name` | `name` (string) | `"{name}" is reserved: pfBlockerNG builds the alias pfB_{name}_v4/_v6 itself` |
+| `reserved_header` | `header` (string) | `the header {header} is set by the download itself` |
+| `reserved_value` | `value` (string) | `"{value}" is reserved` |
+| `stale_file_revision` | `file` (string), `current` (number), `expected` (number) | `{file} is at revision {current}, not {expected}` |
+| `stale_revision` | `current` (number), `expected` (number) | `the settings are at revision {current}, not {expected}` |
+| `top_list_tld_required` | | `TOP1M needs at least one TLD` |
+| `unknown_dnsbl_group` | `group` (string) | `there is no DNSBL group "{group}"` |
+| `unknown_field` | | `no such field` |
+| `unknown_projection` | | `no such projection` |
+| `unknown_user` | | `names no User` |
+| `unknown_user_group` | | `names no User Group` |
+| `unsupported_type` | `type` (string) | `field type "{type}" is not supported` |
+| `url_required` | | `required unless the feed is disabled` |
+| `user_groups_required` | | `needs at least one User Group` |
 
 ### Projection `dns`
 
@@ -582,7 +688,7 @@ its switch is off.
   case, and no second leading dot. A leading dot is the wildcard flag (the stored row's `domain,1`). The table keeps one flag
   per domain, the last row's, so the list names each domain once, plain or as a wildcard, never both.
 - A write may add only a noAAAA entry the DNSBL page saves: `pfb_filter()`'s domain rule once its trailing dots are off
-  (letters, digits, `_` and `-` in labels of at most 63 characters joined by dots, none empty). A stored entry outside
+  (letters, digits, `_` and `-` in labels of at most 63 characters joined by dots, none empty, 254 characters in all). A stored entry outside
   that rule would make every later save of the page fail. An entry the list already holds stays writable whatever it is,
   so a client can write back what it read: Core's load takes the list the Outpost reads, and only an item a write adds is
   held to the page's rule. The rule applies to a write (`SaveSettings`, and the adapter's write), not to the
@@ -2448,6 +2554,7 @@ Every error is the same envelope, with the HTTP status its code maps to:
 ```
 
 `fieldErrors` is present only when a named parameter is at fault. `message` is for people; a client decides on `code`.
+The field error of a setting also has a `code` of its own, and `params` when that code has any ([Codes of the settings checks](#codes-of-the-settings-checks)).
 
 A refusal's `message` never quotes an id that is not a resource id (longer than 128 bytes, or of another shape). A
 `field` name may carry the key as sent: a mistyped entry is reported under `resources.<key>` before the key is

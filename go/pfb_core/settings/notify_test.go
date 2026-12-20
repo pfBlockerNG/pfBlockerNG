@@ -3,7 +3,7 @@ package settings
 import (
 	"context"
 	"errors"
-	"strings"
+	"reflect"
 	"testing"
 )
 
@@ -33,13 +33,12 @@ func TestTheNotifierIsToldOfWhatALoadLeftOutOnceAndWhenItIsGone(t *testing.T) {
 	f := newFakeAdapter(t, skipReply(t))
 	n := &fakeNotifier{}
 	st := loadOnFake(t, f, n)
-	if len(n.calls) != 1 || len(n.calls[0]) != 3 {
-		t.Fatalf("the notifier was handed %q, want one call with the three values left out", n.calls)
-	}
-	for _, want := range []string{`name "!!!"`, `name "a b"`, `header "DNSBL IP"`} {
-		if !strings.Contains(strings.Join(n.calls[0], "\n"), want) {
-			t.Errorf("the faults %q name no %s", n.calls[0], want)
-		}
+	if want := [][]string{{ // the text of pfSense's notice
+		`feeds/ipv4: the header "DNSBL IP" is left out: it becomes "DNSBLIP", which pfBlockerNG reserves`,
+		`feeds/ipv4: the name "!!!" is left out: nothing is left of it once the characters that are no letter, digit or underscore are removed`,
+		`feeds/ipv4: the name "a b" is left out: it becomes "ab", which another one holds`,
+	}}; !reflect.DeepEqual(n.calls, want) {
+		t.Fatalf("the notifier was handed %q\nwant one call with %q", n.calls, want)
 	}
 
 	if _, err := st.Reload(t.Context()); err != nil {

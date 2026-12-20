@@ -6,6 +6,29 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
+)
+
+// The reasons a Config is refused: settings checks, whose codes are part of the API (package settings, reasons.go).
+var (
+	withoutAliases      = reason.New("platform_without_aliases", "this platform has no aliases")
+	withoutSchedules    = reason.New("platform_without_schedules", "this platform has no Schedules")
+	missingAlias        = reason.New("missing_alias", "there is no Host or Network alias %q", "alias")
+	missingSchedule     = reason.New("missing_schedule", "there is no Schedule %q", "schedule")
+	identifiersRequired = reason.New("identifiers_required", "needs at least one IP address, network or MAC address")
+	invalidIdentifier   = reason.New("invalid_identifier", "must be an IP address, a network without host bits or a MAC address, in lower case and its shortest form")
+	identifierTaken     = reason.New("identifier_taken", "belongs to the User %q already", "user")
+	unknownUser         = reason.New("unknown_user", "names no User")
+	invalidNetwork      = reason.New("invalid_network", "must be an IP address or a network without host bits, in lower case and its shortest form")
+	reservedAlias       = reason.New("reserved_alias", "must be an alias that pfBlockerNG does not make")
+	baselineID          = reason.New("baseline_id", "is the ID of Baseline")
+	userGroupsRequired  = reason.New("user_groups_required", "needs at least one User Group")
+	unknownUserGroup    = reason.New("unknown_user_group", "names no User Group")
+	emptyUserGroup      = reason.New("empty_user_group", "names a User Group without members")
+	alreadyListed       = reason.New("already_listed", "is in the list already")
+	nameRequired        = reason.New("name_required", "is required")
+	nameTaken           = reason.New("name_taken", "is used already")
 )
 
 // Unsupported refuses what c points at on a platform that has no aliases, or no Schedules, at all.
@@ -14,13 +37,13 @@ func Unsupported(c Config, aliases, schedules bool) []FieldError {
 	for i, g := range c.Groups {
 		for j := range g.Aliases {
 			if !aliases {
-				v.refuse(fmt.Sprintf("userGroups[%d].aliases[%d].alias", i, j), "this platform has no aliases")
+				v.refuse(fmt.Sprintf("userGroups[%d].aliases[%d].alias", i, j), withoutAliases.With())
 			}
 		}
 	}
 	for i, p := range c.Policies {
 		if p.Schedule != "" && !schedules {
-			v.refuse(fmt.Sprintf("policies[%d].schedule", i), "this platform has no Schedules")
+			v.refuse(fmt.Sprintf("policies[%d].schedule", i), withoutSchedules.With())
 		}
 	}
 	return v.errs
@@ -39,7 +62,7 @@ func Dangling(before, after Config, p Platform) []FieldError {
 	for i, g := range after.Groups {
 		for j, alias := range g.Aliases {
 			if _, there := p.Aliases[alias]; p.Aliases != nil && !there && !had[reference{g.ID, alias}] {
-				v.refuse(fmt.Sprintf("userGroups[%d].aliases[%d].alias", i, j), fmt.Sprintf("there is no Host or Network alias %q", alias))
+				v.refuse(fmt.Sprintf("userGroups[%d].aliases[%d].alias", i, j), missingAlias.With(alias))
 			}
 		}
 	}
@@ -49,7 +72,7 @@ func Dangling(before, after Config, p Platform) []FieldError {
 	}
 	for i, policy := range after.Policies {
 		if _, there := p.Schedules[policy.Schedule]; policy.Schedule != "" && p.Schedules != nil && !there && !had[reference{policy.ID, policy.Schedule}] {
-			v.refuse(fmt.Sprintf("policies[%d].schedule", i), fmt.Sprintf("there is no Schedule %q", policy.Schedule))
+			v.refuse(fmt.Sprintf("policies[%d].schedule", i), missingSchedule.With(policy.Schedule))
 		}
 	}
 	return v.errs
@@ -63,18 +86,18 @@ func Validate(c Config) []FieldError {
 		at := fmt.Sprintf("users[%d]", i)
 		users.add(at+".name", u.Name)
 		if len(u.Identifiers) == 0 {
-			v.refuse(at+".identifiers", "needs at least one IP address, network or MAC address")
+			v.refuse(at+".identifiers", identifiersRequired.With())
 		}
 		for j, id := range u.Identifiers {
 			field := fmt.Sprintf("%s.identifiers[%d].identifier", at, j)
 			if p, ok := parsePrefix(id); ok {
 				id = p.String() // an address and its own /32 or /128 are one identifier
 			} else if !isMAC(id) {
-				v.refuse(field, "must be an IP address, a network without host bits or a MAC address, in lower case and its shortest form")
+				v.refuse(field, invalidIdentifier.With())
 				continue
 			}
 			if other, taken := owner[id]; taken {
-				v.refuse(field, fmt.Sprintf("belongs to the User %q already", other))
+				v.refuse(field, identifierTaken.With(other))
 			}
 			owner[id] = u.Name
 		}
@@ -85,24 +108,24 @@ func Validate(c Config) []FieldError {
 		at := fmt.Sprintf("userGroups[%d]", i)
 		groups.add(at+".name", g.Name)
 		filled[g.ID] = len(g.Users)+len(g.Networks)+len(g.Aliases) > 0
-		v.each(at+".users", ".user", g.Users, func(name string) (string, string) {
+		v.each(at+".users", ".user", g.Users, func(name string) (string, *reason.Reason) {
 			if !slices.ContainsFunc(c.Users, func(u User) bool { return u.Name == name }) {
-				return name, "names no User"
+				return name, unknownUser.With()
 			}
-			return name, ""
+			return name, nil
 		})
-		v.each(at+".networks", ".network", g.Networks, func(network string) (string, string) {
+		v.each(at+".networks", ".network", g.Networks, func(network string) (string, *reason.Reason) {
 			p, ok := parsePrefix(network)
 			if !ok {
-				return network, "must be an IP address or a network without host bits, in lower case and its shortest form"
+				return network, invalidNetwork.With()
 			}
-			return p.String(), ""
+			return p.String(), nil
 		})
-		v.each(at+".aliases", ".alias", g.Aliases, func(alias string) (string, string) {
+		v.each(at+".aliases", ".alias", g.Aliases, func(alias string) (string, *reason.Reason) {
 			if alias == "" || strings.HasPrefix(alias, "pfB_") {
-				return alias, "must be an alias that pfBlockerNG does not make"
+				return alias, reservedAlias.With()
 			}
-			return alias, ""
+			return alias, nil
 		})
 	}
 
@@ -111,19 +134,19 @@ func Validate(c Config) []FieldError {
 	for i, p := range c.Policies {
 		at := fmt.Sprintf("policies[%d]", i)
 		if p.ID == Baseline {
-			v.refuse(at+".id", "is the ID of Baseline")
+			v.refuse(at+".id", baselineID.With())
 		}
 		policies.add(at+".name", p.Name)
 		if len(p.Groups) == 0 {
-			v.refuse(at+".userGroups", "needs at least one User Group")
+			v.refuse(at+".userGroups", userGroupsRequired.With())
 		}
-		v.each(at+".userGroups", ".group", p.Groups, func(id string) (string, string) {
+		v.each(at+".userGroups", ".group", p.Groups, func(id string) (string, *reason.Reason) {
 			if members, known := filled[id]; !known {
-				return id, "names no User Group"
+				return id, unknownUserGroup.With()
 			} else if !members {
-				return id, "names a User Group without members"
+				return id, emptyUserGroup.With()
 			}
-			return id, ""
+			return id, nil
 		})
 	}
 	return v.errs
@@ -131,19 +154,19 @@ func Validate(c Config) []FieldError {
 
 type validator struct{ errs []FieldError }
 
-func (v *validator) refuse(field, message string) {
-	v.errs = append(v.errs, FieldError{field, message})
+func (v *validator) refuse(field string, why *reason.Reason) {
+	v.errs = append(v.errs, FieldError{field, why})
 }
 
 // each refuses a value of a list that check refuses (why), or whose key an earlier one has.
-func (v *validator) each(list, field string, values []string, check func(string) (key, why string)) {
+func (v *validator) each(list, field string, values []string, check func(string) (key string, why *reason.Reason)) {
 	seen := map[string]bool{}
 	for i, value := range values {
 		key, why := check(value)
-		if why == "" && seen[key] {
-			why = "is in the list already"
+		if why == nil && seen[key] {
+			why = alreadyListed.With()
 		}
-		if why != "" {
+		if why != nil {
 			v.refuse(fmt.Sprintf("%s[%d]%s", list, i, field), why)
 		}
 		seen[key] = true
@@ -162,9 +185,9 @@ func (n names) add(field, name string) {
 	key := strings.ToLower(strings.ToUpper(name)) // some letters have two lower-case forms
 	switch {
 	case name == "":
-		n.v.refuse(field, "is required")
+		n.v.refuse(field, nameRequired.With())
 	case n.seen[key]:
-		n.v.refuse(field, "is used already")
+		n.v.refuse(field, nameTaken.With())
 	}
 	n.seen[key] = true
 }

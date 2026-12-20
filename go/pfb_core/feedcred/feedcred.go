@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
 // Header is one request header of a template.
@@ -37,41 +39,53 @@ var (
 var reserved = []string{"accept-encoding", "connection", "content-length", "expect", "host", "if-modified-since", "if-none-match",
 	"keep-alive", "proxy-authorization", "proxy-connection", "range", "te", "trailer", "transfer-encoding", "upgrade"}
 
-// Check says why t is no template, or "".
-func Check(t Template) string {
+// The reasons a template is refused: settings checks, whose codes are part of the API (package settings, reasons.go).
+var (
+	fieldInHost     = reason.New("credential_field_in_host", "a credential field can stand only after the URL's host")
+	needsHTTP       = reason.New("credentials_need_http", "headers and Basic credentials need an http:// or https:// URL")
+	basicFieldName  = reason.New("basic_field_name", "a Basic credential names a credential field")
+	invalidName     = reason.New("invalid_header_name", "a header's name is not valid")
+	reservedHeader  = reason.New("reserved_header", "the header %s is set by the download itself", "header")
+	repeatedHeader  = reason.New("repeated_header", "the header %s is given twice", "header")
+	twoCredentials  = reason.New("authorization_and_basic", "an Authorization header and Basic credentials exclude each other")
+	invalidContents = reason.New("invalid_header_value", "the value of the header %s holds a control character", "header")
+)
+
+// Check is the reason t is no template, or nil.
+func Check(t Template) *reason.Reason {
 	host := authority.FindString(t.URL)
 	web := strings.HasPrefix(strings.ToLower(host), "http://") || strings.HasPrefix(strings.ToLower(host), "https://")
 	switch {
 	case placeholder.MatchString(host), host == "" && placeholder.MatchString(t.URL):
-		return "a credential field can stand only after the URL's host"
+		return fieldInHost.With()
 	case (t.BasicUser != "" || t.BasicPassword != "" || len(t.Headers) > 0) && !web:
-		return "headers and Basic credentials need an http:// or https:// URL"
+		return needsHTTP.With()
 	case t.BasicUser != "" && !fieldName.MatchString(t.BasicUser), t.BasicPassword != "" && !fieldName.MatchString(t.BasicPassword):
-		return "a Basic credential names a credential field"
+		return basicFieldName.With()
 	}
 	var names []string
 	for _, h := range t.Headers {
 		name := strings.ToLower(h.Name)
 		switch {
 		case !headerName.MatchString(h.Name):
-			return "a header's name is not valid"
+			return invalidName.With()
 		case slices.Contains(reserved, name):
-			return "the header " + h.Name + " is set by the download itself"
+			return reservedHeader.With(h.Name)
 		case slices.Contains(names, name):
-			return "the header " + h.Name + " is given twice"
+			return repeatedHeader.With(h.Name)
 		case name == "authorization" && (t.BasicUser != "" || t.BasicPassword != ""):
-			return "an Authorization header and Basic credentials exclude each other"
+			return twoCredentials.With()
 		case strings.ContainsFunc(h.Value, control):
-			return "the value of the header " + h.Name + " holds a control character"
+			return invalidContents.With(h.Name)
 		}
 		names = append(names, name)
 	}
-	return ""
+	return nil
 }
 
 func control(r rune) bool { return r < 0x20 || r == 0x7f }
 
-// Render is t, which Check accepts, with values in place, and the fields it names that have no value, sorted: with any, or
+// Render is t, which Check has nothing against, with values in place, and the fields it names that have no value, sorted: with any, or
 // with a value no request can carry, there is no request.
 func Render(t Template, values map[string]string) (r Request, missing []string) {
 	value := func(field string) string {

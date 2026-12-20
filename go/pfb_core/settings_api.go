@@ -74,6 +74,11 @@ func settingsMethods(st *settings.Store) map[string]method {
 	}
 }
 
+// settingFault is f as the API and --check-settings answer it, its field under prefix.
+func settingFault(prefix string, f settings.FieldError) fieldError {
+	return fieldError{Field: prefix + f.Field, Message: f.Message, Code: f.Code, Params: f.Params}
+}
+
 // settingsError maps the store's refusals onto the protocol's codes; prefix places a field error under its parameter.
 func settingsError(err error, prefix string) error {
 	var v *settings.ValidationError
@@ -83,13 +88,13 @@ func settingsError(err error, prefix string) error {
 	case errors.As(err, &v):
 		fields := make([]fieldError, len(v.Fields))
 		for i, f := range v.Fields {
-			fields[i] = fieldError{Field: prefix + f.Field, Message: f.Message}
+			fields[i] = settingFault(prefix, f)
 		}
 		return newError(codeInvalidArgument, "the settings are not valid; nothing was changed", fields...)
 	case errors.As(err, &c):
 		var fields []fieldError
 		if c.Field != "" {
-			fields = append(fields, fieldError{Field: c.Field, Message: c.Message})
+			fields = append(fields, fieldError{Field: c.Field, Message: c.Message, Code: c.Code, Params: c.Params})
 		}
 		return newError(codeConflict, c.Message, fields...)
 	case errors.As(err, &b):
