@@ -100,6 +100,8 @@ func TestNoFeedTakesTheHeaderOfAGroupsOwnEntries(t *testing.T) {
 			"feeds/ipv4.groups[0].feeds[0].header", "A"},
 		{"a stored pair, with another edit", groups("ipv4", group("A", own, "A_custom")), groups("ipv4", group("A", own+"\n192.0.2.2", "A_custom"), group("B", own, "y")), "", ""},
 		{"a stored pair, and another projection", groups("ipv4", group("A", own, "A_custom")), `{"dns": {"replyLogging": false}}`, "", ""},
+		{"a stored pair's header under another group's own entries", groups("ipv4", group("A", own, "A_custom"), group("B", own, "y")),
+			groups("ipv4", group("C", own, "A_custom"), group("A", own, "y")), "feeds/ipv4.groups[0].feeds[0].header", "A"},
 		{"a new pair beside a stored one", groups("ipv4", group("A", own, "A_custom")), groups("ipv4", group("A", own, "A_custom"), group("B", own, "B_custom")),
 			"feeds/ipv4.groups[1].feeds[0].header", "B"},
 	} {

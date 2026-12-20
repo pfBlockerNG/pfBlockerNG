@@ -291,35 +291,38 @@ func uniqueHeaders(groups []any) []FieldError {
 }
 
 // checkCustomHeaders refuses a change after which a feed has the header of a group's own entries, "<group>_custom", beside them: both would
-// be one file of the type. A pair that was there before is no reason to refuse.
+// be one file of the type. A pair that was there before, the feed in the same group and the entries the same group's, is no reason to refuse.
 func checkCustomHeaders(before, after map[string]map[string]any) []FieldError {
+	type pair struct{ feedGroup, header, owner string }
 	var errs []FieldError
 	for _, kind := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl"} {
-		custom := func(values map[string]any) map[string]string { // header -> group
-			headers := map[string]string{}
-			for _, g := range items(values, "groups") {
-				if name := g["name"].(string); g["customList"] != "" {
-					headers[name+"_custom"] = name
-				}
-			}
-			return headers
-		}
-		had, own := map[string]bool{}, custom(before[kind])
+		had, owners := map[pair]bool{}, customHeaders(before[kind])
 		for _, g := range items(before[kind], "groups") {
 			for _, header := range texts(g, "feeds", "header") {
-				had[header] = own[header] != ""
+				had[pair{g["name"].(string), header, owners[header]}] = true
 			}
 		}
-		own = custom(after[kind])
+		owners = customHeaders(after[kind])
 		for i, g := range items(after[kind], "groups") {
 			for j, header := range texts(g, "feeds", "header") {
-				if group := own[header]; group != "" && !had[header] {
-					errs = append(errs, at(fmt.Sprintf("%s.groups[%d].feeds[%d].header", kind, i, j), customListHeader.With(group)))
+				if owner := owners[header]; owner != "" && !had[pair{g["name"].(string), header, owner}] {
+					errs = append(errs, at(fmt.Sprintf("%s.groups[%d].feeds[%d].header", kind, i, j), customListHeader.With(owner)))
 				}
 			}
 		}
 	}
 	return errs
+}
+
+// customHeaders are the headers of the groups' own entries, "<group>_custom", each with its group's name.
+func customHeaders(feeds map[string]any) map[string]string {
+	headers := map[string]string{}
+	for _, g := range items(feeds, "groups") {
+		if name := g["name"].(string); g["customList"] != "" {
+			headers[name+"_custom"] = name
+		}
+	}
+	return headers
 }
 
 // admitIPGroup refuses an IP group a write adds under a name whose alias pfB_<name>_v4/_v6 pfBlockerNG builds itself, DNSBL-IP's
