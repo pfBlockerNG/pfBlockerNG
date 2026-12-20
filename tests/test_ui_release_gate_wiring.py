@@ -410,6 +410,13 @@ def _run_exit5_mapper(
     )
 
 
+def test_the_mapper_run_keeps_its_report_in_the_tests_own_folder(tmp_path: Path) -> None:
+    """Parallel workers run the mapper at the same time, so no two runs may share a report (issue #5106)."""
+    completed = _run_exit5_mapper(tmp_path, run_smoke_rc=0, pytest_filter="", scope="full")
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert (tmp_path / "ui-junit.xml").is_file(), "the run wrote its report outside tmp_path"
+
+
 def test_exit5_full_scope_no_filter_stays_a_failure(tmp_path: Path) -> None:
     completed = _run_exit5_mapper(tmp_path, run_smoke_rc=5, pytest_filter="", scope="full")
     assert completed.returncode == 5, completed.stdout + completed.stderr
