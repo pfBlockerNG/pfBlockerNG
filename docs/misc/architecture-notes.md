@@ -2309,7 +2309,8 @@ nothing. The `core_counters` verb (`pfb_core_counters()`) refuses, with exit sta
 than exactly `clearip` or `cleardnsbl`; otherwise it clears each named counter once, `clearip` first, exactly what the
 `pfblockerng.php clearip` and `cleardnsbl` verbs do (which still work by hand). It reads no setting: Core made the cadence decision from
 the widget's stored `widget-clearip` / `widget-cleardnsbl`, which the widget's save tells Core of at once. Neither the master enable nor
-`.pfb_cron_disable` gates it, and a Core that was down at the day change does not catch up.
+`.pfb_cron_disable` gates it, and a Core that was down at the day change does not catch up. A platform without `--counters-cmd`
+(Andaru) gets only Core's own half, the DNSBL statistics, and a log line for an IP clear that is due (#5091).
 
 **Apply serialization (issue #1175):** the Outpost's apply paths are mutually exclusive through a cross-process
 flock (`pfb_feed_pass.lock` under `$pfb['dbdir']`; helpers `pfb_feed_pass_*` in `pfblockerng.inc`). The v2 apply

@@ -227,7 +227,7 @@ func TestAFailedLockUndoStaysAndIsRetried(t *testing.T) {
 // THEN pfB-DNS allows the domain again before the Update ends.
 func TestATemporaryLockEndsAtItsExpiryWhileAnUpdateRuns(t *testing.T) {
 	holdQuarters(t)
-	start := time.Unix(time.Now().Unix(), 0)
+	start := time.Unix(time.Now().Unix()/60*60+15, 0) // so that Core's minute clock does not wait for the expiry too
 	clk := useWallClock(t, start)
 	f := newFakeUpdate(t)
 	dir := scratchDir(t)

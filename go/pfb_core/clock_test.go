@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -598,6 +599,134 @@ func TestRunStartsTheClockLanesAsTheMaintenanceSettingsDecide(t *testing.T) {
 				t.Errorf("the counters program ran with %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// Scenario (#5091): the platform gives Core no --counters-cmd, as Andaru does. At the day change Core still clears and stamps its own
+// DNSBL statistics when they are due. It says that nothing cleared the firewall's IP counters, and leaves their stamp alone.
+func TestRunClearsItsOwnCountersWithoutACountersProgram(t *testing.T) {
+	const (
+		clears    = "the day changed: the counters lane clears cleardnsbl"
+		noProgram = "the day changed: clearip is due, but the platform gives Core no program that clears the IP counters"
+	)
+	for _, c := range []struct {
+		name    string
+		values  map[string]any
+		cleared bool
+		logged  []string // the day change's lines
+	}{
+		{"the DNSBL counters are due", map[string]any{"clearDnsblCounters": "daily"}, true, []string{clears}},
+		{"the IP counters are due", map[string]any{"clearIpCounters": "daily"}, false, []string{noProgram}},
+		{"both are due", map[string]any{"clearIpCounters": "daily", "clearDnsblCounters": "weekly"}, true, []string{noProgram, clears}},
+		{"none is due", nil, false, []string{"the day changed: no counter is due to clear"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			oldNow, oldAfter := clockNow, clockAfter
+			t.Cleanup(func() { clockNow, clockAfter = oldNow, oldAfter })
+			clockNow = func() time.Time { return time.Date(2024, 3, 9, 23, 59, 30, 0, time.Local) } // a Saturday: the next boundary is Sunday
+			var asked atomic.Int32
+			boundary := make(chan time.Time, 1)
+			boundary <- time.Time{} // one boundary comes; the second wait shows that it was decided
+			clockAfter = func(time.Duration) <-chan time.Time { asked.Add(1); return boundary }
+
+			dir := scratchDir(t)
+			state, db := filepath.Join(dir, "state"), filepath.Join(dir, "db")
+			for _, d := range []string{state, db} {
+				if err := os.MkdirAll(d, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			doc, _ := json.Marshal(map[string]any{"format": 1, "revision": 1, "projections": map[string]any{"maintenance": map[string]any{"values": c.values}}})
+			if err := os.WriteFile(filepath.Join(state, "settings.json"), doc, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s := newDNSStats(db, nil)
+			statsDB(t, s.dnsbl, statsSchema["dnsbl"]...)
+			statsDB(t, s.resolver, statsSchema["resolver"]...)
+			if got := statsDB(t, s.dnsbl, "SELECT sum(counter) FROM dnsbl"); got != int64(11) {
+				t.Fatalf("DNSBL counters = %v before the day change, want 11", got)
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			code, done := make(chan int, 1), make(chan struct{})
+			var stderr syncBuffer
+			go func() {
+				defer close(done)
+				code <- run(ctx, []string{"--socket", filepath.Join(dir, "run", "api.sock"), "--state-dir", state, "--db-dir", db}, &stderr)
+			}()
+			// runs before the clock is restored (cleanups are last in, first out): a t.Fatal below must not race a live run
+			t.Cleanup(func() {
+				cancel()
+				select {
+				case <-done:
+				case <-time.After(20 * time.Second):
+					t.Errorf("STUCK/ENVIRONMENT: run did not return after its context was cancelled")
+				}
+			})
+			within(t, "the clock to decide the day change", func() bool { return asked.Load() >= 2 })
+			cancel()
+			select {
+			case got := <-code:
+				if got != 0 {
+					t.Errorf("run = %d, want 0; stderr %s", got, stderr.String())
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("STUCK/ENVIRONMENT: run did not return after its context was cancelled")
+			}
+
+			counters := int64(11)
+			if c.cleared {
+				counters = 0
+			}
+			if got := statsDB(t, s.dnsbl, "SELECT sum(counter) FROM dnsbl"); got != counters {
+				t.Errorf("DNSBL counters = %v after the day change, want %d", got, counters)
+			}
+			stamp, _ := statsDB(t, s.resolver, "SELECT lastdnsblclear FROM lastclear").(string)
+			if _, err := time.Parse(time.DateTime, stamp); (err == nil) != c.cleared || (!c.cleared && stamp != "Unknown") {
+				t.Errorf("lastdnsblclear = %q, want the time of the clear: %t, otherwise Unknown", stamp, c.cleared)
+			}
+			if got := statsDB(t, s.resolver, "SELECT lastipclear FROM lastclear"); got != "2026-11-30 00:00:00" {
+				t.Errorf("lastipclear = %v, want it unchanged: nothing cleared the IP counters", got)
+			}
+			var logged []string
+			for _, line := range lines(stderr.String()) {
+				if at := strings.Index(line, "the day changed: "); at >= 0 {
+					logged = append(logged, line[at:])
+				}
+			}
+			if !reflect.DeepEqual(logged, c.logged) {
+				t.Errorf("logged %q, want %q; stderr %s", logged, c.logged, stderr.String())
+			}
+		})
+	}
+}
+
+// Scenario (#5091): a counters program is still started with every verb due after Core's own half of them, as on pfSense; a Core with
+// neither a program nor statistics of its own does nothing.
+func TestTheDayChangeUsesTheCountersProgramWhenThereIsOne(t *testing.T) {
+	due := map[string]any{"clearIpCounters": "daily", "clearDnsblCounters": "daily"}
+	start := time.Date(2024, 3, 5, 23, 58, 30, 0, time.UTC) // the second of 3 boundaries is the day change
+	utc := func() *time.Location { return time.UTC }
+
+	st, _ := laneStoreOver(t, due)
+	rec := &logRecorder{}
+	out := filepath.Join(t.TempDir(), "out")
+	var own []string
+	counters := &lane{name: "counters", path: laneProgram(t, t.TempDir(), "prog", `echo "$*" >> '`+out+`'`), logf: rec.logf,
+		own: func(verbs []string) { own = append(own, strings.Join(verbs, " ")) }}
+	drive(t, start, 3, utc, &lane{}, counters, newLaneSettings(st, rec.logf)) // returns with the lanes idle
+	if want := []string{"clearip cleardnsbl"}; !reflect.DeepEqual(own, want) || !reflect.DeepEqual(lines(readFile(t, out)), want) {
+		t.Errorf("Core's half ran with %q and the program with %q, want each once with %q", own, readFile(t, out), want)
+	}
+	if want := []string{"the day changed: the counters lane clears clearip cleardnsbl"}; !reflect.DeepEqual(rec.lines, want) {
+		t.Errorf("logged %q, want %q", rec.lines, want)
+	}
+
+	st, _ = laneStoreOver(t, due)
+	rec = &logRecorder{}
+	drive(t, start, 3, utc, &lane{}, &lane{name: "counters", logf: rec.logf}, newLaneSettings(st, rec.logf))
+	if len(rec.lines) != 0 {
+		t.Errorf("without a program or statistics Core logged %q, want nothing", rec.lines)
 	}
 }
 
