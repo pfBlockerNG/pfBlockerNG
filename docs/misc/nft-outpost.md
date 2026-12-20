@@ -261,8 +261,8 @@ resource it would report applied. Without `reload: true`, and for a `dnsbl` Upda
 the reload stays owed), the line has no `reloadLaunched`.
 
 **Not on this platform:** the expected-alias and table-limit checks (Andaru declares the sets and their rules, and no set
-has a size cap), the pending-changes marker and its settle, the due ledger, the install lifecycle record and the hooks job (Core runs the
-Starlark hooks itself).
+has a size cap), the pending-changes marker and its settle, the due ledger, the install lifecycle record
+and the hooks job (Core runs the Starlark hooks itself).
 pfBlockerNG switched off sends no resource and no removal, and the set files are left as they are.
 
 **The cursor file** `<set-dir>/.cursors.json` holds, per resource id, the generation, digest and entries of the body the
