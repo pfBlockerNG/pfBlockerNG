@@ -152,7 +152,7 @@ def test_every_script_the_catalog_names_is_shipped(catalog: dict) -> None:  # ty
             for script in scripts:
                 assert script in shipped and script.startswith(prefix), f"{group}: {script} is no built-in"
                 named.add(group)
-    assert named == {"PRI4", "AWS_4", "AWS_6"}
+    assert named == {"HoneyPot", "AWS_4", "AWS_6"}
 
 
 def test_project_honeypot_feeds_are_rss_and_name_their_script(catalog: dict) -> None:  # type: ignore[type-arg]
@@ -163,6 +163,8 @@ def test_project_honeypot_feeds_are_rss_and_name_their_script(catalog: dict) -> 
         f"{base}{query}rss=1" for query in ("", *(f"t={kind}&" for kind in ("b", "p", "d", "h", "w", "r", "se", "s")))
     ]
     assert {feed.get("script") for feed in feeds} == {"ip_pre_pfB_ProjectHoneyPot.star"}
+    # A group's script runs on all its feeds, at every Update: these have a group of their own.
+    assert catalog["ipv4"]["HoneyPot"]["feeds"] == feeds
 
 
 def test_isc_threat_lists_are_asked_for_as_text(catalog: dict) -> None:  # type: ignore[type-arg]

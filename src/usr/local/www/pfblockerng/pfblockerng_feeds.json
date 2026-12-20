@@ -486,96 +486,6 @@
 					"website":	"http://www.ipspamlist.com/",
 					"url":		"http://www.ipspamlist.com/public_feeds.csv",
 					"header":	"NVT_BL"
-				},
-				{
-					"feed":		"Project HoneyPot",
-					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?rss=1",
-					"past_urls": [
-							"https://www.projecthoneypot.org/list_of_ips.php"
-						],
-					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
-					"header":	"HoneyPot_IPs"
-				},
-				{
-					"feed":		"Project HoneyPot",
-					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=b&rss=1",
-					"past_urls": [
-							"https://www.projecthoneypot.org/list_of_ips.php?t=b"
-						],
-					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
-					"header":	"HoneyPot_Bad"
-				},
-				{
-					"feed":		"Project HoneyPot",
-					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=p&rss=1",
-					"past_urls": [
-							"https://www.projecthoneypot.org/list_of_ips.php?t=p"
-						],
-					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
-					"header":	"HoneyPot_Com"
-				},
-				{
-					"feed":		"Project HoneyPot",
-					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=d&rss=1",
-					"past_urls": [
-							"https://www.projecthoneypot.org/list_of_ips.php?t=d"
-						],
-					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
-					"header":	"HoneyPot_Dict"
-				},
-				{
-					"feed":		"Project HoneyPot",
-					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=h&rss=1",
-					"past_urls": [
-							"https://www.projecthoneypot.org/list_of_ips.php?t=h"
-						],
-					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
-					"header":	"HoneyPot_Harv"
-				},
-				{
-					"feed":		"Project HoneyPot",
-					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=w&rss=1",
-					"past_urls": [
-							"https://www.projecthoneypot.org/list_of_ips.php?t=w"
-						],
-					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
-					"header":	"HoneyPot_Mal"
-				},
-				{
-					"feed":		"Project HoneyPot",
-					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=r&rss=1",
-					"past_urls": [
-							"https://www.projecthoneypot.org/list_of_ips.php?t=r"
-						],
-					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
-					"header":	"HoneyPot_Rule"
-				},
-				{
-					"feed":		"Project HoneyPot",
-					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=se&rss=1",
-					"past_urls": [
-							"https://www.projecthoneypot.org/list_of_ips.php?t=se"
-						],
-					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
-					"header":	"HoneyPot_Search"
-				},
-				{
-					"feed":		"Project HoneyPot",
-					"website":	"https://www.projecthoneypot.org/",
-					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=s&rss=1",
-					"past_urls": [
-							"https://www.projecthoneypot.org/list_of_ips.php?t=s"
-						],
-					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
-					"header":	"HoneyPot_Spam"
 				}
 			]
 		},
@@ -985,6 +895,104 @@
 					"website":	"https://www.blocklist.de/",
 					"url":		"https://lists.blocklist.de/lists/strongips.txt",
 					"header":	"BlockListDE_Strong"
+				}
+			]
+		},
+		"HoneyPot": {
+			"info":		"HoneyPot alias is a collection of nine short lists of Project HoneyPot, 50 addresses each.-LB-The lists are no plain text: the group's 'Pre-process Script' reads them, and is selected with them.-LB-May contain some False positives.-LB-The frequency of updates is set to once per hour.",
+			"description":	"HoneyPot - Collection of Feeds from Project HoneyPot.",
+			"action":	"block",
+			"cron":		"01hour",
+			"feeds": [
+				{
+					"feed":		"Project HoneyPot",
+					"website":	"https://www.projecthoneypot.org/",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
+					"header":	"HoneyPot_IPs"
+				},
+				{
+					"feed":		"Project HoneyPot",
+					"website":	"https://www.projecthoneypot.org/",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=b&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=b"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
+					"header":	"HoneyPot_Bad"
+				},
+				{
+					"feed":		"Project HoneyPot",
+					"website":	"https://www.projecthoneypot.org/",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=p&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=p"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
+					"header":	"HoneyPot_Com"
+				},
+				{
+					"feed":		"Project HoneyPot",
+					"website":	"https://www.projecthoneypot.org/",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=d&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=d"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
+					"header":	"HoneyPot_Dict"
+				},
+				{
+					"feed":		"Project HoneyPot",
+					"website":	"https://www.projecthoneypot.org/",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=h&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=h"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
+					"header":	"HoneyPot_Harv"
+				},
+				{
+					"feed":		"Project HoneyPot",
+					"website":	"https://www.projecthoneypot.org/",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=w&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=w"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
+					"header":	"HoneyPot_Mal"
+				},
+				{
+					"feed":		"Project HoneyPot",
+					"website":	"https://www.projecthoneypot.org/",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=r&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=r"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
+					"header":	"HoneyPot_Rule"
+				},
+				{
+					"feed":		"Project HoneyPot",
+					"website":	"https://www.projecthoneypot.org/",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=se&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=se"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
+					"header":	"HoneyPot_Search"
+				},
+				{
+					"feed":		"Project HoneyPot",
+					"website":	"https://www.projecthoneypot.org/",
+					"url":		"https://www.projecthoneypot.org/list_of_ips.php?t=s&rss=1",
+					"past_urls": [
+							"https://www.projecthoneypot.org/list_of_ips.php?t=s"
+						],
+					"script":	"ip_pre_pfB_ProjectHoneyPot.star",
+					"header":	"HoneyPot_Spam"
 				}
 			]
 		},
