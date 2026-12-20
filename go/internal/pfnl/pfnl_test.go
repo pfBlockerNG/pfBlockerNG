@@ -136,9 +136,9 @@ func TestRulesAreReadWithTheirTargets(t *testing.T) {
 				return [][]byte{u32(3, uint32(n))}, 0
 			}
 			if a.num(10) == 14 {
-				return [][]byte{nest(9, masked("198.51.100.1", "255.255.255.255"), str(2, "igb1"))}, 0
+				return [][]byte{nest(9, masked("198.51.100.1", "255.255.255.255"), str(2, "igb1"), u8(3, 2))}, 0
 			}
-			return [][]byte{nest(9, masked([]string{"10.0.0.1", "10.0.0.2"}[a.num(3)], "255.255.255.255"), str(2, ""))}, 0
+			return [][]byte{nest(9, masked([]string{"10.0.0.1", "10.0.0.2"}[a.num(3)], "255.255.255.255"), str(2, ""), u8(3, 2))}, 0
 		}
 		return nil, syscall.EOPNOTSUPP
 	}}
@@ -155,8 +155,8 @@ func TestRulesAreReadWithTheirTargets(t *testing.T) {
 		ICMPType: 9, ICMPCode: 4, Tag: "mark", Tagged: "seen", TaggedNot: true, TCPFlags: 2, TCPFlagOf: 18,
 		NatPass: true, RouteKind: 2, State: 2, AnchorCall: "userrules",
 		NAT:   Pool{Ports: [2]uint16{1024, 65535}, MapE: true},
-		RDR:   Pool{Ports: [2]uint16{8000, 8010}, Opts: 0x24, Targets: []Target{{Addr: host("10.0.0.1")}, {Addr: host("10.0.0.2")}}},
-		Route: Pool{Targets: []Target{{Addr: host("198.51.100.1"), Iface: "igb1"}}},
+		RDR:   Pool{Ports: [2]uint16{8000, 8010}, Opts: 0x24, Targets: []Target{{Addr: host("10.0.0.1"), Family: 2}, {Addr: host("10.0.0.2"), Family: 2}}},
+		Route: Pool{Targets: []Target{{Addr: host("198.51.100.1"), Iface: "igb1", Family: 2}}},
 	}, {Nr: 8, Action: 9}}
 	if rs.Anchor != "some/anchor" || rs.Kind != RDR || !reflect.DeepEqual(rs.Rules, want) {
 		t.Errorf("read\n%+v\nwant\n%+v", rs.Rules, want)

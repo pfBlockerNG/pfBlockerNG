@@ -65,8 +65,9 @@ type Pool struct {
 }
 
 type Target struct {
-	Addr  Addr
-	Iface string
+	Addr   Addr
+	Iface  string
+	Family uint8 // FreeBSD's number
 }
 
 // Prefix is the network of an address with a mask. It is not ok for another type, or for a mask with holes, which a prefix cannot show.
@@ -200,7 +201,7 @@ func decodeTarget(b []byte) (t Target, err error) {
 	if err != nil {
 		return t, err
 	}
-	t.Iface = a.text(2)
+	t.Iface, t.Family = a.text(2), uint8(a.num(3))
 	t.Addr, err = decodeAddr(a.get(1))
 	return t, err
 }
