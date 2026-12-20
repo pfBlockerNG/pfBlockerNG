@@ -18,17 +18,16 @@ import (
 
 // Failure is one failure that Updates left open, as GetUpdateFailures answers it (docs/misc/core-api-protocol.md, issue #5121).
 type Failure struct {
-	Resource string `json:"resource"`
-	Stage    string `json:"stage"` // an apply.Issue's
-	Code     string `json:"code"`  // one of failureCodes
-	Status   int    `json:"status,omitempty"`
-	Message  string `json:"message"` // holds no secret
-	Since    int64  `json:"since"`   // when the Update started that found the resource failing first, in Unix seconds
+	Resource string         `json:"resource"`
+	Stage    string         `json:"stage"` // an apply.Issue's
+	Code     string         `json:"code"`  // one of failureCodes
+	Params   map[string]any `json:"params,omitempty"`
+	Message  string         `json:"message"` // holds no secret
+	Since    int64          `json:"since"`   // when the Update started that found the resource failing first, in Unix seconds
 	// What a text about it names: the feed as the settings do, its group, and an Extra's provider.
-	Feed       string                  `json:"feed,omitempty"`
-	Group      string                  `json:"group,omitempty"`
-	Provider   string                  `json:"provider,omitempty"`
-	Credential apply.MissingCredential `json:"credential,omitzero"`
+	Feed     string `json:"feed,omitempty"`
+	Group    string `json:"group,omitempty"`
+	Provider string `json:"provider,omitempty"`
 }
 
 // openWork is a failure under the work that found it: only an Update that did that work again closes it. The record the metrics
@@ -51,7 +50,7 @@ var failureCodes = []string{
 	"foreign_member", "geoip_directory_invalid", "geoip_directory_missing", "html_error_page", "http_status", "inner_mime_not_allowed",
 	"invalid_filename", "ip_parse_failed", "ip_unlocks_unreadable", "list_name_taken", "list_script_refused", "local_feed_failed",
 	"local_too_large", "member_refused", "mime_not_allowed", "no_database", "normalized_feed_unavailable", "not_a_maxmind_db",
-	"nul_bytes", "nul_in_every_line", "parsed_publish_failed", "probe_failed", "probe_record_remove_failed", "probe_source_write_failed",
+	"nul_bytes", "nul_in_every_line", "parsed_publish_failed", "policy_group_missing", "policy_top1m_missing", "probe_failed", "probe_record_remove_failed", "probe_source_write_failed",
 	"probe_unavailable", "proxy_unusable", "publication_failed", "regex_cap_exceeded", "regex_feed_heavy", "rows_left_out", "rsync_failed",
 	"rsync_too_large", "rsync_unavailable", "run_folder_failed", "run_folder_unrecoverable", "safesearch_row_refused", "script_directory_invalid",
 	"script_failed", "semantic_invalid", "set_id_taken", "set_not_applied", "set_not_read", "set_unpublishable", "staging_space_low",
@@ -61,27 +60,27 @@ var failureCodes = []string{
 
 var refusedStatus = regexp.MustCompile(`^(?:(\d{3}) |Unknown Failure Code \[(\d+)\]$)`) // feedfetch's statusReason
 
-// failureCode is the code of reason, which may be a download's words for a log, and the status a server answered with; other is
-// the code of words that have none.
-func failureCode(reason, other string) (code string, status int) {
+// failureCode is the code of reason, which may be a download's words for a log, and its params: the status a server answered with;
+// other is the code of words that have none.
+func failureCode(reason, other string) (code string, params map[string]any) {
 	if slices.Contains(failureCodes, reason) {
-		return reason, 0
+		return reason, nil
 	}
 	if m := refusedStatus.FindStringSubmatch(reason); m != nil {
-		status, _ = strconv.Atoi(m[1] + m[2])
-		return "http_status", status
+		status, _ := strconv.Atoi(m[1] + m[2])
+		return "http_status", map[string]any{"status": status}
 	}
 	for _, words := range [...]struct{ start, code string }{{"feed host did not resolve", "feed_host_unresolved"}, {"feed host ", "feed_host_refused"},
 		{"feed redirect ", "feed_redirect_refused"}, {"too many redirects", "feed_redirect_refused"}, {"feed ftp ", "feed_source_invalid"},
 		{"invalid feed URL", "feed_source_invalid"}, {"rsync ", "rsync_failed"}, {"local feed ", "local_feed_failed"}} {
 		if strings.HasPrefix(reason, words.start) {
-			return words.code, 0
+			return words.code, nil
 		}
 	}
 	if strings.Contains(reason, "extraction failed") || strings.HasPrefix(reason, "et processing failed") {
-		return "extraction_failed", 0
+		return "extraction_failed", nil
 	}
-	return other, 0
+	return other, nil
 }
 
 // ReadFailures are the open failures of the Updater's state in dir, sorted by resource; never nil without an error.
@@ -136,9 +135,14 @@ func asked(item worklist.Item, r feedstage.Result) bool {
 
 // feedFailure is issue as the feed's own, whose resource may be the set of its group.
 func feedFailure(f feedstage.Feed, issue apply.Issue) Failure {
-	out := Failure{Resource: "feed/" + f.ID, Stage: issue.Stage, Message: issue.Message, Group: f.Group, Credential: issue.Credential}
-	if out.Code, out.Status = failureCode(issue.Code, "feed_fetch_failed"); out.Code != issue.Code {
+	out := Failure{Resource: "feed/" + f.ID, Stage: issue.Stage, Message: issue.Message, Group: f.Group}
+	if out.Code, out.Params = failureCode(issue.Code, "feed_fetch_failed"); out.Code != issue.Code {
 		out.Message += ": " + issue.Code // the download's words
+	}
+	if issue.Params != nil {
+		out.Params = issue.Params
+	} else if c := issue.Credential; c.Set != "" {
+		out.Params = map[string]any{"set": c.Set, "fields": append([]string{}, c.Fields...)} // never null
 	}
 	if kind, rest, _ := strings.Cut(f.ID, ":"); kind == "blacklist" {
 		out.Provider, _, _ = strings.Cut(rest, ":")
@@ -232,7 +236,7 @@ func (u *updater) didExtras(out ExtrasOutcome) {
 			continue
 		}
 		f := Failure{Resource: work, Stage: "download", Message: "the download failed; the last one stays: " + row.Reason, Provider: row.Provider}
-		f.Code, f.Status = failureCode(row.Reason, "extra_failed")
+		f.Code, f.Params = failureCode(row.Reason, "extra_failed")
 		u.did(work, f)
 	}
 	if out.Converted != nil {

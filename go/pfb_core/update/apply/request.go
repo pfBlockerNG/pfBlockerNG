@@ -80,6 +80,8 @@ type Issue struct {
 	Message  string `json:"message"`
 	// Credential is what a credential_missing issue waits for, so that a page can say it in its own words; zero for any other.
 	Credential MissingCredential `json:"credential,omitzero"`
+	// Params are the names a Group Policy's message shows, for GetUpdateFailures (issue #5121); the apply does not get them.
+	Params map[string]any `json:"-"`
 }
 
 // MissingCredential is a credential set and its fields without a usable value: none when the set does not exist. Encode writes

@@ -3,6 +3,7 @@ package update
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -186,6 +187,13 @@ func TestAPolicyThatCannotBeBuiltWholeIsReported(t *testing.T) {
 	}
 	if want := []string{"policy_group_missing policy/p.kids", "policy_top1m_missing policy/p.two"}; !slices.Equal(codes, want) {
 		t.Errorf("issues %v, want %v", codes, want)
+	}
+	var open []string // as GetUpdateFailures answers them: the names apart, and no feed or group of their own
+	for _, f := range (&updater{}).buildFailures(issues) {
+		open = append(open, fmt.Sprint(f.Resource, f.Params, f.Feed, f.Group))
+	}
+	if want := []string{"policy/p.kidsmap[group:UT1 policy:Kids]", "policy/p.twomap[policy:Two]"}; !slices.Equal(open, want) {
+		t.Errorf("open failures %q, want %q", open, want)
 	}
 }
 

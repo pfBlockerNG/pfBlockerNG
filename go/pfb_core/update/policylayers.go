@@ -33,8 +33,8 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 			continue
 		}
 		id := settingText(p, "id")
-		issue := func(code, format string, args ...any) {
-			issues = append(issues, apply.Issue{Resource: "policy/" + id, Stage: "apply", Code: code, Message: fmt.Sprintf(format, args...)})
+		issue := func(code string, params map[string]any, format string, args ...any) {
+			issues = append(issues, apply.Issue{Resource: "policy/" + id, Stage: "apply", Code: code, Message: fmt.Sprintf(format, args...), Params: params})
 		}
 		if settingBool(p, "bypassAll") {
 			policies.Layers = append(policies.Layers, decider.Layer{ID: id, Bypass: true})
@@ -42,7 +42,7 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 		}
 		groups := settingItems(p["dnsblGroups"], "group")
 		if i := slices.IndexFunc(groups, func(name string) bool { return !groupsOn[name] }); i >= 0 {
-			issue("policy_group_missing", "the Group Policy %q does not apply: the DNSBL group %q, which it uses, does not exist or is disabled",
+			issue("policy_group_missing", map[string]any{"policy": settingText(p, "name"), "group": groups[i]}, "the Group Policy %q does not apply: the DNSBL group %q, which it uses, does not exist or is disabled",
 				settingText(p, "name"), groups[i])
 			continue
 		}
@@ -63,7 +63,7 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 			var err error
 			if l.Set.Top1m, err = feedfetch.Top1MDomains(feedfetch.Top1MWhitelistConfig{DBDir: s.ListDir, Provider: settingText(snap["extras"], "top1mProvider"),
 				Inclusions: settingItems(p["top1mInclusions"], "tld"), Count: num(p, "top1mCount")}); err != nil {
-				issue("policy_top1m_missing", "the Group Policy %q has no TOP1M list, and blocks what it would permit: %s", settingText(p, "name"), oneLine(err))
+				issue("policy_top1m_missing", map[string]any{"policy": settingText(p, "name")}, "the Group Policy %q has no TOP1M list, and blocks what it would permit: %s", settingText(p, "name"), oneLine(err))
 			}
 		}
 		for _, f := range set.Feeds {

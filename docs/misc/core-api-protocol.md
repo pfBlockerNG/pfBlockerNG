@@ -224,7 +224,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `force`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string |
 | `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the scheduled Updates last ran and are next due, and each item's last successful check |
-| `GetUpdateFailures` | none | `{"failures": [{"resource", "stage", "code", "status", "message", "since", "feed", "group", "provider", "credential"}]}`: what Updates left failed, such as feeds that do not download ([GetUpdateFailures](#getupdatefailures)) |
+| `GetUpdateFailures` | none | `{"failures": [{"resource", "stage", "code", "params", "message", "since", "feed", "group", "provider"}]}`: what Updates left failed, such as feeds that do not download ([GetUpdateFailures](#getupdatefailures)) |
 | `ResetFeedFailures` | `requestId` | `{}`: every feed's failed-download count for the day is reset ([ResetFeedFailures](#resetfeedfailures)); `unavailable` when the Updater's state cannot be read or written |
 | `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type", "expires", "lock"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` and `lock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs, or for a non-empty set with no manifest; `unavailable` without `--resource-dir` |
 | `GetTemporaryUnlocks` | none | `{"unlocks": [{"domain", "type", "expires", "lock"}]}` (`lock` only on a lock): the manifest's unexpired `unlock` and `lock` rows, `[]` without a manifest; `unavailable` without `--resource-dir` |
@@ -1404,14 +1404,13 @@ nothing is. It survives a restart of Core. Each failure is:
 
 | Field | Value |
 |---|---|
-| `resource` | what failed: `feed/<feed id>`, `group/<kind>:<group>` (its list scripts), an `ip-set/*`, `ip-aggregate/*` or `dnsbl/*` id, `geoip`, `ip-set/feeds` and `dnsbl/feeds` (the kept lists), `ip-holes` (the temporary IP unlocks), or an Extra: `extra/geoip/<file>`, `extra/geoip/countries`, `extra/asn/<file>`, `extra/top1m`, `extra/blacklist/<provider id>` |
+| `resource` | what failed: `feed/<feed id>`, `group/<kind>:<group>` (its list scripts), an `ip-set/*`, `ip-aggregate/*` or `dnsbl/*` id, `policy/<policy id>` (a Group Policy), `geoip`, `ip-set/feeds` and `dnsbl/feeds` (the kept lists), `ip-holes` (the temporary IP unlocks), or an Extra: `extra/geoip/<file>`, `extra/geoip/countries`, `extra/asn/<file>`, `extra/top1m`, `extra/blacklist/<provider id>` |
 | `stage` | `download`, `script`, `parse`, `dedup` or `apply` |
 | `code` | one of the codes below; a client decides and translates on it |
-| `status` | the HTTP status, only with `http_status` |
+| `params` | an object of what varies in the text of the `code`, as with the [codes of the settings checks](#codes-of-the-settings-checks): only with a code whose meaning below names its params |
 | `message` | English detail for people, at most 1,024 bytes of ASCII. Credentials, tokens and the paths and queries of feed URLs are hidden in it, as in the log |
 | `since` | when the Update started that found the resource failing first, in Unix seconds; kept while later ones fail, even with another code |
 | `feed`, `group`, `provider` | the names a text needs, each only when there is one: the feed's header (none for a group's custom list), its group, and the Blacklist provider's id or the TOP1M provider |
-| `credential` | `{"set", "fields"}`, only with `credential_missing` |
 
 `resource`, `stage` and `code` together identify a failure, and it is open while any entry has those three. Two entries can share them:
 keeping lists and putting them back fail separately, and so do a group's pre- and post-script.
@@ -1433,7 +1432,7 @@ Only an Update changes the answer, and before `GetUpdate` shows it finished: a c
 when `update.finishedAt` appears or `update.startedAt` moves, and needs no other signal.
 
 ```json
-{"failures": [{"resource": "feed/ipv4:Abuse_v4", "stage": "download", "code": "http_status", "status": 404,
+{"failures": [{"resource": "feed/ipv4:Abuse_v4", "stage": "download", "code": "http_status", "params": {"status": 404},
   "message": "the feed failed at its fetch stage; its last list stays: 404 Not Found", "since": 1764849600, "feed": "Abuse", "group": "Bad_hosts"}]}
 ```
 
@@ -1450,7 +1449,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `country_conversion_failed` | parse | the country lists were not made from the GeoIP download |
 | `country_data_missing` | parse | GeoIP continents are selected, and no country data was ever downloaded |
 | `country_lookup_failed` | dedup | the GeoIP database cannot be opened: the reputation checks run without countries |
-| `credential_missing` | download | the feed waits for values of its credential set; `credential` names the set and its empty fields, none when the set does not exist |
+| `credential_missing` | download | the feed waits for values of its credential set; params: `set`, its id, and `fields`, those without a usable value, `[]` when the set does not exist |
 | `curl_incomplete` | download | no complete answer: no connection, a TLS failure, a timeout or a body cut short |
 | `custom_source_unavailable` | download | the text of a custom list could not be stored |
 | `dnsbl_parse_failed` | parse | the DNSBL list could not be parsed |
@@ -1487,7 +1486,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `geoip_directory_invalid` | download | Core was started with a country folder it cannot use |
 | `geoip_directory_missing` | download | Core was started without a country folder |
 | `html_error_page` | download | the server answered with a web page, not a list |
-| `http_status` | download | the server refused the request; `status` is its HTTP status |
+| `http_status` | download | the server refused the request; params: `status`, the HTTP status, a number |
 | `inner_mime_not_allowed` | download | the archive holds no list, but a file of another type |
 | `invalid_filename` | download | the Blacklist archive holds a file with a name Core does not take |
 | `ip_parse_failed` | parse | the IP list could not be parsed |
@@ -1504,6 +1503,8 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `nul_bytes` | download | the body holds binary data |
 | `nul_in_every_line` | parse | every line of the list holds a NUL, such as UTF-16 without its mark |
 | `parsed_publish_failed` | parse | the parsed list could not be put in place |
+| `policy_group_missing` | apply | the Group Policy does not apply, as a DNSBL group it uses does not exist or is disabled; params: `policy` and `group`, their names |
+| `policy_top1m_missing` | apply | the Group Policy has no TOP1M list, and blocks what it would permit; params: `policy`, its name |
 | `probe_failed` | download | the archive is damaged |
 | `probe_record_remove_failed` | download | what an earlier check kept could not be removed |
 | `probe_source_write_failed` | download | what the check downloaded could not be recorded, so the feed is not run |

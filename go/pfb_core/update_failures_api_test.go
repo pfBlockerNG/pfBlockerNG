@@ -21,9 +21,9 @@ func TestGetUpdateFailuresAnswersWhatTheStateHolds(t *testing.T) {
 		}
 	}
 	write(`{"pendingFeeds":[],"openWork":[{"work":"feed/ipv4:A_v4","resource":"feed/ipv4:A_v4","stage":"download","code":"http_status",` +
-		`"status":404,"message":"gone","since":1700000000,"feed":"A","group":"Abuse"}]}`)
+		`"params":{"status":404},"message":"gone","since":1700000000,"feed":"A","group":"Abuse"}]}`)
 	wantJSON(t, c.post("GetUpdateFailures", `{}`), http.StatusOK, `{"failures":[{"resource":"feed/ipv4:A_v4","stage":"download",`+
-		`"code":"http_status","status":404,"message":"gone","since":1700000000,"feed":"A","group":"Abuse"}]}`)
+		`"code":"http_status","params":{"status":404},"message":"gone","since":1700000000,"feed":"A","group":"Abuse"}]}`)
 	wantError(t, c.post("GetUpdateFailures", `{"x":1}`), http.StatusBadRequest, codeInvalidArgument, "x")
 	write(`{bad`)
 	wantError(t, c.post("GetUpdateFailures", `{}`), http.StatusServiceUnavailable, codeUnavailable)

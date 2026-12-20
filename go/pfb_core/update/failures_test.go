@@ -278,8 +278,8 @@ func TestAnExtrasFailureIsOpenWithoutASecret(t *testing.T) {
 	t.Run("no secret", func(t *testing.T) {
 		fx, _ := setup(t)
 		got, _ := ReadFailures(fx.state)
-		if len(got) != 2 || got[0].Provider != "ut1" || got[1].Status != 401 {
-			t.Errorf("failures %+v, want the provider and the HTTP status in fields", got)
+		if len(got) != 2 || got[0].Provider != "ut1" || fmt.Sprint(got[1].Params) != "map[status:401]" {
+			t.Errorf("failures %+v, want the provider and the HTTP status", got)
 		}
 		state, err := os.ReadFile(filepath.Join(fx.state, updaterStateName))
 		if err != nil {
@@ -435,7 +435,7 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 	}
 }
 
-// A feed that waits for a value of its credential set says which in a field of its own.
+// A feed that waits for a value of its credential set says which in its params.
 func TestAFeedWithoutItsCredentialSaysWhich(t *testing.T) {
 	fx := newLoopFixture(t)
 	feed := groupOf(fx, "feeds/ipv4")["feeds"].([]any)[0].(map[string]any)
@@ -443,7 +443,7 @@ func TestAFeedWithoutItsCredentialSaysWhich(t *testing.T) {
 	fx.reply(t)
 	must(t, fx, manual(), 1000, false)
 	got, err := ReadFailures(fx.state)
-	if err != nil || len(got) != 1 || got[0].Code != "credential_missing" || got[0].Credential.Set != "vendor" || got[0].Credential.Fields == nil {
+	if err != nil || len(got) != 1 || got[0].Code != "credential_missing" || got[0].Params["set"] != "vendor" || got[0].Params["fields"] == nil {
 		t.Errorf("failures %+v, %v; want credential_missing with the set", got, err)
 	}
 }
@@ -502,10 +502,10 @@ func TestAStateOfAnEarlierVersionLoads(t *testing.T) {
 // The reasons of a download are words for a log: each has one code a client can act on.
 func TestAReasonHasACode(t *testing.T) {
 	t.Parallel()
-	for reason, want := range map[string]string{"curl_incomplete": "curl_incomplete 0", "404 Not Found": "http_status 404",
-		"Unknown Failure Code [599]": "http_status 599", "rsync exit 23: x": "rsync_failed 0", "not_a_code_of_the_list": "other 0", "anything else": "other 0", "": "other 0"} {
-		if code, status := failureCode(reason, "other"); fmt.Sprint(code, " ", status) != want {
-			t.Errorf("%q: %s %d, want %s", reason, code, status, want)
+	for reason, want := range map[string]string{"curl_incomplete": "curl_incomplete <nil>", "404 Not Found": "http_status 404",
+		"Unknown Failure Code [599]": "http_status 599", "rsync exit 23: x": "rsync_failed <nil>", "not_a_code_of_the_list": "other <nil>", "anything else": "other <nil>", "": "other <nil>"} {
+		if code, params := failureCode(reason, "other"); strings.TrimSpace(fmt.Sprintln(code, params["status"])) != want {
+			t.Errorf("%q: %s %v, want %s", reason, code, params, want)
 		}
 	}
 }
