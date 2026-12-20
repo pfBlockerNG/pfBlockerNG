@@ -1101,13 +1101,12 @@ def test_the_bypass_list_of_old_versions_is_a_group_policy_after_the_update(rig:
         )
         return json.loads(out)
 
-    emptied = h.wait_until(
+    h.wait_until(
         lambda: base64.b64decode(state()["list"]).strip() == b"",
         timeout=60.0,
         interval=3.0,
         what="Core empties the bypass list once it serves the policy",
     )
-    assert emptied, f"the bypass list is not emptied: {state()}"
     now = state()
     policy = now["policy"]
     assert policy["bypassAll"] and policy["enabled"], policy

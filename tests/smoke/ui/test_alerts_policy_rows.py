@@ -29,8 +29,9 @@ def _line(row: list[str]) -> str:
 def test_a_row_names_the_policy_that_decided_it(smoke_vm: helpers.SmokeVM, webui: WebUI) -> None:
     """A row a policy decided names it, with what it did in a reply row; a row Baseline decided names none."""
     vm = smoke_vm
-    dnsbl_cfg = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl"
-    original = helpers.config_get_state(vm, dnsbl_cfg)
+    # turning DNSBL on turns pfB-DNS on too: both go back as they were
+    switches = ["installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl", helpers.dns_config_path("pfb_dns")]
+    original = {path: helpers.config_get_state(vm, path) for path in switches}
     backups = _backup_seeded_files(vm, (DNSBL_LOG, DNS_REPLY_LOG))
     try:
         helpers.set_dnsbl_enabled(vm, True)
@@ -57,6 +58,9 @@ def test_a_row_names_the_policy_that_decided_it(smoke_vm: helpers.SmokeVM, webui
         row = row_containing(replies.text, permitted)
         assert '<small title="Permitted: .example">Policy: p.ui-&lt;policy&gt; (Permitted)</small>' in row, row
     finally:
-        helpers.config_restore_state(vm, dnsbl_cfg, original)
-        errors = _restore_seeded_files(vm, backups)
-        assert not errors, errors
+        try:
+            for path, state in original.items():
+                helpers.config_restore_state(vm, path, state)
+        finally:
+            errors = _restore_seeded_files(vm, backups)
+            assert not errors, errors

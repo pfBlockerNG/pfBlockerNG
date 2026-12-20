@@ -2888,7 +2888,7 @@ $section->addInput(new Form_Checkbox(
 	. '		<tr><td>Disable DNSBL for duration</td><td><code>pfblockerng dnsbl-control disable seconds</code></td><td>Seconds: 1-3600</td></tr>'
 	. '		<tr><td>Add a Global bypass IP</td><td><code>pfblockerng dnsbl-control addbypass 1.2.3.4</code></td><td></td></tr>'
 	. '		<tr><td>Add a Global bypass IP for duration</td><td><code>pfblockerng dnsbl-control addbypass 1.2.3.4 seconds</code></td><td>Seconds: 1-3600</td></tr>'
-	. '		<tr><td>Remove a Global bypass IP</td><td><code>pfblockerng dnsbl-control removebypass 1.2.3.4</code></td><td>An IP added by a command, or one of the old bypass list until an Update makes that list a Group Policy. The clients of a Group Policy keep its Bypass All</td></tr>'
+	. '		<tr><td>Remove a Global bypass IP</td><td><code>pfblockerng dnsbl-control removebypass 1.2.3.4</code></td><td>An IP added by a command, or an address (not a network) of the old bypass list until an Update makes that list a Group Policy. The clients of a Group Policy keep its Bypass All</td></tr>'
 	. '	</tbody>'
 	. '</table>'
 	. '</div>');
