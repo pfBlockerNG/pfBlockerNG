@@ -37,6 +37,8 @@ const PFB_CROWDSEC_LOOKUP_TIMEOUT = 5;
 const PFB_CROWDSEC_LOOKUP_MAX = 1048576;
 // The Status subtab's log: how much of the system log's end it reads
 const PFB_CROWDSEC_LOG_WINDOW = 1048576;
+// The compressions pfSense offers for rotated logs: the file's suffix, and what reads it
+const PFB_CROWDSEC_LOG_COMPRESSION = ['.bz2' => '/usr/bin/bzcat', '.gz' => '/usr/bin/zcat', '.xz' => '/usr/bin/xzcat', '.zst' => '/usr/bin/zstdcat'];
 const PFB_CROWDSEC_LOG_LEVELS = ['debug', 'info', 'warning', 'error'];
 const PFB_CROWDSEC_TAG_PATTERN = '/^[A-Za-z0-9_-]{1,63}$/D';
 // The bouncer key (D2): it travels in a request header, so no whitespace or control character
@@ -433,27 +435,42 @@ function pfb_crowdsec_table_entries(string $table): ?array {
 
 /**
  * The last $lines lines of the system log tagged pfb_crowdsec (D7; the bouncer's syslog tag), oldest first, in either of pfSense's
- * log formats (BSD `<time> <host> pfb_crowdsec[<pid>]:`, or RFC 5424 `<pri>1 <time> <host> pfb_crowdsec`). Only the log's last
- * PFB_CROWDSEC_LOG_WINDOW bytes are read, without the partial line they start inside.
+ * log formats (BSD `<time> <host> pfb_crowdsec[<pid>]:`, or RFC 5424 `<pri>1 <time> <host> pfb_crowdsec`). When $log holds fewer,
+ * because newsyslog has just rotated it, the newest rotated log gives the rest (issue #5131). Only the last PFB_CROWDSEC_LOG_WINDOW
+ * bytes of each are read, without the partial line they start inside.
  *
  * @return list<string>
  */
 function pfb_crowdsec_log_tail(string $log = '/var/log/system.log', int $lines = 50): array {
-	$fh = @fopen($log, 'rb');
-	if ($fh === FALSE) {
-		return array();
+	$tagged = pfb_crowdsec_log_rows($log, '/bin/cat');
+	if (count($tagged) < $lines) {
+		// The uncompressed name first: it is removed only once its compressed file is complete
+		foreach (array('' => '/bin/cat') + PFB_CROWDSEC_LOG_COMPRESSION as $suffix => $cat) {
+			if (is_file("{$log}.0{$suffix}")) {
+				$tagged = array_merge(pfb_crowdsec_log_rows("{$log}.0{$suffix}", $cat), $tagged);
+				break;
+			}
+		}
 	}
+	return array_slice($tagged, -$lines);
+}
+
+/**
+ * The lines tagged pfb_crowdsec in the last PFB_CROWDSEC_LOG_WINDOW bytes of $log, which $cat writes out uncompressed.
+ *
+ * @return list<string>
+ */
+function pfb_crowdsec_log_rows(string $log, string $cat): array {
 	// One byte before the window as well: up to the first newline is the line the window starts inside (or nothing, when it starts
 	// a line), a fragment that could pass for a line of its own
-	$start = max(0, (int) @filesize($log) - PFB_CROWDSEC_LOG_WINDOW - 1);
-	@fseek($fh, $start);
-	$rows = explode("\n", mb_scrub((string) @stream_get_contents($fh), 'UTF-8'));
-	fclose($fh);
-	if ($start > 0) {
+	$read = PFB_CROWDSEC_LOG_WINDOW + 1;
+	$text = (string) shell_exec("{$cat} " . escapeshellarg($log) . " 2>/dev/null | /usr/bin/tail -c {$read}");
+	$rows = explode("\n", mb_scrub($text, 'UTF-8'));
+	if (strlen($text) === $read) {
 		array_shift($rows);
 	}
 	$tagged = preg_grep('/^(?:\S+\s+\d+\s+\d\d:\d\d:\d\d\s+\S+\s+pfb_crowdsec(?:\[\d+\])?:|<\d+>1\s+\S+\s+\S+\s+pfb_crowdsec\s)/', $rows);
-	return array_slice(array_values($tagged), -$lines);
+	return array_values($tagged);
 }
 
 /**
