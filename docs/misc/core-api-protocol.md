@@ -36,7 +36,7 @@ The method names and shapes are transport-neutral (map #3813, accepted proposal)
 
 ### Outpost jobs
 
-On pfSense Core starts none of its package programs itself (issue #4303; the feed phase's rsync and list scripts are no jobs yet, and Core runs no `pfctl`: the CrowdSec bouncer reaches its pf tables through the Outpost's `tables` request, `go/internal/link/tables.go` and `go/pfb_outpost/tables.go`). Each program flag names one of the Outpost's jobs as
+On pfSense Core starts none of its package programs itself (issue #4303; the feed phase's rsync and list scripts and the [Starlark hooks](#starlark-hooks) are no jobs: Core starts them; and Core runs no `pfctl`: the CrowdSec bouncer reaches its pf tables through the Outpost's `tables` request, `go/internal/link/tables.go` and `go/pfb_outpost/tables.go`). Each program flag names one of the Outpost's jobs as
 `outpost:<job>`: `--settings-backend-cmd outpost:settings`, `--update-cmd outpost:apply`, `--maintenance-cmd
 outpost:maintenance`, `--metrics-cmd outpost:metrics` and `--counters-cmd outpost:counters`. A shell or Python hook runs as the `hook`
 job, by its name; a Starlark one is no job (#5107): Core runs it itself ([Starlark hooks](#starlark-hooks)).
@@ -161,9 +161,14 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
   files. Core checks each file as the Outpost checks the others (`go/internal/hookfile`): a regular file of a valid name, directly in the
   folder. Without `--hook-dir` each `.star` hook is logged as skipped. On pfSense the folder is the one the Outpost uses.
 - **How it runs.** The Update's worker starts `pfb-core --star-script --hook PATH` as its own child, as Core's user and in the worker's
-  process group, which the worker kills as a whole when the Outpost goes. A program that the hook starts with `run()` is the same user, and gets no descriptor of Core's but its own stdin, stdout and stderr.
-- **How it ends.** At the hook's timeout, or when the Update is cancelled, the child gets TERM, and KILL after 5 seconds. The program
-  `run()` is running ends with the child, its process group included. A program that left the group with `setsid()` lives on.
+  process group. A program that the hook starts with `run()` is the same user, and gets no descriptor of Core's but its own stdin, stdout
+  and stderr.
+- **How it ends.** At the hook's timeout, or when `--run-hooks` is told to stop, the child gets TERM, and KILL after 5 seconds. When the process that started it dies, for any
+  reason, the kernel KILLs the child (Linux and FreeBSD). That covers the Outpost going away, for which the worker kills its whole process
+  group. A stop of Core alone ends no hook, because the Update's worker runs on.
+- **What `run()` started** ends with the child: its process group gets TERM, and KILL 3 seconds later. A program that left the group with
+  `setsid()` lives on.
+- **A child that does not start** is logged with the reason and status 126 or 127.
 
 ## Methods
 
@@ -1846,8 +1851,8 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   connections of listed addresses, waits for at most two minutes under the Update lock, and fails no Update.
 - **Lock.** In loop mode the worker itself holds the Update lock, and no process it starts inherits it, with two exceptions on
   purpose: the apply's holder (`--update-hold`) while the apply runs, and each hook's process, the stand-in ("Outpost jobs") or the
-  child of a [Starlark hook](#starlark-hooks), which keeps it until the hook's own process exits, so a worker killed during a hook admits no next Update while the hook still runs. The
-  stand-in gives the hook job no lock, so a service the hook leaves running never holds it; it passes TERM on to the hook, and
+  child of a [Starlark hook](#starlark-hooks), which keeps it until the hook's own process exits, so a worker killed during a hook
+  admits no next Update while the hook still runs; a Starlark hook's child dies with the worker. The stand-in gives the hook job no lock, so a service the hook leaves running never holds it; it passes TERM on to the hook, and
   the hook dies with the stand-in. The worker's rsync dies with the
   worker. Two departures stay: a killed worker's settings adapter call is left to finish, and a pre-script that its
   watchdog is ending may outlive the lock for the watchdog's TERM grace (issue #4038, sub-slice 9j-2, #4226).
@@ -2019,7 +2024,7 @@ pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] (--settings-bac
   interpreter its own `#!` line names; one whose `#!` names an absolute path to nothing is logged with that path and skipped
   (#4322). A `.star` hook runs in a pfb-core child, `pfb-core --star-script --hook PATH`, which calls its `hook(ctx)` (#4365).
   When the one-shot runs as root, that child and all it starts run as the account `--hook-user` names, with its uid, its gid and no other
-  group, in a session of its own, and with only `PATH`, `TZ`, the locale, the proxy variables and the `PFB_*` entries of the environment
+  group, in a session of its own, and with only `PATH`, `TZ`, the locale, the proxy variables, `SSL_CERT_FILE`, `SSL_CERT_DIR` and the `PFB_*` entries of the environment
   (#5107). No hook gets a descriptor the one-shot inherited. Without `--hook-user`, or with an account that does not exist or is root's, the hook is logged with the reason and skipped;
   the other hooks run. Started by any other user, the one-shot runs the hook as that user and ignores `--hook-user`. Other daemon flags are accepted and ignored. It opens no socket, takes neither `core.lock` nor the Update lock, waits for neither, and publishes nothing.
 - **stdin.** Exactly one JSON object, with only these members, each optional:

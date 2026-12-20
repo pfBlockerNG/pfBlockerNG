@@ -2725,7 +2725,7 @@ def restore_safesearch_source(vm: SmokeVM, previous: tuple[bool, str], *, timeou
 # present in HOOK_SCRIPT_DIR (ADR-12 security model: a hook runs an on-box script,
 # never a GUI-typed command). A shell or Python hook runs AS ROOT, a Starlark one as
 # Core's account (issue #5107), in the HOST context (NOT
-# chrooted) via ``PFB_<K>=<v> … /usr/bin/timeout … <script>`` — so a hook that
+# chrooted), started by Core's hook runner (go/pfb_core/hooks) — so a hook that
 # writes /tmp/<file> on the guest is plainly readable back over SSH, which is
 # exactly how these smoke tests observe a hook's environment and that it ran. The
 # env carries PFB_WHEN plus one PFB_<UPPER(key)> per ctx entry (inc:1797): pre ⇒

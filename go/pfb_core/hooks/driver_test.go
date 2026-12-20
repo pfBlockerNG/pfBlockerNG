@@ -32,7 +32,7 @@ func answer(ctrl *net.UnixConn, o map[string]any) link.Outcome {
 	return link.Outcome{}
 }
 
-// On the Outpost's link Core judges no hook file (#4452): it sends the fire point and the name, whatever it can see of the
+// On the Outpost's link Core judges the file of no shell or Python hook (#4452): it sends the fire point and the name, whatever it can see of the
 // file, logs the reason the Outpost gives for a hook it skipped, and runs the next one. With or without a lock to keep (Runner.Hold).
 func TestOnTheLinkTheOutpostJudgesTheHookAndCoreLogsItsVerdict(t *testing.T) {
 	got := make(chan []string, 8)

@@ -1,16 +1,13 @@
 """ADR-12 — live-VM smoke coverage for the pre/post update command hooks.
 
-pfBlockerNG runs admin-configured commands once per update pass: a ``pre`` hook at
-the TOP of ``sync_package_pfblockerng`` (``pfblockerng.inc:7388``) and a ``post``
-hook at the closing tail (``:11227``), via ``pfb_run_hooks($when, $ctx)``. Each
+pfBlockerNG runs admin-configured scripts once per Update: a ``pre`` hook at its start and a
+``post`` hook at its end, through Core's hook runner (``go/pfb_core/hooks``). Each
 enabled shell or Python hook runs AS ROOT in the HOST context (NOT chrooted), and a Starlark one in
-Core as ``_pfblockerng`` (issue #5107), under
-``PFB_<K>=<v> … /usr/bin/timeout --foreground -s TERM -k 5 <timeout> <script> > <tmp> 2>&1 < /dev/null``.
-``--foreground`` stops timeout(1) (a FreeBSD process reaper in its default mode) from
-waiting for descendants the hook spawns, and the temp-FILE capture (not exec()'s pipe)
-stops such a daemon from holding the capture open — together a daemon the hook restarts
-can't stall the pass or be killed by it (see the bg-daemon test).
-A non-zero exit OR a timeout (rc 124) is logged and the update CONTINUES — a hook
+Core as ``_pfblockerng`` (issue #5107). The runner enforces the hook's timeout itself: TERM to the
+hook's own process, then KILL 5 seconds later. It captures the output in a file, never a pipe, and
+does not wait for what a hook left running, so a daemon that a shell hook restarts can't stall the
+Update or be killed by it (see the bg-daemon test).
+A non-zero exit OR a timeout is logged and the update CONTINUES — a hook
 can never abort or stall the pass; with no enabled hooks the pass is byte-identical.
 
 These tests drive the REAL production path: ``helpers.reload(vm, scope)`` runs the
@@ -540,8 +537,8 @@ def test_hooks_failing_hook_does_not_abort_update(deployed_vm: SmokeVM) -> None:
 def test_hooks_timeout_killed_update_continues(deployed_vm: SmokeVM) -> None:
     """A hook exceeding its ``timeout`` is KILLED mid-run; the update still completes.
 
-    The ADR-12 timeout contract (``inc:1813`` ``/usr/bin/timeout -s TERM -k 5 <t>``;
-    ``:1824`` rc 124 ⇒ logged + continue). A ``pre`` hook writes ``START``, then
+    The ADR-12 timeout contract: Core's hook runner sends TERM, then KILL 5 seconds later, logs it
+    and continues. A ``pre`` hook writes ``START``, then
     ``sleep 30`` with ``timeout='2'`` so it is killed BEFORE writing ``DONE``. The
     marker therefore contains ``START`` but NOT ``DONE`` (proof it was killed
     mid-run, not allowed to finish), and the ``post`` env-dump hook firing proves the
