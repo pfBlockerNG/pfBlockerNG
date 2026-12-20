@@ -278,6 +278,33 @@ def test_a_reboot_command_whose_ssh_session_hangs_is_not_a_failure(monkeypatch: 
     assert ready_calls == [3] and boot_waits
 
 
+def test_a_power_cut_is_seen_offline_though_its_ssh_session_hangs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Given a guest that closes no connection when the power goes, and answers with its new boot 20 s later
+    When reboot_vm cuts the power
+    Then it gives up on the hanging session soon enough to see the guest offline.
+    """
+    back_at = 0.0
+
+    class _PowerCutVM(_FakeVM):
+        def ssh(self, *remote: str, timeout: float = 60.0) -> subprocess.CompletedProcess[str]:
+            nonlocal back_at
+            if remote[0] == "/sbin/reboot":
+                back_at = helpers.time.monotonic() + 20
+                helpers.time.sleep(timeout)
+                raise subprocess.TimeoutExpired(remote, timeout)
+            if " ".join(remote) == helpers._BOOTTIME_SYSCTL and back_at:
+                up = helpers.time.monotonic() >= back_at
+                self.reads = [(0, _AFTER, "") if up else (_SSH_FAILED, "", "timed out")]
+            return super().ssh(*remote, timeout=timeout)
+
+    fake_vm = _PowerCutVM([(0, _BEFORE, "")])
+    ready_calls, _, _ = _patch_reboot_collaborators(monkeypatch, fake_vm)
+
+    helpers.reboot_vm(cast(helpers.SmokeVM, fake_vm), timeout=60, power_cut=True)
+
+    assert ready_calls
+
+
 def test_a_boot_that_has_not_ended_is_not_rebooted(monkeypatch: pytest.MonkeyPatch) -> None:
     """Given pfSense Plus still marks the running boot environment as failed, which it does until its boot has ended,
     and a read of that mark that fails or hangs on the busy guest
