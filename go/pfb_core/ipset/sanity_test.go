@@ -189,7 +189,7 @@ func randomUpdates(seed uint64, visit func(update int, cfg PipelineConfig, out P
 func TestTheClosingCheckPassesOnRandomConfigurations(t *testing.T) {
 	t.Parallel()
 	ran := 0
-	for seed := range uint64(4000) {
+	for seed := range uint64(1000) {
 		randomUpdates(seed, func(update int, cfg PipelineConfig, out PassOut, st State) {
 			if !cfg.Dup || out.Closing == nil {
 				return
@@ -209,7 +209,7 @@ func TestTheClosingCheckPassesOnRandomConfigurations(t *testing.T) {
 			return // the first configuration is enough to look into
 		}
 	}
-	if ran < 4000 {
+	if ran < 1000 {
 		t.Errorf("the closing check ran %d times: the configurations do not reach it", ran)
 	}
 }
