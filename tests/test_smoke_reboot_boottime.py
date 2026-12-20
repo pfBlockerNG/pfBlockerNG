@@ -71,7 +71,7 @@ class _FakeVM:
             if isinstance(mark, Exception):
                 raise mark
             return subprocess.CompletedProcess(remote, mark[0], mark[1], mark[2])
-        if command == "/sbin/reboot":
+        if command in ("/sbin/reboot", "/sbin/reboot -q"):
             if self.reboot_hangs:
                 raise subprocess.TimeoutExpired(remote, timeout)
             return subprocess.CompletedProcess(remote, 0, "", "")
@@ -140,6 +140,24 @@ def test_reboot_vm_waits_for_offline_then_changed_boottime_before_readiness(
     # Default False since issue #2624.
     assert boot_waits == [(vm, False if require_pkg_metadata is None else require_pkg_metadata)]
     assert cron_guards == [vm]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "command"), [({}, "/sbin/reboot"), ({"power_cut": True}, "/sbin/reboot -q")], ids=["clean", "power-cut"]
+)
+def test_only_a_power_cut_skips_the_shutdown_scripts(
+    monkeypatch: pytest.MonkeyPatch, kwargs: dict[str, bool], command: str
+) -> None:
+    """Given a guest that reboots
+    When reboot_vm runs, with and without power_cut
+    Then only a power cut uses reboot's -q, which runs no shutdown script (issue #5100).
+    """
+    fake_vm = _FakeVM([(0, _BEFORE, ""), (_SSH_FAILED, "", "refused"), (0, _AFTER, "")])
+    _patch_reboot_collaborators(monkeypatch, fake_vm)
+
+    helpers.reboot_vm(cast(helpers.SmokeVM, fake_vm), timeout=10, **kwargs)
+
+    assert [call for call in fake_vm.calls if call.startswith("/sbin/reboot")] == [command]
 
 
 def test_a_new_boottime_is_not_accepted_before_the_guest_was_seen_offline(monkeypatch: pytest.MonkeyPatch) -> None:
