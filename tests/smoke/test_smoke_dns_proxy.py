@@ -1068,12 +1068,11 @@ def test_each_client_gets_what_its_own_group_policy_decides(rig: Rig, proxy_on: 
       And dnsbl.log names the policy in its client's row and in no other.
     """
     names = rig.names
-    policies = h.php_eval(
+    policy = h._php_read_scalar(
         rig.vm,
-        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
-        "echo json_encode(array_column(pfb_core_policy_clients_settings()['policies'], 'id', 'name'));",
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');",
+        "array_column(pfb_core_policy_clients_settings()['policies'], 'id', 'name')['Kids']",
     )
-    policy = json.loads(policies.stdout)["Kids"]
     with _client_alias(rig.client, POLICY_ALIAS_IP):
         for name, source, blocked in (
             (names.permitted, POLICY_ALIAS_IP, False),
@@ -1094,14 +1093,13 @@ def test_the_bypass_list_of_old_versions_is_a_group_policy_after_the_update(rig:
     """Issue #1617: once Core serves the policy that the list became, the list is empty and the policy is the first."""
 
     def state() -> dict:
-        out = h.php_eval(
+        out = h._php_read_scalar(
             rig.vm,
-            "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
-            "$c = pfb_core_policy_clients_settings();\n"
-            "echo json_encode(['list' => PfbConfig::read('dnsbl/pfb_gp_bypass_list'), 'policy' => $c['policies'][0],"
-            " 'groups' => array_column($c['userGroups'], 'networks', 'id')]);",
+            "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n$c = pfb_core_policy_clients_settings();",
+            "json_encode(['list' => PfbConfig::read('dnsbl/pfb_gp_bypass_list'), 'policy' => $c['policies'][0],"
+            " 'groups' => array_column($c['userGroups'], 'networks', 'id')])",
         )
-        return json.loads(out.stdout)
+        return json.loads(out)
 
     h.wait_until(lambda: base64.b64decode(state()["list"]).strip() == b"", timeout=60.0, interval=3.0)
     now = state()
