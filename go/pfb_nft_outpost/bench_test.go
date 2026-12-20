@@ -4,22 +4,39 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"fmt"
 	"net"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
 
-// BenchmarkRefillOfAMillion measures nft refilling a set of 1,000,000 addresses: from empty, then over a full set with
-// another million. It reports each refill's time and nft's peak memory. bench_refill.sh runs it as root in a network
-// namespace of its own; it is no gate.
+// peakMiB is the peak memory of this process so far.
+func peakMiB() float64 {
+	var u syscall.Rusage
+	_ = syscall.Getrusage(syscall.RUSAGE_SELF, &u)
+	return float64(u.Maxrss) / 1024
+}
+
+// BenchmarkRefillOfAMillion measures a refill of a set of 1,000,000 addresses, its file included: from empty, then over a full
+// set with another million. It reports each one's time and the process's peak memory. bench_refill.sh runs it as root in a
+// network namespace of its own; it is no gate.
 func BenchmarkRefillOfAMillion(b *testing.B) {
+	benchRefills(b, "", []benchStep{{"empty-to-1M", hosts("10.0.0.0", 1_000_000)}, {"1M-to-1M", hosts("10.0.0.1", 1_000_000)}})
+}
+
+// BenchmarkRefillBesideAMillion measures a refill of a set of 100 addresses beside a set of 1,000,000.
+func BenchmarkRefillBesideAMillion(b *testing.B) {
+	benchRefills(b, hosts("10.0.0.0", 1_000_000), []benchStep{{"100-beside-1M", hosts("192.0.2.0", 100)}})
+}
+
+type benchStep struct{ name, body string }
+
+func benchRefills(b *testing.B, beside string, steps []benchStep) {
 	if os.Geteuid() != 0 || !inOwnNetns() {
 		b.Skip("bench_refill.sh runs this as root in a network namespace of its own")
 	}
@@ -27,41 +44,33 @@ func BenchmarkRefillOfAMillion(b *testing.B) {
 	if err != nil {
 		b.Fatal(err) // bench_refill.sh asks for a measurement: a run without nft must not pass as one
 	}
-	if out, err := nftInput(nftPath, "table inet andaru {\n\tset pfB_B_v4 { type ipv4_addr; flags interval; auto-merge; }\n}\n"); err != nil {
-		b.Fatalf("%v: %s", err, out)
+	declare := `table inet andaru
+delete table inet andaru
+table inet andaru {
+	set pfB_B_v4 { type ipv4_addr; flags interval; auto-merge; }
+	set pfB_Beside_v4 { type ipv4_addr; flags interval; auto-merge; }
+}
+`
+	if beside != "" {
+		declare += "add element inet andaru pfB_Beside_v4 { " + strings.Join(strings.Fields(beside), ", ") + " }\n"
 	}
-	body := func(offset int) []byte { // a million hosts, none adjacent to another, so auto-merge leaves each alone
-		var w bytes.Buffer
-		for i := range 1_000_000 {
-			n := 10<<24 + 2*i + offset
-			w.WriteString(netip.AddrFrom4([4]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)}).String())
-			w.WriteByte('\n')
-		}
-		return w.Bytes()
-	}
-	dir := b.TempDir()
 	for range b.N {
-		b.StopTimer() // each iteration starts from an empty set, as its first step's name says
-		if out, err := nftInput(nftPath, "flush set inet andaru pfB_B_v4\n"); err != nil {
+		b.StopTimer() // each iteration starts from an empty set
+		if out, err := nftInput(nftPath, declare); err != nil {
 			b.Fatalf("%v: %s", err, out)
 		}
+		s := newServer(b.TempDir(), "inet andaru", 0, nil, b.Logf)
+		before := peakMiB()
 		b.StartTimer()
-		for _, step := range []struct {
-			name string
-			body []byte
-		}{{"empty-to-1M", body(0)}, {"1M-to-1M", body(1)}} {
+		for _, step := range steps {
 			start := time.Now()
-			cmd := exec.Command(nftPath, "-f", "-")
-			cmd.Stdin = bytes.NewReader(script("inet andaru", "pfB_B_v4", step.body))
-			if out, err := cmd.CombinedOutput(); err != nil {
-				b.Fatalf("%s: %v: %s", step.name, err, out)
-			}
-			if err := writeSet(dir, "pfB_B_v4", step.body); err != nil {
-				b.Fatal(err)
+			if err := s.load(b.Context(), "pfB_B_v4", []byte(step.body), false); err != nil {
+				b.Fatalf("%s: %v", step.name, err)
 			}
 			b.ReportMetric(time.Since(start).Seconds(), step.name+"-s")
-			b.ReportMetric(float64(cmd.ProcessState.SysUsage().(*syscall.Rusage).Maxrss)/1024, step.name+"-nft-peak-MiB")
 		}
+		b.ReportMetric(before, "before-peak-MiB")
+		b.ReportMetric(peakMiB(), "peak-MiB")
 	}
 }
 
@@ -109,12 +118,7 @@ func BenchmarkKillListedOfAMillion(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	peak := func() float64 {
-		var u syscall.Rusage
-		_ = syscall.Getrusage(syscall.RUSAGE_SELF, &u)
-		return float64(u.Maxrss) / 1024
-	}
-	before := peak()
+	before := peakMiB()
 	b.ResetTimer()
 	if n, err := s.killListed(b.Context(), []byte("set ip-set/B/ipv4\n")); err != nil || n != ended {
 		b.Fatalf("kill-listed = %d, %v; want %d ended", n, err, ended)
@@ -122,5 +126,5 @@ func BenchmarkKillListedOfAMillion(b *testing.B) {
 	b.StopTimer()
 	b.ReportMetric(b.Elapsed().Seconds(), "s")
 	b.ReportMetric(before, "before-peak-MiB")
-	b.ReportMetric(peak(), "peak-MiB")
+	b.ReportMetric(peakMiB(), "peak-MiB")
 }

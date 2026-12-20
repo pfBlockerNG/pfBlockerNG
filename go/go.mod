@@ -4,7 +4,9 @@ go 1.27.5
 
 require (
 	github.com/gaissmai/bart v0.30.0
+	github.com/google/nftables v0.3.1-0.20261118114458-97a5c85e1ae2
 	github.com/maypok86/otter/v2 v2.4.0
+	github.com/mdlayher/netlink v1.11.2
 	github.com/ncruces/go-sqlite3 v0.39.0
 	github.com/oschwald/maxminddb-golang/v2 v2.9.1
 	github.com/pires/go-proxyproto v0.16.0
@@ -18,8 +20,11 @@ require (
 )
 
 require (
+	github.com/google/go-cmp v0.7.0 // indirect
+	github.com/mdlayher/socket v0.6.0 // indirect
 	github.com/ncruces/go-sqlite3-wasm/v6 v6.8.35500 // indirect
 	github.com/ncruces/julianday v1.0.0 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
 	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
 )

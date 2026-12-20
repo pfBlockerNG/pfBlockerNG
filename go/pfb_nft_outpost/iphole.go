@@ -20,14 +20,13 @@ import (
 const ipHoleJob = "iphole"
 
 // answerIPHole runs one iphole job and answers its outcome. A hang-up is ignored, as on pfSense: a punch Core gave up on
-// still runs, before the restore that undoes it. Core reads a job's last line as its reason, and nft's error takes several,
-// the first saying what failed: the outcome carries that one.
+// still runs, before the restore that undoes it.
 func (s *server) answerIPHole(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 	exit, err := s.ipHole(j, len(files))
 	o := link.Outcome{Exit: exit}
 	if err != nil {
 		s.logf("iphole %s: %v", strings.Join(j.Args, " "), err)
-		o.Err, _, _ = strings.Cut(err.Error(), "\n")
+		o.Err = err.Error()
 	}
 	_ = ctrl.SetWriteDeadline(time.Now().Add(answerWait))
 	if err := json.NewEncoder(ctrl).Encode(o); err != nil {
@@ -51,14 +50,14 @@ func (s *server) ipHole(j link.Job, files int) (int, error) {
 	defer func() { <-s.pass }()
 	ctx, cancel := context.WithTimeout(context.Background(), requestWait)
 	defer cancel()
-	unlock, err := s.lock(ctx)
+	lock, err := s.lock(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return deferred, err
 		}
 		return 1, err
 	}
-	defer unlock()
+	defer lock.Close()
 	held, err := os.ReadFile(filepath.Join(s.dir, set))
 	if errors.Is(err, os.ErrNotExist) { // refilled from one address, the set would lose the rest: the next apply fetches it whole
 		return 0, nil
@@ -74,7 +73,7 @@ func (s *server) ipHole(j link.Job, files int) (int, error) {
 	if op == "punch" {
 		next = punch(ms[0], address)
 	}
-	if err := s.loadLocked(ctx, set, body(next), false); err != nil {
+	if err := s.loadLocked(ctx, lock, set, body(next), false); err != nil {
 		return 1, err
 	}
 	return 0, nil

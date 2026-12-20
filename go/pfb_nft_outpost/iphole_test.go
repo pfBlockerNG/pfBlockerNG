@@ -4,7 +4,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
@@ -84,7 +85,7 @@ func TestAPunchTakesTheAddressOutAndARestorePutsItBack(t *testing.T) {
 				if got, _ := fileOf(t, dir, c.set); got != step.body {
 					t.Fatalf("the file after the %s = %q; want %q", step.op, got, step.body)
 				}
-				want = append(want, string(script("inet andaru", c.set, []byte(step.body))))
+				want = append(want, refillOf(c.set, step.body))
 				if got := nft.ran(); !slices.Equal(got, want) { // also when the file already held the body
 					t.Fatalf("nft ran %q; want %q", got, want)
 				}
@@ -161,20 +162,20 @@ func TestAnIPHoleJobWhoseNftFails(t *testing.T) {
 	putSet(t, dir, "pfB_Abuse_v4", "192.0.2.6\n192.0.2.7\n")
 	s, nft := newTestServer(t, dir)
 	dial := listening(t, s)
-	fails := func(out string) {
+	fails := func(err error) {
 		nft.mu.Lock()
 		defer nft.mu.Unlock()
-		nft.out, nft.err = out, errors.New("exit status 1")
+		nft.err = err
 	}
-	fails("/dev/stdin:1:1-30: Error: Could not process rule: Cannot allocate memory\nflush set inet andaru pfB_Abuse_v4\n^^^^^^^^^^^^^^\n")
+	fails(unix.ENOMEM)
 	o := hole(t, dial, "punch", "pfB_Abuse_v4", "192.0.2.7")
-	if o.Exit != 1 || !strings.Contains(o.Err, "Cannot allocate memory") || strings.Contains(o.Err, "\n") {
+	if o.Exit != 1 || !strings.Contains(o.Err, "cannot allocate memory") || strings.Contains(o.Err, "\n") {
 		t.Errorf("a punch nft refuses = %+v; want exit 1 and nft's error on one line", o)
 	}
 	if got, _ := fileOf(t, dir, "pfB_Abuse_v4"); got != "192.0.2.6\n192.0.2.7\n" {
 		t.Errorf("the file after it = %q; want it unchanged", got)
 	}
-	fails("/dev/stdin:1:23-34: Error: No such file or directory\nflush set inet andaru pfB_Abuse_v4\n")
+	fails(unix.ENOENT)
 	if o := hole(t, dial, "punch", "pfB_Abuse_v4", "192.0.2.7"); o != (link.Outcome{}) {
 		t.Errorf("a punch of a set nft does not hold = %+v; want exit 0", o)
 	}
@@ -206,7 +207,7 @@ func TestAPunchWhoseFileIsNotWrittenIsPutBackByTheRestore(t *testing.T) {
 	if o := hole(t, dial, "restore", "pfB_Abuse_v4", "192.0.2.7"); o != (link.Outcome{}) {
 		t.Fatalf("restore = %+v; want exit 0", o)
 	}
-	want := string(script("inet andaru", "pfB_Abuse_v4", []byte("192.0.2.6/31\n192.0.2.7\n")))
+	want := refillOf("pfB_Abuse_v4", "192.0.2.6/31\n192.0.2.7\n")
 	if got := nft.ran(); len(got) != 2 || got[1] != want {
 		t.Fatalf("nft ran %q; want the restore to refill %q", got, want)
 	}
@@ -233,7 +234,7 @@ func TestIPHoleJobsRunInOrderAndToTheirEndWhenCoreHangsUp(t *testing.T) {
 	putSet(t, dir, "pfB_Abuse_v4", "192.0.2.6/31\n")
 	s, nft := newTestServer(t, dir)
 	inNft, release := make(chan struct{}, 2), make(chan struct{})
-	nft.before = func([]string) { inNft <- struct{}{}; <-release }
+	nft.before = func(bool) { inNft <- struct{}{}; <-release }
 	dial := listening(t, s)
 	punch := startHole(t, dial(), 3, link.Job{Args: []string{"punch", "pfB_Abuse_v4", "192.0.2.7"}})
 	ended := make(chan error, 1)
@@ -250,8 +251,7 @@ func TestIPHoleJobsRunInOrderAndToTheirEndWhenCoreHangsUp(t *testing.T) {
 	if o := holeEnd(t, restore); o != (link.Outcome{}) {
 		t.Fatalf("the restore = %+v; want it to wait for the punch and end with exit 0", o)
 	}
-	want := []string{string(script("inet andaru", "pfB_Abuse_v4", []byte("192.0.2.6\n"))),
-		string(script("inet andaru", "pfB_Abuse_v4", []byte("192.0.2.6\n192.0.2.7\n")))}
+	want := []string{refillOf("pfB_Abuse_v4", "192.0.2.6\n"), refillOf("pfB_Abuse_v4", "192.0.2.6\n192.0.2.7\n")}
 	if got := nft.ran(); !slices.Equal(got, want) {
 		t.Fatalf("nft ran %q; want the punch, then the restore: %q", got, want)
 	}
@@ -294,7 +294,7 @@ func TestAnApplyWaitsForARunningIPHoleJob(t *testing.T) {
 	inNft, release, waiting := make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
 	r := newApplyRig(t, func(r *applyRig) {
 		r.core.res["ip-set/Abuse/ipv4"] = published{gen: "2", body: "198.51.100.7\n"}
-		r.nft.before = func([]string) {
+		r.nft.before = func(bool) {
 			select {
 			case inNft <- struct{}{}:
 			case <-release:
@@ -355,7 +355,7 @@ func TestAnApplyAfterARestoreReplacesTheSetFromTheFullBody(t *testing.T) {
 	if got, _ := fileOf(t, r.dir, "pfB_Abuse_v4"); got != full {
 		t.Errorf("the file after the apply = %q; want %q", got, full)
 	}
-	if got := r.nft.ran(); len(got) != 3 || got[2] != string(script("inet andaru", "pfB_Abuse_v4", []byte(full))) {
+	if got := r.nft.ran(); len(got) != 3 || got[2] != refillOf("pfB_Abuse_v4", full) {
 		t.Errorf("nft ran %q; want the punch, the restore and the apply's refill with the full body", got)
 	}
 }

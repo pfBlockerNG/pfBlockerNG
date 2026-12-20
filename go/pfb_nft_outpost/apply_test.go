@@ -24,6 +24,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/zeebo/xxh3"
+	"golang.org/x/sys/unix"
 )
 
 // stamp is the clock of every apply test: the DNSBL statistics rows carry it.
@@ -516,7 +517,7 @@ func TestAnApplyLoadsAFullBodyAndRecordsItsCursor(t *testing.T) {
 	if got, _ := fileOf(t, r.dir, abuseSet); got != body {
 		t.Errorf("the set file = %q; want %q", got, body)
 	}
-	if got := r.nft.ran(); !slices.Equal(got, []string{"flush set inet andaru pfB_Abuse_v4\nadd element inet andaru pfB_Abuse_v4 { 192.0.2.0/24, 198.51.100.7 }\n"}) {
+	if got := r.nft.ran(); !slices.Equal(got, []string{refillOf(abuseSet, body)}) {
 		t.Errorf("nft ran %q; want one flush and add of the body", got)
 	}
 	if got := r.cursor(t, abuse); got != cursorJSON("42", body) {
@@ -712,7 +713,7 @@ func TestAnApplyReportsIPChangedForASetNoApplyHasLoaded(t *testing.T) {
 			if tc.refused {
 				exit = 1
 				r.nft.mu.Lock()
-				r.nft.out, r.nft.err = "Error: Could not process rule: Cannot allocate memory", errors.New("exit status 1")
+				r.nft.err = unix.ENOMEM
 				r.nft.mu.Unlock()
 			}
 			r.core.with(func(c *fakeCore) { c.res[tc.id] = published{gen: "42", body: "192.0.2.2\n"} })
@@ -735,7 +736,7 @@ func TestAnApplyRemovesASetCoreNoLongerPublishes(t *testing.T) {
 	if _, ok := fileOf(t, r.dir, "pfB_Old_v4"); ok {
 		t.Error("the removed set's file is still there")
 	}
-	if got := r.nft.ran(); !slices.Equal(got, []string{"flush set inet andaru pfB_Old_v4\n"}) {
+	if got := r.nft.ran(); !slices.Equal(got, []string{refillOf("pfB_Old_v4", "")}) {
 		t.Errorf("nft ran %q; want the set flushed", got)
 	}
 	if got := r.cursor(t, "ip-set/Old/ipv4"); got != "" {
@@ -750,11 +751,11 @@ func TestAnApplyFailsASetNftRefuses(t *testing.T) {
 	r.write(t, abuse, abuseSet, "41", "192.0.2.1\n")
 	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.2\n"} })
 	r.nft.mu.Lock()
-	r.nft.out, r.nft.err = "Error: Could not process rule: Cannot allocate memory", errors.New("exit status 1")
+	r.nft.err = unix.ENOMEM
 	r.nft.mu.Unlock()
 	a := r.apply(t, request("scheduled", []string{set(abuse, "42")}, ""))
 	wantExit(t, a, 1)
-	if !strings.Contains(a.line, `"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply","message":"nft: exit status 1: Error: Could not process rule: Cannot allocate memory"}]`) ||
+	if !strings.Contains(a.line, `"failed":[{"id":"ip-set/Abuse/ipv4","stage":"apply","message":"nftables: cannot allocate memory"}]`) ||
 		strings.Contains(a.line, `"applied"`) || strings.Contains(a.line, `"changedAliases"`) {
 		t.Fatalf("the result line = %s; want the resource failed with nft's reason, nothing applied or changed", a.line)
 	}
@@ -945,11 +946,11 @@ func TestAnApplyWhoseReloadFailsReportsItNotLaunched(t *testing.T) {
 	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
 	r.core.with(func(c *fakeCore) { c.res["ip-set/Bad/ipv4"] = published{gen: "1", body: "192.0.2.9\n"} })
 	r.nft.mu.Lock()
-	r.nft.before = func([]string) {
+	r.nft.before = func(bool) {
 		r.nft.mu.Lock()
 		defer r.nft.mu.Unlock()
-		if len(r.nft.scripts) == 1 { // the second refill
-			r.nft.out, r.nft.err = "Error: Could not process rule: No buffer space available", errors.New("exit status 1")
+		if len(r.nft.refills) == 1 { // the second refill
+			r.nft.err = unix.ENOBUFS
 		}
 	}
 	r.nft.mu.Unlock()
@@ -986,10 +987,10 @@ func TestAnApplyAsksForAtMost16ResourcesAtATime(t *testing.T) {
 func TestAnApplyStoppedByCoreStillWritesItsResult(t *testing.T) {
 	inNft := make(chan struct{})
 	r := newApplyRig(t, func(r *applyRig) {
-		r.s.nft = func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+		r.s.replace = func(ctx context.Context, _ string, _ []byte) error {
 			close(inNft)
 			<-ctx.Done()
-			return nil, ctx.Err()
+			return ctx.Err()
 		}
 	})
 	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
@@ -1129,15 +1130,12 @@ func TestAReloadStoppedByCoresTermIsNotLaunched(t *testing.T) {
 	}
 }
 
-// missingSet is nft's answer to a refill of a set it does not hold.
-const missingSet = "/dev/stdin:1:23-30: Error: No such file or directory\n"
-
 // An apply refills every changed set with nft and writes its file, even when an earlier refill found nft holding no such
 // set: the set file is rewritten, and a reload runs nft again.
 func TestAnApplyAlwaysRefillsAndWritesASetNftDidNotHold(t *testing.T) {
 	r := newApplyRig(t, nil)
 	r.nft.mu.Lock()
-	r.nft.out, r.nft.err = missingSet, errors.New("exit status 1")
+	r.nft.err = unix.ENOENT
 	r.nft.mu.Unlock()
 	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
 	wantExit(t, r.apply(t, request("scheduled", []string{set(abuse, "42")}, "")), 0)
@@ -1276,7 +1274,7 @@ func TestATablesRequestWaitsForTheSetAnApplyRefills(t *testing.T) {
 			default:
 			}
 		}
-		r.nft.before = func(args []string) {
+		r.nft.before = func(bool) {
 			select {
 			case <-inNft: // the tables refill
 			default:
@@ -1286,7 +1284,7 @@ func TestATablesRequestWaitsForTheSetAnApplyRefills(t *testing.T) {
 		}
 	})
 	r.nft.mu.Lock()
-	r.nft.out, r.nft.err = missingSet, errors.New("exit status 1")
+	r.nft.err = unix.ENOENT
 	r.nft.mu.Unlock()
 	r.core.with(func(c *fakeCore) { c.res[abuse] = published{gen: "42", body: "192.0.2.1\n"} })
 	run := r.start(t, request("scheduled", []string{set(abuse, "42")}, ""))
@@ -1384,14 +1382,14 @@ func TestKindTakesOnlyAnAnswerThatFitsTheCursorSent(t *testing.T) {
 // A removal nft refuses fails its resource and keeps its file; one of a set nft does not hold is done.
 func TestAnApplyReportsARemovalNftRefuses(t *testing.T) {
 	for name, c := range map[string]struct {
-		out  string
+		err  error
 		exit int
-	}{"refused": {"Error: Could not process rule: Device or resource busy\n", 1}, "not held": {missingSet, 0}} {
+	}{"refused": {unix.EBUSY, 1}, "not held": {unix.ENOENT, 0}} {
 		t.Run(name, func(t *testing.T) {
 			r := newApplyRig(t, nil)
 			r.write(t, "ip-set/Old/ipv4", "pfB_Old_v4", "5", "192.0.2.1\n")
 			r.nft.mu.Lock()
-			r.nft.out, r.nft.err = c.out, errors.New("exit status 1")
+			r.nft.err = c.err
 			r.nft.mu.Unlock()
 			a := r.apply(t, request("scheduled", nil, `,"removed":["ip-set/Old/ipv4"]`))
 			wantExit(t, a, c.exit)
@@ -1470,7 +1468,7 @@ func TestAReloadWithAFailedRemovalIsNotLaunched(t *testing.T) {
 	r := newApplyRig(t, nil)
 	r.write(t, "ip-set/Old/ipv4", "pfB_Old_v4", "5", "192.0.2.1\n")
 	r.nft.mu.Lock()
-	r.nft.out, r.nft.err = "Error: Could not process rule: Device or resource busy\n", errors.New("exit status 1")
+	r.nft.err = unix.EBUSY
 	r.nft.mu.Unlock()
 	a := r.apply(t, request("scheduled", nil, `,"reload":true,"removed":["ip-set/Old/ipv4"]`))
 	wantExit(t, a, 1)

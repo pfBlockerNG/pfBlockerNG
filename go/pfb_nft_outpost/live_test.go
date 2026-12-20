@@ -78,15 +78,17 @@ func TestLiveNftables(t *testing.T) {
 	nftRun(t, nftPath, declared)
 	dir := t.TempDir()
 	var gated atomic.Bool
-	inNft, release := make(chan struct{}), make(chan struct{})
+	refilling, release := make(chan struct{}), make(chan struct{})
 	real := runNft(nftPath)
-	s := newServer(dir, "inet andaru", uint32(os.Getuid()), func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	s := newServer(dir, "inet andaru", uint32(os.Getuid()), real, t.Logf)
+	replace := s.replace
+	s.replace = func(ctx context.Context, set string, body []byte) error {
 		if gated.Load() {
-			inNft <- struct{}{}
+			refilling <- struct{}{}
 			<-release
 		}
-		return real(ctx, stdin, args...)
-	}, t.Logf)
+		return replace(ctx, set, body)
+	}
 	s.peerUID = peercred.UID
 	waiting := make(chan struct{}, 1)
 	s.waiting = func() {
@@ -111,7 +113,7 @@ func TestLiveNftables(t *testing.T) {
 	}
 	kernelIs := func(set string, want ...string) {
 		t.Helper()
-		if got := kernel(t, nftPath, set); !slices.Equal(got, want) {
+		if got := kernel(t, nftPath, "andaru", set); !slices.Equal(got, want) {
 			t.Fatalf("the kernel's %s = %q; want %q", set, got, want)
 		}
 	}
@@ -123,11 +125,13 @@ func TestLiveNftables(t *testing.T) {
 		}
 	}
 
-	// Overlapping lines, a prefix and a host inside it, and adjacent prefixes load into an auto-merge set in the one
-	// flush and add transaction; the kernel holds them merged, the file as they were sent.
+	liveRefill(t, nftPath)
+
+	// Overlapping lines, a prefix and a host inside it, and adjacent prefixes load in the one transaction; the kernel holds the
+	// host as part of its prefix, the file as they were sent.
 	all := "10.0.0.0/25\n10.0.0.128/25\n192.0.2.0/24\n192.0.2.7\n198.51.100.7\n"
 	change("replace", "v4", all, all)
-	kernelIs("crowdsec_v4", "10.0.0.0/24", "192.0.2.0/24", "198.51.100.7")
+	kernelIs("crowdsec_v4", "10.0.0.0/25", "10.0.0.128/25", "192.0.2.0/24", "198.51.100.7")
 
 	// A patch merges into the file, and the set is refilled whole from it.
 	change("patch", "v4", "+203.0.113.5\n-198.51.100.7\n-10.0.0.0/25\n-10.0.0.128/25\n", "192.0.2.0/24\n192.0.2.7\n203.0.113.5\n")
@@ -188,13 +192,13 @@ func TestLiveNftables(t *testing.T) {
 		t.Fatalf("replace = %v", err)
 	}
 	kernelIs("crowdsec_v4", "203.0.113.6")
-	// The replace takes the lock first: the load waits until the replace's nft returns, then reads the new file.
+	// The replace takes the lock first: the load waits until the replace ends, then reads the new file.
 	gated.Store(true)
 	replaceAsync("203.0.113.7\n")
 	select {
-	case <-inNft:
+	case <-refilling:
 	case err := <-replaced:
-		t.Fatalf("the replace ended (%v) before it was in nft", err)
+		t.Fatalf("the replace ended (%v) before its refill", err)
 	}
 	gated.Store(false)
 	lock, err = os.OpenFile(filepath.Join(dir, "lock"), os.O_RDONLY, 0)
@@ -202,7 +206,7 @@ func TestLiveNftables(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != syscall.EWOULDBLOCK {
-		t.Fatalf("the platform's lock attempt during the replace's nft = %v; want it held", err)
+		t.Fatalf("the platform's lock attempt during the replace = %v; want it held", err)
 	}
 	locked := make(chan error, 1)
 	go func() { locked <- syscall.Flock(int(lock.Fd()), syscall.LOCK_EX) }()
@@ -243,18 +247,20 @@ func TestLiveNftables(t *testing.T) {
 	kernelIs("pfB_Abuse_v4", "10.0.0.0/25", "192.0.2.7", "198.51.100.0/24")
 
 	// A temporary IP unlock: the punch takes one address out of the range in the kernel, the restore puts it back.
+	before, after := []string{"198.51.100.0/30", "198.51.100.4/31", "198.51.100.6"},
+		[]string{"198.51.100.8/29", "198.51.100.16/28", "198.51.100.32/27", "198.51.100.64/26", "198.51.100.128/25"}
 	nftRun(t, nftPath, "add set inet andaru pfB_Abuse_v6 { type ipv6_addr; flags interval; auto-merge; }\n")
 	putSet(t, dir, "pfB_Abuse_v6", "2001:db8::/126\n")
 	for _, step := range []struct {
 		op, set, address string
 		want             []string
 	}{
-		{"punch", "pfB_Abuse_v4", "198.51.100.7", []string{"10.0.0.0/25", "192.0.2.7", "198.51.100.0-198.51.100.6", "198.51.100.8-198.51.100.255"}},
-		{"punch", "pfB_Abuse_v4", "192.0.2.7", []string{"10.0.0.0/25", "198.51.100.0-198.51.100.6", "198.51.100.8-198.51.100.255"}},
-		{"restore", "pfB_Abuse_v4", "198.51.100.7", []string{"10.0.0.0/25", "198.51.100.0/24"}},
-		{"restore", "pfB_Abuse_v4", "192.0.2.7", []string{"10.0.0.0/25", "192.0.2.7", "198.51.100.0/24"}},
+		{"punch", "pfB_Abuse_v4", "198.51.100.7", slices.Concat([]string{"10.0.0.0/25", "192.0.2.7"}, before, after)},
+		{"punch", "pfB_Abuse_v4", "192.0.2.7", slices.Concat([]string{"10.0.0.0/25"}, before, after)},
+		{"restore", "pfB_Abuse_v4", "198.51.100.7", slices.Concat([]string{"10.0.0.0/25"}, before, []string{"198.51.100.7"}, after)},
+		{"restore", "pfB_Abuse_v4", "192.0.2.7", slices.Concat([]string{"10.0.0.0/25", "192.0.2.7"}, before, []string{"198.51.100.7"}, after)},
 		{"punch", "pfB_Abuse_v6", "2001:db8::1", []string{"2001:db8::", "2001:db8::2/127"}},
-		{"restore", "pfB_Abuse_v6", "2001:db8::1", []string{"2001:db8::/126"}},
+		{"restore", "pfB_Abuse_v6", "2001:db8::1", []string{"2001:db8::", "2001:db8::1", "2001:db8::2/127"}},
 	} {
 		if o := hole(t, applyDial, step.op, step.set, step.address); o != (link.Outcome{}) {
 			t.Fatalf("%s %s %s = %+v; want exit 0", step.op, step.set, step.address, o)
@@ -287,11 +293,11 @@ func nftRun(t *testing.T, nftPath, script string) {
 	}
 }
 
-// kernel is set's elements as the kernel holds them, from nft's JSON: an address, a prefix as address/length, a range as
-// first-last.
-func kernel(t *testing.T, nftPath, set string) []string {
+// kernel is the elements of set in the inet table named table, as the kernel holds them, from nft's JSON: an address, a prefix
+// as address/length, a range as first-last.
+func kernel(t *testing.T, nftPath, table, set string) []string {
 	t.Helper()
-	out, err := exec.Command(nftPath, "-j", "list", "set", "inet", "andaru", set).Output()
+	out, err := exec.Command(nftPath, "-j", "list", "set", "inet", table, set).Output()
 	if err != nil {
 		t.Fatalf("nft -j list set %s: %v", set, err)
 	}

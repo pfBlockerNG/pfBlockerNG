@@ -692,16 +692,16 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 func (s *server) remove(ctx context.Context, set string) error {
 	ctx, cancel := context.WithTimeout(ctx, requestWait)
 	defer cancel()
-	unlock, err := s.lock(ctx)
+	lock, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer lock.Close()
 	s.mu.Lock()
 	delete(s.unheld, set)
 	s.mu.Unlock()
-	if out, err := s.runNft(ctx, script(s.table, set, nil), "-f", "-"); err != nil && !missing(out) {
-		return fmt.Errorf("nft: %v: %s", err, bytes.TrimSpace(out))
+	if _, err := s.replaceLocked(ctx, lock, set, nil); err != nil {
+		return err
 	}
 	if err := os.Remove(filepath.Join(s.dir, set)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

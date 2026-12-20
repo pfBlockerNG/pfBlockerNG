@@ -23,6 +23,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/neighbours"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/turn"
@@ -34,10 +36,9 @@ const (
 	// Core's own wait for it (tablesWait, 2 min), so a request Core gave up on ends soon after. Core's hang-up ends it
 	// once noticed.
 	requestWait = 90 * time.Second
-	nftWait     = time.Minute            // bounds each nft run, as pfctl's on pfSense
+	nftWait     = time.Minute            // bounds each refill and each nft run, as pfctl's on pfSense
 	answerWait  = 10 * time.Second       // bounds writing the answer
 	lockPoll    = 100 * time.Millisecond // how often a request tries the set lock again while another holds it
-	chunk       = 10000                  // the elements of one add element statement
 	// reapWait bounds waiting for nft's output after nft ends or is killed, when a child it left still holds the pipe:
 	// long enough to read what nft wrote, short against requestWait.
 	reapWait = 10 * time.Second
@@ -53,6 +54,7 @@ type server struct {
 	coreUID uint32 // the one user id admitted
 	peerUID func(*net.UnixConn) (uint32, error)
 	nft     func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) // runs nft with args and stdin: its output
+	replace func(ctx context.Context, set string, body []byte) error                // replaces a set's members whole with body's, or changes nothing; an unix.ENOENT: there is no such set
 	flows   func() (netfilter, error)                                               // opens a socket to the kernel's connection tracking table
 	own     func() ([]net.Addr, error)                                              // the addresses of the platform's own interfaces, with their masks
 	logf    func(string, ...any)
@@ -68,12 +70,12 @@ type server struct {
 	mu      sync.Mutex       // guards unheld: tables requests and an apply refill sets at once
 	// unheld is the sha256 of each set's body when the last refill of the set, in this run, found nft holding no such set:
 	// the file holds the body, and the platform fills the set from it when it declares it, so a refill with the same body
-	// is answered at once. Any other refill runs nft, since the kernel's set may have lost what the file holds.
+	// is answered at once. Any other refill is carried out, since the kernel's set may have lost what the file holds.
 	unheld map[string][sha256.Size]byte
 }
 
 func newServer(dir, table string, coreUID uint32, nft func(context.Context, []byte, ...string) ([]byte, error), logf func(string, ...any)) *server {
-	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, waiting: func() {}, watch: watchHangUp,
+	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, waiting: func() {}, watch: watchHangUp, replace: replaceOverNetlink(table),
 		flows: func() (netfilter, error) { return openNetfilter() }, own: net.InterfaceAddrs, now: time.Now, pass: make(chan struct{}, 1), unheld: map[string][sha256.Size]byte{}}
 }
 
@@ -397,11 +399,11 @@ func counterValue(raw json.RawMessage) (uint64, error) {
 
 // ensure makes set's file, empty, when there is none; the platform declares the set and fills it from the file.
 func (s *server) ensure(ctx context.Context, set string) error {
-	unlock, err := s.lock(ctx)
+	lock, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer lock.Close()
 	if _, err := os.Stat(filepath.Join(s.dir, set)); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -426,23 +428,22 @@ func (s *server) refill(ctx context.Context, set string, body []byte) error {
 // load refills set whole from body under the set lock, nft holding no such set being fine, and writes its file. With
 // remember, a set nft does not hold is noted in unheld for refill.
 func (s *server) load(ctx context.Context, set string, body []byte, remember bool) error {
-	unlock, err := s.lock(ctx)
+	lock, err := s.lock(ctx)
 	if err != nil {
 		return err
 	}
-	defer unlock()
-	return s.loadLocked(ctx, set, body, remember)
+	defer lock.Close()
+	return s.loadLocked(ctx, lock, set, body, remember)
 }
 
-// loadLocked is load for a caller that holds the set lock.
-func (s *server) loadLocked(ctx context.Context, set string, body []byte, remember bool) error {
+// loadLocked is load for a caller that holds the set lock, in lock.
+func (s *server) loadLocked(ctx context.Context, lock *os.File, set string, body []byte, remember bool) error {
 	s.mu.Lock()
 	delete(s.unheld, set)
 	s.mu.Unlock()
-	out, err := s.runNft(ctx, script(s.table, set, body), "-f", "-")
-	unheld := err != nil && missing(out)
-	if err != nil && !unheld {
-		return fmt.Errorf("nft: %v: %s", err, bytes.TrimSpace(out))
+	unheld, err := s.replaceLocked(ctx, lock, set, body)
+	if err != nil {
+		return err
 	}
 	if err := writeSet(s.dir, set, body); err != nil {
 		return err
@@ -453,6 +454,36 @@ func (s *server) loadLocked(ctx context.Context, set string, body []byte, rememb
 		s.mu.Unlock()
 	}
 	return nil
+}
+
+// replaceLocked replaces set's members in nftables for a caller that holds the set lock, in lock, bounded by nftWait. unheld:
+// nftables holds no such set. The kernel cannot be stopped within a transaction, so when ctx ends first the request goes on
+// without the result, and the set lock stays held until the kernel is done: no later refill or load comes before this one.
+func (s *server) replaceLocked(ctx context.Context, lock *os.File, set string, body []byte) (unheld bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, nftWait)
+	defer cancel()
+	fd, err := unix.FcntlInt(lock.Fd(), unix.F_DUPFD_CLOEXEC, 0) // a lock is held until its last descriptor is closed
+	if err != nil {
+		return false, fmt.Errorf("the set lock: %w", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		err := s.replace(ctx, set, body)
+		_ = unix.Close(fd)
+		done <- err
+	}()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	if errors.Is(err, unix.ENOENT) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("nftables: %w", err)
+	}
+	return false, nil
 }
 
 // runNft runs nft for a request, bounded by nftWait.
@@ -535,9 +566,9 @@ func canonical(member string, v6 bool) bool {
 }
 
 // lock takes the set lock, <dir>/lock, which the platform also takes while it reads the files and loads the table. It
-// waits until ctx ends at the latest, and a ctx that has ended takes no lock: the request then changes nothing. unlock
-// releases it.
-func (s *server) lock(ctx context.Context) (unlock func(), err error) {
+// waits until ctx ends at the latest, and a ctx that has ended takes no lock: the request then changes nothing. Closing the
+// file releases it.
+func (s *server) lock(ctx context.Context) (*os.File, error) {
 	f, err := os.OpenFile(filepath.Join(s.dir, "lock"), os.O_RDONLY|os.O_CREATE, 0o644)
 	if err != nil {
 		return nil, err
@@ -553,7 +584,7 @@ func (s *server) lock(ctx context.Context) (unlock func(), err error) {
 				_ = f.Close()
 				return nil, fmt.Errorf("the set lock: %w", err)
 			}
-			return func() { _ = f.Close() }, nil
+			return f, nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
 			_ = f.Close()
@@ -601,30 +632,6 @@ func syncDir(dir string) error {
 	}
 	defer d.Close()
 	return d.Sync()
-}
-
-// script is the refill of set in table: flush it, then add body's members, chunk lines per statement.
-func script(table, set string, body []byte) []byte {
-	var b bytes.Buffer
-	b.Grow(len(body) + len(body)/16 + 128)
-	fmt.Fprintf(&b, "flush set %s %s\n", table, set)
-	n := 0
-	for line := range bytes.Lines(body) {
-		if n%chunk == 0 {
-			if n > 0 {
-				b.WriteString(" }\n")
-			}
-			fmt.Fprintf(&b, "add element %s %s { ", table, set)
-		} else {
-			b.WriteString(", ")
-		}
-		b.Write(bytes.TrimSuffix(line, []byte("\n")))
-		n++
-	}
-	if n > 0 {
-		b.WriteString(" }\n")
-	}
-	return b.Bytes()
 }
 
 // missing reports whether nft's output out holds errors and each says that the set or its table does not exist: the set
