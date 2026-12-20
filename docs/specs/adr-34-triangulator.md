@@ -1,5 +1,12 @@
 # Spec: Block Triangulator (Why-Blocked diagnostics)
 
+> **Superseded (2026-12-20).** Do not implement this spec. It describes the retired Python resolver module and a PHP engine
+> (`python_control`, `drill`, `pfctl -T test`); Core (Go) decides now. The current design is in
+> [#294](https://github.com/pfBlockerNG/pfBlockerNG/issues/294) and its parts: the DNS trace
+> ([#4299](https://github.com/pfBlockerNG/pfBlockerNG/issues/4299)), Core's simulator
+> ([#4300](https://github.com/pfBlockerNG/pfBlockerNG/issues/4300)) and the pfSense page
+> ([#4301](https://github.com/pfBlockerNG/pfBlockerNG/issues/4301)). The text below is kept as a record.
+
 Migrated from `legacy/ADRs/ADR_34_Triangulator_Tool/` (Proposed, never implemented; folds in
 issue #294) under wayfinder map
 [#1383](https://github.com/pfBlockerNG/pfBlockerNG/issues/1383), map ticket
