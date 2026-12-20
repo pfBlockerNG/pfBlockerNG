@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import struct
 from typing import Any
 
@@ -42,7 +43,13 @@ def test_an_unreadable_reply_is_reported_once_and_a_later_failure_still_is(
         for _ in range(2):
             got = asyncio.run(frontend.resolve(build_query(ALLOWED), CLIENT, unreadable))
             assert got == wire, f"expected the unreadable reply relayed unchanged, got {got!r}"
-        reply_rows = [line for name, line in rows if name.endswith("dns_reply.log") and line.split(",")[2] == "reply"]
+        reply_rows = []
+        for name, line in rows:
+            if not name.endswith("dns_reply.log"):
+                continue
+            parsed = next(csv.reader([line]))
+            if len(parsed) > 2 and parsed[2] == "reply":
+                reply_rows.append(line)
         reports = [str(item) for item in logged if "DNS Reply logging failed" in str(item)]
         assert len(reply_rows) == 2, f"expected a header row per unreadable reply, got {reply_rows!r}"
         assert len(reports) == 1, f"expected the unreadable reply reported once, got {reports!r}"

@@ -13,8 +13,6 @@ import pytest
 
 import pfb_unbound
 
-_SHOWN_MAX = 64
-
 
 class _Clock:
     def __init__(self) -> None:
@@ -33,20 +31,6 @@ class _FailingReader:
 
     def get(self, _addr: str) -> None:
         raise RuntimeError(self.message)
-
-
-def _value_on_the_row(addr: str) -> str:
-    """Cut the value at 64 bytes, then _log_text, then CR/LF. A short value is not cut."""
-    raw = addr.encode("utf-8")
-    if len(raw) <= _SHOWN_MAX:
-        shown = addr
-    else:
-        cut = _SHOWN_MAX
-        while cut > 0 and raw[cut] & 0xC0 == 0x80:
-            cut -= 1
-        shown = f"{raw[:cut].decode()}...({len(raw)} bytes)"
-    escaped = pfb_unbound._log_text(shown)
-    return escaped.replace("\r", "\\013").replace("\n", "\\010")
 
 
 def _txt_reply(addr: str) -> types.SimpleNamespace:
@@ -85,8 +69,11 @@ def test_a_long_scoped_address_with_a_line_break_is_one_cut_row(
     """A scoped address ipaddress accepts, with CR/LF inside the first 64 bytes and more past them."""
     prefix = "2001:4860:4860::8888%a\r\n"
     addr = (prefix + "b" * 80)[:63] + "." + ("c" * 40)
-    assert len(addr.encode("utf-8")) > _SHOWN_MAX
-    want = f"[pfBlockerNG]: MaxMind Reader failed: lookup failed: IP: {_value_on_the_row(addr)}\n"
+    assert len(addr.encode("utf-8")) > 64
+    want = (
+        "[pfBlockerNG]: MaxMind Reader failed: lookup failed: IP: "
+        "2001:4860:4860::8888%a\\013\\010bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb....(104 bytes)\n"
+    )
     clock = _Clock()
     _arm(monkeypatch, clock, "lookup failed")
     qstate = types.SimpleNamespace(

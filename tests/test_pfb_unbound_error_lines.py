@@ -25,7 +25,6 @@ def _reset_geoip_fail_logged() -> None:
 
 
 _INTERVAL = 30.0
-_SHOWN_MAX = 64
 
 
 class _Clock:
@@ -51,22 +50,6 @@ class _FailingReader:
 
     def get(self, _addr: str) -> None:
         raise RuntimeError(self.message)
-
-
-def _shown(text: str) -> str:
-    """The exception text on the failure row: CR and LF escaped, then cut at 64 bytes."""
-    escaped = text.replace("\r", "\\013").replace("\n", "\\010")
-    raw = escaped.encode()
-    if len(raw) <= _SHOWN_MAX:
-        return escaped
-    cut = _SHOWN_MAX
-    while cut > 0 and raw[cut] & 0xC0 == 0x80:
-        cut -= 1
-    return f"{raw[:cut].decode()}...({len(raw)} bytes)"
-
-
-def _failure_line(message: str, addr: str) -> str:
-    return f"[pfBlockerNG]: MaxMind Reader failed: {_shown(message)}: IP: {addr}\n"
 
 
 def _a_reply(addr: tuple[int, int, int, int]) -> types.SimpleNamespace:
@@ -170,8 +153,11 @@ def test_a_failed_geoip_lookup_cuts_before_a_character_it_would_split(
     # 63 ASCII bytes, then é (C3 A9 at offsets 63 and 64): a cut at 64 would split it.
     head = "a" * 63
     message = head + "é" + ("b" * 16)
-    addr = "8.8.8.8"
-    want = _failure_line(message, addr)
+    want = (
+        "[pfBlockerNG]: MaxMind Reader failed: "
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "...(81 bytes): IP: 8.8.8.8\n"
+    )
     clock = _Clock()
     clock.now = 3_000_000.0
     monkeypatch.setattr(pfb_unbound.time, "monotonic", clock)

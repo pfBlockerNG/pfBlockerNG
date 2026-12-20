@@ -110,7 +110,7 @@ func TestATCPBurstInsideTheFloorIsLoggedOnceTheFloorHasPassed(t *testing.T) {
 		for _, c := range conns {
 			_ = c.Close()
 		}
-		eventually(t, "every connection to drain", func() bool { return r.g.tcpConns.Load() == 0 })
+		eventually(t, "every connection to drain", func() bool { return r.g.tcpConns.Load() == 0 && !r.g.tcpOverload.Load() })
 	}
 	burstA := fill()
 	requireTCPClosed(t, r.tcpClient("")) // accepted in order: once this one is shut, the first 128 hold their slots

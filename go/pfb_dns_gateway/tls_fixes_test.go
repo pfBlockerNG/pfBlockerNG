@@ -311,10 +311,9 @@ func TestDoHAndDoQDroppedQueriesFreeTheirSharedSlot(t *testing.T) {
 	}
 }
 
-// The overload latch re-arms once the shared counter drains, so each flood is logged once; a flood right after the
-// drain is not logged again, one after the interval is. The queries go straight to resolveShared: no transport is needed
-// to fill the cap.
-func TestSharedInflightCapLogsEachFloodOnce(t *testing.T) {
+// A flood inside the interval is not logged again. One after the interval is. The queries go straight to
+// resolveShared: no transport is needed to fill the cap.
+func TestSharedInflightFloodInsideTheIntervalIsNotLoggedAgain(t *testing.T) {
 	clock := newStepClock()
 	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap, beforeServe: func(g *gateway) { g.now = clock.read }})
 	gates := map[byte]chan struct{}{'a': make(chan struct{}), 'b': make(chan struct{}), 'c': make(chan struct{})} // first letter of a flood's names

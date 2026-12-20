@@ -116,9 +116,8 @@ func TestUDPQueriesOverTheInflightCapAreDropped(t *testing.T) {
 	}
 }
 
-// The over-limit line is one per flood, however many queries the flood loses. A flood right after the last one
-// drained is not logged again (clients could re-arm the line round after round); one after the interval is.
-func TestUDPOverloadIsLoggedAgainForTheNextFlood(t *testing.T) {
+// A flood inside the interval is not logged again, however many queries it loses. One after the interval is.
+func TestUDPFloodInsideTheIntervalIsNotLoggedAgain(t *testing.T) {
 	clock := newStepClock()
 	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap, beforeServe: func(g *gateway) { g.now = clock.read }})
 	var gate atomic.Pointer[chan struct{}] // what the decider's queries wait for: one channel per flood
