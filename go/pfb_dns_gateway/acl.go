@@ -60,6 +60,8 @@ type ACL struct {
 	logf func(format string, args ...any)
 	mu   sync.Mutex // serialises Refresh
 	snap atomic.Pointer[aclSnapshot]
+
+	onServed func() // called after a Refresh that serves rows, with no lock of the ACL held
 }
 
 // NewACL loads the config at path immediately; one Unbound could not load is logged and forwards everything.
@@ -70,15 +72,34 @@ func NewACL(path string, logf func(format string, args ...any)) *ACL {
 }
 
 // Refresh reloads when any file or glob the rules came from changed (mtime, size, inode, mode, matches, whether a
-// glob could be listed) and reports whether it did.
+// glob could be listed) and reports whether it did. Once the rows serve, onServed runs with no lock of the ACL held:
+// that is where open connections a new deny drops are hung up. The poll in main calls this.
 func (a *ACL) Refresh() (changed bool) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if prev := a.snap.Load(); prev != nil && !prev.deps.changed() {
+		a.mu.Unlock()
 		return false
 	}
 	a.snap.Store(a.load())
+	served := a.onServed
+	a.mu.Unlock()
+	if served != nil {
+		served()
+	}
 	return true
+}
+
+// watchServed has served called after each Refresh that serves rows, until the returned unwatch.
+// served runs with no lock of the ACL held.
+func (a *ACL) watchServed(served func()) (unwatch func()) {
+	a.mu.Lock()
+	a.onServed = served
+	a.mu.Unlock()
+	return func() {
+		a.mu.Lock()
+		a.onServed = nil
+		a.mu.Unlock()
+	}
 }
 
 // Lookup returns the action of the most specific row matching client, Refuse when none does (Unbound's default);
