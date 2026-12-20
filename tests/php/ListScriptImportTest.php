@@ -86,13 +86,13 @@ final class ListScriptImportTest extends TestCase
 	/** A script Core refuses (a built-in has its name) or one that is not UTF-8 stays where it is. */
 	public function testAScriptCoreCannotTakeStays(): void
 	{
-		$this->core->scripts['ip_pre_AWS_EU.star'] = ["shipped\n", TRUE];
-		file_put_contents("{$this->dir}/list_scripts/ip_pre_AWS_EU.star", "mine\n");
+		$this->core->scripts['ip_pre_pfB_AWS_EU.star'] = ["shipped\n", TRUE];
+		file_put_contents("{$this->dir}/list_scripts/ip_pre_pfB_AWS_EU.star", "mine\n");
 		file_put_contents("{$this->dir}/list_scripts/ip_pre_latin1.sh", "caf\xe9\n");
 		$this->import();
-		$this->assertFileExists("{$this->dir}/list_scripts/ip_pre_AWS_EU.star");
+		$this->assertFileExists("{$this->dir}/list_scripts/ip_pre_pfB_AWS_EU.star");
 		$this->assertFileExists("{$this->dir}/list_scripts/ip_pre_latin1.sh");
-		$this->assertSame(['ip_pre_AWS_EU.star' => ["shipped\n", TRUE]], $this->core->scripts);
+		$this->assertSame(['ip_pre_pfB_AWS_EU.star' => ["shipped\n", TRUE]], $this->core->scripts);
 	}
 
 	// The package resync imports before it rewrites the lists and before either branch, so the Update it starts finds them.

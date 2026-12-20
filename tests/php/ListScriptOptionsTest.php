@@ -13,12 +13,12 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_list_script_options')]
 final class ListScriptOptionsTest extends TestCase
 {
-	private const SCRIPTS = ['ip_pre_AWS_EU.star' => TRUE, 'ip_pre_mine.sh' => FALSE, 'ip_post_mine.star' => FALSE,
+	private const SCRIPTS = ['ip_pre_pfB_AWS_EU.star' => TRUE, 'ip_pre_mine.sh' => FALSE, 'ip_post_mine.star' => FALSE,
 		'dnsbl_pre_mine.star' => FALSE];
 
 	public function testTheListOffersTheScriptsCoreListsForItsKind(): void
 	{
-		$this->assertSame(['pre' => ['ip_pre_AWS_EU.star' => 'ip_pre_AWS_EU.star', 'ip_pre_mine.sh' => 'ip_pre_mine.sh'],
+		$this->assertSame(['pre' => ['ip_pre_pfB_AWS_EU.star' => 'ip_pre_pfB_AWS_EU.star', 'ip_pre_mine.sh' => 'ip_pre_mine.sh'],
 			'post' => ['ip_post_mine.star' => 'ip_post_mine.star']], pfb_list_script_options('ip', self::SCRIPTS, ['script_pre' => 'ip_pre_mine.sh']));
 		$this->assertSame(['pre' => ['dnsbl_pre_mine.star' => 'dnsbl_pre_mine.star'], 'post' => []],
 			pfb_list_script_options('dnsbl', self::SCRIPTS, []));
@@ -28,7 +28,7 @@ final class ListScriptOptionsTest extends TestCase
 	public function testASavedScriptCoreDoesNotListStaysOnOffer(): void
 	{
 		$options = pfb_list_script_options('ip', self::SCRIPTS, ['script_pre' => 'ip_pre_old.sh', 'script_post' => 'ip_post_old.py']);
-		$this->assertSame(['ip_pre_AWS_EU.star', 'ip_pre_mine.sh', 'ip_pre_old.sh'], array_keys($options['pre']));
+		$this->assertSame(['ip_pre_pfB_AWS_EU.star', 'ip_pre_mine.sh', 'ip_pre_old.sh'], array_keys($options['pre']));
 		$this->assertSame(['ip_post_mine.star', 'ip_post_old.py'], array_keys($options['post']));
 	}
 

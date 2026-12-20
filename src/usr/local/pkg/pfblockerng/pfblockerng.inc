@@ -13502,7 +13502,7 @@ function pfb_list_script_options(string $prefix, ?array $scripts, array $row): a
  * Issue #4454: 4.0 kept the admin's list scripts in $dirs; the package resync (and the quarter-hour maintenance, for a Core that
  * answered late) sends each to Core (SaveListScript) and removes it, with every copy 4.0 shadowed, so it moves once. A name Core
  * already keeps is never sent again: the files go only when Core's copy has the content of the one 4.0 ran; one saved meanwhile is
- * a conflict, left to the next run. A file with other content, or one Core does not take (no UTF-8, a built-in's name), stays,
+ * a conflict, left to the next run. A file with other content, or one Core does not take (no UTF-8, a reserved name), stays,
  * logged by an install's resync (a $sleep given) and retried quietly by the maintenance.
  */
 function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL, array $dirs = PFB_LIST_SCRIPT_IMPORT_DIRS): void {
@@ -13542,15 +13542,16 @@ function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL
 	}
 }
 
-// Issue #4365: a list whose pre-script is a .sh file that no longer exists ($exists, by name), while a .star script of the same name
-// does (the shipped AWS region scripts), is pointed at the .star script. NULL: no change.
+// Issue #4365: a list whose pre-script is a .sh file that no longer exists ($exists, by name), while its .star script ships under the
+// reserved name (ip_pre_pfB_AWS_EU.star for ip_pre_AWS_EU.sh, issue #5137), is pointed at the .star script. NULL: no change.
 function pfb_list_scripts_star_migrate(array $sections, callable $exists): ?array {
 	$changed = FALSE;
 	foreach ($sections as $section => $rows) {
 		foreach (is_array($rows) ? $rows : [] as $id => $row) {
 			$script = is_array($row) && is_string($row['script_pre'] ?? NULL) ? $row['script_pre'] : '';
-			if (preg_match('/^(.+)\.sh$/D', $script, $m) === 1 && !$exists($script) && $exists("{$m[1]}.star")) {
-				$sections[$section][$id]['script_pre'] = "{$m[1]}.star";
+			$star = preg_replace('/^(ip|dnsbl)_pre_(.+)\.sh$/D', '$1_pre_pfB_$2.star', $script);
+			if ($star !== $script && !$exists($script) && $exists($star)) {
+				$sections[$section][$id]['script_pre'] = $star;
 				$changed = TRUE;
 			}
 		}

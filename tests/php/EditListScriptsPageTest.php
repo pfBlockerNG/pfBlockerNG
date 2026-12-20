@@ -171,26 +171,26 @@ final class EditListScriptsPageTest extends TestCase
 
 	/**
 	 * Scenario: the scripts pfBlockerNG ships are Core's built-ins.
-	 * Given Core has a built-in ip_pre_AWS_EU.star,
+	 * Given Core has a built-in ip_pre_pfB_AWS_EU.star,
 	 * When the editor lists, loads, saves, deletes or creates that name,
 	 * Then it never shows or touches the built-in, and refuses a new script the built-in would shadow.
 	 */
 	public function testTheEditorIgnoresBuiltinScriptsAndRefusesTheirNames(): void
 	{
-		$this->core->scripts['ip_pre_AWS_EU.star'] = ["shipped\n", TRUE];
+		$this->core->scripts['ip_pre_pfB_AWS_EU.star'] = ["shipped\n", TRUE];
 
 		$listed = $this->request([]);
 		$this->assertSame([], pfb_list_scripts('ip_pre', $listed['scripts']));
-		$this->assertNotSame([], $this->request([], ['group' => 'ip_pre', 'script' => 'ip_pre_AWS_EU.star'])['errors']);
+		$this->assertNotSame([], $this->request([], ['group' => 'ip_pre', 'script' => 'ip_pre_pfB_AWS_EU.star'])['errors']);
 		$this->assertNotSame([], $this->request(['pfb_els_save' => '1', 'pfb_els_cur_group' => 'ip_pre',
-			'pfb_els_cur_script' => 'ip_pre_AWS_EU.star', 'pfb_els_content' => "edited\n"])['errors']);
-		$this->assertFalse(pfb_list_script_delete('ip_pre_AWS_EU.star', 'ip_pre', $this->core));
+			'pfb_els_cur_script' => 'ip_pre_pfB_AWS_EU.star', 'pfb_els_content' => "edited\n"])['errors']);
+		$this->assertFalse(pfb_list_script_delete('ip_pre_pfB_AWS_EU.star', 'ip_pre', $this->core));
 
-		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'AWS_EU',
+		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'pfB_AWS_EU',
 			'pfb_els_new_lang' => 'star']);
 		$this->assertStringContainsString('pfBlockerNG ships', implode(' ', $state['errors']));
 		$this->assertNull($state['redirect']);
-		$this->assertSame(['ip_pre_AWS_EU.star' => "shipped\n"], $this->stored());
+		$this->assertSame(['ip_pre_pfB_AWS_EU.star' => "shipped\n"], $this->stored());
 
 		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'AWS_EU',
 			'pfb_els_new_lang' => 'sh']);

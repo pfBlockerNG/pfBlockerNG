@@ -278,11 +278,11 @@ final class PackageResyncUpdateStartTest extends TestCase
 	{
 		$path = 'installedpackages/pfblockernglistsv4/config';
 		config_set_path($path, [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
-		$core = ['status' => 200, 'body' => ['scripts' => [['name' => 'ip_pre_AWS_EU.star', 'builtin' => TRUE]]], 'error' => NULL];
+		$core = ['status' => 200, 'body' => ['scripts' => [['name' => 'ip_pre_pfB_AWS_EU.star', 'builtin' => TRUE]]], 'error' => NULL];
 		$this->whileRunning(function () use ($core): void {
 			$this->assertSame(['ListListScripts', 'StartUpdate'], $this->runResyncCommand(NULL, [$core, self::OK]));
 		});
-		$this->assertSame('ip_pre_AWS_EU.star', config_get_path("{$path}/0/script_pre"));
+		$this->assertSame('ip_pre_pfB_AWS_EU.star', config_get_path("{$path}/0/script_pre"));
 		$this->assertFileExists($this->marker);
 	}
 

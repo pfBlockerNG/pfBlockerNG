@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
@@ -101,26 +102,62 @@ func TestCoreStoresAdminListScriptsThroughItsAPI(t *testing.T) {
 // built-in's name cannot be saved or deleted, so a built-in always wins the lookup.
 func TestABuiltInListScriptCannotBeReplacedOrDeleted(t *testing.T) {
 	r := newScriptRig(t)
-	r.write(t, filepath.Join(r.builtin, "ip_pre_AWS_EU.star"), "builtin\n")
+	r.write(t, filepath.Join(r.builtin, "ip_pre_pfB_AWS_EU.star"), "builtin\n")
 	r.write(t, filepath.Join(r.builtin, "aws_region_prefixes.star"), "a library, no list script\n")
 	if _, err := r.call(t, "SaveListScript", `{"requestId":"s1","name":"ip_post_mine.sh","content":"x"}`); err != nil {
 		t.Fatal(err)
 	}
-	want := []listedScript{{Name: "ip_pre_AWS_EU.star", Builtin: true}, {Name: "ip_post_mine.sh"}}
+	want := []listedScript{{Name: "ip_pre_pfB_AWS_EU.star", Builtin: true}, {Name: "ip_post_mine.sh"}}
 	if got := r.list(t); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("ListListScripts = %+v, want %+v: built-ins first", got, want)
 	}
-	if content, builtin, err := r.read(t, "ip_pre_AWS_EU.star"); err != nil || content != "builtin\n" || !builtin {
+	if content, builtin, err := r.read(t, "ip_pre_pfB_AWS_EU.star"); err != nil || content != "builtin\n" || !builtin {
 		t.Errorf("ReadListScript of the built-in = %q, builtin %t, %v", content, builtin, err)
 	}
-	if _, err := r.call(t, "SaveListScript", `{"requestId":"s2","name":"ip_pre_AWS_EU.star","content":"mine"}`); apiCode(err) != codeConflict {
-		t.Errorf("SaveListScript over a built-in: %v, want conflict", err)
+	if _, err := r.call(t, "SaveListScript", `{"requestId":"s2","name":"ip_pre_pfB_AWS_EU.star","content":"mine"}`); apiCode(err) != codeInvalidArgument {
+		t.Errorf("SaveListScript over a built-in: %v, want invalid_argument", err)
 	}
-	if _, err := r.call(t, "DeleteListScript", `{"requestId":"d1","name":"ip_pre_AWS_EU.star"}`); apiCode(err) != codeConflict {
+	if _, err := r.call(t, "DeleteListScript", `{"requestId":"d1","name":"ip_pre_pfB_AWS_EU.star"}`); apiCode(err) != codeConflict {
 		t.Errorf("DeleteListScript of a built-in: %v, want conflict", err)
 	}
-	if _, err := os.Stat(filepath.Join(r.admin, "ip_pre_AWS_EU.star")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(r.admin, "ip_pre_pfB_AWS_EU.star")); !os.IsNotExist(err) {
 		t.Errorf("an admin copy of the built-in exists (%v), want none", err)
+	}
+}
+
+// WHEN an admin saves a script whose name starts with pfB_ after the group prefix, in any letter case, THEN Core refuses it,
+// built-in or not: those names are for the scripts pfBlockerNG ships, so one shipped later replaces no admin's. pfB_ anywhere
+// else in a name is the admin's.
+func TestListScriptNamesOfPfBlockerNGAreReserved(t *testing.T) {
+	r := newScriptRig(t)
+	for _, name := range []string{"ip_pre_pfB_x.star", "ip_post_pfB_x.sh", "dnsbl_pre_pfb_x.py", "dnsbl_post_PFB_.star", " ip_pre_pfB_x.star "} {
+		for _, create := range []string{"false", "true"} {
+			if _, err := r.call(t, "SaveListScript", `{"requestId":"r","name":"`+name+`","content":"x","create":`+create+`}`); apiCode(err) != codeInvalidArgument {
+				t.Errorf("SaveListScript %q, create %s: %v, want invalid_argument", name, create, err)
+			}
+		}
+	}
+	if left := r.list(t); len(left) != 0 {
+		t.Errorf("ListListScripts = %+v, want none: a refused save keeps nothing", left)
+	}
+	for _, name := range []string{"ip_pre_mypfB_x.star", "ip_pre_pfBlocker.star", "dnsbl_pre_x_pfB_.sh"} {
+		if _, err := r.call(t, "SaveListScript", `{"requestId":"a","name":"`+name+`","content":"x"}`); err != nil {
+			t.Errorf("SaveListScript %q: %v, want it saved", name, err)
+		}
+	}
+}
+
+// Every list script Core ships has a reserved name, so none can take an admin's; a library without a group prefix is no list
+// script, and no admin can save one.
+func TestShippedListScriptsHaveReservedNames(t *testing.T) {
+	names, err := listed("../../src/usr/local/pkg/pfblockerng/core/share/list_scripts")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("shipped list scripts = %q, %v; want some", names, err)
+	}
+	for _, name := range names {
+		if !regexp.MustCompile(`^(ip|dnsbl)_(pre|post)_pfB_.`).MatchString(name) {
+			t.Errorf("shipped list script %q is not named <type>_pfB_*", name)
+		}
 	}
 }
 
@@ -165,9 +202,9 @@ func TestAnUpdateFindsASavedScriptByItsBareName(t *testing.T) {
 // An admin file under a built-in's name (left by hand in Core's state) is never listed: the built-in wins the lookup.
 func TestAnAdminScriptABuiltInShadowsIsNotListed(t *testing.T) {
 	r := newScriptRig(t)
-	r.write(t, filepath.Join(r.builtin, "ip_pre_AWS_EU.star"), "builtin\n")
-	r.write(t, filepath.Join(r.admin, "ip_pre_AWS_EU.star"), "shadowed\n")
-	want := listedScript{Name: "ip_pre_AWS_EU.star", Builtin: true}
+	r.write(t, filepath.Join(r.builtin, "ip_pre_pfB_AWS_EU.star"), "builtin\n")
+	r.write(t, filepath.Join(r.admin, "ip_pre_pfB_AWS_EU.star"), "shadowed\n")
+	want := listedScript{Name: "ip_pre_pfB_AWS_EU.star", Builtin: true}
 	if got := r.list(t); len(got) != 1 || got[0] != want {
 		t.Errorf("ListListScripts = %+v, want only %+v", got, want)
 	}

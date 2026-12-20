@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -46,6 +47,10 @@ func scriptName(raw string) (string, error) {
 	}
 	return name, nil
 }
+
+// reservedScript matches the list-script names kept for the scripts pfBlockerNG ships (#5137), so one shipped later never takes
+// an admin's: pfB_ after the group prefix, in any letter case.
+var reservedScript = regexp.MustCompile(`^(ip|dnsbl)_(pre|post)_(?i:pfB_)`)
 
 // builtinHas is whether name is one of the share's scripts.
 func (s listScripts) builtinHas(name string) bool {
@@ -146,8 +151,9 @@ func (s listScripts) wrap(methods map[string]method) {
 		if err != nil {
 			return nil, err
 		}
-		if s.builtinHas(name) {
-			return nil, newError(codeConflict, "a built-in list script has that name, and it would be used instead")
+		if reservedScript.MatchString(name) {
+			return nil, newError(codeInvalidArgument, "that list script name is reserved", fieldError{Field: "name",
+				Message: "pfB_ after the group prefix is for the scripts pfBlockerNG ships"})
 		}
 		mode := os.FileMode(0o755) // a shell or Python script runs; a Starlark one Core reads
 		if strings.HasSuffix(name, ".star") {

@@ -12,7 +12,7 @@ import (
 // the script and no temporary file, while a save without create still replaces it (#4454).
 func TestSaveListScriptWithCreateNeverReplacesAScript(t *testing.T) {
 	r := newScriptRig(t)
-	r.write(t, filepath.Join(r.builtin, "ip_pre_AWS_EU.star"), "builtin\n")
+	r.write(t, filepath.Join(r.builtin, "ip_pre_pfB_AWS_EU.star"), "builtin\n")
 	for name, mode := range map[string]os.FileMode{"ip_pre_mine.sh": 0o755, "ip_pre_mine.star": 0o644} {
 		if _, err := r.call(t, "SaveListScript", `{"requestId":"c1-`+name+`","name":"`+name+`","content":"first","create":true}`); err != nil {
 			t.Fatalf("create of the new script %s: %v", name, err)
@@ -27,8 +27,8 @@ func TestSaveListScriptWithCreateNeverReplacesAScript(t *testing.T) {
 			t.Errorf("after the refused create %s = %q, %v; want the first body", name, content, err)
 		}
 	}
-	if _, err := r.call(t, "SaveListScript", `{"requestId":"b","name":"ip_pre_AWS_EU.star","content":"x","create":true}`); apiCode(err) != codeConflict {
-		t.Errorf("create of a built-in's name: %v, want conflict", err)
+	if _, err := r.call(t, "SaveListScript", `{"requestId":"b","name":"ip_pre_pfB_AWS_EU.star","content":"x","create":true}`); apiCode(err) != codeInvalidArgument {
+		t.Errorf("create of a built-in's name: %v, want invalid_argument", err)
 	}
 	if entries, err := os.ReadDir(r.admin); err != nil || len(entries) != 2 {
 		t.Errorf("the admin folder holds %v, %v; want the two scripts and no temporary file", entries, err)

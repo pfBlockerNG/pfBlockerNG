@@ -101,6 +101,8 @@ def test_an_upgraded_script_reference_runs_from_core(scripts_vm: SmokeVM) -> Non
 def test_cores_shipped_scripts_are_listed_as_built_in(scripts_vm: SmokeVM) -> None:
     """Given the package installed, Then Core lists the AWS region pre-scripts it ships as built-in, and reads them."""
     scripts = listed(scripts_vm)
-    assert scripts.get("ip_pre_AWS_EU.star") is True, f"ip_pre_AWS_EU.star is not a built-in Core lists: {scripts}"
-    read = h.core_call(scripts_vm, "ReadListScript", {"name": "ip_pre_AWS_EU.star"})
+    assert scripts.get("ip_pre_pfB_AWS_EU.star") is True, (
+        f"ip_pre_pfB_AWS_EU.star is not a built-in Core lists: {scripts}"
+    )
+    read = h.core_call(scripts_vm, "ReadListScript", {"name": "ip_pre_pfB_AWS_EU.star"})
     assert read["status"] == 200 and "def transform" in read["body"]["content"], f"ReadListScript: {read}"

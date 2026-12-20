@@ -549,6 +549,15 @@ _PFB_JS_PAGES: tuple[str, ...] = (
 )
 
 
+def test_edit_list_scripts_says_which_names_are_reserved(webui: WebUI) -> None:
+    """Issue #5137: the editor says that names starting with ``pfB_`` are kept for the scripts pfBlockerNG ships."""
+    path = "/pfblockerng/pfblockerng_edit_list_scripts.php"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("Create a New List Script",))
+    assert result.ok, f"Edit List Scripts render oracle failed: {result.detail}"
+    assert "<code>pfB_</code>" in resp.text, "the editor does not say that pfB_ names are reserved"
+
+
 def test_edit_list_scripts_says_a_script_runs_as_cores_account(webui: WebUI) -> None:
     """Issue #4229: the Update worker runs a list script with Core's credentials, so the page's warning names Core's
     account, not root."""
@@ -1465,7 +1474,7 @@ def test_category_edit_offers_starlark_pre_scripts(webui: WebUI, php_error_log_g
     resp = webui.get(path)
     result = evaluate_render(path, resp.status_code, resp.text, ("Override Default Schedule",))
     assert result.ok, f"category edit render oracle failed: {result.detail}"
-    for needle in ('value="ip_pre_AWS_EU.star"', "transform(text, family)"):
+    for needle in ('value="ip_pre_pfB_AWS_EU.star"', "transform(text, family)"):
         assert needle in resp.text, f"IP list editor is missing the Starlark pre-script marker {needle!r}"
 
 

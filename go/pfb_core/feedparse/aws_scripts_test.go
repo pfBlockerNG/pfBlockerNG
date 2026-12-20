@@ -62,37 +62,37 @@ func TestAWSRegionScriptsSelectTheirRegions(t *testing.T) {
 		all = append(all, i)
 	}
 	for _, tc := range []struct{ script, family, want string }{
-		{"ip_pre_AWS_AF.star", "_v4", v4(10)},
-		{"ip_pre_AWS_ALL_REGIONS.star", "_v4", v4(all...)},
-		{"ip_pre_AWS_AP.star", "_v4", v4(11, 12, 13, 14)},
-		{"ip_pre_AWS_AP_EAST.star", "_v4", v4(11)},
-		{"ip_pre_AWS_AP_NORTHEAST.star", "_v4", v4(12)},
-		{"ip_pre_AWS_AP_SOUTH.star", "_v4", v4(13)},
-		{"ip_pre_AWS_AP_SOUTHEAST.star", "_v4", v4(14)},
-		{"ip_pre_AWS_CA.star", "_v4", v4(15)},
-		{"ip_pre_AWS_CN.star", "_v4", v4(16, 17)},
-		{"ip_pre_AWS_CN_NORTH.star", "_v4", v4(16)},
-		{"ip_pre_AWS_CN_NORTHWEST.star", "_v4", v4(17)},
-		{"ip_pre_AWS_EU.star", "_v4", v4(18, 19, 20, 21)},
-		{"ip_pre_AWS_EU_CENTRAL.star", "_v4", v4(18)},
-		{"ip_pre_AWS_EU_NORTH.star", "_v4", v4(19)},
-		{"ip_pre_AWS_EU_SOUTH.star", "_v4", v4(20)},
-		{"ip_pre_AWS_EU_WEST.star", "_v4", v4(21)},
-		{"ip_pre_AWS_IL.star", "_v4", v4(22)},
-		{"ip_pre_AWS_ME.star", "_v4", v4(23, 24)},
-		{"ip_pre_AWS_ME_CENTRAL.star", "_v4", v4(23)},
-		{"ip_pre_AWS_ME_SOUTH.star", "_v4", v4(24)},
-		{"ip_pre_AWS_SA.star", "_v4", v4(25)},
-		{"ip_pre_AWS_US.star", "_v4", v4(26, 27, 28, 29)},
-		{"ip_pre_AWS_US_EAST.star", "_v4", v4(26)},
-		{"ip_pre_AWS_US_GOV.star", "_v4", v4(28, 29)},
-		{"ip_pre_AWS_US_WEST.star", "_v4", v4(27)},
-		{"ip_pre_AWS_ALL_REGIONS.star", "_v6", v6(all...)},
-		{"ip_pre_AWS_EU.star", "_v6", v6(18, 19, 20, 21)},
-		{"ip_pre_AWS_US.star", "_v6", v6(26, 27, 28, 29)},
-		{"ip_pre_AWS_US_GOV.star", "_v6", v6(28, 29)},
-		{"ip_pre_AWS_AP_SOUTH.star", "_v6", v6(13)},
-		{"ip_pre_AWS_AP_SOUTHEAST.star", "_v6", v6(14)},
+		{"ip_pre_pfB_AWS_AF.star", "_v4", v4(10)},
+		{"ip_pre_pfB_AWS_ALL_REGIONS.star", "_v4", v4(all...)},
+		{"ip_pre_pfB_AWS_AP.star", "_v4", v4(11, 12, 13, 14)},
+		{"ip_pre_pfB_AWS_AP_EAST.star", "_v4", v4(11)},
+		{"ip_pre_pfB_AWS_AP_NORTHEAST.star", "_v4", v4(12)},
+		{"ip_pre_pfB_AWS_AP_SOUTH.star", "_v4", v4(13)},
+		{"ip_pre_pfB_AWS_AP_SOUTHEAST.star", "_v4", v4(14)},
+		{"ip_pre_pfB_AWS_CA.star", "_v4", v4(15)},
+		{"ip_pre_pfB_AWS_CN.star", "_v4", v4(16, 17)},
+		{"ip_pre_pfB_AWS_CN_NORTH.star", "_v4", v4(16)},
+		{"ip_pre_pfB_AWS_CN_NORTHWEST.star", "_v4", v4(17)},
+		{"ip_pre_pfB_AWS_EU.star", "_v4", v4(18, 19, 20, 21)},
+		{"ip_pre_pfB_AWS_EU_CENTRAL.star", "_v4", v4(18)},
+		{"ip_pre_pfB_AWS_EU_NORTH.star", "_v4", v4(19)},
+		{"ip_pre_pfB_AWS_EU_SOUTH.star", "_v4", v4(20)},
+		{"ip_pre_pfB_AWS_EU_WEST.star", "_v4", v4(21)},
+		{"ip_pre_pfB_AWS_IL.star", "_v4", v4(22)},
+		{"ip_pre_pfB_AWS_ME.star", "_v4", v4(23, 24)},
+		{"ip_pre_pfB_AWS_ME_CENTRAL.star", "_v4", v4(23)},
+		{"ip_pre_pfB_AWS_ME_SOUTH.star", "_v4", v4(24)},
+		{"ip_pre_pfB_AWS_SA.star", "_v4", v4(25)},
+		{"ip_pre_pfB_AWS_US.star", "_v4", v4(26, 27, 28, 29)},
+		{"ip_pre_pfB_AWS_US_EAST.star", "_v4", v4(26)},
+		{"ip_pre_pfB_AWS_US_GOV.star", "_v4", v4(28, 29)},
+		{"ip_pre_pfB_AWS_US_WEST.star", "_v4", v4(27)},
+		{"ip_pre_pfB_AWS_ALL_REGIONS.star", "_v6", v6(all...)},
+		{"ip_pre_pfB_AWS_EU.star", "_v6", v6(18, 19, 20, 21)},
+		{"ip_pre_pfB_AWS_US.star", "_v6", v6(26, 27, 28, 29)},
+		{"ip_pre_pfB_AWS_US_GOV.star", "_v6", v6(28, 29)},
+		{"ip_pre_pfB_AWS_AP_SOUTH.star", "_v6", v6(13)},
+		{"ip_pre_pfB_AWS_AP_SOUTHEAST.star", "_v6", v6(14)},
 	} {
 		r, rows, log := runShippedStar(t, tc.script, string(data), tc.family)
 		if !r.OK || rows != tc.want {
@@ -101,7 +101,7 @@ func TestAWSRegionScriptsSelectTheirRegions(t *testing.T) {
 	}
 
 	// Every shipped region script is in the table above.
-	shipped, _ := filepath.Glob(filepath.Join(shippedScripts, "ip_pre_AWS_*.star"))
+	shipped, _ := filepath.Glob(filepath.Join(shippedScripts, "ip_pre_pfB_AWS_*.star"))
 	if len(shipped) != 25 {
 		t.Fatalf("shipped AWS region scripts = %d, want 25", len(shipped))
 	}
@@ -116,11 +116,11 @@ func TestAWSRegionScriptsDedupBothFamiliesWithoutMerging(t *testing.T) {
 	 "ipv6_prefixes": [
 	  {"ipv6_prefix": "2001:db8:14::/48", "region": "eu-west-1"}, {"ipv6_prefix": "2001:db8:13::/48", "region": "eu-west-1"},
 	  {"ipv6_prefix": "2001:db8:13::/48", "region": "eu-west-1"}]}`
-	if r, rows, log := runShippedStar(t, "ip_pre_AWS_EU_WEST.star", feed, "_v4"); !r.OK ||
+	if r, rows, log := runShippedStar(t, "ip_pre_pfB_AWS_EU_WEST.star", feed, "_v4"); !r.OK ||
 		rows != "10.0.1.0/24\n10.0.1.0/25\n10.0.1.128/25\n" {
 		t.Errorf("v4 = %+v rows %q (log %q), want each prefix once, sorted, not merged", r, rows, log)
 	}
-	if r, rows, log := runShippedStar(t, "ip_pre_AWS_EU_WEST.star", feed, "_v6"); !r.OK ||
+	if r, rows, log := runShippedStar(t, "ip_pre_pfB_AWS_EU_WEST.star", feed, "_v6"); !r.OK ||
 		rows != "2001:db8:13::/48\n2001:db8:14::/48\n" {
 		t.Errorf("v6 = %+v rows %q (log %q), want each prefix once, sorted", r, rows, log)
 	}
@@ -130,7 +130,7 @@ func TestAWSRegionScriptsDedupBothFamiliesWithoutMerging(t *testing.T) {
 func TestAWSRegionScriptsKeepEveryPrefixNextToAWideOne(t *testing.T) {
 	feed := `{"prefixes": [{"ip_prefix": "10.0.1.0/24", "region": "eu-west-1"}, {"ip_prefix": "0.0.0.0/0", "region": "eu-west-1"},
 	  {"ip_prefix": "10.0.2.0/24", "region": "eu-west-1"}], "ipv6_prefixes": []}`
-	if r, rows, log := runShippedStar(t, "ip_pre_AWS_EU_WEST.star", feed, "_v4"); !r.OK ||
+	if r, rows, log := runShippedStar(t, "ip_pre_pfB_AWS_EU_WEST.star", feed, "_v4"); !r.OK ||
 		rows != "0.0.0.0/0\n10.0.1.0/24\n10.0.2.0/24\n" {
 		t.Fatalf("v4 = %+v rows %q (log %q), want all three prefixes", r, rows, log)
 	}
@@ -145,7 +145,7 @@ func TestAWSRegionScriptsDropRowsThatAreNotIPv4PrefixesAndCountThem(t *testing.T
 	  {"ip_prefix": "10.0.5.0/24", "region": "eu-west-1"}, {"ip_prefix": "10.0.1/24", "region": "eu-west-1"},
 	  {"ip_prefix": "10.0.1.0.0/24", "region": "eu-west-1"}, {"ip_prefix": "0010.0.1.0/24", "region": "eu-west-1"},
 	  {"ip_prefix": null, "region": "eu-west-1"}, {"ip_prefix": 123, "region": "eu-west-1"}], "ipv6_prefixes": []}`
-	r, rows, log := runShippedStar(t, "ip_pre_AWS_EU_WEST.star", feed, "_v4")
+	r, rows, log := runShippedStar(t, "ip_pre_pfB_AWS_EU_WEST.star", feed, "_v4")
 	if !r.OK || rows != "10.0.1.0/24\n10.0.5.0/24\n" {
 		t.Fatalf("v4 = %+v rows %q (log %q), want the two valid prefixes", r, rows, log)
 	}
@@ -157,7 +157,7 @@ func TestAWSRegionScriptsDropRowsThatAreNotIPv4PrefixesAndCountThem(t *testing.T
 // A prefixes array nested far deeper than ip-ranges.json ever is refused by json.decode before it is parsed.
 func TestAWSRegionScriptsRefuseADocumentNestedTooDeep(t *testing.T) {
 	feed := `{"prefixes": ` + strings.Repeat("[", 20000) + strings.Repeat("]", 20000) + `, "ipv6_prefixes": []}`
-	r, _, log := runShippedStar(t, "ip_pre_AWS_AF.star", feed, "_v4")
+	r, _, log := runShippedStar(t, "ip_pre_pfB_AWS_AF.star", feed, "_v4")
 	if r.OK || r.Reason != PreScriptExit || !strings.Contains(log, "nested deeper than 100 levels") {
 		t.Fatalf("deep document = %+v (log %q), want the stage failed, the document nested too deep", r, log)
 	}
@@ -238,7 +238,7 @@ func TestAWSRegionScriptsStopADocumentOfFarMoreEntriesThanTheRealOneAtTheMemoryC
 		t.Fatal(err)
 	}
 	args, _ := json.Marshal([]string{"_v4"})
-	status, rss, log := childRunRequest(t, starscript.Request{Script: filepath.Join(shippedScripts, "ip_pre_AWS_AF.star"),
+	status, rss, log := childRunRequest(t, starscript.Request{Script: filepath.Join(shippedScripts, "ip_pre_pfB_AWS_AF.star"),
 		Dirs: []string{shippedScripts, t.TempDir()}, Call: "transform", Args: args, Input: in, Output: out, MemoryLimit: 256 << 20})
 	if status == 0 || !strings.Contains(log, "memory ceiling of 268435456") {
 		t.Fatalf("64 MiB feed = status %d, peak %d MiB (log %.300q), want the child stopped at its memory ceiling", status, rss>>10, log)
@@ -255,7 +255,7 @@ func TestAWSRegionScriptsFailOnBadOrUnmatchedFeeds(t *testing.T) {
 		"truncated": `{"prefixes": [{"ip_prefix": "10.0.1.0/24", "region": "af-south-1"}`,
 		"unmatched": `{"prefixes": [{"ip_prefix": "10.0.0.0/24", "region": "us-east-1"}], "ipv6_prefixes": []}`,
 	} {
-		r, _, log := runShippedStar(t, "ip_pre_AWS_AF.star", feed, "_v4")
+		r, _, log := runShippedStar(t, "ip_pre_pfB_AWS_AF.star", feed, "_v4")
 		if r.OK || r.Reason != PreScriptExit {
 			t.Errorf("%s feed = %+v (log %q), want the stage failed", name, r, log)
 		}
@@ -277,7 +277,7 @@ func TestAWSRegionScriptsFailOnAnEntryThatIsNotAnObject(t *testing.T) {
 		for _, family := range []string{"_v4", "_v6"} {
 			feed := `{"prefixes": [{"ip_prefix": "10.0.1.0/24", "region": "af-south-1"}, ` + entry + `], ` +
 				`"ipv6_prefixes": [{"ipv6_prefix": "2001:db8:1::/48", "region": "af-south-1"}, ` + entry + `]}`
-			if r, rows, log := runShippedStar(t, "ip_pre_AWS_AF.star", feed, family); r.OK || r.Reason != PreScriptExit {
+			if r, rows, log := runShippedStar(t, "ip_pre_pfB_AWS_AF.star", feed, family); r.OK || r.Reason != PreScriptExit {
 				t.Errorf("%s entry (%s) = %+v rows %q (log %q), want the stage failed", name, family, r, rows, log)
 			}
 		}
@@ -288,7 +288,7 @@ func TestAWSRegionScriptsFailOnAnEntryThatIsNotAnObject(t *testing.T) {
 // did, that fails the stage instead of publishing an empty list.
 func TestAWSRegionScriptsFailWhenNoPrefixPassesTheCheck(t *testing.T) {
 	feed := `{"prefixes": [{"ip_prefix": "not-a-prefix", "region": "af-south-1"}], "ipv6_prefixes": []}`
-	if r, rows, log := runShippedStar(t, "ip_pre_AWS_AF.star", feed, "_v4"); r.OK || r.Reason != PreScriptExit ||
+	if r, rows, log := runShippedStar(t, "ip_pre_pfB_AWS_AF.star", feed, "_v4"); r.OK || r.Reason != PreScriptExit ||
 		!strings.Contains(log, "no prefixes matched") {
 		t.Fatalf("unparseable prefixes = %+v rows %q (log %q), want the stage failed", r, rows, log)
 	}
@@ -307,7 +307,7 @@ func TestABuiltinLoadWinsOverAnAdminScriptOfTheSameName(t *testing.T) {
 		t.Fatal(err)
 	}
 	var log strings.Builder
-	r := RunStarPreScript(context.Background(), filepath.Join(shippedScripts, "ip_pre_AWS_EU.star"), []string{shippedScripts, admin}, norm, staged, &log, "_v4")
+	r := RunStarPreScript(context.Background(), filepath.Join(shippedScripts, "ip_pre_pfB_AWS_EU.star"), []string{shippedScripts, admin}, norm, staged, &log, "_v4")
 	if !r.OK || readText(t, staged) != "10.0.1.0/24\n" {
 		t.Fatalf("built-in EU script with an admin aws_region_prefixes.star = %+v (log %q)", r, log.String())
 	}
@@ -384,7 +384,7 @@ func TestAWSRegionScriptsRefuseADocumentOfMoreThan2000000EntriesInBoundedMemory(
 		"entries with a prefix of the region": entries(`{"region":"af-","ip_prefix":"10.0.1.0/24"}`),
 	} {
 		t.Run(name, func(t *testing.T) {
-			status, rss, log := childRun(t, filepath.Join(shippedScripts, "ip_pre_AWS_AF.star"), feed, "_v4")
+			status, rss, log := childRun(t, filepath.Join(shippedScripts, "ip_pre_pfB_AWS_AF.star"), feed, "_v4")
 			if status == 0 || !strings.Contains(log, "json.decode: more than 2000000 containers") {
 				t.Fatalf("status %d (log %.300q), want json.decode refusing the containers", status, log)
 			}
@@ -398,7 +398,7 @@ func TestAWSRegionScriptsRefuseADocumentOfMoreThan2000000EntriesInBoundedMemory(
 // IPv6 rows that are not strings are dropped and counted as rows that are not an IPv6 prefix, as the IPv4 ones are.
 func TestAWSRegionScriptsDropIPv6RowsThatAreNotStringsAndCountThem(t *testing.T) {
 	feed := `{"prefixes": [], "ipv6_prefixes": [{"ipv6_prefix": "2001:db8:1::/48", "region": "af-south-1"}, {"ipv6_prefix": 5, "region": "af-south-1"}, {"region": "af-south-1"}]}`
-	r, rows, log := runShippedStar(t, "ip_pre_AWS_AF.star", feed, "_v6")
+	r, rows, log := runShippedStar(t, "ip_pre_pfB_AWS_AF.star", feed, "_v6")
 	if !r.OK || rows != "2001:db8:1::/48\n" || !strings.Contains(log, "dropped 2 row(s) that are not an IPv6 prefix") {
 		t.Fatalf("v6 = %+v rows %q (log %.300q), want the string row kept and two dropped", r, rows, log)
 	}
@@ -415,7 +415,7 @@ func TestAWSRegionScriptsRefuseADeeplyNestedValueInAnEntryInBoundedMemory(t *tes
 		ok     bool
 	}{"95 levels": {95, true}, "5000 levels": {5000, false}, "400000 levels": {400000, false}} {
 		t.Run(name, func(t *testing.T) {
-			status, rss, log := childRun(t, filepath.Join(shippedScripts, "ip_pre_AWS_AF.star"), doc(tc.levels), "_v4")
+			status, rss, log := childRun(t, filepath.Join(shippedScripts, "ip_pre_pfB_AWS_AF.star"), doc(tc.levels), "_v4")
 			if (status == 0) != tc.ok || rss > memScale*(150<<10) {
 				t.Fatalf("status %d, peak %d MiB (log %.300q), want ok=%v in a small amount of memory", status, rss>>10, log, tc.ok)
 			}
@@ -430,7 +430,7 @@ func TestAWSRegionScriptsDropAPrefixWithALeadingZero(t *testing.T) {
 	  {"ip_prefix": "010.0.0.0/8", "region": "eu-west-1"}, {"ip_prefix": "10.0.0.00/24", "region": "eu-west-1"},
 	  {"ip_prefix": "10.0.0.0/024", "region": "eu-west-1"}, {"ip_prefix": "10.0.0.0/08", "region": "eu-west-1"},
 	  {"ip_prefix": "0.0.0.0/0", "region": "eu-west-1"}, {"ip_prefix": "10.0.0.0/8", "region": "eu-west-1"}], "ipv6_prefixes": []}`
-	r, rows, log := runShippedStar(t, "ip_pre_AWS_EU_WEST.star", feed, "_v4")
+	r, rows, log := runShippedStar(t, "ip_pre_pfB_AWS_EU_WEST.star", feed, "_v4")
 	if !r.OK || rows != "0.0.0.0/0\n10.0.0.0/8\n192.0.2.0/24\n" {
 		t.Fatalf("v4 = %+v rows %q (log %.300q), want the three prefixes written without a leading zero", r, rows, log)
 	}
@@ -447,10 +447,10 @@ func TestAWSRegionScriptsDropAnEntryWithoutAStringRegion(t *testing.T) {
 	  {"ip_prefix": "10.4.0.0/24", "region": {"name": "af-south-1"}}, {"ip_prefix": "10.5.0.0/24", "region": ["af-south-1"]}],
 	 "ipv6_prefixes": [{"ipv6_prefix": "2001:db8:1::/48", "region": "af-south-1"}, {"ipv6_prefix": "2001:db8:2::/48", "region": 7}]}`
 	for _, tc := range []struct{ script, family, rows, dropped string }{
-		{"ip_pre_AWS_AF.star", "_v4", "10.0.0.0/24\n", "dropped 5 entries without a string region"},
-		{"ip_pre_AWS_ALL_REGIONS.star", "_v4", "10.0.0.0/24\n", "dropped 5 entries without a string region"},
-		{"ip_pre_AWS_AF.star", "_v6", "2001:db8:1::/48\n", "dropped 1 entries without a string region"},
-		{"ip_pre_AWS_ALL_REGIONS.star", "_v6", "2001:db8:1::/48\n", "dropped 1 entries without a string region"},
+		{"ip_pre_pfB_AWS_AF.star", "_v4", "10.0.0.0/24\n", "dropped 5 entries without a string region"},
+		{"ip_pre_pfB_AWS_ALL_REGIONS.star", "_v4", "10.0.0.0/24\n", "dropped 5 entries without a string region"},
+		{"ip_pre_pfB_AWS_AF.star", "_v6", "2001:db8:1::/48\n", "dropped 1 entries without a string region"},
+		{"ip_pre_pfB_AWS_ALL_REGIONS.star", "_v6", "2001:db8:1::/48\n", "dropped 1 entries without a string region"},
 	} {
 		t.Run(tc.script+tc.family, func(t *testing.T) {
 			r, rows, log := runShippedStar(t, tc.script, feed, tc.family)
@@ -493,7 +493,7 @@ func TestAWSRegionScriptsKeepAnIPv6RowOnlyWhenItIsAPrefix(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r, rows, log := runShippedStar(t, "ip_pre_AWS_AF.star", tc.feed, "_v6")
+			r, rows, log := runShippedStar(t, "ip_pre_pfB_AWS_AF.star", tc.feed, "_v6")
 			if !r.OK || rows != tc.rows || !strings.Contains(log, tc.dropped) {
 				t.Fatalf("v6 = %+v rows %q (log %.300q), want rows %q and %q", r, rows, log, tc.rows, tc.dropped)
 			}
@@ -506,7 +506,7 @@ func TestAWSRegionScriptsFailWhenNoIPv6RowIsAPrefix(t *testing.T) {
 	feed := `{"prefixes": [], "ipv6_prefixes": [{"ipv6_prefix": "2001:db8:::/48", "region": "af-south-1"},
 	  {"ipv6_prefix": "12345::/64", "region": "af-south-1"}, {"ipv6_prefix": ":::::::::/64", "region": "af-south-1"},
 	  {"ipv6_prefix": "1.2.3.4:/0", "region": "af-south-1"}, {"ipv6_prefix": ":/0", "region": "af-south-1"}]}`
-	if r, rows, log := runShippedStar(t, "ip_pre_AWS_AF.star", feed, "_v6"); r.OK || r.Reason != PreScriptExit ||
+	if r, rows, log := runShippedStar(t, "ip_pre_pfB_AWS_AF.star", feed, "_v6"); r.OK || r.Reason != PreScriptExit ||
 		!strings.Contains(log, "no prefixes matched") {
 		t.Fatalf("v6 rows of a bad shape = %+v rows %q (log %.300q), want the stage failed", r, rows, log)
 	}

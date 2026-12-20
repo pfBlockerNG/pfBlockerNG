@@ -6,8 +6,8 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #4365: the shipped AWS region pre-scripts are Starlark now (ip_pre_AWS_*.star). A list that still names a shell
- * pre-script which no longer exists, while a .star script of the same name ships, is pointed at the .star script; a
+ * Issue #4365: the shipped AWS region pre-scripts are Starlark now (ip_pre_pfB_AWS_*.star). A list that still names a shell
+ * pre-script which no longer exists, while its .star script ships under the reserved name (ip_pre_pfB_*, #5137), is pointed at that one; a
  * script that still exists, or one with no .star counterpart, is left as it is. Issue #4454: Core keeps the scripts, so whether
  * one exists is what Core lists (FakeListScriptCore stands in for it).
  */
@@ -26,7 +26,7 @@ final class ListScriptStarMigrateTest extends TestCase
 	{
 		require_once __DIR__ . '/FakeListScriptCore.php';
 		$this->core = new FakeListScriptCore();
-		foreach (['ip_pre_AWS_EU.star' => TRUE, 'ip_pre_AWS_US.star' => TRUE, 'ip_pre_custom.sh' => FALSE, 'dnsbl_pre_AWS_EU.star' => TRUE] as $name => $builtin) {
+		foreach (['ip_pre_pfB_AWS_EU.star' => TRUE, 'ip_pre_pfB_AWS_US.star' => TRUE, 'ip_pre_custom.sh' => FALSE, 'ip_pre_gone.star' => FALSE, 'dnsbl_pre_pfB_AWS_EU.star' => TRUE] as $name => $builtin) {
 			$this->core->scripts[$name] = ["x\n", $builtin];
 		}
 	}
@@ -43,7 +43,7 @@ final class ListScriptStarMigrateTest extends TestCase
 			self::V4 => [
 				['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh'],
 				['aliasname' => 'custom', 'script_pre' => 'ip_pre_custom.sh'],	// still exists: kept
-				['aliasname' => 'gone', 'script_pre' => 'ip_pre_gone.sh'],	// no .star counterpart: kept
+				['aliasname' => 'gone', 'script_pre' => 'ip_pre_gone.sh'],	// its .star script is the admin's, not shipped: kept
 				['aliasname' => 'none', 'script_pre' => ''],
 			],
 			self::V6 => [['aliasname' => 'aws_us', 'script_pre' => 'ip_pre_AWS_US.py']],	// no shipped .py was replaced: kept
@@ -53,9 +53,9 @@ final class ListScriptStarMigrateTest extends TestCase
 		$migrated = pfb_list_scripts_star_migrate($sections, $this->exists());
 
 		$this->assertNotNull($migrated);
-		$this->assertSame(['ip_pre_AWS_EU.star', 'ip_pre_custom.sh', 'ip_pre_gone.sh', ''], array_column($migrated[self::V4], 'script_pre'));
+		$this->assertSame(['ip_pre_pfB_AWS_EU.star', 'ip_pre_custom.sh', 'ip_pre_gone.sh', ''], array_column($migrated[self::V4], 'script_pre'));
 		$this->assertSame('ip_pre_AWS_US.py', $migrated[self::V6][0]['script_pre']);
-		$this->assertSame('dnsbl_pre_AWS_EU.star', $migrated[self::DNSBL][0]['script_pre']);
+		$this->assertSame('dnsbl_pre_pfB_AWS_EU.star', $migrated[self::DNSBL][0]['script_pre']);
 		$this->assertSame('aws_eu', $migrated[self::V4][0]['aliasname'], 'the rest of the row is untouched');
 
 		// A second run finds nothing left to move.
@@ -80,8 +80,8 @@ final class ListScriptStarMigrateTest extends TestCase
 
 		pfb_list_scripts_star_retire($this->core);
 
-		$this->assertSame('ip_pre_AWS_EU.star', config_get_path(self::V4 . '/0/script_pre'));
-		$this->assertSame('dnsbl_pre_AWS_EU.star', config_get_path(self::DNSBL . '/0/script_pre'));
+		$this->assertSame('ip_pre_pfB_AWS_EU.star', config_get_path(self::V4 . '/0/script_pre'));
+		$this->assertSame('dnsbl_pre_pfB_AWS_EU.star', config_get_path(self::DNSBL . '/0/script_pre'));
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
 		$this->assertNull(config_get_path(self::V6), 'a section the box never had is not created');
 		$this->assertSame(['ListListScripts'], $this->core->methods(), 'Core is asked once');
@@ -112,7 +112,7 @@ final class ListScriptStarMigrateTest extends TestCase
 			unset($GLOBALS['pfb_test_config_read_hook']);
 		}
 
-		$this->assertSame('ip_pre_AWS_EU.star', config_get_path(self::V4 . '/0/script_pre'));
+		$this->assertSame('ip_pre_pfB_AWS_EU.star', config_get_path(self::V4 . '/0/script_pre'));
 		$this->assertSame('saved_meanwhile', config_get_path(self::DNSBL . '/0/aliasname'), 'the other save is kept');
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
 		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE, 'the lock is released');
