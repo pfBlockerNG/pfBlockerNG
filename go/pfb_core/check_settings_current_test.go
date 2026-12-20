@@ -289,5 +289,17 @@ func TestAFieldErrorNamesTheRowOfTheDocumentBesideOnesLeftOut(t *testing.T) {
 	}
 }
 
+// So does the error of a rule that a change is held to across its groups (#5179).
+func TestTheErrorOfAChangeNamesTheRowOfTheDocumentBesideOnesLeftOut(t *testing.T) {
+	code, stdout, stderr := checkAgainst(t, heldNames,
+		`{"feeds/ipv4":{"groups":[{"name":"!!!"},{"name":"a","customList":"192.0.2.1","feeds":[{"header":"a_custom","url":"https://a.example/l"}]}]}}`)
+	if code != 1 {
+		t.Fatalf("exit %d, stdout %q, stderr %q; want 1", code, stdout, stderr)
+	}
+	if errs := report(t, stdout).FieldErrors; len(errs) != 1 || errs[0].Field != "feeds/ipv4.groups[1].feeds[0].header" {
+		t.Errorf("field errors %v, want one, at feeds/ipv4.groups[1].feeds[0].header", errs)
+	}
+}
+
 // heldNames are settings in force that hold each name TestAFieldErrorNamesTheRowOfTheDocumentBesideOnesLeftOut has left out, in the same group.
 const heldNames = `{"feeds/ipv4":{"groups":[{"name":"!!!"},{"name":"???"},{"name":"-"},{"name":"b","feeds":[{"header":"!!!","state":"disabled"}]}]}}`

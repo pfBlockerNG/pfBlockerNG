@@ -93,6 +93,9 @@ func TestCheckSettingsAnswersACodeWithEachRefusal(t *testing.T) {
 		{"", `{"feeds/ipv4":{"groups":[{"name":"a","feeds":[{"header":"h","url":"https://a.example/l"}]},` +
 			`{"name":"b","feeds":[{"header":"h","url":"https://b.example/l"}]}]}}`, "feeds/ipv4.groups[1].feeds[0].header", "duplicate_header", "",
 			"repeats a header of another group: it names one file of the type"},
+		{`{}`, `{"feeds/ipv4":{"groups":[{"name":"g","customList":"192.0.2.1","feeds":[{"header":"g_custom","url":"https://a.example/l"}]}]}}`,
+			"feeds/ipv4.groups[0].feeds[0].header", "custom_list_header", `{"group":"g"}`,
+			`is the header of the own entries of the group "g": it names one file of the type`},
 		{"", ipv4Feed(`"url":"host::module","credentials":"u:p"`), feed + "credentials", "credentials_need_scheme", "", "need a scheme:// url"},
 		{"", ipv4Feed(`"url":"https://u:hunter2@a.example/l"`), feed + "url", "credentials_in_url", "",
 			"holds credentials: put them in credentials"},

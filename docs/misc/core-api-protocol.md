@@ -505,7 +505,7 @@ pfb-core --check-settings [--current-settings PATH] < document
 - **Against the settings in force** (issue #4752). `--current-settings` names a file (an absolute path) that holds the settings
   in force, a document of the same shape as the candidate (not the settings file's, which wraps each projection in `values`). What the candidate adds or changes is then held to
   the rules of a write. An added list entry must pass the rules for one (`noAaaaList`, IP groups, the regexes of a Group Policy and of the Regex List), and
-  no Group Policy may lose a DNSBL group it names. A value a load would
+  no Group Policy may lose a DNSBL group it names, and no feed may take the header of a group's own entries. A value a load would
   clean or convert (a group name, a feed header, a legacy token, an integer outside its range) is accepted only where the
   settings in force hold the same value in the same place: the same field, and for a list entry the entry stored under the same
   key, each of which stands for one entry. Anywhere else it is validated as given. So an added or changed value gets the verdict and
@@ -586,6 +586,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `credentials_in_url` | | `holds credentials: put them in credentials` |
 | `credentials_need_http` | | `headers and Basic credentials need an http:// or https:// URL` |
 | `credentials_need_scheme` | | `need a scheme:// url` |
+| `custom_list_header` | `group` (string) | `is the header of the own entries of the group "{group}": it names one file of the type` |
 | `dnsbl_group_in_use` | `policy` (string), `group` (string) | `the Group Policy "{policy}" uses the DNSBL group "{group}", which would not exist or be disabled` |
 | `doh_server_required` | | `blocking DNS over HTTPS needs at least one server` |
 | `domain_not_blockable` | | `is not a domain that DNSBL can block` |
@@ -740,7 +741,7 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 
 | Feed field | Type, default |
 |---|---|
-| `header` (key) | string `[A-Za-z0-9_]+`, not `DNSBLIP` or a GeoIP continent alias; unique across the groups of the type (it names one file) |
+| `header` (key) | string `[A-Za-z0-9_]+`, not `DNSBLIP` or a GeoIP continent alias; unique across the groups of the type (it names one file). A change may not make it `<group>_custom`, the file of the own entries (`customList`) of a group that has some; such a pair stored before still loads and saves |
 | `state` | enum `enabled` `disabled` `hold` `flex`, `enabled` |
 | `format` | enum: IP `auto` `geoip` `regex` `whois` `asn` `rsync`; DNSBL `auto` `rsync`; `auto` |
 | `url` | string without control characters or `<>"`, no userinfo, a local file as `file://`; unless `disabled`, required and without `_API_KEY_`; `""` |

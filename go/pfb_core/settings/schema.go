@@ -92,7 +92,12 @@ type Schema struct {
 // credentials: the credential sets feeds name (tests/core/fixtures/settings_credentials_parity.json).
 // policy/clients: who is who, and which DNS policies apply to whom (tests/core/fixtures/settings_policy_clients_parity.json).
 func Production() Schema {
-	return Schema{Version: 1, Check: checkPolicies, Projections: []Projection{dnsProjection(), feeds("ipv4"), feeds("ipv6"), feeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection(), crowdSecProjection(), eventsProjection(), spoaProjection(), credentialsProjection(), policyClientsProjection()}}
+	return Schema{Version: 1, Check: checkChange, Projections: []Projection{dnsProjection(), feeds("ipv4"), feeds("ipv6"), feeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection(), crowdSecProjection(), eventsProjection(), spoaProjection(), credentialsProjection(), policyClientsProjection()}}
+}
+
+// checkChange is the schema's check of a change.
+func checkChange(before, after map[string]map[string]any) []FieldError {
+	return append(checkCustomHeaders(before, after), checkPolicies(before, after)...)
 }
 
 func dnsProjection() Projection {
@@ -278,6 +283,38 @@ func uniqueHeaders(groups []any) []FieldError {
 				errs = append(errs, at(fmt.Sprintf("[%d].feeds[%d].header", i, j), duplicateHeader.With()))
 			}
 			seen[header] = true
+		}
+	}
+	return errs
+}
+
+// checkCustomHeaders refuses a change after which a feed has the header of a group's own entries, "<group>_custom", beside them: both would
+// be one file of the type. A pair that was there before is no reason to refuse.
+func checkCustomHeaders(before, after map[string]map[string]any) []FieldError {
+	var errs []FieldError
+	for _, kind := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl"} {
+		custom := func(values map[string]any) map[string]string { // header -> group
+			headers := map[string]string{}
+			for _, g := range items(values, "groups") {
+				if name := g["name"].(string); g["customList"] != "" {
+					headers[name+"_custom"] = name
+				}
+			}
+			return headers
+		}
+		had, own := map[string]bool{}, custom(before[kind])
+		for _, g := range items(before[kind], "groups") {
+			for _, header := range texts(g, "feeds", "header") {
+				had[header] = own[header] != ""
+			}
+		}
+		own = custom(after[kind])
+		for i, g := range items(after[kind], "groups") {
+			for j, header := range texts(g, "feeds", "header") {
+				if group := own[header]; group != "" && !had[header] {
+					errs = append(errs, at(fmt.Sprintf("%s.groups[%d].feeds[%d].header", kind, i, j), customListHeader.With(group)))
+				}
+			}
 		}
 	}
 	return errs
