@@ -593,8 +593,8 @@ called automatically for each file in `tests/smoke/fixtures/` when the
 3. Add a case in `test_smoke_feeds.py` using `mock_feeds.feed_url("<name>")`.
 
 **Kill-gate / gate status.** The HTTP-fetch reliability is the ADR-16 Part-C
-kill-gate (≥ 4/5 clean runs). The test is authored in the `smoke` marker and
-gated as part of the `ui-tests`-labeled PR suite; the GO/DEMOTE decision is
+kill-gate (≥ 4/5 clean runs). The test carries the `smoke` marker, so
+`smoke.yml` runs it and the `ui-tests` label does not; the GO/DEMOTE decision is
 recorded in `legacy/ADRs/ADR_16_Feeds_Tabs_And_Feed_Smoke/RESULTS/05_Results.txt`
 (status: OPTIMISTIC-GO, pending the live CI run). If the live run shows
 &lt; 4/5 clean, `test_smoke_feeds.py` is demoted to dispatch-only as a fast-follow.

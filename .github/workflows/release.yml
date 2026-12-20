@@ -438,8 +438,9 @@ jobs:
   # reliability threshold (≥ 4/5 clean at ≤ ~25 min/leg), demote it out of the
   # release gate by dropping `browser` from DEFAULT_SCHEDULE_TIERS in ui-tests.yml
   # AND calling this once with `tier: render` and once with `tier: functional`
-  # instead of `tier: all` here — those legs keep gating the release, the browser
-  # leg runs only on a dispatch or a labeled PR. Tier A + B-HTTP retain full standalone value.
+  # instead of `tier: all` here, with both calls in tag-release's `needs:` and `if:` —
+  # those legs keep gating the release, the browser leg runs only on a dispatch or a
+  # labeled PR. Tier A + B-HTTP retain full standalone value.
   #
   # Deliberately carries no reference to the dispatch's dry-run input (kept OUT
   # of the mutation-jobs gate set): this runs in BOTH dry-run and real modes,

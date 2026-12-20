@@ -1205,8 +1205,7 @@ change, not a workflow edit (IMAGE_RUNBOOK).
 Diagnostics (screenshots + VM logs + smoke snapshot) upload `if: always()` as
 `ui-diagnostics-<tier>-<variant>-<version>` (variant = ce/plus, e.g. `ui-diagnostics-browser-ce-2.8`; a shard adds `-s<index>`).
 The §7 browser reliability numbers are **CI-pending**; the
-browser leg has a one-line demote/drop switch (drop `browser` from `DEFAULT_SCHEDULE_TIERS` +
-run release `ui-suite` as `tier: functional`). Full design: `legacy/ADRs/ADR_14_UI_UX_Testing/`.
+browser leg can be demoted (the comment above `ui-suite` in `release.yml` has the steps). Full design: `legacy/ADRs/ADR_14_UI_UX_Testing/`.
 
 **Selective dispatch (ADR-14 + smoke).** A bare `gh workflow run ui-tests.yml` (and
 `smoke.yml`) defaults to **`scope=impacted`**: the **min CE leg only** plus, with no `-f
@@ -1214,7 +1213,7 @@ pytest_filter`, the test modules **changed vs `origin/devel`** (auto-derived by
 `scripts/impacted-tests.sh` from the `prepare`/`gen` step). `-f pytest_filter="..."` **overrides** the
 auto-derivation — pass it for the tests covering changed *non-test* code, which a live-VM suite
 can't map automatically. `-f scope=full` restores the every-ci:true-leg whole-tier run.
-`schedule`, `workflow_call` (`test.yml` Tier-A gate, `release.yml` `tier: all`), and
+`schedule`, `workflow_call` (the labeled `test.yml` gate, `release.yml` `tier: all`), and
 `version-tracker.yml`'s post-bump dispatch (which now passes `scope=full`) all stay **full** —
 only a bare `workflow_dispatch` is lean. Local runs are pytest-native: pass `--filter`/`-m`
 through (`scripts/local-smoke.sh` forwards them — `--filter` becomes pytest `-k` — and treats `-m smoke` as a default).
