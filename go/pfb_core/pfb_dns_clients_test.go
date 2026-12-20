@@ -523,7 +523,7 @@ func TestAPolicyThatNeedsNothingOfThePlatformAppliesWithoutIt(t *testing.T) {
 		r.h.compileClients()
 		r.becomes(lan, working, "p.first")
 		r.becomes(console, working)
-		r.h.notices.Wait()
+		r.store.Notify(t.Context())
 		if text := r.notices.text(); text != "" {
 			t.Errorf("%s: a notice: %q", what, text)
 		}
