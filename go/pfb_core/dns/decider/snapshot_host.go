@@ -63,31 +63,57 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 	if !locked {
 		next.lockDB = nil
 	}
-	if len(unlocks) > 0 {
-		next.whiteDB = maps.Clone(o.base.whiteDB)
+	unlocked := func(white map[string]whiteEntry) map[string]whiteEntry {
+		if len(unlocks) == 0 {
+			return white
+		}
+		white = maps.Clone(white)
 		for domain, entry := range dnsblNormaliseWhitelist(unlocks, rejectTally{}, "user-unlock") {
-			if existing, found := next.whiteDB[domain]; found {
+			if existing, found := white[domain]; found {
 				entry = whiteWidenEntry(existing, entry)
 			}
-			next.whiteDB[domain] = entry
+			white[domain] = entry
 		}
+		return white
 	}
+	next.whiteDB = unlocked(o.base.whiteDB)
 	set := *o.set
 	if live := m.snapshot.Load(); carry && live != nil {
 		set = *live.settings
 	}
 	next.recordSettings(o.set)
-	tld, idn := next.tldAllowBuilt, next.idnCnameBuilt
-	set.tldAllow, set.tldAllowList, set.pslAllowPrivate = tld.On, tld.TLDs, tld.AllowPrivate
-	set.idnMode, set.pythonIdnBlockMalicious, set.pythonIdnEscalateSuspicious = idn.IDN, idn.BlockMalicious, idn.EscalateSuspicious
-	set.pythonCname = idn.Cname
-	if tld.On && len(tld.TLDs) > 0 || idn.IDN != IdnModeOff {
+	next.builtSettings(&set)
+	if set.tldAllow && len(set.tldAllowList) > 0 || set.idnMode != IdnModeOff {
 		set.pythonBlacklist = true // neither needs a blocklist, TLD Allow only a TLD selection; a held "disable" still wins (Held.putOn)
 	}
 	next.settings, next.carryRuntime, next.freshSafeSearch = &set, carry, true
 	next.noAAAADB, next.gpListDB, next.gpNetDB, next.gpConfigured = o.tables.noAAAADB, o.tables.gpListDB, o.tables.gpNetDB, o.tables.gpListDB
-	m.finishSnapshot(&next, &set, m.dnsblStatsWanted(&set))
+	m.finishSnapshot(&next, &set, m.dnsblStatsWanted(&set) || len(next.layers) > 0)
+	if len(next.layers) > 0 {
+		next.layers = make(map[string]*snapshot, len(o.base.layers))
+		for id, base := range o.base.layers {
+			if base == nil {
+				next.layers[id] = nil
+				continue
+			}
+			l, set := *base, set
+			l.gen, l.lockDB, l.whiteDB = next.gen, next.lockDB, unlocked(base.whiteDB)
+			l.builtSettings(&set)
+			set.noAAAADB, set.safeSearchDB = len(l.noAAAADB) > 0, len(l.safeSearchDB) > 0
+			l.settings = &set
+			l.useSettings(&set)
+			next.layers[id] = &l
+		}
+	}
 	return &next
+}
+
+// builtSettings puts the settings that s was built with, all of which it carries, in set.
+func (s *snapshot) builtSettings(set *pfbSettings) {
+	tld, idn := s.tldAllowBuilt, s.idnCnameBuilt
+	set.tldAllow, set.tldAllowList, set.pslAllowPrivate = tld.On, tld.TLDs, tld.AllowPrivate
+	set.idnMode, set.pythonIdnBlockMalicious, set.pythonIdnEscalateSuspicious = idn.IDN, idn.BlockMalicious, idn.EscalateSuspicious
+	set.pythonCname = idn.Cname
 }
 
 // LockCovers reports, for each unlock domain, whether one of locks covers it as compose keys them (issue #1508): the lock's

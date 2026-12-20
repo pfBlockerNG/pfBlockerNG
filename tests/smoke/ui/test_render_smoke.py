@@ -119,7 +119,7 @@ PAGE_TABLE: tuple[Page, ...] = (
         "dnsbl",
         "/pfblockerng/pfblockerng_dnsbl.php",
         (
-            "DNSBL Group Policy",
+            "Clients That Bypass DNSBL",
             "Decision cache max entries",
             "Public-suffix handling",
             "TLD Allow list",
@@ -1502,7 +1502,7 @@ def test_dnsbl_idn_blocking_fields_render(webui: WebUI, php_error_log_guard: Php
     """
     path = "/pfblockerng/pfblockerng_dnsbl.php"
     resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    result = evaluate_render(path, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"DNSBL render oracle failed: {result.detail}"
     body = resp.text
     for needle in (
@@ -1520,7 +1520,7 @@ def test_dnsbl_wildcard_help_names_cores_psl(webui: WebUI, php_error_log_guard: 
     """The Wildcard Blocking help names the PSL where the package ships it: Core's install (issue #4454)."""
     path = "/pfblockerng/pfblockerng_dnsbl.php"
     resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    result = evaluate_render(path, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"DNSBL render oracle failed: {result.detail}"
     needle = "<code>/usr/local/pkg/pfblockerng/core/share/dnsbl_psl</code>"
     assert needle in resp.text, f"DNSBL page help does not name {needle!r}"
@@ -1537,7 +1537,7 @@ def test_dnsbl_control_fields_render(webui: WebUI, php_error_log_guard: PhpError
     """
     path = "/pfblockerng/pfblockerng_dnsbl.php"
     resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    result = evaluate_render(path, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"DNSBL render oracle failed: {result.detail}"
     body = resp.text
     for needle in (
@@ -1571,7 +1571,7 @@ def test_dnsbl_top1m_source_options_exclude_alexa(webui: WebUI, php_error_log_gu
     """
     path = "/pfblockerng/pfblockerng_dnsbl.php"
     resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    result = evaluate_render(path, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"DNSBL render oracle failed: {result.detail}"
     body = resp.text
     for needle in (
@@ -1643,7 +1643,7 @@ def test_dnsbl_top1m_type_help_says_update_not_force_reload(
     """
     path = "/pfblockerng/pfblockerng_dnsbl.php"
     resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    result = evaluate_render(path, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"DNSBL render oracle failed: {result.detail}"
     body = resp.text
     assert "select the type and Save, then run an Update" in body, (
@@ -1669,7 +1669,7 @@ def test_dnsbl_parse_mode_field_renders(webui: WebUI, php_error_log_guard: PhpEr
     """
     path = "/pfblockerng/pfblockerng_dnsbl.php"
     resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    result = evaluate_render(path, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"DNSBL render oracle failed: {result.detail}"
     body = resp.text
     select = re.search(r'<select[^>]*\bname="pfb_dnsbl_parse_mode"[^>]*>(.*?)</select>', body, re.S)
@@ -1694,7 +1694,7 @@ def test_dnsbl_redir_exception_and_fill_fields_render(webui: WebUI, php_error_lo
     """
     path = "/pfblockerng/pfblockerng_dnsbl.php"
     resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    result = evaluate_render(path, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"DNSBL render oracle failed: {result.detail}"
     body = resp.text
     for needle in (
@@ -1733,7 +1733,7 @@ def test_dnsbl_dot_block_help_states_the_rule_order(webui: WebUI, php_error_log_
     """
     path = "/pfblockerng/pfblockerng_dnsbl.php"
     resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    result = evaluate_render(path, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"DNSBL render oracle failed: {result.detail}"
     for needle in (
         "Per-interface rules follow the IP setting <strong>Firewall ",
@@ -1771,7 +1771,7 @@ def test_dnsbl_doh_list_select_is_bounded_scrollable(webui: WebUI, php_error_log
     """
     path = "/pfblockerng/pfblockerng_dnsbl.php"
     resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    result = evaluate_render(path, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"DNSBL render oracle failed: {result.detail}"
     body = resp.text
     # The field still renders (a pfSense multi-select renders its name as "<field>[]").
@@ -1799,7 +1799,7 @@ def test_dnsbl_encrypted_dns_sections_order(webui: WebUI, php_error_log_guard: P
     """
     path = "/pfblockerng/pfblockerng_dnsbl.php"
     resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    result = evaluate_render(path, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"DNSBL render oracle failed: {result.detail}"
     body = resp.text
     doh_pos = body.find(">DNS over HTTPS/TLS/QUIC<")
@@ -1816,60 +1816,6 @@ def test_dnsbl_encrypted_dns_sections_order(webui: WebUI, php_error_log_guard: P
     )
 
 
-def test_dnsbl_group_policy_section_renders_above_dns_redirect(
-    webui: WebUI, php_error_log_guard: PhpErrorLogGuard
-) -> None:
-    """The collapsible DNSBL Group Policy panel renders ABOVE the DNS Redirect section.
-
-    The panel was moved up next to the main 'DNSBL' section (which holds its pfb_gp
-    enable checkbox) instead of sitting below the encrypted-DNS sections. This is a
-    structural/positional change, so the order of the section markup in the rendered
-    HTML is the oracle.
-
-    The oracle keys on the section's unique ``Python_Group_Policy`` id, NOT the
-    'DNSBL Group Policy' text — that text also appears as the enable-checkbox label
-    inside the main 'DNSBL' section (which is always above DNS Redirect), so matching
-    it would pass on the pre-change page too.
-
-    Pins the change: pre-change the Group Policy section markup appeared BELOW the
-    'DNS Redirect' section heading (so this assertion fails); post-change it appears
-    above it.
-    """
-    path = "/pfblockerng/pfblockerng_dnsbl.php"
-    resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
-    assert result.ok, f"DNSBL render oracle failed: {result.detail}"
-    body = resp.text
-    gp_pos = body.find("Python_Group_Policy")
-    redir_pos = body.find("DNS Redirect")
-    assert gp_pos != -1, "DNSBL page is missing the 'Python_Group_Policy' Group Policy section id"
-    assert redir_pos != -1, "DNSBL page is missing the 'DNS Redirect' section heading"
-    assert gp_pos < redir_pos, (
-        f"'DNSBL Group Policy' section (id 'Python_Group_Policy', pos {gp_pos}) must render "
-        f"above 'DNS Redirect' (pos {redir_pos})"
-    )
-
-
-def test_dnsbl_group_policy_help_states_cidr_support_and_bypass_caveat(
-    webui: WebUI, php_error_log_guard: PhpErrorLogGuard
-) -> None:
-    """The Group Policy section says CIDR subnets are accepted and warns about shared answers.
-
-    Issue #3508: the bypass list takes IPv4/IPv6 CIDR entries (the old "No Subnets allowed"
-    note is gone), and the help states that, rarely, two clients asking for the same name at
-    the same moment both receive the result decided for one of them.
-    The section is server-rendered, so the page body is the oracle.
-    """
-    path = "/pfblockerng/pfblockerng_dnsbl.php"
-    resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
-    assert result.ok, f"DNSBL render oracle failed: {result.detail}"
-    body = resp.text
-    assert "No Subnets allowed" not in body, "the Group Policy help still says subnets are not allowed"
-    missing = [text for text in ("CIDR subnets", "In rare cases", "at the same moment") if text not in body]
-    assert not missing, f"Group Policy help is missing {missing}"
-
-
 # The four TLD Allow picker selects (issue #876) -- built from the IANA-sourced gTLD/ccTLD/
 # iTLD arrays + the hand-curated bgTLD array in pfblockerng_dnsbl.php's $tld_list. Each is
 # checked for a STABLE, durable TLD rather than a newly-added one -- IANA's TLD set churns
@@ -1883,6 +1829,19 @@ _TLD_STABLE_OPTIONS = {
 }
 
 
+def test_dnsbl_page_sends_clients_that_bypass_to_the_group_policies(
+    webui: WebUI, php_error_log_guard: PhpErrorLogGuard
+) -> None:
+    """Issue #1617: the DNSBL page has no bypass list of its own; it links the page whose policies do that."""
+    path = "/pfblockerng/pfblockerng_dnsbl.php"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
+    assert result.ok, f"DNSBL render oracle failed: {result.detail}"
+    help_text = resp.text[resp.text.index("Clients That Bypass DNSBL") :][:600]
+    assert 'href="/pfblockerng/pfblockerng_group_policies.php"' in help_text, help_text
+    assert "pfb_gp" not in resp.text
+
+
 def test_dnsbl_page_renders_tld_pickers(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
     """The TLD Allow pickers render populated after the IANA refresh (#876).
 
@@ -1894,7 +1853,7 @@ def test_dnsbl_page_renders_tld_pickers(webui: WebUI, php_error_log_guard: PhpEr
     """
     path = "/pfblockerng/pfblockerng_dnsbl.php"
     resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    result = evaluate_render(path, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"DNSBL render oracle failed: {result.detail}"
     body = resp.text
     # Each picker is a pfSense multi-select (Form_Select(..., TRUE)), so its name renders
@@ -2588,7 +2547,7 @@ def test_dnsbl_page_has_no_dns_proxy_checkbox(webui: WebUI, php_error_log_guard:
     page's tab bar links DNS General and no longer links the retired pfB-DNS page."""
     path = "/pfblockerng/pfblockerng_dnsbl.php"
     resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    result = evaluate_render(path, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"DNSBL render oracle failed: {result.detail}"
     for gone in ('name="pfb_dns_proxy"', 'name="pfb_dns"', "Experimental", 'name="pfb_py_reply"', *_DNS_LISTENER_NAMES):
         assert gone not in resp.text, f"the DNSBL page still carries {gone!r}"
@@ -4904,14 +4863,14 @@ def test_pending_changes_banner_tracks_the_marker(
         # Given a clean state — banner ABSENT, page still renders cleanly.
         smoke_vm.ssh("rm", "-f", _PENDING_MARKER)
         resp = webui.get(path)
-        result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
+        result = evaluate_render(path, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
         assert result.ok, f"DNSBL render oracle failed (clean state): {result.detail}"
         assert not _pending_banners(resp.text), "pending-changes banner must be ABSENT when there is no marker file"
 
         # When settings have changed but no Update has run — banner SHOWS, with its link.
         smoke_vm.ssh("touch", _PENDING_MARKER)
         resp2 = webui.get(path)
-        result2 = evaluate_render(path, resp2.status_code, resp2.text, ("DNSBL Group Policy",))
+        result2 = evaluate_render(path, resp2.status_code, resp2.text, ("Clients That Bypass DNSBL",))
         assert result2.ok, f"DNSBL render oracle failed (pending state): {result2.detail}"
         banners = _pending_banners(resp2.text)
         assert len(banners) == 1, f"pending-changes banner must SHOW once when the marker exists; found {banners!r}"

@@ -123,19 +123,24 @@ def test_a_policy_is_made_from_a_user_up_and_taken_down_again(webui: WebUI, poli
             "schedule": "smoke1621",
             "dnsblGroups[]": ["Smoke1621"],
             "deny": ".example.com",
+            "safeSearch": "off",
             "safeSearchDoh": "on",
             "safeSearchDohList[]": ["dns.google"],
         },
     )
     row = row_containing(page, "<td>Evening")
     assert all(cell in row for cell in ("Enabled", "<td>Kids</td>", "<td>smoke1621</td>")), row
-    assert "Does not apply" not in row
+    assert "Does not apply" not in row and "SafeSearch: Off" in row, row
     policy = stored(vm)["policies"][0]
-    assert [policy[k] for k in ("enabled", "schedule", "dnsblGroups", "deny", "safeSearchDohList")] == [
+    assert [
+        policy[k] for k in ("enabled", "schedule", "dnsblGroups", "deny", "safeSearch", "noAaaa", "safeSearchDohList")
+    ] == [
         True,
         "smoke1621",
         [{"group": "Smoke1621"}],
         [{"domain": ".example.com"}],
+        "off",
+        "fallthrough",
         [{"host": "dns.google"}],
     ]
 
@@ -196,7 +201,8 @@ def test_a_refused_policy_stores_nothing_and_names_the_line(webui: WebUI, polici
     base = {"name": "Evening", "userGroups[]": [group]}
 
     _post(webui, POLICY, base, "decides nothing")
-    page = _post(webui, POLICY, base | {"denyRegex": "^ads\nads("}, "Denied Regular Expressions", "ads(")
+    _post(webui, POLICY, base | {"noAaaa": "on"}, "No AAAA", "at least one domain")
+    page = _post(webui, POLICY, base | {"regex": "on", "denyRegex": "^ads\nads("}, "Denied Regular Expressions", "ads(")
     assert scrape_form_fields(page)["denyRegex"] == "^ads\nads(", "the form keeps what was typed"
     _post(webui, POLICY, base | {"deny": ".co.uk"}, "line 1", ".co.uk", "confirm")
     assert _names(vm) == []

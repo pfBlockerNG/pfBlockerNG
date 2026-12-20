@@ -63,6 +63,7 @@ type SafeSearch struct {
 	Host string `json:"host"`
 	A    string `json:"a"`
 	AAAA string `json:"aaaa"`
+	List string `json:"-"` // the package's list it comes from: "safesearch", "youtube" or "doh"
 }
 
 // Set is everything Publish writes. A nil SafeSearch or PSL publishes no body for it.

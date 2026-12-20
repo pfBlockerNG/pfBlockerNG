@@ -200,6 +200,14 @@ func (u *updater) workList() error {
 		}
 		u.snap[id] = v
 	}
+	switch clients, err := u.settings.BypassMigrated(); { // Core stores it once it serves this Update's snapshot
+	case err != nil:
+		u.issues = append(u.issues, apply.Issue{Resource: "dnsbl", Stage: "apply", Code: "bypass_migration_refused",
+			Message: "the DNSBL bypass list cannot become a Group Policy, and goes on as it is: " + oneLine(err)})
+	case clients != nil:
+		u.snap["policy/clients"] = clients
+		u.sinks.Line(false, "Core Updater: the DNSBL bypass list becomes the Group Policy \"DNSBL: Bypass all\": SafeSearch and No AAAA no longer apply to its clients either\n")
+	}
 	u.state, u.stateErr = loadUpdaterState(u.stateDir)
 	u.pending = u.state.PendingFeeds
 	u.begin()
@@ -359,7 +367,7 @@ func extrasSettings(snap map[string]map[string]any) feedfetch.ExtrasSettings {
 	s := feedfetch.ExtrasSettings{MaxMindAccount: str(x, "maxmindAccount"), MaxMindKey: str(x, "maxmindKey"),
 		MaxMindCSVDisabled: flag(x, "maxmindCsvDisabled"), ASNToken: str(x, "ipinfoToken"), Top1M: flag(snap["policy/dnsbl"], "top1m"),
 		Top1MProvider: str(x, "top1mProvider"), Top1MToken: str(x, "top1mToken"), BlacklistEnabled: flag(sched, "categoryUpdates")}
-	s.Top1M = s.Top1M || slices.ContainsFunc(rows(snap["policy/clients"]["policies"]), func(p map[string]any) bool { return flag(p, "enabled") && flag(p, "top1m") })
+	s.Top1M = s.Top1M || slices.ContainsFunc(rows(snap["policy/clients"]["policies"]), func(p map[string]any) bool { return flag(p, "enabled") && str(p, "top1m") == "on" })
 	for _, p := range rows(sched["categoryProviders"]) {
 		s.Providers = append(s.Providers, feedfetch.BlacklistProvider{ID: str(p, "id"), Title: str(p, "title"), Feed: str(p, "feed"),
 			Username: str(p, "username"), Password: str(p, "password"), Selected: flag(p, "selected"), Categories: str(p, "categories")})

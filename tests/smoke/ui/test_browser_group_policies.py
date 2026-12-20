@@ -62,7 +62,7 @@ def test_bypass_all_asks_before_it_clears_the_rest(
     page.locator("#bypassAll").click()
     expect(page.locator("#deny")).to_be_visible()
     expect(page.locator("#deny")).to_have_value("")
-    expect(page.locator("#safeSearch")).not_to_be_checked()
+    expect(page.locator("#safeSearch")).to_have_value("fallthrough")
     page.locator("#bypassAll").click()  # nothing is left to clear, so it asks nothing
 
     page.locator("#save").click()

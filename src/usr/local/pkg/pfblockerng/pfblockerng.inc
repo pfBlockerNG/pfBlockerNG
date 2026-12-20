@@ -6153,25 +6153,30 @@ function pfb_core_policy_content_fields(): array {
 	$regex = $list('pattern', '/^[^\p{C}\p{Z}#](?:[^\p{C}]*[^\p{C}\p{Z}])?$/Du');
 	$listed = '/^[^\p{C}\p{Z},]+$/Du';
 	$enum = static fn(string ...$tokens): array => ['', 'enum', array_fill_keys($tokens, '')];
+	// a feature the policy switches on, or off there and in every later policy and Baseline, or leaves to the next one
+	$feature = $enum('fallthrough', 'on', 'off');
 	return [
 		'permit'                => $domain,
 		'deny'                  => $domain,
 		'permitRegex'           => $regex,
 		'denyRegex'             => $regex,
-		'tldWildcard'           => $toggle,
+		'regex'                 => $feature,
+		'tldWildcard'           => $feature,
 		'tldExclusions'         => $list('domain', '/^[^\p{C}\p{Z}A-Z#]+$/Du'),
-		'tldAllow'              => $list('tld', $listed),
-		'top1m'                 => $toggle,
+		'tldAllow'              => $feature,
+		'tldAllowList'          => $list('tld', $listed),
+		'top1m'                 => $feature,
 		'top1mCount'            => ['', 'range', [1, 1000000, 1000]],
 		'top1mInclusions'       => $list('tld', '/^[A-Za-z0-9_-]+$/D'),
-		'idnMode'               => $enum('off', 'confusable', 'on'),
+		'idnMode'               => $enum('fallthrough', 'off', 'confusable', 'on'),
 		'idnBlockMalicious'     => $toggle,
 		'idnEscalateSuspicious' => $toggle,
-		'cnameValidation'       => $toggle,
+		'cnameValidation'       => $feature,
+		'noAaaa'                => $feature,
 		'noAaaaList'            => $list('domain', '/^\.?[\x21\x22\x24\x26-\x2b\x2d\x2f-\x40\x5b-\x7e][\x21\x22\x24\x26-\x2b\x2d-\x40\x5b-\x7e]*$/D'),
-		'safeSearch'            => $toggle,
-		'safeSearchYoutube'     => $enum('Disable', 'Moderate', 'Strict'),
-		'safeSearchDoh'         => $toggle,
+		'safeSearch'            => $feature,
+		'safeSearchYoutube'     => $enum('fallthrough', 'Disable', 'Moderate', 'Strict'),
+		'safeSearchDoh'         => $feature,
 		'safeSearchDohList'     => $list('host', $listed),
 		'logging'               => $enum(...PFB_DNSBL_CONCRETE_MECHANISMS),
 	];

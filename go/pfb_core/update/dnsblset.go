@@ -117,7 +117,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		if set.PSL, err = os.ReadFile(s.PSL); err != nil {
 			return out, err
 		}
-		set.SafeSearch, ssRefused = s.safeSearch(policy)
+		set.SafeSearch, ssRefused = s.safeSearch(settingBool(policy, "safeSearch"), settingBool(policy, "safeSearchDoh"), policy)
 		for _, f := range feeds {
 			if !feedstage.ValidName(f.Name) {
 				refused[f.Name] = true // never joined into a path

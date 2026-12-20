@@ -287,7 +287,7 @@ type dnsblEvent struct {
 	logType, bType, pType, feed, group, bEval    string
 	idnAlert                                     idnAlert
 	hasIdnAlert                                  bool
-	groupOwner, groupOrigin                      string
+	groupOwner, groupOrigin, policyID            string
 }
 
 // seen records the event as the last one and reports whether it equals the previous.
@@ -347,7 +347,7 @@ func (m *pfbUnbound) getDetailsDnsbl(mType string, qinfo *queryInfo, qstate *mod
 		qName: pysem.Lower(qName), qType: qType, transport: transport, qIP: qIP, listenerIP: listenerIP, listenerInterface: listenerInterface,
 		isFound: dnsbl.isFound, inWhitelist: dnsbl.inWhitelist, nullBlocking: dnsbl.nullBlocking,
 		nxdomain: dnsbl.nxdomain, logType: dnsbl.logType, bType: dnsbl.bType, pType: dnsbl.pType, feed: dnsbl.feed,
-		group: dnsbl.group, bEval: dnsbl.bEval, groupOwner: dnsbl.groupOwner, groupOrigin: dnsbl.groupOrigin,
+		group: dnsbl.group, bEval: dnsbl.bEval, groupOwner: dnsbl.groupOwner, groupOrigin: dnsbl.groupOrigin, policyID: dnsbl.policyID,
 	}
 	if dnsbl.idnAlert != nil {
 		event.idnAlert, event.hasIdnAlert = *dnsbl.idnAlert, true
@@ -365,10 +365,10 @@ func (m *pfbUnbound) getDetailsDnsbl(mType string, qinfo *queryInfo, qstate *mod
 		qIP = "127.0.0.1"
 	}
 
-	m.logRow(dnsblLogName, []string{
+	m.logRow(dnsblLogName, withPolicy([]string{
 		"DNSBL-python", m.makeTimestamp(), logText(qName), qIP, dnsbl.pType, dnsbl.bType, dnsbl.group, logText(dnsbl.bEval),
 		dnsbl.feed, dupEntry, qType, transport, listenerIP, listenerInterface,
-	})
+	}, dnsbl.policyID))
 	return true
 }
 
@@ -379,15 +379,24 @@ func (m *pfbUnbound) logIdnAlert(qName, qIP string, alert idnAlert, qType, trans
 	if qIP == "Unknown" {
 		qIP = "127.0.0.1"
 	}
-	m.logRow(dnsblLogName, []string{
+	m.logRow(dnsblLogName, withPolicy([]string{
 		"DNSBL-python", m.makeTimestamp(), logText(qName), qIP, "Python", "Homoglyph_Alert", alert.group, logText(alert.bEval),
 		alert.feed, "+", qType, getQTransport(nil, &logKwargs{transport: transport}), listenerIP, listenerInterface,
-	})
+	}, alert.policyID))
+}
+
+// withPolicy is a row with the Group Policy that decided, and what more it says of it. A row that no policy decided has no such
+// columns: it is Baseline's.
+func withPolicy(row []string, policyID string, more ...string) []string {
+	if policyID == "" {
+		return row
+	}
+	return append(append(row, logText(policyID)), more...)
 }
 
 // getDetailsReply logs the reply the client is about to get as a dns_reply.log row. mType is reply (the module's own
-// MODDONE), or the callback that fired: reply-x (only python_control names and noAAAA AAAA queries pass), cache, local,
-// servfail.
+// MODDONE), or the callback that fired: reply-x (only python_control names, noAAAA AAAA queries and what a Group Policy
+// answered pass), cache, local, servfail.
 func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *moduleQstate, rep *replyInfo, kwargs *logKwargs) {
 	var qName string
 	switch {
@@ -414,9 +423,14 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 	}
 
 	snap := m.snapshotOf(qstate)
+	var by decidedBy
+	noAAAA := qType == "AAAA" && evaluateNoaaaa(qName, snap.noAAAADB)
+	if qstate != nil && qstate.snap != nil {
+		by, noAAAA = qstate.by, noAAAA && qstate.noAAAA // a layer before Baseline may have turned it off, or ended the evaluation
+	}
 	// Collect 'python_control' and 'noAAAA' events from inplace_cb_reply.
 	if mType == "reply-x" {
-		isReply := strings.HasPrefix(qName, "python_control.") || qType == "AAAA" && evaluateNoaaaa(qName, snap.noAAAADB)
+		isReply := strings.HasPrefix(qName, "python_control.") || noAAAA || by.policyID != "" && !qstate.logged
 		if !isReply {
 			return
 		}
@@ -457,7 +471,7 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 		qName = "NS"
 	}
 	// Determine if domain was noAAAA blocked.
-	if rAddr == "NXDOMAIN" && qType == "AAAA" && evaluateNoaaaa(qName, snap.noAAAADB) {
+	if rAddr == "NXDOMAIN" && noAAAA {
 		rAddr = "noAAAA"
 	}
 
@@ -467,10 +481,10 @@ func (m *pfbUnbound) getDetailsReply(mType string, qinfo *queryInfo, qstate *mod
 		ttl = cacheTtl(ttl, m.now().Unix())
 	}
 
-	m.logRow(dnsReplyLogName, []string{
+	m.logRow(dnsReplyLogName, withPolicy([]string{
 		"DNS-reply", m.makeTimestamp(), mType, oType, qType, ttl, logText(qName), qIP, logText(rAddr), m.geoIPCode(snap.settings, rAddr),
 		transport, listenerIP, listenerInterface,
-	})
+	}, by.policyID, by.action, logText(by.rule)))
 }
 
 // cacheTtl turns the unix expiry a cached reply carries into the seconds left; a TTL that is not a ten-digit timestamp is "".

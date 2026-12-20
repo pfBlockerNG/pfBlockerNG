@@ -46,10 +46,19 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 				settingText(p, "name"), groups[i])
 			continue
 		}
+		on := func(feature string) bool { return settingText(p, feature) == "on" }
 		l := decider.Layer{ID: id, Deny: settingItems(p["deny"], "domain"), PermitRegex: settingItems(p["permitRegex"], "pattern"),
 			DNS: maps.Clone(dns), Policy: maps.Clone(policy),
 			Set: dnsbl.Set{BuiltinLogFlag: mechanismFlag(settingText(p, "logging")), PSL: set.PSL, Whitelist: settingItems(p["permit"], "domain"),
-				TLDWildcard: settingBool(p, "tldWildcard"), TLDExclusions: settingItems(p["tldExclusions"], "domain"), Top1mEnabled: settingBool(p, "top1m")}}
+				TLDWildcard: set.TLDWildcard, TLDExclusions: set.TLDExclusions, Top1mEnabled: on("top1m")}}
+		if settingText(p, "tldWildcard") != settings.FallThrough {
+			l.Set.TLDWildcard, l.Set.TLDExclusions = on("tldWildcard"), settingItems(p["tldExclusions"], "domain")
+		}
+		for feature, bit := range policyFeatures {
+			if mode := settingText(p, feature); mode == "off" || mode == "Disable" {
+				l.Off |= bit
+			}
+		}
 		if l.Set.Top1mEnabled {
 			var err error
 			if l.Set.Top1m, err = feedfetch.Top1MDomains(feedfetch.Top1MWhitelistConfig{DBDir: s.ListDir, Provider: settingText(snap["extras"], "top1mProvider"),
@@ -59,17 +68,20 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 		}
 		for _, f := range set.Feeds {
 			if of(groups)(f) {
-				f.Top1m = l.Set.Top1mEnabled && f.Provenance != "user" // the policy's own switch, for all its groups but not for what an administrator listed
+				f.Top1m = false // a Group Policy permits what its own TOP1M list has, whatever its groups say
 				l.Set.Feeds = append(l.Set.Feeds, f)
 			}
 		}
-		l.Set.SafeSearch, _ = s.safeSearch(p) // a host it refuses is one of the package's lists, reported for Baseline
-		for _, name := range []string{"tldWildcard", "idnMode", "idnBlockMalicious", "idnEscalateSuspicious", "cnameValidation", "noAaaaList"} {
+		l.Set.SafeSearch, _ = s.safeSearch(on("safeSearch"), on("safeSearchDoh"), p) // a host it refuses is one of the package's lists, reported for Baseline
+		for _, name := range []string{"idnMode", "idnBlockMalicious", "idnEscalateSuspicious", "noAaaaList"} {
 			l.DNS[name] = p[name]
 		}
-		l.DNS["noAaaa"], l.DNS["groupPolicy"] = true, false
-		l.Policy["regex"], l.Policy["regexList"] = true, p["denyRegex"]
-		l.Policy["tldAllow"], l.Policy["tldAllowGtld"] = true, p["tldAllow"]
+		if p["idnMode"] == settings.FallThrough {
+			l.DNS["idnMode"] = "off"
+		}
+		l.DNS["tldWildcard"], l.DNS["cnameValidation"], l.DNS["noAaaa"], l.DNS["groupPolicy"] = l.Set.TLDWildcard, on("cnameValidation"), on("noAaaa"), false
+		l.Policy["regex"], l.Policy["regexList"] = on("regex"), p["denyRegex"]
+		l.Policy["tldAllow"], l.Policy["tldAllowGtld"] = on("tldAllow"), p["tldAllowList"]
 		for _, bucket := range []string{"tldAllowCctld", "tldAllowItld", "tldAllowBgtld"} {
 			l.Policy[bucket] = []any{}
 		}
@@ -78,8 +90,13 @@ func (s DNSBLSet) policyLayers(snap map[string]map[string]any, set dnsbl.Set) (b
 	return base, policies, issues
 }
 
-// safeSearch is the SafeSearch table of p, policy/dnsbl or a Group Policy.
-func (s DNSBLSet) safeSearch(p map[string]any) ([]dnsbl.SafeSearch, []string) {
-	return dnsbl.SafeSearchTable(s.SafeSearchDir, dnsbl.SafeSearchPolicy{Enable: settingBool(p, "safeSearch"),
-		YouTube: settingText(p, "safeSearchYoutube"), DoH: settingBool(p, "safeSearchDoh"), DoHList: settingItems(p["safeSearchDohList"], "host")})
+// policyFeatures are the features that a Group Policy can turn off for the layers after it.
+var policyFeatures = map[string]decider.Features{"noAaaa": decider.FeatureNoAAAA, "safeSearch": decider.FeatureSafeSearch, "safeSearchYoutube": decider.FeatureYouTube,
+	"safeSearchDoh": decider.FeatureDoH, "tldAllow": decider.FeatureTLDAllow, "idnMode": decider.FeatureIDN, "cnameValidation": decider.FeatureCNAME,
+	"top1m": decider.FeatureTop1m, "regex": decider.FeatureRegex}
+
+// safeSearch is the SafeSearch table of p, policy/dnsbl or a Group Policy, where the two switches are on or off.
+func (s DNSBLSet) safeSearch(on, doh bool, p map[string]any) ([]dnsbl.SafeSearch, []string) {
+	return dnsbl.SafeSearchTable(s.SafeSearchDir, dnsbl.SafeSearchPolicy{Enable: on, YouTube: settingText(p, "safeSearchYoutube"), DoH: doh,
+		DoHList: settingItems(p["safeSearchDohList"], "host")})
 }

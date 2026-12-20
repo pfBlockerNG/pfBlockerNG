@@ -77,7 +77,7 @@ def test_global_log_select_exposes_only_the_six_concrete_mechanisms(webui: WebUI
     'No Global mode' no-override token is GONE (split into the new
     ``global_log_mode`` Default/Override selector below)."""
     resp = webui.get(DNSBL_PAGE)
-    result = evaluate_render(DNSBL_PAGE, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    result = evaluate_render(DNSBL_PAGE, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"Tier-A render oracle failed for the DNSBL page: {result.detail}"
 
     values = _option_values(_select_block(resp.text, "global_log"))
@@ -90,7 +90,7 @@ def test_global_log_select_exposes_only_the_six_concrete_mechanisms(webui: WebUI
 def test_global_log_mode_select_exposes_default_and_override(webui: WebUI) -> None:
     """issue #3288: the new Default/Override application selector."""
     resp = webui.get(DNSBL_PAGE)
-    result = evaluate_render(DNSBL_PAGE, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    result = evaluate_render(DNSBL_PAGE, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"Tier-A render oracle failed for the DNSBL page: {result.detail}"
 
     values = _option_values(_select_block(resp.text, "global_log_mode"))
@@ -241,7 +241,7 @@ def test_dnsbl_page_renders_registered_defaults_when_absent(webui: WebUI, smoke_
         )
         assert result.returncode == 0 and "OK" in result.stdout, "fresh DNSBL setup failed"
         resp = webui.get(DNSBL_PAGE)
-        rendered = evaluate_render(DNSBL_PAGE, resp.status_code, resp.text, ("DNSBL Group Policy",))
+        rendered = evaluate_render(DNSBL_PAGE, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
         assert rendered.ok, f"fresh DNSBL page failed to render: {rendered.detail}"
         assert _selected_value(_select_block(resp.text, "global_log")) == "disabled_log"
         assert _selected_value(_select_block(resp.text, "global_log_mode")) == "default"
@@ -289,7 +289,7 @@ def test_dnsbl_page_legacy_prefill_get_and_unchanged_save_migrates_groups(
             mode_before = helpers.config_get_state(vm, GLOBAL_LOG_MODE_CFG)
             mechanism_before = helpers.config_get_state(vm, GLOBAL_LOG_CFG)
             resp = webui.get(DNSBL_PAGE)
-            result = evaluate_render(DNSBL_PAGE, resp.status_code, resp.text, ("DNSBL Group Policy",))
+            result = evaluate_render(DNSBL_PAGE, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
             assert result.ok, f"Tier-A render oracle failed for the DNSBL page: {result.detail}"
             assert _selected_value(_select_block(resp.text, "global_log")) == "disabled_log", (
                 "a legacy no-override system must PREFILL global_log='disabled_log' (issue #4053: never the VIP)"
@@ -361,7 +361,7 @@ def _assert_no_vip_choice(select_block: str, where: str) -> None:
 def test_dnsbl_page_offers_no_vip_mechanism_or_webserver_section(webui: WebUI) -> None:
     """issue #4053: the DNSBL page has no VIP choice, no VIP help and no web server settings."""
     resp = webui.get(DNSBL_PAGE)
-    result = evaluate_render(DNSBL_PAGE, resp.status_code, resp.text, ("DNSBL Group Policy",))
+    result = evaluate_render(DNSBL_PAGE, resp.status_code, resp.text, ("Clients That Bypass DNSBL",))
     assert result.ok, f"Tier-A render oracle failed for the DNSBL page: {result.detail}"
     _assert_no_vip_choice(_select_block(resp.text, "global_log"), "DNSBL page global_log")
     assert "WebServer/VIP" not in resp.text, "the DNSBL page still names the WebServer/VIP response"

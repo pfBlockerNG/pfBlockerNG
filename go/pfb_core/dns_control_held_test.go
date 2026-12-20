@@ -2,6 +2,7 @@ package main
 
 import (
 	"maps"
+	"net"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -102,7 +103,9 @@ func TestAControlChangeOutlivesARestartASettingsChangeAndAnUpdate(t *testing.T) 
 			changed["noAaaa"], changed["noAaaaList"] = true, []any{map[string]any{"domain": "v6.example"}}
 			h.adapter.reply(dnsReadReply(t, 2, changed, nil))
 			h.reconfigure()
+			h.from = &net.UDPAddr{IP: net.IPv4(127, 0, 0, 2)}                                     // a client without a bypass: one that has it gets its IPv6 addresses
 			waitFor(t, func() bool { return len(h.ask("v6.example", dnsmessage.TypeAAAA)) == 0 }) // the decider serves the new settings
+			h.from = nil
 		},
 		"update": func(t *testing.T, h *dnsHost, _ map[string]any) {
 			writeSnapshot(t, h.snapshot, blockingSet("blocked-a.example", "new.example"))

@@ -15,11 +15,14 @@ const (
 	lowerToken  = `^[^\p{C}\p{Z}A-Z#]+$` // the Outpost's text area cuts a line at #
 	listToken   = `^[^\p{C}\p{Z},]+$`
 	domainToken = `^[a-z0-9_.-]{1,254}$`
+	// FallThrough is a policy that says nothing of a feature.
+	FallThrough = "fallthrough"
 	regexLine   = `^[^\p{C}\p{Z}#](?:[^\p{C}]*[^\p{C}\p{Z}])?$`
 )
 
 // policyContentFields is what one Group Policy decides (issue #1621), named as Baseline's own settings in dns and policy/dnsbl where
-// they say the same. A list that is empty is off. A permitted or denied domain is itself alone, or with a leading dot itself and all
+// they say the same. A feature that a policy can switch falls through to the next one, or is on for what the policy decides, or is off there
+// and in every policy after it, Baseline included; its list says something only while it is on. A permitted or denied domain is itself alone, or with a leading dot itself and all
 // its subdomains.
 func policyContentFields() []Field {
 	domains := func(name string) Field {
@@ -37,32 +40,41 @@ func policyContentFields() []Field {
 	return []Field{
 		stringList("dnsblGroups", "group", clientName), // of feeds/dnsbl, or the title of a Blacklist category provider
 		permit, deny, patterns("permitRegex"), patterns("denyRegex"),
-		{Name: "tldWildcard", Type: TypeBool, Default: false},
+		feature("regex"),       // denyRegex
+		feature("tldWildcard"), // falling through, the policy's groups are as Baseline's: no later layer builds them
 		stringList("tldExclusions", "domain", lowerToken),
-		stringList("tldAllow", "tld", listToken),
-		{Name: "top1m", Type: TypeBool, Default: false},
+		feature("tldAllow"),
+		stringList("tldAllowList", "tld", listToken),
+		feature("top1m"),
 		top1mCount(),
 		stringList("top1mInclusions", "tld", `^[A-Za-z0-9_-]+$`),
-		{Name: "idnMode", Type: TypeEnum, Default: "off", Enum: idnModes},
+		{Name: "idnMode", Type: TypeEnum, Default: FallThrough, Enum: append([]string{FallThrough}, idnModes...)},
 		{Name: "idnBlockMalicious", Type: TypeBool, Default: true},
 		{Name: "idnEscalateSuspicious", Type: TypeBool, Default: false},
-		{Name: "cnameValidation", Type: TypeBool, Default: false},
+		feature("cnameValidation"),
+		feature("noAaaa"),
 		noAaaaList(),
-		{Name: "safeSearch", Type: TypeBool, Default: false},
-		safeSearchYoutube(),
-		{Name: "safeSearchDoh", Type: TypeBool, Default: false},
+		feature("safeSearch"),
+		{Name: "safeSearchYoutube", Type: TypeEnum, Default: FallThrough, Enum: append([]string{FallThrough}, safeSearchYoutube().Enum...)},
+		feature("safeSearchDoh"),
 		stringList("safeSearchDohList", "host", listToken),
 		{Name: "logging", Type: TypeEnum, Default: "disabled_log", Enum: dnsblMechanisms},
 	}
 }
 
-// checkPolicyContent refuses a policy that decides nothing, or that bypasses all and decides something too, and rules that permit and
-// deny the same.
+// feature is a feature that a policy can switch.
+func feature(name string) Field {
+	return Field{Name: name, Type: TypeEnum, Default: FallThrough, Enum: []string{FallThrough, "on", "off"}}
+}
+
+// checkPolicyContent refuses a policy that decides nothing, or that bypasses all and decides something too, a feature that is on
+// with nothing in its list, and rules that permit and deny the same.
 func checkPolicyContent(p map[string]any) []FieldError {
 	filled := func(list string) bool { return len(p[list].([]any)) > 0 }
-	decides := filled("dnsblGroups") || filled("permit") || filled("deny") || filled("permitRegex") || filled("denyRegex") || filled("tldAllow") ||
-		p["top1m"] == true || p["idnMode"] != "off" || filled("noAaaaList") || p["safeSearch"] == true || p["safeSearchYoutube"] != "Disable" ||
-		p["safeSearchDoh"] == true && filled("safeSearchDohList")
+	// On for CNAME Validation and either setting of Wildcard Blocking only say how a rule counts
+	decides := slices.ContainsFunc([]string{"dnsblGroups", "permit", "deny", "permitRegex"}, filled) || p["cnameValidation"] == "off" ||
+		slices.ContainsFunc([]string{"regex", "tldAllow", "top1m", "idnMode", "noAaaa", "safeSearch", "safeSearchYoutube", "safeSearchDoh"},
+			func(feature string) bool { return p[feature] != FallThrough })
 	switch {
 	case p["bypassAll"] == true && decides:
 		return []FieldError{at("bypassAll", bypassAllAlone.With())}
@@ -70,10 +82,17 @@ func checkPolicyContent(p map[string]any) []FieldError {
 		return nil
 	case !decides:
 		return []FieldError{at("dnsblGroups", policyDecidesNothing.With())}
-	case p["top1m"] == true && !filled("top1mInclusions"):
-		return []FieldError{at("top1mInclusions", topListTLDRequired.With())}
 	}
 	var errs []FieldError
+	for _, f := range []struct {
+		feature, list string
+		required      reason.Kind
+	}{{"regex", "denyRegex", regexRequired}, {"tldAllow", "tldAllowList", tldAllowTLDRequired}, {"top1m", "top1mInclusions", topListTLDRequired},
+		{"noAaaa", "noAaaaList", noAaaaDomainRequired}, {"safeSearchDoh", "safeSearchDohList", dohServerRequired}} {
+		if p[f.feature] == "on" && !filled(f.list) {
+			errs = append(errs, at(f.list, f.required.With()))
+		}
+	}
 	for _, pair := range []struct {
 		permit, deny, key string
 		meaning           func(string) string

@@ -484,6 +484,7 @@ func TestAQueryKeepsDecidingOnTheSnapshotItLoadedBeforeAControlCommand(t *testin
 	// a query's snapshot is bound on its first event: this one is mid-flight, on the snapshot live before the command
 	inFlight := opQstate("evil.com.", RR_TYPE_A, "192.0.2.1")
 	inFlight.snap = m.snapshot.Load()
+	inFlight.layers = []queryLayer{{snap: inFlight.snap}}
 
 	ctlApply(m, "python_control", "disable")
 
@@ -499,6 +500,7 @@ func TestABypassAddedByACommandAppliesToNewQueriesAndNotToInFlightOnes(t *testin
 	m, _ := ctlModule(t)
 	inFlight := opQstate("evil.com.", RR_TYPE_A, "10.0.0.5")
 	inFlight.snap = m.snapshot.Load()
+	inFlight.layers = []queryLayer{{snap: inFlight.snap}}
 
 	ctlApply(m, "python_control", "addbypass", "10-0-0-5")
 

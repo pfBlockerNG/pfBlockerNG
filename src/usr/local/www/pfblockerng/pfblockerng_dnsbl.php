@@ -81,7 +81,6 @@ $pconfig['pfb_cname']		= PfbConfig::read('dnsbl/pfb_cname');
 // issue #4272: feed-line parsing mode (Strict / Allow Ports / Lenient), the ADR-22 checkbox widened.
 $pconfig['pfb_dnsbl_parse_mode']	= PfbConfig::read('dnsbl/pfb_dnsbl_parse_mode')->value;
 $pconfig['pfb_noaaaa']		= PfbConfig::read('dnsbl/pfb_noaaaa');
-$pconfig['pfb_gp']		= PfbConfig::read('dnsbl/pfb_gp');
 $pconfig['tld_allow']		= PfbConfig::read('dnsbl/tld_allow');
 $pconfig['tld_allow_sort']	= PfbConfig::read('dnsbl/tld_allow_sort');
 $pconfig['tld_allow_gtld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_gtld'), $default_tlds);
@@ -90,7 +89,6 @@ $pconfig['tld_allow_itld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_itld'
 $pconfig['tld_allow_bgtld']	= pfb_csv_list(PfbConfig::read('dnsbl/tld_allow_bgtld'));
 $pconfig['pfb_regex_list']	= pfb_b64_text(PfbConfig::read('dnsbl/pfb_regex_list'));
 $pconfig['pfb_noaaaa_list']	= pfb_b64_text(PfbConfig::read('dnsbl/pfb_noaaaa_list'));
-$pconfig['pfb_gp_bypass_list']	= pfb_b64_text(PfbConfig::read('dnsbl/pfb_gp_bypass_list'));
 $pconfig['action']		= PfbConfig::read('dnsbl/action');
 $pconfig['aliaslog']		= PfbConfig::read('dnsbl/aliaslog');
 
@@ -2089,7 +2087,7 @@ if ($_POST) {
 				'top1m_token', 'aliasaddr_in', 'aliasaddr_out', 'aliasports_in', 'aliasports_out') as $pfb_text_field) {
 			$_POST[$pfb_text_field] = pfb_sanitize_text((string) ($_POST[$pfb_text_field] ?? ''));
 		}
-		foreach (array('pfb_regex_list', 'pfb_noaaaa_list', 'pfb_gp_bypass_list', 'whitelist', 'tld_wildcard_exclusion', 'tld_wildcard_blacklist') as $pfb_text_area_field) {
+		foreach (array('pfb_regex_list', 'pfb_noaaaa_list', 'whitelist', 'tld_wildcard_exclusion', 'tld_wildcard_blacklist') as $pfb_text_area_field) {
 			$_POST[$pfb_text_area_field] = pfb_sanitize_text_area((string) ($_POST[$pfb_text_area_field] ?? ''));
 		}
 
@@ -2196,7 +2194,6 @@ if ($_POST) {
 		// Validate customlists
 		foreach (array(
 				'pfb_noaaaa_list'	=> 'domain',
-				'pfb_gp_bypass_list'	=> 'ip',
 				'whitelist'		=> 'domain',
 				'tld_wildcard_exclusion'		=> 'hostname',
 				'tld_wildcard_blacklist'		=> 'tld' ) as $custom_type => $custom_format) {
@@ -2229,12 +2226,6 @@ if ($_POST) {
 									$value[0] = rtrim($value[0], '.');
 									if (empty(pfb_filter($value[0], PFB_FILTER_DOMAIN, 'dnsbl'))) {
 										$input_errors[] = "Customlist {$custom_type}: Invalid Domain name entry: [ " . htmlspecialchars($line) . " ]";
-									}
-									break;
-								case 'ip':
-									// issue #3508: a bare IP or an IPv4/IPv6 CIDR; is_subnet() first so a valid CIDR never logs a pfb_filter() rejection.
-									if (!is_subnet($value[0]) && empty(pfb_filter($value[0], PFB_FILTER_IP, 'dnsbl'))) {
-										$input_errors[] = "Customlist {$custom_type}: Invalid IP or CIDR entry: [ " . htmlspecialchars($line) . " ]";
 									}
 									break;
 								case 'tld':
@@ -2378,7 +2369,6 @@ if ($_POST) {
 			$pfb['dconfig']['pfb_cname']		= pfb_filter($_POST['pfb_cname'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
 			$pfb['dconfig']['pfb_dnsbl_parse_mode']	= $_POST['pfb_dnsbl_parse_mode'];
 			$pfb['dconfig']['pfb_noaaaa']		= pfb_filter($_POST['pfb_noaaaa'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
-			$pfb['dconfig']['pfb_gp']		= pfb_filter($_POST['pfb_gp'], PFB_FILTER_ON_OFF, 'dnsbl')		?: '';
 
 			$pfb['dconfig']['tld_allow_sort']	= pfb_filter($_POST['tld_allow_sort'], PFB_FILTER_ON_OFF, 'dnsbl')	?: '';
 
@@ -2409,7 +2399,6 @@ if ($_POST) {
 
 			// issue #1723: already sanitized by the ingestion prologue above -- plain encode.
 			$pfb['dconfig']['pfb_noaaaa_list']	= base64_encode($_POST['pfb_noaaaa_list'] ?? '');
-			$pfb['dconfig']['pfb_gp_bypass_list']	= base64_encode($_POST['pfb_gp_bypass_list'] ?? '');
 			$pfb['dconfig']['whitelist']		= base64_encode($_POST['whitelist'] ?? '');
 			$pfb['dconfig']['tld_wildcard_exclusion']		= base64_encode($_POST['tld_wildcard_exclusion'] ?? '');
 
@@ -2518,6 +2507,8 @@ $tab_array[]	= array(gettext('DNSBL'),	TRUE,		'/pfblockerng/pfblockerng_dnsbl.ph
 $tab_array[]	= array(gettext('DNSBL Groups'),	FALSE,		'/pfblockerng/pfblockerng_category.php?type=dnsbl');
 $tab_array[]	= array(gettext('DNSBL Category'),	FALSE,		'/pfblockerng/pfblockerng_blacklist.php');
 $tab_array[]	= array(gettext('DNSBL SafeSearch'),	FALSE,		'/pfblockerng/pfblockerng_safesearch.php');
+$tab_array[]	= array(gettext('User Groups'),	FALSE,	'/pfblockerng/pfblockerng_user_groups.php');
+$tab_array[]	= array(gettext('Group Policies'),	FALSE,	'/pfblockerng/pfblockerng_group_policies.php');
 display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
 
@@ -2695,14 +2686,10 @@ $section->addInput(new Form_Checkbox(
 ))->setHelp('Enable the no-AAAA feature. This will block all (IPv6) AAAA DNS requests for the defined domains. '
 		. pfb_list_section_help_note(['no-AAAA List'], TRUE));
 
-$section->addInput(new Form_Checkbox(
-	'pfb_gp',
-	gettext('DNSBL Group Policy'),
-	'Enable',
-	pfb_cfg_toggle_read($pconfig['pfb_gp']) === PfbToggle::On,
-	'on'
-))->setHelp('Enable the Group Policy functionality to allow certain Local LAN IPs to bypass DNSBL. '
-		. pfb_list_section_help_note(['DNSBL Group Policy'], TRUE));
+$section->addInput(new Form_StaticText(
+	gettext('Clients That Bypass DNSBL'),
+	'Put them in a User Group and give it a policy with <strong>Bypass All</strong>, under <a href="/pfblockerng/pfblockerng_group_policies.php">Group Policies</a>.'
+));
 
 $section->addInput(new Form_Select(
 	'pfb_dnsbl_parse_mode',
@@ -2883,7 +2870,6 @@ $section->addInput(new Form_Checkbox(
 	. '<li>A newer command replaces it, or its duration ends.</li>'
 	. '<li>This option is turned off.</li>'
 	. '<li>The <strong>pfb_core</strong> service restarts.</li>'
-	. '<li>For a bypass command: saving the <strong>DNSBL Group Policy</strong> list adds or removes that IP.</li>'
 	. '</ul>'
 	. 'These commands can be incorporated in CRON/Scheduler tasks or run manually as required<br />'
 	. 'All events are logged to <strong>Reports</strong> &gt; <strong>Alerts</strong><br /><br />'
@@ -2902,7 +2888,7 @@ $section->addInput(new Form_Checkbox(
 	. '		<tr><td>Disable DNSBL for duration</td><td><code>pfblockerng dnsbl-control disable seconds</code></td><td>Seconds: 1-3600</td></tr>'
 	. '		<tr><td>Add a Global bypass IP</td><td><code>pfblockerng dnsbl-control addbypass 1.2.3.4</code></td><td></td></tr>'
 	. '		<tr><td>Add a Global bypass IP for duration</td><td><code>pfblockerng dnsbl-control addbypass 1.2.3.4 seconds</code></td><td>Seconds: 1-3600</td></tr>'
-	. '		<tr><td>Remove a Global bypass IP</td><td><code>pfblockerng dnsbl-control removebypass 1.2.3.4</code></td><td></td></tr>'
+	. '		<tr><td>Remove a Global bypass IP</td><td><code>pfblockerng dnsbl-control removebypass 1.2.3.4</code></td><td>Only an IP added by a command. The clients of a Group Policy keep its Bypass All</td></tr>'
 	. '	</tbody>'
 	. '</table>'
 	. '</div>');
@@ -2921,30 +2907,6 @@ $section->addInput(new Form_Checkbox(
 	. '</div>');
 $form->add($section);
 
-
-// DNSBL Group Policy section — placed directly below the main 'DNSBL' section (which
-// holds its pfb_gp enable checkbox) and above the encrypted-DNS sections. The pfb_gp
-// checkbox JS toggles this section's visibility by its 'Python_Group_Policy' id.
-$section = new Form_Section('DNSBL Group Policy', 'Python_Group_Policy', COLLAPSIBLE|SEC_CLOSED);
-$section->addInput(new Form_StaticText(
-	NULL,
-	'Clients in <strong>Bypass IPs</strong> bypass DNSBL.'));
-
-$section->addInput(new Form_Textarea(
-	'pfb_gp_bypass_list',
-	'Bypass IPs',
-	$pconfig['pfb_gp_bypass_list']
-))->removeClass('form-control')
-  ->addClass('row-fluid col-sm-12')
-  ->setAttribute('columns', '90')
-  ->setAttribute('rows', '15')
-  ->setAttribute('wrap', 'off')
-  ->setAttribute('style', 'width: 100%')
-  ->setHelp('Enter the Local LAN IPs or CIDR subnets (IPv4 or IPv6, one per line) that will bypass DNSBL Blocking.<br />'
-		. '<strong>Note:</strong> In rare cases, when a bypassed client and another client ask for the same name at the same moment, '
-		. 'the DNS Resolver sends both of them the result decided for one of them (bypassed or blocked).');
-
-$form->add($section);
 
 // DNS Bypass Prevention: DNS Redirect + DoT/DoQ Block + DoH/DoT/DoQ Blocking.
 // [ ADR-36 ] DNS Redirect section — placed above the DoH/DoT/DoQ Blocking section.
@@ -3574,14 +3536,6 @@ function enable_python_noaaaa() {
 	}
 }
 
-function enable_python_gp() {
-	if ($('#pfb_gp').prop('checked')) {
-		$('#Python_Group_Policy').show();
-	} else {
-		$('#Python_Group_Policy').hide();
-	}
-}
-
 function enable_dnsblip() {
 	if ($('#action').val() != 'Disabled') {
 		disableInput('aliaslog', false);
@@ -3627,11 +3581,6 @@ events.push(function(){
 		enable_python_noaaaa();
 	});
 	enable_python_noaaaa();
-
-	$('#pfb_gp').click(function() {
-		enable_python_gp();
-	});
-	enable_python_gp();
 
 	$('#action').click(function() {
 		enable_dnsblip();

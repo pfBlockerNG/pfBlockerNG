@@ -78,6 +78,7 @@ type pfbSettings struct {
 	pythonControlLegacy         bool
 	regexCap                    bool
 	pythonBlacklist             bool
+	dnsblDisabled               bool // DNSBL Control's disable: no layer blocks, where pythonBlacklist is Baseline's alone
 
 	// The "<x>DB loaded" flags a loader sets and operate() reads. dataDB, zoneDB, whiteDB, regexDB and allowRegexDB
 	// have flags in Python too, but nothing reads them: evaluate_domain's gates come from the snapshot (its own
@@ -130,6 +131,8 @@ type pfbUnbound struct {
 	// held is what control commands set and their running timers (Python: threading.enumerate()): the module's own until Hold
 	// gives it Core's. Set and read under publishMu.
 	held *Held
+	// policiesOf is Options.PoliciesOf.
+	policiesOf func(clients []byte, client netip.Addr) []string
 
 	// statsDir is the folder of the statistics databases (Core's, #4449); maxmindDB the GeoIP country database DNS Reply Logging reads ("": none).
 	statsDir, maxmindDB string
@@ -235,7 +238,7 @@ func initModule(opts Options) (*pfbUnbound, error) {
 // initModuleWith is initModule with the settings and their tables read by settings.
 func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *snapshot, error)) (module *pfbUnbound, err error) {
 	m := &pfbUnbound{regexRuntime: newRegexRuntime(), readFile: os.ReadFile, logDir: opts.LogDir, statsDir: opts.StatsDir,
-		maxmindDB: opts.MaxmindDB, rows: opts.Rows, rowsOnly: opts.RowsOnly, held: &Held{}}
+		maxmindDB: opts.MaxmindDB, rows: opts.Rows, rowsOnly: opts.RowsOnly, held: &Held{}, policiesOf: opts.PoliciesOf}
 	m.redirectStderr() // sys.stderr is py_error.log from here on, as in init_standard
 	defer func() {
 		if err != nil {
@@ -379,6 +382,11 @@ func (m *pfbUnbound) finishSnapshot(s *snapshot, set *pfbSettings, statsWanted b
 	s.groupEpochs = m.dbGroupEpochs(statsWanted, s)
 	s.counts = len(s.dataDB) + len(s.zoneDB)
 	s.regexCount = s.regexDB.len() + s.allowRegexDB.len() + s.userRegexDB.len() + s.userAllowRegexDB.len()
+	s.useSettings(set)
+}
+
+// useSettings takes the TLD Allow roots and the PSL policies of the settings.
+func (s *snapshot) useSettings(set *pfbSettings) {
 	s.tldAllowRoots = selectedTldRoots(set.tldAllowList)
 	s.hasTldAllowRoots = true
 	s.pslIncludePrivate = set.pslIncludePrivate
@@ -386,6 +394,9 @@ func (m *pfbUnbound) finishSnapshot(s *snapshot, set *pfbSettings, statsWanted b
 	s.pslFeedPrivatePolicy = set.pslFeedPrivatePolicy
 	s.pslFeedIcannPolicy = set.pslFeedIcannPolicy
 }
+
+// blocking has DNSBL block, or not.
+func (p *pfbSettings) blocking(on bool) { p.pythonBlacklist, p.dnsblDisabled = on, !on }
 
 func isUnknown(x string) string {
 	if x == "" {
@@ -424,18 +435,58 @@ func isFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// safesearchEntry looks up, and memoizes on the Decision, the SafeSearch entry for a name: the matched entry, or
+// queryLayer is one DNS Policy Layer of a query: the snapshot it decides by, what the policies before it turned off, and the start of its
+// keys in the decision cache, which names every policy up to it. Clients with the same policies share verdicts and no others do.
+type queryLayer struct {
+	snap *snapshot
+	off  Features
+	key  string
+}
+
+// layersOf are the layers that decide for the query's client: its policies in order, then Baseline; one that bypasses all ends them, and
+// bypassed is its ID. A client on the bypass list has none.
+func (m *pfbUnbound) layersOf(snap *snapshot, qstate *moduleQstate) (layers []queryLayer, bypassed string) {
+	if gpBypassed(snap, qstate) {
+		return nil, ""
+	}
+	var key string
+	var off Features
+	if addr, err := netip.ParseAddr(qstate.clientIP); err == nil && len(snap.layers) > 0 && m.policiesOf != nil {
+		for _, id := range m.policiesOf(snap.clients, addr) {
+			l, found := snap.layers[id] // a policy that an Update gave no layer does not apply; Baseline is none
+			switch {
+			case !found:
+			case l == nil:
+				return layers, id
+			default:
+				key += id + "\x00"
+				layers = append(layers, queryLayer{l, off, key})
+				off |= l.off
+			}
+		}
+	}
+	if key != "" {
+		key += "\x00" // not the last policy's key
+	}
+	return append(layers, queryLayer{snap, off, key}), ""
+}
+
+// safesearchEntry looks up, and memoizes on the Decision, the SafeSearch entry for a name in a layer: the matched entry, or
 // false for no match. The verdict lives on the name's Decision (safesearch axis): UNSET = not yet evaluated, an entry
 // = rewrite, nil = no match. The pre-resolution (NEW) and post-resolution (MODDONE) passes share it.
-func (m *pfbUnbound) safesearchEntry(snap *snapshot, qNameOriginal string) (safeSearchEntry, bool) {
-	dec := decisionFor(m.decisionDB, qNameOriginal, snap.gen)
+func (m *pfbUnbound) safesearchEntry(l *queryLayer, qNameOriginal string) (safeSearchEntry, bool) {
+	snap := l.snap
+	if !snap.settings.safeSearchDB {
+		return safeSearchEntry{}, false
+	}
+	dec := decisionFor(m.decisionDB, l.key+qNameOriginal, snap.gen)
 	if dec.getSafesearch() == UNSET {
 		entry, found := snap.safeSearchDB[qNameOriginal]
 		// Validate 'www.' Domains
 		if !found && !strings.HasPrefix(qNameOriginal, "www.") {
 			entry, found = snap.safeSearchDB["www."+qNameOriginal]
 		}
-		if found {
+		if found && l.off&map[string]Features{"safesearch": FeatureSafeSearch, "youtube": FeatureYouTube, "doh": FeatureDoH}[entry.list] == 0 {
 			dec.setSafesearch(entry)
 		} else {
 			dec.setSafesearch(nil)
@@ -768,8 +819,8 @@ func ssAnswerHasAddress(qstate *moduleQstate) bool {
 //     address, the target's own reply stands (issue #4688) and normal processing logs and finishes it.
 //
 // Runs only for A/AAAA queries. Returns true if it took over the query (the caller must return true), false to let
-// normal processing continue. snap is the query's own snapshot, which Group Policy is read from.
-func safesearchCnameRedirect(snap *snapshot, id int, qstate *moduleQstate, qType uint16, isSafeSearch safeSearchEntry) bool {
+// normal processing continue.
+func safesearchCnameRedirect(id int, qstate *moduleQstate, qType uint16, isSafeSearch safeSearchEntry) bool {
 	target := isSafeSearch.aaaa
 	if target == "" || (qType != RR_TYPE_A && qType != RR_TYPE_AAAA) {
 		return false
@@ -785,11 +836,6 @@ func safesearchCnameRedirect(snap *snapshot, id int, qstate *moduleQstate, qType
 		// bogus -> SERVFAIL (issue #149).
 		qstate.returnMsg.rep.security = secStatusInsecure
 		invalidateQueryInCache(qstate, qstate.qinfo)
-		// A bypassed client's answer stays out of the shared cache (issue #3508).
-		if gpBypassed(snap, qstate) {
-			qstate.extState[id] = MODULE_FINISHED
-			return true
-		}
 		qstate.noCacheStore = 0
 		if !storeQueryInCache(qstate, qstate.qinfo, qstate.returnMsg.rep, 0) {
 			// A cache-store failure must not SERVFAIL an already-built, already-validated answer -- log it and
@@ -822,322 +868,342 @@ func safesearchCnameRedirect(snap *snapshot, id int, qstate *moduleQstate, qType
 }
 
 // operate is the module's query callback. A query's matcher snapshot is Loaded once, on its first event, into
-// qstate.snap and every later event (MODDONE, the CNAME pass) reuses it; Python re-reads the module's _snapshot per
-// event, the owner's 2026-11-09 rule makes one query one generation. Every reader below (noAAAA, SafeSearch, Group
-// Policy, evaluate_domain, the settings) reads that snapshot, never a field of m a swap could change.
+// qstate.snap, with the layers that apply to its client, and every later event (MODDONE, the CNAME pass) reuses both; Python
+// re-reads the module's _snapshot per event, the owner's 2026-11-09 rule makes one query one generation. Every reader below (noAAAA,
+// SafeSearch, Group Policy, evaluate_domain, the settings) reads that snapshot, never a field of m a swap could change.
+//
+// The layers are evaluated in order, Baseline last, and the first that decides ends it (issue #1617): evaluateLayer.
 func (m *pfbUnbound) operate(id int, event int, qstate *moduleQstate, qdata any) bool {
-	qstateValid := false
-	var qType uint16
-	qNameOriginal := ""
-	qIP := ""
-	var snap *snapshot
-	var settings *pfbSettings
-	if qstate != nil {
-		qstateValid = true
-		qType = qstate.qinfo.qtype
-		qNameOriginal = pysem.Lower(getQNameQstate(qstate))
-		qIP = getQIp(qstate)
-		if qstate.snap == nil {
-			qstate.snap = m.snapshot.Load()
-		}
-		snap = qstate.snap
-		settings = snap.settings
-	} else {
-		pyStderr("[pfBlockerNG] qstate is not None and qstate.qinfo.qtype is not None")
-	}
-
-	if event == MODULE_EVENT_NEW || event == MODULE_EVENT_PASS {
-		// no AAAA validation. The verdict is memoized on the name's Decision (noaaaa axis): UNSET = not yet evaluated,
-		// true = block, false = allow.
-		if qstateValid && qType == RR_TYPE_AAAA && settings.noAAAADB {
-			dec := decisionFor(m.decisionDB, qNameOriginal, snap.gen)
-			if dec.getNoaaaa() == UNSET {
-				dec.setNoaaaa(evaluateNoaaaa(qNameOriginal, snap.noAAAADB))
-			}
-
-			// Create FQDN Reply Message (AAAA -> A)
-			if blocked, _ := dec.getNoaaaa().(bool); blocked {
-				msg := newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_A, RR_CLASS_IN, PKT_QR|PKT_RA)
-				// issue #3224: empty answer -> RFC 2308 Type-2 NODATA (SOA in AUTHORITY).
-				msg.authority = append(msg.authority, fmt.Sprintf("%s. 3600 IN SOA %s", qNameOriginal, DNSBL_NODATA_SOA_RDATA))
-				if !msg.setReturnMsg(qstate) {
-					qstate.extState[id] = MODULE_ERROR
-					return true
-				}
-
-				qstate.returnRcode = RCODE_NOERROR
-				qstate.returnMsg.rep.security = secStatusIndeterminate
-				qstate.extState[id] = MODULE_FINISHED
-				return true
-			}
-		}
-
-		// SafeSearch Redirection validation
-		if qstateValid && settings.safeSearchDB {
-			if isSafeSearch, found := m.safesearchEntry(snap, qNameOriginal); found {
-				ssFound := false
-				var msg *DNSMessage
-				switch {
-				case isSafeSearch.a == "nxdomain":
-					qstate.returnRcode = RCODE_NXDOMAIN
-					qstate.extState[id] = MODULE_FINISHED
-					return true
-
-				// Every CNAME redirect row is deferred to the post-resolution MODDONE pass: Unbound
-				// will not chase a CNAME handed to it here (issue #149 / unbound #976).
-				case isSafeSearch.a == "cname":
-
-				default:
-					if qType == RR_TYPE_A && isSafeSearch.a != "" {
-						msg = newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_A, RR_CLASS_IN, PKT_QR|PKT_RA)
-						msg.answer = append(msg.answer, fmt.Sprintf("%s 300 IN %s %s", qstate.qinfo.qnameStr, "A", isSafeSearch.a))
-						ssFound = true
-					} else if qType == RR_TYPE_AAAA && isSafeSearch.aaaa == "" {
-						// A row without IPv6 answers AAAA with NODATA (issue #4679): no address, not the real one.
-						msg = newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_AAAA, RR_CLASS_IN, PKT_QR|PKT_RA)
-						msg.authority = append(msg.authority, fmt.Sprintf("%s. 3600 IN SOA %s", qNameOriginal, DNSBL_NODATA_SOA_RDATA))
-						ssFound = true
-					} else if qType == RR_TYPE_AAAA && isSafeSearch.aaaa != "" {
-						msg = newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_AAAA, RR_CLASS_IN, PKT_QR|PKT_RA)
-						msg.answer = append(msg.answer, fmt.Sprintf("%s 300 IN %s %s", qstate.qinfo.qnameStr, "AAAA", isSafeSearch.aaaa))
-						ssFound = true
-					}
-				}
-
-				if ssFound {
-					if !msg.setReturnMsg(qstate) {
-						qstate.extState[id] = MODULE_ERROR
-						return true
-					}
-
-					qstate.returnRcode = RCODE_NOERROR
-					qstate.returnMsg.rep.security = secStatusIndeterminate
-					qstate.extState[id] = MODULE_FINISHED
-					return true
-				}
-			}
-		}
-
-		// Python_control - Receive TXT commands from pfSense local IP
-		// PFBL-03: DEPRECATED legacy DNS-TXT control transport. Inert unless the operator explicitly opts back in via
-		// python_control_legacy; DNSBL control is CLI-driven over the local privileged command file. This whole branch is
-		// deprecated and will be removed in a future release.
-		if settings.pythonControlLegacy && qstateValid && qType == RR_TYPE_TXT && strings.HasPrefix(qNameOriginal, "python_control.") {
-			// PFBL-03: accept the loopback address over either family (the old check was IPv4-only).
-			if settings.pythonControl && (qIP == "127.0.0.1" || qIP == "::1" || qIP == "::ffff:127.0.0.1") {
-				controlCommand := strings.Split(qNameOriginal, ".")
-				// PFBL-03: route to the SINGLE shared handler (also used by the local privileged command channel) -- one
-				// implementation of the grammar.
-				controlRcd, controlMsg := m.pfbApplyControlCommand(controlCommand)
-
-				qReply := "python_control"
-				if !controlRcd {
-					if controlMsg == "" {
-						controlMsg = fmt.Sprintf("Python_control: Command not authorized! [ %s ]", qNameOriginal)
-					}
-					qReply = "python_control_fail"
-				}
-
-				txtMsg := newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_TXT, RR_CLASS_IN, PKT_QR|PKT_RA)
-				txtMsg.answer = append(txtMsg.answer, fmt.Sprintf("%s. 0 IN TXT \"%s\"", qReply, controlMsg))
-
-				if !txtMsg.setReturnMsg(qstate) {
-					qstate.extState[id] = MODULE_ERROR
-					return true
-				}
-
-				qstate.returnRcode = RCODE_NOERROR
-				qstate.returnMsg.rep.security = secStatusIndeterminate
-				qstate.extState[id] = MODULE_FINISHED
-				return true
-			}
+	q := &layerQuery{qstate: qstate, id: id, event: event, qType: qstate.qinfo.qtype, name: pysem.Lower(getQNameQstate(qstate)), client: getQIp(qstate)}
+	if qstate.snap == nil {
+		qstate.snap = m.snapshot.Load()
+		var bypassed string
+		if qstate.layers, bypassed = m.layersOf(qstate.snap, qstate); bypassed != "" {
+			qstate.by = decidedBy{bypassed, "bypass", ""}
 		}
 	}
-
-	// DNSBL Validation, for every query type: a blocked name asked for a non-address type gets NODATA, or NXDOMAIN in
-	// the NXDOMAIN modes. DS and DNSKEY of a name only an exact-match entry lists go to Unbound (issue #4606).
-	if qstateValid && settings.pythonBlacklist {
-		// Group Policy - Bypass DNSBL Validation
-		bypassDnsbl := gpBypassed(snap, qstate)
-
-		// A bypassed answer stays out of the shared cache, so it never reaches another client (issue #3508).
-		if bypassDnsbl {
-			qstate.noCacheStore = 1
-		}
-
-		// Create list of Domain/CNAMES to be evaluated
-		var validate []string
-
-		// Not evaluated, nor the CNAMES of its answer: a bypassed client's query, an 'in-addr.arpa' name, and DS or DNSKEY
-		// of a name only an exact-match entry lists.
-		skip := bypassDnsbl || strings.HasSuffix(qNameOriginal, ".in-addr.arpa") ||
-			(qType == RR_TYPE_DS || qType == RR_TYPE_DNSKEY) && m.onlyExactEntryBlocks(qNameOriginal, getTld(qstate), snap)
-		if !skip {
-			validate = append(validate, qNameOriginal)
-
-			// DNSBL CNAME Validation
-			if settings.pythonCname && qstate.returnMsg != nil {
-				r := qstate.returnMsg.rep
-				if r.anNumrrsets > 1 {
-					for i := range r.anNumrrsets {
-						rr := r.rrsets[i]
-
-						if rr.rk.typeStr != "CNAME" {
-							continue
-						}
-
-						for j := range rr.entry.data.count {
-							// #714 FIX #3: compare the is_unknown() sentinel BEFORE lowering it: convert_other returns the
-							// literal "Unknown" on a decode failure, which lowered never equals it.
-							domain := convertOther(rr.entry.data.rrData[j])
-							if domain != "Unknown" {
-								validate = append(validate, pysem.Lower(domain))
-							}
-						}
-					}
-				}
-			}
-		}
-
-		isCNAME := false
-		for valCounter, qName := range validate {
-			if valCounter > 0 {
-				isCNAME = true
-			}
-
-			// One coherent verdict per name in decisionDB: a block, OR an allow ("let Unbound resolve it" / whitelisted),
-			// both memoized. issue #1074: a foreign-generation memo is stale, so the stamp, not mere presence, decides
-			// validity.
-			var memo any = UNSET
-			if dec, ok := m.decisionDB.get(qName); ok && dec.snapGen == snap.gen {
-				memo = dec.getDnsbl()
-			}
-			var dnsbl *dnsblDecision
-			if memo == UNSET {
-				// The original query's TLD comes from qstate; a CNAME target has its own TLD, so derive it from the target
-				// being evaluated.
-				var tld string
-				if isCNAME {
-					tld = getTldFromName(qName)
-				} else {
-					tld = getTld(qstate)
-				}
-				dnsbl = evaluateDomain(qName, qNameOriginal, tld, isCNAME, m.evaluateCfg(snap), snap.containers())
-
-				// A block found via a CNAME chain is recorded against the ORIGINAL queried name, so a later query for it
-				// short-circuits on this entry.
-				if dnsbl.isFound && !dnsbl.inWhitelist && isCNAME {
-					qName = qNameOriginal
-				}
-
-				// Memoize the verdict on the name's Decision (block OR allow), stamped with this query's generation.
-				// Bug #3775 is not reproduced: the allow of a CNAME chain whose original name is whitelisted is the
-				// chain's verdict, not the target's own, so it is not memoized under the target's name (a direct query for
-				// the target would resolve for every client); the cost is evaluating that target again.
-				if !(isCNAME && dnsbl.inWhitelist) {
-					decisionFor(m.decisionDB, qName, snap.gen).setDnsbl(dnsbl)
-				}
-
-				// ADR-08: a Confusable-mode ALERT (suspicious/flagged, or malicious with block disabled) does NOT block but is
-				// surfaced once, here, on the fresh evaluation, in the same dnsbl.log shape as a block; a repeat query reuses the
-				// cached decision and is not re-logged (issue #1349: block and alert stay exclusive after cache retirement).
-				if dnsbl.idnAlert != nil && !(dnsbl.isFound && !dnsbl.inWhitelist) {
-					listenerIP, listenerInterface := getQListener(qstate, nil)
-					m.logIdnAlert(qName, qIP, *dnsbl.idnAlert, getQType(qstate, nil), getQTransport(qstate, nil), listenerIP, listenerInterface)
-				}
-			} else {
-				dnsbl = memo.(*dnsblDecision)
-				if isCNAME && dnsbl.isFound && (!dnsbl.inWhitelist || lockedDomain(qNameOriginal, snap.lockDB)) {
-					// Memo hit on the CNAME *target*: re-evaluate in the original QNAME's CNAME-chain context so the
-					// original's whitelist (issue #3222) and temporary lock (issue #1508) still apply, then answer in the
-					// original's bailiwick only if that context is still a block.
-					dnsbl = evaluateDomain(qName, qNameOriginal, getTldFromName(qName), true, m.evaluateCfg(snap), snap.containers())
-					if dnsbl.isFound && !dnsbl.inWhitelist {
-						qName = qNameOriginal
-						decisionFor(m.decisionDB, qNameOriginal, snap.gen).setDnsbl(dnsbl)
-					}
-				}
-			}
-
-			// Block iff found and not whitelisted; an allow decision falls through to the resolver (the WAIT_MODULE below).
-			if dnsbl.isFound && !dnsbl.inWhitelist {
-				// issue #31: NXDOMAIN block shape ("3" logged / "4" silent): a bare NXDOMAIN rcode with NO answer records,
-				// uncached for the same #43 reasons as the VIP/null path below; still attributed and logged (get_details_dnsbl
-				// drops the row for log type 4).
-				if dnsbl.nxdomain {
-					m.getDetailsDnsbl("dnsbl", nil, qstate, &logKwargs{pfbAddr: &qIP}, dnsbl, snap.groupEpochs[[2]string{dnsbl.groupOwner, dnsbl.groupOrigin}])
-					qstate.returnRcode = RCODE_NXDOMAIN
-					qstate.noCacheStore = 1
-					qstate.extState[id] = MODULE_FINISHED
-					return true
-				}
-
-				// Create FQDN Reply Message
-				msg := newDNSMessage(qstate.qinfo.qnameStr, qType, RR_CLASS_IN, PKT_QR|PKT_RA)
-
-				if dnsbl.logType != "5" && dnsbl.logType != "6" {
-					if qType == RR_TYPE_A || qType == RR_TYPE_ANY {
-						msg.answer = append(msg.answer, fmt.Sprintf("%s. 3600 IN A 0.0.0.0", qName))
-					}
-					if qType == RR_TYPE_AAAA || qType == RR_TYPE_ANY {
-						msg.answer = append(msg.answer, fmt.Sprintf("%s. 3600 IN AAAA ::", qName))
-					}
-				}
-				// issue #3222: empty answer -> RFC 2308 Type-2 NODATA (SOA in AUTHORITY).
-				if len(msg.answer) == 0 {
-					msg.authority = append(msg.authority, fmt.Sprintf("%s. 3600 IN SOA %s", qName, DNSBL_NODATA_SOA_RDATA))
-				}
-
-				if !msg.setReturnMsg(qstate) {
-					qstate.extState[id] = MODULE_ERROR
-					return true
-				}
-
-				// Log entry.
-				m.getDetailsDnsbl("dnsbl", nil, qstate, &logKwargs{pfbAddr: &qIP}, dnsbl, snap.groupEpochs[[2]string{dnsbl.groupOwner, dnsbl.groupOrigin}])
-
-				qstate.returnRcode = RCODE_NOERROR
-				qstate.returnMsg.rep.security = secStatusIndeterminate
-				// Do not store the synthetic block reply in Unbound's C message cache (#43): a cached block is served ahead
-				// of this module, so repeat queries would skip operate() and the feed-attributed logger, and a name removed
-				// from a list would keep blocking until the TTL.
-				qstate.noCacheStore = 1
-				qstate.extState[id] = MODULE_FINISHED
-				return true
-			}
-		}
-	}
-
-	if event == MODULE_EVENT_NEW || event == MODULE_EVENT_PASS {
-		qstate.extState[id] = MODULE_WAIT_MODULE
+	if q.unresolved() && m.legacyControl(q) {
 		return true
 	}
-
-	if event == MODULE_EVENT_MODDONE {
-		// SafeSearch CNAME redirect (every CNAME row). Handled here, post-resolution: the first pass plants the
-		// synthetic CNAME and asks for a restart, and pfB-DNS answers that restart by asking Unbound for the target itself
-		// (Frontend.chaseCname; the cache store is a no-op there). The first pass (plant + restart) and the second pass
-		// (fix DNSSEC + finish) are distinguished inside safesearchCnameRedirect by the resolved answer.
-		if qstateValid && settings.safeSearchDB {
-			if isSafeSearch, found := m.safesearchEntry(snap, qNameOriginal); found && isSafeSearch.a == "cname" {
-				if safesearchCnameRedirect(snap, id, qstate, qType, isSafeSearch) {
-					return true
-				}
-			}
+	if len(qstate.layers) == 0 {
+		// A bypassed answer stays out of the shared cache, so it never reaches another client (issue #3508).
+		qstate.noCacheStore = 1
+	}
+	for i := range qstate.layers {
+		answered, decided := m.evaluateLayer(q, &qstate.layers[i])
+		if answered {
+			return true
 		}
+		if decided {
+			break
+		}
+	}
 
-		// Log entry
-		if qstateValid && qstate.returnMsg != nil {
-			m.getDetailsReply("reply", nil, qstate, qstate.returnMsg.rep, &logKwargs{pfbAddr: &qIP})
+	switch {
+	case q.unresolved():
+		qstate.extState[id] = MODULE_WAIT_MODULE
+	case event == MODULE_EVENT_MODDONE:
+		if qstate.returnMsg != nil {
+			m.getDetailsReply("reply", nil, qstate, qstate.returnMsg.rep, &logKwargs{pfbAddr: &q.client})
 		} else {
 			m.getDetailsReply("reply", nil, qstate, nil, nil)
 		}
-
+		qstate.logged = true
 		qstate.extState[id] = MODULE_FINISHED
-		return true
+	default:
+		logErr("[pfBlockerNG]: BAD event")
+		qstate.extState[id] = MODULE_ERROR
+	}
+	return true
+}
+
+// layerQuery is one event of a query on its way through the layers.
+type layerQuery struct {
+	qstate       *moduleQstate
+	id, event    int
+	qType        uint16
+	name, client string
+	settled      map[string]bool // the CNAME targets a policy permitted: no layer after it judges them
+}
+
+// unresolved is whether Unbound has not been asked yet.
+func (q *layerQuery) unresolved() bool {
+	return q.event == MODULE_EVENT_NEW || q.event == MODULE_EVENT_PASS
+}
+
+// answer ends the query with msg.
+func (q *layerQuery) answer(msg *DNSMessage) {
+	if !msg.setReturnMsg(q.qstate) {
+		q.qstate.extState[q.id] = MODULE_ERROR
+		return
+	}
+	q.qstate.returnRcode = RCODE_NOERROR
+	q.qstate.returnMsg.rep.security = secStatusIndeterminate
+	q.qstate.extState[q.id] = MODULE_FINISHED
+}
+
+// refuse ends the query with a bare NXDOMAIN.
+func (q *layerQuery) refuse() {
+	q.qstate.returnRcode = RCODE_NXDOMAIN
+	q.qstate.extState[q.id] = MODULE_FINISHED
+}
+
+// noData gives msg the SOA that an empty answer has: RFC 2308 Type-2 NODATA (issue #3224).
+func noData(msg *DNSMessage, name string) *DNSMessage {
+	msg.authority = append(msg.authority, fmt.Sprintf("%s. 3600 IN SOA %s", name, DNSBL_NODATA_SOA_RDATA))
+	return msg
+}
+
+// decided records that a policy's layer ended the evaluation, for the reply's log row.
+func (q *layerQuery) decided(l *queryLayer, action, rule string) {
+	if l.snap.policyID != "" {
+		q.qstate.by = decidedBy{l.snap.policyID, action, rule}
+	}
+}
+
+// evaluateLayer evaluates one layer: noAAAA, then a block that stands, then SafeSearch, then, in a policy, a Permit. answered is
+// whether the query is over with it, decided whether the layers after it are not asked: a layer in which nothing matches is neither.
+// The names asked while Unbound resolves are judged again with its answer, so a decision must come out the same both times.
+func (m *pfbUnbound) evaluateLayer(q *layerQuery, l *queryLayer) (answered, decided bool) {
+	snap, qstate := l.snap, q.qstate
+	// The verdict is memoized on the name's Decision (noaaaa axis): UNSET = not yet evaluated, true = block, false = allow.
+	if q.unresolved() && q.qType == RR_TYPE_AAAA && snap.settings.noAAAADB && l.off&FeatureNoAAAA == 0 {
+		dec := decisionFor(m.decisionDB, l.key+q.name, snap.gen)
+		if dec.getNoaaaa() == UNSET {
+			dec.setNoaaaa(evaluateNoaaaa(q.name, snap.noAAAADB))
+		}
+		if blocked, _ := dec.getNoaaaa().(bool); blocked {
+			qstate.noAAAA = true
+			q.decided(l, "noaaaa", q.name)
+			q.answer(noData(newDNSMessage(qstate.qinfo.qnameStr, RR_TYPE_A, RR_CLASS_IN, PKT_QR|PKT_RA), q.name))
+			return true, true
+		}
 	}
 
-	logErr("[pfBlockerNG]: BAD event")
-	qstate.extState[id] = MODULE_ERROR
+	permit, blocked := m.evaluateNames(q, l)
+	if blocked {
+		return true, true
+	}
+
+	if entry, found := m.safesearchEntry(l, q.name); found {
+		address := q.qType == RR_TYPE_A || q.qType == RR_TYPE_AAAA
+		switch {
+		case entry.a == "nxdomain":
+			q.decided(l, "safesearch", q.name)
+			q.refuse()
+			return true, true
+
+		// Every CNAME redirect row is deferred to the post-resolution MODDONE pass: Unbound will not chase a CNAME handed to it
+		// before (issue #149 / unbound #976). There the first pass plants the synthetic CNAME and asks for a restart, and pfB-DNS
+		// answers that restart by asking Unbound for the target itself (Frontend.chaseCname; the cache store is a no-op there).
+		// The first pass (plant + restart) and the second pass (fix DNSSEC + finish) are distinguished inside
+		// safesearchCnameRedirect by the resolved answer.
+		case entry.a == "cname":
+			if address && entry.aaaa != "" {
+				q.decided(l, "safesearch", q.name)
+				return q.event == MODULE_EVENT_MODDONE && safesearchCnameRedirect(q.id, qstate, q.qType, entry), true
+			}
+
+		case q.unresolved() && address:
+			msg := newDNSMessage(qstate.qinfo.qnameStr, q.qType, RR_CLASS_IN, PKT_QR|PKT_RA)
+			switch rewrite := map[uint16]string{RR_TYPE_A: entry.a, RR_TYPE_AAAA: entry.aaaa}[q.qType]; {
+			case rewrite != "":
+				msg.answer = append(msg.answer, fmt.Sprintf("%s 300 IN %s %s", qstate.qinfo.qnameStr, map[uint16]string{RR_TYPE_A: "A", RR_TYPE_AAAA: "AAAA"}[q.qType], rewrite))
+			case q.qType == RR_TYPE_AAAA:
+				noData(msg, q.name) // a row without IPv6 answers AAAA with NODATA (issue #4679): no address, not the real one
+			default:
+				msg = nil
+			}
+			if msg != nil {
+				q.decided(l, "safesearch", q.name)
+				q.answer(msg)
+				return true, true
+			}
+		}
+	}
+
+	if permit != "" {
+		q.decided(l, "permit", permit)
+		return false, true
+	}
+	return false, false
+}
+
+// legacyControl is Python_control: TXT commands from pfSense's local IP; whether it answered the query.
+// PFBL-03: DEPRECATED legacy DNS-TXT control transport. Inert unless the operator explicitly opts back in via
+// python_control_legacy; DNSBL control is CLI-driven over the local privileged command file. This whole branch is
+// deprecated and will be removed in a future release.
+func (m *pfbUnbound) legacyControl(q *layerQuery) bool {
+	settings := q.qstate.snap.settings
+	// PFBL-03: accept the loopback address over either family (the old check was IPv4-only).
+	if !settings.pythonControlLegacy || !settings.pythonControl || q.qType != RR_TYPE_TXT || !strings.HasPrefix(q.name, "python_control.") ||
+		!slices.Contains([]string{"127.0.0.1", "::1", "::ffff:127.0.0.1"}, q.client) {
+		return false
+	}
+	// PFBL-03: route to the SINGLE shared handler (also used by the local privileged command channel) -- one
+	// implementation of the grammar.
+	controlRcd, controlMsg := m.pfbApplyControlCommand(strings.Split(q.name, "."))
+	qReply := "python_control"
+	if !controlRcd {
+		if controlMsg == "" {
+			controlMsg = fmt.Sprintf("Python_control: Command not authorized! [ %s ]", q.name)
+		}
+		qReply = "python_control_fail"
+	}
+	txtMsg := newDNSMessage(q.qstate.qinfo.qnameStr, RR_TYPE_TXT, RR_CLASS_IN, PKT_QR|PKT_RA)
+	txtMsg.answer = append(txtMsg.answer, fmt.Sprintf("%s. 0 IN TXT \"%s\"", qReply, controlMsg))
+	q.answer(txtMsg)
 	return true
+}
+
+// evaluateNames is DNSBL Validation in one layer, for every query type, of the name asked and, where the layer's CNAME Validation is on,
+// of the CNAME targets of its answer: a blocked name asked for a non-address type gets NODATA, or NXDOMAIN in the NXDOMAIN modes.
+// blocked is whether one is, and the query answered with that; permit is the rule of a policy that permits the name asked.
+func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer) (permit string, blocked bool) {
+	snap, qstate, qNameOriginal := l.snap, q.qstate, q.name
+	blocks := snap.settings.pythonBlacklist
+	if snap.policyID != "" {
+		blocks = !qstate.snap.settings.dnsblDisabled
+	} else if !blocks {
+		return "", false
+	}
+	// Not evaluated, nor the CNAMES of its answer: an 'in-addr.arpa' name, and DS or DNSKEY of a name only an exact-match entry
+	// lists: those go to Unbound (issue #4606).
+	if strings.HasSuffix(qNameOriginal, ".in-addr.arpa") ||
+		(q.qType == RR_TYPE_DS || q.qType == RR_TYPE_DNSKEY) && m.onlyExactEntryBlocks(qNameOriginal, getTld(qstate), l) {
+		return "", false
+	}
+	cfg := m.evaluateCfg(snap).turnOff(l.off)
+
+	// Create list of Domain/CNAMES to be evaluated
+	validate := []string{qNameOriginal}
+	if snap.settings.pythonCname && l.off&FeatureCNAME == 0 && qstate.returnMsg != nil {
+		if r := qstate.returnMsg.rep; r.anNumrrsets > 1 {
+			for i := range r.anNumrrsets {
+				rr := r.rrsets[i]
+				if rr.rk.typeStr != "CNAME" {
+					continue
+				}
+				for j := range rr.entry.data.count {
+					// #714 FIX #3: compare the is_unknown() sentinel BEFORE lowering it: convert_other returns the
+					// literal "Unknown" on a decode failure, which lowered never equals it.
+					if domain := convertOther(rr.entry.data.rrData[j]); domain != "Unknown" && !q.settled[pysem.Lower(domain)] {
+						validate = append(validate, pysem.Lower(domain))
+					}
+				}
+			}
+		}
+	}
+
+	var settled []string
+	for valCounter, qName := range validate {
+		isCNAME := valCounter > 0
+
+		// One coherent verdict per name in decisionDB: a block, OR an allow ("let Unbound resolve it" / whitelisted),
+		// both memoized. issue #1074: a foreign-generation memo is stale, so the stamp, not mere presence, decides
+		// validity.
+		var memo any = UNSET
+		if dec, ok := m.decisionDB.get(l.key + qName); ok && dec.snapGen == snap.gen {
+			memo = dec.getDnsbl()
+		}
+		target := qName
+		var dnsbl *dnsblDecision
+		if memo == UNSET {
+			// The original query's TLD comes from qstate; a CNAME target has its own TLD, so derive it from the target
+			// being evaluated.
+			var tld string
+			if isCNAME {
+				tld = getTldFromName(qName)
+			} else {
+				tld = getTld(qstate)
+			}
+			dnsbl = evaluateDomain(qName, qNameOriginal, tld, isCNAME, cfg, snap.containers())
+
+			// A block found via a CNAME chain is recorded against the ORIGINAL queried name, so a later query for it
+			// short-circuits on this entry.
+			if dnsbl.isFound && !dnsbl.inWhitelist && isCNAME {
+				qName = qNameOriginal
+			}
+
+			// Memoize the verdict on the name's Decision (block OR allow), stamped with this query's generation.
+			// Bug #3775 is not reproduced: the allow of a CNAME chain whose original name is whitelisted is the
+			// chain's verdict, not the target's own, so it is not memoized under the target's name (a direct query for
+			// the target would resolve for every client); the cost is evaluating that target again.
+			if !(isCNAME && dnsbl.inWhitelist) {
+				decisionFor(m.decisionDB, l.key+qName, snap.gen).setDnsbl(dnsbl)
+			}
+
+			// ADR-08: a Confusable-mode ALERT (suspicious/flagged, or malicious with block disabled) does NOT block but is
+			// surfaced once, here, on the fresh evaluation, in the same dnsbl.log shape as a block; a repeat query reuses the
+			// cached decision and is not re-logged (issue #1349: block and alert stay exclusive after cache retirement).
+			if dnsbl.idnAlert != nil && !(dnsbl.isFound && !dnsbl.inWhitelist) {
+				listenerIP, listenerInterface := getQListener(qstate, nil)
+				m.logIdnAlert(qName, q.client, *dnsbl.idnAlert, getQType(qstate, nil), getQTransport(qstate, nil), listenerIP, listenerInterface)
+			}
+		} else {
+			dnsbl = memo.(*dnsblDecision)
+			if isCNAME && dnsbl.isFound && (!dnsbl.inWhitelist || lockedDomain(qNameOriginal, snap.lockDB)) {
+				// Memo hit on the CNAME *target*: re-evaluate in the original QNAME's CNAME-chain context so the
+				// original's whitelist (issue #3222) and temporary lock (issue #1508) still apply, then answer in the
+				// original's bailiwick only if that context is still a block.
+				dnsbl = evaluateDomain(qName, qNameOriginal, getTldFromName(qName), true, cfg, snap.containers())
+				if dnsbl.isFound && !dnsbl.inWhitelist {
+					qName = qNameOriginal
+					decisionFor(m.decisionDB, l.key+qNameOriginal, snap.gen).setDnsbl(dnsbl)
+				}
+			}
+		}
+
+		// Block iff found and not whitelisted; an allow decision falls through to the resolver.
+		if blocks && dnsbl.isFound && !dnsbl.inWhitelist {
+			m.block(q, qName, dnsbl)
+			return "", true
+		}
+		switch {
+		case dnsbl.permit == "":
+		case isCNAME:
+			settled = append(settled, target)
+		default:
+			permit = dnsbl.permit
+		}
+	}
+	for _, target := range settled {
+		if q.settled == nil {
+			q.settled = map[string]bool{}
+		}
+		q.settled[target] = true
+	}
+	return permit, false
+}
+
+// block answers the query with the block dnsbl of name, and logs it.
+func (m *pfbUnbound) block(q *layerQuery, name string, dnsbl *dnsblDecision) {
+	qstate := q.qstate
+	qstate.by = decidedBy{} // what decided before the aliases were known; the block has its own log
+	// Do not store the synthetic block reply in Unbound's C message cache (#43): a cached block is served ahead
+	// of this module, so repeat queries would skip operate() and the feed-attributed logger, and a name removed
+	// from a list would keep blocking until the TTL.
+	qstate.noCacheStore = 1
+	// issue #31: NXDOMAIN block shape ("3" logged / "4" silent): a bare NXDOMAIN rcode with NO answer records; still attributed and
+	// logged (get_details_dnsbl drops the row for log type 4).
+	if dnsbl.nxdomain {
+		q.refuse()
+	} else {
+		msg := newDNSMessage(qstate.qinfo.qnameStr, q.qType, RR_CLASS_IN, PKT_QR|PKT_RA)
+		if dnsbl.logType != "5" && dnsbl.logType != "6" {
+			if q.qType == RR_TYPE_A || q.qType == RR_TYPE_ANY {
+				msg.answer = append(msg.answer, fmt.Sprintf("%s. 3600 IN A 0.0.0.0", name))
+			}
+			if q.qType == RR_TYPE_AAAA || q.qType == RR_TYPE_ANY {
+				msg.answer = append(msg.answer, fmt.Sprintf("%s. 3600 IN AAAA ::", name))
+			}
+		}
+		if len(msg.answer) == 0 {
+			noData(msg, name)
+		}
+		if q.answer(msg); qstate.extState[q.id] == MODULE_ERROR {
+			return
+		}
+	}
+	m.getDetailsDnsbl("dnsbl", nil, qstate, &logKwargs{pfbAddr: &q.client}, dnsbl, qstate.snap.groupEpochs[[2]string{dnsbl.groupOwner, dnsbl.groupOrigin}])
 }

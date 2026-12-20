@@ -11,7 +11,7 @@ import (
 
 // statsBuiltinOwners are the synthetic DNSBL groups, which own their statistics whatever the configuration (the decider's
 // dbBuiltinOwners).
-var statsBuiltinOwners = []string{"Upstream", "DNSBL_IDN", "DNSBL_Homoglyph", "DNSBL_Homoglyph_Suspect", "DNSBL_TLD_Allow", "DNSBL_Regex", "DNSBL_TLD"}
+var statsBuiltinOwners = []string{"Upstream", "DNSBL_IDN", "DNSBL_Homoglyph", "DNSBL_Homoglyph_Suspect", "DNSBL_TLD_Allow", "DNSBL_Regex", "DNSBL_TLD", "DNSBL_Policy"}
 
 // statsGroup is one DNSBL group's row as the Update counted it: entries is a count, or "disabled".
 type statsGroup struct {

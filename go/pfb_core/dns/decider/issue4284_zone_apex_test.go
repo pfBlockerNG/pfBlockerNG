@@ -57,7 +57,7 @@ func apexBuildFeeds(t *testing.T, feeds [][]string, opts apexBuild) *buildResult
 // must agree.
 func apexBlocks(t *testing.T, result *buildResult, qName string) bool {
 	t.Helper()
-	_, fastEntry := findZoneMatch(qName, result.zoneDB)
+	_, fastEntry := findZoneMatch(qName, result.zoneDB, zoneEntryFor)
 	fast := result.dataDB[qName] != nil || fastEntry != nil
 	cfg := evaluateConfig{dataDB: len(result.dataDB) > 0, zoneDB: len(result.zoneDB) > 0}
 	band, _ := scanBlockBand(qName, cfg, result.dataDB, result.zoneDB, nil, nil)
@@ -70,7 +70,7 @@ func apexBlocks(t *testing.T, result *buildResult, qName string) bool {
 // apexHit is the (band, group) both zone lookups attribute qName to.
 func apexHit(t *testing.T, result *buildResult, qName string) (int, string) {
 	t.Helper()
-	_, entry := findZoneMatch(qName, result.zoneDB)
+	_, entry := findZoneMatch(qName, result.zoneDB, zoneEntryFor)
 	if entry == nil {
 		t.Fatalf("%s: no zone match", qName)
 	}

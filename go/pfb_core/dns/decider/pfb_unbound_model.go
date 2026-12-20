@@ -147,8 +147,8 @@ func (d *regexDB) items() iter.Seq2[string, *regexEntry] {
 	}
 }
 
-// safeSearchEntry is a safeSearchDB value: the two rewrites, or "cname" and the target.
-type safeSearchEntry struct{ a, aaaa string }
+// safeSearchEntry is a safeSearchDB value: the two rewrites, or "cname" and the target; and dnsbl.SafeSearch's List.
+type safeSearchEntry struct{ a, aaaa, list string }
 
 // buildResult is the structure-set build() returns. Every dict is fresh (no global is mutated), so the result is
 // safe to swap in later.
@@ -157,6 +157,9 @@ type buildResult struct {
 	zoneDB           map[string]*blockEntry
 	feedGroupIndexDB map[int]feedGroup
 	whiteDB          map[string]whiteEntry
+	// top1m is the build's TOP1M set, nil without one; top1mSpared the exact entries it took out of dataDB.
+	top1m            map[string]struct{}
+	top1mSpared      map[string]*blockEntry
 	counts           int
 	userRegexDB      *regexDB
 	userAllowRegexDB *regexDB
@@ -213,10 +216,18 @@ type snapshot struct {
 	rejects          rejectTally
 	groupEpochs      map[[2]string]string
 	pslRules         pslRules
-	// layers are what each Group Policy decides, by its ID, nil for one that bypasses all; only Baseline's snapshot has them. No query
-	// reads them yet (issue #1617).
+	// layers are what each Group Policy decides, by its ID, nil for one that bypasses all; only Baseline's snapshot has them.
 	layers  map[string]*snapshot
 	clients []byte // Policies.Clients
+	// policyID is the Group Policy whose layer this is, "" for Baseline; off is what it switches off in the layers after it.
+	policyID string
+	off      Features
+	// ownWhiteDB and permitExact are the Permits of a policy's layer: whiteDB without the temporary unlocks, and the administrator's
+	// Permits of one name alone, which do not cover its www. name.
+	ownWhiteDB  map[string]whiteEntry
+	permitExact map[string]bool
+	top1m       map[string]struct{}    // the build's TOP1M set: in a policy's layer, names it permits
+	top1mSpared map[string]*blockEntry // the exact entries the TOP1M set took out of dataDB
 	// tldAllowBuilt and idnCnameBuilt are the settings the snapshot file was built with, which compose serves; nil: the file does not say.
 	tldAllowBuilt *fileTLDAllow
 	idnCnameBuilt *fileIDNCname
@@ -295,6 +306,9 @@ type matcherContainers struct {
 	pslAllowPrivate      bool
 	pslFeedPrivatePolicy string
 	pslFeedIcannPolicy   string
+	top1m                map[string]struct{}
+	ownWhiteDB           map[string]whiteEntry
+	permitExact          map[string]bool
 }
 
 func (s *snapshot) containers() matcherContainers {
@@ -314,6 +328,9 @@ func (s *snapshot) containers() matcherContainers {
 		pslAllowPrivate:      s.pslAllowPrivate,
 		pslFeedPrivatePolicy: s.pslFeedPrivatePolicy,
 		pslFeedIcannPolicy:   s.pslFeedIcannPolicy,
+		top1m:                s.top1m,
+		ownWhiteDB:           s.ownWhiteDB,
+		permitExact:          s.permitExact,
 	}
 }
 
@@ -335,10 +352,14 @@ type dnsblDecision struct {
 	idnAlert    *idnAlert
 	groupOwner  string
 	groupOrigin string
+	// permit is what permits the name in a policy's layer, "" for nothing: such a layer ends the evaluation (issue #1617).
+	permit string
+	// policyID is the policy whose layer it is, "" for Baseline.
+	policyID string
 }
 
 // idnAlert is the (feed, group, b_eval) tuple of an ADR-08 alert.
-type idnAlert struct{ feed, group, bEval string }
+type idnAlert struct{ feed, group, bEval, policyID string }
 
 type unsetType struct{ _ byte } // non-zero size, so every &unsetType{} would still be one distinct pointer
 
@@ -577,11 +598,22 @@ func zoneEntryFor(qName, key string, entry *blockEntry) *blockEntry {
 	return zoneEntryFor(qName, key, entry.apex)
 }
 
+// zonePick is zoneEntryFor, or zoneEntryWithoutTop1m.
+type zonePick = func(qName, key string, entry *blockEntry) *blockEntry
+
+// zoneEntryWithoutTop1m is zoneEntryFor for a client whose TOP1M a policy turned off: the key's last writer blocks, listed or not.
+func zoneEntryWithoutTop1m(qName, key string, entry *blockEntry) *blockEntry {
+	for entry != nil && key == qName && entry.subdomainsOnly {
+		entry = entry.apex
+	}
+	return entry
+}
+
 // findZoneMatch returns the matching zone key and its payload; a nil payload is Python's (None, None).
-func findZoneMatch(qName string, zoneDB map[string]*blockEntry) (string, *blockEntry) {
+func findZoneMatch(qName string, zoneDB map[string]*blockEntry, entryFor zonePick) (string, *blockEntry) {
 	for q := range iterDomainSuffixes(qName) {
 		if entry := zoneDB[q]; entry != nil {
-			if entry = zoneEntryFor(qName, q, entry); entry != nil {
+			if entry = entryFor(qName, q, entry); entry != nil {
 				return q, entry
 			}
 		}
@@ -705,6 +737,29 @@ func whitelistLookupBand(name string, whiteDB map[string]whiteEntry) int {
 		}
 	}
 	return best
+}
+
+// whitelistLookupRule is whitelistLookupBand with the entry that has the band, a wildcard one with a leading dot; the closest one when
+// several do.
+func whitelistLookupRule(name string, whiteDB map[string]whiteEntry) (int, string) {
+	best, rule := 0, ""
+	take := func(key string, exact bool) {
+		entry, ok := whiteDB[key]
+		if wildcard := whiteEntryWildcard(entry); ok && (exact || wildcard) && whiteEntryBand(entry) > best {
+			best, rule = whiteEntryBand(entry), key
+			if wildcard {
+				rule = "." + key
+			}
+		}
+	}
+	take(name, true)
+	if rest, found := strings.CutPrefix(name, "www."); found {
+		take(rest, true)
+	}
+	for q := range iterDomainSuffixes(dropFirstLabel(name)) {
+		take(q, false)
+	}
+	return best, rule
 }
 
 func evaluateNoaaaa(qName string, noaaaaDB map[string]bool) bool {

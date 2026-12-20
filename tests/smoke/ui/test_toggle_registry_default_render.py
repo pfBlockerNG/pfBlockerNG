@@ -316,7 +316,6 @@ _SWEPT_DNSBL_TOGGLES = {
     "pfb_cname": "installedpackages/pfblockerngdnsblsettings/config/0/pfb_cname",
     "tld_allow": "installedpackages/pfblockerngdnsblsettings/config/0/tld_allow",
     "pfb_noaaaa": "installedpackages/pfblockerngdnsblsettings/config/0/pfb_noaaaa",
-    "pfb_gp": "installedpackages/pfblockerngdnsblsettings/config/0/pfb_gp",
 }
 CFG_ENABLE_CB = "installedpackages/pfblockerng/config/0/enable_cb"
 
@@ -334,11 +333,11 @@ def test_swept_dnsbl_toggle_renders_on_when_stored_and_off_when_absent(
     """
     path = _SWEPT_DNSBL_TOGGLES[name]
     node_state(path, "on")
-    html = _render(smoke_vm, webui, _DNSBL_SETTINGS_PAGE, "DNSBL Group Policy")
+    html = _render(smoke_vm, webui, _DNSBL_SETTINGS_PAGE, "Clients That Bypass DNSBL")
     assert _checkbox_is_checked(html, name), f"control: a stored 'on' {name} must render checked"
 
     node_state(path, None)
-    html = _render(smoke_vm, webui, _DNSBL_SETTINGS_PAGE, "DNSBL Group Policy")
+    html = _render(smoke_vm, webui, _DNSBL_SETTINGS_PAGE, "Clients That Bypass DNSBL")
     assert not _checkbox_is_checked(html, name), (
         f"an absent {name} must render UNCHECKED -- the registered default "
         "must reproduce the page default #2812 deleted"
@@ -384,7 +383,7 @@ def test_parse_mode_select_renders_each_stored_token_as_its_mode(
         (None, "ports"),
     ):
         node_state(_CFG_PARSE_MODE, stored)
-        html = _render(smoke_vm, webui, _DNSBL_SETTINGS_PAGE, "DNSBL Group Policy")
+        html = _render(smoke_vm, webui, _DNSBL_SETTINGS_PAGE, "Clients That Bypass DNSBL")
         assert _select_selected_values(html, "pfb_dnsbl_parse_mode") == {mode}, (
             f"a stored {stored!r} pfb_dnsbl_parse_mode must render {mode!r} selected"
         )
@@ -423,7 +422,7 @@ def test_absent_aliaslog_renders_enabled(
 ) -> None:
     """issue #2994: absent aliaslog still selects Enable (the page/help default)."""
     node_state(f"{_CFG_DNSBL}/aliaslog", None)
-    html = _render(smoke_vm, webui, _DNSBL_SETTINGS_PAGE, "DNSBL Group Policy")
+    html = _render(smoke_vm, webui, _DNSBL_SETTINGS_PAGE, "Clients That Bypass DNSBL")
     assert _select_selected(html, "aliaslog") == "enabled"
 
 
@@ -431,7 +430,7 @@ def test_absent_aliaslog_renders_enabled(
 @pytest.mark.parametrize(
     ("path", "page", "title", "field", "stored", "expected"),
     [
-        (f"{_CFG_DNSBL}/whitelist", _DNSBL_SETTINGS_PAGE, "DNSBL Group Policy", "whitelist", "MA==", "0"),
+        (f"{_CFG_DNSBL}/whitelist", _DNSBL_SETTINGS_PAGE, "Clients That Bypass DNSBL", "whitelist", "MA==", "0"),
         (
             "installedpackages/pfblockerng/config/0/pfb_feed_internal_allowlist",
             _GENERAL_SETTINGS_PAGE,
@@ -482,7 +481,7 @@ def test_gateway_backed_dnsbl_csv_list_keeps_selected_entries(
 ) -> None:
     node_state(f"{_CFG_DNSBL}/top1m_inclusion", "com,net")
 
-    html = _render(smoke_vm, webui, _DNSBL_SETTINGS_PAGE, "DNSBL Group Policy")
+    html = _render(smoke_vm, webui, _DNSBL_SETTINGS_PAGE, "Clients That Bypass DNSBL")
 
     assert _select_selected_values(html, "top1m_inclusion") == {"com", "net"}
 

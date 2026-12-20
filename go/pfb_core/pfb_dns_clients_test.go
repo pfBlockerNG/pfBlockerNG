@@ -21,6 +21,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
@@ -70,6 +71,8 @@ type clientsRig struct {
 	notices noticed
 	log     syncBuffer
 	zone    atomic.Pointer[time.Location]
+	port    int
+	layers  []decider.Layer // what the policies decide by at the next Update
 }
 
 var (
@@ -99,7 +102,8 @@ func newClientsRig(t *testing.T, a platform.Aliases, s platform.Schedules) *clie
 	t.Helper()
 	r := &clientsRig{t: t, state: scratchDir(t)}
 	storeOwnSettings(t, r.state, 1, nil)
-	storeOwnPlatform(t, r.state, freeDNSPort(t), "127.0.0.1:53")
+	r.port = freeDNSPort(t)
+	storeOwnPlatform(t, r.state, r.port, "127.0.0.1:53")
 	r.document(a, s)
 	var err error
 	r.store, err = settings.LoadOn(settings.Platform{Settings: settings.NewFileBackend(r.state), Notifier: &r.notices}, settings.Production())
@@ -157,14 +161,19 @@ func (r *clientsRig) save(change string) error {
 // update does what an Update leaves of the settings saved until now: the snapshot file, and Core told of it.
 func (r *clientsRig) update() {
 	r.t.Helper()
-	config := settings.ClientPolicies(r.h.projection("policy/clients"))
+	r.updateTo(r.h.projection("policy/clients"))
+}
+
+func (r *clientsRig) updateTo(values map[string]any) {
+	r.t.Helper()
+	config := settings.ClientPolicies(values)
 	config.DNSBLGroups = settings.DNSBLGroups(r.h.projection("feeds/dnsbl"), r.h.projection("schedule"))
 	clients, err := json.Marshal(config)
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	dnsValues, policy := r.h.dnsSettings()
-	if err := decider.WriteSnapshot(filepath.Join(r.state, snapshotFile), blockingSet("blocked.example"), dnsValues, policy, decider.Policies{Clients: clients}); err != nil {
+	if err := decider.WriteSnapshot(filepath.Join(r.state, snapshotFile), blockingSet("blocked.example"), dnsValues, policy, decider.Policies{Clients: clients, Layers: r.layers}); err != nil {
 		r.t.Fatal(err)
 	}
 	r.h.reload()
@@ -178,7 +187,7 @@ func (r *clientsRig) stays(addr netip.Addr, now time.Time, want ...string) {
 		r.h.platformChanged()
 		waitFor(r.t, func() bool { return r.h.clients.Load() != before })
 	}
-	if got := r.h.client(r.t.Context(), addr, now).Policies; !slices.Equal(got, append(want, clientpolicy.Baseline)) {
+	if got := r.h.client(r.t.Context(), r.h.clients.Load().policies, addr, now).Policies; !slices.Equal(got, append(want, clientpolicy.Baseline)) {
 		r.t.Errorf("before the Update the policies are %v, want %v as they were", got, want)
 	}
 }
@@ -187,7 +196,9 @@ func (r *clientsRig) stays(addr netip.Addr, now time.Time, want ...string) {
 func (r *clientsRig) becomes(addr netip.Addr, now time.Time, want ...string) {
 	r.t.Helper()
 	want = append(want, clientpolicy.Baseline)
-	waitFor(r.t, func() bool { return slices.Equal(r.h.client(r.t.Context(), addr, now).Policies, want) })
+	waitFor(r.t, func() bool {
+		return slices.Equal(r.h.client(r.t.Context(), r.h.clients.Load().policies, addr, now).Policies, want)
+	})
 }
 
 // Scenario (#1621): whatever a save changes of the policies waits for the next Update, in both directions: a policy switched on or off, one
@@ -227,7 +238,7 @@ func TestClientsGetTheirPoliciesFromTheSettingsAndThePlatform(t *testing.T) {
 	r.becomes(console, working, "p.kids")
 	r.becomes(console, evening)
 	r.becomes(lan, evening, "p.lan")
-	if got, want := r.h.client(t.Context(), otherAddr, working), (clientpolicy.Client{User: "Kid", Groups: []string{"g.kids"},
+	if got, want := r.h.client(t.Context(), r.h.clients.Load().policies, otherAddr, working), (clientpolicy.Client{User: "Kid", Groups: []string{"g.kids"},
 		Policies: []string{"p.kids", clientpolicy.Baseline}}); !reflect.DeepEqual(got, want) {
 		t.Errorf("the client known by its MAC address = %+v, want %+v", got, want)
 	}
@@ -404,6 +415,96 @@ func TestAFilterReloadHasTheZoneReadAgain(t *testing.T) {
 	r.becomes(console, working) // 20:00 there
 }
 
+// Scenario (#1617): a client gets the answers of its own policies, and of its Schedules now; the same question of another client does not.
+func TestAClientIsAnsweredByItsPolicies(t *testing.T) {
+	always := map[string][]platform.ScheduleRange{"Always": {{Hour: "0:00-23:59"}}, "Never": nil}
+	r := newClientsRig(t, loadedAliases(nil), loadedSchedules(always))
+	resolver := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, fmt.Sprintf("127.0.0.1:%d", r.port))
+	}}
+	asks := func(name string) string {
+		ctx, cancel := context.WithTimeout(t.Context(), watchdog)
+		defer cancel()
+		got, err := resolver.LookupNetIP(ctx, "ip4", name+".")
+		return fmt.Sprint(got, err != nil)
+	}
+	const blocked = "[0.0.0.0] false"
+	policy := func(id, schedule string) string {
+		return `{"id":"` + id + `","name":"` + id + `","enabled":true,"userGroups":[{"group":"g"}],"schedule":"` + schedule + `","deny":[{"domain":"` + id + `.example"}]}`
+	}
+	for _, id := range []string{"now", "later"} {
+		dnsValues, policy := r.h.dnsSettings()
+		r.layers = append(r.layers, decider.Layer{ID: id, DNS: dnsValues, Policy: policy, Deny: []string{id + ".example"}, Set: dnsbl.Set{BuiltinLogFlag: "1"}})
+	}
+	for _, c := range []struct{ member, now string }{{"127.0.0.1", blocked}, {"192.0.2.7", ""}} {
+		if err := r.save(`{"policy/clients":{"userGroups":[{"id":"g","name":"G","networks":[{"network":"` + c.member + `"}]}],"policies":[` +
+			policy("now", "Always") + `,` + policy("later", "Never") + `]}}`); err != nil {
+			t.Fatal(err)
+		}
+		r.update()
+		r.becomes(netip.MustParseAddr(c.member), working, "now")
+		waitFor(t, func() bool { return asks("blocked.example") == blocked }) // Baseline's
+		if got := asks("now.example"); (got == blocked) != (c.now == blocked) {
+			t.Errorf("with %s in the group, the policy's domain is answered %s", c.member, got)
+		}
+		if got := asks("later.example"); got == blocked {
+			t.Errorf("a policy whose Schedule is never active decides")
+		}
+	}
+}
+
+// Scenario (#1617): the bypass list becomes a Group Policy at an Update. Its clients never lose their bypass: the list is emptied once the
+// snapshot with the policy is served, and not before.
+func TestTheBypassListIsEmptiedOnceItsPolicyIsServed(t *testing.T) {
+	r := newClientsRig(t, loadedAliases(nil), loadedSchedules(nil))
+	if err := r.save(`{"dns":{"groupPolicy":true,"groupPolicyBypassList":[{"cidr":"127.0.0.1"}]}}`); err != nil {
+		t.Fatal(err)
+	}
+	list := func() int { return len(r.h.projection("dns")["groupPolicyBypassList"].([]any)) }
+	r.update()
+	r.stays(lan, working)
+	if list() != 1 {
+		t.Fatal("the list is empty before its policy is served")
+	}
+	clients, err := r.store.BypassMigrated()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.layers = []decider.Layer{{ID: settings.MigratedBypass, Bypass: true}}
+	r.updateTo(clients)
+	waitFor(t, func() bool { return list() == 0 })
+	r.becomes(netip.MustParseAddr("127.0.0.1"), working, settings.MigratedBypass)
+	if got := len(r.h.projection("policy/clients")["policies"].([]any)); got != 1 {
+		t.Errorf("%d policies are stored", got)
+	}
+}
+
+// A query is decided by the policies of its own snapshot, also before Core was told of the snapshot and after the next one came.
+func TestAQueryGetsThePoliciesOfItsOwnSnapshot(t *testing.T) {
+	r := newClientsRig(t, loadedAliases(nil), loadedSchedules(nil))
+	text := func(id string) []byte {
+		b, err := json.Marshal(clientpolicy.Config{Groups: []clientpolicy.Group{{ID: "g", Name: "G", Networks: []string{lan.String()}}},
+			Policies: []clientpolicy.Policy{{ID: id, Name: id, Enabled: true, Groups: []string{"g"}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	for _, id := range []string{"old", "new", "old"} {
+		if got := r.h.policiesOf(text(id), lan); !slices.Equal(got, []string{id, clientpolicy.Baseline}) {
+			t.Errorf("the policies of the snapshot %s are %v", id, got)
+		}
+	}
+	if got := r.h.policiesOf([]byte("{"), lan); !slices.Equal(got, []string{clientpolicy.Baseline}) {
+		t.Errorf("policies that do not read: %v", got)
+	}
+	r.h.clients.Store(nil)
+	r.h.held.Store(nil)
+	if got := r.h.policiesOf(text("new"), lan); len(got) > 0 {
+		t.Errorf("before the platform was read: %v", got)
+	}
+}
+
 // Scenario (#1621): while pfB-DNS cannot start on a new port nothing serves, which says nothing of the policies: they stay, and so does the
 // notice of one that does not apply.
 func TestARestartLeavesThePoliciesAndTheirNotice(t *testing.T) {
@@ -432,7 +533,7 @@ func TestARestartLeavesThePoliciesAndTheirNotice(t *testing.T) {
 	r.h.platformChanged()
 	waitFor(t, func() bool { return r.h.held.Load() != before })
 	r.h.compileClients()
-	if got := r.h.client(t.Context(), lan, working).Policies; !slices.Contains(got, "p.lan") {
+	if got := r.h.client(t.Context(), r.h.clients.Load().policies, lan, working).Policies; !slices.Contains(got, "p.lan") {
 		t.Errorf("the policies of a LAN client are %v", got)
 	}
 	if text := r.notices.text(); !strings.Contains(text, `"Consoles"`) {

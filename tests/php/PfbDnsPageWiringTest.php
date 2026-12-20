@@ -393,7 +393,7 @@ final class PfbDnsPageWiringTest extends TestCase
 			$page = (string) file_get_contents($path);
 			$this->assertSame(1, preg_match('/(\$tab_array\[\][^\n]*gettext\(\'General\'\)[^\n]*dns_general\.php[^\n]*\n)(.*?display_top_tabs)/s', $page, $row), $suffix);
 			preg_match_all('/array\(gettext\(\'([^\']+)\'\),\s*([^,]+),\s*\'([^\']+)\'\)/', $row[0], $tabs, PREG_SET_ORDER);
-			$this->assertSame(['General', 'Status', 'DNSBL', 'DNSBL Groups', 'DNSBL Category', 'DNSBL SafeSearch'],	// Status: issue #4410
+			$this->assertSame(['General', 'Status', 'DNSBL', 'DNSBL Groups', 'DNSBL Category', 'DNSBL SafeSearch', 'User Groups', 'Group Policies'],	// Status: issue #4410
 				array_column($tabs, 1), "{$suffix}: the row has no pfB-DNS entry");
 			foreach ($tabs as $tab) {
 				$this->assertSame($tab[1] === $selected, $tab[2] !== 'FALSE', "{$suffix}: {$tab[1]} selected");

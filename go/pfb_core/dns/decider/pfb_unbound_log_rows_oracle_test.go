@@ -266,7 +266,7 @@ func logDnsblOf(t *testing.T, raw json.RawMessage) *dnsblDecision {
 	}
 	if spec.IdnAlert != nil {
 		a := *spec.IdnAlert
-		d.idnAlert = &idnAlert{a[0], a[1], a[2]}
+		d.idnAlert = &idnAlert{feed: a[0], group: a[1], bEval: a[2]}
 	}
 	return d
 }
@@ -369,7 +369,7 @@ func TestLogRowsMatchPython(t *testing.T) {
 						t.Fatalf("step %d: send: %v", i, err)
 					}
 				case "idn_alert":
-					m.logIdnAlert(step.QName, step.QIP, idnAlert{step.Alert[0], step.Alert[1], step.Alert[2]}, step.QType, step.Transport, step.Lip, step.Lif)
+					m.logIdnAlert(step.QName, step.QIP, idnAlert{feed: step.Alert[0], group: step.Alert[1], bEval: step.Alert[2]}, step.QType, step.Transport, step.Lip, step.Lif)
 				default:
 					t.Fatalf("step %d: unknown op %q", i, step.Op)
 				}

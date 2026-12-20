@@ -5,6 +5,7 @@ package decider
 
 import (
 	"errors"
+	"net/netip"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
@@ -21,6 +22,9 @@ type Options struct {
 	// DNS and Policy are Core's dns and policy/dnsbl projections; Unlocks the temporary unlocks and locks Core holds.
 	DNS, Policy map[string]any
 	Unlocks     []dnsbl.Unlock
+	// PoliciesOf gives the IDs of the Group Policies that apply to a client now, in order, by the snapshot's Policies.Clients. It is
+	// asked once for each query of a snapshot that has policies. nil: none applies to anyone.
+	PoliciesOf func(clients []byte, client netip.Addr) []string
 	// Logf is where the module says which snapshot it serves (Core's log); nil: nowhere.
 	Logf func(format string, args ...any)
 	// Rows also gets each row of dnsbl.log and dns_reply.log, its line and its columns, which it may keep; it must not wait, as a

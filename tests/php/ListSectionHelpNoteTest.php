@@ -40,7 +40,6 @@ final class ListSectionHelpNoteTest extends TestCase
 		$pairs = [
 			'pfb_regex' => "pfb_list_section_help_note(['Regex List'], TRUE)",
 			'pfb_noaaaa' => "pfb_list_section_help_note(['no-AAAA List'], TRUE)",
-			'pfb_gp' => "pfb_list_section_help_note(['DNSBL Group Policy'], TRUE)",
 			'tld_allow' => "pfb_list_section_help_note(['TLD Allow list'], TRUE)",
 			'tld_wildcard' => "pfb_list_section_help_note(['TLD Exclusion List', 'TLD Blacklist'], TRUE)",
 		];
@@ -91,6 +90,6 @@ final class ListSectionHelpNoteTest extends TestCase
 			}
 		}
 		$flat = array_merge(...array_values($titles));
-		$this->assertCount(8, $flat, 'six toggles name eight sections');
+		$this->assertCount(7, $flat, 'five toggles name seven sections');
 	}
 }

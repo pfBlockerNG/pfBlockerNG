@@ -18,8 +18,8 @@ immediately-PRECEDING sibling) and the textarea itself is set ``display: none`` 
 asserted per field, never one alone (a half-mounted editor sitting next to a still-visible
 textarea is exactly the kind of defect a source-only pin would miss).
 
-Three of the fields are gated behind a checkbox that ``.hide()``/``.show()``s their whole
-section (``pfb_gp`` / ``pfb_noaaaa`` / ``tld_wildcard`` -- all default OFF on a fresh box), on
+Some of the fields are gated behind a checkbox that ``.hide()``/``.show()``s their whole
+section (``pfb_noaaaa`` / ``tld_wildcard`` -- both default OFF on a fresh box), on
 top of the ``COLLAPSIBLE|SEC_CLOSED`` panel-body collapse every field's section also
 carries; ``_gate`` and ``_expand`` drive those two independent layers.
 
@@ -111,11 +111,6 @@ def _prep_noop(_page: Page) -> None:
     """No gating -- the field's section is always rendered and expanded (general allowlist)."""
 
 
-def _prep_gp(page: Page) -> None:
-    _gate(page, "pfb_gp")
-    _expand(page, "Python_Group_Policy")
-
-
 def _prep_noaaaa(page: Page) -> None:
     _gate(page, "pfb_noaaaa")
     _expand(page, "Python_noaaaa_list")
@@ -147,9 +142,8 @@ def _prep_category_custom(page: Page) -> None:
     _expand(page, "IPv4customlist")
 
 
-# (page label, path, field id, prep callback) -- the 9 fields wired by #1875 step 2b.
+# (page label, path, field id, prep callback) -- the fields wired by #1875 step 2b.
 FIELDS: list[tuple[str, str, str, "Callable[[Page], None]"]] = [
-    ("dnsbl", DNSBL_PAGE, "pfb_gp_bypass_list", _prep_gp),
     ("dnsbl", DNSBL_PAGE, "pfb_noaaaa_list", _prep_noaaaa),
     ("dnsbl", DNSBL_PAGE, "whitelist", _prep_whitelist),
     ("dnsbl", DNSBL_PAGE, "tld_wildcard_exclusion", _prep_tld_exclusion),
@@ -172,34 +166,13 @@ def test_editor_mounts_on_every_wired_field(
     field_id: str,
     prep: Callable[[Page], None],
 ) -> None:
-    """Every one of the 9 #1875 fields mounts a CM6 editor: textarea hidden + `.cm-editor` adjacent."""
+    """Every one of the #1875 fields mounts a CM6 editor: textarea hidden + `.cm-editor` adjacent."""
     page = browser_page
     _open(page, webui, path)
     prep(page)
     _assert_mounted(page, f"{page_label} ({path})", field_id)
     if field_id in ("whitelist", "custom"):
         _shot(page, screenshot_dir, f"list_editor_mount_{page_label.split('(')[0]}_{field_id}")
-
-
-def test_group_policy_panel_shows_cidr_help_and_bypass_caveat(
-    browser_page: Page,
-    webui: WebUI,
-    screenshot_dir: Path,
-) -> None:
-    """Once the Group Policy gate is on and its panel expanded, the help the admin SEES says
-    CIDR subnets are accepted and warns about the rare shared-answer case (issue #3508). The panel
-    is hidden until the ``pfb_gp`` checkbox is ticked, so only a real browser proves the text
-    is visible where the admin reads it.
-    """
-    page = browser_page
-    _open(page, webui, DNSBL_PAGE)
-    _prep_gp(page)
-
-    panel = page.locator("#Python_Group_Policy_panel-body")
-    for text in ("CIDR subnets", "In rare cases", "at the same moment"):
-        expect(panel).to_contain_text(text, timeout=JS_TIMEOUT_MS)
-    expect(panel).not_to_contain_text("No Subnets allowed", timeout=JS_TIMEOUT_MS)
-    _shot(page, screenshot_dir, "group_policy_cidr_help_and_caveat")
 
 
 def test_whitelist_editor_types_and_syncs_hidden_textarea(

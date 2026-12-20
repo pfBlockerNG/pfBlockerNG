@@ -114,6 +114,9 @@ config_set_path("{$dnsbl}/pfb_py_reply", 'on');
 config_set_path("{$dnsbl}/pfb_py_cache_max", '10000');
 config_set_path('unbound/active_interface', 'lan');
 config_set_path('unbound/custom_options', base64_encode('do-ip6: no'));
+foreach ($case['seed']['config'] ?? [] as $path => $value) {
+	config_set_path($path, $value);
+}
 if ($case['seed']['migrated'] ?? TRUE) {
 	config_set_path("{$dnsbl}/global_log_mode", 'default');	// a migrated policy: the upgrade facade writes nothing
 }

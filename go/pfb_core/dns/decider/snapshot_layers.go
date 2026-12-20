@@ -15,8 +15,25 @@ type Layer struct {
 	Set         dnsbl.Set
 	DNS, Policy map[string]any
 	Deny        []string // domains: itself alone, or with a leading dot itself and all its subdomains
+	Off         Features // what it switches off in every layer after it
 	PermitRegex []string // as the Regex List's lines
 }
+
+// Features are the switches that a Group Policy can leave alone, turn on, or turn off for every layer after it (issue #1617). The
+// snapshot file holds them: a bit keeps its meaning.
+type Features uint16
+
+const (
+	FeatureNoAAAA Features = 1 << iota
+	FeatureSafeSearch
+	FeatureYouTube
+	FeatureDoH
+	FeatureTLDAllow
+	FeatureIDN
+	FeatureCNAME
+	FeatureTop1m
+	FeatureRegex
+)
 
 // Policies are the Group Policies of one Update: what each that is on decides, and who all of them apply to and when, in their order
 // (clientpolicy.Config as JSON), which the decider holds for Core as it is (DNSBLStatus.Clients). One file has both, so both change
@@ -30,6 +47,7 @@ type Policies struct {
 type fileLayer struct {
 	ID     string
 	Bypass bool
+	Off    Features
 }
 
 func (l Layer) fault(err error) error {
@@ -57,9 +75,17 @@ func Permits(rule string) bool {
 	return domain != ""
 }
 
-// addRules puts the rules only a policy has in its built tables, at a user's bands. A denied domain goes in as it is written, where a
+// addRules puts the rules only a policy has in its built tables, at a user's bands. A Permit of a subtree is in the build's whitelist. A denied domain goes in as it is written, where a
 // feed's row would grow to a whole zone with TLD Wildcard on.
 func (l Layer) addRules(s *snapshot, regexCap bool) {
+	for _, rule := range l.Set.Whitelist {
+		if domain, _ := normaliseVerdict(rule, false); domain != "" && !strings.HasPrefix(rule, ".") {
+			if s.permitExact == nil {
+				s.permitExact = map[string]bool{}
+			}
+			s.permitExact[domain] = true
+		}
+	}
 	index := len(s.feedGroupIndexDB)
 	for _, rule := range l.Deny {
 		subtree := strings.HasPrefix(rule, ".")

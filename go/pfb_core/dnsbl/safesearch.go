@@ -18,6 +18,7 @@ type SafeSearchPolicy struct {
 // ssHost is one host of today's $safesearch_hosts: a later line sets one field and leaves the others.
 type ssHost struct {
 	name, a, aaaa string
+	list          string // SafeSearch.List: the package's lists have no host in common
 	nxdomain      bool
 }
 
@@ -31,10 +32,10 @@ func SafeSearchTable(dir string, p SafeSearchPolicy) (rows []SafeSearch, refused
 	var hosts []*ssHost
 	byName := map[string]*ssHost{}
 	for _, list := range []struct {
-		on   bool
-		name string
-	}{{p.Enable, "safesearch"}, {p.YouTube == "Strict", "youtube_restrict"}, {p.YouTube == "Moderate", "youtube_restrictmoderate"},
-		{p.DoH, "doh"}} {
+		on            bool
+		name, feature string
+	}{{p.Enable, "safesearch", "safesearch"}, {p.YouTube == "Strict", "youtube_restrict", "youtube"}, {p.YouTube == "Moderate", "youtube_restrictmoderate", "youtube"},
+		{p.DoH, "doh", "doh"}} {
 		if !list.on {
 			continue
 		}
@@ -63,7 +64,7 @@ func SafeSearchTable(dir string, p SafeSearchPolicy) (rows []SafeSearch, refused
 			domain = strings.TrimPrefix(domain, "www.")
 			h := byName[domain]
 			if h == nil {
-				h = &ssHost{name: domain}
+				h = &ssHost{name: domain, list: list.feature}
 			}
 			switch {
 			case strings.Contains(line, " A "):
@@ -90,11 +91,11 @@ func SafeSearchTable(dir string, p SafeSearchPolicy) (rows []SafeSearch, refused
 		}
 		switch {
 		case h.nxdomain:
-			rows = append(rows, SafeSearch{Host: h.name, A: "nxdomain", AAAA: "nxdomain"})
+			rows = append(rows, SafeSearch{Host: h.name, A: "nxdomain", AAAA: "nxdomain", List: h.list})
 		case h.a == "cname":
-			rows = append(rows, SafeSearch{Host: h.name, A: "cname", AAAA: h.aaaa}, SafeSearch{Host: "www." + h.name, A: "cname", AAAA: h.aaaa})
+			rows = append(rows, SafeSearch{Host: h.name, A: "cname", AAAA: h.aaaa, List: h.list}, SafeSearch{Host: "www." + h.name, A: "cname", AAAA: h.aaaa, List: h.list})
 		default:
-			rows = append(rows, SafeSearch{Host: h.name, A: h.a, AAAA: h.aaaa}, SafeSearch{Host: "www." + h.name, A: h.a, AAAA: h.aaaa})
+			rows = append(rows, SafeSearch{Host: h.name, A: h.a, AAAA: h.aaaa, List: h.list}, SafeSearch{Host: "www." + h.name, A: h.a, AAAA: h.aaaa, List: h.list})
 		}
 	}
 	return rows, refused

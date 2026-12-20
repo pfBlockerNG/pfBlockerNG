@@ -59,6 +59,8 @@ EDITOR_IPV4 = f"{EDITOR}?type=ipv4"
 EDITOR_IPV6 = f"{EDITOR}?type=ipv6"
 BLACKLIST = "/pfblockerng/pfblockerng_blacklist.php"
 SAFESEARCH = "/pfblockerng/pfblockerng_safesearch.php"
+USER_GROUPS = "/pfblockerng/pfblockerng_user_groups.php"
+GROUP_POLICIES = "/pfblockerng/pfblockerng_group_policies.php"
 # issue #4410: DNS > Status, the upstream state and the server check; DNS General is configuration.
 DNS_STATUS = "/pfblockerng/pfblockerng_dns_status.php"
 REPUTATION = "/pfblockerng/pfblockerng_reputation.php"
@@ -191,6 +193,8 @@ _DNS_FAMILY_ACTIVE = {
     GROUP_EDITOR: "DNSBL Groups",
     BLACKLIST: "DNSBL Category",
     SAFESEARCH: "DNSBL SafeSearch",
+    USER_GROUPS: "User Groups",
+    GROUP_POLICIES: "Group Policies",
     DNS_STATUS: "Status",
 }
 _CONTINENT_PAGES = (
@@ -241,6 +245,8 @@ _DNS_SUBTABS = (
     ("DNSBL Groups", GROUPS),
     ("DNSBL Category", BLACKLIST),
     ("DNSBL SafeSearch", SAFESEARCH),
+    ("User Groups", USER_GROUPS),
+    ("Group Policies", GROUP_POLICIES),
 )
 _UPDATE_SUBTABS = (
     ("Run", UPDATE),
@@ -264,6 +270,8 @@ _SUBTAB_CASES: tuple[tuple[str, tuple[tuple[str, str], ...], str], ...] = (
     (GROUP_EDITOR, _DNS_SUBTABS, "DNSBL Groups"),
     (BLACKLIST, _DNS_SUBTABS, "DNSBL Category"),
     (SAFESEARCH, _DNS_SUBTABS, "DNSBL SafeSearch"),
+    (USER_GROUPS, _DNS_SUBTABS, "User Groups"),
+    (GROUP_POLICIES, _DNS_SUBTABS, "Group Policies"),
     (DNS_STATUS, _DNS_SUBTABS, "Status"),
     (UPDATE, _UPDATE_SUBTABS, "Run"),
     (HOOKS, _UPDATE_SUBTABS, "Hooks"),
@@ -277,7 +285,7 @@ _SUBTAB_CASES: tuple[tuple[str, tuple[tuple[str, str], ...], str], ...] = (
     (EDITOR_IPV6, _IP_SUBTABS, "IPv6"),
     (REPUTATION, _IP_SUBTABS, "Reputation"),
 )
-# The DNS-family pages: each prints the six-tab DNS row.
+# The DNS-family pages: each prints the DNS row.
 _DNS_FAMILY_PAGES = tuple(path for path, subtabs, _ in _SUBTAB_CASES if subtabs is _DNS_SUBTABS)
 
 _DNS_PARENT = Crumb("DNS", DNS_GENERAL)
@@ -288,6 +296,8 @@ _CRUMB_CASES: tuple[tuple[str, str, Crumb], ...] = (
     (DNSBL, "DNSBL", _DNS_PARENT),
     (BLACKLIST, "DNSBL Category", _DNS_PARENT),
     (SAFESEARCH, "DNSBL SafeSearch", _DNS_PARENT),
+    (USER_GROUPS, "User Groups", _DNS_PARENT),
+    (GROUP_POLICIES, "Group Policies", _DNS_PARENT),
     (DNS_STATUS, "Status", _DNS_PARENT),
     (GROUPS, "DNSBL Groups", _DNS_PARENT),
     (GROUP_EDITOR, "DNSBL Groups", _DNS_PARENT),

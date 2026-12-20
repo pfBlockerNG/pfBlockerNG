@@ -46,9 +46,11 @@ const PFB_POLICY_LABELS = [
 	'deny'                  => 'Denied Domains',
 	'permitRegex'           => 'Permitted Regular Expressions',
 	'denyRegex'             => 'Denied Regular Expressions',
+	'regex'                 => 'Regex List',
 	'tldWildcard'           => 'Wildcard Blocking',
 	'tldExclusions'         => 'Wildcard Blocking Exclusions',
 	'tldAllow'              => 'TLD Allow',
+	'tldAllowList'          => 'TLD Allow List',
 	'top1m'                 => 'TOP1M',
 	'top1mCount'            => 'TOP1M Domain Count',
 	'top1mInclusions'       => 'TOP1M TLDs',
@@ -56,7 +58,8 @@ const PFB_POLICY_LABELS = [
 	'idnBlockMalicious'     => 'Block Malicious IDN',
 	'idnEscalateSuspicious' => 'Block Suspicious IDN',
 	'cnameValidation'       => 'CNAME Validation',
-	'noAaaaList'            => 'No AAAA',
+	'noAaaa'                => 'No AAAA',
+	'noAaaaList'            => 'No AAAA Domains',
 	'safeSearch'            => 'SafeSearch',
 	'safeSearchYoutube'     => 'YouTube Restrictions',
 	'safeSearchDoh'         => 'Block DNS over HTTPS Servers',
@@ -66,7 +69,7 @@ const PFB_POLICY_LABELS = [
 ];
 
 /** The lists of a policy that are typed one entry per line. */
-const PFB_POLICY_TEXT_LISTS = ['permit', 'deny', 'permitRegex', 'denyRegex', 'tldExclusions', 'tldAllow', 'top1mInclusions', 'noAaaaList'];
+const PFB_POLICY_TEXT_LISTS = ['permit', 'deny', 'permitRegex', 'denyRegex', 'tldExclusions', 'tldAllowList', 'top1mInclusions', 'noAaaaList'];
 
 /** What to tell the administrator when the stored Users, User Groups and Group Policies cannot be read; NULL when they can, or none are stored. */
 function pfb_policy_clients_fault(): ?string {
@@ -312,7 +315,7 @@ function pfb_policy_list_parse(string $list, string $text): array {
 		$value = match ($list) {
 			'permitRegex', 'denyRegex' => $line,
 			'noAaaaList' => str_contains($line, '#') ? '' : pfb_core_noaaaa_entry($line) ?? '',
-			'tldAllow', 'top1mInclusions', 'tldExclusions' => pfb_idn_to_ascii_wildcard(trim($line, '.')),
+			'tldAllowList', 'top1mInclusions', 'tldExclusions' => pfb_idn_to_ascii_wildcard(trim($line, '.')),
 			default => rtrim(pfb_idn_to_ascii_wildcard(rtrim($line, '.')), '.'),
 		};
 		$value = in_array($list, ['permitRegex', 'denyRegex'], TRUE) ? $value : strtolower($value);
@@ -572,20 +575,40 @@ function pfb_policy_clients_put(array $now, array $wanted): void {
 	}
 }
 
+/**
+ * The features a Group Policy switches, each with its settings.
+ *
+ * @return array<string, array<string, string>> field => setting => what the pages call it
+ */
+function pfb_policy_features(): array {
+	$names = ['fallthrough' => gettext('Fall through'), 'on' => gettext('On'), 'off' => gettext('Off'), 'confusable' => gettext('Confusable names only'),
+		'Disable' => gettext('Off'), 'Moderate' => gettext('Moderate'), 'Strict' => gettext('Strict')];
+	$features = [];
+	foreach (pfb_core_policy_content_fields() as $field => [, $kind, $settings]) {
+		if ($kind === 'enum' && isset($settings['fallthrough'])) {
+			$features[$field] = array_replace($settings, array_intersect_key($names, $settings));
+		}
+	}
+	return $features;
+}
+
 /** What a stored policy decides, in a few words each. @return list<string> */
 function pfb_policy_summary(array $policy): array {
 	if ($policy['bypassAll']) {
 		return [PFB_POLICY_LABELS['bypassAll']];
 	}
 	$parts = $policy['dnsblGroups'] === [] ? [] : [PFB_POLICY_LABELS['dnsblGroups'] . ': ' . implode(', ', array_column($policy['dnsblGroups'], 'group'))];
-	foreach (['permit', 'deny', 'permitRegex', 'denyRegex', 'tldAllow', 'noAaaaList'] as $list) {
+	foreach (['permit', 'deny', 'permitRegex'] as $list) {
 		if ($policy[$list] !== []) {
 			$parts[] = PFB_POLICY_LABELS[$list] . ': ' . count($policy[$list]);
 		}
 	}
-	$on = ['top1m' => $policy['top1m'], 'idnMode' => $policy['idnMode'] !== 'off', 'safeSearch' => $policy['safeSearch'],
-		'safeSearchYoutube' => $policy['safeSearchYoutube'] !== 'Disable', 'safeSearchDoh' => $policy['safeSearchDoh'] && $policy['safeSearchDohList'] !== []];
-	return array_merge($parts, array_map(static fn(string $field): string => PFB_POLICY_LABELS[$field], array_keys(array_filter($on))));
+	foreach (pfb_policy_features() as $feature => $settings) {
+		if ($policy[$feature] !== 'fallthrough') {
+			$parts[] = PFB_POLICY_LABELS[$feature] . ': ' . $settings[$policy[$feature]];
+		}
+	}
+	return $parts;
 }
 
 /** The firewall aliases a User Group can point at: Host and Network ones that are not pfBlockerNG's own. @return list<string> */

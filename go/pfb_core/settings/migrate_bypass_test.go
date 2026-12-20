@@ -2,6 +2,7 @@ package settings
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -32,6 +33,10 @@ func TestTheBypassListBecomesAPolicy(t *testing.T) {
 			{"cidr": "198.51.100.7/32"}, {"cidr": "198.51.100.7"}, {"cidr": "2001:db8:0::1"}, {"cidr": "2001:db8::ff/64"}, {"cidr": "::ffff:203.0.113.9"}]},
 			"policy/clients": {"userGroups": [{"id": "g", "name": "G", "networks": [{"network": "203.0.113.0/24"}]}],
 				"policies": [{"id": "p", "name": "P", "userGroups": [{"group": "g"}], "deny": [{"domain": "a.example"}]}]}}`)
+		ahead, err := st.BypassMigrated()
+		if err != nil || len(held(t, st, "dns")["groupPolicyBypassList"].([]any)) == 0 {
+			t.Fatalf("what the migration will store: %v", err)
+		}
 		if err := st.MigrateBypass(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -52,10 +57,42 @@ func TestTheBypassListBecomesAPolicy(t *testing.T) {
 			jsonOf(t, texts(p, "userGroups", "group")) != jsonOf(t, []any{g["id"]}) {
 			t.Errorf("with the switch %s the policy is %v", on, p)
 		}
+		if p["description"] == "" || jsonOf(t, ahead) != jsonOf(t, clients) {
+			t.Errorf("the Update builds %s, the migration stores %s", jsonOf(t, ahead), jsonOf(t, clients))
+		}
 		revision := st.revision
+		if again, err := st.BypassMigrated(); again != nil || err != nil {
+			t.Errorf("there is more to migrate: %v, %v", again, err)
+		}
 		if err := st.MigrateBypass(t.Context()); err != nil || st.revision != revision {
 			t.Errorf("a second run: %v, revision %d, want %d", err, st.revision, revision)
 		}
+	}
+}
+
+// A list that fills again, as a sync from an earlier version does, replaces the group's networks and leaves the rest as the administrator made it.
+func TestAListThatIsBackUpdatesItsPolicy(t *testing.T) {
+	st := bypassStore(t, `{"dns": {"groupPolicy": true, "groupPolicyBypassList": [{"cidr": "192.0.2.1"}]}}`)
+	if err := st.MigrateBypass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	groups := held(t, st, "policy/clients")["userGroups"].([]any)
+	if _, err := st.Save(t.Context(), st.revision, changes(t, `{"policy/clients": {"userGroups": `+strings.Replace(jsonOf(t, groups), "Migrated DNSBL Bypass", "Servers", 1)+`,
+		"policies": [{"id": "p", "name": "P", "userGroups": [{"group": "user-group.migrated-dnsbl-bypass"}], "deny": [{"domain": "a.example"}]},
+			{"id": "group-policy.dnsbl.migrated-bypass", "name": "Servers", "enabled": false, "userGroups": [{"group": "user-group.migrated-dnsbl-bypass"}], "bypassAll": true}]},
+		"dns": {"groupPolicy": true, "groupPolicyBypassList": [{"cidr": "192.0.2.2"}]}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MigrateBypass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	clients := held(t, st, "policy/clients")
+	g, p := items(clients, "userGroups"), items(clients, "policies")
+	if len(g) != 1 || g[0]["name"] != "Servers" || jsonOf(t, texts(g[0], "networks", "network")) != `["192.0.2.2"]` {
+		t.Errorf("the groups %v", g)
+	}
+	if len(p) != 2 || p[0]["id"] != "p" || p[1]["name"] != "Servers" || p[1]["enabled"] != true {
+		t.Errorf("the policies %v", p)
 	}
 }
 
@@ -83,6 +120,9 @@ func TestAMigrationThatIsRefusedChangesNothing(t *testing.T) {
 	var invalid *ValidationError
 	if err := st.MigrateBypass(t.Context()); !errors.As(err, &invalid) {
 		t.Errorf("not refused: %v", err)
+	}
+	if clients, err := st.BypassMigrated(); clients != nil || !errors.As(err, &invalid) {
+		t.Errorf("the Update is given %v, %v", clients, err)
 	}
 	if st.revision != revision || len(held(t, st, "dns")["groupPolicyBypassList"].([]any)) != 1 {
 		t.Error("the refused migration changed the settings")

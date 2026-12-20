@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -18,10 +21,21 @@ import (
 // clientState is pfB-DNS's part of who each client is and which Group Policies apply to it (issue #1621): the Users, User
 // Groups and policies the last Update took from the settings, on the platform's aliases, Schedules, time zone and neighbour table.
 type clientState struct {
-	clients    atomic.Pointer[clientpolicy.Generation] // nil until the platform's aliases and Schedules were read
+	clients    atomic.Pointer[compiledClients] // the last compiled; nil until the platform's aliases and Schedules were read
+	compiling  sync.Mutex
+	migrating  sync.Mutex
 	neighbours *neighbours
 	held       atomic.Pointer[clientSections] // each failed one keeping its last good data; nil before the first document. The worker's to set
 	unheld     string                         // the failed ones, as logged last; the worker's alone
+}
+
+// compiledClients are the Group Policies of one snapshot, compiled from the text it carries.
+type compiledClients struct {
+	text     []byte
+	config   clientpolicy.Config
+	policies *clientpolicy.Generation
+	problems []clientpolicy.Problem
+	fault    error // the text does not read: no policy applies
 }
 
 // clientSections are the parts of the platform document Group Policies point at.
@@ -57,29 +71,85 @@ func (h *pfbDNS) takeClients(doc platform.Document) {
 // notifier. Until the aliases and the Schedules have been read once, it changes nothing: a reference that is not there yet is not one that
 // is gone.
 func (h *pfbDNS) compileClients() {
-	held := h.held.Load()
-	if held == nil || !held.aliases.Good() || !held.schedules.Good() || h.settings == nil {
+	if h.settings == nil {
 		return
-	}
-	zone := time.Local
-	if h.zone != nil {
-		zone = h.zone()
 	}
 	st, err := h.gateway.Status()
 	if err != nil || st.Status == nil && st.Outcome.State != "stopped" { // a start that is not done yet says nothing of the policies: its end has them compiled
 		return
 	}
-	var config clientpolicy.Config
-	if st.DNSBL != nil && st.DNSBL.Clients != nil {
-		if err := json.Unmarshal(st.DNSBL.Clients, &config); err != nil {
-			h.log.Printf("the snapshot's Group Policies cannot be read, none applies: %v", err)
-			config = clientpolicy.Config{}
+	var text []byte
+	if st.DNSBL != nil {
+		text = st.DNSBL.Clients
+	}
+	c := h.compile(text, true)
+	if c == nil {
+		return
+	}
+	if c.fault != nil {
+		h.log.Printf("the snapshot's Group Policies cannot be read, none applies: %v", c.fault)
+	}
+	h.settings.Report(clientFaults(c.config, c.problems))
+	h.notices.Go(func() {
+		h.migrateBypass(c.config)
+		h.settings.Notify(h.ctx)
+	})
+}
+
+// migrateBypass stores the Group Policy that the bypass list of the settings becomes, and empties the list, once the policies served have it
+// as the list has it now (issue #1617).
+func (h *pfbDNS) migrateBypass(served clientpolicy.Config) {
+	if !h.migrating.TryLock() {
+		return
+	}
+	defer h.migrating.Unlock()
+	values, err := h.settings.BypassMigrated()
+	if values == nil || err != nil { // the Update reports why it cannot be stored
+		return
+	}
+	bypass := func(c clientpolicy.Config) string {
+		i := slices.IndexFunc(c.Policies, func(p clientpolicy.Policy) bool { return p.ID == settings.MigratedBypass })
+		if i < 0 {
+			return ""
+		}
+		c.Policies = c.Policies[i : i+1]
+		c.Groups = slices.DeleteFunc(slices.Clone(c.Groups), func(g clientpolicy.Group) bool { return !slices.Contains(c.Policies[0].Groups, g.ID) })
+		text, _ := json.Marshal([]any{c.Policies, c.Groups}) // names and flags alone: it cannot fail
+		return string(text)
+	}
+	if bypass(served) != bypass(settings.ClientPolicies(values)) {
+		return
+	}
+	if err := h.settings.MigrateBypass(h.ctx); err != nil {
+		h.log.Printf("pfB-DNS: the bypass list is a Group Policy now, but cannot be emptied, which is tried again later: %v", err)
+	}
+}
+
+// compile is the Group Policies that text holds on the platform as it is now, nil until that was read. Without again, what was compiled of
+// the same text last will do.
+func (h *pfbDNS) compile(text []byte, again bool) *compiledClients {
+	h.compiling.Lock() // what is stored last is of the last platform document
+	defer h.compiling.Unlock()
+	if c := h.clients.Load(); !again && c != nil && bytes.Equal(c.text, text) {
+		return c
+	}
+	held := h.held.Load()
+	if held == nil || !held.aliases.Good() || !held.schedules.Good() {
+		return nil
+	}
+	zone := time.Local
+	if h.zone != nil {
+		zone = h.zone()
+	}
+	c := &compiledClients{text: text}
+	if len(text) > 0 {
+		if c.fault = json.Unmarshal(text, &c.config); c.fault != nil {
+			c.config = clientpolicy.Config{}
 		}
 	}
-	g, problems := clientpolicy.Compile(config, clientpolicy.Platform{Aliases: held.aliases.Aliases, Schedules: held.schedules.Schedules}, zone)
-	h.clients.Store(g)
-	h.settings.Report(clientFaults(config, problems))
-	h.notices.Go(func() { h.settings.Notify(h.ctx) })
+	c.policies, c.problems = clientpolicy.Compile(c.config, clientpolicy.Platform{Aliases: held.aliases.Aliases, Schedules: held.schedules.Schedules}, zone)
+	h.clients.Store(c)
+	return c
 }
 
 // clientFaults is a line for each problem of a policy that is on; one that is off does not apply anyway.
@@ -131,13 +201,20 @@ func (h *pfbDNS) refuseClients(projection string, before, values map[string]any)
 		clientpolicy.Dangling(settings.ClientPolicies(before), after, known)...))
 }
 
-// client is who the client at addr is at now, and the policies that apply to it: only Baseline until the platform was read. No
-// query asks yet (issue #1617).
-func (h *pfbDNS) client(ctx context.Context, addr netip.Addr, now time.Time) clientpolicy.Client {
-	g := h.clients.Load()
-	if g == nil {
-		return clientpolicy.Client{Policies: []string{clientpolicy.Baseline}}
+// policiesOf is decider.Options.PoliciesOf: text is of the snapshot the query is decided by, which a reload may not have told Core of yet, or
+// have replaced since.
+func (h *pfbDNS) policiesOf(text []byte, addr netip.Addr) []string {
+	c := h.clients.Load()
+	if c == nil || !bytes.Equal(c.text, text) {
+		if c = h.compile(text, false); c == nil {
+			return nil
+		}
 	}
+	return h.client(h.ctx, c.policies, addr, time.Now()).Policies
+}
+
+// client is who the client at addr is at now, and the policies of g that apply to it.
+func (h *pfbDNS) client(ctx context.Context, g *clientpolicy.Generation, addr netip.Addr, now time.Time) clientpolicy.Client {
 	mac := ""
 	if g.NeedsMAC() {
 		mac = h.neighbours.mac(ctx, addr)

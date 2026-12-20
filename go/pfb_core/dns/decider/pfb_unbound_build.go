@@ -338,7 +338,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		return ""
 	}
 
-	dataDB := map[string]*blockEntry{}
+	dataDB, top1mSpared := map[string]*blockEntry{}, map[string]*blockEntry{}
 	zoneDB := map[string]*blockEntry{}
 	feedGroupIndexDB := map[int]feedGroup{}
 	feedGroupDB := map[string]int{}
@@ -553,7 +553,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			payload := &blockEntry{log: logFlag, index: idx, important: false, band: blockBand}
 			if cls == DNSBL_CLASS_ZONE && policy == "apex" {
 				tallyReject(rejects, feed, group, "suffix_demote")
-				if !(top1mRow && top1mListed(domain, top1m)) {
+				if top1mRow && top1mListed(domain, top1m) {
+					top1mSpared[domain] = payload
+				} else {
 					dataDB[domain] = payload
 				}
 			} else if cls == DNSBL_CLASS_ZONE {
@@ -561,7 +563,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					trackZoneTop1m(key, top1mRow)
 				}
 				zoneDB[key] = payload // last-wins (dict; ADR-06 SS2 attribution change)
-			} else if !(top1mRow && top1mListed(key, top1m)) {
+			} else if top1mRow && top1mListed(key, top1m) {
+				top1mSpared[key] = payload
+			} else {
 				dataDB[key] = payload
 			}
 		}
@@ -613,7 +617,9 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 					trackZoneTop1m(b.key, top1mRow)
 				}
 				zoneDB[b.key] = payload
-			} else if !(top1mRow && top1mListed(b.key, top1m)) {
+			} else if top1mRow && top1mListed(b.key, top1m) {
+				top1mSpared[b.key] = payload
+			} else {
 				// The last rule for a key wins, but the regex mark of an earlier one stays.
 				prev := dataDB[b.key]
 				payload.regex = b.regex || prev != nil && prev.regex
@@ -684,6 +690,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	result.zoneDB = zoneDB
 	result.feedGroupIndexDB = feedGroupIndexDB
 	result.whiteDB = whiteDB
+	result.top1m, result.top1mSpared = top1m, top1mSpared
 	result.counts = len(dataDB) + len(zoneDB)
 	result.regexDB = regexDBOut
 	result.allowRegexDB = allowRegexDB

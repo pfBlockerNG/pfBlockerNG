@@ -147,6 +147,7 @@ func composeSnapshot(build *buildResult, userRegex *regexDB) *snapshot {
 	next := newSnapshot()
 	next.dataDB, next.zoneDB, next.feedGroupIndexDB, next.whiteDB = build.dataDB, build.zoneDB, build.feedGroupIndexDB, build.whiteDB
 	next.pslRules, next.builtinLogFlag, next.rejects = build.pslRules, build.builtinLogFlag, build.rejects
+	next.top1m, next.top1mSpared = build.top1m, build.top1mSpared
 	regexDBUpdate(next.regexDB, build.regexDB)
 	regexDBUpdate(next.allowRegexDB, build.allowRegexDB)
 	// The user regex of the settings come first; the Custom_List rows of the manifest follow them.

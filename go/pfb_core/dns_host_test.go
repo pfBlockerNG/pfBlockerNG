@@ -117,6 +117,7 @@ type dnsHost struct {
 	adapter  *fakeAdapter
 	outpost  *fakeOutpost
 	dir      string
+	from     net.Addr     // the client that asks, nil for 127.0.0.1
 	seq      atomic.Int64 // numbers the requestIds of control calls
 }
 
@@ -268,7 +269,7 @@ func (h *dnsHost) askRCode(name string, qtype dnsmessage.Type) (dnsmessage.RCode
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	conn, err := net.Dial("udp", h.addr)
+	conn, err := (&net.Dialer{LocalAddr: h.from}).Dial("udp", h.addr)
 	if err != nil {
 		h.t.Fatal(err)
 	}

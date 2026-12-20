@@ -169,7 +169,7 @@ func (h *pfbDNS) source() decider.Options {
 	h.booting.snapshot = snapshot
 	h.mu.Unlock()
 	h.setMemoryLimit()
-	opts := decider.Options{Snapshot: h.snapshot, DNS: dnsValues, Policy: policy, Unlocks: h.unlocks(), Logf: h.log.Printf}
+	opts := decider.Options{Snapshot: h.snapshot, DNS: dnsValues, Policy: policy, Unlocks: h.unlocks(), Logf: h.log.Printf, PoliciesOf: h.policiesOf}
 	if h.rows != nil {
 		opts.Rows, opts.RowsOnly = h.rows, true
 	} else if h.events != nil {

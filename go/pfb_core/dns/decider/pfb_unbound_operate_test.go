@@ -315,7 +315,7 @@ func TestSafesearchEntry(t *testing.T) {
 		{"a miss", "nomatch.com", safeSearchEntry{}, false},
 		{"a www. query tries no second www.", "www.y.com", safeSearchEntry{}, false},
 	} {
-		got, found := m.safesearchEntry(snap, tc.query)
+		got, found := m.safesearchEntry(&queryLayer{snap: snap}, tc.query)
 		if found != tc.found || got != tc.want {
 			t.Errorf("%s: safesearchEntry(%q) = (%v, %v), want (%v, %v)", tc.name, tc.query, got, found, tc.want, tc.found)
 		}
@@ -1195,8 +1195,8 @@ func TestOperateOneDecisionAccumulatesEveryAxis(t *testing.T) {
 	if !ok {
 		t.Fatalf("no Decision for multi.com")
 	}
-	if dec.getNoaaaa() != false || dec.getSafesearch() != nil || !opIsBlock(opMemo(t, m, "multi.com")) {
-		t.Errorf("axes (noaaaa, safesearch, dnsbl) = (%v, %v, %+v), want (false evaluated, nil evaluated, a block)", dec.getNoaaaa(), dec.getSafesearch(), dec.getDnsbl())
+	if dec.getNoaaaa() != false || dec.getSafesearch() != UNSET || !opIsBlock(opMemo(t, m, "multi.com")) {
+		t.Errorf("axes (noaaaa, safesearch, dnsbl) = (%v, %v, %+v), want (false evaluated, not evaluated after a block, a block)", dec.getNoaaaa(), dec.getSafesearch(), dec.getDnsbl())
 	}
 	if m.decisionDB.len() != 1 {
 		t.Errorf("decisionDB holds %d entries, want ONE carrying all three axes", m.decisionDB.len())

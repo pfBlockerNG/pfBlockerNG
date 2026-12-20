@@ -308,7 +308,16 @@ type moduleQstate struct {
 	// snap is the matcher snapshot this query decides on: operate() Loads it on the query's first event and every
 	// later event reuses it, so a swap between two events never tears one query across two generations.
 	snap *snapshot
+	// layers are the client's DNS Policy Layers in snap, taken with it: the query keeps them when a Schedule or an Update changes
+	// which apply. by is how a policy ended the evaluation, its action "" while Baseline or nothing did.
+	layers []queryLayer
+	by     decidedBy
+	noAAAA bool // a layer's noAAAA answered it
+	logged bool // its dns_reply.log row is written
 }
+
+// decidedBy is the Group Policy that decided a query whose reply is not a block's, what it did and by which of its rules.
+type decidedBy struct{ policyID, action, rule string }
 
 func newModuleQstate(qinfo queryInfo, clientIP string, clientPort int, queryFlags uint16, transport, listenerIP, listenerInterface string) *moduleQstate {
 	return &moduleQstate{

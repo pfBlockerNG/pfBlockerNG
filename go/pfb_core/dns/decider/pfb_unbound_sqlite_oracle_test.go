@@ -359,6 +359,9 @@ func TestSqliteStatsMatchPython(t *testing.T) {
 			sub := func(s string) string {
 				return variable.ReplaceAllStringFunc(s, func(m string) string { return vars[m[1:]] })
 			}
+			owners := dbBuiltinOwners // Python had no Group Policies, so its databases have no row for DNSBL_Policy
+			dbBuiltinOwners = slices.DeleteFunc(slices.Clone(owners), func(owner any) bool { return owner == "DNSBL_Policy" })
+			t.Cleanup(func() { dbBuiltinOwners = owners })
 			var m *pfbUnbound
 			start := func() {
 				var err error
@@ -544,7 +547,7 @@ func TestSqliteConstantsMatchPython(t *testing.T) {
 	for i, owner := range dbBuiltinOwners {
 		owners[i] = owner.(string)
 	}
-	if !reflect.DeepEqual(owners, c.BuiltinOwners) {
+	if !reflect.DeepEqual(owners, append(c.BuiltinOwners, "DNSBL_Policy")) { // a Group Policy's own Block domains came after Python
 		t.Errorf("_DNSBL_BUILTIN_OWNERS = %q in Python, %q here", c.BuiltinOwners, owners)
 	}
 }

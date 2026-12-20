@@ -88,7 +88,7 @@ func (h *Held) putOn(next *snapshot, set *pfbSettings) {
 		}
 	}
 	if h.disabled {
-		set.pythonBlacklist = false
+		set.blocking(false)
 	}
 	if len(h.bypass) == 0 {
 		return

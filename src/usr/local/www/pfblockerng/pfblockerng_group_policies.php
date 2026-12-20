@@ -155,7 +155,8 @@ if ($act === '') {
 <?php
 	print_info_box('<p>A Group Policy decides for the clients of its User Groups before the DNSBL settings do.</p>'
 		. '<ul>'
-		. '<li>The policies of a client are asked from the top. The first one that permits or blocks a domain decides.</li>'
+		. '<li>The policies of a client are asked from the top. The first one that permits, blocks or redirects a domain decides.</li>'
+		. '<li>Within one policy, a block wins over SafeSearch, and SafeSearch wins over a permit.</li>'
 		. '<li><strong>Baseline</strong> is always last and applies to every client. It is what the <strong>DNSBL</strong>, <strong>DNSBL Groups</strong>, <strong>DNSBL Category</strong> and <strong>DNSBL SafeSearch</strong> pages say.</li>'
 		. '<li><strong>DNSBLIP</strong> and the firewall rules of pfBlockerNG apply to the whole firewall, whatever a policy says.</li>'
 		. '</ul>', 'info', FALSE);
@@ -197,11 +198,13 @@ if ($act === 'baseline') {
 }
 
 // The fields: as posted after an error, else as the policy is stored, else a new one's
-$stored = $entry ?? array('enabled' => TRUE, 'idnBlockMalicious' => TRUE, 'top1mCount' => 1000, 'idnMode' => 'off', 'safeSearchYoutube' => 'Disable', 'logging' => 'disabled_log');
+$features = pfb_policy_features();
+$stored = $entry ?? array('enabled' => TRUE, 'idnBlockMalicious' => TRUE, 'top1mCount' => 1000, 'logging' => 'disabled_log') + array_fill_keys(array_keys($features), 'fallthrough');
 $value = static fn(string $field): string => $posted === NULL ? (string) ($stored[$field] ?? '') : (is_string($posted[$field] ?? NULL) ? $posted[$field] : '');
 $on = static fn(string $field): bool => $posted === NULL ? !empty($stored[$field]) : isset($posted[$field]);
 $label = static fn(string $field): string => gettext(PFB_POLICY_LABELS[$field]);
 $check = static fn(string $field, string $text): Form_Checkbox => new Form_Checkbox($field, $label($field), $text, $on($field), 'on');
+$feature = static fn(string $field): Form_Select => new Form_Select($field, $label($field), $value($field), $features[$field]);
 $lines = static function (string $field) use ($posted, $stored, $value, $label): Form_Textarea {
 	$key = pfb_core_policy_content_fields()[$field][2][0];
 	return (new Form_Textarea($field, $label($field), $posted !== NULL ? $value($field) : implode("\n", array_column($stored[$field] ?? array(), $key))))->setAttribute('wrap', 'off');
@@ -223,8 +226,8 @@ if (!isset($schedule_options[$schedule])) {
 $section->addInput(new Form_Select('schedule', $label('schedule'), $schedule, $schedule_options))
 	->setHelp('When the policy applies, by one of the <a href="/firewall_schedule.php" target="_blank" rel="noopener noreferrer">Firewall Schedules</a>. It starts and ends on time, without an Update.'
 		. '<div class="infoblock">A change of the Schedule takes effect here without a new save. If it is deleted or renamed, the policy does not apply, and a notice says so.</div>');
-$section->addInput($check('bypassAll', gettext('DNSBL never blocks for these clients')))
-	->setHelp('The policy then decides nothing else. <strong>DNSBLIP</strong> still applies.');
+$section->addInput($check('bypassAll', gettext('DNSBL never blocks or changes an answer for these clients')))
+	->setHelp('SafeSearch and No AAAA do not apply either, and the policy decides nothing else. <strong>DNSBLIP</strong> still applies.');
 $form->add($section);
 
 $section = new Form_Section('DNSBL Groups and Rules');
@@ -237,27 +240,33 @@ $section->addInput($lines('deny'))->setHelp('One domain per line, as above.');
 $section->addInput(new Form_Checkbox('confirm_suffix', gettext('Whole Suffixes'), gettext('Store rules that cover a whole suffix'), FALSE, 'on'))
 	->setHelp('Confirm a new rule such as <code>.xyz</code> or <code>.co.uk</code> above: it decides for <strong>every</strong> domain of that suffix. Stored rules need no confirmation.');
 $section->addInput($lines('permitRegex'))->setHelp('One regular expression per line. Text after <code>#</code> is a description.');
-$section->addInput($lines('denyRegex'))->setHelp('One regular expression per line, as above.');
 $form->add($section);
 
 $section = new Form_Section('Features');
 $section->addClass('decides');
-$section->addInput($check('tldWildcard', gettext('Block every subdomain of the domains in the DNSBL groups')));
+$section->addInput(new Form_StaticText(gettext('Settings'), '<strong>Fall through</strong>: this policy says nothing about the feature. The next policy of the client decides, and Baseline is the last.<br />'
+	. '<strong>On</strong>: the feature works as set here, and the later policies and Baseline still add theirs.<br />'
+	. '<strong>Off</strong>: the feature is off for these clients, in every later policy and in Baseline too.<br />'
+	. 'A list below counts only while its feature is <strong>On</strong>.'));
+$section->addInput($feature('regex'))->setHelp('Block the names that match a regular expression.');
+$section->addInput($lines('denyRegex'))->setHelp('One regular expression per line. Text after <code>#</code> is a description.');
+$section->addInput($feature('tldWildcard'))
+	->setHelp('Block every subdomain of the domains in the DNSBL groups of this policy. With <strong>Fall through</strong>, they are blocked as Baseline blocks its own.');
 $section->addInput($lines('tldExclusions'))->setHelp('One domain or TLD per line that <strong>' . $label('tldWildcard') . '</strong> leaves alone.');
-$section->addInput($lines('tldAllow'))->setHelp('One TLD per line, for example <code>com</code>. With any entry here, the policy blocks every other TLD.');
-$section->addInput($check('top1m', gettext('Permit the most visited domains')))
-	->setHelp('They are permitted when a DNSBL group of this policy lists them.');
+$section->addInput($feature('tldAllow'))->setHelp('Block every TLD that is not in the list.');
+$section->addInput($lines('tldAllowList'))->setHelp('One TLD per line, for example <code>com</code>.');
+$section->addInput($feature('top1m'))->setHelp('Permit the most visited domains when a DNSBL group of this policy lists them.');
 $section->addInput(new Form_Input('top1mCount', $label('top1mCount'), 'number', $value('top1mCount'), array('min' => '1', 'max' => '1000000')));
 $section->addInput($lines('top1mInclusions'))->setHelp('One TLD per line. Only domains of these TLDs are permitted.');
-$section->addInput(new Form_Select('idnMode', $label('idnMode'), $value('idnMode'), array('off' => gettext('Off'), 'confusable' => gettext('Confusable names only'), 'on' => gettext('All IDN names'))))
-	->setHelp('Block internationalized domain names.');
+$section->addInput($feature('idnMode'))->setHelp('Block internationalized domain names.');
 $section->addInput($check('idnBlockMalicious', gettext('Block names that imitate another')));
 $section->addInput($check('idnEscalateSuspicious', gettext('Block suspicious names too')));
-$section->addInput($check('cnameValidation', gettext('Check the CNAME targets of an answer too')));
-$section->addInput($lines('noAaaaList'))->setHelp('One domain per line that gets no IPv6 address. A leading dot covers everything under it too.');
-$section->addInput($check('safeSearch', gettext('Redirect search sites to their SafeSearch addresses')));
-$section->addInput(new Form_Select('safeSearchYoutube', $label('safeSearchYoutube'), $value('safeSearchYoutube'), array('Disable' => gettext('Disable'), 'Moderate' => gettext('Moderate'), 'Strict' => gettext('Strict'))));
-$section->addInput($check('safeSearchDoh', gettext('Block the servers below')));
+$section->addInput($feature('cnameValidation'))->setHelp('Check the CNAME targets of an answer too.');
+$section->addInput($feature('noAaaa'))->setHelp('Give no IPv6 address for the domains in the list.');
+$section->addInput($lines('noAaaaList'))->setHelp('One domain per line. A leading dot covers everything under it too.');
+$section->addInput($feature('safeSearch'))->setHelp('Redirect search sites to their SafeSearch addresses.');
+$section->addInput($feature('safeSearchYoutube'));
+$section->addInput($feature('safeSearchDoh'))->setHelp('Block the servers in the list.');
 $servers = $picked('safeSearchDohList', $stored['safeSearchDohList'] ?? array(), 'host');
 $server_options = array_unique(array_merge(pfb_policy_doh_servers(), $servers));
 $section->addInput(new Form_Select('safeSearchDohList', $label('safeSearchDohList'), $servers, array_combine($server_options, $server_options), TRUE))
@@ -273,11 +282,10 @@ print($form);
 events.push(function() {
 	const decides = $('.decides');
 	const bypass = $('#bypassAll');
-	const switches = $('#top1m, #safeSearch, #safeSearchDoh');
+	const features = decides.find('select').filter((i, field) => $(field).find('option[value="fallthrough"]').length > 0);
 	const filled = function() {
 		return decides.find('textarea, select[multiple]').toArray().some((field) => $(field).val().length > 0)
-			|| switches.is(':checked')
-			|| $('#idnMode').val() !== 'off' || $('#safeSearchYoutube').val() !== 'Disable';
+			|| features.toArray().some((field) => $(field).val() !== 'fallthrough');
 	};
 	bypass.on('change', function() {
 		if (bypass.is(':checked') && filled()) {
@@ -287,9 +295,7 @@ events.push(function() {
 			}
 			decides.find('textarea').val('');
 			decides.find('select[multiple]').val([]);
-			switches.prop('checked', false);
-			$('#idnMode').val('off');
-			$('#safeSearchYoutube').val('Disable');
+			features.val('fallthrough');
 		}
 		decides.toggle(!bypass.is(':checked'));
 	});

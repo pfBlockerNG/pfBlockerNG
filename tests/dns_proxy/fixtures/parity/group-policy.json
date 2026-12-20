@@ -88,15 +88,15 @@
       }
     },
     {
-      "id": "bypassed-client-is-still-rewritten-by-safesearch",
+      "id": "bypassed-client-is-not-rewritten-by-safesearch",
       "family": "group_policy",
-      "description": "the bypass skips the DNSBL only: a bypassed client still gets the SafeSearch rewrite",
+      "description": "the bypass skips every DNS Policy Layer: a bypassed client gets no SafeSearch rewrite either",
       "query": {"name": "ss-gp.example.", "type": "A", "client": "192.0.2.50"},
       "expect": {
-        "decision": "answer",
-        "forwards": [],
-        "rcode": "NOERROR",
-        "answer": ["ss-gp.example. 300 IN A 192.0.2.210"],
+        "decision": "relay",
+        "forwards": ["ss-gp.example. A"],
+        "rcode": "NXDOMAIN",
+        "answer": [],
         "authority": []
       }
     }

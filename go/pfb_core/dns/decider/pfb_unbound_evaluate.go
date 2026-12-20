@@ -81,6 +81,7 @@ func (r *regexRuntime) warnSlow(name string, elapsedMs, warnMs float64, label st
 type regexScan struct {
 	rt        *regexRuntime
 	label     string
+	listOff   bool // the rules of the Regex List are skipped
 	rules     int
 	totalMs   float64
 	slowest   string
@@ -98,6 +99,9 @@ func newRegexScan(rt *regexRuntime, group string, user bool) regexScan {
 }
 
 func (s *regexScan) search(name string, rule *regexEntry, qName string) bool {
+	if s.listOff && rule.groupOwner == "DNSBL_Regex" && rule.groupOrigin == "builtin" {
+		return false
+	}
 	matched, elapsedMs := s.rt.timedSearch(rule.re, qName)
 	s.rt.warnSlow(name, elapsedMs, REGEX_WARN_MS_DEFAULT, s.label)
 	s.rules++
@@ -183,7 +187,7 @@ func scanBlockBand(qName string, cfg evaluateConfig, dataDB, zoneDB map[string]*
 	best := 0
 	var bestMeta *blockMeta
 	if cfg.dataDB {
-		if entry := dataDB[qName]; entry != nil {
+		if entry := cfg.dataEntry(qName, dataDB); entry != nil {
 			if band := blockEntryBand(entry); band > best {
 				best, bestMeta = band, &blockMeta{kind: "data", block: entry}
 			}
@@ -192,7 +196,7 @@ func scanBlockBand(qName string, cfg evaluateConfig, dataDB, zoneDB map[string]*
 	if cfg.zoneDB {
 		for q := range iterDomainSuffixes(qName) {
 			if entry := zoneDB[q]; entry != nil {
-				if entry = zoneEntryFor(qName, q, entry); entry != nil {
+				if entry = cfg.zoneEntryFor()(qName, q, entry); entry != nil {
 					if band := blockEntryBand(entry); band > best {
 						best, bestMeta = band, &blockMeta{kind: "zone", block: entry, matched: q}
 					}
@@ -205,6 +209,7 @@ func scanBlockBand(qName string, cfg evaluateConfig, dataDB, zoneDB map[string]*
 		// same policy as the discovery scan; no rule is removed from the live DBs.
 		if cfg.userRegexDB {
 			scan := newRegexScan(cfg.regex, "DNSBL_Regex", true)
+			scan.listOff = cfg.regexListOff
 			best, bestMeta = bestBlockRegex(userRegexDB, regexCandidates(userRegexDB, qName), qName, &scan, best, bestMeta)
 		}
 		if cfg.regexDB {
@@ -342,6 +347,72 @@ type evaluateConfig struct {
 	importantRules              bool
 	builtinLogFlag              string
 	regex                       *regexRuntime
+	policyID                    string // the Group Policy whose layer it is, "" for Baseline: a policy permits too, and its TOP1M list does
+	// top1mOff: a policy before this layer turned TOP1M off, so what its list took out of dataDB, top1mSpared, blocks again.
+	top1mOff     bool
+	top1mSpared  map[string]*blockEntry
+	regexListOff bool // the same for the Regex List; the regex rules of a DNSBL group stay
+}
+
+// turnOff is cfg without the features that the policies before the layer turned off. CNAME Validation, No-AAAA and SafeSearch are
+// operate's.
+func (cfg evaluateConfig) turnOff(off Features) evaluateConfig {
+	if off&FeatureTLDAllow != 0 {
+		cfg.tldAllow = false
+	}
+	if off&FeatureIDN != 0 {
+		cfg.idnMode = IdnModeOff
+	}
+	if off&FeatureRegex != 0 {
+		cfg.regexListOff = true
+	}
+	cfg.top1mOff = off&FeatureTop1m != 0
+	return cfg
+}
+
+// zoneEntryFor is how a zone's payload for a name is picked.
+func (cfg evaluateConfig) zoneEntryFor() zonePick {
+	if cfg.top1mOff {
+		return zoneEntryWithoutTop1m
+	}
+	return zoneEntryFor
+}
+
+// dataEntry is the exact-match entry that lists a name, also one that TOP1M spared where it is off.
+func (cfg evaluateConfig) dataEntry(qName string, dataDB map[string]*blockEntry) *blockEntry {
+	entry := dataDB[qName]
+	if entry == nil && cfg.top1mOff {
+		entry = cfg.top1mSpared[qName]
+	}
+	return entry
+}
+
+// layerPermit is what of a policy's layer permits qName, and at which band: its own rules and lists, not the temporary unlocks, and its
+// TOP1M list, which comes after every feed's rule and before the administrator's. The band is 0 and the rule "" when nothing does.
+func layerPermit(qName string, cfg evaluateConfig, containers matcherContainers) (band int, rule string) {
+	if containers.permitExact[qName] {
+		return PRIO_USER_ALLOW, qName
+	}
+	band, rule = whitelistLookupRule(qName, containers.ownWhiteDB)
+	if band == PRIO_USER_ALLOW {
+		return band, rule
+	}
+	for _, db := range []*regexDB{containers.userAllowRegexDB, containers.allowRegexDB} {
+		if db.len() == 0 || qName == "" {
+			continue
+		}
+		scan := newRegexScan(cfg.regex, "DNSBL_AllowRegex", db == containers.userAllowRegexDB)
+		for name, entry := range db.items() {
+			if entry.band > band && scan.search(name, entry, qName) {
+				band, rule = entry.band, name
+			}
+		}
+		scan.report()
+	}
+	if band < PRIO_FEED_ALLOW_IMPORTANT && !cfg.top1mOff && top1mListed(qName, containers.top1m) {
+		band, rule = PRIO_FEED_ALLOW_IMPORTANT, "TOP1M"
+	}
+	return band, rule
 }
 
 func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluateConfig, containers matcherContainers) *dnsblDecision {
@@ -372,7 +443,7 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 	// yet, so today's discovery is structurally the feed stratum: data (exact), zone (wildcard), tld-allow, idn,
 	// block-regex.
 	if cfg.dataDB {
-		if dataEntry := containers.dataDB[qName]; dataEntry != nil {
+		if dataEntry := cfg.dataEntry(qName, containers.dataDB); dataEntry != nil {
 			isFound = true
 			logType = dataEntry.log
 			feed, group = resolveFeedGroup(dataEntry.index, containers.feedGroupIndexDB)
@@ -384,7 +455,7 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 	}
 
 	if !isFound && cfg.zoneDB {
-		matchedQ, zoneEntry := findZoneMatch(qName, containers.zoneDB)
+		matchedQ, zoneEntry := findZoneMatch(qName, containers.zoneDB, cfg.zoneEntryFor())
 		if zoneEntry != nil {
 			isFound = true
 			logType = zoneEntry.log
@@ -461,6 +532,7 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 					continue
 				}
 				scan := newRegexScan(cfg.regex, "DNSBL_Regex", l.isUser)
+				scan.listOff = cfg.regexListOff
 				if name, rule := firstRegexMatch(l.db, qName, &scan); rule != nil {
 					isFound = true
 					feed = name
@@ -482,6 +554,12 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 				bEval = idnBlockBEval
 			}
 		}
+	}
+
+	var permitBand int
+	var permit string
+	if cfg.policyID != "" {
+		permitBand, permit = layerPermit(qName, cfg, containers)
 	}
 
 	// Resolution stratum. FAST PATH (important_rules False): the historical "a block is found, then an allow overrides
@@ -528,12 +606,22 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 				}
 			}
 			inWhitelist = resolveNumericAllow(qName, qNameOriginal, isCname, cfg, containers.whiteDB, containers.allowRegexDB, containers.userAllowRegexDB, blockBand)
+			if !inWhitelist && cfg.policyID != "" {
+				inWhitelist = permitBand >= blockBand || isCname && containers.permitExact[qNameOriginal]
+			}
 		}
 		if inWhitelist && (lockedDomain(qName, containers.lockDB) || isCname && lockedDomain(qNameOriginal, containers.lockDB)) {
 			inWhitelist = false // a temporary lock beats every allow until its expiry (issue #1508)
 		}
 	}
 
+	if permitBand < max(blockBand, 1) || lockedDomain(qName, containers.lockDB) {
+		permit = ""
+	}
+
+	if alert != nil {
+		alert.policyID = cfg.policyID
+	}
 	if isFound && !inWhitelist {
 		nxdomain = logType == "3" || logType == "4"
 
@@ -556,18 +644,20 @@ func evaluateDomain(qName, qNameOriginal, tld string, isCname bool, cfg evaluate
 		idnAlert:     alert,
 		groupOwner:   groupOwner,
 		groupOrigin:  groupOrigin,
+		permit:       permit,
+		policyID:     cfg.policyID,
 	}
 }
 
 // onlyExactEntryBlocks reports whether an exact-match entry lists qName and nothing else matches it. The names below such
 // a name are not listed, and a client that validates them needs its DS and DNSKEY. Discovery stops at the exact entry, so
 // the name is evaluated again without those entries.
-func (m *pfbUnbound) onlyExactEntryBlocks(qName, tld string, snap *snapshot) bool {
-	entry := snap.dataDB[qName]
+func (m *pfbUnbound) onlyExactEntryBlocks(qName, tld string, l *queryLayer) bool {
+	snap, cfg := l.snap, m.evaluateCfg(l.snap).turnOff(l.off)
+	entry := cfg.dataEntry(qName, snap.dataDB)
 	if entry == nil || entry.regex {
 		return false
 	}
-	cfg := m.evaluateCfg(snap)
 	cfg.dataDB = false
 	return !evaluateDomain(qName, qName, tld, false, cfg, snap.containers()).isFound
 }
@@ -586,7 +676,7 @@ func (m *pfbUnbound) evaluateCfg(snap *snapshot) evaluateConfig {
 		tldAllowList = selectedTldRoots(settings.tldAllowList)
 	}
 	return evaluateConfig{
-		dataDB:                      len(snap.dataDB) > 0,
+		dataDB:                      len(snap.dataDB)+len(snap.top1mSpared) > 0,
 		zoneDB:                      len(snap.zoneDB) > 0,
 		tldAllow:                    settings.tldAllow,
 		tldAllowList:                tldAllowList,
@@ -598,7 +688,9 @@ func (m *pfbUnbound) evaluateCfg(snap *snapshot) evaluateConfig {
 		allowRegexDB:                snap.allowRegexDB.len() > 0,
 		userRegexDB:                 snap.userRegexDB.len() > 0,
 		userAllowRegexDB:            snap.userAllowRegexDB.len() > 0,
-		importantRules:              snap.importantRules,
+		importantRules:              snap.importantRules || snap.policyID != "", // the plain path has no bands to set a Permit of its own against
+		policyID:                    snap.policyID,
+		top1mSpared:                 snap.top1mSpared,
 		builtinLogFlag:              snap.builtinLogFlag,
 		regex:                       m.regexRuntime,
 	}

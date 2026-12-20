@@ -586,6 +586,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `credentials_need_http` | | `headers and Basic credentials need an http:// or https:// URL` |
 | `credentials_need_scheme` | | `need a scheme:// url` |
 | `dnsbl_group_in_use` | `policy` (string), `group` (string) | `the Group Policy "{policy}" uses the DNSBL group "{group}", which would not exist or be disabled` |
+| `doh_server_required` | | `blocking DNS over HTTPS needs at least one server` |
 | `domain_not_blockable` | | `is not a domain that DNSBL can block` |
 | `domain_not_permittable` | | `is not a domain that DNSBL can permit` |
 | `duplicate_domain` | | `names the domain of an earlier item` |
@@ -615,6 +616,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `missing_schedule` | `schedule` (string) | `there is no Schedule "{schedule}"` |
 | `name_required` | | `is required` |
 | `name_taken` | | `is used already` |
+| `no_aaaa_domain_required` | | `No AAAA needs at least one domain` |
 | `not_a_boolean` | | `must be true or false` |
 | `not_a_box_address` | | `must be an address of the box: not unspecified, link-local or IPv4-mapped` |
 | `not_a_list` | | `must be a list` |
@@ -630,6 +632,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `platform_without_schedules` | | `this platform has no Schedules` |
 | `policy_decides_nothing` | | `the policy decides nothing: it needs a DNSBL group, a rule, another feature that decides, or Bypass all` |
 | `read_only_projection` | | `is read-only: Core reads it from the platform and does not change it` |
+| `regex_required` | | `the Regex List needs at least one regular expression` |
 | `regex_too_long` | `max` (number) | `is refused: over the {max}-character length cap ("Limit regex length to {max} characters")` |
 | `repeated_header` | `header` (string) | `the header {header} is given twice` |
 | `required` | | `required` |
@@ -639,6 +642,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `reserved_value` | `value` (string) | `"{value}" is reserved` |
 | `stale_file_revision` | `file` (string), `current` (number), `expected` (number) | `{file} is at revision {current}, not {expected}` |
 | `stale_revision` | `current` (number), `expected` (number) | `the settings are at revision {current}, not {expected}` |
+| `tld_allow_tld_required` | | `TLD Allow needs at least one TLD` |
 | `top_list_tld_required` | | `TOP1M needs at least one TLD` |
 | `unknown_dnsbl_group` | `group` (string) | `there is no DNSBL group "{group}"` |
 | `unknown_field` | | `no such field` |

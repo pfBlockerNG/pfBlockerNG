@@ -18,6 +18,7 @@ package decider
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"encoding/gob"
 	"errors"
@@ -51,6 +52,7 @@ var snapshotTotalRAM = totalPhysicalRAM
 // snapshotHeader is the stream's first value: the small tables whole, and the record count of each chunked one.
 type snapshotHeader struct {
 	Blocks, Data, Zone, White, Top1m, SafeSearch int
+	Spared                                       int  // top1mSpared; none in a file written without it
 	HasSafeSearch                                bool // false: Core published no SafeSearch table
 	ImportantRules                               bool
 	BuiltinLogFlag                               string
@@ -64,6 +66,7 @@ type snapshotHeader struct {
 	Clients  []byte      // Policies.Clients; nil in a layer's own header
 	Layers   []fileLayer // none in a layer's own header, nor in a file written before there were any
 	NoAAAA   []string    // a layer's noAAAA domains, a wildcard with a leading dot
+	Permit   []string    // a layer's permitExact
 }
 
 // fileTLDAllow and fileIDNCname are the settings a query reads that wait for the next Update, as the build had them (issues #4806,
@@ -132,7 +135,7 @@ type fileBucket struct {
 	Count int
 }
 
-type fileSafeSearch struct{ Host, A, AAAA string }
+type fileSafeSearch struct{ Host, A, AAAA, List string }
 
 // WriteSnapshot builds the decider's snapshot from set, the DNSBL set Publish published (its Result.Set), and the dns and
 // policy/dnsbl settings of the same Update, with the Group Policies (none, or one argument), and writes it to path. A box the reload's RAM gate says
@@ -199,15 +202,20 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any, polic
 			return l.fault(fmt.Errorf("RAM-constrained box: the build of %d entries (projected over ~%d MiB) would not fit total RAM",
 				entries, 2*retained>>20))
 		}
+		permits := l.Set.Whitelist
+		if i > 0 {
+			l.Set.Whitelist = slices.DeleteFunc(slices.Clone(permits), func(rule string) bool { return !strings.HasPrefix(rule, ".") }) // the rest: addRules
+		}
 		s, err := cappedSnapshot(l.Set, settings, tables.userRegexDB)
+		l.Set.Whitelist = permits
 		if err != nil {
 			return l.fault(err)
 		}
 		if i == 0 {
-			base = s
+			base, s.top1m = s, nil // it permits only in a policy
 			continue
 		}
-		s.noAAAADB = tables.noAAAADB
+		s.noAAAADB, s.policyID, s.off = tables.noAAAADB, l.ID, l.Off
 		l.addRules(s, settings.regexCap)
 		layers[l.ID] = s
 	}
@@ -268,7 +276,7 @@ func cappedSnapshot(set dnsbl.Set, settings *pfbSettings, userRegex *regexDB) (*
 	if set.SafeSearch != nil {
 		s.safeSearchDB = make(map[string]safeSearchEntry, len(set.SafeSearch))
 		for _, row := range set.SafeSearch {
-			s.safeSearchDB[row.Host] = safeSearchEntry{a: row.A, aaaa: row.AAAA}
+			s.safeSearchDB[row.Host] = safeSearchEntry{a: row.A, aaaa: row.AAAA, list: row.List}
 		}
 	}
 	return s, nil
@@ -312,7 +320,8 @@ func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 			provenance = "user"
 		}
 		manifest.feeds = append(manifest.feeds, manifestFeed{raw: f.Name, feed: f.Name, group: f.Group, logFlag: f.LogFlag,
-			mode: mode, provenance: provenance, top1m: f.Top1m})
+			mode: mode, provenance: provenance,
+			top1m: f.Top1m && provenance != "user"}) // what the administrator lists comes before TOP1M
 		bodies[f.Name] = f.Rows
 	}
 	top1m := lineSeq(nil)
@@ -402,7 +411,7 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 	// The payloads, children before parents (the build's graph has no cycle), shared ones once.
 	var blocks []*blockEntry
 	index := map[*blockEntry]int{}
-	var top1m map[string]struct{}
+	top1m := s.top1m
 	add := func(root *blockEntry) error {
 		for stack := []*blockEntry{root}; len(stack) > 0; {
 			e := stack[len(stack)-1]
@@ -432,11 +441,11 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 		}
 		return nil
 	}
-	dataKeys, zoneKeys := slices.Sorted(maps.Keys(s.dataDB)), slices.Sorted(maps.Keys(s.zoneDB))
+	dataKeys, zoneKeys, sparedKeys := slices.Sorted(maps.Keys(s.dataDB)), slices.Sorted(maps.Keys(s.zoneDB)), slices.Sorted(maps.Keys(s.top1mSpared))
 	for _, pair := range []struct {
 		keys []string
 		db   map[string]*blockEntry
-	}{{dataKeys, s.dataDB}, {zoneKeys, s.zoneDB}} {
+	}{{dataKeys, s.dataDB}, {zoneKeys, s.zoneDB}, {sparedKeys, s.top1mSpared}} {
 		for _, key := range pair.keys {
 			if err := add(pair.db[key]); err != nil {
 				return err
@@ -446,7 +455,7 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 	whiteKeys, top1mNames := slices.Sorted(maps.Keys(s.whiteDB)), slices.Sorted(maps.Keys(top1m))
 	ssHosts := slices.Sorted(maps.Keys(s.safeSearchDB))
 
-	hdr := snapshotHeader{Blocks: len(blocks), Data: len(dataKeys), Zone: len(zoneKeys), White: len(whiteKeys), Top1m: len(top1mNames),
+	hdr := snapshotHeader{Blocks: len(blocks), Data: len(dataKeys), Zone: len(zoneKeys), White: len(whiteKeys), Top1m: len(top1mNames), Spared: len(sparedKeys),
 		SafeSearch: len(ssHosts), HasSafeSearch: s.safeSearchDB != nil, ImportantRules: s.importantRules, BuiltinLogFlag: s.builtinLogFlag,
 		Clients: s.clients, TLDAllow: s.tldAllowBuilt, IDNCname: s.idnCnameBuilt}
 	hdr.FeedGroups = make([][2]string, len(s.feedGroupIndexDB))
@@ -472,7 +481,11 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 	hdr.PSL = [6][]string{r.icannExact, r.icannWildcard, r.icannException, r.privateExact, r.privateWildcard, r.privateException}
 	for _, id := range slices.Sorted(maps.Keys(s.layers)) {
 		hdr.Layers = append(hdr.Layers, fileLayer{ID: id, Bypass: s.layers[id] == nil})
+		if l := s.layers[id]; l != nil {
+			hdr.Layers[len(hdr.Layers)-1].Off = l.off
+		}
 	}
+	hdr.Permit = slices.Sorted(maps.Keys(s.permitExact))
 	for _, name := range slices.Sorted(maps.Keys(s.noAAAADB)) {
 		if s.noAAAADB[name] {
 			name = "." + name
@@ -501,19 +514,20 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 			return err
 		}
 	}
-	for _, pair := range []struct {
-		keys []string
-		db   map[string]*blockEntry
-	}{{dataKeys, s.dataDB}, {zoneKeys, s.zoneDB}} {
-		for part := range chunks(pair.keys) {
+	keyed := func(keys []string, db map[string]*blockEntry) error {
+		for part := range chunks(keys) {
 			out := make([]fileKeyed, len(part))
 			for i, key := range part {
-				out[i] = fileKeyed{key, index[pair.db[key]]}
+				out[i] = fileKeyed{key, index[db[key]]}
 			}
 			if err := enc.Encode(out); err != nil {
 				return err
 			}
 		}
+		return nil
+	}
+	if err := cmp.Or(keyed(dataKeys, s.dataDB), keyed(zoneKeys, s.zoneDB)); err != nil {
+		return err
 	}
 	for part := range chunks(whiteKeys) {
 		out := make([]fileWhite, len(part))
@@ -534,13 +548,13 @@ func encodeTables(enc *gob.Encoder, s *snapshot) error {
 		out := make([]fileSafeSearch, len(part))
 		for i, host := range part {
 			e := s.safeSearchDB[host]
-			out[i] = fileSafeSearch{host, e.a, e.aaaa}
+			out[i] = fileSafeSearch{host, e.a, e.aaaa, e.list}
 		}
 		if err := enc.Encode(out); err != nil {
 			return err
 		}
 	}
-	return nil
+	return keyed(sparedKeys, s.top1mSpared)
 }
 
 // loadSnapshotFile reads the snapshot path holds, its regex compiled. A file that does not verify is an error.
@@ -595,6 +609,7 @@ func decodeSnapshot(path string) (*snapshot, error) {
 			if err != nil {
 				return nil, fmt.Errorf("the Group Policy %s: %w", l.ID, err)
 			}
+			layer.policyID, layer.off, layer.ownWhiteDB = l.ID, l.Off, layer.whiteDB
 			s.layers[l.ID], headers[layer] = layer, lhdr
 		}
 	}
@@ -627,12 +642,13 @@ func decodeTables(dec *gob.Decoder, streamLen int64) (*snapshot, snapshotHeader,
 	}
 	// Each record takes at least a byte: a count past the stream's length is a damaged header. A count only sizes a capacity hint
 	// up to one chunk, so a damaged header costs no allocation before the digest refuses it.
-	for _, n := range []int{hdr.Blocks, hdr.Data, hdr.Zone, hdr.White, hdr.Top1m, hdr.SafeSearch} {
+	for _, n := range []int{hdr.Blocks, hdr.Data, hdr.Zone, hdr.White, hdr.Top1m, hdr.SafeSearch, hdr.Spared} {
 		if n < 0 || int64(n) > streamLen {
 			return nil, hdr, errors.New("a table's record count exceeds the file")
 		}
 	}
 	s := newSnapshot()
+	s.top1mSpared = map[string]*blockEntry{}
 	s.importantRules, s.builtinLogFlag = hdr.ImportantRules, hdr.BuiltinLogFlag
 	s.clients = hdr.Clients
 	s.tldAllowBuilt, s.idnCnameBuilt = hdr.TLDAllow, hdr.IDNCname
@@ -707,6 +723,7 @@ func decodeTables(dec *gob.Decoder, streamLen int64) (*snapshot, snapshotHeader,
 	}); err != nil {
 		return nil, hdr, err
 	}
+	s.top1m = top1m
 	s.safeSearchDB = nil
 	if hdr.HasSafeSearch {
 		s.safeSearchDB = make(map[string]safeSearchEntry, min(hdr.SafeSearch, snapshotChunk))
@@ -716,10 +733,13 @@ func decodeTables(dec *gob.Decoder, streamLen int64) (*snapshot, snapshotHeader,
 			return errors.New("SafeSearch rows where Core published none")
 		}
 		for _, e := range fs {
-			s.safeSearchDB[e.Host] = safeSearchEntry{a: e.A, aaaa: e.AAAA}
+			s.safeSearchDB[e.Host] = safeSearchEntry{a: e.A, aaaa: e.AAAA, list: e.List}
 		}
 		return nil
 	}); err != nil {
+		return nil, hdr, err
+	}
+	if err := keyed(hdr.Spared, s.top1mSpared); err != nil {
 		return nil, hdr, err
 	}
 	return s, hdr, nil
@@ -730,6 +750,12 @@ func (s *snapshot) takeHeader(hdr snapshotHeader) error {
 	for _, name := range hdr.NoAAAA {
 		domain, wildcard := strings.CutPrefix(name, ".")
 		s.noAAAADB[domain] = wildcard
+	}
+	for _, name := range hdr.Permit {
+		if s.permitExact == nil {
+			s.permitExact = map[string]bool{}
+		}
+		s.permitExact[name] = true
 	}
 	for index, fg := range hdr.FeedGroups {
 		s.feedGroupIndexDB[index] = feedGroup{fg[0], fg[1]}

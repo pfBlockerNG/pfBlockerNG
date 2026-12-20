@@ -65,7 +65,7 @@ func TestSaveDNSBLStatsGivesLegacyGroupsStableEpochsAndKeepsTheirCounters(t *tes
 	}
 	wantStat(t, s.dnsbl, "SELECT counter FROM dnsbl WHERE groupname = 'DNSBL_A'", int64(12))
 	wantStat(t, s.dnsbl, "SELECT group_concat(owner, ',') FROM (SELECT owner FROM dnsbl_group_epochs WHERE origin = 'builtin' ORDER BY owner)",
-		"DNSBL_Homoglyph,DNSBL_Homoglyph_Suspect,DNSBL_IDN,DNSBL_Regex,DNSBL_TLD,DNSBL_TLD_Allow,Upstream")
+		"DNSBL_Homoglyph,DNSBL_Homoglyph_Suspect,DNSBL_IDN,DNSBL_Policy,DNSBL_Regex,DNSBL_TLD,DNSBL_TLD_Allow,Upstream")
 	wantJSON(t, h.post("/v1/SaveDNSBLStats", saveBody("legacy-2", `["DNSBL_A", "DNSBL_B"]`, `null`)), 200, `{}`)
 	wantStat(t, s.dnsbl, "SELECT epoch FROM dnsbl_group_epochs WHERE owner = 'DNSBL_A' AND origin = 'custom'", a)
 	wantStat(t, s.dnsbl, "SELECT epoch FROM dnsbl_group_epochs WHERE owner = 'DNSBL_B' AND origin = 'custom'", b)
@@ -125,7 +125,7 @@ func TestSaveDNSBLStatsWithAnUnknownConfigurationDeletesNothing(t *testing.T) {
 // while its feature is off (the Upstream row while nothing detects upstream blocks).
 func TestSaveDNSBLStatsKeepsTheBuiltInGroupsHistory(t *testing.T) {
 	h, s := saveHost(t)
-	builtins := []string{"Upstream", "DNSBL_IDN", "DNSBL_Homoglyph", "DNSBL_Homoglyph_Suspect", "DNSBL_TLD_Allow", "DNSBL_Regex", "DNSBL_TLD"}
+	builtins := []string{"Upstream", "DNSBL_IDN", "DNSBL_Homoglyph", "DNSBL_Homoglyph_Suspect", "DNSBL_TLD_Allow", "DNSBL_Regex", "DNSBL_TLD", "DNSBL_Policy"}
 	for _, g := range builtins {
 		statsDB(t, s.dnsbl, "INSERT INTO dnsbl VALUES ('"+g+"', 'old', 2, 8)",
 			"INSERT INTO dns_metric_blocks (owner, origin, groupname, qtype, transport, count) VALUES ('"+g+"', 'builtin', '"+g+"', 'MX', '', 2)",
@@ -160,7 +160,7 @@ func TestSaveDNSBLStatsTreatsOnlyFeedGroupsAsCustom(t *testing.T) {
 // Scenario (#4449): a custom owner sharing a built-in group's name is deleted alone: the built-in owner and another owner's counts
 // on that row stay, and the row's counter loses only what the deleted owners counted, there too (DNSBL_Gone's regex blocks).
 func TestSaveDNSBLStatsDeletesOnlyTheDeletedOwnersCounts(t *testing.T) {
-	for _, g := range []string{"DNSBL_IDN", "DNSBL_Homoglyph", "DNSBL_Homoglyph_Suspect", "DNSBL_TLD_Allow", "DNSBL_Regex", "DNSBL_TLD"} {
+	for _, g := range []string{"DNSBL_IDN", "DNSBL_Homoglyph", "DNSBL_Homoglyph_Suspect", "DNSBL_TLD_Allow", "DNSBL_Regex", "DNSBL_TLD", "DNSBL_Policy"} {
 		t.Run(g, func(t *testing.T) {
 			h, s := statsHost(t, false)
 			statsDB(t, s.dnsbl,

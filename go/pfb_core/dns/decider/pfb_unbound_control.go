@@ -216,7 +216,7 @@ func (m *pfbUnbound) controlSleep(end time.Time) {
 		return
 	}
 	edit := newControlEdit(m)
-	edit.writeSettings().pythonBlacklist = true
+	edit.writeSettings().blocking(true)
 	m.publishControl(edit)
 	m.publishMu.Unlock()
 	m.openDnsblStatsDbIfWanted(edit.readSettings())
@@ -277,7 +277,7 @@ func (m *pfbUnbound) applyControlCommand(edit *controlEdit, controlCommand []str
 		case "disable":
 			controlRcd = true
 			controlMsg = "Python_control: DNSBL disabled"
-			edit.writeSettings().pythonBlacklist = false
+			edit.writeSettings().blocking(false)
 
 			// If duration specified, disable DNSBL Blocking for specified time in seconds
 			if len(controlCommand) == 3 && controlCommand[2] != "" {
@@ -305,7 +305,7 @@ func (m *pfbUnbound) applyControlCommand(edit *controlEdit, controlCommand []str
 		case "enable":
 			controlRcd = true
 			controlMsg = "Python_control: DNSBL enabled"
-			edit.writeSettings().pythonBlacklist = true
+			edit.writeSettings().blocking(true)
 			m.held.disable(false)
 			// Enabling newly satisfies _dnsbl_stats_wanted: the statistics database init skipped at boot opens once this is
 			// published (issue #870).

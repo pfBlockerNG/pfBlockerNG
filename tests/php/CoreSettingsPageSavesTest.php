@@ -525,14 +525,13 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertNull($result['settingsFailed']);
 	}
 
-	public function testADnsblSaveOfTheNoAaaaAndBypassListsReachesCoreThroughTheDryRunAndTheNotice(): void
+	public function testADnsblSaveOfTheNoAaaaListReachesCoreThroughTheDryRunAndTheNotice(): void
 	{
-		// issue #4036: the DNSBL page saves both switches and both lists; Core judges them as `settings/dns` fields, then reads them again
+		// issue #4036: the DNSBL page saves the switch and the list; Core judges them as `settings/dns` fields, then reads them again
 		$socket = $this->core(self::accepting());
 
 		$result = $this->save('DnsblSaveWorker', 'plain', ['core' => ['socket' => $socket], 'post' => [
 			'pfb_noaaaa' => 'on', 'pfb_noaaaa_list' => "example.com\n.ads.example.net # wildcard",
-			'pfb_gp' => 'on', 'pfb_gp_bypass_list' => "10.0.0.0/24\n192.0.2.7",
 		]]);
 
 		$this->assertSame([], $result['inputErrors']);
@@ -543,8 +542,21 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$dns = $requests[0]['body']['changes']['dns'];
 		$this->assertTrue($dns['noAaaa'] ?? NULL, 'the dry run judges the posted noAAAA switch');
 		$this->assertSame([['domain' => 'example.com'], ['domain' => '.ads.example.net']], $dns['noAaaaList'] ?? NULL, 'the dry run judges the posted noAAAA list');
-		$this->assertTrue($dns['groupPolicy'] ?? NULL, 'the dry run judges the posted Group Policy switch');
-		$this->assertSame([['cidr' => '10.0.0.0/24'], ['cidr' => '192.0.2.7']], $dns['groupPolicyBypassList'] ?? NULL, 'the dry run judges the posted bypass list');
+	}
+
+	/** Issue #1617: Core makes the old bypass list a Group Policy at the first Update. Until then it stays as it is, whatever the page posts. */
+	public function testADnsblSaveLeavesTheOldBypassListAlone(): void
+	{
+		$section = 'installedpackages/pfblockerngdnsblsettings/config/0';
+		$stored = ["{$section}/pfb_gp" => 'on', "{$section}/pfb_gp_bypass_list" => base64_encode("10.0.0.0/24\n192.0.2.7")];
+
+		$result = $this->save('DnsblSaveWorker', 'plain', ['core' => ['socket' => $this->core(self::accepting())], 'seed' => ['config' => $stored],
+			'post' => ['pfb_gp' => '', 'pfb_gp_bypass_list' => '192.0.2.9']]);
+
+		$this->assertSame([], $result['inputErrors']);
+		$this->assertSame([self::DNSBL_SAVE], $result['writes']);
+		$saved = $result['disk']['installedpackages']['pfblockerngdnsblsettings']['config'][0];
+		$this->assertSame(array_values($stored), [$saved['pfb_gp'], $saved['pfb_gp_bypass_list']]);
 	}
 
 	public function testTheDnsblNoticeIsForcedSoCoreIsToldWithoutAskingItsRevision(): void

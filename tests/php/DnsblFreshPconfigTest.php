@@ -134,7 +134,6 @@ final class DnsblFreshPconfigTest extends TestCase
 			'tld_allow_bgtld'        => 'app,dev',
 			'pfb_regex_list'         => base64_encode("foo\nbar"),
 			'pfb_noaaaa_list'        => base64_encode('example.com'),
-			'pfb_gp_bypass_list'     => base64_encode('192.0.2.1'),
 			'whitelist'              => base64_encode('192.0.2.0/24'),
 			'top1m_inclusion'        => 'com,net,org',
 			'tld_wildcard_exclusion' => base64_encode('example.test'),
@@ -153,7 +152,6 @@ final class DnsblFreshPconfigTest extends TestCase
 		$this->assertSame(['app', 'dev'], $pconfig['tld_allow_bgtld']);
 		$this->assertSame("foo\nbar", $pconfig['pfb_regex_list']);
 		$this->assertSame('example.com', $pconfig['pfb_noaaaa_list']);
-		$this->assertSame('192.0.2.1', $pconfig['pfb_gp_bypass_list']);
 		$this->assertSame('192.0.2.0/24', $pconfig['whitelist']);
 		$this->assertSame(['com', 'net', 'org'], $pconfig['top1m_inclusion']);
 		$this->assertSame('example.test', $pconfig['tld_wildcard_exclusion']);
@@ -169,7 +167,6 @@ final class DnsblFreshPconfigTest extends TestCase
 			'tld_allow_bgtld'        => 'mirror',
 			'pfb_regex_list'         => base64_encode('mirror'),
 			'pfb_noaaaa_list'        => base64_encode('mirror'),
-			'pfb_gp_bypass_list'     => base64_encode('mirror'),
 			'whitelist'              => base64_encode('mirror'),
 			'top1m_inclusion'        => 'mirror',
 			'tld_wildcard_exclusion' => base64_encode('mirror'),
@@ -181,7 +178,6 @@ final class DnsblFreshPconfigTest extends TestCase
 			'tld_allow_bgtld'        => 'app,dev',
 			'pfb_regex_list'         => base64_encode(" foo\nbar "),
 			'pfb_noaaaa_list'        => '%%%',
-			'pfb_gp_bypass_list'     => base64_encode('0'),
 			'whitelist'              => base64_encode(base64_encode('once')),
 			'top1m_inclusion'        => '',
 			'tld_wildcard_exclusion' => base64_encode("one\ntwo"),
@@ -198,7 +194,6 @@ final class DnsblFreshPconfigTest extends TestCase
 		$this->assertSame(['app', 'dev'], $pconfig['tld_allow_bgtld']);
 		$this->assertSame(" foo\nbar ", $pconfig['pfb_regex_list']);
 		$this->assertSame('', $pconfig['pfb_noaaaa_list'], 'malformed base64 keeps the current empty fallback');
-		$this->assertSame('0', $pconfig['pfb_gp_bypass_list'], "decoded textarea '0' must survive");
 		$this->assertSame(base64_encode('once'), $pconfig['whitelist'],
 			'a gateway-backed textarea must be decoded exactly once');
 		$this->assertSame(['com', 'net', 'org', 'ca', 'co', 'io'], $pconfig['top1m_inclusion']);

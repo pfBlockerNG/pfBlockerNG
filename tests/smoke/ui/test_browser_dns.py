@@ -558,6 +558,8 @@ DNSBL_PAGE = "/pfblockerng/pfblockerng_dnsbl.php"
 GROUPS_PAGE = "/pfblockerng/pfblockerng_category.php?type=dnsbl"
 BLACKLIST_PAGE = "/pfblockerng/pfblockerng_blacklist.php"
 SAFESEARCH_PAGE = "/pfblockerng/pfblockerng_safesearch.php"
+USER_GROUPS_PAGE = "/pfblockerng/pfblockerng_user_groups.php"
+GROUP_POLICIES_PAGE = "/pfblockerng/pfblockerng_group_policies.php"
 GROUP_EDITOR = "/pfblockerng/pfblockerng_category_edit.php"
 DNS_SUBTABS = (
     ("General", DNS_GENERAL_PAGE),
@@ -566,6 +568,8 @@ DNS_SUBTABS = (
     ("DNSBL Groups", GROUPS_PAGE),
     ("DNSBL Category", BLACKLIST_PAGE),
     ("DNSBL SafeSearch", SAFESEARCH_PAGE),
+    ("User Groups", USER_GROUPS_PAGE),
+    ("Group Policies", GROUP_POLICIES_PAGE),
 )
 # A tab row is a ``ul.nav``; the breadcrumb is not, so its crumbs are the matches outside every tab row.
 _OUTSIDE_TAB_ROWS = '[not(ancestor::ul[contains(concat(" ", normalize-space(@class), " "), " nav ")])]'
@@ -668,8 +672,10 @@ def test_dns_navigation_top_tab_opens_from_the_keyboard(browser_page: Page, webu
         ("DNSBL Groups", GROUPS_PAGE, "dns_navigation_dnsbl_groups"),
         ("DNSBL Category", BLACKLIST_PAGE, "dns_navigation_dnsbl_category"),
         ("DNSBL SafeSearch", SAFESEARCH_PAGE, "dns_navigation_dnsbl_safesearch"),
+        ("User Groups", USER_GROUPS_PAGE, "dns_navigation_user_groups"),
+        ("Group Policies", GROUP_POLICIES_PAGE, "dns_navigation_group_policies"),
     ],
-    ids=["general", "dnsbl", "dnsbl-groups", "dnsbl-category", "dnsbl-safesearch"],
+    ids=["general", "dnsbl", "dnsbl-groups", "dnsbl-category", "dnsbl-safesearch", "user-groups", "group-policies"],
 )
 def test_dns_navigation_subtab_opens_its_page_under_dns(
     browser_page: Page, webui: WebUI, screenshot_dir: Path, label: str, target: str, shot: str

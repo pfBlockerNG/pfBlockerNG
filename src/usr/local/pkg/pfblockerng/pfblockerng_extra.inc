@@ -686,7 +686,7 @@ function pfb_dnsbl_editor_render(bool $enabled): array
 	return [
 		'asset' => pfb_editor_asset('cm-regex.min.js', $enabled),
 		'regex' => pfb_editor_mount_regex($enabled),
-		'lists' => pfb_editor_mount_lists(['pfb_gp_bypass_list', 'pfb_noaaaa_list', 'whitelist', 'tld_wildcard_exclusion', 'tld_wildcard_blacklist'], $enabled),
+		'lists' => pfb_editor_mount_lists(['pfb_noaaaa_list', 'whitelist', 'tld_wildcard_exclusion', 'tld_wildcard_blacklist'], $enabled),
 	];
 }
 

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/clientpolicy"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
@@ -50,9 +51,9 @@ func clientSettings(t *testing.T, policies string, more ...string) map[string]ma
 }
 
 const kidsPolicy = `{"id":"p.kids","name":"Kids","enabled":true,"userGroups":[{"group":"g"}],"dnsblGroups":[{"group":"Games"},{"group":"UT1"}],
-	"permit":[{"domain":"ok.example"}],"deny":[{"domain":".bad.example"}],"permitRegex":[{"pattern":"^cdn"}],"denyRegex":[{"pattern":"^ads"}],
-	"tldAllow":[{"tld":"com"}],"tldExclusions":[{"domain":"co.example"}],"top1m":true,"top1mCount":2,"top1mInclusions":[{"tld":"com"}],
-	"noAaaaList":[{"domain":".v4.example"}],"safeSearch":true,"logging":"nxdomain_log"}`
+	"permit":[{"domain":"ok.example"}],"deny":[{"domain":".bad.example"}],"permitRegex":[{"pattern":"^cdn"}],"regex":"on","denyRegex":[{"pattern":"^ads"}],
+	"tldAllow":"on","tldAllowList":[{"tld":"com"}],"tldExclusions":[{"domain":"co.example"}],"top1m":"on","top1mCount":2,"top1mInclusions":[{"tld":"com"}],
+	"noAaaa":"on","noAaaaList":[{"domain":".v4.example"}],"safeSearch":"on","logging":"nxdomain_log"}`
 
 // publishedFeeds is a set the Update published for the groups of clientSettings.
 func publishedFeeds() dnsbl.Set {
@@ -94,8 +95,8 @@ func TestEachGroupPolicyGetsALayerOfItsOwn(t *testing.T) {
 	if got := feedNames(l.Set); !slices.Equal(got, []string{"UT1_adult", "Games_feed"}) {
 		t.Errorf("feeds %v", got)
 	}
-	if !l.Set.Feeds[0].Top1m || l.Set.Feeds[1].LogFlag != "2" {
-		t.Errorf("feeds %+v: TOP1M covers each group of the policy, and a group keeps its own logging", l.Set.Feeds)
+	if l.Set.Feeds[0].Top1m || l.Set.Feeds[1].LogFlag != "2" {
+		t.Errorf("feeds %+v: the policy permits by TOP1M, whatever its groups say, and a group keeps its own logging", l.Set.Feeds)
 	}
 	for _, c := range []struct {
 		what      string
@@ -103,11 +104,11 @@ func TestEachGroupPolicyGetsALayerOfItsOwn(t *testing.T) {
 	}{
 		{"TOP1M", l.Set.Top1m, []string{"first.com", "second.com"}}, {"TOP1M on", l.Set.Top1mEnabled, true},
 		{"permit", l.Set.Whitelist, []string{"ok.example"}}, {"deny", l.Deny, []string{".bad.example"}}, {"permit regex", l.PermitRegex, []string{"^cdn"}},
-		{"logging", l.Set.BuiltinLogFlag, mechanismFlag("nxdomain_log")}, {"exclusions", l.Set.TLDExclusions, []string{"co.example"}},
+		{"logging", l.Set.BuiltinLogFlag, mechanismFlag("nxdomain_log")}, {"exclusions, as Baseline's", l.Set.TLDExclusions, []string{"base.example"}}, {"Wildcard Blocking, as Baseline's", l.Set.TLDWildcard, true}, {"off", l.Off, decider.Features(0)},
 		{"TLD blacklist", len(l.Set.TLDBlacklist), 0}, {"the PSL", string(l.Set.PSL), testPSL},
 		{"regex", l.Policy["regex"], true}, {"regex list", settingItems(l.Policy["regexList"], "pattern"), []string{"^ads"}},
 		{"TLD Allow", l.Policy["tldAllow"], true}, {"TLDs", settingItems(l.Policy["tldAllowGtld"], "tld"), []string{"com"}},
-		{"TLD Wildcard", l.DNS["tldWildcard"], false}, {"IDN", l.DNS["idnMode"], "off"}, {"CNAME", l.DNS["cnameValidation"], false},
+		{"TLD Wildcard", l.DNS["tldWildcard"], true}, {"IDN", l.DNS["idnMode"], "off"}, {"CNAME", l.DNS["cnameValidation"], false},
 		{"noAAAA", l.DNS["noAaaa"], true}, {"noAAAA list", settingItems(l.DNS["noAaaaList"], "domain"), []string{".v4.example"}},
 		{"private suffixes", l.DNS["pslAllowPrivate"], true},
 	} {
@@ -128,17 +129,27 @@ func TestEachGroupPolicyGetsALayerOfItsOwn(t *testing.T) {
 	}
 }
 
-// TOP1M is automated: it permits what a feed lists, and not what the administrator put in a group's Custom List.
-func TestTOP1MLeavesACustomListAlone(t *testing.T) {
+// A feature that a policy turns off says so to the layers after it; one that falls through is off in the policy's own layer alone.
+func TestAPolicySaysWhichFeaturesItTurnsOff(t *testing.T) {
 	t.Parallel()
 	s := dnsblTree(t)
-	touch(t, filepath.Join(s.ListDir, "top-1m.csv"), "1,first.com\n")
-	set := publishedFeeds()
-	set.Feeds = append(set.Feeds, dnsbl.Feed{Name: "Games_custom", Group: "DNSBL_Games", Provenance: "user", Top1m: true, Rows: []string{"first.com"}})
-	_, policies, _ := s.policyLayers(clientSettings(t, kidsPolicy), set)
-	for _, f := range policies.Layers[0].Set.Feeds {
-		if f.Top1m != (f.Provenance != "user") {
-			t.Errorf("%s: TOP1M %v", f.Name, f.Top1m)
+	touch(t, filepath.Join(s.SafeSearchDir, "pfb_dnsbl.safesearch.conf"), `local-data: "www.search.example A 192.0.2.1"`+"\n")
+	for setting, want := range map[string]decider.Features{`"noAaaa":"off"`: decider.FeatureNoAAAA, `"safeSearch":"off"`: decider.FeatureSafeSearch,
+		`"safeSearchYoutube":"Disable"`: decider.FeatureYouTube, `"safeSearchDoh":"off"`: decider.FeatureDoH, `"tldAllow":"off"`: decider.FeatureTLDAllow,
+		`"idnMode":"off"`: decider.FeatureIDN, `"cnameValidation":"off"`: decider.FeatureCNAME, `"top1m":"off"`: decider.FeatureTop1m,
+		`"regex":"off"`: decider.FeatureRegex, `"noAaaa":"off","regex":"off"`: decider.FeatureNoAAAA | decider.FeatureRegex, `"tldWildcard":"off"`: 0} {
+		lists := `"noAaaaList":[{"domain":"a.example"}],"denyRegex":[{"pattern":"^a"}],"tldAllowList":[{"tld":"com"}],"top1mInclusions":[{"tld":"com"}],"tldExclusions":[{"domain":"own.example"}]`
+		_, policies, issues := s.policyLayers(clientSettings(t, `{"id":"p","name":"P","enabled":true,"userGroups":[{"group":"g"}],"deny":[{"domain":"x.example"}],`+lists+`,`+setting+`}`), publishedFeeds())
+		l := policies.Layers[0]
+		if l.Off != want || len(issues) > 0 {
+			t.Errorf("%s: off %b, want %b; issues %v", setting, l.Off, want, issues)
+		}
+		if l.DNS["noAaaa"] != false || l.Policy["regex"] != false || l.Policy["tldAllow"] != false || l.DNS["idnMode"] != "off" || l.DNS["cnameValidation"] != false ||
+			l.Set.Top1mEnabled || len(l.Set.SafeSearch) > 0 {
+			t.Errorf("%s: the policy's own layer has a feature on: %v %v", setting, l.DNS, l.Policy)
+		}
+		if off := setting == `"tldWildcard":"off"`; l.Set.TLDWildcard == off || off && !slices.Equal(l.Set.TLDExclusions, []string{"own.example"}) {
+			t.Errorf("%s: Wildcard Blocking %v with the exclusions %v", setting, l.Set.TLDWildcard, l.Set.TLDExclusions)
 		}
 	}
 }
@@ -146,7 +157,7 @@ func TestTOP1MLeavesACustomListAlone(t *testing.T) {
 // A group that serves policies alone is not in Baseline; every other one is, new ones included.
 func TestAPolicyOnlyGroupIsNotInBaseline(t *testing.T) {
 	t.Parallel()
-	base, policies, _ := dnsblTree(t).policyLayers(clientSettings(t, strings.Replace(kidsPolicy, `"top1m":true`, `"top1m":false`, 1),
+	base, policies, _ := dnsblTree(t).policyLayers(clientSettings(t, strings.Replace(kidsPolicy, `"top1m":"on"`, `"top1m":"off"`, 1),
 		`,"policyOnlyGroups":[{"group":"UT1"},{"group":"Games"}]`), publishedFeeds())
 	if got := feedNames(base); !slices.Equal(got, []string{"Ads_feed"}) {
 		t.Errorf("Baseline has %v", got)
@@ -193,6 +204,32 @@ func TestTheDNSBLBuildWritesThePolicies(t *testing.T) {
 	}
 	if b, err := os.ReadFile(s.Snapshot); err != nil || !bytes.Contains(b, []byte("p.kids")) {
 		t.Errorf("the snapshot file does not hold the policy: %v", err)
+	}
+}
+
+// The Update builds the bypass list as the policy it becomes, though Core stores that only once it serves this Update's snapshot (issue #1617).
+func TestAnUpdateBuildsTheBypassListAsAPolicy(t *testing.T) {
+	for _, taken := range []bool{false, true} {
+		fx := newLoopFixture(t)
+		fx.settings["dns"]["groupPolicy"], fx.settings["dns"]["groupPolicyBypassList"] = true, []any{map[string]any{"cidr": "192.0.2.1"}}
+		if taken {
+			fx.settings["policy/clients"] = clientSettings(t, "")["policy/clients"]
+			fx.settings["policy/clients"]["userGroups"].([]any)[0].(map[string]any)["name"] = "Migrated DNSBL Bypass"
+		}
+		fx.reply(t)
+		u := fx.updater(t, manual())
+		for _, stage := range []func() error{u.snapshot, u.workList} {
+			if err := stage(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		policies := rows(u.snap["policy/clients"]["policies"])
+		if built := len(policies) == 1 && policies[0]["bypassAll"] == true && policies[0]["enabled"] == true; built == taken {
+			t.Errorf("with its name taken (%v) the Update builds %v", taken, policies)
+		}
+		if reported := slices.ContainsFunc(u.issues, func(i apply.Issue) bool { return i.Code == "bypass_migration_refused" }); reported != taken {
+			t.Errorf("with its name taken (%v) the issues are %v", taken, u.issues)
+		}
 	}
 }
 

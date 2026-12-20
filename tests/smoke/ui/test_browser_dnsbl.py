@@ -19,7 +19,6 @@ so the references cannot rot as pfblockerng_dnsbl.php grows (issue #788):
   ``Python_regex_list`` section, UNCHECKED it ``.hide()``s it.
 * ``enable_python_noaaaa()``: ``#pfb_noaaaa`` gates the ``Python_noaaaa_list``
   section.
-* ``enable_python_gp()``: ``#pfb_gp`` gates the ``Python_Group_Policy`` section.
 * ``enable_tld()``: ``#tld_wildcard`` gates BOTH the ``TLD_Exclusion`` and
   ``TLD_BW_list`` sections at once.
 * ``enable_tld_allow()``: ``#tld_allow`` ``.show()``/``.hide()``s the
@@ -28,8 +27,8 @@ so the references cannot rot as pfblockerng_dnsbl.php grows (issue #788):
   select being non-``Disabled`` ``.show()``s BOTH the ``advinboundsettings`` and
   ``advoutboundsettings`` sections; ``Disabled`` ``.hide()``s them.
 
-All six gating controls default OFF on a fresh box (``pfb_regex``/``pfb_noaaaa``/
-``pfb_gp``/``tld_wildcard``/``tld_allow`` default ``''`` -> unchecked; ``action`` defaults
+All five gating controls default OFF on a fresh box (``pfb_regex``/``pfb_noaaaa``/
+``tld_wildcard``/``tld_allow`` default ``''`` -> unchecked; ``action`` defaults
 ``Disabled``), so the on-load handler pass leaves every dependent section HIDDEN
 -- the BEFORE state each test asserts before flipping the control, then asserts
 the AFTER (shown), then flips back to re-hide (both branches, per CLAUDE.md
@@ -198,21 +197,6 @@ def test_noaaaa_checkbox_toggles_noaaaa_list_section(
     page = browser_page
     _open(page, webui, DNSBL_PAGE)
     _assert_checkbox_gates_section(page, "pfb_noaaaa", "Python_noaaaa_list", screenshot_dir, "dnsbl_noaaaa")
-
-
-def test_group_policy_checkbox_toggles_group_policy_section(
-    browser_page: Page,
-    webui: WebUI,
-    screenshot_dir: Path,
-) -> None:
-    """`#pfb_gp` gates the `Python_Group_Policy` section's visibility.
-
-    ``enable_python_gp()`` (pfblockerng_dnsbl.php:3115-3121): CHECKED ->
-    ``.show()``, UNCHECKED -> ``.hide()``. Both directions, before-state asserted.
-    """
-    page = browser_page
-    _open(page, webui, DNSBL_PAGE)
-    _assert_checkbox_gates_section(page, "pfb_gp", "Python_Group_Policy", screenshot_dir, "dnsbl_gp")
 
 
 def test_tld_checkbox_toggles_both_tld_sections(

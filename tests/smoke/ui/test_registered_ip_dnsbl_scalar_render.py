@@ -68,7 +68,7 @@ PAGES: dict[str, tuple[str, str, str, dict[str, tuple[str, str]]]] = {
     ),
     "dnsbl": (
         "/pfblockerng/pfblockerng_dnsbl.php",
-        "DNSBL Group Policy",
+        "Clients That Bypass DNSBL",
         DNSBL_CFG,
         {
             "aliasaddr_in": ("text", "pfb3450_addr_in"),

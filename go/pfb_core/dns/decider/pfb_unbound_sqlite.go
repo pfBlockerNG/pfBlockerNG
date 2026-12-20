@@ -44,7 +44,7 @@ var (
 	// and NORMAL synchronous.
 	dbPragmas = []string{"PRAGMA journal_mode=WAL", "PRAGMA busy_timeout=100000", "PRAGMA synchronous=NORMAL"}
 	// dbBuiltinOwners is _DNSBL_BUILTIN_OWNERS: the synthetic groups every dnsbl database owns an epoch for.
-	dbBuiltinOwners = []any{"Upstream", "DNSBL_IDN", "DNSBL_Homoglyph", "DNSBL_Homoglyph_Suspect", "DNSBL_TLD_Allow", "DNSBL_Regex", "DNSBL_TLD"}
+	dbBuiltinOwners = []any{"Upstream", "DNSBL_IDN", "DNSBL_Homoglyph", "DNSBL_Homoglyph_Suspect", "DNSBL_TLD_Allow", "DNSBL_Regex", "DNSBL_TLD", "DNSBL_Policy"}
 )
 
 // dbEvent is one counter increment, the tuple pfb_db_enqueue takes: a resolver event leaves the group fields empty. client

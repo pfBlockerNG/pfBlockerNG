@@ -9,6 +9,7 @@ package dnsbl_test
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,6 +51,30 @@ func csvOf(rows []dnsbl.SafeSearch) string {
 		}
 	}
 	return b.String()
+}
+
+// Each row says which of the package's lists it is from: a Group Policy turns them off one by one (issue #1617).
+func TestSafeSearchTableNamesTheList(t *testing.T) {
+	dir := t.TempDir()
+	for list, host := range map[string]string{"safesearch": "search.example", "youtube_restrict": "strict.example", "youtube_restrictmoderate": "moderate.example"} {
+		if err := os.WriteFile(filepath.Join(dir, "pfb_dnsbl."+list+".conf"), []byte(`local-data: "`+host+` A 192.0.2.1"`+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pfb_dnsbl.doh.conf"), []byte(`local-zone: "doh.example" always_nxdomain`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for youtube, host := range map[string]string{"Strict": "strict.example", "Moderate": "moderate.example"} {
+		rows, _ := dnsbl.SafeSearchTable(dir, dnsbl.SafeSearchPolicy{Enable: true, YouTube: youtube, DoH: true, DoHList: []string{"doh.example"}})
+		got := map[string]string{}
+		for _, row := range rows {
+			got[row.Host] = row.List
+		}
+		want := map[string]string{"search.example": "safesearch", "www.search.example": "safesearch", host: "youtube", "www." + host: "youtube", "doh.example": "doh"}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", youtube, got, want)
+		}
+	}
 }
 
 func TestSafeSearchTableMatchesTheParityFixture(t *testing.T) {

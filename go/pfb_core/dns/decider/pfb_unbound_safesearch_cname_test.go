@@ -258,33 +258,24 @@ func TestSafesearchCnameRedirectFinishesTheChasedAnswer(t *testing.T) {
 		name       string
 		qtype      uint16
 		answer     []string
-		bypassed   bool
 		storeFails bool
 		wantCalls  func(rep *replyInfo) []cacheCall
 		wantLog    string
 		noStore    int // noCacheStore after the pass, from 1 as the first pass left it
 	}{
-		{"A", RR_TYPE_A, []string{ssChasedCN, ssChasedA}, false, false,
+		{"A", RR_TYPE_A, []string{ssChasedCN, ssChasedA}, false,
 			func(rep *replyInfo) []cacheCall { return []cacheCall{ssInvalidate(), ssStore(0, rep)} }, "", 0},
-		{"AAAA", RR_TYPE_AAAA, []string{ssChasedCN, ssChasedAAAA}, false, false,
+		{"AAAA", RR_TYPE_AAAA, []string{ssChasedCN, ssChasedAAAA}, false,
 			func(rep *replyInfo) []cacheCall { return []cacheCall{ssInvalidate(), ssStore(0, rep)} }, "", 0},
-		// issue #3508: a bypassed client's answer stays out of the shared cache, and no_cache_store stays as it was.
-		{"a Group Policy bypassed client", RR_TYPE_A, []string{ssChasedCN, ssChasedA}, true, false,
-			func(*replyInfo) []cacheCall { return []cacheCall{ssInvalidate()} }, "", 1},
 		// issue #749: a failed re-cache must not SERVFAIL an answer that is already built and validated.
-		{"a re-cache that fails", RR_TYPE_A, []string{ssChasedCN, ssChasedA}, false, true,
+		{"a re-cache that fails", RR_TYPE_A, []string{ssChasedCN, ssChasedA}, true,
 			func(rep *replyInfo) []cacheCall { return []cacheCall{ssInvalidate(), ssStore(0, rep)} },
 			"pfb_dns_proxy info: [pfBlockerNG]: SafeSearch: failed to re-cache chased answer for duckduckgo.com.", 0},
 	} {
 		calls := recordCache(t, row.storeFails)
-		client := "192.0.2.1"
-		var bypassed []string
-		if row.bypassed {
-			client, bypassed = "10.0.0.77", []string{"10.0.0.77"}
-		}
-		m := ssModule(t, ssEntry(), bypassed...)
+		m := ssModule(t, ssEntry())
 		out := captureLog(t) // after the boot, which logs its missing ini
-		q := ssQstate(t, row.qtype, client, row.answer...)
+		q := ssQstate(t, row.qtype, "192.0.2.1", row.answer...)
 		chased := q.returnMsg
 		q.noCacheStore = 1             // as the first pass (plant and restart) leaves it
 		q.returnRcode = RCODE_NXDOMAIN // a stale rcode: the finished answer is NOERROR
@@ -328,8 +319,7 @@ func TestSafesearchCnameRedirectLeavesAChaseWithoutAnAddressAlone(t *testing.T) 
 
 func TestSafesearchCnameRedirectLeavesWhatItDoesNotHandle(t *testing.T) {
 	entry := ssEntry()
-	m := ssModule(t, entry)
-	snap := m.snapshot.Load()
+	ssModule(t, entry)
 	for _, row := range []struct {
 		name  string
 		qtype uint16
@@ -342,7 +332,7 @@ func TestSafesearchCnameRedirectLeavesWhatItDoesNotHandle(t *testing.T) {
 	} {
 		calls := recordCache(t, false)
 		q := ssQstate(t, row.qtype, "192.0.2.1")
-		if got := safesearchCnameRedirect(snap, MODULE_ID, q, row.qtype, row.entry); got {
+		if got := safesearchCnameRedirect(MODULE_ID, q, row.qtype, row.entry); got {
 			t.Errorf("%s: safesearchCnameRedirect = true, want false: let normal processing go on", row.name)
 		}
 		if q.returnMsg != nil || q.extState[MODULE_ID] != 0 || q.noCacheStore != 0 {
@@ -398,7 +388,7 @@ func TestSafesearchCnameRedirectReadsTheQuerysOwnSnapshot(t *testing.T) {
 		bypassedTo bool // and in the snapshot a reload publishes before the chased answer comes back
 		wantCalls  func(rep *replyInfo) []cacheCall
 	}{
-		{"bypassed on arrival, listed no more", true, false, func(*replyInfo) []cacheCall { return []cacheCall{ssInvalidate()} }},
+		{"bypassed on arrival, listed no more", true, false, func(*replyInfo) []cacheCall { return nil }}, // no layer, so no SafeSearch
 		{"not bypassed on arrival, listed since", false, true, func(rep *replyInfo) []cacheCall { return []cacheCall{ssInvalidate(), ssStore(0, rep)} }},
 	} {
 		calls := recordCache(t, false)
