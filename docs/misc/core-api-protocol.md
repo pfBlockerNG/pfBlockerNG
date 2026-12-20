@@ -2545,7 +2545,7 @@ settings edits send `SettingsChanged` alone, after marking the change pending, a
 the package resync sends one `manual`
 `StartUpdate` (an `apply` while the master switch is off, issue #4563), with `lifecycle: install` and its `pkgOp` after an install or upgrade (`pfb_resync_update_start()`; after an
 install or upgrade it asks a Core that is not answering yet, still starting or answering `conflict` again for about 5 s, otherwise
-it asks once, issue #5051). Neither waits for the Update. Each
+it asks once, issue #5051; at a boot it sends none, unless it moved a list to its `.star` script, issue #5060). Neither waits for the Update. Each
 marks the change pending before it asks, so an admitted Update that ends before its apply leaves it for the next one; when Core
 does not start it, the reason is shown or logged, and `conflict` is reported as an Update that is running. A resync that ends
 without admission records its `lifecycle` and `pkgOp` in `pfb_resync_lifecycle.json` in the database folder (a temporary file

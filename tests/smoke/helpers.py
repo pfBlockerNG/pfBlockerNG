@@ -4638,8 +4638,9 @@ def wait_boot_complete(
     true, and pfBlockerNG ABORTS every sync during boot ("Sync terminated during boot
     process.", pfblockerng.inc) -- a silent no-op: no feed load, no rule, then a later
     reload trips "pfctl: Table does not exist". Observed live: at 35s uptime the flag was
-    still set; it cleared by 40s. We gate on the REAL function the package's guard checks,
-    not the bare ``/var/run/booting`` file, so this matches pfBlockerNG's own condition.
+    still set; it cleared by 40s. We gate on pfSense's own function, not on the bare
+    ``/var/run/booting`` file. It clears before the package start, so the package's resync of this
+    boot (``pfb_resync_at_boot()``, issue #5060) can still run when this returns.
 
     This is a last-resort poll of production-side state we cannot signal (issue #456);
     the timeout RAISES loudly rather than returning, so a never-completing boot fails the
