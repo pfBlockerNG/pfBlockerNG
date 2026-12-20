@@ -274,6 +274,25 @@ def test_a_broken_definition_fails_the_build_with_an_error(
     assert not list((tmp_path / "out").glob("*.pkg"))
 
 
+@pytest.mark.parametrize(
+    ("options", "kept"),
+    [pytest.param([], 0, id="removed"), pytest.param(["--keep-work"], 1, id="kept-on-request")],
+)
+def test_a_failed_build_removes_its_work_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str], kept: int
+) -> None:
+    """A build that fails partway leaves nothing in the temporary directory unless --keep-work asks for it."""
+    scratch = tmp_path / "tmp"
+    scratch.mkdir()
+    monkeypatch.setattr("tempfile.tempdir", str(scratch))
+    source, _sha = make_source(tmp_path)
+    (source / "packaging" / "nightly" / "pkg-install.in").unlink()
+
+    assert bpp.main([*nightly_args(source, tmp_path / "out"), *options]) == 1
+    left = [path.name for path in scratch.glob("pfbng-pkg-*")]
+    assert len(left) == kept, f"expected {kept} work directories, found {left}"
+
+
 @pytest.mark.parametrize("option", [["--repo-catalogue", "auto"], ["--freebsd-version", "1500068"]])
 def test_packaging_build_refuses_dependency_version_inputs(tmp_path: Path, option: list[str]) -> None:
     """The definition records every dependency at version 0, so nothing may pin or annotate versions."""
