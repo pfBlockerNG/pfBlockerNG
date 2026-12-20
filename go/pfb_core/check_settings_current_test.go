@@ -303,3 +303,19 @@ func TestTheErrorOfAChangeNamesTheRowOfTheDocumentBesideOnesLeftOut(t *testing.T
 
 // heldNames are settings in force that hold each name TestAFieldErrorNamesTheRowOfTheDocumentBesideOnesLeftOut has left out, in the same group.
 const heldNames = `{"feeds/ipv4":{"groups":[{"name":"!!!"},{"name":"???"},{"name":"-"},{"name":"b","feeds":[{"header":"!!!","state":"disabled"}]}]}}`
+
+// Scenario (#5179): the faults a change makes across projections come in the order of the projections, as every other field error does.
+func TestTheFaultsOfAChangeComeInTheOrderOfTheProjections(t *testing.T) {
+	code, stdout, stderr := checkAgainst(t, `{}`, `{"dns":{"regexCap":true},"policy/dnsbl":{"regexList":[{"pattern":"`+strings.Repeat("a", 201)+
+		`"}]},"policy/clients":{"policyOnlyGroups":[{"group":"Gone"}]},"feeds/dnsbl":{"groups":[{"name":"A","customList":"a.example","feeds":[{"header":"A_custom","url":"https://a.example/l"}]}]}}`)
+	if code != 1 {
+		t.Fatalf("exit %d, stdout %q, stderr %q; want 1", code, stdout, stderr)
+	}
+	var got []string
+	for _, f := range report(t, stdout).FieldErrors {
+		got = append(got, f.Field)
+	}
+	if want := []string{"feeds/dnsbl.groups[0].feeds[0].header", "policy/dnsbl.regexList[0].pattern", "policy/clients.policyOnlyGroups[0].group"}; !slices.Equal(got, want) {
+		t.Errorf("field errors %q, want %q", got, want)
+	}
+}

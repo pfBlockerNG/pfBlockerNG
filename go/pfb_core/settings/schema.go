@@ -100,7 +100,7 @@ func Production() Schema {
 
 // checkChange is the schema's check of a change: the feed headers, the Regex Lists, and the Group Policies against the other projections.
 func checkChange(before, after map[string]map[string]any) []FieldError {
-	return slices.Concat(checkCustomHeaders(before, after), checkGroupReferences(before, after), checkRegexes(before, after))
+	return slices.Concat(checkCustomHeaders(before, after), checkRegexes(before, after), checkGroupReferences(before, after)) // in schema order
 }
 
 func dnsProjection() Projection {
