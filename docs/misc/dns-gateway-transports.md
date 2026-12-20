@@ -171,8 +171,10 @@ SERVFAIL (TCP, DoT, DoQ) or 503 with `Retry-After: 1` (DoH; RFC 8484 4.2.1 has a
 HTTP client, so an overloaded gateway is not a SERVFAIL body). A DoH or DoQ query whose client goes away while it
 waits stops waiting at once; it held no slot. A TCP or DoT connection is not read while its query waits, so it learns
 that its client went away only when the wait ends: the query then runs, or gets its SERVFAIL, for nobody, and so do
-the queries the client sent before it left, one after another, until a reply cannot be written. This happens only
-while the budget is full. The first wait of a burst is logged (`512 <what> in flight: new ones wait for a
+the queries the client sent before it left, one after another, until a reply cannot be written. For the same reason a
+live client's next query on that connection is read, and starts its own limit, only when the wait ends: two queries
+sent together can take two whole limits (about 22 s) before the second is answered. This happens only while the
+budget is full. The first wait of a burst is logged (`512 <what> in flight: new ones wait for a
 slot`) and the log re-arms once nothing is in flight.
 
 The stream and pipelining limits per connection stay: they bound what one connection can make the gateway read and

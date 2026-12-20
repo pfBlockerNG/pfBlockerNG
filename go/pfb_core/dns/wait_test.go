@@ -2,6 +2,7 @@ package dns
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -75,16 +76,17 @@ func TestADoHOrDoQQueryOverTheSharedBudgetWaitsForASlot(t *testing.T) {
 	held.Wait()
 }
 
-// A query waits for a slot only within its own time limit (2 x timeout + grace); past it, it gets the transport's
-// overload answer, and the decider never sees it.
-func TestADoHOrDoQQueryThatWaitsPastItsTimeLimitIsRefused(t *testing.T) {
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap, timeout: 20 * time.Millisecond, grace: 10 * time.Millisecond})
+// A query waits for a slot only as long as its context lives (resolveShared bounds it by 2 x timeout + grace, which
+// TestAQueryThatWaitedPastItsLimitGetsItsTransportsOverloadAnswer exercises on the transports); once the context ends
+// the query is refused, and the decider never sees it.
+func TestADoHOrDoQQueryWhoseContextEndsWhileItWaitsIsRefused(t *testing.T) {
+	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap})
 	hold := make(chan struct{})
 	release := sync.OnceFunc(func() { close(hold) })
-	t.Cleanup(release)
+	var held, asking sync.WaitGroup
+	t.Cleanup(func() { release(); asking.Wait(); held.Wait() }) // a test that stops early still sees every query out
 	r.autoAnswer(func(q decidedQuery) []byte { <-hold; return echoAnswer(q) })
 	client := netip.MustParseAddr(clientAllowed)
-	var held sync.WaitGroup
 	for i := range maxMuxInflight {
 		wire := buildQuery(t, uint16(i+1), fmt.Sprintf("held%d.example.", i), true)
 		held.Go(func() { r.g.resolveShared(r.g.ctx, client, netip.Addr{}, clientDoH, wire, noForward(t)) })
@@ -93,28 +95,26 @@ func TestADoHOrDoQQueryThatWaitsPastItsTimeLimitIsRefused(t *testing.T) {
 		r.nextQuery()
 	}
 	over, fwd := buildQuery(t, 1, "over.example.", true), noForward(t)
-	var asking sync.WaitGroup
-	t.Cleanup(func() { release(); asking.Wait() }) // a test that stops early still sees the query out
-	start := time.Now()
+	ctx, end := context.WithCancel(r.g.ctx)
+	defer end()
 	refused := make(chan bool, 1)
 	asking.Go(func() {
-		reply, ok := r.g.resolveShared(r.g.ctx, client, netip.Addr{}, clientDoH, over, fwd)
+		reply, ok := r.g.resolveShared(ctx, client, netip.Addr{}, clientDoH, over, fwd)
 		refused <- !ok && reply == nil
 	})
+	eventually(t, "the query over the budget to be waiting", func() bool {
+		return strings.Contains(r.logs.joined(), "DoH and DoQ queries in flight")
+	})
+	end()
 	select {
 	case ok := <-refused:
 		if !ok {
-			t.Fatal("a query that found no slot within its time limit was admitted, want it refused")
+			t.Fatal("a query whose context ended while it waited was admitted, want it refused")
 		}
 	case <-time.After(watchdog):
-		t.Fatal("STUCK/ENVIRONMENT: a query over the budget waited past its time limit")
-	}
-	if waited, limit := time.Since(start), 2*r.g.timeout+r.g.grace; waited < limit {
-		t.Fatalf("the query was refused after %s, want it to wait its whole limit of %s first", waited, limit)
+		t.Fatal("STUCK/ENVIRONMENT: a query whose context ended kept waiting")
 	}
 	r.requireNoOtherQuery()
-	release()
-	held.Wait()
 }
 
 // The same on the real transports: 8 DoH and 8 DoQ connections hold 32 queries each, the whole budget; one more query

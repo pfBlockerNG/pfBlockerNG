@@ -38,8 +38,8 @@ const maxWire = 65535 // the largest DNS message
 
 const (
 	// The query budgets bound what queries in flight cost: each holds an upstream socket and up to three DNS messages of
-	// 64 KiB, and a DoH or DoQ query that waits for a slot holds its own. With the connection limits they keep the worst
-	// case near 1 GiB (docs/misc/dns-gateway-transports.md, "Memory").
+	// 64 KiB, and a DoH or DoQ query that waits for a slot holds its own. With the connection limits they keep ordinary
+	// load near 1 GB and the hostile worst case near 1.5 GB (docs/misc/dns-gateway-transports.md, "Memory").
 	maxUDPInflight   = 512                    // concurrent UDP queries; more are dropped
 	maxTCPInflight   = 512                    // TCP and DoT queries in flight together; more wait for a slot
 	maxMuxInflight   = 512                    // DoH and DoQ queries in flight together; more wait for a slot
