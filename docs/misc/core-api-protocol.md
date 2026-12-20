@@ -76,7 +76,7 @@ by its name.
 and connects to the Unix `SOCK_SEQPACKET` socket at the absolute `PATH`, on which the Outpost listens. pfSense does not use it. The
 messages, the jobs and their rules are the same, except for the [listeners](#listeners), which Core then binds itself. On a Linux
 platform with nftables the Outpost is `go/pfb_nft_outpost`, which serves the CrowdSec `tables` operations,
-the `set-counters` operation for the counters of pfBlockerNG's sets, the `kill-listed` operation of an Update's Kill States, the `iphole` job, the `localfeed` job, whose file it reads with its own rights and only when its group and everyone may read it, and the `apply` job, which it carries out on its set files with this API's `GetResources`,
+the `set-counters` operation for the counters of pfBlockerNG's sets, the `kill-listed` operation of an Update's Kill States, the `iphole` job, the `localfeed` job, whose file it reads itself, with its own rights and only when everyone may read it ([Local feeds](nft-outpost.md#local-feeds)), and the `apply` job, which it carries out on its set files with this API's `GetResources`,
 `GetResourceBody` and `SaveDNSBLStats` ([its flags, the requests it serves and the set-file contract](nft-outpost.md)).
 
 - **Connections:** Core makes one for each request, closes it as soon as the request is sent or answered, and leaves what the request

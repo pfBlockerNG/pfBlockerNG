@@ -132,7 +132,7 @@ func TestTheLocalFeedJobServesAFileDirectlyInAnAllowedFolder(t *testing.T) {
 }
 
 // A file outside the folders, one a symlink leaves them for, one below them, anything that is no regular file, and a file
-// that not everyone may read, which the Outpost's own rights could open and Core's not, are refused with one reason.
+// that not everyone may read, which the Outpost's own rights could open and Core's not, are refused with a reason.
 func TestTheLocalFeedJobRefusesAnyOtherFileWithItsReason(t *testing.T) {
 	allowed, other := t.TempDir(), t.TempDir()
 	writeFeed(t, filepath.Join(other, "outside.txt"), "outside\n", 0o644)
@@ -149,9 +149,12 @@ func TestTheLocalFeedJobRefusesAnyOtherFileWithItsReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := feedOutpost(t, "--feed-local-dir", allowed)
-	for _, path := range []string{filepath.Join(other, "outside.txt"), filepath.Join(allowed, "own.txt"), filepath.Join(allowed, "nogroup.txt"), filepath.Join(allowed, "escape.txt"),
-		filepath.Join(allowed, "sub", "deeper.txt"), filepath.Join(allowed, "sub"), filepath.Join(allowed, "fifo"), filepath.Join(allowed, "missing.txt")} {
-		want := "file://" + path + " is not a regular file that its group and everyone may read, directly in a folder a local feed may sit in\n"
+	const folder, file = " is not in a folder a local feed may sit in, by the folder's configured path\n",
+		" is not a regular file, directly in a folder a local feed may sit in, that everyone may read (as with mode 0644)\n"
+	for path, why := range map[string]string{filepath.Join(other, "outside.txt"): folder, filepath.Join(allowed, "sub", "deeper.txt"): folder,
+		filepath.Join(allowed, "own.txt"): file, filepath.Join(allowed, "nogroup.txt"): file,
+		filepath.Join(allowed, "escape.txt"): file, filepath.Join(allowed, "sub"): file, filepath.Join(allowed, "fifo"): file, filepath.Join(allowed, "missing.txt"): file} {
+		want := "file://" + path + why
 		if o, got, why := runFeed(t, c, feedJob(path)); o != (link.Outcome{Exit: 1}) || got != "" || why != want {
 			t.Errorf("%s: outcome %+v, served %q, stderr %q; want exit 1, nothing served and %q", path, o, got, why, want)
 		}
@@ -223,8 +226,8 @@ func TestAFeedFolderIsAnAbsolutePath(t *testing.T) {
 	}
 }
 
-// A path that climbs with ".." is refused before anything is looked up, so the answer never tells whether a name exists in a
-// folder that the Outpost may search and Core may not.
+// A URL whose folder is not written as a configured one is refused before anything is looked up, so the answer never tells
+// whether a name exists in a folder that the Outpost may search and Core may not: not through "..", nor through a symlink.
 func TestTheLocalFeedJobDoesNotTellWhatAnotherFolderHolds(t *testing.T) {
 	base := t.TempDir()
 	allowed := filepath.Join(base, "feeds")
@@ -234,14 +237,18 @@ func TestTheLocalFeedJobDoesNotTellWhatAnotherFolderHolds(t *testing.T) {
 		}
 	}
 	writeFeed(t, filepath.Join(allowed, "a..b.txt"), "192.0.2.1\n", 0o644)
-	c := feedOutpost(t, "--feed-local-dir", allowed)
-	for _, up := range []string{"..", "%2e%2e"} {
-		for _, name := range []string{"exists", "missing"} {
-			path := base + "/private/" + name + "/" + up + "/" + up + "/feeds/a..b.txt"
-			want := "file://" + path + " has a \"..\" in its path, which this platform does not follow\n"
-			if o, got, why := runFeed(t, c, feedJob(path)); o.Exit != 1 || got != "" || why != want {
-				t.Errorf("%s: outcome %+v, served %q, stderr %q; want %q whether the name exists or not", path, o, got, why, want)
-			}
+	if err := os.Symlink(allowed, filepath.Join(base, "private", "current")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(base+"/private/exists/../../feeds/a..b.txt", filepath.Join(base, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	c := feedOutpost(t, "--feed-local-dir", allowed+"/")
+	for _, path := range []string{"/private/exists/../../feeds/a..b.txt", "/private/missing/../../feeds/a..b.txt",
+		"/private/exists/%2e%2e/%2e%2e/feeds/a..b.txt", "/private/current/a..b.txt", "/link.txt"} {
+		want := "file://" + base + path + " is not in a folder a local feed may sit in, by the folder's configured path\n"
+		if o, got, why := runFeed(t, c, feedJob(base+path)); o.Exit != 1 || got != "" || why != want {
+			t.Errorf("%s: outcome %+v, served %q, stderr %q; want %q", path, o, got, why, want)
 		}
 	}
 	if o, got, why := runFeed(t, c, feedJob(filepath.Join(allowed, "a..b.txt"))); o.Exit != 0 || got != "192.0.2.1\n" {

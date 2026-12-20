@@ -9,8 +9,8 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/localfeed"
@@ -41,21 +41,24 @@ func (s *server) answerLocalFeed(j link.Job, ctrl *net.UnixConn, files []*os.Fil
 }
 
 // copyLocalFeed writes the file the local feed URL raw names to w. This Outpost cannot take Core's account, as pfSense's does:
-// it serves only a file that its group and everyone may read (a group denied is denied though everyone is not), and looks up no
-// path that climbs with "..", whose answer would tell Core any name in a folder it may not search. A symlink is followed.
+// it serves only a file that everyone may read, its owner and group included (each may be Core's), and looks up no path whose
+// folder is not written as one of dirs, since the answer could tell Core what a folder it may not search holds.
 func copyLocalFeed(raw string, dirs []string, w io.Writer) error {
-	refused := fmt.Errorf("%s is not a regular file that its group and everyone may read, directly in a folder a local feed may sit in", raw)
-	if u, err := url.Parse(raw); err != nil {
-		return refused
-	} else if slices.Contains(strings.Split(u.Path, "/"), "..") {
-		return fmt.Errorf("%s has a \"..\" in its path, which this platform does not follow", raw)
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
 	}
+	folder, _ := filepath.Split(u.Path)
+	if !slices.ContainsFunc(dirs, func(d string) bool { return folder == filepath.Clean(d)+"/" }) {
+		return fmt.Errorf("%s is not in a folder a local feed may sit in, by the folder's configured path", raw)
+	}
+	refused := fmt.Errorf("%s is not a regular file, directly in a folder a local feed may sit in, that everyone may read (as with mode 0644)", raw)
 	f, err := localfeed.Open(raw, dirs)
 	if err != nil {
 		return refused
 	}
 	defer f.Close()
-	if info, err := f.Stat(); err != nil || info.Mode().Perm()&0o044 != 0o044 {
+	if info, err := f.Stat(); err != nil || info.Mode().Perm()&0o444 != 0o444 {
 		return refused
 	}
 	if _, err := io.Copy(w, f); err != nil {

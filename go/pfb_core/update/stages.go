@@ -312,7 +312,7 @@ func (l *Loop) FeedPolicy(ingest, schedule map[string]any) feedfetch.Policy {
 }
 
 // localFeed has the Outpost's localfeed job write the bytes of the local feed url names to w (#4454): the driver holds the
-// folders a local feed may sit in and reads it with Core's own rights. The error is the job's own reason when it gave one.
+// folders a local feed may sit in and reads no file that Core could not. The error is the job's own reason when it gave one.
 func localFeed(ctx context.Context, url string, w io.Writer) error {
 	var stderr bytes.Buffer
 	cmd := process.CommandContext(ctx, process.JobPrefix+"localfeed", url)

@@ -93,15 +93,15 @@ Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
 
 The `localfeed` job (issue #5092) serves Core a `file://` feed, as [the pfSense Outpost does](core-api-protocol.md#outpost-jobs):
 it takes the feed's URL, writes the file's bytes to the job's stdout and ends with exit 0. The file has to be a regular file
-directly in one of the `--feed-local-dir` folders; a symlink counts by the file it names. Any other file gets exit 1 and one
-reason on the job's stderr, which Core shows. The job ends when Core hangs up.
+directly in one of the `--feed-local-dir` folders, and the URL has to name that folder by its configured path. A symlink in the folder
+counts by the file it names. Any other URL gets exit 1 and a reason on the job's stderr, which Core shows. The job ends when Core hangs up.
 
 **Rights.** This Outpost holds only `CAP_NET_ADMIN`, so it cannot read with Core's account, as the pfSense Outpost does. It reads
-with its own, serves only a file that its group and everyone may read (the mode's `go+r`) and refuses a path with `..`, with a reason
-of its own, so that its own rights open no other file to Core, given the folders below. It follows a symlink anywhere in the path, as the pfSense Outpost does. What the platform has to provide:
+with its own rights, in this process, serves only a file that everyone may read (the mode's `a+r`), and looks up no path outside the configured
+folders, so that its rights show Core nothing more, given the folders below. What the platform has to provide:
 
-- folders that both the Outpost's and Core's user may search, seen by the unit's sandbox;
-- feed files with mode `0644` or another with `go+r`. A file without it is refused, with the same reason. An ACL that denies Core is not seen.
+- folders that both the Outpost's and Core's user may search, seen by the unit's sandbox, and that Core can neither write nor replace;
+- feed files with mode `0644` or another with `a+r`. A file without it is refused, with the same reason. An ACL that denies Core is not seen.
 
 ## Counters
 
