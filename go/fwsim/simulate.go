@@ -61,8 +61,8 @@ func checkPacket(p Packet) error {
 func checkRuleset(rs *Ruleset) error {
 	for at, lists := range [...][]List{Ingress: rs.Ingress, Local: rs.Local, Forward: rs.Forward, Output: rs.Output, Egress: rs.Egress} {
 		for i, l := range lists {
-			if l.Kind > Translation {
-				return errors.New("fwsim: a list is a filter or a translation list")
+			if l.Kind > Translation || l.Default > Reject {
+				return errors.New("fwsim: a list is a filter or a translation list, with a default of the model")
 			}
 			if (l.Kind == Filter) != (l.Default != None) {
 				return errors.New("fwsim: a filter list has a default, and a translation list none")
@@ -71,7 +71,10 @@ func checkRuleset(rs *Ruleset) error {
 				if err := cmp.Or(checkRule(&rule, Point(at), l.Kind), checkMatch(&rule.Match)); err != nil {
 					return err
 				}
-				if rule.Match.Out != nil && (Point(at) == Ingress || Point(at) == Local) {
+				if rule.Action > Reject {
+					return errors.New("fwsim: a rule's action is one of the model")
+				}
+				if len(rule.Match.Out) > 0 && (Point(at) == Ingress || Point(at) == Local) {
 					return errors.New("fwsim: the egress interface is known only after the routing, and not for the firewall")
 				}
 				if len(rule.Gateways) > 0 && Point(at) == Egress && i < len(lists)-1 {
