@@ -75,8 +75,9 @@ type Gate struct {
 	run     RunFunc
 	Admit   func(string) (*Admission, error) // nil only for a Gate whose run does not own a worker
 	Launch  func(context.Context, *Admission, Request, *os.File) (Result, error)
-	// Released (may be nil; set before the first Start or Hold) runs each time a local Update or a Hold has given the
-	// admission back, so a writer it kept out (ErrRunning) can try again: an Update's done runs before that.
+	// Released (may be nil; set before the first Start or Hold) runs each time a local Update, a Hold or a recovery
+	// (scheduler.Config.Released) has given the operation lock back, so a writer it kept out (ErrRunning,
+	// ErrRecoveryRequired) can try again: an Update's done runs before that.
 	Released       func()
 	done           func(Request, Result, error)
 	admit          sync.Mutex // taken by Start's and Hold's TryLock and released when the Update or the Hold ends; only Stop waits on it

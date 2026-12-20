@@ -62,6 +62,9 @@ type Config struct {
 	// the Update's end, and another recovery returns, only once it has returned (issue #4850). The recovery holds the receipt's lifetime
 	// lock meanwhile, so Recorded must neither recover nor start an Update. It runs again when the settling fails.
 	Recorded func()
+	// Released (may be nil) runs once the recoveries of a Recover or a Start are over, whatever they found, and a Start has asked the
+	// gate: a writer refused while they had the receipt's lifetime lock can try again (issue #4993). It must not recover.
+	Released func()
 	// ApplyOwed (may be nil: never) reports that an apply failed and none has succeeded since, or that a change waits for an
 	// apply (issue #4599), inside the apply window and with scheduled work on (issue #4598: Core owns apply retries). It is called without the scheduler's lock, as Model is.
 	ApplyOwed func() bool
@@ -312,23 +315,41 @@ func (s *Scheduler) StartWith(asked update.Request) error {
 	})
 }
 
-func (s *Scheduler) admit(fn func() error) error {
-	if err := s.Recover(); err != nil {
+// admit recovers, then asks the gate with fn, and once more after a recovery the gate asked for. Released runs after the last try: a
+// writer it woke earlier could take the gate from fn. After ErrRunning whoever has the gate wakes the writers.
+func (s *Scheduler) admit(fn func() error) (err error) {
+	defer func() {
+		if !errors.Is(err, update.ErrRunning) {
+			s.released()
+		}
+	}()
+	if err := s.recoverReceipt(); err != nil {
 		return err
 	}
-	err := fn()
+	err = fn()
 	if !errors.Is(err, update.ErrRecoveryRequired) {
 		return err
 	}
-	if err := s.Recover(); err != nil {
+	if err := s.recoverReceipt(); err != nil {
 		return err
 	}
 	return fn()
 }
 
+func (s *Scheduler) released() {
+	if s.cfg.Released != nil {
+		s.cfg.Released()
+	}
+}
+
 // Recover reconciles one retained worker completion outside the scheduler mutex. Recoveries take turns: one that overlaps
 // another would find the receipt's lifetime lock held and report it still waiting to be recorded.
 func (s *Scheduler) Recover() error {
+	defer s.released()
+	return s.recoverReceipt()
+}
+
+func (s *Scheduler) recoverReceipt() error {
 	if s.cfg.LogPath == "" {
 		return nil
 	}
