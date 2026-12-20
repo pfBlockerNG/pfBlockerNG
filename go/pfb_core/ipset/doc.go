@@ -24,4 +24,6 @@
 //
 // A list's Scope, what it blocks, is Core's own addition (issue #5119): Recompute, PMax and Closing let a list stand in for
 // another one only if it blocks at least as much. Lists of one scope give today's results.
+//
+// The masterfile follows every suppression, IPv6 too, where today's does not (issue #5129).
 package ipset

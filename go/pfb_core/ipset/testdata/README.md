@@ -195,7 +195,11 @@ Each is today's result, pinned by the named case; none is a recommendation.
   empties the feed when the only over-full keys are not octet prefixes (`pre_255_non_octet_key`); the `suppress` masterfile
   rewrite empties the masterfile when the alias has no row of its own but its name sits inside a sibling's
   (`supp4_master_alias_inside_sibling`); and the legacy `pmax` verb empties it when it holds no row of an offender /24
-  (`pmax_master_no_matching_row`). Core reproduces all three; the defect is tracked in issue #4050.
+  (`pmax_master_no_matching_row`). Core reproduces the first and the last; the defect is tracked in issue #4050. Core leaves
+  the masterfile as it is instead (issue #5129), and the runner names that case.
+- `pfb_suppress_file_v6` leaves the masterfile as it was, so the closing check fails although nothing is wrong
+  (`pipe_sibling_recompute_v6`, `pipe_all_suppressed_v6`). Core's masterfile follows the suppression and its check passes
+  (issue #5129): `coreClosing` in the runner names both cases and Core's final count.
 - A verb that does not rewrite the masterfile leaves its category file alone: `recompute` with dedup off
   (`rec_dedup_off_master_untouched_v4`, `rec_dedup_off_master_untouched_v6`) and `pmax` with no /24 over the threshold
   (`pmax_v6_file_with_v4_rows`).
@@ -307,7 +311,7 @@ every member list it records as a digest. Every `rc` must be 0 or null: no Go fu
 | `pmax` | `rc` | presentation | exit status; the runner requires 0 or null |
 | `pmax` | `log` | presentation | error-log text of IO failures; empty in every case |
 | `suppress/v4` | `members` | asserted | the remainder rows |
-| `suppress/v4` | `master` | asserted | the masterfile after the alias rows are replaced |
+| `suppress/v4` | `master` | asserted | the masterfile after the alias rows are replaced; `supp4_master_alias_inside_sibling` is a departure of Core |
 | `suppress/v4` | `stats` | asserted | derived: input rows, remainder rows and masterfile rows, recorded only when the hole list names an entry (`Applied`) |
 | `suppress/v4` | `log` | asserted | only the dropped-token lines, against `BadHoles` and the count of `BadMembers`; their wording is not asserted |
 | `suppress/v4` | `rc` | presentation | exit status; the runner requires 0 or null |
@@ -355,5 +359,5 @@ every member list it records as a digest. Every `rc` must be 0 or null: no Go fu
 | `pipeline` | `passes[].ran` | asserted | `PassOut.RanV4` and `RanV6` |
 | `pipeline` | `passes[].canonical` | asserted | `PassOut.Canonical`, each set in byte order |
 | `pipeline` | `passes[].aggregate` | asserted | `PassOut.Union`: `kept` and `aggregate` per family; empty without an Uber union |
-| `pipeline` | `passes[].closing` | asserted | `PassOut.Closing` as `closing` `sanity`; null when the closing pass did not run |
+| `pipeline` | `passes[].closing` | asserted | `PassOut.Closing` as `closing` `sanity`; null when the closing pass did not run; the cases of `coreClosing` are departures of Core |
 | `pipeline` | `passes[].deny_final` | asserted | `PassOut.Deny`, the deny folder after the pass |

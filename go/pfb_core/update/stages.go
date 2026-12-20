@@ -833,16 +833,21 @@ func (u *updater) publishIP() error {
 }
 
 // closing is the closing report (a port of the former pfblockerng.sh closingprocess, the dedup sanity part): the counts and the verdict of the
-// closing pass, when it ran.
+// closing pass, when it ran. Without De-Duplication there is no masterfile to check, so no final count and no verdict (#5129).
 func (u *updater) closing(s *ipset.Sanity) {
 	if s == nil {
 		return
 	}
 	u.sinks.Line(false, "\n===[ FINAL Processing ]=====================================\n")
-	u.sinks.Line(false, "   [ Original IP count   ]  [ %d ]\n   [ Final IP Count  ]  [ %d ]\n", s.Original, s.Final)
-	if s.Passed {
+	u.sinks.Line(false, "   [ Original IP count   ]  [ %d ]\n", s.Original)
+	if s.Checked {
+		u.sinks.Line(false, "   [ Final IP Count  ]  [ %d ]\n", s.Final)
+	}
+	switch {
+	case !s.Checked:
+	case s.Passed:
 		u.sinks.Line(false, "Database Sanity check [  PASSED  ]\n")
-	} else {
+	default:
 		u.sinks.Line(false, "Database Sanity check [  FAILED  ] ** These two counts should match! **\nMasterfile Count    [ %d ]\nDeny folder Count   [ %d ]\n",
 			s.MasterCat, s.Deny)
 	}

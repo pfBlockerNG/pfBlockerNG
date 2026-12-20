@@ -72,13 +72,14 @@ type ClosingIn struct {
 	Placeholder string
 }
 
-// Sanity is the closing report's verdict. Original counts the rows before processing. With Dedup on, Final counts the masterfile
-// rows, MasterCat and Deny the categories and deny rows without the placeholder, Passed is that they are equal, and DupMaster
-// and DupDeny are the rows repeated within the lists of one scope (the last 30). Empty names the lists holding the placeholder row.
+// Sanity is the closing report's verdict. Original counts the rows before processing. Checked is whether the masterfile check
+// ran (Dedup on); without it the fields about it are zero. Final counts the masterfile rows, MasterCat and Deny the categories
+// and deny rows without the placeholder, Passed is that they are equal, and DupMaster and DupDeny are the rows repeated within
+// the lists of one scope (the last 30). Empty names the lists holding the placeholder row.
 type Sanity struct {
 	Original, Final    int
 	MasterCat, Deny    int
-	Passed             bool
+	Checked, Passed    bool
 	DupMaster, DupDeny []string
 	Empty              []string
 }
@@ -116,6 +117,7 @@ func Closing(in ClosingIn) ClosingOut {
 	if !in.Dedup {
 		return out
 	}
+	out.Sanity.Checked = true
 	slices.Sort(out.Master)
 	cat := MasterCat(out.Master)
 	for i, r := range out.Master {
@@ -171,7 +173,11 @@ func leadingNumber(s string) float64 {
 	return 0
 }
 
+// countNot is how many rows are not the placeholder not; with none, all of them: a row that starts with a blank has an empty category.
 func countNot(rows []string, not string) int {
+	if not == "" {
+		return len(rows)
+	}
 	n := 0
 	for _, r := range rows {
 		if r != not {
