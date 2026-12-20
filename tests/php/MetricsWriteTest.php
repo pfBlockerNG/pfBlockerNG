@@ -686,20 +686,29 @@ final class MetricsWriteTest extends TestCase
 	}
 
 	// Scenario: disable removes the per-table ceiling markers and leaves a neighbouring file whose name only shares the prefix.
+	// A dotted sibling the reader does not write survives disable and the next off-to-on enable.
 	public function testDisableRemovesCeilingMarkersAndLeavesAPrefixSibling(): void
 	{
 		$dir = "{$this->root}/export";
 		mkdir($dir);
 		$base = $GLOBALS['pfb']['metrics_detail_capped'];
 		$sibling = $base . 'X';
+		$dotted = $base . '.dns_metric_queries.bak';
 		$marker = $base . '.dns_metric_queries';
 		touch($sibling);
+		touch($dotted);
 		touch($marker);
 
 		pfb_metrics_configure_cron(FALSE, $dir);
 
 		$this->assertFileDoesNotExist($marker, "expected {$marker} removed by disable");
 		$this->assertFileExists($sibling, "expected prefix sibling {$sibling} to survive disable");
+		$this->assertFileExists($dotted, "expected dotted sibling {$dotted} to survive disable");
+
+		pfb_metrics_configure_cron(TRUE, $dir);
+
+		$this->assertFileExists($dotted, "expected dotted sibling {$dotted} to survive an off-to-on enable");
+		$this->assertFileExists($sibling, "expected prefix sibling {$sibling} to survive an off-to-on enable");
 	}
 
 	public function testMalformedDetailTableIsNotTreatedAsALegacyDatabase(): void
