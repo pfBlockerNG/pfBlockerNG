@@ -364,14 +364,13 @@ func inPorts(list []Ports, p Ports) Truth {
 func (r *run) inAddrs(c Addrs, e Endpoint) (is Truth, why string, asked []InSet) {
 	is = No
 	for _, a := range c.Any {
-		t, w := inRange(a, e), WhyAddress
-		if a.Set != "" {
-			t = Maybe
-			if e.Addr.IsValid() {
-				h := r.env.Holds(a.Set, e.Addr, r.p.In)
-				asked = append(asked, InSet{a.Set, e.Addr, h})
-				t, w = h.Is, cmp.Or(h.Why, WhySet)
-			}
+		t, w := Maybe, WhyAddress
+		if a.Set == "" {
+			t = inRange(a, e)
+		} else if e.Addr.IsValid() {
+			h := r.env.Holds(a.Set, e.Addr, r.p.In)
+			asked = append(asked, InSet{a.Set, e.Addr, h})
+			t, w = h.Is, cmp.Or(h.Why, WhySet)
 		}
 		if t == Yes {
 			is = Yes
