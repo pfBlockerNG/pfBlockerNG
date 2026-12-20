@@ -442,12 +442,13 @@ function pfb_crowdsec_table_entries(string $table): ?array {
  * @return list<string>
  */
 function pfb_crowdsec_log_tail(string $log = '/var/log/system.log', int $lines = 50): array {
-	$tagged = pfb_crowdsec_log_rows($log, '/bin/cat');
+	$tagged = pfb_crowdsec_log_rows($log);
 	if (count($tagged) < $lines) {
 		// The uncompressed name first: it is removed only once its compressed file is complete
-		foreach (array('' => '/bin/cat') + PFB_CROWDSEC_LOG_COMPRESSION as $suffix => $cat) {
-			if (is_file("{$log}.0{$suffix}")) {
-				$tagged = array_merge(pfb_crowdsec_log_rows("{$log}.0{$suffix}", $cat), $tagged);
+		foreach (array('' => '') + PFB_CROWDSEC_LOG_COMPRESSION as $suffix => $cat) {
+			$older = is_file("{$log}.0{$suffix}") ? pfb_crowdsec_log_rows("{$log}.0{$suffix}", $cat) : array();
+			if ($older !== array()) {
+				$tagged = array_merge($older, $tagged);
 				break;
 			}
 		}
@@ -456,15 +457,17 @@ function pfb_crowdsec_log_tail(string $log = '/var/log/system.log', int $lines =
 }
 
 /**
- * The lines tagged pfb_crowdsec in the last PFB_CROWDSEC_LOG_WINDOW bytes of $log, which $cat writes out uncompressed.
+ * The lines tagged pfb_crowdsec in the last PFB_CROWDSEC_LOG_WINDOW bytes of $log, which $cat uncompresses ('': it is not compressed).
  *
  * @return list<string>
  */
-function pfb_crowdsec_log_rows(string $log, string $cat): array {
+function pfb_crowdsec_log_rows(string $log, string $cat = ''): array {
 	// One byte before the window as well: up to the first newline is the line the window starts inside (or nothing, when it starts
 	// a line), a fragment that could pass for a line of its own
 	$read = PFB_CROWDSEC_LOG_WINDOW + 1;
-	$text = (string) shell_exec("{$cat} " . escapeshellarg($log) . " 2>/dev/null | /usr/bin/tail -c {$read}");
+	$file = escapeshellarg($log);
+	$tail = "/usr/bin/tail -c {$read}";
+	$text = (string) shell_exec($cat === '' ? "{$tail} {$file} 2>/dev/null" : "{$cat} {$file} 2>/dev/null | {$tail}");
 	$rows = explode("\n", mb_scrub($text, 'UTF-8'));
 	if (strlen($text) === $read) {
 		array_shift($rows);

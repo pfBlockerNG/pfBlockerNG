@@ -353,6 +353,17 @@ final class CrowdsecStatusTest extends TestCase
 		$this->assertSame(array_map($line, range(13, 62)), pfb_crowdsec_log_tail($log), 'the older lines come first');
 	}
 
+	public function testARotatedLogThatGivesNothingLeavesTheLinesToItsCompressedFile(): void
+	{
+		$log = "{$this->root}/system.log";
+		$line = 'Nov 19 10:00:00 pfSense pfb_crowdsec[42]: level=info msg=compressed';
+		file_put_contents($log, '');
+		file_put_contents("{$log}.0", '');
+		exec('echo ' . escapeshellarg($line) . ' | bzip2 -c > ' . escapeshellarg("{$log}.0.bz2"));
+
+		$this->assertSame([$line], pfb_crowdsec_log_tail($log), 'as when the compression ends between finding the file and reading it');
+	}
+
 	public function testALogWithEnoughLinesLeavesTheRotatedOneUnread(): void
 	{
 		$log = "{$this->root}/system.log";
