@@ -102,7 +102,7 @@ type feedMeta struct {
 	action string
 }
 
-// feedCatalog builds a lookup from "<class>/<stem>" -> (alias, feed, action) using Core's settings snapshot.
+// feedCatalog maps the name of each Deny group's lists, as update.IPSets writes them, to its pf alias, feed and action, from Core's settings.
 func (e *spoaEngine) feedCatalog() map[string]feedMeta {
 	out := map[string]feedMeta{}
 	if e.store == nil {
@@ -127,8 +127,7 @@ func (e *spoaEngine) feedCatalog() map[string]feedMeta {
 				continue
 			}
 			action, _ := g["action"].(string)
-			class := actionClass(action)
-			if class == "" {
+			if !strings.HasPrefix(action, "Deny_") && action != "Alias_Deny" {
 				continue
 			}
 			name, _ := g["name"].(string)
@@ -136,7 +135,7 @@ func (e *spoaEngine) feedCatalog() map[string]feedMeta {
 				continue
 			}
 			alias := "pfB_" + name + fam.suffix
-			out[class+"/"+alias+"_custom"] = feedMeta{alias: alias, feed: name + "_custom", action: class}
+			out[name+"_custom"+fam.suffix] = feedMeta{alias: alias, feed: name + "_custom", action: "deny"}
 			feeds, _ := g["feeds"].([]any)
 			for _, fraw := range feeds {
 				f, ok := fraw.(map[string]any)
@@ -151,8 +150,8 @@ func (e *spoaEngine) feedCatalog() map[string]feedMeta {
 				if header == "" {
 					continue
 				}
-				out[class+"/"+header+fam.suffix] = feedMeta{alias: alias, feed: header, action: class}
-				out[class+"/"+header] = feedMeta{alias: alias, feed: header, action: class}
+				out[header+fam.suffix] = feedMeta{alias: alias, feed: header, action: "deny"}
+				out[header] = feedMeta{alias: alias, feed: header, action: "deny"}
 			}
 		}
 	}
@@ -180,23 +179,9 @@ func (e *spoaEngine) wantedLists() (lists bool, aliases map[string]bool, filter 
 	return lists, aliases, strings.Join(slices.Sorted(maps.Keys(aliases)), ",")
 }
 
-func actionClass(action string) string {
-	switch {
-	case strings.HasPrefix(action, "Deny_"), action == "Alias_Deny":
-		return "deny"
-	case strings.HasPrefix(action, "Permit_"), action == "Alias_Permit":
-		return "permit"
-	case strings.HasPrefix(action, "Match_"), action == "Alias_Match":
-		return "match"
-	case action == "Alias_Native":
-		return "native"
-	default:
-		return ""
-	}
-}
-
 // Reload reads the lists under dbDir again, as at startup, after an Update or on ReloadSPOA, with the feed catalog the
-// settings hold now, and publishes their tree; nil: the lists are off and were off until now, and nothing was rebuilt.
+// settings hold now, and publishes their tree; nil: none was published, as the lists are off and were off until now, or as a list
+// could not be read and the last tree stays.
 func (e *spoaEngine) Reload() *spoaSnapshot { return e.apply(true) }
 
 // follow publishes the tree the settings ask for once they changed the lists' switch or alias filter (#4454), with the feed
@@ -213,7 +198,8 @@ func (e *spoaEngine) follow() *spoaSnapshot {
 
 // apply builds and publishes the tree the settings ask for (files: the lists under dbDir changed); lists off that were off
 // are left alone. A build that finds the settings changed under it is dropped and the settings are looked at again; a change
-// after that check is the next follow's.
+// after that check is the next follow's. A build that could not read every list never replaces lists that are served (#4391): the next
+// Reload, or a follow whose settings differ from theirs, builds again. With none served, what could be read is better than nothing.
 func (e *spoaEngine) apply(files bool) *spoaSnapshot {
 	e.reloadMu.Lock()
 	defer e.reloadMu.Unlock()
@@ -225,8 +211,12 @@ func (e *spoaEngine) apply(files bool) *spoaSnapshot {
 		if cur := e.snap.Load(); !lists && !cur.lists || !files && lists == cur.lists && filter == cur.filter {
 			return nil
 		}
-		snap := e.build(lists, aliases, filter)
+		snap, complete := e.build(lists, aliases, filter)
 		if now, _, f := e.wantedLists(); now == lists && f == filter {
+			if !complete && e.snap.Load().lists {
+				e.logf("spoa: HAProxy is still answered from the lists read before")
+				return nil
+			}
 			e.gen++
 			snap.generation = e.gen
 			e.snap.Store(snap)
@@ -235,54 +225,41 @@ func (e *spoaEngine) apply(files bool) *spoaSnapshot {
 	}
 }
 
-// build makes the snapshot of the lists asked for; apply holds reloadMu.
-func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *spoaSnapshot {
-	catalog := e.catalog
+// build makes the snapshot of the Deny lists asked for, and whether it could read them all; apply holds reloadMu.
+func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) (snap *spoaSnapshot, complete bool) {
+	complete = true
+	unread := func(path string, err error) {
+		if err != nil && !os.IsNotExist(err) { // no folder before the first Update, and a list may go while it is looked for
+			e.logf("spoa: reading %s: %v", path, err)
+			complete = false
+		}
+	}
 	globalBuilder := spoa.NewRadixBuilder[ipMatch]()
 	aliasBuilders := map[string]*spoa.RadixBuilder[ipMatch]{}
 
-	classes := []string{"deny"}
-	if len(aliases) > 0 {
-		classes = []string{"deny", "permit", "match", "native"}
-	}
-
 	if lists && e.dbDir != "" { // without the lists the tree stays empty
-		for _, class := range classes {
-			dir := filepath.Join(e.dbDir, class)
-			entries, err := os.ReadDir(dir)
-			if err != nil {
+		dir := filepath.Join(e.dbDir, "deny")
+		entries, err := os.ReadDir(dir) // sorted by name
+		unread(dir, err)
+		for _, de := range entries {
+			stem, isList := strings.CutSuffix(de.Name(), ".txt")
+			if de.IsDir() || !isList {
 				continue
 			}
-			names := make([]string, 0, len(entries))
-			for _, de := range entries {
-				if !de.IsDir() && strings.HasSuffix(de.Name(), ".txt") {
-					names = append(names, de.Name())
-				}
+			meta, ok := e.catalog[stem]
+			if !ok { // a set Core builds itself: a continent's list is its alias's name, DNSBLIP's is not
+				meta = feedMeta{alias: "pfB_" + strings.TrimPrefix(stem, "pfB_"), feed: stem, action: "deny"}
 			}
-			slices.Sort(names)
-			for _, name := range names {
-				stem := strings.TrimSuffix(name, ".txt")
-				meta, ok := catalog[class+"/"+stem]
-				if !ok {
-					alias := stem
-					if !strings.HasPrefix(alias, "pfB_") && !strings.HasPrefix(alias, "DNSBLIP") {
-						alias = "pfB_" + alias
-					}
-					meta = feedMeta{alias: alias, feed: stem, action: class}
-				}
-				if len(aliases) > 0 && !aliases[meta.alias] && !aliases[meta.feed] && !aliases[stem] {
-					continue
-				}
-				ab := aliasBuilders[meta.alias]
-				if ab == nil {
-					ab = spoa.NewRadixBuilder[ipMatch]()
-					aliasBuilders[meta.alias] = ab
-				}
-				match := ipMatch{Alias: meta.alias, Feed: meta.feed, Action: meta.action}
-				if err := loadPrefixFile(filepath.Join(dir, name), match, globalBuilder, ab); err != nil && !os.IsNotExist(err) {
-					e.logf("spoa: reading %s: %v", filepath.Join(dir, name), err)
-				}
+			if len(aliases) > 0 && !aliases[meta.alias] && !aliases[meta.feed] && !aliases[stem] {
+				continue
 			}
+			ab := aliasBuilders[meta.alias]
+			if ab == nil {
+				ab = spoa.NewRadixBuilder[ipMatch]()
+				aliasBuilders[meta.alias] = ab
+			}
+			path := filepath.Join(dir, de.Name())
+			unread(path, loadPrefixFile(path, ipMatch{Alias: meta.alias, Feed: meta.feed, Action: meta.action}, globalBuilder, ab))
 		}
 	}
 
@@ -304,7 +281,7 @@ func (e *spoaEngine) build(lists bool, aliases map[string]bool, filter string) *
 		entriesV6: v6,
 		lists:     lists,
 		filter:    filter,
-	}
+	}, complete
 }
 
 func loadPrefixFile(path string, match ipMatch, builders ...*spoa.RadixBuilder[ipMatch]) error {
@@ -483,10 +460,10 @@ func (e *spoaEngine) status() spoaStatusResp {
 
 // use serves SPOA on f, the Outpost's socket for addr (#4303), in place of the listener served until now. The address already
 // served keeps its listener: f is closed, or nil as the Outpost was refused addr because Core itself still holds it (#4804). f nil
-// for another address: no listener, refused saying why the Outpost could not bind addr.
-func (e *spoaEngine) use(addr string, f *os.File, refused string) {
+// for another address: no listener, refused saying why the Outpost could not bind addr. It reports whether Core listens as asked.
+func (e *spoaEngine) use(addr string, f *os.File, refused string) bool {
 	if e == nil { // DNS-only mode, for which the Outpost holds no SPOA socket
-		return
+		return true
 	}
 	e.srvMu.Lock()
 	defer e.srvMu.Unlock()
@@ -494,7 +471,7 @@ func (e *spoaEngine) use(addr string, f *os.File, refused string) {
 		if f != nil {
 			_ = f.Close()
 		}
-		return
+		return true
 	}
 	e.stop()
 	if f == nil {
@@ -503,16 +480,17 @@ func (e *spoaEngine) use(addr string, f *os.File, refused string) {
 			e.logf("cannot listen for SPOA on %s: %s", addr, refused)
 		}
 		e.refusal = refused
-		return
+		return refused == ""
 	}
 	e.refusal = ""
 	ln, err := net.FileListener(f)
 	_ = f.Close()
 	if err != nil {
 		e.logf("cannot serve SPOA on %s: %v", addr, err)
-		return
+		return false
 	}
 	e.serve(addr, ln)
+	return true
 }
 
 // listenOwn has Core's own SPOA socket follow the settings (#5093): it is there while they have SPOA on, for the lists or for
@@ -563,9 +541,19 @@ func (e *spoaEngine) serve(addr string, ln net.Listener) {
 	ctx, cancel := context.WithCancel(e.ctx)
 	done := make(chan struct{})
 	go func() {
-		defer close(done)
-		if err := srv.Serve(ctx); err != nil {
-			e.logf("spoa stopped: %v", err)
+		err := srv.Serve(ctx)
+		close(done) // before the lock: stop waits for it and holds srvMu
+		if err == nil {
+			return
+		}
+		e.logf("spoa stopped: %v", err)
+		e.srvMu.Lock()
+		defer e.srvMu.Unlock()
+		if e.srv == srv { // Core listens no more, and says so; the next settings change has it listen again (#4391)
+			e.stop()
+			if e.own != nil {
+				e.fault = "stopped: " + err.Error()
+			}
 		}
 	}()
 	e.listen, e.srv, e.stopSrv = addr, srv, func() { cancel(); <-done }

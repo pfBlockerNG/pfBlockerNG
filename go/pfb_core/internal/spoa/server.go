@@ -8,6 +8,7 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -15,7 +16,13 @@ const (
 	defaultReadTimeout  = 30 * time.Second
 	defaultWriteTimeout = 10 * time.Second
 	maxConnsDefault     = 256
+
+	maxAcceptBackoff = time.Second // as net/http's
+	acceptLogEvery   = time.Minute // failing accepts are logged no more often
 )
+
+// errIdle is a read deadline that passed while the peer sent nothing.
+var errIdle = errors.New("spoa: the connection is idle")
 
 // Handler evaluates one NOTIFY frame's messages and returns ACK actions plus whether the request was blocked.
 type Handler func(ctx context.Context, msgs []Message) (actions []Action, blocked bool, err error)
@@ -90,22 +97,44 @@ func (s *Server) Metrics() Metrics {
 	}
 }
 
-// Serve accepts connections until ctx is cancelled or the listener fails.
+// Serve accepts connections until ctx is cancelled, which is no error, or the listener fails for good; an accept the host is short of
+// descriptors or memory for is tried again. The listener and its connections are closed once it returns.
 func (s *Server) Serve(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
 	go func() {
 		<-ctx.Done()
 		_ = s.ln.Close()
 	}()
-	defer s.wg.Wait()
+	defer func() {
+		cancel()
+		_ = s.ln.Close() // here too: a Unix socket's path must be gone before the caller makes the next one
+		s.wg.Wait()
+	}()
+	var backoff time.Duration
+	var logged time.Time
 	sem := make(chan struct{}, s.cfg.MaxConns)
 	for {
 		conn, err := s.ln.Accept()
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+			if ctx.Err() != nil {
 				return nil
 			}
-			return err
+			if !temporary(err) {
+				return err
+			}
+			if time.Since(logged) >= acceptLogEvery {
+				logged = time.Now()
+				s.cfg.Logf("spoa: cannot accept a connection, trying again: %v", err)
+			}
+			backoff = min(max(2*backoff, 5*time.Millisecond), maxAcceptBackoff)
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(backoff):
+			}
+			continue
 		}
+		backoff = 0
 		select {
 		case sem <- struct{}{}:
 		default:
@@ -125,6 +154,11 @@ func (s *Server) Serve(ctx context.Context) error {
 			s.handleConn(ctx, c)
 		}(conn)
 	}
+}
+
+// temporary is an accept error that passes: the host or Core is short of file descriptors, socket buffers or memory.
+func temporary(err error) bool {
+	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) || errors.Is(err, syscall.ENOBUFS) || errors.Is(err, syscall.ENOMEM)
 }
 
 func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
@@ -249,6 +283,10 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 				return
 			}
 			if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
+				return
+			}
+			if errors.Is(err, errIdle) && !inFrag { // HAProxy's pool keeps idle connections; its idle timeout is as long as ReadTimeout
+				s.sendDisconnect(conn, StatusNormal, "idle")
 				return
 			}
 			s.errors.Add(1)

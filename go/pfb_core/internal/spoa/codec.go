@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 )
@@ -482,10 +483,13 @@ func EncodeActions(actions []Action) ([]byte, error) {
 	return out, nil
 }
 
-// ReadFrame reads one length-prefixed SPOP frame from r, enforcing maxFrameSize.
+// ReadFrame reads one length-prefixed SPOP frame from r, enforcing maxFrameSize; errIdle when the read deadline passed before its first byte.
 func ReadFrame(r io.Reader, maxFrameSize uint32) (Frame, error) {
 	var hdr [4]byte
-	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+	if read, err := io.ReadFull(r, hdr[:]); err != nil {
+		if read == 0 && errors.Is(err, os.ErrDeadlineExceeded) {
+			err = errIdle
+		}
 		return Frame{}, err
 	}
 	n := binary.BigEndian.Uint32(hdr[:])

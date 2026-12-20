@@ -315,8 +315,10 @@ func (l *listeners) run() {
 	}
 	if err != nil {
 		// what is held stays as it is: the next reconcile that reads its inputs decides
-		l.err = err.Error()
-		l.logf("the listeners could not be read: %v", err)
+		if why := err.Error(); why != l.err { // once while it repeats: Core asks again until it has its SPOA listener (#4391)
+			l.logf("the listeners could not be read: %v", err)
+			l.err = why
+		}
 		return
 	}
 	l.err = ""
@@ -379,8 +381,11 @@ func (l *listeners) run() {
 				key = "udp+tcp " + w.Addr
 			}
 			if _, logged := refused[key]; !logged {
-				l.logf("%v", err)
-				refused[key] = dnslisten.Reason(err)
+				reason := dnslisten.Reason(err)
+				if !isSPOA(key) || l.refused[key] != reason { // as above
+					l.logf("%v", err)
+				}
+				refused[key] = reason
 			}
 			continue
 		}

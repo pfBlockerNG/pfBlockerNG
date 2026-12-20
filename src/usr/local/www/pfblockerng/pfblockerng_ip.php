@@ -792,7 +792,7 @@ $section->addInput(new Form_Input(
 	'text',
 	$pconfig['spoa_aliases'] ?? '',
 	['placeholder' => 'Leave blank for all active Deny aliases']
-))->setHelp('IP alias or feed names to check, separated by commas, for example <code>pfB_PRI1_v4,pfB_PRI1_v6</code>. Default: blank, all active Deny lists.'
+))->setHelp('Names of Deny IP aliases or feeds to check, separated by commas, for example <code>pfB_PRI1_v4,pfB_PRI1_v6</code>. Permit, Match and Native lists are never checked. Default: blank, all active Deny lists.'
 		. '<div class="infoblock">HAProxy can also pass an <code>alias</code> argument per message, to check one alias for one frontend.</div>');
 
 // #4777: the saved address, never a refused submission the form shows again
