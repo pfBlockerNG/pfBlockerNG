@@ -1173,8 +1173,8 @@ that starts there stays in its list. It still counts as one row towards the limi
 **Without the country database (issue #5159).** While it is missing or cannot be opened, an Update that has nothing to recompute
 leaves the lists as they are, so a /24 that dMax blocks stays blocked as a whole. One that recomputes them cannot tell the
 countries apart: dMax blocks no /24, whose addresses stay single rows, and Max treats every /24 as one of no excluded country. The
-state says that the lists were built without it, and the first Update that has it again recomputes them once. A new version of the
-database recomputes nothing: it is used from the next change of a feed or a setting on.
+state says that the lists were built without it, and the first Update that has it again recomputes them once, with Max or dMax
+on. A new version of the database recomputes nothing: it is used from the next change of a feed or a setting on.
 
 **Match lists (issue #5158).** With ccwhite or ccblack Action set to Match, an Update writes the /24s concerned, each with the
 rows inside it behind a `!`, to `match/generated/` in Core's database folder, for an Alias Match group to take as its source. A

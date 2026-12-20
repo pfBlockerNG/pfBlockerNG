@@ -166,8 +166,9 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	settings.Geo = nil
 	// "dnsblip-last" names pMax's ownership order: a state saved under the order before issue #4564 is recomputed
 	policyDigest := digestOf(fmt.Sprintf("dnsblip-last %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
-	// What was recomputed without a country lookup is recomputed once there is one, and not again for a new database (issue #5159).
-	if !slices.Equal(order, st.Order) || policyDigest != st.Policy || s.Geo != nil && !st.Geo {
+	// What Reputation recomputed without a country lookup is recomputed once there is one, and not again for a new database
+	// (issue #5159).
+	if !slices.Equal(order, st.Order) || policyDigest != st.Policy || s.Geo != nil && !st.Geo && (cfg.Rep || cfg.DRep) {
 		changed = order
 	}
 	if len(changed) > 0 {
