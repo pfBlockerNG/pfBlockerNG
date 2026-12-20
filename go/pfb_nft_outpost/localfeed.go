@@ -41,10 +41,10 @@ func (s *server) answerLocalFeed(j link.Job, ctrl *net.UnixConn, files []*os.Fil
 }
 
 // copyLocalFeed writes the file the local feed URL raw names to w. This Outpost cannot take Core's account, as pfSense's does:
-// it serves only a file everyone may read, and looks up no path that climbs with "..", whose answer would tell Core what a
-// folder it may not search holds.
+// it serves only a file that its group and everyone may read (a group denied is denied though everyone is not), and looks up no
+// path that climbs with "..", whose answer would tell Core what a folder it may not search holds.
 func copyLocalFeed(raw string, dirs []string, w io.Writer) error {
-	refused := fmt.Errorf("%s is not a regular file that everyone may read, directly in a folder a local feed may sit in", raw)
+	refused := fmt.Errorf("%s is not a regular file that its group and everyone may read, directly in a folder a local feed may sit in", raw)
 	if u, err := url.Parse(raw); err != nil || slices.Contains(strings.Split(u.Path, "/"), "..") {
 		return refused
 	}
@@ -53,7 +53,7 @@ func copyLocalFeed(raw string, dirs []string, w io.Writer) error {
 		return refused
 	}
 	defer f.Close()
-	if info, err := f.Stat(); err != nil || info.Mode().Perm()&0o004 == 0 {
+	if info, err := f.Stat(); err != nil || info.Mode().Perm()&0o044 != 0o044 {
 		return refused
 	}
 	if _, err := io.Copy(w, f); err != nil {

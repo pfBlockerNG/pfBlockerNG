@@ -118,7 +118,7 @@ func feedJob(path string) link.Job {
 func TestTheLocalFeedJobServesAFileDirectlyInAnAllowedFolder(t *testing.T) {
 	first, second := t.TempDir(), t.TempDir()
 	writeFeed(t, filepath.Join(first, "a.txt"), "192.0.2.1\n198.51.100.0/24\n", 0o644)
-	writeFeed(t, filepath.Join(second, "b.txt"), "example.com\n", 0o604)
+	writeFeed(t, filepath.Join(second, "b.txt"), "example.com\n", 0o644)
 	if err := os.Symlink("b.txt", filepath.Join(second, "alias.txt")); err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +137,7 @@ func TestTheLocalFeedJobRefusesAnyOtherFileWithItsReason(t *testing.T) {
 	allowed, other := t.TempDir(), t.TempDir()
 	writeFeed(t, filepath.Join(other, "outside.txt"), "outside\n", 0o644)
 	writeFeed(t, filepath.Join(allowed, "own.txt"), "the Outpost's own\n", 0o640)
+	writeFeed(t, filepath.Join(allowed, "nogroup.txt"), "closed to its group, which may be Core's\n", 0o604)
 	if err := os.Symlink(filepath.Join(other, "outside.txt"), filepath.Join(allowed, "escape.txt")); err != nil {
 		t.Fatal(err)
 	}
@@ -148,9 +149,9 @@ func TestTheLocalFeedJobRefusesAnyOtherFileWithItsReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := feedOutpost(t, "--feed-local-dir", allowed)
-	for _, path := range []string{filepath.Join(other, "outside.txt"), filepath.Join(allowed, "own.txt"), filepath.Join(allowed, "escape.txt"),
+	for _, path := range []string{filepath.Join(other, "outside.txt"), filepath.Join(allowed, "own.txt"), filepath.Join(allowed, "nogroup.txt"), filepath.Join(allowed, "escape.txt"),
 		filepath.Join(allowed, "sub", "deeper.txt"), filepath.Join(allowed, "sub"), filepath.Join(allowed, "fifo"), filepath.Join(allowed, "missing.txt")} {
-		want := "file://" + path + " is not a regular file that everyone may read, directly in a folder a local feed may sit in\n"
+		want := "file://" + path + " is not a regular file that its group and everyone may read, directly in a folder a local feed may sit in\n"
 		if o, got, why := runFeed(t, c, feedJob(path)); o != (link.Outcome{Exit: 1}) || got != "" || why != want {
 			t.Errorf("%s: outcome %+v, served %q, stderr %q; want exit 1, nothing served and %q", path, o, got, why, want)
 		}
@@ -169,12 +170,23 @@ func TestTheLocalFeedJobTakesOneURLAndNeedsAFolder(t *testing.T) {
 			t.Errorf("%+v: outcome %+v, served %q; want it refused", j, o, got)
 		}
 	}
+	ctrl, err := link.Start(c, feedJob(feed), nil) // no stdin, stdout and stderr
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctrl.Close()
+	_ = ctrl.SetReadDeadline(time.Now().Add(readWait))
+	var bare link.Outcome
+	if err := json.NewDecoder(ctrl).Decode(&bare); err != nil || bare.Exit != 126 {
+		t.Errorf("without descriptors: outcome %+v, %v; want it refused", bare, err)
+	}
 	if o, got, _ := runFeed(t, feedOutpost(t), feedJob(feed)); o.Exit != 126 || !strings.Contains(o.Err, "--feed-local-dir") || got != "" {
 		t.Errorf("without a folder: outcome %+v, served %q; want it refused, naming the flag", o, got)
 	}
 }
 
-// The job ends when Core hangs up, as an abandoned download does: the feed here never ends by itself.
+// A slow feed holds back no other request of the connection; the job ends when Core hangs up, as an abandoned download does.
+// The feed here never ends by itself.
 func TestTheLocalFeedJobEndsWhenCoreHangsUp(t *testing.T) {
 	allowed := t.TempDir()
 	feed := filepath.Join(allowed, "endless.txt")
@@ -182,9 +194,14 @@ func TestTheLocalFeedJobEndsWhenCoreHangsUp(t *testing.T) {
 	if err := os.Truncate(feed, 1<<42); err != nil { // sparse
 		t.Fatal(err)
 	}
-	ctrl, stdout, _ := startFeed(t, feedOutpost(t, "--feed-local-dir", allowed), feedJob(feed))
+	writeFeed(t, filepath.Join(allowed, "short.txt"), "192.0.2.1\n", 0o644)
+	c := feedOutpost(t, "--feed-local-dir", allowed)
+	ctrl, stdout, _ := startFeed(t, c, feedJob(feed))
 	if _, err := io.ReadFull(stdout, make([]byte, 1<<20)); err != nil {
 		t.Fatalf("the feed's start: %v", err)
+	}
+	if o, got, _ := runFeed(t, c, feedJob(filepath.Join(allowed, "short.txt"))); o.Exit != 0 || got != "192.0.2.1\n" {
+		t.Errorf("a second feed beside it: outcome %+v, served %q; want its bytes", o, got)
 	}
 	if err := ctrl.Close(); err != nil {
 		t.Fatal(err)
