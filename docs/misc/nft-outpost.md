@@ -86,8 +86,18 @@ Refused for now, each in the form Core reads its answer in:
   `Outcome` of exit 126 and an error starting with `refused:`;
 - listener and platform requests, with an answer whose error starts with `refused:`.
 
-A `hook` job is skipped: `Outcome{Exit: 126, Skipped: "hooks do not run on this platform"}`, which Core logs. An
-Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
+A `hook` job is skipped with exit 126 and the reason `is no Starlark (.star) hook, the only kind this platform runs`, which Core
+logs. An Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
+
+## Update hooks
+
+Core runs the Starlark hooks itself, as its own user, at both fire points of an Update (issue #5107;
+[Starlark hooks](core-api-protocol.md#starlark-hooks)). The platform has to:
+
+- place the `.star` files in a folder that Core's user can read, and name it with `--hook-dir`;
+- list them in the `hooks` projection of the settings it gives Core, named `hook_pre_*.star` or `hook_post_*.star`.
+
+A `.sh` or `.py` hook in that projection is skipped with the reason above.
 
 ## Local feeds
 

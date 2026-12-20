@@ -246,6 +246,8 @@ cutover it runs after both. No parity test covers either point.
   hook runs in a pfb-core child that calls its `hook(ctx)` (#4365).
   *Amendment 2026-12-16 (issue #4452): in an Update the Outpost vets the hook's file and interpreter in its own hook folder and
   runs it, and Core logs the reason it gives for a skip. Only the `--run-hooks` one-shot still takes `--hook-dir`.*
+  *Amendment 2026-12-20 (issue #5107): a `.star` hook is no job of the Outpost. The Core Updater vets it in `--hook-dir` and runs it
+  as Core's user on every platform, and root's `--run-hooks` runs it as `--hook-user`.*
 - Environment: `PFB_WHEN`, `PFB_TRIGGER`, `PFB_POST_INSTALL`, `PFB_PRE_UNINSTALL`, `PFB_PKG_OP`, and for `post`
   `PFB_IP_CHANGED`, `PFB_DNSBL_CHANGED`, `PFB_STATUS` (the reserved `ok`), `PFB_CHANGED_IP_ALIASES`,
   `PFB_CHANGED_DNSBL_GROUPS` (`pfb.inc:12655-12684`; `apply.inc:5582-5591`). A name that is not `[A-Z0-9_]+` is dropped. The
