@@ -443,7 +443,7 @@ narrow exceptions, both allowlists in the builder (`_GITLAB_MODULE_HOSTS`,
   shape is checked, and the module counts at the version `modules.txt` lists.
 - `github.com/remyoudompheng/bigfft`, `go4.org/netipx` (#4033) and `go.starlark.net` (#4365) have no tags, and
   `github.com/zeebo/xxh3` may be pinned to an untagged upstream commit (owner decision 2026-11-24, #4036; it is at a tag
-  since #4620): the `GH_TUPLE` entry of one pinned to a pseudo-version names the 12-hex revision that version ends in
+  since #4620), and `github.com/google/nftables` is pinned to one (#5115): the `GH_TUPLE` entry of one pinned to a pseudo-version names the 12-hex revision that version ends in
   (or the full commit that starts with it).
 
 A `do-build` without `--modules-txt` is refused when the source vendors modules, because a real

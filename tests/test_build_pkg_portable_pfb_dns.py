@@ -624,6 +624,9 @@ NETIPX_COMMIT = "3075585bcbeb7a9f042662e543b03efe900018be"
 XXH3 = ("github.com/zeebo/xxh3", "v1.1.1-0.20261118193009-e05079abbd7d")
 XXH3_REVISION = "e05079abbd7d"
 XXH3_COMMIT = XXH3_REVISION + "0123456789abcdef0123456789ab"
+# the nftables Outpost's library, at an untagged commit past its last release (#5115)
+NFTABLES = ("github.com/google/nftables", "v0.3.1-0.20261118114458-97a5c85e1ae2")
+NFTABLES_REVISION = "97a5c85e1ae2"
 STARLARK = "go.starlark.net"  # untagged upstream, pinned by pseudo-version (owner decision 2026-12-02, #4365)
 PSEUDO_AFTER_A_TAG = ("example.test/dep", "v1.2.4-0.20260101000000-0123456789ab")
 PSEUDO_AFTER_A_PRERELEASE = ("example.test/dep", "v1.2.3-pre.0.20260101000000-0123456789ab")
@@ -783,6 +786,7 @@ PARITY_ACCEPTED = [
     # netipx (#4033), once Core's own vendor/, sits in the one module's vendor/ (#4303)
     ("netipx-pseudo-version-by-revision", gh_tuples_for((NETIPX[0], NETIPX_REVISION)), modules_txt_for(NETIPX)),
     ("netipx-pseudo-version-by-commit", gh_tuples_for((NETIPX[0], NETIPX_COMMIT)), modules_txt_for(NETIPX)),
+    ("nftables-pseudo-version", gh_tuples_for((NFTABLES[0], NFTABLES_REVISION)), modules_txt_for(NFTABLES)),
 ]
 
 

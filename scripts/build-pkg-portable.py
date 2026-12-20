@@ -1145,11 +1145,18 @@ _PSEUDO_VERSION = re.compile(r"^v\d+\.(?:0\.0-|\d+\.\d+-(?:[^+]*\.)?0\.)\d{14}-[
 # and the modules of the vendor/ whose untagged pseudo-version a GH_TUPLE may name (by revision); owner
 # decision 2026-11-24 (#4036) adds github.com/zeebo/xxh3 (at a tag since #4620), and #4033's
 # go4.org/netipx, once Core's own vendor/, joins them with the one module (#4303); go.starlark.net (owner, 2026-12-02,
-# #4365) runs .star list scripts.
+# #4365) runs .star list scripts; github.com/google/nftables (owner, #5115) fills the nftables Outpost's sets, at an
+# untagged commit as its last release lacks fixes the Outpost needs.
 # Widening either is an owner call. Only the vendor/ destination names the module: a vanity path needs no table.
 _GITLAB_MODULE_HOSTS = frozenset({"modernc.org"})  # first path element of a module GL_TUPLE may fetch
 _PSEUDO_VERSION_MODULES = frozenset(
-    {"github.com/remyoudompheng/bigfft", "github.com/zeebo/xxh3", "go.starlark.net", "go4.org/netipx"}
+    {
+        "github.com/google/nftables",
+        "github.com/remyoudompheng/bigfft",
+        "github.com/zeebo/xxh3",
+        "go.starlark.net",
+        "go4.org/netipx",
+    }
 )
 _GITLAB_SITE = "https://gitlab.com:"
 _COMMIT = re.compile(r"[0-9a-f]{40}")
