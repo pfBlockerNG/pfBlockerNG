@@ -3,6 +3,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -277,10 +278,40 @@ func TestDNSOnlyModeMakesNoSPOASocket(t *testing.T) {
 	}
 }
 
+// GIVEN Core's own socket WHEN a read of the settings that is no SettingsChanged finds SPOA turned on, then off THEN the socket comes and
+// goes with it; and a change that is followed only once Core has closed its SPOA leaves no socket behind.
+func TestTheSPOASocketFollowsTheSettingsWhateverReadThem(t *testing.T) {
+	socket := filepath.Join(scratchDir(t), "spoa", "core.sock")
+	b := &csBackend{values: map[string]map[string]any{"spoa": {"enabled": false}}}
+	eng, st, _ := spoaOver(t, t.TempDir(), b)
+	defer eng.close()
+	eng.own = &spoaSocket{path: socket, gid: -1}
+	read := func(on bool) {
+		t.Helper()
+		setSettings(b, map[string]map[string]any{"spoa": {"enabled": on}})
+		if _, err := st.Reload(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read(true)
+	waitFor(t, func() bool { return eng.status().Listen == socket })
+	read(false)
+	waitFor(t, func() bool { return eng.status().Listen == "" })
+
+	eng.close()
+	read(true)
+	eng.follow()
+	if _, err := os.Lstat(socket); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("after the close %s is there (%v), want no socket", socket, err)
+	}
+}
+
 // A command line that cannot work, or whose SPOA group would reach the API or Core's state, is a usage error that says why.
 func TestTheSPOASocketFlagsAreRefusedWhenTheyCannotWork(t *testing.T) {
 	dir := scratchDir(t)
 	in := func(elem ...string) string { return filepath.Join(append([]string{dir}, elem...)...) }
+	stopped, cancel := context.WithCancel(context.Background())
+	cancel() // a run that wrongly starts stops at once
 	const apart = "--spoa-socket needs a folder of its own, apart from --socket's and --state-dir"
 	for _, c := range []struct {
 		name, want string
@@ -296,11 +327,12 @@ func TestTheSPOASocketFlagsAreRefusedWhenTheyCannotWork(t *testing.T) {
 		{"inside the API's folder", apart, []string{"--spoa-socket", in("run", "spoa", "core.sock")}},
 		{"around the API's folder", apart, []string{"--spoa-socket", in("core.sock")}},
 		{"the state directory", apart, []string{"--spoa-socket", in("state", "core.sock")}},
+		{"around the state directory", apart, []string{"--spoa-socket", in("own", "core.sock"), "--state-dir", in("own", "state")}},
 		{"inside the state directory", apart, []string{"--spoa-socket", in("state", "spoa", "core.sock")}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var stderr bytes.Buffer
-			if code := run(t.Context(), coreArgs(dir, "run", c.args...), &stderr); code != 2 || !strings.Contains(stderr.String(), c.want) {
+			if code := run(stopped, coreArgs(dir, "run", c.args...), &stderr); code != 2 || !strings.Contains(stderr.String(), c.want) {
 				t.Errorf("run = %d, stderr %q; want 2 and %q", code, stderr.String(), c.want)
 			}
 			if _, err := os.Lstat(in("state")); !errors.Is(err, fs.ErrNotExist) {

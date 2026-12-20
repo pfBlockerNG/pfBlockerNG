@@ -134,9 +134,15 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		<-connCtx.Done()
 		_ = conn.SetDeadline(time.Now())
 	}()
+	awaitFrame := func() { // a stop's deadline stays: whoever stops the server waits for this connection to end (#5093)
+		_ = conn.SetReadDeadline(time.Now().Add(s.cfg.ReadTimeout))
+		if connCtx.Err() != nil {
+			_ = conn.SetReadDeadline(time.Now())
+		}
+	}
 
 	// 1. Expect HAPROXY-HELLO.
-	_ = conn.SetReadDeadline(time.Now().Add(s.cfg.ReadTimeout))
+	awaitFrame()
 	hello, err := ReadFrame(conn, s.cfg.MaxFrameSize)
 	if err != nil {
 		if !errors.Is(err, io.EOF) && connCtx.Err() == nil {
@@ -235,7 +241,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	inFrag := false
 
 	for {
-		_ = conn.SetReadDeadline(time.Now().Add(s.cfg.ReadTimeout))
+		awaitFrame()
 		f, err := ReadFrame(conn, negMax)
 		if err != nil {
 			if connCtx.Err() != nil {

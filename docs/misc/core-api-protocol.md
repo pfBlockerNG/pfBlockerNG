@@ -170,7 +170,7 @@ Without `--jobs-fd`, Core also listens for HAProxy's SPOE requests itself (issue
 - **When Core cannot listen** it runs on without a listener, logs the reason once, and gives it as `listenError` in `GetSPOAStatus`. It
   tries again at each `SettingsChanged`, and whenever the settings it holds change. SPOA on without `--spoa-socket` is reported the same way.
 - **Refused as a usage error:** `--spoa-socket` with `--jobs-fd`, a folder that is not its own, `--spoa-socket-group` without `--spoa-socket`, and a
-  group the host does not know. With `--dns-only` both flags are ignored, as SPOA does not run.
+  group the host does not know. With `--dns-only` a valid pair is ignored, as SPOA does not run.
 
 ### Starlark hooks
 

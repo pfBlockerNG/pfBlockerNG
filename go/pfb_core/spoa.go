@@ -524,15 +524,19 @@ func (e *spoaEngine) listenOwn() {
 		return
 	}
 	fault := ""
-	if !e.on() {
+	switch {
+	case !e.on():
 		e.stop()
-	} else if e.srv != nil {
+	case e.srv != nil:
 		return
-	} else if e.own.path == "" {
+	case e.own.path == "":
 		fault = "Core was given no --spoa-socket"
-	} else if ln, err := unixsock.Listen(e.own.path, e.own.gid); err != nil {
-		fault = err.Error()
-	} else {
+	default:
+		ln, err := unixsock.Listen(e.own.path, e.own.gid)
+		if err != nil {
+			fault = err.Error()
+			break
+		}
 		e.serve(e.own.path, ln)
 	}
 	if fault != "" && fault != e.fault {
