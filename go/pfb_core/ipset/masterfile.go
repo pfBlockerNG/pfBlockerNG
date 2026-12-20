@@ -74,7 +74,7 @@ type ClosingIn struct {
 
 // Sanity is the closing report's verdict. Original counts the rows before processing. With Dedup on, Final counts the masterfile
 // rows, MasterCat and Deny the categories and deny rows without the placeholder, Passed is that they are equal, and DupMaster
-// and DupDeny are the repeated rows (the last 30). Empty names the lists holding the placeholder row.
+// and DupDeny are the rows repeated within the lists of one scope (the last 30). Empty names the lists holding the placeholder row.
 type Sanity struct {
 	Original, Final    int
 	MasterCat, Deny    int
@@ -95,6 +95,8 @@ type ClosingOut struct {
 func Closing(in ClosingIn) ClosingOut {
 	out := ClosingOut{Lists: make([]List, len(in.Deny)), Master: slices.Clone(in.Master)}
 	var denyRows []string
+	scopes := map[string]Scope{}              // by list name
+	denyOf, catOf := scopeRows{}, scopeRows{} // a row two lists hold for two directions is no fault
 	for i, f := range in.Deny {
 		// A deny file of size 0 gets the placeholder, written as the v4 spelling for either family.
 		out.Lists[i] = List{f.Name, textRows(f.Text)}
@@ -102,6 +104,8 @@ func Closing(in ClosingIn) ClosingOut {
 			out.Lists[i].Lines = []string{in.Placeholder}
 		}
 		denyRows = append(denyRows, out.Lists[i].Lines...)
+		scopes[f.Name] = f.Scope
+		denyOf[f.Scope] = append(denyOf[f.Scope], out.Lists[i].Lines...)
 		for _, l := range out.Lists[i].Lines {
 			if in.Placeholder != "" && l == in.Placeholder {
 				out.Sanity.Empty = append(out.Sanity.Empty, f.Name)
@@ -114,15 +118,17 @@ func Closing(in ClosingIn) ClosingOut {
 	}
 	slices.Sort(out.Master)
 	cat := MasterCat(out.Master)
-	slices.Sort(cat)
-	slices.Sort(denyRows)
+	for i, r := range out.Master {
+		name, _, _ := strings.Cut(r, " ")
+		catOf[scopes[name]] = append(catOf[scopes[name]], cat[i])
+	}
 	out.Sanity.Final = len(out.Master)
 	out.Sanity.MasterCat = countNot(cat, in.Placeholder)
 	out.Sanity.Deny = countNot(denyRows, in.Placeholder)
 	out.Sanity.Passed = out.Sanity.MasterCat == out.Sanity.Deny
-	out.Sanity.DupMaster = lastDuplicates(cat)
+	out.Sanity.DupMaster = catOf.lastDuplicates()
 	// The deny duplicates are cut to the last 30 before the placeholder is filtered out of them.
-	out.Sanity.DupDeny = slices.DeleteFunc(lastDuplicates(denyRows), func(r string) bool { return r == in.Placeholder })
+	out.Sanity.DupDeny = slices.DeleteFunc(denyOf.lastDuplicates(), func(r string) bool { return r == in.Placeholder })
 	return out
 }
 
@@ -175,13 +181,21 @@ func countNot(rows []string, not string) int {
 	return n
 }
 
-// lastDuplicates is uniq -d | tail -30 of sorted rows: each repeated row once, the last 30.
-func lastDuplicates(sorted []string) []string {
+// scopeRows is the rows of the lists of each scope.
+type scopeRows map[Scope][]string
+
+// lastDuplicates is sort | uniq -d of each scope's rows, and tail -30 of them all: each repeated row once, the last 30.
+func (s scopeRows) lastDuplicates() []string {
 	var dups []string
-	for i := 1; i < len(sorted); i++ {
-		if sorted[i] == sorted[i-1] && (len(dups) == 0 || dups[len(dups)-1] != sorted[i]) {
-			dups = append(dups, sorted[i])
+	for _, rows := range s {
+		slices.Sort(rows)
+		for i := 1; i < len(rows); i++ {
+			if rows[i] == rows[i-1] {
+				dups = append(dups, rows[i])
+			}
 		}
 	}
+	slices.Sort(dups)
+	dups = slices.Compact(dups)
 	return dups[max(0, len(dups)-30):]
 }

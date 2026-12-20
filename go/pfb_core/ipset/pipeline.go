@@ -55,13 +55,15 @@ type Settings struct {
 	Placeholder                     string
 }
 
-// PipelineFeed is a configured deny feed: Name ends "_v4" or "_v6", Alias is its logical set and Text its first parse.
+// PipelineFeed is a configured deny feed: Name ends "_v4" or "_v6", Alias is its logical set, Text its first parse and Scope
+// what it blocks.
 // Prepared: the caller already ran the feed's per-feed stage (a GeoIP continent, only aggregated), so a change snapshots Text
 // as it is. NoSuppress: the list is never suppressed (a group's custom list, a continent: today's alias loop reads them
 // beside the suppression pass).
 type PipelineFeed struct {
 	Name, Alias, Text    string
 	Prepared, NoSuppress bool
+	Scope                Scope
 }
 
 // PipelineConfig is a run: Feeds in config order (the priority order), the suppression lists of both families (nil for no
@@ -136,7 +138,7 @@ func (p *Pipeline) folder() []Feed {
 	var out []Feed
 	for _, f := range p.cfg.Feeds {
 		if text, ok := p.deny[f.Name]; ok {
-			out = append(out, Feed{f.Name, text})
+			out = append(out, Feed{f.Name, text, f.Scope})
 		}
 	}
 	return out
@@ -204,7 +206,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 			}
 			// A feed that never changed has no snapshot and no deny file, and is left out.
 			if snap, ok := p.snap[f.Name]; ok {
-				in.Feeds = append(in.Feeds, Feed{f.Name, snap})
+				in.Feeds = append(in.Feeds, Feed{f.Name, snap, f.Scope})
 			}
 		}
 		rec := Recompute(in)
@@ -213,7 +215,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 		out.RanV4, out.RanV6 = out.RanV4 || family == V4, out.RanV6 || family == V6
 	}
 	if out.Matrix.LegacyPMax {
-		pm := PMax(p.folder(), p.master, cfg.PMax, cfg.Placeholder)
+		pm := PMax(p.folder(), p.master, cfg.PMax, cfg.Placeholder, cfg.Dup)
 		p.store(pm.Lists)
 		p.master = pm.Master
 	}

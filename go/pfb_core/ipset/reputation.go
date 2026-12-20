@@ -168,9 +168,9 @@ func feedReputation(rows []string, in PrepIn) (members, match []string) {
 func listed(list, cc string) bool { return slices.Contains(strings.Split(list, ","), cc) }
 
 // RecomputeIn is one family's batch recompute. Feeds are the pristine per-feed snapshots in priority order, highest first (the
-// caller resolves a missing snapshot); the first feed to list a row owns it. Master is the masterfile as it stands, both
-// families. With Dedup off the feeds are copied and Master is returned unchanged. Placeholder keeps its /24 out of the offender
-// count.
+// caller resolves a missing snapshot); a row leaves a feed when an earlier one whose scope covers the feed's holds it. Master is
+// the masterfile as it stands, both families. With Dedup off the feeds are copied and Master is returned unchanged. Placeholder
+// keeps its /24 out of the offender count.
 type RecomputeIn struct {
 	Family      Family
 	Feeds       []Feed
@@ -379,6 +379,7 @@ func awkClass(row string) (v6 int, bits int) {
 // cover their whole.
 type cover struct {
 	rows  int
+	stale bool                      // rows came in since the last freeze
 	all   [2]addrSet                // every pattern, by address family (v4, v6)
 	have  [2]int                    // patterns read, by address family
 	count [2][129]int               // earlier rows by awk family and prefix length
@@ -407,6 +408,7 @@ func (c *cover) add(row string) {
 		return
 	}
 	c.rows++
+	c.stale = true
 	v6, bits := awkClass(row)
 	c.count[v6][bits]++
 	r, ok := grepPattern(row)
@@ -432,6 +434,10 @@ func (c *cover) add(row string) {
 
 // freeze fixes the patterns for the next feed.
 func (c *cover) freeze() {
+	if !c.stale {
+		return
+	}
+	c.stale = false
 	for v6 := range c.all {
 		c.all[v6].freeze()
 		n := 0
@@ -498,20 +504,68 @@ func octets3(row string) (string, bool) {
 	return strings.Join(f[:3], "."), true
 }
 
+// mixed reports whether feeds differ in scope: only then does the dedup leave a row in two of them, but for a total-range one,
+// which it never drops and which counts in each feed, as it always did.
+func mixed(feeds []Feed) bool {
+	return slices.ContainsFunc(feeds, func(f Feed) bool { return f.Scope != feeds[0].Scope })
+}
+
+// count24 is the rows of the lists under each /24 key. once counts a row for the first list that holds it alone.
+func count24(lists [][]string, once bool, key func(row string) (string, bool)) map[string]int {
+	count := map[string]int{}
+	first := map[string]int{}
+	for i, rows := range lists {
+		for _, r := range rows {
+			k, ok := key(r)
+			if !ok {
+				continue
+			}
+			if once {
+				if j, held := first[r]; !held {
+					first[r] = i
+				} else if j != i {
+					continue
+				}
+			}
+			count[k]++
+		}
+	}
+	return count
+}
+
+// placed is the scopes of the lists that hold a row in the place of others'. add reports whether a list of scope s needs the row
+// too: no earlier one covers it.
+type placed []Scope
+
+func (p *placed) add(s Scope) bool {
+	if slices.ContainsFunc(*p, func(o Scope) bool { return o.covers(s) }) {
+		return false
+	}
+	*p = append(*p, s)
+	return true
+}
+
 // Recompute is the recompute verb for one family.
 func Recompute(in RecomputeIn) RecomputeOut {
 	out := RecomputeOut{Lists: make([]List, len(in.Feeds)), Master: in.Master}
 	owned := make([][]string, len(in.Feeds))
-	var earlier cover
+	earlier := map[Scope]*cover{}
 	for i, f := range in.Feeds {
 		rows := textRows(f.Text)
 		if in.Dedup {
-			if earlier.rows > 0 {
-				earlier.freeze()
-				rows = slices.DeleteFunc(rows, earlier.drops)
+			for scope, c := range earlier {
+				if c.rows > 0 && scope.covers(f.Scope) {
+					c.freeze()
+					rows = slices.DeleteFunc(rows, c.drops)
+				}
+			}
+			own := earlier[f.Scope]
+			if own == nil {
+				own = &cover{}
+				earlier[f.Scope] = own
 			}
 			for _, r := range rows {
-				earlier.add(r)
+				own.add(r)
 			}
 		}
 		owned[i] = rows
@@ -522,18 +576,14 @@ func Recompute(in RecomputeIn) RecomputeOut {
 	dmax := in.Family == V4 && in.Mode == RepDMax
 	geoOK := true
 	if dmax || in.Family == V4 && in.Mode == RepPMax {
-		count := map[string]int{}
-		ph := cut3(in.Placeholder)
+		var scanned [][]string
 		for i, f := range in.Feeds {
-			if strings.HasPrefix(f.Name, "pfB") {
-				continue
-			}
-			for _, r := range owned[i] {
-				if key, ok := octets3(r); ok && key != ph {
-					count[key]++
-				}
+			if !strings.HasPrefix(f.Name, "pfB") {
+				scanned = append(scanned, owned[i])
 			}
 		}
+		count := count24(scanned, in.Dedup && mixed(in.Feeds), octets3)
+		delete(count, cut3(in.Placeholder))
 		offenders, _ := over(count, in.Rep.Max)
 		white, black := strings.ToLower(in.Rep.CCWhite), strings.ToLower(in.Rep.CCBlack)
 		outside := map[string]string{"block": "block", "match": "matchdup"}[black]
@@ -560,8 +610,8 @@ func Recompute(in RecomputeIn) RecomputeOut {
 		}
 	}
 
-	// Offender rows leave their feeds: a blocked /24 becomes one row owned by its highest-priority feed, a matched one keeps
-	// its rows (first field only) and is listed in the match artifacts.
+	// Offender rows leave their feeds: a blocked /24 becomes one row of its highest-priority feed, and of each later one that no
+	// earlier holder of it covers; a matched one keeps its rows (first field only) and is listed in the match artifacts.
 	type diverted struct {
 		ip   string
 		feed int
@@ -587,7 +637,12 @@ func Recompute(in RecomputeIn) RecomputeOut {
 	for _, key := range slices.Sorted(maps.Keys(windows)) {
 		w := windows[key]
 		if action[key] == "block" {
-			keep[w[0].feed] = append(keep[w[0].feed], key+".0/24")
+			var holders placed
+			for _, d := range w {
+				if holders.add(in.Feeds[d.feed].Scope) {
+					keep[d.feed] = append(keep[d.feed], key+".0/24")
+				}
+			}
 			continue
 		}
 		seen := map[int]bool{}
@@ -642,11 +697,14 @@ type PMaxOut struct {
 }
 
 // PMax is the pmax verb: every /24 holding more than max rows across the deny feeds (none named "pfB..." or ending "_v6")
-// becomes one "x.y.z.0/24" row in the first feed, in byte order of name with DNSBLIP last, that held it: a dnsbl Update
-// publishes DNSBLIP's own rows alone, so no other feed's may rest on its set (#4564). A feed left empty gets the placeholder,
-// unless placeholder is "" (none: Core's, #4038). A max below 1 is unset: nothing changes and Applied is false.
+// becomes one "x.y.z.0/24" row in the first feed, in byte order of name with DNSBLIP last, that held it, and in each later one
+// that held it and that no earlier holder of the row covers: a dnsbl Update publishes DNSBLIP's own rows alone, so no other
+// feed's may rest on its set (#4564). dedup is whether the folder is deduplicated: a row two feeds hold for two directions then
+// counts once. The first holder may be narrower than a later one, whose row then makes its own redundant: no address is lost.
+// A feed left empty gets the placeholder, unless placeholder is "" (none: Core's, #4038). A max below 1 is unset:
+// nothing changes and Applied is false.
 // The masterfile loses the rows of those /24s and gains the new ones; when it held none of them it is emptied first.
-func PMax(deny []Feed, master []string, max int, placeholder string) PMaxOut {
+func PMax(deny []Feed, master []string, max int, placeholder string, dedup bool) PMaxOut {
 	out := PMaxOut{Lists: make([]List, len(deny)), Master: slices.Clone(master)}
 	var scanned []int
 	for i, f := range deny {
@@ -663,12 +721,11 @@ func PMax(deny []Feed, master []string, max int, placeholder string) PMaxOut {
 		return deny[i].Name + "."
 	}
 	slices.SortFunc(scanned, func(a, b int) int { return strings.Compare(file(a), file(b)) })
-	count := map[string]int{}
-	for _, i := range scanned {
-		for _, r := range out.Lists[i].Lines {
-			count[cut3(r)]++
-		}
+	rows := make([][]string, len(scanned))
+	for n, i := range scanned {
+		rows[n] = out.Lists[i].Lines
 	}
+	count := count24(rows, dedup && mixed(deny), func(r string) (string, bool) { return cut3(r), true })
 	delete(count, cut3(placeholder))
 	offenders, any := over(count, max)
 	if out.Applied = any; !any {
@@ -677,7 +734,8 @@ func PMax(deny []Feed, master []string, max int, placeholder string) PMaxOut {
 	var held []string // "feed key." of every feed an offender /24 was taken from
 	var added []string
 	for _, key := range offenders {
-		owner, set := true, map[string]bool{key: true}
+		var holders placed
+		set := map[string]bool{key: true}
 		for _, i := range scanned {
 			l := &out.Lists[i]
 			n := len(l.Lines)
@@ -685,10 +743,9 @@ func PMax(deny []Feed, master []string, max int, placeholder string) PMaxOut {
 				continue
 			}
 			held = append(held, l.Name+" "+key+".")
-			if owner {
+			if holders.add(deny[i].Scope) {
 				l.Lines = append(l.Lines, key+".0/24")
 				added = append(added, l.Name+" "+key+".0/24")
-				owner = false
 			}
 		}
 	}

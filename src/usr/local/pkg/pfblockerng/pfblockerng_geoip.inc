@@ -963,7 +963,8 @@ $section->addInput(new Form_StaticText(
 	. '<li><strong>pMAX</strong>: checks ranges without country exclusions. Default threshold: 50 addresses (<strong>pMax Setting</strong>).</li>'
 	. '<li><strong>dMAX</strong>: checks ranges with country exclusions. Default threshold: 5 addresses (<strong>dMax Setting</strong>).</li>'
 	. '</ul>'
-	. '<p><strong>Max</strong> checks individual blocklists; <strong>pMAX</strong> and <strong>dMAX</strong> check them together.</p>'
+	. '<p><strong>Max</strong> checks individual blocklists; <strong>pMAX</strong> and <strong>dMAX</strong> check them together, '
+	. 'and the <code>/24</code> block applies in every direction the replaced addresses were blocked in.</p>'
 	. '</div>'
 ));
 EOF;

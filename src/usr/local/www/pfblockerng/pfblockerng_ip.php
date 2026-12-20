@@ -402,7 +402,8 @@ $section->addInput(new Form_Checkbox(
 	pfb_cfg_toggle_read($pconfig['enable_dup'] ?? NULL) === PfbToggle::On,
 	'on'
 ))->setHelp('Default: <strong>Off</strong><br />'
-		. 'Remove duplicate addresses across Deny lists so the same host is listed only once. '
+		. 'Remove duplicate addresses across Deny lists: an address leaves a list when an earlier one keeps it and blocks at least the same directions. '
+		. 'An <strong>Alias Deny</strong> group is only deduplicated within itself. '
 		. 'Applies to IPv4 and IPv6 Deny lists.');
 
 $section->addInput(new Form_Checkbox(

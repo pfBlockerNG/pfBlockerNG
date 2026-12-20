@@ -1755,9 +1755,9 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
 - An unlock lifts the block of its `address` in every Deny table whose set holds it through a feed, DNSBLIP included (a set
   whose `listClass` is `deny`, the Deny aggregate included), and in `table`, the one whose alert it was unlocked from (issue
   #4716). It covers what a suppression covers: a table that also holds the address through GeoIP or a Custom List (the files its
-  metadata `kept` names) keeps blocking it. With deduplication on, an entry an earlier feed also holds is that feed's, for both. `table` matters for a
-  Native one: the user's rules decide what a Native table does, so no other Native table is changed, nor a Permit or Match
-  one. In each table the range that holds the address is split on its own.
+  metadata `kept` names) keeps blocking it. With deduplication on, an entry an earlier feed also holds is
+  that feed's, for both, if its action blocks at least the same directions (issue #5119). `table` matters for a Native one: the
+  user's rules decide what a Native table does, so no other Native table is changed, nor a Permit or Match one. In each table the range that holds the address is split on its own.
 - Each `address` is one host address, without a zone and not IPv4-mapped, named once for a `table`; `table` is a pfBlockerNG
   table of the address's family. Several rows may name one address from several tables: the end of one leaves out the tables
   another still covers. `expires` is required: Unix seconds at most a day ahead, and after Core's clock for an unlock Core
