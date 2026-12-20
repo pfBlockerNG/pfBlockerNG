@@ -1,6 +1,7 @@
 package ipset
 
 import (
+	"cmp"
 	"net/netip"
 	"slices"
 	"strings"
@@ -30,17 +31,38 @@ func Aggregate(family Family, members string) []string {
 // of row stay as they are, after the networks, for the publication to refuse and report: one that is no IPv6 network, and one
 // that starts at ::, which is never published, so a network merged with it would be lost too.
 func aggregateV6(members string) []string {
-	var s addrSet
+	var nets []netip.Prefix
 	var kept []string
 	eachLine(members, func(line string) {
-		switch r, _, entry, valid := v6Range(line); {
+		switch r, bits, entry, valid := v6Range(line); {
 		case !valid, entry && r.lo == netip.IPv6Unspecified():
 			kept = append(kept, line)
 		case entry:
-			s.add(r.lo, r.hi)
+			nets = append(nets, netip.PrefixFrom(r.lo, bits))
 		}
 	})
-	return append(v6Rows(s.prefixes()), kept...)
+	return append(v6Rows(Merge(nets)), kept...)
+}
+
+// Merge is the fewest networks that hold exactly the addresses of nets, by address. nets are of one family and without host bits;
+// their order is lost.
+func Merge(nets []netip.Prefix) []netip.Prefix {
+	slices.SortFunc(nets, func(a, b netip.Prefix) int { return cmp.Or(a.Addr().Compare(b.Addr()), a.Bits()-b.Bits()) })
+	out := nets[:0]
+	for _, p := range nets {
+		if n := len(out); n > 0 && out[n-1].Overlaps(p) { // the wider of two that start together came first
+			continue
+		}
+		for n := len(out); n > 0 && p.Bits() > 0 && out[n-1].Bits() == p.Bits(); n-- { // two halves are their whole
+			whole := netip.PrefixFrom(out[n-1].Addr(), p.Bits()-1)
+			if whole.Masked() != whole || !whole.Contains(p.Addr()) {
+				break
+			}
+			p, out = whole, out[:n-1]
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // AggregateMixed aggregates the IPv4 rows of members, then the IPv6 ones.
@@ -73,7 +95,7 @@ type UnionOut struct {
 // Union is pfb_aggregate_member_list and the aggregate verb. members are the member files of one class folder, named by alias,
 // in any order. Union keeps those of family, in byte order of name, drops any holding only the placeholder (v4 spelling,
 // "::"-prefixed for v6) or comments (an empty one stays), and unions the rest. v6 is always aggregated. collapsed is CIDR
-// Aggregation, which aggregated each v4 member already: on, the v4 union is the rows deduplicated; off, it is aggregated.
+// Aggregation, with which the caller aggregates what it publishes: on, the v4 union is the rows deduplicated; off, it is aggregated.
 func Union(family Family, collapsed bool, placeholder string, members []Feed) UnionOut {
 	if family == V6 && placeholder != "" {
 		placeholder = "::" + placeholder

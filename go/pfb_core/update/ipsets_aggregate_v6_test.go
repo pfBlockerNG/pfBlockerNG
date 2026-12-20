@@ -9,7 +9,7 @@ import (
 // GIVEN a class with two IPv6 groups that hold one half of a network each, and a row Core does not publish
 // WHEN the sets are built with the combined list of the class
 // THEN the combined list holds the network, and an issue names the row it leaves out
-// AND each group's set holds its own half.
+// AND each group's set holds its own half, merged with CIDR Aggregation on (issue #5132).
 func TestTheCombinedIPv6ListsAreMerged(t *testing.T) {
 	t.Parallel()
 	for _, agg := range []bool{false, true} {
@@ -21,7 +21,11 @@ func TestTheCombinedIPv6ListsAreMerged(t *testing.T) {
 			settings["policy/ip"] = map[string]any{"aggregate": agg, "aggregates": []any{map[string]any{"class": class}}}
 			id := "ip-aggregate/" + class + "/ipv6"
 			out := build(t, s, IPInput{Settings: settings})
-			for id, want := range map[string][]string{id: {"2001:db8::/64"}, "ip-set/A/ipv6": {"2001:db8::/65", "2001:db8::1"},
+			own := []string{"2001:db8::/65", "2001:db8::1"}
+			if agg {
+				own = own[:1]
+			}
+			for id, want := range map[string][]string{id: {"2001:db8::/64"}, "ip-set/A/ipv6": own,
 				"ip-set/B/ipv6": {"2001:db8:0:0:8000::/65"}} {
 				if got := body(t, s.Store, id); !slices.Equal(got, want) {
 					t.Errorf("CIDR Aggregation %v, %s: expected %q, actual %q", agg, id, want, got)

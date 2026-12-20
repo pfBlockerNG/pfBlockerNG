@@ -179,8 +179,9 @@ func listed(list, cc string) bool { return slices.Contains(strings.Split(list, "
 
 // RecomputeIn is one family's batch recompute. Feeds are the pristine per-feed snapshots in priority order, highest first (the
 // caller resolves a missing snapshot); a row leaves a feed when an earlier one whose scope covers the feed's holds it. Master is
-// the masterfile as it stands, both families. With Dedup off the feeds are copied and Master is returned unchanged. Placeholder
-// keeps its /24 out of the offender count.
+// the masterfile as it stands, both families. With Dedup off no row leaves for an earlier feed's and Master is returned
+// unchanged, but dMax and pMax still put a /24 in the place of rows, and every list comes back sorted, a repeated row once.
+// Placeholder keeps its /24 out of the offender count.
 type RecomputeIn struct {
 	Family      Family
 	Feeds       []Feed

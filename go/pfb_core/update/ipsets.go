@@ -168,8 +168,8 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	// the one after a loss build every member. Today's pass waits for a feed change or a Force Reload after a policy change.
 	settings := cfg.Settings
 	settings.Geo = nil
-	// "dnsblip-last" names pMax's ownership order: a state saved under the order before issue #4564 is recomputed
-	policyDigest := digestOf(fmt.Sprintf("dnsblip-last %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
+	// "table-merge" names how the lists are made: a state saved before issue #5132, and so before #5128 and #5129, is recomputed
+	policyDigest := digestOf(fmt.Sprintf("table-merge %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
 	// the last case: "Without the country database" in docs/misc/architecture-notes.md
 	if !slices.Equal(order, st.Order) || policyDigest != st.Policy ||
 		s.Geo != nil && !st.Geo && !in.HoldGeoRecompute && (cfg.Rep || cfg.DRep) {
@@ -260,10 +260,20 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			meta["direction"] = set.Direction
 		}
 		body, err := punched(built, set.Family, set.Resource, in.Holes, kept, meta)
-		if err == nil {
-			pubs = append(pubs, pub{set.Resource, members(&out, set.Resource, set.Family, body), meta})
+		if err != nil {
+			return err
 		}
-		return err
+		nets := networks(&out, set.Resource, set.Family, body)
+		if cfg.Agg { // the feeds' networks together (issue #5132); after networks, so that none merges with a refused one
+			nets = ipset.Merge(nets)
+		}
+		rows := make([]string, len(nets))
+		for i, n := range nets {
+			rows[i] = apply.Spell(n)
+		}
+		slices.Sort(rows)
+		pubs = append(pubs, pub{set.Resource, slices.Compact(rows), meta})
+		return nil
 	}
 	for _, c := range claims {
 		g := groups[c.group]
@@ -381,8 +391,8 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 				}
 				text = dnsblipClamped(text, kind, in.Settings["ingest"])
 			}
-			// a continent is aggregated in any class (the GeoIP block), DNSBLIP as a feed is: outside deny
-			if agg && kind == "ipv4" && (!dnsblip || g.ListClass != "deny") {
+			// as the pipeline does with an IPv4 Deny feed: what De-Duplication and Reputation do with the other lists rests on it
+			if agg && !dnsblip && kind == "ipv4" && g.ListClass == "deny" {
 				text = lines(ipset.CIDRAggregate(text))
 			}
 			group := generatedGroup(g)
@@ -412,10 +422,6 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 				text, err := readList(filepath.Join(s.FeedDirs[kind], l.name+".parsed.ip"))
 				if err != nil {
 					return nil, err
-				}
-				// Today's per-feed stage aggregates a list of another class than deny (cidr_aggregate).
-				if agg && kind == "ipv4" && g.class != "deny" {
-					text = lines(ipset.CIDRAggregate(text))
 				}
 				l.text, l.changed = text, in.Changed[l.name]
 				g.lists = append(g.lists, l)
@@ -582,12 +588,12 @@ func uniqueDirs(dirs map[string]string) []string {
 	return out
 }
 
-// members is a body in Core's spelling (apply.Member): a row it refuses is left out, with one issue for the set.
-func members(out *IPOut, id, family string, body []string) []string {
-	kept := make([]string, 0, len(body))
+// networks is the networks of a body that Core publishes (apply.Network): a row it refuses is left out, with one issue for the set.
+func networks(out *IPOut, id, family string, body []string) []netip.Prefix {
+	kept := make([]netip.Prefix, 0, len(body))
 	var refused []string
 	for _, row := range body {
-		if m, err := apply.Member(row, family); err == nil {
+		if m, err := apply.Network(row, family); err == nil {
 			kept = append(kept, m)
 		} else {
 			refused = append(refused, row)
@@ -597,8 +603,7 @@ func members(out *IPOut, id, family string, body []string) []string {
 		out.Issues = append(out.Issues, apply.Issue{Resource: id, Stage: "apply", Code: "member_refused",
 			Message: fmt.Sprintf("%d rows are left out, being no address or prefix Core publishes, the first %q", len(refused), refused[0])})
 	}
-	slices.Sort(kept)
-	return slices.Compact(kept)
+	return kept
 }
 
 // actionOf is a group action's resource action and direction, as pfb_outpost_expected_aliases() reads it: an Alias_*

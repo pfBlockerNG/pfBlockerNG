@@ -16,6 +16,23 @@ import (
 // is decimal (FreeBSD sbin/pfctl/pfctl_parser.c host(), checked on main and releng/14.2 in the review of #4185), so /024 is
 // /24, not octal. The caller files an issue for a refused row.
 func Member(row, family string) (string, error) {
+	p, err := Network(row, family)
+	if err != nil {
+		return "", err
+	}
+	return Spell(p), nil
+}
+
+// Spell is a network in the spelling Core publishes.
+func Spell(p netip.Prefix) string {
+	if p.IsSingleIP() {
+		return p.Addr().String()
+	}
+	return p.String()
+}
+
+// Network is the network of a row, without host bits, that Member spells.
+func Network(row, family string) (netip.Prefix, error) {
 	var p netip.Prefix
 	if addr, bits, ok := strings.Cut(row, "/"); ok {
 		if bits != "" && strings.Trim(bits, "0123456789") == "" {
@@ -23,25 +40,22 @@ func Member(row, family string) (string, error) {
 		}
 		var err error
 		if p, err = netip.ParsePrefix(addr + "/" + bits); err != nil {
-			return "", fmt.Errorf("%+q is not one address or prefix", row)
+			return netip.Prefix{}, fmt.Errorf("%+q is not one address or prefix", row)
 		}
 	} else {
 		a, err := netip.ParseAddr(row)
 		if err != nil || a.Zone() != "" {
-			return "", fmt.Errorf("%+q is not one address or prefix", row)
+			return netip.Prefix{}, fmt.Errorf("%+q is not one address or prefix", row)
 		}
 		p = netip.PrefixFrom(a, a.BitLen())
 	}
 	if p.Addr().Is4() != (family == "ipv4") || (family != "ipv4" && family != "ipv6") {
-		return "", fmt.Errorf("%+q is not of the family %+q", row, family)
+		return netip.Prefix{}, fmt.Errorf("%+q is not of the family %+q", row, family)
 	}
 	p = p.Masked()
 	a := p.Addr() // a prefix length of 0 masks to 0.0.0.0 or ::
 	if a.Is4() && a.As4()[0] == 0 || a.IsUnspecified() {
-		return "", fmt.Errorf("%+q is refused by the address guard: 0.x, :: and a prefix length of 0 are never published", row)
+		return netip.Prefix{}, fmt.Errorf("%+q is refused by the address guard: 0.x, :: and a prefix length of 0 are never published", row)
 	}
-	if p.IsSingleIP() {
-		return a.String(), nil
-	}
-	return p.String(), nil
+	return p, nil
 }

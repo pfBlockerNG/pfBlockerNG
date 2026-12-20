@@ -931,7 +931,7 @@ the write validation and the merge, and Core's schema (`go/pfb_core/settings/pol
 | Field | Type, default | config.xml (PHP reader) |
 |---|---|---|
 | `dedup` | bool, `false` | ip `enable_dup` is `on`, any case (`$pfb['dup']`) |
-| `aggregate` | bool, `false` | ip `enable_agg` (`$pfb['agg']`) |
+| `aggregate` | bool, `false` | ip `enable_agg` (`$pfb['agg']`): each published table is merged into the fewest networks that hold the same addresses ([no two overlap](#resources), issue #5132) |
 | `killStates` | bool, `false` | none: pfSense's adapter has no such field |
 | `max` | bool, `false` | Reputation `enable_rep` (`$pfb['rep']`) |
 | `maxLimit` | int 0 to 50 (0: none), `0` | Reputation `p24_max_var`: plain decimal digits 1 to 50 as typed, else 0 |
@@ -966,8 +966,8 @@ the write validation and the merge, and Core's schema (`go/pfb_core/settings/pol
   (blank, comment, invalid) is kept, a line whose entry went is dropped and each new entry is appended as a line; a reorder alone
   writes nothing. Kept lines are written back as the text-area sanitizer leaves them (control characters stripped, line ends
   normalized), as every page save stores them.
-- **Uber aggregates.** Core publishes each as the fewest networks that hold the addresses of its lists; with `aggregate` on,
-  IPv4 ones are merged within each list alone, not across lists (issue #5130). `aggregates` is the Outpost's answer: a write never stores it, and the next
+- **Uber aggregates.** Core publishes each as the fewest networks that hold the addresses of its lists, with `aggregate` on or
+  off (issue #5130). `aggregates` is the Outpost's answer: a write never stores it, and the next
   read answers config.xml again (issue #4038). A token today's reader ignores (lower case, unknown, padded with a space) selects nothing. Parity
   fixture: `tests/core/fixtures/settings_aggregate_types_parity.json`, frozen by `CoreSettingsAggregateTypesParityTest`;
   `go/pfb_core/settings/aggregate_types_parity_test.go` runs Core against it.
@@ -2504,7 +2504,9 @@ bare address for a host, `address/length` without host bits for a prefix, the le
 published as `/24`, as pfctl reads it). A row that is no address or prefix of the family (a range, a netmask, a host name,
 a zone) is left out with an issue, and so is one the address guard of #1922 refuses, judged on the masked network: an
 IPv4 network whose first octet is 0, the IPv6 network `::`, and so any prefix length of 0 (issue #4038, sub-slice 9b;
-`go/pfb_core/update/apply/member.go`). A **generation** is a number the Core Updater advances when a body or its `metadata` changes. `metadata` is an object the
+`go/pfb_core/update/apply/member.go`). While `aggregate` of [`policy/ip`](#projection-policyip) is on, no two members of an `ip-set` or
+`ip-aggregate` body overlap, and no two are the halves of one network: the body holds the fewest networks for its addresses, also
+those an unlock or a suppression leaves (issue #5132). With it off, members may overlap. A **generation** is a number the Core Updater advances when a body or its `metadata` changes. `metadata` is an object the
 Core Updater publishes with the body (for an IP set, its action and direction). A change of metadata alone is a new generation,
 answered as a `delta` whose `addEntries` and `removeEntries` are `0`.
 
