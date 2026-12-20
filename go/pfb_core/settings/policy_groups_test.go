@@ -2,6 +2,7 @@ package settings
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -169,6 +170,26 @@ func TestTheDryRunHoldsAPolicysRegexToWhatTheSaveDoes(t *testing.T) {
 				invalid.Fields[0].Field != "policy/clients."+c.field || invalid.Fields[0].Code != "invalid_regex") {
 				t.Errorf("%s: the %s answers %v, want a refusal of %q", c.why, how, err, c.field)
 			}
+		}
+	}
+}
+
+// Scenario (#5179): a Group Policy's regular expression that is not served is named beside the policy's other faults, by the save and by
+// the check over the settings in force alike.
+func TestAPolicysRegexIsNamedBesideItsOtherFaults(t *testing.T) {
+	const change = `{"policy/clients": {"userGroups": [{"id": "g", "name": "G", "networks": [{"network": "192.0.2.0/24"}]}],
+		"policies": [{"id": "p", "name": "P", "userGroups": [{"group": "g"}], "schedule": "bad\u0001name", "regex": "on", "denyRegex": [{"pattern": "c(d"}]}]}}`
+	want := []string{"policy/clients.policies[0].denyRegex[0].pattern invalid_regex", "policy/clients.policies[0].schedule pattern_mismatch"}
+	st, _ := initialized(t)
+	_, saved := st.Save(t.Context(), 1, changes(t, change))
+	checked, _, _ := Check(Production(), changes(t, change), changes(t, `{}`))
+	for how, errs := range map[string][]FieldError{"the save": validationErr(t, "Save", saved), "the check": checked} {
+		var got []string
+		for _, e := range errs {
+			got = append(got, e.Field+" "+e.Code)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s answers %q, want %q", how, got, want)
 		}
 	}
 }

@@ -869,6 +869,9 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 		if ierrs == nil && admit && !held && f.Admit != nil {
 			ierrs = under(place+".", f.Admit(item))
 		}
+		if ierrs == nil && (admit || !whole) && !held && f.Added != nil { // a save, a dry run, or a candidate over the settings in force
+			ierrs = under(place+".", f.Added(item))
+		}
 		switch key := item[f.Key]; {
 		case ierrs != nil:
 		case key == "":

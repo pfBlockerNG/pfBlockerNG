@@ -93,7 +93,7 @@ func policyDNSBLProjection() Projection {
 		stringList("tldAllowItld", "tld", listToken),
 		stringList("tldAllowBgtld", "tld", listToken),
 		{Name: "regex", Type: TypeBool, Default: false},
-		stringList("regexList", "pattern", regexLine),
+		regexList(),
 		{Name: "safeSearch", Type: TypeBool, Default: false},
 		safeSearchYoutube(),
 		{Name: "safeSearchDoh", Type: TypeBool, Default: false},
@@ -108,6 +108,13 @@ func policyDNSBLProjection() Projection {
 			{Name: "top1mFilter", Type: TypeBool, Default: false},
 		}},
 	}}
+}
+
+// regexList is the Regex List: a pattern a change adds is one the decider serves.
+func regexList() Field {
+	f := stringList("regexList", "pattern", regexLine)
+	f.Added = addedRegex
+	return f
 }
 
 func top1mCount() Field {

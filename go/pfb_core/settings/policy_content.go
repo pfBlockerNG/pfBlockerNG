@@ -32,7 +32,11 @@ func policyContentFields() []Field {
 	}
 	permit, deny := domains("permit"), domains("deny")
 	permit.Admit, deny.Admit = admitDomain(domainNotPermittable, decider.Permits), admitDomain(domainNotBlockable, decider.Denies)
-	patterns := func(name string) Field { return stringList(name, "pattern", regexLine) } // held to what is served by checkRegexes
+	patterns := func(name string) Field {
+		f := stringList(name, "pattern", regexLine)
+		f.Added = addedRegex
+		return f
+	}
 	return []Field{
 		stringList("dnsblGroups", "group", clientName), // of feeds/dnsbl, or the title of a Blacklist category provider
 		permit, deny, patterns("permitRegex"), patterns("denyRegex"),
@@ -122,6 +126,14 @@ func regexPattern(line string) string {
 	return strings.TrimSpace(pattern)
 }
 
+// addedRegex holds a pattern a change adds to what the decider serves.
+func addedRegex(item map[string]any) []FieldError {
+	if why := regexRefusal(item["pattern"].(string), false); why != nil {
+		return []FieldError{at("pattern", why)}
+	}
+	return nil
+}
+
 // regexRefusal is why the decider does not serve a pattern, with or without the 200-character limit, or nil.
 func regexRefusal(line string, capped bool) *reason.Reason {
 	pattern := regexPattern(line)
@@ -159,25 +171,27 @@ func checkPolicies(before, after map[string]map[string]any) []FieldError {
 	return append(checkGroupReferences(before, after), checkRegexes(before, after)...)
 }
 
-// checkRegexes refuses a pattern that a policy, or Baseline's Regex List, gains and that the decider does not serve, or that the
-// 200-character limit of `dns` leaves out of the build.
+// checkRegexes refuses a pattern that a policy, or Baseline's Regex List, gains and that the 200-character limit of `dns` leaves out of
+// the build.
 func checkRegexes(before, after map[string]map[string]any) []FieldError {
-	capped := after["dns"]["regexCap"] == true
+	if after["dns"]["regexCap"] != true {
+		return nil
+	}
 	was := map[any]map[string]any{}
 	for _, p := range items(before["policy/clients"], "policies") {
 		was[p["id"]] = p
 	}
-	errs := refusedRegexes(before["policy/dnsbl"], after["policy/dnsbl"], "regexList", "policy/dnsbl.", capped)
+	errs := refusedRegexes(before["policy/dnsbl"], after["policy/dnsbl"], "regexList", "policy/dnsbl.")
 	for i, p := range items(after["policy/clients"], "policies") {
 		for _, list := range []string{"permitRegex", "denyRegex"} {
-			errs = append(errs, refusedRegexes(was[p["id"]], p, list, fmt.Sprintf("policy/clients.policies[%d].", i), capped)...)
+			errs = append(errs, refusedRegexes(was[p["id"]], p, list, fmt.Sprintf("policy/clients.policies[%d].", i))...)
 		}
 	}
 	return errs
 }
 
-// refusedRegexes refuses each pattern of list that after has, before has not, and the decider does not serve.
-func refusedRegexes(before, after map[string]any, list, prefix string, capped bool) []FieldError {
+// refusedRegexes refuses each pattern of list that after has, before has not, and the length limit leaves out.
+func refusedRegexes(before, after map[string]any, list, prefix string) []FieldError {
 	held := map[string]bool{}
 	for _, line := range texts(before, list, "pattern") {
 		held[line] = true
@@ -187,7 +201,7 @@ func refusedRegexes(before, after map[string]any, list, prefix string, capped bo
 		if held[line] {
 			continue
 		}
-		if why := regexRefusal(line, capped); why != nil {
+		if why := regexRefusal(line, true); why != nil {
 			errs = append(errs, at(fmt.Sprintf("%s%s[%d].pattern", prefix, list, i), why))
 		}
 	}
