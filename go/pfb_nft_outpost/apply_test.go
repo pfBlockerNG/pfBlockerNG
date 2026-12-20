@@ -677,29 +677,48 @@ func TestAnApplyDefersWhenCoreDoesNotServe(t *testing.T) {
 	}
 }
 
-// ipChanged means what it means on pfSense, that the firewall's rules changed (issue #5113): here, a set is new or gone, or
-// the refill of every set that stands for the filter reload was asked for. New contents of a known set are in
-// changedAliases only.
-func TestAnApplyReportsIPChangedAsPfSenseDoes(t *testing.T) {
-	const dnsblip = "ip-set/DNSBLIP/ipv4"
+// ipChanged means what it means on pfSense, that the firewall's rules changed (issue #5113). A set is new when no apply has
+// loaded it (it has no cursor), whatever its file says. The tests beside this one pin the plain cases: a new set, new
+// contents, a removal and a reload.
+func TestAnApplyReportsIPChangedForASetNoApplyHasLoaded(t *testing.T) {
+	const dnsblip, dnsblipSet = "ip-set/DNSBLIP/ipv4", "pfB_DNSBLIP_v4"
 	for _, tc := range []struct {
 		name, id, alias, extra string
-		known, want            bool
+		loaded, file, refused  bool
+		want                   bool
 	}{
-		{"a new set", abuse, abuseSet, "", false, true},
-		{"new contents of a known set", abuse, abuseSet, "", true, false},
-		{"a reload of a known set", abuse, abuseSet, `,"reload":true`, true, true},
-		{"a dnsbl Update, which leaves the reload owed", dnsblip, "pfB_DNSBLIP_v4", `,"scope":"dnsbl","reload":true`, true, false},
+		{name: "new, with the empty file that ensure made", id: abuse, alias: abuseSet, file: true, want: true},
+		{name: "loaded before, its file lost", id: abuse, alias: abuseSet, loaded: true},
+		{name: "new, but nft refuses it", id: abuse, alias: abuseSet, refused: true},
+		{name: "loaded before, a dnsbl Update that leaves the reload owed", id: dnsblip, alias: dnsblipSet,
+			extra: `,"scope":"dnsbl","reload":true`, loaded: true, file: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newApplyRig(t, nil)
-			if tc.known {
+			path := filepath.Join(r.dir, tc.alias)
+			if tc.loaded {
 				r.write(t, tc.id, tc.alias, "41", "192.0.2.1\n")
+			} else if tc.file {
+				if err := os.WriteFile(path, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !tc.file {
+				if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
+			exit := 0
+			if tc.refused {
+				exit = 1
+				r.nft.mu.Lock()
+				r.nft.out, r.nft.err = "Error: Could not process rule: Cannot allocate memory", errors.New("exit status 1")
+				r.nft.mu.Unlock()
 			}
 			r.core.with(func(c *fakeCore) { c.res[tc.id] = published{gen: "42", body: "192.0.2.2\n"} })
 			a := r.apply(t, request("manual", []string{set(tc.id, "42")}, tc.extra))
-			wantExit(t, a, 0)
-			if want := fmt.Sprintf(`"changedAliases":[%q],"ipChanged":%t,`, tc.alias, tc.want); !strings.Contains(a.line, want) {
+			wantExit(t, a, exit)
+			if want := fmt.Sprintf(`"ipChanged":%t,`, tc.want); !strings.Contains(a.line, want) {
 				t.Errorf("the line = %s; want it to hold %s", a.line, want)
 			}
 		})

@@ -622,8 +622,8 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 	// On nftables the full refill of every set stands for pfSense's filter reload (owner, 2026-12-17). A dnsbl Update refills
 	// DNSBLIP's sets alone: the reload stays owed.
 	reload := req.Reload && req.Scope != "dnsbl"
-	// ipChanged is pfSense's "a rule changed" (issue #5113): a set is new or gone, or a reload was asked for. New contents
-	// alone are in changedAliases.
+	// ipChanged is pfSense's "a rule changed" (issue #5113): a set is new (it has no cursor) or gone, or a reload was
+	// asked for. New contents alone are in changedAliases.
 	ipChanged, setFailed := reload, false
 	for _, gone := range req.Removed {
 		if gone.Alias != "" {
@@ -646,7 +646,6 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 
 	for _, l := range fetched {
 		if !l.unchanged {
-			_, statErr := os.Stat(filepath.Join(s.dir, l.alias))
 			rctx, cancel := context.WithTimeout(ctx, requestWait)
 			err := s.load(rctx, l.alias, l.body, false)
 			cancel()
@@ -657,7 +656,8 @@ func (s *server) apply(ctx context.Context, in io.Reader, log, out io.Writer) in
 				continue
 			}
 			rep.ChangedAliases = append(rep.ChangedAliases, l.alias)
-			ipChanged = ipChanged || errors.Is(statErr, os.ErrNotExist)
+			_, loaded := cursors[l.id]
+			ipChanged = ipChanged || !loaded
 			cursors[l.id] = l.next
 			if err := writeCursors(s.dir, cursors); err != nil {
 				fail(l.id, "apply", err.Error())
