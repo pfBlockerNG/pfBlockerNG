@@ -16,7 +16,8 @@ use PHPUnit\Framework\TestCase;
  *     (decisions, null, a refusal, a transport error, garbage) each read as specified, and no result ever carries the key;
  *   - the status as Core's CrowdSecStatus answers it and the page reads it, including an origin JSON decodes to an integer key, and
  *     none when Core does not answer or runs no bouncer;
- *   - the last 50 system log lines tagged pfb_crowdsec, in both pfSense log formats, and nothing from other programs;
+ *   - the last 50 system log lines tagged pfb_crowdsec, in both pfSense log formats, and nothing from other programs, taken from the newest rotated
+ *     log too when the current one holds fewer (#5131);
  *   - a table's contents from pfctl, and NULL when pfctl fails.
  */
 #[CoversFunction('pfb_crowdsec_off_reason')]
@@ -322,6 +323,44 @@ final class CrowdsecStatusTest extends TestCase
 		$this->assertStringEndsWith('msg=rfc5424', $tail[49]);
 		$this->assertSame([], array_filter($tail, static fn (string $l): bool => str_contains($l, 'not ours') || str_contains($l, 'quoted')));
 		$this->assertSame([], pfb_crowdsec_log_tail("{$this->root}/absent.log"));
+	}
+
+	/** @return iterable<string, array{string, string}> the rotated file's suffix, and the command that writes it */
+	public static function rotatedLogs(): iterable
+	{
+		yield 'not compressed' => ['', 'cat'];
+		yield 'bzip2' => ['.bz2', 'bzip2 -c'];
+		yield 'gzip' => ['.gz', 'gzip -c'];
+		yield 'xz' => ['.xz', 'xz -c'];
+		yield 'zstd' => ['.zst', 'zstd -qc'];
+	}
+
+	#[DataProvider('rotatedLogs')]
+	public function testTheLinesOfTheNewestRotatedLogFillUpWhatTheNewLogLacks(string $suffix, string $write): void
+	{
+		$log = "{$this->root}/system.log";
+		$line = static fn (int $i): string => sprintf('Nov 19 10:00:%02d pfSense pfb_crowdsec[42]: level=info msg=pull %d', $i % 60, $i);
+		$other = "Nov 19 10:00:00 pfSense php-fpm[7]: filler\n";
+		file_put_contents("{$this->root}/plain", implode('', array_map(static fn (int $i): string => $line($i) . "\n" . $other, range(1, 60))));
+		exec("{$write} " . escapeshellarg("{$this->root}/plain") . ' > ' . escapeshellarg("{$log}.0{$suffix}"), $out, $rc);
+		$this->assertSame(0, $rc, 'fixture: the rotated log is written');
+		file_put_contents("{$log}.1", $line(999) . "\n");
+
+		file_put_contents($log, $other);
+		$this->assertSame(array_map($line, range(11, 60)), pfb_crowdsec_log_tail($log), 'a new log without a line of ours');
+
+		file_put_contents($log, $line(61) . "\n" . $line(62) . "\n");
+		$this->assertSame(array_map($line, range(13, 62)), pfb_crowdsec_log_tail($log), 'the older lines come first');
+	}
+
+	public function testALogWithEnoughLinesLeavesTheRotatedOneUnread(): void
+	{
+		$log = "{$this->root}/system.log";
+		$line = static fn (int $i): string => "Nov 19 10:00:00 pfSense pfb_crowdsec[42]: level=info msg=pull {$i}";
+		file_put_contents("{$log}.0", $line(0) . "\n");
+		file_put_contents($log, implode("\n", array_map($line, range(1, 50))) . "\n");
+
+		$this->assertSame(array_map($line, range(1, 50)), pfb_crowdsec_log_tail($log));
 	}
 
 	// ---- a table's contents -----------------------------------------------------------------

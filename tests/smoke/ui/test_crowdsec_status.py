@@ -288,10 +288,18 @@ def test_the_status_sections_show_cores_status_and_never_the_key(webui: WebUI, s
     marker = f"smoke4073-{uuid.uuid4().hex}"
     # A warning: CE 2.9 and Plus keep only notice and up in the system log by default
     _sh(vm, f"/usr/bin/logger -p daemon.warning -t pfb_crowdsec 'level=warning msg={marker}'")
+    # pfSense rotates the log at its size limit, so the line may already be in system.log.0: the page shows it all the
+    # same (#5131). The forced rotation makes that happen on every run; the images do not compress rotated logs.
+    logs = ("/var/log/system.log", "/var/log/system.log.0")
     helpers.wait_until(
-        lambda: marker in helpers.read_log_file(vm, "/var/log/system.log"),
+        lambda: any(marker in helpers.read_log_file(vm, log) for log in logs),
         interval=0.5,
         what="syslogd wrote the marker",
+    )
+    # Not when pfSense has just rotated it: a second rotation would move the line on to system.log.1
+    _sh(vm, f"if grep -q {marker} {logs[0]}; then /usr/sbin/newsyslog -F {logs[0]}; fi")
+    assert marker not in helpers.read_log_file(vm, logs[0]), (
+        "before-state: the rotation took the line out of system.log"
     )
 
     # The status moves with every pull: the page shows what Core answered between these two reads
