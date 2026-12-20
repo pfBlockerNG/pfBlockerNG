@@ -13,6 +13,8 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `8fb732546`  core: Users, User Groups and ordered Group Policies for DNSBL  (#5114) — review of `f8cfe4cfb` fixed; last head unreviewed; Leveret triaged
+- `e44706606`  ci: drop the check of devel against the Nightly ports recipe  (#5116) — two quota notices; Codex and Leveret triaged
 - `a9b06de9c`  ci, tests, docs: name the tier of the banner test and the UI runs in a release  (#5124) — quota notice; owner chose not to wait; Leveret triaged
 - `e996f62f3`  tests: a UI gate run names its report by a relative path  (#5117) — review of `9fa1c3d66` fixed; last head unreviewed
 - `6a2e5f90e`  hooks: run Starlark hooks in Core, never as root  (#5112) — not requested (owner); Leveret triaged
