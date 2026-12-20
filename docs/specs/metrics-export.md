@@ -175,8 +175,11 @@ Semantics operators rely on:
   scheduled `cleardnsbl` / `pfctl -z`). Prometheus `rate()` and `increase()` treat that
   as a counter reset.
 - DNS query breakdowns cover every query type; types without a known mnemonic use
-  `TYPE<number>`. Only known original client transports (`UDP`, `TCP`, `DoT`, `DoH`,
-  `DoQ`) receive a `transport` label. Known receiving endpoints add `listener_ip` and their event-time address-owner
+  `TYPE<number>` below 256 and for the IANA-assigned types from 256 up (256-266, 61440, 32768, 32769;
+  IANA registry of 2026-12-07); every other type
+  number is counted as `OTHER`, so the `qtype` label set stays bounded at 271. Detail rows written before this rule keep
+  their `TYPE<number>` label until the statistics are cleared. Only known original client transports (`UDP`, `TCP`,
+  `DoT`, `DoH`, `DoQ`) receive a `transport` label. Known receiving endpoints add `listener_ip` and their event-time address-owner
   `listener_interface`; unavailable/native observer metadata omits these labels. Neither upstream sockets nor query
   types infer an endpoint or transport. Accounting does not change DNSBL query-type eligibility or DNS decisions.
   Missing upstream-client metadata omits `client_ip`, even where the legacy CSV row displays its loopback fallback;
@@ -228,7 +231,12 @@ and sets `pfblockerng_metrics_source_up{source="…"} 0`. A source fails when:
   `$pfb['sqlite_timeout']`, capped at 5 seconds, before it counts as a failure);
 - a status or state file fails to parse, including `pfb_sync_status.json` that is
   unreadable, is not JSON, or is not an object, or whose read lock times out;
-- the source's collection code throws.
+- the source's collection code throws;
+- a DNS detail table (`dns_metric_blocks`, `dns_metric_queries`) holds more than
+  20000 rows: that source (`dnsbl_db`, `resolver_db`) reports `source_up 0` and the
+  other sources are still exported. The refusal is logged once per table, and again
+  after a read of that table fits or after the export is turned on from off.
+  Detail rows never expire; clearing the DNSBL statistics empties the table.
 
 A source that is absent because its feature is off (a missing SQLite or status file, an
 absent or empty `pfb_sync_status.json`, an empty Python status file) reports

@@ -2814,14 +2814,30 @@ def get_q_type(qstate: module_qstate | None, qinfo: query_info | None) -> str:
     return is_unknown(q_type)
 
 
+# #5065: a name stays a name. TYPE<n> below 256 and for 256-266, 61440, 32768 and 32769
+# (IANA registry of 2026-12-07); every other number is OTHER. One label set holds at most 271.
+_METRIC_ASSIGNED_QTYPES = frozenset(range(256, 267)) | frozenset({61440, 32768, 32769})
+
+
 def _metric_qtype(qstate: module_qstate | None, qinfo: query_info | None, q_type: str) -> str:
     if q_type != "Unknown":
-        return q_type
-    for info in (getattr(qstate, "qinfo", None), qinfo):
-        number = getattr(info, "qtype", None)
-        if isinstance(number, int) and 0 <= number <= 65535:
-            return "TYPE{}".format(number)
-    return ""
+        digits = q_type[4:] if q_type.startswith("TYPE") else ""
+        # A TYPE name with ASCII digits is bounded by its number; other digits are a name.
+        if not (digits.isascii() and digits.isdigit()):
+            return q_type
+        number = int(digits)
+    else:
+        number = None
+        for info in (getattr(qstate, "qinfo", None), qinfo):
+            candidate = getattr(info, "qtype", None)
+            if isinstance(candidate, int) and 0 <= candidate <= 65535:
+                number = candidate
+                break
+        if number is None:
+            return ""
+    if number < 256 or number in _METRIC_ASSIGNED_QTYPES:
+        return "TYPE{}".format(number)
+    return "OTHER"
 
 
 def get_o_type(qstate: module_qstate | None, rep: reply_info | None) -> str:

@@ -4976,10 +4976,64 @@ function pfb_csv_field(string $value): string
  * With $since ('Y-m-d H:i:s', #3773) reading starts at pfb_log_window_offset() and only records with an ISO date field
  * at or after $since are aggregated or counted; NULL reads every record. The 'dnsblgpblock' category is keyed
  * "group,b_type" like 'dnsbldomain' is "domain,b_type", so its caller can tell blocks from IDN alerts.
+ * A table holding more than 10002 distinct values keeps the 10002 it lists first; 'distinct' (present only when a
+ * table was cut) maps each cut table to the number of distinct values it held.
  */
 function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string $since = NULL): array
 {
 	$stats = array_fill_keys(array_keys($stat_info), []);
+	// Each table counts a value under a digest keyed per call, never under the logged string, so the count cost does
+	// not depend on the logged strings: 'ids' maps the digest to the frequency, in the order the values were first seen, and the
+	// values themselves are kept in that order 1024 to a string ('chunks', with their end offsets packed in 'ends'),
+	// the newest in 'pending'. That holds a value in fewer bytes than a key of a string-keyed table does. Each table
+	// then returns at most $max_buckets values: the largest "Max table entries" (10,000) lists 10,001 and one more
+	// shows the cut.
+	$max_buckets = 10002;
+	$tables = array_fill_keys(array_keys($stat_info), ['ids' => [], 'chunks' => [], 'ends' => [], 'pending' => []]);
+	$seed = random_int(0, PHP_INT_MAX);
+	$add = static function (string $type, string $value, int $frequency) use (&$tables, $seed): void {
+		$table = &$tables[$type];
+		$id = unpack('q', hash('xxh64', $value, TRUE, ['seed' => $seed]))[1];
+		if (isset($table['ids'][$id])) {
+			$table['ids'][$id] += $frequency;
+			return;
+		}
+		$table['ids'][$id] = $frequency;
+		$table['pending'][] = $value;
+		if (count($table['pending']) === 1024) {
+			$end = 0;
+			$ends = '';
+			foreach ($table['pending'] as $pending) {
+				$end += strlen($pending);
+				$ends .= pack('V', $end);
+			}
+			$table['chunks'][] = implode('', $table['pending']);
+			$table['ends'][] = $ends;
+			$table['pending'] = [];
+		}
+	};
+	// Yields value => frequency for every value counted at least $least times, in the order the values were first seen.
+	$each = static function (array $table, int $least = 1): iterable {
+		$chunk = -1;
+		$index = 1024;
+		$ends = NULL;
+		foreach ($table['ids'] as $frequency) {
+			if ($index === 1024) {
+				$chunk++;
+				$index = 0;
+				$ends = isset($table['chunks'][$chunk]) ? unpack('V*', $table['ends'][$chunk]) : NULL;
+			}
+			if ($frequency >= $least) {
+				if ($ends === NULL) {
+					yield $table['pending'][$index] => $frequency;
+				} else {
+					$start = $index === 0 ? 0 : $ends[$index];
+					yield substr($table['chunks'][$chunk], $start, $ends[$index + 1] - $start) => $frequency;
+				}
+			}
+			$index++;
+		}
+	};
 	$chart = [];
 	$total = 0;
 	$tld_levels = ['dnsbltld' => 1, 'replytld' => 1, 'replytld2' => 2, 'replytld3' => 3];
@@ -5013,7 +5067,7 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 	$negative_column = $columns && min($columns) < 0;
 	$batch = [];
 	$batch_bytes = 0;
-	$flush = static function () use (&$batch, &$batch_bytes, &$stats, &$chart, $groups, $composites, $tld_depths, $tld_column, $date_selected): void {
+	$flush = static function () use (&$batch, &$batch_bytes, $add, &$chart, $groups, $composites, $tld_depths, $tld_column, $date_selected): void {
 		foreach ($groups as $column => $types) {
 			foreach (array_count_values(array_column($batch, $column)) as $raw => $frequency) {
 				$raw = (string) $raw;
@@ -5036,7 +5090,7 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 						if ($value === '-' || $value === '+' || str_ends_with($value, ' -') || str_ends_with($value, ' +')) {
 							continue;
 						}
-						$stats[$type][$value] = ($stats[$type][$value] ?? 0) + $frequency;
+						$add($type, $value, $frequency);
 					}
 				}
 				foreach ($types as $type) {
@@ -5049,7 +5103,7 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 					if ($value === '-' || $value === '+' || str_ends_with($value, ' -') || str_ends_with($value, ' +')) {
 						continue;
 					}
-					$stats[$type][$value] = ($stats[$type][$value] ?? 0) + $frequency;
+					$add($type, $value, $frequency);
 				}
 				if ($tld_depths && $column === $tld_column) {
 					$domain_parts = explode('.', $raw);
@@ -5061,7 +5115,7 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 							}
 							$value = trim(implode('.', array_slice($domain_parts, -$depth)));
 							if ($value !== '-' && $value !== '+' && !str_ends_with($value, ' -') && !str_ends_with($value, ' +')) {
-								$stats[$type][$value] = ($stats[$type][$value] ?? 0) + $frequency;
+								$add($type, $value, $frequency);
 							}
 							break;
 						}
@@ -5084,7 +5138,7 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 				if ($value === '-' || $value === '+' || str_ends_with($value, ' -') || str_ends_with($value, ' +')) {
 					continue;
 				}
-				$stats[$type][$value] = ($stats[$type][$value] ?? 0) + $frequency;
+				$add($type, $value, $frequency);
 			}
 		}
 		$batch = [];
@@ -5143,15 +5197,70 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 	$previous_type = NULL;
 	foreach ($tld_depths as $type => $depth) {
 		if ($previous_type !== NULL) {
-			foreach ($stats[$previous_type] as $suffix => $frequency) {
-				$value = trim(implode('.', array_slice(explode('.', (string) $suffix), -$depth)));
+			foreach ($each($tables[$previous_type]) as $label => $frequency) {
+				$value = trim(implode('.', array_slice(explode('.', (string) $label), -$depth)));
 				if ($value === '-' || $value === '+' || str_ends_with($value, ' -') || str_ends_with($value, ' +')) {
 					continue;
 				}
-				$stats[$type][$value] = ($stats[$type][$value] ?? 0) + $frequency;
+				$add($type, $value, $frequency);
 			}
 		}
 		$previous_type = $type;
+	}
+	$distinct = [];
+	foreach (array_keys($tables) as $type) {
+		$table = $tables[$type];
+		unset($tables[$type]);
+		$held = count($table['ids']);
+		// The rows below list empty values under $unknown, added to any value logged as $unknown. A cut ranks that one
+		// row as the whole table does: under the empty value, which sorts after every other value its count ties with.
+		$empty = unpack('q', hash('xxh64', '', TRUE, ['seed' => $seed]))[1];
+		$named = unpack('q', hash('xxh64', $unknown, TRUE, ['seed' => $seed]))[1];
+		if (isset($table['ids'][$empty], $table['ids'][$named]) && $held > $max_buckets) {
+			$table['ids'][$empty] += $table['ids'][$named];
+			$table['ids'][$named] = 0;
+			$held--;
+		}
+		if ($held <= $max_buckets) {
+			foreach ($each($table) as $value => $frequency) {
+				$stats[$type][$value] = $frequency;
+			}
+			continue;
+		}
+		// Keep the values listed first: the most frequent, ties broken by the value in descending string order. Every
+		// value above the threshold frequency is kept, and the rest are the highest values counted at the threshold,
+		// picked through a list that never holds more than $room + 4096 of them.
+		$distinct[$type] = $held;
+		$room = $max_buckets;
+		$tiers = array_count_values($table['ids']);
+		unset($tiers[0]);
+		krsort($tiers, SORT_NUMERIC);
+		foreach ($tiers as $threshold => $at_threshold) {
+			if ($at_threshold >= $room) {
+				break;
+			}
+			$room -= $at_threshold;
+		}
+		$tier = [];
+		$floor = NULL;
+		foreach ($each($table, $threshold) as $value => $frequency) {
+			$value = (string) $value;
+			if ($frequency > $threshold) {
+				$stats[$type][$value] = $frequency;
+			} elseif ($floor === NULL || strcmp($value, $floor) > 0) {
+				$tier[] = $value;
+				if (count($tier) === $room + 4096) {
+					rsort($tier, SORT_STRING);
+					array_splice($tier, $room);
+					$floor = $tier[$room - 1];
+				}
+			}
+		}
+		rsort($tier, SORT_STRING);
+		foreach (array_slice($tier, 0, $room) as $value) {
+			$stats[$type][$value] = $threshold;
+		}
+		unset($table, $tiers, $tier);
 	}
 	foreach ($stats as $type => &$buckets) {
 		if ($type === 'dnsbldate' || $type === 'replydate') {
@@ -5172,7 +5281,11 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 	}
 	unset($buckets);
 	ksort($chart, SORT_STRING);
-	return ['stats' => $stats, 'count' => $total, 'chart' => $chart];
+	$result = ['stats' => $stats, 'count' => $total, 'chart' => $chart];
+	if ($distinct) {
+		$result['distinct'] = $distinct;
+	}
+	return $result;
 }
 
 /**

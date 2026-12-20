@@ -110,11 +110,10 @@ def test_reply_counters_preserve_all_query_types_and_original_transport(
         ("A", "UDP", 2),
         ("AAAA", "TCP", 1),
         ("HTTPS", "DoH", 1),
+        ("OTHER", "", 2),
+        ("OTHER", "DoH", 1),
         ("SVCB", "DoQ", 1),
         ("TXT", "DoT", 1),
-        ("TYPE65400", "", 1),
-        ("TYPE65400", "DoH", 1),
-        ("TYPE65401", "", 1),
     ]
 
 
@@ -154,14 +153,14 @@ def test_operate_block_counters_keep_groups_query_types_and_transport(
         ("First", "A", "UDP", 1),
         ("First", "HTTPS", "", 1),
         ("First", "TXT", "DoH", 1),
-        ("Second", "TYPE65400", "DoQ", 1),
+        ("Second", "OTHER", "DoQ", 1),
     ]
     assert _rows(resolver, "dns_metric_queries", "qtype, transport, count") == [
         ("A", "TCP", 1),
         ("A", "UDP", 1),
         ("HTTPS", "", 1),
+        ("OTHER", "DoQ", 1),
         ("TXT", "DoH", 1),
-        ("TYPE65400", "DoQ", 1),
     ]
 
 
@@ -175,8 +174,8 @@ def test_metric_counts_survive_reconnect_without_reclassifying_history(
         "reply", None, state, None, decision, pfb_unbound._snapshot.group_epochs[("First", "custom")]
     )
     flush_metrics()
-    assert _rows(resolver, "dns_metric_queries", "qtype, transport, count") == [("TYPE65400", "DoT", 1)]
-    assert _rows(dnsbl, "dns_metric_blocks", "groupname, qtype, transport, count") == [("First", "TYPE65400", "DoT", 1)]
+    assert _rows(resolver, "dns_metric_queries", "qtype, transport, count") == [("OTHER", "DoT", 1)]
+    assert _rows(dnsbl, "dns_metric_blocks", "groupname, qtype, transport, count") == [("First", "OTHER", "DoT", 1)]
 
     # When connections reopen, existing detail counts and unattributed history both survive.
     for database in (pfb_unbound.DB_RESOLVER, pfb_unbound.DB_DNSBL):
@@ -186,8 +185,8 @@ def test_metric_counts_survive_reconnect_without_reclassifying_history(
         "reply", None, state, None, decision, pfb_unbound._snapshot.group_epochs[("First", "custom")]
     )
     flush_metrics()
-    assert _rows(resolver, "dns_metric_queries", "qtype, transport, count") == [("TYPE65400", "DoT", 2)]
-    assert _rows(dnsbl, "dns_metric_blocks", "groupname, qtype, transport, count") == [("First", "TYPE65400", "DoT", 2)]
+    assert _rows(resolver, "dns_metric_queries", "qtype, transport, count") == [("OTHER", "DoT", 2)]
+    assert _rows(dnsbl, "dns_metric_blocks", "groupname, qtype, transport, count") == [("First", "OTHER", "DoT", 2)]
     with sqlite3.connect(resolver) as connection:
         assert connection.execute(
             "SELECT totalqueries - (SELECT SUM(count) FROM dns_metric_queries) FROM resolver WHERE row = 0"
@@ -211,8 +210,8 @@ def test_qinfo_only_cache_reply_preserves_callback_transport(
     assert pfb_unbound.get_details_reply("cache", state.qinfo, None, None, {"pfb_addr": "192.0.2.10"})
     flush_metrics()
     assert _rows(resolver, "dns_metric_queries", "qtype, transport, count") == [
-        ("TYPE65400", "", 1),
-        ("TYPE65400", "DoH", 1),
+        ("OTHER", "", 1),
+        ("OTHER", "DoH", 1),
     ]
 
 

@@ -23,6 +23,8 @@ final class MetricsWriteTest extends TestCase
 	private const STALE_SENTINEL = 'leftover enabled marker';
 	private const NO_SENTINEL = 'is missing, so nothing is published';
 	private const SYMLINK     = 'is a symbolic link';
+	// Detail rows one DNS source may read (#5065). Past this the source is down and its rows are not exported.
+	private const DETAIL_CEILING = 20000;
 
 	private string $root;
 	/** @var array<string,mixed> */
@@ -53,6 +55,7 @@ final class MetricsWriteTest extends TestCase
 		$pfb['metrics_lock']             = "{$this->root}/etc/pfb_metrics.lock";
 		$pfb['metrics_dir_missing']      = "{$this->root}/etc/pfb_metrics_dir_missing";
 		$pfb['metrics_sentinel_missing'] = "{$this->root}/etc/pfb_metrics_sentinel_missing";
+		$pfb['metrics_detail_capped']    = "{$this->root}/etc/pfb_metrics_detail_capped";
 		$pfb['pass_status']              = "{$this->root}/etc/pfb_pass_status.json";
 
 		// Fake pfctl: prints whatever the test wrote to pfctl.out and exits with the status in pfctl.rc.
@@ -466,6 +469,246 @@ final class MetricsWriteTest extends TestCase
 		$this->assertNull($s['resolver_queries']);
 		$this->assertNull($s['resolver_detail']);
 		$this->assertStringNotContainsString('pfblockerng_dnsbl_resolver_queries_total', pfb_metrics_render($s));
+	}
+
+	/** A resolver database whose detail table holds $rows distinct series of one query each. */
+	private function resolverDetailRows(int $rows): void
+	{
+		$this->detailRows($GLOBALS['pfb']['dnsbl_resolver'], [
+			'CREATE TABLE IF NOT EXISTS resolver (row INTEGER, totalqueries INTEGER, queries INTEGER);',
+			'DELETE FROM resolver;',
+			"INSERT INTO resolver VALUES (0, {$rows}, 0);",
+			'DROP TABLE IF EXISTS dns_metric_queries;',
+			'CREATE TABLE dns_metric_queries (qtype TEXT, transport TEXT, listener_ip TEXT, listener_interface TEXT, client_ip TEXT, count INTEGER);',
+		], "INSERT INTO dns_metric_queries VALUES ('A', 'UDP', '192.0.2.1', 'LAN', :ip, 1)", $rows);
+	}
+
+	/** A DNSBL database with one group whose detail table holds $rows distinct series of one block each. */
+	private function dnsblDetailRows(int $rows): void
+	{
+		$this->detailRows($GLOBALS['pfb']['dnsbl_info'], [
+			'CREATE TABLE dnsbl (groupname TEXT, entries INTEGER, counter INTEGER);',
+			"INSERT INTO dnsbl VALUES ('Ads', 5, {$rows});",
+			'CREATE TABLE dnsbl_group_epochs(owner TEXT,origin TEXT,epoch TEXT);',
+			"INSERT INTO dnsbl_group_epochs VALUES ('DNSBL_A','custom','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
+			'CREATE TABLE dns_metric_totals(owner TEXT,origin TEXT,groupname TEXT,count INTEGER);',
+			"INSERT INTO dns_metric_totals VALUES ('DNSBL_A','custom','Ads',{$rows});",
+			'CREATE TABLE dns_metric_blocks (owner TEXT, origin TEXT, groupname TEXT, qtype TEXT, transport TEXT, listener_ip TEXT, listener_interface TEXT, client_ip TEXT, count INTEGER);',
+		], "INSERT INTO dns_metric_blocks VALUES ('DNSBL_A', 'custom', 'Ads', 'A', 'UDP', '192.0.2.1', 'LAN', :ip, 1)", $rows);
+	}
+
+	/**
+	 * @param list<string> $statements
+	 * Rows are inserted one at a time. A recursive insert of this many rows stops at SQLite's recursion ceiling and the
+	 * test would error before it could assert.
+	 */
+	private function detailRows(string $path, array $statements, string $insert, int $rows): void
+	{
+		$db = new SQLite3($path);
+		$db->enableExceptions(TRUE);
+		foreach ($statements as $sql) {
+			$db->exec($sql);
+		}
+		$db->exec('BEGIN');
+		$statement = $db->prepare($insert);
+		for ($i = 0; $i < $rows; $i++) {
+			$statement->bindValue(':ip', sprintf('2001:db8::%x', $i), SQLITE3_TEXT);
+			$statement->execute();
+			$statement->reset();
+		}
+		$db->exec('COMMIT');
+		$db->close();
+	}
+
+	// Scenario: a resolver detail table larger than the ceiling. The resolver source is down with nothing of it
+	// exported, the DNSBL source is still exported, and the reason is logged once.
+	public function testResolverDetailRowsPastTheCeilingFailOnlyTheResolverSourceAndLogOnce(): void
+	{
+		$this->dnsblDetailRows(2);
+		$this->resolverDetailRows(self::DETAIL_CEILING + 1);
+		$needle = "dns_metric_queries in {$GLOBALS['pfb']['dnsbl_resolver']} has more than " . self::DETAIL_CEILING . ' rows';
+
+		$s = pfb_metrics_collect();
+		$this->assertFalse($s['source_up']['resolver_db'], 'expected resolver_db down, actual ' . var_export($s['source_up']['resolver_db'], TRUE));
+		$this->assertNull($s['resolver_queries'], 'expected no resolver queries, actual ' . var_export($s['resolver_queries'], TRUE));
+		$this->assertNull($s['resolver_detail'], 'expected no resolver detail, actual ' . count((array) $s['resolver_detail']) . ' rows');
+		$this->assertTrue($s['source_up']['dnsbl_db'], 'expected dnsbl_db up, actual ' . var_export($s['source_up']['dnsbl_db'], TRUE));
+		$this->assertSame(2, array_sum(array_column($s['dnsbl_detail'], 'count')), 'expected the other source\'s 2 blocks exported, actual ' . array_sum(array_column($s['dnsbl_detail'], 'count')));
+		$body = pfb_metrics_render($s);
+		$this->assertStringContainsString("pfblockerng_metrics_source_up{source=\"resolver_db\"} 0\n", $body);
+		$this->assertStringNotContainsString('pfblockerng_dnsbl_resolver_queries_total', $body);
+		$this->assertStringContainsString("pfblockerng_dnsbl_blocked_queries_total{group=\"Ads\",origin=\"custom\",qtype=\"A\",transport=\"UDP\",listener_ip=\"192.0.2.1\",listener_interface=\"LAN\"} 2\n", $body);
+		$this->assertSame(1, $this->logCount($needle), "expected the ceiling logged once, actual {$this->logCount($needle)} for {$needle}");
+
+		pfb_metrics_collect();
+		$this->assertSame(1, $this->logCount($needle), 'a source that stays past the ceiling must not log on every run');
+	}
+
+	// Scenario: the ceiling itself is still exported. Once the table is back under it, a later overflow is logged again.
+	public function testResolverDetailRowsAtTheCeilingAreExportedAndARecoveryReArmsTheLog(): void
+	{
+		$needle = "dns_metric_queries in {$GLOBALS['pfb']['dnsbl_resolver']} has more than " . self::DETAIL_CEILING . ' rows';
+		$this->resolverDetailRows(self::DETAIL_CEILING);
+		$s = pfb_metrics_collect();
+		$this->assertTrue($s['source_up']['resolver_db'], 'expected resolver_db up at the ceiling, actual ' . var_export($s['source_up']['resolver_db'], TRUE));
+		$this->assertSame(self::DETAIL_CEILING, array_sum(array_column($s['resolver_detail'], 'count')), 'expected the ceiling exported, actual ' . array_sum(array_column($s['resolver_detail'], 'count')));
+		$this->assertSame(0, $this->logCount($needle));
+
+		$this->resolverDetailRows(self::DETAIL_CEILING + 1);
+		$over = pfb_metrics_collect();
+		$this->assertFalse($over['source_up']['resolver_db'], 'expected resolver_db down past the ceiling, actual ' . var_export($over['source_up']['resolver_db'], TRUE));
+		$this->assertSame(1, $this->logCount($needle), "expected the ceiling logged once, actual {$this->logCount($needle)}");
+		$this->resolverDetailRows(3);
+		$this->assertTrue(pfb_metrics_collect()['source_up']['resolver_db']);
+		$this->resolverDetailRows(self::DETAIL_CEILING + 1);
+		$this->assertFalse(pfb_metrics_collect()['source_up']['resolver_db']);
+		$this->assertSame(2, $this->logCount($needle), 'an overflow after a recovery must be logged again');
+	}
+
+	// Scenario: a DNSBL detail table larger than the ceiling fails only the DNSBL source.
+	public function testDnsblDetailRowsPastTheCeilingFailOnlyTheDnsblSource(): void
+	{
+		$this->dnsblDetailRows(self::DETAIL_CEILING + 1);
+		$this->resolverDetailRows(2);
+
+		$s = pfb_metrics_collect();
+		$this->assertFalse($s['source_up']['dnsbl_db'], 'expected dnsbl_db down, actual ' . var_export($s['source_up']['dnsbl_db'], TRUE));
+		$this->assertNull($s['dnsbl_groups'], 'expected no DNSBL groups, actual ' . var_export($s['dnsbl_groups'], TRUE));
+		$this->assertNull($s['dnsbl_detail'], 'expected no DNSBL detail, actual ' . count((array) $s['dnsbl_detail']) . ' rows');
+		$this->assertTrue($s['source_up']['resolver_db'], 'expected resolver_db up, actual ' . var_export($s['source_up']['resolver_db'], TRUE));
+		$this->assertSame(2, array_sum(array_column($s['resolver_detail'], 'count')));
+		$needle = "dns_metric_blocks in {$GLOBALS['pfb']['dnsbl_info']} has more than " . self::DETAIL_CEILING . ' rows';
+		$this->assertSame(1, $this->logCount($needle), "expected the ceiling logged once, actual {$this->logCount($needle)} for {$needle}");
+	}
+
+	// Scenario: turning the export off while both DNS sources are past the ceiling removes the once-only markers, so
+	// turning it on again logs the outage that is still there. The disable entry on this line is pfb_metrics_configure_cron.
+	public function testDisablingTheExportReArmsTheDetailCeilingLog(): void
+	{
+		$dir = "{$this->root}/export";
+		mkdir($dir);
+		$this->enableExport($dir);
+		$this->dnsblDetailRows(self::DETAIL_CEILING + 1);
+		$this->resolverDetailRows(self::DETAIL_CEILING + 1);
+		$needles = [
+			"dns_metric_blocks in {$GLOBALS['pfb']['dnsbl_info']} has more than " . self::DETAIL_CEILING . ' rows',
+			"dns_metric_queries in {$GLOBALS['pfb']['dnsbl_resolver']} has more than " . self::DETAIL_CEILING . ' rows',
+		];
+		$logged = fn (): array => array_map(fn (string $needle): int => $this->logCount($needle), $needles);
+
+		$this->assertTrue(pfb_metrics_write($dir));
+		$this->assertSame([1, 1], $logged(), 'expected each source logged once, actual ' . json_encode($logged()));
+
+		pfb_metrics_configure_cron(FALSE, $dir);
+		$left = glob("{$GLOBALS['pfb']['metrics_detail_capped']}*") ?: [];
+		$this->assertSame([], $left, 'a disable must not leave a ceiling marker behind, actual ' . json_encode($left));
+
+		$this->enableExport($dir);
+		$this->assertTrue(pfb_metrics_write($dir));
+		$this->assertSame([2, 2], $logged(), 're-enabling must log the outage that is still there, actual ' . json_encode($logged()));
+	}
+
+	// Scenario: disable runs from the snapshot open, after the read has started and before the ceiling marker is touched.
+	// Re-enabling while the table is still past the ceiling logs that outage again.
+	public function testADisableDuringTheDetailReadLogsTheOutageAgainAfterReEnable(): void
+	{
+		$dir = "{$this->root}/export";
+		mkdir($dir);
+		$this->enableExport($dir);
+		$this->resolverDetailRows(self::DETAIL_CEILING + 1);
+		$needle = "dns_metric_queries in {$GLOBALS['pfb']['dnsbl_resolver']} has more than " . self::DETAIL_CEILING . ' rows';
+		$open = function (string $path) use ($dir): SQLite3 {
+			pfb_metrics_configure_cron(FALSE, $dir);
+			return new SQLite3($path, SQLITE3_OPEN_READONLY);
+		};
+
+		pfb_metrics_sqlite_snapshot($GLOBALS['pfb']['dnsbl_resolver'],
+			'SELECT totalqueries, queries FROM resolver WHERE row = 0',
+			'dns_metric_queries', 'SELECT * FROM dns_metric_queries', $open);
+		$markers = glob("{$GLOBALS['pfb']['metrics_detail_capped']}*") ?: [];
+		$this->assertSame(1, $this->logCount($needle), 'after the racing read: expected 1 ceiling log, actual ' . $this->logCount($needle) . ' markers ' . json_encode($markers));
+
+		$this->enableExport($dir);
+		$this->assertTrue(pfb_metrics_write($dir));
+		$this->assertSame(2, $this->logCount($needle), 'after re-enable + write: expected 2 ceiling logs, actual ' . $this->logCount($needle) . ' markers ' . json_encode($markers));
+	}
+
+	// Scenario: the export is turned off before any metrics run. The run reads a detail table past the ceiling, logs
+	// once, and leaves the ceiling marker. Turning the export on and writing again must log that outage a second time.
+	public function testARunThatStartsAfterDisableLogsTheCeilingAgainAfterReEnable(): void
+	{
+		$dir = "{$this->root}/export";
+		mkdir($dir);
+		$this->enableExport($dir);
+		pfb_metrics_configure_cron(FALSE, $dir);
+		$this->resolverDetailRows(self::DETAIL_CEILING + 1);
+		$needle = "dns_metric_queries in {$GLOBALS['pfb']['dnsbl_resolver']} has more than " . self::DETAIL_CEILING . ' rows';
+		$marker = $GLOBALS['pfb']['metrics_detail_capped'] . '.dns_metric_queries';
+
+		pfb_metrics_write($dir);
+		$this->assertSame(1, $this->logCount($needle), 'the run that starts after disable: expected 1 ceiling log, actual ' . $this->logCount($needle));
+		$this->assertFileExists($marker, "expected the ceiling marker {$marker} written by that run");
+
+		pfb_metrics_configure_cron(TRUE, $dir);
+		$wrote = pfb_metrics_write($dir);
+		$this->assertSame(2, $this->logCount($needle), 'after turning the export on and writing again: expected 2 ceiling logs, actual ' . $this->logCount($needle) . ', write ' . var_export($wrote, TRUE));
+	}
+
+	// Scenario: the export is already on. Three more enables, with the detail table past the ceiling, still produce one ceiling log.
+	public function testThreeEnablesWhileTheExportIsAlreadyOnLogTheCeilingOnce(): void
+	{
+		$dir = "{$this->root}/export";
+		mkdir($dir);
+		$this->enableExport($dir);
+		$this->assertFileExists($this->sentinel());
+		$this->resolverDetailRows(self::DETAIL_CEILING + 1);
+		$needle = "dns_metric_queries in {$GLOBALS['pfb']['dnsbl_resolver']} has more than " . self::DETAIL_CEILING . ' rows';
+
+		$this->assertTrue(pfb_metrics_write($dir));
+		pfb_metrics_configure_cron(TRUE, $dir);
+		pfb_metrics_configure_cron(TRUE, $dir);
+		pfb_metrics_configure_cron(TRUE, $dir);
+		$this->assertTrue(pfb_metrics_write($dir));
+		$this->assertSame(1, $this->logCount($needle), 'three enables while the export is already on: expected 1 ceiling log in total, actual ' . $this->logCount($needle));
+	}
+
+	// Scenario: the once-only ceiling line tells the operator what empties the detail table.
+	public function testTheCeilingLogSaysClearingDnsblStatisticsEmptiesTheTable(): void
+	{
+		$this->resolverDetailRows(self::DETAIL_CEILING + 1);
+		$needle = "dns_metric_queries in {$GLOBALS['pfb']['dnsbl_resolver']} has more than " . self::DETAIL_CEILING . ' rows';
+		$remedy = 'clearing the DNSBL statistics empties the table';
+
+		pfb_metrics_collect();
+		$log = is_file($GLOBALS['pfb']['errlog']) ? (string) file_get_contents($GLOBALS['pfb']['errlog']) : '';
+		$this->assertStringContainsString($needle, $log, "expected a ceiling line, actual log {$log}");
+		$this->assertStringContainsString($remedy, $log, "expected the ceiling log to say {$remedy}, actual log {$log}");
+	}
+
+	// Scenario: disable removes the per-table ceiling markers and leaves a neighbouring file whose name only shares the prefix.
+	// A dotted sibling the reader does not write survives disable and the next off-to-on enable.
+	public function testDisableRemovesCeilingMarkersAndLeavesAPrefixSibling(): void
+	{
+		$dir = "{$this->root}/export";
+		mkdir($dir);
+		$base = $GLOBALS['pfb']['metrics_detail_capped'];
+		$sibling = $base . 'X';
+		$dotted = $base . '.dns_metric_queries.bak';
+		$marker = $base . '.dns_metric_queries';
+		touch($sibling);
+		touch($dotted);
+		touch($marker);
+
+		pfb_metrics_configure_cron(FALSE, $dir);
+
+		$this->assertFileDoesNotExist($marker, "expected {$marker} removed by disable");
+		$this->assertFileExists($sibling, "expected prefix sibling {$sibling} to survive disable");
+		$this->assertFileExists($dotted, "expected dotted sibling {$dotted} to survive disable");
+
+		pfb_metrics_configure_cron(TRUE, $dir);
+
+		$this->assertFileExists($dotted, "expected dotted sibling {$dotted} to survive an off-to-on enable");
+		$this->assertFileExists($sibling, "expected prefix sibling {$sibling} to survive an off-to-on enable");
 	}
 
 	public function testMalformedDetailTableIsNotTreatedAsALegacyDatabase(): void
@@ -1314,7 +1557,7 @@ final class MetricsWriteTest extends TestCase
 
 	public function testTheStateFilesDefaultToUsrLocalEtcWhichSurvivesARamDiskVar(): void
 	{
-		$keys = ['metrics_enabled', 'metrics_lock', 'metrics_dir_missing', 'metrics_sentinel_missing', 'pass_status'];
+		$keys = ['metrics_enabled', 'metrics_lock', 'metrics_dir_missing', 'metrics_sentinel_missing', 'metrics_detail_capped', 'pass_status'];
 
 		// setUp saved the values the package defined at load, before it pointed them at the sandbox.
 		$this->assertSame([
@@ -1322,6 +1565,7 @@ final class MetricsWriteTest extends TestCase
 			'metrics_lock'             => '/usr/local/etc/pfb_metrics.lock',
 			'metrics_dir_missing'      => '/usr/local/etc/pfb_metrics_dir_missing',
 			'metrics_sentinel_missing' => '/usr/local/etc/pfb_metrics_sentinel_missing',
+			'metrics_detail_capped'    => '/usr/local/etc/pfb_metrics_detail_capped',
 			'pass_status'              => '/usr/local/etc/pfb_pass_status.json',
 		], array_intersect_key($this->priorPfb, array_flip($keys)));
 	}

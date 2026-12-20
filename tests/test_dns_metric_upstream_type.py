@@ -1,4 +1,4 @@
-"""Upstream metrics retain numeric query types without changing Reports CSV."""
+"""Upstream metrics count unassigned types as OTHER without changing Reports CSV (#5065)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import pfb_unbound
 from tests.test_pfb_unbound import make_qstate
 
 
-def test_upstream_callback_keeps_numeric_metric_type_and_csv_unknown(
+def test_upstream_callback_counts_unassigned_types_as_other_and_keeps_csv_unknown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "dnsbl.sqlite"
@@ -33,7 +33,7 @@ def test_upstream_callback_keeps_numeric_metric_type_and_csv_unknown(
             assert connection.execute("SELECT counter FROM dnsbl WHERE groupname = 'Upstream'").fetchall() == [(3,)]
             assert connection.execute(
                 "SELECT qtype, transport, count FROM dns_metric_blocks ORDER BY qtype"
-            ).fetchall() == [("A", "DoH", 1), ("TYPE65400", "DoH", 1), ("TYPE65401", "DoH", 1)]
+            ).fetchall() == [("A", "DoH", 1), ("OTHER", "DoH", 2)]
         assert [next(csv.reader(io.StringIO(line)))[10:] for line in lines] == [
             ["A", "DoH", "", ""],
             ["Unknown", "DoH", "", ""],
