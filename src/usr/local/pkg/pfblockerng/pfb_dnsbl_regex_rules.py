@@ -41,6 +41,10 @@ from dataclasses import dataclass, field
 # pattern is not inherently pathological -- so it stays behind the flag.
 REGEX_STATIC_LEN_CAP = 200
 
+# The flags every served rule compiles with, block and allow alike: case-insensitive, and '.'
+# matches a newline, because a name label (a CNAME target is decoded label-verbatim) may hold any octet.
+REGEX_FLAGS = re.IGNORECASE | re.DOTALL
+
 # Admission bounds, always on. A pattern is matched against names of at most 253
 # characters; the bounds below keep the matcher's work on one name within a fixed budget
 # of backtracking steps.
@@ -526,7 +530,7 @@ def main(argv: list[str]) -> int:
             # compiles the same patterns at load without surfacing warnings either.
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                re.compile(compile_text, re.IGNORECASE)
+                re.compile(compile_text, REGEX_FLAGS)
         except Exception as error:
             _report(line_number, pattern, f"Python regex compile error: {error}")
             failed = True

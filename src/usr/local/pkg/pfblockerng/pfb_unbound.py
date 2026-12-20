@@ -55,6 +55,7 @@ except Exception:
 # issue #1765: single source of the DNSBL regex admission rules, shared with the
 # save-time probe (pfb_dnsbl_regex_validation_errors() in pfblockerng_extra.inc).
 from pfb_dnsbl_regex_rules import (
+    REGEX_FLAGS,
     REGEX_STATIC_LEN_CAP,
     pfb_regex_admission,
     pfb_regex_excerpt,
@@ -337,8 +338,11 @@ def _psl_prevailing(
 
 def resolve_public_suffix(name: str, rules: PslRules) -> PslResolution:
     """Apply PSL prevailing-rule semantics for ICANN and combined sections."""
-    normalized = _psl_normalize_name(name)
-    labels = normalized.split(".")
+    return _psl_resolve_labels(_psl_normalize_name(name).split("."), rules)
+
+
+def _psl_resolve_labels(labels: list[str], rules: PslRules) -> PslResolution:
+    """``resolve_public_suffix`` of a label list with no empty label; the labels are not normalized."""
     icann_suffix, public_suffix = _psl_prevailing(labels, *rules.index())
     suffix_labels = public_suffix.split(".")
     registrable = ".".join(labels[-len(suffix_labels) - 1 :]) if len(labels) > len(suffix_labels) else ""
@@ -4271,6 +4275,9 @@ def pfb_apply_control_command(control_command: list[str]) -> tuple[bool, str]:
                 return False, "Python_control: Invalid IP: [ {} ]".format(b_ip)
 
             if isIPValid:
+                # gpListDB and the bypass timer are keyed by the canonical text the loader writes and a
+                # query looks up, not by the spelling typed; the reply still echoes the text typed.
+                key = str(isIPValid)
                 if not pfb["gpListDB"]:
                     pfb["gpListDB"] = True
 
@@ -4284,15 +4291,15 @@ def pfb_apply_control_command(control_command: list[str]) -> tuple[bool, str]:
                         duration = python_control_duration(control_command[3])
                         if duration:
                             # Ensure thread is not active
-                            if not python_control_thread("addbypass" + b_ip):
+                            if not python_control_thread("addbypass" + key):
                                 # Start Thread
                                 if not python_control_start_thread(
-                                    "addbypass" + b_ip, python_control_addbypass, duration, b_ip
+                                    "addbypass" + key, python_control_addbypass, duration, key
                                 ):
                                     control_rcd = False
                                     control_msg = "Python_control: Add bypass for IP: [ {} ] thread failed".format(b_ip)
                                 else:
-                                    gpListDB[b_ip] = 0
+                                    gpListDB[key] = 0
                                     control_msg = "{} for {} second(s)".format(control_msg, duration)
                             else:
                                 control_rcd = False
@@ -4307,12 +4314,12 @@ def pfb_apply_control_command(control_command: list[str]) -> tuple[bool, str]:
                     else:
                         # Add bypass called without duration
                         if control_rcd:
-                            gpListDB[b_ip] = 0
+                            gpListDB[key] = 0
 
                 elif control_command[1] == "removebypass":
-                    if gpListDB.get(b_ip) is not None:
+                    if gpListDB.get(key) is not None:
                         control_msg = "Python_control: Remove bypass for IP: [ {} ]".format(b_ip)
-                        gpListDB.pop(b_ip)
+                        gpListDB.pop(key)
                     else:
                         control_msg = "Python_control: IP not in Group Policy: [ {} ]".format(b_ip)
 
@@ -5446,7 +5453,12 @@ def tld_wildcard_classify(
     try:
         resolution = resolve_public_suffix(domain, rules)
     except ValueError:
-        return DNSBL_CLASS_DATA, domain
+        # A name the build accepted but the strict PSL normaliser refuses (an underscore, an IDNA
+        # label that fails its round trip) is matched as it stands, so it is still a zone.
+        labels = domain.lower().split(".")
+        if "" in labels:
+            return DNSBL_CLASS_DATA, domain
+        resolution = _psl_resolve_labels(labels, rules)
     suffix = resolution.public_suffix if include_private else resolution.icann_suffix
     root = suffix.rsplit(".", 1)[-1]
     if suffix in blacklist or root in blacklist or suffix in exclusion or root in exclusion or domain in exclusion:
@@ -6118,7 +6130,7 @@ def _dnsbl_compile_regex_rules(
             )
         else:
             try:
-                compiled = re.compile(compile_text, re.IGNORECASE)
+                compiled = re.compile(compile_text, REGEX_FLAGS)
             except Exception as e:
                 failure = "[pfBlockerNG]: ABP regex compile error feed [ {} ] pattern [ {} ]: {} {}".format(
                     rule.feed, pfb_regex_excerpt(rule.pattern), type(e).__name__, pfb_regex_excerpt(str(e))
@@ -6172,7 +6184,7 @@ def _dnsbl_compile_user_regex(entries: Iterable[tuple[str, str]], regex_cap: boo
             # ADR-07: a USER regex is SOVEREIGN -- band 5 (user block), so it beats feed
             # allows and remains user-owned.
             db[name] = {
-                "re": re.compile(compile_text, re.IGNORECASE),
+                "re": re.compile(compile_text, REGEX_FLAGS),
                 "important": False,
                 "band": PRIO_USER_BLOCK,
                 "group_owner": "DNSBL_Regex",
