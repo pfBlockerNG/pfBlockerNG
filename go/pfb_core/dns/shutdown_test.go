@@ -71,7 +71,7 @@ func TestStopWaitsForADoHHandlerThatIsStillRunning(t *testing.T) {
 			_ = resp.Body.Close()
 		}
 	}()
-	eventually(t, "the DoH query to be in flight", func() bool { return r.g.muxInflight.Load() == 1 })
+	eventually(t, "the DoH query to be in flight", func() bool { return r.g.muxQueries.inFlight() == 1 })
 	stopped := make(chan struct{})
 	go func() { r.g.stop(); close(stopped) }()
 	select {
@@ -86,7 +86,7 @@ func TestStopWaitsForADoHHandlerThatIsStillRunning(t *testing.T) {
 	}
 	unlock()
 	waitClosed(t, stopped, "stop() to return once the handler finished")
-	if n := r.g.muxInflight.Load(); n != 0 {
+	if n := r.g.muxQueries.inFlight(); n != 0 {
 		t.Fatalf("stop() returned with %d DoH handlers still running", n)
 	}
 }

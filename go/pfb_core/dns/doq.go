@@ -28,7 +28,7 @@ const (
 	doqProtocolError    = 0x2
 	doqRequestCancelled = 0x3
 
-	maxDoQStreams           = 100              // concurrent query streams per connection
+	maxDoQStreams           = 32               // concurrent query streams per connection, as DoH's
 	doqIdleTimeout          = 30 * time.Second // QUIC idle timeout; RFC 9250 4.4 asks for it to be negotiated
 	defaultDoQHandshakeIdle = 5 * time.Second  // quic-go's handshake idle timeout, set explicitly; not g.handshake (10s)
 
@@ -175,16 +175,16 @@ func (g *gateway) admitDoQ(ctx context.Context, info *quic.ClientInfo) (context.
 		return nil, errors.New("client denied by the ACL")
 	}
 	peer := addrPortOf(info.RemoteAddr).Addr()
-	if !g.doqAddrs.take(peer, g.doqPerAddr, "DoQ connections", g.logf) {
+	if !g.muxAddrs.take(peer, g.muxPerAddr, "DoH and DoQ connections", g.logf) {
 		return nil, errors.New("DoQ connection limit of the address reached")
 	}
-	if !g.doqConns.take(g.logf) {
-		g.doqAddrs.release(peer)
+	if !g.muxConns.take(g.logf) {
+		g.muxAddrs.release(peer)
 		return nil, errors.New("DoQ connection limit reached")
 	}
 	context.AfterFunc(ctx, func() {
-		g.doqConns.release()
-		g.doqAddrs.release(peer)
+		g.muxConns.release()
+		g.muxAddrs.release(peer)
 	})
 	return ctx, nil
 }

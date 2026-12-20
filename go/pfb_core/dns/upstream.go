@@ -275,8 +275,8 @@ func (t *tcpUpstream) close() {
 }
 
 // tcpPool is the upstream TCP connections of one client connection, for the answers Unbound truncates over UDP:
-// single-flight tcpUpstreams, one taken per retry and put back after it. Unbound has few TCP slots, so at most connOwn
-// retries are in flight, the others wait, and the pool never holds more. It dials nothing until the first truncated or oversized answer.
+// single-flight tcpUpstreams, one taken per retry and put back after it. Unbound has few TCP slots, so at most
+// poolConns retries are in flight, the others wait, and the pool never holds more. It dials nothing until the first truncated or oversized answer.
 type tcpPool struct {
 	u      *upstream
 	header []byte
@@ -286,7 +286,7 @@ type tcpPool struct {
 }
 
 func (u *upstream) newPool(header []byte) *tcpPool {
-	return &tcpPool{u: u, header: header, slots: make(chan struct{}, connOwn)}
+	return &tcpPool{u: u, header: header, slots: make(chan struct{}, poolConns)}
 }
 
 // exchange sends wire on an idle connection, or on a new one. A connection that failed is closed and not put back.
@@ -324,6 +324,9 @@ func (p *tcpPool) close() {
 	}
 	p.idle = nil
 }
+
+// poolConns is the Unbound TCP connections one client connection may have open at once.
+const poolConns = 4
 
 var errMismatchedID = errors.New("upstream reply does not carry the query id")
 

@@ -178,9 +178,9 @@ func doqRound(t *testing.T, c *doqClient, wire []byte) ([]byte, error) {
 
 func doqHeld(g *gateway, ip string) int {
 	key := netip.MustParseAddr(ip)
-	g.doqAddrs.mu.Lock()
-	defer g.doqAddrs.mu.Unlock()
-	return g.doqAddrs.held[key]
+	g.muxAddrs.mu.Lock()
+	defer g.muxAddrs.mu.Unlock()
+	return g.muxAddrs.held[key]
 }
 
 // TestDoQScreensEachStreamAtItsCurrentAddress: the address copied at the handshake is not the address of every
@@ -282,7 +282,7 @@ func TestDoQScreensEachStreamAtItsCurrentAddress(t *testing.T) {
 		}
 	drained:
 		eventually(t, "the closed connection to release the handshake address slot", func() bool {
-			return r.g.doqConns.n.Load() == 0 && doqHeld(r.g, clientAllowed) == 0 && doqHeld(r.g, clientDenied) == 0
+			return r.g.muxConns.n.Load() == 0 && doqHeld(r.g, clientAllowed) == 0 && doqHeld(r.g, clientDenied) == 0
 		})
 		again := dialDoQ(t, addr, m, clientAllowed)
 		got := again.query(doqQuery(t, "after.example."))

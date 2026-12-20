@@ -17,7 +17,7 @@ func TestDoQListenerSetsReceiveWindowsForOneMessagePerStream(t *testing.T) {
 	}
 	// Literals, not the constants the config is built from: maxWire-1 or a connection window of one message must fail.
 	const wantStream uint64 = 65535
-	const wantConn uint64 = 100 * 65535
+	const wantConn uint64 = 32 * 65535
 	if cfg.InitialStreamReceiveWindow != wantStream || cfg.MaxStreamReceiveWindow != wantStream ||
 		cfg.InitialConnectionReceiveWindow != wantConn || cfg.MaxConnectionReceiveWindow != wantConn {
 		t.Fatalf("DoQ receive windows are stream initial=%d max=%d conn initial=%d max=%d; want stream %d and connection %d",
@@ -99,7 +99,7 @@ func TestDroppedDoQConnectionReleasesTheSharedInFlightSlot(t *testing.T) {
 	if q := r.nextQuery(); q.ip != clientAllowed {
 		t.Fatalf("the decider saw the query from %s, want %s", q.ip, clientAllowed)
 	}
-	if n := r.g.muxInflight.Load(); n != 1 {
+	if n := r.g.muxQueries.inFlight(); n != 1 {
 		t.Fatalf("in flight before the drop: %d, want 1", n)
 	}
 	if err := r.g.ctx.Err(); err != nil {
@@ -109,6 +109,6 @@ func TestDroppedDoQConnectionReleasesTheSharedInFlightSlot(t *testing.T) {
 	_ = c.conn.CloseWithError(0, "dropped")
 	// eventually reports STUCK/ENVIRONMENT. That is the regression if the slot is still held, not a stuck machine.
 	eventually(t, "the dropped DoQ connection to release its shared in-flight slot while the gateway is still serving", func() bool {
-		return r.g.muxInflight.Load() == 0 && r.g.ctx.Err() == nil
+		return r.g.muxQueries.inFlight() == 0 && r.g.ctx.Err() == nil
 	})
 }

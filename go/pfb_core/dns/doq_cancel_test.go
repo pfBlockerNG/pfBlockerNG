@@ -41,7 +41,7 @@ func TestDoQCancelledStreamReleasesTheSharedInFlightSlot(t *testing.T) {
 			if q := r.nextQuery(); q.ip != clientAllowed {
 				t.Fatalf("the decider saw the query from %s, want %s", q.ip, clientAllowed)
 			}
-			if n := r.g.muxInflight.Load(); n != 1 {
+			if n := r.g.muxQueries.inFlight(); n != 1 {
 				t.Fatalf("in flight before the stream ended: %d, want 1", n)
 			}
 			if err := r.g.ctx.Err(); err != nil {
@@ -54,7 +54,7 @@ func TestDoQCancelledStreamReleasesTheSharedInFlightSlot(t *testing.T) {
 			tc.end(s)
 			// eventually reports STUCK/ENVIRONMENT. That is the regression if the slot is still held, not a stuck machine.
 			eventually(t, "the cancelled DoQ stream to release its shared in-flight slot while the gateway and the connection stay up", func() bool {
-				return r.g.muxInflight.Load() == 0 && r.g.ctx.Err() == nil && c.conn.Context().Err() == nil
+				return r.g.muxQueries.inFlight() == 0 && r.g.ctx.Err() == nil && c.conn.Context().Err() == nil
 			})
 
 			done := doqQuery(t, "done.example.")
@@ -71,7 +71,7 @@ func TestDoQCancelledStreamReleasesTheSharedInFlightSlot(t *testing.T) {
 			if got, want := unframe(t, data), withID0(echoAnswer(q2)); !bytes.Equal(got, want) {
 				t.Fatalf("reply %x, want the decider's answer with Message ID 0: %x", got, want)
 			}
-			if n := r.g.muxInflight.Load(); n != 0 {
+			if n := r.g.muxQueries.inFlight(); n != 0 {
 				t.Fatalf("in flight after the completed query: %d, want 0", n)
 			}
 		})
