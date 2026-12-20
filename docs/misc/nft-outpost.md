@@ -97,11 +97,11 @@ directly in one of the `--feed-local-dir` folders, and the URL has to name that 
 counts by the file it names. Any other URL gets exit 1 and a reason on the job's stderr, which Core shows. The job ends when Core hangs up.
 
 **Rights.** This Outpost holds only `CAP_NET_ADMIN`, so it cannot read with Core's account, as the pfSense Outpost does. It reads
-with its own rights, in this process, serves only a file that everyone may read (the mode's `a+r`), and looks up no path outside the configured
-folders, so that its rights show Core nothing more, given the folders below. What the platform has to provide:
+with its own rights, in this process, serves only a file that everyone may read (the mode's `a+r`), and looks up no URL whose folder
+is not a configured one, so that its rights show Core nothing more, given the folders below. It follows a symlink that sits in a feed folder. What the platform has to provide:
 
 - folders that both the Outpost's and Core's user may search, seen by the unit's sandbox, and that Core can neither write nor replace;
-- feed files with mode `0644` or another with `a+r`. A file without it is refused, with the same reason. An ACL that denies Core is not seen.
+- feed files with mode `0644` or another with `a+r`. A file without it is refused, with the same reason as a missing one. An ACL that denies Core is not seen.
 
 ## Counters
 
