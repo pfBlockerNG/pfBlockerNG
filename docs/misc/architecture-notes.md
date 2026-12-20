@@ -1178,7 +1178,9 @@ rows behind a `!`, to `match/generated/` in Core's database folder, for an Alias
   the feed's /24s of the excluded countries instead, with ccwhite Match.
 
 They are part of the pipeline's state, so a deleted one comes back with the next IP Update. A list goes when its setting, its feed
-or its last /24 does, unless the country database is missing: then the last lists stay. A dnsbl Update and one that fails leave
+or its last /24 does, and the excluded countries' list goes with the last Deny feed. While the country database is missing the
+last lists stay, unless the settings no longer ask for them: a feed's list also goes when the settings switch between dMax with
+ccblack Match and Max with ccwhite Match, as it would be read in the other meaning. A dnsbl Update and one that fails leave
 them alone. An Update downloads its feeds before it writes the lists, so the group gets new content with the first Update after
 that one in which it is due. While there is no list the group's download fails, and the group keeps its last one. A group's parse
 skips the `!` rows: its set holds the whole /24. The files of `pfB_Match_*` that Core does not write here, as ET IQRisk's

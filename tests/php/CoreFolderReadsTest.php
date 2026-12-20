@@ -161,7 +161,7 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'dbdir\']' => 11,
 		self::PKG . 'pfblockerng.inc :: (top level) :: /var/db/pfblockerng/core' => 3,
 		self::PKG . 'pfblockerng.inc :: pfb_core_service :: $pfb[\'dbdir\']' => 3,
-		self::PKG . 'pfblockerng_geoip.inc :: pfb_geoip_reputation_page :: /var/db/pfblockerng/core' => 3,
+		self::PKG . 'pfblockerng_geoip.inc :: pfb_geoip_reputation_page :: /var/db/pfblockerng/core' => 4,
 		self::WWW . 'pfblockerng_log.php :: (top level) :: $pfb[\'dbdir\']' => 3,
 	];
 

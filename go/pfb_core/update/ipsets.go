@@ -100,8 +100,9 @@ type ipState struct {
 	Deny   map[string]string `json:"deny"`
 	Master []string          `json:"master"`
 
-	MatchRep    map[string]string `json:"matchRep,omitempty"`
-	MatchExempt string            `json:"matchExempt,omitempty"`
+	MatchRep     map[string]string `json:"matchRep,omitempty"`
+	MatchRepDRep bool              `json:"matchRepDRep,omitempty"`
+	MatchExempt  string            `json:"matchExempt,omitempty"`
 }
 
 var classes = []string{"deny", "permit", "match", "native"}
@@ -166,13 +167,13 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	if !slices.Equal(order, st.Order) || policyDigest != st.Policy {
 		changed = order
 	}
-	p := ipset.ResumePipeline(cfg, ipset.State{Snap: st.Snap, Deny: st.Deny, Master: st.Master, MatchRep: st.MatchRep, MatchExempt: st.MatchExempt})
+	p := ipset.ResumePipeline(cfg, ipset.State{Snap: st.Snap, Deny: st.Deny, Master: st.Master, MatchRep: st.MatchRep, MatchRepDRep: st.MatchRepDRep, MatchExempt: st.MatchExempt})
 	pass := p.Pass(changed, nil)
 	out.Closing = pass.Closing
 	next := p.State()
 	if !in.DNSBLIPOnly {
 		if err := s.saveState(ipState{Order: order, Inputs: inputs, Policy: policyDigest, Snap: next.Snap, Deny: next.Deny, Master: next.Master,
-			MatchRep: next.MatchRep, MatchExempt: next.MatchExempt}); err != nil {
+			MatchRep: next.MatchRep, MatchRepDRep: next.MatchRepDRep, MatchExempt: next.MatchExempt}); err != nil {
 			return out, err
 		}
 	}

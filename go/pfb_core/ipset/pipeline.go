@@ -91,28 +91,30 @@ func NewPipeline(cfg PipelineConfig) *Pipeline { return ResumePipeline(cfg, Stat
 
 // State is what a Pipeline carries from one pass to the next, for a caller that keeps it between runs: the snapshot of
 // each feed that changed once, the deny folder, the masterfile and the Match lists (issue #5158). MatchRep holds the feeds'
-// (RecomputeOut.MatchRep, and Prepped.Match without dMax), MatchExempt the excluded countries', "" for none.
+// (RecomputeOut.MatchRep, and Prepped.Match without dMax), MatchRepDRep whether dMax wrote them, and MatchExempt the excluded
+// countries', "" for none.
 type State struct {
-	Snap, Deny  map[string]string
-	Master      []string
-	MatchRep    map[string]string
-	MatchExempt string
+	Snap, Deny   map[string]string
+	Master       []string
+	MatchRep     map[string]string
+	MatchRepDRep bool
+	MatchExempt  string
 }
 
 // State is the pipeline's state after its last pass.
 func (p *Pipeline) State() State {
 	return State{Snap: maps.Clone(p.snap), Deny: maps.Clone(p.deny), Master: slices.Clone(p.master),
-		MatchRep: maps.Clone(p.matchRep), MatchExempt: p.matchExempt}
+		MatchRep: maps.Clone(p.matchRep), MatchRepDRep: p.cfg.DRep, MatchExempt: p.matchExempt}
 }
 
 // ResumePipeline continues a run from st with cfg's feeds and texts. A feed of st that cfg does not list has left: its
 // snapshot and deny file go, and so do its masterfile rows (the remove verb) and its Match list. A Match list cfg's settings do
-// not ask for goes too.
+// not ask for, or ask for in another meaning, goes too, and so does the excluded countries' once no feed is left.
 func ResumePipeline(cfg PipelineConfig, st State) *Pipeline {
 	p := &Pipeline{cfg: cfg, text: map[string]string{}, snap: map[string]string{}, deny: map[string]string{}, rows: map[string]int{},
 		matchRep: map[string]string{}}
 	white, black := strings.ToLower(cfg.CCWhite) == "match", strings.ToLower(cfg.CCBlack) == "match"
-	if cfg.DRep && white {
+	if cfg.DRep && white && len(cfg.Feeds) > 0 {
 		p.matchExempt = st.MatchExempt
 	}
 	var gone []string
@@ -129,7 +131,7 @@ func ResumePipeline(cfg PipelineConfig, st State) *Pipeline {
 		if text, ok := st.Deny[f.Name]; ok {
 			p.deny[f.Name] = text
 		}
-		if text, ok := st.MatchRep[f.Name]; ok && (cfg.DRep && black || !cfg.DRep && cfg.Rep && white) {
+		if text, ok := st.MatchRep[f.Name]; ok && st.MatchRepDRep == cfg.DRep && (cfg.DRep && black || !cfg.DRep && cfg.Rep && white) {
 			p.matchRep[f.Name] = text
 		}
 	}
