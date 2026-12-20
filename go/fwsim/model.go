@@ -111,7 +111,7 @@ type Rewrite struct {
 	To         []netip.Prefix // the platform picks an address in them; nil keeps the address
 	KeepHost   bool           // with one To: only the network changes (1:1 NAT, NPt)
 	Masquerade bool           // at Egress, instead of To: Route.Source
-	Port       Ports          // the platform picks a port in it; the zero value keeps the port
+	Port       Ports          // for TCP, UDP and SCTP: the platform picks a port in it; the zero value keeps the port
 	PortFrom   uint16         // at Ingress, not 0: the port keeps its distance, PortFrom becomes Port.First, and past Port.Last it starts again
 }
 
@@ -211,6 +211,9 @@ type InSet struct {
 	Addr netip.Addr
 	Holding
 }
+
+// AssumesSource is the evaluator's own code for Step.Assumes: the interface of a masquerade has an address, but which is not known.
+const AssumesSource = "source_address"
 
 // The evaluator's own codes for Step.Why.
 const (

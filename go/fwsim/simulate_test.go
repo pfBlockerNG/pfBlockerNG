@@ -772,11 +772,11 @@ func TestAfterAnOpenTranslation(t *testing.T) {
 		check(t, rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), `
 			ingress filter pass policy default
 			routing route none gw via wan
-			egress translation none t = [0.0.0.0/0] > 9.9.9.9#443
+			egress translation none t assumes=[source_address] = [0.0.0.0/0] > 9.9.9.9#443
 			passed: [0.0.0.0/0] > 9.9.9.9#443`)
 		check(t, &Ruleset{Egress: rs.Egress}, env, pkt("lan", "tcp", "fd00::20", "[2001:db8::1]:443"), `
 			routing route none gw via wan
-			egress translation none t = [::/0] > 2001:db8::1#443
+			egress translation none t assumes=[source_address] = [::/0] > 2001:db8::1#443
 			passed: [::/0] > 2001:db8::1#443`)
 		for m, want := range map[string]string{"1.0.0.0/24": "none r why=address", "2001:db8::/32": "pass  default", "0.0.0.0/0": "drop r"} {
 			rs.Egress = append(rs.Egress[:1], List{Default: Pass, Rules: []Rule{{ID: "r", Action: Drop, Match: Match{Src: []Addrs{at(m)}}}}})

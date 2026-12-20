@@ -211,6 +211,9 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 		if s.Why = why; by.SkipFilter && changed == Maybe {
 			s.Why = cmp.Or(why, WhyMayNotChange)
 		}
+		if by.Translate.Masquerade && !r.route.Source.IsValid() {
+			s.Assumes = append(s.Assumes, AssumesSource)
+		}
 		*translated, *skipFilter = true, by.SkipFilter && changed == Yes
 	case len(by.Gateways) > 0 && at == Ingress:
 		r.gateway = by
