@@ -214,7 +214,9 @@ func TestAnUpdateBuildsTheBypassListAsAPolicy(t *testing.T) {
 		fx.settings["dns"]["groupPolicy"], fx.settings["dns"]["groupPolicyBypassList"] = true, []any{map[string]any{"cidr": "192.0.2.1"}}
 		if taken {
 			fx.settings["policy/clients"] = clientSettings(t, "")["policy/clients"]
-			fx.settings["policy/clients"]["userGroups"].([]any)[0].(map[string]any)["name"] = "Migrated DNSBL Bypass"
+			groups := fx.settings["policy/clients"]["userGroups"].([]any)
+			fx.settings["policy/clients"]["userGroups"] = append(groups, map[string]any{"id": "user-group.migrated-dnsbl-bypass", "name": "Mine",
+				"users": []any{}, "networks": []any{map[string]any{"network": "198.51.100.0/24"}}, "aliases": []any{}})
 		}
 		fx.reply(t)
 		u := fx.updater(t, manual())
@@ -225,10 +227,10 @@ func TestAnUpdateBuildsTheBypassListAsAPolicy(t *testing.T) {
 		}
 		policies := rows(u.snap["policy/clients"]["policies"])
 		if built := len(policies) == 1 && policies[0]["bypassAll"] == true && policies[0]["enabled"] == true; built == taken {
-			t.Errorf("with its name taken (%v) the Update builds %v", taken, policies)
+			t.Errorf("with its ID taken (%v) the Update builds %v", taken, policies)
 		}
 		if reported := slices.ContainsFunc(u.issues, func(i apply.Issue) bool { return i.Code == "bypass_migration_refused" }); reported != taken {
-			t.Errorf("with its name taken (%v) the issues are %v", taken, u.issues)
+			t.Errorf("with its ID taken (%v) the issues are %v", taken, u.issues)
 		}
 	}
 }

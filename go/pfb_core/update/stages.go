@@ -205,8 +205,7 @@ func (u *updater) workList() error {
 		u.issues = append(u.issues, apply.Issue{Resource: "dnsbl", Stage: "apply", Code: "bypass_migration_refused",
 			Message: "the DNSBL bypass list cannot become a Group Policy, and goes on as it is until the User Groups and Group Policies leave room for it: " + oneLine(err)})
 	case clients != nil:
-		u.snap["policy/clients"] = clients
-		u.sinks.Line(false, "Core Updater: the DNSBL bypass list becomes the Group Policy \"DNSBL: Bypass all\": SafeSearch and No AAAA no longer apply to its clients either\n")
+		u.snap["policy/clients"], u.migrates = clients, settingText(rows(clients["policies"])[0], "name")
 	}
 	u.state, u.stateErr = loadUpdaterState(u.stateDir)
 	u.pending = u.state.PendingFeeds
@@ -750,6 +749,9 @@ func (u *updater) publishDNSBLStage() error {
 	u.issues = append(u.issues, out.Issues...)
 	if err == nil {
 		u.keepLists(keptDNSBL)
+		if u.migrates != "" {
+			u.sinks.Line(false, "Core Updater: the DNSBL bypass list becomes the Group Policy %q: SafeSearch and No AAAA no longer apply to its clients either\n", u.migrates)
+		}
 	}
 	return err
 }

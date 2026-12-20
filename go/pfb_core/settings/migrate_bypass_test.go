@@ -85,10 +85,10 @@ func TestAnEmptyBypassListCreatesNothing(t *testing.T) {
 	}
 }
 
-// What cannot be stored changes nothing and is reported: here the group's name is taken.
+// What cannot be stored changes nothing and is reported: here the group's ID is taken.
 func TestAMigrationThatIsRefusedChangesNothing(t *testing.T) {
 	st := bypassStore(t, `{"dns": {"groupPolicy": true, "groupPolicyBypassList": [{"cidr": "192.0.2.1"}]},
-		"policy/clients": {"userGroups": [{"id": "mine", "name": "migrated dnsbl bypass"}]}}`)
+		"policy/clients": {"userGroups": [{"id": "user-group.migrated-dnsbl-bypass", "name": "Mine"}]}}`)
 	revision := st.revision
 	var invalid *ValidationError
 	if err := st.MigrateBypass(t.Context()); !errors.As(err, &invalid) {
@@ -99,5 +99,21 @@ func TestAMigrationThatIsRefusedChangesNothing(t *testing.T) {
 	}
 	if st.revision != revision || len(held(t, st, "dns")["groupPolicyBypassList"].([]any)) != 1 {
 		t.Error("the refused migration changed the settings")
+	}
+}
+
+// Scenario (#1617): the administrator named a User Group and a policy as the migration names its own. The migration takes the
+// next free names, and is not refused on every Update.
+func TestAMigrationTakesFreeNames(t *testing.T) {
+	st := bypassStore(t, `{"dns": {"groupPolicy": true, "groupPolicyBypassList": [{"cidr": "192.0.2.1"}]},
+		"policy/clients": {"userGroups": [{"id": "mine", "name": "migrated dnsbl bypass", "networks": [{"network": "198.51.100.0/24"}]},
+			{"id": "mine.2", "name": "Migrated DNSBL Bypass 2", "networks": [{"network": "198.51.100.0/24"}]}],
+			"policies": [{"id": "p", "name": "DNSBL: Bypass All", "userGroups": [{"group": "mine"}], "deny": [{"domain": "a.example"}]}]}}`)
+	if err := st.MigrateBypass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	clients := held(t, st, "policy/clients")
+	if g, p := items(clients, "userGroups")[2], items(clients, "policies")[0]; g["name"] != "Migrated DNSBL Bypass 3" || p["name"] != "DNSBL: Bypass all 2" {
+		t.Errorf("the group %q, the policy %q", g["name"], p["name"])
 	}
 }

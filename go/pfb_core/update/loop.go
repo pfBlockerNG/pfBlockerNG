@@ -138,6 +138,7 @@ type updater struct {
 	lock, result, log *os.File
 
 	snap     map[string]map[string]any // the projections the stages read
+	migrates string                    // the name of the Group Policy the bypass list becomes, which the snapshot holds
 	recorded bool                      // the Update's record has begun
 	state    updaterState              // the Updater's state, as read at the start; its failure counts are the work list's
 	stateErr error                     // why the state could not be read at the start

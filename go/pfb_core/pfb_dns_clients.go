@@ -100,10 +100,11 @@ func (h *pfbDNS) compileClients() {
 // migrateBypass stores the Group Policy that the bypass list of the settings becomes, and empties the list, once the policies served have it
 // as the list has it now (issue #1617).
 func (h *pfbDNS) migrateBypass(served clientpolicy.Config) {
-	if !h.migrating.TryLock() {
+	h.migrating.Lock() // a check still running may return without saving: this one checks after it
+	defer h.migrating.Unlock()
+	if h.ctx.Err() != nil {
 		return
 	}
-	defer h.migrating.Unlock()
 	values, err := h.settings.BypassMigrated()
 	if values == nil || err != nil { // the Update reports why it cannot be stored
 		return
@@ -130,11 +131,11 @@ func (h *pfbDNS) migrateBypass(served clientpolicy.Config) {
 func (h *pfbDNS) compile(text []byte, again bool) *compiledClients {
 	h.compiling.Lock() // what is stored last is of the last platform document
 	defer h.compiling.Unlock()
-	if c := h.clients.Load(); !again && c != nil && bytes.Equal(c.text, text) {
-		return c
-	}
 	held := h.held.Load()
 	early := held == nil || !held.aliases.Good() || !held.schedules.Good()
+	if c := h.clients.Load(); !again && c != nil && bytes.Equal(c.text, text) && c.early == early {
+		return c
+	}
 	if held == nil {
 		held = &clientSections{}
 	}
@@ -218,7 +219,7 @@ func (h *pfbDNS) refuseClients(projection string, before, values map[string]any)
 // have replaced since.
 func (h *pfbDNS) policiesOf(text []byte, addr netip.Addr) []string {
 	c := h.clients.Load()
-	if c == nil || !bytes.Equal(c.text, text) {
+	if c == nil || !bytes.Equal(c.text, text) || c.early {
 		c = h.compile(text, false)
 	}
 	return h.client(h.ctx, c.policies, addr, time.Now()).Policies

@@ -66,8 +66,8 @@ func (s *Store) bypassChange() (uint64, map[string]map[string]json.RawMessage, e
 			networks = append(networks, map[string]any{"network": network})
 		}
 	}
-	groups := append(slices.Clone(clients["userGroups"].([]any)), map[string]any{"id": migratedGroup, "name": "Migrated DNSBL Bypass", "networks": networks})
-	policies := slices.Insert(slices.Clone(clients["policies"].([]any)), 0, any(map[string]any{"id": MigratedBypass, "name": "DNSBL: Bypass all",
+	groups := append(slices.Clone(clients["userGroups"].([]any)), map[string]any{"id": migratedGroup, "name": freeName(clients["userGroups"], "Migrated DNSBL Bypass"), "networks": networks})
+	policies := slices.Insert(slices.Clone(clients["policies"].([]any)), 0, any(map[string]any{"id": MigratedBypass, "name": freeName(clients["policies"], "DNSBL: Bypass all"),
 		"description": "Made from the bypass list of the DNSBL page. SafeSearch and No AAAA no longer apply to these clients either.",
 		"enabled":     dns["groupPolicy"], "userGroups": []any{map[string]any{"group": migratedGroup}}, "bypassAll": true}))
 	change := map[string]map[string]json.RawMessage{"dns": {}, "policy/clients": {}}
@@ -80,6 +80,19 @@ func (s *Store) bypassChange() (uint64, map[string]map[string]json.RawMessage, e
 		}
 	}
 	return snap.Revision, change, nil
+}
+
+// freeName is name, or name and the first number from 2 on that makes it one that no item of list has, whatever its case.
+func freeName(list any, name string) string {
+	taken := map[string]bool{}
+	for _, item := range list.([]any) {
+		taken[strings.ToLower(strings.ToUpper(item.(map[string]any)["name"].(string)))] = true
+	}
+	free := name
+	for n := 2; taken[strings.ToLower(strings.ToUpper(free))]; n++ {
+		free = name + " " + strconv.Itoa(n)
+	}
+	return free
 }
 
 // bypassNetwork is an entry that checkBypassEntry accepts as a User Group holds it: without host bits, an IPv4 address in IPv6 form as
