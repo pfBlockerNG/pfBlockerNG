@@ -32,7 +32,7 @@ func answer(ctrl *net.UnixConn, o map[string]any) link.Outcome {
 	return link.Outcome{}
 }
 
-// On the Outpost's link Core judges no hook file (#4452): it sends the fire point and the name, whatever it can see of the
+// On the Outpost's link Core judges the file of no shell or Python hook (#4452): it sends the fire point and the name, whatever it can see of the
 // file, logs the reason the Outpost gives for a hook it skipped, and runs the next one. With or without a lock to keep (Runner.Hold).
 func TestOnTheLinkTheOutpostJudgesTheHookAndCoreLogsItsVerdict(t *testing.T) {
 	got := make(chan []string, 8)
@@ -64,18 +64,18 @@ func TestOnTheLinkTheOutpostJudgesTheHookAndCoreLogsItsVerdict(t *testing.T) {
 	want := head + "#0 (hook_pre_gone.sh, timeout 60s)\n" + skips +
 		head + "#1 (hook_pre_py.py, timeout 60s)\n" + skipped +
 		head + "#2 (hook_pre_noexec.sh, timeout 60s)\npfb-core: the hook job: fork/exec: permission denied\n" + failed +
-		head + "#3 (hook_pre_ok.star, timeout 60s)\nran\n[ pfB Hook ] pre #3 completed\n"
+		head + "#3 (hook_pre_ok.sh, timeout 60s)\nran\n[ pfB Hook ] pre #3 completed\n"
 	for _, h := range []*os.File{nil, hold} {
 		var log, errs bytes.Buffer
 		cut := hooks.Runner{Log: &log, Errors: &errs, Grace: time.Second, Hold: h}.Run(context.Background(), "pre",
-			pre("hook_pre_gone.sh", "hook_pre_py.py", "hook_pre_noexec.sh", "hook_pre_ok.star"), hooks.Context{})
+			pre("hook_pre_gone.sh", "hook_pre_py.py", "hook_pre_noexec.sh", "hook_pre_ok.sh"), hooks.Context{})
 		if cut || log.String() != want {
 			t.Errorf("hold %v: cut %v, log\n%q\nwant\n%q", h != nil, cut, log.String(), want)
 		}
 		if errs.String() != skips+skipped+failed {
 			t.Errorf("hold %v: error log %q, want the two skips and the failure", h != nil, errs.String())
 		}
-		for _, name := range []string{"hook_pre_gone.sh", "hook_pre_py.py", "hook_pre_noexec.sh", "hook_pre_ok.star"} {
+		for _, name := range []string{"hook_pre_gone.sh", "hook_pre_py.py", "hook_pre_noexec.sh", "hook_pre_ok.sh"} {
 			select {
 			case args := <-got:
 				if !slices.Equal(args, []string{"pre", name}) {

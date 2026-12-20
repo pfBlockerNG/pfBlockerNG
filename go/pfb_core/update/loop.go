@@ -30,6 +30,7 @@ type Loop struct {
 	SettingsFile string   `json:"settingsFile,omitempty"` // the platform's settings file (#4752); empty: settings.json in the state directory
 	ResourceDir  string   `json:"resourceDir,omitempty"`
 	ScriptDirs   []string `json:"scriptDirs,omitempty"`
+	HookDir      string   `json:"hookDir,omitempty"` // the folder of the .star update hooks, which Core runs itself (#5107); empty: none runs
 	RsyncBin     string   `json:"rsyncBin,omitempty"`
 	MainLog      string   `json:"mainLog,omitempty"` // the package's main log the loop's lines are appended to; empty: none
 	// The package's folders the stages work in: the database folder ($pfb['dbdir']: the class folders deny, permit, match
@@ -76,7 +77,7 @@ func (l *Loop) validate() error {
 		return fmt.Errorf("the loop's settings program %q %w", l.SettingsCmd, err)
 	}
 	for _, p := range []string{l.SettingsFile, l.ResourceDir, l.RsyncBin, l.MainLog, l.DBDir, l.GeoIPDir,
-		l.CCDir, l.LogDir, l.ShareDir, l.ASNTable, l.Zoneinfo} {
+		l.CCDir, l.LogDir, l.ShareDir, l.ASNTable, l.Zoneinfo, l.HookDir} {
 		if err := CheckPath(p); p != "" && err != nil {
 			return fmt.Errorf("the loop path %q %w", p, err)
 		}

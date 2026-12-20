@@ -38,16 +38,22 @@ func TestAnUpdateProgramWithoutTheLoopIsRefusedOutsideTheTestBinary(t *testing.T
 	}
 }
 
-// WHEN Core is started to serve with --hook-dir THEN it is a usage error (#4452): the hook folder is the driver's, and only
-// the --run-hooks one-shot, which runs the hooks itself, takes it.
-func TestTheHookFolderIsRefusedOutsideTheOneShot(t *testing.T) {
+// WHEN Core is started to serve with --hook-dir and no Update loop, or with --hook-user, THEN it is a usage error: only an
+// Update runs hooks from that folder (#5107), as its own user.
+func TestTheHookFlagsAreRefusedWhereNoHookRuns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
 	defer cancel()
-	var stderr bytes.Buffer
-	if code := run(ctx, coreArgs(scratchDir(t), "run", "--hook-dir", "/hooks"), &stderr); code != 2 {
-		t.Errorf("run with --hook-dir = %d, want the usage error 2", code)
-	}
-	if !strings.Contains(stderr.String(), "pfb-core: --hook-dir needs --run-hooks") {
-		t.Errorf("stderr = %q, want the refusal", stderr.String())
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--hook-dir", "/hooks"}, "pfb-core: --hook-dir needs --run-hooks or --update-loop\n"},
+		{[]string{"--hook-dir", "/ho\noks", "--update-cmd", "/bin/true", "--update-loop"}, "pfb-core: --hook-dir \"/ho\\noks\" "},
+		{[]string{"--hook-user", "nobody", "--update-cmd", "/bin/true", "--update-loop"}, "pfb-core: --hook-user needs --run-hooks\n"},
+	} {
+		var stderr bytes.Buffer
+		if code := run(ctx, coreArgs(scratchDir(t), "run", c.args...), &stderr); code != 2 || !strings.Contains(stderr.String(), c.want) {
+			t.Errorf("run with %q = %d, stderr %q; want the usage error 2 and %q", c.args, code, stderr.String(), c.want)
+		}
 	}
 }

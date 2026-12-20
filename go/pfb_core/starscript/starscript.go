@@ -22,6 +22,7 @@ import (
 	"go.starlark.net/syntax"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 )
 
@@ -61,6 +62,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, resolve Reso
 	var req Request
 	var err error
 	if len(args) == 2 && args[0] == HookArg {
+		process.KeepDescriptors() // the Update's lock among them (#5107)
 		req = Request{Script: args[1], Dirs: []string{filepath.Dir(args[1])}, Args: json.RawMessage("[]"), Call: "hook", Hook: true}
 	} else {
 		err = json.NewDecoder(stdin).Decode(&req)

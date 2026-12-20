@@ -35,7 +35,7 @@ func askPlatform(t *testing.T, src *platformSource) (platform.Document, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go serveJobs(mine, t.TempDir(), "", localFeeds{}, nil, src, t.Logf)
+	go serveJobs(mine, t.TempDir(), localFeeds{}, nil, src, t.Logf)
 	c, err := net.FileConn(theirs)
 	_ = theirs.Close()
 	if err != nil {
@@ -234,7 +234,7 @@ func TestThePlatformRequestIsRefusedWithDataOrWithoutADocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go serveJobs(mine, t.TempDir(), "", localFeeds{}, nil, newPlatformSource(nil, nil, t.Logf), t.Logf)
+	go serveJobs(mine, t.TempDir(), localFeeds{}, nil, newPlatformSource(nil, nil, t.Logf), t.Logf)
 	c, _ := net.FileConn(theirs)
 	_ = theirs.Close()
 	defer c.Close()

@@ -1,5 +1,6 @@
-// Package hookfile judges the file of an ADR-12 update hook for whoever runs it: the Outpost's hook job, and the
-// `pfb-core --run-hooks` one-shot (#4452). Core in an Update sends only the fire point and the hook's name.
+// Package hookfile judges the file of an ADR-12 update hook for whoever runs it: the Outpost's hook job, Core for a
+// .star hook (#5107), and the `pfb-core --run-hooks` one-shot. Of any other hook
+// Core in an Update sends only the fire point, the name and the PFB_* environment (#4452).
 package hookfile
 
 import (

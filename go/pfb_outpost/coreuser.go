@@ -4,12 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math"
 	"os"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"syscall"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/account"
 )
 
 // coreUser is the account Core runs as (#4229) and the folders that are Core's alone. Every folder above them is root's, so
@@ -28,17 +29,11 @@ type coreUser struct {
 // hand-over is redone in full). After that only the top folders are: a recursive chown over trees Core's user has written
 // could follow a hard link it planted to a file of root's.
 func (u *coreUser) prepare(moveEarlier func() error) (*syscall.Credential, error) {
-	acct, err := user.Lookup(u.name)
+	cred, err := account.Credential(u.name)
 	if err != nil {
 		return nil, err
 	}
-	uid, err1 := strconv.ParseUint(acct.Uid, 10, 32)
-	gid, err2 := strconv.ParseUint(acct.Gid, 10, 32)
-	if err := errors.Join(err1, err2); err != nil || uid == 0 || gid == 0 || uid > math.MaxInt32 || gid > math.MaxInt32 {
-		return nil, fmt.Errorf("the account %s (uid %s, gid %s) is not an unprivileged one", u.name, acct.Uid, acct.Gid)
-	}
-	cred := &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{uint32(gid)}}
-	uidInt, gidInt := int(uid), int(gid) // bounded above, for Lchown
+	uidInt, gidInt := int(cred.Uid), int(cred.Gid) // at most MaxInt32, for Lchown
 	all := append(append([]string{}, u.folders...), u.state)
 	handed := false
 	for _, dir := range all {

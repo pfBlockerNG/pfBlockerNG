@@ -967,15 +967,20 @@ only ask whether text is ASCII.
 Admin-VETTED `pre`/`post` **scripts** run once per Update. Core's runner drives them (`go/pfb_core/hooks`, from the Updater's
 stages; issue #3977): it reads the enabled rows of the `settings/hooks` projection of
 `installedpackages/pfblockerng/config/0/hooks` (`{script, when, enabled, description, timeout}`) and runs each with its
-timeout, in list order. On pfSense each runs **as root** as the Outpost's `hook` job (issue #4303,
+timeout, in list order. A Starlark hook runs in Core on every platform, as a child of the Update's worker and as Core's user, **never as
+root** (issue #5107): Core reads it in the folder `--hook-dir` names, so `pfb_hook_editor_permit()` writes it `root:_pfblockerng` with mode
+0640. On pfSense a
+shell or Python hook runs **as root** as the Outpost's `hook` job (issue #4303,
 `go/pfb_outpost/jobs.go`): Core sends only the fire point, the hook's name and its `PFB_*` environment, and the Outpost vets
 the file and its `#!` interpreter and runs it from its own fixed hook folder, or says why not, which Core logs (#4452). Outside an Update (the pre-deinstall and the `runhooks` test verb),
-`pfb-core --run-hooks` runs them itself, as root like the PHP that starts it. The runner
+`pfb-core --run-hooks` runs them itself: shell and Python ones as root like the PHP that starts it, Starlark ones and all they start as
+the account `--hook-user` names, or not at all when it cannot drop to it. On a platform with the nftables Outpost only Starlark hooks
+run; a shell or Python one is logged and skipped. The runner
 captures output to the Update's log, and **non-zero/timeout → log + continue** (a hook can
 never abort/stall an update; no enabled hooks ⇒ byte-identical pass). Security model: `script` is
 NOT a GUI-typed command — it is a `hook_<when>_*.{sh,py,star}` file a shell-access admin places in
 the dedicated `hooks/` dir (`PFB_HOOK_SCRIPT_DIR`, `/usr/local/pkg/pfblockerng/hooks`, created at install, separate
-from the per-feed `list_scripts/`); the picker/save, the `--run-hooks` one-shot and the Outpost's `hook` job all gate on the same
+from the per-feed `list_scripts/`); the picker/save, Core's runner and the Outpost's `hook` job all gate on the same
 allow-list (`pfb_hook_script_valid()`, `hookfile.Vet()`): a bare name, no `/`, of a regular file directly
 in that folder (a symlink to a file there counts), so a GUI user can only *select* a vetted file, never inject shell.
 A `.star` hook runs as a `pfb-core --star-script --hook` child (Starlark: no interpreter, executable bit or shebang needed).

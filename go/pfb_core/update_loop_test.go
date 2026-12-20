@@ -42,10 +42,10 @@ func loopFlags(t *testing.T) (flags []string, paths map[string]any) {
 	}
 	flags = []string{"--resource-dir", p("store"), "--rsync-bin", p("rsync"),
 		"--db-dir", p("db"), "--geoip-dir", p("GeoIP"), "--log-dir", p("log"), "--asn-table", p("asn.txt"),
-		"--main-log", p("main.log")}
+		"--hook-dir", p("hooks"), "--main-log", p("main.log")}
 	paths = map[string]any{"resourceDir": p("store"),
 		"rsyncBin": p("rsync"), "mainLog": p("main.log"), "dbDir": p("db"),
-		"geoipShareDir": p("GeoIP"), "logDir": p("log"), "asnTable": p("asn.txt")}
+		"geoipShareDir": p("GeoIP"), "logDir": p("log"), "asnTable": p("asn.txt"), "hookDir": p("hooks")}
 	// issue #4454: the PSL and the SafeSearch lists are Core's own, in the share beside the bin folder Core runs from; no flag names them
 	exe, err := os.Executable()
 	if err != nil {
@@ -100,7 +100,7 @@ func TestWithTheUpdateLoopSwitchOffAnUpdateRunsTheProgramAsBefore(t *testing.T) 
 	f := newFakeUpdate(t)
 	f.release()
 	flags, _ := loopFlags(t)
-	flags = flags[:len(flags)-2] // --main-log comes last: it needs the switch
+	flags = flags[:len(flags)-4] // --hook-dir and --main-log come last: they need the switch
 	c := startCore(t, scratchDir(t), append([]string{"--update-cmd", f.path}, flags...)...)
 	wantJSON(t, c.post("StartUpdate", `{"requestId":"o1","trigger":"manual"}`), http.StatusOK, `{}`)
 	end := c.waitFinished("manual")

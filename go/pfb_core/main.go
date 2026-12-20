@@ -1,8 +1,8 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH [--socket-group GROUP] --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH] [--dns-only]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
-//	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)
+//	pfb-core --socket PATH [--socket-group GROUP] --state-dir DIR [--jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--hook-dir PATH] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH] [--dns-only]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]
+//	pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap] [--syntax-only]
 //	pfb-core --check-settings [--current-settings PATH]
 //	pfb-core --move-earlier --state-dir DIR [CORE-FLAGS...]
@@ -80,8 +80,11 @@
 //	                    unavailable. A directory that does not exist is not an error: every resource is then not_found
 //	--rsync-bin PATH    the absolute path of the rsync program a rsync feed is transferred with
 //	--user-agent STRING what feed hosts are told Core is: no control character
-//	--hook-dir PATH     the absolute folder of the update hooks (hook_pre_*, hook_post_*), for --run-hooks alone: in an Update
-//	                    the Outpost runs them from its own (#4452)
+//	--hook-dir PATH     the absolute folder of the update hooks (hook_pre_*, hook_post_*). With --update-loop, of the Starlark ones
+//	                    (.star) alone, which an Update runs itself, as Core's user, who has to be able to read them (#5107); without it
+//	                    an Update runs none. The other hooks of an Update run on the Outpost, from a folder of its own (#4452)
+//	--hook-user NAME    with --run-hooks: the account root's one-shot runs the Starlark hooks, and all they start, as; it runs none
+//	                    of them as root, so without an unprivileged NAME it skips them. Not used when the one-shot is not root
 //	--run-hooks pre|post
 //	                    run the hooks of that fire point once and exit, with the context as one JSON object on stdin
 //	                    (docs/misc/core-api-protocol.md "Hooks outside an Update"): no socket, no lock, nothing published
@@ -270,6 +273,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	var resourceDir, hookDir, mainLog, runHooksWhen, dbDir, geoipDir, ccDir, logDir, asnTable string
 	fl.Func("resource-dir", "the resource store's directory (an absolute path)", absolutePath(&resourceDir))
 	fl.Func("hook-dir", "the folder of the update hooks (an absolute path)", absolutePath(&hookDir))
+	hookUser := fl.String("hook-user", "", "with --run-hooks: the account root's one-shot runs the Starlark hooks as")
 	fl.Func("main-log", "Core's main log the Update loop appends to (an absolute path)", absolutePath(&mainLog))
 	fl.Func("db-dir", "the package's database folder the Update loop builds in (an absolute path)", absolutePath(&dbDir))
 	fl.Func("geoip-dir", "the GeoIP share the Update loop converts into (an absolute path)", absolutePath(&geoipDir))
@@ -336,10 +340,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	if runHooksWhen != "" {
 		if fl.NArg() != 0 || hookDir == "" || *stateDir == "" && settingsFile == "" && *backendCmd == "" || settingsFile != "" && *backendCmd != "" {
-			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --run-hooks pre|post --hook-dir PATH "+
+			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] "+
 				"(--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)")
 			return 2
 		}
+		process.KeepDescriptors() // no hook gets a file that root's PHP or pkg has open (#5107)
 		if ownSignals {
 			// SIGPIPE noticed, not ignored: a closed console fails its writes instead of ending the run, and hooks keep
 			// the default action. TERM, and an interrupt or a hangup unless it came in ignored (nohup, a background job
@@ -358,7 +363,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		}
 		// shortcut: a handler that runs later than the lag after the last hook's death (a starved box) leaves a group
 		// signal during that hook unseen, and the exit status is 0; upgrade if a caller ever needs that exact.
-		runner := hooks.Runner{Dir: hookDir, SignalLag: 250 * time.Millisecond}
+		runner := hooks.Runner{Dir: hookDir, User: *hookUser, SignalLag: 250 * time.Millisecond}
 		return runHooks(ctx, runHooksWhen, *stateDir, settingsFile, *backendCmd, runner, os.Stdin, os.Stdout, stderr)
 	}
 	var socketGID *int // nil: no --socket-group
@@ -369,8 +374,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	var reason string
 	switch {
-	case hookDir != "":
-		reason = "--hook-dir needs --run-hooks"
+	case hookDir != "" && !*updateLoop:
+		reason = "--hook-dir needs --run-hooks or --update-loop"
+	case *hookUser != "":
+		reason = "--hook-user needs --run-hooks"
 	case socketGroup != nil && *socket == "":
 		reason = "--socket-group needs --socket"
 	case groupErr != nil:
@@ -410,7 +417,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		}{{"--settings-file", []string{settingsFile}}, {"--resource-dir", []string{resourceDir}}, {"--rsync-bin", []string{feed.RsyncBin}},
 			{"--main-log", []string{mainLog}}, {"--db-dir", []string{dbDir}},
 			{"--geoip-dir", []string{geoipDir}}, {"--cc-dir", []string{ccDir}}, {"--log-dir", []string{logDir}},
-			{"--asn-table", []string{asnTable}}, {"--zoneinfo", []string{*zoneinfo}}} {
+			{"--asn-table", []string{asnTable}}, {"--hook-dir", []string{hookDir}}, {"--zoneinfo", []string{*zoneinfo}}} {
 			for _, p := range f.paths {
 				if err := update.CheckPath(p); p != "" && err != nil && reason == "" {
 					reason = fmt.Sprintf("%s %q %v", f.flag, p, err)
@@ -422,7 +429,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if (*socket == "") == (*linkFD < 0) || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH [--socket-group GROUP] | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH] [--dns-only]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH [--socket-group GROUP] | --link-fd N} --state-dir DIR [--jobs-fd N | --jobs-socket PATH] [--settings-backend-cmd PATH | --settings-file PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--rsync-bin PATH] [--user-agent STRING] [--hook-dir PATH] [--allow-uid UID]... [--dns-host [--dns-tls-pem PATH] [--dns-maxmind-db PATH] [--firewall-events [--firewall-journal PATH]] [--dns-journal PATH] [--dns-only]] [--dns-stats-from PATH] [--db-from PATH] [--log-from PATH] [--geoip-from PATH] [--asn-table-seed PATH]")
 		return 2
 	}
 	if *dnsOnly { // what the other flags ask for is left out, whatever it is
@@ -501,7 +508,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	var loop *update.Loop // nil: the switch is off and an Update runs the program
 	if *updateLoop {
-		loop = &update.Loop{SettingsCmd: *backendCmd, SettingsFile: settingsFile, ResourceDir: resourceDir, ScriptDirs: scripts.dirs(),
+		loop = &update.Loop{SettingsCmd: *backendCmd, SettingsFile: settingsFile, ResourceDir: resourceDir, ScriptDirs: scripts.dirs(), HookDir: hookDir,
 			RsyncBin: feed.RsyncBin, MainLog: mainLog, DBDir: dbDir, GeoIPDir: geoipDir,
 			CCDir: ccDir, LogDir: logDir, ShareDir: share, ASNTable: asnTable, Zoneinfo: *zoneinfo, UserAgent: feed.UserAgent}
 	}

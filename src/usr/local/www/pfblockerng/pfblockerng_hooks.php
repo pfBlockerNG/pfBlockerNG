@@ -28,7 +28,8 @@ global $pfb;
 pfb_global();
 
 // ADR-12: pre/post Update Hooks. At the start ('pre') and end ('post') of an
-// Update, Core's hook runner (go/pfb_core/hooks) executes admin-VETTED script files as root.
+// Update, Core's hook runner (go/pfb_core/hooks) executes admin-VETTED script files: a
+// Starlark one as Core's own account, any other as root through the Outpost (issue #5107).
 // The script is NOT typed here: a shell-access admin authors it in the hook-script
 // dir (named hook_pre_*/hook_post_*); this page only PICKS one. The runner
 // (through the settings adapter's hooks projection) reads these entries from:
@@ -243,11 +244,12 @@ $section->addInput(new Form_StaticText(
 ));
 
 $section->addInput(new Form_StaticText(
-	'Run as root',
+	'Account and timeout',
 	'<span class="text-danger"><strong>' . gettext('Warning:') . '</strong></span> '
 	. '<small>'
-	. gettext('The selected script runs <strong>as root</strong>. Anyone who can use <strong>Edit Hooks</strong> or a '
-		. 'root shell can create such a script. Each hook runs under <code>/usr/bin/timeout</code> and is stopped at its '
+	. gettext('A shell or Python script runs <strong>as root</strong>. Anyone who can use <strong>Edit Hooks</strong> or a '
+		. 'root shell can create such a script. A Starlark script, and what its <code>run()</code> starts, runs as the '
+		. '<code>_pfblockerng</code> account, which must be able to read the file. Each hook is stopped at its '
 		. 'timeout (SIGTERM, then SIGKILL after a short grace period). A non-zero exit or a timeout is logged to the '
 		. 'pfBlockerNG log and the update continues: a hook cannot abort or stall an update. Hooks run in the listed '
 		. 'order: all Pre hooks before processing, all Post hooks after everything else.')

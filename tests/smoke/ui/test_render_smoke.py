@@ -550,6 +550,18 @@ def test_edit_list_scripts_says_a_script_runs_as_cores_account(webui: WebUI) -> 
     assert "<strong>as root</strong>" not in body, "the warning still says a list script runs as root"
 
 
+def test_hooks_says_which_account_each_kind_of_hook_runs_as(webui: WebUI) -> None:
+    """Issue #5107: a Starlark hook runs in Core as Core's account; the page's warning keeps root to the other kinds."""
+    body = webui.get("/pfblockerng/pfblockerng_hooks.php").text
+    assert "A shell or Python script runs <strong>as root</strong>" in body, (
+        "the warning does not say what runs as root"
+    )
+    assert "Run as root" not in body, "the row's label still says every hook runs as root"
+    assert "runs as the <code>_pfblockerng</code> account" in body, (
+        "the warning does not name a Starlark hook's account"
+    )
+
+
 @pytest.mark.parametrize("path", _PFB_JS_PAGES, ids=lambda v: v)
 def test_pfblockerng_js_include_carries_a_nonzero_cache_buster(path: str, webui: WebUI) -> None:
     """The shipped pfBlockerNG.js include renders with a non-zero mtime cache-buster (#1845).

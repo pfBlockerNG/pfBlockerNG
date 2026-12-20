@@ -1,15 +1,13 @@
 """ADR-12 — live-VM smoke coverage for the pre/post update command hooks.
 
-pfBlockerNG runs admin-configured commands once per update pass: a ``pre`` hook at
-the TOP of ``sync_package_pfblockerng`` (``pfblockerng.inc:7388``) and a ``post``
-hook at the closing tail (``:11227``), via ``pfb_run_hooks($when, $ctx)``. Each
-enabled hook runs AS ROOT in the HOST context (NOT chrooted) under
-``PFB_<K>=<v> … /usr/bin/timeout --foreground -s TERM -k 5 <timeout> <script> > <tmp> 2>&1 < /dev/null``.
-``--foreground`` stops timeout(1) (a FreeBSD process reaper in its default mode) from
-waiting for descendants the hook spawns, and the temp-FILE capture (not exec()'s pipe)
-stops such a daemon from holding the capture open — together a daemon the hook restarts
-can't stall the pass or be killed by it (see the bg-daemon test).
-A non-zero exit OR a timeout (rc 124) is logged and the update CONTINUES — a hook
+pfBlockerNG runs admin-configured scripts once per Update: a ``pre`` hook at its start and a
+``post`` hook at its end, through Core's hook runner (``go/pfb_core/hooks``). Each
+enabled shell or Python hook runs AS ROOT in the HOST context (NOT chrooted), and a Starlark one in
+Core as ``_pfblockerng`` (issue #5107). The runner enforces the hook's timeout itself: TERM to the
+hook's own process, then KILL 5 seconds later. It captures the output in a file, never a pipe, and
+does not wait for what a hook left running, so a daemon that a shell hook restarts can't stall the
+Update or be killed by it (see the bg-daemon test).
+A non-zero exit OR a timeout is logged and the update CONTINUES — a hook
 can never abort or stall the pass; with no enabled hooks the pass is byte-identical.
 
 These tests drive the REAL production path: ``helpers.reload(vm, scope)`` runs the
@@ -125,8 +123,8 @@ def deployed_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[SmokeVM
 def test_hooks_noop_no_marker(deployed_vm: SmokeVM) -> None:
     """No configured hooks ⇒ the runner is a byte-identical no-op (the OFF branch).
 
-    ``pfb_get_hooks`` returns empty ⇒ ``pfb_run_hooks`` returns immediately
-    (``inc:1783``), so no marker is created and the update completes (``reload``
+    Core's hook runner (``go/pfb_core/hooks``) finds no row to run, so no marker is
+    created and the update completes (``reload``
     raises on a non-zero rc, so its return IS the success assertion). Clearing both
     the hook list AND the marker first makes "absent" meaningful — a stale marker or
     a leftover hook can't false-green this.
@@ -154,7 +152,7 @@ def test_hooks_disabled_entry_not_run_then_enabled_runs(deployed_vm: SmokeVM) ->
 
     Asserts BOTH sides of the same hook so the green proves enabling CAUSED the
     firing (CLAUDE.md before-state rule): with ``enabled=''`` the post env-dump hook
-    is skipped (``pfb_get_hooks`` drops non-'on' entries, ``inc:1739``) ⇒ marker
+    is skipped (the runner runs only 'on' entries) ⇒ marker
     ABSENT; flip the SAME hook to ``enabled='on'``, clear the marker, reload ⇒ marker
     PRESENT. Disabled-first then enabled-second isolates the flag as the only change.
     """
@@ -255,8 +253,8 @@ def test_starlark_post_hook_gets_typed_context(deployed_vm: SmokeVM, mock_feeds:
     """A ``.star`` post hook runs on the box with its context as typed values (issue #4365).
 
     The hook's ``hook(ctx)`` writes its context through the ``run()`` builtin, so the marker proves the hook
-    ran as root through the Outpost's hook job, that ``ip_changed`` is a bool and that the changed IP aliases are
-    a list holding the updated table.
+    ran, that what it started is Core's account and not root (issue #5107), that ``ip_changed`` is a bool and that
+    the changed IP aliases are a list holding the updated table.
     """
     token = "star"
     marker = h.hook_marker_path(token, "post")
@@ -272,6 +270,7 @@ def test_starlark_post_hook_gets_typed_context(deployed_vm: SmokeVM, mock_feeds:
                     "def hook(ctx):\n"
                     '    lines = ["PFB_WHEN=" + ctx["when"], "PFB_IP_CHANGED_TYPE=" + type(ctx["ip_changed"]),\n'
                     '             "PFB_ALIASES=" + json.encode(ctx["changed_ip_aliases"])]\n'
+                    '    lines.append("PFB_USER=" + run(["/usr/bin/id", "-un"])["output"].strip())\n'
                     f'    r = run(["/bin/sh", "-c", "printf \'%s\\\\n\' \\"$@\\" > {marker}", "sh"] + lines)\n'
                     '    if r["status"] != 0:\n'
                     '        fail(r["output"])\n'
@@ -290,6 +289,7 @@ def test_starlark_post_hook_gets_typed_context(deployed_vm: SmokeVM, mock_feeds:
     env = h.read_hook_env(deployed_vm, marker)
     assert env is not None, "the Starlark post hook did not run (no marker)"
     assert env.get("PFB_WHEN") == "post", f"Starlark hook ctx wrong: {env}"
+    assert env.get("PFB_USER") == "_pfblockerng", f"the Starlark hook's program is not Core's account: {env}"
     assert env.get("PFB_IP_CHANGED_TYPE") == "bool", f"ip_changed is not a bool: {env}"
     aliases = json.loads(env.get("PFB_ALIASES", "null"))
     assert isinstance(aliases, list), f"changed_ip_aliases is not a list: {env}"
@@ -537,8 +537,8 @@ def test_hooks_failing_hook_does_not_abort_update(deployed_vm: SmokeVM) -> None:
 def test_hooks_timeout_killed_update_continues(deployed_vm: SmokeVM) -> None:
     """A hook exceeding its ``timeout`` is KILLED mid-run; the update still completes.
 
-    The ADR-12 timeout contract (``inc:1813`` ``/usr/bin/timeout -s TERM -k 5 <t>``;
-    ``:1824`` rc 124 ⇒ logged + continue). A ``pre`` hook writes ``START``, then
+    The ADR-12 timeout contract: Core's hook runner sends TERM, then KILL 5 seconds later, logs it
+    and continues. A ``pre`` hook writes ``START``, then
     ``sleep 30`` with ``timeout='2'`` so it is killed BEFORE writing ``DONE``. The
     marker therefore contains ``START`` but NOT ``DONE`` (proof it was killed
     mid-run, not allowed to finish), and the ``post`` env-dump hook firing proves the

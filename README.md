@@ -189,13 +189,15 @@ general configuration reference. Two additions are worth calling out.
 
 Run your own script before (`pre`) or after (`post`) every Update — for
 example, to reload a downstream service when the blocklist changes. Hooks are
-started by pfBlockerNG Core (`pfb-core`), which runs every Update, and run under
-`pfb-outpost`; a `post` hook runs once the firewall and DNSBL changes have been
+started by pfBlockerNG Core (`pfb-core`), which runs every Update; a `post` hook runs once the firewall and DNSBL changes have been
 applied. Create
 the script on the Update page's **Edit Hooks** tab, or place it on the firewall
 in `/usr/local/pkg/pfblockerng/hooks/`, named `hook_pre_<name>.star` or
-`hook_post_<name>.star`, then enable it on the **Hooks** tab. Hooks run as root
-under a timeout; a failing hook is logged and never aborts the update.
+`hook_post_<name>.star`, then enable it on the **Hooks** tab. A Starlark hook,
+and every program it starts, runs as the unprivileged `_pfblockerng` account,
+which must be able to read the file (`chgrp _pfblockerng` and `chmod 0640`); a shell or Python hook runs
+as root. Every hook has a timeout; a failing hook is logged and never aborts
+the update.
 
 A Starlark hook (`.star`) needs no interpreter on the box: pfBlockerNG Core
 calls its `hook(ctx)`, where `ctx` holds the values below, keyed in lower case

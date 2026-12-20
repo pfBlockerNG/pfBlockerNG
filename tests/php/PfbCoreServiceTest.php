@@ -146,6 +146,8 @@ final class PfbCoreServiceTest extends TestCase
 			'--filter-log /var/log/filter.log',
 			// issue #4450: the shared folder Core moves its GeoIP from, and Core's ASN table, which Core is told
 			'/usr/local/share/GeoIP', '/usr/local/share/pfb_core/pfblockerng_asn.txt',
+			// issue #5107: the folder Core reads the Starlark update hooks in
+			PFB_HOOK_SCRIPT_DIR,
 			'/usr/local/sbin/read_xml_tag.sh', "{$GLOBALS['pfb']['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound",
 			"{$GLOBALS['pfb']['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc aliastables"];
 		$this->sandboxArrange($text, $named, $scenario + ['TERM_AFTER' => '2'], $running, $child);
@@ -403,6 +405,8 @@ final class PfbCoreServiceTest extends TestCase
 			// issue #4450: Core's ASN table is its own, started from the one the package ships
 			'--asn-table', '/usr/local/share/pfb_core/pfblockerng_asn.txt',
 			'--asn-table-seed', '/usr/local/www/pfblockerng/pfblockerng_asn.txt',
+			// issue #5107: Core runs the Starlark update hooks of an Update itself
+			'--hook-dir', PFB_HOOK_SCRIPT_DIR,
 			'--update-loop', '--main-log', "{$pfb['logdir']}/core/pfblockerng.log"];
 	}
 
@@ -651,7 +655,7 @@ final class PfbCoreServiceTest extends TestCase
 			'/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', '--filter-log /var/log/filter.log', self::RSYNC,
 			...self::LOCAL_DIRS, '/usr/local/sbin/read_xml_tag.sh', '/usr/local/pkg/pfblockerng/pfblockerng.inc',
 			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages',
-			'/usr/local/share/GeoIP', '/usr/local/share/pfb_core/pfblockerng_asn.txt'];
+			'/usr/local/share/GeoIP', '/usr/local/share/pfb_core/pfblockerng_asn.txt', PFB_HOOK_SCRIPT_DIR];
 		$this->sandboxArrange($text, $named, ['TERM_AFTER' => '2'], TRUE);
 	}
 

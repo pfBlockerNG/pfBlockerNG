@@ -1,6 +1,6 @@
 // Package hooks runs the ADR-12 update hooks (a port of the former PHP pfb_run_hooks(), docs/specs/go-updater-pipeline.md §5): the vetted
 // hook_<when>_*.sh, .py and .star files of the hook directory that the settings/hooks rows name, one after another, under the
-// survivor policy. tests/hooks/fixtures/runner is the parity corpus.
+// survivor policy. A .star hook runs here on every platform, and never as root (#5107). tests/hooks/fixtures/runner is the parity corpus.
 package hooks
 
 import (
@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/account"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/hookfile"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
@@ -79,7 +80,8 @@ type Context struct {
 
 // Runner runs the hooks of one fire point.
 type Runner struct {
-	Dir        string        // the hook directory; unread on the Outpost's link, whose hook job has its own
+	Dir        string        // the hook directory; on the Outpost's link of the .star hooks alone: the hook job has its own
+	User       string        // the account a .star hook runs as when the runner is root, which without one runs none
 	Log        io.Writer     // the main log: every line and all of each hook's output (nil: none)
 	Errors     io.Writer     // the error log: skipped or failed hooks, failed output writes, a cancelled run (nil: none)
 	Transcript io.Writer     // the Update transcript: every line and the first 1,048,576 bytes of each hook's output (nil: none)
@@ -88,14 +90,14 @@ type Runner struct {
 	// as failed rather than cut short: a signal sent to the whole process group can end the hook before its handler has
 	// cancelled ctx. 0 waits not at all: only whether ctx has ended when the hook does counts.
 	SignalLag time.Duration
-	// Hold, when set, is a lock that on the Outpost's link each hook's stand-in keeps until the hook's own process exits, so
-	// that a caller killed while a hook runs does not free it early; the hook and what it starts never get it (issue #4225).
+	// Hold, when set, is a lock that each .star hook, and on the Outpost's link each other hook's stand-in, keeps until the hook's
+	// own process exits, so that a caller killed while a hook runs does not free it early; what a hook starts never gets it (issue #4225).
 	Hold *os.File
 }
 
 // Run runs the enabled hooks of when (pre or post) among rows, one after another in list order, and returns when the
-// last has exited. A hook's file is vetted on every run, by the Outpost on its link, else here (hookfile.Vet): one that is not
-// run is logged with the reason. Each hook's own process gets TERM at its timeout and
+// last has exited. A hook's file is vetted on every run, by the Outpost on its link unless it is a .star one, else here
+// (hookfile.Vet): one that is not run is logged with the reason. Each hook's own process gets TERM at its timeout and
 // KILL after the grace; what it started is left alone, except the process group a .star hook's run() started, which
 // dies with it. A hook that is skipped, times out or exits non-zero is logged and the next one runs: the caller never
 // fails because of a hook. When ctx ends, a running hook gets TERM and KILL the same way, no further hook starts, and
@@ -145,9 +147,21 @@ func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []s
 	skip := func(why string) {
 		r.sinks().Line(true, "[ pfB Hook ] %s %s script '%s' %s; skipping\n", when, label, h.Script, why)
 	}
+	star := strings.HasSuffix(h.Script, ".star")
+	job := process.Linked() && !star
 	argv := []string{when, h.Script} // the Outpost's hook job judges the file itself (#4452)
-	if !process.Linked() {
+	var cred *syscall.Credential
+	if !job {
+		if r.Dir == "" { // Vet would take the working directory
+			skip("cannot run: Core was given no folder of Starlark hooks")
+			return ran
+		}
 		path, why := hookfile.Vet(r.Dir, when, h.Script)
+		if star && why == "" {
+			if cred, why = r.credential(); cred != nil {
+				env = withoutRoots(env)
+			}
+		}
 		if why != "" {
 			skip(why)
 			return ran
@@ -159,7 +173,7 @@ func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []s
 		timeout = defaultTimeout
 	}
 	r.sinks().Line(false, "\n[ pfB Hook ] %s %s (%s, timeout %ds)\n", when, label, h.Script, timeout)
-	status, skipped, e := r.exec(ctx, argv, env, time.Duration(min(timeout, math.MaxInt64/int64(time.Second)))*time.Second)
+	status, skipped, e := r.exec(ctx, job, argv, env, cred, time.Duration(min(timeout, math.MaxInt64/int64(time.Second)))*time.Second)
 	// decided before any line is written, so that a slow log never widens the window in which a cancel still counts
 	cut := status > 128 && (ctx.Err() != nil || r.SignalLag > 0 && cancelledWithin(ctx, r.SignalLag))
 	switch {
@@ -192,10 +206,29 @@ var cancelledWithin = func(ctx context.Context, lag time.Duration) bool {
 	}
 }
 
-// hookCommand runs the hook argv names: on the Outpost's link (#4303) as its hook job, argv being the fire point and the
-// hook's name; else the vetted file at argv's path, a .star one as a pfb-core child (starscript.Main), as the Outpost runs it.
-func hookCommand(argv []string) *exec.Cmd {
-	if process.Linked() {
+// credential is what a .star hook, and so all it starts, runs with: the runner's own (nil), unless the runner is root; then
+// r.User's, or why the hook does not run.
+func (r Runner) credential() (cred *syscall.Credential, why string) {
+	if os.Geteuid() != 0 {
+		return nil, ""
+	}
+	if r.User == "" {
+		return nil, "cannot run as root, and --hook-user names no other user"
+	}
+	cred, err := account.Credential(r.User)
+	if err != nil {
+		return nil, "cannot run as root, and not as --hook-user: " + err.Error()
+	}
+	return cred, ""
+}
+
+// hookCommand runs the hook argv names: as the Outpost's hook job (#4303), argv being the fire point and the hook's name; else
+// the vetted file at argv's path, a .star one as a pfb-core child (starscript.Main) with cred. A child that drops root gets a
+// session of its own, as a hook job does, so that it has no terminal of root's; any other stays in the process group of the
+// Update's worker. Either dies with the process that started it, which alone enforces its timeout, and its run() program then
+// ends through its own watchdog (process.Run).
+func hookCommand(job bool, argv []string, cred *syscall.Credential) *exec.Cmd {
+	if job {
 		return process.Command(process.JobPrefix+"hook", argv...)
 	}
 	path := argv[len(argv)-1]
@@ -205,6 +238,8 @@ func hookCommand(argv []string) *exec.Cmd {
 	self, err := os.Executable()
 	cmd := exec.Command(self, starscript.Arg, starscript.HookArg, path)
 	cmd.Err = err
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: cred != nil, Credential: cred}
+	process.DieWithParent(cmd.SysProcAttr)
 	return cmd
 }
 
@@ -220,17 +255,24 @@ func (r Runner) grace() time.Duration {
 // what a service the hook left running writes in between is included. status is the exit status: 128+n for signal n; as
 // timeout(1) reports a failure to start, 127 when the program does not exist and 126 when it exists but cannot be
 // started; and -1 when no output file can be made. skipped is why the Outpost did not run the hook, else "".
-func (r Runner) exec(ctx context.Context, argv, env []string, timeout time.Duration) (status int, skipped string, e end) {
+func (r Runner) exec(ctx context.Context, job bool, argv, env []string, cred *syscall.Credential, timeout time.Duration) (status int, skipped string, e end) {
 	ctx, cancel := context.WithTimeoutCause(ctx, timeout, errTimedOut)
 	defer cancel()
 	var out process.Outcome
 	captured := output.Capture("pfb-hook-output-", r.sinks(),
 		func(hook *os.File) {
 			start := func(argv []string) process.Outcome {
-				cmd := hookCommand(argv)
+				cmd := hookCommand(job, argv, cred)
 				cmd.Env, cmd.Stdout, cmd.Stderr = env, hook, hook
-				if !process.Linked() {
-					return process.RunSurvivor(ctx, cmd, r.grace())
+				if !job {
+					if r.Hold != nil {
+						cmd.ExtraFiles = []*os.File{r.Hold} // a .star hook's child alone gets here with one; it passes it to nothing
+					}
+					o := process.RunSurvivor(ctx, cmd, r.grace())
+					if strings.HasSuffix(argv[0], ".star") && cmd.Process == nil && ctx.Err() == nil { // not started: no process has said why
+						fmt.Fprintln(hook, o.CommandErr)
+					}
+					return o
 				}
 				report, w, err := os.Pipe()
 				if err != nil {
@@ -317,6 +359,19 @@ func environ(when string, c Context) []string {
 		env = append(env, "PFB_"+name+"="+vars[name])
 	}
 	return env
+}
+
+// withoutRoots is env, root's, for a hook that drops root: what a program needs to run and to reach the network (a proxy,
+// an own CA), and the PFB_* entries. Root's shell may have exported a secret, and its HOME is closed to the hook.
+func withoutRoots(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(name) {
+		case "PATH", "TZ", "LANG", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR":
+			return false
+		}
+		return !strings.HasPrefix(name, "LC_") && !strings.HasPrefix(name, "PFB_")
+	})
 }
 
 // blank is pfb_is_blank(): nothing but white space, separators, BOMs and NULs.

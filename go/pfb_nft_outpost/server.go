@@ -184,8 +184,8 @@ func watchHangUp(ctrl *net.UnixConn, cancel context.CancelFunc) {
 	cancel()
 }
 
-// refuse answers a request this Outpost does not serve, in the form its kind is answered in. A hook is skipped: an Outpost
-// holding only CAP_NET_ADMIN runs no administrator's script, and Core logs the skip.
+// refuse answers a request this Outpost does not serve, in the form its kind is answered in. A hook is skipped, and Core
+// logs why: an Outpost holding only CAP_NET_ADMIN runs no administrator's script, and a Starlark one runs in Core (#5107).
 func refuse(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 	defer ctrl.Close()
 	closeAll(files)
@@ -196,7 +196,7 @@ func refuse(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 	case localFeedJob:
 		_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 126, Err: "refused: the localfeed job runs only when the Outpost is started with --feed-local-dir"})
 	case "hook":
-		_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 126, Skipped: "hooks do not run on this platform"})
+		_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 126, Skipped: "is no Starlark (.star) hook, the only kind this platform runs"})
 	case link.Listeners, link.ListenersUp, link.ListenersDown:
 		_ = link.WriteBound(ctrl, link.Bound{Err: why}, nil)
 	case link.Platform:

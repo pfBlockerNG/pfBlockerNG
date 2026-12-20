@@ -36,10 +36,10 @@ The method names and shapes are transport-neutral (map #3813, accepted proposal)
 
 ### Outpost jobs
 
-On pfSense Core starts none of its package programs itself (issue #4303; the feed phase's rsync and list scripts are no jobs yet, and Core runs no `pfctl`: the CrowdSec bouncer reaches its pf tables through the Outpost's `tables` request, `go/internal/link/tables.go` and `go/pfb_outpost/tables.go`). Each program flag names one of the Outpost's jobs as
+On pfSense Core starts none of its package programs itself (issue #4303; the feed phase's rsync and list scripts and the [Starlark hooks](#starlark-hooks) are no jobs: Core starts them; and Core runs no `pfctl`: the CrowdSec bouncer reaches its pf tables through the Outpost's `tables` request, `go/internal/link/tables.go` and `go/pfb_outpost/tables.go`). Each program flag names one of the Outpost's jobs as
 `outpost:<job>`: `--settings-backend-cmd outpost:settings`, `--update-cmd outpost:apply`, `--maintenance-cmd
-outpost:maintenance`, `--metrics-cmd outpost:metrics` and `--counters-cmd outpost:counters`. A hook runs as the `hook` job,
-by its name.
+outpost:maintenance`, `--metrics-cmd outpost:metrics` and `--counters-cmd outpost:counters`. A shell or Python hook runs as the `hook`
+job, by its name; a Starlark one is no job (#5107): Core runs it itself ([Starlark hooks](#starlark-hooks)).
 
 - **The stand-in.** Where Core, an Update worker or the apply's holder would run the program, it runs `pfb-core --outpost-job <job>
   [data]`. The stand-in sends its own descriptors 0, 1, 2, 3... over a copy of the job link, and the job's name and data
@@ -58,7 +58,7 @@ by its name.
   `file://` feed through this job unless the file sits in one of Core's own folders (the country lists, a Blacklist
   provider's). The probe and the ingest read it under the feed's size ceiling and timeout, the probe for its digest alone: it
   keeps no body, so the ingest publishes what the file holds then; `CheckFeedURL` stops at its first
-  bytes. The Outpost alone judges the hook's file and its `#!` interpreter (#4452,
+  bytes. The Outpost alone judges the file and the `#!` interpreter of such a hook, and answers a `.star` one as skipped (#4452,
   `go/internal/hookfile`): a hook whose file it refuses gets exit 126 and the reason in the outcome's `skipped`, which the stand-in
   passes to the hook runner on the descriptor after the link and Core logs. The other jobs take no data. A request outside the table gets
   exit 126 and the reason on the stand-in's stderr.
@@ -97,8 +97,7 @@ the `set-counters` operation for the counters of pfBlockerNG's sets, the `kill-l
   the Outpost should accept only Core's user (the kernel's credential of the connection).
 
 Without the link a flag names the program itself: on other platforms, in tests, and for the lifecycle hooks PHP runs as root
-through `pfb-core --run-hooks` ("Hooks outside an Update"). An Update without the link runs no hook: the hook folder is the
-Outpost's (#4452).
+through `pfb-core --run-hooks` ("Hooks outside an Update"). An Update without the link runs no hook.
 
 #### Listeners
 
@@ -153,6 +152,23 @@ it binds no SPOA listener. It asks no Outpost for the platform document.
   gateway starts or restarts, the encrypted listeners refuse every handshake until Core has a certificate. When the file is empty or
   cannot be read while the gateway runs on, the previous certificate stays. Core logs the reason in each case. With `--jobs-fd` the
   Outpost binds, and the flag is ignored.
+
+### Starlark hooks
+
+A `.star` hook runs in Core on every platform, never on the Outpost and never as root (issue #5107).
+
+- **Where the files are.** In the folder `--hook-dir` names, which needs `--update-loop`. Core's user must be able to read the folder and the
+  files. Core checks each file as the Outpost checks the others (`go/internal/hookfile`): a regular file of a valid name, directly in the
+  folder. Without `--hook-dir` each `.star` hook is logged as skipped. On pfSense the folder is the one the Outpost uses.
+- **How it runs.** The Update's worker starts `pfb-core --star-script --hook PATH` as its own child, as Core's user and in the worker's
+  process group. A program that the hook starts with `run()` is the same user, and gets no descriptor of Core's but its own stdin, stdout
+  and stderr.
+- **How it ends.** At the hook's timeout, or when `--run-hooks` is told to stop, the child gets TERM, and KILL after 5 seconds. When the process that started it dies, for any
+  reason, the kernel KILLs the child (Linux and FreeBSD). That covers the Outpost going away, for which the worker kills its whole process
+  group. A stop of Core alone ends no hook, because the Update's worker runs on.
+- **What `run()` started** ends with the child: its process group gets TERM, and KILL 3 seconds later. A program that left the group with
+  `setsid()` lives on.
+- **A child that does not start** is logged with the reason and status 126 or 127.
 
 ## Methods
 
@@ -1776,7 +1792,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   `--update-loop` and `--log-dir`), `dbDir` (`--db-dir`, the package's database folder), `geoipShareDir` (`--geoip-dir`, the GeoIP
   share), `ccDir` (`--cc-dir`, its country folder; absent: `cc` in the share), `logDir` (`--log-dir`; absent: the loop's
   logs go to [Core's output](#logs-in-the-services-output)), `shareDir` (Core's share, the PSL and the SafeSearch lists Core ships: `share` beside the `bin` folder Core runs from, which no flag names, #4454), `asnTable`
-  (`--asn-table`), `zoneinfo` (`--zoneinfo`) and the user agent (`--user-agent`). Settings never go there. A path must be absolute, clean, valid UTF-8 and free of control characters; an empty
+  (`--asn-table`), `hookDir` (`--hook-dir`, the folder of the [Starlark hooks](#starlark-hooks)), `zoneinfo` (`--zoneinfo`) and the user agent (`--user-agent`). Settings never go there. A path must be absolute, clean, valid UTF-8 and free of control characters; an empty
   single path means none, an empty list item is refused. With the switch on, Core refuses to start (exit status 2, a line
   naming the flag) when a flag, `--settings-backend-cmd` among them, gives such a path. An Update whose loop holds one is
   refused at admission, before the schedule occurrence is committed or `update.log` is replaced, and the worker refuses a
@@ -1834,12 +1850,13 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   The last stage, after the settle, is Kill States (`killStates` of [`policy/ip`](#projection-policyip)): it asks the Outpost to end the
   connections of listed addresses, waits for at most two minutes under the Update lock, and fails no Update.
 - **Lock.** In loop mode the worker itself holds the Update lock, and no process it starts inherits it, with two exceptions on
-  purpose: the apply's holder (`--update-hold`) while the apply runs, and each hook's stand-in ("Outpost jobs"), which keeps it
-  until the hook's own process exits, so a worker killed during a hook admits no next Update while the hook still runs. The
-  stand-in gives the hook job no lock, so a service the hook leaves running never holds it; it passes TERM on to the hook, and
+  purpose: the apply's holder (`--update-hold`) while the apply runs, and each hook's process, the stand-in ("Outpost jobs") or the
+  child of a [Starlark hook](#starlark-hooks), which keeps it until the hook's own process exits, so a worker killed during a hook
+  admits no next Update while the hook still runs; a Starlark hook's child dies with the worker. The stand-in gives the hook job no lock, so a service the hook leaves running never holds it; it passes TERM on to the hook, and
   the hook dies with the stand-in. The worker's rsync dies with the
-  worker. Two departures stay: a killed worker's settings adapter call is left to finish, and a pre-script that its
-  watchdog is ending may outlive the lock for the watchdog's TERM grace (issue #4038, sub-slice 9j-2, #4226).
+  worker. Two departures stay: a killed worker's settings adapter call is left to finish, and a pre-script, or a program of a
+  Starlark hook's `run()`, that its watchdog is ending may outlive the lock for the watchdog's TERM grace (issue #4038,
+  sub-slice 9j-2, #4226).
 
 ### Update command, version 2
 
@@ -1993,10 +2010,10 @@ through `pfb_core_run_hooks()` since #3977 (this machine's binary, the context o
 package without the binary logs that once and runs no hook).
 
 ```text
-pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR) < context
+pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] (--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR) < context
 ```
 
-- **Flags.** The same flags the daemon takes, and `--hook-dir`, which the daemon refuses (#4452). The hook rows come from the [`hooks`](#projection-hooks) projection, read once
+- **Flags.** The same flags the daemon takes, `--hook-dir`, and `--hook-user`, which the daemon refuses. The hook rows come from the [`hooks`](#projection-hooks) projection, read once
   through the settings backend: the adapter program of `--settings-backend-cmd` or the platform's `--settings-file`, else `settings.json` in `--state-dir`. Only
   that projection is read: another projection holding a value Core refuses, or
   one Core does not know, does not stop the run, although the daemon refuses to start on it. A state directory without
@@ -2006,8 +2023,11 @@ pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --s
   is logged, no hook runs, and the status is 1.
   `--hook-dir` is the absolute folder the hook files are vetted in and run from. A `.sh` or `.py` hook runs through the
   interpreter its own `#!` line names; one whose `#!` names an absolute path to nothing is logged with that path and skipped
-  (#4322). A `.star` hook runs in a pfb-core child, `pfb-core --star-script --hook PATH`, which calls its `hook(ctx)` (#4365);
-  on the Outpost's link that child is the Outpost's hook job, as a shell hook is. Other daemon flags are accepted and ignored. It opens no socket, takes neither `core.lock` nor the Update lock, waits for neither, and publishes nothing.
+  (#4322). A `.star` hook runs in a pfb-core child, `pfb-core --star-script --hook PATH`, which calls its `hook(ctx)` (#4365).
+  When the one-shot runs as root, that child and all it starts run as the account `--hook-user` names, with its uid, its gid and no other
+  group, in a session of its own, and with only `PATH`, `TZ`, the locale, the proxy variables, `SSL_CERT_FILE`, `SSL_CERT_DIR` and the `PFB_*` entries of the environment
+  (#5107). No hook gets a descriptor the one-shot inherited. Without `--hook-user`, or with an account that does not exist or is root's, the hook is logged with the reason and skipped;
+  the other hooks run. Started by any other user, the one-shot runs the hook as that user and ignores `--hook-user`. Other daemon flags are accepted and ignored. It opens no socket, takes neither `core.lock` nor the Update lock, waits for neither, and publishes nothing.
 - **stdin.** Exactly one JSON object, with only these members, each optional:
 
   | Member | Type and values | Hook variable |
@@ -2420,10 +2440,10 @@ system without that user starts Core with no client.*
 | Binary | `/usr/local/pkg/pfblockerng/core/bin/pfb-core`, one per package, built for the package's architecture (issue #4322; static, `CGO_ENABLED=0`; built by `scripts/build-pfb-dns.py`) |
 | Outpost | `/usr/local/pkg/pfblockerng/core/bin/pfb-outpost` (issue #4303), built beside pfb-core. It owns the API socket and runs pfb-core as its child, `pfb-core --link-fd 3 --jobs-fd 4 <every Core flag>`, fd 4 being the link Core asks for the Outpost's jobs on ("Outpost jobs"). Each request goes to Core over a fresh socketpair, handed over the link (`go/internal/link`, a `SOCK_SEQPACKET` socketpair) with the caller's `getpeereid()` uid, which Core admits as it did the socket's. Core that exits is started again 5 s later; Core dies with the Outpost (the link's EOF). A call while Core is down gets no answer: the Outpost closes the connection, which `pfb_core_call()` reports as status 0, as it did a missing socket |
 | rc script | `/usr/local/etc/rc.d/pfb_core.sh`, written by `pfb_core_service()`; pfSense service `pfb_core`; it starts pfb-core with `--settings-backend-cmd`, `--update-cmd`, `--maintenance-cmd`, `--metrics-cmd`, `--counters-cmd`, `--zoneinfo /etc/localtime` (the host's zone, which the scheduler reads local time in), the Core Updater loop's folders below and the feed phase's flags below; pfB-DNS (issue #4303, #4448: `--dns-host`, and its files `--dns-stats-from /var/unbound` (the folder 4.0 kept the DNS statistics in, #4449) and `--dns-maxmind-db`; the Outpost gets `--unbound-conf /var/unbound/unbound.conf`, whose ACL it walks for the platform document), with which Core serves DNS from `/usr/local/etc/pfb_core/dnsbl.snapshot` on the sockets the Outpost binds ("Listeners"); what SPOA answers from is the `spoa` projection's (#4454), never a flag |
-| Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/core/store`, `--db-dir /var/db/pfblockerng/core` and `--db-from /var/db/pfblockerng` (Core moves there at start what 4.0 kept at the top), `--geoip-dir /usr/local/share/pfb_core/geoip`, `--cc-dir /usr/local/share/pfb_core/geoip/cc` and `--geoip-from /usr/local/share/GeoIP` (#4450: Core's GeoIP is in its own share, and at start it moves there the regular files it downloads and the country folder 4.0 kept in the shared one, never a link), `--log-dir /var/log/pfblockerng/core` and `--log-from /var/log/pfblockerng` (#4450: Core's logs are in its own folder, and at start it moves there the ones an earlier install kept in the package's), `--asn-table /usr/local/share/pfb_core/pfblockerng_asn.txt` and `--asn-table-seed /usr/local/www/pfblockerng/pfblockerng_asn.txt` (#4450: Core's ASN table is its own; Core without one starts it from the copy the package ships), each `escapeshellarg()`-quoted, then `--update-loop` and `--main-log /var/log/pfblockerng/core/pfblockerng.log` (#3977, #4450): an Update is the Core Updater's loop, which runs `--update-cmd` once, as the Outpost apply, and appends its lines to Core's main log too |
+| Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/core/store`, `--db-dir /var/db/pfblockerng/core` and `--db-from /var/db/pfblockerng` (Core moves there at start what 4.0 kept at the top), `--geoip-dir /usr/local/share/pfb_core/geoip`, `--cc-dir /usr/local/share/pfb_core/geoip/cc` and `--geoip-from /usr/local/share/GeoIP` (#4450: Core's GeoIP is in its own share, and at start it moves there the regular files it downloads and the country folder 4.0 kept in the shared one, never a link), `--log-dir /var/log/pfblockerng/core` and `--log-from /var/log/pfblockerng` (#4450: Core's logs are in its own folder, and at start it moves there the ones an earlier install kept in the package's), `--asn-table /usr/local/share/pfb_core/pfblockerng_asn.txt` and `--asn-table-seed /usr/local/www/pfblockerng/pfblockerng_asn.txt` (#4450: Core's ASN table is its own; Core without one starts it from the copy the package ships), `--hook-dir /usr/local/pkg/pfblockerng/hooks` (#5107), each `escapeshellarg()`-quoted, then `--update-loop` and `--main-log /var/log/pfblockerng/core/pfblockerng.log` (#3977, #4450): an Update is the Core Updater's loop, which runs `--update-cmd` once, as the Outpost apply, and appends its lines to Core's main log too |
 | Feed phase flags | The Outpost (not Core, #4454) gets `--feed-local-dir` once per folder a `file://` feed may sit directly in, from `pfb_feed_local_dirs()`: `/var/db/pfblockerng`, its `core` folder and that folder's `deny`, `permit`, `match`, `match/generated`, `native`, `original`, `dnsbl`, `dnsblorig`, `ET`, `ut1` and `shallalist` folders, `/usr/local/www`, `/usr/local/share/pfb_core/geoip`, `…/geoip/cc`, and the real path of the database folder (resolved when the script is generated, when it exists). Core gets `--rsync-bin /usr/local/bin/rsync` and `--user-agent` the cURL user agent of the package, `pfSense/pfBlockerNG cURL download agent-<unique id>`, as one quoted argument without the line break an id may end with. Each value is `escapeshellarg()`-quoted; Core refuses a relative path and a user agent with a control character as a usage error (exit status 2) |
 | Supervisor | `daemon(8) -r -R 5 -t pfb_core` running `pfb-outpost --socket … --core … --core-pidfile /var/run/pfb_core.pid --tls-pem /var/etc/pfb_dns/tls.pem --unbound-conf … --core-user _pfblockerng --core-state /usr/local/etc/pfb_core --core-folder /var/db/pfblockerng/core --core-folder /var/log/pfblockerng/core --core-folder /usr/local/share/pfb_core --feed-local-dir … -- <Core flags>` (the Outpost reads pfB-DNS's certificate and hands it to Core with the listeners), pidfiles `/var/run/pfb_core_daemon.pid` (supervisor), `/var/run/pfb_outpost.pid` (the Outpost) and `/var/run/pfb_core.pid` (pfb-core, written by the Outpost) |
-| Core's account | Issue #4229: pfb-core and every program it starts (the Update worker, the feed phase's list scripts and rsync) run as `_pfblockerng`, with its group alone; the Outpost, its jobs (but the `localfeed` reader, which runs as Core) and the lifecycle hooks stay root. The account is Core's by its name and its shape (comment `pfBlockerNG Core`, home `/nonexistent`, shell `/usr/sbin/nologin`, primary group `_pfblockerng`), whatever its ids, which the Outpost looks up by name at each start. rc start makes the account when it is missing (`pw groupadd`, `pw useradd … -d /nonexistent -s /usr/sbin/nologin -h -`), with uid and gid 753 when both are free (free in freebsd-ports' `UIDs`/`GIDs`, below `pw`'s ids from 1000 and pfSense's local users from 2000) and else with ids `pw` picks, and refuses to start, logging why (the record without its password hash), when an account of that name has another shape. Before each Core start the Outpost makes Core's folders (`--core-folder`, 0755, and `--core-state`, 0700) where missing, under folders of root's, and refuses a link, a non-folder, or one another account owns; a folder of a uid no account has (the account lost and made again with other ids) is taken as root's. While the state folder is still root's (the first start after the upgrade from 4.0, whose Core ran as root) the Outpost first runs `pfb-core --move-earlier <Core flags>` as root, which moves 4.0's data into Core's folders under Core's lock and exits, then hands every tree to the account without following a link and leaving its owner a hard-linked file with a name outside Core's folders, the state folder itself last (an interrupted hand-over is redone in full); once the state folder is the account's, a start hands over only the folders themselves. `/var/db/pfblockerng` and its settings snapshots stay root's |
+| Core's account | Issue #4229: pfb-core and every program it starts (the Update worker, the feed phase's list scripts and rsync) run as `_pfblockerng`, with its group alone; the Outpost, its jobs (but the `localfeed` reader, which runs as Core) and the lifecycle hooks but the Starlark ones (`--hook-user`, issue #5107) stay root. The account is Core's by its name and its shape (comment `pfBlockerNG Core`, home `/nonexistent`, shell `/usr/sbin/nologin`, primary group `_pfblockerng`), whatever its ids, which the Outpost looks up by name at each start. rc start makes the account when it is missing (`pw groupadd`, `pw useradd … -d /nonexistent -s /usr/sbin/nologin -h -`), with uid and gid 753 when both are free (free in freebsd-ports' `UIDs`/`GIDs`, below `pw`'s ids from 1000 and pfSense's local users from 2000) and else with ids `pw` picks, and refuses to start, logging why (the record without its password hash), when an account of that name has another shape. Before each Core start the Outpost makes Core's folders (`--core-folder`, 0755, and `--core-state`, 0700) where missing, under folders of root's, and refuses a link, a non-folder, or one another account owns; a folder of a uid no account has (the account lost and made again with other ids) is taken as root's. While the state folder is still root's (the first start after the upgrade from 4.0, whose Core ran as root) the Outpost first runs `pfb-core --move-earlier <Core flags>` as root, which moves 4.0's data into Core's folders under Core's lock and exits, then hands every tree to the account without following a link and leaving its owner a hard-linked file with a name outside Core's folders, the state folder itself last (an interrupted hand-over is redone in full); once the state folder is the account's, a start hands over only the folders themselves. `/var/db/pfblockerng` and its settings snapshots stay root's |
 | Log | `/var/log/pfblockerng/core.log` (the Outpost's and pfb-core's stderr, through `daemon -o`) |
 | Socket | `/var/run/pfb_core/api.sock`, the Outpost's: its directory 0700 and the socket 0600, root's |
 | State (`--state-dir`) | `/usr/local/etc/pfb_core` (0700, `_pfblockerng`'s): Core's data and its lock, never settings; with `--update-cmd` also `schedule_state.json`, `update.log` and `lists/`, a copy of each feed's last parsed lists; with pfB-DNS also `dnsbl.snapshot`; outside `/var`, so all of it survives a RAM-disk reboot without the RAM-disk archives |
