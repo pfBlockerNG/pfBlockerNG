@@ -12165,7 +12165,7 @@
   },
   {
    "id": "union_collapsed_off_v6",
-   "description": "v6 with the collapsed flag off: still sort -u (iprange is never used for v6).",
+   "description": "v6 with the collapsed flag off: aggregated, as with it on (#5130); these two rows are not the halves of one network.",
    "op": "union",
    "family": "v6",
    "input": {
@@ -12267,7 +12267,7 @@
     "aggregate": [
      "2001:db8::1",
      "2001:db8::2",
-     "::127.1.7.7"
+     "::7f01:707"
     ],
     "stats": [
      3,
@@ -13263,14 +13263,11 @@
     ],
     "rc": 0,
     "aggregate": [
-     "2001:db8:1::7",
-     "2001:db8:2::/48",
-     "2001:db8:3::9",
-     "2001:db8::1/32"
+     "2001:db8::/32"
     ],
     "stats": [
      4,
-     4
+     1
     ],
     "log": []
    }
@@ -13374,7 +13371,7 @@
      "2001:db8:1::7",
      "2001:db8:2::/48",
      "2001:db8:3::9",
-     "::1.2.3.4"
+     "::102:304"
     ],
     "stats": [
      4,
@@ -13443,7 +13440,6 @@
     ],
     "rc": 0,
     "aggregate": [
-     "0:0:0:0:0:0:0:1",
      "2001:db8:1::7",
      "2001:db8:2::/48",
      "2001:db8:3::9",
@@ -13451,7 +13447,7 @@
     ],
     "stats": [
      5,
-     5
+     4
     ],
     "log": []
    }
@@ -15529,8 +15525,7 @@
         ],
         "aggregate": [
          "2001:db8::1",
-         "2001:db8::2",
-         "2001:db8::3"
+         "2001:db8::2/127"
         ]
        }
       },
@@ -17165,12 +17160,12 @@
     ],
     "rc": 0,
     "aggregate": {
-     "count": 2000000,
-     "sha256": "2efb9fb7860613dd08e6bb5adafee3c7207f8480edab4604197467769e675a5a"
+     "count": 7,
+     "sha256": "d64e56a1c1c714ae615a3d494d762984af9bcb1a1bfa8d5cf0767c3781acfbbe"
     },
     "stats": [
      2000000,
-     2000000
+     7
     ],
     "log": []
    }
@@ -17962,7 +17957,7 @@
   },
   {
    "id": "pipe_agg_on_v6_feed_untouched",
-   "description": "CIDR Aggregation on, dedup and reputation off: only the IPv4 feed is preprocessed; the IPv6 feed's parsed text is its deny file.",
+   "description": "CIDR Aggregation on, dedup and reputation off: the IPv4 feed is preprocessed; the IPv6 feed has nothing to merge, so it keeps its rows (#5130).",
    "op": "pipeline",
    "family": "v4",
    "input": {

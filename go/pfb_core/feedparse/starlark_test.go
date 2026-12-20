@@ -91,6 +91,17 @@ def transform(text, family):
 		t.Fatalf("staged feed = %q, want the two halves joined and the host kept", got)
 	}
 
+	// Rows of both families are aggregated each as its own (issue #5130); an IPv6 row that is no network stays.
+	dir, norm, staged = starFixture(t, "2001:db8::2\n198.51.100.0/25\n2001:DB8::3/128\nfe80::1%em0\n198.51.100.128/25\n1.2.3.4:80\n", map[string]string{
+		"ip_pre_both.star": "def transform(text, family):\n    return cidr_aggregate(text.splitlines())\n",
+	})
+	if r, log := runStar(t, context.Background(), dir, "ip_pre_both.star", norm, staged, "_v6"); !r.OK {
+		t.Fatalf("run = %+v, log %q", r, log)
+	}
+	if got := readText(t, staged); got != "1.2.3.4\n198.51.100.0/24\n2001:db8::2/127\nfe80::1%em0\n" {
+		t.Fatalf("staged feed = %q, want both families merged", got)
+	}
+
 	// Two modules that load each other fail as a cycle instead of recursing.
 	dir, norm, staged = starFixture(t, "x\n", map[string]string{
 		"a.star": "load(\"b.star\", \"y\")\nx = 1\n", "b.star": "load(\"a.star\", \"x\")\ny = 1\n",

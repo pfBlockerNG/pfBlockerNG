@@ -7,6 +7,7 @@
 // are the caller's. Each function ports one verb or helper:
 //
 //	CIDRAggregate    the cidr_aggregate verb (exact union through iprange)
+//	Aggregate        CIDRAggregate, and Core's own aggregation of v6 (issue #5130); AggregateMixed takes rows of both
 //	Preprocess       pfb_ip_preprocess_args and the per-feed verb it names (_255, _agg, _rep)
 //	Recompute        the recompute verb (cross-feed dedup in member order, dMax, pMax)
 //	PMax             the pmax verb (legacy pMax over the deny folder)

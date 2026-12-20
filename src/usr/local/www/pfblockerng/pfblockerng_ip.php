@@ -413,7 +413,7 @@ $section->addInput(new Form_Checkbox(
 	pfb_cfg_toggle_read($pconfig['enable_agg'] ?? NULL) === PfbToggle::On,
 	'on'
 ))->setHelp('Default: <strong>Off</strong><br />'
-		. 'Merge contiguous IPv4 CIDRs into larger blocks. IPv6 entries are not CIDR-aggregated.');
+		. 'Merge adjacent and overlapping networks of each IPv4 and IPv6 list into fewer, larger ones that cover exactly the same addresses.');
 
 $section->addInput(new Form_Checkbox(
 	'suppression',
@@ -719,7 +719,7 @@ $section->addInput(new Form_Select(
 		. '<div class="infoblock"><ul>'
 		. '<li>Each alias contains the union of feeds with the matching <strong>List Action</strong> type.</li>'
 		. '<li><strong>Deny</strong> includes <strong>Deny Inbound</strong>, <strong>Deny Outbound</strong>, <strong>Deny Both</strong> and <strong>Alias Deny</strong>.</li>'
-		. '<li>IPv4 members may be CIDR-aggregated. IPv6 aliases are deduplicated unions, not CIDR-collapsed.</li>'
+		. '<li>Adjacent and overlapping networks are merged. With <strong>CIDR Aggregation</strong> on, IPv4 networks are only merged within each feed, not across feeds.</li>'
 		. '<li>No firewall rules are created. Use the aliases in your own rules or integrations such as HAProxy.</li>'
 		. '</ul><p>Each aggregate loads an additional firewall table; enable only the types you need.</p></div>')
   ->setAttribute('size', count($options_pfb_agg_types))

@@ -54,7 +54,7 @@ type Resolver func(name string, dirs []string) (string, bool)
 
 // Main is pfb-core Arg: a Request on stdin, or args HookArg PATH for the hook PATH's hook(ctx), with load() resolved in its
 // folder; the return value as JSON on stdout or in Output, print() and the error on stderr. No file,
-// network or process access: json, cidr_aggregate() (ipset.CIDRAggregate) and load(); a hook also gets hookBuiltins. Every
+// network or process access: json, cidr_aggregate() (ipset.AggregateMixed) and load(); a hook also gets hookBuiltins. Every
 // script runs under the child's memory ceiling (childMemoryLimit), reads at most maxInput of input,
 // and decodes JSON only up to maxJSONDepth, maxJSONContainers and maxJSONItems. 0 once answered, 1 otherwise.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, resolve Resolver) int {
@@ -288,7 +288,8 @@ func writeRows(path, call string, v starlark.Value) error {
 	return os.WriteFile(path, []byte(out.String()), 0o644)
 }
 
-// cidrAggregate is cidr_aggregate(rows): rows aggregated as iprange aggregates IPv4 (ipset.CIDRAggregate).
+// cidrAggregate is cidr_aggregate(rows): the IPv4 rows, then the IPv6 rows, each merged into the fewest networks
+// (ipset.AggregateMixed).
 func cidrAggregate(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var in starlark.Iterable
 	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 1, &in); err != nil {
@@ -306,7 +307,7 @@ func cidrAggregate(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple,
 		rows = append(rows, s)
 	}
 	var out []starlark.Value
-	for _, row := range ipset.CIDRAggregate(strings.Join(rows, "\n")) {
+	for _, row := range ipset.AggregateMixed(strings.Join(rows, "\n")) {
 		out = append(out, starlark.String(row))
 	}
 	return starlark.NewList(out), nil
