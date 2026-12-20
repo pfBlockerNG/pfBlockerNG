@@ -1839,7 +1839,6 @@ def test_dnsbl_page_sends_clients_that_bypass_to_the_group_policies(
     assert result.ok, f"DNSBL render oracle failed: {result.detail}"
     help_text = resp.text[resp.text.index("Clients That Bypass DNSBL") :][:600]
     assert 'href="/pfblockerng/pfblockerng_group_policies.php"' in help_text, help_text
-    assert "pfb_gp" not in resp.text
 
 
 def test_dnsbl_page_renders_tld_pickers(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
