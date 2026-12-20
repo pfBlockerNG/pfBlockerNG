@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"net"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/hookfile"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/localfeed"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/turn"
 )
 
@@ -63,7 +63,7 @@ func readLocalFeed(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: pfb-outpost "+readLocalFeedArg+" URL DIR...")
 		return 2
 	}
-	f, err := localFeeds{dirs: args[1:]}.open(args[0])
+	f, err := localfeed.Open(args[0], args[1:])
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -74,39 +74,6 @@ func readLocalFeed(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
-}
-
-// checkLeaf is os.Lstat; a test seam, to swap the leaf between the check and the open.
-var checkLeaf = os.Lstat
-
-// open opens the file a local feed's URL names, symlinks resolved, when it is a regular file directly in one of the folders;
-// the file opened is the file checked. Every refusal reads alike.
-func (f localFeeds) open(raw string) (*os.File, error) {
-	refused := fmt.Errorf("%s is not a regular file directly in a folder a local feed may sit in", raw)
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "file" || u.Host != "" && u.Host != "localhost" {
-		return nil, refused
-	}
-	real, err := filepath.EvalSymlinks(u.Path)
-	if err != nil {
-		return nil, refused
-	}
-	checked, err := checkLeaf(real) // before the open, which would wait on a FIFO
-	if err != nil || !checked.Mode().IsRegular() || !slices.ContainsFunc(f.dirs, func(d string) bool {
-		rd, err := filepath.EvalSymlinks(d)
-		return err == nil && filepath.Dir(real) == rd
-	}) {
-		return nil, refused
-	}
-	file, err := os.OpenFile(real, os.O_RDONLY|syscall.O_NONBLOCK, 0) // a FIFO swapped in since the check does not wait
-	if err != nil {
-		return nil, refused
-	}
-	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() || !os.SameFile(info, checked) { // a leaf swapped since the check
-		_ = file.Close()
-		return nil, refused
-	}
-	return file, nil
 }
 
 // lookup maps a request to its job in the package folder dir, with core Core's program and feeds what the localfeed job

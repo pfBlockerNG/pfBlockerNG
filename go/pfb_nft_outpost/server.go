@@ -56,6 +56,7 @@ type server struct {
 	watch   func(ctrl *net.UnixConn, cancel context.CancelFunc) // calls cancel once Core hangs up ctrl
 	ops     turn.Queue
 	core    string           // Core's API socket, which the apply job fetches the sets from; "": the apply job is refused
+	feeds   []string         // the folders a local feed may sit directly in; none: the localfeed job is refused
 	now     func() time.Time // the clock of the DNSBL statistics rows
 	applies turn.Queue       // apply jobs, one at a time; beside ops, so the CrowdSec bouncer's requests never wait on one
 	holes   turn.Queue       // iphole jobs, one at a time: a restore never runs before the punch it undoes
@@ -114,6 +115,8 @@ func (s *server) read(c *net.UnixConn) {
 			inTurn(&s.holes, func() { s.answerIPHole(j, ctrl, files) }, ctrl, files)
 		case j.Name == link.Tables:
 			inTurn(&s.ops, func() { s.answer(j, ctrl, files) }, ctrl, files)
+		case j.Name == localFeedJob && len(s.feeds) > 0:
+			go s.answerLocalFeed(j, ctrl, files)
 		default:
 			go refuse(j, ctrl, files)
 		}
@@ -189,6 +192,8 @@ func refuse(j link.Job, ctrl *net.UnixConn, files []*os.File) {
 	switch j.Name {
 	case applyJob:
 		_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 126, Err: "refused: the apply job runs only when the Outpost is started with --core-socket"})
+	case localFeedJob:
+		_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 126, Err: "refused: the localfeed job runs only when the Outpost is started with --feed-local-dir"})
 	case "hook":
 		_ = json.NewEncoder(ctrl).Encode(link.Outcome{Exit: 126, Skipped: "hooks do not run on this platform"})
 	case link.Listeners, link.ListenersUp, link.ListenersDown:

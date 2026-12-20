@@ -12,7 +12,7 @@ import (
 func TestTheNftOutpostLinksOnlyTheStandardLibraryXSysAndXXH3(t *testing.T) {
 	own := []string{boundary.OwnModule + "/pfb_nft_outpost", boundary.OwnModule + "/internal/link", boundary.OwnModule + "/internal/peercred",
 		boundary.OwnModule + "/internal/turn", boundary.OwnModule + "/internal/boundary",
-		boundary.OwnModule + "/internal/firewall", boundary.OwnModule + "/internal/eventsend",
+		boundary.OwnModule + "/internal/firewall", boundary.OwnModule + "/internal/eventsend", boundary.OwnModule + "/internal/localfeed",
 		boundary.OwnModule + "/pfb_core/update/apply"} // the apply contract's bounds, aliases and types: the standard library only
 	for goos, deps := range boundary.ListDeps(t, true) {
 		if !slices.Contains(deps, boundary.OwnModule+"\t"+boundary.OwnModule+"/pfb_nft_outpost") {
