@@ -44,6 +44,11 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	// issue #4450, #4519 M2: after each maintenance tick Core trims its logs, under the admission an Update takes
 	var gate *update.Gate
 	hold := func(fn func() error) error { return gate.Hold(fn) }
+	released := func() { // issue #4993: a recovery takes the operation lock outside the gate
+		if gate.Released != nil {
+			gate.Released()
+		}
+	}
 	logDir := ""
 	if loop != nil {
 		logDir = loop.LogDir
@@ -59,7 +64,7 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	zone := hostZone(zoneinfo, logf)
 	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
 		LogPath: logPath, Loc: time.Local, Zone: zone, Logf: logf, Maintenance: gateMaintenance(tick, lanes, logf),
-		ManifestMissing: manifestMissing(loop, st), FeedFailed: feedFailed(loop, st), Recorded: ended, Off: packageOff(st), ApplyOwed: applyOwed(stateDir, st, zone),
+		ManifestMissing: manifestMissing(loop, st), FeedFailed: feedFailed(loop, st), Recorded: ended, Released: released, Off: packageOff(st), ApplyOwed: applyOwed(stateDir, st, zone),
 		NoticeApply: applyDue(stateDir, st, zone, false)})
 	command := &update.Command{Path: path, Loop: loop}
 	gate = update.New(logPath, nil, sched.Done)

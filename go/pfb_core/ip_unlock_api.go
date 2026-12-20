@@ -94,7 +94,7 @@ type ipUnlockRequest struct {
 // then kept in the pending file, so a restart cannot lose a click, then carried out by one worker under the ledger's hold:
 // each new unlock is recorded in the ledger and stored in ip-holes, then punched by the Outpost in each table it lifts
 // (update.HoleTables); each dropped one is put back by the Outpost where the set still holds the address, and removed. A Set the
-// gate refuses while an Update or another holder has it is tried again when the gate is given back (Gate.Released) and, for a
+// gate refuses while an Update, a recovery or another holder has it is tried again when the gate is given back (Gate.Released) and, for a
 // worker an earlier Core left running, whose end this Core does not see, with the ledger's backoff; one the Outpost finds busy,
 // or that cannot reach it, with that backoff; one that fails otherwise, never.
 type ipHoles struct {

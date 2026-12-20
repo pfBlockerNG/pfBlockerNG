@@ -116,3 +116,39 @@ func awaitStack(t *testing.T, results <-chan error, release func(), what string,
 		runtime.Gosched()
 	}
 }
+
+// WHEN a recovery ends, whether it recorded the receipt, found it recorded or failed to record it THEN Released runs once, with
+// the lifetime lock given back: a writer the gate refused during the recovery is admitted on the try Released wakes (issue #4993).
+func TestARecoveryReportsTheLockReleasedOnceItIsFree(t *testing.T) {
+	for _, name := range []string{"recorded now", "recorded before", "not recorded"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, allEntries(), stateText(map[string]string{feedA: pending(occ10)}))
+			f.s.cfg.LogPath = filepath.Join(t.TempDir(), "update.log")
+			writeReceipt(t, f.s.cfg.LogPath, receipt(occ10))
+			switch name {
+			case "recorded before":
+				if err := f.s.Recover(); err != nil {
+					t.Fatal(err)
+				}
+			case "not recorded":
+				f.s.cfg.StatePath = filepath.Join(t.TempDir(), "missing", "state.json")
+			}
+			runs := 0
+			f.s.cfg.Released = func() {
+				runs++
+				lock, err := (&update.Command{}).Admit(f.s.cfg.LogPath)
+				if err != nil {
+					t.Errorf("the admission as Released runs = %v, want it free", err)
+					return
+				}
+				lock.Close()
+			}
+			if err := f.s.Recover(); (err != nil) != (name == "not recorded") {
+				t.Fatalf("Recover = %v", err)
+			}
+			if runs != 1 {
+				t.Errorf("Released ran %d times, want once", runs)
+			}
+		})
+	}
+}

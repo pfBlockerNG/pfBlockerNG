@@ -1662,7 +1662,7 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   covers it) is dropped without being put back. A Core that stops runs no further job and keeps the request for its next
   start.
 - The reply waits at most 3 s for the jobs, well within the page's own wait; past that it is `{"queued": true}` and Core
-  still carries the request out. While an Update or another holder of the Update gate (the log trim, `RemoveData`) has
+  still carries the request out. While an Update, the recording of its result or another holder of the Update gate (the log trim, `RemoveData`) has
   the gate, the reply is `{"queued": true}` and Core carries the request out as soon as the gate is given back; it is also
   retried with the ledger's backoff (5 s doubling to 1 min), for a worker an earlier Core left running, whose end this Core
   does not see. While another pass holds the feed-pass lock (job exit status 75) it is queued too, and retried with that

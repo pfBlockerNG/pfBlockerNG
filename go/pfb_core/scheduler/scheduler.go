@@ -62,6 +62,9 @@ type Config struct {
 	// the Update's end, and another recovery returns, only once it has returned (issue #4850). The recovery holds the receipt's lifetime
 	// lock meanwhile, so Recorded must neither recover nor start an Update. It runs again when the settling fails.
 	Recorded func()
+	// Released (may be nil) runs each time a recovery has given the receipt's lifetime lock back, whatever it found: a writer the
+	// Update gate refused meanwhile can try again (issue #4993). It must not recover.
+	Released func()
 	// ApplyOwed (may be nil: never) reports that an apply failed and none has succeeded since, or that a change waits for an
 	// apply (issue #4599), inside the apply window and with scheduled work on (issue #4598: Core owns apply retries). It is called without the scheduler's lock, as Model is.
 	ApplyOwed func() bool
@@ -331,6 +334,9 @@ func (s *Scheduler) admit(fn func() error) error {
 func (s *Scheduler) Recover() error {
 	if s.cfg.LogPath == "" {
 		return nil
+	}
+	if s.cfg.Released != nil {
+		defer s.cfg.Released()
 	}
 	s.recovering.Lock()
 	defer s.recovering.Unlock()
