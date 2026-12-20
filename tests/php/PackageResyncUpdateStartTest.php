@@ -268,14 +268,17 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$this->assertFileDoesNotExist($this->marker);
 	}
 
-	/** The one thing a boot's resync can change: lists it points at Core's .star scripts wait for the next Update, as pending. */
-	public function testTheResyncOfABootMarksTheListsItMovedPending(): void
+	/**
+	 * The one change a boot's resync can make: lists it points at Core's .star scripts. Their feeds run the new scripts in the
+	 * Update it starts, as outside a boot: an apply for a pending mark alone would not run a feed that is already fetched.
+	 */
+	public function testTheResyncOfABootStartsAnUpdateForTheListsItMoved(): void
 	{
 		$path = 'installedpackages/pfblockernglistsv4/config';
 		config_set_path($path, [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
 		$core = ['status' => 200, 'body' => ['scripts' => [['name' => 'ip_pre_AWS_EU.star', 'builtin' => TRUE]]], 'error' => NULL];
 		$this->whileRunning(function () use ($core): void {
-			$this->assertSame(['ListListScripts'], $this->runResyncCommand(NULL, [$core]));
+			$this->assertSame(['ListListScripts', 'StartUpdate'], $this->runResyncCommand(NULL, [$core, self::OK]));
 		});
 		$this->assertSame('ip_pre_AWS_EU.star', config_get_path("{$path}/0/script_pre"));
 		$this->assertFileExists($this->marker);
@@ -317,7 +320,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$resync = $m[1];
 		$this->assertStringContainsString("pfb_resync_update_start('pfb_core_call'", $resync);
 		$this->assertStringContainsString('pfb_pkg_operation()', $resync);
-		$this->assertMatchesRegularExpression('~if \(!\$pfb_install && pfb_resync_at_boot\(\)\) \{[^}]*pfb_outpost_boot\(\);~s', $resync,
+		$this->assertMatchesRegularExpression('~if \(!\$pfb_install && !\$pfb_lists_moved && pfb_resync_at_boot\(\)\) \{[^}]*pfb_outpost_boot\(\);~s', $resync,
 			'the boot branch runs only at boot');
 		$this->assertSame(1, substr_count($resync, 'pfb_outpost_boot('), 'the boot branch is the only Outpost work the resync runs itself');
 	}
