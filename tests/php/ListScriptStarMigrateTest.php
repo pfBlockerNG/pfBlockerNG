@@ -44,6 +44,7 @@ final class ListScriptStarMigrateTest extends TestCase
 				['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh'],
 				['aliasname' => 'custom', 'script_pre' => 'ip_pre_custom.sh'],	// still exists: kept
 				['aliasname' => 'gone', 'script_pre' => 'ip_pre_gone.sh'],	// the admin's, no retired AWS script: a shipped script of that name is another one: kept
+				['aliasname' => 'no_star', 'script_pre' => 'ip_pre_AWS_MINE.sh'],	// no .star script replaced it: kept
 				['aliasname' => 'none', 'script_pre' => ''],
 			],
 			self::V6 => [['aliasname' => 'aws_us', 'script_pre' => 'ip_pre_AWS_US.py']],	// no shipped .py was replaced: kept
@@ -53,7 +54,7 @@ final class ListScriptStarMigrateTest extends TestCase
 		$migrated = pfb_list_scripts_star_migrate($sections, $this->exists());
 
 		$this->assertNotNull($migrated);
-		$this->assertSame(['ip_pre_pfB_AWS_EU.star', 'ip_pre_custom.sh', 'ip_pre_gone.sh', ''], array_column($migrated[self::V4], 'script_pre'));
+		$this->assertSame(['ip_pre_pfB_AWS_EU.star', 'ip_pre_custom.sh', 'ip_pre_gone.sh', 'ip_pre_AWS_MINE.sh', ''], array_column($migrated[self::V4], 'script_pre'));
 		$this->assertSame('ip_pre_AWS_US.py', $migrated[self::V6][0]['script_pre']);
 		$this->assertSame('dnsbl_pre_AWS_EU.sh', $migrated[self::DNSBL][0]['script_pre']);
 		$this->assertSame('aws_eu', $migrated[self::V4][0]['aliasname'], 'the rest of the row is untouched');
