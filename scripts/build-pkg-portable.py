@@ -2507,13 +2507,11 @@ def main(argv: list[str]) -> int:
         return print_build_origins(args)
 
     try:
-        b = run_packaging_build(args) if from_packaging else run_build(args)
-    except BuildError as e:
-        sys.stderr.write(f"build-pkg-portable: {e}\n")
-        return 1
-
-    workdir = getattr(args, "_workdir", None)
-    try:
+        try:
+            b = run_packaging_build(args) if from_packaging else run_build(args)
+        except BuildError as e:
+            sys.stderr.write(f"build-pkg-portable: {e}\n")
+            return 1
         if args.dry_run:
             _print_plan(b)
             return 0
@@ -2566,6 +2564,7 @@ def main(argv: list[str]) -> int:
         print(out_path)
         return 0
     finally:
+        workdir = getattr(args, "_workdir", None)  # set once the build creates it, so a failed build has it too
         if workdir and not args.keep_work:
             shutil.rmtree(workdir, ignore_errors=True)
         elif workdir:
