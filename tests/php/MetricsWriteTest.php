@@ -633,6 +633,45 @@ final class MetricsWriteTest extends TestCase
 		$this->assertSame(2, $this->logCount($needle), 'after re-enable + write: expected 2 ceiling logs, actual ' . $this->logCount($needle) . ' markers ' . json_encode($markers));
 	}
 
+	// Scenario: the export is turned off before any metrics run. The run reads a detail table past the ceiling, logs
+	// once, and leaves the ceiling marker. Turning the export on and writing again must log that outage a second time.
+	public function testARunThatStartsAfterDisableLogsTheCeilingAgainAfterReEnable(): void
+	{
+		$dir = "{$this->root}/export";
+		mkdir($dir);
+		$this->enableExport($dir);
+		pfb_metrics_configure_cron(FALSE, $dir);
+		$this->resolverDetailRows(self::DETAIL_CEILING + 1);
+		$needle = "dns_metric_queries in {$GLOBALS['pfb']['dnsbl_resolver']} has more than " . self::DETAIL_CEILING . ' rows';
+		$marker = $GLOBALS['pfb']['metrics_detail_capped'] . '.dns_metric_queries';
+
+		pfb_metrics_write($dir);
+		$this->assertSame(1, $this->logCount($needle), 'the run that starts after disable: expected 1 ceiling log, actual ' . $this->logCount($needle));
+		$this->assertFileExists($marker, "expected the ceiling marker {$marker} written by that run");
+
+		pfb_metrics_configure_cron(TRUE, $dir);
+		$wrote = pfb_metrics_write($dir);
+		$this->assertSame(2, $this->logCount($needle), 'after turning the export on and writing again: expected 2 ceiling logs, actual ' . $this->logCount($needle) . ', write ' . var_export($wrote, TRUE));
+	}
+
+	// Scenario: the export is already on. Three more enables, with the detail table past the ceiling, still produce one ceiling log.
+	public function testThreeEnablesWhileTheExportIsAlreadyOnLogTheCeilingOnce(): void
+	{
+		$dir = "{$this->root}/export";
+		mkdir($dir);
+		$this->enableExport($dir);
+		$this->assertFileExists($this->sentinel());
+		$this->resolverDetailRows(self::DETAIL_CEILING + 1);
+		$needle = "dns_metric_queries in {$GLOBALS['pfb']['dnsbl_resolver']} has more than " . self::DETAIL_CEILING . ' rows';
+
+		$this->assertTrue(pfb_metrics_write($dir));
+		pfb_metrics_configure_cron(TRUE, $dir);
+		pfb_metrics_configure_cron(TRUE, $dir);
+		pfb_metrics_configure_cron(TRUE, $dir);
+		$this->assertTrue(pfb_metrics_write($dir));
+		$this->assertSame(1, $this->logCount($needle), 'three enables while the export is already on: expected 1 ceiling log in total, actual ' . $this->logCount($needle));
+	}
+
 	// Scenario: the once-only ceiling line tells the operator what empties the detail table.
 	public function testTheCeilingLogSaysClearingDnsblStatisticsEmptiesTheTable(): void
 	{
