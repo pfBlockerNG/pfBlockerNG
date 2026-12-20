@@ -32,8 +32,11 @@ LIST_SCRIPTS_PAGE = "/pfblockerng/pfblockerng_edit_list_scripts.php"
 
 
 def _probe_core() -> str:
-    """A name no other run uses, so a test never creates over, or deletes, a script it did not make."""
-    return f"pfb_uitest_list_{uuid.uuid4().hex[:8]}"
+    """A name no other run uses, so a test never creates over, or deletes, a script it did not make.
+
+    It must not start with pfb_: those names are kept for the scripts pfBlockerNG ships (issue #5137).
+    """
+    return f"uitest_list_{uuid.uuid4().hex[:8]}"
 
 
 def _settle(page: Page) -> None:
