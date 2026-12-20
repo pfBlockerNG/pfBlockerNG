@@ -968,7 +968,8 @@ Admin-VETTED `pre`/`post` **scripts** run once per Update. Core's runner drives 
 stages; issue #3977): it reads the enabled rows of the `settings/hooks` projection of
 `installedpackages/pfblockerng/config/0/hooks` (`{script, when, enabled, description, timeout}`) and runs each with its
 timeout, in list order. A Starlark hook runs in Core on every platform, as a child of the Update's worker and as Core's user, **never as
-root** (issue #5107): Core reads it in the folder `--hook-dir` names, so `pfb_hook_editor_mode()` writes it with mode 0644. On pfSense a
+root** (issue #5107): Core reads it in the folder `--hook-dir` names, so `pfb_hook_editor_permit()` writes it `root:_pfblockerng` with mode
+0640. On pfSense a
 shell or Python hook runs **as root** as the Outpost's `hook` job (issue #4303,
 `go/pfb_outpost/jobs.go`): Core sends only the fire point, the hook's name and its `PFB_*` environment, and the Outpost vets
 the file and its `#!` interpreter and runs it from its own fixed hook folder, or says why not, which Core logs (#4452). Outside an Update (the pre-deinstall and the `runhooks` test verb),

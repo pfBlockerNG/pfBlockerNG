@@ -61,10 +61,17 @@ function pfb_edit_hooks_controller(bool $allowed, callable $post, callable $get,
 	return pfb_edit_hooks_request((array) $post(), (array) $get(), $dir);
 }
 
-/** A hook script's file mode: Core reads a Starlark one as its own account (issue #5107); root alone runs the others. */
-function pfb_hook_editor_mode(string $script): int
+/**
+ * Give the file $path the permissions of the hook script $script: root alone reads and runs a shell or Python one; a Starlark one,
+ * which may hold a token, is also read by Core's group (issue #5107). Without that group it stays root's: the hook fails, and logs so.
+ */
+function pfb_hook_editor_permit(string $path, string $script, string $group = PFB_CORE_USER): bool
 {
-	return str_ends_with($script, '.star') ? 0644 : 0700;
+	if (!str_ends_with($script, '.star')) {
+		return @chmod($path, 0700);
+	}
+	@chgrp($path, $group);
+	return @chmod($path, 0640);
 }
 
 /** Shared Edit Hooks request path; returns state plus a PRG redirect when complete. */
@@ -98,7 +105,7 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 					$template = pfb_hook_editor_template($post_when, $post_lang);
 					$written = @fwrite($handle, $template);
 					@fclose($handle);
-					if ($written !== strlen($template) || !@chmod($path, pfb_hook_editor_mode($filename))) {
+					if ($written !== strlen($template) || !pfb_hook_editor_permit($path, $filename)) {
 						@unlink($path);
 						$state['errors'][] = gettext('Failed to write the hook script file -- check that the hook-script directory is writable.');
 					} else {
@@ -146,7 +153,7 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 				} else {
 					$tmp = @tempnam(dirname($path), '.pfbeh_');
 					$written = $tmp !== FALSE ? @file_put_contents($tmp, $post_content) : FALSE;
-					if ($tmp === FALSE || $written !== strlen($post_content) || !@chmod($tmp, pfb_hook_editor_mode($post_script)) || !@rename($tmp, $path)) {
+					if ($tmp === FALSE || $written !== strlen($post_content) || !pfb_hook_editor_permit($tmp, $post_script) || !@rename($tmp, $path)) {
 						if ($tmp !== FALSE) {
 							@unlink($tmp);
 						}

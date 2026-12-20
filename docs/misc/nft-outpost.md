@@ -97,8 +97,6 @@ Core runs the Starlark hooks itself, as its own user, at both fire points of an 
 - place the `.star` files in a folder that Core's user can read, and name it with `--hook-dir`;
 - list them in the `hooks` projection of the settings it gives Core, named `hook_pre_*.star` or `hook_post_*.star`.
 
-A `.sh` or `.py` hook in that projection is skipped with the reason above.
-
 ## Local feeds
 
 The `localfeed` job (issue #5092) serves Core a `file://` feed, as [the pfSense Outpost does](core-api-protocol.md#outpost-jobs):

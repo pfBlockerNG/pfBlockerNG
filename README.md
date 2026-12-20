@@ -195,7 +195,7 @@ the script on the Update page's **Edit Hooks** tab, or place it on the firewall
 in `/usr/local/pkg/pfblockerng/hooks/`, named `hook_pre_<name>.star` or
 `hook_post_<name>.star`, then enable it on the **Hooks** tab. A Starlark hook,
 and every program it starts, runs as the unprivileged `_pfblockerng` account,
-which must be able to read the file (mode `0644`); a shell or Python hook runs
+which must be able to read the file (`chgrp _pfblockerng` and `chmod 0640`); a shell or Python hook runs
 as root. Every hook has a timeout; a failing hook is logged and never aborts
 the update.
 

@@ -99,19 +99,6 @@ the `set-counters` operation for the counters of pfBlockerNG's sets, the `kill-l
 Without the link a flag names the program itself: on other platforms, in tests, and for the lifecycle hooks PHP runs as root
 through `pfb-core --run-hooks` ("Hooks outside an Update"). An Update without the link runs no hook.
 
-### Starlark hooks
-
-A `.star` hook runs in Core on every platform, never on the Outpost and never as root (issue #5107).
-
-- **Where the files are.** In the folder `--hook-dir` names, which needs `--update-loop`. Core's user must be able to read the folder and the
-  files. Core checks each file as the Outpost checks the others (`go/internal/hookfile`): a regular file of a valid name, directly in the
-  folder. Without `--hook-dir` each `.star` hook is logged as skipped. On pfSense the folder is the one the Outpost uses.
-- **How it runs.** The Update's worker starts `pfb-core --star-script --hook PATH` as its own child, in a session of its own and as Core's
-  user. A program that the hook starts with `run()` is the same user, and gets no descriptor of Core's but its own stdin, stdout and stderr.
-- **How it ends.** At the hook's timeout, or when the Update is cancelled, the child gets TERM, and KILL after 5 seconds. The program
-  `run()` is running ends with the child, its process group included. A program that left the group with `setsid()` lives on.
-- **The Update lock.** The child keeps it until it exits, so a worker killed during a hook admits no next Update while the hook still runs.
-
 #### Listeners
 
 On pfSense, and wherever Core starts with `--jobs-fd`, Core binds no listener of its own (issue #4303): the Outpost binds pfB-DNS's (plain DNS on its port and on 53, DoT, DoH, DoQ)
@@ -165,6 +152,18 @@ it binds no SPOA listener. It asks no Outpost for the platform document.
   gateway starts or restarts, the encrypted listeners refuse every handshake until Core has a certificate. When the file is empty or
   cannot be read while the gateway runs on, the previous certificate stays. Core logs the reason in each case. With `--jobs-fd` the
   Outpost binds, and the flag is ignored.
+
+### Starlark hooks
+
+A `.star` hook runs in Core on every platform, never on the Outpost and never as root (issue #5107).
+
+- **Where the files are.** In the folder `--hook-dir` names, which needs `--update-loop`. Core's user must be able to read the folder and the
+  files. Core checks each file as the Outpost checks the others (`go/internal/hookfile`): a regular file of a valid name, directly in the
+  folder. Without `--hook-dir` each `.star` hook is logged as skipped. On pfSense the folder is the one the Outpost uses.
+- **How it runs.** The Update's worker starts `pfb-core --star-script --hook PATH` as its own child, as Core's user and in the worker's
+  process group, which the worker kills as a whole when the Outpost goes. A program that the hook starts with `run()` is the same user, and gets no descriptor of Core's but its own stdin, stdout and stderr.
+- **How it ends.** At the hook's timeout, or when the Update is cancelled, the child gets TERM, and KILL after 5 seconds. The program
+  `run()` is running ends with the child, its process group included. A program that left the group with `setsid()` lives on.
 
 ## Methods
 
@@ -2020,7 +2019,8 @@ pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] (--settings-bac
   interpreter its own `#!` line names; one whose `#!` names an absolute path to nothing is logged with that path and skipped
   (#4322). A `.star` hook runs in a pfb-core child, `pfb-core --star-script --hook PATH`, which calls its `hook(ctx)` (#4365).
   When the one-shot runs as root, that child and all it starts run as the account `--hook-user` names, with its uid, its gid and no other
-  group (#5107). Without `--hook-user`, or with an account that does not exist or is root's, the hook is logged with the reason and skipped;
+  group, in a session of its own, and with only `PATH`, `TZ`, the locale, the proxy variables and the `PFB_*` entries of the environment
+  (#5107). No hook gets a descriptor the one-shot inherited besides stdout and stderr. Without `--hook-user`, or with an account that does not exist or is root's, the hook is logged with the reason and skipped;
   the other hooks run. Started by any other user, the one-shot runs the hook as that user and ignores `--hook-user`. Other daemon flags are accepted and ignored. It opens no socket, takes neither `core.lock` nor the Update lock, waits for neither, and publishes nothing.
 - **stdin.** Exactly one JSON object, with only these members, each optional:
 

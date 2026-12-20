@@ -31,7 +31,7 @@ func hookOutcome(t *testing.T, dir string, args ...string) (exit int, skipped, e
 func TestAHookTheOutpostDoesNotRunIsAnsweredWithWhy(t *testing.T) {
 	const ran = "#!/bin/sh\ntouch \"$RAN\"\n"
 	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": ran, "hooks/hook_pre_b.txt": ran, "hooks/hook_post_c.sh": ran,
-		"hooks/hook_pre_s.star": ran, "pfb-core": ran, "hooks/hook_pre_i.sh": "#!/nonexistent/python3 -u\n", "hooks/hook_pre_i.py": "#! /nonexistent/python3\n"})
+		"hooks/hook_pre_s.star": ran, "hooks/hook_pre_i.sh": "#!/nonexistent/python3 -u\n", "hooks/hook_pre_i.py": "#! /nonexistent/python3\n"})
 	t.Setenv("RAN", filepath.Join(dir, "ran"))
 	if err := os.Symlink(filepath.Join(dir, "pfb_core_settings.sh"), filepath.Join(dir, "hooks", "hook_pre_out.sh")); err != nil {
 		t.Fatal(err)

@@ -158,7 +158,9 @@ func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []s
 		}
 		path, why := hookfile.Vet(r.Dir, when, h.Script)
 		if star && why == "" {
-			cred, why = r.credential()
+			if cred, why = r.credential(); cred != nil {
+				env = withoutRoots(env)
+			}
 		}
 		if why != "" {
 			skip(why)
@@ -221,8 +223,9 @@ func (r Runner) credential() (cred *syscall.Credential, why string) {
 }
 
 // hookCommand runs the hook argv names: as the Outpost's hook job (#4303), argv being the fire point and the hook's name; else
-// the vetted file at argv's path, a .star one as a pfb-core child (starscript.Main) with cred, in a session of its own as a
-// hook job's, so that it has no terminal of root's.
+// the vetted file at argv's path, a .star one as a pfb-core child (starscript.Main) with cred. A child that drops root gets a
+// session of its own, as a hook job does, so that it has no terminal of root's; any other stays in the process group of the
+// Update's worker, which dies as a whole (update.runWorker).
 func hookCommand(job bool, argv []string, cred *syscall.Credential) *exec.Cmd {
 	if job {
 		return process.Command(process.JobPrefix+"hook", argv...)
@@ -234,7 +237,7 @@ func hookCommand(job bool, argv []string, cred *syscall.Credential) *exec.Cmd {
 	self, err := os.Executable()
 	cmd := exec.Command(self, starscript.Arg, starscript.HookArg, path)
 	cmd.Err = err
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Credential: cred}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: cred != nil, Credential: cred}
 	return cmd
 }
 
@@ -350,6 +353,19 @@ func environ(when string, c Context) []string {
 		env = append(env, "PFB_"+name+"="+vars[name])
 	}
 	return env
+}
+
+// withoutRoots is env, root's, for a hook that drops root: what a program needs to run and to reach the network, and the PFB_*
+// entries. Root's shell may have exported a secret, and its HOME is closed to the hook.
+func withoutRoots(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(name) {
+		case "PATH", "TZ", "LANG", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY":
+			return false
+		}
+		return !strings.HasPrefix(name, "LC_") && !strings.HasPrefix(name, "PFB_")
+	})
 }
 
 // blank is pfb_is_blank(): nothing but white space, separators, BOMs and NULs.

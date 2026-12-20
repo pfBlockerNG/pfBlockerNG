@@ -9,11 +9,11 @@ import (
 	"testing"
 )
 
-// Nobody is the user and group id AsUser's test runs with.
-const Nobody = 65534
+// nobody is the user and group id AsUser's test runs with.
+const nobody = 65534
 
 // AsUser, called first in a top-level test, returns false without root, and the test goes on. As root it runs that test alone
-// in a copy of the test binary that is Nobody's, fails t as it fails, and returns true: the caller returns.
+// in a copy of the test binary that is nobody's, fails t as it fails, and returns true: the caller returns.
 func AsUser(t *testing.T) bool {
 	t.Helper()
 	if os.Geteuid() != 0 {
@@ -32,9 +32,9 @@ func AsUser(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(binary, "-test.run=^"+t.Name()+"$", "-test.v")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: Nobody, Gid: Nobody, Groups: []uint32{Nobody}}}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: nobody, Gid: nobody, Groups: []uint32{nobody}}}
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Errorf("as uid %d: %v\n%s", Nobody, err, out)
+		t.Errorf("as uid %d: %v\n%s", nobody, err, out)
 	}
 	return true
 }

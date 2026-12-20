@@ -344,6 +344,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 				"(--settings-backend-cmd PATH | --settings-file PATH | --state-dir DIR)")
 			return 2
 		}
+		process.KeepDescriptors() // no hook gets a file that root's PHP or pkg has open (#5107)
 		if ownSignals {
 			// SIGPIPE noticed, not ignored: a closed console fails its writes instead of ending the run, and hooks keep
 			// the default action. TERM, and an interrupt or a hangup unless it came in ignored (nohup, a background job

@@ -66,7 +66,7 @@ final class StarlarkHookEditorTest extends TestCase
 		$this->assertStringContainsString('ctx["trigger"]', $template);
 		$this->assertStringNotContainsString('#!', $template, 'a Starlark hook runs in pfb-core, never through a #! line');
 		$this->assertStringNotContainsString('DEPRECATED', $template);
-		$this->assertSame(0644, fileperms($path) & 0777, 'Core reads it as its own account (issue #5107)');
+		$this->assertSame(0640, fileperms($path) & 0777, 'a hook may hold a token: root and Core alone read it (issue #5107)');
 
 		$state = pfb_edit_hooks_request(
 			['pfb_eh_save' => '1', 'pfb_eh_cur_when' => 'post', 'pfb_eh_cur_script' => 'hook_post_notify.star',
@@ -77,7 +77,40 @@ final class StarlarkHookEditorTest extends TestCase
 		$this->assertSame([], $state['errors']);
 		$this->assertSame("def hook(ctx):\n    print(ctx[\"when\"])\n", file_get_contents($path));
 		clearstatcache();
-		$this->assertSame(0644, fileperms($path) & 0777, 'Core reads it as its own account (issue #5107)');
+		$this->assertSame(0640, fileperms($path) & 0777, 'a hook may hold a token: root and Core alone read it (issue #5107)');
+	}
+
+	/**
+	 * Scenario: Core's account reads a Starlark hook through the file's group (issue #5107).
+	 * Given a new file of root's group,
+	 * When it gets a Starlark hook's permissions, then a shell hook's,
+	 * Then the first gives it to Core's group to read, and the second to its owner alone.
+	 */
+	public function testAStarlarkHookIsReadableByCoresGroupAlone(): void
+	{
+		$groups = array_values(array_diff(posix_geteuid() === 0 ? [65534] : posix_getgroups(), [posix_getegid()]));
+		if ($groups === []) {
+			$this->markTestSkipped('needs a second group to hand the file to');
+		}
+		$group = posix_getgrgid($groups[0])['name'];
+		$path = "{$this->dir}/hook_pre_x.star";
+		touch($path);
+		$this->assertTrue(pfb_hook_editor_permit($path, 'hook_pre_x.star', $group));
+		clearstatcache();
+		$this->assertSame([0640, $groups[0]], [fileperms($path) & 0777, filegroup($path)]);
+		$this->assertTrue(pfb_hook_editor_permit($path, 'hook_pre_x.sh', $group));
+		clearstatcache();
+		$this->assertSame(0700, fileperms($path) & 0777);
+	}
+
+	public function testTheEditorSaysWhichAccountAStarlarkHookRunsAs(): void
+	{
+		$template = pfb_hook_editor_template('pre', 'star');
+		$this->assertStringContainsString(PFB_CORE_USER, $template);
+		$this->assertDoesNotMatchRegularExpression('/\bas\s+(# )?root\b/', $template);
+		$warning = pfb_edit_hooks_warning()['message'];
+		$this->assertStringContainsString('shell and Python scripts run <strong>as root</strong>', $warning);
+		$this->assertStringContainsString('<code>' . PFB_CORE_USER . '</code>', $warning);
 	}
 
 	public function testTheStarlarkTemplateDocumentsTheHookContract(): void

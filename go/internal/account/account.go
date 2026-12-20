@@ -17,10 +17,14 @@ func Credential(name string) (*syscall.Credential, error) {
 	if err != nil {
 		return nil, err
 	}
-	uid, err1 := strconv.ParseUint(acct.Uid, 10, 32)
-	gid, err2 := strconv.ParseUint(acct.Gid, 10, 32)
+	return credential(name, acct.Uid, acct.Gid)
+}
+
+func credential(name, uidText, gidText string) (*syscall.Credential, error) {
+	uid, err1 := strconv.ParseUint(uidText, 10, 32)
+	gid, err2 := strconv.ParseUint(gidText, 10, 32)
 	if err := errors.Join(err1, err2); err != nil || uid == 0 || gid == 0 || uid > math.MaxInt32 || gid > math.MaxInt32 {
-		return nil, fmt.Errorf("the account %s (uid %s, gid %s) is not an unprivileged one", name, acct.Uid, acct.Gid)
+		return nil, fmt.Errorf("the account %s (uid %s, gid %s) is not an unprivileged one", name, uidText, gidText)
 	}
 	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{uint32(gid)}}, nil
 }

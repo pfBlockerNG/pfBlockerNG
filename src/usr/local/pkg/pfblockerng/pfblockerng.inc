@@ -3572,11 +3572,11 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	    'log-dir' => $pfb['corelogdir'], 'log-from' => $pfb['logdir'],
 	    // issue #4450: Core's ASN table is its own, started from the one the package ships
 	    'asn-table' => '/usr/local/share/pfb_core/pfblockerng_asn.txt',
-	    'asn-table-seed' => '/usr/local/www/pfblockerng/pfblockerng_asn.txt'] as $flag => $path) {
+	    'asn-table-seed' => '/usr/local/www/pfblockerng/pfblockerng_asn.txt',
+	    // issue #5107: Core runs the Starlark update hooks of an Update itself
+	    'hook-dir' => PFB_HOOK_SCRIPT_DIR] as $flag => $path) {
 		$loopFlags .= " --{$flag} " . escapeshellarg($path);
 	}
-	// issue #5107: Core runs the Starlark update hooks of an Update itself
-	$loopFlags .= ' --hook-dir ' . escapeshellarg(PFB_HOOK_SCRIPT_DIR);
 	$loopFlags .= ' --update-loop --main-log ' . escapeshellarg("{$pfb['corelogdir']}/pfblockerng.log");
 	$binary = escapeshellarg("{$coreDir}/bin/pfb-outpost");
 	$coreBinary = escapeshellarg("{$coreDir}/bin/pfb-core");

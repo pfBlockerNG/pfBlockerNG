@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
-	"syscall"
 
 	starjson "go.starlark.net/lib/json"
 	"go.starlark.net/starlark"
@@ -23,6 +22,7 @@ import (
 	"go.starlark.net/syntax"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 )
 
@@ -62,10 +62,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, resolve Reso
 	var req Request
 	var err error
 	if len(args) == 2 && args[0] == HookArg {
-		// what run() starts gets no descriptor but its own three: not the Update's lock, nor any that root's one-shot inherited (#5107)
-		for fd := 3; fd < 1024; fd++ {
-			syscall.CloseOnExec(fd)
-		}
+		process.KeepDescriptors() // the Update's lock among them (#5107)
 		req = Request{Script: args[1], Dirs: []string{filepath.Dir(args[1])}, Args: json.RawMessage("[]"), Call: "hook", Hook: true}
 	} else {
 		err = json.NewDecoder(stdin).Decode(&req)

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -42,7 +43,11 @@ func TestAStarlarkHookRunsInCoreAndOnlyTheOthersAreTheOutpostsJobs(t *testing.T)
 	cut := hooks.Runner{Dir: dir, Log: &log, Errors: &errs, Grace: time.Second}.Run(context.Background(), "pre",
 		pre("hook_pre_a.sh", "hook_pre_b.star", "hook_pre_c.py"), hooks.Context{Vars: map[string]string{"TRIGGER": "cron"}})
 	close(jobs)
-	if got, want := slices.Collect(chanSeq(jobs)), []string{"hook pre hook_pre_a.sh", "hook pre hook_pre_c.py"}; !slices.Equal(got, want) {
+	var got []string
+	for j := range jobs {
+		got = append(got, j)
+	}
+	if want := []string{"hook pre hook_pre_a.sh", "hook pre hook_pre_c.py"}; !slices.Equal(got, want) {
 		t.Errorf("the Outpost's jobs = %q, want %q", got, want)
 	}
 	const head = "\n[ pfB Hook ] pre "
@@ -51,16 +56,6 @@ func TestAStarlarkHookRunsInCoreAndOnlyTheOthersAreTheOutpostsJobs(t *testing.T)
 		head + "#2 (hook_pre_c.py, timeout 60s)\nby the outpost\n[ pfB Hook ] pre #2 completed\n"
 	if cut || log.String() != want || errs.Len() != 0 {
 		t.Errorf("cut %v, errors %q, log\n%q\nwant\n%q", cut, errs.String(), log.String(), want)
-	}
-}
-
-func chanSeq(c <-chan string) func(func(string) bool) {
-	return func(yield func(string) bool) {
-		for s := range c {
-			if !yield(s) {
-				return
-			}
-		}
 	}
 }
 
@@ -76,9 +71,6 @@ func awaitLine(t *testing.T, what string, f *os.File) {
 // Core judges a .star hook's file itself, as the Outpost does the others' (hookfile.Vet): one it does not run is skipped with
 // the reason, and so is every one while Core was given no folder, whatever its working directory holds.
 func TestAStarlarkHookCoreDoesNotRunIsSkippedWithItsReason(t *testing.T) {
-	if hookstest.AsUser(t) {
-		return
-	}
 	onLink(t, func(j link.Job, _ *net.UnixConn, _ []*os.File) link.Outcome {
 		t.Errorf("the Outpost got the job %s %q", j.Name, j.Args)
 		return link.Outcome{}
@@ -206,15 +198,72 @@ def hook(ctx):
 		t.Error("the lock is free while the hook runs")
 	}
 	release(t, goOn)
-	select {
-	case <-done:
-	case <-time.After(hang):
-		t.Fatal("STUCK: the run did not return")
-	}
+	finished(t, done)
 	if !free() {
 		t.Error("the lock is held after the hook ended")
 	}
 	if !strings.Contains(log.String(), `fds=""`) {
 		t.Errorf("log %q: a program of the hook got a descriptor", log.String())
+	}
+}
+
+// Scenario: the Outpost goes away during an Update, whose worker then kills its own process group (process.OnHangup in
+// update.runWorker), with a .star hook running. The hook and its program die with the worker, and the Update lock is free:
+// nobody is left to enforce the hook's timeout.
+func TestAStarlarkHookDiesWithItsWorkersGroup(t *testing.T) {
+	if hookstest.AsUser(t) {
+		return
+	}
+	const worker = "HOOKS_TEST_WORKER"
+	if dir := os.Getenv(worker); dir != "" {
+		lock, err := os.Open(filepath.Join(dir, "lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+			t.Fatal(err)
+		}
+		hooks.Runner{Dir: dir, Log: io.Discard, Grace: time.Second, Hold: lock}.Run(context.Background(), "pre", pre("hook_pre_t.star"), hooks.Context{})
+		return
+	}
+	dir := t.TempDir()
+	held, started := fifo(t, filepath.Join(dir, "held")), fifo(t, filepath.Join(dir, "started"))
+	writeFile(t, filepath.Join(dir, "lock"), "", 0o644)
+	writeFile(t, filepath.Join(dir, "hook_pre_t.star"), fmt.Sprintf(`
+def hook(ctx):
+    run(["/bin/sh", "-c", "exec 3> %[1]s/held; echo go > %[1]s/started; exec sleep 120"], timeout = 120)
+`, dir), 0o644)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(self, "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), worker+"="+dir)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // as the Update's worker
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	awaitLine(t, "the program to start", started)
+	reader, err := os.OpenFile(held.Name(), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	_ = held.Close() // the program alone holds its writing end now
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	_ = reader.SetReadDeadline(time.Now().Add(hang))
+	if _, err := io.ReadAll(reader); err != nil {
+		t.Errorf("the program outlives the worker: %v", err)
+	}
+	lock, err := os.Open(filepath.Join(dir, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Errorf("the Update lock after the worker's death: %v", err)
 	}
 }

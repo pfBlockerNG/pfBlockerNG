@@ -31,7 +31,6 @@ func TestAnUpdateRunsItsStarlarkHooksWhereTheOutpostRunsNone(t *testing.T) {
 		jobs = append(jobs, strings.Join(j.Args, " "))
 		return link.Outcome{Exit: 126, Skipped: none}
 	}, nil))
-	fx.settings["hooks"] = map[string]any{"rows": []any{}}
 	var rows []any
 	for _, when := range []string{"pre", "post"} {
 		touch(t, filepath.Join(fx.hooks, "hook_"+when+"_s.star"),
@@ -40,7 +39,7 @@ func TestAnUpdateRunsItsStarlarkHooksWhereTheOutpostRunsNone(t *testing.T) {
 			rows = append(rows, map[string]any{"id": strconv.Itoa(len(rows)), "when": when, "script": "hook_" + when + "_s." + ext, "enabled": true})
 		}
 	}
-	fx.settings["hooks"]["rows"] = rows
+	fx.settings["hooks"] = map[string]any{"rows": rows}
 	fx.reply(t)
 	loop := fx.loop()
 	loop.HookDir = fx.hooks

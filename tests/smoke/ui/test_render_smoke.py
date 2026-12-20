@@ -556,6 +556,7 @@ def test_hooks_says_which_account_each_kind_of_hook_runs_as(webui: WebUI) -> Non
     assert "A shell or Python script runs <strong>as root</strong>" in body, (
         "the warning does not say what runs as root"
     )
+    assert "Run as root" not in body, "the row's label still says every hook runs as root"
     assert "runs as the <code>_pfblockerng</code> account" in body, (
         "the warning does not name a Starlark hook's account"
     )

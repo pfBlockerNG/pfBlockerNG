@@ -9367,9 +9367,9 @@ function pfb_hook_editor_template(string $when, string $lang): string {
 
 /** Template for a new Starlark hook (issue #4365): hook(ctx), its context and builtins, as starscript.Context gives them. */
 function pfb_hook_editor_star_template(string $when_label): string {
-	return "# pfBlockerNG update hook, created as a '{$when_label}' hook. pfBlockerNG Core runs hook(ctx) as\n" .
-		"# root during the update pass. A failure (fail(), an error) or a timeout is logged and the\n" .
-		"# update continues. At its timeout the hook is stopped (SIGTERM, then SIGKILL).\n" .
+	return "# pfBlockerNG update hook, created as a '{$when_label}' hook. pfBlockerNG Core runs hook(ctx)\n" .
+		"# during the update pass, as the unprivileged account " . PFB_CORE_USER . ", and so every program run()\n" .
+		"# starts. A failure (fail(), an error) or a timeout is logged and the update continues. At its timeout the hook is stopped (SIGTERM, then SIGKILL).\n" .
 		"#\n" .
 		"# ctx on every hook:\n" .
 		"#   ctx[\"when\"]                 \"pre\" or \"post\"\n" .
@@ -9441,7 +9441,7 @@ function pfb_edit_hooks_warning(): array
 	return [
 		'style' => 'danger',
 		'title' => gettext('Advanced Users Only'),
-		'message' => gettext('The capabilities offered here can be dangerous. No support is available. Scripts selected and enabled on <strong>Hooks</strong> run <strong>as root</strong> during updates. Saving a script here does not enable it. Edit only scripts you trust.'),
+		'message' => gettext('The capabilities offered here can be dangerous. No support is available. Of the scripts selected and enabled on <strong>Hooks</strong>, shell and Python scripts run <strong>as root</strong> during updates, and Starlark ones as the <code>_pfblockerng</code> account. Saving a script here does not enable it. Edit only scripts you trust.'),
 	];
 }
 
