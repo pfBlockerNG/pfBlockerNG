@@ -20,12 +20,13 @@ var (
 	openingTagRE = regexp.MustCompile(`\A<([A-Za-z][\w:.-]*)[\s/>]`)
 )
 
-// htmlOpenings are the tags that open a web page written without <html>. <pre>, <br> and tags within a line are not among them: a
-// list may stand below one.
+// htmlOpenings are the tags that open a web page written without <html>. <pre>, <br> and tags like <b> are not among them: a list
+// may stand below one.
 var htmlOpenings = map[string]bool{
 	"html": true, "head": true, "title": true, "meta": true, "link": true, "base": true, "style": true, "script": true,
 	"noscript": true, "body": true, "header": true, "nav": true, "main": true, "section": true, "article": true, "div": true,
-	"table": true, "form": true, "center": true, "iframe": true, "h1": true, "h2": true, "h3": true, "p": true,
+	"table": true, "form": true, "center": true, "iframe": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true,
+	"h6": true, "p": true, "ul": true, "a": true, "span": true,
 }
 
 // NotPlainText names what the feed at path is when Core has no reader for it: "a web page", "an XML document" or "a JSON document"
