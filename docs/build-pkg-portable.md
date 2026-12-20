@@ -455,8 +455,9 @@ repository a tuple fetches: whoever reviews the ports PR confirms that every `GH
 
 ### Regenerating GH_TUPLE, GL_TUPLE and modules.txt
 
-Do this whenever `go.mod` or `go.sum` changes on a release line, and when a line is cut from `devel`.
-On `release/4.0` the module is `go/pfb_dns_gateway`, not `go`:
+Do this whenever the `vendor/modules.txt` of a release line changes (a new version in `go.mod`, or an import of
+another package), and when a line is cut from `devel`. On `release/4.0`, read `go/pfb_dns_gateway` for `go` in
+every step:
 
 1. `cd go`
 2. `go mod vendor -o "$VENDOR"` (any empty directory)
@@ -464,12 +465,12 @@ On `release/4.0` the module is `go/pfb_dns_gateway`, not `go`:
    each subdirectory with `../go/` (`vendor/<path>` becomes `../go/vendor/<path>`).
 4. `cp "$VENDOR/modules.txt" <port>/files/modules.txt`
 5. Re-pin the changed tuples in its `distinfo` (`make makesum`, or the `SHA256` and `SIZE` of each
-   tarball fetched from its `GH_TUPLE` URL).
+   tarball fetched from its `GH_TUPLE` or `GL_TUPLE` URL).
 
 ### Paired-PR rule
 
-On a release line, a change to `go.mod` or `go.sum` needs a paired FreeBSD-ports PR that updates
-`GH_TUPLE` and `files/modules.txt` of the edge recipe. Until both repositories agree the builder
+On a release line, a change to `vendor/modules.txt` needs a paired FreeBSD-ports PR that updates
+`GH_TUPLE`, `GL_TUPLE`, `distinfo` and `files/modules.txt` of the edge recipe. Until both repositories agree the builder
 fails closed. `devel` needs none: the nightly package builds from `packaging/` and reads no recipe
 (#4322).
 `release-published.yml` bumps only `PORTVERSION` (and re-pins the edge port's own tarball in its
