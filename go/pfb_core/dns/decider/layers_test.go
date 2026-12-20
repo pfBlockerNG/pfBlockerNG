@@ -661,8 +661,8 @@ func TestNoAlertWhileDNSBLIsOff(t *testing.T) {
 		t.Fatal(text, err)
 	}
 	asks(t, f, kid, name, RR_TYPE_A)
-	if n := alerts(); n != 1 {
-		t.Errorf("%d alerts once it is on again, want 1", n)
+	if n := alerts(); n != 1 || !strings.Contains(strings.Join(b.rows, "\n"), ",Homoglyph_Alert,") || !strings.HasSuffix(b.rows[len(b.rows)-2], ",p.kid") {
+		t.Errorf("%d alerts once it is on again, want 1 that names the policy: %q", n, b.rows)
 	}
 }
 
@@ -748,5 +748,44 @@ func TestTheStepsOfAnEvaluation(t *testing.T) {
 	}
 	if len(m.decisionDB.items) == 0 || len(b.rows) == 0 || len(m.regexRuntime.warned) == 0 {
 		t.Error("the queries left nothing behind, so this test shows nothing")
+	}
+}
+
+// DS and DNSKEY of a name go where its address goes: a policy that permits the name permits them, and one that turned TOP1M off has them
+// asked of Unbound where only an exact entry that TOP1M had spared blocks the name (issue #4606).
+func TestDSFollowsTheNamesVerdict(t *testing.T) {
+	b := baseline("||perm.example^")
+	spared := feedOf("Spared", "popular.example")
+	spared.Top1m = true
+	b.set.Feeds = append(b.set.Feeds, spared)
+	b.set.Top1mEnabled, b.set.Top1m = true, []string{"popular.example"}
+	b.with(kid, layer("p.kid", []string{"perm.example"}, func(l *Layer) { l.Set.Whitelist, l.Off = []string{"perm.example"}, FeatureTop1m }))
+	f := b.open(t)
+	for _, name := range []string{"perm.example", "popular.example"} {
+		for _, qtype := range []uint16{RR_TYPE_DS, RR_TYPE_DNSKEY} {
+			b.rows = nil
+			asks(t, f, kid, name, qtype)
+			if len(b.rows) != 1 || !strings.HasPrefix(b.rows[0], "DNS-reply") {
+				t.Errorf("type %d of %s: %q, want Unbound's answer", qtype, name, b.rows)
+			}
+		}
+	}
+	for name, want := range map[string]string{"perm.example": real, "popular.example": "block"} { // before-state: the names themselves
+		if got := asks(t, f, kid, name, RR_TYPE_A); got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
+	}
+}
+
+// TOP1M turned off brings back the blocks it spared, also where it had spared every exact entry there is.
+func TestTOP1MOffWhereItSparedEverything(t *testing.T) {
+	b := baseline("popular.example")
+	b.set.Feeds[0].Top1m, b.set.Top1mEnabled, b.set.Top1m = true, true, []string{"popular.example"}
+	f := b.with(kid, layer("p.kid", nil, func(l *Layer) { l.Off = FeatureTop1m })).open(t)
+	if got := asks(t, f, other, "popular.example", RR_TYPE_A); got != real {
+		t.Errorf("with TOP1M: %s", got)
+	}
+	if got := asks(t, f, kid, "popular.example", RR_TYPE_A); got != "block" {
+		t.Errorf("without it: %s, want block", got)
 	}
 }

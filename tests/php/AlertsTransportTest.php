@@ -123,6 +123,22 @@ final class AlertsTransportTest extends TestCase
 		}
 	}
 
+	/** Issue #1617: Baseline's whitelist does nothing for what a policy blocked. The row offers the temporary Unlock, which does, and no whitelist action. */
+	public function testARowThatAPolicyBlockedOffersTheUnlockAlone(): void
+	{
+		$GLOBALS['config'] = [];
+		$blocked = [...$this->row(false), 'UDP', '192.0.2.53', 'LAN'];
+		foreach (['listed' => ['a,"b.test' => 'a,"b.test'], 'not listed' => []] as $what => $whitelist) {
+			$GLOBALS['clists']['dnsblwhitelist']['data'] = $whitelist;
+			foreach (['Reports', 'Unified'] as $mode) {
+				$this->assertStringContainsString('id="DNSBLWT|', $this->render(false, $mode, $blocked), "before-state: Baseline's row, {$what}");
+				$html = $this->render(false, $mode, [...$blocked, 'p1']);
+				$this->assertStringNotContainsString('id="DNSBLWT|', $html, $what);
+				$this->assertStringContainsString('id="DNSBL_ULCK|', $html, $what);
+			}
+		}
+	}
+
 	public function testReceivingEndpointsPreserveEventSnapshotAndAnswerAcrossReportsAndFilters(): void
 	{
 		foreach ([false, true] as $reply) {

@@ -279,8 +279,7 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 			o.base.dnsblUnbuilt = "No DNSBL snapshot -- DNSBL not loaded: " + lerr.Error()
 			logInfo("[pfBlockerNG]: " + o.base.dnsblUnbuilt)
 		}
-		if len(o.base.dataDB) > 0 || len(o.base.zoneDB) > 0 || o.base.regexDB.len() > 0 || o.base.allowRegexDB.len() > 0 ||
-			o.base.userRegexDB.len() > 0 || o.base.userAllowRegexDB.len() > 0 {
+		if o.base.hasRules() {
 			pfb.pythonBlacklist = true
 		}
 		// Validate the SQLite3 database connections. A false validate (issue #900) is the corrupt or broken database:
@@ -393,6 +392,11 @@ func (s *snapshot) useSettings(set *pfbSettings) {
 	s.pslAllowPrivate = set.pslAllowPrivate
 	s.pslFeedPrivatePolicy = set.pslFeedPrivatePolicy
 	s.pslFeedIcannPolicy = set.pslFeedIcannPolicy
+}
+
+// hasRules is whether the snapshot can decide a name. An exact entry that TOP1M spared counts: it blocks where a policy turned TOP1M off.
+func (s *snapshot) hasRules() bool {
+	return len(s.dataDB)+len(s.zoneDB)+len(s.top1mSpared)+s.regexDB.len()+s.allowRegexDB.len()+s.userRegexDB.len()+s.userAllowRegexDB.len() > 0
 }
 
 // blocking has DNSBL block, or not.
@@ -736,8 +740,7 @@ func (m *pfbUnbound) rebuildAndSwap(buildSnapshot func() (*snapshot, error)) boo
 		}
 	}
 	settings := *base
-	if len(next.dataDB) > 0 || len(next.zoneDB) > 0 || next.regexDB.len() > 0 || next.allowRegexDB.len() > 0 ||
-		next.userRegexDB.len() > 0 || next.userAllowRegexDB.len() > 0 {
+	if next.hasRules() {
 		settings.pythonBlacklist = true
 	}
 	next.settings = &settings
@@ -1147,9 +1150,11 @@ func (m *pfbUnbound) evaluateNames(q *layerQuery, l *queryLayer, v *layerVerdict
 	cfg := q.config(m, l)
 	// Not evaluated, nor the CNAMES of its answer: an 'in-addr.arpa' name, and DS or DNSKEY of a name only an exact-match entry
 	// lists: those go to Unbound (issue #4606).
-	if strings.HasSuffix(qNameOriginal, ".in-addr.arpa") ||
-		(q.qType == RR_TYPE_DS || q.qType == RR_TYPE_DNSKEY) && onlyExactEntryBlocks(qNameOriginal, getTld(qstate), snap, cfg) {
+	if strings.HasSuffix(qNameOriginal, ".in-addr.arpa") {
 		return ""
+	}
+	if (q.qType == RR_TYPE_DS || q.qType == RR_TYPE_DNSKEY) && onlyExactEntryBlocks(qNameOriginal, getTld(qstate), snap, cfg) {
+		return evaluateDomain(qNameOriginal, qNameOriginal, getTld(qstate), false, cfg, snap.containers()).permit
 	}
 	// Create list of Domain/CNAMES to be evaluated
 	validate := []string{qNameOriginal}
