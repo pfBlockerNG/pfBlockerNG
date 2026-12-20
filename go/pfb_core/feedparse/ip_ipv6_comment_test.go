@@ -2,6 +2,7 @@ package feedparse
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -15,6 +16,7 @@ func TestParseIPLineIPv6CommentIsNoPartOfTheAddress(t *testing.T) {
 	}{
 		{"2606:4700::1", []string{"2606:4700::1"}},
 		{"2606:4700::a", []string{"2606:4700::a"}},
+		{"2606:4700::1e1", []string{"2606:4700::1e1"}},
 		{"2606:4700::1111", []string{"2606:4700::1111"}},
 		{"2606:4700:0:0:0:0:0:12", []string{"2606:4700::12"}},
 		{"2606:4700::", []string{"2606:4700::"}},
@@ -24,17 +26,19 @@ func TestParseIPLineIPv6CommentIsNoPartOfTheAddress(t *testing.T) {
 		{"2606:4700::8-2606:4700::f", []string{"2606:4700::8/125"}},
 		{"2606:4700::1 - 2606:4700::3", []string{"2606:4700::1/128", "2606:4700::2/127"}},
 		{"2606:4700::8\t-\f2606:4700::f", []string{"2606:4700::8/125"}},
+		{"2606:4700::8\u00a0-\u00a02606:4700::f", []string{"2606:4700::8/125"}},
 		// Dropped with and without a comment: loopback and an IPv4-mapped address.
 		{"::1", nil},
 		{"::ffff:1.2.3.4", nil},
 	} {
 		want := ParseIPLine(tc.text+"\n", cfg)
-		if !reflect.DeepEqual(want.Entries, tc.entries) {
+		if !reflect.DeepEqual(nilToEmpty(want.Entries), nilToEmpty(tc.entries)) {
 			t.Errorf("%q: got entries %q, want %q", tc.text, want.Entries, tc.entries)
 		}
-		for _, blank := range []string{"", " ", "\t", "  ", " \t ", "\r", "\f", "\v", " \f\v\r", "              "} {
+		for _, blank := range []string{"", " ", "\t", "  ", " \t ", "\r", "\f", "\v", " \f\v\r", "              ", "\u00a0", " \u2003"} {
 			for _, comment := range []string{"", "#", "# note", "# was 2606:4700::b", "# foo-bar", "; note", "; foo-bar", "// note", "// foo-bar"} {
-				if blank == "" && comment != "" && comment[0] == '/' {
+				// '/32//' is no network to the extraction (it gives the host on devel too), so a prefix is not compared without a blank.
+				if blank == "" && (comment == "" || comment[0] == '/' && strings.Contains(tc.text, "/")) {
 					continue
 				}
 				line := tc.text + blank + comment + "\n"
@@ -57,6 +61,7 @@ func TestParseIPLineIPv6Hyphen(t *testing.T) {
 	}{
 		{"2606:4700::1 foo-bar", []string{"2606:4700::1"}, []string{"2606:4700::1"}},
 		{"2606:4700::1 - example", []string{"2606:4700::1"}, []string{"2606:4700::1"}},
+		{"2606:4700::8\u00a0-2606:4700::f ; note", []string{"2606:4700::8/125"}, []string{"2606:4700::8/125"}},
 		{"2606:4700::1-2606:4700::x", []string{"2606:4700::1"}, []string{"2606:4700::1"}},
 		{"2606:4700::1-2606:4700::3 // 2606:4700::8-2606:4700::f", []string{"2606:4700::1/128", "2606:4700::2/127"}, []string{"2606:4700::1/128", "2606:4700::2/127"}},
 		{"2606:4700::1-2606:4700::3 ; 2606:4700::c", []string{"2606:4700::1/128", "2606:4700::2/127"}, []string{"2606:4700::1/128", "2606:4700::2/127"}},

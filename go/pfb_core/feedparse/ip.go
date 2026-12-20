@@ -51,8 +51,6 @@ type ipParsed struct {
 	messages   []string
 }
 
-const asciiBlanks = " \t\n\v\f\r"
-
 var iblockRe = regexp.MustCompile(`^.*:((?:[0-9]{1,3}\.){3}[0-9]{1,3}-(?:[0-9]{1,3}\.){3}[0-9]{1,3})$`)
 
 func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
@@ -240,7 +238,7 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 			line, _, _ = strings.Cut(line, "#")
 		}
 		// validateIPv6 reads the blanks a comment leaves behind as part of some addresses, which sanitizeIPv6 then refuses (issue #5178).
-		ip := strings.Trim(line, asciiBlanks)
+		ip := strings.TrimSpace(line)
 		if auto && validateIPv6(ip) {
 			v6Entry(&res, ip, cfg)
 			res.line = line
@@ -297,9 +295,9 @@ func v6Entry(res *ipParsed, candidate string, cfg IPConfig) {
 // v6Range adds the networks of an 'address-address' candidate, blanks around the '-' allowed; false when it is no such range.
 // An end with a zone or an IPv4 tail is none: ipRangeToSubnets reads neither right.
 func v6Range(res *ipParsed, candidate string, cfg IPConfig) bool {
-	a, b, _ := strings.Cut(candidate, "-")
-	a, b = strings.Trim(a, asciiBlanks), strings.Trim(b, asciiBlanks)
-	if strings.ContainsAny(a+b, "%.") || !isIPAddrV6(a) || !isIPAddrV6(b) {
+	a, b, found := strings.Cut(candidate, "-")
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	if !found || strings.ContainsAny(a+b, "%.") || !isIPAddrV6(a) || !isIPAddrV6(b) {
 		return false
 	}
 	read := true
