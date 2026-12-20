@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// SuppressIn is one feed's suppression. Holes is the suppression list as text, nil when there is no list. Master and Dedup
-// matter for v4 only: with Dedup on and Alias in Master, the Alias rows of Master are replaced by the surviving rows.
+// SuppressIn is one feed's suppression. Holes is the suppression list as text, nil when there is no list. With Dedup on, the
+// Alias rows of Master are replaced by the surviving rows; a Master without any stays as it is.
 type SuppressIn struct {
 	Family  Family
 	Alias   string
@@ -95,19 +95,25 @@ func suppressV4(in SuppressIn) Suppressed {
 		}
 	}
 	out.Members = v4Rows(set.prefixes())
-	if !in.Dedup || !slices.ContainsFunc(in.Master, func(r string) bool { return strings.Contains(r, in.Alias) }) {
-		return out
-	}
-	// The masterfile rows of the alias are the ones starting with "alias" and a blank; the survivors replace them. An alias
-	// named only inside another's rows has none, and the masterfile is then emptied first.
-	out.Master = minus(in.Master, func(r string) bool {
+	out.Master = in.masterOf(out.Members)
+	return out
+}
+
+// masterOf is the masterfile once the alias holds rows: they replace the ones that start with "alias" and a blank.
+func (in SuppressIn) masterOf(rows []string) []string {
+	own := func(r string) bool {
 		rest, ok := strings.CutPrefix(r, in.Alias)
 		return ok && rest != "" && isSpace(rest[0])
-	})
-	for _, r := range out.Members {
-		out.Master = append(out.Master, in.Alias+" "+r)
 	}
-	return out
+	master := slices.Clone(in.Master)
+	if !in.Dedup || !slices.ContainsFunc(master, own) {
+		return master
+	}
+	master = slices.DeleteFunc(master, own)
+	for _, r := range rows {
+		master = append(master, in.Alias+" "+r)
+	}
+	return master
 }
 
 // v6Range reads one v6 member or hole token as pfb_v6_cidr_to_range does: trimmed, a bare address its own /128, otherwise
@@ -149,7 +155,7 @@ func suppressV6(in SuppressIn) Suppressed {
 	if in.Holes == nil {
 		return Suppressed{Members: textRows(in.Members), Master: in.Master}
 	}
-	out := Suppressed{Applied: true, Members: []string{}, Master: in.Master}
+	out := Suppressed{Applied: true, Members: []string{}}
 	type entry struct {
 		span
 		bits int
@@ -192,5 +198,6 @@ func suppressV6(in SuppressIn) Suppressed {
 			out.Members = v6Row(out.Members, p.Addr(), p.Bits())
 		}
 	}
+	out.Master = in.masterOf(out.Members)
 	return out
 }

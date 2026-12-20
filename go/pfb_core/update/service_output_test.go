@@ -288,3 +288,24 @@ func TestARecordThatIsNotWrittenIsAFailureInCoresOutput(t *testing.T) {
 		t.Errorf("the Update (%v) wrote %q, want two lines that start with %q", err, got, want)
 	}
 }
+
+// Scenario: the closing report gives a verdict only when the sanity check ran (issue #5129)
+// GIVEN three IPv4 lists with an address each and Reputation on, which has the closing pass run with De-Duplication off too
+// WHEN an Update runs
+// THEN the report has the original count alone with De-Duplication off, and the final count and the verdict with it on.
+func TestTheClosingReportHasAVerdictOnlyWhenTheCheckRan(t *testing.T) {
+	const head = "\n===[ FINAL Processing ]=====================================\n   [ Original IP count   ]  [ 3 ]\n"
+	for dedup, want := range map[bool]string{false: head + "\n===", true: head + "   [ Final IP Count  ]  [ 3 ]\nDatabase Sanity check [  PASSED  ]\n\n==="} {
+		t.Run(fmt.Sprintf("dedup %t", dedup), func(t *testing.T) {
+			fx := newLoopFixture(t)
+			fx.settings["policy/ip"] = map[string]any{"dedup": dedup, "pMax": true, "pMaxLimit": int64(50)}
+			fx.reply(t)
+			if _, err := fx.run(t, manual()); err != nil {
+				t.Fatalf("run = %v, want success", err)
+			}
+			if text := logText(t, fx.log); !strings.Contains(text, want) {
+				t.Errorf("the transcript lacks the report %q:\n%s", want, text)
+			}
+		})
+	}
+}
