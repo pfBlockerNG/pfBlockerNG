@@ -192,6 +192,13 @@ def test_the_wildcard_fallback_keeps_the_classifier_rules(
     assert got == (cls, domain), f"tld_wildcard_classify({domain!r}) = {got!r}; want {(cls, domain)!r}"
 
 
+@pytest.mark.parametrize("domain", [".com", "_x."])
+def test_a_name_with_an_empty_label_is_never_a_zone(domain: str) -> None:
+    """The fallback's own guard: an empty label would make the name its own registrable domain."""
+    got = P.tld_wildcard_classify(domain, P.parse_psl_rules(_PSL), set())
+    assert got == (P.DNSBL_CLASS_DATA, domain), f"tld_wildcard_classify({domain!r}) = {got!r}; want it exact"
+
+
 # --------------------------------------------------------------------------- #
 # 3. Group Policy bypass commands key by the canonical address
 # --------------------------------------------------------------------------- #
