@@ -336,6 +336,7 @@ class Frontend:
         self._malformed_reported = False
         self._silence_logged = float("-inf")  # when "no reply from Unbound" was last logged
         self._oversized_chase_logged = float("-inf")  # when an oversized SafeSearch chase was last logged
+        self._parse_error_logged = float("-inf")  # when a reply that does not parse was last logged
 
     def _operate(self, qstate: shim.module_qstate, event: int) -> int:
         module = self.module
@@ -346,7 +347,7 @@ class Frontend:
     async def _ask(self, forward: Forward, wire: bytes, question: dnswire.Question) -> bytes | None:
         """Unbound's reply to the client's query, or None. A reply too short to have a DNS header (a zero-length TCP
         frame) is no reply. Silence is logged at most once per SILENCE_LOG_INTERVAL, whatever Unbound answers in
-        between: a flood of queries it never answers would otherwise fill the unrotated log, and so would one that
+        between: a flood of queries it never answers would otherwise fill the capped log, and so would one that
         it answers a few of."""
         reply = await forward(wire)
         if reply is not None and len(reply) < 12:
@@ -355,6 +356,15 @@ class Frontend:
             self._silence_logged = now
             shim.log_warn(f"no reply from Unbound for {question.name} {dnswire.type_str(question.qtype)}")
         return reply
+
+    def _log_unreadable_reply(self) -> None:
+        """One traceback per SILENCE_LOG_INTERVAL for this Frontend. Another Frontend keeps its own floor."""
+        now = monotonic()
+        # The window is this clock's [logged, logged + interval). A step backwards is outside it.
+        if self._parse_error_logged <= now < self._parse_error_logged + SILENCE_LOG_INTERVAL:
+            return
+        self._parse_error_logged = now
+        shim.log_err(traceback.format_exc())
 
     async def _unchanged(self, wire: bytes, query: dnswire.Message, forward: Forward) -> bytes:
         """Unbound's reply to a query it answers itself, relayed as it is; SERVFAIL when it gives none, as the module
@@ -420,16 +430,21 @@ class Frontend:
                 if upstream_reply is None:
                     state = shim.MODULE_ERROR
                 else:
-                    reply = dnswire.parse(upstream_reply)
-                    # An error rcode from Unbound (SERVFAIL, REFUSED...) is the module's return_rcode; NXDOMAIN stays
-                    # in the reply flags, as Unbound's iterator leaves it.
-                    base_rcode = reply.rcode if reply.rcode not in (shim.RCODE_NOERROR, shim.RCODE_NXDOMAIN) else 0
-                    qstate.return_msg = shim.DnsMsg.from_message(reply, question)
-                    qstate.return_rcode = base_rcode
-                    unchanged = qstate.return_msg
-                    state = self._operate(qstate, shim.MODULE_EVENT_MODDONE)
-                    if qstate.return_msg is unchanged and qstate.return_rcode == base_rcode:
-                        relay = upstream_reply  # the module left Unbound's answer alone: pass its bytes through
+                    try:
+                        reply = dnswire.parse(upstream_reply)
+                    except dnswire.WireError:
+                        self._log_unreadable_reply()
+                        state = shim.MODULE_ERROR
+                    else:
+                        # An error rcode from Unbound (SERVFAIL, REFUSED...) is the module's return_rcode;
+                        # NXDOMAIN stays in the reply flags, as Unbound's iterator leaves it.
+                        base_rcode = reply.rcode if reply.rcode not in (shim.RCODE_NOERROR, shim.RCODE_NXDOMAIN) else 0
+                        qstate.return_msg = shim.DnsMsg.from_message(reply, question)
+                        qstate.return_rcode = base_rcode
+                        unchanged = qstate.return_msg
+                        state = self._operate(qstate, shim.MODULE_EVENT_MODDONE)
+                        if qstate.return_msg is unchanged and qstate.return_rcode == base_rcode:
+                            relay = upstream_reply  # the module left Unbound's answer alone: pass its bytes through
             if state == shim.MODULE_RESTART_NEXT:
                 state = await self._chase_cname(query, qstate, forward)
         except Exception:
@@ -469,7 +484,11 @@ class Frontend:
                 shim.log_err(f"SafeSearch chase for {target.name} is {len(wire)} bytes, over one DNS message; SERVFAIL")
             return shim.MODULE_ERROR
         reply = await forward(wire)
-        message = None if reply is None else dnswire.parse(reply)  # an unparseable reply is a SERVFAIL, as above
+        try:
+            message = None if reply is None else dnswire.parse(reply)  # an unparseable reply is a SERVFAIL, as above
+        except dnswire.WireError:
+            self._log_unreadable_reply()
+            return shim.MODULE_ERROR
         answers = [] if message is None else message.answers
         qstate.return_msg = shim.DnsMsg(planted.qinfo, planted.rep.flags, [cname, *answers], [], [])
         # A module that asks for yet another restart is not obeyed: the chased answer is final, so that is a SERVFAIL.

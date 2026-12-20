@@ -217,12 +217,40 @@ def test_a_row_is_one_physical_line_with_thirteen_columns_for_the_php_readers_wh
 # --- boundaries: what is not a reply, and what must not break the answer --------------------------------
 
 
-def test_a_reply_that_does_not_parse_is_relayed_as_it_is_and_logs_nothing(replylog: Logged) -> None:
-    async def forward(_wire: bytes) -> bytes:
-        return b"not even a DNS message"
+def _header_with_a_truncated_question(rcode: int) -> bytes:
+    """Twelve header bytes plus a label that claims 5 octets and carries 2.
 
-    assert _ask(None, ALLOWED, dnswire.TYPE_A, forward, reply_log=replylog.log) == b"not even a DNS message"
-    assert _lines(replylog.rows) == []
+    The rcode is readable; the question is not."""
+    return struct.pack("!HHHHHH", 0x1234, dnswire.QR | dnswire.RD | dnswire.RA | rcode, 1, 0, 0, 0) + bytes(
+        [5, ord("a"), ord("b")]
+    )
+
+
+def test_a_reply_that_does_not_parse_is_relayed_as_it_is_and_logged_from_its_header(replylog: Logged) -> None:
+    wire = _header_with_a_truncated_question(3)  # NXDOMAIN
+
+    async def forward(_wire: bytes) -> bytes:
+        return wire
+
+    assert _ask(None, ALLOWED, dnswire.TYPE_A, forward, reply_log=replylog.log) == wire
+    rows = [next(csv.reader([line])) for line in _lines(replylog.rows)]
+    got = [(row[2], row[6], row[7], row[8]) for row in rows]
+    assert got == [("reply", "allowed.example", CLIENT, "NXDOMAIN")], f"expected one header row, got {rows!r}"
+
+
+def test_a_servfail_reply_that_does_not_parse_gets_the_reply_row_and_the_servfail_row(replylog: Logged) -> None:
+    wire = _header_with_a_truncated_question(2)
+
+    async def forward(_wire: bytes) -> bytes:
+        return wire
+
+    assert _ask(None, ALLOWED, dnswire.TYPE_A, forward, reply_log=replylog.log) == wire
+    rows = [next(csv.reader([line])) for line in _lines(replylog.rows)]
+    got = [(row[2], row[6], row[7], row[8]) for row in rows]
+    assert got == [
+        ("reply", "allowed.example", CLIENT, "ServFail"),
+        ("servfail", "allowed.example", CLIENT, "ServFail"),
+    ], f"expected the reply row and the servfail row, got {rows!r}"
 
 
 def test_a_refused_reply_of_a_header_alone_is_relayed_as_it_is_and_logged_as_refused(replylog: Logged) -> None:

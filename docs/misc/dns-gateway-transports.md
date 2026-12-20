@@ -309,7 +309,8 @@ same directory.
 - A stream is read for at most the query timeout (`--timeout`, default 5 s), not the 30 s TCP idle timeout: a client
   sends its query and the FIN at once, and a stream has no idle wait between queries as a TCP connection has.
 - Admission happens before the handshake (quic-go `ConnContext`). An address the ACL denies, and a connection over the
-  cap of 128, are refused with the QUIC transport error `CONNECTION_REFUSED`; the cap log line appears once per burst.
+  cap of 128, are refused with the QUIC transport error `CONNECTION_REFUSED`; the cap log line appears once per burst
+  and at most once per 30 s.
   The slot is freed when the connection ends or its handshake fails. Because a slot is taken at the first Initial
   packet, every new client first proves its address with a Retry (one extra round trip), so a spoofed source cannot
   hold slots. ACL refuse still needs the handshake: REFUSED is a DNS answer on a stream.

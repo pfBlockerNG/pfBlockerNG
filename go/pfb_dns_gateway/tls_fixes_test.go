@@ -311,11 +311,12 @@ func TestDoHAndDoQDroppedQueriesFreeTheirSharedSlot(t *testing.T) {
 	}
 }
 
-// F-5: the overload latch re-arms once the shared counter drains, so each flood is logged once and a later flood is
-// logged again. The queries go straight to resolveShared: no transport is needed to fill the cap.
-func TestSharedInflightCapLogsEachFloodOnce(t *testing.T) {
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap})
-	gates := map[byte]chan struct{}{'a': make(chan struct{}), 'b': make(chan struct{})} // first letter of a flood's names
+// A flood inside the interval is not logged again. One after the interval is. The queries go straight to
+// resolveShared: no transport is needed to fill the cap.
+func TestSharedInflightFloodInsideTheIntervalIsNotLoggedAgain(t *testing.T) {
+	clock := newStepClock()
+	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap, beforeServe: func(g *gateway) { g.now = clock.read }})
+	gates := map[byte]chan struct{}{'a': make(chan struct{}), 'b': make(chan struct{}), 'c': make(chan struct{})} // first letter of a flood's names
 	r.autoAnswer(func(q decidedQuery) []byte {
 		if gate, ok := gates[q.wire[13]]; ok { // wire[12] is the first label's length
 			<-gate
@@ -351,7 +352,7 @@ func TestSharedInflightCapLogsEachFloodOnce(t *testing.T) {
 			}
 		}
 		if n := logged(); n != wantLogged {
-			t.Fatalf("flood %s: %d log lines in all, want %d (one per flood): %s", tag, n, wantLogged, r.logs.joined())
+			t.Fatalf("flood %s: %d log lines in all, want %d: %s", tag, n, wantLogged, r.logs.joined())
 		}
 		close(gates[tag[0]])
 		wg.Wait()
@@ -360,6 +361,8 @@ func TestSharedInflightCapLogsEachFloodOnce(t *testing.T) {
 		}
 	}
 	flood("a", 1)
-	flood("b", 2)
+	flood("b", 1)
+	clock.advance(time.Hour)
+	flood("c", 2)
 	r.requireNoOtherQuery()
 }
