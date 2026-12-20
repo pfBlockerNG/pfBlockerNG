@@ -96,29 +96,25 @@ func requireNetblock(t *testing.T, row string, p netip.Prefix) {
 	}
 }
 
-// What the GET parameter makes of a request is a query, or one of the three refusals RFC 8484 allows for it; a query
-// is never longer than a DNS message.
+// What the GET parameter makes of a request is the query it encodes, or 400. How long it may be is the request headers'
+// bound, which the server applies before the handler runs.
 func FuzzDoHGet(f *testing.F) {
-	f.Add(strings.Repeat("A", maxDoHParam)) // the limits are seeds in code: written out, they would be most of the corpus
-	f.Add(strings.Repeat("A", maxDoHParam+1))
+	f.Add(strings.Repeat("A", maxDoHHeaderBytes)) // a seed in code: written out, it would be most of the corpus
 	f.Fuzz(func(t *testing.T, param string) {
 		r := &http.Request{Method: http.MethodGet, URL: &url.URL{Path: dohPath, RawQuery: "dns=" + url.QueryEscape(param)}, Header: http.Header{}}
 		wire, status := dohWire(httptest.NewRecorder(), r)
 		trimmed := strings.TrimRight(param, "=")
 		switch status {
 		case 0:
-			if want, err := base64.RawURLEncoding.DecodeString(trimmed); err != nil || trimmed == "" || !bytes.Equal(wire, want) || len(wire) > maxWire {
+			if want, err := base64.RawURLEncoding.DecodeString(trimmed); err != nil || trimmed == "" || !bytes.Equal(wire, want) {
 				t.Fatalf("GET dns=%q was taken as %x (err %v)", param, wire, err)
 			}
-		case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+		case http.StatusBadRequest:
 			if wire != nil {
 				t.Fatalf("GET dns=%q was refused with %d and still returned %x", param, status, wire)
 			}
-			if _, err := base64.RawURLEncoding.DecodeString(trimmed); status == http.StatusBadRequest && trimmed != "" && err == nil {
+			if _, err := base64.RawURLEncoding.DecodeString(trimmed); trimmed != "" && err == nil {
 				t.Fatalf("GET dns=%q is valid base64url and was refused as a bad request", param)
-			}
-			if status == http.StatusRequestEntityTooLarge && len(trimmed) <= maxDoHParam {
-				t.Fatalf("GET dns= of %d characters was refused as too large, the limit is %d", len(trimmed), maxDoHParam)
 			}
 		default:
 			t.Fatalf("GET dns=%q got status %d", param, status)

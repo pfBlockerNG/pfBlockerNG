@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"maps"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -136,6 +138,12 @@ func (l *addrLimit) release(a netip.Addr) {
 	}
 }
 
+// peerConn is one open connection a later deny can end.
+type peerConn struct {
+	peer   func() netip.Addr
+	hangUp func()
+}
+
 // gateway is the serving state shared by every listener: who may ask, who decides, where Unbound is.
 type gateway struct {
 	acl                                                        *ACL
@@ -174,6 +182,10 @@ type gateway struct {
 	mu      sync.Mutex
 	closers []*closer // what stop() closes besides client connections: listeners, servers
 	clients map[net.Conn]struct{}
+	peers   map[*peerConn]struct{} // the open connections a deny ends (watchPeer)
+
+	dohBodies  bodyBudget // POST bodies held at once
+	unwatchACL func()     // ends hangUpDenied's calls from Refresh; stop() calls it
 
 	now func() time.Time // the clock of the limits' log floors; a test sets it
 }
@@ -216,8 +228,11 @@ func newGateway(acl *ACL, dec *Decider, up *upstream, timeout time.Duration, log
 		acl: acl, up: up, timeout: timeout, grace: defaultGrace, tcpIdle: defaultTCPIdle, handshake: defaultHandshake, doqHandshakeIdle: defaultDoQHandshakeIdle, logf: logf,
 		closeBound: defaultCloseWait, stopBound: defaultStopWait,
 		udpPerAddr: maxUDPPerAddr, muxPerAddr: maxMuxPerAddr, tcpPerAddr: maxTCPPerAddr, dohPerAddr: maxDoHPerAddr, doqPerAddr: maxDoQPerAddr,
-		clients:  map[net.Conn]struct{}{},
-		dohConns: newConnLimit("DoH", maxDoHConns), doqConns: newConnLimit("DoQ", maxDoQConns),
+		clients:    map[net.Conn]struct{}{},
+		peers:      map[*peerConn]struct{}{},
+		dohBodies:  bodyBudget{max: maxDoHBodies},
+		unwatchACL: func() {},
+		dohConns:   newConnLimit("DoH", maxDoHConns), doqConns: newConnLimit("DoQ", maxDoQConns),
 	}
 	g.now = time.Now
 	// Read g.now at log time: a test replaces it after newGateway returns.
@@ -228,7 +243,42 @@ func newGateway(acl *ACL, dec *Decider, up *upstream, timeout time.Duration, log
 	}
 	g.ctx, g.cancel = context.WithCancel(context.Background())
 	g.dec.Store(dec)
+	if acl != nil {
+		g.unwatchACL = acl.watchServed(g.hangUpDenied)
+	}
 	return g
+}
+
+// watchPeer lists an open connection for hangUpDenied, then judges its peer once more: a deny served between the caller's
+// own check and the listing is seen by one of the two. denied means the peer is denied now and the caller ends the
+// connection itself. The connection calls unwatch when it closes, so the list holds open connections only.
+func (g *gateway) watchPeer(peer func() netip.Addr, hangUp func()) (unwatch func(), denied bool) {
+	p := &peerConn{peer: peer, hangUp: hangUp}
+	g.mu.Lock()
+	g.peers[p] = struct{}{}
+	g.mu.Unlock()
+	unwatch = func() {
+		g.mu.Lock()
+		delete(g.peers, p)
+		g.mu.Unlock()
+	}
+	return unwatch, g.acl.Lookup(addrKey(peer())) == ACLDrop
+}
+
+// hangUpDenied ends every listed connection whose peer the ACL now denies. Refresh calls it once new rows serve. A
+// refused peer keeps its connection and is answered REFUSED per query. No lock is held while a connection is ended. The
+// hang-ups run at once, not one after another: ending a DoQ connection waits for it to close, and Refresh waits for them.
+func (g *gateway) hangUpDenied() {
+	g.mu.Lock()
+	peers := slices.Collect(maps.Keys(g.peers))
+	g.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, p := range peers {
+		if g.acl.Lookup(addrKey(p.peer())) == ACLDrop {
+			wg.Go(p.hangUp)
+		}
+	}
+	wg.Wait()
 }
 
 // disposition is what a client's packet is owed before the decider is asked.
@@ -241,18 +291,20 @@ const (
 	hangUp                       // ACL deny: send nothing; a TCP connection is closed
 )
 
-// screen applies what never needs the decider: no header or a response (never answered, so no reflection
-// loops), then the Resolver ACL, then DDR when it is on (issue #3583), then the DNS name's A and AAAA (issue #3694). local is
-// the address the query reached on any transport; plain says it came over plain DNS, the only transport DDR designates on
-// (it is handed no address on the others), and udp says it came as a datagram.
+// screen applies what never needs the decider: the Resolver ACL's deny first, whatever the packet is, so that a denied
+// client is hung up on by any frame it sends; then no header or a response (never answered, so no reflection loops); then
+// the ACL's refuse; then DDR when it is on (issue #3583), then the DNS name's A and AAAA (issue #3694). local is the address
+// the query reached on any transport; plain says it came over plain DNS, the only transport DDR designates on (it is handed
+// no address on the others), and udp says it came as a datagram.
 func (g *gateway) screen(client, local netip.Addr, plain, udp bool, wire []byte) (disposition, []byte) {
+	action := g.acl.Lookup(client)
+	if action == ACLDrop {
+		return hangUp, nil
+	}
 	if len(wire) < 12 || wire[2]&0x80 != 0 {
 		return discard, nil
 	}
-	switch g.acl.Lookup(client) {
-	case ACLDrop:
-		return hangUp, nil
-	case ACLRefuse:
+	if action == ACLRefuse {
 		return replyNow, buildRefused(wire)
 	}
 	if g.ddr != nil {
@@ -311,6 +363,11 @@ func (g *gateway) resolveShared(ctx context.Context, client, listener netip.Addr
 		return nil, false
 	}
 	defer g.muxAddrs.release(client)
+	return g.resolveMux(ctx, client, listener, transport, wire, fwd)
+}
+
+// resolveMux is resolveShared for a caller that holds client's share of the queries already (DoH, from before the body).
+func (g *gateway) resolveMux(ctx context.Context, client, listener netip.Addr, transport clientTransport, wire []byte, fwd forwarder) (reply []byte, ok bool) {
 	if g.muxInflight.Add(1) > maxMuxInflight {
 		g.muxInflight.Add(-1)
 		if g.muxFloor.arm(&g.muxOverload) {
