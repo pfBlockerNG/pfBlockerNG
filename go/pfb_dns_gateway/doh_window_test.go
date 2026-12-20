@@ -69,6 +69,7 @@ func TestDoHOverHTTP2GrantsAWindowOfOneDNSMessage(t *testing.T) {
 	}
 }
 
+// writeH2Frame writes one HTTP/2 frame: its 9-byte header, then payload.
 func writeH2Frame(w io.Writer, typ, flags byte, stream uint32, payload []byte) error {
 	var head [9]byte
 	head[0] = byte(len(payload) >> 16)
@@ -84,6 +85,7 @@ func writeH2Frame(w io.Writer, typ, flags byte, stream uint32, payload []byte) e
 	return err
 }
 
+// readH2Frame reads one HTTP/2 frame and returns its type, flags, stream identifier and payload.
 func readH2Frame(r io.Reader) (typ, flags byte, stream uint32, payload []byte, err error) {
 	var head [9]byte
 	if _, err = io.ReadFull(r, head[:]); err != nil {
