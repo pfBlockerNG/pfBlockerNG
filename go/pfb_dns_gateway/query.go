@@ -29,7 +29,7 @@ const (
 	maxTCPPerAddr    = maxTCPConns / 2
 	maxDoHPerAddr    = maxDoHConns / 2
 	maxDoQPerAddr    = maxDoQConns / 2
-	limitLogInterval = 30 * time.Second // one limit line per this long
+	limitLogInterval = 30 * time.Second // one line per this long: the latch re-arms on every drain, and the log is not rotated
 )
 
 // logFloor holds a limit's line to one per limitLogInterval of now (the gateway's clock; nil is time.Now).
@@ -175,7 +175,7 @@ type gateway struct {
 	closers []*closer // what stop() closes besides client connections: listeners, servers
 	clients map[net.Conn]struct{}
 
-	now func() time.Time
+	now func() time.Time // the clock of the limits' log floors; a test sets it
 }
 
 // idleGroup is a WaitGroup whose Add may race with Wait: a test waits for the queries sent so far, then sends

@@ -62,6 +62,7 @@ class ReplyLog:
         finally:
             os.chdir(here)
         self._failed = False
+        self._unreadable_reported = False
         try:
             self._setup()
         except BaseException:
@@ -140,31 +141,21 @@ class ReplyLog:
             parsed = dnswire.parse(reply)
         except dnswire.WireError:
             # The question does not parse. The header rcode is still the answer; the bytes are relayed unchanged.
+            rep, rcode = None, reply[3] & 0xF
             qstate.return_msg = None
-            qstate.return_rcode = reply[3] & 0xF
-            self.module.get_details_reply(
-                "reply",
-                None,
-                qstate,
-                None,
-                {
-                    "pfb_addr": client_ip,
-                    "pfb_listener_ip": listener_ip,
-                    "pfb_listener_interface": listener_interface,
-                },
-            )
-            if qstate.return_rcode == RCODE_SERVFAIL:
-                shim.fire_reply_callback("reply_servfail", qstate, None, RCODE_SERVFAIL)
-            return
-        # As the proxy's module mode: an error rcode is the return_rcode, NXDOMAIN stays in the reply flags.
-        rcode = parsed.rcode if parsed.rcode not in (shim.RCODE_NOERROR, shim.RCODE_NXDOMAIN) else 0
-        message = qstate.return_msg = shim.DnsMsg.from_message(parsed, question)
+            unreadable = traceback.format_exc()
+        else:
+            # As the proxy's module mode: an error rcode is the return_rcode, NXDOMAIN stays in the reply flags.
+            rcode = parsed.rcode if parsed.rcode not in (shim.RCODE_NOERROR, shim.RCODE_NXDOMAIN) else 0
+            qstate.return_msg = shim.DnsMsg.from_message(parsed, question)
+            rep = qstate.return_msg.rep
+            unreadable = ""
         qstate.return_rcode = rcode
         self.module.get_details_reply(
             "reply",
             None,
             qstate,
-            message.rep,
+            rep,
             {
                 "pfb_addr": client_ip,
                 "pfb_listener_ip": listener_ip,
@@ -172,4 +163,8 @@ class ReplyLog:
             },
         )
         if rcode == RCODE_SERVFAIL:
-            shim.fire_reply_callback("reply_servfail", qstate, message.rep, rcode)
+            shim.fire_reply_callback("reply_servfail", qstate, rep, rcode)
+        if unreadable and not self._unreadable_reported:
+            # One report for this reply. It does not set _failed: a later, different failure is still reported.
+            self._unreadable_reported = True
+            shim.log_err(f"DNS Reply logging failed: {unreadable}")

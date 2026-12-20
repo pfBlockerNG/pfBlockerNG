@@ -9704,7 +9704,7 @@ function pfb_log_mgmt() {
 
 		// py_error.log and the gateway log have no Log Settings row (#5064): the default
 		// line cap, and no age cap. A stored log_max_* or nolimit does not apply to them.
-		$caps = ($logtype === 'pyerrlog' || $logtype === 'dns_proxy_log') ? array() : $pfb['config'];
+		$caps = in_array($logtype, array('pyerrlog', 'dns_proxy_log'), TRUE) ? array() : $pfb['config'];
 
 		// Max lines in Log file
 		$logmax = pfb_log_max_lines($caps['log_max_' . $logtype] ?? '');

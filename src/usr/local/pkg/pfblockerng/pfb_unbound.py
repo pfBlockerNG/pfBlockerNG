@@ -3874,7 +3874,7 @@ def _pfb_guard_emit(handler: Any) -> Any:
     # A reopen that fails (the name briefly unopenable) must lose only that record: left to
     # propagate, it ends the QueueListener thread and DNSBL logging stops until a restart.
     # The first failed write is reported in one line, later ones are only counted until a write
-    # works again: py_error.log is never trimmed, so a lasting failure must not fill it.
+    # works again. py_error.log is capped at 20000 lines; a lasting failure must not fill that cap.
     emit = handler.emit
     lost = [0]
 
@@ -3942,51 +3942,48 @@ def pfb_log(log: str, line: str) -> None:
         _log_entry_direct(line, log)
 
 
-# A MaxMind failure can repeat on every reply. One row per 30s, with CR/LF escaped and the
-# exception text cut at 64 bytes on a UTF-8 boundary, so the row stays one line (#5064).
+# A MaxMind failure can repeat on every reply. One row per 30s (#5064). The looked-up value is
+# cut at 64 bytes on a UTF-8 boundary first, then escaped. The exception text is escaped, then
+# cut: a newline is 1 byte before that escape and 4 after. CR and LF become \013 and \010.
 _GEOIP_SHOWN_MAX = 64
 _GEOIP_FAIL_INTERVAL = 30.0
 _geoip_fail_logged = float("-inf")
 
 
-def _geoip_escaped(message: str) -> str:
-    # CR and LF stay one row. A lone surrogate is the byte it stands for, written as \\DDD,
-    # so the row is valid UTF-8 (a strict encode of the surrogate raises).
-    text = message.replace("\r", "\\013").replace("\n", "\\010")
-    raw = text.encode("utf-8", "surrogateescape")
-    parts: list[str] = []
-    i = 0
-    while i < len(raw):
-        size = 0
-        for n in range(1, 5):
-            end = i + n
-            if end > len(raw):
-                break
-            try:
-                raw[i:end].decode("utf-8")
-            except UnicodeDecodeError:
-                continue
-            size = n
-            break
-        if size:
-            parts.append(raw[i : i + size].decode("utf-8"))
-            i += size
-        else:
-            parts.append("\\{:03d}".format(raw[i]))
-            i += 1
-    return "".join(parts)
+def _geoip_surrogate(c: int) -> str:
+    # U+DC80..U+DCFF is one byte. Any other lone surrogate has none; \\uXXXX still encodes.
+    if 0xDC80 <= c <= 0xDCFF:
+        return f"\\{c - 0xDC00:03d}"
+    return f"\\u{c:04x}"
 
 
-def _geoip_failure_text(message: str) -> str:
-    shown = _geoip_escaped(message)
-    raw = shown.encode("utf-8")
+_GEOIP_SURROGATE = str.maketrans({c: _geoip_surrogate(c) for c in range(0xD800, 0xE000)})
+
+
+def _geoip_line(text: str) -> str:
+    # _log_text leaves CR/LF and lone surrogates. This row is not CSV: escape both after it.
+    escaped = _log_text(text).replace("\r", "\\013").replace("\n", "\\010")
+    return escaped.translate(_GEOIP_SURROGATE)
+
+
+def _cut_shown(text: str) -> str:
+    # surrogatepass keeps a lone surrogate from raising. Ordinary text is the same length as UTF-8.
+    raw = text.encode("utf-8", "surrogatepass")
     if len(raw) <= _GEOIP_SHOWN_MAX:
-        return shown
+        return text
     cut = _GEOIP_SHOWN_MAX
     # A continuation byte means the character started earlier; leave that character out whole.
     while cut > 0 and raw[cut] & 0xC0 == 0x80:
         cut -= 1
-    return "{}...({} bytes)".format(raw[:cut].decode(), len(raw))
+    return "{}...({} bytes)".format(raw[:cut].decode("utf-8", "surrogatepass"), len(raw))
+
+
+def _geoip_failure_text(message: str) -> str:
+    return _cut_shown(_geoip_line(message))
+
+
+def _geoip_value(addr: str) -> str:
+    return _geoip_line(_cut_shown(addr))
 
 
 def _log_geoip_failure(exc: BaseException, addr: str) -> None:
@@ -3996,7 +3993,9 @@ def _log_geoip_failure(exc: BaseException, addr: str) -> None:
     if _geoip_fail_logged <= now < _geoip_fail_logged + _GEOIP_FAIL_INTERVAL:
         return
     _geoip_fail_logged = now
-    sys.stderr.write("[pfBlockerNG]: MaxMind Reader failed: {}: IP: {}\n".format(_geoip_failure_text(str(exc)), addr))
+    sys.stderr.write(
+        "[pfBlockerNG]: MaxMind Reader failed: {}: IP: {}\n".format(_geoip_failure_text(str(exc)), _geoip_value(addr))
+    )
 
 
 def get_details_reply(
