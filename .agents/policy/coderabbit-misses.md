@@ -13,6 +13,8 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `d2a75a806`  core: name the feed of the group whose rule matched  (#5163) — review of `b6deda654` fixed; last head unreviewed; Leveret triaged
+- `168878f48`  core: answer a code with arguments for every refused setting  (#5162) — review of `f203b077c` clean; last head unreviewed; Leveret triaged
 - `c8f8dc950`  spoa: answer HAProxy from the Deny lists only, and keep serving after a failed read or accept  (#5170) — not requested (owner); Leveret triaged
 - `475cdd364`  core: listen for HAProxy's SPOE requests on a Unix socket on Andaru  (#5145) — not requested (owner); Leveret triaged
 - `5cb49b9cd`  nft outpost: ip_changed means a rule change, as on pfSense  (#5125) — not requested (owner); Leveret triaged
