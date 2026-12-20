@@ -5854,7 +5854,7 @@ def _top1m_listed(name: str, top1m: AbstractSet[str]) -> bool:
 # match on a name of at most 253 characters) is over REGEX_COST_MAX, or whose bracket
 # classes list more than REGEX_CLASS_WIDTH_MAX characters (compile time). A pattern the
 # bound counts as anchored only through a leading `.*` / `.+` is compiled behind a written `^`, each
-# such run spelled `(?s:.*)` / `(?s:.*)[^\n]` so that it crosses a newline as an unanchored search does
+# such run spelled `(?s:.*)` / `(?s:.+)` so that it crosses a newline as an unanchored search does
 # (the compile text of pfb_regex_admission), so the engine itself skips every later start position.
 # There is NO limit on the number of rules: every rule the gate admits loads, in feed lists
 # and in user lists alike, and user regex (MAIN regex_list, Custom_List) live in their own

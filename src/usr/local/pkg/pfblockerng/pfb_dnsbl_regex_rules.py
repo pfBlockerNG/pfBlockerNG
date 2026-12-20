@@ -296,9 +296,10 @@ def _branch_cost(items: list[_Item], top: bool) -> tuple[int, int]:
     return nodes, paths
 
 
-# A leading dot run as written and as compiled: `(?s:.*)` crosses a newline (a CNAME target decoded from
-# Latin-1 bytes may hold one), `[^\n]` is the character a `+` run needs besides.
-_DOT_RUNS = {".*": "(?s:.*)", ".*?": "(?s:.*?)", ".+": r"(?s:.*)[^\n]", ".+?": r"(?s:.*?)[^\n]"}
+# A leading dot run as written and as compiled: under the served flags (REGEX_FLAGS, with DOTALL) every
+# character of the run, the one a `+` run needs included, may be a newline (a CNAME target decoded from
+# Latin-1 bytes may hold one), so the compiled run crosses a newline too.
+_DOT_RUNS = {".*": "(?s:.*)", ".*?": "(?s:.*?)", ".+": "(?s:.+)", ".+?": "(?s:.+?)"}
 
 
 def _compile_text(pattern: str, dot_runs: list[tuple[int, int]]) -> str:
@@ -425,10 +426,10 @@ def pfb_regex_admission(pattern: str) -> tuple[int, str | None, str]:
     ``compile_text`` is the text to hand ``re.compile``: ``pattern`` as written, except that when every
     top-level branch starts with ``^``, ``.*`` or ``.+`` and at least one relies on its leading dot run it
     is ``^(?:`` + the pattern with each such run spelled to cross a newline (``.*`` as ``(?s:.*)``,
-    ``.+`` as ``(?s:.*)[^\\n]``) + ``)``. A dot run stands for everything before the match, so with or
-    without it the pattern matches exactly the same names, newline or not, and ``re`` skips every later
-    start position of a pattern that begins with ``^``; the cost counts that pattern as anchored, so it is
-    compiled as one. A refused pattern is never compiled.
+    ``.+`` as ``(?s:.+)``) + ``)``. A dot run stands for everything before the match, so compiled with
+    ``REGEX_FLAGS``, with or without it the pattern matches exactly the same names, newline or not, and
+    ``re`` skips every later start position of a pattern that begins with ``^``; the cost counts that
+    pattern as anchored, so it is compiled as one. A refused pattern is never compiled.
 
     The gate is applied to FEED and user regex UNCONDITIONALLY at load (independent
     of the opt-in length cap). It admits only the constructs a host-name pattern
