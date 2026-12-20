@@ -32,7 +32,7 @@ func (a *answers) close() {
 	a.kept = nil
 }
 
-// of is the answer for addr. One that fails is not kept.
+// of is the answer for addr. One that fails is not kept, and is what the lookup found before it failed.
 func (a *answers) of(addr netip.Addr) (string, error) {
 	if a.err != nil {
 		return "", a.err
@@ -42,7 +42,7 @@ func (a *answers) of(addr netip.Addr) (string, error) {
 	}
 	answer, err := a.ask(&a.db, addr.String())
 	if err != nil {
-		return "", err
+		return answer, err
 	}
 	if a.kept == nil {
 		a.kept = map[netip.Addr]string{}

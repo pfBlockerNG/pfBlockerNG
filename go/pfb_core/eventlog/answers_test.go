@@ -62,7 +62,7 @@ func TestAnAnswerIsKeptUntilTheDatabaseChanges(t *testing.T) {
 	}
 }
 
-// A lookup that fails is tried again for the next event.
+// A lookup that fails is tried again for the next event, and what it found before it failed is used, as it was before answers were kept.
 func TestAFailedLookupIsNotKept(t *testing.T) {
 	fail := errors.New("a damaged record")
 	a, _ := counted(countryDB)
@@ -73,8 +73,8 @@ func TestAFailedLookupIsNotKept(t *testing.T) {
 	}
 	a.ask = func(*geoip.Database, string) (string, error) { return "half", fail }
 	addr := netip.MustParseAddr("2.125.160.216")
-	if got, err := a.of(addr); got != "" || !errors.Is(err, fail) {
-		t.Errorf("%q, %v; want the lookup's error", got, err)
+	if got, err := a.of(addr); got != "half" || !errors.Is(err, fail) {
+		t.Errorf("%q, %v; want half and the lookup's error", got, err)
 	}
 	a.ask = (*geoip.Database).Country
 	if got, err := a.of(addr); got != "GB" || err != nil {
@@ -145,7 +145,7 @@ func TestAnEventThatWaitedForANameIsOfTheFilesOfThatTime(t *testing.T) {
 	})
 	r.Events([]firewall.Event{block("2.125.160.216", 1), block("192.0.2.2", 1)})
 	if got := column(r.rows("ip_block.log", 1), 16); !slices.Equal(got, []string{"Old_v4"}) {
-		t.Errorf("feeds %q before the change", got)
+		t.Errorf("feeds %q before the change, want [Old_v4]", got)
 	}
 	writeLists(t, r.dir, map[string][]string{"deny/Old_v4.txt": nil, "deny/New_v4.txt": {"2.125.160.216"}})
 	replace(t, country, countryDB)
@@ -184,17 +184,18 @@ func TestTheASNDatabaseIsClosedWhileItsLookupIsOff(t *testing.T) {
 
 // An event that still waits for a name at Stop gets its row from the files and settings that are there then.
 func TestStopWritesWhatWaitsByTheFilesOfThatTime(t *testing.T) {
-	asked := make(chan struct{}, 1)
+	asked, never := make(chan struct{}, 1), make(chan struct{})
+	t.Cleanup(func() { close(never) })
 	var country string
 	r := start(t, func(r *rig, c *Config) {
 		country = filepath.Join(r.dir, "country.mmdb")
 		replace(t, country, asnDB) // knows no country
 		c.CountryDB = country
 		r.settings.Store(&Settings{RDNS: true})
-		c.LookupAddr = func(ctx context.Context, _ string) ([]string, error) {
+		c.LookupAddr = func(context.Context, string) ([]string, error) {
 			asked <- struct{}{}
-			<-ctx.Done()
-			return nil, ctx.Err()
+			<-never // no answer, not even its timeout's, can write the row before Stop does
+			return nil, nil
 		}
 	})
 	r.Events([]firewall.Event{block("2.125.160.216", 1)})
@@ -211,7 +212,8 @@ func TestStopWritesWhatWaitsByTheFilesOfThatTime(t *testing.T) {
 	}
 }
 
-// An event repeats the one before it when all of rule, action, addresses and destination port are the same, whatever else differs.
+// An event repeats the one before it when all of rule, action, addresses and destination port are the same, whatever else differs. Without
+// ports, the second of the firewall's words on the packet stands in for the destination port, as in the rows' columns.
 func TestARepeatHasTheSameRuleActionAddressesAndPort(t *testing.T) {
 	for _, c := range []struct {
 		what   string
@@ -227,6 +229,8 @@ func TestARepeatHasTheSameRuleActionAddressesAndPort(t *testing.T) {
 		{"source", func(e *firewall.Event) { e.Source = netip.MustParseAddr("192.0.2.2") }, false},
 		{"destination", func(e *firewall.Event) { e.Destination = netip.MustParseAddr("192.168.89.3") }, false},
 		{"destination port", func(e *firewall.Event) { e.Ports = &firewall.Ports{Source: 1, Destination: 54} }, false},
+		{"no ports, but words of which the second is the port", func(e *firewall.Event) { e.Ports, e.Detail = nil, []string{"1", "53"} }, true},
+		{"no ports, and another second word", func(e *firewall.Event) { e.Ports, e.Detail = nil, []string{"1", "77"} }, false},
 	} {
 		before, e := block("192.0.2.1", 53), block("192.0.2.1", 53)
 		c.change(&e)
@@ -248,5 +252,31 @@ func TestTheAnswersOfAMappedAddressAreItsOwn(t *testing.T) {
 				t.Errorf("%q, %v for %s", got, err, addr)
 			}
 		}
+	}
+}
+
+// Issue #5161: the lists too are those that are there when the events that came together are taken, also when the first of them names no
+// feed, as CrowdSec's do.
+func TestTheEventsThatComeTogetherAfterOneOfCrowdSecHaveTheSameLists(t *testing.T) {
+	var change func()
+	r := start(t, func(r *rig, c *Config) {
+		writeLists(t, r.dir, map[string][]string{"deny/Old_v4.txt": {"192.0.2.1"}})
+		zone := 0
+		c.Zone = func() *time.Location { // each row asks for it, once all else of it is known
+			if zone++; zone == 1 {
+				change()
+			}
+			return time.UTC
+		}
+	})
+	change = func() {
+		writeLists(t, r.dir, map[string][]string{"deny/Old_v4.txt": nil, "deny/New_v4.txt": {"192.0.2.1"}})
+		replace(t, filepath.Join(r.dir, "lists.digest"), asnDB)
+	}
+	crowdsec := block("192.0.2.9", 1)
+	crowdsec.Rule.List = "crowdsec_v4"
+	r.Events([]firewall.Event{crowdsec, block("192.0.2.1", 2)})
+	if got := column(r.rows("ip_block.log", 2), 16); !slices.Equal(got, []string{crowdSec, "Old_v4"}) {
+		t.Errorf("feeds %q, want [CrowdSec Old_v4]: the lists that were there when they were taken", got)
 	}
 }

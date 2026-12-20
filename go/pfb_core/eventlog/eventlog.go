@@ -74,7 +74,7 @@ type Log struct {
 
 	// the writer's own
 	now          Settings // as of the last look
-	feeds        *index   // the lists, once an event needed them after the last look
+	feeds        *index   // the lists, as of the last look
 	country, asn answers
 	names        names
 	came         *firewall.Event             // the event that came last, but for repeats of it
@@ -174,8 +174,11 @@ func (l *Log) write() {
 		select {
 		case <-l.ctx.Done():
 			l.take()
-			l.look()
-			for _, a := range l.names.giveUp() {
+			waited := l.names.giveUp()
+			if len(waited) > 0 {
+				l.look()
+			}
+			for _, a := range waited {
 				l.event(a, unknown)
 			}
 			l.flush()
@@ -196,7 +199,7 @@ func (l *Log) write() {
 // look has the next events use the settings and the files that are there now. It runs once for the events that came together, and after
 // they were taken: one that comes after an Update published its files never gets the earlier ones (#5161).
 func (l *Log) look() {
-	l.now, l.feeds = l.Settings(), nil
+	l.now, l.feeds = l.Settings(), l.index()
 	l.country.refresh()
 	if l.now.ASN {
 		l.asn.refresh()
@@ -291,9 +294,6 @@ func (l *Log) attribute(e *firewall.Event, name string) row {
 	}
 	r.entry = unknown // CrowdSec's: its decisions are no list of a feed
 	if e.Rule.List != "crowdsec_v4" && e.Rule.List != "crowdsec_v6" {
-		if l.feeds == nil {
-			l.feeds = l.index()
-		}
 		r.feed, r.entry = l.feeds.attribute(e.Action, e.Rule.List, l.now.ETHeader, host)
 	}
 	country, err := l.country.of(host)

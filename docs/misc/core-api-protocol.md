@@ -1729,9 +1729,11 @@ docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corp
   feed that moved to another group counts from the next Update on. A continent, DNSBLIP and a combined list have no entry there, so all lists are
   looked in for them; a continent's networks are still named by the country.
 - **The country and the AS** come from the databases in `--geoip-dir`, which stay open and are opened again when their file changes. The answers
-  for at most 4096 recent addresses are kept for each database, until it changes; the AS's also only while its lookup is on.
-- **Changes** of the lists, the databases and the settings above are looked for once for the events that came together, as those of one call, and
-  for each host name that comes (issue #5161). An event that comes after a change has it; those of one lot have the same lists and databases.
+  for at most 4096 recent addresses are kept for each database, until it changes; the AS's also until events are taken while its lookup is off.
+- **Changes** of the lists' digest, the databases and the settings above are looked for once for the events that wait together when the writer
+  takes them, up to the 10000 of the bound below, and for each host name that comes (issue #5161). An event that comes after such a change has
+  it, but for a repeat, which is the row before it again; those taken together have the same feeds' lists and databases. The countries' lists
+  and the ET IQRisk categories count from the end of the Update that replaced them, as above.
 - **The host's name** is looked up with at most 128 lookups at a time, 5 s each, and is kept for 24 hours (a failed lookup for 5 minutes). An event
   waits for its own host's name only, so rows can be out of order by those seconds. While 128 lookups run or 10000 events wait, a new
   host's name is `Unknown` at once. At most 10000 names are kept: when they are all in use, they are dropped and looked up again.

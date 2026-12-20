@@ -15,7 +15,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
 
-// eventLogConfig has the event log work over Core's folders, by the settings Core holds at each event.
+// eventLogConfig has the event log work over Core's folders, by the settings Core holds when it takes the events that came together.
 func eventLogConfig(logDir, dbDir, geoipDir, ccDir string, zone func() *time.Location, st *settings.Store, logf func(string, ...any)) eventlog.Config {
 	values := func() map[string]any { // none while the settings are not initialized: every switch is off
 		v, _ := st.GetClear("events")
