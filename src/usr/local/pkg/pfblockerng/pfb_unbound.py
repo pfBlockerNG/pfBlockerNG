@@ -2814,8 +2814,9 @@ def get_q_type(qstate: module_qstate | None, qinfo: query_info | None) -> str:
     return is_unknown(q_type)
 
 
-# #5065: a name stays a name. TYPE<n> below 256 and for 256-264, 32768, 32769; every other number is OTHER.
-_METRIC_ASSIGNED_QTYPES = frozenset(range(256, 265)) | frozenset({32768, 32769})
+# #5065: a name stays a name. TYPE<n> below 256 and for 256-266, 61440, 32768 and 32769
+# (IANA registry of 2026-12-07); every other number is OTHER. One label set holds at most 271.
+_METRIC_ASSIGNED_QTYPES = frozenset(range(256, 267)) | frozenset({61440, 32768, 32769})
 
 
 def _metric_qtype(qstate: module_qstate | None, qinfo: query_info | None, q_type: str) -> str:

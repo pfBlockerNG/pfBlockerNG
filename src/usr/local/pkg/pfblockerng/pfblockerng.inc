@@ -13403,8 +13403,8 @@ function pfb_metrics_configure_cron(bool $enabled, string $dir = '/var/tmp/node_
 		if ($enabled) {
 			// Only the off-to-on transition. A save while the sentinel is already present must leave the markers.
 			if (!file_exists($sentinel)) {
-				foreach (glob($pfb['metrics_detail_capped'] . '.*') ?: array() as $capped) {
-					unlink_if_exists($capped);
+				foreach (array('dns_metric_blocks', 'dns_metric_queries') as $table) {
+					unlink_if_exists($pfb['metrics_detail_capped'] . '.' . $table);
 				}
 			}
 			@touch($sentinel);
@@ -13416,8 +13416,8 @@ function pfb_metrics_configure_cron(bool $enabled, string $dir = '/var/tmp/node_
 			// Re-enabling must log the next outage, not inherit this one's markers.
 			unlink_if_exists($pfb['metrics_dir_missing']);
 			unlink_if_exists($pfb['metrics_sentinel_missing']);
-			foreach (glob($pfb['metrics_detail_capped'] . '.*') ?: array() as $capped) {
-				unlink_if_exists($capped);
+			foreach (array('dns_metric_blocks', 'dns_metric_queries') as $table) {
+				unlink_if_exists($pfb['metrics_detail_capped'] . '.' . $table);
 			}
 		}
 	} finally {
