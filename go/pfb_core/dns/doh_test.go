@@ -167,12 +167,7 @@ func TestDoHRejectsWhatIsNotADoHQuery(t *testing.T) {
 				}
 			}
 			// a GET whose URL is over the 16 KiB header cap: 431, or refused by an HTTP/2 client from the server's SETTINGS
-			if resp, err := c.http.Do(c.get(dnsParam(make([]byte, 24<<10)))); err == nil {
-				_ = resp.Body.Close()
-				if resp.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
-					t.Fatalf("GET over the header cap: status %d, want 431", resp.StatusCode)
-				}
-			}
+			requireHeaderCapRefusal(t, c, c.get(dnsParam(make([]byte, 24<<10))))
 			// the barrier: the first query the decider ever sees is this one
 			barrier := buildQuery(t, 0, "barrier.example.", true)
 			if resp, _ := c.do(c.get(dnsParam(barrier))); resp.StatusCode != 200 {

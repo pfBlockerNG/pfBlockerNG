@@ -24,7 +24,7 @@ import (
 const (
 	dohPath       = "/dns-query"
 	dohMediaType  = "application/dns-message"
-	maxDoHParam   = 87380    // 65535 bytes in unpadded base64url: ceil(65535 * 4 / 3)
+	maxDoHParam   = 87380    // 65535 bytes in unpadded base64url: ceil(65535 * 4 / 3); dohWire's own bound, below which the header cap refuses first
 	maxDoHStreams = 32       // concurrent HTTP/2 streams per connection, as DoQ's and a TCP or DoT connection's queries
 	maxDoHHeaders = 16 << 10 // request headers: a request keeps them while it waits for a slot; a GET of a larger query has POST
 )

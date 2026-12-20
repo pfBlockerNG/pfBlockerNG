@@ -7,19 +7,13 @@ import (
 	"testing"
 )
 
-// DoH and DoQ have 128 connections each: a full DoQ budget does not shut DoH out, and the 129th of either is refused.
+// DoH and DoQ have 128 connections each: the 129th DoH connection is refused while no DoQ one is open, and a full DoH
+// budget does not shut DoQ out, up to its own 128.
 func TestDoHAndDoQHave128ConnectionsEach(t *testing.T) {
 	r, m, doqAddr := newDoQRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap})
 	r.autoAnswer(echoAnswer)
 	dohAddr := r.serveDoH(m)
 	for range 128 {
-		dialDoQ(t, doqAddr, m, "") // fails the test if refused
-	}
-	c := newDoHClient(t, dohAddr, m, dohOptions{})
-	if resp, _ := c.do(c.get(dnsParam(buildQuery(t, 0, "doh.example.", true)))); resp.StatusCode != http.StatusOK {
-		t.Fatalf("a DoH query next to 128 DoQ connections got %d, want 200", resp.StatusCode)
-	}
-	for range 127 { // the client above holds the first
 		conn, err := net.DialTimeout("tcp4", dohAddr.String(), watchdog)
 		if err != nil {
 			t.Fatal(err)
@@ -32,7 +26,27 @@ func TestDoHAndDoQHave128ConnectionsEach(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = over.Close() })
 	requireTCPClosed(t, over) // accepted in order, so the 128 before it are counted
+	for range 128 {
+		dialDoQ(t, doqAddr, m, "") // fails the test if refused
+	}
 	requireDoQRefusedBeforeTheHandshake(t, doqAddr, m, "")
+}
+
+// requireHeaderCapRefusal sends req, whose headers are over the DoH header cap: HTTP/1.1 gets 431, and an HTTP/2 client
+// does not send it at all, because the server's SETTINGS announced the cap.
+func requireHeaderCapRefusal(t *testing.T, c *dohClient, req *http.Request) {
+	t.Helper()
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if !strings.Contains(err.Error(), "header list larger than peer's advertised limit") {
+			t.Fatalf("a request over the header cap failed with %v, want the HTTP/2 header list refusal", err)
+		}
+		return
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
+		t.Fatalf("a request over the header cap got %d, want 431", resp.StatusCode)
+	}
 }
 
 // A DoH request holds its headers while it waits for a slot, so the server takes at most 16 KiB of them (with Go's
@@ -49,13 +63,7 @@ func TestADoHRequestWithMoreThan16KiBOfHeadersIsRefused(t *testing.T) {
 				t.Fatalf("a request with 12 KiB of headers got %d, want 200", resp.StatusCode)
 			}
 			big := c.get(dnsParam(buildQuery(t, 0, "big.example.", true)), "X-Pad", strings.Repeat("p", 24<<10))
-			resp, err := c.http.Do(big)
-			if err == nil {
-				_ = resp.Body.Close()
-				if resp.StatusCode == http.StatusOK {
-					t.Fatal("a request with 24 KiB of headers was answered 200, want it refused")
-				}
-			}
+			requireHeaderCapRefusal(t, c, big)
 		})
 	}
 }

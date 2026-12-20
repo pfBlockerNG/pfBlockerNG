@@ -141,7 +141,8 @@ The caps in the table are global. On top of them one client address may hold at 
 that one host cannot fill it: 256 of the 512 UDP queries in flight, 64 of the 128 TCP and DoT connections (plain TCP and
 DoT count together), 64 of the 128 DoH connections and 64 of the 128 DoQ connections. The query budgets of TCP,
 DoT, DoH and DoQ have no share: a query over them waits instead of being refused (see "Waiting for a slot"), and an
-address already holds at most 64 connections of 32 queries each. The share is counted per full address, never per
+address already holds at most 64 connections of 32 queries each per connection limit (up to 64 DoH and 64 DoQ
+connections, 4,096 streams, on the DoH and DoQ budget of 512). The share is counted per full address, never per
 prefix: a pfSense LAN is normally one /64, and prefix keying would make every IPv6 host on it share one share. For DoH behind a trusted front end the
 address of a query is the client the front end names, not the front end; the front end's own connections, which carry many
 clients, hold no connection share (a peer in `--doh-trusted` is exempt, an address that is not in it is not, whatever
@@ -169,8 +170,9 @@ a query that waited 4 s has 7 s left to be decided and forwarded. One that is st
 SERVFAIL (TCP, DoT, DoQ) or 503 with `Retry-After: 1` (DoH; RFC 8484 4.2.1 has a client treat a non-2xx status like any
 HTTP client, so an overloaded gateway is not a SERVFAIL body). A DoH or DoQ query whose client goes away while it
 waits stops waiting at once; it held no slot. A TCP or DoT connection is not read while its query waits, so it learns
-that its client went away only when the wait ends: the query then runs, or gets its SERVFAIL, for nobody, at most once
-per connection and only while the budget is full. The first wait of a burst is logged (`512 <what> in flight: new ones wait for a
+that its client went away only when the wait ends: the query then runs, or gets its SERVFAIL, for nobody, and so do
+the queries the client sent before it left, one after another, until a reply cannot be written. This happens only
+while the budget is full. The first wait of a burst is logged (`512 <what> in flight: new ones wait for a
 slot`) and the log re-arms once nothing is in flight.
 
 The stream and pipelining limits per connection stay: they bound what one connection can make the gateway read and
@@ -178,7 +180,8 @@ hold, while the budget bounds what all of them run at once.
 
 ## Memory
 
-The limits aim at about 1 GB for queries in flight in the worst case, below CoreDNS's defaults (DoH 250 streams, DoQ
+The limits aim at about 1 GB for queries in flight under load with ordinary queries, and about 1.5 GB at the hostile
+worst case, below CoreDNS's defaults (DoH 250 streams, DoQ
 256 streams, 200 connections, quic-go's 6 MB stream and 15 MB connection windows).
 
 Measured on Linux loopback (Go 1.27.5), 64 queries held at the decider, client side included, bytes per query:
@@ -191,11 +194,12 @@ Measured on Linux loopback (Go 1.27.5), 64 queries held at the decider, client s
 A running query costs about 230 to 290 KB at worst once its reply and the upstream buffer are added. A TCP or DoT
 connection waits for a slot before it reads its next query, so it holds at most one waiting query and leaves the rest
 unread in the kernel: the 128 connections hold 512 running queries (about 0.15 GB) and 128 waiting ones (about 0.01 GB).
-A DoH or DoQ stream is read before it waits, so a waiting query holds what its transport read: at most one message and,
-on DoH, 16 KiB of headers, about 100 to 160 KB at worst. DoH and DoQ have 128 connections each at 32 streams, so they
-hold 512 running (about 0.15 GB) and up to 7,680 waiting (about 0.77 to 1.23 GB). UDP's 512 running queries add about
-0.15 GB. Every budget full at once, with every query of the largest size, comes to about 1.2 to 1.7 GB; queries of an
-ordinary size (under 1 KB) bring the waiting DoH and DoQ queries down to about 0.55 GB, and the whole to about 1 GB.
+A DoH or DoQ stream is read before it waits, so a waiting query holds what its transport read: at most one message,
+about 90 KB on DoQ, and on DoH also up to 16 KiB of headers, about 180 KB. DoH and DoQ have 128 connections each at 32
+streams, so they hold 512 running (about 0.15 GB) and up to 7,680 waiting (at most about 1.06 GB, with 4,096 of them on
+DoH). UDP's 512 running queries add about 0.15 GB. Every budget full at once, with every query of the largest size and
+every DoH request at the header cap, comes to about 1.5 GB; with queries of an ordinary size (under 1 KB, about 72 KB
+per waiting DoH query and 17 KB per DoQ one) the waiting ones hold about 0.35 GB and the whole stays under 1 GB.
 
 HTTP/2 recommends a stream limit of at least 100 (RFC 9113 6.5.2, "so as to not unnecessarily limit parallelism"). DoH
 takes 32 instead, as DoT and DoQ do, so that the three transports hold the same and the memory bound above holds; a

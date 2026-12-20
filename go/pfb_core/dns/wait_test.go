@@ -92,12 +92,15 @@ func TestADoHOrDoQQueryThatWaitsPastItsTimeLimitIsRefused(t *testing.T) {
 	for range maxMuxInflight {
 		r.nextQuery()
 	}
+	over, fwd := buildQuery(t, 1, "over.example.", true), noForward(t)
+	var asking sync.WaitGroup
+	t.Cleanup(func() { release(); asking.Wait() }) // a test that stops early still sees the query out
 	start := time.Now()
 	refused := make(chan bool, 1)
-	go func() {
-		reply, ok := r.g.resolveShared(r.g.ctx, client, netip.Addr{}, clientDoH, buildQuery(t, 1, "over.example.", true), noForward(t))
+	asking.Go(func() {
+		reply, ok := r.g.resolveShared(r.g.ctx, client, netip.Addr{}, clientDoH, over, fwd)
 		refused <- !ok && reply == nil
-	}()
+	})
 	select {
 	case ok := <-refused:
 		if !ok {
