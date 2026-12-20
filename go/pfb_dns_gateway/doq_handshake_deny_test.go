@@ -82,8 +82,8 @@ func TestADenyDuringTheDoQHandshakeEndsTheConnection(t *testing.T) {
 	t.Cleanup(func() { _ = conn.CloseWithError(0, "test over") })
 	select {
 	case <-conn.Context().Done():
-	case <-time.After(3 * time.Second):
-		t.Fatalf("still up 3s after it was served (doq slots %d)", r.g.doqConns.n.Load())
+	case <-time.After(watchdog):
+		t.Fatalf("still up %v after it was served (doq slots %d)", watchdog, r.g.doqConns.n.Load())
 	}
 	requireConnClosed(t, conn, rfcDoQRequestCancelled)
 	eventually(t, "the denied connection to free its slots", func() bool {
