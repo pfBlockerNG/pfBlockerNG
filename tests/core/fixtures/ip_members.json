@@ -836,6 +836,22 @@
 			"departure": "One spelling per network and the address guard (#4038, decision of 2026-11-21 on #4037): \"0:0:0:0:0:0:0:1\" is published as \"::1\"."
 		},
 		{
+			"case": "union_placeholder_only_dropped_v6",
+			"list": "aggregate",
+			"family": "ipv6",
+			"old_expect": [
+				"2001:db8::1",
+				"2001:db8::2",
+				"::127.1.7.7"
+			],
+			"expect": [
+				"2001:db8::1",
+				"2001:db8::2",
+				"::7f01:707"
+			],
+			"departure": "One spelling per network and the address guard (#4038, decision of 2026-11-21 on #4037): \"::127.1.7.7\" is published as \"::7f01:707\"."
+		},
+		{
 			"case": "union_crlf_members_collapsed",
 			"list": "aggregate",
 			"family": "ipv4",
@@ -1050,14 +1066,76 @@
 			"departure": "One spelling per network and the address guard (#4038, decision of 2026-11-21 on #4037): \"::1/129\" is left out: not one address or prefix of the family."
 		},
 		{
+			"case": "union_v6_h_hostbits",
+			"list": "aggregate",
+			"family": "ipv6",
+			"old_expect": [
+				"2001:db8:1::7",
+				"2001:db8:2::/48",
+				"2001:db8:3::9",
+				"2001:db8::1/32"
+			],
+			"expect": [
+				"2001:db8:1::7",
+				"2001:db8:2::/48",
+				"2001:db8:3::9",
+				"2001:db8::/32"
+			],
+			"departure": "One spelling per network and the address guard (#4038, decision of 2026-11-21 on #4037): \"2001:db8::1/32\" is published as \"2001:db8::/32\"."
+		},
+		{
 			"case": "union_v6_h_zerozero",
 			"list": "aggregate",
 			"family": "ipv6",
 			"old_expect": [
+				"2001:db8:1::7",
+				"2001:db8:2::/48",
+				"2001:db8:3::9",
 				"::/0"
 			],
-			"expect": [],
+			"expect": [
+				"2001:db8:1::7",
+				"2001:db8:2::/48",
+				"2001:db8:3::9"
+			],
 			"departure": "One spelling per network and the address guard (#4038, decision of 2026-11-21 on #4037): \"::/0\" is left out by the address guard."
+		},
+		{
+			"case": "union_v6_h_compat",
+			"list": "aggregate",
+			"family": "ipv6",
+			"old_expect": [
+				"2001:db8:1::7",
+				"2001:db8:2::/48",
+				"2001:db8:3::9",
+				"::1.2.3.4"
+			],
+			"expect": [
+				"2001:db8:1::7",
+				"2001:db8:2::/48",
+				"2001:db8:3::9",
+				"::102:304"
+			],
+			"departure": "One spelling per network and the address guard (#4038, decision of 2026-11-21 on #4037): \"::1.2.3.4\" is published as \"::102:304\"."
+		},
+		{
+			"case": "union_v6_h_dupspell",
+			"list": "aggregate",
+			"family": "ipv6",
+			"old_expect": [
+				"0:0:0:0:0:0:0:1",
+				"2001:db8:1::7",
+				"2001:db8:2::/48",
+				"2001:db8:3::9",
+				"::1"
+			],
+			"expect": [
+				"2001:db8:1::7",
+				"2001:db8:2::/48",
+				"2001:db8:3::9",
+				"::1"
+			],
+			"departure": "One spelling per network and the address guard (#4038, decision of 2026-11-21 on #4037): \"0:0:0:0:0:0:0:1\" is published as \"::1\"."
 		},
 		{
 			"case": "pipe_sibling_recompute_v6",

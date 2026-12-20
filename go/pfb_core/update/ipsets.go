@@ -255,7 +255,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		meta    map[string]any
 	}
 	var pubs []pub
-	publish := func(set FirewallSet, built, refused, kept []string) error {
+	publish := func(set FirewallSet, merge bool, built, refused, kept []string) error {
 		meta := map[string]any{"action": set.Action, "listClass": set.class}
 		if set.Direction != nil {
 			meta["direction"] = set.Direction
@@ -265,7 +265,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			return err
 		}
 		nets := networks(&out, set.Resource, set.Family, slices.Concat(body, refused))
-		if cfg.Agg { // the feeds' networks together (issue #5132); after networks, so that none merges with a refused one
+		if merge { // the lists' networks together (issue #5132); after networks, so that none merges with a refused one
 			nets = ipset.Merge(nets)
 		}
 		rows := make([]string, len(nets))
@@ -291,7 +291,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			}
 			out.Issues = append(out.Issues, apply.Issue{Resource: c.set.Resource, Stage: "apply", Code: "set_id_taken", Message: msg})
 		default:
-			if err := publish(c.set, bodies[c.group], g.refused, s.kept(g)); err != nil {
+			if err := publish(c.set, cfg.Agg, bodies[c.group], g.refused, s.kept(g)); err != nil {
 				return out, err
 			}
 		}
@@ -310,7 +310,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 				}
 			}
 			u := ipset.Union(ipset.Family(short(set.Family)), cfg.Agg, "", lists)
-			if err := publish(set, u.Aggregate, refused, kept); err != nil {
+			if err := publish(set, true, u.Aggregate, refused, kept); err != nil {
 				return out, err
 			}
 		}
@@ -395,7 +395,8 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 			}
 			group := generatedGroup(g)
 			text, group.refused = withoutRefused(text, kind)
-			// as the pipeline does with an IPv4 Deny feed: what De-Duplication and Reputation do with the other lists rests on it
+			// As the pipeline does with an IPv4 Deny feed: what De-Duplication and Reputation do with the other lists rests on it.
+			// DNSBLIP goes through that stage itself, which counts its own rows first.
 			if agg && !dnsblip && kind == "ipv4" && g.ListClass == "deny" {
 				text = lines(ipset.CIDRAggregate(text))
 			}

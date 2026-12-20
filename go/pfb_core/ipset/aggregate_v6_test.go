@@ -111,14 +111,14 @@ func TestIPv6AggregationIsExactAndLeast(t *testing.T) {
 					want[c] = true
 				}
 			}
-			got := Union(V6, false, "", []Feed{{Name: "A_v6", Text: strings.Join(rows, "\n")}}).Aggregate
+			got := aggregateV6(strings.Join(rows, "\n"))
 			if held := w.held(t, got); held != want {
 				t.Fatalf("%v seed %d: %q became %q, which holds other addresses", w, seed, rows, got)
 			}
 			if n := least(want[:]); len(got) != n {
 				t.Fatalf("%v seed %d: %q became the %d rows %q, want %d", w, seed, rows, len(got), got, n)
 			}
-			if again := Union(V6, true, "", []Feed{{Name: "A_v6", Text: fileOf(got)}}).Aggregate; !slices.Equal(again, got) {
+			if again := aggregateV6(fileOf(got)); !slices.Equal(again, got) {
 				t.Fatalf("%v seed %d: aggregated twice %q, once %q", w, seed, again, got)
 			}
 			if len(got) < len(rows) {
@@ -131,15 +131,15 @@ func TestIPv6AggregationIsExactAndLeast(t *testing.T) {
 	}
 }
 
-// WHEN a row is no IPv6 network THEN it stays as it is, for the publication to leave out and report.
+// WHEN a row is no IPv6 network THEN it stays as it is.
 func TestIPv6RowsThatCannotMergeStay(t *testing.T) {
 	for _, tc := range []struct{ name, text, want string }{
 		{"no address", "2001:db8::2\nnx.invalid\n2001:db8::3\nfe80::1%em0\n2001:db8::1/129\n192.0.2.1\n", "2001:db8::2/127 nx.invalid fe80::1%em0 2001:db8::1/129 192.0.2.1"},
-		{"the whole address space", "2001:db8::2\n2001:db8::1/0\n2001:db8::3\n::/0\n", "::/0"}, // no list the Updater merges holds it
+		{"the whole address space", "2001:db8::2\n2001:db8::1/0\n2001:db8::3\n::/0\n", "::/0"},
 		{"blank rows and comments", "\n# c\n2001:db8::1\n", "2001:db8::1"},
 		{"nothing", "", ""},
 	} {
-		if got := strings.Join(Aggregate(V6, tc.text), " "); got != tc.want {
+		if got := strings.Join(aggregateV6(tc.text), " "); got != tc.want {
 			t.Errorf("%s: %q became %q, want %q", tc.name, tc.text, got, tc.want)
 		}
 	}

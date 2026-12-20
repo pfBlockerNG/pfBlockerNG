@@ -1215,10 +1215,8 @@ list before the recompute (`withoutRefused`), and the group's table and the aggr
 issue. In the list it would take the rows it holds out of later lists and merge with its neighbors, and they would be left out with
 it, or Suppression would cut it into networks that are published.
 
-**Aggregated aliases (issue #5130).** `ipset.Union` merges the lists of a class into the fewest networks that hold the same
-addresses (`ipset.Aggregate`), both families, with CIDR Aggregation on or off; an IPv4 union with it on is the plain union of the
-lists, which the publication merges. An IPv6 row that is no network stays as it is: the publication leaves it out with a
-`member_refused` issue.
+**Aggregated aliases (issue #5130).** The publication merges the union of a class's lists (`ipset.Union`) into the fewest networks that
+hold the same addresses, as it does a table, in both families, with CIDR Aggregation on or off.
 
 ---
 

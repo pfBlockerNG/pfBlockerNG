@@ -204,8 +204,11 @@ func TestTheIPSetsPublishTheMirrorTodaysPassWrites(t *testing.T) {
 					// the mirror is read as a set (pfb_canonical_alias_set): an aggregate's file is in address order
 					want = slices.Compact(slices.Sorted(slices.Values(mirror)))
 				}
-				if c.ID == "pipe_uber_collapsed_on" && list == "passes[0].aggregate.Deny_v4" { // two feeds' halves are one network (issue #5132)
+				switch c.ID + " " + list { // two lists' halves are one network in an aggregated alias (issues #5130, #5132)
+				case "pipe_uber_collapsed_on passes[0].aggregate.Deny_v4":
 					want = []string{"10.0.0.0/24"}
+				case "pipe_dedup_across_aliases_v6 passes[0].aggregate.Deny_v6":
+					want = []string{"2001:db8::1", "2001:db8::2/127"}
 				}
 				if got := body(t, s.Store, id); !slices.Equal(got, want) {
 					t.Errorf("%s %s: published %q, want %q (departure listed: %v)", c.ID, list, got, want, ok)

@@ -8,7 +8,7 @@
 // are the caller's. Each function ports one verb or helper:
 //
 //	CIDRAggregate    the cidr_aggregate verb (exact union through iprange)
-//	Aggregate        CIDRAggregate, and Core's own aggregation of v6 (issue #5130); AggregateMixed takes rows of both
+//	AggregateMixed   Core's own cidr_aggregate() of list scripts: rows of both families (issue #5130)
 //	Merge            Core's own: networks already read, as the publication merges a table (issue #5132)
 //	Preprocess       pfb_ip_preprocess_args and the per-feed verb it names (_255, _agg, _rep)
 //	Recompute        the recompute verb (cross-feed dedup in member order, dMax, pMax)
@@ -22,8 +22,9 @@
 //	RecomputeMatrix  pfb_ip_recompute_matrix; ClosingPass is pfb_ip_closing_pass_active
 //	Pipeline         the apply script's stage order over several passes, built on the functions above
 //
-// Union, subtraction and the minimal prefixes of a set, Merge's apart, go through go4.org/netipx (netset.go). The covered-row prune of Recompute
-// does not: a row is pruned only under ONE earlier network at least as wide as itself, which a set union cannot answer.
+// Union, subtraction and the minimal prefixes of a set, Merge's apart, go through go4.org/netipx (netset.go). The covered-row
+// prune of Recompute does not: a row is pruned only under ONE earlier network at least as wide as itself, which a set union
+// cannot answer.
 //
 // A list's Scope, what it blocks, is Core's own addition (issue #5119): Recompute, PMax and Closing let a list stand in for
 // another one only if it blocks at least as much. Lists of one scope give today's results.

@@ -328,6 +328,27 @@ func TestADenyContinentStandsInForANetworkItHoldsInParts(t *testing.T) {
 		map[string][]string{"ip-set/Asia/ipv4": {"192.0.2.0/25"}, "ip-set/A/ipv4": {}, "ip-set/B/ipv4": {"192.0.2.200"}})
 }
 
+// Scenario: DNSBLIP's own entries count towards a whole /24, as a Deny feed's do
+// GIVEN DNSBLIP with a Deny action and 254 addresses of a /24, which merge into 14 networks
+// WHEN the sets are built with CIDR Aggregation on THEN its table holds the /24: more than 253 of its entries are in it.
+func TestADenyDNSBLIPIsNotMergedBeforeItsEntriesAreCounted(t *testing.T) {
+	t.Parallel()
+	s := ipTree(t)
+	var rows strings.Builder
+	for i := range 254 {
+		fmt.Fprintf(&rows, "192.0.2.%d\n", i+1)
+	}
+	path := filepath.Join(t.TempDir(), "DNSBLIP_v4.txt")
+	touch(t, path, rows.String())
+	settings := ipSettings(nil, nil)
+	settings["policy/ip"] = map[string]any{"aggregate": true}
+	build(t, s, IPInput{Settings: settings,
+		DNSBLIP: []GeoSet{{Alias: "DNSBLIP_v4", Group: "DNSBLIP", Family: "ipv4", Action: "Deny_Both", ListClass: "deny", Path: path, Changed: true}}})
+	if got, want := body(t, s.Store, "ip-set/DNSBLIP/ipv4"), []string{"192.0.2.0/24"}; !slices.Equal(got, want) {
+		t.Errorf("expected %q, actual %q", want, got)
+	}
+}
+
 // Scenario: the first Update after an upgrade builds every Deny list again
 // GIVEN a state the package before #5132 saved, under its policy digest, whose list is not what the feed makes now
 // WHEN the sets are built with no feed changed THEN the list is built from its feed again.

@@ -5,7 +5,7 @@ map #3813, slice 4 of `docs/specs/go-updater-pipeline.md`). The oracle was the a
 (`tests/smoke/test_smoke_ipset_corpus.py`, through the installed package's own `pfblockerng.sh` and PHP functions on a real
 pfSense box): every `expect` was its output. That replay went with the PHP functions it called (#3977); the record stays
 frozen, and the Go `ipset` package's corpus test (`corpus_test.go`, `corpus_groups_test.go`) replays it against Core. Only
-an owner-decided change edits it, such as the retired aggregate consumer (#3977) and the aggregation of IPv6 (#5130).
+an owner-decided change edits it, such as the retired aggregate consumer (#3977).
 
 `ipset.json` holds every case. The expectations were produced by the appliance and then reviewed row by row; they are
 frozen. A one-member difference is a failure, never a tolerance.
@@ -230,13 +230,13 @@ Each is today's result, pinned by the named case; none is a recommendation.
 - Uber union: a member holding only the placeholder or only comments is dropped, an empty member is kept
   (`union_placeholder_only_dropped_v4`, `union_placeholder_only_dropped_v6`, `union_comment_only_dropped`); with CIDR Aggregation
   on the union is `sort -u` of the raw rows, tokens included (`union_collapsed_on_v4`, `union_h_leading0_on`); with it off the v4
-  union goes through `iprange` and hostile tokens are cleaned (`union_h_leading0_off`). Today's v6 union was `sort -u` either
-  way; Core aggregates it either way (#5130), and its v6 cases record that: a row that is no network stays (`union_v6_h_name`); an empty union is an empty aggregate (`union_all_dropped_is_empty`).
+  union goes through `iprange` and hostile tokens are cleaned (`union_h_leading0_off`); v6 is `sort -u` either way
+  (`union_collapsed_off_v6`); an empty union is an empty aggregate (`union_all_dropped_is_empty`).
 
 ## Cells that are not groups today
 
-- **`cidr_aggregate` for IPv6.** Core aggregates IPv6 since #5130 with code of its own (`Aggregate`), tested in
-  `aggregate_v6_test.go`, not here. Of the old verb: every call site is gated to `_v4`: `pfblockerng_apply.inc:3908` (`$vtype == '_v4'`, GeoIP
+- **`cidr_aggregate` for IPv6.** Core merges IPv6 since #5130 with code of its own (`Merge`), tested in `aggregate_v6_test.go`,
+  not here. Of the old verb: every call site is gated to `_v4`: `pfblockerng_apply.inc:3908` (`$vtype == '_v4'`, GeoIP
   continents), `:4523` (`!$pfbadv && $list['vtype'] == '_v4'`, `:4526` the exec). The verb is never reached with v6 text.
   `agg_v6_text` records what the verb does to v6 text anyway (it mangles it), so Core has no reason to guess.
 - **Per-feed preprocess (`_255`, `_agg`, `_rep`) for IPv6.** The chain is `if ($pfbadv && $list['vtype'] == '_v4')`
