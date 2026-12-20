@@ -133,8 +133,8 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 
 Without `--jobs-fd`, and so with `--jobs-socket` too, a Core started with `--dns-host` binds pfB-DNS's listeners itself (issue #4740, `go/pfb_core/own_listeners.go`),
 so it needs the right to bind their ports. It binds the same plan, from the settings and from `dns_platform.json` in the state
-directory ([PlatformChanged](#platformchanged)), whatever the settings backend is. Core leaves the platform's own resolver alone, and
-it binds no SPOA listener. It asks no Outpost for the platform document.
+directory ([PlatformChanged](#platformchanged)), whatever the settings backend is. Core leaves the platform's own resolver alone.
+It asks no Outpost for the platform document.
 
 - **A missing `dns_platform.json`** is a document that cannot be read, as one that is malformed. pfB-DNS serves nothing until the first
   good document, keeps the last good one after that, and reads again after 30 seconds. A platform that has nothing to say writes
@@ -152,6 +152,25 @@ it binds no SPOA listener. It asks no Outpost for the platform document.
   gateway starts or restarts, the encrypted listeners refuse every handshake until Core has a certificate. When the file is empty or
   cannot be read while the gateway runs on, the previous certificate stays. Core logs the reason in each case. With `--jobs-fd` the
   Outpost binds, and the flag is ignored.
+
+##### The SPOA socket
+
+Without `--jobs-fd`, Core also listens for HAProxy's SPOE requests itself (issue #5093), on a Unix socket and no TCP port (owner,
+2026-12-20). pfSense keeps the Outpost's loopback TCP socket, because its HAProxy runs in a chroot that a Unix socket cannot be put into.
+
+- **`--spoa-socket PATH`** names the socket, an absolute path. Its folder follows the rules of `--socket`'s: Core makes it with mode 0700,
+  or takes one that is Core's user's and has exactly mode 0700 or 0750. The folder belongs to this socket alone, so that it can be mounted into
+  HAProxy's container: it may not be, hold or be inside the folder of `--socket` or `--state-dir`. A restarted Core replaces the
+  socket, so the folder is what to mount.
+- **`--spoa-socket-group GROUP`** is `--socket-group` for this socket: the socket becomes 0660 and its folder 0750, both the group's. Without it
+  only Core's user can connect. There is no check of the caller's uid: whoever can connect is answered.
+- **When it is there:** while SPOA is on in the settings, which is `spoa.enabled`, or `crowdsec.enabled` with `crowdsec.spoa`. Turning
+  it on or off takes effect before `SettingsChanged` answers, without a restart. Core removes the socket when SPOA is turned
+  off and when Core stops.
+- **When Core cannot listen** it runs on without a listener, logs the reason once, and gives it as `listenError` in `GetSPOAStatus`. It
+  tries again at each `SettingsChanged`, and whenever the settings it holds change. SPOA on without `--spoa-socket` is reported the same way.
+- **Refused as a usage error:** `--spoa-socket` with `--jobs-fd`, a folder that is not its own, `--spoa-socket-group` without `--spoa-socket`, and a
+  group the host does not know. With `--dns-only` a valid pair is ignored, as SPOA does not run.
 
 ### Starlark hooks
 
@@ -209,7 +228,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `GetTemporaryIPUnlocks` | none | `{"unlocks": [{"address", "table", "expires"}], "queued", "denyTables": [table]}` (`queued` only while a Set waits): the unexpired temporary IP unlocks and the Deny tables each of them covers; `unavailable` without `--resource-dir` |
 | `GetUpstreamState` | none | `{"serving", "unbound", "fallbackActive", "routes": [{"route", "servers": [{"server", "addresses", "transport", "up", "downUntil", "lastError", "lastErrorAt"}]}]}`: pfB-DNS's upstreams as its forwarder holds them (`go/pfb_core/dns/forward`); `serving` `false`, `routes` `null`, while pfB-DNS serves nothing |
 | `CheckUpstreamServers` | `row` (optional): `{"transport", "host", "address"}` | `{"servers": [{"server", "host", "addresses": [{"address", "works", "transport", "rcode", "reason"}], "reason"}]}`: each server asked the root's NS as the forwarder asks it, within 8 s; without `row` the servers DNS > Status checks (issue #4410), with it that one server; a `row` that cannot be checked is `invalid_argument` (`row.<field>`), platform data that cannot be read is `internal` |
-| `GetSPOAStatus` | none | `{"enabled", "listen", "generation", "loadedAt", "entriesV4", "entriesV6", "aliases", "lookups", "blocked", "errors", "byAlias", "byFeed"}`: the SPOA listener's lists and counters (`go/pfb_core/spoa.go`); `enabled` is whether it answers from pfBlockerNG's lists, the counters cover CrowdSec's answers too |
+| `GetSPOAStatus` | none | `{"enabled", "listen", "generation", "loadedAt", "entriesV4", "entriesV6", "aliases", "lookups", "blocked", "errors", "byAlias", "byFeed"}`: the SPOA listener's lists and counters (`go/pfb_core/spoa.go`); `enabled` is whether it answers from pfBlockerNG's lists, the counters cover CrowdSec's answers too. `listen` is the address or the socket's path it listens on, `""` for none. Without `--jobs-fd`, `listenError` says why Core does not listen although SPOA is on ([the SPOA socket](#the-spoa-socket)); it is left out otherwise |
 | `ReloadSPOA` | `requestId` | what `GetSPOAStatus` answers, after the SPOA lists were read again from the database folder; with the lists off nothing is read |
 | `GetResources` | `resources` (optional; none: nothing is read): resource id to cursor | `{"resources": {id: item}}`: per resource unchanged, a delta from the cursor, or the full body, described without its members; read-only |
 | `GetResourceBody` | `id`, `generation`, `part` (`members`, `add` or `remove`), `from` (with `add` and `remove`) | the part's lines as `text/plain`, streamed from the store; read-only |

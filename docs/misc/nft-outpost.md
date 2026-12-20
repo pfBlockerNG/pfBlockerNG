@@ -84,7 +84,8 @@ Refused for now, each in the form Core reads its answer in:
 
 - `apply` without `--core-socket`, `localfeed` without `--feed-local-dir`, `settings`, `maintenance`, `metrics`, `counters` and any other program job, with an
   `Outcome` of exit 126 and an error starting with `refused:`;
-- listener and platform requests, with an answer whose error starts with `refused:`.
+- listener and platform requests, with an answer whose error starts with `refused:`. Core binds its own
+  [listeners](core-api-protocol.md#listeners) beside this Outpost, the one for HAProxy ([the SPOA socket](core-api-protocol.md#the-spoa-socket)) included.
 
 A `neighbours` request is answered with the kernel's ARP and NDP table as it is then: which MAC address holds each client address, for
 the Users known by one ([PlatformChanged](core-api-protocol.md#platformchanged)). It needs `AF_NETLINK` sockets in the unit's sandbox, no
