@@ -13274,7 +13274,7 @@
   },
   {
    "id": "union_v6_h_zerozero",
-   "description": "Hostile row (v6): the whole IPv6 space.",
+   "description": "Hostile row (v6): the whole IPv6 space, which holds every other row (#5130).",
    "op": "union",
    "family": "v6",
    "input": {
@@ -13296,14 +13296,11 @@
     ],
     "rc": 0,
     "aggregate": [
-     "2001:db8:1::7",
-     "2001:db8:2::/48",
-     "2001:db8:3::9",
      "::/0"
     ],
     "stats": [
      4,
-     4
+     1
     ],
     "log": []
    }

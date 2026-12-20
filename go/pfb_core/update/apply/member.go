@@ -3,6 +3,7 @@ package apply
 import (
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 )
 
@@ -31,8 +32,36 @@ func Spell(p netip.Prefix) string {
 	return p.String()
 }
 
+// Unpublished reports whether row is a network of the family that the address guard refuses. Most rows are told by their text.
+func Unpublished(row, family string) bool {
+	addr, bits, cut := strings.Cut(row, "/")
+	if addr == "" || addr[0] != '0' && addr[0] != ':' {
+		// any other first octet or group takes a short length to be masked to 0
+		if n, err := strconv.Atoi(bits); !cut || err != nil || n > 15 {
+			return false
+		}
+	}
+	p, err := parse(row, family)
+	return err == nil && guarded(p)
+}
+
+// guarded is the address guard: no such network is ever published.
+func guarded(p netip.Prefix) bool {
+	a := p.Addr() // a prefix length of 0 masks to 0.0.0.0 or ::
+	return a.Is4() && a.As4()[0] == 0 || a.IsUnspecified()
+}
+
 // Network is the network of a row, without host bits, that Member spells.
 func Network(row, family string) (netip.Prefix, error) {
+	p, err := parse(row, family)
+	if err == nil && guarded(p) {
+		return netip.Prefix{}, fmt.Errorf("%+q is refused by the address guard: 0.x, :: and a prefix length of 0 are never published", row)
+	}
+	return p, err
+}
+
+// parse reads a row as one address or prefix of the family and drops its host bits.
+func parse(row, family string) (netip.Prefix, error) {
 	var p netip.Prefix
 	if addr, bits, ok := strings.Cut(row, "/"); ok {
 		if bits != "" && strings.Trim(bits, "0123456789") == "" {
@@ -52,10 +81,5 @@ func Network(row, family string) (netip.Prefix, error) {
 	if p.Addr().Is4() != (family == "ipv4") || (family != "ipv4" && family != "ipv6") {
 		return netip.Prefix{}, fmt.Errorf("%+q is not of the family %+q", row, family)
 	}
-	p = p.Masked()
-	a := p.Addr() // a prefix length of 0 masks to 0.0.0.0 or ::
-	if a.Is4() && a.As4()[0] == 0 || a.IsUnspecified() {
-		return netip.Prefix{}, fmt.Errorf("%+q is refused by the address guard: 0.x, :: and a prefix length of 0 are never published", row)
-	}
-	return p, nil
+	return p.Masked(), nil
 }

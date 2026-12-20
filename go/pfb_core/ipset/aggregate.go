@@ -27,15 +27,14 @@ func Aggregate(family Family, members string) []string {
 	return CIDRAggregate(members)
 }
 
-// aggregateV6 reads a row as the suppression does (v6Range) and spells a network as Core publishes it (apply.Member). Two kinds
-// of row stay as they are, after the networks, for the publication to refuse and report: one that is no IPv6 network, and one
-// that starts at ::, which is never published, so a network merged with it would be lost too.
+// aggregateV6 reads a row as the suppression does (v6Range) and spells a network as Core publishes it (apply.Member). A row
+// that is no IPv6 network stays as it is, after the networks, for the publication to refuse and report.
 func aggregateV6(members string) []string {
 	var nets []netip.Prefix
 	var kept []string
 	eachLine(members, func(line string) {
 		switch r, bits, entry, valid := v6Range(line); {
-		case !valid, entry && r.lo == netip.IPv6Unspecified():
+		case !valid:
 			kept = append(kept, line)
 		case entry:
 			nets = append(nets, netip.PrefixFrom(r.lo, bits))

@@ -1054,16 +1054,9 @@
 			"list": "aggregate",
 			"family": "ipv6",
 			"old_expect": [
-				"2001:db8:1::7",
-				"2001:db8:2::/48",
-				"2001:db8:3::9",
 				"::/0"
 			],
-			"expect": [
-				"2001:db8:1::7",
-				"2001:db8:2::/48",
-				"2001:db8:3::9"
-			],
+			"expect": [],
 			"departure": "One spelling per network and the address guard (#4038, decision of 2026-11-21 on #4037): \"::/0\" is left out by the address guard."
 		},
 		{

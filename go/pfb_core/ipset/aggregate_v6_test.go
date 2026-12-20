@@ -104,7 +104,7 @@ func TestIPv6AggregationIsExactAndLeast(t *testing.T) {
 				up := min(rng.IntN(cellBits+1), rng.IntN(cellBits+1))
 				i := rng.IntN(1<<cellBits) >> up << up
 				if w.base == "::" && i == 0 {
-					continue // a network that starts at :: is TestIPv6RowsThatCannotMergeStay's
+					continue // Core publishes no network that starts at ::, and held reads only what it publishes
 				}
 				rows = append(rows, spell(rng, w.net(i, up), w))
 				for c := i; c < i+1<<up; c++ {
@@ -131,14 +131,11 @@ func TestIPv6AggregationIsExactAndLeast(t *testing.T) {
 	}
 }
 
-// WHEN a row is no IPv6 network, or one Core never publishes because it starts at ::, THEN it stays as it is, for the publication
-// to leave out and report, and it takes no other row with it: merged with one, that one would be left out too.
+// WHEN a row is no IPv6 network THEN it stays as it is, for the publication to leave out and report.
 func TestIPv6RowsThatCannotMergeStay(t *testing.T) {
 	for _, tc := range []struct{ name, text, want string }{
 		{"no address", "2001:db8::2\nnx.invalid\n2001:db8::3\nfe80::1%em0\n2001:db8::1/129\n192.0.2.1\n", "2001:db8::2/127 nx.invalid fe80::1%em0 2001:db8::1/129 192.0.2.1"},
-		{"the whole address space", "2001:db8::2\n2001:db8::1/0\n2001:db8::3\n::/0\n", "2001:db8::2/127 2001:db8::1/0 ::/0"},
-		{"the neighbor of ::", "::\n::1\n::2/127\n", "::1 ::2/127 ::"},
-		{"the half next to ::", "1::/3\n2000::/3\n", "2000::/3 1::/3"},
+		{"the whole address space", "2001:db8::2\n2001:db8::1/0\n2001:db8::3\n::/0\n", "::/0"}, // no list the Updater merges holds it
 		{"blank rows and comments", "\n# c\n2001:db8::1\n", "2001:db8::1"},
 		{"nothing", "", ""},
 	} {

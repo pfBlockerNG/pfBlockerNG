@@ -89,6 +89,7 @@ type ipGroup struct {
 	generated                    bool // a continent or DNSBLIP: its id wins over a configured group's
 	keepsStates                  bool // States Removal is off
 	lists                        []ipList
+	refused                      []string // the rows left out of lists (withoutRefused)
 }
 
 const ipStateName = "ipsets.state"
@@ -254,7 +255,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		meta    map[string]any
 	}
 	var pubs []pub
-	publish := func(set FirewallSet, built, kept []string) error {
+	publish := func(set FirewallSet, built, refused, kept []string) error {
 		meta := map[string]any{"action": set.Action, "listClass": set.class}
 		if set.Direction != nil {
 			meta["direction"] = set.Direction
@@ -263,7 +264,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		if err != nil {
 			return err
 		}
-		nets := networks(&out, set.Resource, set.Family, body)
+		nets := networks(&out, set.Resource, set.Family, slices.Concat(body, refused))
 		if cfg.Agg { // the feeds' networks together (issue #5132); after networks, so that none merges with a refused one
 			nets = ipset.Merge(nets)
 		}
@@ -290,7 +291,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			}
 			out.Issues = append(out.Issues, apply.Issue{Resource: c.set.Resource, Stage: "apply", Code: "set_id_taken", Message: msg})
 		default:
-			if err := publish(c.set, bodies[c.group], s.kept(g)); err != nil {
+			if err := publish(c.set, bodies[c.group], g.refused, s.kept(g)); err != nil {
 				return out, err
 			}
 		}
@@ -301,14 +302,15 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			for name, text := range final[set.class] {
 				lists = append(lists, ipset.Feed{Name: name, Text: text})
 			}
-			var kept []string
+			var refused, kept []string
 			for _, g := range groups {
 				if g.class == set.class && g.family == set.Family {
+					refused = append(refused, g.refused...)
 					kept = append(kept, s.kept(g)...)
 				}
 			}
 			u := ipset.Union(ipset.Family(short(set.Family)), cfg.Agg, "", lists)
-			if err := publish(set, u.Aggregate, kept); err != nil {
+			if err := publish(set, u.Aggregate, refused, kept); err != nil {
 				return out, err
 			}
 		}
@@ -391,11 +393,12 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 				}
 				text = dnsblipClamped(text, kind, in.Settings["ingest"])
 			}
+			group := generatedGroup(g)
+			text, group.refused = withoutRefused(text, kind)
 			// as the pipeline does with an IPv4 Deny feed: what De-Duplication and Reputation do with the other lists rests on it
 			if agg && !dnsblip && kind == "ipv4" && g.ListClass == "deny" {
 				text = lines(ipset.CIDRAggregate(text))
 			}
-			group := generatedGroup(g)
 			group.lists = []ipList{{name: g.Alias, text: text, geo: !dnsblip, changed: g.Changed, dnsblip: dnsblip}}
 			out = append(out, group)
 			return nil
@@ -423,7 +426,9 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 				if err != nil {
 					return nil, err
 				}
+				text, refused := withoutRefused(text, kind)
 				l.text, l.changed = text, in.Changed[l.name]
+				g.refused = append(g.refused, refused...)
 				g.lists = append(g.lists, l)
 			}
 			out = append(out, g)
@@ -437,6 +442,28 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 		}
 	}
 	return out, nil
+}
+
+// withoutRefused is a list's text without the rows whose network the address guard refuses, and those rows, which the publication
+// reports. Read with the others, one would stand in for real rows in De-Duplication, take those it merges with along when it is
+// refused, and come out of Suppression in pieces that are published (issue #5132).
+func withoutRefused(text, family string) (string, []string) {
+	var refused []string
+	for line := range strings.Lines(text) {
+		if row := strings.TrimSuffix(line, "\n"); apply.Unpublished(row, family) {
+			refused = append(refused, row)
+		}
+	}
+	if refused == nil {
+		return text, nil
+	}
+	var b strings.Builder
+	for line := range strings.Lines(text) {
+		if !apply.Unpublished(strings.TrimSuffix(line, "\n"), family) {
+			b.WriteString(line)
+		}
+	}
+	return b.String(), refused
 }
 
 // generatedGroup is the group of a set the loop builds itself, without its list.

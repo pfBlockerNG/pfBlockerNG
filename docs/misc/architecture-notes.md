@@ -1210,6 +1210,11 @@ content with the first Update after that one in which it is due. While there is 
 keeps its last one; such a failure counts toward the daily retry cap, which can put off the next download to another day. A
 group's parse skips the `!` rows: its set holds the whole /24. An Update removes only the lists the last one wrote: any other file
 of the folder, as ET IQRisk's `pfB_Match_ET_v4.txt` or one moved there by the upgrade from 4.0, stays.
+**Refused rows (issue #5132).** A row whose network the address guard refuses, such as `1.2.3.4/1` (it is `0.0.0.0/1`), leaves its
+list before the recompute (`withoutRefused`), and the group's table and the aggregated alias each report it with a `member_refused`
+issue. In the list it would take the rows it holds out of later lists and merge with its neighbors, and they would be left out with
+it, or Suppression would cut it into networks that are published.
+
 **Aggregated aliases (issue #5130).** `ipset.Union` merges the lists of a class into the fewest networks that hold the same
 addresses (`ipset.Aggregate`), both families, with CIDR Aggregation on or off; an IPv4 union with it on is the plain union of the
 lists, which the publication merges. An IPv6 row that is no network stays as it is: the publication leaves it out with a
