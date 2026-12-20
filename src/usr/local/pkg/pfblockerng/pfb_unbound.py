@@ -3874,7 +3874,7 @@ def _pfb_guard_emit(handler: Any) -> Any:
     # A reopen that fails (the name briefly unopenable) must lose only that record: left to
     # propagate, it ends the QueueListener thread and DNSBL logging stops until a restart.
     # The first failed write is reported in one line, later ones are only counted until a write
-    # works again. py_error.log is capped at 20000 lines; a lasting failure must not fill that cap.
+    # works again. py_error.log is trimmed to 20000 lines once past the trim margin.
     emit = handler.emit
     lost = [0]
 
@@ -3948,6 +3948,7 @@ def pfb_log(log: str, line: str) -> None:
 _GEOIP_SHOWN_MAX = 64
 _GEOIP_FAIL_INTERVAL = 30.0
 _geoip_fail_logged = float("-inf")
+_geoip_fail_lock: Any = threading.Lock() if pfb.get("mod_threading") else nullcontext()
 
 
 def _geoip_surrogate(c: int) -> str:
@@ -3988,14 +3989,14 @@ def _geoip_value(addr: str) -> str:
 
 def _log_geoip_failure(exc: BaseException, addr: str) -> None:
     global _geoip_fail_logged
-    now = time.monotonic()
-    # The window is this clock's [logged, logged + interval). A step backwards is outside it.
-    if _geoip_fail_logged <= now < _geoip_fail_logged + _GEOIP_FAIL_INTERVAL:
-        return
-    _geoip_fail_logged = now
-    sys.stderr.write(
-        "[pfBlockerNG]: MaxMind Reader failed: {}: IP: {}\n".format(_geoip_failure_text(str(exc)), _geoip_value(addr))
-    )
+    row = "[pfBlockerNG]: MaxMind Reader failed: {}: IP: {}\n".format(_geoip_failure_text(str(exc)), _geoip_value(addr))
+    with _geoip_fail_lock:
+        now = time.monotonic()
+        # The window is this clock's [logged, logged + interval). A step backwards is outside it.
+        if _geoip_fail_logged <= now < _geoip_fail_logged + _GEOIP_FAIL_INTERVAL:
+            return
+        _geoip_fail_logged = now
+    sys.stderr.write(row)
 
 
 def get_details_reply(
