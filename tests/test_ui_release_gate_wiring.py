@@ -365,7 +365,8 @@ def test_ui_run_block_writes_and_checks_the_same_junit_report() -> None:
 def _run_exit5_mapper(
     tmp_path: Path, run_smoke_rc: int, pytest_filter: str, scope: str, shard_selection: str = "selected"
 ) -> subprocess.CompletedProcess[str]:
-    script = _exit5_mapper_script()
+    # The step's report path is fixed: one job has the runner to itself, parallel tests do not.
+    script = _exit5_mapper_script().replace("/tmp/ui-junit.xml", str(tmp_path / "ui-junit.xml"))
     scripts_dir = tmp_path / "scripts"
     scripts_dir.mkdir(exist_ok=True)
     run_smoke = scripts_dir / "run-smoke.sh"
