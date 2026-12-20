@@ -22,7 +22,7 @@ func hooksProjection() Projection {
 // checkHook holds a row's script to its fire point: hook_pre_* runs at pre, hook_post_* at post.
 func checkHook(item map[string]any) []FieldError {
 	if !strings.HasPrefix(item["script"].(string), "hook_"+item["when"].(string)+"_") {
-		return []FieldError{{Field: "script", Message: "must be named for the row's fire point: hook_<when>_"}}
+		return []FieldError{at("script", hookScriptName.With())}
 	}
 	return nil
 }

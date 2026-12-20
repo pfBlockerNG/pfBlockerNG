@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"fmt"
 	"net/netip"
 	"strings"
 )
@@ -52,7 +51,7 @@ func checkSuppressionEntry(v6 bool) func(map[string]any) []FieldError {
 		entry := item["cidr"].(string)
 		p, err := netip.ParsePrefix(entry)
 		if err != nil || p.Addr().Is6() != v6 || p.Bits() < lowest || p.Bits() > highest || entry != strings.ToLower(entry) {
-			return []FieldError{{Field: "cidr", Message: fmt.Sprintf("must be a lower-case %s CIDR with a prefix length from %d to %d", family, lowest, highest)}}
+			return []FieldError{at("cidr", invalidSuppressionCIDR.With(family, lowest, highest))}
 		}
 		return nil
 	}
@@ -128,7 +127,7 @@ func checkWhitelistDomain(item map[string]any) []FieldError {
 		fault = fault || len(label) > 63
 	}
 	if fault {
-		return []FieldError{{Field: "domain", Message: "must be a domain: labels of at most 63 characters joined by dots, none empty"}}
+		return []FieldError{at("domain", invalidDomain.With())}
 	}
 	return nil
 }

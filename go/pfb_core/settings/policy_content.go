@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
 const (
@@ -26,7 +28,7 @@ func policyContentFields() []Field {
 		return f
 	}
 	permit, deny := domains("permit"), domains("deny")
-	permit.Admit, deny.Admit = admitDomain("permit", decider.Permits), admitDomain("block", decider.Denies)
+	permit.Admit, deny.Admit = admitDomain(domainNotPermittable, decider.Permits), admitDomain(domainNotBlockable, decider.Denies)
 	patterns := func(name string) Field {
 		f := stringList(name, "pattern", regexLine)
 		f.Admit = admitRegex
@@ -63,13 +65,13 @@ func checkPolicyContent(p map[string]any) []FieldError {
 		p["safeSearchDoh"] == true && filled("safeSearchDohList")
 	switch {
 	case p["bypassAll"] == true && decides:
-		return []FieldError{{"bypassAll", "Bypass all permits every domain: the policy can hold nothing else that decides"}}
+		return []FieldError{at("bypassAll", bypassAllAlone.With())}
 	case p["bypassAll"] == true:
 		return nil
 	case !decides:
-		return []FieldError{{"dnsblGroups", "the policy decides nothing: it needs a DNSBL group, a rule, another feature that decides, or Bypass all"}}
+		return []FieldError{at("dnsblGroups", policyDecidesNothing.With())}
 	case p["top1m"] == true && !filled("top1mInclusions"):
-		return []FieldError{{"top1mInclusions", "TOP1M needs at least one TLD"}}
+		return []FieldError{at("top1mInclusions", topListTLDRequired.With())}
 	}
 	var errs []FieldError
 	for _, pair := range []struct {
@@ -82,7 +84,7 @@ func checkPolicyContent(p map[string]any) []FieldError {
 		}
 		for i, rule := range texts(p, pair.deny, pair.key) {
 			if permitted[pair.meaning(rule)] {
-				errs = append(errs, FieldError{fmt.Sprintf("%s[%d].%s", pair.deny, i, pair.key), "the policy permits it too"})
+				errs = append(errs, at(fmt.Sprintf("%s[%d].%s", pair.deny, i, pair.key), permittedToo.With()))
 			}
 		}
 	}
@@ -90,10 +92,10 @@ func checkPolicyContent(p map[string]any) []FieldError {
 }
 
 // admitDomain holds a domain a write adds to what the decider serves.
-func admitDomain(verb string, serves func(string) bool) func(map[string]any) []FieldError {
+func admitDomain(refusal reason.Kind, serves func(string) bool) func(map[string]any) []FieldError {
 	return func(item map[string]any) []FieldError {
 		if !serves(item["domain"].(string)) {
-			return []FieldError{{"domain", "is not a domain that DNSBL can " + verb}}
+			return []FieldError{at("domain", refusal.With())}
 		}
 		return nil
 	}
@@ -107,10 +109,23 @@ func regexPattern(line string) string {
 
 // admitRegex holds a pattern a write adds to what the decider serves.
 func admitRegex(item map[string]any) []FieldError {
-	if _, err := regexrules.Compile(regexPattern(item["pattern"].(string)), false); err != nil {
-		return []FieldError{{"pattern", "is refused: " + err.Error()}}
+	if why := regexRefusal(item["pattern"].(string), false); why != nil {
+		return []FieldError{at("pattern", why)}
 	}
 	return nil
+}
+
+// regexRefusal is why the decider does not serve a pattern, with or without the 200-character limit, or nil.
+func regexRefusal(line string, capped bool) *reason.Reason {
+	pattern := regexPattern(line)
+	_, err := regexrules.Compile(pattern, capped)
+	switch {
+	case err == nil:
+		return nil
+	case capped && utf8.RuneCountInString(pattern) > regexrules.REGEX_STATIC_LEN_CAP:
+		return regexTooLong.With(regexrules.REGEX_STATIC_LEN_CAP)
+	}
+	return invalidRegex.With(err.Error())
 }
 
 // DNSBLGroups are the DNSBL groups that are on, as a Group Policy names them: those of feeds/dnsbl and the selected Blacklist category
@@ -159,8 +174,8 @@ func checkRegexCap(before, after map[string]map[string]any) []FieldError {
 				if held[pattern{p["id"].(string), list, line}] {
 					continue
 				}
-				if _, err := regexrules.Compile(regexPattern(line), true); err != nil {
-					errs = append(errs, FieldError{fmt.Sprintf("policy/clients.policies[%d].%s[%d].pattern", i, list, j), "is refused: " + err.Error()})
+				if why := regexRefusal(line, true); why != nil {
+					errs = append(errs, at(fmt.Sprintf("policy/clients.policies[%d].%s[%d].pattern", i, list, j), why))
 				}
 			}
 		}
@@ -185,8 +200,8 @@ func checkGroupReferences(before, after map[string]map[string]any) []FieldError 
 	for i, p := range items(after["policy/clients"], "policies") {
 		for j, g := range texts(p, "dnsblGroups", "group") {
 			if !on[g] && !broken[reference{p["id"].(string), g}] {
-				errs = append(errs, FieldError{fmt.Sprintf("policy/clients.policies[%d].dnsblGroups[%d].group", i, j),
-					fmt.Sprintf("the Group Policy %q uses the DNSBL group %q, which would not exist or be disabled", p["name"], g)})
+				errs = append(errs, at(fmt.Sprintf("policy/clients.policies[%d].dnsblGroups[%d].group", i, j),
+					dnsblGroupInUse.With(p["name"], g)))
 			}
 		}
 	}
@@ -196,7 +211,7 @@ func checkGroupReferences(before, after map[string]map[string]any) []FieldError 
 	was, now, held := there(before), there(after), texts(before["policy/clients"], "policyOnlyGroups", "group")
 	for i, g := range texts(after["policy/clients"], "policyOnlyGroups", "group") {
 		if gone := slices.Contains(held, g) && !slices.Contains(was, g); !gone && !slices.Contains(now, g) {
-			errs = append(errs, FieldError{fmt.Sprintf("policy/clients.policyOnlyGroups[%d].group", i), fmt.Sprintf("there is no DNSBL group %q", g)})
+			errs = append(errs, at(fmt.Sprintf("policy/clients.policyOnlyGroups[%d].group", i), unknownDNSBLGroup.With(g)))
 		}
 	}
 	return errs

@@ -108,7 +108,8 @@ func TestValidateSaysWhatSaveWouldSay(t *testing.T) {
 func TestValidateNamesUnknownProjectionsAndFieldsLikeSave(t *testing.T) {
 	st, _ := initialized(t)
 	got := validationErr(t, "Validate", st.Validate(changes(t, `{"nosuch": {"a": 1}, "dns": {"nosuch": 1}}`)))
-	want := []FieldError{{Field: "dns.nosuch", Message: "no such field"}, {Field: "nosuch", Message: "no such projection"}}
+	want := []FieldError{{Field: "dns.nosuch", Message: "no such field", Code: "unknown_field"},
+		{Field: "nosuch", Message: "no such projection", Code: "unknown_projection"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Validate fields = %v, want %v", got, want)
 	}

@@ -1,9 +1,6 @@
 package settings
 
-import (
-	"fmt"
-	"slices"
-)
+import "slices"
 
 // geoipContinents are the continents the Outpost keeps a GeoIP group for, in its order: Core changes their lists, never their number.
 var geoipContinents = []string{"pfB_Top", "pfB_Africa", "pfB_Antarctica", "pfB_Asia", "pfB_Europe", "pfB_NAmerica", "pfB_Oceania", "pfB_SAmerica", "pfB_PS"}
@@ -49,7 +46,7 @@ func eachContinent(groups []any) []FieldError {
 	}
 	slices.Sort(have)
 	if want := slices.Sorted(slices.Values(geoipContinents)); !slices.Equal(have, want) {
-		return []FieldError{{Message: fmt.Sprintf("must hold each of the %d continents once", len(want))}}
+		return []FieldError{at("", continentsIncomplete.With(len(want)))}
 	}
 	return nil
 }

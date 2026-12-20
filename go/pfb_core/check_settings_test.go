@@ -21,9 +21,17 @@ type checkSettingsReport struct {
 	FieldErrors []struct {
 		Field   string `json:"field"`
 		Message string `json:"message"`
+		coded
 	} `json:"fieldErrors"`
-	Faults []string          `json:"faults"`
-	Sets   []json.RawMessage `json:"sets"`
+	Faults     []string          `json:"faults"`
+	FaultCodes []coded           `json:"faultCodes"`
+	Sets       []json.RawMessage `json:"sets"`
+}
+
+// coded is the code and the params each field error and each fault answers (#5120).
+type coded struct {
+	Code   string         `json:"code"`
+	Params map[string]any `json:"params"`
 }
 
 // runCheckSettings runs pfb-core with args and doc on stdin, and answers its exit status, stdout and stderr. Its context is
@@ -61,17 +69,26 @@ func runCheckSettings(t *testing.T, args []string, doc string) (int, string, str
 	return code, string(stdout), stderr.String()
 }
 
-// report reads --check-settings' stdout, which must be exactly one JSON object whose three lists are never null.
+// report reads --check-settings' stdout, which must be exactly one JSON object whose four lists are never null, with a code for every
+// field error and fault.
 func report(t *testing.T, stdout string) checkSettingsReport {
 	t.Helper()
 	var r checkSettingsReport
 	dec := json.NewDecoder(strings.NewReader(stdout))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&r); err != nil || r.FieldErrors == nil || r.Faults == nil || r.Sets == nil {
+	if err := dec.Decode(&r); err != nil || r.FieldErrors == nil || r.Faults == nil || r.FaultCodes == nil || r.Sets == nil {
 		t.Fatalf("stdout is not the report (%v): %q", err, stdout)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		t.Fatalf("stdout holds more than the report: %q", stdout)
+	}
+	for _, f := range r.FieldErrors {
+		if f.Code == "" {
+			t.Errorf("the field error of %s has no code: %s", f.Field, stdout)
+		}
+	}
+	if len(r.FaultCodes) != len(r.Faults) || slices.ContainsFunc(r.FaultCodes, func(c coded) bool { return c.Code == "" }) {
+		t.Errorf("faultCodes %v, want a code for each of the faults %q", r.FaultCodes, r.Faults)
 	}
 	return r
 }
@@ -91,7 +108,7 @@ func TestCheckSettingsAcceptsADocumentCoreWouldLoad(t *testing.T) {
 		`{"dns":{"noAaaaList":[{"domain":"*.example.com"}]}}`,
 	} {
 		code, stdout, stderr := runCheckSettings(t, []string{"--check-settings"}, doc)
-		if code != 0 || stdout != `{"fieldErrors":[],"faults":[],"sets":[]}`+"\n" {
+		if code != 0 || stdout != `{"fieldErrors":[],"faults":[],"faultCodes":[],"sets":[]}`+"\n" {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q; want 0 and the empty report", doc, code, stdout, stderr)
 		}
 	}

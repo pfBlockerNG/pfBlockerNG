@@ -96,9 +96,10 @@
 //	--check-settings    check the candidate settings document on stdin, {projection: {field: value}} as a settings backend
 //	                    holds it (#4548), as Core checks the settings it reads, and exit: nothing is read from or written to
 //	                    a backend, no socket, no lock, nothing published or applied. Prints one JSON object on stdout,
-//	                    {"fieldErrors": [{"field": "dns.decisionCacheMax", "message": ...}...], "faults": [...], "sets": [...]}:
+//	                    {"fieldErrors": [{"field": "dns.decisionCacheMax", "message": ..., "code": ..., "params": {...}}...],
+//	                    "faults": [...], "faultCodes": [{"code": ..., "params": {...}}...], "sets": [...]}:
 //	                    every setting at fault ("<projection>.<field>", or a projection id Core does not know), then the
-//	                    values a load would leave out, then the firewall sets an Update of the settings publishes (#4839):
+//	                    values a load would leave out, the code of each (#5120), then the firewall sets an Update of the settings publishes (#4839):
 //	                    none when a setting is at fault
 //	--current-settings PATH
 //	                    with --check-settings: the settings in force, a file of the same document as stdin's (#4752). What the
@@ -215,6 +216,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
@@ -882,7 +884,7 @@ func checkRegexList(list io.Reader, capped, syntaxOnly bool, stderr io.Writer) i
 
 // checkSettingsDocument is --check-settings (#4548): a dry run of Core's read of doc, a candidate settings document, that
 // changes nothing. The file currentPath ("": none) holds the settings in force, which make the check hold what doc adds to a
-// save's rules (#4752). It prints the JSON report (fieldErrors, faults, and the firewall sets doc needs, #4839) and answers 0
+// save's rules (#4752). It prints the JSON report (fieldErrors, faults with their codes, and the firewall sets doc needs, #4839) and answers 0
 // when Core would take doc, 1 when not, and 2 when doc is no settings document, the settings in force cannot be used or the
 // report cannot be written.
 func checkSettingsDocument(doc io.Reader, currentPath string, stdout, stderr io.Writer) int {
@@ -911,13 +913,17 @@ func checkSettingsDocument(doc io.Reader, currentPath string, stdout, stderr io.
 	report := struct {
 		FieldErrors []fieldError         `json:"fieldErrors"`
 		Faults      []string             `json:"faults"`
+		FaultCodes  []*reason.Reason     `json:"faultCodes"` // of Faults, in its order
 		Sets        []update.FirewallSet `json:"sets"`
-	}{[]fieldError{}, append([]string{}, faults...), []update.FirewallSet{}}
+	}{[]fieldError{}, []string{}, append([]*reason.Reason{}, faults...), []update.FirewallSet{}}
 	if errs == nil {
 		report.Sets = update.Sets(values)
 	}
 	for _, f := range errs {
-		report.FieldErrors = append(report.FieldErrors, fieldError{Field: f.Field, Message: f.Message})
+		report.FieldErrors = append(report.FieldErrors, settingFault("", f))
+	}
+	for _, f := range faults {
+		report.Faults = append(report.Faults, f.Message)
 	}
 	if err := json.NewEncoder(stdout).Encode(report); err != nil {
 		fmt.Fprintf(stderr, "pfb-core: cannot write the report: %v\n", err)

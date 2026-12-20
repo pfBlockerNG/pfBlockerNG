@@ -13,19 +13,25 @@ import (
 	"regexp"
 	"slices"
 	"sync"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
 // FieldError names one field at fault: "<projection>.<field>", a projection id, or a parameter.
+// Message is for people; Code says the same to a program, with the Params its text needs (reasons.go). Both are Core's own: an
+// adapter's reply cannot set them.
 type FieldError struct {
 	Field   string
 	Message string
+	Code    string         `json:"-"`
+	Params  map[string]any `json:"-"`
 }
 
 // ValidationError rejects a change set or request whole: nothing was changed.
 type ValidationError struct{ Fields []FieldError }
 
 func (e *ValidationError) Error() string {
-	return fmt.Sprintf("%d invalid settings, first %v", len(e.Fields), e.Fields[0])
+	return fmt.Sprintf("%d invalid settings, first {%s %s}", len(e.Fields), e.Fields[0].Field, e.Fields[0].Message)
 }
 
 // ConflictError refuses a call the store's state does not allow: a stale expectedRevision (Field "expectedRevision"),
@@ -33,6 +39,8 @@ func (e *ValidationError) Error() string {
 type ConflictError struct {
 	Field   string
 	Message string
+	Code    string // with Params as a FieldError's, when Field is set
+	Params  map[string]any
 }
 
 func (e *ConflictError) Error() string { return e.Message }
@@ -119,7 +127,7 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 	if len(r.renamed) > 0 {
 		s.renamed = r.renamed
 	}
-	s.faults = r.faults
+	s.faults = messages(r.faults)
 	s.mu.Unlock()
 	s.Notify(ctx)
 	return nil
@@ -130,7 +138,7 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 type read struct {
 	values  map[string]map[string]any
 	renamed Renamed
-	faults  []string
+	faults  []*reason.Reason
 	errs    []FieldError
 	unknown []string
 }
@@ -169,7 +177,7 @@ func readDocument(schema Schema, projections, stored map[string]map[string]json.
 // notify, the values it leaves out. The values are read whatever the verdict, secrets in clear, and are what that load
 // would hold only when no field is at fault (#4839). With current, the document in force, which a load accepts (nil: none),
 // what projections add to it or change in it is held to a save's rules (#4752).
-func Check(schema Schema, projections, current map[string]map[string]json.RawMessage) (errs []FieldError, faults []string,
+func Check(schema Schema, projections, current map[string]map[string]json.RawMessage) (errs []FieldError, faults []*reason.Reason,
 	values map[string]map[string]any) {
 	stored, inForce := projections, map[string]map[string]any(nil)
 	if current != nil {
@@ -177,7 +185,7 @@ func Check(schema Schema, projections, current map[string]map[string]json.RawMes
 	}
 	r := readDocument(schema, projections, stored, inForce)
 	for _, id := range r.unknown {
-		r.errs = append(r.errs, FieldError{Field: id, Message: "no such projection"})
+		r.errs = append(r.errs, at(id, unknownProjection.With()))
 	}
 	if current != nil && r.errs == nil && schema.Check != nil {
 		r.errs = schema.Check(inForce, r.values)
@@ -205,7 +213,7 @@ type sanitizer struct {
 	projection string
 	renamed    map[string]map[string]string
 	taken      map[string]map[string]bool
-	faults     []string
+	faults     []*reason.Reason
 }
 
 // newSanitizer holds every stored value that needs no sanitising: a value stripped to one of them is another's.
@@ -263,18 +271,18 @@ func (z *sanitizer) keep(fields []Field, item, stored map[string]json.RawMessage
 		if clean == token || !holds(stored[sub.Name], token) {
 			continue
 		}
-		why := ""
+		var why *reason.Reason
 		switch {
 		case clean == "":
-			why = "nothing is left of it once the characters that are no letter, digit or underscore are removed"
+			why = leftOutEmpty.With(z.projection, sub.Name, token)
 		case slices.Contains(sub.Reserved, clean):
-			why = fmt.Sprintf("it becomes %q, which pfBlockerNG reserves", clean)
+			why = leftOutReserved.With(z.projection, sub.Name, token, clean)
 		case z.taken[sub.Name][clean]:
-			why = fmt.Sprintf("it becomes %q, which another one holds", clean)
+			why = leftOutTaken.With(z.projection, sub.Name, token, clean)
 		}
-		if why != "" {
+		if why != nil {
 			z.rename(sub.Name, token, "")
-			z.faults = append(z.faults, fmt.Sprintf("%s: the %s %q is left out: %s", z.projection, sub.Name, token, why))
+			z.faults = append(z.faults, why)
 			return false
 		}
 		z.take(sub.Name, clean)
@@ -428,11 +436,7 @@ func (s *Store) refused(projection string, before, values map[string]any) []Fiel
 	if s.refuse == nil {
 		return nil
 	}
-	errs := s.refuse(projection, before, values)
-	for i := range errs {
-		errs[i].Field = projection + "." + errs[i].Field
-	}
-	return errs
+	return under(projection+".", s.refuse(projection, before, values))
 }
 
 // Schema is the store's schema.
@@ -452,7 +456,7 @@ func (s *Store) Get(ids []string) (Snapshot, error) {
 	var errs []FieldError
 	for i, id := range ids {
 		if _, ok := s.projection(id); !ok {
-			errs = append(errs, FieldError{Field: fmt.Sprintf("projectionIds[%d]", i), Message: "no such projection"})
+			errs = append(errs, at(fmt.Sprintf("projectionIds[%d]", i), unknownProjection.With()))
 		}
 	}
 	if errs != nil {
@@ -478,7 +482,7 @@ func (s *Store) Get(ids []string) (Snapshot, error) {
 // presence only. The values are a copy the caller may change.
 func (s *Store) GetClear(id string) (map[string]any, error) {
 	if _, ok := s.projection(id); !ok {
-		return nil, &ValidationError{Fields: []FieldError{{Field: "projectionId", Message: "no such projection"}}}
+		return nil, &ValidationError{Fields: []FieldError{at("projectionId", unknownProjection.With())}}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -620,8 +624,7 @@ func (s *Store) Save(ctx context.Context, expected uint64, changes map[string]ma
 		return Result{}, &ConflictError{Message: "the settings are not initialized yet"}
 	}
 	if expected != s.revision {
-		return Result{}, &ConflictError{Field: "expectedRevision",
-			Message: fmt.Sprintf("the settings are at revision %d, not %d", s.revision, expected)}
+		return Result{}, staleAt(staleRevision.With(s.revision, expected))
 	}
 	values := make(map[string]map[string]any, len(s.schema.Projections))
 	var errs []FieldError
@@ -708,7 +711,7 @@ func (s *Store) Validate(changes map[string]map[string]json.RawMessage) error {
 // null, valid or not): one field error says so, and nothing of it is applied.
 func changeFor(p Projection, set map[string]map[string]json.RawMessage) (map[string]json.RawMessage, []FieldError) {
 	if _, named := set[p.ID]; named && p.ReadOnly {
-		return nil, []FieldError{{Field: p.ID, Message: "is read-only: Core reads it from the platform and does not change it"}}
+		return nil, []FieldError{at(p.ID, readOnlyProjection.With())}
 	}
 	return set[p.ID], nil
 }
@@ -717,7 +720,7 @@ func unknownProjections(s *Store, given map[string]map[string]json.RawMessage) [
 	var errs []FieldError
 	for _, id := range slices.Sorted(maps.Keys(given)) {
 		if _, ok := s.projection(id); !ok {
-			errs = append(errs, FieldError{Field: id, Message: "no such projection"})
+			errs = append(errs, at(id, unknownProjection.With()))
 		}
 	}
 	return errs
@@ -749,7 +752,7 @@ func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage
 	for _, name := range slices.Sorted(maps.Keys(given)) {
 		i := slices.IndexFunc(p.Fields, func(f Field) bool { return f.Name == name })
 		if i < 0 {
-			errs = append(errs, FieldError{Field: prefix + "." + name, Message: "no such field"})
+			errs = append(errs, at(prefix+"."+name, unknownField.With()))
 			continue
 		}
 		f := p.Fields[i]
@@ -761,16 +764,14 @@ func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage
 			}
 			continue
 		}
-		v, err := decode(f, given[name])
-		if err != nil {
-			errs = append(errs, FieldError{Field: prefix + "." + name, Message: err.Error()})
+		v, why := decode(f, given[name])
+		if why != nil {
+			errs = append(errs, at(prefix+"."+name, why))
 			continue
 		}
 		if f.Check != nil {
 			if cerrs := f.Check(map[string]any{name: v}); cerrs != nil {
-				for _, e := range cerrs {
-					errs = append(errs, FieldError{Field: prefix + "." + e.Field, Message: e.Message})
-				}
+				errs = append(errs, under(prefix+".", cerrs)...)
 				continue
 			}
 		}
@@ -782,9 +783,7 @@ func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage
 		}
 	}
 	if errs == nil && p.Check != nil {
-		for _, e := range p.Check(values) {
-			errs = append(errs, FieldError{Field: prefix + "." + e.Field, Message: e.Message})
-		}
+		errs = under(prefix+".", p.Check(values))
 	}
 	return values, errs
 }
@@ -799,7 +798,7 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 	}
 	var given []json.RawMessage
 	if json.Unmarshal(raw, &given) != nil {
-		return nil, []FieldError{{Field: prefix, Message: "must be a list"}}
+		return nil, []FieldError{at(prefix, notAList.With())}
 	}
 	items := Projection{Fields: f.Items}
 	keyField := items.Fields[slices.IndexFunc(items.Fields, func(i Field) bool { return i.Name == f.Key })]
@@ -807,44 +806,38 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 	keys := make(map[any]bool, len(given))
 	var errs []FieldError
 	for i, raw := range given {
-		at := fmt.Sprintf("%s[%d]", prefix, i)
+		place := fmt.Sprintf("%s[%d]", prefix, i)
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(raw, &fields) != nil || fields == nil {
-			errs = append(errs, FieldError{Field: at, Message: "must be an object"})
+			errs = append(errs, at(place, notAnObject.With()))
 			continue
 		}
 		base, held := defaults(items), false
-		if key, err := decode(keyField, fields[f.Key]); err == nil && fields[f.Key] != nil {
+		if key, why := decode(keyField, fields[f.Key]); why == nil && fields[f.Key] != nil {
 			if i := slices.IndexFunc(current, func(c any) bool { return c.(map[string]any)[f.Key] == key }); i >= 0 {
 				base, held = current[i].(map[string]any), true
 			}
 		}
-		item, ierrs := applyAs(items, base, fields, at, admit, whole)
+		item, ierrs := applyAs(items, base, fields, place, admit, whole)
 		if ierrs == nil && f.Check != nil {
-			for _, e := range f.Check(item) {
-				ierrs = append(ierrs, FieldError{Field: at + "." + e.Field, Message: e.Message})
-			}
+			ierrs = under(place+".", f.Check(item))
 		}
 		if ierrs == nil && admit && !held && f.Admit != nil {
-			for _, e := range f.Admit(item) {
-				ierrs = append(ierrs, FieldError{Field: at + "." + e.Field, Message: e.Message})
-			}
+			ierrs = under(place+".", f.Admit(item))
 		}
 		switch key := item[f.Key]; {
 		case ierrs != nil:
 		case key == "":
-			ierrs = []FieldError{{Field: at + "." + f.Key, Message: "required"}}
+			ierrs = []FieldError{at(place+"."+f.Key, required.With())}
 		case keys[key]:
-			ierrs = []FieldError{{Field: at + "." + f.Key, Message: "repeats an earlier item's"}}
+			ierrs = []FieldError{at(place+"."+f.Key, duplicateKey.With())}
 		}
 		errs = append(errs, ierrs...)
 		keys[item[f.Key]] = true
 		list = append(list, item)
 	}
 	if errs == nil && f.CheckList != nil {
-		for _, e := range f.CheckList(list) {
-			errs = append(errs, FieldError{Field: prefix + e.Field, Message: e.Message})
-		}
+		errs = under(prefix, f.CheckList(list))
 	}
 	return list, errs
 }
@@ -867,7 +860,7 @@ func pattern(p string) *regexp.Regexp {
 }
 
 // decode reads one value as f's type and checks its constraints; JSON null is f's default.
-func decode(f Field, raw json.RawMessage) (any, error) {
+func decode(f Field, raw json.RawMessage) (any, *reason.Reason) {
 	if string(bytes.TrimSpace(raw)) == "null" {
 		return f.Default, nil
 	}
@@ -875,35 +868,35 @@ func decode(f Field, raw json.RawMessage) (any, error) {
 	case TypeBool:
 		var b bool
 		if json.Unmarshal(raw, &b) != nil {
-			return nil, errors.New("must be true or false")
+			return nil, notABoolean.With()
 		}
 		return b, nil
 	case TypeInt:
 		var n int64
 		if json.Unmarshal(raw, &n) != nil {
-			return nil, errors.New("must be a whole number")
+			return nil, notAnInteger.With()
 		}
 		if f.Min != nil && n < *f.Min {
-			return nil, fmt.Errorf("must be at least %d", *f.Min)
+			return nil, belowMinimum.With(*f.Min)
 		}
 		if f.Max != nil && n > *f.Max {
-			return nil, fmt.Errorf("must be at most %d", *f.Max)
+			return nil, aboveMaximum.With(*f.Max)
 		}
 		return n, nil
 	case TypeEnum, TypeString:
 		var str string
 		if json.Unmarshal(raw, &str) != nil {
-			return nil, errors.New("must be a string")
+			return nil, notAString.With()
 		}
 		switch {
 		case f.Type == TypeEnum && !slices.Contains(f.Enum, str):
-			return nil, fmt.Errorf("must be one of %v", f.Enum)
+			return nil, notAllowed.With(f.Enum)
 		case f.Pattern != "" && !pattern(f.Pattern).MatchString(str):
-			return nil, fmt.Errorf("must match %s", f.Pattern)
+			return nil, patternMismatch.With(f.Pattern)
 		case slices.Contains(f.Reserved, str):
-			return nil, fmt.Errorf("%q is reserved", str)
+			return nil, reservedValue.With(str)
 		}
 		return str, nil
 	}
-	return nil, fmt.Errorf("field type %q is not supported", f.Type)
+	return nil, unsupportedType.With(string(f.Type))
 }

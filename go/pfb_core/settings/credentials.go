@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedcred"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
 // credentialsProjection is settings/credentials: the credential sets feeds name (issue #4983), each a list of values by field. It is
@@ -35,8 +36,8 @@ func credentialFields() []Field {
 	}
 }
 
-// checkCredential says why a feed cannot use a credential set as it asks to, or "".
-func checkCredential(item map[string]any) string {
+// checkCredential says why a feed cannot use a credential set as it asks to, or nil.
+func checkCredential(item map[string]any) *reason.Reason {
 	t := feedcred.Template{URL: item["url"].(string), BasicUser: item["basicUser"].(string), BasicPassword: item["basicPassword"].(string)}
 	for _, h := range item["headers"].([]any) {
 		h := h.(map[string]any)
@@ -45,13 +46,13 @@ func checkCredential(item map[string]any) string {
 	switch {
 	case item["credential"] == "":
 		if t.BasicUser != "" || t.BasicPassword != "" || t.Headers != nil {
-			return "headers and Basic credentials need a credential set"
+			return credentialSetMissing.With()
 		}
-		return ""
+		return nil
 	case item["credentials"] != "":
-		return "a feed has a credential set or credentials of its own, not both"
+		return credentialSetAndOwn.With()
 	case slices.Contains([]any{"geoip", "asn", "whois", "rsync"}, item["format"]): // rsync's source is an argument any user can list
-		return "a feed of this format takes no credential set"
+		return credentialSetFormat.With()
 	}
-	return feedcred.Check(t)
+	return feedcred.Refusal(t)
 }

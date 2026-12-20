@@ -135,11 +135,11 @@ func TestOpenFillsWhatAnOlderStoreDoesNotHoldWithDefaults(t *testing.T) {
 func TestAOneSidedBoundIsCheckedWithoutPanicking(t *testing.T) {
 	floor := Field{Name: "n", Type: TypeInt, Default: int64(0), Min: new(int64(0))}
 	ceiling := Field{Name: "n", Type: TypeInt, Default: int64(0), Max: new(int64(9))}
-	if _, err := decode(floor, json.RawMessage(`-1`)); err == nil || !strings.Contains(err.Error(), "0") {
-		t.Errorf("below a lone minimum = %v, want an error naming 0", err)
+	if _, why := decode(floor, json.RawMessage(`-1`)); why == nil || !strings.Contains(why.Message, "0") {
+		t.Errorf("below a lone minimum = %+v, want a reason naming 0", why)
 	}
-	if _, err := decode(ceiling, json.RawMessage(`10`)); err == nil || !strings.Contains(err.Error(), "9") {
-		t.Errorf("above a lone maximum = %v, want an error naming 9", err)
+	if _, why := decode(ceiling, json.RawMessage(`10`)); why == nil || !strings.Contains(why.Message, "9") {
+		t.Errorf("above a lone maximum = %+v, want a reason naming 9", why)
 	}
 }
 

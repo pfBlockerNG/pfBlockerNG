@@ -175,6 +175,7 @@ func wantError(t *testing.T, got reply, status int, code string, fields ...strin
 			FieldErrors []struct {
 				Field   string `json:"field"`
 				Message string `json:"message"`
+				coded
 			} `json:"fieldErrors"`
 		} `json:"error"`
 	}

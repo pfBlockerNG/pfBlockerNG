@@ -7,6 +7,7 @@ import (
 	"net/netip"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
 )
 
 // Baseline is the ID of the reserved policy that applies to every client, last and always.
@@ -80,5 +81,8 @@ type Problem struct {
 	Name          string
 }
 
-// FieldError is one refused field of a Config, named as the settings projection policy/clients names it.
-type FieldError struct{ Field, Message string }
+// FieldError is one refused field of a Config, named as the settings projection policy/clients names it, and why.
+type FieldError struct {
+	Field string
+	*reason.Reason
+}

@@ -15,6 +15,9 @@ import (
 type FieldError struct {
 	Field   string `json:"field"`
 	Message string `json:"message"`
+	// Code and Params are those of a setting at fault (package settings); a cursor's errors have none.
+	Code   string         `json:"code,omitempty"`
+	Params map[string]any `json:"params,omitempty"`
 }
 
 // Cursor is a cursor as the API carries it: a generation as a decimal string and a digest; a null field is absent.

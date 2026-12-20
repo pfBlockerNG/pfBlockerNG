@@ -142,7 +142,7 @@ func checkNoAaaaDomains(list []any) []FieldError {
 	for i, item := range list {
 		d := strings.TrimPrefix(item.(map[string]any)["domain"].(string), ".")
 		if seen[d] {
-			errs = append(errs, FieldError{Field: fmt.Sprintf("[%d].domain", i), Message: "names the domain of an earlier item"})
+			errs = append(errs, at(fmt.Sprintf("[%d].domain", i), duplicateDomain.With()))
 		}
 		seen[d] = true
 	}
@@ -154,7 +154,7 @@ func checkNoAaaaDomains(list []any) []FieldError {
 func admitNoAaaaDomain(item map[string]any) []FieldError {
 	d := strings.TrimRight(item["domain"].(string), ".")
 	if !pattern(`^[a-z0-9_.-]{1,254}$`).MatchString(d) || checkWhitelistDomain(map[string]any{"domain": d}) != nil {
-		return []FieldError{{Field: "domain", Message: "must be a domain the DNSBL page accepts: letters, digits, _ and -, in labels of at most 63 characters joined by dots, none empty"}}
+		return []FieldError{at("domain", invalidNoAaaaDomain.With())}
 	}
 	return nil
 }
@@ -171,7 +171,7 @@ func checkBypassEntry(item map[string]any) []FieldError {
 		ok = err == nil && strings.Trim(bits, "0123456789") == "" && n <= a.BitLen()
 	}
 	if !ok {
-		return []FieldError{{Field: "cidr", Message: "must be an IP address or a CIDR"}}
+		return []FieldError{at("cidr", invalidAddressOrCIDR.With())}
 	}
 	return nil
 }
@@ -248,21 +248,21 @@ var (
 // source, and not the placeholder of an API key the user has not filled in.
 func checkFeed(item map[string]any) []FieldError {
 	url := item["url"].(string)
-	if why := checkCredential(item); why != "" {
-		return []FieldError{{Field: "credential", Message: why}}
+	if why := checkCredential(item); why != nil {
+		return []FieldError{at("credential", why)}
 	}
 	switch {
 	case item["credentials"] != "" && !schemeURL.MatchString(url):
-		return []FieldError{{Field: "credentials", Message: "need a scheme:// url"}}
+		return []FieldError{at("credentials", credentialsNeedScheme.With())}
 	case userinfoURL.MatchString(url):
-		return []FieldError{{Field: "url", Message: "holds credentials: put them in credentials"}}
+		return []FieldError{at("url", credentialsInURL.With())}
 	case strings.HasPrefix(url, "/"):
-		return []FieldError{{Field: "url", Message: "a local file is a file:// url"}}
+		return []FieldError{at("url", localPath.With())}
 	case item["state"] == "disabled":
 	case url == "":
-		return []FieldError{{Field: "url", Message: "required unless the feed is disabled"}}
+		return []FieldError{at("url", urlRequired.With())}
 	case strings.Contains(url, "_API_KEY_"):
-		return []FieldError{{Field: "url", Message: "holds the _API_KEY_ placeholder: add the API key or disable the feed"}}
+		return []FieldError{at("url", apiKeyPlaceholder.With())}
 	}
 	return nil
 }
@@ -275,7 +275,7 @@ func uniqueHeaders(groups []any) []FieldError {
 		for j, f := range g.(map[string]any)["feeds"].([]any) {
 			header := f.(map[string]any)["header"]
 			if seen[header] {
-				errs = append(errs, FieldError{Field: fmt.Sprintf("[%d].feeds[%d].header", i, j), Message: "repeats a header of another group: it names one file of the type"})
+				errs = append(errs, at(fmt.Sprintf("[%d].feeds[%d].header", i, j), duplicateHeader.With()))
 			}
 			seen[header] = true
 		}
@@ -287,7 +287,7 @@ func uniqueHeaders(groups []any) []FieldError {
 // or a GeoIP continent's (#4593). A load does not run it, so a group stored under such a name before still loads.
 func admitIPGroup(item map[string]any) []FieldError {
 	if name := item["name"].(string); name == "DNSBLIP" || slices.Contains(geoipContinents, "pfB_"+name) {
-		return []FieldError{{Field: "name", Message: fmt.Sprintf("%q is reserved: pfBlockerNG builds the alias pfB_%s_v4/_v6 itself", name, name)}}
+		return []FieldError{at("name", reservedGroupName.With(name))}
 	}
 	return nil
 }
@@ -296,7 +296,7 @@ func admitIPGroup(item map[string]any) []FieldError {
 func checkGroup(item map[string]any) []FieldError {
 	if a := item["bindAddress"].(string); a != "" {
 		if ip, err := netip.ParseAddr(a); err != nil || ip.Zone() != "" {
-			return []FieldError{{Field: "bindAddress", Message: "must be an IP address or empty"}}
+			return []FieldError{at("bindAddress", invalidBindAddress.With())}
 		}
 	}
 	return nil
