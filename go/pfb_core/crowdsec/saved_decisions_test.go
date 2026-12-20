@@ -205,6 +205,13 @@ func TestTheSavedDecisionsHoldNothingOfTheKey(t *testing.T) {
 	if hash := regexp.MustCompile(`[0-9a-fA-F]{32,}`).Find(raw); hash != nil {
 		t.Errorf("the saved decisions hold a hash, %s:\n%s", hash, raw)
 	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.TrimSuffix(cfg.APIURL, "/") + "/v1/decisions/stream"; doc["lapi"] != want || len(doc) != 3 || doc["version"] == nil || doc["decisions"] == nil {
+		t.Errorf("the saved file is %s; want only version, decisions and lapi %q", raw, want)
+	}
 }
 
 // Scenario: the LAPI answers after the restart. Its first full pull replaces the saved decisions entirely.
