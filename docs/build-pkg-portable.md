@@ -6,7 +6,7 @@ Build a pfSense-installable FreeBSD package (`.pkg`) for the pfBlockerNG port on
 off-box, so the FreeBSD VM build it once cross-checked against has been retired.
 
 It exists because pfBlockerNG's ports compile almost nothing: the channel ports are
-`NO_BUILD`, except the go recipe (nightly), whose `do-build` compiles only pfb-dns (see
+`NO_BUILD`, except the go recipe (edge), whose `do-build` compiles only pfb-dns (see
 [Ports recipe for pfB-DNS](#ports-recipe-for-pfb-dns)). The nightly package does not need a
 FreeBSD-ports checkout at all: it builds from this repository's own definition (see
 [Nightly from `packaging/`](#nightly-from-packaging)).
@@ -400,8 +400,7 @@ runs (`pfb_core_binary()`).
 
 ## Ports recipe for pfB-DNS
 
-A FreeBSD-ports recipe that builds pfB-DNS itself (nightly now; edge once its release
-line carries `go/`) has these parts:
+A FreeBSD-ports recipe that builds pfB-DNS itself (a release line's `edge`) has these parts:
 
 - `USES=go:1.27+,modules,no_targets` (x/net picks its IDNA tables by compiler: go1.27
   selects Unicode 17, which Core's feed corpus and pfb-dns assume, #3982; the modules'
@@ -456,16 +455,16 @@ repository a tuple fetches: whoever reviews the ports PR confirms that every `GH
 
 ### Regenerating GH_TUPLE, GL_TUPLE and modules.txt
 
-Do this whenever `go/go.mod` or `go/go.sum` changes on a release line:
+Do this whenever `go.mod` or `go.sum` changes on a release line, and when a line is cut from `devel`.
+On `release/4.0` the module is `go/pfb_dns_gateway`, not `go`:
 
 1. `cd go`
 2. `go mod vendor -o "$VENDOR"` (any empty directory)
 3. `modules2tuple "$VENDOR/modules.txt"` prints the `GH_TUPLE` and `GL_TUPLE` lines; prefix
    each subdirectory with `../go/` (`vendor/<path>` becomes `../go/vendor/<path>`).
 4. `cp "$VENDOR/modules.txt" <port>/files/modules.txt`
-5. Edge only: re-pin the changed tuples in its `distinfo` (`make makesum`, or the `SHA256` and
-   `SIZE` of each tarball fetched from its `GH_TUPLE` URL). Nightly carries no `distinfo`: its own
-   tarball is the local devel source, which no tag serves, so `make checksum` cannot run there.
+5. Re-pin the changed tuples in its `distinfo` (`make makesum`, or the `SHA256` and `SIZE` of each
+   tarball fetched from its `GH_TUPLE` URL).
 
 ### Paired-PR rule
 
