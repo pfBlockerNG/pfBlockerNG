@@ -32,11 +32,7 @@ func policyContentFields() []Field {
 	}
 	permit, deny := domains("permit"), domains("deny")
 	permit.Admit, deny.Admit = admitDomain(domainNotPermittable, decider.Permits), admitDomain(domainNotBlockable, decider.Denies)
-	patterns := func(name string) Field {
-		f := stringList(name, "pattern", regexLine)
-		f.Admit = admitRegex
-		return f
-	}
+	patterns := func(name string) Field { return stringList(name, "pattern", regexLine) } // held to what is served by checkRegexes
 	return []Field{
 		stringList("dnsblGroups", "group", clientName), // of feeds/dnsbl, or the title of a Blacklist category provider
 		permit, deny, patterns("permitRegex"), patterns("denyRegex"),
@@ -126,14 +122,6 @@ func regexPattern(line string) string {
 	return strings.TrimSpace(pattern)
 }
 
-// admitRegex holds a pattern a write adds to what the decider serves.
-func admitRegex(item map[string]any) []FieldError {
-	if why := regexRefusal(item["pattern"].(string), false); why != nil {
-		return []FieldError{at("pattern", why)}
-	}
-	return nil
-}
-
 // regexRefusal is why the decider does not serve a pattern, with or without the 200-character limit, or nil.
 func regexRefusal(line string, capped bool) *reason.Reason {
 	pattern := regexPattern(line)
@@ -168,14 +156,12 @@ func DNSBLGroups(feeds, schedule map[string]any) map[string]bool {
 
 // checkPolicies is the schema's check of the Group Policies against the other projections.
 func checkPolicies(before, after map[string]map[string]any) []FieldError {
-	return append(checkGroupReferences(before, after), checkRegexCap(before, after)...)
+	return append(checkGroupReferences(before, after), checkRegexes(before, after)...)
 }
 
-// checkRegexCap refuses a pattern that a policy gains and that the 200-character limit of `dns` leaves out of the build.
-func checkRegexCap(before, after map[string]map[string]any) []FieldError {
-	if after["dns"]["regexCap"] != true {
-		return nil
-	}
+// checkRegexes refuses a pattern that a policy gains and that the decider does not serve, or that the 200-character limit of `dns`
+// leaves out of the build.
+func checkRegexes(before, after map[string]map[string]any) []FieldError {
 	lists := []string{"permitRegex", "denyRegex"}
 	type pattern struct{ policy, list, line string }
 	held := map[pattern]bool{}
@@ -193,7 +179,7 @@ func checkRegexCap(before, after map[string]map[string]any) []FieldError {
 				if held[pattern{p["id"].(string), list, line}] {
 					continue
 				}
-				if why := regexRefusal(line, true); why != nil {
+				if why := regexRefusal(line, after["dns"]["regexCap"] == true); why != nil {
 					errs = append(errs, at(fmt.Sprintf("policy/clients.policies[%d].%s[%d].pattern", i, list, j), why))
 				}
 			}

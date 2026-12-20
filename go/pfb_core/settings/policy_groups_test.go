@@ -136,3 +136,39 @@ func TestAPolicysRulesAreHeldToWhatTheyMean(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#5179): the dry run says of a Group Policy's regular expression what the save says: one the decider does not serve is refused
+// when a change adds it, and one that was stored before stands in no way.
+func TestTheDryRunHoldsAPolicysRegexToWhatTheSaveDoes(t *testing.T) {
+	policy := func(id, list, patterns string) string {
+		return `{"id": "` + id + `", "name": "` + id + `", "userGroups": [{"group": "g"}], "deny": [{"domain": "ads.example"}], "` + list + `": [` + patterns + `]}`
+	}
+	change := func(policies ...string) string {
+		return `{"policy/clients": {"userGroups": [{"id": "g", "name": "G", "networks": [{"network": "192.0.2.0/24"}]}], "policies": [` + strings.Join(policies, ", ") + `]}}`
+	}
+	const good, stored, bad = `{"pattern": "^ads"}`, `{"pattern": "a(b"}`, `{"pattern": "c(d"}`
+	for _, c := range []struct{ why, change, field string }{
+		{"a pattern that is served", change(policy("p", "denyRegex", good)), ""},
+		{"a new pattern that is not", change(policy("p", "denyRegex", good+", "+bad)), "policies[0].denyRegex[1].pattern"},
+		{"the stored one", change(policy("p", "denyRegex", stored+", "+good)), ""},
+		{"a new one beside the stored one", change(policy("p", "denyRegex", stored+", "+bad)), "policies[0].denyRegex[1].pattern"},
+		{"the stored one in the policy's other list", change(policy("p", `denyRegex": [], "permitRegex`, stored)), "policies[0].permitRegex[0].pattern"},
+		{"the stored one in another policy", change(policy("p", "denyRegex", stored), policy("q", "denyRegex", stored)), "policies[1].denyRegex[0].pattern"},
+		{"another projection", `{"dns": {"replyLogging": false}}`, ""},
+	} {
+		st, _ := initialized(t)
+		if _, err := st.Save(t.Context(), 1, changes(t, change(policy("p", "denyRegex", good)))); err != nil {
+			t.Fatal(err)
+		}
+		st.values["policy/clients"]["policies"].([]any)[0].(map[string]any)["denyRegex"] = []any{map[string]any{"pattern": "a(b"}} // as an older version stored it
+		dry := st.Validate(changes(t, c.change))
+		_, saved := st.Save(t.Context(), 2, changes(t, c.change))
+		for how, err := range map[string]error{"dry run": dry, "save": saved} {
+			var invalid *ValidationError
+			if c.field == "" && err != nil || c.field != "" && (!errors.As(err, &invalid) || len(invalid.Fields) != 1 ||
+				invalid.Fields[0].Field != "policy/clients."+c.field || invalid.Fields[0].Code != "invalid_regex") {
+				t.Errorf("%s: the %s answers %v, want a refusal of %q", c.why, how, err, c.field)
+			}
+		}
+	}
+}
