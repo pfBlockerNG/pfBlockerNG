@@ -2714,12 +2714,11 @@ def restore_safesearch_source(vm: SmokeVM, previous: tuple[bool, str], *, timeou
 # --------------------------------------------------------------------------- #
 # Update hooks (ADR-12) — pre/post script hooks fired from the update pass
 # --------------------------------------------------------------------------- #
-# pfBlockerNG runs admin-VETTED pre/post SCRIPTS once per update pass from
-# sync_package_pfblockerng (inc:7388 pre, inc:11227 post). The hooks live as a
+# pfBlockerNG runs admin-VETTED pre/post SCRIPTS once per Update, pre at its start and
+# post at its end (go/pfb_core/update/stages.go). The hooks live as a
 # PLAIN NUMERIC array under the 'row' listtag at CFG_GLOBAL/hooks/row (NOT a bare
 # list under <hooks>: 'hooks' is not a pfSense listtag, so a bare list serializes
-# to invalid <0> XML and never reloads — see pfb_get_hooks()). pfb_get_hooks()
-# reads ``$pfbconfig['hooks']['row']`` and runs ONLY entries with enabled==='on'
+# to invalid <0> XML and never reloads). The runner runs ONLY entries with enabled==='on'
 # whose ``when`` matches the fire point and whose ``script`` is non-empty; the
 # runner additionally requires that ``script`` be a hook_<when>_*.{sh,py,star} file
 # present in HOOK_SCRIPT_DIR (ADR-12 security model: a hook runs an on-box script,
@@ -2728,7 +2727,7 @@ def restore_safesearch_source(vm: SmokeVM, previous: tuple[bool, str], *, timeou
 # chrooted), started by Core's hook runner (go/pfb_core/hooks) — so a hook that
 # writes /tmp/<file> on the guest is plainly readable back over SSH, which is
 # exactly how these smoke tests observe a hook's environment and that it ran. The
-# env carries PFB_WHEN plus one PFB_<UPPER(key)> per ctx entry (inc:1797): pre ⇒
+# env carries PFB_WHEN plus one PFB_<UPPER(key)> per ctx entry: pre ⇒
 # {WHEN, TRIGGER}; post ⇒ {WHEN, TRIGGER, IP_CHANGED, DNSBL_CHANGED, STATUS,
 # CHANGED_IP_ALIASES, CHANGED_DNSBL_GROUPS}. reload(vm, scope) fires the hooks
 # because it runs the same ``pfblockerng.php <scope>`` CLI the GUI/cron use.
@@ -2940,8 +2939,8 @@ def clear_update_hooks(vm: SmokeVM, *, timeout: float = 60.0) -> None:
     whole <hooks> node (including its <row> children) so an "absent" assertion is
     clean. Call at the start of each hook test (so a stale hook can't false-green this
     one) and on teardown (so a leftover hook can't fire during another module's
-    reloads). No hooks node ⇒ pfb_get_hooks() returns empty ⇒ a byte-identical no-op
-    pass (inc:1783).
+    reloads). No hooks node ⇒ the runner has nothing to run ⇒ a byte-identical no-op
+    pass.
     """
     snippet = (
         f"config_del_path({_php_str(CFG_HOOKS)});\nwrite_config('pfBlockerNG smoke: clear update hooks');\necho 'OK';"

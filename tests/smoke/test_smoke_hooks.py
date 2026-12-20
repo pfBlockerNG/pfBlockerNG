@@ -123,8 +123,8 @@ def deployed_vm(smoke_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iterator[SmokeVM
 def test_hooks_noop_no_marker(deployed_vm: SmokeVM) -> None:
     """No configured hooks ⇒ the runner is a byte-identical no-op (the OFF branch).
 
-    ``pfb_get_hooks`` returns empty ⇒ ``pfb_run_hooks`` returns immediately
-    (``inc:1783``), so no marker is created and the update completes (``reload``
+    Core's hook runner (``go/pfb_core/hooks``) finds no row to run, so no marker is
+    created and the update completes (``reload``
     raises on a non-zero rc, so its return IS the success assertion). Clearing both
     the hook list AND the marker first makes "absent" meaningful — a stale marker or
     a leftover hook can't false-green this.
@@ -152,7 +152,7 @@ def test_hooks_disabled_entry_not_run_then_enabled_runs(deployed_vm: SmokeVM) ->
 
     Asserts BOTH sides of the same hook so the green proves enabling CAUSED the
     firing (CLAUDE.md before-state rule): with ``enabled=''`` the post env-dump hook
-    is skipped (``pfb_get_hooks`` drops non-'on' entries, ``inc:1739``) ⇒ marker
+    is skipped (the runner runs only 'on' entries) ⇒ marker
     ABSENT; flip the SAME hook to ``enabled='on'``, clear the marker, reload ⇒ marker
     PRESENT. Disabled-first then enabled-second isolates the flag as the only change.
     """

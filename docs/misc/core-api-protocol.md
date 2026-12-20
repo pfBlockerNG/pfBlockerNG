@@ -1854,8 +1854,9 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   child of a [Starlark hook](#starlark-hooks), which keeps it until the hook's own process exits, so a worker killed during a hook
   admits no next Update while the hook still runs; a Starlark hook's child dies with the worker. The stand-in gives the hook job no lock, so a service the hook leaves running never holds it; it passes TERM on to the hook, and
   the hook dies with the stand-in. The worker's rsync dies with the
-  worker. Two departures stay: a killed worker's settings adapter call is left to finish, and a pre-script that its
-  watchdog is ending may outlive the lock for the watchdog's TERM grace (issue #4038, sub-slice 9j-2, #4226).
+  worker. Two departures stay: a killed worker's settings adapter call is left to finish, and a pre-script, or a program of a
+  Starlark hook's `run()`, that its watchdog is ending may outlive the lock for the watchdog's TERM grace (issue #4038,
+  sub-slice 9j-2, #4226).
 
 ### Update command, version 2
 
