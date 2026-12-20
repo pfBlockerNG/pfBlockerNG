@@ -1,0 +1,489 @@
+// Package pfread turns what pf has loaded into the firewall simulator's ruleset (#5138). The numbers in pf's rules are those of
+// sys/netpfil/pf/pf.h, and the order of the lists that of pf_test_rule and pf_get_translation.
+package pfread
+
+import (
+	"fmt"
+	"net/netip"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/fwsim"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/pfnl"
+)
+
+// Loaded is pf's main ruleset and what its rules depend on.
+type Loaded struct {
+	Rules  map[uint8][]pfnl.Rule     // by kind: pfnl.Filter, NAT, Binat, RDR
+	Busy   map[Anchor]bool           // the anchors that hold rules
+	Groups map[string][]string       // the interface groups and their members
+	Addrs  map[string][]netip.Prefix // the addresses of each interface, in their networks
+}
+
+// Anchor is an anchor as a rule of one kind steps into it.
+type Anchor struct {
+	Kind uint8
+	Call string
+}
+
+const (
+	actPass, actDrop, actNoNAT, actNoBinat, actNoRDR, actMatch = 0, 1, 5, 7, 9, 12
+	dirIn, dirOut                                              = 1, 2
+	afInet, afInet6                                            = 2, 28
+	protoTCP, protoSCTP                                        = 6, 132
+	synFlag                                                    = 0x02
+	routeTo, replyTo                                           = 2, 4
+)
+
+// pf's rule_flag.
+const (
+	returnRST, fragment, returnICMP, returnBoth = 0x1, 0x2, 0x4, 0x8
+	afTo, once, expired                         = 0x200000, 0x400000, 0x800000
+)
+
+// pf's pool types.
+const poolNone, poolBitmask, poolRandom, poolSrcHash, poolRoundRobin = 0, 1, 2, 3, 4
+
+// limits are the fields that limit how many connections a rule takes: the answer assumes that none is reached.
+var limits = map[uint16]bool{15: true, 16: true, 17: true, 18: true, 19: true, 74: true}
+
+// Convert lists pf's rules where pf evaluates them: translation and then filter rules on the way in, and on the way out.
+func Convert(l *Loaded) *fwsim.Ruleset {
+	c := converter{l}
+	return &fwsim.Ruleset{
+		Ingress: []fwsim.List{c.translations(pfnl.RDR, fwsim.Ingress), c.translations(pfnl.Binat, fwsim.Ingress), c.filters(fwsim.Ingress)},
+		Egress:  []fwsim.List{c.translations(pfnl.Binat, fwsim.Egress), c.translations(pfnl.NAT, fwsim.Egress), c.filters(fwsim.Egress)},
+	}
+}
+
+type converter struct{ *Loaded }
+
+var kinds = map[uint8]string{pfnl.Filter: "filter", pfnl.NAT: "nat", pfnl.Binat: "binat", pfnl.RDR: "rdr"}
+
+func id(kind uint8, r *pfnl.Rule) string { return fmt.Sprintf("%s/%d", kinds[kind], r.Nr) }
+
+func (c converter) filters(at fwsim.Point) fwsim.List {
+	l := fwsim.List{Kind: fwsim.Filter, Default: fwsim.Pass, DefaultID: "filter/default"}
+	for i := range c.Rules[pfnl.Filter] {
+		r := &c.Rules[pfnl.Filter][i]
+		if rule, ok := c.filter(r, at); ok {
+			l.Rules = append(l.Rules, rule)
+		}
+	}
+	return l
+}
+
+// filter is the rule as pf_match_rule sees it at that end, if it can match a new connection there.
+func (c converter) filter(r *pfnl.Rule, at fwsim.Point) (fwsim.Rule, bool) {
+	rule, ok := c.common(pfnl.Filter, r, at)
+	if !ok {
+		return rule, false
+	}
+	rule.Final, rule.SetTag = r.Quick, r.Tag
+	if r.TCPFlagOf&synFlag != r.TCPFlags {
+		switch r.Proto {
+		case protoTCP:
+			return rule, false
+		case 0: // all but TCP, which a condition cannot say
+			rule.Unknown = cmp(rule.Unknown, "tcp_flags")
+		}
+	}
+	switch r.Action {
+	case actPass:
+		rule.Action = fwsim.Pass
+	case actDrop:
+		rule.Action = fwsim.Drop
+		if r.Flags&(returnRST|returnICMP|returnBoth) != 0 {
+			rule.Action, rule.Reset = fwsim.Reject, r.Flags&(returnRST|returnBoth) != 0
+		}
+	case actMatch:
+	default:
+		rule.Unknown = cmp(rule.Unknown, "action")
+	}
+	if len(r.NAT.Targets) > 0 || len(r.RDR.Targets) > 0 {
+		rule.Unknown = cmp(rule.Unknown, "pool")
+	}
+	switch {
+	case r.RouteKind == 0 || r.RouteKind == replyTo || r.Action == actDrop: // reply-to is for the answers only
+	case r.RouteKind != routeTo || r.Action != actPass:
+		rule.Unknown = cmp(rule.Unknown, "route")
+	default:
+		gw, ok := gateways(r)
+		if !ok {
+			rule.Unknown = cmp(rule.Unknown, "route")
+		}
+		rule.Gateways = gw
+	}
+	return rule, true
+}
+
+// common is what filter and translation rules share: whether the rule applies at that end, its conditions, and why it cannot be told.
+func (c converter) common(kind uint8, r *pfnl.Rule, at fwsim.Point) (rule fwsim.Rule, ok bool) {
+	if r.Dir == dirIn && at == fwsim.Egress || r.Dir == dirOut && at == fwsim.Ingress || r.Flags&(fragment|expired) != 0 ||
+		r.AnchorCall != "" && !c.Busy[Anchor{kind, r.AnchorCall}] {
+		return rule, false
+	}
+	rule.ID = id(kind, r)
+	m := &rule.Match
+	if r.Iface != "" {
+		ends := &m.In
+		if at == fwsim.Egress {
+			ends = &m.Out
+		}
+		*ends = append(*ends, fwsim.Names{Not: r.IfaceNot, Any: c.members(r.Iface)})
+	}
+	if r.ReceivedOn != "" {
+		m.In = append(m.In, fwsim.Names{Not: r.ReceivedOnNot, Any: c.members(r.ReceivedOn)})
+	}
+	if r.Tagged != "" {
+		m.Tag = []fwsim.Names{{Not: r.TaggedNot, Any: []string{r.Tagged}}}
+	}
+	m.Family = map[uint8]uint8{afInet: 4, afInet6: 6}[r.Family]
+	if r.Proto != 0 {
+		m.Proto = []uint8{r.Proto}
+	}
+	if r.ICMPType != 0 {
+		m.ICMPType = []uint8{uint8(r.ICMPType - 1)}
+	}
+	if r.ICMPCode > 1 { // a message that opens a connection has code 0
+		rule.Unknown = "icmp_code"
+	}
+	src, dst := r.Src, r.Dst
+	if kind == pfnl.Binat && at == fwsim.Ingress {
+		src, dst = r.Dst, pfnl.Endpoint{}
+		if len(r.RDR.Targets) > 0 {
+			dst.Addr = r.RDR.Targets[0].Addr
+		}
+	}
+	var whySrc, whyDst string
+	m.Src, m.SrcPort, whySrc = endpoint(src, r.Family)
+	m.Dst, m.DstPort, whyDst = endpoint(dst, r.Family)
+	rule.Unknown = cmp(rule.Unknown, whySrc, whyDst)
+	if r.AnchorCall != "" {
+		rule.Unknown = cmp(rule.Unknown, "anchor")
+	}
+	if r.Flags&afTo != 0 {
+		rule.Unknown = cmp(rule.Unknown, "af_to")
+	}
+	for _, f := range r.Others {
+		if !limits[f] {
+			rule.Unknown = cmp(rule.Unknown, fmt.Sprintf("pf_field_%d", f))
+		} else {
+			rule.Assumes = "pf_limit"
+		}
+	}
+	if r.Flags&once != 0 {
+		rule.Assumes = "once" // that the rule has not matched yet
+	}
+	return rule, true
+}
+
+// members are the interfaces that a name stands for: the interface itself, or those of its group.
+func (c converter) members(name string) []string {
+	if m, ok := c.Groups[name]; ok {
+		return m
+	}
+	return []string{name}
+}
+
+func cmp(s ...string) string {
+	for _, x := range s {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
+}
+
+func endpoint(e pfnl.Endpoint, family uint8) (addrs []fwsim.Addrs, p []fwsim.Ports, why string) {
+	p, ok := ports(e.PortOp, e.Ports)
+	if !ok {
+		why = "port"
+	}
+	a, any, ok := address(e.Addr, family)
+	switch {
+	case !ok:
+		why = cmp(why, "address")
+	case any && !e.Not:
+	case any:
+		addrs = []fwsim.Addrs{{}}
+	default:
+		addrs = []fwsim.Addrs{{Not: e.Not, Any: a}}
+	}
+	return addrs, p, why
+}
+
+// address is what an address of a rule holds; any is for all addresses.
+func address(a pfnl.Addr, family uint8) (out []fwsim.Addr, any bool, ok bool) {
+	switch a.Type {
+	case 0:
+		if a.Mask == ([16]byte{}) {
+			return nil, true, true
+		}
+		p, ok := a.Prefix(family)
+		if !ok || family != afInet && family != afInet6 {
+			return nil, false, false
+		}
+		return []fwsim.Addr{{First: p.Addr(), Last: last(p)}}, false, true
+	case 1:
+		return []fwsim.Addr{{Set: "no-route"}}, false, true
+	case 2:
+		name := "(" + a.Name
+		for _, f := range []struct {
+			flag uint8
+			name string
+		}{{1, ":network"}, {2, ":broadcast"}, {4, ":peer"}, {8, ":0"}} {
+			if a.IfaceFlags&f.flag != 0 {
+				name += f.name
+			}
+		}
+		return []fwsim.Addr{{Set: name + ")"}}, false, true
+	case 3:
+		return []fwsim.Addr{{Set: "<" + a.Name + ">"}}, false, true
+	case 4:
+		return []fwsim.Addr{{Set: "urpf-failed"}}, false, true
+	case 5:
+		first, ok1 := addrOf(a.Addr, family)
+		lastA, ok2 := addrOf(a.Mask, family)
+		return []fwsim.Addr{{First: first, Last: lastA}}, false, ok1 && ok2
+	case 6:
+		return nil, false, true
+	}
+	return nil, false, false
+}
+
+func addrOf(b [16]byte, family uint8) (netip.Addr, bool) {
+	switch family {
+	case afInet:
+		return netip.AddrFrom4([4]byte(b[:4])), true
+	case afInet6:
+		return netip.AddrFrom16(b), true
+	}
+	return netip.Addr{}, false
+}
+
+func last(p netip.Prefix) netip.Addr {
+	b := p.Addr().AsSlice()
+	for i := p.Bits(); i < len(b)*8; i++ {
+		b[i/8] |= 0x80 >> (i % 8)
+	}
+	a, _ := netip.AddrFromSlice(b)
+	return a
+}
+
+// ports is the ports that pf_match_port takes for the operator. pf has no port 0 in a connection, so the ranges start at 1.
+func ports(op uint8, p [2]uint16) ([]fwsim.Ports, bool) {
+	a, b := int(p[0]), int(p[1])
+	var spans [][2]int
+	switch op {
+	case 0:
+		return nil, true
+	case 1:
+		spans = [][2]int{{a + 1, b - 1}}
+	case 2:
+		spans = [][2]int{{a, a}}
+	case 3:
+		spans = [][2]int{{0, a - 1}, {a + 1, 65535}}
+	case 4:
+		spans = [][2]int{{0, a - 1}}
+	case 5:
+		spans = [][2]int{{0, a}}
+	case 6:
+		spans = [][2]int{{a + 1, 65535}}
+	case 7:
+		spans = [][2]int{{a, 65535}}
+	case 8:
+		spans = [][2]int{{0, a - 1}, {b + 1, 65535}}
+	case 9:
+		spans = [][2]int{{a, b}}
+	default:
+		return nil, false
+	}
+	out := []fwsim.Ports{}
+	for _, s := range spans {
+		if first, last := max(s[0], 1), min(s[1], 65535); first <= last {
+			out = append(out, fwsim.Ports{First: uint16(first), Last: uint16(last)})
+		}
+	}
+	return out, true
+}
+
+// gateways are the targets of a route-to, of which pf picks one: the first, or with a pool type any.
+func gateways(r *pfnl.Rule) (out []fwsim.Route, ok bool) {
+	targets := r.Route.Targets
+	if r.Route.Opts&0x0f == poolNone && len(targets) > 0 {
+		targets = targets[:1]
+	}
+	for _, t := range targets {
+		p, isNet := t.Addr.Prefix(r.Family)
+		if t.Addr.Type != 0 || !isNet || p.Bits() != p.Addr().BitLen() || r.Family != afInet && r.Family != afInet6 {
+			return nil, false
+		}
+		out = append(out, fwsim.Route{ID: p.Addr().String(), Kind: fwsim.RouteForward, Out: t.Iface, NextHop: p.Addr()})
+	}
+	return out, len(out) > 0
+}
+
+func (c converter) translations(kind uint8, at fwsim.Point) fwsim.List {
+	l := fwsim.List{Kind: fwsim.Translation}
+	for i := range c.Rules[kind] {
+		l.Rules = append(l.Rules, c.translation(kind, &c.Rules[kind][i], at)...)
+	}
+	return l
+}
+
+// translation is the rule as pf_match_translation sees it, and what pf_get_transaddr makes of the packet. pf keeps SCTP's ports, so a
+// rule that changes the port of all protocols becomes two.
+func (c converter) translation(kind uint8, r *pfnl.Rule, at fwsim.Point) []fwsim.Rule {
+	rule, ok := c.common(kind, r, at)
+	if !ok {
+		return nil
+	}
+	rule.Final = true
+	switch {
+	case r.Action == actNoNAT || r.Action == actNoBinat || r.Action == actNoRDR:
+		return []fwsim.Rule{rule}
+	case r.Action != kind:
+		rule.Unknown = cmp(rule.Unknown, "action")
+	case len(r.NAT.Targets) > 0 || len(r.Route.Targets) > 0:
+		rule.Unknown = cmp(rule.Unknown, "pool")
+	case r.RDR.MapE:
+		rule.Unknown = cmp(rule.Unknown, "map_e")
+	}
+	if rule.Unknown != "" {
+		return []fwsim.Rule{rule}
+	}
+	rw, why := c.rewrite(kind, r, at)
+	if rule.Unknown = why; why != "" {
+		return []fwsim.Rule{rule}
+	}
+	rule.Translate, rule.SkipFilter = rw, r.NatPass
+	if rw.Port == (fwsim.Ports{}) || r.Proto != 0 && r.Proto != protoSCTP {
+		return []fwsim.Rule{rule}
+	}
+	sctp := rule
+	sctp.Match.Proto = []uint8{protoSCTP}
+	kept := *rw
+	kept.Port, kept.PortFrom = fwsim.Ports{}, 0
+	sctp.Translate = &kept
+	if r.Proto == protoSCTP {
+		return []fwsim.Rule{sctp}
+	}
+	return []fwsim.Rule{sctp, rule}
+}
+
+func (c converter) rewrite(kind uint8, r *pfnl.Rule, at fwsim.Point) (*fwsim.Rewrite, string) {
+	pool := r.RDR
+	rw := &fwsim.Rewrite{}
+	if kind == pfnl.Binat {
+		// Both ways only the network changes: to the target on the way out, back to the source on the way in.
+		target, ok := c.network(pool.Targets, r.Family)
+		source, ok2 := c.network([]pfnl.Target{{Addr: r.Src.Addr, Family: r.Family}}, r.Family)
+		if !ok || !ok2 {
+			return nil, "pool"
+		}
+		rw.To, rw.KeepHost = []netip.Prefix{target}, true
+		if at == fwsim.Ingress {
+			rw.To = []netip.Prefix{source}
+		}
+		return rw, ""
+	}
+	to, keepHost, ok := c.targets(pool, r.Family)
+	if !ok {
+		return nil, "pool"
+	}
+	rw.To, rw.KeepHost = to, keepHost
+	lo, hi := pool.Ports[0], pool.Ports[1]
+	switch {
+	case kind == pfnl.NAT && (lo != 0 || hi != 0):
+		if hi == 0 {
+			hi = lo
+		}
+		rw.Port = fwsim.Ports{First: min(lo, hi), Last: max(lo, hi)}
+	case kind == pfnl.RDR && hi != 0:
+		if r.Dst.Ports[0] == 0 {
+			return nil, "port"
+		}
+		rw.Port, rw.PortFrom = fwsim.Ports{First: lo, Last: hi}, r.Dst.Ports[0]
+	case kind == pfnl.RDR && lo != 0:
+		rw.Port = fwsim.Ports{First: lo, Last: lo}
+	}
+	return rw, ""
+}
+
+// targets is what pf_map_addr picks from: the address of the first target, with the bitmask type its network keeping the host, with
+// the random and hash types any address of the first target's network, and round robin all targets.
+func (c converter) targets(pool pfnl.Pool, family uint8) (to []netip.Prefix, keepHost bool, ok bool) {
+	kind, targets := pool.Opts&0x0f, pool.Targets
+	if kind != poolRoundRobin && len(targets) > 0 {
+		targets = targets[:1]
+	}
+	for _, t := range targets {
+		nets, ok := c.target(t, family)
+		if !ok {
+			return nil, false, false
+		}
+		switch kind {
+		case poolNone:
+			for i, n := range nets {
+				nets[i] = netip.PrefixFrom(n.Addr(), n.Addr().BitLen())
+			}
+		case poolBitmask:
+			if len(nets) != 1 {
+				return nil, false, false
+			}
+			keepHost = true
+		case poolRandom, poolSrcHash, poolRoundRobin:
+		default:
+			return nil, false, false
+		}
+		to = append(to, nets...)
+	}
+	return to, keepHost, len(to) > 0
+}
+
+// target is the networks of one target. An interface's are its addresses, as hosts: pf_map_addr takes them from the interface's
+// table, which holds the networks only with :network.
+//
+// shortcut: of an interface with several addresses, a pool without a type takes the first that pf knows, which may not be the first
+// here; all are listed, as if pf picked one. Upgrade when pf tells which is first.
+func (c converter) target(t pfnl.Target, family uint8) ([]netip.Prefix, bool) {
+	if t.Family != 0 && t.Family != family || family != afInet && family != afInet6 {
+		return nil, false
+	}
+	switch t.Addr.Type {
+	case 0:
+		p, ok := t.Addr.Prefix(family)
+		return []netip.Prefix{p}, ok
+	case 2:
+		var out []netip.Prefix
+		for _, p := range c.Addrs[t.Addr.Name] {
+			if p.Addr().Is4() != (family == afInet) {
+				continue
+			}
+			if t.Addr.IfaceFlags&1 == 0 {
+				p = netip.PrefixFrom(p.Addr(), p.Addr().BitLen())
+			}
+			out = append(out, p.Masked())
+		}
+		if t.Addr.IfaceFlags&8 != 0 && len(out) > 1 { // :0, the first address only
+			out = out[:1]
+		}
+		return out, len(out) > 0
+	}
+	return nil, false
+}
+
+// network is the one network of a binat's side: an address with its mask, or the first address of an interface in its network.
+func (c converter) network(targets []pfnl.Target, family uint8) (netip.Prefix, bool) {
+	if len(targets) == 0 {
+		return netip.Prefix{}, false
+	}
+	t := targets[0]
+	if t.Addr.Type == 2 {
+		t.Addr.IfaceFlags |= 1 | 8
+	}
+	nets, ok := c.target(t, family)
+	if !ok || len(nets) != 1 {
+		return netip.Prefix{}, false
+	}
+	return nets[0], true
+}
