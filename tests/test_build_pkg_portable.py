@@ -1745,6 +1745,22 @@ def test_nightly_requires_valid_explicit_pkgversion(tmp_path: Path, pkgversion: 
     assert not out.exists() or not list(out.glob("*.pkg"))
 
 
+def test_a_failed_ports_build_removes_its_work_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A ports build that fails after creating its work directory leaves nothing in the temporary directory (#5110)."""
+    scratch = tmp_path / "tmp"
+    scratch.mkdir()
+    monkeypatch.setattr("tempfile.tempdir", str(scratch))
+    ports, portdir, _ports_sha, _source_sha = _make_channel_port(tmp_path, "testing")
+
+    rc = bpp.main(
+        ["--ports", str(ports), "--port-dir", str(portdir), "--channel", "edge", "--abi", "FreeBSD:15:amd64",
+         "--py-flavor", "py311", "--php", "8.3", "--out", str(tmp_path / "out")]
+    )  # fmt: skip
+    assert rc == 1
+    left = [path.name for path in scratch.glob("pfbng-pkg-*")]
+    assert left == [], f"expected no work directory, found {left}"
+
+
 def test_project_rejects_recipe_identity_and_record_mismatches(tmp_path: Path) -> None:
     ports, portdir, ports_sha, _source_sha = _make_channel_port(tmp_path, "testing")
     record = _record("testing", ports_sha)
