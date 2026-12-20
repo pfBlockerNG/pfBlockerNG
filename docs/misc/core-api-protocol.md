@@ -129,7 +129,10 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 - Core's SPOA listener swaps to the socket of a new address in place, without a restart; pfB-DNS's gateway restarts when the
   Outpost hands it other sockets than its start was handed. When the Outpost is refused the address Core's SPOA listener
   serves, because Core itself still holds it, Core keeps that listener and logs nothing (issue #4804); the
-  Outpost logs the refusal at each request until the address changes.
+  Outpost logs the refusal.
+- **A SPOA listener Core did not get** (the address is refused or its socket cannot be handed over, the Outpost's settings cannot be read, or the request fails) is asked for
+  again after 1 second, then after twice the last delay, at most a minute, until Core has it or the settings change (issue #4391). Core
+  logs the cause once while it repeats, and so does the Outpost for a refused address and unreadable settings.
 
 Without `--jobs-fd`, and so with `--jobs-socket` too, a Core started with `--dns-host` binds pfB-DNS's listeners itself (issue #4740, `go/pfb_core/own_listeners.go`),
 so it needs the right to bind their ports. It binds the same plan, from the settings and from `dns_platform.json` in the state
@@ -167,7 +170,7 @@ Without `--jobs-fd`, Core also listens for HAProxy's SPOE requests itself (issue
 - **When it is there:** while SPOA is on in the settings, which is `spoa.enabled`, or `crowdsec.enabled` with `crowdsec.spoa`. Turning
   it on or off takes effect before `SettingsChanged` answers, without a restart. Core removes the socket when SPOA is turned
   off and when Core stops.
-- **When Core cannot listen** it runs on without a listener, logs the reason once, and gives it as `listenError` in `GetSPOAStatus`. It
+- **When Core cannot listen**, or its listener ends for good, it runs on without a listener, logs the reason once, and gives it as `listenError` in `GetSPOAStatus`. It
   tries again at each `SettingsChanged`, and whenever the settings it holds change. SPOA on without `--spoa-socket` is reported the same way.
 - **Refused as a usage error:** `--spoa-socket` with `--jobs-fd`, a folder that is not its own, `--spoa-socket-group` without `--spoa-socket`, and a
   group the host does not know. With `--dns-only` a valid pair is ignored, as SPOA does not run.
@@ -229,7 +232,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `GetUpstreamState` | none | `{"serving", "unbound", "fallbackActive", "routes": [{"route", "servers": [{"server", "addresses", "transport", "up", "downUntil", "lastError", "lastErrorAt"}]}]}`: pfB-DNS's upstreams as its forwarder holds them (`go/pfb_core/dns/forward`); `serving` `false`, `routes` `null`, while pfB-DNS serves nothing |
 | `CheckUpstreamServers` | `row` (optional): `{"transport", "host", "address"}` | `{"servers": [{"server", "host", "addresses": [{"address", "works", "transport", "rcode", "reason"}], "reason"}]}`: each server asked the root's NS as the forwarder asks it, within 8 s; without `row` the servers DNS > Status checks (issue #4410), with it that one server; a `row` that cannot be checked is `invalid_argument` (`row.<field>`), platform data that cannot be read is `internal` |
 | `GetSPOAStatus` | none | `{"enabled", "listen", "generation", "loadedAt", "entriesV4", "entriesV6", "aliases", "lookups", "blocked", "errors", "byAlias", "byFeed"}`: the SPOA listener's lists and counters (`go/pfb_core/spoa.go`); `enabled` is whether it answers from pfBlockerNG's lists, the counters cover CrowdSec's answers too. `listen` is the address or the socket's path it listens on, `""` for none. Without `--jobs-fd`, `listenError` says why Core does not listen although SPOA is on ([the SPOA socket](#the-spoa-socket)); it is left out otherwise |
-| `ReloadSPOA` | `requestId` | what `GetSPOAStatus` answers, after the SPOA lists were read again from the database folder; with the lists off nothing is read |
+| `ReloadSPOA` | `requestId` | what `GetSPOAStatus` answers, after the SPOA lists were read again from the database folder; with the lists off nothing is read. When a list cannot be read, the lists served stay, `generation` with them, and Core logs why |
 | `GetResources` | `resources` (optional; none: nothing is read): resource id to cursor | `{"resources": {id: item}}`: per resource unchanged, a delta from the cursor, or the full body, described without its members; read-only |
 | `GetResourceBody` | `id`, `generation`, `part` (`members`, `add` or `remove`), `from` (with `add` and `remove`) | the part's lines as `text/plain`, streamed from the store; read-only |
 | `ListLogs` | `type`, `folder` (type `category` only) | `{"files": [...]}`: the files of a Logs page type in Core's folders, sorted ([Logs](#logs)); read-only |
@@ -1188,12 +1191,14 @@ IP page saves it and tells Core (`SettingsChanged`), which rebuilds the lists' t
 filter changed: no restart. Any other read of the settings that finds them changed (the maintenance lane's, the one before an
 Update) rebuilds it too. That rebuild names the list files by the feeds of the Update that wrote them: a feeds change waits for
 its Update. An Update's end reads the lists again while they are on, or were on until then; with the lists off nothing is read.
-A build that finds the settings changed while it ran is dropped, not served.
+A build that finds the settings changed while it ran is dropped, not served. One that cannot read the Deny folder or a list in it is
+dropped too, once every list was read before (issue #4391): those lists stay, all of them, until an Update, `ReloadSPOA` or a change of the filter
+finds every list readable. Until then, as at Core's start, the lists that could be read are served. A missing folder holds no lists.
 
 | Field | Type, default | config.xml (PHP reader `pfb_core_spoa_settings()`) |
 |---|---|---|
 | `enabled` | bool, `false` | IP `spoa_enable` is `on` (the one SPOA switch, which CrowdSec's `spoa` reads too, #4749) |
-| `aliases` | string, `""` | IP `spoa_aliases`, a comma-separated filter of alias or feed names (empty: every deny alias); the adapter strips the whitespace around each name, and one the IP page would refuse reads as `""`. Core refuses a name over 64 characters, an empty name, whitespace or a character no name holds, naming `spoa.aliases` |
+| `aliases` | string, `""` | IP `spoa_aliases`, a comma-separated filter of the Deny aliases or feeds to answer from (empty: all of them). A Permit, Match or Native name selects nothing (issue #4391); the adapter strips the whitespace around each name, and one the IP page would refuse reads as `""`. Core refuses a name over 64 characters, an empty name, whitespace or a character no name holds, naming `spoa.aliases` |
 
 Parity fixture: `tests/core/fixtures/settings_spoa_parity.json`.
 

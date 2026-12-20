@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -20,28 +21,42 @@ type outpostListeners struct {
 	logf func(string, ...any)
 	mu   sync.Mutex
 
+	failed string // why the last request failed, or left the listeners as they were; logged once while it repeats
+
 	kick    chan struct{} // a settings change the SPOA listener has yet to follow
 	stopRun func()        // ends follow's worker and waits for it
 }
 
-// newOutpostListeners asks for the SPOA listener at Core's start, and starts the worker that has it follow each settings change.
+// maxListenersRetry caps the delay, doubled from a second, before Core asks again for a SPOA listener it did not get.
+const maxListenersRetry = time.Minute
+
+// newOutpostListeners asks for the SPOA listener at Core's start, and starts the worker that has it follow each settings change, and
+// asks again while the Outpost could not give it (#4391).
 func newOutpostListeners(ctx context.Context, spoa *spoaEngine, logf func(string, ...any)) *outpostListeners {
 	o := &outpostListeners{spoa: spoa, logf: logf, kick: make(chan struct{}, 1)}
 	ask, cancel := context.WithTimeout(ctx, listenersWait)
-	o.refresh(ask)
+	ok := o.refresh(ask)
 	cancel()
 	ctx, end := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		delay := time.Second
 		for {
+			var retry <-chan time.Time
+			if !ok {
+				retry = time.After(delay)
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-o.kick:
+				delay = time.Second
+			case <-retry:
+				delay = min(2*delay, maxListenersRetry)
 			}
 			ask, cancel := context.WithTimeout(ctx, listenersWait)
-			o.refresh(ask)
+			ok = o.refresh(ask)
 			cancel()
 		}
 	}()
@@ -64,41 +79,49 @@ func (o *outpostListeners) stop() { o.stopRun() }
 func (o *outpostListeners) Up(ctx context.Context) (dns.Handed, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.ask(ctx, link.ListenersUp)
+	h, _, err := o.ask(ctx, link.ListenersUp)
+	return h, err
 }
 
 func (o *outpostListeners) Down(ctx context.Context) {
 	o.tell(ctx, link.ListenersDown, "cannot tell the Outpost that pfB-DNS stopped: %v")
 }
 
-// refresh has the SPOA listener follow the settings: at start, and after the settings changed.
-func (o *outpostListeners) refresh(ctx context.Context) {
-	o.tell(ctx, link.Listeners, "cannot ask the Outpost for the SPOA listener: %v")
+// refresh has the SPOA listener follow the settings, at start and after the settings changed, and reports whether it does.
+func (o *outpostListeners) refresh(ctx context.Context) bool {
+	return o.tell(ctx, link.Listeners, "cannot ask the Outpost for the SPOA listener: %v")
 }
 
 // tell asks for name, logs failed when the request does, and closes pfB-DNS's sockets: only the SPOA engine takes from it. They are
 // closed before the next request goes out: a copy still open holds its port, which the Outpost may have to bind again for it (#4478).
-func (o *outpostListeners) tell(ctx context.Context, name, failed string) {
+// It reports whether the SPOA listener is as the settings ask.
+func (o *outpostListeners) tell(ctx context.Context, name, failed string) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	h, err := o.ask(ctx, name)
+	h, spoaOK, err := o.ask(ctx, name)
 	if err != nil {
-		o.logf(failed, err)
+		why := fmt.Sprintf(failed, err)
+		if why != o.failed {
+			o.logf("%s", why)
+		}
+		o.failed = why
 	}
 	for _, s := range h.Sockets {
 		_ = s.File.Close()
 	}
+	return spoaOK
 }
 
-// ask is one request; the caller holds o.mu.
-func (o *outpostListeners) ask(ctx context.Context, name string) (dns.Handed, error) {
+// ask is one request, and whether the SPOA listener is as the settings ask after it; the caller holds o.mu.
+func (o *outpostListeners) ask(ctx context.Context, name string) (h dns.Handed, spoaOK bool, err error) {
 	b, files, err := process.Listeners(ctx, name)
 	if err != nil {
-		return dns.Handed{}, err
+		return dns.Handed{}, false, err
 	}
-	if b.Err != "" {
+	if b.Err != "" && b.Err != o.failed {
 		o.logf("the Outpost holds its listeners as they were: %s", b.Err)
 	}
+	o.failed = b.Err
 	var socks []dns.Socket
 	var spoaFile *os.File
 	spoaAddr := ""
@@ -116,8 +139,8 @@ func (o *outpostListeners) ask(ctx context.Context, name string) (dns.Handed, er
 			delete(b.Refused, key)
 		}
 	}
-	o.spoa.use(spoaAddr, spoaFile, spoaRefused)
-	return dns.Handed{Sockets: socks, Refused: b.Refused, Cert: b.Cert, CertErr: b.CertErr}, nil
+	served := o.spoa.use(spoaAddr, spoaFile, spoaRefused)
+	return dns.Handed{Sockets: socks, Refused: b.Refused, Cert: b.Cert, CertErr: b.CertErr}, served && b.Err == "", nil
 }
 
 // listenersWait bounds a request for the listeners at start or after a settings change: the Outpost answers once it has bound them.

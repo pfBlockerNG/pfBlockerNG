@@ -79,6 +79,11 @@ def test_ip_spoa_controls_and_snippet_render(webui: WebUI) -> None:
     assert "/var/etc/haproxy" not in html, "the SPOE file is in the directory the HAProxy package deletes"
     # #4776: HAProxy runs in a chroot, so the page offers loopback TCP alone, never a Unix socket
     assert "unix:" not in html and "unix@" not in html, "the page still offers a Unix socket listen address"
+    # #4391: the filter selects Deny lists, and the page says so
+    assert "Names of Deny IP aliases or feeds to check" in html, (
+        "the aliases help does not say that it takes Deny lists"
+    )
+    assert "Permit, Match and Native lists are never checked" in html, "the aliases help does not name what it ignores"
 
 
 @pytest.mark.ui_e2e
