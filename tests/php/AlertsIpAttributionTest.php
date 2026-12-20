@@ -125,7 +125,7 @@ final class AlertsIpAttributionTest extends TestCase
 		$this->assertSame('pfB_New_v4', self::now(self::row())[3]);
 	}
 
-	/** Several alias tables can hold one entry, as an aggregate and a group do: the last by name is shown, in whatever order a folder has them. */
+	/** Several alias tables can hold an entry of a list no group has, as a country's: the last by name is shown, in whatever order a folder has them. */
 	public function testOfTheAliasTablesWithTheEntryTheLastByNameIsShown(): void
 	{
 		foreach (['A', 'M', 'K', 'Z', 'Q', 'B', 'Y', 'C'] as $name) {	// neither the first nor the last made
@@ -133,6 +133,47 @@ final class AlertsIpAttributionTest extends TestCase
 		}
 		$this->answers['192.0.2.11'] = ['listed' => FALSE, 'feed' => 'New_Feed_v4', 'entry' => '192.0.2.0/25'];
 		$this->assertSame('pfB_Z_v4', self::now(self::row())[3]);
+	}
+
+	/**
+	 * The table shown is the one of the group the feed is in, whether the entry is a row of it, inside a network CIDR Aggregation merged
+	 * across its feeds (issue #5132), or a row of another group's table too, which may block the opposite direction (issue #5119).
+	 */
+	#[DataProvider('ownTables')]
+	public function testTheTableOfAFeedIsItsOwnGroups(string $feed, string $alias, string $elsewhere, string $logged = 'Feed_v4'): void
+	{
+		$saved = $GLOBALS['config'] ?? NULL;
+		try {
+			$GLOBALS['config'] = [];
+			config_set_path('installedpackages/pfblockernglistsv4/config', [
+				['aliasname' => 'Other', 'row' => [['header' => 'Other_Feed']]],
+				['aliasname' => 'New', 'custom' => 'x', 'row' => [['header' => 'First'], ['header' => 'New_Feed']]],
+				['aliasname' => 'Unbuilt', 'row' => [['header' => 'Unbuilt_Feed']]],
+				['aliasname' => 'Empty'],
+			]);
+			foreach (['Other', 'New', 'DNSBLIP', 'Europe'] as $name) {
+				file_put_contents("{$this->dir}/pfB_{$name}_v4.txt", "192.0.2.0/24\n");
+			}
+			file_put_contents("{$this->dir}/pfB_Z_v4.txt", $elsewhere);
+			$this->answers['192.0.2.11'] = ['listed' => FALSE, 'feed' => $feed, 'entry' => '192.0.2.0/25'];
+			$this->assertSame(['/25', $feed, '192.0.2.0/25', $alias], self::now(self::row([15 => $logged])));
+		} finally {
+			$GLOBALS['config'] = $saved;
+		}
+	}
+
+	public static function ownTables(): iterable
+	{
+		foreach (['held by no other table' => "203.0.113.7\n", 'held by a table that sorts last' => "192.0.2.0/25\n"] as $case => $elsewhere) {
+			yield "a feed, {$case}" => ['New_Feed_v4', 'pfB_New_v4', $elsewhere];
+			yield "a custom list, {$case}" => ['New_custom_v4', 'pfB_New_v4', $elsewhere];
+			yield "DNSBLIP, {$case}" => ['DNSBLIP_v4', 'pfB_DNSBLIP_v4', $elsewhere];
+			yield "a continent, {$case}" => ['pfB_Europe_v4', 'pfB_Europe_v4', $elsewhere];
+			yield "an ET IQRisk category, {$case}" => ['Spyware', 'pfB_New_v4', $elsewhere, 'New_Feed_v4:Bot'];
+			yield "a feed whose table is not built yet, {$case}" => ['Unbuilt_Feed_v4', '', $elsewhere];
+		}
+		yield 'a list no group has, held by no table' => ['DE_v4', '', "203.0.113.7\n"];
+		yield 'a list no group has, held by a table' => ['DE_v4', 'pfB_Z_v4', "192.0.2.0/25\n"];
 	}
 
 	public function testThePagesRowsAreAskedAboutInOneCall(): void

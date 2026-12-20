@@ -16120,7 +16120,7 @@ function pfb_ip_render_key(array $ask): string {
 
 /**
  * Ask Core about many rows at once, each the 'ask' of pfb_ip_render_query(), and find the alias table of each entry that holds an
- * address now. pfb_ip_render_attribution() then asks nothing for them. A damaged row, without an address, is not asked about: Core would
+ * address now: the one of the feed's own group, or, for a list no group has (a country's), the last by name with the entry. pfb_ip_render_attribution() then asks nothing for them. A damaged row, without an address, is not asked about: Core would
  * refuse the others with it. Once Core gave no answer (the memo's key ''), it is asked nothing more: each call may wait for its whole timeout.
  *
  * @param list<array<string, string>> $asks
@@ -16148,7 +16148,14 @@ function pfb_ip_prefetch(array $asks): void {
 			$memo[$key] = is_array($now) ? array('listed' => !empty($now['listed']), 'feed' => (string) ($now['feed'] ?? ''),
 				'entry' => (string) ($now['entry'] ?? ''), 'alias' => '') : NULL;
 			if (is_array($now) && !empty($now['entry'])) {
-				$moved[$key] = $memo[$key]['entry'];
+				// an ET IQRisk category is named without the feed it is part of
+				$feed = str_contains($rows[$key]['feed'], ':') ? explode(':', $rows[$key]['feed'])[0] : $memo[$key]['feed'];
+				$table = pfb_ip_feed_table($feed);
+				if ($table === NULL) {
+					$moved[$key] = $memo[$key]['entry'];
+				} else {
+					$memo[$key]['alias'] = $table;
+				}
 			}
 		}
 	}
@@ -16173,6 +16180,29 @@ function pfb_ip_prefetch(array $asks): void {
 	foreach ($moved as $key => $entry) {
 		$memo[$key]['alias'] = $alias[$entry] ?? '';
 	}
+}
+
+/**
+ * The alias table of the group that has the IP feed $feed (<header>_v4 or _v6), '' when that table is not built, NULL when no group
+ * has the feed. Other tables may hold an entry of the feed too, and with CIDR Aggregation on this one may hold it inside a merged
+ * network only (issue #5132).
+ */
+function pfb_ip_feed_table(string $feed): ?string {
+	global $pfb;
+
+	[$header, $family] = [substr($feed, 0, -3), substr($feed, -3)];
+	$table = str_starts_with($feed, 'pfB_') ? $feed : ($header === 'DNSBLIP' ? "pfB_{$feed}" : '');
+	$groups = $table === '' && in_array($family, ['_v4', '_v6'], TRUE) ? config_get_path("installedpackages/pfblockernglists{$family[1]}{$family[2]}/config", []) : [];
+	foreach (is_array($groups) ? $groups : [] as $group) {
+		if ($header === "{$group['aliasname']}_custom" || in_array($header, array_column($group['row'] ?? [], 'header'), TRUE)) {
+			$table = "pfB_{$group['aliasname']}{$family}";
+			break;
+		}
+	}
+	if ($table === '') {
+		return NULL;
+	}
+	return is_file("{$pfb['aliasdir']}/{$table}.txt") ? $table : '';
 }
 
 
