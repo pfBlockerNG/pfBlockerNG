@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
@@ -175,5 +176,74 @@ func TestTheASNDatabaseIsClosedWhileItsLookupIsOff(t *testing.T) {
 	l.look()
 	if len(l.asn.kept) != 0 {
 		t.Errorf("%d answers kept while it is off", len(l.asn.kept))
+	}
+}
+
+// An event that still waits for a name at Stop gets its row from the files and settings that are there then.
+func TestStopWritesWhatWaitsByTheFilesOfThatTime(t *testing.T) {
+	asked := make(chan struct{}, 1)
+	var country string
+	r := start(t, func(r *rig, c *Config) {
+		country = filepath.Join(r.dir, "country.mmdb")
+		replace(t, country, asnDB) // knows no country
+		c.CountryDB = country
+		r.settings.Store(&Settings{RDNS: true})
+		c.LookupAddr = func(ctx context.Context, _ string) ([]string, error) {
+			asked <- struct{}{}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+	})
+	r.Events([]firewall.Event{block("2.125.160.216", 1)})
+	<-asked // the event was taken, and waits
+	replace(t, country, countryDB)
+	r.settings.Store(&Settings{RDNS: true, ASN: true})
+	r.Stop()
+	rows := r.lines("ip_block.log")
+	if got := column(rows, 13); !slices.Equal(got, []string{"GB"}) {
+		t.Errorf("countries %q, want GB of the new database", got)
+	}
+	if got := column(rows, 19); !slices.Equal(got, []string{unknown}) {
+		t.Errorf("AS %q, want %q: its lookup is on now", got, unknown)
+	}
+}
+
+// An event repeats the one before it when all of rule, action, addresses and destination port are the same, whatever else differs.
+func TestARepeatHasTheSameRuleActionAddressesAndPort(t *testing.T) {
+	for _, c := range []struct {
+		what   string
+		change func(*firewall.Event)
+		want   bool
+	}{
+		{"nothing", func(*firewall.Event) {}, true},
+		{"time, interface and source port", func(e *firewall.Event) {
+			e.Time, e.Interface, e.Ports = e.Time.Add(time.Second), "em1", &firewall.Ports{Source: 2, Destination: 53}
+		}, true},
+		{"rule", func(e *firewall.Event) { e.Rule.ID = "1770000002" }, false},
+		{"action", func(e *firewall.Event) { e.Action = firewall.Permit }, false},
+		{"source", func(e *firewall.Event) { e.Source = netip.MustParseAddr("192.0.2.2") }, false},
+		{"destination", func(e *firewall.Event) { e.Destination = netip.MustParseAddr("192.168.89.3") }, false},
+		{"destination port", func(e *firewall.Event) { e.Ports = &firewall.Ports{Source: 1, Destination: 54} }, false},
+	} {
+		before, e := block("192.0.2.1", 53), block("192.0.2.1", 53)
+		c.change(&e)
+		if got := repeats(&e, &before); got != c.want {
+			t.Errorf("another %s: a repeat %t, want %t", c.what, got, c.want)
+		}
+	}
+}
+
+// An IPv4 address and the same one written as IPv6 are two addresses.
+func TestTheAnswersOfAMappedAddressAreItsOwn(t *testing.T) {
+	a, _ := counted(asnDB)
+	defer a.close()
+	a.ask = func(_ *geoip.Database, addr string) (string, error) { return "of " + addr, nil }
+	a.refresh()
+	for range 2 {
+		for _, addr := range []string{"192.0.2.7", "::ffff:192.0.2.7"} {
+			if got, err := a.of(netip.MustParseAddr(addr)); got != "of "+addr || err != nil {
+				t.Errorf("%q, %v for %s", got, err, addr)
+			}
+		}
 	}
 }

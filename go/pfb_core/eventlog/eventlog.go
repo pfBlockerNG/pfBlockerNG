@@ -174,6 +174,7 @@ func (l *Log) write() {
 		select {
 		case <-l.ctx.Done():
 			l.take()
+			l.look()
 			for _, a := range l.names.giveUp() {
 				l.event(a, unknown)
 			}
@@ -189,7 +190,6 @@ func (l *Log) write() {
 			l.take()
 		}
 		l.flush()
-		l.feeds = nil // an index that is replaced is not kept until the next event
 	}
 }
 
