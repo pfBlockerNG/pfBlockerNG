@@ -10,7 +10,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
@@ -216,57 +215,5 @@ func TestTheLocalFeedJobRevealsNothingBehindAFolderCoreCannotSearch(t *testing.T
 	o2, got2 := serve(filepath.Join(private, "missing") + "/../../jail/list.txt")
 	if o1 != o2 || got1 != got2 || o1.Exit == 0 {
 		t.Errorf("a name behind root's folder: %+v %q; a missing one: %+v %q; want both refused alike", o1, got1, o2, got2)
-	}
-}
-
-// The reader opens the file it checked (#4783 review): a leaf swapped between the check and the open, here for a symlink to a
-// file outside the folders, is refused rather than read.
-func TestTheLocalFeedReaderRefusesALeafSwappedAfterItsCheck(t *testing.T) {
-	allowed, other := t.TempDir(), t.TempDir()
-	feed := filepath.Join(allowed, "list.txt")
-	writeFeed(t, feed, "192.0.2.1\n")
-	writeFeed(t, filepath.Join(other, "outside.txt"), "outside\n")
-	checkLeaf = func(p string) (os.FileInfo, error) {
-		info, err := os.Lstat(p)
-		if err := os.Remove(p); err != nil {
-			t.Error(err)
-		}
-		if err := os.Symlink(filepath.Join(other, "outside.txt"), p); err != nil {
-			t.Error(err)
-		}
-		return info, err
-	}
-	t.Cleanup(func() { checkLeaf = os.Lstat })
-	var stdout, stderr strings.Builder
-	if code := readLocalFeed([]string{"file://" + feed, allowed}, &stdout, &stderr); code != 1 || stdout.String() != "" {
-		t.Errorf("exit %d, served %q (%s); want the swapped leaf refused", code, stdout.String(), stderr.String())
-	}
-}
-
-// A leaf swapped for a FIFO between the check and the open is refused at once rather than waited on (#4783 review round 3).
-func TestTheLocalFeedReaderRefusesAFIFOSwappedInAfterItsCheck(t *testing.T) {
-	allowed := t.TempDir()
-	feed := filepath.Join(allowed, "list.txt")
-	writeFeed(t, feed, "192.0.2.1\n")
-	checkLeaf = func(p string) (os.FileInfo, error) {
-		info, err := os.Lstat(p)
-		if err := os.Remove(p); err != nil {
-			t.Error(err)
-		}
-		if err := syscall.Mkfifo(p, 0o644); err != nil {
-			t.Error(err)
-		}
-		return info, err
-	}
-	t.Cleanup(func() { checkLeaf = os.Lstat })
-	done := make(chan int, 1)
-	go func() { done <- readLocalFeed([]string{"file://" + feed, allowed}, io.Discard, io.Discard) }()
-	select {
-	case code := <-done:
-		if code != 1 {
-			t.Errorf("exit %d, want the swapped leaf refused", code)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("STUCK: the reader waits on a FIFO swapped in after its check")
 	}
 }

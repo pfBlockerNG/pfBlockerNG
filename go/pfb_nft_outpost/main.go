@@ -3,9 +3,9 @@
 // Command pfb_nft_outpost is the Outpost of a Linux platform that keeps pfBlockerNG's sets in an nftables table (#4765).
 // It serves Core's job link at a Unix socket and carries out the CrowdSec bouncer's tables operations, the iphole job of a
 // temporary IP unlock and the apply job of an Update on set files it keeps for the platform to load the sets from, refilling
-// each set whole after each change, and sends Core the packets that pfBlockerNG's rules log (docs/misc/nft-outpost.md).
+// each set whole after each change, serves Core the local feeds, and sends Core the packets that pfBlockerNG's rules log (docs/misc/nft-outpost.md).
 //
-//	pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket PATH] [--log-group N] [--table "inet andaru"] [--nft /usr/sbin/nft]
+//	pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket PATH] [--log-group N] [--feed-local-dir DIR]... [--table "inet andaru"] [--nft /usr/sbin/nft]
 //
 //	--jobs-socket PATH  listen for Core here (an absolute path; the platform makes its folder)
 //	--core-uid UID      admit only connections from this user id: Core's
@@ -14,6 +14,8 @@
 //	                    apply job is refused)
 //	--log-group N       send Core the packets that rules log to this NFLOG group, 0 to 65535, as firewall events (#4854);
 //	                    needs --core-socket. Without it nothing is read
+//	--feed-local-dir DIR  a folder (an absolute path, repeatable) a local (file://) feed may sit directly in: the localfeed
+//	                    job serves Core such a feed's bytes (#5092); without one the job is refused
 //	--table "FAMILY NAME"  the nftables table that holds the sets (default "inet andaru")
 //	--nft PATH          the nft program (default /usr/sbin/nft)
 //
@@ -30,6 +32,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -48,6 +51,11 @@ func run(args []string, stderr io.Writer) int {
 	nft := fl.String("nft", "/usr/sbin/nft", "the nft program (an absolute path)")
 	core := fl.String("core-socket", "", "Core's API socket, which the apply job fetches the sets from (an absolute path)")
 	logGroup := fl.String("log-group", "", "send Core the packets that rules log to this NFLOG group (0 to 65535; needs --core-socket)")
+	var feeds []string
+	fl.Func("feed-local-dir", "a folder a local feed may sit directly in (an absolute path, repeatable)", func(v string) error {
+		feeds = append(feeds, v)
+		return nil
+	})
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}
@@ -58,8 +66,9 @@ func run(args []string, stderr io.Writer) int {
 		err = fmt.Errorf("unexpected argument %q", fl.Arg(0))
 	case err != nil:
 		err = fmt.Errorf("--core-uid %q is no user id", *uid)
-	case !filepath.IsAbs(*socket) || !filepath.IsAbs(*dir) || !filepath.IsAbs(*nft) || *core != "" && !filepath.IsAbs(*core):
-		err = errors.New("--jobs-socket, --set-dir, --core-socket and --nft take absolute paths")
+	case !filepath.IsAbs(*socket) || !filepath.IsAbs(*dir) || !filepath.IsAbs(*nft) || *core != "" && !filepath.IsAbs(*core) ||
+		slices.ContainsFunc(feeds, func(d string) bool { return !filepath.IsAbs(d) }):
+		err = errors.New("--jobs-socket, --set-dir, --core-socket, --feed-local-dir and --nft take absolute paths")
 	case !tableName(*table):
 		err = fmt.Errorf("--table %q is no nftables family and table name", *table)
 	case *logGroup != "" && groupErr != nil:
@@ -69,7 +78,7 @@ func run(args []string, stderr io.Writer) int {
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "pfb_nft_outpost:", err)
-		fmt.Fprintln(stderr, `pfb_nft_outpost: usage: pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket PATH] [--log-group N] [--table "inet andaru"] [--nft /usr/sbin/nft]`)
+		fmt.Fprintln(stderr, `pfb_nft_outpost: usage: pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket PATH] [--log-group N] [--feed-local-dir DIR]... [--table "inet andaru"] [--nft /usr/sbin/nft]`)
 		return 2
 	}
 	logger := log.New(stderr, "pfb_nft_outpost: ", 0)
@@ -80,7 +89,7 @@ func run(args []string, stderr io.Writer) int {
 	}
 	s := newServer(*dir, *table, uint32(coreUID), runNft(*nft), logger.Printf)
 	s.peerUID = peercred.UID
-	s.core = *core
+	s.core, s.feeds = *core, feeds
 	if *logGroup != "" {
 		defer newNflog(uint16(group), newCoreAPI(*core).sendEvents, logger.Printf).start()()
 	}

@@ -14,7 +14,7 @@ func TestTheOutpostLinksOnlyApprovedModules(t *testing.T) {
 		boundary.OwnModule + "/internal/peercred", boundary.OwnModule + "/internal/unixsock", boundary.OwnModule + "/internal/boundary",
 		boundary.OwnModule + "/internal/platform", boundary.OwnModule + "/internal/kea", boundary.OwnModule + "/internal/unboundacl",
 		boundary.OwnModule + "/internal/hookfile", boundary.OwnModule + "/internal/firewall", boundary.OwnModule + "/internal/eventsend",
-		boundary.OwnModule + "/internal/turn"}
+		boundary.OwnModule + "/internal/turn", boundary.OwnModule + "/internal/localfeed"}
 	for goos, deps := range boundary.ListDeps(t, true) {
 		if !slices.Contains(deps, boundary.OwnModule+"\t"+boundary.OwnModule+"/pfb_outpost") {
 			t.Fatalf("go list -deps (GOOS=%q) did not list pfb_outpost: the rule checked nothing", goos)

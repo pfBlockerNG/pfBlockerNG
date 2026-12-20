@@ -4,13 +4,13 @@
 slice 5a of #4739). Core reaches it over the job link [over a socket](core-api-protocol.md#outpost-jobs). It
 replaces each set whole, and it keeps every set's members in a file, from which the platform fills the set whenever it
 loads its own ruleset. It serves the CrowdSec bouncer's `tables` operations, the `iphole` job of a temporary IP unlock
-(issue #4835, slice 5d) and, with `--core-socket`, the `apply` job of an Update (issue #4829, slice 5c-2). With `--log-group`
-it also sends Core the packets that pfBlockerNG's rules log ([Firewall events](#firewall-events), issue #4854, slice 5f). The set contents are pfBlockerNG's state, never the platform's configuration.
+(issue #4835, slice 5d) and, with `--core-socket`, the `apply` job of an Update (issue #4829, slice 5c-2). With `--feed-local-dir`
+it serves Core the local feeds ([Local feeds](#local-feeds), issue #5092). With `--log-group` it also sends Core the packets that pfBlockerNG's rules log ([Firewall events](#firewall-events), issue #4854, slice 5f). The set contents are pfBlockerNG's state, never the platform's configuration.
 
 ## Flags
 
 ```text
-pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket PATH] [--log-group N] [--table "inet andaru"] [--nft /usr/sbin/nft]
+pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket PATH] [--log-group N] [--feed-local-dir DIR]... [--table "inet andaru"] [--nft /usr/sbin/nft]
 ```
 
 | Flag | Meaning |
@@ -20,6 +20,7 @@ pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket 
 | `--set-dir PATH` | The folder of the set files, their lock and the apply's cursor file, an absolute path. The platform makes it, owned by the Outpost's user. |
 | `--core-socket PATH` | Core's API socket, an absolute path, from which the `apply` job fetches the sets. Without it the `apply` job is refused. Core must admit the Outpost's user id (`--allow-uid`) and let it reach the socket (`--socket-group`). |
 | `--log-group N` | The NFLOG group, 0 to 65535, whose packets are sent to Core as [firewall events](#firewall-events). It needs `--core-socket`. Without it nothing is read. |
+| `--feed-local-dir DIR` | A folder a local (`file://`) feed may sit directly in, an absolute path; repeatable ([Local feeds](#local-feeds)). Without one the `localfeed` job is refused. |
 | `--table "FAMILY NAME"` | The nftables table that holds the sets. Default `inet andaru`. |
 | `--nft PATH` | The `nft` program, an absolute path. Default `/usr/sbin/nft`. |
 
@@ -81,12 +82,26 @@ request it gave up on changed; when the bouncer stopped, the flush Core sends ne
 
 Refused for now, each in the form Core reads its answer in:
 
-- `apply` without `--core-socket`, `settings`, `maintenance`, `metrics`, `counters` and any other program job, with an
+- `apply` without `--core-socket`, `localfeed` without `--feed-local-dir`, `settings`, `maintenance`, `metrics`, `counters` and any other program job, with an
   `Outcome` of exit 126 and an error starting with `refused:`;
 - listener and platform requests, with an answer whose error starts with `refused:`.
 
 A `hook` job is skipped: `Outcome{Exit: 126, Skipped: "hooks do not run on this platform"}`, which Core logs. An
 Outpost holding only `CAP_NET_ADMIN` runs no administrator's script.
+
+## Local feeds
+
+The `localfeed` job (issue #5092) serves Core a `file://` feed, as [the pfSense Outpost does](core-api-protocol.md#outpost-jobs):
+it takes the feed's URL, writes the file's bytes to the job's stdout and ends with exit 0. The file has to be a regular file
+directly in one of the `--feed-local-dir` folders, and the URL has to name that folder by its configured path. A symlink in the folder
+counts by the file it names. Any other URL gets exit 1 and a reason on the job's stderr, which Core shows. The job ends when Core hangs up.
+
+**Rights.** This Outpost holds only `CAP_NET_ADMIN`, so it cannot read with Core's account, as the pfSense Outpost does. It reads
+with its own rights, in this process, serves only a file that everyone may read (the mode's `a+r`), and looks up no URL whose folder
+is not a configured one, so that its rights show Core nothing more, given the folders below. It follows a symlink that sits in a feed folder. What the platform has to provide:
+
+- folders that both the Outpost's and Core's user may search, seen by the unit's sandbox, and that Core can neither write nor replace;
+- feed files with mode `0644` or another with `a+r`. A file without it is refused, with the same reason as a missing one. An ACL that denies Core is not seen.
 
 ## Counters
 
