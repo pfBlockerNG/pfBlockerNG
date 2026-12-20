@@ -285,7 +285,7 @@ func TestTheDecisionsAreWrittenWhenTheyChangedAtMostOnceEveryTenMinutes(t *testi
 		t.Errorf("ten minutes after the last write, a change leaves the file holding %q; want %q", got, withZ)
 	}
 
-	// a change within the minute of that write, then the bouncer stops: the stop writes it
+	// a change within ten minutes of that write, then the bouncer stops: the stop writes it
 	ticks := make(chan time.Time)
 	events := make(chan string, 16)
 	result := make(chan error, 1)

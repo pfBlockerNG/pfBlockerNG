@@ -108,6 +108,12 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 // newCSHarnessRetrying is newCSHarness with the host's wait before it tries again.
 func newCSHarnessRetrying(t *testing.T, crowdsecValues map[string]any, enabled bool, retry time.Duration) *csHarness {
 	t.Helper()
+	return newCSHarnessSaving(t, crowdsecValues, enabled, retry, filepath.Join(t.TempDir(), "crowdsec_decisions.json"))
+}
+
+// newCSHarnessSaving is newCSHarnessRetrying with the host's file of saved SPOA decisions.
+func newCSHarnessSaving(t *testing.T, crowdsecValues map[string]any, enabled bool, retry time.Duration, decisionsFile string) *csHarness {
+	t.Helper()
 	b := &csBackend{values: map[string]map[string]any{"crowdsec": crowdsecValues, "maintenance": {"enabled": enabled}}}
 	st, err := settings.Load(b, settings.Production())
 	if err != nil {
@@ -129,7 +135,7 @@ func newCSHarnessRetrying(t *testing.T, crowdsecValues map[string]any, enabled b
 	}
 	h.host = &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: retry, kick: make(chan struct{}, 1),
 		stopped: make(chan struct{}), captchaKeyFile: "/db/crowdsec_captcha.key",
-		decisionsFile: filepath.Join(t.TempDir(), "crowdsec_decisions.json"),
+		decisionsFile: decisionsFile,
 		start: func(cfg crowdsec.Config, prev bouncer) (bouncer, error) {
 			h.mu.Lock()
 			failing := h.failing

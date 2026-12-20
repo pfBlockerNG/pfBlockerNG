@@ -180,8 +180,10 @@ func (h *crowdSecHost) apply() bool {
 func (h *crowdSecHost) off() bool {
 	h.last = nil // the next bouncer's SPOA starts empty, as its tables do
 	h.set(nil, nil)
-	if err := os.Remove(h.decisionsFile); err != nil && !errors.Is(err, fs.ErrNotExist) { // as stale as the tables once emptied
-		h.logf("CrowdSec: the bouncer is off, and its saved SPOA decisions could not be removed: %v", err)
+	if filepath.IsAbs(h.decisionsFile) { // relative: Core has no database folder and saves none (crowdsec.Config.DecisionsFile)
+		if err := os.Remove(h.decisionsFile); err != nil && !errors.Is(err, fs.ErrNotExist) { // as stale as the tables once emptied
+			h.logf("CrowdSec: the bouncer is off, and its saved SPOA decisions could not be removed: %v", err)
+		}
 	}
 	if h.flushed {
 		return true

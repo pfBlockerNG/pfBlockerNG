@@ -1,6 +1,7 @@
 package crowdsec
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,6 +10,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
@@ -41,7 +44,8 @@ func lapiID(c *lapiClient) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// saved is what the SPOA answers from (buildSPOATrees), with when each value expires.
+// saved is what the SPOA answers from (buildSPOATrees), with when each value expires, in a fixed order: the same set gives the
+// same bytes.
 func (s *banSet) saved(secret string) []savedDecision {
 	out := []savedDecision{}
 	add := func(entries map[string]*banEntry, typ string) {
@@ -58,6 +62,9 @@ func (s *banSet) saved(secret string) []savedDecision {
 	}
 	add(s.entries, "ban")
 	add(s.captchas, "captcha")
+	slices.SortFunc(out, func(a, b savedDecision) int {
+		return cmp.Or(strings.Compare(a.Type, b.Type), strings.Compare(a.Value, b.Value))
+	})
 	return out
 }
 

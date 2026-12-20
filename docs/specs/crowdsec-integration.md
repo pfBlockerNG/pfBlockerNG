@@ -867,9 +867,11 @@ an upgrade or a restart of Core.
   and each ban and captcha value with its origin (hidden when it repeats the key, as the SPOA tells it), its scenario and
   the time its last decision expires: the pull's time plus the decision's `duration`.
 - **When it is written.** Only while the SPOA is on, after a pull that changed the decisions, at most once every ten
-  minutes, and when the bouncer stops with a change not yet written. Each write holds the whole set (about 120 bytes a
-  value), so the interval bounds the writes to flash. A crash of Core loses at most the changes of those ten minutes; a
-  stop loses none. A bouncer that has not pulled yet writes nothing, so it never replaces the saved decisions with none.
+  minutes, and when the bouncer stops with a change not yet written. Each write holds the whole set, about 120 bytes a
+  value, so the interval bounds the writes to flash. The values are written in a fixed order, and a set that is the same
+  as the one last written is not written again. A crash of Core loses the changes not yet written; a stop loses none. A
+  failed write is tried again ten minutes later. A bouncer that has not pulled yet writes nothing, so it never replaces
+  the saved decisions with none.
 - **When it is read.** When a bouncer starts with the SPOA on and takes no decisions over from a bouncer of the same LAPI
   in the same Core. Decisions whose expiry has passed are dropped, and so is one whose `duration` did not parse. The first
   successful pull replaces the rest entirely, as it replaces the tables' content. Until then a loaded decision answers even
@@ -883,5 +885,5 @@ an upgrade or a restart of Core.
 - **pfSense's RAM disk.** With `/var` on a RAM disk, a reboot loses the file: the package's archive, written at an Update,
   holds the alias tables and not Core's database folder, and a copy that old would miss every unban since. After such a
   reboot the SPOA starts empty, as before. A restart of Core without a reboot keeps the file.
-- **No database folder.** A Core given no `--db-dir` keeps no file, and never writes one into its working folder.
+- **No database folder.** A Core given no `--db-dir` keeps no file, and never writes or removes one in its working folder.
 - **Andaru.** The same, in the database folder Core is given there.
