@@ -70,10 +70,17 @@ func TestAnIPUnlockRefusedDuringAPollsRecoveryIsCarriedOutWhenItEnds(t *testing.
 	useWallClock(t, time.Unix(time.Now().Unix(), 0))
 	steps := newStop()
 	_, _, getUpdate, _, h, tables, refused := recoveryRig(t, steps.wait)
-	polled := make(chan error, 1)
-	go func() { polled <- getUpdate() }()
+	polled, done := make(chan error, 1), make(chan struct{})
+	go func() { defer close(done); polled <- getUpdate() }()
 	proceed := sync.OnceFunc(func() { close(steps.proceed) })
-	t.Cleanup(proceed) // a failed check still lets the poll end
+	t.Cleanup(func() { // a failed check still lets the poll end, before its folder goes
+		proceed()
+		select {
+		case <-done:
+		case <-time.After(watchdog):
+			t.Error("STUCK: the poll did not end")
+		}
+	})
 	select {
 	case <-steps.reached:
 	case err := <-polled:
