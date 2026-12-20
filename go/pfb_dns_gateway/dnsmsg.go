@@ -1,6 +1,10 @@
 package main
 
-import "golang.org/x/net/dns/dnsmessage"
+import (
+	"slices"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
 
 // optTCPKeepalive is the option code of edns-tcp-keepalive (RFC 7828), which RFC 9250 5.5.2 forbids in DoQ.
 const optTCPKeepalive = 11
@@ -28,12 +32,7 @@ func hasTCPKeepalive(wire []byte) bool {
 		if err != nil {
 			return false
 		}
-		for _, o := range opt.Options {
-			if o.Code == optTCPKeepalive {
-				return true
-			}
-		}
-		return false
+		return slices.ContainsFunc(opt.Options, func(o dnsmessage.Option) bool { return o.Code == optTCPKeepalive })
 	}
 }
 
