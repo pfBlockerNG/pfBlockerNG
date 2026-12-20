@@ -140,7 +140,7 @@ class ReplyLog:
         try:
             parsed = dnswire.parse(reply)
         except dnswire.WireError:
-            # The question does not parse. The header rcode is still the answer; the bytes are relayed unchanged.
+            # The reply does not parse. The header rcode is still the answer; the bytes are relayed unchanged.
             rep, rcode = None, reply[3] & 0xF
             qstate.return_msg = None
             unreadable = traceback.format_exc()
