@@ -136,6 +136,12 @@ func (l *addrLimit) release(a netip.Addr) {
 	}
 }
 
+// peerConn is one open connection a later deny can end.
+type peerConn struct {
+	peer   func() netip.Addr
+	hangUp func()
+}
+
 // gateway is the serving state shared by every listener: who may ask, who decides, where Unbound is.
 type gateway struct {
 	acl                                                        *ACL
@@ -174,6 +180,9 @@ type gateway struct {
 	mu      sync.Mutex
 	closers []*closer // what stop() closes besides client connections: listeners, servers
 	clients map[net.Conn]struct{}
+	peers   map[*peerConn]struct{} // open connections a deny ends
+
+	dohBodies bodyBudget // POST bodies held at once
 
 	now func() time.Time // the clock of the limits' log floors; a test sets it
 }
@@ -216,8 +225,10 @@ func newGateway(acl *ACL, dec *Decider, up *upstream, timeout time.Duration, log
 		acl: acl, up: up, timeout: timeout, grace: defaultGrace, tcpIdle: defaultTCPIdle, handshake: defaultHandshake, doqHandshakeIdle: defaultDoQHandshakeIdle, logf: logf,
 		closeBound: defaultCloseWait, stopBound: defaultStopWait,
 		udpPerAddr: maxUDPPerAddr, muxPerAddr: maxMuxPerAddr, tcpPerAddr: maxTCPPerAddr, dohPerAddr: maxDoHPerAddr, doqPerAddr: maxDoQPerAddr,
-		clients:  map[net.Conn]struct{}{},
-		dohConns: newConnLimit("DoH", maxDoHConns), doqConns: newConnLimit("DoQ", maxDoQConns),
+		clients:   map[net.Conn]struct{}{},
+		peers:     map[*peerConn]struct{}{},
+		dohBodies: bodyBudget{max: maxDoHBodies},
+		dohConns:  newConnLimit("DoH", maxDoHConns), doqConns: newConnLimit("DoQ", maxDoQConns),
 	}
 	g.now = time.Now
 	// Read g.now at log time: a test replaces it after newGateway returns.

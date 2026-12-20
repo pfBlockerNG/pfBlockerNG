@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	proxyproto "github.com/pires/go-proxyproto"
 )
@@ -26,7 +27,20 @@ const (
 	dohMediaType  = "application/dns-message"
 	maxDoHParam   = 87380 // 65535 bytes in unpadded base64url: ceil(65535 * 4 / 3)
 	maxDoHStreams = 100   // concurrent HTTP/2 streams per connection, as DoQ's
+	// maxDoHHeaderBytes is the request-header bound: 16 KiB. A GET carries its query in the request line, which counts
+	// against it.
+	maxDoHHeaderBytes = 16 << 10
+	// maxDoHBodies is the POST bodies all DoH requests may hold at once, in bytes: one DNS message of the largest size
+	// for each DoH and DoQ query in flight. One address holds at most its share of the queries, half of it.
+	maxDoHBodies = maxMuxInflight * maxWire
 )
+
+// bodyBudget is the bytes of request bodies held at once.
+type bodyBudget struct {
+	max  int64
+	n    atomic.Int64
+	over atomic.Bool
+}
 
 // parseTrusted turns --doh-trusted values into prefixes: a prefix is masked, a bare address is /32 or /128. A value
 // that is neither is logged and dropped, never fatal: a stored setting must not crash-loop the only :53 listener.
