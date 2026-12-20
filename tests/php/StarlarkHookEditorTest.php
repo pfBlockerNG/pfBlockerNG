@@ -103,6 +103,26 @@ final class StarlarkHookEditorTest extends TestCase
 		$this->assertSame(0700, fileperms($path) & 0777);
 	}
 
+	/**
+	 * Scenario: an admin saves a hook through a symlink of the folder whose suffix is another language's (issue #5107).
+	 * Given a link to a hook in the same folder,
+	 * When the hook is saved under the link's name,
+	 * Then the file it leads to, which is what is written, gets its own language's permissions.
+	 */
+	#[\PHPUnit\Framework\Attributes\TestWith(['hook_post_link.sh', 'hook_post_real.star', 0640])]
+	#[\PHPUnit\Framework\Attributes\TestWith(['hook_post_link.star', 'hook_post_real.sh', 0700])]
+	public function testSavingThroughALinkGivesTheFileItsOwnPermissions(string $link, string $file, int $mode): void
+	{
+		file_put_contents("{$this->dir}/{$file}", "old\n");
+		symlink($file, "{$this->dir}/{$link}");
+		$state = pfb_edit_hooks_request(
+			['pfb_eh_save' => '1', 'pfb_eh_cur_when' => 'post', 'pfb_eh_cur_script' => $link, 'pfb_eh_content' => "new\n"], [], $this->dir);
+		$this->assertSame([], $state['errors']);
+		clearstatcache();
+		$this->assertTrue(is_link("{$this->dir}/{$link}"));
+		$this->assertSame(["new\n", $mode], [file_get_contents("{$this->dir}/{$file}"), fileperms("{$this->dir}/{$file}") & 0777]);
+	}
+
 	public function testTheEditorSaysWhichAccountAStarlarkHookRunsAs(): void
 	{
 		$template = pfb_hook_editor_template('pre', 'star');
