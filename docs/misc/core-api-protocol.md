@@ -201,7 +201,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `GetSettings` | `projectionIds` (optional; none: all) | `{"initialized", "revision", "projections": [{"resourceId", "generation", "value"}]}` |
 | `InitializeSettings` | `requestId`, `settings` | `{"revision": 1, "projections": [...]}`: every projection |
 | `SaveSettings` | `requestId`, `expectedRevision`, `changes` | `{"revision", "projections": [...]}`: the projections whose value changed, and the revision, as Core read the backend again after the write (a failed read keeps what was written) |
-| `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rules for an added `noAaaaList` entry, IP group, or permitted or denied domain of a Group Policy); changes nothing |
+| `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rules for an added `noAaaaList` entry, IP group, or permitted or denied domain of a Group Policy, and for a reference a change adds to an alias or a Schedule the platform does not have); changes nothing |
 | `SettingsChanged` | optional `pendingApply` (issue #4599) | what `GetSettings` answers: Core read its backend again, and pfB-DNS and the CrowdSec bouncer are configured again |
 | `PlatformChanged` | none | `{}`: Core reads the platform document again, configures pfB-DNS with it and names the [event log](#the-event-log)'s interfaces and clients by it |
 | `ClearDNSCache` | `requestId` | `{"cleared": bool}`: pfB-DNS's reply cache is emptied; `false` while pfB-DNS serves nothing |
@@ -480,7 +480,7 @@ A dry run of `SaveSettings`: `changes` is validated over the current settings (t
 and the reply is `{}`. It takes no `requestId` and no `expectedRevision`, and it changes nothing: no write, no revision or
 generation change. A fault is the same `invalid_argument` with the same field errors `SaveSettings` gives for these
 `changes` (`changes.dns.decisionCacheMax`), except the rules for an entry a write adds to `noAaaaList`, for an IP
-group a write adds and for a permitted or denied domain a write adds to a Group Policy, which only a write (`SaveSettings`, `InitializeSettings`) applies. An item those rules refuse also hides
+group a write adds, for a permitted or denied domain a write adds to a Group Policy and for a reference a change adds to an alias or a Schedule the platform does not have (`missing_alias`, `missing_schedule`), which only a write (`SaveSettings`, `InitializeSettings`) applies. An item those rules refuse also hides
 its list's list-wide errors, such as a repeated feed header, which the dry run still reports. A page's dry run sends the projection as `config.xml` holds it,
 which may carry an entry Core has not loaded yet. A pass says the values are valid, not that a later `SaveSettings` finds the revision unchanged.
 
@@ -741,7 +741,7 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 
 | Feed field | Type, default |
 |---|---|
-| `header` (key) | string `[A-Za-z0-9_]+`, not `DNSBLIP` or a GeoIP continent alias; unique across the groups of the type (it names one file). A change may not make it `<group>_custom`, the file of the own entries (`customList`) of a group that has some; such a pair stored before still loads and saves |
+| `header` (key) | string `[A-Za-z0-9_]+`, not `DNSBLIP` or a GeoIP continent alias; unique across the groups of the type (it names one file). A change may not make it `<group>_custom`, the file of the own entries (`customList`) of a group that has some; such a pair stored before still loads and saves while the feed stays in its group and the entries stay that group's |
 | `state` | enum `enabled` `disabled` `hold` `flex`, `enabled` |
 | `format` | enum: IP `auto` `geoip` `regex` `whois` `asn` `rsync`; DNSBL `auto` `rsync`; `auto` |
 | `url` | string without control characters or `<>"`, no userinfo, a local file as `file://`; unless `disabled`, required and without `_API_KEY_`; `""` |
@@ -1036,7 +1036,7 @@ the only projection of the IDN mode.
 | `tldAllow` | bool, `false` | dnsbl `tld_allow` |
 | `tldAllowGtld`, `tldAllowCctld`, `tldAllowItld`, `tldAllowBgtld` | list keyed by `tld`, `[]`; item without control character, space or comma | dnsbl `tld_allow_gtld`, `_cctld`, `_itld`, `_bgtld` (CSV, no whole-CSV rule) |
 | `regex` | bool, `false` | dnsbl `pfb_regex` |
-| `regexList` | list keyed by `pattern`, `[]`; item trimmed, not starting with `#`, no control character; one a write adds must be one pfB-DNS serves, one stored before still loads and saves | dnsbl `pfb_regex_list` (base64 text), the lines pfB-DNS loads |
+| `regexList` | list keyed by `pattern`, `[]`; item trimmed, not starting with `#`, no control character; one a write adds must be one pfB-DNS serves, one stored before still loads and saves; an entry is held by its pattern, the line without its `#` description, so a change of the description alone adds none | dnsbl `pfb_regex_list` (base64 text), the lines pfB-DNS loads |
 | `safeSearch` | bool, `false` | SafeSearch `safesearch_enable` is exactly `Enable` |
 | `safeSearchYoutube` | enum `Disable` `Moderate` `Strict`, `Disable` | SafeSearch `safesearch_youtube`, the exact token |
 | `safeSearchDoh` | bool, `false` | SafeSearch `safesearch_doh` is exactly `Enable` |
