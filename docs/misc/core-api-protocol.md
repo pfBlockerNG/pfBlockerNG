@@ -1504,7 +1504,8 @@ each by name:
 Neither holds pfB-DNS back: until both have had good data once, only Baseline applies to a client. A name that is not in a loaded
 section is an alias or a Schedule that does not exist: its policies do not apply, and the administrator gets a notice (`notify`). An
 `absent` section, or one left out, is a platform that has none at all: Core refuses a save that points at one. Core also
-refuses a save that adds a reference to a name a loaded section does not have; a dry run does not check that. For `FilterReloaded`, which
+refuses a save that adds a reference to a name a loaded section does not have, so also any name when its map is empty (`{}`); without
+the map Core cannot tell, and refuses none. A dry run does not check that. For `FilterReloaded`, which
 pfSense causes when a change of an alias, a Schedule or the time zone is applied, the Outpost reads the facts again without holding the call back,
 and Core reads the document and the time zone again.
 
