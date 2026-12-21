@@ -245,6 +245,10 @@ a second later, finds every file and glob match unchanged; until then the last g
 file in place (it truncates it, then writes it), so a reload can read it empty, cut at the end of a line or cut inside
 a row; the write then changes the file before those rows can serve, and the reload after it reads the whole file. A
 writer that stops for more than a second mid-write still has what it wrote so far served.
+A relative `include:` is read from the `directory:` Unbound changed into at that line, as Unbound reads it: a
+`directory:` line moves it at once (a relative one from where it stands, in whichever file the line is) and one that names
+no directory leaves it where it was; an include before any `directory:` is opened as written. Like the other keywords,
+`directory:` is read where it starts its line, as pfSense writes it.
 Include-loading failures (a missing or unreadable include, a glob directory it cannot list, an include cycle, a brace
 pattern) are logged once and retried when a file or glob match changes (a chmod counts, and so does a glob directory
 that can be listed again). A glob whose directory is absent, is not a directory, is a symlink loop or has no match is an
