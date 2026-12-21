@@ -52,6 +52,16 @@ const (
 // pf's pool types, and its option PF_POOL_ENDPI.
 const poolNone, poolBitmask, poolRandom, poolSrcHash, poolRoundRobin, poolEndpointIndependent = 0, 1, 2, 3, 4, 0x40
 
+// allButICMP is every protocol but ICMP and ICMPv6.
+var allButICMP = func() (out []uint8) {
+	for p := 1; p <= 255; p++ {
+		if p != protoICMP && p != protoICMP6 {
+			out = append(out, uint8(p))
+		}
+	}
+	return out
+}()
+
 // limits are the fields that limit how many connections a rule takes: the answer assumes that none is reached.
 var limits = map[uint16]bool{15: true, 16: true, 17: true, 18: true, 19: true, 74: true}
 
@@ -92,16 +102,10 @@ func (c converter) filters(at fwsim.Point) fwsim.List {
 		if rule.Action == fwsim.Reject && (r.Proto == 0 || r.Proto == protoICMP || r.Proto == protoICMP6) {
 			quiet := rule // pf_return answers ICMP with nothing
 			quiet.Action, quiet.Reset = fwsim.Drop, false
-			if r.Proto == 0 {
-				quiet.Match.Proto = []uint8{protoICMP, protoICMP6}
-			}
-			switch {
-			case r.Proto != 0:
-				rule = quiet
-			case rule.Final: // the first that matches decides
+			if r.Proto == 0 { // two rules of disjoint protocols, so that a packet matches one, and takes its tag once
+				quiet.Match.Proto, rule.Match.Proto = []uint8{protoICMP, protoICMP6}, allButICMP
 				l.Rules = append(l.Rules, quiet)
-			default: // the last that matches decides
-				l.Rules = append(l.Rules, rule)
+			} else {
 				rule = quiet
 			}
 		}
@@ -177,9 +181,10 @@ func (c converter) common(kind uint8, r *pfnl.Rule, at fwsim.Point) (rule fwsim.
 	}
 	if r.Tagged != "" {
 		// pf's ether rules may set a tag that no rule here sets, as Captive Portal's do, and netlink does not list them: such a rule
-		// matches regardless, to stop the answer as unknown.
-		if r.TaggedNot || c.tags[r.Tagged] {
-			m.Tag = []fwsim.Names{{Not: r.TaggedNot, Any: []string{r.Tagged}}}
+		// matches while no rule here has tagged the packet, which replaces the ether rule's tag, to stop the answer as unknown.
+		m.Tag = []fwsim.Names{{Not: r.TaggedNot, Any: []string{r.Tagged}}}
+		if !r.TaggedNot && !c.tags[r.Tagged] {
+			m.Tag = []fwsim.Names{{Any: []string{""}}}
 		}
 		if !c.tags[r.Tagged] {
 			rule.Unknown = "tag"
@@ -462,8 +467,10 @@ func (c converter) rewrite(kind uint8, r *pfnl.Rule, at fwsim.Point) (*fwsim.Rew
 	if !ok {
 		return nil, "pool"
 	}
-	if kind == pfnl.RDR && r.Tag == "PFREFLECT" && slices.ContainsFunc(to, func(n netip.Prefix) bool { return n.Addr().IsLoopback() }) {
-		return nil, "proxy" // pfSense's reflection through a proxy, which opens another connection
+	// pfSense's proxies on the loopback open another connection: its reflection's, tagged PFREFLECT, and tftp-proxy on port 6969.
+	if kind == pfnl.RDR && (r.Tag == "PFREFLECT" || pool.Ports[0] == 6969) &&
+		slices.ContainsFunc(to, func(n netip.Prefix) bool { return n.Addr().IsLoopback() }) {
+		return nil, "proxy"
 	}
 	rw.To, rw.KeepHost = to, keepHost
 	lo, hi := pool.Ports[0], pool.Ports[1]

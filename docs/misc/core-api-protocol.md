@@ -1838,18 +1838,18 @@ pull's reconcile repairs a table that went missing.
 Privileged; read-only. Issue #5138: what pf, with the rules it has loaded now, would do with the first packet of a new connection.
 The Outpost answers it itself, from the kernel (`go/internal/pfread`), and Core never sees it. The body is a `fwsim.Packet` and the
 answer a `fwsim.Result` (`go/fwsim/model.go`), with Go's field names; its kinds (`Verdict`, a step's `Point`, `Kind` and
-`Action`, a route's `Kind`) are numbers, in the order that `model.go` declares them from 0. Like Core's methods it serves root
+`Action`, a route's `Kind`, a set's `Is`) are numbers, in the order that `model.go` declares them from 0. Like Core's methods it serves root
 alone, called with POST. A body that is not one packet, or a packet the simulator refuses, is `invalid_argument`; pf or the
 interfaces that cannot be read is `unavailable`, and a ruleset that the reader made and the simulator refuses is `internal`. A pf
 that is stopped (pfSense's setting that disables all packet filtering) applies no rule. An address with no route is no route
 (`route/none`), as is a reject or blackhole route; a route that the routing socket cannot give is a routing step with the code
 `route_socket`, and one whose interface it does not name `route_interface`. A route that an outbound IPsec policy (`setkey -DP`)
 takes has the code `ipsec`; `ipsec_maybe` when a policy that may hold the packet names a protocol, a port or an address that
-cannot be read, before or at the policy that takes it; and `ipsec_unread` when the policies cannot be listed. One that a
+cannot be read, and no policy before it surely decides; and `ipsec_unread` when the policies cannot be listed. One that a
 `discard` policy drops is no route (`ipsec/discard`). A rule that tests a tag no loaded rule sets, such as Captive Portal's, which
-pf's ether rules set, has the code `tag`, and a port forward of pfSense's reflection through a proxy (tagged `PFREFLECT`, to the
-loopback) `proxy`. An outbound NAT rule with `endpoint-independent` assumes `endpoint_independent`: the source has no UDP mapping,
-which pf would reuse. Nothing is sent and nothing changes.
+pf's ether rules set, has the code `tag`, and a port forward to one of pfSense's proxies on the loopback, its reflection's (tagged
+`PFREFLECT`) or `tftp-proxy` (port 6969), `proxy`. An outbound NAT rule with `endpoint-independent` assumes `endpoint_independent` for UDP: the source has no UDP
+mapping, which pf would reuse. Nothing is sent and nothing changes.
 
 ### FirewallEvents
 

@@ -44,7 +44,7 @@ func Simulate(ctx context.Context, p fwsim.Packet) (fwsim.Result, error) {
 }
 
 // answer evaluates the packet with the rules that src has loaded, in the Env that env makes for them. When pf loaded its rules again
-// meanwhile, the tables may be of the new rules, so it starts over, five times at most.
+// meanwhile, the tables may be of the new rules, so it starts over: five evaluations at most, each after a Load with its own retries.
 func answer(src Source, p fwsim.Packet, env func(*Loaded) (Env, error)) (fwsim.Result, error) {
 	for try := 0; ; try++ {
 		l, err := Load(src)

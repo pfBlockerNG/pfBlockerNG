@@ -254,20 +254,22 @@ func (c *Conn) Running() (bool, error) {
 // Anchors is the names of the anchors directly in path, "" for the main ruleset.
 func (c *Conn) Anchors(path string) (out []string, err error) {
 	const attrPath, attrNr, attrName = 1, 2, 3
-	a, err := c.ask(c.family, cmdGetRulesets, str(attrPath, path))
+	where := str(attrPath, path)
+	a, err := c.ask(c.family, cmdGetRulesets, where)
 	if err != nil {
 		return nil, fmt.Errorf("pf's anchors in %q: %w", path, err)
 	}
-	for i := range uint32(a.num(attrNr)) {
-		a, err := c.ask(c.family, cmdGetRuleset, str(attrPath, path), u32(attrNr, i))
+	n := a.num(attrNr)
+	for i := range uint32(n) {
+		a, err := c.ask(c.family, cmdGetRuleset, where, u32(attrNr, i))
 		if err != nil { // busy: an anchor went since they were counted
 			return nil, fmt.Errorf("pf's anchors in %q: %w", path, reloaded(err))
 		}
 		out = append(out, a.text(attrName))
 	}
-	if again, err := c.ask(c.family, cmdGetRulesets, str(attrPath, path)); err != nil {
+	if again, err := c.ask(c.family, cmdGetRulesets, where); err != nil {
 		return nil, fmt.Errorf("pf's anchors in %q: %w", path, err)
-	} else if again.num(attrNr) != a.num(attrNr) { // one came or went, and moved the others
+	} else if again.num(attrNr) != n { // one came or went, and moved the others
 		return nil, fmt.Errorf("pf's anchors in %q: %w", path, ErrReloaded)
 	}
 	return out, nil
