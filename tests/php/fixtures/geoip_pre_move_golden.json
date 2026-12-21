@@ -29,15 +29,15 @@
     "ZZ_v4.txt": "454debca5afcd37addd0dcca05094625dcde6402510f8fc664cd567893ec7096"
   },
   "continent_pages": {
-    "pfblockerng_Africa.php": "c37395da21bde81da266579eba0070dfe74c31e124bc80bb45110c3037277a22",
-    "pfblockerng_Antarctica.php": "1212b995b88be802e07f951e0fd506ed8f1406d342c6700e46a6caa7374ac95a",
-    "pfblockerng_Asia.php": "c772530742ad3d9f2205177511d1657121fb2bdc44f0e12cf5fd56e2bf6222b9",
-    "pfblockerng_Europe.php": "591e69db9e714fab16bb983746d6396c29a20e4fef67356757ee451258a06055",
-    "pfblockerng_North_America.php": "4053c1e442e345beec31e4590454052cfdebae3660686a7d8748a2e89034d38d",
-    "pfblockerng_Oceania.php": "ec47b1e5b6d63b0a82200a3abb0453ee1de4b827cd029b1512848d2c477bee80",
-    "pfblockerng_South_America.php": "64696eb4e4af5f1587d16658974dd8bb7b9f89317d89ebc0ab34666d605fbc82",
-    "pfblockerng_Proxy_and_Satellite.php": "38b046d7eed3e3601fea81f396b8a65fafc683a156c344126e189305e22ccff9",
-    "pfblockerng_Top_Spammers.php": "05bf2fe299ee67bc375a0967acd9b77594e6d07b1c93a24d1d918707bf6492b0"
+    "pfblockerng_Africa.php": "1053c0afd62b42de01e45dd6d77365fe09f677a3b1ec1e60cbe7699d354fb9be",
+    "pfblockerng_Antarctica.php": "69daef7b623a2eab083d2e28c4dad851d056af4621ef8ee39c675aec7c4945e0",
+    "pfblockerng_Asia.php": "9ddeca5e8e9fe448d44052119765439923101af5c9ff9d77f9495bba5c2bc149",
+    "pfblockerng_Europe.php": "50256fb8c4f49ffeaa25fb79a68afd90efa33a11bc887411fb80837cbdf44780",
+    "pfblockerng_North_America.php": "237962743d4df62e6bc046b7b9dbe6651499382b09cb00e53927078420a282ce",
+    "pfblockerng_Oceania.php": "31dc3c1ad379f6121a7717968e14cb2de844f35f26cf863be1e7e41f32b580f9",
+    "pfblockerng_South_America.php": "472bc582f0ff652d7380a85a386ae467ce2f62586b3f13ed40e79f10239e83e6",
+    "pfblockerng_Proxy_and_Satellite.php": "88723b4020ec6dda42004ac9af797410f73a7a37a20c7f16699021e5c4373563",
+    "pfblockerng_Top_Spammers.php": "e67050da66078718dafebc0785ac24e56531b2ab8dd251fc7b7ce9d11f789a8e"
   },
   "reputation_empty": "b9ff029919350f44580d476a766c0a70fc8eadbc80dd5487e826fb86aecbb667",
   "reputation_populated": "510713ed3bde4461fceda20f990719652d425be18f16f396a504becc272837f2",
@@ -51,5 +51,6 @@
   "navigation_amended": "issue #3593 (navigation source 11fe12538; pre-navigation baseline 48fe66aa1): each generated continent and Reputation page replaces its DNSBL and pfB-DNS tab rows with one DNS row linking pfblockerng_dns.php, using the whitespace of the shipped source; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged, and the pre-move template is otherwise unchanged",
   "help_copy_amended": "issue #2918: generated continent and Reputation help text and markup are revised (apply timing, List Action definitions, Reputation lists, literal wrapping); continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged",
   "dns_general_nav_amended": "issue #3688: the generated DNS top tab opens pfblockerng_dns_general.php; continent_pages are refreshed",
-  "reputation_save_amended": "the generated Reputation page now catches a refused section value and shows it as an input error before write_config(); the pre-move template is otherwise unchanged"
+  "reputation_save_amended": "the generated Reputation page now catches a refused section value and shows it as an input error before write_config(); the pre-move template is otherwise unchanged",
+  "continent_crumb_amended": "issue #5217: the generated continent page passes its continent name HTML-encoded as the last breadcrumb label; continent_pages are refreshed, country_files and the Reputation hashes are unchanged"
 }

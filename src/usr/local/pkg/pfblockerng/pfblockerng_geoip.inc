@@ -614,7 +614,8 @@ if ($_POST) {
 	}
 }
 
-$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('IP'), gettext('GeoIP'), $continent_display);
+// genhtmltitle() prints crumb labels as HTML; the continent name is text from the Locations file.
+$pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('IP'), gettext('GeoIP'), htmlspecialchars($continent_display));
 $pglinks = array( '', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_ip.php',
 		'/pfblockerng/pfblockerng_category.php?type=geoip', '@self');
 $shortcut_section = 'pfblockerng';
