@@ -13,6 +13,8 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `837eee435`  core: answer the failures that Updates left open  (#5186) — an earlier head was reviewed; Leveret triaged
+- `d2b97cc44`  core: five settings checks that let faults through or named the wrong row  (#5187) — reviewed before a rebase that changed tests only
 - `8ffaee893`  core: pfB-DNS answers each client by its Group Policies  (#5150) — two quota notices, no review; Codex and Leveret triaged
 - `81bda36ed`  list scripts: reserve `<type>_pfB_` names for the scripts pfBlockerNG ships  (#5149) — not requested (quota notice); Codex and Leveret triaged
 - `8489994f3`  crowdsec: answer HAProxy from the saved decisions after a restart of Core  (#5188) — not requested (owner); Leveret triaged
