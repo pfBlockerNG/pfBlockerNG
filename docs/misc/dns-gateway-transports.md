@@ -255,7 +255,11 @@ quotes, backslash escapes kept), and a `..` in a relative path goes where the ke
 under `server:`. Known divergence: the gateway reads the config as Unbound's start does; on a reload inside its
 `chroot:`, Unbound strips the chroot from each `directory:` and starts from where the previous start or reload left it,
 so a relative `directory:`, or one under the chroot after another, can leave it elsewhere. pfSense writes one absolute
-`directory:` equal to the chroot, which is the same directory on a start and on a reload.
+`directory:` equal to the chroot, which is the same directory on a start and on a reload. Known limit (#5353): a
+`directory:` that is absent, or is not a directory, under a parent only root may search looks the same to Unbound's user
+as one that is there (its stat fails with a permission error), so after the change of user the walk enters it, the
+relative include after it fails to open, and the last good rules stay: later edits to that include are not applied. Only
+a hand-edited config reaches this; the one pfSense writes does not.
 Include-loading failures (a missing or unreadable include, a glob directory it cannot list, an include cycle, a brace
 pattern) are logged once and retried when a file or glob match changes (a chmod counts, and so does a glob directory
 that can be listed again). A glob whose directory is absent, is not a directory, is a symlink loop or has no match is an
