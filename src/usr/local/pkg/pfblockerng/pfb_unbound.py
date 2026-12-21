@@ -2707,17 +2707,18 @@ def idn_confusable_action(
     Gated by ``is_idn_domain`` (a non-xn-- query pays NOTHING -- no decode, no script
     work, returns ``(IDN_ACT_NONE, None)``). On an xn-- query it classifies the name
     PER-LABEL via the pure analyzer (``classify_idn`` never raises -- a malformed label
-    is FLAGGED, the resolver never crashes) and maps severity -> action exactly like the
+    is FLAGGED, the resolver never crashes). Each tier maps to an action exactly like the
     reference oracle's ``action(...)`` under the two sub-toggles:
 
       * MALICIOUS  -> block  when ``block_malicious`` (default-ON); alert when disabled.
       * SUSPICIOUS / FLAGGED -> alert by default; block when ``escalate_suspicious`` (opt-in).
       * LEGIT      -> none (resolve untouched -- single-script, Latin+CJK, Common-mix).
 
-    Each toggle governs its own tier, so a name takes the strongest action any of its
-    labels earns: with ``block_malicious`` off and ``escalate_suspicious`` on, a
-    Latin+Cyrillic/Greek label beside a SUSPICIOUS or FLAGGED one blocks, and the returned
-    verdict names that label (the Suspect feed is credited and the log shows that label).
+    A name takes the strongest action any of its labels earns. That is the action of its
+    most severe label in every setting but one: with ``block_malicious`` off and
+    ``escalate_suspicious`` on, a Latin+Cyrillic/Greek label beside a SUSPICIOUS or
+    FLAGGED one blocks, and the returned verdict names that label (the Suspect feed is
+    credited and the log shows that label).
     """
     if not is_idn_domain(q_name):
         return IDN_ACT_NONE, None
