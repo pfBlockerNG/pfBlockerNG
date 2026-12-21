@@ -1,10 +1,12 @@
 package main
 
 import (
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 )
@@ -14,6 +16,18 @@ func clientsListed(g *gateway) int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return len(g.clients)
+}
+
+// listedRaw reports whether every listed connection is a raw TCP connection, which stop() can close under g.mu.
+func listedRaw(g *gateway) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for conn := range g.clients {
+		if _, ok := conn.(*net.TCPConn); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // Nothing stop() runs before its bounded waits may be held up by a peer, so every connection whose close can wait for
@@ -38,6 +52,9 @@ func TestAnOpenDoHConnectionIsAmongTheConnectionsStopCutsAtTheTCPLevel(t *testin
 			}
 			if n := clientsListed(r.g); n != 1 {
 				t.Fatalf("%d connections are listed for stop() to cut at the TCP level, want the one open DoH connection: a stop would wait for its TLS close", n)
+			}
+			if !listedRaw(r.g) {
+				t.Fatal("the listed DoH connection is not the raw TCP connection: cutting it would take the lock stop() holds while it cuts")
 			}
 
 			c.http.CloseIdleConnections()
@@ -79,40 +96,118 @@ func TestADoHConnectionAcceptedWhileTheGatewayStopsHoldsNoSlot(t *testing.T) {
 }
 
 // stop() stays within its bounds only if nothing it runs before its two waits can be held up by a client. So by the
-// time it reaches those waits, an open DoH connection must be in the set it cuts at the TCP level, and that set must
-// hold the raw connection: cutting the counted wrapper would take g.mu, which stop() holds while it cuts, and the cut
-// would not return. A closer registered after DoH's runs after it and sees what it left behind.
+// time it reaches those waits, an open DoH connection must still be in the set it cuts at the TCP level: its closer
+// must not have ended the connection itself. A closer registered before DoH's holds g.mu, and one registered after it
+// reads the set and lets go, so a connection that closes on its own meanwhile cannot leave the set before it is read.
+// A DoH closer that ends the connection itself waits for g.mu to do so: the lock is then let go after half the
+// watchdog, so that closer finishes and the test fails on what it left.
 func TestWhenStopReachesItsWaitsAnOpenDoHConnectionIsOneItCanCut(t *testing.T) {
 	r := newRig(t, rigConfig{acl: aclMixed})
 	r.autoAnswer(echoAnswer)
 	m := newTLSMaterial(t)
+	var letGo sync.Once
+	read := make(chan struct{})
+	r.g.closeOnStop(func() {
+		r.g.mu.Lock()
+		go func() {
+			select {
+			case <-read:
+			case <-time.After(watchdog / 2):
+				letGo.Do(r.g.mu.Unlock)
+			}
+		}()
+	})
 	addr := r.serveDoH(m)
 	c := newDoHClient(t, addr, m, dohOptions{source: clientAllowed})
 	if resp, _ := c.do(c.get(dnsParam(buildQuery(t, 0, "cut.example.", true)))); resp.StatusCode != http.StatusOK {
 		t.Fatalf("the query was answered %d, want %d: the connection is not serving", resp.StatusCode, http.StatusOK)
 	}
-
-	var (
-		listed int
-		raw    bool
-	)
+	listed := -1
 	r.g.closeOnStop(func() {
-		r.g.mu.Lock()
-		defer r.g.mu.Unlock()
-		listed = len(r.g.clients)
-		for conn := range r.g.clients {
-			_, raw = conn.(*net.TCPConn)
-		}
+		letGo.Do(func() {
+			listed = len(r.g.clients)
+			r.g.mu.Unlock()
+		})
+		close(read)
 	})
 
 	done := make(chan struct{})
 	go func() { r.g.stop(); close(done) }()
 	waitClosed(t, done, "stop to return")
 
+	if listed == -1 {
+		t.Fatal("DoH's closer ended the connection itself before stop() reached its waits")
+	}
 	if listed != 1 {
-		t.Fatalf("stop() reached its waits with %d connections to cut, want the one open DoH connection: its closer ended the connection itself, where a client can hold the TLS close up", listed)
+		t.Fatalf("stop() reached its waits with %d connections to cut, want the one open DoH connection: its closer ended the connection itself", listed)
 	}
-	if !raw {
-		t.Fatal("the listed DoH connection is not the raw TCP connection: cutting it would take the lock stop() holds while it cuts")
+}
+
+// getOverRawDoH sends one GET over c and reads its answer, leaving the connection open.
+func getOverRawDoH(t *testing.T, c *tls.Conn, name string) {
+	t.Helper()
+	req := "GET " + dnsParam(buildQuery(t, 0, name, true)) + " HTTP/1.1\r\nHost: localhost\r\n\r\n"
+	if _, err := c.Write([]byte(req)); err != nil {
+		t.Fatal(err)
 	}
+	resp, _, err := readHTTPResponse(t, c)
+	if err != nil {
+		t.Fatalf("no answer to the query: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("the query was answered %d, want %d: the connection is not serving", resp.StatusCode, http.StatusOK)
+	}
+}
+
+// readsTheEnd fails the test unless the client reads the end of the stream: the server closed the connection.
+func readsTheEnd(t *testing.T, c *tls.Conn, after string) {
+	t.Helper()
+	_ = c.SetReadDeadline(time.Now().Add(watchdog))
+	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("reading the open DoH connection %s gave %v, want %v: it was left open", after, err, io.EOF)
+	}
+}
+
+// A stop ends the DoH connections a client keeps open, before it returns: nothing it served is left to its idle limit.
+func TestAStopEndsAnOpenDoHConnectionBeforeItReturns(t *testing.T) {
+	r := newRig(t, rigConfig{acl: aclMixed})
+	r.autoAnswer(echoAnswer)
+	if r.g.tcpIdle <= watchdog {
+		t.Fatalf("the gateway's idle limit %v must outlast the wait for the close %v", r.g.tcpIdle, watchdog)
+	}
+	m := newTLSMaterial(t)
+	c := rawDoH(t, r.serveDoH(m), m, nil)
+	getOverRawDoH(t, c, "stopped.example.")
+
+	done := make(chan struct{})
+	go func() { r.g.stop(); close(done) }()
+	waitClosed(t, done, "stop to return")
+
+	if n := clientsListed(r.g); n != 0 {
+		t.Fatalf("stop() returned with %d DoH connections still open, want 0", n)
+	}
+	readsTheEnd(t, c, "after stop() returned")
+}
+
+// Removing a DoH listener ends the connections it accepted, not only the listener: they are not left to their idle limit.
+func TestRemovingADoHListenerEndsItsOpenConnections(t *testing.T) {
+	r := newRig(t, rigConfig{acl: aclMixed})
+	r.autoAnswer(echoAnswer)
+	if r.g.tcpIdle <= watchdog {
+		t.Fatalf("the gateway's idle limit %v must outlast the wait for the close %v", r.g.tcpIdle, watchdog)
+	}
+	m := newTLSMaterial(t)
+	ln, err := bindTCP("127.0.0.1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeNow := r.g.serveDoH(ln, m.certs.doh(), nil)
+	c := rawDoH(t, ln.Addr().(*net.TCPAddr).AddrPort(), m, nil)
+	getOverRawDoH(t, c, "removed.example.")
+
+	closeNow()
+	readsTheEnd(t, c, "after its listener was removed")
+	eventually(t, "the closed DoH connection to leave the list of connections stop() cuts", func() bool {
+		return clientsListed(r.g) == 0
+	})
 }
