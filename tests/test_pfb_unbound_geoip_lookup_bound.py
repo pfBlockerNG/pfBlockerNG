@@ -221,3 +221,88 @@ def test_a_closed_database_shows_unk(reply: Reply) -> None:
 
     assert reader.closed is True
     assert reply.iso("89.160.20.112") == "unk"
+
+
+# --- the format, as MaxMind writes it -----------------------------------------------------------------------------
+
+MAXMIND_TEST_DB = Path(__file__).resolve().parent / "smoke" / "fixtures" / "GeoLite2-Country.mmdb"
+
+
+def test_maxminds_test_database_gives_the_codes_the_maxminddb_module_gives(reply: Reply) -> None:
+    """MaxMind's own test database (28-bit records, IPv6 tree): the codes maxminddb 3.3.0 returns for it."""
+    reply.open(MAXMIND_TEST_DB.read_bytes())
+    want = {
+        "2.125.160.216": "GB",
+        "89.160.20.112": "SE",
+        "216.160.83.56": "US",
+        "202.196.224.1": "PH",
+        "2001:2e8::1": "JP",
+        "2a02:d7c0::1": "FR",
+        "1.1.1.1": "unk",
+    }
+
+    got = {addr: reply.iso(addr) for addr in want}
+
+    assert got == want, f"expected {want!r}, got {got!r}"
+
+
+@pytest.mark.parametrize("record_size", [24, 28, 32])
+def test_every_record_size_finds_its_networks(reply: Reply, record_size: int) -> None:
+    data = Data()
+    se, de = data.add(_record("SE")), data.add(_record("DE"))
+    # Pad the data so the records point past 2^24 and the 28-bit nibbles carry.
+    data.add_raw(bytes(1 << 24) if record_size > 24 else b"")
+    late = data.add(_record("FR"))
+    networks = {"89.160.0.0/16": se, "2a02:2000::/24": de}
+    if record_size > 24:
+        # 2/8 ends on a left record, 131/8 on a right one.
+        networks["2.0.0.0/8"] = networks["131.0.0.0/8"] = late
+    reply.open(database(data, networks, record_size=record_size))
+
+    got = tuple(reply.iso(addr) for addr in ("89.160.20.112", "2a02:2000::1", "2.1.1.1", "131.1.1.1"))
+
+    want = ("SE", "DE") + (("FR", "FR") if record_size > 24 else ("unk", "unk"))
+    assert got == want, f"expected {want!r}, got {got!r}"
+
+
+# --- what is read and what is stepped over ------------------------------------------------------------------------
+
+
+def test_a_value_behind_a_pointer_is_stepped_over_not_read(reply: Reply) -> None:
+    data = Data()
+    big = data.add(Pairs([(f"k{i}", i) for i in range(5000)]))
+    record = data.add(Pairs([("traits", Ptr(big)), ("country", {"iso_code": "SE"})]))
+    reply.open(database(data, {"89.160.0.0/16": record}))
+
+    assert reply.iso("89.160.20.112") == "SE"
+    assert reply.failures() == ""
+
+
+def test_the_first_of_a_repeated_continent_counts(reply: Reply) -> None:
+    data = Data()
+    record = data.add(Pairs([("continent", {"code": "AS"}), ("continent", {"code": "EU"})]))
+    reply.open(database(data, {"1.0.0.0/24": record}))
+
+    assert reply.iso("1.0.0.1") == "AS"
+
+
+def test_an_ipv6_answer_in_an_ipv4_only_database_is_unk_even_where_its_bits_lead_to_a_record(reply: Reply) -> None:
+    data = Data()
+    se = data.add(_record("SE"))
+    reply.open(database(data, {"89.160.0.0/16": se}, ip_version=4))
+
+    # 59a0:: starts with the bits of 89.160.
+    assert reply.iso("59a0::1") == "unk"
+
+
+def test_a_database_whose_metadata_is_cut_short_is_not_opened(tmp_path: Path) -> None:
+    whole = database(Data(), {}, ip_version=4)
+    marker = whole.rindex(b"\xab\xcd\xefMaxMind.com") + len(b"\xab\xcd\xefMaxMind.com")
+    # A map of three: node_count 1, record_size 24, and an ip_version whose two bytes end after the first one.
+    meta = bytes([(7 << 5) | 3]) + encode("node_count") + encode(1) + encode("record_size") + encode(24)
+    meta += encode("ip_version") + bytes([(5 << 5) | 2, 4])
+    path = tmp_path / "GeoLite2-Country.mmdb"
+    path.write_bytes(whole[:marker] + meta)
+
+    with pytest.raises(ValueError):
+        pfb_unbound.open_country_db(str(path))

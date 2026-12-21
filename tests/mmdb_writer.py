@@ -1,5 +1,5 @@
-"""A minimal MaxMind DB 2.0 writer for tests: 24-bit records, the data types the GeoIP lookups read, and maps
-written entry by entry so a key may repeat. The dev box has no MaxMind module."""
+"""A minimal MaxMind DB 2.0 writer for tests: 24-, 28- or 32-bit records, the data types the GeoIP lookups read,
+and maps written entry by entry so a key may repeat. The dev box has no MaxMind module."""
 
 from __future__ import annotations
 
@@ -71,8 +71,16 @@ class Data:
         return offset
 
 
-def database(data: Data, networks: dict[str, int], ip_version: int = 6) -> bytes:
-    """A 24-bit-record database whose networks point at offsets in ``data``."""
+def _node(left: int, right: int, record_size: int) -> bytes:
+    if record_size == 28:
+        nibbles = ((left >> 24) << 4) | (right >> 24)
+        return (left & 0xFFFFFF).to_bytes(3, "big") + bytes([nibbles]) + (right & 0xFFFFFF).to_bytes(3, "big")
+    width = record_size // 8
+    return left.to_bytes(width, "big") + right.to_bytes(width, "big")
+
+
+def database(data: Data, networks: dict[str, int], ip_version: int = 6, record_size: int = 24) -> bytes:
+    """A database of ``record_size``-bit records whose networks point at offsets in ``data``."""
     bits = 128 if ip_version == 6 else 32
     tree: list[list[Any]] = [[None, None]]
     for network, offset in networks.items():
@@ -97,11 +105,11 @@ def database(data: Data, networks: dict[str, int], ip_version: int = 6) -> bytes
             return count + 16 + entry[1]
         return int(entry)
 
-    search = b"".join(record(left).to_bytes(3, "big") + record(right).to_bytes(3, "big") for left, right in tree)
+    search = b"".join(_node(record(left), record(right), record_size) for left, right in tree)
     metadata = encode(
         {
             "node_count": count,
-            "record_size": 24,
+            "record_size": record_size,
             "ip_version": ip_version,
             "binary_format_major_version": 2,
             "binary_format_minor_version": 0,
