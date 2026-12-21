@@ -9,8 +9,8 @@ use PHPUnit\Framework\TestCase;
  * Issue #4365: the AWS region pre-scripts 3.3 and 4.0 shipped (ip_pre_AWS_EU.sh) are Starlark now, under the reserved name
  * (ip_pre_pfB_AWS_EU.star, #5137). Issue #5173 (owner, 2026-12-21): those 25 names are ours, so an install or upgrade points a
  * list that names one at its .star script and removes the shell file 4.0 left, even one the administrator edited, as it replaces
- * any file it ships. Any other name is the administrator's. The move needs no answer from Core, and it runs only at an install or
- * upgrade: a script of a retired name the administrator creates afterwards is theirs.
+ * any file it ships. Any other name is the administrator's. The move needs no answer from Core, and it runs at every install or
+ * upgrade and at no other time: not at boot, a resync or an HA receive.
  */
 #[CoversFunction('pfb_list_scripts_star_migrate')]
 #[CoversFunction('pfb_list_scripts_star_retire')]
