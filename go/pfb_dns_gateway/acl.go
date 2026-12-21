@@ -64,7 +64,7 @@ type ACL struct {
 	mu   sync.Mutex // serialises Refresh
 	snap atomic.Pointer[aclSnapshot]
 
-	onServed func() // called after every reload, with no lock of the ACL held
+	onServed func() // called after every reload that does not only stage rows, with no lock of the ACL held
 }
 
 // NewACL loads the config at path immediately; one Unbound could not load is logged and forwards everything.
@@ -76,12 +76,9 @@ func NewACL(path string, logf func(format string, args ...any)) *ACL {
 
 // Refresh reloads when any file or glob the rules came from changed (mtime, size, inode, mode, matches, whether a glob
 // could be listed) and reports whether it read them or put new rows in force. After the first good load, rows read
-// after a change are staged: they go into force on the next Refresh that finds every file and glob unchanged, and the
-// last good rules serve whole until then. pfSense saves a file in place (truncate, then write), so a reload that reads
-// it mid-write stages a cut copy, and the write itself changes the file before that copy can serve. A writer that
-// stalls for more than one tick still has its cut copy served. After every reload that does not only stage rows,
-// onServed runs with no lock of the ACL held: that is where open connections a new deny drops are hung up. The poll in
-// main calls this once a second.
+// after a change are staged and serve only once the next Refresh finds every file and glob unchanged, so a file
+// pfSense is rewriting in place is not served cut (#5182; docs/misc/dns-gateway-transports.md). onServed runs, with no
+// lock of the ACL held, after every reload that does not only stage rows; it hangs up connections a new deny drops.
 func (a *ACL) Refresh() (changed bool) {
 	a.mu.Lock()
 	prev := a.snap.Load()
