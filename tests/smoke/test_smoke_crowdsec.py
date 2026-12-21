@@ -116,6 +116,8 @@ PROGRAM = re.compile(r"\bpfb_crowdsec(\[\d+\])?: |\bpfb_crowdsec (\d+|-) \S+ ")
 # syslog can join two of the bouncer's messages on one line: read every match on a line. A table something removed is
 # missing; one the test emptied holds 0
 RESTORED = re.compile(r"(crowdsec_v[46]): restored \d+ values \(table was (?:missing|holding 0)\)")
+# A pull's info line for a table it filled: the reconcile's restore, or a full pull's replace (after a failed pull)
+REFILLED = re.compile(r"crowdsec_v[46]: (?:restored|replaced with the full set of) \d+ values")
 
 # The engine's decisions for the whole module: what the tables must hold whenever no test has added its own. Plus three
 # the bouncer must leave out: not a ban, not an ip or range scope, not an address.
@@ -744,7 +746,7 @@ def test_each_log_line_reaches_syslog_at_its_levels_severity(
     bouncer: SmokeVM, engine: StubLapi, by_severity: Callable[[], dict[str, list[str]]]
 ) -> None:
     """Given the bouncer on, and syslogd writing its lines to one file per severity,
-    When it logs info lines (a pull restoring the tables the test emptied) and error lines (pulls failing while the
+    When it logs info lines (a pull refilling the tables the test emptied) and error lines (pulls failing while the
       LAPI is unreachable),
     Then the info lines arrive at info and the error lines at err, the text unchanged, and no line arrives at a
       severity other than its level's."""
@@ -752,8 +754,8 @@ def test_each_log_line_reaches_syslog_at_its_levels_severity(
     _flush_tables(vm)
     _await(
         by_severity,
-        lambda got: any(RESTORED.search(line) for found in got.values() for line in found),
-        "a pull's restore line, at any severity",
+        lambda got: any(REFILLED.search(line) for found in got.values() for line in found),
+        "a pull's refill line, at any severity",
     )
     with engine.outage():
         lines = _await(
@@ -761,7 +763,7 @@ def test_each_log_line_reaches_syslog_at_its_levels_severity(
             lambda got: any(FAILED in line for found in got.values() for line in found),
             "a failed pull's error line, at any severity",
         )
-    assert any(RESTORED.search(line) for line in lines["info"]), f"the restore line at info: {lines}"
+    assert any(REFILLED.search(line) for line in lines["info"]), f"the refill line at info: {lines}"
     assert any(FAILED in line for line in lines["err"]), f"the failed pull's line at err: {lines}"
     for severity, level in (("debug", "debug"), ("info", "info"), ("warning", "warning"), ("err", "error")):
         assert all(f"level={level} msg=" in line for line in lines[severity]), f"{severity}: {lines[severity]}"
@@ -770,22 +772,22 @@ def test_each_log_line_reaches_syslog_at_its_levels_severity(
 
 def test_core_as_its_own_user_writes_the_system_log_the_status_page_shows(bouncer: SmokeVM, gui: WebUI) -> None:
     """Given the bouncer on, in a Core that runs as the unprivileged user _pfblockerng,
-    When it logs a line (a pull restoring the tables the test emptied),
+    When it logs a line (a pull refilling the tables the test emptied),
     Then that line is in the system log, written by that user's own pfb-core process, and the Status page shows it."""
     vm = bouncer
     mark = _log_mark(vm)
     _flush_tables(vm)
     lines = _await(
-        lambda: [line for line in _bouncer_log(vm, mark) if RESTORED.search(line)],
+        lambda: [line for line in _bouncer_log(vm, mark) if REFILLED.search(line)],
         lambda found: bool(found),
-        "the restore line in the system log",
+        "the refill line in the system log",
     )
     sender = re.search(r"\bpfb_crowdsec(?:\[| )(\d+)", lines[-1])
     assert sender is not None, f"the line names its process: {lines[-1]!r}"
     process = _sh(vm, f"ps -o user= -o comm= -p {sender.group(1)}").split()
     assert process == ["_pfblockerng", "pfb-core"], f"the line's process {sender.group(1)} is {process}"
     shown = _text_by_id(gui.get(STATUS_PAGE).text, "cs-log")
-    assert re.search(r"level=info msg=crowdsec_v[46]: restored ", shown), f"the Status page's log: {shown[-500:]!r}"
+    assert re.search(r"level=info msg=" + REFILLED.pattern, shown), f"the Status page's log: {shown[-500:]!r}"
 
 
 # --------------------------------------------------------------------------------------------------------------------
