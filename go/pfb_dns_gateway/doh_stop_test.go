@@ -53,6 +53,9 @@ func TestAnOpenDoHConnectionIsAmongTheConnectionsStopCutsAtTheTCPLevel(t *testin
 func TestADoHConnectionAcceptedWhileTheGatewayStopsHoldsNoSlot(t *testing.T) {
 	r := newRig(t, rigConfig{acl: aclMixed})
 	m := newTLSMaterial(t)
+	// An hour for the handshake and the request headers: the server's own limit must not be what ends this connection
+	// inside the test's wait, so only the close at accept can.
+	r.g.handshake = time.Hour
 	addr := r.serveDoH(m)
 	held := r.g.dohConns.n.Load()
 
@@ -72,5 +75,44 @@ func TestADoHConnectionAcceptedWhileTheGatewayStopsHoldsNoSlot(t *testing.T) {
 	}
 	if n, share := r.g.dohConns.n.Load(), dohHeld(r.g, clientAllowed); n != held || share != 0 {
 		t.Fatalf("the closed connection holds %d of the DoH slots (%d before it) and %d of its address's share, want %d and 0", n, held, share, held)
+	}
+}
+
+// stop() stays within its bounds only if nothing it runs before its two waits can be held up by a client. So by the
+// time it reaches those waits, an open DoH connection must be in the set it cuts at the TCP level, and that set must
+// hold the raw connection: cutting the counted wrapper would take g.mu, which stop() holds while it cuts, and the cut
+// would not return. A closer registered after DoH's runs after it and sees what it left behind.
+func TestWhenStopReachesItsWaitsAnOpenDoHConnectionIsOneItCanCut(t *testing.T) {
+	r := newRig(t, rigConfig{acl: aclMixed})
+	r.autoAnswer(echoAnswer)
+	m := newTLSMaterial(t)
+	addr := r.serveDoH(m)
+	c := newDoHClient(t, addr, m, dohOptions{source: clientAllowed})
+	if resp, _ := c.do(c.get(dnsParam(buildQuery(t, 0, "cut.example.", true)))); resp.StatusCode != http.StatusOK {
+		t.Fatalf("the query was answered %d, want %d: the connection is not serving", resp.StatusCode, http.StatusOK)
+	}
+
+	var (
+		listed int
+		raw    bool
+	)
+	r.g.closeOnStop(func() {
+		r.g.mu.Lock()
+		defer r.g.mu.Unlock()
+		listed = len(r.g.clients)
+		for conn := range r.g.clients {
+			_, raw = conn.(*net.TCPConn)
+		}
+	})
+
+	done := make(chan struct{})
+	go func() { r.g.stop(); close(done) }()
+	waitClosed(t, done, "stop to return")
+
+	if listed != 1 {
+		t.Fatalf("stop() reached its waits with %d connections to cut, want the one open DoH connection: its closer ended the connection itself, where a client can hold the TLS close up", listed)
+	}
+	if !raw {
+		t.Fatal("the listed DoH connection is not the raw TCP connection: cutting it would take the lock stop() holds while it cuts")
 	}
 }
