@@ -295,17 +295,57 @@ def test_an_ipv6_answer_in_an_ipv4_only_database_is_unk_even_where_its_bits_lead
     assert reply.iso("59a0::1") == "unk"
 
 
-def test_a_database_whose_metadata_is_cut_short_is_not_opened(tmp_path: Path) -> None:
+MARKER = b"\xab\xcd\xefMaxMind.com"
+
+
+def _with_metadata(tmp_path: Path, meta: bytes) -> str:
+    """A database with no networks whose metadata section is ``meta``, as written."""
     whole = database(Data(), {}, ip_version=4)
-    marker = whole.rindex(b"\xab\xcd\xefMaxMind.com") + len(b"\xab\xcd\xefMaxMind.com")
-    # A map of three: node_count 1, record_size 24, and an ip_version whose two bytes end after the first one.
-    meta = bytes([(7 << 5) | 3]) + encode("node_count") + encode(1) + encode("record_size") + encode(24)
-    meta += encode("ip_version") + bytes([(5 << 5) | 2, 4])
     path = tmp_path / "GeoLite2-Country.mmdb"
-    path.write_bytes(whole[:marker] + meta)
+    path.write_bytes(whole[: whole.rindex(MARKER) + len(MARKER)] + meta)
+    return str(path)
+
+
+def _counts(ip_version: bytes = bytes([(5 << 5) | 2, 0, 4])) -> bytes:
+    # major version 2, node_count 1, record_size 24, then ip_version (a two-byte uint16 by default).
+    return (
+        encode("binary_format_major_version")
+        + encode(2)
+        + encode("node_count")
+        + encode(1)
+        + encode("record_size")
+        + encode(24)
+        + encode("ip_version")
+        + ip_version
+    )
+
+
+def test_a_database_whose_metadata_is_cut_short_is_not_opened(tmp_path: Path) -> None:
+    whole = bytes([(7 << 5) | 4]) + _counts()
+    pfb_unbound.open_country_db(_with_metadata(tmp_path, whole)).close()
 
     with pytest.raises(ValueError):
-        pfb_unbound.open_country_db(str(path))
+        pfb_unbound.open_country_db(_with_metadata(tmp_path, whole[:-1]))
+
+
+def test_metadata_whose_last_value_runs_past_the_file_is_not_opened(tmp_path: Path) -> None:
+    """The counts are all there; a later value declares 10 bytes and has 3."""
+    whole = bytes([(7 << 5) | 5]) + _counts() + encode("database_type") + encode("GeoLite2-X")
+    pfb_unbound.open_country_db(_with_metadata(tmp_path, whole)).close()
+
+    with pytest.raises(ValueError):
+        pfb_unbound.open_country_db(_with_metadata(tmp_path, whole[:-7]))
+
+
+def test_a_record_whose_last_value_runs_past_the_data_is_unk_with_a_failure_row(reply: Reply) -> None:
+    """The last value of the record declares a two-byte string and has one byte before the metadata."""
+    data = Data()
+    record = data.add_raw(bytes([(7 << 5) | 1]) + encode("traits") + bytes([(2 << 5) | 2]) + b"X")
+    reply.open(database(data, {"89.160.0.0/16": record}))
+
+    assert reply.iso("89.160.20.112") == "unk"
+    err = reply.failures()
+    assert "MaxMind Reader failed" in err, f"expected a failure row, got {err!r}"
 
 
 def test_a_continent_before_the_country_is_only_stepped_over(reply: Reply, monkeypatch: pytest.MonkeyPatch) -> None:
