@@ -10,9 +10,23 @@ from typing import Any
 
 @dataclass(frozen=True)
 class Ptr:
-    """A pointer to an offset in the data section."""
+    """A pointer to an offset in the data section, in its smallest form unless ``size`` (1-4 bytes) is given."""
 
     offset: int
+    size: int = 0
+
+
+_POINTER_BASES = (0, 2048, 526336, 0)
+
+
+def _pointer(ptr: Ptr) -> bytes:
+    size = ptr.size or next(n for n in (1, 2, 3, 4) if n == 4 or ptr.offset - _POINTER_BASES[n - 1] < 1 << (8 * n + 3))
+    value = ptr.offset - _POINTER_BASES[size - 1]
+    if size == 4:
+        return bytes([(1 << 5) | (3 << 3)]) + value.to_bytes(4, "big")
+    return bytes([(1 << 5) | ((size - 1) << 3) | (value >> (8 * size))]) + (value & ((1 << (8 * size)) - 1)).to_bytes(
+        size, "big"
+    )
 
 
 class Pairs(list[tuple[str, Any]]):
@@ -35,8 +49,7 @@ def _ctrl(kind: int, size: int) -> bytes:
 
 def encode(value: Any) -> bytes:
     if isinstance(value, Ptr):
-        # A 4-byte pointer (size bits 3), plain offset.
-        return bytes([(1 << 5) | (3 << 3)]) + value.offset.to_bytes(4, "big")
+        return _pointer(value)
     if isinstance(value, str):
         raw = value.encode("utf-8")
         return _ctrl(2, len(raw)) + raw
@@ -79,7 +92,9 @@ def _node(left: int, right: int, record_size: int) -> bytes:
     return left.to_bytes(width, "big") + right.to_bytes(width, "big")
 
 
-def database(data: Data, networks: dict[str, int], ip_version: int = 6, record_size: int = 24) -> bytes:
+def database(
+    data: Data, networks: dict[str, int], ip_version: int = 6, record_size: int = 24, major_version: int = 2
+) -> bytes:
     """A database of ``record_size``-bit records whose networks point at offsets in ``data``."""
     bits = 128 if ip_version == 6 else 32
     tree: list[list[Any]] = [[None, None]]
@@ -111,7 +126,7 @@ def database(data: Data, networks: dict[str, int], ip_version: int = 6, record_s
             "node_count": count,
             "record_size": record_size,
             "ip_version": ip_version,
-            "binary_format_major_version": 2,
+            "binary_format_major_version": major_version,
             "binary_format_minor_version": 0,
             "build_epoch": 1_766_000_000,
             "database_type": "GeoLite2-Country",

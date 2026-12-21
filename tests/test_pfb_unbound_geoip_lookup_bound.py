@@ -323,3 +323,32 @@ def test_a_continent_before_the_country_is_only_stepped_over(reply: Reply, monke
 
     assert got == ("SE", "DE"), f"expected (SE, DE), got {got!r}"
     assert reply.failures() == "", "neither record fails"
+
+
+def test_a_database_of_another_major_format_version_is_not_opened(tmp_path: Path) -> None:
+    data = Data()
+    se = data.add(_record("SE"))
+    path = tmp_path / "GeoLite2-Country.mmdb"
+    path.write_bytes(database(data, {"89.160.0.0/16": se}, major_version=2))
+    pfb_unbound.open_country_db(str(path)).close()
+    path.write_bytes(database(data, {"89.160.0.0/16": se}, major_version=3))
+
+    with pytest.raises(ValueError):
+        pfb_unbound.open_country_db(str(path))
+
+
+def test_a_code_is_read_through_each_pointer_size(reply: Reply) -> None:
+    """1-, 2-, 3- and 4-byte pointers: their offsets start at 0, 2048 and 526336, then plain."""
+    data = Data()
+    se = data.add("SE")
+    data.add_raw(bytes(2048))
+    de = data.add("DE")
+    data.add_raw(bytes(526336))
+    fr = data.add("FR")
+    targets = ((se, 1), (de, 2), (fr, 3), (se, 4))
+    records = [data.add({"country": {"iso_code": Ptr(offset, size)}}) for offset, size in targets]
+    reply.open(database(data, {f"1.0.{i}.0/24": record for i, record in enumerate(records)}))
+
+    got = tuple(reply.iso(f"1.0.{i}.1") for i in range(len(records)))
+
+    assert got == ("SE", "DE", "FR", "SE"), f"expected (SE, DE, FR, SE), got {got!r}"
