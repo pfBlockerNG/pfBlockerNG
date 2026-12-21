@@ -46,15 +46,17 @@ type Document struct {
 
 // Aliases are the platform's address aliases that a User Group may point at (#1621), by name: each one's current members, whether
 // or not a stored User Group names it: the policies served are those of the last Update. Absent: the platform has no aliases.
+// Loaded with an empty map: none exists yet; with none (nil): which ones exist is not known.
 type Aliases struct {
 	Section
-	Aliases map[string][]netip.Prefix `json:"aliases,omitempty"`
+	Aliases map[string][]netip.Prefix `json:"aliases,omitzero"`
 }
 
-// Schedules are the Schedules a Group Policy may point at (#1621), by name. Absent: the platform has no Schedules.
+// Schedules are the Schedules a Group Policy may point at (#1621), by name. Absent: the platform has no Schedules. An empty
+// map and none are as in Aliases.
 type Schedules struct {
 	Section
-	Schedules map[string][]ScheduleRange `json:"schedules,omitempty"`
+	Schedules map[string][]ScheduleRange `json:"schedules,omitzero"`
 }
 
 // ScheduleRange is one time range of a Schedule, as pfSense stores it: comma-separated months (1 to 12), days of the month

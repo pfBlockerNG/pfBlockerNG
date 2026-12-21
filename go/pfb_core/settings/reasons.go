@@ -23,6 +23,7 @@ var (
 	duplicateKey           = reason.New("duplicate_key", "repeats an earlier item's")
 	duplicateDomain        = reason.New("duplicate_domain", "names the domain of an earlier item")
 	duplicateHeader        = reason.New("duplicate_header", "repeats a header of another group: it names one file of the type")
+	customListHeader       = reason.New("custom_list_header", "is the header of the own entries of the group %q: it names one file of the type", "group")
 	invalidDomain          = reason.New("invalid_domain", "must be a domain: labels of at most 63 characters joined by dots, none empty")
 	invalidNoAaaaDomain    = reason.New("invalid_no_aaaa_domain", "must be a domain the DNSBL page accepts: letters, digits, _ and -, in labels of at most 63 characters joined by dots, none empty")
 	invalidAddressOrCIDR   = reason.New("invalid_address_or_cidr", "must be an IP address or a CIDR")

@@ -55,6 +55,9 @@ type Field struct {
 	Check             func(item map[string]any) []FieldError `json:"-"`
 	CheckList         func(list []any) []FieldError          `json:"-"` // field names relative to the list: "[i].…"
 	Admit             func(item map[string]any) []FieldError `json:"-"`
+	// Added refuses an item a change adds to a list, as Admit does, and in a dry run too: no page's dry run sends such a list. It gets the
+	// list's current items, for an item that says what one of them says under another key.
+	Added func(item map[string]any, current []any) []FieldError `json:"-"`
 }
 
 // Projection is a group of fields read and versioned together, published as the resource settings/<ID>. A ReadOnly projection
@@ -92,7 +95,12 @@ type Schema struct {
 // credentials: the credential sets feeds name (tests/core/fixtures/settings_credentials_parity.json).
 // policy/clients: who is who, and which DNS policies apply to whom (tests/core/fixtures/settings_policy_clients_parity.json).
 func Production() Schema {
-	return Schema{Version: 1, Check: checkPolicies, Projections: []Projection{dnsProjection(), feeds("ipv4"), feeds("ipv6"), feeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection(), crowdSecProjection(), eventsProjection(), spoaProjection(), credentialsProjection(), policyClientsProjection()}}
+	return Schema{Version: 1, Check: checkChange, Projections: []Projection{dnsProjection(), feeds("ipv4"), feeds("ipv6"), feeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection(), crowdSecProjection(), eventsProjection(), spoaProjection(), credentialsProjection(), policyClientsProjection()}}
+}
+
+// checkChange is the schema's check of a change: the feed headers, the Regex Lists, and the Group Policies against the other projections.
+func checkChange(before, after map[string]map[string]any) []FieldError {
+	return slices.Concat(checkCustomHeaders(before, after), checkRegexes(before, after), checkGroupReferences(before, after)) // in schema order
 }
 
 func dnsProjection() Projection {
@@ -281,6 +289,41 @@ func uniqueHeaders(groups []any) []FieldError {
 		}
 	}
 	return errs
+}
+
+// checkCustomHeaders refuses a change after which a feed has the header of a group's own entries, "<group>_custom", beside them: both would
+// be one file of the type. A pair that was there before, the feed in the same group and the entries the same group's, is no reason to refuse.
+func checkCustomHeaders(before, after map[string]map[string]any) []FieldError {
+	type pair struct{ feedGroup, header, owner string }
+	var errs []FieldError
+	for _, kind := range []string{"feeds/ipv4", "feeds/ipv6", "feeds/dnsbl"} {
+		had, owners := map[pair]bool{}, customHeaders(before[kind])
+		for _, g := range items(before[kind], "groups") {
+			for _, header := range texts(g, "feeds", "header") {
+				had[pair{g["name"].(string), header, owners[header]}] = true
+			}
+		}
+		owners = customHeaders(after[kind])
+		for i, g := range items(after[kind], "groups") {
+			for j, header := range texts(g, "feeds", "header") {
+				if owner := owners[header]; owner != "" && !had[pair{g["name"].(string), header, owner}] {
+					errs = append(errs, at(fmt.Sprintf("%s.groups[%d].feeds[%d].header", kind, i, j), customListHeader.With(owner)))
+				}
+			}
+		}
+	}
+	return errs
+}
+
+// customHeaders are the headers of the groups' own entries, "<group>_custom", each with its group's name.
+func customHeaders(feeds map[string]any) map[string]string {
+	headers := map[string]string{}
+	for _, g := range items(feeds, "groups") {
+		if name := g["name"].(string); g["customList"] != "" {
+			headers[name+"_custom"] = name
+		}
+	}
+	return headers
 }
 
 // admitIPGroup refuses an IP group a write adds under a name whose alias pfB_<name>_v4/_v6 pfBlockerNG builds itself, DNSBL-IP's

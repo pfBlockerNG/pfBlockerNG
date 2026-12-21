@@ -378,6 +378,22 @@ func TestASaveThatAddsAMissingReferenceIsRefused(t *testing.T) {
 	}
 }
 
+// Scenario (#5179): a platform that says it has no alias and no Schedule at all refuses a save that adds a reference to one; a platform that
+// gives neither list cannot be checked against, and refuses none.
+func TestASaveThatPointsAtNothingOfAnEmptyPlatformIsRefused(t *testing.T) {
+	aliasAlone := strings.Replace(clientPolicies, `"schedule":"Work"`, `"schedule":""`, 1)
+	scheduleAlone := strings.Replace(clientPolicies, `{"alias":"Consoles"}`, "", 1)
+	empty := newClientsRig(t, loadedAliases(map[string][]netip.Prefix{}), loadedSchedules(noSchedules))
+	for field, change := range map[string]string{"policy/clients.userGroups[0].aliases[0].alias": aliasAlone, "policy/clients.policies[0].schedule": scheduleAlone} {
+		if err := empty.save(change); err == nil || !strings.Contains(err.Error(), field) {
+			t.Errorf("save = %v, want %s refused", err, field)
+		}
+	}
+	if err := newClientsRig(t, loadedAliases(nil), loadedSchedules(nil)).save(clientPolicies); err != nil {
+		t.Errorf("a save on a platform that gives no lists = %v, want it taken", err)
+	}
+}
+
 // Scenario (#1621, #4986): in crash-loop safe mode no bouncer answers FilterReloaded, and the time zone is still read again.
 func TestAFilterReloadHasTheZoneReadAgainWithoutTheBouncer(t *testing.T) {
 	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))

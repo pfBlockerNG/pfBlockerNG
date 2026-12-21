@@ -249,3 +249,73 @@ func TestCheckSettingsHoldsAGroupPolicyToASavesRules(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#5179): the check leaves a name out that a load cannot clean, and the field errors of the rows after it still name the place
+// each has in the document that was given, whether the row itself, a list in it or the whole list is at fault.
+func TestAFieldErrorNamesTheRowOfTheDocumentBesideOnesLeftOut(t *testing.T) {
+	const gone, good = `{"name":"!!!"}`, `{"name":"a","feeds":[{"header":"h","url":"https://a.example/l"}]}`
+	groups := func(rows ...string) string { return `{"feeds/ipv4":{"groups":[` + strings.Join(rows, ",") + `]}}` }
+	for _, tc := range []struct {
+		name, doc string
+		want      []string
+	}{
+		{"none left out", groups(good, `{"name":"b","bindAddress":"x"}`), []string{"groups[1].bindAddress"}},
+		{"one before", groups(gone, good, `{"name":"b","bindAddress":"x"}`), []string{"groups[2].bindAddress"}},
+		{"one after", groups(`{"name":"b","bindAddress":"x"}`, gone), []string{"groups[0].bindAddress"}},
+		{"several, around several", groups(gone, `{"name":"b","bindAddress":"x"}`, `{"name":"???"}`, `{"name":"-"}`, good, `{"name":"c","bindAddress":"x"}`),
+			[]string{"groups[1].bindAddress", "groups[5].bindAddress"}},
+		{"in a list of a row after one", groups(gone, `{"name":"b","feeds":[{"header":"!!!"},{"header":"i","state":"disabled"},{"header":"j"}]}`),
+			[]string{"groups[1].feeds[2].url"}},
+		{"in the list of another row", groups(`{"name":"b","feeds":[{"header":"!!!"}]}`, `{"name":"c","feeds":[{"header":"j"}]}`), []string{"groups[1].feeds[0].url"}},
+		{"a whole list's rule", groups(good, gone, `{"name":"b","feeds":[{"header":"!!!"},{"header":"h","url":"https://b.example/l"}]}`),
+			[]string{"groups[2].feeds[1].header"}},
+	} {
+		for how, args := range map[string]func() (int, string, string){
+			"as a load":               func() (int, string, string) { return runCheckSettings(t, []string{"--check-settings"}, tc.doc) },
+			"over the names in force": func() (int, string, string) { return checkAgainst(t, heldNames, tc.doc) },
+		} {
+			code, stdout, stderr := args()
+			if code != 1 {
+				t.Fatalf("%s, %s: exit %d, stdout %q, stderr %q; want 1", tc.name, how, code, stdout, stderr)
+			}
+			var got []string
+			for _, f := range report(t, stdout).FieldErrors {
+				got = append(got, strings.TrimPrefix(f.Field, "feeds/ipv4."))
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("%s, %s: the fields at fault are %q, want %q", tc.name, how, got, tc.want)
+			}
+		}
+	}
+}
+
+// So does the error of a rule that a change is held to across its groups (#5179).
+func TestTheErrorOfAChangeNamesTheRowOfTheDocumentBesideOnesLeftOut(t *testing.T) {
+	code, stdout, stderr := checkAgainst(t, heldNames,
+		`{"feeds/ipv4":{"groups":[{"name":"!!!"},{"name":"a","customList":"192.0.2.1","feeds":[{"header":"a_custom","url":"https://a.example/l"}]}]}}`)
+	if code != 1 {
+		t.Fatalf("exit %d, stdout %q, stderr %q; want 1", code, stdout, stderr)
+	}
+	if errs := report(t, stdout).FieldErrors; len(errs) != 1 || errs[0].Field != "feeds/ipv4.groups[1].feeds[0].header" {
+		t.Errorf("field errors %v, want one, at feeds/ipv4.groups[1].feeds[0].header", errs)
+	}
+}
+
+// heldNames are settings in force that hold each name TestAFieldErrorNamesTheRowOfTheDocumentBesideOnesLeftOut has left out, in the same group.
+const heldNames = `{"feeds/ipv4":{"groups":[{"name":"!!!"},{"name":"???"},{"name":"-"},{"name":"b","feeds":[{"header":"!!!","state":"disabled"}]}]}}`
+
+// Scenario (#5179): the faults a change makes across projections come in the order of the projections, as every other field error does.
+func TestTheFaultsOfAChangeComeInTheOrderOfTheProjections(t *testing.T) {
+	code, stdout, stderr := checkAgainst(t, `{}`, `{"dns":{"regexCap":true},"policy/dnsbl":{"regexList":[{"pattern":"`+strings.Repeat("a", 201)+
+		`"}]},"policy/clients":{"policyOnlyGroups":[{"group":"Gone"}]},"feeds/dnsbl":{"groups":[{"name":"A","customList":"a.example","feeds":[{"header":"A_custom","url":"https://a.example/l"}]}]}}`)
+	if code != 1 {
+		t.Fatalf("exit %d, stdout %q, stderr %q; want 1", code, stdout, stderr)
+	}
+	var got []string
+	for _, f := range report(t, stdout).FieldErrors {
+		got = append(got, f.Field)
+	}
+	if want := []string{"feeds/dnsbl.groups[0].feeds[0].header", "policy/dnsbl.regexList[0].pattern", "policy/clients.policyOnlyGroups[0].group"}; !slices.Equal(got, want) {
+		t.Errorf("field errors %q, want %q", got, want)
+	}
+}

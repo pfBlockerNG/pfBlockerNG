@@ -261,3 +261,15 @@ func TestOpenDropsTheRetiredDnsblLenient(t *testing.T) {
 		t.Errorf("ingest read as %s, want no dnsblLenient and the default dnsblParseMode ports", jsonOf(t, ingest))
 	}
 }
+
+// Scenario (#5179): a field a client names is named back as it was given, also when it looks like a list's row and the load left a row of
+// that list out.
+func TestAnUnknownFieldIsNamedAsItWasGiven(t *testing.T) {
+	for _, name := range []string{"groups[0]", "x[+1]", "y[007]"} {
+		document := changes(t, `{"feeds/ipv4": {"groups": [{"name": "!!!"}, {"name": "a"}], "`+name+`": 1}}`)
+		errs, _, _ := Check(Production(), document, nil)
+		if len(errs) != 1 || errs[0].Field != "feeds/ipv4."+name || errs[0].Code != "unknown_field" {
+			t.Errorf("%s: the load answers %v, want feeds/ipv4.%s unknown", name, errs, name)
+		}
+	}
+}

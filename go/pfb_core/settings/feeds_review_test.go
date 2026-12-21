@@ -2,6 +2,7 @@ package settings
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -76,4 +77,63 @@ func TestAScriptNameIsAPlainFileName(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Scenario (#5179): a group's own entries are the feed "<group>_custom" of its type, so no change gives a feed that header beside them,
+// whichever of the two it adds. A pair stored before still loads and stands in no save's way.
+func TestNoFeedTakesTheHeaderOfAGroupsOwnEntries(t *testing.T) {
+	group := func(name, custom, header string) string {
+		return fmt.Sprintf(`{"name": %q, "customList": %q, "feeds": [{"header": %q, "url": "https://a.example/l"}]}`, name, custom, header)
+	}
+	groups := func(kind string, list ...string) string {
+		return `{"feeds/` + kind + `": {"groups": [` + strings.Join(list, ", ") + `]}}`
+	}
+	const own = "192.0.2.1"
+	for _, c := range []struct{ why, stored, change, field, group string }{
+		{"the group's own feed", `{}`, groups("ipv4", group("A", own, "A_custom")), "feeds/ipv4.groups[0].feeds[0].header", "A"},
+		{"a feed of a group before", `{}`, groups("ipv6", group("B", "", "A_custom"), group("A", own, "x")), "feeds/ipv6.groups[0].feeds[0].header", "A"},
+		{"a feed of a group after", `{}`, groups("dnsbl", group("A", own, "x"), group("B", "", "A_custom")), "feeds/dnsbl.groups[1].feeds[0].header", "A"},
+		{"a group without own entries", `{}`, groups("ipv4", group("A", "", "A_custom")), "", ""},
+		{"another name", `{}`, groups("ipv4", group("A", own, "a_custom")), "", ""},
+		{"another type's group", `{}`, strings.TrimSuffix(groups("ipv4", group("A", own, "x")), "}") + "," + groups("ipv6", group("B", "", "A_custom"))[1:], "", ""},
+		{"own entries added beside the feed", groups("ipv4", group("A", "", "A_custom")), groups("ipv4", group("A", own, "A_custom")),
+			"feeds/ipv4.groups[0].feeds[0].header", "A"},
+		{"a stored pair, with another edit", groups("ipv4", group("A", own, "A_custom")), groups("ipv4", group("A", own+"\n192.0.2.2", "A_custom"), group("B", own, "y")), "", ""},
+		{"a stored pair, and another projection", groups("ipv4", group("A", own, "A_custom")), `{"dns": {"replyLogging": false}}`, "", ""},
+		{"a stored pair's header under another group's own entries", groups("ipv4", group("A", own, "A_custom"), group("B", own, "y")),
+			groups("ipv4", group("C", own, "A_custom"), group("A", own, "y")), "feeds/ipv4.groups[0].feeds[0].header", "A"},
+		{"a new pair beside a stored one", groups("ipv4", group("A", own, "A_custom")), groups("ipv4", group("A", own, "A_custom"), group("B", own, "B_custom")),
+			"feeds/ipv4.groups[1].feeds[0].header", "B"},
+	} {
+		dir := t.TempDir()
+		st := open(t, dir)
+		if _, err := st.Initialize(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+		stored, errs := readStored(t, c.stored)
+		if errs != nil {
+			t.Fatalf("%s: a load refuses the stored settings: %v", c.why, errs)
+		}
+		st.values = stored
+		dry := st.Validate(changes(t, c.change))
+		_, saved := st.Save(t.Context(), 1, changes(t, c.change))
+		for how, err := range map[string]error{"dry run": dry, "save": saved} {
+			var invalid *ValidationError
+			switch {
+			case c.field == "" && err != nil:
+				t.Errorf("%s: the %s answers %v, want it taken", c.why, how, err)
+			case c.field == "":
+			case !errors.As(err, &invalid) || len(invalid.Fields) != 1 || invalid.Fields[0].Field != c.field ||
+				invalid.Fields[0].Code != "custom_list_header" || invalid.Fields[0].Params["group"] != c.group:
+				t.Errorf("%s: the %s answers %v, want %s refused for the group %s", c.why, how, err, c.field, c.group)
+			}
+		}
+	}
+}
+
+// readStored is what a load makes of document.
+func readStored(t *testing.T, document string) (map[string]map[string]any, []FieldError) {
+	t.Helper()
+	errs, _, values := Check(Production(), changes(t, document), nil)
+	return values, errs
 }

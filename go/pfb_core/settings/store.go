@@ -12,6 +12,8 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/reason"
@@ -141,6 +143,43 @@ type read struct {
 	faults  []*reason.Reason
 	errs    []FieldError
 	unknown []string
+	left    leftOut
+}
+
+// leftOut is where a load left rows out of each list, by the list's path: the places, ascending, in the document it was given.
+type leftOut map[string][]int
+
+// index is the place in the document of the row at i of the list it read.
+func (l leftOut) index(list string, i int) int {
+	for _, gone := range l[list] {
+		if gone <= i {
+			i++
+		}
+	}
+	return i
+}
+
+// under is under(prefix, errs), each field, a path Core's own checks made from the lists read, naming the rows of the document.
+func (l leftOut) under(prefix string, errs []FieldError) []FieldError {
+	errs = under(prefix, errs)
+	if len(l) == 0 {
+		return errs
+	}
+	for i, e := range errs {
+		path, rest := prefix, strings.TrimPrefix(e.Field, prefix)
+		for {
+			list, after, _ := strings.Cut(rest, "[")
+			index, more, ok := strings.Cut(after, "]")
+			n, err := strconv.Atoi(index)
+			if !ok || err != nil {
+				break
+			}
+			path += list
+			path, rest = fmt.Sprintf("%s[%d]", path, l.index(path, n)), more
+		}
+		errs[i].Field = path + rest
+	}
+	return errs
 }
 
 // readDocument reads projections, a backend's whole document, under schema: a projection or field it does not hold is its
@@ -149,20 +188,21 @@ type read struct {
 // where stored, the document in force, holds it in the same place. A load gives projections themselves as stored, and no
 // inForce: it adds no item, so no list item is held to its Admit. With inForce, what a load makes of stored, an added one is.
 func readDocument(schema Schema, projections, stored map[string]map[string]json.RawMessage, inForce map[string]map[string]any) read {
-	r := read{values: make(map[string]map[string]any, len(schema.Projections)), renamed: Renamed{}}
+	r := read{values: make(map[string]map[string]any, len(schema.Projections)), renamed: Renamed{}, left: leftOut{}}
 	for _, p := range schema.Projections {
 		z := newSanitizer(p, projections[p.ID])
 		base := defaults(p)
 		if inForce != nil {
 			base = inForce[p.ID]
 		}
-		v, errs := applyAs(p, base, upgraded(p, projections[p.ID], stored[p.ID], z), p.ID, inForce != nil, true)
+		v, errs := applyAs(p, base, upgraded(p, projections[p.ID], stored[p.ID], z), p.ID, inForce != nil, true, z.left)
 		r.errs = append(r.errs, errs...)
 		r.values[p.ID] = v
 		if len(z.renamed) > 0 {
 			r.renamed[p.ID] = z.renamed
 		}
 		r.faults = append(r.faults, z.faults...)
+		maps.Copy(r.left, z.left)
 	}
 	for _, id := range slices.Sorted(maps.Keys(projections)) {
 		if _, ok := r.values[id]; !ok {
@@ -188,7 +228,7 @@ func Check(schema Schema, projections, current map[string]map[string]json.RawMes
 		r.errs = append(r.errs, at(id, unknownProjection.With()))
 	}
 	if current != nil && r.errs == nil && schema.Check != nil {
-		r.errs = schema.Check(inForce, r.values)
+		r.errs = r.left.under("", schema.Check(inForce, r.values))
 	}
 	return r.errs, r.faults, r.values
 }
@@ -208,17 +248,18 @@ func renamesAny(r Renamed) bool {
 }
 
 // sanitizer is a load's sanitising of one projection (Field.Sanitize): what it renamed (field → stored → clean, "" for a
-// stored value it left out), the values of each field already held, and why it left each value out.
+// stored value it left out), the values of each field already held, why it left each value out, and which rows of each list went with one.
 type sanitizer struct {
 	projection string
 	renamed    map[string]map[string]string
 	taken      map[string]map[string]bool
 	faults     []*reason.Reason
+	left       leftOut
 }
 
 // newSanitizer holds every stored value that needs no sanitising: a value stripped to one of them is another's.
 func newSanitizer(p Projection, given map[string]json.RawMessage) *sanitizer {
-	z := &sanitizer{projection: p.ID, renamed: map[string]map[string]string{}, taken: map[string]map[string]bool{}}
+	z := &sanitizer{projection: p.ID, renamed: map[string]map[string]string{}, taken: map[string]map[string]bool{}, left: leftOut{}}
 	for _, f := range p.Fields {
 		if raw, ok := given[f.Name]; ok {
 			z.hold(f, raw)
@@ -302,7 +343,7 @@ func upgraded(p Projection, given, stored map[string]json.RawMessage, z *sanitiz
 	}
 	for _, f := range p.Fields {
 		if raw, ok := out[f.Name]; ok {
-			out[f.Name] = upgradedValue(f, raw, stored[f.Name], z)
+			out[f.Name] = upgradedValue(f, p.ID+"."+f.Name, raw, stored[f.Name], z)
 		}
 	}
 	return out
@@ -314,7 +355,8 @@ func holds[T comparable](stored json.RawMessage, v T) bool {
 	return json.Unmarshal(stored, &s) == nil && s != nil && *s == v
 }
 
-func upgradedValue(f Field, raw, stored json.RawMessage, z *sanitizer) json.RawMessage {
+// upgradedValue is upgraded for the value of f, which path names.
+func upgradedValue(f Field, path string, raw, stored json.RawMessage, z *sanitizer) json.RawMessage {
 	if f.Type == TypeList {
 		var items []map[string]json.RawMessage
 		if json.Unmarshal(raw, &items) != nil {
@@ -329,7 +371,7 @@ func upgradedValue(f Field, raw, stored json.RawMessage, z *sanitizer) json.RawM
 		}
 		kept := make([]map[string]json.RawMessage, 0, len(items))
 		changed := false
-		for _, item := range items {
+		for i, item := range items {
 			before := maps.Clone(item)
 			var was map[string]json.RawMessage
 			if k := key(item); len(inForce[k]) > 0 {
@@ -337,11 +379,12 @@ func upgradedValue(f Field, raw, stored json.RawMessage, z *sanitizer) json.RawM
 			}
 			if !z.keep(f.Items, item, was) {
 				changed = true
+				z.left[path] = append(z.left[path], i)
 				continue
 			}
 			for _, sub := range f.Items {
 				if v, ok := item[sub.Name]; ok {
-					if u := upgradedValue(sub, v, was[sub.Name], z); !bytes.Equal(u, v) {
+					if u := upgradedValue(sub, fmt.Sprintf("%s[%d].%s", path, i, sub.Name), v, was[sub.Name], z); !bytes.Equal(u, v) {
 						item[sub.Name] = u
 					}
 				}
@@ -689,7 +732,7 @@ func (s *Store) Validate(changes map[string]map[string]json.RawMessage) error {
 			base = s.values[p.ID]
 		}
 		change, refused := changeFor(p, changes)
-		v, perr := applyAs(p, base, change, p.ID, false, false)
+		v, perr := applyAs(p, base, change, p.ID, false, false, nil)
 		values[p.ID] = v
 		errs = append(errs, refused...)
 		errs = append(errs, perr...)
@@ -738,12 +781,13 @@ func defaults(p Projection) map[string]any {
 // Check sees the decoded value as {name: value} and refuses it with errors naming the field. An item a list gains (its key not in
 // base's list) must also pass the list field's Admit.
 func apply(p Projection, base map[string]any, given map[string]json.RawMessage, prefix string) (map[string]any, []FieldError) {
-	return applyAs(p, base, given, prefix, true, false)
+	return applyAs(p, base, given, prefix, true, false, nil)
 }
 
 // applyAs is apply, with admit saying whether an item a list gains is held to its field's Admit, and whole whether given is
-// everything: what it leaves out is then the default, in list items too, and base only says which items a list does not gain.
-func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage, prefix string, admit, whole bool) (map[string]any, []FieldError) {
+// everything: what it leaves out is then the default, in list items too, and base only says which items a list does not gain. left
+// is where a load left rows out of given, for the paths of the errors to name the rows of the document.
+func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage, prefix string, admit, whole bool, left leftOut) (map[string]any, []FieldError) {
 	values := maps.Clone(base)
 	if whole {
 		values = defaults(p)
@@ -757,7 +801,7 @@ func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage
 		}
 		f := p.Fields[i]
 		if f.Type == TypeList {
-			v, lerrs := decodeList(f, base[name].([]any), given[name], prefix+"."+name, admit, whole)
+			v, lerrs := decodeList(f, base[name].([]any), given[name], prefix+"."+name, admit, whole, left)
 			errs = append(errs, lerrs...)
 			if lerrs == nil {
 				values[name] = v
@@ -783,7 +827,7 @@ func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage
 		}
 	}
 	if errs == nil && p.Check != nil {
-		errs = under(prefix+".", p.Check(values))
+		errs = left.under(prefix+".", p.Check(values))
 	}
 	return values, errs
 }
@@ -792,7 +836,7 @@ func applyAs(p Projection, base map[string]any, given map[string]json.RawMessage
 // fields' defaults, as always when whole is set) with the given fields over it, so a secret a client cannot read survives an
 // edit that omits it. It is validated, has a unique non-empty key and passes f.Check, and the whole list f.CheckList; when
 // admit is set, an item whose key current does not hold passes f.Admit too. JSON null is the default list.
-func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admit, whole bool) ([]any, []FieldError) {
+func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admit, whole bool, left leftOut) ([]any, []FieldError) {
 	if string(bytes.TrimSpace(raw)) == "null" {
 		return f.Default.([]any), nil
 	}
@@ -806,7 +850,7 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 	keys := make(map[any]bool, len(given))
 	var errs []FieldError
 	for i, raw := range given {
-		place := fmt.Sprintf("%s[%d]", prefix, i)
+		place := fmt.Sprintf("%s[%d]", prefix, left.index(prefix, i))
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(raw, &fields) != nil || fields == nil {
 			errs = append(errs, at(place, notAnObject.With()))
@@ -818,12 +862,15 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 				base, held = current[i].(map[string]any), true
 			}
 		}
-		item, ierrs := applyAs(items, base, fields, place, admit, whole)
+		item, ierrs := applyAs(items, base, fields, place, admit, whole, left)
 		if ierrs == nil && f.Check != nil {
 			ierrs = under(place+".", f.Check(item))
 		}
 		if ierrs == nil && admit && !held && f.Admit != nil {
 			ierrs = under(place+".", f.Admit(item))
+		}
+		if ierrs == nil && (admit || !whole) && !held && f.Added != nil { // a save, a dry run, or a candidate over the settings in force
+			ierrs = under(place+".", f.Added(item, current))
 		}
 		switch key := item[f.Key]; {
 		case ierrs != nil:
@@ -837,7 +884,7 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 		list = append(list, item)
 	}
 	if errs == nil && f.CheckList != nil {
-		errs = under(prefix, f.CheckList(list))
+		errs = left.under(prefix, f.CheckList(list))
 	}
 	return list, errs
 }

@@ -201,7 +201,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `GetSettings` | `projectionIds` (optional; none: all) | `{"initialized", "revision", "projections": [{"resourceId", "generation", "value"}]}` |
 | `InitializeSettings` | `requestId`, `settings` | `{"revision": 1, "projections": [...]}`: every projection |
 | `SaveSettings` | `requestId`, `expectedRevision`, `changes` | `{"revision", "projections": [...]}`: the projections whose value changed, and the revision, as Core read the backend again after the write (a failed read keeps what was written) |
-| `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rules for an added `noAaaaList` entry or IP group); changes nothing |
+| `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rules for an added `noAaaaList` entry, IP group, or permitted or denied domain of a Group Policy, and for a reference a change adds to an alias or a Schedule the platform does not have); changes nothing |
 | `SettingsChanged` | optional `pendingApply` (issue #4599) | what `GetSettings` answers: Core read its backend again, and pfB-DNS and the CrowdSec bouncer are configured again |
 | `PlatformChanged` | none | `{}`: Core reads the platform document again, configures pfB-DNS with it and names the [event log](#the-event-log)'s interfaces and clients by it |
 | `ClearDNSCache` | `requestId` | `{"cleared": bool}`: pfB-DNS's reply cache is emptied; `false` while pfB-DNS serves nothing |
@@ -479,8 +479,8 @@ Validation: before the Outpost persists a change, it calls [`ValidateSettings`](
 A dry run of `SaveSettings`: `changes` is validated over the current settings (the defaults while Core is uninitialized)
 and the reply is `{}`. It takes no `requestId` and no `expectedRevision`, and it changes nothing: no write, no revision or
 generation change. A fault is the same `invalid_argument` with the same field errors `SaveSettings` gives for these
-`changes` (`changes.dns.decisionCacheMax`), except the rules for an entry a write adds to `noAaaaList` and for an IP
-group a write adds, which only a write (`SaveSettings`, `InitializeSettings`) applies. An item those rules refuse also hides
+`changes` (`changes.dns.decisionCacheMax`), except the rules for an entry a write adds to `noAaaaList`, for an IP
+group a write adds, for a permitted or denied domain a write adds to a Group Policy and for a reference a change adds to an alias or a Schedule the platform does not have (`missing_alias`, `missing_schedule`), which only a write (`SaveSettings`, `InitializeSettings`) applies. An item those rules refuse also hides
 its list's list-wide errors, such as a repeated feed header, which the dry run still reports. A page's dry run sends the projection as `config.xml` holds it,
 which may carry an entry Core has not loaded yet. A pass says the values are valid, not that a later `SaveSettings` finds the revision unchanged.
 
@@ -504,8 +504,8 @@ pfb-core --check-settings [--current-settings PATH] < document
   on a whole reply is not applied.
 - **Against the settings in force** (issue #4752). `--current-settings` names a file (an absolute path) that holds the settings
   in force, a document of the same shape as the candidate (not the settings file's, which wraps each projection in `values`). What the candidate adds or changes is then held to
-  the rules of a write. An added list entry must pass the rules for one (`noAaaaList`, IP groups, the regexes of a Group Policy), and
-  no Group Policy may lose a DNSBL group it names. A value a load would
+  the rules of a write. An added list entry must pass the rules for one (`noAaaaList`, IP groups, the regexes of a Group Policy and of the Regex List), and
+  no Group Policy may lose a DNSBL group it names, and no feed may take the header of a group's own entries. A value a load would
   clean or convert (a group name, a feed header, a legacy token, an integer outside its range) is accepted only where the
   settings in force hold the same value in the same place: the same field, and for a list entry the entry stored under the same
   key, each of which stands for one entry. Anywhere else it is validated as given. So an added or changed value gets the verdict and
@@ -518,7 +518,8 @@ pfb-core --check-settings [--current-settings PATH] < document
   `fieldErrors` before it stores the candidate. An entry a load leaves out is only named in `faults`: what else it holds is not
   validated. A field the candidate leaves out is still its default, never the value in force.
 - **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "...", "code": "...", "params": {...}}], "faults": [...],
-  "faultCodes": [{"code": "...", "params": {...}}], "sets": [...]}`, all four lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it; the
+  "faultCodes": [{"code": "...", "params": {...}}], "sets": [...]}`, all four lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it, each item by its
+  place in the candidate, also beside entries that are left out; the
   projections in schema order, each one's fields by name, then each projection Core does not know,
   `"message": "no such projection"`), and the values a load would leave out (the faults it notifies), whatever the verdict. With
   `--current-settings`, a name refused as a field error is not left out, so it is not a fault too. `faultCodes` holds the code and
@@ -585,6 +586,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `credentials_in_url` | | `holds credentials: put them in credentials` |
 | `credentials_need_http` | | `headers and Basic credentials need an http:// or https:// URL` |
 | `credentials_need_scheme` | | `need a scheme:// url` |
+| `custom_list_header` | `group` (string) | `is the header of the own entries of the group "{group}": it names one file of the type` |
 | `dnsbl_group_in_use` | `policy` (string), `group` (string) | `the Group Policy "{policy}" uses the DNSBL group "{group}", which would not exist or be disabled` |
 | `doh_server_required` | | `blocking DNS over HTTPS needs at least one server` |
 | `domain_not_blockable` | | `is not a domain that DNSBL can block` |
@@ -739,7 +741,7 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 
 | Feed field | Type, default |
 |---|---|
-| `header` (key) | string `[A-Za-z0-9_]+`, not `DNSBLIP` or a GeoIP continent alias; unique across the groups of the type (it names one file) |
+| `header` (key) | string `[A-Za-z0-9_]+`, not `DNSBLIP` or a GeoIP continent alias; unique across the groups of the type (it names one file). A change may not make it `<group>_custom`, the file of the own entries (`customList`) of a group that has some; such a pair stored before still loads and saves while the feed stays in its group and the entries stay that group's |
 | `state` | enum `enabled` `disabled` `hold` `flex`, `enabled` |
 | `format` | enum: IP `auto` `geoip` `regex` `whois` `asn` `rsync`; DNSBL `auto` `rsync`; `auto` |
 | `url` | string without control characters or `<>"`, no userinfo, a local file as `file://`; unless `disabled`, required and without `_API_KEY_`; `""` |
@@ -1034,7 +1036,7 @@ the only projection of the IDN mode.
 | `tldAllow` | bool, `false` | dnsbl `tld_allow` |
 | `tldAllowGtld`, `tldAllowCctld`, `tldAllowItld`, `tldAllowBgtld` | list keyed by `tld`, `[]`; item without control character, space or comma | dnsbl `tld_allow_gtld`, `_cctld`, `_itld`, `_bgtld` (CSV, no whole-CSV rule) |
 | `regex` | bool, `false` | dnsbl `pfb_regex` |
-| `regexList` | list keyed by `pattern`, `[]`; item trimmed, not starting with `#`, no control character | dnsbl `pfb_regex_list` (base64 text), the lines pfB-DNS loads |
+| `regexList` | list keyed by `pattern`, `[]`; item trimmed, not starting with `#`, no control character; one a write adds must be one pfB-DNS serves, one stored before still loads and saves; an entry is held by its pattern, the line without its `#` description, so a change of the description alone adds none | dnsbl `pfb_regex_list` (base64 text), the lines pfB-DNS loads |
 | `safeSearch` | bool, `false` | SafeSearch `safesearch_enable` is exactly `Enable` |
 | `safeSearchYoutube` | enum `Disable` `Moderate` `Strict`, `Disable` | SafeSearch `safesearch_youtube`, the exact token |
 | `safeSearchDoh` | bool, `false` | SafeSearch `safesearch_doh` is exactly `Enable` |
@@ -1504,7 +1506,8 @@ each by name:
 Neither holds pfB-DNS back: until both have had good data once, only Baseline applies to a client. A name that is not in a loaded
 section is an alias or a Schedule that does not exist: its policies do not apply, and the administrator gets a notice (`notify`). An
 `absent` section, or one left out, is a platform that has none at all: Core refuses a save that points at one. Core also
-refuses a save that adds a reference to a name a loaded section does not have; a dry run does not check that. For `FilterReloaded`, which
+refuses a save that adds a reference to a name a loaded section does not have, so also any name when its map is empty (`{}`); without
+the map Core cannot tell, and refuses none. A dry run does not check that. For `FilterReloaded`, which
 pfSense causes when a change of an alias, a Schedule or the time zone is applied, the Outpost reads the facts again without holding the call back,
 and Core reads the document and the time zone again.
 

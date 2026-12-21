@@ -33,3 +33,22 @@ func TestTheDocumentCarriesAliasesAndSchedules(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#5179): a platform with no alias and no Schedule yet says so with an empty list, which is not the same as giving none: the
+// first means that nothing exists, the second that nobody can say.
+func TestALoadedSectionWithoutEntriesStaysLoadedAndEmpty(t *testing.T) {
+	for _, empty := range []bool{true, false} {
+		d := Document{Version: Version, Aliases: Aliases{Section: Section{State: Loaded}}, Schedules: Schedules{Section: Section{State: Loaded}}}
+		if empty {
+			d.Aliases.Aliases, d.Schedules.Schedules = map[string][]netip.Prefix{}, map[string][]ScheduleRange{}
+		}
+		raw, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := Decode(raw)
+		if err != nil || (got.Aliases.Aliases != nil) != empty || (got.Schedules.Schedules != nil) != empty {
+			t.Errorf("empty %t: %s reads as %#v %#v, %v; want each map there only when it was given", empty, raw, got.Aliases, got.Schedules, err)
+		}
+	}
+}
