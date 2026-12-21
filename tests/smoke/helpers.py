@@ -3758,7 +3758,6 @@ _BASELINE_DEL_SECTIONS = (
     CFG_IP_V4_LISTS,
     CFG_IP_V6_LISTS,
     CFG_DNSBL_SETTINGS,
-    CFG_IP_SETTINGS,
 )
 # Behaviour toggles a case writes into CFG_GLOBAL (config/0). Derived from every config/0
 # write-site in this module + the apply/tick tests: the IP master switch (enable_cb), the
@@ -3925,14 +3924,13 @@ def reset_pfb_baseline(vm: SmokeVM, *, timeout: float = 300.0) -> None:
         f"  return ($r['descr'] ?? '') !== {_php_str(CONTROL_DESCR)};\n"
         "}));\n"
         f"config_set_path({_php_str(CFG_UNBOUND_HOSTS)}, $hosts);\n"
-        # issue #1946: with the ip section wiped, an absent 'suppression' resolves to the
+        # issue #1946: in an empty ip section, an absent 'suppression' resolves to the
         # #1907 registry default ON, and Suppression drops the RFC 5737 documentation
         # ranges (issue #760) the fixture policy mandates — every IP table would come up
         # empty. Pin the operator-uncheck baseline so inert fixtures keep populating;
-        # suppression-semantics tests arrange the toggle themselves.
-        f"$ipcfg = config_get_path({_php_str(CFG_IP_SETTINGS)}, array());\n"
-        "$ipcfg['suppression'] = 'off';\n"
-        f"config_set_path({_php_str(CFG_IP_SETTINGS)}, $ipcfg);\n"
+        # suppression-semantics tests arrange the toggle themselves. One set replaces the row:
+        # pfSense 26.10 silently refuses to set a row the same process deleted (#5148).
+        f"config_set_path({_php_str(CFG_IP_SETTINGS)}, array('suppression' => 'off'));\n"
         "write_config('pfBlockerNG smoke: reset to clean baseline');\n"
         # Regenerate host_entries.conf so the live resolver matches the emptied config —
         # the control-record removal only takes effect after an unbound reconfigure.
