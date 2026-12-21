@@ -1692,14 +1692,15 @@ function pfb_archive_joined_mark_refusal(string $archive, string $staged, int $r
 	if ($encoding === NULL) {
 		return NULL;
 	}
+	// Counted in the shell, so PHP holds one line however long the listing is (as in
+	// pfb_archive_last_member_name()); a regular file's listing line starts with '-'.
 	$output = array();
-	$cmd = escapeshellarg($pfb['tar'] ?? '/usr/bin/tar') . ' -tvf ' . escapeshellarg($archive) . ' 2>/dev/null';
-	if (pfb_archive_exec($cmd, 'member listing', $output) !== 0) {
+	$cmd = 'set -o pipefail; ' . escapeshellarg($pfb['tar'] ?? '/usr/bin/tar') . ' -tvf ' . escapeshellarg($archive) .
+	    " 2>/dev/null | /usr/bin/awk '/^-/ { n++ } END { print n + 0 }'";
+	if (pfb_archive_exec($cmd, 'member listing', $output) !== 0 || count($output) !== 1 || !ctype_digit($output[0])) {
 		return "file count unknown, {$encoding}";
 	}
-	$files = count(array_filter($output, static function (string $line): bool {
-		return str_starts_with($line, '-');
-	}));
+	$files = (int) $output[0];
 	return ($files > 1) ? "{$files} files, {$encoding}" : NULL;
 }
 
