@@ -162,7 +162,7 @@ def test_a_listed_confusable_target_of_a_whitelisted_alias_stays_blocked_and_is_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     alerts: list[str] = []
-    monkeypatch.setattr(pfb_unbound, "_log_idn_alert", lambda name, *a, **k: alerts.append(name))
+    monkeypatch.setattr(pfb_unbound, "_log_idn_alert", lambda name, *a, **k: alerts.append(k.get("cname") or name))
     pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_CONFUSABLE
     pfb_unbound.pfb["python_idn_block_malicious"] = False
     pfb_unbound.pfb["python_idn_escalate_suspicious"] = False
@@ -179,7 +179,7 @@ def test_a_listed_confusable_target_of_a_whitelisted_alias_stays_blocked_and_is_
 
 def test_a_confusable_target_is_still_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     alerts: list[str] = []
-    monkeypatch.setattr(pfb_unbound, "_log_idn_alert", lambda name, *a, **k: alerts.append(name))
+    monkeypatch.setattr(pfb_unbound, "_log_idn_alert", lambda name, *a, **k: alerts.append(k.get("cname") or name))
     pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_CONFUSABLE
     pfb_unbound.pfb["python_idn_block_malicious"] = False
     pfb_unbound.pfb["python_idn_escalate_suspicious"] = False
