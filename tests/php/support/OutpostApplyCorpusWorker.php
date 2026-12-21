@@ -99,6 +99,13 @@ file_put_contents("{$work}/pfctl", <<<'SH'
 d=$(dirname "$0")
 k="$d/kernel"
 printf '%s\n' "$*" >> "$d/pfctl.log"
+if [ "$1" = '-vvsTables' ]; then
+	[ ! -e "$d/pfctl-fail/vvsTables" ] || exit 1
+	for f in "$k"/*; do
+		[ ! -f "$f" ] || printf -- '-pa-r--\t%s\n\tAddresses:   %d\n' "${f##*/}" "$(wc -l < "$f")"
+	done
+	exit 0
+fi
 t=''; op=''; f=''; s=''
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -648,7 +655,7 @@ foreach ($sc['steps'] as $step) {
 	@file_put_contents($pfb['log'], '');
 	$GLOBALS['pfb_test_write_config_calls']      = [];
 	$GLOBALS['pfb_test_service_calls']           = [];
-	$GLOBALS['pfb_test_file_notices']            = [];
+	$GLOBALS['pfb_test_file_notices']            = empty($step['keepNotices']) ? [] : $GLOBALS['pfb_test_file_notices'];
 	$GLOBALS['pfb_test_remote_notifications']    = [];
 	$GLOBALS['pfb_test_lock_events']             = [];
 	$GLOBALS['pfb_test_unbound_configure_calls'] = [];

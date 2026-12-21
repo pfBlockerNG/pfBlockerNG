@@ -6782,6 +6782,8 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		}
 	}
 
+	pfb_table_limit_notify($limit, array_intersect_key(array_column($request['resources'], 'entries', 'alias'), $expected));
+
 	// "applied" means the pfctl operations succeeded and the reload, when one was needed, was launched (#3813); issue #4598: when
 	// it was not, each resource fails, and Core asks for the reload again
 	$reloaded = !empty($pfb['filter_configure']);
@@ -6818,6 +6820,39 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		default        => NULL,
 	}, $request['trigger'] === 'apply' || $request['trigger'] === 'manual' && $request['scope'] === 'both');
 	return !$settled || !$written || $failed !== [] || $untracked !== [] || $reload_unknown || !$accounting ? 1 : 0;
+}
+
+/**
+ * Issue #5240: one notice while the box's tables need more than 40 % of pf's table entries limit $limit. A filter reload fills a
+ * copy of every table before it drops the old ones, so it needs twice the entries: 40 % is 80 % of the half that fits. The
+ * standing notice keeps its numbers until the limit changes. A listing that fails changes nothing.
+ *
+ * @param array<string, int> $wanted the entries of the tables this apply brings to a set, alias => entries: pf holds fewer of a
+ *                                   table it refused to grow, and none of a new one until the reload
+ */
+function pfb_table_limit_notify(int $limit, array $wanted): void
+{
+	$tables = pfb_pfctl_tables_parse(pfb_pfctl_tables_raw('', $rc));	// every table, pfSense's own too: they share the limit
+	if ($rc !== 0) {
+		return;
+	}
+	$entries = array_sum(array_replace(array_map(static fn (array $table): int => $table['addresses'], $tables), $wanted));
+	$near = $entries * 5 > $limit * 2;
+	$id = 'pfBlockerNG table entries limit';
+	foreach (get_notices() ?: [] as $key => $row) {
+		if (($row['id'] ?? NULL) === $id) {
+			if ($near && str_contains((string) ($row['notice'] ?? ''), "the limit is {$limit}.")) {
+				return;
+			}
+			close_notice($key);
+		}
+	}
+	if ($near) {
+		pfb_dns_proxy_notify($id, "The firewall's tables need {$entries} entries, and the limit is {$limit}. " .
+			'A filter reload needs room for every table twice, so it can fail when the tables need more than half of the limit. ' .
+			'Raise Firewall Maximum Table Entries in System > Advanced > Firewall & NAT to ' . $entries * 3 . ' or more, or use fewer or smaller lists.',
+			'/system_advanced_firewall.php');
+	}
 }
 
 /**

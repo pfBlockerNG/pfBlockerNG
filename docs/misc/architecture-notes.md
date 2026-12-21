@@ -2207,7 +2207,10 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    (issue #4598). A request with `reload: true` takes the path with a rule
    change though the rules compare equal. The work folder of delta parts and batch files is renamed aside and removed
    when the apply ends, whatever ends it;
-6. writes one result line: `applied` (the resources at the requested generation, the request's generation string,
+6. raises or closes the notice about pf's table entries limit (`pfb_table_limit_notify()`, issue #5240): all tables of the
+   box together, from one `pfctl -vvsTables`, need more than 40 % of the limit, since a filter reload holds every table
+   twice;
+7. writes one result line: `applied` (the resources at the requested generation, the request's generation string,
    `unchanged` ones included; when a needed filter reload was not launched, each of them is in `failed` instead), `removed`, `changedAliases` (the
    tables pushed successfully, of the request's aliases), `ipChanged`, `dnsblChanged` (DNS steps run, or the Resolver
    reloaded), `reloadLaunched` (a reload was needed) and `failed`; settles the request's `pendingToken` unless something
