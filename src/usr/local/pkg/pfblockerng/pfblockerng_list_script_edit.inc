@@ -69,11 +69,7 @@ function pfb_list_script_template(string $group, string $lang): string
 	if ($lang === 'star') {
 		return "# pfBlockerNG {$kind} list {$stage}-script. pfBlockerNG Core calls transform(text, family) with the\n" .
 			"# feed's text and its family (\"_v4\", \"_v6\" or \"dnsbl\") and keeps the list of rows it returns.\n" .
-			"# Builtins: json, cidr_aggregate(rows), and load() of other .star files in this folder.\n" .
-			"# cidr_aggregate(rows) merges IPv4 and IPv6 rows into the fewest networks, IPv4 first. It drops an\n" .
-			"# IPv4 row it cannot read; an IPv6 row it cannot read, or that starts at ::, stays as it is.\n" .
-			"# The Suppression CIDR Limit applies to the rows a pre-script returns: a merged network wider than\n" .
-			"# the limit is kept as one address only.\n" .
+			"# Builtins: json, and load() of other .star files in this folder.\n" .
 			"# A list script has no file, network or process access.\n" .
 			"\n" .
 			"def transform(text, family):\n" .

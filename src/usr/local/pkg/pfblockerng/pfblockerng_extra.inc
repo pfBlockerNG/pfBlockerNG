@@ -9429,7 +9429,7 @@ function pfb_hook_editor_star_template(string $when_label): string {
 		"#   ctx[\"changed_ip_aliases\"]   list of the pfB_* aliases updated this pass\n" .
 		"#   ctx[\"changed_dnsbl_groups\"] list of the DNSBL_* groups updated this pass\n" .
 		"#\n" .
-		"# Builtins, besides json, cidr_aggregate(rows) and load() of .star files in the hook folder:\n" .
+		"# Builtins, besides json and load() of .star files in the hook folder:\n" .
 		"#   print(...)                             a line in the pfBlockerNG log\n" .
 		"#   run(argv, timeout = 60)                runs a program (no shell); {\"status\", \"output\"}\n" .
 		"#   http.get(url, headers = {}, timeout = 30)\n" .

@@ -71,35 +71,24 @@ def transform(text, family):
 	}
 }
 
-// The script gets Core's json module and its iprange-compatible CIDR aggregator, and loads other .star files only by bare
+// The script gets Core's json module, and loads other .star files only by bare
 // name from the list-script folders.
-func TestStarPreScriptHasJSONAggregationAndLoad(t *testing.T) {
-	dir, norm, staged := starFixture(t, `{"p": ["198.51.100.0/25", "198.51.100.128/25", "203.0.113.7"]}`, map[string]string{
+func TestStarPreScriptHasJSONAndLoad(t *testing.T) {
+	dir, norm, staged := starFixture(t, `{"p": ["198.51.100.0/25", "203.0.113.7"]}`, map[string]string{
 		"shared.star": "def prefixes(text):\n    return json.decode(text)[\"p\"]\n",
-		"ip_pre_agg.star": `
+		"ip_pre_json.star": `
 load("shared.star", "prefixes")
 
 def transform(text, family):
-    return cidr_aggregate(prefixes(text))
+    return prefixes(text)
 `,
 	})
-	r, log := runStar(t, context.Background(), dir, "ip_pre_agg.star", norm, staged, "_v4")
+	r, log := runStar(t, context.Background(), dir, "ip_pre_json.star", norm, staged, "_v4")
 	if !r.OK {
 		t.Fatalf("run = %+v, log %q", r, log)
 	}
-	if got := readText(t, staged); got != "198.51.100.0/24\n203.0.113.7\n" {
-		t.Fatalf("staged feed = %q, want the two halves joined and the host kept", got)
-	}
-
-	// Rows of both families are aggregated each as its own (issue #5130); an IPv6 row that is no network stays.
-	dir, norm, staged = starFixture(t, "2001:db8::2\n198.51.100.0/25\n2001:DB8::3/128\nfe80::1%em0\n198.51.100.128/25\n1.2.3.4:80\n", map[string]string{
-		"ip_pre_both.star": "def transform(text, family):\n    return cidr_aggregate(text.splitlines())\n",
-	})
-	if r, log := runStar(t, context.Background(), dir, "ip_pre_both.star", norm, staged, "_v6"); !r.OK {
-		t.Fatalf("run = %+v, log %q", r, log)
-	}
-	if got := readText(t, staged); got != "1.2.3.4\n198.51.100.0/24\n2001:db8::2/127\nfe80::1%em0\n" {
-		t.Fatalf("staged feed = %q, want both families merged", got)
+	if got := readText(t, staged); got != "198.51.100.0/25\n203.0.113.7\n" {
+		t.Fatalf("staged feed = %q, want the two rows of the document", got)
 	}
 
 	// Two modules that load each other fail as a cycle instead of recursing.

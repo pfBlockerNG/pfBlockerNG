@@ -5,8 +5,6 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
-
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
 // Canonical is pfb_canonical_alias_set: the concatenated member text without empty and "#" rows, deduplicated, in byte order.
@@ -19,29 +17,6 @@ func Canonical(content string) []string {
 	})
 	slices.Sort(rows)
 	return slices.Compact(rows)
-}
-
-// aggregateV6 is the IPv6 rows of a script's list as the fewest networks, read and spelled as Core publishes them. A row that is no
-// IPv6 network, or one the address guard refuses, stays as it is after the networks: merged, it would take others along.
-func aggregateV6(members string) []string {
-	var nets []netip.Prefix
-	var kept []string
-	eachLine(members, func(line string) {
-		row := strings.TrimSpace(line)
-		if row == "" || row[0] == '#' {
-			return
-		}
-		if p, err := apply.Network(row, "ipv6"); err == nil {
-			nets = append(nets, p)
-		} else {
-			kept = append(kept, line)
-		}
-	})
-	var rows []string
-	for _, p := range Merge(nets) {
-		rows = append(rows, apply.Spell(p))
-	}
-	return append(rows, kept...)
 }
 
 // Merge is the fewest networks that hold exactly the addresses of nets, by address. nets are of one family and without host bits.
@@ -63,26 +38,6 @@ func Merge(nets []netip.Prefix) []netip.Prefix {
 		out = append(out, p)
 	}
 	return out
-}
-
-// AggregateMixed aggregates the IPv4 rows of members, then the IPv6 ones.
-func AggregateMixed(members string) []string {
-	var v4, v6 strings.Builder
-	eachLine(members, func(line string) {
-		b := &v4
-		if looksV6(line) {
-			b = &v6
-		}
-		b.WriteString(line)
-		b.WriteByte('\n')
-	})
-	return append(CIDRAggregate(v4.String()), aggregateV6(v6.String())...)
-}
-
-// looksV6 reports whether a row's first field has two colons and no "." before them; an IPv4 address with a port has not.
-func looksV6(row string) bool {
-	head, rest, ok := strings.Cut(field1(row), ":")
-	return ok && strings.Contains(rest, ":") && !strings.Contains(head, ".")
 }
 
 // UnionOut is one Uber union. Kept names the members that were unioned and Aggregate is the aggregate file. Before is the row

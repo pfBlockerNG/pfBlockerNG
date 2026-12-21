@@ -3,12 +3,11 @@
 // family with today's results, member for member; the parity corpus in testdata/ pins every result. The Updater
 // runs it for each build of the IP sets (publishIP, through update.IPSets.Build).
 //
-// Every function is pure: member lists enter as the raw text of a list (CRLF, a missing final newline, blanks and order
+// Every function is pure, but for Merge, which overwrites its argument: member lists enter as the raw text of a list (CRLF, a missing final newline, blanks and order
 // matter) and leave as lines, the masterfile is a list of "alias member" rows, and the file layout, GeoIP and the placeholder
 // are the caller's. Each function ports one verb or helper:
 //
 //	CIDRAggregate    the cidr_aggregate verb (exact union through iprange)
-//	AggregateMixed   Core's own cidr_aggregate() of list scripts: rows of both families (issue #5130)
 //	Merge            Core's own: networks already read, as the publication merges a table (issue #5132)
 //	Preprocess       pfb_ip_preprocess_args and the per-feed verb it names (_255, _agg, _rep)
 //	Recompute        the recompute verb (cross-feed dedup in member order, dMax, pMax)
