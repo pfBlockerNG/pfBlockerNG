@@ -48,8 +48,11 @@ def _rrset(kind: str, data: bytes) -> types.SimpleNamespace:
     )
 
 
-def _resolve(name: str, *targets: str) -> types.SimpleNamespace:
-    """Run operate() on the resolved reply for ``name``: a CNAME per target, then an address."""
+def _resolve(name: str, *targets: str) -> tuple[types.SimpleNamespace, types.SimpleNamespace]:
+    """Run operate() on the resolved reply for ``name``: a CNAME per target, then an address.
+
+    Returns the query state and the reply it was given.
+    """
     rrsets = [_rrset("CNAME", _rr_dname(target)) for target in targets] + [_rrset("A", b"\0\4\xc0\0\2\1")]
     reply = types.SimpleNamespace(
         qinfo=types.SimpleNamespace(qname_str=f"{name}.", qtype=1),
@@ -57,16 +60,16 @@ def _resolve(name: str, *targets: str) -> types.SimpleNamespace:
     )
     qstate = make_qstate(f"{name}.", q_ip=CLIENT, return_msg=reply)
     pfb_unbound.operate(0, MODULE_EVENT_MODDONE, qstate, None)
-    return qstate
+    return qstate, reply
 
 
 @pytest.mark.parametrize("chain", [(TARGET,), (HOP, TARGET)], ids=["one-hop", "two-hops"])
 def test_an_alert_on_a_cname_target_is_logged_under_the_queried_name(
     _confusable: list[list[str]], chain: tuple[str, ...]
 ) -> None:
-    qstate = _resolve(QUERIED, *chain)
+    qstate, reply = _resolve(QUERIED, *chain)
 
-    assert qstate.return_msg.qinfo.qname_str == f"{QUERIED}.", "an alert must not replace the answer"
+    assert qstate.return_msg is reply, "an alert must not replace the answer"
     assert [
         (row[NAME], row[IP], row[B_TYPE], row[GROUP], row[B_EVAL], row[FEED], row[MARK]) for row in _confusable
     ] == [
