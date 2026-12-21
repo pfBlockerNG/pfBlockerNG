@@ -3,6 +3,33 @@
 `src/usr/local/www/pfblockerng/pfblockerng_feeds.json` lists the feeds that the Feeds page offers. This note covers the part added by
 issue #4983: the credentials a feed needs, and the texts that name them.
 
+## What a feed serves
+
+A feed should be plain text, the same list in text where the provider offers it: the Internet Storm Center's `api/threatlist` answers in
+XML unless the URL ends in `?text`. A feed of the catalog that is no plain text names a script that we ship (issue #5136), because it
+fails without one while **Require Converter Scripts** is on:
+
+```json
+"url": "https://www.projecthoneypot.org/list_of_ips.php?rss=1",
+"script": "ip_pre_pfB_ProjectHoneyPot.star"
+```
+
+- Adding the feed, or its whole group, from the Feeds page selects the script as the group's **Pre-process Script**. A script that the
+  group already has stays, and the feed's info text on that page names the one it needs. When alias names of the Feeds page
+  join two catalog groups whose feeds name different scripts, adding the group selects none.
+- A group has one Pre-process Script, so its feeds name at most one. It runs on every feed of the group, at every Update. So a feed
+  that needs one stands in a group of its own, as Project HoneyPot's and AWS's do: other feeds beside it would be parsed again each time
+  and no longer be judged by Require Converter Scripts. An administrator may still mix them, so a script that can tell its own
+  provider's document passes other text on, unchanged but for the final line end. Project HoneyPot's refuses whatever else opens with a
+  tag. A script reads at most 128 MiB: a larger list beside it fails.
+- pfBlockerNG's sync with the scope **Policy and lists** sends a shipped script, and the receiver selects it in a group that has
+  none. An administrator's own script is a file of one firewall and is never sent.
+- `tests/test_feeds_catalog.py` refuses a script that is not among the built-ins (`core/share/list_scripts/`). A new one is named
+  `<type>_pre_pfB_<Name>.star`.
+
+When a feed moves, its former URL goes into `past_urls`. The Feeds page takes a source with one of them for the feed: it shows the feed as
+present and does not offer it again. The group keeps the URL it has, until an administrator changes it.
+
 ## Credential sets
 
 The top-level `credentials` object declares each provider's set once. A feed, or an alternate of one, names the set and says where its

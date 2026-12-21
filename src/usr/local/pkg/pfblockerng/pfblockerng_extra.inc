@@ -1256,6 +1256,16 @@ function pfb_cfg_registry(): array
 			'no_grandfather' => 'ADR-49 opt-in sanity scan; new 4.0 field, \'\' = off = prior behaviour',
 		],
 
+		// issue #5136: a feed whose download is no plain text fails unless a pre-script runs. Checkbox 'on'|''(off).
+		// Absent is off, so that no feed stops updating; pfb_install_converter_scripts_seed() and the wizard store a fresh install's on.
+		'gen/pfb_require_converter_scripts' => [
+			'default'       => '',
+			'read_adapter'  => 'pfb_cfg_toggle_read',
+			'write_adapter' => 'pfb_cfg_toggle_write',
+			'sync'          => 'policy',
+			'no_grandfather' => 'new #5136 field; \'\' = off = prior behaviour, a fresh install is seeded on',
+		],
+
 		// Prometheus metrics via node_exporter's textfile collector: 'on' | '' (checkbox). Default ''.
 		'gen/pfb_metrics_export' => [
 			'default'       => '',

@@ -668,6 +668,7 @@ pass call in installer) and raw-bystander regression in
 | Row rename `filter_alexa` → `filter_top1m` | feed rows are not registered scalars | the residual `issue1898-legacy-key-rename` migration |
 | `gen/settings_family` | the mode instrument, valued by the installing package | recorded by `pfb_settings_family_record()`; the pass skips it entirely |
 | Fresh-install Suppression CIDR Limit seed (`ip/suppression_cidr`, `ip/suppression_cidr_v6`) | same reason as the PSL feed policy seed: an ABSENT grandfather map is OLDCFG-only, and a seeded IP section would flip the pass's mode for the section's other fields | `pfb_install_suppression_cidr_seed()` (`pfblockerng.inc`), called by the installer after `pfb_install_registry_writeback()` with the installer's pre-migration section modes (a General-tab upgrade is corrected to OLDCFG first, so it is never seeded); the setup wizard writes `8` / `32` itself because it rebuilds the IP section |
+| Fresh-install Require Converter Scripts seed (`gen/pfb_require_converter_scripts`) | absence must read as off outside the installer too (a restored backup, a sync from an older version), so the registry default cannot be on | `pfb_install_converter_scripts_seed()` (`pfblockerng.inc`), called right after the Suppression CIDR Limit seed with the same modes; the setup wizard writes `on` itself because it rebuilds the General section |
 
 **Consequence for future fields:** after pass, bare `!isset($cfg[$key])` no longer means
 "existing install that predates this setting". New grandfather decides from *value*

@@ -848,7 +848,8 @@ final class CoreSettingsPageSavesTest extends TestCase
 	{
 		$socket = $this->core(self::accepting());
 		// the rest of the section as the worker's blank POST stores it, so $post is the only change
-		$stored = self::APPLY_READ_STORED + ['skipfeed' => '0', 'pfb_feed_internal_filter' => '', 'pfb_scheduled_feed_updates' => ''];
+		$stored = self::APPLY_READ_STORED + ['skipfeed' => '0', 'pfb_feed_internal_filter' => '', 'pfb_require_converter_scripts' => '',
+			'pfb_scheduled_feed_updates' => ''];
 
 		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket], 'stored' => $stored, 'sync' => $sync,
 			'post' => $post + self::APPLY_READ_STORED]);

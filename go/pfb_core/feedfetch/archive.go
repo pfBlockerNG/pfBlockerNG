@@ -3,6 +3,7 @@ package feedfetch
 import (
 	"archive/tar"
 	"archive/zip"
+	"bufio"
 	"compress/bzip2"
 	"compress/gzip"
 	"context"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 )
 
 // Containers: the standard library in place of the unzip, gunzip, bzip2 and tar that the former PHP pfb_download() ran. An archive is
@@ -201,6 +203,10 @@ func (c *commaWriter) flush() error {
 	return err
 }
 
+// jsonOpening is how a zip member that is JSON starts. Its commas stay: they are JSON's own, and without them neither the converter
+// check nor a script could read it (issue #5136).
+var jsonOpening = regexp.MustCompile(`\A\x{FEFF}?\s*(?:\{|\[\s*[\[{"])`)
+
 // innerType is what `file -bZ --mime-type` says of a gzip or bzip2 body: the type of the stream it holds.
 func innerType(ctx context.Context, mime, path string) string {
 	f, err := os.Open(path)
@@ -216,7 +222,7 @@ func innerType(ctx context.Context, mime, path string) string {
 }
 
 // extract writes the payload of the archive at path to w: a gzip's or bzip2's stream (a tar's members when tarInner), a
-// tar's members, a zip's members through commaWriter. A non-regular member (a directory, a link) has no bytes to add.
+// tar's members, a zip's members through commaWriter but for JSON. A non-regular member (a directory, a link) has no bytes to add.
 func extract(ctx context.Context, mime, path string, tarInner bool, w io.Writer) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -245,7 +251,15 @@ func extract(ctx context.Context, mime, path string, tarInner bool, w io.Writer)
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(cw, ctxReader{ctx, rc})
+			member := bufio.NewReader(ctxReader{ctx, rc})
+			head, _ := member.Peek(member.Size()) // an error is the copy's to meet
+			if jsonOpening.Match(head) {
+				if err = cw.flush(); err == nil {
+					_, err = io.Copy(w, member)
+				}
+			} else {
+				_, err = io.Copy(cw, member)
+			}
 			rc.Close()
 			if err != nil {
 				return err

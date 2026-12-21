@@ -155,6 +155,20 @@ function pfb_install_suppression_cidr_seed(
 	$flush('pfBlockerNG: seeded the global Suppression CIDR Limit defaults for fresh install (issue #3413)');
 }
 
+/**
+ * issue #5136: a fresh install requires converter scripts. Seeded after the registry pass, as pfb_install_suppression_cidr_seed()
+ * is: the registry default is off, so that a configuration without the key (an upgrade, a restore, a sync) reads as off.
+ *
+ * @param array<string,string> $modes
+ */
+function pfb_install_converter_scripts_seed(array $modes): void {
+	if (($modes[PFB_SECTIONS['gen']] ?? 'OLDCFG') !== 'NEWCFG') {
+		return;
+	}
+	PfbConfig::writeSystem('gen/pfb_require_converter_scripts', PfbToggle::On);
+	write_config('pfBlockerNG: Require Converter Scripts is on for a fresh install (issue #5136)');
+}
+
 function pfb_lint_response(array $server, array $post, callable $allowed, callable $diagnostics): array {
 	$reply = static function (int $status, array $payload): array {
 		return [
@@ -4909,9 +4923,9 @@ function pfb_core_ingest_entry_valid(string $entry): bool {
  * `applyWindow` is the apply window `gen/pfb_quiet_hours` as pfb_quiet_hours_bounds() reads it, zero-padded, or '' for every value
  * today's reader takes as no window (tests/core/fixtures/settings_apply_window_parity.json). `skipFeedLimit` is the retry cap
  * `gen/skipfeed` (0: none) when it is one the General page offers, else 0. `feedSanity` is the ADR-49 switch
- * `gen/pfb_feed_sanity`.
+ * `gen/pfb_feed_sanity`, `requireConverterScripts` the General page's `gen/pfb_require_converter_scripts`.
  *
- * @return array<string, mixed> the 17 fields, in the protocol's order
+ * @return array<string, mixed> the 18 fields, in the protocol's order
  */
 function pfb_core_ingest_settings(): array {
 	$on = static fn(string $key): bool => PfbConfig::read($key) === PfbToggle::On;
@@ -4937,6 +4951,7 @@ function pfb_core_ingest_settings(): array {
 		'applyWindow'           => $window === NULL ? '' : sprintf('%02d:%02d-%02d:%02d', intdiv($window[0], 60), $window[0] % 60, intdiv($window[1], 60), $window[1] % 60),
 		'skipFeedLimit'         => (int) (pfb_schedule_numeric_token(pfb_core_table_text('gen/skipfeed'), 0, 6) ?? 0),
 		'feedSanity'            => $on('gen/pfb_feed_sanity'),
+		'requireConverterScripts' => $on('gen/pfb_require_converter_scripts'),
 	];
 }
 
@@ -13488,11 +13503,15 @@ function pfb_list_script_save(callable $call, string $name, string $content, boo
 
 /**
  * Issue #4454: the pre- and post-scripts a list of kind $prefix (ip, dnsbl) may name, as select options: the ones Core lists
- * ($scripts; NULL: it did not answer) and the ones the list $row already names, so saving it keeps them.
+ * ($scripts; NULL: it did not answer) and the ones the list $row already names, so saving it keeps them. Issue #5136: when Core did
+ * not answer, also the pre-script $selected in the form, if its name is a built-in's: a feed added from the Feeds page needs it.
  */
-function pfb_list_script_options(string $prefix, ?array $scripts, array $row): array
+function pfb_list_script_options(string $prefix, ?array $scripts, array $row, mixed $selected = ''): array
 {
 	$names = [...array_keys($scripts ?? []), (string) ($row['script_pre'] ?? ''), (string) ($row['script_post'] ?? '')];
+	if ($scripts === NULL && is_string($selected) && preg_match("/^{$prefix}_pre_pfB_\w+\.star\$/D", $selected) === 1) {
+		$names[] = $selected;
+	}
 	$options = ['pre' => [], 'post' => []];
 	foreach ($names as $name) {
 		foreach (['pre', 'post'] as $when) {
@@ -19505,12 +19524,13 @@ function pfb_sync_legacy_digests(array $scopes, ?array $sections = NULL): array 
 /**
  * pfb_sync_path_is_local — TRUE when the section-relative key path $rel of a deny-list synced
  * section is receiver-local under the pfb_sync_local_paths() schema $local (issue #3450). The
- * projection and the receive merge (issue #3451) share this deny-list rule.
+ * projection and the receive merge (issue #3451) share this deny-list rule. A group's script that pfBlockerNG
+ * ships ($value, the leaf at $rel) is on every install, so it is policy (issue #5136).
  *
  * @param array{row:list<string>,section:array<string,list<string>>,policy_only:array<string,list<string>>} $local
  * @param list<string> $rel
  */
-function pfb_sync_path_is_local(array $local, string $section, array $rel): bool {
+function pfb_sync_path_is_local(array $local, string $section, array $rel, mixed $value = NULL): bool {
 	if (isset($local['policy_only'][$section])) {
 		foreach ($local['policy_only'][$section] as $prefix) {
 			if (str_starts_with($rel[0], $prefix)) {
@@ -19520,7 +19540,9 @@ function pfb_sync_path_is_local(array $local, string $section, array $rel): bool
 		return TRUE;
 	}
 	if (count($rel) >= 3 && $rel[0] === 'config' && in_array($rel[2], $local['row'], TRUE)) {
-		return TRUE;
+		$type = $section === 'pfblockerngdnsbl' ? 'dnsbl' : 'ip';
+		return !(is_string($value) && preg_match('/^script_(pre|post)$/D', $rel[2], $when) === 1
+		    && preg_match("/^{$type}_{$when[1]}_pfB_\w+\.star\$/D", $value) === 1);
 	}
 	foreach ($local['section'][$section] ?? array() as $pattern) {
 		$segments = explode('/', $pattern);
@@ -19594,7 +19616,7 @@ function pfb_sync_policy_projection(array $sections): array {
 	$walk = static function (string $section, array $node) use (&$walk, &$rel, &$out, $local): void {
 		foreach ($node as $key => $value) {
 			$rel[] = (string) $key;
-			if (!pfb_sync_path_is_local($local, $section, $rel)) {
+			if (!pfb_sync_path_is_local($local, $section, $rel, $value)) {
 				if (is_array($value) && $value !== array()) {
 					$walk($section, $value);
 				} elseif ($value !== NULL) {
@@ -19713,7 +19735,8 @@ function pfb_sync_policy_digest(array $projection): string {
  * aliasname/xml identity lists take the sender's order and keys, matched rows keep the
  * receiver's local leaves, new rows get the editor's local defaults, absent rows drop with
  * their locals. When the receiver's policy already equals the incoming one the result is
- * identical (===) to $current, and merging twice equals merging once.
+ * identical (===) to $current, and merging twice equals merging once. An incoming script that pfBlockerNG ships
+ * (issue #5136) fills an empty selection only; one that is kept out is reported in $ignored.
  *
  * A payload without any pfblockerngdns section (a sender older than #3770, which never sent the pfB-DNS enable) leaves
  * the receiver's pfblockerngdns section as it is, the enable included; a section that is present applies as usual,
@@ -19791,7 +19814,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 	        || !(is_string($h['value'] ?? NULL) || ($h['value'] ?? NULL) === array())) === array();
 
 	// Settings sections are an allowlist over config/0; the rest share the projection's deny list.
-	$is_local = static function (string $s, array $p) use ($local, $settings, $registry, $container): bool {
+	$is_local = static function (string $s, array $p, mixed $v = NULL) use ($local, $settings, $registry, $container): bool {
 		// Core lower-cases element names on reload and writes them unescaped: anything else cannot be classified.
 		// List children (config/N, config/N/row/M, item/N: even depth at a container) are positional only.
 		$key = (string) end($p);
@@ -19799,7 +19822,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 			return TRUE;
 		}
 		if (!isset($settings[$s])) {
-			return pfb_sync_path_is_local($local, $s, $p);
+			return pfb_sync_path_is_local($local, $s, $p, $v);
 		}
 		if ($p[0] !== 'config' || (isset($p[1]) && $p[1] !== '0')) {
 			return TRUE;
@@ -19859,7 +19882,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		}
 		foreach ($v as $k => $child) {
 			$q = array_merge($p, array((string) $k));
-			if ($is_local($s, $q)) {
+			if ($is_local($s, $q, $child)) {
 				$collect($s, $q, $child);
 			} else {
 				$check($s, $q, $child);
@@ -19874,7 +19897,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 	};
 
 	// NULL $iv = absent from incoming, NULL $cv = absent on the receiver, NULL result = omit.
-	$node = static function (string $s, array $p, mixed $iv, mixed $cv) use (&$node, $container, $feed, $headers, $is_local, $lists): mixed {
+	$node = static function (string $s, array $p, mixed $iv, mixed $cv) use (&$node, $container, $feed, $headers, $is_local, $lists, $collect): mixed {
 		if (!$container($s, $p)) {
 			if ($headers($p, $iv)) {	// the sender's whole list
 				return array('item' => array_map(static fn(array $h): array => array('name' => $h['name'], 'value' => $h['value'] === array() ? '' : $h['value']), $iv['item']));
@@ -19911,14 +19934,18 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		foreach ($cur as $k => $value) {
 			$q = array_merge($p, array((string) $k));
 			if ($is_local($s, $q)) {
-				$out[$k] = $value;
+				$fills   = isset($in[$k]) && !$is_local($s, $q, $in[$k]);	// a script we ship, for a group without one
+				$out[$k] = $fills && $value === '' ? $in[$k] : $value;
+				if ($fills && $out[$k] !== $in[$k]) {
+					$collect($s, $q, $in[$k]);
+				}
 			} elseif (($merged = $node($s, $q, $in[$k] ?? NULL, $value)) !== NULL) {
 				$out[$k] = $merged;
 			}
 		}
 		foreach ($in as $k => $value) {
 			$q = array_merge($p, array((string) $k));
-			if (!array_key_exists($k, $cur) && !$is_local($s, $q) && ($merged = $node($s, $q, $value, NULL)) !== NULL) {
+			if (!array_key_exists($k, $cur) && !$is_local($s, $q, $value) && ($merged = $node($s, $q, $value, NULL)) !== NULL) {
 				$out[$k] = $merged;
 			}
 		}
@@ -20988,7 +21015,9 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 		}
 	}
 
-	// Every payload leaf of the synced sections in the persisted shape: it differs from the accepted digest only by ignored leaves.
+	// Every payload leaf of the synced sections in the persisted shape: its digest differs from the accepted one by ignored leaves, and
+	// by what this node keeps and the payload does not have, which $ignored need not list: a shipped script (issue #5136), and a
+	// section that an older sender does not send.
 	$flat = array();
 	$walk = static function (string $path, mixed $value) use (&$walk, &$flat): void {
 		if (is_array($value) && $value !== array()) {

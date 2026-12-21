@@ -55,6 +55,7 @@ type Reading struct {
 	Unread int  // lines that gave no entry and are neither a comment nor a header; whole only while Valid is false
 	Valid  bool // an entry was read, kept or left out by Suppression or another setting
 	begun  bool // a line with content was read
+	array  bool // the last line was counted, and is the name above a printed array
 }
 
 // NoUsableEntry reports a feed that has content, of which the parser could read none.
@@ -64,6 +65,11 @@ func (r Reading) NoUsableEntry() bool { return r.Unread > 0 && !r.Valid }
 // digit, a lone XML tag and a header that opens the feed are no unread content; domains is whether a domain is an entry, and so no header's field.
 func (r *Reading) noEntry(line string, known, domains bool) {
 	line = pfbStrip(line)
+	// "Array" above "(" is the frame of a list too, the ISC threat lists' text form (issue #5136); alone it is a failed script's word.
+	if line == "(" && r.array {
+		r.Unread--
+	}
+	r.array = false
 	if !isContentLine(line) || loneTagRE.MatchString(line) || !strings.ContainsFunc(line, func(c rune) bool {
 		return unicode.IsLetter(c) || unicode.IsDigit(c) || c == utf8.RuneError // a byte of an unknown encoding
 	}) {
@@ -71,6 +77,7 @@ func (r *Reading) noEntry(line string, known, domains bool) {
 	}
 	if !known && (r.begun || !isHeader(line, domains)) {
 		r.Unread++
+		r.array = line == "Array"
 	}
 	r.begun = true
 }

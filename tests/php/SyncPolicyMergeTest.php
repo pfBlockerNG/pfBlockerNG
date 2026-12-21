@@ -522,6 +522,40 @@ final class SyncPolicyMergeTest extends TestCase
 		$this->assertStringNotContainsString('SENDER-', serialize($out));
 	}
 
+	/** @return array<string, array{0: ?string, 1: string, 2: string, 3: bool, 4?: string}> the receiver's script (NULL: no such group), the sender's, the one after the merge, whether the sender's is reported ignored, the field (script_pre) */
+	public static function scripts(): array
+	{
+		$shipped = 'ip_pre_pfB_ProjectHoneyPot.star';
+		return [
+			'a new group takes the shipped script'               => [NULL, $shipped, $shipped, FALSE],
+			'a group without a script takes it'                  => ['', $shipped, $shipped, FALSE],
+			'a group that has it keeps it'                       => [$shipped, $shipped, $shipped, FALSE],
+			'the administrator\'s own script stays'              => ['ip_pre_mine.star', $shipped, 'ip_pre_mine.star', TRUE],
+			'another shipped script stays'                       => ['ip_pre_pfB_AWS_EU.star', $shipped, 'ip_pre_pfB_AWS_EU.star', TRUE],
+			'a new group does not take a script we do not ship'  => [NULL, 'ip_pre_mine.star', '', TRUE],
+			'nor a path that ends in the name of one'            => [NULL, "../{$shipped}", '', TRUE],
+			'nor one of the other type'                          => [NULL, 'dnsbl_pre_pfB_X.star', '', TRUE],
+			'nor a path behind the reserved start of a name'     => [NULL, 'ip_pre_pfB_/../x.star', '', TRUE],
+			'nor a pre-script as the post-script'                => [NULL, $shipped, '', TRUE, 'script_post'],
+		];
+	}
+
+	/** Issue #5136: a script pfBlockerNG ships is on every install, so it fills an empty selection; nothing else of the row's scripts syncs. */
+	#[DataProvider('scripts')]
+	public function testAShippedScriptFillsAnEmptySelectionAndNothingElseDoes(?string $current, string $incoming, string $expected, bool $ignored,
+		string $field = 'script_pre'): void
+	{
+		$row = ['aliasname' => 'HoneyPot', 'action' => 'Deny_Inbound'];
+		$cur = ['pfblockernglistsv4' => self::gsec($current === NULL ? [] : [0 => $row + [$field => $current]])];
+		$inc = ['pfblockernglistsv4' => self::gsec([0 => $row + [$field => $incoming]])];
+
+		$out = pfb_sync_policy_merge($inc, $cur, $skipped);
+
+		$this->assertSame($expected, $out['pfblockernglistsv4']['config'][0][$field]);
+		$this->assertSame($ignored ? ["installedpackages/pfblockernglistsv4/config/0/{$field}"] : [], $skipped);
+		$this->assertSame($out, pfb_sync_policy_merge($inc, $out), 'a second merge changes nothing');
+	}
+
 	#[DataProvider('groupSections')]
 	public function testReorderFollowsIncomingOrderAndKeysEachRowKeepsItsOwnLocals(string $section): void
 	{

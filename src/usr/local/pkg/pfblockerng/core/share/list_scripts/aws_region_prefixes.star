@@ -60,6 +60,10 @@ def _ipv6_prefix(row):
         return _hex_groups(halves[0]) == 8
     return len(halves) == 2 and _hex_groups(halves[0]) + _hex_groups(halves[1]) <= 7
 
+def is_prefix(row, family):
+    """True for a prefix of the family: "_v4" is IPv4, any other IPv6."""
+    return _ipv4_prefix(row) if family == "_v4" else _ipv6_prefix(row)
+
 def region_prefixes(text, family, region):
     """The prefixes of AWS ip-ranges.json (text) in the regions starting with region ("" = all).
 

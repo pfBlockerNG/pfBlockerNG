@@ -2140,11 +2140,33 @@ content, and an entry that Suppression or DNSBL IP leaves out still counts as re
 family where a line opens with it. Like any failed parse it publishes nothing of the run: the last list and download
 stay, so the next check of the source, or a forced download, takes a repaired list. A manual Update without force checks
 no source, and a Blacklist category waits for its provider's next archive. A header line that opens the feed, a line
-without a letter or digit (`[]`), an XML list without elements and an address that stands for nothing (`0.0.0.0`) are no
-failure; any other form of an empty list, such as `{"prefixes": []}` or a lone metadata line, is one, and needs a list
+without a letter or digit (`[]`), an XML list without elements, `Array` above an opening bracket (the ISC threat lists'
+text, also when the answer is cut short right there) and an address that stands for nothing (`0.0.0.0`) are no failure; any other form of an empty list, such as `{"prefixes": []}` or a lone metadata line, is one, and needs a list
 script. An error of bare words between commas, such as `error,forbidden`, reads as a header and is no failure when it is
-all the feed holds. One entry is enough to pass, so a page that holds a bare address or domain is still taken as a list,
-and an Adblock rule is one whether or not pfB-DNS can use it.
+all the feed holds. One entry is enough to pass, so a page that holds a bare address or domain is still taken as a list
+while the setting below is off, and an Adblock rule is one whether or not pfB-DNS can use it.
+
+**A feed that is no plain text needs a converter script** (issue #5136) while `gen/pfb_require_converter_scripts`
+(`requireConverterScripts`) is on. A fresh install and the setup wizard store it on; a configuration without it (an upgrade, a restore) reads as off, and the
+adapter tells Core so, which takes a document that does not name the field as on. `feedparse.NotPlainText`
+judges the normalized download, so decompressed and decoded, before the reuse rule and the parse, and only when no
+pre-script runs; a script that is configured but missing is none. The feed then fails at `parse` with `converter_script_needed`,
+and as for `no_usable_entry` nothing of the run is published. The two never come together: this one ends the run before the parse. Because the stored download is judged on every run, a switched
+setting takes effect at the next Update that runs the feed, without a download. Not every Update does: an apply-only one leaves out a
+feed it already has, and a feed on Hold with a list and no script waits for a Reload. A custom list is no download and is not judged; the text Core
+makes itself (whois, ASN, GeoIP, a workbook's addresses) is in lines. The MIME gates and `pfb_feed_sanity` are as before and come first.
+
+- **A web page** opens with `<!doctype html>`, `<html>` or another tag that opens a page (`<head>`, `<title>`, `<div>`, ...), after
+  blanks, comments or an XML declaration. A page within a list, and a list in `<pre>`, are text.
+- **XML** opens with an element behind an XML declaration or another document type, or ends with the closing tag of the
+  element it opens with, whatever blanks and comments follow. One without elements is no plain text either, though it is no `no_usable_entry`.
+- **JSON** is one whole object or array, with nothing after it, that spans lines or holds another. A ZIP member that opens as JSON keeps
+  its commas, which the extraction turns into line ends in a list. A value on each
+  line is text in lines, as Spamhaus serves it, whatever the values hold; so is one flat value on one line, and an empty one.
+
+Anything in doubt is plain text: a wrong verdict would cost a good list its updates. So JSON cut short is, and XML cut short that has
+neither a declaration nor a document type: the parser then takes the entries it finds in it. So is a page or a document behind more than
+64 KiB of blanks and comments.
 
 ## Change detection / content hashing (ADR-42)
 

@@ -62,6 +62,8 @@ $pconfig['pfb_feed_internal_filter']	= PfbConfig::read('gen/pfb_feed_internal_fi
 // (one per line) whose feeds are allowed even when they resolve internally.
 $pconfig['pfb_feed_internal_allowlist']	= (string) base64_decode(PfbConfig::read('gen/pfb_feed_internal_allowlist'));
 
+$pconfig['pfb_require_converter_scripts'] = PfbConfig::read('gen/pfb_require_converter_scripts')->value;
+
 $pconfig['pfb_scheduled_feed_updates'] = PfbConfig::read('gen/pfb_scheduled_feed_updates')->value;
 $pconfig['pfb_schedule_weekday'] = PfbConfig::read('gen/pfb_schedule_weekday');
 $pconfig['pfb_schedule_hour'] = PfbConfig::read('gen/pfb_schedule_hour');
@@ -251,6 +253,7 @@ if ($_POST) {
 					if ($pfb['gconfig']['pfb_feed_internal_filter'] === 'on') {
 						$pfb['gconfig']['pfb_feed_internal_allowlist']	= base64_encode($_POST['pfb_feed_internal_allowlist'] ?? '');
 					}
+					$pfb['gconfig']['pfb_require_converter_scripts'] = pfb_filter($_POST['pfb_require_converter_scripts'] ?? '', PFB_FILTER_ON_OFF, 'general') ?: '';
 					$pfb['gconfig']['pfb_scheduled_feed_updates'] = $schedule_values['pfb_scheduled_feed_updates'];
 					$pfb['gconfig']['pfb_schedule_weekday'] = $schedule_values['pfb_schedule_weekday'];
 					$pfb['gconfig']['pfb_schedule_hour'] = $schedule_values['pfb_schedule_hour'];
@@ -434,6 +437,18 @@ $section->addInput(new Form_Textarea(
 		. 'internal-address check &mdash; e.g. an internal mirror. '
 		. 'Leave empty to block every internal/private feed host except this firewall itself.'
 );
+
+$section->addInput(new Form_Checkbox(
+	'pfb_require_converter_scripts',
+	'Require Converter Scripts',
+	gettext('Enable'),
+	pfb_cfg_toggle_read($pconfig['pfb_require_converter_scripts']) === PfbToggle::On,
+	'on'
+))->setHelp('A feed that is a web page, or JSON or XML that pfBlockerNG cannot read, fails without a script that takes the list out of it. '
+		. 'Default: <strong>Enabled</strong> on a new install; an upgrade without a saved value uses <strong>Disabled</strong>.'
+		. '<div class="infoblock"><p>A feed that fails keeps its last good list. When disabled, pfBlockerNG takes any address or domain it finds in such a feed.</p>'
+		. '<p>Create the script on <strong>Update</strong> &gt; <strong>Edit List Scripts</strong>, then select it as <strong>Pre-process Script</strong> under <strong>Advanced Settings</strong> of the feed\'s group. '
+		. 'Or change the feed to an address where its provider has the list in plain text: the <strong>Feeds</strong> page has the current addresses of the feeds that pfBlockerNG offers.</p></div>');
 
 // issue #1669 slice C: the client-side editor for the list and script fields. Label and
 // help cover the whole editor (issue #1888) -- the config key stays pfb_syntax_highlight.

@@ -196,6 +196,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 		$settings['schedule'] = ['scheduledUpdates' => TRUE, 'weekday' => 7, 'hour' => 0, 'minute' => 0, 'groups' => [], 'categoryUpdates' => FALSE,
 			'categoryFrequency' => 'Never', 'categoryProviders' => []];
 		$settings['ingest'] = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_ingest_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
+		$settings['ingest']['requireConverterScripts'] = FALSE;	// issue #5136: absent is off on pfSense, where Core's default is on
 		$settings['maintenance'] = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_maintenance_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 		$settings['pfbdns'] = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_pfbdns_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 		$settings['crowdsec'] = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_crowdsec_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];

@@ -269,6 +269,42 @@ func TestACommaAtTheEdgeOfACopyChunkIsTransformedWhole(t *testing.T) {
 	}
 }
 
+// A JSON member keeps its commas (issue #5136): without them it is no JSON to the converter check, nor to a script. A list keeps the
+// transform, also beside a JSON member.
+func TestAJSONMemberOfAZipKeepsItsCommas(t *testing.T) {
+	for member, want := range map[string]string{
+		"{\n\"ips\": [\"192.0.2.1\", \"192.0.2.2\"],\n\"n\": 2\n}\n": "{\n\"ips\": [\"192.0.2.1\", \"192.0.2.2\"],\n\"n\": 2\n}\n",
+		"\ufeff\n[\n [\"192.0.2.1\",1]]\n":                           "\ufeff\n[\n [\"192.0.2.1\",1]]\n",
+		"[\"192.0.2.1\",\"192.0.2.2\"]\n":                            "[\"192.0.2.1\",\"192.0.2.2\"]\n",
+		"[2001:db8::1],[2001:db8::2]\n":                              "[2001:db8::1]\n[2001:db8::2]\n",
+		"\"192.0.2.1\", {\"a\"},b\n":                                 "\"192.0.2.1\"; {\"a\"}\nb\n",
+	} {
+		f, feed, src := seededFeed(t)
+		if res := f.Ingest(context.Background(), feed, localRequest(t, src, zipOf(t, member))); !res.OK || published(t, feed) != want {
+			t.Errorf("%q: %+v, published %q, want %q", member, res, published(t, feed), want)
+		}
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, data := range []string{"192.0.2.1,", "{\"a\":1,\"b\":2}\n", "192.0.2.2,192.0.2.3\n"} {
+		w, err := zw.Create("m" + data[:3])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f, feed, src := seededFeed(t)
+	want := "192.0.2.1\n{\"a\":1,\"b\":2}\n192.0.2.2\n192.0.2.3\n"
+	if res := f.Ingest(context.Background(), feed, localRequest(t, src, buf.Bytes())); !res.OK || published(t, feed) != want {
+		t.Errorf("members of both kinds: %+v, published %q, want %q", res, published(t, feed), want)
+	}
+}
+
 func TestClassifyAnswersTheLabelsTheGatesNeed(t *testing.T) {
 	at257 := func(s string) []byte { return append(bytes.Repeat([]byte("a"), 257), s...) }
 	ustar := at257("ustar\x0000")

@@ -2107,6 +2107,33 @@ def test_general_save_can_turn_metrics_export_off_without_node_exporter(
         helpers.config_restore_state(smoke_vm, metrics_path, prior_metrics)
 
 
+def test_general_require_converter_scripts_renders_and_saves(
+    smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
+) -> None:
+    """issue #5136: the General tab shows Require Converter Scripts as stored, says where a script goes, and saves."""
+    path = "/pfblockerng/pfblockerng_general.php"
+    cfg_path = "installedpackages/pfblockerng/config/0/pfb_require_converter_scripts"
+    prior = helpers.config_get_state(smoke_vm, cfg_path)
+    try:
+        for stored, posted in (("on", ""), ("", "on")):
+            helpers.config_set(smoke_vm, cfg_path, stored)
+            resp = webui.get(path)
+            result = evaluate_render(path, resp.status_code, resp.text, ("General Settings",))
+            assert result.ok, f"General render oracle failed: {result.detail}"
+            checkbox = re.search(r'<input\b[^>]*\bname="pfb_require_converter_scripts"[^>]*>', resp.text)
+            assert checkbox is not None, "General page is missing the Require Converter Scripts checkbox"
+            assert bool(re.search(r"\bchecked\b", checkbox.group(0))) == (stored == "on"), (
+                f"stored {stored!r}, rendered {checkbox.group(0)!r}"
+            )
+            assert "<strong>Edit List Scripts</strong>" in resp.text, "the help must say where a script is added"
+
+            webui.post(path, {"pfb_require_converter_scripts": posted}, timeout=120.0)
+            after = helpers.config_get(smoke_vm, cfg_path)
+            assert after == posted, f"the save must store {posted!r}, got {after!r}"
+    finally:
+        helpers.config_restore_state(smoke_vm, cfg_path, prior)
+
+
 def test_feeds_custom_panel_heading_renders(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
     """The second Feeds panel — the one listing user-configured feeds that don't match the
     predefined catalog — is headed "Custom Feeds", not the former "Unknown user defined Feeds".
@@ -2128,6 +2155,24 @@ def test_feeds_custom_panel_heading_renders(webui: WebUI, php_error_log_guard: P
     assert "Unknown user defined Feeds" not in body, (
         "Feeds page still shows the old 'Unknown user defined Feeds' heading"
     )
+
+
+def test_feed_that_needs_a_script_names_it_and_adding_it_selects_it(
+    webui: WebUI, php_error_log_guard: PhpErrorLogGuard
+) -> None:
+    """issue #5136: the Feeds tab names the pre-script a feed needs, and the form that adds it has it selected."""
+    script = "ip_pre_pfB_ProjectHoneyPot.star"
+    path = "/pfblockerng/pfblockerng_feeds.php?type=ipv4"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("Pre-defined Feeds",))
+    assert result.ok, f"Feeds render oracle failed: {result.detail}"
+    assert f"needs the Pre-process Script {script}." in resp.text
+
+    path = "/pfblockerng/pfblockerng_category_edit.php?type=ipv4&act=add&atype=HoneyPot_IPs"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("Pre-process Script",))
+    assert result.ok, f"group editor render oracle failed: {result.detail}"
+    assert scrape_form_fields(resp.text).get("script_pre") == script
 
 
 # Dual-marked ui_e2e because setup writes one config row; the module-level

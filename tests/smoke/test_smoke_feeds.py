@@ -2741,10 +2741,11 @@ def test_feed_sanity_flag_gates_html_error_page_reject(deployed_vm: SmokeVM, moc
         # Given -- flag OFF (explicit; also the registered default) + a fresh header.
         h.set_feed_sanity(deployed_vm, False)
         spec_off = h.IpCase(aliasname=header_off, feed_url=feed_url, header=header_off, family="v4")
-        with h.CaseContext(deployed_vm, spec_off):
-            # Then -- the scan never ran: Core refused nothing (the before-state).
+        with h.require_converter_scripts(deployed_vm, False), h.CaseContext(deployed_vm, spec_off):
+            # Then -- the scan never ran: the page went through its download to the parse, which finds no entry in it.
             issue = h.core_issue(deployed_vm, f"ip-set/{header_off}/ipv4")
-            assert issue == "", f"flag OFF must be a no-op, but Core refused the feed: {issue!r}"
+            assert issue == "", f"flag OFF must be a no-op, but Core refused the download: {issue!r}"
+            h.assert_ip_feed_refused(deployed_vm, spec_off, "no_usable_entry", stage="parse")
 
         # When -- flip the SAME feed body's flag ON, fetched under a FRESH header.
         h.set_feed_sanity(deployed_vm, True)
@@ -2873,6 +2874,9 @@ def test_structured_text_feed_imports(
 
     The table is then compared as a SET. A member-only assertion cannot fail when a feed
     imports more than it should, and the addresses here are the whole feed.
+
+    Require Converter Scripts (issue #5136) is off: on, the JSON and XML documents are refused before their parse
+    (test_feed_that_is_no_plain_text_needs_a_converter_script).
     """
     feed_url = mock_feeds.feed_url(fixture)
     spec = h.IpCase(aliasname=f"smokemime{label}", feed_url=feed_url, header=f"smokemime{label}", family="v4")
@@ -2888,13 +2892,29 @@ def test_structured_text_feed_imports(
         f"{spec.alias} present before the {label} feed was ever loaded"
     )
 
-    with h.CaseContext(deployed_vm, spec):
+    with h.require_converter_scripts(deployed_vm, False), h.CaseContext(deployed_vm, spec):
         # pf reports a /32 host route bare, so the expected set holds plain addresses.
         members = h.pfctl_table_members(deployed_vm, spec.alias)
         assert sorted(members) == sorted(expected_members), (
             f"{spec.alias} must hold exactly the {label} feed's addresses; "
             f"expected {sorted(expected_members)}, got {sorted(members)}"
         )
+
+
+@pytest.mark.smoke
+@pytest.mark.timeout(120)
+@pytest.mark.parametrize("fixture", ["ip_json.json", "ip_xml.xml", "html_error_page.html"])
+def test_feed_that_is_no_plain_text_needs_a_converter_script(
+    deployed_vm: SmokeVM, mock_feeds: _MockFeedServer, fixture: str
+) -> None:
+    """issue #5136: with Require Converter Scripts on, a web page, JSON or XML without a pre-script is refused.
+
+    test_structured_text_feed_imports loads the same JSON and XML with the setting off.
+    """
+    name = "smokeconv" + fixture.rsplit(".", 1)[1]
+    spec = h.IpCase(aliasname=name, feed_url=mock_feeds.feed_url(fixture), header=name, family="v4")
+    with h.require_converter_scripts(deployed_vm, True), h.CaseContext(deployed_vm, spec):
+        h.assert_ip_feed_refused(deployed_vm, spec, "converter_script_needed", stage="parse")
 
 
 @pytest.mark.smoke

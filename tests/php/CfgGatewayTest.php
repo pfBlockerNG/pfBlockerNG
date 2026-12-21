@@ -1565,6 +1565,8 @@ final class CfgGatewayTest extends TestCase
 			'pfb_feed_internal_allowlist',
 			// ADR-49: opt-in plain-text feed sanity scan toggle
 			'pfb_feed_sanity',
+			// issue #5136: a feed that is no plain text needs a pre-script
+			'pfb_require_converter_scripts',
 			// ADR-40: alias-table apply mode + batch size
 			'pfb_alias_delta_mode',
 			'pfb_alias_delta_batch',

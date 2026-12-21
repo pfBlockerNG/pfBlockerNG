@@ -26,9 +26,11 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
+_LIST_SCRIPTS = Path(__file__).parent.parent / "src/usr/local/pkg/pfblockerng/core/share/list_scripts"
 _FEEDS_JSON = Path(__file__).parent.parent / "src" / "usr" / "local" / "www" / "pfblockerng" / "pfblockerng_feeds.json"
 
 # (retired 404 endpoint, live endpoint, section, feed header) per Maltrail feed:
@@ -138,6 +140,48 @@ def test_blocklist_de_6_headers_unique_across_catalog(catalog: dict) -> None:  #
     ipv6_group = catalog["ipv6"]["BlockListDE_6"]
     colliding = [f["header"] for f in ipv6_group.get("feeds", []) if counts.get(f.get("header", ""), 0) > 1]
     assert not colliding, f"BlockListDE_6 headers collide with other catalog entries: {colliding}"
+
+
+def test_every_script_the_catalog_names_is_shipped(catalog: dict) -> None:  # type: ignore[type-arg]
+    """A feed's ``script`` is a built-in pre-script of its group's type, one for the whole group (issue #5136)."""
+    shipped = {path.name for path in _LIST_SCRIPTS.glob("*.star")}
+    named = set()
+    for section, prefix in (("ipv4", "ip_pre_"), ("ipv6", "ip_pre_"), ("dnsbl", "dnsbl_pre_")):
+        for group, data in catalog[section].items():
+            scripts = {feed["script"] for feed in data["feeds"] if "script" in feed}
+            assert len(scripts) <= 1, f"{group} has one Pre-process Script, its feeds name {scripts}"
+            for script in scripts:
+                assert script in shipped and script.startswith(prefix), f"{group}: {script} is no built-in"
+                named.add(group)
+    assert named == {"HoneyPot", "AWS_4", "AWS_6"}
+
+
+def test_project_honeypot_feeds_are_rss_and_name_their_script(catalog: dict) -> None:  # type: ignore[type-arg]
+    """Project Honey Pot's RSS form is read by the script each of its nine feeds names (issue #5136)."""
+    feeds = [feed for feed in _feeds(catalog) if urlsplit(feed["url"]).hostname == "www.projecthoneypot.org"]
+    base = "https://www.projecthoneypot.org/list_of_ips.php?"
+    assert [feed["url"] for feed in feeds] == [
+        f"{base}{query}rss=1" for query in ("", *(f"t={kind}&" for kind in ("b", "p", "d", "h", "w", "r", "se", "s")))
+    ]
+    assert {feed.get("script") for feed in feeds} == {"ip_pre_pfB_ProjectHoneyPot.star"}
+    # A group's script runs on all its feeds, at every Update: these have a group of their own.
+    assert catalog["ipv4"]["HoneyPot"]["feeds"] == feeds
+
+
+def test_isc_threat_lists_are_asked_for_as_text(catalog: dict) -> None:  # type: ignore[type-arg]
+    """The ISC API answers in XML, which needs a converter script, unless the URL asks for text (issue #5136)."""
+    offered = {feed["header"]: feed["url"] for feed in _feeds(catalog) if "isc.sans.edu/api/threatlist/" in feed["url"]}
+    assert offered == {
+        header: f"https://isc.sans.edu/api/threatlist/{name}?text"
+        for header, name in {
+            "ISC_Errata": "erratasec",
+            "ISC_Shodan": "shodan",
+            "ISC_Rapid7Sonar": "rapid7sonar",
+            "ISC_Shadowserver": "shadowserver",
+            "ISC_Onyphe": "onyphe",
+            "ISC_TOR": "torexit",
+        }.items()
+    }, "ISC_Miner is no longer maintained, and the others must be asked for as text"
 
 
 def test_dead_malc0de_bl_boot_feed_is_discontinued(catalog: dict) -> None:  # type: ignore[type-arg]

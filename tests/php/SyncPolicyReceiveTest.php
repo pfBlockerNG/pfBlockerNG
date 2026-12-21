@@ -448,6 +448,22 @@ final class SyncPolicyReceiveTest extends TestCase
 		$this->assertStringNotContainsString('EVIL', serialize($GLOBALS['config']), 'sender-injected local leaves must not be stored');
 	}
 
+	/** Issue #5136: a group that is new here arrives with the shipped script the sender selected; both nodes then hold one policy. */
+	public function testAReceivedNewGroupHasItsShippedScriptAndTheReceiverHoldsTheSendersPolicy(): void
+	{
+		$sender = ['pfblockernglistsv4' => ['config' => [0 => ['aliasname' => 'HoneyPot', 'action' => 'Deny_Inbound', 'script_pre' => 'ip_pre_pfB_ProjectHoneyPot.star']]],
+			'pfblockerngsync' => ['config' => [0 => ['syncscope' => 'policy']]]];
+
+		$this->receive($sender);
+
+		$this->assertSame('ip_pre_pfB_ProjectHoneyPot.star', config_get_path('installedpackages/pfblockernglistsv4/config/0/script_pre'));
+		$last = $this->state()['last'];
+		$this->assertSame([], $last['ignored']);
+		$this->assertSame($last['incoming_digest'], $last['accepted_digest']);
+		$this->assertSame($this->currentDigest(), $last['accepted_digest']);
+		$this->assertSame([], $this->receive($sender), 'a repeated receive changes nothing');
+	}
+
 	public function testPolicyReceiveOfTheSamePayloadTwiceChangesNothingTheSecondTime(): void
 	{
 		$this->assertNotSame([], $this->receive(self::senderSections()));

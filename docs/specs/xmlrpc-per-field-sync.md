@@ -158,7 +158,12 @@ The checkbox becomes a select stored as the registered field `sync/syncscope`
   row leaves `srcint`, `script_pre`, `script_post`, `agateway_in`, `agateway_out` in any section;
   in `pfblockerngblacklist` the provider credentials `item/*/username` and `item/*/password`; in
   `pfblockerngglobal` every key except `feed_*` (which includes `feed_alt_*`). Everything else is
-  policy.
+  policy. *Amendment 2026-12-21 (issue #5136): a `script_pre` or `script_post` that names a script pfBlockerNG
+  ships (`ip_pre_pfB_*.star` and the like) is policy, as every install has it. On the receiver it fills an empty
+  selection; a script that the group already has stays, and the incoming one is listed under the ignored paths. A
+  selection that the sender clears is not cleared there. An older receiver ignores the script as before.
+  A shipped script that is selected on the receiver is part of its own policy projection: selecting one there is a
+  local policy edit, so it shows as drift and lifts the suppression, and a receiver that also sends then sends it on.*
 - The 19 synced sections, with the classification mode that applies to each, and `pfblockerngdns`, the one more section
   of `pfb_sync_policy_sections()` (#3770):
 
@@ -443,7 +448,10 @@ node's own classification.
    or refused; it makes no claim about runtime.
 2. **Incoming versus accepted.** When the two digests differ after an accepted receive, the payload
    carried leaves this node classifies local or unknown: injected local fields, or a classification
-   difference between builds. The record lists their paths.
+   difference between builds. The record lists their paths. *Amendment 2026-12-21 (issue #5136): they also differ
+   when this node keeps a shipped script that the payload does not have. The record lists the path only when the
+   payload carried another value for it, so without one the ignored paths can be none. The same holds for a section
+   that an older sender does not send and this node keeps.*
 3. **Drift.** The current digest, recomputed on demand, differs from the accepted digest: a local
    edit, a restore, or a lost update since the last receive.
 4. **Apply outcome and effective policy.** The receive outcome in item 1 never claims that the
@@ -639,7 +647,7 @@ never elapsed time.
 7. **Local values and credentials stay local.** With sentinel values in A's six credential leaves,
    Blacklist provider `username` and `password` included, and in every local key, B keeps its own
    after the sync, and B's incoming and accepted digests are equal, which shows A carried none of
-   them.
+   them. *(Issue #5136: with no shipped script selected on B that A does not send.)*
 8. **Injected local field.** A request built by the harness with B's credentials and extra
    `inbound_interface` and Blacklist `item` `password` leaves does not change B's values, and B's
    receive record lists those paths.
