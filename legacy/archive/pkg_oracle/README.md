@@ -1,5 +1,7 @@
 # Real-pkg removal oracle (issue #3515)
 
+Retired: this harness no longer runs. Its scenario needs pfBlockerNG's own config lock, which issue #5330 removed. It is kept for history.
+
 Dev-only; not collected by pytest or PHPUnit and not a CI gate (it needs Docker and the network once, to build).
 
 What it answers: when a package removal **aborts** (the hook exits 3) after pfSense has already stopped and deregistered the
@@ -47,10 +49,10 @@ pfSense CE 2.8.x cannot be pinned (the public repo has no `RELENG_2_8_*` ref; Pl
 the logic that matters; the live 2.8.1 case is `test_an_aborted_removal_*` in `tests/smoke/test_smoke_dns_proxy.py`.
 
 ```sh
-sh tests/pkg_oracle/build.sh  OUT                    # fetch + sha256-verify core files, build pkg 2.1.0, build image $PFB_ORACLE_IMAGE
-sh tests/pkg_oracle/run.sh    OUT REPO recovered master   # the fixed code against core master (9363ac5b): exit 0 iff it held
-sh tests/pkg_oracle/run.sh    OUT REPO recovered r272     # ... against RELENG_2_7_2 (ec956d34)
-sh tests/pkg_oracle/run.sh    OUT BASE broken   master    # the base commit: exit 0 iff the defect reproduces (on the fixed code: FAIL at once)
+sh legacy/archive/pkg_oracle/build.sh  OUT                    # fetch + sha256-verify core files, build pkg 2.1.0, build image $PFB_ORACLE_IMAGE
+sh legacy/archive/pkg_oracle/run.sh    OUT REPO recovered master   # the fixed code against core master (9363ac5b): exit 0 iff it held
+sh legacy/archive/pkg_oracle/run.sh    OUT REPO recovered r272     # ... against RELENG_2_7_2 (ec956d34)
+sh legacy/archive/pkg_oracle/run.sh    OUT BASE broken   master    # the base commit: exit 0 iff the defect reproduces (on the fixed code: FAIL at once)
 ```
 
 Scenario: pfB-DNS serving in module mode; `pkg delete` while another save holds the config lock until the removal's Resolver restore
