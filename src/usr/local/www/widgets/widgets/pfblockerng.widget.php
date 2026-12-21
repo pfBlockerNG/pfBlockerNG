@@ -359,11 +359,17 @@ function pfBlockerNG_update_table() {
 }
 
 
-// Close every open PHP-owned sync-status ledger entry (both facilities) -- the
-// "Clear Failed Downloads" icon's manual dismiss. issue #999: never touches the
-// python-owned ledger (pfb_unbound.py's exclusive writer).
+// The PHP-owned ledger entries the "Clear Failed Downloads" icon may close: all but stage=apply. The tick's apply
+// reconciliation (pfblockerng_tick()) replays an ip/<table>/apply entry's table from its mirror, and re-settles the DNSBL
+// apply, only while that entry is open; both close once the apply converges. The icon and the click share this rule.
+function pfBlockerNG_dismissable(array $php_entries): array {
+	return array_filter($php_entries, fn (array $e): bool => $e['stage'] !== 'apply');
+}
+
+
+// The icon's manual dismiss. issue #999: never touches the python-owned ledger (pfb_unbound.py's exclusive writer).
 function pfBlockerNG_clearfailed($ledger_dir) {
-	foreach (pfb_sync_status_list_open($ledger_dir) as $entry) {
+	foreach (pfBlockerNG_dismissable(pfb_sync_status_list_open($ledger_dir)) as $entry) {
 		pfb_sync_status_close($entry['facility'], $entry['item'], $entry['stage'], $ledger_dir);
 	}
 }
@@ -376,7 +382,9 @@ function pfBlockerNG_get_failed() {
 
 	// ADR-61: ledger-driven -- merge PHP (both facilities) + Python-owned entries,
 	// most-recently-touched first (the old grep's array_reverse equivalent).
-	$entries = array_merge(pfb_sync_status_list_open($pfb['dbdir']), pfb_py_sync_status_list_open($pfb['dnsbldir']));
+	$php_entries = pfb_sync_status_list_open($pfb['dbdir']);
+	$dismissable = pfBlockerNG_dismissable($php_entries) !== [];
+	$entries = array_merge($php_entries, pfb_py_sync_status_list_open($pfb['dnsbldir']));
 	usort($entries, fn ($a, $b) => $b['last_seen'] <=> $a['last_seen']);
 
 	if (!empty($entries)) {
@@ -444,7 +452,7 @@ function pfBlockerNG_get_failed() {
 				$final = $text;
 			}
 
-			if ($counter == 1) {
+			if ($counter == 1 && $dismissable) {
 				$response .= "{$tab6}<li>{$final}&emsp;\n{$tab7}<i class=\"fa-regular fa-trash-can icon-pointer\" id=\"pfblockerngackicon\"
 						title=\"" . gettext("Clear Failed Downloads") . "\" ></i></li>\n";
 			} else {
