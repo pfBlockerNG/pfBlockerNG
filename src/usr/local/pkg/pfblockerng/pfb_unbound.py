@@ -3518,6 +3518,27 @@ def get_q_listener(qstate: Any, kwargs: dict[str, Any] | None) -> tuple[str, str
     return listener_ip, label
 
 
+# dnsbl.log rows: the Alerts page counts a "-" row on the row above it, so every writer of a row
+# chooses its mark (and updates _dnsbl_last_event) and queues the row while holding this lock.
+_dnsbl_log_lock: Any = threading.Lock() if pfb.get("mod_threading") else nullcontext()
+
+
+def _queue_dnsbl_row(csv_line: str) -> None:
+    # The caller holds _dnsbl_log_lock. A row the full log queue drops leaves no run open: the
+    # next block is a new row instead of a repeat counted on the row written before the dropped one.
+    # Only this thread's drops count; other threads' rows (dns_reply.log) share the queue. Without
+    # the queue, the row gets one direct append (no waits under the lock), and a failed one is a drop.
+    global _dnsbl_last_event
+    dropped = getattr(_pfb_log_drops, "count", 0)
+    _pfb_log_drops.no_retry = True
+    try:
+        pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
+    finally:
+        _pfb_log_drops.no_retry = False
+    if getattr(_pfb_log_drops, "count", 0) != dropped:
+        _dnsbl_last_event = None
+
+
 def get_details_dnsbl(
     m_type: str,
     qinfo: query_info | None,
@@ -3592,43 +3613,39 @@ def get_details_dnsbl(
         # back-to-back A+AAAA of one name collapses (dual-stack under-count) and Reports
         # cannot break down by record type. The decision path stays correct and untouched.
 
-        dupEntry = "+"
         event_sig = (q_name_key, q_type, dnsbl, transport, q_ip, listener_ip, listener_interface)
-        if _dnsbl_last_event is not None:
-            if str(_dnsbl_last_event) == str(event_sig):
-                dupEntry = "-"
-            else:
-                _dnsbl_last_event = event_sig
-        else:
-            _dnsbl_last_event = event_sig
-        # Silent modes still increment the per-group counter above.
-        if dnsbl.log_type in ("2", "4", "6"):
-            return True
-
         if q_ip == "Unknown":
             q_ip = "127.0.0.1"
 
-        timestamp = make_timestamp()
+        with _dnsbl_log_lock:
+            if _dnsbl_last_event is not None and str(_dnsbl_last_event) == str(event_sig):
+                dupEntry = "-"
+            else:
+                dupEntry = "+"
+                _dnsbl_last_event = event_sig
+            # Silent modes still increment the per-group counter above.
+            if dnsbl.log_type in ("2", "4", "6"):
+                return True
 
-        csv_line = _csv_row(
-            (
-                "DNSBL-python",
-                timestamp,
-                _log_text(q_name),
-                q_ip,
-                dnsbl.p_type,
-                dnsbl.b_type,
-                dnsbl.group,
-                _log_text(dnsbl.b_eval),
-                dnsbl.feed,
-                dupEntry,
-                q_type,
-                transport,
-                listener_ip,
-                listener_interface,
+            csv_line = _csv_row(
+                (
+                    "DNSBL-python",
+                    make_timestamp(),
+                    _log_text(q_name),
+                    q_ip,
+                    dnsbl.p_type,
+                    dnsbl.b_type,
+                    dnsbl.group,
+                    _log_text(dnsbl.b_eval),
+                    dnsbl.feed,
+                    dupEntry,
+                    q_type,
+                    transport,
+                    listener_ip,
+                    listener_interface,
+                )
             )
-        )
-        pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
+            _queue_dnsbl_row(csv_line)
 
     return True
 
@@ -3650,32 +3667,38 @@ def _log_idn_alert(
     breaking resolution. The line mirrors ``get_details_dnsbl``'s CSV columns so the alerts
     page renders it identically -- with ``b_type`` "Homoglyph_Alert" marking it a non-block
     alert, and ``b_eval`` carrying the dual form (``xn-- [decoded] script``).
+
+    The row is always new (``+``) and ends a run of repeated blocks: the next block is ``+`` too,
+    since the Alerts page would count a ``-`` row on this one.
     """
+    global _dnsbl_last_event
     feed, group, b_eval = idn_alert
     listener_ip, listener_interface = get_q_listener(
         None, {"pfb_listener_ip": listener_ip, "pfb_listener_interface": listener_interface}
     )
     if q_ip == "Unknown":
         q_ip = "127.0.0.1"
-    csv_line = _csv_row(
-        (
-            "DNSBL-python",
-            make_timestamp(),
-            _log_text(q_name),
-            q_ip,
-            "Python",  # p_type
-            "Homoglyph_Alert",  # b_type -- distinguishes an alert from a block
-            group,
-            _log_text(b_eval),
-            feed,
-            "+",  # dupEntry
-            q_type,
-            get_q_transport(None, {"pfb_transport": transport}),
-            listener_ip,
-            listener_interface,
+    with _dnsbl_log_lock:
+        _dnsbl_last_event = None
+        csv_line = _csv_row(
+            (
+                "DNSBL-python",
+                make_timestamp(),
+                _log_text(q_name),
+                q_ip,
+                "Python",  # p_type
+                "Homoglyph_Alert",  # b_type -- distinguishes an alert from a block
+                group,
+                _log_text(b_eval),
+                feed,
+                "+",  # dupEntry
+                q_type,
+                get_q_transport(None, {"pfb_transport": transport}),
+                listener_ip,
+                listener_interface,
+            )
         )
-    )
-    pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
+        _queue_dnsbl_row(csv_line)
 
 
 def _log_upstream_block(
@@ -3696,32 +3719,36 @@ def _log_upstream_block(
     PHP Reports/Alerts page can filter and render it distinctly (a later PR).
     ``b_eval`` is the classifier label (e.g. ``"NXRA"``); ``feed`` is the provider
     name from EDE EXTRA-TEXT, or ``"External"`` when the reply carried none.
-    No consecutive-duplicate suppression for now (noted as a follow-up).
+    No consecutive-duplicate suppression for now (noted as a follow-up). Like an alert row, the
+    row ends a run of repeated blocks.
     """
+    global _dnsbl_last_event
     listener_ip, listener_interface = get_q_listener(
         None, {"pfb_listener_ip": listener_ip, "pfb_listener_interface": listener_interface}
     )
     log_ip = "127.0.0.1" if q_ip == "Unknown" else q_ip
     transport = get_q_transport(None, {"pfb_transport": transport})
-    csv_line = _csv_row(
-        (
-            "DNSBL-python",
-            make_timestamp(),
-            _log_text(q_name),
-            log_ip,
-            "Python",  # p_type
-            "Upstream_Block",  # b_type -- greppable prefix, distinct from feed blocks
-            "Upstream",  # group
-            _log_text(result.label),  # b_eval, e.g. "NXRA" / "EDE15 (Blocked)"
-            _log_text(result.provider) or "External",  # feed -- EDE EXTRA-TEXT is off the wire
-            "+",  # dupEntry (dedup follow-up)
-            q_type,
-            transport,
-            listener_ip,
-            listener_interface,
+    with _dnsbl_log_lock:
+        _dnsbl_last_event = None
+        csv_line = _csv_row(
+            (
+                "DNSBL-python",
+                make_timestamp(),
+                _log_text(q_name),
+                log_ip,
+                "Python",  # p_type
+                "Upstream_Block",  # b_type -- greppable prefix, distinct from feed blocks
+                "Upstream",  # group
+                _log_text(result.label),  # b_eval, e.g. "NXRA" / "EDE15 (Blocked)"
+                _log_text(result.provider) or "External",  # feed -- EDE EXTRA-TEXT is off the wire
+                "+",  # dupEntry (dedup follow-up)
+                q_type,
+                transport,
+                listener_ip,
+                listener_interface,
+            )
         )
-    )
-    pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
+        _queue_dnsbl_row(csv_line)
     # Increment the aggregate Upstream group counter (parity with per-feed DNSBL blocks).
     if pfb["sqlite3_dnsbl_con"] and group_epoch:
         pfb_db_enqueue(
@@ -3823,13 +3850,18 @@ def _csv_row(fields: tuple[Any, ...]) -> str:
 def _log_entry_direct(line: str, log: str) -> None:
     # Synchronous fallback used when the logging pipeline is not running (during
     # init, in the test suite, or if it failed to start): open/append/close per line.
-    for i in range(1, 5):
+    # A dnsbl.log row (_queue_dnsbl_row) gets one attempt, and a failed one is recorded as a drop.
+    tries = 1 if getattr(_pfb_log_drops, "no_retry", False) else 4
+    for i in range(1, tries + 1):
         try:
             with open(log, "a", encoding="utf-8") as append_log:
                 append_log.write(line + "\n")
         except Exception as e:
-            if i == 4:
+            if i == tries:
                 sys.stderr.write("[pfBlockerNG]: log_entry: {}: {}".format(i, e))
+            if tries == 1:
+                _pfb_log_drops.count = getattr(_pfb_log_drops, "count", 0) + 1
+                return
             time.sleep(0.25)
             continue
         break
@@ -3856,6 +3888,17 @@ class _PfbLogFilter(logging.Filter):
         return record.name == self._name
 
 
+class _PfbLogDrops:
+    # Stands in for threading.local() when the module runs without threads.
+    count = 0
+    no_retry = False
+
+
+# Rows the full queue (or a failed direct append) dropped, per thread that logged them (read by
+# _queue_dnsbl_row()).
+_pfb_log_drops: Any = threading.local() if pfb.get("mod_threading") else _PfbLogDrops()
+
+
 class _PfbDropQueueHandler(logging.handlers.QueueHandler):
     # Never block the DNS path: drop the record when the bounded queue is full.
     def enqueue(self, record: Any) -> None:
@@ -3863,6 +3906,7 @@ class _PfbDropQueueHandler(logging.handlers.QueueHandler):
             self.queue.put_nowait(record)
         except queue.Full:
             pfb["log_dropped"] = pfb.get("log_dropped", 0) + 1
+            _pfb_log_drops.count = getattr(_pfb_log_drops, "count", 0) + 1
 
 
 def _pfb_guard_emit(handler: Any) -> Any:
