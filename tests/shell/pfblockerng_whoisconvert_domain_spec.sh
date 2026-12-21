@@ -210,3 +210,114 @@ EOF
     The contents of file "${pfborig}${alias}.orig" should equal '2001:db8::9'
   End
 End
+
+Describe 'whoisconvert() treats a DNSBL answer as a failed lookup (issue #5227)'
+  # The firewall resolves the list's domains through its own resolver, so a
+  # domain that DNSBL also lists comes back as the DNSBL VIP, or as 0.0.0.0 / ::
+  # under Null Blocking. That answer is not the domain's address: the entry
+  # fails like any other failed lookup (.fail, nothing written for it). The VIP
+  # of the list's family is passed as whoisconvert()'s first argument.
+  setup() {
+    work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/whoisdnsbl.XXXXXX")"
+    pfborig="${work}/orig/"; mkdir -p "$pfborig"
+    alias="DnsblList"
+    max="_v4"
+
+    pathhost="${work}/host"
+    cat > "$pathhost" <<'HOST'
+#!/bin/sh
+name="$3"
+case "$name" in
+	good.example)     echo "$name has address 203.0.113.5" ;;
+	blocked.example)  echo "$name has address 0.0.0.0" ;;
+	vip.example)      echo "$name has address 10.10.10.1" ;;
+	near.example)     echo "$name has address 10.10.10.10" ;;
+	mixed.example)    echo "$name has address 203.0.113.7"; echo "$name has address 0.0.0.0" ;;
+	good6.example)    echo "$name has IPv6 address 2001:db8::5" ;;
+	blocked6.example) echo "$name has IPv6 address ::" ;;
+	vip6.example)     echo "$name has IPv6 address fd00::a0a:a01" ;;
+	*)                echo "Host $name not found: 3(NXDOMAIN)"; exit 1 ;;
+esac
+exit 0
+HOST
+    chmod +x "$pathhost"
+    make_timeout_passthrough
+
+    printf '198.51.100.7\n' > "${pfborig}${alias}.orig"
+  }
+  cleanup() { rm -rf "$work"; }
+  BeforeAll 'pfb_source'
+  Before 'setup'
+  After 'cleanup'
+
+  It 'fails an IPv4 entry answered with 0.0.0.0 and restores the previous data'
+    dedup="blocked.example"
+    When call whoisconvert
+    The status should be success
+    The stdout should include 'Failed to resolve host [ blocked.example ]: it resolves to the DNSBL address'
+    The stdout should include 'Restoring previous data'
+    The path "${pfborig}${alias}.fail" should be exist
+    The contents of file "${pfborig}${alias}.orig" should equal '198.51.100.7'
+  End
+
+  It 'fails an entry answered with the IPv4 DNSBL VIP and keeps the other entries'
+    dedup="good.example,vip.example"
+    When call whoisconvert 10.10.10.1
+    The status should be success
+    The stdout should include 'Failed to resolve host [ vip.example ]: it resolves to the DNSBL address'
+    The path "${pfborig}${alias}.fail" should be exist
+    The contents of file "${pfborig}${alias}.orig" should include '203.0.113.5'
+    The contents of file "${pfborig}${alias}.orig" should not include '10.10.10.1'
+    The contents of file "${pfborig}${alias}.orig" should not include 'vip.example'
+  End
+
+  It 'keeps an address that only starts like the VIP'
+    dedup="near.example"
+    When call whoisconvert 10.10.10.1
+    The status should be success
+    The stdout should include 'completed'
+    The contents of file "${pfborig}${alias}.orig" should include '10.10.10.10'
+    The path "${pfborig}${alias}.fail" should not be exist
+  End
+
+  It 'keeps the VIP address when no VIP is passed'
+    dedup="vip.example"
+    When call whoisconvert
+    The status should be success
+    The stdout should include 'completed'
+    The contents of file "${pfborig}${alias}.orig" should include '10.10.10.1'
+    The path "${pfborig}${alias}.fail" should not be exist
+  End
+
+  It 'keeps the real addresses of an answer that also holds 0.0.0.0'
+    dedup="mixed.example"
+    When call whoisconvert 10.10.10.1
+    The status should be success
+    The stdout should include 'completed'
+    The contents of file "${pfborig}${alias}.orig" should include '203.0.113.7'
+    The contents of file "${pfborig}${alias}.orig" should not include '0.0.0.0'
+    The path "${pfborig}${alias}.fail" should not be exist
+  End
+
+  It 'fails an IPv6 entry answered with ::'
+    max="_v6"
+    printf '2001:db8::9\n' > "${pfborig}${alias}.orig"
+    dedup="blocked6.example"
+    When call whoisconvert
+    The status should be success
+    The stdout should include 'Failed to resolve host [ blocked6.example ]: it resolves to the DNSBL address'
+    The path "${pfborig}${alias}.fail" should be exist
+    The contents of file "${pfborig}${alias}.orig" should equal '2001:db8::9'
+  End
+
+  It 'fails an entry answered with the IPv6 DNSBL VIP and keeps the other entries'
+    max="_v6"
+    dedup="good6.example,vip6.example"
+    When call whoisconvert fd00::a0a:a01
+    The status should be success
+    The stdout should include 'Failed to resolve host [ vip6.example ]: it resolves to the DNSBL address'
+    The path "${pfborig}${alias}.fail" should be exist
+    The contents of file "${pfborig}${alias}.orig" should include '2001:db8::5'
+    The contents of file "${pfborig}${alias}.orig" should not include 'fd00::a0a:a01'
+  End
+End
