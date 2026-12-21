@@ -151,7 +151,8 @@ func TestACLQuotedWordNeedsNoBlankNextToIt(t *testing.T) {
 }
 
 // Unbound reads a last line that no newline ends. The gateway reads one once a second reload finds the same text there,
-// so a file caught while it is written is never read cut off; until then that reload counts as failed.
+// so a file caught while it is written is not read cut off by the reload that finds it; until then the rows read so far
+// apply, or the last good rules.
 func TestACLUnterminatedLastRowIsReadOnTheNextReload(t *testing.T) {
 	var log capturedLog
 	path := writeACLFile(t, "access-control: 10.0.0.0/8 allow\naccess-control: 10.1.0.0/16 deny")
@@ -190,7 +191,8 @@ func TestACLSavingWithoutTheFinalNewlineKeepsTheDeny(t *testing.T) {
 }
 
 // A writer that has truncated the file and written only part of its last row must not have that part read on the
-// reload that finds it: a cut `deny_non_local` reads as `deny`. Each new last line waits for one more reload. No other row names the client, so
+// reload that finds it: a cut `deny_non_local` reads as `deny`. A last row that denies or refuses waits for one more
+// reload; one that forwards is read at once, since no cut of it acts more strictly. No other row names the client, so
 // each step has its own outcome: unmatched (refuse), `deny_non_local` (forward) and `deny` (drop).
 func TestACLCutOffLastRowWaitsForTheNextReload(t *testing.T) {
 	path := writeACLFile(t, aclText("11.0.0.0/8 allow"))
@@ -204,8 +206,6 @@ func TestACLCutOffLastRowWaitsForTheNextReload(t *testing.T) {
 	checkLookup(t, a, "10.1.1.1", ACLRefuse)
 
 	rewriteFile(t, path, aclText("11.0.0.0/8 allow")+"access-control: 10.1.0.0/16 deny_non_local")
-	a.Refresh()
-	checkLookup(t, a, "10.1.1.1", ACLRefuse) // a new last line waits one reload
 	a.Refresh()
 	checkLookup(t, a, "10.1.1.1", ACLForward)
 
@@ -239,7 +239,7 @@ func TestACLUnterminatedLastLineOfAnyFileIsReadOnTheNextReload(t *testing.T) {
 		}, ACLRefuse, ACLDrop},
 		{"implicit-allow row on the last line", map[string]string{
 			"unbound.conf": "server:\n" + aclText("10.0.0.0/8 deny") + "access-control-view: 10.1.0.0/16 v1",
-		}, ACLDrop, ACLForward},
+		}, ACLForward, ACLForward}, // an implicit allow forwards, so it is read at once
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -331,4 +331,49 @@ func TestACLUnterminatedLastRowReadOnceStaysReadWhenAnotherFileChanges(t *testin
 	if got := strings.Count(log.joined(), "no newline"); got != waited {
 		t.Errorf("a last row read before must not wait again; log:\n%s", log.joined())
 	}
+}
+
+// A last row that forwards is read at once: every cut of it either forwards too or names no action, so reading it can
+// never make the gateway stricter than Unbound. Before a first good load, the gateway then answers the client the row
+// allows from the first second.
+func TestACLUnterminatedLastRowThatForwardsIsReadAtOnce(t *testing.T) {
+	var log capturedLog
+	a := NewACL(writeACLFile(t, aclText("10.0.0.0/8 deny")+"access-control: 10.1.1.1/32 allow"), log.logf)
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	checkLookup(t, a, "10.2.2.2", ACLDrop)
+	if strings.Contains(log.joined(), "no newline") || a.Refresh() {
+		t.Errorf("a last row that forwards must neither wait nor make the next tick reload; log:\n%s", log.joined())
+	}
+}
+
+// While a last deny row waits, the rest of the reload is served: a row the same save added above it applies at once,
+// and the waiting row's netblock keeps what the last good rules gave it (here nothing) until the next reload.
+func TestACLWaitingLastRowDoesNotHoldBackTheRowsAboveIt(t *testing.T) {
+	path := writeACLFile(t, aclText("10.0.0.0/8 deny"))
+	a := NewACL(path, t.Logf)
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+
+	rewriteFile(t, path, aclText("10.0.0.0/8 deny", "10.1.1.1/32 allow")+"access-control: 11.0.0.0/8 deny")
+	if !a.Refresh() {
+		t.Fatal("Refresh() after the save: got changed=false, want true")
+	}
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	checkLookup(t, a, "11.1.1.1", ACLRefuse)
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	checkLookup(t, a, "11.1.1.1", ACLDrop)
+}
+
+// A waiting last deny row for a netblock the last good rules allowed keeps the allow until the next reload reads it.
+func TestACLWaitingLastDenyKeepsTheActionInForceForItsNetblock(t *testing.T) {
+	path := writeACLFile(t, aclText("10.1.0.0/16 allow", "12.0.0.0/8 deny"))
+	a := NewACL(path, t.Logf)
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+
+	rewriteFile(t, path, aclText("12.0.0.0/8 refuse")+"access-control: 10.1.0.0/16 deny")
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	checkLookup(t, a, "12.1.1.1", ACLRefuse)
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
 }
