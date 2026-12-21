@@ -121,7 +121,9 @@ func newClientsRig(t *testing.T, a platform.Aliases, s platform.Schedules) *clie
 	r.h = newPfbDNS(t.Context(), dns.Paths{StatsDir: r.state, LogDir: r.state}, r.state, p,
 		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, r.store, nil, nil, nil, r.zone.Load, logger)
 	t.Cleanup(r.h.stop)
-	waitFor(t, func() bool { c := r.h.clients.Load(); return c != nil && !c.early })
+	if a.Good() && s.Good() {
+		waitFor(t, func() bool { return r.h.clients.Load() != nil })
+	}
 	return r
 }
 
@@ -498,38 +500,45 @@ func TestAQueryGetsThePoliciesOfItsOwnSnapshot(t *testing.T) {
 	if got := r.h.policiesOf([]byte("{"), lan); !slices.Equal(got, []string{clientpolicy.Baseline}) {
 		t.Errorf("policies that do not read: %v", got)
 	}
-	r.h.clients.Store(nil)
-	r.h.held.Store(nil)
-	if got := r.h.policiesOf(text("new"), lan); !slices.Equal(got, []string{"new", clientpolicy.Baseline}) {
-		t.Errorf("before the platform was read: %v", got)
-	}
 }
 
-// Scenario (#1617): Core starts while the platform cannot give its aliases. A policy that needs none applies, so that a migrated bypass
-// client keeps its bypass over a restart. One that needs them waits, and so does every policy after it: its clients are not known, and
-// must not get a laxer policy instead. No notice calls the aliases missing.
-func TestAPolicyThatNeedsNothingOfThePlatformAppliesWithoutIt(t *testing.T) {
-	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
-	first := `{"id":"p.first","name":"First","enabled":true,"userGroups":[{"group":"g.lan"}],"schedule":"","bypassAll":true},`
-	if err := r.save(strings.Replace(clientPolicies, `"policies":[`, `"policies":[`+first, 1)); err != nil {
-		t.Fatal(err)
+// Scenario (#1617): Core starts while the platform cannot give its aliases, or its Schedules. pfB-DNS serves nothing until both are read, as
+// with the rest of the document: no client is answered by fewer policies than it has, and no notice calls an alias or a Schedule missing.
+func TestPfbDNSServesNothingUntilTheAliasesAndTheSchedulesAreRead(t *testing.T) {
+	failed := platform.Section{State: platform.Failed, Reason: "busy"}
+	for name, c := range map[string]struct {
+		aliases   platform.Aliases
+		schedules platform.Schedules
+	}{
+		"aliases":            {platform.Aliases{Section: failed}, loadedSchedules(workRanges)},
+		"schedules":          {loadedAliases(consoles), platform.Schedules{Section: failed}},
+		"aliases, schedules": {platform.Aliases{Section: failed}, platform.Schedules{Section: failed}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newClientsRig(t, c.aliases, c.schedules)
+			if err := r.save(clientPolicies); err != nil {
+				t.Fatal(err)
+			}
+			r.update()
+			waitFor(t, func() bool {
+				return strings.Contains(r.log.String(), "pfB-DNS serves nothing until the platform's "+name+" can be read")
+			})
+			if st, err := r.h.gateway.Status(); err != nil || st.Outcome.State != "stopped" || st.Generation != 0 {
+				t.Fatalf("pfB-DNS serves: %+v, %v", st, err)
+			}
+			r.document(loadedAliases(consoles), loadedSchedules(workRanges))
+			r.h.platformChanged()
+			waitFor(t, func() bool {
+				st, err := r.h.gateway.Status()
+				return err == nil && st.Status != nil && r.h.clients.Load() != nil
+			})
+			r.becomes(console, working, "p.kids")
+			r.store.Notify(t.Context())
+			if text := r.notices.text(); text != "" {
+				t.Errorf("a notice: %q", text)
+			}
+		})
 	}
-	r.update()
-	r.becomes(console, working, "p.kids")
-	r.becomes(lan, working, "p.first", "p.lan")
-	failed := clientSections{aliases: platform.Aliases{Section: platform.Section{State: platform.Failed, Reason: "busy"}}, schedules: loadedSchedules(workRanges)}
-	for what, held := range map[string]*clientSections{"nothing was read": nil, "the aliases failed": &failed} {
-		r.h.held.Store(held)
-		r.h.compileClients()
-		r.becomes(lan, working, "p.first")
-		r.becomes(console, working)
-		r.store.Notify(t.Context())
-		if text := r.notices.text(); text != "" {
-			t.Errorf("%s: a notice: %q", what, text)
-		}
-	}
-	r.h.platformChanged()
-	r.becomes(console, working, "p.kids")
 }
 
 // Scenario (#1621): while pfB-DNS cannot start on a new port nothing serves, which says nothing of the policies: they stay, and so does the

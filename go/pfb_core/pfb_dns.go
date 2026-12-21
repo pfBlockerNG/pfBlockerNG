@@ -269,7 +269,7 @@ func (h *pfbDNS) configure(generation uint64) {
 	if h.doc == nil {
 		return
 	}
-	if why := unreadSections(h.doc); why != h.unread {
+	if why := unreadSections(append(h.doc.Sections(), h.held.Load().sections()...)); why != h.unread {
 		h.unread = why
 		if why != "" {
 			h.log.Printf("pfB-DNS serves nothing until the platform's %s can be read", why)
@@ -371,9 +371,9 @@ func keep[T interface{ Good() bool }](next *T, last T) {
 
 // unreadSections names the sections pfB-DNS cannot serve without that have never had good data; "" when it can serve. A lease
 // family is never one: a DHCP server that cannot be read must not hold DNS back.
-func unreadSections(d *platform.DNS, skip ...string) string {
+func unreadSections(sections []platform.Named, skip ...string) string {
 	var out []string
-	for _, s := range d.Sections() {
+	for _, s := range sections {
 		if !s.Leases && !s.Good() && !slices.Contains(skip, s.Name) {
 			out = append(out, s.Name)
 		}
@@ -622,7 +622,7 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		if err != nil {
 			return nil, err
 		}
-		if why := unreadSections(&doc.DNS, "acls"); why != "" { // the check needs the facts, never the ACL
+		if why := unreadSections(doc.DNS.Sections(), "acls"); why != "" { // the check needs the facts, never the ACL
 			return nil, newError(codeUnavailable, "the platform's "+why+" cannot be read")
 		}
 		f := &dnsFacts{doc.DNS.Facts()}

@@ -35,9 +35,7 @@ type compiledClients struct {
 	config   clientpolicy.Config
 	policies *clientpolicy.Generation
 	problems []clientpolicy.Problem
-	fault    error           // the text does not read: no policy applies
-	early    bool            // compiled before the aliases and the Schedules were read: a policy that points at one does not apply yet
-	held     *clientSections // the platform sections it was compiled on
+	fault    error // the text does not read: no policy applies
 }
 
 // clientSections are the parts of the platform document Group Policies point at.
@@ -46,11 +44,15 @@ type clientSections struct {
 	schedules platform.Schedules
 }
 
+func (c *clientSections) sections() []platform.Named {
+	return []platform.Named{{Name: "aliases", Section: &c.aliases.Section}, {Name: "schedules", Section: &c.schedules.Section}}
+}
+
 // takeClients keeps the document's aliases and Schedules.
 func (h *pfbDNS) takeClients(doc platform.Document) {
 	next := &clientSections{doc.Aliases, doc.Schedules}
 	var failed []string
-	for _, s := range []platform.Named{{Name: "aliases", Section: &doc.Aliases.Section}, {Name: "schedules", Section: &doc.Schedules.Section}} {
+	for _, s := range next.sections() {
 		if !s.Good() {
 			failed = append(failed, s.Name+": "+s.Reason)
 		}
@@ -70,10 +72,11 @@ func (h *pfbDNS) takeClients(doc platform.Document) {
 
 // compileClients has client answer by the Group Policies of the snapshot served, as the last Update took them from the settings, and by
 // the platform as it is now, and tells the administrator which policies do not apply, and why, without waiting for the platform's
-// notifier. Until the aliases and the Schedules have been read once, it tells nothing: a reference that is not there yet is not one that
-// is gone.
+// notifier. Until the aliases and the Schedules have been read once, pfB-DNS serves nothing (configure), and this does nothing: a
+// reference that is not there yet is not one that is gone.
 func (h *pfbDNS) compileClients() {
-	if h.settings == nil {
+	held := h.held.Load()
+	if h.settings == nil || held == nil || unreadSections(held.sections()) != "" {
 		return
 	}
 	st, err := h.gateway.Status()
@@ -85,9 +88,6 @@ func (h *pfbDNS) compileClients() {
 		text = st.DNSBL.Clients
 	}
 	c := h.compile(text, true)
-	if c.early {
-		return
-	}
 	if c.fault != nil {
 		h.log.Printf("the snapshot's Group Policies cannot be read, none applies: %v", c.fault)
 	}
@@ -132,37 +132,21 @@ func (h *pfbDNS) migrateBypass(served clientpolicy.Config) {
 func (h *pfbDNS) compile(text []byte, again bool) *compiledClients {
 	h.compiling.Lock() // what is stored last is of the last platform document
 	defer h.compiling.Unlock()
-	sections := h.held.Load()
-	held, early := sections, sections == nil || !sections.aliases.Good() || !sections.schedules.Good()
-	if c := h.clients.Load(); !again && c != nil && bytes.Equal(c.text, text) && c.held == sections {
+	if c := h.clients.Load(); !again && c != nil && bytes.Equal(c.text, text) {
 		return c
 	}
-	if held == nil {
-		held = &clientSections{}
-	}
+	held := h.held.Load() // read: nothing asks before
 	zone := time.Local
 	if h.zone != nil {
 		zone = h.zone()
 	}
-	c := &compiledClients{text: text, early: early, held: sections}
+	c := &compiledClients{text: text}
 	if len(text) > 0 {
 		if c.fault = json.Unmarshal(text, &c.config); c.fault != nil {
 			c.config = clientpolicy.Config{}
 		}
 	}
-	p := clientpolicy.Platform{Aliases: held.aliases.Aliases, Schedules: held.schedules.Schedules}
-	c.policies, c.problems = clientpolicy.Compile(c.config, p, zone)
-	if early { // whose a policy is that waits for the platform is not known: the ones after it may be laxer, so they wait too
-		waits := slices.IndexFunc(c.config.Policies, func(policy clientpolicy.Policy) bool {
-			return policy.Enabled && slices.ContainsFunc(c.problems, func(problem clientpolicy.Problem) bool {
-				return problem.Policy == policy.ID && problem.Kind != clientpolicy.MissingGroup
-			})
-		})
-		if waits >= 0 {
-			c.config.Policies = c.config.Policies[:waits]
-			c.policies, c.problems = clientpolicy.Compile(c.config, p, zone)
-		}
-	}
+	c.policies, c.problems = clientpolicy.Compile(c.config, clientpolicy.Platform{Aliases: held.aliases.Aliases, Schedules: held.schedules.Schedules}, zone)
 	h.clients.Store(c)
 	return c
 }
@@ -220,7 +204,7 @@ func (h *pfbDNS) refuseClients(projection string, before, values map[string]any)
 // have replaced since.
 func (h *pfbDNS) policiesOf(text []byte, addr netip.Addr) []string {
 	c := h.clients.Load()
-	if c == nil || !bytes.Equal(c.text, text) || c.early {
+	if c == nil || !bytes.Equal(c.text, text) {
 		c = h.compile(text, false)
 	}
 	return h.client(h.ctx, c.policies, addr, time.Now()).Policies
