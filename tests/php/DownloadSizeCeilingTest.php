@@ -308,7 +308,7 @@ final class DownloadSizeCeilingTest extends TestCase
 	{
 		$allowed = [
 			// Helper-script calls that post-process an ALREADY-extracted text feed.
-			'exec("{$pfb[\'script\']} whoisconvert {$header_esc} {$vtype} {$list_url_esc} {$elog}");',
+			'exec("{$pfb[\'script\']} whoisconvert {$header_esc} {$vtype} {$list_url_esc} " . pfb_whois_dnsbl_vip_arg($vtype) . " {$elog}");',
 			'exec("{$pfb[\'script\']} asn_table {$elog}");',
 			// Capped. This one stays a prefix: it covers every capped call site, each
 			// with its own argument list. So a command concatenated onto a capped call

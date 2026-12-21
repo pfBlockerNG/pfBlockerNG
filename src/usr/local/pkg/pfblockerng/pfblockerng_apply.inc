@@ -4358,7 +4358,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									// Process Domain/AS based custom list
 									$custom_list = str_replace("\n", ',', pfb_text_area_decode($list['custom'], FALSE, TRUE, TRUE));
 									if (!empty(pfb_filter($custom_list, PFB_FILTER_CSV_WHOIS, 'Process Domain/AS based custom list'))) {
-										exec("{$pfb['script']} whoisconvert {$header_esc} {$list['vtype']} {$custom_list} {$elog}");
+										exec("{$pfb['script']} whoisconvert {$header_esc} {$list['vtype']} {$custom_list} " . pfb_whois_dnsbl_vip_arg($list['vtype']) . " {$elog}");
 									} else {
 										pfb_logger("\nFailed to process customlist [AS/Whois convert | " . htmlspecialchars($custom_list) . " ]", 1);
 									}

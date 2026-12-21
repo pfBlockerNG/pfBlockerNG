@@ -23788,6 +23788,23 @@ function pfb_download_clock_ns(): int {
 	return isset($pfb['download_clock']) ? (int) ($pfb['download_clock'])() : hrtime(TRUE);
 }
 
+// issue #5227: the shell-quoted DNSBL VIP of $vtype's family ('_v4' | '_v6'), in the form host(1)
+// prints, for whoisconvert(): the firewall's own resolver answers a name DNSBL lists with it, and
+// that answer is not the name's address. '' when DNSBL is off or no valid VIP of that family is set.
+function pfb_whois_dnsbl_vip_arg(string $vtype): string {
+	global $pfb;
+
+	$vip = '';
+	if (($pfb['dnsbl'] ?? PfbToggle::Off) === PfbToggle::On) {
+		$v6   = $vtype === '_v6';
+		$addr = (string) ($v6 ? ($pfb['dnsbl_vip6'] ?? '') : ($pfb['dnsbl_vip4'] ?? ''));
+		if (filter_var($addr, FILTER_VALIDATE_IP, $v6 ? FILTER_FLAG_IPV6 : FILTER_FLAG_IPV4) !== FALSE) {
+			$vip = (string) inet_ntop((string) inet_pton($addr));
+		}
+	}
+	return escapeshellarg($vip);
+}
+
 // issue #2820: the detector promotes a response's ADR-42 validators before the ingest it
 // schedules can accept the body, so a refused ingest drops them here -- at the single exit,
 // so no reject stage can diverge -- or the rejected body 304s the next conditional GET.
@@ -23976,7 +23993,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 	}
 	elseif ($format == 'whois' || $format == 'asn') {
 		// Convert a Domain name/AS into its respective IP addresses
-		exec("{$pfb['script']} whoisconvert {$header_esc} {$vtype} {$list_url_esc} {$elog}");
+		exec("{$pfb['script']} whoisconvert {$header_esc} {$vtype} {$list_url_esc} " . pfb_whois_dnsbl_vip_arg($vtype) . " {$elog}");
 		return PfbDownloadResult::success();
 	}
 	else {
