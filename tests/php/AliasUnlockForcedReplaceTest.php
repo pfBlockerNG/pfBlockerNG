@@ -29,7 +29,7 @@ final class AliasUnlockForcedReplaceTest extends TestCase
 	{
 		$src = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc');
 		self::assertIsString($src);
-		$start = strpos($src, 'foreach ($final_alias as $final) {');
+		$start = strpos($src, "\$pfb_ip_open = pfb_ip_apply_open(\$pfb['dbdir']);");
 		$end = strpos($src, 'unset($pfb_delta_mode, $pfb_delta_batch', $start === FALSE ? 0 : $start);
 		self::assertNotFalse($start, 'reload loop start not found');
 		self::assertNotFalse($end, 'reload loop end not found');
@@ -78,6 +78,7 @@ final class AliasUnlockForcedReplaceTest extends TestCase
 		$run = static function (bool $pfb_ip_unlock_forced, array $pfb_alias_prev_sets): void {
 			global $pfb;
 			$final_alias = [self::ALIAS];
+			$pfb_dedup_families = [];
 			$pfb_delta_mode = 'auto';
 			$pfb_delta_batch = 512;
 			eval(self::$region);

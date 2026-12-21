@@ -136,25 +136,31 @@ SH
 		return $paths;
 	}
 
-	/** @return array<string, array{string, string, string}> */
+	/**
+	 * An add batch that is not written whole also stops the deletes: the table keeps its old entries until the retry's
+	 * replace, instead of losing them without the new ones.
+	 *
+	 * @return array<string, array{string, string, list<string>}>
+	 */
 	public static function failedBatchProvider(): array
 	{
 		return [
-			'add batch: tempnam fails'      => ['add', 'tempnam', 'delete 192.0.2.2,'],
-			'add batch: short write'        => ['add', 'short', 'delete 192.0.2.2,'],
-			'add batch: write fails'        => ['add', 'false', 'delete 192.0.2.2,'],
-			'delete batch: tempnam fails'   => ['del', 'tempnam', 'add 192.0.2.3,'],
-			'delete batch: short write'     => ['del', 'short', 'add 192.0.2.3,'],
-			'delete batch: write fails'     => ['del', 'false', 'add 192.0.2.3,'],
+			'add batch: tempnam fails'      => ['add', 'tempnam', []],
+			'add batch: short write'        => ['add', 'short', []],
+			'add batch: write fails'        => ['add', 'false', []],
+			'delete batch: tempnam fails'   => ['del', 'tempnam', ['add 192.0.2.3,']],
+			'delete batch: short write'     => ['del', 'short', ['add 192.0.2.3,']],
+			'delete batch: write fails'     => ['del', 'false', ['add 192.0.2.3,']],
 		];
 	}
 
+	/** @param list<string> $otherOps */
 	#[DataProvider('failedBatchProvider')]
-	public function testABatchThatCannotBeWrittenWholeSkipsPfctlAndKeepsTheEntryOpen(string $failing, string $how, string $otherOp): void
+	public function testABatchThatCannotBeWrittenWholeSkipsPfctlAndKeepsTheEntryOpen(string $failing, string $how, array $otherOps): void
 	{
 		$paths = $this->delta($failing, $how);
 
-		$this->assertSame([$otherOp], $this->ops(), 'only the batch written whole may reach pfctl');
+		$this->assertSame($otherOps, $this->ops(), 'only a batch written whole may reach pfctl, and no delete after an add that was not');
 		$this->assertTrue($this->applyOpen(), 'the table is not equal to its mirror: the apply entry must stay open for the retry');
 		foreach ($paths as $path) {
 			$this->assertFileDoesNotExist($path, 'every batch temp file is removed');
