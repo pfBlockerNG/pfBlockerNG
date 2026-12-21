@@ -1678,6 +1678,32 @@ function pfb_archive_declared_bytes(string $file): ?int {
 	return $total;
 }
 
+// The refusal detail ("<n> files, <encoding>") when $staged, joined from $archive, starts with a
+// byte-order mark and the archive lists two or more regular files; else NULL. A failed extraction
+// is left to its exit code; a failed listing with a mark present is refused (file count unknown).
+function pfb_archive_joined_mark_refusal(string $archive, string $staged, int $retval): ?string {
+	global $pfb;
+
+	if (!pfb_download_extraction_succeeded($retval)) {
+		return NULL;
+	}
+	$head = @file_get_contents($staged, FALSE, NULL, 0, 4);
+	$encoding = ($head === FALSE) ? NULL : pfb_utf16_bom_encoding($head);
+	if ($encoding === NULL) {
+		return NULL;
+	}
+	// Counted in the shell, so PHP holds one line however long the listing is (as in
+	// pfb_archive_last_member_name()); a regular file's listing line starts with '-'.
+	$output = array();
+	$cmd = 'set -o pipefail; ' . escapeshellarg($pfb['tar'] ?? '/usr/bin/tar') . ' -tvf ' . escapeshellarg($archive) .
+	    " 2>/dev/null | /usr/bin/awk '/^-/ { n++ } END { print n + 0 }'";
+	if (pfb_archive_exec($cmd, 'member listing', $output) !== 0 || count($output) !== 1 || !ctype_digit($output[0])) {
+		return "file count unknown, {$encoding}";
+	}
+	$files = (int) $output[0];
+	return ($files > 1) ? "{$files} files, {$encoding}" : NULL;
+}
+
 /*
  * The budget check every disk-writing extraction runs before it extracts.
  * NULL when the archive at $file is inside the budget; otherwise the refusal is logged
@@ -25123,17 +25149,25 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				$retval = pfb_download_initial_retval();
 				$extract_tar = ($inner_type == 'application/x-tar');
 				$pfb_sanity = NULL;
+				$pfb_mark = NULL;
 				if (!pfb_stage_publish($orig_download,
-				    static function (string $staged) use ($file_dwn_esc, $extract_tar, $tar_bin, &$output, &$retval, &$pfb_sanity): int {
+				    static function (string $staged) use ($file_dwn_esc, $file_download, $extract_tar, $tar_bin, &$output, &$retval, &$pfb_sanity, &$pfb_mark): int {
 					if ($extract_tar) {
 						exec(pfb_extract_cmd("set -o pipefail; /usr/bin/gunzip -c {$file_dwn_esc} | {$tar_bin} -xOf - > " . escapeshellarg($staged)), $output, $retval);
 					} else {
 						exec(pfb_extract_cmd("/usr/bin/gunzip -c {$file_dwn_esc} > " . escapeshellarg($staged)), $output, $retval);
 					}
+					// issue #5331: one encoding cannot decode files joined from several members.
+					$pfb_mark = $extract_tar ? pfb_archive_joined_mark_refusal($file_download, $staged, $retval) : NULL;
+					if ($pfb_mark !== NULL) {
+						return pfb_download_initial_retval();
+					}
 					$pfb_sanity = pfb_extracted_text_sanity($staged, $retval);
 					return $pfb_sanity === NULL ? $retval : pfb_download_initial_retval();
 				})) {
-					if ($pfb_sanity !== NULL) {
+					if ($pfb_mark !== NULL) {
+						pfb_validate_log($header, 'member', 'multi_member_byte_order_mark', $pfb_mark);
+					} elseif ($pfb_sanity !== NULL) {
 						pfb_validate_log($header, 'plaintext', $pfb_sanity, basename($orig_download));
 					} else {
 						pfb_logger("\n[pfb_download] gzip extraction failed (gunzip exit {$retval})" . pfb_extract_cap_note($retval), 2);
@@ -25165,17 +25199,25 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			$retval = pfb_download_initial_retval();
 			$extract_tar = ($inner_type == 'application/x-tar');
 			$pfb_sanity = NULL;
+			$pfb_mark = NULL;
 			if (!pfb_stage_publish($orig_download,
-			    static function (string $staged) use ($file_dwn_esc, $extract_tar, $tar_bin, &$output, &$retval, &$pfb_sanity): int {
+			    static function (string $staged) use ($file_dwn_esc, $file_download, $extract_tar, $tar_bin, &$output, &$retval, &$pfb_sanity, &$pfb_mark): int {
 				if ($extract_tar) {
 					exec(pfb_extract_cmd("set -o pipefail; /usr/bin/bzip2 -dkc {$file_dwn_esc} | {$tar_bin} -xOf - > " . escapeshellarg($staged)), $output, $retval);
 				} else {
 					exec(pfb_extract_cmd("/usr/bin/bzip2 -dkc {$file_dwn_esc} > " . escapeshellarg($staged)), $output, $retval);
 				}
+				// issue #5331: one encoding cannot decode files joined from several members.
+				$pfb_mark = $extract_tar ? pfb_archive_joined_mark_refusal($file_download, $staged, $retval) : NULL;
+				if ($pfb_mark !== NULL) {
+					return pfb_download_initial_retval();
+				}
 				$pfb_sanity = pfb_extracted_text_sanity($staged, $retval);
 				return $pfb_sanity === NULL ? $retval : pfb_download_initial_retval();
 			})) {
-				if ($pfb_sanity !== NULL) {
+				if ($pfb_mark !== NULL) {
+					pfb_validate_log($header, 'member', 'multi_member_byte_order_mark', $pfb_mark);
+				} elseif ($pfb_sanity !== NULL) {
 					pfb_validate_log($header, 'plaintext', $pfb_sanity, basename($orig_download));
 				} else {
 					pfb_logger("\n[pfb_download] bzip2 extraction failed (bzip2 exit {$retval})" . pfb_extract_cap_note($retval), 2);
@@ -25462,13 +25504,19 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				$reject_detail = array();
 				$inner_rejected = FALSE;
 				$pfb_sanity = NULL;
+				$pfb_mark = NULL;
 				$tar_bin = escapeshellcmd($pfb['tar'] ?? '/usr/bin/tar');
 				if (!pfb_stage_publish($orig_download,
-				    static function (string $staged) use ($file_dwn_esc, $list_url, $tar_bin, $zip_split_commas,
-				        &$output, &$retval, &$reject_detail, &$inner_rejected, &$pfb_sanity): int {
+				    static function (string $staged) use ($file_dwn_esc, $list_url, $file_download, $tar_bin, $zip_split_commas,
+				        &$output, &$retval, &$reject_detail, &$inner_rejected, &$pfb_sanity, &$pfb_mark): int {
 					exec(pfb_extract_cmd("{$tar_bin} -xOf {$file_dwn_esc} > " . escapeshellarg($staged)), $output, $retval);
 					if ($retval !== 0) {
 						return $retval;
+					}
+					// issue #5331: one encoding cannot decode files joined from several members.
+					$pfb_mark = pfb_archive_joined_mark_refusal($file_download, $staged, $retval);
+					if ($pfb_mark !== NULL) {
+						return pfb_download_initial_retval();
 					}
 					// The comma rewrite runs over bounded chunks of the capped extraction: a
 					// line-buffering filter would hold one whole line of the member in memory.
@@ -25485,7 +25533,9 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					$pfb_sanity = pfb_extracted_text_sanity($staged, $retval);
 					return $pfb_sanity === NULL ? $retval : pfb_download_initial_retval();
 				})) {
-					if ($pfb_sanity !== NULL) {
+					if ($pfb_mark !== NULL) {
+						pfb_validate_log($header, 'member', 'multi_member_byte_order_mark', $pfb_mark);
+					} elseif ($pfb_sanity !== NULL) {
 						pfb_validate_log($header, 'plaintext', $pfb_sanity, basename($orig_download));
 					} elseif ($inner_rejected) {
 						pfb_validate_log($header, 'inner', 'inner_mime_not_allowed', pfb_reject_detail_summary($reject_detail));
@@ -25709,13 +25759,21 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					}
 					$retval = pfb_download_initial_retval();
 					$pfb_sanity = NULL;
+					$pfb_mark = NULL;
 					if (!pfb_stage_publish($orig_download,
-					    static function (string $staged) use ($file_dwn_esc, $tar_bin, &$output, &$retval, &$pfb_sanity): int {
+					    static function (string $staged) use ($file_dwn_esc, $file_download, $tar_bin, &$output, &$retval, &$pfb_sanity, &$pfb_mark): int {
 						exec(pfb_extract_cmd("{$tar_bin} -xOf {$file_dwn_esc} > " . escapeshellarg($staged)), $output, $retval);
+						// issue #5331: one encoding cannot decode files joined from several members.
+						$pfb_mark = pfb_archive_joined_mark_refusal($file_download, $staged, $retval);
+						if ($pfb_mark !== NULL) {
+							return pfb_download_initial_retval();
+						}
 						$pfb_sanity = pfb_extracted_text_sanity($staged, $retval);
 						return $pfb_sanity === NULL ? $retval : pfb_download_initial_retval();
 					})) {
-						if ($pfb_sanity !== NULL) {
+						if ($pfb_mark !== NULL) {
+							pfb_validate_log($header, 'member', 'multi_member_byte_order_mark', $pfb_mark);
+						} elseif ($pfb_sanity !== NULL) {
 							pfb_validate_log($header, 'plaintext', $pfb_sanity, basename($orig_download));
 						} else {
 							pfb_logger("\n[pfb_download] tar extraction failed (tar exit {$retval})" . pfb_extract_cap_note($retval), 2);
