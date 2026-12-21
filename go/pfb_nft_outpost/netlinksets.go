@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/nftables"
 	"github.com/mdlayher/netlink"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -26,8 +27,9 @@ var nftFamilies = map[string]nftables.TableFamily{"inet": nftables.TableFamilyIN
 	"arp": nftables.TableFamilyARP, "bridge": nftables.TableFamilyBridge, "netdev": nftables.TableFamilyNetdev}
 
 // replaceOverNetlink replaces the members of a set of table whole with those of body, in one transaction: all of it, or an error
-// and nothing. The error is an unix.ENOENT when the kernel holds no such set. It names that set alone, so the other sets of the
-// table cost nothing (#5115). A ctx that ends stops it up to the send: the kernel carries out the transaction within that call.
+// and nothing. The error is an unix.ENOENT when the kernel holds no such set. It names that set alone, so the members of the
+// other sets of the table are not read (#5115). ctx is checked last before the library builds and sends the batch; the kernel
+// carries out the transaction within the send.
 func replaceOverNetlink(table string, opts ...nftables.ConnOption) func(ctx context.Context, set string, body []byte) error {
 	family, name, _ := strings.Cut(table, " ")
 	return func(ctx context.Context, set string, body []byte) error {
@@ -43,7 +45,7 @@ func replaceOverNetlink(table string, opts ...nftables.ConnOption) func(ctx cont
 			_ = sock.SetOption(netlink.CapAcknowledge, true)
 			_ = sock.SetReadBuffer(receiveQueue)
 			_ = sock.SetWriteBuffer(size) // the batch is one datagram; too small a buffer fails the send
-			return nil
+			return selectable(sock)
 		}))...)
 		if err != nil {
 			return err
@@ -69,6 +71,22 @@ func replaceOverNetlink(table string, opts ...nftables.ConnOption) func(ctx cont
 		}
 		return c.Flush()
 	}
+}
+
+// selectable refuses, and closes, a socket whose descriptor select cannot take: the library waits for the kernel's answer with it
+// after the send, and such a descriptor ends the process there.
+func selectable(sock *netlink.Conn) error {
+	raw, err := sock.SyscallConn()
+	if err != nil { // a test's socket, which has none
+		return nil
+	}
+	var fd uintptr
+	_ = raw.Control(func(n uintptr) { fd = n })
+	if fd < unix.FD_SETSIZE {
+		return nil
+	}
+	_ = sock.Close()
+	return fmt.Errorf("too many open files: the netlink socket is number %d, and the most is %d", fd, unix.FD_SETSIZE-1)
 }
 
 // addrRange is the addresses from first to last, both included.

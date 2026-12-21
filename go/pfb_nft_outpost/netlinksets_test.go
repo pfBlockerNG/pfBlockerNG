@@ -3,9 +3,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/netip"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -184,5 +187,50 @@ func TestARefillOfAnEndedRequestSendsNothing(t *testing.T) {
 		if err := replace(ctx, "pfB_A", []byte(body)); !errors.Is(err, context.Canceled) {
 			t.Errorf("the refill with %q = %v; want it cancelled", body, err)
 		}
+	}
+}
+
+// A refill whose request ends while it is sent answers what the kernel did.
+func TestARefillWhoseRequestEndsDuringTheSendSaysWhatTheKernelDid(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	replace := replaceOverNetlink("inet andaru", nftables.WithTestDial(func([]netlink.Message) ([]netlink.Message, error) {
+		cancel()
+		return nil, nil
+	}))
+	if err := replace(ctx, "pfB_A", []byte("192.0.2.7\n")); err != nil || ctx.Err() == nil {
+		t.Errorf("the refill = %v, its request ended: %v; want the kernel's success", err, ctx.Err())
+	}
+}
+
+// The library waits for the kernel's answer with select, which takes no descriptor from FD_SETSIZE on and ends the process: a
+// refill that gets one fails before it is sent, and closes it. The test fills the descriptors below in a process of its own.
+func TestARefillOnADescriptorOverSelectsLimitFailsBeforeTheSend(t *testing.T) {
+	const child = "PFB_NFT_OUTPOST_DESCRIPTORS"
+	if os.Getenv(child) == "" {
+		cmd := exec.Command(os.Args[0], "-test.run", "^"+t.Name()+"$", "-test.v")
+		cmd.Env = append(os.Environ(), child+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil || !bytes.Contains(out, []byte("--- PASS: "+t.Name())) {
+			t.Fatalf("%v:\n%s", err, out)
+		}
+		return
+	}
+	next := func() uintptr {
+		f, err := os.Open(os.DevNull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return f.Fd()
+	}
+	last := next()
+	for last < unix.FD_SETSIZE-1 {
+		last = next()
+	}
+	if err := replaceOverNetlink("inet andaru")(t.Context(), "pfB_A", []byte("192.0.2.7\n")); err == nil || !strings.Contains(err.Error(), "too many open files") {
+		t.Errorf("the refill = %v; want it to name the open files", err)
+	}
+	if got := next(); got != last+1 {
+		t.Errorf("the next descriptor after the refill = %d; want %d, the refill's own closed", got, last+1)
 	}
 }
