@@ -1255,13 +1255,13 @@ function pfb_cfg_registry(): array
 		],
 
 		// issue #5136: a feed whose download is no plain text fails unless a pre-script runs. Checkbox 'on'|''(off).
-		// On for a new install; an upgrade stays off, so that no feed stops updating.
+		// Absent is off, so that no feed stops updating; pfb_install_converter_scripts_seed() and the wizard store a fresh install's on.
 		'gen/pfb_require_converter_scripts' => [
-			'default'       => 'on',
+			'default'       => '',
 			'read_adapter'  => 'pfb_cfg_toggle_read',
 			'write_adapter' => 'pfb_cfg_toggle_write',
 			'sync'          => 'policy',
-			'grandfather'   => [PFB_GF_ABSENT => 'off'],	// the gate wants a token: '' is the input of another map
+			'no_grandfather' => 'new #5136 field; \'\' = off = prior behaviour, a fresh install is seeded on',
 		],
 
 		// Prometheus metrics via node_exporter's textfile collector: 'on' | '' (checkbox). Default ''.

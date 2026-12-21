@@ -206,10 +206,10 @@ Authorization = property of **write**, not call site (generalises
     of `on` → `lists`, anything else or absent → `all`) and deletes it; a node with no saved
     Sync section takes the default. Both send transports read the stored leaf, never the
     default: an unstored or unknown value sends nothing.
-  - **Nine adapter-bearing toggles default On:** `pfb_keep`, `pfb_software_check`,
+  - **Eight adapter-bearing toggles default On:** `pfb_keep`, `pfb_software_check`,
     `pfb_feed_internal_filter`, `pfb_syntax_highlight`, `pfb_py_reply`,
-    `pfb_idn_block_malicious`, ip-section `suppression`, (since #2123)
-    `global/alertrefresh`, and (since #5136) `pfb_require_converter_scripts`. For all nine,
+    `pfb_idn_block_malicious`, ip-section `suppression`, and (since #2123)
+    `global/alertrefresh`. For all eight,
     absence reads On while stored `''` reads Off. Six former `'' => 'off'`
     grandfather arms (`pfb_keep`, `pfb_cache`, `pfb_py_reply`, `pfb_hsts`,
     `pfb_idn_block_malicious`, `suppression`; `pfb_hsts` itself went with #4053) retired by #2120 because runtime
@@ -525,7 +525,6 @@ Gateway preserves existing behaviour while configurations move forward:
   | --- | --- | --- |
   | `gen/pfb_keep` | `[ABSENT => 'on']` | #281 upgrade keeps settings; #2120's runtime adapter owns the legacy `''` uncheck |
   | `gen/pfb_alias_delta_mode` | `[ABSENT => 'replace']` | ADR-40 — an upgrade keeps the pre-ADR-40 full replace |
-  | `gen/pfb_require_converter_scripts` | `[ABSENT => 'off']` | #5136 — an upgrade keeps reading web pages, JSON and XML as lists, so that no feed stops updating; a fresh install requires a script |
   | `dnsbl/pfb_dnsbl_parse_mode` | `[ABSENT => 'lenient']` | #4272 — renamed from ADR-22's `pfb_dnsbl_lenient` (`old_name`); an upgrade keeps permissive parsing, and the old strict, which kept ports, becomes Allow Ports (the checkbox's `'on'` / `''` / `'off'` reach the read adapter and write back as `'lenient'` / `'ports'` / `'ports'`) |
   | `ip/autorule_suffix` | `[ABSENT => 'standard', '' => 'standard']` | #3450 — the runtime read the raw value with no default, so an absent or `''` suffix generated none; an upgrade keeps that, a fresh install takes the page default `autorule` |
 
@@ -663,6 +662,7 @@ pass call in installer) and raw-bystander regression in
 | Row rename `filter_alexa` → `filter_top1m` | feed rows are not registered scalars | the residual `issue1898-legacy-key-rename` migration |
 | `gen/settings_family` | the mode instrument, valued by the installing package | recorded by `pfb_settings_family_record()`; the pass skips it entirely |
 | Fresh-install Suppression CIDR Limit seed (`ip/suppression_cidr`, `ip/suppression_cidr_v6`) | same reason as the PSL feed policy seed: an ABSENT grandfather map is OLDCFG-only, and a seeded IP section would flip the pass's mode for the section's other fields | `pfb_install_suppression_cidr_seed()` (`pfblockerng.inc`), called by the installer after `pfb_install_registry_writeback()` with the installer's pre-migration section modes (a General-tab upgrade is corrected to OLDCFG first, so it is never seeded); the setup wizard writes `8` / `32` itself because it rebuilds the IP section |
+| Fresh-install Require Converter Scripts seed (`gen/pfb_require_converter_scripts`) | absence must read as off outside the installer too (a restored backup, a sync from an older version), so the registry default cannot be on | `pfb_install_converter_scripts_seed()` (`pfblockerng.inc`), called right after the Suppression CIDR Limit seed with the same modes; the setup wizard writes `on` itself because it rebuilds the General section |
 
 **Consequence for future fields:** after pass, bare `!isset($cfg[$key])` no longer means
 "existing install that predates this setting". New grandfather decides from *value*

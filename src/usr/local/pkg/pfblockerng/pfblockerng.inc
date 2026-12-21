@@ -155,6 +155,20 @@ function pfb_install_suppression_cidr_seed(
 	$flush('pfBlockerNG: seeded the global Suppression CIDR Limit defaults for fresh install (issue #3413)');
 }
 
+/**
+ * issue #5136: a fresh install requires converter scripts. Seeded after the registry pass, as pfb_install_suppression_cidr_seed()
+ * is: the registry default is off, so that a configuration without the key (an upgrade, a restore, a sync) reads as off.
+ *
+ * @param array<string,string> $modes
+ */
+function pfb_install_converter_scripts_seed(array $modes): void {
+	if (($modes[PFB_SECTIONS['gen']] ?? 'OLDCFG') !== 'NEWCFG') {
+		return;
+	}
+	PfbConfig::writeSystem('gen/pfb_require_converter_scripts', PfbToggle::On);
+	write_config('pfBlockerNG: Require Converter Scripts is on for a fresh install (issue #5136)');
+}
+
 function pfb_lint_response(array $server, array $post, callable $allowed, callable $diagnostics): array {
 	$reply = static function (int $status, array $payload): array {
 		return [

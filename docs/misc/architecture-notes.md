@@ -2099,7 +2099,8 @@ all the feed holds. One entry is enough to pass, so a page that holds a bare add
 while the setting below is off, and an Adblock rule is one whether or not pfB-DNS can use it.
 
 **A feed that is no plain text needs a converter script** (issue #5136) while `gen/pfb_require_converter_scripts`
-(`requireConverterScripts`) is on: the default for a new install and in Core, off for an upgrade. `feedparse.NotPlainText`
+(`requireConverterScripts`) is on. A fresh install and the setup wizard store it on; a configuration without it (an upgrade, a restore) reads as off, and the
+adapter tells Core so, which takes a document that does not name the field as on. `feedparse.NotPlainText`
 judges the normalized download, so decompressed and decoded, before the reuse rule and the parse, and only when no
 pre-script runs; a script that is configured but missing is none. The feed then fails at `parse` with `converter_script_needed`,
 and as for `no_usable_entry` nothing of the run is published. The two never come together: this one ends the run before the parse. Because the stored download is judged on every run, a switched

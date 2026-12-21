@@ -54,6 +54,8 @@ final class CoreSettingsIngestParityTest extends TestCase
 		config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '192.0.2.53');
 		config_set_path('installedpackages/pfblockerng/config/0/skipfeed', '');
 		config_set_path('installedpackages/pfblockerng/config/0/enable_cb', 'on');	// the package on: the rows of the master switch store their own
+		// as a fresh install stores it: absent it reads as off, where Core's default is on (RequireConverterScriptsSettingTest)
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_require_converter_scripts', 'on');
 		$GLOBALS['g']['unbound_chroot_path'] = $this->dir;
 		foreach ([CURLOPT_PROXY, CURLOPT_PROXYPORT, CURLOPT_PROXYAUTH, CURLOPT_PROXYUSERPWD] as $option) {
 			unset($GLOBALS['pfb']['curl_defaults'][$option]);
@@ -197,7 +199,7 @@ final class CoreSettingsIngestParityTest extends TestCase
 			'scheduled-work-marker-is-a-symlink', 'skipfeed-blank', 'skipfeed-no-limit', 'skipfeed-lowest', 'skipfeed-fresh-default', 'skipfeed-highest',
 			'skipfeed-words', 'skipfeed-array', 'skipfeed-beyond-page', 'skipfeed-leading-zero', 'skipfeed-fraction', 'skipfeed-negative',
 			'feed-sanity-on', 'feed-sanity-off', 'feed-sanity-upper-case', 'feed-sanity-yes',
-			'converter-scripts-absent', 'converter-scripts-on', 'converter-scripts-off', 'pending-none', 'pending-marker', 'pending-marker-applied',
+			'converter-scripts-on', 'converter-scripts-off', 'pending-none', 'pending-marker', 'pending-marker-applied',
 			'pending-marker-newer', 'pending-empty-marker', 'pending-ledger', 'pending-ledger-cleared'] as $id) {
 			$this->assertContains($id, $ids, "the coverage matrix row {$id}");
 		}

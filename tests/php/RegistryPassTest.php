@@ -272,28 +272,6 @@ final class RegistryPassTest extends TestCase
 		$this->assertSecondPassIsEmpty([self::GEN_SECTION => $populated]);
 	}
 
-	/** Issue #5136: gen/pfb_require_converter_scripts -- a new install takes On, an upgrade Off, and a stored choice stays. */
-	public function testGrandfatherRequireConverterScripts(): void
-	{
-		$key       = 'pfb_require_converter_scripts';
-		$populated = ['pfb_interval' => '4'];
-
-		foreach (['an empty section' => [], 'a marker-only section' => ['settings_family' => '4.0']] as $what => $fresh) {
-			$new = pfb_registry_pass([self::GEN_SECTION => $fresh]);
-			$this->assertSame('on', $new[self::GEN_SECTION][$key] ?? NULL, "a new install with {$what} requires them");
-			$this->assertSecondPassIsEmpty([self::GEN_SECTION => $fresh]);
-		}
-
-		$upgrade = pfb_registry_pass([self::GEN_SECTION => $populated]);
-		$this->assertSame(PfbToggle::Off, pfb_cfg_toggle_read($upgrade[self::GEN_SECTION][$key] ?? NULL), 'an upgrade stays as it was: off');
-		$this->assertSecondPassIsEmpty([self::GEN_SECTION => $populated]);
-
-		foreach (['on', ''] as $chosen) {
-			$kept = pfb_registry_pass([self::GEN_SECTION => $populated + [$key => $chosen]]);
-			$this->assertSame($chosen, $kept[self::GEN_SECTION][$key] ?? NULL, "the stored choice '{$chosen}' stays");
-		}
-	}
-
 	/** Row 6: gen/pfb_alias_delta_mode -- absent -> 'replace'; 'auto' -> 'auto'; 'delta' -> 'delta'. */
 	public function testGrandfatherAliasDeltaMode(): void
 	{

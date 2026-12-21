@@ -183,6 +183,7 @@ final class CoreSettingsBackendTest extends TestCase
 	private static function settings(array $dns, ?string $logging = NULL): array
 	{
 		$ingest = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_ingest_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
+		$ingest['requireConverterScripts'] = FALSE;	// issue #5136: absent is off on pfSense, where Core's default is on
 		$ingest['packageDisabled'] = TRUE;	// nothing stored: the master switch enable_cb is off (issue #4563)
 		$maintenance = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_maintenance_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
 		$policyIp = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_policy_ip_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];

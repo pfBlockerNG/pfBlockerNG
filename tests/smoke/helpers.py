@@ -2311,7 +2311,7 @@ def set_feed_sanity(vm: SmokeVM, on: bool, *, timeout: float = 60.0) -> None:
 
 
 def set_require_converter_scripts(vm: SmokeVM, on: bool, *, timeout: float = 60.0) -> None:
-    """Set the General page's Require Converter Scripts (``pfb_require_converter_scripts``, issue #5136; default ON).
+    """Set the General page's Require Converter Scripts (``pfb_require_converter_scripts``, #5136).
 
     ON refuses a feed that is a web page, or JSON or XML Core has no reader for, unless a pre-script runs. Call BEFORE
     the Update under test.
