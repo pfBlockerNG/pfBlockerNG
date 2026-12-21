@@ -2576,10 +2576,10 @@ next success. Open is idempotent-by-key: opening an already-open key refreshes
 | `ip` | `download` | `pfb_ip_download_ledger_update()` (`pfblockerng_extra.inc`) | alias-pass-managed; paired with the whole-alias download success path |
 | `ip` | `script` | `pfb_list_script_failure_record()` / `pfb_list_script_failure_close()` (`pfblockerng_apply.inc`) | alias-pass-managed; same alias key shape as download |
 | `ip` | `dedup` | `pfb_sync_status_dedup_check()` (`pfblockerng_extra.inc`); the dedup-off branch of `sync_package_pfblockerng()` final reporting clears the same key | global constant key `ip` / `dedup` / `dedup`; never alias-keyed |
-| `ip` | `apply` | `pfb_pfctl_table_op()` (`pfblockerng.inc`) | one choke point covers delta apply, force-replace and aggregate build/teardown; issue #980 logging level remains unchanged |
+| `ip` | `apply` | `pfb_pfctl_table_op()` (`pfblockerng.inc`) | one choke point covers delta apply, force-replace and aggregate build/teardown; the tick's apply reconciliation replays the table from its mirror while the key is open; the dashboard's Clear Failed leaves it open; issue #980 logging level remains unchanged |
 | `dnsbl` | `download` | `pfb_dnsbl_download_ledger_update()` (`pfblockerng_extra.inc`) | alias-pass-managed; paired with the whole-alias download success path |
 | `dnsbl` | `script` | `pfb_list_script_failure_record()` / `pfb_list_script_failure_close()` (`pfblockerng_apply.inc`) | alias-pass-managed; same alias key shape as download |
-| `dnsbl` | `apply` | `pfb_dnsbl_apply_ledger_update()` and `pfb_reload_unbound()` (`pfblockerng.inc`) | convergence paths update the key; disabled-mode teardown clears it |
+| `dnsbl` | `apply` | `pfb_dnsbl_apply_ledger_update()` and `pfb_reload_unbound()` (`pfblockerng.inc`) | convergence paths update the key; disabled-mode teardown clears it; the tick's apply reconciliation re-settles the DNSBL apply while the key is open; the dashboard's Clear Failed leaves it open |
 | `dnsbl` | `parse` | Python-owned `pfb_py_status_open()` / `pfb_py_status_close()` sites in `pfb_unbound.py` | loader/build failures with stable item identities use the Python ledger; capability and background-thread errors remain free text |
 
 ### Tick-driven reconciliation — apply stage only
@@ -2633,11 +2633,14 @@ attempts a link. `error.log`/`py_error.log` are no longer read anywhere in the w
 stay pure, freetext operator logs, governed only by their existing rotation, never required to
 be "cleared" for the icon to go green.
 
-**Known UX loose end:** the pre-existing "Clear Failed Downloads" trash-can icon still POSTs a
-handler that mutates `error.log` — now functionally inert against the ledger-driven list (there
-is no longer a `error.log`-driven state for it to clear). Deciding what "clear" should mean
-against a ledger (manually ack an entry? force the underlying retry?) is a real product
-decision, left open rather than silently invented.
+**Clear Failed Downloads:** the trash-can icon closes the open PHP-owned entries except stage
+`apply` (`pfBlockerNG_dismissable()`; issue #999 for the close itself). The tick's apply
+reconciliation (`pfblockerng_tick()`) replays an `ip/<alias>/apply` entry's table from its mirror,
+and re-settles the DNSBL apply for `dnsbl/dnsbl/apply`, only while that entry is open, so a click
+before the apply converges must not close them; they close when it does. The Python-owned entries
+are `pfb_unbound.py`'s to write and are never closed here. The icon renders only while that
+dismissable set is non-empty, so a list of apply or Python-owned entries shows no icon. The click
+still flips `FAIL` in `error.log`.
 
 ### Tests & DoD
 
