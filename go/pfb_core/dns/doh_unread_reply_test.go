@@ -70,6 +70,12 @@ func (h *rawH2) windowUpdate(stream, increment uint32) {
 // get opens stream with a DoH GET of wire.
 func (h *rawH2) get(stream uint32, wire []byte) {
 	h.t.Helper()
+	h.check(h.tryGet(stream, wire))
+}
+
+// tryGet is get, returning the error of the write.
+func (h *rawH2) tryGet(stream uint32, wire []byte) error {
+	h.t.Helper()
 	var block bytes.Buffer
 	enc := hpack.NewEncoder(&block)
 	for _, f := range []hpack.HeaderField{
@@ -80,7 +86,7 @@ func (h *rawH2) get(stream uint32, wire []byte) {
 	} {
 		h.check(enc.WriteField(f))
 	}
-	h.check(h.f.WriteHeaders(http2.HeadersFrameParam{StreamID: stream, BlockFragment: block.Bytes(), EndStream: true, EndHeaders: true}))
+	return h.f.WriteHeaders(http2.HeadersFrameParam{StreamID: stream, BlockFragment: block.Bytes(), EndStream: true, EndHeaders: true})
 }
 
 // readData reads frames until stream has carried want bytes of DATA, or has ended (end), and returns what it carried.
@@ -131,7 +137,9 @@ func TestADoHConnectionOverHTTP2WhoseClientStopsReadingIsClosedAfterTheIdleTimeo
 		if i == 300 {
 			t.Fatalf("the gateway took %d streams of 60000-byte replies and did not then refuse 10 in a row", taken)
 		}
-		h.get(2*i+1, buildQuery(t, 0, "large.example.", true))
+		if h.tryGet(2*i+1, buildQuery(t, 0, "large.example.", true)) != nil {
+			break // the gateway closed the connection already, which is what is checked below
+		}
 		select {
 		case q := <-r.queries:
 			if q.ip != clientAllowed {

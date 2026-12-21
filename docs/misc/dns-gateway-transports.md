@@ -202,7 +202,8 @@ per waiting DoH query and 17 KB per DoQ one) the waiting ones hold about 0.35 GB
 
 A DoH or DoQ query gives its slot back once its answer is ready, before the reply is written, so a reply waiting for a
 client that reads it slowly holds no slot. This is deliberate: a client that does not read its replies does not keep
-other clients' queries waiting. Such replies are bounded by the stream caps instead: 8,192 streams, each reply at most
+other clients' queries waiting for a slot. Its waiting replies still hold their streams, so the clients that a front
+end multiplexes onto one HTTP/2 connection share that connection's 32. Such replies are bounded by the stream caps instead: 8,192 streams, each reply at most
 64 KiB, about 0.5 GB, held by streams that would otherwise hold waiting queries. Replies are larger than ordinary
 queries, so slow readers can take the gateway over the ordinary figures above for as long as their writes wait: at most
 the DoH write timeout (see "DoH details"), or DoQ's write deadline, the 30 s idle timeout. The 4.0 gateway takes the
