@@ -1186,8 +1186,10 @@ Reputation, dMax or pMax. The result goes to `ip_lists.reputation` for the event
 /24s. Suppression writes a list as the fewest networks, so a /24 of Reputation can be a part of a wider one; the comparison is by
 address and finds it there. Nothing of it is in the pipeline's state. The file has a key for each alias, a digest of the alias's lists as
 read and as published: an Update compares only the aliases whose key is another one, or that the file does not have, as after an
-upgrade. Two cases get no marker: a /24 of which
-Suppression left single addresses only, and one that the feeds of the table hold whole, where Suppression opened a part of it and
+upgrade. An Update of scope `dnsbl` replaces DNSBLIP's entry alone. The file is for the logs: when it cannot be
+written, it is removed and reported (`reputation_not_recorded`), and the lists are published all the same.
+Two cases get no marker: a /24 of which
+Suppression left nothing but single addresses, besides what the feeds list, and one that the feeds of the table hold whole, where Suppression opened a part of it and
 Reputation put the /24 in the group's Custom List, which Suppression does not open.
 
 **Without the country database (issue #5159).** While it is missing or cannot be opened, an Update that has nothing to recompute

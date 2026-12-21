@@ -459,7 +459,6 @@ def _ip_scenarios() -> list[str]:
             alias=REP_ALIAS,
             ip_eval=S11_IP,
             feed=FEED_REP_NAME,
-            reputation=S11_NETWORK,
         ),
         _ip_line(
             src_ip=S12_IP,
@@ -1052,10 +1051,12 @@ def test_s10_et_feed_row_renders(render_diff_state: dict[str, dict[str, Capture]
     assert "Not listed!" not in row, f"S10 ({S10_IP}) ET-feed row wrongly rendered 'Not listed!': {row!r}"
 
 
+@pytest.mark.ui_render
 def test_s11_s12_reputation_rows_say_so(render_diff_state: dict[str, dict[str, Capture]]) -> None:
     """S11/S12 (issue #5134): a block by Reputation says so, and whether a feed lists the address itself too.
 
     Given: both addresses are in a /24 of ip_lists.reputation, which holds S11's own entry and none for S12.
+    Only S12's row was logged with the /24: that S11 has the marker is Core's answer.
     Then: S11 names its feed, its own entry and the /24; S12 names no feed. Both still match, so nothing is struck.
     """
     body = render_diff_state["captures"]["alert"].body
@@ -1282,6 +1283,13 @@ def test_unified_nonfilter_cap_enforced(render_diff_state: dict[str, dict[str, C
         f"Unified table rendered {unified_rows} rows -- expected <= 200 (pfbunicnt default); "
         f"well over 200 qualifying rows were fed, so the cap must have truncated"
     )
+
+
+@pytest.mark.ui_render
+def test_unified_row_keeps_its_own_type(render_diff_state: dict[str, dict[str, Capture]]) -> None:
+    """A Permit row of the Unified view is one, also after the Match rows that the view shows before it."""
+    row = row_containing(render_diff_state["captures"]["unified"].body, P1_IP)
+    assert 'title="IP Permit Event"' in row, f"{P1_IP} is not shown as permitted: {row!r}"
 
 
 def test_filterip_narrows_to_alias(render_diff_state: dict[str, dict[str, Capture]]) -> None:

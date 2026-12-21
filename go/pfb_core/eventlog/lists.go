@@ -27,9 +27,8 @@ type index struct {
 	country   func() *table              // the countries' lists, read at their first use: only a continent's rule needs them
 	groups    map[string]group           // by alias, as the rules have it: the feeds' lists it was made from
 	published []published                // the lists of the aliases, by alias
-	// the /24s that Reputation blocks, each with the aliases it does so for, and the entries it replaced: none while it is off
+	// the /24s that Reputation blocks, each with the aliases it does so for: none while it is off
 	reputation map[netip.Prefix][]repAlias
-	replaced   *table
 }
 
 // published is one list the last Update published an alias from.
@@ -96,7 +95,7 @@ func loadIndex(dbDir, ccDir string, logf func(string, ...any)) *index {
 	if err := x.readGroups(filepath.Join(dbDir, groupsFile)); err != nil && !errors.Is(err, fs.ErrNotExist) { // an earlier Core wrote none
 		logf("the groups of the firewall events' lists cannot be read: %v", err)
 	}
-	if err := x.readReputation(filepath.Join(dbDir, reputationFile)); err != nil && !errors.Is(err, fs.ErrNotExist) { // there is none without such a /24
+	if err := x.readReputation(filepath.Join(dbDir, reputationFile)); err != nil && !errors.Is(err, fs.ErrNotExist) { // there is none while Reputation is off
 		logf("the entries that Reputation replaced cannot be read: %v", err)
 	}
 	return x
@@ -330,7 +329,7 @@ func ofContinent(list string) bool {
 // attribute is the feed, and the entry of it, that made a rule of list act on addr, or Unknown for both, and the /24 that Reputation
 // blocked (reputationOf). A feed whose name holds etHeader names the ET IQRisk category of the address, when it has one.
 func (x *index) attribute(action firewall.Action, list, etHeader string, addr netip.Addr) (feed, entry, reputation string) {
-	if now := x.reputationOf(action, list, addr); now.Reputation != "" {
+	if now, _ := x.reputationOf(action, list, addr); now.Reputation != "" {
 		feed, entry, reputation = now.Feed, now.Entry, now.Reputation
 	} else if feed, entry, _ = x.find(action, list, addr); feed == "" {
 		return unknown, unknown, ""

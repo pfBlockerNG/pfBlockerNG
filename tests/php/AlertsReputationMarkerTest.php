@@ -140,13 +140,13 @@ final class AlertsReputationMarkerTest extends TestCase
 		$this->assertSame('A1_v4<br /><small>192.0.2.9<br /><span>Listed by feed and Reputation: 192.0.2.0/24</span></small>', $this->feedCell('A1_v4', '192.0.2.9', self::NET, 'non_unified', 'Permit'));
 	}
 
-	/** dMax and pMax count the addresses of all Deny feeds, not of the group's alone. */
+	/** dMax and pMax count the entries of all Deny feeds, not of the group's alone. */
 	public function testTheTooltipIsTrueOfEachReputation(): void
 	{
 		$this->answer = NULL;
-		$this->assertStringContainsString('<span title="None of the group&#039;s feeds lists the address itself. The Deny feeds list so many others of its /24 that Reputation blocks the whole /24.">',
+		$this->assertStringContainsString('<span title="None of the group&#039;s feeds lists the address itself. The Deny feeds have so many entries in its /24 that Reputation blocks the whole /24.">',
 			$this->row('Reputation', self::NET, self::NET));
-		$this->assertStringContainsString('<span title="The feed lists the address itself. The Deny feeds list so many of its /24 that Reputation blocks the whole /24.">',
+		$this->assertStringContainsString('<span title="The feed lists the address itself. The Deny feeds have so many entries in its /24 that Reputation blocks the whole /24.">',
 			$this->row('A1_v4', '192.0.2.9', self::NET));
 	}
 

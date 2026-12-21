@@ -388,7 +388,7 @@ EOT;
 	// for the day-bucket/chart pipelines above.
 	// -----------------------------------------------------------------------
 
-	private const ASN_ROWS = 'NF == 23 || NF == 24 && $23 ~ "/24$"';
+	private const ASN_ROWS = 'NF == 23 || NF == 24 && $23 ~ "^[0-9.]+/24$"';
 
 	/**
 	 * Source tripwire: the 'ipasn' case must gate on the exact new-schema
@@ -410,7 +410,7 @@ EOT;
 
 	/**
 	 * A synthetic ip_block.log with 2 new-schema (23-field) rows and one marked
-	 * with Reputation's /24 sharing one ASN, a row whose quoted name shifts its
+	 * with Reputation's /24 sharing one ASN, two rows whose quoted name shifts their
 	 * columns, plus 1 pre-upgrade legacy (21-field, single pipe-blob ASN column)
 	 * row. Green: the NEW (gated) pipeline counts only those 3
 	 * rows under their plain ASN token; the legacy row's blob-shaped
@@ -429,7 +429,9 @@ EOT;
 		$this->assertCount(24, explode(',', $marked), 'fixture sanity: marked has the column of Reputation (issue #5134)');
 		$shifted = '2026-12-20 09:20:00,rule1,em0,WAN,block,4,tcp,TCP,192.0.2.4,198.51.100.1,1,2,in,US,Alias,192.0.2.4,Feed,"host,name",,AS50360,4vendeta.com,Tamatiya EOOD,+';
 		$this->assertCount(24, explode(',', $shifted), 'fixture sanity: a comma in a name before the ASN makes one more field too');
-		file_put_contents($fixture, "{$new1}\n{$new2}\n{$legacy}\n{$marked}\n{$shifted}\n");
+		$shifted24 = str_replace('Tamatiya EOOD', 'Example Net 192.0.2.0/24', $shifted);
+		$this->assertCount(24, explode(',', $shifted24), 'fixture sanity: also with an organization that ends like a /24');
+		file_put_contents($fixture, "{$new1}\n{$new2}\n{$legacy}\n{$marked}\n{$shifted}\n{$shifted24}\n");
 		return $fixture;
 	}
 

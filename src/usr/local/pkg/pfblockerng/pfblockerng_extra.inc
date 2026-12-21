@@ -5346,8 +5346,8 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
  */
 function pfb_ip_log_row_schema_ok(array $fields, string $mode): bool
 {
-	$columns = $mode === 'Unified' ? 23 : 22;
-	return count($fields) === $columns || (count($fields) === $columns + 1 && pfb_ip_reputation_network($fields[22]) !== '');
+	$more = count($fields) - ($mode === 'Unified' ? 23 : 22);
+	return $more === 0 || ($more === 1 && pfb_ip_reputation_network($fields[22]) !== '');
 }
 
 /** The feed Core's event log and CheckListed name for an address that Reputation alone blocks (issue #5134). */

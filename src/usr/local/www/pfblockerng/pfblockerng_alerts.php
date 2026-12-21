@@ -1914,7 +1914,7 @@ if ($alert_summary) {
 						// malformed row is skipped silently instead of polluting the Top ASN
 						// count with blob noise. Issue #5134: a row Reputation is the reason of
 						// has its /24 as one more column.
-						$asn_rows = 'NF == 23 || NF == 24 && $23 ~ "/24$"';
+						$asn_rows = 'NF == 23 || NF == 24 && $23 ~ "^[0-9.]+/24$"';
 						exec("{$lc_bytes}{$pfb['awk']} -F',' '{$asn_rows}' {$stats_log} | {$cut_cmd} | {$agent_cmd} {$su_cmd} | sort -nr 2>&1", $stats);
 						break;
 					default:
@@ -3099,10 +3099,10 @@ function pfb_ip_reputation_marker(string $network, string $feed, string $rtype):
 	}
 	if ($feed === PFB_REPUTATION_FEED) {
 		$text	= $rtype === 'Block' ? gettext('Blocked by Reputation') : gettext('Listed by Reputation');
-		$title	= gettext('None of the group\'s feeds lists the address itself. The Deny feeds list so many others of its /24 that Reputation blocks the whole /24.');
+		$title	= gettext('None of the group\'s feeds lists the address itself. The Deny feeds have so many entries in its /24 that Reputation blocks the whole /24.');
 	} else {
 		$text	= ($rtype === 'Block' ? gettext('Blocked by feed and Reputation') : gettext('Listed by feed and Reputation')) . ': ' . pfb_hsc($network);
-		$title	= gettext('The feed lists the address itself. The Deny feeds list so many of its /24 that Reputation blocks the whole /24.');
+		$title	= gettext('The feed lists the address itself. The Deny feeds have so many entries in its /24 that Reputation blocks the whole /24.');
 	}
 	return '<span title="' . pfb_hsc($title) . "\">{$text}</span>";
 }
@@ -4607,12 +4607,9 @@ if (!$alert_summary):
 							convert_dns_reply_log('Unified', $fields);
 							break;
 						case 'Block':
-							$rtype = 'Block';
 						case 'Permit':
-							$rtype = empty($rtype) ? 'Permit' : $rtype;
 						case 'Match':
-							$rtype = empty($rtype) ? 'Match' : $rtype;
-							array_shift($fields); // Remove Unified log prefix field
+							$rtype = array_shift($fields); // Remove Unified log prefix field
 							convert_ip_log('Unified', $fields, $p_query_port, $rtype);
 							break;
 						default:

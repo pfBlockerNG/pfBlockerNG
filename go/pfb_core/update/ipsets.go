@@ -244,8 +244,8 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	if err := s.writeListGroups(groups, claims, in.DNSBLIPOnly); err != nil {
 		return out, err
 	}
-	if err := s.writeReputation(groups, claims, final["deny"], cfg.Settings, in.DNSBLIPOnly); err != nil {
-		return out, err
+	if err := s.writeReputation(groups, claims, final["deny"], cfg.Settings, in.DNSBLIPOnly); err != nil { // blocking does not wait for it
+		out.Issues = append(out.Issues, apply.Issue{Resource: "ip-set/feeds", Stage: "apply", Code: "reputation_not_recorded", Message: err.Error()})
 	}
 	if err := s.writeListsDigest(); err != nil {
 		return out, err
@@ -741,30 +741,29 @@ type reputedNetworks struct {
 }
 
 // writeReputation writes listReputationFile, deny being the lists of the deny class as they are published. An alias whose lists were already
-// compared as they are keeps the result. With only, for a dnsbl Update, the other aliases stay as they are there.
-func (s IPSets) writeReputation(groups []ipGroup, claims []claim, deny map[string]string, set ipset.Settings, only bool) error {
+// compared as they are keeps the result. With only, for a dnsbl Update, all but DNSBLIP's alias stay as they are there. After an error there is
+// no file, if it can be removed: an old one would name what Reputation no longer blocks.
+func (s IPSets) writeReputation(groups []ipGroup, claims []claim, deny map[string]string, set ipset.Settings, only bool) (err error) {
 	path := filepath.Join(filepath.Dir(s.Folders["deny"]), listReputationFile)
-	if !set.Rep && !set.DRep && !set.PRep {
-		if err := os.Remove(path); !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return nil
-	}
-	text, err := readList(path)
-	if err != nil {
-		return err
-	}
+	text, _ := readList(path)
 	var old map[string]reputedNetworks
 	if json.Unmarshal([]byte(text), &old) != nil {
-		old = nil // damaged, or none: all are compared
+		old = nil // damaged, unreadable or none: all are compared
 	}
 	aliases := map[string]reputedNetworks{}
 	if only {
 		maps.Copy(aliases, old)
+		delete(aliases, "pfB_DNSBLIP_v4")
+	}
+	if !set.Rep && !set.DRep && !set.PRep {
+		claims = nil
 	}
 	for _, c := range claims {
 		g := groups[c.group]
 		if !c.ok || c.taken || g.class != "deny" || g.family != "ipv4" || len(g.lists) == 0 { // a dnsbl Update has no list of a group
+			continue
+		}
+		if g.lists[0].geo { // Reputation skips a continent
 			continue
 		}
 		var read []ipset.Feed
@@ -783,11 +782,19 @@ func (s IPSets) writeReputation(groups []ipGroup, claims []claim, deny map[strin
 		}
 		aliases[c.set.Name] = r
 	}
-	b, err := json.Marshal(aliases)
-	if err != nil {
-		return err
+	if len(aliases) > 0 {
+		var b []byte
+		if b, err = json.Marshal(aliases); err == nil {
+			err = writeList(path, string(b))
+		}
+		if err == nil {
+			return nil
+		}
 	}
-	return writeList(path, string(b))
+	if removed := os.Remove(path); err == nil && !errors.Is(removed, fs.ErrNotExist) {
+		err = removed
+	}
+	return err
 }
 
 // ListsDigestFile, beside the list folders, holds the lists' combined digest (issue #3977): the xxh128 of each list's class,
@@ -814,7 +821,7 @@ func (s IPSets) writeListsDigest() error {
 	db := filepath.Dir(s.Folders["deny"])
 	for _, name := range []string{listGroupsFile, listReputationFile} {
 		text, err := readList(filepath.Join(db, name))
-		if err != nil {
+		if err != nil && name == listGroupsFile {
 			return err
 		}
 		if text != "" || name == listGroupsFile {

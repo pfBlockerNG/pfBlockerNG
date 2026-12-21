@@ -19,7 +19,7 @@ var reputed = map[string][]string{
 	"deny/B1_v4.txt":      {"192.0.2.0/24"},
 	"ET/ET_Bot.txt":       {"192.0.2.10", "192.0.2.77"},
 	"ip_lists.groups":     {`{"pfB_A_v4": ["deny/A1_v4", "deny/A2_v4"], "pfB_B_v4": ["deny/B1_v4"]}`},
-	"ip_lists.reputation": {`{"pfB_A_v4": {"networks": ["192.0.2.0/24"], "entries": {"A1_v4": ["192.0.2.33", "192.0.2.9"], "A2_v4": ["192.0.2.64/30", "192.0.2.10", "192.0.2.33"]}}}`},
+	"ip_lists.reputation": {`{"pfB_A_v4": {"networks": ["192.0.2.0/24"], "entries": {"A1_v4": ["192.0.2.33", "192.0.2.9"], "A2_v4": ["192.0.2.64/30", "192.0.2.10", "192.0.2.33"]}}, "pfB_C_v4": {"networks": ["192.0.2.0/24"], "entries": {"C1_v4": ["192.0.2.78"]}}}`},
 }
 
 func blockedBy(list, addr string) firewall.Event {
@@ -105,6 +105,8 @@ func TestALoggedRowIsCheckedAgainstReputation(t *testing.T) {
 		{"a category that dropped it, for another one", "pfB_A_v4", "A2:ET_Old", "192.0.2.10", "192.0.2.10", `{"listed":false,"feed":"ET_Bot","entry":"192.0.2.10","alias":"pfB_A_v4","reputation":"192.0.2.0/24","custom":false}`},
 		{"a category, where only the feed lists the address now", "pfB_A_v4", "A2:ET_Old", "192.0.2.65", "192.0.2.65", `{"listed":false,"feed":"A2_v4","entry":"192.0.2.64/30","alias":"pfB_A_v4","reputation":"192.0.2.0/24","custom":false}`},
 		{"a category of an address that no feed lists now", "pfB_A_v4", "A2:ET_Old", "192.0.2.77", "192.0.2.77", `{"listed":false,"feed":"Reputation","entry":"192.0.2.0/24","alias":"pfB_A_v4","reputation":"192.0.2.0/24","custom":false}`},
+		{"a category that still lists the address, where no feed does", "pfB_A_v4", "A2:ET_Bot", "192.0.2.77", "192.0.2.77", `{"listed":false,"feed":"Reputation","entry":"192.0.2.0/24","alias":"pfB_A_v4","reputation":"192.0.2.0/24","custom":false}`},
+		{"a feed that moved to another group with the address", "pfB_A_v4", "C1_v4", "192.0.2.78", "192.0.2.78", `{"listed":false,"feed":"Reputation","entry":"192.0.2.0/24","alias":"pfB_A_v4","reputation":"192.0.2.0/24","custom":false}`},
 		{"a provider's own /24", "pfB_B_v4", "B1_v4", net, "192.0.2.77", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"","custom":false}`},
 		{"Reputation, where a feed lists the /24 now", "pfB_B_v4", "Reputation", net, "192.0.2.77", `{"listed":false,"feed":"B1_v4","entry":"192.0.2.0/24","alias":"pfB_B_v4","reputation":"","custom":false}`},
 		{"Reputation, of an address nothing blocks now", "pfB_A_v4", "Reputation", "100.64.0.0/24", "100.64.0.1", `{"listed":false,"feed":"","entry":"","alias":"","reputation":"","custom":false}`},

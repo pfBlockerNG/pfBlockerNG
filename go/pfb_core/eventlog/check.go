@@ -19,8 +19,8 @@ type Logged struct {
 // Current is what holds that address now: Listed, the same entry of the same feed; else the feed that does, its entry and the alias
 // the last Update published the feed's list in (index.aliasOf), all "" when none does.
 // Reputation is the /24 that Reputation blocks and that holds the address, also when Listed: Feed is then the one that lists the address
-// itself, or reputationFeed. It is "" when there is none. Custom, only beside a /24, is whether the Custom List of the group holds the
-// address too, as it is published: no Suppression or unlock opens that one.
+// itself, or reputationFeed; of a Listed one Feed, Entry and Alias are "". It is "" when there is none. Custom, only
+// beside a /24, is whether the Custom List of the group holds the address too, as it is published: no Suppression or unlock opens that one.
 type Current struct {
 	Listed     bool   `json:"listed"`
 	Feed       string `json:"feed"`
@@ -45,17 +45,16 @@ func (l *Log) Check(row Logged) Current {
 			tables = append(tables, x.country())
 		}
 	}
-	if now := x.reputationOf(row.Action, row.List, row.Address); now.Reputation != "" { // that /24 in a feed's list is not the feed's
+	if now, own := x.reputationOf(row.Action, row.List, row.Address); now.Reputation != "" { // that /24 in a feed's list is not the feed's
 		g := x.groups[now.Alias]
 		custom := strings.TrimSuffix(strings.TrimPrefix(now.Alias, "pfB_"), "_v4") + "_custom_v4"
 		now.Custom = slices.ContainsFunc(g.lists, func(l uint32) bool {
 			held, _ := g.table.find(row.Address, []uint32{l})
 			return held == custom
 		})
-		own := x.replaced
-		if et {
+		if et && now.Feed != reputationFeed {
 			own = x.et
-			if category, held := x.et.find(row.Address, nil); category != "" && now.Feed != reputationFeed {
+			if category, held := x.et.find(row.Address, nil); category != "" {
 				now.Feed, now.Entry = category, held
 			}
 		}
