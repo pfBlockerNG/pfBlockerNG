@@ -410,6 +410,9 @@ SH
 
 	public function testATableWhoseKeptEntriesCannotBeWrittenStillHoldsThem(): void
 	{
+		if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+			$this->markTestSkipped('root writes into a folder of mode 0555; the ci image runs as root');
+		}
 		$this->growFeedA();
 		// The alias files can be read but no file can be written beside them.
 		$this->assertTrue(chmod("{$this->tmp}/aliases", 0555));
