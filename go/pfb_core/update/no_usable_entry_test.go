@@ -2,6 +2,7 @@ package update
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,6 +35,53 @@ func TestAFeedWithoutAUsableEntryIsOpenUntilItIsRepaired(t *testing.T) {
 	touch(t, filepath.Join(fx.src, "D.txt"), "ads.example\n")
 	must(t, fx, both, 5000, false)
 	wantOpen(t, fx, "after D is repaired")
+}
+
+// GIVEN a feed whose server answers with a sentence
+// WHEN its download then fails THEN both failures are open: no parse ran again. WHEN the server answers with the list it had before
+// THEN both close, though that list is the one Core has.
+func TestAFeedThatAnswersWithItsLastListAgainIsRepaired(t *testing.T) {
+	fx := newLoopFixture(t)
+	must(t, fx, manual(), 500, false)
+	source, onlyA := filepath.Join(fx.src, "A.txt"), Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}
+	list, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sentence = "feed/ipv4:A_v4 parse no_usable_entry 1000"
+	touch(t, source, "Rate limit exceeded\n")
+	must(t, fx, onlyA, 1000, false)
+	wantOpen(t, fx, "after the sentence", sentence)
+	lose(t, source)
+	must(t, fx, onlyA, 2000, false)
+	wantOpen(t, fx, "after a failed download", "feed/ipv4:A_v4 download feed_fetch_failed 1000", sentence)
+	touch(t, source, string(list))
+	must(t, fx, onlyA, 3000, false)
+	wantOpen(t, fx, "after the same list came back")
+
+	touch(t, source, "Rate limit exceeded\n")
+	must(t, fx, onlyA, 4000, false)
+	wantOpen(t, fx, "after another sentence", strings.Replace(sentence, "1000", "4000", 1))
+	touch(t, source, string(list))
+	must(t, fx, onlyA, 5000, false)
+	wantOpen(t, fx, "after the same list came back at once")
+}
+
+// GIVEN a feed that never had a list, whose first download failed
+// WHEN a Reload, which has to download it, gets a sentence THEN the download's failure closes and the parse's is open, once,
+// however many Reloads and Updates find it.
+func TestAReloadThatDownloadsASentenceOpensItOnce(t *testing.T) {
+	fx := newLoopFixture(t)
+	source := filepath.Join(fx.src, "A.txt")
+	lose(t, source)
+	must(t, fx, manual(), 1000, false)
+	wantOpen(t, fx, "after the failed download", openA)
+	touch(t, source, "Rate limit exceeded\n")
+	for i, req := range []Request{{Trigger: "manual", Scope: "ip", Force: "parse"}, {Trigger: "manual", Scope: "ip", Force: "none"},
+		{Trigger: "manual", Scope: "ip", Force: "parse"}} {
+		must(t, fx, req, int64(2000+1000*i), false)
+		wantOpen(t, fx, fmt.Sprintf("after Update %d", i+1), "feed/ipv4:A_v4 parse no_usable_entry 1000")
+	}
 }
 
 // GIVEN two DNSBL feeds of one domain, of which deduplication keeps one THEN neither is an issue.

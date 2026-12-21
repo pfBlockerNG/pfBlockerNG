@@ -852,9 +852,7 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 	// A post-script that left no content in its copy of the download returned nothing on purpose.
 	returnedNothing := !ran.Skipped && ran.Reason == "" && feedparse.CountContent(postProbe) <= 0
 	if parsed.NoUsableEntry() && !returnedNothing {
-		refused := s.noUsableEntry(f, parsed.Reading, 0)
-		refused.PostScriptFailed = result.PostScriptFailed
-		return refused
+		return s.noUsableEntry(f, parsed.Reading, 0, result)
 	}
 	if parsed.Placeholder != "" { // the list is published empty
 		if removeIfExists(list.path) != nil || newFile(list.path, writeLines(nil)) != nil {
@@ -873,7 +871,8 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 // noUsableEntry refuses a list with content of which the parser could read none, such as a web page in place of the list
 // (issue #5126). As for any failed parse nothing of the run is published, the validators of the download included, so the next
 // Update asks for the list again. strict is how many lines strict parsing skipped, whose own log line this run never reaches.
-func (s *Stage) noUsableEntry(f Feed, read feedparse.Reading, strict int) Result {
+// It keeps from result that the source answered, which closes an open failure of the download, and that a post-script failed.
+func (s *Stage) noUsableEntry(f Feed, read feedparse.Reading, strict int, result Result) Result {
 	refused, skipped := failedFeed(f.ID, "parse", "no_usable_entry"), ""
 	if strict > 0 {
 		skipped = fmt.Sprintf(" (the Feed Line Parsing setting skipped %d of them)", strict)
@@ -881,6 +880,7 @@ func (s *Stage) noUsableEntry(f Feed, read feedparse.Reading, strict int) Result
 	refused.Detail = fmt.Sprintf("the list has %d lines with content, and none is an entry Core can use%s: the feed's last list, if any, stays",
 		read.Unread, skipped)
 	refused.UnreadLines, refused.SchemeSkipped = read.Unread, strict
+	refused.SourceChanged, refused.PostScriptFailed = result.SourceChanged, result.PostScriptFailed
 	s.sinks().Line(true, "\n[ %s ] %s\n", f.Name, refused.Detail)
 	return refused
 }
@@ -925,7 +925,7 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 		return failedFeed(f.ID, "parse", "dnsbl_parse_failed")
 	}
 	if parsed.NoUsableEntry() {
-		return s.noUsableEntry(f, parsed.Reading, parsed.SchemeSkipped)
+		return s.noUsableEntry(f, parsed.Reading, parsed.SchemeSkipped, result)
 	}
 	// Every query walks every regex rule served: a download of more than a feed may hold is refused whole, never cut to
 	// its first rules, and the feed keeps its last version, or serves nothing without one. A permit feed serves no regex rule.
