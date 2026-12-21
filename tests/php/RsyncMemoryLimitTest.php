@@ -210,4 +210,23 @@ SH;
 		$this->assertSame('prior-good', (string) file_get_contents($prior),
 			'the feed must keep the list it published before');
 	}
+
+	/**
+	 * A shell that cannot set the memory limit (a lower hard limit is already in
+	 * place) must run no rsync at all, as with ulimit -f: the limit is set, or the
+	 * command stops, before timeout(1) starts the transfer.
+	 */
+	public function test_a_shell_that_cannot_set_the_memory_limit_runs_no_rsync(): void
+	{
+		$GLOBALS['pfb']['timeout']   = '/bin/timeout-fake';
+		$GLOBALS['pfb']['rsync_bin'] = '/bin/rsync-fake';
+
+		$cmd = pfb_rsync_transfer_cmd('host::module/list', '/tmp/feed.raw', 8192, 300);
+
+		$this->assertStringStartsWith(
+			'ulimit -f 8192 || exit 1; ulimit -v ' . self::ADDRESS_SPACE_KIB . ' || exit 1; '
+			. escapeshellarg('/bin/timeout-fake') . ' ',
+			$cmd,
+			'the memory limit must be set fail-closed ahead of the transfer: ' . $cmd);
+	}
 }
