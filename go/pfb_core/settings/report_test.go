@@ -53,7 +53,7 @@ func TestTheHostRefusesValuesThePlatformCannotHold(t *testing.T) {
 		return nil
 	})
 	change := changes(t, `{"policy/clients":{"users":[{"name":"Ann","identifiers":[{"identifier":"192.0.2.7"}]}]}}`)
-	_, saved := st.Save(t.Context(), 1, change)
+	_, saved := st.Save(t.Context(), change)
 	for why, err := range map[string]error{"a save": saved, "a dry run": st.Validate(change)} {
 		var v *ValidationError
 		if !errors.As(err, &v) || !reflect.DeepEqual(v.Fields, []FieldError{{Field: "policy/clients.users[0].name", Message: "not here"}}) {

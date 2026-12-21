@@ -526,7 +526,7 @@ func TestGetScheduleAnswersTheViewOfTheCurrentSettings(t *testing.T) {
 	wantError(t, c.post("GetSchedule", `{"x":1}`), http.StatusBadRequest, codeInvalidArgument, "x")
 
 	// the settings are read as they are now: a save moves the view with no notice to the scheduler
-	if got := c.post("SaveSettings", `{"requestId":"off","expectedRevision":1,"changes":{"schedule":{"scheduledUpdates":false}}}`); got.status != http.StatusOK {
+	if got := c.post("SaveSettings", `{"requestId":"off","changes":{"schedule":{"scheduledUpdates":false}}}`); got.status != http.StatusOK {
 		t.Fatalf("SaveSettings = %d %s", got.status, got.body)
 	}
 	if v := view(); v.Scheduled || v.Feeds != nil {

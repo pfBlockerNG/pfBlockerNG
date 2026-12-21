@@ -200,7 +200,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `GetSettingsSchema` | none | the native schema: `{"schemaVersion", "projections": [{"id", "fields": [...]}]}` |
 | `GetSettings` | `projectionIds` (optional; none: all) | `{"initialized", "revision", "projections": [{"resourceId", "generation", "value"}]}` |
 | `InitializeSettings` | `requestId`, `settings` | `{"revision": 1, "projections": [...]}`: every projection |
-| `SaveSettings` | `requestId`, `expectedRevision`, `changes` | `{"revision", "projections": [...]}`: the projections whose value changed, and the revision, as Core read the backend again after the write (a failed read keeps what was written) |
+| `SaveSettings` | `requestId`, `changes` | `{"revision", "projections": [...]}`: the projections whose value changed, and the revision, as Core read the backend again after the write (a failed read keeps what was written) |
 | `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rules for an added `noAaaaList` entry, IP group, or permitted or denied domain of a Group Policy, and for a reference a change adds to an alias or a Schedule the platform does not have); changes nothing |
 | `SettingsChanged` | optional `pendingApply` (issue #4599) | what `GetSettings` answers: Core read its backend again, and pfB-DNS and the CrowdSec bouncer are configured again |
 | `PlatformChanged` | none | `{}`: Core reads the platform document again, configures pfB-DNS with it and names the [event log](#the-event-log)'s interfaces and clients by it |
@@ -288,8 +288,11 @@ Core's native settings (issue #3842). Core holds them in memory, loaded from a [
   `settings`), and nothing of the change set is applied.
   `InitializeSettings` gives it its defaults. [`ingest`](#projection-ingest), [`maintenance`](#projection-maintenance) and
   [`hooks`](#projection-hooks) are read-only.
-- **Revision and generations.** The configuration *revision* is the optimistic lock. It comes from the backend and is
-  compared only for equality. A projection's *generation* is derived from its value as a read shows it (53 bits of the
+- **Revision and generations.** The configuration *revision* names the state Core read last. It comes from the backend and is
+  compared only for equality. A client sends none with a save (issue #5330): pfSense writes `config.xml` whole, and the last
+  writer wins whatever pfBlockerNG checks, so `SaveSettings` applies its changes to what Core read last and a request that
+  still holds `expectedRevision` is `invalid_argument` (an unknown parameter). Core passes that revision to its backend
+  with each write, and a backend may refuse the write when its configuration moved since (`settings.json` does). A projection's *generation* is derived from its value as a read shows it (53 bits of the
   SHA-256 of its JSON, secrets as their presence): it is never stored, stays equal across Core restarts while the value
   is unchanged, and moves when what a read shows changes.
 - **`settings` / `changes`.** An object of projection id → field → value. JSON `null` resets a field to its default.
@@ -300,11 +303,11 @@ Core's native settings (issue #3842). Core holds them in memory, loaded from a [
   - `InitializeSettings` on an initialized Core (always, on the adapter backend), or whose write the backend refuses as a
     conflict (Core then reads the backend again);
   - `InitializeSettings` and `SaveSettings` with `--settings-file`, for any well-formed request, whatever its
-    revision and values: the platform owns the settings (without `expectedRevision`, `SaveSettings` is `invalid_argument` first);
+    values: the platform owns the settings;
   - `SaveSettings` before initialization;
-  - `SaveSettings` whose `expectedRevision` is not the current revision (a field error names `expectedRevision`), as
-    Core holds it or as the backend finds it when it writes (Core then reads the backend again, so the next
-    `GetSettings` shows the revision that moved). The client reads again and reapplies its change.
+  - `SaveSettings` whose write the backend refuses as a conflict, without a field error: its configuration moved since
+    Core read it (Core then reads the backend again, so the next `GetSettings` shows the revision that moved). The
+    client reads again and reapplies its change. The pfSense adapter never refuses one (issue #5330).
 - **Backend failure** (`unavailable`): the backend could not be read or written. Core keeps the values it last read. A
   call that the method's 25 s deadline cut off answers `internal` (logged) instead.
 - **No run.** A save starts no run.
@@ -371,6 +374,10 @@ Protocol, version 1:
 | `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}, "pfbdns": {...}, "crowdsec": {...}, "events": {...}, "spoa": {...}, "credentials": {...}, "policy/clients": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
 | `{"version": 1, "op": "write", "expectedRevision": N, "settings": {...every projection, every field}, "renamed": {...}}` (`renamed` optional) | `{"version": 1, "revision": M}` |
 
+A write's `expectedRevision` is the revision of Core's last read. The pfSense adapter checks only that it is a non-negative
+integer and does not compare it (issue #5330): it stores the write over `config.xml` as it is then, as pfSense's own pages
+do, and a write that changes nothing answers the revision `config.xml` is at.
+
 A write may hold `renamed` (issue #3977): for each value Core's read sanitised, the value stored, as
 `{"<feeds projection>": {"name" | "header": {"<stored>": "<sanitised>"}}}`. Core sanitises a group name and a feed header
 on every read as the PHP update pass did in config.xml (`preg_replace('/\W/', '', ...)`: every character that is not an
@@ -434,11 +441,11 @@ not a JSON bool fails the read.
 
 A read carries secrets (feed credentials, the proxy password, the Blacklist providers' passwords) to Core; only Core's API hides them. A write carries `ingest`
 as Core read it; the adapter never writes it, and refuses (`invalid_argument`, field errors `ingest.<field>`) a write whose
-`ingest` differs from what config.xml and the platform project, after the revision check: a Core that read the box before
-an address or the proxy changed gets `conflict` and reads again.
+`ingest` differs from what config.xml and the platform project: a Core that read the box before an address or the proxy
+changed gets that refusal until it reads again (a page's notice or the quarter-hour maintenance has it read).
 
-A refusal is `{"version": 1, "error": {"code", "message", "fieldErrors"}}`: `conflict` (the configuration is not at
-`expectedRevision`), `invalid_argument` (a malformed request or value; nothing written), `unavailable` (nothing was
+A refusal is `{"version": 1, "error": {"code", "message", "fieldErrors"}}`: `conflict` (another adapter's refusal of a
+configuration that moved; the pfSense adapter answers none), `invalid_argument` (a malformed request or value; nothing written), `unavailable` (nothing was
 written: a lock stayed taken, the platform refused the write, ...). While it serves Core, the adapter calls Core's DNS statistics
 methods and nothing else: a `metricsClientIp` change runs `MetricsClientReconcile`, and after a failed grant or undo
 `GetDNSBLStats` and `GetResolverStats` (issue #4449). They share no lock with the settings store, so they never wait on the save that waits on the
@@ -479,7 +486,7 @@ Validation: before the Outpost persists a change, it calls [`ValidateSettings`](
 ### ValidateSettings
 
 A dry run of `SaveSettings`: `changes` is validated over the current settings (the defaults while Core is uninitialized)
-and the reply is `{}`. It takes no `requestId` and no `expectedRevision`, and it changes nothing: no write, no revision or
+and the reply is `{}`. It takes no `requestId`, and it changes nothing: no write, no revision or
 generation change. A fault is the same `invalid_argument` with the same field errors `SaveSettings` gives for these
 `changes` (`changes.dns.decisionCacheMax`), except the rules for an entry a write adds to `noAaaaList`, for an IP
 group a write adds, for a permitted or denied domain a write adds to a Group Policy and for a reference a change adds to an alias or a Schedule the platform does not have (`missing_alias`, `missing_schedule`), which only a write (`SaveSettings`, `InitializeSettings`) applies. An item those rules refuse also hides
@@ -554,15 +561,16 @@ pfb-core --check-settings [--current-settings PATH] < document
 A client that shows its own text (issue #5120) looks it up by `code` and fills in `params`. `message` stays for people, for logs and
 for a client that does not know a code. The codes come with every field error of `--check-settings`, with its faults
 (`faultCodes`), and with the field errors that `GetSettings`, `InitializeSettings`, `SaveSettings` and `ValidateSettings` answer
-for what they name, for a setting and for a conflict over `expectedRevision`. A request whose parameters are malformed (an
+for what they name, for a setting. A conflict has no field error and no code. A request whose parameters are malformed (an
 unknown, mistyped or missing one) is a client's mistake, not a setting's: its field errors have no `code`.
 
 - A code stands for one sentence, and what varies in it is a param. The wording of `message` may change; a sentence that comes
   to say something else gets a new code.
 - `params` is an object of named strings, numbers and lists of strings, left out when the code has none. It holds nothing that
   `message` does not show, so no secret.
-- `platform_refused` is a `conflict` or an `invalid_argument` that the platform's adapter answers. The adapter's text is its `detail`
-  and its `message`; a conflict without a text gets one from Core. Any other error of the adapter makes the call fail with
+- `platform_refused` is an `invalid_argument` that the platform's adapter answers. The adapter's text is its `detail`
+  and its `message`. A `conflict` the adapter answers is the method's `conflict`, with the adapter's text as its message (one
+  from Core when there is none). Any other error of the adapter makes the call fail with
   `unavailable`, without a field error.
 - The `detail` of `invalid_regex` is the English reason the decider does not serve the pattern, which may quote the pattern.
 - `invalid_no_aaaa_domain` is also the refusal of a name over 254 characters, its trailing dots not counted.
@@ -644,8 +652,6 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `reserved_group_name` | `name` (string) | `"{name}" is reserved: pfBlockerNG builds the alias pfB_{name}_v4/_v6 itself` |
 | `reserved_header` | `header` (string) | `the header {header} is set by the download itself` |
 | `reserved_value` | `value` (string) | `"{value}" is reserved` |
-| `stale_file_revision` | `file` (string), `current` (number), `expected` (number) | `{file} is at revision {current}, not {expected}` |
-| `stale_revision` | `current` (number), `expected` (number) | `the settings are at revision {current}, not {expected}` |
 | `tld_allow_tld_required` | | `TLD Allow needs at least one TLD` |
 | `top_list_tld_required` | | `TOP1M needs at least one TLD` |
 | `unknown_dnsbl_group` | `group` (string) | `there is no DNSBL group "{group}"` |

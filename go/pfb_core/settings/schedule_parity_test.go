@@ -66,7 +66,7 @@ func TestTheScheduleProjectionAcceptsAndReadsBackWhatTheAdapterReadsOnEveryFixtu
 			if _, err := st.Initialize(t.Context(), nil); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := st.Save(t.Context(), 1, scheduleChanges(t, c.Schedule)); err != nil {
+			if _, err := st.Save(t.Context(), scheduleChanges(t, c.Schedule)); err != nil {
 				t.Fatalf("%s\nCore refuses what the adapter reads: %v", c.Description, err)
 			}
 			var want map[string]any

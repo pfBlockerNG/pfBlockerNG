@@ -36,14 +36,9 @@ func (e *ValidationError) Error() string {
 	return fmt.Sprintf("%d invalid settings, first {%s %s}", len(e.Fields), e.Fields[0].Field, e.Fields[0].Message)
 }
 
-// ConflictError refuses a call the store's state does not allow: a stale expectedRevision (Field "expectedRevision"),
-// a second initialization, or a save before the first.
-type ConflictError struct {
-	Field   string
-	Message string
-	Code    string // with Params as a FieldError's, when Field is set
-	Params  map[string]any
-}
+// ConflictError refuses a call the store's state does not allow: a backend that refuses a write over a configuration that
+// moved, a second initialization, or a save before the first.
+type ConflictError struct{ Message string }
 
 func (e *ConflictError) Error() string { return e.Message }
 
@@ -652,12 +647,18 @@ func (s *Store) Initialize(ctx context.Context, settings map[string]map[string]j
 	return res, nil
 }
 
-// Save applies changes (projection → field → value; null resets a field to its default) to the configuration at
-// expected. The whole result is validated before the backend is asked: any error rejects it all. An accepted save moves
+// Save applies changes (projection → field → value; null resets a field to its default) to the configuration as the store
+// last read it, and the backend is asked to write it at that revision (issue #5330: a client sends none, the last writer
+// wins). The whole result is validated before the backend is asked: any error rejects it all. An accepted save moves
 // to the revision the backend answers, then reads the backend again (best effort: a failed read keeps the written values)
 // so Core holds what it stored, which it may have normalized. The result is that state: its revision, and the projections
 // whose values differ from before the save.
-func (s *Store) Save(ctx context.Context, expected uint64, changes map[string]map[string]json.RawMessage) (Result, error) {
+func (s *Store) Save(ctx context.Context, changes map[string]map[string]json.RawMessage) (Result, error) {
+	return s.save(ctx, nil, changes)
+}
+
+// save is Save; with want set, a store no longer at that revision refuses it as a *ConflictError.
+func (s *Store) save(ctx context.Context, want *uint64, changes map[string]map[string]json.RawMessage) (Result, error) {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
 	if err := s.refuseWrite(); err != nil {
@@ -666,8 +667,8 @@ func (s *Store) Save(ctx context.Context, expected uint64, changes map[string]ma
 	if !s.initialized {
 		return Result{}, &ConflictError{Message: "the settings are not initialized yet"}
 	}
-	if expected != s.revision {
-		return Result{}, staleAt(staleRevision.With(s.revision, expected))
+	if want != nil && *want != s.revision {
+		return Result{}, &ConflictError{Message: fmt.Sprintf("the settings are at revision %d, not %d", s.revision, *want)}
 	}
 	values := make(map[string]map[string]any, len(s.schema.Projections))
 	var errs []FieldError
@@ -689,7 +690,7 @@ func (s *Store) Save(ctx context.Context, expected uint64, changes map[string]ma
 		return Result{}, &ValidationError{Fields: errs}
 	}
 	before := s.values
-	if _, err := s.write(ctx, expected, values); err != nil {
+	if _, err := s.write(ctx, s.revision, values); err != nil {
 		return Result{}, err
 	}
 	_ = s.fetch(ctx)

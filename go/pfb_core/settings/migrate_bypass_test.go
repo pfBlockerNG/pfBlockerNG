@@ -9,7 +9,7 @@ import (
 func bypassStore(t *testing.T, change string) *Store {
 	t.Helper()
 	st, _ := initialized(t)
-	if _, err := st.Save(t.Context(), 1, changes(t, change)); err != nil {
+	if _, err := st.Save(t.Context(), changes(t, change)); err != nil {
 		t.Fatal(err)
 	}
 	return st
@@ -126,7 +126,7 @@ func TestAMigrationOfAnOlderRevisionStoresNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Save(t.Context(), st.revision, changes(t, `{"dns": {"groupPolicyBypassList": [{"cidr": "192.0.2.1"}, {"cidr": "192.0.2.2"}]}}`)); err != nil {
+	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"groupPolicyBypassList": [{"cidr": "192.0.2.1"}, {"cidr": "192.0.2.2"}]}}`)); err != nil {
 		t.Fatal(err)
 	}
 	revision := st.revision

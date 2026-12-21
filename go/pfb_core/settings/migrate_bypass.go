@@ -25,7 +25,7 @@ func (s *Store) MigrateBypass(ctx context.Context, revision uint64) error {
 	if err != nil || change == nil || now != revision { // a save since: the next Update migrates the list as it is then
 		return err
 	}
-	_, err = s.Save(ctx, revision, change)
+	_, err = s.save(ctx, &revision, change)
 	return err
 }
 

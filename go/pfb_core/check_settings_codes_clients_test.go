@@ -119,7 +119,7 @@ func TestASaveThePlatformCannotHoldAnswersACode(t *testing.T) {
 			st.Refuse(host.refuseClients)
 			h := start(t, func(o *options) { maps.Copy(o.methods, settingsMethods(st)) }, nil)
 			h.post("/v1/InitializeSettings", `{"requestId":"i1","settings":{}}`)
-			got := h.post("/v1/SaveSettings", `{"requestId":"s1","expectedRevision":1,"changes":{"policy/clients":`+tc.values+`}}`)
+			got := h.post("/v1/SaveSettings", `{"requestId":"s1","changes":{"policy/clients":`+tc.values+`}}`)
 			wantOneFieldError(t, json.RawMessage(fieldErrorsOf(t, got)), "changes.policy/clients."+tc.field, tc.code, tc.params, tc.message)
 		})
 	}

@@ -372,13 +372,13 @@ def run_maintenance(vm: SmokeVM) -> None:
     assert result.returncode == 0, f"the maintenance failed: {result.stdout} {result.stderr}"
 
 
-def core_save_idn_malicious(vm: SmokeVM, revision: int, value: bool) -> dict[str, Any]:
-    """Core's ``SaveSettings`` of idnBlockMalicious at ``revision``: the reply as ``pfb_core_call`` gives it."""
+def core_save_idn_malicious(vm: SmokeVM, value: bool) -> dict[str, Any]:
+    """Core's ``SaveSettings`` of idnBlockMalicious: the reply as ``pfb_core_call`` gives it."""
     flag = "TRUE" if value else "FALSE"
     reply: dict[str, Any] = php_json(
         vm,
         "pfb_core_call('SaveSettings', ['requestId' => bin2hex(random_bytes(16)), "
-        f"'expectedRevision' => {revision}, 'changes' => ['dns' => ['idnBlockMalicious' => {flag}]]])",
+        f"'changes' => ['dns' => ['idnBlockMalicious' => {flag}]]])",
     )
     return reply
 
@@ -524,10 +524,10 @@ def test_a_core_save_changes_config_xml_and_leaves_a_config_history_entry(core_v
     try:
         tell_core(core_vm)
         before = config_dns_settings(core_vm)
-        revision = await_core_dns(core_vm, before)
+        await_core_dns(core_vm, before)
         history = config_history(core_vm)
 
-        reply = core_save_idn_malicious(core_vm, revision, not before["idnBlockMalicious"])
+        reply = core_save_idn_malicious(core_vm, not before["idnBlockMalicious"])
 
         assert reply["status"] == 200, f"Core refused the save: {reply}"
         after = config_dns_settings(core_vm)
@@ -548,8 +548,8 @@ def test_an_older_config_restored_reaches_core_with_the_next_maintenance(core_vm
     try:
         tell_core(core_vm)
         older = config_dns_settings(core_vm)
-        revision = await_core_dns(core_vm, older)
-        saved = core_save_idn_malicious(core_vm, revision, not older["idnBlockMalicious"])
+        await_core_dns(core_vm, older)
+        saved = core_save_idn_malicious(core_vm, not older["idnBlockMalicious"])
         assert saved["status"] == 200, f"before-state: Core refused the save: {saved}"
         newer = config_dns_settings(core_vm)
         assert newer != older, "before-state: the Core save changed config.xml"

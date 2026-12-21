@@ -367,7 +367,7 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 	f := newFakeAdapter(t, readReply(t, 7, nil))
 	st := loadFake(t, f, 0)
 	f.reply(readReply(t, 9, map[string]any{"control": true})) // answers the write (its revision) and the read after it
-	res, err := st.Save(t.Context(), 7, changes(t, `{"dns": {"control": true}}`))
+	res, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`))
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -410,25 +410,9 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 func TestAnAdapterThatRefusesAWriteLeavesTheValuesAsTheyWere(t *testing.T) {
 	good := readReply(t, 7, nil)
 	save := func(st *Store) error {
-		_, err := st.Save(t.Context(), 7, changes(t, `{"dns": {"control": true}}`))
+		_, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`))
 		return err
 	}
-	t.Run("a stale expectedRevision never reaches the adapter", func(t *testing.T) {
-		f := newFakeAdapter(t, good)
-		st := loadFake(t, f, 0)
-		before := jsonOf(t, get(t, st))
-		_, err := st.Save(t.Context(), 3, changes(t, `{"dns": {"control": true}}`))
-		var c *ConflictError
-		if !errors.As(err, &c) || c.Field != "expectedRevision" {
-			t.Errorf("Save at revision 3 over 7 = %v, want a *ConflictError on expectedRevision", err)
-		}
-		if f.runs() != 1 {
-			t.Errorf("the adapter ran %d times, want only the Load's: a stale save is refused by Core", f.runs())
-		}
-		if jsonOf(t, get(t, st)) != before {
-			t.Error("the refused save changed the values")
-		}
-	})
 	cases := []struct {
 		name  string
 		reply string
@@ -436,8 +420,8 @@ func TestAnAdapterThatRefusesAWriteLeavesTheValuesAsTheyWere(t *testing.T) {
 	}{
 		{"conflict", `{"version":1,"error":{"code":"conflict","message":"config.xml is at revision 8"}}`, func(t *testing.T, err error) {
 			var c *ConflictError
-			if !errors.As(err, &c) || c.Field != "expectedRevision" || !strings.Contains(c.Message, "revision 8") {
-				t.Errorf("err = %v, want a *ConflictError on expectedRevision carrying the adapter's message", err)
+			if !errors.As(err, &c) || !strings.Contains(c.Message, "revision 8") {
+				t.Errorf("err = %v, want a *ConflictError carrying the adapter's message", err)
 			}
 		}},
 		{"invalid_argument with fieldErrors", `{"version":1,"error":{"code":"invalid_argument","message":"bad",` +
@@ -535,7 +519,7 @@ func TestASlowAdapterWriteDoesNotBlockReadsOrValidation(t *testing.T) {
 	f.reply(`{"version":1,"revision":9}`)
 	saved := make(chan error, 1)
 	go func() {
-		_, err := st.Save(t.Context(), 7, changes(t, `{"dns": {"control": true}}`))
+		_, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`))
 		saved <- err
 	}()
 	for deadline := time.Now().Add(slow); ; time.Sleep(5 * time.Millisecond) {

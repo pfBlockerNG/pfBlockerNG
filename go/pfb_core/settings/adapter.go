@@ -31,6 +31,7 @@ const (
 // reaches it by running Path once per call: one JSON request on stdin, one JSON reply on stdout, exit status 0.
 //
 //	request {"version":1,"op":"read"} or {"version":1,"op":"write","expectedRevision":N,"settings":{<projection>:{<field>:<value>}}}
+//	        (N: the revision of the last read, which the pfSense adapter does not compare: issue #5330)
 //	reply   {"version":1,"revision":N,"settings":{...},"platform":{"pendingToken":...,"pendingApply":bool}} for a read, {"version":1,"revision":N} for a write, or
 //	        {"version":1,"error":{"code":"conflict"|"invalid_argument"|"unavailable","message":"...","fieldErrors":[{"field","message"}]}}
 //
@@ -234,7 +235,7 @@ func parseReply(out []byte) (*reply, error) {
 func (e *replyError) refusal() error {
 	switch e.Code {
 	case "conflict":
-		return staleAt(platformRefused.With(cmp.Or(e.Message, "the adapter holds the settings at another revision")))
+		return &ConflictError{Message: cmp.Or(e.Message, "the adapter holds the settings at another revision")}
 	case "invalid_argument":
 		if len(e.FieldErrors) == 0 {
 			e.FieldErrors = []FieldError{{Field: "settings", Message: e.Message}}

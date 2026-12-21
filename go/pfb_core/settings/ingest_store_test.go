@@ -65,7 +65,7 @@ func TestAChangeSetThatNamesAReadOnlyProjectionIsRefusedWholeBySaveValidateAndIn
 			b := ingestBackend(t, nil)
 			st := storeOver(t, b)
 			refused("Validate", st.Validate(changes(t, body)))
-			_, err := st.Save(t.Context(), 1, changes(t, body))
+			_, err := st.Save(t.Context(), changes(t, body))
 			refused("Save", err)
 			if b.writes != 0 || controlOf(t, st) != false {
 				t.Errorf("a refused Save wrote %d times and left control %v, want nothing changed", b.writes, controlOf(t, st))

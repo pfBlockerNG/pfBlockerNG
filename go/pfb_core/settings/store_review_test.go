@@ -52,30 +52,27 @@ func TestCoreDefaultsAreTheParityFixturesDefaults(t *testing.T) {
 	}
 }
 
-func TestConcurrentSavesAtOneRevisionAcceptExactlyOne(t *testing.T) {
+// #5330: concurrent saves are written one after another, each over the last: none is refused for the one before it.
+func TestConcurrentSavesAreEachWrittenOnce(t *testing.T) {
 	st, _ := initialized(t)
 	const n = 16
 	var wg sync.WaitGroup
 	results := make(chan error, n)
 	for i := range n {
 		wg.Go(func() {
-			_, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"decisionCacheMax": `+jsonOf(t, 1000+i)+`}}`))
+			_, err := st.Save(t.Context(), changes(t, `{"dns": {"decisionCacheMax": `+jsonOf(t, 1000+i)+`}}`))
 			results <- err
 		})
 	}
 	wg.Wait()
 	close(results)
-	accepted := 0
 	for err := range results {
-		switch {
-		case err == nil:
-			accepted++
-		case !isConflict(err):
-			t.Errorf("a concurrent save failed with %v, want success or a conflict", err)
+		if err != nil {
+			t.Errorf("a concurrent save failed with %v, want it written", err)
 		}
 	}
-	if snap := get(t, st); accepted != 1 || snap.Revision != 2 {
-		t.Errorf("%d of %d saves at revision 1 accepted, store at revision %d; want exactly one, revision 2", accepted, n, snap.Revision)
+	if snap := get(t, st); snap.Revision != n+1 {
+		t.Errorf("after %d saves from revision 1 the store is at revision %d, want %d", n, snap.Revision, n+1)
 	}
 }
 
@@ -127,7 +124,7 @@ func TestOpenFillsWhatAnOlderStoreDoesNotHoldWithDefaults(t *testing.T) {
 		t.Errorf("older store read as %s, want revision 4, control on and defaults, and the generations of equal values %s",
 			jsonOf(t, snap), jsonOf(t, want))
 	}
-	if _, err := st.Save(t.Context(), 4, changes(t, `{"feedauth": {"user": "u"}}`)); err != nil {
+	if _, err := st.Save(t.Context(), changes(t, `{"feedauth": {"user": "u"}}`)); err != nil {
 		t.Errorf("the grown store takes a save: %v", err)
 	}
 }
@@ -149,7 +146,7 @@ func TestAFailedDirectorySyncAfterTheRenameServesWhatIsOnDisk(t *testing.T) {
 	st, dir := initialized(t)
 	syncDir = func(*os.File) error { return errors.New("injected directory sync failure") }
 	t.Cleanup(func() { syncDir = (*os.File).Sync })
-	if _, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"control": true}}`)); err == nil {
+	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`)); err == nil {
 		t.Error("Save hid the failed directory sync")
 	}
 	mem := get(t, st)
@@ -175,7 +172,7 @@ func TestOpenDropsARetiredFieldAndKeepsTheRest(t *testing.T) {
 	if hsts || webserver || dns.Value["replyLogging"] != false {
 		t.Errorf("dns read as %s, want no retired field and replyLogging still off", jsonOf(t, dns))
 	}
-	if _, err := st.Save(t.Context(), 3, changes(t, `{"dns": {"tldWildcard": true}}`)); err != nil {
+	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"tldWildcard": true}}`)); err != nil {
 		t.Fatalf("save after the load: %v", err)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, storeFile))
@@ -186,7 +183,7 @@ func TestOpenDropsARetiredFieldAndKeepsTheRest(t *testing.T) {
 		t.Errorf("the saved store still holds a retired field: %s", raw)
 	}
 	var invalid *ValidationError
-	if _, err := st.Save(t.Context(), 4, changes(t, `{"dns": {"hstsNullBlocking": false}}`)); !errors.As(err, &invalid) {
+	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"hstsNullBlocking": false}}`)); !errors.As(err, &invalid) {
 		t.Errorf("a save naming a retired field = %v, want a validation error", err)
 	}
 }
@@ -226,7 +223,7 @@ func TestOpenReadsTheRemovedVipMechanismAsNullBlockingWithLogging(t *testing.T) 
 		t.Errorf("policy/dnsbl read as %s, want %s", jsonOf(t, got), want)
 	}
 	var invalid *ValidationError
-	if _, err := st.Save(t.Context(), 5, changes(t, `{"policy/dnsbl": {"logging": "enabled"}}`)); !errors.As(err, &invalid) {
+	if _, err := st.Save(t.Context(), changes(t, `{"policy/dnsbl": {"logging": "enabled"}}`)); !errors.As(err, &invalid) {
 		t.Errorf("a save of the VIP mechanism = %v, want a validation error", err)
 	}
 }

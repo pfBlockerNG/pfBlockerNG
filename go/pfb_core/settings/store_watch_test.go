@@ -42,7 +42,7 @@ func TestWatchHearsEachRevisionTheStoreMovesTo(t *testing.T) {
 	b.readErr = nil
 
 	// Scenario: a save moves the revision
-	if _, err := st.Save(t.Context(), 2, changes(t, `{"dns": {"cnameValidation": true}}`)); err != nil {
+	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"cnameValidation": true}}`)); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	if heard != 2 {
@@ -59,7 +59,7 @@ func TestWatchHearsTheValuesASaveReadsBack(t *testing.T) {
 	var seen []any
 	st.Watch(func() { seen = append(seen, decisionCacheMax(t, st)) })
 
-	if _, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"decisionCacheMax": 1000}}`)); err != nil {
+	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"decisionCacheMax": 1000}}`)); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	if held := decisionCacheMax(t, st); held != int64(9000) {

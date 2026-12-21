@@ -95,7 +95,7 @@ func TestTheDnsProjectionMatchesTodaysPhpOnEveryFixtureCase(t *testing.T) {
 					t.Fatalf("%s\nthe adapter's read of noAaaaList %s does not load: %v", c.Description, jsonOf(t, held), err)
 				}
 			}
-			_, err := st.Save(t.Context(), 1, map[string]map[string]json.RawMessage{"dns": input})
+			_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{"dns": input})
 			if accepted := err == nil; accepted != c.Valid {
 				t.Fatalf("%s\nCore's verdict on %s: accepted %v (%v), PHP's %v", c.Description, jsonOf(t, input), accepted, err, c.Valid)
 			}
@@ -124,11 +124,11 @@ func TestANoAaaaEntryAWriteAddsIsHeldToTheDnsblPagesRule(t *testing.T) {
 		t.Fatalf("a stored entry the page refuses does not load: %v", err)
 	}
 	added := `{"dns": {"noAaaaList": [{"domain": "*.example.com"}, {"domain": "example.com."}, {"domain": ".ads.example.net"}, {"domain": "1.0"}, {"domain": "example.org.."}]}}`
-	if _, err := st.Save(t.Context(), 1, changes(t, added)); err != nil {
+	if _, err := st.Save(t.Context(), changes(t, added)); err != nil {
 		t.Fatalf("Save(%s) = %v, want the held entry kept and the entries the page accepts added", added, err)
 	}
 	refused := `{"dns": {"noAaaaList": [{"domain": "*.example.com"}, {"domain": "*.other.example"}]}}`
-	_, err = st.Save(t.Context(), 2, changes(t, refused))
+	_, err = st.Save(t.Context(), changes(t, refused))
 	var invalid *ValidationError
 	if !errors.As(err, &invalid) || len(invalid.Fields) != 1 || invalid.Fields[0].Field != "dns.noAaaaList[1].domain" {
 		t.Fatalf("Save(%s) = %v, want dns.noAaaaList[1].domain refused alone", refused, err)
@@ -149,7 +149,7 @@ func TestTheDryRunLeavesTheAddedNoAaaaEntryRuleToTheWrite(t *testing.T) {
 	if err := st.Validate(changes(t, list)); err != nil {
 		t.Errorf("Validate(%s) = %v, want it accepted: the dry run leaves the added-entry rule to the write", list, err)
 	}
-	_, err := st.Save(t.Context(), 1, changes(t, list))
+	_, err := st.Save(t.Context(), changes(t, list))
 	var invalid *ValidationError
 	if !errors.As(err, &invalid) || len(invalid.Fields) != 1 || invalid.Fields[0].Field != "dns.noAaaaList[1].domain" {
 		t.Fatalf("Save(%s) = %v, want dns.noAaaaList[1].domain refused alone", list, err)
@@ -166,7 +166,7 @@ func TestTheDnsProjectionRefusesTheFixturesHostileInputNamingTheField(t *testing
 			if _, err := st.Initialize(t.Context(), nil); err != nil {
 				t.Fatal(err)
 			}
-			_, err := st.Save(t.Context(), 1, map[string]map[string]json.RawMessage{"dns": c.Input})
+			_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{"dns": c.Input})
 			var invalid *ValidationError
 			if !errors.As(err, &invalid) || !slices.ContainsFunc(invalid.Fields, func(f FieldError) bool { return f.Field == "dns."+c.Field }) {
 				t.Fatalf("%s\nSave(%s) = %v, want a refusal naming dns.%s", c.Description, jsonOf(t, c.Input), err, c.Field)

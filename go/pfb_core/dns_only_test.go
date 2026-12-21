@@ -57,7 +57,7 @@ func TestDNSOnlyModeFollowsTheSettingsAndRefusesEveryOtherChange(t *testing.T) {
 	h := startDNSCore(t, dir, nil, append(dnsOnlyFlags(t, dir), "--dns-only")...)
 
 	for method, body := range map[string]string{
-		"SaveSettings":        `{"requestId":"a1","expectedRevision":1,"changes":{}}`,
+		"SaveSettings":        `{"requestId":"a1","changes":{}}`,
 		"StartUpdate":         `{"requestId":"a2"}`,
 		"SetTemporaryUnlocks": `{"requestId":"a3","unlocks":[]}`,
 	} {

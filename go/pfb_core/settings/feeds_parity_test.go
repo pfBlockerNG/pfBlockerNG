@@ -62,7 +62,7 @@ func TestTheFeedProjectionsMatchTodaysPhpOnEveryFixtureCase(t *testing.T) {
 				t.Fatal(err)
 			}
 			group := jsonOf(t, map[string]string{"name": "G", "listClass": row.ListClass})
-			if _, err := st.Save(t.Context(), 1, map[string]map[string]json.RawMessage{id: {"groups": json.RawMessage("[" + group + "]")}}); err != nil {
+			if _, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{id: {"groups": json.RawMessage("[" + group + "]")}}); err != nil {
 				t.Fatalf("%s %s: Core refuses the list class %s: %v", id, row.ID, row.ListClass, err)
 			}
 			groups, _ := projection(t, get(t, st, id), id).Value["groups"].([]any)
@@ -85,7 +85,7 @@ func TestTheFeedProjectionsMatchTodaysPhpOnEveryFixtureCase(t *testing.T) {
 					t.Fatal(err)
 				}
 				group := jsonOf(t, map[string]string{"name": "G", field: n.Name})
-				_, err := st.Save(t.Context(), 1, map[string]map[string]json.RawMessage{id: {"groups": json.RawMessage("[" + group + "]")}})
+				_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{id: {"groups": json.RawMessage("[" + group + "]")}})
 				if accepted := err == nil; accepted != n.Valid {
 					t.Errorf("Core's verdict on %s %q in %s: accepted %v (%v), PHP's %v", field, n.Name, id, accepted, err, n.Valid)
 				}
@@ -105,7 +105,7 @@ func TestTheFeedProjectionsMatchTodaysPhpOnEveryFixtureCase(t *testing.T) {
 			if _, err := st.Initialize(t.Context(), nil); err != nil {
 				t.Fatal(err)
 			}
-			_, err := st.Save(t.Context(), 1, map[string]map[string]json.RawMessage{c.Projection: {"groups": json.RawMessage("[" + string(input) + "]")}})
+			_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{c.Projection: {"groups": json.RawMessage("[" + string(input) + "]")}})
 			if accepted := err == nil; accepted != c.Valid {
 				t.Fatalf("%s\nCore's verdict on %s: accepted %v (%v), PHP's %v", c.Description, input, accepted, err, c.Valid)
 			}
@@ -143,7 +143,7 @@ func TestFeedCredentialsAreWriteOnly(t *testing.T) {
 	if _, err := st.Initialize(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
-	res, err := st.Save(t.Context(), 1, changes(t, `{"feeds/dnsbl": {"groups": [{"name": "G", "feeds": [
+	res, err := st.Save(t.Context(), changes(t, `{"feeds/dnsbl": {"groups": [{"name": "G", "feeds": [
 		{"header": "A", "url": "https://example.org/a", "credentials": "user:s3cret"},
 		{"header": "B", "url": "https://example.org/b"}]}]}}`))
 	if err != nil {
@@ -168,7 +168,7 @@ func TestListKeysAreRequiredAndUnique(t *testing.T) {
 	}
 	valid := `{"feeds/ipv4": {"groups": [{"name": "A"}, {"name": "B"}]},
 		"feeds/dnsbl": {"groups": [{"name": "A", "feeds": [{"header": "F", "state": "disabled"}, {"header": "G", "state": "disabled"}]}]}}`
-	if _, err := st.Save(t.Context(), 1, changes(t, valid)); err != nil {
+	if _, err := st.Save(t.Context(), changes(t, valid)); err != nil {
 		t.Fatalf("Save refused rows with distinct keys: %v", err)
 	}
 	for name, text := range map[string]string{

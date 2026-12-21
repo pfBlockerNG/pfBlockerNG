@@ -201,14 +201,12 @@ func TestTheSettingsMethodsAnswerACodeWithEachRefusal(t *testing.T) {
 		{"InitializeSettings", `{"requestId":"i2","settings":{"dns":{"decisionCacheMax":1}}}`, "", "", "", ""}, // a conflict, which has no field
 		{"ValidateSettings", `{"changes":{"dns":{"decisionCacheMax":1}}}`, "changes.dns.decisionCacheMax", "below_minimum", `{"min":1000}`,
 			"must be at least 1000"},
-		{"SaveSettings", `{"requestId":"s1","expectedRevision":1,"changes":{"dns":{"decisionCacheMax":1}}}`, "changes.dns.decisionCacheMax",
+		{"SaveSettings", `{"requestId":"s1","changes":{"dns":{"decisionCacheMax":1}}}`, "changes.dns.decisionCacheMax",
 			"below_minimum", `{"min":1000}`, "must be at least 1000"},
-		{"SaveSettings", `{"requestId":"s2","expectedRevision":1,"changes":{"nosuch":{}}}`, "changes.nosuch", "unknown_projection", "",
+		{"SaveSettings", `{"requestId":"s2","changes":{"nosuch":{}}}`, "changes.nosuch", "unknown_projection", "",
 			"no such projection"},
-		{"SaveSettings", `{"requestId":"s3","expectedRevision":1,"changes":{"ingest":{}}}`, "changes.ingest", "read_only_projection", "",
+		{"SaveSettings", `{"requestId":"s3","changes":{"ingest":{}}}`, "changes.ingest", "read_only_projection", "",
 			"is read-only: Core reads it from the platform and does not change it"},
-		{"SaveSettings", `{"requestId":"s4","expectedRevision":7,"changes":{}}`, "expectedRevision", "stale_revision",
-			`{"current":1,"expected":7}`, "the settings are at revision 1, not 7"},
 		{"GetSettings", `{"projectionIds":["dns","nosuch"]}`, "projectionIds[1]", "unknown_projection", "", "no such projection"},
 	} {
 		got := h.post("/v1/"+tc.method, tc.params)
@@ -230,13 +228,12 @@ func TestAnAdaptersRefusalAnswersOneGenericCode(t *testing.T) {
 		{"a field", `{"version":1,"error":{"code":"invalid_argument","message":"bad","fieldErrors":[{"field":"dns.idnMode","message":"too big"}]}}`,
 			"changes.dns.idnMode", "too big"},
 		{"no field", `{"version":1,"error":{"code":"invalid_argument","message":"bad"}}`, "changes.settings", "bad"},
-		{"a conflict", `{"version":1,"error":{"code":"conflict","message":"at revision 8"}}`, "expectedRevision", "at revision 8"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeAdapter(t, readReply(t, 5, nil))
 			c := startCore(t, scratchDir(t), "--settings-backend-cmd", f.path)
 			f.reply(tc.reply)
-			got := c.post("SaveSettings", `{"requestId":"s1","expectedRevision":5,"changes":{"dns":{"control":true}}}`)
+			got := c.post("SaveSettings", `{"requestId":"s1","changes":{"dns":{"control":true}}}`)
 			wantOneFieldError(t, json.RawMessage(fieldErrorsOf(t, got)), tc.field, "platform_refused", `{"detail":"`+tc.message+`"}`, tc.message)
 		})
 	}

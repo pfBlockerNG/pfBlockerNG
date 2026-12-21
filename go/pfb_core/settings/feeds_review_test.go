@@ -32,7 +32,7 @@ func TestAnEditedFeedKeepsItsCredentialsUnlessTheSaveClearsThem(t *testing.T) {
 	}
 	saved := func(revision uint64, feed string) string {
 		t.Helper()
-		if _, err := st.Save(t.Context(), revision, changes(t, `{"feeds/ipv4": {"groups": [{"name": "G", "feeds": [`+feed+`]}]}}`)); err != nil {
+		if _, err := st.Save(t.Context(), changes(t, `{"feeds/ipv4": {"groups": [{"name": "G", "feeds": [`+feed+`]}]}}`)); err != nil {
 			t.Fatal(err)
 		}
 		return jsonOf(t, st.values["feeds/ipv4"])
@@ -116,7 +116,7 @@ func TestNoFeedTakesTheHeaderOfAGroupsOwnEntries(t *testing.T) {
 		}
 		st.values = stored
 		dry := st.Validate(changes(t, c.change))
-		_, saved := st.Save(t.Context(), 1, changes(t, c.change))
+		_, saved := st.Save(t.Context(), changes(t, c.change))
 		for how, err := range map[string]error{"dry run": dry, "save": saved} {
 			var invalid *ValidationError
 			switch {

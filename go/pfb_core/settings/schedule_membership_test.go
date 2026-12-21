@@ -64,15 +64,14 @@ func TestAFeedGroupDeletedWhileTheScheduleListsItLeavesNoGroupBehindAndTheNextSa
 		t.Fatalf("before the save: schedule.groups %v, want [ipv4/A]", ids)
 	}
 
-	if _, err := st.Save(t.Context(), 1, changes(t, `{"feeds/ipv4": {"groups": []}}`)); err != nil {
+	if _, err := st.Save(t.Context(), changes(t, `{"feeds/ipv4": {"groups": []}}`)); err != nil {
 		t.Fatalf("Save deleting feed group A while schedule.groups lists ipv4/A = %v, want it accepted", err)
 	}
 	if ids := scheduleGroupIDs(t, st); len(ids) != 0 {
 		t.Errorf("after the save: schedule.groups %v, want none: Core holds what the configuration stored", ids)
 	}
 
-	snap := get(t, st)
-	if _, err := st.Save(t.Context(), snap.Revision, changes(t, `{"dns": {"idnMode": "on"}}`)); err != nil {
+	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"idnMode": "on"}}`)); err != nil {
 		t.Fatalf("Save of dns.idnMode after it = %v, want it accepted", err)
 	}
 	if got := projection(t, get(t, st, "dns"), "dns").Value["idnMode"]; got != "on" {

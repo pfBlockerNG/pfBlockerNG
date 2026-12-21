@@ -105,7 +105,7 @@ func readFile(path string) (Stored, error) {
 // returned even when the directory sync then fails.
 func (f *FileBackend) Write(_ context.Context, expected uint64, values map[string]map[string]any, _ Renamed) (uint64, error) {
 	if expected != f.revision {
-		return 0, staleAt(staleFileRevision.With(storeFile, f.revision, expected))
+		return 0, &ConflictError{Message: fmt.Sprintf("%s is at revision %d, not %d", storeFile, f.revision, expected)}
 	}
 	doc := document{Format: 1, Revision: expected + 1, Projections: make(map[string]projectionDoc, len(values))}
 	for id, v := range values {

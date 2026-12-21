@@ -69,7 +69,7 @@ func TestGetSettingsSchemaAnswersTheNativeSchema(t *testing.T) {
 func TestTheSettingsMethodsOverTheAPI(t *testing.T) {
 	h := startSettings(t)
 	wantJSON(t, h.post("/v1/GetSettings", `{}`), http.StatusOK, `{"initialized":false,"revision":0,"projections":[]}`)
-	wantError(t, h.post("/v1/SaveSettings", `{"requestId":"s0","expectedRevision":0,"changes":{"dns":{"control":true}}}`),
+	wantError(t, h.post("/v1/SaveSettings", `{"requestId":"s0","changes":{"dns":{"control":true}}}`),
 		http.StatusConflict, codeConflict)
 
 	init := h.post("/v1/InitializeSettings", `{"requestId":"i1","settings":{"dns":{"decisionCacheMax":5000}}}`)
@@ -80,11 +80,13 @@ func TestTheSettingsMethodsOverTheAPI(t *testing.T) {
 	wantError(t, h.post("/v1/InitializeSettings", `{"requestId":"i2","settings":{}}`), http.StatusConflict, codeConflict)
 	initialGeneration := dnsGeneration(t, h)
 
-	wantError(t, h.post("/v1/SaveSettings", `{"requestId":"s1","expectedRevision":1,"changes":{"dns":{"decisionCacheMax":5000001,"control":true}}}`),
+	wantError(t, h.post("/v1/SaveSettings", `{"requestId":"s1","changes":{"dns":{"decisionCacheMax":5000001,"control":true}}}`),
 		http.StatusBadRequest, codeInvalidArgument, "changes.dns.decisionCacheMax")
-	wantError(t, h.post("/v1/SaveSettings", `{"requestId":"s2","changes":{}}`), http.StatusBadRequest, codeInvalidArgument, "expectedRevision")
+	// #5330: the API takes no revision with a save; a client that still sends one is told the parameter is unknown
+	wantError(t, h.post("/v1/SaveSettings", `{"requestId":"s2","expectedRevision":1,"changes":{}}`), http.StatusBadRequest,
+		codeInvalidArgument, "expectedRevision")
 
-	save := `{"requestId":"s3","expectedRevision":1,"changes":{"dns":{"control":true}}}`
+	save := `{"requestId":"s3","changes":{"dns":{"control":true}}}`
 	first := h.post("/v1/SaveSettings", save)
 	if first.status != http.StatusOK || !bytes.Contains(first.body, []byte(`"revision":2`)) {
 		t.Fatalf("SaveSettings = %d %s, want revision 2", first.status, first.body)
@@ -93,8 +95,11 @@ func TestTheSettingsMethodsOverTheAPI(t *testing.T) {
 		t.Errorf("a repeated requestId did not replay the first result:\n first %d %s\n again %d %s", first.status, first.body,
 			again.status, again.body)
 	}
-	wantError(t, h.post("/v1/SaveSettings", `{"requestId":"s4","expectedRevision":1,"changes":{"dns":{"regexCap":true}}}`),
-		http.StatusConflict, codeConflict, "expectedRevision")
+	// #5330: a save is never refused because another one came first: the last writer wins
+	if second := h.post("/v1/SaveSettings", `{"requestId":"s4","changes":{"dns":{"regexCap":true}}}`); second.status != http.StatusOK ||
+		!bytes.Contains(second.body, []byte(`"revision":3`)) {
+		t.Fatalf("a second SaveSettings = %d %s, want revision 3", second.status, second.body)
+	}
 
 	got := h.post("/v1/GetSettings", `{"projectionIds":["dns"]}`)
 	var snap struct {
@@ -109,9 +114,10 @@ func TestTheSettingsMethodsOverTheAPI(t *testing.T) {
 	if err := json.Unmarshal(got.body, &snap); err != nil {
 		t.Fatalf("GetSettings: %v\n%s", err, got.body)
 	}
-	if !snap.Initialized || snap.Revision != 2 || len(snap.Projections) != 1 || snap.Projections[0].Generation == initialGeneration ||
-		snap.Projections[0].Value["control"] != true || snap.Projections[0].Value["decisionCacheMax"] != float64(5000) {
-		t.Errorf("GetSettings = %s, want revision 2 (the replay ran once), a dns generation other than %d, control on, cap 5000",
+	if !snap.Initialized || snap.Revision != 3 || len(snap.Projections) != 1 || snap.Projections[0].Generation == initialGeneration ||
+		snap.Projections[0].Value["control"] != true || snap.Projections[0].Value["regexCap"] != true ||
+		snap.Projections[0].Value["decisionCacheMax"] != float64(5000) {
+		t.Errorf("GetSettings = %s, want revision 3 (the replay ran once), a dns generation other than %d, control and regexCap on, cap 5000",
 			got.body, initialGeneration)
 	}
 	wantError(t, h.post("/v1/GetSettings", `{"projectionIds":["nosuch"]}`), http.StatusBadRequest, codeInvalidArgument,
@@ -196,7 +202,7 @@ const (
 	adapterConflicts = `echo '{"version":1,"error":{"code":"conflict","message":"the configuration moved"}}'`
 	// adapterStallsAfterLoad answers the read that loads the store and stalls on every read after it.
 	adapterStallsAfterLoad = `if [ -e "$D/loaded" ]; then ` + adapterStalls + `; fi; true > "$D/loaded"; ` + adapterReads
-	saveParams             = `{"requestId":"r1","expectedRevision":1,"changes":{"dns":{"idnMode":"on"}}}`
+	saveParams             = `{"requestId":"r1","changes":{"dns":{"idnMode":"on"}}}`
 )
 
 // pidIn is the pid the adapter recorded in dir/name.

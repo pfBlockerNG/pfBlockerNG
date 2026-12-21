@@ -17,7 +17,7 @@ func TestASaveRefusesAnIPGroupNamedAfterAnAliasPfBlockerNGBuilds(t *testing.T) {
 		for _, name := range reservedGroupNames {
 			st, _ := initialized(t)
 			text := fmt.Sprintf(`{"feeds/%s": {"groups": [{"name": %q}]}}`, kind, name)
-			_, err := st.Save(t.Context(), 1, changes(t, text))
+			_, err := st.Save(t.Context(), changes(t, text))
 			if err == nil || !strings.Contains(err.Error(), "feeds/"+kind+".groups[0].name") || !strings.Contains(err.Error(), "is reserved") {
 				t.Errorf("Save(%s) = %v, want the group name refused", text, err)
 			}
@@ -30,7 +30,7 @@ func TestASaveAcceptsDNSBLIPForADNSBLGroupAndAnOrdinaryIPGroupName(t *testing.T)
 	for _, text := range []string{`{"feeds/dnsbl": {"groups": [{"name": "DNSBLIP"}]}}`, `{"feeds/ipv4": {"groups": [{"name": "Abuse"}]}}`,
 		`{"feeds/ipv4": {"groups": [{"name": "Asian"}]}}`, `{"feeds/ipv4": {"groups": [{"name": "asia"}]}}`} {
 		st, _ := initialized(t)
-		if _, err := st.Save(t.Context(), 1, changes(t, text)); err != nil {
+		if _, err := st.Save(t.Context(), changes(t, text)); err != nil {
 			t.Errorf("Save(%s) = %v, want it accepted", text, err)
 		}
 	}
@@ -49,11 +49,11 @@ func TestAStoredIPGroupWithAReservedNameStillLoadsAndSaves(t *testing.T) {
 		t.Errorf("the stored group loaded as %v, want Asia", name)
 	}
 	kept := `{"feeds/ipv4": {"groups": [{"name": "Asia", "action": "Deny_Both"}, {"name": "Abuse"}]}}`
-	if _, err := st.Save(t.Context(), 7, changes(t, kept)); err != nil {
+	if _, err := st.Save(t.Context(), changes(t, kept)); err != nil {
 		t.Errorf("Save(%s) = %v, want the stored group admitted", kept, err)
 	}
 	renamed := `{"feeds/ipv4": {"groups": [{"name": "DNSBLIP", "action": "Deny_Inbound"}]}}`
-	if _, err := stored().Save(t.Context(), 7, changes(t, renamed)); err == nil || !strings.Contains(err.Error(), "is reserved") {
+	if _, err := stored().Save(t.Context(), changes(t, renamed)); err == nil || !strings.Contains(err.Error(), "is reserved") {
 		t.Errorf("Save(%s) = %v, want the rename refused", renamed, err)
 	}
 }

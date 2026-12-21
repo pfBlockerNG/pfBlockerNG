@@ -62,7 +62,7 @@ func TestTheCredentialSetsMatchTheAdapterOnEveryFixtureCase(t *testing.T) {
 	save := func(t *testing.T, feed map[string]any) (*Store, error) {
 		st, _ := initialized(t)
 		groups := jsonOf(t, []any{map[string]any{"name": "G", "feeds": []any{feed}}})
-		_, err := st.Save(t.Context(), 1, map[string]map[string]json.RawMessage{"feeds/ipv4": {"groups": json.RawMessage(groups)}})
+		_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{"feeds/ipv4": {"groups": json.RawMessage(groups)}})
 		return st, err
 	}
 	for _, c := range doc.Rows {
@@ -105,7 +105,7 @@ func TestACredentialSetsValuesAreNeverReadAndTheAPICannotWriteThem(t *testing.T)
 		!strings.Contains(read, `{"name":"other","value":{"present":false}}`) {
 		t.Errorf("a read does not show the values as their presence only: %s", read)
 	}
-	if _, err := st.Save(t.Context(), 1, changes(t, `{"credentials": {"sets": []}}`)); err == nil {
+	if _, err := st.Save(t.Context(), changes(t, `{"credentials": {"sets": []}}`)); err == nil {
 		t.Error("the API wrote the credential sets")
 	}
 }

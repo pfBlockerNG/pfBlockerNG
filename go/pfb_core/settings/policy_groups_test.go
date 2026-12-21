@@ -21,7 +21,7 @@ func TestAGroupPolicysDNSBLGroupsStayThere(t *testing.T) {
 	st, _ := initialized(t)
 	refused := func(why, change, at string) {
 		t.Helper()
-		_, err := st.Save(t.Context(), st.revision, changes(t, "{"+change+"}"))
+		_, err := st.Save(t.Context(), changes(t, "{"+change+"}"))
 		verr := st.Validate(changes(t, "{"+change+"}"))
 		for how, err := range map[string]error{"save": err, "dry run": verr} {
 			var invalid *ValidationError
@@ -32,7 +32,7 @@ func TestAGroupPolicysDNSBLGroupsStayThere(t *testing.T) {
 	}
 	saved := func(why, change string) {
 		t.Helper()
-		if _, err := st.Save(t.Context(), st.revision, changes(t, "{"+change+"}")); err != nil {
+		if _, err := st.Save(t.Context(), changes(t, "{"+change+"}")); err != nil {
 			t.Fatalf("%s: %v", why, err)
 		}
 	}
@@ -68,14 +68,14 @@ func TestADNSBLGroupForPoliciesOnlyIsThere(t *testing.T) {
 		{`{"schedule": {"categoryProviders": [{"id": "ut1", "title": "UT1"}]}, "policy/clients": {"policyOnlyGroups": [{"group": "Ads"}, {"group": "UT1"}]}}`, ""},
 		{`{"feeds/dnsbl": {"groups": []}, "policy/clients": {"policyOnlyGroups": [{"group": "UT1"}]}}`, ""},
 	} {
-		_, err := st.Save(t.Context(), st.revision, changes(t, c.change))
+		_, err := st.Save(t.Context(), changes(t, c.change))
 		var invalid *ValidationError
 		if c.field == "" && err != nil || c.field != "" && (!errors.As(err, &invalid) || len(invalid.Fields) != 1 || invalid.Fields[0].Field != c.field) {
 			t.Errorf("%s = %v, want a refusal of %q", c.change, err, c.field)
 		}
 	}
 	st.values["schedule"]["categoryProviders"] = []any{} // gone behind Core's back: it stands in no save's way
-	if _, err := st.Save(t.Context(), st.revision, changes(t, `{"dns": {"replyLogging": false}}`)); err != nil {
+	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"replyLogging": false}}`)); err != nil {
 		t.Errorf("a save beside a name that was gone already = %v", err)
 	}
 }
@@ -98,7 +98,7 @@ func TestAPolicysRegexIsHeldToTheLengthLimit(t *testing.T) {
 		{strings.Replace(policy(`{"pattern": "`+long+`"}`), `"policies": [`, `"policies": [{"id": "q", "name": "Q", "userGroups": [{"group": "g"}], "permitRegex": [{"pattern": "`+long+`"}]}, `, 1),
 			"policy/clients.policies[0].permitRegex[0].pattern"}, // what another policy holds is no leave for this one
 	} {
-		_, err := st.Save(t.Context(), st.revision, changes(t, "{"+c.change+"}"))
+		_, err := st.Save(t.Context(), changes(t, "{"+c.change+"}"))
 		var invalid *ValidationError
 		if c.field == "" && err != nil || c.field != "" && (!errors.As(err, &invalid) || len(invalid.Fields) != 1 || invalid.Fields[0].Field != c.field) {
 			t.Errorf("%.120s = %v, want a refusal of %q", c.change, err, c.field)
@@ -129,7 +129,7 @@ func TestAPolicysRulesAreHeldToWhatTheyMean(t *testing.T) {
 		{rules("deny", "domain", "192.0.2.1"), "deny[0].domain"},
 	} {
 		st, _ := initialized(t)
-		_, err := st.Save(t.Context(), st.revision, changes(t, `{"policy/clients": {"userGroups": [{"id": "g", "name": "G", "networks": [{"network": "192.0.2.0/24"}]}],
+		_, err := st.Save(t.Context(), changes(t, `{"policy/clients": {"userGroups": [{"id": "g", "name": "G", "networks": [{"network": "192.0.2.0/24"}]}],
 			"policies": [{"id": "p", "name": "P", "userGroups": [{"group": "g"}], `+c.rules+`}]}}`))
 		var invalid *ValidationError
 		if c.field == "" && err != nil || c.field != "" && (!errors.As(err, &invalid) || len(invalid.Fields) != 1 || invalid.Fields[0].Field != "policy/clients.policies[0]."+c.field) {
@@ -158,12 +158,12 @@ func TestTheDryRunHoldsAPolicysRegexToWhatTheSaveDoes(t *testing.T) {
 		{"another projection", `{"dns": {"replyLogging": false}}`, ""},
 	} {
 		st, _ := initialized(t)
-		if _, err := st.Save(t.Context(), 1, changes(t, change(policy("p", "denyRegex", good)))); err != nil {
+		if _, err := st.Save(t.Context(), changes(t, change(policy("p", "denyRegex", good)))); err != nil {
 			t.Fatal(err)
 		}
 		st.values["policy/clients"]["policies"].([]any)[0].(map[string]any)["denyRegex"] = []any{map[string]any{"pattern": "a(b"}} // as an older version stored it
 		dry := st.Validate(changes(t, c.change))
-		_, saved := st.Save(t.Context(), 2, changes(t, c.change))
+		_, saved := st.Save(t.Context(), changes(t, c.change))
 		for how, err := range map[string]error{"dry run": dry, "save": saved} {
 			var invalid *ValidationError
 			if c.field == "" && err != nil || c.field != "" && (!errors.As(err, &invalid) || len(invalid.Fields) != 1 ||
@@ -181,7 +181,7 @@ func TestAPolicysRegexIsNamedBesideItsOtherFaults(t *testing.T) {
 		"policies": [{"id": "p", "name": "P", "userGroups": [{"group": "g"}], "schedule": "bad\u0001name", "regex": "on", "denyRegex": [{"pattern": "c(d"}]}]}}`
 	want := []string{"policy/clients.policies[0].denyRegex[0].pattern invalid_regex", "policy/clients.policies[0].schedule pattern_mismatch"}
 	st, _ := initialized(t)
-	_, saved := st.Save(t.Context(), 1, changes(t, change))
+	_, saved := st.Save(t.Context(), changes(t, change))
 	checked, _, _ := Check(Production(), changes(t, change), changes(t, `{}`))
 	for how, errs := range map[string][]FieldError{"the save": validationErr(t, "Save", saved), "the check": checked} {
 		var got []string

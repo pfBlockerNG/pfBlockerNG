@@ -46,11 +46,7 @@ func saveOver(t *testing.T, current, change string) (fields, saved []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap, err := st.Get(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = st.Save(t.Context(), snap.Revision, projectionsOf(t, change)) // a load that cleaned a name moved the revision
+	_, err = st.Save(t.Context(), projectionsOf(t, change))
 	if err != nil {
 		refused, ok := err.(*settings.ValidationError)
 		if !ok {

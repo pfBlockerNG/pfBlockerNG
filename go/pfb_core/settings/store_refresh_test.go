@@ -81,7 +81,7 @@ func storeOver(t *testing.T, b *refreshBackend) *Store {
 func movedUnderCore(b *refreshBackend) {
 	b.revision = 5
 	b.values = map[string]map[string]any{"dns": {"decisionCacheMax": int64(9000), "control": true}}
-	b.writeErr = &ConflictError{Field: "expectedRevision", Message: "the backend is at revision 5, not 1"}
+	b.writeErr = &ConflictError{Message: "the backend is at revision 5, not 1"}
 }
 
 func decisionCacheMax(t *testing.T, st *Store) any {
@@ -98,7 +98,7 @@ func TestSaveRereadsTheBackendWhenItsWriteConflicts(t *testing.T) {
 	}
 	movedUnderCore(b)
 
-	if _, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"cnameValidation": true}}`)); !isConflict(err) {
+	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"cnameValidation": true}}`)); !isConflict(err) {
 		t.Fatalf("Save over a moved backend = %v, want a conflict", err)
 	}
 	snap := get(t, st, "dns")
@@ -116,7 +116,7 @@ func TestInitializeRereadsTheBackendWhenItsWriteConflicts(t *testing.T) {
 	}
 	b.revision = 5
 	b.values = map[string]map[string]any{"dns": {"decisionCacheMax": int64(9000)}}
-	b.writeErr = &ConflictError{Field: "expectedRevision", Message: "the backend is at revision 5, not 0"}
+	b.writeErr = &ConflictError{Message: "the backend is at revision 5, not 0"}
 
 	if _, err := st.Initialize(t.Context(), nil); !isConflict(err) {
 		t.Fatalf("Initialize over a moved backend = %v, want a conflict", err)
@@ -133,7 +133,7 @@ func TestSaveKeepsItsStateWhenTheRereadAfterAConflictFails(t *testing.T) {
 	b.readErr = errString("the backend is gone")
 	reads := b.reads
 
-	if _, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"cnameValidation": true}}`)); !isConflict(err) {
+	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"cnameValidation": true}}`)); !isConflict(err) {
 		t.Fatalf("Save = %v, want the conflict, not the failed re-read", err)
 	}
 	if b.reads != reads+1 {
@@ -150,7 +150,7 @@ func TestSaveDoesNotRereadWhenTheBackendRefusesAValidationError(t *testing.T) {
 	b.writeErr = &ValidationError{Fields: []FieldError{{Field: "dns.cnameValidation", Message: "the adapter refuses it"}}}
 	reads := b.reads
 
-	_, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"cnameValidation": true}}`))
+	_, err := st.Save(t.Context(), changes(t, `{"dns": {"cnameValidation": true}}`))
 	if got := strings.Join(validationFields(err), ","); got != "dns.cnameValidation" {
 		t.Fatalf("Save = %v, want the backend's validation error", err)
 	}
@@ -159,19 +159,6 @@ func TestSaveDoesNotRereadWhenTheBackendRefusesAValidationError(t *testing.T) {
 	}
 	if snap := get(t, st, "dns"); snap.Revision != 1 || projection(t, snap, "dns").Value["cnameValidation"] != false {
 		t.Errorf("after the refusal: %s, want the state as it was", jsonOf(t, snap))
-	}
-}
-
-func TestSaveDoesNotRereadOrCallTheBackendOnItsOwnStaleRevisionConflict(t *testing.T) {
-	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(5000)}})
-	st := storeOver(t, b)
-	reads := b.reads
-
-	if _, err := st.Save(t.Context(), 7, changes(t, `{"dns": {"cnameValidation": true}}`)); !isConflict(err) {
-		t.Fatalf("Save at a stale revision = %v, want a conflict", err)
-	}
-	if b.writes != 0 || b.reads != reads {
-		t.Errorf("backend calls: %d writes, %d reads, want none: the store refused it before asking", b.writes, b.reads-reads)
 	}
 }
 
@@ -186,7 +173,7 @@ func TestSaveRereadShowsWhatTheBackendNormalized(t *testing.T) {
 	b.afterWrite = lowerUser
 	st := storeOver(t, b)
 
-	res, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"control": true}, "feedauth": {"user": "Alice"}}`))
+	res, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}, "feedauth": {"user": "Alice"}}`))
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -215,7 +202,7 @@ func TestSaveRereadOmitsAProjectionTheBackendNormalizedBackToWhatItWas(t *testin
 	b.afterWrite = lowerUser
 	st := storeOver(t, b)
 
-	res, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"control": true}, "feedauth": {"user": "ALICE"}}`))
+	res, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}, "feedauth": {"user": "ALICE"}}`))
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -234,7 +221,7 @@ func TestSaveRereadReportsTheRevisionTheStoreHolds(t *testing.T) {
 	b.afterWrite = func(b *refreshBackend) { b.revision++ } // another writer slipped in after this one
 	st := storeOver(t, b)
 
-	res, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"control": true}}`))
+	res, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`))
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -249,7 +236,7 @@ func TestSaveKeepsTheWrittenValuesWhenTheRereadAfterItFails(t *testing.T) {
 	b.readErr = errString("the backend is gone")
 	reads := b.reads
 
-	res, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"control": true}}`))
+	res, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`))
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -282,7 +269,7 @@ func TestSaveRaceWithAReloadIsSerializedByTheWriteLock(t *testing.T) {
 		reloaded  Snapshot
 		reloadErr error
 	)
-	wg.Go(func() { saved, saveErr = st.Save(t.Context(), 1, changes(t, `{"dns": {"control": true}}`)) })
+	wg.Go(func() { saved, saveErr = st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`)) })
 	<-entered // the Save holds wmu and is inside the backend's Write
 	wg.Go(func() { reloaded, reloadErr = st.Reload(t.Context()) })
 	close(release)

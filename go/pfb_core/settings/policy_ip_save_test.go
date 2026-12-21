@@ -9,9 +9,8 @@ import (
 // a hostile value is refused naming its field and leaves the stored values as they were.
 func TestSavingPolicyIpStoresAnEditAndReadsItBack(t *testing.T) {
 	st, _ := initialized(t)
-	before := get(t, st)
 
-	res, err := st.Save(t.Context(), before.Revision, changes(t, `{"policy/ip": {"dedup": true, "maxLimit": 25, "countryBlacklistAction": "block",
+	res, err := st.Save(t.Context(), changes(t, `{"policy/ip": {"dedup": true, "maxLimit": 25, "countryBlacklistAction": "block",
 		"countryWhitelist": [{"code": "US"}, {"code": "DE"}], "suppressionV6": [{"cidr": "2001:db8::/32"}]}}`))
 	if err != nil {
 		t.Fatalf("Save: %v", err)
@@ -39,7 +38,7 @@ func TestSavingPolicyIpRefusesAHostileValueNamingItsFieldAndKeepsTheStoredValues
 			st, _ := initialized(t)
 			before := get(t, st)
 
-			_, err := st.Save(t.Context(), before.Revision, changes(t, tc.change))
+			_, err := st.Save(t.Context(), changes(t, tc.change))
 
 			var invalid *ValidationError
 			if !errors.As(err, &invalid) || len(invalid.Fields) == 0 || invalid.Fields[0].Field != tc.field {

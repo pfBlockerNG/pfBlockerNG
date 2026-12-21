@@ -1,9 +1,7 @@
 package settings
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -138,13 +136,12 @@ func TestTheProtocolNoteListsEveryCode(t *testing.T) {
 	}
 }
 
-// #5120: a new check cannot answer without a code: every field error is made by at (staleAt for a conflict's, refuse for one of clientpolicy) from a
+// #5120: a new check cannot answer without a code: every field error is made by at (refuse for one of clientpolicy) from a
 // reason.Kind, so no other code writes one out, not even an empty one to fill in. The adapter's bare message is the one exception, and at gives it its code.
 func TestEveryFieldErrorHasACode(t *testing.T) {
 	type written struct{ pkg, kind string }
 	makers := map[written]struct{ path, fn string }{
 		{"settings", "FieldError"}:     {"settings/reasons.go", "at"},
-		{"settings", "ConflictError"}:  {"settings/reasons.go", "staleAt"},
 		{"clientpolicy", "FieldError"}: {"clientpolicy/validate.go", "refuse"},
 	}
 	made := 0
@@ -201,7 +198,7 @@ func TestEveryFieldErrorHasACode(t *testing.T) {
 // #5120: what Core says in its log and its errors stays the field and the message, without the code and the params.
 func TestAValidationErrorReadsAsBefore(t *testing.T) {
 	st, _ := initialized(t)
-	_, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"decisionCacheMax": 1}}`))
+	_, err := st.Save(t.Context(), changes(t, `{"dns": {"decisionCacheMax": 1}}`))
 	if want := "1 invalid settings, first {dns.decisionCacheMax must be at least 1000}"; err == nil || err.Error() != want {
 		t.Errorf("the save says %v, want %q", err, want)
 	}
@@ -217,19 +214,11 @@ func TestAnAdapterCannotSetACode(t *testing.T) {
 	}
 }
 
-// The two refusals the schema and the API's own revision check keep from being reached still answer a code.
-func TestTheRefusalsNoDocumentReachesHaveACode(t *testing.T) {
+// The refusal the schema keeps from being reached still answers a code.
+func TestTheRefusalNoDocumentReachesHasACode(t *testing.T) {
 	if _, why := decode(Field{Type: "x"}, json.RawMessage(`1`)); why == nil || why.Code != "unsupported_type" || why.Params["type"] != "x" ||
 		why.Message != `field type "x" is not supported` {
 		t.Errorf("an unknown type answers %+v", why)
-	}
-	_, err := NewFileBackend(t.TempDir()).Write(t.Context(), 3, nil, nil)
-	var c *ConflictError
-	if !errors.As(err, &c) || c.Code != "stale_file_revision" || c.Message != "settings.json is at revision 0, not 3" {
-		t.Fatalf("a write at another revision answers %+v", err)
-	}
-	if got, _ := json.Marshal(c.Params); !bytes.Equal(got, []byte(`{"current":0,"expected":3,"file":"settings.json"}`)) {
-		t.Errorf("params %s", got)
 	}
 }
 

@@ -21,7 +21,7 @@ if grep -q '"op":"write"' "$D/req"; then cat "$D/req" >> "$D/writes"; echo >> "$
 	st := loadFake(t, f, 0) // its write-back is refused: config.xml keeps the raw name
 
 	// When a Save follows
-	_, _ = st.Save(t.Context(), 7, changes(t, `{"dns": {"control": true}}`))
+	_, _ = st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`))
 
 	// Then the Save's write names the stored name the clean one came from
 	b, err := os.ReadFile(filepath.Join(f.dir, "writes"))

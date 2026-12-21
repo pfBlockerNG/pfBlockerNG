@@ -219,11 +219,7 @@ func (r *clientsRig) save(change string) error {
 	if err := json.Unmarshal([]byte(change), &changes); err != nil {
 		r.t.Fatal(err)
 	}
-	snap, err := r.store.Get(nil)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	_, err = r.store.Save(r.t.Context(), snap.Revision, changes)
+	_, err := r.store.Save(r.t.Context(), changes)
 	r.settled() // a save has Core read the platform too
 	return err
 }
@@ -709,11 +705,7 @@ func TestAMissingDNSBLGroupEndsThePolicyWithANotice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap, err := behind.Get(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := behind.Save(t.Context(), snap.Revision, map[string]map[string]json.RawMessage{"feeds/dnsbl": {"groups": json.RawMessage("[]")}}); err != nil {
+	if _, err := behind.Save(t.Context(), map[string]map[string]json.RawMessage{"feeds/dnsbl": {"groups": json.RawMessage("[]")}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.store.Reload(t.Context()); err != nil {

@@ -11,9 +11,8 @@ import (
 // back, a hostile value is refused naming its field and leaves the stored values as they were.
 func TestSavingPolicyDnsblStoresAnEditAndReadsItBack(t *testing.T) {
 	st, _ := initialized(t)
-	before := get(t, st)
 
-	res, err := st.Save(t.Context(), before.Revision, changes(t, `{"policy/dnsbl": {"enabled": true, "top1mCount": 500, "safeSearchYoutube": "Strict",
+	res, err := st.Save(t.Context(), changes(t, `{"policy/dnsbl": {"enabled": true, "top1mCount": 500, "safeSearchYoutube": "Strict",
 		"whitelist": [{"domain": "example.com"}, {"domain": ".example.org"}], "regexList": [{"pattern": "^Ads\\. # trailing"}],
 		"tldAllowGtld": [{"tld": "arpa"}, {"tld": "com"}], "dnsblIpAction": "Deny_Both"}}`))
 	if err != nil {
@@ -46,7 +45,7 @@ func TestSavingPolicyDnsblRefusesAHostileValueNamingItsFieldAndKeepsTheStoredVal
 			st, _ := initialized(t)
 			before := get(t, st)
 
-			_, err := st.Save(t.Context(), before.Revision, changes(t, tc.change))
+			_, err := st.Save(t.Context(), changes(t, tc.change))
 
 			var invalid *ValidationError
 			if !errors.As(err, &invalid) || len(invalid.Fields) == 0 || invalid.Fields[0].Field != tc.field {
@@ -84,7 +83,7 @@ func TestARegexListGainsOnlyPatternsThatAreServed(t *testing.T) {
 		st, _ := initialized(t)
 		st.values["policy/dnsbl"]["regexList"] = []any{map[string]any{"pattern": "a(b"}} // as an older version stored it
 		dry := st.Validate(changes(t, c.change))
-		_, saved := st.Save(t.Context(), 1, changes(t, c.change))
+		_, saved := st.Save(t.Context(), changes(t, c.change))
 		for how, err := range map[string]error{"dry run": dry, "save": saved} {
 			var invalid *ValidationError
 			if c.field == "" && err != nil || c.field != "" && (!errors.As(err, &invalid) || len(invalid.Fields) != 1 ||
@@ -134,7 +133,7 @@ func TestADescriptionEditOfAStoredRegexIsTaken(t *testing.T) {
 		}
 		st.values = values
 		dry := st.Validate(changes(t, "{"+c.change+"}"))
-		_, saved := st.Save(t.Context(), 1, changes(t, "{"+c.change+"}"))
+		_, saved := st.Save(t.Context(), changes(t, "{"+c.change+"}"))
 		for how, err := range map[string]error{"dry run": dry, "save": saved} {
 			var invalid *ValidationError
 			if c.field == "" && err != nil || c.field != "" && (!errors.As(err, &invalid) || len(invalid.Fields) != 1 ||

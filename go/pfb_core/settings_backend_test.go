@@ -280,7 +280,7 @@ func TestSaveSettingsGoesThroughTheAdapterAndWritesNothingInTheStateDirectory(t 
 	f := newFakeAdapter(t, readReply(t, 5, nil))
 	c := startCore(t, scratchDir(t), "--settings-backend-cmd", f.path)
 	f.reply(readReply(t, 9, map[string]any{"control": true})) // answers the write (its revision) and the read after it
-	saved := c.post("SaveSettings", `{"requestId":"s1","expectedRevision":5,"changes":{"dns":{"control":true}}}`)
+	saved := c.post("SaveSettings", `{"requestId":"s1","changes":{"dns":{"control":true}}}`)
 	if saved.status != http.StatusOK || !bytes.Contains(saved.body, []byte(`"revision":9`)) {
 		t.Fatalf("SaveSettings = %d %s, want the adapter's revision 9", saved.status, saved.body)
 	}
@@ -316,8 +316,7 @@ func TestAnAdaptersRefusalOfASaveMapsToTheAPICodes(t *testing.T) {
 		code        string
 		fields      []string
 	}{
-		{"conflict", `{"version":1,"error":{"code":"conflict","message":"config.xml is at revision 8"}}`, http.StatusConflict, codeConflict,
-			[]string{"expectedRevision"}},
+		{"conflict", `{"version":1,"error":{"code":"conflict","message":"config.xml is at revision 8"}}`, http.StatusConflict, codeConflict, nil},
 		{"invalid_argument", `{"version":1,"error":{"code":"invalid_argument","message":"bad",` +
 			`"fieldErrors":[{"field":"dns.decisionCacheMax","message":"too big"}]}}`, http.StatusBadRequest, codeInvalidArgument,
 			[]string{"changes.dns.decisionCacheMax"}},
@@ -329,7 +328,7 @@ func TestAnAdaptersRefusalOfASaveMapsToTheAPICodes(t *testing.T) {
 			f := newFakeAdapter(t, readReply(t, 5, nil))
 			c := startCore(t, scratchDir(t), "--settings-backend-cmd", f.path)
 			f.reply(tc.reply)
-			wantError(t, c.post("SaveSettings", `{"requestId":"s1","expectedRevision":5,"changes":{"dns":{"control":true}}}`),
+			wantError(t, c.post("SaveSettings", `{"requestId":"s1","changes":{"dns":{"control":true}}}`),
 				tc.status, tc.code, tc.fields...)
 			if snap := snapshotOf(t, c.post("GetSettings", `{}`)); snap.Revision != 5 || snap.Projections[0].Value["control"] != false {
 				t.Errorf("GetSettings after the refused save = %+v, want revision 5 and control off", snap)

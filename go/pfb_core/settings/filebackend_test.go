@@ -36,8 +36,8 @@ func TestAFileBackendWritesOnlyAtItsOwnRevision(t *testing.T) {
 	if _, err := fb.Write(t.Context(), 0, other, nil); !errors.As(err, &c) {
 		t.Errorf("Write(0) over a configuration = %v, want a *ConflictError", err)
 	}
-	if _, err := fb.Write(t.Context(), 5, other, nil); !errors.As(err, &c) || c.Field != "expectedRevision" {
-		t.Errorf("Write(5) at revision 1 = %v, want a *ConflictError on expectedRevision", err)
+	if _, err := fb.Write(t.Context(), 5, other, nil); !errors.As(err, &c) || c.Message != "settings.json is at revision 1, not 5" {
+		t.Errorf("Write(5) at revision 1 = %v, want a *ConflictError naming both revisions", err)
 	}
 	if !bytes.Equal(storeBytes(t, dir), first) {
 		t.Error("a refused write changed settings.json")

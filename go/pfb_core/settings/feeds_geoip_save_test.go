@@ -17,9 +17,8 @@ func groupsWith(t *testing.T, over map[string]map[string]any) map[string]map[str
 // a value that is not the nine continents of valid fields is refused naming its field and leaves the stored values as they were.
 func TestSavingFeedsGeoipStoresAnEditAndReadsItBack(t *testing.T) {
 	st, _ := initialized(t)
-	before := get(t, st)
 
-	res, err := st.Save(t.Context(), before.Revision, groupsWith(t, map[string]map[string]any{
+	res, err := st.Save(t.Context(), groupsWith(t, map[string]map[string]any{
 		"pfB_Europe": {"action": "Deny_Both", "countriesV4": []any{map[string]any{"code": "DE"}, map[string]any{"code": "A1_US_rep"}}},
 	}))
 	if err != nil {
@@ -50,7 +49,7 @@ func TestSavingFeedsGeoipRefusesAValueThatIsNotTheNineContinentsOnceNamingItsFie
 			st, _ := initialized(t)
 			before := get(t, st)
 
-			_, err := st.Save(t.Context(), before.Revision, groupsWith(t, tc.change))
+			_, err := st.Save(t.Context(), groupsWith(t, tc.change))
 
 			var invalid *ValidationError
 			if !errors.As(err, &invalid) || len(invalid.Fields) == 0 || invalid.Fields[0].Field != tc.field {
@@ -65,10 +64,9 @@ func TestSavingFeedsGeoipRefusesAValueThatIsNotTheNineContinentsOnceNamingItsFie
 
 func TestSavingFeedsGeoipWithoutOneContinentIsRefusedNamingTheList(t *testing.T) {
 	st, _ := initialized(t)
-	before := get(t, st)
 	nine := loadFeedsGeoipFixture(t).valueOver(nil)["groups"].([]any)
 
-	_, err := st.Save(t.Context(), before.Revision, map[string]map[string]json.RawMessage{"feeds/geoip": {"groups": json.RawMessage(jsonOf(t, nine[:8]))}})
+	_, err := st.Save(t.Context(), map[string]map[string]json.RawMessage{"feeds/geoip": {"groups": json.RawMessage(jsonOf(t, nine[:8]))}})
 
 	var invalid *ValidationError
 	if !errors.As(err, &invalid) || len(invalid.Fields) != 1 || invalid.Fields[0].Field != "feeds/geoip.groups" {

@@ -82,7 +82,7 @@ func TestPolicyClientsReadsWhatTheAdapterAnswersAndSavesIt(t *testing.T) {
 				t.Fatal(err)
 			}
 			saved, _ := initialized(t)
-			if _, err := saved.Save(t.Context(), 1, changes(t, `{"policy/clients": `+want+`, "feeds/dnsbl": {"groups": [{"name": "Ads", "action": "unbound"}]},
+			if _, err := saved.Save(t.Context(), changes(t, `{"policy/clients": `+want+`, "feeds/dnsbl": {"groups": [{"name": "Ads", "action": "unbound"}]},
 				"schedule": {"categoryUpdates": true, "categoryProviders": [{"id": "ut1", "title": "UT1", "selected": true}]}}`)); err != nil {
 				t.Fatalf("the save is refused: %v", err)
 			}
@@ -104,7 +104,7 @@ func TestPolicyClientsRefusesWhatTheFixtureRefusesAndNamesTheField(t *testing.T)
 	for _, c := range doc.Refused {
 		t.Run(c.ID, func(t *testing.T) {
 			st, _ := initialized(t)
-			_, err := st.Save(t.Context(), 1, changes(t, `{"policy/clients": `+jsonOf(t, c.PolicyClients)+`}`))
+			_, err := st.Save(t.Context(), changes(t, `{"policy/clients": `+jsonOf(t, c.PolicyClients)+`}`))
 			var invalid *ValidationError
 			if !errors.As(err, &invalid) {
 				t.Fatalf("not refused: %v", err)

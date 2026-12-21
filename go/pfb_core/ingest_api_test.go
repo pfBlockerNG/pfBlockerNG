@@ -65,7 +65,7 @@ func TestTheSettingsMethodsRefuseAChangeToIngestAndAnInitializeThatNamesIt(t *te
 		t.Fatalf("InitializeSettings = %d %s", got.status, got.body)
 	}
 
-	wantError(t, h.post("/v1/SaveSettings", `{"requestId":"s1","expectedRevision":1,"changes":{"ingest":{"suppression":false}}}`),
+	wantError(t, h.post("/v1/SaveSettings", `{"requestId":"s1","changes":{"ingest":{"suppression":false}}}`),
 		http.StatusBadRequest, codeInvalidArgument, "changes.ingest")
 	wantError(t, h.post("/v1/ValidateSettings", `{"changes":{"ingest":{"suppression":false}}}`),
 		http.StatusBadRequest, codeInvalidArgument, "changes.ingest")

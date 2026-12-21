@@ -134,11 +134,7 @@ func (r *generationRig) noticed(changes map[string]map[string]json.RawMessage) (
 	r.dns.platformChanged()
 	<-earlier.reached
 	defer close(earlier.proceed) // on a failure too, as the cleanup waits for the worker
-	held, err := r.store.Get(nil)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	if _, err := r.store.Save(r.t.Context(), held.Revision, changes); err != nil {
+	if _, err := r.store.Save(r.t.Context(), changes); err != nil {
 		r.t.Fatal(err)
 	}
 	res, err := r.methods["SettingsChanged"].call(r.t.Context(), []byte(`{}`))

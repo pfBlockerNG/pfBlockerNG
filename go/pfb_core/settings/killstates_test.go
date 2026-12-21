@@ -61,7 +61,7 @@ func TestTheKillStatesOptionsABackendLeavesOutAreTheirDefaults(t *testing.T) {
 func TestTheKillStatesOptionsAreSavedAndReadBack(t *testing.T) {
 	st, dir := initialized(t)
 	groups := strings.ReplaceAll(jsonOf(t, adapterSettings()["feeds/geoip"]), `"name":"pfB_Asia"`, `"name":"pfB_Asia","statesRemoval":false`)
-	if _, err := st.Save(t.Context(), get(t, st).Revision, changes(t, `{"policy/ip": {"killStates": true}, "feeds/geoip": `+groups+`,
+	if _, err := st.Save(t.Context(), changes(t, `{"policy/ip": {"killStates": true}, "feeds/geoip": `+groups+`,
 		"feeds/ipv4": {"groups": [{"name": "A", "statesRemoval": false}, {"name": "B"}]}, "feeds/ipv6": {"groups": [{"name": "A", "statesRemoval": false}]}}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestTheKillStatesOptionsAreSavedAndReadBack(t *testing.T) {
 func TestAWriteToTheAdapterLeavesOutTheKillStatesOptionsAtTheirDefaults(t *testing.T) {
 	f := newFakeAdapter(t, jsonOf(t, map[string]any{"version": 1, "revision": 7, "settings": adapterSettings()}))
 	st := loadFake(t, f, 0)
-	if _, err := st.Save(t.Context(), 7, changes(t, `{"policy/ip": {"dedup": false}}`)); err != nil {
+	if _, err := st.Save(t.Context(), changes(t, `{"policy/ip": {"dedup": false}}`)); err != nil {
 		t.Fatal(err)
 	}
 	w := f.lastWrite()
@@ -113,7 +113,7 @@ func TestAWriteToTheAdapterLeavesOutTheKillStatesOptionsAtTheirDefaults(t *testi
 	} {
 		f.reply(`{"version":1,"error":{"code":"invalid_argument","message":"no","fieldErrors":[{"field":"x","message":"no such field"}]}}`)
 		var invalid *ValidationError
-		if _, err := st.Save(t.Context(), 7, changes(t, change)); !errors.As(err, &invalid) {
+		if _, err := st.Save(t.Context(), changes(t, change)); !errors.As(err, &invalid) {
 			t.Errorf("Save(%s) = %v, want the adapter's refusal", change, err)
 		}
 		if w := f.lastWrite(); !strings.Contains(w, want) {

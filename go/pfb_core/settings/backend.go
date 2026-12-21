@@ -23,9 +23,10 @@ type Stored struct {
 // returns an error that wraps ctx's (a *BackendError never does): the method's deadline reaches the backend.
 type Backend interface {
 	Read(ctx context.Context) (Stored, error)
-	// Write stores values (every field of every projection, already validated by the Store) if the backend is at expected
-	// (0: create the first configuration, FileBackend only) and returns the new revision. A *ConflictError or
-	// *ValidationError refuses it: nothing was written. Any other error is a failure; when the new revision took effect
+	// Write stores values (every field of every projection, already validated by the Store) and returns the new revision.
+	// expected is the revision of the Store's last read (0: create the first configuration, FileBackend only); a backend may
+	// refuse a write over a configuration that moved since (FileBackend does; the pfSense adapter does not, issue #5330).
+	// A *ConflictError or *ValidationError refuses it: nothing was written. Any other error is a failure; when the new revision took effect
 	// before the failure (a directory sync after the rename) it is returned beside the error, else the revision is 0.
 	// renamed names, for each value a load sanitised, the stored value it came from, so a backend that matches list items by
 	// their key finds the item it holds (nil: none).

@@ -45,13 +45,13 @@ func TestAFileStoreKeepsNoGenerationAndEqualValuesGiveTheSameOneAgain(t *testing
 	if got := dns(st); got != defaultsGeneration {
 		t.Errorf("generation after Initialize with the defaults = %d, want %d", got, defaultsGeneration)
 	}
-	if _, err := st.Save(t.Context(), 1, changes(t, `{"dns": {"control": true}}`)); err != nil {
+	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`)); err != nil {
 		t.Fatal(err)
 	}
 	if got := dns(st); got != controlOnGeneration {
 		t.Errorf("generation after control on = %d, want %d", got, controlOnGeneration)
 	}
-	if _, err := st.Save(t.Context(), 2, changes(t, `{"dns": {"control": false}}`)); err != nil {
+	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"control": false}}`)); err != nil {
 		t.Fatal(err)
 	}
 	if got := dns(st); got != defaultsGeneration || get(t, st).Revision != 3 {

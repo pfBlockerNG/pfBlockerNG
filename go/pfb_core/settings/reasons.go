@@ -60,12 +60,8 @@ var (
 	unknownDNSBLGroup      = reason.New("unknown_dnsbl_group", "there is no DNSBL group %q", "group")
 )
 
-// The reasons a save is refused whatever its values: the configuration moved, or the platform's adapter says no in its own words.
-var (
-	staleRevision     = reason.New("stale_revision", "the settings are at revision %d, not %d", "current", "expected")
-	staleFileRevision = reason.New("stale_file_revision", "%s is at revision %d, not %d", "file", "current", "expected")
-	platformRefused   = reason.New("platform_refused", "%s", "detail")
-)
+// platformRefused is a save the platform's adapter refuses in its own words.
+var platformRefused = reason.New("platform_refused", "%s", "detail")
 
 // The reasons a load leaves a stored value out: the faults.
 var (
@@ -91,9 +87,4 @@ func under(prefix string, errs []FieldError) []FieldError {
 		out = append(out, e)
 	}
 	return out
-}
-
-// staleAt is the conflict of a write made against another revision than the one in force.
-func staleAt(r *reason.Reason) *ConflictError {
-	return &ConflictError{Field: "expectedRevision", Message: r.Message, Code: r.Code, Params: r.Params}
 }

@@ -97,7 +97,7 @@ func TestValidateSaysWhatSaveWouldSay(t *testing.T) {
 				t.Fatal("Validate changed the store")
 			}
 
-			_, saveErr := st.Save(t.Context(), 1, ch)
+			_, saveErr := st.Save(t.Context(), ch)
 			if sFields := validationErr(t, "Save", saveErr); !reflect.DeepEqual(vFields, sFields) {
 				t.Errorf("Validate fields %v, Save fields %v, want them equal", vFields, sFields)
 			}

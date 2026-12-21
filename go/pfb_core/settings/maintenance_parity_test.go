@@ -164,7 +164,7 @@ func TestAChangeSetThatNamesTheMaintenanceProjectionIsRefusedWhole(t *testing.T)
 			b := newRefreshBackend(1, map[string]map[string]any{"maintenance": loadMaintenanceFixture(t).over(nil)})
 			st := storeOver(t, b)
 			refused("Validate", st.Validate(changes(t, body)))
-			_, err := st.Save(t.Context(), 1, changes(t, body))
+			_, err := st.Save(t.Context(), changes(t, body))
 			refused("Save", err)
 			if b.writes != 0 {
 				t.Errorf("a refused Save wrote %d times, want nothing written", b.writes)

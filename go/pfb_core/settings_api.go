@@ -41,18 +41,13 @@ func settingsMethods(st *settings.Store) map[string]method {
 		}},
 		"SaveSettings": {mutating: true, call: func(ctx context.Context, params []byte) (any, error) {
 			var p struct {
-				RequestID        string                                `json:"requestId"`
-				ExpectedRevision *uint64                               `json:"expectedRevision"`
-				Changes          map[string]map[string]json.RawMessage `json:"changes"`
+				RequestID string                                `json:"requestId"`
+				Changes   map[string]map[string]json.RawMessage `json:"changes"`
 			}
 			if err := decodeParams(params, &p); err != nil {
 				return nil, err
 			}
-			if p.ExpectedRevision == nil {
-				return nil, newError(codeInvalidArgument, "SaveSettings needs the revision the changes were made against",
-					fieldError{Field: "expectedRevision", Message: "required"})
-			}
-			res, err := st.Save(ctx, *p.ExpectedRevision, p.Changes)
+			res, err := st.Save(ctx, p.Changes)
 			return res, settingsError(err, "changes.")
 		}},
 		"ValidateSettings": {call: func(_ context.Context, params []byte) (any, error) {
@@ -92,11 +87,7 @@ func settingsError(err error, prefix string) error {
 		}
 		return newError(codeInvalidArgument, "the settings are not valid; nothing was changed", fields...)
 	case errors.As(err, &c):
-		var fields []fieldError
-		if c.Field != "" {
-			fields = append(fields, fieldError{Field: c.Field, Message: c.Message, Code: c.Code, Params: c.Params})
-		}
-		return newError(codeConflict, c.Message, fields...)
+		return newError(codeConflict, c.Message)
 	case errors.As(err, &b):
 		return newError(codeUnavailable, "the settings backend failed: "+b.Error())
 	}

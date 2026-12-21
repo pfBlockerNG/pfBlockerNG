@@ -112,7 +112,7 @@ func TestSaveSettingsRefusesAChangeSetThatNamesHooksOrABoxFactAndWritesNothing(t
 	} {
 		t.Run(name, func(t *testing.T) {
 			n++
-			wantError(t, h.post("/v1/SaveSettings", `{"requestId":"r`+strconv.Itoa(n)+`","expectedRevision":1,"changes":`+changes.body+`}`),
+			wantError(t, h.post("/v1/SaveSettings", `{"requestId":"r`+strconv.Itoa(n)+`","changes":`+changes.body+`}`),
 				http.StatusBadRequest, codeInvalidArgument, changes.field)
 			wantError(t, h.post("/v1/ValidateSettings", `{"changes":`+changes.body+`}`), http.StatusBadRequest, codeInvalidArgument, changes.field)
 			got := h.post("/v1/GetSettings", `{"projectionIds":["policy/ip","ingest","hooks"]}`)
@@ -131,7 +131,7 @@ func TestSaveSettingsStoresAChangeToAWritableProjectionOfTheUpdateLoop(t *testin
 		t.Fatalf("before-state: dedup is off, got %s", got.body)
 	}
 
-	got := h.post("/v1/SaveSettings", `{"requestId":"s1","expectedRevision":1,"changes":{"policy/ip":{"dedup":true,"suppressionV4":[{"cidr":"10.0.0.0/8"}]},"extras":{"maxmindLocale":"de"}}}`)
+	got := h.post("/v1/SaveSettings", `{"requestId":"s1","changes":{"policy/ip":{"dedup":true,"suppressionV4":[{"cidr":"10.0.0.0/8"}]},"extras":{"maxmindLocale":"de"}}}`)
 	if got.status != http.StatusOK || !bytes.Contains(got.body, []byte(`"revision":2`)) {
 		t.Fatalf("SaveSettings = %d %s, want revision 2", got.status, got.body)
 	}

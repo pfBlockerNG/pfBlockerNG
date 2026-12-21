@@ -95,9 +95,8 @@ func TestCoreNeverWritesThePlatformsSettings(t *testing.T) {
 	}
 	served := c.post("GetSettings", `{}`)
 	for _, w := range []struct{ method, body string }{
-		{"SaveSettings", `{"requestId":"s1","expectedRevision":5,"changes":{"dns":{"control":true}}}`},
-		{"SaveSettings", `{"requestId":"s2","expectedRevision":4,"changes":{"dns":{"control":true}}}`},
-		{"SaveSettings", `{"requestId":"s3","expectedRevision":5,"changes":{"dns":{"control":"no"}}}`},
+		{"SaveSettings", `{"requestId":"s1","changes":{"dns":{"control":true}}}`},
+		{"SaveSettings", `{"requestId":"s3","changes":{"dns":{"control":"no"}}}`},
 		{"InitializeSettings", `{"requestId":"i1","settings":{"dns":{"control":true}}}`},
 	} {
 		refused := c.post(w.method, w.body)
