@@ -39,7 +39,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from collections.abc import Set as AbstractSet
 from contextlib import nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Any
@@ -2538,7 +2538,11 @@ class LabelVerdict:
 
 @dataclass(frozen=True)
 class NameVerdict:
-    """Per-label analysis of a whole name; the most severe label wins."""
+    """Per-label analysis of a whole name.
+
+    ``classify_idn`` takes the name's level and scripts from the most severe label;
+    ``idn_confusable_action`` may return a copy narrowed to the label that decided a block.
+    """
 
     a_name: str
     labels: tuple[LabelVerdict, ...]
@@ -2677,9 +2681,10 @@ def _idn_dual_form(verdict: NameVerdict) -> str:
 
     ``xn--pple-43d [аpple] Cyrillic`` -- the A-label, the decoded Unicode in brackets,
     and the offending script(s) -- mirroring the alerts page's existing ``idn_to_utf8``
-    "domain [decoded]" display so a homoglyph block/alert is human-readable. The worst
-    label is the first whose severity equals the name verdict's (name severity = most
-    severe label); fall back to the whole name if none matches (defensive).
+    "domain [decoded]" display so a homoglyph block/alert is human-readable. The label
+    shown is the first whose level equals the verdict's: the most severe label, or the
+    label that decided the block when ``idn_confusable_action`` narrowed the verdict to it;
+    fall back to the whole name if none matches (defensive).
     """
     worst = next((lbl for lbl in verdict.labels if lbl.severity == verdict.severity), None)
     if worst is None:
@@ -2707,12 +2712,18 @@ def idn_confusable_action(
     Gated by ``is_idn_domain`` (a non-xn-- query pays NOTHING -- no decode, no script
     work, returns ``(IDN_ACT_NONE, None)``). On an xn-- query it classifies the name
     PER-LABEL via the pure analyzer (``classify_idn`` never raises -- a malformed label
-    is FLAGGED, the resolver never crashes) and maps severity -> action exactly like the
+    is FLAGGED, the resolver never crashes). Each tier maps to an action exactly like the
     reference oracle's ``action(...)`` under the two sub-toggles:
 
       * MALICIOUS  -> block  when ``block_malicious`` (default-ON); alert when disabled.
       * SUSPICIOUS / FLAGGED -> alert by default; block when ``escalate_suspicious`` (opt-in).
       * LEGIT      -> none (resolve untouched -- single-script, Latin+CJK, Common-mix).
+
+    A name takes the strongest action any of its labels earns. That is the action of its
+    most severe label in every setting but one: with ``block_malicious`` off and
+    ``escalate_suspicious`` on, a Latin+Cyrillic/Greek label beside a SUSPICIOUS or
+    FLAGGED one blocks, and the returned verdict names that label (the Suspect feed is
+    credited and the log shows that label).
     """
     if not is_idn_domain(q_name):
         return IDN_ACT_NONE, None
@@ -2721,7 +2732,13 @@ def idn_confusable_action(
     if sev == SEV_LEGIT:
         return IDN_ACT_NONE, verdict
     if sev == SEV_MALICIOUS:
-        return (IDN_ACT_BLOCK if block_malicious else IDN_ACT_ALERT), verdict
+        if block_malicious:
+            return IDN_ACT_BLOCK, verdict
+        lower = [lbl for lbl in verdict.labels if lbl.severity in (SEV_SUSPICIOUS, SEV_FLAGGED)]
+        if escalate_suspicious and lower:
+            worst = max(lower, key=lambda lbl: _SEV_ORDER[lbl.severity])
+            return IDN_ACT_BLOCK, replace(verdict, severity=worst.severity, offending=worst.offending)
+        return IDN_ACT_ALERT, verdict
     # SUSPICIOUS or FLAGGED: alert by default, escalatable to block via the opt-in.
     return (IDN_ACT_BLOCK if escalate_suspicious else IDN_ACT_ALERT), verdict
 

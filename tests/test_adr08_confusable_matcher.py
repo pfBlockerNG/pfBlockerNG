@@ -344,3 +344,86 @@ class TestConfusableBlockBandUnderImportantRules:
         # Then the block is honoured (a real feed-band block, not auto-overridden).
         assert after.is_found is True
         assert after.in_whitelist is False
+
+
+# --------------------------------------------------------------------------- #
+# 3. A name whose labels fall under DIFFERENT boxes: each box governs its own tier, and
+#    the name takes the strongest action any of its labels earns (#5307).
+# --------------------------------------------------------------------------- #
+
+_MIXED_SCRIPT_LABEL = MALICIOUS_NAME.split(".", 1)[0]  # xn--pple-43d: Latin+Cyrillic (homoglyph box)
+_SUSPICIOUS_LABEL = SUSPICIOUS_NAME.split(".", 1)[0]  # xn--bnk-1ce: Latin+Armenian (suspicious box)
+_UNDECODABLE_LABEL = FLAGGED_DECODE_ERR_NAME.split(".", 1)[0]  # xn--zz: cannot be decoded (suspicious box)
+
+# (two-label name, the one-label name holding its suspicious or undecodable label)
+_TWO_BOX_NAMES = [
+    (f"{_MIXED_SCRIPT_LABEL}.{_SUSPICIOUS_LABEL}.com", SUSPICIOUS_NAME),
+    (f"{_SUSPICIOUS_LABEL}.{_MIXED_SCRIPT_LABEL}.com", SUSPICIOUS_NAME),
+    (f"{_MIXED_SCRIPT_LABEL}.{_UNDECODABLE_LABEL}.com", FLAGGED_DECODE_ERR_NAME),
+    # A suspicious and an undecodable label in either order: the suspicious one decides.
+    (f"{_MIXED_SCRIPT_LABEL}.{_UNDECODABLE_LABEL}.{_SUSPICIOUS_LABEL}.com", SUSPICIOUS_NAME),
+    (f"{_MIXED_SCRIPT_LABEL}.{_SUSPICIOUS_LABEL}.{_UNDECODABLE_LABEL}.com", SUSPICIOUS_NAME),
+]
+
+
+class TestConfusableLabelsUnderDifferentBoxes:
+    """A name with a Latin+Cyrillic/Greek label AND a suspicious or undecodable label.
+
+    Scenario: the homoglyph box is off (alert only) and Block suspicious or malformed IDNs
+    is on. The suspicious-box help text promises to block suspicious mixed-script names and
+    IDNs that cannot be decoded; a homoglyph label next to such a label adds an alert at
+    most and never cancels that block.
+    """
+
+    @pytest.mark.parametrize("name,alone", _TWO_BOX_NAMES)
+    @pytest.mark.parametrize("block_malicious", [True, False])
+    @pytest.mark.parametrize("escalate_suspicious", [True, False])
+    def test_name_takes_the_strongest_action_of_its_labels(
+        self, name: str, alone: str, block_malicious: bool, escalate_suspicious: bool
+    ) -> None:
+        # Given a name with one label under each box; When the boxes are set either way;
+        # Then it blocks if either box blocks its own label, and only alerts when both alert,
+        # and the verdict names the label whose box decided: the Latin+Cyrillic one unless
+        # only the suspicious box blocks.
+        act, verdict = idn_confusable_action(
+            name, block_malicious=block_malicious, escalate_suspicious=escalate_suspicious
+        )
+        expected = IDN_ACT_BLOCK if (block_malicious or escalate_suspicious) else IDN_ACT_ALERT
+        assert act == expected, (name, block_malicious, escalate_suspicious, act)
+        _, alone_verdict = idn_confusable_action(alone, block_malicious=True, escalate_suspicious=True)
+        assert alone_verdict is not None
+        expected_level = alone_verdict.severity if (escalate_suspicious and not block_malicious) else "malicious"
+        assert verdict is not None and verdict.severity == expected_level, (
+            name,
+            block_malicious,
+            escalate_suspicious,
+            verdict.severity if verdict else None,
+            expected_level,
+        )
+
+    @pytest.mark.parametrize("name,alone", _TWO_BOX_NAMES)
+    def test_alert_only_homoglyph_label_keeps_the_suspicious_block(self, name: str, alone: str) -> None:
+        # Given the suspicious or undecodable label alone is blocked under these boxes (before-state)...
+        boxes: dict[str, Any] = {"python_idn_block_malicious": False, "python_idn_escalate_suspicious": True}
+        single = _evaluate(alone, **boxes)
+        assert single.is_found is True and single.group == IDN_GROUP_SUSPECT, (alone, single.group)
+        # When a Latin+Cyrillic label (alert only) sits in the same name...
+        dec = _evaluate(name, **boxes)
+        # Then the name is still blocked, credited to the Suspect feed for that same label,
+        # with no separate alert row.
+        assert (dec.is_found, dec.feed, dec.group) == (True, IDN_FEED_SUSPECT, IDN_GROUP_SUSPECT), (
+            name,
+            dec.is_found,
+            dec.feed,
+            dec.group,
+        )
+        assert dec.b_eval == single.b_eval, (name, dec.b_eval, single.b_eval)
+        assert dec.idn_alert is None, (name, dec.idn_alert)
+
+    def test_alert_only_homoglyph_label_beside_legit_labels_still_alerts(self) -> None:
+        # A Latin+Cyrillic label whose neighbours are legit stays an alert under the same
+        # boxes: only a label the suspicious box covers turns the name into a block.
+        name = f"{_MIXED_SCRIPT_LABEL}.{LEGIT_ACCENTED_NAME}"
+        dec = _evaluate(name, python_idn_block_malicious=False, python_idn_escalate_suspicious=True)
+        assert dec.is_found is False, (name, dec.group)
+        assert dec.idn_alert is not None and dec.idn_alert[1] == IDN_GROUP_MALICIOUS, (name, dec.idn_alert)
