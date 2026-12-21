@@ -55,6 +55,7 @@ final class AlertsIpRowIconOperandsTest extends TestCase
 		file_put_contents("{$dirs['deny']}/FeedA.txt", self::HOST . "\n");
 
 		$GLOBALS['pfb'] = [
+			'continents' => $GLOBALS['pfb']['continents'],
 			'grep' => '/usr/bin/grep', 'denydir' => $dirs['deny'], 'nativedir' => $dirs['native'],
 			'permitdir' => $dirs['permit'], 'matchdir' => $dirs['match'], 'matchgendir' => $dirs['match/generated'],
 			'etdir' => $dirs['et'], 'ccdir' => $dirs['geoip'], 'aliasdir' => $dirs['alias'],

@@ -78,6 +78,7 @@ final class AlertsIpUnlockIconTest extends TestCase
 		}
 
 		$GLOBALS['pfb'] = [
+			'continents' => $GLOBALS['pfb']['continents'],
 			'grep'             => '/usr/bin/grep',
 			'denydir'          => $this->denydir,
 			'nativedir'        => $this->nativedir,
