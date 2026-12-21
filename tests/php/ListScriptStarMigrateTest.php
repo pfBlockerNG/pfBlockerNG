@@ -112,6 +112,17 @@ final class ListScriptStarMigrateTest extends TestCase
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'nothing left to move: no write');
 	}
 
+	/** WHEN no list names a retired script THEN the shipped files still go, and config.xml is not written. */
+	public function testTheShippedFilesGoEvenWhenNoListNamesThem(): void
+	{
+		file_put_contents("{$this->dir}/list_scripts/ip_pre_AWS_EU.sh", "#!/bin/sh\n");
+		file_put_contents("{$this->dir}/ip_pre_AWS_US.sh", "#!/bin/sh\n");
+		$this->retire();
+		$this->assertFileDoesNotExist("{$this->dir}/list_scripts/ip_pre_AWS_EU.sh");
+		$this->assertFileDoesNotExist("{$this->dir}/ip_pre_AWS_US.sh");
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+	}
+
 	// Only an install or upgrade runs the step, and before the import, so the import never sends a shipped file to Core and
 	// the install's Update already names the .star scripts.
 	public function testOnlyAnInstallRunsTheStepAndBeforeTheImport(): void
