@@ -4222,15 +4222,18 @@ def _mark_record_text(text: str) -> str:
 
     Those values are an RCODE name, _REPLY_COLUMN_VALUES and an address. Joined record text never starts with "|",
     so a marked value cannot be taken for one of them, and the rewrites and GeoIP lookup that follow do not match it.
+    The whole text is tested for an address too, as the GeoIP lookup reads it: a scope id may hold "|" or a blank.
     """
     head = text.split("|", 1)[0].strip()
     if not head or head in _REPLY_COLUMN_VALUES or head in _RCODE_NAMES.values():
         return "|" + text
-    try:
-        ipaddress.ip_address(head)
-    except Exception:
-        return text
-    return "|" + text
+    for candidate in (head, text):
+        try:
+            ipaddress.ip_address(candidate)
+        except Exception:
+            continue
+        return "|" + text
+    return text
 
 
 def get_details_reply(
