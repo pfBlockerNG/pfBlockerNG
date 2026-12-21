@@ -164,7 +164,7 @@ final class DomainAsCustomListSuppressionTest extends TestCase
 			$this->published(['action' => 'Deny_Both', 'whois_convert' => ''], TRUE, $as, PfbToggle::On, '16'),
 			'before: the ranges as a typed Custom List keeps them');
 		$this->assertSame("8.8.8.0/24\n12.0.0.0/9\n", $this->published(self::domainAs(), TRUE, $as, PfbToggle::On, '16'));
-		$this->assertSame("12.0.0.0\n", $this->published(['action' => 'Deny_Both'], FALSE, "12.0.0.0/9\n", PfbToggle::On, '16'),
+		$this->assertSame("12.0.0.0/32\n", $this->published(['action' => 'Deny_Both'], FALSE, "12.0.0.0/9\n", PfbToggle::On, '16'),
 			'control: the limit clamps the same range in a feed');
 	}
 
