@@ -135,6 +135,8 @@ func TestADownloadWithContentAndNoUsableEntryFails(t *testing.T) {
 		{name: "a custom list of one word", custom: true, text: "nothing\n"},
 		{name: "a compressed sentence", text: zipped(t, strings.Repeat("This list has been discontinued\n", 4))},
 		{name: "a CSV header above rows no one reads", text: "\"first_seen\",\"target\"\n\"2026-01-01\",\"gone\"\n"},
+		{name: "a word that names an array, without one", text: "Array\n"},
+		{name: "an array of the ISC API without an address", text: "Array\n(\n    [0] => Array\n        (\n            [ipv4] => gone\n        )\n\n)\n"},
 		{name: "a sentence above a CSV header", text: "Service unavailable\nfirst_seen,target\n"},
 		{name: "fields that are no header", text: "Service unavailable, sorry\n"},
 		{name: "JSON without an entry", text: "{\"prefixes\": []}\n"},
@@ -270,6 +272,7 @@ func TestAListWithoutAnEntryForAReasonDoesNotFail(t *testing.T) {
 			entryCase{name: "a quoted CSV header between comments", kind: kind, text: feodo, disposition: "empty"},
 			entryCase{name: "a tab header", kind: kind, text: "# x\nip\tlast-seen \n", disposition: "empty"},
 			entryCase{name: "an empty XML list", kind: kind, text: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<threatlist>\n\n</threatlist>", disposition: "empty"},
+			entryCase{name: "an empty list of the ISC API", kind: kind, text: "Array\n(\n)\n", disposition: "empty"},
 			entryCase{name: "an empty JSON list", kind: kind, text: "[]\n", disposition: "empty"},
 			entryCase{name: "a comment after a wide blank", kind: kind, text: "\u00a0# nothing today\n", disposition: "empty"},
 			entryCase{name: "a comment after a byte-order mark", kind: kind, pre: "printf '\\357\\273\\277; nothing\\n' > \"$1\"\n", text: webPage, disposition: "empty"})

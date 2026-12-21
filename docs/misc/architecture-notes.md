@@ -2092,8 +2092,8 @@ content, and an entry that Suppression or DNSBL IP leaves out still counts as re
 family where a line opens with it. Like any failed parse it publishes nothing of the run: the last list and download
 stay, so the next check of the source, or a forced download, takes a repaired list. A manual Update without force checks
 no source, and a Blacklist category waits for its provider's next archive. A header line that opens the feed, a line
-without a letter or digit (`[]`), an XML list without elements and an address that stands for nothing (`0.0.0.0`) are no
-failure; any other form of an empty list, such as `{"prefixes": []}` or a lone metadata line, is one, and needs a list
+without a letter or digit (`[]`), an XML list without elements, `Array` above an opening bracket (the ISC threat lists'
+text) and an address that stands for nothing (`0.0.0.0`) are no failure; any other form of an empty list, such as `{"prefixes": []}` or a lone metadata line, is one, and needs a list
 script. An error of bare words between commas, such as `error,forbidden`, reads as a header and is no failure when it is
 all the feed holds. One entry is enough to pass, so a page that holds a bare address or domain is still taken as a list
 while the setting below is off, and an Adblock rule is one whether or not pfB-DNS can use it.
