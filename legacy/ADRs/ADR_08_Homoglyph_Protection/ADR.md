@@ -289,3 +289,20 @@ pending live smoke**; flips to **Accepted** only on the maintainer's live-box ru
 - [ ] **Backward compat.** A config that carried `pfb_idn='on'` comes up in **All-IDN** mode (the selector shows All-IDN) with identical behaviour to the All-IDN box above.
 - [ ] **Robustness.** A malformed/abusive `xn--` label (`xn--zz`, `xn--0` — these raise inside the punycode decoder) does **not** hang or crash the resolver: the query returns normally (the label is flagged/skipped; the resolver keeps answering subsequent queries). Check `py_error.log` shows no traceback.
 - [ ] **Whitelist wins.** Add `xn--pple-43d` (the malicious homograph) to the DNSBL custom **whitelist**, reload, and confirm it now **resolves** (the analyzer feeds `is_found`, but the whiteDB override applies after — unchanged).
+
+## 8. Post-merge amendments
+
+The sections above and the RESULTS files are left as written for the historical record; **this section is the
+authoritative correction.**
+
+1. **(2026-12-21, #5325) Known limit: only letters carry a script.** §2 (the Detection row) and Phase 4 resolve each code point through
+   Script/Script_Extensions, with only Common and Inherited code points transparent. Since the §7 "no shipped Unicode
+   table" amendment, the analyzer reads a code point's script from the first word of its `unicodedata.name()`, and only
+   for letters: digits, combining marks and symbols carry no script, even when Unicode gives them exactly one. The
+   Python standard library has no Script or Script_Extensions data, and §7 removed the shipped table, so `script_of`
+   in `pfb_unbound.py` (release 4.0) and `scriptOf()` in `go/pfb_core/dns/decider/pfb_unbound_idn.go` (devel) both
+   keep this rule. As a result, a label whose second script appears only in non-letters is read as single-script and
+   is not flagged: Latin letters with Devanagari digits (`xn--ggle-qkja`) or with a Cyrillic combining mark
+   (`xn--bank-3ge`) are legit, while the same labels with a letter of that script are flagged. Release 4.0 keeps the
+   rule. The fix is deferred to devel, where Go's `unicode.Scripts` gives the Script property without a shipped table
+   (#5325).
