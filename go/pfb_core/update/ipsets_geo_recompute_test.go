@@ -9,8 +9,8 @@ import (
 // Scenario Outline: the country database comes and goes with no feed and no setting changed
 // GIVEN the lists of outageFixture
 // WHEN Updates run with the country database there or missing, in turn
-// THEN an Update recomputes the lists only the first time and when the database is back after lists were built without it, and
-// never when Reputation is off.
+// THEN an Update recomputes the lists the first time, as there is no state yet, and once more when the database is back after
+// lists were built without it, but not when Reputation is off.
 func TestTheCountryDatabaseRecomputesOnlyWhatRestsOnIt(t *testing.T) {
 	t.Parallel()
 	us := everywhere("US")

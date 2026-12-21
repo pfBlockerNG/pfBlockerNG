@@ -1172,9 +1172,12 @@ that starts there stays in its list. It still counts as one row towards the limi
 
 **Without the country database (issue #5159).** While it is missing or cannot be opened, an Update that has nothing to recompute
 leaves the lists as they are, so a /24 that dMax blocks stays blocked as a whole. One that recomputes them cannot tell the
-countries apart: dMax blocks no /24, whose addresses stay single rows, and Max treats every /24 as one of no excluded country. The
-state says that the lists were built without it, and the first Update that has it again recomputes them once, with Max or dMax
-on. A new version of the database recomputes nothing: it is used from the next change of a feed or a setting on.
+countries apart: dMax blocks no /24, and Max, which reads only the IPv4 feeds that changed, treats each /24 of theirs as one of no
+excluded country. The state then says that a list was built without the database, and the first Update that builds the IP lists
+with it again recomputes them all once, with Max or dMax on. A scheduled Update or a retry does so only inside the apply window;
+one asked for by hand does so at any time. A DNSBL Update, or a scheduled one that finds nothing due, does not build the IP lists.
+A new version of the database recomputes nothing by itself: dMax uses it from the next Update that recomputes the lists, and Max
+for each feed from that feed's next change, or for all of them from the next change of a setting or Force Reload.
 
 **Match lists (issue #5158).** With ccwhite or ccblack Action set to Match, an Update writes the /24s concerned, each with the
 rows inside it behind a `!`, to `match/generated/` in Core's database folder, for an Alias Match group to take as its source. A

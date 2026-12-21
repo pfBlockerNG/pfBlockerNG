@@ -1,6 +1,7 @@
 package update
 
 import (
+	"maps"
 	"path/filepath"
 	"testing"
 )
@@ -17,9 +18,7 @@ func outageFixture(t *testing.T, policy map[string]any) (IPSets, IPInput) {
 	parsed(t, s, "B_v4", "198.51.100.4\n198.51.100.5\n198.51.100.6\n")
 	settings := ipSettings([]any{denyOf("A", "Deny_Both"), denyOf("B", "Deny_Both")}, nil)
 	settings["policy/ip"] = map[string]any{"dedup": true, "countryWhitelist": []any{map[string]any{"code": "CN"}}, "countryBlacklistAction": "block"}
-	for k, v := range policy {
-		settings["policy/ip"][k] = v
-	}
+	maps.Copy(settings["policy/ip"], policy)
 	return s, IPInput{Settings: settings}
 }
 
@@ -54,7 +53,10 @@ func TestDMaxRecomputesOnceWhenTheCountryDatabaseIsBack(t *testing.T) {
 	wantBodies(t, s, in, sets(net24, []string{}))
 }
 
-// WHEN only the version of the country database changes THEN the lists stay as they are until a feed changes.
+// Scenario: a new version of the country database alone recomputes nothing
+// GIVEN a US /24 that dMax blocks as a whole
+// WHEN a newer version moves the /24 to an excluded country, and then a feed changes
+// THEN the /24 stays blocked, and then falls back to its single rows.
 func TestANewCountryDatabaseAloneRecomputesNothing(t *testing.T) {
 	t.Parallel()
 	s, in := outageFixture(t, dMaxOf5)
@@ -96,8 +98,10 @@ func TestDMaxBlocksTheNetworkUntilAFeedChangesWithoutTheCountryDatabase(t *testi
 	wantGenerated(t, s, "with the database again", match)
 }
 
-// WHEN the lists were built without the country database and Max, the Reputation of a single feed, is on THEN the first Update
-// that has it gives an excluded country's addresses back, which were blocked as a whole /24 of no known country.
+// Scenario: Max, the Reputation of a single feed, recomputes when the country database is back
+// GIVEN Max on, and the lists built without the database, which blocks an excluded country's /24 as one of no known country
+// WHEN an Update has the database
+// THEN the /24 falls back to its single rows.
 func TestMaxRecomputesWhenTheCountryDatabaseIsBack(t *testing.T) {
 	t.Parallel()
 	s, in := outageFixture(t, map[string]any{"max": true, "maxLimit": int64(2)})
@@ -107,7 +111,7 @@ func TestMaxRecomputesWhenTheCountryDatabaseIsBack(t *testing.T) {
 	wantBodies(t, s, in, sets(singleA, singleB))
 }
 
-// stateBeforeGeo is the ipsets.state the package before #5159 saved for the settings and lists of
+// stateBeforeGeo is the ipsets.state the package of cc9d4b109, before #5158 and #5159, saved for the settings and lists of
 // TestAnUpgradeRecomputesWhatWasBuiltWithoutTheCountryDatabase, without the country database.
 const stateBeforeGeo = `{"order":["A_v4","B_v4"],"inputs":{"A_v4":"8f2cbe0ae88612e9cdcb366753c9d037d9e4eb2c90fd4e8e6a1211855fe95204",` +
 	`"B_v4":"67dcea0990263743ed84d901b6c28c8a1d7006e796e32f161fe382d7e46afde7"},` +

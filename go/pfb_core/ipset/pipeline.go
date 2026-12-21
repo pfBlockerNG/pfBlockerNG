@@ -177,7 +177,8 @@ func (p *Pipeline) setMatchRep(name string, rows []string) {
 }
 
 // PassOut is one pass. Canonical is the canonical set per alias and family ("AliasA_v4"), Union the Uber union per family (nil
-// without PipelineConfig.Union), Closing the verdict (nil when closing did not run) and Deny the deny folder after the pass.
+// without PipelineConfig.Union), Closing the verdict (nil when closing did not run), Deny the deny folder after the pass and
+// NoCountry whether Max or dMax ran without a country lookup.
 type PassOut struct {
 	Matrix       Matrix
 	RanV4, RanV6 bool
@@ -185,6 +186,7 @@ type PassOut struct {
 	Union        map[Family]UnionOut
 	Closing      *Sanity
 	Deny         []List
+	NoCountry    bool
 }
 
 // Pass is one update pass. A feed in set takes the new text; a feed in changed is preprocessed and snapshotted. Then, in order:
@@ -193,7 +195,7 @@ type PassOut struct {
 func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 	cfg := p.cfg
 	rep := Reputation{Max: cfg.DMax, CC: cfg.CC, CCWhite: cfg.CCWhite, CCBlack: cfg.CCBlack, Geo: cfg.Geo}
-	trigger := false
+	trigger, noCountry := false, false
 	for _, f := range cfg.Feeds {
 		if text, ok := set[f.Name]; ok {
 			p.text[f.Name] = text
@@ -208,6 +210,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 			feedRep := rep
 			feedRep.Max = cfg.Max
 			pre := Preprocess(text, PrepIn{Dup: cfg.Dup, Agg: cfg.Agg, Rep: cfg.Rep, DRep: cfg.DRep, Reputation: feedRep})
+			noCountry = noCountry || cfg.Rep && cfg.Geo == nil
 			if !slices.Equal(pre.Members, textRows(text)) {
 				text = fileOf(pre.Members)
 			}
@@ -218,7 +221,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 		p.deny[f.Name], p.snap[f.Name], p.rows[f.Name] = text, text, len(textRows(text))
 	}
 
-	out := PassOut{Matrix: RecomputeMatrix(cfg.Dup && trigger, trigger, cfg.DRep, cfg.PRep), Canonical: map[string][]string{}}
+	out := PassOut{Matrix: RecomputeMatrix(cfg.Dup && trigger, trigger, cfg.DRep, cfg.PRep), Canonical: map[string][]string{}, NoCountry: noCountry}
 	for _, family := range []Family{V4, V6} {
 		if family == V4 && !out.Matrix.InvokeV4 || family == V6 && !out.Matrix.InvokeV6 {
 			continue
@@ -226,6 +229,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 		in := RecomputeIn{Family: family, Master: p.master, Dedup: out.Matrix.Dedup, Mode: RepOff, Rep: rep, Placeholder: cfg.Placeholder}
 		if family == V4 {
 			in.Mode = out.Matrix.Mode
+			out.NoCountry = out.NoCountry || in.Mode == RepDMax && cfg.Geo == nil
 		}
 		if in.Mode == RepPMax {
 			in.Rep.Max = cfg.PMax
