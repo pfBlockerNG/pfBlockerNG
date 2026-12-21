@@ -194,6 +194,19 @@ echo 'OK';"""
         _php_ok(vm, snippet, [sync_password])
 
 
+def await_first_sync(secondary: SmokeVM) -> None:
+    """Wait for the sync that :func:`configure_primary_hasync`'s write queued: it changes B's config.xml seconds later.
+
+    A merged config.xml names the sending node in its revision (``<user>@<address>``).
+    """
+    with _stage("secondary", "first-sync"):
+        helpers.wait_until(
+            lambda: helpers.guest_file_contains(secondary, "/conf/config.xml", f"@{PRIMARY_SYNC_IP}"),
+            timeout=60.0,
+            what="the primary's first sync in the secondary's config.xml",
+        )
+
+
 # --------------------------------------------------------------------------- #
 # Restore
 # --------------------------------------------------------------------------- #
@@ -282,6 +295,7 @@ def ha_pair_session(primary: SmokeVM, secondary: SmokeVM) -> Iterator[HaPair]:
         )
         configure_secondary_users(secondary, pair.sync_password, pair.nopriv_password)
         configure_primary_hasync(primary, pair.sync_password)
+        await_first_sync(secondary)
     except BaseException as exc:
         failures = _restore_pair(primary, secondary)
         if failures and isinstance(exc, Exception):

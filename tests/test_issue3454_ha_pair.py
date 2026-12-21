@@ -429,6 +429,28 @@ def test_secondary_is_restored_before_primary_on_exit(ha: ModuleType, seams: lis
     assert seams == ["primary", "secondary", "secondary", "primary"]
 
 
+def test_the_pair_is_yielded_only_after_the_sync_queued_by_its_setup_reached_the_secondary(
+    ha: ModuleType, seams: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pointing node A at node B queues a sync; it must not land on B while a test compares B's config.xml (#5148)."""
+
+    class LateSync(FakeNode):
+        reads = 0
+
+        def ssh(self, *remote: str, timeout: float = 60.0) -> subprocess.CompletedProcess[str]:
+            result = super().ssh(*remote, timeout=timeout)
+            if f"@{ha.PRIMARY_SYNC_IP}" not in " ".join(remote):
+                return result
+            self.reads += 1
+            return subprocess.CompletedProcess(remote, 0 if self.reads == 3 else 1, "", "")
+
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    a, b = FakeNode("primary"), LateSync("secondary")
+
+    with ha.ha_pair_session(a, b):
+        assert b.reads == 3, f"the pair was yielded after {b.reads} looks at the secondary; the sync lands on the 3rd"
+
+
 def test_node_that_already_holds_a_baseline_is_refused_not_overwritten(ha: ModuleType, seams: list[str]) -> None:
     node = FakeNode("primary", baseline=True)
 
