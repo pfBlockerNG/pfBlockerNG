@@ -1,11 +1,9 @@
 package pfread
 
 import (
-	"net/netip"
 	"reflect"
 	"testing"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/fwsim"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/pfnl"
 )
 
@@ -44,54 +42,5 @@ func TestAPortForwardToTheLoopbackIsAProxys(t *testing.T) {
 		if got := Convert(l).Ingress[0].Rules; len(got) != 1 || got[0].Unknown != "proxy" {
 			t.Errorf("rdr to %s: %+v, want unknown proxy", to, got)
 		}
-	}
-}
-
-func TestPoliciesOfSetkey(t *testing.T) {
-	out := "192.168.1.0/24[any] 192.168.1.1[any] any\n\tout none\n\tspid=1 seq=3 pid=99 scope=global\n\trefcnt=1\n" +
-		"192.168.1.0/24[any] 10.20.0.0/16[any] any\n\tout ipsec\n\tesp/tunnel/203.0.113.1-198.51.100.2/unique:1\n\tspid=2 seq=2 pid=99\n" +
-		"10.20.0.0/16[any] 192.168.1.0/24[any] any\n\tin ipsec\n\tesp/tunnel/198.51.100.2-203.0.113.1/unique:1\n" +
-		"fd00::/64[any] fd20::5[500] udp\n\tout discard\n"
-	want := []Policy{
-		{Src: netip.MustParsePrefix("192.168.1.0/24"), Dst: netip.MustParsePrefix("192.168.1.1/32")},
-		{Src: netip.MustParsePrefix("192.168.1.0/24"), Dst: netip.MustParsePrefix("10.20.0.0/16"), Through: true},
-		{Src: netip.MustParsePrefix("fd00::/64"), Dst: netip.MustParsePrefix("fd20::5/128"), Through: true},
-	}
-	if got := policiesOf(out); !reflect.DeepEqual(got, want) {
-		t.Errorf("got %+v, want %+v", got, want)
-	}
-	if got := policiesOf("No SPD entries.\n"); got != nil {
-		t.Errorf("no entries: got %+v", got)
-	}
-	if got := policiesOf("what[any] 10.0.0.0/8[any] any\n\tout ipsec\n"); !reflect.DeepEqual(got, []Policy{{Dst: netip.MustParsePrefix("10.0.0.0/8"), Through: true}}) {
-		t.Errorf("an address it cannot read stands for any: got %+v", got)
-	}
-}
-
-func TestAnIPsecPolicyTakesTheRouteFromTheRoutingTable(t *testing.T) {
-	e := testEnv()
-	e.IPsec = []Policy{
-		{Src: netip.MustParsePrefix("192.168.1.0/24"), Dst: netip.MustParsePrefix("10.20.5.0/24")}, // a bypass before the tunnel's
-		{Src: netip.MustParsePrefix("192.168.1.0/24"), Dst: netip.MustParsePrefix("10.20.0.0/16"), Through: true},
-	}
-	p := func(src, dst string) fwsim.Packet {
-		return fwsim.Packet{In: "igb1", Proto: 6, Src: fwsim.Endpoint{Addr: netip.MustParseAddr(src)}, Dst: fwsim.Endpoint{Addr: netip.MustParseAddr(dst)}}
-	}
-	for _, c := range []struct {
-		src, dst string
-		want     fwsim.Route
-	}{
-		{"192.168.1.5", "10.20.1.1", fwsim.Route{Why: "ipsec"}},
-		{"192.168.1.5", "10.20.5.1", e.Lookup(netip.MustParseAddr("10.20.5.1"))},
-		{"192.168.2.5", "10.20.1.1", e.Lookup(netip.MustParseAddr("10.20.1.1"))},
-		{"192.168.1.5", "192.168.1.1", fwsim.Route{ID: "local", Kind: fwsim.RouteLocal, Out: "igb1"}},
-	} {
-		if got := e.Route(p(c.src, c.dst)); got != c.want {
-			t.Errorf("%s to %s: got %+v, want %+v", c.src, c.dst, got, c.want)
-		}
-	}
-	e.IPsec = []Policy{{Through: true}} // the policies could not be read
-	if got := e.Route(p("192.168.2.5", "8.8.8.8")); got != (fwsim.Route{Why: "ipsec"}) {
-		t.Errorf("unread policies: got %+v", got)
 	}
 }

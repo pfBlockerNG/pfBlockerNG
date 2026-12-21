@@ -88,13 +88,26 @@ func (e Env) Route(p fwsim.Packet) fwsim.Route {
 		}
 	}
 	in := func(n netip.Prefix, a netip.Addr) bool { return !n.IsValid() || n.Contains(a) }
+	var maybe, bypassed bool      // a partial policy that takes it, or leaves it alone, may hold it
 	for _, pol := range e.IPsec { // the first policy that holds the packet decides
-		if in(pol.Src, p.Src.Addr) && in(pol.Dst, p.Dst.Addr) {
-			if pol.Through {
-				return fwsim.Route{Why: cmp.Or(pol.Why, "ipsec")}
-			}
-			break
+		switch {
+		case !in(pol.Src, p.Src.Addr) || !in(pol.Dst, p.Dst.Addr):
+		case pol.Partial && pol.Action == "none":
+			bypassed = true
+		case pol.Partial:
+			maybe = true
+		case pol.Action == "none" && !maybe:
+			return e.Lookup(p.Dst.Addr)
+		case maybe || bypassed:
+			return fwsim.Route{Why: "ipsec_maybe"}
+		case pol.Action == "discard":
+			return fwsim.Route{ID: "ipsec/discard", Kind: fwsim.RouteNone}
+		default:
+			return fwsim.Route{Why: cmp.Or(pol.Why, "ipsec")}
 		}
+	}
+	if maybe {
+		return fwsim.Route{Why: "ipsec_maybe"}
 	}
 	return e.Lookup(p.Dst.Addr)
 }
@@ -132,16 +145,18 @@ func groupsOf(ifconfig string) map[string][]string {
 	return groups
 }
 
-// Policy is an outbound IPsec policy: what goes from Src to Dst. Through: IPsec takes it, or drops it; else it bypasses IPsec. An
-// invalid prefix is any address.
+// Policy is an outbound IPsec policy: what goes from Src to Dst, which IPsec takes (ipsec), drops (discard) or leaves alone (none).
+// Partial: it names a protocol or a port, or an address that cannot be read, so it may not hold what its addresses hold. An invalid
+// prefix is any address.
 type Policy struct {
 	Src, Dst netip.Prefix
-	Through  bool
-	Why      string // the route's code when it holds; "": ipsec
+	Action   string
+	Partial  bool
+	Why      string // the route's code when IPsec takes it; "": ipsec
 }
 
 // unreadPolicies stands for policies that setkey could not list: any packet may be IPsec's.
-var unreadPolicies = Policy{Through: true, Why: "ipsec_unread"}
+var unreadPolicies = Policy{Action: "ipsec", Why: "ipsec_unread"}
 
 // policiesOf is the outbound policies that setkey -DP lists, in its order, without those of route-based tunnels (scope=ifnet), which
 // hold only what the routing table sends into their interface. A bypass that names a protocol or a port, or that cannot be read, may
@@ -167,9 +182,9 @@ func policiesOf(setkey string) (out []Policy) {
 		if scoped {
 			continue
 		}
-		pol := Policy{Src: prefixOf(f[0]), Dst: prefixOf(f[1]), Through: dir[len(dir)-1] != "none"}
+		pol := Policy{Src: prefixOf(f[0]), Dst: prefixOf(f[1]), Action: dir[len(dir)-1]}
 		whole := pol.Src.IsValid() && pol.Dst.IsValid() && f[2] == "any" && strings.HasSuffix(f[0], "[any]") && strings.HasSuffix(f[1], "[any]")
-		pol.Through = pol.Through || !whole
+		pol.Partial = !whole
 		out = append(out, pol)
 	}
 	return out
@@ -182,7 +197,7 @@ func prefixOf(s string) netip.Prefix {
 		return p
 	}
 	if a, err := netip.ParseAddr(s); err == nil {
-		return netip.PrefixFrom(a, a.BitLen())
+		return netip.PrefixFrom(a.WithZone(""), a.BitLen())
 	}
 	return netip.Prefix{}
 }
