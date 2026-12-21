@@ -299,29 +299,21 @@ function pfb_credential_missing_notice(string $set, array $fields): string {
 }
 
 /**
- * Store the sections $change makes, under the config lock it reads the stored ones in, then tell Core and mark the change for an apply.
+ * Store the sections $change makes, then tell Core and mark the change for an apply.
  *
  * @param callable(): (array<string, array<mixed>>|string) $change the new sections by config path, or why not
  * @return ?string why nothing was stored, NULL when it was
  */
 function pfb_credentials_write(callable $change, string $description): ?string {
-	$lock = pfb_dns_config_lock();
-	if ($lock === NULL) {
-		return gettext('Credentials: another save of the pfSense configuration is in progress, so nothing was saved. Save again in a moment.');
+	$sections = $change();
+	if (is_string($sections)) {
+		return $sections;
 	}
-	try {
-		$sections = $change();
-		if (is_string($sections)) {
-			return $sections;
-		}
-		foreach ($sections as $path => $section) {
-			PfbConfig::writeSection($path, $section);
-		}
-		if (pfb_dns_config_write_failed(write_config("pfBlockerNG: {$description}"))) {
-			return gettext('Credentials: the configuration could not be written, so nothing was saved. Save again in a moment.');
-		}
-	} finally {
-		unlock($lock);
+	foreach ($sections as $path => $section) {
+		PfbConfig::writeSection($path, $section);
+	}
+	if (pfb_dns_config_write_failed(write_config("pfBlockerNG: {$description}"))) {
+		return gettext('Credentials: the configuration could not be written, so nothing was saved. Save again in a moment.');
 	}
 	pfb_mark_pending_changes();
 	pfb_core_settings_changed(NULL, TRUE);

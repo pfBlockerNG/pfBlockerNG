@@ -184,17 +184,7 @@ function step4_submitphpaction() {
 
 	$pfb_general_schedule = PfbConfig::readSection('installedpackages/pfblockerng/config/0');
 
-	// issue #3558: the reset reads config.xml under the lock and keeps it through the reset's write, so a pfB-DNS enable another save
-	// makes meanwhile waits for it instead of being overwritten
-	$lock = pfb_dns_config_lock();
-	if ($lock === NULL) {
-		$input_errors[] = gettext('pfBlockerNG: the pfSense configuration was locked by another save or could not be read, so pfBlockerNG was not reset. ' .
-		    'Once the other save has finished, click Finish again.');
-		$stepid = 3;
-		return;
-	}
-
-	// Remove any pfBlockerNG settings (file/folder contents go once the lock is released)
+	// Remove any pfBlockerNG settings (file/folder contents go after the write)
 	pfb_remove_config_settings();
 
 	// Add default pfBlockerNG configuration
@@ -305,14 +295,10 @@ ZXRnYXRlLmNvbQ0K
 	// foreign section: pfblockerng_wizard is a wizard temp section, not in registry
 	config_del_path('pfblockerng_wizard');
 
-	try {
-		if (pfb_dns_config_write_failed(write_config('pfBlockerNG: Default Wizard configuration saved'))) {
-			$input_errors[] = gettext('pfBlockerNG: the configuration could not be written, so pfBlockerNG was not reset. Click Finish again in a moment.');
-			$stepid = 3;
-			return;
-		}
-	} finally {
-		unlock($lock);
+	if (pfb_dns_config_write_failed(write_config('pfBlockerNG: Default Wizard configuration saved'))) {
+		$input_errors[] = gettext('pfBlockerNG: the configuration could not be written, so pfBlockerNG was not reset. Click Finish again in a moment.');
+		$stepid = 3;
+		return;
 	}
 	pfb_clear_contents();
 	pfb_global();

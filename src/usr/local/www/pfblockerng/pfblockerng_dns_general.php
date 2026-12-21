@@ -42,18 +42,9 @@ if (($_GET['ajax'] ?? '') === 'dnsrow') {
 }
 
 // issue #3538: the first load takes pfB-DNS's listener settings from the Resolver once, so a box that is already moved has
-// them without a save. A lock that stays taken skips the write: the form still shows the pending seed values.
-if (pfb_dns_proxy_seed_values() !== []) {
-	$pfb_seed_lock = pfb_dns_config_lock();
-	if ($pfb_seed_lock !== NULL) {
-		try {
-			if (pfb_dns_proxy_seed()) {
-				write_config('[pfBlockerNG] pfB-DNS took its listener settings from the DNS Resolver');
-			}
-		} finally {
-			unlock($pfb_seed_lock);
-		}
-	}
+// them without a save.
+if (pfb_dns_proxy_seed()) {
+	write_config('[pfBlockerNG] pfB-DNS took its listener settings from the DNS Resolver');
 }
 
 $pconfig = array();
@@ -146,83 +137,71 @@ if ($_POST && isset($_POST['save'])) {
 		}
 	}
 
-	// issue #3515: the apply moves and restores the Resolver (config.xml keys and the snapshot kept in this section) under the
-	// config lock, from a fresh read. The save below holds that lock from a fresh read through write_config(), so it cannot
-	// write back a copy that predates a move or a restore.
 	if (!$input_errors) {
-		$pfb_config_lock = pfb_dns_config_lock();
-		if ($pfb_config_lock === NULL) {
-			$input_errors[] = gettext('DNS: another save of the pfSense configuration is in progress, so these settings were not saved. Save again in a moment.');
-		} else {
-			try {
-				$pfb_update_before = pfb_dns_update_settings();	// issue #4798: what the Update built with, before this save writes
-				// The pfB-DNS enable goes into memory first: the VIP-only check judges the configuration this save leaves.
-				foreach (pfb_dns_proxy_listeners_stored($_POST) as $pfb_dns_key => $pfb_dns_value) {
-					PfbConfig::write(pfb_dns_config_key($pfb_dns_key), $pfb_dns_value);
+		$pfb_update_before = pfb_dns_update_settings();	// issue #4798: what the Update built with, before this save writes
+		// The pfB-DNS enable goes into memory first: the VIP-only check judges the configuration this save leaves.
+		foreach (pfb_dns_proxy_listeners_stored($_POST) as $pfb_dns_key => $pfb_dns_value) {
+			PfbConfig::write(pfb_dns_config_key($pfb_dns_key), $pfb_dns_value);
+		}
+		PfbConfig::write('dns/pfb_dns', $pfb_dns);
+		$input_errors = pfb_validate_dns_listen_vip_only_post($pconfig);
+		$pfb_written = $pfb_applied = FALSE;
+		if (!$input_errors) {
+			// only what the form changed, so that a save leaves a setting it did not change as stored
+			foreach (['dns/pfb_dns_mode' => $_POST['pfb_dns_mode'], 'dns/pfb_dns_servers' => $_POST['pfb_dns_servers'],
+			    'dns/pfb_dns_custom_servers' => pfb_dns_custom_rows_stored($pfb_dns_rows), 'dns/pfb_dns_transport' => $_POST['pfb_dns_transport'],
+			    'dns/pfb_dns_cache_max' => (string) (int) $_POST['pfb_dns_cache_max'], 'dns/pfb_dns_cache_size' => (string) (int) $_POST['pfb_dns_cache_size']] as $pfb_key => $pfb_value) {
+				if ((string) PfbConfig::read($pfb_key) !== $pfb_value) {
+					PfbConfig::write($pfb_key, $pfb_value);
 				}
-				PfbConfig::write('dns/pfb_dns', $pfb_dns);
-				$input_errors = pfb_validate_dns_listen_vip_only_post($pconfig);
-				$pfb_written = $pfb_applied = FALSE;
-				if (!$input_errors) {
-					// only what the form changed, so that a save leaves a setting it did not change as stored
-					foreach (['dns/pfb_dns_mode' => $_POST['pfb_dns_mode'], 'dns/pfb_dns_servers' => $_POST['pfb_dns_servers'],
-					    'dns/pfb_dns_custom_servers' => pfb_dns_custom_rows_stored($pfb_dns_rows), 'dns/pfb_dns_transport' => $_POST['pfb_dns_transport'],
-					    'dns/pfb_dns_cache_max' => (string) (int) $_POST['pfb_dns_cache_max'], 'dns/pfb_dns_cache_size' => (string) (int) $_POST['pfb_dns_cache_size']] as $pfb_key => $pfb_value) {
-						if ((string) PfbConfig::read($pfb_key) !== $pfb_value) {
-							PfbConfig::write($pfb_key, $pfb_value);
-						}
-					}
-					PfbConfig::write('dnsbl/pfb_py_reply', $pconfig['pfb_py_reply']);
-					PfbConfig::write('gen/pfb_dns_listen_vip', $pconfig['pfb_dns_listen_vip']);
-					PfbConfig::write('gen/pfb_dns_listen_vip_only', $pconfig['pfb_dns_listen_vip_only']);
-					PfbConfig::write('gen/pfb_dns_listen_vip4', $pconfig['pfb_dns_listen_vip4'] === 'none' ? '' : $pconfig['pfb_dns_listen_vip4']);
-					PfbConfig::write('gen/pfb_dns_listen_vip6', $pconfig['pfb_dns_listen_vip6'] === 'none' ? '' : $pconfig['pfb_dns_listen_vip6']);
-					PfbConfig::write('gen/pfb_dns_listen_interface', $pconfig['pfb_dns_listen_interface']);
-					// Core's dry run judges the settings as this save leaves them in memory; a refusal saves nothing
-					$input_errors = pfb_core_settings_validate();
-				}
-				if (!$input_errors) {
-					// The page write goes first: a refused apply write re-reads config.xml, which would drop these unsaved settings.
-					// issue #4798: Core takes over when it is told below, and needs the Resolver hook named by then. Not pfb_global(): it reads
-					// config.xml again, which drops these unsaved settings
-					$pfb['pfb_dns'] = PfbConfig::read('dns/pfb_dns');
-					pfb_dns_resolver_hook_set();
-					$pfb_written = write_config('[pfBlockerNG] save DNS settings');
-					if ($pfb_written !== FALSE && $pfb_written !== -1) {
-						$pfb_applied = pfb_dns_listen_vips_apply();
-					}
-				}
-			} finally {
-				unlock($pfb_config_lock);
 			}
-			// pfSense's write_config() answers FALSE when it refuses the write and -1 when config.xml was not written: nothing was
-			// saved, so the save is an input error and the form comes back as submitted. A written save whose Resolver VIP or
-			// advertisement write failed stays saved: the quarter-hour maintenance or the next save retries the apply.
+			PfbConfig::write('dnsbl/pfb_py_reply', $pconfig['pfb_py_reply']);
+			PfbConfig::write('gen/pfb_dns_listen_vip', $pconfig['pfb_dns_listen_vip']);
+			PfbConfig::write('gen/pfb_dns_listen_vip_only', $pconfig['pfb_dns_listen_vip_only']);
+			PfbConfig::write('gen/pfb_dns_listen_vip4', $pconfig['pfb_dns_listen_vip4'] === 'none' ? '' : $pconfig['pfb_dns_listen_vip4']);
+			PfbConfig::write('gen/pfb_dns_listen_vip6', $pconfig['pfb_dns_listen_vip6'] === 'none' ? '' : $pconfig['pfb_dns_listen_vip6']);
+			PfbConfig::write('gen/pfb_dns_listen_interface', $pconfig['pfb_dns_listen_interface']);
+			// Core's dry run judges the settings as this save leaves them in memory; a refusal saves nothing
+			$input_errors = pfb_core_settings_validate();
+		}
+		if (!$input_errors) {
+			// The page write goes first: a refused apply write re-reads config.xml, which would drop these unsaved settings.
+			// issue #4798: Core takes over when it is told below, and needs the Resolver hook named by then. Not pfb_global(): it reads
+			// config.xml again, which drops these unsaved settings
+			$pfb['pfb_dns'] = PfbConfig::read('dns/pfb_dns');
+			pfb_dns_resolver_hook_set();
+			$pfb_written = write_config('[pfBlockerNG] save DNS settings');
 			if ($pfb_written !== FALSE && $pfb_written !== -1) {
-				// issue #4798: pfB-DNS is a service apart from the Update, so its settings take effect now: Core's rc script and certificate
-				// file follow them (no restart) and Core is told, judged by the saved settings. Outside the lock (a slow Core must not hold
-				// it); a failure never undoes the save, and the maintenance tells Core again.
-				pfb_global();
-				if (pfb_dns_proxy_unbound_serves() || pfb_dns_proxy_standalone_serves()) {
-					pfb_dns_proxy_ensure_running();	// also waits for Core's reconfigure and files the startup notice
-				} else {
-					pfb_core_service();
-					pfb_core_settings_changed(NULL, TRUE);
-				}
-				// A setting the Update builds from, or sends to the HA peers, starts the apply Update now, as the General page's save does (#3977)
-				$savemsg = pfb_dns_update_settings() !== $pfb_update_before ? pfb_apply_update_start('pfb_core_call') : NULL;
-				if ($pfb_applied && $savemsg === NULL) {
-					// issue #4410: with an encrypted server, the page a save returns to points to DNS > Status, which checks the servers
-					$pfb_dns_encrypted = array_diff(array_merge([$_POST['pfb_dns_transport']], array_column($pfb_dns_rows, 'transport')), ['normal']) !== [];
-					header('Location: /pfblockerng/pfblockerng_dns_general.php' . ($pfb_dns_encrypted ? '?checkservers=1' : ''));
-					exit;
-				}
-				if (!$pfb_applied) {
-					$input_errors[] = gettext('DNS settings saved, but the Resolver VIP or its DHCP/RA advertisement could not be written. The next save, or pfBlockerNG itself within 15 minutes, tries again.');
-				}
-			} elseif (!$input_errors) {
-				$input_errors[] = gettext('DNS: the configuration could not be written, so these settings were not saved. Save again in a moment.');
+				$pfb_applied = pfb_dns_listen_vips_apply();
 			}
+		}
+		// pfSense's write_config() answers FALSE when it refuses the write and -1 when config.xml was not written: nothing was
+		// saved, so the save is an input error and the form comes back as submitted. A written save whose Resolver VIP or
+		// advertisement write failed stays saved: the quarter-hour maintenance or the next save retries the apply.
+		if ($pfb_written !== FALSE && $pfb_written !== -1) {
+			// issue #4798: pfB-DNS is a service apart from the Update, so its settings take effect now: Core's rc script and certificate
+			// file follow them (no restart) and Core is told, judged by the saved settings. A failure never undoes
+			// the save, and the maintenance tells Core again.
+			pfb_global();
+			if (pfb_dns_proxy_unbound_serves() || pfb_dns_proxy_standalone_serves()) {
+				pfb_dns_proxy_ensure_running();	// also waits for Core's reconfigure and files the startup notice
+			} else {
+				pfb_core_service();
+				pfb_core_settings_changed(NULL, TRUE);
+			}
+			// A setting the Update builds from, or sends to the HA peers, starts the apply Update now, as the General page's save does (#3977)
+			$savemsg = pfb_dns_update_settings() !== $pfb_update_before ? pfb_apply_update_start('pfb_core_call') : NULL;
+			if ($pfb_applied && $savemsg === NULL) {
+				// issue #4410: with an encrypted server, the page a save returns to points to DNS > Status, which checks the servers
+				$pfb_dns_encrypted = array_diff(array_merge([$_POST['pfb_dns_transport']], array_column($pfb_dns_rows, 'transport')), ['normal']) !== [];
+				header('Location: /pfblockerng/pfblockerng_dns_general.php' . ($pfb_dns_encrypted ? '?checkservers=1' : ''));
+				exit;
+			}
+			if (!$pfb_applied) {
+				$input_errors[] = gettext('DNS settings saved, but the Resolver VIP or its DHCP/RA advertisement could not be written. The next save, or pfBlockerNG itself within 15 minutes, tries again.');
+			}
+		} elseif (!$input_errors) {
+			$input_errors[] = gettext('DNS: the configuration could not be written, so these settings were not saved. Save again in a moment.');
 		}
 	}
 

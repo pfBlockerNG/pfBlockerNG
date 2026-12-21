@@ -21,7 +21,7 @@
  */
 
 // The Users, User Groups and Group Policies of DNS > User Groups and DNS > Group Policies (issue #1621). They are one value, Core's
-// settings projection policy/clients (pfb_core_policy_clients_settings()): a page changes it under the config lock, Core checks the
+// settings projection policy/clients (pfb_core_policy_clients_settings()): a page changes it, Core checks the
 // change, and the next Update applies it.
 
 const PFB_USER_GROUPS_PAGE = '/pfblockerng/pfblockerng_user_groups.php';
@@ -78,7 +78,7 @@ function pfb_policy_clients_fault(): ?string {
 }
 
 /**
- * Store what $change makes of the Users, User Groups and Group Policies: under the config lock, once Core accepts it. Core is told, and
+ * Store what $change makes of the Users, User Groups and Group Policies, once Core accepts it. Core is told, and
  * the next Update applies it.
  *
  * @param callable(array<string, list<array<string, mixed>>>): (array<string, list<array<string, mixed>>>|string) $change the stored ones => the new ones, or why not
@@ -86,33 +86,25 @@ function pfb_policy_clients_fault(): ?string {
  * @return list<string> why nothing was stored; none when it was, or when nothing changed
  */
 function pfb_policy_clients_change(callable $change, string $description, string $coreDir = PFB_CORE_DIR): array {
-	$lock = pfb_dns_config_lock();
-	if ($lock === NULL) {
-		return [gettext('Nothing was saved: another save of the pfSense configuration is in progress. Save again in a moment.')];
+	$now = pfb_core_policy_clients_settings();
+	if (($fault = pfb_policy_clients_fault()) !== NULL) {
+		return [$fault];
 	}
-	try {
-		$now = pfb_core_policy_clients_settings();
-		if (($fault = pfb_policy_clients_fault()) !== NULL) {
-			return [$fault];
-		}
-		$wanted = $change($now);
-		if (is_string($wanted)) {
-			return [$wanted];
-		}
-		$wanted = pfb_core_table_ordered($wanted, pfb_core_policy_clients_fields());
-		if ($wanted === $now) {
-			return [];
-		}
-		$errors = pfb_policy_clients_check($now, $wanted, $coreDir);
-		if ($errors !== []) {
-			return $errors;
-		}
-		PfbConfig::write('dnsbl/pfb_client_policies', pfb_core_policy_clients_stored($wanted));
-		if (pfb_dns_config_write_failed(write_config("pfBlockerNG: {$description}"))) {
-			return [gettext('The configuration could not be written, so nothing was saved. Save again in a moment.')];
-		}
-	} finally {
-		unlock($lock);
+	$wanted = $change($now);
+	if (is_string($wanted)) {
+		return [$wanted];
+	}
+	$wanted = pfb_core_table_ordered($wanted, pfb_core_policy_clients_fields());
+	if ($wanted === $now) {
+		return [];
+	}
+	$errors = pfb_policy_clients_check($now, $wanted, $coreDir);
+	if ($errors !== []) {
+		return $errors;
+	}
+	PfbConfig::write('dnsbl/pfb_client_policies', pfb_core_policy_clients_stored($wanted));
+	if (pfb_dns_config_write_failed(write_config("pfBlockerNG: {$description}"))) {
+		return [gettext('The configuration could not be written, so nothing was saved. Save again in a moment.')];
 	}
 	pfb_mark_pending_changes();
 	pfb_core_settings_changed(NULL, TRUE);

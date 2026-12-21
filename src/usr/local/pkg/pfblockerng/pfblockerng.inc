@@ -2782,7 +2782,7 @@ function pfb_dns_listen_vip_only(): bool {
 	    && PfbConfig::read('gen/pfb_dns_listen_vip_only') === PfbToggle::On;
 }
 
-/** Validate prospective VIP policy under the fresh config lock, before creating VIPs or writing any settings. @return list<string> */
+/** Validate prospective VIP policy before creating VIPs or writing any settings. @return list<string> */
 function pfb_validate_dns_listen_vip_only_post(array $post): array {
 	if (pfb_cfg_toggle_read($post['pfb_dns_listen_vip_only'] ?? '') !== PfbToggle::On) {
 		return [];
@@ -2968,7 +2968,7 @@ function pfb_dns_listen_vips_apply(): bool {
 /**
  * The quarter-hour maintenance's share of the Resolver VIPs (issue #4798): apply them as config.xml says now (an HA receive, a save whose
  * VIP write failed, a DHCP server added since), while Resolver addresses are on or the package still records a VIP or an advertisement.
- * A config lock that stays taken or a refused write is logged; the next run tries again.
+ * A refused write is logged; the next run tries again.
  *
  * @param ?callable(): bool $skip asked only when there is something to apply: TRUE leaves it to the next run (an Update writes config.xml)
  */
@@ -2980,17 +2980,8 @@ function pfb_dns_listen_vips_upkeep(?callable $skip = NULL): void {
 	if ($skip !== NULL && $skip()) {
 		return;
 	}
-	$lock = pfb_dns_config_lock();
-	if ($lock === NULL) {
-		pfb_logger("\nDNS listener VIP: the configuration lock is taken; the next maintenance run applies the Resolver addresses", 1);
-		return;
-	}
-	try {
-		if (!pfb_dns_listen_vips_apply()) {
-			pfb_logger("\nDNS listener VIP: the Resolver VIP or its advertisements could not be written; the next maintenance run tries again", 2);
-		}
-	} finally {
-		unlock($lock);
+	if (!pfb_dns_listen_vips_apply()) {
+		pfb_logger("\nDNS listener VIP: the Resolver VIP or its advertisements could not be written; the next maintenance run tries again", 2);
 	}
 }
 
@@ -3206,11 +3197,7 @@ const PFB_DNS_PROXY_DEGRADED = [
 	'tls_certificate' => 'DoT, DoH and DoQ are not served: no usable certificate',
 	'statistics'      => 'DNSBL statistics are not recorded',
 ];
-// issue #3515: the package's pages and the apply read-modify-write config.xml; the one lock (pfSense try_lock(), seconds to
-// give up after) they hold from a fresh read through write_config().
-const PFB_DNS_CONFIG_LOCK = 'pfb_dns_config';
-const PFB_DNS_CONFIG_LOCK_WAIT = 10;
-// The Core dry run of a settings save (pfb_core_settings_validate()) runs under that lock: this plus a second for the save's own read and write stays below the wait.
+// The Core dry run of a settings save (pfb_core_settings_validate()): the page's request waits on it.
 const PFB_CORE_VALIDATE_TIMEOUT = 3;
 // The Update page's calls to Core (the poll, Run Now, the status line, the Schedule section): a request holds a php-fpm worker while it
 // waits, and the poll comes once a second, so a wedged Core must not hold one for pfb_core_call()'s default 30 s.
@@ -3262,7 +3249,7 @@ const PFB_LEGACY_CRON_NEEDLES = [
 ];
 // The adapter reads at most this many bytes of request from stdin
 const PFB_CORE_SETTINGS_MAX_REQUEST = 33554432;	// 32 MiB, as Core takes a reply: the feed projections carry custom lists
-// issue #3927: the adapter's metrics waits, so the waits it chooses on a client-IP change (DNS config lock, metrics lock, Core's two
+// issue #3927: the adapter's metrics waits, so the waits it chooses on a client-IP change (metrics lock, Core's two
 // reconciles and two reads, issue #4449) end inside Core's 20 s write deadline (adapter.go writeTimeout, CoreSettingsAdapterDeadlineTest);
 // write_config()'s own pfSense lock is not one
 const PFB_CORE_SETTINGS_METRICS_LOCK_WAIT = 2.0;
@@ -6007,7 +5994,7 @@ function pfb_core_unbound(string $action, ?bool &$held = NULL): ?string {
 	$running = is_service_running('unbound');
 	if ($takeover === NULL) {
 		if ($why === PFB_DNS_HOOK_UNNAMED) {
-			return $why; // the config lock was taken, or config.xml could not be written, which pfSense files a notice of: the Outpost asks again
+			return $why; // config.xml could not be written, which pfSense files a notice of: the Outpost asks again
 		}
 		if ($action === 'move') {
 			$why ??= pfb_dns_proxy_move_refusal() ?? 'pfB-DNS is off';
@@ -7267,11 +7254,10 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 /**
  * The settings adapter Core runs on pfSense (issue #3924, docs/misc/core-api-protocol.md): one request, one reply, over config.xml's
  * values of every projection (pfb_core_settings()). `read` answers them with their revision. `write` stores what differs from
- * config.xml under the DNS config lock and with one write_config(): each changed `dns` field in its registered key, and each feed
+ * config.xml with one write_config(), taking no lock (issue #5330): each changed `dns` field in its registered key, and each feed
  * projection merged into its section (pfb_core_feed_merge(), issue #3937) and `schedule` merged into its keys (pfb_core_schedule_merge(),
  * issue #3941) and each table-driven projection merged into its keys (pfb_core_table_merge(), issue #4031); `ingest` is never written (a write that changes it is `invalid_argument`, after the revision check: a stale Core gets `conflict`), nor is a Blacklist provider's title or feed (issue #3978, the same way). It refuses with `conflict` when config.xml is no longer
- * at the revision Core read, and with `unavailable` when it could not change config.xml (a lock that stays taken, a refused
- * write_config(), a client-IP metrics privacy step that failed). A malformed request is `invalid_argument` and touches nothing.
+ * at the revision Core read, and with `unavailable` when it could not change config.xml (a refused write_config(), a client-IP metrics privacy step that failed). A malformed request is `invalid_argument` and touches nothing.
  * The interface lookup runs at most once per request. Calls Core, which waits on this, only for its DNS statistics methods: the client-IP
  * privacy step (pfb_metrics_client_save(), issue #4449).
  *
@@ -7349,115 +7335,102 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	$fields = pfb_core_dns_fields();
 	$dnsLists = pfb_core_dns_list_fields();
 	$wanted = $request['settings']['dns'];
-	$lock = pfb_dns_config_lock();
-	if ($lock === NULL) {
-		return pfb_core_settings_refusal('unavailable', 'the pfSense configuration is locked by another process or could not be read');
+	$now = pfb_core_settings($interfaces);
+	if (pfb_core_settings_revision($now) !== $request['expectedRevision']) {
+		return pfb_core_settings_refusal('conflict', 'the configuration is not at expectedRevision');
 	}
-	try {
-		$now = pfb_core_settings($interfaces);
-		if (pfb_core_settings_revision($now) !== $request['expectedRevision']) {
-			return pfb_core_settings_refusal('conflict', 'the configuration is not at expectedRevision');
+	// issue #3975: Core holds a read-only projection as it read it, and the revision just matched, so a difference is a write of it
+	foreach (['ingest', 'maintenance', 'hooks', 'pfbdns', 'crowdsec', 'spoa', 'events', 'credentials'] as $id) {
+		$readOnly = pfb_core_ingest_faults($request['settings'][$id], $now[$id], $id);
+		if ($readOnly !== []) {
+			return pfb_core_settings_refusal('invalid_argument', "{$id} is read-only: config.xml and the platform own it", $readOnly);
 		}
-		// A group or row that does not project leaves the revision as it is yet reserves its name and header: check the fresh config
-		$refusal = pfb_core_settings_request_refusal($request, $interfaces);
-		if ($refusal !== NULL) {
-			return $refusal;
-		}
-		// issue #3975: Core holds a read-only projection as it read it, and the revision just matched, so a difference is a write of it
-		foreach (['ingest', 'maintenance', 'hooks', 'pfbdns', 'crowdsec', 'spoa', 'events', 'credentials'] as $id) {
-			$readOnly = pfb_core_ingest_faults($request['settings'][$id], $now[$id], $id);
-			if ($readOnly !== []) {
-				return pfb_core_settings_refusal('invalid_argument', "{$id} is read-only: config.xml and the platform own it", $readOnly);
-			}
-		}
-		// issue #4038: the pfB-DNS switch is the DNS page's; the revision just matched, so a difference is a write of it
-		if ($request['settings']['dns']['pfbDnsEnabled'] !== $now['dns']['pfbDnsEnabled']) {
-			return pfb_core_settings_refusal('invalid_argument', 'dns.pfbDnsEnabled is read-only: the DNS page owns it',
-				[['field' => 'dns.pfbDnsEnabled', 'message' => 'read-only: the DNS page owns it']]);
-		}
-		// issue #3978: a provider's title and feed are the package's Blacklist definitions; the revision just matched, so a difference is a write
-		$packaged = array_column($now['schedule']['categoryProviders'], NULL, 'id');
-		$fixed = [];
-		foreach ($request['settings']['schedule']['categoryProviders'] as $i => $provider) {
-			foreach (['title', 'feed'] as $field) {	// the re-check above refused an id config.xml lacks
-				if ($provider[$field] !== $packaged[$provider['id']][$field]) {
-					$fixed[] = ['field' => "schedule.categoryProviders[{$i}].{$field}", 'message' => 'set by the package: Core cannot change it'];
-				}
-			}
-		}
-		if ($fixed !== []) {
-			return pfb_core_settings_refusal('invalid_argument', "a Blacklist provider's title and feed are the package's", $fixed);
-		}
-		$current = pfb_core_dns_settings();
-		// issue #4036: an entry a write adds to the noAAAA list passes the DNSBL page's rule, or the page's next save fails; a held one round-trips
-		$held = array_column($current['noAaaaList'], 'domain');
-		$added = array_filter(array_column($wanted['noAaaaList'], 'domain'), static fn(string $domain): bool => !in_array($domain, $held, TRUE)
-			&& empty(pfb_filter(rtrim($domain, '.'), PFB_FILTER_DOMAIN, 'pfb_core_settings')));
-		if ($added !== []) {
-			return pfb_core_settings_refusal('invalid_argument', 'a noAAAA entry the DNSBL page would refuse', array_map(static fn(int $i): array =>
-				['field' => "dns.noAaaaList[{$i}].domain", 'message' => 'must be a domain the DNSBL page accepts'], array_keys($added)));
-		}
-		$changed = array_keys(array_filter(array_intersect_key($wanted, $fields), static fn(mixed $value, string $field): bool => $value !== $current[$field], ARRAY_FILTER_USE_BOTH));
-		$sections = [];
-		foreach (PFB_CORE_FEED_SECTIONS as $projection => $section) {
-			$merged = pfb_core_feed_merge($projection, $request['settings'][$projection]['groups'], $interfaces, $request['renamed'][$projection] ?? []);
-			if ($merged !== NULL) {
-				$sections["installedpackages/{$section}/config"] = $merged;
-			}
-		}
-		$keys = pfb_core_schedule_merge($request['settings']['schedule'], $now['schedule'], $sections);
-		foreach (pfb_core_table_projections() as $id => $table) {
-			$keys += pfb_core_table_merge($request['settings'][$id], $now[$id], $table, $sections);
-		}
-		pfb_core_geoip_merge($request['settings']['feeds/geoip'], $now['feeds/geoip'], $sections);
-		$keys += pfb_core_table_merge(array_intersect_key($wanted, $dnsLists), array_intersect_key($current, $dnsLists), $dnsLists, $sections);
-		$clients = pfb_core_table_ordered($request['settings']['policy/clients'], pfb_core_policy_clients_fields());
-		if ($clients !== $now['policy/clients']) {
-			$keys['dnsbl/pfb_client_policies'] = pfb_core_policy_clients_stored($clients);
-		}
-		if ($changed === [] && $sections === [] && $keys === []) {
-			return ['version' => 1, 'revision' => $request['expectedRevision']];
-		}
-		// A legacy token stored beneath a control that was off would surface when control turns on: write the off Core asked for
-		if ($wanted['control'] && !$wanted['controlLegacy'] && !in_array('controlLegacy', $changed, TRUE)
-		    && pfb_cfg_toggle_read(PfbConfig::read('dnsbl/pfb_control_legacy')) === PfbToggle::On) {
-			$changed[] = 'controlLegacy';
-		}
-		$written = NULL;
-		$persist = static function () use ($changed, $wanted, $fields, $sections, $keys, &$written): bool {
-			foreach ($changed as $field) {
-				$value = $wanted[$field];
-				PfbConfig::writeSystem($fields[$field][0], is_bool($value) ? ($value ? 'on' : '') : (string) $value);
-			}
-			foreach ($keys as $key => $value) {
-				PfbConfig::writeSystem($key, $value);
-			}
-			foreach ($sections as $path => $groups) {
-				config_set_path($path, $groups);
-			}
-			$written = write_config('[pfBlockerNG] pfBlockerNG Core saved the settings');
-			return $written !== FALSE && $written !== -1;
-		};
-		if ($wanted['metricsClientIp'] === $current['metricsClientIp']) {
-			$persist();
-		} else {
-			// The General page's order (pfb_metrics_client_save()): off purges client identities before the configuration says so; on
-			// writes the configuration before Core grants
-			$error = pfb_metrics_client_save($wanted['metricsClientIp'] ? PfbToggle::On : PfbToggle::Off, $persist, $metricsDir,
-			    PFB_CORE_SETTINGS_METRICS_LOCK_WAIT, PFB_CORE_SETTINGS_SQLITE_WAIT_MS);
-			if ($error !== NULL) {
-				pfb_dns_config_write_failed($written);	// a refused write leaves its change in this process's copy of the configuration: read it again
-				return pfb_core_settings_refusal('unavailable', $error);
-			}
-		}
-		if (pfb_dns_config_write_failed($written)) {
-			return pfb_core_settings_refusal('unavailable', 'pfSense refused the configuration write');
-		}
-		pfb_mark_pending_changes();	// the DNSBL fields apply on the next Update, as the DNSBL save's
-		return ['version' => 1, 'revision' => pfb_core_settings_revision(pfb_core_settings($interfaces))];
-	} finally {
-		unlock($lock);
 	}
+	// issue #4038: the pfB-DNS switch is the DNS page's; the revision just matched, so a difference is a write of it
+	if ($request['settings']['dns']['pfbDnsEnabled'] !== $now['dns']['pfbDnsEnabled']) {
+		return pfb_core_settings_refusal('invalid_argument', 'dns.pfbDnsEnabled is read-only: the DNS page owns it',
+			[['field' => 'dns.pfbDnsEnabled', 'message' => 'read-only: the DNS page owns it']]);
+	}
+	// issue #3978: a provider's title and feed are the package's Blacklist definitions; the revision just matched, so a difference is a write
+	$packaged = array_column($now['schedule']['categoryProviders'], NULL, 'id');
+	$fixed = [];
+	foreach ($request['settings']['schedule']['categoryProviders'] as $i => $provider) {
+		foreach (['title', 'feed'] as $field) {	// the check above refused an id config.xml lacks
+			if ($provider[$field] !== $packaged[$provider['id']][$field]) {
+				$fixed[] = ['field' => "schedule.categoryProviders[{$i}].{$field}", 'message' => 'set by the package: Core cannot change it'];
+			}
+		}
+	}
+	if ($fixed !== []) {
+		return pfb_core_settings_refusal('invalid_argument', "a Blacklist provider's title and feed are the package's", $fixed);
+	}
+	$current = pfb_core_dns_settings();
+	// issue #4036: an entry a write adds to the noAAAA list passes the DNSBL page's rule, or the page's next save fails; a held one round-trips
+	$held = array_column($current['noAaaaList'], 'domain');
+	$added = array_filter(array_column($wanted['noAaaaList'], 'domain'), static fn(string $domain): bool => !in_array($domain, $held, TRUE)
+		&& empty(pfb_filter(rtrim($domain, '.'), PFB_FILTER_DOMAIN, 'pfb_core_settings')));
+	if ($added !== []) {
+		return pfb_core_settings_refusal('invalid_argument', 'a noAAAA entry the DNSBL page would refuse', array_map(static fn(int $i): array =>
+			['field' => "dns.noAaaaList[{$i}].domain", 'message' => 'must be a domain the DNSBL page accepts'], array_keys($added)));
+	}
+	$changed = array_keys(array_filter(array_intersect_key($wanted, $fields), static fn(mixed $value, string $field): bool => $value !== $current[$field], ARRAY_FILTER_USE_BOTH));
+	$sections = [];
+	foreach (PFB_CORE_FEED_SECTIONS as $projection => $section) {
+		$merged = pfb_core_feed_merge($projection, $request['settings'][$projection]['groups'], $interfaces, $request['renamed'][$projection] ?? []);
+		if ($merged !== NULL) {
+			$sections["installedpackages/{$section}/config"] = $merged;
+		}
+	}
+	$keys = pfb_core_schedule_merge($request['settings']['schedule'], $now['schedule'], $sections);
+	foreach (pfb_core_table_projections() as $id => $table) {
+		$keys += pfb_core_table_merge($request['settings'][$id], $now[$id], $table, $sections);
+	}
+	pfb_core_geoip_merge($request['settings']['feeds/geoip'], $now['feeds/geoip'], $sections);
+	$keys += pfb_core_table_merge(array_intersect_key($wanted, $dnsLists), array_intersect_key($current, $dnsLists), $dnsLists, $sections);
+	$clients = pfb_core_table_ordered($request['settings']['policy/clients'], pfb_core_policy_clients_fields());
+	if ($clients !== $now['policy/clients']) {
+		$keys['dnsbl/pfb_client_policies'] = pfb_core_policy_clients_stored($clients);
+	}
+	if ($changed === [] && $sections === [] && $keys === []) {
+		return ['version' => 1, 'revision' => $request['expectedRevision']];
+	}
+	// A legacy token stored beneath a control that was off would surface when control turns on: write the off Core asked for
+	if ($wanted['control'] && !$wanted['controlLegacy'] && !in_array('controlLegacy', $changed, TRUE)
+	    && pfb_cfg_toggle_read(PfbConfig::read('dnsbl/pfb_control_legacy')) === PfbToggle::On) {
+		$changed[] = 'controlLegacy';
+	}
+	$written = NULL;
+	$persist = static function () use ($changed, $wanted, $fields, $sections, $keys, &$written): bool {
+		foreach ($changed as $field) {
+			$value = $wanted[$field];
+			PfbConfig::writeSystem($fields[$field][0], is_bool($value) ? ($value ? 'on' : '') : (string) $value);
+		}
+		foreach ($keys as $key => $value) {
+			PfbConfig::writeSystem($key, $value);
+		}
+		foreach ($sections as $path => $groups) {
+			config_set_path($path, $groups);
+		}
+		$written = write_config('[pfBlockerNG] pfBlockerNG Core saved the settings');
+		return $written !== FALSE && $written !== -1;
+	};
+	if ($wanted['metricsClientIp'] === $current['metricsClientIp']) {
+		$persist();
+	} else {
+		// The General page's order (pfb_metrics_client_save()): off purges client identities before the configuration says so; on
+		// writes the configuration before Core grants
+		$error = pfb_metrics_client_save($wanted['metricsClientIp'] ? PfbToggle::On : PfbToggle::Off, $persist, $metricsDir,
+		    PFB_CORE_SETTINGS_METRICS_LOCK_WAIT, PFB_CORE_SETTINGS_SQLITE_WAIT_MS);
+		if ($error !== NULL) {
+			pfb_dns_config_write_failed($written);	// a refused write leaves its change in this process's copy of the configuration: read it again
+			return pfb_core_settings_refusal('unavailable', $error);
+		}
+	}
+	if (pfb_dns_config_write_failed($written)) {
+		return pfb_core_settings_refusal('unavailable', 'pfSense refused the configuration write');
+	}
+	pfb_mark_pending_changes();	// the DNSBL fields apply on the next Update, as the DNSBL save's
+	return ['version' => 1, 'revision' => pfb_core_settings_revision(pfb_core_settings($interfaces))];
 }
 
 /**
@@ -7552,7 +7525,7 @@ function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE, 
 /**
  * Core's dry run of `settings/dns` as config.xml holds it NOW (a page calls this after its in-memory writes, before write_config()).
  * One message per fault Core refuses it for; [] when Core accepts it or cannot judge (down, no such method, an error, no answer within
- * PFB_CORE_VALIDATE_TIMEOUT: a page calls this under the DNS config lock): the page's own checks decide then, and the notice after
+ * PFB_CORE_VALIDATE_TIMEOUT): the page's own checks decide then, and the notice after
  * the save reports Core's state. Messages are not HTML-escaped.
  *
  * @param ?callable $call pfb_core_call() by default (a test seam); gets the method, the parameters, NULL and the timeout
@@ -7837,7 +7810,7 @@ function pfb_dns_proxy_setting(string $key): mixed {
 
 /**
  * Write pfb_dns_proxy_seed_values() into this process's config copy (PfbConfig::writeSystem); TRUE iff anything was written.
- * The caller holds the DNS config lock and calls write_config().
+ * The caller calls write_config().
  */
 function pfb_dns_proxy_seed(): bool {
 	$values = pfb_dns_proxy_seed_values();
@@ -8508,7 +8481,7 @@ function pfb_dns_proxy_restart(): bool {
  * (Core named none, or was not told) waits for nothing. The wait ends once the Core told, $instance (the instance SettingsChanged named
  * with the generation), reports that generation or a newer one applied, or a stop or a failed start for it or a newer one (only the start's retry,
  * 30 s later, could apply it); or once another Core answers: a new Core counts from 0 and serves the settings it read at its start. A
- * Core that does not answer meanwhile is waited for. NEVER call it with the DNS config lock held.
+ * Core that does not answer meanwhile is waited for.
  */
 function pfb_dns_proxy_await_applied(?int $generation, string $instance): void {
 	if ($generation === NULL) {
@@ -8790,7 +8763,7 @@ function pfb_dns_proxy_serving_ready(): bool {
 
 /**
  * Wait (bounded, PFB_DNS_PROXY_START_WAIT: 60 s) for the proxy to serve (pfb_dns_proxy_serving_ready()): start_service() and
- * restart_service() return before the new proxy has bound anything. NEVER call it with the DNS config lock held.
+ * restart_service() return before the new proxy has bound anything.
  */
 function pfb_dns_proxy_await_ready(): bool {
 	$deadline = hrtime(TRUE) + PFB_DNS_PROXY_START_WAIT * 1000000000;
@@ -9073,7 +9046,7 @@ function pfb_dns_proxy_deinstall(): bool {
 	}
 	pfb_dns_proxy_certificate_refresh(FALSE);
 	if (!pfb_dns_on()) { // the disable pass ran: the removal calls this before it too
-		pfb_dns_resolver_hook_write(); // a pass that got no lock left the hook named, and the regeneration would move Unbound again
+		pfb_dns_resolver_hook_write(); // a pass whose write failed left the hook named, and the regeneration would move Unbound again
 		pfb_core_unbound('start');
 	}
 	return TRUE;
@@ -9123,9 +9096,6 @@ function pfb_package_services_register(array $listed): bool {
  * repeats its two blocks ("sidebar items" and "services"): an entry is appended unless one of the same name is registered
  * (menu: same name and section), so other packages' entries and any of ours already there are untouched and none is added twice.
  *
- * It works on the configuration read again under the config lock the DNSBL save and the Resolver restore hold (pfb_dns_config_lock()),
- * because write_config() writes whole the copy its process read: a stale copy written back would erase another save.
- *
  * @param string|null $xml_file the package XML to register from; NULL = PFB_PACKAGE_XML (a default of the constant itself would put the
  *        host's path into the function inventory golden: Reflection evaluates it)
  * @return string|null NULL once the registration is back and written; else why not (a refused or failed write counts as not written)
@@ -9139,32 +9109,24 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
 		return "{$xml_file} could not be read or lists no menu entry and no service";
 	}
 
-	$lock = pfb_dns_config_lock();
-	if ($lock === NULL) {
-		return 'config.xml was locked by another save, or could not be re-read';
-	}
-	try {
-		if ($listed_menus !== []) {
-			$menus = config_get_path('installedpackages/menu', []);
-			foreach ($listed_menus as $menu) {
-				foreach ($menus as $amenu) {
-					if ((trim((string) ($amenu['name'] ?? '')) == trim((string) ($menu['name'] ?? ''))) &&
-					    (($amenu['section'] ?? '') == ($menu['section'] ?? ''))) {
-						continue 2;
-					}
+	if ($listed_menus !== []) {
+		$menus = config_get_path('installedpackages/menu', []);
+		foreach ($listed_menus as $menu) {
+			foreach ($menus as $amenu) {
+				if ((trim((string) ($amenu['name'] ?? '')) == trim((string) ($menu['name'] ?? ''))) &&
+				    (($amenu['section'] ?? '') == ($menu['section'] ?? ''))) {
+					continue 2;
 				}
-				$menus[] = $menu;
 			}
-			config_set_path('installedpackages/menu', $menus);
+			$menus[] = $menu;
 		}
-		if ($listed_services !== []) {
-			pfb_package_services_register($listed_services);
-		}
-		// As delete_package_xml() persists its own half: config only, no package hooks or sync
-		$failed = pfb_dns_config_write_failed(write_config('pfBlockerNG: registered the package menu and services again after an aborted removal', FALSE, TRUE));
-	} finally {
-		unlock($lock);
+		config_set_path('installedpackages/menu', $menus);
 	}
+	if ($listed_services !== []) {
+		pfb_package_services_register($listed_services);
+	}
+	// As delete_package_xml() persists its own half: config only, no package hooks or sync
+	$failed = pfb_dns_config_write_failed(write_config('pfBlockerNG: registered the package menu and services again after an aborted removal', FALSE, TRUE));
 	return $failed ? 'config.xml could not be written' : NULL;
 }
 
@@ -9195,7 +9157,6 @@ function pfb_package_removal_recover(): array {
 
 	$failed = [];
 	try {
-		// The registration below waits up to PFB_DNS_CONFIG_LOCK_WAIT seconds for the config lock: say what the removal is doing
 		update_status("pfBlockerNG removal stopped: restoring the DNS proxy, the package's service entries and its menu entry.\n");
 
 		$pfb['install'] = $pfb['save'] = FALSE;
@@ -9206,7 +9167,7 @@ function pfb_package_removal_recover(): array {
 			$failed[] = "the package's service entries could not be registered again ({$why})";
 		}
 
-		// The stored settings, read after the registration read them again
+		// The stored settings, read after the registration
 		pfb_global();
 		pfb_core_service();
 
@@ -14881,30 +14842,7 @@ function pfb_config_own_copy(): bool {
 }
 
 /**
- * Take the config lock the package's pages and the apply hold from a new read of what is stored (pfb_config_own_copy()) through write_config().
- * Each read-modify-writes config.xml, and write_config() writes the whole
- * copy of config.xml its process read at start, so the later writer would erase what the earlier one wrote. The lock
- * is pfSense's try_lock(): bounded (PFB_DNS_CONFIG_LOCK_WAIT seconds, never an unbounded wait) and per open handle,
- * so a holder must not take it again before unlock(). Release with unlock() after write_config().
- *
- * @return resource|null the handle for unlock(), with the stored configuration reloaded under it; NULL when the lock stayed taken
- *         (nothing was reloaded: this process's copy is not replaced by a read made without the lock) or that
- *         read failed (the lock is released: a stale copy must not be written back)
- */
-function pfb_dns_config_lock() {
-	$lock = try_lock(PFB_DNS_CONFIG_LOCK, PFB_DNS_CONFIG_LOCK_WAIT);
-	if (!is_resource($lock)) {
-		return NULL;
-	}
-	if (config_read_file(FALSE, pfb_config_own_copy()) !== TRUE) {
-		unlock($lock);
-		return NULL;
-	}
-	return $lock;
-}
-
-/**
- * Did config.xml fail to take the write the caller just made (under pfb_dns_config_lock() for the Resolver and the toggle)?
+ * Did config.xml fail to take the write the caller just made?
  * pfSense's write_config() answers FALSE when a rule forbids the write and -1 when config.xml could not be written. Either way
  * what this process changed in its copy is not what is stored, so the copy is read again (pfb_config_own_copy()): nothing
  * written next puts that half state into config.xml, and nothing that reads the copy (the ownership predicates, the restore's callers) takes the change
@@ -14917,7 +14855,7 @@ function pfb_dns_config_write_failed(mixed $written): bool {
 	if ($written !== FALSE && $written !== -1) {
 		return FALSE;
 	}
-	// shortcut: a re-read that fails leaves the unwritten change in this copy; the caller's own read just succeeded, so it is a second fault
+	// shortcut: a re-read that fails leaves the unwritten change in this copy; the request's own read succeeded, so it is a second fault
 	config_read_file(FALSE, pfb_config_own_copy());
 	return TRUE;
 }
@@ -15203,7 +15141,7 @@ function pfb_dns_resolver_hook_write(): void {
 /**
  * Name the Resolver hook again while pfB-DNS is on and nothing is named: each save of pfSense's DNS Resolver page with its Python Module off
  * deletes python_script. Its Apply then regenerates Unbound without the hook, which the Outpost sees (listeners.recheck) and asks about
- * (pfb_core_unbound()); the maintenance finds a save that was not applied. With the config lock taken, the next of these tries again.
+ * (pfb_core_unbound()); the maintenance finds a save that was not applied. A write that fails is tried again by the next of these.
  *
  * @param ?callable(): bool $skip asked only when there is something to name: TRUE leaves it to the next run (an Update names it itself)
  */
@@ -15211,15 +15149,7 @@ function pfb_dns_resolver_hook_keep(?callable $skip = NULL): void {
 	if (!pfb_dns_on() || (string) config_get_path('unbound/python_script', '') !== '' || ($skip !== NULL && $skip())) {
 		return;
 	}
-	$lock = pfb_dns_config_lock();
-	if ($lock === NULL) {
-		return;
-	}
-	try {
-		pfb_dns_resolver_hook_write();
-	} finally {
-		unlock($lock);
-	}
+	pfb_dns_resolver_hook_write();
 }
 
 // Unbound python configuration file. issue #3770: Unbound never loads the DNSBL module (Core's pfB-DNS hosts it), and #4303 removed

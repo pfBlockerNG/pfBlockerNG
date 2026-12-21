@@ -117,22 +117,7 @@ switch ($gtype) {
 		break;
 }
 
-// issue #3945: actions and empty-row cleanup share Core's config lock, from a fresh read through the write.
-$pfb_config_lock = NULL;
 $pfb_groups_changed = FALSE;
-$pfb_first_row = $conf_type !== '' ? config_get_path("installedpackages/{$conf_type}/config/0") : NULL;
-if ($action !== '' || ($pfb_first_row !== NULL && empty($pfb_first_row))) {
-	$pfb_config_lock = pfb_dns_config_lock();
-	if ($pfb_config_lock === NULL && $action !== '') {
-		if ($action === 'del') {
-			$savemsg = 'The group was not deleted: another save of the pfSense configuration is in progress. Try again in a moment.';
-			header("Location: /pfblockerng/pfblockerng_category.php?type={$gtype}&savemsg=" . urlencode($savemsg));
-		} else {
-			print(json_encode(array('Groups: another save of the pfSense configuration is in progress, so these settings were not saved. Save again in a moment.')));
-		}
-		exit;
-	}
-}
 
 // Collect rowdata
 if ($type != 'GeoIP') {
@@ -159,24 +144,12 @@ if ($type != 'GeoIP') {
 }
 
 // Remove any empty '<config></config>' XML tags
-if ($pfb_config_lock !== NULL && isset($rowdata[0]) && empty($rowdata[0]) && isset($rowdata_path)) {
+if (isset($rowdata[0]) && empty($rowdata[0]) && isset($rowdata_path)) {
 	unset($rowdata[0]);
 	$rowdata = array_values($rowdata);
 	config_set_path($rowdata_path, $rowdata);
-	$pfb_cleanup_completed = FALSE;
-	try {
-		$pfb_written = write_config("pfBlockerNG: Removed empty rowdata", FALSE);
-		$pfb_groups_changed = !pfb_dns_config_write_failed($pfb_written);
-		$pfb_cleanup_completed = TRUE;
-	} finally {
-		if ($action === '' || !$pfb_cleanup_completed) {
-			unlock($pfb_config_lock);
-			$pfb_config_lock = NULL;
-		}
-	}
-}
-if ($action === '' && $pfb_config_lock !== NULL) {
-	unlock($pfb_config_lock);
+	$pfb_written = write_config("pfBlockerNG: Removed empty rowdata", FALSE);
+	$pfb_groups_changed = !pfb_dns_config_write_failed($pfb_written);
 }
 if ($action === '' && $pfb_groups_changed) {
 	pfb_core_settings_changed(NULL, TRUE);
@@ -186,232 +159,224 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 
 	switch ($action) {
 		case 'del':
-			try {
-				$name = pfb_filter($rowdata[$rowid]['aliasname'] ?? '', PFB_FILTER_WORD, 'Category');
-				if (empty($name) || !isset($rowdata[$rowid])) {
-					$savemsg = "Could not delete [ Type: {$type}, Name: {$name} ], not found";
-				} elseif (pfb_filter($_POST['aliasname'] ?? '', PFB_FILTER_WORD, 'Category') !== $name) {
-					// issue #3945: the row index alone can be another group by now (the one the page showed was deleted since)
-					$savemsg = 'The group was not deleted: it was changed by another save. Reload the page and try again.';
-				} elseif ($gtype == 'dnsbl' && ($pfb_in_policy = pfb_policy_dnsbl_group_refusal($name)) !== NULL) {	// issue #1621
-					$savemsg = $pfb_in_policy;
-				} else {
-					if ($gtype == 'dnsbl') {
-						pfb_policy_dnsbl_group_removed($name);
-					}
-					if (isset($rowdata_path)) {
-						unset($rowdata[$rowid]);
-						config_set_path($rowdata_path, array_values($rowdata));
-					}
-					$pfb_written = write_config("pfBlockerNG: Removed [ {$type} | {$name} ]", FALSE);
-					if (pfb_dns_config_write_failed($pfb_written)) {
-						$savemsg = 'The group was not deleted: the configuration could not be written. Try again in a moment.';
-					} else {
-						$pfb_groups_changed = TRUE;
-						pfb_mark_pending_changes();	// applies on the next Update, not on save
-						// issue #1014/#1019/#2060: close the removed alias's alias-pass ledger entries, once the removal is written.
-						pfb_sync_status_close_removed_alias($gtype, $name, $pfb['outpostdir']);
-						$savemsg = "Removed [ Type: {$type}, Name: {$name} ]";
-					}
+			$name = pfb_filter($rowdata[$rowid]['aliasname'] ?? '', PFB_FILTER_WORD, 'Category');
+			if (empty($name) || !isset($rowdata[$rowid])) {
+				$savemsg = "Could not delete [ Type: {$type}, Name: {$name} ], not found";
+			} elseif (pfb_filter($_POST['aliasname'] ?? '', PFB_FILTER_WORD, 'Category') !== $name) {
+				// issue #3945: the row index alone can be another group by now (the one the page showed was deleted since)
+				$savemsg = 'The group was not deleted: it was changed by another save. Reload the page and try again.';
+			} elseif ($gtype == 'dnsbl' && ($pfb_in_policy = pfb_policy_dnsbl_group_refusal($name)) !== NULL) {	// issue #1621
+				$savemsg = $pfb_in_policy;
+			} else {
+				if ($gtype == 'dnsbl') {
+					pfb_policy_dnsbl_group_removed($name);
 				}
-			} finally {
-				unlock($pfb_config_lock);
+				if (isset($rowdata_path)) {
+					unset($rowdata[$rowid]);
+					config_set_path($rowdata_path, array_values($rowdata));
+				}
+				$pfb_written = write_config("pfBlockerNG: Removed [ {$type} | {$name} ]", FALSE);
+				if (pfb_dns_config_write_failed($pfb_written)) {
+					$savemsg = 'The group was not deleted: the configuration could not be written. Try again in a moment.';
+				} else {
+					$pfb_groups_changed = TRUE;
+					pfb_mark_pending_changes();	// applies on the next Update, not on save
+					// issue #1014/#1019/#2060: close the removed alias's alias-pass ledger entries, once the removal is written.
+					pfb_sync_status_close_removed_alias($gtype, $name, $pfb['outpostdir']);
+					$savemsg = "Removed [ Type: {$type}, Name: {$name} ]";
+				}
 			}
 			if ($pfb_groups_changed) {
-				pfb_core_settings_changed(NULL, TRUE);	// outside the lock: a slow Core must not hold it
+				pfb_core_settings_changed(NULL, TRUE);
 			}
 			header("Location: /pfblockerng/pfblockerng_category.php?type={$gtype}&savemsg=" . urlencode($savemsg));
 			exit;
 
 		case 'update':
-			try {
-				// issue #1496: reads at 251/286/300 hit undefined on normal AJAX
-				// act=update/reorder flows with no init (the old idiom was a no-op).
-				// No isset($input_errors) consumer downstream -- safe unconditional init.
-				$input_errors = array();
-				// issue #3288: a VALIDATED bulk Save runs the upgrade facade BEFORE
-				// persisting choices. $rowdata (read at :123) is now stale for any row
-				// the facade just converted -- refresh before postdata/ids[] below.
-				if ($gtype == 'dnsbl' && pfb_dnsbl_policy_upgrade()) {
-					$rowdata = config_get_path('installedpackages/pfblockerngdnsbl/config', []);
-				}
-				if (is_array($rowdata)) {
-					// issue #3945: every posted row names its group; the rowids are indexes into $rowdata as the lock just re-read it
-					$input_errors = pfb_category_update_identity_errors($post_data ?? array(), $post_ids ?? array(), $rowdata);
+			// issue #1496: reads at 251/286/300 hit undefined on normal AJAX
+			// act=update/reorder flows with no init (the old idiom was a no-op).
+			// No isset($input_errors) consumer downstream -- safe unconditional init.
+			$input_errors = array();
+			// issue #3288: a VALIDATED bulk Save runs the upgrade facade BEFORE
+			// persisting choices. $rowdata (read at :123) is now stale for any row
+			// the facade just converted -- refresh before postdata/ids[] below.
+			if ($gtype == 'dnsbl' && pfb_dnsbl_policy_upgrade()) {
+				$rowdata = config_get_path('installedpackages/pfblockerngdnsbl/config', []);
+			}
+			if (is_array($rowdata)) {
+				// issue #3945: every posted row names its group; the rowids are indexes into $rowdata as this request read it
+				$input_errors = pfb_category_update_identity_errors($post_data ?? array(), $post_ids ?? array(), $rowdata);
 
-					$cron_values = array(	'Never',
-								'01hour',
-								'02hours',
-								'03hours',
-								'04hours',
-								'06hours',
-								'08hours',
-								'12hours',
-								'EveryDay',
-								'Weekly'
-								);
+				$cron_values = array(	'Never',
+							'01hour',
+							'02hours',
+							'03hours',
+							'04hours',
+							'06hours',
+							'08hours',
+							'12hours',
+							'EveryDay',
+							'Weekly'
+							);
 
-					$aliaslog_values = array('enabled',
-								'disabled',
-								'disabled_log',
-								'nxdomain_log',	// issue #31: NXDOMAIN logging
-								'nxdomain',	// issue #31: NXDOMAIN no logging
-								'nodata_log',	// issue #3243: NODATA logging
-								'nodata'	// issue #3243: NODATA no logging
-								);
+				$aliaslog_values = array('enabled',
+							'disabled',
+							'disabled_log',
+							'nxdomain_log',	// issue #31: NXDOMAIN logging
+							'nxdomain',	// issue #31: NXDOMAIN no logging
+							'nodata_log',	// issue #3243: NODATA logging
+							'nodata'	// issue #3243: NODATA no logging
+							);
 
-					// issue #3288: the DNSBL-only 'logging' field additionally accepts the
-					// live-inheritance 'default' token; 'aliaslog' (ipv4/ipv6) does not.
-					$logging_values = array_merge($aliaslog_values, array('default'));
+				// issue #3288: the DNSBL-only 'logging' field additionally accepts the
+				// live-inheritance 'default' token; 'aliaslog' (ipv4/ipv6) does not.
+				$logging_values = array_merge($aliaslog_values, array('default'));
 
 
-					// Parse POST and save new values
-					if (!empty($post_data) && is_array($post_data)) {
-						foreach ($post_data as $key => $value) {
-							if (strpos($key, '-') !== FALSE) {
-								$k_field = explode('-', $key);
+				// Parse POST and save new values
+				if (!empty($post_data) && is_array($post_data)) {
+					foreach ($post_data as $key => $value) {
+						if (strpos($key, '-') !== FALSE) {
+							$k_field = explode('-', $key);
 
-								if (count($k_field) != 2) {
-									$input_errors[] = "Failed too many fields: " . htmlspecialchars($key);
-								}
-
-								// Validate Variable names
-								$valid_vars = ($gtype === 'dnsbl') ? array('action', 'cron', 'logging') : array('action', 'cron', 'aliaslog');
-								$valid_vars[] = 'aliasname';	// issue #3945: names the group shown at the row; judged by pfb_category_update_identity_errors()
-								if (in_array($k_field[0], $valid_vars)) {
-									$variable = $k_field[0];
-								} else {
-									$input_errors[] = "Failed Variable: " . htmlspecialchars($k_field[0]);
-									// issue #1496: mirrors the sibling continue below (!is_string($value))
-									// -- without it, switch ($variable) runs with $variable undefined on
-									// an invalid prefix, producing a warning plus a second garbled error.
-									continue;
-								}
-
-								// Validate Rowid
-								$temp_value = pfb_filter($k_field[1], PFB_FILTER_NUM, 'Category');
-								if (!empty($temp_value) || $k_field[1] == 0) {
-									$rowid = $temp_value ?: 0;
-								} else {
-									$input_errors[] = "Failed Rowid: " . htmlspecialchars($k_field[1]);
-								}
-								if (!isset($rowdata[$rowid])) {
-									$input_errors[] = "Failed Rowid: group not found: " . htmlspecialchars($k_field[1]);
-									continue;
-								}
-								if (!is_string($value)) {
-									$input_errors[] = 'Failed Value';
-									continue;
-								}
-
-								switch ($variable) {
-									case 'action':
-										if (!pfb_group_action_valid($value, $gtype)) {
-											$input_errors[] = "Failed Action: " . htmlspecialchars($value);
-										} elseif ($gtype === 'dnsbl' && $value !== 'unbound' && ($rowdata[$rowid]['action'] ?? '') === 'unbound'
-										    && ($pfb_in_policy = pfb_policy_dnsbl_group_refusal((string) ($rowdata[$rowid]['aliasname'] ?? ''))) !== NULL) {	// issue #1621
-											$input_errors[] = htmlspecialchars($pfb_in_policy, ENT_NOQUOTES);
-										}
-										break;
-									case 'cron':
-										if (!in_array($value, $cron_values)) {
-											$input_errors[] = "Failed Cron: " . htmlspecialchars($value);
-										}
-										break;
-									case 'aliaslog':
-										if ($gtype === 'dnsbl' || !in_array($value, $aliaslog_values)) {
-											$input_errors[] = "Failed Aliaslog: " . htmlspecialchars($value);
-										}
-										break;
-									case 'logging':
-										if ($gtype !== 'dnsbl' || !in_array($value, $logging_values)) {
-											$input_errors[] = "Failed Logging: " . htmlspecialchars($value);
-										}
-										break;
-									case 'aliasname':
-										break;
-									default:
-										$input_errors[] = "Failed variable name: " . htmlspecialchars($variable);
-								}
-
-								if (!$input_errors && $variable !== 'aliasname') {
-									if ($gtype != 'geoip') {
-										$rowdata[$rowid][$variable] = pfb_filter($value, PFB_FILTER_HTML, 'Category');
-										if (isset($rowdata_path)) {
-											config_set_path("{$rowdata_path}/{$rowid}/{$variable}", $rowdata[$rowid][$variable]);
-										}
-									} else {
-										$continent = pfb_filter(strtolower(str_replace(' ', '', $rowdata[$rowid]['aliasname'])), PFB_FILTER_HTML, 'Category');
-
-										config_set_path("installedpackages/pfblockerng{$continent}/config/0/{$variable}", pfb_filter($value, PFB_FILTER_HTML, 'Category'));
-									}
-								}
+							if (count($k_field) != 2) {
+								$input_errors[] = "Failed too many fields: " . htmlspecialchars($key);
 							}
-						}
-					}
 
-					// Save new Table order format (via AJAX)
-					if (!empty($post_ids['ids']) && is_array($post_ids['ids'])) {
-						$new_rows = array();
-						$pfb_ordered_rows = array();
-						foreach ($post_ids['ids'] as $key => $value) {
-
-							$temp_value = pfb_filter($key, PFB_FILTER_NUM, 'Category');
-							if (!empty($temp_value) || $key == 0) {
-								$key = $temp_value ?: 0;
+							// Validate Variable names
+							$valid_vars = ($gtype === 'dnsbl') ? array('action', 'cron', 'logging') : array('action', 'cron', 'aliaslog');
+							$valid_vars[] = 'aliasname';	// issue #3945: names the group shown at the row; judged by pfb_category_update_identity_errors()
+							if (in_array($k_field[0], $valid_vars)) {
+								$variable = $k_field[0];
 							} else {
-								$input_errors[] = "IDS Failed " . htmlspecialchars($key);
-							}
-
-							$pfb_ids_row = pfb_category_ids_row($value);	// issue #3955: the parse the identity check reads rows with
-							if ($pfb_ids_row === NULL) {
-								$input_errors[] = "IDS Failed Rowid: " . htmlspecialchars(is_string($value) ? $value : 'not a string');
+								$input_errors[] = "Failed Variable: " . htmlspecialchars($k_field[0]);
+								// issue #1496: mirrors the sibling continue below (!is_string($value))
+								// -- without it, switch ($variable) runs with $variable undefined on
+								// an invalid prefix, producing a warning plus a second garbled error.
 								continue;
 							}
-							$rowid = $pfb_ids_row;
 
+							// Validate Rowid
+							$temp_value = pfb_filter($k_field[1], PFB_FILTER_NUM, 'Category');
+							if (!empty($temp_value) || $k_field[1] == 0) {
+								$rowid = $temp_value ?: 0;
+							} else {
+								$input_errors[] = "Failed Rowid: " . htmlspecialchars($k_field[1]);
+							}
 							if (!isset($rowdata[$rowid])) {
-								$input_errors[] = "IDS Failed Rowid: group not found: " . htmlspecialchars($value);
+								$input_errors[] = "Failed Rowid: group not found: " . htmlspecialchars($k_field[1]);
+								continue;
 							}
-							if (!$input_errors) {
-								$new_rows[$key] = $rowdata[$rowid];
-								$pfb_ordered_rows[$rowid] = TRUE;
+							if (!is_string($value)) {
+								$input_errors[] = 'Failed Value';
+								continue;
 							}
-						}
 
-						if (!$input_errors) {
-							// Core may have appended groups since this form read the order: keep the unposted rows.
-							foreach ($rowdata as $pfb_row_key => $pfb_row) {
-								if (!isset($pfb_ordered_rows[$pfb_row_key])) {
-									$new_rows[] = $pfb_row;
+							switch ($variable) {
+								case 'action':
+									if (!pfb_group_action_valid($value, $gtype)) {
+										$input_errors[] = "Failed Action: " . htmlspecialchars($value);
+									} elseif ($gtype === 'dnsbl' && $value !== 'unbound' && ($rowdata[$rowid]['action'] ?? '') === 'unbound'
+									    && ($pfb_in_policy = pfb_policy_dnsbl_group_refusal((string) ($rowdata[$rowid]['aliasname'] ?? ''))) !== NULL) {	// issue #1621
+										$input_errors[] = htmlspecialchars($pfb_in_policy, ENT_NOQUOTES);
+									}
+									break;
+								case 'cron':
+									if (!in_array($value, $cron_values)) {
+										$input_errors[] = "Failed Cron: " . htmlspecialchars($value);
+									}
+									break;
+								case 'aliaslog':
+									if ($gtype === 'dnsbl' || !in_array($value, $aliaslog_values)) {
+										$input_errors[] = "Failed Aliaslog: " . htmlspecialchars($value);
+									}
+									break;
+								case 'logging':
+									if ($gtype !== 'dnsbl' || !in_array($value, $logging_values)) {
+										$input_errors[] = "Failed Logging: " . htmlspecialchars($value);
+									}
+									break;
+								case 'aliasname':
+									break;
+								default:
+									$input_errors[] = "Failed variable name: " . htmlspecialchars($variable);
+							}
+
+							if (!$input_errors && $variable !== 'aliasname') {
+								if ($gtype != 'geoip') {
+									$rowdata[$rowid][$variable] = pfb_filter($value, PFB_FILTER_HTML, 'Category');
+									if (isset($rowdata_path)) {
+										config_set_path("{$rowdata_path}/{$rowid}/{$variable}", $rowdata[$rowid][$variable]);
+									}
+								} else {
+									$continent = pfb_filter(strtolower(str_replace(' ', '', $rowdata[$rowid]['aliasname'])), PFB_FILTER_HTML, 'Category');
+
+									config_set_path("installedpackages/pfblockerng{$continent}/config/0/{$variable}", pfb_filter($value, PFB_FILTER_HTML, 'Category'));
 								}
 							}
-							$rowdata = $new_rows;
-							if (isset($rowdata_path)) {
-								config_set_path($rowdata_path, $rowdata);
-							}
+						}
+					}
+				}
+
+				// Save new Table order format (via AJAX)
+				if (!empty($post_ids['ids']) && is_array($post_ids['ids'])) {
+					$new_rows = array();
+					$pfb_ordered_rows = array();
+					foreach ($post_ids['ids'] as $key => $value) {
+
+						$temp_value = pfb_filter($key, PFB_FILTER_NUM, 'Category');
+						if (!empty($temp_value) || $key == 0) {
+							$key = $temp_value ?: 0;
+						} else {
+							$input_errors[] = "IDS Failed " . htmlspecialchars($key);
+						}
+
+						$pfb_ids_row = pfb_category_ids_row($value);	// issue #3955: the parse the identity check reads rows with
+						if ($pfb_ids_row === NULL) {
+							$input_errors[] = "IDS Failed Rowid: " . htmlspecialchars(is_string($value) ? $value : 'not a string');
+							continue;
+						}
+						$rowid = $pfb_ids_row;
+
+						if (!isset($rowdata[$rowid])) {
+							$input_errors[] = "IDS Failed Rowid: group not found: " . htmlspecialchars($value);
+						}
+						if (!$input_errors) {
+							$new_rows[$key] = $rowdata[$rowid];
+							$pfb_ordered_rows[$rowid] = TRUE;
 						}
 					}
 
-					// Save postdata and Table re-ordering
 					if (!$input_errors) {
-						$pfb_written = write_config("pfBlockerNG: Saved page order format/settings for [ {$type} ]", FALSE);
-						if (pfb_dns_config_write_failed($pfb_written)) {
-							$input_errors[] = 'Groups: the configuration could not be written, so these settings were not saved. Save again in a moment.';
-						} else {
-							$pfb_groups_changed = TRUE;
-							pfb_mark_pending_changes();	// applies on the next Update, not on save
+						// Core may have appended groups since this form read the order: keep the unposted rows.
+						foreach ($rowdata as $pfb_row_key => $pfb_row) {
+							if (!isset($pfb_ordered_rows[$pfb_row_key])) {
+								$new_rows[] = $pfb_row;
+							}
+						}
+						$rowdata = $new_rows;
+						if (isset($rowdata_path)) {
+							config_set_path($rowdata_path, $rowdata);
 						}
 					}
-					if ($input_errors) {
-						print(json_encode($input_errors));
+				}
+
+				// Save postdata and Table re-ordering
+				if (!$input_errors) {
+					$pfb_written = write_config("pfBlockerNG: Saved page order format/settings for [ {$type} ]", FALSE);
+					if (pfb_dns_config_write_failed($pfb_written)) {
+						$input_errors[] = 'Groups: the configuration could not be written, so these settings were not saved. Save again in a moment.';
+					} else {
+						$pfb_groups_changed = TRUE;
+						pfb_mark_pending_changes();	// applies on the next Update, not on save
 					}
 				}
-			} finally {
-				unlock($pfb_config_lock);
+				if ($input_errors) {
+					print(json_encode($input_errors));
+				}
 			}
 			if ($pfb_groups_changed) {
-				pfb_core_settings_changed(NULL, TRUE);	// outside the lock: a slow Core must not hold it
+				pfb_core_settings_changed(NULL, TRUE);
 			}
 	}
 	exit;
