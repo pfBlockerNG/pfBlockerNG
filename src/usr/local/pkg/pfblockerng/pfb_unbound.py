@@ -3970,6 +3970,7 @@ _MMDB_MARKER = b"\xab\xcd\xefMaxMind.com"
 _MMDB_META_TAIL = 128 * 1024
 _MMDB_POINTER, _MMDB_STRING, _MMDB_MAP, _MMDB_ARRAY, _MMDB_BOOLEAN = 1, 2, 7, 11, 14
 _MMDB_UINTS = (5, 6, 9)  # uint16, uint32, uint64: the metadata counts
+_MMDB_META_KEYS = (b"binary_format_major_version", b"node_count", b"record_size", b"ip_version")
 _MMDB_PAYLOAD = frozenset((2, 3, 4, 5, 6, 8, 9, 10, 15))  # types whose size is a byte count
 
 
@@ -3985,7 +3986,7 @@ class _CountryDB:
         meta: dict[bytes, int] = {}
         budget = [_GEOIP_FIELDS_MAX]
         for name, at in self._map(self._data, budget):
-            if name in (b"node_count", b"record_size", b"ip_version") and name not in meta:
+            if name in _MMDB_META_KEYS and name not in meta:
                 kind, size, start, _ = self._resolve(at, budget)
                 if kind not in _MMDB_UINTS or size > 8:
                     raise ValueError("MaxMind DB metadata {} is not a count".format(name.decode()))
@@ -3993,6 +3994,8 @@ class _CountryDB:
         self._nodes = meta.get(b"node_count", 0)
         self._record_size = meta.get(b"record_size", 0)
         self._ip_version = meta.get(b"ip_version", 0)
+        if meta.get(b"binary_format_major_version") != 2:
+            raise ValueError("unsupported MaxMind DB format version")
         if self._nodes < 1 or self._record_size not in (24, 28, 32) or self._ip_version not in (4, 6):
             raise ValueError("unsupported MaxMind DB metadata")
         self._node_bytes = self._record_size // 4
