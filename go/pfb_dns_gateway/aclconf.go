@@ -13,8 +13,6 @@ import (
 	"slices"
 	"strings"
 	"syscall"
-
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -38,7 +36,7 @@ type aclGlob struct {
 	failed  bool
 }
 
-// aclDir is a `directory:` the walk resolved, and whether Unbound could change into it.
+// aclDir is a `directory:` the walk resolved, and whether it was a directory Unbound changed into.
 type aclDir struct {
 	path    string
 	entered bool
@@ -59,7 +57,7 @@ func (d aclDeps) changed() bool {
 		}
 	}
 	for _, dir := range d.dirs {
-		if canEnter(dir.path) != dir.entered {
+		if isDir(dir.path) != dir.entered {
 			return true
 		}
 	}
@@ -158,14 +156,16 @@ func (w *confWalker) line(from string, depth int, raw []byte) error {
 }
 
 // chdir follows a `directory:` as Unbound does when it reads one: it changes into it at once, a relative one taken from
-// where it stands, and stays where it was when the value is empty or its chdir would fail (Unbound only logs that).
+// where it stands, and stays where it was when the value is empty or names no directory (Unbound only logs that). Its
+// start reads the config as root, which may change into any directory, so the mode is not checked: a later refresh, run
+// as Unbound's user, then stands where the start did.
 func (w *confWalker) chdir(from, directive string) error {
 	value, err := directiveValue(from, directive, `"'`)
 	if err != nil || value == "" {
 		return err
 	}
 	dir := w.resolve(value)
-	ok := canEnter(dir)
+	ok := isDir(dir)
 	w.deps.dirs = append(w.deps.dirs, aclDir{path: dir, entered: ok})
 	if ok {
 		w.dir = dir
@@ -207,10 +207,10 @@ func directiveValue(from, directive, quotes string) (string, error) {
 // globMeta escapes the characters filepath.Match reads as a pattern.
 var globMeta = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
 
-// canEnter reports whether path is a directory this process may change into.
-func canEnter(path string) bool {
+// isDir reports whether path is a directory.
+func isDir(path string) bool {
 	fi, err := os.Stat(path)
-	return err == nil && fi.IsDir() && unix.Access(path, unix.X_OK) == nil
+	return err == nil && fi.IsDir()
 }
 
 // include follows one directive: a quoted or unquoted path (an unquoted one ends at a space, tab or CR, as in Unbound's

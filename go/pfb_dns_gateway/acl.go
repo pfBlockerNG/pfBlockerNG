@@ -75,7 +75,8 @@ func NewACL(path string, logf func(format string, args ...any)) *ACL {
 }
 
 // Refresh reloads when any file, glob or `directory:` the rules came from changed (mtime, size, inode, mode, matches,
-// whether a glob could be listed or a directory entered) and reports whether it read them or put new rows in force.
+// whether a glob could be listed or a `directory:` names a directory) and reports whether it read them or put new rows
+// in force.
 // After the first good load, rows read after a change are staged and serve only once the next Refresh finds every file
 // and glob unchanged, so a file pfSense is rewriting in place is not served cut (#5182;
 // docs/misc/dns-gateway-transports.md). onServed runs, with no lock of the ACL held, after every reload that does not
