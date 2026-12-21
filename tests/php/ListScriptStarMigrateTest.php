@@ -135,6 +135,30 @@ final class ListScriptStarMigrateTest extends TestCase
 		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE, 'the lock is released');
 	}
 
+	/** @return array<string, array{string, mixed}> */
+	public static function rewritesThatFail(): array
+	{
+		return ['the config lock is busy' => ['pfb_test_try_lock_fail', TRUE], 'config.xml cannot be written' => ['pfb_test_write_config_result', FALSE]];
+	}
+
+	/**
+	 * WHEN the lists cannot be rewritten THEN the shipped files stay: the import sends them to Core, so a list that still names one
+	 * runs it, and is not left on a script that exists nowhere.
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('rewritesThatFail')]
+	public function testTheShellFilesStayWhenTheListsCannotBeRewritten(string $fault, mixed $value): void
+	{
+		config_set_path(self::V4, [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
+		file_put_contents("{$this->dir}/list_scripts/ip_pre_AWS_EU.sh", "#!/bin/sh\n");
+		$GLOBALS[$fault] = $value;
+		try {
+			$this->retire();
+		} finally {
+			unset($GLOBALS[$fault]);
+		}
+		$this->assertFileExists("{$this->dir}/list_scripts/ip_pre_AWS_EU.sh");
+	}
+
 	// Only an install or upgrade runs the step, and before the import, so the import never sends a shipped file to Core and
 	// the install's Update already names the .star scripts.
 	public function testOnlyAnInstallRunsTheStepAndBeforeTheImport(): void

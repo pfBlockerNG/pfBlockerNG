@@ -248,9 +248,9 @@ final class PackageResyncUpdateStartTest extends TestCase
 	 * Issue #5060: every boot of the firewall.
 	 *   Given pfSense's package start, which runs the resync after it has cleared platform_booting() and while its boot script
 	 *   still runs, with Core not started yet or (pfB-DNS on) already serving,
-	 *   When a list still names a shell pre-script, so that the resync has something to ask Core,
-	 *   Then Core is asked for that once, with no wait (issue #5051: a wait holds the boot open), but for no Update: the boot
-	 *   branch runs, and nothing is marked pending, since nobody changed anything.
+	 *   When a list still names a retired shipped shell pre-script,
+	 *   Then Core is asked nothing and the list keeps that name (issue #5173: only an install changes it), and no Update starts:
+	 *   the boot branch runs, and nothing is marked pending, since nobody changed anything.
 	 *
 	 * @return array<string, array{array{status: int, body: ?array, error: ?string}}>
 	 */

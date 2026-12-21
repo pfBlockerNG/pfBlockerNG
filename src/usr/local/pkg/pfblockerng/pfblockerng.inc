@@ -13565,15 +13565,18 @@ function pfb_list_scripts_star_migrate(array $sections): ?array {
 	return $changed ? $sections : NULL;
 }
 
-// Issue #5173: at an install or upgrade, the retired shipped scripts are package files like any other, edited or not: this removes
-// the copies 4.0 left in $dirs, before the import would send them to Core, and sets the stored lists that name one to the .star
-// script the package installs (pfb_list_scripts_star_migrate()). It asks Core nothing. Only a section that changed is written back.
+// Issue #5173: at an install or upgrade, the retired shipped scripts are package files like any other, edited or not: this sets the
+// stored lists that name one to the .star script the package installs (pfb_list_scripts_star_migrate()), then removes the copies 4.0
+// left in $dirs, before the import would send them to Core. It asks Core nothing. Only a section that changed is written back; lists
+// it could not rewrite keep the files, which the import then sends to Core.
 function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_IMPORT_DIRS): void {
-	foreach ($dirs as $dir) {
-		foreach (PFB_LIST_SCRIPTS_RETIRED_AWS as $region) {
-			@unlink("{$dir}/ip_pre_AWS_{$region}.sh");
+	$remove = static function () use ($dirs): void {
+		foreach ($dirs as $dir) {
+			foreach (PFB_LIST_SCRIPTS_RETIRED_AWS as $region) {
+				@unlink("{$dir}/ip_pre_AWS_{$region}.sh");
+			}
 		}
-	}
+	};
 	$read = static function (): array {
 		$sections = [];
 		foreach (['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config',
@@ -13584,10 +13587,11 @@ function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_IMPORT_DIRS)
 	};
 	// Nothing to move in this process's copy: no wait on the lock
 	if (pfb_list_scripts_star_migrate($read()) === NULL) {
+		$remove();
 		return;
 	}
 	// #3945: read afresh under the lock the package's other config writers hold, so no save that landed meanwhile is lost;
-	// a lock held elsewhere leaves the rewrite to the next install
+	// a lock held elsewhere leaves the lists and the files as they are
 	$lock = pfb_dns_config_lock();
 	if ($lock === NULL) {
 		return;
@@ -13596,6 +13600,7 @@ function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_IMPORT_DIRS)
 		$sections = $read();
 		$migrated = pfb_list_scripts_star_migrate($sections);
 		if ($migrated === NULL) {
+			$remove();
 			return;
 		}
 		foreach ($migrated as $path => $rows) {
@@ -13603,7 +13608,9 @@ function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_IMPORT_DIRS)
 				config_set_path($path, $rows);
 			}
 		}
-		write_config('pfBlockerNG: pointed lists at the Starlark pre-scripts that replaced their shell scripts (issue #4365)');
+		if (!pfb_dns_config_write_failed(write_config('pfBlockerNG: pointed lists at the Starlark pre-scripts that replaced their shell scripts (issue #4365)'))) {
+			$remove();
+		}
 	} finally {
 		unlock($lock);
 	}
