@@ -14890,14 +14890,19 @@ function pfb_ip_dedup_family_member(bool $dup_on, array $list): bool {
  * when its previous set is unknown or its apply entry is open). A family is complete when every add was taken and no
  * family table outside this pass has an open apply entry. A complete family is loaded as usual. In any other family no
  * table drops an entry: each keeps its previous entries beside its new ones, and the alias file of each table that took
- * its add is rewritten to what the table holds, so a filter reload loads the same set and the next pass loads it again.
+ * its add is rewritten to what the table holds (its previous set beside its new one when the table cannot be read), so a
+ * filter reload loads the same set and the next pass loads it again. An add file that cannot be written whole refuses
+ * the add and opens the table's apply entry.
  *
  * @param list<string>                $aliases   Aliases to load this pass.
  * @param array<string, string>       $families  Alias => family ('_v4'/'_v6') of every Deny alias De-Duplication covers.
  * @param array<string, list<string>> $prev_sets Alias => the set its table held before this pass ([] or absent = unknown).
  * @return array<string, true> The aliases whose load is held back this pass.
  */
-function pfb_ip_dedup_family_hold(string $pfctl_bin, string $aliasdir, string $dbdir, array $aliases, array $families, array $prev_sets): array {
+function pfb_ip_dedup_family_hold(string $pfctl_bin, string $aliasdir, string $dbdir, array $aliases, array $families, array $prev_sets,
+    ?callable $tempnam = NULL, ?callable $write = NULL): array {
+	$tempnam ??= 'tempnam';
+	$write   ??= static fn (string $path, string $data): int|false => @file_put_contents($path, $data);
 	$open = array();
 	foreach (pfb_sync_status_list_open($dbdir, 'ip') as $entry) {
 		if ($entry['stage'] === 'apply') {
@@ -14927,9 +14932,11 @@ function pfb_ip_dedup_family_hold(string $pfctl_bin, string $aliasdir, string $d
 			if ($add === array()) {
 				continue;
 			}
-			$tmp = tempnam(sys_get_temp_dir(), 'pfb_add_');
-			if ($tmp === FALSE || @file_put_contents($tmp, implode("\n", $add) . "\n") === FALSE) {
+			$entries = implode("\n", $add) . "\n";
+			$tmp     = $tempnam(sys_get_temp_dir(), 'pfb_add_');
+			if ($tmp === FALSE || $write($tmp, $entries) !== strlen($entries)) {
 				$refused[$alias] = TRUE;
+				pfb_sync_status_open('ip', $alias, 'apply', 'could not write the add file: the table is short of its alias file', $dbdir);
 			} else {
 				$done = pfb_pfctl_table_op($alias, 'add', '-f ' . escapeshellarg($tmp), $pfctl_bin);
 				if (pfb_pfctl_op_failed('add', $done['rc'], implode(' ', $done['out']))) {
@@ -14952,8 +14959,10 @@ function pfb_ip_dedup_family_hold(string $pfctl_bin, string $aliasdir, string $d
 			$shown = array();
 			$rc = 0;
 			exec("{$pfctl_bin} -t " . escapeshellarg($alias) . ' -T show 2>/dev/null', $shown, $rc);
-			if ($rc === 0) {
-				pfb_write_canonical_alias("{$aliasdir}/{$alias}.txt", pfb_canonical_alias_set(implode("\n", array_map('trim', $shown))));
+			$kept = $rc === 0 ? array_map('trim', $shown)
+			    : array_merge(pfb_canonical_alias_set(@file_get_contents("{$aliasdir}/{$alias}.txt") ?: ''), $prev_sets[$alias] ?? array());
+			if (!pfb_write_canonical_alias("{$aliasdir}/{$alias}.txt", pfb_canonical_alias_set(implode("\n", $kept)))) {
+				pfb_logger(" De-Duplication [ {$family} ]: could not write {$aliasdir}/{$alias}.txt; a filter reload may load it without its previous entries\n", 2);
 			}
 		}
 		pfb_logger(" De-Duplication [ {$family} ]: " . implode(', ', array_merge(array_keys($refused), $short))

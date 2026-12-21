@@ -1244,6 +1244,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$new_aliases_list	= array();		// An array of alias names
 	$pfb_alias_lists	= array();		// An array of aliases whose lists were updated during this pass. ('Reputation' disabled)
 	$pfb_alias_lists_all	= array();		// An array of all active aliases. ('Reputation' enabled)
+	$pfb_dedup_families	= array();		// Alias => family of every Deny alias De-Duplication covers (pfb_ip_dedup_family_hold()).
 	$pfb_alias_members_now	= array();		// IP alias => its member list this pass (recorded once the tables are applied).
 	$pfb_alias_members_held	= array();		// IP aliases left as they are this pass: they keep their recorded member list.
 	$pfb_alias_member_files_now	= array();	// IP alias => its members that have a member file this pass.
@@ -3967,6 +3968,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// Define firewall rule settings
 							pfb_firewall_rule($continent_config['action'], $cc_alias, $vtype, $continent_config['aliaslog'],
 							    ...pfb_list_rule_args($pfbarr));
+							if (pfb_ip_dedup_family_member($pfb['dup'] === PfbToggle::On, $continent_config)) {
+								$pfb_dedup_families[$cc_alias] = $vtype;
+							}
 						}
 						else {
 							// unlink Continent list
@@ -4744,8 +4748,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// mirror BEFORE this pass wrote the new one).  Captured in the write loop (below) so the
 	// no-rule-change reload site can compute add/del deltas without a second file read.
 	$pfb_alias_prev_sets = array();
-	// Alias => family of every Deny alias De-Duplication covers (pfb_ip_dedup_family_hold()).
-	$pfb_dedup_families = array();
 
 	// ADR-40: hoist cross-list scope and feed-changed alias selection here — both
 	// inputs ($pfb['dup'], $pfb['drep'], $pfb['prep'], $pfb_feed_changed,
@@ -5340,7 +5342,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			$pfb_table_keep_aliases = pfb_rule_change_keep_aliases($new_aliases_list);
 			$final_alias        = empty($pfb_alias_lists)
 				? []
-				: array_values(array_intersect(array_unique($pfb_alias_lists), $pfb_active_aliases, $pfb_tables));
+				: array_values(array_intersect(array_unique($pfb_alias_lists), $pfb_active_aliases));
 			$pfb_dedup_held     = pfb_ip_dedup_family_hold($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $final_alias,
 			    $pfb_dedup_families, $pfb_alias_prev_sets);
 			foreach ($pfb_tables as $pfb_table) {
