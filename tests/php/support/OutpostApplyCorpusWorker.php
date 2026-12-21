@@ -30,7 +30,7 @@ declare(strict_types=1);
  *
  * Scenario: `steps`, each a pass. Before a pass, `config` (config path => value; `custom` values of an IP list are
  * written as lines and base64-encoded here), `files` (path under the work directory, or under {aliasdir} => lines, NULL
- * removes), `kernel` (table => lines, NULL removes), `sysctl` (name => value) and `sysctlFail` (TRUE: a sysctl cannot be set), `pfctlFail` (list of "<table>.<verb>", "vvsTables" or "limit"), `pending` (TRUE: a GUI
+ * removes), `kernel` (table => lines, NULL removes), `sysctl` (name => value) and `sysctlFail` (TRUE: a sysctl cannot be set), `pfEntries` (pf's own table entries limit), `rulesDebug` (the lines of pfSense's rules.debug; none: no file), `pfctlFail` (list of "<table>.<verb>", "vvsTables" or "limit"), `pending` (TRUE: a GUI
  * change is marked pending before the pass), `openRecord` (TRUE: a received policy's apply record is open),
  * `received` (TRUE: the node accepted the legacy payload it now holds, so the pass starts suppressed), `reload` ("ok"
  * or "missing"), `dispatchHeld` (TRUE:
@@ -618,6 +618,11 @@ foreach ($sc['steps'] as $step) {
 	}
 	$GLOBALS['pfb_test_sysctl'] = $step['sysctl'] ?? [];
 	$GLOBALS['pfb_test_sysctl_fail'] = !empty($step['sysctlFail']);
+	$GLOBALS['pfb_test_table_entries_limit'] = $step['pfEntries'] ?? '';
+	@unlink("{$GLOBALS['g']['tmp_path']}/rules.debug");
+	if (isset($step['rulesDebug'])) {
+		file_put_contents("{$GLOBALS['g']['tmp_path']}/rules.debug", implode("\n", $step['rulesDebug']) . "\n");
+	}
 	array_map('unlink', glob("{$work}/pfctl-fail/*") ?: []);
 	foreach ($step['pfctlFail'] ?? [] as $name) {
 		touch("{$work}/pfctl-fail/{$name}");
@@ -719,7 +724,7 @@ foreach ($sc['steps'] as $step) {
 		}, config_get_path('filter/rule', [])),
 		'nat'          => config_get_path('nat/rule', []),
 		// issue #5290: the table entries limit in config.xml, the number pfBlockerNG recorded as its own, and pf's largest request
-		'tableLimit'   => [config_get_path('system/maximumtableentries'), config_get_path('installedpackages/pfblockerng/config/0/pfb_table_limit'),
+		'tableLimit'   => [config_get_path('system/maximumtableentries'), config_get_path('installedpackages/pfblockerngapply/config/0/pfb_table_limit'),
 			$GLOBALS['pfb_test_sysctl']['net.pf.request_maxcount'] ?? NULL],
 		'writeConfig'  => $GLOBALS['pfb_test_write_config_calls'],
 		'services'     => $GLOBALS['pfb_test_service_calls'],

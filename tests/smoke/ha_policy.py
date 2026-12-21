@@ -286,7 +286,7 @@ UNSEEDED_LOCAL_KEYS = {
         for leaf in ("dot_port6", "doh_port6", "doq_port6")
     },
     f"{GEN}/pfb_dns_listen_interface": "must be the interface of this node's resolver VIP: a seeded foreign interface fails validation",
-    f"{GEN}/pfb_table_limit": "the apply's own record of the table entries limit it set; it means something only beside this node's limit",
+    f"{PKGS}/pfblockerngapply/config/0/pfb_table_limit": "the apply's own record of the table entries limit it set; it means something only beside this node's limit",
     f"{GEN}/pfb_dns_listen_added": "the apply pass's own record of addresses it inserted; a seeded value would make a later disable remove a server the pass did not add",
     **{
         f"{CROWDSEC}/{leaf}": "the CrowdSec bouncer stays off in this harness, so its node-local settings change nothing; "

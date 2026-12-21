@@ -2248,9 +2248,11 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    every table of the main ruleset counts, pfSense's and CrowdSec's too, a configured alias of the request with the
    request's entries, and a table the request removes not at all. A filter reload holds its tables twice, so a need of more
    than half of the limit raises it to three times the need (`pfb_table_limit_plan()`), up to the entries that fit in 40 %
-   of the memory (at least 2,000,000), and files a notice. Only an empty setting, `400000`, `2000000` and the number in
-   `gen/pfb_table_limit`, which pfBlockerNG set itself, are changed, never downwards. pf gets the limit first and on its
-   own, then `net.pf.request_maxcount`, then config.xml; when pf refuses, nothing else changes. A second notice stands
+   of the memory (at least 2,000,000), and files a notice, of which only the newest stands. Only an
+   empty setting, `400000`, `2000000` and the number in `apply/pfb_table_limit`, which pfBlockerNG set itself, are changed,
+   never downwards; that section travels in no scope of the HA sync. pf gets the limit first and on its own, then `net.pf.request_maxcount`, then config.xml; when pf refuses,
+   nothing else changes. The load carries the `set keepcounters`, `set skip` and `set syncookies` lines of pfSense's
+   `rules.debug`: `pfctl` resets what a load of options does not name of these, also with `-m`. A second notice stands
    while the need is more than half of the limit or of that ceiling, and is critical for the ceiling. A listing that
    fails changes nothing.
    A resource whose alias is not expected, whose action or direction disagrees with config.xml (decision 2), or

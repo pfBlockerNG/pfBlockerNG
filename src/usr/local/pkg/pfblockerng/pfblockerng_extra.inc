@@ -924,6 +924,8 @@ const PFB_SECTIONS = [
 	'crowdsec' => 'installedpackages/pfblockerngcrowdsec/config/0',
 	// issue #4983: the credential sets feeds name, a list of sets; each HA node keeps its own, so no scope of the sync lists the section
 	'credentials' => 'installedpackages/pfblockerngcredentials/config',
+	// issue #5290: what an apply records about this node; no scope of the sync lists the section, so no peer's record replaces it
+	'apply' => 'installedpackages/pfblockerngapply/config/0',
 ];
 
 const PFB_DNS_SHARED_FIELDS = [
@@ -1294,16 +1296,6 @@ function pfb_cfg_registry(): array
 			'write_adapter' => NULL,
 			'sync'          => 'local',
 			'no_grandfather' => 'ADR-40 companion; delta mode is new in 4.0, grandfathered installs run \'replace\' where batch is inert',
-		],
-
-		// issue #5290: the table entries limit pfBlockerNG set itself (integer as string), '' = none. A setting that differs from it is
-		// the administrator's. In config.xml, so that a backup carries it with the limit.
-		'gen/pfb_table_limit' => [
-			'default'       => '',
-			'read_adapter'  => NULL,
-			'write_adapter' => NULL,
-			'sync'          => 'local',
-			'no_grandfather' => 'new #5290 record; \'\' = pfBlockerNG set no limit but its default of 2000000, which it knows without it',
 		],
 
 		// ADR-43: optional apply-on-change maintenance window ("HH:MM-HH:MM", local time).
@@ -2335,6 +2327,16 @@ function pfb_cfg_registry(): array
 			'write_adapter' => 'pfb_cfg_toggle_write',
 			'sync'          => 'local',
 			'no_grandfather' => '#2123 relocated pfblockerng_alerts.php:41\'s own ON default into the registry; absent still reads On and a stored \'\' still reads Off',
+		],
+
+		// issue #5290: the table entries limit pfBlockerNG set itself (integer as string), '' = none. A setting that differs from it is
+		// the administrator's. In config.xml, so that a backup carries it with the limit.
+		'apply/pfb_table_limit' => [
+			'default'       => '',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new #5290 record; \'\' = pfBlockerNG set no limit but its default of 2000000, which it knows without it',
 		],
 
 		// -------------------------------------------------------------------
@@ -6870,51 +6872,61 @@ function pfb_table_limit_plan(int $setting, int $own, int $needed, int $physmem)
 /**
  * Raise the table entries limit where pfb_table_limit_plan() says so, before an apply loads its tables, and raise or close the notices
  * about it. Returns the limit in force. pf comes first and on its own, as tables are loaded before a filter reload, or without one;
- * when it refuses, nothing else changes and the next apply tries again. The shortage notice (issue #5240) stands while the tables
- * need more than half of the limit or the ceiling, the lower one, and keeps its numbers until one of the two changes. A listing
- * that fails changes nothing.
+ * when it refuses, nothing else changes and the next apply tries again. A raise that the tables needed is said once, and only the
+ * newest stands. The shortage notice (issue #5240) stands while the tables need more than half of the limit or the ceiling, the lower
+ * one, and keeps its numbers until one of the two changes. A listing that fails changes nothing.
  *
  * @param array<string, int> $wanted the entries of the tables this apply brings to a set, alias => entries
  * @param array<string, mixed> $gone the tables it removes, by alias
  */
 function pfb_table_limit_apply(array $wanted, array $gone): int
 {
-	global $pfb;
+	global $g, $pfb;
 	$setting = (int) config_get_path('system/maximumtableentries');
-	$old = $setting ?: PFB_TABLE_LIMIT_DEFAULT;
+	$old = $setting ?: ((int) pfsense_current_table_entries_size() ?: PFB_TABLE_LIMIT_DEFAULT);	// no setting: pf has its own default
 	$tables = pfb_pfctl_tables_parse(pfb_pfctl_tables_raw('', $rc));	// every table, pfSense's and CrowdSec's too: they share the limit
 	if ($rc !== 0) {
 		return $old;
 	}
 	$needed = array_sum(array_replace(array_map(static fn (array $table): int => $table['addresses'], array_diff_key($tables, $gone)), $wanted));
-	['limit' => $limit, 'ceiling' => $ceiling] = pfb_table_limit_plan($setting, (int) PfbConfig::read('gen/pfb_table_limit'), $needed,
+	['limit' => $limit, 'ceiling' => $ceiling] = pfb_table_limit_plan($setting, (int) PfbConfig::read('apply/pfb_table_limit'), $needed,
 		(int) get_single_sysctl('hw.physmem'));
 	$url = '/system_advanced_firewall.php';
+	$refused = '';
 	if ($limit !== $setting) {
-		// every load of options sets keepcounters anew, and pfSense's rules always have it on
-		exec("printf 'set keepcounters\\nset limit table-entries %d\\n' {$limit} | " . escapeshellarg($pfb['pfctl']) . ' -m -O -f - 2>&1', $out, $rc);
+		// even with -m, pfctl resets keepcounters, the syncookies and, from FreeBSD 15 on, `set skip` when the text it loads does not name them
+		exec("{ grep -E '^set (keepcounters|skip|syncookies)' " . escapeshellarg("{$g['tmp_path']}/rules.debug") .
+			" 2>/dev/null; echo 'set limit table-entries {$limit}'; } | " . escapeshellarg($pfb['pfctl']) . ' -m -O -f - 2>&1', $out, $rc);
 		if ($rc !== 0) {
 			pfb_logger("\npf refused the table entries limit {$limit}: " . implode(' ', $out) . "\n", 2);
 			$limit = $old;
+			$refused = " pf refused when pfBlockerNG raised it itself; pfBlockerNG's log has the reason.";
 		} else {
 			// pf refuses one request with more entries than this; pfSense sets it from config.xml at boot
 			if ((int) get_single_sysctl('net.pf.request_maxcount') < $limit && !set_single_sysctl('net.pf.request_maxcount', (string) $limit)) {
 				pfb_logger("\nnet.pf.request_maxcount could not be set to {$limit}\n", 2);
 			}
 			config_set_path('system/maximumtableentries', (string) $limit);
-			PfbConfig::writeSystem('gen/pfb_table_limit', (string) $limit);
-			write_config('pfBlockerNG: save max Firewall table entries limit', FALSE);
-			pfb_logger("\n Firewall Maximum Table Entries is now {$limit}\n", 1);
-			if ($limit > PFB_TABLE_LIMIT_DEFAULT) {
-				pfb_dns_proxy_notify('pfBlockerNG table entries limit raised', "pfBlockerNG raised Firewall Maximum Table Entries from {$old} to {$limit}. " .
-					"The firewall's tables need {$needed} entries, and a filter reload needs room for every table twice.", $url);
+			PfbConfig::writeSystem('apply/pfb_table_limit', (string) $limit);
+			if (in_array(write_config('pfBlockerNG: save max Firewall table entries limit', FALSE), [FALSE, -1], TRUE)) {
+				pfb_logger("\npf's table entries limit is now {$limit}, but config.xml could not be saved: a filter reload can set the old one again\n", 2);
+			} else {
+				pfb_logger("\n Firewall Maximum Table Entries is now {$limit}\n", 1);
+				if ($needed > $old / 2) {
+					$id = 'pfBlockerNG table entries limit raised';
+					pfb_core_dns_notice('', $id);	// closes the one of an earlier raise
+					pfb_dns_proxy_notify($id, "pfBlockerNG raised Firewall Maximum Table Entries from {$old} to {$limit}. " .
+						"The firewall's tables need {$needed} entries, and a filter reload needs room for every table twice.", $url);
+				}
 			}
 		}
 	}
 
 	$near = $needed > min($limit, $ceiling) / 2;
 	$critical = $needed > $ceiling / 2;
-	$numbers = $critical ? "The limit is {$limit}, and the memory has room for {$ceiling}." : "and the limit is {$limit}.";
+	$numbers = "and the limit is {$limit}. " . ($critical ? "pfBlockerNG plans for at most {$ceiling} entries on this firewall. " : '') .
+		'A filter reload needs room for every table twice, so it can fail' . ($critical ? ', and' : ' when');
+	$raise = 'Raise Firewall Maximum Table Entries in System > Advanced > Firewall & NAT to ' . min($needed * 3, $ceiling);
 	$id = 'pfBlockerNG table entries limit';
 	foreach (get_notices() ?: [] as $key => $row) {
 		if (($row['id'] ?? NULL) === $id) {
@@ -6925,13 +6937,11 @@ function pfb_table_limit_apply(array $wanted, array $gone): int
 		}
 	}
 	if ($critical) {
-		pfb_dns_proxy_notify($id, "Critical: the firewall's tables need {$needed} entries. {$numbers} " .
-			'A filter reload needs room for every table twice, so it can fail, and a table that does not fit keeps its last entries. ' .
-			'Use fewer or smaller lists, or add memory.', $url);
+		pfb_dns_proxy_notify($id, "Critical: the firewall's tables need {$needed} entries, {$numbers} a table that does not fit keeps its last entries. " .
+			($limit < $ceiling ? "{$raise}, and use fewer or smaller lists or add memory." : 'Use fewer or smaller lists, or add memory.') . $refused, $url);
 	} elseif ($near) {
-		pfb_dns_proxy_notify($id, "The firewall's tables need {$needed} entries, {$numbers} " .
-			'A filter reload needs room for every table twice, so it can fail when the tables need more than half of the limit. ' .
-			'Raise Firewall Maximum Table Entries in System > Advanced > Firewall & NAT to ' . min($needed * 3, $ceiling) . ' or more, or use fewer or smaller lists.', $url);
+		pfb_dns_proxy_notify($id, "The firewall's tables need {$needed} entries, {$numbers} the tables need more than half of the limit. " .
+			"{$raise} or more, or use fewer or smaller lists.{$refused}", $url);
 	}
 	return $limit;
 }

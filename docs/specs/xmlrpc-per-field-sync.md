@@ -179,13 +179,14 @@ The checkbox becomes a select stored as the registered field `sync/syncscope`
 
 | Section | Local keys |
 | --- | --- |
-| `gen` | `settings_family`, every `log_max_*` and `log_max_days_*`, `pfb_log_trim_margin_pct`, `pfb_reentry_timeout`, `pfb_software_check`, `pfb_alias_delta_mode`, `pfb_alias_delta_batch`, `pfb_table_limit`, `pfb_syntax_highlight`, `log_syslog`, `pfb_metrics_export` |
+| `gen` | `settings_family`, every `log_max_*` and `log_max_days_*`, `pfb_log_trim_margin_pct`, `pfb_reentry_timeout`, `pfb_software_check`, `pfb_alias_delta_mode`, `pfb_alias_delta_batch`, `pfb_syntax_highlight`, `log_syslog`, `pfb_metrics_export` |
 | `ip` | `enable_rdns`, `maxmind_locale`, `asn_reporting`, `inbound_interface`, `outbound_interface`, `maxmind_account`, `maxmind_key`, `asn_token` |
 | `dnsbl` | `pfb_cache`, `pfb_cache_flush`, `pfb_py_reply`, `pfb_control`, `pfb_control_legacy`, `pfb_py_cache_max`, `dnsbl_redir_int`, `dnsbl_dot_block_int`, `agateway_in`, `agateway_out`, `top1m_token` |
 | `rep`, `ss` | none |
 | `global` | every key except `feed_*`: `alertrefresh`, every `widget-*` |
 | `pfblockerngblacklist` | `item/*/username`, `item/*/password` (the `item` list is matched by its `xml` leaf) |
 | `sync` | `syncscope` (the section is never sent) |
+| `apply` | `pfb_table_limit` (issue #5290; the section is never sent, in any scope) |
 | `dns` | `pfb_dns_dnsbl_migrated`, `pfb_dns_interface`, `pfb_dns_dot`, `pfb_dns_dot_port`, `pfb_dns_dot_interface`, `pfb_dns_sslcertref`, `pfb_dns_doh`, `pfb_dns_doh_port`, `pfb_dns_doh_interface`, `pfb_dns_doh_trusted`, `pfb_dns_doq`, `pfb_dns_doq_port`, `pfb_dns_doq_interface`, `pfb_dns_ddr`, `pfb_dns_name`, `pfb_dns_ddr_doh_443_interfaces` (issues #3515, #3513, #3538, #3583, #3694 and #3770, pfB-DNS; the section is not one of the 19 and is a settings section of `pfb_sync_policy_sections()`: only its enable `pfb_dns` is policy, #3770) |
 
 - Credentials are local. The MaxMind account and key (`maxmind_account`, `maxmind_key`), the IPinfo

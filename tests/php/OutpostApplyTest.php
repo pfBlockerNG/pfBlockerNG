@@ -1467,7 +1467,7 @@ final class OutpostApplyTest extends TestCase
 	private static function needing(int $needed, string $setting, ?string $own = NULL, array $more = []): array
 	{
 		return array_replace_recursive(self::at([self::ABUSE => ['2', self::OLD]]), [
-			'config' => ['system/maximumtableentries' => $setting, 'installedpackages/pfblockerng/config/0/pfb_table_limit' => $own],
+			'config' => ['system/maximumtableentries' => $setting, 'installedpackages/pfblockerngapply/config/0/pfb_table_limit' => $own],
 			'sysctl' => ['hw.physmem' => '8589934592', 'net.pf.request_maxcount' => $setting],
 			'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', $needed)]), 'core' => [self::unchanged(self::ABUSE, '2')]]], $more);
 	}
@@ -1476,6 +1476,18 @@ final class OutpostApplyTest extends TestCase
 	private static function optionLoads(array $record): array
 	{
 		return array_column(array_filter($record['pfctl'], static fn (array $c): bool => $c['call'] === '-m -O -f -'), 'lines');
+	}
+
+	/** The shortage notice: 'plain' ends with the number to raise the limit to, 'critical' names the ceiling, with that number when there is one. */
+	private static function shortage(string $kind, int $needed, int $limit, int $ceiling, ?int $to): string
+	{
+		$raise = "Raise Firewall Maximum Table Entries in System > Advanced > Firewall & NAT to {$to}";
+		return $kind === 'plain'
+			? "The firewall's tables need {$needed} entries, and the limit is {$limit}. A filter reload needs room for every table twice, so it can fail when "
+				. "the tables need more than half of the limit. {$raise} or more, or use fewer or smaller lists."
+			: "Critical: the firewall's tables need {$needed} entries, and the limit is {$limit}. pfBlockerNG plans for at most {$ceiling} entries on this firewall. "
+				. 'A filter reload needs room for every table twice, so it can fail, and a table that does not fit keeps its last entries. '
+				. ($to === NULL ? 'Use fewer or smaller lists, or add memory.' : "{$raise}, and use fewer or smaller lists or add memory.");
 	}
 
 	/** @return list<string> the texts of the record's notices that pfBlockerNG raised the limit */
@@ -1489,55 +1501,55 @@ final class OutpostApplyTest extends TestCase
 	 * the tables up to the memory's ceiling, but only from those, from 2000000 and from a number pfBlockerNG set itself.
 	 *
 	 * Scenario: GIVEN a setting and the number pfBlockerNG recorded, WHEN an Update needs so many entries THEN the limit is what
-	 * the row says, in pf, in net.pf.request_maxcount and in config.xml; a raise for want of room says so, and the shortage notice
-	 * is the plain one, the critical one or none.
+	 * the row says, in pf, in net.pf.request_maxcount and in config.xml; a raise while the tables needed more than half of the old
+	 * limit says so, from the limit pf had; the shortage notice is the plain one, the critical one or none. The load of the limit
+	 * carries the options pfctl would reset: keepcounters, the skipped interfaces and the syncookies.
 	 */
 	public function testTheTableEntriesLimitGrowsWithTheTables(): void
 	{
 		$half = intdiv(self::CEILING, 2);
 		$small = ['sysctl' => ['hw.physmem' => '536870912']];	// 512 MiB: the ceiling stays 2,000,000
-		// name => [entries needed, setting, recorded, limit after, raise notice, shortage notice, more]
+		$options = ['set skip on pfsync0', 'set skip on { lo0 }', 'set syncookies adaptive (start 60%, end 30%)'];
+		$rules = ['set limit table-entries 400000', 'set optimization normal', ...$options, 'set keepcounters', 'pass out all'];
+		$fresh = ['pfEntries' => '200000'];	// pf's own default, in force while the setting is empty
+		// name => [entries needed, setting, recorded, limit after, raise notice, shortage notice, more, the number the notice recommends]
 		$rows = [
-			'empty'                              => [1000, '', NULL, 2000000, FALSE, ''],
-			'the default of pfSense'             => [300000, '400000', NULL, 2000000, FALSE, ''],
+			'empty, at half'                     => [100000, '', NULL, 2000000, FALSE, '', $fresh],
+			'empty, over half'                   => [100001, '', NULL, 2000000, TRUE, '', $fresh],
+			'empty, over half of the default'    => [1000001, '', NULL, 3000003, TRUE, '', $fresh],
+			'the default of pfSense, at half'    => [200000, '400000', NULL, 2000000, FALSE, ''],
+			'the default of pfSense, no room'    => [200001, '400000', NULL, 2000000, TRUE, ''],
 			'the default of pfSense, over half'  => [1000001, '400000', NULL, 3000003, TRUE, ''],
 			'2000000 at half'                    => [1000000, '2000000', NULL, 2000000, FALSE, ''],
 			'2000000 over half'                  => [1000001, '2000000', NULL, 3000003, TRUE, ''],
 			'its own number below half'          => [1500001, '3000003', '3000003', 3000003, FALSE, ''],
 			'its own number over half'           => [1500002, '3000003', '3000003', 4500006, TRUE, ''],
 			'an administrator at half'           => [1500000, '3000000', '3000003', 3000000, FALSE, ''],
-			'an administrator over half'         => [1500001, '3000000', '3000003', 3000000, FALSE, 'plain'],
-			'an administrator over the ceiling'  => [$half + 1, '3000000', NULL, 3000000, FALSE, 'critical', ['apply' => ['core' => NULL]]],	// refused before a fetch
+			'an administrator over half'         => [1500001, '3000000', '3000003', 3000000, FALSE, 'plain', [], 4500003],
+			'one whose tables near the ceiling'  => [7000000, '10000000', NULL, 10000000, FALSE, 'plain', [], self::CEILING],
+			'an administrator over the ceiling'  => [$half + 1, '3000000', NULL, 3000000, FALSE, 'critical', ['apply' => ['core' => NULL]], self::CEILING],	// refused before a fetch
 			'a very high one at half the ceiling' => [$half, '4294967295', NULL, 4294967295, FALSE, ''],
 			'a very high one over it'            => [$half + 1, '4294967295', NULL, 4294967295, FALSE, 'critical'],
 			'up to the ceiling'                  => [8000000, '2000000', NULL, self::CEILING, TRUE, ''],
 			'over half of the ceiling'           => [$half + 1, '2000000', NULL, self::CEILING, TRUE, 'critical'],
 			'at the ceiling already'             => [$half + 1, (string) self::CEILING, (string) self::CEILING, self::CEILING, FALSE, 'critical'],
 			'its own number above the ceiling'   => [1000, '30000000', '30000000', 30000000, FALSE, ''],
-			'little memory, at half'             => [1000000, '400000', NULL, 2000000, FALSE, '', $small],
+			'little memory, at half'             => [1000000, '2000000', NULL, 2000000, FALSE, '', $small],
 			'little memory, over half'           => [1000001, '2000000', NULL, 2000000, FALSE, 'critical', $small],
 		];
-		$steps = array_map(static fn (array $row): array => self::needing($row[0], $row[1], $row[2], $row[6] ?? []), $rows);
+		$steps = array_map(static fn (array $row): array => self::needing($row[0], $row[1], $row[2], ($row[6] ?? []) + ['rulesDebug' => $rules]), $rows);
 		$records = array_combine(['prime', ...array_keys($rows)], $this->runSteps([self::prime([self::group('Abuse')]), ...array_values($steps)]));
 		foreach ($rows as $name => [$needed, $setting, $own, $limit, $raised, $shortage]) {
 			$r = $records[$name];
 			$this->assertSame(isset($rows[$name][6]['apply']) ? 1 : 0, $r['exit'], "{$name}: {$r['log']}");
 			$changed = $setting !== (string) $limit;
 			$this->assertSame([(string) $limit, $changed ? (string) $limit : $own, (string) $limit], $r['tableLimit'], $name);
-			$this->assertSame($changed ? [['set keepcounters', "set limit table-entries {$limit}"]] : [], self::optionLoads($r), $name);
-			$from = $setting === '' ? '2000000' : $setting;
+			$this->assertSame($changed ? [['set keepcounters', "set limit table-entries {$limit}", ...$options]] : [], self::optionLoads($r), "{$name} (the record sorts the lines)");
+			$from = $setting === '' ? '200000' : $setting;
 			$this->assertSame($raised ? ["pfBlockerNG raised Firewall Maximum Table Entries from {$from} to {$limit}. The firewall's tables need {$needed} entries, "
 				. 'and a filter reload needs room for every table twice.'] : [], self::raisedNotices($r), $name);
 			$ceiling = isset($rows[$name][6]['sysctl']) ? 2000000 : self::CEILING;
-			$this->assertSame(match ($shortage) {
-				''      => [],
-				'plain' => ["The firewall's tables need {$needed} entries, and the limit is {$limit}. "
-					. 'A filter reload needs room for every table twice, so it can fail when the tables need more than half of the limit. '
-					. 'Raise Firewall Maximum Table Entries in System > Advanced > Firewall & NAT to ' . $needed * 3 . ' or more, or use fewer or smaller lists.'],
-				'critical' => ["Critical: the firewall's tables need {$needed} entries. The limit is {$limit}, and the memory has room for {$ceiling}. "
-					. 'A filter reload needs room for every table twice, so it can fail, and a table that does not fit keeps its last entries. '
-					. 'Use fewer or smaller lists, or add memory.'],
-			}, self::limitNotices($r), $name);
+			$this->assertSame($shortage === '' ? [] : [self::shortage($shortage, $needed, $limit, $ceiling, $rows[$name][7] ?? NULL)], self::limitNotices($r), $name);
 		}
 	}
 
@@ -1575,12 +1587,22 @@ final class OutpostApplyTest extends TestCase
 		$this->assertLessThan($push, $raise, implode("\n", $calls));
 	}
 
-	/** issue #5290: the raise is said once and stands until it is dismissed; growth within the new limit says nothing more. */
-	public function testARaiseIsSaidOnceAndNotOncePerUpdate(): void
+	/** issue #5290: GIVEN a group config.xml still holds, WHEN a request removes it THEN its table stays, so its entries count. */
+	public function testTheNeedCountsATableWhoseRemovalIsNotApplied(): void
+	{
+		$apply = self::needing(1000001 - 3, '2000000', NULL, ['kernel' => ['pfB_Beta_v4' => self::OLD], 'apply' => ['request' => ['removed' => [self::BETA]]]]);
+		[, $r] = $this->runSteps([self::prime([self::group('Abuse'), self::group('Beta')]), $apply]);
+
+		$this->assertSame(self::OLD, $r['kernel']['pfB_Beta_v4'] ?? NULL, 'before: the removal was not applied');
+		$this->assertSame('3000003', $r['tableLimit'][0]);
+	}
+
+	/** issue #5290: a raise is said once and stands until it is dismissed; growth within the new limit says nothing more, and the next raise replaces it. */
+	public function testARaiseIsSaidOnceAndOnlyTheNewestStands(): void
 	{
 		$again = static fn (int $needed, bool $keep = TRUE): array => array_diff_key(self::needing($needed, ''), ['config' => 1]) + ['keepNotices' => $keep];
-		[, $raise, $same, $dismissed, $next] = $this->runSteps([self::prime([self::group('Abuse')]), self::needing(1000001, '2000000'),
-			$again(1200000), $again(1300000, FALSE), $again(1500002)]);
+		[, $raise, $same, $next, $dismissed] = $this->runSteps([self::prime([self::group('Abuse')]), self::needing(1000001, '2000000'),
+			$again(1200000), $again(1500002), $again(1600000, FALSE)]);
 
 		$alerts = static fn (array $r): array => array_values(array_filter($r['remote'], static fn (string $text): bool => str_contains($text, 'Table Entries')));
 
@@ -1588,8 +1610,33 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame(self::raisedNotices($raise), $alerts($raise), 'the alert goes to the notification channels too');
 		$this->assertSame(self::raisedNotices($raise), self::raisedNotices($same), 'the notice stands');
 		$this->assertSame([], $alerts($same));
+		$this->assertCount(1, self::raisedNotices($next), 'the newest one alone');
+		$this->assertStringContainsString('from 3000003 to 4500006.', implode(self::raisedNotices($next)));
 		$this->assertSame([], self::raisedNotices($dismissed), 'a dismissed one does not come back');
-		$this->assertStringContainsString('from 3000003 to 4500006.', implode(self::raisedNotices($next)), 'the next raise is said again');
+	}
+
+	/** issue #5290: GIVEN a limit far above the ceiling WHEN the tables stay over half of the ceiling THEN the critical notice stands and is not sent again. */
+	public function testACriticalNoticeStandsWhileTheTablesGrow(): void
+	{
+		$needed = intdiv(self::CEILING, 2) + 1;
+		[, $first, $more] = $this->runSteps([self::prime([self::group('Abuse')]), self::needing($needed, '4294967295'),
+			self::needing($needed + 1, '4294967295', NULL, ['keepNotices' => TRUE])]);
+
+		$this->assertSame([self::shortage('critical', $needed, 4294967295, self::CEILING, NULL)], self::limitNotices($first));
+		$this->assertSame(self::limitNotices($first), self::limitNotices($more));
+		$this->assertSame([], array_filter($more['remote'], static fn (string $text): bool => str_contains($text, 'the limit is')));
+	}
+
+	/**
+	 * issue #5290: the number pfBlockerNG set belongs to this node. GIVEN a node that accepted a policy, WHEN it raises its limit THEN
+	 * what the scopes All settings and Lists send is unchanged: neither carries the number, so no peer's copy replaces it.
+	 */
+	public function testARaiseChangesNothingTheLegacySyncScopesSend(): void
+	{
+		$r = $this->applyOnce(self::needing(1000001, '2000000', NULL, ['received' => TRUE]));
+
+		$this->assertSame('3000003', $r['tableLimit'][0], 'before: the limit was raised');
+		$this->assertTrue($r['receivedCurrent']);
 	}
 
 	/**
@@ -1600,19 +1647,28 @@ final class OutpostApplyTest extends TestCase
 	{
 		$over = static fn (array $more = []): array => self::needing(1000001, '2000000', NULL, $more);
 		$desc = 'pfBlockerNG: save max Firewall table entries limit';
-		[, $pf, $retry, $sysctl, $higher, $config] = $this->runSteps([self::prime([self::group('Abuse')]), $over(['pfctlFail' => ['limit']]), $over(),
-			$over(['sysctlFail' => TRUE]), $over(['sysctl' => ['net.pf.request_maxcount' => '9000000']]), $over(['writeConfigThrow' => [$desc], 'apply' => ['core' => NULL]])]);
+		[, $pf, $retry, $sysctl, $higher, $unsaved, $config] = $this->runSteps([self::prime([self::group('Abuse')]), $over(['pfctlFail' => ['limit']]), $over(),
+			$over(['sysctlFail' => TRUE]), $over(['sysctl' => ['net.pf.request_maxcount' => '9000000']]),
+			$over(['writeConfigFail' => [$desc]]), $over(['writeConfigThrow' => [$desc], 'apply' => ['core' => NULL]])]);
 
 		$this->assertSame(0, $pf['exit'], $pf['log']);
 		$this->assertSame(['2000000', NULL, '2000000'], $pf['tableLimit'], 'pf refused: nothing else changes');
 		$this->assertStringContainsString('Cannot set table-entries limit', $pf['log']);
 		$this->assertSame([], self::raisedNotices($pf));
-		$this->assertStringContainsString('need 1000001 entries, and the limit is 2000000.', implode(self::limitNotices($pf)), 'the administrator is told');
+		$this->assertSame([self::shortage('plain', 1000001, 2000000, self::CEILING, 3000003) . " pf refused when pfBlockerNG raised it itself; pfBlockerNG's log has the reason."],
+			self::limitNotices($pf), 'the administrator is told');
 		$this->assertSame('3000003', $retry['tableLimit'][0], 'the next Update raises it');
+		$this->assertSame([['set limit table-entries 3000003']], self::optionLoads($retry), 'without a rules.debug there is nothing to carry');
 
 		$this->assertSame(['3000003', '3000003', '2000000'], $sysctl['tableLimit'], 'the setting is kept: pfSense sets the sysctl from it at boot');
 		$this->assertStringContainsString('net.pf.request_maxcount', $sysctl['log']);
 		$this->assertSame('9000000', $higher['tableLimit'][2], 'a higher sysctl is never lowered');
+
+		$this->assertSame(0, $unsaved['exit'], $unsaved['log']);
+		$this->assertCount(1, self::optionLoads($unsaved), 'pf has the limit');
+		$this->assertStringContainsString("pf's table entries limit is now 3000003, but config.xml could not be saved", $unsaved['log']);
+		$this->assertStringNotContainsString('Firewall Maximum Table Entries', $unsaved['log'], 'nothing says that the setting changed');
+		$this->assertSame([], [...self::raisedNotices($unsaved), ...self::limitNotices($unsaved)]);
 
 		$this->assertSame(1, $config['exit']);
 		$this->assertCount(1, self::optionLoads($config), 'config.xml comes last: pf has the room by then');

@@ -92,6 +92,7 @@ final class RegistryPassTest extends TestCase
 			self::DNS_SHARED_SECTION => 'NEWCFG',
 			PFB_SECTIONS['crowdsec'] => 'NEWCFG',
 			PFB_SECTIONS['credentials'] => 'NEWCFG',
+			'installedpackages/pfblockerngapply/config/0' => 'NEWCFG',
 		], $modes);
 	}
 

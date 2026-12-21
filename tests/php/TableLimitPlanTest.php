@@ -36,7 +36,8 @@ final class TableLimitPlanTest extends TestCase
 	public static function limits(): array
 	{
 		return [
-			'empty'                                  => [0, 0, 0, 2000000],
+			'empty'                                  => [0, 0, 1000000, 2000000],
+			'empty, no room'                         => [0, 0, 1000001, 3000003],
 			'pfSense\'s default'                     => [400000, 0, 1000000, 2000000],
 			'pfSense\'s default, no room'            => [400000, 0, 1000001, 3000003],
 			'half of the default'                    => [2000000, 0, 1000000, 2000000],

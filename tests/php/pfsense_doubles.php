@@ -776,6 +776,12 @@ if (!function_exists('get_single_sysctl')) {
 		return $GLOBALS['pfb_test_sysctl'][$name] ?? '';
 	}
 }
+// pfSense pfsense-utils.inc: pf's own table entries limit, as `pfctl -sm` prints it; '' when pfctl says nothing.
+if (!function_exists('pfsense_current_table_entries_size')) {
+	function pfsense_current_table_entries_size() {
+		return $GLOBALS['pfb_test_table_entries_limit'] ?? '';
+	}
+}
 if (!function_exists('set_single_sysctl')) {
 	function set_single_sysctl($name, $value) {
 		if (!empty($GLOBALS['pfb_test_sysctl_fail'])) {
