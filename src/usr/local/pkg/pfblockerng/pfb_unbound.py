@@ -3523,6 +3523,16 @@ def get_q_listener(qstate: Any, kwargs: dict[str, Any] | None) -> tuple[str, str
 _dnsbl_log_lock: Any = threading.Lock() if pfb.get("mod_threading") else nullcontext()
 
 
+def _queue_dnsbl_row(csv_line: str) -> None:
+    # The caller holds _dnsbl_log_lock. A row the full log queue drops leaves no run open: the
+    # next block is a new row instead of a repeat counted on the row written before the dropped one.
+    global _dnsbl_last_event
+    dropped = pfb.get("log_dropped", 0)
+    pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
+    if pfb.get("log_dropped", 0) != dropped:
+        _dnsbl_last_event = None
+
+
 def get_details_dnsbl(
     m_type: str,
     qinfo: query_info | None,
@@ -3629,7 +3639,7 @@ def get_details_dnsbl(
                     listener_interface,
                 )
             )
-            pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
+            _queue_dnsbl_row(csv_line)
 
     return True
 
@@ -3682,7 +3692,7 @@ def _log_idn_alert(
                 listener_interface,
             )
         )
-        pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
+        _queue_dnsbl_row(csv_line)
 
 
 def _log_upstream_block(
@@ -3732,7 +3742,7 @@ def _log_upstream_block(
                 listener_interface,
             )
         )
-        pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
+        _queue_dnsbl_row(csv_line)
     # Increment the aggregate Upstream group counter (parity with per-feed DNSBL blocks).
     if pfb["sqlite3_dnsbl_con"] and group_epoch:
         pfb_db_enqueue(
