@@ -44,7 +44,7 @@ var failureCodes = []string{
 	"credential_missing", "curl_incomplete", "custom_source_unavailable", "dnsbl_parse_failed", "dnsbl_snapshot_failed",
 	"dnsbl_unlocks_unreadable", "download_too_large", "et_reprocess_failed", "extra_failed", "extraction_failed", "fail_marker_publish_failed",
 	"fail_marker_remove_failed", "feed_directory_invalid", "feed_directory_missing", "feed_directory_unavailable", "feed_failed",
-	"feed_fetch_failed", "feed_files_removed", "feed_folder_unrecoverable", "feed_force_prepare_failed", "feed_host_refused",
+	"feed_fetch_failed", "feed_folder_unrecoverable", "feed_force_prepare_failed", "feed_host_refused",
 	"feed_host_unresolved", "feed_kind_invalid", "feed_lists_not_kept", "feed_name_invalid", "feed_name_refused", "feed_name_taken",
 	"feed_probe_failed", "feed_redirect_refused", "feed_source_invalid", "feed_state_invalid", "fetcher_missing", "force_invalid",
 	"foreign_member", "geoip_directory_invalid", "geoip_directory_missing", "html_error_page", "http_status", "inner_mime_not_allowed",
@@ -130,8 +130,9 @@ func (u *updater) didFeed(item worklist.Item, r feedstage.Result, issue *apply.I
 func (u *updater) checked(id string, found ...Failure) {
 	work := "feed/" + id
 	kept := found
+	_, again := u.works[work] // two items can have one ID: a category that the settings select twice
 	for _, was := range u.state.OpenWork {
-		if was.Work == work && was.Stage != "download" {
+		if !again && was.Work == work && was.Stage != "download" {
 			kept = append(kept, was.Failure)
 		}
 	}
@@ -142,7 +143,9 @@ func (u *updater) checked(id string, found ...Failure) {
 func asked(item worklist.Item, r feedstage.Result) bool {
 	f, c := item.Feed, item.Change
 	switch {
-	case item.Stopped != "" || r.SourceChanged || failedTransfer(r): // a Reload without a copy downloads
+	case r.Reason == "baseline_unavailable" && c.Force == "parse": // it fails before it can ask
+		return false
+	case item.Stopped != "" || r.SourceChanged || failedTransfer(r) || r.Reason == "whois_failed": // a Reload without a copy downloads
 		return true
 	case item.Outcome == worklist.OutcomeRetryCapReach || c.Force == "parse":
 		return false
@@ -177,12 +180,12 @@ func feedFailure(f feedstage.Feed, issue apply.Issue) Failure {
 
 // buildFailures are the issues of a build, each under the feed or the group it names.
 func (u *updater) buildFailures(issues []apply.Issue) []Failure {
+	if len(issues) == 0 {
+		return nil
+	}
 	feeds := map[string]feedstage.Feed{}
 	for _, f := range u.enabledFeeds() {
 		feeds["feed/"+f.Kind+":"+f.Name] = f
-	}
-	if len(issues) == 0 {
-		return nil
 	}
 	var out []Failure
 	for _, issue := range issues {

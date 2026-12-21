@@ -1422,14 +1422,21 @@ there (a feed, a group's list scripts, a Group Policy, Baseline's TOP1M or an Ex
   window finds the feed unchanged. A failure of its script or its parse stays open beside a later failed download or check, which
   ends before either runs again. An Update that does not ask the source closes nothing of it: the feed is not due, is of the other
   scope, is past the retry cap, or is only parsed again (a Reload). A failure of the Reload itself closes with the next one that
-  succeeds; a script that failed on a download stays open until the next one. A feed put on hold closes with the next Update that
-  runs it and finds its list, as it is not downloaded again.
+  succeeds; a script that failed on a download stays open until the next one. The download failure of a feed put
+  on hold closes with the next Update that finds its list, as it is not downloaded again.
 - **A set** that was not loaded closes with the next apply that reports a whole result and covers the set.
 - **The DNSBL bypass list** closes with the next Update, of any scope, that can make it a Group Policy or finds it empty.
 - **An Extra** closes with its next download, or a check that finds it unchanged. Every other failure closes when its part of the
   build runs again: the DNSBL's, a Group Policy's included, with the next DNSBL build.
 
-An Update that ends before it reaches the work, or is killed, closes nothing; one that the apply defers closes what it did before.
+Any other setting that changes inside such work closes nothing by itself: a list script taken away from a feed or from one of a
+group's two slots, a Group Policy's own TOP1M, another TOP1M provider. The failure closes with the next Update that does that work,
+and one that follows it on the same resource keeps its `since`.
+
+An Update closes nothing of work that it did not reach. One that the apply defers closes what it did before. The failures are saved
+once, at its end: an Update killed before that closes nothing, and one killed just after it has closed them, whatever `GetUpdate`
+says of that Update.
+
 While pfBlockerNG is off, no source is asked and nothing is built, but the apply that runs then closes the failures of sets. An
 Update that fails as a whole is `failed` in [GetUpdate](#getupdate), and is no entry here.
 
@@ -1446,14 +1453,14 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `archive_not_publishable` | download | a download of the Extras is no archive Core can publish |
 | `baseline_commit_failed` | parse | the new list was not put in place whole; the next Update finishes it |
 | `baseline_unavailable` | download | the copy of the last download is no file Core can read |
-| `below_min_content` | download | the start of the body (its first 64 KiB) holds no line but blank ones and comments |
+| `below_min_content` | download, parse | the start of the body (its first 64 KiB) holds no line but blank ones and comments |
 | `blacklist_not_archive` | download | the Blacklist provider answered with no archive |
-| `bypass_migration_refused` | apply | the DNSBL bypass list of an earlier version cannot become a Group Policy, and stays in force as it is; `message` says why |
+| `bypass_migration_refused` | apply | the DNSBL bypass list of an earlier version cannot become a Group Policy, and stays as it is; `message` says why |
 | `cancelled` | download, script, parse | the run was cancelled |
 | `compressed_mime_not_allowed` | download | the compressed body holds no list, but a file of another type |
 | `continent_set_failed` | parse | a GeoIP continent set was not built |
 | `country_conversion_failed` | parse | the country lists were not made from the GeoIP download |
-| `country_data_missing` | parse | GeoIP continents are selected, and no country conversion has succeeded yet |
+| `country_data_missing` | parse | GeoIP continents are selected, and there are no converted country lists to build them from |
 | `country_lookup_failed` | dedup | the GeoIP database cannot be opened: the reputation checks run without countries |
 | `credential_missing` | download | the feed waits for values of its credential set; params: `set`, its id, and `fields`, those without a usable value, `[]` when the set does not exist |
 | `curl_incomplete` | download | no complete answer: no connection, a TLS failure, a timeout or a body cut short |
@@ -1464,7 +1471,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `download_too_large` | download | the body is over the size limit |
 | `et_reprocess_failed` | parse | the ET IQRisk download could not be split into categories again |
 | `extra_failed` | download | an Extra failed for a reason without a code of its own; the message has it |
-| `extraction_failed` | download, parse | the archive could not be unpacked; at `parse`, a Reload could not split the ET IQRisk download into categories again |
+| `extraction_failed` | download, parse | the archive could not be unpacked; at `parse`, the ET IQRisk download that Core keeps could not be split into categories again |
 | `fail_marker_publish_failed` | download | the note that the download failed could not be stored |
 | `fail_marker_remove_failed` | download | the note of an earlier failed download could not be removed, so the feed is not run |
 | `feed_directory_invalid` | download | Core was started with a feed folder it cannot use |
@@ -1472,7 +1479,6 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `feed_directory_unavailable` | download | the feed folder is not there |
 | `feed_failed` | download | the feed failed without a reason |
 | `feed_fetch_failed` | download | the download failed for a reason without a code of its own |
-| `feed_files_removed` | parse | files of a feed no longer configured were removed; information, gone with the next DNSBL build |
 | `feed_folder_unrecoverable` | download | an interrupted run in the feed folder could not be finished, so the feed is not run |
 | `feed_force_prepare_failed` | download | what a forced download drops first could not be removed |
 | `feed_host_refused` | download | the feed-host policy refuses the host, such as one with a private address |
@@ -1492,7 +1498,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `geoip_directory_invalid` | download | Core was started with a country folder it cannot use |
 | `geoip_directory_missing` | download | Core was started without a country folder |
 | `html_error_page` | download | the server answered with a web page, not a list |
-| `http_status` | download | the server refused the request, or answered 304 Not Modified when Core has no copy to keep; params: `status`, the HTTP status, a number |
+| `http_status` | download | the server answered with a status that gives Core no list: an error, a success without a list such as 204, or 304 Not Modified when Core has no copy to keep; params: `status`, the HTTP status, a number |
 | `inner_mime_not_allowed` | download | the archive holds no list, but a file of another type |
 | `invalid_filename` | download | the name of the Blacklist archive, without its suffix, is not one Core takes |
 | `ip_parse_failed` | parse | the IP list could not be parsed |
@@ -1530,10 +1536,10 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `script_failed` | script | the pre-script of the group failed |
 | `semantic_invalid` | download | the TOP1M download holds no list of domains |
 | `set_id_taken` | apply | another group, or a set Core builds itself, has the name of this set, which is not published |
-| `set_not_applied` | apply | the firewall did not take the set whole; what it holds of the set is not known |
-| `set_not_read` | apply | the set could not be read back to load it; the firewall keeps what it had |
+| `set_not_applied` | apply | the firewall did not take the set whole; what it holds of the set is not known. For `geo-catalog`: the catalog was not put in place |
+| `set_not_read` | apply | the set could not be read back to load it; the firewall keeps what it had. For `geo-catalog`: the catalog could not be read, and the last one stays |
 | `set_unpublishable` | apply | the name of the group is reserved or too long for a firewall table |
-| `staging_space_low` | download | the disk has less room than the archive takes, so it is not unpacked |
+| `staging_space_low` | download, parse | the disk has less room than the archive takes, so it is not unpacked |
 | `top1m_whitelist_failed` | parse | the TOP1M whitelist was not built; the last one stays |
 | `unsafe_member_name` | download | the archive holds a file that would leave its folder |
 | `validators_retire_failed` | download | what Core keeps to ask for changes only could not be dropped |

@@ -466,8 +466,9 @@ func TestABypassListThatCannotBecomeAPolicyIsOpen(t *testing.T) {
 	fx.settings["dns"]["groupPolicy"], fx.settings["dns"]["groupPolicyBypassList"] = true, []any{map[string]any{"cidr": "192.0.2.1"}}
 	fx.settings["policy/clients"] = clientSettings(t, "")["policy/clients"]
 	groups := fx.settings["policy/clients"]["userGroups"].([]any)
-	fx.settings["policy/clients"]["userGroups"] = append(groups, map[string]any{"id": "user-group.migrated-dnsbl-bypass", "name": "Mine",
+	taken := append(slices.Clone(groups), map[string]any{"id": "user-group.migrated-dnsbl-bypass", "name": "Mine",
 		"users": []any{}, "networks": []any{map[string]any{"network": "198.51.100.0/24"}}, "aliases": []any{}})
+	fx.settings["policy/clients"]["userGroups"] = taken
 	fx.reply(t)
 	ip := Request{Trigger: "manual", Scope: "ip", Force: "none"}
 	must(t, fx, ip, 1000, false)
@@ -478,6 +479,14 @@ func TestABypassListThatCannotBecomeAPolicyIsOpen(t *testing.T) {
 	fx.reply(t)
 	must(t, fx, ip, 3000, false)
 	wantOpen(t, fx, "with the ID free")
+	fx.settings["policy/clients"]["userGroups"] = taken
+	fx.reply(t)
+	must(t, fx, ip, 4000, false)
+	wantOpen(t, fx, "with the ID taken again", "dnsbl apply bypass_migration_refused 4000")
+	fx.settings["dns"]["groupPolicyBypassList"] = []any{}
+	fx.reply(t)
+	must(t, fx, ip, 5000, false)
+	wantOpen(t, fx, "with the list empty")
 }
 
 // GIVEN a country conversion that fails THEN it is open, and the next one that succeeds closes it.
@@ -512,11 +521,13 @@ func TestAnUnchangedCheckSettlesTheDownloadAlone(t *testing.T) {
 	row := func(stage, code string) openWork {
 		return openWork{"feed/ipv4:A_v4", Failure{Resource: "feed/ipv4:A_v4", Stage: stage, Code: code, Since: 1000}}
 	}
-	u := &updater{state: updaterState{OpenWork: []openWork{row("download", "http_status"), row("script", "script_failed"),
+	u := &updater{state: updaterState{OpenWork: []openWork{row("download", "http_status"), row("script", "script_failed"), row("parse", "ip_parse_failed"),
 		{"feed/ipv4:B_v4", Failure{Resource: "feed/ipv4:B_v4", Stage: "parse", Code: "ip_parse_failed"}}}}}
-	u.checked("ipv4:A_v4")
-	if got := u.works["feed/ipv4:A_v4"]; len(got) != 1 || got[0].Code != "script_failed" || len(u.works) != 1 {
-		t.Errorf("work %+v, want the script's failure alone, of A alone", u.works)
+	for range 2 { // a category that the settings select twice is two items of one ID
+		u.checked("ipv4:A_v4")
+		if got := u.works["feed/ipv4:A_v4"]; len(got) != 2 || got[0].Code != "script_failed" || got[1].Code != "ip_parse_failed" || len(u.works) != 1 {
+			t.Errorf("work %+v, want the script's and the parse's failure once, of A alone", u.works)
+		}
 	}
 	// a partial whois is a failed download too, but its list was built, so the script did run
 	u.works = nil
@@ -539,14 +550,14 @@ func TestWhatTheSettingsStillAskFor(t *testing.T) {
 			"feeds/ipv4": {"groups": []any{map[string]any{"name": "Abuse", "action": "Deny_Inbound", "listClass": "deny", "preScript": "pre.sh",
 				"feeds": []any{map[string]any{"header": "A", "state": "enabled", "format": "auto", "url": "https://lists.example/a"}}}}},
 			// a feed that holds the name of the selected category, which is not run then, but still asked for
-			"feeds/dnsbl": {"groups": []any{map[string]any{"name": "Ads", "action": "unbound",
+			"feeds/dnsbl": {"groups": []any{map[string]any{"name": "Ads", "action": "unbound", "postScript": "post.sh",
 				"feeds": []any{map[string]any{"header": "UT1_ads", "state": "enabled", "url": "https://lists.example/d"}}}}},
 			"policy/clients": {"policies": []any{map[string]any{"id": "p1", "name": "Kids", "enabled": true}}},
 		}
 	}
 	all := []string{"feed/ipv4:A_v4", "reload/ipv4:A_v4", "group/ipv4:Abuse", "extra/top1m", "extra/asn/asn.csv.gz", "extra/geoip/GeoLite2-Country.tar.gz",
 		"extra/geoip/" + feedfetch.GeoIPCSV, conversionWork, "extra/blacklist/ut1", "feed/blacklist:ut1:ads", "dnsbl/top1m", "policy/p1",
-		"dnsbl", "geoip", "ip-sets", "apply/ip-set/Abuse/ipv4", "ip-set/Abuse/ipv4", "dnsbl/safesearch"}
+		"dnsbl", "geoip", "ip-sets", "apply/ip-set/Abuse/ipv4", "ip-set/Abuse/ipv4", "dnsbl/safesearch", "group/dnsbl:Ads"}
 	for name, tc := range map[string]struct {
 		off  func(s map[string]map[string]any)
 		gone []string
@@ -741,6 +752,11 @@ func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
 		"a Reload that fails":     {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}}, feedstage.Result{}, issue, "none", 1},
 		"a Reload that had to download, and failed": {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}},
 			feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "404 Not Found"}, issue, "1", 0},
+		"a Reload whose names do not resolve": {worklist.Item{Feed: whois, Change: feedstage.Change{Force: "parse"}},
+			feedstage.Result{Disposition: "failed", Stage: "whois", Reason: "whois_failed"}, &apply.Issue{Stage: "download", Code: "whois_failed"}, "1", 0},
+		"a Reload that cannot read its copy": {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}},
+			feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "baseline_unavailable"},
+			&apply.Issue{Stage: "download", Code: "baseline_unavailable"}, "none", 1},
 		"a Reload that downloads":   {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}}, feedstage.Result{SourceChanged: true}, nil, "0", 0},
 		"past the retry cap":        {worklist.Item{Feed: ip, Change: unchanged, Checked: true, Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{}, nil, "none", 0},
 		"stopped for its set":       {worklist.Item{Feed: ip, Stopped: "credential_missing", Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{}, issue, "1", 0},
@@ -772,9 +788,10 @@ func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
 	}
 }
 
-// notCodes are the words of the sources below that look like a code and are none.
+// notCodes are the words of the sources below that look like a code and are none, and feed_files_removed, whose feed has left the
+// settings, so it is never open.
 var notCodes = []string{"asn_shell", "rank_domain", "normalized_unchanged", "alias_only", "iso_code", "ip_parse_error", "dnsbl_parse_error",
-	"nxdomain_log", "nodata_log", "dnsbl_psl"}
+	"nxdomain_log", "nodata_log", "dnsbl_psl", "feed_files_removed"}
 
 // Every code the sources of an Update name is in failureCodes, which names no other, and the protocol document explains each.
 func TestTheListOfCodesIsComplete(t *testing.T) {
