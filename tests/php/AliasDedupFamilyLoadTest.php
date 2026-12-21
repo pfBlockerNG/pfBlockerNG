@@ -326,6 +326,8 @@ SH
 	{
 		$this->growFeedA();
 		$this->load('no rule change', 'auto', [self::FEEDA, self::FEEDB, self::CUSTOM], self::prevSets(), self::family());
+		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'), 'while FeedA is refused, FeedB keeps the address');
+		$this->assertSame(self::CUSTOM, $this->blockedBy('198.51.100.11'), 'while FeedA is refused, Custom keeps the address');
 
 		// Next pass: FeedA shrinks under the limit; the write loop compares each alias file with its new set.
 		$prev = [
@@ -362,6 +364,28 @@ SH
 		$this->assertSame(['198.51.100.9'], $this->table(self::NEWEST), 'the new table is created with its set');
 		$this->assertSame(['127.1.7.7'], $this->table(self::FEEDB), 'the family is complete, so FeedB drops the address');
 		$this->assertSame(self::NEWEST, $this->blockedBy('198.51.100.9'));
+	}
+
+	public function testARetryOfAHeldTableDoesNotDropTheMovedAddresses(): void
+	{
+		// The pool is so full that FeedB's and Custom's adds are refused as well as FeedA's.
+		$this->growFeedA();
+		$this->setTable(self::SIX, ['2001:db8::1', '2001:db8::2', '2001:db8::3', '2001:db8::4', '2001:db8::5']);
+		$this->load('no rule change', 'auto', [self::FEEDA, self::FEEDB, self::CUSTOM], self::prevSets(), self::family());
+		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'));
+		foreach ([self::FEEDA, self::FEEDB, self::CUSTOM] as $alias) {
+			$this->assertSame(pfb_canonical_alias_set(implode("\n", $this->table($alias))), $this->mirror($alias), "{$alias}: a held table's alias file holds what the table holds");
+		}
+
+		// Room frees up, and the tick retries each table with an open apply entry from its alias file; FeedA's grown set
+		// still does not fit.
+		$this->setTable(self::SIX, ['2001:db8::1']);
+		foreach ([self::FEEDB, self::CUSTOM, self::FEEDA] as $alias) {
+			pfb_ip_apply_retry($alias);
+		}
+
+		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'), 'a retry must not drop an address FeedA does not hold');
+		$this->assertSame(self::CUSTOM, $this->blockedBy('198.51.100.11'), 'a retry must not drop an address FeedA does not hold');
 	}
 
 	public function testWithDeDuplicationOffEachTableLoadsAlone(): void
