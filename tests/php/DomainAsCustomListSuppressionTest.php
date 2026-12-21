@@ -29,6 +29,9 @@ final class DomainAsCustomListSuppressionTest extends TestCase
 	/** @var array<string,array{bool,mixed}> */
 	private array $saved = [];
 
+	/** The parse-failure count of the last published() run, which the update logs as parse errors. */
+	private int $parse_fail = 0;
+
 	public static function setUpBeforeClass(): void
 	{
 		if (function_exists('pfb_domain_as_oracle_parse_config')) {
@@ -51,7 +54,7 @@ final class DomainAsCustomListSuppressionTest extends TestCase
 			throw new RuntimeException('test bootstrap: the download loop "every entry dropped" block not found');
 		}
 		eval(
-			'function pfb_domain_as_oracle_parse_config(array $list, array $row, string $pftype, $custom, array $pfb): array {'
+			'function pfb_domain_as_oracle_parse_config(array $list, array $row, string $pftype, $custom, array $pfb, bool $pfbadv): array {'
 			. ' ' . $resolver[0]
 			. ' return ' . $config[1] . '; }'
 			. ' function pfb_domain_as_oracle_all_dropped(string $ip_data, bool $ip_suppressed, array $list, $custom, array $pfb): string {'
@@ -81,12 +84,14 @@ final class DomainAsCustomListSuppressionTest extends TestCase
 
 	/**
 	 * Run $orig through the download loop's parse config and its "every entry dropped" block, as the loop does for
-	 * one row of $list, and return the list the row would publish.
+	 * one row of $list, and return the list the row would publish. $pfbadv is the loop's deny-table flag
+	 * (pfb_determine_list_detail()): a Deny action, unless Advanced Invert stores the list as Alias Native.
 	 *
 	 * @param array<string,string> $list the group's settings (action, whois_convert)
 	 */
 	private function published(array $list, bool $custom, string $orig, PfbToggle $suppression = PfbToggle::On,
-	    string $global_v4 = 'Disabled', string $global_v6 = 'Disabled'): string {
+	    string $global_v4 = 'Disabled', string $global_v6 = 'Disabled', ?bool $pfbadv = NULL): string {
+		$pfbadv ??= str_contains($list['action'] ?? '', 'Deny');
 		$regex = pfb_ip_regex_config();
 		$pfb = [
 			'supp' => $suppression, 'supp_cidr' => $global_v4, 'supp_cidr_v6' => $global_v6,
@@ -97,7 +102,7 @@ final class DomainAsCustomListSuppressionTest extends TestCase
 		$list += ['vtype' => preg_match('/^[^#\n]*:/m', $orig) ? '_v6' : '_v4'];
 		// A Custom List row is parsed with the 'regex' parser (pfb_dnsbl_custom_row() sets format 'regex').
 		$config = pfb_domain_as_oracle_parse_config($list, ['format' => $custom ? 'regex' : 'auto'], $custom ? 'regex' : 'auto',
-		    $custom, $pfb);
+		    $custom, $pfb, $pfbadv);
 
 		$ip_data = '';
 		$lineno = 0;
@@ -109,6 +114,7 @@ final class DomainAsCustomListSuppressionTest extends TestCase
 			$suppressed = $state['ip_suppressed'];
 			$failed = $state['parse_fail'];
 		}
+		$this->parse_fail = $failed;
 		return pfb_domain_as_oracle_all_dropped($ip_data, $suppressed, $list, $custom, $pfb);
 	}
 
@@ -214,6 +220,36 @@ final class DomainAsCustomListSuppressionTest extends TestCase
 	{
 		$this->assertSame($deny ? "45.66.77.88\n" : "45.66.77.88\n192.168.1.1\n",
 			$this->published(self::domainAs($action), TRUE, "### Domain: example.com ###\n45.66.77.88\n192.168.1.1\n"));
+	}
+
+	/**
+	 * Scenario: a Deny list with Advanced Inbound or Outbound Invert is an exception set, not a block list.
+	 *   Given a Deny Outbound Domain/AS list whose rule negates the alias (stored as Alias Native, no deny table),
+	 *   When its domain resolves to a private address, Then the address is kept, so the rule still exempts it.
+	 */
+	public function testAnInvertedDenyListKeepsTheResolvedPrivateAddress(): void
+	{
+		$orig = "### Domain: example.com ###\n45.66.77.88\n10.1.1.5\n";
+		$this->assertSame("45.66.77.88\n", $this->published(self::domainAs('Deny_Outbound'), TRUE, $orig),
+			'before: the same list without Invert drops the private address');
+
+		$this->assertSame("45.66.77.88\n10.1.1.5\n",
+			$this->published(self::domainAs('Deny_Outbound'), TRUE, $orig, PfbToggle::On, 'Disabled', 'Disabled', FALSE));
+	}
+
+	/**
+	 * A reserved AS range the list drops is filtered, not a parse error: the update logs no parse errors for it,
+	 * while the same range in a feed still counts as before.
+	 */
+	public function testADroppedAsRangeIsNoParseError(): void
+	{
+		$as = "192.168.0.0-192.168.255.255\n8.8.8.0-8.8.8.255\n10.1.2.3-10.1.2.20\n";
+
+		$this->assertSame("8.8.8.0/24\n", $this->published(self::domainAs(), TRUE, $as));
+		$this->assertSame(0, $this->parse_fail);
+
+		$this->published(['action' => 'Deny_Both'], FALSE, "192.168.0.0-192.168.255.255\n");
+		$this->assertSame(1, $this->parse_fail, 'control: a feed parsed by the same branch counts the dropped range');
 	}
 
 	/**
