@@ -6849,19 +6849,19 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 const PFB_TABLE_LIMIT_DEFAULT = 2000000;	// pf's table entries limit pfBlockerNG starts from, and the least its ceiling can be
 
 /**
- * Issue #5290: the table entries limit for tables that need $needed entries, and its ceiling: the entries of 164 bytes that fit in
+ * Issue #5290: the table entries limit after $current for tables that need $needed entries, and its ceiling: the entries of 164 bytes that fit in
  * 40 % of the memory. Only pfSense's 400000, 2000000 and $own (the number pfBlockerNG set itself, or pf's own limit when the setting
  * is empty) are changed, to 2000000 at least. A filter reload fills a copy of every table, so a need of more than half of that raises
  * it further, to three times the need: the next raise comes only after the tables grew by half. It is never lowered. PURE.
  *
  * @return array{limit: int, ceiling: int}
  */
-function pfb_table_limit_plan(int $setting, int $own, int $needed, int $physmem): array
+function pfb_table_limit_plan(int $current, int $own, int $needed, int $physmem): array
 {
-	$limit = $setting;
+	$limit = $current;
 	$ceiling = max(PFB_TABLE_LIMIT_DEFAULT, (int) ($physmem * 0.4 / 164));
-	if (in_array($setting, [400000, PFB_TABLE_LIMIT_DEFAULT, $own], TRUE)) {
-		$limit = max($setting, PFB_TABLE_LIMIT_DEFAULT);
+	if (in_array($current, [400000, PFB_TABLE_LIMIT_DEFAULT, $own], TRUE)) {
+		$limit = max($current, PFB_TABLE_LIMIT_DEFAULT);
 		if ($needed > $limit / 2) {
 			$limit = max($limit, min($ceiling, $needed * 3));
 		}
@@ -6917,7 +6917,7 @@ function pfb_table_limit_apply(array $wanted, array $gone): int
 				pfb_logger("\npf's table entries limit is now {$limit}, but config.xml could not be saved: a filter reload can set the old one again\n", 2);
 			} else {
 				pfb_logger("\n Firewall Maximum Table Entries is now {$limit}\n", 1);
-				if ($needed > $old / 2) {
+				if ($limit > $old && $needed > $old / 2) {	// an empty setting can take over the limit pf has
 					$id = 'pfBlockerNG table entries limit raised';
 					pfb_core_dns_notice('', $id);	// closes the one of an earlier raise
 					pfb_dns_proxy_notify($id, "pfBlockerNG raised Firewall Maximum Table Entries from {$old} to {$limit}. " .

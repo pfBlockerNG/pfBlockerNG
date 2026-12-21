@@ -1519,6 +1519,7 @@ final class OutpostApplyTest extends TestCase
 			'empty, over half of the default'    => [1000001, '', NULL, 3000003, TRUE, '', $fresh],
 			'empty, and pf has more'             => [1500000, '', NULL, 3000000, FALSE, '', ['pfEntries' => '3000000']],
 			'empty, over half of what pf has'    => [1500001, '', NULL, 4500003, TRUE, '', ['pfEntries' => '3000000']],
+			'empty, and pf is at the ceiling'    => [$half + 1, '', NULL, self::CEILING, FALSE, 'critical', ['pfEntries' => (string) self::CEILING]],
 			'the default of pfSense, at half'    => [200000, '400000', NULL, 2000000, FALSE, ''],
 			'the default of pfSense, no room'    => [200001, '400000', NULL, 2000000, TRUE, ''],
 			'the default of pfSense, over half'  => [1000001, '400000', NULL, 3000003, TRUE, ''],
