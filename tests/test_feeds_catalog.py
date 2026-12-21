@@ -26,6 +26,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -157,7 +158,7 @@ def test_every_script_the_catalog_names_is_shipped(catalog: dict) -> None:  # ty
 
 def test_project_honeypot_feeds_are_rss_and_name_their_script(catalog: dict) -> None:  # type: ignore[type-arg]
     """Project Honey Pot's RSS form is read by the script each of its nine feeds names (issue #5136)."""
-    feeds = [feed for feed in _feeds(catalog) if "projecthoneypot.org" in feed["url"]]
+    feeds = [feed for feed in _feeds(catalog) if urlsplit(feed["url"]).hostname == "www.projecthoneypot.org"]
     base = "https://www.projecthoneypot.org/list_of_ips.php?"
     assert [feed["url"] for feed in feeds] == [
         f"{base}{query}rss=1" for query in ("", *(f"t={kind}&" for kind in ("b", "p", "d", "h", "w", "r", "se", "s")))
