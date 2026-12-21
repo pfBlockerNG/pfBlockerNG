@@ -2,10 +2,8 @@ package dns
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
-	"net"
 	"net/netip"
 	"testing"
 	"time"
@@ -17,57 +15,65 @@ import (
 // a PING when it has nothing else, every few milliseconds, which resets QUIC's idle timer on both ends.
 func dialDoQPinging(t *testing.T, addr netip.AddrPort, m tlsMaterial) *doqClient {
 	t.Helper()
-	udp, err := net.ListenUDP(ipFamily("udp", addr), &net.UDPAddr{IP: net.ParseIP(clientAllowed)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = udp.Close() })
-	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
-	defer cancel()
-	conn, err := quic.Dial(ctx, udp, net.UDPAddrFromAddrPort(addr), doqConfig(m),
+	conn, err := tryDialDoQWith(t, addr, doqConfig(m), clientAllowed,
 		&quic.Config{MaxIdleTimeout: time.Minute, KeepAlivePeriod: 10 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("DoQ connect: %v", err)
 	}
-	t.Cleanup(func() { _ = conn.CloseWithError(0, "test over") })
 	return &doqClient{t: t, conn: conn}
 }
 
+// requireClosedWithin fails unless the connection is closed within limit; it returns when it was.
+func requireClosedWithin(t *testing.T, c *doqClient, limit time.Duration, what string) time.Time {
+	t.Helper()
+	select {
+	case <-c.conn.Context().Done():
+		return time.Now()
+	case <-time.After(limit):
+		t.Fatalf("%s: the DoQ connection is still open after %s", what, limit)
+		return time.Time{}
+	}
+}
+
 // #5250: a DoQ connection whose client sends PINGs and opens no stream is closed once the idle limit (tcpIdle, as for
-// TCP and DoT) passes, and gives its connection slot back. Queries reset the limit, as they do on TCP: a connection
-// that asks something within each idle limit stays up. A slot kept by PINGs is one a client the ACL denied after it
+// TCP and DoT) passes, and gives its connection slot back. A slot kept by PINGs is one a client the ACL denied after it
 // connected could keep, and one client can hold all 128 of them. QUIC's own idle timeout is 30 s, longer than the
-// wait below, so a gateway that leaves the connection to it fails here.
+// waits below, so a gateway that leaves the connection to it fails here.
 func TestADoQConnectionThatOpensNoStreamIsClosedAfterTheIdleLimitWhateverItSends(t *testing.T) {
-	r := newRig(t, rigConfig{acl: aclMixed})
-	const idle = 200 * time.Millisecond
-	r.g.tcpIdle = idle
+	const idle = 400 * time.Millisecond
+	r := newRig(t, rigConfig{acl: aclMixed, tcpIdle: idle})
 	m := newTLSMaterial(t)
 	addr := r.serveDoQ(m)
 	r.autoAnswer(echoAnswer)
-	c := dialDoQPinging(t, addr, m)
 
-	for i := range 5 { // 5 queries half an idle limit apart: 2.5 idle limits in all
-		c.query(doqQuery(t, "keep.example."))
-		time.Sleep(idle / 2)
-		if c.conn.Context().Err() != nil {
-			t.Fatalf("a connection that asked something every %s was closed after query %d; only a connection idle for %s is", idle/2, i+1, idle)
+	t.Run("never asks anything", func(t *testing.T) {
+		c := dialDoQPinging(t, addr, m)
+		requireClosedWithin(t, c, 3*time.Second, "a connection that only sends PINGs")
+		eventually(t, "the idle connection's slot to be freed", func() bool { return r.g.doqConns.n.Load() == 0 })
+	})
+
+	t.Run("asks, then only pings", func(t *testing.T) {
+		c := dialDoQPinging(t, addr, m)
+		// Queries reset the limit, as they do on TCP: 6 queries a quarter of the limit apart span 1.5 limits.
+		for i := range 6 {
+			c.query(doqQuery(t, "keep.example."))
+			time.Sleep(idle / 4)
+			if c.conn.Context().Err() != nil {
+				t.Fatalf("a connection that asked something every %s was closed after query %d; only one idle for %s is", idle/4, i+1, idle)
+			}
 		}
-	}
-
-	select {
-	case <-c.conn.Context().Done():
-	case <-time.After(3 * time.Second):
-		t.Fatalf("a DoQ connection that only sends PINGs is still open %s after its last query, past the %s idle limit", 3*time.Second, idle)
-	}
-	eventually(t, "the idle connection's slot to be freed", func() bool { return r.g.doqConns.n.Load() == 0 })
+		requireClosedWithin(t, c, 3*time.Second, "a connection that only sends PINGs after its last query")
+		eventually(t, "the idle connection's slot to be freed", func() bool { return r.g.doqConns.n.Load() == 0 })
+	})
 }
 
-// A query still being answered when the idle limit passes is answered, as on TCP: the gateway waits for the streams it
-// accepted before it closes the connection.
+// A query still being answered when the idle limit passes is answered, and the limit then starts again from that
+// answer: a close soon after it would discard the reply while it may still be unsent, as quic-go's CloseWithError
+// drops unsent stream data. The answer is released at 3.5 limits, off any multiple of the limit, so a gateway that
+// counts from when the stream started, or from its last accept deadline, closes half a limit after the reply.
 func TestADoQQueryStillBeingAnsweredWhenTheIdleLimitPassesIsAnswered(t *testing.T) {
-	r := newRig(t, rigConfig{acl: aclMixed})
-	r.g.tcpIdle = 100 * time.Millisecond
+	const idle = 300 * time.Millisecond
+	r := newRig(t, rigConfig{acl: aclMixed, tcpIdle: idle})
 	m := newTLSMaterial(t)
 	addr := r.serveDoQ(m)
 	release := make(chan struct{})
@@ -77,26 +83,21 @@ func TestADoQQueryStillBeingAnsweredWhenTheIdleLimitPassesIsAnswered(t *testing.
 	})
 	c := dialDoQ(t, addr, m, clientAllowed)
 	query := doqQuery(t, "slow.example.")
-	got := make(chan []byte, 1)
-	go func() {
-		s := c.stream()
-		sendDoQ(t, s, query)
-		data, err := readDoQ(t, s)
-		if err != nil && !errors.Is(err, io.EOF) {
-			got <- nil
-			return
-		}
-		got <- unframe(t, data)
-	}()
+	s := c.stream()
+	sendDoQ(t, s, query)
 	_ = r.nextQuery()
-	time.Sleep(3 * r.g.tcpIdle)
+	time.Sleep(7 * idle / 2)
 	close(release)
-	select {
-	case reply := <-got:
-		if want := withID0(echoWithQR(seenQuery{wire: query})[0]); !bytes.Equal(reply, want) {
-			t.Fatalf("reply %x, want the decider's answer with Message ID 0: %x", reply, want)
-		}
-	case <-time.After(watchdog):
-		t.Fatal("STUCK/ENVIRONMENT: a query still being answered when the idle limit passed got no reply")
+	data, err := readDoQ(t, s)
+	answered := time.Now()
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("the slow query's stream ended with %v, want its reply and a FIN", err)
+	}
+	if want := withID0(echoWithQR(seenQuery{wire: query})[0]); !bytes.Equal(unframe(t, data), want) {
+		t.Fatalf("reply %x, want the decider's answer with Message ID 0: %x", data, want)
+	}
+	closed := requireClosedWithin(t, c, 3*time.Second, "a connection idle since its last reply")
+	if gap := closed.Sub(answered); gap < 4*idle/5 {
+		t.Fatalf("the connection closed %s after its last reply, want about the %s idle limit counted from it", gap, idle)
 	}
 }
