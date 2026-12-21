@@ -289,3 +289,18 @@ pending live smoke**; flips to **Accepted** only on the maintainer's live-box ru
 - [ ] **Backward compat.** A config that carried `pfb_idn='on'` comes up in **All-IDN** mode (the selector shows All-IDN) with identical behaviour to the All-IDN box above.
 - [ ] **Robustness.** A malformed/abusive `xn--` label (`xn--zz`, `xn--0` — these raise inside the punycode decoder) does **not** hang or crash the resolver: the query returns normally (the label is flagged/skipped; the resolver keeps answering subsequent queries). Check `py_error.log` shows no traceback.
 - [ ] **Whitelist wins.** Add `xn--pple-43d` (the malicious homograph) to the DNSBL custom **whitelist**, reload, and confirm it now **resolves** (the analyzer feeds `is_found`, but the whiteDB override applies after — unchanged).
+
+## 8. Post-merge amendments
+
+The sections above and the RESULTS files are left as written for the historical record; **this section is the
+authoritative correction.**
+
+1. **(2026-12-21, #5307 / #5310) A name takes the strongest action of its labels, not always the action of its most
+   severe label.** §2 and the Phase-2/Phase-5 results let the most severe label decide the whole name. That holds in
+   three of the four settings of the two sub-toggles. With the **homoglyph sub-toggle OFF** (alert only) and
+   **escalate-suspicious ON**, a name with a Latin+Cyrillic/Greek label and a suspicious or flagged label resolved with
+   an alert, although the second label alone blocks it, as the escalate-suspicious help text promises. In that setting
+   the suspicious or flagged label now decides: the name is blocked, credited to `Homoglyph_Suspect` /
+   `DNSBL_Homoglyph_Suspect`, and the log names that label (the most severe such label, the first on a tie).
+   `classify_idn` is unchanged; `idn_confusable_action` returns the verdict narrowed to that label. The other three
+   settings, All-IDN and Off are unchanged.
