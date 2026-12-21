@@ -293,11 +293,11 @@ func v6Entry(res *ipParsed, candidate string, cfg IPConfig) {
 }
 
 // v6Range adds the networks of an 'address-address' candidate, blanks around the '-' allowed; false when it is no such range.
-// An end with a zone or an IPv4 tail is none: ipRangeToSubnets reads neither right.
+// An end with a zone, an IPv4 tail or a further hyphen is none: ipRangeToSubnets reads none of them right.
 func v6Range(res *ipParsed, candidate string, cfg IPConfig) bool {
 	a, b, found := strings.Cut(candidate, "-")
 	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
-	if !found || strings.ContainsAny(a+b, "%.") || !isIPAddrV6(a) || !isIPAddrV6(b) {
+	if !found || strings.ContainsAny(a+b, "%.-") || !isIPAddrV6(a) || !isIPAddrV6(b) {
 		return false
 	}
 	read := true
