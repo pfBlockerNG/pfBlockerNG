@@ -1429,6 +1429,12 @@ if (isset($_POST) && !empty($_POST)) {
 				$is_v6	= strpos($ip, ':') !== FALSE;
 				$family	= $is_v6 ? 6 : 4;
 				$type	= "IPv{$family} Suppression";
+				$table_2 = trim($table, "'");
+				if (!pfb_alerts_table_owned($table_2)) {
+					$pfb_found = FALSE;
+					$savemsg = pfb_alerts_table_refused_msg($table_2);
+					break;
+				}
 
 				$supp_key	= $is_v6 ? 'ipsuppression_v6' : 'ipsuppression';
 				$cfg_key	= $is_v6 ? 'v6suppression' : 'v4suppression';	// bare -- blob index
@@ -1500,6 +1506,11 @@ if (isset($_POST) && !empty($_POST)) {
 
 				$table_2 = trim($table, "'");
 				$type	= "IPv{$vtype} Permit {$table_2}";
+				if (!pfb_alerts_table_owned($table_2) && !pfb_alerts_permit_table_offered($table_2, $clists, "ipwhitelist{$vtype}")) {
+					$pfb_found = FALSE;
+					$savemsg = pfb_alerts_table_refused_msg($table_2);
+					break;
+				}
 				$ix	= ip_explode(trim($entry, "'"));	// Explode IP into evaluation strings
 
 				if (isset($clists['ipwhitelist' . $vtype][$table_2]['data'][$ix[0]])) {

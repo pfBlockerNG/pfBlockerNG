@@ -25,6 +25,12 @@ function config_read_file(bool $use_backup = false, bool $use_cache = true): boo
 /** Return true if the current logged-in user may access $page, per their privilege match list (priv.inc). */
 function isAllowedPage($page) {}
 
+/** A user's config entry as ['idx' => int|null, 'item' => array], NULL when there is none (auth.inc; CE 2.8 shape). */
+function getUserEntry($name) {}
+
+/** TRUE when the user entry holds privilege $privid (auth.inc). */
+function userHasPrivilege($userent, $privid = false) {}
+
 /** The friendly interface name a gateway sits on, FALSE for an unknown gateway name (gwlb.inc; stable CE 2.8.0..master). */
 function lookup_gateway_interface_by_name($name) {}
 

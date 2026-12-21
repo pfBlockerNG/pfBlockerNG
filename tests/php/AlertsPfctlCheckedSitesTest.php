@@ -86,6 +86,8 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 	private array $hadPfb   = [];
 	private bool $hadConfig   = false;
 	private mixed $savedConfig = null;
+	private bool $hadSession   = false;
+	private mixed $savedSession = null;
 
 	public static function setUpBeforeClass(): void
 	{
@@ -184,7 +186,20 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 		@file_put_contents($pfb['errlog'], '');
 
 		$GLOBALS['pfb_test_write_config_calls'] = [];
-		$GLOBALS['config'] = [];
+		// The Alerts actions act only on pfBlockerNG feed alias tables: register every one these cases
+		// post, plus an admin alias without the prefix and pfBlockerNG's own non-feed aliases (the DNSBL
+		// VIP host alias and port alias), which must still be refused.
+		$GLOBALS['config'] = ['aliases' => ['alias' => array_merge(array_map(
+			static fn (string $name): array => ['name' => $name, 'type' => 'urltable'],
+			['pfB_Deny_v4', 'pfB_Deny_v6', 'pfB_Hostile_v4', 'pfB_Permit_v4', 'pfB_Permit_v6',
+			 'pfB_Whitelist_v4', 'pfB_Whitelist_v6', 'Admin_hosts']
+		), [
+			['name' => 'pfB_DNSBL_VIPs', 'type' => 'host'],
+			['name' => 'pfB_DNSBL_Ports', 'type' => 'port'],
+		])]];
+		$this->hadSession   = isset($_SESSION);
+		$this->savedSession = $_SESSION ?? NULL;
+		$_SESSION = [];
 	}
 
 	protected function tearDown(): void
@@ -215,6 +230,13 @@ final class AlertsPfctlCheckedSitesTest extends TestCase
 			unset($GLOBALS['config']);
 		}
 		$this->savedConfig = null;
+
+		if ($this->hadSession) {
+			$_SESSION = $this->savedSession;
+		} else {
+			unset($_SESSION);
+		}
+		$this->savedSession = null;
 	}
 
 	/** Same shim shape as AlertsLivePunchApplyTest::writeShim(). */
@@ -1784,6 +1806,356 @@ SH
 		$this->assertStringContainsString('Force Reload', $result['savemsg']);
 		$this->assertSame([['add', $table, '198.51.100.37'], ['delete', $table, '198.51.100.37']], $this->logRows());
 		$this->assertFalse($this->feedPassLockIsHeld(), 'the lock is released after a failed undo');
+	}
+
+	// =====================================================================
+	// Only pfBlockerNG alias tables: every handler that takes the posted table
+	// =====================================================================
+
+	/**
+	 * Tables a hand-made request can name that are not pfBlockerNG feed tables: other subsystems'
+	 * tables, an admin alias without the prefix, a prefixed name with no alias behind it, and
+	 * pfBlockerNG's own non-feed aliases (the DNSBL VIP pass-rule destination and port alias).
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public static function foreignTables(): array
+	{
+		return [
+			'sshguard'               => ['sshguard'],
+			'virusprot'              => ['virusprot'],
+			'bogons'                 => ['bogons'],
+			'admin alias, no prefix' => ['Admin_hosts'],
+			'prefix but no alias'    => ['pfB_Unknown_v4'],
+			'v6 prefix but no alias' => ['pfB_Unknown_v6'],
+			'DNSBL VIP host alias'   => ['pfB_DNSBL_VIPs'],
+			'DNSBL port alias'       => ['pfB_DNSBL_Ports'],
+		];
+	}
+
+	/** @return array<string, array{string, string}> every Alerts IP action crossed with every foreign table. */
+	public static function ipActionsOnForeignTables(): array
+	{
+		$rows = [];
+		foreach (['addsuppress', 'unlock', 'lock', 'ip_white'] as $action) {
+			foreach (self::foreignTables() as $label => [$table]) {
+				$rows["{$action} on {$label}"] = [$action, $table];
+			}
+		}
+		return $rows;
+	}
+
+	/**
+	 * Given a request naming a table pfBlockerNG does not own, When any Alerts IP action runs, Then it
+	 * is refused with a message and changes nothing: no pfctl call, no config write, no unlock row.
+	 */
+	#[DataProvider('ipActionsOnForeignTables')]
+	public function testIpActionRefusesATableThatIsNotAPfBlockerNGAlias(string $action, string $table): void
+	{
+		$ip = '198.51.100.70';
+		putenv("PFB_TEST_SHOW_ENTRY={$ip}");
+		// The page offers only its own Permit lists, never the posted foreign name.
+		$clists = ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => []]]];
+
+		$result = pfb_alerts_ip_action($action, $ip, $table, '', $clists, []);
+
+		$this->assertTrue($result['redirect']);
+		$this->assertStringContainsString("Table [ {$table} ] is not a pfBlockerNG alias table", $result['savemsg']);
+		$this->assertSame([], $this->logRows(), 'a foreign table must never reach pfctl');
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'a refused table must not write config.xml');
+		$this->assertArrayNotHasKey('installedpackages', $GLOBALS['config']);
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['ip_unlock'], 'a refused table must not record an unlock row');
+	}
+
+	/**
+	 * Given a suppression entry and a request naming a foreign table, When the entry is deleted from
+	 * Alerts, Then nothing is re-added anywhere and the entry stays stored.
+	 */
+	#[DataProvider('foreignTables')]
+	public function testDeleteIpRefusesATableThatIsNotAPfBlockerNGAlias(string $table): void
+	{
+		$clists = ['ipsuppression' => ['data' => ['198.51.100.71/32' => "198.51.100.71/32\r\n"]]];
+
+		$result = pfb_alerts_oracle_delete_ip('198.51.100.71', $table, $clists);
+
+		$this->assertFalse($result['pfb_found']);
+		$this->assertStringContainsString("Table [ {$table} ] is not a pfBlockerNG alias table", $result['savemsg']);
+		$this->assertSame([], $this->logRows(), 'a foreign table must never reach pfctl');
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+		$this->assertArrayHasKey('198.51.100.71/32', $clists['ipsuppression']['data']);
+	}
+
+	/**
+	 * Given a Permit entry stored under a foreign table name, When it is deleted from Alerts, Then
+	 * nothing is deleted from that table and the entry stays stored.
+	 */
+	#[DataProvider('foreignTables')]
+	public function testDeleteIpWhitelistRefusesATableThatIsNotAPfBlockerNGAlias(string $table): void
+	{
+		$vtype = str_ends_with($table, '_v6') ? '6' : '4';
+		$entry = $vtype === '6' ? '2001:db8::71' : '198.51.100.71';
+		// The page offers only its own Permit lists, never the posted foreign name.
+		$clists = ["ipwhitelist{$vtype}" => ["pfB_Whitelist_v{$vtype}" => ['base64_idx' => 0, 'data' => [$entry => "{$entry}\r\n"]]]];
+
+		$result = pfb_alerts_oracle_delete_ipwhitelist($entry, $table, $clists);
+
+		$this->assertFalse($result['pfb_found']);
+		$this->assertStringContainsString("Table [ {$table} ] is not a pfBlockerNG alias table", $result['savemsg']);
+		$this->assertSame([], $this->logRows(), 'a foreign table must never reach pfctl');
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+		$this->assertArrayHasKey($entry, $clists["ipwhitelist{$vtype}"]["pfB_Whitelist_v{$vtype}"]['data']);
+	}
+
+	// =====================================================================
+	// A Permit list the page offers before an update pass registers its alias
+	// =====================================================================
+
+	/**
+	 * Given a new Permit group the page offers (its own config row) but no update pass has registered
+	 * as an alias yet, When an alert IP is whitelisted into it, Then the entry is added and stored:
+	 * filling an empty Permit group from Alerts is how it gets its first entry.
+	 */
+	public function testIpWhiteAddsToAnOfferedPermitListThatHasNoAliasYet(): void
+	{
+		$clists = ['ipwhitelist4' => ['pfB_NewPermit_v4' => ['base64_idx' => 0, 'data' => []]]];
+
+		$result = $this->withWriteConfigLockProbe(
+			function () use (&$clists): array {
+				return pfb_alerts_ip_action('ip_white', '198.51.100.75', 'pfB_NewPermit_v4', '', $clists, []);
+			}
+		);
+
+		$this->assertStringNotContainsString('is not a pfBlockerNG alias table', $result['savemsg']);
+		$this->assertStringContainsString('added', $result['savemsg']);
+		$this->assertSame(['add', 'pfB_NewPermit_v4', '198.51.100.75'], $this->lastLogRow());
+		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	/**
+	 * Given an entry in an offered Permit list that has no registered alias yet, When it is deleted
+	 * from Alerts, Then it is deleted and stored.
+	 */
+	public function testDeleteIpWhitelistDeletesFromAnOfferedPermitListThatHasNoAliasYet(): void
+	{
+		$clists = ['ipwhitelist4' => ['pfB_NewPermit_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.76' => "198.51.100.76\r\n"]]]];
+
+		$result = $this->withWriteConfigLockProbe(
+			function () use (&$clists): array {
+				return pfb_alerts_oracle_delete_ipwhitelist("'198.51.100.76'", "'pfB_NewPermit_v4'", $clists);
+			}
+		);
+
+		$this->assertTrue($result['pfb_found']);
+		$this->assertStringContainsString('deleted', $result['savemsg']);
+		$this->assertArrayNotHasKey('198.51.100.76', $clists['ipwhitelist4']['pfB_NewPermit_v4']['data']);
+		$this->assertSame(['delete', 'pfB_NewPermit_v4', '198.51.100.76'], $this->lastLogRow());
+		$this->assertNotEmpty($GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	/** @return array<string, array{string}> the foreign tables without pfBlockerNG's pfB_ prefix. */
+	public static function foreignTablesOutsideThePfBNamespace(): array
+	{
+		return array_filter(self::foreignTables(), static fn (array $row): bool => !str_starts_with($row[0], 'pfB_'));
+	}
+
+	/**
+	 * Given a Permit list keyed by a name outside pfBlockerNG's namespace (the page never builds one; a
+	 * future source of keys might), When Whitelist or its delete names it, Then it is refused and no
+	 * pfctl call or config write follows: an offered list counts only inside the pfB_ namespace.
+	 */
+	#[DataProvider('foreignTablesOutsideThePfBNamespace')]
+	public function testOfferedPermitListOutsideThePfBNamespaceIsStillRefused(string $table): void
+	{
+		$ip = '198.51.100.79';
+		$clists = ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => [$ip => "{$ip}\r\n"]]],
+			   'ipwhitelist6' => [$table => ['base64_idx' => 0, 'data' => [$ip => "{$ip}\r\n"]]]];
+
+		$white = pfb_alerts_ip_action('ip_white', '198.51.100.80', $table, '', $clists, []);
+		$delete = pfb_alerts_oracle_delete_ipwhitelist($ip, $table, $clists);
+
+		$this->assertStringContainsString("Table [ {$table} ] is not a pfBlockerNG alias table", $white['savemsg']);
+		$this->assertFalse($delete['pfb_found']);
+		$this->assertStringContainsString("Table [ {$table} ] is not a pfBlockerNG alias table", $delete['savemsg']);
+		$this->assertSame([], $this->logRows(), 'a foreign table must never reach pfctl');
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	/** @return array<string, array{string}> the actions whose table comes from the alert row, not the Permit list. */
+	public static function alertRowActions(): array
+	{
+		return ['addsuppress' => ['addsuppress'], 'unlock' => ['unlock'], 'lock' => ['lock']];
+	}
+
+	/**
+	 * Given an offered Permit list with no registered alias, When Suppress, Unlock or Lock names it,
+	 * Then it is still refused: only Whitelist and its delete take the page's Permit list as proof.
+	 */
+	#[DataProvider('alertRowActions')]
+	public function testAlertRowActionsStillRefuseAnOfferedPermitListThatHasNoAlias(string $action): void
+	{
+		$ip = '198.51.100.77';
+		putenv("PFB_TEST_SHOW_ENTRY={$ip}");
+		$clists = ['ipwhitelist4' => ['pfB_NewPermit_v4' => ['base64_idx' => 0, 'data' => []]]];
+
+		$result = pfb_alerts_ip_action($action, $ip, 'pfB_NewPermit_v4', '', $clists, []);
+
+		$this->assertStringContainsString('Table [ pfB_NewPermit_v4 ] is not a pfBlockerNG alias table', $result['savemsg']);
+		$this->assertSame([], $this->logRows());
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	/** Given an offered Permit list with no registered alias, When delete_ip names it, Then it is refused. */
+	public function testDeleteIpStillRefusesAnOfferedPermitListThatHasNoAlias(): void
+	{
+		$clists = [
+			'ipsuppression' => ['data' => ['198.51.100.78/32' => "198.51.100.78/32\r\n"]],
+			'ipwhitelist4'  => ['pfB_NewPermit_v4' => ['base64_idx' => 0, 'data' => []]],
+		];
+
+		$result = pfb_alerts_oracle_delete_ip('198.51.100.78', 'pfB_NewPermit_v4', $clists);
+
+		$this->assertFalse($result['pfb_found']);
+		$this->assertStringContainsString('Table [ pfB_NewPermit_v4 ] is not a pfBlockerNG alias table', $result['savemsg']);
+		$this->assertSame([], $this->logRows());
+	}
+
+	// =====================================================================
+	// Unlock/Lock and "User - Config: Deny Config Write"
+	// =====================================================================
+
+	/** Log a session user in, the way the webConfigurator session holds it. */
+	private function loginAs(string $name, array $privs): void
+	{
+		$GLOBALS['config']['system']['user'] = [['name' => $name, 'priv' => $privs]];
+		$_SESSION['Username'] = $name;
+	}
+
+	/** @return array<string, array{string}> */
+	public static function liveOnlyActions(): array
+	{
+		return ['unlock' => ['unlock'], 'lock' => ['lock']];
+	}
+
+	/**
+	 * Given a user whose account denies config writes, When they Unlock or Lock an IP, Then the live
+	 * table is not touched and no unlock row changes: these actions never write config.xml, so
+	 * write_config() cannot refuse them the way it refuses Suppress and Whitelist.
+	 */
+	#[DataProvider('liveOnlyActions')]
+	public function testDenyConfigWriteUserCannotUnlockOrLock(string $action): void
+	{
+		$ip = '198.51.100.72';
+		putenv("PFB_TEST_SHOW_ENTRY={$ip}");
+		$this->loginAs('auditor', ['page-firewall-pfblockerng', 'user-config-readonly']);
+		$before = "{$ip},pfB_Deny_v4\n";
+		file_put_contents($GLOBALS['pfb']['ip_unlock'], $before);
+
+		$result = pfb_alerts_ip_action($action, $ip, 'pfB_Deny_v4', '', [], [$ip => 'pfB_Deny_v4']);
+
+		$this->assertTrue($result['redirect']);
+		$this->assertStringContainsString('Deny Config Write', $result['savemsg']);
+		$this->assertStringContainsString('pfB_Deny_v4', $result['savemsg']);
+		$this->assertSame([], $this->logRows(), 'a Deny Config Write user must not change a live table');
+		$this->assertSame($before, file_get_contents($GLOBALS['pfb']['ip_unlock']));
+	}
+
+	/**
+	 * Given a user with config write access (or the admin account), When they Unlock an IP, Then the
+	 * live table changes as before.
+	 */
+	public function testUserWithConfigWriteAccessStillUnlocks(): void
+	{
+		$ip = '198.51.100.73';
+		putenv("PFB_TEST_SHOW_ENTRY={$ip}");
+		$this->loginAs('operator', ['page-firewall-pfblockerng']);
+
+		$result = pfb_alerts_ip_action('unlock', $ip, 'pfB_Deny_v4', '', [], []);
+
+		$this->assertStringContainsString('temporarily Unlocked', $result['savemsg']);
+		$this->assertSame(['delete', 'pfB_Deny_v4', $ip], $this->lastLogRow());
+	}
+
+	/** The admin account is never held to Deny Config Write, the same as in pfSense's write_config(). */
+	public function testAdminAccountStillLocks(): void
+	{
+		$ip = '198.51.100.74';
+		$this->loginAs('admin', ['user-config-readonly']);
+
+		$result = pfb_alerts_ip_action('lock', $ip, 'pfB_Deny_v4', '', [], []);
+
+		$this->assertStringContainsString('re-locked', $result['savemsg']);
+		$this->assertSame(['add', 'pfB_Deny_v4', $ip], $this->lastLogRow());
+	}
+
+	/**
+	 * Suppress or Whitelist of an address already stored: no config write follows, so write_config()
+	 * never refuses the live table change and the unlock-row change that come after it.
+	 *
+	 * @return array<string, array{string, string, array<string, mixed>, string}>
+	 */
+	public static function alreadyStoredActions(): array
+	{
+		$host = "198.51.100.75/32\r\n";
+		$range = "198.51.100.0/24\r\n";
+		return [
+			'suppress, entry already stored' => ['addsuppress', 'pfB_Deny_v4',
+				['ipsuppression' => ['data' => ['198.51.100.75/32' => $host], 'base64' => base64_encode($host)]], 'already exists'],
+			'suppress, a range already covers it' => ['addsuppress', 'pfB_Deny_v4',
+				['ipsuppression' => ['data' => ['198.51.100.0/24' => $range], 'base64' => base64_encode($range)]], 'already covered'],
+			'whitelist, already in the Permit list' => ['ip_white', 'pfB_Whitelist_v4',
+				['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => ['198.51.100.75' => "198.51.100.75\r\n"]]]], ''],
+		];
+	}
+
+	/**
+	 * Given a user whose account denies config writes and an IP that is already suppressed or
+	 * permitted, When they Suppress or Whitelist it again, Then no live table changes and its unlock
+	 * row stays, the same as for Unlock and Lock.
+	 */
+	#[DataProvider('alreadyStoredActions')]
+	public function testDenyConfigWriteUserAlreadyStoredLeavesTableAndUnlockRow(string $action, string $table, array $clists, string $msg): void
+	{
+		$ip = '198.51.100.75';
+		putenv("PFB_TEST_SHOW_ENTRY={$ip}");
+		$this->loginAs('auditor', ['page-firewall-pfblockerng', 'user-config-readonly']);
+		$before = "{$ip},pfB_Deny_v4\n";
+		file_put_contents($GLOBALS['pfb']['ip_unlock'], $before);
+
+		$result = pfb_alerts_ip_action($action, $ip, $table, '', $clists, [$ip => 'pfB_Deny_v4']);
+
+		$this->assertSame($action === 'addsuppress', $result['redirect']);
+		if ($msg === '') {
+			$this->assertSame('', $result['savemsg']);
+		} else {
+			$this->assertStringContainsString($msg, $result['savemsg']);
+		}
+		$this->assertSame([], $this->logRows(), 'a Deny Config Write user must not change a live table');
+		$this->assertSame($before, file_get_contents($GLOBALS['pfb']['ip_unlock']));
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	/**
+	 * The admin account is never held to Deny Config Write: Suppress of an IP already stored still
+	 * drops its unlock row.
+	 */
+	public function testAdminAccountAlreadyStoredSuppressStillDropsUnlockRow(): void
+	{
+		$ip = '198.51.100.76';
+		$this->loginAs('admin', ['user-config-readonly']);
+		file_put_contents($GLOBALS['pfb']['ip_unlock'], "{$ip},pfB_Deny_v4\nkeepme.example,pfB_Keep_v4\n");
+		$host = "{$ip}/32\r\n";
+
+		$result = pfb_alerts_ip_action(
+			'addsuppress',
+			$ip,
+			'pfB_Deny_v4',
+			'',
+			['ipsuppression' => ['data' => ["{$ip}/32" => $host], 'base64' => base64_encode($host)]],
+			[$ip => 'pfB_Deny_v4', 'keepme.example' => 'pfB_Keep_v4']
+		);
+
+		$this->assertStringContainsString('already exists', $result['savemsg']);
+		$this->assertSame("keepme.example,pfB_Keep_v4\n", file_get_contents($GLOBALS['pfb']['ip_unlock']));
 	}
 
 	/** @return string[] the last [op, table, entry] row the shim logged. */

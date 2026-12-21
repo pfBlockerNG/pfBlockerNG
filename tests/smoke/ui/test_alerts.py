@@ -828,6 +828,90 @@ def test_deny_config_write_operator_suppress_leaves_the_host_blocked(
         helpers.reset(vm)
 
 
+def test_deny_config_write_operator_unlock_leaves_the_host_blocked(
+    smoke_vm: helpers.SmokeVM,
+    deployed_vm: helpers.SmokeVM,
+    webgui_protocol: str,
+) -> None:
+    """Unlock by a "Deny Config Write" user changes no live table.
+
+    * GIVEN: a Deny table that blocks the target host, and a webConfigurator user holding
+      the pfBlockerNG privilege plus "User - Config: Deny Config Write"
+      (``user-config-readonly``).
+    * WHEN: that user drives the Unlock icon (``ip_remove=unlock``) for the host.
+    * THEN: the page names the Deny Config Write refusal (proof the handler ran) and the
+      host still matches the live table.
+
+    Failability: dropping the account check lets the live punch run -> the host no
+    longer matches and the message assertion fails.
+    """
+    vm = smoke_vm
+    target = "198.18.8.9"
+    username = f"pfbro{uuid.uuid4().hex[:10]}"
+    password = uuid.uuid4().hex
+
+    feed_url = helpers.write_local_feed(vm, "ui_unlock_ro.txt", "198.18.8.0/24\n")
+    spec = helpers.IpCase(aliasname="uiunlockro", feed_url=feed_url, header="uiunlockro")
+    table = spec.alias
+    orig_nextuid = helpers.config_get(vm, "system/nextuid")
+
+    helpers.inject(vm, spec)
+    helpers.reload(vm, "updateip")
+    helpers.apply_filter_sync(vm)
+    user_created = False
+    try:
+        matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
+        assert matched, f"{target} expected to match pf table {table} before the refused unlock; pfctl said: {raw!r}"
+
+        _create_scoped_user(vm, username, password, ("page-firewall-pfblockerng", "user-config-readonly"))
+        user_created = True
+        https = webgui_protocol == "https"
+        scoped = WebUI(
+            host=deployed_vm.host,
+            port=deployed_vm.web_port,
+            username=username,
+            password=password,
+            scheme="https" if https else "http",
+            verify=not https,
+        )
+        scoped.login()
+
+        resp = _post_action(scoped, {"ip_remove": "unlock", "ip": target, "table": table})
+        assert "Deny Config Write" in resp.text, "the refused Unlock did not report the refusal (did the handler run?)"
+        matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
+        assert matched, f"{target} no longer matches pf table {table} after a refused Unlock; pfctl said: {raw!r}"
+    finally:
+        if user_created:
+            _delete_scoped_user(vm, username, orig_nextuid)
+        helpers.reset(vm)
+
+
+def test_lock_refuses_a_table_pfblockerng_does_not_own(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Lock acts only on pfBlockerNG alias tables.
+
+    * GIVEN: a live pf table that is not a pfBlockerNG alias (created directly with pfctl).
+    * WHEN: the administrator posts Lock (``ip_remove=lock``) naming that table.
+    * THEN: the page says the table is not a pfBlockerNG alias table, and the address was
+      not added to it.
+
+    Failability: dropping the table check lets ``pfctl -T add`` run -> the address
+    matches the foreign table and the message assertion fails.
+    """
+    vm = smoke_vm
+    table = f"pfbsmoke{uuid.uuid4().hex[:8]}"
+    target = "198.18.9.9"
+    seed = "198.18.10.1"
+    vm.ssh(helpers.PFCTL, "-t", table, "-T", "add", seed)
+    try:
+        assert seed in helpers.pfctl_table_members(vm, table), f"setup: foreign table {table} was not created"
+        resp = _post_action(webui, {"ip_remove": "lock", "ip": target, "table": table})
+        assert "is not a pfBlockerNG alias table" in resp.text, "the Lock was not refused (did the handler run?)"
+        matched, raw = helpers.pfctl_table_test_raw(vm, table, target)
+        assert not matched, f"{target} was added to foreign table {table}; pfctl said: {raw!r}"
+    finally:
+        vm.ssh(helpers.PFCTL, "-t", table, "-T", "kill")
+
+
 def test_addsuppress_v6_carves_containing_range_and_spares_sibling(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
