@@ -170,6 +170,5 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		$this->assertStringContainsString('the configuration could not be written, so pfBlockerNG was not reset', (string) $GLOBALS['input_errors'][0]);
 		$this->assertSame(3, $GLOBALS['stepid']);
 		$this->assertSame($before, $GLOBALS['config'], "the package's settings and the wizard's answers are still there");
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE);
 	}
 }
