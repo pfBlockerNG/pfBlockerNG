@@ -42,6 +42,7 @@ def _build(
     top1m_feeds: Iterable[str] = (),
     user_feeds: Iterable[str] = (),
     tld_exclusion: Iterable[str] = (),
+    permit_feeds: Iterable[str] = (),
 ) -> P.BuildResult:
     """Build from an in-memory manifest. ``feeds`` maps a feed name -> raw lines;
     each line is routed by its OWN shape (the permanent per-line capture guard,
@@ -51,11 +52,13 @@ def _build(
     ``user_feeds`` names the feeds tagged provenance='user' (a DNSBL Group Custom_List,
     sovereign band 5). ``user_unlock`` is the temporary per-alert unlock set (#51),
     merged into whiteDB as band-6 user allows exactly like ``user_whitelist``.
-    ``top1m_feeds`` names the feeds whose Groups tick TOP1M filtering.
+    ``top1m_feeds`` names the feeds whose Groups tick TOP1M filtering. ``permit_feeds``
+    names the feeds in permit mode (every host line is a band-2 wildcard allow).
     """
     raw_store = {name: lines for name, lines in feeds.items()}
     user_set = set(user_feeds)
     top1m_set = set(top1m_feeds)
+    permit_set = set(permit_feeds)
     manifest = {
         "feeds": [
             {
@@ -65,6 +68,7 @@ def _build(
                 "log_flag": "1",
                 "provenance": "user" if name in user_set else "feed",
                 "top1m": name in top1m_set,
+                **({"mode": "permit"} if name in permit_set else {}),
             }
             for name in feeds
         ],

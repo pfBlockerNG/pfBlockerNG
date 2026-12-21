@@ -13,8 +13,6 @@ live answer is also compared with it.
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
 import pfb_unbound as P
@@ -106,10 +104,39 @@ class TestRulesThatCoverTheWwwName:
         # A permit feed lists shop.example (band-2 wildcard); a band-4 exact allow on the same key
         # must leave www.shop.example to the permit row, which still beats the band-1 block.
         feeds = {"permit": ["shop.example"], "block": ["||shop.example^"], "allow": [EXACT + "$important"]}
-        result = _build_with_permit(feeds, permit_feeds=["permit"])
+        result = _build(feeds, permit_feeds=["permit"])
         assert _labels(result, "shop.example", "www.shop.example") == {
             "shop.example": "resolve",
             "www.shop.example": "resolve",
+        }
+
+    @pytest.mark.parametrize("cover", ["permit", "wildcard"])
+    def test_www_name_keeps_the_band_of_the_rule_that_covers_it(self, cover: str) -> None:
+        # Given an $important block (band 3), a band-2 rule that covers www.shop.example (a permit
+        # row or @@||shop.example^) and a band-4 exact @@/^shop\.example$/$important on the same key,
+        # shop.example resolves at band 4 while www.shop.example meets only the band-2 rule and stays
+        # blocked.
+        feeds = {"block": ["||shop.example^$important"], "allow": [EXACT + "$important"]}
+        if cover == "permit":
+            feeds["permit"] = ["shop.example"]
+        else:
+            feeds["allow"].insert(0, "@@||shop.example^")
+        result = _build(feeds, permit_feeds=["permit"])
+        assert _labels(result, "shop.example", "www.shop.example") == {
+            "shop.example": "resolve",
+            "www.shop.example": "block",
+        }
+
+    def test_user_exact_allow_does_not_lift_a_feed_wildcard_over_a_user_www_block(self) -> None:
+        # A Custom List @@/^shop\.example$/ (band 6) and a feed @@||shop.example^ (band 2) share a key;
+        # the Custom List ||www.shop.example^ (band 5) still blocks www.shop.example (nothing blocks shop.example).
+        result = _build(
+            {"cust": [EXACT, "||www.shop.example^"], "allow": ["@@||shop.example^"]},
+            user_feeds=["cust"],
+        )
+        assert _labels(result, "shop.example", "www.shop.example") == {
+            "shop.example": "pass",
+            "www.shop.example": "block",
         }
 
     @pytest.mark.parametrize("source", ["user_whitelist", "user_unlock"])
@@ -125,28 +152,3 @@ class TestRulesThatCoverTheWwwName:
             "shop.example": "resolve",
             "www.shop.example": "resolve",
         }
-
-
-def _build_with_permit(feeds: dict[str, list[str]], *, permit_feeds: list[str]) -> P.BuildResult:
-    """``_build`` with the named feeds in permit mode (every host line is a band-2 wildcard allow)."""
-    manifest = {
-        "feeds": [
-            {
-                "raw": name,
-                "feed": name,
-                "group": name,
-                "log_flag": "1",
-                "provenance": "feed",
-                "top1m": False,
-                **({"mode": "permit"} if name in permit_feeds else {}),
-            }
-            for name in feeds
-        ],
-    }
-    config: dict[str, Any] = {
-        "tld_wildcard_blacklist": [],
-        "tld_wildcard_exclusion": [],
-        "user_whitelist": [],
-        "user_unlock": [],
-    }
-    return P.build(manifest, config, line_reader=lambda raw: list(feeds.get(raw, [])))
