@@ -148,29 +148,43 @@ def test_repeats_still_follow_their_event_without_other_rows(rows: list[list[str
     assert _marks(rows) == "+--", f"expected marks '+--', got {_marks(rows)!r} in {rows!r}"
 
 
-def test_a_row_the_log_queue_drops_leaves_no_run_open(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Given dnsbl.log rows going through the module's dropping queue handler, with room for one row
+def _filler() -> logging.LogRecord:
+    return logging.LogRecord("filler", logging.INFO, "", 0, "filler", None, None)
+
+
+def _dropping_queue(monkeypatch: pytest.MonkeyPatch, size: int) -> queue.Queue[logging.LogRecord]:
+    # dnsbl.log rows go through the module's dropping queue handler, into a queue of this size
     monkeypatch.setitem(pfb_unbound.pfb, "python_nolog", False)
     monkeypatch.setitem(pfb_unbound.pfb, "sqlite3_resolver_con", False)
     monkeypatch.setitem(pfb_unbound.pfb, "sqlite3_dnsbl_con", False)
     monkeypatch.setitem(pfb_unbound.pfb, "log_dropped", 0)
-    rows_queue: queue.Queue[logging.LogRecord] = queue.Queue(maxsize=1)
+    rows_queue: queue.Queue[logging.LogRecord] = queue.Queue(maxsize=size)
     logger = logging.getLogger("pfb.test.dnsbl-dup-mark")
     monkeypatch.setattr(logger, "handlers", [pfb_unbound._PfbDropQueueHandler(rows_queue)])
     monkeypatch.setattr(logger, "propagate", False)
     logger.setLevel(logging.INFO)
     monkeypatch.setitem(pfb_unbound.pfb_loggers, "/var/log/pfblockerng/dnsbl.log", logger)
+    return rows_queue
+
+
+def _drain(rows_queue: queue.Queue[logging.LogRecord], written: list[list[str]]) -> None:
+    while not rows_queue.empty():
+        written.append(rows_queue.get_nowait().getMessage().split(","))
+
+
+def test_a_row_the_log_queue_drops_leaves_no_run_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Given dnsbl.log rows going through the module's dropping queue handler, with room for one row
+    rows_queue = _dropping_queue(monkeypatch, 1)
     written: list[list[str]] = []
 
     def drain() -> None:
-        while not rows_queue.empty():
-            written.append(rows_queue.get_nowait().getMessage().split(","))
+        _drain(rows_queue, written)
 
     # When another client's block is written, the client's block is dropped by a full queue,
     # and the client then repeats it
     _other_block()
     drain()
-    rows_queue.put_nowait(logging.LogRecord("filler", logging.INFO, "", 0, "filler", None, None))
+    rows_queue.put_nowait(_filler())
     _block()
     assert pfb_unbound.pfb["log_dropped"] == 1, "the client's first block was not dropped"
     rows_queue.get_nowait()
@@ -181,6 +195,34 @@ def test_a_row_the_log_queue_drops_leaves_no_run_open(monkeypatch: pytest.Monkey
     assert [(row[CLIENT], row[MARK]) for row in written] == [(CLIENT_OTHER, "+"), (CLIENT_REPEAT, "+")], (
         f"expected the repeat as a new row, got {written!r}"
     )
+
+
+def test_a_row_another_thread_loses_meanwhile_leaves_the_run_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Given room for the client's rows, and another log whose queue is full
+    rows_queue = _dropping_queue(monkeypatch, 2)
+    full_queue: queue.Queue[logging.LogRecord] = queue.Queue(maxsize=1)
+    full_queue.put_nowait(_filler())
+    other_log = pfb_unbound._PfbDropQueueHandler(full_queue)
+    queue_row = pfb_unbound.pfb_log
+
+    def queue_row_while_another_thread_loses_one(path: str, line: str) -> None:
+        queue_row(path, line)
+        other = threading.Thread(target=other_log.enqueue, args=(_filler(),), daemon=True)
+        other.start()
+        other.join(GUARD_SECONDS)
+        assert not other.is_alive(), "the other thread did not return"
+
+    monkeypatch.setattr(pfb_unbound, "pfb_log", queue_row_while_another_thread_loses_one)
+
+    # When the client repeats a block while another thread's rows are dropped
+    _block()
+    _block()
+    written: list[list[str]] = []
+    _drain(rows_queue, written)
+
+    # Then both of the client's rows were queued, and the repeat is still a repeat
+    assert pfb_unbound.pfb["log_dropped"] == 2, "the other thread's rows were not dropped"
+    assert _marks(written) == "+-", f"expected marks '+-', got {_marks(written)!r} in {written!r}"
 
 
 def test_the_writers_lock_keeps_other_threads_out() -> None:
