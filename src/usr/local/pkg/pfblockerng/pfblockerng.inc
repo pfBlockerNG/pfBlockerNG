@@ -8968,9 +8968,10 @@ function pfb_geoip_generation_publication_unlock($lock): void {
 
 /**
  * Rewrite a comma-separated ZIP member in place, as `sed 's/,[[:space:]]/; /g' | tr ',' '\n'`
- * did: a comma followed by a blank becomes "; ", every other comma a newline. The file is read
- * in $chunk-byte slices (a comma at a slice end waits for its next byte), so one huge line is
- * never held whole. The output is the same length as the input, so the rewrite goes back over
+ * did: a comma followed by a blank becomes "; ", every other comma a newline -- except after a
+ * '#' on its line, where a bare comma belongs to the remark and stays (issue #5230). The file is
+ * read in $chunk-byte slices (a comma at a slice end waits for its next byte), so one huge line
+ * is never held whole. The output is the same length as the input, so the rewrite goes back over
  * the bytes it has already read and needs no second copy; on failure $path may be partly
  * rewritten and the caller discards it.
  */
@@ -8979,11 +8980,11 @@ function pfb_zip_comma_rewrite(string $path, int $chunk = 1048576): bool {
 	if ($fh === FALSE) {
 		return FALSE;
 	}
-	$map      = array(', ' => '; ', ",\t" => '; ', ",\r" => '; ', ",\f" => '; ', ",\x0B" => '; ', ',' => "\n");
-	$ok       = TRUE;
-	$carry    = '';
-	$read_off = 0;
-	$writ_off = 0;
+	$ok         = TRUE;
+	$carry      = '';
+	$in_remark  = FALSE;
+	$read_off   = 0;
+	$writ_off   = 0;
 	while (TRUE) {
 		if (fseek($fh, $read_off) !== 0) {
 			$ok = FALSE;
@@ -9004,15 +9005,34 @@ function pfb_zip_comma_rewrite(string $path, int $chunk = 1048576): bool {
 			$carry = ',';
 			$data  = substr($data, 0, -1);
 		}
-		$data = strtr($data, $map);
-		if (fseek($fh, $writ_off) !== 0 || fwrite($fh, $data) !== strlen($data)) {
+		$out = '';
+		$len = strlen($data);
+		for ($i = 0; $i < $len; $i++) {
+			$span = strcspn($data, ",#\n", $i);
+			$out .= substr($data, $i, $span);
+			$i   += $span;
+			if ($i >= $len) {
+				break;
+			}
+			$byte = $data[$i];
+			if ($byte !== ',') {
+				$in_remark = ($byte === '#') || ($in_remark && $byte !== "\n");
+				$out      .= $byte;
+			} elseif ($i + 1 < $len && str_contains(" \t\r\f\x0B", $data[$i + 1])) {
+				$out .= '; ';
+				$i++;
+			} else {
+				$out .= $in_remark ? ',' : "\n";
+			}
+		}
+		if (fseek($fh, $writ_off) !== 0 || fwrite($fh, $out) !== strlen($out)) {
 			$ok = FALSE;
 			break;
 		}
-		$writ_off += strlen($data);
+		$writ_off += strlen($out);
 	}
 	if ($ok && $carry !== '') {
-		$ok = fseek($fh, $writ_off) === 0 && fwrite($fh, "\n") === 1;
+		$ok = fseek($fh, $writ_off) === 0 && fwrite($fh, $in_remark ? ',' : "\n") === 1;
 	}
 	return (fclose($fh) !== FALSE) && $ok;
 }
@@ -25120,16 +25140,18 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				}
 			} else {
 				pfb_logger('.', 1);
-				// Process ZIP file (SFS and hpHosts workaround)
+				// Process ZIP file. Only an IP list is split at its commas (one-line lists such
+				// as SFS); a DNSBL list is read as delivered, like its gzip form (issue #5230).
 				// ADR-46: stdout extraction (-xOf) -- member names never reach the
 				// filesystem, so no member-name guard is needed on this path.
+				$zip_split_commas = ($type === '' && pfb_valid_vtype($vtype));
 				$retval = pfb_download_initial_retval();
 				$reject_detail = array();
 				$inner_rejected = FALSE;
 				$pfb_sanity = NULL;
 				$tar_bin = escapeshellcmd($pfb['tar'] ?? '/usr/bin/tar');
 				if (!pfb_stage_publish($orig_download,
-				    static function (string $staged) use ($file_dwn_esc, $list_url, $tar_bin,
+				    static function (string $staged) use ($file_dwn_esc, $list_url, $tar_bin, $zip_split_commas,
 				        &$output, &$retval, &$reject_detail, &$inner_rejected, &$pfb_sanity): int {
 					exec(pfb_extract_cmd("{$tar_bin} -xOf {$file_dwn_esc} > " . escapeshellarg($staged)), $output, $retval);
 					if ($retval !== 0) {
@@ -25137,7 +25159,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					}
 					// The comma rewrite runs over bounded chunks of the capped extraction: a
 					// line-buffering filter would hold one whole line of the member in memory.
-					if (!pfb_zip_comma_rewrite($staged)) {
+					if ($zip_split_commas && !pfb_zip_comma_rewrite($staged)) {
 						return pfb_download_initial_retval();
 					}
 					// issue #2169: the inner-content gate unlinks whatever it probes, so
