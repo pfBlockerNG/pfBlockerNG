@@ -4750,7 +4750,7 @@ function pfb_core_gp_entry_valid(string $entry): bool {
  * The revision of Core's settings as config.xml projects them (issue #3924): 52 bits of the HMAC-SHA256 of their JSON, exact in PHP,
  * JSON and JS and never 0. Core and the Outpost compare it for equality only: equal settings, equal revision, on this box. Keyed
  * (issue #3937) because the settings hold feed credentials and Core shows the revision to its clients: without the key it confirms
- * no guess. Every caller passes all of the projections (pfb_core_settings()): Core sends the adapter's revision back as expectedRevision.
+ * no guess. Every caller passes all of the projections (pfb_core_settings()).
  *
  * @param array<string, array<string, mixed>> $settings
  */
@@ -7258,8 +7258,8 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
  * values of every projection (pfb_core_settings()). `read` answers them with their revision. `write` stores what differs from
  * config.xml with one write_config(), taking no lock (issue #5330): each changed `dns` field in its registered key, and each feed
  * projection merged into its section (pfb_core_feed_merge(), issue #3937) and `schedule` merged into its keys (pfb_core_schedule_merge(),
- * issue #3941) and each table-driven projection merged into its keys (pfb_core_table_merge(), issue #4031); `ingest` is never written (a write that changes it is `invalid_argument`, after the revision check: a stale Core gets `conflict`), nor is a Blacklist provider's title or feed (issue #3978, the same way). It refuses with `conflict` when config.xml is no longer
- * at the revision Core read, and with `unavailable` when it could not change config.xml (a refused write_config(), a client-IP metrics privacy step that failed). A malformed request is `invalid_argument` and touches nothing.
+ * issue #3941) and each table-driven projection merged into its keys (pfb_core_table_merge(), issue #4031); `ingest` is never written (a write that changes it is `invalid_argument`), nor is a Blacklist provider's title or feed (issue #3978, the same way). It compares no
+ * revision (pfSense's last writer wins with the whole file) and refuses with `unavailable` when it could not change config.xml (a refused write_config(), a client-IP metrics privacy step that failed). A malformed request is `invalid_argument` and touches nothing.
  * The interface lookup runs at most once per request. Calls Core, which waits on this, only for its DNS statistics methods: the client-IP
  * privacy step (pfb_metrics_client_save(), issue #4449).
  *
@@ -7340,22 +7340,19 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	$dnsLists = pfb_core_dns_list_fields();
 	$wanted = $request['settings']['dns'];
 	$now = pfb_core_settings($interfaces);
-	if (pfb_core_settings_revision($now) !== $request['expectedRevision']) {
-		return pfb_core_settings_refusal('conflict', 'the configuration is not at expectedRevision');
-	}
-	// issue #3975: Core holds a read-only projection as it read it, and the revision just matched, so a difference is a write of it
+	// issue #3975: Core holds a read-only projection as it read it, so a difference is a write of it or a read config.xml has moved past
 	foreach (['ingest', 'maintenance', 'hooks', 'pfbdns', 'crowdsec', 'spoa', 'events', 'credentials'] as $id) {
 		$readOnly = pfb_core_ingest_faults($request['settings'][$id], $now[$id], $id);
 		if ($readOnly !== []) {
 			return pfb_core_settings_refusal('invalid_argument', "{$id} is read-only: config.xml and the platform own it", $readOnly);
 		}
 	}
-	// issue #4038: the pfB-DNS switch is the DNS page's; the revision just matched, so a difference is a write of it
+	// issue #4038: the pfB-DNS switch is the DNS page's, so a difference is a write of it or a read config.xml has moved past
 	if ($request['settings']['dns']['pfbDnsEnabled'] !== $now['dns']['pfbDnsEnabled']) {
 		return pfb_core_settings_refusal('invalid_argument', 'dns.pfbDnsEnabled is read-only: the DNS page owns it',
 			[['field' => 'dns.pfbDnsEnabled', 'message' => 'read-only: the DNS page owns it']]);
 	}
-	// issue #3978: a provider's title and feed are the package's Blacklist definitions; the revision just matched, so a difference is a write
+	// issue #3978: a provider's title and feed are the package's Blacklist definitions, so a difference is a write or an older read
 	$packaged = array_column($now['schedule']['categoryProviders'], NULL, 'id');
 	$fixed = [];
 	foreach ($request['settings']['schedule']['categoryProviders'] as $i => $provider) {
@@ -7396,7 +7393,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		$keys['dnsbl/pfb_client_policies'] = pfb_core_policy_clients_stored($clients);
 	}
 	if ($changed === [] && $sections === [] && $keys === []) {
-		return ['version' => 1, 'revision' => $request['expectedRevision']];
+		return ['version' => 1, 'revision' => pfb_core_settings_revision($now)];
 	}
 	// A legacy token stored beneath a control that was off would surface when control turns on: write the off Core asked for
 	if ($wanted['control'] && !$wanted['controlLegacy'] && !in_array('controlLegacy', $changed, TRUE)

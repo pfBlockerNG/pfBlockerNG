@@ -16,8 +16,9 @@ use PHPUnit\Framework\TestCase;
  *     CoreSettingsFeedsBackendTest; empty here: config.xml holds no group), with their revision;
  *   - write: every changed field reaches its registered config.xml key and only that key, with one
  *     write_config() and the pending-changes mark; the projection afterwards is what was asked for;
- *   - a stale revision, a refused or failed write_config() and a failed client-IP privacy step answer
- *     conflict / unavailable and leave config.xml as it was; a malformed request answers invalid_argument before any write;
+ *   - a write is stored whatever revision Core read (issue #5330: pfSense's last writer wins); a refused or failed write_config()
+ *     and a failed client-IP privacy step answer unavailable and leave config.xml as it was; a malformed
+ *     request answers invalid_argument before any write;
  *   - the verb prints one JSON object and nothing else, and the adapter calls Core, which is waiting on it, only for its DNS
  *     statistics methods: the client-IP privacy step (issue #4449).
  */
@@ -462,19 +463,37 @@ final class CoreSettingsBackendTest extends TestCase
 		$this->assertNothingWritten($before, 'nothing changed');
 	}
 
-	public function testWriteAgainstAStaleRevisionIsAConflictAndWritesNothing(): void
+	public function testAWriteMadeAtAnotherRevisionIsStoredAsAnyOther(): void
 	{
+		// issue #5330: pfSense's last writer wins with the whole of config.xml, so the adapter compares no revision and never answers conflict
+		// Given config.xml at another revision than the one Core read
 		$this->arrange([]);
 		$current = pfb_core_dns_settings();
-		$stale = pfb_core_settings_revision(self::settings(array_merge($current, ['regexCap' => TRUE])));
+		$other = pfb_core_settings_revision(self::settings(array_merge($current, ['regexCap' => TRUE])));
+		$wanted = array_merge($current, ['idnBlockMalicious' => FALSE]);
+		$this->assertTrue($current['idnBlockMalicious'], 'before-state');
+
+		// When Core writes against the revision it read
+		$reply = $this->backend(self::writeRequest($current, $wanted, $other));
+
+		// Then the change is stored, and the reply is the revision config.xml now projects
+		$this->assertSame(['version' => 1, 'revision' => pfb_core_settings_revision(self::settings($wanted))], $reply, (string) json_encode($reply));
+		$this->assertSame($wanted, pfb_core_dns_settings(), 'the projection afterwards is what was asked for');
+		$this->assertSame([self::MESSAGE], $GLOBALS['pfb_test_write_config_calls'], 'one write_config()');
+	}
+
+	public function testAWriteThatChangesNothingAtAnotherRevisionAnswersTheRevisionConfigXmlProjects(): void
+	{
+		// issue #5330: nothing to store, so the reply names the revision config.xml is at, not the one Core sent
+		$this->arrange([]);
+		$current = pfb_core_dns_settings();
+		$other = pfb_core_settings_revision(self::settings(array_merge($current, ['regexCap' => TRUE])));
 		$before = $GLOBALS['config'];
 
-		$reply = $this->backend(self::writeRequest($current, array_merge($current, ['idnBlockMalicious' => FALSE]), $stale));
+		$reply = $this->backend(self::writeRequest($current, $current, $other));
 
-		$this->assertSame(1, $reply['version']);
-		$this->assertSame('conflict', $reply['error']['code']);
-		$this->assertNotSame('', $reply['error']['message']);
-		$this->assertNothingWritten($before, 'a stale revision');
+		$this->assertSame(['version' => 1, 'revision' => pfb_core_settings_revision(self::settings($current))], $reply, (string) json_encode($reply));
+		$this->assertNothingWritten($before, 'nothing changed');
 	}
 
 	/** @return array<string, array{0: bool|int}> what pfSense's write_config() answers for a refusal and for a file-write failure */
@@ -783,22 +802,6 @@ final class CoreSettingsBackendTest extends TestCase
 		$this->assertSame(json_encode($reply), $run['stdout'], 'nothing else on stdout');
 		$this->assertSame(1, $reply['version']);
 		$this->assertSame('invalid_argument', $reply['error']['code']);
-	}
-
-	public function testTheVerbAnswersAWriteOfAStaleRevisionAsAConflictOnAnOtherwiseEmptyStdout(): void
-	{
-		// Given a write whose expected revision is not the one config.xml projects
-		$stale = pfb_core_settings_revision(self::settings(array_merge(self::defaults(), ['regexCap' => TRUE])));
-		$request = ['version' => 1, 'op' => 'write', 'expectedRevision' => $stale, 'settings' => self::settings(array_merge(self::defaults(), ['idnBlockMalicious' => FALSE]))];
-
-		// When the verb serves it
-		$run = $this->verb((string) json_encode($request));
-
-		// Then the refusal is the one JSON object on stdout
-		$reply = json_decode($run['stdout'], TRUE);
-		$this->assertSame(0, $run['exit'], $run['stderr']);
-		$this->assertSame('conflict', $reply['error']['code'], $run['stdout']);
-		$this->assertSame(json_encode($reply), $run['stdout']);
 	}
 
 	public function testAWriteThatThrowsIsAnUnavailableReplyNotAFatalErrorAndTheLockIsReleased(): void
