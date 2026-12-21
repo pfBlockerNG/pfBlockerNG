@@ -1080,8 +1080,8 @@ boot/enable-disable path. In all cases the **end-state invariant** holds: `pfctl
 membership is the canonical desired set — identical to what a full replace would load.
 
 **A failed update keeps the last generation (issue #5132).** The Outpost apply keeps the mirror it replaces as
-`<mirror>.old` until the table is updated; it replaces no mirror it cannot keep, and an `.old` that an interrupted apply left
-stays, as pf held that generation. When a batch or the replace fails, no further batch is sent, and that mirror goes
+`<mirror>.old` until that table is updated, when pf held it: a cursor or a filled table says so, a failed first load has
+neither. It replaces no mirror it cannot keep, and an `.old` that an interrupted apply left stays. When a batch or the replace fails, no further batch is sent, and that mirror goes
 back in place and into the table by one `-T replace`, whether the table's lists block or permit. A table is then never left
 between two generations, and a filter reload loads the last good one. The failure stays reported, the cursor stays, and the
 open `ip/<table>/apply` entry makes the next run start with a replace, which no delta follows when it fails. A failed first

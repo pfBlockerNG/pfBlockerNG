@@ -72,8 +72,11 @@ final class OutpostApplyTest extends TestCase
 		$resources = $core = [];
 		foreach ($groups as $group) {
 			$id = "ip-set/{$group['aliasname']}/ipv4";
-			$resources[] = ['entries' => 1, 'direction' => $directions[$group['action']] ?? ['ingress', 'egress']]
-				+ self::resource($id, '1', 1);
+			$resource = self::resource($id, '1', 1, self::requested($group['action']));
+			if (isset($resource['direction'])) {
+				$resource['direction'] = $directions[$group['action']] ?? $resource['direction'];
+			}
+			$resources[] = $resource;
 			array_push($core, self::full($id, '1', $group['custom']), self::text($group['custom']));
 		}
 		return ['config' => ['installedpackages/pfblockernglistsv4/config' => $groups,
@@ -104,7 +107,14 @@ final class OutpostApplyTest extends TestCase
 
 	private static function resource(string $id, string $generation, int $entries, string $action = 'deny'): array
 	{
-		return ['id' => $id, 'generation' => $generation, 'action' => $action, 'direction' => ['ingress', 'egress'], 'entries' => $entries];
+		return ['id' => $id, 'generation' => $generation, 'action' => $action, 'entries' => $entries]
+			+ ($action === 'alias_only' ? [] : ['direction' => ['ingress', 'egress']]);
+	}
+
+	/** The request's action for a group's. */
+	private static function requested(string $action): string
+	{
+		return str_starts_with($action, 'Alias_') ? 'alias_only' : strtolower(strstr($action, '_', TRUE));
 	}
 
 	private static function items(string $id, array $item): array
@@ -118,11 +128,11 @@ final class OutpostApplyTest extends TestCase
 			'metadata' => ['action' => 'deny']]);
 	}
 
-	private static function delta(string $id, string $generation, string $from, array $add, array $remove, array $result, string $class = 'deny'): array
+	private static function delta(string $id, string $generation, string $from, array $add, array $remove, array $result): array
 	{
 		return self::items($id, ['kind' => 'delta', 'generation' => $generation, 'from' => $from, 'addEntries' => count($add),
 			'removeEntries' => count($remove), 'digest' => self::digest($result), 'entries' => count($result),
-			'metadata' => ['action' => 'deny', 'listClass' => $class]]);
+			'metadata' => ['action' => 'deny']]);
 	}
 
 	private static function unchanged(string $id, string $generation): array
@@ -1037,16 +1047,16 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([[self::BETA, 'apply']], self::failedPairs($r));
 	}
 
-	/** @return array<string, array{string, list<string>, list<string>}> the class of the table's lists, the pfctl verbs that fail, and the table's calls */
+	/** @return array<string, array{string, list<string>, list<string>, 3?: bool}> the group's action, the pfctl verbs that fail, the table's calls, and whether the body is full */
 	public static function failedUpdates(): array
 	{
 		$rows = [];
-		foreach (['deny', 'permit', 'match', 'native'] as $class) {
-			$rows["{$class}: the add of a delta"] = [$class, ['add'], ['add', 'replace']];
-			$rows["{$class}: the delete of a delta"] = [$class, ['delete'], ['add', 'delete', 'replace']];
+		foreach (['Deny_Both', 'Permit_Both', 'Match_Both', 'Alias_Native'] as $action) {
+			$rows["{$action}: the add of a delta"] = [$action, ['add'], ['add', 'replace']];
+			$rows["{$action}: the delete of a delta"] = [$action, ['delete'], ['add', 'delete', 'replace']];
 		}
-		$rows['the replace by a full body, and the restore'] = ['full', ['replace'], ['replace', 'replace']];
-		$rows['the add of a delta, and the restore'] = ['deny', ['add', 'replace'], ['add', 'replace']];
+		$rows['the replace by a full body, and the restore'] = ['Deny_Both', ['replace'], ['replace', 'replace'], TRUE];
+		$rows['the add of a delta, and the restore'] = ['Deny_Both', ['add', 'replace'], ['add', 'replace']];
 		return $rows;
 	}
 
@@ -1059,14 +1069,15 @@ final class OutpostApplyTest extends TestCase
 	 * @param list<string> $verbs
 	 */
 	#[DataProvider('failedUpdates')]
-	public function testAFailedUpdateLoadsTheLastGenerationBack(string $class, array $fails, array $verbs): void
+	public function testAFailedUpdateLoadsTheLastGenerationBack(string $action, array $fails, array $verbs, bool $full = FALSE): void
 	{
-		$core = $class === 'full'
+		$core = $full
 			? [self::full(self::ABUSE, '2', self::NEW), self::text(self::NEW)]
-			: [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW, $class), self::text(['203.0.113.9']), self::text(['192.0.2.2'])];
-		$r = $this->applyOnce(self::at([self::ABUSE => ['1', self::OLD]]) + [
+			: [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW), self::text(['203.0.113.9']), self::text(['192.0.2.2'])];
+		[$first, $r] = $this->runSteps([self::prime([self::group('Abuse', $action)]), self::at([self::ABUSE => ['1', self::OLD]]) + [
 			'pfctlFail' => array_map(static fn (string $v): string => "pfB_Abuse_v4.{$v}", $fails), 'apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => $core]]);
+			'request' => self::request([self::resource(self::ABUSE, '2', 3, self::requested($action))]), 'core' => $core]]]);
+		$this->assertSame([], self::failedPairs($first), 'before: a group of that action was applied');
 
 		$this->assertSame(array_map(static fn (string $v): string => "pfB_Abuse_v4 {$v}", $verbs), self::verbs($r));
 		$this->assertSame(self::OLD, self::pushes($r)[count($verbs) - 1]['lines'], 'the last call loads the last good generation');
@@ -1095,6 +1106,74 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([self::NEW, self::OLD], array_column(self::pushes($retried), 'lines'));
 		$this->assertSame(['pfB_Abuse_v4.txt' => self::OLD, 'pfB_Beta_v4.txt' => self::NEW], $retried['mirrors']);
 		$this->assertSame([self::ABUSE => '1', self::BETA => '1'], self::generations($retried));
+	}
+
+	/** Issue #5132: GIVEN an apply that stopped after its push WHEN the next apply's push fails THEN the generation that push loaded comes back, not the one before it. */
+	public function testAnApplyInterruptedAfterItsPushKeepsWhatItPushed(): void
+	{
+		$third = ['192.0.2.77'];
+		[, $stopped, $retried] = $this->runSteps([self::prime([self::group('Abuse')]),
+			self::at([self::ABUSE => ['1', self::OLD]]) + ['config' => ['nat/rule' => [['source' => ['address' => 'pfB_Abuse']]]],
+				'writeConfigThrow' => ["pfBlockerNG: update NAT rule(s) aliasnames to include '_v4' suffix"],
+				'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)]),
+					'core' => [self::full(self::ABUSE, '2', self::NEW), self::text(self::NEW)]]],
+			['pfctlFail' => ['pfB_Abuse_v4.replace'], 'apply' => ['request' => self::request([self::resource(self::ABUSE, '3', 1)]),
+				'core' => [self::full(self::ABUSE, '3', $third), self::text($third)]]]]);
+
+		$this->assertSame(['pfB_Abuse_v4 replace'], self::verbs($stopped), 'before: the first apply pushed');
+		$this->assertStringContainsString('throws, as the scenario asks', $stopped['log'], 'before: and stopped after it');
+		$this->assertSame([$third, self::NEW], array_column(self::pushes($retried), 'lines'));
+		$this->assertSame(['pfB_Abuse_v4.txt' => self::NEW], $retried['mirrors']);
+	}
+
+	/** Issue #5132: GIVEN a table whose first load failed WHEN the next generation fails too THEN the mirror pf never held is not loaded back. */
+	public function testAFailedFirstLoadIsNoGenerationToLoadBack(): void
+	{
+		$third = ['192.0.2.77'];
+		$r = $this->applyOnce(['files' => ['{aliasdir}/pfB_Abuse_v4.txt' => self::NEW], 'kernel' => ['pfB_Abuse_v4' => NULL],
+			'pfctlFail' => ['pfB_Abuse_v4.replace'], 'apply' => ['request' => self::request([self::resource(self::ABUSE, '3', 1)]),
+				'core' => [self::full(self::ABUSE, '3', $third), self::text($third)]]]);
+
+		$this->assertSame(['pfB_Abuse_v4 replace'], self::verbs($r));
+		$this->assertSame(['pfB_Abuse_v4.txt' => $third], $r['mirrors']);
+	}
+
+	/** Issue #5132: GIVEN a table pf holds, whose cursor was lost, WHEN its update fails THEN its mirror is loaded back: the table shows that pf held one. */
+	public function testAFailedUpdateWithoutACursorLoadsTheMirrorOfAFilledTableBack(): void
+	{
+		$apply = self::at([self::ABUSE => ['1', self::OLD]]);
+		$apply['files']['{outpostdir}/pfb_apply_cursors.json'] = NULL;
+		$r = $this->applyOnce($apply + ['pfctlFail' => ['pfB_Abuse_v4.replace'], 'apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::full(self::ABUSE, '2', self::NEW), self::text(self::NEW)]]]);
+
+		$this->assertSame([self::NEW, self::OLD], array_column(self::pushes($r), 'lines'));
+		$this->assertSame(['pfB_Abuse_v4.txt' => self::OLD], $r['mirrors']);
+	}
+
+	/** Issue #5132: WHEN an apply runs THEN the mirror kept for an alias that is gone goes, so that a later group of that name cannot load it. */
+	public function testTheKeptMirrorOfAGoneAliasIsRemoved(): void
+	{
+		$apply = self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => ['request' => self::request([self::resource(self::ABUSE, '1', 3)]),
+			'core' => [self::unchanged(self::ABUSE, '1')]]];
+		$apply['files']['{aliasdir}/pfB_Gone_v4.txt.old'] = self::NEW;
+		$this->assertSame(['pfB_Abuse_v4.txt' => self::OLD], $this->applyOnce($apply)['mirrors']);
+	}
+
+	/** Issue #5132: WHEN pf refuses an aggregate, which no rule names, in an apply that changes rules THEN its last generation comes back before the reload, and it fails. */
+	public function testAnAggregateThatFailsInARuleChangeKeepsItsLastGeneration(): void
+	{
+		$agg = 'ip-aggregate/deny/ipv4';
+		$groups = [self::group('Abuse'), self::group('Beta')];
+		$apply = self::at([$agg => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Deny_Aggregated_v4.replace'],
+			'config' => ['installedpackages/pfblockerng/config/0/pfb_agg_types' => 'Deny', 'installedpackages/pfblockernglistsv4/config' => $groups],
+			'apply' => ['request' => self::request([['id' => $agg, 'generation' => '2', 'action' => 'alias_only', 'entries' => 3], self::resource(self::BETA, '1', 3)]),
+				'core' => [self::full($agg, '2', self::NEW), self::text(self::NEW), self::full(self::BETA, '1', self::NEW), self::text(self::NEW)]]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(['pfB_Deny_Aggregated_v4 replace', 'pfB_Deny_Aggregated_v4 replace'], self::verbs($r));
+		$this->assertSame(self::OLD, $r['mirrors']['pfB_Deny_Aggregated_v4.txt'], 'the reload loads the last generation');
+		$this->assertSame([[$agg, 'apply']], self::failedPairs($r));
+		$this->assertSame([$agg => '1', self::BETA => '1'], self::generations($r));
 	}
 
 	/** Issue #5132: WHEN the old mirror cannot be kept (here a folder has its name) THEN it is not replaced: the resource fails and its table is not touched. */

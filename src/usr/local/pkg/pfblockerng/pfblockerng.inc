@@ -12747,10 +12747,9 @@ function pfb_pfctl_table_op(string $table, string $op, string $args = '', string
 
 
 /**
- * After a failed update of a table, put its last generation back, in its mirror and in pf: the mirror the Outpost apply kept as
- * <mirror>.old before the new one took its place. A table is never left between two generations, whether its lists block or permit
- * (owner, issue #5132). The ip/<table>/apply entry the failure opened stays open, so the next apply starts with a replace. A first
- * mirror has no older one: it stays, and pf holds what it took of it until that replace.
+ * After a failed update, load a table's last generation back whole, from the mirror the Outpost apply kept as <mirror>.old, which takes
+ * its place again (issue #5132). The open ip/<table>/apply entry stays, so the next apply starts with a replace. A first mirror has no
+ * older one and stays, with what pf took of it, until that replace.
  */
 function pfb_table_last_generation(string $table, string $mirror): void {
 	if (!@rename("{$mirror}.old", $mirror)) {

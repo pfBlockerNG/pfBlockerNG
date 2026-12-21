@@ -1,6 +1,7 @@
 // Package ipset is the Go port of the IP set algebra of pfblockerng.sh and the PHP helpers around it (issue #4033, map #3813,
 // docs/specs/go-updater-pipeline.md). It turns parsed per-feed IP lists into the canonical set per logical set and
-// family with today's results, member for member; the parity corpus in testdata/ pins every result. The Updater
+// family with today's results, member for member; the parity corpus in testdata/ pins every result. Only Merge, the publication's
+// last step, changes the members: it merges networks, and holds the same addresses. The Updater
 // runs it for each build of the IP sets (publishIP, through update.IPSets.Build).
 //
 // Every function is pure, but for Merge, which overwrites its argument, and a Pipeline, which keeps its state between passes: member

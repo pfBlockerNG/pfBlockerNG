@@ -44,7 +44,7 @@ type group struct {
 }
 
 // groupsFile, beside the list folders, is what each alias of a group was made from, as the Update that published the lists wrote it
-// (update.IPSets): {"pfB_A_v4": ["deny/A1_v4"]}. An alias that is not there is of no group: a continent's, DNSBLIP's or a combined list's.
+// (update.IPSets): {"pfB_A_v4": ["deny/A1_v4"]}. An alias that is not there is of no group: a combined list's.
 const groupsFile = "ip_lists.groups"
 
 // table is the entries of some lists, in the lists' order. An IPv4 entry takes 8 bytes and an IPv6 one 20; a prefix trie (bart) took

@@ -17,7 +17,8 @@ import (
 // pass by pass through the IP sets stage over files, publishes per group and family the mirror today's pass writes
 // (/var/db/aliastables, the corpus's canonical set) and per selected class the Uber aggregate, or, where the member
 // fixture (tests/core/fixtures/ip_members.json, ipset_departures) names the list, the body it gives as expect, today's
-// mirror being its old_expect (one spelling per network and the address guard).
+// mirror being its old_expect (one spelling per network and the address guard). Two aggregates the publication merges further than
+// the corpus are named in the check below.
 
 const ipsetCorpusPath = "../ipset/testdata/ipset.json"
 

@@ -6647,9 +6647,11 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 			if ($f['staged'] === NULL) {
 				continue;
 			}
-			// for pfb_table_last_generation(): a first mirror has none, and one an interrupted apply left is what pf held before it
-			$old = "{$f['mirror']}.old";
-			if (is_file($f['mirror']) && !is_file($old) && !@link($f['mirror'], $old) || !@rename((string) $f['staged'], $f['mirror'])) {
+			// for pfb_table_last_generation(): what pf held, so not a first load that failed (no cursor, an empty table); one that an
+			// interrupted apply left is that
+			$old  = "{$f['mirror']}.old";
+			$held = is_file($f['mirror']) && (isset($cursors[$f['id']]) || !pfb_pfctl_table_empty($alias));
+			if ($held && !is_file($old) && !@link($f['mirror'], $old) || !@rename((string) $f['staged'], $f['mirror'])) {
 				@unlink((string) $f['staged']);
 				unset($fetched[$alias]);
 				$fail($f['id'], 'apply', "{$f['mirror']}: the new mirror cannot replace the old one");
@@ -6755,6 +6757,8 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		if (!$done['ok']) {
 			$refused[$alias] = TRUE;
 			pfb_table_last_generation($alias, $f['mirror']);
+		} else {
+			@unlink("{$f['mirror']}.old");	// now, not after the other tables: an interruption would leave it
 		}
 	};
 	['changedAliases' => $pushed, 'reloadUnknown' => $reload_unknown, 'tableFailed' => $replace_failed]
@@ -6866,7 +6870,7 @@ function pfb_table_limit_notify(int $limit, array $wanted): void
 
 /**
  * Deletes from $aliasdir every mirror no expected alias names (issue #3977, owner 2026-11-29): a pfB_<name>.txt, with an
- * aggregate's .txt.members and .txt.tmp, of an alias the configuration no longer holds. pfSense's delayed rc.update_urltables
+ * aggregate's .txt.members and .txt.tmp and a kept .txt.old, of an alias the configuration no longer holds. pfSense's delayed rc.update_urltables
  * writes back the mirror of an alias an apply has just removed, which the update pass's teardown deleted on its next run.
  * Only pfBlockerNG's names go, and only from an apply that knows the expected aliases.
  *
@@ -6874,8 +6878,8 @@ function pfb_table_limit_notify(int $limit, array $wanted): void
  */
 function pfb_outpost_mirror_sweep(array $expected, string $aliasdir): void
 {
-	foreach (glob("{$aliasdir}/pfB_*.txt{,.members,.tmp}", GLOB_BRACE) ?: [] as $file) {
-		if (!isset($expected[(string) preg_replace('/\.txt(?:\.members|\.tmp)?$/D', '', basename($file))])) {
+	foreach (glob("{$aliasdir}/pfB_*.txt{,.members,.tmp,.old}", GLOB_BRACE) ?: [] as $file) {
+		if (!isset($expected[(string) preg_replace('/\.txt(?:\.members|\.tmp|\.old)?$/D', '', basename($file))])) {
 			unlink_if_exists($file);
 		}
 	}
