@@ -23,14 +23,14 @@ declare(strict_types=1);
  *
  * Seams, all existing: `pfctl` is $pfb['pfctl'], here a shell double that keeps each kernel table as a sorted file and
  * logs every call with the lines of its -f file; a file `pfctl-fail/<table>.<verb>` makes that call fail as pfctl does,
- * and `pfctl-fail/vvsTables` makes the listing of all tables fail.
+ * `pfctl-fail/vvsTables` makes the listing of all tables fail, and `pfctl-fail/limit` an options load from stdin.
  * The filter reload is $pfb['filter_configure_sync'], an executable that exits 0 (or no file, when the scenario says
  * so). write_config(), the service calls, try_lock()/unlock(), the XMLRPC client and file_notice() are the recording
  * doubles of tests/php/pfsense_doubles.php.
  *
  * Scenario: `steps`, each a pass. Before a pass, `config` (config path => value; `custom` values of an IP list are
  * written as lines and base64-encoded here), `files` (path under the work directory, or under {aliasdir} => lines, NULL
- * removes), `kernel` (table => lines, NULL removes), `pfctlFail` (list of "<table>.<verb>" or "vvsTables"), `pending` (TRUE: a GUI
+ * removes), `kernel` (table => lines, NULL removes), `sysctl` (name => value) and `sysctlFail` (TRUE: a sysctl cannot be set), `pfctlFail` (list of "<table>.<verb>", "vvsTables" or "limit"), `pending` (TRUE: a GUI
  * change is marked pending before the pass), `openRecord` (TRUE: a received policy's apply record is open),
  * `received` (TRUE: the node accepted the legacy payload it now holds, so the pass starts suppressed), `reload` ("ok"
  * or "missing"), `dispatchHeld` (TRUE:
@@ -120,6 +120,10 @@ while [ $# -gt 0 ]; do
 done
 if [ -n "$f" ]; then
 	sed 's/^/  /' "$f" >> "$d/pfctl.log"
+fi
+if [ "$f" = '-' ] && [ -e "$d/pfctl-fail/limit" ]; then
+	echo 'pfctl: Cannot set table-entries limit'
+	exit 1
 fi
 if [ "$s" = 'Tables' ]; then
 	ls "$k"
@@ -612,6 +616,8 @@ foreach ($sc['steps'] as $step) {
 			corpus_write_sorted("{$work}/kernel/{$table}", $lines === 'mirror' ? corpus_lines("{$pfb['aliasdir']}/{$table}.txt") : corpus_expand($lines));
 		}
 	}
+	$GLOBALS['pfb_test_sysctl'] = $step['sysctl'] ?? [];
+	$GLOBALS['pfb_test_sysctl_fail'] = !empty($step['sysctlFail']);
 	array_map('unlink', glob("{$work}/pfctl-fail/*") ?: []);
 	foreach ($step['pfctlFail'] ?? [] as $name) {
 		touch("{$work}/pfctl-fail/{$name}");
@@ -712,6 +718,9 @@ foreach ($sc['steps'] as $step) {
 			return $rule;
 		}, config_get_path('filter/rule', [])),
 		'nat'          => config_get_path('nat/rule', []),
+		// issue #5290: the table entries limit in config.xml, the number pfBlockerNG recorded as its own, and pf's largest request
+		'tableLimit'   => [config_get_path('system/maximumtableentries'), config_get_path('installedpackages/pfblockerng/config/0/pfb_table_limit'),
+			$GLOBALS['pfb_test_sysctl']['net.pf.request_maxcount'] ?? NULL],
 		'writeConfig'  => $GLOBALS['pfb_test_write_config_calls'],
 		'services'     => $GLOBALS['pfb_test_service_calls'],
 		'hook'         => $ctx,

@@ -72,7 +72,7 @@ function pfb_apply_enter(): bool {
 }
 
 /**
- * The apply's settings: the RAM-disk registrations, the table entries limit, the rule options and the DNSBL and Reputation
+ * The apply's settings: the RAM-disk registrations, the rule options and the DNSBL and Reputation
  * settings into $pfb, the rule tracker ids, the auto rule suffix and the rule interfaces. Shared by the update pass and the
  * version 2 apply. Returns the pass's locals it sets up (the run's log redirection, its empty alias accumulators and the
  * group and continent family maps).
@@ -84,13 +84,6 @@ function pfb_apply_settings(): array {
 
 	// Call function for Ramdisk processes.
 	pfb_aliastables('conf');
-
-	// If table limit not defined, set default to 2M
-	if (empty(config_get_path('system/maximumtableentries'))) {
-		config_set_path('system/maximumtableentries', '2000000');
-		write_config('pfBlockerNG: save max Firewall table entries limit', FALSE);
-	}
-	$pfb['table_limit'] = config_get_path('system/maximumtableentries');
 
 	// Collect local web gui configuration
 	$pfb['weblocal'] = config_get_path('system/webgui/protocol', 'http');

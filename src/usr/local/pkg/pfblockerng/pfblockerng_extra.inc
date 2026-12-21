@@ -1296,6 +1296,16 @@ function pfb_cfg_registry(): array
 			'no_grandfather' => 'ADR-40 companion; delta mode is new in 4.0, grandfathered installs run \'replace\' where batch is inert',
 		],
 
+		// issue #5290: the table entries limit pfBlockerNG set itself (integer as string), '' = none. A setting that differs from it is
+		// the administrator's. In config.xml, so that a backup carries it with the limit.
+		'gen/pfb_table_limit' => [
+			'default'       => '',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new #5290 record; \'\' = pfBlockerNG set no limit but its default of 2000000, which it knows without it',
+		],
+
 		// ADR-43: optional apply-on-change maintenance window ("HH:MM-HH:MM", local time).
 		// When set: detected changes outside the window are deferred (pending); the first tick
 		// inside the window applies them. Empty string (default) = apply immediately (no deferral).
@@ -6525,8 +6535,8 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 /**
  * The apply's steps once it holds its locks (pfb_outpost_apply()). Every resource is fetched, its new mirror staged beside the
  * old one, before any mirror changes: a deferral part way through leaves the mirrors, tables and cursors as they were
- * (pfb_apply_enter() and pfb_apply_settings() have already run, and the settings may write config.xml once for the table limit
- * default). Staged mirrors that were not renamed are removed whatever ends the apply. Then the staged mirrors replace the old
+ * (pfb_apply_enter(), pfb_apply_settings() and pfb_table_limit_apply() have already run, and the last may have raised the table
+ * entries limit). Staged mirrors that were not renamed are removed whatever ends the apply. Then the staged mirrors replace the old
  * ones, and the steps run in the update pass's order.
  *
  * @param array<string, callable> $seams see pfb_outpost_apply()
@@ -6535,7 +6545,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 {
 	global $pfb;
 	$pfb['filter_configure'] = FALSE;
-	pfb_apply_settings();	// the table entries limit and the rule options the expected aliases are built from
+	pfb_apply_settings();	// the rule options the expected aliases are built from
 	pfb_syslog_logging_register();	// ADR-38: as the update pass did on every run, since a pkg add install leaves it out
 
 	$pfb['dnsbl_publish_failed'] = $pfb['dnsbl_accounting_failed'] = FALSE;	// as the pass starts: set by this apply's accounting only
@@ -6546,7 +6556,6 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 	};
 	// config.xml at apply time decides whether an alias is removed: a group it still holds is never torn down
 	$held = static fn (string $alias): string => "settings changed since the Update's snapshot: config.xml still holds {$alias}";
-	$limit = (int) $pfb['table_limit'];
 	$expected = pfb_outpost_expected_aliases();
 	$cursors = pfb_outpost_cursors_read()['cursors'];
 	// issue #4598: a table whose last pfctl operation failed (its ip/<alias>/apply entry is open) is brought to its mirror
@@ -6560,6 +6569,8 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		$request['resources'] = array_values(array_filter($request['resources'], $dnsblip));
 		$request['removed'] = array_values(array_filter($request['removed'], $dnsblip));
 	}
+	$limit = pfb_table_limit_apply(array_intersect_key(array_column($request['resources'], 'entries', 'alias'), $expected),
+		array_diff_key(array_column($request['removed'], NULL, 'alias'), $expected));
 	try {
 		foreach ($request['resources'] as $i => $resource) {
 			$id = $resource['id'];
@@ -6795,8 +6806,6 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		}
 	}
 
-	pfb_table_limit_notify($limit, array_intersect_key(array_column($request['resources'], 'entries', 'alias'), $expected));
-
 	// "applied" means the pfctl operations succeeded and the reload, when one was needed, was launched (#3813); issue #4598: when
 	// it was not, each resource fails, and Core asks for the reload again
 	$reloaded = !empty($pfb['filter_configure']);
@@ -6835,37 +6844,96 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 	return !$settled || !$written || $failed !== [] || $untracked !== [] || $reload_unknown || !$accounting ? 1 : 0;
 }
 
+const PFB_TABLE_LIMIT_DEFAULT = 2000000;	// pf's table entries limit pfBlockerNG starts from, and the least its ceiling can be
+
 /**
- * Issue #5240: one notice while the box's tables need more than 40 % of pf's table entries limit $limit. A filter reload fills a
- * copy of every table before it drops the old ones, so it needs twice the entries: 40 % is 80 % of the half that fits. The
- * standing notice keeps its numbers until the limit changes. A listing that fails changes nothing.
+ * Issue #5290: the table entries limit for tables that need $needed entries, and its ceiling: the entries of 164 bytes that fit in
+ * 40 % of the memory. Only an empty setting, pfSense's 400000, 2000000 and $own (the number pfBlockerNG set itself) are changed. A
+ * filter reload fills a copy of every table, so more than half of the limit raises it, to three times the need: the next raise
+ * comes only after the tables grew by half. It is never lowered. PURE.
  *
- * @param array<string, int> $wanted the entries of the tables this apply brings to a set, alias => entries: pf holds fewer of a
- *                                   table it refused to grow, and none of a new one until the reload
+ * @return array{limit: int, ceiling: int}
  */
-function pfb_table_limit_notify(int $limit, array $wanted): void
+function pfb_table_limit_plan(int $setting, int $own, int $needed, int $physmem): array
 {
-	$tables = pfb_pfctl_tables_parse(pfb_pfctl_tables_raw('', $rc));	// every table, pfSense's own too: they share the limit
-	if ($rc !== 0) {
-		return;
+	$limit = $setting;
+	$ceiling = max(PFB_TABLE_LIMIT_DEFAULT, (int) ($physmem * 0.4 / 164));
+	if (in_array($setting, [0, 400000, PFB_TABLE_LIMIT_DEFAULT, $own], TRUE)) {
+		$limit = max($setting, PFB_TABLE_LIMIT_DEFAULT);
+		if ($needed > $limit / 2) {
+			$limit = max($limit, min($ceiling, $needed * 3));
+		}
 	}
-	$entries = array_sum(array_replace(array_map(static fn (array $table): int => $table['addresses'], $tables), $wanted));
-	$near = $entries * 5 > $limit * 2;
+	return ['limit' => $limit, 'ceiling' => $ceiling];
+}
+
+/**
+ * Raise the table entries limit where pfb_table_limit_plan() says so, before an apply loads its tables, and raise or close the notices
+ * about it. Returns the limit in force. pf comes first and on its own, as tables are loaded before a filter reload, or without one;
+ * when it refuses, nothing else changes and the next apply tries again. The shortage notice (issue #5240) stands while the tables
+ * need more than half of the limit or the ceiling, the lower one, and keeps its numbers until one of the two changes. A listing
+ * that fails changes nothing.
+ *
+ * @param array<string, int> $wanted the entries of the tables this apply brings to a set, alias => entries
+ * @param array<string, mixed> $gone the tables it removes, by alias
+ */
+function pfb_table_limit_apply(array $wanted, array $gone): int
+{
+	global $pfb;
+	$setting = (int) config_get_path('system/maximumtableentries');
+	$old = $setting ?: PFB_TABLE_LIMIT_DEFAULT;
+	$tables = pfb_pfctl_tables_parse(pfb_pfctl_tables_raw('', $rc));	// every table, pfSense's and CrowdSec's too: they share the limit
+	if ($rc !== 0) {
+		return $old;
+	}
+	$needed = array_sum(array_replace(array_map(static fn (array $table): int => $table['addresses'], array_diff_key($tables, $gone)), $wanted));
+	['limit' => $limit, 'ceiling' => $ceiling] = pfb_table_limit_plan($setting, (int) PfbConfig::read('gen/pfb_table_limit'), $needed,
+		(int) get_single_sysctl('hw.physmem'));
+	$url = '/system_advanced_firewall.php';
+	if ($limit !== $setting) {
+		// every load of options sets keepcounters anew, and pfSense's rules always have it on
+		exec("printf 'set keepcounters\\nset limit table-entries %d\\n' {$limit} | " . escapeshellarg($pfb['pfctl']) . ' -m -O -f - 2>&1', $out, $rc);
+		if ($rc !== 0) {
+			pfb_logger("\npf refused the table entries limit {$limit}: " . implode(' ', $out) . "\n", 2);
+			$limit = $old;
+		} else {
+			// pf refuses one request with more entries than this; pfSense sets it from config.xml at boot
+			if ((int) get_single_sysctl('net.pf.request_maxcount') < $limit && !set_single_sysctl('net.pf.request_maxcount', (string) $limit)) {
+				pfb_logger("\nnet.pf.request_maxcount could not be set to {$limit}\n", 2);
+			}
+			config_set_path('system/maximumtableentries', (string) $limit);
+			PfbConfig::writeSystem('gen/pfb_table_limit', (string) $limit);
+			write_config('pfBlockerNG: save max Firewall table entries limit', FALSE);
+			pfb_logger("\n Firewall Maximum Table Entries is now {$limit}\n", 1);
+			if ($limit > PFB_TABLE_LIMIT_DEFAULT) {
+				pfb_dns_proxy_notify('pfBlockerNG table entries limit raised', "pfBlockerNG raised Firewall Maximum Table Entries from {$old} to {$limit}. " .
+					"The firewall's tables need {$needed} entries, and a filter reload needs room for every table twice.", $url);
+			}
+		}
+	}
+
+	$near = $needed > min($limit, $ceiling) / 2;
+	$critical = $needed > $ceiling / 2;
+	$numbers = $critical ? "The limit is {$limit}, and the memory has room for {$ceiling}." : "and the limit is {$limit}.";
 	$id = 'pfBlockerNG table entries limit';
 	foreach (get_notices() ?: [] as $key => $row) {
 		if (($row['id'] ?? NULL) === $id) {
-			if ($near && str_contains((string) ($row['notice'] ?? ''), "the limit is {$limit}.")) {
-				return;
+			if ($near && str_contains((string) ($row['notice'] ?? ''), $numbers)) {
+				return $limit;
 			}
 			close_notice($key);
 		}
 	}
-	if ($near) {
-		pfb_dns_proxy_notify($id, "The firewall's tables need {$entries} entries, and the limit is {$limit}. " .
+	if ($critical) {
+		pfb_dns_proxy_notify($id, "Critical: the firewall's tables need {$needed} entries. {$numbers} " .
+			'A filter reload needs room for every table twice, so it can fail, and a table that does not fit keeps its last entries. ' .
+			'Use fewer or smaller lists, or add memory.', $url);
+	} elseif ($near) {
+		pfb_dns_proxy_notify($id, "The firewall's tables need {$needed} entries, {$numbers} " .
 			'A filter reload needs room for every table twice, so it can fail when the tables need more than half of the limit. ' .
-			'Raise Firewall Maximum Table Entries in System > Advanced > Firewall & NAT to ' . $entries * 3 . ' or more, or use fewer or smaller lists.',
-			'/system_advanced_firewall.php');
+			'Raise Firewall Maximum Table Entries in System > Advanced > Firewall & NAT to ' . min($needed * 3, $ceiling) . ' or more, or use fewer or smaller lists.', $url);
 	}
+	return $limit;
 }
 
 /**

@@ -21,7 +21,7 @@ trait SyncPolicyFixtureTrait
 	private const EMBEDDED_KEY_PATH  = 'installedpackages/pfblockerngdnsbl/config/1/row/1/url';
 	private const EMBEDDED_KEY_VALUE = 'https://example.com/feed.txt?key=EMBEDDED-POLICY-KEY';
 
-	/** @return list<string> alias-qualified registry keys the spec classifies local (83) */
+	/** @return list<string> alias-qualified registry keys the spec classifies local (84) */
 	private static function localRegistryKeys(): array
 	{
 		$logs = [
@@ -42,6 +42,7 @@ trait SyncPolicyFixtureTrait
 			'gen/pfb_software_check',
 			'gen/pfb_alias_delta_mode',
 			'gen/pfb_alias_delta_batch',
+			'gen/pfb_table_limit',
 			'gen/pfb_syntax_highlight',
 			'gen/log_syslog',
 			'gen/pfb_metrics_export',

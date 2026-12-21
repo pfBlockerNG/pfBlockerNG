@@ -100,6 +100,14 @@ final class OutpostDisablePassTest extends TestCase
 		$this->assertSame(2, substr_count($log, '[ hooks ] no pfb-core'), "the pre and post hooks go to pfb-core alone:\n{$log}");
 	}
 
+	/** issue #5290: the uninstall loads no list, so it leaves an empty Firewall Maximum Table Entries as it is. */
+	public function testTheDisablePassLeavesTheTableEntriesLimit(): void
+	{
+		$this->assertTrue(pfb_outpost_disable_pass());
+
+		$this->assertNull(config_get_path('system/maximumtableentries'));
+	}
+
 	/**
 	 * issue #4450: root writes nothing in Core's database folder, so the disable pass leaves Core's lists, even with keep off: the
 	 * keep-off uninstall that runs it removes the database folder whole afterwards.

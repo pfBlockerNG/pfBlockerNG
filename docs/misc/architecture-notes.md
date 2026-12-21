@@ -2220,7 +2220,7 @@ Every Update is Core's (issue #3941, #3977): `StartUpdate` takes a `{trigger, sc
 **The apply functions (#4037).** The parts of the Outpost that touch pfSense are functions of their own in
 `pfblockerng_apply.inc`: `pfb_apply_enter()` (the HA receive-suppression flag and the DNSBL policy upgrade; the DNS listener VIPs are
 the save's, the HA receive's and the maintenance's, issue #4798), `pfb_apply_settings()` (the RAM-disk
-registrations, the table entries limit, the rule options, tracker ids, the auto rule suffix and the rule interfaces),
+registrations, the rule options, tracker ids, the auto rule suffix and the rule interfaces),
 `pfb_apply_dns()` (the Resolver integration, the retired block-page objects, then `pfb_apply_dns_redirect()` and
 `pfb_apply_dot_block()`), `pfb_apply_objects()` (alias and rule writes, the pfctl table updates,
 the saved settings, the filter reload, kill states, the XMLRPC sync and the metrics export; it returns the changed
@@ -2244,8 +2244,17 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
 3. walks config.xml for the aliases it expects (`pfb_outpost_expected_aliases()`:
    continents, IP groups with DNSBLIP, aggregates, with their alias objects and rule templates as the apply builds
    them); a `dnsbl` scope acts on its request's DNSBLIP resources and removals (`ip-set/DNSBLIP/*`) alone (issue #4564).
+   `pfb_table_limit_apply()` then settles pf's table entries limit (issues #5240 and #5290) from one `pfctl -vvsTables`:
+   every table of the main ruleset counts, pfSense's and CrowdSec's too, a configured alias of the request with the
+   request's entries, and a table the request removes not at all. A filter reload holds its tables twice, so a need of more
+   than half of the limit raises it to three times the need (`pfb_table_limit_plan()`), up to the entries that fit in 40 %
+   of the memory (at least 2,000,000), and files a notice. Only an empty setting, `400000`, `2000000` and the number in
+   `gen/pfb_table_limit`, which pfBlockerNG set itself, are changed, never downwards. pf gets the limit first and on its
+   own, then `net.pf.request_maxcount`, then config.xml; when pf refuses, nothing else changes. A second notice stands
+   while the need is more than half of the limit or of that ceiling, and is critical for the ceiling. A listing that
+   fails changes nothing.
    A resource whose alias is not expected, whose action or direction disagrees with config.xml (decision 2), or
-   whose request entries exceed `system/maximumtableentries` fails with stage `apply` and is not fetched. The others
+   whose request entries exceed that limit fails with stage `apply` and is not fetched. The others
    are fetched one by one (`pfb_outpost_fetch()`), each new mirror staged beside the old one: a body whose entries
    exceed the limit fails and its staged file is removed, and an unreachable or unavailable Core API, or a body
    `GetResourceBody` answers `unavailable` once its item answered, removes every staged file and exits 75 before anything
@@ -2278,11 +2287,7 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    (issue #4598). A request with `reload: true` takes the path with a rule
    change though the rules compare equal. The work folder of delta parts and batch files is renamed aside and removed
    when the apply ends, whatever ends it;
-6. raises or closes the notice about pf's table entries limit (`pfb_table_limit_notify()`, issue #5240): the tables of
-   the main ruleset together, pfSense's own included, need more than 40 % of the limit, since a filter reload holds its
-   tables twice. The entries come from one `pfctl -vvsTables`; a configured alias the request names counts with the
-   request's entries, also when its table was not brought to them. A listing that fails leaves the notice as it is;
-7. writes one result line: `applied` (the resources at the requested generation, the request's generation string,
+6. writes one result line: `applied` (the resources at the requested generation, the request's generation string,
    `unchanged` ones included; when a needed filter reload was not launched, each of them is in `failed` instead), `removed`, `changedAliases` (the
    tables pushed successfully, of the request's aliases), `ipChanged`, `dnsblChanged` (DNS steps run, or the Resolver
    reloaded), `reloadLaunched` (written when a reload was needed: whether it was launched) and `failed`; settles the request's `pendingToken` unless something
