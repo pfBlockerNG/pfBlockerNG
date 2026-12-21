@@ -74,7 +74,8 @@ final class ZipCommaRewriteTest extends TestCase
 			'entries split before #'     => ["1.2.3.4,5.6.7.8 # a,b\n", "1.2.3.4\n5.6.7.8 # a,b\n"],
 			'comma blank still "; "'     => ["1.2.3.4 # a, b,c\n", "1.2.3.4 # a; b,c\n"],
 			'remark comma at end of file' => ['1.2.3.4 # a,', '1.2.3.4 # a,'],
-			'remark ends at LF, not CR'  => ["1.2.3.4 #\r\n5.6.7.8,9.9.9.9\r\n", "1.2.3.4 #\r\n5.6.7.8\n9.9.9.9\r\n"],
+			'remark ends at LF'          => ["1.2.3.4 #\r\n5.6.7.8,9.9.9.9\r\n", "1.2.3.4 #\r\n5.6.7.8\n9.9.9.9\r\n"],
+			'a lone CR is not a line end' => ["1.2.3.4 # a\rb,c\n", "1.2.3.4 # a\rb,c\n"],
 		];
 	}
 
