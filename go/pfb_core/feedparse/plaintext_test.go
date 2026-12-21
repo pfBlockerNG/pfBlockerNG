@@ -35,6 +35,8 @@ func TestNotPlainText(t *testing.T) {
 		{"XML with a document type", "<!DOCTYPE blocklist SYSTEM \"a.dtd\">\n<blocklist>\n", xml},
 		{"XML without a declaration", "<Error><Code>AccessDenied</Code></Error>\n \n", xml},
 		{"long XML without a declaration", "<list>\n" + long + "</list>\n", xml},
+		{"XML above many blank lines", "<list>\n<ip>198.51.100.7</ip>\n</list>\n" + strings.Repeat("\n", 4096), xml},
+		{"XML above a comment", "<list>\n<ip>198.51.100.7</ip>\n</list>\n<!-- made\nin 2 ms -->\n<?end?>\n", xml},
 		{"JSON over lines", "{\n  \"prefixes\": [\n    {\"ip_prefix\": \"198.51.100.0/24\"}\n  ]\n}\n", jsonDoc},
 		{"JSON in one line", "{\"prefixes\": [{\"ip_prefix\": \"198.51.100.0/24\"}]}\n", jsonDoc},
 		{"JSON in one long line", "{\"prefixes\": [\"" + strings.Repeat("198.51.100.7\",\"", 1<<17) + "\"]}", jsonDoc},
@@ -69,6 +71,8 @@ func TestNotPlainText(t *testing.T) {
 		{"JSON cut short", "{\n\"prefixes\": [\n\"198.51.100.0/24\",\n", ""},
 		{"what opens like JSON", "{\n198.51.100.7\n}\n", ""},
 		{"JSON above a list", "{\"a\":[1]}\n198.51.100.7\n", ""},
+		{"JSON over lines above a list", "{\n\"updated\": \"2026-01-01\"\n}\n198.51.100.7\n", ""},
+		{"a list between a tag and a comment", "<list>\n</list>\n<!-- a -->\n198.51.100.7\n<!-- b -->\n", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

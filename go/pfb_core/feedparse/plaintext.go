@@ -9,11 +9,14 @@ import (
 	"strings"
 )
 
-// markupHead is how much of a feed NotPlainText reads to see how it opens.
+// markupHead is how much of a feed NotPlainText reads to see how it opens, and as much again to see how it ends.
+//
+// shortcut: a page behind more than this of blanks and comments is taken for a list; raise it when a provider serves one.
 const markupHead = 64 << 10
 
-// skippedMarkup is what may stand before a document's first tag: blanks, the XML declaration and comments.
-var skippedMarkup = regexp.MustCompile(`(?s)\A(?:\s+|<\?xml.*?\?>|<!--.*?-->)`)
+// skippedMarkup is what may stand before a document's first tag and after its last: blanks, the XML declaration and other
+// instructions, and comments.
+var skippedMarkup = regexp.MustCompile(`(?s)\A(?:\s+|<\?.*?\?>|<!--.*?-->)`)
 
 var (
 	doctypeRE    = regexp.MustCompile(`(?i)\A<!doctype\s+([a-z][\w:.-]*)`)
@@ -70,30 +73,39 @@ func markup(text []byte, f *os.File) string {
 		return "xml"
 	}
 	m := openingTagRE.FindSubmatch(text)
-	switch {
-	case m == nil:
+	if m == nil {
 		return ""
-	case htmlOpenings[strings.ToLower(string(m[1]))]:
+	}
+	tag := string(m[1])
+	switch name := strings.ToLower(tag); {
+	case htmlOpenings[name]:
 		return "html"
-	case declared || !strings.EqualFold(string(m[1]), "pre") && endsWith(f, "</"+string(m[1])+">"):
+	case declared || name != "pre" && endsWith(f, "</"+tag+">"):
 		return "xml"
 	}
 	return ""
 }
 
-// endsWith reports whether the text of f ends with end, but for blanks.
+// endsWith reports whether nothing but blanks, comments and instructions follows the last end in f.
 func endsWith(f *os.File, end string) bool {
 	info, err := f.Stat()
 	if err != nil {
 		return false
 	}
-	from := max(0, info.Size()-int64(len(end))-1024)
+	from := max(0, info.Size()-markupHead)
 	tail, err := io.ReadAll(io.NewSectionReader(f, from, info.Size()-from))
-	return err == nil && bytes.HasSuffix(bytes.TrimSpace(tail), []byte(end))
+	at := bytes.LastIndex(tail, []byte(end))
+	if err != nil || at < 0 {
+		return false
+	}
+	tail = tail[at+len(end):]
+	for skipped := skippedMarkup.Find(tail); skipped != nil; skipped = skippedMarkup.Find(tail) {
+		tail = tail[len(skipped):]
+	}
+	return len(tail) == 0
 }
 
-// jsonDocument reports whether r opens with one whole JSON object or array that is no line of a list: it spans lines, or stands
-// alone and holds another. A value on each line is text in lines, as Spamhaus serves it, and so is a lone flat one; an empty one
+// jsonDocument reports whether r is one whole JSON object or array that is no line of a list: it spans lines or holds another. A value on each line is text in lines, as Spamhaus serves it, and so is a lone flat one; an empty one
 // has nothing to convert.
 func jsonDocument(r io.Reader) bool {
 	seen := &firstLine{r: r, end: -1}
@@ -119,11 +131,9 @@ func jsonDocument(r io.Reader) bool {
 	if tokens == 2 {
 		return false
 	}
-	if seen.end >= 0 && seen.end < dec.InputOffset() {
-		return true
-	}
+	lines := seen.end >= 0 && seen.end < dec.InputOffset()
 	_, err := dec.Token()
-	return nested && err == io.EOF
+	return (lines || nested) && err == io.EOF
 }
 
 // firstLine passes r on and keeps the offset of its first line feed, -1 before one.
