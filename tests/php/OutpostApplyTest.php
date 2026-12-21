@@ -1076,6 +1076,42 @@ final class OutpostApplyTest extends TestCase
 		$this->assertStringContainsString('pfB_Abuse_v4', json_encode($r['syncStatus']));
 	}
 
+	/**
+	 * Issue #5132: GIVEN an apply that stopped after the new mirror took its place and before pf was touched WHEN the next apply's
+	 * replace fails THEN the generation pf held is loaded back, not the mirror that never reached pf.
+	 */
+	public function testAnApplyAfterAnInterruptedOneKeepsTheGenerationPfHeld(): void
+	{
+		$apply = ['request' => self::request([self::resource(self::ABUSE, '2', 3), self::resource(self::BETA, '1', 3)]),
+			'core' => [self::full(self::ABUSE, '2', self::NEW), self::text(self::NEW), self::full(self::BETA, '1', self::NEW), self::text(self::NEW)]];
+		[, $stopped, $retried] = $this->runSteps([self::prime([self::group('Abuse')]),
+			self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => $apply, 'writeConfigThrow' => ['pfBlockerNG: saving Aliases'],
+				'config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse'), self::group('Beta')]]],
+			['apply' => $apply, 'pfctlFail' => ['pfB_Abuse_v4.replace']]]);
+
+		$this->assertSame([], self::verbs($stopped), 'before: the first apply stopped before pf');
+		$this->assertSame(self::NEW, $stopped['mirrors']['pfB_Abuse_v4.txt'], 'before: and after the new mirror took its place');
+		$this->assertSame(['pfB_Abuse_v4 replace', 'pfB_Abuse_v4 replace'], self::verbs($retried));
+		$this->assertSame([self::NEW, self::OLD], array_column(self::pushes($retried), 'lines'));
+		$this->assertSame(['pfB_Abuse_v4.txt' => self::OLD, 'pfB_Beta_v4.txt' => self::NEW], $retried['mirrors']);
+		$this->assertSame([self::ABUSE => '1', self::BETA => '1'], self::generations($retried));
+	}
+
+	/** Issue #5132: WHEN the old mirror cannot be kept (here a folder has its name) THEN it is not replaced: the resource fails and its table is not touched. */
+	public function testAMirrorThatCannotBeKeptIsNotReplaced(): void
+	{
+		$apply = self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)]),
+			'core' => [self::full(self::ABUSE, '2', self::NEW), self::text(self::NEW)]]];
+		$apply['files']['{aliasdir}/pfB_Abuse_v4.txt.old/in_the_way'] = [];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame([], self::verbs($r));
+		$this->assertSame(self::OLD, $r['mirrors']['pfB_Abuse_v4.txt']);
+		$this->assertArrayNotHasKey('pfB_Abuse_v4.txt.new', $r['mirrors']);
+		$this->assertSame([[self::ABUSE, 'apply']], self::failedPairs($r));
+		$this->assertSame([self::ABUSE => '1'], self::generations($r));
+	}
+
 	/** Issue #5132: WHEN the first load of a table fails THEN there is nothing to load back: the failure is reported, no cursor is written and the new mirror stays for the next apply's replace. */
 	public function testAFailedFirstLoadHasNothingToLoadBack(): void
 	{

@@ -6644,13 +6644,13 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 
 		// Every resource is fetched: the staged mirrors replace the old ones, each kept until its table is updated
 		foreach ($fetched as $alias => $f) {
-			if ($f['staged'] !== NULL) {
-				@unlink("{$f['mirror']}.old");	// one an interrupted apply left
-				@link($f['mirror'], "{$f['mirror']}.old");	// for pfb_table_last_generation(); a first mirror has none
+			if ($f['staged'] === NULL) {
+				continue;
 			}
-			if ($f['staged'] !== NULL && !@rename((string) $f['staged'], $f['mirror'])) {
+			// for pfb_table_last_generation(): a first mirror has none, and one an interrupted apply left is what pf held before it
+			$old = "{$f['mirror']}.old";
+			if (is_file($f['mirror']) && !is_file($old) && !@link($f['mirror'], $old) || !@rename((string) $f['staged'], $f['mirror'])) {
 				@unlink((string) $f['staged']);
-				@unlink("{$f['mirror']}.old");
 				unset($fetched[$alias]);
 				$fail($f['id'], 'apply', "{$f['mirror']}: the new mirror cannot replace the old one");
 			}
