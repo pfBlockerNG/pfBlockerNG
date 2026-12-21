@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `931e29189`  outpost: raise pf's table entries limit with the lists, up to 40 % of the memory  (#5311) — an earlier head was reviewed; round 3 and Leveret triaged
 - `dc54914da`  list scripts: drop the shipped AWS shell scripts at install, without Core  (#5308) — not requested (owner); Codex and Leveret triaged
 - `cfcff8f71`  outpost: run the kill of the states to an address when the kill from it failed  (#5278) — not requested (owner); Leveret triaged
 - `71cab1b01`  core: CIDR Aggregation merges a whole table, in IPv4 and IPv6  (#5212) — an earlier head was reviewed; Leveret triaged
