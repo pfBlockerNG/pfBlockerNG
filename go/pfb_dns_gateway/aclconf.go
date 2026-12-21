@@ -70,7 +70,7 @@ type confWalker struct {
 	waiting []string          // files whose unterminated last line this walk left out
 
 	held     map[netip.Prefix]ACLAction // the last good rules: what a waiting row's netblock keeps meanwhile
-	heldBack bool                       // a waiting line is an include: the whole walk waits
+	heldBack bool                       // a waiting line is no complete row: the whole walk waits
 }
 
 func newConfWalker(seen map[string]string, held map[netip.Prefix]ACLAction) *confWalker {
@@ -130,9 +130,10 @@ func (w *confWalker) file(path string, depth int) error {
 }
 
 // tail acts on a last line no newline ends. file_put_contents truncates then writes, and a cut-off `refuse_non_local`
-// must not read as `refuse` while the write goes on, so a deny or refuse row, or an include, waits until the previous
-// walk found the same text there; meanwhile a waiting row's netblock keeps its action in the last good rules, and a
-// waiting include holds back the whole walk. A row that forwards is read at once: no cut of it acts more strictly.
+// must not read as `refuse` while the write goes on, so a deny or refuse row waits until the previous walk found the
+// same text there; meanwhile its netblock keeps its last good action unless a row read so far names it. A row that
+// forwards, an implicit allow and an include are read at once: no cut of the first two acts more strictly, and a cut
+// include path names no file and fails the load. A line that is no complete row waits and holds back the whole walk.
 func (w *confWalker) tail(path string, depth int, raw []byte) error {
 	line := bytes.TrimLeft(raw, " \t")
 	if !actsOn(line) {
@@ -141,14 +142,20 @@ func (w *confWalker) tail(path string, depth int, raw []byte) error {
 	text := string(raw)
 	w.tails[path] = text
 	prefix, action, isRow := parseACLLine(text)
-	if w.seen[path] == text || (isRow && action == ACLForward) || bytes.HasPrefix(line, []byte("access-control-")) {
+	_, isImplicit := parseImplicitRow(text)
+	if w.seen[path] == text || (isRow && action == ACLForward) || isImplicit || bytes.HasPrefix(line, []byte("include")) {
 		return w.line(path, depth, raw)
 	}
 	w.waiting = append(w.waiting, path)
-	if kept, ok := w.held[prefix]; isRow && ok {
-		w.rows[prefix] = kept
+	if !isRow {
+		w.heldBack = true
+		return nil
 	}
-	w.heldBack = w.heldBack || bytes.HasPrefix(line, []byte("include"))
+	if _, named := w.rows[prefix]; !named {
+		if kept, ok := w.held[prefix]; ok {
+			w.rows[prefix] = kept
+		}
+	}
 	return nil
 }
 

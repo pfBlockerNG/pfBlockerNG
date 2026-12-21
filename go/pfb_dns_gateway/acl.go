@@ -134,7 +134,7 @@ func (r *aclRules) lookup(client netip.Addr) ACLAction {
 // failure is not retried (and logged) every tick. After a good load those rules stay; only a failure
 // before the first good load forwards every query. A load that left out an unterminated last line (confWalker.tail)
 // serves the rows it read and is retried on the next tick, which reads that line if it is unchanged; one that left
-// out an include keeps the last good rules instead, if there are any.
+// out a line that is no complete row keeps the last good rules instead, if there are any.
 func (a *ACL) load() *aclSnapshot {
 	prev := a.snap.Load()
 	var seen map[string]string
