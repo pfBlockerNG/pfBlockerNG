@@ -148,3 +148,39 @@ func TestADoHConnectionOverHTTP2WhoseClientStopsReadingIsClosedAfterTheIdleTimeo
 		return r.g.dohConns.n.Load() == 0
 	})
 }
+
+// A DoH reply the client has not read yet holds no slot of the DoH and DoQ query budget: the query gives its slot back
+// once its answer is ready, so a client that does not read its replies does not keep other clients' queries waiting.
+// The reply is larger than the client's stream window and than the server's response buffer, so its write waits for the
+// client.
+func TestADoHReplyTheClientHasNotReadYetHoldsNoSlot(t *testing.T) {
+	const window, padding, stream = 1024, 16 << 10, 1
+	r := newRig(t, rigConfig{acl: aclMixed, tcpIdle: time.Hour})
+	r.autoAnswer(func(q decidedQuery) []byte { return append(echoAnswer(q), make([]byte, padding)...) })
+	m := newTLSMaterial(t)
+	h := dialRawH2(t, r.serveDoH(m), m, window, 0)
+
+	// Given a reply of which the client has been sent only what its window allows.
+	query := buildQuery(t, 0, "large.example.", true)
+	h.get(stream, query)
+	head, end := h.readData(stream, window)
+	if end {
+		t.Fatalf("the reply ended after %d bytes, inside the client's window of %d: it does not wait for the client", len(head), window)
+	}
+	if q := r.nextQuery(); q.ip != clientAllowed {
+		t.Fatalf("the decider saw the query from %s, want %s", q.ip, clientAllowed)
+	}
+
+	// Then the query holds no slot while its reply waits.
+	if n := r.g.muxQueries.inFlight(); n != 0 {
+		t.Fatalf("%d DoH and DoQ queries hold a slot while a reply waits for the client to read it, want 0", n)
+	}
+
+	// And the client still gets the whole reply once it reads it.
+	h.windowUpdate(stream, h2MaxWindow-window)
+	want := append(echoAnswer(decidedQuery{wire: query}), make([]byte, padding)...)
+	rest, end := h.readData(stream, len(want)+1)
+	if got := append(head, rest...); !end || !bytes.Equal(got, want) {
+		t.Fatalf("the reply carried %d bytes (ended: %v), want the decider's answer of %d and its end", len(got), end, len(want))
+	}
+}
