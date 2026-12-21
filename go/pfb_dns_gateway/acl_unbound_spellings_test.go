@@ -211,3 +211,42 @@ func TestACLOverLongUnterminatedLastLineIsSkipped(t *testing.T) {
 		t.Errorf("an over-long last line must not hold up the load; log:\n%s", log.joined())
 	}
 }
+
+// A last line that is neither a row nor an include, such as a comment, needs no second reload: the first load is good.
+func TestACLUnterminatedLastLineThatIsNoRowDoesNotHoldUpTheLoad(t *testing.T) {
+	var log capturedLog
+	a := NewACL(writeACLFile(t, aclText("10.0.0.0/8 deny")+"# end of the list"), log.logf)
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+	if strings.Contains(log.joined(), "no newline") || a.Refresh() {
+		t.Errorf("an unterminated comment must neither wait nor make the next tick reload; log:\n%s", log.joined())
+	}
+}
+
+// Once an unterminated last row is read, a change to another file reloads at once, that row still in force: only
+// text the previous reload did not find there waits.
+func TestACLUnterminatedLastRowReadOnceStaysReadWhenAnotherFileChanges(t *testing.T) {
+	dir := t.TempDir()
+	other := filepath.Join(dir, "b.conf")
+	if err := os.WriteFile(other, []byte(aclText("11.0.0.0/8 deny")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	conf := filepath.Join(dir, "unbound.conf")
+	if err := os.WriteFile(conf, []byte("server:\ninclude: "+other+"\naccess-control: 10.1.0.0/16 deny"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var log capturedLog
+	a := NewACL(conf, log.logf)
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+
+	rewriteFile(t, other, aclText("11.0.0.0/8 refuse"))
+	waited := strings.Count(log.joined(), "no newline")
+	if !a.Refresh() {
+		t.Fatal("Refresh() after another file changed: got changed=false, want true")
+	}
+	checkLookup(t, a, "11.1.1.1", ACLRefuse)
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+	if got := strings.Count(log.joined(), "no newline"); got != waited {
+		t.Errorf("a last row read before must not wait again; log:\n%s", log.joined())
+	}
+}
