@@ -21001,7 +21001,8 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 		}
 	}
 
-	// Every payload leaf of the synced sections in the persisted shape: it differs from the accepted digest only by ignored leaves.
+	// Every payload leaf of the synced sections in the persisted shape: its digest differs from the accepted one only by ignored leaves
+	// and by a shipped script that this node keeps and the payload does not have (issue #5136), which $ignored need not list.
 	$flat = array();
 	$walk = static function (string $path, mixed $value) use (&$walk, &$flat): void {
 		if (is_array($value) && $value !== array()) {
