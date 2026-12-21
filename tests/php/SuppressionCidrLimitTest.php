@@ -50,7 +50,7 @@ final class SuppressionCidrLimitTest extends TestCase
 			throw new RuntimeException('test bootstrap: the download loop parse config not found');
 		}
 		eval(
-			'function pfb_ip_download_loop_oracle_parse_config(array $list, array $row, string $pftype, $custom, array $pfb): array {'
+			'function pfb_ip_download_loop_oracle_parse_config(array $list, array $row, string $pftype, $custom, array $pfb, bool $pfbadv = TRUE): array {'
 			. ' ' . $resolver[0]
 			. ' return ' . $config[1] . '; }'
 		);
