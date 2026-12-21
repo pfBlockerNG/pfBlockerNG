@@ -207,7 +207,7 @@ SH
 	 * @param array<string, list<string>> $prevSets  alias => the set its table held before this pass
 	 * @param array<string, string>       $families  alias => family, for every Deny alias De-Duplication covers
 	 */
-	private function load(string $path, string $mode, array $changed, array $prevSets, array $families): void
+	private function load(string $path, string $mode, array $changed, array $prevSets, array $families, ?array $active = NULL): void
 	{
 		$GLOBALS['config']['installedpackages']['pfblockerng']['config'][0]['pfb_alias_delta_mode'] = $mode;
 		$all = [self::FEEDA, self::FEEDB, self::CUSTOM, self::SIX, self::NEWEST];
@@ -219,9 +219,9 @@ SH
 				eval(self::$loadRegion);
 			};
 		} else {
-			$run = static function (array $pfb_alias_lists, array $pfb_alias_prev_sets, array $pfb_dedup_families) use ($all): void {
+			$run = static function (array $pfb_alias_lists, array $pfb_alias_prev_sets, array $pfb_dedup_families) use ($all, $active): void {
 				global $pfb;
-				$pfb_active_aliases = $all;
+				$pfb_active_aliases = $active ?? $all;
 				$new_aliases_list = $all;
 				eval(self::$ruleChangeRegion);
 			};
@@ -386,6 +386,24 @@ SH
 
 		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'), 'a retry must not drop an address FeedA does not hold');
 		$this->assertSame(self::CUSTOM, $this->blockedBy('198.51.100.11'), 'a retry must not drop an address FeedA does not hold');
+	}
+
+	public function testANewDenyTableWhoseRuleIsCreatedThisPassIsLoadedBeforeTheOthersDropEntries(): void
+	{
+		// The new list's firewall rule is built in this same pass, so no rule in the configuration names it yet.
+		$this->setTable(self::FEEDA, ['203.0.113.94']);
+		$this->setMirror(self::FEEDA, ['203.0.113.94']);
+		$this->setTable(self::FEEDB, ['198.51.100.9']);
+		$this->setMirror(self::FEEDB, ['127.1.7.7']);
+		$this->setTable(self::CUSTOM, ['198.51.100.11']);
+		$this->setMirror(self::CUSTOM, ['198.51.100.11']);
+		$this->setMirror(self::NEWEST, ['198.51.100.9']);
+		$families = self::family() + [self::NEWEST => '_v4'];
+
+		$this->load('rule change', 'auto', [self::NEWEST, self::FEEDB], [self::FEEDB => ['198.51.100.9']], $families,
+		    [self::FEEDA, self::FEEDB, self::CUSTOM, self::SIX]);
+
+		$this->assertNotSame('NO TABLE', $this->blockedBy('198.51.100.9'), 'the address FeedB hands over must stay in a table');
 	}
 
 	public function testWithDeDuplicationOffEachTableLoadsAlone(): void
