@@ -29,36 +29,67 @@ import (
 type clientsPlatform struct {
 	fileDNS
 	macs map[netip.Addr]string
+	read *atomic.Pointer[func()] // when set, runs in Core's worker once it has read the document
+}
+
+func (p clientsPlatform) Platform(ctx context.Context) (json.RawMessage, error) {
+	raw, err := p.fileDNS.Platform(ctx)
+	if p.read != nil {
+		if f := p.read.Load(); f != nil {
+			(*f)()
+		}
+	}
+	return raw, err
 }
 
 func (p clientsPlatform) Neighbours(context.Context) (map[netip.Addr]string, error) {
 	return p.macs, nil
 }
 
-// noticed keeps the faults the store told its notifier last.
+// noticed keeps each text the store told its notifier: the faults that stood then, a line each.
 type noticed struct {
 	mu   sync.Mutex
-	last []string
-	hold atomic.Pointer[chan struct{}] // a notifier that hangs until it is closed
+	told []string
+	hold atomic.Pointer[hang]
 }
 
-func (n *noticed) Notify(ctx context.Context, faults []string) error {
+// hang is a notifier that hangs, whatever its deadline: entered gets a value once a call hangs, and released is closed to end it.
+type hang struct{ entered, released chan struct{} }
+
+func (n *noticed) Notify(_ context.Context, faults []string) error {
 	if hold := n.hold.Load(); hold != nil {
 		select {
-		case <-*hold:
-		case <-ctx.Done():
+		case hold.entered <- struct{}{}:
+		default:
 		}
+		<-hold.released
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.last = faults
+	n.told = append(n.told, strings.Join(faults, "\n"))
 	return nil
+}
+
+// since is each text told after the first n.
+func (n *noticed) since(i int) []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.told[i:])
+}
+
+func (n *noticed) count() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return len(n.told)
 }
 
 func (n *noticed) text() string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return strings.Join(n.last, "\n")
+	if len(n.told) == 0 {
+		return ""
+	}
+	return n.told[len(n.told)-1]
 }
 
 // clientsRig is pfB-DNS's host with one policy for the group Kids (the alias Consoles and a User known by a MAC address) in the
@@ -73,6 +104,9 @@ type clientsRig struct {
 	zone    atomic.Pointer[time.Location]
 	port    int
 	layers  []decider.Layer // what the policies decide by at the next Update
+	// compiling, when set, runs as each compile of the policies begins, before it reports
+	compiling atomic.Pointer[func()]
+	read      atomic.Pointer[func()] // clientsPlatform's
 }
 
 var (
@@ -111,20 +145,53 @@ func newClientsRig(t *testing.T, a platform.Aliases, s platform.Schedules) *clie
 		t.Fatal(err)
 	}
 	logger := log.New(&r.log, "", 0)
-	p := clientsPlatform{fileDNS{dir: r.state, logger: logger}, map[netip.Addr]string{otherAddr: "02:00:00:00:00:01"}}
+	p := clientsPlatform{fileDNS{dir: r.state, logger: logger}, map[netip.Addr]string{otherAddr: "02:00:00:00:00:01"}, &r.read}
 	r.zone.Store(time.UTC)
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("pfB-DNS's log:\n%s", r.log.String())
+			t.Logf("the notifier was told %q", r.notices.since(0))
+			if held := r.h.held.Load(); held != nil {
+				t.Logf("the platform read last has the aliases %v and the Schedules %v", held.aliases.Aliases, held.schedules.Schedules)
+			}
 		}
 	})
 	r.h = newPfbDNS(t.Context(), dns.Paths{StatsDir: r.state, LogDir: r.state}, r.state, p,
-		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, r.store, nil, nil, nil, r.zone.Load, logger)
+		&ownListeners{logf: logger.Printf, held: map[string]*os.File{}}, r.store, nil, nil, nil, r.location, logger)
 	t.Cleanup(r.h.stop)
 	if a.Good() && s.Good() {
 		waitFor(t, func() bool { return r.h.clients.Load() != nil })
 	}
 	return r
+}
+
+// location is the platform's time zone, which Core reads as it begins a compile.
+func (r *clientsRig) location() *time.Location {
+	if f := r.compiling.Load(); f != nil {
+		(*f)()
+	}
+	return r.zone.Load()
+}
+
+// settled returns once Core's worker has done what it was asked before, so that no read of the platform is still to come: it takes the second
+// request only after the pass that took the first.
+func (r *clientsRig) settled() {
+	r.t.Helper()
+	for range 2 {
+		r.h.tell(func(w *wants) { w.unlocks = true }) // reads no platform and compiles nothing
+		waitFor(r.t, func() bool {
+			r.h.mu.Lock()
+			defer r.h.mu.Unlock()
+			return !r.h.want.unlocks
+		})
+	}
+}
+
+// changed tells Core that the platform changed, and returns once it has judged the policies by it.
+func (r *clientsRig) changed() {
+	r.t.Helper()
+	r.h.platformChanged()
+	r.settled()
 }
 
 // document puts a and s in the platform document.
@@ -157,6 +224,7 @@ func (r *clientsRig) save(change string) error {
 		r.t.Fatal(err)
 	}
 	_, err = r.store.Save(r.t.Context(), snap.Revision, changes)
+	r.settled() // a save has Core read the platform too
 	return err
 }
 
@@ -179,6 +247,7 @@ func (r *clientsRig) updateTo(values map[string]any) {
 		r.t.Fatal(err)
 	}
 	r.h.reload()
+	r.settled()
 }
 
 // stays is becomes for policies that a save must not have changed: it looks again once Core has served the settings saved.
@@ -300,20 +369,21 @@ func TestADeletedReferenceEndsThePolicyWithANotice(t *testing.T) {
 		waitFor(t, func() bool { return r.notices.text() == "" })
 	}
 
-	// a policy that is off does not apply anyway: nobody is told
-	if err := r.save(strings.Replace(clientPolicies, `"enabled":true`, `"enabled":false`, 1)); err != nil {
+	// a policy that is off does not apply anyway: nobody is told, not even while the Update that switches it off is served after the
+	// platform changed (#5197); the group LAN moves with it, so that its policy ending says the Update is served
+	from := r.notices.count()
+	off := strings.Replace(clientPolicies, `"enabled":true`, `"enabled":false`, 1)
+	if err := r.save(strings.Replace(off, "198.51.100.0/24", "192.0.2.0/24", 1)); err != nil {
 		t.Fatal(err)
 	}
-	r.update()
 	r.document(loadedAliases(nil), loadedSchedules(nil))
-	for range 2 { // the notice goes out after the policies: the second change comes after the first's
-		before := r.h.clients.Load()
-		r.h.platformChanged()
-		waitFor(t, func() bool { return r.h.clients.Load() != before })
-	}
-	r.becomes(lan, working, "p.lan")
-	if text := r.notices.text(); text != "" {
-		t.Errorf("a notice of a policy that is off: %s", text)
+	tell := func() { r.store.Notify(t.Context()) } // what a compile reported is told before the next one replaces it
+	r.compiling.Store(&tell)
+	r.update()
+	r.becomes(lan, working)
+	r.store.Notify(t.Context())
+	if told := r.notices.since(from); len(told) != 0 {
+		t.Errorf("notices of a policy that is off: %q", told)
 	}
 }
 
@@ -370,9 +440,7 @@ func TestASaveThatAddsAMissingReferenceIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.document(loadedAliases(consoles), loadedSchedules(nil))
-	before := r.h.held.Load()
-	r.h.platformChanged()
-	waitFor(t, func() bool { return r.h.held.Load() != before })
+	r.changed()
 	if err := r.save(strings.Replace(clientPolicies, "LAN always", "LAN", 1)); err != nil {
 		t.Errorf("an edit beside the missing Schedule = %v", err)
 	}
@@ -557,6 +625,21 @@ func TestPfbDNSServesNothingUntilTheAliasesAndTheSchedulesAreRead(t *testing.T) 
 	}
 }
 
+// takenPort is a loopback port that pfB-DNS cannot listen on.
+func takenPort(t *testing.T) int {
+	t.Helper()
+	busy, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { busy.Close() })
+	port := busy.Addr().(*net.TCPAddr).Port
+	if six, err := net.Listen("tcp6", fmt.Sprintf("[::1]:%d", port)); err == nil {
+		t.Cleanup(func() { six.Close() })
+	}
+	return port
+}
+
 // Scenario (#1621): while pfB-DNS cannot start on a new port nothing serves, which says nothing of the policies: they stay, and so does the
 // notice of one that does not apply.
 func TestARestartLeavesThePoliciesAndTheirNotice(t *testing.T) {
@@ -569,27 +652,63 @@ func TestARestartLeavesThePoliciesAndTheirNotice(t *testing.T) {
 	r.document(loadedAliases(nil), loadedSchedules(workRanges))
 	r.h.platformChanged()
 	waitFor(t, func() bool { return strings.Contains(r.notices.text(), `"Consoles"`) })
-	busy, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer busy.Close()
-	if six, err := net.Listen("tcp6", fmt.Sprintf("[::1]:%d", busy.Addr().(*net.TCPAddr).Port)); err == nil {
-		defer six.Close()
-	}
-	storeOwnPlatform(t, r.state, busy.Addr().(*net.TCPAddr).Port, "127.0.0.1:53")
+	storeOwnPlatform(t, r.state, takenPort(t), "127.0.0.1:53")
 	r.document(loadedAliases(nil), loadedSchedules(workRanges))
 	r.h.platformChanged()
 	waitFor(t, func() bool { st, err := r.h.gateway.Status(); return err == nil && st.Outcome.State == "failed" })
-	before := r.h.held.Load()
-	r.h.platformChanged()
-	waitFor(t, func() bool { return r.h.held.Load() != before })
-	r.h.compileClients()
+	r.changed() // while nothing serves
 	if got := r.h.client(t.Context(), r.h.clients.Load().policies, lan, working).Policies; !slices.Contains(got, "p.lan") {
 		t.Errorf("the policies of a LAN client are %v", got)
 	}
+	r.store.Notify(t.Context()) // the notifier has what Core reports now
 	if text := r.notices.text(); !strings.Contains(text, `"Consoles"`) {
 		t.Errorf("the notice is gone: %q", text)
+	}
+}
+
+// Scenario (#5197): an Update ends as the platform brings a deleted alias back and deletes the policy's Schedule. The administrator is told
+// once, of the Schedule alone, also when the same change moves pfB-DNS to a port that is taken, so that nothing serves at the end.
+func TestAnUpdateTellsWhatIsMissingNowOnce(t *testing.T) {
+	for name, lost := range map[string]bool{"served on": false, "the listener is lost": true} {
+		t.Run(name, func(t *testing.T) {
+			r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
+			if err := r.save(clientPolicies); err != nil {
+				t.Fatal(err)
+			}
+			r.update()
+			r.becomes(console, working, "p.kids")
+			r.document(loadedAliases(nil), loadedSchedules(workRanges))
+			r.changed()
+			waitFor(t, func() bool { return strings.Contains(r.notices.text(), `"Consoles"`) })
+			from := r.notices.count()
+			tell := func() { r.store.Notify(t.Context()) } // what a compile reported is told before the next one
+			r.compiling.Store(&tell)
+			if lost {
+				storeOwnPlatform(t, r.state, takenPort(t), "127.0.0.1:53")
+			}
+			r.document(loadedAliases(consoles), loadedSchedules(nil))
+			if lost {
+				// the worker goes no further than telling the gateway of the port until nothing serves
+				held := make(chan struct{})
+				hold := sync.OnceFunc(func() { r.h.mu.Lock(); close(held) })
+				r.read.Store(&hold)
+				r.h.reload()
+				<-held
+				release := sync.OnceFunc(r.h.mu.Unlock)
+				t.Cleanup(release)
+				waitFor(t, func() bool { st, err := r.h.gateway.Status(); return err == nil && st.Status == nil })
+				release()
+				waitFor(t, func() bool { st, err := r.h.gateway.Status(); return err == nil && st.Outcome.State == "failed" })
+			} else {
+				r.h.reload()
+			}
+			r.settled()
+			r.store.Notify(t.Context())
+			want := []string{`the Group Policy "Kids at work" does not apply: there is no Schedule "Work", which it points at`}
+			if told := r.notices.since(from); !slices.Equal(told, want) {
+				t.Errorf("the administrator was told %q, want %q", told, want)
+			}
+		})
 	}
 }
 
@@ -628,29 +747,59 @@ func TestAMissingDNSBLGroupEndsThePolicyWithANotice(t *testing.T) {
 	})
 }
 
-// Scenario (#1621): a platform whose notifier hangs holds nothing else up, and is told the latest once it answers.
-func TestANotifierThatHangsHoldsNothingUp(t *testing.T) {
+// Scenario (#1621, #5197): an Update whose snapshot cannot be loaded leaves the policies served before it, and they are judged by the
+// platform read in the same change: a reference deleted meanwhile ends its policy with a notice.
+func TestAFailedReloadJudgesTheServedPoliciesByTheNewPlatform(t *testing.T) {
 	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
 	if err := r.save(clientPolicies); err != nil {
 		t.Fatal(err)
 	}
 	r.update()
 	r.becomes(console, working, "p.kids")
-	hold := make(chan struct{})
-	r.notices.hold.Store(&hold)
-	began := time.Now()
-	for _, missing := range []bool{true, false, true} {
-		a, want := loadedAliases(consoles), []string{"p.kids"}
-		if missing {
-			a, want = loadedAliases(nil), nil
-		}
-		r.document(a, loadedSchedules(workRanges))
-		r.h.platformChanged()
-		r.becomes(console, working, want...)
+	r.document(loadedAliases(nil), loadedSchedules(workRanges))
+	replaceFile(t, filepath.Join(r.state, snapshotFile), "not a snapshot", 0o600)
+	r.h.reload()
+	r.settled()
+	r.becomes(console, working)
+	waitFor(t, func() bool {
+		return strings.Contains(r.notices.text(), `"Kids at work"`) && strings.Contains(r.notices.text(), `"Consoles"`)
+	})
+	if st, err := r.h.gateway.Status(); err != nil || st.DNSBL == nil || st.DNSBL.SnapshotServed {
+		t.Errorf("the status after a snapshot that cannot be loaded = %+v, %v; want the generation before it served, the load failed", st.DNSBL, err)
 	}
-	if took := time.Since(began); took > 10*time.Second {
-		t.Errorf("three changes of the platform took %v", took)
+	r.becomes(lan, working, "p.lan")
+}
+
+// Scenario (#1621): a platform whose notifier hangs holds up no change of the platform, and is told the latest once it answers.
+func TestANotifierThatHangsHoldsNoPlatformChangeUp(t *testing.T) {
+	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
+	if err := r.save(clientPolicies); err != nil {
+		t.Fatal(err)
 	}
-	close(hold)
-	waitFor(t, func() bool { return strings.Contains(r.notices.text(), `"Consoles"`) })
+	r.update()
+	r.becomes(console, working, "p.kids")
+	h := &hang{entered: make(chan struct{}, 1), released: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(h.released) })
+	t.Cleanup(release) // before the rig's stop, which waits for the notices
+	r.notices.hold.Store(h)
+	// each change is served while the notifier hangs: one the notice held up would leave becomes waiting
+	r.document(loadedAliases(nil), loadedSchedules(workRanges))
+	r.h.platformChanged()
+	r.becomes(console, working)
+	select {
+	case <-h.entered:
+	case <-time.After(watchdog):
+		t.Fatal("STUCK: the notifier was not told of the missing alias")
+	}
+	r.document(loadedAliases(consoles), loadedSchedules(workRanges))
+	r.h.platformChanged()
+	r.becomes(console, working, "p.kids")
+	r.document(loadedAliases(consoles), loadedSchedules(nil))
+	r.changed()
+	r.becomes(console, working)
+	release()
+	waitFor(t, func() bool { return strings.Contains(r.notices.text(), `"Work"`) }) // the call that hung has the alias
+	if text := r.notices.text(); strings.Contains(text, `"Consoles"`) {
+		t.Errorf("the notice still names the alias that is back: %q", text)
+	}
 }

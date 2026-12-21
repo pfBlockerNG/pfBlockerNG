@@ -71,17 +71,16 @@ func (h *pfbDNS) takeClients(doc platform.Document) {
 }
 
 // compileClients has client answer by the Group Policies of the snapshot served, as the last Update took them from the settings, and by
-// the platform as it is now, and tells the administrator which policies do not apply, and why, without waiting for the platform's
-// notifier. Until the aliases and the Schedules have been read once, pfB-DNS serves nothing (configure), and this does nothing: a
-// reference that is not there yet is not one that is gone.
-func (h *pfbDNS) compileClients() {
+// the platform as it is now, and returns them. Until the aliases and the Schedules have been read once, pfB-DNS serves nothing (configure),
+// and this does nothing, nil: a reference that is not there yet is not one that is gone.
+func (h *pfbDNS) compileClients() *compiledClients {
 	held := h.held.Load()
 	if h.settings == nil || held == nil || unreadSections(held.sections()) != "" {
-		return
+		return nil
 	}
 	st, err := h.gateway.Status()
 	if err != nil || st.Status == nil && st.Outcome.State != "stopped" { // a start that is not done yet says nothing of the policies: its end has them compiled
-		return
+		return nil
 	}
 	var text []byte
 	if st.DNSBL != nil {
@@ -91,6 +90,11 @@ func (h *pfbDNS) compileClients() {
 	if c.fault != nil {
 		h.log.Printf("the snapshot's Group Policies cannot be read, none applies: %v", c.fault)
 	}
+	return c
+}
+
+// reportClients tells the administrator which policies of c do not apply, and why, without waiting for the platform's notifier.
+func (h *pfbDNS) reportClients(c *compiledClients) {
 	h.settings.Report(clientFaults(c.config, c.problems))
 	h.notices.Go(func() {
 		h.migrateBypass(c.config)
