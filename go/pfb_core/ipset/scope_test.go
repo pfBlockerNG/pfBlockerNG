@@ -63,3 +63,28 @@ func TestTheRowsThatCountTowardsAReputationLimit(t *testing.T) {
 		})
 	}
 }
+
+// Which lists a list stands in for (#5119, #5214). A list whose table did not load has a group and directions: it stands in for its own
+// group alone, and a list whose table loaded for it, as for any other list of those directions.
+func TestTheListsThatAListStandsInFor(t *testing.T) {
+	both, in := Scope{Ingress: true, Egress: true}, Scope{Ingress: true}
+	alias, refused, refusedIn, other := Scope{Group: "1"}, Scope{Ingress: true, Egress: true, Group: "2"}, Scope{Ingress: true, Group: "3"}, Scope{Ingress: true, Egress: true, Group: "4"}
+	all := []Scope{{}, both, in, alias, refused, refusedIn, other}
+	for _, tc := range []struct {
+		scope Scope
+		want  []Scope
+	}{
+		{Scope{}, []Scope{{}}}, {both, []Scope{{}, both, in, refused, refusedIn, other}}, {in, []Scope{{}, in, refusedIn}},
+		{alias, []Scope{alias}}, {refused, []Scope{refused}}, {refusedIn, []Scope{refusedIn}},
+	} {
+		var got []Scope
+		for _, o := range all {
+			if tc.scope.covers(o) {
+				got = append(got, o)
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%+v stands in for %+v, want %+v", tc.scope, got, tc.want)
+		}
+	}
+}
