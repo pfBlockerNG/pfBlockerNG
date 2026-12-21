@@ -157,3 +157,15 @@ func TestACLDirectoryKeepsBackslashEscapesAsUnboundReadsThem(t *testing.T) {
 		})
 	}
 }
+
+// Unbound's include takes double quotes only and refuses a single-quoted path, so the gateway does not load it either.
+func TestACLSingleQuotedIncludeFailsTheLoad(t *testing.T) {
+	a, _, log := newACLTree(t, map[string]string{
+		"unbound.conf": "include: '{dir}/acl.conf'\n",
+		"acl.conf":     aclText("10.1.0.0/16 deny"),
+	})
+	checkLookup(t, a, "10.1.2.3", ACLForward)
+	if !strings.Contains(log.joined(), "forwarding every query") {
+		t.Errorf("want the load to fail; log:\n%s", log.joined())
+	}
+}
