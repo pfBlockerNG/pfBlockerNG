@@ -39,7 +39,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from collections.abc import Set as AbstractSet
 from contextlib import nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Any
@@ -2713,6 +2713,11 @@ def idn_confusable_action(
       * MALICIOUS  -> block  when ``block_malicious`` (default-ON); alert when disabled.
       * SUSPICIOUS / FLAGGED -> alert by default; block when ``escalate_suspicious`` (opt-in).
       * LEGIT      -> none (resolve untouched -- single-script, Latin+CJK, Common-mix).
+
+    Each toggle governs its own tier, so a name takes the strongest action any of its
+    labels earns: with ``block_malicious`` off and ``escalate_suspicious`` on, a
+    Latin+Cyrillic/Greek label beside a SUSPICIOUS or FLAGGED one blocks, and the returned
+    verdict names that label (the Suspect feed is credited and the log shows that label).
     """
     if not is_idn_domain(q_name):
         return IDN_ACT_NONE, None
@@ -2721,7 +2726,13 @@ def idn_confusable_action(
     if sev == SEV_LEGIT:
         return IDN_ACT_NONE, verdict
     if sev == SEV_MALICIOUS:
-        return (IDN_ACT_BLOCK if block_malicious else IDN_ACT_ALERT), verdict
+        if block_malicious:
+            return IDN_ACT_BLOCK, verdict
+        lower = [lbl for lbl in verdict.labels if lbl.severity in (SEV_SUSPICIOUS, SEV_FLAGGED)]
+        if escalate_suspicious and lower:
+            worst = max(lower, key=lambda lbl: _SEV_ORDER[lbl.severity])
+            return IDN_ACT_BLOCK, replace(verdict, severity=worst.severity, offending=worst.offending)
+        return IDN_ACT_ALERT, verdict
     # SUSPICIOUS or FLAGGED: alert by default, escalatable to block via the opt-in.
     return (IDN_ACT_BLOCK if escalate_suspicious else IDN_ACT_ALERT), verdict
 
