@@ -238,8 +238,8 @@ final class DomainAsCustomListSuppressionTest extends TestCase
 	}
 
 	/**
-	 * A reserved AS range the list drops is filtered, not a parse error: the update logs no parse errors for it,
-	 * while the same range in a feed still counts as before.
+	 * A reserved AS range the list drops is filtered, not a parse error: the update logs no parse errors for it.
+	 * (A regex-format feed still counts such a range: IpParseLineTest::testIpv4RegexRangeCountsEachSuppressedExpandedCidr.)
 	 */
 	public function testADroppedAsRangeIsNoParseError(): void
 	{
@@ -247,9 +247,6 @@ final class DomainAsCustomListSuppressionTest extends TestCase
 
 		$this->assertSame("8.8.8.0/24\n", $this->published(self::domainAs(), TRUE, $as));
 		$this->assertSame(0, $this->parse_fail);
-
-		$this->published(['action' => 'Deny_Both'], FALSE, "192.168.0.0-192.168.255.255\n");
-		$this->assertSame(1, $this->parse_fail, 'control: a feed parsed by the same branch counts the dropped range');
 	}
 
 	/**
