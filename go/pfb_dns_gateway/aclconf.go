@@ -127,7 +127,8 @@ func (w *confWalker) file(path string, depth int) error {
 }
 
 // tail acts on a last line no newline ends once the previous walk found the same text there: file_put_contents
-// truncates then writes, and a cut-off `refuse_non_local` must never read as `refuse`. Until then the walk waits.
+// truncates then writes, and a cut-off `refuse_non_local` must not read as `refuse` while the write goes on. Until then
+// the walk waits.
 func (w *confWalker) tail(path string, depth int, raw []byte) error {
 	if !actsOn(bytes.TrimLeft(raw, " \t")) {
 		return nil
