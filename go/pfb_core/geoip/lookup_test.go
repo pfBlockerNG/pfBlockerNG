@@ -46,8 +46,8 @@ func TestALookupInADatabaseThatCannotBeReadFails(t *testing.T) {
 	}
 }
 
-// Issue #4724: a database that stays open answers from the file its path names now: one put in its place is read, and one that is
-// gone is an error until another is there.
+// Issues #4724, #5161: a database that stays open answers from the file its path named at the last Refresh: one put in its place is read
+// after the next, and one that is gone is an error until another is there.
 func TestAnOpenDatabaseReadsTheFileThatReplacedIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "country.mmdb")
 	put := func(from string) {
@@ -73,15 +73,26 @@ func TestAnOpenDatabaseReadsTheFileThatReplacedIt(t *testing.T) {
 			}
 		}
 	}
+	refresh := func(when string, want, fails bool) {
+		t.Helper()
+		if changed, err := d.Refresh(); changed != want || (err != nil) != fails {
+			t.Errorf("%s: changed %t, %v; want %t, an error: %t", when, changed, err, want, fails)
+		}
+	}
 	expect("no database", "", true)
 	put("../dns/decider/testdata/GeoLite2-Country-Test.mmdb")
 	expect("the first", "GB", false)
+	refresh("the first is still there", false, false)
 	put("testdata/asn-test.mmdb")
+	expect("replaced, and not looked at", "GB", false)
+	refresh("replaced", true, false)
 	expect("one without the address", "", false)
 	put("../dns/decider/testdata/GeoLite2-Country-Test.mmdb")
+	refresh("replaced again", true, false)
 	expect("the first again", "GB", false)
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
+	refresh("gone", true, true)
 	expect("gone", "", true)
 }

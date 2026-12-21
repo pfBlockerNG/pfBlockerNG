@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,16 +51,20 @@ func listed(e *firewall.Event) (host, client netip.Addr) {
 // ports are the row's two port columns: an event without ports has the firewall's words on the packet there.
 func ports(e *firewall.Event) (source, destination string) {
 	if e.Ports != nil {
-		return fmt.Sprint(e.Ports.Source), fmt.Sprint(e.Ports.Destination)
+		return strconv.Itoa(int(e.Ports.Source)), strconv.Itoa(int(e.Ports.Destination))
 	}
 	detail := append(slices.Clone(e.Detail), "", "")
 	return detail[0], detail[1]
 }
 
-// duplicateKey is the same for an event and one that repeats it.
-func duplicateKey(e *firewall.Event) string {
+// repeats is whether e repeats the event before it.
+func repeats(e, before *firewall.Event) bool {
+	if e.Rule.ID != before.Rule.ID || e.Action != before.Action || e.Source != before.Source || e.Destination != before.Destination {
+		return false
+	}
 	_, dport := ports(e)
-	return strings.Join([]string{e.Rule.ID, string(e.Action), e.Source.String(), e.Destination.String(), dport}, " ")
+	_, earlier := ports(before)
+	return dport == earlier
 }
 
 // protocol is the row's protocol: TCP with its flags, which the rows of IPv6 packets have always left out.
@@ -133,6 +138,9 @@ func (r *row) fields(e *firewall.Event, duplicate bool) []slog.Attr {
 	return attrs
 }
 
+// htmlText is built at its first use, so it is one for all.
+var htmlText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#039;")
+
 // asText is an AS record (geoip.ASN) as the rows and the security events carry it: "|ASN:  AS64500 | domain:  example.com | name:
 // Example Inc. |", its text safe in HTML.
 func asText(blob string) string {
@@ -140,7 +148,7 @@ func asText(blob string) string {
 	if !strings.Contains(blob, "ASN:") {
 		return unknown
 	}
-	return "|" + strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#039;").Replace(blob)
+	return "|" + htmlText.Replace(blob)
 }
 
 // asColumns are the three columns of an AS: its number, its domain and its name; or what asn says instead of a record.
