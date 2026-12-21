@@ -18,7 +18,7 @@ def test_an_empty_list_that_is_live_reads_as_config_xml_stores_it(monkeypatch: p
     }
     monkeypatch.setattr(ha_versions.hp, "php_json", lambda *_a, **_k: live)
 
-    assert ha_versions.pfb_sections(SimpleNamespace()) == {
+    assert ha_versions.pfb_sections(SimpleNamespace()) == {  # type: ignore[arg-type]
         "pfblockerngdnsbl": "",
         "pfblockernglistsv4": {"config": [{"aliasname": "a"}, {"aliasname": "b", "row": [{"url": ""}]}]},
         "pfblockerngglobal": "",
@@ -30,7 +30,7 @@ def test_the_quiet_wait_covers_the_run_horizon_on_a_guest_that_logs_no_sync(monk
     monkeypatch.setattr("time.sleep", slept.append)
     guest = SimpleNamespace(ssh=lambda *_a, **_k: subprocess.CompletedProcess([], 0, "none\n", ""))
 
-    ha_policy.core_sync_quiet(guest)
+    ha_policy.core_sync_quiet(guest)  # type: ignore[arg-type]
 
     # check_reload_status starts a queued run at most five seconds later
     assert sum(slept) > 5

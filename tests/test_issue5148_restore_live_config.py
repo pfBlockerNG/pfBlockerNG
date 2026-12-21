@@ -100,7 +100,7 @@ def test_the_clean_baseline_leaves_suppression_off_on_26_10(monkeypatch: pytest.
     monkeypatch.setattr(helpers, "release_pfb_dns", lambda *_a, **_k: None)
     monkeypatch.setattr(helpers, "php_eval", php_eval)
     with pytest.raises(RuntimeError, match="all this test needs"):
-        helpers.reset_pfb_baseline(SimpleNamespace())
+        helpers.reset_pfb_baseline(SimpleNamespace())  # type: ignore[arg-type]
 
     before = f"$conf = array('{helpers.CFG_IP_SETTINGS}' => array('suppression' => 'on', 'spoa_enable' => 'on'));"
     after = f"echo json_encode($conf['{helpers.CFG_IP_SETTINGS}'] ?? NULL);"

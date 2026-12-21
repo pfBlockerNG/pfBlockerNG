@@ -43,7 +43,7 @@ def test_only_the_previous_build_of_an_ha_node_may_miss_a_dependency(
     (tmp_path / "x.pkg").write_text("")
     monkeypatch.setattr(ha_versions, "announce", lambda *_a: build)
 
-    ha_versions.install_build(guest, tmp_path / "x.pkg", build, node="A", phase="p")
+    ha_versions.install_build(guest, tmp_path / "x.pkg", build, node="A", phase="p")  # type: ignore[arg-type]
 
     assert _accepts_a_missing_dependency(guest) is accepts, guest.commands
 
@@ -54,7 +54,7 @@ def test_only_the_previous_build_of_a_forced_install_may_miss_a_dependency(
 ) -> None:
     (tmp_path / "x.pkg").write_text("")
 
-    test_core_scheduled_maintenance._force_install(guest, tmp_path / "x.pkg", **options)
+    test_core_scheduled_maintenance._force_install(guest, tmp_path / "x.pkg", **options)  # type: ignore[arg-type]
 
     assert _accepts_a_missing_dependency(guest) is accepts, guest.commands
 
@@ -68,6 +68,6 @@ def test_the_maintenance_transition_says_which_package_is_the_previous_one(monke
         test_core_scheduled_maintenance, "_force_install", lambda _vm, pkg, **options: installed.append((pkg, options))
     )
 
-    test_core_scheduled_maintenance._install_package_transition(SimpleNamespace(), previous, current, "4")
+    test_core_scheduled_maintenance._install_package_transition(SimpleNamespace(), previous, current, "4")  # type: ignore[arg-type]
 
     assert installed == [(previous, {"previous": True}), (current, {})]
