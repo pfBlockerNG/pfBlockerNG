@@ -86,10 +86,10 @@ final class DomainAsCustomListSuppressionTest extends TestCase
 	 * @param array<string,string> $list the group's settings (action, whois_convert)
 	 */
 	private function published(array $list, bool $custom, string $orig, PfbToggle $suppression = PfbToggle::On,
-	    string $global_v4 = 'Disabled'): string {
+	    string $global_v4 = 'Disabled', string $global_v6 = 'Disabled'): string {
 		$regex = pfb_ip_regex_config();
 		$pfb = [
-			'supp' => $suppression, 'supp_cidr' => $global_v4, 'supp_cidr_v6' => 'Disabled',
+			'supp' => $suppression, 'supp_cidr' => $global_v4, 'supp_cidr_v6' => $global_v6,
 			'range' => $regex['range'], 'ipv4' => $regex['ipv4'], 'ipv6' => $regex['ipv6'],
 			'ip_ph' => self::PLACEHOLDER,
 		];
@@ -165,6 +165,17 @@ final class DomainAsCustomListSuppressionTest extends TestCase
 			'before: the ranges as a typed Custom List keeps them');
 		$this->assertSame("8.8.8.0/24\n12.0.0.0/9\n", $this->published(self::domainAs(), TRUE, $as, PfbToggle::On, '16'));
 		$this->assertSame("12.0.0.0/32\n", $this->published(['action' => 'Deny_Both'], FALSE, "12.0.0.0/9\n", PfbToggle::On, '16'),
+			'control: the limit clamps the same range in a feed');
+	}
+
+	/** The IPv6 Suppression CIDR Limit does not apply to a Domain/AS Custom List either; it clamps a feed's range. */
+	public function testDenyDomainAsListIgnoresTheIpv6CidrLimit(): void
+	{
+		$as = "2606:4700::-2606:4700:ffff:ffff:ffff:ffff:ffff:ffff\nfd00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff\n";
+
+		$this->assertSame("2606:4700::/32\n", $this->published(self::domainAs(), TRUE, $as, PfbToggle::On, 'Disabled', '48'));
+		$this->assertSame("2606:4700::\n",
+			$this->published(['action' => 'Deny_Both'], FALSE, "2606:4700::/32\n", PfbToggle::On, 'Disabled', '48'),
 			'control: the limit clamps the same range in a feed');
 	}
 
