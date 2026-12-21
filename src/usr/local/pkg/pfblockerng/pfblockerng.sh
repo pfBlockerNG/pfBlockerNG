@@ -1901,7 +1901,9 @@ EOF
 	if [ "${found}" = false ]; then
 		if [ -e "${pfborig}${alias}.bk" ]; then
 			echo "... Restoring previous data"
-			mv "${pfborig}${alias}.bk" "${pfborig}${alias}.orig"
+			# issue #5227: data from an earlier update can hold a DNSBL answer; drop it as above.
+			grep -vxF -e '0.0.0.0' -e '::' -e "${_whois_vip:-0.0.0.0}" "${pfborig}${alias}.bk" > "${pfborig}${alias}.orig"
+			rm -f "${pfborig}${alias}.bk"
 		else
 			echo "... Creating empty file"
 			echo > "${pfborig}${alias}.orig"
