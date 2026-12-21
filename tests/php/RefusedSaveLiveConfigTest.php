@@ -137,7 +137,9 @@ final class RefusedSaveLiveConfigTest extends TestCase
 	/**
 	 * issue #5330: the writers that run without pfb_global() first (the settings adapter, the Resolver hook and VIP upkeep of the
 	 * maintenance, Core's dns_unbound and HA receive, a removal's registration recovery) took no lock that asked for their copy:
-	 * each asks itself, before it changes anything.
+	 * each asks itself, before it changes anything, and reads the stored configuration into that copy, as pfb_global() does: a
+	 * copy taken after this process already set and wrote (the HA receive restores the received sections first) is not known to
+	 * hold what was written.
 	 */
 	public function testEveryWriterThatRunsWithoutPfbGlobalAsksForItsOwnCopyFirst(): void
 	{
@@ -146,9 +148,17 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		foreach (['pfb_core_settings_backend', 'pfb_dns_resolver_hook_keep', 'pfb_dns_listen_vips_upkeep', 'pfb_package_registration_restore'] as $writer) {
 			$function = new ReflectionFunction($writer);
 			$lines = file((string) $function->getFileName());
-			$body = implode('', array_slice($lines, $function->getStartLine() - 1, $function->getEndLine() - $function->getStartLine() + 1));
+			$source = implode('', array_slice($lines, $function->getStartLine() - 1, $function->getEndLine() - $function->getStartLine() + 1));
+			$body = '';
+			foreach (token_get_all("<?php {$source}") as $token) {
+				if (is_string($token)) {
+					$body .= $token;
+				} elseif (!in_array($token[0], [T_COMMENT, T_DOC_COMMENT, T_WHITESPACE, T_OPEN_TAG], TRUE)) {
+					$body .= $token[1];
+				}
+			}
 			$first = min(array_filter(array_map(static fn(string $write): int|false => strpos($body, $write), $writes), 'is_int'));
-			$asked = strpos($body, 'pfb_config_own_copy();');
+			$asked = strpos($body, 'config_read_file(FALSE,pfb_config_own_copy());');
 			$this->assertNotFalse($asked, "{$writer} never asks for its own copy");
 			$this->assertLessThan($first, $asked, "{$writer} changes the configuration before it asks for its own copy");
 		}
