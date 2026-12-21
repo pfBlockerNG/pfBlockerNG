@@ -204,13 +204,14 @@ func (g *gateway) admitDoQ(ctx context.Context, info *quic.ClientInfo) (context.
 // doqShare is where one admitted DoQ connection is counted in g.doqAddrs. The client's address can change while the
 // connection is open (a new lease, a NAT rebinding), and RemoteAddr follows it; quic-go reports no such change, so
 // followDoQMoves moves the count when a new connection asks to be admitted, the only place the share is checked. A
-// connection that moves onto an address over its share is not closed: nothing already accepted is evicted. conn is nil
-// until the accept loop takes the connection; a client may not move before the handshake is confirmed (RFC 9000 9).
+// connection that moves onto an address over its share is not closed: nothing already accepted is evicted. remote is
+// nil until the accept loop takes the connection. Its address cannot change before then: a server processes no 1-RTT
+// packet before the handshake completes (RFC 9001 5.7), and quic-go switches the path only on a validated 1-RTT packet.
 type doqShare struct {
 	mu     sync.Mutex
-	addr   netip.Addr // where the connection is counted
-	conn   *quic.Conn
-	closed bool // the count has been given back
+	addr   netip.Addr        // where the connection is counted
+	remote func() netip.Addr // the connection's current address
+	closed bool              // the count has been given back; a later follow must not move it
 }
 
 type doqShareKey struct{}
@@ -223,7 +224,7 @@ func shareOf(conn *quic.Conn) *doqShare {
 
 func (s *doqShare) accepted(conn *quic.Conn) {
 	s.mu.Lock()
-	s.conn = conn
+	s.remote = func() netip.Addr { return addrKey(addrPortOf(conn.RemoteAddr()).Addr()) }
 	s.mu.Unlock()
 }
 
@@ -231,10 +232,10 @@ func (s *doqShare) accepted(conn *quic.Conn) {
 func (s *doqShare) follow(l *addrLimit) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.conn == nil || s.closed {
+	if s.remote == nil || s.closed {
 		return
 	}
-	if now := addrKey(addrPortOf(s.conn.RemoteAddr()).Addr()); now != s.addr {
+	if now := s.remote(); now != s.addr {
 		l.move(s.addr, now)
 		s.addr = now
 	}
