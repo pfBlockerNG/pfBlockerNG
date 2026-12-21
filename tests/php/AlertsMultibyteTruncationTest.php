@@ -99,7 +99,6 @@ final class AlertsMultibyteTruncationTest extends TestCase
 		}
 
 		$GLOBALS['pfb'] = [
-			'continents' => $GLOBALS['pfb']['continents'],
 			'filterlogentries' => FALSE,
 			'grep'             => '/usr/bin/grep',
 			'denydir'          => $this->denydir,

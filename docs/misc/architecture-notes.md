@@ -1434,8 +1434,8 @@ two-phase model: Core attributes them once at event time (feed match, GeoIP, rDN
 `unified` log; "The event log" in [`core-api-protocol.md`](core-api-protocol.md), issue #4725), then they are
 **re-validated at render time** by the Alerts page against the *current* feed state to show drift and
 pick action icons. The page asks Core (`CheckListed`) about the rows of a Block, Permit or Match table with a row limit in
-calls of up to 2000, elsewhere (Unified, no limit) about each row it has not asked about yet, and greps the
-alias tables only for addresses that moved. After each Update's IP sets Core writes `ip_lists.xxhash128`
+calls of up to 2000, elsewhere (Unified, no limit) about each row it has not asked about yet; Core's answer also names the
+alias of an address that moved. After each Update's IP sets Core writes `ip_lists.xxhash128`
 beside the deny, permit, match and native folders: the xxh128 of each list's class, name and xxh128 in that
 order, and that of `ip_lists.groups` (the lists behind each group's alias, issue #5133), rewritten
 (rename-atomic) only when one of them changed; the event log reads the lists again when that

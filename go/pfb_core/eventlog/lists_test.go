@@ -115,7 +115,7 @@ func TestALoggedRowIsCheckedAgainstTheListsOfNow(t *testing.T) {
 		{"a list of another action", firewall.Permit, "pfB_X_v6", "A_v6", "2001:db8::/32", "2001:db8::1", Current{}},
 		{"never attributed", firewall.Block, "pfB_X_v4", unknown, unknown, "192.0.2.1", Current{Feed: "N_v4", Entry: "192.0.2.1"}},
 		{"a country", firewall.Block, "pfB_Europe_v4", "GB_v4", "198.51.100.0/24", "198.51.100.8", Current{Listed: true}},
-		{"a country, not its continent", firewall.Block, "pfB_Europe_v4", "DE_v4", "198.51.100.0/24", "198.51.100.8", Current{Feed: "GB_v4", Entry: "198.51.100.0/24"}},
+		{"a country, not its continent", firewall.Block, "pfB_Europe_v4", "DE_v4", "198.51.100.0/24", "198.51.100.8", Current{Feed: "GB_v4", Entry: "198.51.100.0/24"}}, // in no continent's list
 		{"a continent's rule, another feed's address", firewall.Block, "pfB_Europe_v4", "Gone_v4", "192.0.2.1", "192.0.2.1", Current{Feed: "N_v4", Entry: "192.0.2.1"}},
 		{"an ET category", firewall.Block, "pfB_X_v4", "ET_IQRisk:ET_Bot", "192.0.2.20", "192.0.2.20", Current{Listed: true}},
 		{"another ET category", firewall.Block, "pfB_X_v4", "ET_IQRisk:ET_Gone", "192.0.2.20", "192.0.2.20", Current{Feed: "ET_Bot", Entry: "192.0.2.20"}},
@@ -194,7 +194,7 @@ func TestTheListsOfTheRulesGroupAreLookedInFirst(t *testing.T) {
 			continue
 		}
 		// a row of a feed that is gone is now the feed's that attribute names
-		if got := l.Check(Logged{Action: c.action, List: c.list, Feed: "Was_v4", Entry: c.entry, Address: addr}); got != (Current{Feed: c.feed, Entry: c.entry}) {
+		if got := l.Check(Logged{Action: c.action, List: c.list, Feed: "Was_v4", Entry: c.entry, Address: addr}); got.Feed != c.feed || got.Entry != c.entry {
 			t.Errorf("%s: a feed that is gone is checked as %+v, want (%s, %s)", c.what, got, c.feed, c.entry)
 		}
 	}
@@ -219,5 +219,54 @@ func TestWithoutTheGroupsListsAllListsAreLookedIn(t *testing.T) {
 				t.Errorf("expected a line logged: %t, actual %d", want, logged)
 			}
 		})
+	}
+}
+
+// Scenario (#5132): the Alerts page names the alias that holds an address now
+// GIVEN the lists of an Update and the groups it published them from
+// WHEN a row of a feed that is gone is checked
+// THEN the answer names the alias of the group that published the list found, whatever the settings say by now: a continent's for a
+// country, that of the feed for an ET IQRisk category, and none for a list no alias was published from.
+func TestTheAliasOfTheListThatHoldsAnAddressNowIsNamed(t *testing.T) {
+	dir := t.TempDir()
+	writeLists(t, dir, map[string][]string{
+		"deny/A1_v4.txt":             {"192.0.2.1"},
+		"deny/A_custom_v4.txt":       {"192.0.2.2"},
+		"deny/pfB_Own_v4.txt":        {"192.0.2.3", "198.51.100.0/24"},
+		"deny/DNSBLIP_v4.txt":        {"192.0.2.4"},
+		"deny/Left_v4.txt":           {"192.0.2.5"},
+		"native/N1_v4.txt":           {"192.0.2.6"},
+		"deny/My_ET_v4.txt":          {"192.0.2.20"},
+		"ET/ET_Bot.txt":              {"192.0.2.20", "192.0.2.21"},
+		"permit/DE_v4.txt":           {"203.0.113.9"},
+		"cc/DE_v4.txt":               {"198.51.100.0/24"},
+		"cc/FR_v4.txt":               {"198.51.99.0/24"},
+		"cc/US_v4.txt":               {"198.51.98.0/24"},
+		"deny/pfB_Asia_v4.txt":       {"198.51.99.0/24"},
+		"deny/pfB_Europe_v4.txt":     {"198.51.100.0/24", "198.51.99.0/24"},
+		"permit/pfB_NAmerica_v4.txt": {"198.51.98.0/24"},
+		"deny/pfB_PS_v4.txt":         {"198.51.97.0/24"},
+		"ip_lists.groups": {`{"pfB_A_v4": ["deny/A1_v4", "deny/A_custom_v4"], "pfB_Z_v4": ["deny/pfB_Own_v4"], "pfB_N_v4": ["native/N1_v4"],
+			"pfB_E_v4": ["deny/My_ET_v4"], "pfB_P_v4": ["permit/DE_v4"]}`},
+	})
+	l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: t.Logf}}
+	for _, c := range []struct{ what, list, feed, addr, want string }{
+		{"a feed's group", "pfB_X_v4", "Was_v4", "192.0.2.1", "pfB_A_v4"},
+		{"a Custom List's group", "pfB_X_v4", "Was_v4", "192.0.2.2", "pfB_A_v4"},
+		{"a feed named like a continent's list", "pfB_X_v4", "Was_v4", "192.0.2.3", "pfB_Z_v4"},
+		{"DNSBLIP", "pfB_X_v4", "Was_v4", "192.0.2.4", "pfB_DNSBLIP_v4"},
+		{"a list no alias was published from", "pfB_X_v4", "Was_v4", "192.0.2.5", ""},
+		{"a native list", "pfB_X_v4", "Was_v4", "192.0.2.6", "pfB_N_v4"},
+		{"a continent", "pfB_X_v4", "Was_v4", "198.51.97.7", "pfB_PS_v4"},
+		{"a country, also a feed's name: its continent, not the feed's group", "pfB_Asia_v4", "Was_v4", "198.51.100.7", "pfB_Europe_v4"},
+		{"a country two continents' rows hold: the row's own", "pfB_Asia_v4", "Was_v4", "198.51.99.7", "pfB_Asia_v4"},
+		{"a country only a list of another action holds", "pfB_Asia_v4", "Was_v4", "198.51.98.7", ""},
+		{"an ET IQRisk category: its feed's group", "pfB_X_v4", "My_ET:ET_Gone", "192.0.2.20", "pfB_E_v4"},
+		{"a category the ET IQRisk feed does not take", "pfB_X_v4", "My_ET:ET_Gone", "192.0.2.21", ""},
+		{"no list", "pfB_X_v4", "Was_v4", "192.0.2.99", ""},
+	} {
+		if got := l.Check(Logged{Action: firewall.Block, List: c.list, Feed: c.feed, Address: netip.MustParseAddr(c.addr)}); got.Alias != c.want {
+			t.Errorf("%s: %+v, want the alias %q", c.what, got, c.want)
+		}
 	}
 }

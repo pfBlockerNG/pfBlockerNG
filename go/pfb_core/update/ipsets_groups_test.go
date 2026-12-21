@@ -19,11 +19,11 @@ func eventsOf(t *testing.T, s IPSets) *eventlog.Log {
 	return &eventlog.Log{Config: eventlog.Config{DBDir: db, CCDir: filepath.Join(db, "cc"), ListsDigest: filepath.Join(db, ListsDigestFile), Logf: t.Logf}}
 }
 
-// wantFeed checks which feed a rule on list is said to have acted on addr for, and that a row naming it is listed.
+// wantFeed checks which feed a rule on list is said to have acted on addr for, list being its alias, and that a row naming it is listed.
 func wantFeed(t *testing.T, l *eventlog.Log, action firewall.Action, list, addr, feed, entry string) {
 	t.Helper()
 	row := eventlog.Logged{Action: action, List: list, Address: netip.MustParseAddr(addr)}
-	if got, want := l.Check(row), (eventlog.Current{Feed: feed, Entry: entry}); got != want {
+	if got, want := l.Check(row), (eventlog.Current{Feed: feed, Entry: entry, Alias: list}); got != want {
 		t.Errorf("%s by %s, %s: expected %+v, actual %+v", addr, list, action, want, got)
 	}
 	row.Feed, row.Entry = feed, entry

@@ -16023,17 +16023,6 @@ function validate_ipv6($ipaddr) {
 }
 
 
-// Return a BRE pattern for one complete validated IP/CIDR feed entry.
-// Invalid inputs return NULL so callers preserve no-pattern miss behaviour.
-function pfb_ip_exact_entry_pattern($entry): ?string {
-	if (!is_string($entry) || strpos($entry, "\0") !== FALSE || (!is_ipaddr($entry) && !is_subnet($entry))) {
-		return NULL;
-	}
-
-	return '^' . str_replace('.', '\.', $entry) . '$';
-}
-
-
 // Explode IP for evaluations
 function ip_explode($ip) {
 
@@ -16119,15 +16108,13 @@ function pfb_ip_render_key(array $ask): string {
 }
 
 /**
- * Ask Core about many rows at once, each the 'ask' of pfb_ip_render_query(), and find the alias table of each entry that holds an
- * address now: the one of the feed's own group, or, for a list no group has (a country's), the last by name with the entry. pfb_ip_render_attribution() then asks nothing for them. A damaged row, without an address, is not asked about: Core would
- * refuse the others with it. Once Core gave no answer (the memo's key ''), it is asked nothing more: each call may wait for its whole timeout.
+ * Ask Core about many rows at once, each the 'ask' of pfb_ip_render_query(): pfb_ip_render_attribution() then asks nothing for them. A
+ * damaged row, without an address, is not asked about: Core would refuse the others with it. Once Core gave no answer (the memo's key ''),
+ * it is asked nothing more: each call may wait for its whole timeout.
  *
  * @param list<array<string, string>> $asks
  */
 function pfb_ip_prefetch(array $asks): void {
-	global $pfb;
-
 	$memo = &pfb_ip_render_memo();
 	$new = array();
 	foreach ($asks as $ask) {
@@ -16136,7 +16123,6 @@ function pfb_ip_prefetch(array $asks): void {
 			$new[$key] = $ask;
 		}
 	}
-	$moved = array();
 	foreach (array_chunk($new, 2000, TRUE) as $rows) {	// a request well under Core's 1 MiB body limit
 		$reply = pfb_core_call('CheckListed', array('rows' => array_values($rows)), NULL, PFB_CORE_PAGE_TIMEOUT);
 		if ($reply['status'] == 0) {
@@ -16146,67 +16132,9 @@ function pfb_ip_prefetch(array $asks): void {
 		foreach (array_keys($rows) as $i => $key) {
 			$now = $reply['status'] == 200 ? ($reply['body']['rows'][$i] ?? NULL) : NULL;
 			$memo[$key] = is_array($now) ? array('listed' => !empty($now['listed']), 'feed' => (string) ($now['feed'] ?? ''),
-				'entry' => (string) ($now['entry'] ?? ''), 'alias' => '') : NULL;
-			if (is_array($now) && !empty($now['entry'])) {
-				// an ET IQRisk category is named without the feed it is part of
-				$feed = str_contains($rows[$key]['feed'], ':') ? explode(':', $rows[$key]['feed'])[0] : $memo[$key]['feed'];
-				$table = pfb_ip_feed_table($feed);
-				if ($table === NULL) {
-					$moved[$key] = $memo[$key]['entry'];
-				} else {
-					$memo[$key]['alias'] = $table;
-				}
-			}
+				'entry' => (string) ($now['entry'] ?? ''), 'alias' => (string) ($now['alias'] ?? '')) : NULL;
 		}
 	}
-
-	$patterns = array_filter(array_map('pfb_ip_exact_entry_pattern', $moved));
-	$file = empty($patterns) ? FALSE : tempnam(sys_get_temp_dir(), 'pfb_ip_prefetch_');
-	if ($file === FALSE) {
-		return;
-	}
-	$lines = array();
-	$data = implode("\n", $patterns) . "\n";
-	if (file_put_contents($file, $data) === strlen($data)) {	// a full disk writes a part of it
-		exec("/usr/bin/find {$pfb['aliasdir']} -name '*.txt' -type f -exec {$pfb['grep']} -H -f " . escapeshellarg($file) . ' {} + 2>&1', $lines);
-	}
-	unlink($file);
-	sort($lines);	// find has no order: of the tables with one entry, the last by name counts
-	$alias = array();
-	foreach ($lines as $line) {	// file:entry
-		list($table, $entry) = array_pad(explode(':', $line, 2), 2, '');
-		$alias[$entry] = basename($table, '.txt');
-	}
-	foreach ($moved as $key => $entry) {
-		$memo[$key]['alias'] = $alias[$entry] ?? '';
-	}
-}
-
-/**
- * The alias table of the group that has the IP feed $feed (<header>_v4 or _v6), '' when that table is not built, NULL when no group
- * builds a list from the feed, as the Updater reads them: a Disabled group or feed builds none. Other tables may hold an entry of the
- * feed too, and with CIDR Aggregation on this one may hold it inside a merged network only (issue #5132).
- */
-function pfb_ip_feed_table(string $feed): ?string {
-	global $pfb;
-
-	[$header, $family] = [substr($feed, 0, -3), substr($feed, -3)];
-	$table = in_array($header, $pfb['continents'], TRUE) ? $feed : ($header === 'DNSBLIP' ? "pfB_{$feed}" : '');
-	$groups = $table === '' && in_array($family, ['_v4', '_v6'], TRUE) ? config_get_path("installedpackages/pfblockernglists{$family[1]}{$family[2]}/config", []) : [];
-	foreach (is_array($groups) ? $groups : [] as $group) {
-		if (!is_array($group) || !is_string($group['aliasname'] ?? NULL) || !pfb_group_action_valid($group['action'] ?? NULL, 'ipv4') || $group['action'] === 'Disabled') {
-			continue;
-		}
-		$rows = array_filter(is_array($group['row'] ?? NULL) ? $group['row'] : [], static fn (mixed $row): bool => is_array($row) && ($row['state'] ?? '') !== 'Disabled');
-		if ($header === "{$group['aliasname']}_custom" || in_array($header, array_column($rows, 'header'), TRUE)) {
-			$table = "pfB_{$group['aliasname']}{$family}";
-			break;
-		}
-	}
-	if ($table === '') {
-		return NULL;
-	}
-	return is_file("{$pfb['aliasdir']}/{$table}.txt") ? $table : '';
 }
 
 

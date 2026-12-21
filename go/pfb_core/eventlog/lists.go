@@ -25,6 +25,7 @@ type index struct {
 	et      *table                     // the ET IQRisk categories
 	country func() *table              // the countries' lists, read at their first use: only a continent's rule needs them
 	groups  map[string]group           // by alias, as the rules have it: the feeds' lists it was made from
+	aliases map[string]string          // by the name of a group's list: that alias
 }
 
 // group is the lists of one group of feeds: their numbers in table, which its own class chose and not the rule's action, as the
@@ -80,6 +81,7 @@ func loadIndex(dbDir, ccDir string, logf func(string, ...any)) *index {
 		et:      in("ET"),
 		country: sync.OnceValue(func() *table { return read(noCountry, ccDir) }),
 		groups:  map[string]group{},
+		aliases: map[string]string{},
 	}
 	if err := x.readGroups(filepath.Join(dbDir, groupsFile)); err != nil && !errors.Is(err, fs.ErrNotExist) { // an earlier Core wrote none
 		logf("the groups of the firewall events' lists cannot be read: %v", err)
@@ -105,6 +107,7 @@ func (x *index) readGroups(path string) error {
 			if t := folders[folder]; t != nil {
 				if i := slices.Index(t.names, name); i >= 0 {
 					g.table, g.lists = t, append(g.lists, uint32(i))
+					x.aliases[name] = alias
 				}
 			}
 		}
@@ -303,7 +306,7 @@ func ofContinent(list string) bool {
 // attribute is the feed, and the entry of it, that made a rule of list act on addr, or Unknown for both. A feed whose name holds
 // etHeader names the ET IQRisk category of the address, when it has one.
 func (x *index) attribute(action firewall.Action, list, etHeader string, addr netip.Addr) (feed, entry string) {
-	feed, entry = x.find(action, list, addr)
+	feed, entry, _ = x.find(action, list, addr)
 	if feed == "" {
 		return unknown, unknown
 	}
@@ -315,24 +318,49 @@ func (x *index) attribute(action firewall.Action, list, etHeader string, addr ne
 	return feed, entry
 }
 
-// find is the feed's list that holds addr for a rule of list, and its entry, "" for both when none does. The lists of the rule's own
+// find is the feed's list that holds addr for a rule of list, its entry and its alias, all "" when none does. The lists of the rule's own
 // group go first (#5133). Else, as the log has always named them, it is of all lists of the action the last that holds the address
 // itself, else the first one with a network around it, of which the widest is named; a /32 or /128 is a network.
-func (x *index) find(action firewall.Action, list string, addr netip.Addr) (feed, entry string) {
+func (x *index) find(action firewall.Action, list string, addr netip.Addr) (feed, entry, alias string) {
 	if g, ok := x.groups[list]; ok {
 		if feed, entry = g.table.find(addr, g.lists); feed != "" {
-			return feed, entry
+			return feed, entry, list
 		}
 	}
 	t := x.classes[action]
 	if feed = cmp.Or(x.native.exact(addr, nil), t.exact(addr, nil)); feed != "" {
-		return feed, addr.String()
+		return feed, addr.String(), x.alias(feed)
 	}
 	if ofContinent(list) {
-		return x.country().network(addr, nil)
+		feed, entry = x.country().network(addr, nil)
+		return feed, entry, x.continent(action, list, entry)
 	}
-	if feed, entry = t.network(addr, nil); feed != "" {
-		return feed, entry
+	if feed, entry = t.network(addr, nil); feed == "" {
+		feed, entry = x.native.network(addr, nil)
 	}
-	return x.native.network(addr, nil)
+	return feed, entry, x.alias(feed)
+}
+
+// alias is the alias the last Update published a class folder's list in, "" for none. A list of no group is named like its alias when
+// it is a continent's, and DNSBLIP's is that without the "pfB_".
+func (x *index) alias(list string) string {
+	switch alias := x.aliases[list]; {
+	case alias != "" || strings.HasPrefix(list, "pfB_"):
+		return cmp.Or(alias, list)
+	case strings.HasPrefix(list, "DNSBLIP_"):
+		return "pfB_" + list
+	}
+	return ""
+}
+
+// continent is the alias of a continent of the action that holds a country's entry, list itself if it does; "" when none does.
+func (x *index) continent(action firewall.Action, list, entry string) string {
+	for _, t := range []*table{x.native, x.classes[action]} {
+		for _, name := range append([]string{list}, t.names...) {
+			if x.alias(name) == name && t.has(name, entry) {
+				return name
+			}
+		}
+	}
+	return ""
 }

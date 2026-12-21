@@ -1,9 +1,9 @@
 """Issue #809 populated-log render-verification harness for the Alerts page.
 
 ``pfblockerng_alerts.php`` renders ip_block/ip_permit/ip_match/dnsbl/dns_reply/
-unified.log. The IP-side rows still run the re-validation pipeline that greps
-feed/alias/aliastables files and falls back to a live ``drill`` -- issue #809
-batched several of those per-row
+unified.log. The IP-side rows are re-validated: the page asks Core what holds
+each address now, and falls back to a live ``drill`` -- issue #809 batched
+several of those per-row
 lookups behind a prefetch pass (PR #825) without changing what gets rendered.
 DNSBL rows do NOT (ADR-65 D2): ``convert_dnsbl_log()`` renders the LOGGED
 group/feed straight off the log line, with no re-check, no strike/drift
@@ -112,7 +112,7 @@ PERMIT_DIR = "/var/db/pfblockerng/core/permit"
 MATCH_DIR = "/var/db/pfblockerng/core/match"
 ET_DIR = "/var/db/pfblockerng/core/ET"
 GEOIP_CC_DIR = "/usr/local/share/pfb_core/geoip/cc"
-ALIASTABLES_DIR = "/var/db/aliastables"
+LIST_GROUPS = "/var/db/pfblockerng/core/ip_lists.groups"  # which lists each alias was published from
 
 FEED_A = f"{DENY_DIR}/RVFeedA.txt"
 FEED_B = f"{DENY_DIR}/RVFeedB.txt"
@@ -120,10 +120,8 @@ FEED_PERMIT = f"{PERMIT_DIR}/RVPermitFeed.txt"
 FEED_MATCH = f"{MATCH_DIR}/RVMatchFeed.txt"
 FEED_ET = f"{ET_DIR}/RVFeedS10.txt"
 FEED_GEO = f"{GEOIP_CC_DIR}/RVGeoFeed.txt"
-ALIAS_S8_A = f"{ALIASTABLES_DIR}/pfB_RVAliasA_v4.txt"
-ALIAS_S8_Z = f"{ALIASTABLES_DIR}/pfB_RVAliasZ_v4.txt"
 
-SEEDED_FILES = (FEED_A, FEED_B, FEED_PERMIT, FEED_MATCH, FEED_ET, FEED_GEO, ALIAS_S8_A, ALIAS_S8_Z)
+SEEDED_FILES = (FEED_A, FEED_B, FEED_PERMIT, FEED_MATCH, FEED_ET, FEED_GEO, LIST_GROUPS)
 
 
 @dataclass(frozen=True)
@@ -289,7 +287,7 @@ S4_IP = "203.0.113.77"  # CIDR: logged RVFeedA, FEED_A holds 203.0.113.0/24
 S5_IP = "198.51.100.60"  # GeoIP: alias pfB_Top_v4, found in FEED_GEO
 S6_IP = "2001:db8::5"  # IPv6, found in FEED_A
 S6_LOCAL = "2001:db8:1234::1"  # the local/dst side of the v6 row (unmatched, cosmetic)
-S8_IP = "198.51.100.4"  # alias-changed: exact A alias precedes longer Z decoy
+S8_IP = "198.51.100.4"  # alias-changed: FEED_A holds it, which S8_ALIAS_NOW was published from
 S9_IP = "192.0.2.50"  # outbound copy of S1 (dst side), also in FEED_A
 S10_IP = "192.0.2.90"  # ET feed, found in FEED_ET
 
@@ -301,7 +299,8 @@ S3_ALIAS = "RVAliasSC"
 S4_ALIAS = "RVAliasSD"
 S5_ALIAS = "pfB_Top_v4"  # continent alias -- routes pfb_geoip=TRUE (ADR-11 continent list)
 S6_ALIAS = "RVAliasSF"
-S8_ALIAS_LOGGED = "RVAliasSHOld"  # deliberately stale; ALIAS_S8_A's basename is the "new" one
+S8_ALIAS_LOGGED = "RVAliasSHOld"  # deliberately stale
+S8_ALIAS_NOW = "pfB_RVAliasA_v4"
 S9_ALIAS = "RVAliasSI"
 S10_ALIAS = "RVAliasSJ"
 FILLER_IP_ALIAS = "RVAliasFill"
@@ -688,9 +687,7 @@ def _append(vm: helpers.SmokeVM, path: str, content: str) -> None:
 
 
 def _seed_feed_files(vm: helpers.SmokeVM) -> None:
-    mkdir = vm.ssh(
-        f"mkdir -p {DENY_DIR} {PERMIT_DIR} {MATCH_DIR} {ET_DIR} {GEOIP_CC_DIR} {ALIASTABLES_DIR}", timeout=15
-    )
+    mkdir = vm.ssh(f"mkdir -p {DENY_DIR} {PERMIT_DIR} {MATCH_DIR} {ET_DIR} {GEOIP_CC_DIR}", timeout=15)
     assert mkdir.returncode == 0, f"failed to mkdir feed dirs: rc={mkdir.returncode} stderr={mkdir.stderr!r}"
 
     feed_a_lines = [
@@ -710,8 +707,7 @@ def _seed_feed_files(vm: helpers.SmokeVM) -> None:
         FEED_MATCH: f"{M1_IP}\n",
         FEED_ET: f"{S10_IP}\n",
         FEED_GEO: f"{S5_IP}\n",
-        ALIAS_S8_A: f"{S8_IP}\n",
-        ALIAS_S8_Z: f"{S8_IP}0\n",
+        LIST_GROUPS: json.dumps({S8_ALIAS_NOW: [f"deny/{FEED_A_NAME}"]}),
     }
     for path, content in files.items():
         result = subprocess.run(
@@ -719,18 +715,6 @@ def _seed_feed_files(vm: helpers.SmokeVM) -> None:
         )
         assert result.returncode == 0, f"failed to write {path!r}: rc={result.returncode} stderr={result.stderr!r}"
     helpers.reread_lists(vm)
-
-    alias_order = vm.ssh(f'for file in {ALIASTABLES_DIR}/*.txt; do printf "%s\\n" "$file"; done', timeout=15)
-    assert alias_order.returncode == 0, (
-        f"failed to read aliastables production-glob order: rc={alias_order.returncode} stderr={alias_order.stderr!r}"
-    )
-    ordered_aliases = alias_order.stdout.splitlines()
-    assert ALIAS_S8_A in ordered_aliases and ALIAS_S8_Z in ordered_aliases, (
-        f"S8 fixtures missing from production-glob order: {ordered_aliases!r}"
-    )
-    assert ordered_aliases.index(ALIAS_S8_A) < ordered_aliases.index(ALIAS_S8_Z), (
-        f"S8 requires exact A before longer Z in production-glob order: {ordered_aliases!r}"
-    )
 
 
 # --------------------------------------------------------------------------- #
@@ -992,16 +976,14 @@ def test_s8_alias_changed_cell_renders(render_diff_state: dict[str, dict[str, Ca
     """S8: a host now living under a DIFFERENT pf alias table renders the struck old alias + the new one.
 
     Given: 198.51.100.4 is logged under alias RVAliasSHOld (feed RVFeedC8, which
-    has no on-disk file -- forces the miss path), found via FEED_A, and is an
-    exact entry in the A alias while the later Z alias holds only 198.51.100.40.
-    Then: the aliastables sweep ignores the longer collision and the Rule
-    column struck-shows the old alias name before the exact A alias.
+    has no on-disk file -- forces the miss path) and found via FEED_A, one of the
+    lists the alias pfB_RVAliasA_v4 was published from.
+    Then: the Rule column struck-shows the old alias name before that alias.
     """
     body = render_diff_state["captures"]["alert"].body
     row = row_containing(body, f"host={S8_IP}")
     assert f"<s>{S8_ALIAS_LOGGED}</s>" in row, f"S8 ({S8_IP}) expected the stale alias struck: {row!r}"
-    assert "pfB_RVAliasA_v4" in row, f"S8 ({S8_IP}) expected the exact current alias pfB_RVAliasA_v4: {row!r}"
-    assert "pfB_RVAliasZ_v4" not in row, f"S8 ({S8_IP}) unexpectedly attributed the longer Z decoy: {row!r}"
+    assert S8_ALIAS_NOW in row, f"S8 ({S8_IP}) expected the current alias {S8_ALIAS_NOW}: {row!r}"
     feed_change = (
         f"<s>{FEED_C8_NAME}</s><br /><small><s>{S8_IP}</s></small><br />{FEED_A_NAME}<br /><small>{S8_IP}</small>"
     )
