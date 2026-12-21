@@ -1710,6 +1710,8 @@ pfb_reentry() {
 whoisconvert() {
 
 	vtype="${max}"
+	# The DNSBL VIP of this list's family, as host(1) prints it; empty when DNSBL is off.
+	_whois_vip="${1:-}"
 	# One entry per line so the loop below can iterate via a here-doc + `read`
 	# instead of an unquoted `for` over the value (which would re-split each
 	# entry on IFS).
@@ -1794,12 +1796,25 @@ whoisconvert() {
 			else
 				hostips=''
 			fi
+			# issue #5227: the firewall's own resolver answers a name DNSBL lists with the
+			# DNSBL VIP (${_whois_vip}), or 0.0.0.0 / :: under Null Blocking. That is not the name's
+			# address: drop it, and an answer that held nothing else is a failed lookup.
+			hostdnsbl=false
+			if [ -n "${hostips}" ]; then
+				hostips="$(echo "${hostips}" | grep -vxF -e '0.0.0.0' -e '::' -e "${_whois_vip:-0.0.0.0}")"
+				if [ -z "${hostips}" ]; then
+					hostdnsbl=true
+				fi
+			fi
 
 			if [ -n "${hostips}" ]; then
 				found=true
 				echo "### Domain: ${host} ###" >> "${pfborig}${alias}.orig"
 				echo "${hostips}" >> "${pfborig}${alias}.orig"
 				echo "... completed"
+			elif [ "${hostdnsbl}" = true ]; then
+				printf "... Failed to resolve host [ %s ]: it resolves to the DNSBL address" "${host}"
+				touch "${pfborig}${alias}.fail"
 			else
 				printf "... Failed to resolve host [ %s ]" "${host}"
 				touch "${pfborig}${alias}.fail"
@@ -2645,7 +2660,8 @@ case "${1}" in
 		exitnow "$?"
 		;;
 	whoisconvert)
-		whoisconvert
+		# pfblockerng.sh whoisconvert <alias> <_v4|_v6> <entries> [DNSBL VIP]
+		whoisconvert "${5:-}"
 		;;
 	iptoasn)
 		iptoasn
