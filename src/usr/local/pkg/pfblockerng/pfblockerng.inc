@@ -14875,6 +14875,93 @@ function pfb_apply_alias_delta(
 	return TRUE;
 }
 
+/** TRUE when De-Duplication shares rows between this IP list and the other Deny lists of its family. */
+function pfb_ip_dedup_family_member(bool $dup_on, array $list): bool {
+	// An inverted source/destination list is loaded as Alias Native, outside De-Duplication.
+	return $dup_on && str_contains((string) ($list['action'] ?? ''), 'Deny')
+	    && !pfb_dnsbl_toggle_enabled($list['autoaddrnot_in'] ?? '') && !pfb_dnsbl_toggle_enabled($list['autoaddrnot_out'] ?? '');
+}
+
+/**
+ * Hold back the loads that would leave a De-Duplication row in no table.
+ *
+ * De-Duplication keeps a row that several Deny aliases of one family share only in the first of them, so the family's
+ * tables are right only together. Each changed family table first gains the entries it lacks (`-T add`; all of its set
+ * when its previous set is unknown or its apply entry is open). A family is complete when every add was taken and no
+ * family table outside this pass has an open apply entry. A complete family is loaded as usual. In any other family no
+ * table drops an entry: each keeps its previous entries beside its new ones, and the alias file of each table that took
+ * its add is rewritten to what the table holds, so a filter reload loads the same set and the next pass loads it again.
+ *
+ * @param list<string>                $aliases   Aliases to load this pass.
+ * @param array<string, string>       $families  Alias => family ('_v4'/'_v6') of every Deny alias De-Duplication covers.
+ * @param array<string, list<string>> $prev_sets Alias => the set its table held before this pass ([] or absent = unknown).
+ * @return array<string, true> The aliases whose load is held back this pass.
+ */
+function pfb_ip_dedup_family_hold(string $pfctl_bin, string $aliasdir, string $dbdir, array $aliases, array $families, array $prev_sets): array {
+	$open = array();
+	foreach (pfb_sync_status_list_open($dbdir, 'ip') as $entry) {
+		if ($entry['stage'] === 'apply') {
+			$open[$entry['item']] = TRUE;
+		}
+	}
+
+	$members = array();
+	foreach ($aliases as $alias) {
+		if (isset($families[$alias])) {
+			$members[$families[$alias]][] = $alias;
+		}
+	}
+
+	$held = array();
+	foreach ($members as $family => $loading) {
+		$short = array();
+		foreach ($families as $alias => $alias_family) {
+			if ($alias_family === $family && isset($open[$alias]) && !in_array($alias, $loading, TRUE)) {
+				$short[] = $alias;
+			}
+		}
+		$refused = array();
+		foreach ($loading as $alias) {
+			$desired = pfb_canonical_alias_set(@file_get_contents("{$aliasdir}/{$alias}.txt") ?: '');
+			$add     = array_values(array_diff($desired, isset($open[$alias]) ? array() : ($prev_sets[$alias] ?? array())));
+			if ($add === array()) {
+				continue;
+			}
+			$tmp = tempnam(sys_get_temp_dir(), 'pfb_add_');
+			if ($tmp === FALSE || @file_put_contents($tmp, implode("\n", $add) . "\n") === FALSE) {
+				$refused[$alias] = TRUE;
+			} else {
+				$done = pfb_pfctl_table_op($alias, 'add', '-f ' . escapeshellarg($tmp), $pfctl_bin);
+				if (pfb_pfctl_op_failed('add', $done['rc'], implode(' ', $done['out']))) {
+					$refused[$alias] = TRUE;
+				}
+			}
+			if ($tmp !== FALSE) {
+				@unlink($tmp);
+			}
+		}
+		if ($short === array() && $refused === array()) {
+			continue;
+		}
+
+		foreach ($loading as $alias) {
+			$held[$alias] = TRUE;
+			if (isset($refused[$alias]) || !file_exists("{$aliasdir}/{$alias}.txt")) {
+				continue;
+			}
+			$shown = array();
+			$rc = 0;
+			exec("{$pfctl_bin} -t " . escapeshellarg($alias) . ' -T show 2>/dev/null', $shown, $rc);
+			if ($rc === 0) {
+				pfb_write_canonical_alias("{$aliasdir}/{$alias}.txt", pfb_canonical_alias_set(implode("\n", array_map('trim', $shown))));
+			}
+		}
+		pfb_logger(" De-Duplication [ {$family} ]: " . implode(', ', array_merge(array_keys($refused), $short))
+		    . " not loaded; the other Deny tables of this family keep their previous entries until it loads\n", 2);
+	}
+	return $held;
+}
+
 // ---------------------------------------------------------------------------
 
 // Determine if cron task requires updating

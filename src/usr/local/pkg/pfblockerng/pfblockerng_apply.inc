@@ -4744,6 +4744,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// mirror BEFORE this pass wrote the new one).  Captured in the write loop (below) so the
 	// no-rule-change reload site can compute add/del deltas without a second file read.
 	$pfb_alias_prev_sets = array();
+	// Alias => family of every Deny alias De-Duplication covers (pfb_ip_dedup_family_hold()).
+	$pfb_dedup_families = array();
 
 	// ADR-40: hoist cross-list scope and feed-changed alias selection here — both
 	// inputs ($pfb['dup'], $pfb['drep'], $pfb['prep'], $pfb_feed_changed,
@@ -4805,6 +4807,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				if (empty($list['row'][0]['url']) && empty($list['custom'])) {
 					pfb_pfctl_table_op($alias, 'kill');
 					continue;
+				}
+				if (pfb_ip_dedup_family_member($pfb['dup'] === PfbToggle::On, $list)) {
+					$pfb_dedup_families[$alias] = $vtype;
 				}
 
 				if (isset($list['dnsblip'])) {
@@ -5335,11 +5340,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			$pfb_table_keep_aliases = pfb_rule_change_keep_aliases($new_aliases_list);
 			$final_alias        = empty($pfb_alias_lists)
 				? []
-				: array_values(array_intersect(array_unique($pfb_alias_lists), $pfb_active_aliases));
+				: array_values(array_intersect(array_unique($pfb_alias_lists), $pfb_active_aliases, $pfb_tables));
+			$pfb_dedup_held     = pfb_ip_dedup_family_hold($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $final_alias,
+			    $pfb_dedup_families, $pfb_alias_prev_sets);
 			foreach ($pfb_tables as $pfb_table) {
 				$pfb_table_path_esc = escapeshellarg("{$pfb['aliasdir']}/{$pfb_table}.txt");
 				if (in_array($pfb_table, $pfb_active_aliases)) {
-					if (in_array($pfb_table, $final_alias)) {
+					if (in_array($pfb_table, $final_alias) && !isset($pfb_dedup_held[$pfb_table])) {
 						// Active + changed: full -T replace so the kernel table is in sync
 						// before filter_configure() rebuilds the ruleset from the aliasdir file.
 						pfb_pfctl_table_op($pfb_table, 'replace', "-f {$pfb_table_path_esc}");
@@ -5400,7 +5407,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				$pfb_delta_mode  = (string) PfbConfig::read('gen/pfb_alias_delta_mode')->toStored();
 				$pfb_delta_batch = pfb_alias_delta_batch_clamp((string) PfbConfig::read('gen/pfb_alias_delta_batch'));
 
+				$pfb_dedup_held = pfb_ip_dedup_family_hold($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $final_alias,
+				    $pfb_dedup_families, $pfb_ip_unlock_forced ? [] : $pfb_alias_prev_sets);
 				foreach ($final_alias as $final) {
+					if (isset($pfb_dedup_held[$final])) {
+						continue;
+					}
 					if (file_exists("{$pfb['aliasdir']}/{$final}.txt")) {
 						// ADR-40: compute delta from the stashed previous canonical set.
 						// Three cases always get force_rpl = TRUE here:
