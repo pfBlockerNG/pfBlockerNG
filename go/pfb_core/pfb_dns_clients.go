@@ -73,8 +73,9 @@ func (h *pfbDNS) takeClients(doc platform.Document) {
 // compileClients has client answer by the Group Policies of the snapshot served, as the last Update took them from the settings, and by
 // the platform as it is now, and tells the administrator which policies do not apply, and why, without waiting for the platform's
 // notifier. Until the aliases and the Schedules have been read once, pfB-DNS serves nothing (configure), and this does nothing: a
-// reference that is not there yet is not one that is gone.
-func (h *pfbDNS) compileClients() {
+// reference that is not there yet is not one that is gone. report takes the faults: the store's Report, or its Withdraw where the policies
+// served are about to be replaced.
+func (h *pfbDNS) compileClients(report func(faults []string)) {
 	held := h.held.Load()
 	if h.settings == nil || held == nil || unreadSections(held.sections()) != "" {
 		return
@@ -91,7 +92,7 @@ func (h *pfbDNS) compileClients() {
 	if c.fault != nil {
 		h.log.Printf("the snapshot's Group Policies cannot be read, none applies: %v", c.fault)
 	}
-	h.settings.Report(clientFaults(c.config, c.problems))
+	report(clientFaults(c.config, c.problems))
 	h.notices.Go(func() {
 		h.migrateBypass(c.config)
 		h.settings.Notify(h.ctx)

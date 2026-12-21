@@ -223,7 +223,7 @@ func (h *pfbDNS) serve() {
 			taken = asked
 		}
 		if want.config {
-			h.configure(taken, !want.reload)
+			h.configure(taken, want.reload)
 		} else if want.leases {
 			h.serveLeases()
 		}
@@ -234,7 +234,7 @@ func (h *pfbDNS) serve() {
 		}
 		h.mu.Unlock()
 		if want.reload {
-			h.compileClients() // the snapshot brought the Group Policies
+			h.compileClients(h.settings.Report) // by the snapshot served now: the Update's, or the one before when that did not load
 		}
 	}
 }
@@ -243,9 +243,10 @@ func (h *pfbDNS) serve() {
 // driver cannot give keeps the last and is asked for again, and a failed section keeps its last good data (merged). pfB-DNS serves nothing until every section
 // but the leases has had good data (#4448): Unbound keeps its port meanwhile. Standalone first makes sure Unbound runs, so that it
 // answers until pfB-DNS takes over (after a crash, Unbound is down). The gateway reports generation applied once it serves what
-// they make. It compiles the Group Policies by the document read, unless a snapshot comes in the same change (compile false): those of
-// the snapshot that snapshot replaces must not be judged by a platform that changed after the Update, they are compiled once it is served (#5197).
-func (h *pfbDNS) configure(generation uint64, compile bool) {
+// they make. It compiles the Group Policies by the document read before the gateway changes its listeners, as one that lost them serves no
+// policies to compile. When the same change serves the snapshot again (reloads), that only withdraws notices: the Update may have switched
+// off a policy still served here, and serve compiles once more after it (#5197).
+func (h *pfbDNS) configure(generation uint64, reloads bool) {
 	ctx, cancel := context.WithTimeout(h.ctx, dnsPlatformWait)
 	doc, err := h.readPlatform(ctx)
 	cancel()
@@ -263,9 +264,11 @@ func (h *pfbDNS) configure(generation uint64, compile bool) {
 		}
 		h.takeClients(doc)
 	}
-	if compile {
-		h.compileClients()
+	report := h.settings.Report
+	if reloads {
+		report = h.settings.Withdraw
 	}
+	h.compileClients(report)
 	if h.events != nil {
 		h.events.SetNames(h.names) // without a document too: its rows wait for the first names
 	}

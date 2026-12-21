@@ -51,6 +51,13 @@ func (s *Store) Report(faults []string) {
 	s.reported = faults
 }
 
+// Withdraw drops the reported faults that are not among standing. It adds none.
+func (s *Store) Withdraw(standing []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reported = slices.DeleteFunc(slices.Clone(s.reported), func(f string) bool { return !slices.Contains(standing, f) })
+}
+
 // Notify hands the notifier the faults of the last load and the reported ones when they differ from the last it took; a call it
 // fails is made again by the next load or report.
 func (s *Store) Notify(ctx context.Context) {
