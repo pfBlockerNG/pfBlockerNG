@@ -81,8 +81,7 @@ func TestAStoppedBouncerStillAnswersTheSPOA(t *testing.T) {
 			if panics {
 				tables.mu.Lock()
 				tables.failOn = func(tablesCall) error { panic("boom") }
-				tables.mu.Unlock()
-				b.FilterReloaded()
+				tables.mu.Unlock() // the next pull's table calls panic
 				select {
 				case <-b.Done():
 				case <-time.After(time.Minute):

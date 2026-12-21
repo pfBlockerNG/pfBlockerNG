@@ -54,15 +54,14 @@ func (b *csBackend) Write(context.Context, uint64, map[string]map[string]any, se
 
 // fakeBouncer records what the host does with it.
 type fakeBouncer struct {
-	cfg      crowdsec.Config
-	prev     bouncer // what the host handed its start
-	done     chan struct{}
-	once     sync.Once
-	reloaded chan struct{}
-	asked    atomic.Int32 // how often the host asked its CheckSPOA
-	stops    chan struct{}
-	watched  sync.Once
-	started  chan<- *fakeBouncer // gets the bouncer at the host's first Done, which comes after the host recorded it as running
+	cfg     crowdsec.Config
+	prev    bouncer // what the host handed its start
+	done    chan struct{}
+	once    sync.Once
+	asked   atomic.Int32 // how often the host asked its CheckSPOA
+	stops   chan struct{}
+	watched sync.Once
+	started chan<- *fakeBouncer // gets the bouncer at the host's first Done, which comes after the host recorded it as running
 }
 
 func (f *fakeBouncer) Stop() {
@@ -73,7 +72,6 @@ func (f *fakeBouncer) Done() <-chan struct{} {
 	f.watched.Do(func() { f.started <- f })
 	return f.done
 }
-func (f *fakeBouncer) FilterReloaded() { f.reloaded <- struct{}{} }
 func (f *fakeBouncer) CheckSPOA(_ context.Context, ip netip.Addr, _ spoa.Message, listsBan bool) ([]spoa.Action, bool) {
 	f.asked.Add(1)
 	return []spoa.Action{spoa.SetTxnVar("crowdsec.remediation", spoa.StringValue(fmt.Sprintf("%s %s %t", f.cfg.APIURL, ip, listsBan)))}, true
@@ -150,7 +148,7 @@ func newCSHarnessRetrying(t *testing.T, crowdsecValues map[string]any, enabled b
 					t.Errorf("a bouncer was started while the one it replaces, %p, still runs", p)
 				}
 			}
-			f := &fakeBouncer{cfg: cfg, prev: prev, done: make(chan struct{}), reloaded: make(chan struct{}, 1), stops: make(chan struct{}, 1),
+			f := &fakeBouncer{cfg: cfg, prev: prev, done: make(chan struct{}), stops: make(chan struct{}, 1),
 				started: h.started}
 			emit("start " + cfg.APIURL)
 			return f, nil
@@ -342,11 +340,15 @@ func TestTheBouncerIsStartedAgainAfterAFailedStartAndAfterItStopped(t *testing.T
 	}
 }
 
-// FilterReloaded reaches the running bouncer; CrowdSecStatus answers its status, or that none runs.
-func TestFilterReloadedAndCrowdSecStatusReachTheRunningBouncer(t *testing.T) {
+// CrowdSecStatus answers the running bouncer's status, or that none runs. FilterReloaded is not the bouncer's: a filter reload leaves
+// its tables on the supported pfSense versions, and each pull's reconcile repairs a table that went missing (#4332).
+func TestCrowdSecStatusReachesTheRunningBouncerAndFilterReloadedIsNotTheBouncers(t *testing.T) {
 	h := newCSHarness(t, bouncerOn("https://lapi.test/"), true)
 	methods := map[string]method{"SettingsChanged": {call: func(context.Context, []byte) (any, error) { return struct{}{}, nil }}}
 	h.host.wrap(methods)
+	if _, ok := methods["FilterReloaded"]; ok {
+		t.Fatal("the CrowdSec host serves FilterReloaded; want it left to the platform's facts")
+	}
 	status := func() string {
 		res, err := methods["CrowdSecStatus"].call(context.Background(), []byte(`{}`))
 		if err != nil {
@@ -357,14 +359,6 @@ func TestFilterReloadedAndCrowdSecStatusReachTheRunningBouncer(t *testing.T) {
 	}
 	h.next()
 	b := <-h.started
-	if _, err := methods["FilterReloaded"].call(context.Background(), []byte(`{}`)); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-b.reloaded:
-	case <-time.After(time.Minute):
-		t.Fatal("STUCK/ENVIRONMENT: FilterReloaded did not reach the bouncer")
-	}
 	if got := status(); got != fmt.Sprintf(`{"running":true,"status":%s}`, mustJSON(t, b.Status())) {
 		t.Fatalf("CrowdSecStatus = %s; want the running bouncer's status", got)
 	}
@@ -376,9 +370,6 @@ func TestFilterReloadedAndCrowdSecStatusReachTheRunningBouncer(t *testing.T) {
 	h.next() // flush
 	if got := status(); got != `{"running":false,"status":null}` {
 		t.Fatalf("CrowdSecStatus = %s; want none running", got)
-	}
-	if _, err := methods["FilterReloaded"].call(context.Background(), []byte(`{}`)); err != nil {
-		t.Fatalf("FilterReloaded with no bouncer = %v; want nothing to do", err)
 	}
 }
 

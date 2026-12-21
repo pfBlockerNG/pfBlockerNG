@@ -8,8 +8,7 @@ import (
 	"time"
 )
 
-// A real Bouncer, over tables that record their calls: it creates its tables, pulls, checks them after a filter reload, and
-// leaves them alone when it stops.
+// A real Bouncer, over tables that record their calls: it creates its tables, pulls, and leaves them alone when it stops.
 func TestABouncerRunsItsLifecycle(t *testing.T) {
 	tables := newFakeTables()
 	var calls []string
@@ -42,9 +41,6 @@ func TestABouncerRunsItsLifecycle(t *testing.T) {
 		}
 	}
 	until("the first pull", func() bool { st := b.Status(); return st != nil && st.LastPull != 0 })
-
-	b.FilterReloaded()
-	until("the check after the filter reload", func() bool { return strings.Contains(logged(), "filter reloaded: checking the tables") })
 
 	b.Stop()
 	stopped = true

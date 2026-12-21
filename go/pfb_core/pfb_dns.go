@@ -584,20 +584,8 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		h.platformChanged()
 		return struct{}{}, nil
 	}}
-	// the platform does so when its time zone changed, which the Schedules are read in; without the bouncer (--dns-only) it means that alone
-	if reloaded, ok := methods["FilterReloaded"]; !ok {
-		methods["FilterReloaded"] = methods["PlatformChanged"]
-	} else {
-		bouncer := reloaded.call
-		reloaded.call = func(ctx context.Context, params []byte) (any, error) {
-			res, err := bouncer(ctx, params)
-			if err == nil {
-				h.platformChanged()
-			}
-			return res, err
-		}
-		methods["FilterReloaded"] = reloaded
-	}
+	// the platform reloads its filter when its time zone changed, which the Schedules are read in
+	methods["FilterReloaded"] = methods["PlatformChanged"]
 	methods["GetUpstreamState"] = method{call: func(_ context.Context, params []byte) (any, error) {
 		if err := decodeParams(params, &struct{}{}); err != nil {
 			return nil, err

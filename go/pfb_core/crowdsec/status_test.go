@@ -67,7 +67,7 @@ func send(t *testing.T, ch chan<- time.Time, what string, result <-chan error) {
 // Scenario: the LAPI takes a request and never answers (a blackholed address). Given a running daemon whose pull or
 // usage post is waiting on it, when the status ticker fires, then the status is published at once, before the
 // request ends, stamped with the current time, and its other fields are those from before the request: the request
-// shows in no field until it has ended. A filter reload is handled at once too.
+// shows in no field until it has ended.
 func TestTheStatusIsPublishedWhileALAPIRequestHangs(t *testing.T) {
 	for _, tc := range []struct {
 		name, blocked string
@@ -107,10 +107,9 @@ func TestTheStatusIsPublishedWhileALAPIRequestHangs(t *testing.T) {
 				t.Fatal(err)
 			}
 			tick := make(chan time.Time)
-			reloaded := make(chan struct{})
 			events := make(chan string, 16)
 			result := make(chan error, 1)
-			go func() { h.d.run(ctx, nil, nil, tick, reloaded, func(e string) { events <- e }); result <- nil }()
+			go func() { h.d.run(ctx, nil, nil, tick, func(e string) { events <- e }); result <- nil }()
 			if tc.blocked == "/v1/usage-metrics" { // the post that follows the first successful pull
 				if e := nextEvent(t, events, result); e != "pull" {
 					t.Fatalf("first event = %q; want the start-up pull", e)
@@ -131,15 +130,6 @@ func TestTheStatusIsPublishedWhileALAPIRequestHangs(t *testing.T) {
 				if st[field] != want {
 					t.Errorf("%s while the %s hangs = %#v; want %#v", field, tc.name, st[field], want)
 				}
-			}
-
-			select {
-			case reloaded <- struct{}{}:
-			case <-time.After(time.Minute): // salvage watchdog only
-				t.Fatalf("STUCK/ENVIRONMENT: the run loop did not take the filter reload while the %s hangs", tc.name)
-			}
-			if e := nextEvent(t, events, result); e != "reconcile" {
-				t.Fatalf("event after the filter reload = %q; want reconcile, while the %s hangs", e, tc.name)
 			}
 
 			stopRun(t, cancel, result)

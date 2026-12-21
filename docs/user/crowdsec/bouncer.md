@@ -31,8 +31,8 @@ traffic matching those tables.
 - It opens no listening port.
 - It does not go through pfBlockerNG's feeds or Update pass. Saving or running an update neither starts, stops nor
   restarts it.
-- When the bouncer is stopped normally, it empties both tables, so nothing is blocked until it runs again (fail-open),
-  as with the official CrowdSec firewall bouncer. While the LAPI is unreachable, the bouncer keeps enforcing the last set of bans
+- Turning the bouncer off empties both tables, so nothing is blocked until it runs again (fail-open), as with the
+  official CrowdSec firewall bouncer. Stopping or restarting Core keeps them. While the LAPI is unreachable, the bouncer keeps enforcing the last set of bans
   it received.
 
 ## Before you start
@@ -122,10 +122,10 @@ The rules drop packets silently (`block drop`) and use `quick`, so no later rule
 - With **All interfaces** off, the rules apply only on the selected interfaces. A family for which none of the selected
   interfaces exists gets no rules.
 - The tables are not pfSense aliases and do not appear under **Firewall > Aliases**. They hold only what the bouncer puts
-  in them, and a normal stop empties them. (A bouncer that crashes or has to be killed leaves them as they were until
-  it starts again or the filter is reloaded.) pfBlockerNG stores no banned address in `config.xml`.
-- A filter reload removes both tables. The bouncer is told to recreate and refill them immediately; if that signal is
-  missed, its next pull restores them within 10 seconds.
+  in them, and turning the bouncer off empties them, as does Core starting with it off. Stopping or restarting Core
+  leaves them as they are until the bouncer's first pull replaces them. pfBlockerNG stores no banned address in `config.xml`.
+- A filter reload leaves both tables as they are. Should something remove or empty a table, the bouncer's next pull
+  restores it.
 - When a new single address is banned, the bouncer also kills the states of existing connections to or from it, so an
   established connection is cut.
 

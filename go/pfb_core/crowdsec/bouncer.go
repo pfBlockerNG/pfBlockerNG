@@ -22,10 +22,9 @@ var ErrConfig = errors.New("config")
 
 // Bouncer is one run of the bouncer with one Config.
 type Bouncer struct {
-	d        *daemon
-	cancel   context.CancelFunc
-	done     chan struct{}
-	reloaded chan struct{}
+	d      *daemon
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // Start checks cfg, creates both tables and starts the bouncer. Its lines go to the platform's log port, whose level it sets to cfg's.
@@ -56,7 +55,7 @@ func start(cfg Config, port slog.Handler, level *slog.LevelVar, tables Tables, p
 		return nil, err
 	}
 	d.publishStatus() // Core reports the bouncer running before its first pull ends
-	b := &Bouncer{d: d, cancel: cancel, done: make(chan struct{}), reloaded: make(chan struct{}, 1)}
+	b := &Bouncer{d: d, cancel: cancel, done: make(chan struct{})}
 	logFiltered(log, cfg.APIKey, slog.LevelInfo, "pfb_crowdsec {version} starting: LAPI {url}, tables {v4} and {v6}, every {interval}",
 		"url", cfg.APIURL, "version", version, "v4", tableV4, "v6", tableV6, "interval", interval)
 	go func() {
@@ -72,7 +71,7 @@ func start(cfg Config, port slog.Handler, level *slog.LevelVar, tables Tables, p
 		defer usage.Stop()
 		status := time.NewTicker(interval)
 		defer status.Stop()
-		d.run(ctx, ticker.C, usage.C, status.C, b.reloaded, nil)
+		d.run(ctx, ticker.C, usage.C, status.C, nil)
 		log.Info("stopped")
 	}()
 	return b, nil
@@ -91,14 +90,6 @@ func (b *Bouncer) Stop() {
 
 // Done is closed once the bouncer stopped: by Stop, or on a panic.
 func (b *Bouncer) Done() <-chan struct{} { return b.done }
-
-// FilterReloaded has the bouncer check its tables at once: a filter reload empties them. It never waits.
-func (b *Bouncer) FilterReloaded() {
-	select {
-	case b.reloaded <- struct{}{}:
-	default:
-	}
-}
 
 // CheckSPOA answers Core's SPOA listener for the client ip (invalid: the request named none), CrowdSec's variables crowdsec.* and the one
 // remediation; AppSec runs only when the lists did not ban (listsBan) and the decisions let the client in. Nothing while the bouncer's SPOA is off.

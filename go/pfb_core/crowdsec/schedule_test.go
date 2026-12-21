@@ -73,7 +73,7 @@ func TestADueUsagePostRunsBeforeADuePull(t *testing.T) {
 	ticks, usage, status := make(chan time.Time), make(chan time.Time), make(chan time.Time)
 	events := make(chan string, 16)
 	result := make(chan error, 1)
-	go func() { h.d.run(ctx, ticks, usage, status, nil, func(e string) { events <- e }); result <- nil }()
+	go func() { h.d.run(ctx, ticks, usage, status, func(e string) { events <- e }); result <- nil }()
 	select {
 	case <-arrived:
 	case <-time.After(time.Minute): // salvage watchdog only
@@ -123,7 +123,7 @@ func TestTheFirstSuccessfulPullIsFollowedByAUsagePost(t *testing.T) {
 	ticks := make(chan time.Time)
 	events := make(chan string, 16)
 	result := make(chan error, 1)
-	go func() { h.d.run(ctx, ticks, nil, nil, nil, func(e string) { events <- e }); result <- nil }()
+	go func() { h.d.run(ctx, ticks, nil, nil, func(e string) { events <- e }); result <- nil }()
 	if e := nextEvent(t, events, result); e != "pull" {
 		t.Fatalf("first event = %q; want the failed start-up pull", e)
 	}

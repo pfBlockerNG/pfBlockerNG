@@ -9,18 +9,18 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #4072 -- the bouncer's firewall rules and the refill after a filter reload (docs/specs/crowdsec-integration.md, D5).
+ * Issue #4072 -- the bouncer's firewall rules and the notice at a filter reload's end (docs/specs/crowdsec-integration.md, D5).
  *
  * Intent pinned here:
  *   - pfblockerng.xml names pfb_crowdsec_rules as the package's filter_rules_needed, so pfSense calls it for every rule type;
- *   - it returns rules only for `pfearly`, and only while the bouncer should run (D4); otherwise nothing, and it tells Core nothing;
+ *   - it returns rules only for `pfearly`, and only while the bouncer should run (D4); otherwise nothing;
  *   - per enabled family, the inbound and outbound rule in D5's exact text: `on { <real interfaces> }` only with "all interfaces"
  *     off, `log` and `tag <tag>` only when set, and never a `table <...>` declaration;
  *   - #4159: each rule names itself twice, as its first label (what pfSense CE's firewall log shows) and as a `descr=` label (what
  *     pfSense versions with keyed labels show), and carries its own fixed tracker (`ridentifier`), which filterlog logs;
  *   - pfSense's filter reload never loads pfBlockerNG's globals, so "should run" reads the stored master enable there;
- *   - a filter reload kills both tables, so when it returns rules it registers a shutdown function, which runs after the kill and
- *     calls Core's FilterReloaded once (#4303: the bouncer runs in Core, which has it refill the tables from memory).
+ *   - its first `pfearly` call registers a shutdown function, rules or not, which runs when the reload's process ends and
+ *     calls Core's FilterReloaded once, for the Outpost and pfB-DNS (#4723, #4332).
  */
 #[CoversFunction('pfb_crowdsec_rules')]
 #[CoversFunction('pfb_crowdsec_filter_reloaded')]

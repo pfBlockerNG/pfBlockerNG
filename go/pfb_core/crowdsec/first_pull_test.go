@@ -26,7 +26,7 @@ func runUntilPulls(t *testing.T, h *harness, n int, tick bool) []time.Duration {
 	ticks, usage, status := make(chan time.Time, 1), make(chan time.Time), make(chan time.Time)
 	events := make(chan string, 64)
 	result := make(chan error, 1)
-	go func() { h.d.run(ctx, ticks, usage, status, nil, func(e string) { events <- e }); result <- nil }()
+	go func() { h.d.run(ctx, ticks, usage, status, func(e string) { events <- e }); result <- nil }()
 	for pulls := 0; pulls < n; {
 		select {
 		case e := <-events:
@@ -109,7 +109,7 @@ func TestAPendingRetryIsDroppedWhenAnotherPullStarts(t *testing.T) {
 	ticks, usage, status := make(chan time.Time, 1), make(chan time.Time), make(chan time.Time)
 	events := make(chan string, 64)
 	result := make(chan error, 1)
-	go func() { h.d.run(ctx, ticks, usage, status, nil, func(e string) { events <- e }); result <- nil }()
+	go func() { h.d.run(ctx, ticks, usage, status, func(e string) { events <- e }); result <- nil }()
 	wait := func(want string) {
 		t.Helper()
 		for {

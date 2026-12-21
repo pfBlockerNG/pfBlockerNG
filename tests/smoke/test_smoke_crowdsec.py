@@ -11,8 +11,8 @@ Criteria and their tests:
      ``test_a_ban_reaches_its_table_and_leaves_it_within_20_s``, ``test_a_value_banned_twice_stays_until_both_go``.
 * 3  the key in no log, page, CrowdSecStatus answer, Core settings read, metrics file or sync payload —
      ``test_the_key_appears_nowhere``.
-* 4  after either filter reload both tables are full again within 2 s; tables emptied with no reload call are full
-     again by the next pull — ``test_a_filter_reload_*``, ``test_tables_emptied_without_*``.
+* 4  tables something emptied are full again by the next pull; a filter reload leaves them as they are on CE 2.9 and
+     Plus, so Core no longer refills them on one (#4332) — ``test_emptied_tables_are_full_again_by_the_next_pull``.
 * #4161 the dashboard widget lists both tables while the bouncer runs, none while it is off —
      ``test_the_widget_shows_each_table_*``, ``test_turning_the_bouncer_off_*``.
 * #4159 a drop by the bouncer's rule is logged with that rule's own tracker —
@@ -108,16 +108,14 @@ PFB_EXTRA = "/usr/local/pkg/pfblockerng/pfblockerng_extra.inc"
 UPDATE_FREQUENCY = 10  # D3: the bouncer pulls every 10 s
 USAGE_WINDOW = 15 * 60  # D1: every usage post reports the 15-minute window
 BAN_BOUND = 20.0  # criterion 1
-RELOAD_BOUND = 2.0  # criterion 4
 SALVAGE = 120.0  # a cap on waiting for an asynchronous event that has no bound of its own; never an expected wait
 
-RELOADED = "filter reloaded: checking the tables"
 STARTING = "pfb_crowdsec 0.1.0 starting: LAPI "
 FAILED = "LAPI pull failed"
 PROGRAM = re.compile(r"\bpfb_crowdsec(\[\d+\])?: |\bpfb_crowdsec (\d+|-) \S+ ")
-# syslog can join two of the bouncer's messages on one line: read every match on a line. A table a reload killed is
-# missing; one the test emptied, or a reload that keeps tables, holds 0 (#4332)
-RESTORED = re.compile(r"(crowdsec_v[46]): restored \d+ values \(table was (?:missing|holding 0)\)")
+# A pull's info line for a table it filled: the reconcile's restore, or a full pull's replace (after a failed pull).
+# syslog can join two of the bouncer's messages on one line: read every match on a line
+REFILLED = re.compile(r"(crowdsec_v[46]): (?:restored|replaced with the full set of) \d+ values")
 
 # The engine's decisions for the whole module: what the tables must hold whenever no test has added its own. Plus three
 # the bouncer must leave out: not a ban, not an ip or range scope, not an address.
@@ -213,10 +211,10 @@ def _holds(value: str) -> Callable[[dict[str, set[Net] | None]], bool]:
 
 
 def _flush_tables(vm: SmokeVM) -> None:
-    """Empty both tables, as nothing but pf's own reload or the bouncer turned off does; asserts they are empty."""
-    _sh(vm, "pfctl -t crowdsec_v4 -T flush && pfctl -t crowdsec_v6 -T flush")
-    emptied = _tables(vm)
-    assert emptied == {"crowdsec_v4": set(), "crowdsec_v6": set()}, f"both tables emptied: {emptied}"
+    """Empty both tables, as nothing but CE 2.8's filter reload or the bouncer turned off does; asserts both flushes
+    succeeded. pfctl's own report, not a later look: a pull's reconcile may refill them at any moment."""
+    out = _sh(vm, "for t in crowdsec_v4 crowdsec_v6; do pfctl -t $t -T flush 2>&1 || exit 1; done")
+    assert len(re.findall(r"^\d+ addresses deleted\.?$", out, re.MULTILINE)) == 2, f"both tables flushed: {out!r}"
 
 
 def _core(vm: SmokeVM) -> dict[str, Any] | None:
@@ -311,28 +309,20 @@ def _on_fields(stub: StubLapi) -> dict[str, str]:
     }
 
 
-def _reloads(vm: SmokeVM, since: int) -> int:
-    """How many filter reloads the bouncer was told of (Core's FilterReloaded) after system log line ``since``."""
-    return sum(RELOADED in line for line in _bouncer_log(vm, since))
-
-
 def _serving(vm: SmokeVM, stub: StubLapi) -> bool:
     """On against this stub: the stored URL is the stub's, Core runs the bouncer and its four rules are loaded."""
     return h.config_get(vm, f"{SECTION}/lapi_url") == stub.url and _running(vm) and len(_rules(vm)) == 4
 
 
 def _turn_on(vm: SmokeVM, gui: WebUI, stub: StubLapi) -> None:
-    """Save the Settings on. A save that turns the bouncer on also reloads the filter, whose end tells Core, which has
-    the bouncer check its tables: wait for that, so no reload is still to come when the caller looks at the tables."""
+    """Save the Settings on, and wait for Core to run the bouncer and the save's filter reload to load its rules."""
     if h.config_get(vm, MASTER) != "on":
         h.set_package_enabled(vm, True)
-    reloads = len(_rules(vm)) != 4
-    mark = _log_mark(vm)
     _save(gui, _on_fields(stub))
     _await(
-        lambda: (_running(vm), _reloads(vm, mark), len(_rules(vm))),
-        lambda s: s[0] and s[2] == 4 and (s[1] > 0 or not reloads),
-        "Core running the bouncer, its four rules loaded and the filter reload told to it",
+        lambda: (_running(vm), len(_rules(vm))),
+        lambda s: s[0] and s[1] == 4,
+        "Core running the bouncer and its four rules loaded",
     )
 
 
@@ -519,8 +509,8 @@ def test_a_first_enable_starts_the_bouncer_on_the_first_try(deployed_vm: SmokeVM
 
     # Core runs the bouncer once the save told it; its status is there from its first pull
     first = _await(lambda: _core(vm), lambda s: bool(s and s["running"]), "Core running the bouncer")
-    # The save also reloads the filter, whose end tells Core, which has the bouncer check its tables
-    _await(lambda: (_reloads(vm, log_mark), len(_rules(vm))), lambda s: s[0] > 0 and s[1] == 4, "the save's reload")
+    # The save also reloads the filter, which loads the bouncer's rules
+    _await(lambda: len(_rules(vm)), lambda n: n == 4, "the save's reload")
     _within(
         BAN_BOUND,
         lambda: _tables(vm),
@@ -753,22 +743,24 @@ def test_each_log_line_reaches_syslog_at_its_levels_severity(
     bouncer: SmokeVM, engine: StubLapi, by_severity: Callable[[], dict[str, list[str]]]
 ) -> None:
     """Given the bouncer on, and syslogd writing its lines to one file per severity,
-    When it logs an info line (a check after Core's FilterReloaded) and error lines (pulls failing while the LAPI is
-      unreachable),
-    Then the info line arrives at info and the error lines at err, the text unchanged, and no line arrives at a
+    When it logs info lines (a pull refilling the tables the test emptied) and error lines (pulls failing while the
+      LAPI is unreachable),
+    Then the info lines arrive at info and the error lines at err, the text unchanged, and no line arrives at a
       severity other than its level's."""
     vm = bouncer
-    told = h.core_call(vm, "FilterReloaded", {})
-    assert told["status"] == 200, f"FilterReloaded answered {told}"
+    _flush_tables(vm)
+    _await(
+        by_severity,
+        lambda got: any(REFILLED.search(line) for found in got.values() for line in found),
+        "a pull's refill line, at any severity",
+    )
     with engine.outage():
         lines = _await(
             by_severity,
-            lambda got: all(
-                any(text in line for found in got.values() for line in found) for text in (RELOADED, FAILED)
-            ),
-            "the reload check's info line and a failed pull's error line, at any severity",
+            lambda got: any(FAILED in line for found in got.values() for line in found),
+            "a failed pull's error line, at any severity",
         )
-    assert any(RELOADED in line for line in lines["info"]), f"the reload check's line at info: {lines}"
+    assert any(REFILLED.search(line) for line in lines["info"]), f"the refill line at info: {lines}"
     assert any(FAILED in line for line in lines["err"]), f"the failed pull's line at err: {lines}"
     for severity, level in (("debug", "debug"), ("info", "info"), ("warning", "warning"), ("err", "error")):
         assert all(f"level={level} msg=" in line for line in lines[severity]), f"{severity}: {lines[severity]}"
@@ -777,88 +769,33 @@ def test_each_log_line_reaches_syslog_at_its_levels_severity(
 
 def test_core_as_its_own_user_writes_the_system_log_the_status_page_shows(bouncer: SmokeVM, gui: WebUI) -> None:
     """Given the bouncer on, in a Core that runs as the unprivileged user _pfblockerng,
-    When it logs a line (a check after Core's FilterReloaded),
+    When it logs a line (a pull refilling the tables the test emptied),
     Then that line is in the system log, written by that user's own pfb-core process, and the Status page shows it."""
     vm = bouncer
     mark = _log_mark(vm)
-    told = h.core_call(vm, "FilterReloaded", {})
-    assert told["status"] == 200, f"FilterReloaded answered {told}"
+    _flush_tables(vm)
     lines = _await(
-        lambda: [line for line in _bouncer_log(vm, mark) if RELOADED in line],
+        lambda: [line for line in _bouncer_log(vm, mark) if REFILLED.search(line)],
         lambda found: bool(found),
-        "the reload check's line in the system log",
+        "the refill line in the system log",
     )
     sender = re.search(r"\bpfb_crowdsec(?:\[| )(\d+)", lines[-1])
     assert sender is not None, f"the line names its process: {lines[-1]!r}"
     process = _sh(vm, f"ps -o user= -o comm= -p {sender.group(1)}").split()
     assert process == ["_pfblockerng", "pfb-core"], f"the line's process {sender.group(1)} is {process}"
     shown = _text_by_id(gui.get(STATUS_PAGE).text, "cs-log")
-    assert f"level=info msg={RELOADED}" in shown, f"the Status page's log: {shown[-500:]!r}"
+    assert re.search(r"level=info msg=" + REFILLED.pattern, shown), f"the Status page's log: {shown[-500:]!r}"
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# Criterion 4: filter reloads
+# Criterion 4: emptied tables
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def _reload(vm: SmokeVM, gui: WebUI, path: str) -> None:
-    if path == "rc.filter_configure_sync":
-        h.apply_filter_sync(vm)
-    else:  # Status > Filter Reload: the page asks check_reload_status for the reload, which runs it in a php-fpm worker
-        response = gui.post("/status_filter_reload.php", {}, submit=("reloadfilter", "Reload Filter"), timeout=60.0)
-        assert response.status_code == 200, f"Status > Filter Reload answered HTTP {response.status_code}"
-
-
-@pytest.mark.parametrize("path", ["rc.filter_configure_sync", "status_filter_reload.php"])
-def test_a_filter_reload_leaves_both_tables_full_within_2_s(
-    bouncer: SmokeVM, engine: StubLapi, gui: WebUI, path: str
-) -> None:
-    """Given the bouncer on, its pull just done, so the next one is an interval away, and both tables emptied: a
-      reload kills them on CE 2.8 but leaves them as they are on CE 2.9 and Plus (#4332), so the test empties them
-      itself and every platform's reload starts from the same empty tables,
-    When the filter reloads and the rule hook tells Core at the reload's end (FilterReloaded),
-    Then both tables hold the full set again within 2 s of the reload's end (rc.filter_configure_sync returns at its
-      end; the page only asks for the reload, whose end is the bouncer's check), with no pull in between: the check
-      after the reload restored them."""
-    vm = bouncer
-    want = _converged(vm, engine)
-    assert all(want.values()), f"before-state: both tables hold bans: {want}"
-    mark = _log_mark(vm)
-    pulled = engine.wait_for(lambda r: r.path == STREAM, after=engine.mark(), timeout=SALVAGE, what="the next pull")
-    _flush_tables(vm)
-
-    sent = time.monotonic()
-    _reload(vm, gui, path)
-    ended = time.monotonic()  # rc.filter_configure_sync returns at the reload's end
-    if path != "rc.filter_configure_sync":
-        # The page's reload ends with the bouncer's check, which came after the page was asked (it can end before the
-        # page answers) and after the last poll that did not see it began
-        ended, cap = sent, ended + SALVAGE
-        while True:
-            polled = time.monotonic()
-            if _reloads(vm, mark) > 0:
-                break
-            if polled > cap:
-                raise RuntimeError(f"stuck/environment: no check after the page's reload within {SALVAGE:g} s")
-            ended = polled
-            time.sleep(0.25)
-    _within(RELOAD_BOUND, lambda: _tables(vm), lambda t: t == want, "both tables full again", since=ended)
-
-    between = [str(r) for r in engine.requests()[pulled.seq + 1 :] if r.path == STREAM]
-    assert between == [], (
-        f"inconclusive: a pull came before the tables were seen full, it may have restored them: {between}"
-    )
-    log = _await(lambda: _bouncer_log(vm, mark), lambda lines: any(RELOADED in line for line in lines), "the check")
-    restored = {table for line in log for table in RESTORED.findall(line)}
-    assert restored == set(TABLES.values()), "the reload check restored both emptied tables:\n" + "\n".join(log)
-
-
-def test_tables_emptied_without_a_filter_reload_call_are_full_again_by_the_next_pull(
-    bouncer: SmokeVM, engine: StubLapi
-) -> None:
+def test_emptied_tables_are_full_again_by_the_next_pull(bouncer: SmokeVM, engine: StubLapi) -> None:
     """Given the bouncer on with both tables full,
-    When both tables are emptied and Core is not told (a FilterReloaded call that never came),
-    Then the bouncer runs no reload check, and both tables hold the full set again by its next pull."""
+    When both tables are emptied (as CE 2.8's filter reload did; #4332),
+    Then both tables hold the full set again by the bouncer's next pull."""
     vm = bouncer
     want = _converged(vm, engine)
     assert all(want.values()), f"before-state: both tables hold bans: {want}"
@@ -867,15 +804,14 @@ def test_tables_emptied_without_a_filter_reload_call_are_full_again_by_the_next_
     _flush_tables(vm)
 
     # The next pull starts within one interval; allow it the same again to finish
-    log = _within(
+    _within(
         2 * UPDATE_FREQUENCY,
         lambda: _bouncer_log(vm, mark),
-        lambda lines: {table for line in lines for table in RESTORED.findall(line)} == set(TABLES.values()),
+        lambda lines: {table for line in lines for table in REFILLED.findall(line)} == set(TABLES.values()),
         "both emptied tables restored",
     )
     assert _tables(vm) == want
     assert [r for r in engine.requests()[lapi_mark:] if r.path == STREAM], "vacuity guard: a pull restored them"
-    assert not any(RELOADED in line for line in log), "\n".join(log)
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -905,8 +841,8 @@ def test_a_drop_by_the_bouncers_rule_is_logged_with_its_tracker(bouncer: SmokeVM
             "every rule repeats its name as a descr= label:\n" + "\n".join(rules)
         )
         tracker = trackers["CrowdSec IPv4 out"]
-        # The save's filter reload may have emptied the tables; Core's FilterReloaded has the bouncer refill them
-        _await(lambda: _tables(vm), _holds(banned), f"{banned} banned again after the reload")
+        # The bouncer's next pull refills a table something removed
+        _await(lambda: _tables(vm), _holds(banned), f"{banned} banned again")
 
         mark = _log_mark(vm, FILTER_LOG)
         # pf drops it on the way out; ping reports the refusal, which is the point
@@ -943,7 +879,7 @@ def test_a_drop_by_the_bouncers_rule_shows_in_alerts(bouncer: SmokeVM, engine: S
         _await(
             lambda: _rules(vm), lambda r: len(r) == 4 and all(" log " in line for line in r), "the four logged rules"
         )
-        _await(lambda: _tables(vm), _holds(seed), f"{seed} banned again after the reload")
+        _await(lambda: _tables(vm), _holds(seed), f"{seed} banned again")
         assert h.event_reader_pid(vm), "the Outpost reads no filter log"
         # Earlier tests' drops of the address are in the logs already: start from empty ones
         for log in (h.IP_BLOCK_LOG, UNIFIED_LOG):
