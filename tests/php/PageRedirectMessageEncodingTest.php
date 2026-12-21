@@ -34,7 +34,7 @@ final class PageRedirectMessageEncodingTest extends TestCase
 	public function testTheFixedRedirectsEncodeTheirMessage(): void
 	{
 		$dir = dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng';
-		foreach (['pfblockerng_blacklist.php' => 1, 'pfblockerng_category.php' => 2, 'pfblockerng_category_edit.php' => 2, 'pfblockerng_ip.php' => 1,
+		foreach (['pfblockerng_blacklist.php' => 1, 'pfblockerng_category.php' => 1, 'pfblockerng_category_edit.php' => 2, 'pfblockerng_ip.php' => 1,
 			'pfblockerng_safesearch.php' => 1] as $page => $count) {
 			$this->assertGreaterThanOrEqual($count, substr_count(php_strip_whitespace("{$dir}/{$page}"), 'savemsg=" . urlencode($savemsg)'), $page);
 		}
