@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -23,20 +24,24 @@ func peakMiB() float64 {
 }
 
 // BenchmarkRefillOfAMillion measures a refill of a set of 1,000,000 addresses, its file included: from empty, then over a full
-// set with another million. It reports each one's time and the process's peak memory. bench_refill.sh runs it as root in a
-// network namespace of its own; it is no gate.
+// set with another million. It reports each one's time and the peak memory of the whole process, the making of the lists
+// included. bench_refill.sh runs it as root in a network namespace of its own; it is no gate.
 func BenchmarkRefillOfAMillion(b *testing.B) {
-	benchRefills(b, "", []benchStep{{"empty-to-1M", hosts("10.0.0.0", 1_000_000)}, {"1M-to-1M", hosts("10.0.0.1", 1_000_000)}})
+	nftPath := benchNft(b)
+	benchRefills(b, nftPath, "", []benchStep{{"empty-to-1M", inCoreOrder(hosts("10.0.0.0", 1_000_000))}, {"1M-to-1M", inCoreOrder(hosts("10.0.0.1", 1_000_000))}})
 }
 
 // BenchmarkRefillBesideAMillion measures a refill of a set of 100 addresses beside a set of 1,000,000.
 func BenchmarkRefillBesideAMillion(b *testing.B) {
-	benchRefills(b, hosts("10.0.0.0", 1_000_000), []benchStep{{"100-beside-1M", hosts("192.0.2.0", 100)}})
+	nftPath := benchNft(b)
+	benchRefills(b, nftPath, hosts("10.0.0.0", 1_000_000), []benchStep{{"100-beside-1M", inCoreOrder(hosts("192.0.2.0", 100))}})
 }
 
 type benchStep struct{ name, body string }
 
-func benchRefills(b *testing.B, beside string, steps []benchStep) {
+// benchNft is the path of nft, for a benchmark that may run here; it skips the others before they make their lists.
+func benchNft(b *testing.B) string {
+	b.Helper()
 	if os.Geteuid() != 0 || !inOwnNetns() {
 		b.Skip("bench_refill.sh runs this as root in a network namespace of its own")
 	}
@@ -44,22 +49,35 @@ func benchRefills(b *testing.B, beside string, steps []benchStep) {
 	if err != nil {
 		b.Fatal(err) // bench_refill.sh asks for a measurement: a run without nft must not pass as one
 	}
-	declare := `table inet andaru
-delete table inet andaru
-table inet andaru {
+	return nftPath
+}
+
+// inCoreOrder is body with its lines in byte order, as Core sends them, which is not the order of the addresses.
+func inCoreOrder(body string) string {
+	lines := strings.Fields(body)
+	slices.Sort(lines)
+	return strings.Join(lines, "\n") + "\n"
+}
+
+func benchRefills(b *testing.B, nftPath, beside string, steps []benchStep) {
+	// a table no platform has: an operator's own namespace may hold a live inet andaru
+	declare := `table inet pfb_bench
+delete table inet pfb_bench
+table inet pfb_bench {
 	set pfB_B_v4 { type ipv4_addr; flags interval; auto-merge; }
 	set pfB_Beside_v4 { type ipv4_addr; flags interval; auto-merge; }
 }
 `
 	if beside != "" {
-		declare += "add element inet andaru pfB_Beside_v4 { " + strings.Join(strings.Fields(beside), ", ") + " }\n"
+		declare += "add element inet pfb_bench pfB_Beside_v4 { " + strings.Join(strings.Fields(beside), ", ") + " }\n"
 	}
+	b.ResetTimer()
 	for range b.N {
 		b.StopTimer() // each iteration starts from an empty set
 		if out, err := nftInput(nftPath, declare); err != nil {
 			b.Fatalf("%v: %s", err, out)
 		}
-		s := newServer(b.TempDir(), "inet andaru", 0, nil, b.Logf)
+		s := newServer(b.TempDir(), "inet pfb_bench", 0, nil, b.Logf)
 		before := peakMiB()
 		b.StartTimer()
 		for _, step := range steps {
@@ -77,13 +95,7 @@ table inet andaru {
 // BenchmarkKillListedOfAMillion measures a kill-listed of a set of 1,000,000 addresses against 200,000 connections in the kernel's
 // table, 2,000 of which it ends: its time and the process's peak memory. bench_refill.sh runs it, in a process of its own.
 func BenchmarkKillListedOfAMillion(b *testing.B) {
-	if os.Geteuid() != 0 || !inOwnNetns() {
-		b.Skip("bench_refill.sh runs this as root in a network namespace of its own")
-	}
-	nftPath, err := exec.LookPath("nft")
-	if err != nil {
-		b.Fatal(err)
-	}
+	nftPath := benchNft(b)
 	loopbackUp(b)
 	localNetwork(b, "12.0.0.0/8")
 	if out, err := nftInput(nftPath, "table inet bench {\n\tchain out { type filter hook output priority 0; ct state new accept; }\n}\n"); err != nil { // has the namespace track connections

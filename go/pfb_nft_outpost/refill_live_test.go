@@ -93,9 +93,9 @@ func liveRefill(t *testing.T, nftPath string) {
 
 	// a small list beside large ones, whose batches are over the socket's usual send buffer: each set has its own list alone
 	big, bigV6 := hosts("10.0.0.0", 100_000), hosts("2001:db8::", 100_000)
-	for set, body := range map[string]string{"pfB_Big_v4": big, "pfB_Big_v6": bigV6, "pfB_A_v4": "192.0.2.7\n"} {
-		if err := s.load(t.Context(), set, []byte(body), false); err != nil {
-			t.Fatalf("the refill of %s = %v", set, err)
+	for _, refill := range []struct{ set, body string }{{"pfB_Big_v4", big}, {"pfB_Big_v6", bigV6}, {"pfB_A_v4", "192.0.2.7\n"}} {
+		if err := s.load(t.Context(), refill.set, []byte(refill.body), false); err != nil {
+			t.Fatalf("the refill of %s = %v", refill.set, err)
 		}
 	}
 	holds("beside a large list", "pfB_A_v4", []string{"192.0.2.7"})

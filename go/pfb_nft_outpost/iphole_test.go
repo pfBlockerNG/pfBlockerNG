@@ -226,8 +226,8 @@ func TestAnIPHoleJobOnAFileThatDoesNotReadChangesNothing(t *testing.T) {
 	}
 }
 
-// GIVEN a punch under way in nft, which Core hangs up, and the restore that undoes it sent after it
-// WHEN the punch's nft ends
+// GIVEN a punch whose refill is under way, which Core hangs up, and the restore that undoes it sent after it
+// WHEN that refill ends
 // THEN the punch still runs to its end and the restore runs after it, so the address is back in the set.
 func TestIPHoleJobsRunInOrderAndToTheirEndWhenCoreHangsUp(t *testing.T) {
 	dir := t.TempDir()
@@ -242,7 +242,7 @@ func TestIPHoleJobsRunInOrderAndToTheirEndWhenCoreHangsUp(t *testing.T) {
 		_, err := punch.Read(make([]byte, 1)) // an outcome, or the test's own close of it
 		ended <- err
 	}()
-	await(t, inNft, ended, "it ran nft")
+	await(t, inNft, ended, "its refill began")
 	_ = punch.Close() // Core gave up on it
 	c := dial()
 	restore := startHole(t, c, 3, link.Job{Args: []string{"restore", "pfB_Abuse_v4", "192.0.2.7"}})

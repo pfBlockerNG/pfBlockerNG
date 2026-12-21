@@ -78,7 +78,7 @@ func lockIsFree(t *testing.T, dir string) bool {
 	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil
 }
 
-// nft runs before the file is written: a refill nft fails leaves the file as it was, so counts still answers the old
+// The refill comes before the file is written: one the kernel fails leaves the file as it was, so counts still answers the old
 // entries and Core's reconcile, seeing them differ from its own, replaces the set again.
 func TestAFailedRefillLeavesTheFileAndItsCountAsTheyWere(t *testing.T) {
 	dir := t.TempDir()
@@ -91,7 +91,7 @@ func TestAFailedRefillLeavesTheFileAndItsCountAsTheyWere(t *testing.T) {
 	nft.err = unix.ENOMEM
 	nft.mu.Unlock()
 	if err := ask(t, dial, []string{"replace", "v4"}, []byte("192.0.2.8\n198.51.100.7\n")); err == nil || !strings.Contains(err.Error(), "cannot allocate memory") {
-		t.Fatalf("replace nft fails = %v; want nft's error", err)
+		t.Fatalf("a replace the kernel fails = %v; want its error", err)
 	}
 	if got, _ := fileOf(t, dir, "crowdsec_v4"); got != "192.0.2.7\n" {
 		t.Fatalf("the file after a failed refill = %q; want the old body", got)
@@ -105,7 +105,7 @@ func TestAFailedRefillLeavesTheFileAndItsCountAsTheyWere(t *testing.T) {
 	}
 }
 
-// A refill of the body the last one wrote runs nft again, since the kernel's set may have lost it; only when that refill
+// A refill of the body the last one wrote is carried out again, since the kernel's set may have lost it; only when that refill
 // found the set missing is it answered at once: the platform fills the set from the file.
 func TestAnIdenticalBodyIsRefilledAgainUnlessItsSetWasMissing(t *testing.T) {
 	dir := t.TempDir()
@@ -117,7 +117,7 @@ func TestAnIdenticalBodyIsRefilledAgainUnlessItsSetWasMissing(t *testing.T) {
 		}
 	}
 	if got := len(nft.ran()); got != 2 {
-		t.Fatalf("two identical replaces of a set nft holds ran nft %d times; want twice", got)
+		t.Fatalf("two identical replaces of a set the kernel holds made %d refills; want 2", got)
 	}
 	nft.mu.Lock()
 	nft.err = unix.ENOENT
@@ -128,14 +128,14 @@ func TestAnIdenticalBodyIsRefilledAgainUnlessItsSetWasMissing(t *testing.T) {
 		}
 	}
 	if got := len(nft.ran()); got != 3 {
-		t.Fatalf("two identical replaces of a missing set ran nft %d times in all; want 3: the second is answered at once", got)
+		t.Fatalf("two identical replaces of a missing set made %d refills in all; want 3: the second is answered at once", got)
 	}
 	fresh, freshNft := newTestServer(t, dir)
 	if err := ask(t, listening(t, fresh), []string{"replace", "v4"}, []byte("198.51.100.7\n")); err != nil {
 		t.Fatalf("replace = %v", err)
 	}
 	if got := len(freshNft.ran()); got != 1 {
-		t.Fatalf("a fresh Outpost ran nft %d times; want once", got)
+		t.Fatalf("a fresh Outpost made %d refills; want 1", got)
 	}
 }
 

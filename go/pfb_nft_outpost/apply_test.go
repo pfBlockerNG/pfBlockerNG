@@ -1130,8 +1130,8 @@ func TestAReloadStoppedByCoresTermIsNotLaunched(t *testing.T) {
 	}
 }
 
-// An apply refills every changed set with nft and writes its file, even when an earlier refill found nft holding no such
-// set: the set file is rewritten, and a reload runs nft again.
+// An apply refills every changed set and writes its file, even when an earlier refill found the kernel holding no such set:
+// the set file is rewritten, and a reload refills the set again.
 func TestAnApplyAlwaysRefillsAndWritesASetNftDidNotHold(t *testing.T) {
 	r := newApplyRig(t, nil)
 	r.nft.mu.Lock()
@@ -1148,7 +1148,7 @@ func TestAnApplyAlwaysRefillsAndWritesASetNftDidNotHold(t *testing.T) {
 	}
 	wantExit(t, r.apply(t, request("scheduled", []string{set(abuse, "42")}, `,"reload":true`)), 0)
 	if got := len(r.nft.ran()); got != 3 {
-		t.Errorf("nft ran %d times; want every apply to refill the set", got)
+		t.Errorf("%d refills; want every apply to refill the set", got)
 	}
 }
 

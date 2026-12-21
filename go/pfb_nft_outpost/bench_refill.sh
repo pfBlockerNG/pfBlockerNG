@@ -1,7 +1,7 @@
 #!/bin/sh
 # Measures the Outpost's refill of a 1,000,000-address nftables set, and of a small set beside one, each with the set file's
-# synced write: their times and the Outpost's peak memory. Then one kill-listed of such a set against 200,000 connections:
-# its time and the Outpost's peak memory. Not a gate.
+# synced write: their times and the peak memory of the benchmark process, which also makes the lists. Then one kill-listed of such a set against 200,000 connections:
+# its time and the peak memory of its process. Not a gate.
 #
 # Usage: sh go/pfb_nft_outpost/bench_refill.sh
 # It builds the test binary as the calling user, then runs it as root (through sudo unless already root) in a network
