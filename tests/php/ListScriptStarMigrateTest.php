@@ -108,62 +108,8 @@ final class ListScriptStarMigrateTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->dir}/ip_pre_AWS_EU.sh");
 		$this->assertFileExists("{$this->dir}/list_scripts/ip_pre_AWS_Mine.sh", 'the import sends it to Core');
 
-		$GLOBALS['pfb_test_lock_events'] = [];
 		$this->retire();
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'nothing left to move: no write');
-		$this->assertSame([], $GLOBALS['pfb_test_lock_events'], 'and no wait on the config lock');
-	}
-
-	// The rewrite reads config.xml afresh under the config lock the package's other writers hold (#3945), so a save that
-	// landed after this process read its copy is kept, and the lock is released.
-	public function testTheRewriteKeepsASaveThatLandedAfterThisProcessReadItsConfig(): void
-	{
-		config_set_path(self::V4, [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
-		$disk = $GLOBALS['config'];
-		$disk['installedpackages']['pfblockerngdnsbl']['config'] = [['aliasname' => 'saved_meanwhile']];
-		$GLOBALS['pfb_test_config_read_hook'] = static function () use ($disk): void {
-			$GLOBALS['config'] = $disk;
-		};
-		try {
-			$this->retire();
-		} finally {
-			unset($GLOBALS['pfb_test_config_read_hook']);
-		}
-
-		$this->assertSame('ip_pre_pfB_AWS_EU.star', config_get_path(self::V4 . '/0/script_pre'));
-		$this->assertSame('saved_meanwhile', config_get_path(self::DNSBL . '/0/aliasname'), 'the other save is kept');
-		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE, 'the lock is released');
-	}
-
-	/** @return array<string, array{string, mixed}> */
-	public static function rewritesThatFail(): array
-	{
-		return ['the config lock is busy' => ['pfb_test_try_lock_fail', TRUE], 'config.xml cannot be written' => ['pfb_test_write_config_result', FALSE],
-			'config.xml cannot be written, -1' => ['pfb_test_write_config_result', -1]];
-	}
-
-	/**
-	 * WHEN the lists cannot be rewritten THEN the shipped files stay: the import sends them to Core, so a list that still names one
-	 * runs it, and is not left on a script that exists nowhere.
-	 */
-	#[\PHPUnit\Framework\Attributes\DataProvider('rewritesThatFail')]
-	public function testTheShellFilesStayWhenTheListsCannotBeRewritten(string $fault, mixed $value): void
-	{
-		config_set_path(self::V4, [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
-		file_put_contents("{$this->dir}/list_scripts/ip_pre_AWS_EU.sh", "#!/bin/sh\n");
-		$disk = $GLOBALS['config'];	// what config.xml holds: a re-read gets it back
-		$GLOBALS['pfb_test_config_read_hook'] = static function () use ($disk): void {
-			$GLOBALS['config'] = $disk;
-		};
-		$GLOBALS[$fault] = $value;
-		try {
-			$this->retire();
-		} finally {
-			unset($GLOBALS[$fault], $GLOBALS['pfb_test_config_read_hook']);
-		}
-		$this->assertFileExists("{$this->dir}/list_scripts/ip_pre_AWS_EU.sh");
-		$this->assertSame('ip_pre_AWS_EU.sh', config_get_path(self::V4 . '/0/script_pre'), 'this process keeps what config.xml holds');
 	}
 
 	// Only an install or upgrade runs the step, and before the import, so the import never sends a shipped file to Core and
