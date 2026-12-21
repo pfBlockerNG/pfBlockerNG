@@ -147,26 +147,39 @@ func TestACLDirectoryIsEnteredWhateverItsMode(t *testing.T) {
 // root may search is still where Unbound's start stands, so the change of user does not move the walk back to the rows
 // of the directory before it: the include it can no longer read is a failed reload, and the rules read as root stay.
 func TestACLDirectoryEnteredAsRootStaysWhenTheUserChanges(t *testing.T) {
+	checkDirectoryStaysWhenTheUserChanges(t, "TestACLDirectoryEnteredAsRootStaysWhenTheUserChanges", "closed", "closed")
+}
+
+// The same for a directory under one only root may search: Unbound's user may not even see whether it is there.
+func TestACLDirectoryUnderOneOnlyRootMaySearchStaysWhenTheUserChanges(t *testing.T) {
+	checkDirectoryStaysWhenTheUserChanges(t, "TestACLDirectoryUnderOneOnlyRootMaySearchStaysWhenTheUserChanges",
+		"hidden/sub", "hidden")
+}
+
+// checkDirectoryStaysWhenTheUserChanges loads, as root, a config that changes into inner, with locked (inner or a
+// directory above it) mode 0700, then becomes another user, refreshes, and wants the row read from inner still served.
+func checkDirectoryStaysWhenTheUserChanges(t *testing.T, testName, inner, locked string) {
+	t.Helper()
 	if os.Getuid() != 0 {
 		t.Skip("needs root: what it checks is the gateway's change from root to another user")
 	}
 	dir := os.Getenv("PFB_ACL_DIR_TREE") // the child gets the tree root made, so root also removes it
 	if dir == "" {
 		dir = confTree(t, map[string]string{
-			"unbound.conf":    "directory: {dir}\ndirectory: closed\ninclude: acl.conf\n",
-			"acl.conf":        aclText("10.1.0.0/16 deny"),
-			"closed/acl.conf": aclText("10.1.0.0/16 refuse"),
+			"unbound.conf":      "directory: {dir}\ndirectory: " + inner + "\ninclude: acl.conf\n",
+			"acl.conf":          aclText("10.1.0.0/16 deny"),
+			inner + "/acl.conf": aclText("10.1.0.0/16 refuse"),
 		})
-		for _, d := range []string{filepath.Dir(dir), dir} { // the user may reach the tree, not search closed
+		for _, d := range []string{filepath.Dir(dir), dir} { // the user may reach the tree, not search locked
 			if err := os.Chmod(d, 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if err := os.Chmod(filepath.Join(dir, "closed"), 0o700); err != nil {
+		if err := os.Chmod(filepath.Join(dir, locked), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("PFB_ACL_DIR_TREE", dir)
-		runAsModeUser(t, "TestACLDirectoryEnteredAsRootStaysWhenTheUserChanges")
+		runAsModeUser(t, testName)
 		return
 	}
 	a := NewACL(filepath.Join(dir, "unbound.conf"), t.Logf)
