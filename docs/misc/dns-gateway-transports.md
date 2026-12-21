@@ -171,7 +171,11 @@ connections and 64 of the 128 DoQ connections. The share is counted per full add
 normally one /64, and prefix keying would make every IPv6 host on it share one share. For DoH behind a trusted front end the
 address of a query is the client the front end names, not the front end; the front end's own connections, which carry many
 clients, hold no connection share (a peer in `--doh-trusted` is exempt, an address that is not in it is not, whatever
-header it sends). DoQ has no front end: its client is the QUIC peer, so it has no exemption.
+header it sends). DoQ has no front end: its client is the QUIC peer, so it has no exemption. A DoQ connection stays open
+when its client's address changes (a new lease, a NAT rebinding); it is counted at the address it is on now, moved there
+when the next DoQ connection is admitted, so the address it left gets its place back and the one it moved to counts it.
+A connection that moves onto an address whose share is full stays open; that address takes no new DoQ connection until it
+is under its share again.
 
 A query over its address's share is refused as one over the global cap is (UDP: dropped; DoH: 503 with `Retry-After: 1`;
 DoQ: SERVFAIL on the stream); a connection over it is refused as one over the global cap is (TCP, DoT and DoH: closed at
