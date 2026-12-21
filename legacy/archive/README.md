@@ -19,3 +19,9 @@ back under `.github/workflows/` and dispatch it, or run the script directly
 The test exercises the script's pure helpers; it lives here beside the script
 as provenance and is not part of the active `pytest` suite (`testpaths =
 ["tests"]`).
+
+## `pkg_oracle/`
+
+The real-pkg removal oracle of issue #3515: a Docker harness that aborted a package removal by holding pfBlockerNG's config lock
+until the Resolver restore gave up, then checked that pfB-DNS kept serving and that a retry removed the package. Issue #5330
+removed that lock, so the harness can no longer cause the abort it was built around. Kept for provenance; it does not run.

@@ -15,7 +15,7 @@ Scope: writing or changing PHP (`*.php`/`*.inc`). Load when: any touched PHP fil
 
 - Last writer wins, with the whole file: `write_config()` writes this process's whole copy and holds pfSense's `lock('config')` only around the file write.
 - A GUI request reads config.xml once, at its start. Every writer changes that copy and calls `write_config()`, as pfSense's own pages do.
-- pfBlockerNG writers take no lock of their own, read config.xml nothing again before writing, and never retry.
+- pfBlockerNG writers take no lock of their own and do not read config.xml again before writing. A save is not retried; a background writer applies its change again on its next run.
 - Check the answer with `pfb_dns_config_write_failed()` (FALSE or -1 means not written) and report it: an input error on a page, a log line in a background writer.
 
 ## Resolving pfSense-provided PHP functions from upstream

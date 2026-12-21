@@ -517,16 +517,11 @@ if (!function_exists('config_read_file')) {
 	// changes, but in tests the caller already seeded $GLOBALS['config'] before
 	// calling pfb_global(). Records each call's arguments (so tests can assert
 	// whether, and how, a path reloaded config; returns TRUE like pfSense's bool, or FALSE (the parse failed) while
-	// $GLOBALS['pfb_test_config_read_fails'] is set, or for the next $GLOBALS['pfb_test_config_read_fails_for'] FRESH reads
-	// (a file another process is mid-write on: it parses again after that, and a failed read runs no hook). Also runs an optional
+	// $GLOBALS['pfb_test_config_read_fails'] is set. Also runs an optional
 	// $GLOBALS['pfb_test_config_read_hook'] callable, which stands in for the file on disk: a test uses it to
 	// replace the in-memory config with what another process wrote since this one read it.
 	function config_read_file(bool $use_backup = false, bool $use_cache = true): bool {
 		$GLOBALS['pfb_test_config_read_calls'][] = [$use_backup, $use_cache];
-		if (!$use_cache && ($GLOBALS['pfb_test_config_read_fails_for'] ?? 0) > 0) {
-			$GLOBALS['pfb_test_config_read_fails_for']--;
-			return FALSE;
-		}
 		if (is_callable($GLOBALS['pfb_test_config_read_hook'] ?? NULL)) {
 			$GLOBALS['pfb_test_config_read_hook']();
 		}
