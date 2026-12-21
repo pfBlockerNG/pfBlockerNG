@@ -78,16 +78,16 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 		$this->assertSame(
 			['GroupOff&emsp;(Disabled)' => 5, 'GroupTld' => 4, 'Comma,Group' => 3, 'GroupNew' => 2, 'GroupDeleted' => 1],
 			$stats['dnsbl_stat']['dnsblgpblock'],
-			'GroupOld (old blocks only) and GroupAlertOnly (alerts only) must be absent; the 3 alerts of GroupNew are not blocks; a group with no entry in SQLite still counts; rows without a group do not'
+			'GroupOld (old blocks only) and GroupAlertOnly (alerts only, one of them on a CNAME target) must be absent; the 3 alerts of GroupNew are not blocks; a group with no entry in SQLite still counts; rows without a group do not'
 		);
 		$this->assertSame(
 			['GroupNew' => 20, 'GroupOld' => 10, 'GroupOff&emsp;(Disabled)' => 0],
 			$stats['dnsbl_stat']['dnsblgptotal'],
 			'list sizes are not time based'
 		);
-		$this->assertSame(24, $stats['count']['dnsbl_stat'], 'the total counts every in-window row, the 8 alerts included, whether or not the group panel is on');
+		$this->assertSame(25, $stats['count']['dnsbl_stat'], 'the total counts every in-window row, the 9 alerts included, whether or not the group panel is on');
 		$this->assertSame(
-			['DNSBL' => 12, 'Homoglyph_Alert' => 8, 'TLD' => 4],
+			['DNSBL' => 12, 'Homoglyph_Alert' => 8, 'TLD' => 4, 'Homoglyph_Alert_CNAME' => 1],
 			$stats['dnsbl_stat']['dnsblmode'],
 			'the alerts stay in every other table'
 		);
@@ -141,9 +141,11 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 			// IDN homoglyph alerts (pfb_unbound.py::_log_idn_alert): real group, b_type "Homoglyph_Alert", never a block
 			. str_repeat($line('2030-01-16 12:00:00', 'GroupNew', 'Homoglyph_Alert'), 3)
 			. str_repeat($line('2030-01-16 13:00:00', 'GroupAlertOnly', 'Homoglyph_Alert'), 4)
+			// an alert on a CNAME target has the _CNAME suffix of a CNAME block, and is no block either
+			. $line('2030-01-16 13:30:00', 'GroupAlertOnly', 'Homoglyph_Alert_CNAME')
 			// a group name with a comma (quoted in the CSV): the b_type is split off at the LAST comma
 			. str_repeat($line('2030-01-16 14:00:00', 'Comma,Group'), 3) . $line('2030-01-16 14:30:00', 'Comma,Group', 'Homoglyph_Alert')
-			// every b_type but "Homoglyph_Alert" is a block (TLD blocks, for one)
+			// every other b_type is a block (TLD blocks, for one)
 			. str_repeat($line('2030-01-16 15:00:00', 'GroupTld', 'TLD'), 4)
 		);
 		$code = pfb_test_page_region(self::PAGE, '// Collect Alert Statistics', "if (\$stats_data) {\n\t\$stats_payload = [");

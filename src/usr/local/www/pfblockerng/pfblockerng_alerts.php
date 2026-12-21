@@ -2150,14 +2150,14 @@ if ($alert_summary) {
 		}
 
 		// #3773: a bounded window counted the groups from dnsbl.log keyed "group,b_type" (above). IDN homoglyph alerts
-		// are not blocks (and never reach the SQLite counter), so they do not count here; rows without a group are no
-		// group. Label the rest like the SQLite list does.
+		// ("Homoglyph_Alert", and "Homoglyph_Alert_CNAME" on a CNAME target) are not blocks (and never reach the SQLite
+		// counter), so they do not count here; rows without a group are no group. Label the rest like the SQLite list does.
 		if ($window_groups) {
 			$group_blocks = array();
 			foreach ($alert_stats[$alert_view]['dnsblgpblock'] as $key => $count) {
 				$key = (string) $key;
 				$split = strrpos($key, ',');
-				if ($split === FALSE || substr($key, $split + 1) === 'Homoglyph_Alert') {
+				if ($split === FALSE || str_starts_with(substr($key, $split + 1), 'Homoglyph_Alert')) {
 					continue;
 				}
 				$group = pfb_filter(substr($key, 0, $split), PFB_FILTER_HTML, 'alerts widget stat');
