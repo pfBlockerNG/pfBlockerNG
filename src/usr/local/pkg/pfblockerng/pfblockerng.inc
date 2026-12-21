@@ -27124,6 +27124,17 @@ function pfb_conditional_get_validator_base($file_dwn) {
 	return "{$file_dwn}.orig";
 }
 
+// A validator the next change check can send back: an ETag of at most 1 KiB that names one tag (no `*`, no comma
+// outside its quotes; a longer one exceeds what feed hosts accept in a request header, and `*` or a list can earn a
+// 304 for another copy), or a Last-Modified epoch not later than now.
+function pfb_validator_etag_usable(string $etag): bool {
+	return strlen($etag) <= 1024 && strpbrk(preg_replace('/"[^"]*"/', '', $etag), ',*') === FALSE;
+}
+
+function pfb_validator_lastmod_usable(int $lastmod): bool {
+	return $lastmod > 0 && $lastmod <= time();
+}
+
 // ADR-42: read the per-feed HTTP validators (ETag + Last-Modified epoch)
 // stored as sidecars next to the .orig baseline.
 //
@@ -27140,7 +27151,7 @@ function pfb_validator_read($base) {
 		$raw = @file_get_contents($etag_path);
 		if ($raw !== FALSE) {
 			$v = trim($raw);
-			if ($v !== '') {
+			if ($v !== '' && pfb_validator_etag_usable($v)) {
 				$etag = $v;
 			}
 		}
@@ -27153,7 +27164,7 @@ function pfb_validator_read($base) {
 		if ($raw !== FALSE) {
 			$v = trim($raw);
 			// A valid lastmod sidecar holds a decimal integer (Unix epoch).
-			if (preg_match('/^[0-9]+$/', $v)) {
+			if (preg_match('/^[0-9]+$/', $v) && pfb_validator_lastmod_usable((int) $v)) {
 				$lastmod = (int) $v;
 			}
 		}
@@ -27165,18 +27176,25 @@ function pfb_validator_read($base) {
 // ADR-42: persist the HTTP validators for a feed's .orig base path.
 // $etag is the ETag response header value (string) or FALSE/'' to skip.
 // $lastmod is the Last-Modified epoch (int > 0) or FALSE to skip.
-// Does nothing when neither value is meaningful — never writes an empty sidecar.
+// Does nothing when neither value is meaningful — never writes an empty sidecar. A value that is
+// present but not usable (pfb_validator_etag_usable() / pfb_validator_lastmod_usable()) removes the stored one.
 function pfb_validator_write($base, $etag, $lastmod) {
 	// Strip CR/LF before storing: a malicious server ETag containing CRLF could inject
 	// headers when the value is echoed back in If-None-Match on the next request.
 	if (is_string($etag) && $etag !== '') {
 		$etag = preg_replace('/[\r\n]/', '', $etag);
-		if ($etag !== '') {
+		if ($etag !== '' && pfb_validator_etag_usable($etag)) {
 			@file_put_contents("{$base}.etag", $etag, LOCK_EX);
+		} elseif ($etag !== '') {
+			unlink_if_exists("{$base}.etag");	// The stored one describes an older copy.
 		}
 	}
 	if (is_int($lastmod) && $lastmod > 0) {
-		@file_put_contents("{$base}.lastmod", (string) $lastmod, LOCK_EX);
+		if (pfb_validator_lastmod_usable($lastmod)) {
+			@file_put_contents("{$base}.lastmod", (string) $lastmod, LOCK_EX);
+		} else {
+			unlink_if_exists("{$base}.lastmod");
+		}
 	}
 }
 
