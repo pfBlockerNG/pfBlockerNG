@@ -1175,6 +1175,24 @@ scope. A continent and DNSBLIP follow their own action. The rows of a continent 
 (dMax, pMax) nor are replaced by a /24. Core does not know a group's advanced rule settings (ports, protocol, addresses,
 gateway), so a group whose rule they narrow still stands in for another one.
 
+**A table that did not load (issue #5214).** A Deny group whose table the last apply could not load stands in for no other one: the
+next Update takes it as an Alias Deny group, so it is de-duplicated within itself alone, and the other lists keep what they share with
+it. This holds for each family on its own, and also for a /24 that dMax or pMax would put in that table alone. The saved state holds the
+group's action as it was taken, so the lists are recomputed when a refusal begins and when it ends, and by nothing else. Once an
+apply has loaded the table, the next Update that builds the IP lists takes the shared entries out of the others again.
+
+- "Could not load" is what the last apply that ran reported as failed: `openFailures` of `updater.json`, by alias. The resource store
+  cannot tell. A set whose apply was deferred, crashed or was refused as a whole has no applied generation either, and taking it as
+  failed would give the other sets a new generation for nothing. A set that was loaded before keeps its applied generation when an
+  apply fails to load it again, such as after a boot that left its table empty. An apply that names no table changes nothing here.
+- There is no second request within an Update. From the first failure to the next Update's apply, an address that moved to the refused
+  table can be in no table.
+- An apply whose firewall reload could not be launched reports every set as failed, so the next Update de-duplicates no group against
+  another one.
+- The tables together hold more entries while one is refused, which matters when pf's limit on the entries of all tables is what
+  refused it. Reputation counts as it does with any lists of several scopes (above): a host in one list and a network that holds it in
+  another are two rows, so a /24 can reach the limit that did not before.
+
 **Networks wider than a /24 (issue #5128).** A pass that replaces the rows of a /24 by one `x.y.z.0/24` row (the full /24 of a
 feed, a feed's Reputation, dMax, pMax) takes only the rows inside that /24: hosts and prefixes of 24 bits or more. A wider network
 that starts there stays in its list. It still counts as one row towards the limit.

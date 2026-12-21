@@ -847,8 +847,14 @@ func (u *updater) publishIP() error {
 			Message: "the temporary IP unlocks cannot all be read, so each one that cannot is blocked again: " + err.Error()})
 	}
 	u.did("ip-lookups", u.buildFailures(u.issues[before:])...)
+	// The store cannot say it: a set whose apply was deferred has no applied generation either, and one that was loaded before keeps
+	// its own when the firewall refuses it again.
+	refused := map[string]bool{}
+	for _, f := range u.state.Open {
+		refused[f.Item] = true // a table is there under its alias, any other failure under its resource
+	}
 	out, err := sets.Build(context.Background(), IPInput{Settings: u.snap, Changed: u.changed, GeoSets: u.geoSetsOut,
-		DNSBLIP: u.dnsblOut.DNSBLIP, DNSBLIPOnly: only, Holes: LiveIPHoles(holes, loopNow()),
+		DNSBLIP: u.dnsblOut.DNSBLIP, DNSBLIPOnly: only, Holes: LiveIPHoles(holes, loopNow()), Refused: refused,
 		HoldGeoRecompute: !u.inWindow && (u.req.Trigger == "scheduled" || u.req.Trigger == "retry")})
 	u.ipOut = out
 	u.issues = append(u.issues, out.Issues...)

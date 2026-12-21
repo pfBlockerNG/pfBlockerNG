@@ -1,0 +1,317 @@
+package update
+
+import (
+	"encoding/json"
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
+)
+
+// De-Duplication and a table the firewall refused (issue #5214): an address stays out of a Deny list only for a table that loaded.
+
+// refusalBox is a box with three Deny groups that share addresses, DNSBLIP, and what its firewall holds.
+type refusalBox struct {
+	*loopFixture
+	firewall map[string][]string // resource id: the entries of its table
+}
+
+// The groups in config order, each with one feed of its name. 151.101.1.7 is DNSBLIP's address too.
+var refusalFeeds = map[string][]string{
+	"First":  {"93.184.216.1", "93.184.216.2", "93.184.216.3", "151.101.1.7"},
+	"Second": {"93.184.216.1", "93.184.216.2", "93.184.217.1"},
+	"Third":  {"93.184.216.1", "93.184.216.3", "93.184.217.1", "93.184.218.1"},
+}
+
+func newRefusalBox(t *testing.T) *refusalBox {
+	t.Helper()
+	fx := &refusalBox{newLoopFixture(t), map[string][]string{}}
+	var groups []any
+	for _, name := range []string{"First", "Second", "Third"} {
+		fx.feed(t, name, refusalFeeds[name]...)
+		g := group(name, "Deny_Inbound", "deny", name)
+		g["updateFrequency"] = "01hour"
+		f := g["feeds"].([]any)[0].(map[string]any)
+		f["format"], f["url"] = "auto", "file://"+filepath.Join(fx.src, name+".txt")
+		groups = append(groups, g)
+	}
+	fx.settings["feeds/ipv4"]["groups"] = groups
+	fx.reply(t)
+	return fx
+}
+
+func (fx *refusalBox) feed(t *testing.T, name string, rows ...string) {
+	t.Helper()
+	touch(t, filepath.Join(fx.src, name+".txt"), strings.Join(rows, "\n")+"\n")
+}
+
+func setOf(name string) string { return "ip-set/" + name + "/ipv4" }
+
+// update runs an Update whose apply refuses the tables of the groups refused, which keep their entries, and loads the others.
+func (fx *refusalBox) update(t *testing.T, req Request, refused ...string) {
+	t.Helper()
+	succeedApply(t, fx.loopFixture)
+	if len(refused) > 0 {
+		var failed []map[string]any
+		for _, name := range refused {
+			failed = append(failed, map[string]any{"id": setOf(name), "stage": "apply", "message": "Cannot allocate memory"})
+		}
+		b, err := json.Marshal(map[string]any{"version": 2, "failed": failed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		failApply(t, fx.loopFixture, string(b), "1")
+	}
+	runs := fx.applyRuns(t)
+	if _, err := fx.run(t, req); (err != nil) != (len(refused) > 0) {
+		t.Fatalf("run with %q refused = %v", refused, err)
+	}
+	if fx.applyRuns(t) != runs+1 {
+		t.Fatalf("the apply ran %d times, want once", fx.applyRuns(t)-runs)
+	}
+	for _, name := range []string{"First", "Second", "Third", "DNSBLIP"} {
+		if !slices.Contains(refused, name) {
+			fx.firewall[setOf(name)] = storeMembers(t, fx.storeOf(), setOf(name))
+		}
+	}
+}
+
+// unblocked is each address of the lists of the groups names that no table in the firewall holds.
+func (fx *refusalBox) unblocked(t *testing.T, names ...string) []string {
+	t.Helper()
+	held := slices.Concat(slices.Collect(maps.Values(fx.firewall))...)
+	out := []string{}
+	for _, name := range names {
+		text, err := os.ReadFile(filepath.Join(fx.src, name+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range strings.Fields(string(text)) {
+			if !slices.Contains(held, row) && !slices.Contains(out, row) {
+				out = append(out, row)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (fx *refusalBox) wantSets(t *testing.T, when string, want map[string][]string) {
+	t.Helper()
+	for _, name := range slices.Sorted(maps.Keys(want)) {
+		if got := storeMembers(t, fx.storeOf(), setOf(name)); !slices.Equal(got, want[name]) {
+			t.Errorf("%s, %s: expected %q, actual %q", when, name, want[name], got)
+		}
+	}
+}
+
+// generations is the generation of each set and the pipeline's saved state.
+func (fx *refusalBox) generations(t *testing.T) (map[string]uint64, string) {
+	t.Helper()
+	gens := map[string]uint64{}
+	for _, name := range []string{"First", "Second", "Third", "DNSBLIP"} {
+		gens[name] = generation(t, fx.storeOf(), setOf(name)).Generation
+	}
+	state, err := os.ReadFile(filepath.Join(fx.state, ipStateName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gens, string(state)
+}
+
+// deduplicated is the sets with each address in the first list that holds it alone.
+var deduplicated = map[string][]string{"First": {"151.101.1.7", "93.184.216.1", "93.184.216.2", "93.184.216.3"},
+	"Second": {"93.184.217.1"}, "Third": {"93.184.218.1"}, "DNSBLIP": {}}
+
+// Scenario Outline: the lists after a refused one keep what they share with it
+// GIVEN De-Duplication on, and the first table, or the first two, refused at the first load
+// WHEN the next Update runs, and the firewall refuses the same tables again
+// THEN every address of the other lists is in a table that loaded; an Update later nothing changed again.
+// WHEN the refused tables load, and one more Update runs
+// THEN the shared addresses leave the other lists, and lists and state are what they are without a failure.
+func TestARefusedTableStandsInForNoOtherList(t *testing.T) {
+	never := newRefusalBox(t)
+	never.update(t, manual())
+	never.wantSets(t, "without a failure", deduplicated)
+	_, wantState := never.generations(t)
+	for _, tc := range []struct {
+		name            string
+		refused, others []string
+		gap             []string // what no table holds after the first refusal: the defect, which lasts until the next Update
+		want            map[string][]string
+	}{
+		{"the first", []string{"First"}, []string{"Second", "Third"}, []string{"93.184.216.1", "93.184.216.2", "93.184.216.3"},
+			map[string][]string{"First": deduplicated["First"], "Second": {"93.184.216.1", "93.184.216.2", "93.184.217.1"},
+				"Third": {"93.184.216.3", "93.184.218.1"}, "DNSBLIP": {"151.101.1.7"}}},
+		{"the first two", []string{"First", "Second"}, []string{"Third"}, []string{"93.184.216.1", "93.184.216.3", "93.184.217.1"},
+			map[string][]string{"First": deduplicated["First"], "Second": {"93.184.216.1", "93.184.216.2", "93.184.217.1"},
+				"Third": {"93.184.216.1", "93.184.216.3", "93.184.217.1", "93.184.218.1"}, "DNSBLIP": {"151.101.1.7"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newRefusalBox(t)
+			fx.update(t, manual(), tc.refused...)
+			fx.wantSets(t, "at the first load", deduplicated)
+			if got := fx.unblocked(t, tc.others...); !slices.Equal(got, tc.gap) {
+				t.Fatalf("before: expected %q in no table, actual %q", tc.gap, got)
+			}
+			fx.update(t, Request{Trigger: "apply"}, tc.refused...)
+			if got := fx.unblocked(t, tc.others...); len(got) > 0 {
+				t.Errorf("after the next Update no table holds %q of the lists %q", got, tc.others)
+			}
+			fx.wantSets(t, "while refused", tc.want)
+			gens, state := fx.generations(t)
+			fx.update(t, Request{Trigger: "apply"}, tc.refused...)
+			if g, s := fx.generations(t); !maps.Equal(g, gens) || s != state {
+				t.Errorf("refused again: generations %v, want %v; state kept %v", g, gens, s == state)
+			}
+			fx.update(t, Request{Trigger: "apply"}) // the retry that loads them
+			fx.update(t, manual())
+			fx.wantSets(t, "after it loaded", deduplicated)
+			if got := fx.unblocked(t, "First", "Second", "Third"); len(got) > 0 {
+				t.Errorf("after it loaded no table holds %q", got)
+			}
+			gens, state = fx.generations(t)
+			if state != wantState {
+				t.Errorf("after it loaded: state\n%s\nwant that of a box without a failure\n%s", state, wantState)
+			}
+			fx.update(t, Request{Trigger: "manual", Scope: "both", Force: "parse"})
+			if g, s := fx.generations(t); !maps.Equal(g, gens) || s != state {
+				t.Errorf("one Update more: generations %v, want %v; state kept %v", g, gens, s == state)
+			}
+		})
+	}
+}
+
+// GIVEN every table loaded
+// WHEN the first list takes an address of the third one and its table is refused, so that it keeps its last good entries
+// THEN after the next Update a table that loaded holds that address.
+func TestAGrownTableThatIsRefusedStandsInForNoOtherList(t *testing.T) {
+	fx := newRefusalBox(t)
+	fx.update(t, manual())
+	fx.feed(t, "First", append(slices.Clone(refusalFeeds["First"]), "93.184.218.1")...)
+	fx.update(t, Request{Trigger: "manual", Scope: "both", Force: "both"}, "First")
+	if got := fx.unblocked(t, "Third"); !slices.Equal(got, []string{"93.184.218.1"}) {
+		t.Fatalf("before: expected the address that moved in no table, actual %q", got)
+	}
+	fx.update(t, Request{Trigger: "apply"}, "First")
+	if got := fx.unblocked(t, "Second", "Third"); len(got) > 0 {
+		t.Errorf("after the next Update no table holds %q", got)
+	}
+}
+
+// GIVEN every table loaded
+// WHEN an apply cannot load the first table again though its set did not change, as after a boot that left it empty
+// THEN the next Update keeps the shared addresses in the other lists: the store's applied generation does not show this failure.
+func TestAnUnchangedTableThatIsRefusedStandsInForNoOtherList(t *testing.T) {
+	fx := newRefusalBox(t)
+	fx.update(t, manual())
+	fx.update(t, Request{Trigger: "manual", Scope: "both", Force: "parse"}, "First")
+	fx.firewall[setOf("First")] = nil
+	fx.update(t, Request{Trigger: "apply"}, "First")
+	if got := fx.unblocked(t, "Second", "Third"); len(got) > 0 {
+		t.Errorf("after the next Update no table holds %q", got)
+	}
+}
+
+// GIVEN every table loaded
+// WHEN an Update publishes a changed first list, its apply is deferred or crashes, so that no table is refused, and the next one runs
+// THEN the other lists get no new generation: a set that waits for its first apply is no failed one.
+func TestADeferredApplyIsNoRefusedTable(t *testing.T) {
+	for name, exit := range map[string]string{"deferred": "75", "crashed": "255"} {
+		t.Run(name, func(t *testing.T) {
+			fx := newRefusalBox(t)
+			fx.update(t, manual())
+			fx.feed(t, "First", append(slices.Clone(refusalFeeds["First"]), "93.184.219.1")...)
+			failApply(t, fx.loopFixture, "", exit)
+			if _, err := fx.run(t, Request{Trigger: "manual", Scope: "both", Force: "both"}); err == nil || errors.Is(err, ErrDeferred) != (exit == "75") {
+				t.Fatalf("run = %v", err)
+			}
+			gens, state := fx.generations(t)
+			if r, err := fx.storeOf().Get(setOf("First"), nil); err != nil || r.Generation != 2 {
+				t.Fatalf("before: First's generation %d (%v), want 2, which no apply loaded", r.Generation, err)
+			}
+			fx.update(t, Request{Trigger: "manual", Scope: "both", Force: "parse"})
+			if g, s := fx.generations(t); !maps.Equal(g, gens) || s != state {
+				t.Errorf("the next Update: generations %v, want %v; state kept %v", g, gens, s == state)
+			}
+		})
+	}
+}
+
+// GIVEN the first table refused
+// WHEN the next apply is deferred, and Updates go on, or the resource store is lost
+// THEN it still stands in for no other list: only an apply that loads it ends its failure.
+func TestARefusalLastsUntilAnApplyLoadsTheTable(t *testing.T) {
+	for name, between := range map[string]func(*testing.T, *refusalBox){
+		"a deferred apply": func(t *testing.T, fx *refusalBox) {
+			failApply(t, fx.loopFixture, "", "75")
+			if _, err := fx.run(t, Request{Trigger: "apply"}); !errors.Is(err, ErrDeferred) {
+				t.Fatalf("run = %v, want ErrDeferred", err)
+			}
+		},
+		"a lost store": func(t *testing.T, fx *refusalBox) {
+			if err := os.RemoveAll(fx.store); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newRefusalBox(t)
+			fx.update(t, manual(), "First")
+			between(t, fx)
+			fx.update(t, Request{Trigger: "apply"}, "First")
+			if got := fx.unblocked(t, "Second", "Third"); len(got) > 0 {
+				t.Errorf("no table holds %q", got)
+			}
+		})
+	}
+}
+
+// GIVEN an Alias Deny group, the IPv6 set of a group whose IPv4 table is refused, and a refused table outside the Deny class
+// WHEN the next Update runs
+// THEN no other set changes: the first stands in for no other list anyway, and a table answers for itself alone.
+func TestARefusedTableChangesNoListThatDoesNotRestOnIt(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, class string
+		id                  string
+	}{
+		{"an Alias Deny group", "Alias_Deny", "deny", "ip-set/First/ipv4"},
+		{"a Permit group", "Permit_Inbound", "permit", "ip-set/First/ipv4"},
+		{"the other family", "Deny_Inbound", "deny", "ip-set/First/ipv6"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newRefusalBox(t)
+			g := fx.settings["feeds/ipv4"]["groups"].([]any)[0].(map[string]any)
+			g["action"], g["listClass"] = tc.action, tc.class
+			touch(t, filepath.Join(fx.src, "Six.txt"), "2606:2800:220:1::1\n")
+			six := group("First", "Deny_Inbound", "deny", "Six")
+			six["updateFrequency"] = "01hour"
+			f := six["feeds"].([]any)[0].(map[string]any)
+			f["format"], f["url"] = "auto", "file://"+filepath.Join(fx.src, "Six.txt")
+			fx.settings["feeds/ipv6"] = map[string]any{"groups": []any{six}}
+			fx.reply(t)
+			fx.update(t, manual())
+			gens, _ := fx.generations(t)
+			alias, ok := apply.Alias(tc.id)
+			if !ok {
+				t.Fatalf("%s has no alias", tc.id)
+			}
+			failApply(t, fx.loopFixture, `{"version":2,"failed":[{"id":"`+tc.id+`","stage":"apply","message":"no"}]}`, "1")
+			if _, err := fx.run(t, Request{Trigger: "apply"}); err == nil {
+				t.Fatal("run = nil, want the apply's failure")
+			}
+			if open := recordOf(t, fx.state).Open; !slices.Contains(open, OpenFailure{"ip", alias, "apply"}) {
+				t.Fatalf("before: open failures %v, want %s's", open, alias)
+			}
+			fx.update(t, Request{Trigger: "apply"})
+			if g, _ := fx.generations(t); !maps.Equal(g, gens) {
+				t.Errorf("generations %v, want %v", g, gens)
+			}
+		})
+	}
+}
