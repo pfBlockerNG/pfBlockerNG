@@ -56,7 +56,7 @@ func TestEndpointIndependentNATIsForASourceWithoutAMapping(t *testing.T) {
 	for _, c := range []struct {
 		proto uint8
 		want  string
-	}{{udp, "endpoint_independent"}, {0, "endpoint_independent"}, {tcp, ""}} {
+	}{{udp, "endpoint_independent"}, {tcp, ""}} { // all protocols: TestEndpointIndependentIsAssumedForUDPAlone
 		l := &Loaded{Rules: map[uint8][]pfnl.Rule{pfnl.NAT: {{Action: pfnl.NAT, Family: inet, Proto: c.proto,
 			RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("203.0.113.1/32")}}, Opts: 0x40}}}}}
 		var got []string

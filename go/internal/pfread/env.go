@@ -39,7 +39,14 @@ func (e Env) Holds(set string, a netip.Addr, in string) fwsim.Holding {
 		a.IsInterfaceLocalMulticast()): // pf_routable takes an address with a scope as routable
 		return fwsim.Holding{Is: fwsim.No}
 	case set == "no-route": // pf_routable without an interface takes any route, a reject or blackhole one too
-		return truth(e.Lookup(a), func(r fwsim.Route) bool { return r.ID == noRoute.ID })
+		switch r := e.Lookup(a); {
+		case r.ID == noRoute.ID:
+			return fwsim.Holding{Is: fwsim.Yes}
+		case r.ID != "" || r.Kind != fwsim.RouteUnknown: // a route, though perhaps one whose interface is not known
+			return fwsim.Holding{Is: fwsim.No}
+		default:
+			return fwsim.Holding{Why: r.Why}
+		}
 	case set == "urpf-failed": // the route back to the source does not leave by the interface the packet came in on
 		if slices.Contains(e.Groups["enc"], in) { // pf_routable skips the check on IPsec's interfaces
 			return fwsim.Holding{Is: fwsim.No}

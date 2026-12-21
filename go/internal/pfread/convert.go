@@ -92,11 +92,17 @@ func (c converter) filters(at fwsim.Point) fwsim.List {
 		if rule.Action == fwsim.Reject && (r.Proto == 0 || r.Proto == protoICMP || r.Proto == protoICMP6) {
 			quiet := rule // pf_return answers ICMP with nothing
 			quiet.Action, quiet.Reset = fwsim.Drop, false
-			if r.Proto != 0 {
-				rule = quiet
-			} else {
+			if r.Proto == 0 {
 				quiet.Match.Proto = []uint8{protoICMP, protoICMP6}
+			}
+			switch {
+			case r.Proto != 0:
+				rule = quiet
+			case rule.Final: // the first that matches decides
 				l.Rules = append(l.Rules, quiet)
+			default: // the last that matches decides
+				l.Rules = append(l.Rules, rule)
+				rule = quiet
 			}
 		}
 		l.Rules = append(l.Rules, rule)
@@ -413,11 +419,17 @@ func (c converter) translation(kind uint8, r *pfnl.Rule, at fwsim.Point) []fwsim
 		return []fwsim.Rule{rule}
 	}
 	rule.Translate, rule.SkipFilter = rw, r.NatPass
+	var first []fwsim.Rule
 	if kind == pfnl.NAT && r.RDR.Opts&poolEndpointIndependent != 0 && (r.Proto == 0 || r.Proto == protoUDP) {
-		rule.Assumes = cmp.Or(rule.Assumes, "endpoint_independent") // that the source has no UDP mapping, which pf would reuse
+		udp := rule // pf reuses a UDP mapping of the source, which the answer assumes it has not
+		udp.Match.Proto, udp.Assumes = []uint8{protoUDP}, cmp.Or(rule.Assumes, "endpoint_independent")
+		if r.Proto == protoUDP {
+			return []fwsim.Rule{udp}
+		}
+		first = []fwsim.Rule{udp}
 	}
 	if rw.Port == (fwsim.Ports{}) || r.Proto != 0 && r.Proto != protoSCTP {
-		return []fwsim.Rule{rule}
+		return append(first, rule)
 	}
 	sctp := rule
 	sctp.Match.Proto = []uint8{protoSCTP}
@@ -427,7 +439,7 @@ func (c converter) translation(kind uint8, r *pfnl.Rule, at fwsim.Point) []fwsim
 	if r.Proto == protoSCTP {
 		return []fwsim.Rule{sctp}
 	}
-	return []fwsim.Rule{sctp, rule}
+	return append(first, sctp, rule)
 }
 
 func (c converter) rewrite(kind uint8, r *pfnl.Rule, at fwsim.Point) (*fwsim.Rewrite, string) {
