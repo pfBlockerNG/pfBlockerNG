@@ -27126,15 +27126,15 @@ function pfb_conditional_get_validator_base($file_dwn) {
 
 // A validator the next change check can send back: an ETag of at most 1 KiB, without control bytes, that names one
 // tag (no `*`, no comma outside its quotes; a longer one exceeds what feed hosts accept in a request header, a control
-// byte is not valid in a header, and `*` or a list can earn a 304 for another copy), or a Last-Modified epoch not
-// later than now.
+// byte is not valid in a header, and `*` or a list can earn a 304 for another copy), or a Last-Modified epoch at most
+// one day later than now (the firewall's clock may run behind the feed host's).
 function pfb_validator_etag_usable(string $etag): bool {
 	return strlen($etag) <= 1024 && !preg_match('/[\x00-\x08\x0A-\x1F\x7F]/', $etag)
 	    && strpbrk(preg_replace('/"[^"]*"/', '', $etag), ',*') === FALSE;
 }
 
 function pfb_validator_lastmod_usable(int $lastmod): bool {
-	return $lastmod > 0 && $lastmod <= time();
+	return $lastmod > 0 && $lastmod <= time() + 86400;
 }
 
 // ADR-42: read the per-feed HTTP validators (ETag + Last-Modified epoch)
@@ -27179,7 +27179,8 @@ function pfb_validator_read($base) {
 // $etag is the ETag response header value (string) or FALSE/'' to skip.
 // $lastmod is the Last-Modified epoch (int > 0) or FALSE to skip.
 // Does nothing when neither value is meaningful — never writes an empty sidecar. A value that is
-// present but not usable (pfb_validator_etag_usable() / pfb_validator_lastmod_usable()) removes the stored one.
+// present but not usable (pfb_validator_etag_usable()) removes the stored one; a date that is not usable
+// (pfb_validator_lastmod_usable()) is not stored and the stored, older date is kept, as it can only earn a 200.
 function pfb_validator_write($base, $etag, $lastmod) {
 	// Strip CR/LF before storing: a malicious server ETag containing CRLF could inject
 	// headers when the value is echoed back in If-None-Match on the next request.
@@ -27191,12 +27192,8 @@ function pfb_validator_write($base, $etag, $lastmod) {
 			unlink_if_exists("{$base}.etag");	// The stored one describes an older copy.
 		}
 	}
-	if (is_int($lastmod) && $lastmod > 0) {
-		if (pfb_validator_lastmod_usable($lastmod)) {
-			@file_put_contents("{$base}.lastmod", (string) $lastmod, LOCK_EX);
-		} else {
-			unlink_if_exists("{$base}.lastmod");
-		}
+	if (is_int($lastmod) && pfb_validator_lastmod_usable($lastmod)) {
+		@file_put_contents("{$base}.lastmod", (string) $lastmod, LOCK_EX);
 	}
 }
 
