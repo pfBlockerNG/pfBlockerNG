@@ -1464,7 +1464,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `cancelled` | download, script, parse | the run was cancelled |
 | `compressed_mime_not_allowed` | download | the compressed body holds no list, but a file of another type |
 | `continent_set_failed` | parse | a GeoIP continent set was not built |
-| `converter_script_needed` | parse | the download is a web page, or JSON or XML that Core has no reader for, and no pre-script takes the list out of it; the last list stays |
+| `converter_script_needed` | parse | the download is a web page, or JSON or XML that Core has no reader for, and no pre-script takes the list out of it; the last list stays; params: `kind`, what the download is: `html`, `xml` or `json` |
 | `country_conversion_failed` | parse | the country lists were not made from the GeoIP download |
 | `country_data_missing` | parse | GeoIP continents are selected, and there are no converted country lists to build them from |
 | `country_lookup_failed` | dedup | the GeoIP database cannot be opened: the reputation checks run without countries |

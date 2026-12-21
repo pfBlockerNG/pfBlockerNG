@@ -1,6 +1,7 @@
 package update
 
 import (
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,4 +49,25 @@ func TestTheConverterScriptSettingTakesEffectAtTheNextUpdate(t *testing.T) {
 	require(false)
 	update(4000)
 	wantOpen(t, fx, "turned off again")
+}
+
+// GIVEN feeds that were published
+// WHEN a server answers with a document that needs a script THEN the open failure says which kind it is by a code of its own,
+// which a reader in another language needs, beside its English text.
+func TestTheConverterScriptFailureSaysWhatTheDownloadIs(t *testing.T) {
+	fx := newLoopFixture(t)
+	must(t, fx, manual(), 500, false)
+	for i, tc := range []struct{ kind, words, text string }{
+		{"html", "a web page", "<html>\n<body>\n93.184.218.1\n</body>\n</html>\n"},
+		{"xml", "an XML document", "<?xml version=\"1.0\"?>\n<list>\n93.184.218.1\n</list>\n"},
+		{"json", "a JSON document", "{\"prefixes\": [\n\"93.184.218.1\"\n]}\n"},
+	} {
+		touch(t, filepath.Join(fx.src, "A.txt"), tc.text)
+		must(t, fx, Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, int64(1000*(i+1)), false)
+		failures, err := ReadFailures(fx.state)
+		if err != nil || len(failures) != 1 || failures[0].Code != "converter_script_needed" ||
+			!maps.Equal(failures[0].Params, map[string]any{"kind": tc.kind}) || !strings.Contains(failures[0].Message, "is "+tc.words+",") {
+			t.Errorf("%s: the failures = %+v, %v: want one with the param kind and the text %q", tc.kind, failures, err, tc.words)
+		}
+	}
 }

@@ -113,6 +113,8 @@ type Result struct {
 	Detail string `json:"detail,omitempty"`
 	// UnreadLines are the lines that Core could not read of a list refused as no_usable_entry; SchemeSkipped says how many strict parsing skipped.
 	UnreadLines int `json:"unreadLines,omitempty"`
+	// NotPlainText is what feedparse.NotPlainText names a download refused as converter_script_needed.
+	NotPlainText string `json:"notPlainText,omitempty"`
 }
 
 // Stage runs feeds one at a time: a feed has one run folder, and the scripts assume no concurrent run on the same feed
@@ -634,8 +636,10 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 	// Before the reuse below, so that the setting takes effect on a stored download too. A custom list is no download: its text is the
 	// administrator's own.
 	if s.Config.ConverterScripts && pre == "" && !f.Custom {
-		if what := feedparse.NotPlainText(norm.Path); what != "" {
+		if kind := feedparse.NotPlainText(norm.Path); kind != "" {
+			what := map[string]string{"html": "a web page", "xml": "an XML document", "json": "a JSON document"}[kind]
 			refused := failedFeed(f.ID, "parse", "converter_script_needed")
+			refused.NotPlainText = kind
 			refused.Detail = "the download is " + what + ", not a list in plain text: it needs a script that takes the list out of it, selected as the " +
 				"Pre-process Script of its group; the feed's last list, if any, stays"
 			s.sinks().Line(true, "\n[ %s ] %s\n", f.Name, refused.Detail)

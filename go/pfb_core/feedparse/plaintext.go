@@ -29,7 +29,7 @@ var htmlOpenings = map[string]bool{
 	"h6": true, "p": true, "ul": true, "a": true, "span": true,
 }
 
-// NotPlainText names what the feed at path is when Core has no reader for it: "a web page", "an XML document" or "a JSON document"
+// NotPlainText names what the feed at path is when Core has no reader for it: "html" for a web page, "xml" or "json"
 // (issue #5136). It is "" for text in lines, and for anything in doubt: a wrong name would cost a good list its updates.
 func NotPlainText(path string) string {
 	f, err := os.Open(path)
@@ -50,7 +50,7 @@ func NotPlainText(path string) string {
 		return markup(text, f)
 	case '{', '[':
 		if _, err := f.Seek(int64(len(head)-len(text)), io.SeekStart); err == nil && jsonDocument(f) {
-			return "a JSON document"
+			return "json"
 		}
 	}
 	return ""
@@ -65,18 +65,18 @@ func markup(text []byte, f *os.File) string {
 	}
 	if m := doctypeRE.FindSubmatch(text); m != nil {
 		if strings.EqualFold(string(m[1]), "html") {
-			return "a web page"
+			return "html"
 		}
-		return "an XML document"
+		return "xml"
 	}
 	m := openingTagRE.FindSubmatch(text)
 	switch {
 	case m == nil:
 		return ""
 	case htmlOpenings[strings.ToLower(string(m[1]))]:
-		return "a web page"
+		return "html"
 	case declared || !strings.EqualFold(string(m[1]), "pre") && endsWith(f, "</"+string(m[1])+">"):
-		return "an XML document"
+		return "xml"
 	}
 	return ""
 }

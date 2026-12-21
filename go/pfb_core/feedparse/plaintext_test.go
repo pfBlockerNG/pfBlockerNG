@@ -11,7 +11,7 @@ import (
 // THEN only a web page, and JSON or XML that no parser reads, is named; a list is text whatever it mentions.
 func TestNotPlainText(t *testing.T) {
 	t.Parallel()
-	const page, xml, jsonDoc = "a web page", "an XML document", "a JSON document"
+	const page, xml, jsonDoc = "html", "xml", "json"
 	long := strings.Repeat("198.51.100.7\n", markupHead/8)
 	for _, tc := range []struct{ name, text, want string }{
 		{"a page", "<html>\n<body>198.51.100.7</body>\n</html>\n", page},
