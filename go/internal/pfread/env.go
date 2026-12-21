@@ -1,6 +1,7 @@
 package pfread
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"net/netip"
@@ -90,7 +91,7 @@ func (e Env) Route(p fwsim.Packet) fwsim.Route {
 	for _, pol := range e.IPsec { // the first policy that holds the packet decides
 		if in(pol.Src, p.Src.Addr) && in(pol.Dst, p.Dst.Addr) {
 			if pol.Through {
-				return fwsim.Route{Why: "ipsec"}
+				return fwsim.Route{Why: cmp.Or(pol.Why, "ipsec")}
 			}
 			break
 		}
@@ -136,21 +137,40 @@ func groupsOf(ifconfig string) map[string][]string {
 type Policy struct {
 	Src, Dst netip.Prefix
 	Through  bool
+	Why      string // the route's code when it holds; "": ipsec
 }
 
-// policiesOf is the outbound policies that setkey -DP lists, in its order.
+// unreadPolicies stands for policies that setkey could not list: any packet may be IPsec's.
+var unreadPolicies = Policy{Through: true, Why: "ipsec_unread"}
+
+// policiesOf is the outbound policies that setkey -DP lists, in its order, without those of route-based tunnels (scope=ifnet), which
+// hold only what the routing table sends into their interface. A bypass that names a protocol or a port, or that cannot be read, may
+// not hold the packet while a later policy does, so it counts as one that IPsec takes.
 func policiesOf(setkey string) (out []Policy) {
 	lines := strings.Split(setkey, "\n")
 	for i, line := range lines {
 		f := strings.Fields(line)
-		if strings.HasPrefix(line, "\t") || len(f) < 2 || i+1 == len(lines) {
+		if strings.HasPrefix(line, "\t") || len(f) < 3 || i+1 == len(lines) {
 			continue
 		}
 		dir := strings.Fields(lines[i+1])
 		if len(dir) < 2 || dir[0] != "out" {
 			continue
 		}
-		out = append(out, Policy{Src: prefixOf(f[0]), Dst: prefixOf(f[1]), Through: dir[len(dir)-1] != "none"})
+		var scoped bool
+		for _, l := range lines[i+1:] {
+			if !strings.HasPrefix(l, "\t") {
+				break
+			}
+			scoped = scoped || strings.Contains(l, "scope=ifnet")
+		}
+		if scoped {
+			continue
+		}
+		pol := Policy{Src: prefixOf(f[0]), Dst: prefixOf(f[1]), Through: dir[len(dir)-1] != "none"}
+		whole := pol.Src.IsValid() && pol.Dst.IsValid() && f[2] == "any" && strings.HasSuffix(f[0], "[any]") && strings.HasSuffix(f[1], "[any]")
+		pol.Through = pol.Through || !whole
+		out = append(out, pol)
 	}
 	return out
 }

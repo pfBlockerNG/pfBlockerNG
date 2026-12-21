@@ -1840,7 +1840,7 @@ answer a `fwsim.Result` (`go/fwsim/model.go`), with Go's field names. Like Core'
 POST. A body that is not one packet, or a packet the simulator refuses, is `invalid_argument`; pf or the interfaces that cannot be
 read is `unavailable`, and a ruleset that the reader made and the simulator refuses is `internal`. A route that the routing table
 cannot give is a routing step with the code `route_socket`, in the answer, and one that an outbound IPsec policy (`setkey -DP`) takes
-has the code `ipsec`. A rule that tests a tag no loaded rule sets, such as Captive Portal's, which pf's ether rules set, has the code
+has the code `ipsec` (`ipsec_unread` when the policies cannot be listed). A rule that tests a tag no loaded rule sets, such as Captive Portal's, which pf's ether rules set, has the code
 `tag`, and a port forward to the loopback, as pfSense's reflection through a proxy, `proxy`. Nothing is sent and nothing changes.
 
 ### FirewallEvents
