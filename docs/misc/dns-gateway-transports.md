@@ -135,12 +135,12 @@ Core always adds `127.0.0.1` and `::1` to the
 DoT, DoH and DoQ listen lists, next to the interfaces' addresses, so a local HAProxy has a stable backend; the DoT,
 DoH and DoQ ports are their own, so nothing collides with the plain DNS listeners there.
 
-## Fairness: what one address may hold
+## One address and the caps
 
 The caps in the table are global, and one client address may hold the whole of each (#5245). No budget has a share per
 address: many devices behind one NAT address, a DoH front end, or one busy host would reach a share while the gateway
 still had room, and a client that rotates its source address (many /128s of one /64, spoofed UDP sources) gets a share
-for each address anyway, so a share bounds nothing the global cap does not. CoreDNS has no share per address either.
+for each address anyway, so a share bounds nothing the global cap does not.
 
 What bounds one client is the limit per connection (32 queries in flight on a TCP or DoT connection, 32 streams on a DoH
 or DoQ connection) and the global caps. Over a cap, a UDP query is dropped and a new connection is refused (TCP, DoT and
@@ -148,9 +148,10 @@ DoH: closed at accept; DoQ: `CONNECTION_REFUSED` before the handshake); a query 
 "Waiting for a slot"). Nothing already accepted is ever evicted to make room: a newcomer is refused, queries that were
 accepted are answered.
 
-Known limit: one address can hold all 128 connections of a transport, idle ones included, and other clients' new
-connections to it are then refused until those close or idle out (30 s on TCP and DoT, 30 s on DoH; DoQ
-`max(30 s, 2*timeout+grace)`). A flood of UDP queries holds the 512 for at most their time limit.
+Known limit: one address can hold a whole cap for as long as it keeps it in use: all 128 connections of a transport, or
+all 512 UDP queries in flight. Other clients' new connections to that transport are then refused, or their UDP queries
+dropped, until it lets go. Connections it leaves idle close on their own (30 s on TCP, DoT and DoH; DoQ
+`max(30 s, 2*timeout+grace)`), but one that sends a query now and then is kept.
 
 ## Waiting for a slot
 

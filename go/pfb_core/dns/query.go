@@ -116,9 +116,6 @@ func (c *connLimit) release() {
 	}
 }
 
-// addrKey is the address as the ACL and the decider see it: IPv4-mapped IPv6 is IPv4, a zone is not part of who it is.
-func addrKey(a netip.Addr) netip.Addr { return a.Unmap().WithZone("") }
-
 // gateway is the serving state shared by every listener: who may ask, who decides, where Unbound is.
 type gateway struct {
 	acl               *ACL
@@ -301,7 +298,7 @@ func (g *gateway) resolve(ctx context.Context, client, listener netip.Addr, tran
 			label = (*table)[listener]
 		}
 	}
-	answer := g.decideSafely(wire, addrKey(client).String(), func(w []byte) []byte { return fwd(ctx, w) }, transportNames[transport], local, label)
+	answer := g.decideSafely(wire, client.Unmap().WithZone("").String(), func(w []byte) []byte { return fwd(ctx, w) }, transportNames[transport], local, label)
 	if answer == nil { // a DROP stays no reply, however late
 		return nil
 	}
