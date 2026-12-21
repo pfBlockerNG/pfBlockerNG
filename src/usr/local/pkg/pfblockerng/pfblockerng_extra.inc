@@ -6746,7 +6746,8 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 			|| (int) $cursors[$f['id']]['entries'] === 0 || pfb_pfctl_table_empty($alias);
 		$done = pfb_apply_alias_delta_files($pfb['pfctl'], $alias, str_ends_with($alias, '_v6') ? 'ipv6' : 'ipv4', "{$pfb['aliasdir']}/{$alias}.txt",
 			(string) ($f['add'] ?? ''), (int) ($f['addEntries'] ?? 0), (string) ($f['remove'] ?? ''), (int) ($f['removeEntries'] ?? 0),
-			(int) ($f['entries'] ?? 0), (int) ($cursors[$f['id']]['entries'] ?? 0), $mode, $batch, $force, $work);
+			(int) ($f['entries'] ?? 0), (int) ($cursors[$f['id']]['entries'] ?? 0), $mode, $batch, $force, $work,
+			($f['metadata']['listClass'] ?? '') === 'deny');
 		if (!$done['ok']) {
 			$refused[$alias] = TRUE;
 		}

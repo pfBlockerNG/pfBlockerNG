@@ -488,27 +488,25 @@ SH
 	// Failure is reported, never only logged
 	// ---------------------------------------------------------------------------------------------------------------
 
-	/** @return array<string, array{0: list<int>, 1: bool}> the calls that fail, of three add batches (calls 1 to 3) and one delete (call 4), and whether the delete is sent */
+	/** @return array<string, array{0: list<int>}> the calls that fail: three add batches (calls 1 to 3), then one delete (call 4) */
 	public static function failingCalls(): array
 	{
 		return [
-			'the first add batch' => [[1], FALSE],
-			'a middle add batch'  => [[2], FALSE],
-			'the last add batch'  => [[3], FALSE],
-			'every add batch'     => [[1, 2, 3], FALSE],
-			'the delete batch'    => [[4], TRUE],
+			'the first batch'  => [[1]],
+			'a middle batch'   => [[2]],
+			'the last batch'   => [[4]],
+			'every batch'      => [[1, 2, 3, 4]],
 		];
 	}
 
 	/**
-	 * A failed pfctl call fails the result, and the caller, told of it, keeps its cursor so the table is later replaced from its
-	 * mirror. The remaining add batches are still sent. The deletes are not once an add batch failed: an added network may cover what
-	 * they remove (issue #5132), so the table keeps its old entries and no address of either set is left out.
+	 * A failed pfctl call fails the result, and every remaining batch is still sent: the table ends as close to the desired
+	 * set as pf allows, and the caller, told of the failure, keeps its cursor so the table is later replaced from its mirror.
 	 *
 	 * @param list<int> $failing
 	 */
 	#[DataProvider('failingCalls')]
-	public function testAFailedPfctlCallFailsTheResultAndNothingIsDeletedAfterAFailedAdd(array $failing, bool $deletes): void
+	public function testAFailedPfctlCallFailsTheResultAndTheRemainingBatchesAreStillSent(array $failing): void
 	{
 		$add = self::addresses(129, 1);
 		$remove = self::addresses(1, 2);
@@ -516,13 +514,76 @@ SH
 		unlink("{$this->dir}/log");
 
 		file_put_contents("{$this->dir}/fail", implode("\n", $failing) . "\n");
-		$offset = self::logOffset();
 		$result = $this->apply($add, $remove, 10000, 10000, 'delta');
 
 		$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $result);
+		$this->assertSame([['add', 64], ['add', 64], ['add', 1], ['delete', 1]], $this->shape(), 'every batch is sent after a failure');
+	}
+
+	/** @return array<string, array{list<int>, bool}> the calls that fail, of three add batches (calls 1 to 3) and one delete (call 4), and whether the delete is sent */
+	public static function failingCallsOfADenyTable(): array
+	{
+		return [
+			'the first add batch' => [[1], FALSE],
+			'a middle add batch'  => [[2], FALSE],
+			'the last add batch'  => [[3], FALSE],
+			'the delete batch'    => [[4], TRUE],
+		];
+	}
+
+	/**
+	 * Scenario (issue #5132): an added network of a Deny table may cover what the deletes remove. Given $keep_old, when an add batch
+	 * fails, then the other adds are sent and no delete is: every address blocked before stays blocked. One log line says so.
+	 *
+	 * @param list<int> $failing
+	 */
+	#[DataProvider('failingCallsOfADenyTable')]
+	public function testADenyTableKeepsItsOldEntriesAfterAFailedAdd(array $failing, bool $deletes): void
+	{
+		file_put_contents("{$this->dir}/fail", implode("\n", $failing) . "\n");
+		$offset = self::logOffset();
+
+		$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $this->applyDeny($this->batchdir));
+
 		$this->assertSame([['add', 64], ['add', 64], ['add', 1], ...($deletes ? [['delete', 1]] : [])], $this->shape());
 		$says = array_filter(self::loggedSince($offset), static fn (string $l): bool => str_contains($l, 'its old entries stay'));
 		$this->assertCount($deletes ? 0 : 1, $says, 'the log says that nothing was removed');
+	}
+
+	/** GIVEN an open entry whose replace fails WHEN an add of the delta after it fails too THEN nothing is deleted; when every add succeeds, the delete is sent. */
+	public function testADenyTableWhoseForcedReplaceFailsDeletesOnlyAfterEveryAdd(): void
+	{
+		foreach (["1\n" => [['delete', 1]], "1\n3\n" => []] as $failing => $last) {
+			@unlink("{$this->dir}/log");
+			pfb_sync_status_open('ip', self::TABLE, 'apply', 'an earlier run failed', $this->dir);
+			file_put_contents("{$this->dir}/fail", $failing);
+			$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $this->applyDeny($this->batchdir));
+			$this->assertSame([['replace', 1], ['add', 64], ['add', 64], ['add', 1], ...$last], $this->shape());
+		}
+	}
+
+	/** WHEN the batch file of a Deny table's add cannot be written THEN nothing is deleted either. */
+	public function testADenyTableKeepsItsOldEntriesAfterASkippedAdd(): void
+	{
+		$batchdir = $this->batchdir;
+		$source = static function () use ($batchdir): Generator {
+			rename($batchdir, "{$batchdir}.away");
+			yield from self::addresses(64, 1);
+			rename("{$batchdir}.away", $batchdir);	// resumed after the first batch was pushed
+			yield '10.1.1.0';
+		};
+		$result = pfb_apply_alias_delta_members($this->pfctl(), self::TABLE, $this->members('mirror', ['10.255.0.1']),
+			static fn (): array => [$source(), ['10.2.0.1']], 65, 1, 100000, 100000, 'delta', 64, FALSE, $this->batchdir, TRUE);
+		$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $result);
+		$this->assertSame([['add', 1]], $this->shape());
+	}
+
+	/** A delta of 129 adds and one delete, as the Outpost applies it to a Deny table. @return array{delta: bool, ok: bool} */
+	private function applyDeny(string $tmpdir): array
+	{
+		return pfb_apply_alias_delta_files($this->pfctl(), self::TABLE, 'ipv4', $this->members('mirror', ['10.255.0.1']),
+			$this->members('add', self::addresses(129, 1)), 129, $this->members('remove', ['10.2.0.1']), 1, 10000, 10000, 'delta', 64, FALSE,
+			$tmpdir, TRUE);
 	}
 
 	public function testAFailedReplaceFailsTheResult(): void
@@ -1037,9 +1098,10 @@ SH
 	{
 		$rows = [];
 		foreach (['files', 'arrays'] as $path) {
-			$rows["{$path}: the first of three add batches fails"] = [$path, 129, 1, [1], [['add', 64], ['add', 64], ['add', 1]], 'add'];
-			$rows["{$path}: a middle add batch fails"] = [$path, 129, 1, [2], [['add', 64], ['add', 64], ['add', 1]], 'add'];
-			$rows["{$path}: a delete batch fails, the last one succeeds"] = [$path, 129, 65, [4],
+			$rows["{$path}: the add batch fails, the delete batch succeeds"] = [$path, 1, 1, [1], [['add', 1], ['delete', 1]], 'add'];
+			$rows["{$path}: the first of three add batches fails"] = [$path, 129, 1, [1], [['add', 64], ['add', 64], ['add', 1], ['delete', 1]], 'add'];
+			$rows["{$path}: a middle batch fails"] = [$path, 129, 1, [2], [['add', 64], ['add', 64], ['add', 1], ['delete', 1]], 'add'];
+			$rows["{$path}: an add and a delete batch fail, the last delete succeeds"] = [$path, 129, 65, [1, 4],
 				[['add', 64], ['add', 64], ['add', 1], ['delete', 64], ['delete', 1]], 'delete'];
 		}
 		return $rows;
@@ -1048,7 +1110,7 @@ SH
 	/**
 	 * Scenario: a delta goes out in several batches and one fails. Given no open entry, when a later batch of the same run
 	 * succeeds, then the entry the failed batch opened is still open when the run returns, holding the last failure's message:
-	 * the kernel table is behind its mirror, so the tick's retry must find it.
+	 * the kernel table is behind its mirror, so the tick's retry must find it. Every batch is still sent.
 	 *
 	 * @param list<int> $failing
 	 * @param list<array{0: string, 1: int}> $shape
@@ -1065,7 +1127,7 @@ SH
 		$result = $this->applyOn($path, $add, $remove);
 
 		$this->assertResultOn($path, TRUE, FALSE, $result);
-		$this->assertSame($shape, $this->shape());
+		$this->assertSame($shape, $this->shape(), 'every batch is sent after a failure');
 		$this->assertSame([self::failedCallEntry($last_failed)], $this->openEntries(), 'the failed batch keeps the entry open');
 	}
 
@@ -1089,10 +1151,10 @@ SH
 		$this->assertSame([], $this->openEntries(), 'before: no entry is open');
 
 		$result = pfb_apply_alias_delta_members($this->pfctl(), self::TABLE, $this->members('mirror', ['10.255.0.1']),
-			static fn (): array => [$source(), ['10.2.0.1']], 65, 1, 100000, 100000, 'delta', 64, FALSE, $this->batchdir);
+			static fn (): array => [$source(), []], 65, 0, 100000, 100000, 'delta', 64, FALSE, $this->batchdir);
 
 		$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $result);
-		$this->assertSame([['add', 1]], $this->shape(), 'the skipped batch is not sent, the next one is, and nothing is deleted');
+		$this->assertSame([['add', 1]], $this->shape(), 'the skipped batch is not sent, the next one is');
 		$this->assertStringContainsString('batch file', $this->theEntry()['message']);
 	}
 
@@ -1181,7 +1243,7 @@ SH
 
 	/**
 	 * @return array<string, array{string, list<int>, string}> the path, the calls that fail (call 1 is the replace), and the verb
-	 *   whose failure the entry names at the end: 'add' too when no delete may follow
+	 *   whose failure the entry names at the end
 	 */
 	public static function failedReplacesOfARunThatFoundTheEntryOpen(): array
 	{
@@ -1213,8 +1275,8 @@ SH
 		$result = $this->applyOn($path, self::addresses(129, 1), self::addresses(1, 2));
 
 		$this->assertResultOn($path, TRUE, FALSE, $result);
-		$this->assertSame([['replace', 1], ['add', 64], ['add', 64], ['add', 1], ...($last_failed === 'add' ? [] : [['delete', 1]])],
-			$this->shape(), 'the replace, then the delta, which removes nothing when an add failed');
+		$this->assertSame([['replace', 1], ['add', 64], ['add', 64], ['add', 1], ['delete', 1]], $this->shape(),
+			'the replace, then every batch of the delta');
 		$this->assertSame([self::failedCallEntry($last_failed)], $this->openEntries(), 'the entry stays open');
 		$says = array_filter(self::loggedSince($offset), static fn (string $l): bool => str_contains($l, 'the replace failed, so'));
 		$this->assertCount(1, $says, 'one line says the delta goes out: ' . implode(' | ', self::loggedSince($offset)));
@@ -1365,12 +1427,12 @@ SH
 		file_put_contents("{$this->dir}/fail", "2\n4\n");
 		$this->openTheEntryAtCall(3, 'the second call failed');
 
-		$result = $this->applyOn($path, self::addresses(193, 1), self::addresses(65, 2));
+		$result = $this->applyOn($path, self::addresses(129, 1), self::addresses(65, 2));
 
 		$this->assertResultOn($path, TRUE, FALSE, $result);
-		$this->assertSame([['add', 64], ['add', 64], ['add', 64], ['add', 1]], $this->shape());
+		$this->assertSame([['add', 64], ['add', 64], ['add', 1], ['delete', 64], ['delete', 1]], $this->shape());
 		$entry = $this->theEntry();
-		$this->assertSame(self::failedCallEntry('add')['message'], $entry['message'], 'the last failure\'s message');
+		$this->assertSame(self::failedCallEntry('delete')['message'], $entry['message'], 'the last failure\'s message');
 		$this->assertSame(1000, $entry['first_seen'], 'first seen once: no batch closed the entry between the failures');
 		$this->assertGreaterThan(1000, $entry['last_seen']);
 	}
@@ -1586,22 +1648,22 @@ SH
 		$this->assertSame([self::failedCallEntry('delete')], $this->openEntries(), 'the wrong count came first, the pfctl failure is named');
 	}
 
-	/** Scenario: the same, the other way round: the first delete batch fails, then the remove file, rewritten as call 1 arrives, ends short. */
+	/** Scenario: the same, the other way round: the add batch fails, then the remove file, rewritten as call 1 arrives, ends short. */
 	public function testAFailedBatchBeforeAWrongCountLeavesTheEntryNamingThePfctlFailure(): void
 	{
 		$members = self::addresses(2000, 2);
 		$remove = $this->members('remove', $members);
 		file_put_contents("{$this->dir}/rewrite", implode("\n", array_slice($members, 0, 1000)) . "\n");
 		file_put_contents("{$this->dir}/rewrite.to", $remove);
-		file_put_contents("{$this->dir}/fail", "2\n");
+		file_put_contents("{$this->dir}/fail", "1\n");
 		$offset = self::logOffset();
 
 		$result = pfb_apply_alias_delta_files($this->pfctl(), self::TABLE, 'ipv4', $this->members('mirror', ['10.255.0.1']),
 			$this->members('add', ['10.1.0.1']), 1, $remove, 2000, 100000, 100000, 'delta', 64, FALSE, $this->batchdir);
 
 		$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $result);
-		$this->assertSame(['delete', 64], $this->shape()[1]);
-		$this->assertSame([self::failedCallEntry('delete')], $this->openEntries(), 'the pfctl failure came first and is still named');
+		$this->assertSame(['add', 1], $this->shape()[0]);
+		$this->assertSame([self::failedCallEntry('add')], $this->openEntries(), 'the pfctl failure came first and is still named');
 		$count = array_filter(self::loggedSince($offset), static fn (string $l): bool => str_ends_with($l, ' Updating [ ' . self::TABLE
 			. ' ]: delete read 1000 members, not 2000'));
 		$this->assertCount(1, $count, 'the wrong count is still logged: ' . implode(' | ', self::loggedSince($offset)));

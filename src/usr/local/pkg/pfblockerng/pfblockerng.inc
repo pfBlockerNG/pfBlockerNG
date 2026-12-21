@@ -13107,9 +13107,9 @@ function pfb_apply_alias_delta(
  * cannot be opened, holds a line that is not a member of the family (an empty line and a CRLF line included), holds a
  * line longer than an IP set member, or holds another number of lines than its count sends nothing. Then the adds and the
  * deletes go to pfctl in batches of $batch_size (clamped to [64, 4096]), each in a batch file of mode 0600 that pfctl reads
- * with -f, so a member is never an argument. After a failed or skipped add batch the remaining adds still go out and no delete
- * does: an added network may cover what the deletes remove (issue #5132), so the table keeps its old entries until a replace
- * succeeds. A failed delete batch leaves the remaining ones sent. The second pass, which feeds
+ * with -f, so a member is never an argument; a failed batch leaves the remaining ones sent. With $keep_old, for a table that
+ * blocks, no delete is sent after a failed or skipped add: an added network may cover what the deletes remove (issue #5132), so
+ * the table keeps its old entries until a replace succeeds. Another table may permit, and must lose them. The second pass, which feeds
  * pfctl, checks each line again and the count at the end, against a file that changes between the two passes: on a bad line
  * the sending stops, on a wrong count it ends; the batches already sent stay applied and ok is FALSE. A delta never closes the
  * ip/<table>/apply ledger entry, only a replace does. A failed or skipped batch opens it, naming that failure. A run that
@@ -13127,6 +13127,7 @@ function pfb_apply_alias_delta(
  * @param int    $entries          the members of the table after the change
  * @param int    $previous_entries the members of the table before it
  * @param string $tmpdir where each batch file is written; '' for the system's temporary directory
+ * @param bool   $keep_old no deletes after an add that failed
  * @return array{delta: bool, ok: bool} delta TRUE on the delta path (refused files included, and a delta that follows a failed
  *   replace the open entry forced), FALSE on a replace, for a refused negative count and for a refused family (which also
  *   makes no call, on a replace too); ok FALSE when anything was refused, a batch file could not be written or any pfctl
@@ -13134,7 +13135,7 @@ function pfb_apply_alias_delta(
  */
 function pfb_apply_alias_delta_files(string $pfctl_bin, string $table, string $family, string $table_file, string $add_file,
     int $add_entries, string $remove_file, int $remove_entries, int $entries, int $previous_entries, string $mode, int $batch_size,
-    bool $force_replace = FALSE, string $tmpdir = ''): array {
+    bool $force_replace = FALSE, string $tmpdir = '', bool $keep_old = FALSE): array {
 	if ($family !== 'ipv4' && $family !== 'ipv6') {
 		pfb_logger(" Updating [ {$table} ]: refused, the family is neither ipv4 nor ipv6\n", 1);
 		return ['delta' => FALSE, 'ok' => FALSE];
@@ -13191,7 +13192,7 @@ function pfb_apply_alias_delta_files(string $pfctl_bin, string $table, string $f
 		return [$lines(...$sides[0]), $lines(...$sides[1])];
 	};
 	return pfb_apply_alias_delta_members($pfctl_bin, $table, $table_file, $members, $add_entries, $remove_entries, $entries,
-	    $previous_entries, $mode, $batch_size, $force_replace, $tmpdir);
+	    $previous_entries, $mode, $batch_size, $force_replace, $tmpdir, $keep_old);
 }
 
 /**
@@ -13205,7 +13206,7 @@ function pfb_apply_alias_delta_files(string $pfctl_bin, string $table, string $f
  */
 function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string $table_file, callable $members, int $add_entries,
     int $remove_entries, int $entries, int $previous_entries, string $mode, int $batch_size, bool $force_replace,
-    string $tmpdir): array {
+    string $tmpdir, bool $keep_old = FALSE): array {
 	global $pfb;
 	$batch_size = pfb_alias_delta_batch_clamp($batch_size);
 	$churn      = $add_entries + $remove_entries;
@@ -13341,7 +13342,7 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 				$reason = "Updating [ {$table} ]: {$op} read {$read} members, not {$count}";
 				pfb_logger(" {$reason}\n", 1);
 			}
-			if ($op === 'add' && !$sent) {
+			if ($keep_old && $op === 'add' && !$sent) {
 				if ($remove_entries > 0) {
 					pfb_logger(" Updating [ {$table} ]: an add failed, so nothing is removed and its old entries stay\n", 1);
 				}

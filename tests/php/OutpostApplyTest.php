@@ -118,10 +118,11 @@ final class OutpostApplyTest extends TestCase
 			'metadata' => ['action' => 'deny']]);
 	}
 
-	private static function delta(string $id, string $generation, string $from, array $add, array $remove, array $result): array
+	private static function delta(string $id, string $generation, string $from, array $add, array $remove, array $result, string $class = 'deny'): array
 	{
 		return self::items($id, ['kind' => 'delta', 'generation' => $generation, 'from' => $from, 'addEntries' => count($add),
-			'removeEntries' => count($remove), 'digest' => self::digest($result), 'entries' => count($result), 'metadata' => ['action' => 'deny']]);
+			'removeEntries' => count($remove), 'digest' => self::digest($result), 'entries' => count($result),
+			'metadata' => ['action' => 'deny', 'listClass' => $class]]);
 	}
 
 	private static function unchanged(string $id, string $generation): array
@@ -1034,6 +1035,25 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([self::ABUSE => '2', self::BETA => '1'], self::generations($r));
 		$this->assertSame([self::ABUSE => '2'], $r['resultLines'][0]['applied']);
 		$this->assertSame([[self::BETA, 'apply']], self::failedPairs($r));
+	}
+
+	/** @return array<string, array{string, list<string>}> the class of the table's lists, and what goes to pfctl when the add fails */
+	public static function failedAdds(): array
+	{
+		return ['a Deny table keeps its old entries' => ['deny', ['add']], 'a Permit table loses them' => ['permit', ['add', 'delete']]];
+	}
+
+	/** Issue #5132: WHEN the add of a delta fails THEN an entry that is to go stays in a table that blocks, and in no other. */
+	#[DataProvider('failedAdds')]
+	public function testAFailedAddKeepsTheOldEntriesOfADenyTableOnly(string $class, array $verbs): void
+	{
+		$r = $this->applyOnce(self::at([self::ABUSE => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Abuse_v4.add'], 'apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)]),
+			'core'    => [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW, $class), self::text(['203.0.113.9']),
+				self::text(['192.0.2.2'])]]]);
+
+		$this->assertSame(array_map(static fn (string $v): string => "pfB_Abuse_v4 {$v}", $verbs), self::verbs($r));
+		$this->assertSame([[self::ABUSE, 'apply']], self::failedPairs($r));
 	}
 
 	/**
