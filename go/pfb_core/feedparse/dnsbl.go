@@ -184,6 +184,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	}
 
 	if isSkippableControlLine(line) {
+		out.Unread = strings.HasPrefix(line, `["`) || strings.HasPrefix(line, "[{") // JSON on one line, not a section's header
 		return out
 	}
 	line = strBefore(line, " #")
@@ -229,6 +230,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	if u, ok := ipv4Unpad(line); ok {
 		line = u
 	}
+	number := !strings.ContainsAny(line, ".:") // a year or an HTTP status decodes as an address, and is none to go by
 	if ip, numeric, valid := ipv4NumericHost(line); numeric && (!valid || ip != line) {
 		if !valid {
 			p.fail(&out, line)
@@ -243,7 +245,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 		if p.cfg.DNSBLIP {
 			p.collectFeedIP(host, line, &out)
 		}
-		out.Address = true
+		out.Address, out.Unread = !number, number
 		return out
 	}
 

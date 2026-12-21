@@ -139,6 +139,12 @@ func TestADownloadWithContentAndNoUsableEntryFails(t *testing.T) {
 		{name: "a script of other letters", text: "サービス停止中\n"},
 		{name: "words in an unknown encoding", pre: "printf '\\304\\372\\272\\303\\n' > \"$1\"\n", text: webPage},
 		{name: "a line over the limit", text: strings.Repeat("nothing ", 1<<18) + "\n"},
+		{name: "a page of tags that sends the browser on", text: "<html>\n<head>\n<meta http-equiv=\"refresh\" content=\"0; url=/login\">\n</head>\n</html>\n"},
+		{name: "a page with a year", text: "<html>\n<body>\n<span>© 2026 Example</span>\n</body>\n</html>\n"},
+		{name: "an error with its number", text: "Error 404\n"},
+		{name: "an XML list of one message", text: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<threatlist>\n<status>ERROR - LIST NO LONGER MAINTAINED</status>\n</threatlist>\n"},
+		{name: "an API's error on one line", text: "[{\"error\":\"rate limited\"}]\n"},
+		{name: "an API's message on one line", text: "[\"Service unavailable\"]\n"},
 		{name: "a web page its script leaves as it is", pre: "exit 0\n", text: webPage},
 	}
 	var all []entryCase
@@ -161,6 +167,10 @@ func TestADownloadWithContentAndNoUsableEntryFails(t *testing.T) {
 		entryCase{name: "a word the failure log skips", kind: "dnsbl", mode: feedparse.ParseLenient, text: "status : down\n"},
 		entryCase{name: "a zero", kind: "dnsbl", text: "0\n"},
 		entryCase{name: "a post-script that fails and takes the way back", kind: "ipv4", post: ": > \"$1\"\nrm -f \"$1.post\"\nexit 1\n", text: webPage, postFailed: true},
+		entryCase{name: "a changed format: names in a JSON list", kind: "dnsbl", text: "[\"ads.example\",\"bad.example\"]\n"},
+		entryCase{name: "a page that names the address of its visitor", kind: "ipv4", text: "<p>Blocked</p>\n<span id=\"ip\">2606:4700::1</span>\n"},
+		entryCase{name: "a page that names the address of its visitor", kind: "ipv6", text: "<p>Blocked</p>\n<span id=\"ip\">198.51.100.7</span>\n"},
+		entryCase{name: "a post-script that fails", kind: "dnsbl", post: "exit 1\n", text: webPage, postFailed: true},
 		entryCase{name: "a post-script that leaves its copy", kind: "ipv4", post: "exit 0\n", text: webPage},
 		entryCase{name: "a comment that names a private address", kind: "ipv4", suppression: true, text: "; 10.0.0.1\nwhat is this\n"},
 		entryCase{name: "a script that writes a sentence", kind: "ipv4", pre: "echo 'nothing found' > \"$1\"\n", text: "198.51.100.7\n"},
@@ -215,6 +225,7 @@ func TestAListWithoutAnEntryForAReasonDoesNotFail(t *testing.T) {
 		{name: "no address as /32", kind: "ipv4", text: "0.0.0.0/32\n", disposition: "empty"},
 		{name: "no address as /8, with a note", kind: "ipv4", text: "0.0.0.0/8 ; nothing today\n", disposition: "empty"},
 		{name: "no address as /0", kind: "ipv4", text: "0.0.0.0/0\n", disposition: "empty"},
+		{name: "no address behind a time", kind: "ipv4", text: "2026-12-21T08:55:52+01:00 0.0.0.0/0\n2026-12-21T08:55:52+01:00 0.0.0.0\n", disposition: "empty"},
 		{name: "no IPv6 address as /128", kind: "ipv4", text: "::/128\n", disposition: "empty"},
 		{name: "no IPv6 address", kind: "ipv4", text: "::\n", disposition: "empty"},
 		{name: "no IPv4 address", kind: "ipv6", text: "0.0.0.0\n", disposition: "empty"},
@@ -228,6 +239,7 @@ func TestAListWithoutAnEntryForAReasonDoesNotFail(t *testing.T) {
 		{name: "addresses with DNSBL IP on", kind: "dnsbl", ips: true, text: "198.51.100.7\n", disposition: "empty"},
 		{name: "the other family's addresses", kind: "ipv4", text: "2606:4700::1\n2606:4700::/32\n", disposition: "empty"},
 		{name: "the other family's addresses", kind: "ipv6", text: "198.51.100.7\n198.51.100.0/24 ; SBL1\n", disposition: "empty"},
+		{name: "the other family's addresses in a CSV", kind: "ipv4", text: "\"2606:4700::1\",\"x\"\n2606:4700::2,x\n", disposition: "empty"},
 		// A script returned nothing.
 		{name: "a pre-script that returns nothing", kind: "ipv4", pre: ": > \"$1\"\n", text: webPage, disposition: "empty"},
 		{name: "a pre-script that returns a comment", kind: "ipv4", pre: "echo '# nothing' > \"$1\"\n", text: webPage, disposition: "changed"},
@@ -250,6 +262,7 @@ func TestAListWithoutAnEntryForAReasonDoesNotFail(t *testing.T) {
 		all = append(all,
 			entryCase{name: "a quoted CSV header between comments", kind: kind, text: feodo, disposition: "empty"},
 			entryCase{name: "a tab header", kind: kind, text: "# x\nip\tlast-seen \n", disposition: "empty"},
+			entryCase{name: "an empty XML list", kind: kind, text: "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<threatlist>\n\n</threatlist>", disposition: "empty"},
 			entryCase{name: "an empty JSON list", kind: kind, text: "[]\n", disposition: "empty"},
 			entryCase{name: "a comment after a wide blank", kind: kind, text: "\u00a0# nothing today\n", disposition: "empty"},
 			entryCase{name: "a comment after a byte-order mark", kind: kind, pre: "printf '\\357\\273\\277; nothing\\n' > \"$1\"\n", text: webPage, disposition: "empty"})

@@ -853,11 +853,8 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 		}
 	}
 	// A post-script that left no content in its copy of the download returned nothing on purpose.
-	returnedNothing := !ran.Skipped && ran.Reason == "" && feedparse.CountContent(postProbe) <= 0
-	if parsed.NoUsableEntry() && !returnedNothing {
-		refused := s.noUsableEntry(f, parsed.Reading, 0)
-		refused.PostScriptFailed = result.PostScriptFailed
-		return refused
+	if parsed.NoUsableEntry() && (ran.Skipped || ran.Reason != "" || feedparse.CountContent(postProbe) > 0) {
+		return s.noUsableEntry(f, parsed.Reading, 0, result)
 	}
 	if parsed.Placeholder != "" { // the list is published empty
 		if removeIfExists(list.path) != nil || newFile(list.path, writeLines(nil)) != nil {
@@ -875,17 +872,18 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 
 // noUsableEntry refuses a list with content of which the parser could read none, such as a web page in place of the list
 // (issue #5126). As for any failed parse nothing of the run is published, the validators of the download included, so the next
-// Update asks for the list again. strict is how many lines strict parsing skipped, whose own log line this run never reaches.
-func (s *Stage) noUsableEntry(f Feed, read feedparse.Reading, strict int) Result {
-	refused, skipped := failedFeed(f.ID, "parse", "no_usable_entry"), ""
+// check asks for the list again. strict is how many lines strict parsing skipped, whose own log line this run never reaches.
+func (s *Stage) noUsableEntry(f Feed, read feedparse.Reading, strict int, result Result) Result {
+	skipped := ""
 	if strict > 0 {
 		skipped = fmt.Sprintf(" (the Feed Line Parsing setting skipped %d of them)", strict)
 	}
-	refused.Detail = fmt.Sprintf("the list has no entry Core can use, and lines it cannot read: %d%s. The feed's last list, if any, stays",
+	result.Disposition, result.Stage, result.Reason = "failed", "parse", "no_usable_entry"
+	result.Detail = fmt.Sprintf("the list has no entry Core can use, and lines it cannot read: %d%s. The feed's last list, if any, stays",
 		read.Unread, skipped)
-	refused.UnreadLines, refused.SchemeSkipped = read.Unread, strict
-	s.sinks().Line(true, "\n[ %s ] %s\n", f.Name, refused.Detail)
-	return refused
+	result.UnreadLines, result.SchemeSkipped = read.Unread, strict
+	s.sinks().Line(true, "\n[ %s ] %s\n", f.Name, result.Detail)
+	return result
 }
 
 // noContent reports whether the copy at path, whose CountContent is content, reads whole and holds no content line.
@@ -927,9 +925,6 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 	if errors.Join(err, rows.Close()) != nil {
 		return failedFeed(f.ID, "parse", "dnsbl_parse_failed")
 	}
-	if parsed.NoUsableEntry() {
-		return s.noUsableEntry(f, parsed.Reading, parsed.SchemeSkipped)
-	}
 	// Every query walks every regex rule served: a download of more than a feed may hold is refused whole, never cut to
 	// its first rules, and the feed keeps its last version, or serves nothing without one. A permit feed serves no regex rule.
 	if regex.n > regexrules.REGEX_FEED_MAX_RULES && !f.Permit {
@@ -969,6 +964,9 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 		return failedFeed(f.ID, "post-script", "cancelled")
 	}
 	result.PostScriptFailed = ran.Reason != ""
+	if parsed.NoUsableEntry() {
+		return s.noUsableEntry(f, parsed.Reading, parsed.SchemeSkipped, result)
+	}
 	if !ran.Skipped {
 		source = "" // as for an IP feed: a script that took part leaves no reuse record
 	}

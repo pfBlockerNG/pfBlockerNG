@@ -52,7 +52,7 @@ const NoProbe = -1
 
 // Reading is what a feed's lines with content gave the parser, before any rule takes an entry away (issue #5126).
 type Reading struct {
-	Unread int  // lines that gave no entry and are neither a comment nor a header
+	Unread int  // lines that gave no entry and are neither a comment nor a header; whole only while Valid is false
 	Valid  bool // an entry was read, kept or left out by Suppression or another setting
 	begun  bool // a line with content was read
 }
@@ -61,10 +61,10 @@ type Reading struct {
 func (r Reading) NoUsableEntry() bool { return r.Unread > 0 && !r.Valid }
 
 // noEntry counts line, which gave no entry, as unread unless the parser knows what it is. A comment, a line without a letter or
-// digit and a header that opens the feed are no unread content; domains is whether a domain is an entry, and so no header's field.
+// digit, a lone XML tag and a header that opens the feed are no unread content; domains is whether a domain is an entry, and so no header's field.
 func (r *Reading) noEntry(line string, known, domains bool) {
 	line = pfbStrip(line)
-	if !isContentLine(line) || !strings.ContainsFunc(line, func(c rune) bool {
+	if !isContentLine(line) || loneTagRE.MatchString(line) || !strings.ContainsFunc(line, func(c rune) bool {
 		return unicode.IsLetter(c) || unicode.IsDigit(c) || c == utf8.RuneError // a byte of an unknown encoding
 	}) {
 		return
@@ -74,6 +74,9 @@ func (r *Reading) noEntry(line string, known, domains bool) {
 	}
 	r.begun = true
 }
+
+// loneTagRE is a line of an XML list that has nothing in it: its declaration, or one tag without attributes.
+var loneTagRE = regexp.MustCompile(`^<(\?xml .*\?|/?\w+/?)>$`)
 
 var headerFieldRE = regexp.MustCompile(`^[A-Za-z0-9_.-]*[A-Za-z][A-Za-z0-9_.-]*$`)
 
@@ -168,23 +171,21 @@ func ParseIPFeed(r io.Reader, cfg IPConfig, ph string, content int, out io.Write
 	return feed, w.Flush()
 }
 
-// leftOutIP reports whether line, which gave no entry, holds one that Suppression or the list's family leaves out, or opens with
-// an address no list takes, such as the 0.0.0.0 of a feed that has nothing today. A comment holds none.
+// leftOutIP reports whether line, which gave no entry, holds one that Suppression leaves out, opens with an address, such as one of
+// the other family, or names 0.0.0.0, as a feed does that has nothing today. A comment holds none, and an address of the other
+// family inside a line is none: a page may name its visitor's.
 func leftOutIP(line string, cfg IPConfig) bool {
 	stripped := pfbStrip(line)
 	if !isContentLine(stripped) {
 		return false
 	}
-	if tokens := strings.Fields(stripped); len(tokens) > 0 && (validateIPv4(tokens[0]) || validateIPv6(tokens[0])) {
-		return true
-	}
-	cfg.Suppression = false
-	for _, cfg.VType = range []string{"_v4", "_v6"} {
-		if len(ParseIPLine(line, cfg).Entries) > 0 {
+	for i, field := range strings.FieldsFunc(stripped, func(c rune) bool { return unicode.IsSpace(c) || strings.ContainsRune(`,;"`, c) }) {
+		if (i == 0 || strings.HasPrefix(field, "0.0.0.0")) && (validateIPv4(field) || validateIPv6(field)) {
 			return true
 		}
 	}
-	return false
+	cfg.Suppression = false
+	return len(ParseIPLine(line, cfg).Entries) > 0
 }
 
 // CountContent is the empty-feed probe, pfb_ip_feed_content_count() behind the old path's file_exists() and filesize() > 0 gate:
