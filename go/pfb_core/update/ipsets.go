@@ -171,7 +171,12 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	pass := p.Pass(changed, nil)
 	out.Closing = pass.Closing
 	next := p.State()
+	matches := matchLists(next.MatchRep, next.MatchExempt)
 	if !in.DNSBLIPOnly {
+		// before the state forgets them; the new ones are written after it names them: no failure leaves a file it does not know
+		if err := s.removeMatchLists(matchLists(st.MatchRep, st.MatchExempt), matches); err != nil {
+			return out, err
+		}
 		if err := s.saveState(ipState{Order: order, Inputs: inputs, Policy: policyDigest, Snap: next.Snap, Deny: next.Deny, Master: next.Master,
 			MatchRep: next.MatchRep, MatchRepDRep: next.MatchRepDRep, MatchExempt: next.MatchExempt}); err != nil {
 			return out, err
@@ -215,7 +220,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		if err := s.pruneOriginals(final, in.DNSBLIP != nil); err != nil {
 			return out, err
 		}
-		if err := s.writeMatchLists(matchLists(st.MatchRep, st.MatchExempt), matchLists(next.MatchRep, next.MatchExempt)); err != nil {
+		if err := s.writeMatchLists(matches); err != nil {
 			return out, err
 		}
 	}
@@ -481,9 +486,9 @@ func matchLists(rep map[string]string, exempt string) map[string]string {
 	return lists
 }
 
-// writeMatchLists writes the Match lists next and removes each one of prev, the lists the last Update wrote, that next does not
-// hold. A file no Update of Core wrote, as ET IQRisk's Match list or one moved there from an earlier version, is left alone.
-func (s IPSets) writeMatchLists(prev, next map[string]string) error {
+// removeMatchLists removes each Match list of prev, the lists the last Update wrote, that next does not hold. A file no Update of
+// Core wrote, as ET IQRisk's Match list or one moved there from an earlier version, is left alone.
+func (s IPSets) removeMatchLists(prev, next map[string]string) error {
 	dir := filepath.Join(s.Folders["match"], "generated")
 	for name := range prev {
 		if _, ok := next[name]; ok {
@@ -493,7 +498,12 @@ func (s IPSets) writeMatchLists(prev, next map[string]string) error {
 			return err
 		}
 	}
-	for name, text := range next {
+	return nil
+}
+
+func (s IPSets) writeMatchLists(lists map[string]string) error {
+	dir := filepath.Join(s.Folders["match"], "generated")
+	for name, text := range lists {
 		if err := writeList(filepath.Join(dir, name), text); err != nil {
 			return err
 		}

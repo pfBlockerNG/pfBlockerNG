@@ -1182,11 +1182,11 @@ They are part of the pipeline's state, so a deleted one comes back with the next
 feed or its last /24 does, and the excluded countries' list goes with the last Deny feed. While the country database is missing
 the last lists stay, unless the settings no longer ask for them: a feed's list also goes when the settings switch between dMax
 with ccblack Match and Max with ccwhite Match, as it would be read in the other meaning. A dnsbl Update and one that fails
-before it writes them leave them alone. An Update downloads its feeds before it writes the lists, so the group gets new content
-with the first Update after that one in which it is due. While there is no list the group's download fails, and the group keeps
-its last one; such a failure counts toward the daily retry cap, which can put off the next download to another day. A group's
-parse skips the `!` rows: its set holds the whole /24. An Update removes only the lists the last one wrote: any other file of
-the folder, as ET IQRisk's `pfB_Match_ET_v4.txt` or one moved there by the upgrade from 4.0, stays.
+before it removes or writes them leave them alone. An Update downloads its feeds before it writes the lists, so the group gets new
+content with the first Update after that one in which it is due. While there is no list the group's download fails, and the group
+keeps its last one; such a failure counts toward the daily retry cap, which can put off the next download to another day. A
+group's parse skips the `!` rows: its set holds the whole /24. An Update removes only the lists the last one wrote: any other file
+of the folder, as ET IQRisk's `pfB_Match_ET_v4.txt` or one moved there by the upgrade from 4.0, stays.
 
 ---
 
