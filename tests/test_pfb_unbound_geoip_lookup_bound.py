@@ -395,3 +395,73 @@ def test_a_code_is_read_through_each_pointer_size(reply: Reply) -> None:
     got = tuple(reply.iso(f"1.0.{i}.1") for i in range(len(records)))
 
     assert got == ("SE", "DE", "FR", "SE"), f"expected (SE, DE, FR, SE), got {got!r}"
+
+
+# --- the file's layout: where the metadata starts and what the search tree may point at ----------------------------
+
+
+def _meta(node_count: int, *extra: tuple[str, Any]) -> bytes:
+    counts = [("binary_format_major_version", 2), ("record_size", 24), ("ip_version", 4), ("node_count", node_count)]
+    return encode(Pairs(counts + list(extra)))
+
+
+def test_the_last_copy_of_the_metadata_marker_starts_the_metadata(reply: Reply) -> None:
+    """A copy of the marker inside the data section is data, not the start of the metadata."""
+    data = Data()
+    se = data.add(_record("SE"))
+    data.add_raw(MARKER + _meta(1))
+    reply.open(database(data, {"89.160.0.0/16": se}, ip_version=4))
+
+    assert reply.iso("89.160.20.112") == "SE"
+
+
+def test_metadata_that_starts_more_than_128_kib_before_the_end_is_not_found(tmp_path: Path) -> None:
+    near = _meta(256, ("description", {"en": "x" * 1000}))
+    pfb_unbound.open_country_db(_with_metadata(tmp_path, near)).close()
+
+    with pytest.raises(ValueError):
+        pfb_unbound.open_country_db(_with_metadata(tmp_path, _meta(256, ("description", {"en": "x" * 140_000}))))
+
+
+@pytest.mark.parametrize("node_count", [0, 100_000])
+def test_a_node_count_of_zero_or_past_the_file_is_not_opened(tmp_path: Path, node_count: int) -> None:
+    pfb_unbound.open_country_db(_with_metadata(tmp_path, _meta(256))).close()
+
+    with pytest.raises(ValueError):
+        pfb_unbound.open_country_db(_with_metadata(tmp_path, _meta(node_count)))
+
+
+def test_a_pointer_into_the_metadata_is_unk(reply: Reply) -> None:
+    """The data section ends at the marker: a pointer past it does not read the metadata's strings."""
+
+    def build(offset: int) -> bytes:
+        data = Data()
+        record = data.add({"country": {"iso_code": Ptr(offset, 4)}})
+        return database(data, {"89.160.0.0/16": record}, ip_version=4)
+
+    first = build(0)
+    data_start = first.index(bytes(16)) + 16  # the search tree, then 16 zero bytes, then the data
+    target = first.index(encode("test"), first.rindex(MARKER))  # a string in the metadata's description
+    reply.open(build(target - data_start))
+
+    assert reply.iso("89.160.20.112") == "unk"
+    assert "outside its data section" in reply.failures()
+
+
+def test_a_search_tree_record_pointing_into_the_gap_before_the_data_is_unk(reply: Reply) -> None:
+    data = Data()
+    data.add(_record("SE"))
+    # A data offset of -11 makes the record node_count + 5, inside the 16 bytes between tree and data.
+    reply.open(database(data, {"89.160.0.0/16": -11}, ip_version=4))
+
+    assert reply.iso("89.160.20.112") == "unk"
+    assert "search tree" in reply.failures()
+
+
+def test_a_long_string_stepped_over_before_the_country_keeps_the_walk_in_step(reply: Reply) -> None:
+    """Strings of 285 bytes and more carry a two-byte size; 65,821 and more, three."""
+    data = Data()
+    record = data.add(Pairs([("note", "x" * 300), ("more", "y" * 70_000), ("country", {"iso_code": "SE"})]))
+    reply.open(database(data, {"89.160.0.0/16": record}, ip_version=4))
+
+    assert reply.iso("89.160.20.112") == "SE"
