@@ -150,8 +150,9 @@ func (g *gateway) closeOnStop(closeFn func()) (closeNow func()) {
 // one still open after stopBound is cut at the TCP level with the other client connections. What is still running
 // after stopBound is closed, and after another stopBound stop gives up waiting.
 //
-// Nothing a closer does may wait for a client: a TLS close_notify does, so a closer closes a listener, never a
-// connection.
+// No closer may wait for a client without a bound of its own: DoQ's waits up to stopBound for its CONNECTION_CLOSEs,
+// while a TLS close_notify has no such bound, so the DoH closer closes its listener and leaves the connections to the
+// waits below.
 func (g *gateway) stop() {
 	g.unwatchACL()
 	g.cancel()
