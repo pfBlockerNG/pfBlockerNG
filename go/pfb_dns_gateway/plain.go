@@ -146,8 +146,13 @@ func (g *gateway) closeOnStop(closeFn func()) (closeNow func()) {
 
 // stop ends serving: listeners are closed and queries in flight are cancelled. TCP and DoT connections answer what
 // they hold with SERVFAIL and close, DoT with close_notify; DoQ connections get a CONNECTION_CLOSE (its closer waits
-// up to stopBound for them). What is still running after stopBound is closed, and after another stopBound stop gives
-// up waiting.
+// up to stopBound for them). DoH connections are closed by their own serving goroutine, which stop() waits for, and
+// one still open after stopBound is cut at the TCP level with the other client connections. What is still running
+// after stopBound is closed, and after another stopBound stop gives up waiting.
+//
+// No closer may wait for a client without a bound of its own: DoQ's waits up to stopBound for its CONNECTION_CLOSEs,
+// while a TLS close_notify has no such bound, so the DoH closer closes its listener and leaves the connections to the
+// waits below.
 func (g *gateway) stop() {
 	g.unwatchACL()
 	g.cancel()
@@ -163,7 +168,7 @@ func (g *gateway) stop() {
 		return
 	}
 	g.mu.Lock()
-	for c := range g.clients {
+	for c := range g.clients { // the raw connections: a TLS or counted wrapper's Close takes g.mu
 		_ = c.Close()
 	}
 	g.mu.Unlock()
@@ -362,6 +367,13 @@ func (g *gateway) track(conn net.Conn) bool {
 	return true
 }
 
+// untrack takes conn off the list stop() cuts, once it is closed or closing.
+func (g *gateway) untrack(conn net.Conn) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.clients, conn)
+}
+
 // enter registers a request handler that stop() waits for, one the serving goroutine does not own (DoH: an
 // http.Server does not wait for its handlers); false when the gateway is already stopping. The caller calls g.wg.Done.
 func (g *gateway) enter() bool {
@@ -410,9 +422,7 @@ func (g *gateway) handshakeTLS(tc *tls.Conn) bool {
 func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls.Config) {
 	defer g.wg.Done()
 	defer func() {
-		g.mu.Lock()
-		delete(g.clients, conn)
-		g.mu.Unlock()
+		g.untrack(conn)
 		g.tcpAddrs.release(peer.Addr())
 		if g.tcpConns.Add(-1) == 0 {
 			g.tcpOverload.Store(false)
