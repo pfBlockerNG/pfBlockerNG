@@ -159,6 +159,15 @@ def test_record_text_that_reads_as_an_address_gets_no_country(monkeypatch: pytes
     assert reader.asked == ["8.8.8.8"], f"only the A record's address is looked up, asked {reader.asked}"
 
 
+@pytest.mark.parametrize("text", ["fd00::1%|x", "2001:4860:4860::8888%|x", "::1% ", "::ffff:10.1.2.3%|z"])
+def test_an_address_whose_scope_holds_the_separator_or_a_blank_is_marked(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    got = _resolved(monkeypatch, "TXT", _txt(text.encode()))
+
+    assert got == "|" + text, f"TXT text {text!r} was logged as {got!r}"
+
+
 def test_only_the_first_part_of_joined_record_text_decides(monkeypatch: pytest.MonkeyPatch) -> None:
     rep = _reply([("TXT", [_rr(_strings(b"NXDOMAIN")), _rr(_strings(b"hello"))])])
     assert _resolved(monkeypatch, "TXT", rep) == "|NXDOMAIN|hello"
