@@ -245,9 +245,9 @@ final class DownloadExtractedPayloadSanityTest extends TestCase
 
 	/**
 	 * Scenario: an archive list whose rows carry commas.
-	 *   Given a DNSBL feed (no IP version) or an IPv4 feed, delivered as $kind.
+	 *   Given a DNSBL feed (no IP version) or an IPv4 or IPv6 feed, delivered as $kind.
 	 *   When its member holds a one-line list, a remark with commas and an Adblock rule with commas.
-	 *   Then a DNSBL feed is published as delivered in every archive kind, and only an IPv4 ZIP has
+	 *   Then a DNSBL feed is published as delivered in every archive kind, and only an IP ZIP has
 	 *        its one-line list split into lines, with the remark kept whole.
 	 *
 	 * @return array<string, array{0: string, 1: string, 2: string, 3: string}>
@@ -263,6 +263,9 @@ final class DownloadExtractedPayloadSanityTest extends TestCase
 			'IPv4 zip splits its list, not its remark' => ['zip', '_v4', $ip,
 				"192.0.2.1 # http://a.example/x,198.51.100.9,y\n192.0.2.2\n192.0.2.3\n"],
 			'IPv4 gzip is read as delivered'  => ['gz', '_v4', $ip, $ip],
+			'IPv6 zip splits its list, not its remark' => ['zip', '_v6',
+				"2001:db8::1 # http://a.example/x,2001:db8::9,y\n2001:db8::2,2001:db8::3\n",
+				"2001:db8::1 # http://a.example/x,2001:db8::9,y\n2001:db8::2\n2001:db8::3\n"],
 		];
 	}
 
