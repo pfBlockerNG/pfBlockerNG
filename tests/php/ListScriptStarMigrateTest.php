@@ -139,7 +139,8 @@ final class ListScriptStarMigrateTest extends TestCase
 	/** @return array<string, array{string, mixed}> */
 	public static function rewritesThatFail(): array
 	{
-		return ['the config lock is busy' => ['pfb_test_try_lock_fail', TRUE], 'config.xml cannot be written' => ['pfb_test_write_config_result', FALSE]];
+		return ['the config lock is busy' => ['pfb_test_try_lock_fail', TRUE], 'config.xml cannot be written' => ['pfb_test_write_config_result', FALSE],
+			'config.xml cannot be written, -1' => ['pfb_test_write_config_result', -1]];
 	}
 
 	/**
@@ -151,13 +152,18 @@ final class ListScriptStarMigrateTest extends TestCase
 	{
 		config_set_path(self::V4, [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
 		file_put_contents("{$this->dir}/list_scripts/ip_pre_AWS_EU.sh", "#!/bin/sh\n");
+		$disk = $GLOBALS['config'];	// what config.xml holds: a re-read gets it back
+		$GLOBALS['pfb_test_config_read_hook'] = static function () use ($disk): void {
+			$GLOBALS['config'] = $disk;
+		};
 		$GLOBALS[$fault] = $value;
 		try {
 			$this->retire();
 		} finally {
-			unset($GLOBALS[$fault]);
+			unset($GLOBALS[$fault], $GLOBALS['pfb_test_config_read_hook']);
 		}
 		$this->assertFileExists("{$this->dir}/list_scripts/ip_pre_AWS_EU.sh");
+		$this->assertSame('ip_pre_AWS_EU.sh', config_get_path(self::V4 . '/0/script_pre'), 'this process keeps what config.xml holds');
 	}
 
 	// Only an install or upgrade runs the step, and before the import, so the import never sends a shipped file to Core and
