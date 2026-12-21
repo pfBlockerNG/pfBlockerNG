@@ -460,6 +460,26 @@ func TestAPartOfABuildOpensAndClosesItsFailure(t *testing.T) {
 	}
 }
 
+// Every Update asks whether the DNSBL bypass list can become a Group Policy, so one of any scope opens and closes that failure.
+func TestABypassListThatCannotBecomeAPolicyIsOpen(t *testing.T) {
+	fx := newLoopFixture(t)
+	fx.settings["dns"]["groupPolicy"], fx.settings["dns"]["groupPolicyBypassList"] = true, []any{map[string]any{"cidr": "192.0.2.1"}}
+	fx.settings["policy/clients"] = clientSettings(t, "")["policy/clients"]
+	groups := fx.settings["policy/clients"]["userGroups"].([]any)
+	fx.settings["policy/clients"]["userGroups"] = append(groups, map[string]any{"id": "user-group.migrated-dnsbl-bypass", "name": "Mine",
+		"users": []any{}, "networks": []any{map[string]any{"network": "198.51.100.0/24"}}, "aliases": []any{}})
+	fx.reply(t)
+	ip := Request{Trigger: "manual", Scope: "ip", Force: "none"}
+	must(t, fx, ip, 1000, false)
+	wantOpen(t, fx, "with its User Group's ID taken", "dnsbl apply bypass_migration_refused 1000")
+	must(t, fx, manual(), 2000, false)
+	wantOpen(t, fx, "after another Update", "dnsbl apply bypass_migration_refused 1000")
+	fx.settings["policy/clients"]["userGroups"] = groups
+	fx.reply(t)
+	must(t, fx, ip, 3000, false)
+	wantOpen(t, fx, "with the ID free")
+}
+
 // GIVEN a country conversion that fails THEN it is open, and the next one that succeeds closes it.
 func TestAFailedCountryConversionIsOpen(t *testing.T) {
 	fx := newLoopFixture(t)

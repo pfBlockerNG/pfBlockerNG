@@ -1404,7 +1404,7 @@ nothing is. It survives a restart of Core. Each failure is:
 
 | Field | Value |
 |---|---|
-| `resource` | what failed: `feed/<feed id>`, `group/<kind>:<group>` (its list scripts), an `ip-set/*`, `ip-aggregate/*` or `dnsbl/*` id, `policy/<policy id>` (a Group Policy), `geoip`, `ip-set/feeds` and `dnsbl/feeds` (the kept lists), `geo-catalog`, `ip-holes` (the temporary IP unlocks), or an Extra: `extra/geoip/<file>`, `extra/geoip/countries`, `extra/asn/<file>`, `extra/top1m`, `extra/blacklist/<provider id>` |
+| `resource` | what failed: `feed/<feed id>`, `group/<kind>:<group>` (its list scripts), an `ip-set/*`, `ip-aggregate/*` or `dnsbl/*` id, `policy/<policy id>` (a Group Policy), `dnsbl` (the DNSBL bypass list, which becomes a Group Policy), `geoip`, `ip-set/feeds` and `dnsbl/feeds` (the kept lists), `geo-catalog`, `ip-holes` (the temporary IP unlocks), or an Extra: `extra/geoip/<file>`, `extra/geoip/countries`, `extra/asn/<file>`, `extra/top1m`, `extra/blacklist/<provider id>` |
 | `stage` | `download`, `script`, `parse`, `dedup` or `apply` |
 | `code` | one of the codes below; a client decides and translates on it |
 | `params` | an object of what varies in the text of the `code`, as with the [codes of the settings checks](#codes-of-the-settings-checks): only with a code whose meaning below names its params |
@@ -1425,6 +1425,7 @@ there (a feed, a group's list scripts, a Group Policy, Baseline's TOP1M or an Ex
   succeeds; a script that failed on a download stays open until the next one. A feed put on hold closes with the next Update that
   runs it and finds its list, as it is not downloaded again.
 - **A set** that was not loaded closes with the next apply that reports a whole result and covers the set.
+- **The DNSBL bypass list** closes with the next Update, of any scope, that can make it a Group Policy or finds it empty.
 - **An Extra** closes with its next download, or a check that finds it unchanged. Every other failure closes when its part of the
   build runs again: the DNSBL's, a Group Policy's included, with the next DNSBL build.
 
@@ -1447,6 +1448,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `baseline_unavailable` | download | the copy of the last download is no file Core can read |
 | `below_min_content` | download | the start of the body (its first 64 KiB) holds no line but blank ones and comments |
 | `blacklist_not_archive` | download | the Blacklist provider answered with no archive |
+| `bypass_migration_refused` | apply | the DNSBL bypass list of an earlier version cannot become a Group Policy, and stays in force as it is; `message` says why |
 | `cancelled` | download, script, parse | the run was cancelled |
 | `compressed_mime_not_allowed` | download | the compressed body holds no list, but a file of another type |
 | `continent_set_failed` | parse | a GeoIP continent set was not built |

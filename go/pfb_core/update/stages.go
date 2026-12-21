@@ -202,10 +202,13 @@ func (u *updater) workList() error {
 		}
 		u.snap[id] = v
 	}
+	u.did("bypass-list")
 	switch clients, _, err := u.settings.BypassMigrated(); { // Core stores it once it serves this Update's snapshot
 	case err != nil:
-		u.issues = append(u.issues, apply.Issue{Resource: "dnsbl", Stage: "apply", Code: "bypass_migration_refused",
-			Message: "the DNSBL bypass list cannot become a Group Policy, and goes on as it is until the User Groups and Group Policies leave room for it: " + oneLine(err)})
+		issue := apply.Issue{Resource: "dnsbl", Stage: "apply", Code: "bypass_migration_refused",
+			Message: "the DNSBL bypass list cannot become a Group Policy, and goes on as it is until the User Groups and Group Policies leave room for it: " + oneLine(err)}
+		u.issues = append(u.issues, issue)
+		u.did("bypass-list", u.buildFailures([]apply.Issue{issue})...)
 	case clients != nil:
 		u.snap["policy/clients"], u.migrates = clients, settingText(rows(clients["policies"])[0], "name")
 	}
