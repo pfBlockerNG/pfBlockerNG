@@ -57,3 +57,17 @@ def test_only_the_previous_build_of_a_forced_install_may_miss_a_dependency(
     test_core_scheduled_maintenance._force_install(guest, tmp_path / "x.pkg", **options)
 
     assert _accepts_a_missing_dependency(guest) is accepts, guest.commands
+
+
+def test_the_maintenance_transition_says_which_package_is_the_previous_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    previous, current = Path("/tmp/previous.pkg"), Path("/tmp/current.pkg")
+    installed: list[tuple[Path, dict[str, bool]]] = []
+    stored = {test_core_scheduled_maintenance.SCHEDULE_HOUR: "4", test_core_scheduled_maintenance.SCHEDULE_MINUTE: "0"}
+    monkeypatch.setattr(test_core_scheduled_maintenance.h, "config_get", lambda _vm, path: stored[path])
+    monkeypatch.setattr(
+        test_core_scheduled_maintenance, "_force_install", lambda _vm, pkg, **options: installed.append((pkg, options))
+    )
+
+    test_core_scheduled_maintenance._install_package_transition(SimpleNamespace(), previous, current, "4")
+
+    assert installed == [(previous, {"previous": True}), (current, {})]

@@ -238,7 +238,7 @@ class DccSetup:
             self.config_reads.append((len(self.installs), path))
             return self.config.get(path, "")
 
-        def force_install(_vm: Any, pkg: Path) -> None:
+        def force_install(_vm: Any, pkg: Path, **_options: bool) -> None:
             self.install_attempts.append(pkg.name)
             self.events.append(f"install:{pkg.name}")
             self.installs.append(self.config.copy())

@@ -460,7 +460,7 @@ def _force_install(vm: SmokeVM, pkg: Path, *, previous: bool = False) -> None:
 
 def _install_package_transition(vm: SmokeVM, previous: Path, current: Path, hour: str) -> None:
     try:
-        _force_install(vm, previous)
+        _force_install(vm, previous, previous=True)
         assert h.config_get(vm, SCHEDULE_HOUR) == hour, "previous forced install changed the daily schedule hour"
         assert h.config_get(vm, SCHEDULE_MINUTE) == "0", "previous forced install changed the daily schedule minute"
         _force_install(vm, current)
