@@ -278,6 +278,15 @@ func dialDoQ(t *testing.T, addr netip.AddrPort, m tlsMaterial, source string) *d
 
 func tryDialDoQ(t *testing.T, addr netip.AddrPort, conf *tls.Config, source string) (*quic.Conn, error) {
 	t.Helper()
+	return tryDialDoQWith(t, addr, conf, source, nil)
+}
+
+// tryDialDoQWith is tryDialDoQ with the client's QUIC config; nil is a one-minute idle timeout and quic-go's defaults.
+func tryDialDoQWith(t *testing.T, addr netip.AddrPort, conf *tls.Config, source string, qconf *quic.Config) (*quic.Conn, error) {
+	t.Helper()
+	if qconf == nil {
+		qconf = &quic.Config{MaxIdleTimeout: time.Minute}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
 	defer cancel()
 	local := &net.UDPAddr{}
@@ -289,7 +298,7 @@ func tryDialDoQ(t *testing.T, addr netip.AddrPort, conf *tls.Config, source stri
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = udp.Close() })
-	conn, err := quic.Dial(ctx, udp, net.UDPAddrFromAddrPort(addr), conf, &quic.Config{MaxIdleTimeout: time.Minute})
+	conn, err := quic.Dial(ctx, udp, net.UDPAddrFromAddrPort(addr), conf, qconf)
 	if err != nil {
 		return nil, err
 	}

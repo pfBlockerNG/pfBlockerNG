@@ -359,26 +359,53 @@ func (g *gateway) decide(ctx context.Context, dec *Decider, client, listener net
 // resolveShared is resolve under the cap DoH and DoQ share: they carry many queries on one connection, so their
 // queries in flight (each holds an upstream socket) are counted apart from UDP's. ok is false over the cap.
 func (g *gateway) resolveShared(ctx context.Context, client, listener netip.Addr, transport clientTransport, wire []byte, fwd forwarder) (reply []byte, ok bool) {
+	release, ok := g.holdMux(client)
+	if !ok {
+		return nil, false
+	}
+	defer release()
+	return g.resolve(ctx, client, listener, transport, wire, fwd), true
+}
+
+// holdMux takes client's share of the DoH and DoQ queries and a place under maxMuxInflight. ok is false, with nothing
+// taken, when either is full; release gives both back and may be called more than once.
+func (g *gateway) holdMux(client netip.Addr) (release func(), ok bool) {
 	if !g.muxAddrs.take(client, g.muxPerAddr, "DoH and DoQ queries", g.logf) {
 		return nil, false
 	}
-	defer g.muxAddrs.release(client)
-	return g.resolveMux(ctx, client, listener, transport, wire, fwd)
+	if !g.takeMuxPlace() {
+		g.muxAddrs.release(client)
+		return nil, false
+	}
+	return sync.OnceFunc(func() {
+		g.releaseMuxPlace()
+		g.muxAddrs.release(client)
+	}), true
 }
 
 // resolveMux is resolveShared for a caller that holds client's share of the queries already (DoH, from before the body).
 func (g *gateway) resolveMux(ctx context.Context, client, listener netip.Addr, transport clientTransport, wire []byte, fwd forwarder) (reply []byte, ok bool) {
+	if !g.takeMuxPlace() {
+		return nil, false
+	}
+	defer g.releaseMuxPlace()
+	return g.resolve(ctx, client, listener, transport, wire, fwd), true
+}
+
+// takeMuxPlace takes one of the maxMuxInflight places; false over the cap, logged once a burst.
+func (g *gateway) takeMuxPlace() bool {
 	if g.muxInflight.Add(1) > maxMuxInflight {
 		g.muxInflight.Add(-1)
 		if g.muxFloor.arm(&g.muxOverload) {
 			g.logf("%d DoH and DoQ queries in flight: refusing new ones until they drain", maxMuxInflight)
 		}
-		return nil, false
+		return false
 	}
-	defer func() {
-		if g.muxInflight.Add(-1) == 0 {
-			g.muxOverload.Store(false)
-		}
-	}()
-	return g.resolve(ctx, client, listener, transport, wire, fwd), true
+	return true
+}
+
+func (g *gateway) releaseMuxPlace() {
+	if g.muxInflight.Add(-1) == 0 {
+		g.muxOverload.Store(false)
+	}
 }

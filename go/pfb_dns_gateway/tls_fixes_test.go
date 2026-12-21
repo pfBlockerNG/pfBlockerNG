@@ -275,7 +275,7 @@ func TestDoHAndDoQQueriesOverTheSharedInflightCapAreAnsweredWithAnError(t *testi
 	for f := range failures {
 		t.Error(f)
 	}
-	if n := r.g.muxInflight.Load(); n != 0 { // each decrement runs before its reply is written, so this is exact
+	if n := r.g.muxInflight.Load(); n != 0 { // every held query has been answered and its reply read
 		t.Fatalf("%d DoH and DoQ queries still counted in flight after every one was answered or refused, want 0: a slot leaked", n)
 	}
 	again := buildQuery(t, 0, "again.example.", true)
