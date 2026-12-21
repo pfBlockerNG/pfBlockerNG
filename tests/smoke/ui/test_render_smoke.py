@@ -667,7 +667,11 @@ def test_ip_page_rule_order_help_states_the_order_zero_default(webui: WebUI) -> 
 def test_dedup_and_reputation_help_state_the_direction_rule(webui: WebUI) -> None:
     """De-Duplication and Reputation help state which directions an earlier list must block (#5119)."""
     for path, text in (
-        (_IP_PAGE, "when an earlier one, in the order of the groups on the IPv4 and IPv6 pages, keeps it"),
+        (
+            _IP_PAGE,
+            "when an earlier one keeps it and blocks at least the same directions. The order is the continents, "
+            "the groups as on the IPv4 and IPv6 pages, then DNSBLIP.",
+        ),
         ("/pfblockerng/pfblockerng_reputation.php", "in every direction the replaced addresses were blocked in"),
     ):
         resp = webui.get(path)

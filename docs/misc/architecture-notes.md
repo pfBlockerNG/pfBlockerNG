@@ -1213,8 +1213,9 @@ Suppression may then open an address in it.
 
 **Refused rows (issue #5132).** A row whose network the address guard refuses, such as `1.2.3.4/1` (it is `0.0.0.0/1`), leaves its
 list before the recompute (`withoutRefused`), and the group's table and the aggregated alias each report it with a `member_refused`
-issue. In the list it would take the rows it holds out of later lists and merge with its neighbors, and they would be left out with
-it, or Suppression would cut it into networks that are published.
+issue. A DNSBLIP row is held to the Suppression CIDR Limit before that, so there a network wider than the limit is the one address
+it is written with. In the list a refused row would take the rows it holds out of later lists and merge with its neighbors, and
+they would be left out with it, or Suppression would cut it into networks that are published.
 
 **Aggregated aliases (issue #5130).** The publication merges the union of a class's lists (`ipset.Union`) into the fewest networks that
 hold the same addresses, as it does a table, in both families, with CIDR Aggregation on or off.

@@ -121,7 +121,7 @@ func heldBy(r io.Reader, family string, addrs []netip.Addr) (map[netip.Addr]bool
 	rows := bufio.NewScanner(r)
 	rows.Buffer(nil, resources.MaxMemberLength+1)
 	for len(held) < len(addrs) && rows.Scan() {
-		p, err := memberPrefix(rows.Text(), family)
+		p, err := apply.Network(rows.Text(), family)
 		if err != nil {
 			continue
 		}
@@ -219,19 +219,6 @@ func HoleTables(store *resources.Store, h IPHole, end bool, others ...IPHole) ([
 	return tables, errors.Join(errs...)
 }
 
-// memberPrefix is row as the prefix Core publishes it: a zero-padded length is decimal, and an address is its host prefix.
-func memberPrefix(row, family string) (netip.Prefix, error) {
-	m, err := apply.Member(row, family)
-	if err != nil {
-		return netip.Prefix{}, err
-	}
-	if !strings.Contains(m, "/") {
-		a, err := netip.ParseAddr(m)
-		return netip.PrefixFrom(a, a.BitLen()), err
-	}
-	return netip.ParsePrefix(m)
-}
-
 // LiveIPHoles are the holes whose expiry is after now, in their order.
 func LiveIPHoles(holes []IPHole, now time.Time) []IPHole {
 	live, t := []IPHole{}, now.Unix()
@@ -277,7 +264,7 @@ func punch(body []string, family string, holes []netip.Addr) (out []string, carv
 	hit := map[netip.Addr]bool{}
 	out = make([]string, 0, len(body))
 	for _, row := range body {
-		p, err := memberPrefix(row, family) // a row it refuses is left for members() to report
+		p, err := apply.Network(row, family) // a row it refuses is left for networks() to report
 		if err != nil {
 			out = append(out, row)
 			continue

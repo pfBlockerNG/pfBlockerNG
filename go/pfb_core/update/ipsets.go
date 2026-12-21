@@ -452,7 +452,7 @@ func withoutRefused(text, family string) (string, []string) {
 	var refused []string
 	for line := range strings.Lines(text) {
 		if row := strings.TrimSuffix(line, "\n"); apply.Unpublished(row, family) {
-			refused = append(refused, row)
+			refused = append(refused, strings.Clone(row)) // not a part of the whole text, which would stay in memory with it
 		}
 	}
 	if refused == nil {

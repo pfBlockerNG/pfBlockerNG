@@ -2504,9 +2504,10 @@ bare address for a host, `address/length` without host bits for a prefix, the le
 published as `/24`, as pfctl reads it). A row that is no address or prefix of the family (a range, a netmask, a host name,
 a zone) is left out with an issue, and so is one the address guard of #1922 refuses, judged on the masked network: an
 IPv4 network whose first octet is 0, the IPv6 network `::`, and so any prefix length of 0 (issue #4038, sub-slice 9b;
-`go/pfb_core/update/apply/member.go`). While `aggregate` of [`policy/ip`](#projection-policyip) is on, no two members of an `ip-set` or
-`ip-aggregate` body overlap, and no two are the halves of one network: the body holds the fewest networks for its addresses, also
-those an unlock or a suppression leaves (issue #5132). With it off, members may overlap. A **generation** is a number the Core Updater advances when a body or its `metadata` changes. `metadata` is an object the
+`go/pfb_core/update/apply/member.go`). The body of an `ip-aggregate`, and that of an `ip-set` while `aggregate` of
+[`policy/ip`](#projection-policyip) is on, holds the fewest networks for its addresses, also those an unlock or a suppression
+leaves (issues #5130, #5132): no two members overlap or are the halves of one network. With it off, members of an `ip-set` may
+overlap. A **generation** is a number the Core Updater advances when a body or its `metadata` changes. `metadata` is an object the
 Core Updater publishes with the body (for an IP set, its action and direction). A change of metadata alone is a new generation,
 answered as a `delta` whose `addEntries` and `removeEntries` are `0`.
 

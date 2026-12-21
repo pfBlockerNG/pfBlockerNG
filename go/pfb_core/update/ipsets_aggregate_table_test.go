@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
 // CIDR Aggregation of a group's whole table (issue #5132): the lists of the feeds stay as they are, the published set is merged.
@@ -227,7 +229,7 @@ func TestAMergedTableHoldsExactlyTheAddressesOfItsLists(t *testing.T) {
 
 		networks := func(rows []string, family string) (out []netip.Prefix) {
 			for _, row := range rows {
-				p, err := memberPrefix(row, family)
+				p, err := apply.Network(row, family)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -241,7 +243,7 @@ func TestAMergedTableHoldsExactlyTheAddressesOfItsLists(t *testing.T) {
 				var listed, fixed []netip.Prefix // of every list, and of the custom ones
 				for _, name := range []string{class + "A", class + "B", class + "C", "G" + class + "_custom"} {
 					b, err := os.ReadFile(filepath.Join(s.Folders[class], name+suffix+".txt"))
-					if err != nil && !os.IsNotExist(err) {
+					if err != nil && !(os.IsNotExist(err) && strings.HasSuffix(name, "_custom")) { // only some rounds have one
 						t.Fatal(err)
 					}
 					ps := networks(strings.Fields(string(b)), family)
@@ -284,7 +286,7 @@ func TestAMergedTableHoldsExactlyTheAddressesOfItsLists(t *testing.T) {
 }
 
 // Scenario: a table of networks wider than a /24 loses no address of its feeds
-// GIVEN random Deny feeds of hosts and of networks of 20 to 32 bits, some with all hosts of a /24, with and without
+// GIVEN random Deny feeds of hosts and of networks of 21 to 32 bits, some with all hosts of a /24, with and without
 // De-Duplication and pMax
 // WHEN the sets are built with CIDR Aggregation on
 // THEN the group's table and the combined one hold every address of the feeds, also where a /24 took the place of rows beside a
@@ -326,7 +328,7 @@ func TestAMergedTableOfWiderNetworksLosesNoAddress(t *testing.T) {
 		for _, id := range []string{"ip-set/G/ipv4", "ip-aggregate/deny/ipv4"} {
 			var held [4096]bool
 			for _, m := range body(t, s.Store, id) {
-				p, err := memberPrefix(m, "ipv4")
+				p, err := apply.Network(m, "ipv4")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -388,6 +390,20 @@ func TestADenyContinentStandsInForANetworkItHoldsInParts(t *testing.T) {
 	wantBodies(t, s, IPInput{Settings: settings,
 		GeoSets: []GeoSet{{Alias: "pfB_Asia_v4", Group: "Asia", Family: "ipv4", Action: "Deny_Both", ListClass: "deny", Path: continent, Changed: true}}},
 		map[string][]string{"ip-set/Asia/ipv4": {"192.0.2.0/25"}, "ip-set/A/ipv4": {}, "ip-set/B/ipv4": {"192.0.2.200"}})
+}
+
+// Scenario: Reputation counts the rows of Deny feeds that were merged first
+// GIVEN De-Duplication, a pMax limit of 3 and two feeds, the later of which holds the earlier one's addresses inside a network
+// WHEN the sets are built with CIDR Aggregation on
+// THEN the table holds that network and not the whole /24: unmerged, the feeds have 4 rows after De-Duplication, merged first 3.
+func TestDenyFeedsAreMergedBeforeReputationCountsThem(t *testing.T) {
+	t.Parallel()
+	s := ipTree(t)
+	parsed(t, s, "A_v4", "192.0.2.5\n192.0.2.7\n")
+	parsed(t, s, "B_v4", "192.0.2.4\n192.0.2.5\n192.0.2.6\n192.0.2.7\n")
+	settings := ipSettings([]any{group("G", "Deny_Both", "deny", "A", "B")}, nil)
+	settings["policy/ip"] = map[string]any{"aggregate": true, "dedup": true, "pMax": true, "pMaxLimit": int64(3)}
+	wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/G/ipv4": {"192.0.2.4/30"}})
 }
 
 // Scenario: DNSBLIP's own entries count towards a whole /24, as a Deny feed's do

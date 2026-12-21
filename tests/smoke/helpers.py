@@ -3070,8 +3070,8 @@ def read_hook_env(vm: SmokeVM, path: str, *, timeout: float = 30.0) -> dict[str,
 # (NOT a listtag) so it round-trips with no '<0>' list XML (mirrors blacklist_selected;
 # see pfblockerng.inc:1174). For each selected Type x family, Core's Updater builds the Native
 # urltable alias ``pfB_<Type>_Aggregated_<family>`` (Type in {Deny,Permit,Match,Native},
-# family in {v4,v6}) = the deduped union of that type's dir (CIDR-collapsed, but for v4 when CIDR
-# Aggregation is on: its feeds are already). NO firewall rule (Native). Deselect/disable tears the aggregate down.
+# family in {v4,v6}) = the union of that type's dir as the fewest networks, whether CIDR Aggregation
+# is on or off. NO firewall rule (Native). Deselect/disable tears the aggregate down.
 # A changed aggregate is loaded by the apply and named in the post-hook PFB_CHANGED_IP_ALIASES.
 
 AGG_TYPES = ("Deny", "Permit", "Match", "Native")
