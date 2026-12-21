@@ -736,3 +736,32 @@ func TestACLOracleGluedImplicitRows(t *testing.T) {
 		}
 	}
 }
+
+// Rows Unbound reads and applies that the gateway used to skip: a prefix length with a leading zero or a plus sign, a
+// quoted word with no blank next to it, and a last row no newline ends (read on the gateway's second reload). The
+// broad allow rows make a skipped row show: without it, the client is answered.
+func TestACLOracleRowsUnboundReadsAndTheGatewayMissed(t *testing.T) {
+	un := startOracleUnbound(t, oracleTree{raw: "access-control: 0.0.0.0/0 allow\n" +
+		"access-control: ::/0 allow\n" +
+		"access-control: 10.0.0.0/08 refuse\n" +
+		"access-control: 11.0.0.0/+8 deny\n" +
+		"access-control: fc00::/07 refuse\n" +
+		"access-control: \"192.168.20.0/24\"refuse\n" +
+		"access-control: 192.168.30.0/24'deny'\n" +
+		"access-control: '192.168.40.0/24'\"deny\"\n" +
+		"access-control: 12.0.0.0/8 deny"})
+	a := NewACL(un.conf, t.Logf)
+	a.Refresh()
+	for _, c := range []struct{ client, unbound string }{
+		{"10.200.1.1", "refused"}, {"11.200.1.1", "dropped"}, {"fd00::1", "refused"},
+		{"192.168.20.5", "refused"}, {"192.168.30.5", "dropped"}, {"192.168.40.5", "dropped"},
+		{"12.1.1.1", "dropped"}, {"13.1.1.1", "answered"}, {"2001:db8::1", "answered"},
+	} {
+		client := mustAddr(t, c.client)
+		got, out := a.Lookup(client), un.probe(t, client)
+		t.Logf("client=%s go=%v unbound=%s", c.client, got, out)
+		if out != c.unbound || got != outcomeAction[c.unbound] {
+			t.Errorf("%s: Unbound says %s, Go says %v; want Unbound %s and Go %v", c.client, out, got, c.unbound, outcomeAction[c.unbound])
+		}
+	}
+}
