@@ -106,6 +106,17 @@ final class AlertsIpAttributionTest extends TestCase
 		$this->assertSame(['/32', 'Spyware', '192.0.2.14', 'pfB_New_v4'], self::now(self::row([7 => '192.0.2.14', 15 => 'ET_v4:Bot'])), 'an ET IQRisk category');
 	}
 
+	/** The icons of a row follow the alias shown: a continent's table takes neither Suppression nor an unlock. */
+	public function testAMovedRowIsAGeoipOneWhenItsAliasNowIsAContinent(): void
+	{
+		$now = static fn (string $alias): array => ['listed' => FALSE, 'feed' => 'New_Feed_v4', 'entry' => '192.0.2.0/25', 'alias' => $alias];
+		foreach ([['pfB_Deny_v4', 'pfB_Europe_v4', TRUE], ['pfB_Europe_v4', 'pfB_New_v4', FALSE], ['pfB_Europe_v4', '', TRUE],
+			['pfB_Deny_v4', 'pfB_New_v4', FALSE]] as $i => [$logged, $alias, $geoip]) {
+			$this->answers["192.0.2.{$i}"] = $now($alias);
+			$this->assertSame($geoip, pfb_ip_render_attribution(self::row([7 => "192.0.2.{$i}", 13 => $logged]))['pfb_geoip'], "{$logged}, now {$alias}");
+		}
+	}
+
 	public function testThePagesRowsAreAskedAboutInOneCall(): void
 	{
 		$rows = [self::row(), self::row(), self::row([7 => '192.0.2.12']), self::row([3 => 'pass'])];

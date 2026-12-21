@@ -16082,6 +16082,8 @@ function pfb_ip_render_query(array $fields): array {
  * keeps filtering, counters, icons and HTML. A row Core cannot be asked about renders as it was logged.
  */
 function pfb_ip_render_attribution(array $fields): array {
+	global $continents;
+
 	$rq = pfb_ip_render_query($fields);
 	$row = array('host' => $rq['host'], 'hostname' => $rq['hostname'], 'pfb_geoip' => $rq['pfb_geoip'], 'field15' => $rq['field15'],
 		'mask' => '', 'feed_new' => '', 'eval_new' => '', 'alias_new' => '', 'pfb_matchtitle' => '');
@@ -16103,7 +16105,10 @@ function pfb_ip_render_attribution(array $fields): array {
 		$row['feed_new'] = $now['feed'];
 		$row['eval_new'] = $now['entry'];
 		$row['mask'] = $mask($now['entry']);
-		$row['alias_new'] = $now['alias'] == $fields[13] ? '' : $now['alias'];
+		if ($now['alias'] !== '' && $now['alias'] !== $fields[13]) {
+			$row['alias_new'] = $now['alias'];
+			$row['pfb_geoip'] = isset($continents[substr($now['alias'], 0, -3)]);	// the icons act on that alias
+		}
 	}
 	return $row;
 }

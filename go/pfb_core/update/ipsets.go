@@ -690,15 +690,16 @@ func dnsblipClamped(text, kind string, ingest map[string]any) string {
 	return b.String()
 }
 
-// listGroupsFile, beside the list folders, holds the lists, as <class>/<name>, that each configured group's alias is published from:
-// a rule's alias leads Core's event log, which reads the file (eventlog's groupsFile), to the feeds of its group (issue #5133).
+// listGroupsFile, beside the list folders, holds the lists, as <class>/<name>, that each alias but the combined ones is published from:
+// a rule's alias leads Core's event log, which reads the file (eventlog's groupsFile), to the feeds of its group (issue #5133), and a list
+// to its alias (issue #5132).
 const listGroupsFile = "ip_lists.groups"
 
 func (s IPSets) writeListGroups(groups []ipGroup, claims []claim) error {
 	aliases := map[string][]string{}
 	for _, c := range claims {
 		g := groups[c.group]
-		if g.generated || !c.ok || c.taken {
+		if !c.ok || c.taken {
 			continue
 		}
 		for _, l := range g.lists {
@@ -714,7 +715,7 @@ func (s IPSets) writeListGroups(groups []ipGroup, claims []claim) error {
 
 // ListsDigestFile, beside the list folders, holds the lists' combined digest (issue #3977): the xxh128 of each list's class,
 // name and xxh128, in class and name order, and that of listGroupsFile. Core's event log (#4724) reads the lists again when it moves;
-// it stays, and the file is not rewritten, while no list's content and no group's lists changed.
+// it stays, and the file is not rewritten, while no list's content and no alias's lists changed.
 const ListsDigestFile = "ip_lists.xxhash128"
 
 func (s IPSets) writeListsDigest() error {

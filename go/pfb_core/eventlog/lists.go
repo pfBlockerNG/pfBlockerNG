@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"math"
 	"net/netip"
 	"os"
@@ -20,12 +21,19 @@ import (
 
 // index is the published lists of one generation: which feed and which entry of it hold an address. An Update makes a new one.
 type index struct {
-	classes map[firewall.Action]*table // the lists a rule of each action was made from, but for the native ones
-	native  *table                     // those of every action
-	et      *table                     // the ET IQRisk categories
-	country func() *table              // the countries' lists, read at their first use: only a continent's rule needs them
-	groups  map[string]group           // by alias, as the rules have it: the feeds' lists it was made from
-	aliases map[string]string          // by the name of a group's list: that alias
+	classes   map[firewall.Action]*table // the lists a rule of each action was made from, but for the native ones
+	native    *table                     // those of every action
+	et        *table                     // the ET IQRisk categories
+	country   func() *table              // the countries' lists, read at their first use: only a continent's rule needs them
+	groups    map[string]group           // by alias, as the rules have it: the feeds' lists it was made from
+	published []published                // the lists of the aliases, by alias
+}
+
+// published is one list the last Update published an alias from.
+type published struct {
+	alias string
+	table *table
+	list  uint32
 }
 
 // group is the lists of one group of feeds: their numbers in table, which its own class chose and not the rule's action, as the
@@ -81,7 +89,6 @@ func loadIndex(dbDir, ccDir string, logf func(string, ...any)) *index {
 		et:      in("ET"),
 		country: sync.OnceValue(func() *table { return read(noCountry, ccDir) }),
 		groups:  map[string]group{},
-		aliases: map[string]string{},
 	}
 	if err := x.readGroups(filepath.Join(dbDir, groupsFile)); err != nil && !errors.Is(err, fs.ErrNotExist) { // an earlier Core wrote none
 		logf("the groups of the firewall events' lists cannot be read: %v", err)
@@ -89,7 +96,8 @@ func loadIndex(dbDir, ccDir string, logf func(string, ...any)) *index {
 	return x
 }
 
-// readGroups reads the groups' lists from path; one that was not read itself is left out.
+// readGroups reads the lists of each alias from path; one that was not read itself is left out. A continent's own list makes no group:
+// its rows name the country instead.
 func (x *index) readGroups(path string) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -100,14 +108,16 @@ func (x *index) readGroups(path string) error {
 		return err
 	}
 	folders := map[string]*table{"deny": x.classes[firewall.Block], "permit": x.classes[firewall.Permit], "match": x.classes[firewall.Match], "native": x.native}
-	for alias, lists := range aliases {
+	for _, alias := range slices.Sorted(maps.Keys(aliases)) {
 		var g group
-		for _, l := range lists { // all of one folder
+		for _, l := range aliases[alias] { // all of one folder
 			folder, name, _ := strings.Cut(l, "/")
 			if t := folders[folder]; t != nil {
 				if i := slices.Index(t.names, name); i >= 0 {
-					g.table, g.lists = t, append(g.lists, uint32(i))
-					x.aliases[name] = alias
+					x.published = append(x.published, published{alias, t, uint32(i)})
+					if name != alias || !ofContinent(alias) {
+						g.table, g.lists = t, append(g.lists, uint32(i))
+					}
 				}
 			}
 		}
@@ -318,49 +328,45 @@ func (x *index) attribute(action firewall.Action, list, etHeader string, addr ne
 	return feed, entry
 }
 
-// find is the feed's list that holds addr for a rule of list, its entry and its alias, all "" when none does. The lists of the rule's own
-// group go first (#5133). Else, as the log has always named them, it is of all lists of the action the last that holds the address
-// itself, else the first one with a network around it, of which the widest is named; a /32 or /128 is a network.
-func (x *index) find(action firewall.Action, list string, addr netip.Addr) (feed, entry, alias string) {
+// find is the feed's list that holds addr for a rule of list, its entry and the table it is in, all zero when none does. The lists of the
+// rule's own group go first (#5133). Else, as the log has always named them, it is of all lists of the action the last that holds the
+// address itself, else the first one with a network around it, of which the widest is named; a /32 or /128 is a network.
+func (x *index) find(action firewall.Action, list string, addr netip.Addr) (feed, entry string, in *table) {
 	if g, ok := x.groups[list]; ok {
 		if feed, entry = g.table.find(addr, g.lists); feed != "" {
-			return feed, entry, list
+			return feed, entry, g.table
 		}
 	}
-	t := x.classes[action]
-	if feed = cmp.Or(x.native.exact(addr, nil), t.exact(addr, nil)); feed != "" {
-		return feed, addr.String(), x.alias(feed)
+	tables := []*table{x.native, x.classes[action]}
+	for _, t := range tables {
+		if feed = t.exact(addr, nil); feed != "" {
+			return feed, addr.String(), t
+		}
 	}
+	tables[0], tables[1] = tables[1], tables[0]
 	if ofContinent(list) {
-		feed, entry = x.country().network(addr, nil)
-		return feed, entry, x.continent(action, list, entry)
+		tables = []*table{x.country()}
 	}
-	if feed, entry = t.network(addr, nil); feed == "" {
-		feed, entry = x.native.network(addr, nil)
-	}
-	return feed, entry, x.alias(feed)
-}
-
-// alias is the alias the last Update published a class folder's list in, "" for none. A list of no group is named like its alias when
-// it is a continent's, and DNSBLIP's is that without the "pfB_".
-func (x *index) alias(list string) string {
-	switch alias := x.aliases[list]; {
-	case alias != "" || strings.HasPrefix(list, "pfB_"):
-		return cmp.Or(alias, list)
-	case strings.HasPrefix(list, "DNSBLIP_"):
-		return "pfB_" + list
-	}
-	return ""
-}
-
-// continent is the alias of a continent of the action that holds a country's entry, list itself if it does; "" when none does.
-func (x *index) continent(action firewall.Action, list, entry string) string {
-	for _, t := range []*table{x.native, x.classes[action]} {
-		for _, name := range append([]string{list}, t.names...) {
-			if x.alias(name) == name && t.has(name, entry) {
-				return name
-			}
+	for _, t := range tables {
+		if feed, entry = t.network(addr, nil); feed != "" {
+			return feed, entry, t
 		}
 	}
-	return ""
+	return "", "", nil
+}
+
+// aliasOf is the first alias, the rule's own before any other, that the last Update published a list from which holds accepts: a list of
+// the action or a native one, or one of the rule's own alias. "" when there is none.
+func (x *index) aliasOf(action firewall.Action, own string, holds func(published) bool) string {
+	first := ""
+	for _, p := range x.published {
+		switch {
+		case p.alias != own && (first != "" || p.table != x.native && p.table != x.classes[action]) || !holds(p):
+		case p.alias == own:
+			return own
+		default:
+			first = p.alias
+		}
+	}
+	return first
 }

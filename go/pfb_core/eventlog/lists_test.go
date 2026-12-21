@@ -146,7 +146,7 @@ func TestTheListsOfTheRulesGroupAreLookedInFirst(t *testing.T) {
 		"ET/ET_Bot.txt":             {"192.0.2.20"},
 		"cc/GB_v4.txt":              {"203.0.113.0/24"},
 		"ip_lists.groups": {`{"pfB_A_v4": ["deny/A2_v4", "deny/A1_v4"], "pfB_A_v6": ["deny/A1_v6"], "pfB_B_v4": ["deny/B1_v4"], "pfB_N_v4": ["native/N1_v4"],
-			"pfB_M_v4": ["match/M1_v4"], "pfB_E_v4": ["deny/ET_v4"], "pfB_Gone_v4": ["deny/Gone_v4", "none/A1_v4", "A1_v4"], "pfB_Empty_v4": [], "pfB_Asia_v4": ["permit/P1_v4"]}`},
+			"pfB_M_v4": ["match/M1_v4"], "pfB_E_v4": ["deny/ET_v4"], "pfB_Europe_v4": ["deny/pfB_Europe_v4"], "pfB_Gone_v4": ["deny/Gone_v4", "none/A1_v4", "A1_v4"], "pfB_Empty_v4": [], "pfB_Asia_v4": ["permit/P1_v4"]}`},
 	})
 	l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: t.Logf}}
 	x := l.index()
@@ -226,7 +226,7 @@ func TestWithoutTheGroupsListsAllListsAreLookedIn(t *testing.T) {
 // GIVEN the lists of an Update and the groups it published them from
 // WHEN a row of a feed that is gone is checked
 // THEN the answer names the alias of the group that published the list found, whatever the settings say by now: a continent's for a
-// country, that of the feed for an ET IQRisk category, and none for a list no alias was published from.
+// country, that of the feed for an ET IQRisk category, the row's own before another's, and none for a list no alias was published from.
 func TestTheAliasOfTheListThatHoldsAnAddressNowIsNamed(t *testing.T) {
 	dir := t.TempDir()
 	writeLists(t, dir, map[string][]string{
@@ -246,8 +246,18 @@ func TestTheAliasOfTheListThatHoldsAnAddressNowIsNamed(t *testing.T) {
 		"deny/pfB_Europe_v4.txt":     {"198.51.100.0/24", "198.51.99.0/24"},
 		"permit/pfB_NAmerica_v4.txt": {"198.51.98.0/24"},
 		"deny/pfB_PS_v4.txt":         {"198.51.97.0/24"},
+		"deny/pfB_Oceania_v4.txt":    {"192.0.2.7", "198.51.96.0/24"},
+		"cc/AU_v4.txt":               {"198.51.96.0/24"},
+		"native/pfB_Top_v4.txt":      {"198.51.99.0/24"},
+		"permit/A_custom_v4.txt":     {"192.0.2.2"},
+		"deny/Shared_v4.txt":         {"192.0.2.8"},
+		"native/My_ET_Local_v4.txt":  {"192.0.2.20"},
+		"permit/My_ET_Pass_v4.txt":   {"192.0.2.20"},
 		"ip_lists.groups": {`{"pfB_A_v4": ["deny/A1_v4", "deny/A_custom_v4"], "pfB_Z_v4": ["deny/pfB_Own_v4"], "pfB_N_v4": ["native/N1_v4"],
-			"pfB_E_v4": ["deny/My_ET_v4"], "pfB_P_v4": ["permit/DE_v4"]}`},
+			"pfB_E_v4": ["deny/My_ET_v4"], "pfB_P_v4": ["permit/DE_v4", "permit/A_custom_v4"], "pfB_DNSBLIP_v4": ["deny/DNSBLIP_v4"],
+			"pfB_Asia_v4": ["deny/pfB_Asia_v4"], "pfB_Europe_v4": ["deny/pfB_Europe_v4"], "pfB_NAmerica_v4": ["permit/pfB_NAmerica_v4"],
+			"pfB_PS_v4": ["deny/pfB_PS_v4"], "pfB_Top_v4": ["native/pfB_Top_v4"], "pfB_S2_v4": ["deny/Shared_v4"], "pfB_S1_v4": ["deny/Shared_v4"],
+			"pfB_D_v4": ["native/My_ET_Local_v4"], "pfB_AP_v4": ["permit/My_ET_Pass_v4"]}`},
 	})
 	l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: t.Logf}}
 	for _, c := range []struct{ what, list, feed, addr, want string }{
@@ -261,7 +271,12 @@ func TestTheAliasOfTheListThatHoldsAnAddressNowIsNamed(t *testing.T) {
 		{"a country, also a feed's name: its continent, not the feed's group", "pfB_Asia_v4", "Was_v4", "198.51.100.7", "pfB_Europe_v4"},
 		{"a country two continents' rows hold: the row's own", "pfB_Asia_v4", "Was_v4", "198.51.99.7", "pfB_Asia_v4"},
 		{"a country only a list of another action holds", "pfB_Asia_v4", "Was_v4", "198.51.98.7", ""},
-		{"an ET IQRisk category: its feed's group", "pfB_X_v4", "My_ET:ET_Gone", "192.0.2.20", "pfB_E_v4"},
+		{"a list whose name another class has too", "pfB_X_v4", "Was_v4", "192.0.2.2", "pfB_A_v4"},
+		{"a continent's list that is no longer published", "pfB_X_v4", "Was_v4", "192.0.2.7", ""},
+		{"a country only such a list holds", "pfB_Asia_v4", "Was_v4", "198.51.96.7", ""},
+		{"a list two aliases have: the first by name", "pfB_X_v4", "Was_v4", "192.0.2.8", "pfB_S1_v4"},
+		{"an ET IQRisk category: the row's own group", "pfB_E_v4", "My_ET:ET_Gone", "192.0.2.20", "pfB_E_v4"},
+		{"an ET IQRisk category: a group with such a feed, of the action", "pfB_X_v4", "My_ET:ET_Gone", "192.0.2.20", "pfB_D_v4"},
 		{"a category the ET IQRisk feed does not take", "pfB_X_v4", "My_ET:ET_Gone", "192.0.2.21", ""},
 		{"no list", "pfB_X_v4", "Was_v4", "192.0.2.99", ""},
 	} {

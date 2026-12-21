@@ -17,7 +17,7 @@ type Logged struct {
 }
 
 // Current is what holds that address now: Listed, the same entry of the same feed; else the feed that does, its entry and the alias
-// the last Update published the feed's list in (index.alias), all "" when none does.
+// the last Update published the feed's list in (index.aliasOf), all "" when none does.
 type Current struct {
 	Listed bool   `json:"listed"`
 	Feed   string `json:"feed"`
@@ -44,30 +44,22 @@ func (l *Log) Check(row Logged) Current {
 		return Current{Listed: true}
 	}
 	var now Current
-	if et { // a category says nothing of the feed: the one the row names by its label is looked up for the alias
-		if now.Feed, now.Entry = x.et.find(row.Address, nil); now.Feed != "" {
-			now.Alias = x.aliases[x.labeled(label, row)]
-		}
-		return now
+	holds := func(p published) bool { // a category says nothing of the feed: attribute found one named with the label
+		held, _ := p.table.find(row.Address, []uint32{p.list})
+		return held != "" && strings.Contains(held, label)
 	}
-	now.Feed, now.Entry, now.Alias = x.find(row.Action, row.List, row.Address)
+	if et {
+		now.Feed, now.Entry = x.et.find(row.Address, nil)
+	} else {
+		var in *table
+		now.Feed, now.Entry, in = x.find(row.Action, row.List, row.Address)
+		holds = func(p published) bool { return p.table == in && p.table.names[p.list] == now.Feed }
+		if ofContinent(row.List) && in == x.country() { // a country's list is no alias's, but a continent's holds its entries
+			holds = func(p published) bool { return p.table.names[p.list] == p.alias && p.table.has(p.alias, now.Entry) }
+		}
+	}
+	if now.Feed != "" {
+		now.Alias = x.aliasOf(row.Action, row.List, holds)
+	}
 	return now
-}
-
-// labeled is the feed whose name holds label, as attribute reads the ET IQRisk header, and whose list holds the row's address.
-func (x *index) labeled(label string, row Logged) string {
-	tables := []*table{x.native, x.classes[row.Action]}
-	if g, ok := x.groups[row.List]; ok {
-		tables = append(tables, g.table)
-	}
-	for _, t := range tables {
-		for i, name := range t.names {
-			if strings.Contains(name, label) {
-				if feed, _ := t.find(row.Address, []uint32{uint32(i)}); feed != "" {
-					return feed
-				}
-			}
-		}
-	}
-	return ""
 }
