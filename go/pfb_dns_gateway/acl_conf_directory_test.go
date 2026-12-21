@@ -84,3 +84,14 @@ func TestACLRefreshWatchesWhetherTheDirectoryIsThere(t *testing.T) {
 	}
 	checkLookup(t, a, "10.1.2.3", ACLDrop)
 }
+
+// A directory whose name holds a pattern character is a name: only the include's own pattern is matched.
+func TestACLDirectoryNameWithAPatternCharacterIsTakenLiterally(t *testing.T) {
+	a, _, _ := newACLTree(t, map[string]string{
+		"unbound.conf":     "directory: \"{dir}/a*b\"\ninclude: acl.d/*.conf\n",
+		"a*b/acl.d/x.conf": aclText("10.1.0.0/16 deny"),
+		"axb/acl.d/x.conf": aclText("10.2.0.0/16 deny"),
+	})
+	checkLookup(t, a, "10.1.2.3", ACLDrop)
+	checkLookup(t, a, "10.2.2.3", ACLRefuse)
+}
