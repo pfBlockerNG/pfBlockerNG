@@ -225,14 +225,15 @@ func TestACLUnterminatedLastLineOfAnyFileIsReadOnTheNextReload(t *testing.T) {
 		before ACLAction // for 10.1.1.1 on the first load, which leaves the last line out
 		want   ACLAction // for 10.1.1.1 once the next reload has read it
 	}{
+		// An include is read at once: a path cut short by a write in progress names no file and fails the load.
 		{"include on the last line", map[string]string{
 			"unbound.conf": "server:\ninclude: {dir}/b.conf",
 			"b.conf":       aclText("10.1.0.0/16 deny"),
-		}, ACLRefuse, ACLDrop},
+		}, ACLDrop, ACLDrop},
 		{"include-toplevel on the last line", map[string]string{
 			"unbound.conf": "server:\ninclude-toplevel: {dir}/b.conf",
 			"b.conf":       "server:\n" + aclText("10.1.0.0/16 deny"),
-		}, ACLRefuse, ACLDrop},
+		}, ACLDrop, ACLDrop},
 		{"row on the last line of an included file", map[string]string{
 			"unbound.conf": "server:\ninclude: {dir}/b.conf\n",
 			"b.conf":       "access-control: 10.1.0.0/16 deny",
@@ -378,26 +379,62 @@ func TestACLWaitingLastDenyKeepsTheActionInForceForItsNetblock(t *testing.T) {
 	checkLookup(t, a, "10.1.1.1", ACLDrop)
 }
 
-// An `include:` on a last line that waits holds back the whole reload: its rows are unknown until it is read, so a
-// save that drops the final newline after it keeps the included denies in force.
-func TestACLWaitingLastIncludeKeepsTheRulesInForce(t *testing.T) {
+// An `include:` on a last line no newline ends is read at once, so the rows after it in the including file, and those
+// it includes, apply from the first load; a save that drops the final newline keeps the included denies in force.
+func TestACLLastIncludeWithoutANewlineIsReadAtOnce(t *testing.T) {
 	dir := t.TempDir()
 	included := filepath.Join(dir, "b.conf")
-	if err := os.WriteFile(included, []byte(aclText("10.1.0.0/16 deny")), 0o644); err != nil {
+	if err := os.WriteFile(included, []byte(aclText("10.1.1.1/32 allow", "10.2.0.0/16 deny")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inner := filepath.Join(dir, "a.conf")
+	if err := os.WriteFile(inner, []byte(aclText("10.0.0.0/8 deny")+"include: "+included), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	conf := filepath.Join(dir, "unbound.conf")
-	if err := os.WriteFile(conf, []byte("server:\ninclude: "+included+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(conf, []byte("server:\ninclude: "+inner+"\n"+aclText("10.3.3.3/32 allow")), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	a := NewACL(conf, t.Logf)
+	var log capturedLog
+	a := NewACL(conf, log.logf)
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	checkLookup(t, a, "10.2.2.2", ACLDrop)
+	checkLookup(t, a, "10.3.3.3", ACLForward)
+	checkLookup(t, a, "10.4.4.4", ACLDrop)
+	if strings.Contains(log.joined(), "no newline") || a.Refresh() {
+		t.Errorf("a last include must neither wait nor make the next tick reload; log:\n%s", log.joined())
+	}
+}
+
+// A last line caught before its row is complete (`10.1.1.1/32 al`) names no action, so nothing tells which netblock
+// it will act on: the whole reload waits, and the rules in force stay until the next reload reads the line.
+func TestACLLastLineCutBeforeItsActionHoldsBackTheReload(t *testing.T) {
+	path := writeACLFile(t, aclText("10.0.0.0/8 deny", "10.1.1.1/32 allow"))
+	a := NewACL(path, t.Logf)
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+
+	rewriteFile(t, path, aclText("10.0.0.0/8 deny")+"access-control: 10.1.1.1/32 al")
+	if !a.Refresh() {
+		t.Fatal("Refresh() after the cut-off write: got changed=false, want true")
+	}
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+
+	rewriteFile(t, path, aclText("10.0.0.0/8 deny")+"access-control: 10.1.1.1/32 allow")
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	checkLookup(t, a, "10.2.2.2", ACLDrop)
+}
+
+// A row read before the waiting line for the same netblock applies until the waiting line is read; the action the
+// last good rules gave that netblock does not replace it.
+func TestACLWaitingLastRowKeepsARowReadAboveItForTheSameNetblock(t *testing.T) {
+	path := writeACLFile(t, aclText("10.1.1.1/32 deny"))
+	a := NewACL(path, t.Logf)
 	checkLookup(t, a, "10.1.1.1", ACLDrop)
 
-	rewriteFile(t, conf, "server:\ninclude: "+included)
-	if !a.Refresh() {
-		t.Fatal("Refresh() after the save: got changed=false, want true")
-	}
-	checkLookup(t, a, "10.1.1.1", ACLDrop)
+	rewriteFile(t, path, aclText("10.1.1.1/32 allow")+"access-control: 10.1.1.1/32 refuse")
 	a.Refresh()
-	checkLookup(t, a, "10.1.1.1", ACLDrop)
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLRefuse)
 }
