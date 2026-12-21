@@ -1176,32 +1176,36 @@ scope. A continent and DNSBLIP follow their own action. The rows of a continent 
 gateway), so a group whose rule they narrow still stands in for another one.
 
 **A table that did not load (issue #5214).** A Deny group whose set the last apply reported as failed stands in for no
-list of another group: the next Update leaves what they share in the other lists too. The group itself still yields to
-the lists before it whose tables loaded, so its own set does not grow by the failure, and a set that a limit refused can
-fit again. Two groups that failed do not yield to each other. `ipset.Scope` says so with a group number beside the
-directions. IPv4 and IPv6 sets fail each on their own, and the /24 that dMax or pMax puts in the place of rows follows
-the same rule. The saved state notes the failure, so the lists are recomputed when it begins and when it ends, and by
-nothing else. Once an apply has loaded the table, the next Update that builds the IP lists takes the shared entries out
-of the other lists again.
+list of another group, a custom list included: from the next Update on, a list that gave up an address for it alone
+holds that address again. The other groups go on standing in for each other. The failed group itself still yields to the
+lists before it whose tables loaded, so what it shares with them does not come back into its own set. Two groups that
+failed do not yield to each other. `ipset.Scope` says so with a group number beside the directions. IPv4 and IPv6 sets
+fail each on their own, and the /24 that dMax or pMax puts in the place of rows follows the same rule. The saved state
+notes the failure, so the lists are recomputed when it begins and when it ends; one that lasts recomputes nothing. Once
+an apply has reported no failure for the set, the next Update that builds the IP lists takes the shared entries out of
+the other lists again.
 
 - **What counts as failed** is any failure that the last apply reported for the set, not only a refusal by the firewall:
   a body that the Outpost could not read, an action that changed since the snapshot, or a cursor that could not be
   written count too. In the last case the table did load, and the other lists only hold more entries than they need
-  until the next Update. The record is `openFailures` of `updater.json`, by alias.
+  until a later Update takes them out. The record is `openFailures` of `updater.json`, by alias.
+- **What no apply reports is not seen:** a firewall reload that fails after it was launched, a set that nftables does
+  not declare yet, or the result of an apply whose Update was killed before it saved it. Core goes by the last result it
+  saved, until another apply names the failure or its end.
 - **Why not the resource store.** After an apply that was deferred, crashed or was refused as a whole, no new set has an
   applied generation, and taking them all as failed would give other sets a new generation for nothing. A set that was
   loaded before keeps its applied generation when an apply fails to load it again, such as after a boot that left its
   table empty.
 - **There is no second request within an Update.** From the first failure to the next Update's apply, an address that
   moved to the failed table can be in no table.
-- **A limit on the entries of all tables together:** the other lists grow by what they share with the failed table,
-  which takes room that this table may need. The refusal can then last, or reach another table, which keeps its last
-  good generation. A higher limit or fewer lists end it.
-- **A firewall reload that could not be launched** makes the apply report every set as failed, so the next Update
-  de-duplicates no group against another one.
+- **A limit on the entries** can make a refusal last, or reach another table, which keeps its last good generation: a
+  set that is over the limit by itself stays refused, and the other lists grow by what they share with it. With a limit
+  on all tables together they also take room that the failed table may need. A higher limit or fewer lists end it.
+- **A firewall reload that could not be launched** makes the apply report every set it was asked to load as failed, so
+  the next Update de-duplicates none of their groups against another one. A dnsbl Update asks for DNSBLIP's sets alone.
 - **Reputation** counts as with any lists of several scopes (above): a host in one list and a network that holds it in
   another are two rows. A /24 can therefore reach the limit just while a table fails, which changes the lists that hold
-  its rows, the failed one too.
+  its rows, the failed one too. With a suppressed address in that /24, the failed set can grow by it.
 
 **Networks wider than a /24 (issue #5128).** A pass that replaces the rows of a /24 by one `x.y.z.0/24` row (the full /24 of a
 feed, a feed's Reputation, dMax, pMax) takes only the rows inside that /24: hosts and prefixes of 24 bits or more. A wider network
@@ -1209,12 +1213,14 @@ that starts there stays in its list. It still counts as one row towards the limi
 
 **Without the country database (issue #5159).** While it is missing or cannot be opened, an Update that has nothing to recompute
 leaves the lists as they are, so a /24 that dMax blocks stays blocked as a whole. One that recomputes them cannot tell the
-countries apart: dMax blocks no /24, and Max, which reads only the IPv4 feeds that changed, treats each /24 of theirs as one of no
-excluded country. The state then says that a list was built without the database, and the first Update that builds the IP lists
-with it again recomputes them all once, with Max or dMax on. A scheduled Update or a retry does so only inside the apply window;
-one asked for by hand does so at any time. A DNSBL Update, or a scheduled one that finds nothing due, does not build the IP lists.
-A new version of the database recomputes nothing by itself: dMax uses it from the next Update that recomputes the lists, and Max
-for each feed from that feed's next change, or for all of them from the next change of a setting or Force Reload.
+countries apart: dMax blocks no /24, and Max, which reads only the IPv4 feeds that changed, treats each /24 of theirs as one of
+no excluded country. The state then says that a list was built without the database, and the first Update that builds the IP
+lists with it again recomputes them all once, with Max or dMax on. A scheduled Update or a retry does so only inside the apply
+window, and one outside it that recomputes the lists for a table that failed, or loaded again (issue #5214), does it as without
+the database; one asked for by hand does so at any time. A DNSBL Update, or a scheduled one that finds nothing due, does not
+build the IP lists. A new version of the database recomputes nothing by itself: dMax uses it from the next Update that
+recomputes the lists, and Max for each feed from that feed's next change, or for all of them from the next change of a setting
+or Force Reload.
 
 **Match lists (issue #5158).** With ccwhite or ccblack Action set to Match, an Update writes the /24s concerned, each with the
 rows inside it behind a `!`, to `match/generated/` in Core's database folder, for an Alias Match group to take as its source. A

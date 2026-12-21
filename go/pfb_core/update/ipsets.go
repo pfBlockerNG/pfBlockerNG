@@ -184,6 +184,8 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	if !slices.Equal(order, st.Order) || policyDigest != st.Policy ||
 		s.Geo != nil && !st.Geo && !in.HoldGeoRecompute && (cfg.Rep || cfg.DRep) {
 		changed = order
+	} else if !st.Geo && in.HoldGeoRecompute {
+		cfg.Geo = nil // a table that failed, or loaded again, recomputes the lists too: that does not bring the held one forward
 	}
 	p := ipset.ResumePipeline(cfg, ipset.State{Snap: st.Snap, Deny: st.Deny, Master: st.Master, MatchRep: st.MatchRep, MatchRepDRep: st.MatchRepDRep, MatchExempt: st.MatchExempt})
 	pass := p.Pass(changed, nil)
