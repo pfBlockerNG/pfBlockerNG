@@ -310,6 +310,31 @@ HOST
     The contents of file "${pfborig}${alias}.orig" should equal '2001:db8::9'
   End
 
+  It 'drops the DNSBL VIP from the previous data it restores'
+    # An earlier update kept the VIP as the domain's address; restoring that
+    # file as it is would keep the VIP on every later update.
+    printf '### Domain: good.example ###\n203.0.113.5\n### Domain: vip.example ###\n10.10.10.1\n' > "${pfborig}${alias}.orig"
+    dedup="vip.example"
+    When call whoisconvert 10.10.10.1
+    The status should be success
+    The stdout should include 'Restoring previous data'
+    The path "${pfborig}${alias}.fail" should be exist
+    The contents of file "${pfborig}${alias}.orig" should include '203.0.113.5'
+    The contents of file "${pfborig}${alias}.orig" should not include '10.10.10.1'
+    The path "${pfborig}${alias}.bk" should not be exist
+  End
+
+  It 'drops :: from the previous IPv6 data it restores'
+    max="_v6"
+    printf '### Domain: blocked6.example ###\n::\n' > "${pfborig}${alias}.orig"
+    dedup="blocked6.example"
+    When call whoisconvert
+    The status should be success
+    The stdout should include 'Restoring previous data'
+    The path "${pfborig}${alias}.fail" should be exist
+    The contents of file "${pfborig}${alias}.orig" should not include '::'
+  End
+
   It 'fails an entry answered with the IPv6 DNSBL VIP and keeps the other entries'
     max="_v6"
     dedup="good6.example,vip6.example"
