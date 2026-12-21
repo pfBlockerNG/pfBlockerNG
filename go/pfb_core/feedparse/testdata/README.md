@@ -52,7 +52,7 @@ Case: `id`, `description`, `config` and `rows`.
 
 - `config`: `vtype` (`_v4`/`_v6`), `pftype` (`auto`/`regex`), `custom` (bool), `cidr_floor_v4` and `cidr_floor_v6`
   (`"Disabled"` or a decimal string), `suppression` (bool).
-- `rows`: non-empty list, run in order; each `{"line" | "line_hex", "expect"}` plus an optional `"appliance": true`, the
+- `rows`: non-empty list, run in order; each `{"line" | "line_hex", "expect"}` plus an optional `"appliance": true` and an optional `old_expect`, the
   line as `fgets()` returns it (its `\n` included, none inside). `appliance` marks a row whose old-path result is the
   pfSense appliance's: there `is_ipaddrv6()` ends in PEAR Net_IPv6 (1.3.0b4 with pfSense's patch) where the off-appliance
   double uses `filter_var`. The PHP runner skips such a row unless the host's `is_ipaddrv6()` accepts a trailing blank after
@@ -60,7 +60,14 @@ Case: `id`, `description`, `config` and `rows`.
   "line" | "line_hex", "suppressed": bool, "parse_fail": int, "detailed_parse_fail": bool, "messages" | "messages_hex":
   [...]}`: the entries appended to the list, the line as the parse-error log shows it, and the replay's other fields for
   this line alone (`parse_fail` is this line's increment).
-  `messages_hex` (hex of each message) replaces `messages` when one is not valid UTF-8.
+  `messages_hex` (hex of each message) replaces `messages` when one is not valid UTF-8. `old_expect` has the shape of
+  `expect` and is present only where Core differs from the old path on purpose (never equal to `expect`); its case's
+  `description` names the decision. The Go runner asserts `expect` and only checks the shape of `old_expect`; on an
+  `appliance` row, `old_expect` is the appliance's result.
+- Rows with an `old_expect` (#5178): Core keeps an IPv6 address that a blank and a comment follow (`v6a-comments`), reads
+  `a - b` as a range, gives the addresses of a line with one `-` that is no range of two addresses where the old path gave
+  nothing, and counts such a line with no address (`1234:5678-1234:5678`) as a parse failure (`v6a-range`, `v6r-extract`,
+  `v6r-hostile`).
 
 Type (`IPParseType()`, the parser the apply script picks for a feed): `id`, `description`, `format` (the list's
 `format`), `url`, `expect` (`auto`/`regex`). The PHP runner cuts the dispatch block out of the apply script and

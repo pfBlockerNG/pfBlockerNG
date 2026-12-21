@@ -196,7 +196,7 @@ func parseIPCase(raw json.RawMessage) (*ipCase, error) {
 	}
 	for i, rr := range rows {
 		what := fmt.Sprintf("%s row %d", c.ID, i)
-		rm, err := keysOf(rr, what, []string{"expect"}, []string{"appliance"}, [2]string{"line", "line_hex"})
+		rm, err := keysOf(rr, what, []string{"expect"}, []string{"appliance", "old_expect"}, [2]string{"line", "line_hex"})
 		if err != nil {
 			return nil, err
 		}
@@ -209,48 +209,65 @@ func parseIPCase(raw json.RawMessage) (*ipCase, error) {
 		if row.Line, err = feedBytes(rm, "line"); err != nil {
 			return nil, fmt.Errorf("%s: %v", what, err)
 		}
-		em, err := keysOf(rm["expect"], what+" expect", []string{"entries", "suppressed", "parse_fail", "detailed_parse_fail"}, nil,
-			[2]string{"line", "line_hex"}, [2]string{"messages", "messages_hex"})
-		if err != nil {
+		if row.Expect, err = parseIPExpect(rm["expect"], what+" expect"); err != nil {
 			return nil, err
 		}
-		e := &row.Expect
-		if err := strictInto(rm["expect"], &struct {
-			Entries  *[]string `json:"entries"`
-			Supp     *bool     `json:"suppressed"`
-			Fail     *int      `json:"parse_fail"`
-			Detailed *bool     `json:"detailed_parse_fail"`
-			Line     any       `json:"line"`
-			LineHex  any       `json:"line_hex"`
-			Msgs     any       `json:"messages"`
-			MsgsHex  any       `json:"messages_hex"`
-		}{Entries: &e.Entries, Supp: &e.Suppressed, Fail: &e.ParseFail, Detailed: &e.Detailed}); err != nil {
-			return nil, fmt.Errorf("%s: %v", what, err)
-		}
-		if e.Line, err = feedBytes(em, "line"); err != nil {
-			return nil, fmt.Errorf("%s: %v", what, err)
-		}
-		if raw, ok := em["messages"]; ok {
-			err = json.Unmarshal(raw, &e.Messages)
-		} else {
-			var hs []string
-			if err = json.Unmarshal(em["messages_hex"], &hs); err == nil {
-				for _, h := range hs {
-					b, herr := hex.DecodeString(h)
-					if herr != nil || h != strings.ToLower(h) {
-						err = fmt.Errorf("bad hex %q", h)
-						break
-					}
-					e.Messages = append(e.Messages, string(b))
-				}
+		if raw, ok := rm["old_expect"]; ok { // the retired PHP path's answer; no runner asserts it, this one only checks its shape
+			old, err := parseIPExpect(raw, what+" old_expect")
+			if err != nil {
+				return nil, err
 			}
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%s: messages: %v", what, err)
+			if describeIPLine("", old) == describeIPLine("", row.Expect) {
+				return nil, fmt.Errorf("%s: old_expect equals expect; it is present only where Core differs from the old path", what)
+			}
 		}
 		c.Rows = append(c.Rows, row)
 	}
 	return &c, nil
+}
+
+// parseIPExpect reads one expectation object of a row.
+func parseIPExpect(raw json.RawMessage, what string) (ipExpect, error) {
+	var e ipExpect
+	em, err := keysOf(raw, what, []string{"entries", "suppressed", "parse_fail", "detailed_parse_fail"}, nil,
+		[2]string{"line", "line_hex"}, [2]string{"messages", "messages_hex"})
+	if err != nil {
+		return e, err
+	}
+	if err := strictInto(raw, &struct {
+		Entries  *[]string `json:"entries"`
+		Supp     *bool     `json:"suppressed"`
+		Fail     *int      `json:"parse_fail"`
+		Detailed *bool     `json:"detailed_parse_fail"`
+		Line     any       `json:"line"`
+		LineHex  any       `json:"line_hex"`
+		Msgs     any       `json:"messages"`
+		MsgsHex  any       `json:"messages_hex"`
+	}{Entries: &e.Entries, Supp: &e.Suppressed, Fail: &e.ParseFail, Detailed: &e.Detailed}); err != nil {
+		return e, fmt.Errorf("%s: %v", what, err)
+	}
+	if e.Line, err = feedBytes(em, "line"); err != nil {
+		return e, fmt.Errorf("%s: %v", what, err)
+	}
+	if raw, ok := em["messages"]; ok {
+		err = json.Unmarshal(raw, &e.Messages)
+	} else {
+		var hs []string
+		if err = json.Unmarshal(em["messages_hex"], &hs); err == nil {
+			for _, h := range hs {
+				b, herr := hex.DecodeString(h)
+				if herr != nil || h != strings.ToLower(h) {
+					err = fmt.Errorf("bad hex %q", h)
+					break
+				}
+				e.Messages = append(e.Messages, string(b))
+			}
+		}
+	}
+	if err != nil {
+		return e, fmt.Errorf("%s: messages: %v", what, err)
+	}
+	return e, nil
 }
 
 func loadIPCorpus(t *testing.T) *ipCorpus {
@@ -322,6 +339,12 @@ func TestIPCorpusLoaderIsStrict(t *testing.T) {
 	if c, err := parseIPCorpus([]byte(corpus(applianceRow, typ))); err != nil || !c.Cases[0].Rows[0].Appliance {
 		t.Fatalf("appliance row not accepted and read: %v", err)
 	}
+	oldExpect := func(entries string) string {
+		return strings.Replace(kase("a", ""), `, "expect": `, `, "old_expect": {"entries": [`+entries+`], "line": "1.2.3.4", "suppressed": false, "parse_fail": 0, "detailed_parse_fail": false, "messages": []}, "expect": `, 1)
+	}
+	if _, err := parseIPCorpus([]byte(corpus(oldExpect(""), typ))); err != nil {
+		t.Fatalf("old_expect row rejected: %v", err)
+	}
 	bad := map[string]string{
 		"unknown case key":    corpus(kase("a", `, "extra": 1`), typ),
 		"duplicate id":        corpus(kase("a", "")+","+kase("a", ""), typ),
@@ -332,6 +355,8 @@ func TestIPCorpusLoaderIsStrict(t *testing.T) {
 		"line and line_hex":   corpus(strings.Replace(kase("a", ""), `{"line": "1.2.3.4\n",`, `{"line": "1.2.3.4\n", "line_hex": "00",`, 1), typ),
 		"appliance false":     corpus(strings.Replace(kase("a", ""), `{"line": "1.2.3.4\n",`, `{"line": "1.2.3.4\n", "appliance": false,`, 1), typ),
 		"appliance a string":  corpus(strings.Replace(kase("a", ""), `{"line": "1.2.3.4\n",`, `{"line": "1.2.3.4\n", "appliance": "yes",`, 1), typ),
+		"old_expect = expect": corpus(oldExpect(`"1.2.3.4"`), typ),
+		"bad old_expect":      corpus(strings.Replace(oldExpect(""), `"old_expect": {"entries": [], `, `"old_expect": {`, 1), typ),
 		"unknown row key":     corpus(strings.Replace(kase("a", ""), `{"line": "1.2.3.4\n",`, `{"x": 1, "line": "1.2.3.4\n",`, 1), typ),
 		"unknown type key":    corpus(kase("a", ""), strings.Replace(typ, `"url": "u"`, `"url": "u", "x": 1`, 1)),
 		"type duplicate id":   corpus(kase("a", ""), typ+","+typ),

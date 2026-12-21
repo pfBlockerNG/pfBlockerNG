@@ -236,30 +236,19 @@ func parseIPLine(rawLine string, cfg IPConfig) ipParsed {
 	if v6 {
 		if auto && strings.IndexByte(line, ':') >= 0 {
 			line, _, _ = strings.Cut(line, "#")
-			if validateIPv6(line) {
-				v6Entry(&res, line, cfg)
-				res.line = line
-				return res
-			}
 		}
-		if strings.Contains(line, "-") && strings.Contains(line, ":") {
-			m := strings.Split(line, "-")
-			if len(m) == 2 && strings.IndexByte(rawLine, 0) < 0 {
-				for _, cidr := range ipRangeToSubnets(m[0], m[1]) {
-					if phpEmpty(cidr) {
-						continue
-					}
-					if validateIPv6(cidr) {
-						v6Entry(&res, cidr, cfg)
-					} else {
-						parseError = true
-					}
-				}
-				if !parseError {
-					res.line = line
-					return res
-				}
-			}
+		// validateIPv6 reads the blanks a comment leaves behind as part of some addresses, which sanitizeIPv6 then refuses (issue #5178).
+		ip := strings.TrimSpace(line)
+		if auto && validateIPv6(ip) {
+			v6Entry(&res, ip, cfg)
+			res.line = line
+			return res
+		}
+		rng, _, _ := strings.Cut(ip, ";")
+		rng, _, _ = strings.Cut(rng, "//")
+		if strings.IndexByte(rawLine, 0) < 0 && v6Range(&res, rng, cfg) {
+			res.line = line
+			return res
 		}
 		if matches := ipv6Matches(rawLine); len(matches) > 0 {
 			cf := strings.Contains(rawLine, "cf-footer-item")
@@ -301,6 +290,25 @@ func v6Entry(res *ipParsed, candidate string, cfg IPConfig) {
 	} else {
 		res.suppressed = true
 	}
+}
+
+// v6Range adds the networks of an 'address-address' candidate, blanks around the '-' allowed; false when it is no such range.
+// An end with a zone, an IPv4 tail or a further hyphen is none: ipRangeToSubnets reads none of them right.
+func v6Range(res *ipParsed, candidate string, cfg IPConfig) bool {
+	a, b, found := strings.Cut(candidate, "-")
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	if !found || strings.ContainsAny(a+b, "%.-") || !isIPAddrV6(a) || !isIPAddrV6(b) {
+		return false
+	}
+	read := true
+	for _, cidr := range ipRangeToSubnets(a, b) {
+		if validateIPv6(cidr) {
+			v6Entry(res, cidr, cfg)
+		} else {
+			read = false
+		}
+	}
+	return read
 }
 
 func sameInetPton(a, b string) bool {
