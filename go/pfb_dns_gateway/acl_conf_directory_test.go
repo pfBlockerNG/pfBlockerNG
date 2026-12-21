@@ -117,8 +117,10 @@ func TestACLDotDotAfterASymlinkIsResolvedByTheKernel(t *testing.T) {
 	checkLookup(t, a, "10.2.2.3", ACLDrop)
 }
 
-// Unbound moves only when its chdir succeeds: a directory it may not enter leaves it where it was.
-func TestACLDirectoryUnboundMayNotEnterLeavesItWhereItWas(t *testing.T) {
+// Unbound's start reads its config as root, which may change into any directory, so the walk enters a `directory:`
+// whatever its mode. A user that may not search it then fails to read the include; it never falls back to the rows of
+// the directory it stood in before.
+func TestACLDirectoryIsEnteredWhateverItsMode(t *testing.T) {
 	_, dir, _ := newACLTree(t, map[string]string{
 		"unbound.conf":    "directory: {dir}\ndirectory: closed\ninclude: acl.conf\n",
 		"acl.conf":        aclText("10.1.0.0/16 deny"),
@@ -129,8 +131,49 @@ func TestACLDirectoryUnboundMayNotEnterLeavesItWhereItWas(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
-	b := NewACL(filepath.Join(dir, "unbound.conf"), t.Logf)
-	checkLookup(t, b, "10.1.2.3", ACLDrop)
+	log := &capturedLog{}
+	b := NewACL(filepath.Join(dir, "unbound.conf"), log.logf)
+	if os.Geteuid() == 0 {
+		checkLookup(t, b, "10.1.2.3", ACLRefuse)
+		return
+	}
+	checkLookup(t, b, "10.1.2.3", ACLForward)
+	if !strings.Contains(log.joined(), "forwarding every query") {
+		t.Errorf("want the load to fail on the include it may not read; log:\n%s", log.joined())
+	}
+}
+
+// The gateway reads its first config as root and then becomes Unbound's user before it refreshes. A directory only
+// root may search is still where Unbound's start stands, so the change of user does not move the walk back to the rows
+// of the directory before it: the include it can no longer read is a failed reload, and the rules read as root stay.
+func TestACLDirectoryEnteredAsRootStaysWhenTheUserChanges(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root: what it checks is the gateway's change from root to another user")
+	}
+	dir := os.Getenv("PFB_ACL_DIR_TREE") // the child gets the tree root made, so root also removes it
+	if dir == "" {
+		dir = confTree(t, map[string]string{
+			"unbound.conf":    "directory: {dir}\ndirectory: closed\ninclude: acl.conf\n",
+			"acl.conf":        aclText("10.1.0.0/16 deny"),
+			"closed/acl.conf": aclText("10.1.0.0/16 refuse"),
+		})
+		for _, d := range []string{filepath.Dir(dir), dir} { // the user may reach the tree, not search closed
+			if err := os.Chmod(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chmod(filepath.Join(dir, "closed"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PFB_ACL_DIR_TREE", dir)
+		runAsModeUser(t, "TestACLDirectoryEnteredAsRootStaysWhenTheUserChanges")
+		return
+	}
+	a := NewACL(filepath.Join(dir, "unbound.conf"), t.Logf)
+	checkLookup(t, a, "10.1.2.3", ACLRefuse)
+	becomeModeUser(t)
+	settle(a)
+	checkLookup(t, a, "10.1.2.3", ACLRefuse)
 }
 
 // The value of `directory:` may be single-quoted, as any Unbound string.
@@ -161,8 +204,9 @@ func TestACLDirectoryKeepsBackslashEscapesAsUnboundReadsThem(t *testing.T) {
 // Unbound's include takes double quotes only and refuses a single-quoted path, so the gateway does not load it either.
 func TestACLSingleQuotedIncludeFailsTheLoad(t *testing.T) {
 	a, _, log := newACLTree(t, map[string]string{
-		"unbound.conf": "include: '{dir}/acl.conf'\n",
+		"unbound.conf": "directory: {dir}\ninclude: 'acl.conf'\n",
 		"acl.conf":     aclText("10.1.0.0/16 deny"),
+		"'acl.conf'":   aclText("10.1.0.0/16 refuse"),
 	})
 	checkLookup(t, a, "10.1.2.3", ACLForward)
 	if !strings.Contains(log.joined(), "forwarding every query") {
