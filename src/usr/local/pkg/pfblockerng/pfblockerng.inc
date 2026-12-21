@@ -13107,7 +13107,9 @@ function pfb_apply_alias_delta(
  * cannot be opened, holds a line that is not a member of the family (an empty line and a CRLF line included), holds a
  * line longer than an IP set member, or holds another number of lines than its count sends nothing. Then the adds and the
  * deletes go to pfctl in batches of $batch_size (clamped to [64, 4096]), each in a batch file of mode 0600 that pfctl reads
- * with -f, so a member is never an argument; a failed batch leaves the remaining ones sent. The second pass, which feeds
+ * with -f, so a member is never an argument. After a failed or skipped add batch the remaining adds still go out and no delete
+ * does: an added network may cover what the deletes remove (issue #5132), so the table keeps its old entries until a replace
+ * succeeds. A failed delete batch leaves the remaining ones sent. The second pass, which feeds
  * pfctl, checks each line again and the count at the end, against a file that changes between the two passes: on a bad line
  * the sending stops, on a wrong count it ends; the batches already sent stay applied and ok is FALSE. A delta never closes the
  * ip/<table>/apply ledger entry, only a replace does. A failed or skipped batch opens it, naming that failure. A run that
@@ -13267,7 +13269,7 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 	// a batch never closes the entry, only a replace does: the table may be behind its mirror from an earlier run
 	// set before pfb_pfctl_table_op() is entered, so a throw before pfctl runs counts too: this errs towards opening the entry
 	$pushed = FALSE;
-	$push   = static function (string $op, array $chunk) use ($table, $pfctl_bin, $tmpdir, &$pushed, &$failed): void {
+	$push   = static function (string $op, array $chunk) use ($table, $pfctl_bin, $tmpdir, &$pushed, &$failed): bool {
 		global $pfb;
 		$data = implode("\n", $chunk) . "\n";
 		// 'x': a fresh file of this run's own, never one that is already there
@@ -13287,8 +13289,9 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 				if ($written) {
 					// a batch went out once pfctl is called, whatever the call then does
 					$pushed = TRUE;
-					$failed = pfb_pfctl_table_op($table, $op, '-f ' . escapeshellarg($path), $pfctl_bin, FALSE)['failed'] || $failed;
-					return;
+					$refused = pfb_pfctl_table_op($table, $op, '-f ' . escapeshellarg($path), $pfctl_bin, FALSE)['failed'];
+					$failed  = $refused || $failed;
+					return !$refused;
 				}
 			} finally {
 				@unlink($path);
@@ -13302,9 +13305,11 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 			pfb_sync_status_open('ip', $table, 'apply', trim($message) . ': the batch file failed', $pfb['outpostdir']);
 		}
 		$failed = TRUE;
+		return FALSE;
 	};
 
 	$reason = '';
+	$sent   = TRUE;	// every batch so far; $failed may name the forced replace
 	try {
 		foreach (['add' => [$sides[0], $add_entries], 'delete' => [$sides[1], $remove_entries]] as $op => [$lines, $count]) {
 			$chunk = [];
@@ -13325,16 +13330,22 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 				$chunk[] = $line;
 				$read++;
 				if (count($chunk) === $batch_size) {
-					$push($op, $chunk);
+					$sent  = $push($op, $chunk) && $sent;
 					$chunk = [];
 				}
 			}
 			if ($chunk !== []) {
-				$push($op, $chunk);
+				$sent = $push($op, $chunk) && $sent;
 			}
 			if ($read !== $count) {
 				$reason = "Updating [ {$table} ]: {$op} read {$read} members, not {$count}";
 				pfb_logger(" {$reason}\n", 1);
+			}
+			if ($op === 'add' && !$sent) {
+				if ($remove_entries > 0) {
+					pfb_logger(" Updating [ {$table} ]: an add failed, so nothing is removed and its old entries stay\n", 1);
+				}
+				break;
 			}
 		}
 	} catch (Throwable $e) {
