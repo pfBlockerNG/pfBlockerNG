@@ -1,19 +1,34 @@
 package feedparse
 
 import (
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
 )
 
-// pfb_dnsbl_unbracket_ip6(): '[' ... ']' around a valid IPv6 literal is removed, anything else is returned as is.
+// unbracketIP6 is pfb_dnsbl_unbracket_ip6(): '[' ... ']' around a valid IPv6 literal is removed, and so are the blanks behind it,
+// which isIPAddrV6 reads as part of some addresses (issue #5160). Anything else is returned as is.
 func unbracketIP6(line string) string {
-	if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") && len(line) >= 2 {
-		if inner := line[1 : len(line)-1]; isIPAddrV6(inner) {
-			return inner
-		}
+	const blanks = " \t\n\v\f\r"
+	ip := strings.TrimRight(line, blanks)
+	padded := ip != line
+	if strings.HasPrefix(ip, "[") && strings.HasSuffix(ip, "]") {
+		inner := ip[1 : len(ip)-1]
+		ip = strings.TrimRight(inner, blanks)
+		padded = padded || ip != inner
 	}
-	return line
+	if ip == line || !isIPAddrV6(ip) {
+		return line
+	}
+	if padded {
+		// The loose check also passes groups such as "\f1" and "+123", and a zone, which no set takes: those stay as they were.
+		if addr, err := netip.ParseAddr(ip); err != nil || addr.Zone() != "" {
+			return line
+		}
+		return strings.Clone(ip) // not a slice of a line padded up to the reader's limit
+	}
+	return ip
 }
 
 // pfb_strip_trailing_port(): ":<1-5 digits>" at the end, never from an IPv6 literal.
