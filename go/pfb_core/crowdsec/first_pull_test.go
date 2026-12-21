@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 )
@@ -15,12 +14,9 @@ import (
 // recorded and fires at once. tick, when set, is sent once the first pull was handled.
 func runUntilPulls(t *testing.T, h *harness, n int, tick bool) []time.Duration {
 	t.Helper()
-	var mu sync.Mutex
-	var delays []time.Duration
+	var delays []time.Duration // appended by the run goroutine alone, read once it returned
 	h.d.after = func(d time.Duration) <-chan time.Time {
-		mu.Lock()
 		delays = append(delays, d)
-		mu.Unlock()
 		c := make(chan time.Time, 1)
 		c <- time.Time{}
 		return c
@@ -45,9 +41,7 @@ func runUntilPulls(t *testing.T, h *harness, n int, tick bool) []time.Duration {
 		}
 	}
 	stopRun(t, cancel, result)
-	mu.Lock()
-	defer mu.Unlock()
-	return slices.Clone(delays)
+	return delays
 }
 
 // Scenario: the LAPI is not up yet when the bouncer starts (a boot, a restart of CrowdSec). Given start-up pulls that fail twice,
@@ -61,6 +55,8 @@ func TestAFailedStartUpPullIsRetriedBeforeTheNextTick(t *testing.T) {
 	if !h.d.synced || h.d.lastPull.IsZero() {
 		t.Fatalf("synced = %v, lastPull = %v: the third pull did not load the bans", h.d.synced, h.d.lastPull)
 	}
+	assertTable(t, h.pf, "crowdsec_v4", startupV4...)
+	assertTable(t, h.pf, "crowdsec_v6", startupV6...)
 }
 
 // Scenario: the early retries end at the pull tick's interval. Given start-up pulls that keep failing, then the delays double
@@ -98,4 +94,48 @@ func TestAStartedBouncerRetriesItsFirstPullEarly(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// Scenario: a retry is still pending when another pull starts (review of #4391: failures at 0, 1, 3 and 7 s arm one for 15 s,
+// and the 10 s tick's pull succeeds). Given a failed start-up pull whose retry has not fired, when the tick's pull succeeds and
+// the retry's time then comes, then no further pull is made.
+func TestAPendingRetryIsDroppedWhenAnotherPullStarts(t *testing.T) {
+	h := newHarness(t, lapiReply{http.StatusBadGateway, `down`}, ok(startupBody))
+	retry := make(chan time.Time, 1)
+	h.d.after = func(time.Duration) <-chan time.Time { return retry }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ticks, usage, status := make(chan time.Time, 1), make(chan time.Time), make(chan time.Time)
+	events := make(chan string, 64)
+	result := make(chan error, 1)
+	go func() { h.d.run(ctx, ticks, usage, status, nil, func(e string) { events <- e }); result <- nil }()
+	wait := func(want string) {
+		t.Helper()
+		for {
+			select {
+			case e := <-events:
+				if e == want {
+					return
+				}
+			case <-time.After(time.Minute): // salvage watchdog only
+				t.Fatalf("STUCK: no %q event within a minute", want)
+			}
+		}
+	}
+	wait("pull") // the start-up pull failed and armed the retry
+	ticks <- time.Time{}
+	wait("pull") // the tick's pull succeeded
+	retry <- time.Time{}
+	quiet := time.After(300 * time.Millisecond) // a pull the retry started would end well within this against the local stub
+	for done := false; !done; {
+		select {
+		case e := <-events:
+			if e == "pull" {
+				t.Fatal("the pending retry made a pull after the tick's pull had succeeded")
+			}
+		case <-quiet:
+			done = true
+		}
+	}
+	stopRun(t, cancel, result)
 }
