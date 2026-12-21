@@ -196,9 +196,10 @@ function pfb_dnsbl_custom_row(string $aliasname, mixed $custom): array {
 }
 
 // issue #5317: a Deny group's Custom List with Enable Domain/AS holds the addresses its domains and AS numbers resolve
-// to, not addresses the user typed, so Suppression's private/reserved filter applies to them as to a feed's.
-function pfb_ip_custom_list_resolved(array $list, bool $custom): bool {
-	return $custom && ($list['whois_convert'] ?? '') == 'on' && str_contains((string) ($list['action'] ?? ''), 'Deny');
+// to, not addresses the user typed, so Suppression's private/reserved filter applies to them as to a feed's. $deny is
+// the loop's deny-table flag ($pfbarr['adv']): a Deny list with Advanced Invert is an exception set and keeps them.
+function pfb_ip_custom_list_resolved(array $list, bool $custom, bool $deny): bool {
+	return $deny && $custom && ($list['whois_convert'] ?? '') == 'on';
 }
 
 /** @return array{count:int,loggable:bool} */
@@ -367,7 +368,8 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 	$pftype      = $config['pftype'];
 	// 'resolved' (pfb_ip_custom_list_resolved()): the Custom List's addresses get Suppression's private/reserved
 	// filter like a feed's, and keep the Custom List's exemption from the Suppression CIDR Limit. A dropped IPv4
-	// address of such a list sets 'suppressed', as a dropped IPv6 entry does, so a list left empty is replaced.
+	// address or range of such a list sets 'suppressed', as a dropped IPv6 entry does, so a list left empty is
+	// replaced; it is not counted as a parse failure.
 	$resolved    = !empty($config['resolved']);
 	$custom      = $config['custom'] && !$resolved;
 	$pfbcidr     = $resolved ? 'Disabled' : $config['cidr_floor_v4'];
@@ -520,9 +522,10 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 					if (!empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
 						$result['entries'][] = $sanitized['address'];
+					} elseif ($resolved) {
+						$result['suppressed'] = TRUE;
 					} else {
 						$result['parse_fail_delta']++;
-						$result['suppressed'] = $result['suppressed'] || $resolved;
 					}
 				}
 			}
@@ -538,8 +541,8 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 					if (!empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
 						$result['entries'][] = $sanitized['address'];
-					} else {
-						$result['suppressed'] = $result['suppressed'] || $resolved;
+					} elseif ($resolved) {
+						$result['suppressed'] = TRUE;
 					}
 				}
 			}
@@ -4470,7 +4473,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 											'vtype'         => $list['vtype'],
 											'pftype'        => $pftype,
 											'custom'        => $custom,
-											'resolved'      => pfb_ip_custom_list_resolved($list, $custom),
+											'resolved'      => pfb_ip_custom_list_resolved($list, $custom, $pfbadv),
 											'cidr_floor_v4' => $pfbcidr,
 											'cidr_floor_v6' => $pfbcidr_v6,
 											'suppression'   => $pfb['supp'],
@@ -4562,9 +4565,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									pfb_logger("{$log}", 1);
 							}
 							// All parsed IPv6 entries, or all the addresses a Deny Domain/AS Custom List resolved
-							// (issue #5317), were suppressed; replace the list with the placeholder so stale
-							// (previously-loaded) entries are not left in the alias.
-							if (empty($ip_data) && $ip_suppressed && ($list['vtype'] == '_v6' || pfb_ip_custom_list_resolved($list, $custom))) {
+							// (issue #5317; an IPv4 entry sets $ip_suppressed only for such a list), were suppressed;
+							// replace the list with the placeholder so stale (previously-loaded) entries are not left in the alias.
+							if (empty($ip_data) && $ip_suppressed) {
 								$p_ip     = $list['vtype'] == '_v6' ? "::{$pfb['ip_ph']}" : $pfb['ip_ph'];
 								$ip_data  = "{$p_ip}\n";
 								$p_family = $list['vtype'] == '_v6' ? 'IPv6' : 'IPv4';
