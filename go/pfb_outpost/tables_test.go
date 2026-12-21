@@ -489,3 +489,22 @@ func TestPreflightNeedsPfctlAndTheDevice(t *testing.T) {
 		t.Fatal("preflight accepted a pfctl that is not executable")
 	}
 }
+
+// A kill from an address that fails still runs the kill of the states to it, and the request reports the failure (#5248).
+func TestAFailedKillFromAnAddressStillTriesTheStatesToIt(t *testing.T) {
+	p, f := newFakeTables(t)
+	f.states = "vtnet0 tcp 192.168.1.1:22 <- 198.51.100.10:50122       ESTABLISHED:ESTABLISHED\n"
+	f.failOn = func(args []string) error {
+		if slices.Equal(args, []string{"-k", "198.51.100.10"}) {
+			return errors.New("pfctl: timed out")
+		}
+		return nil
+	}
+	if a := ask(t, p, text("198.51.100.10\n"), "kill"); a.Err == "" {
+		t.Fatal("kill reported no error; want the failed command's")
+	}
+	want := []string{"-s states", "-k 198.51.100.10", "-k 0.0.0.0/0 -k 198.51.100.10"}
+	if got := callStrings(f.takeCalls()); !slices.Equal(got, want) {
+		t.Fatalf("calls = %q; want %q", got, want)
+	}
+}
