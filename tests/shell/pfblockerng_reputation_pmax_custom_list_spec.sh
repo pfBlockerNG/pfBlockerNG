@@ -70,6 +70,33 @@ Describe 'reputation_pmax() keeps Custom List rows in their own list'
 		The contents of file "$masterfile" should include 'Own_custom_v4 192.0.2.9'
 	End
 
+	It 'with De-Duplication on, a Custom List that already holds the /24 keeps the only copy'
+		dedup='on'
+		printf '192.0.2.10\n192.0.2.11\n192.0.2.12\n' > "${pfbdeny}Feed_v4.txt"
+		printf '192.0.2.0/24\n' > "${pfbdeny}Own_custom_v4.txt"
+		printf 'Feed_v4 192.0.2.10\nFeed_v4 192.0.2.11\nFeed_v4 192.0.2.12\nOwn_custom_v4 192.0.2.0/24\n' > "$masterfile"
+
+		When call reputation_pmax
+		The status should be success
+		The stdout should include 'Reputation - pMax Stats'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '240.0.0.0'
+		The contents of file "$mastercat" should equal '192.0.2.0/24'
+	End
+
+	It 'with De-Duplication off, a Custom List that holds the /24 and the feed each keep their copy'
+		dedup='off'
+		printf '192.0.2.10\n192.0.2.11\n192.0.2.12\n' > "${pfbdeny}Feed_v4.txt"
+		printf '192.0.2.0/24\n' > "${pfbdeny}Own_custom_v4.txt"
+		true > "$masterfile"
+
+		When call reputation_pmax
+		The status should be success
+		The stdout should include 'Reputation - pMax Stats'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
+	End
+
 	It 'collapses a /24 that only Custom Lists hold into the first of them, as before'
 		printf '192.0.2.1\n192.0.2.2\n' > "${pfbdeny}Aown_custom_v4.txt"
 		printf '192.0.2.9\n' > "${pfbdeny}Own_custom_v4.txt"
