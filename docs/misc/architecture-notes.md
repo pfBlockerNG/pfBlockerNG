@@ -2246,12 +2246,14 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    them); a `dnsbl` scope acts on its request's DNSBLIP resources and removals (`ip-set/DNSBLIP/*`) alone (issue #4564).
    `pfb_table_limit_apply()` then settles pf's table entries limit (issues #5240 and #5290) from one `pfctl -vvsTables`:
    every table of the main ruleset counts, pfSense's and CrowdSec's too, a configured alias of the request with the
-   request's entries, and a table the request removes not at all. A filter reload holds its tables twice, so a need of more
-   than half of the limit raises it to three times the need (`pfb_table_limit_plan()`), up to the entries that fit in 40 %
-   of the memory (at least 2,000,000), and files a notice, of which only the newest stands. Only an
-   empty setting, `400000`, `2000000` and the number in `apply/pfb_table_limit`, which pfBlockerNG set itself, are changed,
-   never downwards; that section travels in no scope of the HA sync. pf gets the limit first and on its own, then `net.pf.request_maxcount`, then config.xml; when pf refuses,
-   nothing else changes. The load carries the `set keepcounters`, `set skip` and `set syncookies` lines of pfSense's
+   request's entries, and a table the request removes not at all. A filter reload holds its tables twice, so the limit
+   becomes at least 2,000,000 and, when the need is more than half of that, three times the need
+   (`pfb_table_limit_plan()`), up to the entries that fit in 40 % of the memory (at least 2,000,000). A raise while the need
+   was more than half of the old limit files a notice, of which only the newest stands. Only an empty setting (pf's own
+   limit counts then), `400000`, `2000000` and the number in `apply/pfb_table_limit`, which pfBlockerNG set itself, are
+   changed, never downwards; that section travels in no scope of the HA sync. With pfBlockerNG off nothing is raised. pf
+   gets the limit first and on its own, then `net.pf.request_maxcount`, then config.xml; when pf refuses, nothing else
+   changes. The load carries the `set keepcounters`, `set skip` and `set syncookies` lines of pfSense's
    `rules.debug`: `pfctl` resets what a load of options does not name of these, also with `-m`. A second notice stands
    while the need is more than half of the limit or of that ceiling, and is critical for the ceiling. A listing that
    fails changes nothing.
@@ -2259,8 +2261,9 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    whose request entries exceed that limit fails with stage `apply` and is not fetched. The others
    are fetched one by one (`pfb_outpost_fetch()`), each new mirror staged beside the old one: a body whose entries
    exceed the limit fails and its staged file is removed, and an unreachable or unavailable Core API, or a body
-   `GetResourceBody` answers `unavailable` once its item answered, removes every staged file and exits 75 before anything
-   changed; an item `GetResources` answers `unavailable` fails its resource alone. An `unchanged` reply whose kernel table
+   `GetResourceBody` answers `unavailable` once its item answered, removes every staged file and exits 75 before a mirror,
+   a table or a cursor changed (a raised limit stays); an item `GetResources` answers `unavailable` fails its resource
+   alone. An `unchanged` reply whose kernel table
    is empty while its cursor counts members (`pfb_pfctl_table_empty()`, which reads the first line of `pfctl -T show`
    only) is pushed as a replace from its mirror, which the cursor sent has verified. A `removed` id, or a `not_found` reply, for an alias config.xml still
    holds fails with stage `apply` ("settings changed since the Update's snapshot") and keeps its table, mirror and

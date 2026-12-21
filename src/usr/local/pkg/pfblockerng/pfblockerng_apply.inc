@@ -73,8 +73,8 @@ function pfb_apply_enter(): bool {
 
 /**
  * The apply's settings: the RAM-disk registrations, the rule options and the DNSBL and Reputation
- * settings into $pfb, the rule tracker ids, the auto rule suffix and the rule interfaces. Shared by the update pass and the
- * version 2 apply. Returns the pass's locals it sets up (the run's log redirection, its empty alias accumulators and the
+ * settings into $pfb, the rule tracker ids, the auto rule suffix and the rule interfaces. Shared by the version 2
+ * apply and the uninstall's disable pass. Returns the pass's locals it sets up (the run's log redirection, its empty alias accumulators and the
  * group and continent family maps).
  *
  * @return array{elog:string,new_aliases:array,new_aliases_list:array,pfb_alias_lists:array,ip_types:array<string,string>,cont_types:array<string,string>}

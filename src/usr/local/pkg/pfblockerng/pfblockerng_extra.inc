@@ -6850,9 +6850,9 @@ const PFB_TABLE_LIMIT_DEFAULT = 2000000;	// pf's table entries limit pfBlockerNG
 
 /**
  * Issue #5290: the table entries limit for tables that need $needed entries, and its ceiling: the entries of 164 bytes that fit in
- * 40 % of the memory. Only an empty setting, pfSense's 400000, 2000000 and $own (the number pfBlockerNG set itself) are changed. A
- * filter reload fills a copy of every table, so more than half of the limit raises it, to three times the need: the next raise
- * comes only after the tables grew by half. It is never lowered. PURE.
+ * 40 % of the memory. Only pfSense's 400000, 2000000 and $own (the number pfBlockerNG set itself, or pf's own limit when the setting
+ * is empty) are changed, to 2000000 at least. A filter reload fills a copy of every table, so a need of more than half of that raises
+ * it further, to three times the need: the next raise comes only after the tables grew by half. It is never lowered. PURE.
  *
  * @return array{limit: int, ceiling: int}
  */
@@ -6860,7 +6860,7 @@ function pfb_table_limit_plan(int $setting, int $own, int $needed, int $physmem)
 {
 	$limit = $setting;
 	$ceiling = max(PFB_TABLE_LIMIT_DEFAULT, (int) ($physmem * 0.4 / 164));
-	if (in_array($setting, [0, 400000, PFB_TABLE_LIMIT_DEFAULT, $own], TRUE)) {
+	if (in_array($setting, [400000, PFB_TABLE_LIMIT_DEFAULT, $own], TRUE)) {
 		$limit = max($setting, PFB_TABLE_LIMIT_DEFAULT);
 		if ($needed > $limit / 2) {
 			$limit = max($limit, min($ceiling, $needed * 3));
@@ -6874,7 +6874,8 @@ function pfb_table_limit_plan(int $setting, int $own, int $needed, int $physmem)
  * about it. Returns the limit in force. pf comes first and on its own, as tables are loaded before a filter reload, or without one;
  * when it refuses, nothing else changes and the next apply tries again. A raise that the tables needed is said once, and only the
  * newest stands. The shortage notice (issue #5240) stands while the tables need more than half of the limit or the ceiling, the lower
- * one, and keeps its numbers until one of the two changes. A listing that fails changes nothing.
+ * one, and keeps its numbers until the limit changes, the need passes half of the ceiling or pf refuses a raise. A listing that fails
+ * changes nothing, and with pfBlockerNG off there is nothing to make room for.
  *
  * @param array<string, int> $wanted the entries of the tables this apply brings to a set, alias => entries
  * @param array<string, mixed> $gone the tables it removes, by alias
@@ -6884,12 +6885,16 @@ function pfb_table_limit_apply(array $wanted, array $gone): int
 	global $g, $pfb;
 	$setting = (int) config_get_path('system/maximumtableentries');
 	$old = $setting ?: ((int) pfsense_current_table_entries_size() ?: PFB_TABLE_LIMIT_DEFAULT);	// no setting: pf has its own default
+	if ($pfb['enable'] !== PfbToggle::On) {	// this apply removes its aliases and rules, and the filter reload their tables
+		pfb_core_dns_notice('', 'pfBlockerNG table entries limit');
+		return $old;
+	}
 	$tables = pfb_pfctl_tables_parse(pfb_pfctl_tables_raw('', $rc));	// every table, pfSense's and CrowdSec's too: they share the limit
 	if ($rc !== 0) {
 		return $old;
 	}
 	$needed = array_sum(array_replace(array_map(static fn (array $table): int => $table['addresses'], array_diff_key($tables, $gone)), $wanted));
-	['limit' => $limit, 'ceiling' => $ceiling] = pfb_table_limit_plan($setting, (int) PfbConfig::read('apply/pfb_table_limit'), $needed,
+	['limit' => $limit, 'ceiling' => $ceiling] = pfb_table_limit_plan($old, $setting ? (int) PfbConfig::read('apply/pfb_table_limit') : $old, $needed,
 		(int) get_single_sysctl('hw.physmem'));
 	$url = '/system_advanced_firewall.php';
 	$refused = '';
@@ -6930,14 +6935,15 @@ function pfb_table_limit_apply(array $wanted, array $gone): int
 	$id = 'pfBlockerNG table entries limit';
 	foreach (get_notices() ?: [] as $key => $row) {
 		if (($row['id'] ?? NULL) === $id) {
-			if ($near && str_contains((string) ($row['notice'] ?? ''), $numbers)) {
+			$text = (string) ($row['notice'] ?? '');
+			if ($near && str_contains($text, $numbers) && str_contains($text, htmlentities($refused))) {
 				return $limit;
 			}
 			close_notice($key);
 		}
 	}
 	if ($critical) {
-		pfb_dns_proxy_notify($id, "Critical: the firewall's tables need {$needed} entries, {$numbers} a table that does not fit keeps its last entries. " .
+		pfb_dns_proxy_notify($id, "Critical: the firewall's tables need {$needed} entries, {$numbers} a table that does not fit keeps the entries it had. " .
 			($limit < $ceiling ? "{$raise}, and use fewer or smaller lists or add memory." : 'Use fewer or smaller lists, or add memory.') . $refused, $url);
 	} elseif ($near) {
 		pfb_dns_proxy_notify($id, "The firewall's tables need {$needed} entries, {$numbers} the tables need more than half of the limit. " .

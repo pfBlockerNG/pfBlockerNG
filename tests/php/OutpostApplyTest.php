@@ -1486,7 +1486,7 @@ final class OutpostApplyTest extends TestCase
 			? "The firewall's tables need {$needed} entries, and the limit is {$limit}. A filter reload needs room for every table twice, so it can fail when "
 				. "the tables need more than half of the limit. {$raise} or more, or use fewer or smaller lists."
 			: "Critical: the firewall's tables need {$needed} entries, and the limit is {$limit}. pfBlockerNG plans for at most {$ceiling} entries on this firewall. "
-				. 'A filter reload needs room for every table twice, so it can fail, and a table that does not fit keeps its last entries. '
+				. 'A filter reload needs room for every table twice, so it can fail, and a table that does not fit keeps the entries it had. '
 				. ($to === NULL ? 'Use fewer or smaller lists, or add memory.' : "{$raise}, and use fewer or smaller lists or add memory.");
 	}
 
@@ -1517,6 +1517,8 @@ final class OutpostApplyTest extends TestCase
 			'empty, at half'                     => [100000, '', NULL, 2000000, FALSE, '', $fresh],
 			'empty, over half'                   => [100001, '', NULL, 2000000, TRUE, '', $fresh],
 			'empty, over half of the default'    => [1000001, '', NULL, 3000003, TRUE, '', $fresh],
+			'empty, and pf has more'             => [1500000, '', NULL, 3000000, FALSE, '', ['pfEntries' => '3000000']],
+			'empty, over half of what pf has'    => [1500001, '', NULL, 4500003, TRUE, '', ['pfEntries' => '3000000']],
 			'the default of pfSense, at half'    => [200000, '400000', NULL, 2000000, FALSE, ''],
 			'the default of pfSense, no room'    => [200001, '400000', NULL, 2000000, TRUE, ''],
 			'the default of pfSense, over half'  => [1000001, '400000', NULL, 3000003, TRUE, ''],
@@ -1545,7 +1547,7 @@ final class OutpostApplyTest extends TestCase
 			$changed = $setting !== (string) $limit;
 			$this->assertSame([(string) $limit, $changed ? (string) $limit : $own, (string) $limit], $r['tableLimit'], $name);
 			$this->assertSame($changed ? [['set keepcounters', "set limit table-entries {$limit}", ...$options]] : [], self::optionLoads($r), "{$name} (the record sorts the lines)");
-			$from = $setting === '' ? '200000' : $setting;
+			$from = $setting ?: $rows[$name][6]['pfEntries'];
 			$this->assertSame($raised ? ["pfBlockerNG raised Firewall Maximum Table Entries from {$from} to {$limit}. The firewall's tables need {$needed} entries, "
 				. 'and a filter reload needs room for every table twice.'] : [], self::raisedNotices($r), $name);
 			$ceiling = isset($rows[$name][6]['sysctl']) ? 2000000 : self::CEILING;
@@ -1600,7 +1602,7 @@ final class OutpostApplyTest extends TestCase
 	/** issue #5290: a raise is said once and stands until it is dismissed; growth within the new limit says nothing more, and the next raise replaces it. */
 	public function testARaiseIsSaidOnceAndOnlyTheNewestStands(): void
 	{
-		$again = static fn (int $needed, bool $keep = TRUE): array => array_diff_key(self::needing($needed, ''), ['config' => 1]) + ['keepNotices' => $keep];
+		$again = static fn (int $needed, bool $keep = TRUE): array => array_diff_key(self::needing($needed, '3000003'), ['config' => 1]) + ['keepNotices' => $keep];
 		[, $raise, $same, $next, $dismissed] = $this->runSteps([self::prime([self::group('Abuse')]), self::needing(1000001, '2000000'),
 			$again(1200000), $again(1500002), $again(1600000, FALSE)]);
 
@@ -1680,6 +1682,34 @@ final class OutpostApplyTest extends TestCase
 		$this->assertCount(1, self::optionLoads($config), 'config.xml comes last: pf has the room by then');
 		$this->assertSame('3000003', $config['tableLimit'][2]);
 		$this->assertSame([], self::pushes($config));
+	}
+
+	/** issue #5290: GIVEN a shortage notice that stands WHEN pf refuses a raise at the same limit THEN the notice says so, once. */
+	public function testARefusalReplacesTheStandingShortageNotice(): void
+	{
+		$refused = self::needing(1500001, '3000000', '3000000', ['pfctlFail' => ['limit'], 'keepNotices' => TRUE]);
+		[, $stands, $first, $again] = $this->runSteps([self::prime([self::group('Abuse')]), self::needing(1500001, '3000000'), $refused, $refused]);
+
+		$text = self::shortage('plain', 1500001, 3000000, self::CEILING, 4500003);
+		$this->assertSame([$text], self::limitNotices($stands), 'before: a notice without a refusal');
+		$this->assertSame(["{$text} pf refused when pfBlockerNG raised it itself; pfBlockerNG's log has the reason."], array_values(self::limitNotices($first)));
+		$this->assertSame(self::limitNotices($first), self::limitNotices($again));
+		$this->assertSame([], array_filter($again['remote'], static fn (string $sent): bool => str_contains($sent, 'the limit is')), 'nothing is sent again');
+	}
+
+	/** issue #5290: GIVEN a shortage notice WHEN pfBlockerNG is turned off THEN its tables go, so no limit is raised, and the notice is closed. */
+	public function testTurningPfBlockerNgOffRaisesNoLimit(): void
+	{
+		$off = ['config' => ['installedpackages/pfblockerng/config/0/enable_cb' => '', 'system/maximumtableentries' => '400000'],
+			'keepNotices' => TRUE, 'apply' => ['request' => self::request([], ['trigger' => 'apply'])]];
+		[, $on, $r] = $this->runSteps([self::prime([self::group('Abuse')]), self::needing(1500001, '3000000'), $off]);
+
+		$this->assertCount(1, self::limitNotices($on), 'before: a shortage');
+		$this->assertSame([], $r['aliases'], 'before: this apply removes the aliases');
+		$this->assertTrue($r['resultLines'][0]['reloadLaunched'], 'and the filter reload drops their tables');
+		$this->assertSame('400000', $r['tableLimit'][0]);
+		$this->assertSame([], self::optionLoads($r));
+		$this->assertSame([], self::limitNotices($r));
 	}
 
 	/** issue #5290: GIVEN an empty setting WHEN pf does not list its tables THEN nothing is decided, and the apply goes on with the default. */
@@ -2378,7 +2408,7 @@ final class OutpostApplyTest extends TestCase
 	/** A version 2 request the contract refuses runs nothing, writes no result and no settings, and exits 2, with the version 2 reason. */
 	public function testARefusedVersionTwoRequestExitsTwoWithItsReason(): void
 	{
-		$unset = ['config' => ['system/maximumtableentries' => '']];	// the settings step writes the table entries limit's default
+		$unset = ['config' => ['system/maximumtableentries' => '']];	// an apply that runs writes the table entries limit's default
 		[, $r, $valid] = $this->runSteps([self::prime([self::group('Abuse')]),
 			$unset + ['apply' => ['request' => self::request([]) + ['force' => 'none']]], ['apply' => ['request' => self::request([])]]]);
 		$writes = static fn (array $record): array => array_map(static fn (mixed $call): string => is_array($call)

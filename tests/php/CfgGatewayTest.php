@@ -1568,7 +1568,6 @@ final class CfgGatewayTest extends TestCase
 			// ADR-40: alias-table apply mode + batch size
 			'pfb_alias_delta_mode',
 			'pfb_alias_delta_batch',
-			'pfb_table_limit',
 			// ADR-43: apply-on-change window
 			'pfb_quiet_hours',
 			// issue #1109: log-retention trim hysteresis margin percent
@@ -1721,6 +1720,8 @@ final class CfgGatewayTest extends TestCase
 			'varsynconchanges',
 			'varsynctimeout',
 			'varsyncdestinenable',
+			// issue #5290: the apply's record (section pfblockerngapply)
+			'pfb_table_limit',
 			// issue #4071: the CrowdSec tab's Settings (section pfblockerngcrowdsec)
 			'enable',
 			'lapi_url',
