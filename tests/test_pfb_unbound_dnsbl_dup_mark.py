@@ -225,6 +225,84 @@ def test_a_row_another_thread_loses_meanwhile_leaves_the_run_open(monkeypatch: p
     assert _marks(written) == "+-", f"expected marks '+-', got {_marks(written)!r} in {written!r}"
 
 
+class _Appends:
+    """Stands in for open() in pfb_unbound: every append fails while ``failing`` is set."""
+
+    def __init__(self, failing: bool) -> None:
+        self.failing = failing
+        self.lines: list[str] = []
+
+    def __call__(self, path: str, mode: str = "r", encoding: str | None = None) -> Any:
+        if self.failing:
+            raise OSError("cannot append")
+        return self
+
+    def __enter__(self) -> Any:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def write(self, text: str) -> int:
+        self.lines.append(text)
+        return len(text)
+
+
+@pytest.fixture
+def no_log_pipeline(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    # Given the logging pipeline not running, so rows are appended to the file directly,
+    # and the waits between append attempts recorded instead of taken
+    monkeypatch.setitem(pfb_unbound.pfb, "python_nolog", False)
+    monkeypatch.setitem(pfb_unbound.pfb, "sqlite3_resolver_con", False)
+    monkeypatch.setitem(pfb_unbound.pfb, "sqlite3_dnsbl_con", False)
+    monkeypatch.setattr(pfb_unbound, "pfb_loggers", {})
+    waits: list[float] = []
+    monkeypatch.setattr(pfb_unbound.time, "sleep", waits.append)
+    return waits
+
+
+def test_a_failed_direct_append_does_not_wait_while_the_lock_is_held(
+    monkeypatch: pytest.MonkeyPatch, no_log_pipeline: list[float]
+) -> None:
+    # When a block's row cannot be appended
+    monkeypatch.setattr(pfb_unbound, "open", _Appends(failing=True), raising=False)
+    _block()
+
+    # Then the writer gives up at once instead of waiting between retries with the lock held
+    assert no_log_pipeline == [], f"expected no waits, got {no_log_pipeline!r}"
+
+
+def test_other_logs_still_retry_a_failed_direct_append(
+    monkeypatch: pytest.MonkeyPatch, no_log_pipeline: list[float]
+) -> None:
+    # When a row of another log cannot be appended
+    monkeypatch.setattr(pfb_unbound, "open", _Appends(failing=True), raising=False)
+    pfb_unbound.pfb_log("/var/log/pfblockerng/dns_reply.log", "row")
+
+    # Then it is tried four times, with a wait after each failure, as before
+    assert no_log_pipeline == [0.25] * 4, f"expected four waits, got {no_log_pipeline!r}"
+
+
+def test_a_row_the_direct_append_loses_leaves_no_run_open(
+    monkeypatch: pytest.MonkeyPatch, no_log_pipeline: list[float]
+) -> None:
+    # When another client's block is written, the client's block cannot be appended,
+    # and the client then repeats it
+    appends = _Appends(failing=False)
+    monkeypatch.setattr(pfb_unbound, "open", appends, raising=False)
+    _other_block()
+    appends.failing = True
+    _block()
+    appends.failing = False
+    _block()
+
+    # Then the repeat is written as a new row, not as a repeat under the other client's row
+    written = [line.rstrip("\n").split(",") for line in appends.lines]
+    assert [(row[CLIENT], row[MARK]) for row in written] == [(CLIENT_OTHER, "+"), (CLIENT_REPEAT, "+")], (
+        f"expected the repeat as a new row, got {written!r}"
+    )
+
+
 def test_the_writers_lock_keeps_other_threads_out() -> None:
     # Given the lock every dnsbl.log writer holds while it chooses its mark and queues its row
     lock = pfb_unbound._dnsbl_log_lock
