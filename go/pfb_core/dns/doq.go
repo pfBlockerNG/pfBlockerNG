@@ -190,38 +190,27 @@ func (g *gateway) serveQUICConn(conn *quic.Conn) {
 	defer func() { _ = conn.CloseWithError(doqNoError, "") }()
 	local := addrPortOf(conn.LocalAddr())
 	var (
-		mu    sync.Mutex
-		open  int          // streams being served; guarded by mu
-		quiet = time.Now() // when the last stream ended; guarded by mu
+		mu   sync.Mutex // orders the timer's Stop and Reset
+		open int        // streams being served; guarded by mu
 	)
+	idle := time.AfterFunc(g.tcpIdle, func() { _ = conn.CloseWithError(doqNoError, "") }) // stopped while a stream is open
+	defer idle.Stop()
 	for {
-		mu.Lock()
-		wait := g.tcpIdle
-		if open == 0 {
-			wait -= time.Since(quiet)
-		}
-		mu.Unlock()
-		if wait <= 0 {
-			return
-		}
-		ctx, cancel := context.WithTimeout(g.ctx, wait)
-		s, err := conn.AcceptStream(ctx)
-		cancel()
-		if errors.Is(err, context.DeadlineExceeded) {
-			continue // the limit is worked out again: a stream may be open, or may have ended meanwhile
-		}
+		s, err := conn.AcceptStream(g.ctx)
 		if err != nil {
 			return
 		}
 		mu.Lock()
-		open++
+		if open++; open == 1 {
+			idle.Stop()
+		}
 		mu.Unlock()
 		g.wg.Add(1)
 		go func() {
 			g.serveDoQStream(conn, s, local)
 			mu.Lock()
 			if open--; open == 0 {
-				quiet = time.Now()
+				idle.Reset(g.tcpIdle)
 			}
 			mu.Unlock()
 		}()
