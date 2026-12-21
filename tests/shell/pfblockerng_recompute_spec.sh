@@ -1523,15 +1523,16 @@ Describe 'pfb_recompute() keeps Custom List rows in their own list when pMAX or 
 		The contents of file "${pfbdeny}list_custom_v4.txt" should equal '192.0.2.0/24'
 	End
 
-	It 'with De-Duplication on, a Custom List that already holds the /24 keeps it, and the feed gets no second copy'
+	It 'with De-Duplication on, a higher-priority feed keeps its /24 when a later Custom List holds the /24 too'
 		printf '192.0.2.0/24\n' > "${snap}/Own_custom_v4.orig"
 		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
 
 		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 2
 		The status should be success
 		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.0/24'
-		The contents of file "${pfbdeny}Feed_v4.txt" should equal ''
-		The contents of file "$mastercat" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "$masterfile" should include 'Feed_v4 192.0.2.0/24'
+		The contents of file "$masterfile" should include 'Own_custom_v4 192.0.2.0/24'
 	End
 
 	It 'with De-Duplication off, a Custom List that holds the /24 and the feed each keep their copy'
