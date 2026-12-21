@@ -21,9 +21,8 @@ fails without one while **Require Converter Scripts** is on:
   and no longer be judged by Require Converter Scripts. An administrator may still mix them, so a script that can tell its own
   provider's document passes other text on, unchanged but for the final line end. Project HoneyPot's refuses whatever else opens with a
   tag. A script reads at most 128 MiB: a larger list beside it fails.
-- pfBlockerNG's sync with the scope **Policy and lists** never sends a group's scripts, as they are files of one firewall. A group
-  that is new on the receiver arrives without one, and its feed fails there while **Require Converter Scripts** is on, until an
-  administrator selects the script on that firewall.
+- pfBlockerNG's sync with the scope **Policy and lists** sends a shipped script, and the receiver selects it in a group that has
+  none. An administrator's own script is a file of one firewall and is never sent.
 - `tests/test_feeds_catalog.py` refuses a script that is not among the built-ins (`core/share/list_scripts/`). A new one is named
   `<type>_pre_pfB_<Name>.star`.
 

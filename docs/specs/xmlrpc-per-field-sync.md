@@ -158,7 +158,10 @@ The checkbox becomes a select stored as the registered field `sync/syncscope`
   row leaves `srcint`, `script_pre`, `script_post`, `agateway_in`, `agateway_out` in any section;
   in `pfblockerngblacklist` the provider credentials `item/*/username` and `item/*/password`; in
   `pfblockerngglobal` every key except `feed_*` (which includes `feed_alt_*`). Everything else is
-  policy.
+  policy. *Amendment 2026-12-21 (issue #5136): a `script_pre` or `script_post` that names a script pfBlockerNG
+  ships (`ip_pre_pfB_*.star` and the like) is policy, as every install has it. On the receiver it fills an empty
+  selection; a script that the group already has stays, and the incoming one is listed under the ignored paths. A
+  selection that the sender clears is not cleared there. An older receiver ignores the script as before.*
 - The 19 synced sections, with the classification mode that applies to each, and `pfblockerngdns`, the one more section
   of `pfb_sync_policy_sections()` (#3770):
 

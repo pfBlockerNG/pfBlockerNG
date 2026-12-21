@@ -19510,12 +19510,13 @@ function pfb_sync_legacy_digests(array $scopes, ?array $sections = NULL): array 
 /**
  * pfb_sync_path_is_local — TRUE when the section-relative key path $rel of a deny-list synced
  * section is receiver-local under the pfb_sync_local_paths() schema $local (issue #3450). The
- * projection and the receive merge (issue #3451) share this deny-list rule.
+ * projection and the receive merge (issue #3451) share this deny-list rule. A group's script that pfBlockerNG
+ * ships ($value, the leaf at $rel) is on every install, so it is policy (issue #5136).
  *
  * @param array{row:list<string>,section:array<string,list<string>>,policy_only:array<string,list<string>>} $local
  * @param list<string> $rel
  */
-function pfb_sync_path_is_local(array $local, string $section, array $rel): bool {
+function pfb_sync_path_is_local(array $local, string $section, array $rel, mixed $value = NULL): bool {
 	if (isset($local['policy_only'][$section])) {
 		foreach ($local['policy_only'][$section] as $prefix) {
 			if (str_starts_with($rel[0], $prefix)) {
@@ -19525,7 +19526,9 @@ function pfb_sync_path_is_local(array $local, string $section, array $rel): bool
 		return TRUE;
 	}
 	if (count($rel) >= 3 && $rel[0] === 'config' && in_array($rel[2], $local['row'], TRUE)) {
-		return TRUE;
+		$type = $section === 'pfblockerngdnsbl' ? 'dnsbl' : 'ip';
+		return !(is_string($value) && preg_match('/^script_(pre|post)$/D', $rel[2], $when) === 1
+		    && preg_match("/^{$type}_{$when[1]}_pfB_\w+\.star\$/D", $value) === 1);
 	}
 	foreach ($local['section'][$section] ?? array() as $pattern) {
 		$segments = explode('/', $pattern);
@@ -19599,7 +19602,7 @@ function pfb_sync_policy_projection(array $sections): array {
 	$walk = static function (string $section, array $node) use (&$walk, &$rel, &$out, $local): void {
 		foreach ($node as $key => $value) {
 			$rel[] = (string) $key;
-			if (!pfb_sync_path_is_local($local, $section, $rel)) {
+			if (!pfb_sync_path_is_local($local, $section, $rel, $value)) {
 				if (is_array($value) && $value !== array()) {
 					$walk($section, $value);
 				} elseif ($value !== NULL) {
@@ -19718,7 +19721,8 @@ function pfb_sync_policy_digest(array $projection): string {
  * aliasname/xml identity lists take the sender's order and keys, matched rows keep the
  * receiver's local leaves, new rows get the editor's local defaults, absent rows drop with
  * their locals. When the receiver's policy already equals the incoming one the result is
- * identical (===) to $current, and merging twice equals merging once.
+ * identical (===) to $current, and merging twice equals merging once. An incoming script that pfBlockerNG ships
+ * (issue #5136) fills an empty selection only; one that is kept out is reported in $ignored.
  *
  * A payload without any pfblockerngdns section (a sender older than #3770, which never sent the pfB-DNS enable) leaves
  * the receiver's pfblockerngdns section as it is, the enable included; a section that is present applies as usual,
@@ -19796,7 +19800,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 	        || !(is_string($h['value'] ?? NULL) || ($h['value'] ?? NULL) === array())) === array();
 
 	// Settings sections are an allowlist over config/0; the rest share the projection's deny list.
-	$is_local = static function (string $s, array $p) use ($local, $settings, $registry, $container): bool {
+	$is_local = static function (string $s, array $p, mixed $v = NULL) use ($local, $settings, $registry, $container): bool {
 		// Core lower-cases element names on reload and writes them unescaped: anything else cannot be classified.
 		// List children (config/N, config/N/row/M, item/N: even depth at a container) are positional only.
 		$key = (string) end($p);
@@ -19804,7 +19808,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 			return TRUE;
 		}
 		if (!isset($settings[$s])) {
-			return pfb_sync_path_is_local($local, $s, $p);
+			return pfb_sync_path_is_local($local, $s, $p, $v);
 		}
 		if ($p[0] !== 'config' || (isset($p[1]) && $p[1] !== '0')) {
 			return TRUE;
@@ -19864,7 +19868,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		}
 		foreach ($v as $k => $child) {
 			$q = array_merge($p, array((string) $k));
-			if ($is_local($s, $q)) {
+			if ($is_local($s, $q, $child)) {
 				$collect($s, $q, $child);
 			} else {
 				$check($s, $q, $child);
@@ -19879,7 +19883,7 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 	};
 
 	// NULL $iv = absent from incoming, NULL $cv = absent on the receiver, NULL result = omit.
-	$node = static function (string $s, array $p, mixed $iv, mixed $cv) use (&$node, $container, $feed, $headers, $is_local, $lists): mixed {
+	$node = static function (string $s, array $p, mixed $iv, mixed $cv) use (&$node, $container, $feed, $headers, $is_local, $lists, $collect): mixed {
 		if (!$container($s, $p)) {
 			if ($headers($p, $iv)) {	// the sender's whole list
 				return array('item' => array_map(static fn(array $h): array => array('name' => $h['name'], 'value' => $h['value'] === array() ? '' : $h['value']), $iv['item']));
@@ -19916,14 +19920,18 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		foreach ($cur as $k => $value) {
 			$q = array_merge($p, array((string) $k));
 			if ($is_local($s, $q)) {
-				$out[$k] = $value;
+				$fills   = isset($in[$k]) && !$is_local($s, $q, $in[$k]);	// a script we ship, for a group without one
+				$out[$k] = $fills && $value === '' ? $in[$k] : $value;
+				if ($fills && $out[$k] !== $in[$k]) {
+					$collect($s, $q, $in[$k]);
+				}
 			} elseif (($merged = $node($s, $q, $in[$k] ?? NULL, $value)) !== NULL) {
 				$out[$k] = $merged;
 			}
 		}
 		foreach ($in as $k => $value) {
 			$q = array_merge($p, array((string) $k));
-			if (!array_key_exists($k, $cur) && !$is_local($s, $q) && ($merged = $node($s, $q, $value, NULL)) !== NULL) {
+			if (!array_key_exists($k, $cur) && !$is_local($s, $q, $value) && ($merged = $node($s, $q, $value, NULL)) !== NULL) {
 				$out[$k] = $merged;
 			}
 		}

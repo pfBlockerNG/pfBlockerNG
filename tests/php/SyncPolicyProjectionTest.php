@@ -210,6 +210,26 @@ final class SyncPolicyProjectionTest extends TestCase
 	}
 
 	// The legacy `infolists` tag is deleted by the category editor and is row-local, subtree included.
+	/** Issue #5136: a script pfBlockerNG ships is on every install, so it projects; a file of one firewall does not. */
+	public function testOnlyTheScriptsWeShipProjectAndOnlyFromAScriptFieldOfTheirType(): void
+	{
+		$group = static fn(array $leaves): array => ['config' => [0 => ['aliasname' => 'G'] + $leaves]];
+
+		$out = pfb_sync_policy_projection([
+			'pfblockernglistsv4' => $group(['srcint' => 'ip_pre_pfB_X.star', 'script_pre' => 'ip_pre_pfB_ProjectHoneyPot.star', 'script_post' => 'ip_post_mine.sh']),
+			'pfblockernglistsv6' => $group(['script_pre' => 'ip_pre_mine.star', 'script_post' => 'ip_post_pfB_X.star']),
+			'pfblockerngdnsbl'   => $group(['script_pre' => 'ip_pre_pfB_X.star', 'script_post' => '../dnsbl_post_pfB_X.star']),
+		]);
+
+		$this->assertSame([
+			'installedpackages/pfblockernglistsv4/config/0/aliasname'   => 'G',
+			'installedpackages/pfblockernglistsv4/config/0/script_pre'  => 'ip_pre_pfB_ProjectHoneyPot.star',
+			'installedpackages/pfblockernglistsv6/config/0/aliasname'   => 'G',
+			'installedpackages/pfblockernglistsv6/config/0/script_post' => 'ip_post_pfB_X.star',
+			'installedpackages/pfblockerngdnsbl/config/0/aliasname'     => 'G',
+		], $out);
+	}
+
 	public function testLegacyInfolistsSubtreeInGroupRowsIsNotProjected(): void
 	{
 		$this->assertSame(
