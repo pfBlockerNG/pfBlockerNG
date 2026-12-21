@@ -367,8 +367,8 @@ func (g *gateway) resolveShared(ctx context.Context, client, listener netip.Addr
 	return g.resolve(ctx, client, listener, transport, wire, fwd), true
 }
 
-// holdMux takes client's share of the DoH and DoQ queries and a place under maxMuxInflight, for a caller that holds both
-// until its reply is written (DoQ). ok is false over either; release gives both back and may be called more than once.
+// holdMux takes client's share of the DoH and DoQ queries and a place under maxMuxInflight. ok is false, with nothing
+// taken, when either is full; release gives both back and may be called more than once.
 func (g *gateway) holdMux(client netip.Addr) (release func(), ok bool) {
 	if !g.muxAddrs.take(client, g.muxPerAddr, "DoH and DoQ queries", g.logf) {
 		return nil, false
