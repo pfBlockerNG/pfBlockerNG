@@ -54,15 +54,14 @@ func (b *csBackend) Write(context.Context, uint64, map[string]map[string]any, se
 
 // fakeBouncer records what the host does with it.
 type fakeBouncer struct {
-	cfg      crowdsec.Config
-	prev     bouncer // what the host handed its start
-	done     chan struct{}
-	once     sync.Once
-	reloaded chan struct{}
-	asked    atomic.Int32 // how often the host asked its CheckSPOA
-	stops    chan struct{}
-	watched  sync.Once
-	started  chan<- *fakeBouncer // gets the bouncer at the host's first Done, which comes after the host recorded it as running
+	cfg     crowdsec.Config
+	prev    bouncer // what the host handed its start
+	done    chan struct{}
+	once    sync.Once
+	asked   atomic.Int32 // how often the host asked its CheckSPOA
+	stops   chan struct{}
+	watched sync.Once
+	started chan<- *fakeBouncer // gets the bouncer at the host's first Done, which comes after the host recorded it as running
 }
 
 func (f *fakeBouncer) Stop() {
@@ -73,7 +72,6 @@ func (f *fakeBouncer) Done() <-chan struct{} {
 	f.watched.Do(func() { f.started <- f })
 	return f.done
 }
-func (f *fakeBouncer) FilterReloaded() { f.reloaded <- struct{}{} }
 func (f *fakeBouncer) CheckSPOA(_ context.Context, ip netip.Addr, _ spoa.Message, listsBan bool) ([]spoa.Action, bool) {
 	f.asked.Add(1)
 	return []spoa.Action{spoa.SetTxnVar("crowdsec.remediation", spoa.StringValue(fmt.Sprintf("%s %s %t", f.cfg.APIURL, ip, listsBan)))}, true
@@ -150,7 +148,7 @@ func newCSHarnessRetrying(t *testing.T, crowdsecValues map[string]any, enabled b
 					t.Errorf("a bouncer was started while the one it replaces, %p, still runs", p)
 				}
 			}
-			f := &fakeBouncer{cfg: cfg, prev: prev, done: make(chan struct{}), reloaded: make(chan struct{}, 1), stops: make(chan struct{}, 1),
+			f := &fakeBouncer{cfg: cfg, prev: prev, done: make(chan struct{}), stops: make(chan struct{}, 1),
 				started: h.started}
 			emit("start " + cfg.APIURL)
 			return f, nil

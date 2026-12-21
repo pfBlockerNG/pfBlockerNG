@@ -7,8 +7,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #4303 slice C, review round 1: what PHP tells Core about the bouncer.
- *   - The filter reload's call to FilterReloaded waits 2 s at most: a missed call costs one pull, and the reload's PHP process
- *     waits for it before it ends.
+ *   - The filter reload's call to FilterReloaded waits 2 s at most: the reload's PHP process waits for it before it ends.
  *   - The bouncer should run only with a key Core can use: one the Settings would refuse reads as no key, as Core's crowdsec
  *     projection reads it, so the rules never go in for a bouncer Core does not run.
  */

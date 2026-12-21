@@ -21,7 +21,6 @@ const crowdSecRetry = 30 * time.Second
 type bouncer interface {
 	Stop()
 	Done() <-chan struct{}
-	FilterReloaded()
 	CheckSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, listsBan bool) ([]spoa.Action, bool)
 	Status() *crowdsec.Status
 }
@@ -213,8 +212,7 @@ func (h *crowdSecHost) status() *crowdsec.Status {
 	return h.running.Status()
 }
 
-// wrap has SettingsChanged tell the bouncer to look at its settings again once it succeeded, and adds the bouncer's methods:
-// FilterReloaded (the platform reloaded its filter, which empties the tables: refill them now) and CrowdSecStatus.
+// wrap has SettingsChanged tell the bouncer to look at its settings again once it succeeded, and adds CrowdSecStatus.
 func (h *crowdSecHost) wrap(methods map[string]method) {
 	m := methods["SettingsChanged"]
 	call := m.call
@@ -226,18 +224,6 @@ func (h *crowdSecHost) wrap(methods map[string]method) {
 		return res, err
 	}
 	methods["SettingsChanged"] = m
-	methods["FilterReloaded"] = method{call: func(_ context.Context, params []byte) (any, error) {
-		if err := decodeParams(params, &struct{}{}); err != nil {
-			return nil, err
-		}
-		h.mu.Lock()
-		running := h.running
-		h.mu.Unlock()
-		if running != nil {
-			running.FilterReloaded()
-		}
-		return struct{}{}, nil
-	}}
 	methods["CrowdSecStatus"] = method{call: func(_ context.Context, params []byte) (any, error) {
 		if err := decodeParams(params, &struct{}{}); err != nil {
 			return nil, err

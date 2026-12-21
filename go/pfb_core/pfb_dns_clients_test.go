@@ -462,8 +462,9 @@ func TestASaveThatPointsAtNothingOfAnEmptyPlatformIsRefused(t *testing.T) {
 	}
 }
 
-// Scenario (#1621, #4986): in crash-loop safe mode no bouncer answers FilterReloaded, and the time zone is still read again.
-func TestAFilterReloadHasTheZoneReadAgainWithoutTheBouncer(t *testing.T) {
+// Scenario (#1621, #4986): pfSense reloads its filter once its time zone changed, and Core then reads the Schedules in the new one,
+// in crash-loop safe mode too.
+func TestAFilterReloadHasTheZoneReadAgain(t *testing.T) {
 	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
 	if err := r.save(clientPolicies); err != nil {
 		t.Fatal(err)
@@ -478,25 +479,6 @@ func TestAFilterReloadHasTheZoneReadAgainWithoutTheBouncer(t *testing.T) {
 	}
 	if _, err := methods["FilterReloaded"].call(t.Context(), []byte(`{}`)); err != nil {
 		t.Errorf("FilterReloaded = %v", err)
-	}
-	r.becomes(console, working) // 20:00 there
-}
-
-// Scenario (#1621): pfSense reloads its filter once its time zone changed, and Core then reads the Schedules in the new one.
-func TestAFilterReloadHasTheZoneReadAgain(t *testing.T) {
-	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
-	if err := r.save(clientPolicies); err != nil {
-		t.Fatal(err)
-	}
-	r.update()
-	r.becomes(console, working, "p.kids")
-	r.zone.Store(time.FixedZone("east", 8*3600))
-	methods := map[string]method{"SettingsChanged": {}, "SetTemporaryUnlocks": {}}
-	bouncer := false
-	methods["FilterReloaded"] = method{call: func(context.Context, []byte) (any, error) { bouncer = true; return struct{}{}, nil }}
-	r.h.wrap(methods)
-	if _, err := methods["FilterReloaded"].call(t.Context(), []byte(`{}`)); err != nil || !bouncer {
-		t.Errorf("FilterReloaded = %v, the bouncer told %v", err, bouncer)
 	}
 	r.becomes(console, working) // 20:00 there
 }

@@ -218,7 +218,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `DNSBLEnable` | `requestId` | `{"applied": true, "live", "message"}`: pfB-DNS blocks again |
 | `AddBypass` | `requestId`, `ip`, `seconds` (optional, 1 to 3600) | `{"applied": true, "live", "message"}`: pfB-DNS no longer blocks for the client `ip` |
 | `RemoveBypass` | `requestId`, `ip` | `{"applied": true, "live", "message"}`: pfB-DNS blocks for the client `ip` again |
-| `FilterReloaded` | none | `{}`: the CrowdSec bouncer refills its tables, which a filter reload empties |
+| `FilterReloaded` | none | `{}`: the Outpost reads pf's rules again, and pfB-DNS the platform document |
 | `FirewallEvents` | `requestId`, `lost`, `events`: at least one | `{}`: Core took what pfBlockerNG's firewall rules logged ([FirewallEvents](#firewallevents)); `unavailable` in a Core started without `--firewall-events` |
 | `CrowdSecStatus` | none | `{"running": bool, "status": {...} \| null}`: the CrowdSec bouncer's status, `null` while none runs |
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `force`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
@@ -1824,11 +1824,11 @@ The change lasts through a restart of pfB-DNS inside Core, an Update and a setti
 
 ### FilterReloaded
 
-Privileged; not mutating. Issue #4303 slice C: pfSense reloaded its filter, which empties the CrowdSec bouncer's tables. The running
-bouncer checks them at once and refills a missing or short one from memory, with no LAPI request; with no bouncer running it is a
-no-op. The reply does not wait for the check. pfB-DNS reads the platform document again ([PlatformChanged](#platformchanged)). The bouncer's rule hook sends it when the PHP process of any reload ends, with the bouncer on
-or off, since the Outpost reads pf's rules again on it ([FirewallEvents](#firewallevents)). A missed one costs the bouncer at most one
-pull, which reconciles the tables too.
+Privileged; not mutating. Issue #4303 slice C: pfSense reloaded its filter. The Outpost reads pf's rules again on it
+([FirewallEvents](#firewallevents)), and pfB-DNS reads the platform document again ([PlatformChanged](#platformchanged)); without
+pfB-DNS, Core answers `{}` and does nothing. The CrowdSec bouncer's rule hook sends it when the PHP process of any reload ends, with
+the bouncer on or off. It no longer reaches the bouncer (#4332): a filter reload leaves its tables on CE 2.9 and Plus, and each
+pull's reconcile repairs a table that went missing.
 
 ### FirewallEvents
 

@@ -33,7 +33,7 @@ func TestStoppingLeavesTheTablesFull(t *testing.T) {
 	events := make(chan string, 16)
 	result := make(chan error, 1)
 	go func() {
-		h.d.run(ctx, make(chan time.Time), nil, nil, nil, func(e string) { events <- e })
+		h.d.run(ctx, make(chan time.Time), nil, nil, func(e string) { events <- e })
 		result <- nil
 	}()
 	if e := nextEvent(t, events, result); e != "pull" {

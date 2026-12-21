@@ -174,14 +174,6 @@ func TestEveryBouncerLineKeepsItsSyslogBytes(t *testing.T) {
 			"/[redacted]/, tables crowdsec_v4 and crowdsec_v6, every 10s"; got != want {
 			t.Errorf("first line = %q, want %q", got, want)
 		}
-		b.FilterReloaded()
-		got := ""
-		for !strings.Contains(got, "filter reloaded") {
-			got = line(t, r.next())
-		}
-		if got != "<30>level=info msg=filter reloaded: checking the tables" {
-			t.Errorf("the reload's line = %q", got)
-		}
 		b.Stop()
 		if got := r.since(); len(got) == 0 || got[len(got)-1] != "<30>level=info msg=stopped" {
 			t.Errorf("last lines = %q, want the stop last", got)

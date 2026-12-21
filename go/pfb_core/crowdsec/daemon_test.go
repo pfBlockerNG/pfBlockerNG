@@ -367,62 +367,6 @@ func TestAFailedPatchIsRepairedByReplace(t *testing.T) {
 	}
 }
 
-// Scenario: a filter reload. Given a running daemon that has synced, when both tables are killed and
-// the filter reload arrives, then both are back with the full set without any LAPI request; when the context ends the
-// daemon returns.
-func TestRunReconcilesAfterAFilterReload(t *testing.T) {
-	h := newHarness(t, ok(startupBody))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ticks := make(chan time.Time)
-	reloaded := make(chan struct{}, 1)
-	events := make(chan string, 16)
-	result := make(chan error, 1)
-	if err := h.d.setup(ctx); err != nil {
-		t.Fatal(err)
-	}
-	go func() { h.d.run(ctx, ticks, nil, nil, reloaded, func(e string) { events <- e }); result <- nil }()
-	if e := nextEvent(t, events, result); e != "pull" {
-		t.Fatalf("first event = %q; want the immediate start-up pull", e)
-	}
-	if e := nextEvent(t, events, result); e != "usage" {
-		t.Fatalf("second event = %q; want the usage post that follows the first successful pull", e)
-	}
-	assertTable(t, h.pf, "crowdsec_v4", startupV4...)
-	reqsBefore, _ := h.lapi.requests()
-
-	h.pf.killTable("crowdsec_v4")
-	h.pf.killTable("crowdsec_v6")
-	select {
-	case reloaded <- struct{}{}:
-	case err := <-result:
-		t.Fatalf("run returned %v before the filter reload", err)
-	case <-time.After(time.Minute):
-		t.Fatal("STUCK/ENVIRONMENT: the run loop did not take the filter reload within a minute")
-	}
-	if e := nextEvent(t, events, result); e != "reconcile" {
-		t.Fatalf("event after the filter reload = %q; want reconcile", e)
-	}
-	assertTable(t, h.pf, "crowdsec_v4", startupV4...)
-	assertTable(t, h.pf, "crowdsec_v6", startupV6...)
-	if reqsAfter, _ := h.lapi.requests(); len(reqsAfter) != len(reqsBefore) {
-		t.Fatalf("the filter reload made %d LAPI requests; want none", len(reqsAfter)-len(reqsBefore))
-	}
-
-	select {
-	case ticks <- time.Now():
-	case err := <-result:
-		t.Fatalf("run returned %v before the tick", err)
-	case <-time.After(time.Minute):
-		t.Fatal("STUCK/ENVIRONMENT: the run loop did not take the tick within a minute")
-	}
-	if e := nextEvent(t, events, result); e != "pull" {
-		t.Fatalf("event after a tick = %q; want pull", e)
-	}
-
-	stopRun(t, cancel, result)
-}
-
 // Scenario: after the post that follows the first successful pull, each usage tick posts again.
 func TestRunPostsUsageOnItsTicker(t *testing.T) {
 	h := newHarness(t, ok(startupBody))
@@ -434,7 +378,7 @@ func TestRunPostsUsageOnItsTicker(t *testing.T) {
 	if err := h.d.setup(ctx); err != nil {
 		t.Fatal(err)
 	}
-	go func() { h.d.run(ctx, nil, usage, nil, nil, func(e string) { events <- e }); result <- nil }()
+	go func() { h.d.run(ctx, nil, usage, nil, func(e string) { events <- e }); result <- nil }()
 	for _, want := range []string{"pull", "usage"} {
 		if e := nextEvent(t, events, result); e != want {
 			t.Fatalf("start-up event = %q; want %s", e, want)

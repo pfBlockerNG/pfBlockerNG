@@ -193,7 +193,7 @@ func (d *daemon) killStates(ctx context.Context, fresh []netip.Addr) {
 }
 
 // reconcile re-creates a missing table and replaces a table whose count differs from the in-memory set, or whose
-// last add or delete failed. A filter reload kills both tables; this is how they come back.
+// last add or delete failed. It runs after every pull: a table that something removed comes back within a tick.
 func (d *daemon) reconcile(ctx context.Context) {
 	if d.lastPull.IsZero() { // no pull has succeeded: no set to hold the tables to, so they keep what they hold (#4303)
 		return
@@ -341,11 +341,10 @@ func since(cur, prev uint64) uint64 {
 }
 
 // run pulls at once, then on every tick, and sooner after each failed pull until one succeeded (1 s, doubling, below the
-// tick); reconciles after each filter reload; posts usage after the first successful pull and on its ticker; publishes its
-// status on its own ticker; and returns when ctx ends, leaving the tables as they are. LAPI requests run off this goroutine
+// tick); posts usage after the first successful pull and on its ticker; publishes its status on its own ticker; and returns when ctx ends, leaving the tables as they are. LAPI requests run off this goroutine
 // one at a time, a due usage post first, so a slow one delays none of the rest (#4117). done, when set, is told of each
 // handled event (tests synchronise on it).
-func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time, reloaded <-chan struct{}, done func(string)) {
+func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time, done func(string)) {
 	notify := func(event string) {
 		if done != nil {
 			done(event)
@@ -409,10 +408,6 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 		case <-retry:
 			retry, pullDue = nil, true
 			next()
-		case <-reloaded:
-			d.log.Info("filter reloaded: checking the tables")
-			d.reconcile(ctx)
-			notify("reconcile")
 		case <-usage:
 			usageDue = true
 			next()

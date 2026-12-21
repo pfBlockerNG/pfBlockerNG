@@ -43,9 +43,6 @@ func TestABouncerRunsItsLifecycle(t *testing.T) {
 	}
 	until("the first pull", func() bool { st := b.Status(); return st != nil && st.LastPull != 0 })
 
-	b.FilterReloaded()
-	until("the check after the filter reload", func() bool { return strings.Contains(logged(), "filter reloaded: checking the tables") })
-
 	b.Stop()
 	stopped = true
 	select {

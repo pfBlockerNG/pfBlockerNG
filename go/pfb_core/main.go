@@ -767,6 +767,13 @@ func coreMethods(stateDir string, store *settings.Store, resourceStore *resource
 	methods["SettingsChanged"] = pendingNotice(methods["SettingsChanged"], sched)
 	maps.Copy(methods, unlockMethods(resourceStore, temp))
 	maps.Copy(methods, spoaMethods(eng))
+	// the platform's notice of a filter reload: the Outpost acts on it on its way here, and pfB-DNS when it runs (#4332)
+	methods["FilterReloaded"] = method{call: func(_ context.Context, params []byte) (any, error) {
+		if err := decodeParams(params, &struct{}{}); err != nil {
+			return nil, err
+		}
+		return struct{}{}, nil
+	}}
 	return methods
 }
 

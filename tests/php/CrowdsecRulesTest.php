@@ -19,8 +19,8 @@ use PHPUnit\Framework\TestCase;
  *   - #4159: each rule names itself twice, as its first label (what pfSense CE's firewall log shows) and as a `descr=` label (what
  *     pfSense versions with keyed labels show), and carries its own fixed tracker (`ridentifier`), which filterlog logs;
  *   - pfSense's filter reload never loads pfBlockerNG's globals, so "should run" reads the stored master enable there;
- *   - a filter reload kills both tables, so when it returns rules it registers a shutdown function, which runs after the kill and
- *     calls Core's FilterReloaded once (#4303: the bouncer runs in Core, which has it refill the tables from memory).
+ *   - when it returns rules it registers a shutdown function, which runs when the reload's process ends and calls Core's
+ *     FilterReloaded once, for the Outpost and pfB-DNS (#4723, #4332).
  */
 #[CoversFunction('pfb_crowdsec_rules')]
 #[CoversFunction('pfb_crowdsec_filter_reloaded')]

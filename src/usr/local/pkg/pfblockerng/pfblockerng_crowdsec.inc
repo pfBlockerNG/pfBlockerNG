@@ -608,9 +608,8 @@ function pfb_crowdsec_rule_families(array $s): array {
  * none left gets no rules), each with its fixed tracker (#4159), `log` and `tag` when set. A rule's name is its first label, which
  * pfSense CE's firewall log shows, and again a `descr=` label, which pfSense versions with keyed labels show. A stored tag the
  * Settings would refuse is left out: it reaches the ruleset verbatim.
- * The tables are never declared: the bouncer creates them. The reload kills them (#4070), so the first call registers
- * pfb_crowdsec_filter_reloaded() to run when this process ends, after the kill. It does so whether or not the bouncer should run: the
- * Outpost reads pf's rules again on the same notice (#4723).
+ * The tables are never declared: the bouncer creates them. The first call registers pfb_crowdsec_filter_reloaded() to run when this
+ * process ends, whether or not the bouncer should run: the Outpost reads pf's rules again on that notice (#4723).
  */
 function pfb_crowdsec_rules(string $type): string {
 	static $registered = FALSE;
@@ -695,9 +694,9 @@ function pfb_crowdsec_rule_name(int $tracker): ?string {
 }
 
 /**
- * After a filter reload (D5), which empties the bouncer's tables: Core has the bouncer refill them from memory at once, and the Outpost,
- * which the call passes through, reads pf's rules again for the filter log's events (#4723). A Core that does not answer within 2 s costs
- * the bouncer at most one pull: its next one reconciles.
+ * After a filter reload (D5): the Outpost, which the call passes through, reads pf's rules again for the filter log's events (#4723), and
+ * pfB-DNS reads the platform document again. The bouncer is not told: each of its pulls repairs a table that went missing (#4332). The
+ * reload's process waits 2 s at most for Core.
  *
  * @param ?callable $call pfb_core_call() by default (a test seam)
  */

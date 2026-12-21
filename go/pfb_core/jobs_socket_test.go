@@ -244,7 +244,7 @@ func TestAnIPUnlockFindsTheOutpostThatListensAtTheTime(t *testing.T) {
 // WHEN the Outpost listens and the settings are read again
 // THEN the bouncer fills its tables through it, with the list of banned addresses, and cuts their connections
 // WHEN the Outpost went away and another listens, and the filter was reloaded
-// THEN the bouncer checks its tables there.
+// THEN Core answers the reload's notice without pfB-DNS too, and the bouncer's next pull checks its tables there.
 func TestTheBouncersTablesAreKeptOverTheJobsSocket(t *testing.T) {
 	lapi := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/decisions/stream" {
