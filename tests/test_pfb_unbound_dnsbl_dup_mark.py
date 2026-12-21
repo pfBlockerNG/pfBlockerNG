@@ -13,6 +13,8 @@ row of its own event:
 
 from __future__ import annotations
 
+import logging
+import queue
 import threading
 import types
 from collections.abc import Callable
@@ -144,6 +146,65 @@ def test_repeats_still_follow_their_event_without_other_rows(rows: list[list[str
 
     # Then the run is one new row and its repeats, as before
     assert _marks(rows) == "+--", f"expected marks '+--', got {_marks(rows)!r} in {rows!r}"
+
+
+def test_a_row_the_log_queue_drops_leaves_no_run_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Given dnsbl.log rows going through the module's dropping queue handler, with room for one row
+    monkeypatch.setitem(pfb_unbound.pfb, "python_nolog", False)
+    monkeypatch.setitem(pfb_unbound.pfb, "sqlite3_resolver_con", False)
+    monkeypatch.setitem(pfb_unbound.pfb, "sqlite3_dnsbl_con", False)
+    monkeypatch.setitem(pfb_unbound.pfb, "log_dropped", 0)
+    rows_queue: queue.Queue[logging.LogRecord] = queue.Queue(maxsize=1)
+    logger = logging.getLogger("pfb.test.dnsbl-dup-mark")
+    monkeypatch.setattr(logger, "handlers", [pfb_unbound._PfbDropQueueHandler(rows_queue)])
+    monkeypatch.setattr(logger, "propagate", False)
+    logger.setLevel(logging.INFO)
+    monkeypatch.setitem(pfb_unbound.pfb_loggers, "/var/log/pfblockerng/dnsbl.log", logger)
+    written: list[list[str]] = []
+
+    def drain() -> None:
+        while not rows_queue.empty():
+            written.append(rows_queue.get_nowait().getMessage().split(","))
+
+    # When another client's block is written, the client's block is dropped by a full queue,
+    # and the client then repeats it
+    _other_block()
+    drain()
+    rows_queue.put_nowait(logging.LogRecord("filler", logging.INFO, "", 0, "filler", None, None))
+    _block()
+    assert pfb_unbound.pfb["log_dropped"] == 1, "the client's first block was not dropped"
+    rows_queue.get_nowait()
+    _block()
+    drain()
+
+    # Then the repeat is written as a new row, not as a repeat under the other client's row
+    assert [(row[CLIENT], row[MARK]) for row in written] == [(CLIENT_OTHER, "+"), (CLIENT_REPEAT, "+")], (
+        f"expected the repeat as a new row, got {written!r}"
+    )
+
+
+def test_the_writers_lock_keeps_other_threads_out() -> None:
+    # Given the lock every dnsbl.log writer holds while it chooses its mark and queues its row
+    lock = pfb_unbound._dnsbl_log_lock
+    got: list[Any] = []
+
+    def try_lock() -> None:
+        try:
+            got.append(lock.acquire(blocking=False))
+        except Exception as e:  # a lock that cannot be taken at all is reported below
+            got.append(e)
+
+    # When another thread tries to take it while it is held
+    with lock:
+        other = threading.Thread(target=try_lock, daemon=True)
+        other.start()
+        other.join(GUARD_SECONDS)
+    assert not other.is_alive(), "the other thread did not return"
+    if got == [True]:
+        lock.release()
+
+    # Then that thread is kept out
+    assert got == [False], f"expected the other thread to be kept out, got {got!r}"
 
 
 class _WatchedLock:
