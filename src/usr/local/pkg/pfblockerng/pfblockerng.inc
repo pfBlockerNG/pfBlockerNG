@@ -14970,6 +14970,9 @@ function pfb_ip_dedup_family_hold(string $pfctl_bin, string $aliasdir, string $d
 			} else {
 				$kept = array_merge(pfb_canonical_alias_set(@file_get_contents("{$aliasdir}/{$alias}.txt") ?: ''), $prev_sets[$alias] ?? array());
 			}
+			if ($rc !== 0) {
+				pfb_logger(" De-Duplication [ {$family} ]: could not read the {$alias} table; its alias file keeps the entries last known for it\n", 2);
+			}
 			if (!pfb_write_canonical_alias("{$aliasdir}/{$alias}.txt", pfb_canonical_alias_set(implode("\n", $kept)))) {
 				pfb_logger(" De-Duplication [ {$family} ]: could not write {$aliasdir}/{$alias}.txt; a filter reload may load it without its previous entries\n", 2);
 			}

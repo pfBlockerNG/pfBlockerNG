@@ -5343,7 +5343,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			$final_alias        = empty($pfb_alias_lists)
 				? []
 				: array_values(array_intersect(array_unique($pfb_alias_lists), $pfb_active_aliases));
-			$pfb_dedup_held     = pfb_ip_dedup_family_hold($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $final_alias,
+			// Every changed alias, also one whose rule this pass creates (not yet among the active aliases).
+			$pfb_dedup_held     = pfb_ip_dedup_family_hold($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], array_unique($pfb_alias_lists),
 			    $pfb_dedup_families, $pfb_alias_prev_sets);
 			foreach ($pfb_tables as $pfb_table) {
 				$pfb_table_path_esc = escapeshellarg("{$pfb['aliasdir']}/{$pfb_table}.txt");
