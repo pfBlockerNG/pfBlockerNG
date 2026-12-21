@@ -26,22 +26,47 @@ func Simulate(ctx context.Context, p fwsim.Packet) (fwsim.Result, error) {
 		return fwsim.Result{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	defer c.Close()
-	l, err := Load(c)
-	if err == nil {
-		l.Groups, l.Addrs, err = Interfaces(ctx)
+	return answer(c, p, func(l *Loaded) (Env, error) {
+		running, err := c.Running()
+		if err != nil {
+			return Env{}, err
+		}
+		l.Stopped = !running
+		if l.Groups, l.Addrs, err = Interfaces(ctx); err != nil {
+			return Env{}, err
+		}
+		policies, err := IPsec(ctx)
+		if err != nil {
+			policies = []Policy{unreadPolicies}
+		}
+		return Env{Loaded: l, Table: c.InTable, Lookup: Lookup, IPsec: policies}, nil
+	})
+}
+
+// answer evaluates the packet with the rules that src has loaded, in the Env that env makes for them. When pf loaded its rules again
+// meanwhile, the tables may be of the new rules, so it starts over, five times at most.
+func answer(src Source, p fwsim.Packet, env func(*Loaded) (Env, error)) (fwsim.Result, error) {
+	for try := 0; ; try++ {
+		l, err := Load(src)
+		if err != nil {
+			return fwsim.Result{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		}
+		e, err := env(l)
+		if err != nil {
+			return fwsim.Result{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		}
+		res, err := fwsim.Simulate(Convert(l), e.once(), p)
+		if err != nil {
+			return res, fmt.Errorf("%w: %w", ErrInternal, err)
+		}
+		switch err := stale(src, l.read, nil); {
+		case errors.Is(err, pfnl.ErrReloaded) && try < 4:
+		case err != nil:
+			return fwsim.Result{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		default:
+			return res, nil
+		}
 	}
-	if err != nil {
-		return fwsim.Result{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
-	}
-	policies, err := IPsec(ctx)
-	if err != nil {
-		policies = []Policy{unreadPolicies}
-	}
-	res, err := fwsim.Simulate(Convert(l), Env{Loaded: l, Table: c.InTable, Lookup: Lookup, IPsec: policies}, p)
-	if err != nil {
-		return res, fmt.Errorf("%w: %w", ErrInternal, err)
-	}
-	return res, nil
 }
 
 // noEnv answers nothing: for checking the packet alone.

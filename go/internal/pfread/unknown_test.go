@@ -30,14 +30,14 @@ func TestATagThatNoRuleSetsIsOfUnknownEffect(t *testing.T) {
 	}
 }
 
-// pfSense's reflection through a proxy sends the connection to its own loopback, where a proxy opens another.
+// pfSense's reflection through a proxy sends the connection, tagged PFREFLECT, to its own loopback, where a proxy opens another.
 func TestAPortForwardToTheLoopbackIsAProxys(t *testing.T) {
 	for _, to := range []string{"127.0.0.1/32", "::1/128"} {
 		family := uint8(inet)
 		if to == "::1/128" {
 			family = inet6
 		}
-		l := &Loaded{Rules: map[uint8][]pfnl.Rule{pfnl.RDR: {{Action: pfnl.RDR, Family: family, Proto: tcp,
+		l := &Loaded{Rules: map[uint8][]pfnl.Rule{pfnl.RDR: {{Action: pfnl.RDR, Family: family, Proto: tcp, Tag: "PFREFLECT",
 			RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net(to)}}, Ports: [2]uint16{19000}}}}}}
 		if got := Convert(l).Ingress[0].Rules; len(got) != 1 || got[0].Unknown != "proxy" {
 			t.Errorf("rdr to %s: %+v, want unknown proxy", to, got)

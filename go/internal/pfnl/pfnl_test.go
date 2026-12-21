@@ -12,10 +12,9 @@ import (
 
 const pfctl = 19 // the number that the fake kernel gives pf's commands
 
-// kernel answers as FreeBSD's does: a message with the answer, then a status. It notes what was asked.
+// kernel answers as FreeBSD's does: a message with the answer, then a status.
 type kernel struct {
 	answer func(cmd byte, a attrs) ([][]byte, syscall.Errno)
-	asked  []byte
 	closed bool
 	queue  [][]byte
 }
@@ -56,7 +55,6 @@ func (k *kernel) conn() *Conn {
 			if family != pfctl {
 				return errors.New("another family")
 			}
-			k.asked = append(k.asked, m[16])
 			body, e := k.answer(m[16], a)
 			if body != nil {
 				k.queue = append(k.queue, message(pfctl, seq, append([][]byte{{m[16], 1, 0, 0}}, body...)...))
@@ -293,8 +291,12 @@ func TestInTable(t *testing.T) {
 		"a table that is no": {"192.0.2.7", [][]byte{u8(1, 2)}, syscall.ESRCH, "invalid Prefix", false},
 	} {
 		k := &kernel{answer: func(cmd byte, a attrs) ([][]byte, syscall.Errno) {
-			table, _ := parse(a.get(1))
-			addr, _ := parse(a.get(2))
+			table, err1 := parse(a.get(1))
+			addr, err2 := parse(a.get(2))
+			if err := errors.Join(err1, err2); err != nil {
+				t.Errorf("%s: the question is cut off: %v", name, err)
+				return nil, syscall.EINVAL
+			}
 			want := netip.MustParseAddr(c.addr)
 			family := uint64(inet)
 			if want.Is6() {
@@ -308,7 +310,7 @@ func TestInTable(t *testing.T) {
 		}}
 		entry, held, err := dial(t, k).InTable("bogons", netip.MustParseAddr(c.addr))
 		if entry.String() != c.want || held != c.held || (c.e == 0) != (err == nil) || c.e != 0 && !errors.Is(err, c.e) {
-			t.Errorf("%s: %v, %v, %v", name, entry, held, err)
+			t.Errorf("%s: got %v, %v, %v, want %s, %v, errno %d", name, entry, held, err, c.want, c.held, c.e)
 		}
 	}
 	for name, answer := range map[string][][]byte{

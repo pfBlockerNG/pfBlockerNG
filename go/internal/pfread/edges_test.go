@@ -61,7 +61,7 @@ func TestEdgesOfFilterRules(t *testing.T) {
 	} {
 		got := Convert(&Loaded{Rules: map[uint8][]pfnl.Rule{pfnl.Filter: {c.rule}}}).Ingress[2].Rules
 		if len(got) != 1 || got[0].Unknown != c.unknown || got[0].Gateways != nil || !reflect.DeepEqual(got[0].Match, c.match) {
-			t.Errorf("%s: %+v", name, got)
+			t.Errorf("%s: got %+v, want one rule of unknown %q, no gateways and %+v", name, got, c.unknown, c.match)
 		}
 	}
 }
@@ -89,7 +89,7 @@ func TestBinatOfInterfaces(t *testing.T) {
 		rs := Convert(&Loaded{Rules: map[uint8][]pfnl.Rule{pfnl.Binat: {c.rule}}, Addrs: map[string][]netip.Prefix{"igb0": c.addrs}})
 		got := append(rs.Ingress[1].Rules, rs.Egress[0].Rules...)
 		if len(got) != 1 || got[0].Unknown != c.unknown || c.to != nil && (got[0].Translate == nil || !slices.Equal(got[0].Translate.To, c.to)) {
-			t.Errorf("%s: %+v", name, got)
+			t.Errorf("%s: got %+v, want one rule of unknown %q to %v", name, got, c.unknown, c.to)
 		}
 	}
 }

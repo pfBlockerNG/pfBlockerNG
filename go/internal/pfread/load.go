@@ -15,7 +15,7 @@ type Source interface {
 }
 
 // Load reads pf's main ruleset of each kind, and whether each anchor it steps into holds rules. While pf loads its rules again it
-// starts over, five times at most. Groups and Addrs are the caller's to fill.
+// starts over, four times at most. Groups and Addrs are the caller's to fill.
 func Load(src Source) (*Loaded, error) {
 	for range 4 {
 		if l, err := load(src); !errors.Is(err, pfnl.ErrReloaded) {
@@ -48,6 +48,7 @@ func load(src Source) (*Loaded, error) {
 	if err := stale(src, read, nil); err != nil {
 		return nil, err
 	}
+	l.read = read
 	return l, nil
 }
 
@@ -55,7 +56,7 @@ func load(src Source) (*Loaded, error) {
 func stale(src Source, read []*pfnl.Ruleset, err error) error {
 	for _, rs := range read {
 		if ok, e := src.Current(rs); e != nil {
-			return e
+			return errors.Join(err, e)
 		} else if !ok {
 			return pfnl.ErrReloaded
 		}

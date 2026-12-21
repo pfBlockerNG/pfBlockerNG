@@ -21,13 +21,12 @@ var seq atomic.Int32
 
 // Lookup asks the routing table for its route to the address, as route(8) get does.
 func Lookup(a netip.Addr) fwsim.Route {
-	fd, err := unix.Socket(unix.AF_ROUTE, unix.SOCK_RAW, unix.AF_UNSPEC)
+	fd, err := unix.Socket(unix.AF_ROUTE, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.AF_UNSPEC)
 	if err != nil {
 		return fwsim.Route{Why: "route_socket"}
 	}
 	defer unix.Close(fd)
-	wait := unix.NsecToTimeval(int64(2 * time.Second))
-	_ = unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &wait)
+	deadline := time.Now().Add(2 * time.Second) // the socket also hears the other changes of the routing table
 	var dst route.Addr = &route.Inet6Addr{IP: a.As16()}
 	if a.Is4() {
 		dst = &route.Inet4Addr{IP: a.As4()}
@@ -39,12 +38,16 @@ func Lookup(a netip.Addr) fwsim.Route {
 		return fwsim.Route{Why: "route_socket"}
 	}
 	if _, err := unix.Write(fd, b); err == unix.ESRCH {
-		return fwsim.Route{ID: "route/none", Kind: fwsim.RouteNone}
+		return noRoute
 	} else if err != nil {
 		return fwsim.Route{Why: "route_socket"}
 	}
 	buf := make([]byte, 2048)
 	for {
+		wait := unix.NsecToTimeval(int64(time.Until(deadline)))
+		if wait.Nano() <= 0 || unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &wait) != nil {
+			return fwsim.Route{Why: "route_socket"}
+		}
 		n, err := unix.Read(fd, buf)
 		if err == unix.EINTR {
 			continue
@@ -55,13 +58,13 @@ func Lookup(a netip.Addr) fwsim.Route {
 		msgs, _ := route.ParseRIB(route.RIBTypeRoute, buf[:n])
 		for _, m := range msgs {
 			if r, ok := m.(*route.RouteMessage); ok && r.ID == q.ID && r.Seq == q.Seq {
-				return answer(r)
+				return reply(r)
 			}
 		}
 	}
 }
 
-func answer(m *route.RouteMessage) fwsim.Route {
+func reply(m *route.RouteMessage) fwsim.Route {
 	addr := func(i int) (netip.Addr, []byte) {
 		if i >= len(m.Addrs) {
 			return netip.Addr{}, nil

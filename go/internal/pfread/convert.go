@@ -9,6 +9,8 @@ import (
 	"net/netip"
 	"slices"
 
+	"go4.org/netipx"
+
 	"github.com/pfBlockerNG/pfBlockerNG/go/fwsim"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/pfnl"
 )
@@ -19,6 +21,9 @@ type Loaded struct {
 	Busy   map[Anchor]bool           // the anchors that hold rules
 	Groups map[string][]string       // the interface groups and their members
 	Addrs  map[string][]netip.Prefix // the addresses of each interface, in their networks
+	// Stopped: pf filters nothing, as after pfSense's setting that disables all packet filtering (pfctl -d), which keeps the rules.
+	Stopped bool
+	read    []*pfnl.Ruleset // the main rulesets, to tell whether they are still loaded
 }
 
 // Anchor is an anchor as a rule of one kind steps into it.
@@ -31,11 +36,11 @@ const (
 	actPass, actDrop, actNoNAT, actNoBinat, actNoRDR, actMatch = 0, 1, 5, 7, 9, 12
 	dirIn, dirOut                                              = 1, 2
 	afInet, afInet6                                            = 2, 28
-	protoTCP, protoSCTP                                        = 6, 132
+	protoICMP, protoTCP, protoUDP, protoICMP6, protoSCTP       = 1, 6, 17, 58, 132
 	synFlag                                                    = 0x02
 	routeTo, replyTo                                           = 2, 4
 	stateSynproxy                                              = 3
-	ifNetwork, ifNoAlias                                       = 1, 8 // pf's PFI_AFLAG_NETWORK, PFI_AFLAG_NOALIAS
+	ifNetwork, ifBroadcast, ifPeer, ifNoAlias                  = 1, 2, 4, 8 // pf's PFI_AFLAG_*
 )
 
 // pf's rule_flag.
@@ -44,14 +49,17 @@ const (
 	afTo, once, expired                         = 0x200000, 0x400000, 0x800000
 )
 
-// pf's pool types.
-const poolNone, poolBitmask, poolRandom, poolSrcHash, poolRoundRobin = 0, 1, 2, 3, 4
+// pf's pool types, and its option PF_POOL_ENDPI.
+const poolNone, poolBitmask, poolRandom, poolSrcHash, poolRoundRobin, poolEndpointIndependent = 0, 1, 2, 3, 4, 0x40
 
 // limits are the fields that limit how many connections a rule takes: the answer assumes that none is reached.
 var limits = map[uint16]bool{15: true, 16: true, 17: true, 18: true, 19: true, 74: true}
 
 // Convert lists pf's rules where pf evaluates them: translation and then filter rules on the way in, and on the way out.
 func Convert(l *Loaded) *fwsim.Ruleset {
+	if l.Stopped {
+		return &fwsim.Ruleset{}
+	}
 	c := converter{l, map[string]bool{}}
 	for _, rules := range l.Rules {
 		for _, r := range rules {
@@ -77,9 +85,21 @@ func (c converter) filters(at fwsim.Point) fwsim.List {
 	l := fwsim.List{Kind: fwsim.Filter, Default: fwsim.Pass, DefaultID: "filter/default"}
 	for i := range c.Rules[pfnl.Filter] {
 		r := &c.Rules[pfnl.Filter][i]
-		if rule, ok := c.filter(r, at); ok {
-			l.Rules = append(l.Rules, rule)
+		rule, ok := c.filter(r, at)
+		if !ok {
+			continue
 		}
+		if rule.Action == fwsim.Reject && (r.Proto == 0 || r.Proto == protoICMP || r.Proto == protoICMP6) {
+			quiet := rule // pf_return answers ICMP with nothing
+			quiet.Action, quiet.Reset = fwsim.Drop, false
+			if r.Proto != 0 {
+				rule = quiet
+			} else {
+				quiet.Match.Proto = []uint8{protoICMP, protoICMP6}
+				l.Rules = append(l.Rules, quiet)
+			}
+		}
+		l.Rules = append(l.Rules, rule)
 	}
 	return l
 }
@@ -150,8 +170,12 @@ func (c converter) common(kind uint8, r *pfnl.Rule, at fwsim.Point) (rule fwsim.
 		m.In = append(m.In, fwsim.Names{Not: r.ReceivedOnNot, Any: c.members(r.ReceivedOn)})
 	}
 	if r.Tagged != "" {
-		m.Tag = []fwsim.Names{{Not: r.TaggedNot, Any: []string{r.Tagged}}}
-		if !c.tags[r.Tagged] { // pf's ether rules may set it, as Captive Portal's do, and netlink does not list them
+		// pf's ether rules may set a tag that no rule here sets, as Captive Portal's do, and netlink does not list them: such a rule
+		// matches regardless, to stop the answer as unknown.
+		if r.TaggedNot || c.tags[r.Tagged] {
+			m.Tag = []fwsim.Names{{Not: r.TaggedNot, Any: []string{r.Tagged}}}
+		}
+		if !c.tags[r.Tagged] {
 			rule.Unknown = "tag"
 		}
 	}
@@ -163,7 +187,7 @@ func (c converter) common(kind uint8, r *pfnl.Rule, at fwsim.Point) (rule fwsim.
 		m.ICMPType = []uint8{uint8(r.ICMPType - 1)}
 	}
 	if r.ICMPCode > 1 { // a message that opens a connection has code 0
-		rule.Unknown = "icmp_code"
+		rule.Unknown = cmp.Or(rule.Unknown, "icmp_code")
 	}
 	src, dst := r.Src, r.Dst
 	if r.Action == pfnl.Binat && at == fwsim.Ingress {
@@ -264,7 +288,7 @@ func address(a pfnl.Addr, family uint8) (out []fwsim.Addr, any bool, ok bool) {
 		if !ok || family != afInet && family != afInet6 {
 			return nil, false, false
 		}
-		return []fwsim.Addr{{First: p.Masked().Addr(), Last: last(p)}}, false, true
+		return []fwsim.Addr{{First: p.Masked().Addr(), Last: netipx.PrefixLastIP(p)}}, false, true
 	case 1:
 		return []fwsim.Addr{{Set: "no-route"}}, false, true
 	case 2:
@@ -300,15 +324,6 @@ func addrOf(b [16]byte, family uint8) (netip.Addr, bool) {
 		return netip.AddrFrom16(b), true
 	}
 	return netip.Addr{}, false
-}
-
-func last(p netip.Prefix) netip.Addr {
-	b := p.Addr().AsSlice()
-	for i := p.Bits(); i < len(b)*8; i++ {
-		b[i/8] |= 0x80 >> (i % 8)
-	}
-	a, _ := netip.AddrFromSlice(b)
-	return a
 }
 
 // ports is the ports that pf_match_port takes for the operator. pf has no port 0 in a connection, so the ranges start at 1.
@@ -398,6 +413,9 @@ func (c converter) translation(kind uint8, r *pfnl.Rule, at fwsim.Point) []fwsim
 		return []fwsim.Rule{rule}
 	}
 	rule.Translate, rule.SkipFilter = rw, r.NatPass
+	if kind == pfnl.NAT && r.RDR.Opts&poolEndpointIndependent != 0 && (r.Proto == 0 || r.Proto == protoUDP) {
+		rule.Assumes = cmp.Or(rule.Assumes, "endpoint_independent") // that the source has no UDP mapping, which pf would reuse
+	}
 	if rw.Port == (fwsim.Ports{}) || r.Proto != 0 && r.Proto != protoSCTP {
 		return []fwsim.Rule{rule}
 	}
@@ -432,7 +450,7 @@ func (c converter) rewrite(kind uint8, r *pfnl.Rule, at fwsim.Point) (*fwsim.Rew
 	if !ok {
 		return nil, "pool"
 	}
-	if kind == pfnl.RDR && slices.ContainsFunc(to, func(n netip.Prefix) bool { return n.Addr().IsLoopback() }) {
+	if kind == pfnl.RDR && r.Tag == "PFREFLECT" && slices.ContainsFunc(to, func(n netip.Prefix) bool { return n.Addr().IsLoopback() }) {
 		return nil, "proxy" // pfSense's reflection through a proxy, which opens another connection
 	}
 	rw.To, rw.KeepHost = to, keepHost
@@ -501,6 +519,9 @@ func (c converter) target(t pfnl.Target, family uint8) ([]netip.Prefix, bool) {
 		p, ok := t.Addr.Prefix(family)
 		return []netip.Prefix{p}, ok
 	case 2:
+		if t.Addr.IfaceFlags&(ifBroadcast|ifPeer) != 0 { // not read from the interfaces
+			return nil, false
+		}
 		var out []netip.Prefix
 		for _, p := range c.ifaceAddrs(t.Addr.Name, t.Addr.IfaceFlags) {
 			if p.Addr().Is4() == (family == afInet) {

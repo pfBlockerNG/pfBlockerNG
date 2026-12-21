@@ -75,7 +75,7 @@ func TestEnvSaysWhetherASetHoldsAnAddress(t *testing.T) {
 		{"(igb9)", "203.0.113.1", "", no}, // an interface without addresses
 		{"(igb0:broadcast)", "203.0.113.255", "", fwsim.Holding{Why: "iface_broadcast"}},
 		{"(igb0:peer)", "203.0.113.2", "", fwsim.Holding{Why: "iface_peer"}},
-		{"no-route", "198.18.0.1", "", yes},
+		{"no-route", "198.18.0.1", "", no}, // a blackhole route is a route
 		{"no-route", "8.8.8.8", "", no},
 		{"no-route", "198.18.0.2", "", fwsim.Holding{Why: "route_socket"}},
 		{"urpf-failed", "192.168.1.5", "igb1", no},

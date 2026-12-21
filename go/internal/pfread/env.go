@@ -35,8 +35,11 @@ func (e Env) Holds(set string, a netip.Addr, in string) fwsim.Holding {
 		return fwsim.Holding{Is: fwsim.No}
 	case strings.HasPrefix(set, "("):
 		return e.dynamic(strings.Split(strings.Trim(set, "()"), ":"), a)
-	case set == "no-route":
-		return truth(e.Lookup(a), func(r fwsim.Route) bool { return r.Kind == fwsim.RouteNone })
+	case (set == "no-route" || set == "urpf-failed") && a.Is6() && (a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
+		a.IsInterfaceLocalMulticast()): // pf_routable takes an address with a scope as routable
+		return fwsim.Holding{Is: fwsim.No}
+	case set == "no-route": // pf_routable without an interface takes any route, a reject or blackhole one too
+		return truth(e.Lookup(a), func(r fwsim.Route) bool { return r.ID == noRoute.ID })
 	case set == "urpf-failed": // the route back to the source does not leave by the interface the packet came in on
 		if slices.Contains(e.Groups["enc"], in) { // pf_routable skips the check on IPsec's interfaces
 			return fwsim.Holding{Is: fwsim.No}
@@ -44,6 +47,42 @@ func (e Env) Holds(set string, a netip.Addr, in string) fwsim.Holding {
 		return truth(e.Lookup(a), func(r fwsim.Route) bool { return r.Kind == fwsim.RouteNone || r.Out != in })
 	}
 	return fwsim.Holding{Why: "set_name"}
+}
+
+// noRoute is the routing table's answer for an address that no route holds.
+var noRoute = fwsim.Route{ID: "route/none", Kind: fwsim.RouteNone}
+
+// once is the Env that gives each question of a table or of the routing table the answer it first got, as the simulator wants answers
+// from one moment: two rules asking the same see the same.
+func (e Env) once() Env {
+	type question struct {
+		table string
+		a     netip.Addr
+	}
+	type answer struct {
+		entry netip.Prefix
+		held  bool
+		err   error
+	}
+	tables, routes := map[question]answer{}, map[netip.Addr]fwsim.Route{}
+	table, lookup := e.Table, e.Lookup
+	e.Table = func(t string, a netip.Addr) (netip.Prefix, bool, error) {
+		x, ok := tables[question{t, a}]
+		if !ok {
+			x.entry, x.held, x.err = table(t, a)
+			tables[question{t, a}] = x
+		}
+		return x.entry, x.held, x.err
+	}
+	e.Lookup = func(a netip.Addr) fwsim.Route {
+		r, ok := routes[a]
+		if !ok {
+			r = lookup(a)
+			routes[a] = r
+		}
+		return r
+	}
+	return e
 }
 
 func truth(r fwsim.Route, yes func(fwsim.Route) bool) fwsim.Holding {
@@ -159,8 +198,8 @@ type Policy struct {
 var unreadPolicies = Policy{Action: "ipsec", Why: "ipsec_unread"}
 
 // policiesOf is the outbound policies that setkey -DP lists, in its order, without those of route-based tunnels (scope=ifnet), which
-// hold only what the routing table sends into their interface. A bypass that names a protocol or a port, or that cannot be read, may
-// not hold the packet while a later policy does, so it counts as one that IPsec takes.
+// hold only what the routing table sends into their interface. A policy that names a protocol or a port, or an address that cannot
+// be read, is Partial: it may not hold the packet while a later policy does.
 func policiesOf(setkey string) (out []Policy) {
 	lines := strings.Split(setkey, "\n")
 	for i, line := range lines {

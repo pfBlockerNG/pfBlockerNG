@@ -29,6 +29,7 @@ const (
 
 const (
 	cmdGetRules    = 6
+	cmdGetStatus   = 11
 	cmdGetRule     = 7
 	cmdGetAddrs    = 21
 	cmdGetAddr     = 22
@@ -52,11 +53,10 @@ type Conn struct {
 // Dial needs root: pf refuses other users.
 func Dial() (*Conn, error) {
 	const afNetlink, netlinkGeneric = 38, 16 // FreeBSD's
-	fd, err := syscall.Socket(afNetlink, syscall.SOCK_RAW, netlinkGeneric)
+	fd, err := syscall.Socket(afNetlink, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, netlinkGeneric)
 	if err != nil {
 		return nil, fmt.Errorf("netlink socket: %w", err)
 	}
-	syscall.CloseOnExec(fd)
 	wait := syscall.NsecToTimeval(int64(5 * time.Second))
 	if err := syscall.SetsockoptTimeval(fd, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &wait); err != nil {
 		_ = syscall.Close(fd)
@@ -129,13 +129,16 @@ func (c *Conn) ask(family uint16, cmd byte, body ...[]byte) (attrs, error) {
 			return nil, errors.New("the kernel closed the socket")
 		}
 		for len(b) > 0 {
-			if len(b) < 16 || le.Uint32(b) < 16 || uint64(le.Uint32(b)) > uint64(len(b)) {
+			if len(b) < 16 {
 				return nil, errShort
 			}
-			n := int(le.Uint32(b))
+			n := uint64(le.Uint32(b))
+			if n < 16 || n > uint64(len(b)) {
+				return nil, errShort
+			}
 			kind, body := le.Uint16(b[4:]), b[16:n]
 			mine := le.Uint32(b[8:]) == c.seq
-			b = b[min((n+3)&^3, len(b)):]
+			b = b[min((n+3)&^3, uint64(len(b))):]
 			switch {
 			case !mine: // of a question given up before
 			case kind == kindError:
@@ -238,6 +241,16 @@ func (c *Conn) targets(rs *Ruleset, rule uint32, action uint8, which uint32) (ou
 	return out, nil
 }
 
+// Running is whether pf filters: pfctl -d stops it and keeps its rules.
+func (c *Conn) Running() (bool, error) {
+	const attrRunning = 2
+	a, err := c.ask(c.family, cmdGetStatus)
+	if err != nil {
+		return false, fmt.Errorf("pf's status: %w", err)
+	}
+	return a.num(attrRunning) != 0, nil
+}
+
 // Anchors is the names of the anchors directly in path, "" for the main ruleset.
 func (c *Conn) Anchors(path string) (out []string, err error) {
 	const attrPath, attrNr, attrName = 1, 2, 3
@@ -247,8 +260,8 @@ func (c *Conn) Anchors(path string) (out []string, err error) {
 	}
 	for i := range uint32(a.num(attrNr)) {
 		a, err := c.ask(c.family, cmdGetRuleset, str(attrPath, path), u32(attrNr, i))
-		if err != nil {
-			return nil, fmt.Errorf("pf's anchors in %q: %w", path, err)
+		if err != nil { // busy: an anchor went since they were counted
+			return nil, fmt.Errorf("pf's anchors in %q: %w", path, reloaded(err))
 		}
 		out = append(out, a.text(attrName))
 	}
