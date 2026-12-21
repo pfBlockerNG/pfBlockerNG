@@ -1222,6 +1222,76 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([], self::pushes($r));
 	}
 
+	/** An apply step of Abuse, unchanged at $lines, under a table entries limit of $limit; the notices filed before it stand. */
+	private static function underLimit(int $limit, array $lines, array $more = []): array
+	{
+		return array_replace_recursive(self::at([self::ABUSE => ['2', $lines]]), ['config' => ['system/maximumtableentries' => (string) $limit],
+			'keepNotices' => TRUE, 'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', count($lines))]),
+			'core' => [self::unchanged(self::ABUSE, '2')]]], $more);
+	}
+
+	/** @return list<string> the texts of the record's notices about the table entries limit */
+	private static function limitNotices(array $record): array
+	{
+		return array_column(array_filter($record['notices'], static fn (array $n): bool => $n['id'] === 'pfBlockerNG table entries limit'), 'notice');
+	}
+
+	/**
+	 * issue #5240: a filter reload needs every table twice. GIVEN a table that is not pfBlockerNG's, WHEN all tables together
+	 * hold more than 40 % of the limit THEN one notice says so and stands while that lasts, whatever the number of entries does
+	 * in the meantime; another limit replaces its text, a listing that fails leaves it, and a limit that is high enough closes it.
+	 */
+	public function testTablesNearTheEntriesLimitHaveOneNoticeUntilThereIsRoomAgain(): void
+	{
+		$five = [...self::NEW, '203.0.113.10', '203.0.113.11'];
+		$steps = [
+			'at the threshold'        => self::underLimit(10, self::OLD, ['kernel' => ['bogons' => ['198.18.0.0/15']]]),
+			'above it'                => self::underLimit(9, self::OLD),
+			'more entries'            => self::underLimit(9, $five),
+			'a limit still too low'   => self::underLimit(12, $five),
+			'the pfctl listing fails' => self::underLimit(15, $five, ['pfctlFail' => ['vvsTables']]),
+			'a limit that is enough'  => self::underLimit(15, $five),
+		];
+		$records = array_combine(['prime', ...array_keys($steps)], $this->runSteps([self::prime([self::group('Abuse')]), ...array_values($steps)]));
+		foreach ($records as $name => $r) {
+			$this->assertSame(0, $r['exit'], "{$name}: {$r['log']}");
+		}
+
+		$text = static fn (int $entries, int $limit, int $raise): string => "The firewall's tables need {$entries} entries, and the limit is {$limit}. "
+			. 'A filter reload needs room for every table twice, so it can fail when the tables need more than half of the limit. '
+			. "Raise Firewall Maximum Table Entries in System > Advanced > Firewall & NAT to {$raise} or more, or use fewer or smaller lists.";
+		$this->assertSame(['prime' => [], 'at the threshold' => [], 'above it' => [$text(4, 9, 12)], 'more entries' => [$text(4, 9, 12)],
+			'a limit still too low' => [$text(6, 12, 18)], 'the pfctl listing fails' => [$text(6, 12, 18)], 'a limit that is enough' => []],
+			array_map(self::limitNotices(...), $records));
+		$this->assertCount(0, $records['more entries']['remote'], 'nothing is sent again while the notice stands');
+		$this->assertContains('/system_advanced_firewall.php', array_column($records['above it']['notices'], 'url'), 'the notice links to the setting');
+	}
+
+	/** issue #5240: a resource whose alias the configuration does not hold loads no table, so its entries do not count. */
+	public function testEntriesOfAnAliasTheConfigurationDoesNotHoldRaiseNoLimitNotice(): void
+	{
+		$r = $this->applyOnce(['config' => ['system/maximumtableentries' => '1000'],
+			'apply' => ['request' => self::request([self::resource('ip-set/Ghost/ipv4', '1', 900)])]]);
+
+		$this->assertSame([['ip-set/Ghost/ipv4', 'apply']], self::failedPairs($r), $r['log']);
+		$this->assertSame([], self::limitNotices($r));
+	}
+
+	/** issue #5240: a table that pf refused to grow still counts at the size it needs, so an apply that fails warns too. */
+	public function testAFailedApplyStillWarnsOfTheTableEntriesLimit(): void
+	{
+		$four = [...self::OLD, '203.0.113.9'];
+		$apply = self::at([self::ABUSE => ['1', self::OLD]]) + ['config' => ['system/maximumtableentries' => '9'],
+			'pfctlFail' => ['pfB_Abuse_v4.add'], 'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 4)]),
+				'core' => [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], [], $four), self::text(['203.0.113.9']), self::text([])]]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(1, $r['exit'], $r['log']);
+		$this->assertSame(self::OLD, $r['kernel']['pfB_Abuse_v4'], 'pf still holds the three entries, which are below the threshold');
+		$this->assertCount(1, self::limitNotices($r));
+		$this->assertStringContainsString('need 4 entries, and the limit is 9.', self::limitNotices($r)[0]);
+	}
+
 	/** @return array<string, array{array<string, mixed>}> what tells the apply a resource left, for a group config.xml still holds */
 	public static function removalsOfAGroupTheConfigurationHolds(): array
 	{

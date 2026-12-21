@@ -22,19 +22,21 @@ declare(strict_types=1);
  * DNSBL feed yields no domains; the worker refuses a scenario that enables SafeSearch or configures a feed to download.
  *
  * Seams, all existing: `pfctl` is $pfb['pfctl'], here a shell double that keeps each kernel table as a sorted file and
- * logs every call with the lines of its -f file; a file `pfctl-fail/<table>.<verb>` makes that call fail as pfctl does.
+ * logs every call with the lines of its -f file; a file `pfctl-fail/<table>.<verb>` makes that call fail as pfctl does,
+ * and `pfctl-fail/vvsTables` makes the listing of all tables fail.
  * The filter reload is $pfb['filter_configure_sync'], an executable that exits 0 (or no file, when the scenario says
  * so). write_config(), the service calls, try_lock()/unlock(), the XMLRPC client and file_notice() are the recording
  * doubles of tests/php/pfsense_doubles.php.
  *
  * Scenario: `steps`, each a pass. Before a pass, `config` (config path => value; `custom` values of an IP list are
  * written as lines and base64-encoded here), `files` (path under the work directory, or under {aliasdir} => lines, NULL
- * removes), `kernel` (table => lines, NULL removes), `pfctlFail` (list of "<table>.<verb>"), `pending` (TRUE: a GUI
+ * removes), `kernel` (table => lines, NULL removes), `pfctlFail` (list of "<table>.<verb>" or "vvsTables"), `pending` (TRUE: a GUI
  * change is marked pending before the pass), `openRecord` (TRUE: a received policy's apply record is open),
  * `received` (TRUE: the node accepted the legacy payload it now holds, so the pass starts suppressed), `reload` ("ok"
  * or "missing"), `dispatchHeld` (TRUE:
  * the caller already holds the scheduler dispatcher lock, as a scheduled tick does), `writeConfigFail` (write_config()
- * descriptions that fail), `writeConfigThrow` (write_config() descriptions that throw), `save` (TRUE: a settings-save pass), `pendingToken` (the pending mark holds exactly this token). The
+ * descriptions that fail), `writeConfigThrow` (write_config() descriptions that throw), `save` (TRUE: a settings-save pass),
+ * `keepNotices` (TRUE: the notices of the step before stand; the first step has none to keep), `pendingToken` (the pending mark holds exactly this token). The
  * record of a pass, compacted by corpus_compact(), is what the test compares with the step's `expect`.
  *
  * A step with `apply` runs the version 2 apply of #4037 in place of the pass (OutpostApplyTest): its `request` goes to
@@ -99,6 +101,13 @@ file_put_contents("{$work}/pfctl", <<<'SH'
 d=$(dirname "$0")
 k="$d/kernel"
 printf '%s\n' "$*" >> "$d/pfctl.log"
+if [ "$1" = '-vvsTables' ]; then
+	[ ! -e "$d/pfctl-fail/vvsTables" ] || exit 1
+	for f in "$k"/*; do
+		[ ! -f "$f" ] || printf -- '-pa-r--\t%s\n\tAddresses:   %d\n' "${f##*/}" "$(wc -l < "$f")"
+	done
+	exit 0
+fi
 t=''; op=''; f=''; s=''
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -648,7 +657,7 @@ foreach ($sc['steps'] as $step) {
 	@file_put_contents($pfb['log'], '');
 	$GLOBALS['pfb_test_write_config_calls']      = [];
 	$GLOBALS['pfb_test_service_calls']           = [];
-	$GLOBALS['pfb_test_file_notices']            = [];
+	$GLOBALS['pfb_test_file_notices']            = empty($step['keepNotices']) ? [] : $GLOBALS['pfb_test_file_notices'];
 	$GLOBALS['pfb_test_remote_notifications']    = [];
 	$GLOBALS['pfb_test_lock_events']             = [];
 	$GLOBALS['pfb_test_unbound_configure_calls'] = [];
