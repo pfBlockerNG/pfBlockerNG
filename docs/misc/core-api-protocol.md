@@ -1832,6 +1832,14 @@ pfB-DNS, Core answers `{}` and does nothing. The CrowdSec bouncer's rule hook se
 the bouncer on or off. It no longer reaches the bouncer (#4332): a filter reload leaves its tables on CE 2.9 and Plus, and each
 pull's reconcile repairs a table that went missing.
 
+### SimulateFirewall
+
+Privileged; read-only. Issue #5138: what pf, with the rules it has loaded now, would do with the first packet of a new connection.
+The Outpost answers it itself, from the kernel (`go/internal/pfread`), and Core never sees it. The body is a `fwsim.Packet` and the
+answer a `fwsim.Result` (`go/fwsim/model.go`), with Go's field names. A body that is not one packet, or a packet the simulator
+refuses, is `invalid_argument`; pf, the interfaces or the routing table that cannot be read is `unavailable`. Nothing is sent and
+nothing changes.
+
 ### FirewallEvents
 
 Privileged; mutating. Issue #4723: the platform's driver hands Core the packets that pfBlockerNG's firewall rules logged. Core
