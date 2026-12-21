@@ -57,6 +57,7 @@ final class ListScriptStarMigrateTest extends TestCase
 			self::V4 => [...$shipped,
 				['aliasname' => 'mine', 'script_pre' => 'ip_pre_AWS_Mine.sh'],	// the administrator's own AWS script: kept
 				['aliasname' => 'case', 'script_pre' => 'ip_pre_aws_eu.sh'],	// not a name we shipped: kept
+				['aliasname' => 'prefix_case', 'script_pre' => 'ip_pre_aws_EU.sh'],	// a shipped region under another prefix case: kept
 				['aliasname' => 'custom', 'script_pre' => 'ip_pre_custom.sh'],
 				['aliasname' => 'none', 'script_pre' => ''],
 			],
@@ -72,7 +73,7 @@ final class ListScriptStarMigrateTest extends TestCase
 			$this->assertSame("ip_pre_pfB_AWS_{$region}.star", $migrated[self::V4][$i]['script_pre']);
 			$this->assertFileExists("{$share}/ip_pre_pfB_AWS_{$region}.star", 'the package ships the script it points the list at');
 		}
-		$this->assertSame(['ip_pre_AWS_Mine.sh', 'ip_pre_aws_eu.sh', 'ip_pre_custom.sh', ''],
+		$this->assertSame(['ip_pre_AWS_Mine.sh', 'ip_pre_aws_eu.sh', 'ip_pre_aws_EU.sh', 'ip_pre_custom.sh', ''],
 			array_column(array_slice($migrated[self::V4], count(self::SHIPPED)), 'script_pre'));
 		$this->assertSame('ip_pre_AWS_US.py', $migrated[self::V6][0]['script_pre']);
 		$this->assertSame('dnsbl_pre_AWS_EU.sh', $migrated[self::DNSBL][0]['script_pre']);
