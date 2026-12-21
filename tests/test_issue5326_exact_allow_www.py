@@ -68,12 +68,23 @@ class TestCustomListExactAllowRegex:
 
 
 class TestRulesThatCoverTheWwwName:
-    def test_www_optional_regex_still_allows_both_names(self) -> None:
-        # @@/^(www\.)?shop\.example$/ matches www.shop.example, so that name keeps resolving.
-        result = _build({"block": ["||shop.example^"], "allow": [r"@@/^(www\.)?shop\.example$/"]})
+    @pytest.mark.parametrize(
+        ("exception", "www_answer"),
+        [
+            (r"@@/^(www\.)?shop\.example$/", "resolve"),
+            (r"@@/^(WWW\.)?shop\.example$/", "resolve"),
+            (EXACT, "block"),
+        ],
+        ids=["www-optional", "www-optional-upper-case", "exact"],
+    )
+    def test_allow_regex_lifts_the_www_name_exactly_when_it_matches_it(self, exception: str, www_answer: str) -> None:
+        # An allow regex lifts what it literally matches: ^(www\.)?host$ (any letter case) also matches
+        # www.host, ^host$ does not. The reference oracle and the block side read ^(www\.)?host$ as host
+        # alone; for allows this keeps the earlier behaviour.
+        result = _build({"block": ["||shop.example^"], "allow": [exception]})
         assert _labels(result, "shop.example", "www.shop.example") == {
             "shop.example": "resolve",
-            "www.shop.example": "resolve",
+            "www.shop.example": www_answer,
         }
 
     @pytest.mark.parametrize(
