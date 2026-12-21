@@ -27124,11 +27124,13 @@ function pfb_conditional_get_validator_base($file_dwn) {
 	return "{$file_dwn}.orig";
 }
 
-// A validator the next change check can send back: an ETag of at most 1 KiB that names one tag (no `*`, no comma
-// outside its quotes; a longer one exceeds what feed hosts accept in a request header, and `*` or a list can earn a
-// 304 for another copy), or a Last-Modified epoch not later than now.
+// A validator the next change check can send back: an ETag of at most 1 KiB, without control bytes, that names one
+// tag (no `*`, no comma outside its quotes; a longer one exceeds what feed hosts accept in a request header, a control
+// byte is not valid in a header, and `*` or a list can earn a 304 for another copy), or a Last-Modified epoch not
+// later than now.
 function pfb_validator_etag_usable(string $etag): bool {
-	return strlen($etag) <= 1024 && strpbrk(preg_replace('/"[^"]*"/', '', $etag), ',*') === FALSE;
+	return strlen($etag) <= 1024 && !preg_match('/[\x00-\x08\x0A-\x1F\x7F]/', $etag)
+	    && strpbrk(preg_replace('/"[^"]*"/', '', $etag), ',*') === FALSE;
 }
 
 function pfb_validator_lastmod_usable(int $lastmod): bool {
