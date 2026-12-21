@@ -5141,6 +5141,8 @@ class BuildResult:
                                    blocks the key itself, or False when nothing does)
         feed_group_index_db[idx] = {"feed": <str>, "group": <str>}
         white_db[domain]         = {"wildcard": bool, "important": bool, "band": int}
+                                   (+ "www_band": int when www.<domain> is allowed at a lower band,
+                                   0 = not at all: an exact @@/^domain$/ fold covers only domain)
         regex_db[name]           = {"re": <compiled>, "important": bool, "band": int}   (ABP block-regex)
         allow_regex_db[name]     = {"re": <compiled>, "important": bool, "band": int}   (ABP @@/re/ allow-regex)
         user_regex_db[name]      = {"re": <compiled>, "important": bool, "band": int}   (Custom_List /re/)
@@ -5889,6 +5891,20 @@ _DNSBL_RX_EXACT_PREFIXES = (r"^",)
 _DNSBL_RX_WWW_OPT = r"(www\.)?"
 
 
+def _dnsbl_rx_strip_www_opt(lit: str) -> tuple[bool, str]:
+    """``(True, rest)`` when ``lit`` opens with ``(www\\.)?`` (any letter case), else ``(False, lit)``."""
+    if lit[: len(_DNSBL_RX_WWW_OPT)].lower() == _DNSBL_RX_WWW_OPT:
+        return True, lit[len(_DNSBL_RX_WWW_OPT) :]
+    return False, lit
+
+
+def _dnsbl_rx_exact_covers_www(inner: str) -> bool:
+    """Whether an exact-fold pattern (``^D$``) also matches ``www.D``: only as ``^(www\\.)?D$``."""
+    return any(
+        inner.startswith(pre) and _dnsbl_rx_strip_www_opt(inner[len(pre) :])[0] for pre in _DNSBL_RX_EXACT_PREFIXES
+    )
+
+
 def _dnsbl_reduce_regex(inner: str) -> tuple[bool, str] | None:
     """Return ``(wildcard, domain)`` if a regex inner pattern folds to a
     domain/wildcard rule, else ``None`` (irreducible -- stays a compiled pattern).
@@ -5910,8 +5926,7 @@ def _dnsbl_reduce_regex(inner: str) -> tuple[bool, str] | None:
     for pre in _DNSBL_RX_EXACT_PREFIXES:
         if body.startswith(pre):
             lit = body[len(pre) :]
-            if lit[: len(_DNSBL_RX_WWW_OPT)].lower() == _DNSBL_RX_WWW_OPT:
-                lit = lit[len(_DNSBL_RX_WWW_OPT) :]
+            _, lit = _dnsbl_rx_strip_www_opt(lit)
             if _DNSBL_RX_DOMAIN_LITERAL.match(lit):
                 return False, lit.replace("\\.", ".").lower()
             return None
@@ -5957,13 +5972,15 @@ class AllowDomainRule:
     """A reconciled domain ALLOW ready to emit into whiteDB.
 
     ``wildcard`` True -> domain + subdomains; False -> exact. ``important`` raises a
-    feed allow's band to 4 (and is always effectively sovereign for USER rules)."""
+    feed allow's band to 4 (and is always effectively sovereign for USER rules).
+    ``www`` False: the rule does not cover ``www.<domain>`` (an exact ``@@/^host$/`` fold)."""
 
     domain: str
     wildcard: bool
     band: int
     important: bool
     provenance: str
+    www: bool = True
 
 
 @dataclass(frozen=True)
@@ -6093,6 +6110,7 @@ def reconcile(
                 continue
             # Reducible -> fold to a domain rule (zero per-query cost).
             wildcard, domain = reduced
+            covers_www = wildcard or _dnsbl_rx_exact_covers_www(r.key_or_pattern)
             # #753: the folded literal is an exact/wildcard match KEY -- apply
             # the same wire caps normalise() applies to its ||host^ twin. An
             # over-cap key can never match a queryable qname, so drop the rule
@@ -6105,6 +6123,7 @@ def reconcile(
             result.reduced += 1
         elif r.target == RULE_TARGET_DOMAIN:
             wildcard, domain = r.wildcard, r.key_or_pattern
+            covers_www = True
         else:  # pragma: no cover - defensive; parse_abp only emits domain/regex
             continue
 
@@ -6117,6 +6136,7 @@ def reconcile(
                     band=band,
                     important=r.important,
                     provenance=r.provenance,
+                    www=covers_www,
                 )
             )
         else:
@@ -6921,24 +6941,38 @@ def build(
         # Domain allows (@@||domain^ and reduced @@/re/) -> whiteDB. A user whitelist
         # entry (band 6) must never be downgraded by a feed allow on the SAME key, so
         # only widen when the key is absent or the existing band is lower.
+        # issue #5326: ``www_band`` (only when below ``band``) is the best band among the key's
+        # allows that also cover www.<key>; an exact @@/^d$/ fold covers only <key> itself.
         for a in result.allow_domains:
             existing = white_db.get(a.domain)
+            www_band = a.band if a.www else 0
             if existing is None:
-                white_db[a.domain] = {"wildcard": a.wildcard, "important": a.important, "band": a.band}
-                continue
-            if _white_entry_band(existing) < a.band:
-                white_db[a.domain] = {"wildcard": a.wildcard, "important": a.important, "band": a.band}
-                continue
-            # Same key, SAME band: a key can carry both an exact (reduced @@/^d$/)
-            # and a wildcard (@@||d^) allow. The suffix-walk only honours wildcard
-            # entries, so first-writer-wins would silently drop subdomain coverage.
-            # Merge monotonically (widen) -- keep the strongest of each field.
-            if _white_entry_band(existing) == a.band:
-                white_db[a.domain] = {
-                    "wildcard": _white_entry_wildcard(existing) or a.wildcard,
-                    "important": _white_entry_important(existing) or a.important,
-                    "band": a.band,
-                }
+                entry: Any = {"wildcard": a.wildcard, "important": a.important, "band": a.band}
+            else:
+                existing_band = _white_entry_band(existing)
+                existing_www_band = _white_entry_www_band(existing)
+                www_band = max(www_band, existing_www_band)
+                if existing_band < a.band:
+                    entry = {"wildcard": a.wildcard, "important": a.important, "band": a.band}
+                elif existing_band == a.band:
+                    # Same key, SAME band: a key can carry both an exact (reduced @@/^d$/)
+                    # and a wildcard (@@||d^) allow. The suffix-walk only honours wildcard
+                    # entries, so first-writer-wins would silently drop subdomain coverage.
+                    # Merge monotonically (widen) -- keep the strongest of each field.
+                    entry = {
+                        "wildcard": _white_entry_wildcard(existing) or a.wildcard,
+                        "important": _white_entry_important(existing) or a.important,
+                        "band": a.band,
+                    }
+                elif www_band == existing_www_band:
+                    continue
+                else:
+                    entry = dict(existing)
+            if www_band < entry["band"]:
+                entry["www_band"] = www_band
+            else:
+                entry.pop("www_band", None)
+            white_db[a.domain] = entry
 
         # Irreducible regex -> regexDB (feed block) / allowRegexDB (feed allow) and, for a
         # user Custom_List row, userRegexDB / userAllowRegexDB. Compile here;
@@ -7580,6 +7614,16 @@ def _white_entry_band(entry: Any) -> int:
     return PRIO_FEED_ALLOW
 
 
+def _white_entry_www_band(entry: Any) -> int:
+    """Band with which a whiteDB value allows ``www.<key>`` (issue #5326): its ``www_band`` when
+    set (0 = not at all), else its own band -- a whitelist line or unlock covers both names."""
+    if isinstance(entry, dict):
+        www_band = entry.get("www_band")
+        if isinstance(www_band, int):
+            return www_band
+    return _white_entry_band(entry)
+
+
 def _white_widen_entry(existing: Any, new: Any) -> dict[str, Any]:
     """User-allow collision merge: broadest wildcard, any important, max band.
 
@@ -7598,15 +7642,15 @@ def whitelist_lookup_domain(name: str, white_db: dict[str, Any], tld_seg: int) -
     Same match algorithm as the historical ``whitelist_check_domain`` (exact, then
     ``www.``-strip, then a parent-suffix walk gated by ``tld_seg`` that only honours
     WILDCARD entries), but also returns the matched entry's ``important`` flag so the
-    numeric 6-band resolution can place a user allow in band 6. Behaviour for the
-    boolean ``matched`` result is byte-identical to the pre-ABP function.
+    numeric 6-band resolution can place a user allow in band 6. The ``www.``-strip
+    skips an entry whose allows do not cover ``www.<key>`` (an exact ``@@/^host$/`` fold).
     """
     entry = white_db.get(name)
     if entry is not None:
         return True, _white_entry_important(entry)
     if name.startswith("www."):
         entry = white_db.get(name[4:])
-        if entry is not None:
+        if entry is not None and _white_entry_www_band(entry) > 0:
             return True, _white_entry_important(entry)
     q = name.split(".", 1)[-1]
     for x in range(q.count(".") + 1, 0, -1):
@@ -7957,8 +8001,8 @@ def _scan_allow_regex_band(
 
 
 def whitelist_lookup_band(name: str, white_db: dict[str, Any], tld_seg: int) -> int:
-    """Highest whiteDB allow band that matches ``name`` (exact, ``www.``-strip, then
-    the wildcard suffix walk gated by ``tld_seg``); 0 if no whitelist entry matches.
+    """Highest whiteDB allow band that matches ``name`` (exact, ``www.``-strip at the key's
+    ``www_band``, then the wildcard suffix walk gated by ``tld_seg``); 0 if no whitelist entry matches.
     A user whitelist entry is band 6; a feed @@/reduced-allow entry carries
     its reconciled band (2 or 4). All matching entries compete, so an exact feed
     allow cannot hide a higher-band user wildcard (#3648)."""
@@ -7971,7 +8015,7 @@ def whitelist_lookup_band(name: str, white_db: dict[str, Any], tld_seg: int) -> 
     if name.startswith("www."):
         entry = white_db.get(name[4:])
         if entry is not None:
-            best = max(best, _white_entry_band(entry))
+            best = max(best, _white_entry_www_band(entry))
             if best == PRIO_USER_ALLOW:
                 return best
     q = name.split(".", 1)[-1]
