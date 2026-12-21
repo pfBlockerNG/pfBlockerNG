@@ -1245,12 +1245,12 @@ final class OutpostApplyTest extends TestCase
 	{
 		$five = [...self::NEW, '203.0.113.10', '203.0.113.11'];
 		$steps = [
-			'at the threshold'       => self::underLimit(10, self::OLD, ['kernel' => ['bogons' => ['198.18.0.0/15']]]),
-			'above it'               => self::underLimit(9, self::OLD),
-			'more entries'           => self::underLimit(9, $five),
-			'a limit still too low'  => self::underLimit(12, $five),
-			'pfctl lists no tables'  => self::underLimit(15, $five, ['pfctlFail' => ['vvsTables']]),
-			'a limit that is enough' => self::underLimit(15, $five),
+			'at the threshold'        => self::underLimit(10, self::OLD, ['kernel' => ['bogons' => ['198.18.0.0/15']]]),
+			'above it'                => self::underLimit(9, self::OLD),
+			'more entries'            => self::underLimit(9, $five),
+			'a limit still too low'   => self::underLimit(12, $five),
+			'the pfctl listing fails' => self::underLimit(15, $five, ['pfctlFail' => ['vvsTables']]),
+			'a limit that is enough'  => self::underLimit(15, $five),
 		];
 		$records = array_combine(['prime', ...array_keys($steps)], $this->runSteps([self::prime([self::group('Abuse')]), ...array_values($steps)]));
 		foreach ($records as $name => $r) {
@@ -1261,7 +1261,7 @@ final class OutpostApplyTest extends TestCase
 			. 'A filter reload needs room for every table twice, so it can fail when the tables need more than half of the limit. '
 			. "Raise Firewall Maximum Table Entries in System > Advanced > Firewall & NAT to {$raise} or more, or use fewer or smaller lists.";
 		$this->assertSame(['prime' => [], 'at the threshold' => [], 'above it' => [$text(4, 9, 12)], 'more entries' => [$text(4, 9, 12)],
-			'a limit still too low' => [$text(6, 12, 18)], 'pfctl lists no tables' => [$text(6, 12, 18)], 'a limit that is enough' => []],
+			'a limit still too low' => [$text(6, 12, 18)], 'the pfctl listing fails' => [$text(6, 12, 18)], 'a limit that is enough' => []],
 			array_map(self::limitNotices(...), $records));
 		$this->assertCount(0, $records['more entries']['remote'], 'nothing is sent again while the notice stands');
 		$this->assertContains('/system_advanced_firewall.php', array_column($records['above it']['notices'], 'url'), 'the notice links to the setting');
@@ -1287,7 +1287,7 @@ final class OutpostApplyTest extends TestCase
 		$r = $this->applyOnce($apply);
 
 		$this->assertSame(1, $r['exit'], $r['log']);
-		$this->assertSame(self::OLD, $r['kernel']['pfB_Abuse_v4'], 'before: pf holds the three entries, which are below the threshold');
+		$this->assertSame(self::OLD, $r['kernel']['pfB_Abuse_v4'], 'pf still holds the three entries, which are below the threshold');
 		$this->assertCount(1, self::limitNotices($r));
 		$this->assertStringContainsString('need 4 entries, and the limit is 9.', self::limitNotices($r)[0]);
 	}

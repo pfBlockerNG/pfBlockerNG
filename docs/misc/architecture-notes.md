@@ -2207,13 +2207,14 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    (issue #4598). A request with `reload: true` takes the path with a rule
    change though the rules compare equal. The work folder of delta parts and batch files is renamed aside and removed
    when the apply ends, whatever ends it;
-6. raises or closes the notice about pf's table entries limit (`pfb_table_limit_notify()`, issue #5240): all tables of the
-   box together, from one `pfctl -vvsTables`, need more than 40 % of the limit, since a filter reload holds every table
-   twice;
+6. raises or closes the notice about pf's table entries limit (`pfb_table_limit_notify()`, issue #5240): the tables of
+   the main ruleset together, pfSense's own included, need more than 40 % of the limit, since a filter reload holds its
+   tables twice. The entries come from one `pfctl -vvsTables`; a configured alias the request names counts with the
+   request's entries, also when its table was not brought to them. A listing that fails leaves the notice as it is;
 7. writes one result line: `applied` (the resources at the requested generation, the request's generation string,
    `unchanged` ones included; when a needed filter reload was not launched, each of them is in `failed` instead), `removed`, `changedAliases` (the
    tables pushed successfully, of the request's aliases), `ipChanged`, `dnsblChanged` (DNS steps run, or the Resolver
-   reloaded), `reloadLaunched` (a reload was needed) and `failed`; settles the request's `pendingToken` unless something
+   reloaded), `reloadLaunched` (written when a reload was needed: whether it was launched) and `failed`; settles the request's `pendingToken` unless something
    failed (a reload not launched, a failed resource or a result line that was not written is the apply record's reason;
    issue #4598: a failure marks nothing pending and sets no due flag, Core owes the apply); exits 0, or 1 when a resource failed, the reload was not launched, the
    DNSBL statistics could not be written, the line was not written or the settlement could not clear the due flag (a due ledger that cannot be
