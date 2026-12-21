@@ -2538,7 +2538,11 @@ class LabelVerdict:
 
 @dataclass(frozen=True)
 class NameVerdict:
-    """Per-label analysis of a whole name; the most severe label wins."""
+    """Per-label analysis of a whole name.
+
+    ``classify_idn`` takes the name's level and scripts from the most severe label;
+    ``idn_confusable_action`` may return a copy narrowed to the label that decided a block.
+    """
 
     a_name: str
     labels: tuple[LabelVerdict, ...]
@@ -2677,9 +2681,10 @@ def _idn_dual_form(verdict: NameVerdict) -> str:
 
     ``xn--pple-43d [аpple] Cyrillic`` -- the A-label, the decoded Unicode in brackets,
     and the offending script(s) -- mirroring the alerts page's existing ``idn_to_utf8``
-    "domain [decoded]" display so a homoglyph block/alert is human-readable. The worst
-    label is the first whose severity equals the name verdict's (name severity = most
-    severe label); fall back to the whole name if none matches (defensive).
+    "domain [decoded]" display so a homoglyph block/alert is human-readable. The label
+    shown is the first whose level equals the verdict's: the most severe label, or the
+    label that decided the block when ``idn_confusable_action`` narrowed the verdict to it;
+    fall back to the whole name if none matches (defensive).
     """
     worst = next((lbl for lbl in verdict.labels if lbl.severity == verdict.severity), None)
     if worst is None:
