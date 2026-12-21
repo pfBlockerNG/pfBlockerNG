@@ -641,7 +641,8 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 			refused := failedFeed(f.ID, "parse", "converter_script_needed")
 			refused.NotPlainText = kind
 			refused.Detail = "the download is " + what + ", not a list in plain text: it needs a script that takes the list out of it, selected as the " +
-				"Pre-process Script of its group; the feed's last list, if any, stays"
+				"Pre-process Script of its group, or an address where the provider has the list in plain text; the Feeds page has the current " +
+				"addresses of the feeds pfBlockerNG offers. The feed's last list, if any, stays"
 			s.sinks().Line(true, "\n[ %s ] %s\n", f.Name, refused.Detail)
 			return refused
 		}

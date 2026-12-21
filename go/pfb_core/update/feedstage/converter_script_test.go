@@ -39,8 +39,8 @@ func TestAFeedThatIsNoPlainTextNeedsAConverterScript(t *testing.T) {
 				if after != before {
 					t.Errorf("the list = %q, want the last one %q", after, before)
 				}
-				if !strings.Contains(r.Detail, "Pre-process Script") || strings.Count(log, r.Detail) != 1 {
-					t.Errorf("the text %q, the log %q: want the text to name the Pre-process Script, and the log to have it once", r.Detail, log)
+				if !strings.Contains(r.Detail, "Pre-process Script") || !strings.Contains(r.Detail, "Feeds page") || strings.Count(log, r.Detail) != 1 {
+					t.Errorf("the text %q, the log %q: want the text to name the Pre-process Script and the Feeds page, and the log to have it once", r.Detail, log)
 				}
 			})
 		}
