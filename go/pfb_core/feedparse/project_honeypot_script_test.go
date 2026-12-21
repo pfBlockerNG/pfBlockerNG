@@ -36,11 +36,11 @@ func TestProjectHoneyPotScriptTakesTheItemsLinks(t *testing.T) {
 		honeyPotItem("198.51.100.7", ip+"198.51.100.7") + honeyPotItem("a", ip+"198.51.100.300") + honeyPotItem("b", ip+"198.51.100.0/24") +
 		honeyPotItem("c", "http://example.org/ip_192.0.2.205") + honeyPotItem("d", ip+"203.0.113.9") +
 		honeyPotItem("e", "http://example.org/?u=http://www.projecthoneypot.org/ip_203.0.113.2") +
-		"<item>\n<link>" + ip + "203.0.113.3</link>\n" + "<item>\n<link>" + ip + "203.0.113.4\n</item>\n" + "    <item>\n<link>" + ip + "203.0.113.1")
+		"<item>\n<link>" + ip + "203.0.113.4\n</item>\n")
 	for family, want := range map[string]string{"_v4": "198.51.100.7\n203.0.113.9\n", "_v6": "2001:db8::7\n"} {
 		r, rows, log := runShippedStar(t, projectHoneyPotScript, feed, family)
-		if !r.OK || rows != want || !strings.Contains(log, "dropped 7 ") {
-			t.Errorf("%s = %+v rows %q (log %q), want %q and 7 items dropped", family, r, rows, log, want)
+		if !r.OK || rows != want || !strings.Contains(log, "dropped 5 ") {
+			t.Errorf("%s = %+v rows %q (log %q), want %q and 5 items dropped", family, r, rows, log, want)
 		}
 	}
 }
@@ -60,6 +60,9 @@ func TestProjectHoneyPotScriptFailsWithoutAnItem(t *testing.T) {
 		"another XML document":             {"<?xml version=\"1.0\"?>\n<list>\n198.51.100.7\n</list>\n", "a web page"},
 		"a feed cut short": {strings.TrimSuffix(honeyPotFeed(honeyPotItem("a", "http://www.projecthoneypot.org/ip_198.51.100.7")), "</rss>\n"),
 			"cut short"},
+		"a feed whose last item is cut short": {honeyPotFeed(honeyPotItem("a", "http://www.projecthoneypot.org/ip_198.51.100.7") +
+			"    <item>\n<link>http://www.projecthoneypot.org/ip_198.51.100.8</link>\n"), "cut short"},
+		"a page behind many blank lines": {strings.Repeat("\n", 1024) + "<html>\n192.0.2.1\n</html>\n", "a web page"},
 	} {
 		if r, rows, log := runShippedStar(t, projectHoneyPotScript, tc.text, "_v4"); r.OK || r.Reason != PreScriptExit || !strings.Contains(log, tc.says) {
 			t.Errorf("%s = %+v rows %q (log %q), want the script failed, saying %q", name, r, rows, log, tc.says)
