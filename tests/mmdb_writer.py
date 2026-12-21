@@ -1,0 +1,114 @@
+"""A minimal MaxMind DB 2.0 writer for tests: 24-bit records, the data types the GeoIP lookups read, and maps
+written entry by entry so a key may repeat. The dev box has no MaxMind module."""
+
+from __future__ import annotations
+
+import ipaddress
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass(frozen=True)
+class Ptr:
+    """A pointer to an offset in the data section."""
+
+    offset: int
+
+
+class Pairs(list[tuple[str, Any]]):
+    """A map written entry by entry, so a key may repeat."""
+
+
+def _ctrl(kind: int, size: int) -> bytes:
+    if size < 29:
+        head, extra = size, b""
+    elif size < 285:
+        head, extra = 29, bytes([size - 29])
+    elif size < 65821:
+        head, extra = 30, (size - 285).to_bytes(2, "big")
+    else:
+        head, extra = 31, (size - 65821).to_bytes(3, "big")
+    if kind <= 7:
+        return bytes([(kind << 5) | head]) + extra
+    return bytes([head, kind - 7]) + extra
+
+
+def encode(value: Any) -> bytes:
+    if isinstance(value, Ptr):
+        # A 4-byte pointer (size bits 3), plain offset.
+        return bytes([(1 << 5) | (3 << 3)]) + value.offset.to_bytes(4, "big")
+    if isinstance(value, str):
+        raw = value.encode("utf-8")
+        return _ctrl(2, len(raw)) + raw
+    if isinstance(value, bool):
+        return _ctrl(14, int(value))
+    if isinstance(value, int):
+        raw = value.to_bytes((value.bit_length() + 7) // 8, "big") if value else b""
+        return _ctrl(6, len(raw)) + raw
+    if isinstance(value, dict):
+        value = Pairs(value.items())
+    if isinstance(value, Pairs):
+        return _ctrl(7, len(value)) + b"".join(encode(k) + encode(v) for k, v in value)
+    if isinstance(value, list):
+        return _ctrl(11, len(value)) + b"".join(encode(v) for v in value)
+    raise TypeError(value)
+
+
+class Data:
+    """The data section, appended to piece by piece; each piece's offset is kept for pointers to it."""
+
+    def __init__(self) -> None:
+        self.buf = bytearray()
+
+    def add(self, value: Any) -> int:
+        offset = len(self.buf)
+        self.buf += encode(value)
+        return offset
+
+    def add_raw(self, raw: bytes) -> int:
+        offset = len(self.buf)
+        self.buf += raw
+        return offset
+
+
+def database(data: Data, networks: dict[str, int], ip_version: int = 6) -> bytes:
+    """A 24-bit-record database whose networks point at offsets in ``data``."""
+    bits = 128 if ip_version == 6 else 32
+    tree: list[list[Any]] = [[None, None]]
+    for network, offset in networks.items():
+        net = ipaddress.ip_network(network)
+        if ip_version == 6 and net.version == 4:
+            net = ipaddress.ip_network(f"::{net.network_address}/{96 + net.prefixlen}")
+        value = int(net.network_address)
+        node = 0
+        for i in range(net.prefixlen - 1):
+            bit = (value >> (bits - 1 - i)) & 1
+            if tree[node][bit] is None:
+                tree.append([None, None])
+                tree[node][bit] = len(tree) - 1
+            node = tree[node][bit]
+        tree[node][(value >> (bits - net.prefixlen)) & 1] = ("data", offset)
+    count = len(tree)
+
+    def record(entry: Any) -> int:
+        if entry is None:
+            return count
+        if isinstance(entry, tuple):
+            return count + 16 + entry[1]
+        return int(entry)
+
+    search = b"".join(record(left).to_bytes(3, "big") + record(right).to_bytes(3, "big") for left, right in tree)
+    metadata = encode(
+        {
+            "node_count": count,
+            "record_size": 24,
+            "ip_version": ip_version,
+            "binary_format_major_version": 2,
+            "binary_format_minor_version": 0,
+            "build_epoch": 1_766_000_000,
+            "database_type": "GeoLite2-Country",
+            "languages": ["en"],
+            "description": {"en": "test"},
+        }
+    )
+    return search + bytes(16) + bytes(data.buf) + b"\xab\xcd\xefMaxMind.com" + metadata

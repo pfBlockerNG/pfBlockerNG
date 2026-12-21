@@ -34,6 +34,9 @@ from frontend_helpers import (
     serving_decisions,
 )
 
+from tests.mmdb_writer import Data
+from tests.mmdb_writer import database as mmdb
+
 if TYPE_CHECKING:
     import dns_reply_log
 
@@ -377,29 +380,18 @@ def test_the_geoip_database_is_the_one_the_module_opens() -> None:
 # --- GeoIP column ------------------------------------------------------------------------------------------
 
 
-class _FakeGeoIp:
-    closed = False
-
-    def get(self, address: str) -> dict[str, Any]:
-        return {"country": {"iso_code": "DE"}}
-
-    def close(self) -> None:
-        self.closed = True
-
-
 @pytest.fixture
-def geoip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _FakeGeoIp:
-    """A GeoIP database present and a maxminddb module that opens it (the dev box has neither)."""
+def geoip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A GeoIP database present (8.8.8.8 in DE) and the maxminddb module installed (the dev box has neither). The
+    module's import still decides whether the column is filled; the database is read by the module's own reader."""
     import dns_reply_log
 
-    reader = _FakeGeoIp()
+    data = Data()
     database = tmp_path / "GeoLite2-Country.mmdb"
-    database.write_bytes(b"")
+    database.write_bytes(mmdb(data, {"8.8.8.0/24": data.add({"country": {"iso_code": "DE"}})}))
     monkeypatch.setattr(dns_reply_log, "GEOIP_DB", str(database))
-    fake = type(sys)("maxminddb")
-    fake.open_database = lambda path: reader  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "maxminddb", fake)
-    return reader
+    monkeypatch.setitem(sys.modules, "maxminddb", type(sys)("maxminddb"))
+    return database
 
 
 def _iso(log: Logged, qname: str) -> str:
@@ -408,9 +400,7 @@ def _iso(log: Logged, qname: str) -> str:
     return next(csv.reader(_lines(log.rows)))[9]
 
 
-def test_the_geoip_column_is_filled_as_in_module_mode_when_the_database_is_there(
-    geoip: _FakeGeoIp, replylog: Logged
-) -> None:
+def test_the_geoip_column_is_filled_as_in_module_mode_when_the_database_is_there(geoip: Path, replylog: Logged) -> None:
     assert (_iso(replylog, "geo.example."), _iso(replylog, "lan.example."), _iso(replylog, "nx.example.")) == (
         "DE",
         "prv",
@@ -418,13 +408,16 @@ def test_the_geoip_column_is_filled_as_in_module_mode_when_the_database_is_there
     )
 
 
-def test_closing_closes_the_geoip_database(geoip: _FakeGeoIp) -> None:
+def test_closing_closes_the_geoip_database(geoip: Path) -> None:
     import dns_reply_log
 
     log = dns_reply_log.ReplyLog()
-    assert geoip.closed is False
-    log.close()
-    assert geoip.closed is True
+    try:
+        reader = getattr(log.module, "maxmindReader", None)
+        assert getattr(reader, "closed", None) is False, f"expected an open GeoIP reader, got {reader!r}"
+    finally:
+        log.close()
+    assert getattr(reader, "closed", None) is True, f"expected the GeoIP reader closed, got {reader!r}"
 
 
 def test_the_geoip_column_is_unk_without_the_database(replylog: Logged) -> None:
