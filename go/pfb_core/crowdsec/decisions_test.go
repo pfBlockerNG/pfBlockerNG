@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 func banDecision(id int64, scope, value string) decision {
@@ -156,7 +155,7 @@ func assertChange(t *testing.T, what string, got applyResult, add4, add6, del4, 
 // Given decisions 1 and 2 both banning 198.51.100.10, when decision 1 is deleted the value stays,
 // and when decision 2 is deleted too the value goes.
 func TestBanSetKeepsAValueUntilItsLastDecisionIsDeleted(t *testing.T) {
-	s := newBanSet(time.Now)
+	s := newBanSet()
 	r := s.apply(&streamResponse{New: []decision{banDecision(1, "ip", "198.51.100.10")}})
 	assertChange(t, "first decision", r, []string{"198.51.100.10"}, nil, nil, nil)
 	r = s.apply(&streamResponse{New: []decision{banDecision(2, "ip", "198.51.100.10")}})
@@ -174,14 +173,14 @@ func TestBanSetKeepsAValueUntilItsLastDecisionIsDeleted(t *testing.T) {
 }
 
 func TestBanSetMatchesValuesByTheirNormalForm(t *testing.T) {
-	s := newBanSet(time.Now)
+	s := newBanSet()
 	s.apply(&streamResponse{New: []decision{banDecision(1, "range", "203.0.113.9/24")}})
 	r := s.apply(&streamResponse{Deleted: []decision{banDecision(1, "range", "203.0.113.0/24")}})
 	assertChange(t, "delete by another spelling", r, nil, nil, []string{"203.0.113.0/24"}, nil)
 }
 
 func TestBanSetIgnoresDuplicateIDsAndUnknownDeletes(t *testing.T) {
-	s := newBanSet(time.Now)
+	s := newBanSet()
 	r := s.apply(&streamResponse{New: []decision{
 		banDecision(5, "ip", "198.51.100.10"), banDecision(5, "ip", "198.51.100.10"),
 	}})
@@ -195,7 +194,7 @@ func TestBanSetIgnoresDuplicateIDsAndUnknownDeletes(t *testing.T) {
 
 // The same id banning two values is two bans: deleting it for one value leaves the other.
 func TestBanSetKeysDecisionIDsPerValue(t *testing.T) {
-	s := newBanSet(time.Now)
+	s := newBanSet()
 	s.apply(&streamResponse{New: []decision{banDecision(5, "ip", "198.51.100.10"), banDecision(5, "ip", "198.51.100.11")}})
 	r := s.apply(&streamResponse{Deleted: []decision{banDecision(5, "ip", "198.51.100.10")}})
 	assertChange(t, "delete for one value", r, nil, nil, []string{"198.51.100.10"}, nil)
@@ -207,7 +206,7 @@ func TestBanSetKeysDecisionIDsPerValue(t *testing.T) {
 // Deleted is applied before new, and the change is the net one: a value deleted and re-banned in one pull
 // stays in place without a delete and an add.
 func TestBanSetReportsTheNetChangeOfAPull(t *testing.T) {
-	s := newBanSet(time.Now)
+	s := newBanSet()
 	s.apply(&streamResponse{New: []decision{banDecision(1, "ip", "198.51.100.10")}})
 	r := s.apply(&streamResponse{
 		Deleted: []decision{banDecision(1, "ip", "198.51.100.10")},
@@ -220,7 +219,7 @@ func TestBanSetReportsTheNetChangeOfAPull(t *testing.T) {
 }
 
 func TestBanSetSplitsFamiliesAndSkipsWhatItCannotUse(t *testing.T) {
-	s := newBanSet(time.Now)
+	s := newBanSet()
 	captcha := banDecision(9, "ip", "198.51.100.99")
 	captcha.Type = "captcha"
 	r := s.apply(&streamResponse{New: []decision{
@@ -246,7 +245,7 @@ func TestBanSetSplitsFamiliesAndSkipsWhatItCannotUse(t *testing.T) {
 
 // A value counts under the origin of its lowest-numbered decision.
 func TestBanSetCountsValuesPerOrigin(t *testing.T) {
-	s := newBanSet(time.Now)
+	s := newBanSet()
 	mk := func(id int64, origin, scope, value string) decision {
 		d := banDecision(id, scope, value)
 		d.Origin = origin
@@ -272,7 +271,7 @@ func TestBanSetCountsValuesPerOrigin(t *testing.T) {
 }
 
 func TestBanSetHandlesALargePull(t *testing.T) {
-	s := newBanSet(time.Now)
+	s := newBanSet()
 	var news []decision
 	for i := range 20000 {
 		news = append(news, banDecision(int64(i+1), "ip", fmt.Sprintf("10.%d.%d.%d", i>>16&255, i>>8&255, i&255)))

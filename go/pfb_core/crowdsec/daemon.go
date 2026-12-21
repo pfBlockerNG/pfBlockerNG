@@ -21,7 +21,8 @@ type daemon struct {
 	bans   *banSet
 	spoa   *spoaState
 	now    func() time.Time
-	status atomic.Pointer[Status] // published after every pull and every update_frequency
+	after  func(time.Duration) <-chan time.Time // the early retries of a start-up pull that failed; nil: none (tests)
+	status atomic.Pointer[Status]               // published after every pull and every update_frequency
 
 	started   time.Time
 	synced    bool    // the last pull succeeded; the next one is a delta, else a full pull (startup=true)
@@ -33,9 +34,6 @@ type daemon struct {
 	errors    uint64          // of which failed
 	dropped   [2]RuleCounters // the inbound rules' counters at the last read
 	window    [2]RuleCounters // drops counted since the last usage post, across counter resets
-	unsaved   bool            // a pull changed the decisions since they were last saved
-	savedAt   time.Time       // the last attempt to save them
-	savedSum  [32]byte        // the SHA-256 of what was last saved
 }
 
 func newDaemon(cfg *Config, log *slog.Logger, pf Tables, api *lapiClient, now func() time.Time) *daemon {
@@ -43,7 +41,7 @@ func newDaemon(cfg *Config, log *slog.Logger, pf Tables, api *lapiClient, now fu
 	if cfg != nil && cfg.SPOA {
 		sp = newSPOAState(cfg, log)
 	}
-	return &daemon{cfg: cfg, log: log, pf: pf, api: api, bans: newBanSet(now), spoa: sp, now: now, started: now()}
+	return &daemon{cfg: cfg, log: log, pf: pf, api: api, bans: newBanSet(), spoa: sp, now: now, started: now()}
 }
 
 func (d *daemon) refreshSPOA() {
@@ -101,7 +99,6 @@ func (d *daemon) finishPull(ctx context.Context, full bool, resp *streamResponse
 	d.reconcile(ctx)
 	d.killStates(ctx, fresh)
 	d.readCounters(ctx)
-	d.saveDecisions(false)
 	d.publishStatus()
 	return err
 }
@@ -110,7 +107,6 @@ func (d *daemon) finishPull(ctx context.Context, full bool, resp *streamResponse
 // the tables are reconciled (so also when a patch failed and the reconcile installed them).
 func (d *daemon) apply(ctx context.Context, resp *streamResponse) []netip.Addr {
 	res := d.bans.apply(resp)
-	d.unsaved = d.unsaved || len(resp.New)+len(resp.Deleted) > 0
 	d.refreshSPOA()
 	d.logUnused(res)
 	tables := d.tables()
@@ -138,9 +134,8 @@ func (d *daemon) apply(ctx context.Context, resp *streamResponse) []netip.Addr {
 // addresses that were not banned before, whose states are to be killed.
 func (d *daemon) replace(ctx context.Context, resp *streamResponse) []netip.Addr {
 	old := d.bans
-	d.bans = newBanSet(d.now)
+	d.bans = newBanSet()
 	res := d.bans.apply(resp)
-	d.unsaved = true
 	d.refreshSPOA()
 	d.logUnused(res)
 	tables := d.tables()
@@ -345,10 +340,11 @@ func since(cur, prev uint64) uint64 {
 	return cur - prev
 }
 
-// run pulls at once, then on every tick; reconciles after each filter reload; posts usage after the first successful pull and on
-// its ticker; publishes its status on its own ticker; and returns when ctx ends, leaving the tables as they are. LAPI requests run
-// off this goroutine one at a time, a due usage post first, so a slow one delays none of the rest (#4117). done, when
-// set, is told of each handled event (tests synchronise on it).
+// run pulls at once, then on every tick, and sooner after each failed pull until one succeeded (1 s, doubling, below the
+// tick); reconciles after each filter reload; posts usage after the first successful pull and on its ticker; publishes its
+// status on its own ticker; and returns when ctx ends, leaving the tables as they are. LAPI requests run off this goroutine
+// one at a time, a due usage post first, so a slow one delays none of the rest (#4117). done, when set, is told of each
+// handled event (tests synchronise on it).
 func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time, reloaded <-chan struct{}, done func(string)) {
 	notify := func(event string) {
 		if done != nil {
@@ -357,6 +353,8 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 	}
 	finished := make(chan func(), 1) // an ended request's handling, run here
 	busy, pullDue, usageDue := false, true, false
+	var retry <-chan time.Time
+	backoff := time.Second
 	next := func() {
 		if busy {
 			return
@@ -377,7 +375,7 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 			notify("usage")
 		}
 		if pullDue {
-			pullDue, busy = false, true
+			pullDue, busy, retry = false, true, nil // this pull stands for any retry still pending
 			full := !d.synced
 			go func() {
 				var resp *streamResponse
@@ -387,6 +385,10 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 					first := d.lastPull.IsZero()
 					_ = d.finishPull(ctx, full, resp, err)
 					usageDue = usageDue || first && err == nil
+					// The LAPI may come up after Core (a boot, a restart of CrowdSec): until a pull succeeds, retry sooner than the tick.
+					if first && err != nil && d.after != nil && backoff < interval {
+						retry, backoff = d.after(backoff), 2*backoff
+					}
 					notify("pull")
 				}
 			}()
@@ -396,7 +398,6 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 	for {
 		select {
 		case <-ctx.Done():
-			d.saveDecisions(true)
 			return
 		case handle := <-finished:
 			busy = false
@@ -404,6 +405,9 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 			next()
 		case <-ticks:
 			pullDue = true
+			next()
+		case <-retry:
+			retry, pullDue = nil, true
 			next()
 		case <-reloaded:
 			d.log.Info("filter reloaded: checking the tables")

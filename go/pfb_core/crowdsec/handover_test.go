@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
@@ -26,12 +27,23 @@ func handover(t *testing.T, next func(first Config) Config) *Bouncer {
 	t.Helper()
 	lapi := newStubLAPI(t, ok(handoverBody))
 	first := Config{APIURL: lapi.srv.URL + "/", APIKey: testKey, SPOA: true}
+	until := func(b *Bouncer, what string, done func(*Status) bool) {
+		t.Helper()
+		for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+			if st := b.Status(); st != nil && done(st) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("STUCK/ENVIRONMENT: %s not within a minute; status %+v", what, b.Status())
+			}
+		}
+	}
 	b1, err := start(first, textPort(io.Discard), new(slog.LevelVar), newFakeTables(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(b1.Stop)
-	waitStatus(t, b1, "the first bouncer's first pull", func(st *Status) bool { return st.LastPull != 0 })
+	until(b1, "the first bouncer's first pull", func(st *Status) bool { return st.LastPull != 0 })
 	if rem := remediation(b1, "198.51.100.10"); rem != "ban" {
 		t.Fatalf("the first bouncer answers 198.51.100.10 with %q; want ban", rem)
 	}
@@ -43,7 +55,7 @@ func handover(t *testing.T, next func(first Config) Config) *Bouncer {
 		t.Fatal(err)
 	}
 	t.Cleanup(b2.Stop)
-	waitStatus(t, b2, "the next bouncer's failed first pull", failedPull)
+	until(b2, "the next bouncer's failed first pull", func(st *Status) bool { return st.LAPIErrors != 0 })
 	return b2
 }
 
