@@ -17,7 +17,6 @@ use PHPUnit\Framework\TestCase;
  * process that writes asks for one first, and a page whose write is refused says so and acts on nothing.
  */
 #[CoversFunction('pfb_config_own_copy')]
-#[CoversFunction('pfb_dns_config_lock')]
 #[CoversFunction('pfb_dns_config_write_failed')]
 final class RefusedSaveLiveConfigTest extends TestCase
 {
@@ -58,7 +57,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 	/** @return array<string, array{string}> the reads of a process that writes, or that runs beside one */
 	public static function reads(): array
 	{
-		return ['pfb_global()' => ['global'], 'pfb_dns_config_lock()' => ['lock'], 'a refused write' => ['refused']];
+		return ['pfb_global()' => ['global'], 'a refused write' => ['refused']];
 	}
 
 	/**
@@ -82,7 +81,6 @@ final class RefusedSaveLiveConfigTest extends TestCase
 				$GLOBALS['g']['unbound_chroot_path'] ??= '/var/unbound';
 				pfb_global();
 			},
-			'lock' => static fn() => unlock(pfb_dns_config_lock()),
 			'refused' => static fn() => pfb_dns_config_write_failed(FALSE),
 		};
 
@@ -98,17 +96,15 @@ final class RefusedSaveLiveConfigTest extends TestCase
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState(FALSE)]
 	#[DataProvider('refusedWrites')]
-	public function testOn2610ARefusedSaveUnderTheConfigLockChangesNothing(mixed $answer): void
+	public function testOn2610ARefusedSaveChangesNothing(mixed $answer): void
 	{
 		require_once __DIR__ . '/support/Pfsense2610Config.php';
 		$GLOBALS['config'] = $before = ['installedpackages' => ['pfblockerng' => ['config' => [['pfb_keep' => 'on']]]]];
 		pfb_test_config_2610($answer);
-		$lock = pfb_dns_config_lock();
-		$this->assertIsResource($lock);
+		$this->assertTrue(pfb_config_own_copy(), 'before-state: this is 26.10');
 		config_set_path('installedpackages/pfblockerng/config/0/pfb_keep', '');
 
 		$this->assertTrue(pfb_dns_config_write_failed(write_config('a refused save')));
-		unlock($lock);
 
 		$this->assertSame([$before, $before, $before], [$GLOBALS['config'], $GLOBALS['pfb_test_config_live'], $GLOBALS['pfb_test_config_disk']]);
 	}
@@ -135,6 +131,26 @@ final class RefusedSaveLiveConfigTest extends TestCase
 				$this->assertNotFalse($asked, $name);
 				$this->assertLessThan($set[0][1], $asked, "{$name} sets before pfb_global()");
 			}
+		}
+	}
+
+	/**
+	 * issue #5330: the writers that run without pfb_global() first (the settings adapter, the Resolver hook and VIP upkeep of the
+	 * maintenance, Core's dns_unbound and HA receive, a removal's registration recovery) took no lock that asked for their copy:
+	 * each asks itself, before it changes anything.
+	 */
+	public function testEveryWriterThatRunsWithoutPfbGlobalAsksForItsOwnCopyFirst(): void
+	{
+		$writes = ['config_set_path(', 'config_del_path(', 'PfbConfig::write', 'write_config(', 'pfb_dns_resolver_hook_write(',
+			'pfb_dns_listen_vips_apply(', 'pfb_package_services_register('];
+		foreach (['pfb_core_settings_backend', 'pfb_dns_resolver_hook_keep', 'pfb_dns_listen_vips_upkeep', 'pfb_package_registration_restore'] as $writer) {
+			$function = new ReflectionFunction($writer);
+			$lines = file((string) $function->getFileName());
+			$body = implode('', array_slice($lines, $function->getStartLine() - 1, $function->getEndLine() - $function->getStartLine() + 1));
+			$first = min(array_filter(array_map(static fn(string $write): int|false => strpos($body, $write), $writes), 'is_int'));
+			$asked = strpos($body, 'pfb_config_own_copy();');
+			$this->assertNotFalse($asked, "{$writer} never asks for its own copy");
+			$this->assertLessThan($first, $asked, "{$writer} changes the configuration before it asks for its own copy");
 		}
 	}
 

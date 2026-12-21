@@ -2980,6 +2980,7 @@ function pfb_dns_listen_vips_upkeep(?callable $skip = NULL): void {
 	if ($skip !== NULL && $skip()) {
 		return;
 	}
+	pfb_config_own_copy();	// issue #5148: the HA receive runs no pfb_global()
 	if (!pfb_dns_listen_vips_apply()) {
 		pfb_logger("\nDNS listener VIP: the Resolver VIP or its advertisements could not be written; the next maintenance run tries again", 2);
 	}
@@ -7268,6 +7269,7 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
  */
 function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tmp/node_exporter', ?callable $interfaces = NULL): array {
 	global $pfb;
+	pfb_config_own_copy();	// issue #5148: the core_settings verb runs no pfb_global()
 	$lookup = $interfaces ?? 'pfb_core_interface_addresses';
 	$addresses = NULL;
 	// One answer per request: an address the request was validated against cannot vanish before it is stored as its interface
@@ -9108,6 +9110,7 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
 	if ($listed_menus === [] && $listed_services === []) {
 		return "{$xml_file} could not be read or lists no menu entry and no service";
 	}
+	pfb_config_own_copy();	// issue #5148: a removal's recovery runs this before pfb_global()
 
 	if ($listed_menus !== []) {
 		$menus = config_get_path('installedpackages/menu', []);
@@ -15149,6 +15152,7 @@ function pfb_dns_resolver_hook_keep(?callable $skip = NULL): void {
 	if (!pfb_dns_on() || (string) config_get_path('unbound/python_script', '') !== '' || ($skip !== NULL && $skip())) {
 		return;
 	}
+	pfb_config_own_copy();	// issue #5148: Core's dns_unbound verb runs no pfb_global()
 	pfb_dns_resolver_hook_write();
 }
 
