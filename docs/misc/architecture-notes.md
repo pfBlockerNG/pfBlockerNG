@@ -1170,8 +1170,9 @@ addresses, gateway), so a group whose rule they narrow still stands in for anoth
 feed, a feed's Reputation, dMax, pMax) takes only the rows inside that /24: hosts and prefixes of 24 bits or more. A wider network
 that starts there stays in its list. It still counts as one row towards the limit.
 
-**Match lists (issue #5158).** With ccwhite or ccblack Action set to Match, an Update writes the /24s concerned, each with its
-rows behind a `!`, to `match/generated/` in Core's database folder, for an Alias Match group to take as its source:
+**Match lists (issue #5158).** With ccwhite or ccblack Action set to Match, an Update writes the /24s concerned, each with the
+rows inside it behind a `!`, to `match/generated/` in Core's database folder, for an Alias Match group to take as its source. A
+wider network that starts in the /24 is not among them (issue #5128):
 
 - `pfB_Match_Exempt_v4.txt`, the file the Reputation page names: the excluded countries' /24s, with dMax and ccwhite Match.
 - `pfB_Match_Rep_<feed>_v4.txt`: a feed's /24s of the other countries, with dMax and ccblack Match. With Max and no dMax it holds
