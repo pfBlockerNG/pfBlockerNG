@@ -23877,17 +23877,40 @@ function pfb_rsync_pin_url($list_url, $ip) {
 // mirroring pfb_reentry_cmd()'s $pfb['timeout'] / $pfb['php']. $src/$dst
 // arrive unescaped and are escaped here, exactly once. Issue #5279: rsync and its children also
 // run under PFB_RSYNC_MAX_VMEM_KB; like ulimit -f, a shell that cannot set it runs no rsync.
-function pfb_rsync_transfer_cmd(string $src, string $dst, int $blocks, int $budget): string {
+// Issue #5304: a non-empty $address (the group's cURL Interface) is rsync's source address.
+function pfb_rsync_transfer_cmd(string $src, string $dst, int $blocks, int $budget, string $address = ''): string {
 	global $pfb;
 
 	$timeout_esc = escapeshellarg($pfb['timeout'] ?? '/usr/bin/timeout');
 	$rsync_esc   = escapeshellarg($pfb['rsync_bin'] ?? '/usr/local/bin/rsync');
+	$address_arg = ($address !== '') ? ' ' . escapeshellarg("--address={$address}") : '';
 	$src_esc     = escapeshellarg($src);
 	$dst_esc     = escapeshellarg($dst);
 
 	return pfb_extract_cmd('ulimit -v ' . PFB_RSYNC_MAX_VMEM_KB . " || exit 1; {$timeout_esc} -s TERM -k " .
-		PFB_HOOK_KILL_GRACE . ' ' . max(1, $budget) . " {$rsync_esc} --timeout=5 {$src_esc} {$dst_esc} 2>&1",
+		PFB_HOOK_KILL_GRACE . ' ' . max(1, $budget) . " {$rsync_esc} --timeout=5{$address_arg} {$src_esc} {$dst_esc} 2>&1",
 		$blocks, FALSE);
+}
+
+
+// Issue #5304: the address an rsync feed connects from when its group has a cURL Interface ($srcint, a
+// real interface). Like CURLOPT_INTERFACE, it is that interface's address of the feed host's family; a
+// host name (feed-host guard off) takes the IPv4 address, else the IPv6 one, and rsync skips the host's
+// addresses of the other family. $host carries no IPv6 brackets. Returns '' when the interface has no
+// such address.
+function pfb_rsync_source_address(string $srcint, string $host): string {
+	$v4 = (string) find_interface_ip($srcint);
+	$v6 = (string) find_interface_ipv6($srcint);
+	$v4 = is_ipaddrv4($v4) ? $v4 : '';
+	$v6 = is_ipaddrv6($v6) ? $v6 : '';
+
+	if (is_ipaddrv4($host)) {
+		return $v4;
+	}
+	if (is_ipaddrv6($host)) {
+		return $v6;
+	}
+	return ($v4 !== '') ? $v4 : $v6;
 }
 
 
@@ -24199,17 +24222,17 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 		// different address between the check and the connect. When the filter is
 		// disabled, skip the guard and pin entirely (pre-filter fetch behaviour).
 		$rsync_src = $list_url;
-		if (pfb_feed_filter_enabled()) {
-			if (strpos($list_url, '::') !== FALSE) {
-				$rsync_host = explode('::', $list_url, 2)[0];	// host::module form
-				// Strip an optional 'user@' prefix from the host component.
-				$at = strrpos($rsync_host, '@');
-				if ($at !== FALSE) {
-					$rsync_host = substr($rsync_host, $at + 1);
-				}
-			} else {
-				$rsync_host = parse_url($list_url, PHP_URL_HOST) ?: '';	// rsync://host/path form
+		if (strpos($list_url, '::') !== FALSE) {
+			$rsync_host = explode('::', $list_url, 2)[0];	// host::module form
+			// Strip an optional 'user@' prefix from the host component.
+			$at = strrpos($rsync_host, '@');
+			if ($at !== FALSE) {
+				$rsync_host = substr($rsync_host, $at + 1);
 			}
+		} else {
+			$rsync_host = parse_url($list_url, PHP_URL_HOST) ?: '';	// rsync://host/path form
+		}
+		if (pfb_feed_filter_enabled()) {
 			$rsync_reason	= '';
 			$rsync_pinned	= '';
 			// An rsync daemon on the firewall itself is an internal source like any other: the
@@ -24228,6 +24251,21 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				pfb_logger("{$log}", "{$logtype}");
 				return PfbDownloadResult::failure();
 			}
+			$rsync_host = $rsync_pinned;
+		}
+
+		// Issue #5304: the group's cURL Interface applies to rsync too. An interface with no address
+		// of the feed host's family fails the feed, as cURL does, rather than using the default route.
+		$rsync_address = '';
+		if ($srcint) {
+			$rsync_dest	= trim($rsync_host, '[]');
+			$rsync_address	= pfb_rsync_source_address($srcint, $rsync_dest);
+			if ($rsync_address === '') {
+				$family = is_ipaddrv4($rsync_dest) ? 'IPv4 ' : (is_ipaddrv6($rsync_dest) ? 'IPv6 ' : '');
+				pfb_logger("\n[ {$header} ] cURL Interface {$srcint} has no {$family}address \xe2\x80\x94 skipped\n", "{$logtype}");
+				return PfbDownloadResult::failure();
+			}
+			pfb_logger("\nList: {$header} will be downloaded via interface: {$srcint}\n", 1);
 		}
 
 		// issue #2667: bound the rsync ingest path, which writes the fetched body
@@ -24256,7 +24294,8 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 		// Issue #2876: the spawn runs under the bounded-wait seam (whole-transfer
 		// wall deadline; see pfb_rsync_transfer_cmd()) — rsync's --timeout=5 stays,
 		// bounding a silent peer, while the wrapper bounds a slow-progress one.
-		exec(pfb_rsync_transfer_cmd($rsync_src, "{$file_dwn}.raw", $rsync_blocks, $timeout), $rsync_output, $rsync_rc);
+		exec(pfb_rsync_transfer_cmd($rsync_src, "{$file_dwn}.raw", $rsync_blocks, $timeout, $rsync_address),
+		    $rsync_output, $rsync_rc);
 		if ($rsync_rc === 0) {
 			clearstatcache(TRUE, "{$file_dwn}.raw");
 			$rsync_size = @filesize("{$file_dwn}.raw");
