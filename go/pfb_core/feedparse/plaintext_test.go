@@ -19,6 +19,7 @@ func TestNotPlainText(t *testing.T) {
 		{"a document type alone", "<!doctype html>\n198.51.100.7\n", page},
 		{"a page behind a byte-order mark", "\xef\xbb\xbf<html lang=\"en\">", page},
 		{"a page behind a comment", "<!-- saved from\n198.51.100.7 -->\n<html>\n", page},
+		{"a page behind a long comment", "<!-- " + strings.Repeat("licence\n", 512) + "-->\n<html>\n", page},
 		{"a page behind an XML declaration", "<?xml version=\"1.0\"?>\n<!-- a --><!-- b -->\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n", page},
 		{"a page without its html tag", "<head><title>Moved</title></head>\n198.51.100.7\n", page},
 		{"a page that opens with its title", "<title>Sign in</title>\n", page},

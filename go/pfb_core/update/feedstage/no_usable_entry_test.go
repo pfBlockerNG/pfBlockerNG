@@ -136,6 +136,8 @@ func TestADownloadWithContentAndNoUsableEntryFails(t *testing.T) {
 		{name: "a compressed sentence", text: zipped(t, strings.Repeat("This list has been discontinued\n", 4))},
 		{name: "a CSV header above rows no one reads", text: "\"first_seen\",\"target\"\n\"2026-01-01\",\"gone\"\n"},
 		{name: "a word that names an array, without one", text: "Array\n"},
+		{name: "a word above a bracket", text: "Error\n(\n)\n"},
+		{name: "a sentence below an empty array and one more bracket", text: "Array\n(\n(\nService unavailable\n"},
 		{name: "an array of the ISC API without an address", text: "Array\n(\n    [0] => Array\n        (\n            [ipv4] => gone\n        )\n\n)\n"},
 		{name: "a sentence above a CSV header", text: "Service unavailable\nfirst_seen,target\n"},
 		{name: "fields that are no header", text: "Service unavailable, sorry\n"},

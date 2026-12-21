@@ -4,10 +4,11 @@
 load("aws_region_prefixes.star", "is_prefix")
 
 def _address(item):
-    """What follows ip_ in the link of an item, or "" when the item or its link is cut short."""
+    """What follows ip_ in the link of an item, or "" when it leads to another site or is cut short."""
     item, end, _ = item.partition("</item>")
     link, closed, _ = item.partition("<link>")[2].partition("</link>")
-    return link.partition("://www.projecthoneypot.org/ip_")[2].strip() if end and closed else ""
+    scheme, _, address = link.strip().partition("://www.projecthoneypot.org/ip_")
+    return address if end and closed and scheme in ("http", "https") else ""
 
 def transform(text, family):
     head = text[:1024].lstrip().removeprefix("\ufeff").lstrip().lower()

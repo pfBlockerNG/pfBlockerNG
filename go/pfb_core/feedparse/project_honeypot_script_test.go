@@ -34,11 +34,13 @@ func TestProjectHoneyPotScriptTakesTheItemsLinks(t *testing.T) {
 	const ip = "http://www.projecthoneypot.org/ip_"
 	feed := honeyPotFeed(honeyPotItem("192.0.2.204", ip+"198.51.100.7") + honeyPotItem("2001:db8::9", ip+"2001:db8::7") +
 		honeyPotItem("198.51.100.7", ip+"198.51.100.7") + honeyPotItem("a", ip+"198.51.100.300") + honeyPotItem("b", ip+"198.51.100.0/24") +
-		honeyPotItem("c", "http://example.org/ip_192.0.2.205") + honeyPotItem("d", ip+"203.0.113.9") + "    <item>\n<link>" + ip + "203.0.113.1")
+		honeyPotItem("c", "http://example.org/ip_192.0.2.205") + honeyPotItem("d", ip+"203.0.113.9") +
+		honeyPotItem("e", "http://example.org/?u=http://www.projecthoneypot.org/ip_203.0.113.2") +
+		"<item>\n<link>" + ip + "203.0.113.3</link>\n" + "<item>\n<link>" + ip + "203.0.113.4\n</item>\n" + "    <item>\n<link>" + ip + "203.0.113.1")
 	for family, want := range map[string]string{"_v4": "198.51.100.7\n203.0.113.9\n", "_v6": "2001:db8::7\n"} {
 		r, rows, log := runShippedStar(t, projectHoneyPotScript, feed, family)
-		if !r.OK || rows != want || !strings.Contains(log, "dropped 4 ") {
-			t.Errorf("%s = %+v rows %q (log %q), want %q and 4 items dropped", family, r, rows, log, want)
+		if !r.OK || rows != want || !strings.Contains(log, "dropped 7 ") {
+			t.Errorf("%s = %+v rows %q (log %q), want %q and 7 items dropped", family, r, rows, log, want)
 		}
 	}
 }
