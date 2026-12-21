@@ -20,8 +20,8 @@ declare(strict_types=1);
  * with every field; `auto` posts the Enable select alone, as its auto-submit does; `post` still overrides either, null leaves a field out),
  * `config` values the request's config.xml holds besides, by path (issue #1621).
  *
- * Scenarios: `plain` (nothing else wrote), `interleave` (Core patched another group and appended a group after this request read
- * config.xml), `first_deleted_before` (Alpha was already gone when this request read config.xml: the row at its index is Bravo),
+ * Scenarios: `plain` (nothing else wrote), `interleave` (`blacklist` only: Core set the category schedule to Weekly after this request
+ * read config.xml), `first_deleted_before` (Alpha was already gone when this request read config.xml: the row at its index is Bravo),
  * `write_refused` (write_config answers FALSE), `write_failed` (answers -1).
  * The result holds the disk config after and before the request, the config the request read, read/write events, the write_config()
  * descriptions, the input errors, `$savemsg`, what the page printed, whether control returned to render instead of exiting, the
@@ -34,6 +34,10 @@ $page = (string) $workerArgv[1];
 $scenario = (string) $workerArgv[2];
 $resultFile = (string) $workerArgv[3];
 $case = json_decode((string) ($workerArgv[4] ?? '{}'), TRUE, 512, JSON_THROW_ON_ERROR);
+if ($scenario === 'interleave' && $page !== 'blacklist') {
+	fwrite(STDERR, "the interleave scenario is for the blacklist page only\n");
+	exit(2);
+}
 $repo = dirname(__DIR__, 3);
 $disk = NULL;
 $before = NULL;
@@ -172,7 +176,6 @@ if ($type === 'geoip') {
 		config_set_path("installedpackages/pfblockerng{$continent}/config", [['action' => 'Disabled', 'cron' => 'Never', 'aliaslog' => 'enabled']]);
 	}
 	$before = $GLOBALS['config'];
-	$other = $before;
 } else {
 	$groups = [$group('Alpha'), $group($case['bravoName'] ?? 'Bravo')];
 	if ($scenario === 'first_deleted_before') {
@@ -183,10 +186,6 @@ if ($type === 'geoip') {
 	}
 	config_set_path($section, $groups);
 	$before = $GLOBALS['config'];
-	$other = $before;
-}
-if ($page === 'blacklist' && $scenario === 'interleave') {
-	$other['installedpackages']['pfblockerngblacklist']['blacklist_freq'] = 'Weekly';	// the adapter patched the category schedule since this request read
 }
 foreach (($case['ledger'] ?? NULL) === TRUE ? ['Bravo'] : (array) ($case['ledger'] ?? []) as $ledgerName) {
 	pfb_sync_status_open('dnsbl', "DNSBL_{$ledgerName}", 'download', 'seeded', $tmp);
@@ -196,7 +195,7 @@ $ledgerBefore = array_map(static fn (array $entry): string => "{$entry['item']}/
 $disk = $before;
 $GLOBALS['pfb_test_config_events'] = new GroupsWorkerTimeline($case['timeline'] ?? NULL);
 if ($scenario === 'interleave') {
-	$disk = $other;
+	$disk['installedpackages']['pfblockerngblacklist']['blacklist_freq'] = 'Weekly';	// the adapter patched the category schedule since this request read
 }
 $diskBefore = $disk;
 $GLOBALS['pfb_test_config_read_hook'] = static function () use (&$disk): void {

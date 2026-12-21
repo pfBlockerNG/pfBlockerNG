@@ -24,7 +24,7 @@ final class DnsblSaveWithPfbDnsOffTest extends TestCase
 
 	/**
 	 * @param array<string,mixed> $case what DnsSaveWorker stores and posts differently from its default form (ignored by DnsblSaveWorker)
-	 * @return array<string,mixed> the worker's result: disk, before, events, inputErrors, pendingMarked, returned, ...
+	 * @return array<string,mixed> the worker's result: disk, before, inputErrors, pendingMarked, returned, ...
 	 */
 	private function runWorker(string $worker, string $scenario, array $case = []): array
 	{

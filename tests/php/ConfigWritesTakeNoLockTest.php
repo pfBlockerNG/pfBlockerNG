@@ -29,7 +29,7 @@ final class ConfigWritesTakeNoLockTest extends TestCase
 
 	public function testAPageSaveAfterAnotherWriterChangedConfigXmlWritesTheCopyItReadWithThePostedChange(): void
 	{
-		// Given Core changing the category schedule and appending a group after this request read config.xml
+		// Given Core changing the category schedule to Weekly after this request read config.xml
 		$result = "{$this->dir}/result.json";
 		$process = pfb_test_run_process([PHP_BINARY, __DIR__ . '/support/GroupsPageWorker.php', 'blacklist', 'interleave', $result, json_encode(['arm' => 'auto'])], 60.0);
 		$this->assertFileExists($result, "the worker reported nothing (exit {$process['exit']}): {$process['stderr']}{$process['stdout']}");

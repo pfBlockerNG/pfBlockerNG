@@ -19,7 +19,7 @@ final class DnsblSettingsSaveTest extends TestCase
 
 	/**
 	 * @param array<string, mixed> $case the worker's case
-	 * @return array{disk:array,events:list<list<string>>,inputErrors:list<string>,effects:array}
+	 * @return array{disk:array,inputErrors:list<string>,effects:array}
 	 */
 	private function runScenario(string $scenario, array $case = []): array
 	{

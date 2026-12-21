@@ -26,7 +26,7 @@ use PHPUnit\Framework\TestCase;
 final class PackageRegistrationRestoreTest extends TestCase
 {
 	private const DOUBLE_GLOBALS = [
-		'pfb_test_config_read_hook', 'pfb_test_config_read_fails', 'pfb_test_config_read_calls',
+		'pfb_test_config_read_hook', 'pfb_test_config_read_calls',
 		'pfb_test_write_config_hook', 'pfb_test_write_config_calls', 'pfb_test_file_notices'];
 
 	private const SQUID = [

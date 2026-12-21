@@ -11,7 +11,7 @@ declare(strict_types=1);
  *
  * Scenarios: `write_refused` (write_config answers FALSE), `write_failed` (file write fails: -1), `pfb_dns_off` (issue #3770: pfB-DNS is
  * stored Off, which the save leaves as it is); any other name saves plainly.
- * The result holds disk config, the config before the save, read/write events, input errors, pending marker presence, whether control
+ * The result holds disk config, the config before the save, input errors, pending marker presence, whether control
  * returned to render instead of exiting through the redirect, the submitted decision cache cap rendered after a failure, the write_config()
  * descriptions ("writes") and the record of a failed notice to Core the save left ("settingsFailed": the reason, or NULL).
  * "effects" holds the save's file side effects before and after it ran, in the sandbox: the TOP1M baseline files present
@@ -48,7 +48,6 @@ register_shutdown_function(static function () use ($resultFile, &$disk, &$before
 	file_put_contents($resultFile, json_encode([
 		'disk'        => $disk,
 		'before'      => $before,
-		'events'      => $GLOBALS['pfb_test_config_events'] ?? [],
 		'inputErrors' => $input_errors,
 		'pendingMarked' => is_file($GLOBALS['pfb']['pending_marker'] ?? ''),
 		'returned'      => $returned,
@@ -177,7 +176,6 @@ if ($scenario === 'write_refused') {
 	$GLOBALS['pfb_test_write_config_result'] = -1;
 }
 $GLOBALS['pfb_test_write_config_hook'] = static function (string $description) use (&$disk, $scenario): void {
-	$GLOBALS['pfb_test_config_events'][] = ['write'];
 	if (!in_array($scenario, ['write_refused', 'write_failed'], TRUE)) {
 		$disk = $GLOBALS['config'];
 	}

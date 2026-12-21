@@ -10,8 +10,9 @@ require_once __DIR__ . '/support/ProcessRunner.php';
 /**
  * issue #3945 -- the Groups pages (pfblockerng_category_edit.php: the group save; pfblockerng_category.php: the delete, the
  * field/order update and the empty-row cleanup) write the groups' sections of config.xml with write_config(), which writes the whole
- * copy of config.xml the request read when it started; they take no lock and read nothing again (issue #5330). Each write tells Core,
- * and only after a write that was made:
+ * copy of config.xml the request read when it started; they take no lock and read nothing again (issue #5330). Each request that
+ * writes tells Core once, and only after a write that was made (a delete that also removes an empty first row writes twice and tells
+ * Core once, at the end of the delete):
  *   - a write pfSense refuses or fails says so (an input error, the delete's message, the update's AJAX error array), and no side
  *     effect of the action (the sync-status ledger, the pending Update, Core's notice) happens;
  *   - the row at the posted index must still be the group the request meant: the editor's form posts the name of the group it loaded

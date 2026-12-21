@@ -33,7 +33,6 @@ trait DnsProxyMovedResolverFixtureTrait
 		'pfb_test_write_config_result', 'pfb_test_config_read_hook', 'pfb_test_config_read_calls',
 		'pfb_test_write_config_args', 'pfb_test_rcfile_dir',
 		'pfb_test_mwexec', 'pfb_test_mwexec_hook',
-		'pfb_test_config_read_fails',
 		'pfb_test_unbound_configure_hook', 'pfb_test_update_status',
 	];
 
@@ -84,7 +83,7 @@ trait DnsProxyMovedResolverFixtureTrait
 		$GLOBALS['pfb_test_file_notices'] = [];
 		DnsProxyCertificateFixtures::seedResolver($this->tmp);
 		PfbConfig::write('dns/pfb_dns_name', 'fw.example.lan');
-		unset($GLOBALS['pfb_test_rcfile_writes'], $GLOBALS['pfb_test_rcfiles'], $GLOBALS['pfb_test_config_read_fails']);
+		unset($GLOBALS['pfb_test_rcfile_writes'], $GLOBALS['pfb_test_rcfiles']);
 		// The Resolver the proxy took over listened on lan and opt1: both are configured, up and addressed, so a healthy start has
 		// no warning for the startup check to report
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1', 'opt1' => '198.51.100.1'];

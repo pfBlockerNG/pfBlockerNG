@@ -10,7 +10,7 @@ require_once __DIR__ . '/support/ProcessRunner.php';
 /**
  * issue #3856 -- DNS > General saves the pfB-DNS toggle and its listener settings, DNS Reply Logging and the Resolver addresses with its one
  * "Save DNS settings" button, in one write_config() (issue #5330: no lock, no second read of config.xml):
- *   - both parts of the posted form are saved: the pfB-DNS toggle and DNS Reply Logging;
+ *   - both parts of the posted form are saved in one write (pinned by DnsGeneralPfbDnsFoldTest);
  *   - a write pfSense refuses or fails is an input error, and the form re-displays what it submitted, both its parts, not what is stored;
  *   - a listener advertisement write that fails after the page write keeps the saved settings and says the apply is retried.
  *
@@ -27,7 +27,7 @@ final class DnsSettingsSaveTest extends TestCase
 	private const AUTO_VIP = 'pfBlockerNG: saving DNSBL auto-VIP changes';
 	private const APPLY_ERROR = 'DNS settings saved, but the Resolver VIP or its DHCP/RA advertisement could not be written. The next save, or pfBlockerNG itself within 15 minutes, tries again.';
 
-	/** @return array{disk:array,before:array,events:list<list<string>>,inputErrors:list<string>} */
+	/** @return array{disk:array,before:array,inputErrors:list<string>} */
 	private function runScenario(string $scenario): array
 	{
 		$dir = sys_get_temp_dir() . '/pfb_dns_save_' . bin2hex(random_bytes(6));
@@ -60,17 +60,6 @@ final class DnsSettingsSaveTest extends TestCase
 	{
 		$this->assertSame('', self::at($result['before'], self::DNS . '/pfb_dns'), 'before: pfB-DNS is Off');
 		$this->assertSame('on', self::at($result['before'], self::DNSBL . '/pfb_py_reply'), 'before: DNS Reply Logging is On');
-	}
-
-	public function testASaveSavesBothPartsOfTheFormInOneWrite(): void
-	{
-		$result = $this->runScenario('plain');
-
-		$this->assertStoredBefore($result);
-		$this->assertSame([], $result['inputErrors'], 'the posted form is valid');
-		$this->assertSame([self::SAVE], $result['writes'], 'one write_config() for both parts');
-		$this->assertSame('on', self::at($result['disk'], self::DNS . '/pfb_dns'), 'the pfB-DNS part is saved as posted: On');
-		$this->assertSame('', self::at($result['disk'], self::DNSBL . '/pfb_py_reply'), 'the DNS General part is saved as posted: Off');
 	}
 
 	private const WRITE_ERROR = 'DNS: the configuration could not be written, so these settings were not saved. Save again in a moment.';

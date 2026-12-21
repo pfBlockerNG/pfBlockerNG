@@ -379,7 +379,7 @@ $GLOBALS['pfb_test_write_config_hook'] = static function (string $desc): void {
 };
 $GLOBALS['pfb_test_config_read_hook'] = static function (): void {
 	$last = end($GLOBALS['pfb_test_config_read_calls']);
-	if ($last[1] === FALSE && empty($GLOBALS['pfb_test_config_read_fails'])) {
+	if ($last[1] === FALSE) {
 		$GLOBALS['config'] = worker_disk();
 	}
 };

@@ -516,8 +516,7 @@ if (!function_exists('config_read_file')) {
 	// this is a deliberate no-op: pfb_global() calls it to pick up any in-flight
 	// changes, but in tests the caller already seeded $GLOBALS['config'] before
 	// calling pfb_global(). Records each call's arguments (so tests can assert
-	// whether, and how, a path reloaded config; returns TRUE like pfSense's bool, or FALSE (the parse failed) while
-	// $GLOBALS['pfb_test_config_read_fails'] is set. Also runs an optional
+	// whether, and how, a path reloaded config; returns TRUE like pfSense's bool). Also runs an optional
 	// $GLOBALS['pfb_test_config_read_hook'] callable, which stands in for the file on disk: a test uses it to
 	// replace the in-memory config with what another process wrote since this one read it.
 	function config_read_file(bool $use_backup = false, bool $use_cache = true): bool {
@@ -525,7 +524,7 @@ if (!function_exists('config_read_file')) {
 		if (is_callable($GLOBALS['pfb_test_config_read_hook'] ?? NULL)) {
 			$GLOBALS['pfb_test_config_read_hook']();
 		}
-		return empty($GLOBALS['pfb_test_config_read_fails']);
+		return true;
 	}
 }
 
@@ -570,7 +569,7 @@ if (!function_exists('install_package_xml')) {
 if (!function_exists('parse_xml_config_pkg')) {
 	// pfSense xmlparse.inc: a package's XML as an array, [] when it cannot be read. Only what the package reads back is
 	// modelled: the repeated `menu` and `service` elements as lists of their children's text, as listtags_pkg() makes them
-	// (the pinned core parser is run against the shipped file by the real-pkg oracle, tests/pkg_oracle).
+	// (the retired real-pkg oracle, legacy/archive/pkg_oracle, ran the pinned core parser against the shipped file; it no longer runs).
 	function parse_xml_config_pkg($cffile, $rootobj, $isstring = "false") {
 		$xml = @simplexml_load_file((string) $cffile);
 		if ($xml === FALSE || $xml->getName() !== $rootobj) {

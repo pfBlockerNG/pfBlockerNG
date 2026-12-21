@@ -49,7 +49,6 @@ register_shutdown_function(static function () use ($resultFile, &$disk, &$before
 	file_put_contents($resultFile, json_encode([
 		'disk'          => $disk,
 		'before'        => $before,
-		'events'        => $GLOBALS['pfb_test_config_events'] ?? [],
 		'inputErrors'   => $input_errors,
 		'pconfig'       => $pconfig,
 		'reply'         => $pconfig['pfb_py_reply'] ?? NULL,
@@ -169,7 +168,6 @@ if ($scenario === 'write_refused') {
 	$disk = $GLOBALS['config'];
 }
 $GLOBALS['pfb_test_write_config_hook'] = static function (string $description) use (&$disk, $scenario): void {
-	$GLOBALS['pfb_test_config_events'][] = ['write'];
 	if ($scenario === 'advert_write_fails') {
 		$refused = str_contains($description, 'DNS listener advertisements');
 		$GLOBALS['pfb_test_write_config_result'] = !$refused;
