@@ -56,8 +56,8 @@ func replaceOverNetlink(table string, opts ...nftables.ConnOption) func(ctx cont
 		for part := range slices.Chunk(all, perMessage) {
 			elements = elements[:0]
 			for _, r := range part {
-				end := r.last.Next() // a range ends at the address after it; one up to the family's last address has no end
-				elements = append(elements, nftables.SetElement{Key: r.first.AsSlice()})
+				end := r.last.Next() // a range ends at the address after it; one up to the family's last address has no end, and is marked so for nft monitor
+				elements = append(elements, nftables.SetElement{Key: r.first.AsSlice(), IntervalOpen: !end.IsValid()})
 				if end.IsValid() {
 					elements = append(elements, nftables.SetElement{Key: end.AsSlice(), IntervalEnd: true})
 				}

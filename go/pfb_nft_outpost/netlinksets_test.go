@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/google/nftables"
+	"github.com/google/nftables/userdata"
 	"github.com/mdlayher/netlink"
 	"github.com/mdlayher/netlink/nltest"
 	"golang.org/x/sys/unix"
@@ -49,7 +50,8 @@ func TestARefillGivesTheKernelTheFewestRanges(t *testing.T) {
 	}
 }
 
-// sentElements is the set and the elements of a message that adds some, each its address, an interval's end with a ")" after it.
+// sentElements is the set and the elements of a message that adds some, each its address, with a ")" after it for an interval's
+// end and "..." for a start marked as having none.
 func sentElements(t *testing.T, m netlink.Message) (set string, elements []string) {
 	t.Helper()
 	var each func(kind string, b []byte, f func(typ uint16, b []byte))
@@ -84,6 +86,11 @@ func sentElements(t *testing.T, m netlink.Message) (set string, elements []strin
 							t.Errorf("the flags of an element = %v", b)
 						}
 						end = ")"
+					case unix.NFTA_SET_ELEM_USERDATA:
+						if !slices.Equal(b, userdata.AppendUint32(nil, userdata.NFTNL_UDATA_SET_ELEM_FLAGS, userdata.NFTNL_UDATA_SET_ELEM_F_INTERVAL_OPEN)) {
+							t.Errorf("the user data of an element = %v", b)
+						}
+						end = "..."
 					}
 				})
 				elements = append(elements, key+end)
@@ -137,8 +144,8 @@ func TestARefillIsOneBatchOfAFlushAndItsRanges(t *testing.T) {
 				}
 				var want []string
 				for _, line := range strings.Fields(c.body) {
-					if line == "255.255.255.0/24" { // up to the last address: no end
-						want = append(want, "255.255.255.0")
+					if line == "255.255.255.0/24" { // up to the last address: no end, and marked so
+						want = append(want, "255.255.255.0...")
 						continue
 					}
 					want = append(want, line, netip.MustParseAddr(line).Next().String()+")")
