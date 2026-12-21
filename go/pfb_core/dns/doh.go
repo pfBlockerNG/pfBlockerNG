@@ -207,7 +207,7 @@ func (g *gateway) serveDoHRequest(w http.ResponseWriter, r *http.Request, truste
 	}
 	w.Header().Set("Content-Type", dohMediaType)
 	w.Header().Set("Cache-Control", "max-age=0")               // RFC 8484 5.1: the answer depends on who asks
-	w.Header().Set("Content-Length", strconv.Itoa(len(reply))) // else an answer over 4 KiB goes chunked over HTTP/1.1
+	w.Header().Set("Content-Length", strconv.Itoa(len(reply))) // else an answer over 2 KiB goes chunked over HTTP/1.1
 	_, _ = w.Write(reply)
 }
 

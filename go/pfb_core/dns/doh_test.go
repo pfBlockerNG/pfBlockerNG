@@ -97,8 +97,8 @@ func TestDoHAnswersGETAndPOSTWithTheDecidersAnswer(t *testing.T) {
 	}
 }
 
-// An answer carries its length over HTTP/1.1 and HTTP/2 alike, also one larger than the server's 4 KiB response buffer,
-// which net/http would otherwise send chunked over HTTP/1.1 and without a length over HTTP/2.
+// An answer carries its length over HTTP/1.1 and HTTP/2 alike, also one larger than net/http's response buffers, which
+// it would otherwise send chunked over HTTP/1.1 (over 2 KiB) and without a length over HTTP/2 (over 4 KiB).
 func TestDoHAnswerCarriesItsLength(t *testing.T) {
 	for _, h2 := range []bool{false, true} {
 		t.Run(protoName(h2), func(t *testing.T) {

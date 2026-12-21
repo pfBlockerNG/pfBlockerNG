@@ -378,8 +378,8 @@ slot (see "Waiting for a slot"); one still waiting at its whole-query limit gets
 4.2.1 has 2xx for any valid DNS response, SERVFAIL included, and has a client treat other statuses like any HTTP client
 (retry later, or ask another server); an overloaded gateway is that second case, so it is not a SERVFAIL body.
 
-Without `Content-Length`, an answer larger than the server's 4 KiB response buffer would go out chunked over HTTP/1.1
-and without a length over HTTP/2. Over HTTP/1.1 the write timeout (`2*timeout+grace+30 s`) bounds the connection.
+Without `Content-Length`, an answer over 2 KiB would go out chunked over HTTP/1.1, and one over 4 KiB without a
+length over HTTP/2 (the sizes of net/http's response buffers). Over HTTP/1.1 the write timeout (`2*timeout+grace+30 s`) bounds the connection.
 Over HTTP/2 it runs per stream: a stream whose client withholds its flow-control window, while still reading the
 connection, is reset at that timeout, and the connection stays open. A stream reset waits behind a connection write
 already in progress, so an HTTP/2 connection to which nothing can be written for the 30 s idle timeout
