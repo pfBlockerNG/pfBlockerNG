@@ -15022,19 +15022,22 @@ function pfb_ip_apply_open(string $dbdir): array {
 }
 
 /**
- * Hand out the aliases to load, in an order and with alias files that keep every De-Duplication row in a table.
+ * Hand out the aliases to load in an order that loads every De-Duplication family whole, and keep each row in a table
+ * while one table of its family cannot be loaded.
  *
  * De-Duplication keeps a row that several Deny aliases of one family share only in the first of them (configuration
  * order, the order of $families). The members of a family are handed out in that order, in the places the family's
  * aliases take in $load, so an earlier table drops its entries before a later one needs the room. The caller loads
  * each alias from its alias file before it asks for the next one.
  *
- * A family table that is short of its alias file (its load fails this pass, or an earlier pass left its apply entry
- * open and it is not loaded now) misses the entries it does not hold. Each later table of the family then keeps
- * those of its own previous entries (what its table holds; $prev_sets when it cannot be read) that the missing
- * entries cover: they are added to its alias file before it loads, so a filter reload and an apply retry load the
- * same set. The short table's alias file keeps the set it wants, so its retry loads it whole or stays reported. Once
- * it loads, the next pass loads the later tables without the kept entries.
+ * Once every alias is loaded, each family table of a touched family that is short of its alias file (its apply entry
+ * is open: its load failed this pass, or an earlier pass left it short) is replaced from its alias file again, now
+ * that the others hold their new sets. Every table still short then misses the entries it does not hold. Each other
+ * table of the family, earlier or later, keeps those of its previous entries (what its table held before this pass,
+ * or holds when it is itself short) that the missing entries cover: they are added to its alias file, and a table
+ * that loaded this pass is replaced from it again. A short table's alias file keeps the set it wants, so its retry
+ * loads it whole or stays reported. A table whose kept entries cannot be written is not loaded again, and its apply
+ * entry is opened.
  *
  * @param list<string>                $load      Aliases to load this pass.
  * @param array<string, string>       $families  Alias => family ('_v4'/'_v6') of every Deny alias De-Duplication
@@ -15052,50 +15055,79 @@ function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $d
 		$order[] = isset($families[$alias]) ? array_shift($members) : $alias;
 	}
 
-	$open    = pfb_ip_apply_open($dbdir);
-	$loading = array_fill_keys($order, TRUE);
-	$next    = array();	// Family => index in $family_list of the first member not looked at yet.
-	$missing = array();	// Family => entries an earlier table of the family is short of.
-	$family_list = array();
-	foreach ($families as $alias => $family) {
-		$family_list[$family][] = $alias;
+	$open = pfb_ip_apply_open($dbdir);
+	$held = array();	// Alias => what its table held before this pass (a family table loaded this pass).
+	foreach ($order as $alias) {
+		if (isset($families[$alias])) {
+			// The stashed set is what an in-sync table holds; a short table, or one with no stashed set, is read.
+			$held[$alias] = !isset($open[$alias]) && !empty($prev_sets[$alias]) ? $prev_sets[$alias]
+			    : (pfb_ip_table_entries($pfctl_bin, $alias) ?? ($prev_sets[$alias] ?? array()));
+		}
+		yield $alias;
 	}
 
-	foreach ($order as $alias) {
-		$family = $families[$alias] ?? NULL;
-		if ($family === NULL) {
-			yield $alias;
+	$touched = array();
+	foreach ($held as $alias => $unused) {
+		$touched[$families[$alias]] = TRUE;
+	}
+	$open = $touched === array() ? array() : pfb_ip_apply_open($dbdir);
+	foreach (array_keys($touched) as $family) {
+		$list  = array_keys($families, $family, TRUE);
+		$short = array();
+		foreach ($list as $alias) {
+			if (!isset($open[$alias])) {
+				continue;
+			}
+			$file = "{$aliasdir}/{$alias}.txt";
+			if (is_file($file)) {
+				pfb_pfctl_table_op($alias, 'replace', '-f ' . escapeshellarg($file), $pfctl_bin);
+			}
+			$short[] = $alias;
+		}
+		$open = $short === array() ? $open : pfb_ip_apply_open($dbdir);
+
+		$missing = array();	// Short alias => the entries of its alias file its table does not hold.
+		foreach ($short as $alias) {
+			if (isset($open[$alias])) {
+				$want = pfb_canonical_alias_set(@file_get_contents("{$aliasdir}/{$alias}.txt") ?: '');
+				$missing[$alias] = pfb_ip_set_minus($want, pfb_ip_table_entries($pfctl_bin, $alias) ?? array());
+			}
+		}
+		if ($missing === array()) {
 			continue;
 		}
-		$list = $family_list[$family];
-		for ($i = $next[$family] ?? 0; $i < count($list) && $list[$i] !== $alias; $i++) {
-			$earlier = $list[$i];
-			if (!isset($loading[$earlier]) && isset($open[$earlier])) {
-				$want = pfb_canonical_alias_set(@file_get_contents("{$aliasdir}/{$earlier}.txt") ?: '');
-				$missing[$family] = array_merge($missing[$family] ?? array(), pfb_ip_set_minus($want, pfb_ip_table_entries($pfctl_bin, $earlier) ?? array()));
-			}
-		}
-		$next[$family] = $i + 1;
 
-		$file = "{$aliasdir}/{$alias}.txt";
-		$want = pfb_canonical_alias_set(@file_get_contents($file) ?: '');
-		if (!empty($missing[$family]) && is_file($file)) {
-			$keep = pfb_ip_cidr_covered_by(pfb_ip_table_entries($pfctl_bin, $alias) ?? ($prev_sets[$alias] ?? array()), $missing[$family]);
-			if ($keep !== array()) {
-				$want = pfb_canonical_alias_set(implode("\n", array_merge($want, $keep)));
-				if (pfb_write_canonical_alias($file, $want)) {
-					pfb_logger(" De-Duplication [ {$family} ]: {$alias} keeps " . count($keep)
-					    . " of its entries that an earlier Deny table of its family does not hold yet\n", 1);
-				} else {
-					pfb_logger(" De-Duplication [ {$family} ]: could not write {$file}; {$alias} loads without the entries an earlier Deny table of its family does not hold yet\n", 2);
+		foreach ($list as $alias) {
+			$is_short = isset($open[$alias]);
+			if (!isset($held[$alias]) && !$is_short) {
+				continue;	// Not loaded this pass and not short: its table is its alias file, unchanged.
+			}
+			$cover = array();
+			foreach ($missing as $short_alias => $entries) {
+				if ($short_alias !== $alias) {
+					$cover = array_merge($cover, $entries);
 				}
 			}
-		}
-
-		yield $alias;
-
-		if (isset(pfb_ip_apply_open($dbdir)[$alias])) {
-			$missing[$family] = array_merge($missing[$family] ?? array(), pfb_ip_set_minus($want, pfb_ip_table_entries($pfctl_bin, $alias) ?? array()));
+			$was = $is_short ? (pfb_ip_table_entries($pfctl_bin, $alias) ?? ($held[$alias] ?? array())) : $held[$alias];
+			$file = "{$aliasdir}/{$alias}.txt";
+			$want = pfb_canonical_alias_set(@file_get_contents($file) ?: '');
+			$keep = pfb_ip_set_minus(pfb_ip_cidr_covered_by($was, $cover), $want);
+			if ($keep === array()) {
+				continue;
+			}
+			$names = implode(', ', array_keys(array_diff_key($missing, array($alias => TRUE))));
+			if (!pfb_write_canonical_alias($file, pfb_canonical_alias_set(implode("\n", array_merge($want, $keep))))) {
+				pfb_logger(" De-Duplication [ {$family} ]: could not write {$file}; {$alias} is not loaded again with the "
+				    . count($keep) . " entries that {$names} does not hold yet\n", 2);
+				if (!$is_short) {
+					pfb_sync_status_open('ip', $alias, 'apply', "could not write the entries that {$names} does not hold yet", $dbdir);
+				}
+				continue;
+			}
+			pfb_logger(" De-Duplication [ {$family} ]: {$alias} keeps " . count($keep) . " entries that {$names} does not hold yet\n", 1);
+			if (!$is_short) {
+				pfb_pfctl_table_op($alias, 'replace', '-f ' . escapeshellarg($file), $pfctl_bin);
+			}
 		}
 	}
 }
