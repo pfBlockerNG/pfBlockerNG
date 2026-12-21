@@ -53,6 +53,62 @@ func TestACLPrefixLengthIsReadTheWayUnboundReadsIt(t *testing.T) {
 	})
 }
 
+// atoi(3) skips leading blanks and stops at the first non-digit, so Unbound reads `/8x` and a quoted `/ 8` as /8; its
+// own checks then refuse a zero length not written `0`, a negative one and one over the family's width.
+func TestACLPrefixLengthStopsAtTheFirstNonDigitAsUnboundDoes(t *testing.T) {
+	read := []struct{ name, row, inside, outside string }{
+		{"trailing letter", "10.0.0.0/8x deny", "10.200.1.1", "11.1.1.1"},
+		{"leading zero and trailing text", "10.0.0.0/08abc deny", "10.200.1.1", "11.1.1.1"},
+		{"second slash", "10.0.0.0/8/9 deny", "10.200.1.1", "11.1.1.1"},
+		{"hash inside the word", "10.0.0.0/8#x deny", "10.200.1.1", "11.1.1.1"},
+		{"blank after the slash, quoted", `"10.0.0.0/ 8" deny`, "10.200.1.1", "11.1.1.1"},
+		{"tab after the slash, quoted", "\"10.0.0.0/\t+8\" deny", "10.200.1.1", "11.1.1.1"},
+		{"IPv6 trailing text", "fc00::/7abc deny", "fd00::1", "fe00::1"},
+	}
+	for _, c := range read {
+		t.Run(c.name, func(t *testing.T) {
+			a := newACL(t, aclText(c.row))
+			checkLookup(t, a, c.inside, ACLDrop)
+			checkLookup(t, a, c.outside, ACLRefuse)
+		})
+	}
+	for _, c := range []struct{ name, row, inside string }{
+		{"no digit before the text", "10.0.0.0/x8 deny", "10.1.1.1"},
+		{"zero with trailing text", "10.0.0.0/0x deny", "10.1.1.1"},
+		{"sign then sign", "10.0.0.0/+-8 deny", "10.1.1.1"},
+		{"minus zero", "10.0.0.0/-0 deny", "10.1.1.1"},
+		{"over 32 with trailing text", "10.0.0.0/33x deny", "10.1.1.1"},
+		{"a long run of digits", "10.0.0.0/99999999999999999999 deny", "10.1.1.1"},
+	} {
+		t.Run("refused: "+c.name, func(t *testing.T) {
+			a := newACL(t, aclText(c.row, "12.0.0.0/8 deny"))
+			checkLookup(t, a, c.inside, ACLRefuse)
+			checkLookup(t, a, "12.1.1.1", ACLDrop)
+		})
+	}
+}
+
+// Unbound's lexer starts a comment only where a word starts; a `#` inside a word, quoted or not, is part of it.
+func TestACLCommentStartsOnlyWhereAWordStarts(t *testing.T) {
+	for _, c := range []struct {
+		name, line string
+		want       ACLAction // for 10.1.1.1
+	}{
+		{"comment straight after a quoted action", `access-control: 10.0.0.0/8 "deny"#note`, ACLDrop},
+		{"comment straight after a quoted netblock and a blank", `access-control: "10.0.0.0/8" deny #note`, ACLDrop},
+		{"hash inside a quoted netblock", `access-control: "10.0.0.0/8#x" deny`, ACLDrop},
+		// Unbound will not load these: the action is `deny#note`, which it does not know. The gateway skips the row.
+		{"hash inside the action", `access-control: 10.0.0.0/8 deny#note`, ACLRefuse},
+		{"hash inside the action after a quoted netblock", `access-control: "10.0.0.0/8"deny#note`, ACLRefuse},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := newACL(t, c.line+"\n"+aclText("12.0.0.0/8 deny"))
+			checkLookup(t, a, "10.1.1.1", c.want)
+			checkLookup(t, a, "12.1.1.1", ACLDrop)
+		})
+	}
+}
+
 // Unbound's lexer ends an unquoted word at a quote, and a quoted word at its closing quote, so a quoted netblock or
 // action needs no blank before or after it. TestACLOracleRowsUnboundReadsAndTheGatewayMissed checks these spellings
 // against a running Unbound.
@@ -99,7 +155,7 @@ func TestACLUnterminatedLastRowIsReadOnTheNextReload(t *testing.T) {
 	var log capturedLog
 	path := writeACLFile(t, "access-control: 10.0.0.0/8 allow\naccess-control: 10.1.0.0/16 deny")
 	a := NewACL(path, log.logf)
-	checkLookup(t, a, "10.1.1.1", ACLForward) // no good load yet: every client is forwarded
+	checkLookup(t, a, "10.1.1.1", ACLForward) // the rows read so far apply; the last one waits
 	if !strings.Contains(log.joined(), "no newline ends the last line") {
 		t.Errorf("the first read should say why it waits; log:\n%s", log.joined())
 	}
@@ -133,27 +189,28 @@ func TestACLSavingWithoutTheFinalNewlineKeepsTheDeny(t *testing.T) {
 }
 
 // A writer that has truncated the file and written only part of its last row must not have that part read: a cut
-// `refuse_non_local` reads as `refuse`. Once the row is whole, the next reload reads it.
+// `deny_non_local` reads as `deny`. Once the row is whole, the next reload reads it. No other row names the client, so
+// each step has its own outcome: unmatched (refuse), `deny_non_local` (forward) and `deny` (drop).
 func TestACLCutOffLastRowIsNeverRead(t *testing.T) {
-	path := writeACLFile(t, aclText("10.0.0.0/8 allow"))
+	path := writeACLFile(t, aclText("11.0.0.0/8 allow"))
 	a := NewACL(path, t.Logf)
-	checkLookup(t, a, "10.1.1.1", ACLForward)
+	checkLookup(t, a, "10.1.1.1", ACLRefuse)
 
-	rewriteFile(t, path, aclText("10.0.0.0/8 allow")+"access-control: 10.1.0.0/16 refuse")
+	rewriteFile(t, path, aclText("11.0.0.0/8 allow")+"access-control: 10.1.0.0/16 deny")
 	if !a.Refresh() {
 		t.Error("Refresh() after the cut-off write: got changed=false, want true")
 	}
+	checkLookup(t, a, "10.1.1.1", ACLRefuse)
+
+	rewriteFile(t, path, aclText("11.0.0.0/8 allow")+"access-control: 10.1.0.0/16 deny_non_local")
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLRefuse) // a new last line waits one reload
+	a.Refresh()
 	checkLookup(t, a, "10.1.1.1", ACLForward)
 
-	rewriteFile(t, path, aclText("10.0.0.0/8 allow")+"access-control: 10.1.0.0/16 refuse_non_local")
-	for i := 1; i <= 2; i++ {
-		a.Refresh()
-		checkLookup(t, a, "10.1.1.1", ACLForward)
-	}
-
-	rewriteFile(t, path, aclText("10.0.0.0/8 allow")+"access-control: 10.1.0.0/16 deny")
+	rewriteFile(t, path, aclText("11.0.0.0/8 allow")+"access-control: 10.1.0.0/16 deny")
 	a.Refresh()
-	checkLookup(t, a, "10.1.1.1", ACLForward) // a new last line waits one reload
+	checkLookup(t, a, "10.1.1.1", ACLForward)
 	a.Refresh()
 	checkLookup(t, a, "10.1.1.1", ACLDrop)
 }
@@ -162,25 +219,26 @@ func TestACLCutOffLastRowIsNeverRead(t *testing.T) {
 // included file.
 func TestACLUnterminatedLastLineOfAnyFileIsReadOnTheNextReload(t *testing.T) {
 	cases := []struct {
-		name  string
-		files map[string]string
-		want  ACLAction // for 10.1.1.1
+		name   string
+		files  map[string]string
+		before ACLAction // for 10.1.1.1 on the first load, which leaves the last line out
+		want   ACLAction // for 10.1.1.1 once the next reload has read it
 	}{
 		{"include on the last line", map[string]string{
 			"unbound.conf": "server:\ninclude: {dir}/b.conf",
 			"b.conf":       aclText("10.1.0.0/16 deny"),
-		}, ACLDrop},
+		}, ACLRefuse, ACLDrop},
 		{"include-toplevel on the last line", map[string]string{
 			"unbound.conf": "server:\ninclude-toplevel: {dir}/b.conf",
 			"b.conf":       "server:\n" + aclText("10.1.0.0/16 deny"),
-		}, ACLDrop},
+		}, ACLRefuse, ACLDrop},
 		{"row on the last line of an included file", map[string]string{
 			"unbound.conf": "server:\ninclude: {dir}/b.conf\n",
 			"b.conf":       "access-control: 10.1.0.0/16 deny",
-		}, ACLDrop},
+		}, ACLRefuse, ACLDrop},
 		{"implicit-allow row on the last line", map[string]string{
 			"unbound.conf": "server:\n" + aclText("10.0.0.0/8 deny") + "access-control-view: 10.1.0.0/16 v1",
-		}, ACLForward},
+		}, ACLDrop, ACLForward},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -191,6 +249,7 @@ func TestACLUnterminatedLastLineOfAnyFileIsReadOnTheNextReload(t *testing.T) {
 				}
 			}
 			a := NewACL(filepath.Join(dir, "unbound.conf"), t.Logf)
+			checkLookup(t, a, "10.1.1.1", c.before)
 			a.Refresh()
 			checkLookup(t, a, "10.1.1.1", c.want)
 			checkLookup(t, a, "11.1.1.1", ACLRefuse)
@@ -214,12 +273,34 @@ func TestACLOverLongUnterminatedLastLineIsSkipped(t *testing.T) {
 
 // A last line that is neither a row nor an include, such as a comment, needs no second reload: the first load is good.
 func TestACLUnterminatedLastLineThatIsNoRowDoesNotHoldUpTheLoad(t *testing.T) {
-	var log capturedLog
-	a := NewACL(writeACLFile(t, aclText("10.0.0.0/8 deny")+"# end of the list"), log.logf)
-	checkLookup(t, a, "10.1.1.1", ACLDrop)
-	if strings.Contains(log.joined(), "no newline") || a.Refresh() {
-		t.Errorf("an unterminated comment must neither wait nor make the next tick reload; log:\n%s", log.joined())
+	for _, last := range []string{"# end of the list", "include.example.com", "access-controlled"} {
+		t.Run(last, func(t *testing.T) {
+			var log capturedLog
+			a := NewACL(writeACLFile(t, aclText("10.0.0.0/8 deny")+last), log.logf)
+			checkLookup(t, a, "10.1.1.1", ACLDrop)
+			if strings.Contains(log.joined(), "no newline") || a.Refresh() {
+				t.Errorf("an unterminated %q must neither wait nor make the next tick reload; log:\n%s", last, log.joined())
+			}
+		})
 	}
+}
+
+// Before the first good load, a load that waits on an unterminated last line serves the rows it did read: it does
+// not forward every client for that second.
+func TestACLFirstLoadServesTheRowsItReadWhileItsLastLineWaits(t *testing.T) {
+	var log capturedLog
+	a := NewACL(writeACLFile(t, aclText("11.0.0.0/8 deny")+"access-control: 10.1.0.0/16 deny"), log.logf)
+	checkLookup(t, a, "11.1.1.1", ACLDrop)
+	checkLookup(t, a, "10.1.1.1", ACLRefuse)
+	checkLookup(t, a, "12.1.1.1", ACLRefuse)
+	if !strings.Contains(log.joined(), "no newline") || strings.Contains(log.joined(), "forwarding every query") {
+		t.Errorf("the first load should name the waiting line and forward no one; log:\n%s", log.joined())
+	}
+	if !a.Refresh() {
+		t.Fatal("Refresh() after a load that waited: got changed=false, want true")
+	}
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+	checkLookup(t, a, "11.1.1.1", ACLDrop)
 }
 
 // Once an unterminated last row is read, a change to another file reloads at once, that row still in force: only

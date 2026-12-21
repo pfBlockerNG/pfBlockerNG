@@ -737,8 +737,9 @@ func TestACLOracleGluedImplicitRows(t *testing.T) {
 	}
 }
 
-// Rows Unbound reads and applies that the gateway used to skip: a prefix length with a leading zero or a plus sign, a
-// quoted word with no blank next to it, and a last row no newline ends (read on the gateway's second reload). The
+// Rows Unbound reads and applies that the gateway used to skip: a prefix length with a leading zero, a plus sign or
+// text after its digits, a quoted word with no blank next to it, a `#` inside a word, and a last row no newline ends
+// (read on the gateway's second reload). The
 // broad allow rows make a skipped row show: without it, the client is answered.
 func TestACLOracleRowsUnboundReadsAndTheGatewayMissed(t *testing.T) {
 	un := startOracleUnbound(t, oracleTree{raw: "access-control: 0.0.0.0/0 allow\n" +
@@ -749,13 +750,18 @@ func TestACLOracleRowsUnboundReadsAndTheGatewayMissed(t *testing.T) {
 		"access-control: \"192.168.20.0/24\"refuse\n" +
 		"access-control: 192.168.30.0/24'deny'\n" +
 		"access-control: '192.168.40.0/24'\"deny\"\n" +
+		"access-control: 13.0.0.0/8x deny\n" +
+		"access-control: \"14.0.0.0/ 8\" deny\n" +
+		"access-control: \"192.168.50.0/24#x\" deny\n" +
+		"access-control: 192.168.60.0/24 \"refuse\"#note\n" +
 		"access-control: 12.0.0.0/8 deny"})
 	a := NewACL(un.conf, t.Logf)
 	a.Refresh()
 	for _, c := range []struct{ client, unbound string }{
 		{"10.200.1.1", "refused"}, {"11.200.1.1", "dropped"}, {"fd00::1", "refused"},
 		{"192.168.20.5", "refused"}, {"192.168.30.5", "dropped"}, {"192.168.40.5", "dropped"},
-		{"12.1.1.1", "dropped"}, {"13.1.1.1", "answered"}, {"2001:db8::1", "answered"},
+		{"13.200.1.1", "dropped"}, {"14.200.1.1", "dropped"}, {"192.168.50.5", "dropped"}, {"192.168.60.5", "refused"},
+		{"12.1.1.1", "dropped"}, {"16.1.1.1", "answered"}, {"2001:db8::1", "answered"},
 	} {
 		client := mustAddr(t, c.client)
 		got, out := a.Lookup(client), un.probe(t, client)
