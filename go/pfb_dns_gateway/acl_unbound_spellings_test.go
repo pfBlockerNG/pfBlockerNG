@@ -307,3 +307,16 @@ func TestACLFailedLoadDropsTheRowsWaitingToServe(t *testing.T) {
 	settle(a)
 	checkLookup(t, a, "10.1.1.1", ACLForward)
 }
+
+// Before the first good load the gateway forwards every client: there are no rules to keep, so the first good load
+// serves at once.
+func TestACLFirstGoodLoadAfterAFailedStartServesAtOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "access_lists.conf")
+	a := NewACL(path, t.Logf)
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	if err := os.WriteFile(path, []byte(aclText("10.0.0.0/8 deny")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+}
