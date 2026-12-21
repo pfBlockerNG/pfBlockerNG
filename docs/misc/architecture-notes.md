@@ -2030,15 +2030,15 @@ addressless workbook (issue #2682).
 **The parse has a verdict of its own, whatever the flag says** (issue #5126): a feed with content lines of which none is
 an entry fails at `parse` with `no_usable_entry` (`feedparse.Reading`). It is judged on what the group's list script
 leaves, so a script may turn a web page into a list. Comments, blank lines and a script that returns nothing are no
-content, and an entry that Suppression, DNSBL IP or the other address family leaves out still counts as read. Like any
-failed parse it publishes nothing of the run: the last list and download stay, so the next check of the source, or a
-forced download, takes a repaired list. A manual Update without force checks no source, and a Blacklist category waits
-for its provider's next archive. A header line that opens the feed, a line without a letter or digit (`[]`), an XML list
-without elements and an address that stands for nothing (`0.0.0.0`) are no failure; any other form of an empty list,
-such as `{"prefixes": []}` or a lone metadata line, is one, and needs a list script. An error of bare words between
-commas, such as `error,forbidden`, reads as a header and is no failure when it is all the feed holds. One entry is
-enough to pass, so a page that holds a bare address or domain is still taken as a list, and an Adblock rule is one
-whether or not pfB-DNS can use it.
+content, and an entry that Suppression or DNSBL IP leaves out still counts as read, as does an address of the other
+family where a line opens with it. Like any failed parse it publishes nothing of the run: the last list and download
+stay, so the next check of the source, or a forced download, takes a repaired list. A manual Update without force checks
+no source, and a Blacklist category waits for its provider's next archive. A header line that opens the feed, a line
+without a letter or digit (`[]`), an XML list without elements and an address that stands for nothing (`0.0.0.0`) are no
+failure; any other form of an empty list, such as `{"prefixes": []}` or a lone metadata line, is one, and needs a list
+script. An error of bare words between commas, such as `error,forbidden`, reads as a header and is no failure when it is
+all the feed holds. One entry is enough to pass, so a page that holds a bare address or domain is still taken as a list,
+and an Adblock rule is one whether or not pfB-DNS can use it.
 
 ## Change detection / content hashing (ADR-42)
 

@@ -230,14 +230,14 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	if u, ok := ipv4Unpad(line); ok {
 		line = u
 	}
-	number := !strings.ContainsAny(line, ".:") // a year or an HTTP status decodes as an address, and is none to go by
+	decoded := false // a year, an HTTP status or a version decodes as an address, and is none to go by
 	if ip, numeric, valid := ipv4NumericHost(line); numeric && (!valid || ip != line) {
 		if !valid {
 			p.fail(&out, line)
 			return out
 		}
 		out.Messages = append(out.Messages, "\n  IP literal decoded: [ "+line+" ] -> [ "+ip+" ]")
-		line = ip
+		line, decoded = ip, true
 	}
 
 	host := strBefore(line, "/")
@@ -245,7 +245,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 		if p.cfg.DNSBLIP {
 			p.collectFeedIP(host, line, &out)
 		}
-		out.Address, out.Unread = !number, number
+		out.Address, out.Unread = !decoded, decoded
 		return out
 	}
 
