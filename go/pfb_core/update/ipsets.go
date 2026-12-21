@@ -67,7 +67,7 @@ type IPInput struct {
 	// HoldGeoRecompute leaves the recompute for a returned country database (issue #5159) to a later Update: this one may not
 	// change what is blocked.
 	HoldGeoRecompute bool
-	// Refused are the aliases whose table the last apply that tried it could not load (issue #5214).
+	// Refused are the aliases that the last apply reported as failed (issue #5214).
 	Refused map[string]bool
 }
 
@@ -155,15 +155,15 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		if g.class != "deny" {
 			continue
 		}
-		// a table that did not load may stand in for no other one: its group is taken as an Alias Deny group, in the scope and in
-		// the digest, so that a refusal that begins or ends recomputes the lists
-		action := g.action
-		if alias, _ := apply.Alias("ip-set/" + g.group + "/" + g.family); in.Refused[alias] {
-			action = "Alias_Deny"
+		// a table that did not load stands in for no other one, while its own set yields as before; the digest says so too, so that a
+		// refusal that begins or ends recomputes the lists
+		scope, action := scopeOf(g.action, i), g.action
+		if alias, _ := apply.Alias("ip-set/" + g.group + "/" + g.family); in.Refused[alias] && scope.Group == "" {
+			scope.Group, action = strconv.Itoa(i), action+" refused"
 		}
 		for _, l := range g.lists {
 			cfg.Feeds = append(cfg.Feeds, ipset.PipelineFeed{Name: l.name, Alias: strconv.Itoa(i), Text: l.text, Prepared: l.geo,
-				NoSuppress: l.geo || l.custom, Scope: scopeOf(action, i)})
+				NoSuppress: l.geo || l.custom, Scope: scope})
 			order = append(order, l.name)
 			// a change the caller did not name (an Update that failed before its state was saved) is found here, and so is a
 			// member whose processing flags changed with its list unchanged (a feed that became a custom list, or whose group's
