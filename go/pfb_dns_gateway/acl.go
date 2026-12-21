@@ -53,7 +53,7 @@ type aclSnapshot struct {
 	broken bool // no good load yet: Lookup forwards every client
 
 	tails map[string]string // per file, the last line no newline ended
-	retry bool              // the load waited on such a line: the next Refresh reloads, changed or not
+	retry bool              // the load left out such a line: the next Refresh reloads, changed or not
 }
 
 // ACL mirrors the client part of Unbound's access-control list: the rows of its config file and of every file the
@@ -132,8 +132,9 @@ func (r *aclRules) lookup(client netip.Addr) ACLAction {
 
 // load never fails. On trouble it logs and returns a snapshot tied to the files it saw, so an unchanged
 // failure is not retried (and logged) every tick. After a good load those rules stay; only a failure
-// before the first good load forwards every query. A load that left out an unterminated last line fails too, and
-// is retried on the next tick, which reads that line if it is unchanged.
+// before the first good load forwards every query. A load that left out an unterminated last line is retried on the
+// next tick, which reads that line if it is unchanged; until then the last good rules stay, or, before the first good
+// load, the rows it did read.
 func (a *ACL) load() *aclSnapshot {
 	prev := a.snap.Load()
 	var seen map[string]string
@@ -145,6 +146,12 @@ func (a *ACL) load() *aclSnapshot {
 	retry := err == nil && len(w.waiting) > 0
 	if retry {
 		err = fmt.Errorf("%s: no newline ends the last line; it is read on the next reload if unchanged", strings.Join(w.waiting, ", "))
+	}
+	if retry && (prev == nil || prev.broken) {
+		w.allowImplicit()
+		rules := newACLRules(w.rows)
+		a.logf("acl: %v; loaded %d entries from %d files starting at %s until then", err, rules.entries, w.opened, a.path)
+		return &aclSnapshot{deps: w.deps, rules: rules, tails: w.tails, retry: true}
 	}
 	if err != nil {
 		if prev != nil && !prev.broken {
@@ -188,30 +195,31 @@ func newACLRules(rows map[netip.Prefix]ACLAction) aclRules {
 	return rules
 }
 
-// aclWords splits a row after its comment as Unbound's lexer does: a word ends at a space, tab, CR or quote, and a quoted
-// word, kept with its quotes, ends at its closing quote (`"10.0.0.0/8"deny` is two words). ok is false on an unterminated
-// quote, which Unbound refuses. Only the part before the comment must be UTF-8; the comment is Unbound's to skip.
+// aclWords splits a row as Unbound's lexer does: a word ends at a space, tab, CR or quote; a quoted word, kept with its
+// quotes, ends at its closing quote (`"10.0.0.0/8"deny` is two words); a comment starts only where a word would, so a `#`
+// inside a word is part of it. ok is false on an unterminated quote, which Unbound refuses, or on non-UTF-8 before the
+// comment; the comment is Unbound's to skip.
 func aclWords(line string) (words []string, ok bool) {
-	line, _, _ = strings.Cut(line, "#")
-	if !utf8.ValidString(line) {
-		return nil, false
-	}
-	for line != "" {
-		n := strings.IndexAny(line, " \t\r\"'")
+	rest := line
+	for rest != "" && rest[0] != '#' {
+		n := strings.IndexAny(rest, " \t\r\"'")
 		switch {
 		case n < 0:
-			n = len(line)
-		case n == 0 && (line[0] == '"' || line[0] == '\''):
-			end := strings.IndexByte(line[1:], line[0])
+			n = len(rest)
+		case n == 0 && (rest[0] == '"' || rest[0] == '\''):
+			end := strings.IndexByte(rest[1:], rest[0])
 			if end < 0 {
 				return nil, false
 			}
 			n = end + 2
 		case n == 0:
-			line = line[1:]
+			rest = rest[1:]
 			continue
 		}
-		words, line = append(words, line[:n]), line[n:]
+		words, rest = append(words, rest[:n]), rest[n:]
+	}
+	if !utf8.ValidString(line[:len(line)-len(rest)]) {
+		return nil, false
 	}
 	return words, true
 }
@@ -282,21 +290,45 @@ func parseImplicitRow(line string) (netip.Prefix, bool) {
 	return parseNetblock(unquote(netblock))
 }
 
-// parseNetblock masks host bits and turns a bare address into a host prefix; zones are rejected. Unbound reads the
-// length with atoi(3), so a leading `+` and leading zeros are read too (`/08` is /8); a zero length must be `0`.
+// parseNetblock masks host bits and turns a bare address into a host prefix; zones are rejected. The length is read as
+// Unbound's netblockstrtoaddr() reads it.
 func parseNetblock(s string) (netip.Prefix, bool) {
-	if addr, bits, found := strings.Cut(s, "/"); found {
-		if bits != "0" {
-			bits = strings.TrimLeft(strings.TrimPrefix(bits, "+"), "0")
+	if addr, length, found := strings.Cut(s, "/"); found {
+		a, err := netip.ParseAddr(addr)
+		if err != nil || a.Zone() != "" {
+			return netip.Prefix{}, false
 		}
-		p, err := netip.ParsePrefix(addr + "/" + bits)
-		return p.Masked(), err == nil
+		bits, ok := atoiLength(length, a.BitLen())
+		if !ok {
+			return netip.Prefix{}, false
+		}
+		return netip.PrefixFrom(a, bits).Masked(), true
 	}
 	a, err := netip.ParseAddr(s)
 	if err != nil || a.Zone() != "" {
 		return netip.Prefix{}, false
 	}
 	return netip.PrefixFrom(a, a.BitLen()), true
+}
+
+// atoiLength reads a prefix length with atoi(3)'s rules (leading blanks, one sign, digits up to the first non-digit:
+// `/08`, `/+8` and `/8x` are 8) and Unbound's checks after it: none over max, none negative, and zero written `0`.
+func atoiLength(s string, max int) (int, bool) {
+	digits := strings.TrimLeft(s, " \t\n\v\f\r")
+	negative := strings.HasPrefix(digits, "-")
+	if negative || strings.HasPrefix(digits, "+") {
+		digits = digits[1:]
+	}
+	n := 0
+	for i := 0; i < len(digits) && digits[i] >= '0' && digits[i] <= '9'; i++ {
+		if n = n*10 + int(digits[i]-'0'); n > max {
+			return 0, false
+		}
+	}
+	if (negative && n > 0) || (n == 0 && s != "0") {
+		return 0, false
+	}
+	return n, true
 }
 
 // sameFile reports whether b is still the file (inode, mtime, size, mode) a was.
