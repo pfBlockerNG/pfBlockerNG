@@ -306,3 +306,14 @@ authoritative correction.**
    (`xn--bank-3ge`) are legit, while the same labels with a letter of that script are flagged. Release 4.0 keeps the
    rule. The fix is deferred to devel, where Go's `unicode.Scripts` gives the Script property without a shipped table
    (#5325).
+
+2. **(2026-12-21, #5307 / #5310) A name takes the strongest action of its labels, not always the action of its most
+   severe label.** §2 and the Phase-2/Phase-5 results let the most severe label decide the whole name. That holds in
+   three of the four settings of the two sub-toggles. With the **homoglyph sub-toggle OFF** (alert only) and
+   **escalate-suspicious ON**, a name with a Latin+Cyrillic/Greek label and a suspicious or flagged label resolved with
+   an alert, although the second label alone blocks it, as the escalate-suspicious help text promises. In that setting
+   the suspicious or flagged label now decides: the name is blocked, credited to `Homoglyph_Suspect` /
+   `DNSBL_Homoglyph_Suspect`, and the log names that label (the most severe such label, the first on a tie). On
+   release 4.0 (#5310), `classify_idn` is unchanged and `idn_confusable_action` in `pfb_unbound.py` returns the verdict
+   narrowed to that label. The other three settings, All-IDN and Off are unchanged. The Go decider on devel still lets
+   the most severe label decide; the port is tracked in #5320.
