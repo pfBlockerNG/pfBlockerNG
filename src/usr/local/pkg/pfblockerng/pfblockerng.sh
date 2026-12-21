@@ -152,8 +152,8 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# now applied at query time).
 	masterfile=/var/db/pfblockerng/masterfile
 	mastercat=/var/db/pfblockerng/mastercat
-	# The deny files of Deny Custom Lists, one per line (written by each update): pMAX/dMAX
-	# never fold their rows into a /24, which Suppression may carve.
+	# The Deny Custom Lists, one name per line (written by each update): pMAX/dMAX keep their
+	# rows out of a /24 that feeds also hold, as Suppression may carve it.
 	pfbcustomlists=/var/db/pfblockerng/pfb_recompute_custom.lists
 	# issue #1084: pristine post-preprocessing feed snapshots (recompute memberlist inputs).
 	pfbsnap=/var/db/pfblockerng/snapshot/
@@ -2166,6 +2166,16 @@ EOF
 }
 
 
+# The deny files on stdin that are Deny Custom Lists (${pfbcustomlists}) when $1 is 1,
+# the others when $1 is 0.
+pfb_pmax_custom_split() {
+	awk -v customfile="${pfbcustomlists}" -v want="${1}" '
+		BEGIN { while ((getline line < customfile) > 0) own[line] = 1 }
+		{ h = $0; sub(/.*\//, "", h); sub(/\..*/, "", h) }
+		((h in own) ? 1 : 0) == want'
+}
+
+
 # Reputation function 'pMax'. (No Country code exclusions)
 reputation_pmax(){
 	echo; echo; echo '===[ Reputation - pMax ]======================================'
@@ -2226,12 +2236,19 @@ reputation_pmax(){
 				return
 			fi
 			# Suppression never carves a Custom List: while a feed holds rows of this /24,
-			# the /24 goes to the feed and the Custom List rows stay where they are.
-			pmaxfeeds="$(printf '%s\n' "${list}" | awk -v customfile="${pfbcustomlists}" '
-				BEGIN { while ((getline line < customfile) > 0) own[line] = 1 }
-				{ h = $0; sub(/.*\//, "", h); sub(/\..*/, "", h) }
-				!(h in own)')"
-			[ -n "${pmaxfeeds}" ] && list="${pmaxfeeds}"
+			# the /24 goes to the feed and the Custom List rows stay where they are (with
+			# De-Duplication on, a Custom List row that is the /24 itself is the only copy).
+			pmaxfeeds="$(printf '%s\n' "${list}" | pfb_pmax_custom_split 0)"
+			if [ -n "${pmaxfeeds}" ]; then
+				if [ "${dedup}" = 'on' ]; then
+					while IFS= read -r blfile; do
+						[ -n "${blfile}" ] && grep -qxF "${ip}.0/24" "${blfile}" && runonce=1
+					done <<EOF
+$(printf '%s\n' "${list}" | pfb_pmax_custom_split 1)
+EOF
+				fi
+				list="${pmaxfeeds}"
+			fi
 
 			# Iterate the matched blocklist files via a here-doc (no IFS re-split)
 			# so the inner body's ${runonce}/file accumulation stays in THIS shell.

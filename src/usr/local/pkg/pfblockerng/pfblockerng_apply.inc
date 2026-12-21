@@ -4700,7 +4700,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// change. Consumed by pfb_ip_suppress_body_active() / pfb_ip_closing_pass_active().
 	$pfb_recompute_ran_v4 = FALSE;
 	$pfb_recompute_ran_v6 = FALSE;
-	// pfblockerng.sh reads it as ${pfbcustomlists}: Suppression never carves a Custom List, so no /24 is folded into one.
+	// pfblockerng.sh reads it as ${pfbcustomlists}: Suppression never carves a Custom List, so a /24 that feeds also
+	// hold is not folded into one.
 	pfb_ip_recompute_memberlist_write("{$pfb['dbdir']}/pfb_recompute_custom.lists", $pfb['custom_deny']);
 
 	foreach (array('v4', 'v6') as $pfb_rec_family) {
@@ -4735,7 +4736,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// above; run the legacy pMax exec over the emitted deny files -- today's pMax
 	// semantics, unmodified (issue #1084).
 	if ($pfb_rec_matrix['legacy_pmax_followup']) {
-		exec("{$pfb['script']} pmax x {$pfb['pmax']} {$elog}");
+		exec("{$pfb['script']} pmax x {$pfb['pmax']} " . ($pfb['dup'] === PfbToggle::On ? 'on' : 'off') . " {$elog}");
 	}
 
 	#################################################
