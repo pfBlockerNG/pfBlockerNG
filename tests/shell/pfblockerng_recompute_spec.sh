@@ -1418,6 +1418,87 @@ Describe 'pfb_recompute() continent/Uber alias exclusion from reputation (issue 
 	End
 End
 
+Describe 'pfb_recompute() keeps Custom List rows in their own list when pMAX or dMAX collapses their /24'
+	# Suppression carves feed lists only, never a group's Custom List (<group>_custom_v4).
+	# A collapsed /24 must therefore land in a feed list, and the Custom List keeps its
+	# own rows: folded into a feed's /24 they would be carved away, and a /24 left in
+	# the Custom List would never be carved.
+	# shellcheck disable=SC2034  # consumed by the sourced pfb_recompute()
+	setup() {
+		work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/reccustom.XXXXXX")"
+		snap="${work}/snap"; pfbdeny="${work}/deny/"; pfbmatch="${work}/match/"; pfbsnap="${work}/stamp/"
+		pfbmatchgen="${work}/match/generated/"
+		mkdir -p "$snap" "$pfbdeny" "$pfbmatch" "$pfbmatchgen" "$pfbsnap"
+		tmpdir="${work}/tmp"; mkdir -p "$tmpdir"
+		masterfile="${work}/master"; mastercat="${work}/mastercat"
+		errorlog="${work}/err.log"
+		ip_placeholder3='240.0.0'
+		pathgrepcidr="${work}/grepcidr"; make_grepcidr_stub "$pathgrepcidr"
+		pathgeoip="${work}/mmdblookup"; pathgeoipdat="${work}/geo.mmdb"; touch "$pathgeoipdat"
+		make_geoip_stub "$pathgeoip" 'Could not find an entry for this IP address'
+		memberlist="${work}/members"
+		countsfile="${work}/counts"
+		printf '192.0.2.10\n192.0.2.11\n192.0.2.12\n' > "${snap}/Feed_v4.orig"
+		printf '192.0.2.9\n' > "${snap}/Own_custom_v4.orig"
+	}
+	cleanup() { rm -rf "$work"; }
+	BeforeAll 'pfb_source'
+	Before 'setup'
+	After 'cleanup'
+
+	It "pMAX: a later group's Custom List keeps its row, and the feed holds the /24"
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 2
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+		The contents of file "$masterfile" should include 'Own_custom_v4 192.0.2.9'
+		The contents of file "$masterfile" should include 'Feed_v4 192.0.2.0/24'
+		The contents of file "$countsfile" should include 'Own_custom_v4 1'
+	End
+
+	It "pMAX: an earlier group's Custom List keeps its row, and the highest-priority feed holds the /24"
+		printf '192.0.2.20\n' > "${snap}/Later_v4.orig"
+		printf '%s\n%s\n%s\n' "${snap}/Own_custom_v4.orig" "${snap}/Feed_v4.orig" "${snap}/Later_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 2
+		The status should be success
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Later_v4.txt" should equal ''
+		The contents of file "$masterfile" should not include 'Own_custom_v4 192.0.2.0/24'
+	End
+
+	It "dMAX block: an earlier group's Custom List keeps its row, and the feed holds the /24"
+		printf '%s\n%s\n' "${snap}/Own_custom_v4.orig" "${snap}/Feed_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on dmax 2 US off block
+		The status should be success
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
+	End
+
+	It 'with De-Duplication off, a Custom List row in a feed /24 is kept as well'
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" off pmax 2
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+	End
+
+	It 'a /24 that only Custom Lists hold still collapses into the highest-priority one'
+		printf '192.0.2.1\n192.0.2.2\n' > "${snap}/Two_custom_v4.orig"
+		printf '%s\n%s\n' "${snap}/Own_custom_v4.orig" "${snap}/Two_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 2
+		The status should be success
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Two_custom_v4.txt" should equal ''
+	End
+End
+
 Describe 'pfb_recompute() finish-arm reputation reconcile (issue #1084 review: stale .new resurrection + GeoIP-outage destructive reconcile)'
 	# shellcheck disable=SC2034  # consumed by the sourced pfb_recompute()
 	setup() {
