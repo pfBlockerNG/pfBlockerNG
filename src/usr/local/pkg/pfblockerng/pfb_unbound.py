@@ -3667,14 +3667,15 @@ def _log_idn_alert(
     is alerted, not blocked: it must be surfaced so an operator can review it, without
     breaking resolution. The line mirrors ``get_details_dnsbl``'s CSV columns so the alerts
     page renders it identically -- with ``b_type`` "Homoglyph_Alert" marking it a non-block
-    alert, and ``b_eval`` carrying the dual form (``xn-- [decoded] script``).
+    alert, and ``b_eval`` carrying the dual form (``xn-- [decoded] script``) of a queried name.
 
     The row is always new (``+``) and ends a run of repeated blocks: the next block is ``+`` too,
     since the Alerts page would count a ``-`` row on this one.
 
     ``q_name`` is the name the client queried. A non-empty ``cname`` is the CNAME target of the
     reply that drew the alert: as on a CNAME block row, ``b_type`` then ends in ``_CNAME`` and
-    ``b_eval`` is the target.
+    ``b_eval`` is the target's plain name, since the Alerts page reads that column of a ``_CNAME``
+    row as the name its icons act on.
     """
     global _dnsbl_last_event
     feed, group, b_eval = idn_alert
@@ -8877,7 +8878,7 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                 # ADR-08: a Confusable-mode ALERT (suspicious/flagged, or malicious with
                 # block disabled) does NOT block -- the name resolves -- but the anomaly is
                 # surfaced once, here on the fresh evaluation, in the same dnsbl.log shape as
-                # a block (dual-form b_eval so it is actionable). A repeat query reuses the
+                # a block (b_eval: the dual form, or a CNAME target's name). A repeat query reuses the
                 # cached decision and is not re-logged (the name resolves normally).
                 # issue #1349: preserve block/alert exclusivity after cache retirement.
                 # The validator's own lookup has no client to blame (issue #4606).
