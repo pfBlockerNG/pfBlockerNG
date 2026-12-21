@@ -75,10 +75,13 @@ Describe 'reputation_pmax() keeps Custom List rows in their own list'
 		printf '192.0.2.10\n192.0.2.11\n192.0.2.12\n' > "${pfbdeny}Feed_v4.txt"
 		printf '192.0.2.0/24\n' > "${pfbdeny}Own_custom_v4.txt"
 		printf 'Feed_v4 192.0.2.10\nFeed_v4 192.0.2.11\nFeed_v4 192.0.2.12\nOwn_custom_v4 192.0.2.0/24\n' > "$masterfile"
+		# A fresh update has no list of added ranges yet, and this pass adds none.
+		rm -f "$addfile"
 
 		When call reputation_pmax
 		The status should be success
 		The stdout should include 'Reputation - pMax Stats'
+		The stderr should equal ''
 		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.0/24'
 		The contents of file "${pfbdeny}Feed_v4.txt" should equal '240.0.0.0'
 		The contents of file "$mastercat" should equal '192.0.2.0/24'
