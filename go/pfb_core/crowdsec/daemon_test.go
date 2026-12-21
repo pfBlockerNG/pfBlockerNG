@@ -317,7 +317,7 @@ func TestReconcileChangesNothingWhenTheTablesCannotBeRead(t *testing.T) {
 	}
 }
 
-// After every pull, failed or not, the tables are checked: with the LAPI down, a reload's kill is still repaired.
+// After every pull, failed or not, the tables are checked: with the LAPI down, a removed table is still repaired.
 func TestEveryPullReconcilesEvenWhenItFails(t *testing.T) {
 	h := synced(t, lapiReply{http.StatusBadGateway, `down`})
 	h.pf.killTable("crowdsec_v4")

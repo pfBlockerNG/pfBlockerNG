@@ -878,5 +878,5 @@ emptied hold the full set again by the bouncer's next pull.
   across a filter reload; only CE 2.8 removed them. Devel supports CE 2.9 and Plus 26.07 and later.
 - **No check on a reload.** `FilterReloaded` no longer reaches the bouncer, which no longer logs `filter reloaded: checking the
   tables`. The rule hook still sends it on every reload: the Outpost reads pf's rules again on it (#4723), and pfB-DNS reads the
-  platform document again. Should a reload remove a table, the reconcile after the next pull that ends, successful or not,
-  re-creates and refills it.
+  platform document again. Should a reload remove a table, the reconcile after a later pull, successful or not, re-creates
+  and refills it once a pull has succeeded in this run (D1).

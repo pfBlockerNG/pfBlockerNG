@@ -193,7 +193,7 @@ func (d *daemon) killStates(ctx context.Context, fresh []netip.Addr) {
 }
 
 // reconcile re-creates a missing table and replaces a table whose count differs from the in-memory set, or whose
-// last add or delete failed. It runs after every pull: a table that something removed comes back within a tick.
+// last add or delete failed. It runs after every pull once one succeeded: a table that something removed comes back after the next pull.
 func (d *daemon) reconcile(ctx context.Context) {
 	if d.lastPull.IsZero() { // no pull has succeeded: no set to hold the tables to, so they keep what they hold (#4303)
 		return

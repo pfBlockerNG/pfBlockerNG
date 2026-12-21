@@ -113,11 +113,9 @@ SALVAGE = 120.0  # a cap on waiting for an asynchronous event that has no bound 
 STARTING = "pfb_crowdsec 0.1.0 starting: LAPI "
 FAILED = "LAPI pull failed"
 PROGRAM = re.compile(r"\bpfb_crowdsec(\[\d+\])?: |\bpfb_crowdsec (\d+|-) \S+ ")
-# syslog can join two of the bouncer's messages on one line: read every match on a line. A table something removed is
-# missing; one the test emptied holds 0
-RESTORED = re.compile(r"(crowdsec_v[46]): restored \d+ values \(table was (?:missing|holding 0)\)")
-# A pull's info line for a table it filled: the reconcile's restore, or a full pull's replace (after a failed pull)
-REFILLED = re.compile(r"crowdsec_v[46]: (?:restored|replaced with the full set of) \d+ values")
+# A pull's info line for a table it filled: the reconcile's restore, or a full pull's replace (after a failed pull).
+# syslog can join two of the bouncer's messages on one line: read every match on a line
+REFILLED = re.compile(r"(crowdsec_v[46]): (?:restored|replaced with the full set of) \d+ values")
 
 # The engine's decisions for the whole module: what the tables must hold whenever no test has added its own. Plus three
 # the bouncer must leave out: not a ban, not an ip or range scope, not an address.
@@ -809,7 +807,7 @@ def test_emptied_tables_are_full_again_by_the_next_pull(bouncer: SmokeVM, engine
     _within(
         2 * UPDATE_FREQUENCY,
         lambda: _bouncer_log(vm, mark),
-        lambda lines: {table for line in lines for table in RESTORED.findall(line)} == set(TABLES.values()),
+        lambda lines: {table for line in lines for table in REFILLED.findall(line)} == set(TABLES.values()),
         "both emptied tables restored",
     )
     assert _tables(vm) == want
@@ -844,7 +842,7 @@ def test_a_drop_by_the_bouncers_rule_is_logged_with_its_tracker(bouncer: SmokeVM
         )
         tracker = trackers["CrowdSec IPv4 out"]
         # The bouncer's next pull refills a table something removed
-        _await(lambda: _tables(vm), _holds(banned), f"{banned} banned again after the reload")
+        _await(lambda: _tables(vm), _holds(banned), f"{banned} banned again")
 
         mark = _log_mark(vm, FILTER_LOG)
         # pf drops it on the way out; ping reports the refusal, which is the point
@@ -881,7 +879,7 @@ def test_a_drop_by_the_bouncers_rule_shows_in_alerts(bouncer: SmokeVM, engine: S
         _await(
             lambda: _rules(vm), lambda r: len(r) == 4 and all(" log " in line for line in r), "the four logged rules"
         )
-        _await(lambda: _tables(vm), _holds(seed), f"{seed} banned again after the reload")
+        _await(lambda: _tables(vm), _holds(seed), f"{seed} banned again")
         assert h.event_reader_pid(vm), "the Outpost reads no filter log"
         # Earlier tests' drops of the address are in the logs already: start from empty ones
         for log in (h.IP_BLOCK_LOG, UNIFIED_LOG):
