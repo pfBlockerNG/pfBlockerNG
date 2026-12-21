@@ -1678,14 +1678,9 @@ function pfb_archive_declared_bytes(string $file): ?int {
 	return $total;
 }
 
-// Why an archive feed whose files tar joined into $staged must be refused, or NULL when
-// nothing is wrong. The finishing step decodes the whole joined file as UTF-16 or UTF-32
-// when it starts with a byte-order mark; with more than one file in the archive, the files
-// after the first are not in that encoding and decoding them loses their entries. So a
-// mark at the head of a joined body of two or more regular files is refused, and the list
-// in service is kept. A single file, or a body with no mark, is unchanged. A failed
-// extraction is left to its exit code; a listing that fails while a mark is present is
-// refused, since the number of files is then unknown.
+// The refusal detail ("<n> files, <encoding>") when $staged, joined from $archive, starts with a
+// byte-order mark and the archive lists two or more regular files; else NULL. A failed extraction
+// is left to its exit code; a failed listing with a mark present is refused (file count unknown).
 function pfb_archive_joined_mark_refusal(string $archive, string $staged, int $retval): ?string {
 	global $pfb;
 
@@ -1698,7 +1693,7 @@ function pfb_archive_joined_mark_refusal(string $archive, string $staged, int $r
 		return NULL;
 	}
 	$output = array();
-	$cmd = escapeshellarg($pfb['tar'] ?? '/usr/bin/tar') . ' -tvf ' . escapeshellarg($archive) . ' --numeric-owner 2>/dev/null';
+	$cmd = escapeshellarg($pfb['tar'] ?? '/usr/bin/tar') . ' -tvf ' . escapeshellarg($archive) . ' 2>/dev/null';
 	if (pfb_archive_exec($cmd, 'member listing', $output) !== 0) {
 		return "file count unknown, {$encoding}";
 	}
