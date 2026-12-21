@@ -99,6 +99,10 @@ type ipState struct {
 	Snap   map[string]string `json:"snap"`
 	Deny   map[string]string `json:"deny"`
 	Master []string          `json:"master"`
+
+	MatchRep     map[string]string `json:"matchRep,omitempty"`
+	MatchRepDRep bool              `json:"matchRepDRep,omitempty"`
+	MatchExempt  string            `json:"matchExempt,omitempty"`
 }
 
 var classes = []string{"deny", "permit", "match", "native"}
@@ -157,17 +161,24 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	// the one after a loss build every member. Today's pass waits for a feed change or a Force Reload after a policy change.
 	settings := cfg.Settings
 	settings.Geo = nil
-	// "dnsblip-last" names pMax's ownership order: a state saved under the order before issue #4564 is recomputed
-	policyDigest := digestOf(fmt.Sprintf("dnsblip-last %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
+	// "dnsblip-last" names pMax's ownership order: a state saved under the order before issue #4564 is recomputed, and so is
+	// one saved before it held the Match lists ("match-lists", issue #5158)
+	policyDigest := digestOf(fmt.Sprintf("dnsblip-last match-lists %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
 	if !slices.Equal(order, st.Order) || policyDigest != st.Policy {
 		changed = order
 	}
-	p := ipset.ResumePipeline(cfg, ipset.State{Snap: st.Snap, Deny: st.Deny, Master: st.Master})
+	p := ipset.ResumePipeline(cfg, ipset.State{Snap: st.Snap, Deny: st.Deny, Master: st.Master, MatchRep: st.MatchRep, MatchRepDRep: st.MatchRepDRep, MatchExempt: st.MatchExempt})
 	pass := p.Pass(changed, nil)
 	out.Closing = pass.Closing
 	next := p.State()
+	matches := matchLists(next.MatchRep, next.MatchExempt)
 	if !in.DNSBLIPOnly {
-		if err := s.saveState(ipState{Order: order, Inputs: inputs, Policy: policyDigest, Snap: next.Snap, Deny: next.Deny, Master: next.Master}); err != nil {
+		// before the state forgets them; the new ones are written after it names them: no failure leaves a file it does not know
+		if err := s.removeMatchLists(matchLists(st.MatchRep, st.MatchExempt), matches); err != nil {
+			return out, err
+		}
+		if err := s.saveState(ipState{Order: order, Inputs: inputs, Policy: policyDigest, Snap: next.Snap, Deny: next.Deny, Master: next.Master,
+			MatchRep: next.MatchRep, MatchRepDRep: next.MatchRepDRep, MatchExempt: next.MatchExempt}); err != nil {
 			return out, err
 		}
 	}
@@ -207,6 +218,9 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	}
 	if !in.DNSBLIPOnly {
 		if err := s.pruneOriginals(final, in.DNSBLIP != nil); err != nil {
+			return out, err
+		}
+		if err := s.writeMatchLists(matches); err != nil {
 			return out, err
 		}
 	}
@@ -454,6 +468,44 @@ func (s IPSets) prune(final map[string]map[string]string, dnsblip, only bool) er
 			if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// matchLists is the Match lists of Reputation by file name, which an Alias Match group may have as its source (issue #5158). The
+// Reputation page names the excluded countries' file.
+func matchLists(rep map[string]string, exempt string) map[string]string {
+	lists := map[string]string{}
+	if exempt != "" {
+		lists["pfB_Match_Exempt_v4.txt"] = exempt
+	}
+	for feed, text := range rep {
+		lists["pfB_Match_Rep_"+feed+".txt"] = text
+	}
+	return lists
+}
+
+// removeMatchLists removes each Match list of prev, the lists the last Update wrote, that next does not hold. A file no Update of
+// Core wrote, as ET IQRisk's Match list or one moved there from an earlier version, is left alone.
+func (s IPSets) removeMatchLists(prev, next map[string]string) error {
+	dir := filepath.Join(s.Folders["match"], "generated")
+	for name := range prev {
+		if _, ok := next[name]; ok {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s IPSets) writeMatchLists(lists map[string]string) error {
+	dir := filepath.Join(s.Folders["match"], "generated")
+	for name, text := range lists {
+		if err := writeList(filepath.Join(dir, name), text); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -1170,6 +1170,24 @@ addresses, gateway), so a group whose rule they narrow still stands in for anoth
 feed, a feed's Reputation, dMax, pMax) takes only the rows inside that /24: hosts and prefixes of 24 bits or more. A wider network
 that starts there stays in its list. It still counts as one row towards the limit.
 
+**Match lists (issue #5158).** With ccwhite or ccblack Action set to Match, an Update writes the /24s concerned, each with the
+rows inside it behind a `!`, to `match/generated/` in Core's database folder, for an Alias Match group to take as its source. A
+wider network that starts in the /24 is not among them (issue #5128):
+
+- `pfB_Match_Exempt_v4.txt`, the file the Reputation page names: the excluded countries' /24s, with dMax and ccwhite Match.
+- `pfB_Match_Rep_<feed>_v4.txt`: a feed's /24s of the other countries, with dMax and ccblack Match. With Max and no dMax it holds
+  the feed's /24s of the excluded countries instead, with ccwhite Match.
+
+They are part of the pipeline's state, so a deleted one comes back with the next IP Update. A list goes when its setting, its
+feed or its last /24 does, and the excluded countries' list goes with the last Deny feed. While the country database is missing
+the last lists stay, unless the settings no longer ask for them: a feed's list also goes when the settings switch between dMax
+with ccblack Match and Max with ccwhite Match, as it would be read in the other meaning. A dnsbl Update and one that fails
+before it removes or writes them leave them alone. An Update downloads its feeds before it writes the lists, so the group gets new
+content with the first Update after that one in which it is due. While there is no list the group's download fails, and the group
+keeps its last one; such a failure counts toward the daily retry cap, which can put off the next download to another day. A
+group's parse skips the `!` rows: its set holds the whole /24. An Update removes only the lists the last one wrote: any other file
+of the folder, as ET IQRisk's `pfB_Match_ET_v4.txt` or one moved there by the upgrade from 4.0, stays.
+
 ---
 
 ## Web UI test tiers (ADR-14) — `tests/smoke/ui/`

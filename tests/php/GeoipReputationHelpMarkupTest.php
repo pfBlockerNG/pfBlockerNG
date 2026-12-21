@@ -16,6 +16,7 @@ final class GeoipReputationHelpMarkupTest extends TestCase
 	/** The examples that are one long unbreakable token. */
 	private const LONG_TOKENS = [
 		'/var/db/pfblockerng/core/match/generated/pfB_Match_Exempt_v4.txt',
+		'/var/db/pfblockerng/core/match/generated/pfB_Match_Rep_&lt;Header&gt;_v4.txt',
 		'https://rules.emergingthreatspro.com/XXXXXXXXXXXXXXXX/reputation/iprepdata.txt.gz',
 		'/var/db/pfblockerng/core/match/generated/pfB_Match_ET_v4.txt',
 		'/var/db/pfblockerng/core/ET',
