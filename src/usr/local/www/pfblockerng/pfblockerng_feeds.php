@@ -65,16 +65,6 @@ if (is_array($pfb['feeds_list']) && isset($pfb['feeds_list'][$gtype]) && is_arra
 	}
 }
 
-// Collect all 'selected' Alternative URL selections.
-$feed_alt_selected = array();
-if (is_array($fconfig)) {
-	foreach ($fconfig as $key => $line) {
-		if (str_starts_with($key, 'feed_alt_')) {
-			$feed_alt_selected[] = str_replace('alt_', '', $line);
-		}
-	}
-}
-
 // $input_errors is read unconditionally in the render section below, so it must be
 // defined on every request path. Initialise it once.
 $input_errors = array();
@@ -154,11 +144,24 @@ if ($_POST) {
 
 		if ($config_mod) {
 			if (!$input_errors) {
-				write_config('[pfBlockerNG] save Feed settings');
-				pfb_mark_pending_changes();	// applies on the next Update, not on save
-				header("Location: /pfblockerng/pfblockerng_feeds.php?type={$gtype}");
-				exit;
+				if (!pfb_dns_config_write_failed(write_config('[pfBlockerNG] save Feed settings'))) {
+					pfb_mark_pending_changes();	// applies on the next Update, not on save
+					header("Location: /pfblockerng/pfblockerng_feeds.php?type={$gtype}");
+					exit;
+				}
+				$input_errors[] = 'Feeds: the configuration could not be written, so these settings were not saved. Save again in a moment.';
+				$pconfig = array_replace($pconfig, array_intersect_key($fconfig, $pconfig));	// the form as it was posted
 			}
+		}
+	}
+}
+
+// Collect all 'selected' Alternative URL selections: the posted ones after a refused save.
+$feed_alt_selected = array();
+if (is_array($fconfig)) {
+	foreach ($fconfig as $key => $line) {
+		if (str_starts_with($key, 'feed_alt_')) {
+			$feed_alt_selected[] = str_replace('alt_', '', $line);
 		}
 	}
 }

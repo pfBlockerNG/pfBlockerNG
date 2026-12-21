@@ -65,13 +65,13 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		$source = (string) file_get_contents(self::ALERTS_PHP);
 		$start = strpos($source, "\t\t\$cname_list = array();");
 		$this->assertNotFalse($start, 'anchor: the CNAME lookup');
-		$end = strpos($source, "\t\t\t\$cl_changed = array();", $start);
-		$this->assertNotFalse($end, 'anchor: the Custom_List reconcile after the save');
-		$block = substr($source, $start, $end - $start);
+		$end = strpos($source, "\t\t// Issue #4706: the whitelist and the TLD Exclusion are settings", $start);
+		$this->assertNotFalse($end, 'anchor: after the save');
+		$block = str_replace(['header(', 'exit;'], ['strlen(', 'return [$savemsg, $dnsbl_changed];'], substr($source, $start, $end - $start));
 		$function = 'pfb_alerts_test_wl_guard_' . bin2hex(random_bytes(4));
 		eval("function {$function}(string \$domain, bool \$wildcard, array \$clists): array { global \$pfb, \$g; "
 			. '$dnsbl_exclude = FALSE; $descr = \'\'; $savemsg = \'\'; $dnsbl_changed = FALSE; '
-			. $block . ' } return [$savemsg, $dnsbl_changed]; }');
+			. $block . ' return [$savemsg, $dnsbl_changed]; }');
 
 		$GLOBALS['pfb'] = [
 			'extdns'    => '127.0.0.1',

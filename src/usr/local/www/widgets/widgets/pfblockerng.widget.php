@@ -136,8 +136,9 @@ if ($_POST) {
 		// foreign key: pfblockerngglobal/widget-* are dashboard widget keys, not in registry
 		config_del_path('installedpackages/pfblockerngglobal/widget-dnsblquery');
 
-		write_config('pfBlockerNG: Saved Widget customizations via Dashboard');
-		pfb_core_settings_changed(NULL, TRUE);	// Core decides the counter lane from these cadences; outside any lock, and a failure never undoes the save
+		if (!pfb_dns_config_write_failed(write_config('pfBlockerNG: Saved Widget customizations via Dashboard'))) {
+			pfb_core_settings_changed(NULL, TRUE);	// Core decides the counter lane from these cadences; outside any lock, and a failure never undoes the save
+		}
 		header("Location: /");
 		exit(0);
 	}

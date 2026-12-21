@@ -300,15 +300,6 @@ if (!$alert_summary) {
 		}
 	}
 
-	PfbConfig::write('ip/v4suppression', PfbConfig::read('ip/v4suppression') ?: '');
-
-	// ADR-53: v6 sibling -- same absent-key normalisation as v4suppression above.
-	PfbConfig::write('ip/v6suppression', PfbConfig::read('ip/v6suppression') ?: '');
-
-	PfbConfig::write('dnsbl/whitelist', PfbConfig::read('dnsbl/whitelist') ?: '');
-
-	PfbConfig::write('dnsbl/tld_wildcard_exclusion', PfbConfig::read('dnsbl/tld_wildcard_exclusion') ?: '');
-
 	// ADR-53: 'ipsuppression_v6' is the new v6suppression sibling of
 	// 'ipsuppression' (v4) -- same collection shape, keyed separately so the
 	// addsuppress handler below can dedup/rewrite each family's customlist
@@ -668,8 +659,8 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 
 		PfbConfig::writeSection('installedpackages/pfblockerngglobal', $pfb['aglobal']);
-		write_config('pfBlockerNG: Update ALERT tab settings.', FALSE);
-		header("Location: /pfblockerng/pfblockerng_alerts.php?view={$pageview}");
+		$not_saved = pfb_dns_config_write_failed(write_config('pfBlockerNG: Update ALERT tab settings.', FALSE));
+		header("Location: /pfblockerng/pfblockerng_alerts.php?view={$pageview}" . ($not_saved ? '&savemsg=' . urlencode(trim(PFB_ALERTS_NOT_SAVED)) : ''));
 		exit;
 	}
 
@@ -889,6 +880,7 @@ if (isset($_POST) && !empty($_POST)) {
 			$wl_variants[] = ".{$wl_base}";
 		}
 		$wl_removed = FALSE;
+		$history = array();	// what this changes: one write below stores it all, or nothing
 		foreach ($wl_variants as $variant) {
 			if (isset($clists['dnsblwhitelist']['data'][$variant])) {
 				unset($clists['dnsblwhitelist']['data'][$variant]);
@@ -908,14 +900,12 @@ if (isset($_POST) && !empty($_POST)) {
 			// issue #1872: this description is user-facing (Diagnostics > Config History),
 			// so it spells the field the way the UI does -- "Custom List", not the
 			// code-level "Custom_List".
-			write_config("pfBlockerNG: Removed [ {$wl_base} ] from DNSBL Whitelist (added to Custom List)", FALSE);
-
+			$history[] = "Removed [ {$wl_base} ] from DNSBL Whitelist (added to Custom List)";
 		}
 	
 		$savemsg = gettext(" Added domain [ {$domain} ] to the DNSBL Group [ $list ] customlist. You may need to flush your OS/Browser DNS Cache!");
 
 		// Save changes
-		$cl_added = FALSE;
 		if (!isset($clists['dnsbl'][$list]['data'][$domain])) {
 			$data = '';
 			if (isset($clists['dnsbl'][$list]) && is_array($clists['dnsbl'][$list]['data'])) {
@@ -932,8 +922,7 @@ if (isset($_POST) && !empty($_POST)) {
 			$clists['dnsbl'][$list]['base64'] = pfb_text_area_encode($data);
 			// foreign structure: pfblockerngdnsbl/config/{row}/custom is a dynamic per-row key, not in registry
 			config_set_path("installedpackages/pfblockerngdnsbl/config/{$clists['dnsbl'][$list]['base64_idx']}/custom", $clists['dnsbl'][$list]['base64']);
-			write_config("pfBlockerNG: Added [ {$domain} ] to DNSBL Group [ {$list} ] customlist", FALSE);
-			$cl_added = TRUE;
+			$history[] = "Added [ {$domain} ] to DNSBL Group [ {$list} ] customlist";
 		}
 		else {
 			$savemsg = gettext("Domain [ {$domain} ] already exists in DNSBL Group [ $list ] customlist");
@@ -945,7 +934,9 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 
 		// Issue #4706: the Custom_List and the whitelist are settings; as their pages' saves do, the next Update applies them.
-		if ($cl_added || $wl_removed) {
+		if ($history && pfb_dns_config_write_failed(write_config('pfBlockerNG: ' . implode('; ', $history), FALSE))) {
+			$savemsg = "Domain [ {$domain} ], DNSBL Group [ {$list} ] customlist:" . PFB_ALERTS_NOT_SAVED;
+		} elseif ($history) {
 			pfb_alerts_setting_saved('pfb_core_call');
 			$savemsg .= PFB_ALERTS_NEXT_UPDATE;
 		}
@@ -1037,6 +1028,7 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 
 		// Whitelist Domain/CNAME(s)
+		$history = array();	// what this changes: one write below stores it all, or nothing
 		if (!$dnsbl_exclude) {
 
 			// Each entry is compared with the stored whitelist on its own: the named domain and each CNAME target is
@@ -1148,8 +1140,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$data .= "{$whitelist}\r\n";
 				$clists['dnsblwhitelist']['base64'] = pfb_text_area_encode($data);
 				PfbConfig::write('dnsbl/whitelist', $clists['dnsblwhitelist']['base64']);
-				write_config('pfBlockerNG: Added [ ' . implode(' | ', $wl_added) . ' ] to DNSBL Whitelist', FALSE);
-				$dnsbl_changed = TRUE;
+				$history[] = 'Added [ ' . implode(' | ', $wl_added) . ' ] to DNSBL Whitelist';
 			}
 
 			// Issue #37: reconcile the two user stores. Whitelisting a domain is the
@@ -1185,8 +1176,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$clists['dnsbl'][$lname]['base64'] = pfb_text_area_encode($data);
 				// foreign structure: pfblockerngdnsbl/config/{row}/custom is a dynamic per-row key, not in registry
 				config_set_path("installedpackages/pfblockerngdnsbl/config/{$clists['dnsbl'][$lname]['base64_idx']}/custom", $clists['dnsbl'][$lname]['base64']);
-				write_config("pfBlockerNG: Removed [ {$domain} ] from DNSBL Group [ {$lname} ] customlist (whitelisted)", FALSE);
-				$dnsbl_changed = TRUE;
+				$history[] = "Removed [ {$domain} ] from DNSBL Group [ {$lname} ] customlist (whitelisted)";
 			}
 			if (!empty($cl_changed)) {
 				$savemsg .= gettext(' Also removed from DNSBL Group customlist(s): ') . implode(', ', array_keys($cl_changed)) . '.';
@@ -1267,8 +1257,13 @@ if (isset($_POST) && !empty($_POST)) {
 				$data .= "{$exclude_string}\r\n";
 				$clists['tld_wildcard_exclusion']['base64'] = pfb_text_area_encode($data);
 				PfbConfig::write('dnsbl/tld_wildcard_exclusion', $clists['tld_wildcard_exclusion']['base64']);
-				write_config("pfBlockerNG: Added [ {$domain} ] to DNSBL TLD Exclusion customlist.", FALSE);
-				$dnsbl_changed = TRUE;
+				$history[] = "Added [ {$domain} ] to DNSBL TLD Exclusion customlist.";
+			}
+		}
+		if ($history) {
+			$dnsbl_changed = !pfb_dns_config_write_failed(write_config('pfBlockerNG: ' . implode('; ', $history), FALSE));
+			if (!$dnsbl_changed) {
+				$savemsg = "Domain [ {$domain} ]:" . PFB_ALERTS_NOT_SAVED;
 			}
 		}
 
@@ -1473,8 +1468,9 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 
 		if ($pfb_found && !$config_flushed) {
-			write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
-			if ($dnsbl_py_changes) {
+			if (pfb_dns_config_write_failed(write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE))) {
+				$savemsg = "[ {$entry} ] was not deleted from the {$type} customlist." . PFB_ALERTS_NOT_SAVED;
+			} elseif ($dnsbl_py_changes) {
 				// Issue #4706: a DNSBL settings change, applied by the next Update as its page's save would be
 				pfb_alerts_setting_saved('pfb_core_call');
 				$savemsg .= PFB_ALERTS_NEXT_UPDATE;

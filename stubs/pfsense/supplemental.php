@@ -21,6 +21,9 @@
 /** Read and parse the pfSense configuration (config.lib.inc; pfSense CE 2.8+): TRUE when it parsed. */
 function config_read_file(bool $use_backup = false, bool $use_cache = true): bool {}
 
+/** Keep what this process sets in a configuration copy of its own until write_config() (pfSense 26.10 and later). */
+function config_provider_force_local(?bool $force_local = null) {}
+
 /** Return true if the current logged-in user may access $page, per their privilege match list (priv.inc). */
 function isAllowedPage($page) {}
 

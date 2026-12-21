@@ -89,12 +89,14 @@ $input_errors = array();
 // (issue #2525); this handler owns only the flush and the redirect.
 if ($_POST && isset($_POST['save'])) {
 	pfb_software_check_save($_POST);
-	write_config('[pfBlockerNG] save Software settings');
-	header('Location: /pfblockerng/pfblockerng_software.php');
-	exit;
+	if (!pfb_dns_config_write_failed(write_config('[pfBlockerNG] save Software settings'))) {
+		header('Location: /pfblockerng/pfblockerng_software.php');
+		exit;
+	}
+	$input_errors[] = 'Software: the configuration could not be written, so these settings were not saved. Save again in a moment.';
 }
 
-$pfb_sw_check	= pfb_software_check_enabled();
+$pfb_sw_check	= $input_errors ? !empty($_POST['pfb_software_check']) : pfb_software_check_enabled();	// a refused save shows the form as it was posted
 
 // "Check now" — a manual, explicit cache refresh from the pfBlockerNG repo, then redisplay. $force=true
 // bypasses the "Check for new versions" enable-gate so a one-off check always works. The outcome of

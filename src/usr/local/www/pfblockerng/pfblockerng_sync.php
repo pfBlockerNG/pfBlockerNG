@@ -132,9 +132,6 @@ if ($_POST) {
 						continue 2;
 				}
 				$pfb['sconfig']['row'][$k_field[1]][$k_field[0]] = $value;
-				// foreign structure: pfblockerngsync/config/0/row is a dynamic XMLRPC row blob, not in registry
-				config_set_path("installedpackages/pfblockerngsync/config/0/row/{$k_field[1]}/{$k_field[0]}", $pfb['sconfig']['row'][$k_field[1]][$k_field[0]]);
-
 			}
 		}
 
@@ -146,16 +143,12 @@ if ($_POST) {
 		foreach (array_keys($rowhelper_exist) as $r_idx) {
 			$enabled = ((($_POST["varsyncdestinenable-{$r_idx}"] ?? '') == 'on') ? 'on' : '');
 			$pfb['sconfig']['row'][$r_idx]['varsyncdestinenable'] = $enabled;
-			// foreign structure: pfblockerngsync/config/0/row is a dynamic XMLRPC row blob, not in registry
-			config_set_path("installedpackages/pfblockerngsync/config/0/row/{$r_idx}/varsyncdestinenable", $enabled);
 		}
 
 		// Remove all undefined rowhelpers
 		foreach ($pfb['sconfig']['row'] as $r_key => $row) {
 			if (!isset($rowhelper_exist[$r_key])) {
 				unset($pfb['sconfig']['row'][$r_key]);
-				// foreign structure: pfblockerngsync/config/0/row is a dynamic XMLRPC row blob, not in registry
-				config_del_path("installedpackages/pfblockerngsync/config/0/row/{$r_key}");
 			}
 		}
 
@@ -167,7 +160,12 @@ if ($_POST) {
 			unset($pfb['sconfig']['syncinterfaces']);
 
 			PfbConfig::writeSection('installedpackages/pfblockerngsync/config/0', $pfb['sconfig']);
-			write_config('[pfBlockerNG] save XMLRPC sync settings');
+			if (pfb_dns_config_write_failed(write_config('[pfBlockerNG] save XMLRPC sync settings'))) {
+				$input_errors[] = gettext('Sync: the configuration could not be written, so these settings were not saved. Save again in a moment.');
+				$pconfig = array_intersect_key($pfb['sconfig'], $pconfig);	// the form as it was posted
+			}
+		}
+		if (!$input_errors) {
 			// Saving the Sync page is the deliberate role flip: this node may send its policy again (#3452).
 			pfb_sync_receive_accepted_clear($pfb['outpostdir']);
 			header('Location: /pfblockerng/pfblockerng_sync.php');

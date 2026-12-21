@@ -1,0 +1,404 @@
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/ConfigXmlDiskTrait.php';
+require_once __DIR__ . '/PageStatementLoader.php';
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Issue #5148 -- on pfSense 26.10 config_set_path() and config_del_path() change the configuration every process reads, at once and
+ * with no write_config(), and config_read_file() does not take that back, unless the process asked for a copy of its own. So every
+ * process that writes asks for one first, and a page whose write is refused says so and acts on nothing.
+ */
+#[CoversFunction('pfb_config_own_copy')]
+#[CoversFunction('pfb_dns_config_lock')]
+#[CoversFunction('pfb_dns_config_write_failed')]
+final class RefusedSaveLiveConfigTest extends TestCase
+{
+	use ConfigXmlDiskTrait;
+
+	private const WWW = 'src/usr/local/www/pfblockerng';
+	private const SYNC = 'installedpackages/pfblockerngsync/config/0';
+
+	private string $dir = '';
+	private mixed $savedConfig;
+	private array $savedPfb;
+	private array $savedPost;
+
+	protected function setUp(): void
+	{
+		$this->savedConfig = $GLOBALS['config'] ?? NULL;
+		$this->savedPfb = $GLOBALS['pfb'];
+		$this->savedPost = $_POST;
+		$this->dir = sys_get_temp_dir() . '/pfb_refused_live_' . bin2hex(random_bytes(6));
+		$this->assertTrue(mkdir($this->dir, 0700));
+		$GLOBALS['config'] = [];
+		unset($GLOBALS['pfb_test_write_config_calls']);
+	}
+
+	protected function tearDown(): void
+	{
+		rmdir_recursive($this->dir);
+		$GLOBALS['config'] = $this->savedConfig;
+		$GLOBALS['pfb'] = $this->savedPfb;
+		$_POST = $this->savedPost;
+		foreach (['write_config_calls', 'write_config_hook', 'write_config_result', 'config_read_hook', 'config_read_calls', 'allowed_pages'] as $name) {
+			unset($GLOBALS["pfb_test_{$name}"]);
+		}
+	}
+
+	// ----- a copy of its own -----
+
+	/** @return array<string, array{string}> the reads of a process that writes, or that runs beside one */
+	public static function reads(): array
+	{
+		return ['pfb_global()' => ['global'], 'pfb_dns_config_lock()' => ['lock'], 'a refused write' => ['refused']];
+	}
+
+	/**
+	 * Given  another process on pfSense 26.10 stored one value and set a second it has not written yet
+	 * When   this process set a value it never wrote and reads the configuration again
+	 * Then   its own value is gone, it sees both of the other's, and the other's unwritten value is still live, so its write stores it
+	 */
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState(FALSE)]
+	#[DataProvider('reads')]
+	public function testOn2610AReadDropsThisProcesssSetAndNoOneElses(string $read): void
+	{
+		require_once __DIR__ . '/support/Pfsense2610Config.php';
+		config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '8.8.8.8');
+		config_set_path('installedpackages/pfblockerng/config/0/skipfeed', '0');
+		pfb_test_config_2610();
+		$GLOBALS['pfb_test_config_disk']['theirs'] = ['stored' => 'yes'];
+		$GLOBALS['pfb_test_config_live']['theirs'] = ['stored' => 'yes', 'unwritten' => 'yes'];
+		$again = match ($read) {
+			'global' => static function (): void {
+				$GLOBALS['g']['unbound_chroot_path'] ??= '/var/unbound';
+				pfb_global();
+			},
+			'lock' => static fn() => unlock(pfb_dns_config_lock()),
+			'refused' => static fn() => pfb_dns_config_write_failed(FALSE),
+		};
+
+		$again(); // asks for the own copy, or the model throws: only from here on is a set this process's alone
+		config_set_path('mine/unwritten', 'yes');
+		$again();
+
+		$this->assertNull(config_get_path('mine/unwritten'), 'before-state: it did read again');
+		$this->assertSame(['stored' => 'yes', 'unwritten' => 'yes'], config_get_path('theirs'));
+		$this->assertSame(['stored' => 'yes', 'unwritten' => 'yes'], $GLOBALS['pfb_test_config_live']['theirs']);
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState(FALSE)]
+	#[DataProvider('refusedWrites')]
+	public function testOn2610ARefusedSaveUnderTheConfigLockChangesNothing(mixed $answer): void
+	{
+		require_once __DIR__ . '/support/Pfsense2610Config.php';
+		$GLOBALS['config'] = $before = ['installedpackages' => ['pfblockerng' => ['config' => [['pfb_keep' => 'on']]]]];
+		pfb_test_config_2610($answer);
+		$lock = pfb_dns_config_lock();
+		$this->assertIsResource($lock);
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_keep', '');
+
+		$this->assertTrue(pfb_dns_config_write_failed(write_config('a refused save')));
+		unlock($lock);
+
+		$this->assertSame([$before, $before, $before], [$GLOBALS['config'], $GLOBALS['pfb_test_config_live'], $GLOBALS['pfb_test_config_disk']]);
+	}
+
+	/** On 26.10 a fresh read takes back what another process set and has not written yet: pfb_config_own_copy() picks the read. */
+	public function testThePackageNeverReadsConfigXmlAfreshOn2610(): void
+	{
+		$fresh = [];
+		foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__, 2) . '/src/usr/local', FilesystemIterator::SKIP_DOTS)) as $file) {
+			if (in_array($file->getExtension(), ['php', 'inc'], TRUE) && preg_match('/config_read_file\(\s*\w+\s*,\s*FALSE\s*\)/i', php_strip_whitespace($file->getPathname())) === 1) {
+				$fresh[] = $file->getFilename();
+			}
+		}
+		$this->assertSame([], $fresh);
+	}
+
+	/** A page that sets before it asked would be live on 26.10 at once: each file that writes asks first. */
+	public function testEveryPageThatWritesAsksForItsOwnCopyFirst(): void
+	{
+		foreach ($this->webSources() as $name => $source) {
+			$code = php_strip_whitespace($source);
+			if (preg_match('/\b(write_config\(|config_set_path\(|config_del_path\(|PfbConfig::write)/', $code, $set, PREG_OFFSET_CAPTURE) === 1) {
+				$asked = strpos($code, 'pfb_global();');
+				$this->assertNotFalse($asked, $name);
+				$this->assertLessThan($set[0][1], $asked, "{$name} sets before pfb_global()");
+			}
+		}
+	}
+
+	// ----- the pages -----
+
+	/** @return array<string, array{array<string, string>, mixed, string}> what is posted over a good save, write_config()'s refusal, the error */
+	public static function refusedSyncSaves(): array
+	{
+		return [
+			'a bad port'             => [['varsyncport-0' => 'eighty'], NULL, 'The Port is invalid.'],
+			'a bad username'         => [['varsyncusername-0' => 'bad user!'], NULL, 'The username contains invalid characters.'],
+			'the write is refused'   => [[], FALSE, 'the configuration could not be written'],
+			'config.xml not written' => [[], -1, 'the configuration could not be written'],
+		];
+	}
+
+	/** @param array<string, string> $post */
+	#[DataProvider('refusedSyncSaves')]
+	public function testARefusedSyncSaveChangesNothingAndSaysWhy(array $post, mixed $answer, string $error): void
+	{
+		$target = ['varsyncprotocol' => 'https', 'varsyncipaddress' => 'peer.example', 'varsyncport' => '443', 'varsyncusername' => 'syncer',
+			'varsyncpassword' => 'stored', 'varsyncdestinenable' => 'on'];
+		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'varsynctimeout' => '150', 'syncscope' => 'policy', 'row' => [$target, $target]]);
+		$this->configXmlOnDisk($answer);
+		$before = $GLOBALS['config'];
+		file_put_contents("{$this->dir}/pfb_sync_receive.json", json_encode(['accepted_digest' => 'peer-digest', 'last' => NULL]));
+
+		$scope = $this->syncSave($post);
+
+		$this->assertFalse($scope['redirected'], 'the form comes back');
+		$this->assertStringContainsString($error, implode("\n", $scope['input_errors']));
+		$this->assertSame($before, $GLOBALS['config'], 'no row was changed, and the row the form no longer holds is still there');
+		$this->assertSame('peer-digest', pfb_sync_receive_state_read($this->dir)['accepted_digest'], 'this node still accepts its peer\'s policy');
+	}
+
+	public function testASyncSaveWhoseWriteIsRefusedShowsTheFormAsItWasPosted(): void
+	{
+		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'varsynctimeout' => '150', 'syncscope' => 'policy']);
+		$this->configXmlOnDisk(FALSE);
+
+		$scope = $this->syncSave(['varsynconchanges' => 'auto', 'varsynctimeout' => '300']);
+
+		$this->assertSame(['auto', '300', 'all'], [$scope['pconfig']['varsynconchanges'], $scope['pconfig']['varsynctimeout'], $scope['pconfig']['syncscope']]);
+		$this->assertSame('other.example', $scope['pfb']['sconfig']['row'][0]['varsyncipaddress']);
+	}
+
+	public function testAGoodSyncSaveStoresTheRowsOfTheFormAlone(): void
+	{
+		config_set_path(self::SYNC, ['varsynconchanges' => 'manual', 'syncscope' => 'policy', 'row' => [['varsyncipaddress' => 'a.example'], ['varsyncipaddress' => 'b.example']]]);
+		$this->configXmlOnDisk();
+
+		$scope = $this->syncSave([]);
+
+		$this->assertSame([], $scope['input_errors']);
+		$this->assertTrue($scope['redirected']);
+		$rows = $this->onDisk(self::SYNC . '/row');
+		$this->assertSame([0], array_keys($rows), 'the second row left the form');
+		$this->assertSame('other.example', $rows[0]['varsyncipaddress']);
+		$this->assertSame('on', $rows[0]['varsyncdestinenable']);
+	}
+
+	/**
+	 * @param array<string, string> $post over a good save of one target
+	 * @return array<string, mixed> the page's variables after it handled the save
+	 */
+	private function syncSave(array $post): array
+	{
+		$GLOBALS['pfb_test_allowed_pages'] = ['system_hasync.php' => TRUE];
+		$_POST = $post + ['save' => 'Save', 'varsynconchanges' => 'manual', 'varsynctimeout' => '150', 'syncscope' => 'all', 'varsyncprotocol-0' => 'https',
+			'varsyncipaddress-0' => 'other.example', 'varsyncport-0' => '443', 'varsyncusername-0' => 'syncer', 'varsyncpassword-0' => 'new', 'varsyncdestinenable-0' => 'on'];
+		$region = pfb_test_page_region(self::WWW . '/pfblockerng_sync.php', '$pconfig = array();', '$pgtitle = array(');
+		$region = preg_replace("~header\\('Location: [^']+'\\);\\s*exit;~", '$redirected = TRUE;', $region, -1, $count);
+		$this->assertSame(1, $count);
+		return pfb_test_page_eval($region, ['pfb' => ['sconfig' => PfbConfig::readSection(self::SYNC), 'outpostdir' => $this->dir], 'redirected' => FALSE]);
+	}
+
+	/** Each value a refused write answers with: write_config()'s FALSE (a "Deny Config Write" user) and -1 (config.xml not written). */
+	#[DataProvider('refusedWrites')]
+	public function testAFeedsSaveWhoseWriteIsRefusedSaysSoAndMarksNothing(mixed $answer): void
+	{
+		$this->feedsConfig($answer);
+		$before = $GLOBALS['config'];
+
+		$scope = $this->feedsSave(['feed_good' => 'Changed', 'feed_long' => 'Other', 'alt_selected' => 'src', 'alt_src' => 'alt_NewChoice']);
+
+		$this->assertStringContainsString('the configuration could not be written', implode("\n", $scope['input_errors']));
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'] ?? [], 'before-state: the page did try to write');
+		$this->assertSame($before, $GLOBALS['config']);
+		$this->assertSame(['feed_good' => 'Changed', 'feed_long' => 'Other'], $scope['pconfig'], 'the form comes back as it was posted: Save again stores that');
+		$this->assertSame(['NewChoice'], $scope['feed_alt_selected'] ?? NULL, 'and so do the Alternate URL choices');
+		$this->assertFileDoesNotExist("{$this->dir}/pending", 'nothing waits for the next Update');
+	}
+
+	private function feedsConfig(mixed $answer = NULL): void
+	{
+		config_set_path('installedpackages/pfblockerngglobal', ['feed_good' => 'Stored', 'feed_long' => 'Stored', 'feed_alt_src' => 'alt_OldChoice']);
+		$this->configXmlOnDisk($answer);
+	}
+
+	/** @return array<string, mixed> the Feeds page's variables after it handled the save of $post */
+	private function feedsSave(array $post): array
+	{
+		$_POST = $post + ['save' => 'Save'];
+		$region = pfb_test_page_region(self::WWW . '/pfblockerng_feeds.php', "if (\$_POST) {\n\tif (isset(\$_POST['save']))", '// Render the Feed Settings alias-name');
+		$this->pfbMarkers();
+		return $this->pageCode($region, ['input_errors' => [], 'fconfig' => config_get_path('installedpackages/pfblockerngglobal'), 'pconfig' => ['feed_good' => 'Stored', 'feed_long' => 'Stored'], 'gtype' => 'ipv4', 'feeds_list' => ['dnsbl' => []],
+			'pfb' => ['feeds_list' => ['ipv4' => ['Good' => 'Good', 'Long' => 'Long']]]]);
+	}
+
+	// ----- a page says that a refused write saved nothing -----
+
+	/** @return array<string, array{string, array<string, string>, array<string, mixed>}> the line its handler runs from, what is posted, the variables before that line */
+	public static function alertsSettingChanges(): array
+	{
+		$add = "\$domain	= pfb_filter(\$_POST['domain'], PFB_FILTER_DOMAIN, 'alerts dnsbl_add');";
+		$whitelist = '// Whitelist Domain/CNAME(s)';	// after the look-up of the CNAME chain, which needs a network
+		$delete = "\$entry = '';\n\t\t\$table = '';";
+		$vars = ['cname_list' => [], 'descr' => '', 'wildcard' => FALSE, 'dnsbl_changed' => FALSE];
+		return [
+			'a domain added to a group' => [$add, ['domain' => 'new.example.com', 'dnsbl_customlist' => 'Mine', 'dnsbl_wildcard' => ''], []],
+			'a whitelisted domain added to a group' => [$add, ['domain' => 'white.example.com', 'dnsbl_customlist' => 'Mine', 'dnsbl_wildcard' => ''], []],
+			'a whitelisted domain the group already has' => [$add, ['domain' => 'both.example.com', 'dnsbl_customlist' => 'Mine', 'dnsbl_wildcard' => ''], []],
+			'a domain whitelisted' => [$whitelist, [], ['domain' => 'new.example.com', 'dnsbl_exclude' => FALSE] + $vars],
+			'a domain of two groups whitelisted' => [$whitelist, [], ['domain' => 'blocked.example.com', 'dnsbl_exclude' => FALSE] + $vars],
+			'a domain excluded' => [$whitelist, [], ['domain' => 'x.example', 'dnsbl_exclude' => TRUE] + $vars],
+			'a whitelist entry deleted' => [$delete, ['domain' => 'white.example.com', 'entry_delete' => 'delete_domain'], []],
+			'a TLD Exclusion entry deleted' => [$delete, ['domain' => 'excluded.example', 'entry_delete' => 'delete_exclusion'], []],
+		];
+	}
+
+	/** @param array<string, string> $post */
+	#[DataProvider('alertsSettingChanges')]
+	public function testARefusedAlertsChangeSaysNothingWasSavedAndMarksNothing(string $start, array $post, array $vars): void
+	{
+		foreach ([FALSE, -1] as $answer) {
+			$before = $this->alertsConfig($answer);
+
+			$message = $this->alertsMessage($start, $post, $vars);
+
+			$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'one write for all it changes, so that is stored as a whole or not at all');
+			$this->assertStringEndsWith(PFB_ALERTS_NOT_SAVED, $message);
+			$this->assertStringNotContainsString(trim(PFB_ALERTS_NEXT_UPDATE), $message);
+			$this->assertDoesNotMatchRegularExpression('~Added|Removed|has been deleted~', $message, 'nothing was');
+			$this->assertSame($before, $GLOBALS['config']);
+			$this->assertFileDoesNotExist("{$this->dir}/pending");
+			$this->assertFileDoesNotExist("{$this->dir}/core_settings_failed", 'Core was not told');
+		}
+	}
+
+	/** @param array<string, string> $post */
+	#[DataProvider('alertsSettingChanges')]
+	public function testAStoredAlertsChangeIsOneWriteAndWaitsForTheNextUpdate(string $start, array $post, array $vars): void
+	{
+		$before = $this->alertsConfig(NULL);
+
+		$message = $this->alertsMessage($start, $post, $vars);
+
+		$this->assertStringEndsWith(PFB_ALERTS_NEXT_UPDATE, $message);
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
+		$this->assertNotSame($before, $this->disk);
+		$this->assertSame($this->disk, $GLOBALS['config']);
+		$this->assertFileExists("{$this->dir}/pending");
+	}
+
+	#[DataProvider('refusedWrites')]
+	public function testRefusedAlertsSettingsAreReported(mixed $answer): void
+	{
+		$this->alertsConfig($answer);
+
+		$message = $this->alertsMessage("PfbConfig::writeSection('installedpackages/pfblockerngglobal', \$pfb['aglobal']);", [], ['pageview' => 'unified', 'pfb' => ['aglobal' => ['pfbpageload' => 'unified']]]);
+
+		$this->assertSame(trim(PFB_ALERTS_NOT_SAVED), trim($message));
+	}
+
+	/** @return array<string, mixed> the configuration, stored: a whitelist, an exclusion list and two DNSBL groups with a custom list each */
+	private function alertsConfig(mixed $answer): array
+	{
+		$GLOBALS['config'] = ['installedpackages' => [
+			'pfblockerngdnsblsettings' => ['config' => [['whitelist' => base64_encode("white.example.com\r\nboth.example.com\r\n"), 'tld_wildcard_exclusion' => base64_encode("excluded.example\r\n")]]],
+			'pfblockerngdnsbl' => ['config' => [['aliasname' => 'Mine', 'custom' => base64_encode("both.example.com\r\nblocked.example.com\r\n")],
+				['aliasname' => 'Other', 'custom' => base64_encode("blocked.example.com\r\n")]]],
+			'pfblockerngglobal' => ['pfbpageload' => 'default'],
+		]];
+		$GLOBALS['pfb_test_write_config_calls'] = [];
+		$this->configXmlOnDisk($answer);
+		return $GLOBALS['config'];
+	}
+
+	/** The message the Alerts page redirects with after it ran from its line $start to the end of that block. */
+	private function alertsMessage(string $start, array $post, array $vars = []): string
+	{
+		$_POST = $post + ['alert_view' => ''];
+		$list = static fn (string ...$names): array => array_combine($names, array_map(static fn (string $name): string => "{$name}\r\n", $names));
+		$this->pfbMarkers();
+		$scope = $this->pageCode(pfb_test_page_block_from(self::WWW . '/pfblockerng_alerts.php', $start), $vars + ['clists' => [
+			'dnsblwhitelist' => ['data' => $list('white.example.com', 'both.example.com')],
+			'tld_wildcard_exclusion' => ['data' => $list('excluded.example')],
+			'dnsbl' => ['Mine' => ['data' => $list('both.example.com', 'blocked.example.com'), 'base64' => '', 'base64_idx' => 0],
+				'Other' => ['data' => $list('blocked.example.com'), 'base64' => '', 'base64_idx' => 1], 'options' => ['Mine', 'Other']],
+		], 'pfb' => $GLOBALS['pfb']]);
+		parse_str((string) parse_url($scope['redirect'], PHP_URL_QUERY), $query);
+		return (string) ($query['savemsg'] ?? '');
+	}
+
+	#[DataProvider('refusedWrites')]
+	public function testARefusedSoftwareSaveIsAnErrorOnThePage(mixed $answer): void
+	{
+		$GLOBALS['pfb_test_allowed_pages'] = ['pkg_mgr_installed.php' => TRUE];
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_software_check', '');
+		$this->configXmlOnDisk($answer);
+		$before = $GLOBALS['config'];
+		$_POST = ['save' => 'Save', 'pfb_software_check' => 'on'];
+
+		$scope = $this->pageCode(pfb_test_page_region(self::WWW . '/pfblockerng_software.php', "if (\$_POST && isset(\$_POST['save'])) {", '// "Check now"'), ['input_errors' => []]);
+
+		$this->assertSame(NULL, $scope['redirect'] ?? NULL, 'the page comes back');
+		$this->assertTrue($scope['pfb_sw_check'], 'as it was posted: Save again stores that');
+		$this->assertStringContainsString('the configuration could not be written', implode("\n", $scope['input_errors']));
+		$this->assertSame($before, $GLOBALS['config']);
+	}
+
+	#[DataProvider('refusedWrites')]
+	public function testARefusedWidgetSaveTellsCoreNothing(mixed $answer): void
+	{
+		config_set_path('installedpackages/pfblockerngglobal', ['widget-clearip' => 'never']);
+		$this->configXmlOnDisk($answer);
+		$before = $GLOBALS['config'];
+		$_POST = ['pfb_submit' => 'save', 'pfb_clearip' => 'daily'];
+		$this->pfbMarkers();
+
+		$this->pageCode(pfb_test_page_block_from('src/usr/local/www/widgets/widgets/pfblockerng.widget.php', "\$pfb['wglobal']['widget-popup']			="), ['pfb' => $GLOBALS['pfb']]);
+
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'before-state: the widget did try to write');
+		$this->assertSame($before, $GLOBALS['config']);
+		$this->assertFileDoesNotExist("{$this->dir}/core_settings_failed", 'Core was not told: no Core listens here, so a call would leave this record');
+	}
+
+	/** No Core listens in the sandbox: a page that tells it leaves the record of the failed call, and one that marks its change the marker. */
+	private function pfbMarkers(): void
+	{
+		$GLOBALS['pfb'] = array_replace($GLOBALS['pfb'], ['pending_marker' => "{$this->dir}/pending", 'core_socket' => "{$this->dir}/api.sock",
+			'core_settings_failed' => "{$this->dir}/core_settings_failed", 'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err", 'runlog' => '', 'dbdir' => $this->dir]);
+	}
+
+	/** Run a page's code; where it would redirect and exit, the scope comes back with the address as `redirect`. */
+	private function pageCode(string $code, array $vars): array
+	{
+		$code = preg_replace('~header\(((?:[^;"\']|"[^"]*"|\'[^\']*\')+)\);\s*exit(?:\(0\))?;~', '$redirect = $1; return get_defined_vars();', $code, -1, $count);
+		$this->assertGreaterThan(0, $count, 'the page redirects');
+		$scope = pfb_test_page_eval('$pfb_page = (static function (array $pfb_vars): array { extract($pfb_vars); ' . $code
+			. "\nreturn get_defined_vars(); })(\$pfb_vars);", ['pfb_vars' => $vars]);
+		return $scope['pfb_page'];
+	}
+
+	/** @return array<string, string> file name => path, every PHP source of the web pages */
+	private function webSources(): array
+	{
+		$sources = [];
+		foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(dirname(__DIR__, 2) . '/src/usr/local/www', FilesystemIterator::SKIP_DOTS)) as $file) {
+			if (in_array($file->getExtension(), ['php', 'inc'], TRUE)) {
+				$sources[$file->getFilename()] = $file->getPathname();
+			}
+		}
+		$this->assertGreaterThan(10, count($sources));
+		return $sources;
+	}
+}

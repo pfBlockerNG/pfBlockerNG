@@ -35,6 +35,12 @@ or checking foreign-key exclusions.
   non-per-field access. Unregistered key → `InvalidArgumentException`.
 - **No `write_config()` inside gateway** — caller decide when to flush. Registry
   (`pfb_cfg_registry()`) read-only after boot.
+- **A set is this process's own until `write_config()`** (issue #5148). pfSense 26.10 makes `config_set_path()` live for
+  every process at once, and `config_read_file()` does not take it back. `pfb_global()` and `pfb_dns_config_lock()` ask
+  for the older behaviour (`pfb_config_own_copy()`): run one of them before the first set. Test snippets that set
+  without writing call `config_provider_force_local(TRUE)` themselves when it exists.
+- **Read the stored configuration again with `config_read_file(FALSE, pfb_config_own_copy())`**, never
+  `config_read_file(FALSE, FALSE)`: on 26.10 that also drops what another process has set and not written yet.
 
 ### Sync ownership (issue #3450)
 

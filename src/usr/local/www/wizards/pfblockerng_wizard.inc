@@ -305,7 +305,11 @@ ZXRnYXRlLmNvbQ0K
 	config_del_path('pfblockerng_wizard');
 
 	try {
-		write_config('pfBlockerNG: Default Wizard configuration saved');
+		if (pfb_dns_config_write_failed(write_config('pfBlockerNG: Default Wizard configuration saved'))) {
+			$input_errors[] = gettext('pfBlockerNG: the configuration could not be written, so pfBlockerNG was not reset. Click Finish again in a moment.');
+			$stepid = 3;
+			return;
+		}
 	} finally {
 		unlock($lock);
 	}

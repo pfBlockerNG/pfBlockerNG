@@ -162,7 +162,7 @@ final class CrowdsecTriggersTest extends TestCase
 	public static function sourceTriggers(): iterable
 	{
 		yield 'General save (master enable)' => ['www/pfblockerng/pfblockerng_general.php', 'pfb_crowdsec_resync();', "pfb_apply_update_start('pfb_core_call');"];
-		yield 'wizard (every setting reset)' => ['www/wizards/pfblockerng_wizard.inc', 'pfb_crowdsec_resync();', "write_config('pfBlockerNG: Default Wizard configuration saved');"];
+		yield 'wizard (every setting reset)' => ['www/wizards/pfblockerng_wizard.inc', 'pfb_crowdsec_resync();', "write_config('pfBlockerNG: Default Wizard configuration saved')"];
 		yield 'installer'                    => ['pkg/pfblockerng/pfblockerng_install.inc', 'pfb_crowdsec_resync(tellCore: FALSE);', "update_status(\"Applying the CrowdSec bouncer service...\");"];
 	}
 

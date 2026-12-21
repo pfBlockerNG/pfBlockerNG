@@ -34,7 +34,7 @@ final class SoftwareCheckPostRoundTripTest extends TestCase
 	/** The Save handler's opening line, and the two statements it must carry, in order. */
 	private const SAVE_OPEN = "if (\$_POST && isset(\$_POST['save'])) {";
 	private const PERSIST   = 'pfb_software_check_save($_POST);';
-	private const FLUSH     = "write_config('[pfBlockerNG] save Software settings');";
+	private const FLUSH     = "if (!pfb_dns_config_write_failed(write_config('[pfBlockerNG] save Software settings'))) {";
 
 	/**
 	 * The value the rendered checkbox posts when ticked: the Form_Checkbox call's 5th

@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/ConfigXmlDiskTrait.php';
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -76,7 +77,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 			}
 		}
 		$this->savedGlobals = [];
-		unset($GLOBALS['pfb_test_core_call']);
+		unset($GLOBALS['pfb_test_core_call'], $GLOBALS['pfb_test_unbound_configure_hook']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -235,5 +236,25 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		// Then the write ran under the lock before the lists were cleared, and the clear came once the lock was free
 		$this->assertSame(['lock held' => TRUE, 'lists cleared' => 0], $atWrite);
 		$this->assertSame([FALSE], $clears, 'the clear, and whether the DNS config lock was held then');
+	}
+
+	/** issue #5148: a reset whose write is refused clears, restarts and redirects nothing, and the wizard's own step comes back. */
+	#[DataProvider('refusedWrites')]
+	public function testAResetWhoseWriteIsRefusedStopsThere(mixed $answer): void
+	{
+		$this->seedResolverOnDisk();
+		config_set_path('pfblockerng_wizard/step2/inbound_interface', 'wan');
+		$this->configXmlOnDisk($answer, self::RESET_WRITE);
+		$before = $GLOBALS['config'];
+		$GLOBALS['pfb_test_core_call'] = static fn (string $method): array => throw new \RuntimeException("the refused reset asked Core for {$method}");
+		$GLOBALS['pfb_test_unbound_configure_hook'] = static fn () => throw new \RuntimeException('the refused reset restarted Unbound');
+
+		step4_submitphpaction();
+
+		$this->assertCount(1, $GLOBALS['input_errors']);
+		$this->assertStringContainsString('the configuration could not be written, so pfBlockerNG was not reset', (string) $GLOBALS['input_errors'][0]);
+		$this->assertSame(3, $GLOBALS['stepid']);
+		$this->assertSame($before, $GLOBALS['config'], "the package's settings and the wizard's answers are still there");
+		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE);
 	}
 }

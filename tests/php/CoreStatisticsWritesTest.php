@@ -197,10 +197,12 @@ final class CoreStatisticsWritesTest extends TestCase
 	{
 		PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::On);
 		$this->answers['MetricsClientReconcile'] = self::ack();
+		unset($GLOBALS['pfb_test_config_read_calls']);
 
 		pfb_metrics_client_apply();
 
 		$this->assertSame([TRUE], $this->reconciles());
+		$this->assertSame([[FALSE, FALSE]], $GLOBALS['pfb_test_config_read_calls'], 'the permission is the one config.xml holds, never an older cache');
 	}
 
 	/** The DNSBL statistics are Core's to write: PHP hands it the groups, the active ones and the configured ones. */

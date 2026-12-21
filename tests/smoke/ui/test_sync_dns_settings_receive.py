@@ -98,8 +98,10 @@ def test_real_legacy_receive_transfers_eight_shared_fields_and_the_enable_on_aut
     port_text = helpers.config_get(vm, "system/webgui/port")
     port = int(port_text) if port_text else (443 if webgui_protocol == "https" else 80)
     user, password = admin_credentials
-    # These are sender-process-only changes. The real endpoint reads the receiver's disk copy.
+    # These are sender-process-only changes. The real endpoint reads the receiver's stored configuration: since
+    # pfSense 26.10 (#5148) every process reads a value as soon as it is set, unless its setter keeps its own copy.
     php = (
+        "if (function_exists('config_provider_force_local')) { config_provider_force_local(TRUE); }\n"
         f"PfbConfig::writeSectionRawSystem('{SHARED_ROOT}/config/0', {_php_value(SHARED)});\n"
         f"PfbConfig::writeSectionRawSystem('{LOCAL_ROOT}/config/0', array('pfb_dns' => '"
         + ("" if toggle else "on")
@@ -121,7 +123,7 @@ def test_real_legacy_receive_transfers_eight_shared_fields_and_the_enable_on_aut
         php += (
             "$payload = array();\n"
             "foreach (pfblockerng_plugin_xmlrpc_send() as $p) {\n"
-            "    array_set_path($payload, $p, array_get_path($GLOBALS['config'], $p, array()));\n"
+            "    array_set_path($payload, $p, config_get_path($p, array()));\n"
             "}\n"
             "require_once('xmlrpc_client.inc');\n$c = new pfsense_xmlrpc_client();\n"
             + connection
