@@ -16046,14 +16046,14 @@ function pfb_ip_render_query(array $fields): array {
 /**
  * Render-time attribution of one row: whether the feed and the entry the log names still hold its address, or which do now. The page
  * keeps filtering, counters, icons and HTML. A row Core cannot be asked about renders as it was logged. 'reputation' is the /24 that
- * Reputation blocked then, 'reputation_new' the one it blocks now; '' for none (issue #5134).
+ * Reputation blocked then, 'reputation_new' the one it blocks now and 'holder' the feed whose list that is in; '' for none (issue #5134).
  */
 function pfb_ip_render_attribution(array $fields): array {
 	global $continents;
 
 	$rq = pfb_ip_render_query($fields);
 	$row = array('host' => $rq['host'], 'hostname' => $rq['hostname'], 'pfb_geoip' => $rq['pfb_geoip'], 'field15' => $rq['field15'],
-		'mask' => '', 'feed_new' => '', 'eval_new' => '', 'alias_new' => '', 'pfb_matchtitle' => '');
+		'mask' => '', 'feed_new' => '', 'eval_new' => '', 'alias_new' => '', 'pfb_matchtitle' => '', 'holder' => '');
 	$row['reputation'] = $row['reputation_new'] = pfb_ip_reputation_network($fields[21] ?? NULL);	// a Unified row's duplicate mark else
 	// A drop by the CrowdSec bouncer's rule (#4164): no feed list or alias table holds its tables' entries
 	if (in_array($fields[13], PFB_CROWDSEC_TABLES, TRUE)) {
@@ -16066,6 +16066,7 @@ function pfb_ip_render_attribution(array $fields): array {
 	$now = pfb_ip_render_memo()[pfb_ip_render_key($rq['ask'])] ?? NULL;
 	if ($now !== NULL) {
 		$row['reputation_new'] = $now['reputation'];
+		$row['holder'] = $now['holder'];
 	}
 	if ($now === NULL || $now['listed']) {
 		$row['mask'] = $mask($fields[14]);
@@ -16121,7 +16122,7 @@ function pfb_ip_prefetch(array $asks): void {
 			$now = $reply['status'] == 200 ? ($reply['body']['rows'][$i] ?? NULL) : NULL;
 			$memo[$key] = is_array($now) ? array('listed' => !empty($now['listed']), 'feed' => (string) ($now['feed'] ?? ''),
 				'entry' => (string) ($now['entry'] ?? ''), 'alias' => (string) ($now['alias'] ?? ''),
-				'reputation' => (string) ($now['reputation'] ?? '')) : NULL;
+				'reputation' => (string) ($now['reputation'] ?? ''), 'holder' => (string) ($now['holder'] ?? '')) : NULL;
 		}
 	}
 }

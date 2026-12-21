@@ -3099,10 +3099,10 @@ function pfb_ip_reputation_marker(string $network, string $feed, string $rtype):
 	}
 	if ($feed === PFB_REPUTATION_FEED) {
 		$text	= $rtype === 'Block' ? gettext('Blocked by Reputation') : gettext('Listed by Reputation');
-		$title	= gettext('No feed of this group lists the address. Its feeds list so many others of the /24 that Reputation blocks it as a whole.');
+		$title	= gettext('None of the group\'s feeds lists the address itself. The Deny feeds list so many others of its /24 that Reputation blocks the whole /24.');
 	} else {
 		$text	= ($rtype === 'Block' ? gettext('Blocked by feed and Reputation') : gettext('Listed by feed and Reputation')) . ': ' . pfb_hsc($network);
-		$title	= gettext('The feed lists the address itself. The feeds of this group list so many of the /24 that Reputation blocks it as a whole.');
+		$title	= gettext('The feed lists the address itself. The Deny feeds list so many of its /24 that Reputation blocks the whole /24.');
 	}
 	return '<span title="' . pfb_hsc($title) . "\">{$text}</span>";
 }
@@ -3256,8 +3256,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	}
 
 	// The list that holds the IP is a group's own Custom List, <group>_custom_v4 or _v6: neither a Suppression nor an Unlock
-	// covers its entries (issue #4718). A feed named so counts only when that group exists too.
-	$custom_list = preg_match('/^(\w+)_custom(_v[46])$/', (string) (!empty($feed_new) ? $feed_new : $fields[15]), $cl) === 1
+	// covers its entries (issue #4718), nor a /24 that Reputation put there. A feed named so counts only when that group exists too.
+	$custom_list = preg_match('/^(\w+)_custom(_v[46])$/', $attribution['holder'] ?: (string) (!empty($feed_new) ? $feed_new : $fields[15]), $cl) === 1
 		&& is_file("{$pfb['aliasdir']}/pfB_{$cl[1]}{$cl[2]}.txt");
 
 	// HTML-encoded copies of the IP/alias tokens that get folded into the icon

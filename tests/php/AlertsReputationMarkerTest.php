@@ -20,7 +20,7 @@ use PHPUnit\Framework\TestCase;
 final class AlertsReputationMarkerTest extends TestCase
 {
 	private const NET = '192.0.2.0/24';
-	private const LISTED = ['listed' => TRUE, 'feed' => '', 'entry' => '', 'alias' => '', 'reputation' => ''];
+	private const LISTED = ['listed' => TRUE, 'feed' => '', 'entry' => '', 'alias' => '', 'reputation' => '', 'holder' => ''];
 
 	/** @var array<string, mixed> */
 	private array $savedGlobals = [];
@@ -67,8 +67,15 @@ final class AlertsReputationMarkerTest extends TestCase
 		}
 	}
 
-	/** The Feed cell of a row, without its tags' attributes; the row is as in the log, without its duplicate mark. */
+	/** The Feed cell of a row, without its tags' attributes. */
 	private function feedCell(string $feed, string $entry, string $then, string $mode = 'non_unified', string $rtype = 'Block'): string
+	{
+		preg_match_all('#<td[^>]*>(.*?)</td>#s', $this->row($feed, $entry, $then, $mode, $rtype), $cells);
+		return (string) preg_replace('/ title="[^"]*"/', '', $cells[1][$mode === 'Unified' ? 7 : 9]);
+	}
+
+	/** The HTML of a row, given as in the log, without its duplicate mark. */
+	private function row(string $feed, string $entry, string $then, string $mode = 'non_unified', string $rtype = 'Block'): string
 	{
 		$memo = &pfb_ip_render_memo();
 		$memo = [];
@@ -87,8 +94,7 @@ final class AlertsReputationMarkerTest extends TestCase
 		convert_ip_log($mode, $row, '', $rtype);
 		$html = (string) ob_get_clean();
 		$this->assertStringContainsString('pfB_A_v4<br /><small>(1770000001)</small>', $html, 'the group stays in the Rule cell');
-		preg_match_all('#<td[^>]*>(.*?)</td>#s', $html, $cells);
-		return (string) preg_replace('/ title="[^"]*"/', '', $cells[1][$mode === 'Unified' ? 7 : 9]);
+		return $html;
 	}
 
 	/** @return array<string, array{string, string, string, ?array<string, mixed>, string}> feed, entry and /24 as logged; Core's answer; the cell */
@@ -131,6 +137,50 @@ final class AlertsReputationMarkerTest extends TestCase
 	{
 		$this->answer = NULL;
 		$this->assertSame('<span>Listed by Reputation</span><br /><small>192.0.2.0/24</small>', $this->feedCell('Reputation', self::NET, self::NET, 'non_unified', 'Permit'));
+		$this->assertSame('A1_v4<br /><small>192.0.2.9<br /><span>Listed by feed and Reputation: 192.0.2.0/24</span></small>', $this->feedCell('A1_v4', '192.0.2.9', self::NET, 'non_unified', 'Permit'));
+	}
+
+	/** dMax and pMax count the addresses of all Deny feeds, not of the group's alone. */
+	public function testTheTooltipIsTrueOfEachReputation(): void
+	{
+		$this->answer = NULL;
+		$this->assertStringContainsString('<span title="None of the group&#039;s feeds lists the address itself. The Deny feeds list so many others of its /24 that Reputation blocks the whole /24.">',
+			$this->row('Reputation', self::NET, self::NET));
+		$this->assertStringContainsString('<span title="The feed lists the address itself. The Deny feeds list so many of its /24 that Reputation blocks the whole /24.">',
+			$this->row('A1_v4', '192.0.2.9', self::NET));
+	}
+
+	public function testWhatCoreAnswersIsEscaped(): void
+	{
+		$this->answer = array_replace(self::LISTED, ['reputation' => '"><script>x</script>']);
+		$html = $this->row('A1_v4', '192.0.2.9', '');
+		$this->assertStringContainsString('Blocked by feed and Reputation: &quot;&gt;&lt;script&gt;x&lt;/script&gt;</span>', $html);
+		$this->assertStringNotContainsString('<script>', $html);
+	}
+
+	/** Neither a Suppression nor an Unlock opens a Custom List (issue #4718), so also not a /24 that Reputation put in one. */
+	public function testASlash24InACustomListOffersNoIconThatDoesNothing(): void
+	{
+		$dir = sys_get_temp_dir() . '/pfb_reputation_marker_' . bin2hex(random_bytes(6));
+		mkdir($dir);
+		touch("{$dir}/pfB_A_v4.txt");
+		$GLOBALS['pfb']['aliasdir'] = $dir;
+		$icons = [];
+		try {
+			foreach (['A_custom_v4', 'A1_v4'] as $holder) {
+				foreach (['Reputation' => self::NET, 'A1_v4' => '192.0.2.9'] as $feed => $entry) {
+					$this->answer = array_replace(self::LISTED, ['reputation' => self::NET, 'holder' => $holder]);
+					$html = $this->row($feed, $entry, self::NET);
+					$icons[$holder][$feed] = [str_contains($html, 'id="PFBIPSUP|'), str_contains($html, 'id="IPULCK|')];
+				}
+			}
+		} finally {
+			unlink("{$dir}/pfB_A_v4.txt");
+			rmdir($dir);
+		}
+		$none = ['Reputation' => [FALSE, FALSE], 'A1_v4' => [FALSE, FALSE]];
+		$both = ['Reputation' => [TRUE, TRUE], 'A1_v4' => [TRUE, TRUE]];
+		$this->assertSame(['A_custom_v4' => $none, 'A1_v4' => $both], $icons);
 	}
 
 	/** Only a /24 makes the one more column a marker: a row of any other shape stays refused. */

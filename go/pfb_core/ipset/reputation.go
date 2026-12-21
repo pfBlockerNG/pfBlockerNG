@@ -776,41 +776,29 @@ func PMax(deny []Feed, master []string, max int, placeholder string, dedup bool)
 	return out
 }
 
-// ReputationIn is what Reputation did to the IPv4 lists of one table: networks are the /24s, as "192.0.2.0/24", of which the lists left
-// hold addresses that none of the lists read did, and entries the rows of each list read inside them. Reputation alone adds addresses:
-// the other steps of a Pipeline only take some away, but for a feed's full /24, which full says is on. So a /24 the lists read hold
-// whole, together or as a wider network, is none.
+// ReputationIn is what Reputation did to the IPv4 lists of one table: networks are the /24s, as "192.0.2.0/24", in which the networks of
+// the lists left hold addresses that none of the lists read did, and entries the rows of each list read inside them. Reputation alone
+// adds addresses: the other steps of a Pipeline only take some away, but for a feed's full /24, which full says is on.
 //
-// shortcut: a /24 that Suppression left nothing but single addresses of is not found. Looking for it takes a set of every address.
+// shortcut: a /24 that Suppression left only single addresses of is not found, which would take a set of every address. Nor is one that the
+// lists read hold whole, together or as a full /24, where Suppression opened a part of it that Reputation blocks again in a Custom List.
 func ReputationIn(read []Feed, left []string, full bool) (networks []string, entries map[string][]string) {
-	may := map[uint32]bool{} // the /24s, by their first 24 bits, that a network left is in
-	eachLeft := func(f func(lo, hi uint32)) {
-		for _, text := range left {
-			eachLine(text, func(row string) {
-				if lo, hi, ok := parseRangeLine(row); ok && lo>>8 == hi>>8 {
-					f(lo, hi)
-				}
-			})
-		}
+	var added, near addrSet // near: the whole /24s that added is in
+	for _, text := range left {
+		eachLine(text, func(row string) {
+			if lo, hi, ok := parseRangeLine(row); ok && lo != hi {
+				added.add(addrOf(lo), addrOf(hi))
+				near.add(addrOf(lo&^255), addrOf(hi|255))
+			}
+		})
 	}
-	eachLeft(func(lo, hi uint32) {
-		if lo != hi {
-			may[lo>>8] = true
-		}
-	})
-	if len(may) == 0 {
+	if near.freeze(); len(near.set.Ranges()) == 0 {
 		return nil, nil
 	}
-	var added addrSet
-	eachLeft(func(lo, hi uint32) {
-		if may[lo>>8] {
-			added.add(addrOf(lo), addrOf(hi))
-		}
-	})
 	for _, f := range read {
 		var rows []string
 		eachLine(f.Text, func(row string) {
-			if lo, hi, ok := parseRangeLine(row); ok && (lo>>8 != hi>>8 || may[lo>>8]) {
+			if lo, hi, ok := parseRangeLine(row); ok && (lo>>8 != hi>>8 || near.contains(addrOf(lo))) {
 				rows = append(rows, row)
 			}
 		})
@@ -822,7 +810,7 @@ func ReputationIn(read []Feed, left []string, full bool) (networks []string, ent
 			added.remove(addrOf(lo), addrOf(hi))
 		}
 	}
-	placed := map[uint32]bool{}
+	placed := map[uint32]bool{} // by their first 24 bits
 	for _, r := range added.spans() {
 		lo, hi := r.lo.As4(), r.hi.As4()
 		for n := binary.BigEndian.Uint32(lo[:]) >> 8; n <= binary.BigEndian.Uint32(hi[:])>>8; n++ {

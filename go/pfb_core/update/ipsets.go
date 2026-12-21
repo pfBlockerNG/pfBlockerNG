@@ -189,6 +189,11 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	next := p.State()
 	matches := matchLists(next.MatchRep, next.MatchExempt)
 	if !in.DNSBLIPOnly {
+		if len(changed) > 0 { // before the state says that they are built
+			if err := s.forgetReputation(); err != nil {
+				return out, err
+			}
+		}
 		// before the state forgets them; the new ones are written after it names them: no failure leaves a file it does not know
 		if err := s.removeMatchLists(matchLists(st.MatchRep, st.MatchExempt), matches); err != nil {
 			return out, err
@@ -726,12 +731,17 @@ func (s IPSets) writeListGroups(groups []ipGroup, claims []claim, only bool) err
 	if err != nil {
 		return err
 	}
+	if !only && !sameContent(path, b) {
+		if err := s.forgetReputation(); err != nil {
+			return err
+		}
+	}
 	return writeList(path, string(b))
 }
 
 // listReputationFile, beside the list folders, holds each /24 that Reputation blocks in the lists of an alias, and the entries there of the
 // alias's feeds as they were read: Core's event log says by it that Reputation blocked an address (eventlog's reputationFile, issue #5134).
-// There is none while Reputation blocks no /24.
+// There is none while Reputation is off, nor while the lists or their aliases may have changed since they were compared.
 const listReputationFile = "ip_lists.reputation"
 
 type reputedNetworks struct {
@@ -739,27 +749,37 @@ type reputedNetworks struct {
 	Entries  map[string][]string `json:"entries"`
 }
 
-// writeReputation writes listReputationFile, deny being the lists of the deny class as they are published. With only, for a dnsbl Update, the
-// other aliases stay as they are there.
+func (s IPSets) reputationPath() string {
+	return filepath.Join(filepath.Dir(s.Folders["deny"]), listReputationFile)
+}
+
+func (s IPSets) forgetReputation() error {
+	if err := os.Remove(s.reputationPath()); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// writeReputation writes listReputationFile, deny being the lists of the deny class as they are published, unless what it holds still counts.
+// With only, for a dnsbl Update, the other aliases stay as they are there; with nothing there, the next Update of the groups compares all.
 func (s IPSets) writeReputation(groups []ipGroup, claims []claim, deny map[string]string, set ipset.Settings, only bool) error {
-	path := filepath.Join(filepath.Dir(s.Folders["deny"]), listReputationFile)
-	aliases := map[string]reputedNetworks{}
-	if only {
-		text, err := readList(path)
-		if err != nil {
-			return err
-		}
-		if text != "" && json.Unmarshal([]byte(text), &aliases) != nil {
-			aliases = map[string]reputedNetworks{}
-		}
+	if !set.Rep && !set.DRep && !set.PRep {
+		return s.forgetReputation()
+	}
+	text, err := readList(s.reputationPath())
+	if err != nil {
+		return err
+	}
+	var aliases map[string]reputedNetworks
+	if known := json.Unmarshal([]byte(text), &aliases) == nil; known != only {
+		return nil
+	}
+	if !only {
+		aliases = map[string]reputedNetworks{}
 	}
 	for _, c := range claims {
 		g := groups[c.group]
 		if !c.ok || c.taken || g.class != "deny" || g.family != "ipv4" || len(g.lists) == 0 { // a dnsbl Update has no list of a group
-			continue
-		}
-		delete(aliases, c.set.Name)
-		if !set.Rep && !set.DRep && !set.PRep {
 			continue
 		}
 		var read []ipset.Feed
@@ -767,21 +787,16 @@ func (s IPSets) writeReputation(groups []ipGroup, claims []claim, deny map[strin
 		for _, l := range g.lists {
 			read, left = append(read, ipset.Feed{Name: l.name, Text: l.text}), append(left, deny[l.name])
 		}
+		delete(aliases, c.set.Name)
 		if networks, entries := ipset.ReputationIn(read, left, set.Dup || set.Agg); networks != nil {
 			aliases[c.set.Name] = reputedNetworks{networks, entries}
 		}
-	}
-	if len(aliases) == 0 {
-		if err := os.Remove(path); !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return nil
 	}
 	b, err := json.Marshal(aliases)
 	if err != nil {
 		return err
 	}
-	return writeList(path, string(b))
+	return writeList(s.reputationPath(), string(b))
 }
 
 // ListsDigestFile, beside the list folders, holds the lists' combined digest (issue #3977): the xxh128 of each list's class,

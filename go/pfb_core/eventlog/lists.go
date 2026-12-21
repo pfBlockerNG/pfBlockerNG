@@ -27,8 +27,8 @@ type index struct {
 	country   func() *table              // the countries' lists, read at their first use: only a continent's rule needs them
 	groups    map[string]group           // by alias, as the rules have it: the feeds' lists it was made from
 	published []published                // the lists of the aliases, by alias
-	// the /24s that Reputation blocks, by alias, and the entries it replaced: none while it is off
-	reputation map[string]repNetworks
+	// the /24s that Reputation blocks, each with the aliases it does so for, and the entries it replaced: none while it is off
+	reputation map[netip.Prefix][]repAlias
 	replaced   *table
 }
 
@@ -330,12 +330,10 @@ func ofContinent(list string) bool {
 // attribute is the feed, and the entry of it, that made a rule of list act on addr, or Unknown for both, and the /24 that Reputation
 // blocked (reputationOf). A feed whose name holds etHeader names the ET IQRisk category of the address, when it has one.
 func (x *index) attribute(action firewall.Action, list, etHeader string, addr netip.Addr) (feed, entry, reputation string) {
-	feed, entry, in := x.find(action, list, addr)
-	if feed == "" {
+	if now := x.reputationOf(action, list, addr); now.Reputation != "" {
+		feed, entry, reputation = now.Feed, now.Entry, now.Reputation
+	} else if feed, entry, _ = x.find(action, list, addr); feed == "" {
 		return unknown, unknown, ""
-	}
-	if own, held, _, network := x.reputationOf(action, list, feed, in, addr); network != "" {
-		feed, entry, reputation = own, held, network
 	}
 	if etHeader != "" && feed != reputationFeed && strings.Contains(feed, etHeader) {
 		if category, held := x.et.find(addr, nil); category != "" {

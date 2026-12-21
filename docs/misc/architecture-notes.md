@@ -1183,8 +1183,12 @@ that starts there stays in its list. It still counts as one row towards the limi
 lists as the Update read them (`ipset.ReputationIn`). Every other step only takes addresses away, and a feed's full /24 is applied
 to the read side first, so a /24 of the lists that holds an address no feed of the table had was put there by the feed's
 Reputation, dMax or pMax. The result goes to `ip_lists.reputation` for the event log, with the feeds' own entries inside those
-/24s. Nothing of it is in the pipeline's state, so it is also right for a list that an Update left as it was. One case is missed:
-a /24 of which Suppression left single addresses only.
+/24s. Suppression writes a list as the fewest networks, so a /24 of Reputation can be a part of a wider one; the comparison is by
+address and finds it there. Nothing of it is in the pipeline's state. The file is removed before an Update saves a state with changed
+lists and before the lists of an alias change, so while it is there it is right, and an Update that changes neither compares nothing.
+After an upgrade there is none, so the first Update that builds the IP lists compares them. Two cases get no marker: a /24 of which
+Suppression left single addresses only, and one that the feeds of the table hold whole, where Suppression opened a part of it and
+Reputation put the /24 in the group's Custom List, which Suppression does not open.
 
 **Without the country database (issue #5159).** While it is missing or cannot be opened, an Update that has nothing to recompute
 leaves the lists as they are, so a /24 that dMax blocks stays blocked as a whole. One that recomputes them cannot tell the
