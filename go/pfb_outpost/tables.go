@@ -332,8 +332,7 @@ func (p *pfTables) killStates(ctx context.Context, list []byte) error {
 			everywhere = "::/0"
 		}
 		if _, err := p.run(ctx, "-k", addr.String()); err != nil {
-			errs = append(errs, err)
-			continue
+			errs = append(errs, err) // the states to it are still tried
 		}
 		if _, err := p.run(ctx, "-k", everywhere, "-k", addr.String()); err != nil {
 			errs = append(errs, err)
