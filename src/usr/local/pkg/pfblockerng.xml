@@ -101,13 +101,14 @@
 		// environment when the firewall reboots before its boot has ended.
 		$pfb_install = ($pfb['hook_lifecycle'] ?? '') === 'install';
 		$pfb_resync_tick = $pfb_install ? static function (): void { usleep(PFB_RESYNC_START_TICK_US); } : NULL;
+		// issue #5173: an install or upgrade removes the AWS shell pre-scripts 3.3 and 4.0 shipped; lists that name one get its .star script
+		if ($pfb_install) {
+			pfb_list_scripts_star_retire();
+		}
 		// issue #4454: 4.0's admin list scripts move into Core, once
 		pfb_list_scripts_import('pfb_core_call', $pfb_resync_tick);
-		// issue #4365: lists that name the retired AWS shell pre-scripts move to their .star scripts first
-		$pfb_lists_moved = pfb_list_scripts_star_retire('pfb_core_call', $pfb_resync_tick);
-		if (!$pfb_install && !$pfb_lists_moved && pfb_resync_at_boot()) {
+		if (!$pfb_install && pfb_resync_at_boot()) {
 			// #3977: the boot branch is Outpost work with no Update: it fetches and parses nothing, as nobody changed anything (issue #5060).
-			// Lists just moved are a change: an apply alone would not run their new scripts
 			pfb_outpost_boot();
 		} else {
 			// #3977 (spec section 5): one Update through Core; after an install or upgrade it carries the lifecycle, so the hooks

@@ -97,14 +97,13 @@ final class ListScriptImportTest extends TestCase
 		$this->assertSame(['ip_pre_pfB_AWS_EU.star' => ["shipped\n", TRUE]], $this->core->scripts);
 	}
 
-	// The package resync imports before it rewrites the lists and before either branch, so the Update it starts finds them.
+	// The package resync imports before either branch, so the Update it starts finds them.
 	public function testThePackageResyncImportsFirst(): void
 	{
 		$xml = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng.xml');
 		$this->assertSame(1, preg_match('~<custom_php_resync_config_command>(.*?)</custom_php_resync_config_command>~s', $xml, $m));
 		$import = strpos($m[1], 'pfb_list_scripts_import(');
 		$this->assertNotFalse($import, 'the resync imports the scripts');
-		$this->assertLessThan((int) strpos($m[1], 'pfb_list_scripts_star_retire('), $import, 'before the lists are rewritten');
 		$this->assertLessThan((int) strpos($m[1], 'pfb_resync_at_boot()'), $import, 'before the boot and the Update branch');
 	}
 }

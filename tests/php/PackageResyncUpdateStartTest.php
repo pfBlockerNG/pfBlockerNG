@@ -264,26 +264,12 @@ final class PackageResyncUpdateStartTest extends TestCase
 	{
 		config_set_path('installedpackages/pfblockernglistsv4/config', [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
 		$this->whileRunning(function () use ($core): void {
-			$this->assertSame(['ListListScripts'], $this->runResyncCommand(NULL, [$core]));
+			$this->assertSame([], $this->runResyncCommand(NULL, [$core]));
 		});
 		$this->assertStringContainsString('Sync terminated during boot process.', (string) @file_get_contents("{$this->dbdir}/pfb.log"));
 		$this->assertFileDoesNotExist($this->marker);
-	}
-
-	/**
-	 * The one change a boot's resync can make: lists it points at Core's .star scripts. Their feeds run the new scripts in the
-	 * Update it starts, as outside a boot: an apply for a pending mark alone would not run a feed that is already fetched.
-	 */
-	public function testTheResyncOfABootStartsAnUpdateForTheListsItMoved(): void
-	{
-		$path = 'installedpackages/pfblockernglistsv4/config';
-		config_set_path($path, [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
-		$core = ['status' => 200, 'body' => ['scripts' => [['name' => 'ip_pre_pfB_AWS_EU.star', 'builtin' => TRUE]]], 'error' => NULL];
-		$this->whileRunning(function () use ($core): void {
-			$this->assertSame(['ListListScripts', 'StartUpdate'], $this->runResyncCommand(NULL, [$core, self::OK]));
-		});
-		$this->assertSame('ip_pre_pfB_AWS_EU.star', config_get_path("{$path}/0/script_pre"));
-		$this->assertFileExists($this->marker);
+		$this->assertSame('ip_pre_AWS_EU.sh', config_get_path('installedpackages/pfblockernglistsv4/config/0/script_pre'),
+			'issue #5173: only an install moves a list off a retired shipped script');
 	}
 
 	/**
@@ -305,13 +291,14 @@ final class PackageResyncUpdateStartTest extends TestCase
 		});
 	}
 
-	/** An install or upgrade has just restarted Core: its resync does wait, for the list scripts and for the Update. */
+	/** An install or upgrade has just restarted Core: its resync does wait for the Update. */
 	public function testTheResyncOfAnInstallWaitsForTheCoreItHasJustRestarted(): void
 	{
 		config_set_path('installedpackages/pfblockernglistsv4/config', [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
 
-		$this->assertSame(['ListListScripts', 'ListListScripts', 'StartUpdate', 'StartUpdate', 'StartUpdate'],
-			$this->runResyncCommand('install', [self::DOWN, self::OK, self::DOWN, self::DOWN, self::OK]));
+		$this->assertSame(['StartUpdate', 'StartUpdate', 'StartUpdate'], $this->runResyncCommand('install', [self::DOWN, self::DOWN, self::OK]));
+		$this->assertSame('ip_pre_pfB_AWS_EU.star', config_get_path('installedpackages/pfblockernglistsv4/config/0/script_pre'),
+			'issue #5173: the list moves without an answer from Core');
 	}
 
 	/** The resync command: one Update through Core, its lifecycle from the installer; at boot the boot branch alone (no Update). */
@@ -322,7 +309,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$resync = $m[1];
 		$this->assertStringContainsString("pfb_resync_update_start('pfb_core_call'", $resync);
 		$this->assertStringContainsString('pfb_pkg_operation()', $resync);
-		$this->assertMatchesRegularExpression('~if \(!\$pfb_install && !\$pfb_lists_moved && pfb_resync_at_boot\(\)\) \{[^}]*pfb_outpost_boot\(\);~s', $resync,
+		$this->assertMatchesRegularExpression('~if \(!\$pfb_install && pfb_resync_at_boot\(\)\) \{[^}]*pfb_outpost_boot\(\);~s', $resync,
 			'the boot branch runs only at boot');
 		$this->assertSame(1, substr_count($resync, 'pfb_outpost_boot('), 'the boot branch is the only Outpost work the resync runs itself');
 	}

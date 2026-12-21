@@ -13543,15 +13543,21 @@ function pfb_list_scripts_import(?callable $call = NULL, ?callable $sleep = NULL
 	}
 }
 
-// Issue #4365: a list whose pre-script is one of the AWS region shell scripts 4.0 shipped (ip_pre_AWS_EU.sh) is pointed at the .star script
-// that replaced it (ip_pre_pfB_AWS_EU.star, issue #5137), unless the admin has a script of the old name ($exists). NULL: no change.
-function pfb_list_scripts_star_migrate(array $sections, callable $exists): ?array {
+// Issue #4365: the AWS region shell pre-scripts 3.3 and 4.0 shipped, replaced by ip_pre_pfB_AWS_<region>.star (issue #5137). Frozen:
+// issue #5173, only these names are ours; any other ip_pre_AWS_* name is the administrator's.
+const PFB_LIST_SCRIPTS_RETIRED_AWS = ['AF', 'ALL_REGIONS', 'AP', 'AP_EAST', 'AP_NORTHEAST', 'AP_SOUTH', 'AP_SOUTHEAST', 'CA', 'CN',
+    'CN_NORTH', 'CN_NORTHWEST', 'EU', 'EU_CENTRAL', 'EU_NORTH', 'EU_SOUTH', 'EU_WEST', 'IL', 'ME', 'ME_CENTRAL', 'ME_SOUTH', 'SA', 'US',
+    'US_EAST', 'US_GOV', 'US_WEST'];
+
+// Issue #4365: a list whose pre-script is one of the retired shipped names (ip_pre_AWS_EU.sh) is pointed at the .star script that
+// replaced it (ip_pre_pfB_AWS_EU.star). NULL: no change.
+function pfb_list_scripts_star_migrate(array $sections): ?array {
 	$changed = FALSE;
 	foreach ($sections as $section => $rows) {
 		foreach (is_array($rows) ? $rows : [] as $id => $row) {
 			$script = is_array($row) && is_string($row['script_pre'] ?? NULL) ? $row['script_pre'] : '';
-			if (preg_match('/^ip_pre_(AWS_.+)\.sh$/D', $script, $m) === 1 && !$exists($script) && $exists("ip_pre_pfB_{$m[1]}.star")) {
-				$sections[$section][$id]['script_pre'] = "ip_pre_pfB_{$m[1]}.star";
+			if (preg_match('/^ip_pre_AWS_(.+)\.sh$/D', $script, $m) === 1 && in_array($m[1], PFB_LIST_SCRIPTS_RETIRED_AWS, TRUE)) {
+				$sections[$section][$id]['script_pre'] = "ip_pre_pfB_AWS_{$m[1]}.star";
 				$changed = TRUE;
 			}
 		}
@@ -13559,12 +13565,15 @@ function pfb_list_scripts_star_migrate(array $sections, callable $exists): ?arra
 	return $changed ? $sections : NULL;
 }
 
-// Issue #4365: pfb_list_scripts_star_migrate() on the stored lists, run by every package resync (pfblockerng.xml) and every
-// HA receive (pfblockerng_plugin_xmlrpc_recv_done()) so that an upgrade, a restored backup or a primary naming the retired
-// shell scripts is moved before its Update. Only a section that changed is written back. Issue #4454: what exists is what Core
-// lists, asked (through $call, with $sleep as pfb_list_scripts_core()) only when a list names a shell pre-script; a Core that
-// does not answer moves nothing. TRUE when it moved one.
-function pfb_list_scripts_star_retire(?callable $call = NULL, ?callable $sleep = NULL): bool {
+// Issue #5173: at an install or upgrade, the retired shipped scripts are package files like any other, edited or not: this removes
+// the copies 4.0 left in $dirs, before the import would send them to Core, and sets the stored lists that name one to the .star
+// script the package installs (pfb_list_scripts_star_migrate()). It asks Core nothing. Only a section that changed is written back.
+function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_IMPORT_DIRS): void {
+	foreach ($dirs as $dir) {
+		foreach (PFB_LIST_SCRIPTS_RETIRED_AWS as $region) {
+			@unlink("{$dir}/ip_pre_AWS_{$region}.sh");
+		}
+	}
 	$read = static function (): array {
 		$sections = [];
 		foreach (['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config',
@@ -13573,26 +13582,21 @@ function pfb_list_scripts_star_retire(?callable $call = NULL, ?callable $sleep =
 		}
 		return $sections;
 	};
-	$scripts = NULL;
-	$exists = static function (string $name) use (&$scripts, $call, $sleep): bool {
-		$scripts ??= pfb_list_scripts_core($call, $sleep) ?? [];
-		return isset($scripts[$name]);
-	};
 	// Nothing to move in this process's copy: no wait on the lock
-	if (pfb_list_scripts_star_migrate($read(), $exists) === NULL) {
-		return FALSE;
+	if (pfb_list_scripts_star_migrate($read()) === NULL) {
+		return;
 	}
 	// #3945: read afresh under the lock the package's other config writers hold, so no save that landed meanwhile is lost;
-	// a lock held elsewhere leaves the rewrite to the next resync or receive
+	// a lock held elsewhere leaves the rewrite to the next install
 	$lock = pfb_dns_config_lock();
 	if ($lock === NULL) {
-		return FALSE;
+		return;
 	}
 	try {
 		$sections = $read();
-		$migrated = pfb_list_scripts_star_migrate($sections, $exists);
+		$migrated = pfb_list_scripts_star_migrate($sections);
 		if ($migrated === NULL) {
-			return FALSE;
+			return;
 		}
 		foreach ($migrated as $path => $rows) {
 			if ($rows !== $sections[$path]) {
@@ -13600,7 +13604,6 @@ function pfb_list_scripts_star_retire(?callable $call = NULL, ?callable $sleep =
 			}
 		}
 		write_config('pfBlockerNG: pointed lists at the Starlark pre-scripts that replaced their shell scripts (issue #4365)');
-		return TRUE;
 	} finally {
 		unlock($lock);
 	}
@@ -21049,7 +21052,6 @@ function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 		pfb_crowdsec_received(FALSE);
 		pfb_crowdsec_resync();
 	}
-	pfb_list_scripts_star_retire();	// issue #4365: lists from a primary that still names the retired AWS shell pre-scripts, legacy receives too
 	if (!pfb_sync_receive_changed()) {
 		return;
 	}
