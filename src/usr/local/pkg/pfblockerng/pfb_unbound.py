@@ -3518,6 +3518,11 @@ def get_q_listener(qstate: Any, kwargs: dict[str, Any] | None) -> tuple[str, str
     return listener_ip, label
 
 
+# dnsbl.log rows: the Alerts page counts a "-" row on the row above it, so every writer of a row
+# chooses its mark (and updates _dnsbl_last_event) and queues the row while holding this lock.
+_dnsbl_log_lock: Any = threading.Lock() if pfb.get("mod_threading") else nullcontext()
+
+
 def get_details_dnsbl(
     m_type: str,
     qinfo: query_info | None,
@@ -3592,43 +3597,39 @@ def get_details_dnsbl(
         # back-to-back A+AAAA of one name collapses (dual-stack under-count) and Reports
         # cannot break down by record type. The decision path stays correct and untouched.
 
-        dupEntry = "+"
         event_sig = (q_name_key, q_type, dnsbl, transport, q_ip, listener_ip, listener_interface)
-        if _dnsbl_last_event is not None:
-            if str(_dnsbl_last_event) == str(event_sig):
-                dupEntry = "-"
-            else:
-                _dnsbl_last_event = event_sig
-        else:
-            _dnsbl_last_event = event_sig
-        # Silent modes still increment the per-group counter above.
-        if dnsbl.log_type in ("2", "4", "6"):
-            return True
-
         if q_ip == "Unknown":
             q_ip = "127.0.0.1"
 
-        timestamp = make_timestamp()
+        with _dnsbl_log_lock:
+            if _dnsbl_last_event is not None and str(_dnsbl_last_event) == str(event_sig):
+                dupEntry = "-"
+            else:
+                dupEntry = "+"
+                _dnsbl_last_event = event_sig
+            # Silent modes still increment the per-group counter above.
+            if dnsbl.log_type in ("2", "4", "6"):
+                return True
 
-        csv_line = _csv_row(
-            (
-                "DNSBL-python",
-                timestamp,
-                _log_text(q_name),
-                q_ip,
-                dnsbl.p_type,
-                dnsbl.b_type,
-                dnsbl.group,
-                _log_text(dnsbl.b_eval),
-                dnsbl.feed,
-                dupEntry,
-                q_type,
-                transport,
-                listener_ip,
-                listener_interface,
+            csv_line = _csv_row(
+                (
+                    "DNSBL-python",
+                    make_timestamp(),
+                    _log_text(q_name),
+                    q_ip,
+                    dnsbl.p_type,
+                    dnsbl.b_type,
+                    dnsbl.group,
+                    _log_text(dnsbl.b_eval),
+                    dnsbl.feed,
+                    dupEntry,
+                    q_type,
+                    transport,
+                    listener_ip,
+                    listener_interface,
+                )
             )
-        )
-        pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
+            pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
 
     return True
 
@@ -3650,32 +3651,38 @@ def _log_idn_alert(
     breaking resolution. The line mirrors ``get_details_dnsbl``'s CSV columns so the alerts
     page renders it identically -- with ``b_type`` "Homoglyph_Alert" marking it a non-block
     alert, and ``b_eval`` carrying the dual form (``xn-- [decoded] script``).
+
+    The row is always new (``+``) and ends a run of repeated blocks: the next block is ``+`` too,
+    since the Alerts page would count a ``-`` row on this one.
     """
+    global _dnsbl_last_event
     feed, group, b_eval = idn_alert
     listener_ip, listener_interface = get_q_listener(
         None, {"pfb_listener_ip": listener_ip, "pfb_listener_interface": listener_interface}
     )
     if q_ip == "Unknown":
         q_ip = "127.0.0.1"
-    csv_line = _csv_row(
-        (
-            "DNSBL-python",
-            make_timestamp(),
-            _log_text(q_name),
-            q_ip,
-            "Python",  # p_type
-            "Homoglyph_Alert",  # b_type -- distinguishes an alert from a block
-            group,
-            _log_text(b_eval),
-            feed,
-            "+",  # dupEntry
-            q_type,
-            get_q_transport(None, {"pfb_transport": transport}),
-            listener_ip,
-            listener_interface,
+    with _dnsbl_log_lock:
+        _dnsbl_last_event = None
+        csv_line = _csv_row(
+            (
+                "DNSBL-python",
+                make_timestamp(),
+                _log_text(q_name),
+                q_ip,
+                "Python",  # p_type
+                "Homoglyph_Alert",  # b_type -- distinguishes an alert from a block
+                group,
+                _log_text(b_eval),
+                feed,
+                "+",  # dupEntry
+                q_type,
+                get_q_transport(None, {"pfb_transport": transport}),
+                listener_ip,
+                listener_interface,
+            )
         )
-    )
-    pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
+        pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
 
 
 def _log_upstream_block(
@@ -3696,32 +3703,36 @@ def _log_upstream_block(
     PHP Reports/Alerts page can filter and render it distinctly (a later PR).
     ``b_eval`` is the classifier label (e.g. ``"NXRA"``); ``feed`` is the provider
     name from EDE EXTRA-TEXT, or ``"External"`` when the reply carried none.
-    No consecutive-duplicate suppression for now (noted as a follow-up).
+    No consecutive-duplicate suppression for now (noted as a follow-up). Like an alert row, the
+    row ends a run of repeated blocks.
     """
+    global _dnsbl_last_event
     listener_ip, listener_interface = get_q_listener(
         None, {"pfb_listener_ip": listener_ip, "pfb_listener_interface": listener_interface}
     )
     log_ip = "127.0.0.1" if q_ip == "Unknown" else q_ip
     transport = get_q_transport(None, {"pfb_transport": transport})
-    csv_line = _csv_row(
-        (
-            "DNSBL-python",
-            make_timestamp(),
-            _log_text(q_name),
-            log_ip,
-            "Python",  # p_type
-            "Upstream_Block",  # b_type -- greppable prefix, distinct from feed blocks
-            "Upstream",  # group
-            _log_text(result.label),  # b_eval, e.g. "NXRA" / "EDE15 (Blocked)"
-            _log_text(result.provider) or "External",  # feed -- EDE EXTRA-TEXT is off the wire
-            "+",  # dupEntry (dedup follow-up)
-            q_type,
-            transport,
-            listener_ip,
-            listener_interface,
+    with _dnsbl_log_lock:
+        _dnsbl_last_event = None
+        csv_line = _csv_row(
+            (
+                "DNSBL-python",
+                make_timestamp(),
+                _log_text(q_name),
+                log_ip,
+                "Python",  # p_type
+                "Upstream_Block",  # b_type -- greppable prefix, distinct from feed blocks
+                "Upstream",  # group
+                _log_text(result.label),  # b_eval, e.g. "NXRA" / "EDE15 (Blocked)"
+                _log_text(result.provider) or "External",  # feed -- EDE EXTRA-TEXT is off the wire
+                "+",  # dupEntry (dedup follow-up)
+                q_type,
+                transport,
+                listener_ip,
+                listener_interface,
+            )
         )
-    )
-    pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
+        pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
     # Increment the aggregate Upstream group counter (parity with per-feed DNSBL blocks).
     if pfb["sqlite3_dnsbl_con"] and group_epoch:
         pfb_db_enqueue(
