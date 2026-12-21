@@ -283,6 +283,68 @@ func TestAMergedTableHoldsExactlyTheAddressesOfItsLists(t *testing.T) {
 	}
 }
 
+// Scenario: a table of networks wider than a /24 loses no address of its feeds
+// GIVEN random Deny feeds of hosts and of networks of 20 to 32 bits, some with all hosts of a /24, with and without
+// De-Duplication and pMax
+// WHEN the sets are built with CIDR Aggregation on
+// THEN the group's table and the combined one hold every address of the feeds, also where a /24 took the place of rows beside a
+// wider network that starts in it (issue #5128).
+func TestAMergedTableOfWiderNetworksLosesNoAddress(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(5132, 2))
+	for round := range 40 {
+		s := ipTree(t)
+		var fed [4096]bool // the addresses of 198.18.0.0/20
+		for _, feed := range []string{"A_v4", "B_v4", "C_v4"} {
+			var b strings.Builder
+			row := func(third, last, bits int) {
+				p := netip.PrefixFrom(netip.AddrFrom4([4]byte{198, 18, byte(third), byte(last)}), bits).Masked()
+				fmt.Fprintln(&b, p)
+				a := p.Addr().As4()
+				first := int(a[2])<<8 | int(a[3])
+				for i := range 1 << (32 - bits) {
+					fed[first+i] = true
+				}
+			}
+			for range r.IntN(8) {
+				row(r.IntN(3), r.IntN(256), 24+r.IntN(9))
+			}
+			if r.IntN(3) == 0 {
+				row(4*r.IntN(4), 0, 21+r.IntN(3))
+			}
+			if r.IntN(4) == 0 {
+				for i := range 254 {
+					row(0, i+1, 32)
+				}
+			}
+			parsed(t, s, feed, b.String())
+		}
+		settings := ipSettings([]any{group("G", "Deny_Both", "deny", "A", "B", "C")}, nil)
+		settings["policy/ip"] = map[string]any{"aggregate": true, "dedup": r.IntN(2) == 0, "pMax": r.IntN(4) > 0, "pMaxLimit": int64(2),
+			"aggregates": []any{map[string]any{"class": "deny"}}}
+		build(t, s, IPInput{Settings: settings})
+		for _, id := range []string{"ip-set/G/ipv4", "ip-aggregate/deny/ipv4"} {
+			var held [4096]bool
+			for _, m := range body(t, s.Store, id) {
+				p, err := memberPrefix(m, "ipv4")
+				if err != nil {
+					t.Fatal(err)
+				}
+				a := p.Addr().As4()
+				first := int(a[2])<<8 | int(a[3])
+				for i := range 1 << (32 - p.Bits()) {
+					held[first+i] = true
+				}
+			}
+			for i := range fed {
+				if fed[i] && !held[i] {
+					t.Fatalf("round %d, %s: expected it to hold 198.18.%d.%d, actual %v", round, id, i>>8, i&255, body(t, s.Store, id))
+				}
+			}
+		}
+	}
+}
+
 // Scenario: a network the address guard refuses takes no other one with it
 // GIVEN two feeds, one with a network Core never publishes and one with its other half
 // WHEN the sets are built with CIDR Aggregation on

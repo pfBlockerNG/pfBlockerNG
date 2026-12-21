@@ -1167,19 +1167,6 @@ scope. A continent and DNSBLIP follow their own action. The rows of a continent 
 (dMax, pMax) nor are replaced by a /24. Core does not know a group's advanced rule settings (ports, protocol, addresses,
 gateway), so a group whose rule they narrow still stands in for another one.
 
-**CIDR Aggregation (issue #5132).** `IPSets.Build` merges each table, across its feeds, into the fewest networks that hold the same
-addresses (`ipset.Merge`), as the last step before the publication: after the recompute, the suppression and the unlocks, and
-after the address guard, so that no network is lost with a refused one it would merge with. The feeds' lists keep the provider's own
-entries, which the logs, Alerts and Reports name, so an entry of a list may be no row of its table. IPv4 Deny lists are the
-exception: each feed, DNSBLIP and a continent are still merged before the recompute (`_agg` in `ipset.Preprocess`), because
-Reputation counts the rows of a /24 and De-Duplication compares rows. Example, De-Duplication on and a pMax limit of 3: feed A
-holds `192.0.2.5` and `.7`, feed B `192.0.2.4` to `.7`. Merged, B is the one row `192.0.2.4/30`, which A does not stand in for, and
-the /24 has 3 rows. Unmerged, B loses the two addresses A has, the /24 has 4 rows, and the whole /24 is blocked. Counting on merged
-copies does not help, as De-Duplication has removed other rows by then.
-
-As with a feed that holds the entry whole (#4220), a custom list loses an entry that the merged rows of an earlier feed hold, and
-Suppression may then open an address in it.
-
 **Networks wider than a /24 (issue #5128).** A pass that replaces the rows of a /24 by one `x.y.z.0/24` row (the full /24 of a
 feed, a feed's Reputation, dMax, pMax) takes only the rows inside that /24: hosts and prefixes of 24 bits or more. A wider network
 that starts there stays in its list. It still counts as one row towards the limit.
@@ -1210,6 +1197,20 @@ content with the first Update after that one in which it is due. While there is 
 keeps its last one; such a failure counts toward the daily retry cap, which can put off the next download to another day. A
 group's parse skips the `!` rows: its set holds the whole /24. An Update removes only the lists the last one wrote: any other file
 of the folder, as ET IQRisk's `pfB_Match_ET_v4.txt` or one moved there by the upgrade from 4.0, stays.
+
+**CIDR Aggregation (issue #5132).** `IPSets.Build` merges each table, across its feeds, into the fewest networks that hold the same
+addresses (`ipset.Merge`), as the last step before the publication: after the recompute, the suppression and the unlocks, and
+after the address guard, so that no network is lost with a refused one it would merge with. The feeds' lists keep the provider's own
+entries, which the logs, Alerts and Reports name, so an entry of a list may be no row of its table. IPv4 Deny lists are the
+exception: each feed, DNSBLIP and a continent are still merged before the recompute (`_agg` in `ipset.Preprocess`), because
+Reputation counts the rows of a /24 and De-Duplication compares rows. Example, De-Duplication on and a pMax limit of 3: feed A
+holds `192.0.2.5` and `.7`, feed B `192.0.2.4` to `.7`. Merged, B is the one row `192.0.2.4/30`, which A does not stand in for, and
+the /24 has 3 rows. Unmerged, B loses the two addresses A has, the /24 has 4 rows, and the whole /24 is blocked. Counting on merged
+copies does not help, as De-Duplication has removed other rows by then.
+
+As with a feed that holds the entry whole (#4220), a custom list loses an entry that the merged rows of an earlier feed hold, and
+Suppression may then open an address in it.
+
 **Refused rows (issue #5132).** A row whose network the address guard refuses, such as `1.2.3.4/1` (it is `0.0.0.0/1`), leaves its
 list before the recompute (`withoutRefused`), and the group's table and the aggregated alias each report it with a `member_refused`
 issue. In the list it would take the rows it holds out of later lists and merge with its neighbors, and they would be left out with
