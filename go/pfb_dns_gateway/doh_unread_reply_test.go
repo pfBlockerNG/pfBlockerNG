@@ -213,6 +213,9 @@ func TestADoHReplyWhoseStreamTheClientResetsGivesBackItsInFlightPlace(t *testing
 	m := newTLSMaterial(t)
 	h := dialRawH2(t, r.serveDoH(m), m, slowDoHWindow, 0)
 	sendSlowDoHQuery(t, r, h)
+	if n, share := r.g.muxInflight.Load(), muxHeld(r.g, clientAllowed); n != 1 || share != 1 {
+		t.Fatalf("while the reply waits, %d DoH and DoQ queries are counted in flight and the address holds %d of its share, want 1 and 1", n, share)
+	}
 
 	h.frame(h2RSTStream, 0, slowDoHStreamID, binary.BigEndian.AppendUint32(nil, 0x8)) // CANCEL
 	eventually(t, "the reply whose stream the client reset to give back its place and its address's share", func() bool {
