@@ -64,23 +64,15 @@ type confWalker struct {
 	deps     aclDeps
 	opened   int
 	implicit []netip.Prefix // netblocks named by an implicit-allow row; allowed after the walk
-
-	seen    map[string]string // per file, the last line no newline ended in the previous walk
-	tails   map[string]string // the same, found by this walk
-	waiting []string          // files whose unterminated last line this walk left out
-
-	held     map[netip.Prefix]ACLAction // the last good rules: what a waiting row's netblock keeps meanwhile
-	heldBack bool                       // a waiting line is no complete row: the whole walk waits
 }
 
-func newConfWalker(seen map[string]string, held map[netip.Prefix]ACLAction) *confWalker {
-	return &confWalker{rows: map[netip.Prefix]ACLAction{}, seen: seen, tails: map[string]string{}, held: held}
-}
+func newConfWalker() *confWalker { return &confWalker{rows: map[netip.Prefix]ACLAction{}} }
 
 // file reads path as a stream (an include can be a DNSBL list of millions of lines). The identity recorded for it
 // is taken BEFORE the read: a writer racing the read then changes (mtime, size, mode) against it, so the next
-// Refresh reloads instead of trusting a torn read. A permission error keeps the stat taken before Open, so it
-// is retried only once that stat changes (a chmod included). An error is one Unbound would not start on either.
+// Refresh reads again instead of serving the torn read it staged. A permission error keeps the stat taken before
+// Open, so it is retried only once that stat changes (a chmod included). An error is one Unbound would not start on
+// either.
 func (w *confWalker) file(path string, depth int) error {
 	if depth > maxACLDepth {
 		return fmt.Errorf("%s: includes nest more than %d deep", path, maxACLDepth)
@@ -118,7 +110,7 @@ func (w *confWalker) file(path string, depth int) error {
 			line = nil // an over-long last line is skipped too
 		}
 		if err == io.EOF {
-			return w.tail(path, depth, line)
+			return w.line(path, depth, line) // Unbound reads a last line no newline ends, too
 		}
 		if err != nil {
 			return err
@@ -127,46 +119,6 @@ func (w *confWalker) file(path string, depth int) error {
 			return err
 		}
 	}
-}
-
-// tail acts on a last line no newline ends. file_put_contents truncates then writes, and a cut-off `refuse_non_local`
-// must not read as `refuse` while the write goes on, so a deny or refuse row waits until the previous walk found the
-// same text there; meanwhile its netblock keeps its last good action unless a row read so far names it. A row that
-// forwards, an implicit allow and an include are read at once: no cut of the first two acts more strictly, and a cut
-// include path names no file and fails the load. A line that is no complete row waits and holds back the whole walk.
-func (w *confWalker) tail(path string, depth int, raw []byte) error {
-	line := bytes.TrimLeft(raw, " \t")
-	if !actsOn(line) {
-		return nil
-	}
-	text := string(raw)
-	w.tails[path] = text
-	prefix, action, isRow := parseACLLine(text)
-	_, isImplicit := parseImplicitRow(text)
-	if w.seen[path] == text || (isRow && action == ACLForward) || isImplicit || bytes.HasPrefix(line, []byte("include")) {
-		return w.line(path, depth, raw)
-	}
-	w.waiting = append(w.waiting, path)
-	if !isRow {
-		w.heldBack = true
-		return nil
-	}
-	if _, named := w.rows[prefix]; !named {
-		if kept, ok := w.held[prefix]; ok {
-			w.rows[prefix] = kept
-		}
-	}
-	return nil
-}
-
-// actsOn reports whether line, its leading blanks trimmed, is one line() acts on.
-func actsOn(line []byte) bool {
-	for _, key := range []string{"access-control:", "access-control-", "include:", "include-toplevel:"} {
-		if bytes.HasPrefix(line, []byte(key)) {
-			return true
-		}
-	}
-	return false
 }
 
 // line acts on an `access-control:` row and an `include:` (or `include-toplevel:`) directive; keywords start the

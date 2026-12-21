@@ -239,12 +239,12 @@ rows accept a netblock immediately after the colon, as Unbound 1.26.1 does: `acc
 As in Unbound, a quoted netblock or action needs no blank next to it (`"10.0.0.0/8"deny` is two words), a comment
 starts only where a word would (a `#` inside a word is part of it), and a prefix length is read as `atoi()` reads it:
 leading blanks, a sign, then digits up to the first non-digit (`/08`, `/+8` and `/8x` are /8), but a zero length must
-be written `0`. On a file's last line that no newline ends, a row that forwards, an implicit allow and an `include:`
-are read at once (no cut of the first two acts more strictly, and a cut include path names no file and fails the
-load); a deny or refuse row is read once a second reload finds the same text there, so a file caught while it is
-being written is not read cut off. Meanwhile the rest of the reload applies and the waiting row's netblock keeps its
-action unless a row read so far names it; a last line that is no complete row keeps the last good rules, or, before
-the first good load, the rows read so far.
+be written `0`. A file's last line is read whether or not a newline ends it, as Unbound reads it.
+The first good load serves the rows it reads. After that, rows read after a change go into force only once the next reload,
+a second later, finds every file and glob match unchanged; until then the last good rules serve whole. pfSense saves a
+file in place (it truncates it, then writes it), so a reload can read it empty, cut at the end of a line or cut inside
+a row; the write then changes the file before those rows can serve, and the reload after it reads the whole file. A
+writer that stops for more than a second mid-write still has what it wrote so far served.
 Include-loading failures (a missing or unreadable include, a glob directory it cannot list, an include cycle, a brace
 pattern) are logged once and retried when a file or glob match changes (a chmod counts, and so does a glob directory
 that can be listed again). A glob whose directory is absent, is not a directory, is a symlink loop or has no match is an
@@ -253,10 +253,10 @@ loop; a wildcard in a directory component is expanded and each directory it name
 permission or I/O error) fails the load like any other glob directory. Any other error opening a file, which can be
 transient, is retried and logged every second. After a good load the gateway keeps its last good rules through such a
 failure; before the first good load it forwards everything. Any file or glob match that changes is picked up within a
-second.
+second, and its rows go into force a second later.
 
 A reload that makes a client deny also ends its open connections: each open TCP, DoT, DoH and DoQ connection is listed
-while it is open, and after every reload the gateway closes those whose peer now resolves to deny, an HTTP/2 DoH
+while it is open, and each time new rows go into force the gateway closes those whose peer now resolves to deny, an HTTP/2 DoH
 connection and a DoQ connection that opens no stream included; one denied during its handshake is ended once it is
 served. A trusted DoH front end's connection is not ended: its clients are judged per request. A denied client is also
 hung up on whatever it sends, before its frame is checked. DoH judges a request on its headers before it reads the body:

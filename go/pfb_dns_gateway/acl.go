@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"net/netip"
 	"os"
 	"strings"
@@ -52,8 +51,8 @@ type aclSnapshot struct {
 	rules  aclRules
 	broken bool // no good load yet: Lookup forwards every client
 
-	tails map[string]string // per file, the last line no newline ended
-	retry bool              // the load left out such a line: the next Refresh reloads, changed or not
+	staged *aclRules // rows read from deps after a change; they serve once a Refresh finds deps unchanged
+	opened int       // files staged was read from, for the log
 }
 
 // ACL mirrors the client part of Unbound's access-control list: the rows of its config file and of every file the
@@ -75,25 +74,38 @@ func NewACL(path string, logf func(format string, args ...any)) *ACL {
 	return a
 }
 
-// Refresh reloads when any file or glob the rules came from changed (mtime, size, inode, mode, matches, whether a
-// glob could be listed) and reports whether it did. After every reload, onServed runs with no lock of the ACL held:
-// that is where open connections a new deny drops are hung up. The poll in main calls this.
+// Refresh reloads when any file or glob the rules came from changed (mtime, size, inode, mode, matches, whether a glob
+// could be listed) and reports whether it read them or put new rows in force. After the first good load, rows read
+// after a change are staged: they go into force on the next Refresh that finds every file and glob unchanged, and the
+// last good rules serve whole until then. pfSense saves a file in place (truncate, then write), so a reload that reads
+// it mid-write stages a cut copy, and the write itself changes the file before that copy can serve. A writer that
+// stalls for more than one tick still has its cut copy served. After every reload that does not only stage rows,
+// onServed runs with no lock of the ACL held: that is where open connections a new deny drops are hung up. The poll in
+// main calls this once a second.
 func (a *ACL) Refresh() (changed bool) {
 	a.mu.Lock()
-	if prev := a.snap.Load(); prev != nil && !prev.retry && !prev.deps.changed() {
+	prev := a.snap.Load()
+	var next *aclSnapshot
+	switch {
+	case prev == nil || prev.deps.changed():
+		next = a.load(prev)
+	case prev.staged != nil:
+		next = &aclSnapshot{deps: prev.deps, rules: *prev.staged}
+		a.logf("acl: loaded %d entries from %d files starting at %s", next.rules.entries, prev.opened, a.path)
+	default:
 		a.mu.Unlock()
 		return false
 	}
-	a.snap.Store(a.load())
+	a.snap.Store(next)
 	served := a.onServed
 	a.mu.Unlock()
-	if served != nil {
+	if served != nil && next.staged == nil { // staging leaves the rows that serve as they were
 		served()
 	}
 	return true
 }
 
-// watchServed has served called after every reload, until the returned unwatch.
+// watchServed has served called after every reload that does not only stage rows, until the returned unwatch.
 // served runs with no lock of the ACL held.
 func (a *ACL) watchServed(served func()) (unwatch func()) {
 	a.mu.Lock()
@@ -132,43 +144,25 @@ func (r *aclRules) lookup(client netip.Addr) ACLAction {
 
 // load never fails. On trouble it logs and returns a snapshot tied to the files it saw, so an unchanged
 // failure is not retried (and logged) every tick. After a good load those rules stay; only a failure
-// before the first good load forwards every query. A load that left out an unterminated last line (confWalker.tail)
-// serves the rows it read and is retried on the next tick, which reads that line if it is unchanged; one that left
-// out a line that is no complete row keeps the last good rules instead, if there are any.
-func (a *ACL) load() *aclSnapshot {
-	prev := a.snap.Load()
-	var seen map[string]string
-	var held map[netip.Prefix]ACLAction
-	if prev != nil {
-		seen = prev.tails
-		if !prev.broken {
-			held = prev.rules.byPrefix
-		}
-	}
-	w := newConfWalker(seen, held)
+// before the first good load forwards every query. A good load after the first stages its rows (see Refresh).
+func (a *ACL) load(prev *aclSnapshot) *aclSnapshot {
+	w := newConfWalker()
 	err := w.file(a.path, 0)
-	retry := err == nil && len(w.waiting) > 0
-	if retry {
-		err = fmt.Errorf("%s: no newline ends the last line; it is read on the next reload if unchanged", strings.Join(w.waiting, ", "))
-	}
-	if retry && (!w.heldBack || held == nil) {
-		w.allowImplicit()
-		rules := newACLRules(w.rows)
-		a.logf("acl: %v; loaded %d entries from %d files starting at %s until then", err, rules.entries, w.opened, a.path)
-		return &aclSnapshot{deps: w.deps, rules: rules, tails: w.tails, retry: true}
-	}
-	if err != nil {
-		if prev != nil && !prev.broken {
-			a.logf("acl: %v; keeping the last good rules", err)
-			return &aclSnapshot{deps: w.deps, rules: prev.rules, tails: w.tails, retry: retry}
-		}
+	switch {
+	case err != nil && prev != nil && !prev.broken:
+		a.logf("acl: %v; keeping the last good rules", err)
+		return &aclSnapshot{deps: w.deps, rules: prev.rules}
+	case err != nil:
 		a.logf("acl: %v; forwarding every query", err)
-		return &aclSnapshot{deps: w.deps, broken: true, tails: w.tails, retry: retry}
+		return &aclSnapshot{deps: w.deps, broken: true}
 	}
 	w.allowImplicit()
 	rules := newACLRules(w.rows)
+	if prev != nil && !prev.broken {
+		return &aclSnapshot{deps: w.deps, rules: prev.rules, staged: &rules, opened: w.opened}
+	}
 	a.logf("acl: loaded %d entries from %d files starting at %s", rules.entries, w.opened, a.path)
-	return &aclSnapshot{deps: w.deps, rules: rules, tails: w.tails}
+	return &aclSnapshot{deps: w.deps, rules: rules}
 }
 
 // newACLRules adds Unbound's localhost defaults to rows (of identical prefixes the last row read won, as in Unbound:
