@@ -181,17 +181,50 @@ func (g *gateway) admitDoQ(ctx context.Context, info *quic.ClientInfo) (context.
 	return ctx, nil
 }
 
+// serveQUICConn accepts the connection's query streams. A connection with no stream open for tcpIdle is closed, as an
+// idle TCP or DoT one is: QUIC's idle timer is reset by any packet, PINGs included, so a client the ACL denied after it
+// connected would otherwise keep its slot (#5250). The limit counts from the last stream's end, which leaves its reply
+// the whole limit to be delivered; a close right after it would discard what is still unsent.
 func (g *gateway) serveQUICConn(conn *quic.Conn) {
 	defer g.wg.Done()
 	defer func() { _ = conn.CloseWithError(doqNoError, "") }()
 	local := addrPortOf(conn.LocalAddr())
+	var (
+		mu    sync.Mutex
+		open  int          // streams being served; guarded by mu
+		quiet = time.Now() // when the last stream ended; guarded by mu
+	)
 	for {
-		s, err := conn.AcceptStream(g.ctx)
+		mu.Lock()
+		wait := g.tcpIdle
+		if open == 0 {
+			wait -= time.Since(quiet)
+		}
+		mu.Unlock()
+		if wait <= 0 {
+			return
+		}
+		ctx, cancel := context.WithTimeout(g.ctx, wait)
+		s, err := conn.AcceptStream(ctx)
+		cancel()
+		if errors.Is(err, context.DeadlineExceeded) {
+			continue // the limit is worked out again: a stream may be open, or may have ended meanwhile
+		}
 		if err != nil {
 			return
 		}
+		mu.Lock()
+		open++
+		mu.Unlock()
 		g.wg.Add(1)
-		go g.serveDoQStream(conn, s, local)
+		go func() {
+			g.serveDoQStream(conn, s, local)
+			mu.Lock()
+			if open--; open == 0 {
+				quiet = time.Now()
+			}
+			mu.Unlock()
+		}()
 	}
 }
 
