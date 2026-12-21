@@ -263,6 +263,7 @@ func recordHook(dir string) int {
 // sources, the resource store, the hooks, the settings adapter and the stand-in apply, every one a temporary folder.
 type loopFixture struct {
 	root, state, db, geoip, logs, share, src, hooks, store, applyDir, hookDir string
+	scriptDirs                                                                []string // of the list scripts, none unless a test sets it
 	log                                                                       *os.File
 	adapter, adapterDir                                                       string
 	settings                                                                  map[string]map[string]any
@@ -384,7 +385,8 @@ func (fx *loopFixture) reply(t *testing.T) {
 
 func (fx *loopFixture) loop() *Loop {
 	return &Loop{SettingsCmd: fx.adapter, ResourceDir: fx.store, DBDir: fx.db,
-		GeoIPDir: fx.geoip, LogDir: fx.logs, ShareDir: fx.share, ASNTable: filepath.Join(fx.root, "pfblockerng_asn.txt")}
+		GeoIPDir: fx.geoip, LogDir: fx.logs, ShareDir: fx.share, ASNTable: filepath.Join(fx.root, "pfblockerng_asn.txt"),
+		ScriptDirs: fx.scriptDirs}
 }
 
 func (fx *loopFixture) storeOf() *resources.Store { return resources.Open(fx.store) }

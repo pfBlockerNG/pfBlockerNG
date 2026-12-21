@@ -207,6 +207,88 @@ func TestACheckOutsideTheWindowOpensAndClosesAFailure(t *testing.T) {
 	wantOpen(t, fx, "after a check that found it unchanged")
 }
 
+// GIVEN a feed whose pre-script fails
+// WHEN its source then fails, at a check or a download, THEN both failures are open: the script did not run again. Once the source
+// answers unchanged the script's stays, until a run in which the script works.
+func TestAFailedDownloadLeavesTheScriptsFailureOpen(t *testing.T) {
+	fx := newLoopFixture(t)
+	scripts := filepath.Join(fx.root, "scripts")
+	mkdirs(t, scripts)
+	fx.scriptDirs = []string{scripts}
+	groupOf(fx, "feeds/ipv4")["preScript"] = "ip_pre_x.sh"
+	fx.reply(t)
+	script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
+	must(t, fx, manual(), 500, false)
+	noon := time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local).Unix()
+	onlyA := Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}
+	row := func(stage, code string) string { return fmt.Sprintf("feed/ipv4:A_v4 %s %s %d", stage, code, noon) }
+
+	script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 1")
+	must(t, fx, onlyA, noon, false)
+	wantOpen(t, fx, "after the script failed", row("script", "script_failed"))
+
+	source := filepath.Join(fx.src, "A.txt")
+	if err := os.Rename(source, source+".away"); err != nil {
+		t.Fatal(err)
+	}
+	must(t, fx, Request{Trigger: "manual", Scope: "ip", Force: "download"}, noon+900, false)
+	got := openAt(t, fx)
+	if !slices.Contains(got, row("download", "feed_fetch_failed")) || !slices.Contains(got, row("script", "script_failed")) {
+		t.Errorf("after a failed download: open %q, want the download's and the script's of A", got)
+	}
+	if err := os.Rename(source+".away", source); err != nil {
+		t.Fatal(err)
+	}
+	must(t, fx, onlyA, noon+1800, false)
+	if got := openAt(t, fx); slices.Contains(got, row("download", "feed_fetch_failed")) || !slices.Contains(got, row("script", "script_failed")) {
+		t.Errorf("after the source answered: open %q, want the script's of A and not the download's", got)
+	}
+
+	fx.settings["ingest"]["applyWindow"] = "05:00-06:00"
+	fx.reply(t)
+	baseline := filepath.Join(fx.db, "original", "A_v4.orig")
+	if err := os.Rename(baseline, baseline+".held"); err != nil {
+		t.Fatal(err)
+	}
+	mkdirs(t, baseline) // a baseline that is no file fails the check
+	check := Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4", "dnsbl:D"}}
+	touch(t, filepath.Join(fx.src, "D.txt"), "new.example\n")
+	must(t, fx, check, noon+2700, false)
+	if got := openAt(t, fx); !slices.Contains(got, row("download", "baseline_unavailable")) || !slices.Contains(got, row("script", "script_failed")) {
+		t.Errorf("after a failed check: open %q, want the check's and the script's of A", got)
+	}
+	lose(t, baseline)
+	if err := os.Rename(baseline+".held", baseline); err != nil {
+		t.Fatal(err)
+	}
+	must(t, fx, check, noon+3600, false)
+	if got := openAt(t, fx); slices.Contains(got, row("download", "baseline_unavailable")) || !slices.Contains(got, row("script", "script_failed")) {
+		t.Errorf("after an unchanged check: open %q, want the script's of A alone", got)
+	}
+
+	fx.settings["ingest"]["applyWindow"] = ""
+	fx.reply(t)
+	script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
+	must(t, fx, Request{Trigger: "manual", Scope: "both", Force: "download"}, noon+4500, false)
+	wantOpen(t, fx, "after the script worked")
+}
+
+// GIVEN a download that fails while its count of the day cannot be written THEN the Update fails, and the failure is recorded.
+func TestAFailedDownloadIsRecordedThoughItsCountIsNot(t *testing.T) {
+	fx := newLoopFixture(t)
+	u := fx.updater(t, manual())
+	u.stateDir = filepath.Join(fx.root, "gone")
+	u.stages = map[string]*feedstage.Stage{"ipv4": {Paths: feedstage.Paths{FeedDir: filepath.Join(fx.db, "original")}, Fetcher: &feedfetch.Fetcher{}}}
+	u.plan = worklist.Plan{Items: []worklist.Item{{Feed: feedstage.Feed{ID: "ipv4:A_v4", Kind: "ipv4", Name: "A_v4", Format: "auto",
+		State: "enabled", Source: "file:///nowhere/A.txt"}, Change: feedstage.Change{Force: "download"}}}}
+	if err := u.runFeeds("ipv4"); err == nil {
+		t.Fatal("the feeds ran on, want the error of the count")
+	}
+	if got := u.works["feed/ipv4:A_v4"]; len(got) != 1 || got[0].Stage != "download" {
+		t.Errorf("recorded %+v, want the failed download", got)
+	}
+}
+
 // GIVEN sets the last apply could not load
 // THEN only an apply with a whole result, of the scope that holds the set, closes their failures.
 func TestASetStaysOpenUntilAnApplyLoadsIt(t *testing.T) {
@@ -415,6 +497,13 @@ func TestAnUnchangedCheckSettlesTheDownloadAlone(t *testing.T) {
 	u.checked("ipv4:A_v4")
 	if got := u.works["feed/ipv4:A_v4"]; len(got) != 1 || got[0].Code != "script_failed" || len(u.works) != 1 {
 		t.Errorf("work %+v, want the script's failure alone, of A alone", u.works)
+	}
+	// a partial whois is a failed download too, but its list was built, so the script did run
+	u.works = nil
+	u.didFeed(worklist.Item{Feed: feedstage.Feed{ID: "ipv4:A_v4", Kind: "ipv4", Name: "A_v4", Format: "whois"}},
+		feedstage.Result{Disposition: "failed", Stage: "whois", SourceChanged: true}, &apply.Issue{Stage: "download", Code: "whois_partial"})
+	if got := u.works["feed/ipv4:A_v4"]; len(got) != 1 || got[0].Code != "whois_partial" {
+		t.Errorf("after a partial whois %+v, want its failure alone", got)
 	}
 }
 

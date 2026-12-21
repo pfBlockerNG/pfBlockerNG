@@ -115,16 +115,21 @@ func (u *updater) didFeed(item worklist.Item, r feedstage.Result, issue *apply.I
 		found = []Failure{feedFailure(item.Feed, *issue)}
 	}
 	if asked(item, r) {
+		if issue != nil && issue.Stage == "download" && !r.SourceChanged { // the run ended before its script and its parse
+			u.checked(item.Feed.ID, found...)
+			return
+		}
 		u.did("feed/"+item.Feed.ID, found...)
 		found = nil
 	}
 	u.did("reload/"+item.Feed.ID, found...)
 }
 
-// checked records a check that found the feed unchanged, with no run after it: it settles the download, not what a run does.
-func (u *updater) checked(id string) {
+// checked records a run that did no more than ask the source, and the failure it found: it settles the download, and leaves what a
+// script or a parse failed at.
+func (u *updater) checked(id string, found ...Failure) {
 	work := "feed/" + id
-	var kept []Failure
+	kept := found
 	for _, was := range u.state.OpenWork {
 		if was.Work == work && was.Stage != "download" {
 			kept = append(kept, was.Failure)

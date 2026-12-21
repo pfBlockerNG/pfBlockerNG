@@ -1419,7 +1419,8 @@ A failure closes when an Update does the failed work again without it, or when w
 there (a feed, a group's list scripts, a Group Policy, Baseline's TOP1M or an Extra), which the next Update sees:
 
 - **A feed** closes once its source answers and its list is built. A failed download also closes when a check outside the apply
-  window finds the feed unchanged. An Update that does not ask the source closes nothing of it: the feed is not due, is of the other
+  window finds the feed unchanged. A failure of its script or its parse stays open beside a later failed download or check, which
+  ends before either runs again. An Update that does not ask the source closes nothing of it: the feed is not due, is of the other
   scope, is past the retry cap, or is only parsed again (a Reload). A failure of the Reload itself closes with the next one that
   succeeds; a script that failed on a download stays open until the next one. A feed put on hold closes with the next Update that
   runs it and finds its list, as it is not downloaded again.

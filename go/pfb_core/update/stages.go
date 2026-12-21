@@ -514,7 +514,7 @@ func (u *updater) changeDetection() error {
 			u.issues = append(u.issues, issue)
 			u.didFeed(item, feedstage.Result{}, &issue)
 		} else if plan.Decision != worklist.Now && item.Change.Verdict == feedstage.VerdictFailed {
-			u.did("feed/"+item.Feed.ID, feedFailure(item.Feed, apply.Issue{Stage: "download", Code: item.Change.Reason,
+			u.checked(item.Feed.ID, feedFailure(item.Feed, apply.Issue{Stage: "download", Code: item.Change.Reason,
 				Message: "the feed failed at its check; its last list stays"}))
 		} else if plan.Decision != worklist.Now && item.Change.Verdict == feedstage.VerdictUnchanged && asked(item, feedstage.Result{}) {
 			u.checked(item.Feed.ID)
@@ -637,11 +637,6 @@ func (u *updater) runFeeds(kinds ...string) error {
 			continue
 		}
 		r := u.stages[item.Feed.Kind].Run(context.Background(), item.Feed, item.Change)
-		if failedTransfer(r) {
-			if err := u.countFailure(item.Feed.Name); err != nil {
-				return err
-			}
-		}
 		var failed *apply.Issue
 		switch r.Disposition {
 		case "changed", "reparsed":
@@ -656,6 +651,11 @@ func (u *updater) runFeeds(kinds ...string) error {
 			}
 		}
 		u.didFeed(item, r, failed)
+		if failedTransfer(r) {
+			if err := u.countFailure(item.Feed.Name); err != nil {
+				return err
+			}
+		}
 		if item.Marker != "" { // a provider's marker stays while a category of it failed
 			u.markers[item.Marker] = u.markers[item.Marker] || r.Disposition == "failed"
 		}
