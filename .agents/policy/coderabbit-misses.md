@@ -13,6 +13,8 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `71cab1b01`  core: CIDR Aggregation merges a whole table, in IPv4 and IPv6  (#5212) — an earlier head was reviewed; Leveret triaged
+- `6a8a9011e`  feedparse: keep an IPv6 address or range whatever comment follows it  (#5195) — an earlier head was reviewed, its finding fixed
 - `5d590d6da`  crowdsec: drop the saved decisions file, retry the first pull sooner  (#5224) — not requested (owner); Leveret triaged
 - `3377f03fe`  core: recompute the dMax rows when the country database comes back  (#5200) — an earlier head was reviewed; Leveret triaged
 - `c739e17c2`  core: write the Match lists of the country limits  (#5199) — an earlier head was reviewed; Leveret triaged
