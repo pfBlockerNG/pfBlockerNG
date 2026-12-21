@@ -1419,7 +1419,8 @@ Describe 'pfb_recompute() continent/Uber alias exclusion from reputation (issue 
 End
 
 Describe 'pfb_recompute() keeps Custom List rows in their own list when pMAX or dMAX collapses their /24'
-	# Suppression carves feed lists only, never a group's Custom List (<group>_custom_v4).
+	# Suppression carves feed lists only, never a group's Custom List (the update names
+	# their deny files in ${pfbcustomlists}).
 	# A collapsed /24 must therefore land in a feed list, and the Custom List keeps its
 	# own rows: folded into a feed's /24 they would be carved away, and a /24 left in
 	# the Custom List would never be carved.
@@ -1440,6 +1441,8 @@ Describe 'pfb_recompute() keeps Custom List rows in their own list when pMAX or 
 		countsfile="${work}/counts"
 		printf '192.0.2.10\n192.0.2.11\n192.0.2.12\n' > "${snap}/Feed_v4.orig"
 		printf '192.0.2.9\n' > "${snap}/Own_custom_v4.orig"
+		pfbcustomlists="${work}/customlists"
+		printf 'Own_custom_v4\nTwo_custom_v4\n' > "$pfbcustomlists"
 	}
 	cleanup() { rm -rf "$work"; }
 	BeforeAll 'pfb_source'
@@ -1486,6 +1489,59 @@ Describe 'pfb_recompute() keeps Custom List rows in their own list when pMAX or 
 		The status should be success
 		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
 		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+	End
+
+	It "keeps every row of two Custom Lists beside a feed, and the feed holds the /24"
+		printf '192.0.2.9\n192.0.2.8\n' > "${snap}/Own_custom_v4.orig"
+		printf '192.0.2.7\n' > "${snap}/Two_custom_v4.orig"
+		printf '%s\n%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" "${snap}/Two_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 2
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal "$(printf '192.0.2.8\n192.0.2.9')"
+		The contents of file "${pfbdeny}Two_custom_v4.txt" should equal '192.0.2.7'
+	End
+
+	It 'a feed whose Header ends in _custom is still a feed: it holds the /24, and the Custom List keeps its row'
+		printf '192.0.2.10\n192.0.2.11\n192.0.2.12\n' > "${snap}/list_custom_v4.orig"
+		printf '%s\n%s\n' "${snap}/list_custom_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 2
+		The status should be success
+		The contents of file "${pfbdeny}list_custom_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+	End
+
+	It "a feed whose Header ends in _custom holds the /24 when an earlier group's Custom List shares it"
+		printf '192.0.2.10\n192.0.2.11\n192.0.2.12\n' > "${snap}/list_custom_v4.orig"
+		printf '%s\n%s\n' "${snap}/Own_custom_v4.orig" "${snap}/list_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 2
+		The status should be success
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+		The contents of file "${pfbdeny}list_custom_v4.txt" should equal '192.0.2.0/24'
+	End
+
+	It 'with De-Duplication on, a Custom List that already holds the /24 keeps it, and the feed gets no second copy'
+		printf '192.0.2.0/24\n' > "${snap}/Own_custom_v4.orig"
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 2
+		The status should be success
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal ''
+		The contents of file "$mastercat" should equal '192.0.2.0/24'
+	End
+
+	It 'with De-Duplication off, a Custom List that holds the /24 and the feed each keep their copy'
+		printf '192.0.2.0/24\n' > "${snap}/Own_custom_v4.orig"
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" off pmax 2
+		The status should be success
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
 	End
 
 	It 'a /24 that only Custom Lists hold still collapses into the highest-priority one'

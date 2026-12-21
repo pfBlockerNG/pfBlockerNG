@@ -1,9 +1,10 @@
 #shellcheck shell=sh
 # reputation_pmax() (the pMAX pass run after dMAX when both are on) collapses a /24
 # over the limit into the first deny file, in name order, that holds it. Suppression
-# carves feed lists only, never a group's Custom List (<group>_custom_v4.txt), so the
-# /24 must go to a feed list and the Custom List keeps its own rows. A /24 held only
-# by Custom Lists collapses as before. Addresses are RFC 5737 documentation ranges.
+# carves feed lists only, never a group's Custom List (the update names their deny
+# files in ${pfbcustomlists}), so the /24 must go to a feed list and the Custom List
+# keeps its own rows. A /24 held only by Custom Lists collapses as before. Addresses
+# are RFC 5737 documentation ranges.
 
 Describe 'reputation_pmax() keeps Custom List rows in their own list'
 	# shellcheck disable=SC2034  # consumed by the sourced reputation_pmax()
@@ -20,6 +21,8 @@ Describe 'reputation_pmax() keeps Custom List rows in their own list'
 		now='now'
 		count=0; countb=0
 		max=2
+		pfbcustomlists="${work}/customlists"
+		printf 'Aown_custom_v4\nOwn_custom_v4\n' > "$pfbcustomlists"
 	}
 	cleanup() { rm -rf "$work"; }
 	BeforeAll 'pfb_source'
@@ -50,6 +53,19 @@ Describe 'reputation_pmax() keeps Custom List rows in their own list'
 		The status should be success
 		The stdout should include 'Reputation - pMax Stats'
 		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+		The contents of file "$masterfile" should include 'Own_custom_v4 192.0.2.9'
+	End
+
+	It 'treats a feed whose Header ends in _custom as a feed: it holds the /24, and the Custom List keeps its row'
+		printf '192.0.2.10\n192.0.2.11\n192.0.2.12\n' > "${pfbdeny}Alist_custom_v4.txt"
+		printf '192.0.2.9\n' > "${pfbdeny}Own_custom_v4.txt"
+		printf 'Alist_custom_v4 192.0.2.10\nAlist_custom_v4 192.0.2.11\nAlist_custom_v4 192.0.2.12\nOwn_custom_v4 192.0.2.9\n' > "$masterfile"
+
+		When call reputation_pmax
+		The status should be success
+		The stdout should include 'Reputation - pMax Stats'
+		The contents of file "${pfbdeny}Alist_custom_v4.txt" should equal '192.0.2.0/24'
 		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
 		The contents of file "$masterfile" should include 'Own_custom_v4 192.0.2.9'
 	End
