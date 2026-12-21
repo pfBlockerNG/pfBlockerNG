@@ -27,7 +27,7 @@ import unbound_shim as shim
 SHIPPED_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # where pfb_unbound.py ships
 GEOIP_DB = "/usr/local/share/GeoIP/GeoLite2-Country.mmdb"  # init_standard() sets pfb["maxminddb"] to this
 RCODE_SERVFAIL = 2
-RCODES = {  # init_standard() builds rcodeDB from this table; a test holds the two equal
+RCODES = {  # the module's _RCODE_NAMES, which init_standard() copies into rcodeDB; a test holds the two equal
     0: "NoError",
     1: "FormErr",
     2: "ServFail",

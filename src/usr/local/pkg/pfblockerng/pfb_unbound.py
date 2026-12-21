@@ -4213,20 +4213,24 @@ _RCODE_NAMES: dict[int, str] = {
     22: "BADTRUNC",
     23: "BADCOOKIE",
 }
-# Values get_details_reply() writes to the Resolved column itself, besides the RCODE names (_RCODE_NAMES).
-_REPLY_COLUMN_VALUES = frozenset(("NXDOMAIN", "NODATA", "DNSSEC", "SOA", "NSEC3", "NS", "noAAAA"))
+# Values get_details_reply() writes to the Resolved column itself, besides the RCODE names (_RCODE_NAMES) and addresses.
+_REPLY_COLUMN_VALUES = frozenset(("DNSSEC", "SOA", "NSEC3", "noAAAA"))
 
 
 def _mark_record_text(text: str) -> str:
     """Start record text with "|" when it is empty or its first part reads as one of the column's own values.
 
-    Joined record text never starts with "|", so a marked value cannot be taken for NXDOMAIN, an RCODE name or the
-    other values, and the rewrites and GeoIP lookup that follow do not match it.
+    Those values are an RCODE name, _REPLY_COLUMN_VALUES and an address. Joined record text never starts with "|",
+    so a marked value cannot be taken for one of them, and the rewrites and GeoIP lookup that follow do not match it.
     """
     head = text.split("|", 1)[0].strip()
     if not head or head in _REPLY_COLUMN_VALUES or head in _RCODE_NAMES.values():
         return "|" + text
-    return text
+    try:
+        ipaddress.ip_address(head)
+    except Exception:
+        return text
+    return "|" + text
 
 
 def get_details_reply(
