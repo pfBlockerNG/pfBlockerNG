@@ -42,7 +42,7 @@ global $pfb;
 pfb_global();
 
 // Get log files from directory
-function getlogs($logdir, $log_extentions = array('log')) {
+function getlogs($logdir, $log_extentions = array('log'), $logtype = array()) {
 	if (!is_array($log_extentions)) {
 		$log_extentions = array($log_extentions);
 	}
@@ -57,8 +57,9 @@ function getlogs($logdir, $log_extentions = array('log')) {
 		}
 	}
 
-	// Convert to filenames only
+	// Convert to filenames only, keeping the ones this user may open (pfb_validate_filepath() agrees)
 	$log_filenames = array_map('basename', $log_filenames);
+	$log_filenames = array_filter($log_filenames, fn($name) => pfb_log_name_visible((array)$logtype, $name));
 
 	asort($log_filenames);
 	return $log_filenames;
@@ -69,7 +70,9 @@ function getlogs($logdir, $log_extentions = array('log')) {
 		ext	=>	Log extentions (array for multiple extentions)
 		logdir	=>	Log directory
 		clear	=>	Add clear button (TRUE/FALSE)
-		download=>	Add download button (TRUE/FALSE)	*/
+		download=>	Add download button (TRUE/FALSE)
+		own_prefix =>	Names the package owns in a shared folder (with others_page)
+		others_page =>	pfSense page a user must be allowed to open to see any other name	*/
 
 $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'logdir'	=> "{$pfb['logdir']}/",
@@ -141,6 +144,8 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 			'aliaslogs'	=> array('name'		=> 'Alias Files',
 						'ext'		=> 'txt',
 						'logdir'	=> "{$pfb['aliasdir']}/",
+						'own_prefix'	=> PFB_MANAGED_FILTER_PFX,
+						'others_page'	=> 'diag_tables.php',
 						'download'	=> TRUE,
 						'clear'		=> FALSE
 						),
@@ -216,6 +221,10 @@ function pfb_validate_filepath($validate, $pfb_logtypes, $action) {
 			continue;
 		}
 
+		if (!pfb_log_name_visible($type, $file)) {
+			continue;
+		}
+
 		// The requested action must be enabled for this logtype ('load' has no flag).
 		if (($action == 'clear' && empty($type['clear'])) ||
 		    ($action == 'download' && empty($type['download']))) {
@@ -240,6 +249,16 @@ function pfb_validate_filepath($validate, $pfb_logtypes, $action) {
 	}
 
 	return FALSE;
+}
+
+/*	The Alias Files folder is pfSense's own and holds the table of every URL Table alias. A logtype
+	with 'own_prefix' offers its own names to every user of this page, and any other name only to
+	a user who may also open 'others_page', the pfSense page that shows those files (issue #5229).	*/
+function pfb_log_name_visible(array $type, string $file): bool {
+	if (!isset($type['own_prefix']) || str_starts_with($file, $type['own_prefix'])) {
+		return TRUE;
+	}
+	return isset($type['others_page']) && function_exists('isAllowedPage') && isAllowedPage($type['others_page']);
 }
 
 enum PfbLogTarget {
@@ -469,7 +488,7 @@ $pfb_sel = $pfb_logtypes[$selected];
 if (isset($pfb_sel['logs'])) {
 	$logs = $pfb_sel['logs'];
 } else {
-	$logs = getlogs($pfb_sel['logdir'], $pfb_sel['ext']);
+	$logs = getlogs($pfb_sel['logdir'], $pfb_sel['ext'], $pfb_sel);
 }
 
 $logdir		= $pfb_sel['logdir'] ?: '/var/db/pfblockerng';
