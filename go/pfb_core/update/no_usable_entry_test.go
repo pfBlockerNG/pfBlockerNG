@@ -19,12 +19,12 @@ func TestAFeedWithoutAUsableEntryIsOpenUntilItIsRepaired(t *testing.T) {
 	fx := newLoopFixture(t)
 	must(t, fx, manual(), 500, false)
 	both := Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4", "dnsbl:D"}}
-	touch(t, filepath.Join(fx.src, "A.txt"), "<html>\n<body>This list has moved</body>\n</html>\n")
+	touch(t, filepath.Join(fx.src, "A.txt"), "<html>\n<body>This list has moved</body>\n<p>Ask us</p>\n</html>\n")
 	touch(t, filepath.Join(fx.src, "D.txt"), "This list has been discontinued\n")
 	must(t, fx, both, 1000, false)
 	wantOpen(t, fx, "after the first Update", d, a)
 	got, err := ReadFailures(fx.state)
-	if err != nil || len(got) != 2 || fmt.Sprint(got[0].Params) != "map[lines:1 skipped:0]" || fmt.Sprint(got[1].Params) != "map[lines:3 skipped:0]" {
+	if err != nil || len(got) != 2 || fmt.Sprint(got[0].Params) != "map[lines:1 skipped:0]" || fmt.Sprint(got[1].Params) != "map[lines:2 skipped:0]" {
 		t.Errorf("failures %+v, %v; want the unread lines of each as its params", got, err)
 	}
 	must(t, fx, both, 2000, false)
