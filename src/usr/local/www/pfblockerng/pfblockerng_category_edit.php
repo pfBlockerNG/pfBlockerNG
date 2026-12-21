@@ -165,8 +165,8 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 	$all_group	= array();
 	// issue #1496: reads at 275-284/319-321 when a stale-atype add/addgroup
 	// (bookmarked link after a catalog change) finds no matching feed/alias below.
-	$a_aliasname	= $a_description = $a_cron = $a_script = '';
-	$a_feed		= array();
+	$a_aliasname	= $a_description = $a_cron = '';
+	$a_feed		= $a_scripts = array();
 
 	$rowdata	= PfbConfig::readSection("installedpackages/{$conf_type}/config");
 
@@ -227,7 +227,9 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 						$a_description	= $data['description'];
 						$a_cron		= $data['cron'];
 
-						$a_script	= $a_script ?: ($feed['script'] ?? '');
+						if (isset($feed['script'])) {
+							$a_scripts[$feed['script']] = TRUE;
+						}
 						$all_group[] = pfb_catalog_feed_row($feed);
 					}
 				}
@@ -291,7 +293,8 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 			$rowdata[$rowid]['description']	= $a_description;
 			$rowdata[$rowid]['cron']	= $a_cron;
 			$rowdata[$rowid]['row']		= $all_group;
-			$rowdata[$rowid]['script_pre']	= $a_script;
+			// issue #5136: a group that alias names made of two may name two scripts: neither reads the other's feeds, so the user chooses
+			$rowdata[$rowid]['script_pre']	= count($a_scripts) === 1 ? array_key_first($a_scripts) : '';
 		}
 	}
 }
@@ -324,7 +327,7 @@ $list_prefix = ($gtype == 'ipv4' || $gtype == 'ipv6') ? 'ip' : 'dnsbl';
 // issue #4454: the scripts Core keeps, its built-ins and the admin's, and the list's own
 $pfb_script_row = PfbConfig::readSection("installedpackages/{$conf_type}/config")[$rowid] ?? [];
 ['pre' => $options_script_pre, 'post' => $options_script_post] = pfb_list_script_options($list_prefix, pfb_list_scripts_core(),
-    is_array($pfb_script_row) ? $pfb_script_row : []);
+    is_array($pfb_script_row) ? $pfb_script_row : [], $_POST['script_pre'] ?? $rowdata[$rowid]['script_pre'] ?? '');	// issue #5136: posted, or selected above
 $options_script_pre		= array_merge(array('' => 'None'), $options_script_pre);
 $script_pre_settings = pfb_category_script_pre_render($list_prefix, $options_script_pre);
 

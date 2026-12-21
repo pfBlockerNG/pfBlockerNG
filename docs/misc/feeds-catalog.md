@@ -15,7 +15,8 @@ fails without one while **Require Converter Scripts** is on:
 ```
 
 - Adding the feed, or its whole group, from the Feeds page selects the script as the group's **Pre-process Script**. A script that the
-  group already has stays, and the feed's info text on that page names the one it needs.
+  group already has stays, and the feed's info text on that page names the one it needs. When alias names of the Feeds page
+  join two catalog groups whose feeds name different scripts, adding the group selects none.
 - A group has one Pre-process Script, so its feeds name at most one. It runs on every feed of the group, at every Update. So a feed
   that needs one stands in a group of its own, as Project HoneyPot's and AWS's do: other feeds beside it would be parsed again each time
   and no longer be judged by Require Converter Scripts. An administrator may still mix them, so a script that can tell its own

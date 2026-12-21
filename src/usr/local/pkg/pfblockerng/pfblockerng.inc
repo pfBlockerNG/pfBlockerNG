@@ -13497,11 +13497,15 @@ function pfb_list_script_save(callable $call, string $name, string $content, boo
 
 /**
  * Issue #4454: the pre- and post-scripts a list of kind $prefix (ip, dnsbl) may name, as select options: the ones Core lists
- * ($scripts; NULL: it did not answer) and the ones the list $row already names, so saving it keeps them.
+ * ($scripts; NULL: it did not answer) and the ones the list $row already names, so saving it keeps them. Issue #5136: when Core did
+ * not answer, also the pre-script $selected in the form, if its name is a built-in's: a feed added from the Feeds page needs it.
  */
-function pfb_list_script_options(string $prefix, ?array $scripts, array $row): array
+function pfb_list_script_options(string $prefix, ?array $scripts, array $row, mixed $selected = ''): array
 {
 	$names = [...array_keys($scripts ?? []), (string) ($row['script_pre'] ?? ''), (string) ($row['script_post'] ?? '')];
+	if ($scripts === NULL && is_string($selected) && preg_match("/^{$prefix}_pre_pfB_\w+\.star\$/D", $selected) === 1) {
+		$names[] = $selected;
+	}
 	$options = ['pre' => [], 'post' => []];
 	foreach ($names as $name) {
 		foreach (['pre', 'post'] as $when) {
@@ -21001,8 +21005,9 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 		}
 	}
 
-	// Every payload leaf of the synced sections in the persisted shape: its digest differs from the accepted one only by ignored leaves
-	// and by a shipped script that this node keeps and the payload does not have (issue #5136), which $ignored need not list.
+	// Every payload leaf of the synced sections in the persisted shape: its digest differs from the accepted one by ignored leaves, and
+	// by what this node keeps and the payload does not have, which $ignored need not list: a shipped script (issue #5136), and a
+	// section that an older sender does not send.
 	$flat = array();
 	$walk = static function (string $path, mixed $value) use (&$walk, &$flat): void {
 		if (is_array($value) && $value !== array()) {

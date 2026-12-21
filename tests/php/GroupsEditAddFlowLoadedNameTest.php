@@ -56,7 +56,12 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 			'feeds' => [
 				['header' => 'Plain', 'url' => 'https://example.invalid/plain.txt'],
 				['header' => 'Document', 'url' => 'https://example.invalid/document.xml', 'script' => 'ip_pre_document.star'],
+				['header' => 'Document_Two', 'url' => 'https://example.invalid/document2.xml', 'script' => 'ip_pre_document.star'],
 			],
+		], 'Other' => [
+			'description' => 'Another document',
+			'cron' => 'EveryDay',
+			'feeds' => [['header' => 'Other', 'url' => 'https://example.invalid/other.json', 'script' => 'ip_pre_pfB_Other.star']],
 		]]], JSON_THROW_ON_ERROR));
 		$pfb['feeds'] = $this->catalog;
 	}
@@ -75,11 +80,15 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 
 	/**
 	 * @param list<string|array<string, mixed>> $stored the groups stored in the section, in row order: each by its name, or whole
+	 * @param array<string, string> $settings the alias names set on the Feeds page
 	 * @return array{rowid: int|string, loaded: mixed, rowdata: array<mixed>} the row the form edits, the name it is to carry, the page's in-memory groups
 	 */
-	private function addFlow(string $gtype, string $conf, array $stored, string $action, string $atype): array
+	private function addFlow(string $gtype, string $conf, array $stored, string $action, string $atype, array $settings = []): array
 	{
 		$GLOBALS['config'] = $stored === [] ? [] : ['installedpackages' => [$conf => ['config' => array_map(static fn (string|array $group): array => is_array($group) ? $group : ['aliasname' => $group, 'row' => []], $stored)]]];
+		if ($settings !== []) {
+			$GLOBALS['config']['installedpackages']['pfblockerngglobal'] = $settings;
+		}
 		unset($_POST['save']);
 		$prologue = pfb_test_page_region(self::PAGE, "if ((\$action == 'add' || \$action == 'addgroup') && !empty(\$atype)", '// Catalog links prepopulate $rowdata');
 		// act=add onto an alias that is not stored yet reads the new group's 'row' before it exists: a notice of the page, not of this test
@@ -160,6 +169,34 @@ final class GroupsEditAddFlowLoadedNameTest extends TestCase
 			'a feed without one' => ['add', 'Plain', $mixed([]), ''],
 			'a feed without one into a group with its own' => ['add', 'Plain', $mixed(['script_pre' => 'ip_pre_mine.sh']), 'ip_pre_mine.sh'],
 		];
+	}
+
+	/** Alias names of the Feeds page can put two catalog groups into one: its feeds may then name two scripts, and neither reads the other's. */
+	public function testAGroupWhoseFeedsNameTwoScriptsSelectsNone(): void
+	{
+		$form = $this->addFlow('ipv4', self::IPV4, [], 'addgroup', 'Both', ['feed_mixed' => 'Both', 'feed_other' => 'Both']);
+
+		$this->assertCount(4, $form['rowdata'][0]['row'] ?? [], 'before-state: the group has the feeds of both');
+		$this->assertSame('', $form['rowdata'][0]['script_pre'] ?? NULL);
+	}
+
+	/** WHEN Core does not list its scripts THEN the page still offers the one its add flow selected, and takes it back from the form. */
+	public function testTheSelectedScriptIsOnOfferWhileCoreDoesNotAnswer(): void
+	{
+		$form = $this->addFlow('ipv4', self::IPV4, [], 'add', 'Other');
+		$region = pfb_test_page_region(self::PAGE, '// issue #4454: the scripts Core keeps', "\$options_script_pre\t\t= array_merge");
+		$region = str_replace('pfb_list_scripts_core()', 'NULL', $region, $calls);
+		$this->assertSame(1, $calls, 'before-state: the page asks Core here, and only here');
+		$vars = ['list_prefix' => 'ip', 'conf_type' => self::IPV4, 'rowid' => 0];
+		$want = ['ip_pre_pfB_Other.star' => 'ip_pre_pfB_Other.star'];
+
+		$this->assertSame($want, pfb_test_page_eval($region, $vars + ['rowdata' => $form['rowdata']])['options_script_pre']);
+		$_POST['script_pre'] = 'ip_pre_pfB_Other.star';
+		try {
+			$this->assertSame($want, pfb_test_page_eval($region, $vars + ['rowdata' => []])['options_script_pre']);
+		} finally {
+			unset($_POST['script_pre']);
+		}
 	}
 
 	/** @param list<array<string, mixed>> $stored */
