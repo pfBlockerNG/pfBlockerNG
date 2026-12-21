@@ -1079,6 +1079,13 @@ than O(table)), falling back to atomic `pfctl -T replace` when the churn ratio â
 boot/enable-disable path. In all cases the **end-state invariant** holds: `pfctl -t <t> -T show`
 membership is the canonical desired set â€” identical to what a full replace would load.
 
+**A failed update keeps the last generation (issue #5132).** The Outpost apply keeps the mirror it replaces as
+`<mirror>.old` until the table is updated. When a batch or the replace fails, no further batch is sent, and that mirror goes
+back in place and into the table by one `-T replace`, whether the table's lists block or permit. A table is then never left
+between two generations, and a filter reload loads the last good one. The failure stays reported, the cursor stays, and the
+open `ip/<table>/apply` entry makes the next run start with a replace, which no delta follows when it fails. A failed first
+load has nothing to go back to: its mirror stays for the next run's replace.
+
 **Config fields** (both registered in `PfbConfig` / `pfb_cfg_registry()`; IP Settings page):
 
 | Key | Type | Default | Notes |
@@ -2551,7 +2558,7 @@ next success. Open is idempotent-by-key: opening an already-open key refreshes
 | Facility | Stage | Writer/clearer site | Notes |
 | --- | --- | --- | --- |
 | `ip`, `dnsbl` | Core's stage (`download`, `script`, `parse`, `dedup`; `core` for Core's `apply`) | `pfb_outpost_issues()` (`pfblockerng_extra.inc`), from the v2 apply request's issues | item is the resource; an entry this apply opened that a later request no longer names is closed |
-| `ip` | `apply` | `pfb_pfctl_table_op()` and `pfb_apply_alias_delta_members()` (`pfblockerng.inc`) | a failed call opens the key; a successful replace or kill closes it (the delta's replace branch, the rule-change pre-sync, aggregate build/teardown, Core's apply retry); the dashboard's Clear Failed leaves it open (issue #4599); a delta batch never closes it (issue #4189): a failed or skipped batch opens it naming that failure; a delta run that sent a batch and then stopped on a refused line or ended on a wrong count opens it naming the reason, unless a pfctl call of the run failed or a batch file could not be written, whose message it keeps; an exception after a batch went out opens it when no failure of the run had, and escapes; a run that finds the key open replaces the table from its mirror instead of applying its delta, and when that replace fails applies its delta after it, the key staying open, so a table whose replace keeps failing still moves (only a replace the open key forced falls back: not mode `replace`, a forced replace, auto mode's churn replace, nor a run with a negative count); issue #980 logging level remains unchanged |
+| `ip` | `apply` | `pfb_pfctl_table_op()` and `pfb_apply_alias_delta_members()` (`pfblockerng.inc`) | a failed call opens the key; a successful replace or kill closes it (the delta's replace branch, the rule-change pre-sync, aggregate build/teardown, Core's apply retry); the dashboard's Clear Failed leaves it open (issue #4599); a delta batch never closes it (issue #4189): a failed or skipped batch opens it naming that failure; a delta run that sent a batch and then stopped on a refused line or ended on a wrong count opens it naming the reason, unless a pfctl call of the run failed or a batch file could not be written, whose message it keeps; an exception after a batch went out opens it when no failure of the run had, and escapes; a run that finds the key open replaces the table from its mirror instead of applying its delta, and ends when that replace fails; putting a table's last generation back after a failure never closes it (issue #5132); issue #980 logging level remains unchanged |
 | `dnsbl` | `apply` | `pfb_dnsbl_apply_ledger_update()` and `pfb_reload_unbound()` (`pfblockerng.inc`) | convergence paths update the key; disabled-mode teardown clears it; the quarter-hour maintenance reads the DNSBL apply while the key is open; the dashboard's Clear Failed leaves it open |
 | `dnsbl` | `parse` | decider-owned `pfbPyStatusOpen()` / `pfbPyStatusClose()` sites (`decider/pfb_unbound_status.go`) | loader/build failures with stable item identities use the gateway ledger; capability and background-thread errors remain free text |
 

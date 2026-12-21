@@ -488,104 +488,6 @@ SH
 	// Failure is reported, never only logged
 	// ---------------------------------------------------------------------------------------------------------------
 
-	/** @return array<string, array{0: list<int>}> the calls that fail: three add batches (calls 1 to 3), then one delete (call 4) */
-	public static function failingCalls(): array
-	{
-		return [
-			'the first batch'  => [[1]],
-			'a middle batch'   => [[2]],
-			'the last batch'   => [[4]],
-			'every batch'      => [[1, 2, 3, 4]],
-		];
-	}
-
-	/**
-	 * A failed pfctl call fails the result, and every remaining batch is still sent: the table ends as close to the desired
-	 * set as pf allows, and the caller, told of the failure, keeps its cursor so the table is later replaced from its mirror.
-	 *
-	 * @param list<int> $failing
-	 */
-	#[DataProvider('failingCalls')]
-	public function testAFailedPfctlCallFailsTheResultAndTheRemainingBatchesAreStillSent(array $failing): void
-	{
-		$add = self::addresses(129, 1);
-		$remove = self::addresses(1, 2);
-		$this->assertSame(['delta' => TRUE, 'ok' => TRUE], $this->apply($add, $remove, 10000, 10000, 'delta'), 'before: no call fails');
-		unlink("{$this->dir}/log");
-
-		file_put_contents("{$this->dir}/fail", implode("\n", $failing) . "\n");
-		$result = $this->apply($add, $remove, 10000, 10000, 'delta');
-
-		$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $result);
-		$this->assertSame([['add', 64], ['add', 64], ['add', 1], ['delete', 1]], $this->shape(), 'every batch is sent after a failure');
-	}
-
-	/** @return array<string, array{list<int>, bool}> the calls that fail, of three add batches (calls 1 to 3) and one delete (call 4), and whether the delete is sent */
-	public static function failingCallsOfADenyTable(): array
-	{
-		return [
-			'the first add batch' => [[1], FALSE],
-			'a middle add batch'  => [[2], FALSE],
-			'the last add batch'  => [[3], FALSE],
-			'the delete batch'    => [[4], TRUE],
-		];
-	}
-
-	/**
-	 * Scenario (issue #5132): an added network of a Deny table may cover what the deletes remove. Given $keep_old, when an add batch
-	 * fails, then the other adds are sent and no delete is: every address blocked before stays blocked. One log line says so.
-	 *
-	 * @param list<int> $failing
-	 */
-	#[DataProvider('failingCallsOfADenyTable')]
-	public function testADenyTableKeepsItsOldEntriesAfterAFailedAdd(array $failing, bool $deletes): void
-	{
-		file_put_contents("{$this->dir}/fail", implode("\n", $failing) . "\n");
-		$offset = self::logOffset();
-
-		$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $this->applyDeny($this->batchdir));
-
-		$this->assertSame([['add', 64], ['add', 64], ['add', 1], ...($deletes ? [['delete', 1]] : [])], $this->shape());
-		$says = array_filter(self::loggedSince($offset), static fn (string $l): bool => str_contains($l, 'its old entries stay'));
-		$this->assertCount($deletes ? 0 : 1, $says, 'the log says that nothing was removed');
-	}
-
-	/** GIVEN an open entry whose replace fails WHEN an add of the delta after it fails too THEN nothing is deleted; when every add succeeds, the delete is sent. */
-	public function testADenyTableWhoseForcedReplaceFailsDeletesOnlyAfterEveryAdd(): void
-	{
-		foreach (["1\n" => [['delete', 1]], "1\n3\n" => []] as $failing => $last) {
-			@unlink("{$this->dir}/log");
-			pfb_sync_status_open('ip', self::TABLE, 'apply', 'an earlier run failed', $this->dir);
-			file_put_contents("{$this->dir}/fail", $failing);
-			$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $this->applyDeny($this->batchdir));
-			$this->assertSame([['replace', 1], ['add', 64], ['add', 64], ['add', 1], ...$last], $this->shape());
-		}
-	}
-
-	/** WHEN the batch file of a Deny table's add cannot be written THEN nothing is deleted either. */
-	public function testADenyTableKeepsItsOldEntriesAfterASkippedAdd(): void
-	{
-		$batchdir = $this->batchdir;
-		$source = static function () use ($batchdir): Generator {
-			rename($batchdir, "{$batchdir}.away");
-			yield from self::addresses(64, 1);
-			rename("{$batchdir}.away", $batchdir);	// resumed after the first batch was pushed
-			yield '10.1.1.0';
-		};
-		$result = pfb_apply_alias_delta_members($this->pfctl(), self::TABLE, $this->members('mirror', ['10.255.0.1']),
-			static fn (): array => [$source(), ['10.2.0.1']], 65, 1, 100000, 100000, 'delta', 64, FALSE, $this->batchdir, TRUE);
-		$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $result);
-		$this->assertSame([['add', 1]], $this->shape());
-	}
-
-	/** A delta of 129 adds and one delete, as the Outpost applies it to a Deny table. @return array{delta: bool, ok: bool} */
-	private function applyDeny(string $tmpdir): array
-	{
-		return pfb_apply_alias_delta_files($this->pfctl(), self::TABLE, 'ipv4', $this->members('mirror', ['10.255.0.1']),
-			$this->members('add', self::addresses(129, 1)), 129, $this->members('remove', ['10.2.0.1']), 1, 10000, 10000, 'delta', 64, FALSE,
-			$tmpdir, TRUE);
-	}
-
 	public function testAFailedReplaceFailsTheResult(): void
 	{
 		file_put_contents("{$this->dir}/fail", "1\n");
@@ -1092,31 +994,28 @@ SH
 
 	/**
 	 * @return array<string, array{string, int, int, list<int>, list<array{0: string, 1: int}>, string}> the path, the members to add
-	 *   and to remove, the calls that fail, the calls pfctl sees, and the verb of the last failed call
+	 *   and to remove, the calls that fail, the calls pfctl sees, and the verb of the failed call
 	 */
-	public static function runsWithAFailedBatchAndALaterSuccess(): array
+	public static function runsWithAFailedBatch(): array
 	{
 		$rows = [];
 		foreach (['files', 'arrays'] as $path) {
-			$rows["{$path}: the add batch fails, the delete batch succeeds"] = [$path, 1, 1, [1], [['add', 1], ['delete', 1]], 'add'];
-			$rows["{$path}: the first of three add batches fails"] = [$path, 129, 1, [1], [['add', 64], ['add', 64], ['add', 1], ['delete', 1]], 'add'];
-			$rows["{$path}: a middle batch fails"] = [$path, 129, 1, [2], [['add', 64], ['add', 64], ['add', 1], ['delete', 1]], 'add'];
-			$rows["{$path}: an add and a delete batch fail, the last delete succeeds"] = [$path, 129, 65, [1, 4],
-				[['add', 64], ['add', 64], ['add', 1], ['delete', 64], ['delete', 1]], 'delete'];
+			$rows["{$path}: a middle add batch fails"] = [$path, 129, 1, [2], [['add', 64], ['add', 64]], 'add'];
+			$rows["{$path}: the first of three delete batches fails"] = [$path, 1, 129, [2], [['add', 1], ['delete', 64]], 'delete'];
 		}
 		return $rows;
 	}
 
 	/**
-	 * Scenario: a delta goes out in several batches and one fails. Given no open entry, when a later batch of the same run
-	 * succeeds, then the entry the failed batch opened is still open when the run returns, holding the last failure's message:
-	 * the kernel table is behind its mirror, so the tick's retry must find it. Every batch is still sent.
+	 * Scenario: a delta goes out in several batches and one fails. Given no open entry, when a batch fails, then
+	 * it is the last one sent, and the entry it opened is still open when the run returns, holding its message: the tick's retry
+	 * must find it.
 	 *
 	 * @param list<int> $failing
 	 * @param list<array{0: string, 1: int}> $shape
 	 */
-	#[DataProvider('runsWithAFailedBatchAndALaterSuccess')]
-	public function testAFailedBatchLeavesTheApplyEntryOpenWhateverLaterBatchesDid(string $path, int $adds, int $removes, array $failing,
+	#[DataProvider('runsWithAFailedBatch')]
+	public function testAFailedBatchIsTheLastOneAndLeavesTheApplyEntryOpen(string $path, int $adds, int $removes, array $failing,
 	    array $shape, string $last_failed): void
 	{
 		$add = self::addresses($adds, 1);
@@ -1127,61 +1026,33 @@ SH
 		$result = $this->applyOn($path, $add, $remove);
 
 		$this->assertResultOn($path, TRUE, FALSE, $result);
-		$this->assertSame($shape, $this->shape(), 'every batch is sent after a failure');
+		$this->assertSame($shape, $this->shape());
 		$this->assertSame([self::failedCallEntry($last_failed)], $this->openEntries(), 'the failed batch keeps the entry open');
 	}
 
 	/**
-	 * Scenario: a batch whose file cannot be written is skipped. Given no open entry, when the next batch is written and
-	 * succeeds, then the entry the skipped batch opened is still open when the run returns. The member source swaps the
-	 * batch directory for a regular file while the first batch is written, and puts it back for the second.
+	 * Scenario: an add batch whose file cannot be written counts as a failed one. Given no open entry, when the second of three is
+	 * not written, then no other is sent, and the entry it opened is still open when the run
+	 * returns. The member source swaps the batch directory for a regular file while the second batch is written.
 	 */
-	public function testASkippedBatchLeavesTheApplyEntryOpenWhenALaterBatchSucceeds(): void
+	public function testAnAddBatchThatCannotBeWrittenIsTheLastOneAndLeavesTheApplyEntryOpen(): void
 	{
 		$batchdir = $this->batchdir;
 		$source = static function () use ($batchdir): Generator {
-			rename($batchdir, "{$batchdir}.away");
-			file_put_contents($batchdir, '');
 			yield from self::addresses(64, 1);
 			// resumed after the first batch was pushed
-			unlink($batchdir);
-			rename("{$batchdir}.away", $batchdir);
-			yield '10.1.1.0';
+			rename($batchdir, "{$batchdir}.away");
+			file_put_contents($batchdir, '');
+			yield from self::addresses(65, 3);
 		};
 		$this->assertSame([], $this->openEntries(), 'before: no entry is open');
 
 		$result = pfb_apply_alias_delta_members($this->pfctl(), self::TABLE, $this->members('mirror', ['10.255.0.1']),
-			static fn (): array => [$source(), []], 65, 0, 100000, 100000, 'delta', 64, FALSE, $this->batchdir);
+			static fn (): array => [$source(), ['10.2.0.1']], 129, 1, 100000, 100000, 'delta', 64, FALSE, $this->batchdir);
 
 		$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $result);
-		$this->assertSame([['add', 1]], $this->shape(), 'the skipped batch is not sent, the next one is');
+		$this->assertSame([['add', 64]], $this->shape());
 		$this->assertStringContainsString('batch file', $this->theEntry()['message']);
-	}
-
-	/**
-	 * Scenario: an add batch fails in pfctl and a later batch of the same run cannot be written. Given the entry the failed call
-	 * opened, when the later batch file fails, then the entry still names pfctl's error: that is what the tick's retry and the
-	 * Sync Status page need, not the later reason. The member source swaps the batch directory for a regular file once the first
-	 * batch is pushed.
-	 */
-	public function testABatchFileFailureKeepsTheMessageOfAnEarlierPfctlFailure(): void
-	{
-		$batchdir = $this->batchdir;
-		$source = static function () use ($batchdir): Generator {
-			yield from self::addresses(64, 1);
-			// resumed after the first batch was pushed
-			rename($batchdir, "{$batchdir}.away");
-			file_put_contents($batchdir, '');
-			yield '10.1.1.0';
-		};
-		file_put_contents("{$this->dir}/fail", "1\n");
-
-		$result = pfb_apply_alias_delta_members($this->pfctl(), self::TABLE, $this->members('mirror', ['10.255.0.1']),
-			static fn (): array => [$source(), []], 65, 0, 100000, 100000, 'delta', 64, FALSE, $this->batchdir);
-
-		$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $result);
-		$this->assertSame([['add', 64]], $this->shape(), 'the first batch is sent, the second is skipped');
-		$this->assertSame([self::failedCallEntry('add')], $this->openEntries(), 'the entry keeps the pfctl failure');
 	}
 
 	/** @return array<string, array{string}> */
@@ -1241,79 +1112,16 @@ SH
 		$this->assertSame([], $this->openEntries());
 	}
 
-	/**
-	 * @return array<string, array{string, list<int>, string}> the path, the calls that fail (call 1 is the replace), and the verb
-	 *   whose failure the entry names at the end
-	 */
-	public static function failedReplacesOfARunThatFoundTheEntryOpen(): array
-	{
-		$rows = [];
-		foreach (['files', 'arrays'] as $path) {
-			$rows["{$path}: the replace fails, every batch succeeds"] = [$path, [1], 'replace'];
-			$rows["{$path}: the replace fails, then an add batch fails"] = [$path, [1, 3], 'add'];
-		}
-		return $rows;
-	}
-
-	/**
-	 * Scenario: a table whose replace keeps failing (pf's table-entries limit lets small batches through but not a full replace)
-	 * must not be frozen. Given the open entry, when the replace that the entry forced fails, then the run's delta goes out
-	 * after it, batch by batch, so the table keeps moving; the entry stays open, holding the last failure's message, and one
-	 * log line says so. The run reports the delta path taken and ok FALSE: the table is still not its mirror. (This test
-	 * replaces one that pinned the earlier rule: the failed replace was the end of the run.)
-	 *
-	 * @param list<int> $failing
-	 */
-	#[DataProvider('failedReplacesOfARunThatFoundTheEntryOpen')]
-	public function testAFailedReplaceThatTheOpenEntryForcedIsFollowedByTheDeltaAndTheEntryStaysOpen(string $path, array $failing,
-	    string $last_failed): void
-	{
-		pfb_sync_status_open('ip', self::TABLE, 'apply', 'an earlier run failed', $this->dir);
-		file_put_contents("{$this->dir}/fail", implode("\n", $failing) . "\n");
-		$offset = self::logOffset();
-
-		$result = $this->applyOn($path, self::addresses(129, 1), self::addresses(1, 2));
-
-		$this->assertResultOn($path, TRUE, FALSE, $result);
-		$this->assertSame([['replace', 1], ['add', 64], ['add', 64], ['add', 1], ['delete', 1]], $this->shape(),
-			'the replace, then every batch of the delta');
-		$this->assertSame([self::failedCallEntry($last_failed)], $this->openEntries(), 'the entry stays open');
-		$says = array_filter(self::loggedSince($offset), static fn (string $l): bool => str_contains($l, 'the replace failed, so'));
-		$this->assertCount(1, $says, 'one line says the delta goes out: ' . implode(' | ', self::loggedSince($offset)));
-	}
-
-	/**
-	 * Scenario: given the open entry and nothing to apply, when the forced replace fails, then no call follows it and the run
-	 * reports ok FALSE: an empty delta does not make the table its mirror.
-	 */
-	public function testAFailedForcedReplaceWithNothingToApplyStillFailsTheResult(): void
+	/** Scenario: given the open entry, when the replace that the entry forced fails, then the run ends: no delta follows it, and the entry stays open. */
+	#[DataProvider('bothPaths')]
+	public function testAFailedReplaceThatTheOpenEntryForcedIsTheEndOfTheRun(string $path): void
 	{
 		pfb_sync_status_open('ip', self::TABLE, 'apply', 'an earlier run failed', $this->dir);
 		file_put_contents("{$this->dir}/fail", "1\n");
-		$offset = self::logOffset();
 
-		$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $this->apply([], [], 100, 100, 'delta'));
+		$this->assertResultOn($path, FALSE, FALSE, $this->applyOn($path, self::addresses(129, 1), self::addresses(1, 2)));
 
 		$this->assertSame([['replace', 1]], $this->shape());
-		$this->assertSame([self::failedCallEntry('replace')], $this->openEntries());
-		$says = array_filter(self::loggedSince($offset), static fn (string $l): bool => str_contains($l, 'the delta goes out'));
-		$this->assertSame([], array_values($says), 'no delta goes out, so no line says one does');
-	}
-
-	/**
-	 * Scenario: given the open entry and a negative count, when the forced replace fails, then nothing follows it: a delta
-	 * trusts its counts, and a negative one is refused.
-	 */
-	public function testAFailedForcedReplaceWithANegativeCountIsTheEndOfTheRun(): void
-	{
-		pfb_sync_status_open('ip', self::TABLE, 'apply', 'an earlier run failed', $this->dir);
-		file_put_contents("{$this->dir}/fail", "1\n");
-
-		$result = pfb_apply_alias_delta_files($this->pfctl(), self::TABLE, 'ipv4', $this->members('mirror', ['10.255.0.1']),
-			$this->members('add', ['10.1.0.1']), 1, $this->members('remove', []), 0, -1, 100, 'delta', 64, FALSE, $this->batchdir);
-
-		$this->assertSame(['delta' => FALSE, 'ok' => FALSE], $result);
-		$this->assertSame([['replace', 1]], $this->shape(), 'no batch follows the failed replace');
 		$this->assertSame([self::failedCallEntry('replace')], $this->openEntries());
 	}
 
@@ -1417,27 +1225,6 @@ SH
 	}
 
 	/**
-	 * Scenario: given no open entry, when the first batch succeeds and later ones fail, then the entry is open and its first_seen
-	 * is that of the first failure: nothing closed it in between. The double sets first_seen to 1000 at the third call, between
-	 * the failures of the second and the fourth.
-	 */
-	#[DataProvider('bothPaths')]
-	public function testAnEntryARunOpensIsFirstSeenOnce(string $path): void
-	{
-		file_put_contents("{$this->dir}/fail", "2\n4\n");
-		$this->openTheEntryAtCall(3, 'the second call failed');
-
-		$result = $this->applyOn($path, self::addresses(129, 1), self::addresses(65, 2));
-
-		$this->assertResultOn($path, TRUE, FALSE, $result);
-		$this->assertSame([['add', 64], ['add', 64], ['add', 1], ['delete', 64], ['delete', 1]], $this->shape());
-		$entry = $this->theEntry();
-		$this->assertSame(self::failedCallEntry('delete')['message'], $entry['message'], 'the last failure\'s message');
-		$this->assertSame(1000, $entry['first_seen'], 'first seen once: no batch closed the entry between the failures');
-		$this->assertGreaterThan(1000, $entry['last_seen']);
-	}
-
-	/**
 	 * Scenario: an entry is open while a delta's batches go out (here the double opens it as the first call arrives). Given
 	 * that, a successful batch does not close it: when a later batch fails the entry keeps its first_seen, and when none fails it
 	 * is still open with its message.
@@ -1490,33 +1277,6 @@ SH
 		$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $result);
 		$this->assertNotSame([], $this->calls(), 'batches went out before the refused line');
 		$this->assertSame([self::entry("Updating [ " . self::TABLE . " ]: the {$side} file line 1900 is not a member")], $this->openEntries());
-	}
-
-	/**
-	 * Scenario: a batch fails in pfctl and a later line is refused by the member source. Given no open entry, the entry keeps
-	 * naming the pfctl failure, as it does for a wrong count; the refused line is only logged.
-	 */
-	#[DataProvider('rewrittenSides')]
-	public function testARefusedLineAfterAFailedBatchLeavesTheEntryNamingThePfctlFailure(string $side): void
-	{
-		$members = self::addresses(2000, 1);
-		$long = $this->members($side, $members);
-		$short = $this->members($side === 'add' ? 'remove' : 'add', ['10.2.0.1']);
-		$bad = $members;
-		$bad[1899] = 'ae0';
-		file_put_contents("{$this->dir}/rewrite", implode("\n", $bad) . "\n");
-		file_put_contents("{$this->dir}/rewrite.to", $long);
-		file_put_contents("{$this->dir}/fail", "1\n");
-
-		$result = $side === 'add'
-			? pfb_apply_alias_delta_files($this->pfctl(), self::TABLE, 'ipv4', $this->members('mirror', ['10.255.0.1']),
-				$long, 2000, $short, 1, 100000, 100000, 'delta', 64, FALSE, $this->batchdir)
-			: pfb_apply_alias_delta_files($this->pfctl(), self::TABLE, 'ipv4', $this->members('mirror', ['10.255.0.1']),
-				$short, 1, $long, 2000, 100000, 100000, 'delta', 64, FALSE, $this->batchdir);
-
-		$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $result);
-		$this->assertSame([self::failedCallEntry('add')], $this->openEntries(),
-			'call 1, an add batch on either side, fails and is named, not the refused line');
 	}
 
 	/**
@@ -1627,11 +1387,11 @@ SH
 	}
 
 	/**
-	 * Scenario: a run has a failed pfctl batch and also ends on a wrong count. Whichever comes first, the entry names the pfctl
+	 * Scenario: a run has a failed pfctl batch after a wrong count. The entry names the pfctl
 	 * failure, which the tick's retry and the Sync Status page need: the reason is written only when no batch failed. The add
 	 * file counted at 2000 is rewritten to 1000 as call 1 arrives, so 16 add batches go out and the delete batch is call 17.
 	 */
-	public function testAWrongCountAfterAFailedBatchLeavesTheEntryNamingThePfctlFailure(): void
+	public function testAFailedBatchAfterAWrongCountLeavesTheEntryNamingThePfctlFailure(): void
 	{
 		$members = self::addresses(2000, 1);
 		$add = $this->members('add', $members);
@@ -1648,50 +1408,12 @@ SH
 		$this->assertSame([self::failedCallEntry('delete')], $this->openEntries(), 'the wrong count came first, the pfctl failure is named');
 	}
 
-	/** Scenario: the same, the other way round: the add batch fails, then the remove file, rewritten as call 1 arrives, ends short. */
-	public function testAFailedBatchBeforeAWrongCountLeavesTheEntryNamingThePfctlFailure(): void
-	{
-		$members = self::addresses(2000, 2);
-		$remove = $this->members('remove', $members);
-		file_put_contents("{$this->dir}/rewrite", implode("\n", array_slice($members, 0, 1000)) . "\n");
-		file_put_contents("{$this->dir}/rewrite.to", $remove);
-		file_put_contents("{$this->dir}/fail", "1\n");
-		$offset = self::logOffset();
-
-		$result = pfb_apply_alias_delta_files($this->pfctl(), self::TABLE, 'ipv4', $this->members('mirror', ['10.255.0.1']),
-			$this->members('add', ['10.1.0.1']), 1, $remove, 2000, 100000, 100000, 'delta', 64, FALSE, $this->batchdir);
-
-		$this->assertSame(['delta' => TRUE, 'ok' => FALSE], $result);
-		$this->assertSame(['add', 1], $this->shape()[0]);
-		$this->assertSame([self::failedCallEntry('add')], $this->openEntries(), 'the pfctl failure came first and is still named');
-		$count = array_filter(self::loggedSince($offset), static fn (string $l): bool => str_ends_with($l, ' Updating [ ' . self::TABLE
-			. ' ]: delete read 1000 members, not 2000'));
-		$this->assertCount(1, $count, 'the wrong count is still logged: ' . implode(' | ', self::loggedSince($offset)));
-	}
-
-	/**
-	 * @return array<string, array{list<int>, ?string}> the calls that fail, and the verb of the failed call the entry names (NULL:
-	 *   the entry names the exception)
-	 */
-	public static function throwsAfterABatch(): array
-	{
-		return [
-			'after a batch that succeeded' => [[], NULL],
-			'after a batch that failed'    => [[1], 'add'],
-		];
-	}
-
 	/**
 	 * Scenario: the member source throws after a batch went out. The exception reaches the caller with its own type, and the
-	 * table, partly updated, is left with its entry open: one naming the exception when no batch of the run had opened it,
-	 * the failed batch's when one had.
-	 *
-	 * @param list<int> $failing
+	 * table, partly updated, is left with its entry open, naming the exception.
 	 */
-	#[DataProvider('throwsAfterABatch')]
-	public function testAThrowAfterABatchWentOutEscapesAndLeavesTheEntryOpen(array $failing, ?string $named): void
+	public function testAThrowAfterABatchWentOutEscapesAndLeavesTheEntryOpen(): void
 	{
-		file_put_contents("{$this->dir}/fail", $failing === [] ? '' : implode("\n", $failing) . "\n");
 		$source = static function (): Generator {
 			yield from self::addresses(64, 1);
 			throw new UnexpectedValueException('the source failed after a batch');
@@ -1699,18 +1421,14 @@ SH
 
 		try {
 			pfb_apply_alias_delta_members($this->pfctl(), self::TABLE, $this->members('mirror', ['10.255.0.1']),
-				static fn (): array => [$source(), []], 65, 0, 100000, 100000, 'delta', 64, FALSE, $this->batchdir);
+				static fn (): array => [[], $source()], 0, 65, 100000, 100000, 'delta', 64, FALSE, $this->batchdir);
 			$this->fail('the exception was swallowed');
 		} catch (UnexpectedValueException $e) {
 			$this->assertSame('the source failed after a batch', $e->getMessage());
 		}
 
-		$this->assertSame([['add', 64]], $this->shape(), 'one batch went out before the throw');
-		if ($named === NULL) {
-			$this->assertStringContainsString('UnexpectedValueException', $this->theEntry()['message']);
-		} else {
-			$this->assertSame([self::failedCallEntry($named)], $this->openEntries());
-		}
+		$this->assertSame([['delete', 64]], $this->shape(), 'one batch went out before the throw');
+		$this->assertStringContainsString('UnexpectedValueException', $this->theEntry()['message']);
 	}
 
 	/**

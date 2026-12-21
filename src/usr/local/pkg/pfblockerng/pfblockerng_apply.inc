@@ -1004,6 +1004,7 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 						// before filter_configure() rebuilds the ruleset from the aliasdir file.
 						if (pfb_pfctl_table_op($pfb_table, 'replace', "-f {$pfb_table_path_esc}")['failed']) {
 							$pfb_table_failed[] = $pfb_table;
+							pfb_table_last_generation($pfb_table, "{$pfb['aliasdir']}/{$pfb_table}.txt");
 						}
 					}
 				} elseif (in_array($pfb_table, $pfb_table_keep_aliases, TRUE)) {

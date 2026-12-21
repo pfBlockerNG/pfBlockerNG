@@ -6642,10 +6642,15 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 			$removals[$gone['id']] = $alias;
 		}
 
-		// Every resource is fetched: the staged mirrors replace the old ones
+		// Every resource is fetched: the staged mirrors replace the old ones, each kept until its table is updated
 		foreach ($fetched as $alias => $f) {
+			if ($f['staged'] !== NULL) {
+				@unlink("{$f['mirror']}.old");	// one an interrupted apply left
+				@link($f['mirror'], "{$f['mirror']}.old");	// for pfb_table_last_generation(); a first mirror has none
+			}
 			if ($f['staged'] !== NULL && !@rename((string) $f['staged'], $f['mirror'])) {
 				@unlink((string) $f['staged']);
+				@unlink("{$f['mirror']}.old");
 				unset($fetched[$alias]);
 				$fail($f['id'], 'apply', "{$f['mirror']}: the new mirror cannot replace the old one");
 			}
@@ -6746,14 +6751,17 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 			|| (int) $cursors[$f['id']]['entries'] === 0 || pfb_pfctl_table_empty($alias);
 		$done = pfb_apply_alias_delta_files($pfb['pfctl'], $alias, str_ends_with($alias, '_v6') ? 'ipv6' : 'ipv4', "{$pfb['aliasdir']}/{$alias}.txt",
 			(string) ($f['add'] ?? ''), (int) ($f['addEntries'] ?? 0), (string) ($f['remove'] ?? ''), (int) ($f['removeEntries'] ?? 0),
-			(int) ($f['entries'] ?? 0), (int) ($cursors[$f['id']]['entries'] ?? 0), $mode, $batch, $force, $work,
-			($f['metadata']['listClass'] ?? '') === 'deny');
+			(int) ($f['entries'] ?? 0), (int) ($cursors[$f['id']]['entries'] ?? 0), $mode, $batch, $force, $work);
 		if (!$done['ok']) {
 			$refused[$alias] = TRUE;
+			pfb_table_last_generation($alias, $f['mirror']);
 		}
 	};
 	['changedAliases' => $pushed, 'reloadUnknown' => $reload_unknown, 'tableFailed' => $replace_failed]
 		= pfb_apply_objects($new_aliases, $new_aliases_list, $changed, $absorb, $push, $request['reload']);
+	foreach ($fetched as $f) {
+		@unlink("{$f['mirror']}.old");
+	}
 
 	// A table is at its mirror once its push or its replace (the path with a rule change) succeeded and no ip/<alias>/apply entry
 	// is open: pfctl opens one for every operation that failed, a ledger it cannot write records none, and a push refused before

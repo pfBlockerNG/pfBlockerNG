@@ -1037,23 +1037,56 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([[self::BETA, 'apply']], self::failedPairs($r));
 	}
 
-	/** @return array<string, array{string, list<string>}> the class of the table's lists, and what goes to pfctl when the add fails */
-	public static function failedAdds(): array
+	/** @return array<string, array{string, list<string>, list<string>}> the class of the table's lists, the pfctl verbs that fail, and the table's calls */
+	public static function failedUpdates(): array
 	{
-		return ['a Deny table keeps its old entries' => ['deny', ['add']], 'a Permit table loses them' => ['permit', ['add', 'delete']]];
+		$rows = [];
+		foreach (['deny', 'permit', 'match', 'native'] as $class) {
+			$rows["{$class}: the add of a delta"] = [$class, ['add'], ['add', 'replace']];
+			$rows["{$class}: the delete of a delta"] = [$class, ['delete'], ['add', 'delete', 'replace']];
+		}
+		$rows['the replace by a full body, and the restore'] = ['full', ['replace'], ['replace', 'replace']];
+		$rows['the add of a delta, and the restore'] = ['deny', ['add', 'replace'], ['add', 'replace']];
+		return $rows;
 	}
 
-	/** Issue #5132: WHEN the add of a delta fails THEN an entry that is to go stays in a table that blocks, and in no other. */
-	#[DataProvider('failedAdds')]
-	public function testAFailedAddKeepsTheOldEntriesOfADenyTableOnly(string $class, array $verbs): void
+	/**
+	 * Issue #5132 (owner): WHEN the update of a table fails THEN one replace loads its last good generation from the mirror kept
+	 * for it, whatever its lists do, and the mirror holds that generation again, also when that replace fails too. The failure is
+	 * reported, the cursor and the open entry stay.
+	 *
+	 * @param list<string> $fails
+	 * @param list<string> $verbs
+	 */
+	#[DataProvider('failedUpdates')]
+	public function testAFailedUpdateLoadsTheLastGenerationBack(string $class, array $fails, array $verbs): void
 	{
-		$r = $this->applyOnce(self::at([self::ABUSE => ['1', self::OLD]]) + ['pfctlFail' => ['pfB_Abuse_v4.add'], 'apply' => [
-			'request' => self::request([self::resource(self::ABUSE, '2', 3)]),
-			'core'    => [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW, $class), self::text(['203.0.113.9']),
-				self::text(['192.0.2.2'])]]]);
+		$core = $class === 'full'
+			? [self::full(self::ABUSE, '2', self::NEW), self::text(self::NEW)]
+			: [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW, $class), self::text(['203.0.113.9']), self::text(['192.0.2.2'])];
+		$r = $this->applyOnce(self::at([self::ABUSE => ['1', self::OLD]]) + [
+			'pfctlFail' => array_map(static fn (string $v): string => "pfB_Abuse_v4.{$v}", $fails), 'apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => $core]]);
 
 		$this->assertSame(array_map(static fn (string $v): string => "pfB_Abuse_v4 {$v}", $verbs), self::verbs($r));
+		$this->assertSame(self::OLD, self::pushes($r)[count($verbs) - 1]['lines'], 'the last call loads the last good generation');
+		$this->assertSame(['pfB_Abuse_v4.txt' => self::OLD], $r['mirrors'], 'a filter reload loads it too');
 		$this->assertSame([[self::ABUSE, 'apply']], self::failedPairs($r));
+		$this->assertSame([self::ABUSE => '1'], self::generations($r));
+		$this->assertStringContainsString('pfB_Abuse_v4', json_encode($r['syncStatus']));
+	}
+
+	/** Issue #5132: WHEN the first load of a table fails THEN there is nothing to load back: the failure is reported, no cursor is written and the new mirror stays for the next apply's replace. */
+	public function testAFailedFirstLoadHasNothingToLoadBack(): void
+	{
+		$r = $this->applyOnce(['files' => ['{aliasdir}/pfB_Abuse_v4.txt' => NULL], 'kernel' => ['pfB_Abuse_v4' => NULL],
+			'pfctlFail' => ['pfB_Abuse_v4.replace'], 'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)]),
+				'core' => [self::full(self::ABUSE, '2', self::NEW), self::text(self::NEW)]]]);
+
+		$this->assertSame(['pfB_Abuse_v4 replace'], self::verbs($r));
+		$this->assertSame(['pfB_Abuse_v4.txt' => self::NEW], $r['mirrors']);
+		$this->assertSame([[self::ABUSE, 'apply']], self::failedPairs($r));
+		$this->assertSame([], self::generations($r));
 	}
 
 	/**
@@ -1924,7 +1957,7 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([], self::generations($retry));
 	}
 
-	/** WHEN a rule change makes the apply replace a table itself and pfctl fails, though no ledger entry records it, THEN the resource fails and keeps its cursor. */
+	/** WHEN a rule change makes the apply replace a table itself and pfctl fails, though no ledger entry records it, THEN the resource fails and keeps its cursor and its last generation. */
 	public function testARuleChangeReplaceThatFailsKeepsTheCursor(): void
 	{
 		$apply = self::at([self::ABUSE => ['1', self::OLD]]);
@@ -1935,7 +1968,8 @@ final class OutpostApplyTest extends TestCase
 				'core' => [self::full(self::ABUSE, '2', self::NEW), self::text(self::NEW), self::full(self::BETA, '1', self::NEW), self::text(self::NEW)]]];
 		$r = $this->applyOnce($apply);
 
-		$this->assertSame(['pfB_Abuse_v4 replace'], self::verbs($r), 'before: the rule change replaced the loaded table directly');
+		$this->assertSame(['pfB_Abuse_v4 replace', 'pfB_Abuse_v4 replace'], self::verbs($r), 'the rule change replaced the loaded table directly, then put it back');
+		$this->assertSame(['pfB_Abuse_v4.txt' => self::OLD, 'pfB_Beta_v4.txt' => self::NEW], $r['mirrors'], 'the reload loads the last generation of the table that failed');
 		$this->assertArrayNotHasKey('pfb_sync_status.json', $r['syncStatus'], 'before: no ledger entry was written');
 		$this->assertSame(1, $r['exit'], $r['log']);
 		$this->assertSame([[self::ABUSE, 'apply']], self::failedPairs($r));
