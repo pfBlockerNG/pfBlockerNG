@@ -275,8 +275,8 @@ func TestAListThatStrictParsingSkipsNamesTheSetting(t *testing.T) {
 	stage, _, source := localStage(t)
 	writeFile(t, source, "http://a.example/x/y\nhttp://b.example/x/y\nnothing\n")
 	r := run(stage, testFeed("dnsbl", "enabled", "auto", "file://"+source), "none")
-	const want = "the list has 3 lines with content, and none is an entry Core can use (the Feed Line Parsing setting skipped 2 of them): " +
-		"the feed's last list, if any, stays"
+	const want = "the list has no entry Core can use, and lines it cannot read: 3 (the Feed Line Parsing setting skipped 2 of them). " +
+		"The feed's last list, if any, stays"
 	if r.Reason != "no_usable_entry" || r.Detail != want {
 		t.Errorf("the run = %+v, want no_usable_entry with the text %q", r, want)
 	}

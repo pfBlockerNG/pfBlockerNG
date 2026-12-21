@@ -62,8 +62,8 @@ func TestRunReportsACommitThatIsNotDurable(t *testing.T) {
 		stage, feed := killStage(root)
 		r := run(stage, feed, "none")
 		fault = noFault
-		if r.Disposition != "failed" || r.Stage != "publish" || r.Reason != tc.reason {
-			t.Errorf("%s: the run = %+v, want failed at publish with %s", tc.name, r, tc.reason)
+		if r.Disposition != "failed" || r.Stage != "publish" || r.Reason != tc.reason || !r.SourceChanged {
+			t.Errorf("%s: the run = %+v, want failed at publish with %s, of a source that answered", tc.name, r, tc.reason)
 		}
 		if tc.reason == "parsed_publish_failed" {
 			if got := publishedState(t, dir); !reflect.DeepEqual(got, baseline) {

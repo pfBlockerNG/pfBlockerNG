@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 )
 
 // GIVEN feeds that were published
@@ -23,7 +25,7 @@ func TestAFeedWithoutAUsableEntryIsOpenUntilItIsRepaired(t *testing.T) {
 	wantOpen(t, fx, "after the first Update", d, a)
 	got, err := ReadFailures(fx.state)
 	if err != nil || len(got) != 2 || fmt.Sprint(got[0].Params) != "map[lines:1 skipped:0]" || fmt.Sprint(got[1].Params) != "map[lines:3 skipped:0]" {
-		t.Errorf("failures %+v, %v; want the lines with content of each as its params", got, err)
+		t.Errorf("failures %+v, %v; want the unread lines of each as its params", got, err)
 	}
 	must(t, fx, both, 2000, false)
 	wantOpen(t, fx, "after the next Update", d, a)
@@ -81,6 +83,26 @@ func TestAReloadThatDownloadsASentenceOpensItOnce(t *testing.T) {
 		{Trigger: "manual", Scope: "ip", Force: "parse"}} {
 		must(t, fx, req, int64(2000+1000*i), false)
 		wantOpen(t, fx, fmt.Sprintf("after Update %d", i+1), "feed/ipv4:A_v4 parse no_usable_entry 1000")
+	}
+}
+
+// GIVEN a feed that never had a list, whose first download failed
+// WHEN a Reload, which has to download it, gets a list over the regex cap THEN the download's failure closes and the parse's is
+// open, once, also after another Reload.
+func TestAReloadThatDownloadsARefusedListOpensItOnce(t *testing.T) {
+	fx := newLoopFixture(t)
+	source := filepath.Join(fx.src, "D.txt")
+	lose(t, source)
+	must(t, fx, manual(), 1000, false)
+	wantOpen(t, fx, "after the failed download", openD)
+	var rules strings.Builder
+	for i := range regexrules.REGEX_FEED_MAX_RULES + 1 {
+		fmt.Fprintf(&rules, "/ads%d[a-z]/\n", i)
+	}
+	touch(t, source, rules.String())
+	for at := int64(2000); at < 4000; at += 1000 {
+		must(t, fx, Request{Trigger: "manual", Scope: "dnsbl", Force: "parse"}, at, false)
+		wantOpen(t, fx, fmt.Sprintf("after the Reload at %d", at), "feed/dnsbl:D parse regex_cap_exceeded 1000")
 	}
 }
 

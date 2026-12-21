@@ -1512,7 +1512,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `member_refused` | apply | rows of the set that are no address or prefix were left out |
 | `mime_not_allowed` | download | the body is a file of a type that is no list |
 | `no_database` | download | the GeoIP archive holds no database |
-| `no_usable_entry` | parse | the list has content, and none of it is an entry Core can use, such as a web page or a changed format; the last list stays; params: `lines`, the lines with content, and `skipped`, those that the Feed Line Parsing setting skipped |
+| `no_usable_entry` | parse | the list has content, and none of it is an entry Core can use, such as a web page or a changed format; the last list stays; params: `lines`, the lines that Core could not read (no comment, no header that opens the list, no line without a letter or digit), and `skipped`, those of them that the Feed Line Parsing setting skipped |
 | `normalized_feed_unavailable` | parse | the downloaded list could not be read again for its parse |
 | `not_a_maxmind_db` | download | the downloaded database is none |
 | `nul_bytes` | download | the body holds binary data |

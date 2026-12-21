@@ -109,7 +109,7 @@ type Result struct {
 	HPHostsStop       bool   `json:"hpHostsStop"`
 	// Detail is what a failed run's issue says, when its reason has more to tell than the stage it failed at.
 	Detail string `json:"detail,omitempty"`
-	// UnreadLines are the lines with content of a list refused as no_usable_entry; SchemeSkipped says how many strict parsing skipped.
+	// UnreadLines are the lines that Core could not read of a list refused as no_usable_entry; SchemeSkipped says how many strict parsing skipped.
 	UnreadLines int `json:"unreadLines,omitempty"`
 }
 
@@ -236,6 +236,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	// issue #4473: the no_prefixes line of a whois that resolved, written once Run returns. Registered before the commit,
 	// so it runs after it and states what the publish made of the list.
 	noPrefixLine := ""
+	sourceChanged := false
+	// Registered before the commit too: a failure of the parse or the publish also says that the source answered.
+	defer func() { result.SourceChanged = sourceChanged }()
 	listOutcome := "" // the parse's disposition, before a partial whois makes the run whois_partial
 	defer func() {
 		if noPrefixLine != "" {
@@ -295,7 +298,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		returned = true
 	}()
 
-	sourceChanged, whoisPartial, whoisNoPrefixes := false, false, false
+	whoisPartial, whoisNoPrefixes := false, false
 	if force != "parse" {
 		origPath := feedPath(feed, ".orig")
 		switch {
@@ -852,7 +855,9 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 	// A post-script that left no content in its copy of the download returned nothing on purpose.
 	returnedNothing := !ran.Skipped && ran.Reason == "" && feedparse.CountContent(postProbe) <= 0
 	if parsed.NoUsableEntry() && !returnedNothing {
-		return s.noUsableEntry(f, parsed.Reading, 0, result)
+		refused := s.noUsableEntry(f, parsed.Reading, 0)
+		refused.PostScriptFailed = result.PostScriptFailed
+		return refused
 	}
 	if parsed.Placeholder != "" { // the list is published empty
 		if removeIfExists(list.path) != nil || newFile(list.path, writeLines(nil)) != nil {
@@ -871,16 +876,14 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 // noUsableEntry refuses a list with content of which the parser could read none, such as a web page in place of the list
 // (issue #5126). As for any failed parse nothing of the run is published, the validators of the download included, so the next
 // Update asks for the list again. strict is how many lines strict parsing skipped, whose own log line this run never reaches.
-// It keeps from result that the source answered, which closes an open failure of the download, and that a post-script failed.
-func (s *Stage) noUsableEntry(f Feed, read feedparse.Reading, strict int, result Result) Result {
+func (s *Stage) noUsableEntry(f Feed, read feedparse.Reading, strict int) Result {
 	refused, skipped := failedFeed(f.ID, "parse", "no_usable_entry"), ""
 	if strict > 0 {
 		skipped = fmt.Sprintf(" (the Feed Line Parsing setting skipped %d of them)", strict)
 	}
-	refused.Detail = fmt.Sprintf("the list has %d lines with content, and none is an entry Core can use%s: the feed's last list, if any, stays",
+	refused.Detail = fmt.Sprintf("the list has no entry Core can use, and lines it cannot read: %d%s. The feed's last list, if any, stays",
 		read.Unread, skipped)
 	refused.UnreadLines, refused.SchemeSkipped = read.Unread, strict
-	refused.SourceChanged, refused.PostScriptFailed = result.SourceChanged, result.PostScriptFailed
 	s.sinks().Line(true, "\n[ %s ] %s\n", f.Name, refused.Detail)
 	return refused
 }
@@ -925,7 +928,7 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 		return failedFeed(f.ID, "parse", "dnsbl_parse_failed")
 	}
 	if parsed.NoUsableEntry() {
-		return s.noUsableEntry(f, parsed.Reading, parsed.SchemeSkipped, result)
+		return s.noUsableEntry(f, parsed.Reading, parsed.SchemeSkipped)
 	}
 	// Every query walks every regex rule served: a download of more than a feed may hold is refused whole, never cut to
 	// its first rules, and the feed keeps its last version, or serves nothing without one. A permit feed serves no regex rule.
