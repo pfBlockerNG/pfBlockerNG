@@ -71,6 +71,7 @@ func TestADoQConnectionThatOpensNoStreamIsClosedAfterTheIdleLimitWhateverItSends
 // answer: a close soon after it would discard the reply while it may still be unsent, as quic-go's CloseWithError
 // drops unsent stream data. The answer is released at 3.75 limits, off any multiple of the limit, so a gateway that
 // counts from when the stream started, or from its last accept deadline, closes a quarter of a limit after the reply.
+// A quick query answered meanwhile ends its own stream while the slow one is still open, which must not start the limit.
 func TestADoQQueryStillBeingAnsweredWhenTheIdleLimitPassesIsAnswered(t *testing.T) {
 	const idle = 300 * time.Millisecond
 	r := newRig(t, rigConfig{acl: aclMixed, tcpIdle: idle})
@@ -78,7 +79,9 @@ func TestADoQQueryStillBeingAnsweredWhenTheIdleLimitPassesIsAnswered(t *testing.
 	addr := r.serveDoQ(m)
 	release := make(chan struct{})
 	r.autoAnswer(func(q decidedQuery) []byte {
-		<-release
+		if bytes.Contains(q.wire, []byte("slow")) {
+			<-release
+		}
 		return echoAnswer(q)
 	})
 	c := dialDoQ(t, addr, m, clientAllowed)
@@ -86,6 +89,7 @@ func TestADoQQueryStillBeingAnsweredWhenTheIdleLimitPassesIsAnswered(t *testing.
 	s := c.stream()
 	sendDoQ(t, s, query)
 	_ = r.nextQuery()
+	c.query(doqQuery(t, "quick.example."))
 	time.Sleep(15 * idle / 4)
 	close(release)
 	data, err := readDoQ(t, s)
