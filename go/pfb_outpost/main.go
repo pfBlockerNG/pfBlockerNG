@@ -1,8 +1,8 @@
 // Command pfb-outpost is pfBlockerNG's root process on pfSense (#4303). It owns the API socket that PHP calls and runs Core
-// as its child; Core keeps no listening socket. Every request is reverse-proxied to Core: the Outpost reads the caller's
-// kernel credential, makes a socketpair per request and hands one end to Core over the link (go/internal/link) with that
-// uid, so Core's own admission stays as it was. SimulateFirewall alone is the Outpost's own: it reads pf's loaded rules and answers what
-// pf would do with a new connection (#5138).
+// as its child; Core keeps no listening socket. The Outpost reads the caller's kernel credential and answers SimulateFirewall
+// itself: it reads pf's loaded rules and says what pf would do with a new connection (#5138). Every other request is
+// reverse-proxied to Core: the Outpost makes a socketpair per request and hands one end to Core over the link
+// (go/internal/link) with the caller's uid, so Core's own admission stays as it was.
 //
 //	pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] [--unbound-conf PATH]
 //	            [--filter-log PATH] [--core-user NAME --core-state DIR [--core-folder DIR]...] [--feed-local-dir DIR]... -- CORE-ARGS...
@@ -451,8 +451,8 @@ func (s *supervisor) simulateFirewall(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": message}})
 	}
-	if c, _ := r.Context().Value(callerKey{}).(caller); c.uid != 0 {
-		s.logf("refused a caller of uid %d of SimulateFirewall: it serves root alone", c.uid)
+	if c, ok := r.Context().Value(callerKey{}).(caller); !ok || c.uid != 0 {
+		s.logf("refused a caller of uid %d (known: %v) of SimulateFirewall: it serves root alone", c.uid, ok)
 		fail(http.StatusUnauthorized, "unauthenticated", "the caller is not the local privileged process this API serves")
 		return
 	}
@@ -465,7 +465,9 @@ func (s *supervisor) simulateFirewall(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(&p)
-	if err == nil && dec.Decode(&struct{}{}) != io.EOF {
+	if err == io.EOF {
+		err = errors.New("the body holds no packet")
+	} else if err == nil && dec.Decode(&struct{}{}) != io.EOF {
 		err = errors.New("the body is one packet and nothing after it")
 	}
 	if err != nil {

@@ -28,7 +28,8 @@ func TestSimulateFirewallIsAnsweredByTheOutpost(t *testing.T) {
 	}}
 	call := func(body string) (int, string) {
 		w := httptest.NewRecorder()
-		s.proxy().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/SimulateFirewall", strings.NewReader(body)))
+		r := httptest.NewRequest(http.MethodPost, "/v1/SimulateFirewall", strings.NewReader(body))
+		s.proxy().ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, caller{uid: 0}))) // root
 		return w.Code, w.Body.String()
 	}
 
