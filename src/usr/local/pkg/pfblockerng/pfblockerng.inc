@@ -415,6 +415,11 @@ define('PFB_EXTRACT_MAX_BLOCKS', 4194304);
 // the 256 octet values, so a feed of nothing but such rules is bounded here.
 define('PFB_ABP_REGEX_IP4_MAX_EXPANSIONS', 1000);
 
+// Issue #5279: address-space limit, in KiB (ulimit -v), on each process of the rsync feed transfer.
+// It is per process: rsync's generator and receiver each get it, so a transfer can reach about twice
+// this. rsync holds the whole file list it receives in memory, which neither ulimit -f nor the deadline bounds.
+define('PFB_RSYNC_MAX_VMEM_KB', 262144);
+
 // Exit status a shell reports for a child killed by SIGXFSZ (128 + 25) -- what a
 // writer hitting the ceiling above produces.
 define('PFB_EXTRACT_SIGXFSZ_EXIT', 153);
@@ -23870,7 +23875,8 @@ function pfb_rsync_pin_url($list_url, $ip) {
 // degenerate value can never disable the bound. $pfb['timeout'] and
 // $pfb['rsync_bin'] are the established off-appliance injection points,
 // mirroring pfb_reentry_cmd()'s $pfb['timeout'] / $pfb['php']. $src/$dst
-// arrive unescaped and are escaped here, exactly once.
+// arrive unescaped and are escaped here, exactly once. Issue #5279: rsync and its children also
+// run under PFB_RSYNC_MAX_VMEM_KB; like ulimit -f, a shell that cannot set it runs no rsync.
 function pfb_rsync_transfer_cmd(string $src, string $dst, int $blocks, int $budget): string {
 	global $pfb;
 
@@ -23879,8 +23885,9 @@ function pfb_rsync_transfer_cmd(string $src, string $dst, int $blocks, int $budg
 	$src_esc     = escapeshellarg($src);
 	$dst_esc     = escapeshellarg($dst);
 
-	return pfb_extract_cmd("{$timeout_esc} -s TERM -k " . PFB_HOOK_KILL_GRACE . ' ' .
-		max(1, $budget) . " {$rsync_esc} --timeout=5 {$src_esc} {$dst_esc} 2>&1", $blocks, FALSE);
+	return pfb_extract_cmd('ulimit -v ' . PFB_RSYNC_MAX_VMEM_KB . " || exit 1; {$timeout_esc} -s TERM -k " .
+		PFB_HOOK_KILL_GRACE . ' ' . max(1, $budget) . " {$rsync_esc} --timeout=5 {$src_esc} {$dst_esc} 2>&1",
+		$blocks, FALSE);
 }
 
 
