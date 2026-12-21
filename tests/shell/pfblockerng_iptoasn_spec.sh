@@ -43,3 +43,88 @@ Describe 'iptoasn() result test (issue #28)'
     The output should equal "${expected}"
   End
 End
+
+# iptoasn() output length (issue #5216): the lookup line is cached and written
+# into every IP log row, so each value is limited to 255 bytes (cut at a
+# UTF-8 character boundary) and the line to the first eight fields.
+Describe 'iptoasn() length limit (issue #5216)'
+  setup() {
+    work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/iptoasn.XXXXXX")"
+    pathgeoip="${work}/mmdblookup"
+    pathasndat="${work}/asn.mmdb"
+    touch "$pathasndat"
+    errorlog="${work}/error.log"
+    extraslog="${work}/extras.log"
+    now="now"
+    alias="203.0.113.1"
+    true > "${work}/extra"
+  }
+  cleanup() { rm -rf "$work"; }
+  BeforeAll 'pfb_source'
+  Before 'setup'
+  After 'cleanup'
+
+  # mmdblookup's output for one record: asn, domain, the name in $work/name,
+  # then any "key value" lines in $work/extra as further fields.
+  make_record_stub() {
+    cat > "$pathgeoip" <<STUB
+#!/bin/sh
+printf '\n  {\n    "asn": \n      "AS64500" <utf8_string>\n    "domain": \n      "example.net" <utf8_string>\n    "name": \n      "'
+cat '${work}/name'
+printf '" <utf8_string>\n'
+while read -r k v; do printf '    "%s": \n      "%s" <utf8_string>\n' "\$k" "\$v"; done < '${work}/extra'
+printf '  }\n\n'
+STUB
+    chmod +x "$pathgeoip"
+  }
+  # $1 copies of the string $2, no newline.
+  repeat() { LC_ALL=C awk -v n="$1" -v s="$2" 'BEGIN { while (i++ < n) printf "%s", s }'; }
+  head_fields='  ASN:  AS64500 | domain:  example.net | name:  '
+
+  It 'leaves an ordinary record as it was'
+    printf 'Example Hosting' > "${work}/name"
+    make_record_stub
+    When call iptoasn
+    The output should equal "${head_fields}Example Hosting |"
+  End
+
+  It 'keeps an AS name of exactly 255 bytes whole'
+    repeat 255 x > "${work}/name"
+    make_record_stub
+    When call iptoasn
+    The output should equal "${head_fields}$(repeat 255 x) |"
+  End
+
+  It 'cuts an AS name of 256 bytes to its first 255 bytes'
+    repeat 256 x > "${work}/name"
+    make_record_stub
+    When call iptoasn
+    The output should equal "${head_fields}$(repeat 255 x)|"
+  End
+
+  It 'cuts a 70,000-byte AS name to its first 255 bytes'
+    # Length only, so a failure does not print the whole name.
+    repeat 70000 x > "${work}/name"
+    make_record_stub
+    When call iptoasn
+    The length of output should equal "$((${#head_fields} + 256))"
+  End
+
+  It 'cuts a multibyte AS name at a character boundary'
+    # 200 two-byte characters: byte 255 is the first byte of the 128th one,
+    # so the name keeps 127 whole characters (254 bytes).
+    repeat 200 'é' > "${work}/name"
+    make_record_stub
+    When call iptoasn
+    The output should equal "${head_fields}$(repeat 127 'é')|"
+  End
+
+  It 'keeps only the first eight fields of a record with many keys'
+    i=0
+    while [ "$i" -lt 40 ]; do i=$((i + 1)); echo "key${i} v${i}" >> "${work}/extra"; done
+    printf 'Example Hosting' > "${work}/name"
+    make_record_stub
+    When call iptoasn
+    The output should equal "${head_fields}Example Hosting | key1:  v1 | key2:  v2 | key3:  v3 | key4:  v4 | key5:  v5 |"
+  End
+End
