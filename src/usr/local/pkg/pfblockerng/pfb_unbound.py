@@ -3673,9 +3673,9 @@ def _log_idn_alert(
     since the Alerts page would count a ``-`` row on this one.
 
     ``q_name`` is the name the client queried. A non-empty ``cname`` is the CNAME target of the
-    reply that drew the alert: as on a CNAME block row, ``b_type`` then ends in ``_CNAME`` and
-    ``b_eval`` is the target's plain name, since the Alerts page reads that column of a ``_CNAME``
-    row as the name its icons act on.
+    reply that drew the alert: ``b_type`` then ends in ``_CNAME`` and ``b_eval`` is the target's
+    name, which the Alerts page reads as the name a ``_CNAME`` row's icons act on. A target is
+    alerted once per snapshot generation, under the first queried name that led to it.
     """
     global _dnsbl_last_event
     feed, group, b_eval = idn_alert

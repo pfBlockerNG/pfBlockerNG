@@ -116,6 +116,8 @@ A single **Time range** select, in its own pane of the top Statistics panel, dri
 
 On DNSBL Block Stats the **Top Blocked Group** panel follows the same window: its SQLite source (`dnsbl.counter`) is cumulative, so in a bounded range the group is counted from column 7 of the windowed `dnsbl.log` in the same `pfb_dns_stats()` pass, keyed with the b_type (column 6) so that IDN `Homoglyph_Alert` and `Homoglyph_Alert_CNAME` (an alert on a CNAME target) rows, which are alerts and never reach the counter, are left out (groups SQLite marks disabled keep their "(Disabled)" label; a hidden panel is not scanned for), while **All time** keeps the counter. **Top Group Count** (list sizes, not events) always comes from SQLite.
 
+An IDN alert on a CNAME target of a reply (`Homoglyph_Alert_CNAME`) has the queried name in column 3 and the target in column 8. A target is alerted once per DNSBL snapshot generation, under the first queried name that led to it.
+
 ## Why load time varies day to day
 
 - Each IP-side re-check that ends up hunting moved entry can involve slow filesystem scans over large alias tables. (DNSBL side no longer re-checks at render time — ADR-65 — so cost is IP-only.)
