@@ -2205,6 +2205,13 @@ reputation_pmax(){
 		# Find repeat offenders in each individual blocklist outfile
 		echo '  Processing [ Block ] IPs'
 		count=0
+		# The pass may add no range (De-Duplication on and a Custom List already holds
+		# every /24), so create the list of added ranges up front for the reads below.
+		if ! true > "${addfile}"; then
+			log="reputation_pmax: cannot create [ ${addfile} ]; aborting, keeping existing lists."
+			echo "${log}" | tee -a "${errorlog}"
+			return
+		fi
 
 		# Iterate the octet prefixes via a here-doc (no IFS re-splitting) so the
 		# loop body stays in THIS shell -- it accumulates ${count} and appends to
