@@ -845,7 +845,8 @@ func (u *updater) publishIP() error {
 	}
 	u.did("ip-lookups", u.buildFailures(u.issues[before:])...)
 	out, err := sets.Build(context.Background(), IPInput{Settings: u.snap, Changed: u.changed, GeoSets: u.geoSetsOut,
-		DNSBLIP: u.dnsblOut.DNSBLIP, DNSBLIPOnly: only, Holes: LiveIPHoles(holes, loopNow())})
+		DNSBLIP: u.dnsblOut.DNSBLIP, DNSBLIPOnly: only, Holes: LiveIPHoles(holes, loopNow()),
+		HoldGeoRecompute: !u.inWindow && (u.req.Trigger == "scheduled" || u.req.Trigger == "retry")})
 	u.ipOut = out
 	u.issues = append(u.issues, out.Issues...)
 	if err == nil {

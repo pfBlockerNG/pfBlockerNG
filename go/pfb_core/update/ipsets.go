@@ -63,6 +63,9 @@ type IPInput struct {
 	// Holes are the live temporary IP unlocks (issues #1508, #4716): each Deny set, and the set of the table one names, is
 	// published without its address unless GeoIP or a Custom List of the set holds it (punched).
 	Holes []IPHole
+	// HoldGeoRecompute leaves the recompute for a returned country database (issue #5159) to a later Update: this one may not
+	// change what is blocked.
+	HoldGeoRecompute bool
 }
 
 // IPOut is what the IP sets published.
@@ -103,6 +106,10 @@ type ipState struct {
 	MatchRep     map[string]string `json:"matchRep,omitempty"`
 	MatchRepDRep bool              `json:"matchRepDRep,omitempty"`
 	MatchExempt  string            `json:"matchExempt,omitempty"`
+
+	// Geo is false when a list may rest on a Reputation step that had no country lookup. A state saved before issue #5159 does
+	// not say, which is no.
+	Geo bool `json:"geo"`
 }
 
 var classes = []string{"deny", "permit", "match", "native"}
@@ -161,15 +168,22 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	// the one after a loss build every member. Today's pass waits for a feed change or a Force Reload after a policy change.
 	settings := cfg.Settings
 	settings.Geo = nil
-	// "dnsblip-last" names pMax's ownership order: a state saved under the order before issue #4564 is recomputed, and so is
-	// one saved before it held the Match lists ("match-lists", issue #5158)
-	policyDigest := digestOf(fmt.Sprintf("dnsblip-last match-lists %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
-	if !slices.Equal(order, st.Order) || policyDigest != st.Policy {
+	// "dnsblip-last" names pMax's ownership order: a state saved under the order before issue #4564 is recomputed
+	policyDigest := digestOf(fmt.Sprintf("dnsblip-last %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
+	// the last case: "Without the country database" in docs/misc/architecture-notes.md
+	if !slices.Equal(order, st.Order) || policyDigest != st.Policy ||
+		s.Geo != nil && !st.Geo && !in.HoldGeoRecompute && (cfg.Rep || cfg.DRep) {
 		changed = order
 	}
 	p := ipset.ResumePipeline(cfg, ipset.State{Snap: st.Snap, Deny: st.Deny, Master: st.Master, MatchRep: st.MatchRep, MatchRepDRep: st.MatchRepDRep, MatchExempt: st.MatchExempt})
 	pass := p.Pass(changed, nil)
 	out.Closing = pass.Closing
+	switch {
+	case pass.NoCountry:
+		st.Geo = false
+	case s.Geo != nil && len(changed) == len(order):
+		st.Geo = true
+	}
 	next := p.State()
 	matches := matchLists(next.MatchRep, next.MatchExempt)
 	if !in.DNSBLIPOnly {
@@ -178,7 +192,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			return out, err
 		}
 		if err := s.saveState(ipState{Order: order, Inputs: inputs, Policy: policyDigest, Snap: next.Snap, Deny: next.Deny, Master: next.Master,
-			MatchRep: next.MatchRep, MatchRepDRep: next.MatchRepDRep, MatchExempt: next.MatchExempt}); err != nil {
+			MatchRep: next.MatchRep, MatchRepDRep: next.MatchRepDRep, MatchExempt: next.MatchExempt, Geo: st.Geo}); err != nil {
 			return out, err
 		}
 	}
