@@ -14850,8 +14850,15 @@ function pfb_apply_alias_delta(
 
 	// Apply adds, then deletes, in batches. A batch reaches pfctl only from a temp file that holds all of it: an empty or
 	// partial file (a full /tmp) would apply part of the batch and report success. A dropped batch leaves the table
-	// unequal to its mirror, so it keeps the apply entry open for the retry's replace.
+	// unequal to its mirror, so it keeps the apply entry open for the retry's replace. When an add batch is not taken
+	// (pf refused it, or its file could not be written), nothing is deleted: the table keeps its old entries until the
+	// retry's replace, instead of losing them without the new ones.
+	$add_failed = FALSE;
 	foreach (['add' => $add_set, 'delete' => $del_set] as $op => $set) {
+		if ($op === 'delete' && $add_failed && $set !== []) {
+			pfb_logger(" Updating [ {$table} ]: an add was not taken; its " . count($set) . " deletes wait for the retry\n", 2);
+			break;
+		}
 		$prefix = $op === 'add' ? 'pfb_add_' : 'pfb_del_';
 		foreach (array_chunk($set, $batch_size) as $chunk) {
 			$entries = implode("\n", $chunk) . "\n";
@@ -14859,20 +14866,279 @@ function pfb_apply_alias_delta(
 			if ($tmp === FALSE) {
 				pfb_logger(" pfb_apply_alias_delta: tempnam failed — dropped {$op} chunk ({$table})\n", 2);
 				pfb_sync_status_open('ip', $table, 'apply', "tempnam failed: {$op} chunk dropped", $pfb['dbdir']);
+				$add_failed = $add_failed || $op === 'add';
 				continue;
 			}
 			if ($write($tmp, $entries) !== strlen($entries)) {
 				pfb_logger(" pfb_apply_alias_delta: could not write {$op} batch to {$tmp} — dropped {$op} chunk ({$table})\n", 2);
 				pfb_sync_status_open('ip', $table, 'apply', "batch file write failed: {$op} chunk dropped", $pfb['dbdir']);
 				@unlink($tmp);
+				$add_failed = $add_failed || $op === 'add';
 				continue;
 			}
-			pfb_pfctl_table_op($table, $op, '-f ' . escapeshellarg($tmp), $pfctl_bin);
+			$done = pfb_pfctl_table_op($table, $op, '-f ' . escapeshellarg($tmp), $pfctl_bin);
 			@unlink($tmp);
+			$add_failed = $add_failed || ($op === 'add' && pfb_pfctl_op_failed($op, $done['rc'], implode(' ', $done['out'])));
 		}
 	}
 
 	return TRUE;
+}
+
+/** TRUE when De-Duplication shares rows between this IP list and the other Deny lists of its family. */
+function pfb_ip_dedup_family_member(bool $dup_on, array $list): bool {
+	// An inverted source/destination list is loaded as Alias Native, outside De-Duplication.
+	return $dup_on && str_contains((string) ($list['action'] ?? ''), 'Deny')
+	    && !pfb_dnsbl_toggle_enabled($list['autoaddrnot_in'] ?? '') && !pfb_dnsbl_toggle_enabled($list['autoaddrnot_out'] ?? '');
+}
+
+/**
+ * The first and last address of a table entry, as binary strings of one length (4 bytes IPv4, 16 IPv6).
+ *
+ * @return array{string, string}|null NULL when the line is not an address or a network.
+ */
+function pfb_ip_cidr_range(string $entry): ?array {
+	$key   = pfb_pf_table_key(trim($entry));
+	$slash = strpos($key, '/');
+	$low   = $slash === FALSE ? FALSE : @inet_pton(substr($key, 0, $slash));
+	if ($low === FALSE) {
+		return NULL;
+	}
+	$len  = strlen($low);
+	$bits = (int) substr($key, $slash + 1);
+	$mask = substr(str_pad(str_repeat("\xff", $bits >> 3) . chr((0xFF << (8 - ($bits & 7))) & 0xFF), $len, "\0"), 0, $len);
+	return array($low, $low | ~$mask);
+}
+
+/**
+ * The entries of $candidates that the networks of $cover hold whole, in the order of $candidates.
+ *
+ * De-Duplication drops a host or a smaller network from a later list when an earlier list holds a network around it,
+ * so the entries a list handed over are found by containment, not by equal lines. Networks that overlap or touch are
+ * joined first, so two adjacent /24 networks cover the /23 they make. A line that is not an address is never covered.
+ *
+ * @param list<string> $candidates
+ * @param list<string> $cover
+ * @return list<string>
+ */
+function pfb_ip_cidr_covered_by(array $candidates, array $cover): array {
+	$ranges = array();
+	foreach ($cover as $entry) {
+		$range = pfb_ip_cidr_range((string) $entry);
+		if ($range !== NULL) {
+			$ranges[strlen($range[0])][] = $range;
+		}
+	}
+	$joined = array();
+	foreach ($ranges as $len => $list) {
+		usort($list, static fn (array $a, array $b): int => strcmp($a[0], $b[0]));
+		$out = array();
+		foreach ($list as $range) {
+			$last = count($out) - 1;
+			if ($last >= 0) {
+				// The address after the last range's end ('' when that end is the last address of the family).
+				$after = $out[$last][1];
+				for ($i = $len - 1; $i >= 0 && $after[$i] === "\xff"; $i--) {
+					$after[$i] = "\0";
+				}
+				$after = $i < 0 ? '' : substr_replace($after, chr(ord($after[$i]) + 1), $i, 1);
+				if ($after === '' || strcmp($range[0], $after) <= 0) {
+					if (strcmp($range[1], $out[$last][1]) > 0) {
+						$out[$last][1] = $range[1];
+					}
+					continue;
+				}
+			}
+			$out[] = $range;
+		}
+		$joined[$len] = $out;
+	}
+
+	$covered = array();
+	foreach ($candidates as $entry) {
+		$range = pfb_ip_cidr_range((string) $entry);
+		if ($range === NULL) {
+			continue;
+		}
+		$list = $joined[strlen($range[0])] ?? array();
+		// The last joined range that starts at or before the candidate is the only one that can hold it.
+		$lo = 0;
+		$hi = count($list) - 1;
+		$at = -1;
+		while ($lo <= $hi) {
+			$mid = ($lo + $hi) >> 1;
+			if (strcmp($list[$mid][0], $range[0]) <= 0) {
+				$at = $mid;
+				$lo = $mid + 1;
+			} else {
+				$hi = $mid - 1;
+			}
+		}
+		if ($at >= 0 && strcmp($range[1], $list[$at][1]) <= 0) {
+			$covered[] = $entry;
+		}
+	}
+	return $covered;
+}
+
+/**
+ * The entries of $set that $held does not hold, compared by the pf key (pfb_pf_table_key()), in the order of $set.
+ *
+ * @param list<string> $set
+ * @param list<string> $held
+ * @return list<string>
+ */
+function pfb_ip_set_minus(array $set, array $held): array {
+	$gone = array();
+	foreach ($held as $entry) {
+		$gone[pfb_pf_table_key(trim((string) $entry))] = TRUE;
+	}
+	$out = array();
+	foreach ($set as $entry) {
+		if (!isset($gone[pfb_pf_table_key(trim((string) $entry))])) {
+			$out[] = $entry;
+		}
+	}
+	return $out;
+}
+
+/** The entries of pf table $table, or NULL when it cannot be read (it does not exist, or pfctl fails). */
+function pfb_ip_table_entries(string $pfctl_bin, string $table): ?array {
+	$out = array();
+	$rc  = 0;
+	exec("{$pfctl_bin} -t " . escapeshellarg($table) . ' -T show 2>/dev/null', $out, $rc);
+	return $rc === 0 ? array_values(array_filter(array_map('trim', $out), static fn (string $line): bool => $line !== '')) : NULL;
+}
+
+/** @return array<string, true> The IP alias tables with an open apply entry: each is short of its alias file. */
+function pfb_ip_apply_open(string $dbdir): array {
+	$open = array();
+	foreach (pfb_sync_status_list_open($dbdir, 'ip') as $entry) {
+		if ($entry['stage'] === 'apply') {
+			$open[$entry['item']] = TRUE;
+		}
+	}
+	return $open;
+}
+
+/**
+ * Hand out the aliases to load in an order that loads every De-Duplication family whole, and keep each row in a table
+ * while one table of its family cannot be loaded.
+ *
+ * De-Duplication keeps a row that several Deny aliases of one family share only in the first of them (configuration
+ * order, the order of $families). The members of a family are handed out in that order, in the places the family's
+ * aliases take in $load, so an earlier table drops its entries before a later one needs the room. The caller loads
+ * each alias from its alias file before it asks for the next one.
+ *
+ * Once every alias is loaded, each family table of a touched family that is short of its alias file (its apply entry
+ * is open: its load failed this pass, or an earlier pass left it short) is replaced from its alias file again, now
+ * that the others hold their new sets. Every table still short then misses the entries it does not hold. Each other
+ * table of the family, earlier or later, keeps those of its previous entries (what its table held before this pass,
+ * or holds when it is itself short) that the missing entries cover: they are added to its alias file, and a table
+ * that loaded this pass is replaced from it again. A short table's alias file keeps the set it wants, so its retry
+ * loads it whole or stays reported. A table whose kept entries cannot be written gets them added to its table alone,
+ * until its next load.
+ *
+ * @param list<string>                $load      Aliases to load this pass.
+ * @param array<string, string>       $families  Alias => family ('_v4'/'_v6') of every Deny alias De-Duplication
+ *                                               covers, in configuration order.
+ * @param array<string, list<string>> $prev_sets Alias => the set its alias file held before this pass.
+ * @return \Generator<int, string, mixed, void>
+ */
+function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $dbdir, array $load, array $families, array $prev_sets): \Generator {
+	$load    = array_values(array_unique($load));
+	$rank    = array_flip(array_keys($families));
+	$members = array_values(array_filter($load, static fn (string $alias): bool => isset($families[$alias])));
+	usort($members, static fn (string $a, string $b): int => $rank[$a] <=> $rank[$b]);
+	$order = array();
+	foreach ($load as $alias) {
+		$order[] = isset($families[$alias]) ? array_shift($members) : $alias;
+	}
+
+	$open = pfb_ip_apply_open($dbdir);
+	$held = array();	// Alias => what its table held before this pass (a family table loaded this pass).
+	foreach ($order as $alias) {
+		if (isset($families[$alias])) {
+			// The stashed set is what an in-sync table holds; a short table, or one with no stashed set, is read.
+			$held[$alias] = !isset($open[$alias]) && !empty($prev_sets[$alias]) ? $prev_sets[$alias]
+			    : (pfb_ip_table_entries($pfctl_bin, $alias) ?? ($prev_sets[$alias] ?? array()));
+		}
+		yield $alias;
+	}
+
+	$touched = array();
+	foreach ($held as $alias => $unused) {
+		$touched[$families[$alias]] = TRUE;
+	}
+	$open = $touched === array() ? array() : pfb_ip_apply_open($dbdir);
+	foreach (array_keys($touched) as $family) {
+		$list  = array_keys($families, $family, TRUE);
+		$short = array();
+		foreach ($list as $alias) {
+			if (!isset($open[$alias])) {
+				continue;
+			}
+			$file = "{$aliasdir}/{$alias}.txt";
+			if (is_file($file)) {
+				pfb_pfctl_table_op($alias, 'replace', '-f ' . escapeshellarg($file), $pfctl_bin);
+			}
+			$short[] = $alias;
+		}
+		$open = $short === array() ? $open : pfb_ip_apply_open($dbdir);
+
+		$missing = array();	// Short alias => the entries of its alias file its table does not hold.
+		foreach ($short as $alias) {
+			if (isset($open[$alias])) {
+				$want = pfb_canonical_alias_set(@file_get_contents("{$aliasdir}/{$alias}.txt") ?: '');
+				$missing[$alias] = pfb_ip_set_minus($want, pfb_ip_table_entries($pfctl_bin, $alias) ?? array());
+			}
+		}
+		if ($missing === array()) {
+			continue;
+		}
+
+		foreach ($list as $alias) {
+			$is_short = isset($open[$alias]);
+			if (!isset($held[$alias]) && !$is_short) {
+				continue;	// Not loaded this pass and not short: its table is its alias file, unchanged.
+			}
+			$cover = array();
+			foreach ($missing as $short_alias => $entries) {
+				if ($short_alias !== $alias) {
+					$cover = array_merge($cover, $entries);
+				}
+			}
+			$was = $is_short ? (pfb_ip_table_entries($pfctl_bin, $alias) ?? ($held[$alias] ?? array())) : $held[$alias];
+			$file = "{$aliasdir}/{$alias}.txt";
+			$want = pfb_canonical_alias_set(@file_get_contents($file) ?: '');
+			$keep = pfb_ip_set_minus(pfb_ip_cidr_covered_by($was, $cover), $want);
+			if ($keep === array()) {
+				continue;
+			}
+			$names = implode(', ', array_keys(array_diff_key($missing, array($alias => TRUE))));
+			if (!pfb_write_canonical_alias($file, pfb_canonical_alias_set(implode("\n", array_merge($want, $keep))))) {
+				// The table already loaded its alias file: add the kept entries to the table alone. No apply entry is
+				// opened, as its retry would replace the table from that file and drop them again.
+				pfb_logger(" De-Duplication [ {$family} ]: could not write {$file}; {$alias} keeps " . count($keep)
+				    . " entries that {$names} does not hold yet in its table only, until its next load\n", 2);
+				if (!$is_short) {
+					$entries = implode("\n", $keep) . "\n";
+					$tmp     = tempnam(sys_get_temp_dir(), 'pfb_add_');
+					if ($tmp !== FALSE && @file_put_contents($tmp, $entries) === strlen($entries)) {
+						pfb_pfctl_table_op($alias, 'add', '-f ' . escapeshellarg($tmp), $pfctl_bin);
+					}
+					if ($tmp !== FALSE) {
+						@unlink($tmp);
+					}
+				}
+				continue;
+			}
+			pfb_logger(" De-Duplication [ {$family} ]: {$alias} keeps " . count($keep) . " entries that {$names} does not hold yet\n", 1);
+			if (!$is_short) {
+				pfb_pfctl_table_op($alias, 'replace', '-f ' . escapeshellarg($file), $pfctl_bin);
+			}
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------

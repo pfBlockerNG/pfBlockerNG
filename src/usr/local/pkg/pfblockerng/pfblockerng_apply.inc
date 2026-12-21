@@ -1244,6 +1244,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$new_aliases_list	= array();		// An array of alias names
 	$pfb_alias_lists	= array();		// An array of aliases whose lists were updated during this pass. ('Reputation' disabled)
 	$pfb_alias_lists_all	= array();		// An array of all active aliases. ('Reputation' enabled)
+	$pfb_dedup_families	= array();		// Alias => family of every Deny alias De-Duplication covers, in configuration order (pfb_ip_dedup_family_walk()).
 	$pfb_alias_members_now	= array();		// IP alias => its member list this pass (recorded once the tables are applied).
 	$pfb_alias_members_held	= array();		// IP aliases left as they are this pass: they keep their recorded member list.
 	$pfb_alias_member_files_now	= array();	// IP alias => its members that have a member file this pass.
@@ -3967,6 +3968,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// Define firewall rule settings
 							pfb_firewall_rule($continent_config['action'], $cc_alias, $vtype, $continent_config['aliaslog'],
 							    ...pfb_list_rule_args($pfbarr));
+							if (pfb_ip_dedup_family_member($pfb['dup'] === PfbToggle::On, $continent_config)) {
+								$pfb_dedup_families[$cc_alias] = $vtype;
+							}
 						}
 						else {
 							// unlink Continent list
@@ -4806,6 +4810,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					pfb_pfctl_table_op($alias, 'kill');
 					continue;
 				}
+				if (pfb_ip_dedup_family_member($pfb['dup'] === PfbToggle::On, $list)) {
+					$pfb_dedup_families[$alias] = $vtype;
+				}
 
 				if (isset($list['dnsblip'])) {
 					$list_type = 'pfblockerngdnsblsettings';
@@ -5336,14 +5343,19 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			$final_alias        = empty($pfb_alias_lists)
 				? []
 				: array_values(array_intersect(array_unique($pfb_alias_lists), $pfb_active_aliases));
+			// Active + changed tables get a full -T replace so the kernel table is in sync before filter_configure()
+			// rebuilds the ruleset from the aliasdir file. A changed De-Duplication family table is loaded too when its
+			// rule is new this pass, so a later table of its family drops no entry before it holds them.
+			$pfb_presync = array();
+			foreach (array_unique($pfb_alias_lists) as $pfb_table) {
+				if ((in_array($pfb_table, $final_alias, TRUE) && in_array($pfb_table, $pfb_tables, TRUE))
+				    || (isset($pfb_dedup_families[$pfb_table]) && file_exists("{$pfb['aliasdir']}/{$pfb_table}.txt"))) {
+					$pfb_presync[] = $pfb_table;
+				}
+			}
 			foreach ($pfb_tables as $pfb_table) {
-				$pfb_table_path_esc = escapeshellarg("{$pfb['aliasdir']}/{$pfb_table}.txt");
-				if (in_array($pfb_table, $pfb_active_aliases)) {
-					if (in_array($pfb_table, $final_alias)) {
-						// Active + changed: full -T replace so the kernel table is in sync
-						// before filter_configure() rebuilds the ruleset from the aliasdir file.
-						pfb_pfctl_table_op($pfb_table, 'replace', "-f {$pfb_table_path_esc}");
-					}
+				if (in_array($pfb_table, $pfb_active_aliases) || in_array($pfb_table, $pfb_presync, TRUE)) {
+					continue;
 				} elseif (in_array($pfb_table, $pfb_table_keep_aliases, TRUE)) {
 					// Aggregates are urltable aliases, so ADR-11 deliberately gives them no rule.
 					// Keep selected registrations for filter_configure() to rebuild below.
@@ -5352,6 +5364,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					// Remove inactive pfB aliastables
 					pfb_pfctl_table_op($pfb_table, 'kill');
 				}
+			}
+			// De-Duplication family tables load in configuration order (pfb_ip_dedup_family_walk()), not pf's table order.
+			foreach (pfb_ip_dedup_family_walk($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $pfb_presync, $pfb_dedup_families,
+			    $pfb_alias_prev_sets) as $pfb_table) {
+				pfb_pfctl_table_op($pfb_table, 'replace', '-f ' . escapeshellarg("{$pfb['aliasdir']}/{$pfb_table}.txt"));
 			}
 		}
 
@@ -5400,16 +5417,21 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				$pfb_delta_mode  = (string) PfbConfig::read('gen/pfb_alias_delta_mode')->toStored();
 				$pfb_delta_batch = pfb_alias_delta_batch_clamp((string) PfbConfig::read('gen/pfb_alias_delta_batch'));
 
-				foreach ($final_alias as $final) {
+				// De-Duplication family tables load in configuration order (pfb_ip_dedup_family_walk()), not this list's order.
+				$pfb_ip_open = pfb_ip_apply_open($pfb['dbdir']);
+				foreach (pfb_ip_dedup_family_walk($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $final_alias, $pfb_dedup_families,
+				    $pfb_alias_prev_sets) as $final) {
 					if (file_exists("{$pfb['aliasdir']}/{$final}.txt")) {
 						// ADR-40: compute delta from the stashed previous canonical set.
-						// Three cases always get force_rpl = TRUE here:
+						// Four cases always get force_rpl = TRUE here:
 						//   • every alias in the pass that consumed an ip_unlock, content-changed
 						//     or not: the unlock removed a host from the live table only, so a
 						//     delta from the mirror's last set never adds it back.
 						//   • Empty-kernel aliases: stashed as [] explicitly (M1 fix), so
 						//     empty([]) = TRUE → full -T replace repopulates the kernel.
 						//   • Aliases with no stashed previous set: ?? NULL → empty(NULL) = TRUE.
+						//   • Aliases with an open apply entry: the table is short of the last set,
+						//     so a delta from that set would not add what it lacks.
 						// Otherwise a content-changed alias stashes its actual previous set
 						// (non-empty array), so force_rpl = FALSE and the delta path applies.
 						$mirror_path = "{$pfb['aliasdir']}/{$final}.txt";
@@ -5417,7 +5439,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						$previous    = $pfb_alias_prev_sets[$final] ?? $desired;
 						// Boot / empty-table signal: if the alias was not in the prev-set stash
 						// and the kernel table was empty, force a full replace.
-						$force_rpl   = $pfb_ip_unlock_forced || empty($pfb_alias_prev_sets[$final] ?? NULL);
+						$force_rpl   = $pfb_ip_unlock_forced || empty($pfb_alias_prev_sets[$final] ?? NULL) || isset($pfb_ip_open[$final]);
 						pfb_apply_alias_delta(
 							$pfb['pfctl'],
 							$final,
@@ -5433,7 +5455,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					}
 				}
 				pfb_logger("\n", 1);
-				unset($pfb_delta_mode, $pfb_delta_batch, $desired, $previous, $mirror_path, $force_rpl);
+				unset($pfb_delta_mode, $pfb_delta_batch, $pfb_ip_open, $desired, $previous, $mirror_path, $force_rpl);
 
 				// Call function for Ramdisk processes.
 				pfb_aliastables('update');
