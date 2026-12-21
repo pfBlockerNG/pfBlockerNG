@@ -46,6 +46,7 @@ func start(cfg Config, port slog.Handler, level *slog.LevelVar, tables Tables, p
 		return nil, err
 	}
 	d := newDaemon(&cfg, log, tables, api, time.Now)
+	d.after = time.After
 	if prev != nil && prev.d.spoa != nil && d.spoa != nil && SameLAPI(prev.d.cfg, &cfg) {
 		d.spoa.trees.Store(prev.d.spoa.trees.Load())
 	}

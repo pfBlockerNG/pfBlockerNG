@@ -21,7 +21,8 @@ type daemon struct {
 	bans   *banSet
 	spoa   *spoaState
 	now    func() time.Time
-	status atomic.Pointer[Status] // published after every pull and every update_frequency
+	after  func(time.Duration) <-chan time.Time // the early retries of a start-up pull that failed; nil: none (tests)
+	status atomic.Pointer[Status]               // published after every pull and every update_frequency
 
 	started   time.Time
 	synced    bool    // the last pull succeeded; the next one is a delta, else a full pull (startup=true)
@@ -339,7 +340,7 @@ func since(cur, prev uint64) uint64 {
 	return cur - prev
 }
 
-// run pulls at once, then on every tick; reconciles after each filter reload; posts usage after the first successful pull and on
+// run pulls at once, then on every tick, and sooner after each failed pull until one succeeded (1 s, doubling, below the tick); reconciles after each filter reload; posts usage after the first successful pull and on
 // its ticker; publishes its status on its own ticker; and returns when ctx ends, leaving the tables as they are. LAPI requests run
 // off this goroutine one at a time, a due usage post first, so a slow one delays none of the rest (#4117). done, when
 // set, is told of each handled event (tests synchronise on it).
@@ -351,6 +352,8 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 	}
 	finished := make(chan func(), 1) // an ended request's handling, run here
 	busy, pullDue, usageDue := false, true, false
+	var retry <-chan time.Time
+	backoff := time.Second
 	next := func() {
 		if busy {
 			return
@@ -381,6 +384,10 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 					first := d.lastPull.IsZero()
 					_ = d.finishPull(ctx, full, resp, err)
 					usageDue = usageDue || first && err == nil
+					// The LAPI may come up after Core (a boot, a restart of CrowdSec): until a pull succeeds, retry sooner than the tick.
+					if first && err != nil && d.after != nil && backoff < interval {
+						retry, backoff = d.after(backoff), 2*backoff
+					}
 					notify("pull")
 				}
 			}()
@@ -397,6 +404,9 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 			next()
 		case <-ticks:
 			pullDue = true
+			next()
+		case <-retry:
+			retry, pullDue = nil, true
 			next()
 		case <-reloaded:
 			d.log.Info("filter reloaded: checking the tables")

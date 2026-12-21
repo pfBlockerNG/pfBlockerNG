@@ -855,3 +855,14 @@ This narrows "While no bouncer runs, the CrowdSec check sets nothing and fails o
   is off, and once the bouncer is off or its settings are refused. A LAPI URL that differs only in its trailing slash is the same
   address.
 - **Status.** `CrowdSecStatus` says that no bouncer runs. `GetSPOAStatus` counts the answers.
+
+## Amendment 2026-12-21 — the start-up pull is retried sooner (#4391)
+
+This narrows D1 step 3, "Until that succeeds, retry every `update_frequency`".
+
+- **Early retries.** The LAPI may come up after Core, on a boot or a restart of CrowdSec. Until a pull succeeds, a failed pull is
+  retried after 1 s, then 2 s, 4 s and 8 s, as well as on each tick. Once a pull has succeeded, a failed pull waits for the next tick,
+  as before.
+- **Nothing is kept on disk.** As with CrowdSec's own HAProxy SPOA bouncer, the decisions live in memory only. After a restart of
+  Core the SPOA answers from an empty set until the first pull succeeds; the pf tables keep what they hold. The saved decisions file
+  of #5188 is gone, and a file an earlier build left in Core's database folder is not read.
