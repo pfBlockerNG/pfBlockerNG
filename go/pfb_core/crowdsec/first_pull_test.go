@@ -37,7 +37,8 @@ func runUntilPulls(t *testing.T, h *harness, n int, tick bool) []time.Duration {
 				}
 			}
 		case <-time.After(time.Minute): // salvage watchdog only
-			t.Fatalf("STUCK: %d of %d pulls handled within a minute", pulls, n)
+			stopRun(t, cancel, result) // joins the loop before the test ends
+			t.Fatalf("STUCK/ENVIRONMENT: %d of %d pulls handled within a minute", pulls, n)
 		}
 	}
 	stopRun(t, cancel, result)
@@ -118,7 +119,8 @@ func TestAPendingRetryIsDroppedWhenAnotherPullStarts(t *testing.T) {
 					return
 				}
 			case <-time.After(time.Minute): // salvage watchdog only
-				t.Fatalf("STUCK: no %q event within a minute", want)
+				stopRun(t, cancel, result) // joins the loop before the test ends
+				t.Fatalf("STUCK/ENVIRONMENT: no %q event within a minute", want)
 			}
 		}
 	}
