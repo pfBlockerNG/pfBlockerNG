@@ -247,21 +247,6 @@ final class CoreSettingsPolicyIpBackendTest extends TestCase
 		$this->assertNothingWritten($before, 'a reorder of a text area list');
 	}
 
-	public function testAWriteBeneathAStaleRevisionIsAConflictAndWritesNothing(): void
-	{
-		$read = $this->read();
-		$settings = $read['settings'];
-		$settings['policy/ip']['dedup'] = FALSE;
-		config_set_path(self::REP . '/p24_max_var', '20');
-		$this->configXmlOnDisk();
-		$before = $GLOBALS['config'];
-
-		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings]);
-
-		$this->assertSame('conflict', $reply['error']['code'] ?? NULL, json_encode($reply));
-		$this->assertNothingWritten($before, 'a stale revision');
-	}
-
 	public function testOneWriteCarriesADnsChangeAndAPolicyChange(): void
 	{
 		$read = $this->read();

@@ -308,19 +308,6 @@ final class CoreSettingsIngestParityTest extends TestCase
 		$this->assertSame('hunter2', $this->onDisk('system/proxypass'), 'the proxy the platform owns is untouched');
 	}
 
-	public function testAChangedIngestBeneathAStaleRevisionIsAConflictNotARefusal(): void
-	{
-		$this->configXmlOnDisk();
-		$read = $this->read();
-		$settings = $read['settings'];
-		$GLOBALS['pfb_test_configured_ip_addresses'] = ['lan' => '192.168.1.1'];
-
-		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings]);
-
-		$this->assertSame('conflict', $reply['error']['code'] ?? NULL, 'Core read the box before its address changed: it reads again, it did not ask to change ingest: ' . json_encode($reply));
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'nothing is written');
-	}
-
 	public function testAWriteWithoutIngestIsMalformed(): void
 	{
 		$read = $this->read();

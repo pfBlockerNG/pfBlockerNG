@@ -264,8 +264,6 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 
 		$this->assertSame('nxdomain', $second['settings']['policy/dnsbl']['groups'][0]['logging']);
 		$this->assertNotSame($first['revision'], $second['revision'], 'a derived value that changed moves the revision');
-		$this->assertSame('conflict', $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $first['revision'], 'settings' => $first['settings']])['error']['code'] ?? NULL,
-			'a Core that read the old derived value is stale');
 	}
 
 	public function testAWhitelistKeepsItsCommentsAndInvalidLinesDropsTheEntriesThatWentAndAppendsTheNewOnes(): void
@@ -367,21 +365,6 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 		$this->assertSame([['domain' => 'example.com']], $policy['whitelist'], 'the domain filter drops a line longer than a domain');
 		$this->assertSame([['pattern' => $line], ['pattern' => '^x$']], $policy['regexList'], 'a long pattern is an entry, as pfB-DNS loads it');
 		$this->assertSame([['tld' => $line], ['tld' => 'xyz']], $policy['tldBlacklist']);
-	}
-
-	public function testAWriteBeneathAStaleRevisionIsAConflictAndWritesNothing(): void
-	{
-		$read = $this->read();
-		$settings = $read['settings'];
-		$settings['policy/dnsbl']['enabled'] = FALSE;
-		config_set_path(self::DNSBL . '/top1m_count', '2000');
-		$this->configXmlOnDisk();
-		$before = $GLOBALS['config'];
-
-		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings]);
-
-		$this->assertSame('conflict', $reply['error']['code'] ?? NULL, json_encode($reply));
-		$this->assertNothingWritten($before, 'a stale revision');
 	}
 
 	public function testOneWriteCarriesAPolicyIpChangeAndAPolicyDnsblChange(): void

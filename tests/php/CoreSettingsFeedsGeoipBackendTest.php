@@ -301,21 +301,6 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 		$this->assertSame('native', $this->read()['settings']['feeds/ipv4']['groups'][0]['listClass'], 'the read derives the class again');
 	}
 
-	public function testAWriteBeneathAStaleRevisionIsAConflictAndWritesNothing(): void
-	{
-		$read = $this->read();
-		$settings = $read['settings'];
-		$settings['feeds/geoip']['groups'][1]['action'] = 'Permit_Both';
-		config_set_path(self::AFRICA . '/countries6', 'JP');
-		$this->configXmlOnDisk();
-		$before = $GLOBALS['config'];
-
-		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings]);
-
-		$this->assertSame('conflict', $reply['error']['code'] ?? NULL, json_encode($reply));
-		$this->assertNothingWritten($before, 'a stale revision');
-	}
-
 	public function testOneWriteCarriesADnsChangeAndAContinentChange(): void
 	{
 		$read = $this->read();

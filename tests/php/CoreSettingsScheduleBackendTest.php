@@ -430,21 +430,6 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 			$before, $reply);
 	}
 
-	public function testAStaleWriteAfterAFeedChangedBehindCoreIsAConflict(): void
-	{
-		$read = $this->read();
-		config_set_path(self::BLACKLIST . '/item/2/feed', 'https://example.org/moved');	// config.xml moved after Core read it
-		$this->configXmlOnDisk();
-		$before = $GLOBALS['config'];
-		$settings = $read['settings'];
-		$settings['schedule']['weekday'] = 4;
-
-		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings]);
-
-		$this->assertSame('conflict', $reply['error']['code'] ?? NULL, 'Core read before the feed changed: it must read again, ' . json_encode($reply));
-		$this->assertNothingWritten($before, 'a stale write');
-	}
-
 	/** @return array<string, array{0: string, 1: string}> */
 	public static function packageFields(): array
 	{
@@ -500,21 +485,6 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 		$this->assertSame('invalid_argument', $reply['error']['code'] ?? NULL, json_encode($reply));
 		$this->assertEqualsCanonicalizing(['schedule.minute', 'schedule.groups[0].minute'], array_column($reply['error']['fieldErrors'] ?? [], 'field'), json_encode($reply));
 		$this->assertNothingWritten($before, 'a minute off the quarter hour');
-	}
-
-	public function testAScheduleWriteWithAStaleRevisionIsAConflict(): void
-	{
-		$read = $this->read();
-		$settings = $read['settings'];
-		$settings['schedule']['weekday'] = 1;
-		config_set_path(self::GEN . '/pfb_schedule_hour', '9');	// config.xml moved after Core read it
-		$this->configXmlOnDisk();
-		$before = $GLOBALS['config'];
-
-		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings]);
-
-		$this->assertSame('conflict', $reply['error']['code'] ?? NULL, json_encode($reply));
-		$this->assertNothingWritten($before, 'a stale revision');
 	}
 
 	// ----- an override keeps a whole slot (Core's schedule model rejects an override on with a partial one) -----

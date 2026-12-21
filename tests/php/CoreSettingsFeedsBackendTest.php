@@ -477,26 +477,6 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->assertNothingWritten($before, 'an unknown address');
 	}
 
-	public function testAWriteAgainstAFeedChangeCoreHasNotReadIsAConflict(): void
-	{
-		// Given Core read the settings, and another writer then changed a feed's source in config.xml
-		$this->arrange([self::V4 => [self::v4Group()]]);
-		$read = $this->read();
-		$this->disk['installedpackages']['pfblockernglistsv4']['config'][0]['row'][2]['url'] = 'https://example.org/moved.txt';
-		$GLOBALS['config'] = $this->disk;
-		$this->assertNotSame($read['revision'], $this->read()['revision'], 'before-state: the feed change moved the revision');
-		$settings = $read['settings'];
-		$settings['feeds/ipv4']['groups'][0]['action'] = 'Permit_Both';
-		$before = $GLOBALS['config'];
-
-		// When Core writes at the revision it read
-		$reply = $this->write($settings, $read['revision']);
-
-		// Then the write is a conflict and nothing changes
-		$this->assertSame('conflict', $reply['error']['code'] ?? NULL, json_encode($reply));
-		$this->assertNothingWritten($before, 'a stale revision');
-	}
-
 	/** @return array<string, array{0: callable(array): array, 1: string}> a change to a valid write, and the field its refusal names */
 	public static function malformedWrites(): array
 	{
@@ -837,21 +817,6 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->assertWritten($reply);
 		$this->assertSame([], $this->markers());
 		$this->assertSame([], $this->warnings);
-	}
-
-	public function testAConflictFlagsNothing(): void
-	{
-		$this->arrange([self::V4 => [self::v4Group()]]);
-		$read = $this->read();
-		$this->disk['installedpackages']['pfblockernglistsv4']['config'][0]['row'][2]['url'] = 'https://example.org/moved.txt';
-		$GLOBALS['config'] = $this->disk;
-		$settings = $read['settings'];
-		$settings['feeds/ipv4']['groups'][0]['customList'] = "x\n";
-
-		$reply = $this->write($settings, $read['revision']);
-
-		$this->assertSame('conflict', $reply['error']['code'] ?? NULL, json_encode($reply));
-		$this->assertSame([], $this->markers());
 	}
 
 	#[DataProvider('refusedWrites')]

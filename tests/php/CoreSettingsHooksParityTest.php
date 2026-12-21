@@ -267,20 +267,6 @@ final class CoreSettingsHooksParityTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'nothing is written');
 	}
 
-	public function testAChangedHooksBeneathAStaleRevisionIsAConflictNotARefusal(): void
-	{
-		config_set_path(self::HOOKS . '/row', self::ROWS);
-		$this->configXmlOnDisk();
-		$read = $this->read();
-		config_set_path(self::HOOKS . '/row/1/enabled', 'on');	// the Hooks page saved after Core read
-		$this->configXmlOnDisk();
-
-		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $read['settings']]);
-
-		$this->assertSame('conflict', $reply['error']['code'] ?? NULL, 'Core read before the row changed: it reads again: ' . json_encode($reply));
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'nothing is written');
-	}
-
 	public function testTheRevisionMovesWhenARowChanges(): void
 	{
 		config_set_path(self::HOOKS . '/row', self::ROWS);

@@ -273,16 +273,6 @@ final class CoreSettingsExtrasParityTest extends TestCase
 		$this->assertSame($before, $GLOBALS['config']);
 	}
 
-	public function testAWriteBeneathAStaleRevisionIsAConflictAndWritesNothing(): void
-	{
-		$this->configXmlOnDisk();
-
-		$reply = $this->writeExtras(['maxmindLocale' => 'de'], $this->read()['revision'] + 1);
-
-		$this->assertSame('conflict', $reply['error']['code'] ?? NULL, json_encode($reply));
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'nothing is written');
-	}
-
 	/** @return array<string, array{0: callable(array<string, mixed>): mixed, 1: string}> */
 	public static function malformed(): array
 	{

@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * Issue #3937 (Codex on PR #3942): Core shows the adapter's revision to every API client, and the projected settings it is taken over
  * hold feed credentials. The revision is keyed with a random per-box key only root can read, so it never confirms a guessed
- * credential, while any change of the settings, a credential included, still moves it (the conflict check depends on that).
+ * credential, while any change of the settings, a credential included, still moves it (the maintenance tells Core of a change by it).
  */
 #[CoversFunction('pfb_core_settings_revision')]
 final class CoreSettingsRevisionKeyTest extends TestCase
