@@ -3659,6 +3659,7 @@ def _log_idn_alert(
     *,
     listener_ip: str = "",
     listener_interface: str = "",
+    cname: str = "",
 ) -> None:
     """Log an ADR-08 Confusable-mode ALERT (the name still resolves) -- same shape as a block.
 
@@ -3670,9 +3671,16 @@ def _log_idn_alert(
 
     The row is always new (``+``) and ends a run of repeated blocks: the next block is ``+`` too,
     since the Alerts page would count a ``-`` row on this one.
+
+    ``q_name`` is the name the client queried. A non-empty ``cname`` is the CNAME target of the
+    reply that drew the alert: as on a CNAME block row, ``b_type`` then ends in ``_CNAME`` and
+    ``b_eval`` is the target.
     """
     global _dnsbl_last_event
     feed, group, b_eval = idn_alert
+    b_type = "Homoglyph_Alert"  # distinguishes an alert from a block
+    if cname:
+        b_type, b_eval = "Homoglyph_Alert_CNAME", cname
     listener_ip, listener_interface = get_q_listener(
         None, {"pfb_listener_ip": listener_ip, "pfb_listener_interface": listener_interface}
     )
@@ -3687,7 +3695,7 @@ def _log_idn_alert(
                 _log_text(q_name),
                 q_ip,
                 "Python",  # p_type
-                "Homoglyph_Alert",  # b_type -- distinguishes an alert from a block
+                b_type,
                 group,
                 _log_text(b_eval),
                 feed,
@@ -8878,15 +8886,17 @@ def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
                     and not chain_of_trust
                     and not (dnsbl.is_found and not dnsbl.in_whitelist)
                 ):
+                    # Like a block of a CNAME target, its alert is logged under the queried name.
                     listener_ip, listener_interface = get_q_listener(qstate, None)
                     _log_idn_alert(
-                        q_name,
+                        q_name_original,
                         q_ip,
                         dnsbl.idn_alert,
                         get_q_type(qstate, None),
                         get_q_transport(qstate, None),
                         listener_ip=listener_ip,
                         listener_interface=listener_interface,
+                        cname=q_name if isCNAME else "",
                     )
             elif isCNAME and dnsbl.is_found and not dnsbl.in_whitelist:
                 # Memo hit on the CNAME *target*: re-evaluate in the original
