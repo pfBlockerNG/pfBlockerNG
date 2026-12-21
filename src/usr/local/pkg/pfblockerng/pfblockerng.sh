@@ -1924,7 +1924,11 @@ iptoasn() {
 	fi 
 	
 	ip="${alias}"
-	asn="$(${pathgeoip} -f "${pathasndat}" -i "${ip}" 2>&1 | tr -d '"{},' | grep -v '^[[:space:]]*$' | cut -d '<' -f1 | tr -s ' ' | tr '\n' '|' | sed -e 's/: |/: /g' -e 's/asn:/ ASN:/g')"
+	# Every IP log row carries this line: keep 16 lines (8 fields), each value at most 255 bytes
+	# (a line is " value "); a cut line also loses its last multibyte character, which the cut may split.
+	asn="$(${pathgeoip} -f "${pathasndat}" -i "${ip}" 2>&1 | tr -d '"{},' | grep -v '^[[:space:]]*$' | cut -d '<' -f1 | tr -s ' ' \
+		| LC_ALL=C awk 'NR > 16 { exit } length($0) > 257 { $0 = substr($0, 1, 256); sub(/[\300-\377][\200-\277]*$/, "") } { print }' \
+		| tr '\n' '|' | sed -e 's/: |/: /g' -e 's/asn:/ ASN:/g')"
 
 	# $asn is the lookup result string, not a filename: test its contents with
 	# -n, not the file-exists test -s (issue #28).
