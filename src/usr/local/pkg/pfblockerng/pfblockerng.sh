@@ -152,6 +152,9 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# now applied at query time).
 	masterfile=/var/db/pfblockerng/masterfile
 	mastercat=/var/db/pfblockerng/mastercat
+	# The deny files of Deny Custom Lists, one per line (written by each update): pMAX/dMAX
+	# never fold their rows into a /24, which Suppression may carve.
+	pfbcustomlists=/var/db/pfblockerng/pfb_recompute_custom.lists
 	# issue #1084: pristine post-preprocessing feed snapshots (recompute memberlist inputs).
 	pfbsnap=/var/db/pfblockerng/snapshot/
 	geoiplog=/var/log/pfblockerng/geoip.log
@@ -985,8 +988,8 @@ pfb_cidr_dedup() {
 #     awk drops block-mode offenders' member rows and emits ONE collapsed
 #     "x.y.z.0/24" row owned by the HIGHEST-PRIORITY alias among that
 #     window's members (a documented delta from today's incidental glob-
-#     order attribution) -- a feed before any group Custom List, whose rows
-#     then stay in it; match-mode offenders pass their rows through and
+#     order attribution) -- any feed before a Custom List (${pfbcustomlists}),
+#     whose rows then stay in it; match-mode offenders pass their rows through and
 #     additionally emit pfB_Match_Rep_<alias>.txt (ccblack=match) / the single
 #     pfB_Match_Exempt_v4.txt file (ccwhite=match, cc-list hits only -- mirrors today's
 #     asymmetric gate). Survivors/collapsed rows are reinjected into their
@@ -1432,12 +1435,15 @@ pfb_recompute_rep_subset() {
 	true > "${rec_new_stream}"
 	awk -v actionfile="${rec_actionmap}" -v priofile="${rec_priority}" \
 			-v newstream="${rec_new_stream}" -v matchgendir="${pfbmatchgen}" \
-			-v mexcidr="${rec_matchexemptcidr}" -v mexmem="${rec_matchexemptmembers}" '
+			-v mexcidr="${rec_matchexemptcidr}" -v mexmem="${rec_matchexemptmembers}" \
+			-v customfile="${pfbcustomlists}" -v dedup="${rec_dedup}" '
 			BEGIN {
 				while ((getline line < actionfile) > 0) {
 					split(line, f, " "); act[f[1]] = f[2]
 				}
 				close(actionfile)
+				while ((getline line < customfile) > 0) own[line] = 1
+				close(customfile)
 				while ((getline line < priofile) > 0) {
 					split(line, f, " "); prio[f[1]] = f[2]
 				}
@@ -1445,9 +1451,10 @@ pfb_recompute_rep_subset() {
 				curpfx = ""
 				wincount = 0
 			}
-			# Suppression never carves a group Custom List (<group>_custom_v4): a window
-			# holding a feed row gives the /24 to a feed and keeps the Custom List rows.
-			function custom(a) { return a ~ /_custom_v4$/ }
+			# Suppression never carves a Custom List: a window holding a feed row gives the /24
+			# to a feed and keeps the Custom List rows (with De-Duplication on, a Custom List
+			# row that is the /24 itself is the only copy).
+			function custom(a) { return a in own }
 			function owner(feeds,   a, best, bestprio) {
 				best = ""; bestprio = 2000000000
 				for (a in winaliases) {
@@ -1457,16 +1464,21 @@ pfb_recompute_rep_subset() {
 				if (best == "") { for (a in winaliases) { if (!(feeds && custom(a))) { best = a; break } } }
 				return best
 			}
-			function flush(   a, best, i, curact, mfile) {
+			function flush(   a, best, held, i, curact, mfile) {
 				if (curpfx == "") return
 				curact = act[curpfx]
 				if (curact == "block") {
 					best = owner(1)
 					if (best == "") best = owner(0)
-					print curpfx ".0/24 " best >> newstream
+					held = 0
 					if (!custom(best)) {
-						for (i = 1; i <= wincount; i++) if (custom(winalias[i])) print winrows[i] >> newstream
+						for (i = 1; i <= wincount; i++) {
+							if (!custom(winalias[i])) continue
+							print winrows[i] >> newstream
+							if (dedup == "on" && winip[i] == curpfx ".0/24") held = 1
+						}
 					}
+					if (!held) print curpfx ".0/24 " best >> newstream
 				} else {
 					for (i = 1; i <= wincount; i++) print winrows[i] >> newstream
 					if (curact == "matchdup") {
@@ -2213,9 +2225,12 @@ reputation_pmax(){
 				echo "${log}" | tee -a "${errorlog}"
 				return
 			fi
-			# Suppression never carves a group Custom List: while a feed holds rows of this
-			# /24, the /24 goes to the feed and the Custom List rows stay where they are.
-			pmaxfeeds="$(printf '%s\n' "${list}" | grep -v '_custom_v4\.txt$')"
+			# Suppression never carves a Custom List: while a feed holds rows of this /24,
+			# the /24 goes to the feed and the Custom List rows stay where they are.
+			pmaxfeeds="$(printf '%s\n' "${list}" | awk -v customfile="${pfbcustomlists}" '
+				BEGIN { while ((getline line < customfile) > 0) own[line] = 1 }
+				{ h = $0; sub(/.*\//, "", h); sub(/\..*/, "", h) }
+				!(h in own)')"
 			[ -n "${pmaxfeeds}" ] && list="${pmaxfeeds}"
 
 			# Iterate the matched blocklist files via a here-doc (no IFS re-split)
