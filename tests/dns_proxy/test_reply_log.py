@@ -369,6 +369,35 @@ def test_rcodes_are_the_modules_own_table(booted: Booted) -> None:
     assert dns_reply_log.RCODES == booted.module.rcodeDB
 
 
+def _resolved_txt(log: Logged, text: str) -> str:
+    """The Resolved column pfB-DNS logs for an answered TXT lookup whose text is `text`."""
+    qname = "word.example."
+    unbound = FakeUnbound({(qname, dnswire.TYPE_TXT): [f'{qname} 300 IN TXT "{text}" "" "more text"']})
+    log.rows.clear()
+    _ask(None, qname, dnswire.TYPE_TXT, unbound, reply_log=log.log)
+    return next(csv.reader(_lines(log.rows)))[8]
+
+
+def test_a_txt_answer_whose_text_is_nxdomain_is_not_logged_as_an_nxdomain_reply(replylog: Logged) -> None:
+    """Issue #5233: in the pfB-DNS reply log too, NXDOMAIN in the Resolved column means there was no answer."""
+    _ask(None, "nx.example.", dnswire.TYPE_TXT, _upstream(Case("nx.example.")), reply_log=replylog.log)
+    no_answer = next(csv.reader(_lines(replylog.rows)))[8]
+    assert no_answer == "NXDOMAIN", f"before-state: a lookup with no answer reads NXDOMAIN, got {no_answer!r}"
+
+    assert _resolved_txt(replylog, "NXDOMAIN") == "|NXDOMAIN"
+    assert _resolved_txt(replylog, "|") == "|"
+
+
+def test_every_rcode_name_as_txt_text_is_marked(replylog: Logged) -> None:
+    import dns_reply_log
+
+    unmarked = {
+        name: got for name in dns_reply_log.RCODES.values() if (got := _resolved_txt(replylog, name)) != "|" + name
+    }
+
+    assert unmarked == {}, f"RCODE names logged as the Resolved value without the mark: {unmarked}"
+
+
 def test_the_geoip_database_is_the_one_the_module_opens() -> None:
     import dns_reply_log
 

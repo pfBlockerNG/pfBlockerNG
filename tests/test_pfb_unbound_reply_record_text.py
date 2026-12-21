@@ -1,0 +1,152 @@
+"""Record text in the DNS Reply log's Resolved column never reads as a value the column writes itself (issue #5233).
+
+``get_details_reply()`` fills the Resolved column with an address (A, AAAA), ``DNSSEC`` (DNSKEY, DS), the text of any
+other record, or a value of its own: ``NXDOMAIN`` for an answer section with no records, an RCODE name, ``SOA``,
+``NSEC3`` or ``noAAAA``. Record text that is empty or whose first part is one of those values now starts with ``|``,
+which joined record text never does, so ``NXDOMAIN`` in the column means the lookup had no answer.
+"""
+
+from __future__ import annotations
+
+import csv
+import types
+from typing import Any
+
+import pytest
+
+import pfb_unbound
+
+RCODE_NAMES = {0: "NoError", 2: "ServFail", 3: "NXDOMAIN", 5: "Refused", 23: "BADCOOKIE"}
+
+
+def _strings(*strings: bytes) -> bytes:
+    return b"".join(bytes([len(s)]) + s for s in strings)
+
+
+def _rr(body: bytes) -> bytes:
+    # unbound rr_data: 2-byte RDATA length, then the RDATA.
+    return len(body).to_bytes(2, "big") + body
+
+
+def _reply(rrsets: list[tuple[str, list[bytes]]]) -> Any:
+    sets = [
+        types.SimpleNamespace(
+            rk=types.SimpleNamespace(type_str=rtype),
+            entry=types.SimpleNamespace(data=types.SimpleNamespace(count=len(rdata), rr_data=rdata)),
+        )
+        for rtype, rdata in rrsets
+    ]
+    return types.SimpleNamespace(an_numrrsets=len(sets), rrsets=sets, ttl=300)
+
+
+def _resolved(monkeypatch: pytest.MonkeyPatch, qtype: str, rep: Any, *, rcode: int = 0) -> str:
+    """The Resolved column of the row get_details_reply() writes for this reply."""
+    monkeypatch.setitem(pfb_unbound.pfb, "python_reply", True)
+    monkeypatch.setitem(pfb_unbound.pfb, "sqlite3_resolver_con", False)
+    monkeypatch.setitem(pfb_unbound.pfb, "python_maxmind", False)
+    monkeypatch.setitem(pfb_unbound.pfb, "mod_ipaddress", True)
+    monkeypatch.setattr(pfb_unbound, "rcodeDB", RCODE_NAMES, raising=False)
+    lines: list[str] = []
+    monkeypatch.setattr(
+        pfb_unbound, "pfb_log", lambda path, line: lines.append(line) if path.endswith("dns_reply.log") else None
+    )
+    qstate = types.SimpleNamespace(
+        qinfo=types.SimpleNamespace(qname_str="q.example.", qtype_str=qtype), return_msg=None, return_rcode=rcode
+    )
+
+    pfb_unbound.get_details_reply("reply", None, qstate, rep, {"pfb_addr": "192.0.2.7"})
+
+    (raw,) = lines
+    fields = next(csv.reader([raw]))
+    assert len(fields) == 13, fields
+    return fields[8]
+
+
+def _txt(*strings: bytes) -> Any:
+    return _reply([("TXT", [_rr(_strings(*strings))])])
+
+
+def test_a_txt_answer_whose_text_is_nxdomain_is_not_logged_as_an_nxdomain_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    no_answer = _resolved(monkeypatch, "TXT", _reply([]))
+    assert no_answer == "NXDOMAIN", f"before-state: a reply with no answer records reads NXDOMAIN, got {no_answer!r}"
+
+    answered = _resolved(monkeypatch, "TXT", _txt(b"NXDOMAIN", b"", b"more text"))
+
+    assert answered == "|NXDOMAIN", f"an answered lookup must not read as one with no answer, got {answered!r}"
+
+
+def test_txt_text_of_only_the_separator_is_not_logged_as_nxdomain(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _resolved(monkeypatch, "TXT", _txt(b"|")) == "|"
+    assert _resolved(monkeypatch, "TXT", _txt(b"||")) == "|"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "NXDOMAIN",
+        "NXDOMAIN ",
+        " NXDOMAIN",
+        "SOA",
+        "NSEC3",
+        "noAAAA",
+        "DNSSEC",
+        "NODATA",
+        "NS",
+        "Refused",
+        "NoError",
+        "ServFail",
+        "BADCOOKIE",
+    ],
+)
+def test_txt_text_that_reads_as_one_of_the_columns_own_values_is_marked(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    got = _resolved(monkeypatch, "TXT", _txt(text.encode()))
+
+    assert got == "|" + text, f"TXT text {text!r} was logged as {got!r}"
+
+
+def test_only_the_first_part_of_joined_record_text_decides(monkeypatch: pytest.MonkeyPatch) -> None:
+    rep = _reply([("TXT", [_rr(_strings(b"NXDOMAIN")), _rr(_strings(b"hello"))])])
+    assert _resolved(monkeypatch, "TXT", rep) == "|NXDOMAIN|hello"
+
+    rep = _reply([("TXT", [_rr(_strings(b"hello")), _rr(_strings(b"NXDOMAIN"))])])
+    assert _resolved(monkeypatch, "TXT", rep) == "hello|NXDOMAIN"
+
+    rep = _reply([("TXT", [_rr(_strings(b"|")), _rr(_strings(b"SOA"))])])
+    assert _resolved(monkeypatch, "TXT", rep) == "|SOA", "text that trims to nothing leaves the next text first"
+
+
+def test_txt_text_of_nxdomain_is_not_rewritten_as_soa_for_an_soa_query(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _resolved(monkeypatch, "SOA", _reply([])) == "SOA", "before-state: an SOA query with no answer reads SOA"
+
+    assert _resolved(monkeypatch, "SOA", _txt(b"NXDOMAIN")) == "|NXDOMAIN"
+
+
+def test_values_that_do_not_come_from_record_text_are_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    a = _rr(bytes([192, 0, 2, 41]))
+    nxdomain_text = _rr(_strings(b"NXDOMAIN"))
+    assert _resolved(monkeypatch, "A", _reply([("A", [a])])) == "192.0.2.41"
+    assert _resolved(monkeypatch, "DS", _reply([("DS", [_rr(b"\x00\x01\x08\x02")])])) == "DNSSEC"
+    assert _resolved(monkeypatch, "A", _reply([("TXT", [nxdomain_text]), ("A", [a])])) == "192.0.2.41"
+    assert _resolved(monkeypatch, "A", _reply([("A", [a]), ("TXT", [nxdomain_text])])) == "192.0.2.41|NXDOMAIN"
+    assert _resolved(monkeypatch, "A", _reply([("DS", [_rr(b"\x00")]), ("TXT", [nxdomain_text])])) == "DNSSEC|NXDOMAIN"
+
+
+def test_ordinary_record_text_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _resolved(monkeypatch, "TXT", _txt(b"v=spf1", b"-all")) == "v=spf1.-all"
+    assert _resolved(monkeypatch, "TXT", _txt(b"nxdomain")) == "nxdomain"
+    assert _resolved(monkeypatch, "CNAME", _reply([("CNAME", [_rr(_strings(b"Refused", b"example") + b"\x00")])])) == (
+        "Refused.example"
+    )
+    # Rdata the name walk cannot read stays Unknown, as for MX.
+    assert _resolved(
+        monkeypatch, "MX", _reply([("MX", [_rr(b"\x00\x0a" + _strings(b"mx", b"example") + b"\x00")])])
+    ) == ("Unknown")
+
+
+def test_an_error_rcode_still_names_the_rcode(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _resolved(monkeypatch, "TXT", _txt(b"hello"), rcode=5) == "Refused"
+    assert _resolved(monkeypatch, "TXT", _txt(b"NXDOMAIN"), rcode=2) == "ServFail"
