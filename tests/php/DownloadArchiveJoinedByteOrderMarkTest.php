@@ -149,6 +149,54 @@ final class DownloadArchiveJoinedByteOrderMarkTest extends TestCase
 		$this->assertStringNotContainsString('multi_member_byte_order_mark', $this->log());
 	}
 
+	/**
+	 * Links are not files: tar writes no bytes for a symbolic or hard link, so one UTF-16
+	 * file with a link to it is still one file and is still decoded.
+	 */
+	public function test_link_entries_do_not_count_as_files(): void
+	{
+		$src = "{$this->dir}/src";
+		$this->assertTrue(mkdir($src));
+		$this->assertNotFalse(file_put_contents("{$src}/a-first.txt", self::UTF16_FIRST));
+		$this->assertTrue(symlink('a-first.txt', "{$src}/b-symlink"));
+		$this->assertTrue(link("{$src}/a-first.txt", "{$src}/c-hardlink"));
+		$tar = "{$this->dir}/feed.tar";
+		exec(escapeshellarg(pfb_test_tar()) . ' -cf ' . escapeshellarg($tar) . ' -C ' . escapeshellarg($src)
+			. ' a-first.txt b-symlink c-hardlink', $out, $rc);
+		$this->assertSame(0, $rc, 'the archive tool could not build the fixture');
+
+		$base = $this->seedPublication();
+		$result = $this->downloadArchive('tar', [], $base, $tar);
+
+		$this->assertTrue($result->success, 'a link entry is not a second file');
+		$this->assertSame(self::UTF16_FIRST_DECODED, file_get_contents("{$base}.orig"));
+		$this->assertStringNotContainsString('multi_member_byte_order_mark', $this->log());
+	}
+
+	/**
+	 * The file count is taken in the shell, so PHP receives one line however long the
+	 * listing is: a listing of 200,000 entries must not be held in PHP's memory.
+	 */
+	public function test_a_long_listing_is_counted_without_holding_it_in_memory(): void
+	{
+		$stub = "{$this->dir}/tar-stub";
+		$this->assertNotFalse(file_put_contents($stub, "#!/bin/sh\n"
+			. "awk 'BEGIN { for (i = 0; i < 200000; i++) print \"-rw-r--r--  0 0 0 0 Jan  1  2026 member-\" i; "
+			. "print \"drwxr-xr-x  0 0 0 0 Jan  1  2026 folder/\" }'\n"));
+		$this->assertTrue(chmod($stub, 0755));
+		$staged = "{$this->dir}/staged";
+		$this->assertNotFalse(file_put_contents($staged, self::UTF16_FIRST . self::PLAIN_SECOND));
+		$GLOBALS['pfb']['tar'] = $stub;
+
+		memory_reset_peak_usage();
+		$before = memory_get_peak_usage();
+		$refusal = pfb_archive_joined_mark_refusal("{$this->dir}/feed.tar", $staged, 0);
+		$grown = memory_get_peak_usage() - $before;
+
+		$this->assertSame('200000 files, UTF-16LE', $refusal, 'every regular entry is counted, the folder is not');
+		$this->assertLessThan(1048576, $grown, "the listing must not be read into PHP ({$grown} bytes of peak growth)");
+	}
+
 	/** A single UTF-16 file inside a folder is still one file, so it is still decoded. */
 	public function test_a_folder_entry_does_not_count_as_a_file(): void
 	{
@@ -344,11 +392,14 @@ final class DownloadArchiveJoinedByteOrderMarkTest extends TestCase
 		}
 	}
 
-	/** @param array<string, string> $files */
-	private function downloadArchive(string $kind, array $files, string $base): PfbDownloadResult
+	/**
+	 * @param array<string, string> $files
+	 * @param string|null $prebuilt an archive already built by the row, served instead of $files
+	 */
+	private function downloadArchive(string $kind, array $files, string $base, ?string $prebuilt = NULL): PfbDownloadResult
 	{
 		$this->requirePipefailShell();
-		$source = $this->archiveFixture($kind, $files);
+		$source = $prebuilt ?? $this->archiveFixture($kind, $files);
 		PfbConfig::write('gen/pfb_feed_sanity', PfbToggle::Off);
 
 		$router = "{$this->dir}/router.php";
