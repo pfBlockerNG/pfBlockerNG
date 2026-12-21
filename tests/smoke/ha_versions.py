@@ -242,6 +242,9 @@ def install_build(vm: SmokeVM, pkg: Path, expect: str, *, node: str, phase: str)
     ``pkg add -f`` replaces the installed package the way an upgrade does (the old build's pre-deinstall hook runs,
     ``pfb_keep`` keeps the config), so the node keeps its stored pfBlockerNG sections. Scheduled ticks stay off: the
     cron-disable flag is re-asserted before and after, as ``helpers.deploy`` does.
+
+    The previous build may miss a dependency (``-M``): it declares ``py-charset-normalizer``, which not every image
+    carries, and does without it (issue #5148).
     """
     h._write_cron_disable_flag(vm)
     remote = f"/tmp/pfb-ha-versions-{pkg.name}"
@@ -252,7 +255,8 @@ def install_build(vm: SmokeVM, pkg: Path, expect: str, *, node: str, phase: str)
     assert sent.returncode == 0, f"{node}: copying {pkg.name} failed: rc={sent.returncode} {sent.stderr[-300:]!r}"
     abi = os.environ.get("SMOKE_ABI", "")
     add = f"pkg -o ABI={shlex.quote(abi)} add" if abi else "pkg add"
-    added = vm.ssh(f"env ASSUME_ALWAYS_YES=yes {add} -f {shlex.quote(remote)}", timeout=600.0)
+    missing_ok = "-M " if expect == "previous" else ""
+    added = vm.ssh(f"env ASSUME_ALWAYS_YES=yes {add} -f {missing_ok}{shlex.quote(remote)}", timeout=600.0)
     output = added.stdout + added.stderr
     assert added.returncode == 0 and not _SCRIPT_FAILED.search(output), (
         f"{node}: pkg add -f {pkg.name} failed: rc={added.returncode}\n{output[-1500:]}"

@@ -73,7 +73,7 @@ def test_upgrade_retires_the_entries_the_previous_package_installed(installed_vm
     vm = installed_vm
     # Enabled: a package that still scheduled would put its tick back on the install's own sync pass.
     h.set_package_enabled(vm, True)
-    _force_install(vm, prev_pkg)
+    _force_install(vm, prev_pkg, previous=True)
     _seed_legacy_jobs(vm)
     seeded = h.pfb_cron_entries(vm)
     assert len(seeded) >= len(LEGACY_JOBS), f"precondition: the legacy jobs were not seeded: {seeded}"

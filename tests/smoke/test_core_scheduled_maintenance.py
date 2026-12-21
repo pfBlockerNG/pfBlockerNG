@@ -428,8 +428,11 @@ def _update_page_status(vm: SmokeVM) -> str:
     return client.get("/pfblockerng/pfblockerng_update.php").text
 
 
-def _force_install(vm: SmokeVM, pkg: Path) -> None:
-    """Same forced pkg replacement as ha_versions, without its unrelated HA markers."""
+def _force_install(vm: SmokeVM, pkg: Path, *, previous: bool = False) -> None:
+    """Same forced pkg replacement as ha_versions, without its unrelated HA markers.
+
+    ``previous``: the package is ``prev_pkg``, which may miss a dependency there too.
+    """
     assert vm.ssh("test", "-f", SENTINEL).returncode == 0
     remote = f"/tmp/pfb-maintenance-{pkg.name}"
     with pkg.open("rb") as stream:
@@ -444,7 +447,8 @@ def _force_install(vm: SmokeVM, pkg: Path) -> None:
     try:
         abi = os.environ.get("SMOKE_ABI", "")
         add = f"pkg -o ABI={shlex.quote(abi)} add" if abi else "pkg add"
-        result = vm.ssh(f"env ASSUME_ALWAYS_YES=yes {add} -f {shlex.quote(remote)}", timeout=600)
+        missing_ok = "-M " if previous else ""
+        result = vm.ssh(f"env ASSUME_ALWAYS_YES=yes {add} -f {missing_ok}{shlex.quote(remote)}", timeout=600)
         assert result.returncode == 0, result.stdout + result.stderr
         assert not re.search(r"(?:POST-INSTALL|PRE-DEINSTALL) script failed", result.stdout + result.stderr)
         assert vm.ssh("test", "-f", SENTINEL).returncode == 0, "install removed sentinel"
