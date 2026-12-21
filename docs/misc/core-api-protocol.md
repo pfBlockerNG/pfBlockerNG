@@ -2655,7 +2655,9 @@ again, so each moves once, and its 4.0 file is removed only when `ReadListScript
 file stays, and the resync logs its path. A name the admin saved while the import ran is a `conflict`, and the 4.0 file
 stays for the next run to compare (`pfb_list_scripts_import()`, pinned by `ListScriptImportTest`,
 `ListScriptImportOnceTest`, `ListScriptImportKeepTest` and `ListScriptCreateTest`). Only the scripts move: a
-helper file a 4.0 script ran beside it does not.
+helper file a 4.0 script ran beside it does not. The exception is the 25 AWS region scripts 3.3 and 4.0 shipped
+(`ip_pre_AWS_<region>.sh`): an install or upgrade removes them from both folders before the import, edited or not, and points
+the IP lists that name one at `ip_pre_pfB_AWS_<region>.star` (`pfb_list_scripts_star_retire()`, issue #5173).
 
 ## Logs in the service's output
 

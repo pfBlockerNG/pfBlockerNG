@@ -94,7 +94,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$this->assertFileExists($this->marker, 'marked before Core is asked: the admitted apply settles it');
 	}
 
-	/** `manual`, not `apply`: an apply would not run a fetched feed whose list script has just moved (issue #5060). */
+	/** `manual`, not `apply`: an apply would not run a fetched feed whose list script has just changed (issue #5060). */
 	public function testAResyncOutsideAnInstallStartsAManualUpdateWithNoLifecycle(): void
 	{
 		[$call, $calls] = self::core([self::OK]);

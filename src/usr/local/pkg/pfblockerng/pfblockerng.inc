@@ -1087,8 +1087,8 @@ const PFB_LIST_SCRIPT_IMPORT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts', 
 // Issue #4365: the AWS region shell pre-scripts 3.3 and 4.0 shipped, replaced by ip_pre_pfB_AWS_<region>.star (issue #5137). Frozen:
 // issue #5173, only these names are ours; any other ip_pre_AWS_* name is the administrator's.
 const PFB_LIST_SCRIPTS_RETIRED_AWS = ['AF', 'ALL_REGIONS', 'AP', 'AP_EAST', 'AP_NORTHEAST', 'AP_SOUTH', 'AP_SOUTHEAST', 'CA', 'CN',
-    'CN_NORTH', 'CN_NORTHWEST', 'EU', 'EU_CENTRAL', 'EU_NORTH', 'EU_SOUTH', 'EU_WEST', 'IL', 'ME', 'ME_CENTRAL', 'ME_SOUTH', 'SA', 'US',
-    'US_EAST', 'US_GOV', 'US_WEST'];
+	'CN_NORTH', 'CN_NORTHWEST', 'EU', 'EU_CENTRAL', 'EU_NORTH', 'EU_SOUTH', 'EU_WEST', 'IL', 'ME', 'ME_CENTRAL', 'ME_SOUTH', 'SA', 'US',
+	'US_EAST', 'US_GOV', 'US_WEST'];
 const PFB_RSYNC_BIN = '/usr/local/bin/rsync';
 
 // Machine-detectable markers (the VIP 'descr') stamped on DNSBL sinkhole VIPs that
@@ -13574,8 +13574,7 @@ function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_IMPORT_DIRS)
 		}
 	}
 	$sections = [];
-	foreach (['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config',
-	    'installedpackages/pfblockerngdnsbl/config'] as $path) {
+	foreach (['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config'] as $path) {
 		$sections[$path] = config_get_path($path, []);
 	}
 	$migrated = pfb_list_scripts_star_migrate($sections);
