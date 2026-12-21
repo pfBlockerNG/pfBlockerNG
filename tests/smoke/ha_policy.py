@@ -585,8 +585,8 @@ def core_ha_on(pair: HaPair) -> None:
 CORE_SYNC_QUIET = 7
 
 
-def core_sync_quiet(vm: SmokeVM) -> None:
-    """Wait out every ``rc.filter_synchronize`` run that a package write on ``vm`` queued before this call.
+def core_sync_quiet() -> None:
+    """Wait out every ``rc.filter_synchronize`` run that a package write queued before this call.
 
     ``rc.filter_synchronize`` reads the HA sync target when it starts, so a run queued while the target was off must
     have started before the target goes back on, or it sends next to the test's explicit send. Nothing on the guest

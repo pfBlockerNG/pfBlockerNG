@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -25,12 +24,11 @@ def test_an_empty_list_that_is_live_reads_as_config_xml_stores_it(monkeypatch: p
     }
 
 
-def test_the_quiet_wait_covers_the_run_horizon_on_a_guest_that_logs_no_sync(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_quiet_wait_covers_the_run_horizon(monkeypatch: pytest.MonkeyPatch) -> None:
     slept: list[float] = []
     monkeypatch.setattr("time.sleep", slept.append)
-    guest = SimpleNamespace(ssh=lambda *_a, **_k: subprocess.CompletedProcess([], 0, "none\n", ""))
 
-    ha_policy.core_sync_quiet(guest)  # type: ignore[arg-type]
+    ha_policy.core_sync_quiet()
 
     # check_reload_status starts a queued run at most five seconds later
     assert sum(slept) > 5

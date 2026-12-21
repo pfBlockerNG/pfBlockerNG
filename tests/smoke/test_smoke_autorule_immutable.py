@@ -166,7 +166,7 @@ def _set_pass_order(vm: SmokeVM, pass_order: str | None, *, timeout: float = 60.
     exercises the configured-order branch. Mirrors ``_inject_lan_ip_rule``'s pass_order handling
     in test_smoke_lan_rule_preserve.py. Neither ``h.reset()`` nor ``h.reset_pfb_baseline()``
     restores this key by itself (reset() never touches IP settings at all;
-    reset_pfb_baseline() deletes the whole IP-settings SECTION between MODULES, not between
+    reset_pfb_baseline() replaces the whole IP-settings ROW between MODULES, not between
     tests within this one) — every test in this file that cares about pass_order sets it
     explicitly, which is the isolation guarantee, not an assumption about run order.
     """

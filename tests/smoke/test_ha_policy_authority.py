@@ -1187,7 +1187,7 @@ def test_feed_header_contract_and_effective_findings(
         h.reload(a, "update", wait_unbound=False)
         settle(a)
         wait_filter_idle(a)
-        core_sync_quiet(a)
+        core_sync_quiet()
         core_ha_on(ha_pair)
 
     sync = sync_once(ha_pair, transport)

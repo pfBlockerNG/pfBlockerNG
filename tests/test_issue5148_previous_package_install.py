@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from tests.smoke import ha_versions, test_core_scheduled_maintenance
+from tests.smoke import ha_versions, helpers, test_core_scheduled_maintenance
 
 
 @pytest.fixture
@@ -25,9 +25,8 @@ def guest(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         commands.append(" ".join(command))
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    for module in (ha_versions, test_core_scheduled_maintenance):
-        monkeypatch.setattr(module.h, "wait_unbound_ready", lambda _vm: None)
-        monkeypatch.setattr(module.h, "_write_cron_disable_flag", lambda _vm: None)
+    monkeypatch.setattr(helpers, "wait_unbound_ready", lambda _vm: None)
+    monkeypatch.setattr(helpers, "_write_cron_disable_flag", lambda _vm: None)
     return SimpleNamespace(ssh=ssh, ssh_argv=lambda _command: ["true"], commands=commands)
 
 

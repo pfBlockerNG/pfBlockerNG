@@ -4002,7 +4002,8 @@ def restore_pfb_config_baseline(vm: SmokeVM, *, snapshot_path: str, timeout: flo
     surfaces loudly (never silently leaves a dirty box for the next test):
 
     1. Copy the snapshot over ``/conf/config.xml`` and drop the serialized config
-       cache (:func:`restore_config_command`). pfSense re-parses ``config.xml`` only when the cache is absent/stale —
+       cache; on 26.10 also reset the live configuration (:func:`restore_config_command`). Before 26.10 pfSense
+       re-parses ``config.xml`` only when the cache is absent/stale —
        upstream ``config.lib.inc`` itself does
        ``unlink_if_exists(g_get('tmp_path') . '/config.cache')`` (``/tmp/config.cache``)
        right after replacing the file on disk, commented "Configuration file has been
@@ -4010,8 +4011,8 @@ def restore_pfb_config_baseline(vm: SmokeVM, *, snapshot_path: str, timeout: flo
        confirmed against pfsense/pfSense ``master`` this session) — mirrored here
        exactly.
     2. ``services_unbound_configure()`` regenerates the resolver config/host entries
-       from the restored config (the fresh ``pfSsh.php`` process reads ``config.xml``
-       anew now that the cache is gone).
+       from the restored config (a fresh ``pfSsh.php`` process, which reads what step 1
+       put back).
     3. ``clearip``/``cleardnsbl`` (skipped when the package is uninstalled — same
        guard and rationale as :func:`reset_pfb_baseline`: an uninstall test already
        dropped the derived state, and ``PFB_CLI`` no longer exists to shell out to).

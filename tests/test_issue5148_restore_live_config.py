@@ -41,8 +41,8 @@ def _run_restore(tmp_path: Path, config_inc: str) -> subprocess.CompletedProcess
     command = helpers.restore_config_command(str(tmp_path / "snap.xml"))
     for guest, here in (
         (helpers.PHP_BIN, f"{shlex.quote(PHP)} -d include_path={shlex.quote(str(tmp_path))}"),
-        ("/conf/config.xml", str(tmp_path / "config.xml")),
-        ("/tmp/config.cache", str(tmp_path / "config.cache")),
+        ("/conf/config.xml", shlex.quote(str(tmp_path / "config.xml"))),
+        ("/tmp/config.cache", shlex.quote(str(tmp_path / "config.cache"))),
     ):
         assert guest in command, f"{guest} is not in {command!r}"
         command = command.replace(guest, here)
@@ -60,7 +60,8 @@ def test_the_restore_resets_what_is_live_on_26_10(tmp_path: Path) -> None:
 def test_the_restore_fails_when_26_10_cannot_read_the_file(tmp_path: Path) -> None:
     result = _run_restore(tmp_path, STORE_2610.replace("{answer}", "FALSE"))
 
-    assert result.returncode != 0, "a restore that pfSense did not read passed for a good one"
+    assert (tmp_path / "config.xml").read_text() == "baseline", f"the copy failed, not the read: {result}"
+    assert result.returncode == 1, "a restore that pfSense did not read passed for a good one"
 
 
 def test_the_restore_is_the_file_copy_alone_before_26_10(tmp_path: Path) -> None:
