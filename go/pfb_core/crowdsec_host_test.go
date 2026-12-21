@@ -342,11 +342,15 @@ func TestTheBouncerIsStartedAgainAfterAFailedStartAndAfterItStopped(t *testing.T
 	}
 }
 
-// FilterReloaded reaches the running bouncer; CrowdSecStatus answers its status, or that none runs.
-func TestFilterReloadedAndCrowdSecStatusReachTheRunningBouncer(t *testing.T) {
+// CrowdSecStatus answers the running bouncer's status, or that none runs. FilterReloaded is not the bouncer's: a filter reload leaves
+// its tables on the supported pfSense versions, and each pull's reconcile repairs a table that went missing (#4332).
+func TestCrowdSecStatusReachesTheRunningBouncerAndFilterReloadedIsNotTheBouncers(t *testing.T) {
 	h := newCSHarness(t, bouncerOn("https://lapi.test/"), true)
 	methods := map[string]method{"SettingsChanged": {call: func(context.Context, []byte) (any, error) { return struct{}{}, nil }}}
 	h.host.wrap(methods)
+	if _, ok := methods["FilterReloaded"]; ok {
+		t.Fatal("the CrowdSec host serves FilterReloaded; want it left to the platform's facts")
+	}
 	status := func() string {
 		res, err := methods["CrowdSecStatus"].call(context.Background(), []byte(`{}`))
 		if err != nil {
@@ -357,14 +361,6 @@ func TestFilterReloadedAndCrowdSecStatusReachTheRunningBouncer(t *testing.T) {
 	}
 	h.next()
 	b := <-h.started
-	if _, err := methods["FilterReloaded"].call(context.Background(), []byte(`{}`)); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-b.reloaded:
-	case <-time.After(time.Minute):
-		t.Fatal("STUCK/ENVIRONMENT: FilterReloaded did not reach the bouncer")
-	}
 	if got := status(); got != fmt.Sprintf(`{"running":true,"status":%s}`, mustJSON(t, b.Status())) {
 		t.Fatalf("CrowdSecStatus = %s; want the running bouncer's status", got)
 	}
@@ -376,9 +372,6 @@ func TestFilterReloadedAndCrowdSecStatusReachTheRunningBouncer(t *testing.T) {
 	h.next() // flush
 	if got := status(); got != `{"running":false,"status":null}` {
 		t.Fatalf("CrowdSecStatus = %s; want none running", got)
-	}
-	if _, err := methods["FilterReloaded"].call(context.Background(), []byte(`{}`)); err != nil {
-		t.Fatalf("FilterReloaded with no bouncer = %v; want nothing to do", err)
 	}
 }
 
