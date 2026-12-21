@@ -4111,6 +4111,8 @@ class _CountryDB:
                 pending += size
             elif kind in _MMDB_PAYLOAD:
                 offset += size
+                if offset > self._end:
+                    raise ValueError("MaxMind DB value runs past its section")
             elif kind not in (_MMDB_POINTER, _MMDB_BOOLEAN):
                 raise ValueError("MaxMind DB field of unknown type {}".format(kind))
         return offset
