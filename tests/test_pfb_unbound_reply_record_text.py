@@ -168,6 +168,20 @@ def test_an_address_whose_scope_holds_the_separator_or_a_blank_is_marked(
     assert got == "|" + text, f"TXT text {text!r} was logged as {got!r}"
 
 
+@pytest.mark.parametrize("text", ["nxdomain", "Nxdomain", "SERVFAIL", "REFUSED", "soa", "Dnssec", "NOAAAA"])
+def test_the_columns_own_values_are_matched_whatever_their_case(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    """The Alerts and Reports filters match the Resolved column case-insensitively, so the mark does too."""
+    got = _resolved(monkeypatch, "TXT", _txt(text.encode()))
+
+    assert got == "|" + text, f"TXT text {text!r} was logged as {got!r}"
+
+
+def test_a_cname_target_of_a_lowercase_status_word_is_marked(monkeypatch: pytest.MonkeyPatch) -> None:
+    cname = _rr(_strings(b"nxdomain") + b"\x00")
+
+    assert _resolved(monkeypatch, "CNAME", _reply([("CNAME", [cname])])) == "|nxdomain"
+
+
 def test_only_the_first_part_of_joined_record_text_decides(monkeypatch: pytest.MonkeyPatch) -> None:
     rep = _reply([("TXT", [_rr(_strings(b"NXDOMAIN")), _rr(_strings(b"hello"))])])
     assert _resolved(monkeypatch, "TXT", rep) == "|NXDOMAIN|hello"
@@ -209,7 +223,7 @@ def test_text_before_a_dnssec_record_does_not_mark_the_dnssec_value(monkeypatch:
 
 def test_ordinary_record_text_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _resolved(monkeypatch, "TXT", _txt(b"v=spf1", b"-all")) == "v=spf1.-all"
-    assert _resolved(monkeypatch, "TXT", _txt(b"nxdomain")) == "nxdomain"
+    assert _resolved(monkeypatch, "TXT", _txt(b"nxdomains")) == "nxdomains"
     assert _resolved(monkeypatch, "CNAME", _reply([("CNAME", [_rr(_strings(b"Refused", b"example") + b"\x00")])])) == (
         "Refused.example"
     )
