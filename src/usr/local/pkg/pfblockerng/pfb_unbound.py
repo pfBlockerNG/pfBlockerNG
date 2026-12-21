@@ -3526,10 +3526,11 @@ _dnsbl_log_lock: Any = threading.Lock() if pfb.get("mod_threading") else nullcon
 def _queue_dnsbl_row(csv_line: str) -> None:
     # The caller holds _dnsbl_log_lock. A row the full log queue drops leaves no run open: the
     # next block is a new row instead of a repeat counted on the row written before the dropped one.
+    # Only this thread's drops count; other threads' rows (dns_reply.log) share the queue.
     global _dnsbl_last_event
-    dropped = pfb.get("log_dropped", 0)
+    dropped = getattr(_pfb_log_drops, "count", 0)
     pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
-    if pfb.get("log_dropped", 0) != dropped:
+    if getattr(_pfb_log_drops, "count", 0) != dropped:
         _dnsbl_last_event = None
 
 
@@ -3877,6 +3878,15 @@ class _PfbLogFilter(logging.Filter):
         return record.name == self._name
 
 
+class _PfbLogDrops:
+    # Stands in for threading.local() when the module runs without threads.
+    count = 0
+
+
+# Records the full queue dropped, per thread that logged them (read by _queue_dnsbl_row()).
+_pfb_log_drops: Any = threading.local() if pfb.get("mod_threading") else _PfbLogDrops()
+
+
 class _PfbDropQueueHandler(logging.handlers.QueueHandler):
     # Never block the DNS path: drop the record when the bounded queue is full.
     def enqueue(self, record: Any) -> None:
@@ -3884,6 +3894,7 @@ class _PfbDropQueueHandler(logging.handlers.QueueHandler):
             self.queue.put_nowait(record)
         except queue.Full:
             pfb["log_dropped"] = pfb.get("log_dropped", 0) + 1
+            _pfb_log_drops.count = getattr(_pfb_log_drops, "count", 0) + 1
 
 
 def _pfb_guard_emit(handler: Any) -> Any:
