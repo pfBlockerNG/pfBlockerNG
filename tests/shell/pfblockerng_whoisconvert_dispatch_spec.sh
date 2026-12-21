@@ -6,8 +6,13 @@
 # pfblockerng_whoisconvert_domain_spec.sh.
 
 Describe 'pfblockerng.sh whoisconvert dispatch passes the DNSBL VIP (issue #5227)'
+  # The arm's code lines only: a comment in the arm is not the call.
+  whoisconvert_arm() {
+    sed -n '/^[[:space:]]*whoisconvert)$/,/;;/p' "${PFB_PKGDIR}/pfblockerng.sh" | grep -v '^[[:space:]]*#'
+  }
+
   It 'calls whoisconvert() with the fifth script argument'
-    When call sed -n '/^[[:space:]]*whoisconvert)$/,/;;/p' "${PFB_PKGDIR}/pfblockerng.sh"
-    The stdout should include 'whoisconvert "${5:-}"'
+    When call whoisconvert_arm
+    The line 2 of stdout should equal '		whoisconvert "${5:-}"'
   End
 End

@@ -105,6 +105,10 @@ final class WhoisconvertDnsblVipTest extends TestCase
 	{
 		$source = php_strip_whitespace(self::APPLY);
 		$this->assertSame(1, preg_match_all('/whoisconvert \{\$header_esc\}[^;]*;/', $source, $m));
-		$this->assertStringContainsString("pfb_whois_dnsbl_vip_arg(\$list['vtype'])", $m[0][0]);
+		$this->assertSame(
+			'whoisconvert {$header_esc} {$list[\'vtype\']} {$custom_list} " . '
+			. 'pfb_whois_dnsbl_vip_arg($list[\'vtype\']) . " {$elog}");',
+			$m[0][0]
+		);
 	}
 }
