@@ -233,7 +233,8 @@ func TestACLHalfWrittenFileEndingOnANewlineKeepsTheRules(t *testing.T) {
 	checkLookup(t, a, "10.3.1.1", ACLRefuse)
 }
 
-// A write cut inside its last row: `refuse_non_local` cut to `refuse`, and an include path cut short.
+// A write cut inside its last row: `refuse_non_local` cut to `refuse`, and an include path cut short, to a name that
+// is no file or to one that is. Each completed write adds a row, so its reload shows.
 func TestACLWriteCutInsideTheLastLineKeepsTheRules(t *testing.T) {
 	t.Run("row", func(t *testing.T) {
 		path := writeACLFile(t, aclText("10.0.0.0/8 allow"))
@@ -241,23 +242,28 @@ func TestACLWriteCutInsideTheLastLineKeepsTheRules(t *testing.T) {
 		rewriteFile(t, path, "access-control: 10.0.0.0/8 refuse")
 		a.Refresh()
 		checkLookup(t, a, "10.1.1.1", ACLForward)
-		rewriteFile(t, path, aclText("10.0.0.0/8 refuse_non_local"))
+		rewriteFile(t, path, aclText("10.0.0.0/8 refuse_non_local", "10.2.0.0/16 deny"))
 		settle(a)
 		checkLookup(t, a, "10.1.1.1", ACLForward)
+		checkLookup(t, a, "10.2.1.1", ACLDrop)
 	})
-	t.Run("include", func(t *testing.T) {
-		a, dir, _ := newACLTree(t, map[string]string{
-			"unbound.conf": "include: {dir}/acl.conf\n",
-			"acl.conf":     aclText("10.0.0.0/8 deny"),
+	for _, cut := range []string{"a.c", "a.conf"} {
+		t.Run("include cut to "+cut, func(t *testing.T) {
+			a, dir, _ := newACLTree(t, map[string]string{
+				"unbound.conf": "include: {dir}/a.conf2\n",
+				"a.conf":       aclText("10.0.0.0/8 deny"),
+				"a.conf2":      aclText("10.0.0.0/8 allow"),
+			})
+			conf := filepath.Join(dir, "unbound.conf")
+			rewriteFile(t, conf, "include: "+filepath.Join(dir, cut))
+			a.Refresh()
+			checkLookup(t, a, "10.1.1.1", ACLForward)
+			rewriteFile(t, conf, "include: "+filepath.Join(dir, "a.conf2")+"\n"+aclText("10.2.0.0/16 refuse"))
+			settle(a)
+			checkLookup(t, a, "10.1.1.1", ACLForward)
+			checkLookup(t, a, "10.2.1.1", ACLRefuse)
 		})
-		conf := filepath.Join(dir, "unbound.conf")
-		rewriteFile(t, conf, "include: "+filepath.Join(dir, "ac"))
-		a.Refresh()
-		checkLookup(t, a, "10.1.1.1", ACLDrop)
-		rewriteFile(t, conf, "include: "+filepath.Join(dir, "acl.conf")+"\n")
-		settle(a)
-		checkLookup(t, a, "10.1.1.1", ACLDrop)
-	})
+	}
 }
 
 // A connection is hung up only once a new deny is in force, not when the reload that read it ran.
