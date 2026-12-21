@@ -11,7 +11,6 @@ from __future__ import annotations
 import importlib
 import json
 import subprocess
-from datetime import datetime, timedelta
 from functools import cache
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -748,75 +747,6 @@ def test_core_ha_on_stores_the_hasync_section_and_saves_the_file_only(
     assert "TRUE, TRUE);" in php, (
         f"a plain write_config() queues core's own rc.filter_synchronize, a second sender: {php!r}"
     )
-
-
-def _aged(*ages: str) -> SimpleNamespace:
-    """A guest whose syslog's last "Syncing firewall" line is ``age`` seconds old at each successive probe."""
-    clock = datetime(2026, 10, 18, 12, 0, 0)
-    answers = iter(ages)
-
-    def probe(*_a: Any, **_k: Any) -> subprocess.CompletedProcess[str]:
-        age = next(answers)
-        if age == "none":
-            return _done("none\n")
-        stamp = clock - timedelta(seconds=int(age))
-        return _done(f"{stamp:%b} {stamp.day:>2} {stamp:%H:%M:%S}\n{clock:%Y %b} {clock.day:>2} {clock:%H:%M:%S}\n")
-
-    return SimpleNamespace(ssh=probe)
-
-
-def test_core_sync_quiet_polls_until_the_last_sync_line_is_as_old_as_the_run_horizon(
-    hp: ModuleType, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(hp.h.time, "sleep", lambda _s: None)
-    horizon = hp.CORE_SYNC_QUIET
-
-    hp.core_sync_quiet(_aged("0", str(horizon - 1), str(horizon)))
-
-    with pytest.raises(StopIteration):  # one probe too few: the poll must not stop before the horizon
-        hp.core_sync_quiet(_aged("0", str(horizon - 1)))
-
-
-def test_core_sync_quiet_is_immediate_when_the_log_holds_no_sync_line(hp: ModuleType) -> None:
-    hp.core_sync_quiet(_aged("none"))
-
-
-def test_core_sync_quiet_reads_both_syslog_files_for_the_checkreloadstatus_line(hp: ModuleType) -> None:
-    vm = _vm({"Syncing firewall": _done("none\n")})
-
-    hp.core_sync_quiet(vm)
-
-    (command,) = vm.calls
-    assert "check_reload_status.*Syncing firewall" in command and "system.log.0" in command, command
-
-
-def test_core_sync_quiet_fails_loudly_when_the_probe_fails(hp: ModuleType) -> None:
-    vm = SimpleNamespace(ssh=lambda *_a, **_k: _done("", returncode=1, stderr="date: bad"))
-
-    with pytest.raises(AssertionError, match="date: bad"):
-        hp.core_sync_quiet(vm)
-
-
-@pytest.mark.parametrize(
-    ("probe", "age"),
-    [
-        ("Oct 18 02:41:40\n2026 Oct 18 02:41:47\n", 7),
-        ("Oct  8 09:00:00\n2026 Oct  8 09:00:09\n", 9),  # syslog and date(1) both pad a one-digit day with a space
-        ("Dec 31 23:59:58\n2027 Jan  1 00:00:05\n", 7),  # a December line read in January is last year's
-        ("Feb 29 10:00:00\n2025 Jan 15 10:00:00\n", 27734400),  # a leap day cannot be in a year that has none
-        ("none\n", None),
-    ],
-)
-def test_sync_line_age_is_the_distance_to_the_last_line_whatever_the_year_boundary(
-    hp: ModuleType, probe: str, age: int | None
-) -> None:
-    assert hp.sync_line_age(probe) == age
-
-
-def test_sync_line_age_refuses_a_stamp_that_is_no_date_in_this_year_or_the_one_before(hp: ModuleType) -> None:
-    """A leap day read in a year whose predecessor has none either: an error, never a guessed age."""
-    with pytest.raises(ValueError, match="Feb 29 10:00:00"):
-        hp.sync_line_age("Feb 29 10:00:00\n2026 Mar  5 10:00:00\n")
 
 
 def _guest_running(tmp_path: Path, *processes: str) -> SimpleNamespace:

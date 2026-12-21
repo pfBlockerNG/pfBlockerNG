@@ -23,9 +23,9 @@ import contextlib
 import json
 import secrets
 import subprocess
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any, Literal
 
 from . import helpers as h
@@ -580,58 +580,19 @@ def core_ha_on(pair: HaPair) -> None:
     )
 
 
-# check_reload_status logs "Syncing firewall" when it queues a run and starts it one second later; an event raised
-# within eight seconds of a run is logged again and starts five seconds after that. Two more seconds cover php's start.
+# check_reload_status starts a queued rc.filter_synchronize one second later, or five when it ran one within the last
+# eight seconds. Two more seconds cover php's start.
 CORE_SYNC_QUIET = 7
-# Prints ``none``, or the last "Syncing firewall" line's syslog stamp (no year) and then the guest's clock.
-_SYNC_LINE_PROBE = (
-    "last=$(grep -h 'check_reload_status.*Syncing firewall' /var/log/system.log.0 /var/log/system.log 2>/dev/null "
-    '| tail -n 1 | cut -c1-15); if [ -z "$last" ]; then echo none; else echo "$last"; date "+%Y %b %e %T"; fi'
-)
 
 
-def sync_line_age(probe: str) -> int | None:
-    """Seconds since the last sync line, from :data:`_SYNC_LINE_PROBE`'s output (``None`` when the log has none).
+def core_sync_quiet(vm: SmokeVM) -> None:
+    """Wait out every ``rc.filter_synchronize`` run that a package write on ``vm`` queued before this call.
 
-    A syslog stamp has no year: it belongs to the clock's year, or to the one before when that would put it in the
-    future (a December line read in January). Both stamps are the guest's local time, so their difference is exact
-    except across a DST change, which only makes a quiet wait one hour too short or too long.
+    ``rc.filter_synchronize`` reads the HA sync target when it starts, so a run queued while the target was off must
+    have started before the target goes back on, or it sends next to the test's explicit send. Nothing on the guest
+    tells that a run is queued: pfSense 26.10 no longer logs it (#5148).
     """
-    lines = probe.strip().splitlines()
-    if lines == ["none"]:
-        return None
-    stamp, clock = lines
-    now = datetime.strptime(clock, "%Y %b %d %H:%M:%S")
-    for year in (now.year, now.year - 1):
-        try:
-            seen = datetime.strptime(f"{year} {stamp}", "%Y %b %d %H:%M:%S")
-        except ValueError:  # Feb 29 of a year that has none
-            continue
-        if seen <= now:
-            return int((now - seen).total_seconds())
-    raise ValueError(
-        f"the syslog stamp {stamp!r} is no past date in {now.year} or {now.year - 1} (guest clock {clock!r})"
-    )
-
-
-def core_sync_quiet(vm: SmokeVM, *, timeout: float = 60.0) -> None:
-    """Block until no ``rc.filter_synchronize`` run that core queued on ``vm`` can still start.
-
-    ``rc.filter_synchronize`` reads the HA sync target when it starts, so a run queued by a package write while the
-    target was off must have started before the target goes back on, or it sends next to the test's explicit send.
-    """
-    seen: list[int | None] = []
-
-    def quiet() -> bool:
-        result = vm.ssh(_SYNC_LINE_PROBE)
-        assert result.returncode == 0, f"the sync-line age probe failed: rc={result.returncode} {result.stderr!r}"
-        seen[:] = [sync_line_age(result.stdout)]
-        return seen[0] is None or seen[0] >= CORE_SYNC_QUIET
-
-    try:
-        h.wait_until(quiet, timeout=timeout, interval=1.0)
-    except RuntimeError as exc:
-        raise RuntimeError(f"{exc}; age of the last core sync line: {seen}") from exc
+    time.sleep(CORE_SYNC_QUIET)
 
 
 def trigger_send(pair: HaPair, transport: Transport, *, manual_pass: str = "update") -> None:

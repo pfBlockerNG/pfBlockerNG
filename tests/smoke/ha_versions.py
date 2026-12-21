@@ -367,9 +367,22 @@ _SECTIONS_PHP = (
 )
 
 
+def _as_stored(value: Any) -> Any:
+    """``value`` as config.xml holds it: an empty list is not written, and what it leaves empty reads back as ``''``."""
+    if isinstance(value, list):
+        return [_as_stored(entry) for entry in value]
+    if isinstance(value, dict):
+        return {key: _as_stored(child) for key, child in value.items() if child != []} or ""
+    return value
+
+
 def pfb_sections(vm: SmokeVM) -> dict[str, Any]:
-    """Every stored ``installedpackages/pfblockerng*`` subtree, read in a fresh process."""
-    return dict(hp.php_json(vm, _SECTIONS_PHP.format(value="$t") + hp.emit("$o")))
+    """Every live ``installedpackages/pfblockerng*`` subtree, read in a fresh process, in its stored shape.
+
+    Before pfSense 26.10 a fresh process reads config.xml; since then it can see an empty list nobody wrote (#5148).
+    """
+    sections = hp.php_json(vm, _SECTIONS_PHP.format(value="$t") + hp.emit("$o"))
+    return {name: _as_stored(tree) for name, tree in dict(sections).items()}
 
 
 def pfb_hashes(vm: SmokeVM) -> dict[str, str]:
