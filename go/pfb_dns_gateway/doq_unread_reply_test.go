@@ -2,11 +2,9 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"errors"
 	"io"
-	"net"
 	"net/netip"
 	"testing"
 	"time"
@@ -24,14 +22,7 @@ const (
 // dialSlowDoQ connects from source with a stream receive window of slowReaderWindow bytes.
 func dialSlowDoQ(t *testing.T, addr netip.AddrPort, m tlsMaterial, source string) *doqClient {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
-	defer cancel()
-	udp, err := net.ListenUDP(ipFamily("udp", addr), &net.UDPAddr{IP: net.ParseIP(source)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = udp.Close() })
-	conn, err := quic.Dial(ctx, udp, net.UDPAddrFromAddrPort(addr), doqConfig(m), &quic.Config{
+	conn, err := tryDialDoQWith(t, addr, doqConfig(m), source, &quic.Config{
 		MaxIdleTimeout:             time.Minute,
 		InitialStreamReceiveWindow: slowReaderWindow,
 		MaxStreamReceiveWindow:     slowReaderWindow,
@@ -39,7 +30,6 @@ func dialSlowDoQ(t *testing.T, addr netip.AddrPort, m tlsMaterial, source string
 	if err != nil {
 		t.Fatalf("DoQ connect: %v", err)
 	}
-	t.Cleanup(func() { _ = conn.CloseWithError(0, "test over") })
 	return &doqClient{t: t, conn: conn}
 }
 
