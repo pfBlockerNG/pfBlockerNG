@@ -15036,8 +15036,8 @@ function pfb_ip_apply_open(string $dbdir): array {
  * table of the family, earlier or later, keeps those of its previous entries (what its table held before this pass,
  * or holds when it is itself short) that the missing entries cover: they are added to its alias file, and a table
  * that loaded this pass is replaced from it again. A short table's alias file keeps the set it wants, so its retry
- * loads it whole or stays reported. A table whose kept entries cannot be written is not loaded again, and its apply
- * entry is opened.
+ * loads it whole or stays reported. A table whose kept entries cannot be written gets them added to its table alone,
+ * until its next load.
  *
  * @param list<string>                $load      Aliases to load this pass.
  * @param array<string, string>       $families  Alias => family ('_v4'/'_v6') of every Deny alias De-Duplication
@@ -15117,10 +15117,19 @@ function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $d
 			}
 			$names = implode(', ', array_keys(array_diff_key($missing, array($alias => TRUE))));
 			if (!pfb_write_canonical_alias($file, pfb_canonical_alias_set(implode("\n", array_merge($want, $keep))))) {
-				pfb_logger(" De-Duplication [ {$family} ]: could not write {$file}; {$alias} is not loaded again with the "
-				    . count($keep) . " entries that {$names} does not hold yet\n", 2);
+				// The table already loaded its alias file: add the kept entries to the table alone. No apply entry is
+				// opened, as its retry would replace the table from that file and drop them again.
+				pfb_logger(" De-Duplication [ {$family} ]: could not write {$file}; {$alias} keeps " . count($keep)
+				    . " entries that {$names} does not hold yet in its table only, until its next load\n", 2);
 				if (!$is_short) {
-					pfb_sync_status_open('ip', $alias, 'apply', "could not write the entries that {$names} does not hold yet", $dbdir);
+					$entries = implode("\n", $keep) . "\n";
+					$tmp     = tempnam(sys_get_temp_dir(), 'pfb_add_');
+					if ($tmp !== FALSE && @file_put_contents($tmp, $entries) === strlen($entries)) {
+						pfb_pfctl_table_op($alias, 'add', '-f ' . escapeshellarg($tmp), $pfctl_bin);
+					}
+					if ($tmp !== FALSE) {
+						@unlink($tmp);
+					}
 				}
 				continue;
 			}
