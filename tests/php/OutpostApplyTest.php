@@ -1510,7 +1510,7 @@ final class OutpostApplyTest extends TestCase
 		$half = intdiv(self::CEILING, 2);
 		$small = ['sysctl' => ['hw.physmem' => '536870912']];	// 512 MiB: the ceiling stays 2,000,000
 		$options = ['set skip on pfsync0', 'set skip on { lo0 }', 'set syncookies adaptive (start 60%, end 30%)'];
-		$rules = ['set limit table-entries 400000', 'set optimization normal', ...$options, 'set keepcounters', 'pass out all'];
+		$rules = ['set limit table-entries 400000', 'set optimization normal', ...$options, 'set keepcounters', 'pass out all label "USER_RULE: skip syncookies keepcounters"'];
 		$fresh = ['pfEntries' => '200000'];	// pf's own default, in force while the setting is empty
 		// name => [entries needed, setting, recorded, limit after, raise notice, shortage notice, more, the number the notice recommends]
 		$rows = [
@@ -1647,16 +1647,20 @@ final class OutpostApplyTest extends TestCase
 	{
 		$over = static fn (array $more = []): array => self::needing(1000001, '2000000', NULL, $more);
 		$desc = 'pfBlockerNG: save max Firewall table entries limit';
-		[, $pf, $retry, $sysctl, $higher, $unsaved, $config] = $this->runSteps([self::prime([self::group('Abuse')]), $over(['pfctlFail' => ['limit']]), $over(),
+		$half = intdiv(self::CEILING, 2);
+		$refused = " pf refused when pfBlockerNG raised it itself; pfBlockerNG's log has the reason.";
+		[, $pf, $retry, $sysctl, $higher, $denied, $unwritten, $config, $critical] = $this->runSteps([self::prime([self::group('Abuse')]), $over(['pfctlFail' => ['limit']]), $over(),
 			$over(['sysctlFail' => TRUE]), $over(['sysctl' => ['net.pf.request_maxcount' => '9000000']]),
-			$over(['writeConfigFail' => [$desc]]), $over(['writeConfigThrow' => [$desc], 'apply' => ['core' => NULL]])]);
+			$over(['writeConfigFail' => [$desc]]), $over(['writeConfigFail' => [$desc], 'writeConfigFailAs' => -1]),
+			$over(['writeConfigThrow' => [$desc], 'apply' => ['core' => NULL]]),
+			self::needing($half + 1, '2000000', NULL, ['pfctlFail' => ['limit'], 'apply' => ['core' => NULL]])]);
 
 		$this->assertSame(0, $pf['exit'], $pf['log']);
 		$this->assertSame(['2000000', NULL, '2000000'], $pf['tableLimit'], 'pf refused: nothing else changes');
 		$this->assertStringContainsString('Cannot set table-entries limit', $pf['log']);
 		$this->assertSame([], self::raisedNotices($pf));
-		$this->assertSame([self::shortage('plain', 1000001, 2000000, self::CEILING, 3000003) . " pf refused when pfBlockerNG raised it itself; pfBlockerNG's log has the reason."],
-			self::limitNotices($pf), 'the administrator is told');
+		$this->assertSame([self::shortage('plain', 1000001, 2000000, self::CEILING, 3000003) . $refused], self::limitNotices($pf), 'the administrator is told');
+		$this->assertSame([self::shortage('critical', $half + 1, 2000000, self::CEILING, self::CEILING) . $refused], self::limitNotices($critical));
 		$this->assertSame('3000003', $retry['tableLimit'][0], 'the next Update raises it');
 		$this->assertSame([['set limit table-entries 3000003']], self::optionLoads($retry), 'without a rules.debug there is nothing to carry');
 
@@ -1664,11 +1668,13 @@ final class OutpostApplyTest extends TestCase
 		$this->assertStringContainsString('net.pf.request_maxcount', $sysctl['log']);
 		$this->assertSame('9000000', $higher['tableLimit'][2], 'a higher sysctl is never lowered');
 
-		$this->assertSame(0, $unsaved['exit'], $unsaved['log']);
-		$this->assertCount(1, self::optionLoads($unsaved), 'pf has the limit');
-		$this->assertStringContainsString("pf's table entries limit is now 3000003, but config.xml could not be saved", $unsaved['log']);
-		$this->assertStringNotContainsString('Firewall Maximum Table Entries', $unsaved['log'], 'nothing says that the setting changed');
-		$this->assertSame([], [...self::raisedNotices($unsaved), ...self::limitNotices($unsaved)]);
+		foreach (['returns FALSE' => $denied, 'returns -1' => $unwritten] as $result => $unsaved) {
+			$this->assertSame(0, $unsaved['exit'], "{$result}: {$unsaved['log']}");
+			$this->assertCount(1, self::optionLoads($unsaved), "{$result}: pf has the limit");
+			$this->assertStringContainsString("pf's table entries limit is now 3000003, but config.xml could not be saved", $unsaved['log'], $result);
+			$this->assertStringNotContainsString('Firewall Maximum Table Entries', $unsaved['log'], "{$result}: nothing says that the setting changed");
+			$this->assertSame([], [...self::raisedNotices($unsaved), ...self::limitNotices($unsaved)], $result);
+		}
 
 		$this->assertSame(1, $config['exit']);
 		$this->assertCount(1, self::optionLoads($config), 'config.xml comes last: pf has the room by then');
