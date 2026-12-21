@@ -21832,8 +21832,13 @@ function pfb_sanitize_ipaddr_v6($ipaddr, $custom, $pfbcidr, PfbToggle $supp): ar
 
 		// Drop ULA (fc00::/7), link-local (fe80::/10), loopback (::1),
 		// IPv4-mapped and the reserved set (mirrors inc:7118-7119).
-		if (!filter_var($s_ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) ||
-		    !filter_var($s_ip, FILTER_CALLBACK, array('options' => 'FILTER_FLAG_NO_LOOPBACK_RANGE'))) {
+		// The filter reads all eight groups of the parsed address in hex, not the
+		// text as written: it takes any dotted IPv4 tail as IPv4-mapped, so
+		// 2600:1f18:1::10.20.30.40 was dropped while its hex spelling was kept,
+		// and inet_ntop() itself writes ::102:304 as ::1.2.3.4 (#5334).
+		$s_groups = implode(':', str_split(bin2hex($bin), 4));
+		if (!filter_var($s_groups, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) ||
+		    !filter_var($s_groups, FILTER_CALLBACK, array('options' => 'FILTER_FLAG_NO_LOOPBACK_RANGE'))) {
 			return ['address' => NULL, 'messages' => $messages];
 		}
 
