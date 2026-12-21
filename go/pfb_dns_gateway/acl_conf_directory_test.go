@@ -95,3 +95,65 @@ func TestACLDirectoryNameWithAPatternCharacterIsTakenLiterally(t *testing.T) {
 	checkLookup(t, a, "10.1.2.3", ACLDrop)
 	checkLookup(t, a, "10.2.2.3", ACLRefuse)
 }
+
+// A `..` after a symlink goes where the kernel takes it, for a glob as for a plain path: Unbound opens the files from
+// the directory it changed into.
+func TestACLDotDotAfterASymlinkIsResolvedByTheKernel(t *testing.T) {
+	a, dir, _ := newACLTree(t, map[string]string{
+		"unbound.conf":   "directory: \"{dir}/link/..\"\ninclude: *.acl\ninclude: plain.acl\n",
+		"real/inner/x":   "",
+		"real/a.acl":     aclText("10.1.0.0/16 deny"),
+		"real/plain.acl": aclText("10.2.0.0/16 deny"),
+		"a.acl":          aclText("10.1.0.0/16 refuse"),
+		"plain.acl":      aclText("10.2.0.0/16 refuse"),
+	})
+	if err := os.Symlink(filepath.Join(dir, "real", "inner"), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if !settle(a) {
+		t.Fatal("Refresh() after the symlink appeared: got changed=false, want true")
+	}
+	checkLookup(t, a, "10.1.2.3", ACLDrop)
+	checkLookup(t, a, "10.2.2.3", ACLDrop)
+}
+
+// Unbound moves only when its chdir succeeds: a directory it may not enter leaves it where it was.
+func TestACLDirectoryUnboundMayNotEnterLeavesItWhereItWas(t *testing.T) {
+	_, dir, _ := newACLTree(t, map[string]string{
+		"unbound.conf":    "directory: {dir}\ndirectory: closed\ninclude: acl.conf\n",
+		"acl.conf":        aclText("10.1.0.0/16 deny"),
+		"closed/acl.conf": aclText("10.1.0.0/16 refuse"),
+	})
+	closed := filepath.Join(dir, "closed")
+	if err := os.Chmod(closed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o755) })
+	b := NewACL(filepath.Join(dir, "unbound.conf"), t.Logf)
+	checkLookup(t, b, "10.1.2.3", ACLDrop)
+}
+
+// The value of `directory:` may be single-quoted, as any Unbound string.
+func TestACLSingleQuotedDirectoryMoves(t *testing.T) {
+	a, _, _ := newACLTree(t, map[string]string{
+		"unbound.conf": "directory: '{dir}/etc'\ninclude: acl.conf\n",
+		"etc/acl.conf": aclText("10.1.0.0/16 deny"),
+	})
+	checkLookup(t, a, "10.1.2.3", ACLDrop)
+}
+
+// Unbound's lexer keeps a backslash and the character after it in a word: an escaped space does not end an unquoted
+// value, and an escaped quote does not end a quoted one.
+func TestACLDirectoryKeepsBackslashEscapesAsUnboundReadsThem(t *testing.T) {
+	for _, line := range []string{`directory: {dir}/a\ b`, `directory: "{dir}/c\"d"`} {
+		t.Run(line, func(t *testing.T) {
+			a, _, _ := newACLTree(t, map[string]string{
+				"unbound.conf":  "directory: {dir}\n" + line + "\ninclude: acl.conf\n",
+				`a\ b/acl.conf`: aclText("10.1.0.0/16 deny"),
+				`c\"d/acl.conf`: aclText("10.1.0.0/16 deny"),
+				"acl.conf":      aclText("10.1.0.0/16 refuse"),
+			})
+			checkLookup(t, a, "10.1.2.3", ACLDrop)
+		})
+	}
+}
