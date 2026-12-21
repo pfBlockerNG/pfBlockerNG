@@ -265,6 +265,11 @@ func (c *Conn) Anchors(path string) (out []string, err error) {
 		}
 		out = append(out, a.text(attrName))
 	}
+	if again, err := c.ask(c.family, cmdGetRulesets, str(attrPath, path)); err != nil {
+		return nil, fmt.Errorf("pf's anchors in %q: %w", path, err)
+	} else if again.num(attrNr) != a.num(attrNr) { // one came or went, and moved the others
+		return nil, fmt.Errorf("pf's anchors in %q: %w", path, ErrReloaded)
+	}
 	return out, nil
 }
 
