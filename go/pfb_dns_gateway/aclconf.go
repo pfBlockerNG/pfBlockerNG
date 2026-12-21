@@ -157,8 +157,8 @@ func (w *confWalker) line(from string, depth int, raw []byte) error {
 
 // chdir follows a `directory:` as Unbound does when it reads one: it changes into it at once, a relative one taken from
 // where it stands, and stays where it was when the value is empty or names no directory (Unbound only logs that). Its
-// start reads the config as root, which may change into any directory, so the mode is not checked: a later refresh, run
-// as Unbound's user, then stands where the start did.
+// start reads the config as root, which may change into any directory, so no mode is checked: a later refresh, run as
+// Unbound's user, then stands where the start did.
 func (w *confWalker) chdir(from, directive string) error {
 	value, err := directiveValue(from, directive, `"'`)
 	if err != nil || value == "" {
@@ -207,10 +207,12 @@ func directiveValue(from, directive, quotes string) (string, error) {
 // globMeta escapes the characters filepath.Match reads as a pattern.
 var globMeta = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
 
-// isDir reports whether path is a directory.
+// isDir reports whether path is a directory, taking one this process may not stat for lack of permission as one: root,
+// as which Unbound's start reads the config, would see it, and a refresh after the gateway has become Unbound's user
+// must stand where the start did.
 func isDir(path string) bool {
 	fi, err := os.Stat(path)
-	return err == nil && fi.IsDir()
+	return err == nil && fi.IsDir() || errors.Is(err, fs.ErrPermission)
 }
 
 // include follows one directive: a quoted or unquoted path (an unquoted one ends at a space, tab or CR, as in Unbound's

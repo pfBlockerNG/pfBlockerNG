@@ -247,15 +247,15 @@ a row; the write then changes the file before those rows can serve, and the relo
 writer that stops for more than a second mid-write still has what it wrote so far served.
 A relative `include:` is read from the `directory:` Unbound changed into at that line, as Unbound reads it: a
 `directory:` line moves it at once (a relative one from where it stands, in whichever file the line is) and one that
-names no directory leaves it where it was; the mode is not checked, as Unbound's start reads the config as root, so a
-refresh after the gateway has become Unbound's user stands where the start did. An include before any `directory:` is
-opened as written. The value is read as Unbound's lexer reads it (double or single quotes, backslash escapes kept), and
-a `..` in a relative path goes where the kernel takes it. Like the other keywords, `directory:` is read where it starts
-its line, as pfSense writes it, and in any clause, where Unbound accepts it only under `server:`. Known divergence: the
-gateway reads the config as Unbound's start does; on a reload inside its `chroot:`, Unbound strips the chroot from each
-`directory:` and starts from where the previous start or reload left it, so a relative `directory:`, or one under the
-chroot after another, can leave it elsewhere. pfSense writes one absolute `directory:` equal to the chroot, which is the
-same directory on a start and on a reload.
+names no directory leaves it where it was; neither its mode nor that of a directory above it is checked, as Unbound's
+start reads the config as root, so a refresh after the gateway has become Unbound's user stands where the start did. An
+include before any `directory:` is opened as written. The value is read as Unbound's lexer reads it (double or single
+quotes, backslash escapes kept), and a `..` in a relative path goes where the kernel takes it. Like the other keywords,
+`directory:` is read where it starts its line, as pfSense writes it, and in any clause, where Unbound accepts it only
+under `server:`. Known divergence: the gateway reads the config as Unbound's start does; on a reload inside its
+`chroot:`, Unbound strips the chroot from each `directory:` and starts from where the previous start or reload left it,
+so a relative `directory:`, or one under the chroot after another, can leave it elsewhere. pfSense writes one absolute
+`directory:` equal to the chroot, which is the same directory on a start and on a reload.
 Include-loading failures (a missing or unreadable include, a glob directory it cannot list, an include cycle, a brace
 pattern) are logged once and retried when a file or glob match changes (a chmod counts, and so does a glob directory
 that can be listed again). A glob whose directory is absent, is not a directory, is a symlink loop or has no match is an
