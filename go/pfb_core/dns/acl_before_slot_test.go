@@ -63,6 +63,7 @@ func TestADoHConnectionClosedTwiceGivesItsSlotBackOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = first.Close() })
 	second, err := l.Accept()
 	if err != nil {
 		t.Fatal(err)

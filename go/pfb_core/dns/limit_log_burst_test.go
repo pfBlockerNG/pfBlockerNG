@@ -14,8 +14,8 @@ import (
 // A burst that starts inside the floor of the last line is not logged at once, but it is not hidden either: while it
 // goes on, its next refusal once the floor has passed is logged. A limit's line stays at most one per limitLogInterval.
 //
-// Each scenario: burst A is logged at t0 and drains; burst B starts 10 s later and is held; a refusal of B 40 s after t0
-// brings the lines to 2.
+// Each scenario: burst A is logged at t0 and drains; burst B starts 10 s later and is held; a refusal of B once the floor
+// has passed, 30 s after t0, brings the lines to 2.
 
 const burstGap = 10 * time.Second
 

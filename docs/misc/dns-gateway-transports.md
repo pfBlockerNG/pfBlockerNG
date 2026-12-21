@@ -138,20 +138,22 @@ DoH and DoQ ports are their own, so nothing collides with the plain DNS listener
 ## One address and the caps
 
 The caps in the table are global, and one client address may hold the whole of each (#5245). No budget has a share per
-address: many devices behind one NAT address, a DoH front end, or one busy host would reach a share while the gateway
-still had room, and a client that rotates its source address (many /128s of one /64, spoofed UDP sources) gets a share
-for each address anyway, so a share bounds nothing the global cap does not.
+address. A share refused many devices behind one NAT address, a DoH proxy not in `--doh-trusted`, or one busy host while
+the gateway still had room; and against a client that rotates its source address (many /128s of one /64, spoofed UDP
+sources) it bounded nothing, because each address had a share of its own.
 
 What bounds one client is the limit per connection (32 queries in flight on a TCP or DoT connection, 32 streams on a DoH
-or DoQ connection) and the global caps. Over a cap, a UDP query is dropped and a new connection is refused (TCP, DoT and
-DoH: closed at accept; DoQ: `CONNECTION_REFUSED` before the handshake); a query on an accepted connection waits (see
-"Waiting for a slot"). Nothing already accepted is ever evicted to make room: a newcomer is refused, queries that were
-accepted are answered.
+or DoQ connection) and the global caps. Over a cap, a UDP query that needs the decider is dropped (one the ACL refuses
+still gets its REFUSED), a new connection is refused (TCP, DoT and DoH: closed at accept; DoQ: refused before the
+handshake, with `CONNECTION_REFUSED` unless quic-go's queue of refusals is full, when the packet is dropped), and a query
+on an accepted connection waits (see "Waiting for a slot"). Nothing already accepted is evicted to make room: a newcomer
+is refused, and the queries already admitted keep their slots.
 
-Known limit: one address can hold a whole cap for as long as it keeps it in use: all 128 connections of a transport, or
-all 512 UDP queries in flight. Other clients' new connections to that transport are then refused, or their UDP queries
-dropped, until it lets go. Connections it leaves idle close on their own (30 s on TCP, DoT and DoH; DoQ
-`max(30 s, 2*timeout+grace)`), but one that sends a query now and then is kept.
+Known limit: one address can hold a whole cap for as long as it keeps it in use: all 128 TCP and DoT connections (plain
+TCP and DoT count together), all 128 DoH or all 128 DoQ connections, or all 512 UDP queries in flight. Other clients' new
+connections are then refused, or their UDP queries dropped, until it lets go. Connections it leaves idle close on their
+own (30 s on TCP, DoT and DoH; DoQ at most `max(30 s, 2*timeout+grace)`, or sooner if the client asks for less), but
+one that sends a query now and then is kept, and so is a DoQ connection whose client sends only QUIC PINGs.
 
 ## Waiting for a slot
 

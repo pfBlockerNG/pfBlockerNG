@@ -16,8 +16,11 @@ func TestALimitLineFloorEndsExactlyAtTheInterval(t *testing.T) {
 	lines := func() int { return strings.Count(logs.joined(), "Test client limit") }
 	round := func() {
 		t.Helper()
-		if !l.take(logs.logf) || l.take(logs.logf) {
-			t.Fatal("a limit of 1: the first slot must be granted and the second refused")
+		if !l.take(logs.logf) {
+			t.Fatal("a limit of 1 refused its first slot")
+		}
+		if l.take(logs.logf) {
+			t.Fatal("a limit of 1 granted a second slot")
 		}
 		l.release()
 	}
