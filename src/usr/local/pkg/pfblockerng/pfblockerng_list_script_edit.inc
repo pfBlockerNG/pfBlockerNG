@@ -69,7 +69,7 @@ function pfb_list_script_template(string $group, string $lang): string
 	if ($lang === 'star') {
 		return "# pfBlockerNG {$kind} list {$stage}-script. pfBlockerNG Core calls transform(text, family) with the\n" .
 			"# feed's text and its family (\"_v4\", \"_v6\" or \"dnsbl\") and keeps the list of rows it returns.\n" .
-			"# Builtins: json, cidr_aggregate(rows), and load() of other .star files in this folder.\n" .
+			"# Builtins: json, and load() of other .star files in this folder.\n" .
 			"# A list script has no file, network or process access.\n" .
 			"\n" .
 			"def transform(text, family):\n" .

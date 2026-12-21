@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// WHEN CIDR Aggregation is on THEN an IPv4 list of a class other than deny is aggregated (today's cidr_aggregate after the
-// parse) and so is a continent's list in any class (today's GeoIP block), in the set and in the list the Outpost reads.
+// WHEN CIDR Aggregation is on THEN the set of a class other than deny is aggregated, and so is a continent's in any class, while
+// the list the Outpost reads keeps the feed's own entries (issue #5132).
 func TestCIDRAggregationReachesOtherClassesAndContinents(t *testing.T) {
 	t.Parallel()
 	s := ipTree(t)
@@ -26,8 +26,8 @@ func TestCIDRAggregationReachesOtherClassesAndContinents(t *testing.T) {
 			t.Errorf("%s = %q, want %q", id, got, want)
 		}
 	}
-	if b, _ := os.ReadFile(filepath.Join(s.Folders["permit"], "P_v4.txt")); string(b) != "203.0.113.0/24\n" {
-		t.Errorf("P_v4.txt = %q", b)
+	if b, _ := os.ReadFile(filepath.Join(s.Folders["permit"], "P_v4.txt")); string(b) != halves {
+		t.Errorf("P_v4.txt = %q, want %q", b, halves)
 	}
 }
 

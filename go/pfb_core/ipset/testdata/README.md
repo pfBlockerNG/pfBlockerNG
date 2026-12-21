@@ -235,7 +235,8 @@ Each is today's result, pinned by the named case; none is a recommendation.
 
 ## Cells that are not groups today
 
-- **`cidr_aggregate` for IPv6.** Every call site is gated to `_v4`: `pfblockerng_apply.inc:3908` (`$vtype == '_v4'`, GeoIP
+- **`cidr_aggregate` for IPv6.** Core merges IPv6 since #5130 with code of its own (`Merge`), tested in `merge_v6_test.go`,
+  not here. Of the old verb: every call site is gated to `_v4`: `pfblockerng_apply.inc:3908` (`$vtype == '_v4'`, GeoIP
   continents), `:4523` (`!$pfbadv && $list['vtype'] == '_v4'`, `:4526` the exec). The verb is never reached with v6 text.
   `agg_v6_text` records what the verb does to v6 text anyway (it mangles it), so Core has no reason to guess.
 - **Per-feed preprocess (`_255`, `_agg`, `_rep`) for IPv6.** The chain is `if ($pfbadv && $list['vtype'] == '_v4')`

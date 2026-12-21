@@ -12746,6 +12746,20 @@ function pfb_pfctl_table_op(string $table, string $op, string $args = '', string
 }
 
 
+/**
+ * After a failed update, load a table's last generation back whole, from the mirror the Outpost apply kept as <mirror>.old, which takes
+ * its place again (issue #5132). The open ip/<table>/apply entry stays, so the next apply starts with a replace. A first mirror has no
+ * older one and stays, with what pf took of it, until that replace.
+ */
+function pfb_table_last_generation(string $table, string $mirror): void {
+	if (!@rename("{$mirror}.old", $mirror)) {
+		return;
+	}
+	pfb_logger(" Updating [ {$table} ]: the update failed, so the table goes back to its last generation\n", 1);
+	pfb_pfctl_table_op($table, 'replace', '-f ' . escapeshellarg($mirror), '', FALSE);
+}
+
+
 // Whether pf table $table holds no entry (a table that does not exist holds none), as pfb_pfctl_table_count() reads it but from
 // the first line of `pfctl -T show` only: the listing of a large table never reaches PHP.
 function pfb_pfctl_table_empty(string $table): bool {
@@ -13037,8 +13051,7 @@ function pfb_alias_delta_batch_resolve(string $raw): int {
  * Apply an alias-table change via forward delta (-T add / -T delete) or full replace.
  *
  * Decision (when $force_replace is FALSE):
- *   - an open ip/<table>/apply ledger entry → -T replace, whatever the mode (issue #4189); when that replace fails and
- *     the run would otherwise have applied a delta, the delta follows it (contract: pfb_apply_alias_delta_files()).
+ *   - an open ip/<table>/apply ledger entry → -T replace, whatever the mode (issue #4189).
  *   - 'replace' mode → always -T replace.
  *   - 'delta' / 'auto' → compute add/del sets; if churn_ratio < threshold (auto) OR
  *     mode is 'delta', apply delta in batches of $batch_size.  Fall back to -T replace
@@ -13060,7 +13073,7 @@ function pfb_alias_delta_batch_resolve(string $raw): int {
  * @param string   $mode         PfbAliasDeltaMode stored value ('auto'|'delta'|'replace').
  * @param int      $batch_size   Max entries per pfctl call (clamped to [64,4096]).
  * @param bool     $force_replace Force -T replace regardless of mode (boot/enable-disable path).
- * @return bool TRUE = delta path taken (also when a replace forced by an open entry failed and the delta went out); FALSE = replace path taken.
+ * @return bool TRUE = delta path taken; FALSE = replace path taken.
  */
 function pfb_apply_alias_delta(
 	string $pfctl_bin,
@@ -13093,11 +13106,7 @@ function pfb_apply_alias_delta(
  * reads a line as an interface or a host name. It is checked on both passes. A $family other than 'ipv4' or 'ipv6' refuses the call.
  *
  * A run that finds the ip/<table>/apply ledger entry open replaces the table from its mirror, whatever the mode and the counts
- * say, and logs why: a delta is computed against a mirror the table did not reach. When that replace fails and the run would
- * otherwise have applied a delta (not in mode 'replace', not on $force_replace, not on auto mode's own churn decision, and with
- * no negative count), the run logs so and applies its delta after it, as below, so a table whose replace keeps failing still
- * moves; the entry stays open and the result is delta TRUE, ok FALSE. That fallback applies only when the caller passes neither
- * $force_replace nor mode 'replace': a table a caller replaces by force gets none. Any other failed replace ends the run. A ledger that
+ * say, and logs why: a delta is computed against a mirror the table did not reach. A ledger that
  * cannot be read or is corrupt reads as no open entry, as everywhere the ledger is read. On the delta and auto paths a
  * negative count (any of the four) is refused: nothing is sent; a replace uses no count and goes ahead, logging the four
  * counts. Then the decision is pfb_apply_alias_delta()'s, from counts: replace when
@@ -13107,16 +13116,16 @@ function pfb_apply_alias_delta(
  * cannot be opened, holds a line that is not a member of the family (an empty line and a CRLF line included), holds a
  * line longer than an IP set member, or holds another number of lines than its count sends nothing. Then the adds and the
  * deletes go to pfctl in batches of $batch_size (clamped to [64, 4096]), each in a batch file of mode 0600 that pfctl reads
- * with -f, so a member is never an argument; a failed batch leaves the remaining ones sent. The second pass, which feeds
- * pfctl, checks each line again and the count at the end, against a file that changes between the two passes: on a bad line
- * the sending stops, on a wrong count it ends; the batches already sent stay applied and ok is FALSE. A delta never closes the
+ * with -f, so a member is never an argument. The first failed or skipped batch is the last one sent. The second pass, which feeds
+ * pfctl, checks each line again and the count at the end, against a file that changes between the two passes: on a bad line the
+ * sending stops, on a wrong count it ends, and ok is FALSE. After a result
+ * that is not ok the caller puts the table's last generation back (pfb_table_last_generation()). A delta never closes the
  * ip/<table>/apply ledger entry, only a replace does. A failed or skipped batch opens it, naming that failure. A run that
  * sent a batch and then stopped on a bad line or ended on a wrong count opens it naming the reason, unless a pfctl call or a
  * batch of the run failed: then the entry keeps naming that failure, and the reason is only logged. An exception after a
  * batch went out (from the member source, the batch file's name or the ledger) escapes with its own type, after opening the
  * entry when no failure of the run had. A run refused before anything was sent leaves the ledger alone: no entry is written, so
- * its caller must not treat the run as applied. Whether it then replaces or retries the delta is its choice, and a table it
- * replaces by force gets no fallback to a delta. A final
+ * its caller must not treat the run as applied. A final
  * line without a newline is accepted; that a file is complete is pfb_outpost_part_check()'s and the digest's job, not this
  * function's.
  *
@@ -13125,10 +13134,9 @@ function pfb_apply_alias_delta(
  * @param int    $entries          the members of the table after the change
  * @param int    $previous_entries the members of the table before it
  * @param string $tmpdir where each batch file is written; '' for the system's temporary directory
- * @return array{delta: bool, ok: bool} delta TRUE on the delta path (refused files included, and a delta that follows a failed
- *   replace the open entry forced), FALSE on a replace, for a refused negative count and for a refused family (which also
+ * @return array{delta: bool, ok: bool} delta TRUE on the delta path (refused files included), FALSE on a replace, for a refused negative count and for a refused family (which also
  *   makes no call, on a replace too); ok FALSE when anything was refused, a batch file could not be written or any pfctl
- *   call failed (the replace before a delta included)
+ *   call failed
  */
 function pfb_apply_alias_delta_files(string $pfctl_bin, string $table, string $family, string $table_file, string $add_file,
     int $add_entries, string $remove_file, int $remove_entries, int $entries, int $previous_entries, string $mode, int $batch_size,
@@ -13212,12 +13220,9 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 	$auto       = $mode === 'auto' && $table_size > 0 && ($churn / $table_size) >= PFB_DELTA_CHURN_THRESHOLD;
 
 	// a delta is computed against the mirror: once an earlier run left the table behind it, only a replace brings the table to it
-	$forced = FALSE;
 	if (!$replace && isset(pfb_sync_status_read_all($pfb['outpostdir'])['ip'][$table]['apply'])) {
 		pfb_logger(" Updating [ {$table} ]: the ip/{$table}/apply ledger entry is open, so the table is replaced from its mirror\n", 1);
 		$replace = TRUE;
-		// a replace auto mode makes on its own churn is not the entry's: when it fails, nothing follows it
-		$forced  = !$auto;
 	}
 
 	// a replace reloads the table from its file and uses no count; a delta trusts all four
@@ -13228,22 +13233,15 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 			return ['delta' => FALSE, 'ok' => FALSE];
 		}
 		pfb_logger(" Updating [ {$table} ]: a negative count ({$counts}) does not stop the replace\n", 1);
-		$forced = FALSE;
 	}
 
-	// TRUE once a pfctl call of this run failed or a batch was skipped: the entry is open and names that failure
-	$failed = FALSE;
 	if ($replace || $auto) {
 		// issue #722: nothing else on a live box distinguishes the delta path from a
 		// replace (pfb_pfctl_table_op logs only on error) — this line is the sole apply-path
 		// oracle the smoke suite (and a human reading the log) can grep for.
 		pfb_logger(" Updating [ {$table} ]: replace\n", 1);
 		$op = pfb_pfctl_table_op($table, 'replace', '-f ' . escapeshellarg($table_file), $pfctl_bin);
-		if (!$op['failed'] || !$forced) {
-			return ['delta' => FALSE, 'ok' => !$op['failed']];
-		}
-		// a replace that keeps failing (pf's table-entries limit) must not freeze the table: its delta still goes out
-		$failed = TRUE;
+		return ['delta' => FALSE, 'ok' => !$op['failed']];
 	}
 
 	// issue #722: log the delta decision (incl. the zero-churn idempotent no-op below) so the
@@ -13252,22 +13250,19 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 
 	// Idempotence: empty delta → zero pfctl calls.
 	if ($churn === 0) {
-		return ['delta' => TRUE, 'ok' => !$failed];
+		return ['delta' => TRUE, 'ok' => TRUE];
 	}
 	$sides = $members();
 	if ($sides === NULL) {
 		return ['delta' => TRUE, 'ok' => FALSE];
-	}
-	if ($failed) {
-		// only the forced replace's failure sets $failed here, and only now is a delta really sent
-		pfb_logger(" Updating [ {$table} ]: the replace failed, so the delta goes out and the ip/{$table}/apply ledger entry stays open\n", 1);
 	}
 
 	$tmpdir = $tmpdir === '' ? sys_get_temp_dir() : $tmpdir;
 	// a batch never closes the entry, only a replace does: the table may be behind its mirror from an earlier run
 	// set before pfb_pfctl_table_op() is entered, so a throw before pfctl runs counts too: this errs towards opening the entry
 	$pushed = FALSE;
-	$push   = static function (string $op, array $chunk) use ($table, $pfctl_bin, $tmpdir, &$pushed, &$failed): void {
+	$failed = FALSE;	// a batch failed or was skipped: the entry is open and names it, and no other batch is sent
+	$push   = static function (string $op, array $chunk) use ($table, $pfctl_bin, $tmpdir, &$pushed, &$failed): bool {
 		global $pfb;
 		$data = implode("\n", $chunk) . "\n";
 		// 'x': a fresh file of this run's own, never one that is already there
@@ -13287,8 +13282,8 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 				if ($written) {
 					// a batch went out once pfctl is called, whatever the call then does
 					$pushed = TRUE;
-					$failed = pfb_pfctl_table_op($table, $op, '-f ' . escapeshellarg($path), $pfctl_bin, FALSE)['failed'] || $failed;
-					return;
+					$failed = pfb_pfctl_table_op($table, $op, '-f ' . escapeshellarg($path), $pfctl_bin, FALSE)['failed'];
+					return !$failed;
 				}
 			} finally {
 				@unlink($path);
@@ -13296,12 +13291,10 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 		}
 		$message = " pfb_apply_alias_delta: temporary file failed — dropped {$op} chunk ({$table})";
 		pfb_logger("{$message}\n", 1);
-		// the table is now behind its mirror, as after a failed call: open the entry pfb_pfctl_table_op() opens, so the next run replaces it;
-		// a pfctl failure the entry already names (this run's or the forced replace's) is what the retry needs, not the later reason
-		if (!$failed) {
-			pfb_sync_status_open('ip', $table, 'apply', trim($message) . ': the batch file failed', $pfb['outpostdir']);
-		}
+		// open the entry pfb_pfctl_table_op() opens, so the next run replaces the table
+		pfb_sync_status_open('ip', $table, 'apply', trim($message) . ': the batch file failed', $pfb['outpostdir']);
 		$failed = TRUE;
+		return FALSE;
 	};
 
 	$reason = '';
@@ -13311,7 +13304,7 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 			$read  = 0;
 			foreach ($lines as $line) {
 				if ($line === NULL) {
-					// the source refused a line and logged it: the sending stops, the batches sent stay
+					// the source refused a line and logged it: the sending stops
 					$reason = "Updating [ {$table} ]: the " . ($op === 'delete' ? 'remove' : 'add') . ' file line ' . ($read + 1)
 					    . ' is not a member';
 					break 2;
@@ -13325,12 +13318,14 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 				$chunk[] = $line;
 				$read++;
 				if (count($chunk) === $batch_size) {
-					$push($op, $chunk);
+					if (!$push($op, $chunk)) {
+						break 2;
+					}
 					$chunk = [];
 				}
 			}
-			if ($chunk !== []) {
-				$push($op, $chunk);
+			if ($chunk !== [] && !$push($op, $chunk)) {
+				break;
 			}
 			if ($read !== $count) {
 				$reason = "Updating [ {$table} ]: {$op} read {$read} members, not {$count}";
@@ -13338,7 +13333,7 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 			}
 		}
 	} catch (Throwable $e) {
-		if ($pushed && !$failed) {
+		if ($pushed) {
 			try {
 				pfb_sync_status_open('ip', $table, 'apply', "Updating [ {$table} ]: stopped by " . $e::class . ' after a batch went out',
 				    $pfb['outpostdir']);
@@ -16023,17 +16018,6 @@ function validate_ipv6($ipaddr) {
 }
 
 
-// Return a BRE pattern for one complete validated IP/CIDR feed entry.
-// Invalid inputs return NULL so callers preserve no-pattern miss behaviour.
-function pfb_ip_exact_entry_pattern($entry): ?string {
-	if (!is_string($entry) || strpos($entry, "\0") !== FALSE || (!is_ipaddr($entry) && !is_subnet($entry))) {
-		return NULL;
-	}
-
-	return '^' . str_replace('.', '\.', $entry) . '$';
-}
-
-
 // Explode IP for evaluations
 function ip_explode($ip) {
 
@@ -16081,6 +16065,8 @@ function pfb_ip_render_query(array $fields): array {
  * keeps filtering, counters, icons and HTML. A row Core cannot be asked about renders as it was logged.
  */
 function pfb_ip_render_attribution(array $fields): array {
+	global $continents;
+
 	$rq = pfb_ip_render_query($fields);
 	$row = array('host' => $rq['host'], 'hostname' => $rq['hostname'], 'pfb_geoip' => $rq['pfb_geoip'], 'field15' => $rq['field15'],
 		'mask' => '', 'feed_new' => '', 'eval_new' => '', 'alias_new' => '', 'pfb_matchtitle' => '');
@@ -16102,7 +16088,10 @@ function pfb_ip_render_attribution(array $fields): array {
 		$row['feed_new'] = $now['feed'];
 		$row['eval_new'] = $now['entry'];
 		$row['mask'] = $mask($now['entry']);
-		$row['alias_new'] = $now['alias'] == $fields[13] ? '' : $now['alias'];
+		if ($now['alias'] !== '' && $now['alias'] !== $fields[13]) {
+			$row['alias_new'] = $now['alias'];
+			$row['pfb_geoip'] = isset($continents[substr($now['alias'], 0, -3)]);	// the icons act on that alias
+		}
 	}
 	return $row;
 }
@@ -16119,15 +16108,13 @@ function pfb_ip_render_key(array $ask): string {
 }
 
 /**
- * Ask Core about many rows at once, each the 'ask' of pfb_ip_render_query(), and find the alias table of each entry that holds an
- * address now. pfb_ip_render_attribution() then asks nothing for them. A damaged row, without an address, is not asked about: Core would
- * refuse the others with it. Once Core gave no answer (the memo's key ''), it is asked nothing more: each call may wait for its whole timeout.
+ * Ask Core about many rows at once, each the 'ask' of pfb_ip_render_query(): pfb_ip_render_attribution() then asks nothing for them. A
+ * damaged row, without an address, is not asked about: Core would refuse the others with it. Once Core gave no answer (the memo's key ''),
+ * it is asked nothing more: each call may wait for its whole timeout.
  *
  * @param list<array<string, string>> $asks
  */
 function pfb_ip_prefetch(array $asks): void {
-	global $pfb;
-
 	$memo = &pfb_ip_render_memo();
 	$new = array();
 	foreach ($asks as $ask) {
@@ -16136,7 +16123,6 @@ function pfb_ip_prefetch(array $asks): void {
 			$new[$key] = $ask;
 		}
 	}
-	$moved = array();
 	foreach (array_chunk($new, 2000, TRUE) as $rows) {	// a request well under Core's 1 MiB body limit
 		$reply = pfb_core_call('CheckListed', array('rows' => array_values($rows)), NULL, PFB_CORE_PAGE_TIMEOUT);
 		if ($reply['status'] == 0) {
@@ -16146,32 +16132,8 @@ function pfb_ip_prefetch(array $asks): void {
 		foreach (array_keys($rows) as $i => $key) {
 			$now = $reply['status'] == 200 ? ($reply['body']['rows'][$i] ?? NULL) : NULL;
 			$memo[$key] = is_array($now) ? array('listed' => !empty($now['listed']), 'feed' => (string) ($now['feed'] ?? ''),
-				'entry' => (string) ($now['entry'] ?? ''), 'alias' => '') : NULL;
-			if (is_array($now) && !empty($now['entry'])) {
-				$moved[$key] = $memo[$key]['entry'];
-			}
+				'entry' => (string) ($now['entry'] ?? ''), 'alias' => (string) ($now['alias'] ?? '')) : NULL;
 		}
-	}
-
-	$patterns = array_filter(array_map('pfb_ip_exact_entry_pattern', $moved));
-	$file = empty($patterns) ? FALSE : tempnam(sys_get_temp_dir(), 'pfb_ip_prefetch_');
-	if ($file === FALSE) {
-		return;
-	}
-	$lines = array();
-	$data = implode("\n", $patterns) . "\n";
-	if (file_put_contents($file, $data) === strlen($data)) {	// a full disk writes a part of it
-		exec("/usr/bin/find {$pfb['aliasdir']} -name '*.txt' -type f -exec {$pfb['grep']} -H -f " . escapeshellarg($file) . ' {} + 2>&1', $lines);
-	}
-	unlink($file);
-	sort($lines);	// find has no order: of the tables with one entry, the last by name counts
-	$alias = array();
-	foreach ($lines as $line) {	// file:entry
-		list($table, $entry) = array_pad(explode(':', $line, 2), 2, '');
-		$alias[$entry] = basename($table, '.txt');
-	}
-	foreach ($moved as $key => $entry) {
-		$memo[$key]['alias'] = $alias[$entry] ?? '';
 	}
 }
 

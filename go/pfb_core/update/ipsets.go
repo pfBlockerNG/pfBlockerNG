@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -89,6 +90,7 @@ type ipGroup struct {
 	generated                    bool // a continent or DNSBLIP: its id wins over a configured group's
 	keepsStates                  bool // States Removal is off
 	lists                        []ipList
+	refused                      []string // the rows left out of lists (withoutRefused)
 }
 
 const ipStateName = "ipsets.state"
@@ -168,8 +170,8 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	// the one after a loss build every member. Today's pass waits for a feed change or a Force Reload after a policy change.
 	settings := cfg.Settings
 	settings.Geo = nil
-	// "dnsblip-last" names pMax's ownership order: a state saved under the order before issue #4564 is recomputed
-	policyDigest := digestOf(fmt.Sprintf("dnsblip-last %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
+	// "table-merge" names how the lists are made: a state saved before issue #5132, and so before #5128 and #5129, is recomputed
+	policyDigest := digestOf(fmt.Sprintf("table-merge %+v %q %q", settings, deref(cfg.SuppV4), deref(cfg.SuppV6)))
 	// the last case: "Without the country database" in docs/misc/architecture-notes.md
 	if !slices.Equal(order, st.Order) || policyDigest != st.Policy ||
 		s.Geo != nil && !st.Geo && !in.HoldGeoRecompute && (cfg.Rep || cfg.DRep) {
@@ -239,10 +241,8 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		}
 	}
 	claims, heldIDs := claimIDs(groups)
-	if !in.DNSBLIPOnly { // which knows no group's lists
-		if err := s.writeListGroups(groups, claims); err != nil {
-			return out, err
-		}
+	if err := s.writeListGroups(groups, claims, in.DNSBLIPOnly); err != nil {
+		return out, err
 	}
 	if err := s.writeListsDigest(); err != nil {
 		return out, err
@@ -254,16 +254,26 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		meta    map[string]any
 	}
 	var pubs []pub
-	publish := func(set FirewallSet, built, kept []string) error {
+	publish := func(set FirewallSet, merge bool, built, refused, kept []string) error {
 		meta := map[string]any{"action": set.Action, "listClass": set.class}
 		if set.Direction != nil {
 			meta["direction"] = set.Direction
 		}
 		body, err := punched(built, set.Family, set.Resource, in.Holes, kept, meta)
-		if err == nil {
-			pubs = append(pubs, pub{set.Resource, members(&out, set.Resource, set.Family, body), meta})
+		if err != nil {
+			return err
 		}
-		return err
+		nets := networks(&out, set.Resource, set.Family, slices.Concat(body, refused))
+		if merge { // the lists' networks together (issue #5132); after networks, so that none merges with a refused one
+			nets = ipset.Merge(nets)
+		}
+		rows := make([]string, len(nets))
+		for i, n := range nets {
+			rows[i] = apply.Spell(n)
+		}
+		slices.Sort(rows)
+		pubs = append(pubs, pub{set.Resource, slices.Compact(rows), meta})
+		return nil
 	}
 	for _, c := range claims {
 		g := groups[c.group]
@@ -280,7 +290,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			}
 			out.Issues = append(out.Issues, apply.Issue{Resource: c.set.Resource, Stage: "apply", Code: "set_id_taken", Message: msg})
 		default:
-			if err := publish(c.set, bodies[c.group], s.kept(g)); err != nil {
+			if err := publish(c.set, cfg.Agg, bodies[c.group], g.refused, s.kept(g)); err != nil {
 				return out, err
 			}
 		}
@@ -291,14 +301,15 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 			for name, text := range final[set.class] {
 				lists = append(lists, ipset.Feed{Name: name, Text: text})
 			}
-			var kept []string
+			var refused, kept []string
 			for _, g := range groups {
 				if g.class == set.class && g.family == set.Family {
+					refused = append(refused, g.refused...)
 					kept = append(kept, s.kept(g)...)
 				}
 			}
 			u := ipset.Union(ipset.Family(short(set.Family)), cfg.Agg, "", lists)
-			if err := publish(set, u.Aggregate, kept); err != nil {
+			if err := publish(set, true, u.Aggregate, refused, kept); err != nil {
 				return out, err
 			}
 		}
@@ -381,11 +392,13 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 				}
 				text = dnsblipClamped(text, kind, in.Settings["ingest"])
 			}
-			// a continent is aggregated in any class (the GeoIP block), DNSBLIP as a feed is: outside deny
-			if agg && kind == "ipv4" && (!dnsblip || g.ListClass != "deny") {
+			group := generatedGroup(g)
+			text, group.refused = withoutRefused(text, kind)
+			// As the pipeline does with an IPv4 Deny feed: what De-Duplication and Reputation do with the other lists rests on it.
+			// DNSBLIP goes through that stage itself, which counts its own rows first.
+			if agg && !dnsblip && kind == "ipv4" && g.ListClass == "deny" {
 				text = lines(ipset.CIDRAggregate(text))
 			}
-			group := generatedGroup(g)
 			group.lists = []ipList{{name: g.Alias, text: text, geo: !dnsblip, changed: g.Changed, dnsblip: dnsblip}}
 			out = append(out, group)
 			return nil
@@ -413,11 +426,9 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 				if err != nil {
 					return nil, err
 				}
-				// Today's per-feed stage aggregates a list of another class than deny (cidr_aggregate).
-				if agg && kind == "ipv4" && g.class != "deny" {
-					text = lines(ipset.CIDRAggregate(text))
-				}
+				text, refused := withoutRefused(text, kind)
 				l.text, l.changed = text, in.Changed[l.name]
+				g.refused = append(g.refused, refused...)
 				g.lists = append(g.lists, l)
 			}
 			out = append(out, g)
@@ -431,6 +442,28 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 		}
 	}
 	return out, nil
+}
+
+// withoutRefused is a list's text without the rows whose network the address guard refuses, and those rows, which the publication
+// reports. Read with the others, one would stand in for real rows in De-Duplication, take those it merges with along when it is
+// refused, and come out of Suppression in pieces that are published (issue #5132).
+func withoutRefused(text, family string) (string, []string) {
+	var refused []string
+	for line := range strings.Lines(text) {
+		if row := strings.TrimSuffix(line, "\n"); apply.Unpublished(row, family) {
+			refused = append(refused, strings.Clone(row)) // not a part of the whole text, which would stay in memory with it
+		}
+	}
+	if refused == nil {
+		return text, nil
+	}
+	var b strings.Builder
+	for line := range strings.Lines(text) {
+		if !apply.Unpublished(strings.TrimSuffix(line, "\n"), family) {
+			b.WriteString(line)
+		}
+	}
+	return b.String(), refused
 }
 
 // generatedGroup is the group of a set the loop builds itself, without its list.
@@ -582,12 +615,12 @@ func uniqueDirs(dirs map[string]string) []string {
 	return out
 }
 
-// members is a body in Core's spelling (apply.Member): a row it refuses is left out, with one issue for the set.
-func members(out *IPOut, id, family string, body []string) []string {
-	kept := make([]string, 0, len(body))
+// networks is the networks of a body that Core publishes (apply.Network): a row it refuses is left out, with one issue for the set.
+func networks(out *IPOut, id, family string, body []string) []netip.Prefix {
+	kept := make([]netip.Prefix, 0, len(body))
 	var refused []string
 	for _, row := range body {
-		if m, err := apply.Member(row, family); err == nil {
+		if m, err := apply.Network(row, family); err == nil {
 			kept = append(kept, m)
 		} else {
 			refused = append(refused, row)
@@ -597,8 +630,7 @@ func members(out *IPOut, id, family string, body []string) []string {
 		out.Issues = append(out.Issues, apply.Issue{Resource: id, Stage: "apply", Code: "member_refused",
 			Message: fmt.Sprintf("%d rows are left out, being no address or prefix Core publishes, the first %q", len(refused), refused[0])})
 	}
-	slices.Sort(kept)
-	return slices.Compact(kept)
+	return kept
 }
 
 // actionOf is a group action's resource action and direction, as pfb_outpost_expected_aliases() reads it: an Alias_*
@@ -657,31 +689,46 @@ func dnsblipClamped(text, kind string, ingest map[string]any) string {
 	return b.String()
 }
 
-// listGroupsFile, beside the list folders, holds the lists, as <class>/<name>, that each configured group's alias is published from:
-// a rule's alias leads Core's event log, which reads the file (eventlog's groupsFile), to the feeds of its group (issue #5133).
+// listGroupsFile, beside the list folders, holds the lists, as <class>/<name>, that each alias but the combined ones is published from:
+// a rule's alias leads Core's event log, which reads the file (eventlog's groupsFile), to the feeds of its group (issue #5133), and a list
+// to its alias (issue #5132).
 const listGroupsFile = "ip_lists.groups"
 
-func (s IPSets) writeListGroups(groups []ipGroup, claims []claim) error {
+// writeListGroups writes listGroupsFile. With only, for a dnsbl Update, which knows no group's lists, the other aliases stay as they are
+// there; one whose list is gone names nothing.
+func (s IPSets) writeListGroups(groups []ipGroup, claims []claim, only bool) error {
+	path := filepath.Join(filepath.Dir(s.Folders["deny"]), listGroupsFile)
 	aliases := map[string][]string{}
 	for _, c := range claims {
 		g := groups[c.group]
-		if g.generated || !c.ok || c.taken {
+		if !c.ok || c.taken {
 			continue
 		}
 		for _, l := range g.lists {
 			aliases[c.set.Name] = append(aliases[c.set.Name], g.class+"/"+l.name)
 		}
 	}
+	if only {
+		text, err := readList(path)
+		if err != nil {
+			return err
+		}
+		var old map[string][]string
+		if json.Unmarshal([]byte(text), &old) == nil && old != nil { // none after an upgrade
+			maps.Copy(old, aliases)
+			aliases = old
+		}
+	}
 	b, err := json.Marshal(aliases)
 	if err != nil {
 		return err
 	}
-	return writeList(filepath.Join(filepath.Dir(s.Folders["deny"]), listGroupsFile), string(b))
+	return writeList(path, string(b))
 }
 
 // ListsDigestFile, beside the list folders, holds the lists' combined digest (issue #3977): the xxh128 of each list's class,
 // name and xxh128, in class and name order, and that of listGroupsFile. Core's event log (#4724) reads the lists again when it moves;
-// it stays, and the file is not rewritten, while no list's content and no group's lists changed.
+// it stays, and the file is not rewritten, while no list's content and no alias's lists changed.
 const ListsDigestFile = "ip_lists.xxhash128"
 
 func (s IPSets) writeListsDigest() error {
@@ -701,7 +748,7 @@ func (s IPSets) writeListsDigest() error {
 		}
 	}
 	db := filepath.Dir(s.Folders["deny"])
-	groups, err := readList(filepath.Join(db, listGroupsFile)) // a dnsbl Update after an upgrade finds none
+	groups, err := readList(filepath.Join(db, listGroupsFile))
 	if err != nil {
 		return err
 	}

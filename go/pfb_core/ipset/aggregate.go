@@ -1,6 +1,8 @@
 package ipset
 
 import (
+	"cmp"
+	"net/netip"
 	"slices"
 	"strings"
 )
@@ -17,6 +19,27 @@ func Canonical(content string) []string {
 	return slices.Compact(rows)
 }
 
+// Merge is the fewest networks that hold exactly the addresses of nets, by address. nets are of one family and without host bits.
+// Their slice is overwritten: the result is the start of it.
+func Merge(nets []netip.Prefix) []netip.Prefix {
+	slices.SortFunc(nets, func(a, b netip.Prefix) int { return cmp.Or(a.Addr().Compare(b.Addr()), a.Bits()-b.Bits()) })
+	out := nets[:0]
+	for _, p := range nets {
+		if n := len(out); n > 0 && out[n-1].Overlaps(p) { // the wider of two that start together came first
+			continue
+		}
+		for n := len(out); n > 0 && p.Bits() > 0 && out[n-1].Bits() == p.Bits(); n-- { // two halves are their whole
+			whole := netip.PrefixFrom(out[n-1].Addr(), p.Bits()-1)
+			if !whole.Contains(p.Addr()) {
+				break
+			}
+			p, out = whole, out[:n-1]
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 // UnionOut is one Uber union. Kept names the members that were unioned and Aggregate is the aggregate file. Before is the row
 // count of the deduplicated union before any CIDR collapse.
 type UnionOut struct {
@@ -27,7 +50,7 @@ type UnionOut struct {
 // Union is pfb_aggregate_member_list and the aggregate verb. members are the member files of one class folder, named by alias,
 // in any order. Union keeps those of family, in byte order of name, drops any holding only the placeholder (v4 spelling,
 // "::"-prefixed for v6) or comments (an empty one stays), and unions the rest. collapsed is CIDR Aggregation: on, the union is
-// the rows deduplicated; off, v4 goes through iprange and v6 stays deduplicated rows.
+// the rows deduplicated; off, v4 goes through iprange and v6 stays deduplicated rows. The publication merges what is left (Merge).
 func Union(family Family, collapsed bool, placeholder string, members []Feed) UnionOut {
 	if family == V6 && placeholder != "" {
 		placeholder = "::" + placeholder

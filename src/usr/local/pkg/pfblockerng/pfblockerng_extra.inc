@@ -6642,9 +6642,16 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 			$removals[$gone['id']] = $alias;
 		}
 
-		// Every resource is fetched: the staged mirrors replace the old ones
+		// Every resource is fetched: the staged mirrors replace the old ones, each kept until its table is updated
 		foreach ($fetched as $alias => $f) {
-			if ($f['staged'] !== NULL && !@rename((string) $f['staged'], $f['mirror'])) {
+			if ($f['staged'] === NULL) {
+				continue;
+			}
+			// for pfb_table_last_generation(): what pf held, so not a first load that failed (no cursor, an empty table); one that an
+			// interrupted apply left is that
+			$old  = "{$f['mirror']}.old";
+			$held = is_file($f['mirror']) && (isset($cursors[$f['id']]) || !pfb_pfctl_table_empty($alias));
+			if ($held && !is_file($old) && !@link($f['mirror'], $old) || !@rename((string) $f['staged'], $f['mirror'])) {
 				@unlink((string) $f['staged']);
 				unset($fetched[$alias]);
 				$fail($f['id'], 'apply', "{$f['mirror']}: the new mirror cannot replace the old one");
@@ -6749,10 +6756,16 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 			(int) ($f['entries'] ?? 0), (int) ($cursors[$f['id']]['entries'] ?? 0), $mode, $batch, $force, $work);
 		if (!$done['ok']) {
 			$refused[$alias] = TRUE;
+			pfb_table_last_generation($alias, $f['mirror']);
+		} else {
+			@unlink("{$f['mirror']}.old");	// now, not after the other tables: an interruption would leave it
 		}
 	};
 	['changedAliases' => $pushed, 'reloadUnknown' => $reload_unknown, 'tableFailed' => $replace_failed]
 		= pfb_apply_objects($new_aliases, $new_aliases_list, $changed, $absorb, $push, $request['reload']);
+	foreach ($fetched as $f) {
+		@unlink("{$f['mirror']}.old");
+	}
 
 	// A table is at its mirror once its push or its replace (the path with a rule change) succeeded and no ip/<alias>/apply entry
 	// is open: pfctl opens one for every operation that failed, a ledger it cannot write records none, and a push refused before
@@ -6857,7 +6870,7 @@ function pfb_table_limit_notify(int $limit, array $wanted): void
 
 /**
  * Deletes from $aliasdir every mirror no expected alias names (issue #3977, owner 2026-11-29): a pfB_<name>.txt, with an
- * aggregate's .txt.members and .txt.tmp, of an alias the configuration no longer holds. pfSense's delayed rc.update_urltables
+ * aggregate's .txt.members and .txt.tmp and a kept .txt.old, of an alias the configuration no longer holds. pfSense's delayed rc.update_urltables
  * writes back the mirror of an alias an apply has just removed, which the update pass's teardown deleted on its next run.
  * Only pfBlockerNG's names go, and only from an apply that knows the expected aliases.
  *
@@ -6865,8 +6878,8 @@ function pfb_table_limit_notify(int $limit, array $wanted): void
  */
 function pfb_outpost_mirror_sweep(array $expected, string $aliasdir): void
 {
-	foreach (glob("{$aliasdir}/pfB_*.txt{,.members,.tmp}", GLOB_BRACE) ?: [] as $file) {
-		if (!isset($expected[(string) preg_replace('/\.txt(?:\.members|\.tmp)?$/D', '', basename($file))])) {
+	foreach (glob("{$aliasdir}/pfB_*.txt{,.members,.tmp,.old}", GLOB_BRACE) ?: [] as $file) {
+		if (!isset($expected[(string) preg_replace('/\.txt(?:\.members|\.tmp|\.old)?$/D', '', basename($file))])) {
 			unlink_if_exists($file);
 		}
 	}
@@ -9429,7 +9442,7 @@ function pfb_hook_editor_star_template(string $when_label): string {
 		"#   ctx[\"changed_ip_aliases\"]   list of the pfB_* aliases updated this pass\n" .
 		"#   ctx[\"changed_dnsbl_groups\"] list of the DNSBL_* groups updated this pass\n" .
 		"#\n" .
-		"# Builtins, besides json, cidr_aggregate(rows) and load() of .star files in the hook folder:\n" .
+		"# Builtins, besides json and load() of .star files in the hook folder:\n" .
 		"#   print(...)                             a line in the pfBlockerNG log\n" .
 		"#   run(argv, timeout = 60)                runs a program (no shell); {\"status\", \"output\"}\n" .
 		"#   http.get(url, headers = {}, timeout = 30)\n" .

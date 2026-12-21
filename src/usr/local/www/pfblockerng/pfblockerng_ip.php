@@ -402,7 +402,7 @@ $section->addInput(new Form_Checkbox(
 	pfb_cfg_toggle_read($pconfig['enable_dup'] ?? NULL) === PfbToggle::On,
 	'on'
 ))->setHelp('Default: <strong>Off</strong><br />'
-		. 'Remove duplicate addresses across Deny lists: an address leaves a list when an earlier one keeps it and blocks at least the same directions. '
+		. 'Remove duplicate addresses across Deny lists: an address leaves a list when an earlier one keeps it and blocks at least the same directions. The order is the continents, the groups as on the IPv4 and IPv6 pages, then DNSBLIP. '
 		. 'An <strong>Alias Deny</strong> group is only deduplicated within itself. '
 		. 'Applies to IPv4 and IPv6 Deny lists.');
 
@@ -413,7 +413,7 @@ $section->addInput(new Form_Checkbox(
 	pfb_cfg_toggle_read($pconfig['enable_agg'] ?? NULL) === PfbToggle::On,
 	'on'
 ))->setHelp('Default: <strong>Off</strong><br />'
-		. 'Merge contiguous IPv4 CIDRs into larger blocks. IPv6 entries are not CIDR-aggregated.');
+		. 'Merge adjacent and overlapping networks of each alias, across its feeds, into fewer, larger ones. Applies to IPv4 and IPv6.');
 
 $section->addInput(new Form_Checkbox(
 	'suppression',
@@ -719,7 +719,7 @@ $section->addInput(new Form_Select(
 		. '<div class="infoblock"><ul>'
 		. '<li>Each alias contains the union of feeds with the matching <strong>List Action</strong> type.</li>'
 		. '<li><strong>Deny</strong> includes <strong>Deny Inbound</strong>, <strong>Deny Outbound</strong>, <strong>Deny Both</strong> and <strong>Alias Deny</strong>.</li>'
-		. '<li>IPv4 members may be CIDR-aggregated. IPv6 aliases are deduplicated unions, not CIDR-collapsed.</li>'
+		. '<li>Adjacent and overlapping networks are merged, whether <strong>CIDR Aggregation</strong> is on or off.</li>'
 		. '<li>No firewall rules are created. Use the aliases in your own rules or integrations such as HAProxy.</li>'
 		. '</ul><p>Each aggregate loads an additional firewall table; enable only the types you need.</p></div>')
   ->setAttribute('size', count($options_pfb_agg_types))

@@ -16,19 +16,20 @@ type Logged struct {
 	Address     netip.Addr
 }
 
-// Current is what holds that address now: Listed, the same entry of the same feed; else the feed that does and its entry, both ""
-// when none does.
+// Current is what holds that address now: Listed, the same entry of the same feed; else the feed that does, its entry and the alias
+// the last Update published the feed's list in (index.aliasOf), all "" when none does.
 type Current struct {
 	Listed bool   `json:"listed"`
 	Feed   string `json:"feed"`
 	Entry  string `json:"entry"`
+	Alias  string `json:"alias"`
 }
 
 // Check compares a row with the lists as they are published now, in the order attribute looks: of what it just named, Listed is true.
 func (l *Log) Check(row Logged) Current {
 	x := l.index()
 	tables, feed := []*table{x.native, x.classes[row.Action]}, row.Feed
-	_, category, et := strings.Cut(row.Feed, ":")
+	label, category, et := strings.Cut(row.Feed, ":")
 	if et {
 		tables, feed = []*table{x.et}, category
 	} else {
@@ -43,10 +44,25 @@ func (l *Log) Check(row Logged) Current {
 		return Current{Listed: true}
 	}
 	var now Current
+	holds := func(p published) bool { // a category says nothing of the feed: attribute found one named with the label
+		held, _ := p.table.find(row.Address, []uint32{p.list})
+		return held != "" && strings.Contains(held, label)
+	}
 	if et {
 		now.Feed, now.Entry = x.et.find(row.Address, nil)
 	} else {
-		now.Feed, now.Entry = x.find(row.Action, row.List, row.Address)
+		var in *table
+		now.Feed, now.Entry, in = x.find(row.Action, row.List, row.Address)
+		holds = func(p published) bool { // two lists can have one name: the alias's own holds the address
+			held, _ := p.table.find(row.Address, []uint32{p.list})
+			return p.table == in && held == now.Feed
+		}
+		if ofContinent(row.List) && in == x.country() { // a country's list is no alias's, but a continent's holds its entries
+			holds = func(p published) bool { return p.table.names[p.list] == p.alias && p.table.has(p.alias, now.Entry) }
+		}
+	}
+	if now.Feed != "" {
+		now.Alias = x.aliasOf(row.Action, row.List, holds)
 	}
 	return now
 }

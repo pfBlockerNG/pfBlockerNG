@@ -991,8 +991,8 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 			// aliasdir files after this block, so we always do a full -T replace here
 			// to pre-sync the kernel before filter_configure runs. The delta apply
 			// (pfb_apply_alias_delta) is used only on the no-rule-change path below.
-			$pfb_active_aliases = isset($pfb_active_aliases) ? array_unique($pfb_active_aliases) : [];
-			$pfb_table_keep_aliases = pfb_rule_change_keep_aliases($new_aliases_list);
+			// Aggregates are urltable aliases, so ADR-11 deliberately gives them no rule: their tables count as active.
+			$pfb_active_aliases = array_unique(array_merge($pfb_active_aliases ?? [], pfb_rule_change_keep_aliases($new_aliases_list)));
 			$final_alias        = empty($pfb_alias_lists)
 				? []
 				: array_values(array_intersect(array_unique($pfb_alias_lists), $pfb_active_aliases));
@@ -1004,12 +1004,11 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 						// before filter_configure() rebuilds the ruleset from the aliasdir file.
 						if (pfb_pfctl_table_op($pfb_table, 'replace', "-f {$pfb_table_path_esc}")['failed']) {
 							$pfb_table_failed[] = $pfb_table;
+							pfb_table_last_generation($pfb_table, "{$pfb['aliasdir']}/{$pfb_table}.txt");
+						} else {
+							@unlink("{$pfb['aliasdir']}/{$pfb_table}.txt.old");
 						}
 					}
-				} elseif (in_array($pfb_table, $pfb_table_keep_aliases, TRUE)) {
-					// Aggregates are urltable aliases, so ADR-11 deliberately gives them no rule.
-					// Keep selected registrations for filter_configure() to rebuild below.
-					continue;
 				} else {
 					// Remove inactive pfB aliastables
 					if (pfb_pfctl_table_op($pfb_table, 'kill')['failed']) {

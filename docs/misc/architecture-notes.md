@@ -1079,6 +1079,14 @@ than O(table)), falling back to atomic `pfctl -T replace` when the churn ratio â
 boot/enable-disable path. In all cases the **end-state invariant** holds: `pfctl -t <t> -T show`
 membership is the canonical desired set â€” identical to what a full replace would load.
 
+**A failed update keeps the last generation (issue #5132).** The Outpost apply keeps the mirror it replaces as
+`<mirror>.old` until that table is updated, when pf held it: a cursor or a filled table says so, a failed first load has
+neither. It replaces no mirror it cannot keep, and an `.old` that an interrupted apply left stays. When a batch or the replace fails, no further batch is sent, and that mirror goes
+back in place and into the table by one `-T replace`, whether the table's lists block or permit. A table is then never left
+between two generations, and a filter reload loads the last good one. The failure stays reported, the cursor stays, and the
+open `ip/<table>/apply` entry makes the next run start with a replace, which no delta follows when it fails. A failed first
+load has nothing to go back to: its mirror stays for the next run's replace.
+
 **Config fields** (both registered in `PfbConfig` / `pfb_cfg_registry()`; IP Settings page):
 
 | Key | Type | Default | Notes |
@@ -1163,8 +1171,9 @@ directions only together do not stand in for a Deny Both list. The /24 that dMax
 first list that held one, and in each later one no earlier holder of it stands in for. With De-Duplication on, the same row kept
 in two lists for two directions counts once towards the /24's limit; a host in one list and a network that holds it in another
 count as two rows, and with De-Duplication off every row counts. The closing check reports a repeated row only within one
-scope. A continent and DNSBLIP follow their own action. Core does not know a group's advanced rule settings (ports, protocol,
-addresses, gateway), so a group whose rule they narrow still stands in for another one.
+scope. A continent and DNSBLIP follow their own action. The rows of a continent neither count towards the collective limit
+(dMax, pMax) nor are replaced by a /24. Core does not know a group's advanced rule settings (ports, protocol, addresses,
+gateway), so a group whose rule they narrow still stands in for another one.
 
 **Networks wider than a /24 (issue #5128).** A pass that replaces the rows of a /24 by one `x.y.z.0/24` row (the full /24 of a
 feed, a feed's Reputation, dMax, pMax) takes only the rows inside that /24: hosts and prefixes of 24 bits or more. A wider network
@@ -1196,6 +1205,28 @@ content with the first Update after that one in which it is due. While there is 
 keeps its last one; such a failure counts toward the daily retry cap, which can put off the next download to another day. A
 group's parse skips the `!` rows: its set holds the whole /24. An Update removes only the lists the last one wrote: any other file
 of the folder, as ET IQRisk's `pfB_Match_ET_v4.txt` or one moved there by the upgrade from 4.0, stays.
+
+**CIDR Aggregation (issue #5132).** `IPSets.Build` merges each table, across its feeds, into the fewest networks that hold the same
+addresses (`ipset.Merge`), as the last step before the publication: after the recompute, the suppression and the unlocks, and
+after the address guard, so that no network is lost with a refused one it would merge with. The feeds' lists keep the provider's own
+entries, which the logs, Alerts and Reports name, so an entry of a list may be no row of its table. IPv4 Deny lists are the
+exception: each feed and DNSBLIP (`_agg` in `ipset.Preprocess`) and a continent (`IPSets.groups`) are still merged before the recompute, because
+Reputation counts the rows of a /24 and De-Duplication compares rows. Example, De-Duplication on and a pMax limit of 3: feed A
+holds `192.0.2.5` and `.7`, feed B `192.0.2.4` to `.7`. Merged, B is the one row `192.0.2.4/30`, which A does not stand in for, and
+the /24 has 3 rows. Unmerged, B loses the two addresses A has, the /24 has 4 rows, and the whole /24 is blocked. Counting on merged
+copies does not help, as De-Duplication has removed other rows by then.
+
+As with a feed that holds the entry whole (#4220), a custom list loses an entry that the merged rows of an earlier feed hold, and
+Suppression may then open an address in it.
+
+**Refused rows (issue #5132).** A row whose network the address guard refuses, such as `1.2.3.4/1` (it is `0.0.0.0/1`), leaves its
+list before the recompute (`withoutRefused`; a continent's file, which the GeoIP stage owns, keeps it), and the group's table and the aggregated alias each report it with a `member_refused`
+issue. A DNSBLIP row is held to the Suppression CIDR Limit before that, so there a network wider than the limit is the one address
+it is written with. In the list a refused row would take the rows it holds out of later lists and merge with its neighbors, and
+they would be left out with it, or Suppression would cut it into networks that are published.
+
+**Aggregated aliases (issue #5130).** The publication merges the union of a class's lists (`ipset.Union`) into the fewest networks that
+hold the same addresses, as it does a table, in both families, with CIDR Aggregation on or off.
 
 ---
 
@@ -1412,10 +1443,10 @@ two-phase model: Core attributes them once at event time (feed match, GeoIP, rDN
 `unified` log; "The event log" in [`core-api-protocol.md`](core-api-protocol.md), issue #4725), then they are
 **re-validated at render time** by the Alerts page against the *current* feed state to show drift and
 pick action icons. The page asks Core (`CheckListed`) about the rows of a Block, Permit or Match table with a row limit in
-calls of up to 2000, elsewhere (Unified, no limit) about each row it has not asked about yet, and greps the
-alias tables only for addresses that moved. After each Update's IP sets Core writes `ip_lists.xxhash128`
+calls of up to 2000, elsewhere (Unified, no limit) about each row it has not asked about yet; Core's answer also names the
+alias of an address that moved. After each Update's IP sets Core writes `ip_lists.xxhash128`
 beside the deny, permit, match and native folders: the xxh128 of each list's class, name and xxh128 in that
-order, and that of `ip_lists.groups` (the lists behind each group's alias, issue #5133), rewritten
+order, and that of `ip_lists.groups` (the lists behind each alias, issue #5133), rewritten
 (rename-atomic) only when one of them changed; the event log reads the lists again when that
 file was replaced. Full model, cost table, IP ordering constraints (the IP filter gate
 matches *corrected* fields and cannot be hoisted), and the day-to-day variability mechanics:
@@ -2528,7 +2559,7 @@ next success. Open is idempotent-by-key: opening an already-open key refreshes
 | Facility | Stage | Writer/clearer site | Notes |
 | --- | --- | --- | --- |
 | `ip`, `dnsbl` | Core's stage (`download`, `script`, `parse`, `dedup`; `core` for Core's `apply`) | `pfb_outpost_issues()` (`pfblockerng_extra.inc`), from the v2 apply request's issues | item is the resource; an entry this apply opened that a later request no longer names is closed |
-| `ip` | `apply` | `pfb_pfctl_table_op()` and `pfb_apply_alias_delta_members()` (`pfblockerng.inc`) | a failed call opens the key; a successful replace or kill closes it (the delta's replace branch, the rule-change pre-sync, aggregate build/teardown, Core's apply retry); the dashboard's Clear Failed leaves it open (issue #4599); a delta batch never closes it (issue #4189): a failed or skipped batch opens it naming that failure; a delta run that sent a batch and then stopped on a refused line or ended on a wrong count opens it naming the reason, unless a pfctl call of the run failed or a batch file could not be written, whose message it keeps; an exception after a batch went out opens it when no failure of the run had, and escapes; a run that finds the key open replaces the table from its mirror instead of applying its delta, and when that replace fails applies its delta after it, the key staying open, so a table whose replace keeps failing still moves (only a replace the open key forced falls back: not mode `replace`, a forced replace, auto mode's churn replace, nor a run with a negative count); issue #980 logging level remains unchanged |
+| `ip` | `apply` | `pfb_pfctl_table_op()` and `pfb_apply_alias_delta_members()` (`pfblockerng.inc`) | a failed call opens the key; a successful replace or kill closes it (the delta's replace branch, the rule-change pre-sync, aggregate build/teardown, Core's apply retry); the dashboard's Clear Failed leaves it open (issue #4599); a delta batch never closes it (issue #4189): a failed or skipped batch opens it naming that failure; a delta run that sent a batch and then stopped on a refused line or ended on a wrong count opens it naming the reason, unless a pfctl call of the run failed or a batch file could not be written, whose message it keeps; an exception after a batch went out opens it when no failure of the run had, and escapes; a run that finds the key open replaces the table from its mirror instead of applying its delta, and ends when that replace fails; putting a table's last generation back after a failure never closes it (issue #5132); issue #980 logging level remains unchanged |
 | `dnsbl` | `apply` | `pfb_dnsbl_apply_ledger_update()` and `pfb_reload_unbound()` (`pfblockerng.inc`) | convergence paths update the key; disabled-mode teardown clears it; the quarter-hour maintenance reads the DNSBL apply while the key is open; the dashboard's Clear Failed leaves it open |
 | `dnsbl` | `parse` | decider-owned `pfbPyStatusOpen()` / `pfbPyStatusClose()` sites (`decider/pfb_unbound_status.go`) | loader/build failures with stable item identities use the gateway ledger; capability and background-thread errors remain free text |
 

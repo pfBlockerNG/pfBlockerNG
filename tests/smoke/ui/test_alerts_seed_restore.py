@@ -111,7 +111,7 @@ def test_hostname_boundary_fixture_restores_log_after_seed_write_failure(tmp_pat
 
 
 def _matrix_paths(tmp_path: Path) -> tuple[list[Path], Path, Path]:
-    paths = [tmp_path / f"seed-{index}.txt" for index in range(8)]
+    paths = [tmp_path / f"seed-{index}.txt" for index in range(len(alerts.SEEDED_FILES))]
     live_target = tmp_path / "live-target"
     dangling_target = tmp_path / "missing-target"
     return paths, live_target, dangling_target
@@ -122,16 +122,16 @@ def _create_matrix(paths: list[Path], live_target: Path, dangling_target: Path) 
     paths[1].write_bytes(b"")
     paths[2].write_bytes(b"no-final-newline")
     paths[3].write_bytes(b"first line\nsecond line\n")
-    # paths[4] and paths[5] deliberately absent.
+    # paths[4:-2] deliberately absent.
     live_target.write_bytes(b"live target\n")
-    paths[6].symlink_to(live_target)
-    paths[7].symlink_to(dangling_target)
+    paths[-2].symlink_to(live_target)
+    paths[-1].symlink_to(dangling_target)
 
     for index, path in enumerate(paths[:4]):
         path.chmod(0o600 + index * 0o10)
         timestamp = 1_700_000_000_000_000_000 + index * 1_000_000_000
         os.utime(path, ns=(timestamp, timestamp))
-    for index, path in enumerate(paths[6:]):
+    for index, path in enumerate(paths[-2:]):
         timestamp = 1_700_000_010_000_000_000 + index * 1_000_000_000
         os.utime(path, ns=(timestamp, timestamp), follow_symlinks=False)
 
@@ -162,6 +162,16 @@ def _snapshots(paths: list[Path]) -> dict[str, dict[str, Any]]:
 def _seed_replacements(paths: list[Path]) -> None:
     for index, path in enumerate(paths):
         path.write_bytes(f"replacement {index}\n".encode())
+
+
+def test_remote_matrix_fits_the_seeded_files(tmp_path: Path) -> None:
+    paths, live_target, dangling_target = _matrix_paths(tmp_path)
+
+    _remote_create_matrix(_LocalVM(), [str(path) for path in paths], str(live_target), str(dangling_target))
+
+    kinds = [_snapshot(path)["kind"] for path in paths]
+    assert kinds == ["file"] * 4 + ["absent"] * (len(paths) - 6) + ["symlink"] * 2
+    assert "absent" in kinds
 
 
 def test_fixture_preserves_files_around_baseline_seed_and_yield() -> None:
@@ -461,7 +471,7 @@ def test_restore_timeout_keeps_affected_backup_and_continues_full_matrix(tmp_pat
     assert len(errors) == 1
     assert affected.path in errors[0]
     assert "timed out" in errors[0]
-    assert paths[-1].read_bytes() == b"replacement 7\n"
+    assert paths[-1].read_bytes() == f"replacement {len(paths) - 1}\n".encode()
     assert affected_backup.is_symlink()
     assert _snapshots(paths[:-1]) == {path: state for path, state in before.items() if path != str(paths[-1])}
     assert all(
@@ -661,8 +671,8 @@ def _remote_create_matrix(vm: Any, paths: list[str], live_target: str, dangling_
         assert metadata.returncode == 0, f"metadata seed {path!r} failed: {metadata.stderr!r}"
     _remote_write(vm, live_target, "live target\n")
     for path, target, timestamp in (
-        (paths[6], live_target, "202401010105.05"),
-        (paths[7], dangling_target, "202401010106.06"),
+        (paths[-2], live_target, "202401010105.05"),
+        (paths[-1], dangling_target, "202401010106.06"),
     ):
         link = vm.ssh("ln", "-s", target, path, timeout=15)
         assert link.returncode == 0, f"symlink {path!r} failed: {link.stderr!r}"
@@ -672,12 +682,12 @@ def _remote_create_matrix(vm: Any, paths: list[str], live_target: str, dangling_
 
 @pytest.mark.ui_e2e
 def test_seeded_files_restore_live(smoke_vm: Any, webui: Any) -> None:
-    """Leased-box fixture proof over all eight production seed paths."""
+    """Leased-box fixture proof over all production seed paths."""
     vm = smoke_vm
     paths = list(alerts.SEEDED_FILES)
     token = uuid.uuid4().hex
-    live_target = f"{paths[6]}.seed-restore-live-{token}"
-    dangling_target = f"{paths[7]}.seed-restore-missing-{token}"
+    live_target = f"{paths[-2]}.seed-restore-live-{token}"
+    dangling_target = f"{paths[-1]}.seed-restore-missing-{token}"
     auxiliary = (live_target, dangling_target)
     outer_backups = _remote_move_aside(vm, paths, token)
     cleanup_errors: list[str] = []

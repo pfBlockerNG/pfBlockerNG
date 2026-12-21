@@ -21,8 +21,8 @@ func TestThePruneKeepsAContinentListWithoutItsGeoSet(t *testing.T) {
 	}
 }
 
-// WHEN DNSBLIP is supplied in a class other than deny with CIDR Aggregation on THEN its list is aggregated as a feed's of
-// that class is, and written to the class folder as today's pass writes it; the set publishes the aggregate.
+// WHEN DNSBLIP is supplied in a class other than deny with CIDR Aggregation on THEN its list is written to the class folder as a
+// feed's of that class is, with its own entries (issue #5132); the set publishes the aggregate.
 func TestDNSBLIPIsAggregatedOutsideDenyAndWrittenToItsClassFolder(t *testing.T) {
 	t.Parallel()
 	s := ipTree(t)
@@ -32,8 +32,8 @@ func TestDNSBLIPIsAggregatedOutsideDenyAndWrittenToItsClassFolder(t *testing.T) 
 	settings["policy/ip"] = map[string]any{"aggregate": true}
 	build(t, s, IPInput{Settings: settings,
 		DNSBLIP: []GeoSet{{Alias: "DNSBLIP_v4", Group: "DNSBLIP", Family: "ipv4", Action: "Alias_Native", ListClass: "native", Path: source, Changed: true}}})
-	if b, err := os.ReadFile(filepath.Join(s.Folders["native"], "DNSBLIP_v4.txt")); err != nil || string(b) != "203.0.113.0/24\n" {
-		t.Errorf("native/DNSBLIP_v4.txt = %q (%v), want the aggregated list", b, err)
+	if b, err := os.ReadFile(filepath.Join(s.Folders["native"], "DNSBLIP_v4.txt")); err != nil || string(b) != "203.0.113.0/25\n203.0.113.128/25\n" {
+		t.Errorf("native/DNSBLIP_v4.txt = %q (%v), want its own entries", b, err)
 	}
 	if got := body(t, s.Store, "ip-set/DNSBLIP/ipv4"); !slices.Equal(got, []string{"203.0.113.0/24"}) {
 		t.Errorf("DNSBLIP = %q", got)

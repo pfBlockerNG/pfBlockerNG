@@ -19,11 +19,11 @@ func eventsOf(t *testing.T, s IPSets) *eventlog.Log {
 	return &eventlog.Log{Config: eventlog.Config{DBDir: db, CCDir: filepath.Join(db, "cc"), ListsDigest: filepath.Join(db, ListsDigestFile), Logf: t.Logf}}
 }
 
-// wantFeed checks which feed a rule on list is said to have acted on addr for, and that a row naming it is listed.
+// wantFeed checks which feed a rule on list is said to have acted on addr for, list being its alias, and that a row naming it is listed.
 func wantFeed(t *testing.T, l *eventlog.Log, action firewall.Action, list, addr, feed, entry string) {
 	t.Helper()
 	row := eventlog.Logged{Action: action, List: list, Address: netip.MustParseAddr(addr)}
-	if got, want := l.Check(row), (eventlog.Current{Feed: feed, Entry: entry}); got != want {
+	if got, want := l.Check(row), (eventlog.Current{Feed: feed, Entry: entry, Alias: list}); got != want {
 		t.Errorf("%s by %s, %s: expected %+v, actual %+v", addr, list, action, want, got)
 	}
 	row.Feed, row.Entry = feed, entry
@@ -83,14 +83,15 @@ func TestAMovedFeedIsNamedUnderItsNewGroupAfterTheNextUpdate(t *testing.T) {
 		wantFeed(t, l, firewall.Permit, "pfB_A_v4", "192.0.2.1", a, "192.0.2.1")
 		wantFeed(t, l, firewall.Permit, "pfB_B_v4", "192.0.2.1", b, "192.0.2.1")
 	}
-	build(t, s, IPInput{Settings: ipSettings([]any{group("A", "Permit_Both", "permit", "F"), group("B", "Permit_Both", "permit", "G")}, nil)})
+	dnsblip := filepath.Join(s.StateDir, "DNSBLIP_v4.txt")
+	touch(t, dnsblip, "198.51.100.2\n")
+	sets := []GeoSet{{Alias: "DNSBLIP_v4", Group: "DNSBLIP", Family: "ipv4", Action: "Deny_Both", ListClass: "deny", Path: dnsblip}}
+	build(t, s, IPInput{Settings: ipSettings([]any{group("A", "Permit_Both", "permit", "F"), group("B", "Permit_Both", "permit", "G")}, nil), DNSBLIP: sets})
 	named("F_v4", "G_v4")
 	moved := ipSettings([]any{group("A", "Permit_Both", "permit", "G"), group("B", "Permit_Both", "permit", "F")}, nil)
 
-	dnsblip := filepath.Join(s.StateDir, "DNSBLIP_v4.txt")
 	touch(t, dnsblip, "198.51.100.1\n")
-	build(t, s, IPInput{Settings: moved, DNSBLIPOnly: true,
-		DNSBLIP: []GeoSet{{Alias: "DNSBLIP_v4", Group: "DNSBLIP", Family: "ipv4", Action: "Deny_Both", ListClass: "deny", Path: dnsblip}}})
+	build(t, s, IPInput{Settings: moved, DNSBLIPOnly: true, DNSBLIP: sets})
 	wantFeed(t, l, firewall.Block, "pfB_DNSBLIP_v4", "198.51.100.1", "DNSBLIP_v4", "198.51.100.1") // the event log read the lists again
 	named("F_v4", "G_v4")
 
@@ -98,9 +99,9 @@ func TestAMovedFeedIsNamedUnderItsNewGroupAfterTheNextUpdate(t *testing.T) {
 	named("G_v4", "F_v4")
 }
 
-// WHEN an Update publishes groups of feeds and the sets the loop builds itself THEN the feeds, the Custom List among them, of each
-// group that got its alias are written, and of no other: a continent, DNSBLIP, a combined list or a group whose alias another set has.
-func TestTheFeedsOfEachPublishedGroupAreWritten(t *testing.T) {
+// WHEN an Update publishes groups of feeds and the sets the loop builds itself THEN the lists of each alias are written: a group's feeds
+// and Custom List, a continent's and DNSBLIP's own one. A combined list, or a group whose alias another set has, has none.
+func TestTheListsOfEachPublishedAliasAreWritten(t *testing.T) {
 	t.Parallel()
 	s := ipTree(t)
 	asia, dnsblip := filepath.Join(s.Folders["deny"], "pfB_Asia_v4.txt"), filepath.Join(s.StateDir, "DNSBLIP_v4.txt")
@@ -122,7 +123,7 @@ func TestTheFeedsOfEachPublishedGroupAreWritten(t *testing.T) {
 		}
 	}
 	build(t, s, in)
-	written(`{"pfB_A_v4":["deny/A1_v4","deny/A2_v4","deny/A_custom_v4"],"pfB_A_v6":["match/A1_v6"],"pfB_N_v4":["native/N1_v4"]}`)
+	written(`{"pfB_A_v4":["deny/A1_v4","deny/A2_v4","deny/A_custom_v4"],"pfB_A_v6":["match/A1_v6"],"pfB_Asia_v4":["deny/pfB_Asia_v4"],"pfB_DNSBLIP_v4":["deny/DNSBLIP_v4"],"pfB_N_v4":["native/N1_v4"]}`)
 	digest := listsDigest(t, s)
 	build(t, s, in)
 	if got := listsDigest(t, s); got != digest {
@@ -130,6 +131,31 @@ func TestTheFeedsOfEachPublishedGroupAreWritten(t *testing.T) {
 	}
 	in.Settings = maps.Clone(settings)
 	in.Settings["feeds/ipv4"], in.Settings["feeds/ipv6"] = nil, nil
+	in.GeoSets = nil // the continent's list stays on disk
 	build(t, s, in)
-	written(`{}`)
+	written(`{"pfB_DNSBLIP_v4":["deny/DNSBLIP_v4"]}`)
+}
+
+// Scenario: DNSBLIP is first enabled by a dnsbl Update
+// GIVEN an Update that published the group A, and no DNSBLIP
+// WHEN a dnsbl Update publishes DNSBLIP
+// THEN its alias is written beside that of A, which that Update did not publish, and a row whose address it holds now names it.
+func TestADNSBLUpdateWritesTheListOfDNSBLIP(t *testing.T) {
+	t.Parallel()
+	s := ipTree(t)
+	parsed(t, s, "F_v4", "192.0.2.1\n")
+	settings := ipSettings([]any{group("A", "Deny_Both", "deny", "F")}, nil)
+	build(t, s, IPInput{Settings: settings})
+	dnsblip := filepath.Join(s.StateDir, "DNSBLIP_v4.txt")
+	touch(t, dnsblip, "198.51.100.1\n")
+	build(t, s, IPInput{Settings: settings, DNSBLIPOnly: true,
+		DNSBLIP: []GeoSet{{Alias: "DNSBLIP_v4", Group: "DNSBLIP", Family: "ipv4", Action: "Deny_Both", ListClass: "deny", Path: dnsblip}}})
+	want := `{"pfB_A_v4":["deny/F_v4"],"pfB_DNSBLIP_v4":["deny/DNSBLIP_v4"]}`
+	if b, err := os.ReadFile(filepath.Join(filepath.Dir(s.Folders["deny"]), listGroupsFile)); err != nil || string(b) != want {
+		t.Errorf("expected %s, actual %s (%v)", want, b, err)
+	}
+	got := eventsOf(t, s).Check(eventlog.Logged{Action: firewall.Block, List: "pfB_A_v4", Feed: "Was_v4", Address: netip.MustParseAddr("198.51.100.1")})
+	if got.Alias != "pfB_DNSBLIP_v4" {
+		t.Errorf("expected the alias of DNSBLIP, actual %+v", got)
+	}
 }

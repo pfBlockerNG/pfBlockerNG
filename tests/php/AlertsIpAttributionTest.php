@@ -15,8 +15,6 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_ip_prefetch')]
 final class AlertsIpAttributionTest extends TestCase
 {
-	private string $dir;
-	private mixed $savedPfb;
 	private mixed $savedContinents;
 	/** @var list<list<array<string, string>>> the rows of each CheckListed call */
 	private array $asked = [];
@@ -26,12 +24,7 @@ final class AlertsIpAttributionTest extends TestCase
 
 	protected function setUp(): void
 	{
-		$this->dir = sys_get_temp_dir() . '/pfb_attribution_' . bin2hex(random_bytes(6));
-		$this->assertTrue(mkdir($this->dir));
-		$this->savedPfb = $GLOBALS['pfb'];
 		$this->savedContinents = $GLOBALS['continents'] ?? NULL;
-		$GLOBALS['pfb']['aliasdir'] = $this->dir;
-		$GLOBALS['pfb']['grep'] = '/usr/bin/grep';
 		$GLOBALS['continents'] = ['pfB_Europe' => 0];
 		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
 			$this->assertSame('CheckListed', $method);
@@ -46,9 +39,7 @@ final class AlertsIpAttributionTest extends TestCase
 		unset($GLOBALS['pfb_test_core_call']);
 		$memo = &pfb_ip_render_memo();
 		$memo = [];
-		$GLOBALS['pfb'] = $this->savedPfb;
 		$GLOBALS['continents'] = $this->savedContinents;
-		rmdir_recursive($this->dir);
 	}
 
 	/** A row in convert_ip_log()'s order: the timestamp at [99]. @param array<int, mixed> $over */
@@ -102,37 +93,28 @@ final class AlertsIpAttributionTest extends TestCase
 		$this->assertSame('This IP is not currently listed!', pfb_ip_render_attribution(self::row())['pfb_matchtitle']);
 	}
 
-	/** The alias table is named only when it is another than the logged one, and only for the exact entry. */
+	/** Core names the alias (issue #5132); the page shows it only when it is another than the logged one. */
 	public function testAnAddressAnotherFeedHoldsNow(): void
 	{
-		file_put_contents("{$this->dir}/pfB_Decoy_v4.txt", "192.0.2.0/255\n1192.0.2.0/25\n");
-		file_put_contents("{$this->dir}/pfB_New_v4.txt", "192.0.2.0/25\n");
-		file_put_contents("{$this->dir}/pfB_Deny_v4.txt", "203.0.113.7\n");
-		$this->answers = ['192.0.2.11' => ['listed' => FALSE, 'feed' => 'New_Feed_v4', 'entry' => '192.0.2.0/25'],
-			'203.0.113.7' => ['listed' => FALSE, 'feed' => 'Other_v4', 'entry' => '203.0.113.7'],
-			'203.0.113.8' => ['listed' => FALSE, 'feed' => 'Gone_v4', 'entry' => '203.0.113.8']];
+		$now = static fn (string $alias): array => ['listed' => FALSE, 'feed' => 'New_Feed_v4', 'entry' => '192.0.2.0/25', 'alias' => $alias];
+		$this->answers = ['192.0.2.11' => $now('pfB_New_v4'), '192.0.2.12' => $now('pfB_Deny_v4'), '192.0.2.13' => $now(''),
+			'192.0.2.14' => ['listed' => FALSE, 'feed' => 'Spyware', 'entry' => '192.0.2.14', 'alias' => 'pfB_New_v4']];
 
 		$this->assertSame(['/25', 'New_Feed_v4', '192.0.2.0/25', 'pfB_New_v4'], self::now(self::row()));
-		$this->assertSame(['/32', 'Other_v4', '203.0.113.7', ''], self::now(self::row([7 => '203.0.113.7'])), 'the same table');
-		$this->assertSame(['/32', 'Gone_v4', '203.0.113.8', ''], self::now(self::row([7 => '203.0.113.8'])), 'no table holds it yet');
+		$this->assertSame(['/25', 'New_Feed_v4', '192.0.2.0/25', ''], self::now(self::row([7 => '192.0.2.12'])), 'the same alias');
+		$this->assertSame(['/25', 'New_Feed_v4', '192.0.2.0/25', ''], self::now(self::row([7 => '192.0.2.13'])), 'no alias');
+		$this->assertSame(['/32', 'Spyware', '192.0.2.14', 'pfB_New_v4'], self::now(self::row([7 => '192.0.2.14', 15 => 'ET_v4:Bot'])), 'an ET IQRisk category');
 	}
 
-	/** With one alias table only, grep would leave its name out of what it prints. */
-	public function testTheOnlyAliasTableIsNamed(): void
+	/** The icons of a row follow the alias shown: a continent's table takes neither Suppression nor an unlock. */
+	public function testAMovedRowIsAGeoipOneWhenItsAliasNowIsAContinent(): void
 	{
-		file_put_contents("{$this->dir}/pfB_New_v4.txt", "192.0.2.0/25\n");
-		$this->answers['192.0.2.11'] = ['listed' => FALSE, 'feed' => 'New_Feed_v4', 'entry' => '192.0.2.0/25'];
-		$this->assertSame('pfB_New_v4', self::now(self::row())[3]);
-	}
-
-	/** Several alias tables can hold one entry, as an aggregate and a group do: the last by name is shown, in whatever order a folder has them. */
-	public function testOfTheAliasTablesWithTheEntryTheLastByNameIsShown(): void
-	{
-		foreach (['A', 'M', 'K', 'Z', 'Q', 'B', 'Y', 'C'] as $name) {	// neither the first nor the last made
-			file_put_contents("{$this->dir}/pfB_{$name}_v4.txt", "192.0.2.0/25\n");
+		$now = static fn (string $alias): array => ['listed' => FALSE, 'feed' => 'New_Feed_v4', 'entry' => '192.0.2.0/25', 'alias' => $alias];
+		foreach ([['pfB_Deny_v4', 'pfB_Europe_v4', TRUE], ['pfB_Europe_v4', 'pfB_New_v4', FALSE], ['pfB_Europe_v4', '', TRUE],
+			['pfB_Deny_v4', 'pfB_New_v4', FALSE]] as $i => [$logged, $alias, $geoip]) {
+			$this->answers["192.0.2.{$i}"] = $now($alias);
+			$this->assertSame($geoip, pfb_ip_render_attribution(self::row([7 => "192.0.2.{$i}", 13 => $logged]))['pfb_geoip'], "{$logged}, now {$alias}");
 		}
-		$this->answers['192.0.2.11'] = ['listed' => FALSE, 'feed' => 'New_Feed_v4', 'entry' => '192.0.2.0/25'];
-		$this->assertSame('pfB_Z_v4', self::now(self::row())[3]);
 	}
 
 	public function testThePagesRowsAreAskedAboutInOneCall(): void

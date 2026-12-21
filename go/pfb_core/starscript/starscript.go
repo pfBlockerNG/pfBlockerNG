@@ -23,7 +23,6 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 )
 
 // Arg is the argument that makes pfb-core run Main; Arg HookArg PATH runs the update hook PATH instead of a Request.
@@ -54,7 +53,7 @@ type Resolver func(name string, dirs []string) (string, bool)
 
 // Main is pfb-core Arg: a Request on stdin, or args HookArg PATH for the hook PATH's hook(ctx), with load() resolved in its
 // folder; the return value as JSON on stdout or in Output, print() and the error on stderr. No file,
-// network or process access: json, cidr_aggregate() (ipset.CIDRAggregate) and load(); a hook also gets hookBuiltins. Every
+// network or process access: json and load(); a hook also gets hookBuiltins. Every
 // script runs under the child's memory ceiling (childMemoryLimit), reads at most maxInput of input,
 // and decodes JSON only up to maxJSONDepth, maxJSONContainers and maxJSONItems. 0 once answered, 1 otherwise.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, resolve Resolver) int {
@@ -158,8 +157,7 @@ func jsonRefusal(text string) error {
 
 // predeclared is what every script sees besides Starlark's universe.
 var predeclared = starlark.StringDict{
-	"json":           jsonModule,
-	"cidr_aggregate": starlark.NewBuiltin("cidr_aggregate", cidrAggregate),
+	"json": jsonModule,
 }
 
 // call runs req and returns the function's value, JSON-encoded, or "" once it is written to req.Output.
@@ -286,30 +284,6 @@ func writeRows(path, call string, v starlark.Value) error {
 		out.WriteByte('\n')
 	}
 	return os.WriteFile(path, []byte(out.String()), 0o644)
-}
-
-// cidrAggregate is cidr_aggregate(rows): rows aggregated as iprange aggregates IPv4 (ipset.CIDRAggregate).
-func cidrAggregate(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-	var in starlark.Iterable
-	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 1, &in); err != nil {
-		return nil, err
-	}
-	var rows []string
-	it := in.Iterate()
-	defer it.Done()
-	var x starlark.Value
-	for it.Next(&x) {
-		s, ok := starlark.AsString(x)
-		if !ok {
-			return nil, fmt.Errorf("%s: got %s, want a string", b.Name(), x.Type())
-		}
-		rows = append(rows, s)
-	}
-	var out []starlark.Value
-	for _, row := range ipset.CIDRAggregate(strings.Join(rows, "\n")) {
-		out = append(out, starlark.String(row))
-	}
-	return starlark.NewList(out), nil
 }
 
 // maxInput is the most input a script reads: 128 MiB, which is 1.6 times the largest feed the package's catalogue lists once

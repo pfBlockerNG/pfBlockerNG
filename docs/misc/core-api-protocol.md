@@ -241,7 +241,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `ClearLog` | `requestId`, `type`, `folder`, `name` | `{"cleared": true}`: the file emptied (a log Core keeps open) or removed; `invalid_argument` for a type that is never cleared |
 | `SearchASN` | `term` | `{"asns": [...]}`: the first 20 lines of the ASN table (`--asn-table`) that hold `term`, ignoring case; `[]` without a table. Read-only (issue #4453) |
 | `GetGeoISOs` | none | `{"isos"}`: the GeoIP country folder's ISO list (`.geoip_isos`), as one comma-separated string; `""` before a conversion published one. Read-only (issue #4453) |
-| `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry"}]}`, in the order asked: `listed` when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does, the feeds of the group of `list` first, as [the event log](#the-event-log) looks for it. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. Read-only; `unavailable` in a Core without the event log (issue #4725) |
+| `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry", "alias"}]}`, in the order asked: `listed` when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does, the feeds of the group of `list` first, as [the event log](#the-event-log) looks for it. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. `alias` is the alias the last Update of scope `ip` or `both` (for DNSBLIP's list, also `dnsbl`) published that list in: its group's; for a country's, the continent that holds the entry; for a category, that of a feed the row names. Of two, it is `list` itself. It is `""` for a listed row, for no feed, and for a list published in no alias. It follows the published lists, so until the host has applied them the firewall may still hold the address in another table. Read-only; `unavailable` in a Core without the event log (issue #4725) |
 | `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database as one text (`ASN:  AS64500 \| domain:  example.com \| name:  Example Inc. \|`); `""` for what they do not hold, and for a database that is not there. Read-only; only in a Core with `--db-dir` (issue #4724) |
 | `ListListScripts` | none | `{"scripts": [{"name", "builtin"}]}`: the list scripts Core keeps, the built-ins in its share (`builtin` true) first, then the admin's, each sorted by name; an admin script a built-in shadows is not listed. Read-only (issue #4454) |
 | `ReadListScript` | `name` | `{"name", "builtin", "content"}`: the script a feed's bare `name` finds; `not_found` for none. Read-only |
@@ -931,7 +931,7 @@ the write validation and the merge, and Core's schema (`go/pfb_core/settings/pol
 | Field | Type, default | config.xml (PHP reader) |
 |---|---|---|
 | `dedup` | bool, `false` | ip `enable_dup` is `on`, any case (`$pfb['dup']`) |
-| `aggregate` | bool, `false` | ip `enable_agg` (`$pfb['agg']`) |
+| `aggregate` | bool, `false` | ip `enable_agg` (`$pfb['agg']`): each published table is merged into the fewest networks that hold the same addresses ([no two overlap](#resources), issue #5132) |
 | `killStates` | bool, `false` | none: pfSense's adapter has no such field |
 | `max` | bool, `false` | Reputation `enable_rep` (`$pfb['rep']`) |
 | `maxLimit` | int 0 to 50 (0: none), `0` | Reputation `p24_max_var`: plain decimal digits 1 to 50 as typed, else 0 |
@@ -966,8 +966,9 @@ the write validation and the merge, and Core's schema (`go/pfb_core/settings/pol
   (blank, comment, invalid) is kept, a line whose entry went is dropped and each new entry is appended as a line; a reorder alone
   writes nothing. Kept lines are written back as the text-area sanitizer leaves them (control characters stripped, line ends
   normalized), as every page save stores them.
-- **Uber aggregates.** `aggregates` is the Outpost's answer: a write never stores it, and the next read answers config.xml
-  again (issue #4038). A token today's reader ignores (lower case, unknown, padded with a space) selects nothing. Parity
+- **Uber aggregates.** Core publishes each as the fewest networks that hold the addresses of its lists, with `aggregate` on or
+  off (issue #5130). `aggregates` is the Outpost's answer: a write never stores it, and the next
+  read answers config.xml again (issue #4038). A token today's reader ignores (lower case, unknown, padded with a space) selects nothing. Parity
   fixture: `tests/core/fixtures/settings_aggregate_types_parity.json`, frozen by `CoreSettingsAggregateTypesParityTest`;
   `go/pfb_core/settings/aggregate_types_parity_test.go` runs Core against it.
 - **Core refuses what it reads.** A limit outside 0 to 50, an action outside its tokens, a country code or ET category outside
@@ -1887,10 +1888,10 @@ docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corp
   The lists of the group whose rule matched are looked in first (issue #5133): the last that holds the address itself, else the first
   with a network around it, of which the widest is named. Only when none of them holds it are all lists of the rule's action, and the native ones,
   looked in, in the same order: by name, the lists that Core generates after the others. `ip_lists.groups` there says which lists each
-  group's alias was published from, as JSON:
+  alias was published from, as JSON:
   `{"pfB_A_v4": ["deny/A1_v4", "deny/A_custom_v4"]}`. Each Update of scope `ip` or `both` writes it with the lists and the digest covers it, so a
-  feed that moved to another group counts from the next Update on. A continent, DNSBLIP and a combined list have no entry there, so all lists are
-  looked in for them; a continent's networks are still named by the country.
+  feed that moved to another group counts from the next Update on. A combined list has no entry there, so all lists are looked in for it,
+  and so they are for a continent, whose networks are still named by the country.
 - **The country and the AS** come from the databases in `--geoip-dir`, which stay open and are opened again when their file changes. The answers
   for at most 4096 recent addresses are kept for each database, until it changes; the AS's also until events are taken while its lookup is off.
 - **Changes** of the lists' digest, the databases and the settings above are looked for once for the events that wait together when the writer
@@ -2503,7 +2504,10 @@ bare address for a host, `address/length` without host bits for a prefix, the le
 published as `/24`, as pfctl reads it). A row that is no address or prefix of the family (a range, a netmask, a host name,
 a zone) is left out with an issue, and so is one the address guard of #1922 refuses, judged on the masked network: an
 IPv4 network whose first octet is 0, the IPv6 network `::`, and so any prefix length of 0 (issue #4038, sub-slice 9b;
-`go/pfb_core/update/apply/member.go`). A **generation** is a number the Core Updater advances when a body or its `metadata` changes. `metadata` is an object the
+`go/pfb_core/update/apply/member.go`). The body of an `ip-aggregate`, and that of an `ip-set` while `aggregate` of
+[`policy/ip`](#projection-policyip) is on, holds the fewest networks for its addresses, also those an unlock or a suppression
+leaves (issues #5130, #5132): no two members overlap or are the halves of one network. With it off, members of an `ip-set` may
+overlap. A **generation** is a number the Core Updater advances when a body or its `metadata` changes. `metadata` is an object the
 Core Updater publishes with the body (for an IP set, its action and direction). A change of metadata alone is a new generation,
 answered as a `delta` whose `addEntries` and `removeEntries` are `0`.
 

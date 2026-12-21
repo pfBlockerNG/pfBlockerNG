@@ -2,8 +2,7 @@
 
 pfBlockerNG can build, per SELECTED action type x family, a Native ``urltable`` alias
 ``pfB_<Type>_Aggregated_<family>`` (Type in {Deny,Permit,Match,Native}, family in
-{v4,v6}) = the deduped union of that type's effective dir (v4 CIDR-collapsed when CIDR
-Aggregation is off). The multi-select
+{v4,v6}) = the deduped, CIDR-collapsed union of that type's effective dir. The multi-select
 ``pfb_agg_types`` (IP settings, opt-in, default ``""`` = none) gates it. Core's Updater
 builds each selected union (``ipset.Union``) and publishes it as
 ``ip-aggregate/<class>/<family>``; the apply registers the Native alias (NEVER
