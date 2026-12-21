@@ -3,10 +3,8 @@ package main
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"log/slog"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -40,7 +38,6 @@ type crowdSecHost struct {
 	ctx      context.Context // Core's run
 
 	captchaKeyFile string // the node's captcha cookie signing key, in Core's database folder (#4767)
-	decisionsFile  string // the SPOA decisions kept across restarts of Core, in the same folder (#4391)
 	retry          time.Duration
 
 	kick        chan struct{}
@@ -71,7 +68,7 @@ func (h *crowdSecHost) wanted() *crowdsec.Config {
 	if !on || !enabled || str("apiKey") == "" {
 		return nil
 	}
-	cfg := &crowdsec.Config{APIURL: str("lapiUrl"), APIKey: str("apiKey"), LogLevel: str("logLevel"), DecisionsFile: h.decisionsFile}
+	cfg := &crowdsec.Config{APIURL: str("lapiUrl"), APIKey: str("apiKey"), LogLevel: str("logLevel")}
 	if spoaOn, _ := values["spoa"].(bool); spoaOn {
 		cfg.SPOA = true
 		if cfg.AppSecURL = str("appsecUrl"); cfg.AppSecURL != "" {
@@ -180,11 +177,6 @@ func (h *crowdSecHost) apply() bool {
 func (h *crowdSecHost) off() bool {
 	h.last = nil // the next bouncer's SPOA starts empty, as its tables do
 	h.set(nil, nil)
-	if filepath.IsAbs(h.decisionsFile) { // relative: Core has no database folder and saves none (crowdsec.Config.DecisionsFile)
-		if err := os.Remove(h.decisionsFile); err != nil && !errors.Is(err, fs.ErrNotExist) { // as stale as the tables once emptied
-			h.logf("CrowdSec: the bouncer is off, and its saved SPOA decisions could not be removed: %v", err)
-		}
-	}
 	if h.flushed {
 		return true
 	}
@@ -264,7 +256,7 @@ func newCrowdSecHost(ctx context.Context, st *settings.Store, dbDir string, open
 	var level slog.LevelVar
 	port := openLog(&level)
 	h := &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: crowdSecRetry, kick: make(chan struct{}, 1), stopped: make(chan struct{}),
-		captchaKeyFile: filepath.Join(dbDir, "crowdsec_captcha.key"), decisionsFile: filepath.Join(dbDir, "crowdsec_decisions.json"),
+		captchaKeyFile: filepath.Join(dbDir, "crowdsec_captcha.key"),
 		start: func(cfg crowdsec.Config, prev bouncer) (bouncer, error) {
 			p, _ := prev.(*crowdsec.Bouncer)
 			return crowdsec.Start(cfg, port, &level, p)

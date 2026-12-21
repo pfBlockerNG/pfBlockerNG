@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -33,7 +32,6 @@ type Config struct {
 	CaptchaSiteKey      string
 	CaptchaSecret       string
 	CaptchaKeyFile      string // the node's cookie signing key, made once
-	DecisionsFile       string // the SPOA decisions kept across restarts of Core; "" (or a relative path) keeps none
 
 	appSecTimeout time.Duration
 	level         slog.Level
@@ -45,9 +43,6 @@ func (c *Config) validate() error {
 	}
 	if c.AppSecFailureAction == "" {
 		c.AppSecFailureAction = "passthrough"
-	}
-	if !filepath.IsAbs(c.DecisionsFile) { // Core without a database folder: none, never one in its working folder
-		c.DecisionsFile = ""
 	}
 	if !httpURL(c.APIURL) {
 		return errors.New("api_url must be an http:// or https:// URL with a host, and no credentials, query or fragment")
