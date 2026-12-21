@@ -4215,6 +4215,8 @@ _RCODE_NAMES: dict[int, str] = {
 }
 # Values get_details_reply() writes to the Resolved column itself, besides the RCODE names (_RCODE_NAMES) and addresses.
 _REPLY_COLUMN_VALUES = frozenset(("DNSSEC", "SOA", "NSEC3", "noAAAA"))
+# Both case-folded: the Alerts and Reports filters match the column whatever the case.
+_REPLY_STATUS_FOLDED = frozenset(v.casefold() for v in (*_REPLY_COLUMN_VALUES, *_RCODE_NAMES.values()))
 
 
 def _mark_record_text(text: str) -> str:
@@ -4225,7 +4227,7 @@ def _mark_record_text(text: str) -> str:
     The whole text is tested for an address too, as the GeoIP lookup reads it: a scope id may hold "|" or a blank.
     """
     head = text.split("|", 1)[0].strip()
-    if not head or head in _REPLY_COLUMN_VALUES or head in _RCODE_NAMES.values():
+    if not head or head.casefold() in _REPLY_STATUS_FOLDED:
         return "|" + text
     for candidate in (head, text):
         try:
