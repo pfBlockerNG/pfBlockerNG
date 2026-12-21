@@ -226,13 +226,14 @@ SH;
 	 * Scenario: the feed-host guard is off, so the host name reaches rsync as written.
 	 *
 	 * Given General setting 'pfb_feed_internal_filter' off
-	 * When an RSync feed named by a host name is fetched in a group with an
-	 *   interface that has both families, and again with one that has IPv6 only
-	 * Then rsync connects from the interface's IPv4 address in the first case
-	 *   (rsync then uses the host's IPv4 addresses) and from its IPv6 address in
-	 *   the second.
+	 * When an RSync feed named by a host name with an IPv4 address is fetched in
+	 *   a group with an interface that has both families, and again with one that
+	 *   has IPv6 only
+	 * Then rsync connects from the interface's IPv4 address in the first case;
+	 *   in the second no rsync runs (an IPv6 source address would make rsync skip
+	 *   every IPv4 address of the host) and the fetch fails with a log line.
 	 */
-	public function test_with_the_feed_host_guard_off_a_host_name_uses_the_ipv4_address_else_the_ipv6_one(): void
+	public function test_with_the_feed_host_guard_off_a_host_name_with_an_ipv4_address_needs_the_interface_ipv4_address(): void
 	{
 		config_set_path('installedpackages/pfblockerng/config/0/pfb_feed_internal_filter', 'off');
 		$url = 'rsync://v4.feeds.example/feeds/list.txt';
@@ -243,9 +244,66 @@ SH;
 
 		unlink("{$this->workdir}/double.args");
 		$GLOBALS['pfb_test_find_interface_ip'] = [];
+		$this->assertFalse($this->fetch($url, self::IFACE)->success, 'log: ' . $this->logText());
+		$this->assertFileDoesNotExist("{$this->workdir}/double.args", 'no rsync may run from the wrong family');
+		$this->assertStringContainsString(self::IFACE . ' has no IPv4 address', $this->logText());
+	}
+
+	/**
+	 * Scenario: a host::module feed whose host has only IPv6 addresses.
+	 *
+	 * Given a group whose cURL Interface has an IPv4 and an IPv6 address
+	 * When an RSync feed in host::module form whose host resolves only to an
+	 *   IPv6 address is fetched
+	 * Then the pinned address is bracketed, so rsync reads it as host and module,
+	 *   and rsync connects from the interface's IPv6 address.
+	 */
+	public function test_a_host_module_feed_pinned_to_ipv6_is_bracketed_and_reached_from_the_interface_ipv6_address(): void
+	{
+		$this->fetch('v6.feeds.example::feeds/list.txt', self::IFACE);
+
+		$this->assertSame(['--timeout=5', '--address=' . self::IFACE_V6, '[' . self::FEED_V6 . ']::feeds/list.txt'],
+			$this->rsyncArgs(), 'an IPv6 host in host::module form must be bracketed');
+	}
+
+	/**
+	 * Scenario: the feed-host guard is off and the host name has only IPv6 addresses.
+	 *
+	 * Given General setting 'pfb_feed_internal_filter' off, and a group whose
+	 *   cURL Interface has an IPv4 and an IPv6 address
+	 * When an RSync feed named by a host name with only an AAAA record is fetched
+	 * Then rsync connects from the interface's IPv6 address, the family of the
+	 *   name's first address, as with the guard on.
+	 */
+	public function test_with_the_feed_host_guard_off_a_host_name_takes_the_family_of_its_first_address(): void
+	{
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_feed_internal_filter', 'off');
+		$url = 'rsync://v6.feeds.example/feeds/list.txt';
+
 		$this->fetch($url, self::IFACE);
 		$this->assertSame(['--timeout=5', '--address=' . self::IFACE_V6, $url], $this->rsyncArgs(),
-			'an interface with IPv6 only must lend its IPv6 address');
+			'a name with only IPv6 addresses must be reached from the interface\'s IPv6 address');
+	}
+
+	/**
+	 * Scenario: the interface has no address, or only the unspecified one, of an IPv4 feed host's family.
+	 *
+	 * Given a group whose cURL Interface has no IPv4 address, and then one that
+	 *   reports 0.0.0.0
+	 * When an RSync feed whose host resolves to an IPv4 address is fetched
+	 * Then no rsync runs and the fetch fails both times.
+	 */
+	public function test_an_interface_without_a_usable_ipv4_address_fails_an_ipv4_feed(): void
+	{
+		foreach (['no address' => null, 'unspecified address' => '0.0.0.0'] as $case => $v4) {
+			$GLOBALS['pfb_test_find_interface_ip'] = [self::IFACE => $v4];
+
+			$result = $this->fetch('rsync://v4.feeds.example/feeds/list.txt', self::IFACE);
+
+			$this->assertFalse($result->success, "{$case}: the feed must not be fetched by another route; log: " . $this->logText());
+			$this->assertFileDoesNotExist("{$this->workdir}/double.args", "{$case}: no rsync may run");
+			$this->assertStringContainsString(self::IFACE . ' has no IPv4 address', $this->logText(), $case);
+		}
 	}
 
 	/**

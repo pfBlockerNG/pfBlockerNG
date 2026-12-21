@@ -28,6 +28,9 @@ final class RsyncPinUrlTest extends TestCase
 			'url form user@'         => ['rsync://user@rsync.example/feed', '203.0.113.5', 'rsync://user@203.0.113.5/feed'],
 			// IPv6 vetted IP is bracketed in the URL form.
 			'url form ipv6'          => ['rsync://rsync.example/feed', '2001:db8::1', 'rsync://[2001:db8::1]/feed'],
+			// ... and in the host::module form, which rsync otherwise cannot split into host and module.
+			'module form ipv6'       => ['rsync.example::feed/list.txt', '2001:db8::1', '[2001:db8::1]::feed/list.txt'],
+			'module form ipv6 user@' => ['user@rsync.example::feed', '2001:db8::1', 'user@[2001:db8::1]::feed'],
 		];
 	}
 
