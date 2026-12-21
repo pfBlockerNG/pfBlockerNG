@@ -330,6 +330,32 @@ final class SyncPassInventoryResetTest extends TestCase
 	}
 
 	/**
+	 * Given an IPv4 Deny group with a feed and a Custom List, a Deny group whose feed Header ends in _custom,
+	 *       and a Permit group with a Custom List
+	 * When  the same process runs two passes
+	 * Then  the file the pMAX and dMAX passes read names the Deny Custom List once, and neither the feed nor
+	 *       the Permit Custom List.
+	 */
+	public function testEachPassNamesTheDenyCustomListsForTheReputationPasses(): void
+	{
+		$this->configureGroup('v4', 'Alias_Deny', 'GroupA', 'FeedA', "{$this->root}/deny", '203.0.113.1');
+		$this->configureGroup('v4', 'Alias_Deny', 'GroupB', 'list_custom', "{$this->root}/deny", '198.51.100.1');
+		$this->configureGroup('v4', 'Alias_Permit', 'GroupP', 'FeedP', "{$this->root}/permit", '192.0.2.1');
+		$section = 'installedpackages/pfblockernglistsv4/config';
+		$groups  = config_get_path($section);
+		$groups[0]['custom'] = base64_encode("192.0.2.9\n");
+		$groups[2]['custom'] = base64_encode("192.0.2.10\n");
+		config_set_path($section, $groups);
+		$file = "{$this->root}/pfb_recompute_custom.lists";
+
+		sync_package_pfblockerng();
+		$this->assertSame("GroupA_custom_v4\n", (string) @file_get_contents($file), 'pass 1 names the Deny Custom List only');
+
+		sync_package_pfblockerng();
+		$this->assertSame("GroupA_custom_v4\n", (string) @file_get_contents($file), 'pass 2 names the Deny Custom List once');
+	}
+
+	/**
 	 * Pin: the first pass of a process inventories as it always has.
 	 * Given Deny feeds, a Native list and a stale Native file
 	 * When  one pass runs

@@ -152,6 +152,9 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# now applied at query time).
 	masterfile=/var/db/pfblockerng/masterfile
 	mastercat=/var/db/pfblockerng/mastercat
+	# The Deny Custom Lists, one name per line (written by each update): pMAX/dMAX keep their
+	# rows out of a /24 that feeds also hold, as Suppression may carve it.
+	pfbcustomlists=/var/db/pfblockerng/pfb_recompute_custom.lists
 	# issue #1084: pristine post-preprocessing feed snapshots (recompute memberlist inputs).
 	pfbsnap=/var/db/pfblockerng/snapshot/
 	geoiplog=/var/log/pfblockerng/geoip.log
@@ -985,7 +988,8 @@ pfb_cidr_dedup() {
 #     awk drops block-mode offenders' member rows and emits ONE collapsed
 #     "x.y.z.0/24" row owned by the HIGHEST-PRIORITY alias among that
 #     window's members (a documented delta from today's incidental glob-
-#     order attribution); match-mode offenders pass their rows through and
+#     order attribution) -- any feed before a Custom List (${pfbcustomlists}),
+#     whose rows then stay in it; match-mode offenders pass their rows through and
 #     additionally emit pfB_Match_Rep_<alias>.txt (ccblack=match) / the single
 #     pfB_Match_Exempt_v4.txt file (ccwhite=match, cc-list hits only -- mirrors today's
 #     asymmetric gate). Survivors/collapsed rows are reinjected into their
@@ -1425,18 +1429,21 @@ pfb_recompute_rep_subset() {
 	fi
 
 	# Window pass over the diverted subset: block-mode offenders collapse to
-	# one /24 owned by the highest-priority member alias; match modes emit
+	# one /24 owned by the highest-priority member alias (a feed first); match modes emit
 	# their files and pass the rows through.
 	rec_new_stream="${rec_scratch}/new_stream"
 	true > "${rec_new_stream}"
 	awk -v actionfile="${rec_actionmap}" -v priofile="${rec_priority}" \
 			-v newstream="${rec_new_stream}" -v matchgendir="${pfbmatchgen}" \
-			-v mexcidr="${rec_matchexemptcidr}" -v mexmem="${rec_matchexemptmembers}" '
+			-v mexcidr="${rec_matchexemptcidr}" -v mexmem="${rec_matchexemptmembers}" \
+			-v customfile="${pfbcustomlists}" '
 			BEGIN {
 				while ((getline line < actionfile) > 0) {
 					split(line, f, " "); act[f[1]] = f[2]
 				}
 				close(actionfile)
+				while ((getline line < customfile) > 0) own[line] = 1
+				close(customfile)
 				while ((getline line < priofile) > 0) {
 					split(line, f, " "); prio[f[1]] = f[2]
 				}
@@ -1444,15 +1451,29 @@ pfb_recompute_rep_subset() {
 				curpfx = ""
 				wincount = 0
 			}
-			function flush(   a, best, bestprio, i, curact, mfile) {
+			# Suppression never carves a Custom List: a window holding a feed row gives the /24
+			# to a feed and keeps the Custom List rows.
+			function custom(a) { return a in own }
+			function owner(feeds,   a, best, bestprio) {
+				best = ""; bestprio = 2000000000
+				for (a in winaliases) {
+					if (feeds && custom(a)) continue
+					if ((a in prio) && prio[a] + 0 < bestprio) { bestprio = prio[a] + 0; best = a }
+				}
+				if (best == "") { for (a in winaliases) { if (!(feeds && custom(a))) { best = a; break } } }
+				return best
+			}
+			function flush(   a, best, i, curact, mfile) {
 				if (curpfx == "") return
 				curact = act[curpfx]
 				if (curact == "block") {
-					best = ""; bestprio = 2000000000
-					for (a in winaliases) {
-						if ((a in prio) && prio[a] + 0 < bestprio) { bestprio = prio[a] + 0; best = a }
+					best = owner(1)
+					if (best == "") best = owner(0)
+					if (!custom(best)) {
+						for (i = 1; i <= wincount; i++) {
+							if (custom(winalias[i])) print winrows[i] >> newstream
+						}
 					}
-					if (best == "") { for (a in winaliases) { best = a; break } }
 					print curpfx ".0/24 " best >> newstream
 				} else {
 					for (i = 1; i <= wincount; i++) print winrows[i] >> newstream
@@ -2141,6 +2162,15 @@ EOF
 }
 
 
+# The deny files on stdin that are not Deny Custom Lists (${pfbcustomlists}).
+pfb_pmax_feed_files() {
+	awk -v customfile="${pfbcustomlists}" '
+		BEGIN { while ((getline line < customfile) > 0) own[line] = 1 }
+		{ h = $0; sub(/.*\//, "", h); sub(/\..*/, "", h) }
+		!(h in own)'
+}
+
+
 # Reputation function 'pMax'. (No Country code exclusions)
 reputation_pmax(){
 	echo; echo; echo '===[ Reputation - pMax ]======================================'
@@ -2170,6 +2200,12 @@ reputation_pmax(){
 		# Find repeat offenders in each individual blocklist outfile
 		echo '  Processing [ Block ] IPs'
 		count=0
+		# Create the list of added ranges up front, so the reads below always find it.
+		if ! true > "${addfile}"; then
+			log="reputation_pmax: cannot create [ ${addfile} ]; aborting, keeping existing lists."
+			echo "${log}" | tee -a "${errorlog}"
+			return
+		fi
 
 		# Iterate the octet prefixes via a here-doc (no IFS re-splitting) so the
 		# loop body stays in THIS shell -- it accumulates ${count} and appends to
@@ -2200,6 +2236,10 @@ reputation_pmax(){
 				echo "${log}" | tee -a "${errorlog}"
 				return
 			fi
+			# Suppression never carves a Custom List: while a feed holds rows of this /24,
+			# the /24 goes to the feed and the Custom List rows stay where they are.
+			pmaxfeeds="$(printf '%s\n' "${list}" | pfb_pmax_feed_files)"
+			[ -n "${pmaxfeeds}" ] && list="${pmaxfeeds}"
 
 			# Iterate the matched blocklist files via a here-doc (no IFS re-split)
 			# so the inner body's ${runonce}/file accumulation stays in THIS shell.
