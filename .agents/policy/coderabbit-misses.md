@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `960b3517e`  smoke: make the harness work on pfSense 26.10  (#5321) — quota notice twice; Codex and Leveret triaged
 - `4a15c4d8a`  crowdsec: stop refilling the tables on a filter reload  (#5341) — not requested (owner); Codex and Leveret triaged
 - `931e29189`  outpost: raise pf's table entries limit with the lists, up to 40 % of the memory  (#5311) — an earlier head was reviewed; round 3 and Leveret triaged
 - `dc54914da`  list scripts: drop the shipped AWS shell scripts at install, without Core  (#5308) — not requested (owner); Codex and Leveret triaged
