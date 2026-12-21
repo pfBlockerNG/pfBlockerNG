@@ -110,7 +110,11 @@ func TestDoHAnswerCarriesItsLength(t *testing.T) {
 				t.Fatalf("status %d, Content-Length %d, Transfer-Encoding %q for an answer of %d bytes; want 200, %d, none",
 					resp.StatusCode, resp.ContentLength, resp.TransferEncoding, len(body), len(body))
 			}
-			if want := map[bool]int{false: 1, true: 2}[h2]; resp.ProtoMajor != want || len(body) <= 6000 {
+			want := 1
+			if h2 {
+				want = 2
+			}
+			if resp.ProtoMajor != want || len(body) <= 6000 {
 				t.Fatalf("an answer of %d bytes over HTTP/%d, want the padded answer over HTTP/%d", len(body), resp.ProtoMajor, want)
 			}
 		})

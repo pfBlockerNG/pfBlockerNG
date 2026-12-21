@@ -202,10 +202,11 @@ per waiting DoH query and 17 KB per DoQ one) the waiting ones hold about 0.35 GB
 
 A DoH or DoQ query gives its slot back once its answer is ready, before the reply is written, so a reply waiting for a
 client that reads it slowly holds no slot. This is deliberate: a client that does not read its replies does not keep
-other clients' queries waiting. The memory such replies hold is bounded only by the connection and stream caps (8,192
-streams, each reply at most 64 KiB, so up to about 0.5 GB more) and by how long each write may wait (see "DoH details";
-DoQ's write deadline is the 30 s idle timeout), so slow readers can take the gateway over the figures above for that
-long. The 4.0 gateway takes the other side of this trade: there a reply keeps its slot until it is written.
+other clients' queries waiting. Such replies are bounded by the stream caps instead: 8,192 streams, each reply at most
+64 KiB, about 0.5 GB, held by streams that would otherwise hold waiting queries. Replies are larger than ordinary
+queries, so slow readers can take the gateway over the ordinary figures above for as long as their writes wait: at most
+the DoH write timeout (see "DoH details"), or DoQ's write deadline, the 30 s idle timeout. The 4.0 gateway takes the
+other side of this trade: there a reply keeps its slot until it is written.
 
 HTTP/2 recommends a stream limit of at least 100 (RFC 9113 6.5.2, "so as to not unnecessarily limit parallelism"). DoH
 takes 32 instead, as DoT and DoQ do, so that the three transports hold the same and the memory bound above holds; a
@@ -368,7 +369,7 @@ same directory.
 `/dns-query` only (else 404). GET: `dns` is base64url, padding tolerated, the standard alphabet is a 400. POST:
 `Content-Type: application/dns-message` (else 415). 405 for other methods, 431 for more than 16 KiB of request headers (a GET's URL included), 413 above 65535 bytes (a POST from its
 Content-Length, before the body is read), 400 for a query that cannot be decoded or is shorter than a DNS header or is
-a response. Answers are 200 `application/dns-message` with `Cache-Control: max-age=0`. RFC 8484 5.1 does not require
+a response. Answers are 200 `application/dns-message` with `Content-Length` and `Cache-Control: max-age=0`. RFC 8484 5.1 does not require
 it: it says that a server that "customizes a response based on the client's identity" "would not want to allow global
 reuse of that response" and names a `max-age` of 0 as one way; the DNSBL answer does depend on the client.
 ACL deny, and a decider DROP, abort the request (the client sees a reset). A reply with TC set by Unbound's UDP
@@ -377,12 +378,14 @@ slot (see "Waiting for a slot"); one still waiting at its whole-query limit gets
 4.2.1 has 2xx for any valid DNS response, SERVFAIL included, and has a client treat other statuses like any HTTP client
 (retry later, or ask another server); an overloaded gateway is that second case, so it is not a SERVFAIL body.
 
-Every answer carries `Content-Length`; without it, an answer larger than the server's 4 KiB response buffer goes out
-chunked over HTTP/1.1 and without a length over HTTP/2. Over HTTP/1.1 the write timeout (`2*timeout+grace+30 s`)
-bounds the connection; over HTTP/2 it runs per stream, and a stream reset waits behind a connection write already in
-progress. So an HTTP/2 connection to which nothing can be written for the 30 s idle timeout (`WriteByteTimeout`) is
-closed with all its streams, as TCP and DoT give up on a client that stops reading; its TLS close then waits at most
-5 s. A client that keeps reading, however slowly, keeps its connection.
+Without `Content-Length`, an answer larger than the server's 4 KiB response buffer would go out chunked over HTTP/1.1
+and without a length over HTTP/2. Over HTTP/1.1 the write timeout (`2*timeout+grace+30 s`) bounds the connection.
+Over HTTP/2 it runs per stream: a stream whose client withholds its flow-control window, while still reading the
+connection, is reset at that timeout, and the connection stays open. A stream reset waits behind a connection write
+already in progress, so an HTTP/2 connection to which nothing can be written for the 30 s idle timeout
+(`WriteByteTimeout`) is closed with all its streams, as TCP and DoT give up on a client that stops reading; its TLS
+close then waits at most 5 s. A client that reads, but so slowly that one write to its connection takes longer than
+30 s, is closed too: Go's TLS layer makes a write timeout permanent.
 
 ## Front ends: what HAProxy can do (verified against the HAProxy 3.4.7 manual, 2026-10-17)
 

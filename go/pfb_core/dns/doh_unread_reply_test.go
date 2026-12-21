@@ -179,7 +179,7 @@ func TestADoHReplyTheClientHasNotReadYetHoldsNoSlot(t *testing.T) {
 	// And the client still gets the whole reply once it reads it.
 	h.windowUpdate(stream, h2MaxWindow-window)
 	want := append(echoAnswer(decidedQuery{wire: query}), make([]byte, padding)...)
-	rest, end := h.readData(stream, len(want)+1)
+	rest, end := h.readData(stream, len(want)+1) // one byte past the reply: read on to its end
 	if got := append(head, rest...); !end || !bytes.Equal(got, want) {
 		t.Fatalf("the reply carried %d bytes (ended: %v), want the decider's answer of %d and its end", len(got), end, len(want))
 	}
