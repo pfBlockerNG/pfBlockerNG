@@ -203,13 +203,14 @@ func (g *gateway) admitDoQ(ctx context.Context, info *quic.ClientInfo) (context.
 
 // doqShare is where one admitted DoQ connection is counted in g.doqAddrs. The client's address can change while the
 // connection is open (a new lease, a NAT rebinding), and RemoteAddr follows it; quic-go reports no such change, so
-// followDoQMoves moves the count when the next connection is admitted, the only place the share is checked. A connection
-// that moves onto an address over its share is not closed: nothing already accepted is evicted.
+// followDoQMoves moves the count when a new connection asks to be admitted, the only place the share is checked. A
+// connection that moves onto an address over its share is not closed: nothing already accepted is evicted. conn is nil
+// until the accept loop takes the connection; a client may not move before the handshake is confirmed (RFC 9000 9).
 type doqShare struct {
 	mu     sync.Mutex
 	addr   netip.Addr // where the connection is counted
-	conn   *quic.Conn // nil until accepted; before the handshake ends the client cannot move
-	closed bool       // the count has been given back
+	conn   *quic.Conn
+	closed bool // the count has been given back
 }
 
 type doqShareKey struct{}

@@ -173,7 +173,7 @@ address of a query is the client the front end names, not the front end; the fro
 clients, hold no connection share (a peer in `--doh-trusted` is exempt, an address that is not in it is not, whatever
 header it sends). DoQ has no front end: its client is the QUIC peer, so it has no exemption. A DoQ connection stays open
 when its client's address changes (a new lease, a NAT rebinding); it is counted at the address it is on now, moved there
-when the next DoQ connection is admitted, so the address it left gets its place back and the one it moved to counts it.
+when a new DoQ connection asks to be admitted, so the address it left gets its place back and the one it moved to counts it.
 A connection that moves onto an address whose share is full stays open; that address takes no new DoQ connection until it
 is under its share again.
 
