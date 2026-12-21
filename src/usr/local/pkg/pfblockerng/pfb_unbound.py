@@ -5141,6 +5141,8 @@ class BuildResult:
                                    blocks the key itself, or False when nothing does)
         feed_group_index_db[idx] = {"feed": <str>, "group": <str>}
         white_db[domain]         = {"wildcard": bool, "important": bool, "band": int}
+                                   (+ "www_band": int when www.<domain> is allowed at a lower band,
+                                   0 = not at all: an exact @@/^domain$/ fold covers only domain)
         regex_db[name]           = {"re": <compiled>, "important": bool, "band": int}   (ABP block-regex)
         allow_regex_db[name]     = {"re": <compiled>, "important": bool, "band": int}   (ABP @@/re/ allow-regex)
         user_regex_db[name]      = {"re": <compiled>, "important": bool, "band": int}   (Custom_List /re/)
@@ -5889,6 +5891,20 @@ _DNSBL_RX_EXACT_PREFIXES = (r"^",)
 _DNSBL_RX_WWW_OPT = r"(www\.)?"
 
 
+def _dnsbl_rx_strip_www_opt(lit: str) -> tuple[bool, str]:
+    """``(True, rest)`` when ``lit`` opens with ``(www\\.)?`` (any letter case), else ``(False, lit)``."""
+    if lit[: len(_DNSBL_RX_WWW_OPT)].lower() == _DNSBL_RX_WWW_OPT:
+        return True, lit[len(_DNSBL_RX_WWW_OPT) :]
+    return False, lit
+
+
+def _dnsbl_rx_exact_covers_www(inner: str) -> bool:
+    """Whether an exact-fold pattern (``^D$``) also matches ``www.D``: only as ``^(www\\.)?D$``."""
+    return any(
+        inner.startswith(pre) and _dnsbl_rx_strip_www_opt(inner[len(pre) :])[0] for pre in _DNSBL_RX_EXACT_PREFIXES
+    )
+
+
 def _dnsbl_reduce_regex(inner: str) -> tuple[bool, str] | None:
     """Return ``(wildcard, domain)`` if a regex inner pattern folds to a
     domain/wildcard rule, else ``None`` (irreducible -- stays a compiled pattern).
@@ -5910,8 +5926,7 @@ def _dnsbl_reduce_regex(inner: str) -> tuple[bool, str] | None:
     for pre in _DNSBL_RX_EXACT_PREFIXES:
         if body.startswith(pre):
             lit = body[len(pre) :]
-            if lit[: len(_DNSBL_RX_WWW_OPT)].lower() == _DNSBL_RX_WWW_OPT:
-                lit = lit[len(_DNSBL_RX_WWW_OPT) :]
+            _, lit = _dnsbl_rx_strip_www_opt(lit)
             if _DNSBL_RX_DOMAIN_LITERAL.match(lit):
                 return False, lit.replace("\\.", ".").lower()
             return None
@@ -6095,8 +6110,7 @@ def reconcile(
                 continue
             # Reducible -> fold to a domain rule (zero per-query cost).
             wildcard, domain = reduced
-            # issue #5326: an exact fold matches www.<domain> only when written ^(www\.)?<domain>$.
-            covers_www = wildcard or r.key_or_pattern[1 : 1 + len(_DNSBL_RX_WWW_OPT)].lower() == _DNSBL_RX_WWW_OPT
+            covers_www = wildcard or _dnsbl_rx_exact_covers_www(r.key_or_pattern)
             # #753: the folded literal is an exact/wildcard match KEY -- apply
             # the same wire caps normalise() applies to its ||host^ twin. An
             # over-cap key can never match a queryable qname, so drop the rule
@@ -6935,10 +6949,12 @@ def build(
             if existing is None:
                 entry: Any = {"wildcard": a.wildcard, "important": a.important, "band": a.band}
             else:
-                www_band = max(www_band, _white_entry_www_band(existing))
-                if _white_entry_band(existing) < a.band:
+                existing_band = _white_entry_band(existing)
+                existing_www_band = _white_entry_www_band(existing)
+                www_band = max(www_band, existing_www_band)
+                if existing_band < a.band:
                     entry = {"wildcard": a.wildcard, "important": a.important, "band": a.band}
-                elif _white_entry_band(existing) == a.band:
+                elif existing_band == a.band:
                     # Same key, SAME band: a key can carry both an exact (reduced @@/^d$/)
                     # and a wildcard (@@||d^) allow. The suffix-walk only honours wildcard
                     # entries, so first-writer-wins would silently drop subdomain coverage.
@@ -6948,7 +6964,7 @@ def build(
                         "important": _white_entry_important(existing) or a.important,
                         "band": a.band,
                     }
-                elif www_band == _white_entry_www_band(existing):
+                elif www_band == existing_www_band:
                     continue
                 else:
                     entry = dict(existing)
