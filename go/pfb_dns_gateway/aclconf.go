@@ -129,16 +129,26 @@ func (w *confWalker) file(path string, depth int) error {
 // tail acts on a last line no newline ends once the previous walk found the same text there: file_put_contents
 // truncates then writes, and a cut-off `refuse_non_local` must never read as `refuse`. Until then the walk waits.
 func (w *confWalker) tail(path string, depth int, raw []byte) error {
-	line := bytes.TrimLeft(raw, " \t")
-	if !bytes.HasPrefix(line, []byte("access-control")) && !bytes.HasPrefix(line, []byte("include")) {
+	if !actsOn(bytes.TrimLeft(raw, " \t")) {
 		return nil
 	}
-	w.tails[path] = string(raw)
-	if w.seen[path] != string(raw) {
+	text := string(raw)
+	w.tails[path] = text
+	if w.seen[path] != text {
 		w.waiting = append(w.waiting, path)
 		return nil
 	}
 	return w.line(path, depth, raw)
+}
+
+// actsOn reports whether line, its leading blanks trimmed, is one line() acts on.
+func actsOn(line []byte) bool {
+	for _, key := range []string{"access-control:", "access-control-", "include:", "include-toplevel:"} {
+		if bytes.HasPrefix(line, []byte(key)) {
+			return true
+		}
+	}
+	return false
 }
 
 // line acts on an `access-control:` row and an `include:` (or `include-toplevel:`) directive; keywords start the
