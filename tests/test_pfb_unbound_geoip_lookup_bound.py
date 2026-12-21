@@ -306,3 +306,20 @@ def test_a_database_whose_metadata_is_cut_short_is_not_opened(tmp_path: Path) ->
 
     with pytest.raises(ValueError):
         pfb_unbound.open_country_db(str(path))
+
+
+def test_a_continent_before_the_country_is_only_stepped_over(reply: Reply, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The continent is read only for a record with no country: an odd continent ahead of a country costs one
+    step over it and never hides the country's code."""
+    data = Data()
+    numeric_code = data.add(Pairs([("continent", {"code": 6255148}), ("country", {"iso_code": "SE"})]))
+    names = Pairs([(f"n{i}", "x") for i in range(10)] + [("code", "EU")])
+    long_continent = data.add(Pairs([("continent", names), ("country", {"iso_code": "DE"})]))
+    reply.open(database(data, {"1.0.0.0/24": numeric_code, "1.0.1.0/24": long_continent}))
+    # The long continent is 1 + 2 * 11 fields; read and then stepped over, it would not fit in 40.
+    monkeypatch.setattr(pfb_unbound, "_GEOIP_FIELDS_MAX", 40)
+
+    got = (reply.iso("1.0.0.1"), reply.iso("1.0.1.1"))
+
+    assert got == ("SE", "DE"), f"expected (SE, DE), got {got!r}"
+    assert reply.failures() == "", "neither record fails"
