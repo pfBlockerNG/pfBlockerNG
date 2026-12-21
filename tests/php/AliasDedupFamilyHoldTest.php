@@ -36,7 +36,7 @@ final class AliasDedupFamilyHoldTest extends TestCase
 		$GLOBALS['pfb']['dbdir'] = $this->tmp;
 		@mkdir($GLOBALS['pfb']['logdir'], 0777, TRUE);
 
-		// pf: every add is taken; a show of the table named in the "noshow" file fails, any other show prints its adds.
+		// pf: every add is taken but one to the table named in the "refuse" file; a show of the table named in the "noshow" file fails, any other show prints its adds.
 		$this->pfctl = "{$this->tmp}/pfctl.sh";
 		file_put_contents($this->pfctl, <<<SH
 #!/bin/sh
@@ -51,7 +51,8 @@ while [ "\$#" -gt 0 ]; do
     esac
 done
 case "\$op" in
-    add)  cat "\$file" >> "\$D/table_\$table"; exit 0 ;;
+    add)  if [ "\$(cat "\$D/refuse" 2>/dev/null)" = "\$table" ]; then echo 'pfctl: Cannot allocate memory.' >&2; exit 1; fi
+          cat "\$file" >> "\$D/table_\$table"; exit 0 ;;
     show) if [ "\$(cat "\$D/noshow" 2>/dev/null)" = "\$table" ]; then echo 'pfctl: Operation not permitted.' >&2; exit 1; fi
           sed 's/^/   /' "\$D/table_\$table" 2>/dev/null; exit 0 ;;
 esac
@@ -139,5 +140,17 @@ SH
 		$this->assertArrayHasKey(self::SECOND, $held);
 		$this->assertSame(['127.1.7.7', '198.51.100.9'], pfb_canonical_alias_set((string) file_get_contents("{$this->tmp}/aliases/" . self::SECOND . '.txt')),
 		    'the alias file keeps the previous entries beside the new ones, for the filter reload');
+	}
+
+	public function testARefusedTableWhoseEntriesCannotBeReadKeepsItsPreviousSetInItsAliasFile(): void
+	{
+		file_put_contents("{$this->tmp}/refuse", self::FIRST);
+		file_put_contents("{$this->tmp}/noshow", self::FIRST);
+
+		$held = $this->hold();
+
+		$this->assertSame([self::FIRST => TRUE, self::SECOND => TRUE], $held);
+		$this->assertSame(['203.0.113.94'], pfb_canonical_alias_set((string) file_get_contents("{$this->tmp}/aliases/" . self::FIRST . '.txt')),
+		    'its table kept its previous set, so the apply retry must load that set, not the refused one');
 	}
 }
