@@ -377,3 +377,27 @@ func TestACLWaitingLastDenyKeepsTheActionInForceForItsNetblock(t *testing.T) {
 	a.Refresh()
 	checkLookup(t, a, "10.1.1.1", ACLDrop)
 }
+
+// An `include:` on a last line that waits holds back the whole reload: its rows are unknown until it is read, so a
+// save that drops the final newline after it keeps the included denies in force.
+func TestACLWaitingLastIncludeKeepsTheRulesInForce(t *testing.T) {
+	dir := t.TempDir()
+	included := filepath.Join(dir, "b.conf")
+	if err := os.WriteFile(included, []byte(aclText("10.1.0.0/16 deny")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	conf := filepath.Join(dir, "unbound.conf")
+	if err := os.WriteFile(conf, []byte("server:\ninclude: "+included+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := NewACL(conf, t.Logf)
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+
+	rewriteFile(t, conf, "server:\ninclude: "+included)
+	if !a.Refresh() {
+		t.Fatal("Refresh() after the save: got changed=false, want true")
+	}
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+}
