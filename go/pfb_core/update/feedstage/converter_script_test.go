@@ -1,6 +1,8 @@
 package feedstage
 
 import (
+	"archive/zip"
+	"bytes"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +23,7 @@ func TestAFeedThatIsNoPlainTextNeedsAConverterScript(t *testing.T) {
 	cases := []entryCase{
 		{name: "a web page", text: listPage},
 		{name: "a compressed web page", text: zipped(t, listPage)},
+		{name: "a JSON document in a ZIP archive", text: zipArchive(t, "{\"n\": 1, \"prefixes\": [\n\"198.51.100.7\", \"2001:db8::7\",\n\"ads.example\"\n]}\n")},
 		{name: "a web page in UTF-16", text: "\xff\xfe" + strings.Join(strings.Split(listPage, ""), "\x00") + "\x00"},
 		{name: "an XML document", text: "<?xml version=\"1.0\"?>\n<list>\n198.51.100.7\n2001:db8::7\nads.example\n</list>\n"},
 		{name: "a JSON document", text: "{\"prefixes\": [\n\"198.51.100.7\",\n\"2001:db8::7\",\n\"ads.example\"\n]}\n"},
@@ -80,7 +83,25 @@ func TestAFeedThatNeedsNoConverterScriptIsParsed(t *testing.T) {
 	}
 }
 
-// GIVEN an ISC threat list as the Feeds page stores it: the catalog's URL and the format Auto
+// zipArchive is a ZIP archive of one member that holds text.
+func zipArchive(t *testing.T, text string) string {
+	t.Helper()
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	member, err := w.Create("list.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := member.Write([]byte(text)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// GIVEN an ISC threat list as the Feeds page stores it: the path and query of the catalog's URL, here on a test server, and the format Auto
 // WHEN it is downloaded, with the setting on
 // THEN its addresses are the list, and no line of the API's text is a parse error. The URL picks the parser's form here: a
 // local copy whose name has an extension takes the other one, which counts each record's header line.
