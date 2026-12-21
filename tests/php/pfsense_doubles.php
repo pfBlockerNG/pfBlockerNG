@@ -767,6 +767,31 @@ if (!function_exists('pkg_version_compare')) {
 	}
 }
 
+// --- sysctl doubles (issue #5290) ---
+//
+// pfSense util.inc: get_single_sysctl() answers from $GLOBALS['pfb_test_sysctl'] (name => value; '' when absent, as pfSense), and
+// set_single_sysctl() stores there, or refuses with FALSE when $GLOBALS['pfb_test_sysctl_fail'] is set.
+if (!function_exists('get_single_sysctl')) {
+	function get_single_sysctl($name) {
+		return $GLOBALS['pfb_test_sysctl'][$name] ?? '';
+	}
+}
+// pfSense pfsense-utils.inc: pf's own table entries limit, as `pfctl -sm` prints it; '' when pfctl says nothing.
+if (!function_exists('pfsense_current_table_entries_size')) {
+	function pfsense_current_table_entries_size() {
+		return $GLOBALS['pfb_test_table_entries_limit'] ?? '';
+	}
+}
+if (!function_exists('set_single_sysctl')) {
+	function set_single_sysctl($name, $value) {
+		if (!empty($GLOBALS['pfb_test_sysctl_fail'])) {
+			return FALSE;
+		}
+		$GLOBALS['pfb_test_sysctl'][$name] = $value;
+		return TRUE;
+	}
+}
+
 // --- ADR-19 Phase 3 doubles (cron software-update check) ---
 //
 // The orchestrator pfb_software_update_check() is unit-tested with the pkg IO injected

@@ -155,6 +155,8 @@ class RequireConfigGatewaySniff implements Sniff
 		// ADR-40: alias-table apply mode + batch size
 		'installedpackages/pfblockerng/config/0/pfb_alias_delta_mode',
 		'installedpackages/pfblockerng/config/0/pfb_alias_delta_batch',
+		// issue #5290: the table entries limit pfBlockerNG set itself
+		'installedpackages/pfblockerngapply/config/0/pfb_table_limit',
 		// ADR-43: apply-on-change window
 		'installedpackages/pfblockerng/config/0/pfb_quiet_hours',
 		// issue #1109: log-retention trim hysteresis margin percent

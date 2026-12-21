@@ -186,6 +186,7 @@ The checkbox becomes a select stored as the registered field `sync/syncscope`
 | `global` | every key except `feed_*`: `alertrefresh`, every `widget-*` |
 | `pfblockerngblacklist` | `item/*/username`, `item/*/password` (the `item` list is matched by its `xml` leaf) |
 | `sync` | `syncscope` (the section is never sent) |
+| `apply` | `pfb_table_limit` (issue #5290; the section is never sent, in any scope) |
 | `dns` | `pfb_dns_dnsbl_migrated`, `pfb_dns_interface`, `pfb_dns_dot`, `pfb_dns_dot_port`, `pfb_dns_dot_interface`, `pfb_dns_sslcertref`, `pfb_dns_doh`, `pfb_dns_doh_port`, `pfb_dns_doh_interface`, `pfb_dns_doh_trusted`, `pfb_dns_doq`, `pfb_dns_doq_port`, `pfb_dns_doq_interface`, `pfb_dns_ddr`, `pfb_dns_name`, `pfb_dns_ddr_doh_443_interfaces` (issues #3515, #3513, #3538, #3583, #3694 and #3770, pfB-DNS; the section is not one of the 19 and is a settings section of `pfb_sync_policy_sections()`: only its enable `pfb_dns` is policy, #3770) |
 
 - Credentials are local. The MaxMind account and key (`maxmind_account`, `maxmind_key`), the IPinfo

@@ -1720,6 +1720,8 @@ final class CfgGatewayTest extends TestCase
 			'varsynconchanges',
 			'varsynctimeout',
 			'varsyncdestinenable',
+			// issue #5290: the apply's record (section pfblockerngapply)
+			'pfb_table_limit',
 			// issue #4071: the CrowdSec tab's Settings (section pfblockerngcrowdsec)
 			'enable',
 			'lapi_url',
