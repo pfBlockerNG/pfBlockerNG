@@ -90,7 +90,7 @@ func (g *gateway) doqQUICConfig() *quic.Config {
 	}
 }
 
-// doqQueryContext is the context resolveShared sees for one DoQ query. It ends when the gateway stops, the
+// doqQueryContext is the context resolve sees for one DoQ query. It ends when the gateway stops, the
 // connection ends, or the stream ends (the peer's STOP_SENDING), so a dropped connection or a
 // cancelled stream releases the shared in-flight slot instead of holding it for 2*timeout+grace. The server
 // passes the stream's context, which quic-go makes a child of the connection's.
@@ -264,6 +264,7 @@ func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.Ad
 		return
 	}
 	disp, reply := g.screen(src.Addr(), dst.Addr(), false, false, wire)
+	release := func() {} // what a decided query holds of the shared in-flight cap
 	switch disp {
 	case discard:
 		reset(s, doqProtocolError)
@@ -278,12 +279,18 @@ func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.Ad
 		fwd := func(ctx context.Context, q []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, q) }
 		qctx, stopQuery := doqQueryContext(g.ctx, s.Context())
 		defer stopQuery()
-		var admitted bool
-		if reply, admitted = g.resolveShared(qctx, src.Addr(), local.Addr(), clientDoQ, wire, fwd); !admitted {
+		// The share and the place are held until the reply is written or the stream ends: a reply waiting for the
+		// client to read it is still one of the client's queries.
+		if held, admitted := g.holdMux(src.Addr()); !admitted {
 			reply = buildServfail(wire) // over the shared in-flight cap
-		} else if reply == nil {
-			reset(s, doqRequestCancelled) // the decider dropped the query
-			return
+		} else {
+			release = held
+			defer release()
+			if reply = g.resolve(qctx, src.Addr(), local.Addr(), clientDoQ, wire, fwd); reply == nil {
+				release()
+				reset(s, doqRequestCancelled) // the decider dropped the query
+				return
+			}
 		}
 	}
 	if len(reply) >= 2 {
@@ -298,6 +305,8 @@ func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.Ad
 		reset(s, doqInternalError)
 		return
 	}
+	// Given back before the FIN: a client that has read its whole reply finds its place free.
+	release()
 	_ = s.Close() // the FIN RFC 9250 4.2 requires after the last response
 }
 
