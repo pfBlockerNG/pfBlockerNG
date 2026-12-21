@@ -1501,7 +1501,7 @@ each by name:
 - **`schedules.schedules`:** a Schedule's time ranges, each with `month`, `day`, `position` (weekdays, 1 Monday to 7 Sunday) and `hour`
   (`"8:00-17:00"`, the end not included, up to `24:00`). A field left out allows every value.
 
-Neither holds pfB-DNS back: until both have had good data once, only Baseline applies to a client. A name that is not in a loaded
+pfB-DNS serves nothing until both have had good data once, as with the facts above. A name that is not in a loaded
 section is an alias or a Schedule that does not exist: its policies do not apply, and the administrator gets a notice (`notify`). An
 `absent` section, or one left out, is a platform that has none at all: Core refuses a save that points at one. Core also
 refuses a save that adds a reference to a name a loaded section does not have; a dry run does not check that. For `FilterReloaded`, which
