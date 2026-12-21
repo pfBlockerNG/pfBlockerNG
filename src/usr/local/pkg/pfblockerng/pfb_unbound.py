@@ -3986,7 +3986,7 @@ class _CountryDB:
         budget = [_GEOIP_FIELDS_MAX]
         for name, at in self._map(self._data, budget):
             if name in (b"node_count", b"record_size", b"ip_version") and name not in meta:
-                kind, size, start = self._resolve(at, budget)
+                kind, size, start, _ = self._resolve(at, budget)
                 if kind not in _MMDB_UINTS or size > 8:
                     raise ValueError("MaxMind DB metadata {} is not a count".format(name.decode()))
                 meta[name] = int.from_bytes(self._take(start, size), "big")
@@ -4021,15 +4021,17 @@ class _CountryDB:
         if offset is None:
             return None
         budget = [_GEOIP_FIELDS_MAX]
-        continent: dict[str, dict[str, str]] | None = None
+        continent = None
         for name, at in self._map(offset, budget):
             if name == b"country":
                 code = self._code(at, b"iso_code", budget)
                 return {"country": {} if code is None else {"iso_code": code}}
             if name == b"continent" and continent is None:
-                code = self._code(at, b"code", budget)
-                continent = {"continent": {} if code is None else {"code": code}}
-        return continent
+                continent = at  # read only if no country follows
+        if continent is None:
+            return None
+        code = self._code(continent, b"code", budget)
+        return {"continent": {} if code is None else {"code": code}}
 
     def _data_offset(self, addr: str) -> int | None:
         ip = ipaddress.ip_address(addr)
@@ -4086,12 +4088,13 @@ class _CountryDB:
             offset += extra
         return kind, size, offset
 
-    def _resolve(self, offset: int, budget: list[int]) -> tuple[int, int, int]:
-        # A pointer is followed once; a pointer to a pointer comes back as one and fails its caller's type check.
+    def _resolve(self, offset: int, budget: list[int]) -> tuple[int, int, int, int]:
+        """_field() with a pointer followed once, plus the offset after the pointer (0 when there is none). A
+        pointer to a pointer comes back as a pointer and fails its caller's type check."""
         kind, size, start = self._field(offset, budget)
-        if kind == _MMDB_POINTER:
-            kind, size, start = self._field(size, budget)
-        return kind, size, start
+        if kind != _MMDB_POINTER:
+            return kind, size, start, 0
+        return (*self._field(size, budget), start)
 
     def _skip(self, offset: int, budget: list[int]) -> int:
         """The offset after the value at offset, stepped over without following its pointers."""
@@ -4111,25 +4114,21 @@ class _CountryDB:
 
     def _map(self, offset: int, budget: list[int]) -> Iterator[tuple[bytes, int]]:
         """Each (key, offset of its value) of the map at offset. A key longer than any wanted one is b""."""
-        kind, size, offset = self._resolve(offset, budget)
+        kind, size, offset, _ = self._resolve(offset, budget)
         if kind != _MMDB_MAP:
             raise ValueError("MaxMind DB value is not a map")
         for _ in range(size):
-            k_kind, k_size, k_start = self._field(offset, budget)
-            after = k_start
-            if k_kind == _MMDB_POINTER:
-                k_kind, k_size, k_start = self._field(k_size, budget)
-            else:
-                after = k_start + k_size
+            k_kind, k_size, k_start, after = self._resolve(offset, budget)
             if k_kind != _MMDB_STRING:
                 raise ValueError("MaxMind DB map key is not a string")
+            after = after or k_start + k_size
             yield (self._take(k_start, k_size) if k_size <= _MMDB_KEY_MAX else b""), after
             offset = self._skip(after, budget)
 
     def _code(self, offset: int, key: bytes, budget: list[int]) -> str | None:
         for name, at in self._map(offset, budget):
             if name == key:
-                kind, size, start = self._resolve(at, budget)
+                kind, size, start, _ = self._resolve(at, budget)
                 if kind != _MMDB_STRING:
                     raise ValueError("MaxMind DB {} is not a string".format(key.decode()))
                 if size > _GEOIP_CODE_MAX:
