@@ -178,7 +178,7 @@ func doqRound(t *testing.T, c *doqClient, wire []byte) ([]byte, error) {
 
 // TestDoQScreensEachStreamAtItsCurrentAddress: the address copied at the handshake is not the address of every
 // later stream. Screen and PROXYv2 use the connection's remote address when the stream is served. ACL deny of that
-// address closes the connection, which releases the admission slot taken for the handshake address.
+// address closes the connection, which releases its admission slot.
 func TestDoQScreensEachStreamAtItsCurrentAddress(t *testing.T) {
 	t.Setenv("QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING", "true") // the rebinding socket is not a *net.UDPConn
 
@@ -274,7 +274,7 @@ func TestDoQScreensEachStreamAtItsCurrentAddress(t *testing.T) {
 			}
 		}
 	drained:
-		eventually(t, "the closed connection to release the handshake address slot", func() bool {
+		eventually(t, "the closed connection to release its admission slot", func() bool {
 			return r.g.doqConns.n.Load() == 0
 		})
 		again := dialDoQ(t, addr, m, clientAllowed)
