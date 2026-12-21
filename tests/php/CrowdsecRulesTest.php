@@ -9,7 +9,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #4072 -- the bouncer's firewall rules and the refill after a filter reload (docs/specs/crowdsec-integration.md, D5).
+ * Issue #4072 -- the bouncer's firewall rules and the notice at a filter reload's end (docs/specs/crowdsec-integration.md, D5).
  *
  * Intent pinned here:
  *   - pfblockerng.xml names pfb_crowdsec_rules as the package's filter_rules_needed, so pfSense calls it for every rule type;

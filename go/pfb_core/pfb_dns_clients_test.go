@@ -472,11 +472,10 @@ func TestAFilterReloadHasTheZoneReadAgain(t *testing.T) {
 	r.update()
 	r.becomes(console, working, "p.kids")
 	r.zone.Store(time.FixedZone("east", 8*3600))
-	methods := map[string]method{"SettingsChanged": {}, "SetTemporaryUnlocks": {}}
+	// Core serves its own no-op FilterReloaded before pfB-DNS wraps its methods: pfB-DNS must take it over
+	noop := method{call: func(context.Context, []byte) (any, error) { return struct{}{}, nil }}
+	methods := map[string]method{"SettingsChanged": {}, "SetTemporaryUnlocks": {}, "FilterReloaded": noop}
 	r.h.wrap(methods)
-	if methods["FilterReloaded"].call == nil {
-		t.Fatal("FilterReloaded is not served")
-	}
 	if _, err := methods["FilterReloaded"].call(t.Context(), []byte(`{}`)); err != nil {
 		t.Errorf("FilterReloaded = %v", err)
 	}

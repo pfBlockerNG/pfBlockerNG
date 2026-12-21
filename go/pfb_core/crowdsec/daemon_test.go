@@ -270,7 +270,7 @@ func TestNoStatesAreKilledWhenAPullAddsOnlyRanges(t *testing.T) {
 	}
 }
 
-// Reconcile: a table killed by a filter reload is re-created and refilled; the other table is left alone.
+// Reconcile: a table something removed is re-created and refilled; the other table is left alone.
 func TestReconcileRecreatesAMissingTable(t *testing.T) {
 	h := synced(t)
 	h.pf.killTable("crowdsec_v4")

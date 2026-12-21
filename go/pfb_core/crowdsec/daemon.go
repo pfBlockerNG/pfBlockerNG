@@ -341,8 +341,8 @@ func since(cur, prev uint64) uint64 {
 }
 
 // run pulls at once, then on every tick, and sooner after each failed pull until one succeeded (1 s, doubling, below the
-// tick); posts usage after the first successful pull and on its ticker; publishes its status on its own ticker; and returns when ctx ends, leaving the tables as they are. LAPI requests run off this goroutine
-// one at a time, a due usage post first, so a slow one delays none of the rest (#4117). done, when set, is told of each
+// tick); posts usage after the first successful pull and on its ticker; publishes its status on its own ticker; and returns
+// when ctx ends, leaving the tables as they are. LAPI requests run off this goroutine one at a time, a due usage post first, so a slow one delays none of the rest (#4117). done, when set, is told of each
 // handled event (tests synchronise on it).
 func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time, done func(string)) {
 	notify := func(event string) {

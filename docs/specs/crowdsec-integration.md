@@ -869,12 +869,14 @@ This narrows D1 step 3, "Until that succeeds, retry every `update_frequency`".
 
 ## Amendment 2026-12-21 — a filter reload no longer refills the tables (#4332)
 
-This replaces the "Filter reloads" bullet of D5, the D4 note that the save-and-restore is needed, and the 2026-12-01
-amendment's "After a filter reload (D5)".
+This replaces the "Filter reloads" bullet of D5, D1 Reconcile's "This is how the tables come back after a filter reload",
+the D4 note that the save-and-restore is needed, the "own daemon" amendment's bullet that has the rule hook signal the daemon,
+the 2026-12-01 amendment's "After a filter reload (D5)", and acceptance criterion 4, which now reads: tables something
+emptied hold the full set again by the bouncer's next pull.
 
 - **Only CE 2.8 removed them.** Smoke runs show that pfSense CE 2.9, Plus 26.03 and Plus 26.07 leave both tables as they are
   across a filter reload; only CE 2.8 removed them. Devel supports CE 2.9 and Plus 26.07 and later.
 - **No check on a reload.** `FilterReloaded` no longer reaches the bouncer, which no longer logs `filter reloaded: checking the
   tables`. The rule hook still sends it on every reload: the Outpost reads pf's rules again on it (#4723), and pfB-DNS reads the
-  platform document again. Should a reload remove a table, each pull's reconcile re-creates and refills it within
-  `update_frequency`.
+  platform document again. Should a reload remove a table, the reconcile after the next pull that ends, successful or not,
+  re-creates and refills it.

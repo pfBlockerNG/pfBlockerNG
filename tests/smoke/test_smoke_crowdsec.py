@@ -213,11 +213,10 @@ def _holds(value: str) -> Callable[[dict[str, set[Net] | None]], bool]:
 
 
 def _flush_tables(vm: SmokeVM) -> None:
-    """Empty both tables, as nothing but CE 2.8's filter reload or the bouncer turned off does; asserts they are
-    empty."""
-    _sh(vm, "pfctl -t crowdsec_v4 -T flush && pfctl -t crowdsec_v6 -T flush")
-    emptied = _tables(vm)
-    assert emptied == {"crowdsec_v4": set(), "crowdsec_v6": set()}, f"both tables emptied: {emptied}"
+    """Empty both tables, as nothing but CE 2.8's filter reload or the bouncer turned off does; asserts both flushes
+    succeeded. pfctl's own report, not a later look: a pull's reconcile may refill them at any moment."""
+    out = _sh(vm, "for t in crowdsec_v4 crowdsec_v6; do pfctl -t $t -T flush 2>&1 || exit 1; done")
+    assert len(re.findall(r"^\d+ addresses deleted\.?$", out, re.MULTILINE)) == 2, f"both tables flushed: {out!r}"
 
 
 def _core(vm: SmokeVM) -> dict[str, Any] | None:
@@ -844,7 +843,7 @@ def test_a_drop_by_the_bouncers_rule_is_logged_with_its_tracker(bouncer: SmokeVM
             "every rule repeats its name as a descr= label:\n" + "\n".join(rules)
         )
         tracker = trackers["CrowdSec IPv4 out"]
-        # The bouncer's next pull refills a table the save's filter reload removed
+        # The bouncer's next pull refills a table something removed
         _await(lambda: _tables(vm), _holds(banned), f"{banned} banned again after the reload")
 
         mark = _log_mark(vm, FILTER_LOG)

@@ -20,8 +20,8 @@ func crowdSecReply(t *testing.T, revision uint64, crowdsec map[string]any, enabl
 	return string(b)
 }
 
-// Core serves the bouncer's methods, and SettingsChanged has it look at the bouncer's settings again: here, where pf is not
-// there, a bouncer turned on is refused, and Core says so.
+// Core serves the bouncer's methods, and its own FilterReloaded without pfB-DNS (#4332), and SettingsChanged has it look at the
+// bouncer's settings again: here, where pf is not there, a bouncer turned on is refused, and Core says so.
 func TestCoreServesTheBouncersMethodsAndSettingsChangedReachesIt(t *testing.T) {
 	if _, err := os.Stat("/dev/pf"); err == nil {
 		t.Skip("pf is here: Core's real bouncer would empty and fill this host's own tables")

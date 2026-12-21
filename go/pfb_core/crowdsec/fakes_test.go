@@ -185,7 +185,7 @@ func (f *fakeTables) setTable(name string, addrs ...string) {
 	f.tables[name] = slices.Clone(addrs)
 }
 
-// killTable drops a table, as a filter reload does.
+// killTable drops a table, as CE 2.8's filter reload did.
 func (f *fakeTables) killTable(name string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
