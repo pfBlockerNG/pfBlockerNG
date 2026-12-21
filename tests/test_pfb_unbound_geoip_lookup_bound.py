@@ -299,28 +299,31 @@ MARKER = b"\xab\xcd\xefMaxMind.com"
 
 
 def _with_metadata(tmp_path: Path, meta: bytes) -> str:
-    """A database with no networks whose metadata section is ``meta``, as written."""
-    whole = database(Data(), {}, ip_version=4)
+    """A database with no networks, room for a 256-node tree, and ``meta`` as its metadata section."""
+    data = Data()
+    data.add_raw(bytes(256 * 6))
+    whole = database(data, {}, ip_version=4)
     path = tmp_path / "GeoLite2-Country.mmdb"
     path.write_bytes(whole[: whole.rindex(MARKER) + len(MARKER)] + meta)
     return str(path)
 
 
-def _counts(ip_version: bytes = bytes([(5 << 5) | 2, 0, 4])) -> bytes:
-    # major version 2, node_count 1, record_size 24, then ip_version (a two-byte uint16 by default).
+def _counts() -> bytes:
+    # major version 2, record_size 24, ip_version 4, then node_count 256 as a two-byte uint16 (0x01 0x00).
     return (
         encode("binary_format_major_version")
         + encode(2)
-        + encode("node_count")
-        + encode(1)
         + encode("record_size")
         + encode(24)
         + encode("ip_version")
-        + ip_version
+        + encode(4)
+        + encode("node_count")
+        + bytes([(5 << 5) | 2, 1, 0])
     )
 
 
 def test_a_database_whose_metadata_is_cut_short_is_not_opened(tmp_path: Path) -> None:
+    """Cut one byte, node_count would read as 1, a count the file could hold: it must be refused, not misread."""
     whole = bytes([(7 << 5) | 4]) + _counts()
     pfb_unbound.open_country_db(_with_metadata(tmp_path, whole)).close()
 
