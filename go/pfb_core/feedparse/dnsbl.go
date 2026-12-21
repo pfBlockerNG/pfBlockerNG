@@ -31,6 +31,8 @@ type DNSBLLine struct {
 	Messages      []string
 	SchemeSkipped int
 	Stop          bool
+	Unread        bool // the line gave no entry and is none of the parser's own forms, such as a comment or a CSV header
+	Address       bool // the line is an IP address, which a setting or Suppression may leave out
 }
 
 // DNSBLParser parses one DNSBL feed line by line; it carries the per-feed state (CSV detection, reverse format).
@@ -43,10 +45,10 @@ type DNSBLParser struct {
 
 func NewDNSBLParser(cfg DNSBLConfig) *DNSBLParser { return &DNSBLParser{cfg: cfg} }
 
-// Names the failure log skips: hosts-file boilerplate and HTML scraps, not feed content.
+// Names the failure log skips: hosts-file boilerplate (true), and scraps of HTML and prose (false), which are unread content.
 var dnsblSkipNames = map[string]bool{
-	"broadcasthost": true, "local": true, "localhost": true, "<pre>": true, "Vault": true, "Site": true, "list": true,
-	"::1": true, ":": true, "ip6-localhost": true, "ip6-localnet": true, "ip6-mcastprefix": true, "ip6-allnodes": true,
+	"broadcasthost": true, "local": true, "localhost": true, "<pre>": false, "Vault": false, "Site": false, "list": false,
+	"::1": true, ":": false, "ip6-localhost": true, "ip6-localnet": true, "ip6-mcastprefix": true, "ip6-allnodes": true,
 	"ip6-allrouters": true, "ip6-allhosts": true,
 }
 
@@ -55,7 +57,7 @@ func (p *DNSBLParser) fail(out *DNSBLLine, line string) {
 	if phpEmpty(line) {
 		line = "null"
 	}
-	out.Fail = append(out.Fail, line)
+	out.Fail, out.Unread = append(out.Fail, line), true
 }
 
 // collectFeedIP is pfb_dnsbl_collect_feed_ip(): add candidate to the IPv4 or IPv6 list, judged by the family of guard.
@@ -128,6 +130,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 				out.Messages = append(out.Messages, "\n  IP literal decoded: [ "+line+" ] -> [ "+ip+" ]")
 			}
 			p.collectFeedIP(strBefore(ip, "/"), ip, &out)
+			out.Address = true
 			return out
 		}
 		for _, cidr := range abpRegexIP4CIDRs(line) {
@@ -141,6 +144,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	// the decider ignores and the store refuses (issue #4468).
 	if !strings.HasPrefix(line, "#") && isABPRuleLine(line) {
 		out.Rows = []DNSBLRow{{ABP: true, Text: rowText(line)}}
+		out.Unread = strings.HasPrefix(line, "/*") // a comment of a page's styles or scripts: no rule, as a regex cannot open with '*'
 		return out
 	}
 
@@ -149,6 +153,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	if p.cfg.ABPFeed {
 		row, ok := p.cfg.ICANN.abpFeedLine(line)
 		if !ok {
+			out.Unread = !isSkippableControlLine(line)
 			return out
 		}
 		if row.ABP {
@@ -179,6 +184,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	}
 
 	if isSkippableControlLine(line) {
+		out.Unread = strings.HasPrefix(line, `["`) || strings.HasPrefix(line, "[{") // JSON on one line, not a section's header
 		return out
 	}
 	line = strBefore(line, " #")
@@ -194,6 +200,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 		p.runOnce = true
 	}
 	if phpEmpty(line) {
+		out.Unread = true
 		return out
 	}
 
@@ -223,13 +230,14 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	if u, ok := ipv4Unpad(line); ok {
 		line = u
 	}
+	decoded := false // a year, an HTTP status or a version decodes as an address, and is none to go by
 	if ip, numeric, valid := ipv4NumericHost(line); numeric && (!valid || ip != line) {
 		if !valid {
 			p.fail(&out, line)
 			return out
 		}
 		out.Messages = append(out.Messages, "\n  IP literal decoded: [ "+line+" ] -> [ "+ip+" ]")
-		line = ip
+		line, decoded = ip, true
 	}
 
 	host := strBefore(line, "/")
@@ -237,6 +245,7 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 		if p.cfg.DNSBLIP {
 			p.collectFeedIP(host, line, &out)
 		}
+		out.Address, out.Unread = !decoded, decoded
 		return out
 	}
 
@@ -257,7 +266,9 @@ func (p *DNSBLParser) Line(raw string) DNSBLLine {
 		if strings.HasPrefix(line, "@") { // yHosts '@' lines are skipped silently
 			return out
 		}
-		if !dnsblSkipNames[line] {
+		if hosts, skip := dnsblSkipNames[line]; skip {
+			out.Unread = !hosts
+		} else {
 			p.fail(&out, line)
 		}
 		return out

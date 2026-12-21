@@ -1421,12 +1421,13 @@ keeping lists and putting them back fail separately, and so do a group's pre- an
 A failure closes when an Update does the failed work again without it, or when what it names left the settings or was switched off
 there (a feed, a group's list scripts, a Group Policy, Baseline's TOP1M or an Extra), which the next Update sees:
 
-- **A feed** closes once its source answers and its list is built. A failed download also closes when a check outside the apply
-  window finds the feed unchanged. A failure of its script or its parse stays open beside a later failed download or check, which
-  ends before either runs again. An Update that does not ask the source closes nothing of it: the feed is not due, is of the other
-  scope, is past the retry cap, or is only parsed again (a Reload). A failure of the Reload itself closes with the next one that
-  succeeds; a script that failed on a download stays open until the next one. The download failure of a feed put
-  on hold closes with the next Update that finds its list, as it is not downloaded again.
+- **A feed** closes once its source answers and its list is built. A failed download also closes when the source answers
+  with a list that its script or its parse then fails at, and when a check outside the apply window finds the feed
+  unchanged. A failure of its script or its parse stays open beside a later failed download or check, which ends before
+  either runs again. An Update that does not ask the source closes nothing of it: the feed is not due, is of the other
+  scope, is past the retry cap, or is only parsed again (a Reload). A failure of the Reload itself closes with the next
+  one that succeeds; a script that failed on a download stays open until the next one. The failures of a feed put on
+  hold close with the next Update that finds its list, as it is not downloaded again.
 - **A set** that was not loaded closes with the next apply that reports a whole result and covers the set.
 - **The DNSBL bypass list** closes with the next Update, of any scope, that can make it a Group Policy or finds it empty.
 - **An Extra** closes with its next download, or a check that finds it unchanged. Every other failure closes when its part of the
@@ -1513,6 +1514,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `member_refused` | apply | rows of the set that are no address or prefix were left out |
 | `mime_not_allowed` | download | the body is a file of a type that is no list |
 | `no_database` | download | the GeoIP archive holds no database |
+| `no_usable_entry` | parse | the list has content, and none of it is an entry Core can use, such as a web page or a changed format; the last list stays; params: `lines`, the lines that Core could not read (no comment, no header that opens the list, no line without a letter or digit), and `skipped`, those of them that the Feed Line Parsing setting skipped |
 | `normalized_feed_unavailable` | parse | the downloaded list could not be read again for its parse |
 | `not_a_maxmind_db` | download | the downloaded database is none |
 | `nul_bytes` | download | the body holds binary data |

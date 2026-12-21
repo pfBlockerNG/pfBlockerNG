@@ -7,7 +7,11 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // FailRecord is one parse-error record of a feed (pfb_parse_fail_log()): the line number, the line as the parser shows it
@@ -46,12 +50,56 @@ const (
 // NoProbe is the content argument of ParseIPFeed when there was nothing to count: no file to probe, or one of zero bytes.
 const NoProbe = -1
 
+// Reading is what a feed's lines with content gave the parser, before any rule takes an entry away (issue #5126).
+type Reading struct {
+	Unread int  // lines that gave no entry and are neither a comment nor a header; whole only while Valid is false
+	Valid  bool // an entry was read, kept or left out by Suppression or another setting
+	begun  bool // a line with content was read
+}
+
+// NoUsableEntry reports a feed that has content, of which the parser could read none.
+func (r Reading) NoUsableEntry() bool { return r.Unread > 0 && !r.Valid }
+
+// noEntry counts line, which gave no entry, as unread unless the parser knows what it is. A comment, a line without a letter or
+// digit, a lone XML tag and a header that opens the feed are no unread content; domains is whether a domain is an entry, and so no header's field.
+func (r *Reading) noEntry(line string, known, domains bool) {
+	line = pfbStrip(line)
+	if !isContentLine(line) || loneTagRE.MatchString(line) || !strings.ContainsFunc(line, func(c rune) bool {
+		return unicode.IsLetter(c) || unicode.IsDigit(c) || c == utf8.RuneError // a byte of an unknown encoding
+	}) {
+		return
+	}
+	if !known && (r.begun || !isHeader(line, domains)) {
+		r.Unread++
+	}
+	r.begun = true
+}
+
+// loneTagRE is a line of an XML list that has nothing in it: its declaration, or one tag without attributes.
+var loneTagRE = regexp.MustCompile(`^<(\?xml .*\?|/?\w+/?)>$`)
+
+var headerFieldRE = regexp.MustCompile(`^[A-Za-z0-9_.-]*[A-Za-z][A-Za-z0-9_.-]*$`)
+
+// isHeader reports a line of two or more names between tabs or commas, each with quotes and blanks around it or without.
+func isHeader(line string, domains bool) bool {
+	sep := ","
+	if strings.Contains(line, "\t") {
+		sep = "\t"
+	}
+	fields := strings.Split(line, sep)
+	return len(fields) > 1 && !slices.ContainsFunc(fields, func(f string) bool {
+		f = strings.Trim(f, ` "'`)
+		return !headerFieldRE.MatchString(f) || domains && domainOK(f)
+	})
+}
+
 // IPFeed is what the IP loop keeps of one feed: the entry count, the failed lines, whether Suppression dropped valid IPv6
 // entries and the placeholder written instead of an empty result ("" for none).
 type IPFeed struct {
 	Entries, ParseFail int
 	Suppressed         bool
 	Placeholder        string
+	Reading
 }
 
 // ParseIPFeed is pfb_ip_parse_feed() and the empty-feed block after it, over the whole feed r: every entry goes to out, one
@@ -68,9 +116,12 @@ func ParseIPFeed(r io.Reader, cfg IPConfig, ph string, content int, out io.Write
 	var feed IPFeed
 	lineNo := 0
 	w := bufio.NewWriter(out)
-	err := eachLine(r, func(line string, overlong, _ bool) error {
+	err := eachLine(r, func(line string, overlong, content bool) error {
 		lineNo++
 		if overlong {
+			if content {
+				feed.Unread++
+			}
 			feed.ParseFail++
 			sink.fail(FailRecord{LineNo: lineNo, Line: "line over 1 MiB", Raw: "line over 1 MiB"})
 			return nil
@@ -82,6 +133,13 @@ func ParseIPFeed(r io.Reader, cfg IPConfig, ph string, content int, out io.Write
 				return err
 			}
 			feed.Entries++
+		}
+		switch {
+		case feed.Valid:
+		case len(l.Entries) > 0 || leftOutIP(line, cfg):
+			feed.Valid = true
+		default:
+			feed.noEntry(line, false, false)
 		}
 		feed.Suppressed = feed.Suppressed || l.Suppressed
 		feed.ParseFail += l.ParseFail
@@ -111,6 +169,23 @@ func ParseIPFeed(r io.Reader, cfg IPConfig, ph string, content int, out io.Write
 		w.WriteByte('\n')
 	}
 	return feed, w.Flush()
+}
+
+// leftOutIP reports whether line, which gave no entry, holds one that Suppression leaves out, opens with an address, such as one of
+// the other family, or names 0.0.0.0, as a feed does that has nothing today. A comment holds none, and an address of the other
+// family inside a line is none: a page may name its visitor's.
+func leftOutIP(line string, cfg IPConfig) bool {
+	stripped := pfbStrip(line)
+	if !isContentLine(stripped) {
+		return false
+	}
+	for i, field := range strings.FieldsFunc(stripped, func(c rune) bool { return unicode.IsSpace(c) || strings.ContainsRune(`,;"`, c) }) {
+		if (i == 0 || strings.HasPrefix(field, "0.0.0.0")) && (validateIPv4(field) || validateIPv6(field)) {
+			return true
+		}
+	}
+	cfg.Suppression = false
+	return len(ParseIPLine(line, cfg).Entries) > 0
 }
 
 // CountContent is the empty-feed probe, pfb_ip_feed_content_count() behind the old path's file_exists() and filesize() > 0 gate:
@@ -162,6 +237,7 @@ type DNSBLFeed struct {
 	UpdateIP      bool
 	SchemeSkipped int
 	Stopped       bool
+	Reading
 }
 
 var errFeedEnd = errors.New("end of feed")
@@ -250,9 +326,12 @@ func ParseDNSBLFeed(r io.Reader, cfg DNSBLConfig, out io.Writer, sink Sink) (DNS
 			*dst = append(*dst, ip)
 		}
 	}
-	err := eachLine(r, func(line string, overlong, _ bool) error {
+	err := eachLine(r, func(line string, overlong, content bool) error {
 		lineNo++
 		if overlong {
+			if content {
+				feed.Unread++
+			}
 			sink.fail(FailRecord{LineNo: lineNo, Line: "line over 1 MiB", Raw: "line over 1 MiB"})
 			return nil
 		}
@@ -263,6 +342,11 @@ func ParseDNSBLFeed(r io.Reader, cfg DNSBLConfig, out io.Writer, sink Sink) (DNS
 		if l.Stop {
 			feed.Stopped = true
 			return errFeedEnd
+		}
+		if l.Address || len(l.Rows) > 0 && !l.Unread {
+			feed.Valid = true
+		} else {
+			feed.noEntry(line, !l.Unread, true)
 		}
 		for _, f := range l.Fail {
 			sink.fail(FailRecord{LineNo: lineNo, Line: f, Raw: rawLine(line)})

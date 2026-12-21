@@ -49,7 +49,7 @@ var failureCodes = []string{
 	"feed_probe_failed", "feed_redirect_refused", "feed_source_invalid", "feed_state_invalid", "fetcher_missing", "force_invalid",
 	"foreign_member", "geoip_directory_invalid", "geoip_directory_missing", "html_error_page", "http_status", "inner_mime_not_allowed",
 	"invalid_filename", "ip_parse_failed", "ip_unlocks_unreadable", "list_name_taken", "list_script_refused", "local_feed_failed",
-	"local_too_large", "member_refused", "mime_not_allowed", "no_database", "normalized_feed_unavailable", "not_a_maxmind_db",
+	"local_too_large", "member_refused", "mime_not_allowed", "no_database", "no_usable_entry", "normalized_feed_unavailable", "not_a_maxmind_db",
 	"nul_bytes", "nul_in_every_line", "parsed_publish_failed", "policy_group_missing", "policy_top1m_missing", "probe_failed", "probe_record_remove_failed", "probe_source_write_failed",
 	"probe_unavailable", "proxy_unusable", "publication_failed", "regex_cap_exceeded", "regex_feed_heavy", "rows_left_out", "rsync_failed",
 	"rsync_too_large", "rsync_unavailable", "run_folder_failed", "run_folder_unrecoverable", "safesearch_row_refused", "script_directory_invalid",

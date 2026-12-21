@@ -129,14 +129,16 @@
     },
     {
       "id": "ip_empty_after_parse",
-      "description": "A download with content but no address publishes nothing: the last list stays and no placeholder is added.",
+      "description": "A download with content but no address fails at its parse: the last list and download stay and no placeholder is added.",
       "kind": "ipv4",
       "custom": false,
       "baseline": "198.51.100.1\n",
       "source": "not an address\n",
       "pre": null,
       "post": null,
-      "expect": {"outcome": "empty", "stage": "", "postFailed": false, "entries": ["198.51.100.1"], "placeholder": "", "orig": "not an address\n"}
+      "expect": {"outcome": "failed", "stage": "parse", "postFailed": false, "entries": ["198.51.100.1"], "placeholder": "", "orig": "198.51.100.1\n"},
+      "old_expect": {"outcome": "empty", "stage": "", "orig": "not an address\n"},
+      "departure": "Issue #5126: a download with content of which the parser reads no entry is a failure of its parse, and as for any other nothing of the run is published. The retired block kept the last list and the new download, and did not say so."
     },
     {
       "id": "ip_empty_placeholder",
@@ -239,14 +241,16 @@
     },
     {
       "id": "ip_failed_post_script_comments",
-      "description": "A failed post-script that left only a comment in the download is undone before the empty check: the download still has a content line, so no placeholder is added and the last list stays.",
+      "description": "A failed post-script that left only a comment in the download is undone before the empty check: the download still has a content line, so no placeholder is added, the parse fails, and the last list and download stay.",
       "kind": "ipv4",
       "custom": false,
       "baseline": "198.51.100.1\n",
       "source": "not an address\n",
       "pre": null,
       "post": "printf '# nothing listed\\n' > \"$1\"; exit 1",
-      "expect": {"outcome": "empty", "stage": "", "postFailed": true, "entries": ["198.51.100.1"], "placeholder": "", "orig": "not an address\n"}
+      "expect": {"outcome": "failed", "stage": "parse", "postFailed": true, "entries": ["198.51.100.1"], "placeholder": "", "orig": "198.51.100.1\n"},
+      "old_expect": {"outcome": "empty", "stage": "", "orig": "not an address\n"},
+      "departure": "Issue #5126: a download with content of which the parser reads no entry is a failure of its parse, and as for any other nothing of the run is published. The retired block kept the last list and the new download, and did not say so."
     },
     {
       "id": "dnsbl_success",

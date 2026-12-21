@@ -109,6 +109,8 @@ type Result struct {
 	HPHostsStop       bool   `json:"hpHostsStop"`
 	// Detail is what a failed run's issue says, when its reason has more to tell than the stage it failed at.
 	Detail string `json:"detail,omitempty"`
+	// UnreadLines are the lines that Core could not read of a list refused as no_usable_entry; SchemeSkipped says how many strict parsing skipped.
+	UnreadLines int `json:"unreadLines,omitempty"`
 }
 
 // Stage runs feeds one at a time: a feed has one run folder, and the scripts assume no concurrent run on the same feed
@@ -234,6 +236,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	// issue #4473: the no_prefixes line of a whois that resolved, written once Run returns. Registered before the commit,
 	// so it runs after it and states what the publish made of the list.
 	noPrefixLine := ""
+	sourceChanged := false
+	// Registered before the commit too: a failure of the parse or the publish also says that the source answered.
+	defer func() { result.SourceChanged = sourceChanged }()
 	listOutcome := "" // the parse's disposition, before a partial whois makes the run whois_partial
 	defer func() {
 		if noPrefixLine != "" {
@@ -293,7 +298,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		returned = true
 	}()
 
-	sourceChanged, whoisPartial, whoisNoPrefixes := false, false, false
+	whoisPartial, whoisNoPrefixes := false, false
 	if force != "parse" {
 		origPath := feedPath(feed, ".orig")
 		switch {
@@ -633,7 +638,8 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 	source := ""
 	if norm.Normalized && pre == "" && post == "" {
 		if normalized, err := digest.File(norm.Path); err == nil {
-			key := normalized + "\n" + s.parseSettings(f)
+			// The last term: an earlier Core recorded a download without a usable entry as read (issue #5126).
+			key := normalized + "\n" + s.parseSettings(f) + "\nno_usable_entry"
 			if whoisNoPrefixes {
 				key += "\nno_prefixes_only"
 			}
@@ -846,6 +852,10 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 			parsed.Placeholder = again.Placeholder
 		}
 	}
+	// A post-script that left no content in its copy of the download returned nothing on purpose.
+	if parsed.NoUsableEntry() && (ran.Skipped || ran.Reason != "" || feedparse.CountContent(postProbe) > 0) {
+		return s.noUsableEntry(f, parsed.Reading, 0, result)
+	}
 	if parsed.Placeholder != "" { // the list is published empty
 		if removeIfExists(list.path) != nil || newFile(list.path, writeLines(nil)) != nil {
 			return failedFeed(f.ID, "parse", "ip_parse_failed")
@@ -858,6 +868,22 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 		result.Disposition = "empty" // the parse wrote no list: the last one stays, and stands for this input
 	}
 	return withRecord(feed, source, result)
+}
+
+// noUsableEntry refuses a list with content of which the parser could read none, such as a web page in place of the list
+// (issue #5126). As for any failed parse nothing of the run is published, the validators of the download included, so the next
+// check asks for the list again. strict is how many lines strict parsing skipped, whose own log line this run never reaches.
+func (s *Stage) noUsableEntry(f Feed, read feedparse.Reading, strict int, result Result) Result {
+	skipped := ""
+	if strict > 0 {
+		skipped = fmt.Sprintf(" (the Feed Line Parsing setting skipped %d of them)", strict)
+	}
+	result.Disposition, result.Stage, result.Reason = "failed", "parse", "no_usable_entry"
+	result.Detail = fmt.Sprintf("the list has no entry Core can use, and lines it cannot read: %d%s. The feed's last list, if any, stays",
+		read.Unread, skipped)
+	result.UnreadLines, result.SchemeSkipped = read.Unread, strict
+	s.sinks().Line(true, "\n[ %s ] %s\n", f.Name, result.Detail)
+	return result
 }
 
 // noContent reports whether the copy at path, whose CountContent is content, reads whole and holds no content line.
@@ -938,6 +964,9 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 		return failedFeed(f.ID, "post-script", "cancelled")
 	}
 	result.PostScriptFailed = ran.Reason != ""
+	if parsed.NoUsableEntry() {
+		return s.noUsableEntry(f, parsed.Reading, parsed.SchemeSkipped, result)
+	}
 	if !ran.Skipped {
 		source = "" // as for an IP feed: a script that took part leaves no reuse record
 	}

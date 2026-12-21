@@ -2073,8 +2073,8 @@ implementation (`logFiltered` in `go/pfb_core/crowdsec/log.go`).
 ## Feed content-sanity scan (ADR-49)
 
 **The scan is opt-in and its registered default is OFF.** `gen/pfb_feed_sanity` (a `PfbToggle`,
-default `''` ⇒ `Off`) gates the feed scan, there is no GUI checkbox, and on a default install no feed gets a content
-verdict. The TOP1M candidate check consults the same scanner unconditionally. Turning the flag on is a deliberate
+default `''` ⇒ `Off`) gates the feed scan, there is no GUI checkbox, and on a default install no download is refused for
+its text before the parse. The TOP1M candidate check consults the same scanner unconditionally. Turning the flag on is a deliberate
 operator choice; the default is an ADR-28 convention-2 decision (an off install pays no cost).
 
 Core runs the scanner (`go/pfb_core/feedfetch/sanity.go`, ported from PHP's `pfb_text_sanity()`): on a text or HTML
@@ -2084,6 +2084,19 @@ compressed-inner and ZIP inner-content MIME checks), that gate keeps its own rea
 archives that publish something other than a text list (GeoIP, ASN, TOP1M, Blacklist category trees), which keep their
 own validation, and a ZIP workbook, whose list is the addresses of its shared strings and which already refuses an
 addressless workbook (issue #2682).
+
+**The parse has a verdict of its own, whatever the flag says** (issue #5126): a feed with content lines of which none is
+an entry fails at `parse` with `no_usable_entry` (`feedparse.Reading`). It is judged on what the group's list script
+leaves, so a script may turn a web page into a list. Comments, blank lines and a script that returns nothing are no
+content, and an entry that Suppression or DNSBL IP leaves out still counts as read, as does an address of the other
+family where a line opens with it. Like any failed parse it publishes nothing of the run: the last list and download
+stay, so the next check of the source, or a forced download, takes a repaired list. A manual Update without force checks
+no source, and a Blacklist category waits for its provider's next archive. A header line that opens the feed, a line
+without a letter or digit (`[]`), an XML list without elements and an address that stands for nothing (`0.0.0.0`) are no
+failure; any other form of an empty list, such as `{"prefixes": []}` or a lone metadata line, is one, and needs a list
+script. An error of bare words between commas, such as `error,forbidden`, reads as a header and is no failure when it is
+all the feed holds. One entry is enough to pass, so a page that holds a bare address or domain is still taken as a list,
+and an Adblock rule is one whether or not pfB-DNS can use it.
 
 ## Change detection / content hashing (ADR-42)
 
