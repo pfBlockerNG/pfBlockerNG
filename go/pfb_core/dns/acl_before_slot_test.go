@@ -1,6 +1,8 @@
 package dns
 
 import (
+	"net"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -42,4 +44,33 @@ func TestADeniedPeerAtAFullConnectionLimitNeverReachesIt(t *testing.T) {
 			t.Fatalf("an allowed peer over the full DoQ limit brought the lines to %d, want 1: %s", n, r.logs.joined())
 		}
 	})
+}
+
+// A DoH connection gives its slot back once however often it is closed: net/http may close one both when the server
+// shuts down and when its own serve loop ends, and a second release would let the limit admit one more than it holds.
+func TestADoHConnectionClosedTwiceGivesItsSlotBackOnce(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	limit := newConnLimit("DoH", 2)
+	l := &limitedListener{Listener: ln, limit: limit, trusted: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, logf: t.Logf}
+	for range 2 {
+		dialRawFrom(t, ln.Addr().String(), clientAllowed)
+	}
+	first, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = second.Close() })
+	_ = first.Close()
+	_ = first.Close()
+	if n := limit.n.Load(); n != 1 {
+		t.Fatalf("%d DoH slots held after one of two connections was closed twice, want 1", n)
+	}
 }

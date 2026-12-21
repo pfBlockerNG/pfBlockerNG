@@ -21,8 +21,8 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// G17: 128 TCP connections at once, all from one address (which has no share of its own); the 129th is closed at accept
-// and the others are untouched.
+// G17: 128 TCP connections at once, all from one address (no budget has a share per address); the 129th is closed at
+// accept and the others are untouched.
 func TestTCPConnectionsOverTheCapAreClosedAtAccept(t *testing.T) {
 	r := newRig(t, rigConfig{acl: aclMixed})
 	r.autoAnswer(echoAnswer)
@@ -63,8 +63,8 @@ func TestTCPConnectionsOverTheCapAreClosedAtAccept(t *testing.T) {
 	}
 }
 
-// G17: 512 UDP queries in flight, all from one address (which has no share of its own); more are dropped without a
-// trace, one log line per flood.
+// G17: 512 UDP queries in flight, all from one address (no budget has a share per address); more are dropped without
+// a trace, one log line per flood.
 func TestUDPQueriesOverTheInflightCapAreDropped(t *testing.T) {
 	r := newRig(t, rigConfig{acl: aclMixed})
 	releaseFirst, releaseRest := make(chan struct{}), make(chan struct{})
