@@ -9,7 +9,8 @@ import (
 
 // Unbound reads a prefix length with atoi(3): a leading `+` and leading zeros are read too, so `/08` is /8. A zero
 // length must be written `0`, and a length over the family's width is refused; Unbound will not load either row.
-// TestACLOracleRowsUnboundReadsAndTheGatewayMissed checks these spellings against a running Unbound.
+// TestACLOracleRowsUnboundReadsAndTheGatewayMissed checks the lengths Unbound reads against a running Unbound; it does
+// not start on the refused ones.
 func TestACLPrefixLengthIsReadTheWayUnboundReadsIt(t *testing.T) {
 	read := []struct{ name, row, inside, outside string }{
 		{"leading zero", "10.0.0.0/08 deny", "10.200.1.1", "11.1.1.1"},
@@ -188,10 +189,10 @@ func TestACLSavingWithoutTheFinalNewlineKeepsTheDeny(t *testing.T) {
 	}
 }
 
-// A writer that has truncated the file and written only part of its last row must not have that part read: a cut
-// `deny_non_local` reads as `deny`. Once the row is whole, the next reload reads it. No other row names the client, so
+// A writer that has truncated the file and written only part of its last row must not have that part read on the
+// reload that finds it: a cut `deny_non_local` reads as `deny`. Each new last line waits for one more reload. No other row names the client, so
 // each step has its own outcome: unmatched (refuse), `deny_non_local` (forward) and `deny` (drop).
-func TestACLCutOffLastRowIsNeverRead(t *testing.T) {
+func TestACLCutOffLastRowWaitsForTheNextReload(t *testing.T) {
 	path := writeACLFile(t, aclText("11.0.0.0/8 allow"))
 	a := NewACL(path, t.Logf)
 	checkLookup(t, a, "10.1.1.1", ACLRefuse)
