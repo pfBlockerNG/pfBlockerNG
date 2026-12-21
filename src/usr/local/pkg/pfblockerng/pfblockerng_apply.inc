@@ -195,6 +195,12 @@ function pfb_dnsbl_custom_row(string $aliasname, mixed $custom): array {
 	];
 }
 
+// issue #5317: a Deny group's Custom List with Enable Domain/AS holds the addresses its domains and AS numbers resolve
+// to, not addresses the user typed, so Suppression's private/reserved filter applies to them as to a feed's.
+function pfb_ip_custom_list_resolved(array $list, bool $custom): bool {
+	return $custom && ($list['whois_convert'] ?? '') == 'on' && str_contains((string) ($list['action'] ?? ''), 'Deny');
+}
+
 /** @return array{count:int,loggable:bool} */
 function pfb_dnsbl_ipv4_count_decision(string $path): array {
 	$count = pfb_count_lines($path) ?? 0;
@@ -327,7 +333,7 @@ function pfb_dnsbl_reload_needed(bool $publish_failed, bool $data_changed, bool 
 
 /**
  * Parse one generic IP-feed line without touching run state or emitting output.
- * @param array{vtype:string,pftype:string,custom:bool,cidr_floor_v4:int|string,cidr_floor_v6:int|string,suppression:PfbToggle|string,range:string,ipv4:string,ipv6:string} $config
+ * @param array{vtype:string,pftype:string,custom:bool,resolved?:bool,cidr_floor_v4:int|string,cidr_floor_v6:int|string,suppression:PfbToggle|string,range:string,ipv4:string,ipv6:string} $config
  * @return array{entries:list<string>,line:string,suppressed:bool,parse_fail_delta:int,detailed_parse_fail:bool,messages:list<string>}
  */
 function pfb_ip_parse_line(string $raw_line, array $config): array {
@@ -359,9 +365,13 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 
 	$vtype       = $config['vtype'];
 	$pftype      = $config['pftype'];
-	$custom      = $config['custom'];
-	$pfbcidr     = $config['cidr_floor_v4'];
-	$pfbcidr_v6  = $config['cidr_floor_v6'];
+	// 'resolved' (pfb_ip_custom_list_resolved()): the Custom List's addresses get Suppression's private/reserved
+	// filter like a feed's, and keep the Custom List's exemption from the Suppression CIDR Limit. A dropped IPv4
+	// address of such a list sets 'suppressed', as a dropped IPv6 entry does, so a list left empty is replaced.
+	$resolved    = !empty($config['resolved']);
+	$custom      = $config['custom'] && !$resolved;
+	$pfbcidr     = $resolved ? 'Disabled' : $config['cidr_floor_v4'];
+	$pfbcidr_v6  = $resolved ? 'Disabled' : $config['cidr_floor_v6'];
 	$suppression = pfb_cfg_toggle_read($config['suppression'] ?? '');
 	$parse_error = FALSE;
 
@@ -512,6 +522,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 						$result['entries'][] = $sanitized['address'];
 					} else {
 						$result['parse_fail_delta']++;
+						$result['suppressed'] = $result['suppressed'] || $resolved;
 					}
 				}
 			}
@@ -527,6 +538,8 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 					if (!empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
 						$result['entries'][] = $sanitized['address'];
+					} else {
+						$result['suppressed'] = $result['suppressed'] || $resolved;
 					}
 				}
 			}
@@ -4457,6 +4470,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 											'vtype'         => $list['vtype'],
 											'pftype'        => $pftype,
 											'custom'        => $custom,
+											'resolved'      => pfb_ip_custom_list_resolved($list, $custom),
 											'cidr_floor_v4' => $pfbcidr,
 											'cidr_floor_v6' => $pfbcidr_v6,
 											'suppression'   => $pfb['supp'],
@@ -4547,12 +4561,14 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									$log		= "  Empty file, Adding '{$p_ip}' to avoid download failure.\n";
 									pfb_logger("{$log}", 1);
 							}
-							// All parsed IPv6 entries were suppressed; replace the list with the IPv6
-							// placeholder so stale (previously-loaded) entries are not left in the alias.
-							if (empty($ip_data) && $ip_suppressed && $list['vtype'] == '_v6') {
-								$p_ip     = "::{$pfb['ip_ph']}";
+							// All parsed IPv6 entries, or all the addresses a Deny Domain/AS Custom List resolved
+							// (issue #5317), were suppressed; replace the list with the placeholder so stale
+							// (previously-loaded) entries are not left in the alias.
+							if (empty($ip_data) && $ip_suppressed && ($list['vtype'] == '_v6' || pfb_ip_custom_list_resolved($list, $custom))) {
+								$p_ip     = $list['vtype'] == '_v6' ? "::{$pfb['ip_ph']}" : $pfb['ip_ph'];
 								$ip_data  = "{$p_ip}\n";
-								pfb_logger("  All IPv6 entries suppressed, adding '{$p_ip}' to avoid stale alias contents.\n", 1);
+								$p_family = $list['vtype'] == '_v6' ? 'IPv6' : 'IPv4';
+								pfb_logger("  All {$p_family} entries suppressed, adding '{$p_ip}' to avoid stale alias contents.\n", 1);
 							}
 
 							if (!empty($ip_data)) {
