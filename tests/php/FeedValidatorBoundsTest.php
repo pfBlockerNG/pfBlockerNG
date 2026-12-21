@@ -12,9 +12,11 @@ use PHPUnit\Framework\TestCase;
  * The change check sends the stored ETag as If-None-Match and, without one, the stored Last-Modified as
  * If-Modified-Since (pfb_download_fetch() reads both through pfb_validator_read()). An ETag longer than a host
  * accepts in a request header, or one holding a control byte, makes every later check fail (400/431); an ETag
- * of `*`, a list of several tags, or a date later than now can earn a 304 for content the stored copy is not.
- * Such a value is not stored, a stored one is removed when the response carries one, and one already stored is
- * not returned for sending, so a feed holding one recovers at its next check.
+ * of `*`, a list of several tags, or a date more than a day later than now can earn a 304 for content the stored
+ * copy is not. Such a value is not stored and one already stored is not returned for sending, so a feed holding
+ * one recovers at its next check. An unusable ETag also removes the stored one; a refused date keeps the stored
+ * date, which is older and so can only turn a 304 into a full download. One day of clock difference between
+ * the firewall and the feed host is allowed, so a firewall running behind keeps its dates.
  */
 #[CoversFunction('pfb_validator_read')]
 #[CoversFunction('pfb_validator_write')]
@@ -63,6 +65,8 @@ final class FeedValidatorBoundsTest extends TestCase
 			'star inside quotes'    => array('"a*b"'),
 			'bare'                  => array('abc123'),
 			'exactly 1 KiB'         => array('"' . str_repeat('c', 1022) . '"'),
+			'tab inside the quotes' => array("\"a\tb\""),
+			'UTF-8 inside quotes'   => array("\"caf\xc3\xa9\""),
 		);
 	}
 
@@ -111,21 +115,41 @@ final class FeedValidatorBoundsTest extends TestCase
 		$this->assertSame($etag, pfb_validator_read($base)['etag']);
 	}
 
-	public function test_a_future_last_modified_is_not_stored_and_removes_the_one_stored_before(): void
+	public function test_a_future_last_modified_is_not_stored_and_keeps_the_one_stored_before(): void
 	{
 		$base = "{$this->dir}/feed.orig";
 		file_put_contents("{$base}.lastmod", '1750000000');
 
 		pfb_validator_write($base, FALSE, time() + 365 * 86400);
 
-		$this->assertFalse(pfb_validator_read($base)['lastmod'], 'a date later than now must not be sent as If-Modified-Since');
-		$this->assertFileDoesNotExist("{$base}.lastmod");
+		$this->assertSame(1750000000, pfb_validator_read($base)['lastmod'],
+		    'a far-future date must not be stored; the older stored date can only earn a 200 for a newer copy');
+	}
+
+	public function test_a_future_last_modified_is_not_stored_without_one_before(): void
+	{
+		$base = "{$this->dir}/feed.orig";
+
+		pfb_validator_write($base, FALSE, time() + 86400 + 600);
+
+		$this->assertFileDoesNotExist("{$base}.lastmod", 'a date more than a day ahead must not be stored');
+	}
+
+	public function test_a_last_modified_within_a_day_ahead_is_stored(): void
+	{
+		// The firewall's clock may run behind the feed host's.
+		$base  = "{$this->dir}/feed.orig";
+		$stamp = time() + 86400 - 600;
+
+		pfb_validator_write($base, FALSE, $stamp);
+
+		$this->assertSame($stamp, pfb_validator_read($base)['lastmod']);
 	}
 
 	public function test_a_future_last_modified_already_stored_is_not_sent(): void
 	{
 		$base = "{$this->dir}/feed.orig";
-		file_put_contents("{$base}.lastmod", (string) (time() + 365 * 86400));
+		file_put_contents("{$base}.lastmod", (string) (time() + 86400 + 600));
 
 		$this->assertFalse(pfb_validator_read($base)['lastmod'], 'a feed already holding a future date must recover at its next check');
 	}
