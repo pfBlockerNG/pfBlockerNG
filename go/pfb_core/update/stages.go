@@ -45,7 +45,8 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
 // apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
 // not be launched (issue #4598: Core owns apply retries), and each feed's failed downloads on the day FailuresDay (local
-// date), which the retry cap ingest.skipFeedLimit is compared with, and the Record the metrics read. It holds no setting.
+// date), which the retry cap ingest.skipFeedLimit is compared with, the Record the metrics read, and the failures left open
+// (issue #5121). It holds no setting.
 const updaterStateName = "updater.json"
 
 type updaterState struct {
@@ -57,6 +58,7 @@ type updaterState struct {
 	FailuresDay      string            `json:"failuresDay,omitempty"`
 	Failures         map[string]int    `json:"failures,omitempty"` // feed name -> failed downloads on FailuresDay
 	Record
+	OpenWork []openWork `json:"openWork,omitempty"` // what GetUpdateFailures answers
 }
 
 // loadUpdaterState is the Updater's state in dir, which it only reads: empty before the first Update, and with the error for one
@@ -200,10 +202,13 @@ func (u *updater) workList() error {
 		}
 		u.snap[id] = v
 	}
+	u.did("bypass-list")
 	switch clients, _, err := u.settings.BypassMigrated(); { // Core stores it once it serves this Update's snapshot
 	case err != nil:
-		u.issues = append(u.issues, apply.Issue{Resource: "dnsbl", Stage: "apply", Code: "bypass_migration_refused",
-			Message: "the DNSBL bypass list cannot become a Group Policy, and goes on as it is until the User Groups and Group Policies leave room for it: " + oneLine(err)})
+		issue := apply.Issue{Resource: "dnsbl", Stage: "apply", Code: "bypass_migration_refused",
+			Message: "the DNSBL bypass list cannot become a Group Policy, and goes on as it is until the User Groups and Group Policies leave room for it: " + oneLine(err)}
+		u.issues = append(u.issues, issue)
+		u.did("bypass-list", u.buildFailures([]apply.Issue{issue})...)
 	case clients != nil:
 		u.snap["policy/clients"], u.migrates = clients, settingText(rows(clients["policies"])[0], "name")
 	}
@@ -424,6 +429,7 @@ func (u *updater) outcome(line Result) error {
 func (u *updater) extrasStage() error {
 	if u.req.Trigger != "apply" {
 		u.extrasOut = u.extras.Stage(context.Background(), u.req.Extras)
+		u.didExtras(u.extrasOut)
 	}
 	line := Result{Outcomes: map[string]string{}, Attempted: u.extrasOut.Attempted, GeoIPReady: new(true)}
 	for _, id := range u.extrasOut.Succeeded {
@@ -438,6 +444,8 @@ func (u *updater) extrasStage() error {
 // top1mWhitelist builds pfbalexawhitelist.txt from top-1m.csv before each DNSBL build that reads it (TOP1M on), as the
 // former PHP pass did (#4522); a build that fails keeps the previous whitelist.
 func (u *updater) top1mWhitelist() {
+	const work = "dnsbl/top1m"
+	u.did(work)
 	p := u.snap["policy/dnsbl"]
 	if !flag(p, "top1m") {
 		return
@@ -446,6 +454,7 @@ func (u *updater) top1mWhitelist() {
 		Inclusions: settingItems(p["top1mInclusions"], "tld"), Count: num(p, "top1mCount")})
 	if !res.Published {
 		u.sinks.Line(true, "Core Updater: TOP1M whitelist not rebuilt: %s\n", res.Reason)
+		u.did(work, Failure{Resource: work, Stage: "parse", Code: "top1m_whitelist_failed", Message: "the last TOP1M whitelist stays: " + res.Reason})
 	}
 }
 
@@ -506,6 +515,12 @@ func (u *updater) changeDetection() error {
 				issue.Credential = apply.MissingCredential{Set: item.Feed.Credential, Fields: item.Feed.Missing}
 			}
 			u.issues = append(u.issues, issue)
+			u.didFeed(item, feedstage.Result{}, &issue)
+		} else if plan.Decision != worklist.Now && item.Change.Verdict == feedstage.VerdictFailed {
+			u.checked(item.Feed.ID, feedFailure(item.Feed, apply.Issue{Stage: "download", Code: item.Change.Reason,
+				Message: "the feed failed at its check; its last list stays"}))
+		} else if plan.Decision != worklist.Now && item.Change.Verdict == feedstage.VerdictUnchanged && asked(item, feedstage.Result{}) {
+			u.checked(item.Feed.ID)
 		}
 		// A feed the stage does not run now finished with its check.
 		if item.Outcome != "" && (plan.Decision != worklist.Now || item.Stopped != "") {
@@ -625,20 +640,23 @@ func (u *updater) runFeeds(kinds ...string) error {
 			continue
 		}
 		r := u.stages[item.Feed.Kind].Run(context.Background(), item.Feed, item.Change)
-		if failedTransfer(r) {
-			if err := u.countFailure(item.Feed.Name); err != nil {
-				return err
-			}
-		}
+		var failed *apply.Issue
 		switch r.Disposition {
 		case "changed", "reparsed":
 			u.changed[item.Feed.Name] = true
 		case "failed":
 			stage := map[string]string{"script": "script", "parse": "parse", "normalize": "parse", "publish": "parse"}[r.Stage]
-			u.issues = append(u.issues, apply.Issue{Resource: u.issueResource(item.Feed), Stage: cmp.Or(stage, "download"), Code: cmp.Or(r.Reason, "feed_failed"),
-				Message: cmp.Or(r.Detail, "the feed failed at its "+cmp.Or(r.Stage, "run")+" stage; its last list stays"+refusedAccess(item.Feed, r.Reason))})
+			failed = &apply.Issue{Resource: u.issueResource(item.Feed), Stage: cmp.Or(stage, "download"), Code: cmp.Or(r.Reason, "feed_failed"),
+				Message: cmp.Or(r.Detail, "the feed failed at its "+cmp.Or(r.Stage, "run")+" stage; its last list stays"+refusedAccess(item.Feed, r.Reason))}
+			u.issues = append(u.issues, *failed)
 			if item.Feed.Format == "geoip" {
 				u.geoFailed = true
+			}
+		}
+		u.didFeed(item, r, failed)
+		if failedTransfer(r) {
+			if err := u.countFailure(item.Feed.Name); err != nil {
+				return err
 			}
 		}
 		if item.Marker != "" { // a provider's marker stays while a category of it failed
@@ -670,6 +688,7 @@ func failedTransfer(r feedstage.Result) bool {
 // noteRefusedScripts files a list_script_refused issue for each stored list script of f's group that the run skips, once
 // per Update for each kind, group, slot and script: the apply raises a notice and a notification from it (owner decision).
 func (u *updater) noteRefusedScripts(f feedstage.Feed) {
+	u.did(scriptWork(f))
 	for _, slot := range u.stages[f.Kind].RefusedListScripts(f) {
 		name := f.PreScript
 		if slot == "post" {
@@ -683,9 +702,12 @@ func (u *updater) noteRefusedScripts(f feedstage.Feed) {
 			u.refusedScripts = map[refusedScript]bool{}
 		}
 		u.refusedScripts[key] = true
-		u.issues = append(u.issues, apply.Issue{Resource: u.issueResource(f), Stage: "script", Code: "list_script_refused",
+		issue := apply.Issue{Resource: u.issueResource(f), Stage: "script", Code: "list_script_refused",
 			Message: fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; it was skipped",
-				f.Group, slot, name)})
+				f.Group, slot, name)}
+		u.issues = append(u.issues, issue)
+		u.did(scriptWork(f), Failure{Resource: scriptWork(f), Stage: issue.Stage, Code: issue.Code, Message: issue.Message, Group: f.Group,
+			Params: map[string]any{"slot": slot, "script": name}})
 	}
 }
 
@@ -748,6 +770,7 @@ func (u *updater) publishDNSBLStage() error {
 	u.dnsblOut = out
 	u.issues = append(u.issues, out.Issues...)
 	if err == nil {
+		u.did("dnsbl", u.buildFailures(out.Issues)...)
 		u.keepLists(keptDNSBL)
 		if u.migrates != "" && dnsblActive(u.snap) && !slices.ContainsFunc(out.Issues, func(i apply.Issue) bool { return i.Code == "dnsbl_snapshot_failed" }) {
 			u.sinks.Line(false, "Core Updater: the DNSBL bypass list becomes the Group Policy %q: SafeSearch and No AAAA no longer apply to its clients either\n", u.migrates)
@@ -765,13 +788,17 @@ func (u *updater) geoSets() error {
 		Force: u.req.Trigger == "manual" && u.req.Force == "parse", GeoIPChanged: u.geoMarker || u.extrasOut.GeoIPChanged,
 		Log: u.lineWriter()}.Build(context.Background(), u.snap["feeds/geoip"])
 	u.geoSetsOut = sets
+	u.did("geoip")
 	switch {
 	case errors.Is(err, ErrNoCountryData):
 		u.sinks.Line(false, "Core Updater: no GeoIP country data: no continent set is built\n")
+		u.did("geoip", Failure{Resource: "geoip", Stage: "parse", Code: "country_data_missing", Message: "no continent set is built: " + err.Error()})
 		u.geoFailed = true
 	case err != nil:
 		u.sinks.Line(true, "Core Updater: %s\n", oneLine(err))
-		u.issues = append(u.issues, apply.Issue{Resource: "geoip", Stage: "parse", Code: "continent_set_failed", Message: oneLine(err)})
+		issue := apply.Issue{Resource: "geoip", Stage: "parse", Code: "continent_set_failed", Message: oneLine(err)}
+		u.issues = append(u.issues, issue)
+		u.did("geoip", u.buildFailures([]apply.Issue{issue})...)
 		u.geoFailed = true
 	}
 	return nil
@@ -801,6 +828,7 @@ func (u *updater) publishIP() error {
 	only := u.scope() == "dnsbl"
 	sets := IPSets{FeedDirs: map[string]string{"ipv4": u.db("original"), "ipv6": u.db("original")}, Folders: u.folders(),
 		StateDir: u.stateDir, Store: u.store}
+	before := len(u.issues)
 	geo, closer, err := CountryLookup(filepath.Join(u.loop.GeoIPDir, "GeoLite2-Country.mmdb"))
 	switch {
 	case err == nil:
@@ -815,10 +843,14 @@ func (u *updater) publishIP() error {
 		u.issues = append(u.issues, apply.Issue{Resource: IPHolesID, Stage: "dedup", Code: "ip_unlocks_unreadable",
 			Message: "the temporary IP unlocks cannot all be read, so each one that cannot is blocked again: " + err.Error()})
 	}
+	u.did("ip-lookups", u.buildFailures(u.issues[before:])...)
 	out, err := sets.Build(context.Background(), IPInput{Settings: u.snap, Changed: u.changed, GeoSets: u.geoSetsOut,
 		DNSBLIP: u.dnsblOut.DNSBLIP, DNSBLIPOnly: only, Holes: LiveIPHoles(holes, loopNow())})
 	u.ipOut = out
 	u.issues = append(u.issues, out.Issues...)
+	if err == nil {
+		u.didIPSets(out.Issues, only)
+	}
 	if err == nil && !only {
 		u.keepLists(keptIP)
 		u.closing(out.Closing)
@@ -1009,6 +1041,7 @@ func (u *updater) applyStage() error {
 			kept = slices.DeleteFunc(kept, u.covers)
 		}
 		u.state.Open = openFailures(kept, u.issues, res.Failed)
+		u.didApply(!blind && err == nil, res.Failed)
 	}
 	// issue #4598: an apply that failed, or whose result cannot be read, is owed until one succeeds, with the firewall reload
 	// it reported, or may have left, not launched; recorded at once, in one write, whatever follows

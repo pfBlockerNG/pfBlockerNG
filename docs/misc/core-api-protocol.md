@@ -224,6 +224,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `force`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string |
 | `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the scheduled Updates last ran and are next due, and each item's last successful check |
+| `GetUpdateFailures` | none | `{"failures": [{"resource", "stage", "code", "params", "message", "since", "feed", "group", "provider"}]}`: what Updates left failed, such as feeds that do not download ([GetUpdateFailures](#getupdatefailures)) |
 | `ResetFeedFailures` | `requestId` | `{}`: every feed's failed-download count for the day is reset ([ResetFeedFailures](#resetfeedfailures)); `unavailable` when the Updater's state cannot be read or written |
 | `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type", "expires", "lock"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` and `lock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs, or for a non-empty set with no manifest; `unavailable` without `--resource-dir` |
 | `GetTemporaryUnlocks` | none | `{"unlocks": [{"domain", "type", "expires", "lock"}]}` (`lock` only on a lock): the manifest's unexpired `unlock` and `lock` rows, `[]` without a manifest; `unavailable` without `--resource-dir` |
@@ -1143,8 +1144,8 @@ the PHP readers (`pfb_hook_timeout()`, `pfb_hook_script_valid()`; `pfb_get_hooks
 
 Core runs the singleton Update and its quarter-hour scheduler (issue #3941, map #3813) when it starts with
 `--update-cmd PATH` ([Update command](#update-command)). Without the flag Core runs no scheduler and `StartUpdate`,
-`GetUpdate`, `GetSchedule` and `ResetFeedFailures` answer `unavailable` ("Core runs no scheduler: start it with --update-cmd"). The pfSense
-layer relays these calls from its authenticated pages; Core is never exposed to a browser.
+`GetUpdate`, `GetUpdateFailures`, `GetSchedule` and `ResetFeedFailures` answer `unavailable` ("Core runs no scheduler: start it with --update-cmd"). The pfSense
+layer relays these calls but `GetUpdateFailures` from its authenticated pages; Core is never exposed to a browser.
 
 - **One Update at a time.** Every trigger goes through one gate: the scheduler's own `scheduled`, and `manual`, `apply` and
   `retry` from `StartUpdate`. The gate is a nonblocking lock held for the whole run: a second Update is refused, never
@@ -1397,6 +1398,157 @@ start. It is a string because it exceeds 2^53, which a browser or a PHP float ho
 The cursor generation is stored with worker status and remains valid for the same retained log across a Core restart. Before
 following a cursor after a new admission, clients should compare `update.startedAt` and drop `after` if it changed. `startedAt`
 has one-second precision and may not distinguish two Update admissions made in the same second.
+
+### GetUpdateFailures
+
+Takes no parameters; read-only (issue #5121). `{"failures": [...]}` is what Updates left failed, sorted by `resource`, `[]` when
+nothing is. It survives a restart of Core. Each failure is:
+
+| Field | Value |
+|---|---|
+| `resource` | what failed: `feed/<feed id>`, `group/<kind>:<group>` (its list scripts), an `ip-set/*`, `ip-aggregate/*` or `dnsbl/*` id, `policy/<policy id>` (a Group Policy), `dnsbl` (the DNSBL bypass list, which becomes a Group Policy), `geoip`, `ip-set/feeds` and `dnsbl/feeds` (the kept lists), `geo-catalog`, `ip-holes` (the temporary IP unlocks), or an Extra: `extra/geoip/<file>`, `extra/geoip/countries`, `extra/asn/<file>`, `extra/top1m`, `extra/blacklist/<provider id>` |
+| `stage` | `download`, `script`, `parse`, `dedup` or `apply` |
+| `code` | one of the codes below; a client decides and translates on it |
+| `params` | an object of what varies in the text of the `code`, as with the [codes of the settings checks](#codes-of-the-settings-checks): only with a code whose meaning below names its params |
+| `message` | English detail for people, at most 1,024 bytes of ASCII. Credentials, tokens and the paths and queries of feed URLs are hidden in it, as in the log |
+| `since` | when the Update started that found the resource failing first, in Unix seconds; kept while later ones fail, even with another code |
+| `feed`, `group`, `provider` | the names a text needs, each only when there is one: the feed's header (none for a group's custom list), its group (none for a Blacklist category, which `provider` names), and the Blacklist provider's id or the TOP1M provider |
+
+`resource`, `stage` and `code` together identify a failure, and it is open while any entry has those three. Two entries can share them:
+keeping lists and putting them back fail separately, and so do a group's pre- and post-script.
+
+A failure closes when an Update does the failed work again without it, or when what it names left the settings or was switched off
+there (a feed, a group's list scripts, a Group Policy, Baseline's TOP1M or an Extra), which the next Update sees:
+
+- **A feed** closes once its source answers and its list is built. A failed download also closes when a check outside the apply
+  window finds the feed unchanged. A failure of its script or its parse stays open beside a later failed download or check, which
+  ends before either runs again. An Update that does not ask the source closes nothing of it: the feed is not due, is of the other
+  scope, is past the retry cap, or is only parsed again (a Reload). A failure of the Reload itself closes with the next one that
+  succeeds; a script that failed on a download stays open until the next one. The download failure of a feed put
+  on hold closes with the next Update that finds its list, as it is not downloaded again.
+- **A set** that was not loaded closes with the next apply that reports a whole result and covers the set.
+- **The DNSBL bypass list** closes with the next Update, of any scope, that can make it a Group Policy or finds it empty.
+- **An Extra** closes with its next download, or a check that finds it unchanged. Every other failure closes when its part of the
+  build runs again: the DNSBL's, a Group Policy's included, with the next DNSBL build.
+
+Any other setting that changes inside such work closes nothing by itself: a list script taken away from a feed or from one of a
+group's two slots, a Group Policy's own TOP1M, another TOP1M provider. The failure closes with the next Update that does that work,
+and one that follows it on the same resource keeps its `since`.
+
+An Update closes nothing of work that it did not reach. One that the apply defers closes what it did before. The failures are saved
+once, at its end: an Update killed before that closes nothing, and one killed just after it has closed them, whatever `GetUpdate`
+says of that Update.
+
+While pfBlockerNG is off, no source is asked and nothing is built, but the apply that runs then closes the failures of sets. An
+Update that fails as a whole is `failed` in [GetUpdate](#getupdate), and is no entry here.
+
+Only an Update changes the answer, and before `GetUpdate` shows it finished: a client that follows Updates reads the failures again
+when `update.finishedAt` appears or `update.startedAt` moves, and needs no other signal.
+
+```json
+{"failures": [{"resource": "feed/ipv4:Abuse_v4", "stage": "download", "code": "http_status", "params": {"status": 404},
+  "message": "the feed failed at its fetch stage; its last list stays: 404 Not Found", "since": 1764849600, "feed": "Abuse", "group": "Bad_hosts"}]}
+```
+
+| `code` | `stage` | Meaning |
+|---|---|---|
+| `archive_not_publishable` | download | a download of the Extras is no archive Core can publish |
+| `baseline_commit_failed` | parse | the new list was not put in place whole; the next Update finishes it |
+| `baseline_unavailable` | download | the copy of the last download is no file Core can read |
+| `below_min_content` | download, parse | the start of the body (its first 64 KiB) holds no line but blank ones and comments |
+| `blacklist_not_archive` | download | the Blacklist provider answered with no archive |
+| `bypass_migration_refused` | apply | the DNSBL bypass list of an earlier version cannot become a Group Policy, and stays as it is; `message` says why |
+| `cancelled` | download, script, parse | the run was cancelled |
+| `compressed_mime_not_allowed` | download | the compressed body holds no list, but a file of another type |
+| `continent_set_failed` | parse | a GeoIP continent set was not built |
+| `country_conversion_failed` | parse | the country lists were not made from the GeoIP download |
+| `country_data_missing` | parse | GeoIP continents are selected, and there are no converted country lists to build them from |
+| `country_lookup_failed` | dedup | the GeoIP database cannot be opened: the reputation checks run without countries |
+| `credential_missing` | download | the feed waits for values of its credential set; params: `set`, its id, and `fields`, those without a usable value, `[]` when the set does not exist |
+| `curl_incomplete` | download | no complete answer: no connection, a TLS failure, a timeout or a body cut short |
+| `custom_source_unavailable` | download | the text of a custom list could not be stored |
+| `dnsbl_parse_failed` | parse | the DNSBL list could not be parsed |
+| `dnsbl_snapshot_failed` | apply | what pfB-DNS serves was not written; it keeps the previous data |
+| `dnsbl_unlocks_unreadable` | apply | the temporary unlocks could not be read, so none is kept |
+| `download_too_large` | download | the body is over the size limit |
+| `et_reprocess_failed` | parse | the ET IQRisk download could not be split into categories again |
+| `extra_failed` | download | an Extra failed for a reason without a code of its own; the message has it |
+| `extraction_failed` | download, parse | the archive could not be unpacked; at `parse`, the ET IQRisk download that Core keeps could not be split into categories again |
+| `fail_marker_publish_failed` | download | the note that the download failed could not be stored |
+| `fail_marker_remove_failed` | download | the note of an earlier failed download could not be removed, so the feed is not run |
+| `feed_directory_invalid` | download | Core was started with a feed folder it cannot use |
+| `feed_directory_missing` | download | Core was started without a feed folder |
+| `feed_directory_unavailable` | download | the feed folder is not there |
+| `feed_failed` | download | the feed failed without a reason |
+| `feed_fetch_failed` | download | the download failed for a reason without a code of its own |
+| `feed_folder_unrecoverable` | download | an interrupted run in the feed folder could not be finished, so the feed is not run |
+| `feed_force_prepare_failed` | download | what a forced download drops first could not be removed |
+| `feed_host_refused` | download | the feed-host policy refuses the host, such as one with a private address |
+| `feed_host_unresolved` | download | the name of the host did not resolve |
+| `feed_kind_invalid` | download | the feed is of no kind Core knows |
+| `feed_lists_not_kept` | apply | parsed lists could not be kept for, or put back after, a restart that empties the database folder |
+| `feed_name_invalid` | download | the name of the feed cannot be a file name, so the feed is not run |
+| `feed_name_refused` | parse | the name of the feed cannot name DNSBL data, so the feed is left out |
+| `feed_name_taken` | download | another DNSBL feed has the name of this Blacklist category, which is not run |
+| `feed_probe_failed` | download | the check for a new version failed for a reason without a code of its own |
+| `feed_redirect_refused` | download | the server redirects to a place Core does not follow, or too many times |
+| `feed_source_invalid` | download | the URL, domain or AS number of the feed is not valid |
+| `feed_state_invalid` | download | the feed has a state Core does not know |
+| `fetcher_missing` | download | an internal error: the feed has nothing to download with |
+| `force_invalid` | download | an internal error: the force of the Update is not known |
+| `foreign_member` | download | the GeoIP archive holds a file MaxMind does not ship |
+| `geoip_directory_invalid` | download | Core was started with a country folder it cannot use |
+| `geoip_directory_missing` | download | Core was started without a country folder |
+| `html_error_page` | download | the server answered with a web page, not a list |
+| `http_status` | download | the server answered with a status that gives Core no list: an error, a success without a list such as 204, or 304 Not Modified when Core has no copy to keep; params: `status`, the HTTP status, a number |
+| `inner_mime_not_allowed` | download | the archive holds no list, but a file of another type |
+| `invalid_filename` | download | the name of the Blacklist archive, without its suffix, is not one Core takes |
+| `ip_parse_failed` | parse | the IP list could not be parsed |
+| `ip_unlocks_unreadable` | dedup | some temporary IP unlocks could not be read, so those addresses are blocked again |
+| `list_name_taken` | apply | a set Core builds itself has the name of this feed, which is left out of its group |
+| `list_script_refused` | script | a list script of the group does not exist or does not fit, and was skipped; params: `slot`, `pre` or `post`, and `script`, its name |
+| `local_feed_failed` | download | the local file of the feed could not be read |
+| `local_too_large` | download | the local file of the feed is over the size limit |
+| `member_refused` | apply | rows of the set that are no address or prefix were left out |
+| `mime_not_allowed` | download | the body is a file of a type that is no list |
+| `no_database` | download | the GeoIP archive holds no database |
+| `normalized_feed_unavailable` | parse | the downloaded list could not be read again for its parse |
+| `not_a_maxmind_db` | download | the downloaded database is none |
+| `nul_bytes` | download | the body holds binary data |
+| `nul_in_every_line` | parse | every line of the list holds a NUL, such as UTF-16 without its mark |
+| `parsed_publish_failed` | parse | the parsed list could not be put in place |
+| `policy_group_missing` | apply | the Group Policy does not apply, as a DNSBL group it uses does not exist or is disabled; params: `policy` and `group`, their names |
+| `policy_top1m_missing` | apply | the Group Policy has no TOP1M list, and blocks what it would permit; params: `policy`, its name |
+| `probe_failed` | download | the archive is damaged |
+| `probe_record_remove_failed` | download | what an earlier check kept could not be removed |
+| `probe_source_write_failed` | download | what the check downloaded could not be recorded, so the feed is not run |
+| `probe_unavailable` | download | what an earlier check kept for another URL could not be removed, so the feed is not run |
+| `proxy_unusable` | download | the proxy of the settings cannot be used for the download |
+| `publication_failed` | download | the download of an Extra could not be put in place |
+| `regex_cap_exceeded` | parse, apply | the feed's regex rules are more, or compile to more instructions, than one feed may have: the new list is refused, or served without them |
+| `regex_feed_heavy` | parse | a warning: the feed is served, and its many regex rules slow DNS lookups |
+| `rows_left_out` | parse | rows of the list cannot be stored and were left out |
+| `rsync_failed` | download | rsync failed |
+| `rsync_too_large` | download | what rsync brought is over the size limit |
+| `rsync_unavailable` | download | Core was started without an rsync program |
+| `run_folder_failed` | download | the working folder of the feed could not be made |
+| `run_folder_unrecoverable` | parse | an interrupted run of the feed could not be finished |
+| `safesearch_row_refused` | parse | a row of the SafeSearch data has the wrong shape and was left out |
+| `script_directory_invalid` | download | Core was started with a script folder it cannot use |
+| `script_failed` | script | the pre-script of the group failed |
+| `semantic_invalid` | download | the TOP1M download holds no list of domains |
+| `set_id_taken` | apply | another group, or a set Core builds itself, has the name of this set, which is not published |
+| `set_not_applied` | apply | the firewall did not take the set whole; what it holds of the set is not known. For `geo-catalog`: the catalog was not put in place |
+| `set_not_read` | apply | the set could not be read back to load it; the firewall keeps what it had. For `geo-catalog`: the catalog could not be read, and the last one stays |
+| `set_unpublishable` | apply | the name of the group is reserved or too long for a firewall table |
+| `staging_space_low` | download, parse | the disk has less room than the archive takes, so it is not unpacked |
+| `top1m_whitelist_failed` | parse | the TOP1M whitelist was not built; the last one stays |
+| `unsafe_member_name` | download | the archive holds a file that would leave its folder |
+| `validators_retire_failed` | download | what Core keeps to ask for changes only could not be dropped |
+| `verdict_invalid` | download | an internal error: the feed was run without its check |
+| `whois_failed` | download | no entry of the AS or domain list could be resolved |
+| `whois_partial` | download | some entries of the AS or domain list could not be resolved; the others are in the list |
+| `xlsx_too_many_addresses` | download | the workbook holds more addresses than Core takes |
 
 ### GetSchedule
 
@@ -2084,7 +2236,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was
   asked to load; `requestedRemoved`, each removal), and the feeds left pending (`pendingFeeds`), which keep, until an Update's settle succeeds, the earlier
   ones and every feed that Update ran, the retry cap's ledger (`failures`, each feed's failed downloads on the local
-  day `failuresDay`), and what [GetMetrics](#getmetrics) reads: `lastStart`, `lastEnd` and `openFailures`. The Blacklist providers' `.update` markers and `geoip.update` are consumed only
+  day `failuresDay`), and what [GetMetrics](#getmetrics) reads: `lastStart`, `lastEnd` and `openFailures`, and what [GetUpdateFailures](#getupdatefailures) answers: `openWork`. The Blacklist providers' `.update` markers and `geoip.update` are consumed only
   once the settle succeeded, `geoip.update` only when no geoip-format feed failed or was out of scope. The first loop run
   moves the PHP pass's DNSBL downloads from `dnsblorig` into `dnsbl` under `dbDir` (`update/dnsblorig.go`).
   The last stage, after the settle, is Kill States (`killStates` of [`policy/ip`](#projection-policyip)): it asks the Outpost to end the

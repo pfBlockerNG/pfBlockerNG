@@ -23,6 +23,9 @@ import (
 // to the parity corpus in tests/extras/fixtures/parity. A failed or refused Extra keeps what it published before. The
 // asn, blacklist, geoip and top1m types are translated; any other kind is refused before it is fetched.
 
+// GeoIPCSV is the Download of the country CSVs' row, which the IP tab can skip.
+const GeoIPCSV = "GeoLite2-Country-CSV.zip"
+
 // extrasTimeout is what every pfblockerng.php verb passes the former PHP pfblockerng_download_extras().
 const extrasTimeout = 600 * time.Second
 
@@ -33,7 +36,7 @@ type Extra struct {
 	Dir      string // the folder: the GeoIP share or the database folder
 	Download string // the download's file name in Dir (file_dwn)
 	File     string // the published file's name in Dir; empty for the GeoLite2 CSV zip
-	Provider string // top1m: the provider (PfbTop1mSource), which also names its row shape
+	Provider string // top1m: the provider (PfbTop1mSource), which also names its row shape; blacklist: the provider's id
 	// A blacklist row: the provider's title, which names it in the report, and any credentials of its own.
 	Name, Username, Password string
 }
@@ -61,6 +64,7 @@ type ExtrasConfig struct {
 // refusal only.
 type ExtrasRow struct {
 	Kind, Download string
+	Provider       string // of the Blacklist (its id) or of the TOP1M list
 	Result
 }
 
@@ -118,7 +122,7 @@ func (f *Fetcher) DownloadExtras(ctx context.Context, cfg ExtrasConfig, extras [
 			}
 			r.Reason, r.Detected = cfg.redact(r.Reason, x), cfg.redact(r.Detected, x)
 		}
-		res.Rows = append(res.Rows, ExtrasRow{Kind: x.Kind, Download: x.Download, Result: r})
+		res.Rows = append(res.Rows, ExtrasRow{Kind: x.Kind, Download: x.Download, Provider: x.Provider, Result: r})
 	}
 	return res
 }

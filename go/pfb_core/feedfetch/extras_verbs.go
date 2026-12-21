@@ -102,7 +102,7 @@ func (v ExtrasVerb) plan(log func(string)) []Extra {
 		{Kind: "geoip", URL: "https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz",
 			Dir: v.GeoIPShare, Download: "GeoLite2-Country.tar.gz", File: "GeoLite2-Country.mmdb"},
 		{Kind: "geoip", URL: "https://download.maxmind.com/geoip/databases/GeoLite2-Country-CSV/download?suffix=zip",
-			Dir: v.GeoIPShare, Download: "GeoLite2-Country-CSV.zip"},
+			Dir: v.GeoIPShare, Download: GeoIPCSV},
 		{Kind: "top1m", URL: top1mProviderOf(s.Top1MProvider).url, Dir: v.DBDir, Download: "top-1m.csv.zip",
 			File: "top-1m.csv", Provider: s.Top1MProvider},
 		{Kind: "asn", URL: "https://ipinfo.io/data/free/asn.mmdb?token=", Dir: v.GeoIPShare, Download: "asn.mmdb",
@@ -172,7 +172,7 @@ func (v ExtrasVerb) blacklist(log func(string)) []Extra {
 			log("\nBlacklist provider [ " + p.ID + " ] skipped: its feed names no file\n")
 			continue
 		}
-		rows = append(rows, Extra{Kind: "blacklist", URL: p.Feed, Dir: v.DBDir, Download: name, File: name, Name: p.Title,
+		rows = append(rows, Extra{Kind: "blacklist", URL: p.Feed, Dir: v.DBDir, Download: name, File: name, Name: p.Title, Provider: p.ID,
 			Username: p.Username, Password: p.Password})
 	}
 	var logged []string

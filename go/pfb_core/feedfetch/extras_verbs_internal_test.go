@@ -37,11 +37,11 @@ func verbSettings() ExtrasSettings {
 // Each verb's rows are pfblockerng.php's (the line each case cites), from the same settings.
 func TestTheExtrasVerbsSelectTheirRows(t *testing.T) {
 	ut1 := Extra{Kind: "blacklist", URL: "https://dsi.ut-capitole.fr/blacklists/download/blacklists.tar.gz", Dir: "/db",
-		Download: "ut1.tar.gz", File: "ut1.tar.gz", Name: "UT1"}
+		Download: "ut1.tar.gz", File: "ut1.tar.gz", Name: "UT1", Provider: "ut1"}
 	ex := Extra{Kind: "blacklist", URL: "https://lists.example/cat/ex.tar.gz?key=k", Dir: "/db", Download: "ex.tar.gz",
-		File: "ex.tar.gz", Name: "Example", Username: "u", Password: "p"}
+		File: "ex.tar.gz", Name: "Example", Provider: "ex", Username: "u", Password: "p"}
 	other := Extra{Kind: "blacklist", URL: "https://other.example/other.tar.gz", Dir: "/db", Download: "other.tar.gz",
-		File: "other.tar.gz", Name: "Other"}
+		File: "other.tar.gz", Name: "Other", Provider: "other"}
 	for _, tc := range []struct {
 		name, verb string
 		args       []string

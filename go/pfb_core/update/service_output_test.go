@@ -283,7 +283,7 @@ func TestARecordThatIsNotWrittenIsAFailureInCoresOutput(t *testing.T) {
 			got = append(got, line)
 		}
 	}
-	const want = "<3>update: Core Updater: the times of the Update are not recorded: "
+	const want = "<3>update: Core Updater: the times and the open failures of the Update are not recorded: "
 	if len(got) != 2 || !strings.HasPrefix(got[0], want) || !strings.HasPrefix(got[1], want) {
 		t.Errorf("the Update (%v) wrote %q, want two lines that start with %q", err, got, want)
 	}
