@@ -1912,8 +1912,10 @@ if ($alert_summary) {
 						// pipe-blob text, and any other field count is malformed either way --
 						// gate on the exact new field count before extracting, so a legacy/
 						// malformed row is skipped silently instead of polluting the Top ASN
-						// count with blob noise.
-						exec("{$lc_bytes}{$pfb['awk']} -F',' 'NF == 23' {$stats_log} | {$cut_cmd} | {$agent_cmd} {$su_cmd} | sort -nr 2>&1", $stats);
+						// count with blob noise. Issue #5134: a row Reputation is the reason of
+						// has its /24 as one more column.
+						$asn_rows = 'NF == 23 || NF == 24 && $23 ~ "/24$"';
+						exec("{$lc_bytes}{$pfb['awk']} -F',' '{$asn_rows}' {$stats_log} | {$cut_cmd} | {$agent_cmd} {$su_cmd} | sort -nr 2>&1", $stats);
 						break;
 					default:
 						exec("{$lc_bytes}{$cut_cmd} {$stats_log} | {$agent_cmd} {$su_cmd} | sort -nr 2>&1", $stats);
@@ -3087,6 +3089,25 @@ function pfb_whitelist_trash_icon(array $wlists, string $host, int $vtype, strin
 }
 
 
+/**
+ * The HTML that says Reputation blocked $network, a /24 or '' for none, for a row of $feed (issue #5134). A packet that a rule of the
+ * administrator's on that table passed or matched was not blocked.
+ */
+function pfb_ip_reputation_marker(string $network, string $feed, string $rtype): string {
+	if ($network === '') {
+		return '';
+	}
+	if ($feed === PFB_REPUTATION_FEED) {
+		$text	= $rtype === 'Block' ? gettext('Blocked by Reputation') : gettext('Listed by Reputation');
+		$title	= gettext('No feed of this group lists the address. Its feeds list so many others of the /24 that Reputation blocks it as a whole.');
+	} else {
+		$text	= ($rtype === 'Block' ? gettext('Blocked by feed and Reputation') : gettext('Listed by feed and Reputation')) . ': ' . pfb_hsc($network);
+		$title	= gettext('The feed lists the address itself. The feeds of this group list so many of the /24 that Reputation blocks it as a whole.');
+	}
+	return '<span title="' . pfb_hsc($title) . "\">{$text}</span>";
+}
+
+
 // Function to convert IP Logs (ip_block, ip_permit and ip_match).log -> Reports Tab
 function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	global $pfb, $pfb_webgui_dark, $continents, $filterfieldsarray, $clists, $ip_unlock, $counter, $pfbentries, $skipcount, $dup, $ipfilterlimit, $ipfilterlimitentries;
@@ -3096,7 +3117,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	}
 
 	// issue #1369 (ADR-38 Amendment 3): only the current 23-field feature-row /
-	// 24-field Unified-row schema is supported on the read path -- no back-compat
+	// 24-field Unified-row schema (one more with a /24 of Reputation, issue #5134)
+	// is supported on the read path -- no back-compat
 	// for log entries (owner decision). ANY other field count, including every
 	// pre-upgrade legacy row still on disk, is skipped here silently (no PHP
 	// warnings/notices) BEFORE the timestamp shift below or any indexed field
@@ -3138,7 +3160,8 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 		[17]	= Client Hostname
 		[18]	= ASN
 		[19]	= ASN Domain	(issue #1369)
-		[20]	= ASN Name	(issue #1369)		*/
+		[20]	= ASN Name	(issue #1369)
+		[21]	= the /24 that Reputation blocked, on such rows only	(issue #5134)	*/
 
 	// If alerts filtering is selected, process filters as required.
 	if ($pfb['filterlogentries']) {
@@ -3437,7 +3460,23 @@ function convert_ip_log($mode, $fields, $p_query_port, $rtype) {
 	}
 
 	$fields[14]		= pfb_hsc($fields[14]);
-	$feed_match_cell	= pfb_ip_feed_match_cell($fields[15], $feed_new, $fields[14], pfb_hsc($eval_new));
+	$h_eval_new		= pfb_hsc($eval_new);
+	// What Reputation did (issue #5134): in the logged feed and entry, and in the ones of now
+	$rep_then		= pfb_ip_reputation_marker($attribution['reputation'], $fields[15], $rtype);
+	$rep_now		= pfb_ip_reputation_marker($attribution['reputation_new'], $feed_new !== '' ? $feed_new : $fields[15], $rtype);
+	if ($fields[15] === PFB_REPUTATION_FEED && $rep_then !== '') {
+		$fields[15]	= $rep_then;
+	} elseif ($feed_new !== '' || $rep_then === $rep_now) {
+		$fields[14]	.= $rep_then === '' ? '' : "<br />{$rep_then}";
+	} else {
+		$fields[14]	.= '<br />' . ($rep_then === '' ? $rep_now : "<s>{$rep_then}</s>");
+	}
+	if ($feed_new === PFB_REPUTATION_FEED) {
+		$feed_new	= $rep_now;
+	} elseif ($feed_new !== '' && $rep_now !== '') {
+		$h_eval_new	.= "<br />{$rep_now}";
+	}
+	$feed_match_cell	= pfb_ip_feed_match_cell($fields[15], $feed_new, $fields[14], $h_eval_new);
 
 	// Interface / Protocol / GeoIP code / Timestamp printed verbatim
 	$fields[2]	= pfb_hsc($fields[2]);

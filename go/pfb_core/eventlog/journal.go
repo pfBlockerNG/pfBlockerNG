@@ -73,7 +73,7 @@ func (l *Log) toJournal(e *firewall.Event, repeat bool) {
 		source, destination = netip.AddrPortFrom(e.Source, e.Ports.Source).String(), netip.AddrPortFrom(e.Destination, e.Ports.Destination).String()
 	}
 	f.entry(l.Journal, e.Time, fmt.Sprintf("%s %s %s to %s on %s%s", verbs[e.Action], f.get("PROTOCOL"), source, destination, l.last.iface,
-		f.about("LIST", "FEED", "COUNTRY", "HOST")))
+		f.about("LIST", "FEED", "REPUTATION", "COUNTRY", "HOST")))
 }
 
 // entryFields are the fields of e's entry.
@@ -90,6 +90,7 @@ func (r *row) entryFields(e *firewall.Event, repeat bool) entryFields {
 	f.add("LIST", e.Rule.List)
 	f.add("FEED", r.feed, unknown)
 	f.add("ENTRY", r.entry, unknown)
+	f.add("REPUTATION", r.reputation)
 	f.add("DIRECTION", r.dir)
 	f.add("INTERFACE", r.iface)
 	f.add("DEVICE", e.Interface)

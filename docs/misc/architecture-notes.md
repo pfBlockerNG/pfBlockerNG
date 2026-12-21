@@ -1179,6 +1179,13 @@ gateway), so a group whose rule they narrow still stands in for another one.
 feed, a feed's Reputation, dMax, pMax) takes only the rows inside that /24: hosts and prefixes of 24 bits or more. A wider network
 that starts there stays in its list. It still counts as one row towards the limit.
 
+**Which /24s are Reputation's (issue #5134).** `IPSets.Build` compares each table's lists as the pipeline left them with the same
+lists as the Update read them (`ipset.ReputationIn`). Every other step only takes addresses away, and a feed's full /24 is applied
+to the read side first, so a /24 of the lists that holds an address no feed of the table had was put there by the feed's
+Reputation, dMax or pMax. The result goes to `ip_lists.reputation` for the event log, with the feeds' own entries inside those
+/24s. Nothing of it is in the pipeline's state, so it is also right for a list that an Update left as it was. One case is missed:
+a /24 of which Suppression left single addresses only.
+
 **Without the country database (issue #5159).** While it is missing or cannot be opened, an Update that has nothing to recompute
 leaves the lists as they are, so a /24 that dMax blocks stays blocked as a whole. One that recomputes them cannot tell the
 countries apart: dMax blocks no /24, and Max, which reads only the IPv4 feeds that changed, treats each /24 of theirs as one of no
@@ -1446,7 +1453,8 @@ pick action icons. The page asks Core (`CheckListed`) about the rows of a Block,
 calls of up to 2000, elsewhere (Unified, no limit) about each row it has not asked about yet; Core's answer also names the
 alias of an address that moved. After each Update's IP sets Core writes `ip_lists.xxhash128`
 beside the deny, permit, match and native folders: the xxh128 of each list's class, name and xxh128 in that
-order, and that of `ip_lists.groups` (the lists behind each alias, issue #5133), rewritten
+order, and those of `ip_lists.groups` (the lists behind each alias, issue #5133) and, when there is one, of
+`ip_lists.reputation` (the /24s Reputation blocks, issue #5134), rewritten
 (rename-atomic) only when one of them changed; the event log reads the lists again when that
 file was replaced. Full model, cost table, IP ordering constraints (the IP filter gate
 matches *corrected* fields and cannot be hoisted), and the day-to-day variability mechanics:

@@ -69,6 +69,22 @@ IP feature logs and `unified.log` used to embed ASN metadata as single pipe-deli
 
 **No back-compat for log entries** (owner decision, 2026-07-18): `convert_ip_log()`, Top ASN statistics pipeline, and Unified view parse **only** current field-count schema. Any other count — including every pre-upgrade legacy row still on disk — skipped silently, zero PHP warnings, until log rotation removes it (`pfb_ip_log_row_schema_ok()`, checked before timestamp-shift reorder in every one of `convert_ip_log()`'s three call sites, plus two-pass buffer's Pass 1). See ADR-38 Amendment 3 for full contract, reader `fgetcsv()` escape-parameter correction it required, and Top ASN `awk` field-count gate's known comma-in-name limitation.
 
+### Reputation column (issue #5134)
+
+A row whose address was blocked by a /24 of Reputation has that /24 in one more column, before the trailing `+` or `-`: 24 fields, 25 in
+`unified.log`. All other rows are as before. The row schema check and the Top ASN `awk` gate accept the longer row only when the
+column is a /24. A row says one of three things:
+
+| Row | Feed | IP evaluated | Page shows beside the feed |
+| --- | ---- | ------------ | ------- |
+| a feed lists the address, and Reputation its /24 | the feed | the feed's own entry | Blocked by feed and Reputation: the /24 |
+| only Reputation | `Reputation` | the /24 | Blocked by Reputation |
+| neither | the feed | the feed's entry | nothing |
+
+The column says what held when the event was logged; `reputation` in Core's `CheckListed` answer says what holds now. When the two
+differ, the page strikes the old marker and shows the new one, as it does for a feed that moved. See "The event log" in
+[`core-api-protocol.md`](core-api-protocol.md).
+
 ## Read path — the Alerts page
 
 Landing view defaults to **Unified** (`pfbpageload` default `'unified'`) with 200 entries (`pfbunicnt`); classic Alerts view renders four tables (DNSBL + Block + Permit + Match, 25 entries each); page auto-refreshes every 60 s (`alertrefresh` default on). Each table render copies the log from Core to a private temporary file, then walks it newest first (`tail -r` through a pipe) with `fgetcsv`, feeding each line to converter:

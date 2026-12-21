@@ -36,6 +36,7 @@ type row struct {
 	of                                          *firewall.Event
 	dir, iface, proto, country, feed, name, asn string
 	entry, client                               string
+	reputation                                  string // the /24 that Reputation blocked, "" for none
 	as                                          string // the AS's record as the database has it
 	line                                        string
 }
@@ -107,6 +108,9 @@ func (r *row) render(e *firewall.Event, zone *time.Location) {
 	r.line = strings.Join([]string{e.Time.In(zone).Format(time.DateTime), e.Rule.ID, e.Interface, csvField(r.iface), words[e.Action].row, family,
 		fmt.Sprint(e.Protocol.Number), r.proto, e.Source.String(), e.Destination.String(), sport, dport,
 		r.dir, r.country, e.Rule.List, r.entry, csvField(r.feed), csvField(r.name), csvField(r.client), as, domain, org}, ",")
+	if r.reputation != "" { // no column else: the row stays as it always was
+		r.line += "," + r.reputation
+	}
 }
 
 // fields are the event's fields for the security events' log, each that Core does not know left out. A duplicate names its
@@ -135,6 +139,7 @@ func (r *row) fields(e *firewall.Event, duplicate bool) []slog.Attr {
 	known("feed", r.feed, unknown)
 	known("host", r.name, unknown)
 	known("asn", r.asn, unknown, asnOff)
+	known("reputation", r.reputation)
 	return attrs
 }
 

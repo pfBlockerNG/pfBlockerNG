@@ -114,6 +114,7 @@ MATCH_DIR = "/var/db/pfblockerng/core/match"
 ET_DIR = "/var/db/pfblockerng/core/ET"
 GEOIP_CC_DIR = "/usr/local/share/pfb_core/geoip/cc"
 LIST_GROUPS = "/var/db/pfblockerng/core/ip_lists.groups"  # which lists each alias was published from
+LIST_REPUTATION = "/var/db/pfblockerng/core/ip_lists.reputation"  # the /24s Reputation blocks, and what it replaced
 
 FEED_A = f"{DENY_DIR}/RVFeedA.txt"
 FEED_B = f"{DENY_DIR}/RVFeedB.txt"
@@ -121,8 +122,9 @@ FEED_PERMIT = f"{PERMIT_DIR}/RVPermitFeed.txt"
 FEED_MATCH = f"{MATCH_DIR}/RVMatchFeed.txt"
 FEED_ET = f"{ET_DIR}/RVFeedS10.txt"
 FEED_GEO = f"{GEOIP_CC_DIR}/RVGeoFeed.txt"
+FEED_REP = f"{DENY_DIR}/RVFeedRep.txt"
 
-SEEDED_FILES = (FEED_A, FEED_B, FEED_PERMIT, FEED_MATCH, FEED_ET, FEED_GEO, LIST_GROUPS)
+SEEDED_FILES = (FEED_A, FEED_B, FEED_PERMIT, FEED_MATCH, FEED_ET, FEED_GEO, FEED_REP, LIST_GROUPS, LIST_REPUTATION)
 
 
 @dataclass(frozen=True)
@@ -278,7 +280,7 @@ def _backup_seeded_files(vm: Any, paths: tuple[str, ...]) -> list[SeededFileBack
     return backups
 
 
-# --- ip_block.log scenarios (S1-S10) -- RFC 5737/3849 addresses. S3 and S8
+# --- ip_block.log scenarios (S1-S12) -- RFC 5737/3849/2544 addresses. S3 and S8
 # deliberately pair an exact address with a longer textual prefix collision;
 # the remaining values avoid accidental prefix overlap. ---
 S1_IP = "192.0.2.10"  # still-listed (found in FEED_A)
@@ -291,6 +293,10 @@ S6_LOCAL = "2001:db8:1234::1"  # the local/dst side of the v6 row (unmatched, co
 S8_IP = "198.51.100.4"  # alias-changed: FEED_A holds it, which S8_ALIAS_NOW was published from
 S9_IP = "192.0.2.50"  # outbound copy of S1 (dst side), also in FEED_A
 S10_IP = "192.0.2.90"  # ET feed, found in FEED_ET
+S11_IP = "198.18.11.9"  # listed by FEED_REP itself, in a /24 Reputation blocks
+S12_IP = "198.18.12.9"  # only in a /24 Reputation blocks
+S11_NETWORK = "198.18.11.0/24"
+S12_NETWORK = "198.18.12.0/24"
 
 # Letter suffixes (not digits) -- filterip's unanchored regex would let "SA" match a
 # would-be "SA0"/"SA1" digit-suffixed sibling; letters avoid that entirely.
@@ -304,6 +310,7 @@ S8_ALIAS_LOGGED = "RVAliasSHOld"  # deliberately stale
 S8_ALIAS_NOW = "pfB_RVAliasA_v4"
 S9_ALIAS = "RVAliasSI"
 S10_ALIAS = "RVAliasSJ"
+REP_ALIAS = "RVAliasSK"
 FILLER_IP_ALIAS = "RVAliasFill"
 
 FEED_A_NAME = "RVFeedA"
@@ -311,6 +318,7 @@ FEED_B_NAME = "RVFeedB"
 FEED_C8_NAME = "RVFeedC8"  # logged for S8 -- deliberately absent, forces the miss path
 FEED_GEO_NAME = "RVGeoFeed"
 FEED_ET_NAME = "RVFeedS10"
+FEED_REP_NAME = "RVFeedRep"
 FEED_ET_LOGGED = f"RVETCat:{FEED_ET_NAME}"  # ':' marks an ET/Proofpoint-header feed
 
 IP_BLOCK_FILLER_IPS = [f"192.0.2.{150 + i}" for i in range(30)]
@@ -376,17 +384,19 @@ def _ip_line(
     proto_id: str = "6",
     proto: str = "TCP",
     dup: str = "+",
+    reputation: str = "",
 ) -> str:
-    """One ip_block.log/ip_permit.log/ip_match.log CSV line (23 fields).
+    """One ip_block.log/ip_permit.log/ip_match.log CSV line (23 fields, 24 with a /24 of Reputation).
 
     ts,rule,real_iface,friendly_iface,action,ipv,proto_id,proto,src_ip,dst_ip,
-    src_port,dst_port,dir,geoip,alias,ip_eval,feed,rhost,chost,asn,asn_domain,asn_name,dup
+    src_port,dst_port,dir,geoip,alias,ip_eval,feed,rhost,chost,asn,asn_domain,asn_name[,reputation],dup
     """
+    marker = f",{reputation}" if reputation else ""
     ports = ",," if proto in ("ICMP", "ICMPV6") else ",12345,443"
     return (
         f"{FIXED_TS},100,em0,WAN,{action},{ipv},{proto_id},{proto},"
         f"{src_ip},{dst_ip}{ports},"
-        f"{direction},US,{alias},{ip_eval},{feed},Unknown,Unknown,Unknown,,,{dup}\n"
+        f"{direction},US,{alias},{ip_eval},{feed},Unknown,Unknown,Unknown,,{marker},{dup}\n"
     )
 
 
@@ -412,7 +422,7 @@ def _dns_reply_line(
 
 
 def _ip_scenarios() -> list[str]:
-    """S1-S10 (+ S7, the dup marker for S1) -- see the module docstring's scenario table."""
+    """S1-S12 (+ S7, the dup marker for S1) -- see the module docstring's scenario table."""
     return [
         _ip_line(src_ip=S1_IP, dst_ip="10.0.0.5", direction="in", alias=S1_ALIAS, ip_eval=S1_IP, feed=FEED_A_NAME),
         # S7 dup of S1, appended immediately after: tail -r reads it FIRST (reverse
@@ -441,6 +451,24 @@ def _ip_scenarios() -> list[str]:
         _ip_line(src_ip="10.0.0.7", dst_ip=S9_IP, direction="out", alias=S9_ALIAS, ip_eval=S9_IP, feed=FEED_A_NAME),
         _ip_line(
             src_ip=S10_IP, dst_ip="10.0.0.5", direction="in", alias=S10_ALIAS, ip_eval=S10_IP, feed=FEED_ET_LOGGED
+        ),
+        _ip_line(
+            src_ip=S11_IP,
+            dst_ip="10.0.0.5",
+            direction="in",
+            alias=REP_ALIAS,
+            ip_eval=S11_IP,
+            feed=FEED_REP_NAME,
+            reputation=S11_NETWORK,
+        ),
+        _ip_line(
+            src_ip=S12_IP,
+            dst_ip="10.0.0.5",
+            direction="in",
+            alias=REP_ALIAS,
+            ip_eval=S12_NETWORK,
+            feed="Reputation",
+            reputation=S12_NETWORK,
         ),
     ]
 
@@ -708,7 +736,11 @@ def _seed_feed_files(vm: helpers.SmokeVM) -> None:
         FEED_MATCH: f"{M1_IP}\n",
         FEED_ET: f"{S10_IP}\n",
         FEED_GEO: f"{S5_IP}\n",
-        LIST_GROUPS: json.dumps({S8_ALIAS_NOW: [f"deny/{FEED_A_NAME}"]}),
+        FEED_REP: f"{S11_NETWORK}\n{S12_NETWORK}\n",
+        LIST_GROUPS: json.dumps({S8_ALIAS_NOW: [f"deny/{FEED_A_NAME}"], REP_ALIAS: [f"deny/{FEED_REP_NAME}"]}),
+        LIST_REPUTATION: json.dumps(
+            {REP_ALIAS: {"networks": [S11_NETWORK, S12_NETWORK], "entries": {FEED_REP_NAME: [S11_IP]}}}
+        ),
     }
     for path, content in files.items():
         result = subprocess.run(
@@ -1020,6 +1052,25 @@ def test_s10_et_feed_row_renders(render_diff_state: dict[str, dict[str, Capture]
     assert "Not listed!" not in row, f"S10 ({S10_IP}) ET-feed row wrongly rendered 'Not listed!': {row!r}"
 
 
+def test_s11_s12_reputation_rows_say_so(render_diff_state: dict[str, dict[str, Capture]]) -> None:
+    """S11/S12 (issue #5134): a block by Reputation says so, and whether a feed lists the address itself too.
+
+    Given: both addresses are in a /24 of ip_lists.reputation, which holds S11's own entry and none for S12.
+    Then: S11 names its feed, its own entry and the /24; S12 names no feed. Both still match, so nothing is struck.
+    """
+    body = render_diff_state["captures"]["alert"].body
+    both = row_containing(body, f"host={S11_IP}")
+    alone = row_containing(body, f"host={S12_IP}")
+    assert f"Blocked by feed and Reputation: {S11_NETWORK}" in both, f"S11 has no marker: {both!r}"
+    assert FEED_REP_NAME in both, f"S11 does not name its feed: {both!r}"
+    assert "Blocked by Reputation" in alone, f"S12 has no marker: {alone!r}"
+    assert FEED_REP_NAME not in alone, f"S12 names a feed that does not list it: {alone!r}"
+    for row in (both, alone):
+        assert "<s>" not in row and "Not listed!" not in row, f"a Reputation row was struck: {row!r}"
+    clean = row_containing(body, f"host={S10_IP}")
+    assert "Reputation" not in clean, f"S10 is marked without Reputation: {clean!r}"
+
+
 def test_permit_still_listed_and_delisted(render_diff_state: dict[str, dict[str, Capture]]) -> None:
     """Permit log: one still-listed row, one de-listed row (branch coverage, permit side).
 
@@ -1171,7 +1222,7 @@ def test_d8_covered_metachar_domain_data_bait_ignored(
 def test_ip_block_nonfilter_cap_enforced(render_diff_state: dict[str, dict[str, Capture]]) -> None:
     """The default alert view never renders more than pfbdenycnt=25 Block rows.
 
-    Given: 39 non-dup Block rows were fed (30 filler + 9 scenarios -- S7 is a
+    Given: 41 non-dup Block rows were fed (30 filler + 11 scenarios -- S7 is a
     dup marker, not its own row).
     Then: the Block panel's <tbody> (region 0 -- alert_view='alert' iterates
     Block, DNSBL, Permit, Match in that literal array order; the
@@ -1193,7 +1244,7 @@ def test_ip_block_nonfilter_cap_enforced(render_diff_state: dict[str, dict[str, 
     block_rows = len(_TR_RE.findall(regions[0]))
     assert block_rows <= 25, (
         f"Block panel rendered {block_rows} rows -- expected <= 25 (pfbdenycnt default); "
-        f"39 non-dup rows were fed, so the cap must have truncated"
+        f"41 non-dup rows were fed, so the cap must have truncated"
     )
 
 

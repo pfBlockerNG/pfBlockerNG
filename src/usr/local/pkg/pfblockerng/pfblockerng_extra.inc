@@ -5336,6 +5336,8 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
  * $mode distinguishes 'Unified' (leading event-type field already stripped
  * by the caller, trailing duplicate marker still attached -- 23 raw fields)
  * from every other caller (duplicate marker already popped -- 22 raw fields).
+ * A row whose address Reputation blocked has one more, the /24, before the
+ * duplicate marker (issue #5134).
  *
  * @param array<int,mixed> $fields Raw fgetcsv() row, before convert_ip_log()'s
  *                                 own timestamp-shift reorder.
@@ -5344,7 +5346,17 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
  */
 function pfb_ip_log_row_schema_ok(array $fields, string $mode): bool
 {
-	return count($fields) === ($mode === 'Unified' ? 23 : 22);
+	$columns = $mode === 'Unified' ? 23 : 22;
+	return count($fields) === $columns || (count($fields) === $columns + 1 && pfb_ip_reputation_network($fields[22]) !== '');
+}
+
+/** The feed Core's event log and CheckListed name for an address that Reputation alone blocks (issue #5134). */
+const PFB_REPUTATION_FEED = 'Reputation';
+
+/** $column when it is the /24 that Core's event log ends the row of an address that Reputation blocked in (issue #5134), else ''. */
+function pfb_ip_reputation_network(mixed $column): string
+{
+	return is_string($column) && preg_match('/^(\d{1,3}\.){3}0\/24$/D', $column) === 1 ? $column : '';
 }
 
 /**

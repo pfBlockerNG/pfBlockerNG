@@ -1,0 +1,144 @@
+package eventlog
+
+import (
+	"encoding/json"
+	"net/netip"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
+)
+
+// reputed are the lists after Reputation put 192.0.2.0/24 in that of A1, whose own entries there, and those of A2, are kept beside them.
+var reputed = map[string][]string{
+	"deny/A1_v4.txt":      {"192.0.2.0/24", "198.51.100.1"},
+	"deny/A2_v4.txt":      {"203.0.113.0/24"},
+	"deny/B1_v4.txt":      {"192.0.2.0/24"},
+	"ET/ET_Bot.txt":       {"192.0.2.10", "192.0.2.77"},
+	"ip_lists.groups":     {`{"pfB_A_v4": ["deny/A1_v4", "deny/A2_v4"], "pfB_B_v4": ["deny/B1_v4"]}`},
+	"ip_lists.reputation": {`{"pfB_A_v4": {"networks": ["192.0.2.0/24"], "entries": {"A1_v4": ["192.0.2.9"], "A2_v4": ["192.0.2.10", "192.0.2.64/30"]}}}`},
+}
+
+func blockedBy(list, addr string) firewall.Event {
+	e := block(addr, 443)
+	e.Rule.List = list
+	return e
+}
+
+// Scenario (#5134): a row says that Reputation blocked its address
+// GIVEN a /24 that Reputation blocks in the group A
+// WHEN packets of its addresses, of one outside and of one that another group's feed lists are logged
+// THEN the rows of the first name the feed with its own entry, or Reputation when no feed holds the address, and end in the /24 before the
+// duplicate mark; the others are the rows they always were; and syslog gets the /24 as reputation=.
+func TestARowSaysThatReputationBlockedIt(t *testing.T) {
+	r := start(t, func(r *rig, _ *Config) {
+		r.on.Store(true)
+		writeLists(t, r.dir, reputed)
+	})
+	r.Events([]firewall.Event{blockedBy("pfB_A_v4", "192.0.2.9"), blockedBy("pfB_A_v4", "192.0.2.9"), blockedBy("pfB_A_v4", "192.0.2.65"),
+		blockedBy("pfB_A_v4", "192.0.2.77"), blockedBy("pfB_A_v4", "198.51.100.1"), blockedBy("pfB_B_v4", "192.0.2.9")})
+	want := []struct {
+		entry, feed string
+		end         []string
+		syslog      bool
+	}{
+		{"192.0.2.9", "A1_v4", []string{"192.0.2.0/24", "+"}, true},
+		{"192.0.2.9", "A1_v4", []string{"192.0.2.0/24", "-"}, true},
+		{"192.0.2.64/30", "A2_v4", []string{"192.0.2.0/24", "+"}, true},
+		{"192.0.2.0/24", "Reputation", []string{"192.0.2.0/24", "+"}, true},
+		{"198.51.100.1", "A1_v4", []string{"+"}, false},
+		{"192.0.2.0/24", "B1_v4", []string{"+"}, false},
+	}
+	for i, row := range r.rows("ip_block.log", len(want)) {
+		c := strings.Split(row, ",")
+		if w := want[i]; c[15] != w.entry || c[16] != w.feed || !slices.Equal(c[22:], w.end) {
+			t.Errorf("row %d: %s, want the entry %s of %s and the end %q", i, row, w.entry, w.feed, w.end)
+		}
+		if line := r.sent(); strings.Contains(line, " reputation=192.0.2.0/24") != want[i].syslog || strings.Contains(line, "reputation=") != want[i].syslog {
+			t.Errorf("row %d: syslog %q, want the /24: %t", i, line, want[i].syslog)
+		}
+	}
+	if row := r.rows("unified.log", 5)[0]; !strings.HasPrefix(row, "Block,") || !strings.HasSuffix(row, ",192.0.2.0/24,+") {
+		t.Errorf("unified.log: %s, want the row of the block log", row)
+	}
+}
+
+// WHEN Reputation blocked an address THEN its entry of the journal has the /24 in a field of its own, and others have none.
+func TestAJournalEntrySaysThatReputationBlockedIt(t *testing.T) {
+	r, journal := journaled(t, func(r *rig, _ *Config) { writeLists(t, r.dir, reputed) })
+	r.SetNames(platform.Firewall{})
+	for _, c := range []struct{ addr, feed, entry, reputation, about string }{
+		{"192.0.2.9", "A1_v4", "192.0.2.9", "192.0.2.0/24", ": list pfB_A_v4, feed A1_v4, reputation 192.0.2.0/24"},
+		{"192.0.2.77", "Reputation", "192.0.2.0/24", "192.0.2.0/24", ": list pfB_A_v4, feed Reputation, reputation 192.0.2.0/24"},
+		{"198.51.100.1", "A1_v4", "198.51.100.1", "", ": list pfB_A_v4, feed A1_v4"},
+	} {
+		r.Events([]firewall.Event{blockedBy("pfB_A_v4", c.addr)})
+		got := journal.Next()
+		if got["PFB_FEED"] != c.feed || got["PFB_ENTRY"] != c.entry || got["PFB_REPUTATION"] != c.reputation || !strings.Contains(got["MESSAGE"], c.about) {
+			t.Errorf("%s: %v, want %+v", c.addr, got, c)
+		}
+	}
+}
+
+// Scenario Outline (#5134): Alerts asks what matches now
+// GIVEN a /24 that Reputation blocks now
+// WHEN a row of <then> is checked
+// THEN it is listed only when the same would be logged now, and the answer has the /24 whenever it is what blocks the address.
+func TestALoggedRowIsCheckedAgainstReputation(t *testing.T) {
+	dir := t.TempDir()
+	writeLists(t, dir, reputed)
+	l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: t.Logf}}
+	const net = "192.0.2.0/24"
+	for _, c := range []struct{ then, list, feed, entry, addr, want string }{
+		{"the feed and Reputation", "pfB_A_v4", "A1_v4", "192.0.2.9", "192.0.2.9", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"192.0.2.0/24"}`},
+		{"Reputation", "pfB_A_v4", "Reputation", net, "192.0.2.77", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"192.0.2.0/24"}`},
+		{"Reputation, before a feed listed the address", "pfB_A_v4", "Reputation", net, "192.0.2.9", `{"listed":false,"feed":"A1_v4","entry":"192.0.2.9","alias":"pfB_A_v4","reputation":"192.0.2.0/24"}`},
+		{"a feed that dropped the address", "pfB_A_v4", "A1_v4", "192.0.2.77", "192.0.2.77", `{"listed":false,"feed":"Reputation","entry":"192.0.2.0/24","alias":"pfB_A_v4","reputation":"192.0.2.0/24"}`},
+		{"the /24 as if the feed listed it, before the marker", "pfB_A_v4", "A1_v4", net, "192.0.2.77", `{"listed":false,"feed":"Reputation","entry":"192.0.2.0/24","alias":"pfB_A_v4","reputation":"192.0.2.0/24"}`},
+		{"a provider's own /24", "pfB_B_v4", "B1_v4", net, "192.0.2.77", `{"listed":true,"feed":"","entry":"","alias":"","reputation":""}`},
+		{"Reputation, where a feed lists the /24 now", "pfB_B_v4", "Reputation", net, "192.0.2.77", `{"listed":false,"feed":"B1_v4","entry":"192.0.2.0/24","alias":"pfB_B_v4","reputation":""}`},
+		{"Reputation, of an address nothing blocks now", "pfB_A_v4", "Reputation", "100.64.0.0/24", "100.64.0.1", `{"listed":false,"feed":"","entry":"","alias":"","reputation":""}`},
+		{"a feed, outside the /24", "pfB_A_v4", "A1_v4", "198.51.100.1", "198.51.100.1", `{"listed":true,"feed":"","entry":"","alias":"","reputation":""}`},
+	} {
+		got, err := json.Marshal(l.Check(Logged{Action: firewall.Block, List: c.list, Feed: c.feed, Entry: c.entry, Address: netip.MustParseAddr(c.addr)}))
+		if err != nil || string(got) != c.want {
+			t.Errorf("%s: %s (%v), want %s", c.then, got, err, c.want)
+		}
+	}
+}
+
+// WHEN the feed that holds an address of such a /24 is an ET IQRisk one THEN the row names its category, as without Reputation; an address
+// no feed holds has no category.
+func TestAnETCategoryIsNamedWithReputation(t *testing.T) {
+	r := start(t, func(r *rig, _ *Config) {
+		r.settings.Store(&Settings{ETHeader: "A2"})
+		writeLists(t, r.dir, reputed)
+	})
+	r.Events([]firewall.Event{blockedBy("pfB_A_v4", "192.0.2.10"), blockedBy("pfB_A_v4", "192.0.2.77")})
+	for i, row := range r.rows("ip_block.log", 2) {
+		if want := []string{",192.0.2.10,A2:ET_Bot,", ",192.0.2.0/24,Reputation,"}[i]; !strings.Contains(row, want) || !strings.HasSuffix(row, ",192.0.2.0/24,+") {
+			t.Errorf("%s, want %s and the /24 at its end", row, want)
+		}
+	}
+	for addr, feed := range map[string]string{"192.0.2.10": "A2:ET_Bot", "192.0.2.77": "Reputation"} {
+		entry := map[string]string{"192.0.2.10": "192.0.2.10", "192.0.2.77": "192.0.2.0/24"}[addr]
+		if got := r.Check(Logged{Action: firewall.Block, List: "pfB_A_v4", Feed: feed, Entry: entry, Address: netip.MustParseAddr(addr)}); !got.Listed {
+			t.Errorf("%s: %+v, want it listed", addr, got)
+		}
+	}
+}
+
+// WHEN the file of the entries is damaged THEN that is logged once, and the rows are as without Reputation.
+func TestDamagedReputationEntriesAreLogged(t *testing.T) {
+	dir := t.TempDir()
+	writeLists(t, dir, reputed)
+	writeLists(t, dir, map[string][]string{"ip_lists.reputation": {`{"pfB_A_v4": {`}})
+	logged := 0
+	l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: func(string, ...any) { logged++ }}}
+	if got := l.Check(Logged{Action: firewall.Block, List: "pfB_A_v4", Feed: "A1_v4", Entry: "192.0.2.0/24", Address: netip.MustParseAddr("192.0.2.9")}); !got.Listed || logged != 1 {
+		t.Errorf("%+v with %d lines logged, want it listed and one line", got, logged)
+	}
+}

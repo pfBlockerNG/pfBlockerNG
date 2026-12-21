@@ -244,6 +244,9 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	if err := s.writeListGroups(groups, claims, in.DNSBLIPOnly); err != nil {
 		return out, err
 	}
+	if err := s.writeReputation(groups, claims, final["deny"], cfg.Settings, in.DNSBLIPOnly); err != nil {
+		return out, err
+	}
 	if err := s.writeListsDigest(); err != nil {
 		return out, err
 	}
@@ -726,9 +729,64 @@ func (s IPSets) writeListGroups(groups []ipGroup, claims []claim, only bool) err
 	return writeList(path, string(b))
 }
 
+// listReputationFile, beside the list folders, holds each /24 that Reputation blocks in the lists of an alias, and the entries there of the
+// alias's feeds as they were read: Core's event log says by it that Reputation blocked an address (eventlog's reputationFile, issue #5134).
+// There is none while Reputation blocks no /24.
+const listReputationFile = "ip_lists.reputation"
+
+type reputedNetworks struct {
+	Networks []string            `json:"networks"`
+	Entries  map[string][]string `json:"entries"`
+}
+
+// writeReputation writes listReputationFile, deny being the lists of the deny class as they are published. With only, for a dnsbl Update, the
+// other aliases stay as they are there.
+func (s IPSets) writeReputation(groups []ipGroup, claims []claim, deny map[string]string, set ipset.Settings, only bool) error {
+	path := filepath.Join(filepath.Dir(s.Folders["deny"]), listReputationFile)
+	aliases := map[string]reputedNetworks{}
+	if only {
+		text, err := readList(path)
+		if err != nil {
+			return err
+		}
+		if text != "" && json.Unmarshal([]byte(text), &aliases) != nil {
+			aliases = map[string]reputedNetworks{}
+		}
+	}
+	for _, c := range claims {
+		g := groups[c.group]
+		if !c.ok || c.taken || g.class != "deny" || g.family != "ipv4" || len(g.lists) == 0 { // a dnsbl Update has no list of a group
+			continue
+		}
+		delete(aliases, c.set.Name)
+		if !set.Rep && !set.DRep && !set.PRep {
+			continue
+		}
+		var read []ipset.Feed
+		var left []string
+		for _, l := range g.lists {
+			read, left = append(read, ipset.Feed{Name: l.name, Text: l.text}), append(left, deny[l.name])
+		}
+		if networks, entries := ipset.ReputationIn(read, left, set.Dup || set.Agg); networks != nil {
+			aliases[c.set.Name] = reputedNetworks{networks, entries}
+		}
+	}
+	if len(aliases) == 0 {
+		if err := os.Remove(path); !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	b, err := json.Marshal(aliases)
+	if err != nil {
+		return err
+	}
+	return writeList(path, string(b))
+}
+
 // ListsDigestFile, beside the list folders, holds the lists' combined digest (issue #3977): the xxh128 of each list's class,
-// name and xxh128, in class and name order, and that of listGroupsFile. Core's event log (#4724) reads the lists again when it moves;
-// it stays, and the file is not rewritten, while no list's content and no alias's lists changed.
+// name and xxh128, in class and name order, that of listGroupsFile and, when there is one, that of listReputationFile. Core's
+// event log (#4724) reads the lists again when it moves; it stays, and the file is not rewritten, while none of these changed.
 const ListsDigestFile = "ip_lists.xxhash128"
 
 func (s IPSets) writeListsDigest() error {
@@ -748,11 +806,15 @@ func (s IPSets) writeListsDigest() error {
 		}
 	}
 	db := filepath.Dir(s.Folders["deny"])
-	groups, err := readList(filepath.Join(db, listGroupsFile))
-	if err != nil {
-		return err
+	for _, name := range []string{listGroupsFile, listReputationFile} {
+		text, err := readList(filepath.Join(db, name))
+		if err != nil {
+			return err
+		}
+		if text != "" || name == listGroupsFile {
+			fmt.Fprintf(&b, "%s %s\n", name, digest.Bytes([]byte(text)))
+		}
 	}
-	fmt.Fprintf(&b, "%s %s\n", listGroupsFile, digest.Bytes([]byte(groups)))
 	return writeList(filepath.Join(db, ListsDigestFile), digest.Bytes([]byte(b.String())))
 }
 

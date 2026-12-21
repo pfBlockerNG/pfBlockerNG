@@ -388,16 +388,19 @@ EOT;
 	// for the day-bucket/chart pipelines above.
 	// -----------------------------------------------------------------------
 
+	private const ASN_ROWS = 'NF == 23 || NF == 24 && $23 ~ "/24$"';
+
 	/**
 	 * Source tripwire: the 'ipasn' case must gate on the exact new-schema
-	 * field count (NF == 23) BEFORE cutting column 20, so this oracle goes
-	 * red the moment the gate or the column position drifts.
+	 * field count (ASN_ROWS: 23, or 24 with Reputation's /24, issue #5134)
+	 * BEFORE cutting column 20, so this oracle goes red the moment the gate or the column position drifts.
 	 */
 	public function testTopAsnStatPipelineSourceHasSchemaGate(): void
 	{
 		$source = $this->codeSource(self::ALERTS_PHP);
-		$needle = "{\$pfb['awk']} -F',' 'NF == 23' {\$stats_log} | {\$cut_cmd} | {\$agent_cmd} {\$su_cmd} | sort -nr 2>&1";
+		$needle = "{\$pfb['awk']} -F',' '{\$asn_rows}' {\$stats_log} | {\$cut_cmd} | {\$agent_cmd} {\$su_cmd} | sort -nr 2>&1";
 		$this->assertStringContainsString($needle, $source, "pfblockerng_alerts.php's Top ASN ('ipasn') pipeline changed -- update this oracle");
+		$this->assertStringContainsString("\$asn_rows = '" . self::ASN_ROWS . "';", $source, 'the gate changed -- update this oracle');
 		$this->assertSame(
 			1,
 			preg_match("/'ipasn'\s*=>\s*20/", $source),
@@ -406,10 +409,11 @@ EOT;
 	}
 
 	/**
-	 * A synthetic ip_block.log with 2 new-schema (23-field) rows sharing one
-	 * ASN plus 1 pre-upgrade legacy (21-field, single pipe-blob ASN column)
-	 * row. Green: the NEW (NF==23-gated) pipeline counts only the 2 new-
-	 * schema rows under their plain ASN token; the legacy row's blob-shaped
+	 * A synthetic ip_block.log with 2 new-schema (23-field) rows and one marked
+	 * with Reputation's /24 sharing one ASN, a row whose quoted name shifts its
+	 * columns, plus 1 pre-upgrade legacy (21-field, single pipe-blob ASN column)
+	 * row. Green: the NEW (gated) pipeline counts only those 3
+	 * rows under their plain ASN token; the legacy row's blob-shaped
 	 * column 20 never appears at all.
 	 */
 	private function mixedAsnFixture(): string
@@ -421,7 +425,11 @@ EOT;
 		$this->assertCount(23, explode(',', $new1), 'fixture sanity: new1 must be the 23-field schema');
 		$this->assertCount(23, explode(',', $new2), 'fixture sanity: new2 must be the 23-field schema');
 		$this->assertCount(21, explode(',', $legacy), 'fixture sanity: legacy must be the OLD 21-field schema');
-		file_put_contents($fixture, "{$new1}\n{$new2}\n{$legacy}\n");
+		$marked = '2026-12-20 09:15:00,rule1,em0,WAN,block,4,tcp,TCP,192.0.2.3,198.51.100.1,1,2,in,US,Alias,192.0.2.3,Feed,,,AS50360,4vendeta.com,Tamatiya EOOD,192.0.2.0/24,+';
+		$this->assertCount(24, explode(',', $marked), 'fixture sanity: marked has the column of Reputation (issue #5134)');
+		$shifted = '2026-12-20 09:20:00,rule1,em0,WAN,block,4,tcp,TCP,192.0.2.4,198.51.100.1,1,2,in,US,Alias,192.0.2.4,Feed,"host,name",,AS50360,4vendeta.com,Tamatiya EOOD,+';
+		$this->assertCount(24, explode(',', $shifted), 'fixture sanity: a comma in a name before the ASN makes one more field too');
+		file_put_contents($fixture, "{$new1}\n{$new2}\n{$legacy}\n{$marked}\n{$shifted}\n");
 		return $fixture;
 	}
 
@@ -431,14 +439,14 @@ EOT;
 
 		// Reproduces the 'ipasn' case body verbatim (tripwired above) against
 		// the synthetic fixture instead of a real alert_log.
-		exec("/usr/bin/awk -F',' 'NF == 23' {$fixture} | /usr/bin/cut -d ',' -f20 | sort | uniq -c | sort -nr 2>&1", $stats);
+		exec("/usr/bin/awk -F',' '" . self::ASN_ROWS . "' {$fixture} | /usr/bin/cut -d ',' -f20 | sort | uniq -c | sort -nr 2>&1", $stats);
 
 		$joined = implode(', ', $stats);
 		$this->assertStringNotContainsString('ASN:', $joined, "the legacy row's pipe-blob text must never appear in the Top ASN stat; got: {$joined}");
 		$this->assertStringNotContainsString('AS99999', $joined, "the legacy row's ASN must never be counted; got: {$joined}");
-		$this->assertCount(1, $stats, 'the 2 new-schema rows sharing one ASN must collapse into exactly one bucket');
+		$this->assertCount(1, $stats, 'the 3 new-schema rows sharing one ASN must collapse into exactly one bucket');
 		$this->assertStringContainsString('AS50360', $stats[0], "expected the new-schema ASN bucket; got: {$stats[0]}");
-		$this->assertMatchesRegularExpression('/^\s*2\s+AS50360$/', $stats[0], "expected a count of 2 for AS50360; got: {$stats[0]}");
+		$this->assertMatchesRegularExpression('/^\s*3\s+AS50360$/', $stats[0], "expected a count of 3 for AS50360; got: {$stats[0]}");
 	}
 
 	/**
