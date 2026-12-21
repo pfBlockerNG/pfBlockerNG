@@ -137,9 +137,9 @@ final class RefusedSaveLiveConfigTest extends TestCase
 	/**
 	 * issue #5330: the writers that run without pfb_global() first (the settings adapter, the Resolver hook and VIP upkeep of the
 	 * maintenance, Core's dns_unbound and HA receive, a removal's registration recovery) took no lock that asked for their copy:
-	 * each asks itself, before it changes anything, and reads the stored configuration into that copy, as pfb_global() does: a
-	 * copy taken after this process already set and wrote (the HA receive restores the received sections first) is not known to
-	 * hold what was written.
+	 * each asks itself, before it changes anything, and then takes the cached read pfb_global() takes: a copy taken after this
+	 * process already set and wrote (the HA receive restores the received sections first) is not known to hold what was written,
+	 * and a fresh read of config.xml (FALSE before 26.10) is the second read the lock made.
 	 */
 	public function testEveryWriterThatRunsWithoutPfbGlobalAsksForItsOwnCopyFirst(): void
 	{
@@ -158,7 +158,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 				}
 			}
 			$first = min(array_filter(array_map(static fn(string $write): int|false => strpos($body, $write), $writes), 'is_int'));
-			$asked = strpos($body, 'config_read_file(FALSE,pfb_config_own_copy());');
+			$asked = strpos($body, 'pfb_config_own_copy();config_read_file(FALSE,TRUE);');
 			$this->assertNotFalse($asked, "{$writer} never asks for its own copy");
 			$this->assertLessThan($first, $asked, "{$writer} changes the configuration before it asks for its own copy");
 		}
