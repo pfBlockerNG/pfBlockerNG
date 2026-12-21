@@ -1264,6 +1264,17 @@ final class OutpostApplyTest extends TestCase
 			'a limit still too low' => [$text(6, 12, 18)], 'pfctl lists no tables' => [$text(6, 12, 18)], 'a limit that is enough' => []],
 			array_map(self::limitNotices(...), $records));
 		$this->assertCount(0, $records['more entries']['remote'], 'nothing is sent again while the notice stands');
+		$this->assertContains('/system_advanced_firewall.php', array_column($records['above it']['notices'], 'url'), 'the notice links to the setting');
+	}
+
+	/** issue #5240: a resource whose alias the configuration does not hold loads no table, so its entries do not count. */
+	public function testEntriesOfAnAliasTheConfigurationDoesNotHoldRaiseNoLimitNotice(): void
+	{
+		$r = $this->applyOnce(['config' => ['system/maximumtableentries' => '1000'],
+			'apply' => ['request' => self::request([self::resource('ip-set/Ghost/ipv4', '1', 900)])]]);
+
+		$this->assertSame([['ip-set/Ghost/ipv4', 'apply']], self::failedPairs($r), $r['log']);
+		$this->assertSame([], self::limitNotices($r));
 	}
 
 	/** issue #5240: a table that pf refused to grow still counts at the size it needs, so an apply that fails warns too. */
