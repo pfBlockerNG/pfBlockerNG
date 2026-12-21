@@ -338,7 +338,9 @@ same directory.
 - Over the 512 queries in flight that DoQ shares with DoH, a stream is answered with a SERVFAIL (Message ID 0) built by
   the gateway, without asking the decider or Unbound; one log line per flood. DoQ has no status code to use instead.
 - A DoQ query stays in flight, and in its address's share, until its reply is written (up to the 30 s write deadline)
-  or its stream ends, so a reply waiting for a client that reads it slowly still counts against both.
+  or its stream ends, so a reply waiting for a client that reads it slowly still counts against both. The trade: the
+  memory such replies hold is bounded by the limit, but one or two addresses whose clients read slowly can fill the 512
+  places for up to that deadline, and other DoH and DoQ queries are refused meanwhile.
 - A query is resolved on a context that ends with its connection or its stream (the client's STOP_SENDING), so a
   connection that drops, or a stream the client abandons, while the query waits for the decider or
   Unbound frees its in-flight slot at once instead of holding it for the whole wait.

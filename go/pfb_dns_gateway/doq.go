@@ -305,7 +305,7 @@ func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.Ad
 		reset(s, doqInternalError)
 		return
 	}
-	// Given back before the FIN: a client that has read its whole reply finds its place free.
+	// Given back once the reply is written, before the FIN.
 	release()
 	_ = s.Close() // the FIN RFC 9250 4.2 requires after the last response
 }
