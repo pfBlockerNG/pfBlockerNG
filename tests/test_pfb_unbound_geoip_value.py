@@ -33,17 +33,6 @@ class _FailingReader:
         raise RuntimeError(self.message)
 
 
-def _txt_reply(addr: str) -> types.SimpleNamespace:
-    # convert_other walks length-prefixed labels. One dot splits the scoped address into two.
-    head, tail = addr.split(".", 1)
-    body = bytes([len(head.encode("latin-1"))]) + head.encode("latin-1")
-    body += bytes([len(tail.encode("latin-1"))]) + tail.encode("latin-1")
-    payload = len(body).to_bytes(2, "big") + body
-    data = types.SimpleNamespace(count=1, rr_data=[payload])
-    rrset = types.SimpleNamespace(rk=types.SimpleNamespace(type_str="TXT"), entry=types.SimpleNamespace(data=data))
-    return types.SimpleNamespace(an_numrrsets=1, rrsets=[rrset], ttl=60)
-
-
 def _a_reply() -> types.SimpleNamespace:
     body = bytes((0, 4, 8, 8, 8, 8))
     rrset = types.SimpleNamespace(
@@ -76,13 +65,8 @@ def test_a_long_scoped_address_with_a_line_break_is_one_cut_row(
     )
     clock = _Clock()
     _arm(monkeypatch, clock, "lookup failed")
-    qstate = types.SimpleNamespace(
-        qinfo=types.SimpleNamespace(qname_str="example.com.", qtype_str="TXT"),
-        return_msg=None,
-        return_rcode=0,
-    )
 
-    pfb_unbound.get_details_reply("reply", None, qstate, _txt_reply(addr), {"pfb_addr": "192.0.2.10"})
+    pfb_unbound._log_geoip_failure(RuntimeError("lookup failed"), addr)
 
     got = capsys.readouterr().err
     assert got == want, f"expected one cut row {want!r}, got {got!r}"

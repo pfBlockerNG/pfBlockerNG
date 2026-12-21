@@ -841,8 +841,8 @@ pipeline) and logs each relayed reply with the module's own `get_details_reply()
 (the MODDONE row, and the servfail callback for a SERVFAIL, which makes a SERVFAIL Unbound sent two rows in both modes). The
 log file, columns, escaping, retention and the Reports/Stats readers are the module mode's. Nothing of DNSBL runs: no feed
 is read, no query decided, no watcher or database started. Logging cannot change an answer, and a reply log that cannot
-start is one error line and the proxy forwards without it. `dns_reply_log.RCODES` and `GEOIP_DB` restate two constants
-that live inside `init_standard()`; `tests/dns_proxy/test_reply_log.py` holds them equal to the module's, and pins the rows in
+start is one error line and the proxy forwards without it. `dns_reply_log.RCODES` restates the module's `_RCODE_NAMES`,
+which `init_standard()` copies into `rcodeDB`, and `GEOIP_DB` a constant inside `init_standard()`; `tests/dns_proxy/test_reply_log.py` holds them equal to the module's, and pins the rows in
 both modes against `tests/fixtures/dns_reply_standalone_rows.json`, which `DnsReplyStandaloneRowsTest` reads through the
 Reports and unified.log converters. The page contract is `DnsReplyLoggingPreferencePageTest`, the flag `DnsProxyServiceTest`
 and `DnsProxyApplyStartTest`.

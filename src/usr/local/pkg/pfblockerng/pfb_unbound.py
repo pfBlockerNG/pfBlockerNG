@@ -2070,28 +2070,7 @@ def init_standard(id: int, env: module_env) -> bool:
                 pfb["dnsbl_ipv6"] = "::"
 
             # List of DNS R_CODES
-            rcodeDB = {
-                0: "NoError",
-                1: "FormErr",
-                2: "ServFail",
-                3: "NXDOMAIN",
-                4: "NotImp",
-                5: "Refused",
-                6: "YXDomain",
-                7: "YXRRSet",
-                8: "NXRRSet",
-                9: "NotAuth",
-                10: "NotZone",
-                11: "DSOTYPENI",
-                16: "BADVERS",
-                17: "BADKEY",
-                18: "BADTIME",
-                19: "BADMODE",
-                20: "BADNAME",
-                21: "BADALG",
-                22: "BADTRUNC",
-                23: "BADCOOKIE",
-            }
+            rcodeDB = dict(_RCODE_NAMES)
 
         if pfb["python_enable"]:
             # Enable the Blacklist functions (IDN). ADR-08: ANY active IDN mode (All-IDN
@@ -4211,6 +4190,54 @@ def _log_geoip_failure(exc: BaseException, addr: str) -> None:
     )
 
 
+# DNS RCODE names, as the DNS Reply log writes them.
+_RCODE_NAMES: dict[int, str] = {
+    0: "NoError",
+    1: "FormErr",
+    2: "ServFail",
+    3: "NXDOMAIN",
+    4: "NotImp",
+    5: "Refused",
+    6: "YXDomain",
+    7: "YXRRSet",
+    8: "NXRRSet",
+    9: "NotAuth",
+    10: "NotZone",
+    11: "DSOTYPENI",
+    16: "BADVERS",
+    17: "BADKEY",
+    18: "BADTIME",
+    19: "BADMODE",
+    20: "BADNAME",
+    21: "BADALG",
+    22: "BADTRUNC",
+    23: "BADCOOKIE",
+}
+# Values get_details_reply() writes to the Resolved column itself, besides the RCODE names (_RCODE_NAMES) and addresses.
+_REPLY_COLUMN_VALUES = frozenset(("DNSSEC", "SOA", "NSEC3", "noAAAA"))
+# Both case-folded: the Alerts and Reports filters match the column whatever the case.
+_REPLY_STATUS_FOLDED = frozenset(v.casefold() for v in (*_REPLY_COLUMN_VALUES, *_RCODE_NAMES.values()))
+
+
+def _mark_record_text(text: str) -> str:
+    """Start record text with "|" when it is empty or its first part reads as one of the column's own values.
+
+    Those values are an RCODE name, _REPLY_COLUMN_VALUES and an address. Joined record text never starts with "|",
+    so a marked value cannot be taken for one of them, and the rewrites and GeoIP lookup that follow do not match it.
+    The whole text is tested for an address too, as the GeoIP lookup reads it: a scope id may hold "|" or a blank.
+    """
+    head = text.split("|", 1)[0].strip()
+    if not head or head.casefold() in _REPLY_STATUS_FOLDED:
+        return "|" + text
+    for candidate in (head, text):
+        try:
+            ipaddress.ip_address(candidate)
+        except Exception:
+            continue
+        return "|" + text
+    return text
+
+
 def get_details_reply(
     m_type: str,
     qinfo: query_info | None,
@@ -4270,6 +4297,8 @@ def get_details_reply(
         return True
 
     r_addr = ""
+    # Set while the column starts with record text rather than an address or DNSSEC.
+    text_first = False
     if rep and rep is not None:
         if rep.an_numrrsets and rep.an_numrrsets > 0:
             for i in range(0, rep.an_numrrsets):
@@ -4284,10 +4313,12 @@ def get_details_reply(
                             x = d.rr_data[j]
                             if e.type_str == "A":
                                 r_addr = convert_ipv4(x)
+                                text_first = False
                                 break
                             elif e.type_str == "AAAA":
                                 if pfb["mod_ipaddress"]:
                                     r_addr = convert_ipv6(x)
+                                    text_first = False
                                     try:
                                         r_addr = ipaddress.ip_address(r_addr).compressed
                                     except Exception as ex:
@@ -4298,12 +4329,16 @@ def get_details_reply(
                                 break
                             elif e.type_str in ("DNSKEY", "DS"):
                                 r_addr = "DNSSEC"
+                                text_first = False
                                 break
                             else:
+                                if not r_addr:
+                                    text_first = True
                                 r_addr = r_addr + "|" + convert_other(x)
                                 r_addr = r_addr.strip("|")
-                            if not r_addr:
-                                r_addr = "NXDOMAIN"
+
+            if text_first:
+                r_addr = _mark_record_text(r_addr)
 
         else:
             # No Answer section found
