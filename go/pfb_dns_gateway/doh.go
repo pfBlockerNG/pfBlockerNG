@@ -97,6 +97,11 @@ type limitedListener struct {
 	trusted []netip.Prefix // front ends: their connections carry many clients, so they hold no share
 	acl     *ACL           // an untrusted TCP peer; a trusted front end is accepted and screened per request
 	logf    func(format string, args ...any)
+	// track lists the raw connection among those stop() cuts at the TCP level, because closing a DoH connection sends a
+	// TLS close_notify and a client that does not read it would hold that close up; false when the gateway is already
+	// stopping, and the connection is then closed here. untrack takes it off the list when it closes.
+	track   func(conn net.Conn) bool
+	untrack func(conn net.Conn)
 	// watch lists an untrusted peer's connection so that a later deny ends it (gateway.watchPeer). A trusted front end's
 	// connection carries other clients and stays; its denied clients are screened per request.
 	watch func(peer func() netip.Addr, hangUp func()) (unwatch func(), denied bool)
@@ -122,11 +127,16 @@ func (l *limitedListener) Accept() (net.Conn, error) {
 			unwatch := func() {}
 			counted := &countedConn{Conn: conn, release: sync.OnceFunc(func() {
 				unwatch()
+				l.untrack(conn)
 				l.limit.release()
 				if metered {
 					l.addrs.release(peer)
 				}
 			})}
+			if !l.track(conn) {
+				_ = counted.Close()
+				continue
+			}
 			if metered {
 				// A deny closes the connection under the server, which then closes counted: the release runs on the
 				// server's goroutine, after unwatch is set here.
@@ -189,7 +199,7 @@ func rawConnInfo(c net.Conn) connInfo {
 // trusted peers only (everyone else's bytes are never parsed as one), TLS, HTTP.
 func (g *gateway) serveDoH(ln *net.TCPListener, conf *tls.Config, trusted []netip.Prefix) (closeNow func()) {
 	limited := &limitedListener{Listener: ln, limit: g.dohConns, addrs: &g.dohAddrs, perAddr: g.dohPerAddr, trusted: trusted, acl: g.acl, logf: g.logf,
-		watch: g.watchPeer}
+		watch: g.watchPeer, track: g.track, untrack: g.untrack}
 	proxied := &proxyproto.Listener{
 		Listener:          limited,
 		ReadHeaderTimeout: g.handshake,
@@ -216,11 +226,15 @@ func (g *gateway) serveDoH(ln *net.TCPListener, conf *tls.Config, trusted []neti
 			return context.WithValue(ctx, connInfoKey{}, rawConnInfo(c))
 		},
 	}
-	closeNow = g.closeOnStop(func() { _ = srv.Close() })
+	// The closer closes the listener only: srv.Close() closes every connection with a close_notify, which waits for its
+	// client, and stop() runs its closers before its bounded waits. The server is closed once Serve has returned, on the
+	// serving goroutine stop() waits for, and a connection still open then is cut at the TCP level with the others.
+	closeNow = g.closeOnStop(func() { _ = ln.Close() })
 	g.wg.Add(1)
 	go func() {
 		defer g.wg.Done()
 		_ = srv.Serve(tls.NewListener(proxied, conf))
+		_ = srv.Close()
 	}()
 	return closeNow
 }

@@ -214,7 +214,9 @@ stopping ends it; one ended by an ACL deny is closed without it (#5181). A clien
 SIGTERM, SIGINT and SIGHUP stop the gateway the same way: the ready file is removed, the listeners are closed and
 what is in flight is cancelled. A query still being decided is answered SERVFAIL, built by the gateway; the reply Unbound
 sends later is never relayed, because the decider did not approve it. TCP and DoT clients get that answer and then the
-close; DoH connections are closed with their listener. DoQ connections, accepted or still handshaking, are ended on the
+close; a DoH connection is closed by its own serving goroutine once its listener is closed, and one whose client holds
+that close up by not reading its TLS close alert is cut at the TCP level with the other client connections still open
+after 500 ms. DoQ connections, accepted or still handshaking, are ended on the
 wire before the UDP socket goes: an accepted one with a CONNECTION_CLOSE and `DOQ_NO_ERROR`, one still handshaking with
 `CONNECTION_REFUSED` (quic-go's `Transport.Close` and `Listener.Close` send neither for an accepted connection, which
 would stay open at the client until its 30 s idle timeout); that wait is bounded by 500 ms. The gateway waits for its
