@@ -124,6 +124,23 @@ func (l *addrLimit) take(a netip.Addr, max int, what string, logf func(format st
 	return false
 }
 
+// move counts one of from's slots at to instead, whatever to already holds: a connection that changed address is
+// counted where it is, never refused or evicted for it.
+func (l *addrLimit) move(from, to netip.Addr) {
+	from, to = addrKey(from), addrKey(to)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if n := l.held[from] - 1; n > 0 {
+		l.held[from] = n
+	} else {
+		delete(l.held, from)
+	}
+	if l.held == nil {
+		l.held = map[netip.Addr]int{}
+	}
+	l.held[to]++
+}
+
 func (l *addrLimit) release(a netip.Addr) {
 	a = addrKey(a)
 	l.mu.Lock()
@@ -179,10 +196,11 @@ type gateway struct {
 	dohConns, doqConns                               *connLimit
 	udpAddrs, muxAddrs, tcpAddrs, dohAddrs, doqAddrs addrLimit // what each client address holds of the budgets above
 
-	mu      sync.Mutex
-	closers []*closer // what stop() closes besides client connections: listeners, servers
-	clients map[net.Conn]struct{}
-	peers   map[*peerConn]struct{} // the open connections a deny ends (watchPeer)
+	mu        sync.Mutex
+	closers   []*closer // what stop() closes besides client connections: listeners, servers
+	clients   map[net.Conn]struct{}
+	peers     map[*peerConn]struct{} // the open connections a deny ends (watchPeer)
+	doqShares map[*doqShare]struct{} // every admitted DoQ connection's count in doqAddrs (followDoQMoves)
 
 	dohBodies  bodyBudget // POST bodies held at once
 	unwatchACL func()     // ends hangUpDenied's calls from Refresh; stop() calls it
@@ -230,6 +248,7 @@ func newGateway(acl *ACL, dec *Decider, up *upstream, timeout time.Duration, log
 		udpPerAddr: maxUDPPerAddr, muxPerAddr: maxMuxPerAddr, tcpPerAddr: maxTCPPerAddr, dohPerAddr: maxDoHPerAddr, doqPerAddr: maxDoQPerAddr,
 		clients:    map[net.Conn]struct{}{},
 		peers:      map[*peerConn]struct{}{},
+		doqShares:  map[*doqShare]struct{}{},
 		dohBodies:  bodyBudget{max: maxDoHBodies},
 		unwatchACL: func() {},
 		dohConns:   newConnLimit("DoH", maxDoHConns), doqConns: newConnLimit("DoQ", maxDoQConns),

@@ -159,6 +159,9 @@ func (g *gateway) serveDoQ(udp *net.UDPConn, conf *tls.Config) (closeNow func(),
 				g.doqAccepted()
 			}
 			conns.add(conn)
+			if share := shareOf(conn); share != nil {
+				share.accepted(conn)
+			}
 			context.AfterFunc(conn.Context(), func() { conns.remove(conn) }) // the context ends after the close is on the wire
 			g.wg.Add(1)
 			go g.serveQUICConn(conn)
@@ -169,12 +172,14 @@ func (g *gateway) serveDoQ(udp *net.UDPConn, conf *tls.Config) (closeNow func(),
 
 // admitDoQ runs before the handshake (quic-go's ConnContext): an address the ACL denies never holds a slot, and a
 // connection over the cap is refused with CONNECTION_REFUSED. The slot is freed when the connection ends or its
-// handshake fails, which is when ctx ends.
+// handshake fails, which is when ctx ends. The open connections' shares are moved to their current addresses first,
+// so the newcomer's address is judged by what is on it now.
 func (g *gateway) admitDoQ(ctx context.Context, info *quic.ClientInfo) (context.Context, error) {
 	if g.acl.Lookup(addrPortOf(info.RemoteAddr).Addr().Unmap().WithZone("")) == ACLDrop {
 		return nil, errors.New("client denied by the ACL")
 	}
-	peer := addrPortOf(info.RemoteAddr).Addr()
+	g.followDoQMoves()
+	peer := addrKey(addrPortOf(info.RemoteAddr).Addr())
 	if !g.doqAddrs.take(peer, g.doqPerAddr, "DoQ connections", g.logf) {
 		return nil, errors.New("DoQ connection limit of the address reached")
 	}
@@ -182,11 +187,75 @@ func (g *gateway) admitDoQ(ctx context.Context, info *quic.ClientInfo) (context.
 		g.doqAddrs.release(peer)
 		return nil, errors.New("DoQ connection limit reached")
 	}
+	share := &doqShare{addr: peer}
+	g.mu.Lock()
+	g.doqShares[share] = struct{}{}
+	g.mu.Unlock()
 	context.AfterFunc(ctx, func() {
+		g.mu.Lock()
+		delete(g.doqShares, share)
+		g.mu.Unlock()
 		g.doqConns.release()
-		g.doqAddrs.release(peer)
+		share.release(&g.doqAddrs)
 	})
-	return ctx, nil
+	return context.WithValue(ctx, doqShareKey{}, share), nil
+}
+
+// doqShare is where one admitted DoQ connection is counted in g.doqAddrs. The client's address can change while the
+// connection is open (a new lease, a NAT rebinding), and RemoteAddr follows it; quic-go reports no such change, so
+// followDoQMoves moves the count when a new connection asks to be admitted, the only place the share is checked. A
+// connection that moves onto an address over its share is not closed: nothing already accepted is evicted. remote is
+// nil until the accept loop takes the connection. Its address cannot change before then: a server processes no 1-RTT
+// packet before the handshake completes (RFC 9001 5.7), and quic-go switches the path only on a validated 1-RTT packet.
+type doqShare struct {
+	mu     sync.Mutex
+	addr   netip.Addr        // where the connection is counted
+	remote func() netip.Addr // the connection's current address
+	closed bool              // the count has been given back; a later follow must not move it
+}
+
+type doqShareKey struct{}
+
+// shareOf is the connection's doqShare; admitDoQ put it in the context every accepted connection's context derives from.
+func shareOf(conn *quic.Conn) *doqShare {
+	share, _ := conn.Context().Value(doqShareKey{}).(*doqShare)
+	return share
+}
+
+func (s *doqShare) accepted(conn *quic.Conn) {
+	s.mu.Lock()
+	s.remote = func() netip.Addr { return addrKey(addrPortOf(conn.RemoteAddr()).Addr()) }
+	s.mu.Unlock()
+}
+
+// follow moves the count to the connection's current address.
+func (s *doqShare) follow(l *addrLimit) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.remote == nil || s.closed {
+		return
+	}
+	if now := s.remote(); now != s.addr {
+		l.move(s.addr, now)
+		s.addr = now
+	}
+}
+
+func (s *doqShare) release(l *addrLimit) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	l.release(s.addr)
+}
+
+// followDoQMoves moves each open DoQ connection's count to the address it is on now.
+func (g *gateway) followDoQMoves() {
+	g.mu.Lock()
+	shares := slices.Collect(maps.Keys(g.doqShares))
+	g.mu.Unlock()
+	for _, s := range shares {
+		s.follow(&g.doqAddrs)
+	}
 }
 
 func (g *gateway) serveQUICConn(conn *quic.Conn) {
