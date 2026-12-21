@@ -29,6 +29,7 @@ import itertools
 import json
 import logging
 import logging.handlers
+import mmap
 import os
 import re
 import select
@@ -446,8 +447,6 @@ if TYPE_CHECKING:
     import sqlite3
     import threading
 
-    import maxminddb
-
 # Import additional python modules
 try:
     import queue  # noqa: F811
@@ -469,7 +468,8 @@ except Exception as e:
     pass
 
 try:
-    import maxminddb  # noqa: F811
+    # open_country_db() reads the GeoIP column's database; the installed module still turns the column on (#5215).
+    import maxminddb  # noqa: F401
 
     pfb["mod_maxminddb"] = True
 except Exception as e:
@@ -2239,7 +2239,7 @@ def init_standard(id: int, env: module_env) -> bool:
             # Open MaxMind db reader for DNS Reply GeoIP logging
             if pfb["mod_maxminddb"] and pfb["python_reply"] and os.path.isfile(pfb["maxminddb"]):
                 try:
-                    maxmindReader = maxminddb.open_database(pfb["maxminddb"])
+                    maxmindReader = open_country_db(pfb["maxminddb"])
                     pfb["python_maxmind"] = True
                 except Exception as e:
                     sys.stderr.write("[pfBlockerNG]: Failed to open MaxMind DB: {}".format(e))
@@ -3956,6 +3956,201 @@ def pfb_log(log: str, line: str) -> None:
         logger.info(line)
     else:
         _log_entry_direct(line, log)
+
+
+# The DNS Reply row needs one code per reply, and the lookup runs before the answer goes out (#5215). Decoding the
+# whole record costs whatever the record holds, so this reader walks the MaxMind DB 2.0 format itself and reads only
+# country.iso_code, or continent.code when the record has no country, as the row did before. A lookup reads at most
+# _GEOIP_FIELDS_MAX fields and follows one pointer per value; when a key repeats, the first one counts. Past that
+# work, or for a code longer than _GEOIP_CODE_MAX bytes, it raises and the row shows unk.
+_GEOIP_FIELDS_MAX = 1024
+_GEOIP_CODE_MAX = 16
+_MMDB_KEY_MAX = 32
+_MMDB_MARKER = b"\xab\xcd\xefMaxMind.com"
+_MMDB_META_TAIL = 128 * 1024
+_MMDB_POINTER, _MMDB_STRING, _MMDB_MAP, _MMDB_ARRAY, _MMDB_BOOLEAN = 1, 2, 7, 11, 14
+_MMDB_UINTS = (5, 6, 9)  # uint16, uint32, uint64: the metadata counts
+_MMDB_META_KEYS = (b"binary_format_major_version", b"node_count", b"record_size", b"ip_version")
+_MMDB_PAYLOAD = frozenset((2, 3, 4, 5, 6, 8, 9, 10, 15))  # types whose size is a byte count
+
+
+class _CountryDB:
+    def __init__(self, mm: mmap.mmap) -> None:
+        self._mm = mm
+        marker = mm.rfind(_MMDB_MARKER, max(0, len(mm) - _MMDB_META_TAIL))
+        if marker < 0:
+            raise ValueError("not a MaxMind DB file: no metadata")
+        # The metadata is a data section of its own, from the marker to the end of the file.
+        self._data = self._lo = marker + len(_MMDB_MARKER)
+        self._end = len(mm)
+        meta: dict[bytes, int] = {}
+        budget = [_GEOIP_FIELDS_MAX]
+        for name, at in self._map(self._data, budget):
+            if name in _MMDB_META_KEYS and name not in meta:
+                kind, size, start, _ = self._resolve(at, budget)
+                if kind not in _MMDB_UINTS or size > 8:
+                    raise ValueError("MaxMind DB metadata {} is not a count".format(name.decode()))
+                meta[name] = int.from_bytes(self._take(start, size), "big")
+        self._nodes = meta.get(b"node_count", 0)
+        self._record_size = meta.get(b"record_size", 0)
+        self._ip_version = meta.get(b"ip_version", 0)
+        if meta.get(b"binary_format_major_version") != 2:
+            raise ValueError("unsupported MaxMind DB format version")
+        if self._nodes < 1 or self._record_size not in (24, 28, 32) or self._ip_version not in (4, 6):
+            raise ValueError("unsupported MaxMind DB metadata")
+        self._node_bytes = self._record_size // 4
+        self._data = self._lo = self._nodes * self._node_bytes + 16
+        self._end = marker
+        if self._data > self._end:
+            raise ValueError("MaxMind DB search tree is larger than the file")
+        # An IPv4 address is looked up from the node at ::/96 of an IPv6 tree.
+        self._ipv4_start = 0
+        if self._ip_version == 6:
+            for _ in range(96):
+                if self._ipv4_start >= self._nodes:
+                    break
+                self._ipv4_start = self._record(self._ipv4_start, 0)
+
+    @property
+    def closed(self) -> bool:
+        return bool(self._mm.closed)
+
+    def close(self) -> None:
+        self._mm.close()
+
+    def get(self, addr: str) -> dict[str, dict[str, str]] | None:
+        """The record's country iso_code, or its continent code when it has no country, in the record's shape."""
+        offset = self._data_offset(addr)
+        if offset is None:
+            return None
+        budget = [_GEOIP_FIELDS_MAX]
+        continent = None
+        for name, at in self._map(offset, budget):
+            if name == b"country":
+                code = self._code(at, b"iso_code", budget)
+                return {"country": {} if code is None else {"iso_code": code}}
+            if name == b"continent" and continent is None:
+                continent = at  # read only if no country follows
+        if continent is None:
+            return None
+        code = self._code(continent, b"code", budget)
+        return {"continent": {} if code is None else {"code": code}}
+
+    def _data_offset(self, addr: str) -> int | None:
+        ip = ipaddress.ip_address(addr)
+        if ip.version == 6 and self._ip_version == 4:
+            raise ValueError("an IPv6 address in an IPv4-only MaxMind DB")
+        packed = ip.packed
+        node = self._ipv4_start if ip.version == 4 else 0
+        for i in range(len(packed) * 8):
+            if node >= self._nodes:
+                break
+            node = self._record(node, (packed[i >> 3] >> (7 - (i & 7))) & 1)
+        if node == self._nodes:
+            return None
+        if node < self._nodes + 16:
+            raise ValueError("invalid MaxMind DB search tree")
+        return self._data + node - self._nodes - 16
+
+    def _record(self, node: int, bit: int) -> int:
+        raw = self._mm[node * self._node_bytes : (node + 1) * self._node_bytes]
+        if self._record_size == 28:
+            if bit:
+                return ((raw[3] & 0x0F) << 24) | int.from_bytes(raw[4:7], "big")
+            return ((raw[3] & 0xF0) << 20) | int.from_bytes(raw[0:3], "big")
+        half = self._node_bytes // 2
+        return int.from_bytes(raw[half:] if bit else raw[:half], "big")
+
+    def _take(self, offset: int, size: int) -> bytes:
+        if offset < self._lo or offset + size > self._end:
+            raise ValueError("MaxMind DB read outside its data section")
+        return self._mm[offset : offset + size]
+
+    def _field(self, offset: int, budget: list[int]) -> tuple[int, int, int]:
+        """(type, size, offset after the field's header); for a pointer, size is its target. One field of the work."""
+        budget[0] -= 1
+        if budget[0] < 0:
+            raise ValueError("MaxMind DB record too large to read")
+        ctrl = self._take(offset, 1)[0]
+        offset += 1
+        kind = ctrl >> 5
+        if kind == _MMDB_POINTER:
+            psize = (ctrl >> 3) & 3
+            value = int.from_bytes(self._take(offset, psize + 1), "big")
+            if psize < 3:
+                value += (ctrl & 7) << (8 * (psize + 1))
+            value += (0, 2048, 526336, 0)[psize]
+            return kind, self._data + value, offset + psize + 1
+        if kind == 0:
+            kind = 7 + self._take(offset, 1)[0]
+            offset += 1
+        size = ctrl & 0x1F
+        if size >= 29:
+            extra = size - 28
+            size = (29, 285, 65821)[extra - 1] + int.from_bytes(self._take(offset, extra), "big")
+            offset += extra
+        return kind, size, offset
+
+    def _resolve(self, offset: int, budget: list[int]) -> tuple[int, int, int, int]:
+        """_field() with a pointer followed once, plus the offset after the pointer (0 when there is none). A
+        pointer to a pointer comes back as a pointer and fails its caller's type check."""
+        kind, size, start = self._field(offset, budget)
+        if kind != _MMDB_POINTER:
+            return kind, size, start, 0
+        return (*self._field(size, budget), start)
+
+    def _skip(self, offset: int, budget: list[int]) -> int:
+        """The offset after the value at offset, stepped over without following its pointers."""
+        pending = 1
+        while pending:
+            pending -= 1
+            kind, size, offset = self._field(offset, budget)
+            if kind == _MMDB_MAP:
+                pending += 2 * size
+            elif kind == _MMDB_ARRAY:
+                pending += size
+            elif kind in _MMDB_PAYLOAD:
+                offset += size
+                if offset > self._end:
+                    raise ValueError("MaxMind DB value runs past its section")
+            elif kind not in (_MMDB_POINTER, _MMDB_BOOLEAN):
+                raise ValueError("MaxMind DB field of unknown type {}".format(kind))
+        return offset
+
+    def _map(self, offset: int, budget: list[int]) -> Iterator[tuple[bytes, int]]:
+        """Each (key, offset of its value) of the map at offset. A key longer than any wanted one is b""."""
+        kind, size, offset, _ = self._resolve(offset, budget)
+        if kind != _MMDB_MAP:
+            raise ValueError("MaxMind DB value is not a map")
+        for _ in range(size):
+            k_kind, k_size, k_start, after = self._resolve(offset, budget)
+            if k_kind != _MMDB_STRING:
+                raise ValueError("MaxMind DB map key is not a string")
+            after = after or k_start + k_size
+            yield (self._take(k_start, k_size) if k_size <= _MMDB_KEY_MAX else b""), after
+            offset = self._skip(after, budget)
+
+    def _code(self, offset: int, key: bytes, budget: list[int]) -> str | None:
+        for name, at in self._map(offset, budget):
+            if name == key:
+                kind, size, start, _ = self._resolve(at, budget)
+                if kind != _MMDB_STRING:
+                    raise ValueError("MaxMind DB {} is not a string".format(key.decode()))
+                if size > _GEOIP_CODE_MAX:
+                    raise ValueError("MaxMind DB {} is longer than {} bytes".format(key.decode(), _GEOIP_CODE_MAX))
+                return self._take(start, size).decode("utf-8")
+        return None
+
+
+def open_country_db(path: str) -> _CountryDB:
+    """Open the GeoIP country database for the DNS Reply log's GeoIP column."""
+    with open(path, "rb") as handle:
+        mm = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
+    try:
+        return _CountryDB(mm)
+    except BaseException:
+        mm.close()
+        raise
 
 
 # A MaxMind failure can repeat on every reply. One row per 30s (#5064). The looked-up value is
