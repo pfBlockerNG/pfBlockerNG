@@ -3526,10 +3526,15 @@ _dnsbl_log_lock: Any = threading.Lock() if pfb.get("mod_threading") else nullcon
 def _queue_dnsbl_row(csv_line: str) -> None:
     # The caller holds _dnsbl_log_lock. A row the full log queue drops leaves no run open: the
     # next block is a new row instead of a repeat counted on the row written before the dropped one.
-    # Only this thread's drops count; other threads' rows (dns_reply.log) share the queue.
+    # Only this thread's drops count; other threads' rows (dns_reply.log) share the queue. Without
+    # the queue, the row gets one direct append (no waits under the lock), and a failed one is a drop.
     global _dnsbl_last_event
     dropped = getattr(_pfb_log_drops, "count", 0)
-    pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
+    _pfb_log_drops.no_retry = True
+    try:
+        pfb_log("/var/log/pfblockerng/dnsbl.log", csv_line)
+    finally:
+        _pfb_log_drops.no_retry = False
     if getattr(_pfb_log_drops, "count", 0) != dropped:
         _dnsbl_last_event = None
 
@@ -3845,13 +3850,18 @@ def _csv_row(fields: tuple[Any, ...]) -> str:
 def _log_entry_direct(line: str, log: str) -> None:
     # Synchronous fallback used when the logging pipeline is not running (during
     # init, in the test suite, or if it failed to start): open/append/close per line.
-    for i in range(1, 5):
+    # A dnsbl.log row (_queue_dnsbl_row) gets one attempt, and a failed one is recorded as a drop.
+    tries = 1 if getattr(_pfb_log_drops, "no_retry", False) else 4
+    for i in range(1, tries + 1):
         try:
             with open(log, "a", encoding="utf-8") as append_log:
                 append_log.write(line + "\n")
         except Exception as e:
-            if i == 4:
+            if i == tries:
                 sys.stderr.write("[pfBlockerNG]: log_entry: {}: {}".format(i, e))
+            if tries == 1:
+                _pfb_log_drops.count = getattr(_pfb_log_drops, "count", 0) + 1
+                return
             time.sleep(0.25)
             continue
         break
@@ -3881,9 +3891,11 @@ class _PfbLogFilter(logging.Filter):
 class _PfbLogDrops:
     # Stands in for threading.local() when the module runs without threads.
     count = 0
+    no_retry = False
 
 
-# Records the full queue dropped, per thread that logged them (read by _queue_dnsbl_row()).
+# Rows the full queue (or a failed direct append) dropped, per thread that logged them (read by
+# _queue_dnsbl_row()).
 _pfb_log_drops: Any = threading.local() if pfb.get("mod_threading") else _PfbLogDrops()
 
 
