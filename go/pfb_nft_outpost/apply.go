@@ -700,8 +700,8 @@ func (s *server) remove(ctx context.Context, set string) error {
 	s.mu.Lock()
 	delete(s.unheld, set)
 	s.mu.Unlock()
-	if out, err := s.runNft(ctx, script(s.table, set, nil), "-f", "-"); err != nil && !missing(out) {
-		return fmt.Errorf("nft: %v: %s", err, bytes.TrimSpace(out))
+	if _, err := s.replaceLocked(ctx, set, nil); err != nil {
+		return err
 	}
 	if err := os.Remove(filepath.Join(s.dir, set)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

@@ -78,15 +78,17 @@ func TestLiveNftables(t *testing.T) {
 	nftRun(t, nftPath, declared)
 	dir := t.TempDir()
 	var gated atomic.Bool
-	inNft, release := make(chan struct{}), make(chan struct{})
+	refilling, release := make(chan struct{}), make(chan struct{})
 	real := runNft(nftPath)
-	s := newServer(dir, "inet andaru", uint32(os.Getuid()), func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+	s := newServer(dir, "inet andaru", uint32(os.Getuid()), real, t.Logf)
+	replace := s.replace
+	s.replace = func(ctx context.Context, set string, body []byte) error {
 		if gated.Load() {
-			inNft <- struct{}{}
+			refilling <- struct{}{}
 			<-release
 		}
-		return real(ctx, stdin, args...)
-	}, t.Logf)
+		return replace(ctx, set, body)
+	}
 	s.peerUID = peercred.UID
 	waiting := make(chan struct{}, 1)
 	s.waiting = func() {
@@ -111,7 +113,7 @@ func TestLiveNftables(t *testing.T) {
 	}
 	kernelIs := func(set string, want ...string) {
 		t.Helper()
-		if got := kernel(t, nftPath, set); !slices.Equal(got, want) {
+		if got := kernel(t, nftPath, "andaru", set); !slices.Equal(got, want) {
 			t.Fatalf("the kernel's %s = %q; want %q", set, got, want)
 		}
 	}
@@ -123,8 +125,10 @@ func TestLiveNftables(t *testing.T) {
 		}
 	}
 
-	// Overlapping lines, a prefix and a host inside it, and adjacent prefixes load into an auto-merge set in the one
-	// flush and add transaction; the kernel holds them merged, the file as they were sent.
+	liveRefill(t, nftPath)
+
+	// Overlapping lines, a prefix and a host inside it, and adjacent prefixes load in the one transaction; the kernel holds
+	// them merged, the file as they were sent.
 	all := "10.0.0.0/25\n10.0.0.128/25\n192.0.2.0/24\n192.0.2.7\n198.51.100.7\n"
 	change("replace", "v4", all, all)
 	kernelIs("crowdsec_v4", "10.0.0.0/24", "192.0.2.0/24", "198.51.100.7")
@@ -188,13 +192,13 @@ func TestLiveNftables(t *testing.T) {
 		t.Fatalf("replace = %v", err)
 	}
 	kernelIs("crowdsec_v4", "203.0.113.6")
-	// The replace takes the lock first: the load waits until the replace's nft returns, then reads the new file.
+	// The replace takes the lock first: the load waits until the replace ends, then reads the new file.
 	gated.Store(true)
 	replaceAsync("203.0.113.7\n")
 	select {
-	case <-inNft:
+	case <-refilling:
 	case err := <-replaced:
-		t.Fatalf("the replace ended (%v) before it was in nft", err)
+		t.Fatalf("the replace ended (%v) before its refill", err)
 	}
 	gated.Store(false)
 	lock, err = os.OpenFile(filepath.Join(dir, "lock"), os.O_RDONLY, 0)
@@ -202,7 +206,7 @@ func TestLiveNftables(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != syscall.EWOULDBLOCK {
-		t.Fatalf("the platform's lock attempt during the replace's nft = %v; want it held", err)
+		t.Fatalf("the platform's lock attempt during the replace = %v; want it held", err)
 	}
 	locked := make(chan error, 1)
 	go func() { locked <- syscall.Flock(int(lock.Fd()), syscall.LOCK_EX) }()
@@ -287,11 +291,11 @@ func nftRun(t *testing.T, nftPath, script string) {
 	}
 }
 
-// kernel is set's elements as the kernel holds them, from nft's JSON: an address, a prefix as address/length, a range as
-// first-last.
-func kernel(t *testing.T, nftPath, set string) []string {
+// kernel is the elements of set in the inet table named table, as the kernel holds them, from nft's JSON: an address, a prefix
+// as address/length, a range as first-last.
+func kernel(t *testing.T, nftPath, table, set string) []string {
 	t.Helper()
-	out, err := exec.Command(nftPath, "-j", "list", "set", "inet", "andaru", set).Output()
+	out, err := exec.Command(nftPath, "-j", "list", "set", "inet", table, set).Output()
 	if err != nil {
 		t.Fatalf("nft -j list set %s: %v", set, err)
 	}

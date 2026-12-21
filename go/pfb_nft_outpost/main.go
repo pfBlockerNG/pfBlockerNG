@@ -97,14 +97,11 @@ func run(args []string, stderr io.Writer) int {
 	return 1
 }
 
-// tableName reports whether t is an nftables family and table name, two words of letters, digits and underscores: it is
-// written into nft's input as it is.
+// tableName reports whether t is an nftables family and a table name of letters, digits and underscores.
 func tableName(t string) bool {
 	family, name, ok := strings.Cut(t, " ")
-	word := func(w string) bool {
-		return w != "" && strings.Trim(w, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == ""
-	}
-	return ok && word(family) && word(name)
+	_, known := nftFamilies[family]
+	return ok && known && name != "" && strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == ""
 }
 
 // listen listens for Core at path with mode 0660, first removing a socket an Outpost that died left there.

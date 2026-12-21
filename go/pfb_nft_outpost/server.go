@@ -23,6 +23,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/neighbours"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/turn"
@@ -32,12 +34,11 @@ const (
 	// requestWait bounds a request from its turn on, lock wait included. When it kills nft, the wait for nft's output
 	// (reapWait) can come on top, so the request answers within 100 s, and its write (answerWait) ends within 110 s: under
 	// Core's own wait for it (tablesWait, 2 min), so a request Core gave up on ends soon after. Core's hang-up ends it
-	// once noticed.
+	// once noticed. Only a refill the kernel is carrying out goes on past both.
 	requestWait = 90 * time.Second
-	nftWait     = time.Minute            // bounds each nft run, as pfctl's on pfSense
+	nftWait     = time.Minute            // bounds each refill up to its send and each nft run, as pfctl's on pfSense
 	answerWait  = 10 * time.Second       // bounds writing the answer
 	lockPoll    = 100 * time.Millisecond // how often a request tries the set lock again while another holds it
-	chunk       = 10000                  // the elements of one add element statement
 	// reapWait bounds waiting for nft's output after nft ends or is killed, when a child it left still holds the pipe:
 	// long enough to read what nft wrote, short against requestWait.
 	reapWait = 10 * time.Second
@@ -52,9 +53,10 @@ type server struct {
 	table   string // the nftables family and table, as "inet andaru"
 	coreUID uint32 // the one user id admitted
 	peerUID func(*net.UnixConn) (uint32, error)
-	nft     func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) // runs nft with args and stdin: its output
-	flows   func() (netfilter, error)                                               // opens a socket to the kernel's connection tracking table
-	own     func() ([]net.Addr, error)                                              // the addresses of the platform's own interfaces, with their masks
+	nft     func(ctx context.Context, args ...string) ([]byte, error) // runs nft with args: its output
+	replace func(ctx context.Context, set string, body []byte) error  // replaces a set's members whole with body's, or changes nothing; an unix.ENOENT: there is no such set
+	flows   func() (netfilter, error)                                 // opens a socket to the kernel's connection tracking table
+	own     func() ([]net.Addr, error)                                // the addresses of the platform's own interfaces, with their masks
 	logf    func(string, ...any)
 	waiting func()                                              // an operation found the set lock, or an apply the pass, held and waits for it
 	watch   func(ctrl *net.UnixConn, cancel context.CancelFunc) // calls cancel once Core hangs up ctrl
@@ -68,20 +70,19 @@ type server struct {
 	mu      sync.Mutex       // guards unheld: tables requests and an apply refill sets at once
 	// unheld is the sha256 of each set's body when the last refill of the set, in this run, found nft holding no such set:
 	// the file holds the body, and the platform fills the set from it when it declares it, so a refill with the same body
-	// is answered at once. Any other refill runs nft, since the kernel's set may have lost what the file holds.
+	// is answered at once. Any other refill is carried out, since the kernel's set may have lost what the file holds.
 	unheld map[string][sha256.Size]byte
 }
 
-func newServer(dir, table string, coreUID uint32, nft func(context.Context, []byte, ...string) ([]byte, error), logf func(string, ...any)) *server {
-	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, waiting: func() {}, watch: watchHangUp,
+func newServer(dir, table string, coreUID uint32, nft func(context.Context, ...string) ([]byte, error), logf func(string, ...any)) *server {
+	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, waiting: func() {}, watch: watchHangUp, replace: replaceOverNetlink(table),
 		flows: func() (netfilter, error) { return openNetfilter() }, own: net.InterfaceAddrs, now: time.Now, pass: make(chan struct{}, 1), unheld: map[string][sha256.Size]byte{}}
 }
 
 // runNft is the nft runner: the program at path, never through a shell, killed when ctx ends.
-func runNft(path string) func(context.Context, []byte, ...string) ([]byte, error) {
-	return func(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+func runNft(path string) func(context.Context, ...string) ([]byte, error) {
+	return func(ctx context.Context, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, path, args...)
-		cmd.Stdin = bytes.NewReader(stdin)
 		cmd.WaitDelay = reapWait // a child left holding its output does not hold the request
 		return cmd.CombinedOutput()
 	}
@@ -334,7 +335,7 @@ func (s *server) counts(ctx context.Context) (link.TablesAnswer, error) {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return link.TablesAnswer{}, err
 		}
-		out, err := s.runNft(ctx, nil, "-t", "list", "set", table[0], table[1], tableOf[f])
+		out, err := s.runNft(ctx, "-t", "list", "set", table[0], table[1], tableOf[f])
 		if err != nil && !missing(out) {
 			return link.TablesAnswer{}, fmt.Errorf("nft: %v: %s", err, bytes.TrimSpace(out))
 		}
@@ -349,7 +350,7 @@ var setName = regexp.MustCompile(`^pfB_[A-Za-z0-9_]{1,24}_v[46]$`)
 // counters is every named counter of the table, by name: none when nft holds no such table. Output that does not read whole
 // is an error, never a counter of zero.
 func (s *server) counters(ctx context.Context) (map[string]link.RuleCounters, error) {
-	out, err := s.runNft(ctx, nil, append([]string{"-j", "list", "counters", "table"}, strings.Fields(s.table)...)...)
+	out, err := s.runNft(ctx, append([]string{"-j", "list", "counters", "table"}, strings.Fields(s.table)...)...)
 	if err != nil {
 		if missing(out) {
 			return nil, nil
@@ -439,10 +440,9 @@ func (s *server) loadLocked(ctx context.Context, set string, body []byte, rememb
 	s.mu.Lock()
 	delete(s.unheld, set)
 	s.mu.Unlock()
-	out, err := s.runNft(ctx, script(s.table, set, body), "-f", "-")
-	unheld := err != nil && missing(out)
-	if err != nil && !unheld {
-		return fmt.Errorf("nft: %v: %s", err, bytes.TrimSpace(out))
+	unheld, err := s.replaceLocked(ctx, set, body)
+	if err != nil {
+		return err
 	}
 	if err := writeSet(s.dir, set, body); err != nil {
 		return err
@@ -455,11 +455,27 @@ func (s *server) loadLocked(ctx context.Context, set string, body []byte, rememb
 	return nil
 }
 
-// runNft runs nft for a request, bounded by nftWait.
-func (s *server) runNft(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+// replaceLocked replaces set's members in nftables for a caller that holds the set lock. unheld: nftables holds no such set.
+// nftWait, or an earlier end of ctx, stops a refill up to its send; the kernel's answer to a sent one is waited for, so the
+// result is always what the kernel did.
+func (s *server) replaceLocked(ctx context.Context, set string, body []byte) (unheld bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, nftWait)
 	defer cancel()
-	return s.nft(ctx, stdin, args...)
+	err = s.replace(ctx, set, body)
+	if errors.Is(err, unix.ENOENT) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("nftables: %w", err)
+	}
+	return false, nil
+}
+
+// runNft runs nft for a request, bounded by nftWait.
+func (s *server) runNft(ctx context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, nftWait)
+	defer cancel()
+	return s.nft(ctx, args...)
 }
 
 // members reads a list of the family's addresses and prefixes, one per line, each in its one spelling (a host as
@@ -601,30 +617,6 @@ func syncDir(dir string) error {
 	}
 	defer d.Close()
 	return d.Sync()
-}
-
-// script is the refill of set in table: flush it, then add body's members, chunk lines per statement.
-func script(table, set string, body []byte) []byte {
-	var b bytes.Buffer
-	b.Grow(len(body) + len(body)/16 + 128)
-	fmt.Fprintf(&b, "flush set %s %s\n", table, set)
-	n := 0
-	for line := range bytes.Lines(body) {
-		if n%chunk == 0 {
-			if n > 0 {
-				b.WriteString(" }\n")
-			}
-			fmt.Fprintf(&b, "add element %s %s { ", table, set)
-		} else {
-			b.WriteString(", ")
-		}
-		b.Write(bytes.TrimSuffix(line, []byte("\n")))
-		n++
-	}
-	if n > 0 {
-		b.WriteString(" }\n")
-	}
-	return b.Bytes()
 }
 
 // missing reports whether nft's output out holds errors and each says that the set or its table does not exist: the set

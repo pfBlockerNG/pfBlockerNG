@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"io"
 	"net"
 	"os"
@@ -17,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
@@ -77,7 +78,7 @@ func lockIsFree(t *testing.T, dir string) bool {
 	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil
 }
 
-// nft runs before the file is written: a refill nft fails leaves the file as it was, so counts still answers the old
+// The refill comes before the file is written: one the kernel fails leaves the file as it was, so counts still answers the old
 // entries and Core's reconcile, seeing them differ from its own, replaces the set again.
 func TestAFailedRefillLeavesTheFileAndItsCountAsTheyWere(t *testing.T) {
 	dir := t.TempDir()
@@ -87,16 +88,16 @@ func TestAFailedRefillLeavesTheFileAndItsCountAsTheyWere(t *testing.T) {
 		t.Fatalf("replace = %v", err)
 	}
 	nft.mu.Lock()
-	nft.out, nft.err = "Error: Could not process rule: Cannot allocate memory\n", errors.New("exit status 1")
+	nft.err = unix.ENOMEM
 	nft.mu.Unlock()
-	if err := ask(t, dial, []string{"replace", "v4"}, []byte("192.0.2.8\n198.51.100.7\n")); err == nil || !strings.Contains(err.Error(), "Cannot allocate memory") {
-		t.Fatalf("replace nft fails = %v; want nft's error", err)
+	if err := ask(t, dial, []string{"replace", "v4"}, []byte("192.0.2.8\n198.51.100.7\n")); err == nil || !strings.Contains(err.Error(), "cannot allocate memory") {
+		t.Fatalf("a replace the kernel fails = %v; want its error", err)
 	}
 	if got, _ := fileOf(t, dir, "crowdsec_v4"); got != "192.0.2.7\n" {
 		t.Fatalf("the file after a failed refill = %q; want the old body", got)
 	}
 	nft.mu.Lock()
-	nft.out, nft.err = "", nil
+	nft.err = nil
 	nft.mu.Unlock()
 	a, err := askFor(t, dial, []string{"counts"}, nil)
 	if err != nil || a.Counts["v4"].N != 1 {
@@ -104,7 +105,7 @@ func TestAFailedRefillLeavesTheFileAndItsCountAsTheyWere(t *testing.T) {
 	}
 }
 
-// A refill of the body the last one wrote runs nft again, since the kernel's set may have lost it; only when that refill
+// A refill of the body the last one wrote is carried out again, since the kernel's set may have lost it; only when that refill
 // found the set missing is it answered at once: the platform fills the set from the file.
 func TestAnIdenticalBodyIsRefilledAgainUnlessItsSetWasMissing(t *testing.T) {
 	dir := t.TempDir()
@@ -116,10 +117,10 @@ func TestAnIdenticalBodyIsRefilledAgainUnlessItsSetWasMissing(t *testing.T) {
 		}
 	}
 	if got := len(nft.ran()); got != 2 {
-		t.Fatalf("two identical replaces of a set nft holds ran nft %d times; want twice", got)
+		t.Fatalf("two identical replaces of a set the kernel holds made %d refills; want 2", got)
 	}
 	nft.mu.Lock()
-	nft.out, nft.err = "Error: No such file or directory\n", errors.New("exit status 1")
+	nft.err = unix.ENOENT
 	nft.mu.Unlock()
 	for range 2 {
 		if err := ask(t, dial, []string{"replace", "v4"}, []byte("198.51.100.7\n")); err != nil {
@@ -127,14 +128,14 @@ func TestAnIdenticalBodyIsRefilledAgainUnlessItsSetWasMissing(t *testing.T) {
 		}
 	}
 	if got := len(nft.ran()); got != 3 {
-		t.Fatalf("two identical replaces of a missing set ran nft %d times in all; want 3: the second is answered at once", got)
+		t.Fatalf("two identical replaces of a missing set made %d refills in all; want 3: the second is answered at once", got)
 	}
 	fresh, freshNft := newTestServer(t, dir)
 	if err := ask(t, listening(t, fresh), []string{"replace", "v4"}, []byte("198.51.100.7\n")); err != nil {
 		t.Fatalf("replace = %v", err)
 	}
 	if got := len(freshNft.ran()); got != 1 {
-		t.Fatalf("a fresh Outpost ran nft %d times; want once", got)
+		t.Fatalf("a fresh Outpost made %d refills; want 1", got)
 	}
 }
 
@@ -191,21 +192,23 @@ func TestAHangUpWhileWaitingForTheLockChangesNothing(t *testing.T) {
 	}
 }
 
-// Core hanging up a request whose nft is running kills that nft: the request ends, writes no file, and releases the lock.
-func TestAHangUpKillsARunningNftAndReleasesTheLock(t *testing.T) {
-	dir, bin := t.TempDir(), t.TempDir()
-	started := filepath.Join(bin, "started")
-	if err := syscall.Mkfifo(started, 0o600); err != nil {
-		t.Fatal(err)
+// Core hanging up a request while the kernel carries out its refill does not stop the refill: the request ends with what the
+// kernel did, its file written, and holds the set lock until then.
+func TestAHangUpDuringARefillLeavesTheFileAsTheKernelsSet(t *testing.T) {
+	dir := t.TempDir()
+	s, nft := newTestServer(t, dir)
+	running, release, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	nft.before = func(refill bool) {
+		if refill {
+			close(running)
+			<-release
+		}
 	}
-	nftPath := filepath.Join(bin, "nft")
-	// a refill that never returns: it says it started, then sleeps; a listing ends at once
-	script := "#!/bin/sh\n[ \"$1\" = -f ] || exit 0\ncat >/dev/null\necho started > '" + started + "'\nexec sleep 3600\n"
-	if err := os.WriteFile(nftPath, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
+	var once sync.Once
+	s.watch = func(ctrl *net.UnixConn, cancel context.CancelFunc) {
+		watchHangUp(ctrl, cancel)
+		once.Do(func() { close(ended) }) // the first request's
 	}
-	s := newServer(dir, "inet andaru", coreUID, runNft(nftPath), t.Logf)
-	s.peerUID = func(*net.UnixConn) (uint32, error) { return coreUID, nil }
 	dial := listening(t, s)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -214,28 +217,19 @@ func TestAHangUpKillsARunningNftAndReleasesTheLock(t *testing.T) {
 		_, err := link.AskTables(ctx, c, []string{"replace", "v4"}, []byte("192.0.2.7\n"))
 		gone <- err
 	}()
-	running := make(chan struct{})
-	go func() {
-		if _, err := os.ReadFile(started); err == nil { // blocks until nft opens the fifo, or the cleanup does
-			close(running)
-		}
-	}()
-	t.Cleanup(func() { // a writer that does not wait: unblocks the read above when nft never ran
-		if f, err := os.OpenFile(started, os.O_RDWR, 0); err == nil {
-			_ = f.Close()
-		}
-	})
-	await(t, running, gone, "its nft ran")
+	await(t, running, gone, "its refill ran")
 	cancel()
 	<-gone
-	if _, err := askFor(t, dial, []string{"counts"}, nil); err != nil { // runs only once the abandoned request ended
-		t.Fatalf("counts = %v", err)
+	<-ended
+	if lockIsFree(t, dir) {
+		t.Error("the set lock is free while the kernel carries out the refill")
 	}
-	if !lockIsFree(t, dir) {
-		t.Fatal("the set lock is still held after the abandoned refill ended")
+	close(release)
+	if a, err := askFor(t, dial, []string{"counts"}, nil); err != nil || a.Counts["v4"].N != 1 { // runs only once the abandoned request ended
+		t.Errorf("counts = %+v, %v; want the refill's one entry", a, err)
 	}
-	if _, ok := fileOf(t, dir, "crowdsec_v4"); ok {
-		t.Fatal("the abandoned refill wrote the file")
+	if got, _ := fileOf(t, dir, "crowdsec_v4"); got != "192.0.2.7\n" {
+		t.Errorf("the file = %q; want what the kernel's set holds", got)
 	}
 }
 
@@ -247,8 +241,8 @@ func TestARequestCoreHungUpBeforeItsTurnNeverRuns(t *testing.T) {
 	s.watch = func(*net.UnixConn, context.CancelFunc) {} // the hang-up is not noticed while the request runs
 	inNft, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	nft.before = func(args []string) {
-		if args[0] == "-f" {
+	nft.before = func(refill bool) {
+		if refill {
 			once.Do(func() { close(inNft); <-release })
 		}
 	}
@@ -306,8 +300,8 @@ func TestCountsSentDuringARefillRunsAfterIt(t *testing.T) {
 	s, nft := newTestServer(t, dir)
 	inNft, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	nft.before = func(args []string) {
-		if args[0] == "-f" {
+	nft.before = func(refill bool) {
+		if refill {
 			once.Do(func() { close(inNft); <-release })
 		}
 	}

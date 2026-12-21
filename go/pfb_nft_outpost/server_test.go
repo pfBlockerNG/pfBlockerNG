@@ -6,8 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,39 +17,52 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 const coreUID = 1000
 
-// fakeNft records each refill script (nft -f -) and answers it with out and err; it answers each listing of a set
-// (nft -t list set <family> <table> <set>) with listed. before, when set, runs first, with nft's arguments.
+// fakeNft stands for the kernel's nftables and the nft program: it records each refill and answers it with err, and answers each
+// listing of a set (nft -t list set <family> <table> <set>) with listed. before, when set, runs first; refill: for a refill.
 type fakeNft struct {
 	mu      sync.Mutex
-	scripts []string
+	refills []string // as refillOf writes them
 	lists   [][]string
-	out     string
 	err     error
 	listed  func(set string) ([]byte, error)
-	before  func(args []string)
-	bounds  []bool // whether each run's context had a deadline
+	before  func(refill bool)
+	bounds  []bool // whether the context of each refill and run had a deadline
 }
 
-func (f *fakeNft) run(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
+// refillOf is a refill of set with body, as fakeNft records it.
+func refillOf(set, body string) string { return set + ":\n" + body }
+
+// start records what comes with every call and runs before.
+func (f *fakeNft) start(ctx context.Context, refill bool) {
 	f.mu.Lock()
 	_, bounded := ctx.Deadline()
 	f.bounds = append(f.bounds, bounded)
 	before := f.before
 	f.mu.Unlock()
 	if before != nil {
-		before(args)
+		before(refill)
 	}
+}
+
+func (f *fakeNft) replace(ctx context.Context, set string, body []byte) error {
+	f.start(ctx, true)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if slices.Equal(args, []string{"-f", "-"}) {
-		f.scripts = append(f.scripts, string(stdin))
-		return []byte(f.out), f.err
-	}
+	f.refills = append(f.refills, refillOf(set, string(body)))
+	return f.err
+}
+
+func (f *fakeNft) run(ctx context.Context, args ...string) ([]byte, error) {
+	f.start(ctx, false)
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.lists = append(f.lists, args)
 	if f.listed == nil {
 		return nil, nil
@@ -57,11 +70,11 @@ func (f *fakeNft) run(ctx context.Context, stdin []byte, args ...string) ([]byte
 	return f.listed(args[len(args)-1])
 }
 
-// ran is every refill script nft ran.
+// ran is every refill that was asked for.
 func (f *fakeNft) ran() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]string(nil), f.scripts...)
+	return append([]string(nil), f.refills...)
 }
 
 // newTestServer makes a server of the set folder dir with a fake nft, whose peers all have Core's user id.
@@ -69,6 +82,7 @@ func newTestServer(t *testing.T, dir string) (*server, *fakeNft) {
 	t.Helper()
 	f := &fakeNft{}
 	s := newServer(dir, "inet andaru", coreUID, f.run, t.Logf)
+	s.replace = f.replace
 	s.peerUID = func(*net.UnixConn) (uint32, error) { return coreUID, nil }
 	return s, f
 }
@@ -134,8 +148,7 @@ func fileOf(t *testing.T, dir, set string) (string, bool) {
 	return string(b), true
 }
 
-// A replace writes the family's set file, sorted and unique, leaves no temporary file, and refills the set whole in one
-// nft transaction.
+// A replace writes the family's set file, sorted and unique, leaves no temporary file, and refills the set whole, at once.
 func TestAReplaceWritesTheFileAndRefillsTheSetWhole(t *testing.T) {
 	dir := t.TempDir()
 	s, nft := newTestServer(t, dir)
@@ -150,33 +163,9 @@ func TestAReplaceWritesTheFileAndRefillsTheSetWhole(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, ".crowdsec_v4.tmp")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the temporary file is left: %v", err)
 	}
-	want := "flush set inet andaru crowdsec_v4\nadd element inet andaru crowdsec_v4 { 192.0.2.0/24, 192.0.2.7, 198.51.100.7 }\n"
+	want := refillOf("crowdsec_v4", body)
 	if got := nft.ran(); len(got) != 1 || got[0] != want {
 		t.Errorf("nft ran %q; want once %q", got, want)
-	}
-}
-
-// A long list is added in statements of chunk elements each, all in the one transaction; an empty list only flushes.
-func TestTheRefillAddsALongListInChunks(t *testing.T) {
-	var body, first, second strings.Builder
-	for i := range chunk + 2 {
-		a := netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}).String()
-		body.WriteString(a + "\n")
-		w := &first
-		if i >= chunk {
-			w = &second
-		}
-		if w.Len() > 0 {
-			w.WriteString(", ")
-		}
-		w.WriteString(a)
-	}
-	want := "flush set ip t s_v4\nadd element ip t s_v4 { " + first.String() + " }\nadd element ip t s_v4 { " + second.String() + " }\n"
-	if got := string(script("ip t", "s_v4", []byte(body.String()))); got != want {
-		t.Errorf("the script of %d lines is not two statements of %d and 2 elements", chunk+2, chunk)
-	}
-	if got := string(script("ip t", "s_v4", nil)); got != "flush set ip t s_v4\n" {
-		t.Errorf("the script of an empty list = %q; want the flush alone", got)
 	}
 }
 
@@ -243,16 +232,13 @@ func TestGoodListsAreReplaced(t *testing.T) {
 }
 
 // A set or table that does not exist is a refill that ended well: the file is kept for the platform to fill the set from.
-// Any other error beside it is a failure.
+// Any other error is a failure.
 func TestAMissingSetIsAGoodRefill(t *testing.T) {
 	dir := t.TempDir()
 	s, nft := newTestServer(t, dir)
 	dial := listening(t, s)
 	nft.mu.Lock()
-	nft.err = errors.New("exit status 1")
-	nft.out = "/dev/stdin:1:23-30: Error: No such file or directory; did you mean set 'crowdsec_v6' in table inet 'andaru'?\n" +
-		"flush set inet andaru crowdsec_v4\n                      ^^^^^^^^^^^\n" +
-		"/dev/stdin:2:25-32: Error: No such file or directory\n"
+	nft.err = fmt.Errorf("receive: %w", unix.ENOENT)
 	nft.mu.Unlock()
 	if err := ask(t, dial, []string{"replace", "v4"}, []byte("192.0.2.7\n")); err != nil {
 		t.Fatalf("replace of a set nft does not hold = %v; want it to end well", err)
@@ -261,16 +247,10 @@ func TestAMissingSetIsAGoodRefill(t *testing.T) {
 		t.Fatalf("the file = %q; want the body kept", got)
 	}
 	nft.mu.Lock()
-	nft.out += "/dev/stdin:3:1-4: Error: syntax error\n"
+	nft.err = unix.EEXIST
 	nft.mu.Unlock()
-	if err := ask(t, dial, []string{"replace", "v4"}, []byte("192.0.2.8\n")); err == nil {
-		t.Fatal("replace with a syntax error beside the missing set ended well")
-	}
-	nft.mu.Lock()
-	nft.out = ""
-	nft.mu.Unlock()
-	if err := ask(t, dial, []string{"replace", "v4"}, []byte("192.0.2.9\n")); err == nil {
-		t.Fatal("replace whose nft failed with no output ended well")
+	if err := ask(t, dial, []string{"replace", "v4"}, []byte("192.0.2.8\n")); err == nil || !strings.Contains(err.Error(), "file exists") {
+		t.Fatalf("replace that the kernel refuses for another reason = %v; want the reason", err)
 	}
 }
 
@@ -297,7 +277,7 @@ func TestAPatchMergesIntoTheFileAndRefillsTheSetWhole(t *testing.T) {
 		t.Fatalf("the file after the patch = %q; want %q", got, body)
 	}
 	ran := nft.ran()
-	if want := string(script("inet andaru", "crowdsec_v4", []byte(body))); len(ran) != 3 || ran[2] != want {
+	if want := refillOf("crowdsec_v4", body); len(ran) != 3 || ran[2] != want {
 		t.Fatalf("nft ran %q; want the patch to refill %q whole", ran, want)
 	}
 }
@@ -342,7 +322,7 @@ func TestAFlushEmptiesTheFileAndTheSet(t *testing.T) {
 	if got, ok := fileOf(t, dir, "crowdsec_v4"); !ok || got != "" {
 		t.Fatalf("after a flush: %q (%v); want an empty file", got, ok)
 	}
-	if ran := nft.ran(); len(ran) != 2 || ran[1] != "flush set inet andaru crowdsec_v4\n" {
+	if ran := nft.ran(); len(ran) != 2 || ran[1] != refillOf("crowdsec_v4", "") {
 		t.Fatalf("nft ran %q; want the flush's refill", ran)
 	}
 }
@@ -529,6 +509,7 @@ func TestUsageErrorsExit2AndAFailedListenExits1(t *testing.T) {
 		{"--jobs-socket", dir + "/j", "--core-uid", "core", "--set-dir", dir},
 		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--table", "inet andaru; flush ruleset"},
 		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--table", "andaru"},
+		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--table", "inet6 andaru"},
 		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--nft", "nft"},
 		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--core-socket", "api.sock"},
 		{"--jobs-socket", dir + "/j", "--core-uid", "1000", "--set-dir", dir, "--log-group", "5"}, // needs --core-socket
@@ -560,8 +541,8 @@ func TestUsageErrorsExit2AndAFailedListenExits1(t *testing.T) {
 	}
 }
 
-// Every nft run, a refill's or a listing's, has a deadline: one that never returns is killed, and the lock released.
-func TestEveryNftRunIsBounded(t *testing.T) {
+// Every refill and every nft run has a deadline.
+func TestEveryRefillAndNftRunIsBounded(t *testing.T) {
 	s, nft := newTestServer(t, t.TempDir())
 	dial := listening(t, s)
 	if err := ask(t, dial, []string{"replace", "v4"}, []byte("192.0.2.7\n")); err != nil {
@@ -573,6 +554,6 @@ func TestEveryNftRunIsBounded(t *testing.T) {
 	nft.mu.Lock()
 	defer nft.mu.Unlock()
 	if len(nft.bounds) != 3 || slices.Contains(nft.bounds, false) {
-		t.Fatalf("nft runs bounded: %v; want three runs, each with a deadline", nft.bounds)
+		t.Fatalf("calls bounded: %v; want a refill and two runs, each with a deadline", nft.bounds)
 	}
 }

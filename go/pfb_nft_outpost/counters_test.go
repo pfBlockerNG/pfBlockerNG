@@ -93,8 +93,8 @@ func TestTheCountersOfTheTableAreAnsweredPerFamilyAndPerSet(t *testing.T) {
 			nft.mu.Lock()
 			defer nft.mu.Unlock()
 			list := []string{"-j", "list", "counters", "table", "inet", "andaru"}
-			if !reflect.DeepEqual(nft.lists, [][]string{list, list}) || len(nft.scripts) > 0 {
-				t.Errorf("nft ran %q and the scripts %q; want %q once for each operation", nft.lists, nft.scripts, list)
+			if !reflect.DeepEqual(nft.lists, [][]string{list, list}) || len(nft.refills) > 0 {
+				t.Errorf("nft ran %q and the refills %q; want %q once for each operation", nft.lists, nft.refills, list)
 			}
 			if entries, err := os.ReadDir(dir); err != nil || len(entries) > 0 {
 				t.Errorf("reading the counters left %v in the set folder (%v)", entries, err)
@@ -154,7 +154,7 @@ func TestAHangUpEndsTheReadOfTheCounters(t *testing.T) {
 	for _, op := range []string{"counters", "set-counters"} {
 		s, _ := newTestServer(t, t.TempDir())
 		inNft, ended := make(chan struct{}), make(chan error, 1)
-		s.nft = func(ctx context.Context, _ []byte, args ...string) ([]byte, error) {
+		s.nft = func(ctx context.Context, args ...string) ([]byte, error) {
 			if args[0] == "-j" {
 				close(inNft)
 				<-ctx.Done()

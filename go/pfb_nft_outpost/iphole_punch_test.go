@@ -112,7 +112,7 @@ func TestAnIPHoleJobHoldsTheSetLockWhileItsNftRuns(t *testing.T) {
 		putSet(t, dir, "pfB_Abuse_v4", "192.0.2.6/31\n")
 		s, nft := newTestServer(t, dir)
 		taken := make(chan error, 1)
-		nft.before = func([]string) {
+		nft.before = func(bool) {
 			f, err := os.Open(filepath.Join(dir, "lock"))
 			if err == nil {
 				err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
@@ -147,8 +147,8 @@ func heldPunch(t *testing.T) (dir string, dial func() *net.UnixConn, punch *net.
 	s, nft := newTestServer(t, dir)
 	inNft, released := make(chan struct{}), make(chan struct{})
 	first := true
-	nft.before = func(args []string) {
-		if args[0] == "-f" && first { // refills run one at a time, under the set lock
+	nft.before = func(refill bool) {
+		if refill && first { // refills run one at a time, under the set lock
 			first = false
 			close(inNft)
 			<-released
@@ -197,7 +197,7 @@ func TestCoresTermStopsAnApplyThatWaitsForAnIPHoleJob(t *testing.T) {
 	inNft, release, waiting := make(chan struct{}, 1), make(chan struct{}), make(chan struct{}, 1)
 	r := newApplyRig(t, func(r *applyRig) {
 		r.core.res[abuse] = published{gen: "2", body: "198.51.100.7\n"}
-		r.nft.before = func([]string) {
+		r.nft.before = func(bool) {
 			select {
 			case inNft <- struct{}{}:
 			default:

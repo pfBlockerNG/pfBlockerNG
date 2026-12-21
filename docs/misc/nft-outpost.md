@@ -22,11 +22,12 @@ pfb_nft_outpost --jobs-socket PATH --core-uid UID --set-dir PATH [--core-socket 
 | `--log-group N` | The NFLOG group, 0 to 65535, whose packets are sent to Core as [firewall events](#firewall-events). It needs `--core-socket`. Without it nothing is read. |
 | `--feed-local-dir DIR` | A folder a local (`file://`) feed may sit directly in, an absolute path; repeatable ([Local feeds](#local-feeds)). Without one the `localfeed` job is refused. |
 | `--table "FAMILY NAME"` | The nftables table that holds the sets. Default `inet andaru`. |
-| `--nft PATH` | The `nft` program, an absolute path. Default `/usr/sbin/nft`. |
+| `--nft PATH` | The `nft` program, an absolute path, which `counts`, `counters` and `set-counters` run. Default `/usr/sbin/nft`. |
 
-It exits 2 on a usage error and 1 when it cannot listen or stops listening. It needs `CAP_NET_ADMIN` for `nft`,
-the NFLOG group and the connection tracking table, and nothing else; it links no module but the standard library, `golang.org/x/sys` and `github.com/zeebo/xxh3` (the xxh128 of
-Core's resource digests, an approved module).
+It exits 2 on a usage error and 1 when it cannot listen or stops listening. It needs `CAP_NET_ADMIN` for nftables,
+the NFLOG group and the connection tracking table, and nothing else. Besides the standard library it links `golang.org/x/sys`, `github.com/zeebo/xxh3` (the xxh128 of
+Core's resource digests) and, for the refills, `github.com/google/nftables` with the modules that needs: `github.com/mdlayher/netlink`,
+`github.com/mdlayher/socket`, `golang.org/x/net` and `golang.org/x/sync`. `boundary_test.go` holds it to them.
 
 ## Requests
 
@@ -44,7 +45,7 @@ the names the pfSense Outpost gives its pf tables and the platform declares.
 | `counts` | Answers, per family, the entries of the set's file (0 without one) and whether nft holds the set (`nft -t list set`). A listing that fails for another reason than a missing set or table is an error. |
 | `counters` | Answers the packets and bytes of the named counters `crowdsec_v4` and `crowdsec_v6`, per family, a missing one as 0 ([Counters](#counters)). |
 | `set-counters` | Answers the packets and bytes of the named counter of each `pfB_` set, by the set's name ([Counters](#counters)). Only this Outpost serves it. |
-| `ensure <family>` | Makes the set's file, empty, when there is none; it keeps an existing one and runs no `nft`. |
+| `ensure <family>` | Makes the set's file, empty, when there is none; it keeps an existing one and leaves nftables alone. |
 | `flush <family>` | Empties the file and refills the set empty. |
 | `replace <family> <size>` | Replaces the file with the list on fd 0, sorted and unique, and refills the set whole. |
 | `patch <family> <size>` | Deletes the list's `-` lines from the file and adds its `+` lines (a line both deleted and added stays, as on pfSense), then refills the set whole from the merged file. |
@@ -57,10 +58,10 @@ Every change of a set's members (`flush`, `replace`, `patch`) refills the set wh
    line refuses the whole request, and neither the file nor the set changes.
 2. When the new body equals the body of the set's last refill in this run and that refill found the set missing, the
    request is answered at once: the file holds it, and the platform fills the set from it when it declares it. Any other
-   refill runs `nft`, since the kernel's set may have lost what the file holds.
-3. The Outpost takes the set lock and runs `nft -f -` with the refill transaction.
-4. When `nft` succeeds, or when its only errors say that the set or its table does not exist (the set is not declared
-   now), the Outpost writes the file atomically and answers success. Any other `nft` error is the answer, and the file
+   refill is carried out, since the kernel's set may have lost what the file holds.
+3. The Outpost takes the set lock and sends the kernel [the refill transaction](#the-refill-transaction).
+4. When the kernel carried it out, or answered that the set or its table does not exist (`ENOENT`: the set is not declared
+   now), the Outpost writes the file atomically and answers success. Any other error of the kernel is the answer, and the file
    keeps its old body.
 
 The file is written only after the refill, so after a failed refill it still holds the old body. Core marks the set
@@ -69,16 +70,21 @@ Core's next reconcile replaces the set again.
 
 **Bounds.** A request runs at most 90 seconds from its turn, the wait for the lock included. When that bound kills its
 `nft`, the wait for `nft`'s output (at most 10 seconds) can come on top, so the request answers within 100 seconds,
-under Core's own two-minute wait for it. Each `nft` run is bounded to one minute and killed when it overruns. When Core
+under Core's own two-minute wait for it. Each refill, up to its send, and each `nft` run is bounded to one minute; an `nft` that overruns is killed. When Core
 hangs up (it gave up, or the bouncer stopped) before a request's turn, the request never runs: the Outpost checks for
 the hang-up when the turn comes. A hang-up while the request runs is noticed asynchronously: the request ends soon
-after, and its `nft` is killed, but it may still take the lock and its `nft` run may still start in between. The
+after, and its `nft` is killed, but it may still take the lock and its refill or `nft` run may still start in between. The
 answer's write is bounded to 10 seconds.
 
-A killed `nft`, by a hang-up or by its bound, may already have committed its batch. The set then holds the new body and
-the file the old one, until Core's next reconcile replaces the set again or the platform's next load fills it from the
-file: the same window as a crash between the refill and the file write. Core's next reconcile also repairs a set that a
-request it gave up on changed; when the bouncer stopped, the flush Core sends next runs after that request.
+**A refill cut short.** A hang-up or the bound ends a refill until the Outpost's last check for one, just before it opens the
+socket and sends the batch, and nothing changes. One that comes after it stops nothing. The kernel carries out a transaction
+within the call that sends it, and nothing but the end of the process cuts that call short. The Outpost waits for its answer,
+past the bounds above if it must, and holds the set lock until then. The result is therefore always what the kernel did: a
+refill it carried out has its file written, also when Core hung up meanwhile, and one it refused leaves the file as it was.
+Only a crash between the refill and the file write, or a write that fails (the request then answers its error), leaves the
+set with the new body and the file with the old one, until Core's next reconcile replaces the set again or the platform's
+next load fills it from the file. Core's next reconcile also repairs a set that a request it gave up on changed; when the
+bouncer stopped, the flush Core sends next runs after that request.
 
 Refused for now, each in the form Core reads its answer in:
 
@@ -247,9 +253,9 @@ and the result line is still written. A hang-up is ignored, as on pfSense. The s
    yet; statistics that are not saved for another reason fail the apply (exit 1). There is no Resolver to reload.
 7. Each removal refills its set empty under the set lock (a set nft does not hold is fine), deletes its file, syncs the
    set folder, and forgets its cursor. A removal with no set (the `geo-catalog`) is only reported.
-8. Each changed set is refilled whole from its new body with nft, and its file written, even when nft held no such set
+8. Each changed set is refilled whole from its new body, and its file written, even when nftables held no such set
    before; then its cursor advances. A refill that
-   fails fails its resource with `nft`'s reason, and the file and cursor keep the old body, so the next apply fetches the
+   fails fails its resource with the kernel's reason, and the file and cursor keep the old body, so the next apply fetches the
    change again. An unchanged set is applied without a refill.
 9. The result line reports the resources applied at the request's generation, the removals, the aliases refilled
    (`changedAliases`), `ipChanged` (a set with no cursor was loaded, a set was removed, or the reload below was asked for;
@@ -283,14 +289,14 @@ as `pfb_ip_hole_run()` does on pfSense. It needs no `--core-socket`.
 - `restore` adds the address alone, beside what a punch left of its member.
 
 Both work on the set's file, refill the nftables set whole from the new body and then write the file, all under one hold of
-the set lock. Where the set has a file, both always run `nft`, also when the file already holds the wanted body. They are done
+the set lock. Where the set has a file, both always refill the set, also when the file already holds the wanted body. They are done
 once they hold, so Core may send either again. The set's cursor is left alone: the file no longer matches it, so the next
 apply fetches the full body and replaces the set.
 
 | Exit | Meaning |
 | ---- | ------- |
 | 0 | Done. Also when nft holds no such set (the file is written, and the platform fills the set from it) and when the set has no file: then nothing changes, and the next apply fetches the set whole. |
-| 1 | It failed, as the error says: the set's file does not read, `nft` failed (the file keeps its old body), or the file could not be written after the refill. Core sends the `restore`, which refills the set from the file, at once only when the unlock punched no table; else when the unlock ends (below). |
+| 1 | It failed, as the error says: the set's file does not read, the refill failed (the file keeps its old body), or the file could not be written after the refill. Core sends the `restore`, which refills the set from the file, at once only when the unlock punched no table; else when the unlock ends (below). |
 | 2 | Refused before any change: anything but `punch` or `restore`, a pfBlockerNG table (`pfB_<name>_v4` or `_v6`) and a plain address of its family, with exactly three descriptors and no environment. |
 | 75 | Nothing changed, and Core tries again later: an apply runs, or the set lock could not be had within the request's 90 seconds. |
 
@@ -390,24 +396,40 @@ changes and tried again each second. The jobs go on.
   prefix as `netip.Prefix.Masked().String()` gives it (`address/length` without host bits), as Core's bodies spell them. Members are unique and sorted in byte order, as in Core's canonical bodies. No ranges, comments, blank
   lines, zones or IPv4-mapped IPv6 addresses. An empty file is an empty set.
 - **Overlap:** lines may overlap, such as a `/24` and a host inside it. The platform declares each set with
-  `flags interval; auto-merge`; nftables then merges overlapping and adjacent members within the one transaction. A set
-  declared without `auto-merge` refuses such a list (`Error: conflicting intervals specified`).
+  `flags interval; auto-merge`, so that its own load of the file with `nft` merges overlapping and adjacent members; without `auto-merge`
+  `nft` refuses such a list (`Error: conflicting intervals specified`). The Outpost's refill merges them itself (below).
 - **Atomic write:** `<set-dir>/.<set>.tmp` is written and synced, renamed over `<set-dir>/<set>`, and the folder is
   synced.
 
-The refill transaction, one `nft -f -`, with at most 10000 members per `add element` statement:
+## The refill transaction
 
-```text
-flush set inet andaru crowdsec_v4
-add element inet andaru crowdsec_v4 { 192.0.2.0/24, 192.0.2.7, 198.51.100.7 }
-```
+The Outpost sends a refill to the kernel itself, over netlink, with `github.com/google/nftables` (issue #5115). The `nft` program
+reads the members of every other set of ranges in the table before it adds to one, so a list of 100 addresses took half a
+minute beside one of a million.
+
+- **One batch:** the flush of the set, then its new ranges, 1000 a message. The kernel carries out all of it or nothing. It
+  names its set alone, so the members of other sets are not read, and changes neither the set's definition nor its counter.
+- **Ranges:** the set is given the list's addresses as the fewest ranges, with overlapping and adjacent members merged, as `auto-merge` makes `nft` do when the
+  platform loads the file. Both ways give the same set. The kernel refuses overlapping ranges, and `nft add element` on a
+  set whose ranges lie next to each other loses some of them. Only the kernel's set is merged: the file, the counts and the cursors keep each
+  member as Core sent it.
+- **A range** is its first address and, as the end, the address after its last one. One that reaches the last address of its
+  family has no end, and is marked as an open interval, without which `nft monitor` does not show it.
+- **Errors:** the kernel answers with an error number: `ENOENT` is a missing set or table, any other number a failure. No answer is a
+  success. An answer that is lost for lack of memory comes as `ENOBUFS`, which is a failure.
+- **The socket** is opened for one refill and closed after it. Its send buffer is raised to the size of the batch, at most 72 bytes a range, over the
+  system's limit, which takes `CAP_NET_ADMIN` in the host's user namespace. The library waits for the answer with `select`, which takes
+  descriptors up to 1023 only: a refill whose socket gets a higher one, in an Outpost with that many open files, fails before it is sent.
+
+The platform's own unit needs nothing more for it than `AF_NETLINK` sockets and `CAP_NET_ADMIN`, which the other netlink uses
+of this page need too, and the system calls of systemd's `@system-service`.
 
 ## The lock
 
 `<set-dir>/lock` is taken with `flock(LOCK_EX)`. The Outpost creates it if it is missing, mode `0644`, and opens it
 read-only, so the platform can take it the same way whoever created it.
 
-- The Outpost holds it from before it runs `nft` until the file is written, for every operation that changes a file. It
+- The Outpost holds it from before it sends a refill until the file is written, for every operation that changes a file. It
   tries it again every 100 ms while another holds it, within the request's bound; then the operation fails, and Core's
   next reconcile covers it.
 - The platform holds it from before it reads the set files until its own `nft -f` that loads the table returns, in every
@@ -427,12 +449,16 @@ read-only, so the platform can take it the same way whoever created it.
 
 ## Tests and measurements
 
-The unit tests in `go/pfb_nft_outpost` run unprivileged, with a fake `nft` and, for the apply job, a fake Core API. `TestLiveNftables` runs the Outpost against
+The unit tests in `go/pfb_nft_outpost` run unprivileged, with a fake nftables and, for the apply job, a fake Core API. `TestLiveNftables` runs the Outpost against
 the kernel's nftables, NFLOG and connection tracking in a network namespace of its own (the test binary runs itself again under `unshare -n`); it skips,
 saying why, without root, `nft`, `unshare`, or the right to make a network namespace.
 
-`go/pfb_nft_outpost/bench_refill.sh` measures one refill of a 1,000,000-address set and `nft`'s peak memory, and one `kill-listed` of such a set
+`go/pfb_nft_outpost/bench_refill.sh` measures refills of a 1,000,000-address set and of a small set beside one, and one `kill-listed` of such a set
 against 200,000 connections. It is no gate.
+
+On Linux 6.12 (amd64, 6 CPUs) a refill of 100 addresses took under 0.1 s beside a set of 1,000,000, and one of 1,000,000 IPv4 addresses
+3.1 to 5.2 s, in a benchmark process that peaked at 350 MiB with the making of its lists. 1,000,000 IPv6 addresses, sent in the order of the
+addresses and not in Core's byte order, took 7.5 s and 480 MiB. None of them lay next to another, the case with the most ranges.
 
 Ending 10,000 connections out of a table of 200,000 took 0.33 s (Linux 6.12, amd64, 6 CPUs), of which reading the table took about 0.28 s.
 On the same host a `kill-listed` of a 1,000,000-address set against 200,000 connections, 2,000 of which it ended, took 0.9 to 1.1 s, and the process
