@@ -163,6 +163,6 @@ final class OutpostDisablePassTest extends TestCase
 		$this->assertNotFalse($start);
 		$this->assertStringContainsString('pfb_outpost_disable_pass();', substr($inc, $start, 20000));
 		$xml = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng.xml');
-		$this->assertMatchesRegularExpression('~if \(!\$pfb_install && !\$pfb_lists_moved && pfb_resync_at_boot\(\)\) \{[^}]*pfb_outpost_boot\(\);~s', $xml);
+		$this->assertMatchesRegularExpression('~if \(!\$pfb_install && pfb_resync_at_boot\(\)\) \{[^}]*pfb_outpost_boot\(\);~s', $xml);
 	}
 }
