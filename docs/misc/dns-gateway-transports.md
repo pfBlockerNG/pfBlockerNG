@@ -200,6 +200,13 @@ DoH). UDP's 512 running queries add about 0.15 GB. Every budget full at once, wi
 every DoH request at the header cap, comes to about 1.5 GB; with queries of an ordinary size (under 1 KB, about 72 KB
 per waiting DoH query and 17 KB per DoQ one) the waiting ones hold about 0.35 GB and the whole stays under 1 GB.
 
+A DoH or DoQ query gives its slot back once its answer is ready, before the reply is written, so a reply waiting for a
+client that reads it slowly holds no slot. This is deliberate: a client that does not read its replies does not keep
+other clients' queries waiting. The memory such replies hold is bounded only by the connection and stream caps (8,192
+streams, each reply at most 64 KiB, so up to about 0.5 GB more) and by how long each write may wait (see "DoH details";
+DoQ's write deadline is the 30 s idle timeout), so slow readers can take the gateway over the figures above for that
+long. The 4.0 gateway takes the other side of this trade: there a reply keeps its slot until it is written.
+
 HTTP/2 recommends a stream limit of at least 100 (RFC 9113 6.5.2, "so as to not unnecessarily limit parallelism"). DoH
 takes 32 instead, as DoT and DoQ do, so that the three transports hold the same and the memory bound above holds; a
 client that needs more opens another connection.
@@ -369,6 +376,13 @@ answer is asked for again over TCP. Over the 512 queries in flight that DoH shar
 slot (see "Waiting for a slot"); one still waiting at its whole-query limit gets 503 with `Retry-After: 1`. RFC 8484
 4.2.1 has 2xx for any valid DNS response, SERVFAIL included, and has a client treat other statuses like any HTTP client
 (retry later, or ask another server); an overloaded gateway is that second case, so it is not a SERVFAIL body.
+
+Every answer carries `Content-Length`; without it, an answer larger than the server's 4 KiB response buffer goes out
+chunked over HTTP/1.1 and without a length over HTTP/2. Over HTTP/1.1 the write timeout (`2*timeout+grace+30 s`)
+bounds the connection; over HTTP/2 it runs per stream, and a stream reset waits behind a connection write already in
+progress. So an HTTP/2 connection to which nothing can be written for the 30 s idle timeout (`WriteByteTimeout`) is
+closed with all its streams, as TCP and DoT give up on a client that stops reading; its TLS close then waits at most
+5 s. A client that keeps reading, however slowly, keeps its connection.
 
 ## Front ends: what HAProxy can do (verified against the HAProxy 3.4.7 manual, 2026-10-17)
 
