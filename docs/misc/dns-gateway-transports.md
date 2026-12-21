@@ -347,6 +347,10 @@ same directory.
   stays `DOQ_PROTOCOL_ERROR`.
 - A stream is read for at most the query timeout (`--timeout`, default 5 s), not the 30 s TCP idle timeout: a client
   sends its query and the FIN at once, and a stream has no idle wait between queries as a TCP connection has.
+- A connection with no stream open is closed with `DOQ_NO_ERROR` after the 30 s TCP idle timeout, counted from the
+  end of its last stream, whatever packets its client sends: QUIC PINGs reset QUIC's own idle timer, and a connection
+  that only sends them would otherwise keep its slot, also after the ACL denies its address. A connection is not closed
+  while a stream is open, and the last reply has the whole 30 s to be delivered.
 - Admission happens before the handshake (quic-go `ConnContext`). An address the ACL denies, and a connection over the
   cap of 128, are refused with the QUIC transport error `CONNECTION_REFUSED`; the cap log line appears once per burst.
   The slot is freed when the connection ends or its handshake fails. Because a slot is taken at the first Initial
