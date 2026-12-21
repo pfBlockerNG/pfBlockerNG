@@ -97,7 +97,7 @@ func TestACLGlobSymlinkLoopIsSkippedNotAFailedLoad(t *testing.T) {
 				}
 			}
 			stillServing("first load")
-			if a.Refresh() {
+			if settle(a) {
 				t.Error("Refresh() with nothing changed beside a symlink loop: got changed=true, want false")
 			}
 			stillServing("unchanged refresh")
@@ -106,7 +106,7 @@ func TestACLGlobSymlinkLoopIsSkippedNotAFailedLoad(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(dir, c.more), []byte("access-control: 10.5.5.5/32 deny\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				if !a.Refresh() {
+				if !settle(a) {
 					t.Error("Refresh() after a new file appeared in a listed directory: got changed=false, want true")
 				}
 				want["10.5.5.5"] = ACLDrop
@@ -115,7 +115,7 @@ func TestACLGlobSymlinkLoopIsSkippedNotAFailedLoad(t *testing.T) {
 			}
 
 			rewriteFile(t, filepath.Join(dir, "anchor.conf"), "access-control: 10.2.2.3/32 deny\naccess-control: 10.4.4.4/32 deny\n")
-			if !a.Refresh() {
+			if !settle(a) {
 				t.Error("Refresh() after the anchor include changed: got changed=false, want true")
 			}
 			want["10.4.4.4"] = ACLDrop

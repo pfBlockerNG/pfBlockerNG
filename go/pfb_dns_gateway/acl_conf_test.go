@@ -166,7 +166,7 @@ func TestACLConfigUnboundCannotLoadForwardsEverythingAndLogsOnce(t *testing.T) {
 			if got := strings.Count(log.joined(), "forwarding every query"); got != 1 {
 				t.Errorf("want the reason logged once, got %d times; log:\n%s", got, log.joined())
 			}
-			if a.Refresh() {
+			if settle(a) {
 				t.Error("Refresh() with nothing changed on a config that cannot load: got changed=true, want false")
 			}
 			if got := strings.Count(log.joined(), "forwarding every query"); got != 1 {
@@ -182,7 +182,7 @@ func TestACLMissingIncludeIsPickedUpWhenItAppears(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "late.conf"), []byte("access-control: 10.0.0.0/8 deny\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after the missing include appeared: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.1.1", ACLDrop)
@@ -249,7 +249,7 @@ func TestACLUnreadableIncludeKeepsLastGoodRulesUntilTheModeReturns(t *testing.T)
 		t.Fatal(err)
 	}
 
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after the include became unreadable: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.2.3", ACLDrop)
@@ -261,7 +261,7 @@ func TestACLUnreadableIncludeKeepsLastGoodRulesUntilTheModeReturns(t *testing.T)
 	if got := strings.Count(log.joined(), "keeping the last good rules"); got != 1 {
 		t.Errorf("the unreadable include should be logged once so far, got %d; log:\n%s", got, log.joined())
 	}
-	if a.Refresh() {
+	if settle(a) {
 		t.Error("second Refresh() on an unchanged unreadable include: got changed=true, want false")
 	}
 	if got := strings.Count(log.joined(), "keeping the last good rules"); got != 1 {
@@ -279,7 +279,7 @@ func TestACLUnreadableIncludeKeepsLastGoodRulesUntilTheModeReturns(t *testing.T)
 		t.Fatalf("test premise: chmod 0644 must change mode only; unreadable mode %v mtime %v size %d, restored mode %v mtime %v size %d",
 			after.Mode(), after.ModTime(), after.Size(), restored.Mode(), restored.ModTime(), restored.Size())
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after chmod 0644 and no other edit: got changed=false, want true")
 	}
 	if got := strings.Count(log.joined(), "acl: loaded "); got != 2 {
@@ -347,7 +347,7 @@ func TestACLUnreadableGlobDirectoryKeepsTheDeniedAddress(t *testing.T) {
 		f.Close()
 		t.Fatal("test premise: mode 000 directory opened; mode bits are not in force")
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after the glob directory became unreadable: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.2.3", ACLDrop) // still denied; the broader allow must not take over
@@ -384,14 +384,14 @@ func TestACLOpenErrorThatIsNotPermissionIsRetriedOnEveryRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after the include became a socket: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.2.3", ACLDrop)
 	if strings.Contains(log.joined(), "forwarding every query") {
 		t.Errorf("an open error after a good load must not forward every client; log:\n%s", log.joined())
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("second Refresh() on a non-permission open error: got changed=false, want true (it must be retried)")
 	}
 	checkLookup(t, a, "10.1.2.3", ACLDrop)
@@ -412,7 +412,7 @@ func TestACLEditThatStillCannotLoadKeepsForwardingEveryone(t *testing.T) {
 
 	rewriteFile(t, filepath.Join(dir, "unbound.conf"),
 		"access-control: 10.0.0.0/8 deny\ninclude: "+filepath.Join(dir, "absent.conf")+"\n# edited\n")
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after an edit that still cannot load: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.2.3", ACLForward)
@@ -431,12 +431,12 @@ func TestACLRefreshWatchesEveryIncludedFileAndGlob(t *testing.T) {
 		"acl.d/a.conf":      "access-control: 10.2.0.0/16 deny\n",
 	})
 	checkAll(t, a, map[string]ACLAction{"10.1.0.1": ACLDrop, "10.2.0.1": ACLDrop, "10.3.0.1": ACLRefuse})
-	if a.Refresh() {
+	if settle(a) {
 		t.Error("Refresh() with nothing changed: got changed=true, want false")
 	}
 
 	rewriteFile(t, filepath.Join(dir, "access_lists.conf"), "access-control: 10.1.0.0/16 refuse\n")
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after an included file changed: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.0.1", ACLRefuse)
@@ -444,13 +444,13 @@ func TestACLRefreshWatchesEveryIncludedFileAndGlob(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "acl.d", "b.conf"), []byte("access-control: 10.3.0.0/16 deny\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after a file appeared that the glob matches: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.3.0.1", ACLDrop)
 
 	rewriteFile(t, filepath.Join(dir, "acl.d", "a.conf"), "access-control: 10.2.0.0/16 refuse\n")
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after a glob match changed: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.2.0.1", ACLRefuse)
@@ -458,13 +458,13 @@ func TestACLRefreshWatchesEveryIncludedFileAndGlob(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "acl.d", "b.conf")); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after a glob match was removed: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.3.0.1", ACLRefuse)
 
 	rewriteFile(t, filepath.Join(dir, "unbound.conf"), "include: "+filepath.Join(dir, "access_lists.conf")+"\n")
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after unbound.conf stopped including the glob: got changed=false, want true")
 	}
 	checkAll(t, a, map[string]ACLAction{"10.1.0.1": ACLRefuse, "10.2.0.1": ACLRefuse})

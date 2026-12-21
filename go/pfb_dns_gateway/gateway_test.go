@@ -645,7 +645,7 @@ func TestACLRewrittenWhileServingApplies(t *testing.T) {
 		if err := os.WriteFile(r.aclPath, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		r.g.acl.Refresh()
+		settle(r.g.acl)
 	}
 	rewrite("access-control: 127.0.0.0/8 allow\naccess-control: 127.0.0.1/32 refuse\n")
 	tcpSend(t, c, query)

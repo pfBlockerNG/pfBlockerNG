@@ -247,7 +247,7 @@ func rewriteACL(t *testing.T, r *rig, content string) {
 	if err := os.Chtimes(r.aclPath, time.Time{}, fi.ModTime().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	r.g.acl.Refresh()
+	settle(r.g.acl)
 }
 
 // serveRowsUnannounced serves content's rows as a reload does, but not through Refresh, so a later change that ends

@@ -70,8 +70,9 @@ func newConfWalker() *confWalker { return &confWalker{rows: map[netip.Prefix]ACL
 
 // file reads path as a stream (an include can be a DNSBL list of millions of lines). The identity recorded for it
 // is taken BEFORE the read: a writer racing the read then changes (mtime, size, mode) against it, so the next
-// Refresh reloads instead of trusting a torn read. A permission error keeps the stat taken before Open, so it
-// is retried only once that stat changes (a chmod included). An error is one Unbound would not start on either.
+// Refresh reads again instead of serving the torn read it staged. A permission error keeps the stat taken before
+// Open, so it is retried only once that stat changes (a chmod included). An error is one Unbound would not start on
+// either.
 func (w *confWalker) file(path string, depth int) error {
 	if depth > maxACLDepth {
 		return fmt.Errorf("%s: includes nest more than %d deep", path, maxACLDepth)
@@ -106,11 +107,10 @@ func (w *confWalker) file(path string, depth int) error {
 			if err == nil {
 				continue
 			}
+			line = nil // an over-long last line is skipped too
 		}
-		// An unterminated tail is ignored: file_put_contents truncates then writes, and a cut-off `refuse_non_local`
-		// must never read as `refuse`.
 		if err == io.EOF {
-			return nil
+			return w.line(path, depth, line) // Unbound reads a last line no newline ends, too
 		}
 		if err != nil {
 			return err

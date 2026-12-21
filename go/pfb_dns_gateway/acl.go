@@ -50,6 +50,9 @@ type aclSnapshot struct {
 	deps   aclDeps
 	rules  aclRules
 	broken bool // no good load yet: Lookup forwards every client
+
+	staged *aclRules // rows read from deps after a change; they serve once a Refresh finds deps unchanged
+	opened int       // files staged was read from, for the log
 }
 
 // ACL mirrors the client part of Unbound's access-control list: the rows of its config file and of every file the
@@ -61,7 +64,7 @@ type ACL struct {
 	mu   sync.Mutex // serialises Refresh
 	snap atomic.Pointer[aclSnapshot]
 
-	onServed func() // called after every reload, with no lock of the ACL held
+	onServed func() // called after every reload that does not only stage rows, with no lock of the ACL held
 }
 
 // NewACL loads the config at path immediately; one Unbound could not load is logged and forwards everything.
@@ -71,25 +74,35 @@ func NewACL(path string, logf func(format string, args ...any)) *ACL {
 	return a
 }
 
-// Refresh reloads when any file or glob the rules came from changed (mtime, size, inode, mode, matches, whether a
-// glob could be listed) and reports whether it did. After every reload, onServed runs with no lock of the ACL held:
-// that is where open connections a new deny drops are hung up. The poll in main calls this.
+// Refresh reloads when any file or glob the rules came from changed (mtime, size, inode, mode, matches, whether a glob
+// could be listed) and reports whether it read them or put new rows in force. After the first good load, rows read
+// after a change are staged and serve only once the next Refresh finds every file and glob unchanged, so a file
+// pfSense is rewriting in place is not served cut (#5182; docs/misc/dns-gateway-transports.md). onServed runs, with no
+// lock of the ACL held, after every reload that does not only stage rows; it hangs up connections a new deny drops.
 func (a *ACL) Refresh() (changed bool) {
 	a.mu.Lock()
-	if prev := a.snap.Load(); prev != nil && !prev.deps.changed() {
+	prev := a.snap.Load()
+	var next *aclSnapshot
+	switch {
+	case prev == nil || prev.deps.changed():
+		next = a.load(prev)
+	case prev.staged != nil:
+		next = &aclSnapshot{deps: prev.deps, rules: *prev.staged}
+		a.logf("acl: loaded %d entries from %d files starting at %s", next.rules.entries, prev.opened, a.path)
+	default:
 		a.mu.Unlock()
 		return false
 	}
-	a.snap.Store(a.load())
+	a.snap.Store(next)
 	served := a.onServed
 	a.mu.Unlock()
-	if served != nil {
+	if served != nil && next.staged == nil { // staging leaves the rows that serve as they were
 		served()
 	}
 	return true
 }
 
-// watchServed has served called after every reload, until the returned unwatch.
+// watchServed has served called after every reload that does not only stage rows, until the returned unwatch.
 // served runs with no lock of the ACL held.
 func (a *ACL) watchServed(served func()) (unwatch func()) {
 	a.mu.Lock()
@@ -128,19 +141,23 @@ func (r *aclRules) lookup(client netip.Addr) ACLAction {
 
 // load never fails. On trouble it logs and returns a snapshot tied to the files it saw, so an unchanged
 // failure is not retried (and logged) every tick. After a good load those rules stay; only a failure
-// before the first good load forwards every query.
-func (a *ACL) load() *aclSnapshot {
+// before the first good load forwards every query. A good load after the first stages its rows (see Refresh).
+func (a *ACL) load(prev *aclSnapshot) *aclSnapshot {
 	w := newConfWalker()
-	if err := w.file(a.path, 0); err != nil {
-		if prev := a.snap.Load(); prev != nil && !prev.broken {
-			a.logf("acl: %v; keeping the last good rules", err)
-			return &aclSnapshot{deps: w.deps, rules: prev.rules}
-		}
+	err := w.file(a.path, 0)
+	switch {
+	case err != nil && prev != nil && !prev.broken:
+		a.logf("acl: %v; keeping the last good rules", err)
+		return &aclSnapshot{deps: w.deps, rules: prev.rules}
+	case err != nil:
 		a.logf("acl: %v; forwarding every query", err)
 		return &aclSnapshot{deps: w.deps, broken: true}
 	}
 	w.allowImplicit()
 	rules := newACLRules(w.rows)
+	if prev != nil && !prev.broken {
+		return &aclSnapshot{deps: w.deps, rules: prev.rules, staged: &rules, opened: w.opened}
+	}
 	a.logf("acl: loaded %d entries from %d files starting at %s", rules.entries, w.opened, a.path)
 	return &aclSnapshot{deps: w.deps, rules: rules}
 }
@@ -173,14 +190,33 @@ func newACLRules(rows map[netip.Prefix]ACLAction) aclRules {
 	return rules
 }
 
-// aclWords splits a row after its comment: Unbound's lexer splits on space and tab only. Only the part before the
-// comment must be UTF-8; the comment is Unbound's to skip.
-func aclWords(line string) ([]string, bool) {
-	line, _, _ = strings.Cut(line, "#")
-	if !utf8.ValidString(line) {
+// aclWords splits a row as Unbound's lexer does: a word ends at a space, tab, CR or quote; a quoted word, kept with its
+// quotes, ends at its closing quote (`"10.0.0.0/8"deny` is two words); a comment starts only where a word would, so a `#`
+// inside a word is part of it. ok is false on an unterminated quote, which Unbound refuses, or on non-UTF-8 before the
+// comment; the comment is Unbound's to skip.
+func aclWords(line string) (words []string, ok bool) {
+	rest := line
+	for rest != "" && rest[0] != '#' {
+		n := strings.IndexAny(rest, " \t\r\"'")
+		switch {
+		case n < 0:
+			n = len(rest)
+		case n == 0 && (rest[0] == '"' || rest[0] == '\''):
+			end := strings.IndexByte(rest[1:], rest[0])
+			if end < 0 {
+				return nil, false
+			}
+			n = end + 2
+		case n == 0:
+			rest = rest[1:]
+			continue
+		}
+		words, rest = append(words, rest[:n]), rest[n:]
+	}
+	if !utf8.ValidString(line[:len(line)-len(rest)]) {
 		return nil, false
 	}
-	return strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == '\t' || r == '\r' }), true
+	return words, true
 }
 
 // unquote strips one pair of matching quotes: Unbound's lexer takes a double- or single-quoted word wherever a word goes.
@@ -249,17 +285,45 @@ func parseImplicitRow(line string) (netip.Prefix, bool) {
 	return parseNetblock(unquote(netblock))
 }
 
-// parseNetblock masks host bits and turns a bare address into a host prefix; zones are rejected.
+// parseNetblock masks host bits and turns a bare address into a host prefix; zones are rejected. The length is read as
+// Unbound's netblockstrtoaddr() reads it.
 func parseNetblock(s string) (netip.Prefix, bool) {
-	if strings.Contains(s, "/") {
-		p, err := netip.ParsePrefix(s)
-		return p.Masked(), err == nil
+	if addr, length, found := strings.Cut(s, "/"); found {
+		a, err := netip.ParseAddr(addr)
+		if err != nil || a.Zone() != "" {
+			return netip.Prefix{}, false
+		}
+		bits, ok := atoiLength(length, a.BitLen())
+		if !ok {
+			return netip.Prefix{}, false
+		}
+		return netip.PrefixFrom(a, bits).Masked(), true
 	}
 	a, err := netip.ParseAddr(s)
 	if err != nil || a.Zone() != "" {
 		return netip.Prefix{}, false
 	}
 	return netip.PrefixFrom(a, a.BitLen()), true
+}
+
+// atoiLength reads a prefix length with atoi(3)'s rules (leading blanks, one sign, digits up to the first non-digit:
+// `/08`, `/+8` and `/8x` are 8) and Unbound's checks after it: none over max, none negative, and zero written `0`.
+func atoiLength(s string, max int) (int, bool) {
+	digits := strings.TrimLeft(s, " \t\n\v\f\r")
+	negative := strings.HasPrefix(digits, "-")
+	if negative || strings.HasPrefix(digits, "+") {
+		digits = digits[1:]
+	}
+	n := 0
+	for i := 0; i < len(digits) && digits[i] >= '0' && digits[i] <= '9'; i++ {
+		if n = n*10 + int(digits[i]-'0'); n > max {
+			return 0, false
+		}
+	}
+	if (negative && n > 0) || (n == 0 && s != "0") {
+		return 0, false
+	}
+	return n, true
 }
 
 // sameFile reports whether b is still the file (inode, mtime, size, mode) a was.
