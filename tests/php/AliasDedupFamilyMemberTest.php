@@ -8,8 +8,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Which IP lists join a De-Duplication family: the Deny lists, while De-Duplication is on, except a list with an
- * inverted source or destination, which loads as Alias Native outside De-Duplication. Only these lists hold back
- * each other's loads when one of their tables is refused.
+ * inverted source or destination, which loads as Alias Native outside De-Duplication. Only these lists load in
+ * configuration order and keep the entries a refused table of their family does not hold yet.
  */
 #[CoversFunction('pfb_ip_dedup_family_member')]
 final class AliasDedupFamilyMemberTest extends TestCase
