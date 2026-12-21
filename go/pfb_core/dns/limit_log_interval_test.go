@@ -1,7 +1,6 @@
 package dns
 
 import (
-	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -11,17 +10,16 @@ import (
 // logged, one at its end is, and the interval then starts again from that line.
 func TestALimitLineFloorEndsExactlyAtTheInterval(t *testing.T) {
 	logs := &capturedLog{}
-	g := newGateway(nil, nil, nil, time.Second, logs.logf)
 	clock := newStepClock()
-	g.now = clock.read
-	a := netip.MustParseAddr("192.0.2.7")
-	lines := func() int { return strings.Count(logs.joined(), "client address limit") }
+	l := newConnLimit("Test", 1)
+	l.floor.now = clock.read
+	lines := func() int { return strings.Count(logs.joined(), "Test client limit") }
 	round := func() {
 		t.Helper()
-		if !g.udpAddrs.take(a, 1, "UDP queries", g.logf) || g.udpAddrs.take(a, 1, "UDP queries", g.logf) {
-			t.Fatal("a share of 1: the first slot must be granted and the second refused")
+		if !l.take(logs.logf) || l.take(logs.logf) {
+			t.Fatal("a limit of 1: the first slot must be granted and the second refused")
 		}
-		g.udpAddrs.release(a)
+		l.release()
 	}
 	round()
 	clock.advance(limitLogInterval - time.Nanosecond)

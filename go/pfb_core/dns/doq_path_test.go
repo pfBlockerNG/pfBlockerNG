@@ -176,13 +176,6 @@ func doqRound(t *testing.T, c *doqClient, wire []byte) ([]byte, error) {
 	return unframe(t, data), nil
 }
 
-func doqHeld(g *gateway, ip string) int {
-	key := netip.MustParseAddr(ip)
-	g.doqAddrs.mu.Lock()
-	defer g.doqAddrs.mu.Unlock()
-	return g.doqAddrs.held[key]
-}
-
 // TestDoQScreensEachStreamAtItsCurrentAddress: the address copied at the handshake is not the address of every
 // later stream. Screen and PROXYv2 use the connection's remote address when the stream is served. ACL deny of that
 // address closes the connection, which releases the admission slot taken for the handshake address.
@@ -252,7 +245,7 @@ func TestDoQScreensEachStreamAtItsCurrentAddress(t *testing.T) {
 	})
 
 	t.Run("a changed address the ACL drops closes the connection and releases its slot", func(t *testing.T) {
-		r, m, addr := newDoQRig(t, rigConfig{perAddr: 1})
+		r, m, addr := newDoQRig(t, rigConfig{})
 		r.autoAnswer(echoAnswer)
 		pc := listenRebinding(t, clientAllowed)
 		c := dialDoQPacket(t, addr, m, pc)
@@ -282,7 +275,7 @@ func TestDoQScreensEachStreamAtItsCurrentAddress(t *testing.T) {
 		}
 	drained:
 		eventually(t, "the closed connection to release the handshake address slot", func() bool {
-			return r.g.doqConns.n.Load() == 0 && doqHeld(r.g, clientAllowed) == 0 && doqHeld(r.g, clientDenied) == 0
+			return r.g.doqConns.n.Load() == 0
 		})
 		again := dialDoQ(t, addr, m, clientAllowed)
 		got := again.query(doqQuery(t, "after.example."))

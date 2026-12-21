@@ -158,7 +158,7 @@ func runHostileMessages(t *testing.T, rows []hostileRow, unboundReply func(row h
 
 	for _, tr := range []string{"udp", "tcp", "dot", "doh", "doq"} {
 		t.Run(tr, func(t *testing.T) {
-			r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap, upstream: []upstreamOption{answerLikeUnbound}})
+			r := newRig(t, rigConfig{acl: aclMixed, upstream: []upstreamOption{answerLikeUnbound}})
 			r.autoForward()
 			m := newTLSMaterial(t)
 			var ask hostileAsker

@@ -204,15 +204,14 @@ func TestDoHLargestQueryIsAccepted(t *testing.T) {
 	}
 }
 
-// A denied DoH peer is closed inside Accept, before the address share or the connection budget takes a slot.
+// A denied DoH peer is closed inside Accept, before the connection budget takes a slot.
 // A client that a trusted front end names is still screened on the request: the TCP peer at accept is the front end.
-func TestDoHACLDenyClosesAtAcceptBeforeEitherConnectionCap(t *testing.T) {
+func TestDoHACLDenyClosesAtAcceptBeforeTheConnectionCap(t *testing.T) {
 	r, m, addr := newDoHRig(t, clientAllowed) // the front end only; the denied address is not a trusted peer
 	r.autoAnswer(echoAnswer)
-	denied := netip.MustParseAddr(clientDenied)
 
-	held := make([]net.Conn, 0, maxDoHPerAddr)
-	for range maxDoHPerAddr {
+	held := make([]net.Conn, 0, maxDoHConns)
+	for range maxDoHConns {
 		held = append(held, dialRawFrom(t, addr.String(), clientDenied))
 	}
 	for range 2 { // accepted in order: once these are shut, every earlier peer has been through Accept
@@ -220,15 +219,6 @@ func TestDoHACLDenyClosesAtAcceptBeforeEitherConnectionCap(t *testing.T) {
 	}
 	if n := r.g.dohConns.n.Load(); n != 0 {
 		t.Fatalf("%d DoH connections counted, want 0: a denied peer must not hold a slot", n)
-	}
-	r.g.dohAddrs.mu.Lock()
-	share := r.g.dohAddrs.held[denied]
-	r.g.dohAddrs.mu.Unlock()
-	if share != 0 {
-		t.Fatalf("denied peer holds %d of its address share, want 0: Accept took a slot before the ACL", share)
-	}
-	if n := addrLimitLogs(r); n != 0 {
-		t.Fatalf("a denied peer reached the address cap (%d lines): %s", n, r.logs.joined())
 	}
 	if n := strings.Count(r.logs.joined(), "DoH client limit"); n != 0 {
 		t.Fatalf("a denied peer reached the DoH connection cap (%d lines): %s", n, r.logs.joined())
@@ -829,7 +819,7 @@ func TestDoHMalformedProxyHeaderFromATrustedPeerEndsTheConnection(t *testing.T) 
 
 // T-cap: 128 connections to the DoH listener; the 129th is closed at accept, the log says so once.
 func TestDoHConnectionsOverTheCapAreClosedAtAccept(t *testing.T) {
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap})
+	r := newRig(t, rigConfig{acl: aclMixed})
 	m := newTLSMaterial(t)
 	addr := r.serveDoH(m)
 	r.autoAnswer(echoAnswer)

@@ -281,7 +281,7 @@ func TestDoQRefusesAnotherALPN(t *testing.T) {
 
 // The 129th connection is refused before its handshake; the log says so once per burst; a slot freed is reusable.
 func TestDoQConnectionsOverTheCapAreRefusedBeforeTheHandshake(t *testing.T) {
-	r, m, addr := newDoQRig(t, rigConfig{perAddr: noAddrCap})
+	r, m, addr := newDoQRig(t, rigConfig{})
 	r.autoAnswer(echoAnswer)
 	conns := make([]*doqClient, 0, maxDoQConns)
 	for range maxDoQConns {
@@ -379,7 +379,7 @@ func requireDeniedConnClosed(t *testing.T, r *rig, c *doqClient) {
 	}
 	requireConnClosed(t, c.conn, rfcDoQRequestCancelled)
 	eventually(t, "the closed connection to free its admission slot", func() bool {
-		return r.g.doqConns.n.Load() == 0 && doqHeld(r.g, clientAllowed) == 0
+		return r.g.doqConns.n.Load() == 0
 	})
 	r.requireNoOtherQuery()
 }
