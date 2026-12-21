@@ -305,7 +305,7 @@ func TestARefusedTableChangesNoListThatDoesNotRestOnIt(t *testing.T) {
 			fx.settings["feeds/ipv6"] = map[string]any{"groups": []any{six}}
 			fx.reply(t)
 			fx.update(t, manual())
-			gens, _ := fx.generations(t)
+			gens, state := fx.generations(t)
 			alias, ok := apply.Alias(tc.id)
 			if !ok {
 				t.Fatalf("%s has no alias", tc.id)
@@ -318,8 +318,13 @@ func TestARefusedTableChangesNoListThatDoesNotRestOnIt(t *testing.T) {
 				t.Fatalf("before: open failures %v, want %s's", open, alias)
 			}
 			fx.update(t, Request{Trigger: "apply"})
-			if g, _ := fx.generations(t); !maps.Equal(g, gens) {
-				t.Errorf("generations %v, want %v", g, gens)
+			now, s := fx.generations(t)
+			if !maps.Equal(now, gens) {
+				t.Errorf("generations %v, want %v", now, gens)
+			}
+			// the IPv6 group is one that may stand in for others, so its failure is noted
+			if tc.name != "the other family" && s != state {
+				t.Errorf("state\n%s\nwant it kept\n%s", s, state)
 			}
 		})
 	}
