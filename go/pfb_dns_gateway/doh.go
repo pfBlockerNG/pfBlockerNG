@@ -219,8 +219,10 @@ func (g *gateway) serveDoH(ln *net.TCPListener, conf *tls.Config, trusted []neti
 		MaxHeaderBytes:    maxDoHHeaderBytes,
 		// The flow-control windows of one DNS message: unread request bodies parked by HTTP/2 stay as small as one POST,
 		// not Go's default megabyte, and are outside dohBodies. 65535 is also the least window a connection may have.
+		// WriteTimeout is per stream over HTTP/2; WriteByteTimeout closes a connection the client stops reading, as
+		// writeReply does on TCP and DoT.
 		HTTP2: &http.HTTP2Config{MaxConcurrentStreams: maxDoHStreams, MaxReceiveBufferPerConnection: maxWire,
-			MaxReceiveBufferPerStream: maxWire},
+			MaxReceiveBufferPerStream: maxWire, WriteByteTimeout: g.tcpIdle},
 		ErrorLog: log.New(io.Discard, "", 0), // failed client handshakes are not events
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			return context.WithValue(ctx, connInfoKey{}, rawConnInfo(c))
@@ -368,19 +370,27 @@ func (g *gateway) serveDoHRequest(w http.ResponseWriter, r *http.Request, truste
 	case hangUp:
 		abortDoH(w, r)
 	case toDecider:
-		fwd := func(ctx context.Context, q []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, q) }
-		var ok bool
-		if reply, ok = g.resolveMux(r.Context(), src.Addr(), info.local.Addr(), clientDoH, wire, fwd); !ok {
+		// The place, like the share, is held until the reply is written or the request ends: a reply waiting for the
+		// client to read it is still one of the client's queries.
+		if !g.takeMuxPlace() {
 			retryLater(w)
 			return
 		}
-		if reply == nil {
+		defer g.releaseMuxPlace()
+		fwd := func(ctx context.Context, q []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, q) }
+		if reply = g.resolve(r.Context(), src.Addr(), info.local.Addr(), clientDoH, wire, fwd); reply == nil {
 			panic(http.ErrAbortHandler) // the decider dropped the query
 		}
 	}
-	w.Header().Set("Content-Type", dohMediaType)
-	w.Header().Set("Cache-Control", "max-age=0") // RFC 8484 5.1: the answer depends on who asks
-	_, _ = w.Write(reply)
+	h := w.Header()
+	h.Set("Content-Type", dohMediaType)
+	h.Set("Cache-Control", "max-age=0") // RFC 8484 5.1: the answer depends on who asks
+	h.Set("Content-Length", strconv.Itoa(len(reply)))
+	// Flushed here, not after the handler returns: the reply is written while the place and the share are held. The
+	// length keeps HTTP/1.1 from switching to chunked encoding for the flush.
+	if _, err := w.Write(reply); err == nil {
+		_ = http.NewResponseController(w).Flush()
+	}
 }
 
 // dohWire is the DNS query of the request (RFC 8484 4.1: GET with dns=base64url, POST with the message as body) or

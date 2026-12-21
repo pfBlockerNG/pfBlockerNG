@@ -383,15 +383,6 @@ func (g *gateway) holdMux(client netip.Addr) (release func(), ok bool) {
 	}), true
 }
 
-// resolveMux is resolveShared for a caller that holds client's share of the queries already (DoH, from before the body).
-func (g *gateway) resolveMux(ctx context.Context, client, listener netip.Addr, transport clientTransport, wire []byte, fwd forwarder) (reply []byte, ok bool) {
-	if !g.takeMuxPlace() {
-		return nil, false
-	}
-	defer g.releaseMuxPlace()
-	return g.resolve(ctx, client, listener, transport, wire, fwd), true
-}
-
 // takeMuxPlace takes one of the maxMuxInflight places; false over the cap, logged once a burst.
 func (g *gateway) takeMuxPlace() bool {
 	if g.muxInflight.Add(1) > maxMuxInflight {
