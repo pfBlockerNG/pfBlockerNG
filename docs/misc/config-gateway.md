@@ -227,7 +227,7 @@ Authorization = property of **write**, not call site (generalises
     before ADR-02 python force would otherwise activate it.
   - **`dnsbl/pfb_py_reply` is read in both DNS modes** (issue #3515): it stays the DNSBL-section key,
     with the same default, grandfathering and `local` sync, but it is edited on **DNS > General**
-    (the **Save DNS settings** save writes it through `PfbConfig::write()` under `pfb_dns_config_lock()`, with the pfB-DNS settings;
+    (the **Save DNS settings** save writes it through `PfbConfig::write()`, in one `write_config()` with the pfB-DNS settings;
     the DNSBL save no longer assigns it). With
     DNSBL off, Core's configuration turns it into `ReplyLog` (`dnsConfigOf()`).
   - **`pfb_cache_flush` retired (issue #3977):** pfB-DNS takes DNSBL data from Core with no
@@ -259,7 +259,7 @@ Authorization = property of **write**, not call site (generalises
     listeners to active selected Resolver VIPs and answers the DNS Name with their address
     pair, including internal loopback. Dormant when pfB-DNS is off; standalone Unbound is
     unchanged. Activation validates prospective families and rejects administrator-owned
-    or unknown-interface DHCP/RA DNS lists under the fresh config lock, before any write.
+    or unknown-interface DHCP/RA DNS lists, before any write.
     No migration, backup state or lease deletion; absent preserves interface-compatible behavior.
   - **`dns/pfb_dns_saved` retired (issue #4303):** the base64 JSON snapshot of the Resolver's `active_interface`, `enablessl` and
     `custom_options` that an earlier version took before it moved the Resolver in config.xml. pfB-DNS now moves the Resolver at
@@ -281,8 +281,8 @@ Authorization = property of **write**, not call site (generalises
     `pfb_dns_proxy_seed()`, sync `local`. New keys, no grandfather.
   - **`dns_shared/pfb_dns_doh_trusted`** (issue #3513, plain string): space-joined IPs/CIDRs of front ends trusted to
     send PROXY protocol v2 / X-Forwarded-For, default `''`, sync `local`. New key, no grandfather. These seven and the
-    five #3538 keys below are written by the Save DNS settings save (`pfb_dns_proxy_listeners_stored()`, under
-    `pfb_dns_config_lock()` beside the toggle), read through `PfbConfig::read()` by the settings projection Core takes (`pfb_dns_proxy_setting()`).
+    five #3538 keys below are written by the Save DNS settings save (`pfb_dns_proxy_listeners_stored()`, in
+    the write beside the toggle), read through `PfbConfig::read()` by the settings projection Core takes (`pfb_dns_proxy_setting()`).
   - **`dns/pfb_dns_interface` / `dns_shared/pfb_dns_dot` / `dns_shared/pfb_dns_dot_port` / `dns/pfb_dns_dot_interface` /
     `dns/pfb_dns_sslcertref`** (issue #3538, pfB-DNS's own listener settings): defaults `''` (interface, DoT
     interface, certificate), Off (`dns_shared/pfb_dns_dot`, a `PfbToggle`) and `'853'` (DoT port), sync `local`. New keys,

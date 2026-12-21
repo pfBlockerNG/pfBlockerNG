@@ -17,6 +17,10 @@ the version 1 Update program, the Extras verbs and the TOP1M trigger are removed
 below, and every `cron.inc`, `apply.inc`, `pfb.inc`, `extra.inc` and `www.php` line reference, describes the code before the
 cutover, from which the parity corpora were frozen; it is kept as the record of what was ported.*
 
+*Amendment 2026-12-21 (issue #5330): the DNS config lock (§4, the Outpost apply's listener VIPs) is removed. Every
+pfBlockerNG writer of config.xml, the settings adapter included, calls `write_config()` without a lock of its own, as
+pfSense's pages do.*
+
 File abbreviations, all under `src/usr/local/`:
 
 | Short | Path |

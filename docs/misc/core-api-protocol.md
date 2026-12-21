@@ -977,7 +977,7 @@ the write validation and the merge, and Core's schema (`go/pfb_core/settings/pol
   its pattern, a repeated item, and a suppression entry that is no CIDR of its family within its range, has a zone or an
   upper-case letter. The adapter's write validation names the same fields (`policy/ip.<field>[<i>].<item field>`).
 - **Write.** Only the keys of the fields whose value differs from what the read gives are written, with the other
-  projections in the one `write_config()` under the DNS config lock; an unchanged write is a no-op. A value the read normalizes
+  projections in the one `write_config()`; an unchanged write is a no-op. A value the read normalizes
   (a limit of `abc` reads 0) stays until Core changes that field. All values participate in the revision.
 
 Parity fixture: `tests/core/fixtures/settings_policy_ip_parity.json`. `CoreSettingsPolicyIpParityTest` froze it against
@@ -2933,15 +2933,15 @@ the rc script by `PfbCoreServiceTest`; the server by `go/pfb_core/*_test.go`.
 
 On pfSense `config.xml` is Core's settings backend. The rc script starts Core with `--settings-backend-cmd
 /usr/local/pkg/pfblockerng/pfb_core_settings.sh`, which runs `pfblockerng.inc core_settings`: `pfb_core_settings_backend()`
-answers `read` with `pfb_core_dns_settings()` and writes under the DNS config lock (`pfb_dns_config_lock()`): it checks the
+answers `read` with `pfb_core_dns_settings()` and writes as pfSense's pages do, taking no lock (issue #5330): it checks the
 revision, writes only the fields that differ, runs `write_config()` (so Config History, backups and HA sync cover the
 change), marks the changes pending for the next Update, and reports a refused `write_config()` as `unavailable`. A change
 of `metricsClientIp` goes through `pfb_metrics_client_save()`, as the General page's does, and calls Core's
 `MetricsClientReconcile`. The revision is
 `pfb_core_settings_revision()`: 52 bits of the SHA-256 of the projected values.
 `pfb_core_settings_validate()` is the dry run a page calls after its own checks and before `write_config()`: only
-`invalid_argument` refuses the save, which then writes nothing; DNS > General, DNS > DNSBL and General are the pages. The dry
-run runs under the DNS config lock, which other saves wait for at most `PFB_DNS_CONFIG_LOCK_WAIT` (10 s), so it asks with
+`invalid_argument` refuses the save, which then writes nothing; DNS > General, DNS > DNSBL and General are the pages. The page's
+request waits on the dry run, so it asks with
 `PFB_CORE_VALIDATE_TIMEOUT` (3 s) instead of the default 30 s: a Core that has not answered by then could not judge, and the
 page's own checks decide. A save's other side effects wait for the written config too: DNS > DNSBL invalidates the TOP1M
 baseline and requests the TOP1M rebuild only after `write_config()` succeeded. After
