@@ -121,3 +121,21 @@ func refuseDoQFrom(t *testing.T, addr netip.AddrPort, m tlsMaterial, ip, why str
 		t.Fatalf("dial from %s, which %s: connection=%v err=%v, want CONNECTION_REFUSED", ip, why, conn != nil, err)
 	}
 }
+
+// TestADoQShareGivenBackIsNotMovedAgain: followDoQMoves works on a snapshot of the open shares, so it can reach one whose
+// connection has just closed. Once its count is given back, a follow must neither move it nor count it anywhere.
+func TestADoQShareGivenBackIsNotMovedAgain(t *testing.T) {
+	left, now := netip.MustParseAddr(clientAllowed), netip.MustParseAddr(otherClient)
+	var l addrLimit
+	if !l.take(left, 1, "DoQ connections", t.Logf) {
+		t.Fatal("the first take was refused")
+	}
+	s := &doqShare{addr: left, remote: func() netip.Addr { return now }}
+	s.release(&l)
+	s.follow(&l)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.held) != 0 {
+		t.Fatalf("held after the release and a later follow: %v, want nothing", l.held)
+	}
+}
