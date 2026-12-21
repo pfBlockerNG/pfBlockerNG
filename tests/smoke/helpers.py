@@ -2310,12 +2310,15 @@ def set_feed_sanity(vm: SmokeVM, on: bool, *, timeout: float = 60.0) -> None:
         raise RuntimeError(f"set_feed_sanity({on}) failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}")
 
 
-def set_require_converter_scripts(vm: SmokeVM, on: bool, *, timeout: float = 60.0) -> None:
-    """Set the General page's Require Converter Scripts (``pfb_require_converter_scripts``, #5136).
+@contextlib.contextmanager
+def require_converter_scripts(vm: SmokeVM, on: bool, *, timeout: float = 60.0) -> Iterator[None]:
+    """Run the block with the General page's Require Converter Scripts (``pfb_require_converter_scripts``, #5136) set.
 
-    ON refuses a feed that is a web page, or JSON or XML Core has no reader for, unless a pre-script runs. Call BEFORE
-    the Update under test.
+    ON refuses a feed that is a web page, or JSON or XML Core has no reader for, unless a pre-script runs. The stored
+    value, or its absence, is put back after the block.
     """
+    path = f"{CFG_GLOBAL}/pfb_require_converter_scripts"
+    before = config_get_state(vm, path, timeout=timeout)
     value = "PfbToggle::On" if on else "PfbToggle::Off"
     snippet = (
         "require_once('/usr/local/pkg/pfblockerng/pfblockerng_extra.inc');\n"
@@ -2326,8 +2329,12 @@ def set_require_converter_scripts(vm: SmokeVM, on: bool, *, timeout: float = 60.
     result = php_eval(vm, snippet, timeout=timeout)
     if result.returncode != 0 or "OK" not in result.stdout:
         raise RuntimeError(
-            f"set_require_converter_scripts({on}) failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}"
+            f"require_converter_scripts({on}) failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}"
         )
+    try:
+        yield
+    finally:
+        config_restore_state(vm, path, before, timeout=timeout)
 
 
 _DNS_CONFIG_KEYS = (
@@ -3784,8 +3791,6 @@ _BASELINE_GLOBAL_KEYS = (
     # reject branch; unset so a later module's healthy text/html-ish feed is not
     # spuriously rejected by a leaked-forward flag (default is OFF).
     "pfb_feed_sanity",
-    # issue #5136: test_smoke_feeds turns it off to load web page, JSON and XML bodies; unset is the default, ON.
-    "pfb_require_converter_scripts",
 )
 
 

@@ -209,7 +209,6 @@ final class SyncPolicyProjectionTest extends TestCase
 		);
 	}
 
-	// The legacy `infolists` tag is deleted by the category editor and is row-local, subtree included.
 	/** Issue #5136: a script pfBlockerNG ships is on every install, so it projects; a file of one firewall does not. */
 	public function testOnlyTheScriptsWeShipProjectAndOnlyFromAScriptFieldOfTheirType(): void
 	{
@@ -230,6 +229,7 @@ final class SyncPolicyProjectionTest extends TestCase
 		], $out);
 	}
 
+	// The legacy `infolists` tag is deleted by the category editor and is row-local, subtree included.
 	public function testLegacyInfolistsSubtreeInGroupRowsIsNotProjected(): void
 	{
 		$this->assertSame(

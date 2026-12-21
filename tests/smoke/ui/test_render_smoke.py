@@ -2157,9 +2157,6 @@ def test_feeds_custom_panel_heading_renders(webui: WebUI, php_error_log_guard: P
     )
 
 
-# Dual-marked ui_e2e because setup writes one config row; the module-level
-# ui_render marker keeps this live render regression in the Tier-A gate.
-@pytest.mark.ui_e2e
 def test_feed_that_needs_a_script_names_it_and_adding_it_selects_it(
     webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
@@ -2178,6 +2175,9 @@ def test_feed_that_needs_a_script_names_it_and_adding_it_selects_it(
     assert scrape_form_fields(resp.text).get("script_pre") == script
 
 
+# Dual-marked ui_e2e because setup writes one config row; the module-level
+# ui_render marker keeps this live render regression in the Tier-A gate.
+@pytest.mark.ui_e2e
 def test_feeds_non_contiguous_alternate_bucket_renders_every_row(
     smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:  # noqa: ARG001
