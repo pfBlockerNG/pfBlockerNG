@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/netip"
 	"os"
 	"strings"
@@ -50,6 +51,9 @@ type aclSnapshot struct {
 	deps   aclDeps
 	rules  aclRules
 	broken bool // no good load yet: Lookup forwards every client
+
+	tails map[string]string // per file, the last line no newline ended
+	retry bool              // the load waited on such a line: the next Refresh reloads, changed or not
 }
 
 // ACL mirrors the client part of Unbound's access-control list: the rows of its config file and of every file the
@@ -76,7 +80,7 @@ func NewACL(path string, logf func(format string, args ...any)) *ACL {
 // that is where open connections a new deny drops are hung up. The poll in main calls this.
 func (a *ACL) Refresh() (changed bool) {
 	a.mu.Lock()
-	if prev := a.snap.Load(); prev != nil && !prev.deps.changed() {
+	if prev := a.snap.Load(); prev != nil && !prev.retry && !prev.deps.changed() {
 		a.mu.Unlock()
 		return false
 	}
@@ -128,21 +132,32 @@ func (r *aclRules) lookup(client netip.Addr) ACLAction {
 
 // load never fails. On trouble it logs and returns a snapshot tied to the files it saw, so an unchanged
 // failure is not retried (and logged) every tick. After a good load those rules stay; only a failure
-// before the first good load forwards every query.
+// before the first good load forwards every query. A load that left out an unterminated last line fails too, and
+// is retried on the next tick, which reads that line if it is unchanged.
 func (a *ACL) load() *aclSnapshot {
-	w := newConfWalker()
-	if err := w.file(a.path, 0); err != nil {
-		if prev := a.snap.Load(); prev != nil && !prev.broken {
+	prev := a.snap.Load()
+	var seen map[string]string
+	if prev != nil {
+		seen = prev.tails
+	}
+	w := newConfWalker(seen)
+	err := w.file(a.path, 0)
+	retry := err == nil && len(w.waiting) > 0
+	if retry {
+		err = fmt.Errorf("%s: no newline ends the last line; it is read on the next reload if unchanged", strings.Join(w.waiting, ", "))
+	}
+	if err != nil {
+		if prev != nil && !prev.broken {
 			a.logf("acl: %v; keeping the last good rules", err)
-			return &aclSnapshot{deps: w.deps, rules: prev.rules}
+			return &aclSnapshot{deps: w.deps, rules: prev.rules, tails: w.tails, retry: retry}
 		}
 		a.logf("acl: %v; forwarding every query", err)
-		return &aclSnapshot{deps: w.deps, broken: true}
+		return &aclSnapshot{deps: w.deps, broken: true, tails: w.tails, retry: retry}
 	}
 	w.allowImplicit()
 	rules := newACLRules(w.rows)
 	a.logf("acl: loaded %d entries from %d files starting at %s", rules.entries, w.opened, a.path)
-	return &aclSnapshot{deps: w.deps, rules: rules}
+	return &aclSnapshot{deps: w.deps, rules: rules, tails: w.tails}
 }
 
 // newACLRules adds Unbound's localhost defaults to rows (of identical prefixes the last row read won, as in Unbound:
@@ -173,14 +188,32 @@ func newACLRules(rows map[netip.Prefix]ACLAction) aclRules {
 	return rules
 }
 
-// aclWords splits a row after its comment: Unbound's lexer splits on space and tab only. Only the part before the
-// comment must be UTF-8; the comment is Unbound's to skip.
-func aclWords(line string) ([]string, bool) {
+// aclWords splits a row after its comment as Unbound's lexer does: a word ends at a space, tab, CR or quote, and a quoted
+// word, kept with its quotes, ends at its closing quote (`"10.0.0.0/8"deny` is two words). ok is false on an unterminated
+// quote, which Unbound refuses. Only the part before the comment must be UTF-8; the comment is Unbound's to skip.
+func aclWords(line string) (words []string, ok bool) {
 	line, _, _ = strings.Cut(line, "#")
 	if !utf8.ValidString(line) {
 		return nil, false
 	}
-	return strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == '\t' || r == '\r' }), true
+	for line != "" {
+		n := strings.IndexAny(line, " \t\r\"'")
+		switch {
+		case n < 0:
+			n = len(line)
+		case n == 0 && (line[0] == '"' || line[0] == '\''):
+			end := strings.IndexByte(line[1:], line[0])
+			if end < 0 {
+				return nil, false
+			}
+			n = end + 2
+		case n == 0:
+			line = line[1:]
+			continue
+		}
+		words, line = append(words, line[:n]), line[n:]
+	}
+	return words, true
 }
 
 // unquote strips one pair of matching quotes: Unbound's lexer takes a double- or single-quoted word wherever a word goes.
@@ -249,10 +282,14 @@ func parseImplicitRow(line string) (netip.Prefix, bool) {
 	return parseNetblock(unquote(netblock))
 }
 
-// parseNetblock masks host bits and turns a bare address into a host prefix; zones are rejected.
+// parseNetblock masks host bits and turns a bare address into a host prefix; zones are rejected. Unbound reads the
+// length with atoi(3), so a leading `+` and leading zeros are read too (`/08` is /8); a zero length must be `0`.
 func parseNetblock(s string) (netip.Prefix, bool) {
-	if strings.Contains(s, "/") {
-		p, err := netip.ParsePrefix(s)
+	if addr, bits, found := strings.Cut(s, "/"); found {
+		if bits != "0" {
+			bits = strings.TrimLeft(strings.TrimPrefix(bits, "+"), "0")
+		}
+		p, err := netip.ParsePrefix(addr + "/" + bits)
 		return p.Masked(), err == nil
 	}
 	a, err := netip.ParseAddr(s)
