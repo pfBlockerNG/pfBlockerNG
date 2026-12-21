@@ -97,6 +97,26 @@ func TestDoHAnswersGETAndPOSTWithTheDecidersAnswer(t *testing.T) {
 	}
 }
 
+// An answer carries its length over HTTP/1.1 and HTTP/2 alike, also one larger than the server's 4 KiB response buffer,
+// which net/http would otherwise send chunked over HTTP/1.1 and without a length over HTTP/2.
+func TestDoHAnswerCarriesItsLength(t *testing.T) {
+	for _, h2 := range []bool{false, true} {
+		t.Run(protoName(h2), func(t *testing.T) {
+			r, m, addr := newDoHRig(t)
+			r.autoAnswer(func(q decidedQuery) []byte { return append(echoAnswer(q), make([]byte, 6000)...) })
+			c := newDoHClient(t, addr, m, dohOptions{source: clientAllowed, h2: h2})
+			resp, body := c.do(c.get(dnsParam(buildQuery(t, 0, "length.example.", true))))
+			if resp.StatusCode != http.StatusOK || resp.ContentLength != int64(len(body)) || len(resp.TransferEncoding) != 0 {
+				t.Fatalf("status %d, Content-Length %d, Transfer-Encoding %q for an answer of %d bytes; want 200, %d, none",
+					resp.StatusCode, resp.ContentLength, resp.TransferEncoding, len(body), len(body))
+			}
+			if want := map[bool]int{false: 1, true: 2}[h2]; resp.ProtoMajor != want || len(body) <= 6000 {
+				t.Fatalf("an answer of %d bytes over HTTP/%d, want the padded answer over HTTP/%d", len(body), resp.ProtoMajor, want)
+			}
+		})
+	}
+}
+
 // An allowed name: Unbound is asked over UDP behind a PROXYv2 header naming the client; its reply is the answer.
 func TestDoHAllowedNameReachesUnboundAsTheClient(t *testing.T) {
 	r, m, addr := newDoHRig(t)
