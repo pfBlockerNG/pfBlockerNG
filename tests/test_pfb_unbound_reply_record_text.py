@@ -135,6 +135,18 @@ def test_values_that_do_not_come_from_record_text_are_unchanged(monkeypatch: pyt
     assert _resolved(monkeypatch, "A", _reply([("DS", [_rr(b"\x00")]), ("TXT", [nxdomain_text])])) == "DNSSEC|NXDOMAIN"
 
 
+def test_text_before_a_dnssec_record_does_not_mark_the_dnssec_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    rep = _reply(
+        [
+            ("TXT", [_rr(_strings(b"hello"))]),
+            ("DS", [_rr(b"\x00")]),
+            ("TXT", [_rr(_strings(b"NXDOMAIN"))]),
+        ]
+    )
+
+    assert _resolved(monkeypatch, "DS", rep) == "DNSSEC|NXDOMAIN"
+
+
 def test_ordinary_record_text_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _resolved(monkeypatch, "TXT", _txt(b"v=spf1", b"-all")) == "v=spf1.-all"
     assert _resolved(monkeypatch, "TXT", _txt(b"nxdomain")) == "nxdomain"
