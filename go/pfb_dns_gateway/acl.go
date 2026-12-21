@@ -132,22 +132,26 @@ func (r *aclRules) lookup(client netip.Addr) ACLAction {
 
 // load never fails. On trouble it logs and returns a snapshot tied to the files it saw, so an unchanged
 // failure is not retried (and logged) every tick. After a good load those rules stay; only a failure
-// before the first good load forwards every query. A load that left out an unterminated last line is retried on the
-// next tick, which reads that line if it is unchanged; until then the last good rules stay, or, before the first good
-// load, the rows it did read.
+// before the first good load forwards every query. A load that left out an unterminated last line (confWalker.tail)
+// serves the rows it read and is retried on the next tick, which reads that line if it is unchanged; one that left
+// out an include keeps the last good rules instead, if there are any.
 func (a *ACL) load() *aclSnapshot {
 	prev := a.snap.Load()
 	var seen map[string]string
+	var held map[netip.Prefix]ACLAction
 	if prev != nil {
 		seen = prev.tails
+		if !prev.broken {
+			held = prev.rules.byPrefix
+		}
 	}
-	w := newConfWalker(seen)
+	w := newConfWalker(seen, held)
 	err := w.file(a.path, 0)
 	retry := err == nil && len(w.waiting) > 0
 	if retry {
 		err = fmt.Errorf("%s: no newline ends the last line; it is read on the next reload if unchanged", strings.Join(w.waiting, ", "))
 	}
-	if retry && (prev == nil || prev.broken) {
+	if retry && (!w.heldBack || held == nil) {
 		w.allowImplicit()
 		rules := newACLRules(w.rows)
 		a.logf("acl: %v; loaded %d entries from %d files starting at %s until then", err, rules.entries, w.opened, a.path)

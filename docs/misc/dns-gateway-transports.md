@@ -239,9 +239,11 @@ rows accept a netblock immediately after the colon, as Unbound 1.26.1 does: `acc
 As in Unbound, a quoted netblock or action needs no blank next to it (`"10.0.0.0/8"deny` is two words), a comment
 starts only where a word would (a `#` inside a word is part of it), and a prefix length is read as `atoi()` reads it:
 leading blanks, a sign, then digits up to the first non-digit (`/08`, `/+8` and `/8x` are /8), but a zero length must
-be written `0`. A row or `include:` on a file's last line that no newline ends is read once a second reload finds the
-same text there, so a file caught while it is being written is never read cut off; until then the last good rules
-stay, or, before the first good load, the rows read so far.
+be written `0`. On a file's last line that no newline ends, a row that forwards is read at once (no cut of it acts more
+strictly); a deny or refuse row, or an `include:`, is read once a second reload finds the same text there, so a file
+caught while it is being written is not read cut off. Meanwhile the rest of the reload applies and the waiting row's
+netblock keeps its action; a waiting `include:` keeps the last good rules, or, before the first good load, the rows
+read so far.
 Include-loading failures (a missing or unreadable include, a glob directory it cannot list, an include cycle, a brace
 pattern) are logged once and retried when a file or glob match changes (a chmod counts, and so does a glob directory
 that can be listed again). A glob whose directory is absent, is not a directory, is a symlink loop or has no match is an
