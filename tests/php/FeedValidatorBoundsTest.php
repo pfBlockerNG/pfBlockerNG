@@ -11,10 +11,10 @@ use PHPUnit\Framework\TestCase;
  *
  * The change check sends the stored ETag as If-None-Match and, without one, the stored Last-Modified as
  * If-Modified-Since (pfb_download_fetch() reads both through pfb_validator_read()). An ETag longer than a host
- * accepts in a request header makes every later check fail (400/431); an ETag of `*`, a list of several tags,
- * or a date later than now can earn a 304 for content the stored copy is not. Such a value is not stored, a
- * stored one is removed when the response carries one, and one already stored is not returned for sending, so
- * a feed holding one recovers at its next check.
+ * accepts in a request header, or one holding a control byte, makes every later check fail (400/431); an ETag
+ * of `*`, a list of several tags, or a date later than now can earn a 304 for content the stored copy is not.
+ * Such a value is not stored, a stored one is removed when the response carries one, and one already stored is
+ * not returned for sending, so a feed holding one recovers at its next check.
  */
 #[CoversFunction('pfb_validator_read')]
 #[CoversFunction('pfb_validator_write')]
@@ -47,6 +47,8 @@ final class FeedValidatorBoundsTest extends TestCase
 			'wildcard'              => array('*'),
 			'two tags'              => array('"v1", "v2"'),
 			'tag then wildcard'     => array('"v1", *'),
+			'control byte inside'   => array("\"a\"\x01\"b\""),
+			'DEL after the tag'     => array("\"abc\"\x7f"),
 		);
 	}
 
