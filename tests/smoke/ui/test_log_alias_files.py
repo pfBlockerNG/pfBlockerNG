@@ -167,6 +167,8 @@ def test_scoped_user_sees_other_alias_files_only_with_diagnostics_tables(
         other_path, other_contents = alias_files["other"]
         assert own_path in listed, f"pfBlockerNG's own {own_path} must be listed for every page user; {listed!r}"
         assert _loads(session, own_path) == own_contents, f"Load of {own_path} must return its contents"
+        own_download = _post_download(session, _csrf(session), own_path)
+        assert own_download.text == own_contents, f"Download of {own_path} must return the file for every page user"
 
         if may_open_tables:
             assert other_path in listed, f"{other_path} must be listed with Diagnostics: Tables; {listed!r}"

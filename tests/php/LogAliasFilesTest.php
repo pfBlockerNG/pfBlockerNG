@@ -23,6 +23,8 @@ final class LogAliasFilesTest extends TestCase
 {
 	private const OWN = 'pfB_Feed_v4.txt';
 	private const OTHER = 'Partner_Sites.txt';
+	// Not the package's: the pfB_ prefix is case-sensitive, like the alias names pfSense keeps.
+	private const OTHER_CASE = 'PFB_Other.txt';
 
 	private string $tmp;
 	private bool $hadAllowedPages = FALSE;
@@ -71,7 +73,7 @@ final class LogAliasFilesTest extends TestCase
 		foreach (['aliastables', 'deny'] as $dir) {
 			$this->assertTrue(mkdir("{$this->tmp}/{$dir}", 0700, TRUE), "could not create {$this->tmp}/{$dir}");
 		}
-		foreach ([self::OWN, self::OTHER, 'notes.log'] as $name) {
+		foreach ([self::OWN, self::OTHER, self::OTHER_CASE, 'notes.log'] as $name) {
 			file_put_contents("{$this->tmp}/aliastables/{$name}", "192.0.2.1\n");
 		}
 		file_put_contents("{$this->tmp}/deny/Partner_deny.txt", "192.0.2.2\n");
@@ -123,7 +125,7 @@ final class LogAliasFilesTest extends TestCase
 	{
 		$this->mayOpenDiagnosticsTables(TRUE);
 
-		$this->assertSame([self::OTHER, self::OWN], $this->listed('aliaslogs'),
+		$this->assertSame([self::OTHER_CASE, self::OTHER, self::OWN], $this->listed('aliaslogs'),
 			'an admin or page-all user must see every *txt file in the folder, as before');
 		foreach (['load', 'download'] as $action) {
 			$this->assertTrue($this->opens('aliaslogs', self::OWN, $action), "{$action} of the pfB_ file");
@@ -150,6 +152,8 @@ final class LogAliasFilesTest extends TestCase
 				"{$action} of pfBlockerNG's own pfB_ file must stay open to every page user");
 			$this->assertFalse($this->opens('aliaslogs', self::OTHER, $action),
 				"{$action} of another alias file must need Diagnostics: Tables");
+			$this->assertFalse($this->opens('aliaslogs', self::OTHER_CASE, $action),
+				"{$action} of an alias file whose name starts PFB_ in other case must need Diagnostics: Tables");
 		}
 		$this->assertFalse($this->opens('aliaslogs', 'xpfB_Feed.txt', 'load'),
 			'the pfB_ prefix must start the name, not appear inside it');
