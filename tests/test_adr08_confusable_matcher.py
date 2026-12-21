@@ -355,7 +355,7 @@ _MIXED_SCRIPT_LABEL = MALICIOUS_NAME.split(".", 1)[0]  # xn--pple-43d: Latin+Cyr
 _SUSPICIOUS_LABEL = SUSPICIOUS_NAME.split(".", 1)[0]  # xn--bnk-1ce: Latin+Armenian (suspicious box)
 _UNDECODABLE_LABEL = FLAGGED_DECODE_ERR_NAME.split(".", 1)[0]  # xn--zz: cannot be decoded (suspicious box)
 
-# (name, the label the suspicious box acts on, the one-label name that blocks on that label alone)
+# (two-label name, the one-label name holding its suspicious or undecodable label)
 _TWO_BOX_NAMES = [
     (f"{_MIXED_SCRIPT_LABEL}.{_SUSPICIOUS_LABEL}.com", SUSPICIOUS_NAME),
     (f"{_SUSPICIOUS_LABEL}.{_MIXED_SCRIPT_LABEL}.com", SUSPICIOUS_NAME),
@@ -372,20 +372,31 @@ class TestConfusableLabelsUnderDifferentBoxes:
     most and never cancels that block.
     """
 
-    @pytest.mark.parametrize("name", [name for name, _ in _TWO_BOX_NAMES])
+    @pytest.mark.parametrize("name,alone", _TWO_BOX_NAMES)
     @pytest.mark.parametrize("block_malicious", [True, False])
     @pytest.mark.parametrize("escalate_suspicious", [True, False])
     def test_name_takes_the_strongest_action_of_its_labels(
-        self, name: str, block_malicious: bool, escalate_suspicious: bool
+        self, name: str, alone: str, block_malicious: bool, escalate_suspicious: bool
     ) -> None:
         # Given a name with one label under each box; When the boxes are set either way;
-        # Then it blocks if either box blocks its own label, and only alerts when both alert.
+        # Then it blocks if either box blocks its own label, and only alerts when both alert,
+        # and the verdict names the label whose box decided: the Latin+Cyrillic one unless
+        # only the suspicious box blocks.
         act, verdict = idn_confusable_action(
             name, block_malicious=block_malicious, escalate_suspicious=escalate_suspicious
         )
         expected = IDN_ACT_BLOCK if (block_malicious or escalate_suspicious) else IDN_ACT_ALERT
         assert act == expected, (name, block_malicious, escalate_suspicious, act)
-        assert verdict is not None
+        _, alone_verdict = idn_confusable_action(alone, block_malicious=True, escalate_suspicious=True)
+        assert alone_verdict is not None
+        expected_level = alone_verdict.severity if (escalate_suspicious and not block_malicious) else "malicious"
+        assert verdict is not None and verdict.severity == expected_level, (
+            name,
+            block_malicious,
+            escalate_suspicious,
+            verdict.severity if verdict else None,
+            expected_level,
+        )
 
     @pytest.mark.parametrize("name,alone", _TWO_BOX_NAMES)
     def test_alert_only_homoglyph_label_keeps_the_suspicious_block(self, name: str, alone: str) -> None:
