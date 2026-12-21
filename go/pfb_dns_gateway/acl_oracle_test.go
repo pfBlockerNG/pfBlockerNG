@@ -738,9 +738,8 @@ func TestACLOracleGluedImplicitRows(t *testing.T) {
 }
 
 // Rows Unbound reads and applies that the gateway used to skip: a prefix length with a leading zero, a plus sign or
-// text after its digits, a quoted word with no blank next to it, a `#` inside a word, and a last row no newline ends
-// (read on the gateway's second reload). The
-// broad allow rows make a skipped row show: without it, the client is answered.
+// text after its digits, a quoted word with no blank next to it, a `#` inside a word, and a last row no newline ends.
+// The broad allow rows make a skipped row show: without it, the client is answered.
 func TestACLOracleRowsUnboundReadsAndTheGatewayMissed(t *testing.T) {
 	un := startOracleUnbound(t, oracleTree{raw: "access-control: 0.0.0.0/0 allow\n" +
 		"access-control: ::/0 allow\n" +
@@ -756,7 +755,6 @@ func TestACLOracleRowsUnboundReadsAndTheGatewayMissed(t *testing.T) {
 		"access-control: 192.168.60.0/24 \"refuse\"#note\n" +
 		"access-control: 12.0.0.0/8 deny"})
 	a := NewACL(un.conf, t.Logf)
-	a.Refresh()
 	for _, c := range []struct{ client, unbound string }{
 		{"10.200.1.1", "refused"}, {"11.200.1.1", "dropped"}, {"fd00::1", "refused"},
 		{"192.168.20.5", "refused"}, {"192.168.30.5", "dropped"}, {"192.168.40.5", "dropped"},
