@@ -2,8 +2,9 @@
 
 ``get_details_reply()`` fills the Resolved column with an address (A, AAAA), ``DNSSEC`` (DNSKEY, DS), the text of any
 other record, or a value of its own: ``NXDOMAIN`` for an answer section with no records, an RCODE name, ``SOA``,
-``NSEC3`` or ``noAAAA``. Record text that is empty or whose first part is one of those values now starts with ``|``,
-which joined record text never does, so ``NXDOMAIN`` in the column means the lookup had no answer.
+``NSEC3`` or ``noAAAA``. Record text that is empty, or whose first part is one of those values or an address, now starts
+with ``|``, which joined record text never does, so ``NXDOMAIN`` in the column means the lookup had no answer and an
+address there came from an A or AAAA record.
 """
 
 from __future__ import annotations
@@ -15,8 +16,6 @@ from typing import Any
 import pytest
 
 import pfb_unbound
-
-RCODE_NAMES = {0: "NoError", 2: "ServFail", 3: "NXDOMAIN", 5: "Refused", 23: "BADCOOKIE"}
 
 
 def _strings(*strings: bytes) -> bytes:
@@ -45,7 +44,7 @@ def _resolved(monkeypatch: pytest.MonkeyPatch, qtype: str, rep: Any, *, rcode: i
     monkeypatch.setitem(pfb_unbound.pfb, "sqlite3_resolver_con", False)
     monkeypatch.setitem(pfb_unbound.pfb, "python_maxmind", False)
     monkeypatch.setitem(pfb_unbound.pfb, "mod_ipaddress", True)
-    monkeypatch.setattr(pfb_unbound, "rcodeDB", RCODE_NAMES, raising=False)
+    monkeypatch.setattr(pfb_unbound, "rcodeDB", dict(pfb_unbound._RCODE_NAMES), raising=False)
     lines: list[str] = []
     monkeypatch.setattr(
         pfb_unbound, "pfb_log", lambda path, line: lines.append(line) if path.endswith("dns_reply.log") else None
@@ -92,12 +91,14 @@ def test_txt_text_of_only_the_separator_is_not_logged_as_nxdomain(monkeypatch: p
         "NSEC3",
         "noAAAA",
         "DNSSEC",
-        "NODATA",
-        "NS",
         "Refused",
         "NoError",
         "ServFail",
         "BADCOOKIE",
+        "8.8.8.8",
+        " 8.8.8.8 ",
+        "2001:db8::1",
+        "fe80::1%eth0",
     ],
 )
 def test_txt_text_that_reads_as_one_of_the_columns_own_values_is_marked(
@@ -106,6 +107,56 @@ def test_txt_text_that_reads_as_one_of_the_columns_own_values_is_marked(
     got = _resolved(monkeypatch, "TXT", _txt(text.encode()))
 
     assert got == "|" + text, f"TXT text {text!r} was logged as {got!r}"
+
+
+def test_text_the_column_never_writes_itself_is_not_marked(monkeypatch: pytest.MonkeyPatch) -> None:
+    got = {text: _resolved(monkeypatch, "TXT", _txt(text.encode())) for text in ("NODATA", "NS", "8.8.8", "1.2.3.4.5")}
+
+    assert got == {text: text for text in got}
+
+
+def test_a_name_whose_labels_read_as_an_address_is_marked(monkeypatch: pytest.MonkeyPatch) -> None:
+    cname = _rr(_strings(b"8", b"8", b"8", b"8") + b"\x00")
+
+    assert _resolved(monkeypatch, "CNAME", _reply([("CNAME", [cname])])) == "|8.8.8.8"
+
+
+def test_an_address_after_record_text_is_not_marked(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = _rr(_strings(b"hello"))
+    aaaa = _rr(bytes.fromhex("20010db8000000000000000000000041"))
+
+    assert _resolved(monkeypatch, "A", _reply([("TXT", [text]), ("A", [_rr(bytes([192, 0, 2, 41]))])])) == "192.0.2.41"
+    assert _resolved(monkeypatch, "AAAA", _reply([("TXT", [text]), ("AAAA", [aaaa])])) == "2001:db8::41"
+
+
+class _Countries:
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    def get(self, addr: str) -> dict[str, Any]:
+        self.asked.append(addr)
+        return {"country": {"iso_code": "ZZ"}}
+
+
+def test_record_text_that_reads_as_an_address_gets_no_country(monkeypatch: pytest.MonkeyPatch) -> None:
+    reader = _Countries()
+    monkeypatch.setattr(pfb_unbound, "maxmindReader", reader, raising=False)
+    lines: list[str] = []
+    monkeypatch.setitem(pfb_unbound.pfb, "python_reply", True)
+    monkeypatch.setitem(pfb_unbound.pfb, "sqlite3_resolver_con", False)
+    monkeypatch.setitem(pfb_unbound.pfb, "python_maxmind", True)
+    monkeypatch.setitem(pfb_unbound.pfb, "mod_ipaddress", True)
+    monkeypatch.setattr(pfb_unbound, "pfb_log", lambda path, line: lines.append(line))
+    qstate = types.SimpleNamespace(
+        qinfo=types.SimpleNamespace(qname_str="q.example.", qtype_str="TXT"), return_msg=None, return_rcode=0
+    )
+
+    for rep in (_reply([("A", [_rr(bytes([8, 8, 8, 8]))])]), _txt(b"8.8.8.8")):
+        pfb_unbound.get_details_reply("reply", None, qstate, rep, {"pfb_addr": "192.0.2.7"})
+
+    rows = [next(csv.reader([line]))[8:10] for line in lines]
+    assert rows == [["8.8.8.8", "ZZ"], ["|8.8.8.8", "unk"]], rows
+    assert reader.asked == ["8.8.8.8"], f"only the A record's address is looked up, asked {reader.asked}"
 
 
 def test_only_the_first_part_of_joined_record_text_decides(monkeypatch: pytest.MonkeyPatch) -> None:
