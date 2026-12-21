@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -240,10 +241,8 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		}
 	}
 	claims, heldIDs := claimIDs(groups)
-	if !in.DNSBLIPOnly { // which knows no group's lists
-		if err := s.writeListGroups(groups, claims); err != nil {
-			return out, err
-		}
+	if err := s.writeListGroups(groups, claims, in.DNSBLIPOnly); err != nil {
+		return out, err
 	}
 	if err := s.writeListsDigest(); err != nil {
 		return out, err
@@ -695,7 +694,10 @@ func dnsblipClamped(text, kind string, ingest map[string]any) string {
 // to its alias (issue #5132).
 const listGroupsFile = "ip_lists.groups"
 
-func (s IPSets) writeListGroups(groups []ipGroup, claims []claim) error {
+// writeListGroups writes listGroupsFile. With only, for a dnsbl Update, which knows no group's lists, the other aliases stay as they are
+// there; one whose list is gone names nothing.
+func (s IPSets) writeListGroups(groups []ipGroup, claims []claim, only bool) error {
+	path := filepath.Join(filepath.Dir(s.Folders["deny"]), listGroupsFile)
 	aliases := map[string][]string{}
 	for _, c := range claims {
 		g := groups[c.group]
@@ -706,11 +708,22 @@ func (s IPSets) writeListGroups(groups []ipGroup, claims []claim) error {
 			aliases[c.set.Name] = append(aliases[c.set.Name], g.class+"/"+l.name)
 		}
 	}
+	if only {
+		text, err := readList(path)
+		if err != nil {
+			return err
+		}
+		var old map[string][]string
+		if json.Unmarshal([]byte(text), &old) == nil && old != nil { // none after an upgrade
+			maps.Copy(old, aliases)
+			aliases = old
+		}
+	}
 	b, err := json.Marshal(aliases)
 	if err != nil {
 		return err
 	}
-	return writeList(filepath.Join(filepath.Dir(s.Folders["deny"]), listGroupsFile), string(b))
+	return writeList(path, string(b))
 }
 
 // ListsDigestFile, beside the list folders, holds the lists' combined digest (issue #3977): the xxh128 of each list's class,
@@ -735,7 +748,7 @@ func (s IPSets) writeListsDigest() error {
 		}
 	}
 	db := filepath.Dir(s.Folders["deny"])
-	groups, err := readList(filepath.Join(db, listGroupsFile)) // a dnsbl Update after an upgrade finds none
+	groups, err := readList(filepath.Join(db, listGroupsFile))
 	if err != nil {
 		return err
 	}

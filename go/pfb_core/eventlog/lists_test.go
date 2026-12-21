@@ -285,3 +285,23 @@ func TestTheAliasOfTheListThatHoldsAnAddressNowIsNamed(t *testing.T) {
 		}
 	}
 }
+
+// Scenario: a feed's list has the name of the one Core generates for ET IQRisk, in the same class
+// GIVEN both lists, and an alias published from the feed's
+// WHEN a row is checked
+// THEN the alias is named for an address of the feed, and none for one that only the generated list holds.
+func TestAListOfTheSameNameLendsItsAliasNoAddress(t *testing.T) {
+	dir := t.TempDir()
+	writeLists(t, dir, map[string][]string{
+		"match/pfB_Match_ET_v4.txt":           {"192.0.2.30"},
+		"match/generated/pfB_Match_ET_v4.txt": {"192.0.2.31"},
+		"ip_lists.groups":                     {`{"pfB_M_v4": ["match/pfB_Match_ET_v4"]}`},
+	})
+	l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: t.Logf}}
+	for addr, want := range map[string]string{"192.0.2.30": "pfB_M_v4", "192.0.2.31": ""} {
+		got := l.Check(Logged{Action: firewall.Match, List: "pfB_X_v4", Feed: "Was_v4", Address: netip.MustParseAddr(addr)})
+		if got.Feed != "pfB_Match_ET_v4" || got.Alias != want {
+			t.Errorf("%s: %+v, want the alias %q of that list", addr, got, want)
+		}
+	}
+}

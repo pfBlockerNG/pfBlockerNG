@@ -135,3 +135,27 @@ func TestTheListsOfEachPublishedAliasAreWritten(t *testing.T) {
 	build(t, s, in)
 	written(`{"pfB_DNSBLIP_v4":["deny/DNSBLIP_v4"]}`)
 }
+
+// Scenario: DNSBLIP is first enabled by a dnsbl Update
+// GIVEN an Update that published the group A, and no DNSBLIP
+// WHEN a dnsbl Update publishes DNSBLIP
+// THEN its alias is written beside that of A, which that Update did not publish, and a row whose address it holds now names it.
+func TestADNSBLUpdateWritesTheListOfDNSBLIP(t *testing.T) {
+	t.Parallel()
+	s := ipTree(t)
+	parsed(t, s, "F_v4", "192.0.2.1\n")
+	settings := ipSettings([]any{group("A", "Deny_Both", "deny", "F")}, nil)
+	build(t, s, IPInput{Settings: settings})
+	dnsblip := filepath.Join(s.StateDir, "DNSBLIP_v4.txt")
+	touch(t, dnsblip, "198.51.100.1\n")
+	build(t, s, IPInput{Settings: settings, DNSBLIPOnly: true,
+		DNSBLIP: []GeoSet{{Alias: "DNSBLIP_v4", Group: "DNSBLIP", Family: "ipv4", Action: "Deny_Both", ListClass: "deny", Path: dnsblip}}})
+	want := `{"pfB_A_v4":["deny/F_v4"],"pfB_DNSBLIP_v4":["deny/DNSBLIP_v4"]}`
+	if b, err := os.ReadFile(filepath.Join(filepath.Dir(s.Folders["deny"]), listGroupsFile)); err != nil || string(b) != want {
+		t.Errorf("expected %s, actual %s (%v)", want, b, err)
+	}
+	got := eventsOf(t, s).Check(eventlog.Logged{Action: firewall.Block, List: "pfB_A_v4", Feed: "Was_v4", Address: netip.MustParseAddr("198.51.100.1")})
+	if got.Alias != "pfB_DNSBLIP_v4" {
+		t.Errorf("expected the alias of DNSBLIP, actual %+v", got)
+	}
+}

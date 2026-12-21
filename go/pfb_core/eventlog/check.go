@@ -53,7 +53,10 @@ func (l *Log) Check(row Logged) Current {
 	} else {
 		var in *table
 		now.Feed, now.Entry, in = x.find(row.Action, row.List, row.Address)
-		holds = func(p published) bool { return p.table == in && p.table.names[p.list] == now.Feed }
+		holds = func(p published) bool { // two lists can have one name: the alias's own holds the address
+			held, _ := p.table.find(row.Address, []uint32{p.list})
+			return p.table == in && held == now.Feed
+		}
 		if ofContinent(row.List) && in == x.country() { // a country's list is no alias's, but a continent's holds its entries
 			holds = func(p published) bool { return p.table.names[p.list] == p.alias && p.table.has(p.alias, now.Entry) }
 		}
