@@ -307,6 +307,24 @@ SH;
 	}
 
 	/**
+	 * Scenario: the interface reports the unspecified IPv6 address.
+	 *
+	 * Given a group whose cURL Interface reports :: as its IPv6 address
+	 * When an RSync feed whose host resolves only to an IPv6 address is fetched
+	 * Then no rsync runs (:: would bind the wildcard) and the fetch fails.
+	 */
+	public function test_an_interface_reporting_the_unspecified_ipv6_address_fails_an_ipv6_feed(): void
+	{
+		$GLOBALS['pfb_test_find_interface_ipv6'] = [self::IFACE => '::'];
+
+		$result = $this->fetch('rsync://v6.feeds.example/feeds/list.txt', self::IFACE);
+
+		$this->assertFalse($result->success, 'the feed must not be fetched by another route; log: ' . $this->logText());
+		$this->assertFileDoesNotExist("{$this->workdir}/double.args", 'no rsync may run from the wildcard address');
+		$this->assertStringContainsString(self::IFACE . ' has no IPv6 address', $this->logText());
+	}
+
+	/**
 	 * Scenario: a group left at Default.
 	 *
 	 * Given a group whose cURL Interface is Default
