@@ -415,9 +415,9 @@ define('PFB_EXTRACT_MAX_BLOCKS', 4194304);
 // the 256 octet values, so a feed of nothing but such rules is bounded here.
 define('PFB_ABP_REGEX_IP4_MAX_EXPANSIONS', 1000);
 
-// Issue #5279: address-space limit, in KiB (ulimit -v), on the rsync feed transfer and every
-// process rsync starts. rsync holds the whole file list it receives in memory, which neither
-// ulimit -f nor the deadline bounds; a one-file feed needs a few MiB.
+// Issue #5279: address-space limit, in KiB (ulimit -v), on each process of the rsync feed transfer.
+// It is per process: rsync's generator and receiver each get it, so a transfer can reach about twice
+// this. rsync holds the whole file list it receives in memory, which neither ulimit -f nor the deadline bounds.
 define('PFB_RSYNC_MAX_VMEM_KB', 262144);
 
 // Exit status a shell reports for a child killed by SIGXFSZ (128 + 25) -- what a
