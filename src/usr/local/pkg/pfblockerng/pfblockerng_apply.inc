@@ -4736,7 +4736,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// above; run the legacy pMax exec over the emitted deny files -- today's pMax
 	// semantics, unmodified (issue #1084).
 	if ($pfb_rec_matrix['legacy_pmax_followup']) {
-		exec("{$pfb['script']} pmax x {$pfb['pmax']} " . ($pfb['dup'] === PfbToggle::On ? 'on' : 'off') . " {$elog}");
+		exec("{$pfb['script']} pmax x {$pfb['pmax']} {$elog}");
 	}
 
 	#################################################

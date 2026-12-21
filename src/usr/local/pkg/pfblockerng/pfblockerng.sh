@@ -1436,7 +1436,7 @@ pfb_recompute_rep_subset() {
 	awk -v actionfile="${rec_actionmap}" -v priofile="${rec_priority}" \
 			-v newstream="${rec_new_stream}" -v matchgendir="${pfbmatchgen}" \
 			-v mexcidr="${rec_matchexemptcidr}" -v mexmem="${rec_matchexemptmembers}" \
-			-v customfile="${pfbcustomlists}" -v dedup="${rec_dedup}" '
+			-v customfile="${pfbcustomlists}" '
 			BEGIN {
 				while ((getline line < actionfile) > 0) {
 					split(line, f, " "); act[f[1]] = f[2]
@@ -1452,8 +1452,7 @@ pfb_recompute_rep_subset() {
 				wincount = 0
 			}
 			# Suppression never carves a Custom List: a window holding a feed row gives the /24
-			# to a feed and keeps the Custom List rows (with De-Duplication on, a Custom List
-			# row that is the /24 itself is the only copy).
+			# to a feed and keeps the Custom List rows.
 			function custom(a) { return a in own }
 			function owner(feeds,   a, best, bestprio) {
 				best = ""; bestprio = 2000000000
@@ -1464,21 +1463,18 @@ pfb_recompute_rep_subset() {
 				if (best == "") { for (a in winaliases) { if (!(feeds && custom(a))) { best = a; break } } }
 				return best
 			}
-			function flush(   a, best, held, i, curact, mfile) {
+			function flush(   a, best, i, curact, mfile) {
 				if (curpfx == "") return
 				curact = act[curpfx]
 				if (curact == "block") {
 					best = owner(1)
 					if (best == "") best = owner(0)
-					held = 0
 					if (!custom(best)) {
 						for (i = 1; i <= wincount; i++) {
-							if (!custom(winalias[i])) continue
-							print winrows[i] >> newstream
-							if (dedup == "on" && winip[i] == curpfx ".0/24") held = 1
+							if (custom(winalias[i])) print winrows[i] >> newstream
 						}
 					}
-					if (!held) print curpfx ".0/24 " best >> newstream
+					print curpfx ".0/24 " best >> newstream
 				} else {
 					for (i = 1; i <= wincount; i++) print winrows[i] >> newstream
 					if (curact == "matchdup") {
@@ -2166,13 +2162,12 @@ EOF
 }
 
 
-# The deny files on stdin that are Deny Custom Lists (${pfbcustomlists}) when $1 is 1,
-# the others when $1 is 0.
-pfb_pmax_custom_split() {
-	awk -v customfile="${pfbcustomlists}" -v want="${1}" '
+# The deny files on stdin that are not Deny Custom Lists (${pfbcustomlists}).
+pfb_pmax_feed_files() {
+	awk -v customfile="${pfbcustomlists}" '
 		BEGIN { while ((getline line < customfile) > 0) own[line] = 1 }
 		{ h = $0; sub(/.*\//, "", h); sub(/\..*/, "", h) }
-		((h in own) ? 1 : 0) == want'
+		!(h in own)'
 }
 
 
@@ -2205,8 +2200,7 @@ reputation_pmax(){
 		# Find repeat offenders in each individual blocklist outfile
 		echo '  Processing [ Block ] IPs'
 		count=0
-		# The pass may add no range (De-Duplication on and a Custom List already holds
-		# every /24), so create the list of added ranges up front for the reads below.
+		# Create the list of added ranges up front, so the reads below always find it.
 		if ! true > "${addfile}"; then
 			log="reputation_pmax: cannot create [ ${addfile} ]; aborting, keeping existing lists."
 			echo "${log}" | tee -a "${errorlog}"
@@ -2243,19 +2237,9 @@ reputation_pmax(){
 				return
 			fi
 			# Suppression never carves a Custom List: while a feed holds rows of this /24,
-			# the /24 goes to the feed and the Custom List rows stay where they are (with
-			# De-Duplication on, a Custom List row that is the /24 itself is the only copy).
-			pmaxfeeds="$(printf '%s\n' "${list}" | pfb_pmax_custom_split 0)"
-			if [ -n "${pmaxfeeds}" ]; then
-				if [ "${dedup}" = 'on' ]; then
-					while IFS= read -r blfile; do
-						[ -n "${blfile}" ] && grep -qxF "${ip}.0/24" "${blfile}" && runonce=1
-					done <<EOF
-$(printf '%s\n' "${list}" | pfb_pmax_custom_split 1)
-EOF
-				fi
-				list="${pmaxfeeds}"
-			fi
+			# the /24 goes to the feed and the Custom List rows stay where they are.
+			pmaxfeeds="$(printf '%s\n' "${list}" | pfb_pmax_feed_files)"
+			[ -n "${pmaxfeeds}" ] && list="${pmaxfeeds}"
 
 			# Iterate the matched blocklist files via a here-doc (no IFS re-split)
 			# so the inner body's ${runonce}/file accumulation stays in THIS shell.
