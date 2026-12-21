@@ -68,10 +68,13 @@ type confWalker struct {
 	seen    map[string]string // per file, the last line no newline ended in the previous walk
 	tails   map[string]string // the same, found by this walk
 	waiting []string          // files whose unterminated last line this walk left out
+
+	held     map[netip.Prefix]ACLAction // the last good rules: what a waiting row's netblock keeps meanwhile
+	heldBack bool                       // a waiting line is an include: the whole walk waits
 }
 
-func newConfWalker(seen map[string]string) *confWalker {
-	return &confWalker{rows: map[netip.Prefix]ACLAction{}, seen: seen, tails: map[string]string{}}
+func newConfWalker(seen map[string]string, held map[netip.Prefix]ACLAction) *confWalker {
+	return &confWalker{rows: map[netip.Prefix]ACLAction{}, seen: seen, tails: map[string]string{}, held: held}
 }
 
 // file reads path as a stream (an include can be a DNSBL list of millions of lines). The identity recorded for it
@@ -126,20 +129,27 @@ func (w *confWalker) file(path string, depth int) error {
 	}
 }
 
-// tail acts on a last line no newline ends once the previous walk found the same text there: file_put_contents
-// truncates then writes, and a cut-off `refuse_non_local` must not read as `refuse` while the write goes on. Until then
-// the walk waits.
+// tail acts on a last line no newline ends. file_put_contents truncates then writes, and a cut-off `refuse_non_local`
+// must not read as `refuse` while the write goes on, so a deny or refuse row, or an include, waits until the previous
+// walk found the same text there; meanwhile a waiting row's netblock keeps its action in the last good rules, and a
+// waiting include holds back the whole walk. A row that forwards is read at once: no cut of it acts more strictly.
 func (w *confWalker) tail(path string, depth int, raw []byte) error {
-	if !actsOn(bytes.TrimLeft(raw, " \t")) {
+	line := bytes.TrimLeft(raw, " \t")
+	if !actsOn(line) {
 		return nil
 	}
 	text := string(raw)
 	w.tails[path] = text
-	if w.seen[path] != text {
-		w.waiting = append(w.waiting, path)
-		return nil
+	prefix, action, isRow := parseACLLine(text)
+	if w.seen[path] == text || (isRow && action == ACLForward) || bytes.HasPrefix(line, []byte("access-control-")) {
+		return w.line(path, depth, raw)
 	}
-	return w.line(path, depth, raw)
+	w.waiting = append(w.waiting, path)
+	if kept, ok := w.held[prefix]; isRow && ok {
+		w.rows[prefix] = kept
+	}
+	w.heldBack = w.heldBack || bytes.HasPrefix(line, []byte("include"))
+	return nil
 }
 
 // actsOn reports whether line, its leading blanks trimmed, is one line() acts on.
