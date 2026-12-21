@@ -203,19 +203,21 @@ SH
 	/**
 	 * Run one pass's table load.
 	 *
-	 * @param list<string>                $changed   aliases whose content changed this pass, in configuration order
-	 * @param array<string, list<string>> $prevSets  alias => the set its table held before this pass
-	 * @param array<string, string>       $families  alias => family, for every Deny alias De-Duplication covers
+	 * @param list<string>                $changed   aliases to load this pass, in the order the pass lists them
+	 * @param array<string, list<string>> $prevSets  alias => the set its alias file held before this pass
+	 * @param array<string, string>       $families  alias => family of every Deny alias De-Duplication covers, in
+	 *                                               configuration (De-Duplication ownership) order
 	 */
-	private function load(string $path, string $mode, array $changed, array $prevSets, array $families, ?array $active = NULL): void
+	private function load(string $path, string $mode, array $changed, array $prevSets, array $families, ?array $active = NULL,
+	    bool $unlock = FALSE): void
 	{
 		$GLOBALS['config']['installedpackages']['pfblockerng']['config'][0]['pfb_alias_delta_mode'] = $mode;
 		$all = [self::FEEDA, self::FEEDB, self::CUSTOM, self::SIX, self::NEWEST];
 
 		if ($path === 'no rule change') {
-			$run = static function (array $pfb_alias_lists, array $pfb_alias_prev_sets, array $pfb_dedup_families): void {
+			$run = static function (array $pfb_alias_lists, array $pfb_alias_prev_sets, array $pfb_dedup_families) use ($unlock): void {
 				global $pfb;
-				$pfb_ip_unlock_forced = FALSE;
+				$pfb_ip_unlock_forced = $unlock;
 				eval(self::$loadRegion);
 			};
 		} else {
@@ -252,6 +254,19 @@ SH
 		return [self::FEEDA => ['203.0.113.94'], self::FEEDB => ['198.51.100.9'], self::CUSTOM => ['198.51.100.11']];
 	}
 
+	/** @return list<string> */
+	private function openApply(): array
+	{
+		$open = [];
+		foreach (pfb_sync_status_list_open($this->tmp, 'ip') as $entry) {
+			if ($entry['stage'] === 'apply') {
+				$open[] = $entry['item'];
+			}
+		}
+		sort($open);
+		return $open;
+	}
+
 	/** @return array<string, array{string, string}> */
 	public static function pathProvider(): array
 	{
@@ -275,12 +290,126 @@ SH
 		$this->assertSame(['203.0.113.94'], $this->table(self::FEEDA), 'pf refuses the grown FeedA table, which keeps its old entry');
 		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'), 'FeedB must keep the address it handed to the refused table');
 		$this->assertSame(self::CUSTOM, $this->blockedBy('198.51.100.11'), 'Custom must keep the address it handed to the refused table');
-		$this->assertContains('127.1.7.7', $this->table(self::FEEDB), 'FeedB still gains its new entries');
-		$this->assertSame(['127.1.7.7', '198.51.100.9'], $this->mirror(self::FEEDB), 'the alias file holds what the table holds, for the filter reload and the next pass');
-		$this->assertSame(['127.1.7.7', '198.51.100.11'], $this->mirror(self::CUSTOM), 'the alias file holds what the table holds, for the filter reload and the next pass');
+		$this->assertSame(['127.1.7.7', '198.51.100.9'], $this->table(self::FEEDB), 'FeedB gains its new entry and keeps only the moved one');
+		$this->assertSame(['127.1.7.7', '198.51.100.9'], $this->mirror(self::FEEDB), 'the alias file holds what FeedB loaded, for the filter reload and the retry');
+		$this->assertSame(['127.1.7.7', '198.51.100.11'], $this->mirror(self::CUSTOM), 'the alias file holds what Custom loaded, for the filter reload and the retry');
+		$this->assertSame(self::FEEDA_GROWN, $this->mirror(self::FEEDA), 'the refused table keeps the set it wants in its alias file');
 	}
 
-	public function testATableAnEarlierPassLeftShortHoldsBackTheOthersDeletions(): void
+	#[DataProvider('pathProvider')]
+	public function testARebalanceAtTheLimitLoadsInOnePass(string $path, string $mode): void
+	{
+		// FeedA drops three entries and FeedB gains three: the family stays at the limit.
+		$this->setTable(self::FEEDA, ['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4']);
+		$this->setTable(self::FEEDB, ['10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4']);
+		$this->setMirror(self::FEEDA, ['10.0.0.1']);
+		$newB = ['10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4', '10.1.0.5', '10.1.0.6', '10.1.0.7'];
+		$this->setMirror(self::FEEDB, $newB);
+		$prev = [self::FEEDA => ['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4'], self::FEEDB => ['10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4']];
+
+		$this->load($path, $mode, [self::FEEDA, self::FEEDB], $prev, [self::FEEDA => '_v4', self::FEEDB => '_v4']);
+
+		$this->assertSame(['10.0.0.1'], $this->table(self::FEEDA));
+		$this->assertSame($newB, $this->table(self::FEEDB), 'FeedA frees its entries before FeedB takes its new ones');
+		$this->assertSame([], $this->openApply());
+	}
+
+	public function testARebalanceWhoseGrowingTableComesFirstLoadsOnTheRetry(): void
+	{
+		// Configuration order FeedB, FeedA: FeedB gains three entries before FeedA drops three.
+		$this->setTable(self::FEEDA, ['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4']);
+		$this->setTable(self::FEEDB, ['10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4']);
+		$this->setMirror(self::FEEDA, ['10.0.0.1']);
+		$newB = ['10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4', '10.1.0.5', '10.1.0.6', '10.1.0.7'];
+		$this->setMirror(self::FEEDB, $newB);
+		$prev = [self::FEEDA => ['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4'], self::FEEDB => ['10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4']];
+
+		$this->load('no rule change', 'auto', [self::FEEDB, self::FEEDA], $prev, [self::FEEDB => '_v4', self::FEEDA => '_v4']);
+
+		$this->assertSame(['10.0.0.1'], $this->table(self::FEEDA), 'FeedA holds none of FeedB\'s new entries, so it drops its old ones');
+		$this->assertSame([self::FEEDB], $this->openApply(), 'FeedB was refused');
+		pfb_ip_apply_retry(self::FEEDB);
+		$this->assertSame($newB, $this->table(self::FEEDB), 'the retry loads FeedB into the room FeedA freed');
+		$this->assertSame([], $this->openApply());
+	}
+
+	public function testTheRuleChangePathLoadsTheFamilyInConfigurationOrderNotTableOrder(): void
+	{
+		// pf lists FeedA before FeedB; configuration order is FeedB, FeedA, and FeedB frees the room FeedA needs.
+		$this->setTable(self::FEEDB, ['10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4']);
+		$this->setTable(self::FEEDA, ['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4']);
+		$this->setMirror(self::FEEDB, ['10.1.0.1']);
+		$newA = ['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4', '10.0.0.5', '10.0.0.6', '10.0.0.7'];
+		$this->setMirror(self::FEEDA, $newA);
+		$prev = [self::FEEDB => ['10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4'], self::FEEDA => ['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4']];
+
+		$this->load('rule change', 'auto', [self::FEEDA, self::FEEDB], $prev, [self::FEEDB => '_v4', self::FEEDA => '_v4']);
+
+		$this->assertSame(['10.1.0.1'], $this->table(self::FEEDB));
+		$this->assertSame($newA, $this->table(self::FEEDA));
+		$this->assertSame([], $this->openApply());
+	}
+
+	public function testWhileTheRefusedTableStaysRefusedALaterTableDoesNotGrow(): void
+	{
+		$this->growFeedA();
+		$prev = self::prevSets();
+		for ($pass = 1; $pass <= 4; $pass++) {
+			// FeedB's feed rotates each pass; the write loop publishes each alias's new set.
+			$this->setMirror(self::FEEDA, self::FEEDA_GROWN);
+			$this->setMirror(self::FEEDB, ["127.1.7.{$pass}"]);
+			$this->setMirror(self::CUSTOM, ['127.1.7.7']);
+			$this->load('no rule change', 'auto', [self::FEEDA, self::FEEDB, self::CUSTOM], $prev, self::family());
+
+			$this->assertSame(['203.0.113.94'], $this->table(self::FEEDA), "pass {$pass}: FeedA stays refused");
+			$this->assertSame(["127.1.7.{$pass}", '198.51.100.9'], $this->table(self::FEEDB), "pass {$pass}: FeedB holds its current entry and the moved one only");
+			$prev = [self::FEEDA => $this->mirror(self::FEEDA), self::FEEDB => $this->mirror(self::FEEDB), self::CUSTOM => $this->mirror(self::CUSTOM)];
+		}
+	}
+
+	/** @return array<string, array{string, bool}> */
+	public static function refusedPathProvider(): array
+	{
+		return [
+			'no rule change'           => ['no rule change', FALSE],
+			'no rule change, unlocked' => ['no rule change', TRUE],
+			'rule change'              => ['rule change', FALSE],
+		];
+	}
+
+	#[DataProvider('refusedPathProvider')]
+	public function testTheRefusedTableStaysReportedUntilItLoads(string $path, bool $unlock): void
+	{
+		$this->growFeedA();
+		$this->load($path, 'auto', [self::FEEDA, self::FEEDB, self::CUSTOM], $unlock ? [] : self::prevSets(), self::family(), NULL, $unlock);
+		$this->assertSame(self::FEEDA_GROWN, $this->mirror(self::FEEDA), 'the refused table keeps the set it wants in its alias file');
+		$this->assertContains(self::FEEDA, $this->openApply());
+
+		// The tick retries the refused table from its alias file: the grown set still does not fit.
+		pfb_ip_apply_retry(self::FEEDA);
+		$this->assertSame(['203.0.113.94'], $this->table(self::FEEDA));
+		$this->assertContains(self::FEEDA, $this->openApply(), 'the entry stays open while the table is short of its alias file');
+
+		// Room frees up: the retry loads the whole set and closes the entry.
+		$this->setTable(self::FEEDB, []);
+		$this->setTable(self::CUSTOM, []);
+		pfb_ip_apply_retry(self::FEEDA);
+		$this->assertSame(self::FEEDA_GROWN, $this->table(self::FEEDA));
+		$this->assertNotContains(self::FEEDA, $this->openApply());
+	}
+
+	public function testAnUnlockPassLoadsTheFamilyInConfigurationOrderAndKeepsTheMovedAddresses(): void
+	{
+		// An unlock pass lists the changed later list ahead of the rest and knows no previous set.
+		$this->growFeedA();
+		$this->load('no rule change', 'auto', [self::FEEDB, self::CUSTOM, self::FEEDA], [], self::family(), NULL, TRUE);
+
+		$this->assertSame(['203.0.113.94'], $this->table(self::FEEDA));
+		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'), 'FeedB reads what its table holds when no previous set is known');
+		$this->assertSame(self::CUSTOM, $this->blockedBy('198.51.100.11'));
+	}
+
+	public function testATableAnEarlierPassLeftShortKeepsTheOthersFromDroppingItsAddresses(): void
 	{
 		// The earlier pass's FeedA load was refused: its table is short of its alias file and its apply entry is open.
 		$this->setTable(self::FEEDA, ['203.0.113.94']);
@@ -294,11 +423,11 @@ SH
 		// Only FeedB changed this pass.
 		$this->load('no rule change', 'auto', [self::FEEDB], [self::FEEDB => ['198.51.100.9']], self::family());
 
-		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'), 'FeedB must not drop an address the short FeedA table does not hold');
+		$this->assertSame(['127.1.7.7', '198.51.100.9'], $this->table(self::FEEDB), 'FeedB must not drop an address the short FeedA table does not hold');
 		$this->assertSame(['127.1.7.7', '198.51.100.9'], $this->mirror(self::FEEDB));
 	}
 
-	public function testATableAnEarlierPassLeftShortGainsItsWholeSetBeforeTheOthersDropEntries(): void
+	public function testATableAnEarlierPassLeftShortIsReplacedWholeWhenItShrinks(): void
 	{
 		// The earlier pass's FeedA load was refused: its table still holds its old entry, its alias file the grown set.
 		$this->setTable(self::FEEDA, ['203.0.113.94']);
@@ -311,15 +440,16 @@ SH
 		$this->setMirror(self::FEEDB, ['127.1.7.7']);
 		$this->setMirror(self::CUSTOM, ['127.1.7.7']);
 		$prev = [
-			self::FEEDA => self::FEEDA_GROWN,
-			self::FEEDB    => ['127.1.7.7', '198.51.100.9'],
-			self::CUSTOM       => ['127.1.7.7', '198.51.100.11'],
+			self::FEEDA  => self::FEEDA_GROWN,
+			self::FEEDB  => ['127.1.7.7', '198.51.100.9'],
+			self::CUSTOM => ['127.1.7.7', '198.51.100.11'],
 		];
 		$this->load('no rule change', 'delta', [self::FEEDA, self::FEEDB, self::CUSTOM], $prev, self::family());
 
-		$this->assertContains('198.51.100.0/24', $this->table(self::FEEDA), 'the short FeedA table gains its whole set');
-		$this->assertSame(self::FEEDA, $this->blockedBy('198.51.100.9'));
+		$this->assertSame(['198.51.100.0/24', '203.0.113.0'], $this->table(self::FEEDA), 'the short FeedA table is replaced with its whole set');
+		$this->assertSame(['127.1.7.7'], $this->table(self::FEEDB), 'FeedA now holds the moved address, so FeedB drops it');
 		$this->assertSame(self::FEEDA, $this->blockedBy('198.51.100.11'));
+		$this->assertSame([], $this->openApply());
 	}
 
 	public function testOnceTheRefusedTableLoadsTheLaterTablesDropTheMovedAddresses(): void
@@ -331,9 +461,9 @@ SH
 
 		// Next pass: FeedA shrinks under the limit; the write loop compares each alias file with its new set.
 		$prev = [
-			self::FEEDA => $this->mirror(self::FEEDA),
-			self::FEEDB    => $this->mirror(self::FEEDB),
-			self::CUSTOM       => $this->mirror(self::CUSTOM),
+			self::FEEDA  => $this->mirror(self::FEEDA),
+			self::FEEDB  => $this->mirror(self::FEEDB),
+			self::CUSTOM => $this->mirror(self::CUSTOM),
 		];
 		$this->setMirror(self::FEEDA, ['198.51.100.0/24']);
 		$this->setMirror(self::FEEDB, ['127.1.7.7']);
@@ -343,8 +473,28 @@ SH
 		$this->assertSame(['198.51.100.0/24'], $this->table(self::FEEDA), 'the shrunk FeedA table loads');
 		$this->assertSame(['127.1.7.7'], $this->table(self::FEEDB), 'FeedB drops the address FeedA now holds');
 		$this->assertSame(['127.1.7.7'], $this->table(self::CUSTOM), 'Custom drops the address FeedA now holds');
-		$this->assertSame(self::FEEDA, $this->blockedBy('198.51.100.9'));
-		$this->assertSame(self::FEEDA, $this->blockedBy('198.51.100.11'));
+		$this->assertSame([], $this->openApply());
+	}
+
+	public function testARetryOfALaterTableThatAlsoFailedKeepsTheMovedAddresses(): void
+	{
+		// The pool is so full that FeedB's and Custom's loads are refused as well as FeedA's.
+		$this->growFeedA();
+		$this->setTable(self::SIX, ['2001:db8::1', '2001:db8::2', '2001:db8::3', '2001:db8::4', '2001:db8::5']);
+		$this->load('no rule change', 'auto', [self::FEEDA, self::FEEDB, self::CUSTOM], self::prevSets(), self::family());
+		$this->assertSame([self::CUSTOM, self::FEEDA, self::FEEDB], $this->openApply());
+		$this->assertSame(['127.1.7.7', '198.51.100.9'], $this->mirror(self::FEEDB), 'the failed FeedB keeps the moved address in its alias file');
+
+		// Room frees up, and the tick retries each table with an open apply entry from its alias file; FeedA's grown set
+		// still does not fit.
+		$this->setTable(self::SIX, ['2001:db8::1']);
+		foreach ([self::FEEDB, self::CUSTOM, self::FEEDA] as $alias) {
+			pfb_ip_apply_retry($alias);
+		}
+
+		$this->assertSame(['127.1.7.7', '198.51.100.9'], $this->table(self::FEEDB), 'a retry must not drop an address FeedA does not hold');
+		$this->assertSame(['127.1.7.7', '198.51.100.11'], $this->table(self::CUSTOM), 'a retry must not drop an address FeedA does not hold');
+		$this->assertSame([self::FEEDA], $this->openApply());
 	}
 
 	public function testANewDenyTableIsLoadedBeforeTheOthersDropTheAddressesItTakesOver(): void
@@ -357,35 +507,13 @@ SH
 		$this->setTable(self::CUSTOM, ['198.51.100.11']);
 		$this->setMirror(self::CUSTOM, ['198.51.100.11']);
 		$this->setMirror(self::NEWEST, ['198.51.100.9']);
-		$families = self::family() + [self::NEWEST => '_v4'];
+		$families = [self::FEEDA => '_v4', self::NEWEST => '_v4', self::FEEDB => '_v4', self::CUSTOM => '_v4'];
 
 		$this->load('rule change', 'auto', [self::NEWEST, self::FEEDB], [self::FEEDB => ['198.51.100.9']], $families);
 
 		$this->assertSame(['198.51.100.9'], $this->table(self::NEWEST), 'the new table is created with its set');
-		$this->assertSame(['127.1.7.7'], $this->table(self::FEEDB), 'the family is complete, so FeedB drops the address');
+		$this->assertSame(['127.1.7.7'], $this->table(self::FEEDB), 'the new table took the address, so FeedB drops it');
 		$this->assertSame(self::NEWEST, $this->blockedBy('198.51.100.9'));
-	}
-
-	public function testARetryOfAHeldTableDoesNotDropTheMovedAddresses(): void
-	{
-		// The pool is so full that FeedB's and Custom's adds are refused as well as FeedA's.
-		$this->growFeedA();
-		$this->setTable(self::SIX, ['2001:db8::1', '2001:db8::2', '2001:db8::3', '2001:db8::4', '2001:db8::5']);
-		$this->load('no rule change', 'auto', [self::FEEDA, self::FEEDB, self::CUSTOM], self::prevSets(), self::family());
-		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'));
-		foreach ([self::FEEDA, self::FEEDB, self::CUSTOM] as $alias) {
-			$this->assertSame(pfb_canonical_alias_set(implode("\n", $this->table($alias))), $this->mirror($alias), "{$alias}: a held table's alias file holds what the table holds");
-		}
-
-		// Room frees up, and the tick retries each table with an open apply entry from its alias file; FeedA's grown set
-		// still does not fit.
-		$this->setTable(self::SIX, ['2001:db8::1']);
-		foreach ([self::FEEDB, self::CUSTOM, self::FEEDA] as $alias) {
-			pfb_ip_apply_retry($alias);
-		}
-
-		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'), 'a retry must not drop an address FeedA does not hold');
-		$this->assertSame(self::CUSTOM, $this->blockedBy('198.51.100.11'), 'a retry must not drop an address FeedA does not hold');
 	}
 
 	public function testANewDenyTableWhoseRuleIsCreatedThisPassIsLoadedBeforeTheOthersDropEntries(): void
@@ -398,11 +526,12 @@ SH
 		$this->setTable(self::CUSTOM, ['198.51.100.11']);
 		$this->setMirror(self::CUSTOM, ['198.51.100.11']);
 		$this->setMirror(self::NEWEST, ['198.51.100.9']);
-		$families = self::family() + [self::NEWEST => '_v4'];
+		$families = [self::FEEDA => '_v4', self::NEWEST => '_v4', self::FEEDB => '_v4', self::CUSTOM => '_v4'];
 
 		$this->load('rule change', 'auto', [self::NEWEST, self::FEEDB], [self::FEEDB => ['198.51.100.9']], $families,
 		    [self::FEEDA, self::FEEDB, self::CUSTOM, self::SIX]);
 
+		$this->assertSame(['198.51.100.9'], $this->table(self::NEWEST), 'the new table is loaded before the reload, not killed');
 		$this->assertNotSame('NO TABLE', $this->blockedBy('198.51.100.9'), 'the address FeedB hands over must stay in a table');
 	}
 
@@ -418,7 +547,7 @@ SH
 		$this->assertSame(['127.1.7.7'], $this->mirror(self::FEEDB));
 	}
 
-	public function testAnotherFamilyLoadsWhileOneIsHeld(): void
+	public function testAnotherFamilyLoadsWhileOneHasARefusedTable(): void
 	{
 		$this->growFeedA();
 		$this->setTable(self::SIX, ['2001:db8::1']);
@@ -427,7 +556,21 @@ SH
 
 		$this->load('no rule change', 'auto', [self::FEEDA, self::FEEDB, self::CUSTOM, self::SIX], self::prevSets() + [self::SIX => ['2001:db8::1']], $families);
 
-		$this->assertSame(['2001:db8::2'], $this->table(self::SIX), 'the IPv6 family is complete and loads in full');
+		$this->assertSame(['2001:db8::2'], $this->table(self::SIX), 'the IPv6 family loads its own set');
 		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'));
+	}
+
+	public function testADeltaWhoseAddIsRefusedDeletesNothing(): void
+	{
+		// pf refuses FeedA's add; without it, the delete would leave FeedA holding neither its old nor its new set.
+		$this->setTable(self::SIX, ['2001:db8::1', '2001:db8::2', '2001:db8::3', '2001:db8::4', '2001:db8::5', '2001:db8::6']);
+		$this->setTable(self::FEEDA, ['203.0.113.94']);
+		$this->setMirror(self::FEEDA, ['203.0.113.1', '203.0.113.2']);
+
+		pfb_apply_alias_delta($GLOBALS['pfb']['pfctl'], self::FEEDA, "{$this->tmp}/aliases/" . self::FEEDA . '.txt',
+		    ['203.0.113.1', '203.0.113.2'], ['203.0.113.94'], 'delta', 64);
+
+		$this->assertSame(['203.0.113.94'], $this->table(self::FEEDA));
+		$this->assertSame([self::FEEDA], $this->openApply());
 	}
 }
