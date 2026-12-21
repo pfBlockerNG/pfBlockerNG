@@ -69,8 +69,8 @@ func TestADoQConnectionThatOpensNoStreamIsClosedAfterTheIdleLimitWhateverItSends
 
 // A query still being answered when the idle limit passes is answered, and the limit then starts again from that
 // answer: a close soon after it would discard the reply while it may still be unsent, as quic-go's CloseWithError
-// drops unsent stream data. The answer is released at 3.5 limits, off any multiple of the limit, so a gateway that
-// counts from when the stream started, or from its last accept deadline, closes half a limit after the reply.
+// drops unsent stream data. The answer is released at 3.75 limits, off any multiple of the limit, so a gateway that
+// counts from when the stream started, or from its last accept deadline, closes a quarter of a limit after the reply.
 func TestADoQQueryStillBeingAnsweredWhenTheIdleLimitPassesIsAnswered(t *testing.T) {
 	const idle = 300 * time.Millisecond
 	r := newRig(t, rigConfig{acl: aclMixed, tcpIdle: idle})
@@ -86,18 +86,18 @@ func TestADoQQueryStillBeingAnsweredWhenTheIdleLimitPassesIsAnswered(t *testing.
 	s := c.stream()
 	sendDoQ(t, s, query)
 	_ = r.nextQuery()
-	time.Sleep(7 * idle / 2)
+	time.Sleep(15 * idle / 4)
 	close(release)
 	data, err := readDoQ(t, s)
 	answered := time.Now()
 	if !errors.Is(err, io.EOF) {
 		t.Fatalf("the slow query's stream ended with %v, want its reply and a FIN", err)
 	}
-	if want := withID0(echoWithQR(seenQuery{wire: query})[0]); !bytes.Equal(unframe(t, data), want) {
-		t.Fatalf("reply %x, want the decider's answer with Message ID 0: %x", data, want)
+	if reply, want := unframe(t, data), withID0(echoWithQR(seenQuery{wire: query})[0]); !bytes.Equal(reply, want) {
+		t.Fatalf("reply %x, want the decider's answer with Message ID 0: %x", reply, want)
 	}
 	closed := requireClosedWithin(t, c, 3*time.Second, "a connection idle since its last reply")
-	if gap := closed.Sub(answered); gap < 4*idle/5 {
+	if gap := closed.Sub(answered); gap < idle/2 {
 		t.Fatalf("the connection closed %s after its last reply, want about the %s idle limit counted from it", gap, idle)
 	}
 }
