@@ -76,7 +76,7 @@ class ReplyLog:
         module.noAAAADB = defaultdict(str)
         if module.pfb["mod_maxminddb"] and os.path.isfile(GEOIP_DB):
             try:
-                module.maxmindReader = module.maxminddb.open_database(GEOIP_DB)
+                module.maxmindReader = module.open_country_db(GEOIP_DB)
                 module.pfb["python_maxmind"] = True
             except Exception as exc:
                 shim.log_err(f"GeoIP database {GEOIP_DB} not opened, the GeoIP column stays unk: {exc}")
