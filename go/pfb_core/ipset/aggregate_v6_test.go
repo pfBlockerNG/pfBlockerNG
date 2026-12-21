@@ -22,7 +22,7 @@ type cells struct {
 
 const cellBits = 6 // 1<<cellBits cells
 
-// windows reach every width, the IPv4-mapped addresses and both ends of the address space.
+// windows are at both ends of the address space, among the IPv4-mapped addresses and at a few widths between.
 var windows = []cells{{"2001:db8::", 128}, {"2001:db8::", 64}, {"2001:db8::", 38}, {"::ffff:1.2.3.0", 128}, {"::fffe:0:0", 101},
 	{"::", 128}, {"::", 6}, {"ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffc0", 128}, {"fc00::", 12}}
 
@@ -73,8 +73,8 @@ func least(held []bool) int {
 	return least(held[:half]) + least(held[half:])
 }
 
-// spell writes a network as a feed may: host bits set, upper case, every group written out, a host bare or as /128.
-func spell(rng *rand.Rand, p netip.Prefix, w cells) string {
+// spell writes a network as a feed may: host bits set, upper case, every group written out, a host bare or as /128, zeros before the length.
+func spell(rng *rand.Rand, p netip.Prefix) string {
 	a := p.Addr()
 	if p.Bits() < 128 && rng.IntN(2) == 0 {
 		b := a.As16()
@@ -88,7 +88,7 @@ func spell(rng *rand.Rand, p netip.Prefix, w cells) string {
 	if p.Bits() == 128 && rng.IntN(2) == 0 {
 		return s
 	}
-	return fmt.Sprintf("%s/%d", s, p.Bits())
+	return fmt.Sprintf("%s/%s%d", s, []string{"", "0", "00"}[rng.IntN(3)], p.Bits())
 }
 
 // WHEN random IPv6 rows, overlapping, repeated and in any spelling, are aggregated THEN the result holds exactly their addresses
@@ -106,7 +106,7 @@ func TestIPv6AggregationIsExactAndLeast(t *testing.T) {
 				if w.base == "::" && i == 0 {
 					continue // Core publishes no network that starts at ::, and held reads only what it publishes
 				}
-				rows = append(rows, spell(rng, w.net(i, up), w))
+				rows = append(rows, spell(rng, w.net(i, up)))
 				for c := i; c < i+1<<up; c++ {
 					want[c] = true
 				}
@@ -131,11 +131,12 @@ func TestIPv6AggregationIsExactAndLeast(t *testing.T) {
 	}
 }
 
-// WHEN a row is no IPv6 network THEN it stays as it is.
+// WHEN a row is no IPv6 network Core publishes THEN it stays as it is, and takes no other row with it.
 func TestIPv6RowsThatCannotMergeStay(t *testing.T) {
 	for _, tc := range []struct{ name, text, want string }{
 		{"no address", "2001:db8::2\nnx.invalid\n2001:db8::3\nfe80::1%em0\n2001:db8::1/129\n192.0.2.1\n", "2001:db8::2/127 nx.invalid fe80::1%em0 2001:db8::1/129 192.0.2.1"},
-		{"the whole address space", "2001:db8::2\n2001:db8::1/0\n2001:db8::3\n::/0\n", "::/0"},
+		{"the whole address space", "2001:db8::2\n2001:db8::1/0\n2001:db8::3\n::/0\n", "2001:db8::2/127 2001:db8::1/0 ::/0"},
+		{"a network that starts at ::", "2001:db8::1/1\n2001:db8::2\n2001:db8::3\n::\n::1\n", "::1 2001:db8::2/127 2001:db8::1/1 ::"},
 		{"blank rows and comments", "\n# c\n2001:db8::1\n", "2001:db8::1"},
 		{"nothing", "", ""},
 	} {

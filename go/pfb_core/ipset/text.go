@@ -52,19 +52,6 @@ func v4Rows(prefixes []netip.Prefix) []string {
 	return rows
 }
 
-// v6Rows spells prefixes as Core publishes them (apply.Member): a host without "/128".
-func v6Rows(prefixes []netip.Prefix) []string {
-	rows := make([]string, len(prefixes))
-	for i, p := range prefixes {
-		if p.IsSingleIP() {
-			rows[i] = p.Addr().String()
-		} else {
-			rows[i] = p.String()
-		}
-	}
-	return rows
-}
-
 // appendV6 writes inet_ntop(AF_INET6): lower case, the first longest run of two or more zero groups compressed, a dotted IPv4
 // tail for the IPv4-mapped and IPv4-compatible ranges.
 func appendV6(b []byte, a netip.Addr) []byte {

@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
 // index is the published lists of one generation: which feed and which entry of it hold an address. An Update makes a new one.
@@ -181,13 +182,18 @@ func (t *table) read(path, name string) error {
 	return lines.Err()
 }
 
-// parseEntry is a list's entry as a table keeps it: the network, and its length, or one more than the longest for a bare address.
+// parseEntry is a list's entry as a table keeps it: the network Core publishes for it, and its length, or one more than the longest
+// for a bare address. An entry Core does not publish is none.
 func parseEntry(s string) (addr netip.Addr, bits int, ok bool) {
-	if p, err := netip.ParsePrefix(s); err == nil {
-		return p.Masked().Addr(), p.Bits(), true
+	family := "ipv4"
+	if strings.Contains(s, ":") {
+		family = "ipv6"
 	}
-	a, err := netip.ParseAddr(s)
-	return a, a.BitLen() + 1, err == nil && a.Zone() == ""
+	p, err := apply.Network(s, family)
+	if bits = p.Bits(); !strings.Contains(s, "/") {
+		bits++
+	}
+	return p.Addr(), bits, err == nil
 }
 
 // has is whether the list name has entry.

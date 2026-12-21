@@ -28,8 +28,8 @@ func TestAnAddressIsNamedByTheListThatHoldsIt(t *testing.T) {
 	dir := t.TempDir()
 	writeLists(t, dir, map[string][]string{
 		"deny/A_v4.txt":          {"10.0.0.0/7", "203.0.113.0/24", "203.0.112.0/20", "255.255.255.255", "192.0.2.1"},
-		"deny/B_v4.txt":          {"192.0.2.1", "203.0.113.0/25", "255.255.255.255", "no address"},
-		"deny/A_v6.txt":          {"2001:db8::/32", "2001:db8::1", "::/1"},
+		"deny/B_v4.txt":          {"192.0.2.1", "203.0.113.0/25", "255.255.255.255", "no address", "1.2.3.4/1", "9.9.9.9/024"},
+		"deny/A_v6.txt":          {"2001:db8::/32", "2001:db8::1", "2000::/3", "::/1"},
 		"deny/B_v6.txt":          {"2001:db8::1", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"},
 		"deny/notes":             {"192.0.2.200"},
 		"native/A_v4.txt":        {"192.0.2.9", "100.64.0.0/10"},
@@ -55,7 +55,10 @@ func TestAnAddressIsNamedByTheListThatHoldsIt(t *testing.T) {
 		{"a network wider than its first number", firewall.Block, "pfB_X_v4", "11.1.1.1", "A_v4", "10.0.0.0/7"},
 		{"IPv6, the address", firewall.Block, "pfB_X_v6", "2001:db8::1", "B_v6", "2001:db8::1"},
 		{"IPv6, the highest address", firewall.Block, "pfB_X_v6", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "B_v6", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"},
-		{"IPv6, a network", firewall.Block, "pfB_X_v6", "2001:db8::2", "A_v6", "::/1"},
+		{"IPv6, a network", firewall.Block, "pfB_X_v6", "2001:db8::2", "A_v6", "2000::/3"},
+		{"IPv6, a network Core does not publish", firewall.Block, "pfB_X_v6", "1::1", unknown, unknown},
+		{"a network Core does not publish", firewall.Block, "pfB_X_v4", "8.8.8.8", unknown, unknown},
+		{"a length with zeros before it", firewall.Block, "pfB_X_v4", "9.9.9.200", "B_v4", "9.9.9.0/24"},
 		{"a native list serves every action", firewall.Permit, "pfB_X_v4", "192.0.2.9", "A_v4", "192.0.2.9"},
 		{"a permit rule reads no deny list", firewall.Permit, "pfB_X_v4", "192.0.2.1", unknown, unknown},
 		{"a native network, after the action's lists", firewall.Permit, "pfB_X_v4", "100.64.1.1", "A_v4", "100.64.0.0/10"},
