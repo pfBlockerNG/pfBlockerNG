@@ -408,7 +408,7 @@ SH
 		$this->assertSame([self::FEEDB], $this->openApply());
 	}
 
-	public function testATableWhoseKeptEntriesCannotBeWrittenIsReported(): void
+	public function testATableWhoseKeptEntriesCannotBeWrittenStillHoldsThem(): void
 	{
 		$this->growFeedA();
 		// The alias files can be read but no file can be written beside them.
@@ -416,8 +416,15 @@ SH
 
 		$this->load('no rule change', 'replace', [self::FEEDA, self::FEEDB, self::CUSTOM], self::prevSets(), self::family());
 
+		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'), 'FeedB gets the address back though its alias file cannot hold it');
+		$this->assertSame(self::CUSTOM, $this->blockedBy('198.51.100.11'));
 		$this->assertSame(['127.1.7.7'], $this->mirror(self::FEEDB));
-		$this->assertSame([self::CUSTOM, self::FEEDA, self::FEEDB], $this->openApply(), 'a table that could not keep its entries stays reported');
+		$this->assertSame([self::FEEDA], $this->openApply(), 'no apply entry that a retry from the alias file would close by dropping the address');
+
+		// The tick retries the refused table: still refused, and the others keep the addresses.
+		pfb_ip_apply_retry(self::FEEDA);
+		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'));
+		$this->assertSame(self::CUSTOM, $this->blockedBy('198.51.100.11'));
 	}
 
 	public function testTheRuleChangePathLoadsTheFamilyInConfigurationOrderNotTableOrder(): void
