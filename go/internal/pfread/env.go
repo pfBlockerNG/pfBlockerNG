@@ -37,6 +37,9 @@ func (e Env) Holds(set string, a netip.Addr, in string) fwsim.Holding {
 	case set == "no-route":
 		return truth(e.Lookup(a), func(r fwsim.Route) bool { return r.Kind == fwsim.RouteNone })
 	case set == "urpf-failed": // the route back to the source does not leave by the interface the packet came in on
+		if slices.Contains(e.Groups["enc"], in) { // pf_routable skips the check on IPsec's interfaces
+			return fwsim.Holding{Is: fwsim.No}
+		}
 		return truth(e.Lookup(a), func(r fwsim.Route) bool { return r.Kind == fwsim.RouteNone || r.Out != in })
 	}
 	return fwsim.Holding{Why: "set_name"}
