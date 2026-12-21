@@ -294,7 +294,7 @@ func (l *Log) attribute(e *firewall.Event, name string) row {
 	}
 	r.entry = unknown // CrowdSec's: its decisions are no list of a feed
 	if e.Rule.List != "crowdsec_v4" && e.Rule.List != "crowdsec_v6" {
-		r.feed, r.entry = l.feeds.attribute(e.Action, e.Rule.List, l.now.ETHeader, host)
+		r.feed, r.entry, r.reputation = l.feeds.attribute(e.Action, e.Rule.List, l.now.ETHeader, host)
 	}
 	country, err := l.country.of(host)
 	l.report("the GeoIP database", noDatabase(err))

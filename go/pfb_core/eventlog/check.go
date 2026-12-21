@@ -18,11 +18,16 @@ type Logged struct {
 
 // Current is what holds that address now: Listed, the same entry of the same feed; else the feed that does, its entry and the alias
 // the last Update published the feed's list in (index.aliasOf), all "" when none does.
+// Reputation is the /24 that Reputation blocks and that holds the address, also when Listed: Feed is then the one that lists the address
+// itself, or reputationFeed; of a Listed one Feed, Entry and Alias are "". It is "" when there is none. Custom, only
+// beside a /24, is whether the Custom List of the group holds the address too, as it is published: no Suppression or unlock opens that one.
 type Current struct {
-	Listed bool   `json:"listed"`
-	Feed   string `json:"feed"`
-	Entry  string `json:"entry"`
-	Alias  string `json:"alias"`
+	Listed     bool   `json:"listed"`
+	Feed       string `json:"feed"`
+	Entry      string `json:"entry"`
+	Alias      string `json:"alias"`
+	Reputation string `json:"reputation"`
+	Custom     bool   `json:"custom"`
 }
 
 // Check compares a row with the lists as they are published now, in the order attribute looks: of what it just named, Listed is true.
@@ -39,6 +44,24 @@ func (l *Log) Check(row Logged) Current {
 		if ofContinent(row.List) { // also an older group of that name, for which find goes on to the countries
 			tables = append(tables, x.country())
 		}
+	}
+	if now, own := x.reputationOf(row.Action, row.List, row.Address); now.Reputation != "" { // that /24 in a feed's list is not the feed's
+		g := x.groups[now.Alias]
+		custom := strings.TrimSuffix(strings.TrimPrefix(now.Alias, "pfB_"), "_v4") + "_custom_v4"
+		now.Custom = slices.ContainsFunc(g.lists, func(l uint32) bool {
+			held, _ := g.table.find(row.Address, []uint32{l})
+			return held == custom
+		})
+		if et && now.Feed != reputationFeed {
+			own = x.et
+			if category, held := x.et.find(row.Address, nil); category != "" {
+				now.Feed, now.Entry = category, held
+			}
+		}
+		if row.Feed == now.Feed && row.Entry == now.Entry || own.has(feed, row.Entry) {
+			return Current{Listed: true, Reputation: now.Reputation, Custom: now.Custom}
+		}
+		return now
 	}
 	if slices.ContainsFunc(tables, func(t *table) bool { return t.has(feed, row.Entry) }) {
 		return Current{Listed: true}

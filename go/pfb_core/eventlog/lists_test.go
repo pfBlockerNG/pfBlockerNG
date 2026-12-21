@@ -71,7 +71,7 @@ func TestAnAddressIsNamedByTheListThatHoldsIt(t *testing.T) {
 		{"another list never names the country", firewall.Block, "pfB_X_v4", "198.51.100.8", "pfB_Europe_v4", "198.51.0.0/16"},
 		{"a rule on a list without a family", firewall.Block, "x", "192.0.2.1", "B_v4", "192.0.2.1"},
 	} {
-		if feed, entry := x.attribute(c.action, c.list, "", netip.MustParseAddr(c.addr)); feed != c.feed || entry != c.entry {
+		if feed, entry, _ := x.attribute(c.action, c.list, "", netip.MustParseAddr(c.addr)); feed != c.feed || entry != c.entry {
 			t.Errorf("%s: %s %s is (%s, %s), want (%s, %s)", c.what, c.action, c.addr, feed, entry, c.feed, c.entry)
 		}
 		// What was just named is listed (#4725): a row Alerts shows before any list changed has not moved
@@ -181,7 +181,7 @@ func TestTheListsOfTheRulesGroupAreLookedInFirst(t *testing.T) {
 		{"an ET IQRisk group's address without a category", firewall.Block, "pfB_E_v4", "192.0.2.21", "ET_v4", "192.0.2.21"},
 	} {
 		addr := netip.MustParseAddr(c.addr)
-		if feed, entry := x.attribute(c.action, c.list, "ET_v4", addr); feed != c.feed || entry != c.entry {
+		if feed, entry, _ := x.attribute(c.action, c.list, "ET_v4", addr); feed != c.feed || entry != c.entry {
 			t.Errorf("%s: %s %s is (%s, %s), want (%s, %s)", c.what, c.action, c.addr, feed, entry, c.feed, c.entry)
 		}
 		if c.feed == unknown {
@@ -212,7 +212,7 @@ func TestWithoutTheGroupsListsAllListsAreLookedIn(t *testing.T) {
 			}
 			logged := 0
 			l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: func(string, ...any) { logged++ }}}
-			if feed, _ := l.index().attribute(firewall.Block, "pfB_A_v4", "", netip.MustParseAddr("192.0.2.1")); feed != "B1_v4" {
+			if feed, _, _ := l.index().attribute(firewall.Block, "pfB_A_v4", "", netip.MustParseAddr("192.0.2.1")); feed != "B1_v4" {
 				t.Errorf("expected B1_v4, actual %s", feed)
 			}
 			if want := len(text) > 0; logged > 1 || (logged == 1) != want {

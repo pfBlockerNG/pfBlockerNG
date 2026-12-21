@@ -27,6 +27,8 @@ type index struct {
 	country   func() *table              // the countries' lists, read at their first use: only a continent's rule needs them
 	groups    map[string]group           // by alias, as the rules have it: the feeds' lists it was made from
 	published []published                // the lists of the aliases, by alias
+	// the /24s that Reputation blocks, each with the aliases it does so for: none while it is off
+	reputation map[netip.Prefix][]repAlias
 }
 
 // published is one list the last Update published an alias from.
@@ -92,6 +94,9 @@ func loadIndex(dbDir, ccDir string, logf func(string, ...any)) *index {
 	}
 	if err := x.readGroups(filepath.Join(dbDir, groupsFile)); err != nil && !errors.Is(err, fs.ErrNotExist) { // an earlier Core wrote none
 		logf("the groups of the firewall events' lists cannot be read: %v", err)
+	}
+	if err := x.readReputation(filepath.Join(dbDir, reputationFile)); err != nil && !errors.Is(err, fs.ErrNotExist) { // there is none while Reputation is off
+		logf("the entries that Reputation replaced cannot be read: %v", err)
 	}
 	return x
 }
@@ -160,6 +165,12 @@ func loadTable(skip func(string) bool, dirs ...string) (*table, error) {
 			}
 		}
 	}
+	t.sort()
+	return t, errors.Join(errs...)
+}
+
+// sort makes t, whose lists are all read, ready for the lookups.
+func (t *table) sort() {
 	for bits := range t.v4 {
 		slices.Sort(t.v4[bits])
 		t.v4[bits] = slices.Clip(t.v4[bits])
@@ -168,7 +179,6 @@ func loadTable(skip func(string) bool, dirs ...string) (*table, error) {
 		slices.SortFunc(t.v6[bits], compare6)
 		t.v6[bits] = slices.Clip(t.v6[bits])
 	}
-	return t, errors.Join(errs...)
 }
 
 // read adds one list's entries; a line that is no address or network is none.
@@ -182,17 +192,20 @@ func (t *table) read(path, name string) error {
 	t.names = append(t.names, name)
 	lines := bufio.NewScanner(f)
 	for lines.Scan() {
-		addr, bits, ok := parseEntry(strings.TrimSpace(lines.Text()))
-		if !ok {
-			continue
-		}
-		if addr.Is4() {
-			t.v4[bits] = append(t.v4[bits], key4(addr)|uint64(list))
-		} else {
-			t.v6[bits] = append(t.v6[bits], entry6{addr.As16(), list})
-		}
+		t.add(strings.TrimSpace(lines.Text()), list)
 	}
 	return lines.Err()
+}
+
+func (t *table) add(entry string, list uint32) {
+	addr, bits, ok := parseEntry(entry)
+	switch {
+	case !ok:
+	case addr.Is4():
+		t.v4[bits] = append(t.v4[bits], key4(addr)|uint64(list))
+	default:
+		t.v6[bits] = append(t.v6[bits], entry6{addr.As16(), list})
+	}
 }
 
 // parseEntry is a list's entry as a table keeps it: the network Core publishes for it, and its length, or one more than the longest
@@ -313,19 +326,20 @@ func ofContinent(list string) bool {
 	return slices.Contains(continents, strings.TrimSuffix(strings.TrimSuffix(list, "_v4"), "_v6"))
 }
 
-// attribute is the feed, and the entry of it, that made a rule of list act on addr, or Unknown for both. A feed whose name holds
-// etHeader names the ET IQRisk category of the address, when it has one.
-func (x *index) attribute(action firewall.Action, list, etHeader string, addr netip.Addr) (feed, entry string) {
-	feed, entry, _ = x.find(action, list, addr)
-	if feed == "" {
-		return unknown, unknown
+// attribute is the feed, and the entry of it, that made a rule of list act on addr, or Unknown for both, and the /24 that Reputation
+// blocked (reputationOf). A feed whose name holds etHeader names the ET IQRisk category of the address, when it has one.
+func (x *index) attribute(action firewall.Action, list, etHeader string, addr netip.Addr) (feed, entry, reputation string) {
+	if now, _ := x.reputationOf(action, list, addr); now.Reputation != "" {
+		feed, entry, reputation = now.Feed, now.Entry, now.Reputation
+	} else if feed, entry, _ = x.find(action, list, addr); feed == "" {
+		return unknown, unknown, ""
 	}
-	if etHeader != "" && strings.Contains(feed, etHeader) {
+	if etHeader != "" && feed != reputationFeed && strings.Contains(feed, etHeader) {
 		if category, held := x.et.find(addr, nil); category != "" {
-			return etHeader + ":" + category, held
+			return etHeader + ":" + category, held, reputation
 		}
 	}
-	return feed, entry
+	return feed, entry, reputation
 }
 
 // find is the feed's list that holds addr for a rule of list, its entry and the table it is in, all zero when none does. The lists of the

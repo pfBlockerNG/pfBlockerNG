@@ -28,8 +28,11 @@ def test_alert_fixture_ip_rows_match_current_csv_schema() -> None:
 
     direct_counts = {len(row) for row in direct_rows}
     unified_counts = {len(row) for row in unified_rows}
-    assert direct_counts == {23}, f"raw direct IP field counts: expected {{23}}, got {direct_counts}"
-    assert unified_counts == {24}, f"raw Unified IP field counts: expected {{24}}, got {unified_counts}"
+    # One column more in a row of Reputation (issue #5134).
+    assert direct_counts == {23, 24}, f"raw direct IP field counts: expected {{23, 24}}, got {direct_counts}"
+    assert unified_counts == {24, 25}, f"raw Unified IP field counts: expected {{24, 25}}, got {unified_counts}"
+    more = [row[-2] for row in direct_rows if len(row) == 24] + [row[-2] for row in unified_rows if len(row) == 25]
+    assert set(more) == {alerts.S12_NETWORK}, f"the column more is the /24 of Reputation, got {more}"
 
 
 class _LocalVM:

@@ -241,7 +241,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `ClearLog` | `requestId`, `type`, `folder`, `name` | `{"cleared": true}`: the file emptied (a log Core keeps open) or removed; `invalid_argument` for a type that is never cleared |
 | `SearchASN` | `term` | `{"asns": [...]}`: the first 20 lines of the ASN table (`--asn-table`) that hold `term`, ignoring case; `[]` without a table. Read-only (issue #4453) |
 | `GetGeoISOs` | none | `{"isos"}`: the GeoIP country folder's ISO list (`.geoip_isos`), as one comma-separated string; `""` before a conversion published one. Read-only (issue #4453) |
-| `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry", "alias"}]}`, in the order asked: `listed` when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does, the feeds of the group of `list` first, as [the event log](#the-event-log) looks for it. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. `alias` is the alias the last Update of scope `ip` or `both` (for DNSBLIP's list, also `dnsbl`) published that list in: its group's; for a country's, the continent that holds the entry; for a category, that of a feed the row names. Of two, it is `list` itself. It is `""` for a listed row, for no feed, and for a list published in no alias. It follows the published lists, so until the host has applied them the firewall may still hold the address in another table. Read-only; `unavailable` in a Core without the event log (issue #4725) |
+| `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry", "alias", "reputation", "custom"}]}`, in the order asked: `listed`, with `feed`, `entry` and `alias` empty, when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does, the feeds of the group of `list` first, as [the event log](#the-event-log) looks for it. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. `alias` is the alias the last Update of scope `ip` or `both` (for DNSBLIP's list, also `dnsbl`) published that list in: its group's; for a country's, the continent that holds the entry; for a category, that of a feed the row names. Of two, it is `list` itself. It is `""` for a listed row, for no feed, and for a list published in no alias. `reputation` is the /24 that Reputation blocks as a whole and that holds the address now, also of a listed row, else `""` (issue #5134). Then `entry` of a row that is not listed is the feed's own entry, as the last Update read it, or `feed` is the fixed word `Reputation` and `entry` the /24 when no feed of the group has the address itself. `custom`, `false` without a /24, is whether the group's Custom List, as published, holds the address: no Suppression or unlock opens that list. It follows the published lists, so until the host has applied them the firewall may still hold the address in another table. Read-only; `unavailable` in a Core without the event log (issue #4725) |
 | `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database as one text (`ASN:  AS64500 \| domain:  example.com \| name:  Example Inc. \|`); `""` for what they do not hold, and for a database that is not there. Read-only; only in a Core with `--db-dir` (issue #4724) |
 | `ListListScripts` | none | `{"scripts": [{"name", "builtin"}]}`: the list scripts Core keeps, the built-ins in its share (`builtin` true) first, then the admin's, each sorted by name; an admin script a built-in shadows is not listed. Read-only (issue #4454) |
 | `ReadListScript` | `name` | `{"name", "builtin", "content"}`: the script a feed's bare `name` finds; `not_found` for none. Read-only |
@@ -1530,6 +1530,7 @@ when `update.finishedAt` appears or `update.startedAt` moves, and needs no other
 | `publication_failed` | download | the download of an Extra could not be put in place |
 | `regex_cap_exceeded` | parse, apply | the feed's regex rules are more, or compile to more instructions, than one feed may have: the new list is refused, or served without them |
 | `regex_feed_heavy` | parse | a warning: the feed is served, and its many regex rules slow DNS lookups |
+| `reputation_not_recorded` | apply | what Reputation blocks could not be kept for the logs, which name a feed for it until an Update can; the lists are published all the same |
 | `rows_left_out` | parse | rows of the list cannot be stored and were left out |
 | `rsync_failed` | download | rsync failed |
 | `rsync_too_large` | download | what rsync brought is over the size limit |
@@ -1894,6 +1895,13 @@ docs/misc/alerts-reports-pipeline.md): `tests/core/fixtures/firewall_events_corp
   `{"pfB_A_v4": ["deny/A1_v4", "deny/A_custom_v4"]}`. Each Update of scope `ip` or `both` writes it with the lists and the digest covers it, so a
   feed that moved to another group counts from the next Update on. A combined list has no entry there, so all lists are looked in for it,
   and so they are for a continent, whose networks are still named by the country.
+- **Reputation** (issue #5134): for a list that holds the address through a /24 that Reputation put there (Max, dMax or pMax), the row names the
+  /24 in one more column, before the last one (`+` or `-`). The feed and entry are then those of the group that hold the address
+  themselves, as the last Update read them; when none does, the feed is the fixed word `Reputation` and the entry the /24. All other
+  rows keep their 23 columns (24 in `unified.log`). A /24 that a provider lists, that CIDR Aggregation merged, or, with De-Duplication or CIDR Aggregation on, that a feed holds nearly all of is no
+  /24 of Reputation. `ip_lists.reputation` beside the lists holds the /24s of each alias and the feeds' own entries inside them, as JSON:
+  `{"pfB_A_v4": {"key": "…", "networks": ["192.0.2.0/24"], "entries": {"A1_v4": ["192.0.2.9"]}}}`. An Update of scope `ip` or `both` writes it,
+  one of scope `dnsbl` changes the entry of DNSBLIP alone, and an IP Update with Reputation off removes the file. An alias without such a /24 has only its `key`, which every alias has: it names the lists that the entry was made from. In a combined list, the alias of the feed's own group decides. The security event has the /24 as `reputation=`.
 - **The country and the AS** come from the databases in `--geoip-dir`, which stay open and are opened again when their file changes. The answers
   for at most 4096 recent addresses are kept for each database, until it changes; the AS's also until events are taken while its lookup is off.
 - **Changes** of the lists' digest, the databases and the settings above are looked for once for the events that wait together when the writer
@@ -1950,10 +1958,11 @@ A `firewall` entry, with the column of the block, permit and match logs (from 0)
 | Field | Column | Value |
 |---|---|---|
 | `PFB_ACTION` | 4 | `block`, `permit` (the rows say `pass`) or `match` |
-| `PFB_REPEAT` | 22 | `1` when it repeats the event before it (same rule, action, addresses and destination port; without ports, `PFB_DETAIL_2` stands in for the port), else `0` |
+| `PFB_REPEAT` | the last, 22 or 23 | `1` when it repeats the event before it (same rule, action, addresses and destination port; without ports, `PFB_DETAIL_2` stands in for the port), else `0` |
 | `PFB_RULE` | 1 | the rule's lasting number or name |
 | `PFB_LIST` | 14 | the address list the rule matches |
-| `PFB_FEED`, `PFB_ENTRY` | 16, 15 | the feed and its entry that hold the address |
+| `PFB_FEED`, `PFB_ENTRY` | 16, 15 | the feed and its entry that hold the address; `Reputation` and the /24 when only Reputation blocks it |
+| `PFB_REPUTATION` | 22 of 24 | the /24 that Reputation blocks as a whole, when it is why the list holds the address |
 | `PFB_DIRECTION` | 12 | `in` when the list holds the source, `out` when it holds the destination |
 | `PFB_INTERFACE`, `PFB_DEVICE` | 3, 2 | the interface's name for the user, and the device's |
 | `PFB_IP_VERSION` | 5 | `4` or `6` |

@@ -51,7 +51,7 @@ var failureCodes = []string{
 	"invalid_filename", "ip_parse_failed", "ip_unlocks_unreadable", "list_name_taken", "list_script_refused", "local_feed_failed",
 	"local_too_large", "member_refused", "mime_not_allowed", "no_database", "no_usable_entry", "normalized_feed_unavailable", "not_a_maxmind_db",
 	"nul_bytes", "nul_in_every_line", "parsed_publish_failed", "policy_group_missing", "policy_top1m_missing", "probe_failed", "probe_record_remove_failed", "probe_source_write_failed",
-	"probe_unavailable", "proxy_unusable", "publication_failed", "regex_cap_exceeded", "regex_feed_heavy", "rows_left_out", "rsync_failed",
+	"probe_unavailable", "proxy_unusable", "publication_failed", "regex_cap_exceeded", "regex_feed_heavy", "reputation_not_recorded", "rows_left_out", "rsync_failed",
 	"rsync_too_large", "rsync_unavailable", "run_folder_failed", "run_folder_unrecoverable", "safesearch_row_refused", "script_directory_invalid",
 	"script_failed", "semantic_invalid", "set_id_taken", "set_not_applied", "set_not_read", "set_unpublishable", "staging_space_low",
 	"top1m_whitelist_failed", "unsafe_member_name", "validators_retire_failed", "verdict_invalid", "whois_failed", "whois_partial",
