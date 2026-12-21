@@ -30,6 +30,7 @@ final class AliasDedupFamilyLoadTest extends TestCase
 	private const FEEDB  = 'pfB_FeedB_v4';
 	private const CUSTOM = 'pfB_Custom_v4';
 	private const SIX    = 'pfB_Six_v6';
+	private const NEWEST = 'pfB_Newest_v4';
 	private const LIMIT  = 8;
 
 	private const FEEDA_GROWN = ['198.51.100.0/24', '203.0.113.0', '203.0.113.10', '203.0.113.2', '203.0.113.4', '203.0.113.6', '203.0.113.8'];
@@ -189,7 +190,7 @@ SH
 
 	private function blockedBy(string $address): string
 	{
-		foreach ([self::FEEDA, self::FEEDB, self::CUSTOM] as $alias) {
+		foreach ([self::FEEDA, self::FEEDB, self::CUSTOM, self::NEWEST] as $alias) {
 			foreach ($this->table($alias) as $entry) {
 				if ($entry === $address || pfb_ip_in_cidr($address, $entry)) {
 					return $alias;
@@ -209,7 +210,7 @@ SH
 	private function load(string $path, string $mode, array $changed, array $prevSets, array $families): void
 	{
 		$GLOBALS['config']['installedpackages']['pfblockerng']['config'][0]['pfb_alias_delta_mode'] = $mode;
-		$all = [self::FEEDA, self::FEEDB, self::CUSTOM, self::SIX];
+		$all = [self::FEEDA, self::FEEDB, self::CUSTOM, self::SIX, self::NEWEST];
 
 		if ($path === 'no rule change') {
 			$run = static function (array $pfb_alias_lists, array $pfb_alias_prev_sets, array $pfb_dedup_families): void {
@@ -342,6 +343,25 @@ SH
 		$this->assertSame(['127.1.7.7'], $this->table(self::CUSTOM), 'Custom drops the address FeedA now holds');
 		$this->assertSame(self::FEEDA, $this->blockedBy('198.51.100.9'));
 		$this->assertSame(self::FEEDA, $this->blockedBy('198.51.100.11'));
+	}
+
+	public function testANewDenyTableIsLoadedBeforeTheOthersDropTheAddressesItTakesOver(): void
+	{
+		// A Deny list added ahead of FeedB now owns FeedB's address; its table does not exist until it is loaded.
+		$this->setTable(self::FEEDA, ['203.0.113.94']);
+		$this->setMirror(self::FEEDA, ['203.0.113.94']);
+		$this->setTable(self::FEEDB, ['198.51.100.9']);
+		$this->setMirror(self::FEEDB, ['127.1.7.7']);
+		$this->setTable(self::CUSTOM, ['198.51.100.11']);
+		$this->setMirror(self::CUSTOM, ['198.51.100.11']);
+		$this->setMirror(self::NEWEST, ['198.51.100.9']);
+		$families = self::family() + [self::NEWEST => '_v4'];
+
+		$this->load('rule change', 'auto', [self::NEWEST, self::FEEDB], [self::FEEDB => ['198.51.100.9']], $families);
+
+		$this->assertSame(['198.51.100.9'], $this->table(self::NEWEST), 'the new table is created with its set');
+		$this->assertSame(['127.1.7.7'], $this->table(self::FEEDB), 'the family is complete, so FeedB drops the address');
+		$this->assertSame(self::NEWEST, $this->blockedBy('198.51.100.9'));
 	}
 
 	public function testWithDeDuplicationOffEachTableLoadsAlone(): void
