@@ -19,40 +19,6 @@ import (
 
 const burstGap = 10 * time.Second
 
-func TestAnAddressBurstInsideTheFloorIsLoggedOnceTheFloorHasPassed(t *testing.T) {
-	logs := &capturedLog{}
-	g := newGateway(nil, nil, nil, time.Second, logs.logf)
-	clock := newStepClock()
-	g.now = clock.read
-	a := netip.MustParseAddr("192.0.2.7")
-	lines := func() int { return strings.Count(logs.joined(), "client address limit") }
-	refuse := func(what string) {
-		t.Helper()
-		if g.udpAddrs.take(a, 1, "UDP queries", g.logf) {
-			t.Fatalf("%s: a second slot over a share of 1 was granted", what)
-		}
-	}
-	if !g.udpAddrs.take(a, 1, "UDP queries", g.logf) {
-		t.Fatal("burst A: the address's first slot was refused")
-	}
-	refuse("burst A")
-	g.udpAddrs.release(a)
-	clock.advance(burstGap)
-	if !g.udpAddrs.take(a, 1, "UDP queries", g.logf) {
-		t.Fatal("burst B: the address's first slot was refused")
-	}
-	refuse("burst B")
-	if n := lines(); n != 1 {
-		t.Fatalf("burst B 10 s after A's line brought the lines to %d, want 1: the floor holds it back", n)
-	}
-	clock.advance(limitLogInterval - burstGap)
-	refuse("burst B, later")
-	if n := lines(); n != 2 {
-		t.Fatalf("burst B still refusing once the floor has passed brought the lines to %d, want 2", n)
-	}
-	g.udpAddrs.release(a)
-}
-
 func TestAConnectionBurstInsideTheFloorIsLoggedOnceTheFloorHasPassed(t *testing.T) {
 	logs := &capturedLog{}
 	g := newGateway(nil, nil, nil, time.Second, logs.logf)
@@ -97,7 +63,7 @@ func TestAConnectionBurstInsideTheFloorIsLoggedOnceTheFloorHasPassed(t *testing.
 
 func TestATCPBurstInsideTheFloorIsLoggedOnceTheFloorHasPassed(t *testing.T) {
 	clock := newStepClock()
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap, beforeServe: func(g *gateway) { g.now = clock.read }})
+	r := newRig(t, rigConfig{acl: aclMixed, beforeServe: func(g *gateway) { g.now = clock.read }})
 	r.autoAnswer(echoAnswer)
 	lines := func() int { return strings.Count(r.logs.joined(), "TCP client limit") }
 	fill := func() []net.Conn {
@@ -134,7 +100,7 @@ func TestADoHAndDoQQueryBurstInsideTheFloorIsLoggedOnceTheFloorHasPassed(t *test
 	clock := newStepClock()
 	ended, end := context.WithCancel(context.Background()) // a query over the full budget waits: one whose context has ended is refused at once
 	end()
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap, beforeServe: func(g *gateway) { g.now = clock.read }})
+	r := newRig(t, rigConfig{acl: aclMixed, beforeServe: func(g *gateway) { g.now = clock.read }})
 	gates := map[byte]chan struct{}{'a': make(chan struct{}), 'b': make(chan struct{})} // first letter of a burst's names
 	r.autoAnswer(func(q decidedQuery) []byte {
 		if gate, ok := gates[q.wire[13]]; ok { // wire[12] is the first label's length

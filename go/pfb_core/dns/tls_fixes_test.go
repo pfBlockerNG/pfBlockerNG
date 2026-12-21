@@ -211,7 +211,7 @@ func TestSharedInflightCapLogsEachFloodOnce(t *testing.T) {
 	clock := newStepClock()
 	ended, end := context.WithCancel(context.Background()) // a query over the full budget waits: one whose context has ended is refused at once
 	end()
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap, beforeServe: func(g *gateway) { g.now = clock.read }})
+	r := newRig(t, rigConfig{acl: aclMixed, beforeServe: func(g *gateway) { g.now = clock.read }})
 	gates := map[byte]chan struct{}{'a': make(chan struct{}), 'b': make(chan struct{}), 'c': make(chan struct{})} // first letter of a flood's names
 	r.autoAnswer(func(q decidedQuery) []byte {
 		if gate, ok := gates[q.wire[13]]; ok { // wire[12] is the first label's length

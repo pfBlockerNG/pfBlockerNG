@@ -10,7 +10,7 @@ import (
 // dropped query once the floor has passed.
 func TestAUDPBurstInsideTheFloorIsLoggedOnceTheFloorHasPassed(t *testing.T) {
 	clock := newStepClock()
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap, beforeServe: func(g *gateway) { g.now = clock.read }})
+	r := newRig(t, rigConfig{acl: aclMixed, beforeServe: func(g *gateway) { g.now = clock.read }})
 	var gate atomic.Pointer[chan struct{}] // what the decider's queries wait for: one channel per burst
 	r.autoAnswer(func(q decidedQuery) []byte {
 		<-*gate.Load()

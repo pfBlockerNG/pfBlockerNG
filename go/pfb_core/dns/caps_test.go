@@ -21,9 +21,10 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// G17: 128 TCP connections at once; the 129th is closed at accept and the others are untouched.
+// G17: 128 TCP connections at once, all from one address (which has no share of its own); the 129th is closed at accept
+// and the others are untouched.
 func TestTCPConnectionsOverTheCapAreClosedAtAccept(t *testing.T) {
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap})
+	r := newRig(t, rigConfig{acl: aclMixed})
 	r.autoAnswer(echoAnswer)
 	conns := make([]net.Conn, maxTCPConns)
 	for i := range conns {
@@ -62,9 +63,10 @@ func TestTCPConnectionsOverTheCapAreClosedAtAccept(t *testing.T) {
 	}
 }
 
-// G17: 512 UDP queries in flight; more are dropped without a trace, one log line per flood.
+// G17: 512 UDP queries in flight, all from one address (which has no share of its own); more are dropped without a
+// trace, one log line per flood.
 func TestUDPQueriesOverTheInflightCapAreDropped(t *testing.T) {
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap})
+	r := newRig(t, rigConfig{acl: aclMixed})
 	releaseFirst, releaseRest := make(chan struct{}), make(chan struct{})
 	r.autoAnswer(func(q decidedQuery) []byte {
 		if binary.BigEndian.Uint16(q.wire) == 1 {
@@ -120,7 +122,7 @@ func TestUDPQueriesOverTheInflightCapAreDropped(t *testing.T) {
 // drained is not logged again (clients could re-arm the line round after round); one after the interval is.
 func TestUDPOverloadIsLoggedAgainForTheNextFlood(t *testing.T) {
 	clock := newStepClock()
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap, beforeServe: func(g *gateway) { g.now = clock.read }})
+	r := newRig(t, rigConfig{acl: aclMixed, beforeServe: func(g *gateway) { g.now = clock.read }})
 	var gate atomic.Pointer[chan struct{}] // what the decider's queries wait for: one channel per flood
 	r.autoAnswer(func(q decidedQuery) []byte {
 		<-*gate.Load()

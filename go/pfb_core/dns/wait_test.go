@@ -80,7 +80,7 @@ func TestADoHOrDoQQueryOverTheSharedBudgetWaitsForASlot(t *testing.T) {
 // TestAQueryThatWaitedPastItsLimitGetsItsTransportsOverloadAnswer exercises on the transports); once the context ends
 // the query is refused, and the decider never sees it.
 func TestADoHOrDoQQueryWhoseContextEndsWhileItWaitsIsRefused(t *testing.T) {
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap})
+	r := newRig(t, rigConfig{acl: aclMixed})
 	hold := make(chan struct{})
 	release := sync.OnceFunc(func() { close(hold) })
 	var held, asking sync.WaitGroup
@@ -121,7 +121,7 @@ func TestADoHOrDoQQueryWhoseContextEndsWhileItWaitsIsRefused(t *testing.T) {
 // on each transport waits and is answered (200, and the echo on the stream) once held queries finish.
 func TestDoHAndDoQQueriesOverTheBudgetAreAnsweredOnceASlotFrees(t *testing.T) {
 	const conns, perConn = 8, 32
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap})
+	r := newRig(t, rigConfig{acl: aclMixed})
 	m := newTLSMaterial(t)
 	dohAddr, doqAddr := r.serveDoH(m), r.serveDoQ(m)
 	tokens, failed := make(chan struct{}, maxMuxInflight), make(chan struct{})
@@ -229,7 +229,7 @@ func TestDoHAndDoQQueriesOverTheBudgetAreAnsweredOnceASlotFrees(t *testing.T) {
 // slow ones are still held.
 func TestTCPAndDoTQueriesShareABudgetOf512AndWaitForASlot(t *testing.T) {
 	const conns, perConn, budget = 16, 32, 512
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap})
+	r := newRig(t, rigConfig{acl: aclMixed})
 	tokens, slow := make(chan struct{}, budget), make(chan struct{})
 	t.Cleanup(sync.OnceFunc(func() { close(slow) }))
 	var now, peak atomic.Int64
@@ -341,7 +341,7 @@ func TestADoHConnectionTakesAtMost32Streams(t *testing.T) {
 // The overload answer of each transport, for a query that waited its whole time limit for a slot: SERVFAIL with the
 // query's ID on TCP and DoT, SERVFAIL with ID 0 on DoQ, 503 with Retry-After: 1 on DoH. The decider never sees one.
 func TestAQueryThatWaitedPastItsLimitGetsItsTransportsOverloadAnswer(t *testing.T) {
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap, timeout: 100 * time.Millisecond, grace: 50 * time.Millisecond})
+	r := newRig(t, rigConfig{acl: aclMixed, timeout: 100 * time.Millisecond, grace: 50 * time.Millisecond})
 	r.autoAnswer(echoAnswer)
 	m := newTLSMaterial(t)
 	dotAddr, dohAddr, doqAddr := r.serveDoT(m), r.serveDoH(m), r.serveDoQ(m)

@@ -2,7 +2,6 @@ package dns
 
 import (
 	"net"
-	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -31,46 +30,6 @@ func (c *stepClock) advance(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.now = c.now.Add(d)
-}
-
-// Scenario: one address fills its share of a budget, has one more refused, and lets everything go, 50 times.
-// Given the gateway's clock standing still, then one line in all; once an hour has passed, the next round logs again.
-func TestAnAddressThatDrainsCannotReArmItsLimitLineWithinTheInterval(t *testing.T) {
-	logs := &capturedLog{}
-	g := newGateway(nil, nil, nil, time.Second, logs.logf)
-	clock := newStepClock()
-	g.now = clock.read
-	a := netip.MustParseAddr("192.0.2.7")
-	for _, limit := range []struct {
-		what string
-		l    *addrLimit
-	}{
-		{"UDP queries", &g.udpAddrs}, {"TCP and DoT connections", &g.tcpAddrs},
-		{"DoH connections", &g.dohAddrs}, {"DoQ connections", &g.doqAddrs},
-	} {
-		round := func() {
-			t.Helper()
-			if !limit.l.take(a, 1, limit.what, g.logf) {
-				t.Fatalf("%s: the address's first slot was refused", limit.what)
-			}
-			if limit.l.take(a, 1, limit.what, g.logf) {
-				t.Fatalf("%s: a second slot over a share of 1 was granted", limit.what)
-			}
-			limit.l.release(a)
-		}
-		lines := func() int { return strings.Count(logs.joined(), "client address limit of 1 "+limit.what) }
-		for range 50 {
-			round()
-		}
-		if n := lines(); n != 1 {
-			t.Fatalf("%s: 50 fill-and-drain rounds on a still clock logged %d lines, want 1: %s", limit.what, n, logs.joined())
-		}
-		clock.advance(time.Hour)
-		round()
-		if n := lines(); n != 2 {
-			t.Fatalf("%s: a round an hour later brought the lines to %d, want 2: the line is floored, not muted", limit.what, n)
-		}
-	}
 }
 
 // Scenario: the clients of DoH (then DoQ) fill the transport's connection limit, have one more refused, and close
@@ -118,7 +77,7 @@ func TestClientsThatDrainCannotReArmAConnectionLimitLineWithinTheInterval(t *tes
 // on a still clock, then once more an hour later. Then: one line for the first two bursts, a second for the third.
 func TestTCPClientsThatDrainCannotReArmTheLimitLineWithinTheInterval(t *testing.T) {
 	clock := newStepClock()
-	r := newRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap, beforeServe: func(g *gateway) { g.now = clock.read }})
+	r := newRig(t, rigConfig{acl: aclMixed, beforeServe: func(g *gateway) { g.now = clock.read }})
 	r.autoAnswer(echoAnswer)
 	lines := func() int { return strings.Count(r.logs.joined(), "TCP client limit") }
 	burst := func(n int, want int) {

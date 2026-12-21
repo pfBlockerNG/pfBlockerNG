@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// DoH and DoQ have 128 connections each: the 129th DoH connection is refused while no DoQ one is open, and a full DoH
-// budget does not shut DoQ out, up to its own 128.
+// DoH and DoQ have 128 connections each, all of which one address may hold: the 129th DoH connection is refused while
+// no DoQ one is open, and a full DoH budget does not shut DoQ out, up to its own 128.
 func TestDoHAndDoQHave128ConnectionsEach(t *testing.T) {
-	r, m, doqAddr := newDoQRig(t, rigConfig{acl: aclMixed, perAddr: noAddrCap})
+	r, m, doqAddr := newDoQRig(t, rigConfig{acl: aclMixed})
 	r.autoAnswer(echoAnswer)
 	dohAddr := r.serveDoH(m)
 	for range 128 {
@@ -26,6 +26,9 @@ func TestDoHAndDoQHave128ConnectionsEach(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = over.Close() })
 	requireTCPClosed(t, over) // accepted in order, so the 128 before it are counted
+	if n := r.g.dohConns.n.Load(); n != 128 {
+		t.Fatalf("%d DoH connections held, want all 128 of the one address", n)
+	}
 	for range 128 {
 		dialDoQ(t, doqAddr, m, "") // fails the test if refused
 	}

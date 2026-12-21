@@ -137,26 +137,20 @@ DoH and DoQ ports are their own, so nothing collides with the plain DNS listener
 
 ## Fairness: what one address may hold
 
-The caps in the table are global. On top of them one client address may hold at most half of a budget that refuses, so
-that one host cannot fill it: 256 of the 512 UDP queries in flight, 64 of the 128 TCP and DoT connections (plain TCP and
-DoT count together), 64 of the 128 DoH connections and 64 of the 128 DoQ connections. The query budgets of TCP,
-DoT, DoH and DoQ have no share: a query over them waits instead of being refused (see "Waiting for a slot"), and an
-address already holds at most 64 connections of 32 queries each per connection limit (up to 64 DoH and 64 DoQ
-connections, 4,096 streams, on the DoH and DoQ budget of 512). The share is counted per full address, never per
-prefix: a pfSense LAN is normally one /64, and prefix keying would make every IPv6 host on it share one share. For DoH behind a trusted front end the
-address of a query is the client the front end names, not the front end; the front end's own connections, which carry many
-clients, hold no connection share (a peer in `--doh-trusted` is exempt, an address that is not in it is not, whatever
-header it sends). DoQ has no front end: its client is the QUIC peer, so it has no exemption.
+The caps in the table are global, and one client address may hold the whole of each (#5245). No budget has a share per
+address: many devices behind one NAT address, a DoH front end, or one busy host would reach a share while the gateway
+still had room, and a client that rotates its source address (many /128s of one /64, spoofed UDP sources) gets a share
+for each address anyway, so a share bounds nothing the global cap does not. CoreDNS has no share per address either.
 
-A UDP query over its address's share is dropped, as one over the global cap is; a connection over its address's share is
-refused as one over the global cap is (TCP, DoT and DoH: closed at accept; DoQ: `CONNECTION_REFUSED` before the
-handshake). Nothing already accepted is ever evicted to make room: a newcomer is refused, queries that were accepted are answered. The first refusal of a burst is logged
-(`client address limit of N <what> reached`, without the address) and the log re-arms once nothing is held.
+What bounds one client is the limit per connection (32 queries in flight on a TCP or DoT connection, 32 streams on a DoH
+or DoQ connection) and the global caps. Over a cap, a UDP query is dropped and a new connection is refused (TCP, DoT and
+DoH: closed at accept; DoQ: `CONNECTION_REFUSED` before the handshake); a query on an accepted connection waits (see
+"Waiting for a slot"). Nothing already accepted is ever evicted to make room: a newcomer is refused, queries that were
+accepted are answered.
 
-Known limit: a client that rotates its source address (many /128s of one /64, spoofed UDP sources) is held to the global
-cap only, because each address has a share of its own; the cap then bounds the gateway, and since nothing is evicted the
-others' accepted queries are not displaced, but new ones from everyone are refused (UDP, new connections) or wait
-(queries on accepted connections) until the flood drains.
+Known limit: one address can hold all 128 connections of a transport, idle ones included, and other clients' new
+connections to it are then refused until those close or idle out (30 s on TCP and DoT, 30 s on DoH; DoQ
+`max(30 s, 2*timeout+grace)`). A flood of UDP queries holds the 512 for at most their time limit.
 
 ## Waiting for a slot
 

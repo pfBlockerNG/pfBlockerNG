@@ -38,12 +38,8 @@ type rigConfig struct {
 	grace       time.Duration // added to 2 x timeout for the whole query; default: the gateway's
 	tcpIdle     time.Duration // default: the gateway's
 	upstream    []upstreamOption
-	perAddr     int              // lifts the per-address shares of the UDP query, TCP and DoH/DoQ connection budgets to this; 0 = the gateway's own (a test of a global cap sets noAddrCap)
 	beforeServe func(g *gateway) // runs on the gateway before its plain listener serves: set what serving goroutines read
 }
-
-// noAddrCap leaves a test of a global cap to the global cap: no single address reaches its own share first.
-const noAddrCap = 1 << 20
 
 // rig is a gateway on a loopback port with a fake Unbound and the test playing the decider.
 type rig struct {
@@ -80,9 +76,6 @@ func newRig(t *testing.T, cfg rigConfig) *rig {
 	}
 	if cfg.tcpIdle != 0 {
 		g.tcpIdle = cfg.tcpIdle
-	}
-	if cfg.perAddr != 0 {
-		g.udpPerAddr, g.tcpPerAddr, g.dohPerAddr, g.doqPerAddr = cfg.perAddr, cfg.perAddr, cfg.perAddr, cfg.perAddr
 	}
 	l, err := bindPlain("127.0.0.1", 0)
 	if err != nil {
@@ -759,4 +752,17 @@ func TestAUDPReplyFitsAnEDNSClientsSizeClampedToOurs(t *testing.T) {
 				c.client, len(reply), m.Truncated, m.ID, len(m.Questions), len(m.Answers), do)
 		}
 	}
+}
+
+const otherClient = "127.0.0.6" // allowed by aclMixed, like clientAllowed
+
+func dialRawFrom(t *testing.T, addr, source string) net.Conn {
+	t.Helper()
+	d := net.Dialer{Timeout: watchdog, LocalAddr: &net.TCPAddr{IP: net.ParseIP(source)}}
+	c, err := d.Dial("tcp4", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
 }
