@@ -111,7 +111,8 @@ if [ "\$op" != delete ]; then
         [ "\$f" = "\$T/\$table" ] || others=\$((others + \$(wc -l < "\$f")))
     done
     peak=\$(sort -u "\$T/\$table" "\$T/.new" | wc -l)
-    if [ \$((others + peak)) -gt {$this->limit()} ]; then
+    limit=\$(cat '{$this->tmp}/limit' 2>/dev/null || echo {$this->limit()})
+    if [ \$((others + peak)) -gt \$limit ]; then
         rm -f "\$T/.new"
         echo 'pfctl: Cannot allocate memory.' >&2
         exit 1
@@ -130,6 +131,7 @@ SH
 
 	protected function tearDown(): void
 	{
+		chmod("{$this->tmp}/aliases", 0777);
 		foreach ($this->savedPfb as $k => $prev) {
 			if ($prev === FALSE) {
 				unset($GLOBALS['pfb'][$k]);
@@ -161,6 +163,12 @@ SH
 	private function limit(): int
 	{
 		return self::LIMIT;
+	}
+
+	/** pf's table entries limit for the rest of the test (every table's entries together). */
+	private function setLimit(int $limit): void
+	{
+		file_put_contents("{$this->tmp}/limit", "{$limit}\n");
 	}
 
 	/** @param list<string> $entries */
@@ -314,7 +322,7 @@ SH
 		$this->assertSame([], $this->openApply());
 	}
 
-	public function testARebalanceWhoseGrowingTableComesFirstLoadsOnTheRetry(): void
+	public function testARebalanceWhoseGrowingTableComesFirstLoadsInOnePass(): void
 	{
 		// Configuration order FeedB, FeedA: FeedB gains three entries before FeedA drops three.
 		$this->setTable(self::FEEDA, ['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4']);
@@ -326,11 +334,90 @@ SH
 
 		$this->load('no rule change', 'auto', [self::FEEDB, self::FEEDA], $prev, [self::FEEDB => '_v4', self::FEEDA => '_v4']);
 
-		$this->assertSame(['10.0.0.1'], $this->table(self::FEEDA), 'FeedA holds none of FeedB\'s new entries, so it drops its old ones');
-		$this->assertSame([self::FEEDB], $this->openApply(), 'FeedB was refused');
-		pfb_ip_apply_retry(self::FEEDB);
-		$this->assertSame($newB, $this->table(self::FEEDB), 'the retry loads FeedB into the room FeedA freed');
+		$this->assertSame(['10.0.0.1'], $this->table(self::FEEDA));
+		$this->assertSame($newB, $this->table(self::FEEDB), 'FeedB is loaded again once FeedA has freed the room, in the same pass');
 		$this->assertSame([], $this->openApply());
+	}
+
+	#[DataProvider('pathProvider')]
+	public function testARefusedTableThatFitsOnceTheOthersDropTheirMovedEntriesLoadsInOnePass(string $path, string $mode): void
+	{
+		// FeedA gains 10.1.0.9, which FeedB held, and 10.2.0.1. With FeedB at its new set the family fits the limit, but
+		// not while FeedB still holds 10.1.0.9.
+		$this->setLimit(4);
+		$this->setTable(self::FEEDA, ['10.0.0.1']);
+		$this->setTable(self::FEEDB, ['10.1.0.8', '10.1.0.9']);
+		$this->setMirror(self::FEEDA, ['10.0.0.1', '10.1.0.9', '10.2.0.1']);
+		$this->setMirror(self::FEEDB, ['10.1.0.8']);
+		$prev = [self::FEEDA => ['10.0.0.1'], self::FEEDB => ['10.1.0.8', '10.1.0.9']];
+
+		$this->load($path, $mode, [self::FEEDA, self::FEEDB], $prev, [self::FEEDA => '_v4', self::FEEDB => '_v4']);
+
+		$this->assertSame(['10.0.0.1', '10.1.0.9', '10.2.0.1'], $this->table(self::FEEDA), 'FeedA loads once FeedB drops 10.1.0.9');
+		$this->assertSame(['10.1.0.8'], $this->table(self::FEEDB));
+		$this->assertSame(['10.1.0.8'], $this->mirror(self::FEEDB));
+		$this->assertSame([], $this->openApply());
+	}
+
+	/** FeedA drops three entries that FeedB now holds, and FeedB grows past the limit. */
+	private function shrinkFeedAIntoARefusedFeedB(): void
+	{
+		$this->setTable(self::FEEDA, ['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4']);
+		$this->setTable(self::FEEDB, ['10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4']);
+		$this->setMirror(self::FEEDA, ['10.0.0.4']);
+		$this->setMirror(self::FEEDB, ['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4', '10.1.0.5']);
+	}
+
+	/** @return array<string, array{string, string}> */
+	public static function earlierTablePathProvider(): array
+	{
+		return [
+			'no rule change, auto'  => ['no rule change', 'auto'],
+			'no rule change, delta' => ['no rule change', 'delta'],
+			'rule change'           => ['rule change', 'auto'],
+		];
+	}
+
+	#[DataProvider('earlierTablePathProvider')]
+	public function testAnEarlierTableKeepsTheEntriesItHandsToARefusedLaterTable(string $path, string $mode): void
+	{
+		$this->shrinkFeedAIntoARefusedFeedB();
+		$prev = [self::FEEDA => ['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4'], self::FEEDB => ['10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4']];
+
+		$this->load($path, $mode, [self::FEEDA, self::FEEDB], $prev, [self::FEEDA => '_v4', self::FEEDB => '_v4']);
+
+		$this->assertSame(['10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4'], $this->table(self::FEEDB), 'pf refuses the grown FeedB table');
+		foreach (['10.0.0.1', '10.0.0.2', '10.0.0.3'] as $address) {
+			$this->assertSame(self::FEEDA, $this->blockedBy($address), "FeedA must keep {$address}, which the refused FeedB does not hold");
+		}
+		$this->assertSame(['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4'], $this->mirror(self::FEEDA), 'the alias file holds what FeedA holds');
+		$this->assertSame([self::FEEDB], $this->openApply());
+	}
+
+	public function testAnEarlierTableKeepsTheEntriesItHandsToALaterTableAnEarlierPassLeftShort(): void
+	{
+		// An earlier pass's FeedB load was refused: its alias file holds the grown set, its apply entry is open.
+		$this->shrinkFeedAIntoARefusedFeedB();
+		pfb_sync_status_open('ip', self::FEEDB, 'apply', 'earlier pass refused', $this->tmp);
+
+		// Only FeedA changed this pass.
+		$this->load('no rule change', 'auto', [self::FEEDA], [self::FEEDA => ['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4']],
+		    [self::FEEDA => '_v4', self::FEEDB => '_v4']);
+
+		$this->assertSame(self::FEEDA, $this->blockedBy('10.0.0.1'), 'FeedA must keep the address the short FeedB does not hold');
+		$this->assertSame([self::FEEDB], $this->openApply());
+	}
+
+	public function testATableWhoseKeptEntriesCannotBeWrittenIsReported(): void
+	{
+		$this->growFeedA();
+		// The alias files can be read but no file can be written beside them.
+		$this->assertTrue(chmod("{$this->tmp}/aliases", 0555));
+
+		$this->load('no rule change', 'replace', [self::FEEDA, self::FEEDB, self::CUSTOM], self::prevSets(), self::family());
+
+		$this->assertSame(['127.1.7.7'], $this->mirror(self::FEEDB));
+		$this->assertSame([self::CUSTOM, self::FEEDA, self::FEEDB], $this->openApply(), 'a table that could not keep its entries stays reported');
 	}
 
 	public function testTheRuleChangePathLoadsTheFamilyInConfigurationOrderNotTableOrder(): void
