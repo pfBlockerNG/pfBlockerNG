@@ -302,8 +302,8 @@ class FakeNode(smoke_conftest.SmokeVM):
             return subprocess.CompletedProcess(remote, 1, "", f"{self.fail_ssh}: I/O error")
         if "echo present" in cmd:
             return subprocess.CompletedProcess(remote, 0, "present\n" if self.baseline else "absent\n", "")
-        # Shell chain semantics: `a && b` skips b after a failure, `a ; b` runs it regardless.
-        steps = re.split(r"\s*(&&|;)\s*", cmd)
+        # Shell chain semantics: `a && b` skips b after a failure, `a ; b` runs it regardless. Not inside '...'.
+        steps = re.split(r"\s*(&&|;)\s*(?=(?:[^']*'[^']*')*[^']*$)", cmd)
         result = self._run(steps[0])
         for i in range(1, len(steps), 2):
             if steps[i] == ";" or result.returncode == 0:

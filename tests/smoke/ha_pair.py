@@ -236,7 +236,7 @@ def restore_node(vm: SmokeVM, node: str) -> None:
         ("runtime-teardown", lambda: _php_ok(vm, _TEARDOWN_PHP, ())),
         (
             "config-restore",
-            lambda: _ssh_ok(vm, f"cp -p {BASELINE} /conf/config.xml && rm -f /tmp/config.cache && rm -f {BASELINE}"),
+            lambda: _ssh_ok(vm, f"{helpers.restore_config_command(BASELINE)} && rm -f {BASELINE}"),
         ),
         ("sshguard-flush", lambda: clear_sshguard(vm)),
         ("webgui-restart", lambda: _ssh_ok(vm, "/etc/rc.restart_webgui", timeout=120.0)),

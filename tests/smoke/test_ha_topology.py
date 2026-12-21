@@ -62,8 +62,8 @@ def _snapshot_config(vm: SmokeVM, path: str) -> None:
 
 
 def _restore_config(vm: SmokeVM, path: str) -> None:
-    """Copy the per-test snapshot back, drop pfSense's parsed-config cache, reload the filter, un-block sshguard."""
-    result = vm.ssh(f"cp -p {path} {CONFIG} && rm -f /tmp/config.cache && rm -f {path}")
+    """Copy the per-test snapshot back, with it the live configuration, reload the filter, un-block sshguard."""
+    result = vm.ssh(f"{h.restore_config_command(path)} && rm -f {path}")
     assert result.returncode == 0, f"restore of {CONFIG} from {path} failed: {result.stderr!r}"
     h.apply_filter_sync(vm)
     clear_sshguard(vm)

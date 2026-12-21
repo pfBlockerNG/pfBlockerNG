@@ -959,7 +959,7 @@ def _reset_node(name: str, vm: SmokeVM, baseline: Baseline) -> None:
     marked = vm.ssh(f"rm -f {baseline.marker}")
     assert marked.returncode == 0, f"{name}: could not clear the pending mark: {marked.stderr!r}"
     settle(vm)
-    restored = vm.ssh(f"cp -p {BASELINE_COPY} {CONFIG} && rm -f /tmp/config.cache")
+    restored = vm.ssh(h.restore_config_command(BASELINE_COPY))
     assert restored.returncode == 0, f"{name}: baseline restore failed: rc={restored.returncode} {restored.stderr!r}"
     clear_sync_state(vm)
     h.apply_filter_sync(vm)

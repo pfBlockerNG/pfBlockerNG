@@ -1,0 +1,76 @@
+"""Putting config.xml back on a smoke guest also puts the live configuration back (issue #5148).
+
+pfSense 26.10 keeps one live configuration for all processes: replacing ``/conf/config.xml`` and dropping
+``/tmp/config.cache`` leaves it as it was, so the HA pair stayed on HTTPS and every later reboot test failed.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests.smoke import helpers
+
+SMOKE = Path(__file__).parent / "smoke"
+PHP = shutil.which("php")
+# The store of 26.10, as probed: only a read past the cache by a process with its own copy resets what is live.
+STORE_2610 = """<?php
+$own = FALSE;
+function config_provider_force_local(?bool $on = NULL) { global $own; return $own = (bool) $on; }
+function config_read_file(bool $use_backup = FALSE, bool $use_cache = TRUE): bool {
+    global $own;
+    if ($own && !$use_cache) { copy('{dir}/config.xml', '{dir}/live'); }
+    return {answer};
+}
+"""
+
+
+def _run_restore(tmp_path: Path, config_inc: str) -> subprocess.CompletedProcess[str]:
+    if PHP is None:
+        pytest.skip("php is not installed")
+    (tmp_path / "config.inc").write_text(config_inc.replace("{dir}", str(tmp_path)))
+    (tmp_path / "snap.xml").write_text("baseline")
+    for changed in ("config.xml", "live"):
+        (tmp_path / changed).write_text("left by the test")
+    command = helpers.restore_config_command(str(tmp_path / "snap.xml"))
+    for guest, here in (
+        (helpers.PHP_BIN, f"{shlex.quote(PHP)} -d include_path={shlex.quote(str(tmp_path))}"),
+        ("/conf/config.xml", str(tmp_path / "config.xml")),
+        ("/tmp/config.cache", str(tmp_path / "config.cache")),
+    ):
+        assert guest in command, f"{guest} is not in {command!r}"
+        command = command.replace(guest, here)
+    return subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=30, check=False)
+
+
+def test_the_restore_resets_what_is_live_on_26_10(tmp_path: Path) -> None:
+    result = _run_restore(tmp_path, STORE_2610.replace("{answer}", "TRUE"))
+
+    assert result.returncode == 0, result
+    assert (tmp_path / "config.xml").read_text() == "baseline"
+    assert (tmp_path / "live").read_text() == "baseline", "the live configuration still holds what the test left"
+
+
+def test_the_restore_fails_when_26_10_cannot_read_the_file(tmp_path: Path) -> None:
+    result = _run_restore(tmp_path, STORE_2610.replace("{answer}", "FALSE"))
+
+    assert result.returncode != 0, "a restore that pfSense did not read passed for a good one"
+
+
+def test_the_restore_is_the_file_copy_alone_before_26_10(tmp_path: Path) -> None:
+    result = _run_restore(tmp_path, "<?php\n")
+
+    assert result.returncode == 0, result
+    assert (tmp_path / "config.xml").read_text() == "baseline"
+
+
+def test_no_smoke_file_puts_the_config_back_by_hand() -> None:
+    by_hand = re.compile(r"rm -f /tmp/config\.cache")
+    found = {p.name: len(by_hand.findall(p.read_text())) for p in SMOKE.rglob("*.py")}
+
+    assert {name: n for name, n in found.items() if n} == {"helpers.py": 1}, "use helpers.restore_config_command()"

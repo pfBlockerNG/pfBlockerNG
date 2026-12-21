@@ -287,7 +287,7 @@ def put_back(pair: HaPair, baseline: hp.Baseline) -> None:
     find no target; the drain and the evidence line prove none started before B's baseline goes back.
     """
     for node, vm in (("B", pair.secondary), ("A", pair.primary)):
-        result = vm.ssh(f"cp -p {hp.BASELINE_COPY} {hp.CONFIG} && rm -f /tmp/config.cache")
+        result = vm.ssh(h.restore_config_command(hp.BASELINE_COPY))
         assert result.returncode == 0, f"{node}: baseline config copy failed: rc={result.returncode} {result.stderr!r}"
     with LogWindow(pair.primary) as a_log, LogWindow(pair.secondary) as b_log:
         restore_branch(pair)

@@ -3966,6 +3966,23 @@ def reset_pfb_baseline(vm: SmokeVM, *, timeout: float = 300.0) -> None:
     apply_filter_sync(vm)
 
 
+def restore_config_command(snapshot_path: str) -> str:
+    """The guest command that puts ``/conf/config.xml`` back from a snapshot, and with it the live configuration.
+
+    Before pfSense 26.10 dropping the serialized cache is enough: the next process parses the file again. 26.10 keeps
+    one live configuration for all processes, and only a read past the cache by a process that holds its own copy
+    replaces it with the file (issue #5148).
+    """
+    live = (
+        'require_once("config.inc"); if (function_exists("config_provider_force_local")) '
+        "{ config_provider_force_local(TRUE); exit(config_read_file(FALSE, FALSE) ? 0 : 1); }"
+    )
+    return (
+        f"cp -p {shlex.quote(snapshot_path)} /conf/config.xml && rm -f /tmp/config.cache && "
+        f"{PHP_BIN} -r {shlex.quote(live)}"
+    )
+
+
 def restore_pfb_config_baseline(vm: SmokeVM, *, snapshot_path: str, timeout: float = 300.0) -> None:
     """Restore ``/conf/config.xml`` from a guest-side snapshot (UI-tier session isolation).
 
@@ -3987,7 +4004,7 @@ def restore_pfb_config_baseline(vm: SmokeVM, *, snapshot_path: str, timeout: flo
     surfaces loudly (never silently leaves a dirty box for the next test):
 
     1. Copy the snapshot over ``/conf/config.xml`` and drop the serialized config
-       cache. pfSense re-parses ``config.xml`` only when the cache is absent/stale —
+       cache (:func:`restore_config_command`). pfSense re-parses ``config.xml`` only when the cache is absent/stale —
        upstream ``config.lib.inc`` itself does
        ``unlink_if_exists(g_get('tmp_path') . '/config.cache')`` (``/tmp/config.cache``)
        right after replacing the file on disk, commented "Configuration file has been
@@ -4009,12 +4026,7 @@ def restore_pfb_config_baseline(vm: SmokeVM, *, snapshot_path: str, timeout: flo
     Issue #810.
     """
     release_pfb_dns(vm)
-    # Single-string ssh convention (runs verbatim under the guest /bin/sh -- required for
-    # the `&&`); shlex.quote hardens the caller-supplied path (PR #965 Copilot review).
-    cp_result = vm.ssh(
-        f"cp {shlex.quote(snapshot_path)} /conf/config.xml && rm -f /tmp/config.cache",
-        timeout=timeout,
-    )
+    cp_result = vm.ssh(restore_config_command(snapshot_path), timeout=timeout)
     if cp_result.returncode != 0:
         raise RuntimeError(
             f"restore_pfb_config_baseline: restoring {snapshot_path} failed: "
