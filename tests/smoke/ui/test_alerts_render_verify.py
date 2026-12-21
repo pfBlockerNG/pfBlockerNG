@@ -2,8 +2,8 @@
 
 ``pfblockerng_alerts.php`` renders ip_block/ip_permit/ip_match/dnsbl/dns_reply/
 unified.log. The IP-side rows are re-validated: the page asks Core what holds
-each address now, and falls back to a live ``drill`` -- issue #809 batched
-several of those per-row
+each address now, and shows a row as it was logged when Core does not
+answer -- issue #809 batched the per-row
 lookups behind a prefetch pass (PR #825) without changing what gets rendered.
 DNSBL rows do NOT (ADR-65 D2): ``convert_dnsbl_log()`` renders the LOGGED
 group/feed straight off the log line, with no re-check, no strike/drift
@@ -31,7 +31,8 @@ fixtures only via raw file writes and generic ``config_get_path`` calls
 -- it never calls a PHP function PR #825 introduced (``pfb_dnsbl_prefetch``,
 ``pfb_ip_render_query``, …), so it applied
 cleanly to a base commit that predates that PR. Since issue #4725 it seeds the
-firewall logs in Core's folder, so it compares commits from that one on.
+firewall logs in Core's folder, and since issue #5132 S8 needs Core to name the
+alias, so it compares commits from that one on.
 
 Corrections vs. the original brief (verified against the CURRENT source,
 CLAUDE.md "follow the code"):

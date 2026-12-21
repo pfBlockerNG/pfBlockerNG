@@ -59,7 +59,7 @@ func TestCIDRAggregationMergesATableAcrossItsFeeds(t *testing.T) {
 // GIVEN a feed of each class, DNSBLIP and a continent, each of rows that make one network
 // WHEN the sets are built with CIDR Aggregation on
 // THEN each table holds the network, and each list the rows as they were parsed: an IPv4 Deny feed's and DNSBLIP's are still merged
-// first, as Reputation counts the rows of a /24 after that.
+// first, and so is a continent's in memory only, as Reputation counts the rows of a /24 after that.
 func TestAFeedsListKeepsTheProvidersEntries(t *testing.T) {
 	t.Parallel()
 	for class, action := range map[string]string{"deny": "Deny_Both", "permit": "Permit_Both", "match": "Match_Both", "native": "Alias_Native"} {

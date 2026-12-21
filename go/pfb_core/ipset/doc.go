@@ -3,8 +3,8 @@
 // family with today's results, member for member; the parity corpus in testdata/ pins every result. The Updater
 // runs it for each build of the IP sets (publishIP, through update.IPSets.Build).
 //
-// Every function is pure, but for Merge, which overwrites its argument: member lists enter as the raw text of a list (CRLF, a missing final newline, blanks and order
-// matter) and leave as lines, the masterfile is a list of "alias member" rows, and the file layout, GeoIP and the placeholder
+// Every function is pure, but for Merge, which overwrites its argument, and a Pipeline, which keeps its state between passes: member
+// lists enter as the raw text of a list (CRLF, a missing final newline, blanks and order matter) and leave as lines, the masterfile is a list of "alias member" rows, and the file layout, GeoIP and the placeholder
 // are the caller's. Each function ports one verb or helper:
 //
 //	CIDRAggregate    the cidr_aggregate verb (exact union through iprange)

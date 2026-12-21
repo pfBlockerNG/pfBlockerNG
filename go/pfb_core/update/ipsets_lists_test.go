@@ -27,7 +27,7 @@ func TestCIDRAggregationReachesOtherClassesAndContinents(t *testing.T) {
 		}
 	}
 	if b, _ := os.ReadFile(filepath.Join(s.Folders["permit"], "P_v4.txt")); string(b) != halves {
-		t.Errorf("P_v4.txt = %q", b)
+		t.Errorf("P_v4.txt = %q, want %q", b, halves)
 	}
 }
 

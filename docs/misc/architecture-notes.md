@@ -1202,7 +1202,7 @@ of the folder, as ET IQRisk's `pfB_Match_ET_v4.txt` or one moved there by the up
 addresses (`ipset.Merge`), as the last step before the publication: after the recompute, the suppression and the unlocks, and
 after the address guard, so that no network is lost with a refused one it would merge with. The feeds' lists keep the provider's own
 entries, which the logs, Alerts and Reports name, so an entry of a list may be no row of its table. IPv4 Deny lists are the
-exception: each feed, DNSBLIP and a continent are still merged before the recompute (`_agg` in `ipset.Preprocess`), because
+exception: each feed and DNSBLIP (`_agg` in `ipset.Preprocess`) and a continent (`IPSets.groups`) are still merged before the recompute, because
 Reputation counts the rows of a /24 and De-Duplication compares rows. Example, De-Duplication on and a pMax limit of 3: feed A
 holds `192.0.2.5` and `.7`, feed B `192.0.2.4` to `.7`. Merged, B is the one row `192.0.2.4/30`, which A does not stand in for, and
 the /24 has 3 rows. Unmerged, B loses the two addresses A has, the /24 has 4 rows, and the whole /24 is blocked. Counting on merged
@@ -1212,7 +1212,7 @@ As with a feed that holds the entry whole (#4220), a custom list loses an entry 
 Suppression may then open an address in it.
 
 **Refused rows (issue #5132).** A row whose network the address guard refuses, such as `1.2.3.4/1` (it is `0.0.0.0/1`), leaves its
-list before the recompute (`withoutRefused`), and the group's table and the aggregated alias each report it with a `member_refused`
+list before the recompute (`withoutRefused`; a continent's file, which the GeoIP stage owns, keeps it), and the group's table and the aggregated alias each report it with a `member_refused`
 issue. A DNSBLIP row is held to the Suppression CIDR Limit before that, so there a network wider than the limit is the one address
 it is written with. In the list a refused row would take the rows it holds out of later lists and merge with its neighbors, and
 they would be left out with it, or Suppression would cut it into networks that are published.
@@ -1438,7 +1438,7 @@ pick action icons. The page asks Core (`CheckListed`) about the rows of a Block,
 calls of up to 2000, elsewhere (Unified, no limit) about each row it has not asked about yet; Core's answer also names the
 alias of an address that moved. After each Update's IP sets Core writes `ip_lists.xxhash128`
 beside the deny, permit, match and native folders: the xxh128 of each list's class, name and xxh128 in that
-order, and that of `ip_lists.groups` (the lists behind each group's alias, issue #5133), rewritten
+order, and that of `ip_lists.groups` (the lists behind each alias, issue #5133), rewritten
 (rename-atomic) only when one of them changed; the event log reads the lists again when that
 file was replaced. Full model, cost table, IP ordering constraints (the IP filter gate
 matches *corrected* fields and cannot be hoisted), and the day-to-day variability mechanics:
