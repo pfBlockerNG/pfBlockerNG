@@ -77,7 +77,7 @@ func (x *index) reputationOf(action firewall.Action, list string, addr netip.Add
 	if now.Alias == "" {
 		return now
 	}
-	now.Holder, now.Reputation = holder, net.String()
+	now.Reputation = net.String()
 	if now.Feed, now.Entry = x.replaced.find(addr, feeds); now.Feed == "" {
 		now.Feed, now.Entry = reputationFeed, now.Reputation
 	}

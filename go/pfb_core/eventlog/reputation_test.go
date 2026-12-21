@@ -93,22 +93,22 @@ func TestALoggedRowIsCheckedAgainstReputation(t *testing.T) {
 	l := &Log{Config: Config{DBDir: dir, CCDir: filepath.Join(dir, "cc"), Logf: t.Logf}}
 	const net = "192.0.2.0/24"
 	for _, c := range []struct{ then, list, feed, entry, addr, want string }{
-		{"the feed and Reputation", "pfB_A_v4", "A1_v4", "192.0.2.9", "192.0.2.9", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"192.0.2.0/24","holder":"A1_v4"}`},
-		{"Reputation", "pfB_A_v4", "Reputation", net, "192.0.2.77", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"192.0.2.0/24","holder":"A1_v4"}`},
-		{"Reputation, before a feed listed the address", "pfB_A_v4", "Reputation", net, "192.0.2.9", `{"listed":false,"feed":"A1_v4","entry":"192.0.2.9","alias":"pfB_A_v4","reputation":"192.0.2.0/24","holder":"A1_v4"}`},
-		{"a feed that dropped the address", "pfB_A_v4", "A1_v4", "192.0.2.77", "192.0.2.77", `{"listed":false,"feed":"Reputation","entry":"192.0.2.0/24","alias":"pfB_A_v4","reputation":"192.0.2.0/24","holder":"A1_v4"}`},
-		{"the /24 as if the feed listed it, before the marker", "pfB_A_v4", "A1_v4", net, "192.0.2.77", `{"listed":false,"feed":"Reputation","entry":"192.0.2.0/24","alias":"pfB_A_v4","reputation":"192.0.2.0/24","holder":"A1_v4"}`},
-		{"the first of two feeds that list the address", "pfB_A_v4", "A1_v4", "192.0.2.33", "192.0.2.33", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"192.0.2.0/24","holder":"A1_v4"}`},
-		{"the second of them, which a new row names", "pfB_A_v4", "A2_v4", "192.0.2.33", "192.0.2.33", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"192.0.2.0/24","holder":"A1_v4"}`},
-		{"a combined list, of an address that A blocks", "pfB_Deny_Aggregated_v4", "Was_v4", "192.0.2.33", "192.0.2.33", `{"listed":false,"feed":"A2_v4","entry":"192.0.2.33","alias":"pfB_A_v4","reputation":"192.0.2.0/24","holder":"A1_v4"}`},
-		{"a category, where the feed lists the address and the category still does", "pfB_A_v4", "A2:ET_Bot", "192.0.2.10", "192.0.2.10", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"192.0.2.0/24","holder":"A1_v4"}`},
-		{"a category that dropped it, for another one", "pfB_A_v4", "A2:ET_Old", "192.0.2.10", "192.0.2.10", `{"listed":false,"feed":"ET_Bot","entry":"192.0.2.10","alias":"pfB_A_v4","reputation":"192.0.2.0/24","holder":"A1_v4"}`},
-		{"a category, where only the feed lists the address now", "pfB_A_v4", "A2:ET_Old", "192.0.2.65", "192.0.2.65", `{"listed":false,"feed":"A2_v4","entry":"192.0.2.64/30","alias":"pfB_A_v4","reputation":"192.0.2.0/24","holder":"A1_v4"}`},
-		{"a category of an address that no feed lists now", "pfB_A_v4", "A2:ET_Old", "192.0.2.77", "192.0.2.77", `{"listed":false,"feed":"Reputation","entry":"192.0.2.0/24","alias":"pfB_A_v4","reputation":"192.0.2.0/24","holder":"A1_v4"}`},
-		{"a provider's own /24", "pfB_B_v4", "B1_v4", net, "192.0.2.77", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"","holder":""}`},
-		{"Reputation, where a feed lists the /24 now", "pfB_B_v4", "Reputation", net, "192.0.2.77", `{"listed":false,"feed":"B1_v4","entry":"192.0.2.0/24","alias":"pfB_B_v4","reputation":"","holder":""}`},
-		{"Reputation, of an address nothing blocks now", "pfB_A_v4", "Reputation", "100.64.0.0/24", "100.64.0.1", `{"listed":false,"feed":"","entry":"","alias":"","reputation":"","holder":""}`},
-		{"a feed, outside the /24", "pfB_A_v4", "A1_v4", "198.51.100.1", "198.51.100.1", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"","holder":""}`},
+		{"the feed and Reputation", "pfB_A_v4", "A1_v4", "192.0.2.9", "192.0.2.9", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"192.0.2.0/24","custom":false}`},
+		{"Reputation", "pfB_A_v4", "Reputation", net, "192.0.2.77", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"192.0.2.0/24","custom":false}`},
+		{"Reputation, before a feed listed the address", "pfB_A_v4", "Reputation", net, "192.0.2.9", `{"listed":false,"feed":"A1_v4","entry":"192.0.2.9","alias":"pfB_A_v4","reputation":"192.0.2.0/24","custom":false}`},
+		{"a feed that dropped the address", "pfB_A_v4", "A1_v4", "192.0.2.77", "192.0.2.77", `{"listed":false,"feed":"Reputation","entry":"192.0.2.0/24","alias":"pfB_A_v4","reputation":"192.0.2.0/24","custom":false}`},
+		{"the /24 as if the feed listed it, before the marker", "pfB_A_v4", "A1_v4", net, "192.0.2.77", `{"listed":false,"feed":"Reputation","entry":"192.0.2.0/24","alias":"pfB_A_v4","reputation":"192.0.2.0/24","custom":false}`},
+		{"the first of two feeds that list the address", "pfB_A_v4", "A1_v4", "192.0.2.33", "192.0.2.33", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"192.0.2.0/24","custom":false}`},
+		{"the second of them, which a new row names", "pfB_A_v4", "A2_v4", "192.0.2.33", "192.0.2.33", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"192.0.2.0/24","custom":false}`},
+		{"a combined list, of an address that A blocks", "pfB_Deny_Aggregated_v4", "Was_v4", "192.0.2.33", "192.0.2.33", `{"listed":false,"feed":"A2_v4","entry":"192.0.2.33","alias":"pfB_A_v4","reputation":"192.0.2.0/24","custom":false}`},
+		{"a category, where the feed lists the address and the category still does", "pfB_A_v4", "A2:ET_Bot", "192.0.2.10", "192.0.2.10", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"192.0.2.0/24","custom":false}`},
+		{"a category that dropped it, for another one", "pfB_A_v4", "A2:ET_Old", "192.0.2.10", "192.0.2.10", `{"listed":false,"feed":"ET_Bot","entry":"192.0.2.10","alias":"pfB_A_v4","reputation":"192.0.2.0/24","custom":false}`},
+		{"a category, where only the feed lists the address now", "pfB_A_v4", "A2:ET_Old", "192.0.2.65", "192.0.2.65", `{"listed":false,"feed":"A2_v4","entry":"192.0.2.64/30","alias":"pfB_A_v4","reputation":"192.0.2.0/24","custom":false}`},
+		{"a category of an address that no feed lists now", "pfB_A_v4", "A2:ET_Old", "192.0.2.77", "192.0.2.77", `{"listed":false,"feed":"Reputation","entry":"192.0.2.0/24","alias":"pfB_A_v4","reputation":"192.0.2.0/24","custom":false}`},
+		{"a provider's own /24", "pfB_B_v4", "B1_v4", net, "192.0.2.77", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"","custom":false}`},
+		{"Reputation, where a feed lists the /24 now", "pfB_B_v4", "Reputation", net, "192.0.2.77", `{"listed":false,"feed":"B1_v4","entry":"192.0.2.0/24","alias":"pfB_B_v4","reputation":"","custom":false}`},
+		{"Reputation, of an address nothing blocks now", "pfB_A_v4", "Reputation", "100.64.0.0/24", "100.64.0.1", `{"listed":false,"feed":"","entry":"","alias":"","reputation":"","custom":false}`},
+		{"a feed, outside the /24", "pfB_A_v4", "A1_v4", "198.51.100.1", "198.51.100.1", `{"listed":true,"feed":"","entry":"","alias":"","reputation":"","custom":false}`},
 	} {
 		got, err := json.Marshal(l.Check(Logged{Action: firewall.Block, List: c.list, Feed: c.feed, Entry: c.entry, Address: netip.MustParseAddr(c.addr)}))
 		if err != nil || string(got) != c.want {

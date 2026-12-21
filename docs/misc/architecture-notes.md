@@ -1184,9 +1184,9 @@ lists as the Update read them (`ipset.ReputationIn`). Every other step only take
 to the read side first, so a /24 of the lists that holds an address no feed of the table had was put there by the feed's
 Reputation, dMax or pMax. The result goes to `ip_lists.reputation` for the event log, with the feeds' own entries inside those
 /24s. Suppression writes a list as the fewest networks, so a /24 of Reputation can be a part of a wider one; the comparison is by
-address and finds it there. Nothing of it is in the pipeline's state. The file is removed before an Update saves a state with changed
-lists and before the lists of an alias change, so while it is there it is right, and an Update that changes neither compares nothing.
-After an upgrade there is none, so the first Update that builds the IP lists compares them. Two cases get no marker: a /24 of which
+address and finds it there. Nothing of it is in the pipeline's state. The file has a key for each alias, a digest of the alias's lists as
+read and as published: an Update compares only the aliases whose key is another one, or that the file does not have, as after an
+upgrade. Two cases get no marker: a /24 of which
 Suppression left single addresses only, and one that the feeds of the table hold whole, where Suppression opened a part of it and
 Reputation put the /24 in the group's Custom List, which Suppression does not open.
 

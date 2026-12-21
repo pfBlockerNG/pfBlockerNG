@@ -10,11 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/firewall"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/eventlog"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 )
 
 // The /24s that Reputation blocks, which the event log marks (issue #5134).
@@ -38,17 +40,13 @@ func wantNow(t *testing.T, s IPSets, list, addr, feed, entry, alias, reputation 
 		if err := json.Unmarshal(b, &got); err != nil {
 			t.Fatal(err)
 		}
-		if (got["holder"] != "") != (reputation != "") {
-			t.Errorf("%s by %s: holder %v beside the /24 %q", addr, list, got["holder"], reputation)
-		}
-		delete(got, "holder")
 		return got
 	}
-	want := map[string]any{"listed": false, "feed": feed, "entry": entry, "alias": alias, "reputation": reputation}
+	want := map[string]any{"listed": false, "feed": feed, "entry": entry, "alias": alias, "reputation": reputation, "custom": false}
 	if got := check("Was_v4", "192.0.2.254"); !reflect.DeepEqual(got, want) {
 		t.Errorf("%s by %s: expected %v, actual %v", addr, list, want, got)
 	}
-	want = map[string]any{"listed": true, "feed": "", "entry": "", "alias": "", "reputation": reputation}
+	want = map[string]any{"listed": true, "feed": "", "entry": "", "alias": "", "reputation": reputation, "custom": false}
 	if got := check(feed, entry); feed != "" && !reflect.DeepEqual(got, want) {
 		t.Errorf("%s by %s, logged as (%s, %s): expected %v, actual %v", addr, list, feed, entry, want, got)
 	}
@@ -136,8 +134,8 @@ func TestASlash24OfAnotherOriginHasNoMarker(t *testing.T) {
 				if c.entry != "" {
 					wantNow(t, s, "pfB_A_v4", "192.0.2.50", c.feed, c.entry, "pfB_A_v4", "")
 				}
-				if b, err := os.ReadFile(reputationFile(s)); err != nil || string(b) != "{}" {
-					t.Errorf("expected nothing kept, actual %s (%v)", b, err)
+				if got := markedOf(t, s); len(got) > 0 {
+					t.Errorf("expected nothing kept, actual %v", got)
 				}
 			})
 		}
@@ -161,9 +159,9 @@ func TestTheFeedNamedWithReputationIsOfTheRulesGroup(t *testing.T) {
 			build(t, s, IPInput{Settings: policySettings(with(reputation, map[string]any{"dedup": true}), group("A", "Deny_Both", "deny", "A1", "A2"), group("B", "Deny_Both", "deny", "B1"))})
 			wantNow(t, s, "pfB_A_v4", "192.0.2.65", "A2_v4", "192.0.2.64/30", "pfB_A_v4", repNet)
 			wantNow(t, s, "pfB_A_v4", "192.0.2.77", repOnly, repNet, "pfB_A_v4", repNet)
-			want := `{"pfB_A_v4":{"networks":["192.0.2.0/24"],"entries":{"A1_v4":["192.0.2.9","192.0.2.20","192.0.2.40"],"A2_v4":["192.0.2.9","192.0.2.64/30"]}}}`
-			if b, err := os.ReadFile(reputationFile(s)); err != nil || string(b) != want {
-				t.Errorf("expected the entries of the group's feeds alone, %s, actual %s (%v)", want, b, err)
+			want := map[string]reputedNetworks{"pfB_A_v4": {Networks: []string{repNet}, Entries: map[string][]string{"A1_v4": {"192.0.2.9", "192.0.2.20", "192.0.2.40"}, "A2_v4": {"192.0.2.9", "192.0.2.64/30"}}}}
+			if got := markedOf(t, s); !reflect.DeepEqual(got, want) {
+				t.Errorf("expected the entries of the group's feeds alone, %v, actual %v", want, got)
 			}
 		})
 	}
@@ -178,6 +176,20 @@ func TestASuppressedSlash24OfReputationKeepsItsMarker(t *testing.T) {
 	build(t, s, IPInput{Settings: policySettings(policy, group("A", "Deny_Both", "deny", "A1"))})
 	wantNow(t, s, "pfB_A_v4", "192.0.2.9", "A1_v4", "192.0.2.9", "pfB_A_v4", repNet)
 	wantNow(t, s, "pfB_A_v4", "192.0.2.77", repOnly, repNet, "pfB_A_v4", repNet)
+}
+
+// WHEN Suppression opens a part of a provider's network that is wider than a /24, beside a /24 of Reputation THEN the rest of the network has
+// no marker.
+func TestAWideNetworkThatSuppressionOpenedHasNoMarker(t *testing.T) {
+	t.Parallel()
+	s := ipTree(t)
+	parsed(t, s, "A1_v4", "198.18.0.0/15\n192.0.2.9\n192.0.2.20\n192.0.2.40\n")
+	policy := with(reputations["pMax"], map[string]any{"suppressionV4": []any{map[string]any{"cidr": "198.18.0.0/24"}}})
+	build(t, s, IPInput{Settings: policySettings(policy, group("A", "Deny_Both", "deny", "A1"))})
+	if got := markedOf(t, s)["pfB_A_v4"].Networks; !slices.Equal(got, []string{repNet}) {
+		t.Errorf("expected %s alone, actual %d networks: %.200q", repNet, len(got), got)
+	}
+	wantNow(t, s, "pfB_A_v4", "198.18.1.1", "A1_v4", "198.18.1.0/24", "pfB_A_v4", "")
 }
 
 // WHEN Suppression, for any entry, writes the lists as the fewest networks THEN two /24s of Reputation that became one network, or a part of
@@ -203,56 +215,185 @@ func TestSlash24sOfReputationThatSuppressionMergedKeepTheirMarkers(t *testing.T)
 	}
 }
 
-// WHEN Reputation puts a /24 in a group's Custom List THEN the answer names that list as its holder: no Suppression opens it.
-func TestTheListThatHoldsASlash24OfReputationIsNamed(t *testing.T) {
+// Scenario Outline: whether a Suppression could open the address
+// GIVEN the group A with a Custom List and the feed A1, and a /24 that Reputation put in the list of <one or both>
+// WHEN a row of an address of it is checked
+// THEN the answer says whether the Custom List, as it is published, holds the address, whichever feed the row names.
+func TestARowSaysThatTheCustomListHoldsTheAddress(t *testing.T) {
 	t.Parallel()
-	s := ipTree(t)
-	parsed(t, s, "A_custom_v4", "192.0.2.9\n192.0.2.20\n192.0.2.40\n")
-	parsed(t, s, "A1_v4", "198.51.100.9\n198.51.100.20\n198.51.100.40\n")
-	g := group("A", "Deny_Both", "deny", "A1")
-	g["customList"] = "192.0.2.9"
-	build(t, s, IPInput{Settings: policySettings(reputations["pMax"], g)})
-	for addr, want := range map[string]string{"192.0.2.77": "A_custom_v4", "198.51.100.77": "A1_v4"} {
-		if got := eventsOf(t, s).Check(eventlog.Logged{Action: firewall.Block, List: "pfB_A_v4", Feed: "Was_v4", Entry: addr, Address: netip.MustParseAddr(addr)}); got.Holder != want {
-			t.Errorf("%s: expected the holder %s, actual %+v", addr, want, got)
-		}
+	const three = "192.0.2.9\n192.0.2.20\n192.0.2.40\n"
+	for name, c := range map[string]struct {
+		custom, feed string
+		addr         string
+		want         bool
+	}{
+		"the /24 is in the Custom List":                               {three, "198.51.100.1\n", "192.0.2.77", true},
+		"and the Custom List has the address itself":                  {three, "192.0.2.9\n", "192.0.2.9", true},
+		"and the feed has the address itself":                         {three, "192.0.2.50\n", "192.0.2.50", true},
+		"the /24 is in the feed's list":                               {"198.51.100.1\n", three, "192.0.2.9", false},
+		"and the Custom List has the address itself, beside the feed": {"192.0.2.9\n", three, "192.0.2.9", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := ipTree(t)
+			s.Geo = func(string) string { return "US" }
+			parsed(t, s, "A_custom_v4", c.custom)
+			parsed(t, s, "A1_v4", c.feed)
+			g := group("A", "Deny_Both", "deny", "A1")
+			g["customList"] = "192.0.2.9"
+			build(t, s, IPInput{Settings: policySettings(reputations["for each feed"], g)})
+			l := eventsOf(t, s)
+			for _, list := range []string{"pfB_A_v4", "pfB_Deny_Aggregated_v4"} {
+				for _, row := range []eventlog.Logged{{Feed: "Was_v4", Entry: c.addr}, {Feed: repOnly, Entry: repNet}, {Feed: "A_custom_v4", Entry: c.addr}, {Feed: "A1_v4", Entry: c.addr}} {
+					row.Action, row.List, row.Address = firewall.Block, list, netip.MustParseAddr(c.addr)
+					if got := l.Check(row); got.Reputation != repNet || got.Custom != c.want {
+						t.Errorf("%+v: expected the Custom List to hold it: %t, actual %+v", row, c.want, got)
+					}
+				}
+			}
+		})
 	}
 }
 
-// Scenario Outline: an Update that changes no list
+// Scenario Outline: what is kept is what a comparison gives
+// GIVEN Reputation on, a group and DNSBLIP, which hold addresses of one /24
+// WHEN IP, dnsbl, unchanged and failed Updates run in every order of three
+// THEN after each the kept /24s and entries are those of the lists as that Update read and published them.
+func TestWhatReputationDidIsKeptRightInEveryOrderOfUpdates(t *testing.T) {
+	t.Parallel()
+	for kind, reputation := range reputations {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			s := ipTree(t)
+			s.Geo = func(string) string { return "US" }
+			dnsblip := filepath.Join(s.StateDir, "DNSBLIP_v4.txt")
+			in := IPInput{Settings: policySettings(reputation, group("A", "Deny_Both", "deny", "A1")),
+				DNSBLIP: []GeoSet{{Alias: "DNSBLIP_v4", Group: "DNSBLIP", Family: "ipv4", Action: "Deny_Both", ListClass: "deny", Path: dnsblip}}}
+			feeds := []string{"192.0.2.1\n", "192.0.2.1\n192.0.2.6\n192.0.2.7\n", "198.51.100.1\n"}
+			ips := []string{"192.0.2.3\n192.0.2.4\n192.0.2.5\n", "192.0.2.3\n"}
+			parsed(t, s, "A1_v4", feeds[0])
+			touch(t, dnsblip, ips[0])
+			feed, ip := 0, 0
+			names := map[string]string{"pfB_A_v4": "A1_v4", "pfB_DNSBLIP_v4": "DNSBLIP_v4"}
+			read := map[string]string{} // by alias, as the last Update that built it read it
+			steps := map[string]func(){
+				"unchanged": func() { build(t, s, in); read["pfB_A_v4"], read["pfB_DNSBLIP_v4"] = feeds[feed], ips[ip] },
+				"dnsbl": func() {
+					only := in
+					only.DNSBLIPOnly = true
+					build(t, s, only)
+					read["pfB_DNSBLIP_v4"] = ips[ip]
+				},
+			}
+			steps["feed"] = func() {
+				feed = (feed + 1) % len(feeds)
+				parsed(t, s, "A1_v4", feeds[feed])
+				steps["unchanged"]()
+			}
+			steps["DNSBLIP"] = func() {
+				ip = (ip + 1) % len(ips)
+				touch(t, dnsblip, ips[ip])
+				steps["dnsbl"]()
+			}
+			steps["failed"] = func() { // the state is saved and the lists are written, the file is not
+				feed = (feed + 1) % len(feeds)
+				parsed(t, s, "A1_v4", feeds[feed])
+				groups := filepath.Join(filepath.Dir(s.Folders["deny"]), listGroupsFile)
+				if err := os.RemoveAll(groups); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Join(groups, "in the way"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.Build(t.Context(), in); err == nil {
+					t.Fatal("expected the Update to fail")
+				}
+				if err := os.RemoveAll(groups); err != nil {
+					t.Fatal(err)
+				}
+				steps["unchanged"]()
+			}
+			kinds := slices.Sorted(maps.Keys(steps))
+			marked, log := 0, []string{"unchanged"}
+			steps["unchanged"]()
+			for _, a := range kinds {
+				for _, b := range kinds {
+					for _, c := range kinds {
+						for _, step := range []string{a, b, c} {
+							steps[step]()
+							log = append(log, step)
+							want := map[string]reputedNetworks{}
+							for alias, name := range names {
+								left, err := os.ReadFile(filepath.Join(s.Folders["deny"], name+".txt"))
+								if err != nil {
+									t.Fatal(err)
+								}
+								if networks, entries := ipset.ReputationIn([]ipset.Feed{{Name: name, Text: read[alias]}}, []string{string(left)}, false); networks != nil {
+									want[alias] = reputedNetworks{Networks: networks, Entries: entries}
+									marked++
+								}
+							}
+							if got := markedOf(t, s); !reflect.DeepEqual(got, want) {
+								t.Fatalf("after %q: expected %v, actual %v", log[max(0, len(log)-6):], want, got)
+							}
+						}
+					}
+				}
+			}
+			if marked == 0 {
+				t.Error("no Update marked anything")
+			}
+		})
+	}
+}
+
+// markedOf is what is kept of the aliases with a /24 of Reputation.
+func markedOf(t *testing.T, s IPSets) map[string]reputedNetworks {
+	t.Helper()
+	b, err := os.ReadFile(reputationFile(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := map[string]reputedNetworks{}
+	if err := json.Unmarshal(b, &kept); err != nil {
+		t.Fatal(err)
+	}
+	maps.DeleteFunc(kept, func(_ string, r reputedNetworks) bool { return r.Networks == nil })
+	for alias, r := range kept {
+		kept[alias] = reputedNetworks{Networks: r.Networks, Entries: r.Entries}
+	}
+	return kept
+}
+
+// Scenario Outline: an alias is compared again only when its lists or their settings changed
 // GIVEN Reputation on, and an Update that kept what it did
 // WHEN another Update runs after <a change>
-// THEN it compares the lists again only when the change can move the answer, or when what was kept is lost.
+// THEN what is kept of the alias stays as it is, or is made again.
 func TestTheListsAreComparedAgainOnlyAfterAChange(t *testing.T) {
 	t.Parallel()
-	const old = `{"pfB_Kept_v4":{"networks":[],"entries":{}}}` // no comparison writes this
-	permit := func(name string) map[string]any { return group(name, "Permit_Both", "permit", "P1") }
+	const mark = "100.64.0.0/24" // put in the file, where no comparison writes it
 	for change, c := range map[string]struct {
 		do      func(*testing.T, IPSets, *IPInput)
 		compare bool
 	}{
-		"nothing":          {func(*testing.T, IPSets, *IPInput) {}, false},
-		"a feed's entries": {func(t *testing.T, s IPSets, _ *IPInput) { parsed(t, s, "A1_v4", "192.0.2.9\n192.0.2.20\n192.0.2.50\n") }, true},
-		"a limit": {func(_ *testing.T, _ IPSets, in *IPInput) {
-			in.Settings["policy/ip"] = with(reputations["pMax"], map[string]any{"pMaxLimit": int64(1)})
+		"nothing": {func(*testing.T, IPSets, *IPInput) {}, false},
+		"another group": {func(_ *testing.T, _ IPSets, in *IPInput) {
+			in.Settings = policySettings(reputations["pMax"], group("A", "Deny_Both", "deny", "A1"), group("P", "Permit_Both", "permit", "P1"))
+		}, false},
+		"feed's entries": {func(t *testing.T, s IPSets, _ *IPInput) { parsed(t, s, "A1_v4", "192.0.2.9\n192.0.2.20\n192.0.2.50\n") }, true},
+		"published list": {func(_ *testing.T, _ IPSets, in *IPInput) {
+			in.Settings["policy/ip"] = with(reputations["pMax"], map[string]any{"suppressionV4": []any{map[string]any{"cidr": "192.0.2.77/32"}}})
 		}, true},
-		"the aliases": {func(_ *testing.T, _ IPSets, in *IPInput) {
-			in.Settings = policySettings(reputations["pMax"], group("A", "Deny_Both", "deny", "A1"), permit("P"))
+		"full /24": {func(_ *testing.T, _ IPSets, in *IPInput) {
+			in.Settings["policy/ip"] = with(reputations["pMax"], map[string]any{"dedup": true})
 		}, true},
-		"an upgrade": {func(t *testing.T, s IPSets, _ *IPInput) {
+		"upgrade": {func(t *testing.T, s IPSets, _ *IPInput) {
 			if err := os.Remove(reputationFile(s)); err != nil {
 				t.Fatal(err)
 			}
 		}, true},
-		"damage": {func(t *testing.T, s IPSets, _ *IPInput) { touch(t, reputationFile(s), old[:9]) }, true},
-		"a dnsbl Update with nothing kept": {func(t *testing.T, s IPSets, in *IPInput) {
-			if err := os.Remove(reputationFile(s)); err != nil {
-				t.Fatal(err)
-			}
-			dnsblip := filepath.Join(s.StateDir, "DNSBLIP_v4.txt")
-			touch(t, dnsblip, "198.51.100.1\n198.51.100.2\n198.51.100.3\n")
-			build(t, s, IPInput{Settings: in.Settings, DNSBLIPOnly: true, DNSBLIP: []GeoSet{{Alias: "DNSBLIP_v4", Group: "DNSBLIP", Family: "ipv4", Action: "Deny_Both", ListClass: "deny", Path: dnsblip}}})
-		}, true},
+		"damage":      {func(t *testing.T, s IPSets, _ *IPInput) { touch(t, reputationFile(s), `{"pfB_A_v4"`) }, true},
+		"a null file": {func(t *testing.T, s IPSets, _ *IPInput) { touch(t, reputationFile(s), "null") }, true},
 	} {
 		t.Run(change, func(t *testing.T) {
 			t.Parallel()
@@ -261,12 +402,19 @@ func TestTheListsAreComparedAgainOnlyAfterAChange(t *testing.T) {
 			parsed(t, s, "P1_v4", "203.0.113.1\n")
 			in := IPInput{Settings: policySettings(reputations["pMax"], group("A", "Deny_Both", "deny", "A1"))}
 			build(t, s, in)
-			touch(t, reputationFile(s), old)
+			b, err := os.ReadFile(reputationFile(s))
+			if err != nil {
+				t.Fatal(err)
+			}
+			touch(t, reputationFile(s), strings.Replace(string(b), repNet, mark, 1))
 			c.do(t, s, &in)
 			build(t, s, in)
-			b, err := os.ReadFile(reputationFile(s))
-			if err != nil || (string(b) != old) != c.compare || c.compare && !strings.Contains(string(b), repNet) {
-				t.Errorf("expected a comparison: %t, actual %s (%v)", c.compare, b, err)
+			want := mark
+			if c.compare {
+				want = repNet
+			}
+			if got := markedOf(t, s)["pfB_A_v4"].Networks; !slices.Equal(got, []string{want}) {
+				t.Errorf("expected %s, actual %v", want, got)
 			}
 		})
 	}

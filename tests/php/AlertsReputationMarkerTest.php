@@ -20,7 +20,7 @@ use PHPUnit\Framework\TestCase;
 final class AlertsReputationMarkerTest extends TestCase
 {
 	private const NET = '192.0.2.0/24';
-	private const LISTED = ['listed' => TRUE, 'feed' => '', 'entry' => '', 'alias' => '', 'reputation' => '', 'holder' => ''];
+	private const LISTED = ['listed' => TRUE, 'feed' => '', 'entry' => '', 'alias' => '', 'reputation' => '', 'custom' => FALSE];
 
 	/** @var array<string, mixed> */
 	private array $savedGlobals = [];
@@ -165,22 +165,21 @@ final class AlertsReputationMarkerTest extends TestCase
 		mkdir($dir);
 		touch("{$dir}/pfB_A_v4.txt");
 		$GLOBALS['pfb']['aliasdir'] = $dir;
-		$icons = [];
 		try {
-			foreach (['A_custom_v4', 'A1_v4'] as $holder) {
-				foreach (['Reputation' => self::NET, 'A1_v4' => '192.0.2.9'] as $feed => $entry) {
-					$this->answer = array_replace(self::LISTED, ['reputation' => self::NET, 'holder' => $holder]);
+			foreach ([TRUE, FALSE] as $custom) {
+				foreach (['Reputation' => self::NET, 'A1_v4' => '192.0.2.9', 'A_custom_v4' => '192.0.2.9'] as $feed => $entry) {
+					$this->answer = array_replace(self::LISTED, ['reputation' => self::NET, 'custom' => $custom]);
 					$html = $this->row($feed, $entry, self::NET);
-					$icons[$holder][$feed] = [str_contains($html, 'id="PFBIPSUP|'), str_contains($html, 'id="IPULCK|')];
+					$this->assertSame(!$custom, str_contains($html, 'id="PFBIPSUP|'), "Suppress, {$feed}, in the Custom List: " . var_export($custom, TRUE));
+					$this->assertSame(!$custom, str_contains($html, 'id="IPULCK|'), "Unlock, {$feed}, in the Custom List: " . var_export($custom, TRUE));
 				}
 			}
+			$this->answer = NULL;
+			$this->assertStringNotContainsString('id="IPULCK|', $this->row('A_custom_v4', '192.0.2.9', self::NET), 'Core is down: the feed decides');
 		} finally {
 			unlink("{$dir}/pfB_A_v4.txt");
 			rmdir($dir);
 		}
-		$none = ['Reputation' => [FALSE, FALSE], 'A1_v4' => [FALSE, FALSE]];
-		$both = ['Reputation' => [TRUE, TRUE], 'A1_v4' => [TRUE, TRUE]];
-		$this->assertSame(['A_custom_v4' => $none, 'A1_v4' => $both], $icons);
 	}
 
 	/** Only a /24 makes the one more column a marker: a row of any other shape stays refused. */

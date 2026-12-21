@@ -189,11 +189,6 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	next := p.State()
 	matches := matchLists(next.MatchRep, next.MatchExempt)
 	if !in.DNSBLIPOnly {
-		if len(changed) > 0 { // before the state says that they are built
-			if err := s.forgetReputation(); err != nil {
-				return out, err
-			}
-		}
 		// before the state forgets them; the new ones are written after it names them: no failure leaves a file it does not know
 		if err := s.removeMatchLists(matchLists(st.MatchRep, st.MatchExempt), matches); err != nil {
 			return out, err
@@ -731,51 +726,41 @@ func (s IPSets) writeListGroups(groups []ipGroup, claims []claim, only bool) err
 	if err != nil {
 		return err
 	}
-	if !only && !sameContent(path, b) {
-		if err := s.forgetReputation(); err != nil {
-			return err
-		}
-	}
 	return writeList(path, string(b))
 }
 
 // listReputationFile, beside the list folders, holds each /24 that Reputation blocks in the lists of an alias, and the entries there of the
 // alias's feeds as they were read: Core's event log says by it that Reputation blocked an address (eventlog's reputationFile, issue #5134).
-// There is none while Reputation is off, nor while the lists or their aliases may have changed since they were compared.
+// There is none while Reputation is off.
 const listReputationFile = "ip_lists.reputation"
 
 type reputedNetworks struct {
-	Networks []string            `json:"networks"`
-	Entries  map[string][]string `json:"entries"`
+	Key      string              `json:"key"` // names all that the rest was made from
+	Networks []string            `json:"networks,omitempty"`
+	Entries  map[string][]string `json:"entries,omitempty"`
 }
 
-func (s IPSets) reputationPath() string {
-	return filepath.Join(filepath.Dir(s.Folders["deny"]), listReputationFile)
-}
-
-func (s IPSets) forgetReputation() error {
-	if err := os.Remove(s.reputationPath()); !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return nil
-}
-
-// writeReputation writes listReputationFile, deny being the lists of the deny class as they are published, unless what it holds still counts.
-// With only, for a dnsbl Update, the other aliases stay as they are there; with nothing there, the next Update of the groups compares all.
+// writeReputation writes listReputationFile, deny being the lists of the deny class as they are published. An alias whose lists were already
+// compared as they are keeps the result. With only, for a dnsbl Update, the other aliases stay as they are there.
 func (s IPSets) writeReputation(groups []ipGroup, claims []claim, deny map[string]string, set ipset.Settings, only bool) error {
+	path := filepath.Join(filepath.Dir(s.Folders["deny"]), listReputationFile)
 	if !set.Rep && !set.DRep && !set.PRep {
-		return s.forgetReputation()
+		if err := os.Remove(path); !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
 	}
-	text, err := readList(s.reputationPath())
+	text, err := readList(path)
 	if err != nil {
 		return err
 	}
-	var aliases map[string]reputedNetworks
-	if known := json.Unmarshal([]byte(text), &aliases) == nil; known != only {
-		return nil
+	var old map[string]reputedNetworks
+	if json.Unmarshal([]byte(text), &old) != nil {
+		old = nil // damaged, or none: all are compared
 	}
-	if !only {
-		aliases = map[string]reputedNetworks{}
+	aliases := map[string]reputedNetworks{}
+	if only {
+		maps.Copy(aliases, old)
 	}
 	for _, c := range claims {
 		g := groups[c.group]
@@ -784,19 +769,25 @@ func (s IPSets) writeReputation(groups []ipGroup, claims []claim, deny map[strin
 		}
 		var read []ipset.Feed
 		var left []string
+		full := set.Dup || set.Agg
+		key := fmt.Sprintf("1 %t", full) // 1: how ReputationIn compares, to be raised with a change of its answers
 		for _, l := range g.lists {
 			read, left = append(read, ipset.Feed{Name: l.name, Text: l.text}), append(left, deny[l.name])
+			key += fmt.Sprintf("\n%s %s %s", l.name, digest.Bytes([]byte(l.text)), digest.Bytes([]byte(deny[l.name])))
 		}
-		delete(aliases, c.set.Name)
-		if networks, entries := ipset.ReputationIn(read, left, set.Dup || set.Agg); networks != nil {
-			aliases[c.set.Name] = reputedNetworks{networks, entries}
+		r := reputedNetworks{Key: digest.Bytes([]byte(key))}
+		if was := old[c.set.Name]; was.Key == r.Key {
+			r = was
+		} else {
+			r.Networks, r.Entries = ipset.ReputationIn(read, left, full)
 		}
+		aliases[c.set.Name] = r
 	}
 	b, err := json.Marshal(aliases)
 	if err != nil {
 		return err
 	}
-	return writeList(s.reputationPath(), string(b))
+	return writeList(path, string(b))
 }
 
 // ListsDigestFile, beside the list folders, holds the lists' combined digest (issue #3977): the xxh128 of each list's class,
