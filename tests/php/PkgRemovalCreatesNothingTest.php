@@ -1,0 +1,72 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Issue #5288: pfSense 26.10 runs the package's removal step twice within one `pkg delete` (the package's deinstall
+ * script, then a pkg trigger). After a keep=off first pass removed everything, the second pass's disable pass created
+ * the package's folders and wrote a fresh DNSBL settings section, which its Keep Settings default (on) then kept. A
+ * removal tolerates the absence of what it removes and creates nothing, so a second pass changes nothing.
+ */
+#[CoversFunction('pfb_global')]
+#[CoversFunction('pfb_apply_enter')]
+final class PkgRemovalCreatesNothingTest extends TestCase
+{
+	private mixed $saved_config;
+	private array $saved_folders;
+	private string $dir;
+
+	protected function setUp(): void
+	{
+		$this->saved_config = $GLOBALS['config'] ?? NULL;
+		$this->saved_folders = $GLOBALS['pfb']['folder_array'];
+		$this->dir = sys_get_temp_dir() . '/pfb5288_' . bin2hex(random_bytes(6));
+		$GLOBALS['pfb']['folder_array'] = ["{$this->dir}/log/pfblockerng", "{$this->dir}/db/pfb_outpost"];
+		$GLOBALS['config'] = [];
+	}
+
+	protected function tearDown(): void
+	{
+		$GLOBALS['config'] = $this->saved_config;
+		$GLOBALS['pfb']['folder_array'] = $this->saved_folders;
+		unset($GLOBALS['pfb']['hook_lifecycle']);
+		if (is_dir($this->dir)) {
+			rmdir_recursive($this->dir);
+		}
+	}
+
+	private function packageSections(): array
+	{
+		return array_values(array_filter(array_keys((array) ($GLOBALS['config']['installedpackages'] ?? [])),
+		    fn($section): bool => str_starts_with((string) $section, 'pfblockerng')));
+	}
+
+	public function testARemovalCreatesNoFolder(): void
+	{
+		$GLOBALS['pfb']['hook_lifecycle'] = 'uninstall';
+		@pfb_global();
+		foreach ($GLOBALS['pfb']['folder_array'] as $folder) {
+			$this->assertDirectoryDoesNotExist($folder);
+		}
+	}
+
+	public function testARemovalWritesNoSettingsSection(): void
+	{
+		$GLOBALS['pfb']['hook_lifecycle'] = 'uninstall';
+		@pfb_apply_enter();
+		$this->assertSame([], $this->packageSections());
+	}
+
+	public function testOutsideARemovalTheFoldersAndTheDnsblPolicyAreStillSetUp(): void
+	{
+		@pfb_global();
+		foreach ($GLOBALS['pfb']['folder_array'] as $folder) {
+			$this->assertDirectoryExists($folder);
+		}
+		@pfb_apply_enter();
+		$this->assertSame(['pfblockerngdnsblsettings'], $this->packageSections());
+	}
+}
