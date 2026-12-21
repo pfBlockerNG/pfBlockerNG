@@ -243,6 +243,43 @@ final class DownloadExtractedPayloadSanityTest extends TestCase
 			'the previously served payload must survive');
 	}
 
+	/**
+	 * Scenario: an archive list whose rows carry commas.
+	 *   Given a DNSBL feed (no IP version) or an IPv4 feed, delivered as $kind.
+	 *   When its member holds a one-line list, a remark with commas and an Adblock rule with commas.
+	 *   Then a DNSBL feed is published as delivered in every archive kind, and only an IPv4 ZIP has
+	 *        its one-line list split into lines, with the remark kept whole.
+	 *
+	 * @return array<string, array{0: string, 1: string, 2: string, 3: string}>
+	 */
+	public static function commaRows(): array
+	{
+		$dnsbl = "a.example # http://a.example/x,b.example,y\nc.example,d.example\n"
+			. "||ads.example^\$domain=a.example,b.example\n";
+		$ip = "192.0.2.1 # http://a.example/x,198.51.100.9,y\n192.0.2.2,192.0.2.3\n";
+		return [
+			'DNSBL zip is read as delivered'  => ['zip', '', $dnsbl, $dnsbl],
+			'DNSBL gzip is read as delivered' => ['gz', '', $dnsbl, $dnsbl],
+			'IPv4 zip splits its list, not its remark' => ['zip', '_v4', $ip,
+				"192.0.2.1 # http://a.example/x,198.51.100.9,y\n192.0.2.2\n192.0.2.3\n"],
+			'IPv4 gzip is read as delivered'  => ['gz', '_v4', $ip, $ip],
+		];
+	}
+
+	#[DataProvider('commaRows')]
+	public function test_only_an_ip_zip_list_is_split_at_its_commas(
+		string $kind,
+		string $vtype,
+		string $payload,
+		string $published
+	): void {
+		$base = $this->seedPublication();
+		$result = $this->downloadArchive($kind, $payload, $base, PfbToggle::Off, $vtype);
+
+		$this->assertTrue($result->success, 'a list with commas must ingest');
+		$this->assertSame($published, file_get_contents("{$base}.orig"));
+	}
+
 	private static function payload(string $name): string
 	{
 		switch ($name) {
@@ -330,7 +367,7 @@ final class DownloadExtractedPayloadSanityTest extends TestCase
 		}
 	}
 
-	private function downloadArchive(string $kind, string $payload, string $base, PfbToggle $flag): PfbDownloadResult
+	private function downloadArchive(string $kind, string $payload, string $base, PfbToggle $flag, string $vtype = ''): PfbDownloadResult
 	{
 		if ($kind === 'zip') {
 			$this->requirePipefailShell();
@@ -410,6 +447,7 @@ PHP;
 			header: self::HEADER,
 			format: '',
 			logType: 1,
+			versionType: $vtype,
 			timeout: 30,
 			type: '',
 		));

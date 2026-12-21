@@ -6,10 +6,12 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The ZIP feed arm turns a comma-separated member into one entry per line:
- * ", " becomes "; " and every other comma a newline. That rewrite must run
- * over bounded chunks (a one-line member must not be buffered whole) and give
- * the same bytes as the sed | tr pipeline it replaces.
+ * An IP list delivered as a ZIP is turned into one entry per line: ", "
+ * becomes "; " and every other comma a newline, except a comma after a '#' on
+ * its line, which is part of a remark. Outside remarks the bytes stay those of
+ * the sed | tr pipeline the rewrite replaced, at any chunk size, so the one-line
+ * lists it exists for (StopForumSpam, myip.ms rows) come out unchanged. A DNSBL
+ * ZIP is not rewritten at all (DownloadExtractedPayloadSanityTest).
  */
 #[CoversFunction('pfb_zip_comma_rewrite')]
 final class ZipCommaRewriteTest extends TestCase
@@ -52,7 +54,39 @@ final class ZipCommaRewriteTest extends TestCase
 			'no trailing newline'  => ['a,b, c'],
 			'empty'                => [''],
 			'only commas'          => [',,, ,'],
+			'one-line IP list, as bannedips'  => ['1.0.210.182,1.0.215.178,1.0.219.177,2001:db8::1'],
+			'one IP per line, as listed_ip_N' => ["1.0.219.177\n1.52.237.170\n1.53.93.21\n"],
+			'remark row, as myip.ms'          => ["1.0.136.29\t\t\t # 2018-11-12, node-1lp.example.net, THA, 2\n"],
+			'CRLF remark header, as myip.ms'  => ["# URL: https://myip.ms/browse/blacklist\r\n#\r\n\n"],
 		];
+	}
+
+	/**
+	 * A comma after a '#' belongs to the remark and stays; the next line splits again.
+	 *
+	 * @return array<string, array{string, string}>
+	 */
+	public static function remarks(): array
+	{
+		return [
+			'URL in a remark'            => ["1.2.3.4 # http://a.example/x,9.9.9.9,y\n", "1.2.3.4 # http://a.example/x,9.9.9.9,y\n"],
+			'count in a header remark'   => ["# Total: 214,289 ip\n1.2.3.4,5.6.7.8\n", "# Total: 214,289 ip\n1.2.3.4\n5.6.7.8\n"],
+			'entries split before #'     => ["1.2.3.4,5.6.7.8 # a,b\n", "1.2.3.4\n5.6.7.8 # a,b\n"],
+			'comma blank still "; "'     => ["1.2.3.4 # a, b,c\n", "1.2.3.4 # a; b,c\n"],
+			'remark comma at end of file' => ['1.2.3.4 # a,', '1.2.3.4 # a,'],
+			'remark ends at LF, not CR'  => ["1.2.3.4 #\r\n5.6.7.8,9.9.9.9\r\n", "1.2.3.4 #\r\n5.6.7.8\n9.9.9.9\r\n"],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('remarks')]
+	public function testACommaInARemarkStaysOnItsLineAtEveryChunkSize(string $in, string $expected): void
+	{
+		foreach ([1, 2, 3, 5, 1048576] as $chunk) {
+			$p = "{$this->dir}/m.txt";
+			file_put_contents($p, $in);
+			$this->assertTrue(pfb_zip_comma_rewrite($p, $chunk));
+			$this->assertSame($expected, file_get_contents($p), "chunk {$chunk}");
+		}
 	}
 
 	#[\PHPUnit\Framework\Attributes\DataProvider('samples')]
@@ -100,7 +134,7 @@ final class ZipCommaRewriteTest extends TestCase
 	{
 		$code = (string) file_get_contents(__DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng.inc');
 		$this->assertFalse(str_contains($code, "/usr/bin/sed 's/,[[:space:]]/; /g'"), 'the sed stage buffers a whole line');
-		$this->assertSame(1, preg_match('/if\s*\(!pfb_zip_comma_rewrite\(\$staged\)\)\s*\{\s*return\s/', $code), 'a failed rewrite must fail the publication');
+		$this->assertSame(1, preg_match('/if\s*\(\$zip_split_commas\s*&&\s*!pfb_zip_comma_rewrite\(\$staged\)\)\s*\{\s*return\s/', $code), 'a failed rewrite must fail the publication');
 		$this->assertSame(0, preg_match('/not masked by the trailing\s*\/\/ tr \(issue #819\)/', $code));
 	}
 }
