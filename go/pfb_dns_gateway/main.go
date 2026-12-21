@@ -490,7 +490,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		ctl.serve(g)
 	}
 	g.wg.Add(1)
-	go func() { // a rewrite of the config or any file it includes reaches the matcher within a second
+	go func() { // a rewrite of the config or any file it includes reaches the matcher within two seconds (ACL.Refresh)
 		defer g.wg.Done()
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
