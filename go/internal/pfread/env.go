@@ -2,6 +2,7 @@ package pfread
 
 import (
 	"errors"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -50,39 +51,23 @@ func truth(r fwsim.Route, yes func(fwsim.Route) bool) fwsim.Holding {
 	return fwsim.Holding{Is: fwsim.No}
 }
 
-// dynamic is an interface's addresses, as pf's dynamic addresses take them: its own, or with :network their networks; :0 leaves out the
-// aliases, keeping the first address of each family. self is every interface's.
+// dynamic is whether pf's dynamic address of an interface, a group or self holds the address.
 func (e Env) dynamic(parts []string, a netip.Addr) fwsim.Holding {
-	names := e.members(parts[0])
-	if parts[0] == "self" {
-		names = nil
-		for n := range e.Addrs {
-			names = append(names, n)
-		}
-	}
-	network, primary := slices.Contains(parts, "network"), slices.Contains(parts, "0")
-	for _, f := range []string{"broadcast", "peer"} {
-		if slices.Contains(parts, f) {
-			// shortcut: neither address is read from the interfaces; read them if pfSense's rules come to use them
+	var flags uint8
+	for _, f := range parts[1:] {
+		switch f {
+		case "network":
+			flags |= ifNetwork
+		case "0":
+			flags |= ifNoAlias
+		default:
+			// shortcut: broadcast and peer addresses are not read from the interfaces; read them if pfSense's rules come to use them
 			return fwsim.Holding{Why: "iface_" + f}
 		}
 	}
-	for _, n := range names {
-		var seen4, seen6 bool
-		for _, p := range e.Addrs[n] {
-			if primary {
-				seen := &seen6
-				if p.Addr().Is4() {
-					seen = &seen4
-				}
-				if *seen {
-					continue
-				}
-				*seen = true
-			}
-			if network && p.Masked().Contains(a) || p.Addr() == a {
-				return fwsim.Holding{Is: fwsim.Yes}
-			}
+	for _, p := range e.ifaceAddrs(parts[0], flags) {
+		if p.Contains(a) {
+			return fwsim.Holding{Is: fwsim.Yes}
 		}
 	}
 	return fwsim.Holding{Is: fwsim.No}
@@ -90,8 +75,8 @@ func (e Env) dynamic(parts []string, a netip.Addr) fwsim.Holding {
 
 // Route is to the firewall for one of its addresses, else the routing table's.
 func (e Env) Route(p fwsim.Packet) fwsim.Route {
-	for n, ps := range e.Addrs {
-		for _, x := range ps {
+	for _, n := range slices.Sorted(maps.Keys(e.Addrs)) {
+		for _, x := range e.Addrs[n] {
 			if x.Addr() == p.Dst.Addr {
 				return fwsim.Route{ID: "local", Kind: fwsim.RouteLocal, Out: n}
 			}

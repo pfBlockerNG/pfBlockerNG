@@ -41,18 +41,26 @@ func load(src Source) (*Loaded, error) {
 				continue
 			}
 			if l.Busy[a], err = busy(src, a); err != nil {
-				return nil, err
+				return nil, stale(src, read, err) // a reload may have taken the anchor away
 			}
 		}
 	}
-	for _, rs := range read {
-		if ok, err := src.Current(rs); err != nil {
-			return nil, err
-		} else if !ok {
-			return nil, pfnl.ErrReloaded
-		}
+	if err := stale(src, read, nil); err != nil {
+		return nil, err
 	}
 	return l, nil
+}
+
+// stale is ErrReloaded when pf loaded one of the rulesets again since it was read, else err.
+func stale(src Source, read []*pfnl.Ruleset, err error) error {
+	for _, rs := range read {
+		if ok, e := src.Current(rs); e != nil {
+			return e
+		} else if !ok {
+			return pfnl.ErrReloaded
+		}
+	}
+	return err
 }
 
 // busy is whether the anchor holds rules of its kind. A call that ends in "/*" steps into each anchor directly in that path.
@@ -70,8 +78,11 @@ func busy(src Source, a Anchor) (bool, error) {
 	}
 	for _, p := range paths {
 		rs, err := src.Rules(p, a.Kind)
-		if err != nil || len(rs.Rules) > 0 {
-			return err == nil, err
+		if err != nil {
+			return false, err
+		}
+		if len(rs.Rules) > 0 {
+			return true, nil
 		}
 	}
 	return false, nil

@@ -96,6 +96,11 @@ var harmless = map[uint16]bool{
 	65: true, 66: true, 67: true, 68: true, 69: true, 70: true, 71: true, 79: true, 80: true, 81: true, 86: true, 89: true, 90: true,
 }
 
+// shown are the fields that Rule holds.
+var shown = map[uint16]bool{1: true, 2: true, 3: true, 4: true, 5: true, 8: true, 9: true, 11: true, 23: true, 33: true, 34: true, 35: true,
+	38: true, 39: true, 40: true, 41: true, 42: true, 43: true, 44: true, 45: true, 46: true, 47: true, 48: true, 51: true, 72: true,
+	73: true, 75: true, 77: true, 78: true, 84: true, 85: true}
+
 func decodeRule(a attrs) (r Rule, err error) {
 	r = Rule{
 		Nr: uint32(a.num(23)), Tracker: uint32(a.num(3)), Action: uint8(a.num(34)), Dir: uint8(a.num(35)), Quick: a.num(38) != 0,
@@ -127,9 +132,6 @@ func decodeRule(a attrs) (r Rule, err error) {
 			return r, err
 		}
 	}
-	shown := map[uint16]bool{1: true, 2: true, 3: true, 4: true, 5: true, 8: true, 9: true, 11: true, 23: true, 33: true, 34: true, 35: true,
-		38: true, 39: true, 40: true, 41: true, 42: true, 43: true, 44: true, 45: true, 46: true, 47: true, 48: true, 51: true, 72: true,
-		73: true, 75: true, 77: true, 78: true, 84: true, 85: true}
 	for _, f := range a {
 		if shown[f.id] || harmless[f.id] || !set(f) {
 			continue

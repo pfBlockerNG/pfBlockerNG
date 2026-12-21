@@ -1836,9 +1836,10 @@ pull's reconcile repairs a table that went missing.
 
 Privileged; read-only. Issue #5138: what pf, with the rules it has loaded now, would do with the first packet of a new connection.
 The Outpost answers it itself, from the kernel (`go/internal/pfread`), and Core never sees it. The body is a `fwsim.Packet` and the
-answer a `fwsim.Result` (`go/fwsim/model.go`), with Go's field names. A body that is not one packet, or a packet the simulator
-refuses, is `invalid_argument`; pf, the interfaces or the routing table that cannot be read is `unavailable`. Nothing is sent and
-nothing changes.
+answer a `fwsim.Result` (`go/fwsim/model.go`), with Go's field names. Like Core's methods it serves root alone, called with
+POST. A body that is not one packet, or a packet the simulator refuses, is `invalid_argument`; pf or the interfaces that cannot be
+read is `unavailable`, and a ruleset that the reader made and the simulator refuses is `internal`. A route that the routing table
+cannot give is a routing step with the code `route_socket`, in the answer. Nothing is sent and nothing changes.
 
 ### FirewallEvents
 

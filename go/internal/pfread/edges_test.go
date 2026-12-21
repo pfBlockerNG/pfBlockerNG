@@ -75,11 +75,14 @@ func TestBinatOfInterfaces(t *testing.T) {
 		to      []netip.Prefix
 	}{
 		"from an interface's network": {pfx("10.0.0.1/24"), pfnl.Rule{Action: pfnl.Binat, Dir: in, Family: inet, Src: pfnl.Endpoint{Addr: iface},
+			RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("203.0.113.0/24")}}}}, "", pfx("10.0.0.1/32")},
+		"from an interface's network, said so": {pfx("10.0.0.1/24"), pfnl.Rule{Action: pfnl.Binat, Dir: in, Family: inet,
+			Src: pfnl.Endpoint{Addr: pfnl.Addr{Type: 2, Name: "igb0", IfaceFlags: 1}},
 			RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("203.0.113.0/24")}}}}, "", pfx("10.0.0.0/24")},
-		"to an interface's network": {pfx("203.0.113.9/24"), pfnl.Rule{Action: pfnl.Binat, Dir: out, Family: inet, Src: pfnl.Endpoint{Addr: net("10.0.0.0/24")},
-			RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: iface}}}}, "", pfx("203.0.113.0/24")},
+		"to an interface's address": {pfx("203.0.113.9/24"), pfnl.Rule{Action: pfnl.Binat, Dir: out, Family: inet, Src: pfnl.Endpoint{Addr: net("10.0.0.0/24")},
+			RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: iface}}}}, "", pfx("203.0.113.9/32")},
 		"to an interface with two": {pfx("203.0.113.9/24", "198.51.100.9/24"), pfnl.Rule{Action: pfnl.Binat, Dir: out, Family: inet, Src: pfnl.Endpoint{Addr: net("10.0.0.0/24")},
-			RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: iface}}}}, "", pfx("203.0.113.0/24")},
+			RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: iface}}}}, "pool", nil}, // pf takes its address only when it has one
 		"with a route": {nil, pfnl.Rule{Action: pfnl.Binat, Dir: out, Family: inet, Src: pfnl.Endpoint{Addr: net("10.0.0.0/24")},
 			RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("203.0.113.0/24")}}}, Route: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("192.0.2.1/32")}}}}, "pool", nil},
 	} {

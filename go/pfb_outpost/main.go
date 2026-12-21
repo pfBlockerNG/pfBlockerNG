@@ -443,34 +443,51 @@ func (s *supervisor) proxy() http.Handler {
 }
 
 // simulateFirewall answers the Outpost's own read-only method (#5138): what pf, with the rules it has loaded now, would do with the
-// first packet of a new connection. The body is an fwsim.Packet, the answer an fwsim.Result.
+// first packet of a new connection. The body is an fwsim.Packet, the answer an fwsim.Result. Like Core it serves root alone, by POST.
 func (s *supervisor) simulateFirewall(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	fail := func(status int, code, message string) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": message}})
+	}
+	if c, _ := r.Context().Value(callerKey{}).(caller); c.uid != 0 {
+		s.logf("refused a caller of uid %d of SimulateFirewall: it serves root alone", c.uid)
+		fail(http.StatusUnauthorized, "unauthenticated", "the caller is not the local privileged process this API serves")
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		fail(http.StatusMethodNotAllowed, "method_not_allowed", "methods are called with POST")
+		return
+	}
 	var p fwsim.Packet
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(&p)
-	if err == nil && dec.More() {
-		err = errors.New("more than one packet")
+	if err == nil && dec.Decode(&struct{}{}) != io.EOF {
+		err = errors.New("the body is one packet and nothing after it")
 	}
-	status, code := http.StatusBadRequest, "invalid_argument"
-	var res fwsim.Result
-	if err == nil {
-		simulate := s.simulate
-		if simulate == nil {
-			simulate = pfread.Simulate
-		}
-		if res, err = simulate(r.Context(), p); errors.Is(err, pfread.ErrUnavailable) {
-			status, code = http.StatusServiceUnavailable, "unavailable"
-		}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
 	if err != nil {
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": err.Error()}})
+		fail(http.StatusBadRequest, "invalid_argument", err.Error())
 		return
 	}
-	_ = json.NewEncoder(w).Encode(res)
+	simulate := s.simulate
+	if simulate == nil {
+		simulate = pfread.Simulate
+	}
+	res, err := simulate(r.Context(), p)
+	switch {
+	case errors.Is(err, pfread.ErrUnavailable):
+		fail(http.StatusServiceUnavailable, "unavailable", err.Error())
+	case errors.Is(err, pfread.ErrInternal):
+		s.logf("SimulateFirewall: %v", err)
+		fail(http.StatusInternalServerError, "internal", err.Error())
+	case err != nil:
+		fail(http.StatusBadRequest, "invalid_argument", err.Error())
+	default:
+		_ = json.NewEncoder(w).Encode(res)
+	}
 }
 
 // callCore calls a method of the running Core as the Outpost itself, and returns the answer's HTTP status.

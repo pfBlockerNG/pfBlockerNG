@@ -113,6 +113,13 @@ func (c *Conn) ask(family uint16, cmd byte, body ...[]byte) (attrs, error) {
 		return nil, err
 	}
 	var answer attrs
+	answered := false
+	done := func() (attrs, error) {
+		if !answered {
+			return nil, errShort
+		}
+		return answer, nil
+	}
 	for {
 		b, err := c.recv()
 		if err != nil {
@@ -138,9 +145,9 @@ func (c *Conn) ask(family uint16, cmd byte, body ...[]byte) (attrs, error) {
 				if e := le.Uint32(body); e != 0 {
 					return nil, syscall.Errno(e)
 				}
-				return answer, nil
+				return done()
 			case kind == kindDone:
-				return answer, nil
+				return done()
 			case kind == family:
 				if len(body) < 4 {
 					return nil, errShort
@@ -148,6 +155,7 @@ func (c *Conn) ask(family uint16, cmd byte, body ...[]byte) (attrs, error) {
 				if answer, err = parse(bytes.Clone(body[4:])); err != nil {
 					return nil, err
 				}
+				answered = true
 			}
 		}
 	}
