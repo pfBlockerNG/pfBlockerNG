@@ -813,7 +813,7 @@ final class CoreSettingsBackendTest extends TestCase
 		// When the adapter serves the write
 		$out = pfb_core_settings_serve((string) json_encode(self::writeRequest($current, array_merge($current, ['idnBlockMalicious' => FALSE]))));
 
-		// Then the reply is the refusal, as one JSON object, with nothing written and the lock released
+		// Then the reply is the refusal, as one JSON object, with nothing written
 		$reply = json_decode($out, TRUE);
 		$this->assertSame('unavailable', $reply['error']['code'], $out);
 		$this->assertStringContainsString('config.xml could not be written', $reply['error']['message']);

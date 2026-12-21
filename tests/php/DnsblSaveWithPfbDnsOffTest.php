@@ -24,7 +24,7 @@ final class DnsblSaveWithPfbDnsOffTest extends TestCase
 
 	/**
 	 * @param array<string,mixed> $case what DnsSaveWorker stores and posts differently from its default form (ignored by DnsblSaveWorker)
-	 * @return array<string,mixed> the worker's result: disk, before, events, lockHeld, inputErrors, pendingMarked, returned, ...
+	 * @return array<string,mixed> the worker's result: disk, before, events, inputErrors, pendingMarked, returned, ...
 	 */
 	private function runWorker(string $worker, string $scenario, array $case = []): array
 	{
@@ -79,7 +79,7 @@ final class DnsblSaveWithPfbDnsOffTest extends TestCase
 		// and the pfB-DNS enable is exactly what it was: a save of DNSBL never moves it
 		$this->assertSame(self::at($result['before'], self::DNS . '/pfb_dns'), self::at($result['disk'], self::DNS . '/pfb_dns'));
 
-		// and it applies on the next Update, through the redirect, with the lock released
+		// and it applies on the next Update, through the redirect
 		$this->assertTrue($result['pendingMarked'], 'marked pending');
 		$this->assertFalse($result['returned'], 'ends through the redirect');
 	}

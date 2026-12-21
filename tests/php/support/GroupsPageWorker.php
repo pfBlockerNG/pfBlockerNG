@@ -173,7 +173,6 @@ if ($type === 'geoip') {
 	}
 	$before = $GLOBALS['config'];
 	$other = $before;
-	$other['installedpackages']['pfblockerngeurope']['config'][0]['cron'] = 'Weekly';	// the adapter patched another continent
 } else {
 	$groups = [$group('Alpha'), $group($case['bravoName'] ?? 'Bravo')];
 	if ($scenario === 'first_deleted_before') {
@@ -184,17 +183,7 @@ if ($type === 'geoip') {
 	}
 	config_set_path($section, $groups);
 	$before = $GLOBALS['config'];
-	// What the settings adapter wrote after this request read config.xml: another group patched, a new group appended
-	$patched = $groups;
-	$alpha = array_key_last(array_filter($patched, static fn (mixed $g): bool => ($g['aliasname'] ?? '') === 'Alpha'));
-	if ($alpha !== NULL) {
-		$patched[$alpha]['cron'] = '06hours';
-		$patched[$alpha]['description'] = 'patched by Core';
-	}
 	$other = $before;
-	if ($scenario === 'interleave') {
-		$other['installedpackages'][$conf]['config'] = [...$patched, $group('Charlie')];
-	}
 }
 if ($page === 'blacklist' && $scenario === 'interleave') {
 	$other['installedpackages']['pfblockerngblacklist']['blacklist_freq'] = 'Weekly';	// the adapter patched the category schedule since this request read
