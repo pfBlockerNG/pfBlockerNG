@@ -51,12 +51,12 @@ def _decision() -> Any:
     )
 
 
-def _block(name: str = REPEATED_NAME, client: str = CLIENT_REPEAT) -> None:
+def _block(name: str = REPEATED_NAME, client: str = CLIENT_REPEAT, decision: Any = None) -> None:
     qstate = types.SimpleNamespace(
         qinfo=types.SimpleNamespace(qname_str=name + ".", qtype_str="A"),
         return_msg=None,
     )
-    pfb_unbound.get_details_dnsbl("dnsbl", None, qstate, {"pfb_addr": client}, _decision())
+    pfb_unbound.get_details_dnsbl("dnsbl", None, qstate, {"pfb_addr": client}, decision or _decision())
 
 
 def _alert() -> None:
@@ -126,13 +126,14 @@ def test_a_row_of_another_event_ends_a_run_of_repeats(rows: list[list[str]], wri
 
 
 def test_alert_rows_are_never_repeats(rows: list[list[str]]) -> None:
-    # When the same alert is written twice in a row
-    _alert()
-    _alert()
-
-    # Then both rows are new events, as before, and a block after them is new too
+    # When a client's block is logged, then the same alert twice in a row, then the block again
     _block()
-    assert _marks(rows) == "+++", f"expected marks '+++', got {_marks(rows)!r} in {rows!r}"
+    _alert()
+    _alert()
+    _block()
+
+    # Then both alert rows are new events, as before, and the block after them is new too
+    assert _marks(rows) == "++++", f"expected marks '++++', got {_marks(rows)!r} in {rows!r}"
 
 
 def test_repeats_still_follow_their_event_without_other_rows(rows: list[list[str]]) -> None:
@@ -168,9 +169,23 @@ class _WatchedLock:
         self._lock.release()
 
 
+class _DecisionThatCalls(pfb_unbound.DnsblDecision):
+    """The same decision, which calls ``on_read`` the first time its text is read for the mark."""
+
+    __qualname__ = "DnsblDecision"
+    on_read: Callable[[], None] | None = None
+
+    def __repr__(self) -> str:
+        on_read, type(self).on_read = type(self).on_read, None
+        if on_read is not None:
+            on_read()
+        return super().__repr__()
+
+
 @pytest.mark.parametrize("write_other", list(OTHER_ROWS.values()), ids=list(OTHER_ROWS))
+@pytest.mark.parametrize("meanwhile", ["mark-chosen", "row-queued"])
 def test_a_row_written_meanwhile_does_not_land_between_a_repeat_and_its_event(
-    monkeypatch: pytest.MonkeyPatch, write_other: Any
+    monkeypatch: pytest.MonkeyPatch, write_other: Any, meanwhile: str
 ) -> None:
     # Given a client whose block is already logged, and a lock the writers can be watched on
     monkeypatch.setitem(pfb_unbound.pfb, "python_nolog", False)
@@ -194,22 +209,29 @@ def test_a_row_written_meanwhile_does_not_land_between_a_repeat_and_its_event(
             with progress:
                 progress.notify_all()
 
+    def start_other() -> None:
+        # Another thread writes a row: let it run until it has written that row or waits for the lock.
+        other.append(threading.Thread(target=run_other, daemon=True))
+        other[0].start()
+        with progress:
+            reached = progress.wait_for(lambda: other_done.is_set() or lock.waiting, GUARD_SECONDS)
+        assert reached, "the other writer neither finished nor waited for the lock"
+
     def capture(path: str, line: str) -> None:
         fields = line.split(",")
-        if fields[CLIENT] == CLIENT_REPEAT and fields[MARK] == "-" and not other:
-            # When the repeat's mark is chosen and, before its row is queued, another thread
-            # writes a row: let it run until it has written that row or waits for the writer.
-            other.append(threading.Thread(target=run_other, daemon=True))
-            other[0].start()
-            with progress:
-                reached = progress.wait_for(lambda: other_done.is_set() or lock.waiting, GUARD_SECONDS)
-            assert reached, "the other writer neither finished nor waited for the lock"
+        if meanwhile == "row-queued" and fields[CLIENT] == CLIENT_REPEAT and fields[MARK] == "-" and not other:
+            start_other()
         rows.append(fields)
 
     monkeypatch.setattr(pfb_unbound, "pfb_log", capture)
 
+    # When the client repeats its block, and another thread writes a row while the repeat's mark
+    # is being chosen, or while its row is being queued
     _block()
-    _block()
+    repeat = _DecisionThatCalls(**{f: getattr(_decision(), f) for f in pfb_unbound.DnsblDecision.__dataclass_fields__})
+    if meanwhile == "mark-chosen":
+        monkeypatch.setattr(_DecisionThatCalls, "on_read", start_other)
+    _block(decision=repeat)
     assert other, "the repeat was never logged"
     other[0].join(GUARD_SECONDS)
     assert not other[0].is_alive(), "the other writer did not finish"
