@@ -14889,10 +14889,10 @@ function pfb_ip_dedup_family_member(bool $dup_on, array $list): bool {
  * tables are right only together. Each changed family table first gains the entries it lacks (`-T add`; all of its set
  * when its previous set is unknown or its apply entry is open). A family is complete when every add was taken and no
  * family table outside this pass has an open apply entry. A complete family is loaded as usual. In any other family no
- * table drops an entry: each keeps its previous entries beside its new ones, and the alias file of each table that took
- * its add is rewritten to what the table holds (its previous set beside its new one when the table cannot be read), so a
- * filter reload loads the same set and the next pass loads it again. An add file that cannot be written whole refuses
- * the add and opens the table's apply entry.
+ * table drops an entry: each keeps its previous entries beside those of its new ones it took, and its alias file is
+ * rewritten to what the table holds (when the table cannot be read: its previous set, beside its new one if its add was
+ * taken), so a filter reload or an apply retry loads the same set and the next pass loads it again. An add file that
+ * cannot be written whole refuses the add and opens the table's apply entry.
  *
  * @param list<string>                $aliases   Aliases to load this pass.
  * @param array<string, string>       $families  Alias => family ('_v4'/'_v6') of every Deny alias De-Duplication covers.
@@ -14953,14 +14953,23 @@ function pfb_ip_dedup_family_hold(string $pfctl_bin, string $aliasdir, string $d
 
 		foreach ($loading as $alias) {
 			$held[$alias] = TRUE;
-			if (isset($refused[$alias]) || !file_exists("{$aliasdir}/{$alias}.txt")) {
+			if (!file_exists("{$aliasdir}/{$alias}.txt")) {
 				continue;
 			}
+			// A refused table too: the apply retry replaces the table from this file.
 			$shown = array();
 			$rc = 0;
 			exec("{$pfctl_bin} -t " . escapeshellarg($alias) . ' -T show 2>/dev/null', $shown, $rc);
-			$kept = $rc === 0 ? array_map('trim', $shown)
-			    : array_merge(pfb_canonical_alias_set(@file_get_contents("{$aliasdir}/{$alias}.txt") ?: ''), $prev_sets[$alias] ?? array());
+			if ($rc === 0) {
+				$kept = array_map('trim', $shown);
+			} elseif (isset($refused[$alias])) {
+				$kept = $prev_sets[$alias] ?? array();
+				if ($kept === array()) {
+					continue;
+				}
+			} else {
+				$kept = array_merge(pfb_canonical_alias_set(@file_get_contents("{$aliasdir}/{$alias}.txt") ?: ''), $prev_sets[$alias] ?? array());
+			}
 			if (!pfb_write_canonical_alias("{$aliasdir}/{$alias}.txt", pfb_canonical_alias_set(implode("\n", $kept)))) {
 				pfb_logger(" De-Duplication [ {$family} ]: could not write {$aliasdir}/{$alias}.txt; a filter reload may load it without its previous entries\n", 2);
 			}
