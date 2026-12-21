@@ -64,9 +64,15 @@ type confWalker struct {
 	deps     aclDeps
 	opened   int
 	implicit []netip.Prefix // netblocks named by an implicit-allow row; allowed after the walk
+
+	seen    map[string]string // per file, the last line no newline ended in the previous walk
+	tails   map[string]string // the same, found by this walk
+	waiting []string          // files whose unterminated last line this walk left out
 }
 
-func newConfWalker() *confWalker { return &confWalker{rows: map[netip.Prefix]ACLAction{}} }
+func newConfWalker(seen map[string]string) *confWalker {
+	return &confWalker{rows: map[netip.Prefix]ACLAction{}, seen: seen, tails: map[string]string{}}
+}
 
 // file reads path as a stream (an include can be a DNSBL list of millions of lines). The identity recorded for it
 // is taken BEFORE the read: a writer racing the read then changes (mtime, size, mode) against it, so the next
@@ -106,11 +112,10 @@ func (w *confWalker) file(path string, depth int) error {
 			if err == nil {
 				continue
 			}
+			line = nil // an over-long last line is skipped too
 		}
-		// An unterminated tail is ignored: file_put_contents truncates then writes, and a cut-off `refuse_non_local`
-		// must never read as `refuse`.
 		if err == io.EOF {
-			return nil
+			return w.tail(path, depth, line)
 		}
 		if err != nil {
 			return err
@@ -119,6 +124,21 @@ func (w *confWalker) file(path string, depth int) error {
 			return err
 		}
 	}
+}
+
+// tail acts on a last line no newline ends once the previous walk found the same text there: file_put_contents
+// truncates then writes, and a cut-off `refuse_non_local` must never read as `refuse`. Until then the walk waits.
+func (w *confWalker) tail(path string, depth int, raw []byte) error {
+	line := bytes.TrimLeft(raw, " \t")
+	if !bytes.HasPrefix(line, []byte("access-control")) && !bytes.HasPrefix(line, []byte("include")) {
+		return nil
+	}
+	w.tails[path] = string(raw)
+	if w.seen[path] != string(raw) {
+		w.waiting = append(w.waiting, path)
+		return nil
+	}
+	return w.line(path, depth, raw)
 }
 
 // line acts on an `access-control:` row and an `include:` (or `include-toplevel:`) directive; keywords start the
