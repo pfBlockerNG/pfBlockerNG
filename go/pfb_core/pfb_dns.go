@@ -222,8 +222,9 @@ func (h *pfbDNS) serve() {
 		if (want.settings || want.reload) && h.serveSettings() {
 			taken = asked
 		}
+		var clients *compiledClients
 		if want.config {
-			h.configure(taken, want.reload)
+			clients = h.configure(taken)
 		} else if want.leases {
 			h.serveLeases()
 		}
@@ -234,7 +235,10 @@ func (h *pfbDNS) serve() {
 		}
 		h.mu.Unlock()
 		if want.reload {
-			h.compileClients(h.settings.Report) // by the snapshot served now: the Update's, or the one before when that did not load
+			clients = cmp.Or(h.compileClients(), clients) // the snapshot brought the Group Policies
+		}
+		if clients != nil { // told once, as the snapshot may have switched off a policy that configure still found served (#5197)
+			h.reportClients(clients)
 		}
 	}
 }
@@ -243,10 +247,9 @@ func (h *pfbDNS) serve() {
 // driver cannot give keeps the last and is asked for again, and a failed section keeps its last good data (merged). pfB-DNS serves nothing until every section
 // but the leases has had good data (#4448): Unbound keeps its port meanwhile. Standalone first makes sure Unbound runs, so that it
 // answers until pfB-DNS takes over (after a crash, Unbound is down). The gateway reports generation applied once it serves what
-// they make. It compiles the Group Policies by the document read before the gateway changes its listeners, as one that lost them serves no
-// policies to compile. When the same change serves the snapshot again (reloads), that only withdraws notices: the Update may have switched
-// off a policy still served here, and serve compiles once more after it (#5197).
-func (h *pfbDNS) configure(generation uint64, reloads bool) {
+// they make. The Group Policies it returns, nil for none, are compiled before the gateway changes its listeners: one that lost them serves
+// no policies to compile.
+func (h *pfbDNS) configure(generation uint64) *compiledClients {
 	ctx, cancel := context.WithTimeout(h.ctx, dnsPlatformWait)
 	doc, err := h.readPlatform(ctx)
 	cancel()
@@ -264,16 +267,12 @@ func (h *pfbDNS) configure(generation uint64, reloads bool) {
 		}
 		h.takeClients(doc)
 	}
-	report := h.settings.Report
-	if reloads {
-		report = h.settings.Withdraw
-	}
-	h.compileClients(report)
+	clients := h.compileClients()
 	if h.events != nil {
 		h.events.SetNames(h.names) // without a document too: its rows wait for the first names
 	}
 	if h.doc == nil {
-		return
+		return clients
 	}
 	if why := unreadSections(append(h.doc.Sections(), h.held.Load().sections()...)); why != h.unread {
 		h.unread = why
@@ -282,7 +281,7 @@ func (h *pfbDNS) configure(generation uint64, reloads bool) {
 		}
 	}
 	if h.unread != "" {
-		return
+		return clients
 	}
 	facts := &dnsFacts{h.doc.Facts()}
 	in := h.inputs()
@@ -305,6 +304,7 @@ func (h *pfbDNS) configure(generation uint64, reloads bool) {
 		h.own.plan.Store(plan)
 	}
 	h.gateway.ApplyGeneration(cfg, generation)
+	return clients
 }
 
 // serveLeases has the gateway serve the local records with the document's leases that have not expired, a failed family's kept

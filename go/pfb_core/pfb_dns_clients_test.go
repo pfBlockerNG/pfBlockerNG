@@ -34,8 +34,10 @@ type clientsPlatform struct {
 
 func (p clientsPlatform) Platform(ctx context.Context) (json.RawMessage, error) {
 	raw, err := p.fileDNS.Platform(ctx)
-	if f := p.read.Load(); f != nil {
-		(*f)()
+	if p.read != nil {
+		if f := p.read.Load(); f != nil {
+			(*f)()
+		}
 	}
 	return raw, err
 }
@@ -171,12 +173,25 @@ func (r *clientsRig) location() *time.Location {
 	return r.zone.Load()
 }
 
-// passed has Core read the platform again, and returns once it has: whatever its worker did before is done.
-func (r *clientsRig) passed() {
+// settled returns once Core's worker has done what it was asked before, so that no read of the platform is still to come: it takes the second
+// request only after the pass that took the first.
+func (r *clientsRig) settled() {
 	r.t.Helper()
-	before := r.h.held.Load()
+	for range 2 {
+		r.h.tell(func(w *wants) { w.unlocks = true }) // reads no platform and compiles nothing
+		waitFor(r.t, func() bool {
+			r.h.mu.Lock()
+			defer r.h.mu.Unlock()
+			return !r.h.want.unlocks
+		})
+	}
+}
+
+// changed tells Core that the platform changed, and returns once it has judged the policies by it.
+func (r *clientsRig) changed() {
+	r.t.Helper()
 	r.h.platformChanged()
-	waitFor(r.t, func() bool { return r.h.held.Load() != before })
+	r.settled()
 }
 
 // document puts a and s in the platform document.
@@ -209,6 +224,7 @@ func (r *clientsRig) save(change string) error {
 		r.t.Fatal(err)
 	}
 	_, err = r.store.Save(r.t.Context(), snap.Revision, changes)
+	r.settled() // a save has Core read the platform too
 	return err
 }
 
@@ -231,6 +247,7 @@ func (r *clientsRig) updateTo(values map[string]any) {
 		r.t.Fatal(err)
 	}
 	r.h.reload()
+	r.settled()
 }
 
 // stays is becomes for policies that a save must not have changed: it looks again once Core has served the settings saved.
@@ -356,18 +373,14 @@ func TestADeletedReferenceEndsThePolicyWithANotice(t *testing.T) {
 	// platform changed (#5197); the group LAN moves with it, so that its policy ending says the Update is served
 	from := r.notices.count()
 	off := strings.Replace(clientPolicies, `"enabled":true`, `"enabled":false`, 1)
-	before := r.h.held.Load()
 	if err := r.save(strings.Replace(off, "198.51.100.0/24", "192.0.2.0/24", 1)); err != nil {
 		t.Fatal(err)
 	}
-	// the save's own pass has read the platform: one that reads it changed before the Update is served judges what is served then
-	waitFor(t, func() bool { return r.h.held.Load() != before })
 	r.document(loadedAliases(nil), loadedSchedules(nil))
 	tell := func() { r.store.Notify(t.Context()) } // what a compile reported is told before the next one replaces it
 	r.compiling.Store(&tell)
 	r.update()
 	r.becomes(lan, working)
-	r.passed() // the compile that ended the LAN's policy has reported too
 	r.store.Notify(t.Context())
 	if told := r.notices.since(from); len(told) != 0 {
 		t.Errorf("notices of a policy that is off: %q", told)
@@ -427,8 +440,7 @@ func TestASaveThatAddsAMissingReferenceIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.document(loadedAliases(consoles), loadedSchedules(nil))
-	r.h.platformChanged()
-	waitFor(t, func() bool { _, work := r.h.held.Load().schedules.Schedules["Work"]; return !work })
+	r.changed()
 	if err := r.save(strings.Replace(clientPolicies, "LAN always", "LAN", 1)); err != nil {
 		t.Errorf("an edit beside the missing Schedule = %v", err)
 	}
@@ -597,6 +609,21 @@ func TestPfbDNSServesNothingUntilTheAliasesAndTheSchedulesAreRead(t *testing.T) 
 	}
 }
 
+// takenPort is a loopback port that pfB-DNS cannot listen on.
+func takenPort(t *testing.T) int {
+	t.Helper()
+	busy, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { busy.Close() })
+	port := busy.Addr().(*net.TCPAddr).Port
+	if six, err := net.Listen("tcp6", fmt.Sprintf("[::1]:%d", port)); err == nil {
+		t.Cleanup(func() { six.Close() })
+	}
+	return port
+}
+
 // Scenario (#1621): while pfB-DNS cannot start on a new port nothing serves, which says nothing of the policies: they stay, and so does the
 // notice of one that does not apply.
 func TestARestartLeavesThePoliciesAndTheirNotice(t *testing.T) {
@@ -609,20 +636,11 @@ func TestARestartLeavesThePoliciesAndTheirNotice(t *testing.T) {
 	r.document(loadedAliases(nil), loadedSchedules(workRanges))
 	r.h.platformChanged()
 	waitFor(t, func() bool { return strings.Contains(r.notices.text(), `"Consoles"`) })
-	busy, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer busy.Close()
-	if six, err := net.Listen("tcp6", fmt.Sprintf("[::1]:%d", busy.Addr().(*net.TCPAddr).Port)); err == nil {
-		defer six.Close()
-	}
-	storeOwnPlatform(t, r.state, busy.Addr().(*net.TCPAddr).Port, "127.0.0.1:53")
+	storeOwnPlatform(t, r.state, takenPort(t), "127.0.0.1:53")
 	r.document(loadedAliases(nil), loadedSchedules(workRanges))
 	r.h.platformChanged()
 	waitFor(t, func() bool { st, err := r.h.gateway.Status(); return err == nil && st.Outcome.State == "failed" })
-	r.passed()
-	r.passed() // the pass before this one has judged the policies while nothing serves
+	r.changed() // while nothing serves
 	if got := r.h.client(t.Context(), r.h.clients.Load().policies, lan, working).Policies; !slices.Contains(got, "p.lan") {
 		t.Errorf("the policies of a LAN client are %v", got)
 	}
@@ -632,43 +650,49 @@ func TestARestartLeavesThePoliciesAndTheirNotice(t *testing.T) {
 	}
 }
 
-// Scenario (#5197): an Update ends as the platform brings a deleted alias back and moves pfB-DNS to a port that is taken. Nothing serves by
-// the time the Update's policies would be compiled, and the notice of the alias is withdrawn all the same.
-func TestAReloadThatLosesItsListenerWithdrawsTheNotice(t *testing.T) {
-	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
-	if err := r.save(clientPolicies); err != nil {
-		t.Fatal(err)
-	}
-	r.update()
-	r.becomes(console, working, "p.kids")
-	r.document(loadedAliases(nil), loadedSchedules(workRanges))
-	r.h.platformChanged()
-	waitFor(t, func() bool { return strings.Contains(r.notices.text(), `"Consoles"`) })
-	busy, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer busy.Close()
-	port := busy.Addr().(*net.TCPAddr).Port
-	if six, err := net.Listen("tcp6", fmt.Sprintf("[::1]:%d", port)); err == nil {
-		defer six.Close()
-	}
-	// the worker goes no further than telling the gateway of the port until nothing serves, which the taken port keeps so
-	held := make(chan struct{})
-	hold := sync.OnceFunc(func() { r.h.mu.Lock(); close(held) })
-	r.read.Store(&hold)
-	storeOwnPlatform(t, r.state, port, "127.0.0.1:53")
-	r.document(loadedAliases(consoles), loadedSchedules(workRanges))
-	r.h.reload()
-	<-held
-	release := sync.OnceFunc(r.h.mu.Unlock)
-	t.Cleanup(release)
-	waitFor(t, func() bool { st, err := r.h.gateway.Status(); return err == nil && st.Status == nil })
-	release()
-	r.passed() // the reload's pass is over
-	r.store.Notify(t.Context())
-	if text := r.notices.text(); text != "" {
-		t.Errorf("the notice of the alias that is back stands: %q", text)
+// Scenario (#5197): an Update ends as the platform brings a deleted alias back and deletes the policy's Schedule. The administrator is told
+// once, of the Schedule alone, also when the same change moves pfB-DNS to a port that is taken, so that nothing serves at the end.
+func TestAnUpdateTellsWhatIsMissingNowOnce(t *testing.T) {
+	for name, lost := range map[string]bool{"served on": false, "the listener is lost": true} {
+		t.Run(name, func(t *testing.T) {
+			r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
+			if err := r.save(clientPolicies); err != nil {
+				t.Fatal(err)
+			}
+			r.update()
+			r.becomes(console, working, "p.kids")
+			r.document(loadedAliases(nil), loadedSchedules(workRanges))
+			r.changed()
+			waitFor(t, func() bool { return strings.Contains(r.notices.text(), `"Consoles"`) })
+			from := r.notices.count()
+			tell := func() { r.store.Notify(t.Context()) } // what a compile reported is told before the next one
+			r.compiling.Store(&tell)
+			if lost {
+				storeOwnPlatform(t, r.state, takenPort(t), "127.0.0.1:53")
+			}
+			r.document(loadedAliases(consoles), loadedSchedules(nil))
+			if lost {
+				// the worker goes no further than telling the gateway of the port until nothing serves
+				held := make(chan struct{})
+				hold := sync.OnceFunc(func() { r.h.mu.Lock(); close(held) })
+				r.read.Store(&hold)
+				r.h.reload()
+				<-held
+				release := sync.OnceFunc(r.h.mu.Unlock)
+				t.Cleanup(release)
+				waitFor(t, func() bool { st, err := r.h.gateway.Status(); return err == nil && st.Status == nil })
+				release()
+				waitFor(t, func() bool { st, err := r.h.gateway.Status(); return err == nil && st.Outcome.State == "failed" })
+			} else {
+				r.h.reload()
+			}
+			r.settled()
+			r.store.Notify(t.Context())
+			want := []string{`the Group Policy "Kids at work" does not apply: there is no Schedule "Work", which it points at`}
+			if told := r.notices.since(from); !slices.Equal(told, want) {
+				t.Errorf("the administrator was told %q, want %q", told, want)
+			}
+		})
 	}
 }
 
@@ -719,6 +743,7 @@ func TestAFailedReloadJudgesTheServedPoliciesByTheNewPlatform(t *testing.T) {
 	r.document(loadedAliases(nil), loadedSchedules(workRanges))
 	replaceFile(t, filepath.Join(r.state, snapshotFile), "not a snapshot", 0o600)
 	r.h.reload()
+	r.settled()
 	r.becomes(console, working)
 	waitFor(t, func() bool {
 		return strings.Contains(r.notices.text(), `"Kids at work"`) && strings.Contains(r.notices.text(), `"Consoles"`)
@@ -729,8 +754,8 @@ func TestAFailedReloadJudgesTheServedPoliciesByTheNewPlatform(t *testing.T) {
 	r.becomes(lan, working, "p.lan")
 }
 
-// Scenario (#1621): a platform whose notifier hangs holds nothing else up, and is told the latest once it answers.
-func TestANotifierThatHangsHoldsNothingUp(t *testing.T) {
+// Scenario (#1621): a platform whose notifier hangs holds up no change of the platform, and is told the latest once it answers.
+func TestANotifierThatHangsHoldsNoPlatformChangeUp(t *testing.T) {
 	r := newClientsRig(t, loadedAliases(consoles), loadedSchedules(workRanges))
 	if err := r.save(clientPolicies); err != nil {
 		t.Fatal(err)
@@ -754,8 +779,11 @@ func TestANotifierThatHangsHoldsNothingUp(t *testing.T) {
 	r.h.platformChanged()
 	r.becomes(console, working, "p.kids")
 	r.document(loadedAliases(consoles), loadedSchedules(nil))
-	r.h.platformChanged()
+	r.changed()
 	r.becomes(console, working)
 	release()
-	waitFor(t, func() bool { return strings.Contains(r.notices.text(), `"Work"`) }) // not the alias, which the call that hung has
+	waitFor(t, func() bool { return strings.Contains(r.notices.text(), `"Work"`) }) // the call that hung has the alias
+	if text := r.notices.text(); strings.Contains(text, `"Consoles"`) {
+		t.Errorf("the notice still names the alias that is back: %q", text)
+	}
 }
