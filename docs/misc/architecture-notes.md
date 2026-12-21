@@ -2104,17 +2104,21 @@ adapter tells Core so, which takes a document that does not name the field as on
 judges the normalized download, so decompressed and decoded, before the reuse rule and the parse, and only when no
 pre-script runs; a script that is configured but missing is none. The feed then fails at `parse` with `converter_script_needed`,
 and as for `no_usable_entry` nothing of the run is published. The two never come together: this one ends the run before the parse. Because the stored download is judged on every run, a switched
-setting takes effect at the next Update without a download. A custom list is no download and is not judged; the text Core
+setting takes effect at the next Update that runs the feed, without a download. Not every Update does: an apply-only one leaves out a
+feed it already has, and a feed on Hold with a list and no script waits for a Reload. A custom list is no download and is not judged; the text Core
 makes itself (whois, ASN, GeoIP, a workbook's addresses) is in lines. The MIME gates and `pfb_feed_sanity` are as before and come first.
 
 - **A web page** opens with `<!doctype html>`, `<html>` or another tag that opens a page (`<head>`, `<title>`, `<div>`, ...), after
   blanks, comments or an XML declaration. A page within a list, and a list in `<pre>`, are text.
 - **XML** opens with an element behind an XML declaration or another document type, or ends with the closing tag of the
-  element it opens with. One without elements is no plain text either, though it is no `no_usable_entry`.
-- **JSON** is one whole object or array that spans lines, or that is alone on its line and holds another. A value on each
+  element it opens with, whatever blanks and comments follow. One without elements is no plain text either, though it is no `no_usable_entry`.
+- **JSON** is one whole object or array, with nothing after it, that spans lines or holds another. A ZIP member that opens as JSON keeps
+  its commas, which the extraction turns into line ends in a list. A value on each
   line is text in lines, as Spamhaus serves it, whatever the values hold; so is one flat value on one line, and an empty one.
 
-Anything in doubt, such as a document cut short, is plain text: a wrong verdict would cost a good list its updates.
+Anything in doubt is plain text: a wrong verdict would cost a good list its updates. So JSON cut short is, and XML cut short that has
+neither a declaration nor a document type: the parser then takes the entries it finds in it. So is a page or a document behind more than
+64 KiB of blanks and comments.
 
 ## Change detection / content hashing (ADR-42)
 

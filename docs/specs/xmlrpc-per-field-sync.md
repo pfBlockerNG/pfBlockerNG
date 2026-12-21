@@ -449,7 +449,8 @@ node's own classification.
    carried leaves this node classifies local or unknown: injected local fields, or a classification
    difference between builds. The record lists their paths. *Amendment 2026-12-21 (issue #5136): they also differ
    when this node keeps a shipped script that the payload does not have. The record lists the path only when the
-   payload carried another value for it, so without one the ignored paths can be none.*
+   payload carried another value for it, so without one the ignored paths can be none. The same holds for a section
+   that an older sender does not send and this node keeps.*
 3. **Drift.** The current digest, recomputed on demand, differs from the accepted digest: a local
    edit, a restore, or a lost update since the last receive.
 4. **Apply outcome and effective policy.** The receive outcome in item 1 never claims that the
