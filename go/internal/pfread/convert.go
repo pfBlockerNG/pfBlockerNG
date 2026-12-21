@@ -177,8 +177,8 @@ func (c converter) common(kind uint8, r *pfnl.Rule, at fwsim.Point) (rule fwsim.
 }
 
 // members are the interfaces that a name stands for: the interface itself, or those of its group.
-func (c converter) members(name string) []string {
-	if m, ok := c.Groups[name]; ok {
+func (l *Loaded) members(name string) []string {
+	if m, ok := l.Groups[name]; ok {
 		return m
 	}
 	return []string{name}
