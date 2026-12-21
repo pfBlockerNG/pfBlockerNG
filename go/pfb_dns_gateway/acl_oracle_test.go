@@ -126,8 +126,10 @@ type oracleTree struct {
 	// no access-control row names; the view and tag are the ones the template defines.
 	implicit []aclRow
 
-	// raw: verbatim lines appended to access_lists.conf, for spellings renderACL does not write.
-	raw string
+	// raw: verbatim lines appended to access_lists.conf, for spellings renderACL does not write. files: more files, by
+	// path under the config's directory. In both, {dir} is that directory.
+	raw   string
+	files map[string]string
 }
 
 // ordered is the rows in the order Unbound reads them; glob matches by name.
@@ -197,7 +199,11 @@ view:
 	if err := os.MkdirAll(filepath.Join(dir, "acl.d"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	files := map[string]string{"unbound.conf": conf, "access_lists.conf": renderACL(tree.access) + renderImplicit(tree.implicit) + tree.raw}
+	files := map[string]string{"unbound.conf": conf, "access_lists.conf": renderACL(tree.access) + renderImplicit(tree.implicit) +
+		strings.ReplaceAll(tree.raw, "{dir}", dir)}
+	for name, content := range tree.files {
+		files[name] = strings.ReplaceAll(content, "{dir}", dir)
+	}
 	for name, rows := range tree.globbed {
 		files["acl.d/"+name] = renderRows(rows, "")
 	}
@@ -760,6 +766,37 @@ func TestACLOracleRowsUnboundReadsAndTheGatewayMissed(t *testing.T) {
 		{"192.168.20.5", "refused"}, {"192.168.30.5", "dropped"}, {"192.168.40.5", "dropped"},
 		{"13.200.1.1", "dropped"}, {"14.200.1.1", "dropped"}, {"192.168.50.5", "dropped"}, {"192.168.60.5", "refused"},
 		{"12.1.1.1", "dropped"}, {"16.1.1.1", "answered"}, {"2001:db8::1", "answered"},
+	} {
+		client := mustAddr(t, c.client)
+		got, out := a.Lookup(client), un.probe(t, client)
+		t.Logf("client=%s go=%v unbound=%s", c.client, got, out)
+		if out != c.unbound || got != outcomeAction[c.unbound] {
+			t.Errorf("%s: Unbound says %s, Go says %v; want Unbound %s and Go %v", c.client, out, got, c.unbound, outcomeAction[c.unbound])
+		}
+	}
+}
+
+// A relative include is read from the directory Unbound changed into at its `directory:` line; a `directory:` that
+// names no directory leaves Unbound where it was. The gateway runs in this package's directory, where none of the files are.
+func TestACLOracleRelativeIncludeIsReadFromUnboundsDirectory(t *testing.T) {
+	un := startOracleUnbound(t, oracleTree{
+		raw: "access-control: 0.0.0.0/0 allow\n" +
+			"directory: \"{dir}/etc\"\n" +
+			"include: rel.d/*.conf\n" +
+			"directory: \"{dir}/missing\"\n" +
+			"include: \"plain.conf\"\n" +
+			"directory: sub\n" +
+			"include: sub.conf\n" +
+			"directory: \"{dir}\"\n", // Unbound's start changes into the last directory: again, so it must not be relative
+		files: map[string]string{
+			"etc/rel.d/deny.conf": "access-control: 10.1.0.0/16 deny\n",
+			"etc/plain.conf":      "access-control: 10.2.0.0/16 refuse\n",
+			"etc/sub/sub.conf":    "access-control: 10.3.0.0/16 deny\n",
+		},
+	})
+	a := NewACL(un.conf, t.Logf)
+	for _, c := range []struct{ client, unbound string }{
+		{"10.1.1.1", "dropped"}, {"10.2.1.1", "refused"}, {"10.3.1.1", "dropped"}, {"16.1.1.1", "answered"},
 	} {
 		client := mustAddr(t, c.client)
 		got, out := a.Lookup(client), un.probe(t, client)
