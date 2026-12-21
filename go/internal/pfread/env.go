@@ -16,6 +16,7 @@ type Env struct {
 	*Loaded
 	Table  func(table string, a netip.Addr) (entry netip.Prefix, held bool, err error) // pfnl.Conn.InTable
 	Lookup func(a netip.Addr) fwsim.Route                                              // the routing table's route to the address
+	IPsec  []Policy                                                                    // the outbound IPsec policies, in order
 }
 
 // Holds answers for the sets that Convert names.
@@ -82,6 +83,15 @@ func (e Env) Route(p fwsim.Packet) fwsim.Route {
 			}
 		}
 	}
+	in := func(n netip.Prefix, a netip.Addr) bool { return !n.IsValid() || n.Contains(a) }
+	for _, pol := range e.IPsec { // the first policy that holds the packet decides
+		if in(pol.Src, p.Src.Addr) && in(pol.Dst, p.Dst.Addr) {
+			if pol.Through {
+				return fwsim.Route{Why: "ipsec"}
+			}
+			break
+		}
+	}
 	return e.Lookup(p.Dst.Addr)
 }
 
@@ -116,4 +126,40 @@ func groupsOf(ifconfig string) map[string][]string {
 		}
 	}
 	return groups
+}
+
+// Policy is an outbound IPsec policy: what goes from Src to Dst. Through: IPsec takes it, or drops it; else it bypasses IPsec. An
+// invalid prefix is any address.
+type Policy struct {
+	Src, Dst netip.Prefix
+	Through  bool
+}
+
+// policiesOf is the outbound policies that setkey -DP lists, in its order.
+func policiesOf(setkey string) (out []Policy) {
+	lines := strings.Split(setkey, "\n")
+	for i, line := range lines {
+		f := strings.Fields(line)
+		if strings.HasPrefix(line, "\t") || len(f) < 2 || i+1 == len(lines) {
+			continue
+		}
+		dir := strings.Fields(lines[i+1])
+		if len(dir) < 2 || dir[0] != "out" {
+			continue
+		}
+		out = append(out, Policy{Src: prefixOf(f[0]), Dst: prefixOf(f[1]), Through: dir[len(dir)-1] != "none"})
+	}
+	return out
+}
+
+// prefixOf reads setkey's address, as 10.0.0.0/8[any] or 10.0.0.1[500]; one it cannot read is invalid, so any address.
+func prefixOf(s string) netip.Prefix {
+	s, _, _ = strings.Cut(s, "[")
+	if p, err := netip.ParsePrefix(s); err == nil {
+		return p
+	}
+	if a, err := netip.ParseAddr(s); err == nil {
+		return netip.PrefixFrom(a, a.BitLen())
+	}
+	return netip.Prefix{}
 }

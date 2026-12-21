@@ -119,3 +119,14 @@ func Interfaces(ctx context.Context) (groups map[string][]string, addrs map[stri
 	}
 	return groupsOf(string(listing)), addrs, nil
 }
+
+// IPsec is the outbound IPsec policies, from setkey -DP.
+func IPsec(ctx context.Context) ([]Policy, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/sbin/setkey", "-DP").Output()
+	if err != nil {
+		return nil, fmt.Errorf("setkey: %w", err)
+	}
+	return policiesOf(string(out)), nil
+}

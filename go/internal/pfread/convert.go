@@ -52,14 +52,22 @@ var limits = map[uint16]bool{15: true, 16: true, 17: true, 18: true, 19: true, 7
 
 // Convert lists pf's rules where pf evaluates them: translation and then filter rules on the way in, and on the way out.
 func Convert(l *Loaded) *fwsim.Ruleset {
-	c := converter{l}
+	c := converter{l, map[string]bool{}}
+	for _, rules := range l.Rules {
+		for _, r := range rules {
+			c.tags[r.Tag] = true
+		}
+	}
 	return &fwsim.Ruleset{
 		Ingress: []fwsim.List{c.translations(pfnl.RDR, fwsim.Ingress), c.translations(pfnl.Binat, fwsim.Ingress), c.filters(fwsim.Ingress)},
 		Egress:  []fwsim.List{c.translations(pfnl.Binat, fwsim.Egress), c.translations(pfnl.NAT, fwsim.Egress), c.filters(fwsim.Egress)},
 	}
 }
 
-type converter struct{ *Loaded }
+type converter struct {
+	*Loaded
+	tags map[string]bool // that the loaded rules set
+}
 
 var kinds = map[uint8]string{pfnl.Filter: "filter", pfnl.NAT: "nat", pfnl.Binat: "binat", pfnl.RDR: "rdr"}
 
@@ -143,6 +151,9 @@ func (c converter) common(kind uint8, r *pfnl.Rule, at fwsim.Point) (rule fwsim.
 	}
 	if r.Tagged != "" {
 		m.Tag = []fwsim.Names{{Not: r.TaggedNot, Any: []string{r.Tagged}}}
+		if !c.tags[r.Tagged] { // pf's ether rules may set it, as Captive Portal's do, and netlink does not list them
+			rule.Unknown = "tag"
+		}
 	}
 	m.Family = map[uint8]uint8{afInet: 4, afInet6: 6}[r.Family]
 	if r.Proto != 0 {
@@ -420,6 +431,9 @@ func (c converter) rewrite(kind uint8, r *pfnl.Rule, at fwsim.Point) (*fwsim.Rew
 	to, keepHost, ok := c.targets(pool, r.Family)
 	if !ok {
 		return nil, "pool"
+	}
+	if kind == pfnl.RDR && slices.ContainsFunc(to, func(n netip.Prefix) bool { return n.Addr().IsLoopback() }) {
+		return nil, "proxy" // pfSense's reflection through a proxy, which opens another connection
 	}
 	rw.To, rw.KeepHost = to, keepHost
 	lo, hi := pool.Ports[0], pool.Ports[1]

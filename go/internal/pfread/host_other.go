@@ -17,3 +17,6 @@ func Lookup(netip.Addr) fwsim.Route { return fwsim.Route{Why: "route_socket"} }
 func Interfaces(context.Context) (map[string][]string, map[string][]netip.Prefix, error) {
 	return nil, nil, errors.ErrUnsupported
 }
+
+// IPsec knows FreeBSD's alone.
+func IPsec(context.Context) ([]Policy, error) { return nil, errors.ErrUnsupported }

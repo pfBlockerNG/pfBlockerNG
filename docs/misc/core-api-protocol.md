@@ -1839,7 +1839,9 @@ The Outpost answers it itself, from the kernel (`go/internal/pfread`), and Core 
 answer a `fwsim.Result` (`go/fwsim/model.go`), with Go's field names. Like Core's methods it serves root alone, called with
 POST. A body that is not one packet, or a packet the simulator refuses, is `invalid_argument`; pf or the interfaces that cannot be
 read is `unavailable`, and a ruleset that the reader made and the simulator refuses is `internal`. A route that the routing table
-cannot give is a routing step with the code `route_socket`, in the answer. Nothing is sent and nothing changes.
+cannot give is a routing step with the code `route_socket`, in the answer, and one that an outbound IPsec policy (`setkey -DP`) takes
+has the code `ipsec`. A rule that tests a tag no loaded rule sets, such as Captive Portal's, which pf's ether rules set, has the code
+`tag`, and a port forward to the loopback, as pfSense's reflection through a proxy, `proxy`. Nothing is sent and nothing changes.
 
 ### FirewallEvents
 

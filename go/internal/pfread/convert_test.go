@@ -107,7 +107,8 @@ func TestFilterRulesAreListedWhereTheyApply(t *testing.T) {
 			r2in,
 			{ID: "filter/3", Action: fwsim.Reject, Reset: true, Match: fwsim.Match{Proto: []uint8{tcp}}},
 			{ID: "filter/4", Action: fwsim.Reject, Match: fwsim.Match{Family: 6, Proto: []uint8{58}, ICMPType: []uint8{128}}},
-			{ID: "filter/5", Final: true, SetTag: "new", Match: fwsim.Match{Tag: names(true, "seen"), In: names(false, "igb2", "igb3")}},
+			{ID: "filter/5", Final: true, SetTag: "new", Unknown: "tag", // no loaded rule sets "seen"
+				Match: fwsim.Match{Tag: names(true, "seen"), In: names(false, "igb2", "igb3")}},
 		},
 		[]fwsim.Rule{
 			{ID: "filter/1", Action: fwsim.Pass, Match: fwsim.Match{Out: names(false, "igb2", "igb3"), Proto: []uint8{tcp},

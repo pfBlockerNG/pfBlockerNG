@@ -14,7 +14,7 @@ import (
 // pf_match_translation_rule tags the packet with the tag of the translation rule that matched: pfSense's NAT reflection passes what
 // its rdr tagged PFREFLECT.
 func TestATranslationTagsThePacket(t *testing.T) {
-	to := []pfnl.Target{{Addr: net("127.0.0.1/32")}}
+	to := []pfnl.Target{{Addr: net("192.168.1.10/32")}} // to 127.0.0.1 it is a proxy's, of unknown effect
 	l := &Loaded{Rules: map[uint8][]pfnl.Rule{
 		pfnl.RDR: {{Nr: 0, Action: pfnl.RDR, Family: inet, Proto: tcp, Tag: "PFREFLECT",
 			Dst: pfnl.Endpoint{Addr: net("203.0.113.1/32"), PortOp: 2, Ports: [2]uint16{443}}, RDR: pfnl.Pool{Targets: to, Ports: [2]uint16{19000}}}},

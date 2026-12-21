@@ -33,7 +33,11 @@ func Simulate(ctx context.Context, p fwsim.Packet) (fwsim.Result, error) {
 	if err != nil {
 		return fwsim.Result{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	res, err := fwsim.Simulate(Convert(l), Env{Loaded: l, Table: c.InTable, Lookup: Lookup}, p)
+	policies, err := IPsec(ctx)
+	if err != nil {
+		policies = []Policy{{Through: true}} // unread, so any packet may be IPsec's
+	}
+	res, err := fwsim.Simulate(Convert(l), Env{Loaded: l, Table: c.InTable, Lookup: Lookup, IPsec: policies}, p)
 	if err != nil {
 		return res, fmt.Errorf("%w: %w", ErrInternal, err)
 	}
