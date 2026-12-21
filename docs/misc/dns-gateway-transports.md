@@ -152,8 +152,8 @@ is refused, and the queries already admitted keep their slots.
 Known limit: one address can hold a whole cap for as long as it keeps it in use: all 128 TCP and DoT connections (plain
 TCP and DoT count together), all 128 DoH or all 128 DoQ connections, or all 512 UDP queries in flight. Other clients' new
 connections are then refused, or their UDP queries dropped, until it lets go. Connections it leaves idle close on their
-own (30 s on TCP, DoT and DoH; DoQ 30 s after its last stream ended, whatever packets its client sends, or sooner if
-the client asks for a shorter QUIC idle timeout), but one that sends a query now and then is kept.
+own (30 s on TCP, DoT and DoH; DoQ 30 s after its last stream ended, whatever packets its client sends, or sooner when
+a client that asked for a shorter QUIC idle timeout goes silent), but one that sends a query now and then is kept.
 
 ## Waiting for a slot
 
