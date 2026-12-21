@@ -13,23 +13,21 @@ use PHPUnit\Framework\TestCase;
  * No narrow pfSense routine does it (install_package_xml() also runs the install and resync commands), so
  * pfb_package_registration_restore() repeats install_package_xml()'s two blocks (pkg-utils.inc: "sidebar items" and "services"):
  * append what the package XML lists unless an entry of the same name is registered (menu: same name and section), over
- * the config.xml pfSense left, never over a stale in-memory copy.
+ * the copy this process holds, which delete_package_xml() just wrote.
  *
  * Intent pinned here:
  *   - the XML's menu and services come back, after every other package's entries, which are untouched;
  *   - nothing is ever registered twice, and an entry already there keeps its own fields;
- *   - it works on config.xml read afresh under the config lock, so a save another process made since this one read it is kept;
- *   - a lock that stays taken, a config.xml that does not read, or a package file that lists nothing writes nothing,
- *     releases the lock and says why (NULL is the only success).
+ *   - a write that fails, or a package file that lists nothing, is reported: it says why (NULL is the only success), and a package
+ *     file that lists nothing writes nothing.
  */
 #[CoversFunction('pfb_package_registration_restore')]
 #[CoversFunction('pfb_package_services_register')]
 final class PackageRegistrationRestoreTest extends TestCase
 {
-	private const LOCK = 'pfb_dns_config';
-	private const DOUBLE_GLOBALS = ['pfb_test_lock_events', 'pfb_test_lock_held', 'pfb_test_try_lock_fail', 'pfb_test_try_lock_busy_for',
+	private const DOUBLE_GLOBALS = [
 		'pfb_test_config_read_hook', 'pfb_test_config_read_fails', 'pfb_test_config_read_fails_for', 'pfb_test_config_read_calls',
-		'pfb_test_config_read_lock_held', 'pfb_test_write_config_hook', 'pfb_test_write_config_calls', 'pfb_test_file_notices'];
+		'pfb_test_write_config_hook', 'pfb_test_write_config_calls', 'pfb_test_file_notices'];
 
 	private const SQUID = [
 		'name' => 'squid', 'rcfile' => 'squid.sh', 'executable' => 'squid', 'description' => 'Squid proxy',
@@ -93,11 +91,6 @@ final class PackageRegistrationRestoreTest extends TestCase
 	private function menuNames(): array
 	{
 		return array_values(array_map(static fn (array $m): string => "{$m['section']}:{$m['name']}", config_get_path('installedpackages/menu', [])));
-	}
-
-	private function lockHeld(): bool
-	{
-		return !empty($GLOBALS['pfb_test_lock_held']);
 	}
 
 	public function testRegistersTheMenuAndServicesThePackageXmlListsAfterEveryOtherPackagesAndLeavesThoseAlone(): void
@@ -192,72 +185,6 @@ final class PackageRegistrationRestoreTest extends TestCase
 		$this->assertStringContainsString('could not be written', $why);
 	}
 
-	public function testKeepsASaveAnotherProcessMadeSinceThisOneReadConfigXml(): void
-	{
-		// Given config.xml on disk holds a service another process registered after this process read it.
-		$onDisk = $GLOBALS['config'];
-		$onDisk['installedpackages']['service'][] = ['name' => 'redis', 'rcfile' => 'redis.sh', 'description' => 'Redis'];
-		$GLOBALS['pfb_test_config_read_hook'] = static function () use ($onDisk): void {
-			if (end($GLOBALS['pfb_test_config_read_calls']) === [FALSE, FALSE]) {
-				$GLOBALS['config'] = $onDisk;
-			}
-		};
-		$this->assertNotContains('redis', $this->serviceNames(), 'before: this process has not seen it');
-
-		$why = pfb_package_registration_restore();
-
-		$this->assertNull($why);
-		$this->assertSame(['squid', 'redis', 'pfb_core'], array_column($this->written[0]['installedpackages']['service'], 'name'),
-			'what was written is the fresh copy plus the registration: the other process\'s save is not erased');
-	}
-
-	public function testTakesTheConfigLockBeforeTheFreshReadAndReleasesItAfterTheWrite(): void
-	{
-		$order = [];
-		$GLOBALS['pfb_test_config_read_hook'] = static function () use (&$order): void {
-			if (end($GLOBALS['pfb_test_config_read_calls']) === [FALSE, FALSE]) {
-				$order[] = 'fresh read' . (!empty($GLOBALS['pfb_test_lock_held']) ? ':locked' : ':unlocked');
-			}
-		};
-		$GLOBALS['pfb_test_write_config_hook'] = static function (string $desc) use (&$order): void {
-			$order[] = 'write' . (!empty($GLOBALS['pfb_test_lock_held']) ? ':locked' : ':unlocked');
-		};
-
-		pfb_package_registration_restore();
-
-		$this->assertSame(['fresh read:locked', 'write:locked'], $order, 'one fresh read and the write, both under the lock');
-		$this->assertSame(['try_lock', self::LOCK], array_slice($GLOBALS['pfb_test_lock_events'][0], 0, 2));
-		$this->assertSame(['unlock'], $GLOBALS['pfb_test_lock_events'][1], 'released right after');
-		$this->assertFalse($this->lockHeld());
-	}
-
-	public function testALockThatStaysTakenWritesNothingAndSaysWhy(): void
-	{
-		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-		$before = $GLOBALS['config'];
-
-		$why = pfb_package_registration_restore();
-
-		$this->assertIsString($why);
-		$this->assertStringContainsString('locked by another save', $why);
-		$this->assertSame($before, $GLOBALS['config'], 'the in-memory copy is untouched');
-		$this->assertSame([], $this->written, 'nothing is written: a stale copy must never be saved over what the lock holder is writing');
-		$this->assertSame([], $GLOBALS['pfb_test_config_read_calls'] ?? [], 'and config.xml is not read without the lock');
-	}
-
-	public function testAConfigXmlThatCannotBeReadAgainWritesNothingAndReleasesTheLock(): void
-	{
-		$GLOBALS['pfb_test_config_read_fails'] = TRUE;
-
-		$why = pfb_package_registration_restore();
-
-		$this->assertIsString($why);
-		$this->assertStringContainsString('could not be re-read', $why);
-		$this->assertSame([], $this->written, 'a copy that could not be refreshed is not written back');
-		$this->assertSame(['squid'], $this->serviceNames());
-		$this->assertFalse($this->lockHeld(), 'the lock is released');
-	}
-
 	public function testAPackageFileThatListsNothingIsReportedAndNothingIsWritten(): void
 	{
 		$empty = "{$this->tmp}/empty.xml";
@@ -270,7 +197,6 @@ final class PackageRegistrationRestoreTest extends TestCase
 			$this->assertStringContainsString($file, (string) $why, 'the operator is told which file');
 		}
 		$this->assertSame([], $this->written);
-		$this->assertSame([], $GLOBALS['pfb_test_lock_events'] ?? [], 'and no lock is taken for nothing');
 	}
 
 	public function testRegisteringServicesSaysWhetherItAddedOneSoTheInstallerWritesOnlyThen(): void

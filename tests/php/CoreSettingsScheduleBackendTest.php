@@ -50,7 +50,6 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['runlog'] = '';
 		$GLOBALS['pfb_test_write_config_calls'] = [];
-		$GLOBALS['pfb_test_lock_events'] = [];
 		$this->arrange();
 	}
 
@@ -58,8 +57,7 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 	{
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb'] = $this->priorPfb;
-		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls',
-			'config_read_lock_held', 'lock_events', 'lock_held', 'try_lock_fail'] as $global) {
+		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls'] as $global) {
 			unset($GLOBALS["pfb_test_{$global}"]);
 		}
 		rmdir_recursive($this->dir);
@@ -146,7 +144,6 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 		$this->assertSame(['version' => 1, 'revision' => $this->read()['revision']], $reply, 'the reply is the revision config.xml projects now');
 		$this->assertSame([self::MESSAGE], $GLOBALS['pfb_test_write_config_calls'], 'one write_config(), with the Core message');
 		$this->assertFileExists("{$this->dir}/pending", 'the change applies on the next Update');
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'], 'the lock is released');
 		$this->assertSame($this->disk, $GLOBALS['config'], 'what was written is what config.xml holds');
 		ksort($expected);
 		$this->assertSame($expected, self::changes($before, $GLOBALS['config']), 'exactly these keys of config.xml changed');
@@ -157,7 +154,6 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], "{$why}: write_config() was called");
 		$this->assertSame([], self::changes($before, $GLOBALS['config']), "{$why}: config.xml changed");
 		$this->assertFileDoesNotExist("{$this->dir}/pending", "{$why}: pending changes were marked");
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE, "{$why}: the config lock is still held");
 	}
 
 	// ----- the read -----
@@ -190,7 +186,6 @@ final class CoreSettingsScheduleBackendTest extends TestCase
 		$GLOBALS['config'] = $this->disk;
 		config_set_path(self::GEN . '/pfb_schedule_hour', '9');
 		$this->assertNotSame($read['revision'], $this->read()['revision'], 'a config.xml change of the schedule moves the revision');
-		$this->assertSame([], $GLOBALS['pfb_test_lock_events'], 'a read takes no lock');
 	}
 
 	public function testAProviderRepeatedInTheBlacklistProjectsOnceAndAMalformedOneNotAtAll(): void

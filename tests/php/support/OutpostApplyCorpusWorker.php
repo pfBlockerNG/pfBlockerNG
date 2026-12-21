@@ -25,7 +25,7 @@ declare(strict_types=1);
  * logs every call with the lines of its -f file; a file `pfctl-fail/<table>.<verb>` makes that call fail as pfctl does,
  * `pfctl-fail/vvsTables` makes the listing of all tables fail, and `pfctl-fail/limit` an options load from stdin.
  * The filter reload is $pfb['filter_configure_sync'], an executable that exits 0 (or no file, when the scenario says
- * so). write_config(), the service calls, try_lock()/unlock(), the XMLRPC client and file_notice() are the recording
+ * so). write_config(), the service calls, the XMLRPC client and file_notice() are the recording
  * doubles of tests/php/pfsense_doubles.php.
  *
  * Scenario: `steps`, each a pass. Before a pass, `config` (config path => value; `custom` values of an IP list are
@@ -670,7 +670,6 @@ foreach ($sc['steps'] as $step) {
 	$GLOBALS['pfb_test_service_calls']           = [];
 	$GLOBALS['pfb_test_file_notices']            = empty($step['keepNotices']) ? [] : $GLOBALS['pfb_test_file_notices'];
 	$GLOBALS['pfb_test_remote_notifications']    = [];
-	$GLOBALS['pfb_test_lock_events']             = [];
 	$GLOBALS['pfb_test_unbound_configure_calls'] = [];
 	$GLOBALS['pfb_test_xmlrpc_calls']            = [];
 	$GLOBALS['pfb_test_xmlrpc_connections']      = [];
@@ -741,12 +740,9 @@ foreach ($sc['steps'] as $step) {
 		// The DNS listener's objects: its VIPs, the DHCP and Resolver lists it advertises on, and what it recorded adding.
 		...corpus_listener(),
 		'unboundConfigure' => $GLOBALS['pfb_test_unbound_configure_calls'],
-		// The locks the pass left held, and the named locks it took and released, in order.
+		// The locks the pass left held.
 		'locks'        => ['feedPass' => isset($GLOBALS['pfb_feed_pass_lock']),
-			'dispatch'  => is_resource($GLOBALS['pfb_schedule_dispatch_lock'] ?? NULL),
-			'dnsConfig' => !empty($GLOBALS['pfb_test_lock_held']),
-			'holders'   => array_keys($GLOBALS['pfb_test_lock_holders'] ?? []),
-			'events'    => $GLOBALS['pfb_test_lock_events']],
+			'dispatch'  => is_resource($GLOBALS['pfb_schedule_dispatch_lock'] ?? NULL)],
 		// Each XMLRPC call with the connection of the same index; a missing partner is NULL.
 		'xmlrpc'       => array_map(static fn (?array $call, ?array $to): array => [$call[0] ?? NULL, $to['ip'] ?? NULL],
 			$GLOBALS['pfb_test_xmlrpc_calls'], $GLOBALS['pfb_test_xmlrpc_connections']),

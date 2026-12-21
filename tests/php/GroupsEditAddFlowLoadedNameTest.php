@@ -9,7 +9,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 
 /**
  * issue #3955 -- the group editor's form carries the name of the group it loaded (aliasname_loaded), and the save refuses a form
- * whose row holds another group by then (GroupsPageConfigLockTest). The Feeds tab and the Reports tab open the editor through two
+ * whose row holds another group by then (GroupsPageSaveTest). The Feeds tab and the Reports tab open the editor through two
  * add flows that fill the page's in-memory group before the form is built: `act=addgroup&atype=<alias>` (a new group from a catalog
  * alias, or an IP whitelist) and `act=add&atype=<feed>` (a feed into the group of its alias, or into a new one). That in-memory
  * group carries the catalog's name for a group that is not stored yet, so the loaded name must be read from config.xml, the

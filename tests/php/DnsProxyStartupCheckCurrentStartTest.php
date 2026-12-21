@@ -38,7 +38,7 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 	private const GLOBALS = [
 		'pfb', 'config', 'pfb_test_file_notices', 'pfb_test_valid_pids', 'pfb_test_rcfile_dir', 'pfb_test_rcfile_writes', 'pfb_test_rcfiles',
 		'pfb_test_interface_ip', 'pfb_test_interface_info', 'pfb_test_configured_ipv6', 'pfb_test_configured_ip_addresses',
-		'pfb_test_interfaces', 'pfb_test_try_lock_fail', 'pfb_test_lock_held', 'pfb_test_lock_events', 'pfb_test_service_calls',
+		'pfb_test_interfaces', 'pfb_test_service_calls',
 		'pfb_test_service_hook', 'pfb_test_mwexec', 'pfb_test_mwexec_hook',
 	];
 

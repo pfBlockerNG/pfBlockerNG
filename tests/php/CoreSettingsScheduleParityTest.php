@@ -30,7 +30,6 @@ final class CoreSettingsScheduleParityTest extends TestCase
 		$this->priorConfig = $GLOBALS['config'] ?? [];
 		$this->priorPfb = $GLOBALS['pfb'];
 		$GLOBALS['config'] = [];
-		$GLOBALS['pfb_test_lock_events'] = [];
 		$GLOBALS['pfb_test_logger_calls'] = [];
 	}
 
@@ -38,7 +37,7 @@ final class CoreSettingsScheduleParityTest extends TestCase
 	{
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb'] = $this->priorPfb;
-		unset($GLOBALS['pfb_test_lock_events'], $GLOBALS['pfb_test_logger_calls']);
+		unset($GLOBALS['pfb_test_logger_calls']);
 	}
 
 	/** @return array<string, mixed> */
@@ -111,7 +110,6 @@ final class CoreSettingsScheduleParityTest extends TestCase
 		$this->assertArrayHasKey('settings', $reply, "{$case['id']}: the read answered " . json_encode($reply));
 		$this->assertSame($case['schedule'], $reply['settings']['schedule'] ?? NULL, "{$case['id']}: the schedule projection");
 		$this->assertSame($case['feeds'], array_intersect_key($reply['settings'], $case['feeds']), "{$case['id']}: the feed projections the model is built from");
-		$this->assertSame([], $GLOBALS['pfb_test_lock_events'], 'a read takes no lock');
 		$this->assertNull(pfb_core_settings_request_refusal(['version' => 1, 'op' => 'write', 'expectedRevision' => $reply['revision'], 'settings' => $reply['settings']],
 			static fn(): array => []), "{$case['id']}: the adapter's write validation accepts what its read answered");
 	}

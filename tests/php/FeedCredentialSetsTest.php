@@ -121,25 +121,18 @@ final class FeedCredentialSetsTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 	}
 
-	/** @return array<string, array{0: string, 1: string}> a failure under the save, the words of its reason */
-	public static function failures(): array
-	{
-		return ['the lock is held' => ['pfb_test_try_lock_fail', 'another save'], 'the write fails' => ['pfb_test_write_config_result', 'could not be written']];
-	}
-
 	/** A save that did not reach config.xml says so: it is not reported as saved, and marks nothing for an Update. */
-	#[DataProvider('failures')]
-	public function testASaveThatCouldNotBeWrittenSaysSo(string $fault, string $reason): void
+	public function testASaveThatCouldNotBeWrittenSaysSo(): void
 	{
-		$GLOBALS[$fault] = $fault === 'pfb_test_write_config_result' ? FALSE : TRUE;
+		$GLOBALS['pfb_test_write_config_result'] = FALSE;
 		try {
 			$errors = pfb_credential_set_save(['loaded' => '', 'id' => 'mine', 'name-0' => 'key', 'value-0' => 'v']);
 			$refused = pfb_credential_set_delete('other');
 		} finally {
-			unset($GLOBALS[$fault]);
+			unset($GLOBALS['pfb_test_write_config_result']);
 		}
-		$this->assertStringContainsString($reason, implode("\n", $errors));
-		$this->assertStringContainsString($reason, (string) $refused);
+		$this->assertStringContainsString('could not be written', implode("\n", $errors));
+		$this->assertStringContainsString('could not be written', (string) $refused);
 		$this->assertFileDoesNotExist("{$this->dir}/pending");
 	}
 

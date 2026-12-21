@@ -97,14 +97,6 @@ final class PfbDnsPageWiringTest extends TestCase
 		}
 	}
 
-	public function testTheDnsblPageSavesUnderTheSameConfigLockAsThePfbDnsPage(): void
-	{
-		$page = self::src('www/pfblockerng/pfblockerng_dnsbl.php');
-
-		$this->assertSame(1, substr_count($page, '$pfb_config_lock = pfb_dns_config_lock();'), 'its whole-section save runs under the lock the pfB-DNS save and the Resolver move take');
-		$this->assertSame(1, substr_count($page, 'unlock($pfb_config_lock);'), 'released after write_config()');
-	}
-
 	public function testThePageCarriesTheTwelveListenerSettingsBelowTheEnableToggleReadAndSavedThroughTheDnsSection(): void
 	{
 		// Given the DNS General page
@@ -122,15 +114,10 @@ final class PfbDnsPageWiringTest extends TestCase
 			$this->assertStringContainsString($read, $page, "{$field} is read through the gateway from its registered section");
 		}
 
-		// And the save is validated, canonicalised and written to the registered sections, under the lock the snapshot needs
+		// And the save is validated, canonicalised and written to the registered sections
 		$this->assertStringContainsString('pfb_validate_dns_proxy_listeners_post(', $page, 'the twelve fields are validated');
 		$this->assertStringContainsString('pfb_dns_proxy_listeners_stored(', $page, 'and stored canonically');
 		$this->assertStringContainsString('PfbConfig::write(pfb_dns_config_key($pfb_dns_key), $pfb_dns_value)', $page, 'into the registered local or shared section');
-		$this->assertLessThan(
-			(int) strpos($page, 'pfb_dns_proxy_listeners_stored('),
-			(int) strpos($page, 'pfb_dns_config_lock()', (int) strpos($page, 'pfb_validate_dns_proxy_listeners_post(')),
-			'the save takes the lock before anything is stored'
-		);
 	}
 
 
@@ -344,29 +331,21 @@ final class PfbDnsPageWiringTest extends TestCase
 		}
 	}
 
-	public function testThePageSeedsItsListenerSettingsUnderTheLockOnLoadBeforeItReadsAny(): void
+	public function testThePageSeedsItsListenerSettingsOnLoadBeforeItReadsAny(): void
 	{
 		$page = self::src(self::PAGE);
 
 		$from = 0;
 		foreach ([
 			'pfb_global();',
-			'pfb_dns_proxy_seed_values() !== []',
-			'pfb_dns_config_lock()',
 			'pfb_dns_proxy_seed()',
 			"write_config('[pfBlockerNG] pfB-DNS took its listener settings from the DNS Resolver')",
-			'unlock(',
 			'$pconfig = array();',
 		] as $step) {
 			$at = strpos($page, $step, $from);
 			$this->assertNotFalse($at, "the load sequence has {$step} after the previous step");
 			$from = $at + strlen($step);
 		}
-		$this->assertMatchesRegularExpression(
-			'/\bfinally\s*\{\s*unlock\(/',
-			substr($page, 0, (int) strpos($page, '$pconfig = array();')),
-			'the seed lock is released in a finally'
-		);
 	}
 
 	public function testTheDnsblPageCarriesNoneOfTheSevenSettingsAndNoCodeThatSavesThem(): void

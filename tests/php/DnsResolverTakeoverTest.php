@@ -427,14 +427,23 @@ final class DnsResolverTakeoverTest extends TestCase
 		$this->assertSame("server:\n", file_get_contents("{$this->dir}/unbound.conf"));
 	}
 
+	/** write_config() refuses the write that names the hook, and the read after it finds config.xml as it was: no hook named. */
+	private function failTheHookWrite(): void
+	{
+		$GLOBALS['pfb_test_write_config_result'] = FALSE;
+		$GLOBALS['pfb_test_config_read_hook'] = static function (): void {
+			config_del_path('unbound/python_script');
+		};
+	}
+
 	public function testAMoveThatCouldNotNameTheHookSaysNothingToTheAdmin(): void
 	{
 		config_del_path('unbound/python_script');
-		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
+		$this->failTheHookWrite();
 		try {
 			$this->assertStringContainsString('not named yet', (string) pfb_core_unbound('move'));
 		} finally {
-			unset($GLOBALS['pfb_test_try_lock_fail']);
+			unset($GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_config_read_hook']);
 		}
 
 		$this->assertSame([], $this->notices(), 'the Outpost asks again: nothing for the admin to do');
@@ -442,14 +451,14 @@ final class DnsResolverTakeoverTest extends TestCase
 
 	public function testAReturnThatCouldNotNameTheHookIsRefusedSoThatTheOutpostAsksAgain(): void
 	{
-		// Given the page's save and Apply with Core down, and another process on the config lock
+		// Given the page's save and Apply with Core down, and config.xml that refuses the write naming the hook
 		config_del_path('unbound/python_script');
 		file_put_contents("{$this->dir}/unbound.conf", "server:\n");
-		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
+		$this->failTheHookWrite();
 		try {
 			$this->assertStringContainsString('not named yet', (string) pfb_core_unbound('start'));
 		} finally {
-			unset($GLOBALS['pfb_test_try_lock_fail']);
+			unset($GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_config_read_hook']);
 		}
 		$this->assertSame([], $GLOBALS['pfb_test_unbound_configure_calls'], 'Unbound is not given port 53 meanwhile');
 

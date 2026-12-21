@@ -24,7 +24,7 @@ final class DnsProxyLifecycleTest extends TestCase
 	private const GLOBALS = [
 		'pfb', 'config', 'pfb_test_service_calls', 'pfb_test_service_hook', 'pfb_test_write_config_calls',
 		'pfb_test_unbound_configure_calls', 'pfb_test_file_notices', 'pfb_test_rcfiles', 'pfb_test_rcfile_writes',
-		'pfb_test_valid_pids', 'pfb_test_try_lock_fail', 'pfb_test_lock_held', 'pfb_test_lock_events',
+		'pfb_test_valid_pids', 
 		'pfb_test_mwexec', 'pfb_test_mwexec_hook', 'pfb_test_rcfile_dir',
 	];
 

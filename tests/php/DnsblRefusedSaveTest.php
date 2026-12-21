@@ -31,7 +31,6 @@ final class DnsblRefusedSaveTest extends TestCase
 			$this->assertSame('10000', $result['disk']['installedpackages']['pfblockerngdnsblsettings']['config'][0]['pfb_py_cache_max'],
 				'config.xml retains the original cap');
 			$this->assertFalse($result['pendingMarked'], 'a refused save marks no pending changes');
-			$this->assertFalse($result['lockHeld'], 'the lock is released');
 		} finally {
 			@unlink($resultFile);
 			@rmdir($dir);

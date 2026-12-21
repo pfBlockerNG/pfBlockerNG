@@ -3,9 +3,9 @@
 declare(strict_types=1);
 
 /**
- * Child process for DnsSettingsSaveRaceTest, DnsblSaveWithPfbDnsOffTest and DnsGeneralPfbDnsFoldTest: executes the real POST save of
+ * Child process for DnsSettingsSaveTest, DnsblSaveWithPfbDnsOffTest and DnsGeneralPfbDnsFoldTest: executes the real POST save of
  * DNS > General (issue #3856: ONE form, ONE "Save DNS settings" button carrying the pfB-DNS settings and the DNS General ones) over the
- * PHPUnit doubles, with another request's writes interleaved at the instant the save re-reads config.xml. The page cannot be included
+ * PHPUnit doubles. The page cannot be included
  * whole (it renders and exits), so its save code is extracted from the shipped pfblockerng_dns_general.php: the whole POST region, from
  * `$input_errors = array();` to `$pgtitle =` (the handler, its gate and validation included). argv: scenario name, result file, case.
  *
@@ -15,20 +15,17 @@ declare(strict_types=1);
  * config.xml holds before the save (`{"dns/pfb_dns": "on"}`), `post` maps a field to the value posted (a NULL removes the field, as
  * a browser omits an unticked box). The page's option lists are the ones a page load builds for this post; `interfaceOptions` replaces
  * the plain DNS interface options (value => label).
- * `other` maps a config.xml path to the value the interleaved writer of `interleave` (and of the other scenarios that use it) leaves.
  * `core.socket` is the Core API socket the page's validation and notice talk to (default: none listens, so Core is down); the result's
  * "settingsFailed" is the record of a failed notice to Core the save left (the reason), or NULL. `config` maps a config.xml path to the
  * value it holds before the save (`{"unbound/enable": ""}`), and `coreRuns` has Core's pidfile name a live process.
  *
- * Scenarios: `interleave` (a Resolver save lands on disk after this request started), `lock_taken` (another
- * process holds the config lock), `read_fails` (the fresh read fails), `write_throws` (config.xml cannot be written),
- * `write_refused` (write_config answers FALSE), `write_failed` (file write fails: -1), `advert_write_fails` (DNS General selects a
+ * Scenarios: `write_refused` (write_config answers FALSE), `write_failed` (file write fails: -1), `advert_write_fails` (DNS General selects a
  * listener VIP whose advertisement write_config answers FALSE while every other write succeeds), `page_write_refused_with_vip` and
  * `page_write_failed_with_vip` (the same listener VIP, while the page's own write answers FALSE, or -1 for config.xml not written, and
  * every other write succeeds), `dnsbl_on` (issue #3770: DNSBL is stored On, which a save of pfB-DNS Off leaves as it is); any other name
- * saves with nothing interleaved.
- * The result file holds what config.xml would contain afterwards ("disk") and before the save ("before"), the lock/read/write order,
- * the page's input errors, whether the config lock is still held, the page's $pconfig after the save ("pconfig": what the form shows
+ * saves plainly.
+ * The result file holds what config.xml would contain afterwards ("disk") and before the save ("before"), the write order,
+ * the page's input errors, the page's $pconfig after the save ("pconfig": what the form shows
  * again when the save fails), the reply-logging preference it would show ("reply"), the write_config() descriptions ("writes"),
  * how often Unbound was regenerated ("unboundCalls"), the posted form ("posted") and whether the save marked pending changes
  * ("pendingMarked") or returned to render instead of exiting via redirect ("returned"), and the headers the save sent ("headers"):
@@ -52,8 +49,7 @@ register_shutdown_function(static function () use ($resultFile, &$disk, &$before
 	file_put_contents($resultFile, json_encode([
 		'disk'          => $disk,
 		'before'        => $before,
-		'events'        => $GLOBALS['pfb_test_lock_events'] ?? [],
-		'lockHeld'      => !empty($GLOBALS['pfb_test_lock_held']),
+		'events'        => $GLOBALS['pfb_test_config_events'] ?? [],
 		'inputErrors'   => $input_errors,
 		'pconfig'       => $pconfig,
 		'reply'         => $pconfig['pfb_py_reply'] ?? NULL,
@@ -118,12 +114,6 @@ foreach ($case['config'] ?? [] as $path => $value) {
 if ($scenario === 'dnsbl_on') {
 	config_set_path("{$dnsbl}/pfb_dnsbl", 'on');
 }
-// What the other requests wrote after this one started: a Resolver save (another interface).
-$other = $GLOBALS['config'];
-$other['unbound']['active_interface'] = 'lo0';
-foreach ($case['other'] ?? [] as $path => $value) {
-	array_set_path($other, $path, $value);
-}
 global $pfb;
 pfb_global();
 $tmp = $GLOBALS['pfb_test_tmp'];
@@ -166,19 +156,7 @@ foreach ($case['post'] ?? [] as $field => $value) {
 	}
 }
 $disk = $before = $GLOBALS['config'];
-if ($scenario === 'interleave') {
-	$disk = $other;
-	$GLOBALS['pfb_test_config_read_hook'] = static function () use ($other): void {
-		$GLOBALS['pfb_test_lock_events'][] = ['read'];
-		$GLOBALS['config'] = $other;
-	};
-} elseif ($scenario === 'lock_taken') {
-	$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-	$disk = $other;
-} elseif ($scenario === 'read_fails') {
-	$GLOBALS['pfb_test_config_read_fails'] = TRUE;
-	$disk = $other;
-} elseif ($scenario === 'write_refused') {
+if ($scenario === 'write_refused') {
 	$GLOBALS['pfb_test_write_config_result'] = FALSE;
 } elseif ($scenario === 'write_failed') {
 	$GLOBALS['pfb_test_write_config_result'] = -1;
@@ -191,7 +169,7 @@ if ($scenario === 'interleave') {
 	$disk = $GLOBALS['config'];
 }
 $GLOBALS['pfb_test_write_config_hook'] = static function (string $description) use (&$disk, $scenario): void {
-	$GLOBALS['pfb_test_lock_events'][] = ['write'];
+	$GLOBALS['pfb_test_config_events'][] = ['write'];
 	if ($scenario === 'advert_write_fails') {
 		$refused = str_contains($description, 'DNS listener advertisements');
 		$GLOBALS['pfb_test_write_config_result'] = !$refused;
@@ -205,9 +183,6 @@ $GLOBALS['pfb_test_write_config_hook'] = static function (string $description) u
 		if ($failed) {
 			return;
 		}
-	}
-	if ($scenario === 'write_throws') {
-		throw new RuntimeException("config.xml could not be written: {$description}");
 	}
 	if (!in_array($scenario, ['write_refused', 'write_failed'], TRUE)) {
 		$disk = $GLOBALS['config'];

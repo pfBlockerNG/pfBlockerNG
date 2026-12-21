@@ -48,7 +48,6 @@ final class CoreSettingsFeedsParityTest extends TestCase
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['runlog'] = '';
-		$GLOBALS['pfb_test_lock_events'] = [];
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 	}
 
@@ -57,7 +56,7 @@ final class CoreSettingsFeedsParityTest extends TestCase
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb'] = $this->priorPfb;
 		$_POST = $this->priorPost;
-		unset($GLOBALS['pfb_test_lock_events'], $GLOBALS['pfb_test_write_config_calls']);
+		unset($GLOBALS['pfb_test_write_config_calls']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -145,7 +144,6 @@ final class CoreSettingsFeedsParityTest extends TestCase
 		$this->assertArrayHasKey($projection, $reply['settings'], "{$case['id']}: the read answers {$projection}");
 		$expected = $case['native'] === NULL ? [] : [$case['native']];
 		$this->assertSame(['groups' => $expected], $reply['settings'][$projection], "{$case['id']}: the projection of the stored group");
-		$this->assertSame([], $GLOBALS['pfb_test_lock_events'], 'a read takes no lock');
 		// What the read answers, the write takes back: Core never holds a value its own backend refuses
 		$this->assertNull(pfb_core_settings_request_refusal(['version' => 1, 'op' => 'write', 'expectedRevision' => $reply['revision'], 'settings' => $reply['settings']]),
 			"{$case['id']}: the adapter's write validation accepts what its read answered");

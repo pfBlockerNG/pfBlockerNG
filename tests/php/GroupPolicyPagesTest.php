@@ -67,7 +67,7 @@ final class GroupPolicyPagesTest extends TestCase
 	{
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb'] = $this->priorPfb;
-		unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_try_lock_fail'], $GLOBALS['pfb_test_expanded']);
+		unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_expanded']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -287,17 +287,10 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertSame([], self::stored()['users']);
 	}
 
-	/** @return array<string, array{0: string, 1: mixed, 2: string}> */
-	public static function failures(): array
+	public function testASaveThatCouldNotBeWrittenSaysSo(): void
 	{
-		return ['the lock is held' => ['pfb_test_try_lock_fail', TRUE, 'another save'], 'the write fails' => ['pfb_test_write_config_result', FALSE, 'could not be written']];
-	}
-
-	#[DataProvider('failures')]
-	public function testASaveThatCouldNotBeWrittenSaysSo(string $fault, mixed $value, string $reason): void
-	{
-		$GLOBALS[$fault] = $value;
-		$this->assertStringContainsString($reason, implode("\n", $this->user('Alice')));
+		$GLOBALS['pfb_test_write_config_result'] = FALSE;
+		$this->assertStringContainsString('could not be written', implode("\n", $this->user('Alice')));
 		$this->assertFileDoesNotExist("{$this->dir}/pending");
 	}
 

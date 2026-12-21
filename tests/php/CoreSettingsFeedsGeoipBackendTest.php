@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * Issue #4031: the settings adapter writes Core's `feeds/geoip` projection into config.xml by merging, never by rewriting:
  *   - only the key of a field whose native value differs from what the read gives is written, in the section of its continent, in the
- *     one write_config() under the DNS config lock; a section never saved is created holding only the changed key; an unchanged write is a no-op;
+ *     one write_config(); a section never saved is created holding only the changed key; an unchanged write is a no-op;
  *   - the list class is derived: a write holding any valid token for it, on a continent or an IP group, stores no key for it, and a
  *     write that changes an action leaves the inversions alone, so the next read derives the class again;
  *   - a value that is not the nine continents once each, of the right fields and types, is invalid_argument naming feeds/geoip.groups[<i>]..., changing nothing.
@@ -45,7 +45,6 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['runlog'] = '';
 		$GLOBALS['pfb_test_write_config_calls'] = [];
-		$GLOBALS['pfb_test_lock_events'] = [];
 		$this->arrange();
 	}
 
@@ -53,8 +52,7 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 	{
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb'] = $this->priorPfb;
-		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls',
-			'config_read_lock_held', 'lock_events', 'lock_held', 'try_lock_fail'] as $global) {
+		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls'] as $global) {
 			unset($GLOBALS["pfb_test_{$global}"]);
 		}
 		rmdir_recursive($this->dir);
@@ -139,10 +137,7 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 		$this->assertSame(['version' => 1, 'revision' => $this->read()['revision']], $reply, 'the reply is the revision config.xml projects now');
 		$this->assertNotSame($revisionBefore, $reply['revision'], 'the revision moves with the change');
 		$this->assertSame([self::MESSAGE], $GLOBALS['pfb_test_write_config_calls'], 'one write_config(), with the Core message');
-		$this->assertSame('try_lock', $GLOBALS['pfb_test_lock_events'][0][0], 'the write holds the config lock');
-		$this->assertSame(PFB_DNS_CONFIG_LOCK, $GLOBALS['pfb_test_lock_events'][0][1], 'the DNS config lock');
 		$this->assertFileExists("{$this->dir}/pending", 'the change applies on the next Update');
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'], 'the lock is released');
 		$this->assertSame($this->disk, $GLOBALS['config'], 'what was written is what config.xml holds');
 		ksort($expected);
 		$this->assertSame($expected, self::changes($before, $GLOBALS['config']), 'exactly these keys of config.xml changed');
@@ -153,7 +148,6 @@ final class CoreSettingsFeedsGeoipBackendTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], "{$why}: write_config() was called");
 		$this->assertSame([], self::changes($before, $GLOBALS['config']), "{$why}: config.xml changed");
 		$this->assertFileDoesNotExist("{$this->dir}/pending", "{$why}: pending changes were marked");
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE, "{$why}: the config lock is still held");
 	}
 
 	/** @return array<string, array{0: string, 1: string, 2: mixed, 3: array<string, array{0: mixed, 1: mixed}>}> continent, field, native value, the keys of config.xml that change */

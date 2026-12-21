@@ -46,8 +46,7 @@ final class CoreSettingsFeedsScheduleTest extends TestCase
 		} finally {
 			$GLOBALS['config'] = $priorConfig;
 			$GLOBALS['pfb'] = $priorPfb;
-			foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls',
-				'config_read_lock_held', 'lock_events', 'lock_held', 'try_lock_fail'] as $global) {
+			foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls'] as $global) {
 				unset($GLOBALS["pfb_test_{$global}"]);
 			}
 			rmdir_recursive($dir);

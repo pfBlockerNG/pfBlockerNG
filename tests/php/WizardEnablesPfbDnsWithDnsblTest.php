@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
 final class WizardEnablesPfbDnsWithDnsblTest extends TestCase
 {
 	private const GLOBALS = ['pfb', 'config', 'input_errors', 'stepid', 'pfb_test_file_notices', 'pfb_test_write_config_hook', 'pfb_test_write_config_calls',
-		'pfb_test_config_read_hook', 'pfb_test_config_read_calls', 'pfb_test_config_read_lock_held', 'pfb_test_lock_held', 'pfb_test_try_lock_fail', 'pfb_test_lock_events'];
+		'pfb_test_config_read_hook', 'pfb_test_config_read_calls'];
 	private const SWEPT = [
 		'dbdir', 'outpostdir', 'denydir', 'dnsbl_cache', 'dnsbl_supptxt', 'dnsdir',
 		'dnsorigdir', 'etdir', 'matchdir', 'nativedir', 'origdir', 'permitdir', 'snapdir', 'supptxt', 'supptxt_v6',

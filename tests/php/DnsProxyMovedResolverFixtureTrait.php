@@ -28,12 +28,12 @@ trait DnsProxyMovedResolverFixtureTrait
 	private const GLOBALS = [
 		'pfb', 'config', 'g', 'pfb_test_process_running', 'pfb_test_valid_pids', 'pfb_test_service_calls', 'pfb_test_service_hook',
 		'pfb_test_rcfile_writes', 'pfb_test_rcfiles', 'pfb_test_write_config_calls', 'pfb_test_unbound_configure_calls',
-		'pfb_test_unbound_configure_resolver', 'pfb_test_file_notices', 'pfb_test_try_lock_fail', 'pfb_test_lock_held',
-		'pfb_test_lock_events', 'pfb_test_interface_ip', 'pfb_test_interface_info', 'pfb_test_interfaces', 'pfb_test_write_config_hook',
-		'pfb_test_write_config_result', 'pfb_test_config_read_hook', 'pfb_test_config_read_calls', 'pfb_test_config_read_lock_held',
+		'pfb_test_unbound_configure_resolver', 'pfb_test_file_notices', 
+		'pfb_test_interface_ip', 'pfb_test_interface_info', 'pfb_test_interfaces', 'pfb_test_write_config_hook',
+		'pfb_test_write_config_result', 'pfb_test_config_read_hook', 'pfb_test_config_read_calls', 
 		'pfb_test_write_config_args', 'pfb_test_rcfile_dir',
 		'pfb_test_mwexec', 'pfb_test_mwexec_hook',
-		'pfb_test_lock_holders', 'pfb_test_try_lock_busy_for', 'pfb_test_config_read_fails',
+		'pfb_test_config_read_fails',
 		'pfb_test_config_read_fails_for', 'pfb_test_unbound_configure_hook', 'pfb_test_update_status',
 	];
 
@@ -44,8 +44,6 @@ trait DnsProxyMovedResolverFixtureTrait
 
 	/** @var list<string> the methods the last tick() called on Core */
 	private array $tickCoreCalls = [];
-	/** @var list<bool> whether the config lock was held at each liveness probe of the child while PHP waited for readiness */
-	private array $lockHeldWhileWaiting = [];
 	private string $behaviour = 'lives';
 	private bool $survivesStop = FALSE;
 	/** Whether pfSense has a service entry for the proxy: while FALSE its start_service(), stop_service() and restart_service() do nothing. */
@@ -84,13 +82,10 @@ trait DnsProxyMovedResolverFixtureTrait
 		$GLOBALS['pfb_test_unbound_configure_calls'] = [];
 		$GLOBALS['pfb_test_unbound_configure_resolver'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
-		$GLOBALS['pfb_test_lock_events'] = [];
 		DnsProxyCertificateFixtures::seedResolver($this->tmp);
 		PfbConfig::write('dns/pfb_dns_name', 'fw.example.lan');
-		$GLOBALS['pfb_test_lock_held'] = FALSE;
-		unset($GLOBALS['pfb_test_try_lock_fail'], $GLOBALS['pfb_test_rcfile_writes'], $GLOBALS['pfb_test_rcfiles']);
-		$GLOBALS['pfb_test_lock_holders'] = [];
-		unset($GLOBALS['pfb_test_try_lock_busy_for'], $GLOBALS['pfb_test_config_read_fails'],
+		unset($GLOBALS['pfb_test_rcfile_writes'], $GLOBALS['pfb_test_rcfiles']);
+		unset($GLOBALS['pfb_test_config_read_fails'],
 			$GLOBALS['pfb_test_config_read_fails_for']);
 		// The Resolver the proxy took over listened on lan and opt1: both are configured, up and addressed, so a healthy start has
 		// no warning for the startup check to report
@@ -98,7 +93,6 @@ trait DnsProxyMovedResolverFixtureTrait
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE], 'opt1' => ['status' => 'up', 'enable' => TRUE]];
 		$GLOBALS['pfb_test_interfaces'] = ['lan' => '', 'opt1' => ''];
 		$this->proxyCalls = [];
-		$this->lockHeldWhileWaiting = [];
 		$this->behaviour = 'lives';
 		$this->survivesStop = FALSE;
 		$this->registered = TRUE;
@@ -174,13 +168,8 @@ trait DnsProxyMovedResolverFixtureTrait
 		};
 		// A running Core reads its settings again and serves or stops pfB-DNS in-process (SettingsChanged, #4303): as the rc restart above,
 		// except that a ready pfB-DNS whose settings still say serve is left as it is (Core applies an unchanged configuration as a no-op).
-		// Each probe of the readiness wait notes whether the config lock is held (the budget is 0 under test, so a wait probes once and
-		// only its caller tells it from a one-shot recheck under the lock)
 		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
 			if ($method !== 'SettingsChanged') {
-				if (in_array('pfb_dns_proxy_await_ready', array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), 'function'), TRUE)) {
-					$this->lockHeldWhileWaiting[] = !empty($GLOBALS['pfb_test_lock_held']);
-				}
 				return pfb_test_core_default_call($method, $params);
 			}
 			if (pfb_dns_proxy_ready() && pfb_test_core_serves_by_settings()) {
@@ -290,7 +279,6 @@ trait DnsProxyMovedResolverFixtureTrait
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 		$GLOBALS['pfb_test_service_calls'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
-		$GLOBALS['pfb_test_lock_events'] = [];
 		$GLOBALS['pfb_test_process_running'] = ['unbound' => FALSE];
 	}
 
@@ -329,7 +317,7 @@ trait DnsProxyMovedResolverFixtureTrait
 	 * The state a package upgrade runs the install command in (issue #3562): delete_package_xml() deleted the package's service
 	 * registrations and wrote config.xml, install_package_xml() adds them back only after the command, and pfSense's
 	 * start_service() and stop_service() act only on a registered service. config.xml is a file from here on, so a fresh read
-	 * (a restore's, under the DNS config lock) sees only what was written.
+	 * (a restore's, after a write that failed) sees only what was written.
 	 */
 	private function upgradeInstallState(): void
 	{

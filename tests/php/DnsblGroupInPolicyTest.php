@@ -61,7 +61,6 @@ final class DnsblGroupInPolicyTest extends TestCase
 		$this->assertSame([], $result['writes'], 'nothing is written');
 		$this->assertSame($result['before'], $result['disk']);
 		$this->assertFalse($result['pendingMarked']);
-		$this->assertFalse($result['lockHeld'], 'the lock is released');
 	}
 
 	public function testRenamingAGroupRenamesItInItsPoliciesWithOneWrite(): void
@@ -86,7 +85,6 @@ final class DnsblGroupInPolicyTest extends TestCase
 		$result = $this->worker('edit', 'Bravo', ['post' => ['aliasname' => str_repeat('a', 129), 'action' => 'unbound']]);
 		$this->assertStringContainsString('128 characters', implode("\n", $result['inputErrors']));
 		$this->assertSame([], $result['writes']);
-		$this->assertFalse($result['lockHeld'], 'the lock is released');
 		$this->assertSame([[str_repeat('a', 128)], ['Alpha', str_repeat('a', 128)]],
 			self::references($this->worker('edit', 'Bravo', ['post' => ['aliasname' => str_repeat('a', 128), 'action' => 'unbound']])['disk']));
 	}

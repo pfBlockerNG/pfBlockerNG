@@ -14,10 +14,10 @@ use PHPUnit\Framework\TestCase;
  * Pinned here, for the adapter that answers over config.xml:
  *   - read: the 19 native `settings/dns` fields as pfb_core_dns_settings() projects them, beside the feed projections (issue #3937,
  *     CoreSettingsFeedsBackendTest; empty here: config.xml holds no group), with their revision;
- *   - write: every changed field reaches its registered config.xml key and only that key, under the config lock, with one
+ *   - write: every changed field reaches its registered config.xml key and only that key, with one
  *     write_config() and the pending-changes mark; the projection afterwards is what was asked for;
- *   - a stale revision, a refused or failed write_config(), a lock that stays taken and a failed client-IP privacy step answer
- *     conflict / unavailable and leave config.xml as it was; a malformed request answers invalid_argument before any lock or write;
+ *   - a stale revision, a refused or failed write_config() and a failed client-IP privacy step answer
+ *     conflict / unavailable and leave config.xml as it was; a malformed request answers invalid_argument before any write;
  *   - the verb prints one JSON object and nothing else, and the adapter calls Core, which is waiting on it, only for its DNS
  *     statistics methods: the client-IP privacy step (issue #4449).
  */
@@ -61,7 +61,7 @@ final class CoreSettingsBackendTest extends TestCase
 	private array $priorG;
 	private array $priorPfb;
 	private string $dir;
-	/** config.xml as the file holds it: what a fresh read under the lock returns */
+	/** config.xml as the file holds it: what a read after a refused write returns */
 	private array $disk = [];
 	/** @var ?array{0: resource, 1: array<int, resource>, 2: string} the Core stand-in */
 	private ?array $standIn = NULL;
@@ -89,7 +89,6 @@ final class CoreSettingsBackendTest extends TestCase
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['runlog'] = '';
 		$GLOBALS['pfb_test_write_config_calls'] = [];
-		$GLOBALS['pfb_test_lock_events'] = [];
 		// Core, which waits on the adapter, answers its DNS statistics methods (issue #4449): it reconciles client IPs as asked
 		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
 			$this->events[] = $method . (isset($params['on']) ? ($params['on'] ? ' on' : ' off') : '');
@@ -123,8 +122,7 @@ final class CoreSettingsBackendTest extends TestCase
 		$GLOBALS['g'] = $this->priorG;
 		$GLOBALS['pfb'] = $this->priorPfb;
 		unset($GLOBALS['pfb_test_core_call']);
-		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls',
-			'config_read_lock_held', 'lock_events', 'lock_held', 'try_lock_fail'] as $global) {
+		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls'] as $global) {
 			unset($GLOBALS["pfb_test_{$global}"]);
 		}
 		rmdir_recursive($this->dir);
@@ -168,7 +166,7 @@ final class CoreSettingsBackendTest extends TestCase
 			}
 		}
 		$this->disk = $GLOBALS['config'];
-		// A fresh read under the lock, or after a refused write, is what the file holds
+		// A read after a refused write is what the file holds
 		$GLOBALS['pfb_test_config_read_hook'] = function (): void {
 			$GLOBALS['config'] = $this->disk;
 		};
@@ -233,7 +231,6 @@ final class CoreSettingsBackendTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], "{$why}: write_config() was called");
 		$this->assertSame([], self::changedLeaves($before, $GLOBALS['config']), "{$why}: config.xml changed");
 		$this->assertFileDoesNotExist("{$this->dir}/pending", "{$why}: pending changes were marked");
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE, "{$why}: the config lock is still held");
 	}
 
 	// ----- the revision -----
@@ -272,7 +269,6 @@ final class CoreSettingsBackendTest extends TestCase
 		$this->assertSame(self::settings($native), $reply['settings'], "{$case['id']}: the 19 native fields, in the protocol's order");
 		$this->assertSame(pfb_core_settings_revision(self::settings($native)), $reply['revision'], "{$case['id']}: the projection's revision");
 		$this->assertGreaterThanOrEqual(1, $reply['revision']);
-		$this->assertSame([], $GLOBALS['pfb_test_lock_events'], 'a read takes no lock');
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 	}
 
@@ -311,7 +307,6 @@ final class CoreSettingsBackendTest extends TestCase
 		$this->assertSame([$path], self::changedLeaves($before, $GLOBALS['config']), 'no other config.xml key is touched');
 		$this->assertSame([self::MESSAGE], $GLOBALS['pfb_test_write_config_calls'], 'one write_config(), with the Core message');
 		$this->assertFileExists("{$this->dir}/pending", 'the change applies on the next Update');
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'], 'the lock is released');
 		$this->assertSame($this->disk, $GLOBALS['config'], 'what was written is what config.xml holds');
 	}
 
@@ -480,7 +475,6 @@ final class CoreSettingsBackendTest extends TestCase
 		$this->assertSame('conflict', $reply['error']['code']);
 		$this->assertNotSame('', $reply['error']['message']);
 		$this->assertNothingWritten($before, 'a stale revision');
-		$this->assertSame('try_lock', $GLOBALS['pfb_test_lock_events'][0][0], 'the revision is checked under the lock');
 	}
 
 	/** @return array<string, array{0: bool|int}> what pfSense's write_config() answers for a refusal and for a file-write failure */
@@ -505,21 +499,6 @@ final class CoreSettingsBackendTest extends TestCase
 		$this->assertSame($current, pfb_core_dns_settings(), 'the copy of config.xml holds what the file holds, not the refused change');
 		$this->assertSame([], self::changedLeaves($before, $GLOBALS['config']));
 		$this->assertFileDoesNotExist("{$this->dir}/pending");
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'], 'the lock is released');
-	}
-
-	public function testAConfigLockThatStaysTakenIsUnavailableAndWritesNothing(): void
-	{
-		$this->arrange([]);
-		$current = pfb_core_dns_settings();
-		$before = $GLOBALS['config'];
-		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-
-		$reply = $this->backend(self::writeRequest($current, array_merge($current, ['idnBlockMalicious' => FALSE])));
-
-		$this->assertSame('unavailable', $reply['error']['code']);
-		$this->assertSame('pfb_dns_config', $GLOBALS['pfb_test_lock_events'][0][1], 'the DNS config lock was asked for');
-		$this->assertNothingWritten($before, 'a lock that stays taken');
 	}
 
 	public function testAMetricsClientIpChangeSettlesThePrivacyDataBeforeConfigXmlIsWritten(): void
@@ -618,7 +597,6 @@ final class CoreSettingsBackendTest extends TestCase
 		$this->assertSame([], $this->reconciles, 'the policy is what config.xml still says');
 		$this->assertSame([], self::changedLeaves($before, $GLOBALS['config']));
 		$this->assertFileDoesNotExist("{$this->dir}/pending");
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'], 'the lock is released');
 	}
 
 	// ----- a malformed request -----
@@ -706,7 +684,6 @@ final class CoreSettingsBackendTest extends TestCase
 			$this->assertContains($field, array_column($reply['error']['fieldErrors'] ?? [], 'field'), 'the faulty field is named');
 		}
 		$this->assertNothingWritten($before, 'a malformed request');
-		$this->assertSame([], $GLOBALS['pfb_test_lock_events'], 'no lock was asked for');
 	}
 
 	/** @return array<string, array{0: array<string, mixed>}> */
@@ -844,7 +821,6 @@ final class CoreSettingsBackendTest extends TestCase
 			$GLOBALS['config'] = $disk;
 			return pfb_core_dns_settings();
 		})($this->disk), 'config.xml on disk is as it was');
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'], 'the lock is released');
 		$this->assertFileDoesNotExist("{$this->dir}/pending");
 	}
 

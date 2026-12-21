@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * Issue #3927: Core kills the settings adapter at its write deadline (go/pfb_core/settings/adapter.go `writeTimeout`), so a
  * client-IP change it asks for must end inside it: a killed adapter answers nothing, and Core reports a failure for a save that
- * may have landed. The adapter's longest path waits for the DNS config lock, then the metrics lock, then calls Core's DNS
+ * may have landed. The adapter's longest path waits for the metrics lock, then calls Core's DNS
  * statistics methods (issue #4449): the purge, its undo after a refused write, and the two reads for the message, each bounded by
  * the timeout the adapter's waits give pfb_metrics_client_save().
  */
@@ -53,7 +53,7 @@ final class CoreSettingsAdapterDeadlineTest extends TestCase
 
 	/**
 	 * Scenario: the adapter turns client IPs off, pfSense refuses the write, Core refuses the undo and cannot report what collects.
-	 * Every call to Core then waits out its whole timeout; together with both locks the path still ends before Core's deadline.
+	 * Every call to Core then waits out its whole timeout; together with the metrics lock the path still ends before Core's deadline.
 	 */
 	public function testTheAdaptersLongestClientIpChangeEndsBeforeCoreKillsIt(): void
 	{
@@ -71,8 +71,8 @@ final class CoreSettingsAdapterDeadlineTest extends TestCase
 		$this->assertSame(['MetricsClientReconcile', 'MetricsClientReconcile', 'GetDNSBLStats', 'GetResolverStats'], array_column($calls, 0),
 			'the longest path: the purge, its undo and both reads');
 		$core = array_sum(array_column($calls, 1));
-		$longest = PFB_DNS_CONFIG_LOCK_WAIT + PFB_CORE_SETTINGS_METRICS_LOCK_WAIT + $core + self::RESERVE_S;
-		$this->assertLessThan(self::coreWriteDeadline(), $longest, sprintf('DNS config lock %ds + metrics lock %.1fs + Core calls %ds (%s) + reserve %.1fs',
-			PFB_DNS_CONFIG_LOCK_WAIT, PFB_CORE_SETTINGS_METRICS_LOCK_WAIT, $core, implode(' + ', array_column($calls, 1)), self::RESERVE_S));
+		$longest = PFB_CORE_SETTINGS_METRICS_LOCK_WAIT + $core + self::RESERVE_S;
+		$this->assertLessThan(self::coreWriteDeadline(), $longest, sprintf('metrics lock %.1fs + Core calls %ds (%s) + reserve %.1fs',
+			PFB_CORE_SETTINGS_METRICS_LOCK_WAIT, $core, implode(' + ', array_column($calls, 1)), self::RESERVE_S));
 	}
 }

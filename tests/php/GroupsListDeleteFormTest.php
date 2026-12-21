@@ -10,7 +10,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 /**
  * issue #3945 -- the Groups list deletes the group at a row index. The index alone can be another group by the time the request is
  * served (the group it was shown for was deleted since), so the page's delete posts the group's name too and the handler refuses a
- * delete whose name is not the group at that index (GroupsPageConfigLockTest).
+ * delete whose name is not the group at that index (GroupsPageSaveTest).
  *
  * The delete is a form post: the trash icon's onclick fills the form's hidden fields (row index, action) and submits it. These cases
  * render the page's own markup for it: the form has the hidden `aliasname` field, and each icon fills it with exactly the group's name,

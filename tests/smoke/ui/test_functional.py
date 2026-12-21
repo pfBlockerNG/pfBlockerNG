@@ -2276,9 +2276,9 @@ def test_update_page_cron_status_reports_permanent_suppression_with_no_cron_entr
 
 
 # --------------------------------------------------------------------------- #
-# Setup wizard Finish refused (issue #3515): a missing feeds catalog, or config.xml locked by another save. Finish
-# refuses before the sweep, so the package config and the masterfile stay as stored, and the Finalize step (index 4,
-# the <id>5</id> step) renders with its Finish and Skip controls.
+# Setup wizard Finish refused (issue #3515): a missing feeds catalog. Finish refuses before the sweep, so the package
+# config and the masterfile stay as stored, and the Finalize step (index 4, the <id>5</id> step) renders with its Finish
+# and Skip controls.
 # --------------------------------------------------------------------------- #
 
 WIZARD_FINISH_PATH = "/wizard.php?xml=pfblockerng_wizard.xml&stepid=4"
@@ -2287,28 +2287,21 @@ PFB_MASTERFILE = "/var/db/pfblockerng/core/masterfile"
 WIZARD_CONFIG_BACKUP = "/root/pfb_wizard_finish_config.xml"
 WIZARD_MASTERFILE_BACKUP = "/root/pfb_wizard_finish_masterfile.bak"
 WIZARD_FEEDS_BACKUP = "/root/pfb_wizard_finish_feeds.json.bak"
-LOCKED_REFUSAL = (
-    "pfBlockerNG: the pfSense configuration was locked by another save or could not be read, "
-    "so pfBlockerNG was not reset. "
-    "Once the other save has finished, click Finish again."
-)
 FEEDS_REFUSAL = "Feeds database missing"
-REFUSALS = (LOCKED_REFUSAL, FEEDS_REFUSAL)
+REFUSALS = (FEEDS_REFUSAL,)
 
 
 @dataclass(frozen=True)
 class _FinishCase:
-    """A refused Finish: the refusal it must render and the hold the box keeps for it ('feeds' or 'lock')."""
+    """A refused Finish: the refusal it must render and the hold the box keeps for it ('feeds')."""
 
     refusal: str
     holds: str
 
 
 FINISH_CASES = {
-    # The feeds catalog is checked before the config lock is taken.
+    # The feeds catalog is checked before anything is swept.
     "feeds-missing": _FinishCase(FEEDS_REFUSAL, holds="feeds"),
-    # Another save holds the config lock the reset reads and writes config.xml under.
-    "config-locked": _FinishCase(LOCKED_REFUSAL, holds="lock"),
 }
 
 
@@ -2356,8 +2349,7 @@ def test_a_refused_wizard_finish_keeps_the_data_and_renders_the_finalize_step(
 ) -> None:
     """A Finish refused for one reason keeps the stored data and renders the Finalize step with usable controls.
 
-    Given the package config and the masterfile, and a box that refuses Finish for one reason (a missing feeds catalog,
-      or config.xml locked by another save),
+    Given the package config and the masterfile, and a box that refuses Finish for one reason (a missing feeds catalog),
     When Finish is posted through the wizard form,
     Then the page is the Finalize step ("Step 4 of 4", its title, its Finish and Skip buttons, no PO header) and names
       that refusal only, and the package config, config.xml and the masterfile are exactly as stored.
@@ -2380,8 +2372,6 @@ def test_a_refused_wizard_finish_keeps_the_data_and_renders_the_finalize_step(
         with contextlib.ExitStack() as held:
             if case.holds == "feeds":
                 held.enter_context(_feeds_catalog_removed(vm))
-            elif case.holds == "lock":
-                held.enter_context(helpers.config_lock_held(vm))
             resp = webui.post(WIZARD_FINISH_PATH, {}, submit=("finish", "Finish"), timeout=SAVE_TIMEOUT)
         assert not looks_like_login_page(resp.text), "Finish POST returned the login form (session lost)"
 
@@ -2411,7 +2401,7 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """issue #3558: Finish writes its reset under the pfB-DNS config lock and sweeps the package files once it let go.
+    """issue #3558: Finish writes its reset and sweeps the package files after that write.
 
     Given a pfBlockerNG config section and a masterfile,
     When Finish is posted through the wizard form and no other save runs,

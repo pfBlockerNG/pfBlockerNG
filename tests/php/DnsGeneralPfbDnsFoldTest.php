@@ -118,7 +118,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 	 * The page's whole POST region run in a child process: the complete form a browser posts, shaped by $case (see support/DnsSaveWorker.php).
 	 *
 	 * @param array<string,mixed> $case `stored`: registry key => value config.xml holds; `post`: field => value posted (NULL: not posted)
-	 * @return array<string,mixed> the worker's result: before, disk, posted, pconfig, writes, inputErrors, pendingMarked, returned, lockHeld
+	 * @return array<string,mixed> the worker's result: before, disk, posted, pconfig, writes, inputErrors, pendingMarked, returned
 	 */
 	private function runSave(array $case = []): array
 	{
@@ -143,7 +143,6 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$this->assertSame($result['before'], $result['disk'], 'config.xml is exactly as it was');
 		$this->assertFalse($result['pendingMarked'], 'a refused save marks no pending change');
 		$this->assertTrue($result['returned'], 'the page renders its errors instead of redirecting');
-		$this->assertFalse($result['lockHeld'], 'the config lock is released');
 	}
 
 	// -----------------------------------------------------------------------
@@ -192,7 +191,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$this->assertStringContainsString("array_map('strval', array_keys(\$options_dns_cert))", $page, 'the validator is given the real certificates');
 	}
 
-	public function testOneHandlerGatedOnTheSaveButtonSavesBothPartsUnderOneConfigLockInOneWriteThenAppliesTheListenerVipsBeforeReleasingTheLock(): void
+	public function testOneHandlerGatedOnTheSaveButtonSavesBothPartsInOneWriteThenAppliesTheListenerVips(): void
 	{
 		$page = self::page();
 
@@ -200,7 +199,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$this->assertSame(1, substr_count($page, "isset(\$_POST['save'])"), 'one handler');
 		[, , , $gate, $title] = self::inOrder($page, [
 			"/\\\$_GET\\['ajax'\\] \\?\\? ''\\) === 'dnsrow'/",	// the live row check answers before anything else loads
-			'/pfb_dns_proxy_seed_values\(\) !== \[\]/',
+			'/if \(pfb_dns_proxy_seed\(\)\) \{/',
 			'/\$pconfig = array\(\);/',
 			"/\\\$input_errors = array\\(\\);\\s*if \\(\\\$_POST && isset\\(\\\$_POST\\['save'\\]\\)\\) \\{/",
 			'/\$pgtitle = /',
@@ -209,15 +208,12 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$handler = substr($page, $gate, $title - $gate);
 		self::inOrder($handler, [
 			'/pfb_validate_dns_proxy_listeners_post\(/',
-			'/pfb_dns_config_lock\(\)/',
 			'/pfb_dns_proxy_listeners_stored\(\$_POST\)/',
 			'/pfb_validate_dns_listen_vip_only_post\(\$pconfig\)/',
 			"/write_config\\('/",
 			'/pfb_dns_listen_vips_apply\(\)/',	// only after the page's own write: a refused apply write re-reads config.xml
-			'/\}\s*finally\s*\{\s*unlock\(\$pfb_config_lock\);/',	// the lock is held through the apply
 			"/header\\('Location: \\/pfblockerng\\/pfblockerng_dns_general\\.php' \\. /",
 		], 'the handler');
-		$this->assertSame(1, substr_count($handler, 'pfb_dns_config_lock()'), 'the config lock is taken once, for both parts');
 		$this->assertSame(1, substr_count($handler, "write_config('"), 'one write for both parts');
 		$this->assertSame(1, substr_count($handler, 'pfb_dns_listen_vips_apply()'), 'the listener apply runs once per save');
 		$this->assertHas("write_config('" . self::SAVE . "')", $handler, 'the one write has the one description');
@@ -258,7 +254,6 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$this->assertSame([self::SAVE], $result['writes'], 'one write_config() for both parts');
 		$this->assertTrue($result['pendingMarked'], 'the switch leaves the apply Update pending');
 		$this->assertStringContainsString('the Update that applies it did not start', (string) $result['savemsg']);
-		$this->assertFalse($result['lockHeld'], 'the config lock is released');
 
 		// And the keys written are the enable and the canonical listener settings, then the preference and the Resolver address settings, each as the registry places them
 		$expected = [self::path('dns/pfb_dns') => 'on'];

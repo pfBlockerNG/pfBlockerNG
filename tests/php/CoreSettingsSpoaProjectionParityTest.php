@@ -37,15 +37,13 @@ final class CoreSettingsSpoaProjectionParityTest extends TestCase
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['runlog'] = '';
 		$GLOBALS['pfb_test_write_config_calls'] = [];
-		$GLOBALS['pfb_test_lock_events'] = [];
 	}
 
 	protected function tearDown(): void
 	{
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb'] = $this->priorPfb;
-		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls',
-			'config_read_lock_held', 'lock_events', 'lock_held', 'try_lock_fail'] as $global) {
+		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls'] as $global) {
 			unset($GLOBALS["pfb_test_{$global}"]);
 		}
 		rmdir_recursive($this->dir);

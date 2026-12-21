@@ -3,10 +3,8 @@
 declare(strict_types=1);
 
 /**
- * Child process for GroupsPageConfigLockTest (issue #3945) and BlacklistPageConfigLockTest (issue #3980): runs the Groups pages' and the
- * DNSBL Category page's real POST/GET code over the PHPUnit doubles,
- * with another request's write (pfBlockerNG Core's settings adapter, shaped like pfb_core_feed_merge()) interleaved at the instant the
- * page reads config.xml afresh. The pages cannot be included whole: they render, and end in exit(). The code is cut out of the shipped
+ * Child process for GroupsPageSaveTest (issue #3945), BlacklistPageSaveTest (issue #3980) and ConfigWritesTakeNoLockTest (issue #5330):
+ * runs the Groups pages' and the DNSBL Category page's real POST/GET code over the PHPUnit doubles. The pages cannot be included whole: they render, and end in exit(). The code is cut out of the shipped
  * source by its anchors: the list page from `pfb_global();` to the render (its empty-row cleanup and the del/update actions), the editor
  * from its custom-list validation (the last check before the writes) to the end of the `save` branch, the DNSBL Category page from its
  * `$_POST` branch to the render (its select option lists run as the page defines them; the providers it discovers from the package
@@ -17,21 +15,18 @@ declare(strict_types=1);
  * in the config the request read, empty for a free row; a `post` value of null leaves that field out of the request), `emptyFirstRow` the stored list starts with an empty `<config></config>`,
  * `bravoName` the stored name of the second group when it is not Bravo (a name with markup characters: only for scenarios that leave it in place),
  * `ledger` TRUE (an open download entry for DNSBL_Bravo) or a list of group names with one in the sync-status ledger, `core.socket` the Core API socket the notice talks to
- * (default: none listens), `timeline` a file every lock/read/write event is appended to as {"event": ...} (a Core stand-in given the
+ * (default: none listens), `timeline` a file every read/write event is appended to as {"event": ...} (a Core stand-in given the
  * same file as its record puts the notice on the same line of events), and for `blacklist` `arm` (`save`, the default, posts the Save button
  * with every field; `auto` posts the Enable select alone, as its auto-submit does; `post` still overrides either, null leaves a field out),
  * `config` values the request's config.xml holds besides, by path (issue #1621).
  *
  * Scenarios: `plain` (nothing else wrote), `interleave` (Core patched another group and appended a group after this request read
- * config.xml), `row_deleted` (the group this request addresses was removed on disk), `first_deleted` (the first group, Alpha, was
- * removed on disk: the row at its index is now another group), `first_deleted_before` (Alpha was already gone when this request read
- * config.xml: the row at its index is Bravo in the request's own read too), `cleaned_elsewhere` (the empty row was already
- * removed on disk), `lock_taken` (another process holds the config lock), `read_fails` (the fresh read fails), `write_refused`
- * (write_config answers FALSE), `write_failed` (answers -1), `write_throws` (exception).
- * The result holds the disk config after and before the request, the config the request read, lock/read/write events, the lock state after, the write_config()
+ * config.xml), `first_deleted_before` (Alpha was already gone when this request read config.xml: the row at its index is Bravo),
+ * `write_refused` (write_config answers FALSE), `write_failed` (answers -1).
+ * The result holds the disk config after and before the request, the config the request read, read/write events, the write_config()
  * descriptions, the input errors, `$savemsg`, what the page printed, whether control returned to render instead of exiting, the
  * pending-changes marker, the ledger's open entries before and after, the record of a failed notice to Core, and whether DNSBL group
- * Bravo's custom-list rebuild marker exists in the sandboxed DNSBL list directory, after the request and at each release of the lock.
+ * Bravo's custom-list rebuild marker exists in the sandboxed DNSBL list directory after the request.
  */
 
 $workerArgv = $argv;
@@ -47,14 +42,13 @@ $ledgerBefore = [];
 $returned = FALSE;
 
 register_shutdown_function(static function () use ($resultFile, &$disk, &$before, &$diskBefore, &$ledgerBefore, &$returned): void {
-	$timeline = $GLOBALS['pfb_test_lock_events'] ?? [];
+	$timeline = $GLOBALS['pfb_test_config_events'] ?? [];
 	$pfb = $GLOBALS['pfb'] ?? [];
 	file_put_contents($resultFile, json_encode([
 		'disk'          => $disk,
 		'before'        => $before,
 		'diskBefore'    => $diskBefore,
 		'events'        => $timeline instanceof ArrayObject ? $timeline->getArrayCopy() : $timeline,
-		'lockHeld'      => !empty($GLOBALS['pfb_test_lock_held']),
 		'writes'        => $GLOBALS['pfb_test_write_config_calls'] ?? [],
 		'inputErrors'   => $GLOBALS['input_errors'] ?? [],
 		'savemsg'       => $GLOBALS['savemsg'] ?? NULL,
@@ -63,7 +57,6 @@ register_shutdown_function(static function () use ($resultFile, &$disk, &$before
 		'pendingMarked' => is_file($pfb['pending_marker'] ?? ''),
 		'ledgerBefore'  => $ledgerBefore,
 		'rebuildMarker' => is_file(($pfb['dnsdir'] ?? '') . '/Bravo_custom.update'),
-		'rebuildMarkerAtUnlock' => $GLOBALS['groups_worker_marker_at_unlock'] ?? [],
 		'ledger'        => array_map(static fn (array $entry): string => "{$entry['item']}/{$entry['stage']}", pfb_sync_status_list_open($pfb['outpostdir'] ?? '')),
 		'settingsFailed' => ($failed = @file_get_contents($pfb['core_settings_failed'] ?? '')) === FALSE ? NULL : $failed,
 	], JSON_THROW_ON_ERROR));
@@ -82,7 +75,7 @@ final class GroupsWorkerSeeder
 	}
 }
 
-/** Every lock, read and write event, in order; appended to the case's timeline file as it happens, so a Core stand-in's record interleaves with them. */
+/** Every read and write event, in order; appended to the case's timeline file as it happens, so a Core stand-in's record interleaves with them. */
 final class GroupsWorkerTimeline extends ArrayObject
 {
 	public function __construct(private readonly ?string $file)
@@ -201,12 +194,6 @@ if ($type === 'geoip') {
 	$other = $before;
 	if ($scenario === 'interleave') {
 		$other['installedpackages'][$conf]['config'] = [...$patched, $group('Charlie')];
-	} elseif ($scenario === 'row_deleted') {
-		$other['installedpackages'][$conf]['config'] = array_values(array_filter($patched, static fn (mixed $g): bool => ($g['aliasname'] ?? '') !== 'Bravo'));
-	} elseif ($scenario === 'first_deleted') {
-		$other['installedpackages'][$conf]['config'] = array_values(array_filter($patched, static fn (mixed $g): bool => ($g['aliasname'] ?? '') !== 'Alpha'));
-	} elseif ($scenario === 'cleaned_elsewhere') {
-		$other['installedpackages'][$conf]['config'] = array_values(array_filter($patched, static fn (mixed $g): bool => $g !== []));
 	}
 }
 if ($page === 'blacklist' && $scenario === 'interleave') {
@@ -218,32 +205,22 @@ foreach (($case['ledger'] ?? NULL) === TRUE ? ['Bravo'] : (array) ($case['ledger
 $ledgerBefore = array_map(static fn (array $entry): string => "{$entry['item']}/{$entry['stage']}", pfb_sync_status_list_open($tmp));
 
 $disk = $before;
-$GLOBALS['pfb_test_lock_events'] = new GroupsWorkerTimeline($case['timeline'] ?? NULL);
-if (in_array($scenario, ['interleave', 'row_deleted', 'first_deleted', 'cleaned_elsewhere', 'lock_taken', 'read_fails'], TRUE)) {
+$GLOBALS['pfb_test_config_events'] = new GroupsWorkerTimeline($case['timeline'] ?? NULL);
+if ($scenario === 'interleave') {
 	$disk = $other;
 }
 $diskBefore = $disk;
 $GLOBALS['pfb_test_config_read_hook'] = static function () use (&$disk): void {
-	$GLOBALS['pfb_test_lock_events'][] = ['read'];
+	$GLOBALS['pfb_test_config_events'][] = ['read'];
 	$GLOBALS['config'] = $disk;
 };
-$GLOBALS['pfb_test_unlock_hook'] = static function () use ($pfb): void {
-	$GLOBALS['groups_worker_marker_at_unlock'][] = is_file("{$pfb['dnsdir']}/Bravo_custom.update");
-};
-if ($scenario === 'lock_taken') {
-	$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-} elseif ($scenario === 'read_fails') {
-	$GLOBALS['pfb_test_config_read_fails'] = TRUE;
-} elseif ($scenario === 'write_refused') {
+if ($scenario === 'write_refused') {
 	$GLOBALS['pfb_test_write_config_result'] = FALSE;
 } elseif ($scenario === 'write_failed') {
 	$GLOBALS['pfb_test_write_config_result'] = -1;
 }
 $GLOBALS['pfb_test_write_config_hook'] = static function (string $description) use (&$disk, $scenario): void {
-	$GLOBALS['pfb_test_lock_events'][] = ['write'];
-	if ($scenario === 'write_throws') {
-		throw new RuntimeException("config.xml could not be written: {$description}");
-	}
+	$GLOBALS['pfb_test_config_events'][] = ['write'];
 	if (!in_array($scenario, ['write_refused', 'write_failed'], TRUE)) {
 		$disk = $GLOBALS['config'];
 	}

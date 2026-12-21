@@ -82,9 +82,8 @@ final class DnsProxyModuleGatingTest extends TestCase
 			unset($GLOBALS['g']);
 		}
 		unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_unbound_configure_calls'], $GLOBALS['pfb_test_unbound_configure_resolver'],
-			$GLOBALS['pfb_test_valid_pids'], $GLOBALS['pfb_test_file_notices'], $GLOBALS['pfb_test_try_lock_fail'], $GLOBALS['pfb_test_lock_held'],
-			$GLOBALS['pfb_test_config_read_fails'], $GLOBALS['pfb_test_write_config_hook'], $GLOBALS['pfb_test_write_config_result'],
-			$GLOBALS['pfb_test_config_read_hook'], $GLOBALS['pfb_test_config_read_calls'], $GLOBALS['pfb_test_config_read_lock_held']);
+			$GLOBALS['pfb_test_valid_pids'], $GLOBALS['pfb_test_file_notices'], $GLOBALS['pfb_test_config_read_fails'], $GLOBALS['pfb_test_write_config_hook'], $GLOBALS['pfb_test_write_config_result'],
+			$GLOBALS['pfb_test_config_read_hook'], $GLOBALS['pfb_test_config_read_calls']);
 		rmdir_recursive($this->tmp);
 	}
 

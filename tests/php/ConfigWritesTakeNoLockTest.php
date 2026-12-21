@@ -7,63 +7,42 @@ use PHPUnit\Framework\TestCase;
 require_once __DIR__ . '/support/ProcessRunner.php';
 
 /**
- * Issue #5330 -- pfSense writes config.xml as last writer wins, with the whole file, and its own pages take no lock, so
- * pfBlockerNG's writers take none either: they read, change and call write_config(). A save made while another process
- * holds the lock pfBlockerNG used to take ('pfb_dns_config') is written all the same, and nothing is refused for it.
+ * Issue #5330 -- pfSense writes config.xml as last writer wins, with the whole file: a GUI request reads config.xml once at its start,
+ * and write_config() writes that whole copy. pfBlockerNG's writers do as pfSense's own pages do: they read, change and call
+ * write_config(), with no lock, no second read and no retry. A save made after another writer changed config.xml is written all the
+ * same, from the copy the request read, and nothing is refused for it.
  */
 final class ConfigWritesTakeNoLockTest extends TestCase
 {
-	private const SETS = 'installedpackages/pfblockerngcredentials/config';
-
-	private array $priorConfig;
-	private array $priorPfb;
 	private string $dir;
 
 	protected function setUp(): void
 	{
-		$this->priorConfig = $GLOBALS['config'] ?? [];
-		$this->priorPfb = $GLOBALS['pfb'];
 		$this->dir = sys_get_temp_dir() . '/pfb_config_writes_' . bin2hex(random_bytes(8));
 		$this->assertTrue(mkdir($this->dir, 0700));
-		$GLOBALS['config'] = [];
-		$GLOBALS['pfb'] = ['log' => "{$this->dir}/p.log", 'errlog' => "{$this->dir}/e.log", 'runlog' => '',
-			'pending_marker' => "{$this->dir}/pending", 'core_settings_failed' => "{$this->dir}/failed",
-			'core_socket' => "{$this->dir}/none.sock"] + $this->priorPfb;
-		$GLOBALS['pfb_test_write_config_calls'] = [];
-		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;	// another process holds 'pfb_dns_config' for good
 	}
 
 	protected function tearDown(): void
 	{
-		$GLOBALS['config'] = $this->priorConfig;
-		$GLOBALS['pfb'] = $this->priorPfb;
-		unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_try_lock_fail']);
 		rmdir_recursive($this->dir);
 	}
 
-	public function testACredentialSetIsSavedWhileAnotherProcessHoldsTheOldLock(): void
+	public function testAPageSaveAfterAnotherWriterChangedConfigXmlWritesTheCopyItReadWithThePostedChange(): void
 	{
-		$this->assertSame([], config_get_path(self::SETS, []), 'before-state: no set is stored');
-
-		$errors = pfb_credential_set_save(['loaded' => '', 'id' => 'mine', 'name-0' => 'key', 'value-0' => 'v']);
-
-		$this->assertSame([], $errors, 'nothing is refused');
-		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'config.xml is written once');
-		$this->assertSame(['mine'], array_column(config_get_path(self::SETS, []), 'id'), 'the set is stored');
-		$this->assertFileExists("{$this->dir}/pending", 'the change is marked for an Update');
-	}
-
-	public function testTheDnsblCategoryPageSavesWhileAnotherProcessHoldsTheOldLock(): void
-	{
+		// Given Core changing the category schedule and appending a group after this request read config.xml
 		$result = "{$this->dir}/result.json";
-		$process = pfb_test_run_process([PHP_BINARY, __DIR__ . '/support/GroupsPageWorker.php', 'blacklist', 'lock_taken', $result, '{}'], 60.0);
+		$process = pfb_test_run_process([PHP_BINARY, __DIR__ . '/support/GroupsPageWorker.php', 'blacklist', 'interleave', $result, json_encode(['arm' => 'auto'])], 60.0);
 		$this->assertFileExists($result, "the worker reported nothing (exit {$process['exit']}): {$process['stderr']}{$process['stdout']}");
 		$page = json_decode((string) file_get_contents($result), TRUE, 512, JSON_THROW_ON_ERROR);
+		$this->assertSame('Never', $page['before']['installedpackages']['pfblockerngblacklist']['blacklist_freq'], 'before-state: the request read Never');
+		$this->assertSame('Weekly', $page['diskBefore']['installedpackages']['pfblockerngblacklist']['blacklist_freq'], 'before-state: on disk Core had set Weekly');
 
-		$this->assertSame('Never', $page['before']['installedpackages']['pfblockerngblacklist']['blacklist_freq'], 'before-state: the stored schedule is Never');
+		// Then the save is written once, nothing is refused, and config.xml holds the request's copy with the posted change: the last writer wins
 		$this->assertSame([], $page['inputErrors'], 'nothing is refused');
 		$this->assertSame(['[ pfBlockerNG ] save DNSBL Category settings'], $page['writes'], 'config.xml is written once');
-		$this->assertSame('EveryDay', $page['disk']['installedpackages']['pfblockerngblacklist']['blacklist_freq'], 'the posted schedule is saved');
+		$saved = $page['disk']['installedpackages']['pfblockerngblacklist'];
+		$this->assertSame('Enable', $saved['blacklist_enable'], 'the posted change is saved');
+		$this->assertSame('Never', $saved['blacklist_freq'], "the request's copy is written whole");
 		$this->assertTrue($page['pendingMarked'], 'the Update is pending');
 	}
 }

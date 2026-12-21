@@ -82,7 +82,6 @@ final class DnsblSaveWithPfbDnsOffTest extends TestCase
 		// and it applies on the next Update, through the redirect, with the lock released
 		$this->assertTrue($result['pendingMarked'], 'marked pending');
 		$this->assertFalse($result['returned'], 'ends through the redirect');
-		$this->assertFalse($result['lockHeld'], 'the config lock is released');
 	}
 
 	public function testSavingPfbDnsOffWhileDnsblIsOnIsStoredAsPosted(): void
@@ -104,6 +103,5 @@ final class DnsblSaveWithPfbDnsOffTest extends TestCase
 		$this->assertTrue($result['pendingMarked'], 'marked pending');
 		$this->assertTrue($result['returned'], 'renders why, rather than exiting through the redirect');
 		$this->assertStringContainsString('the Update that applies it did not start', (string) $result['savemsg']);
-		$this->assertFalse($result['lockHeld'], 'the config lock is released');
 	}
 }

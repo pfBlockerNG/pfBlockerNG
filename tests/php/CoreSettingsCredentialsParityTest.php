@@ -38,7 +38,6 @@ final class CoreSettingsCredentialsParityTest extends TestCase
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['runlog'] = '';
-		$GLOBALS['pfb_test_lock_events'] = [];
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 	}
 
@@ -46,7 +45,7 @@ final class CoreSettingsCredentialsParityTest extends TestCase
 	{
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb'] = $this->priorPfb;
-		unset($GLOBALS['pfb_test_lock_events'], $GLOBALS['pfb_test_write_config_calls']);
+		unset($GLOBALS['pfb_test_write_config_calls']);
 		rmdir_recursive($this->dir);
 	}
 

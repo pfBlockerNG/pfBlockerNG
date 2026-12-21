@@ -60,7 +60,6 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['runlog'] = '';
 		$GLOBALS['pfb_test_write_config_calls'] = [];
-		$GLOBALS['pfb_test_lock_events'] = [];
 		foreach (self::LIST_FOLDERS as $folder => $key) {
 			$this->assertTrue(mkdir("{$this->dir}/{$folder}", 0700));
 			$GLOBALS['pfb'][$key] = "{$this->dir}/{$folder}";
@@ -79,8 +78,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		restore_error_handler();
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb'] = $this->priorPfb;
-		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls',
-			'config_read_lock_held', 'lock_events', 'lock_held', 'try_lock_fail'] as $global) {
+		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls'] as $global) {
 			unset($GLOBALS["pfb_test_{$global}"]);
 		}
 		rmdir_recursive($this->dir);
@@ -176,7 +174,6 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->assertSame(['version' => 1, 'revision' => $this->read()['revision']], $reply, 'the reply is the revision config.xml projects now');
 		$this->assertSame([self::MESSAGE], $GLOBALS['pfb_test_write_config_calls'], 'one write_config(), with the Core message');
 		$this->assertFileExists("{$this->dir}/pending", 'the change applies on the next Update');
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'], 'the lock is released');
 		$this->assertSame($this->disk, $GLOBALS['config'], 'what was written is what config.xml holds');
 	}
 
@@ -185,7 +182,6 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], "{$why}: write_config() was called");
 		$this->assertSame([], self::changedLeaves($before, $GLOBALS['config']), "{$why}: config.xml changed");
 		$this->assertFileDoesNotExist("{$this->dir}/pending", "{$why}: pending changes were marked");
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE, "{$why}: the config lock is still held");
 	}
 
 	// ----- the read -----
@@ -207,7 +203,6 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 			$moved[$projection]['groups'][0]['feeds'][0]['url'] .= '?moved';
 			$this->assertNotSame($read['revision'], pfb_core_settings_revision($moved), "{$projection} moves the revision");
 		}
-		$this->assertSame([], $GLOBALS['pfb_test_lock_events'], 'a read takes no lock');
 	}
 
 	public function testBindAddressIsTheIpv4AddressOfTheSourceInterface(): void
@@ -474,14 +469,12 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$settings = $read['settings'];
 		$settings['feeds/ipv4']['groups'][0]['bindAddress'] = '198.51.100.9';
 		$before = $GLOBALS['config'];
-		$GLOBALS['pfb_test_lock_events'] = [];
 
 		$reply = $this->write($settings, $read['revision']);
 
 		$this->assertSame('invalid_argument', $reply['error']['code'] ?? NULL, json_encode($reply));
 		$this->assertContains('feeds/ipv4.groups[0].bindAddress', array_column($reply['error']['fieldErrors'] ?? [], 'field'));
 		$this->assertNothingWritten($before, 'an unknown address');
-		$this->assertSame([], $GLOBALS['pfb_test_lock_events'], 'no lock was asked for');
 	}
 
 	public function testAWriteAgainstAFeedChangeCoreHasNotReadIsAConflict(): void
@@ -577,14 +570,12 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->assertNull(pfb_core_settings_request_refusal(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $read['settings']], static fn(): array => self::INTERFACES),
 			'positive control: the unchanged write is valid');
 		$before = $GLOBALS['config'];
-		$GLOBALS['pfb_test_lock_events'] = [];
 
 		$reply = $this->write($edit($read['settings']), $read['revision']);
 
 		$this->assertSame('invalid_argument', $reply['error']['code'] ?? NULL, json_encode($reply));
 		$this->assertContains($field, array_column($reply['error']['fieldErrors'] ?? [], 'field'), 'the faulty field is named: ' . json_encode($reply));
 		$this->assertNothingWritten($before, 'a malformed write');
-		$this->assertSame([], $GLOBALS['pfb_test_lock_events'], 'no lock was asked for');
 	}
 
 	// ----- edges of the adapter (issue #3946) -----
@@ -1040,29 +1031,6 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->assertContains('feeds/ipv4.groups[0].bindAddress', $fields, json_encode($reply));
 		$this->assertNothingWritten($before, 'a group whose interface is gone');
 		$this->assertSame([], $this->markers());
-	}
-
-	public function testAHiddenGroupThatClaimsTheHeaderAfterCoreValidatedItIsRefusedUnderTheLock(): void
-	{
-		// Given Core read, then another writer stored a group on a gone interface whose row holds H (no projection changes)
-		$this->arrange([self::V4 => [array_replace(self::v4Group(), ['row' => [self::sourceRow('A')]])]]);
-		$read = $this->read();
-		$settings = $read['settings'];
-		$settings['feeds/ipv4']['groups'][0]['feeds'][] = ['header' => 'H', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://example.org/h.txt', 'credentials' => '', 'credential' => '', 'basicUser' => '', 'basicPassword' => '', 'headers' => []];
-		$this->assertNull(pfb_core_settings_request_refusal(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings], static fn(): array => self::INTERFACES),
-			'before-state: the request is valid against the config Core read');
-		$this->disk['installedpackages']['pfblockernglistsv4']['config'][] = ['aliasname' => 'Late', 'action' => 'Deny_Both', 'cron' => 'Never', 'srcint' => 'em9', 'row' => [self::sourceRow('H')]];
-		$before = $this->disk;
-
-		// When Core writes
-		$reply = $this->write($settings, $read['revision']);
-
-		// Then the fresh config is checked too: refused, nothing written
-		$this->assertSame('invalid_argument', $reply['error']['code'] ?? NULL, json_encode($reply));
-		$this->assertContains('feeds/ipv4.groups[0].feeds[1].header', array_column($reply['error']['fieldErrors'] ?? [], 'field'), json_encode($reply));
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
-		$this->assertSame($before, $this->disk, 'config.xml is as the other writer left it');
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE, 'the lock is released');
 	}
 
 	/** @return list<array<string, mixed>> A with the projected row H, B with a row H that does not project (it repeats A's header) */

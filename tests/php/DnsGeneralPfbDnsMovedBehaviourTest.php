@@ -15,7 +15,7 @@ final class DnsGeneralPfbDnsMovedBehaviourTest extends TestCase
 {
 	private const PAGE = 'src/usr/local/www/pfblockerng/pfblockerng_dns_general.php';
 	private const SEED_WRITE = '[pfBlockerNG] pfB-DNS took its listener settings from the DNS Resolver';
-	private const GLOBALS = ['config', 'pfb_test_write_config_calls', 'pfb_test_lock_held', 'pfb_test_lock_events', '_POST'];
+	private const GLOBALS = ['config', 'pfb_test_write_config_calls', '_POST'];
 
 	private array $savedGlobals = [];
 
@@ -25,7 +25,6 @@ final class DnsGeneralPfbDnsMovedBehaviourTest extends TestCase
 			$this->savedGlobals[$name] = [array_key_exists($name, $GLOBALS), $GLOBALS[$name] ?? NULL];
 		}
 		$GLOBALS['pfb_test_write_config_calls'] = [];
-		$GLOBALS['pfb_test_lock_events'] = [];
 	}
 
 	protected function tearDown(): void
@@ -48,7 +47,7 @@ final class DnsGeneralPfbDnsMovedBehaviourTest extends TestCase
 		})();
 	}
 
-	public function testTheFirstLoadOfDnsGeneralSeedsTheUnsetListenerSettingsFromTheResolverOnceUnderTheLock(): void
+	public function testTheFirstLoadOfDnsGeneralSeedsTheUnsetListenerSettingsFromTheResolverOnce(): void
 	{
 		// Given a Resolver on LAN with its SSL/TLS service and certificate, and pfB-DNS's listener settings never seeded
 		$GLOBALS['config'] = ['unbound' => ['enable' => '', 'port' => '53', 'active_interface' => 'lan', 'enablessl' => 'on', 'tlsport' => '853', 'sslcertref' => 'abc']];
@@ -56,17 +55,15 @@ final class DnsGeneralPfbDnsMovedBehaviourTest extends TestCase
 		$this->assertNotSame([], pfb_dns_proxy_seed_values(), 'before: there is something to seed');
 
 		// When DNS > General loads
-		self::runRegion('if (pfb_dns_proxy_seed_values() !== []) {', '$pconfig = array();');
+		self::runRegion('if (pfb_dns_proxy_seed()) {', '$pconfig = array();');
 
-		// Then the settings are the Resolver's, written once under the config lock, which is released
+		// Then the settings are the Resolver's, written once
 		$this->assertSame([self::SEED_WRITE], $GLOBALS['pfb_test_write_config_calls']);
 		$this->assertSame('lan', PfbConfig::read('dns/pfb_dns_interface'));
 		$this->assertSame('abc', PfbConfig::read('dns/pfb_dns_sslcertref'));
-		$this->assertContains(['try_lock', 'pfb_dns_config', PFB_DNS_CONFIG_LOCK_WAIT], $GLOBALS['pfb_test_lock_events'], 'the seed takes the config lock');
-		$this->assertFalse((bool) ($GLOBALS['pfb_test_lock_held'] ?? FALSE), 'the lock is released');
 
 		// And a second load seeds nothing and writes nothing
-		self::runRegion('if (pfb_dns_proxy_seed_values() !== []) {', '$pconfig = array();');
+		self::runRegion('if (pfb_dns_proxy_seed()) {', '$pconfig = array();');
 		$this->assertSame([self::SEED_WRITE], $GLOBALS['pfb_test_write_config_calls'], 'once only');
 	}
 

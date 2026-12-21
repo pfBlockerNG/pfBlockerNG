@@ -11,7 +11,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
  * issue #3945 -- the Groups list's bulk update (Save) posts the form's fields as `postdata` and the row order as `ids`, both by row
  * index. The index alone can be another group by the time the update is served, so every row of the list carries the name of its
  * group in a hidden `aliasname-N` field, which the form serializes with the row's own selects, and the handler refuses an update
- * whose names are not the groups at those rows (GroupsPageConfigLockTest).
+ * whose names are not the groups at those rows (GroupsPageSaveTest).
  *
  * These cases render the page's own markup of a row's name cell: the field is there for every row, named for the row's index, and
  * holds exactly the stored name -- the whole of a long name the cell shows cut short, and every character of an odd one.

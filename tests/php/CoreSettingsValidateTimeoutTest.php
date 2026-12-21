@@ -8,9 +8,8 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #3922: Core's dry run (ValidateSettings) runs under the DNS config lock, which the other settings saves wait for
- * (PFB_DNS_CONFIG_LOCK_WAIT). A Core that takes the connection and does not answer must not hold the lock for the 30 s every other
- * call to Core is given: the dry run gets a budget of its own and, past it, is "Core could not judge" -- no messages, so the page's
+ * Issue #3922: Core's dry run (ValidateSettings) runs inside a settings page's save, which holds the request open while it waits. A
+ * Core that takes the connection and does not answer must not hold the save for the 30 s every other call to Core is given: the dry run gets a budget of its own and, past it, is "Core could not judge" -- no messages, so the page's
  * own checks decide.
  *
  * The stalled Core is the settings stand-in with a delay (support/CoreSettingsStandIn.php): it holds the request unanswered until
@@ -81,17 +80,6 @@ final class CoreSettingsValidateTimeoutTest extends TestCase
 	{
 		return ['ValidateSettings' => [400, ['error' => ['code' => 'invalid_argument', 'message' => 'the settings are invalid',
 			'fieldErrors' => [['field' => 'changes.dns.replyLogging', 'message' => 'refused by the stand-in']]]]]];
-	}
-
-	public function testTheDryRunBudgetPlusTheSavesOwnReadAndWriteStaysBelowTheLockWait(): void
-	{
-		// Given the dry run's budget, which a save spends while it holds the DNS config lock
-		$this->assertTrue(defined('PFB_CORE_VALIDATE_TIMEOUT'), 'the dry run has no budget of its own');
-
-		// Then a settings save queued behind it still takes the lock inside its own bounded wait: the budget, plus a second for the
-		// holder's fresh read and write
-		$this->assertLessThan(PFB_DNS_CONFIG_LOCK_WAIT, constant('PFB_CORE_VALIDATE_TIMEOUT') + 1,
-			'the lock wait must outlast a dry run that Core never answers');
 	}
 
 	public function testACoreThatStallsLeavesTheDryRunWithoutAVerdict(): void

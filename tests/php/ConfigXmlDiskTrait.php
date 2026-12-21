@@ -5,8 +5,8 @@ declare(strict_types=1);
 /**
  * issue #3515 -- config.xml as a file, for tests of what a write pfSense does not make leaves behind. write_config() copies the
  * in-memory config to $disk unless it is told to answer FALSE (a rule refused the write) or -1 (config.xml was not written),
- * and a fresh config_read_file() replaces the in-memory copy with $disk, as pfSense's own read does. A test that holds the
- * DNS config lock reads config.xml afresh, so it sees $disk, never what its own process changed and did not get written.
+ * and a fresh config_read_file() replaces the in-memory copy with $disk, as pfSense's own read does. A writer that reads
+ * config.xml again after a failed write (pfb_dns_config_write_failed()) sees $disk, never what it changed and did not get written.
  *
  * The using test class unsets $GLOBALS['pfb_test_write_config_hook'], ['pfb_test_write_config_result'],
  * ['pfb_test_config_read_hook'] and ['pfb_test_config_read_calls'] when it ends.

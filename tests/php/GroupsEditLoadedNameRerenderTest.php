@@ -8,7 +8,7 @@ require_once __DIR__ . '/PageStatementLoader.php';
 
 /**
  * issue #3955 -- the group editor's form carries the name of the group it loaded (aliasname_loaded), and the save refuses a form whose
- * row is another group by then (GroupsPageConfigLockTest). Which name the form carries is decided where the page prepares $pconfig for
+ * row is another group by then (GroupsPageSaveTest). Which name the form carries is decided where the page prepares $pconfig for
  * the render: a form shown fresh takes the name stored at its row; a form shown again after a refused or invalid save keeps the name
  * it was posted with (the save branch leaves $pconfig = $_POST), because a refresh to the group that took the row meanwhile would let
  * the next Save through. The page's own statement is extracted from the shipped source and evaluated (PageStatementLoader.php); how the

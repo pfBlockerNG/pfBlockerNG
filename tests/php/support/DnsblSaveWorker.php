@@ -3,23 +3,19 @@
 declare(strict_types=1);
 
 /**
- * Child process for DnsblSettingsSaveRaceTest: executes the DNSBL page's real POST save (the code that follows the
- * page's validation, extracted from the shipped pfblockerng_dnsbl.php by its tokens) over the PHPUnit doubles, with
- * another request's writes interleaved at the instant the save re-reads config.xml. The page cannot be included whole:
+ * Child process for DnsblSettingsSaveTest and the other DNSBL page save tests: executes the DNSBL page's real POST save (the code that
+ * follows the page's validation, extracted from the shipped pfblockerng_dnsbl.php by its tokens) over the PHPUnit doubles. The page cannot be included whole:
  * its validation reads files under /usr/local/www on the appliance. argv: scenario name, result file, case (JSON, optional): `post`
  * maps a field to the value posted over the worker's defaults, `core.socket` is the Core API socket the page's validation and notice
  * talk to (default: none listens, so Core is down).
  *
- * Scenarios: `interleave` (a pfB-DNS save of Off and a Resolver save land on disk after this request started),
- * `lock_taken` (another process holds the config lock), `read_fails` (the fresh read fails), `write_throws` (exception),
- * `write_refused` (write_config answers FALSE), `write_failed` (file write fails: -1), `pfb_dns_off` (issue #3770: pfB-DNS is
- * stored Off, which the save leaves as it is); any other name saves with nothing interleaved.
- * The result holds disk config, the config before the save, lock events, input errors, pending marker presence, whether control
+ * Scenarios: `write_refused` (write_config answers FALSE), `write_failed` (file write fails: -1), `pfb_dns_off` (issue #3770: pfB-DNS is
+ * stored Off, which the save leaves as it is); any other name saves plainly.
+ * The result holds disk config, the config before the save, read/write events, input errors, pending marker presence, whether control
  * returned to render instead of exiting through the redirect, the submitted decision cache cap rendered after a failure, the write_config()
  * descriptions ("writes") and the record of a failed notice to Core the save left ("settingsFailed": the reason, or NULL).
  * "effects" holds the save's file side effects before and after it ran, in the sandbox: the TOP1M baseline files present
- * ("baseline") and the TOP1M rebuild marker ("updateMarker"). "effects.atUnlock" lists
- * the same state at each release of the DNS config lock. The case's `seed.migrated` (default true) is whether the stored DNSBL
+ * ("baseline") and the TOP1M rebuild marker ("updateMarker"). The case's `seed.migrated` (default true) is whether the stored DNSBL
  * policy is already migrated: when false the page's upgrade facade writes config.xml itself, mid-save.
  */
 
@@ -36,7 +32,6 @@ $returned = FALSE;
 $pconfig = [];
 
 $effectsBefore = NULL;
-$effectsAtUnlock = [];
 
 /** @return array{baseline: list<string>, updateMarker: bool} the save's file side effects, as they stand */
 function dnsbl_save_worker_effects(): array
@@ -49,19 +44,18 @@ function dnsbl_save_worker_effects(): array
 	];
 }
 
-register_shutdown_function(static function () use ($resultFile, &$disk, &$before, &$input_errors, &$returned, &$pconfig, &$effectsBefore, &$effectsAtUnlock): void {
+register_shutdown_function(static function () use ($resultFile, &$disk, &$before, &$input_errors, &$returned, &$pconfig, &$effectsBefore): void {
 	file_put_contents($resultFile, json_encode([
 		'disk'        => $disk,
 		'before'      => $before,
-		'events'      => $GLOBALS['pfb_test_lock_events'] ?? [],
-		'lockHeld'    => !empty($GLOBALS['pfb_test_lock_held']),
+		'events'      => $GLOBALS['pfb_test_config_events'] ?? [],
 		'inputErrors' => $input_errors,
 		'pendingMarked' => is_file($GLOBALS['pfb']['pending_marker'] ?? ''),
 		'returned'      => $returned,
 		'postedCacheMax' => $pconfig['pfb_py_cache_max'] ?? NULL,
 		'writes'        => $GLOBALS['pfb_test_write_config_calls'] ?? [],
 		'settingsFailed' => ($failed = @file_get_contents($GLOBALS['pfb']['core_settings_failed'] ?? '')) === FALSE ? NULL : $failed,
-		'effects'       => ['before' => $effectsBefore, 'after' => dnsbl_save_worker_effects(), 'atUnlock' => $effectsAtUnlock],
+		'effects'       => ['before' => $effectsBefore, 'after' => dnsbl_save_worker_effects()],
 	], JSON_THROW_ON_ERROR));
 });
 
@@ -121,16 +115,11 @@ if ($case['seed']['migrated'] ?? TRUE) {
 	config_set_path("{$dnsbl}/global_log_mode", 'default');	// a migrated policy: the upgrade facade writes nothing
 }
 
-// What the other requests wrote after this one started: the pfB-DNS form's Off (DNS > General), and a Resolver save.
-$other = $GLOBALS['config'];
-$other['installedpackages']['pfblockerngdnsblsettings']['config'][0]['pfb_py_reply'] = '';
-$other['unbound']['active_interface'] = 'lo0';
-
 global $pfb;
 pfb_global();
 $tmp = $GLOBALS['pfb_test_tmp'];
 $pfb['pending_marker'] = "{$tmp}/pending";
-$pfb['dconfig'] = PfbConfig::readSection($dnsbl);	// the page's first statement: this request's copy, pfb_py_reply still on
+$pfb['dconfig'] = PfbConfig::readSection($dnsbl);	// the page's first statement: this request's copy
 // Core: the case's socket, else one nothing listens on (Core down); the failure record stays in the sandbox either way
 $pfb['core_socket'] = $case['core']['socket'] ?? "{$tmp}/core.sock";
 $pfb['core_settings_failed'] = "{$tmp}/core_settings_failed";
@@ -182,31 +171,13 @@ $disk = $before = $GLOBALS['config'];
 $GLOBALS['pfb_test_config_read_hook'] = static function () use (&$disk): void {
 	$GLOBALS['config'] = $disk;
 };
-$GLOBALS['pfb_test_unlock_hook'] = static function () use (&$effectsAtUnlock): void {
-	$effectsAtUnlock[] = dnsbl_save_worker_effects();
-};
-if ($scenario === 'interleave') {
-	$disk = $other;
-	$GLOBALS['pfb_test_config_read_hook'] = static function () use ($other): void {
-		$GLOBALS['pfb_test_lock_events'][] = ['read'];
-		$GLOBALS['config'] = $other;
-	};
-} elseif ($scenario === 'lock_taken') {
-	$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-	$disk = $other;
-} elseif ($scenario === 'read_fails') {
-	$GLOBALS['pfb_test_config_read_fails'] = TRUE;
-	$disk = $other;
-} elseif ($scenario === 'write_refused') {
+if ($scenario === 'write_refused') {
 	$GLOBALS['pfb_test_write_config_result'] = FALSE;
 } elseif ($scenario === 'write_failed') {
 	$GLOBALS['pfb_test_write_config_result'] = -1;
 }
 $GLOBALS['pfb_test_write_config_hook'] = static function (string $description) use (&$disk, $scenario): void {
-	$GLOBALS['pfb_test_lock_events'][] = ['write'];
-	if ($scenario === 'write_throws') {
-		throw new RuntimeException("config.xml could not be written: {$description}");
-	}
+	$GLOBALS['pfb_test_config_events'][] = ['write'];
 	if (!in_array($scenario, ['write_refused', 'write_failed'], TRUE)) {
 		$disk = $GLOBALS['config'];
 	}

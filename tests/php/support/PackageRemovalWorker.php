@@ -20,8 +20,8 @@ declare(strict_types=1);
  * a fresh config_read_file() replaces the in-memory copy with the file. The state directory outlives the process, so a
  * second run of the same scenario (the retry) continues from what the first left on disk.
  *
- * Scenario: `failure` (lock | read | none: the config lock or the read of config.xml keeps failing for good, so the recovery cannot
- * register the services again; none = it can), `keep` (on | off: Keep Settings), `stored` (full | dnsbl_off | disabled: what
+ * Scenario: `failure` (write | none: the recovery's write of the registrations fails, so it cannot register the services again;
+ * none = it can), `keep` (on | off: Keep Settings), `stored` (full | dnsbl_off | disabled: what
  * config.xml says is on), `state` (the directory), and two ways the proxy's start can go wrong: `startThrows` (the service handler
  * throws) and `proxyWontStart` (the rc script returns and nothing serves). `unmigratedPolicy`: the DNSBL logging policy was never
  * migrated (no apply has run since the key was introduced), so the disable pass's policy upgrade reads the settings again (#3977:
@@ -323,7 +323,6 @@ register_shutdown_function(static function () use ($resultFile, &$paths, &$retur
 		'running'   => array_values(array_merge(array_map(static fn (string $f): string => substr(basename($f), 8), glob("{$state}/running.*") ?: []),
 			is_file("{$state}/pfb_dns_proxy.pid") ? ['pfb_dns_proxy'] : [])),
 		'events'    => is_file("{$state}/events.log") ? array_values(array_filter(explode("\n", (string) file_get_contents("{$state}/events.log")))) : [],
-		'lockHeld'  => !empty($GLOBALS['pfb_test_lock_held']),
 		'notices'   => array_column($GLOBALS['pfb_test_file_notices'] ?? [], 'notice'),
 		'writes'    => $GLOBALS['pfb_test_write_config_calls'] ?? [],
 	], JSON_THROW_ON_ERROR));
@@ -367,6 +366,10 @@ $GLOBALS['pfb_test_mwexec_hook'] = 'worker_mwexec';
 $GLOBALS['pfb_test_core_call'] = 'worker_core_call';
 $GLOBALS['pfb_test_write_config_hook'] = static function (string $desc): void {
 	$refuse = $GLOBALS['worker_scenario']['refuseWrite'] ?? NULL;
+	if (($GLOBALS['worker_scenario']['failure'] ?? '') === 'write' && str_contains($desc, 'registered the package menu and services again')) {
+		$GLOBALS['pfb_test_write_config_result'] = -1;
+		return;
+	}
 	if ($refuse !== NULL && str_contains($desc, (string) $refuse['match'])) {
 		$GLOBALS['pfb_test_write_config_result'] = $refuse['answer'];
 		return;
@@ -495,15 +498,6 @@ if (!is_file("{$state}/baseline.json")) {
 
 // The removal's core prelude has run when the hook starts
 worker_core_prelude();
-
-switch ($scenario['failure']) {
-	case 'lock':
-		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-		break;
-	case 'read':
-		$GLOBALS['pfb_test_config_read_fails'] = TRUE;
-		break;
-}
 
 // The one include the hook requires that the shared doubles do not shim.
 mkdir("{$tmp}/inc");

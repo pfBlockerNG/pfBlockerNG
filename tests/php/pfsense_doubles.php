@@ -518,13 +518,11 @@ if (!function_exists('config_read_file')) {
 	// calling pfb_global(). Records each call's arguments (so tests can assert
 	// whether, and how, a path reloaded config; returns TRUE like pfSense's bool, or FALSE (the parse failed) while
 	// $GLOBALS['pfb_test_config_read_fails'] is set, or for the next $GLOBALS['pfb_test_config_read_fails_for'] FRESH reads
-	// (a file another process is mid-write on: it parses again after that, and a failed read runs no hook). Also records
-	// whether the named config lock was held at that instant ($GLOBALS['pfb_test_config_read_lock_held']) and runs an optional
+	// (a file another process is mid-write on: it parses again after that, and a failed read runs no hook). Also runs an optional
 	// $GLOBALS['pfb_test_config_read_hook'] callable, which stands in for the file on disk: a test uses it to
 	// replace the in-memory config with what another process wrote since this one read it.
 	function config_read_file(bool $use_backup = false, bool $use_cache = true): bool {
 		$GLOBALS['pfb_test_config_read_calls'][] = [$use_backup, $use_cache];
-		$GLOBALS['pfb_test_config_read_lock_held'][] = !empty($GLOBALS['pfb_test_lock_held']);
 		if (!$use_cache && ($GLOBALS['pfb_test_config_read_fails_for'] ?? 0) > 0) {
 			$GLOBALS['pfb_test_config_read_fails_for']--;
 			return FALSE;
@@ -533,60 +531,6 @@ if (!function_exists('config_read_file')) {
 			$GLOBALS['pfb_test_config_read_hook']();
 		}
 		return empty($GLOBALS['pfb_test_config_read_fails']);
-	}
-}
-
-if (!function_exists('try_lock')) {
-	// pfSense util.inc: a named flock() polled once a second for up to $timeout seconds; the handle on success,
-	// NULL when the lock stayed taken. Locks are per NAME: a process holds several at once (a restore's config lock
-	// is held while it takes the DNS config lock), and only a name it already holds fails. Every attempt is recorded in
-	// $GLOBALS['pfb_test_lock_events'] as ['try_lock', name, timeout].
-	// The DNS config lock ('pfb_dns_config') keeps its own observation and faults: $GLOBALS['pfb_test_lock_held'] is TRUE
-	// while this process holds it (a second acquire fails like the timeout it would be); $GLOBALS['pfb_test_try_lock_fail']
-	// makes another process hold it for good, and $GLOBALS['pfb_test_try_lock_busy_for'] (seconds) makes it hold it that much
-	// longer: an attempt waits its whole $timeout and gets NULL while the holder has longer to go, and otherwise waits the
-	// rest out and takes the lock. Other names are tracked by their open handles in $GLOBALS['pfb_test_lock_holders'].
-	function try_lock($lock, $timeout = 5) {
-		$GLOBALS['pfb_test_lock_events'][] = ['try_lock', $lock, $timeout];
-		if ($lock !== 'pfb_dns_config') {
-			if (isset($GLOBALS['pfb_test_lock_holders'][$lock])) {
-				return NULL;
-			}
-			$GLOBALS['pfb_test_lock_holders'][$lock] = fopen('php://memory', 'r');
-			return $GLOBALS['pfb_test_lock_holders'][$lock];
-		}
-		$busy = (int) ($GLOBALS['pfb_test_try_lock_busy_for'] ?? 0);
-		if ($busy > $timeout) {
-			$GLOBALS['pfb_test_try_lock_busy_for'] = $busy - $timeout;
-			return NULL;
-		}
-		$GLOBALS['pfb_test_try_lock_busy_for'] = 0;
-		if (!empty($GLOBALS['pfb_test_try_lock_fail']) || !empty($GLOBALS['pfb_test_lock_held'])) {
-			return NULL;
-		}
-		$GLOBALS['pfb_test_lock_held'] = TRUE;
-		return fopen('php://memory', 'r');
-	}
-}
-
-if (!function_exists('unlock')) {
-	// pfSense util.inc: release the handle try_lock() returned (anything else is ignored, as upstream).
-	function unlock($cfglckkey = 0) {
-		if (!is_resource($cfglckkey)) {
-			return;
-		}
-		$GLOBALS['pfb_test_lock_events'][] = ['unlock'];
-		if (is_callable($GLOBALS['pfb_test_unlock_hook'] ?? NULL)) {
-			$GLOBALS['pfb_test_unlock_hook']();	// what a test observes at the instant of the release, before the lock is let go
-		}
-		$name = array_search($cfglckkey, $GLOBALS['pfb_test_lock_holders'] ?? [], TRUE);
-		if ($name !== FALSE) {
-			unset($GLOBALS['pfb_test_lock_holders'][$name]);
-		} elseif ((stream_get_meta_data($cfglckkey)['uri'] ?? '') === 'php://memory') {
-			// The DNS config lock: try_lock() hands it out unmapped, so releasing it clears the observation; any other handle leaves it
-			$GLOBALS['pfb_test_lock_held'] = FALSE;
-		}
-		fclose($cfglckkey);
 	}
 }
 

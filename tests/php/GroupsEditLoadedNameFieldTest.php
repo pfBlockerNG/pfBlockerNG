@@ -26,12 +26,12 @@ if (!class_exists('Form', FALSE)) {
  * issue #3955 -- the group editor's save refuses a form whose row is another group by the time it is saved (a group deleted and
  * replaced at the same index between the page's render and Save). The form therefore carries the name of the group it loaded in a
  * hidden `aliasname_loaded` field, apart from the editable `aliasname` (a Save can rename), and the save compares it with the row
- * under the config lock (GroupsPageConfigLockTest).
+ * this request read (GroupsPageSaveTest).
  *
  * The page cannot be require()d off-appliance, so its own statements for the field are extracted from the shipped source and evaluated
  * (PageStatementLoader.php). Form_Input writes the value it is given through htmlspecialchars() itself, so the page hands it the raw
  * stored name: the browser decodes the attribute back to exactly that name, and posts it.
- * The live render of the same markup is pinned by tests/smoke/ui/test_category_config_lock.py.
+ * The live render of the same markup is pinned by tests/smoke/ui/test_category_identity.py.
  *
  * Scenario R1: the form of a stored group -> the hidden field holds its stored name, whole and as it is
  * Scenario R2: the form of a group that does not exist yet (an add) -> the hidden field is empty

@@ -61,7 +61,6 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['runlog'] = '';
 		$GLOBALS['pfb_test_write_config_calls'] = [];
-		$GLOBALS['pfb_test_lock_events'] = [];
 	}
 
 	protected function tearDown(): void
@@ -69,8 +68,7 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['g'] = $this->priorG;
 		$GLOBALS['pfb'] = $this->priorPfb;
-		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls',
-			'config_read_lock_held', 'lock_events', 'lock_held', 'try_lock_fail'] as $global) {
+		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls'] as $global) {
 			unset($GLOBALS["pfb_test_{$global}"]);
 		}
 		rmdir_recursive($this->dir);
@@ -317,7 +315,6 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 		$reply = $this->assertNoPhpWarning(fn(): array => $this->read());
 
 		$this->assertSame(array_replace(self::fixture()['defaults'], $case['policyDnsbl']), $reply['settings']['policy/dnsbl'], "{$case['id']}: the policy/dnsbl projection");
-		$this->assertSame([], $GLOBALS['pfb_test_lock_events'], 'a read takes no lock');
 		$this->assertNull(pfb_core_settings_request_refusal(['version' => 1, 'op' => 'write', 'expectedRevision' => $reply['revision'], 'settings' => $reply['settings']],
 			static fn(): array => []), "{$case['id']}: the adapter's write validation accepts what its read answered");
 	}
@@ -336,6 +333,5 @@ final class CoreSettingsPolicyDnsblParityTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], "{$row['id']}: write_config() was called");
 		$this->assertSame($before, $GLOBALS['config'], "{$row['id']}: config.xml changed");
 		$this->assertFileDoesNotExist("{$this->dir}/pending", "{$row['id']}: pending changes were marked");
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE, "{$row['id']}: the config lock is still held");
 	}
 }

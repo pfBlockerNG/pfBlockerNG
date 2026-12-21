@@ -67,8 +67,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$GLOBALS['pfb'] = $this->priorPfb;
 		$_POST = $this->priorPost;
 		unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_write_config_result'], $GLOBALS['pfb_test_info_boxes'],
-			$GLOBALS['pfb_test_write_config_hook'], $GLOBALS['pfb_test_config_read_hook'], $GLOBALS['pfb_test_config_read_calls'],
-			$GLOBALS['pfb_test_try_lock_fail'], $GLOBALS['pfb_test_lock_held'], $GLOBALS['pfb_test_lock_events']);
+			$GLOBALS['pfb_test_write_config_hook'], $GLOBALS['pfb_test_config_read_hook'], $GLOBALS['pfb_test_config_read_calls']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -162,7 +161,6 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertSame($result['before'], $result['disk'], 'config.xml is as it was');
 		$this->assertTrue($result['returned'], 'the page renders the errors, rather than exiting through its redirect');
 		$this->assertFalse($result['pendingMarked']);
-		$this->assertFalse($result['lockHeld'], 'the lock is released');
 		$this->assertSame(['ValidateSettings'], $this->methods(), 'a refused save tells Core nothing');
 	}
 
@@ -438,16 +436,15 @@ final class CoreSettingsPageSavesTest extends TestCase
 		    'what Core serves is read after Core was told: ' . json_encode($methods));
 	}
 
-	// The page read the runtime settings at load; another request turned pfBlockerNG off before this save's fresh read, which it writes.
+	// The save reads whether pfBlockerNG is on from the configuration it writes: off here, so nothing waits for pfB-DNS to serve.
 	public function testADnsGeneralSaveJudgesWhetherPfbDnsServesByTheConfigurationItWrote(): void
 	{
 		$socket = $this->core(self::accepting() + ['GetDNSStatus' => [200, ['instance' => str_repeat('a', 32), 'generation' => 1,
 			'outcome' => ['state' => 'serving', 'generation' => 1], 'status' => ['ready' => TRUE], 'dnsbl' => []]]]);
 		$case = ['core' => ['socket' => $socket], 'coreRuns' => TRUE, 'stored' => ['dns/pfb_dns' => 'on', 'dns/pfb_dns_interface' => 'lo0'],
-			'config' => ['unbound/enable' => '', 'installedpackages/pfblockerng/config/0/enable_cb' => 'on'],
-			'other' => ['installedpackages/pfblockerng/config/0/enable_cb' => '']];
+			'config' => ['unbound/enable' => '', 'installedpackages/pfblockerng/config/0/enable_cb' => '']];
 
-		$result = $this->save('DnsSaveWorker', 'interleave', $case);
+		$result = $this->save('DnsSaveWorker', 'plain', $case);
 
 		$this->assertSame([self::DNS_SAVE], $result['writes'], 'before: the save was written: ' . json_encode($result['inputErrors']));
 		$this->assertSame('', $result['disk']['installedpackages']['pfblockerng']['config'][0]['enable_cb'], 'before: the save kept pfBlockerNG off');
@@ -501,7 +498,6 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertTrue($result['returned'], 'the page renders the errors, rather than exiting through its redirect');
 		$this->assertSame('7777', $result['postedCacheMax'], 'the form re-displays what was submitted');
 		$this->assertFalse($result['pendingMarked']);
-		$this->assertFalse($result['lockHeld'], 'the lock is released');
 		$this->assertSame(['ValidateSettings'], $this->methods(), 'a refused save tells Core nothing');
 	}
 
@@ -605,7 +601,6 @@ final class CoreSettingsPageSavesTest extends TestCase
 			'Core refuses the settings' => ['plain', TRUE, TRUE],
 			'write refused'             => ['write_refused', FALSE, TRUE],
 			'file write failed'         => ['write_failed', FALSE, TRUE],
-			'write throws'              => ['write_throws', FALSE, FALSE],
 		];
 	}
 
@@ -619,11 +614,10 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$result = $this->save('DnsblSaveWorker', $scenario, ['core' => ['socket' => $socket], 'post' => self::TRIGGERS + ['pfb_idn_block_malicious' => 'on']]);
 
 		// Then the save failed, and the baseline was in place with no marker before it
-		$this->assertSame($inputError, $result['inputErrors'] !== [], 'the save was not written, and the page says so unless it threw');
+		$this->assertSame($inputError, $result['inputErrors'] !== [], 'the save was not written, and the page says so');
 		['before' => $before, 'after' => $after] = $result['effects'];
 		$this->assertSame(['baseline' => self::BASELINE, 'updateMarker' => FALSE], $before, 'before the save');
 		$this->assertSame($before, $after, 'a save that was not written must leave the TOP1M baseline and the TOP1M rebuild marker as they were');
-		$this->assertSame([$before], $result['effects']['atUnlock'], 'the lock was released once, with nothing done yet');
 	}
 
 	private const MIGRATION_SAVE = 'pfBlockerNG: migrated DNSBL global logging policy to Default/Override (issue #3288)';
@@ -880,27 +874,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 		];
 	}
 
-	public function testAGeneralSaveKeepsWhatAnotherWriterChangedInAnotherSectionSinceThePageLoaded(): void
-	{
-		// Given the page loaded the IDN switch on, and the Core settings adapter then wrote it off under the config lock
-		$idnSwitch = 'installedpackages/pfblockerngdnsblsettings/config/0/pfb_idn_block_malicious';
-		config_set_path($idnSwitch, 'on');
-		$this->configXmlOnDisk();
-		$this->disk['installedpackages']['pfblockerngdnsblsettings']['config'][0]['pfb_idn_block_malicious'] = '';
-		$this->core(self::accepting());
-
-		// When General is saved
-		$scope = $this->generalSave();
-
-		// Then the adapter's write survives it, and General's own field is saved
-		$this->assertSame([], $scope['input_errors']);
-		$this->assertSame([self::GENERAL_SAVE], $GLOBALS['pfb_test_write_config_calls']);
-		$this->assertSame('', $this->onDisk($idnSwitch), 'the other section is what the adapter wrote, not the copy the page loaded');
-		$this->assertSame('on', $this->onDisk('installedpackages/pfblockerng/config/0/pfb_metrics_client_ip'));
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'], 'the lock is released');
-	}
-
-	public function testAGeneralSaveWritesUnderTheDnsConfigLockAndInsideItTheMetricsLock(): void
+	public function testAGeneralSaveWritesUnderTheMetricsLock(): void
 	{
 		$this->core(self::accepting());
 		$held = [];
@@ -909,27 +883,13 @@ final class CoreSettingsPageSavesTest extends TestCase
 			if ($metrics !== FALSE) {
 				fclose($metrics);
 			}
-			$held = ['dns' => !empty($GLOBALS['pfb_test_lock_held']), 'metrics' => $metrics === FALSE];
+			$held = ['metrics' => $metrics === FALSE];
 		};
 
 		$this->generalSave();
 
-		$this->assertSame(['dns' => TRUE, 'metrics' => TRUE], $held, 'write_config() runs under both locks');
-		$this->assertSame('pfb_dns_config', $GLOBALS['pfb_test_lock_events'][0][1] ?? NULL, 'the DNS config lock is the outer one: it is taken before anything else');
-		$this->assertEmpty($GLOBALS['pfb_test_lock_held'], 'the DNS config lock is released');
+		$this->assertSame(['metrics' => TRUE], $held, 'write_config() runs under the metrics lock');
 		$this->assertSame(['ValidateSettings', 'MetricsClientReconcile', 'SettingsChanged'], $this->methods());
-	}
-
-	public function testAGeneralSaveWhoseConfigLockStaysTakenWritesNothingAndShowsAnError(): void
-	{
-		$this->core(self::accepting());
-		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-
-		$scope = $this->generalSave();
-
-		$this->assertSame(['General: another save of the pfSense configuration is in progress. No General settings were saved.'], $scope['input_errors']);
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'nothing is written');
-		$this->assertSame([], $this->methods(), 'a save that was refused asks Core nothing and tells it nothing');
 	}
 
 	// ----- DNS General: the notice that Core has not read the saved settings -----

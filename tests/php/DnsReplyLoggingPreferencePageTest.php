@@ -11,11 +11,11 @@ use PHPUnit\Framework\TestCase;
  * page's one form (issue #3856: one form, one Save DNS settings button), so the contract is also that one save writes the preference with them.
  *
  * The pages are scripts that render on include, so the contract is pinned in their source (like DnsProxySettingsSaveTest):
- *   - DNS General renders the checkbox from the stored preference and saves it through the gateway, under the config
- *     lock and in the same write_config() as its pfB-DNS settings and resolver VIP settings;
- *   - the DNSBL page neither renders nor assigns it: its section save writes the section it read afresh under the config
- *     lock (DnsblSettingsSaveRaceTest), so a key it never assigns keeps what DNS General stored, even from a save
- *     that overlapped (assigning '' for the missing checkbox would turn logging off on every DNSBL save).
+ *   - DNS General renders the checkbox from the stored preference and saves it through the gateway, in the same
+ *     write_config() as its pfB-DNS settings and resolver VIP settings;
+ *   - the DNSBL page neither renders nor assigns it: its section save writes the section as the request read it
+ *     (DnsblSettingsSaveTest), so a key it never assigns keeps what DNS General stored (assigning '' for the missing
+ *     checkbox would turn logging off on every DNSBL save).
  * The key, its default (on) and its local sync scope are the registry's; the rc flag is DnsProxyServiceTest's.
  */
 final class DnsReplyLoggingPreferencePageTest extends TestCase

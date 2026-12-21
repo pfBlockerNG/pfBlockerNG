@@ -38,14 +38,13 @@ final class CoreSettingsPendingTokenTest extends TestCase
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['runlog'] = '';
 		$GLOBALS['pfb_test_write_config_calls'] = [];
-		$GLOBALS['pfb_test_lock_events'] = [];
 	}
 
 	protected function tearDown(): void
 	{
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb'] = $this->priorPfb;
-		unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_lock_events'], $GLOBALS['pfb_test_lock_held']);
+		unset($GLOBALS['pfb_test_write_config_calls']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -62,7 +61,6 @@ final class CoreSettingsPendingTokenTest extends TestCase
 		$this->assertArrayHasKey('settings', $reply, json_encode($reply));
 		$this->assertSame(['pendingToken' => NULL, 'pendingApply' => FALSE], $reply['platform'] ?? 'no platform member', 'no marker, no token, nothing pending');
 		$this->assertFileDoesNotExist($this->marker, 'a read creates no marker');
-		$this->assertSame([], $GLOBALS['pfb_test_lock_events'], 'a read takes no lock');
 	}
 
 	public function testTheReadAnswersTheMarkersTokenAndLeavesTheMarkerAlone(): void

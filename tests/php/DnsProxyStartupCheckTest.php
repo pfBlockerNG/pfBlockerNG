@@ -54,7 +54,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 	private const GLOBALS = [
 		'pfb', 'config', 'pfb_test_file_notices', 'pfb_test_valid_pids', 'pfb_test_rcfile_dir', 'pfb_test_rcfile_writes', 'pfb_test_rcfiles',
 		'pfb_test_interface_ip', 'pfb_test_interface_info', 'pfb_test_configured_ipv6', 'pfb_test_configured_ip_addresses',
-		'pfb_test_interfaces', 'pfb_test_try_lock_fail', 'pfb_test_lock_held', 'pfb_test_lock_events', 'pfb_test_service_calls',
+		'pfb_test_interfaces', 'pfb_test_service_calls',
 	];
 
 	private string $dir = '';
@@ -931,13 +931,12 @@ final class DnsProxyStartupCheckTest extends TestCase
 		);
 	}
 
-	public function testAProxyThatNeverBecameReadyIsDiagnosedWhetherOrNotConfigXmlIsLocked(): void
+	public function testAProxyThatNeverBecameReadyIsDiagnosedAfterTheWait(): void
 	{
-		// Given a box serving in Unbound mode whose proxy never becomes ready, with the config lock taken by another save: nothing here needs the lock
+		// Given a box serving in Unbound mode whose proxy never becomes ready
 		$this->box();
 		// Lives and never publishes its marker: not ready, whatever applied identity the box seeded
 		$this->proxyLivesButNeverServes();
-		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
 		$this->startFailed('cannot start: boom');
 		[$clock, $confirm] = $this->clockedConfirm();
 

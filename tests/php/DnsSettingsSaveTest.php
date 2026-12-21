@@ -8,21 +8,16 @@ use PHPUnit\Framework\Attributes\DataProvider;
 require_once __DIR__ . '/support/ProcessRunner.php';
 
 /**
- * issue #3515 -- DNS > General saves the pfB-DNS toggle and its listener settings, DNS Reply Logging and the Resolver addresses with its one
- * "Save DNS settings" button (issue #3856), while write_config() writes the whole copy of config.xml the request read when it started.
- * A Resolver save (another interface) that landed in between would be overwritten with the values this request loaded.
- *
- * The page takes the config lock the package's writers take (pfb_dns_config_lock()), reads config.xml afresh under it, writes its own leaves
- * and holds the lock through its one write_config():
- *   - the Resolver change the other save made survives this save, and both parts of the posted form are saved: the pfB-DNS toggle and DNS Reply Logging;
- *   - a lock that stays taken, or a failed fresh read, is an input error: nothing is written;
- *   - a config.xml write that throws still releases the lock.
- *   - a failed save re-displays what the form submitted, both its parts, not what is stored;
+ * issue #3856 -- DNS > General saves the pfB-DNS toggle and its listener settings, DNS Reply Logging and the Resolver addresses with its one
+ * "Save DNS settings" button, in one write_config() (issue #5330: no lock, no second read of config.xml):
+ *   - both parts of the posted form are saved: the pfB-DNS toggle and DNS Reply Logging;
+ *   - a write pfSense refuses or fails is an input error, and the form re-displays what it submitted, both its parts, not what is stored;
+ *   - a listener advertisement write that fails after the page write keeps the saved settings and says the apply is retried.
  *
  * The save runs in a child process (support/DnsSaveWorker.php: the page's real save code over the doubles), because the
  * page ends with exit(). Its default form turns pfB-DNS Off to On and DNS Reply Logging On to Off.
  */
-final class DnsSettingsSaveRaceTest extends TestCase
+final class DnsSettingsSaveTest extends TestCase
 {
 	private const DNS = 'installedpackages/pfblockerngdns/config/0';
 	private const DNSBL = 'installedpackages/pfblockerngdnsblsettings/config/0';
@@ -32,10 +27,10 @@ final class DnsSettingsSaveRaceTest extends TestCase
 	private const AUTO_VIP = 'pfBlockerNG: saving DNSBL auto-VIP changes';
 	private const APPLY_ERROR = 'DNS settings saved, but the Resolver VIP or its DHCP/RA advertisement could not be written. The next save, or pfBlockerNG itself within 15 minutes, tries again.';
 
-	/** @return array{disk:array,before:array,events:list<list<string>>,lockHeld:bool,inputErrors:list<string>} */
+	/** @return array{disk:array,before:array,events:list<list<string>>,inputErrors:list<string>} */
 	private function runScenario(string $scenario): array
 	{
-		$dir = sys_get_temp_dir() . '/pfb_dns_save_race_' . bin2hex(random_bytes(6));
+		$dir = sys_get_temp_dir() . '/pfb_dns_save_' . bin2hex(random_bytes(6));
 		mkdir($dir, 0700, TRUE);
 		$result = "{$dir}/result.json";
 		try {
@@ -67,61 +62,23 @@ final class DnsSettingsSaveRaceTest extends TestCase
 		$this->assertSame('on', self::at($result['before'], self::DNSBL . '/pfb_py_reply'), 'before: DNS Reply Logging is On');
 	}
 
-	public function testASaveKeepsAnotherSavesResolverChangeAndSavesBothPartsOfTheForm(): void
+	public function testASaveSavesBothPartsOfTheFormInOneWrite(): void
 	{
-		$result = $this->runScenario('interleave');
+		$result = $this->runScenario('plain');
 
 		$this->assertStoredBefore($result);
 		$this->assertSame([], $result['inputErrors'], 'the posted form is valid');
 		$this->assertSame([self::SAVE], $result['writes'], 'one write_config() for both parts');
 		$this->assertSame('on', self::at($result['disk'], self::DNS . '/pfb_dns'), 'the pfB-DNS part is saved as posted: On');
 		$this->assertSame('', self::at($result['disk'], self::DNSBL . '/pfb_py_reply'), 'the DNS General part is saved as posted: Off');
-		$this->assertSame('lo0', self::at($result['disk'], 'unbound/active_interface'), 'the Resolver change the other save made is kept');
-		$this->assertFalse($result['lockHeld'], 'the lock is released');
 	}
 
-	public function testALockThatStaysTakenIsAnInputErrorThatSavesNothing(): void
-	{
-		$result = $this->runScenario('lock_taken');
-
-		$this->assertStoredBefore($result);
-		$this->assertCount(1, $result['inputErrors']);
-		$this->assertSame('', self::at($result['disk'], self::DNS . '/pfb_dns'), 'nothing posted was saved: pfB-DNS stays Off');
-		$this->assertSame('on', self::at($result['disk'], self::DNSBL . '/pfb_py_reply'), 'nothing posted was saved: DNS Reply Logging stays On');
-		$this->assertSame([], $result['writes']);
-		$this->assertNotContains('write', array_map(static fn (array $event): string => $event[0], $result['events']));
-		$this->assertFalse($result['lockHeld']);
-	}
-
-	public function testAFailedFreshReadIsAnInputErrorThatSavesNothingAndReleasesTheLock(): void
-	{
-		$result = $this->runScenario('read_fails');
-
-		$this->assertStoredBefore($result);
-		$this->assertCount(1, $result['inputErrors']);
-		$this->assertSame('', self::at($result['disk'], self::DNS . '/pfb_dns'), 'nothing posted was saved: pfB-DNS stays Off');
-		$this->assertSame('on', self::at($result['disk'], self::DNSBL . '/pfb_py_reply'), 'nothing posted was saved: DNS Reply Logging stays On');
-		$this->assertSame([], $result['writes']);
-		$this->assertNotContains('write', array_map(static fn (array $event): string => $event[0], $result['events']));
-		$this->assertFalse($result['lockHeld']);
-	}
-
-	public function testAWriteThatThrowsStillReleasesTheConfigLock(): void
-	{
-		$result = $this->runScenario('write_throws');
-
-		$this->assertFalse($result['lockHeld'], 'the lock is released even when config.xml cannot be written');
-	}
-
-	private const LOCK_ERROR = 'DNS: another save of the pfSense configuration is in progress, so these settings were not saved. Save again in a moment.';
 	private const WRITE_ERROR = 'DNS: the configuration could not be written, so these settings were not saved. Save again in a moment.';
 
-	/** @return array<string,array{string,string}> the failed saves (the lock stays taken, the fresh read fails, pfSense refuses the write) and the one error each shows */
+	/** @return array<string,array{string,string}> the failed saves (pfSense refuses the write, or config.xml is not written) and the one error each shows */
 	public static function failedSaves(): array
 	{
 		return [
-			'the config lock stays taken'     => ['lock_taken', self::LOCK_ERROR],
-			'the fresh config.xml read fails' => ['read_fails', self::LOCK_ERROR],
 			'pfSense refuses the write'       => ['write_refused', self::WRITE_ERROR],
 			'config.xml file write fails'      => ['write_failed', self::WRITE_ERROR],
 		];

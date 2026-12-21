@@ -54,7 +54,6 @@ final class CoreSettingsMaintenanceParityTest extends TestCase
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['runlog'] = '';
 		$GLOBALS['pfb_test_write_config_calls'] = [];
-		$GLOBALS['pfb_test_lock_events'] = [];
 	}
 
 	protected function tearDown(): void
@@ -62,8 +61,7 @@ final class CoreSettingsMaintenanceParityTest extends TestCase
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['g'] = $this->priorG;
 		$GLOBALS['pfb'] = $this->priorPfb;
-		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls',
-			'config_read_lock_held', 'lock_events', 'lock_held', 'try_lock_fail'] as $global) {
+		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls'] as $global) {
 			unset($GLOBALS["pfb_test_{$global}"]);
 		}
 		rmdir_recursive($this->dir);
@@ -168,7 +166,6 @@ final class CoreSettingsMaintenanceParityTest extends TestCase
 		$reply = $this->read();
 
 		$this->assertSame(array_replace(self::fixture()['defaults'], $case['maintenance']), $reply['settings']['maintenance'], "{$case['id']}: the maintenance projection");
-		$this->assertSame([], $GLOBALS['pfb_test_lock_events'], 'a read takes no lock');
 		$this->assertNull(pfb_core_settings_request_refusal(['version' => 1, 'op' => 'write', 'expectedRevision' => $reply['revision'], 'settings' => $reply['settings']],
 			static fn(): array => []), "{$case['id']}: the adapter's write validation accepts what its read answered");
 	}

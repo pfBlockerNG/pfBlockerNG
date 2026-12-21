@@ -57,7 +57,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 
 	/**
 	 * @param array<string,mixed> $scenario extra worker scenario keys: stored, unmigratedPolicy, state (a directory a second run continues from), observer (Unbound runs the proxy's observer), refuseWrite (a write_config() that pfSense refuses: match and answer), startThrows, proxyWontStart, clientIp (client-IP metrics on)
-	 * @return array{returned:bool,interface:?string,pythonScript:?string,unboundConf:string,sections:list<string>,services:list<string>,menus:list<string>,foreign:bool,pending:bool,dbCanary:bool,outpostCanary:bool,logCanary:bool,rawFeed:bool,rcScript:bool,rcSameAsBaseline:bool,running:list<string>,events:list<string>,lockHeld:bool,notices:list<string>,writes:list<string>,exit:int,state:string}
+	 * @return array{returned:bool,interface:?string,pythonScript:?string,unboundConf:string,sections:list<string>,services:list<string>,menus:list<string>,foreign:bool,pending:bool,dbCanary:bool,outpostCanary:bool,logCanary:bool,rawFeed:bool,rcScript:bool,rcSameAsBaseline:bool,running:list<string>,events:list<string>,notices:list<string>,writes:list<string>,exit:int,state:string}
 	 */
 	private function removal(string $failure, string $keep, array $scenario = []): array
 	{
@@ -165,7 +165,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 	/** @return array<string,array{string}> */
 	public static function recoveryThatCannotRun(): array
 	{
-		return ['config.xml stays locked' => ['lock'], 'config.xml stays unreadable' => ['read']];
+		return ['config.xml cannot be written' => ['write']];
 	}
 
 	#[DataProvider('recoveryThatCannotRun')]
@@ -178,7 +178,6 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertTrue($removal['foreign'], 'and the other packages\' entries are intact');
 		$this->assertTrue($removal['rcScript'], 'the proxy\'s rc script is back, so the operator can start it by hand');
 		$this->assertNotContains('pfb_dns_proxy', $removal['running'], 'the proxy is not started behind a registration nothing can stop it through');
-		$this->assertFalse($removal['lockHeld'], 'no config lock is left held');
 		$text = implode("\n", $removal['notices']);
 		$this->assertStringContainsString('pfBlockerNG\'s files and settings were left in place, but the recovery did not complete: the package\'s service ' .
 			'entries could not be registered again (', $text, 'the operator is told the recovery did not complete');
@@ -194,7 +193,6 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'the package hook still exits with the abort status');
 		$this->assertFalse($removal['returned']);
 		$this->assertSame('pfb_upstream_observer', $removal['pythonScript'], 'config.xml still names the script the removal would delete');
-		$this->assertFalse($removal['lockHeld'], 'and no config lock held');
 		$text = implode("\n", $removal['notices']);
 		$this->assertStringContainsString('start exploded', $text, 'the operator is told what stopped the recovery');
 		$this->assertStringNotContainsString('DNS proxy is running', $text, 'and is never told the proxy is running');
@@ -281,7 +279,6 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		sort($services);
 		$this->assertSame(['pfb_core', 'squid', 'zeek'], $services, 'the package\'s services are registered again, once each: ' . json_encode($removal['services']));
 		$this->assertContains('pfb_dns_proxy', $removal['running'], 'pfB-DNS serves again');
-		$this->assertFalse($removal['lockHeld'], 'no config lock is left held');
 
 		// ... and the operator is told why and what to do
 		$this->assertSame([self::STOPPED], $removal['notices']);
