@@ -54,7 +54,7 @@ func TestACLGlobMalformedDirectoryComponentFailsTheLoad(t *testing.T) {
 	if got := strings.Count(log.joined(), "forwarding every query"); got != 1 {
 		t.Errorf("want the malformed pattern logged once as a failed load, got %d; log:\n%s", got, log.joined())
 	}
-	if a.Refresh() {
+	if settle(a) {
 		t.Error("Refresh() with nothing changed on a malformed glob: got changed=true, want false")
 	}
 	if got := strings.Count(log.joined(), "forwarding every query"); got != 1 {
@@ -88,7 +88,7 @@ func TestACLGlobDirectoryThatIsNotADirectoryIsEmptyUntilReplaced(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, c.deny), []byte("access-control: "+c.client+"/32 deny\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if !a.Refresh() {
+		if !settle(a) {
 			t.Errorf("Refresh() after %s became a directory: got changed=false, want true", c.file)
 		}
 		checkLookup(t, a, c.client, ACLDrop)
@@ -124,7 +124,7 @@ func TestACLGlobDirectoryUnreadableAtStartLoadsOnceTheModeReturns(t *testing.T) 
 	a := NewACL(filepath.Join(dir, "unbound.conf"), log.logf)
 
 	checkAll(t, a, map[string]ACLAction{"10.1.2.3": ACLForward, "192.0.2.1": ACLForward}) // before-state: no good load yet
-	if a.Refresh() {
+	if settle(a) {
 		t.Error("Refresh() on a glob directory still unreadable: got changed=true, want false")
 	}
 	if got := strings.Count(log.joined(), "forwarding every query"); got != 1 {
@@ -134,7 +134,7 @@ func TestACLGlobDirectoryUnreadableAtStartLoadsOnceTheModeReturns(t *testing.T) 
 	if err := os.Chmod(aclDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after the glob directory became readable: got changed=false, want true")
 	}
 	checkAll(t, a, map[string]ACLAction{
@@ -170,11 +170,11 @@ func TestACLGlobDirectoryUnreadableAfterGoodLoadReloadsWhenTheModeReturns(t *tes
 		f.Close()
 		t.Fatal("test premise: mode 000 directory opened; mode bits are not in force")
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after the glob directory became unreadable: got changed=false, want true")
 	}
 	checkAll(t, a, map[string]ACLAction{"10.1.2.3": ACLDrop, "10.5.5.5": ACLForward, "192.0.2.1": ACLRefuse})
-	if a.Refresh() {
+	if settle(a) {
 		t.Error("second Refresh() on an unchanged unreadable glob directory: got changed=true, want false")
 	}
 	if got := strings.Count(log.joined(), "keeping the last good rules"); got != 1 {
@@ -187,7 +187,7 @@ func TestACLGlobDirectoryUnreadableAfterGoodLoadReloadsWhenTheModeReturns(t *tes
 	if err := os.Chmod(aclDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after chmod 0755 and no other edit: got changed=false, want true")
 	}
 	if got := strings.Count(log.joined(), "acl: loaded "); got != 2 {
@@ -198,7 +198,7 @@ func TestACLGlobDirectoryUnreadableAfterGoodLoadReloadsWhenTheModeReturns(t *tes
 	if err := os.Chmod(aclDir, 0); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after the glob directory became unreadable again: got changed=false, want true")
 	}
 	if err := os.Chmod(aclDir, 0o755); err != nil {
@@ -207,7 +207,7 @@ func TestACLGlobDirectoryUnreadableAfterGoodLoadReloadsWhenTheModeReturns(t *tes
 	if err := os.WriteFile(filepath.Join(aclDir, "more.conf"), []byte("access-control: 10.5.5.5/32 deny\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after the mode returned with a new deny: got changed=false, want true")
 	}
 	checkAll(t, a, map[string]ACLAction{"10.1.2.3": ACLDrop, "10.5.5.5": ACLDrop, "192.0.2.1": ACLRefuse})
@@ -236,7 +236,7 @@ func TestACLGlobDirectoryReplacedWhileUnreadableIsReloaded(t *testing.T) {
 		f.Close()
 		t.Fatal("test premise: mode 000 directory opened; mode bits are not in force")
 	}
-	a.Refresh()
+	settle(a)
 	checkLookup(t, a, "10.1.2.3", ACLDrop) // before-state: the last good rules
 
 	oldDir := filepath.Join(dir, "acl.old")
@@ -250,7 +250,7 @@ func TestACLGlobDirectoryReplacedWhileUnreadableIsReloaded(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(aclDir, "new.conf"), []byte("access-control: 10.2.2.3/32 deny\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after a readable directory replaced the unreadable one: got changed=false, want true")
 	}
 	checkAll(t, a, map[string]ACLAction{
@@ -293,7 +293,7 @@ func TestACLGlobUnreadableWildcardMatchedDirectoryKeepsTheLastGoodRules(t *testi
 			t.Fatal("test premise: mode 000 directory opened; mode bits are not in force")
 		}
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after acl.two became unreadable: got changed=false, want true")
 	}
 	checkAll(t, a, want) // acl.two's deny stays; a swallowed error would load without it
@@ -307,7 +307,7 @@ func TestACLGlobUnreadableWildcardMatchedDirectoryKeepsTheLastGoodRules(t *testi
 	if err := os.Chmod(twoDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after acl.two became readable: got changed=false, want true")
 	}
 	if got := strings.Count(log.joined(), "acl: loaded "); got != 2 {
@@ -340,7 +340,7 @@ func TestACLGlobDirectoryRestoredWithoutMatchesDropsTheKeptRows(t *testing.T) {
 		f.Close()
 		t.Fatal("test premise: mode 000 directory opened; mode bits are not in force")
 	}
-	a.Refresh()
+	settle(a)
 	checkLookup(t, a, "10.1.2.3", ACLDrop) // before-state: the last good rules, kept while the directory is unreadable
 
 	if err := os.Chmod(aclDir, 0o755); err != nil {
@@ -349,7 +349,7 @@ func TestACLGlobDirectoryRestoredWithoutMatchesDropsTheKeptRows(t *testing.T) {
 	if err := os.Remove(filepath.Join(aclDir, "deny.conf")); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after the directory became readable and empty: got changed=false, want true")
 	}
 	checkAll(t, a, map[string]ACLAction{

@@ -44,6 +44,16 @@ func writeACLFile(t *testing.T, content string) string {
 	return path
 }
 
+// settle runs the two reloads a change takes to go into force (one reads it, the next finds the files unchanged and
+// serves it) and reports whether either reloaded.
+func settle(a *ACL) bool {
+	changed := a.Refresh()
+	if a.Refresh() {
+		changed = true
+	}
+	return changed
+}
+
 func newACL(t *testing.T, content string) *ACL {
 	t.Helper()
 	return NewACL(writeACLFile(t, content), t.Logf)
@@ -261,7 +271,7 @@ func TestACLMissingFileForwardsEverythingAndLogsOnce(t *testing.T) {
 		t.Error("a missing ACL file must be logged")
 	}
 	logged := log.count()
-	if a.Refresh() {
+	if settle(a) {
 		t.Error("Refresh() on a still-missing file: got changed=true, want false")
 	}
 	if log.count() != logged {
@@ -278,17 +288,17 @@ func TestACLEmptyFileRefusesEveryoneButLocalhost(t *testing.T) {
 	checkLookup(t, a, "::1", ACLForward)
 }
 
-// F3: file_put_contents truncates then writes; a cut `refuse_non_local` reads as `refuse` and must not act.
-func TestACLUnterminatedLastLineIsIgnored(t *testing.T) {
+// Unbound reads a last line no newline ends; a file caught mid-write is TestACLWriteCutInsideTheLastLineKeepsTheRules.
+func TestACLUnterminatedLastLineIsRead(t *testing.T) {
 	a := newACL(t, "access-control: 10.0.0.0/8 allow\naccess-control: 10.1.0.0/16 refuse")
 	checkLookup(t, a, "10.9.9.9", ACLForward)
-	checkLookup(t, a, "10.1.1.1", ACLForward)
+	checkLookup(t, a, "10.1.1.1", ACLRefuse)
 }
 
 func TestACLRefreshUnchangedReportsFalseAndKeepsRules(t *testing.T) {
 	path := writeACLFile(t, aclText("10.0.0.0/8 deny"))
 	a := NewACL(path, t.Logf)
-	if a.Refresh() {
+	if settle(a) {
 		t.Error("Refresh() with nothing changed: got changed=true, want false")
 	}
 	checkLookup(t, a, "10.1.2.3", ACLDrop)
@@ -311,7 +321,7 @@ func TestACLRewriteInPlaceIsReloadedBySize(t *testing.T) {
 		t.Fatalf("test premise: want same inode and mtime, different size; before %v/%d after %v/%d",
 			before.ModTime(), before.Size(), after.ModTime(), after.Size())
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after an in-place rewrite: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.2.3", ACLRefuse)
@@ -335,7 +345,7 @@ func TestACLRewriteInPlaceIsReloadedByMtime(t *testing.T) {
 	if !os.SameFile(before, after) || before.Size() != after.Size() || before.ModTime().Equal(after.ModTime()) {
 		t.Fatalf("test premise: want same inode and size, different mtime")
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after an mtime-only change: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.2.3", ACLRefuse)
@@ -362,7 +372,7 @@ func TestACLReplacedByRenameIsReloadedByInode(t *testing.T) {
 	if os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
 		t.Fatalf("test premise: want a new inode with the same size and mtime")
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after a rename replacement: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.2.3", ACLRefuse)
@@ -380,7 +390,7 @@ func TestACLDeletedFileKeepsLastGoodRulesAndRecovers(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after the file was deleted: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.2.3", ACLDrop)
@@ -389,7 +399,7 @@ func TestACLDeletedFileKeepsLastGoodRulesAndRecovers(t *testing.T) {
 		t.Errorf("a deleted file after a good load must not forward every client; log:\n%s", log.joined())
 	}
 	logged := log.count()
-	if a.Refresh() {
+	if settle(a) {
 		t.Error("second Refresh() on a still-deleted file: got changed=true, want false")
 	}
 	if log.count() != logged {
@@ -398,7 +408,7 @@ func TestACLDeletedFileKeepsLastGoodRulesAndRecovers(t *testing.T) {
 	if err := os.WriteFile(path, []byte(aclText("10.0.0.0/8 refuse")), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after the file came back: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.2.3", ACLRefuse)
@@ -416,7 +426,7 @@ func TestACLFailedReloadKeepsTheLastGoodRules(t *testing.T) {
 
 	absent := filepath.Join(t.TempDir(), "absent.conf")
 	rewriteFile(t, path, "access-control: 11.0.0.0/8 deny\ninclude: "+absent+"\n")
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after a reload Unbound could not load: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.2.3", ACLDrop)
@@ -429,7 +439,7 @@ func TestACLFailedReloadKeepsTheLastGoodRules(t *testing.T) {
 		t.Errorf("the failed reload should be logged once, got %d; log:\n%s", got, log.joined())
 	}
 	logged := log.count()
-	if a.Refresh() {
+	if settle(a) {
 		t.Error("Refresh() on an unchanged failed reload: got changed=true, want false")
 	}
 	if log.count() != logged {
@@ -439,7 +449,7 @@ func TestACLFailedReloadKeepsTheLastGoodRules(t *testing.T) {
 	checkLookup(t, a, "11.1.1.1", ACLRefuse)
 
 	rewriteFile(t, path, aclText("11.0.0.0/8 deny"))
-	if !a.Refresh() {
+	if !settle(a) {
 		t.Error("Refresh() after a later good load: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.2.3", ACLRefuse)
@@ -675,7 +685,7 @@ func TestACLConcurrentLookupDuringRefresh(t *testing.T) {
 		if err := os.Chtimes(path, later, later); err != nil {
 			t.Fatal(err)
 		}
-		a.Refresh()
+		settle(a)
 	}
 	close(stop)
 	readers.Wait()
