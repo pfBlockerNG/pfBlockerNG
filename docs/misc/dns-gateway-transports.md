@@ -360,8 +360,10 @@ has a client treat other statuses like any HTTP client (retry later, or ask anot
 that second case, so it is not a SERVFAIL body.
 
 A DoH query stays in flight, and in its address's share, until its reply is written or the request ends, as a DoQ query
-does, with the same trade. The reply is flushed by the handler, so this holds for a reply small enough to sit in the
-server's buffer too. Over HTTP/2 the server's write timeout runs per stream (it resets a stream the client grants no
+does, with the same trade. The reply is flushed by the handler, so this holds for a reply small enough to sit whole in
+the handler's response buffer too. Over HTTP/2 the flush returns once the reply's frames are in the connection's 4 KiB
+write buffer, so up to that buffer per connection may still wait for the client after its places are given back, much
+as a TCP reply waits in the socket buffer. Over HTTP/2 the server's write timeout runs per stream (it resets a stream the client grants no
 window for), so a connection whose client stops reading is bounded apart: once nothing can be written to it for the
 30 s idle timeout (`WriteByteTimeout`) it is closed, with all its streams, and its TLS close then waits at most 5 s.
 Over HTTP/1.1 the write timeout bounds the connection itself.
