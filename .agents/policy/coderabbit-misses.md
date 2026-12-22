@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `9aaf1901f`  core: SaveSettings takes no expectedRevision and reads its backend first  (#5415) — not requested (owner); Codex and Leveret triaged
 - `8af09264d`  core: wake the IP unlock worker before it can read a new Set  (#5388) — not requested (owner); Codex and Leveret triaged
 - `455032ea4`  config: write config.xml without pfBlockerNG's own lock  (#5352) — not requested (owner); Codex and Leveret triaged
 - `b9760a22e`  pfread: simulate a connection through pfSense's loaded pf rules  (#5347) — two quota notices, no review; Codex and Leveret triaged
