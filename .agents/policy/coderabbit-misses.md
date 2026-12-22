@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `9255ae20d`  dnsbl: the first group in the list wins a shared domain  (#5496) — two quota notices, no review; Codex and Leveret triaged
 - `d412bf4e1`  tools: remove --path from work-branch.sh  (#5495) — not requested, limit reached; Codex and Leveret triaged
 - `bfe9fff54`  ip: leave the aliases in the user's NAT and firewall rules alone  (#5493) — one quota notice, no review; Codex and Leveret triaged
 - `f011d813d`  pfnl: answer table lookups on a pf that only counts  (#5391) — reviewed `0e4d07d9c` only; Codex and Leveret triaged
