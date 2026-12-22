@@ -471,7 +471,7 @@ def test_pf_and_the_simulator_agree_on_ipv6_from_the_wan(box: Box, pfread: str, 
 def test_pf_and_the_simulator_agree_on_udp_and_icmp(box: Box, client_vm: SmokeVM, proto: str, family: str) -> None:
     """Given a DNS query or a ping that civm sends, the simulator and pf's states agree on its way out."""
     src, dst, out = (CLIENT_LAN_IP, VICTIM, box.wan_ip) if family == "ipv4" else (box.client6, VICTIM6, box.client6)
-    sport, dport = 40400 + (family == "ipv6"), 5300
+    sport, dport = 40400 + 2 * (proto == "icmp") + (family == "ipv6"), 5300
     if proto == "udp":
         icmp, packet = 0, _packet(box.lan, src, sport, dst, dport, 17)
         send = f"dig -b '{src}#{sport}' -p {dport} +tries=1 +time=1 smoke5138.test '@{dst}'"
