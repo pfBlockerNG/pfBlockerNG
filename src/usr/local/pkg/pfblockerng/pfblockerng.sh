@@ -2540,6 +2540,7 @@ processxlsx() {
 					sub(/[A-Za-z0-9_]+:/, "", tag)
 					open = glued = 0
 					if (tag ~ /^t\/?$/) { parts++; open = 1 }
+					if (tag ~ /^!/) parts++ # a comment or CDATA section: the text goes on behind it
 					if (tag ~ /^\/(si|is)$/ && parts == 1 && found < 4096) for (i = 1; i <= found; i++) take(taken[i])
 					if (tag ~ /^\/?(si|is)$/) parts = found = 0
 				}' >> "${xlsxstage}"
