@@ -34,7 +34,7 @@ func (f *fakePF) Current(*pfnl.Ruleset) (bool, error) { return !f.reloaded, nil 
 
 func (f *fakePF) Anchors(path string) ([]string, error) { return f.anchors[path], nil }
 
-func TestLoadReadsEachKindAndWhichAnchorsHoldRules(t *testing.T) {
+func TestLoadReadsEachKindAndTheAnchorsThatHoldRules(t *testing.T) {
 	call := func(a string) pfnl.Rule { return pfnl.Rule{AnchorCall: a} }
 	f := &fakePF{
 		rules: map[string][]pfnl.Rule{
@@ -43,10 +43,11 @@ func TestLoadReadsEachKindAndWhichAnchorsHoldRules(t *testing.T) {
 			"|8":           {{Nr: 7}},
 			"|6":           nil,
 			"openvpn/a|0":  {{Nr: 0}},
+			"openvpn/c|0":  {{Nr: 0}},
 			"natrules/x|0": {{Nr: 0}}, // a filter rule: the nat list does not step into it
 			"miniupnpd|0":  {{Nr: 0}},
 		},
-		anchors: map[string][]string{"openvpn": {"a", "b"}, "natrules": {"x"}},
+		anchors: map[string][]string{"openvpn": {"a", "b", "c"}, "natrules": {"x"}},
 	}
 	l, err := Load(f)
 	if err != nil {
@@ -55,9 +56,16 @@ func TestLoadReadsEachKindAndWhichAnchorsHoldRules(t *testing.T) {
 	if want := map[uint8][]pfnl.Rule{0: f.rules["|0"], 4: f.rules["|4"], 6: nil, 8: f.rules["|8"]}; !reflect.DeepEqual(l.Rules, want) {
 		t.Errorf("rules: got %v, want %v", l.Rules, want)
 	}
-	want := map[Anchor]bool{{0, "openvpn/*"}: true, {0, "ipsec/*"}: false, {0, "miniupnpd"}: true, {0, "relayd"}: false, {4, "natrules/*"}: false}
-	if !reflect.DeepEqual(l.Busy, want) {
-		t.Errorf("busy: got %v, want %v", l.Busy, want)
+	want := map[Anchor][]string{{0, "openvpn/*"}: {"openvpn/a", "openvpn/c"}, {0, "ipsec/*"}: nil, {0, "miniupnpd"}: {"miniupnpd"}, {0, "relayd"}: nil, {4, "natrules/*"}: nil}
+	got := map[Anchor][]string{}
+	for a, sets := range l.Anchors {
+		got[a] = nil
+		for _, rs := range sets {
+			got[a] = append(got[a], rs.Anchor)
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("anchors: got %v, want %v", got, want)
 	}
 }
 

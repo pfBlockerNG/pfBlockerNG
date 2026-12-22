@@ -13,6 +13,8 @@ func TestRulesetsThatCannotBe(t *testing.T) {
 			Translate: &Rewrite{To: pfx("10.0.0.5/32"), Port: Ports{0, 1}, PortFrom: 2000}}}}}},
 		"an egress interface on the way in":    {Ingress: []List{{Default: Pass, Rules: []Rule{{ID: "r", Action: Pass, Match: Match{Out: on("wan")}}}}}},
 		"an egress interface for the firewall": {Local: []List{{Default: Pass, Rules: []Rule{{ID: "r", Action: Pass, Match: Match{Out: on("wan")}}}}}},
+		"a group in a filter list":             {Ingress: []List{{Default: Pass, Rules: []Rule{{ID: "r", Action: Pass, Final: true, Group: "g"}}}}},
+		"a group of a rule that is not final":  {Ingress: []List{{Kind: Translation, Rules: []Rule{{ID: "r", Group: "g"}}}}},
 		"a list of another kind":               {Ingress: []List{{Kind: 2}}},
 		"a masquerade to a network": {Egress: []List{{Kind: Translation, Rules: []Rule{{ID: "t", Final: true,
 			Translate: &Rewrite{Masquerade: true, To: pfx("203.0.113.0/24")}}}}}},
@@ -103,5 +105,30 @@ func TestAResultSharesNothingWithTheRuleset(t *testing.T) {
 	gateways[0].Out, pool[0] = "changed", netip.MustParsePrefix("2.0.0.0/30")
 	if after := show(in) + show(out); after != before {
 		t.Errorf("before\n%s\nafter\n%s", before, after)
+	}
+}
+
+// A match in a group ends the group; with another match after it, outside the group, nothing says which decides.
+func TestAMatchInAGroupDecidesWhenNoOtherMatches(t *testing.T) {
+	rule := func(id, group string, p uint16) Rule {
+		return Rule{ID: id, Group: group, Final: true, Match: Match{DstPort: port(p)}, Translate: &Rewrite{To: pfx("1.0.0.1/32")}}
+	}
+	maybe := rule("maybe", "", 4)
+	maybe.Match.SrcPort = port(5000) // the packet does not say its source port
+	rs := &Ruleset{Ingress: []List{{Kind: Translation, Rules: []Rule{
+		rule("a1", "a", 1), {ID: "without effect"}, rule("a2", "a", 1), rule("a3", "a", 2), rule("a4", "a", 3), rule("a5", "a", 4),
+		rule("b1", "b", 2), rule("main", "", 3), maybe,
+	}}}}
+	for p, want := range map[string]struct{ rule, why string }{
+		"1": {"a1", ""}, "2": {"a3", WhyOrder}, "3": {"a4", WhyOrder}, "4": {"a5", WhyOrder},
+	} {
+		got, err := Simulate(rs, fakeEnv{}, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:"+p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := got.Steps[0]
+		if s.Rule != want.rule || s.Why != want.why || (s.After.Dst.Addr == addr("1.0.0.1")) != (s.Why == "") {
+			t.Errorf("port %s: got %+v, want %+v", p, s, want)
+		}
 	}
 }

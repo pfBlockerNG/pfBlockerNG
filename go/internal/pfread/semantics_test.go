@@ -136,7 +136,7 @@ func (v *vanishing) Current(*pfnl.Ruleset) (bool, error) { return v.loads > 1, n
 
 func TestAnAnchorThatGoesWithAReloadStartsOver(t *testing.T) {
 	v := &vanishing{fakePF: &fakePF{rules: map[string][]pfnl.Rule{"|0": {{AnchorCall: "miniupnpd"}}}}}
-	if l, err := Load(v); err != nil || v.loads != 2 || l.Busy[Anchor{0, "miniupnpd"}] {
+	if l, err := Load(v); err != nil || v.loads != 2 || len(l.Anchors[Anchor{0, "miniupnpd"}]) != 0 {
 		t.Errorf("got %+v, %v after %d loads, want the second load", l, err, v.loads)
 	}
 }

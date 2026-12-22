@@ -8,7 +8,9 @@ routes by a gateway (policy routing), rules for single ICMP types, and floating 
   sends it, and pf's states show the rule that passed it and the addresses it was translated to, or the blocking rule
   counted it.
 
-* the runner opens a connection to a port forward from the WAN side, and the simulator and pf's states agree on it.
+* the runner opens a connection to a port forward from the WAN side, and the simulator and pf's states agree on it;
+* the same holds for civm's connections with rules in the anchors that pfSense's ruleset steps into, as
+  OpenVPN fills them.
 
 The same over IPv6, with NPt in place of the 1:1 NAT. Nothing on the WAN answers there, so only the first packets are
 compared; a connection from the WAN is one SYN that the box puts into its own WAN interface. Run it on the pool::
@@ -24,6 +26,7 @@ import json
 import re
 import socket
 import subprocess
+import textwrap
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -46,7 +49,7 @@ BLOCKED_PORT, REJECTED_PORT = 9, 10  # ports of VICTIM and VICTIM6 that floating
 ONE_TO_ONE = ("192.168.1.77", "192.168.89.77")  # 1:1 NAT: a LAN address of civm and its WAN address
 ROUTED = "192.168.1.78"  # a LAN address of civm whose traffic a rule sends to the WAN gateway
 # go/fwsim/model.go: Verdict, StepKind and Point
-PASSED, BLOCKED, REJECTED = 1, 2, 3
+UNKNOWN, PASSED, BLOCKED, REJECTED = 0, 1, 2, 3
 STEP_FILTER, STEP_TRANSLATION, STEP_ROUTE = 0, 1, 2
 INGRESS = 0
 POINTS = (INGRESS, 5)  # and Egress
@@ -299,7 +302,7 @@ class State(NamedTuple):
     left: tuple[str, int]
     arrow: str
     right: tuple[str, int]
-    rule: int
+    rule: int  # its number in its ruleset; the anchor that pfctl prints may be one that NAT looked in before
 
 
 def _states(vm: SmokeVM, proto: int, addr: str, port: int) -> list[State]:
@@ -325,9 +328,10 @@ def _endpoint(text: str) -> tuple[str, int]:
 
 
 def _rule(vm: SmokeVM, rule: str) -> tuple[str, int]:
-    """The rule of the simulator's ID, such as nat/8, as pfctl prints it, and the packets that pf counted on it."""
-    kind, nr = rule.split("/")
-    lines = _pfctl(vm, "-vvsr" if kind == "filter" else "-vvsn").splitlines()
+    """The rule of the simulator's ID, as nat/8 or nat/natrules/x/0, as pfctl prints it, and pf's count of packets."""
+    kind, *anchor, nr = rule.split("/")
+    where = f"-a {'/'.join(anchor)} " if anchor else ""
+    lines = _pfctl(vm, where + ("-vvsr" if kind == "filter" else "-vvsn")).splitlines()
     start = re.compile(rf"@{nr} " + ("" if kind == "filter" else rf"(no )?{kind}\b"))
     for line, counters in zip(lines, lines[1:]):
         if start.match(line) and (m := re.search(r"Packets: (\d+)", counters)):
@@ -351,7 +355,7 @@ def _agree(result: dict[str, Any], states: list[State], src: str, dst: tuple[str
     named = {point: [s["Rule"] for s in steps if s["Kind"] == STEP_FILTER and s["Point"] == point] for point in POINTS}
     if not named[INGRESS]:  # rdr pass
         named[INGRESS] = [s["Rule"] for s in steps if s["Point"] == INGRESS and s["Rule"].startswith("rdr/")]
-    numbers = [[int(rule.split("/")[1]) for rule in named[point]] for point in POINTS]
+    numbers = [[int(rule.rsplit("/", 1)[1]) for rule in named[point]] for point in POINTS]
     assert numbers == [[into.rule], [out.rule]], f"the simulator names {named}, not the rules of {states}"
 
     routes = [route["Out"] for s in steps if s["Kind"] == STEP_ROUTE for route in s["Routes"]]
@@ -556,3 +560,96 @@ def test_pf_blocks_what_the_simulator_says(
     assert _open(client_vm, src, sport, dst, dport) == curl, "civm did not see it so"
     assert _rule(box.vm, rule)[1] > before, f"pf did not count the connection on {rule}"
     assert not _states(box.vm, 6, src, sport), "pf made a state for a connection it should block"
+
+
+# Rules for the anchors that pfSense's ruleset steps into: civm's source port says which case they are for.
+ANCHORS = {
+    "openvpn/smoke5138a": """
+        pass in quick on {lan} inet proto tcp from any port = 40500 to any flags S/SA keep state
+        block return in quick on {lan} inet proto tcp from any port = 40501 to any
+        block in on {lan} inet proto tcp from any port = 40502 to any
+    """,
+    "tftp-proxy/smoke5138a": "rdr on {lan} inet proto tcp from any port = 40505 to any port = 8099 -> {victim} port 9",
+    "tftp-proxy/smoke5138b": """
+        rdr on {lan} inet proto tcp from any port {{ 40503, 40505 }} to any port = 8099 -> {victim} port {port}
+    """,
+    # pfSense's own outbound NAT has a rule for IPv4 too, and none for the IPv6 address of the feed server
+    "natrules/smoke5138a": """
+        nat on {wan} inet6 proto tcp from any port = 40504 to any -> {wan_ip6} port 50000:50010
+        nat on {wan} inet proto tcp from any port = 40506 to any -> {wan_ip} port 50000:50010
+    """,
+}
+
+
+@pytest.fixture(scope="module")
+def anchors(box: Box) -> Iterator[None]:
+    """The rules of ANCHORS, loaded; taken out after."""
+    print(_pfctl(box.vm, "-sr"), _pfctl(box.vm, "-sn"), flush=True)
+    with contextlib.ExitStack() as undo:
+        for anchor, rules in ANCHORS.items():
+            text = textwrap.dedent(
+                rules.format(
+                    lan=box.lan, wan=box.wan, wan_ip=box.wan_ip, wan_ip6=box.wan_ip6, victim=VICTIM, port=box.port
+                )
+            ).strip()
+            undo.callback(_pfctl, box.vm, f"-a {anchor} -F {'rules' if anchor.startswith('openvpn') else 'nat'}")
+            _done(functools.partial(box.vm.ssh, "/bin/sh", "-c"), f"echo '{text}' | pfctl -a {anchor} -f -")
+        yield
+
+
+@pytest.mark.usefixtures("anchors")
+@pytest.mark.parametrize(
+    ("sport", "dport", "kinds", "names"),
+    [
+        (40500, None, ["nat"], "filter/openvpn/smoke5138a/0"),
+        (40502, None, ["nat"], "filter/"),  # the anchor's rule is not quick, and a rule after the anchor passes it
+        (40503, 8099, ["rdr", "nat"], "rdr/tftp-proxy/smoke5138b/0"),
+        (40504, None, ["nat"], "nat/natrules/smoke5138a/0"),
+    ],
+    ids=["pass", "not-quick", "rdr", "nat-ipv6"],
+)
+def test_pf_and_the_simulator_agree_on_rules_in_anchors(
+    box: Box, client_vm: SmokeVM, sport: int, dport: int | None, kinds: list[str], names: str
+) -> None:
+    """Given rules in anchors, the simulator names the one that decides, and pf's states and counters agree."""
+    dport = dport or box.port
+    v6 = sport == 40504
+    src, dst, wan = (box.client6, VICTIM6, box.wan_ip6) if v6 else (CLIENT_LAN_IP, VICTIM, box.wan_ip)
+
+    def send() -> None:
+        opened = _open(client_vm, src, sport, dst, dport)
+        assert opened == 0 or v6, "civm did not reach the feed server"  # nothing has VICTIM6
+
+    result = _compare(box, _packet(box.lan, src, sport, dst, dport), send, kinds, wan, (dst, box.port))
+    rules = [s["Rule"] for s in result["Steps"]]
+    named = [rule for rule in rules if rule.startswith(names)]
+    assert named, f"the simulator does not name {names}: {rules}"
+    if names == "filter/":
+        assert not [rule for rule in rules if "smoke5138" in rule], f"a rule in an anchor decided: {rules}"
+    assert _rule(box.vm, named[0])[1] > 0, f"pf did not count the connection on {named[0]}"
+
+
+@pytest.mark.usefixtures("anchors")
+@pytest.mark.parametrize(
+    ("sport", "dport", "rule"),
+    [(40505, 8099, "rdr/tftp-proxy/smoke5138a/0"), (40506, None, "nat/natrules/smoke5138a/1")],
+    ids=["two-anchors", "anchor-and-main"],
+)
+def test_which_translation_decides_is_unknown_when_pf_versions_differ(
+    box: Box, sport: int, dport: int | None, rule: str
+) -> None:
+    """Given a translation in an anchor and another that matches after it, the simulator does not say which decides."""
+    result = _simulate(box.vm, _packet(box.lan, CLIENT_LAN_IP, sport, VICTIM, dport or box.port))
+    step = result["Steps"][-1]
+    assert (result["Verdict"], step["Rule"], step["Why"]) == (UNKNOWN, rule, "order"), f"wrong answer: {result}"
+
+
+@pytest.mark.usefixtures("anchors")
+def test_a_rule_in_an_anchor_rejects(box: Box, client_vm: SmokeVM) -> None:
+    """Given a rule in an anchor that rejects a connection, the simulator names it, and pf counts it there."""
+    result = _simulate(box.vm, _packet(box.lan, CLIENT_LAN_IP, 40501, VICTIM, box.port))
+    step, rule = result["Steps"][-1], "filter/openvpn/smoke5138a/1"
+    assert (result["Verdict"], step["Rule"], step["Reset"]) == (REJECTED, rule, True), f"wrong answer: {result}"
+    assert _open(client_vm, CLIENT_LAN_IP, 40501, VICTIM, box.port) == 7, "civm was not refused"
+    assert _rule(box.vm, rule)[1] > 0, f"pf did not count the connection on {rule}"
+    assert not _states(box.vm, 6, CLIENT_LAN_IP, 40501), "pf made a state for a connection it should reject"
