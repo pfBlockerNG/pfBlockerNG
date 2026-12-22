@@ -166,9 +166,11 @@ delete_pkg() { # output file
 check "the package is installed" has "$(installed)" pfSense-pkg-pfBlockerNG-devel
 
 note "-- removal 1: another save holds the config lock until the removal's Resolver restore gives up"
-# The holder lets go when a lock wait gives up (the lock double leaves $lock.refused), so the service registration that follows
-# can take the lock, as it can on the appliance once the save ends.
-php -r '$d = getenv("RACE_DIR"); register_shutdown_function(function () use ($d) { if (!file_exists("$d/holder.ready")) { touch("$d/holder.failed"); } }); $k = fopen("$d/pfb_dns_config.lock", "c"); flock($k, LOCK_EX) or exit(1); touch("$d/holder.ready"); for ($i = 0; !file_exists("$d/pfb_dns_config.refused") && !file_exists("$d/holder.go") && $i < 1800; $i++) { usleep(100000); }' &
+# The holder takes the package's config lock file ({$g['varrun_path']}/pfb_dns_config.lock; probe.php points varrun_path at
+# $RACE_DIR) and lets go once the removal says it stopped (its recovery announces itself after the Resolver restore gave up on
+# the lock, before it waits for the lock again), so the service registration that follows can take the lock, as it can on the
+# appliance once the save ends.
+DELETE_OUT="$out/delete1.out" php -r '$d = getenv("RACE_DIR"); $o = getenv("DELETE_OUT"); register_shutdown_function(function () use ($d) { if (!file_exists("$d/holder.ready")) { touch("$d/holder.failed"); } }); $k = fopen("$d/pfb_dns_config.lock", "c"); flock($k, LOCK_EX) or exit(1); touch("$d/holder.ready"); for ($i = 0; strpos((string) @file_get_contents($o), "pfBlockerNG removal stopped:") === FALSE && !file_exists("$d/holder.go") && $i < 1800; $i++) { usleep(100000); }' &
 holder=$!
 await "the lock holder took pfb_dns_config" holder_settled
 [ -f "$RACE_DIR/holder.ready" ] || stuck "the lock holder could not take pfb_dns_config"

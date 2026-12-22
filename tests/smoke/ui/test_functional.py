@@ -3201,11 +3201,11 @@ def _config_lock_held(vm: helpers.SmokeVM) -> Iterator[None]:
             interval=1.0,
         )
         assert helpers.hook_marker_exists(vm, ready), (
-            "the config-lock holder did not take pfb_dns_config: expected the ready marker, the holder ended first "
-            f"(failed marker present: {helpers.hook_marker_exists(vm, failed)}); holder: {holder}"
+            "the config-lock holder did not take pfb_dns_config.lock: expected the ready marker, the holder ended "
+            f"first (failed marker present: {helpers.hook_marker_exists(vm, failed)}); holder: {holder}"
         )
         probe = vm.ssh(f"{helpers.PHP_BIN} -r '{_PROBE_LOCK_PHP}'").stdout.strip()
-        assert probe == "NULL", f"a fresh process got pfb_dns_config while the holder has it: {probe!r}"
+        assert probe == "NULL", f"a fresh process got pfb_dns_config.lock while the holder has it: {probe!r}"
         yield
     finally:
         vm.ssh(f"touch {go}")

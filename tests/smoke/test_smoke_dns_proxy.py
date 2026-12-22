@@ -2933,7 +2933,7 @@ def test_an_aborted_removal_keeps_pfb_dns_serving_and_a_retry_removes_the_packag
         )
         probe = vm.ssh(f"{h.PHP_BIN} -r '{probe_php}'").stdout.strip()
         assert probe == "NULL", (
-            f"a fresh process got pfb_dns_config while the holder has it ({probe}); lock files:\n"
+            f"a fresh process got pfb_dns_config.lock while the holder has it ({probe}); lock files:\n"
             + vm.ssh("ls -l /var/run/pfb_dns_config.lock 2>&1").stdout
         )
 
