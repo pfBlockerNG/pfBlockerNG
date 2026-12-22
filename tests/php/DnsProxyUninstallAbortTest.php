@@ -333,8 +333,8 @@ final class DnsProxyUninstallAbortTest extends TestCase
 	}
 
 	/**
-	 * Issue #5288: pfSense 26.10 runs the removal a second time in the same `pkg delete`. The second pass finds what the first left
-	 * and writes nothing back: no section after a keep=off removal, the kept ones unchanged after a keep=on one.
+	 * Issue #5288: pfSense 26.10 runs the removal a second time in the same `pkg delete`. The second pass
+	 * adds no section to those the first left. Section names only; the worker puts the folders back before each pass.
 	 */
 	#[DataProvider('keepSettings')]
 	public function testARemovalRunTwiceLeavesTheSectionsTheFirstLeft(string $keep): void
