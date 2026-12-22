@@ -66,6 +66,7 @@ final class SuppressionReservedSpanTest extends TestCase
 			'ipv6 unique local'                  => ['fc00::/6', ['fe00::/9', 'fec0::/10']],
 			'ipv6 NAT64'                         => ['64:ff9b::1:0:0/95', ['64:ff9b::1:0:0/96']],
 			'ipv6 IPv4-mapped'                   => ['::fffe:0:0/95', ['::fffe:0:0/96']],
+			'ipv6 unspecified and loopback'      => ['::2/126', ['::2/127']],
 			'ipv6 range'                         => ['2001:db8::-2001:db9:ffff:ffff:ffff:ffff:ffff:ffff', ['2001:db9::/32']],
 			'ipv6 nothing public left'           => ['fc00::/7', []],
 		];
