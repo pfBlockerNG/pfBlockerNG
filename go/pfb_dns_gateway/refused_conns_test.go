@@ -408,6 +408,36 @@ func TestDoQClientAllowedAgainAfterARefusalKeepsItsConnectionUntilItIsRefusedAga
 	requireConnClosed(t, c.conn, rfcDoQNoError)
 }
 
+// The same with the second refusal while the client's query is still being resolved: that query is answered first, also
+// when the wait of the first refusal is still running.
+func TestDoQClientRefusedAgainGetsTheAnswerToWhatItAskedWhileAllowed(t *testing.T) {
+	r, m, addr := newDoQRig(t, rigConfig{})
+	release := make(chan struct{})
+	r.autoAnswer(func(q decidedQuery) []byte { <-release; return echoAnswer(q) })
+	c := dialDoQ(t, addr, m, clientRefused)
+	query := refusedQuery(t)
+	requireRefused(t, query, c.query(query))
+
+	serveRowsUnannounced(t, r.g.acl, "access-control: "+clientRefused+"/32 allow\n")
+	allowed := c.stream()
+	sendDoQ(t, allowed, doqQuery(t, "allowed.example."))
+	r.nextQuery()
+	serveRowsUnannounced(t, r.g.acl, "access-control: "+clientRefused+"/32 refuse\n")
+	requireRefused(t, query, c.query(query))
+	eventually(t, "the refused connection's wait for the query accepted while its client was allowed", func() bool {
+		return waitingIn("(*idleGroup).Wait(", "(*gateway).serveQUICConn.")
+	})
+	close(release)
+	data, err := readDoQ(t, allowed)
+	if err != io.EOF {
+		t.Fatalf("the query accepted while the client was allowed ended with %v, want its answer", err)
+	}
+	if reply := unframe(t, data); !isAnswer(reply) {
+		t.Fatalf("the query accepted while the client was allowed got %x, want its answer", reply)
+	}
+	requireConnClosed(t, c.conn, rfcDoQNoError)
+}
+
 // A deny ends the open connection of a refused DoH client too, though it holds no share of an address.
 func TestDenyEndsTheOpenDoHConnectionOfARefusedClient(t *testing.T) {
 	r := newRig(t, rigConfig{acl: aclMixed, beforeServe: func(g *gateway) { g.handshake = time.Minute }}) // nothing else ends it within the watchdog
