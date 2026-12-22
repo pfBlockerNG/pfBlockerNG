@@ -204,7 +204,7 @@ func TestATakeoverSettlesAFailedStart(t *testing.T) {
 	}
 }
 
-// Scenario (#4672): the hook cannot be named while another process holds the config lock, so the move and the return are both refused, and
+// Scenario (#4672): the hook cannot be named while pfSense does not take the configuration write, so the move and the return are both refused, and
 // Unbound answers meanwhile. The Outpost asks for the move again by itself, and serves.
 func TestAMoveRefusedForTheMomentIsAskedAgain(t *testing.T) {
 	p := &fakePlatform{mode: "unbound", port: freePort(t), noMove: "the hook is not named yet", noStart: 1}
