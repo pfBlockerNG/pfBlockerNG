@@ -1,7 +1,7 @@
 """Issue #5138: the pf reader and the firewall simulator, against pfSense's own rules and real traffic.
 
 The box gets a port forward with reflection, outbound NAT (pfSense's automatic rules), a 1:1 NAT, an NPt, a rule that
-routes by a gateway (policy routing), rules for one ICMP type, and floating rules that block and reject. Then:
+routes by a gateway (policy routing), rules for single ICMP types, and floating rules that block and reject. Then:
 
 * the reader, run on the box, reads every rule of each kind that ``pfctl`` lists, with no field it does not know;
 * for each connection, DNS query or ping of the LAN client (civm), the simulator says what pf would do; civm then
@@ -48,7 +48,8 @@ ROUTED = "192.168.1.78"  # a LAN address of civm whose traffic a rule sends to t
 # go/fwsim/model.go: Verdict, StepKind and Point
 PASSED, BLOCKED, REJECTED = 1, 2, 3
 STEP_FILTER, STEP_TRANSLATION, STEP_ROUTE = 0, 1, 2
-INGRESS, EGRESS = POINTS = 0, 5
+INGRESS = 0
+POINTS = (INGRESS, 5)  # and Egress
 PROTOCOLS = {1: "icmp", 6: "tcp", 17: "udp", 58: "ipv6-icmp"}  # as pfctl prints them
 TAG = "smoke5138"
 VICTIM6 = "fec0::9"  # inside the WAN's IPv6 network, where nothing has it
