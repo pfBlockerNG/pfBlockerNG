@@ -989,8 +989,9 @@ pfb_cidr_dedup() {
 #     awk drops block-mode offenders' member rows and emits ONE collapsed
 #     "x.y.z.0/24" row owned by the HIGHEST-PRIORITY alias among that
 #     window's members (a documented delta from today's incidental glob-
-#     order attribution) -- a feed before a Custom List (${pfbcustomlists}),
-#     whose rows then stay in it; match-mode offenders pass their rows through and
+#     order attribution) -- of the feeds if one is there, else of the resolved
+#     Custom Lists, else of the typed ones (${pfbcustomlists}); the rows of the
+#     later kinds stay in their list; match-mode offenders pass their rows through and
 #     additionally emit pfB_Match_Rep_<alias>.txt (ccblack=match) / the single
 #     pfB_Match_Exempt_v4.txt file (ccwhite=match, cc-list hits only -- mirrors today's
 #     asymmetric gate). Survivors/collapsed rows are reinjected into their

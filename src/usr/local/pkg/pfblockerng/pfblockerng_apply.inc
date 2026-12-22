@@ -1463,7 +1463,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	// One process can run several passes: each pass takes its own inventory and builds its own rule templates.
 	$pfb['existing'] = $pfb['actual'] = array_fill_keys(array('match', 'permit', 'deny', 'native', 'dnsbl'), array());
-	$pfb['custom_deny'] = array();	// Deny Custom List headers: the pMAX/dMAX passes keep their rows (pfblockerng.sh)
+	$pfb['custom_deny'] = array();	// Deny Custom List headers, for the pMAX/dMAX passes (pfblockerng.sh, pfbcustomlists)
 	foreach (array('permit_inbound', 'permit_outbound', 'deny_inbound', 'deny_outbound', 'match_inbound',
 	    'match_outbound', 'permit_self', 'deny_self', 'match_self') as $pfb_template) { $pfb[$pfb_template] = array(); }
 
