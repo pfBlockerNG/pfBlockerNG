@@ -333,13 +333,13 @@ def core_dns(vm: SmokeVM) -> tuple[int, dict[str, Any] | None] | None:
     return int(body.get("revision", 0)), held
 
 
-def await_core_dns(vm: SmokeVM, want: dict[str, Any], *, watchdog: float = SYNC_WATCHDOG) -> int:
-    """Block until Core's ``settings/dns`` equals ``want``; returns its revision. The watchdog only salvages."""
+def await_core_dns(vm: SmokeVM, want: dict[str, Any], *, watchdog: float = SYNC_WATCHDOG) -> None:
+    """Block until Core's ``settings/dns`` equals ``want``. The watchdog only salvages."""
     deadline = time.monotonic() + watchdog
     while True:
         held = core_dns(vm)
         if held is not None and held[1] == want:
-            return held[0]
+            return
         if time.monotonic() > deadline:
             pytest.fail(f"STUCK: Core never held the settings config.xml has.\nwant: {want}\nheld: {held}")
         time.sleep(1)

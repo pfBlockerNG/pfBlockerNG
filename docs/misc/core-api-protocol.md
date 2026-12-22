@@ -308,7 +308,7 @@ Core's native settings (issue #3842). Core holds them in memory, loaded from a [
     values: the platform owns the settings;
   - `SaveSettings` before initialization;
   - `SaveSettings` whose write the backend refuses as a conflict, without a field error: its configuration moved since
-    Core read it (Core then reads the backend again, so the next `GetSettings` shows the revision that moved). The
+    Core read it (Core then reads the backend again, and once that read succeeds `GetSettings` shows the revision that moved). The
     client reads again and reapplies its change. The pfSense adapter never refuses one (issue #5330).
 - **Backend failure** (`unavailable`): the backend could not be read or written. Core keeps the values it last read. A
   call that the method's 25 s deadline cut off answers `internal` (logged) instead.
@@ -445,8 +445,8 @@ not a JSON bool fails the read.
 
 A read carries secrets (feed credentials, the proxy password, the Blacklist providers' passwords) to Core; only Core's API hides them. A write carries `ingest`
 as Core read it; the adapter never writes it, and refuses (`invalid_argument`, field errors `ingest.<field>`) a write whose
-`ingest` differs from what config.xml and the platform project. Core reads both when a save starts, so only an address or
-proxy that changes during the save is refused so, and the next save reads it.
+`ingest` differs from what config.xml and the platform project. Core reads both when a save starts, so only a value
+that changes during the save is refused so, and the next save reads it.
 
 A refusal is `{"version": 1, "error": {"code", "message", "fieldErrors"}}`: `conflict` (another adapter's refusal of a
 configuration that moved; the pfSense adapter answers none), `invalid_argument` (a malformed request or value; nothing written), `unavailable` (nothing was
@@ -489,7 +489,7 @@ Validation: before the Outpost persists a change, it calls [`ValidateSettings`](
 
 ### ValidateSettings
 
-A dry run of `SaveSettings`: `changes` is validated over the current settings (the defaults while Core is uninitialized)
+A dry run of `SaveSettings`: `changes` is validated over the settings Core read last (the defaults while Core is uninitialized)
 and the reply is `{}`. It takes no `requestId`, and it changes nothing: no write, no revision or
 generation change. A fault is the same `invalid_argument` with the same field errors `SaveSettings` gives for these
 `changes` (`changes.dns.decisionCacheMax`), except the rules for an entry a write adds to `noAaaaList`, for an IP
@@ -2941,7 +2941,7 @@ says why. The optional last parameter `$timeout` is the total time in seconds (d
 the rc script by `PfbCoreServiceTest`; the server by `go/pfb_core/*_test.go`.
 
 On pfSense `config.xml` is Core's settings backend. The rc script starts Core with `--settings-backend-cmd
-/usr/local/pkg/pfblockerng/pfb_core_settings.sh`, which runs `pfblockerng.inc core_settings`: `pfb_core_settings_backend()`
+outpost:settings`: the Outpost's settings job, `/usr/local/pkg/pfblockerng/pfb_core_settings.sh`, runs `pfblockerng.inc core_settings`: `pfb_core_settings_backend()`
 answers `read` with `pfb_core_dns_settings()` and writes as pfSense's pages do, taking no lock (issue #5330): it
 writes only the fields that differ, runs `write_config()` (so Config History, backups and HA sync cover the
 change), marks the changes pending for the next Update, and reports a refused `write_config()` as `unavailable`. A change

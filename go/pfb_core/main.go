@@ -552,6 +552,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		bouncerCtx, endBouncer := context.WithCancel(ctx)
 		bouncerHost = newCrowdSecHost(bouncerCtx, store, dbDir, bouncerLog, logger.Printf)
 		defer func() { endBouncer(); bouncerHost.stop() }() // run may return with ctx live (the API cannot listen, or its server failed)
+		store.Watch(bouncerHost.tell)                       // the bouncer follows the settings Core holds, whoever read them; tell never blocks
 		// One SPOA listener (#4303 slice D), for pfBlockerNG's IP lists (settings/spoa, #4454) and CrowdSec, on the socket the Outpost
 		// binds, or without --jobs-fd on Core's own (#5093)
 		spoaEng = newSPOAEngine(ctx, dbDir, store, logger.Printf)

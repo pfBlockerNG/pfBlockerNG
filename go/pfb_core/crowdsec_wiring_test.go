@@ -39,16 +39,35 @@ func TestCoreServesTheBouncersMethodsAndSettingsChangedReachesIt(t *testing.T) {
 	if got := c.post("SettingsChanged", `{}`); got.status != http.StatusOK {
 		t.Fatalf("SettingsChanged = %d %s", got.status, got.body)
 	}
-	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
-		log := c.stderr.String()
-		if strings.Contains(log, "CrowdSec: the bouncer could not start") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("STUCK/ENVIRONMENT: no refused start within a minute of SettingsChanged; Core's log:\n%s", log)
-		}
-	}
+	awaitRefusedBouncer(t, c)
 	if strings.Contains(c.stderr.String(), "s3cretBouncerKey-1") {
 		t.Fatalf("Core's log carries the key:\n%s", c.stderr.String())
+	}
+}
+
+// The bouncer follows the settings Core holds, whoever had it read them (as pfB-DNS does, #4623): once a save has read what a restore
+// stored, maintenance finds Core's revision current and sends no SettingsChanged.
+func TestTheBouncerFollowsWhatASaveReads(t *testing.T) {
+	if _, err := os.Stat("/dev/pf"); err == nil {
+		t.Skip("pf is here: Core's real bouncer would empty and fill this host's own tables")
+	}
+	f := newFakeAdapter(t, crowdSecReply(t, 5, map[string]any{}, true))
+	c := startCore(t, scratchDir(t), "--settings-backend-cmd", f.path)
+	f.reply(crowdSecReply(t, 6, map[string]any{"enabled": true, "lapiUrl": "https://lapi.test/", "apiKey": "s3cretBouncerKey-1"}, true))
+	wantError(t, c.post("SaveSettings", `{"requestId":"s1","changes":{"dns":{"decisionCacheMax":1}}}`), http.StatusBadRequest, codeInvalidArgument, "changes.dns.decisionCacheMax")
+	awaitRefusedBouncer(t, c)
+}
+
+// awaitRefusedBouncer waits until Core says that the bouncer, turned on where pf is not there, could not start.
+func awaitRefusedBouncer(t *testing.T, c *runningCore) {
+	t.Helper()
+	for deadline := time.Now().Add(watchdog); ; time.Sleep(10 * time.Millisecond) {
+		log := c.stderr.String()
+		if strings.Contains(log, "CrowdSec: the bouncer could not start") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("STUCK/ENVIRONMENT: the bouncer was not started within %v; Core's log:\n%s", watchdog, log)
+		}
 	}
 }
