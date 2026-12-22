@@ -199,4 +199,79 @@ final class DnsblFeedLineRoutingTest extends TestCase
 	{
 		$this->assertSame($rows, $this->parseLine($feedLine, FALSE, FALSE), "strict [{$feedLine}]");
 	}
+
+	/**
+	 * issue #5435: an Adblock feed keeps these name endings, bare and in a hosts line.
+	 * Two U+3002 stay dropped.
+	 *
+	 * @return array<string, array{string, list<array{0: string, 1: string}>}>
+	 */
+	public static function adblockNameEndingProvider(): array
+	{
+		$kept = [['d', 'example.com']];
+		$names = [
+			'U+3002'            => "example.com\u{3002}",
+			'U+FF0E'            => "example.com\u{FF0E}",
+			'U+FF61'            => "example.com\u{FF61}",
+			'root dot, U+FE00'  => "example.com.\u{FE00}",
+		];
+		$rows = [];
+		foreach ($names as $label => $name) {
+			$rows[$label] = [$name, $kept];
+			$rows["{$label}, hosts"] = ["0.0.0.0 {$name}", $kept];
+		}
+		$rows['IDN, two root dots'] = ["b\u{00FC}cher.example.com..", [['d', 'xn--bcher-kva.example.com']]];
+		$rows['two U+3002'] = ["example.com\u{3002}\u{3002}", []];
+		return $rows;
+	}
+
+	/** @param list<array{0: string, 1: string}> $rows */
+	#[DataProvider('adblockNameEndingProvider')]
+	public function testAnAdblockFeedKeepsAFullStopNameEnding(string $feedLine, array $rows): void
+	{
+		foreach ([TRUE, FALSE] as $lenient) {
+			$this->assertSame($rows, $this->parseLine($feedLine, TRUE, $lenient), "[{$feedLine}] lenient=" . var_export($lenient, TRUE));
+		}
+	}
+
+	/** issue #5435: a line that holds no name besides its dots is dropped from an Adblock feed; the pass goes on. */
+	public function testAnAdblockLineOfDotsAloneIsDropped(): void
+	{
+		foreach (['.', '...', './', '.^', '|.^', '0.0.0.0 .', ".\u{FE00}", "0.0.0.0 .\u{FE00}", "\u{3002}"] as $feedLine) {
+			$this->assertSame([], $this->parseLine($feedLine, TRUE, FALSE), json_encode($feedLine));
+		}
+	}
+
+	/**
+	 * issue #5435: a root dot followed by code points the IDN mapping removes ends the name as a plain root dot does.
+	 *
+	 * @return array<string, array{string, list<array{0: string, 1: string}>}>
+	 */
+	public static function plainNameEndingProvider(): array
+	{
+		$kept = [['d', 'example.com']];
+		$rows = [];
+		foreach (["\u{034F}", "\u{180B}", "\u{180F}", "\u{FE00}", "\u{FE0F}", "\u{E0100}", "\u{E01EF}", "\u{FE00}\u{034F}"] as $removed) {
+			$rows['root dot, ' . json_encode($removed)] = ["example.com.{$removed}", $kept];
+		}
+		return $rows + [
+			'URL'                       => ["http://example.com.\u{FE00}/", $kept],
+			'hosts line'                => ["0.0.0.0 example.com.\u{FE00}", $kept],
+			'leading dot'               => [".example.com.\u{FE00}", $kept],
+			'U+3002, U+FE00'            => ["example.com\u{3002}\u{FE00}", $kept],
+			'IDN name'                  => ["b\u{00FC}cher.example.com.\u{FE00}", [['d', 'xn--bcher-kva.example.com']]],
+			'U+FE00 without a root dot' => ["example.com\u{FE00}", $kept],
+			'IDN, two root dots'        => ["b\u{00FC}cher.example.com..", []],
+			'empty label'               => ["example..com.\u{FE00}", []],
+		];
+	}
+
+	/** @param list<array{0: string, 1: string}> $rows */
+	#[DataProvider('plainNameEndingProvider')]
+	public function testAPlainFeedKeepsANameWhoseRootDotIsFollowedByARemovedCodePoint(string $feedLine, array $rows): void
+	{
+		foreach ([TRUE, FALSE] as $lenient) {
+			$this->assertSame($rows, $this->parseLine($feedLine, FALSE, $lenient), json_encode($feedLine) . ' lenient=' . var_export($lenient, TRUE));
+		}
+	}
 }

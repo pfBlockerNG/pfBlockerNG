@@ -57,6 +57,13 @@ final class PfbIdnToAsciiBoundTest extends TestCase
 		$this->assertFalse(pfb_idn_to_ascii($overCap), 'one byte over the cap is refused');
 	}
 
+	/** The native call raises on an empty name; a feed row can leave one, and an update pass must go on. */
+	public function testAnEmptyNameGetsTheNativeFailureValue(): void
+	{
+		$this->assertFalse(pfb_idn_to_ascii(''));
+		$this->assertFalse(pfb_idn_to_ascii('', IDNA_NONTRANSITIONAL_TO_ASCII));
+	}
+
 	public function testAnOverlongFeedRowIsDroppedByTheWildcardHelper(): void
 	{
 		// Soft hyphens are ignored by the conversion, so a row just over the cap converts to a name when

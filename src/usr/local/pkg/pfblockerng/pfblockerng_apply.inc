@@ -2856,6 +2856,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 												if ($line === FALSE) {
 													continue;
 												}
+												$line = pfb_idn_root_dot($line);
 											}
 											$line = trim($line);
 

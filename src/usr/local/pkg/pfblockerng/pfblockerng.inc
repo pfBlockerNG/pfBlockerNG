@@ -2436,14 +2436,21 @@ function pfb_text_sanity(string $sample): ?string {
 // for minutes.
 define('PFB_IDN_MAX_BYTES', 1024);
 
-// idn_to_ascii() with the input bounded: an input longer than PFB_IDN_MAX_BYTES gets the native
-// failure value without reaching ICU. Every caller that sees feed, network or admin text goes
-// through here.
+// idn_to_ascii() with the input bounded: an empty input (the native call raises on it) or one longer than
+// PFB_IDN_MAX_BYTES gets the native failure value without reaching ICU. Every caller that sees feed, network
+// or admin text goes through here.
 function pfb_idn_to_ascii(string $domain, int $flags = IDNA_DEFAULT, int $variant = INTL_IDNA_VARIANT_UTS46): string|false {
-	if (strlen($domain) > PFB_IDN_MAX_BYTES) {
+	if ($domain === '' || strlen($domain) > PFB_IDN_MAX_BYTES) {
 		return FALSE;
 	}
 	return idn_to_ascii($domain, $flags, $variant);
+}
+
+// Remove the invisible code points that a normalised feed can hold after a name's root dot (some of those the
+// IDN mapping deletes): idn_to_ascii() refuses such a name when the rest of it is ASCII. Text that is not
+// valid UTF-8 comes back unchanged.
+function pfb_idn_root_dot(string $host): string {
+	return preg_replace('/\.[\x{034F}\x{180B}-\x{180F}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]+$/uD', '.', $host) ?? $host;
 }
 
 // Punycode-convert a domain, preserving a leading '.' wildcard marker; returns '' when the
@@ -3910,8 +3917,9 @@ function pfb_dnsbl_feed_is_abp(string $path): bool {
 
 // A real hostname, lower-case ASCII: every label letters, digits and inner hyphens, and an ICANN TLD.
 function pfb_dnsbl_abp_feed_host(string $token): ?string {
-	$token = rtrim($token, '.');
-	$host = strtolower(pfb_idn_to_ascii($token, IDNA_NONTRANSITIONAL_TO_ASCII) ?: $token);
+	$token = rtrim(pfb_idn_root_dot($token), '.');
+	// The conversion turns an ideographic or fullwidth full stop into a root dot.
+	$host = rtrim(strtolower(pfb_idn_to_ascii($token, IDNA_NONTRANSITIONAL_TO_ASCII) ?: $token), '.');
 	if (strlen($host) > 253 || !preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)$/D', $host, $m)) {
 		return NULL;
 	}
