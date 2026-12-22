@@ -88,7 +88,7 @@ function pfb_ip_regex_config(): array {
 	// '/number' is no prefix length after the host of a URL, which follows '/' or '@' (then group 1 is set), nor when a URL
 	// goes on after it: '8.8.8.1/1?x', or any '&' but the entity of a blank, quote or angle bracket (issue #5401).
 	$host = '(?:(?<=([\/@])))?+';
-	$html = '(?i:nbsp|quot|apos|lt|gt|#0*(?:34|39|60|62|160)|#x0*(?:22|27|3c|3e|a0))(?![\w=])';
+	$html = '(?i:nbsp|quot|apos|lt|gt|#0*(?:34|39|60|62|160)|#x0*(?:22|27|3c|3e|a0))(?:;|(?=[<\s]|$))';
 	$mask = static fn(string $bits): string => '(?(1)|(?:\/(?:' . $bits . ')(?![\w.\/%?~+@=$*!-]|&(?!' . $html . ')))?)';
 	return [
 		'range' => '/(?<![\w.])(' . $quad . ')-(' . $quad . ')(?![\w.])/',
