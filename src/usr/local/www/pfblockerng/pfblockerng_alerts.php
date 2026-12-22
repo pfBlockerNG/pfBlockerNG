@@ -2472,7 +2472,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 			$isWhitelist_found = TRUE;
 
 			// Verify if the Whitelisted Domain matches the Evaluated Domain
-			if ($fields[2] == $qdomain || $fields[6] == 'Unknown') {
+			if ($wl_key === strtolower($qdomain) || $fields[6] == 'Unknown') {
 				$s_txt = "Note:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
 					. "Whitelisted:&emsp;[ {$h_w_line} ]\n\n"
 					. "To remove this Domain from the DNSBL Whitelist, press 'OK'";
