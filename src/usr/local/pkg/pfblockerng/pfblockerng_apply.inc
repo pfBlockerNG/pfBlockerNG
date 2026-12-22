@@ -453,17 +453,23 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 	$suppression = pfb_cfg_toggle_read($config['suppression'] ?? '');
 	$parse_error = FALSE;
 
-	if ($vtype == '_v4' && $pftype == 'auto') {
+	if ($vtype == '_v4') {
 		// iBlocklist/PeerGuardian ".p2p": "<Org Name>:<start-ip>-<end-ip>" (sample
 		// "JKS Media, LLC:4.53.2.12-4.53.2.15") -- strip the org name, leaving the
 		// range for the '-' expander below. Reached because iBlocklist URLs map to
 		// the 'iblock' extension, absent from the 'regex' parser list. Anchored on
 		// the WHOLE shape, split at the LAST colon (issue #1923: a bare "contains
 		// '-' and ':'" test mangles unrelated lines; an org name may contain ':').
-		// A row that starts with an address, a network or a range, then a blank or '#', lists that: the rest is a remark.
-		if (preg_match('/^(?!(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2}|-(?:\d{1,3}\.){3}\d{1,3})?[\s#]).*:((?:\d{1,3}\.){3}\d{1,3}-(?:\d{1,3}\.){3}\d{1,3})$/', $line, $pfb_iblock)) {
-			$line = $pfb_iblock[1];
+		// A row that starts with an address or a URL has no name: that is its first entry (issues #5442, #5454).
+		if (preg_match('/^(?!(?:\d{1,3}\.){3}\d|[a-z][a-z0-9+.\-]*:\/\/).*:((?:\d{1,3}\.){3}\d{1,3}-(?:\d{1,3}\.){3}\d{1,3})$/i', $line, $pfb_iblock)) {
+			$raw_line = $pfb_iblock[1];
+			if ($pftype == 'auto') {
+				$line = $raw_line;
+			}
 		}
+	}
+
+	if ($vtype == '_v4' && $pftype == 'auto') {
 		if (strpos($line, ' ') !== FALSE) {
 			$line = strstr($line, ' ', TRUE);
 		}
@@ -473,6 +479,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		$line = trim($line);
 	}
 
+	$pfb_host_read = FALSE;	// TRUE when the row's first entry was a decoded or invalid URL host, cut off $raw_line
 	if ($vtype == '_v4') {
 		$pfb_whole = $result['line'];	// the trimmed raw line ($line may already be cut at a space)
 		if (str_contains($pfb_whole, '://') && preg_match('/^[a-z][a-z0-9+.\-]*:\/\//i', $pfb_whole, $pfb_scheme)) {
@@ -504,6 +511,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					}
 				}
 				$raw_line = substr($pfb_rest, strlen($pfb_authority));
+				$pfb_host_read = TRUE;
 			}
 		} elseif (($pfb_mapped = pfb_ipv4_from_mapped($pfb_whole)) !== NULL) {
 			// A whole-line IPv4-mapped IPv6 address on a v4 list is its IPv4 address.
@@ -590,11 +598,17 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 	}
 
 	if ($vtype == '_v4' && ($pftype == 'regex' || $parse_error)) {
+		// The first entry decides: a range loads only when it comes first, and never after an address or a URL host.
+		$pfb_range = FALSE;
 		if (strpos($raw_line, '-') !== FALSE && strpos($raw_line, '.') !== FALSE &&
-			preg_match($config['range'], $raw_line, $matches)) {
+			preg_match($config['range'], $raw_line, $matches, PREG_OFFSET_CAPTURE)) {
+			$pfb_range = !$pfb_host_read && preg_match($config['ipv4'], $raw_line, $pfb_first, PREG_OFFSET_CAPTURE) &&
+				$pfb_first[0][1] === $matches[0][1];
+			$raw_line  = preg_replace($config['range'], ' ', $raw_line);
+		}
+		if ($pfb_range) {
 			// ip_range_to_subnet_array() refuses a zero-padded octet; it is decimal here, as in a single address.
-			$matches = preg_replace('/\b0+(?=\d)/', '', $matches);
-			$a_cidr = ip_range_to_subnet_array($matches[1], $matches[2]);
+			$a_cidr = ip_range_to_subnet_array(...preg_replace('/\b0+(?=\d)/', '', [$matches[1][0], $matches[2][0]]));
 			if (!empty($a_cidr)) {
 				foreach ($a_cidr as $cidr) {
 					$sanitized = pfb_sanitize_ipaddr($cidr, $custom, $pfbcidr, $suppression);
@@ -608,8 +622,6 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					}
 				}
 			}
-			$result['line'] = $line;
-			return $result;
 		}
 
 		$ipv4_matches = pfb_ip_regex_matches('v4', $raw_line, $config);
@@ -626,6 +638,9 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					}
 				}
 			}
+			$result['entries'] = array_values(array_unique($result['entries']));
+		}
+		if ($pfb_range || !empty($ipv4_matches)) {
 			$result['line'] = $line;
 			return $result;
 		}
