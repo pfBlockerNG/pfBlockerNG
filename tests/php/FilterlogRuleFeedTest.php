@@ -321,6 +321,48 @@ final class FilterlogRuleFeedTest extends TestCase
 		$this->assertSame(['rows' => $spec['expect'], 'cache' => $expectCache], ['rows' => $got, 'cache' => $cache], $message);
 	}
 
+	/** @return array<string, array{0: bool, 1: string, 2: bool}> /var on a RAM disk, the member list a pass records, whether the cache stays */
+	public static function recordedMembers(): array
+	{
+		return [
+			'a changed record, /var on disk' => [FALSE, 'Abuse_v4,Extra_v4,', FALSE],
+			'a changed record, /var on a RAM disk' => [TRUE, 'Abuse_v4,Extra_v4,', FALSE],
+			'the same record' => [FALSE, 'Abuse_v4,', TRUE],
+		];
+	}
+
+	/** Cached answers were looked up with the earlier member record, so they go when a pass records another one. */
+	#[DataProvider('recordedMembers')]
+	public function testTheLookupCacheGoesWhenTheMemberRecordChanges(bool $ramDisk, string $members, bool $kept): void
+	{
+		$saved = array_intersect_key($GLOBALS['pfb'], array_flip(['dbdir', 'ip_cache', 'aliasarchive', 'script', 'aliasdir', 'dnsbl_file']));
+		$hadConfig = array_key_exists('config', $GLOBALS);
+		$savedConfig = $GLOBALS['config'] ?? NULL;
+		$root = sys_get_temp_dir() . '/pfb_filterlog_' . bin2hex(random_bytes(8));
+		$this->filterlogRoots[] = $root;
+		$this->assertTrue(mkdir($root));
+		try {
+			$GLOBALS['pfb'] = ['dbdir' => $root, 'ip_cache' => "{$root}/ip_cache.sqlite", 'aliasarchive' => "{$root}/archive.tar",
+				'script' => '/bin/true', 'aliasdir' => $root, 'dnsbl_file' => "{$root}/dnsbl"] + $GLOBALS['pfb'];
+			$GLOBALS['config'] = $ramDisk ? ['system' => ['use_mfs_tmpvar' => '']] : [];
+			$this->assertTrue(pfb_alias_members_settle(['pfB_Threats_v4' => 'Abuse_v4,'], TRUE));
+			$before = (string) file_get_contents(pfb_alias_members_record_path());
+			file_put_contents($GLOBALS['pfb']['ip_cache'], 'cached');
+
+			pfb_alias_members_settle(['pfB_Threats_v4' => $members], TRUE);
+			pfb_alias_members_archive_changed($before);
+
+			$this->assertSame($kept, is_file($GLOBALS['pfb']['ip_cache']), $kept ? 'the cache must stay' : 'the cache must be deleted');
+		} finally {
+			$GLOBALS['pfb'] = $saved + $GLOBALS['pfb'];
+			if ($hadConfig) {
+				$GLOBALS['config'] = $savedConfig;
+			} else {
+				unset($GLOBALS['config']);
+			}
+		}
+	}
+
 	/**
 	 * @param list<array<string, string>> $rules
 	 * @param array<string, list<string>> $members
