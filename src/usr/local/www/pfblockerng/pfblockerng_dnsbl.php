@@ -2849,7 +2849,7 @@ $section->addInput(new Form_Select(
 		. '<li><strong>Allow Ports</strong> - as Strict, and also <strong>domain:port</strong>.</li>'
 		. '<li><strong>Lenient</strong> - strip any <strong>scheme://</strong>, port, path, query or fragment and keep the domain.</li></ul>'
 		. 'Strict and Allow Ports skip and log every other line (a path, query, fragment, user info, or an invalid scheme).<br />'
-		. 'A URL whose host is an IP address (IPv6 in brackets) keeps the address for DNSBL IPs, whatever its port, path or query.<br />'
+		. 'A URL whose host is an IP address (IPv6 in brackets, without a zone) keeps the address for DNSBL IPs, whatever its port, path or query.<br />'
 		. 'New installs default to Allow Ports. An upgraded install that had Lenient parsing on stays Lenient; one that had it off becomes Allow Ports.'
 		. '</div>');
 
