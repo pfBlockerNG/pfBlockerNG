@@ -2746,10 +2746,12 @@ function convert_dnsbl_log($mode, $fields) {
 	if (strpos($f2, 'xn--') !== FALSE) {
 		$f2 = "{$f2} [" . idn_to_utf8($f2) . "]";
 	}
+	// The domain filter matches the whole name; only the table cell is shortened.
+	$pfbalertdnsbl[8] = pfb_hsc($f2);
 	if (mb_strlen($f2, 'UTF-8') >= ($mode != 'Unified' ? 60 : 40)) {
-		$f2 = pfb_hsc(pfb_truncate($f2, ($mode != 'Unified' ? 59 : 39))) . "<small>...</small>";
+		$domain_cell = pfb_hsc(pfb_truncate($f2, ($mode != 'Unified' ? 59 : 39))) . "<small>...</small>";
 	} else {
-		$f2 = pfb_hsc($f2);
+		$domain_cell = $pfbalertdnsbl[8];
 	}
 
 	if ($isCNAME) {
@@ -2757,14 +2759,12 @@ function convert_dnsbl_log($mode, $fields) {
 		if (strpos($f7, 'xn--') !== FALSE) {
 			$f7		= "{$f7} [" . idn_to_utf8($f7) . "]";
 		}
+		$h_f7 = pfb_hsc($f7);
+		$pfbalertdnsbl[8]	= "Domain: {$pfbalertdnsbl[8]}<br />CNAME: {$h_f7}";
 		if (mb_strlen($f7, 'UTF-8') >= ($mode != 'Unified' ? 52 : 32)) {
-			$f7		= pfb_hsc(pfb_truncate($f7, ($mode != 'Unified' ? 51 : 31))) . "<small>...</small>";
-		} else {
-			$f7		= pfb_hsc($f7);
+			$h_f7	= pfb_hsc(pfb_truncate($f7, ($mode != 'Unified' ? 51 : 31))) . "<small>...</small>";
 		}
-		$pfbalertdnsbl[8]	= "Domain: {$f2}<br />CNAME: {$f7}";
-	} else {
-		$pfbalertdnsbl[8]	= "{$f2}";
+		$domain_cell		= "Domain: {$domain_cell}<br />CNAME: {$h_f7}";
 	}
 
 	$f_g_title = '';
@@ -2926,7 +2926,7 @@ function convert_dnsbl_log($mode, $fields) {
 			<td>{$pfbalertdnsbl[2]}</td>
 			<td>{$pfbalertdnsbl[7]}<br /><small>{$pfbalertdnsbl[17]}</small></td>
 			<td style=\"white-space: nowrap;\">{$unlock_dom}&nbsp;{$alert_dom}&nbsp;{$supp_dom}{$ex_dom}</td>
-			<td>{$pfbalertdnsbl[8]}<small>&emsp;[ {$pfbalertdnsbl[20]} ]</small> {$pfb_https}{$pfb_python}
+			<td>{$domain_cell}<small>&emsp;[ {$pfbalertdnsbl[20]} ]</small> {$pfb_https}{$pfb_python}
 				<br /><small>{$pfbalertdnsbl[19]}</small></td>
 			<td title=\"{$f_g_title}\">{$feed_group_cell}</td>
 			<td>{$transport_display}</td>
@@ -2954,7 +2954,7 @@ function convert_dnsbl_log($mode, $fields) {
 				<br /><small>{$pfbalertdnsbl[19]}</small></td>
 			<td>{$pfbalertdnsbl[2]}</td>
 			<td style=\"white-space: nowrap;\">{$unlock_dom}&nbsp;{$alert_dom}&nbsp;{$supp_dom}{$ex_dom}</td>
-			<td>{$pfbalertdnsbl[8]}</td>
+			<td>{$domain_cell}</td>
 			<td title=\"{$f_g_title}\">{$feed_group_cell}</td>
 			<td></td>
 			<td>{$transport_display}</td>
