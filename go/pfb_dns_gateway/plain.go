@@ -298,7 +298,7 @@ func (g *gateway) startUDPQuery(conn *net.UDPConn, from, src, dst netip.AddrPort
 		defer g.queries.Done()
 		// The first FORWARD carries the client's own bytes (Unbound saw its UDP size) and its reply goes to the decider as
 		// it is. Every later one is a query the decider built (the SafeSearch chase, whose answers it must read whole):
-		// a truncated reply to it is asked again over TCP, as a client of a transport without a connection of its own is.
+		// a truncated reply to it is asked again over TCP, as any other client's is.
 		first := true
 		fwd := func(ctx context.Context, w []byte) []byte {
 			if first {
@@ -430,7 +430,7 @@ func (g *gateway) handshakeTLS(tc *tls.Conn) bool {
 
 // serveConn answers one client connection: up to connPipeline queries at once, each reply written when it is ready
 // (RFC 7766 6.2.1.1). Unbound is asked over UDP, as a DoH or DoQ client's query is; a truncated reply is asked again
-// over the connection's own Unbound TCP connections. At the limit the connection is not read until a query is
+// over TCP. At the limit the connection is not read until a query is
 // answered. A client that closes its sending side between frames still gets its answers before the connection is
 // closed, and so does one whose next read hits the idle timeout while a query is still running. Any other read
 // error, a timeout with nothing running, or a reply that cannot be written, abandons what is in flight. A client the
@@ -469,18 +469,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 	if !plain {
 		transport = clientDoT
 	}
-	header, err := proxyHeader(src, dst, true)
-	if err != nil {
-		return
-	}
-	udpHeader, err := proxyHeader(src, dst, false)
-	if err != nil {
-		return
-	}
-	pool := g.up.newPool(header)
-	fwd := func(ctx context.Context, wire []byte) []byte {
-		return g.up.exchangeUDPThenPool(ctx, udpHeader, pool, wire)
-	}
+	fwd := func(ctx context.Context, wire []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, wire) }
 	ctx, cancel := context.WithCancel(g.ctx)
 	var (
 		handlers sync.WaitGroup
@@ -491,7 +480,6 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 	defer func() { // the handlers end before the stream closes: a Close during a Write sends no close_notify
 		cancel()
 		handlers.Wait()
-		pool.close()
 	}()
 	context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Unix(1, 0)) }) // ends the read below: the client left, a write failed, or stop()
 	write := func(reply []byte) {

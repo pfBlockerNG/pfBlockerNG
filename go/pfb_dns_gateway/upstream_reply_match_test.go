@@ -182,13 +182,4 @@ func TestABareTruncatedReplyIsAskedAgainOverTCP(t *testing.T) {
 			t.Fatalf("%d TCP connections, want 1", conns)
 		}
 	})
-	t.Run("pool", func(t *testing.T) {
-		f, u := newRetrying(t)
-		p := u.newPool(headerFor(t, "ipv4 tcp"))
-		t.Cleanup(p.close)
-		requireKept(t, u.exchangeUDPThenPool(context.Background(), headerFor(t, "ipv4 udp"), p, query), markedReply(query, true))
-		if conns, _ := f.counts(); conns != 1 {
-			t.Fatalf("%d TCP connections, want 1", conns)
-		}
-	})
 }
