@@ -159,8 +159,8 @@ func Program(log io.Writer) io.Writer {
 }
 
 // SecretForms are the forms a text may hold secret in: raw, as it travels in a URL (url.PathEscape, url.QueryEscape and PHP's
-// rawurlencode()) and as a failed request prints it in a URL's path, or in the Basic authorization it makes with user. One
-// under six bytes is in its authorization alone.
+// rawurlencode()) and as a failed request prints it in a URL's path or as a URL's user, or in the Basic authorization it makes
+// with user. One under six bytes is in its authorization alone.
 func SecretForms(user, secret string) []string {
 	if secret == "" {
 		return nil
@@ -168,7 +168,7 @@ func SecretForms(user, secret string) []string {
 	var forms []string
 	if len(secret) >= 6 {
 		forms = []string{secret, strings.ReplaceAll(url.QueryEscape(secret), "+", "%20"), url.QueryEscape(secret), url.PathEscape(secret),
-			(&url.URL{Path: secret}).EscapedPath()}
+			(&url.URL{Path: secret}).EscapedPath(), url.User(secret).String()}
 	}
 	// A password alone is still sent, as Basic ":<password>".
 	if auth := base64.StdEncoding.EncodeToString([]byte(user + ":" + secret)); len(auth) >= 8 {
