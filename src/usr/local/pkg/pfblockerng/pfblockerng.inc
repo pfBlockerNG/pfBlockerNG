@@ -3642,7 +3642,7 @@ function pfb_dnsbl_cidr(string $line): string|false|null {
 // Non-lite DNSBL host-munging pipeline, extracted pure out of the download/parse loop's
 // `if (!$lite)` branch. Order is load-bearing: scheme-less '<IP>/<digits>' (a CIDR, never a
 // host) handled first -> userinfo cut -> empty-scheme IP anchor ('://<ip>[:port][^]') -> authority
-// cut (strict mode keeps a numeric host's authority alone) -> scheme strip -> '/'/'#'/'?' truncation ->
+// cut (strict mode keeps an IP host's authority alone) -> scheme strip -> '/'/'#'/'?' truncation ->
 // ';' handling -> trailing-port strip -> IPv6-unbracket LAST. A valid CIDR is returned
 // whole (padded octets unpadded, mask canonicalised) for the IP sanitizers; a bad mask or
 // a non-canonical numeric network is a reject. Strict mode (issue #4272) also rejects a domain
@@ -3663,9 +3663,9 @@ function pfb_dnsbl_extract_host(string $line, bool $strict, string $header, stri
 
 	// RFC 3986 authority of a scheme-bearing line (a '://' found by pfb_dnsbl_scheme_pos()): the
 	// host follows the LAST '@' before the first '^' (unencoded '^' is illegal in userinfo, so an
-	// '@' in a '^$options' tail is option text); userinfo is dropped. A numeric host is the
-	// address a client dials whatever the path, so strict mode keeps its authority alone instead
-	// of rejecting the path. A bare 'name@x' row is unchanged.
+	// '@' in a '^$options' tail is option text); userinfo is dropped. An address host
+	// (numeric IPv4 or, after a scheme, bracketed IPv6) is what a client dials whatever the path, so
+	// strict mode keeps its authority alone instead of rejecting the path. A bare 'name@x' row is unchanged.
 	$pos = pfb_dnsbl_scheme_pos($line);
 	$userinfo = FALSE;
 	if ($pos !== FALSE) {
@@ -3689,7 +3689,9 @@ function pfb_dnsbl_extract_host(string $line, bool $strict, string $header, stri
 				return $ip;
 			}
 		}
-		if ($strict && pfb_ipv4_numeric_host(pfb_strip_trailing_port(substr($rest, 0, $alen))) !== NULL) {
+		$authority = pfb_strip_trailing_port(substr($rest, 0, $alen));
+		if ($strict && (pfb_ipv4_numeric_host($authority) !== NULL ||
+		    ($pos > 0 && pfb_dnsbl_unbracket_ip6($authority) !== $authority))) {
 			$rest = substr($rest, 0, $alen);
 		}
 		$line = substr($line, 0, $pos + 3) . $rest;
