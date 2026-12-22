@@ -2195,8 +2195,15 @@ if ($_POST) {
 			$input_errors[] = 'DNSBL Web Server page is invalid!';
 		}
 
-		foreach (pfb_adv_alias_field_errors($_POST) as $pfb_alias_error) {
-			$input_errors[] = $pfb_alias_error;
+		// With List Action 'Disabled' the page hides these fields and no rule uses them: a name that is no usable alias does not
+		// refuse the save there, and the stored name stays.
+		foreach (array('aliasports_in', 'aliasports_out', 'aliasaddr_in', 'aliasaddr_out') as $pfb_alias_field) {
+			$pfb_alias_errors = pfb_adv_alias_field_errors(array($pfb_alias_field => $_POST[$pfb_alias_field] ?? ''));
+			if ($pfb_alias_errors !== array() && $_POST['action'] === 'Disabled') {
+				$_POST[$pfb_alias_field] = $pconfig[$pfb_alias_field];
+				continue;
+			}
+			$input_errors = array_merge($input_errors, $pfb_alias_errors);
 		}
 
 		if (isset($_POST['pfb_py_cache_max']) && $_POST['pfb_py_cache_max'] !== '' &&
