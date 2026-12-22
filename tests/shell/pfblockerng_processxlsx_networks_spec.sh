@@ -116,6 +116,29 @@ RUNNER
 		The output should equal '10.0.0.0/8 192.0.2.0/25 192.0.2.128/25 198.51.100.7-198.51.100.9 203.0.113.5 '
 	End
 
+	It 'takes them also when the escape has leading zeros'
+		When call list_of_cell '192.0.2.0/25&#x0A;192.0.2.128/25&#010;10.0.0.0/8&#x000D;&#x0a;198.51.100.7-198.51.100.9&#0009;203.0.113.5'
+		The status should be success
+		The output should equal '10.0.0.0/8 192.0.2.0/25 192.0.2.128/25 198.51.100.7-198.51.100.9 203.0.113.5 '
+	End
+
+	Describe 'a cell with a long text before its entries'
+		letters() { head -c "$1" /dev/zero | tr '\0' a; }
+		Parameters
+			4097 ' '
+			4097 ','
+			5000 ';'
+			5000 '&#10;'
+			9000 ' '
+		End
+
+		It "takes the network and the range after $1 letters and '$2'"
+			When call list_of_cell "$(letters "$1")${2}192.0.2.0/24${2}198.51.100.7-198.51.100.9"
+			The status should be success
+			The output should equal '192.0.2.0/24 198.51.100.7-198.51.100.9 '
+		End
+	End
+
 	It 'takes no network after an escaped character that a cut at 4096 bytes runs through'
 		letters() { head -c "$1" /dev/zero | tr '\0' a; }
 		plant_cells "$(letters 4094)&amp;192.0.2.1/1" "$(letters 4093)&amp;192.0.2.1/1" "$(letters 4092)&amp;192.0.2.1/1" '198.51.100.20'
