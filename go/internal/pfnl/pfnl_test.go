@@ -306,7 +306,11 @@ func TestInTable(t *testing.T) {
 				addr.num(1) != family || addr.num(2) != uint64(want.BitLen()) {
 				return nil, syscall.EINVAL
 			}
-			return [][]byte{u32(4, 1), nest(6, c.answer...)}, c.e // the number of matches comes first
+			var count uint32
+			if c.held {
+				count = 1
+			}
+			return [][]byte{u32(4, count), nest(6, c.answer...)}, c.e // the number of matches comes first
 		}}
 		entry, held, err := dial(t, k).InTable("bogons", netip.MustParseAddr(c.addr))
 		if entry.String() != c.want || held != c.held || (c.e == 0) != (err == nil) || c.e != 0 && !errors.Is(err, c.e) {

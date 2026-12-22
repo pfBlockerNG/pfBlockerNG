@@ -99,7 +99,7 @@ $saved = file_exists('%(save)s') ? json_decode(file_get_contents('%(save)s'), TR
 if (is_array($saved) && count($saved) === 2 && is_array($saved[0]) && is_array($saved[1])) {
     config_set_path('nat', $saved[0]);
     config_set_path('filter', $saved[1]);
-    write_config('pfBlockerNG smoke: #5138 rules removed');
+    if (write_config('pfBlockerNG smoke: #5138 rules removed') === -1) { exit(1); }
     unlink('%(save)s');
     echo 'RESTORED';
 }
@@ -115,7 +115,7 @@ class Box:
 
 @pytest.fixture(scope="module")
 def box(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Box]:
-    """The branch's package, the rules above loaded, and civm's two more LAN addresses; all removed after."""
+    """The branch's package, the rules above, and civm's two more LAN addresses; all but the package undone after."""
     h.deploy(smoke_vm)
     server = _MockFeedServer(FIXTURES_DIR)  # the mock_feeds fixture lives for one test only
     server.register("smoke5138.txt", "smoke5138\n")
@@ -141,14 +141,14 @@ def box(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Box]:
         assert facts.keys() == {"GATEWAY", "LAN", "WAN"} and facts["GATEWAY"].strip(), (
             f"setup failed:\n{ran.stdout}\n{ran.stderr}"
         )
-        _client(
-            client_vm, f"for a in {ONE_TO_ONE[0]} {ROUTED}; do ip addr add $a/24 dev $dev 2>/dev/null || true; done"
+        added = _client(
+            client_vm, f"for a in {ONE_TO_ONE[0]} {ROUTED}; do ip addr replace $a/24 dev $dev || exit 1; done"
         )
+        assert added.returncode == 0, f"civm did not take its addresses:\n{added.stderr}"
         h.apply_filter_sync(smoke_vm)
         wan, wan_ip = facts["WAN"].split()
         yield Box(smoke_vm, facts["LAN"], wan, wan_ip, facts["GATEWAY"].split()[1], server.port)
     finally:
-        server.stop()
         try:
             restored = h.php_eval(smoke_vm, RESTORE_PHP % values, timeout=120.0)
             h.apply_filter_sync(smoke_vm)
@@ -159,6 +159,7 @@ def box(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Box]:
                 f"for a in {ONE_TO_ONE[0]} {ROUTED}; do ip addr del $a/24 dev $dev; done; "
                 f"ip route flush root {VICTIM.rsplit('.', 1)[0]}.0/24 via {PFSENSE_LAN_IP}; true",
             )
+            server.stop()
 
 
 def _client(client: SmokeVM, script: str, *, timeout: float = 30.0) -> subprocess.CompletedProcess[str]:
@@ -186,7 +187,7 @@ def test_the_reader_reads_every_loaded_rule(box: Box, go_toolchain: GoToolchain,
     assert built.returncode == 0, f"building the tests failed:\n{built.stderr}"
     _upload(box.vm, binary, dest, "root")
     try:
-        ran = box.vm.ssh(f"PFB_LIVE_PF=1 {dest} -test.run '^TestTheLoaded' -test.v", timeout=120.0)
+        ran = box.vm.ssh(f"PFB_LIVE_PF=1 {dest} -test.run '^TestTheLoaded' -test.v -test.timeout 100s", timeout=120.0)
     finally:
         box.vm.ssh(f"rm -f {dest}")
     print(ran.stdout, flush=True)
@@ -222,20 +223,26 @@ def _open(client: SmokeVM, src: str, sport: int, dst: str, dport: int) -> int:
     """civm fetches a file from ``dst`` through pfSense; curl's exit code."""
     ran = _client(
         client,
-        f'ip route replace {dst}/32 via {PFSENSE_LAN_IP} dev "$dev"; '
+        f'ip route replace {dst}/32 via {PFSENSE_LAN_IP} dev "$dev" && '
         f"curl -s -o /dev/null --connect-timeout 3 --max-time 5 --interface {src} --local-port {sport} "
         f"http://{dst}:{dport}/smoke5138.txt; echo rc=$?",
     )
     return int(ran.stdout.rsplit("rc=", 1)[1])
 
 
-def _states(vm: SmokeVM, port: int) -> list[tuple[str, int]]:
-    """pf's states of a connection with ``port``: the first line of each, with the number of the rule that made it."""
-    text = vm.ssh("pfctl -vss").stdout
+def _pfctl(vm: SmokeVM, args: str) -> str:
+    ran = vm.ssh(f"pfctl {args}")
+    assert ran.returncode == 0, f"pfctl {args} failed:\n{ran.stderr}"
+    return ran.stdout
+
+
+def _states(vm: SmokeVM, addr: str, port: int) -> list[tuple[str, int]]:
+    """pf's states with the endpoint ``addr``:``port``: the first line of each, and the number of the rule behind it."""
+    text = _pfctl(vm, "-vss")
     found = []
     for state in re.split(r"\n(?=\S)", text):
         head = state.split("\n", 1)[0]
-        if re.search(rf":{port}\b", head) and (rule := re.search(r", rule (\d+)", state)):
+        if f"{addr}:{port}" in re.split(r"[ ()]", head) and (rule := re.search(r", rule (\d+)", state)):
             found.append((head, int(rule.group(1))))
     print("\n".join(f"{head} rule {nr}" for head, nr in found), flush=True)
     return found
@@ -244,7 +251,7 @@ def _states(vm: SmokeVM, port: int) -> list[tuple[str, int]]:
 def _rule(vm: SmokeVM, rule: str) -> tuple[str, int]:
     """The rule of the simulator's ID, such as nat/8, as pfctl prints it, and the packets that pf counted on it."""
     kind, nr = rule.split("/")
-    lines = vm.ssh("pfctl -vvsr" if kind == "filter" else "pfctl -vvsn").stdout.splitlines()
+    lines = _pfctl(vm, "-vvsr" if kind == "filter" else "-vvsn").splitlines()
     start = re.compile(rf"@{nr} " + ("" if kind == "filter" else rf"(no )?{kind}\b"))
     for line, counters in zip(lines, lines[1:]):
         if start.match(line) and (m := re.search(r"Packets: (\d+)", counters)):
@@ -291,7 +298,7 @@ def test_pf_passes_and_translates_what_the_simulator_says(box: Box, client_vm: S
     opened = _open(client_vm, src, sport, dst, dport)
     # nothing on the WAN has the route back to the address of the 1:1 NAT, so only its first packets are compared
     assert opened == 0 or case == "one-to-one", f"civm did not reach {dst}:{dport}: curl says {opened}"
-    _agree(result, _states(box.vm, sport), translated or box.wan_ip, f"{VICTIM}:{box.port}")
+    _agree(result, _states(box.vm, src, sport), translated or box.wan_ip, f"{VICTIM}:{box.port}")
     kinds = {"one-to-one": ["binat"], "reflection": ["rdr", "nat"]}.get(case, ["nat"])
     assert [rule.split("/")[0] for rule in translations] == kinds, f"the simulator translates by {translations}"
     for rule, packets in before.items():
@@ -310,29 +317,33 @@ def test_a_port_forward_from_the_wan(box: Box, client_vm: SmokeVM) -> None:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     _client(client_vm, f'ip route replace {VICTIM}/32 via {PFSENSE_LAN_IP} dev "$dev"')
-    _monitor(box.vm.qmp_sock, f"hostfwd_add net0 tcp:127.0.0.1:{port}-{box.wan_ip}:{INBOUND}")
     try:
+        failed = _monitor(box.vm.qmp_sock, f"hostfwd_add net0 tcp:127.0.0.1:{port}-{box.wan_ip}:{INBOUND}")
+        assert not failed, f"QEMU did not add the forward: {failed}"
         with socket.create_connection(("127.0.0.1", port), timeout=10) as conn:
-            conn.settimeout(10)
-            assert conn.recv(4) == b"SSH-", "civm's SSH server did not answer"
+            with conn.makefile("rb") as banner:
+                assert banner.read(4) == b"SSH-", "civm's SSH server did not answer"
     finally:
         _monitor(box.vm.qmp_sock, f"hostfwd_remove net0 tcp:127.0.0.1:{port}")
-    arrived = [m for head, _ in _states(box.vm, INBOUND) if (m := re.search(r"<- (\S+):(\d+)", head))]
+    arrived = [m for head, _ in _states(box.vm, box.wan_ip, INBOUND) if (m := re.search(r"<- (\S+):(\d+)", head))]
     assert len(arrived) == 1, "pf has no state of the connection"
     src, sport = arrived[0].group(1), int(arrived[0].group(2))
     result = _simulate(box.vm, _packet(box.wan, src, sport, box.wan_ip, INBOUND))
     print(json.dumps(result, indent=1), flush=True)
-    _agree(result, _states(box.vm, sport), src, f"{CLIENT_LAN_IP}:22")
+    _agree(result, _states(box.vm, src, sport), src, f"{CLIENT_LAN_IP}:22")
+    ingress = {s["Rule"].split("/")[0] for s in result["Steps"] if s["Point"] == INGRESS and s["Rule"]}
+    assert ingress == {"rdr"}, f"the port forward alone passes it in, not {ingress}"
 
 
-def _monitor(sock: str, command: str) -> None:
-    """Run a command of QEMU's monitor, which answers with text only when it fails."""
+def _monitor(sock: str, command: str) -> str:
+    """Run a command of QEMU's monitor; the text it answers with."""
     with _connect(sock) as conn, conn.makefile("r", encoding="utf-8") as stream:
         _recv_json(stream)  # the greeting
         _execute(conn, stream, "qmp_capabilities")
         reply = _execute(conn, stream, "human-monitor-command", {"command-line": command})
     print(f"{command}: {reply}", flush=True)
     assert "error" not in reply, reply
+    return reply["return"]
 
 
 def test_the_simulator_translates_by_the_npt_rule(box: Box) -> None:
@@ -340,7 +351,9 @@ def test_the_simulator_translates_by_the_npt_rule(box: Box) -> None:
     result = _simulate(box.vm, _packet(box.wan, "2001:db8:ffff::1", 40200, "2001:db8:5138::5", 443))
     steps = [s for s in result["Steps"] if s["Rule"].startswith("binat/")]
     assert [s["After"]["Dst"]["Addr"] for s in steps] == ["fd00:5138::5"], f"not translated: {result}"
-    assert "2001:db8:5138::/64" in _rule(box.vm, steps[0]["Rule"])[0], f"{steps[0]['Rule']} is not the NPt rule"
+    rule = _rule(box.vm, steps[0]["Rule"])[0]
+    print(rule, flush=True)
+    assert "-> 2001:db8:5138::/64" in rule, f"{steps[0]['Rule']} is not the NPt rule for connections in: {rule}"
 
 
 def test_pf_blocks_what_the_simulator_says(box: Box, client_vm: SmokeVM) -> None:
@@ -350,6 +363,6 @@ def test_pf_blocks_what_the_simulator_says(box: Box, client_vm: SmokeVM) -> None
     assert result["Verdict"] == BLOCKED, f"the simulator does not block it: {result}"
     rule = result["Steps"][-1]["Rule"]
     before = _rule(box.vm, rule)[1]
-    assert _open(client_vm, CLIENT_LAN_IP, sport, VICTIM, BLOCKED_PORT) != 0
+    assert _open(client_vm, CLIENT_LAN_IP, sport, VICTIM, BLOCKED_PORT) == 28, "not a timeout"
     assert _rule(box.vm, rule)[1] > before, f"pf did not count the connection on {rule}"
-    assert not _states(box.vm, sport), "pf made a state for a connection it should block"
+    assert not _states(box.vm, CLIENT_LAN_IP, sport), "pf made a state for a connection it should block"

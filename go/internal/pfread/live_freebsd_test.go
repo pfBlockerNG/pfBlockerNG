@@ -16,7 +16,7 @@ import (
 )
 
 // Scenario (#5138): on a pfSense box, as root, the reader reads the same rules of each kind as pfctl lists in the main ruleset, and
-// none of them has a field that the reader does not know. The smoke test that sets up port forwards, reflection, 1:1 NAT, NPt,
+// none of them has a field of its own that the reader does not know. The smoke test that sets up port forwards, reflection, 1:1 NAT, NPt,
 // policy routing and floating rules runs it there, with PFB_LIVE_PF set; elsewhere it skips.
 func TestTheLoadedRules(t *testing.T) {
 	if os.Getenv("PFB_LIVE_PF") == "" {
@@ -98,10 +98,17 @@ func TestTheLoadedTables(t *testing.T) {
 	}
 	defer c.Close()
 	const own = "smoke5138_table"
+	if exec.Command("pfctl", "-t", own, "-T", "show").Run() == nil {
+		t.Fatalf("pf already has a table %s", own)
+	}
+	defer func() {
+		if out, err := exec.Command("pfctl", "-t", own, "-T", "kill").CombinedOutput(); err != nil {
+			t.Errorf("pfctl cannot remove the table: %v: %s", err, out)
+		}
+	}()
 	if out, err := exec.Command("pfctl", "-t", own, "-T", "add", "192.0.2.0/24", "!192.0.2.7", "2001:db8::/32").CombinedOutput(); err != nil {
 		t.Fatalf("pfctl cannot fill a table: %v: %s", err, out)
 	}
-	defer func() { _ = exec.Command("pfctl", "-t", own, "-T", "kill").Run() }()
 	out, err := exec.Command("pfctl", "-sTables").Output()
 	if err != nil {
 		t.Fatal(err)
