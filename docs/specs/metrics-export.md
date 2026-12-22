@@ -230,7 +230,8 @@ and sets `pfblockerng_metrics_source_up{source="…"} 0`. A source fails when:
 - a SQLite file cannot be opened or queried (an open waits for a locked database for
   `$pfb['sqlite_timeout']`, capped at 5 seconds, before it counts as a failure);
 - a status or state file fails to parse, including `pfb_sync_status.json` that is
-  unreadable, is not JSON, or is not an object, or whose read lock times out;
+  unreadable, is not JSON, or is not an object. A lock on that file is not a failure:
+  the file is only replaced whole by rename, so the read takes no lock;
 - the source's collection code throws;
 - a DNS detail table (`dns_metric_blocks`, `dns_metric_queries`) holds more than
   20000 rows: that source (`dnsbl_db`, `resolver_db`) reports `source_up 0` and the
@@ -297,8 +298,9 @@ Each behavior is proven red-before-green per `.agents/policy/testing.md`:
   publishes nothing and is removed; the lock is free while the
   cron entry is installed or removed.
 - PHPUnit: source health: a throwing source is down while the others still publish; a
-  non-zero `pfctl` exit is down even with output; a damaged, empty, absent, or locked
-  `pfb_sync_status.json` and a corrupt resolver database each read as specified;
+  non-zero `pfctl` exit is down even with output; a damaged, empty, or absent
+  `pfb_sync_status.json` and a corrupt resolver database each read as specified, and a
+  lock on `pfb_sync_status.json` still reports its open entries;
   DNSBL off skips both databases; a busy database is waited for; two DNSBL rows for one
   group give one sample; a publish removes stale temp files and keeps fresh ones.
 - PHPUnit: update-pass timing records Update passes and nothing for a settings-save

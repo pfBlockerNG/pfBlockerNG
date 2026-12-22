@@ -13160,12 +13160,11 @@ function pfb_metrics_collect(): array {
 		return $success;
 	});
 
-	// One snapshot gives both health and rows. A lock timeout or a damaged file is a failed read, not an empty ledger.
+	// One snapshot gives both health and rows. A damaged file is a failed read, not an empty ledger.
 	$sync_rows = $guard('sync_status', function () use (&$up, $pfb): array {
-		$unavailable = FALSE;
 		$corrupt = FALSE;
-		$data = pfb_sync_status_read_all($pfb['dbdir'], 5.0, $unavailable, $corrupt);
-		$up['sync_status'] = !$unavailable && !$corrupt;
+		$data = pfb_sync_status_read_all($pfb['dbdir'], $corrupt);
+		$up['sync_status'] = !$corrupt;
 		return $up['sync_status'] ? pfb_sync_status_flatten($data) : array();
 	});
 

@@ -7969,58 +7969,27 @@ function pfblockerng_tick(
 /**
  * pfb_sync_status_read_all — read the full ledger as a nested array.
  *
- * Absent file, unreadable file, corrupt/non-object JSON, or a lock-acquire
- * timeout all read as an empty ledger (fail-open for display), never throws.
- * Only the timeout also sets $unavailable -- see below, and never conflate the
- * two: [] alone cannot tell a caller which happened.
+ * The file is only replaced whole by rename(), so this read takes no lock.
+ * An absent file, an empty file, an unreadable file, or damaged JSON reads as
+ * an empty ledger and never throws. $corrupt is TRUE only when the path exists
+ * but is not a readable object ledger: a non-file, an unreadable file, or JSON
+ * that is not an object. An absent or empty file is an empty ledger.
  *
- * issue #1780: a bounded lock acquire can also EXPIRE -- that is NOT the
- * same as "empty" ([] already means "empty ledger" to every existing caller),
- * so it is signalled out-of-band via $unavailable, never via the return value
- * (the public return type/contract is unchanged, so every www/ consumer keeps
- * compiling and rendering exactly as before). $unavailable is set TRUE ONLY
- * when the lock acquire itself timed out; every other path (success, absent
- * file, corrupt JSON, unreadable file) sets it FALSE. A caller that performs a
- * read-modify-write on this data (open/close, below) MUST treat
- * $unavailable===TRUE as "I do not know" -- abort, never write back an
- * apparently-empty (in truth just-unreadable) ledger over intact data.
- *
- * @param string    $ledger_dir   Directory that contains pfb_sync_status.json.
- * @param float     $timeout_s    Bounded SH-acquire budget in seconds (issue #1780).
- * @param bool|null $unavailable  Out param: TRUE iff the lock acquire expired.
- * @param bool|null $corrupt      Out param: TRUE iff the file exists but is unreadable, not JSON, or not an object.
- *                                The return value is unchanged (fail-open); a caller that must tell damage from an
- *                                empty ledger (the metrics export) reads this instead.
+ * @param string    $ledger_dir Directory that contains pfb_sync_status.json.
+ * @param bool|null $corrupt    Out param: TRUE iff the file exists but is unreadable, not JSON, or not an object.
+ *                              The return value is unchanged (fail-open); a caller that must tell damage from an
+ *                              empty ledger (the metrics export) reads this instead.
  * @return array<string,array<string,array<string,array{message:string,first_seen:int,last_seen:int}>>>
  */
-function pfb_sync_status_read_all(string $ledger_dir, float $timeout_s = 5.0, ?bool &$unavailable = NULL, ?bool &$corrupt = NULL): array
+function pfb_sync_status_read_all(string $ledger_dir, ?bool &$corrupt = NULL): array
 {
-	$unavailable = FALSE;
 	$corrupt = FALSE;
 	$path = $ledger_dir . '/pfb_sync_status.json';
 	if (!is_file($path)) {
 		$corrupt = file_exists($path);	// a directory at the path is damage; a missing file is just an empty ledger
 		return [];
 	}
-	$fp = @fopen($path, 'r');
-	if ($fp === FALSE) {
-		$corrupt = TRUE;
-		return [];
-	}
-	if (!pfb_flock_bounded($fp, LOCK_SH, $timeout_s)) {
-		fclose($fp);
-		$message = "\nADR-61: sync-status ledger read lock timed out [ {$path} ]";
-		if (function_exists('pfb_logger')) {
-			pfb_logger($message, 2);
-		} else {
-			logger(LOG_ERR, $message);
-		}
-		$unavailable = TRUE;
-		return [];
-	}
-	$raw = stream_get_contents($fp);
-	flock($fp, LOCK_UN);
-	fclose($fp);
+	$raw = @file_get_contents($path);
 	if ($raw === FALSE) {
 		$corrupt = TRUE;
 		return [];
@@ -8036,10 +8005,9 @@ function pfb_sync_status_read_all(string $ledger_dir, float $timeout_s = 5.0, ?b
 /**
  * pfb_sync_status_write_all — atomically persist the full ledger.
  *
- * Silent no-op on an unwritable directory (@-suppressed): the ledger is a
- * display-only signal, never worth crashing the caller's pipeline over.
- * Stages a .tmp file then renames it into place (atomic on a same-filesystem
- * POSIX rename), matching pfb_due_ledger_write_entry()'s idiom.
+ * Silent no-op when the folder is missing or not writable. Stages a unique
+ * file in that folder (mode 0600) and renames it over the ledger. A stage
+ * created in another folder, a short write, or a failed rename is removed.
  *
  * @param array  $data       Full ledger structure (see pfb_sync_status_read_all()).
  * @param string $ledger_dir Directory that contains pfb_sync_status.json.
@@ -8048,18 +8016,22 @@ function pfb_sync_status_read_all(string $ledger_dir, float $timeout_s = 5.0, ?b
 function pfb_sync_status_write_all(array $data, string $ledger_dir): void
 {
 	$path = $ledger_dir . '/pfb_sync_status.json';
-	$tmp  = $path . '.tmp';
 	$json = json_encode($data, JSON_PRETTY_PRINT);
 	if ($json === FALSE) {
-		// e.g. invalid UTF-8 in a message (raw exec() stderr) -- file_put_contents(FALSE)
-		// casts to "" and succeeds, which would silently rename an EMPTY ledger over the
-		// real one; bail before touching the tmp file at all.
+		// Invalid UTF-8 makes json_encode() return FALSE. Writing that would replace the ledger with an empty file.
 		return;
 	}
-	if (@file_put_contents($tmp, $json, LOCK_EX) === FALSE) {
-		return;	// unwritable dir -- fail safe, never throws to the caller
+	// tempnam() falls back to another folder and warns when this folder is missing or not writable.
+	$tmp = @tempnam($ledger_dir, '.pfb_sync_status.');
+	if ($tmp === FALSE || realpath(dirname($tmp)) !== realpath($ledger_dir)) {
+		if (is_string($tmp)) {
+			@unlink($tmp);
+		}
+		return;
 	}
-	@rename($tmp, $path);
+	if (@file_put_contents($tmp, $json) !== strlen($json) || !@rename($tmp, $path)) {
+		@unlink($tmp);
+	}
 }
 
 /**
@@ -8109,19 +8081,13 @@ function pfb_sync_status_locked(string $ledger_dir, callable $fn, float $timeout
  * Idempotent by key: opening an already-open key updates message/last_seen in
  * place and preserves the original first_seen — it never duplicates the entry.
  *
- * issue #1780: if the read-modify-write's own read of the ledger
- * (pfb_sync_status_read_all(), a SEPARATE lock from this function's outer EX
- * span below) expires, this call ABORTS -- it never persists an
- * apparently-empty (in truth just-unreadable) ledger over intact data, and
- * never adds the new key it was asked to open either.
- *
  * @param string        $facility   'ip' | 'dnsbl'.
  * @param string        $item       The alias/group/feed name the entry is about.
  * @param string        $stage      'download' | 'script' | 'parse' | 'apply' | 'dedup'.
  * @param string        $message    Human-readable failure description.
  * @param string        $ledger_dir Directory that contains pfb_sync_status.json.
  * @param callable|null $clock_fn   Returns the current epoch timestamp; defaults to time().
- * @param float         $timeout_s  Bounded lock-acquire budget in seconds (issue #1780; injectable for tests).
+ * @param float         $timeout_s  Bounded acquire budget for the sidecar lock.
  * @return void
  */
 function pfb_sync_status_open(
@@ -8134,14 +8100,8 @@ function pfb_sync_status_open(
 	float     $timeout_s = 5.0
 ): void {
 	$now = ($clock_fn !== NULL) ? $clock_fn() : time();
-	pfb_sync_status_locked($ledger_dir, function () use ($facility, $item, $stage, $message, $now, $ledger_dir, $timeout_s) {
-		$unavailable = FALSE;
-		$data = pfb_sync_status_read_all($ledger_dir, $timeout_s, $unavailable);
-		if ($unavailable) {
-			// The read already logged the expiry loudly -- abort the read-modify-write
-			// rather than risk persisting an empty-looking ledger over intact data.
-			return;
-		}
+	pfb_sync_status_locked($ledger_dir, function () use ($facility, $item, $stage, $message, $now, $ledger_dir) {
+		$data = pfb_sync_status_read_all($ledger_dir);
 		$existing   = $data[$facility][$item][$stage] ?? NULL;
 		$first_seen = (is_array($existing) && isset($existing['first_seen'])) ? $existing['first_seen'] : $now;
 
@@ -8159,24 +8119,17 @@ function pfb_sync_status_open(
  *
  * Closing an absent key is a safe no-op — no write, no exception.
  *
- * issue #1780: if the read-modify-write's own read of the ledger
- * expires, this call ABORTS -- same rationale as pfb_sync_status_open() above.
- *
  * @param string $facility   'ip' | 'dnsbl'.
  * @param string $item       The alias/group/feed name the entry is about.
  * @param string $stage      'download' | 'script' | 'parse' | 'apply' | 'dedup'.
  * @param string $ledger_dir Directory that contains pfb_sync_status.json.
- * @param float  $timeout_s  Bounded lock-acquire budget in seconds (issue #1780; injectable for tests).
+ * @param float  $timeout_s  Bounded acquire budget for the sidecar lock.
  * @return void
  */
 function pfb_sync_status_close(string $facility, string $item, string $stage, string $ledger_dir, float $timeout_s = 5.0): void
 {
-	pfb_sync_status_locked($ledger_dir, function () use ($facility, $item, $stage, $ledger_dir, $timeout_s) {
-		$unavailable = FALSE;
-		$data = pfb_sync_status_read_all($ledger_dir, $timeout_s, $unavailable);
-		if ($unavailable) {
-			return;
-		}
+	pfb_sync_status_locked($ledger_dir, function () use ($facility, $item, $stage, $ledger_dir) {
+		$data = pfb_sync_status_read_all($ledger_dir);
 		if (!isset($data[$facility][$item][$stage])) {
 			return;	// absent key -- safe no-op
 		}

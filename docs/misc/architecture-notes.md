@@ -2549,9 +2549,10 @@ The PHP-owned ledger is `{$pfb['dbdir']}/pfb_sync_status.json`, a nested
 `{facility: {item: {stage: {message, first_seen, last_seen}}}}` object (`facility` ∈
 `ip`/`dnsbl`; `stage` ∈ `download`/`apply`/`dedup`/`parse`). Pure, clock-injectable, atomic
 (temp-write → `rename`, no `fsync` — same as `pfb_due_ledger_*`) read/write/open/close/
-list-open helpers live in `pfblockerng_extra.inc` (`pfb_sync_status_*`), mirroring
-`pfb_due_ledger_*`'s exact persistence idiom (ADR-43) — same sidecar-file convention, same
-fail-safe-on-corrupt/absent-file contract, same "no config.xml involvement" shape.
+list-open helpers live in `pfblockerng_extra.inc` (`pfb_sync_status_*`). The file is
+replaced whole by `rename`, so a read takes no lock on it and has no lock timeout.
+The read-modify-write still uses the sidecar `pfb_sync_status.json.lock`, with the
+same fail-safe-on-corrupt/absent-file contract and no config.xml involvement.
 
 `pfb_unbound.py` runs chrooted inside Unbound's Python loader, a separate process from PHP —
 it cannot safely co-write the PHP file (write contention, and PHP is not chrooted so the paths
