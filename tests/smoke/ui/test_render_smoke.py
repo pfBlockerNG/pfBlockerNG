@@ -682,8 +682,8 @@ def test_dedup_and_reputation_help_state_the_direction_rule(webui: WebUI) -> Non
 def test_feed_editor_help_says_a_key_in_the_source_shows_in_the_logs(webui: WebUI) -> None:
     """The feed editor's help says the logs show a source as written and hide only the sets' values (#5492)."""
     text = (
-        "The logs hide the values of the sets, and show a source as it is written: "
-        "a key typed into the source itself shows there."
+        "The main log and the Update's log hide the values of the sets (one under six bytes only in the URL "
+        "the set fills in), and show a source as it is written: a key typed into the source itself shows there."
     )
     for kind in ("ipv4", "ipv6", "dnsbl"):
         path = f"/pfblockerng/pfblockerng_category_edit.php?type={kind}"

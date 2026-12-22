@@ -83,6 +83,7 @@ func filledIn(found map[string]string, filled, template string) {
 	}
 	whole := fromHost(template)
 	path, _, _ := strings.Cut(whole, "?")
+	path, _, _ = strings.Cut(path, "#") // a fragment is never sent
 	found[fromHost(filled)] = whole
 	if u, err := url.Parse(filled); err == nil {
 		found[fromHost(u.String())] = whole

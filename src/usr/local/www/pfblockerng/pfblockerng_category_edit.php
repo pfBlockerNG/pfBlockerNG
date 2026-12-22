@@ -1432,7 +1432,7 @@ $infotxt .= '<dt>Credentials:</dt>
 		<dd>The login, key or token a feed sends, kept in a set under <a href="' . PFB_CREDENTIALS_PAGE . '"><strong>Feeds &gt; Credentials</strong></a>. These columns show once a set exists.
 			<dl class="dl-horizontal">
 				<dt>Source:</dt><dd>Write <code>{field}</code> after the host where the value of that field goes, for example <code>https://example.com/list?key={token}</code>.
-					The logs hide the values of the sets, and show a source as it is written: a key typed into the source itself shows there.</dd>
+					The main log and the Update\'s log hide the values of the sets (one under six bytes only in the URL the set fills in), and show a source as it is written: a key typed into the source itself shows there.</dd>
 				<dt>Authentication:</dt><dd>How the feed logs in. Enter the names of the fields that hold the login or the token, not the values themselves.
 					<ul>
 						<li><strong>None</strong>: the key goes in <strong>Source</strong> or <strong>Headers</strong>.</li>
