@@ -5642,24 +5642,19 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	}
 
 
-	// Query NAT Rules for previous IPv4 pfBlockerNG aliasnames which are not in the new '_v4' suffix format
+	// Query NAT Rules for previous IPv4 pfBlockerNG aliasnames which are not in the new '_v4' suffix format.
+	// issue #5394: only a name whose alias is gone and whose '_v4' alias exists is one; this pass has already written the aliases.
 	$pfb_found	= FALSE;
 	config_read_file(FALSE, TRUE);
+	$pfb_alias_names = array_column(config_get_path('aliases/alias', []), 'name');
 
 	foreach (config_get_path('nat/rule', []) as $key => $ex_nat) {
 		foreach (array('source', 'destination') as $rtype) {
-			if (isset($ex_nat[$rtype]['address']) && str_starts_with($ex_nat[$rtype]['address'], 'pfB_')) {
-				$pfb_suffix = substr($ex_nat[$rtype]['address'], -3);
-
-				if ($pfb_suffix == '_v6') {
-					continue;
-				}
-
-				// Add '_v4' suffix if missing
-				elseif ($pfb_suffix != '_v4') {
-					config_set_path("nat/rule/{$key}/{$rtype}/address", "{$ex_nat[$rtype]['address']}_v4");
-					$pfb_found = TRUE;
-				}
+			$address = $ex_nat[$rtype]['address'] ?? '';
+			if (str_starts_with($address, 'pfB_') && !in_array(substr($address, -3), ['_v4', '_v6'], TRUE)
+			    && !in_array($address, $pfb_alias_names, TRUE) && in_array("{$address}_v4", $pfb_alias_names, TRUE)) {
+				config_set_path("nat/rule/{$key}/{$rtype}/address", "{$address}_v4");
+				$pfb_found = TRUE;
 			}
 		}
 	}
