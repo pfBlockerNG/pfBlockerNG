@@ -24376,24 +24376,26 @@ function pfb_et_scope(string $header): string {
 	$feeds = array();
 	foreach (array('pfblockernglistsv4' => '_v4', 'pfblockernglistsv6' => '_v6') as $section => $vtype) {
 		foreach (config_get_path("installedpackages/{$section}/config", []) ?: [] as $list) {
-			if (!pfb_group_action_valid($list['action'] ?? NULL, 'ipv4') || $list['action'] === 'Disabled') {
+			// The update runs no row of a group whose first row has no URL.
+			if (!pfb_group_action_valid($list['action'] ?? NULL, 'ipv4') || $list['action'] === 'Disabled' || empty($list['row'][0]['url'])) {
 				continue;
 			}
-			foreach ($list['row'] ?? [] as $row) {
+			foreach ($list['row'] as $row) {
 				if (($row['state'] ?? '') !== 'Disabled' && str_contains($row['url'] ?? '', 'iprepdata.txt')) {
-					$feeds[] = "{$row['header']}{$vtype}";
+					$feeds[] = ($row['header'] ?? '') . $vtype;
 				}
 			}
 		}
 	}
 
-	$owner = (string) config_get_path('installedpackages/pfblockerngreputation/config/0/et_header', '') . '_v4';
-	if (in_array($owner, $feeds, TRUE)) {
-		return $header === $owner ? 'shared' : 'feed';
+	$owner = (string) config_get_path('installedpackages/pfblockerngreputation/config/0/et_header', '');
+	if ($owner !== '' && in_array("{$owner}_v4", $feeds, TRUE)) {
+		return $header === "{$owner}_v4" ? 'shared' : 'feed';
 	}
 	if (count($feeds) > 1 && empty($pfb['et_scope_logged'])) {
 		$pfb['et_scope_logged'] = TRUE;
 		pfb_logger("\n ET IQRisk: the feeds [ " . implode(', ', $feeds) . " ] share the category files and the Match list; the one processed last sets them. "
+			. ($owner === '' ? '' : "No enabled IPv4 ET feed is named [ {$owner} ]. ")
 			. "To name their owner, set the ET IQRisk Header/Label Name on Reputation.\n", 1);
 	}
 	return 'shared';
