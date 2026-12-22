@@ -89,6 +89,7 @@ final class IpRangeRowTest extends TestCase
 			'the same name, then a column'  => ['Org:8.8.0.0-8.8.255.255:4.53.2.12-4.53.2.15,1.1.1.1', ['4.53.2.12/30', '1.1.1.1']],
 			'range in the remark of a name' => ['Name: Second:4.53.2.12-4.53.2.15 # net:8.8.0.0-8.8.255.255', ['4.53.2.12/30']],
 			'range in a later column of a name' => ['Org:4.53.2.12-4.53.2.15,1.1.1.1,net:8.8.0.0-8.8.255.255', ['4.53.2.12/30', '1.1.1.1']],
+			'range, then one that is none'  => ['Name:4.53.2.12-4.53.2.15:256.1.1.1-256.1.1.2,1.1.1.1', ['4.53.2.12/30', '1.1.1.1']],
 			'two ranges, then a remark'     => ['Org:4.53.2.12-4.53.2.15 # was:8.8.0.0-8.8.255.255 before', ['4.53.2.12/30']],
 			'the same, zero-padded'         => ['Host 93.184.216.34 Ltd:004.053.002.012-004.053.002.015', ['4.53.2.12/30']],
 		];
