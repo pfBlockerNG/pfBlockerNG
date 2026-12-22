@@ -220,7 +220,7 @@ SHIM
 	End
 
 	Context 'when the match publication cannot be moved into place'
-		# The last write of the pass, and the only failure context that gets past
+		# The second list publish, and the only failure context here that gets past
 		# the block publish -- so this is where the pfB_Match_ET_v4.txt artifact
 		# the issue names is the one left byte-unchanged by the failure itself.
 		plant_readonly_matchdir() { chmod 555 "${match}"; }
