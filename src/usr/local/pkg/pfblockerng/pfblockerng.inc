@@ -21431,8 +21431,8 @@ function pfb_top1m_parse_source_row(string $line, array $provider): ?string
 		return NULL;
 	}
 	$domain = strtolower($csvline[$domain_col] ?? '');
-	// DNS limits: 253 characters for a name, 63 for a label.
-	if (strlen($domain) > 253 || preg_match('/[^.]{64}/', $domain)) {
+	// DNS limits: 253 characters for a name (the build drops a leading 'www.'), 63 for a label.
+	if (strlen($domain) - (str_starts_with($domain, 'www.') ? 4 : 0) > 253 || preg_match('/[^.]{64}/', $domain)) {
 		return NULL;
 	}
 	if (str_contains($domain, '..') || !preg_match('/^[A-Za-z0-9][A-Za-z0-9.-]*\.(?:[A-Za-z]{2,}|[Xx][Nn]--[A-Za-z0-9][A-Za-z0-9-]+)$/D', $domain)) {
