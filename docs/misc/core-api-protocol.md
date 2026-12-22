@@ -2466,7 +2466,11 @@ the window, with scheduled work and the package on; an HA receive's notice does 
 window with nothing changed builds for it, as for an owed apply. It is paid in the settle's last save of `updater.json`, by an
 apply of both scopes that succeeded, of an `apply` Update or of an Update whose build leaves no feed pending. An apply that
 defers, refuses its request or fails, a stage that fails the Update (the build or the settle), or a crash before that save
-leaves it owed, so the Update is asked for again on each quarter hour inside the window while the fault lasts. A feed,
+leaves it owed, so the Update is asked for again on each quarter hour inside the window while the fault lasts. Besides the
+pending feeds, the `apply` Update builds every selected Blacklist category whose provider's `.update` marker is there, as a
+scheduled Update inside the window does (issue #5500): a new download held back outside the window. It consumes the marker
+once every category of the provider was built; a category it cannot run or that fails keeps the marker, and a category
+without one is left alone. Any `apply` Update does so, a page save's too. A feed, category,
 continent or whitelist the apply tried and could not build keeps its last good version and is reported, and is tried again
 at its own next check or by the next Update that builds; a feed the apply could not start (a credential set without its
 value, a folder it cannot recover) stays in `pendingFeeds`. Neither asks for another apply. On pfSense the Outpost's pending
