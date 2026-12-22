@@ -23858,7 +23858,8 @@ function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '') {
 
 	// Local-network refusal waits until every address is seen, so one allowlisted address can pin.
 	foreach ($candidates as $candidate) {
-		$allowlisted = pfb_ip_in_allowlist($candidate, $allowlist);
+		$unwrapped   = pfb_ipv4_from_mapped($candidate) ?? $candidate;
+		$allowlisted = pfb_ip_in_allowlist($candidate, $allowlist) || pfb_ip_in_allowlist($unwrapped, $allowlist);
 		if ((pfb_ip_is_internal($candidate) !== FALSE || pfb_ip_is_self($candidate)) && !$allowlisted) {
 			$reason = pfb_feed_refused_reason($candidate);
 			return FALSE;
@@ -23867,8 +23868,7 @@ function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '') {
 			if ($allowlisted_pin === '') {
 				$allowlisted_pin = $candidate;
 			}
-		} elseif ($unlisted_local === '' &&
-		    pfb_ip_in_allowlist(pfb_ipv4_from_mapped($candidate) ?? $candidate, pfb_feed_local_networks())) {
+		} elseif ($unlisted_local === '' && pfb_ip_in_allowlist($unwrapped, pfb_feed_local_networks())) {
 			$unlisted_local = $candidate;
 		}
 		if ($pinned === '') {
