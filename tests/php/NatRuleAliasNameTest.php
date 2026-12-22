@@ -61,7 +61,7 @@ final class NatRuleAliasNameTest extends TestCase
 	}
 
 	#[DataProvider('nameProvider')]
-	public function testTurningThePackageOffAsAnUninstallDoesKeepsTheName(string $side, string $name): void
+	public function testTurningThePackageOffKeepsTheNameAsOnUninstall(string $side, string $name): void
 	{
 		$group = self::group('Watch', 'Alias_Deny');
 		$this->updatePass(TRUE, $group);

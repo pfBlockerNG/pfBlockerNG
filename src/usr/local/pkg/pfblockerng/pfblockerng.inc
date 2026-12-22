@@ -1172,8 +1172,7 @@ function pfb_iso_timestamp(string $raw): string {
 
 // Returns TRUE only for a legacy bare pfB_ alias on an IPv4-family rule that
 // still needs the '_v4' suffix appended. Addresses already ending in '_v4' or
-// '_v6' are left alone (the '_v6' skip mirrors the NAT-rule upgrade path and
-// fixes issue #360: a 'pfB_*_v6' alias must never become 'pfB_*_v6_v4').
+// '_v6' are left alone (issue #360: a 'pfB_*_v6' alias must never become 'pfB_*_v6_v4').
 function pfb_rule_alias_needs_v4_suffix($address, $ipprotocol) {
 	return str_starts_with((string) $address, 'pfB_') &&
 	       !str_ends_with((string) $address, '_v4') &&
