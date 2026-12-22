@@ -215,13 +215,15 @@ func (g *gateway) serveQUICConn(conn *quic.Conn) {
 	}
 }
 
-// beginDoQStream counts a stream the connection accepted, and stops the idle timer at the first one.
+// beginDoQStream counts a stream the connection accepted, and stops the idle timer at the first one. It reports false
+// when the timer's close has already started: Stop cannot take that back, and the close would drop the stream's reply.
 func beginDoQStream(mu *sync.Mutex, open *int, idle *time.Timer) bool {
 	mu.Lock()
 	defer mu.Unlock()
-	if *open++; *open == 1 {
-		idle.Stop()
+	if *open == 0 && !idle.Stop() {
+		return false
 	}
+	*open++
 	return true
 }
 
