@@ -186,6 +186,13 @@ update?" Without it, a group a page save or an HA receive added got its rule and
 frequency fell due (`go/pfb_core/update/worklist/worklist.go` `Build`; corpus cases `apply_does_no_feed_work` and
 `apply_builds_a_feed_with_no_list`).*
 
+*Amendment 2026-12-22 (issue #5486): the feeds a `Pending` decision leaves ask for the `apply` Update themselves. The
+Updater records `applyHeld` in `updater.json` when a `Pending` decision leaves a feed pending, and clears it at the change
+detection of an `apply` Update, or of any Update whose build leaves no feed pending; Core's scheduler counts it as an owed
+apply inside the window, with scheduled work and the package on, whatever the platform reports. Before, only the platform's
+pending mark asked for it, which pfSense keeps and the nftables Outpost and the settings file backend do not, so a daily
+list due outside the window was never applied. A feed the `apply` Update cannot build stays pending without asking again.*
+
 ### 4. Locks
 
 | Lock today | Where | After |
