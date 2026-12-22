@@ -21682,12 +21682,12 @@ function sanitize_ipaddr_v6($ipaddr, $custom, $pfbcidr) {
 /**
  * The public part of a CIDR that is wider than a private or reserved block it covers (issue #5323).
  *
- * @param string $ip   Valid IPv4 or IPv6 address of the row; host bits may be set.
+ * @param string $addr The row's IPv4 or IPv6 address as inet_pton() bytes; host bits may be set.
  * @param int    $bits Prefix length.
  * @return list<string>|null the covering CIDRs in address order, [] when nothing public is left; NULL when the CIDR
  *                           covers no block narrower than itself, so its address alone decides.
  */
-function pfb_cidr_public_part(string $ip, int $bits): ?array {
+function pfb_cidr_public_part(string $addr, int $bits): ?array {
 	// A CIDR as its network bits ('0'/'1' text): one CIDR covers another when its bits start the other's.
 	$to_bits = static fn(string $addr, int $len): string =>
 	    substr(vsprintf(str_repeat('%08b', strlen($addr)), unpack('C*', $addr)), 0, $len);
@@ -21700,13 +21700,12 @@ function pfb_cidr_public_part(string $ip, int $bits): ?array {
 			'192.88.99.0/24', '192.168.0.0/16', '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/4', '240.0.0.0/4',
 			'::/128', '::1/128', '::ffff:0:0/96', '64:ff9b::/96', '2001:db8::/32', 'fc00::/7', 'fe80::/10', 'ff00::/8',
 		] as $block) {
-			[$addr, $len] = explode('/', $block);
-			$addr = inet_pton($addr);
-			$blocks[strlen($addr)][] = $to_bits($addr, (int) $len);
+			[$block_ip, $len] = explode('/', $block);
+			$block_addr = inet_pton($block_ip);
+			$blocks[strlen($block_addr)][] = $to_bits($block_addr, (int) $len);
 		}
 	}
 
-	$addr	= inet_pton($ip);
 	$size	= strlen($addr);
 	$row	= $to_bits($addr, $bits);
 	$inside	= array_filter($blocks[$size], static fn(string $block): bool => $block !== $row && str_starts_with($block, $row));
@@ -21714,7 +21713,6 @@ function pfb_cidr_public_part(string $ip, int $bits): ?array {
 		return NULL;
 	}
 
-	// Halve the row until each piece is a reserved block (left out) or covers none (kept).
 	$public	= [];
 	$todo	= [$row];
 	while (($piece = array_pop($todo)) !== NULL) {
@@ -21817,7 +21815,7 @@ function pfb_sanitize_ipaddr($ipaddr, $custom, $pfbcidr, PfbToggle $supp): array
 
 		// No IPv4 reserved block is narrower than /24.
 		if ($mask !== '' && $mask < 24 && ip2long($ip_final) !== FALSE &&
-		    ($public = pfb_cidr_public_part($ip_final, (int) $mask)) !== NULL) {
+		    ($public = pfb_cidr_public_part(inet_pton($ip_final), (int) $mask)) !== NULL) {
 			return ['address' => empty($public) ? NULL : "{$ip_final}/{$mask}", 'messages' => $messages, 'public' => $public];
 		}
 
@@ -21930,8 +21928,8 @@ function pfb_sanitize_ipaddr_v6($ipaddr, $custom, $pfbcidr, PfbToggle $supp): ar
 			$mask_clamped = TRUE;
 		}
 
-		if ($mask !== '' && !$mask_clamped && ctype_digit($mask) && (int) $mask <= 128 &&
-		    ($public = pfb_cidr_public_part($s_ip, (int) $mask)) !== NULL) {
+		if ($mask !== '' && !$mask_clamped && ctype_digit($mask) && (int) $mask < 128 &&
+		    ($public = pfb_cidr_public_part($bin, (int) $mask)) !== NULL) {
 			return ['address' => empty($public) ? NULL : inet_ntop($bin) . '/' . $mask, 'messages' => $messages, 'public' => $public];
 		}
 
