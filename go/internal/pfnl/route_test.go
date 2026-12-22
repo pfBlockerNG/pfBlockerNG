@@ -52,16 +52,18 @@ func TestTheRouteToAnAddress(t *testing.T) {
 
 	good := [][]byte{rtmsg(inet, 24), attr(1, raw("198.51.100.0")), u32(14, 1), u32(4, 1)}
 	for name, body := range map[string][][]byte{
-		"no destination":          {rtmsg(inet, 24), u32(4, 1)},
-		"a destination cut off":   {rtmsg(inet, 24), attr(1, []byte{1, 2}), u32(4, 1)},
-		"a prefix too long":       {rtmsg(inet, 33), attr(1, raw("198.51.100.0")), u32(4, 1)},
-		"a header cut off":        {{inet, 24}},
-		"a gateway cut off":       append(slices.Clone(good), attr(5, []byte{1, 2})),
-		"another gateway cut off": append(slices.Clone(good), attr(18, []byte{inet6, 1})),
-		"no member":               append(slices.Clone(good), nest(9)),
-		"a member cut off":        append(slices.Clone(good), attr(9, []byte{8, 0, 0, 1})),
-		"a member too short":      append(slices.Clone(good), attr(9, []byte{4, 0, 0, 1, 1, 0, 0, 0})),
-		"a member too long":       append(slices.Clone(good), attr(9, []byte{12, 0, 0, 1, 1, 0, 0, 0})),
+		"no destination":               {rtmsg(inet, 24), u32(4, 1)},
+		"a destination cut off":        {rtmsg(inet, 24), attr(1, []byte{1, 2}), u32(4, 1)},
+		"a prefix too long":            {rtmsg(inet, 33), attr(1, raw("198.51.100.0")), u32(4, 1)},
+		"a header cut off":             {{inet, 24}},
+		"a gateway cut off":            append(slices.Clone(good), attr(5, []byte{1, 2})),
+		"another gateway cut off":      append(slices.Clone(good), attr(18, []byte{inet6, 1})),
+		"no member":                    append(slices.Clone(good), nest(9)),
+		"a member cut off":             append(slices.Clone(good), attr(9, []byte{8, 0, 0, 1})),
+		"a member too short":           append(slices.Clone(good), attr(9, []byte{4, 0, 0, 1, 1, 0, 0, 0})),
+		"a member too long":            append(slices.Clone(good), attr(9, []byte{12, 0, 0, 1, 1, 0, 0, 0})),
+		"a member's attribute cut off": append(slices.Clone(good), nest(9, member(1, []byte{8, 0, 5, 0}))),
+		"a member's gateway cut off":   append(slices.Clone(good), nest(9, member(1, attr(5, []byte{1, 2})))),
 	} {
 		conn := routeConn(t, "198.51.100.9", func(seq uint32) [][]byte { return [][]byte{message(24, seq, body...), status(seq, 0)} })
 		if dst, hops, err := conn.Route(a("198.51.100.9")); !errors.Is(err, errShort) {

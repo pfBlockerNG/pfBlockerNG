@@ -691,6 +691,7 @@ def two_hops(box: Box, client_vm: SmokeVM) -> Iterator[dict[str, str]]:
     }
     with contextlib.ExitStack() as undo:
         was = run("sysctl -n net.route.multipath").stdout.strip()
+        assert was, "net.route.multipath was not read"
         print(f"net.route.multipath is {was!r}", flush=True)
         undo.callback(_done, run, f"sysctl net.route.multipath={was}")
         _done(run, "sysctl net.route.multipath=1")
@@ -744,10 +745,11 @@ def test_a_route_with_two_next_hops_on_two_interfaces(box: Box, client_vm: Smoke
         result = _simulate(box.vm, _packet(box.lan, CLIENT_LAN_IP, sport, dst, 80))
         step = result["Steps"][-1]
         assert (result["Verdict"], step["Kind"], step["Why"]) == (UNKNOWN, STEP_ROUTE, "one_of_routes"), result
-        assert _hops(result) == sorted([two_hops["wan"], two_hops["lan"]]), f"wrong next hops: {result}"
+        hops = {r["NextHop"]: r["Out"] for r in step["Routes"]}
+        assert hops == {two_hops["wan"]: box.wan, two_hops["lan"]: box.lan}, f"wrong next hops: {result}"
         _open(client_vm, CLIENT_LAN_IP, sport, dst, 80)
         out = [s.iface for s in _states(box.vm, 6, CLIENT_LAN_IP, sport) if s.arrow == "->"]
-        assert len(out) == 1 and out[0] in {r["Out"] for r in step["Routes"]}, f"pf sent it out by {out}: {step}"
+        assert len(out) == 1 and out[0] in hops.values(), f"pf sent it out by {out}: {step}"
 
 
 def test_a_source_with_two_next_hops_passes_the_check_of_its_route(

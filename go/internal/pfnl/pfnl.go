@@ -1,6 +1,6 @@
 // Package pfnl reads what FreeBSD's pf has loaded, from the kernel over netlink (#5138): rules with the targets of their translations and
-// routes, anchors, and whether a table holds an address; and the routing table's route to an address. It only reads. The numbers are those
-// of sys/netpfil/pf/pf_nl.h.
+// routes, anchors, and whether a table holds an address; and the routing table's route to an address. It only reads. pf's
+// numbers are those of sys/netpfil/pf/pf_nl.h.
 package pfnl
 
 import (
