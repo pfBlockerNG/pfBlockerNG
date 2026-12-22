@@ -4785,6 +4785,10 @@ def test_reputation_page_help_text_names_relocated_matchgen_paths(
     ):
         assert needle in body, f"relocated matchgen path {needle!r} missing from Reputation help text"
 
+    # issue #5403: the field that names the ET IQRisk feed says that this feed owns the shared files.
+    owner = "With several ET IQRisk feeds, only this one writes the category files and the Match list."
+    assert owner in body, "the ET IQRisk Header/Label Name help does not name the owner of the shared files"
+
     for needle in (
         "/var/db/pfblockerng/match/matchdedup.txt",
         "/var/db/pfblockerng/match/ETMatch.txt",
