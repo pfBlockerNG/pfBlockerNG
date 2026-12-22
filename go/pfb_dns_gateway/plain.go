@@ -517,7 +517,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 			}
 			return
 		}
-		refused := g.acl.Lookup(src.Addr()) == ACLRefuse // read before screen: rows served in between do not end the connection on a query screen lets through
+		refused := g.acl.Lookup(src.Addr()) == ACLRefuse // rows served between this and screen end the connection a message early or late, never an answer
 		switch disp, reply := g.screen(src.Addr(), dst.Addr(), plain, false, wire); disp {
 		case hangUp:
 			return

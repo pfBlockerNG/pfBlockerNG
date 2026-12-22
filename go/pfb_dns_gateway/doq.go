@@ -280,13 +280,22 @@ func (g *gateway) serveQUICConn(conn *quic.Conn) {
 		return
 	}
 	local := addrPortOf(conn.LocalAddr())
+	var resolving idleGroup // the queries the ACL let through, until each is answered
+	// A refused client's connection ends once it is told so and its earlier queries are answered. Closing drops what is
+	// unsent, and quic-go does not say when a stream is delivered: hence the wait.
+	endRefused := sync.OnceFunc(func() {
+		go func() {
+			resolving.Wait()
+			time.AfterFunc(refuseLinger, func() { _ = conn.CloseWithError(doqNoError, "") })
+		}()
+	})
 	for {
 		s, err := conn.AcceptStream(g.ctx)
 		if err != nil {
 			return
 		}
 		g.wg.Add(1)
-		go g.serveDoQStream(conn, s, local)
+		go g.serveDoQStream(conn, s, local, &resolving, endRefused)
 	}
 }
 
@@ -304,10 +313,12 @@ func doqHangUp(conn *quic.Conn, s *quic.Stream) {
 }
 
 // serveDoQStream answers one query stream. A malformed stream is reset with DOQ_PROTOCOL_ERROR and the connection
-// carries on; a non-zero Message ID, or an edns-tcp-keepalive option, closes the connection (RFC 9250 4.3.3 lists the
-// first as a protocol error to be answered with CONNECTION_CLOSE and DOQ_PROTOCOL_ERROR, 5.5.2 the second). An ACL
-// deny of the connection's current address closes it whatever the stream holds, before the stream is parsed.
-func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.AddrPort) {
+// carries on, unless the ACL refuses its current address: any stream from there calls endRefused. A query it lets
+// through is counted in resolving until it is answered. A non-zero Message ID, or an edns-tcp-keepalive option, closes
+// the connection (RFC 9250 4.3.3 lists the first as a protocol error to be answered with CONNECTION_CLOSE and
+// DOQ_PROTOCOL_ERROR, 5.5.2 the second). An ACL deny of the connection's current address closes it whatever the stream
+// holds, before the stream is parsed.
+func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.AddrPort, resolving *idleGroup, endRefused func()) {
 	defer g.wg.Done()
 	// A denied address is refused before the read too, so its stream holds no read budget.
 	if g.doqDenied(conn) {
@@ -326,8 +337,7 @@ func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.Ad
 		doqHangUp(conn, s)
 		return
 	case ACLRefuse:
-		// Closing the connection drops what is still unsent, and quic-go does not say when a stream is delivered.
-		defer time.AfterFunc(refuseLinger, func() { _ = conn.CloseWithError(doqNoError, "") })
+		defer endRefused()
 	}
 	if err != nil {
 		if errors.Is(err, os.ErrDeadlineExceeded) {
@@ -355,6 +365,8 @@ func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.Ad
 		doqHangUp(conn, s)
 		return
 	case toDecider:
+		resolving.Add(1)
+		defer resolving.Done()
 		// RFC 9250 4.2.1: "When forwarding a DNS message from DoQ over another transport, a DNS Message ID MUST be
 		// generated according to the rules of the protocol that is in use."
 		binary.BigEndian.PutUint16(wire, uint16(1+rand.IntN(65535)))

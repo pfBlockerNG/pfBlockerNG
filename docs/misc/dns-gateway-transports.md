@@ -189,11 +189,11 @@ when they connect. One address may hold all 8; the ninth connection is refused a
 once per burst (`ACL-refused <what> client limit of 8 reached`). A connection keeps the slot it was given if the ACL or,
 on DoQ, its address changes later.
 
-The connection of a client the ACL refuses ends with its first message. A TCP or DoT connection is read no further,
-answers what was in flight and is closed as a refused HTTP/1.x request's is (below); a DoH answer carries `Connection:
-close` (over HTTP/2: GOAWAY); a DoQ connection is closed with `DOQ_NO_ERROR` 500 ms after its answer, with whatever a
-client that was allowed until then still has in flight on it. A peer in `--doh-trusted` holds an ordinary slot and keeps
-its connection, which carries other clients.
+The connection of a client the ACL refuses ends with its first message; queries of it that were accepted before, when
+the client was allowed, are answered first. A TCP or DoT connection is read no further and is closed as a refused
+HTTP/1.x request's is (below); a DoH answer carries `Connection: close` (over HTTP/2: GOAWAY); a DoQ connection is
+closed with `DOQ_NO_ERROR` 500 ms after its last answer. A peer in `--doh-trusted` holds an ordinary slot and keeps its
+connection, which carries other clients.
 
 Known limit: a client that rotates its source address (many /128s of one /64, spoofed UDP sources) is held to the global
 cap only, because each address has a share of its own; the cap then bounds the gateway, and since nothing is evicted the
@@ -356,7 +356,8 @@ same directory.
   a complete message, fewer bytes than a DNS header, a response instead of a query) are reset with `DOQ_PROTOCOL_ERROR`
   and the connection goes on. RFC 9250 4.3.3 lists most of these as connection-fatal with the same SHOULD; the gateway
   resets the stream only, so one bad stream cannot cancel the other queries of the connection. A denied current address
-  is different: its connection closes on any stream (see the deny bullet below).
+  is different: its connection closes on any stream (see the deny bullet below). So is a refused one, whose connection
+  ends once its earlier queries are answered ("Fairness" above).
   A stream whose length or body is not complete within the query timeout is reset with `DOQ_REQUEST_CANCELLED`, not
   `DOQ_PROTOCOL_ERROR`: the client was slow, the message was not wrong. A complete message that never gets its FIN
   stays `DOQ_PROTOCOL_ERROR`.
