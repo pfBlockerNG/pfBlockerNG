@@ -284,7 +284,8 @@ divergence: the gateway reads the config as Unbound's start does; on a reload in
 chroot from each `directory:` and starts from where the previous start or reload left it,
 so a relative `directory:`, or one under the chroot after another, can leave it elsewhere. pfSense writes one absolute
 `directory:` equal to the chroot, which is the same directory on a start and on a reload. A `directory:` that can no
-longer be looked up after the change of user keeps the answer an earlier load got, a failed load included.
+longer be looked up after the change of user keeps the answer an earlier load got, a failed load included. So one that
+is made later, under a parent only root may search, is not entered until the gateway starts again.
 Include-loading failures (a missing or unreadable include, a glob directory it cannot list, an include cycle, a brace
 pattern) are logged once and retried when a file or glob match changes (a chmod counts, and so does a glob directory
 that can be listed again). A glob whose directory is absent, is not a directory, is a symlink loop or has no match is an
