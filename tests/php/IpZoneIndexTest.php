@@ -29,11 +29,15 @@ final class IpZoneIndexTest extends TestCase
 			'single quotes'             => ["['fe80::1%em0','2a00:1450::5']", ['2a00:1450::5']],
 			'HTML cells'                => ['<td>fe80::1%em0</td><td>2a00:1450::5</td>', ['2a00:1450::5']],
 			'escape in a URL column'    => ['c2,http://b.example/g?k=::%41,2a00:1450::5', ['2a00:1450::5']],
+			'one hyphen in the text'    => ['fe80::1%eth0 2a00:1450::5 some-host', ['2a00:1450::5']],
 			'zone with a VLAN'          => ['fe80::1%igb0.100 2a00:1450::5', ['2a00:1450::5']],
 			// The scoped address is dropped whole: neither it nor its network is an entry.
 			'scoped address alone'      => ['fe80::1%em0', []],
 			'scoped address and prefix' => ['x 2a00:1450::5%em0/64 y', []],
 			'zone with a colon'         => ['x 2a00:1450::5%igb0:1 y', []],
+			// A row with a zone is no range: its plain addresses load, never the networks between two ends.
+			'range from a zone'         => ['fe80::1%em0-fe80::2', []],
+			'range to a zone'           => ['2a00:1450::5-fe80::2%em0', ['2a00:1450::5']],
 		];
 	}
 
