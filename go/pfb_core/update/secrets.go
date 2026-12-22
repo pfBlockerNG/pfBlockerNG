@@ -75,10 +75,10 @@ func hideLogin(found map[string]string, user, password string) {
 
 // filledIn has a URL filled in from a credential set stand for its template, as sent, as Go writes it and without its query, from its
 // host on: a server that redirects to https names it so. Never a path alone: a value under six bytes is not hidden alone, and a path is also text of
-// Core's own. A template without a field, or no URL, fills in nothing.
+// Core's own. A template without a field, no URL, or a local file's, fills in nothing.
 func filledIn(found map[string]string, filled, template string) {
 	filled, template = strings.TrimSpace(filled), strings.TrimSpace(template) // as the download takes them
-	if filled == "" || !strings.Contains(template, "{") {
+	if filled == "" || !strings.Contains(template, "{") || strings.HasPrefix(fromHost(filled), "/") { // a local file has no host
 		return
 	}
 	whole := fromHost(template)
