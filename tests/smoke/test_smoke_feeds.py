@@ -231,7 +231,10 @@ def test_feed_internal_filter_blocks_then_allowlist_exempts(deployed_vm: SmokeVM
     # NOTE: the download pipeline's on-box header carries the family suffix
     # ("smokefiltergate_v4"), so the marker anchors on that rendered form, not the bare
     # alias name (run 28706678122: the line logged as "[ smokefiltergate_v4 ] … — skipped").
-    refused_marker = f"[ {spec.header}_v4 ] feed host resolves to a non-permitted address — skipped"
+    refused_marker = (
+        f"[ {spec.header}_v4 ] feed host resolves to a non-permitted address "
+        "(192.168.89.2; add it to Block Private-Address Exceptions to allow it) — skipped"
+    )
     main_log = h.PFB_LOG
     # The mock fetch must be reachable across both updates (the SSRF filter, not egress,
     # is what we are exercising).

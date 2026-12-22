@@ -958,6 +958,21 @@ def test_general_private_address_help_states_the_proxy_limit(
     )
 
 
+def test_general_private_address_help_counts_networks_behind_the_firewall(
+    webui: WebUI, php_error_log_guard: PhpErrorLogGuard
+) -> None:  # noqa: ARG001
+    """A host on a network behind this firewall is internal even when its address is a global one. The Block
+    Private-Address help says so."""
+    path = "/pfblockerng/pfblockerng_general.php"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("General Settings",))
+    assert result.ok, f"General render oracle failed: {result.detail}"
+    sentence = "Hosts on the networks behind this firewall count as internal too, whatever their address."
+    assert sentence in resp.text, (
+        "Block Private-Address help does not count hosts on networks behind this firewall as internal"
+    )
+
+
 def test_general_page_renders_nested_pass_timeout_field(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:  # noqa: ARG001
     """issue #2851: the General page gains an Advanced Settings section carrying the one
     global ``pfb_reentry_timeout`` ("Database download timeout") control.

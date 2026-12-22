@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/FeedLocalNetworkTrait.php';
+
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -36,17 +38,21 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_feed_filter_enabled')]
 final class FeedFilterParityTest extends TestCase
 {
+	use FeedLocalNetworkTrait;
+
 	protected function setUp(): void
 	{
 		// Secure defaults: empty config => filter ON, allowlist empty, no self IP.
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_resolve_map'] = [];
 		$GLOBALS['pfb_test_configured_ips'] = [];
+		$this->clearLocalNetworks();
 	}
 
 	protected function tearDown(): void
 	{
 		unset($GLOBALS['config'], $GLOBALS['pfb_test_resolve_map'], $GLOBALS['pfb_test_configured_ips']);
+		$this->clearLocalNetworks();
 	}
 
 	/** The host guard's boolean verdict for a host (reason/pin discarded — the gate
@@ -203,5 +209,20 @@ final class FeedFilterParityTest extends TestCase
 		// short-circuiting on the leading self address, keeping the verdicts in parity.
 		$this->assertFalse($this->guardVerdict('mixed.parity'), 'guard rejects on the foreign-internal address');
 		$this->assertFalse($this->validatorVerdict($rootUrl), 'validator must also reject — no self short-circuit');
+	}
+
+	/** A host on the LAN's global IPv6 network is refused by the URL gate and by the guard. */
+	public function testLanGlobalIpv6HostIsRejectedByValidatorAndGuard(): void
+	{
+		$this->seedLan();
+		$GLOBALS['pfb_test_resolve_map']['lan.feed.example.'] = [
+			['type' => 'AAAA', 'data' => '2001:db8:100:1::2'],
+		];
+
+		$this->assertFalse($this->guardVerdict('lan.feed.example'), 'a host on a network behind the firewall is not permitted');
+		$this->assertFalse(
+			$this->validatorVerdict('https://lan.feed.example/list.txt'),
+			'PFB_FILTER_URL must refuse that host too'
+		);
 	}
 }

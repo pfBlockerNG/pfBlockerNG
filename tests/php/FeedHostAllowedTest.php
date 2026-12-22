@@ -145,7 +145,7 @@ final class FeedHostAllowedTest extends TestCase
 		// When the guard runs / Then it is rejected with a neutral reason and no pin.
 		[$allowed, $reason, $pinned] = $this->guard('internal.example');
 		$this->assertFalse($allowed);
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 		$this->assertSame('', $pinned);
 	}
 
@@ -154,7 +154,7 @@ final class FeedHostAllowedTest extends TestCase
 		// The cloud metadata address as a bare host literal is rejected.
 		[$allowed, $reason] = $this->guard('169.254.169.254');
 		$this->assertFalse($allowed);
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 	}
 
 	public function testAnyInternalAddressInTheSetRejectsTheWholeHost(): void
@@ -167,7 +167,7 @@ final class FeedHostAllowedTest extends TestCase
 		];
 		[$allowed, $reason] = $this->guard('mixed.example');
 		$this->assertFalse($allowed);
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 	}
 
 	public function testCnameChainResolvingInternalIsRejected(): void
@@ -181,7 +181,7 @@ final class FeedHostAllowedTest extends TestCase
 		];
 		[$allowed, $reason] = $this->guard('alias.example');
 		$this->assertFalse($allowed);
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 	}
 
 	public function testCnameWithInternalIpLiteralIsRejected(): void
@@ -194,7 +194,7 @@ final class FeedHostAllowedTest extends TestCase
 		];
 		[$allowed, $reason, $pinned] = $this->guard('alias.example');
 		$this->assertFalse($allowed);
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 		$this->assertSame('', $pinned);
 	}
 
@@ -240,7 +240,7 @@ final class FeedHostAllowedTest extends TestCase
 		// When the allowlist is empty (default) -> rejected (before-state).
 		[$allowedOff, $reasonOff, $pinnedOff] = $this->guard('internal.example');
 		$this->assertFalse($allowedOff);
-		$this->assertSame('feed host resolves to a non-permitted address', $reasonOff);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reasonOff);
 		$this->assertSame('', $pinnedOff);
 
 		// When that exact IP is allowlisted -> the same host is now allowed, and the
@@ -277,7 +277,7 @@ final class FeedHostAllowedTest extends TestCase
 		$this->setAllowlist('10.0.0.1');	// covers only the first
 		[$allowed, $reason] = $this->guard('twohomed.example');
 		$this->assertFalse($allowed);
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 	}
 
 	public function testInvalidAllowlistEntriesAreIgnored(): void
@@ -291,7 +291,7 @@ final class FeedHostAllowedTest extends TestCase
 		// When the guard runs / Then nothing is exempted -> still rejected.
 		[$allowed, $reason] = $this->guard('internal.example');
 		$this->assertFalse($allowed);
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 	}
 
 	public function testPublicHostIsAllowedRegardlessOfAllowlistContents(): void
@@ -325,7 +325,7 @@ final class FeedHostAllowedTest extends TestCase
 
 		[$allowed, $reason] = $this->guard('mixedself.example');
 		$this->assertFalse($allowed);
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 	}
 
 	public function testPublicForeignHostRejectedWhenAllCandidatesNonSelfInternal(): void
@@ -338,7 +338,7 @@ final class FeedHostAllowedTest extends TestCase
 		];
 		[$allowed, $reason] = $this->guard('pubint.example');
 		$this->assertFalse($allowed);
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 	}
 
 	// --- pfb_ip_is_self(): the self-ownership predicate -------------------------

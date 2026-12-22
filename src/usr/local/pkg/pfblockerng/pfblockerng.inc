@@ -23710,15 +23710,15 @@ function pfb_feed_self_pin(string $host): string {
 }
 
 
-// Verify a feed host does not resolve to a non-public/reserved address before any connection
-// is made. Fail-closed: an unresolvable host, or any resolved address that is non-public AND
-// not covered by the operator's internal-address allowlist, is rejected. On success $pinned
-// receives the vetted IP the caller pins the connection to (so the fetch cannot rebind to
-// another address); $reason carries a neutral skip reason on rejection. A resolved address is
-// permitted when public or allowlisted (exact IP or CIDR containment, General settings
-// 'internal-address exemptions'). Any address of the firewall itself, public or internal, is
-// refused unless allowlisted: an address checked here comes from DNS or a redirect.
-// A self-hosted URL the operator wrote is admitted earlier, by PFB_FILTER_URL.
+// Verify a feed host before any connection is made. Fail-closed: an unresolvable host is
+// rejected. An unlisted address in a fixed non-public range, or of the firewall itself, is
+// rejected. An unlisted address on a network behind this firewall is rejected the same way;
+// an IPv4-mapped IPv6 spelling is judged as its IPv4 address. That refusal is waived when
+// another address of the name is allowlisted: $pinned is then the first allowlisted address.
+// Otherwise, on success, $pinned is the first address (the fetch cannot rebind to another).
+// $reason carries a neutral skip reason on rejection. Allowlist coverage is an exact IP or
+// CIDR (General settings 'internal-address exemptions'). An address checked here comes from
+// DNS or a redirect. A self-hosted URL the operator wrote is admitted earlier, by PFB_FILTER_URL.
 // libcurl and PHP's URL wrappers parse a non-canonical IPv4 spelling ('2130706433', '0x7f000001',
 // '127.1') as an IPv4 literal and connect to the decoded address, so it is never vetted as a name; a
 // numeric-shaped host that is not a valid address is refused too. Canonical rule: a host is a
@@ -23762,6 +23762,69 @@ function pfb_feed_host_literal_reason(string $host, string &$mapped_host = ''): 
 }
 
 
+// The networks behind this firewall (CIDR), looked up once per process: those of the interfaces without a gateway in
+// either family, of the IP Alias and CARP addresses on them, and the enabled static routes through them.
+function pfb_feed_local_networks(): array {
+
+	global $pfb;
+
+	if (isset($pfb['feed_local_networks'])) {
+		return $pfb['feed_local_networks'];
+	}
+
+	$behind   = array();
+	$networks = array();
+	foreach (get_configured_interface_list() as $interface) {
+		// A DHCP interface is an uplink too while pfSense knows no gateway for it. The other uplink types always have one.
+		if (config_get_path("interfaces/{$interface}/ipaddr") === 'dhcp' ||
+		    interface_has_gateway($interface) || interface_has_gatewayv6($interface)) {
+			continue;
+		}
+		$behind[$interface] = TRUE;
+
+		$v4     = get_interface_ip($interface);
+		$v4bits = get_interface_subnet($interface);
+		if (is_ipaddrv4($v4) && is_numericint($v4bits)) {
+			$networks[] = $v4 . '/' . $v4bits;
+		}
+		$v6     = get_interface_ipv6($interface);
+		$v6bits = get_interface_subnetv6($interface);
+		if (is_ipaddrv6($v6) && is_numericint($v6bits)) {
+			$networks[] = $v6 . '/' . $v6bits;
+		}
+	}
+
+	foreach (config_get_path('virtualip/vip', []) as $vip) {
+		if (in_array($vip['mode'] ?? '', array('ipalias', 'carp'), TRUE) && isset($behind[pfb_vip_interface($vip)])) {
+			$network = ($vip['subnet'] ?? '') . '/' . ($vip['subnet_bits'] ?? '');
+			if (is_subnet($network)) {
+				$networks[] = $network;
+			}
+		}
+	}
+
+	foreach (get_staticroutes(FALSE, FALSE, TRUE) as $route) {
+		if (!isset($behind[lookup_gateway_interface_by_name($route['gateway'] ?? '')])) {
+			continue;
+		}
+		// A default route split in halves behind a LAN router would make every Internet host local.
+		list($network, $bits) = explode('/', $route['network'], 2);
+		if ((int) $bits >= (is_ipaddrv4($network) ? 8 : 16)) {
+			$networks[] = $route['network'];
+		}
+	}
+
+	$pfb['feed_local_networks'] = $networks;
+	return $networks;
+}
+
+
+function pfb_feed_refused_reason(string $address): string {
+
+	return "feed host resolves to a non-permitted address ({$address}; add it to Block Private-Address Exceptions to allow it)";
+}
+
+
 function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '') {
 
 	$reason = '';
@@ -23789,20 +23852,37 @@ function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '') {
 		return FALSE;
 	}
 
-	$allowlist = pfb_feed_internal_allowlist();
+	$allowlist       = pfb_feed_internal_allowlist();
+	$allowlisted_pin = '';
+	$unlisted_local  = '';
 
-	// Reject if ANY resolved address is internal or the firewall's own, and not allowlisted
-	// (fail-closed). Pin the first vetted address: once the loop completes every candidate is
-	// a public address of another host, or allowlisted.
+	// Local-network refusal waits until every address is seen, so one allowlisted address can pin.
 	foreach ($candidates as $candidate) {
-		if ((pfb_ip_is_internal($candidate) !== FALSE || pfb_ip_is_self($candidate)) &&
-		    !pfb_ip_in_allowlist($candidate, $allowlist)) {
-			$reason = 'feed host resolves to a non-permitted address';
+		$unwrapped   = pfb_ipv4_from_mapped($candidate) ?? $candidate;
+		$allowlisted = pfb_ip_in_allowlist($candidate, $allowlist) || pfb_ip_in_allowlist($unwrapped, $allowlist);
+		if ((pfb_ip_is_internal($candidate) !== FALSE || pfb_ip_is_self($candidate)) && !$allowlisted) {
+			$reason = pfb_feed_refused_reason($candidate);
 			return FALSE;
+		}
+		if ($allowlisted) {
+			if ($allowlisted_pin === '') {
+				$allowlisted_pin = $candidate;
+			}
+		} elseif ($unlisted_local === '' && pfb_ip_in_allowlist($unwrapped, pfb_feed_local_networks())) {
+			$unlisted_local = $candidate;
 		}
 		if ($pinned === '') {
 			$pinned = $candidate;
 		}
+	}
+
+	if ($unlisted_local !== '') {
+		if ($allowlisted_pin === '') {
+			$reason = pfb_feed_refused_reason($unlisted_local);
+			$pinned = '';
+			return FALSE;
+		}
+		$pinned = $allowlisted_pin;
 	}
 
 	return TRUE;

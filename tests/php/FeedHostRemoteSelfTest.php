@@ -65,7 +65,7 @@ final class FeedHostRemoteSelfTest extends TestCase
 		[$allowed, $reason, $pinned] = $this->guard('internal-answer.example');
 
 		$this->assertFalse($allowed, 'loopback in a remote answer set must not be dialled');
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 		$this->assertSame('', $pinned);
 	}
 
@@ -79,7 +79,7 @@ final class FeedHostRemoteSelfTest extends TestCase
 		[$allowed, $reason] = $this->guard('internal-answer-lan.example');
 
 		$this->assertFalse($allowed, "the box's own internal address must not be dialled for a remote host");
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 	}
 
 	/** R8. IPv6: a remote host answering the IPv6 loopback, or the box's own IPv6 address, is refused. */
@@ -130,7 +130,7 @@ final class FeedHostRemoteSelfTest extends TestCase
 		$next = pfb_feed_redirect_target('http://box-hop.example/pfblockerng/x.txt', 'https://feed.example/list.txt', $reason, $pinned);
 
 		$this->assertFalse($next, 'a hop onto the firewall must not be followed');
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 	}
 
 	/** R4. A redirect to the loopback literal is not followed either. */
@@ -142,7 +142,7 @@ final class FeedHostRemoteSelfTest extends TestCase
 		$next = pfb_feed_redirect_target('http://127.0.0.1:8080/x.txt', 'https://feed.example/list.txt', $reason, $pinned);
 
 		$this->assertFalse($next, 'a hop onto loopback must not be followed');
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 	}
 
 	/** C2. Control: a self-hosted feed URL the operator wrote (web root) is still accepted. */
@@ -174,7 +174,7 @@ final class FeedHostRemoteSelfTest extends TestCase
 		[$allowed, $reason, $pinned] = $this->guard('self-answer-wan.example');
 
 		$this->assertFalse($allowed, "the box's own public address must not be dialled for a remote host");
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 		$this->assertSame('', $pinned);
 	}
 
@@ -191,7 +191,7 @@ final class FeedHostRemoteSelfTest extends TestCase
 		$next = pfb_feed_redirect_target('http://wan-hop.example/x.txt', 'https://feed.example/list.txt', $reason, $pinned);
 
 		$this->assertFalse($next, "a hop onto the firewall's public address must not be followed");
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 	}
 
 	/** C4. Control: the operator's allowlist admits the box's public address, and a public host stays allowed. */
@@ -246,7 +246,7 @@ final class FeedHostRemoteSelfTest extends TestCase
 		[$allowed, $reason] = $this->guard('self-answer-map.example');
 
 		$this->assertFalse($allowed, "{$spelling} is the firewall itself and must not be dialled for a remote host");
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 	}
 
 	/** R12. A redirect hop onto a host answering the box's address as mapped IPv6 is not followed. */
@@ -262,7 +262,7 @@ final class FeedHostRemoteSelfTest extends TestCase
 		$next = pfb_feed_redirect_target('http://map-hop.example/pfblockerng/nested/x.txt', 'https://feed.example/list.txt', $reason, $pinned);
 
 		$this->assertFalse($next, 'a hop onto the firewall must not be followed');
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 	}
 
 	/** R13. The box's own public IPv6 address in another spelling (upper case, zero-padded) is refused. */
@@ -343,10 +343,10 @@ final class FeedHostRemoteSelfTest extends TestCase
 		[$mixed, $mixedReason] = $this->guard('unspec6-mixed.example');
 
 		$this->assertFalse($allowed, "'::' must not be dialled for a remote host");
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 		$this->assertSame('', $pinned);
 		$this->assertFalse($mixed, "'::' in a remote answer set must not be dialled");
-		$this->assertSame('feed host resolves to a non-permitted address', $mixedReason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $mixedReason);
 	}
 
 	/**
@@ -364,7 +364,7 @@ final class FeedHostRemoteSelfTest extends TestCase
 		$next = pfb_feed_redirect_target('http://unspec6-hop.example/pfblockerng/nested/x.txt', 'https://feed.example/list.txt', $reason, $pinned);
 
 		$this->assertFalse($next, "a hop onto a host answering '::' must not be followed");
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 		$this->assertSame('', $pinned);
 	}
 

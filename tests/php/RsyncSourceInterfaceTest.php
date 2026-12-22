@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/FeedLocalNetworkTrait.php';
+
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
@@ -26,6 +28,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_rsync_transfer_cmd')]
 final class RsyncSourceInterfaceTest extends TestCase
 {
+	use FeedLocalNetworkTrait;
+
 	private const IFACE = 'ovpnc1';
 
 	private const IFACE_V4 = '10.8.0.2';
@@ -50,6 +54,7 @@ final class RsyncSourceInterfaceTest extends TestCase
 
 	protected function setUp(): void
 	{
+		$this->clearLocalNetworks();
 		$workdir = tempnam(sys_get_temp_dir(), 'pfbrsi');
 		$this->assertNotFalse($workdir);
 		$this->assertTrue(unlink($workdir) && mkdir($workdir, 0700));
@@ -110,6 +115,7 @@ final class RsyncSourceInterfaceTest extends TestCase
 			rmdir($this->workdir);
 		}
 		$this->workdir = '';
+		$this->clearLocalNetworks();
 	}
 
 	/** The double records its arguments, one per line, and lands a small plain-text body at the last one. */
@@ -338,5 +344,88 @@ SH;
 		$this->assertSame(['--timeout=5', 'rsync://' . self::FEED_V4 . '/feeds/list.txt'], $this->rsyncArgs(),
 			'a Default group must keep normal routing');
 		$this->assertTrue($result->success, 'log: ' . $this->logText());
+	}
+
+	/**
+	 * Entry vetting sees a public address. The rsync branch then sees a host on the LAN's global IPv6 network.
+	 *
+	 * @return array{0: int, 1: PfbDownloadResult}
+	 */
+	private function fetchLanOnLaterLookup(string $listUrl): array
+	{
+		$this->seedLan();
+		$lookups = 0;
+		$GLOBALS['pfb_test_resolve_map']['lan.feeds.example.'] = function () use (&$lookups): array {
+			$lookups++;
+			return [['type' => 'AAAA', 'data' => $lookups <= 2 ? '203.0.113.50' : '2001:db8:100:1::2']];
+		};
+		$result = $this->fetch($listUrl, FALSE);
+		return [$lookups, $result];
+	}
+
+	/** host::module whose later answer is on the LAN is refused, and rsync is not started. */
+	public function test_a_lan_global_ipv6_host_is_refused_for_host_module_without_starting_rsync(): void
+	{
+		[$lookups, $result] = $this->fetchLanOnLaterLookup('lan.feeds.example::feeds/list.txt');
+
+		$this->assertGreaterThan(2, $lookups, 'the rsync branch must resolve the host again after entry vetting');
+		$this->assertFileDoesNotExist(
+			"{$this->workdir}/double.args",
+			'rsync must not start for a host on a network behind the firewall; log: ' . $this->logText()
+		);
+		$this->assertFalse($result->success, 'log: ' . $this->logText());
+		$this->assertStringContainsString('feed host resolves to a non-permitted address', $this->logText());
+	}
+
+	/** rsync:// whose later answer is on the LAN is refused, and rsync is not started. */
+	public function test_a_lan_global_ipv6_host_is_refused_for_an_rsync_url_without_starting_rsync(): void
+	{
+		[$lookups, $result] = $this->fetchLanOnLaterLookup('rsync://lan.feeds.example/feeds/list.txt');
+
+		$this->assertGreaterThan(2, $lookups, 'the rsync branch must resolve the host again after entry vetting');
+		$this->assertFileDoesNotExist(
+			"{$this->workdir}/double.args",
+			'rsync must not start for a host on a network behind the firewall; log: ' . $this->logText()
+		);
+		$this->assertFalse($result->success, 'log: ' . $this->logText());
+		$this->assertStringContainsString('feed host resolves to a non-permitted address', $this->logText());
+	}
+
+	/**
+	 * The name answers an unlisted LAN address and an exceptions-list address. The rsync source is the latter.
+	 *
+	 * @return list<string>
+	 */
+	private function fetchPinnedToExceptionsList(string $listUrl): array
+	{
+		$this->seedLan();
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_feed_internal_allowlist', base64_encode('10.4.5.6'));
+		$GLOBALS['pfb_test_resolve_map']['lan.feeds.example.'] = [
+			['type' => 'AAAA', 'data' => '2001:db8:100:1::2'],
+			['type' => 'A', 'data' => '10.4.5.6'],
+		];
+		$result = $this->fetch($listUrl, FALSE);
+		$this->assertTrue($result->success, 'log: ' . $this->logText());
+		return $this->rsyncArgs();
+	}
+
+	/** host::module is pinned to the exceptions-list address, ahead of the unlisted LAN address. */
+	public function test_an_exceptions_list_address_is_the_rsync_source_for_host_module(): void
+	{
+		$this->assertSame(
+			['--timeout=5', '10.4.5.6::feeds/list.txt'],
+			$this->fetchPinnedToExceptionsList('lan.feeds.example::feeds/list.txt'),
+			'the rsync source must be the exceptions-list address'
+		);
+	}
+
+	/** rsync:// is pinned to the exceptions-list address, ahead of the unlisted LAN address. */
+	public function test_an_exceptions_list_address_is_the_rsync_source_for_an_rsync_url(): void
+	{
+		$this->assertSame(
+			['--timeout=5', 'rsync://10.4.5.6/feeds/list.txt'],
+			$this->fetchPinnedToExceptionsList('rsync://lan.feeds.example/feeds/list.txt'),
+			'the rsync source must be the exceptions-list address'
+		);
 	}
 }

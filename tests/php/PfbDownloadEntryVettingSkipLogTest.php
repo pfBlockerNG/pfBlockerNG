@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/FeedLocalNetworkTrait.php';
+
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
@@ -38,6 +40,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_feed_filter_enabled')]
 final class PfbDownloadEntryVettingSkipLogTest extends TestCase
 {
+	use FeedLocalNetworkTrait;
+
 	/** @var string[] temp files to remove in tearDown */
 	private array $tmpfiles = [];
 
@@ -49,6 +53,7 @@ final class PfbDownloadEntryVettingSkipLogTest extends TestCase
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_resolve_map'] = [];
 		$GLOBALS['pfb_test_configured_ips'] = [];
+		$this->clearLocalNetworks();
 		foreach (['log', 'errlog', 'pnow', 'runlog', 'runlog_active', 'cron_update'] as $k) {
 			$this->saved[$k] = [array_key_exists($k, $GLOBALS['pfb'] ?? []), $GLOBALS['pfb'][$k] ?? null];
 		}
@@ -60,6 +65,7 @@ final class PfbDownloadEntryVettingSkipLogTest extends TestCase
 	protected function tearDown(): void
 	{
 		unset($GLOBALS['config'], $GLOBALS['pfb_test_resolve_map'], $GLOBALS['pfb_test_configured_ips']);
+		$this->clearLocalNetworks();
 		foreach ($this->saved as $k => [$existed, $value]) {
 			if (!$existed) {
 				unset($GLOBALS['pfb'][$k]);
@@ -125,7 +131,7 @@ final class PfbDownloadEntryVettingSkipLogTest extends TestCase
 		// line (issue #811), alongside the pre-existing bare failure line.
 		$logged = (string) file_get_contents($log);
 		$this->assertStringContainsString(
-			"[ entryvettest ] feed host resolves to a non-permitted address \xe2\x80\x94 skipped",
+			"[ entryvettest ] feed host resolves to a non-permitted address (10.20.30.40; add it to Block Private-Address Exceptions to allow it) \xe2\x80\x94 skipped",
 			$logged,
 			"expected the header-scoped skip line in the main log, got <{$logged}>"
 		);
@@ -267,7 +273,7 @@ final class PfbDownloadEntryVettingSkipLogTest extends TestCase
 		// Then the main log carries the exact header-scoped skip line.
 		$logged = (string) file_get_contents($log);
 		$this->assertStringContainsString(
-			"[ helpervettest ] feed host resolves to a non-permitted address \xe2\x80\x94 skipped",
+			"[ helpervettest ] feed host resolves to a non-permitted address (10.20.30.41; add it to Block Private-Address Exceptions to allow it) \xe2\x80\x94 skipped",
 			$logged,
 			"expected the header-scoped skip line in the main log, got <{$logged}>"
 		);
@@ -348,6 +354,27 @@ final class PfbDownloadEntryVettingSkipLogTest extends TestCase
 			'',
 			(string) file_get_contents($log),
 			'the skip line must not fire with the feed-host filter disabled'
+		);
+	}
+
+	/** A host on the LAN's global IPv6 network is the same refusal the helper already logs. */
+	public function testHelperLogsHeaderScopedSkipLineForLanGlobalIpv6Host(): void
+	{
+		$this->seedLan();
+		$GLOBALS['pfb_test_resolve_map']['lan.helper.vet.'] = [
+			['type' => 'AAAA', 'data' => '2001:db8:100:1::2'],
+		];
+		$log = $this->tempFile('pfb_helper_log_');
+		$GLOBALS['pfb']['log'] = $log;
+		$GLOBALS['pfb']['errlog'] = $this->tempFile('pfb_helper_errlog_');
+
+		pfb_log_feed_host_reject('http://lan.helper.vet/list.txt', 'helpervettest', 1);
+
+		$logged = (string) file_get_contents($log);
+		$this->assertStringContainsString(
+			"[ helpervettest ] feed host resolves to a non-permitted address (2001:db8:100:1::2; add it to Block Private-Address Exceptions to allow it) \xe2\x80\x94 skipped",
+			$logged,
+			"a host on a network behind the firewall must log the skip line, got <{$logged}>"
 		);
 	}
 }
