@@ -619,7 +619,7 @@ final class DownloadExtractionExitCodeTest extends TestCase
 		$scope = substr(self::$source, $start, self::closingBraceExclusive(self::$source, $brace) - $start);
 		$this->assertStringContainsString(
 			'exec(pfb_extract_cmd("{$pfb[\'script\']} et {$header_esc} x x x x x '
-			. '{$pfb[\'etblock\']} {$pfb[\'etmatch\']} {$elog}", PFB_EXTRACT_MAX_BLOCKS, FALSE), $output, $retval);', $scope);
+			. '{$pfb[\'etblock\']} {$pfb[\'etmatch\']} " . pfb_et_scope($header) . " {$elog}", PFB_EXTRACT_MAX_BLOCKS, FALSE), $output, $retval);', $scope);
 		$this->assertStringContainsString('return PfbDownloadResult::failure();', $scope);
 		$fail = strpos($scope, 'if (!pfb_download_extraction_succeeded($retval)) {');
 		$this->assertNotFalse($fail, 'the ET branch must gate on the helper exit status');
