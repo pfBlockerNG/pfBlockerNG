@@ -1932,8 +1932,8 @@ block/reject, user pass/match, user block/reject — and the buckets are concate
 sequence the `pass_order` setting dictates. The pfB-owned rules (descr starts `pfB_`, **excluding**
 the DNS-redirect/DoT-block bypass rules, which are kept like user rules) are regenerated unchanged;
 user rules pass through verbatim. Whole buckets move — nothing **inside** a bucket is reordered,
-and **no user rule is duplicated (#532), dropped, or content-mutated** (bar the legacy `_v4`
-alias-suffix upgrade). Cross-bucket movement is exactly what `pass_order` means and is allowed.
+and **no user rule is duplicated (#532), dropped, or content-mutated**.
+Cross-bucket movement is exactly what `pass_order` means and is allowed.
 
 The reorder is applied **independently to the two pf rule groups**, because pf evaluates them
 separately: the **floating** group (always carries the DNSBL/match pass rules; also the pfB

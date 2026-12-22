@@ -239,15 +239,6 @@ function pfb_apply_settings(): array {
 
 	// Configure auto rule suffix.
 	$pfb_filter_rules = config_get_path('filter/rule', []);
-	foreach ($pfb_filter_rules as $rule) {
-
-		// Query for previous IPv4 pfBlockerNG 'alias type' aliasnames which are not in the new '_v4' suffix format
-		foreach (array('source', 'destination') as $rtype) {
-			if (pfb_rule_alias_needs_v4_suffix($rule[$rtype]['address'] ?? '', $rule['ipprotocol'] ?? '')) {
-				$pfb['autorules'] = TRUE;	// Set flag to re-configure Firewall rules and add missing '_v4' suffix
-			}
-		}
-	}
 
 	// Collect any pre-existing suffix from an already-deployed pfB_ rule
 	// (issue #713 — 'found' must reflect a real match, not stay permanently FALSE).
