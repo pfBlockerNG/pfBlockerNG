@@ -297,6 +297,29 @@ final class AdvAliasFieldErrorsTest extends TestCase
 		$this->assertStringContainsString('Must use an existing Alias', $errors[1]);
 	}
 
+	/** A pfBlockerNG-managed alias exists, but the field help rules it out and the autocomplete never offers it. */
+	public function testAManagedAliasIsRejectedInEveryField(): void
+	{
+		$this->seedAliases(['pfB_Ports' => 'port', 'pfB_Europe_v4' => 'urltable', 'UsepfB_Net' => 'network']);
+
+		$errors = pfb_adv_alias_field_errors([
+			'aliasports_in' => 'pfB_Ports', 'aliasports_out' => 'pfB_Ports',
+			'aliasaddr_in' => 'pfB_Europe_v4', 'aliasaddr_out' => 'pfB_Europe_v4',
+		]);
+		$this->assertCount(4, $errors);
+		foreach ($errors as $error) {
+			$this->assertStringContainsString('Must use an existing Alias', $error);
+		}
+		$this->assertSame([], pfb_adv_alias_field_errors(['aliasaddr_in' => 'UsepfB_Net']), 'only the prefix counts');
+	}
+
+	/** Only an empty field means "no alias": a typed 0 is a name like any other. */
+	public function testAZeroIsATypedNameNotAnEmptyField(): void
+	{
+		$this->assertCount(1, pfb_adv_alias_field_errors(['aliasaddr_in' => '0']));
+		$this->assertSame([], pfb_adv_alias_field_errors(['aliasaddr_in' => '']));
+	}
+
 	// -----------------------------------------------------------------------
 	// Every field is validated independently — each direction reports its own
 	// error (branch coverage across all four fields).

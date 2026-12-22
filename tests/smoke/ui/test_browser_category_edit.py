@@ -73,7 +73,7 @@ from .test_category_edit import (
     _ipv6_payload,
     _post_form,
 )
-from .webui import extract_csrf_token, looks_like_login_page
+from .webui import extract_csrf_token, looks_like_login_page, scrape_form_fields
 
 sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 expect = sync_api.expect
@@ -447,16 +447,12 @@ def test_addrow_clones_a_source_row_and_renumbers(
 
 
 # --------------------------------------------------------------------------- #
-# Alias-type normalization (#802, sibling of #676/#636): a wrong-type alias
-# submitted to a port/address field is silently normalized away, not rejected.
+# Advanced alias fields (#5381, before it #802 and #636): a name that is no usable alias refuses the save.
 #
-# The save round-trip's "Validate Select field options" whitelist sanitiser
-# (pfblockerng_category_edit.php ~479-513) resets any field whose submitted
-# value is not a key in its type-specific options dropdown to '' BEFORE
-# ``pfb_adv_alias_field_errors()`` (~620) ever runs -- so a wrong-type alias
-# name never reaches validation as an error, it is dropped. This is the same
-# normalize-before-validate contract already pinned for the sibling IP-settings
-# page by ``tests/php/IpSettingsAdvAliasValidationTest.php``.
+# The fields are free text. A name of the wrong type, or of no alias, is reported by
+# ``pfb_adv_alias_field_errors()``, nothing is written, and the form keeps what was typed. Every refused name is
+# listed in ``tests/php/CategoryEditAdvAliasRefusalTest.php``; the GeoIP pages are covered by
+# ``test_geoip_adv_alias_refusal.py``.
 #
 # Implementation note: driving the save through a Playwright browser would
 # require navigating away from the page on submit (the response page replaces
@@ -581,48 +577,25 @@ def _ipv4_payload(rowid: int, aliasname: str, **overrides: str) -> dict[str, str
     return payload
 
 
-def test_alias_type_port_field_normalizes_network_alias_away(
+def test_alias_type_port_field_refuses_a_network_alias(
     webui: "WebUI",
     smoke_vm: helpers.SmokeVM,
     browser_page: "Page",  # noqa: ARG001
     screenshot_dir: Path,  # noqa: ARG001
 ) -> None:
-    """Saving a network alias into ``aliasports_in`` is silently normalized away, not rejected.
-
-    Scenario: the category_edit save round-trip runs TWO steps in order -- first a "Validate
-    Select field options" whitelist sanitiser (pfblockerng_category_edit.php ~479-513), then
-    ``pfb_adv_alias_field_errors($_POST)`` (~620). ``$options_aliasports_in`` is built from
-    PORT-type aliases only (~419-426), so a NETWORK-type alias name is never a key in it: the
-    whitelist step resets ``$_POST['aliasports_in']`` to ``''`` BEFORE the validator ever runs,
-    so ``pfb_adv_alias_field_errors()`` sees an empty field and emits nothing -- the save
-    proceeds and the wrong-type value is dropped, not rejected.
-
-    Background:
-        This is the same two-step, normalize-before-validate contract already pinned for the
-        sibling IP-settings page by ``tests/php/IpSettingsAdvAliasValidationTest.php`` (#676,
-        sibling of #636): "a non-existent or wrong-type value never reaches validation as an
-        error -- it is reset to '' and saved empty". Issue #802 is this same behaviour on
-        category_edit's own save round-trip: the old oracle here expected a loud
-        ``'Must use a Port-type alias'`` rejection that the page, by this design, never emits
-        on this path -- it never passed against a live VM.
+    """A name that is no port alias in ``aliasports_in`` refuses the save; a port alias is saved.
 
     Given:
-        - A network alias ``smkbwtypenet`` exists in the firewall config.
-        - A port alias ``smkbwtypeport`` exists in the firewall config.
-        - The target IPv4 rowid is free (no ``aliasports_in`` set yet).
-    When (normalize):
-        POST the IPv4 save with ``aliasports_in=smkbwtypenet`` (a network alias in a port
-        field), ``autoports_in=on``, ``autoproto_in=tcp``.
-    Then (normalize):
-        - The response contains NEITHER ``Must use a Port-type alias`` NOR
-          ``Must use an existing Alias`` -- the value never reaches validation as an error.
-        - The save WENT THROUGH: ``aliasname`` is written (a rejected save writes nothing).
-        - The wrong-type value was dropped: ``aliasports_in`` reads back as ``''``.
+        - A network alias ``smkbwtypenet`` and a port alias ``smkbwtypeport`` exist in the firewall config.
+        - The target IPv4 rowid is free.
+    When (refuse):
+        POST the IPv4 save with ``aliasports_in`` = the network alias, and then = a name of no alias.
+    Then (refuse):
+        - The response names the error, nothing is written, and the field still shows what was typed.
     When (accept):
-        POST the same payload with ``aliasports_in=smkbwtypeport`` (a correct port alias).
+        POST the same payload with ``aliasports_in`` = the port alias.
     Then (accept):
-        - The response contains no alias-type error.
-        - ``aliasports_in`` reads back as ``smkbwtypeport``.
+        - The response contains no alias error and ``aliasports_in`` reads back as the port alias.
     """
     vm = smoke_vm
     net_alias = "smkbwtypenet"
@@ -638,49 +611,24 @@ def test_alias_type_port_field_normalizes_network_alias_away(
         _mk_alias(vm, net_alias, "network", "192.0.2.0/24")
         _mk_alias(vm, port_alias, "port", "8080")
 
-        # BEFORE: rowid is free (no aliasports_in set yet).
-        assert helpers.config_get(vm, f"{base}/aliasports_in") == "", (
-            f"precondition: rowid {rowid} not free (aliasports_in already set)"
-        )
-
-        # NORMALIZE: a network alias in a port field is silently dropped, not rejected.
-        norm_body = _post_ipv4_form(
-            webui,
-            _ipv4_payload(
-                rowid,
-                aliasname,
-                autoports_in="on",
-                autoproto_in="tcp",
-                aliasports_in=net_alias,
-            ),
-        )
-        for error in ("Must use a Port-type alias", "Must use an existing Alias"):
-            assert error not in norm_body, (
-                f"expected NO {error!r} error -- the whitelist sanitiser resets a wrong-type "
-                f"alias to '' before pfb_adv_alias_field_errors() ever runs, so this value "
-                f"never reaches validation as an error.\n"
-                f"  response input-errors block: {input_errors_block(norm_body) or NO_INPUT_ERRORS}"
+        # REFUSE: a network alias, and a name of no alias, in a port field.
+        # The last one shows that the page prints the name HTML-encoded in the field; the error does not repeat it.
+        markup = 'smkbw"<b>&none'
+        for typed, error in (
+            (net_alias, "Must use a Port-type alias"),
+            ("smkbwnone", "Must use an existing Alias"),
+            (markup, "Must use an existing Alias"),
+        ):
+            body = _post_ipv4_form(
+                webui,
+                _ipv4_payload(rowid, aliasname, autoports_in="on", autoproto_in="tcp", aliasports_in=typed),
             )
-
-        # The save WENT THROUGH -- a rejected save would write nothing at all.
-        got_aliasname = helpers.config_get(vm, f"{base}/aliasname")
-        assert got_aliasname == aliasname, (
-            f"expected the save to go through (a rejected save writes nothing)\n"
-            f"  expected aliasname: {aliasname!r}\n"
-            f"  actual aliasname  : {got_aliasname!r}\n"
-            f"  response input-errors block: {input_errors_block(norm_body) or NO_INPUT_ERRORS}"
-        )
-
-        # The wrong-type value was dropped -- normalized to '', not saved verbatim.
-        # config_get() reads absent and ''-valued keys identically, so this check alone
-        # cannot tell "normalized" from "rejected, row never written" -- the aliasname
-        # assert above is what rules the rejected case out. Keep it first.
-        got_ports_in = helpers.config_get(vm, f"{base}/aliasports_in")
-        assert got_ports_in == "", (
-            f"expected the wrong-type alias to be normalized away\n"
-            f"  expected aliasports_in: ''\n"
-            f"  actual aliasports_in  : {got_ports_in!r}"
-        )
+            errors = input_errors_block(body) or NO_INPUT_ERRORS
+            assert error in errors, f"typed {typed!r}: expected {error!r}\n  response input-errors block: {errors}"
+            assert scrape_form_fields(body).get("aliasports_in") == typed, f"the form does not show {typed!r} any more"
+            assert markup not in body, "the refused name is printed as markup"
+            stored = helpers.config_get(vm, f"{base}/aliasname")
+            assert stored == "", f"typed {typed!r}: a refused save wrote the group {stored!r}"
 
         # ACCEPT: a correct port alias in the port field is saved as-is (unchanged semantics).
         accept_body = _post_ipv4_form(
