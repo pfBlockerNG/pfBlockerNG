@@ -106,6 +106,24 @@ final class NatRuleAliasNameTest extends TestCase
 		$this->assertSame($rules, config_get_path('nat/rule'));
 	}
 
+	#[DataProvider('suffixedNameProvider')]
+	public function testANameWithASuffixStaysNextToAGroupNamedAfterIt(string $name): void
+	{
+		// A group may itself be named X_v4 or X_v6; its alias is not the one a rule over X's old alias means.
+		$rules = [self::natRule('source', $name)];
+		config_set_path('nat/rule', $rules);
+		config_set_path('aliases/alias', [['name' => "{$name}_v4"]]);
+
+		$this->assertFalse(self::runNameStep(), 'the configuration is not written');
+		$this->assertSame($rules, config_get_path('nat/rule'));
+	}
+
+	/** @return array<string, array{string}> */
+	public static function suffixedNameProvider(): array
+	{
+		return ['_v4' => ['pfB_Watch_v4'], '_v6' => ['pfB_Watch_v6']];
+	}
+
 	public function testANameStaysWhenThePassRemovesTheAliasWithTheSuffix(): void
 	{
 		$this->passOver([], self::group('Watch', 'Alias_Deny'));
