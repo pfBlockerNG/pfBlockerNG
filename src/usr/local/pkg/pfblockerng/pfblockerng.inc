@@ -22042,6 +22042,30 @@ function ip_explode($ip) {
 }
 
 
+// issue #5417: recorded members, or the alias's own name when it has no record.
+// Word-character names only. Shell-quoted paths that exist in denydir, permitdir,
+// matchdir and nativedir; '' when none exist.
+function pfb_alias_list_files(string $alias): string {
+	global $pfb;
+
+	$recorded = pfb_alias_members_recorded([$alias]);
+	$names = isset($recorded[$alias]) ? pfb_alias_members_split($recorded[$alias]) : [$alias];
+	$files = [];
+	foreach ($names as $name) {
+		if (preg_match('/^\w+$/', $name) !== 1) {
+			continue;
+		}
+		foreach ([$pfb['denydir'], $pfb['permitdir'], $pfb['matchdir'], $pfb['nativedir']] as $dir) {
+			$path = "{$dir}/{$name}.txt";
+			if (is_file($path)) {
+				$files[] = escapeshellarg($path);
+			}
+		}
+	}
+	return implode(' ', $files);
+}
+
+
 // Determine the header which Alerted an IP address and return the header name
 function find_reported_header($ip, $pfbfolder, $geoip=FALSE) {
 	global $pfb;
@@ -28279,10 +28303,11 @@ function pfb_daemon_filterlog() {
 					$ip_cache = FALSE;
 					$db_handle = pfb_open_sqlite(7, 'Query ip cache');
 					if ($db_handle) {
-						$db_update = "SELECT * FROM ipcache WHERE host = :host;";
+						$db_update = "SELECT host, alias, q0, q1, geoip, resolved_host FROM ipcache WHERE host = :host AND alias = :alias;";
 						$stmt = $db_handle->prepare($db_update);
 						if ($stmt) {
 							$stmt->bindValue(':host', $host, SQLITE3_TEXT);
+							$stmt->bindValue(':alias', $pfb_alias, SQLITE3_TEXT);
 							$result = $stmt->execute();
 							if ($result) {
 								$ip_cache = $result->fetchArray(SQLITE3_ASSOC);
@@ -28301,7 +28326,17 @@ function pfb_daemon_filterlog() {
 						}
 						$geoip_lock = $geoip_folder ? pfb_geoip_generation_read_lock() : FALSE;
 						$geoip_deferred = $geoip_folder && $geoip_lock === FALSE;
-						$pfb_query = find_reported_header($host, $folder, $geoip_folder);
+						// issue #5417: continent reads country lists (folder names no list); else this alias's files.
+						if ($geoip_folder) {
+							$pfb_query = find_reported_header($host, '', TRUE);
+						}
+						else {
+							$own_files = pfb_alias_list_files($pfb_alias);
+							$pfb_query = ($own_files === '') ? array('Unknown', 'Unknown') : find_reported_header($host, $own_files, FALSE);
+						}
+						if ($pfb_query[0] === 'Unknown') {
+							$pfb_query = find_reported_header($host, $folder, $geoip_folder);
+						}
 
 						// Report specific ET IQRisk details
 						if ($et_enabled && strpos($pfb_query[0], "{$et_header}") !== FALSE) {
@@ -28338,7 +28373,7 @@ function pfb_daemon_filterlog() {
 
 						// Save entry to IP cache only when attribution was not deferred by a GeoIP swap.
 						if (!$geoip_deferred) {
-							$db_update = "INSERT into ipcache ( host, q0, q1, geoip, resolved_host ) VALUES ( :host, :q0, :q1, :geoip, :resolved_host )";
+							$db_update = "INSERT into ipcache ( host, alias, q0, q1, geoip, resolved_host ) VALUES ( :host, :alias, :q0, :q1, :geoip, :resolved_host )";
 							$db_handle = pfb_open_sqlite(7, 'Add to IP cache');
 							if ($db_handle) {
 								$pfb_host	= pfb_filter($host, PFB_FILTER_HTML, 'pfb_daemon_filterlog');
@@ -28350,6 +28385,7 @@ function pfb_daemon_filterlog() {
 								$stmt = $db_handle->prepare($db_update);
 								if ($stmt) {
 									$stmt->bindValue(':host', $host, SQLITE3_TEXT);
+									$stmt->bindValue(':alias', $pfb_alias, SQLITE3_TEXT);
 									$stmt->bindValue(':q0', $pfb_query[0], SQLITE3_TEXT);
 									$stmt->bindValue(':q1', $pfb_query[1], SQLITE3_TEXT);
 									$stmt->bindValue(':geoip', $geoip, SQLITE3_TEXT);
@@ -28470,9 +28506,8 @@ function pfb_daemon_filterlog() {
 						}
 					}
 
-					// Log: "Date timestamp/Tracker ID/Interface/Interface Name/Action/IP Version"
-					$ts_formatted = pfb_filterlog_timestamp($f, $log_type, time());
-					$log = "{$ts_formatted},{$d[3]},{$d[4]},{$int},{$d[6]},{$d[8]},";
+					// Log prefix a repeat keeps: "Tracker ID/Interface/Interface Name/Action/IP Version"
+					$log = "{$d[3]},{$d[4]},{$int},{$d[6]},{$d[8]},";
 
 					// Details:	"Direction/GeoIP/Aliasname/IP evaluated/Feed Name/Resolved Hostname/Client Hostname/ASN,ASN Domain,ASN Name/Duplicate status"
 					// issue #1369: the single pipe-blob ASN field is replaced by 3 plain
@@ -28506,7 +28541,9 @@ function pfb_daemon_filterlog() {
 						$log		.= "{$d[13]},{$d[12]},{$d[15]},{$d[16]},{$d[17]},{$d[18]}";
 					}
 				}
-				@file_put_contents("{$iplog}", "{$log},{$details},{$dup_entry}\n", FILE_APPEND | LOCK_EX);
+				// issue #5418: the time is this packet's; $log is the prefix a repeat keeps.
+				$ts_formatted = pfb_filterlog_timestamp($f, $log_type, time());
+				@file_put_contents("{$iplog}", "{$ts_formatted},{$log},{$details},{$dup_entry}\n", FILE_APPEND | LOCK_EX);
 
 				// ADR-38: emit one syslog record per CSV line when the toggle is on.
 				// Refresh the daemon's config first so a LIVE log_syslog toggle takes
@@ -28558,7 +28595,7 @@ function pfb_daemon_filterlog() {
 
 				// Write to Unified Log (schema owned by pfb_unified_format_ip — ADR-38 Amendment 1)
 				if ($dup_entry == '+') {
-					@file_put_contents("{$pfb['unilog']}", pfb_unified_format_ip(array('l_type' => $l_type, 'log' => $log, 'details' => $details, 'dup' => $dup_entry)) . "\n", FILE_APPEND | LOCK_EX);
+					@file_put_contents("{$pfb['unilog']}", pfb_unified_format_ip(array('l_type' => $l_type, 'log' => "{$ts_formatted},{$log}", 'details' => $details, 'dup' => $dup_entry)) . "\n", FILE_APPEND | LOCK_EX);
 				}
 			}
 		}
@@ -28905,7 +28942,7 @@ function pfb_sqlite_table_spec(int $table): array {
 		case 6:
 			return [ 'db_table' => 'lastclear', 'db_create' => "CREATE TABLE IF NOT EXISTS lastclear ( row INTEGER, lastipclear TEXT, lastdnsblclear TEXT );" ];
 		case 7:
-			return [ 'db_table' => 'ipcache', 'db_create' => "CREATE TABLE IF NOT EXISTS ipcache ( host TEXT, q0 TEXT, q1 TEXT, geoip TEXT, resolved_host TEXT );" ];
+			return [ 'db_table' => 'ipcache', 'db_create' => "CREATE TABLE IF NOT EXISTS ipcache ( host TEXT, alias TEXT, q0 TEXT, q1 TEXT, geoip TEXT, resolved_host TEXT );" ];
 		default:
 			return [ 'db_table' => '', 'db_create' => '' ];
 	}
