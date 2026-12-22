@@ -914,6 +914,14 @@ if (!function_exists('interface_has_gateway')) {
 	}
 }
 
+if (!function_exists('interface_has_gatewayv6')) {
+	// pfSense interfaces.inc: TRUE for an interface with an IPv6 gateway. Tests seed
+	// $GLOBALS['pfb_test_interfaces_with_gatewayv6'] (a plain list of names, default []).
+	function interface_has_gatewayv6($friendly) {
+		return in_array($friendly, $GLOBALS['pfb_test_interfaces_with_gatewayv6'] ?? [], TRUE);
+	}
+}
+
 if (!function_exists('get_staticroutes')) {
 	// pfSense util.inc: the static routes of config.xml (staticroutes/route) that are subnets, without the
 	// disabled ones when $returnenabledroutesonly (alias expansion is not modelled).
@@ -1515,6 +1523,10 @@ if (!function_exists('get_configured_interface_list')) {
 	// pfSense util.inc: name => name of every enabled, assigned interface. Tests seed $GLOBALS['pfb_test_interfaces']
 	// (the map get_configured_interface_with_descr() reads); absent: the one interface every box has, `lan`.
 	function get_configured_interface_list($with_disabled = false) {
+		// Counted only when a test arms $GLOBALS['pfb_test_interface_list_calls'].
+		if (array_key_exists('pfb_test_interface_list_calls', $GLOBALS)) {
+			$GLOBALS['pfb_test_interface_list_calls']++;
+		}
 		$names = array_keys($GLOBALS['pfb_test_interfaces'] ?? ['lan' => 'LAN']);
 		return array_combine($names, $names);
 	}

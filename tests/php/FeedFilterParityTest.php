@@ -42,11 +42,36 @@ final class FeedFilterParityTest extends TestCase
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_resolve_map'] = [];
 		$GLOBALS['pfb_test_configured_ips'] = [];
+		$this->clearLocalNetworks();
 	}
 
 	protected function tearDown(): void
 	{
 		unset($GLOBALS['config'], $GLOBALS['pfb_test_resolve_map'], $GLOBALS['pfb_test_configured_ips']);
+		$this->clearLocalNetworks();
+	}
+
+	private function clearLocalNetworks(): void
+	{
+		unset(
+			$GLOBALS['pfb']['feed_local_networks'],
+			$GLOBALS['pfb_test_interfaces'],
+			$GLOBALS['pfb_test_interfaces_with_gateway'],
+			$GLOBALS['pfb_test_interfaces_with_gatewayv6'],
+			$GLOBALS['pfb_test_configured_ipv6'],
+			$GLOBALS['pfb_test_interface_subnetv6'],
+		);
+	}
+
+	/** LAN IPv6 is track6: only the runtime address, nothing static in config. */
+	private function seedLan(): void
+	{
+		$this->clearLocalNetworks();
+		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN'];
+		$GLOBALS['pfb_test_interfaces_with_gateway'] = [];
+		$GLOBALS['pfb_test_interfaces_with_gatewayv6'] = [];
+		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8:100:1::1'];
+		$GLOBALS['pfb_test_interface_subnetv6'] = ['lan' => '64'];
 	}
 
 	/** The host guard's boolean verdict for a host (reason/pin discarded — the gate
@@ -203,5 +228,20 @@ final class FeedFilterParityTest extends TestCase
 		// short-circuiting on the leading self address, keeping the verdicts in parity.
 		$this->assertFalse($this->guardVerdict('mixed.parity'), 'guard rejects on the foreign-internal address');
 		$this->assertFalse($this->validatorVerdict($rootUrl), 'validator must also reject — no self short-circuit');
+	}
+
+	/** A host on the LAN's global IPv6 network is refused by the URL gate and by the guard. */
+	public function testLanGlobalIpv6HostIsRejectedByValidatorAndGuard(): void
+	{
+		$this->seedLan();
+		$GLOBALS['pfb_test_resolve_map']['lan.feed.example.'] = [
+			['type' => 'AAAA', 'data' => '2001:db8:100:1::2'],
+		];
+
+		$this->assertFalse($this->guardVerdict('lan.feed.example'), 'a host on a network behind the firewall is not permitted');
+		$this->assertFalse(
+			$this->validatorVerdict('https://lan.feed.example/list.txt'),
+			'PFB_FILTER_URL must refuse that host too'
+		);
 	}
 }

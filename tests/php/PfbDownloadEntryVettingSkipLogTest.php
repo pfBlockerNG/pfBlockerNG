@@ -49,6 +49,7 @@ final class PfbDownloadEntryVettingSkipLogTest extends TestCase
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_resolve_map'] = [];
 		$GLOBALS['pfb_test_configured_ips'] = [];
+		$this->clearLocalNetworks();
 		foreach (['log', 'errlog', 'pnow', 'runlog', 'runlog_active', 'cron_update'] as $k) {
 			$this->saved[$k] = [array_key_exists($k, $GLOBALS['pfb'] ?? []), $GLOBALS['pfb'][$k] ?? null];
 		}
@@ -60,6 +61,7 @@ final class PfbDownloadEntryVettingSkipLogTest extends TestCase
 	protected function tearDown(): void
 	{
 		unset($GLOBALS['config'], $GLOBALS['pfb_test_resolve_map'], $GLOBALS['pfb_test_configured_ips']);
+		$this->clearLocalNetworks();
 		foreach ($this->saved as $k => [$existed, $value]) {
 			if (!$existed) {
 				unset($GLOBALS['pfb'][$k]);
@@ -73,6 +75,29 @@ final class PfbDownloadEntryVettingSkipLogTest extends TestCase
 			}
 		}
 		$this->tmpfiles = [];
+	}
+
+	private function clearLocalNetworks(): void
+	{
+		unset(
+			$GLOBALS['pfb']['feed_local_networks'],
+			$GLOBALS['pfb_test_interfaces'],
+			$GLOBALS['pfb_test_interfaces_with_gateway'],
+			$GLOBALS['pfb_test_interfaces_with_gatewayv6'],
+			$GLOBALS['pfb_test_configured_ipv6'],
+			$GLOBALS['pfb_test_interface_subnetv6'],
+		);
+	}
+
+	/** LAN IPv6 is track6: only the runtime address, nothing static in config. */
+	private function seedLan(): void
+	{
+		$this->clearLocalNetworks();
+		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN'];
+		$GLOBALS['pfb_test_interfaces_with_gateway'] = [];
+		$GLOBALS['pfb_test_interfaces_with_gatewayv6'] = [];
+		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8:100:1::1'];
+		$GLOBALS['pfb_test_interface_subnetv6'] = ['lan' => '64'];
 	}
 
 	private function tempFile(string $prefix): string
@@ -348,6 +373,27 @@ final class PfbDownloadEntryVettingSkipLogTest extends TestCase
 			'',
 			(string) file_get_contents($log),
 			'the skip line must not fire with the feed-host filter disabled'
+		);
+	}
+
+	/** A host on the LAN's global IPv6 network is the same refusal the helper already logs. */
+	public function testHelperLogsHeaderScopedSkipLineForLanGlobalIpv6Host(): void
+	{
+		$this->seedLan();
+		$GLOBALS['pfb_test_resolve_map']['lan.helper.vet.'] = [
+			['type' => 'AAAA', 'data' => '2001:db8:100:1::2'],
+		];
+		$log = $this->tempFile('pfb_helper_log_');
+		$GLOBALS['pfb']['log'] = $log;
+		$GLOBALS['pfb']['errlog'] = $this->tempFile('pfb_helper_errlog_');
+
+		pfb_log_feed_host_reject('http://lan.helper.vet/list.txt', 'helpervettest', 1);
+
+		$logged = (string) file_get_contents($log);
+		$this->assertStringContainsString(
+			"[ helpervettest ] feed host resolves to a non-permitted address \xe2\x80\x94 skipped",
+			$logged,
+			"a host on a network behind the firewall must log the skip line, got <{$logged}>"
 		);
 	}
 }

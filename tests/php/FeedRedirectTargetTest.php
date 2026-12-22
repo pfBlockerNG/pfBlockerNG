@@ -29,11 +29,36 @@ final class FeedRedirectTargetTest extends TestCase
 	{
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_resolve_map'] = [];
+		$this->clearLocalNetworks();
 	}
 
 	protected function tearDown(): void
 	{
 		unset($GLOBALS['config'], $GLOBALS['pfb_test_resolve_map']);
+		$this->clearLocalNetworks();
+	}
+
+	private function clearLocalNetworks(): void
+	{
+		unset(
+			$GLOBALS['pfb']['feed_local_networks'],
+			$GLOBALS['pfb_test_interfaces'],
+			$GLOBALS['pfb_test_interfaces_with_gateway'],
+			$GLOBALS['pfb_test_interfaces_with_gatewayv6'],
+			$GLOBALS['pfb_test_configured_ipv6'],
+			$GLOBALS['pfb_test_interface_subnetv6'],
+		);
+	}
+
+	/** LAN IPv6 is track6: only the runtime address, nothing static in config. */
+	private function seedLan(): void
+	{
+		$this->clearLocalNetworks();
+		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN'];
+		$GLOBALS['pfb_test_interfaces_with_gateway'] = [];
+		$GLOBALS['pfb_test_interfaces_with_gatewayv6'] = [];
+		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8:100:1::1'];
+		$GLOBALS['pfb_test_interface_subnetv6'] = ['lan' => '64'];
 	}
 
 	/** Drive the helper, returning [result, reason, pinned]. */
@@ -228,5 +253,37 @@ final class FeedRedirectTargetTest extends TestCase
 		$ascii  = '';
 		$this->assertTrue(pfb_feed_host_allowed('Feeds.Example', $reason, $pinned, $ascii));
 		$this->assertSame('Feeds.Example', $ascii);
+	}
+
+	/** A redirect onto a host on the LAN's global IPv6 network is refused. */
+	public function testRedirectToLanGlobalIpv6HostIsRefused(): void
+	{
+		$this->seedLan();
+		$GLOBALS['pfb_test_resolve_map']['lan.example.'] = [
+			['type' => 'AAAA', 'data' => '2001:db8:100:1::2'],
+		];
+
+		[$result, $reason, $pinned] = $this->redirect('https://lan.example/feed.txt', 'https://feed.example/list.txt');
+
+		$this->assertFalse($result);
+		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertSame('', $pinned);
+	}
+
+	/** An exceptions-list address is the pin; an unlisted LAN address beside it does not refuse the hop. */
+	public function testRedirectPinsTheExceptionsListAddressAheadOfAnUnlistedLanHost(): void
+	{
+		$this->seedLan();
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_feed_internal_allowlist', base64_encode('10.4.5.6'));
+		$GLOBALS['pfb_test_resolve_map']['lan.example.'] = [
+			['type' => 'AAAA', 'data' => '2001:db8:100:1::2'],
+			['type' => 'A', 'data' => '10.4.5.6'],
+		];
+
+		[$result, $reason, $pinned] = $this->redirect('https://lan.example/feed.txt', 'https://feed.example/list.txt');
+
+		$this->assertIsArray($result, "reason: {$reason}");
+		$this->assertSame('', $reason);
+		$this->assertSame('10.4.5.6', $pinned, 'the hop is pinned to the exceptions-list address');
 	}
 }

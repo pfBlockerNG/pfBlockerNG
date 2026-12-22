@@ -83,6 +83,7 @@ final class DownloadSelfHostedRouteTest extends TestCase
 
 	protected function setUp(): void
 	{
+		$this->clearLocalNetworks();
 		$workdir = tempnam(sys_get_temp_dir(), 'pfbsh');
 		$this->assertNotFalse($workdir);
 		$this->assertTrue(unlink($workdir) && mkdir($workdir, 0700));
@@ -133,6 +134,29 @@ final class DownloadSelfHostedRouteTest extends TestCase
 			@unlink((string) $f);
 		}
 		@rmdir($this->workdir);
+		$this->clearLocalNetworks();
+	}
+
+	private function clearLocalNetworks(): void
+	{
+		unset(
+			$GLOBALS['pfb']['feed_local_networks'],
+			$GLOBALS['pfb_test_interfaces'],
+			$GLOBALS['pfb_test_interfaces_with_gateway'],
+			$GLOBALS['pfb_test_interfaces_with_gatewayv6'],
+			$GLOBALS['pfb_test_configured_ipv6'],
+			$GLOBALS['pfb_test_interface_subnetv6'],
+		);
+	}
+
+	/** LAN IPv6 is track6: only the runtime address, nothing static in config. */
+	private function seedLan(): void
+	{
+		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN'];
+		$GLOBALS['pfb_test_interfaces_with_gateway'] = [];
+		$GLOBALS['pfb_test_interfaces_with_gatewayv6'] = [];
+		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8:100:1::1'];
+		$GLOBALS['pfb_test_interface_subnetv6'] = ['lan' => '64'];
 	}
 
 	private function fetch(string $url): PfbDownloadResult
@@ -374,5 +398,50 @@ final class DownloadSelfHostedRouteTest extends TestCase
 		$log = $this->logText();
 		$this->assertFalse($result->success);
 		$this->assertStringContainsString(self::GUARD_REFUSAL, $log, 'log was: ' . $log);
+	}
+
+	/**
+	 * A host that answers a public address while entry vets the URL, and a LAN global IPv6 address
+	 * when the http branch resolves it again, is refused before any connection.
+	 */
+	public function test_a_remote_url_that_later_answers_a_lan_global_ipv6_host_is_refused_before_connecting(): void
+	{
+		$this->seedLan();
+		$lookups = 0;
+		$GLOBALS['pfb_test_resolve_map']['lan.feed.example.'] = function () use (&$lookups): array {
+			$lookups++;
+			return [['type' => 'AAAA', 'data' => $lookups <= 2 ? '203.0.113.50' : '2001:db8:100:1::2']];
+		};
+		$hadConnect = array_key_exists(CURLOPT_CONNECTTIMEOUT, $GLOBALS['pfb']['curl_defaults']);
+		$savedConnect = $hadConnect ? $GLOBALS['pfb']['curl_defaults'][CURLOPT_CONNECTTIMEOUT] : NULL;
+		$GLOBALS['pfb']['curl_defaults'][CURLOPT_CONNECTTIMEOUT] = 1;
+
+		try {
+			$result = pfb_download(new PfbDownloadRequest(
+				listUrl: 'http://lan.feed.example/list.txt',
+				downloadPath: "{$this->workdir}/feed",
+				flex: FALSE,
+				header: 'SelfRouteFeed',
+				format: '',
+				logType: 1,
+				timeout: 1,
+			));
+		} finally {
+			if ($hadConnect) {
+				$GLOBALS['pfb']['curl_defaults'][CURLOPT_CONNECTTIMEOUT] = $savedConnect;
+			} else {
+				unset($GLOBALS['pfb']['curl_defaults'][CURLOPT_CONNECTTIMEOUT]);
+			}
+		}
+
+		$log = $this->logText();
+		$this->assertGreaterThan(2, $lookups, 'the http branch must resolve the host again after entry vetting');
+		$this->assertStringContainsString(
+			self::GUARD_REFUSAL,
+			$log,
+			'a host on a network behind the firewall is refused before any connection; log was: ' . $log
+		);
+		$this->assertStringNotContainsString('cURL Error', $log, 'the refusal must happen before a connection; log was: ' . $log);
+		$this->assertFalse($result->success);
 	}
 }
