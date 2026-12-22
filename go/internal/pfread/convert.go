@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"path"
+	"reflect"
 	"slices"
 
 	"go4.org/netipx"
@@ -71,9 +73,9 @@ func Convert(l *Loaded) *fwsim.Ruleset {
 		return &fwsim.Ruleset{}
 	}
 	c := converter{l, map[string]bool{}}
-	for _, rules := range l.Rules {
-		for _, r := range rules {
-			c.tags[r.Tag] = true
+	for kind := range kinds {
+		for _, s := range c.steps(kind) {
+			c.tags[s.Tag] = true
 		}
 	}
 	return &fwsim.Ruleset{
@@ -89,12 +91,60 @@ type converter struct {
 
 var kinds = map[uint8]string{pfnl.Filter: "filter", pfnl.NAT: "nat", pfnl.Binat: "binat", pfnl.RDR: "rdr"}
 
-func id(kind uint8, r *pfnl.Rule) string { return fmt.Sprintf("%s/%d", kinds[kind], r.Nr) }
+// step is a rule where pf evaluates it.
+type step struct {
+	*pfnl.Rule
+	anchor string // that holds the rule, "" for the main ruleset
+}
+
+// id is the rule's kind and number, with the path of its anchor between them: filter/85, rdr/miniupnpd/0.
+func (s step) id(kind uint8) string {
+	return fmt.Sprintf("%s/%d", path.Join(kinds[kind], s.anchor), s.Nr)
+}
+
+// steps lists the rules of the kind with those of an anchor in the place of the rule that steps into it. Where that would not say what
+// pf does, the rule that steps into it stays, as unknown.
+func (c converter) steps(kind uint8) (out []step) {
+	for i := range c.Rules[kind] {
+		r := &c.Rules[kind][i]
+		sets := c.Anchors[Anchor{kind, r.AnchorCall}]
+		if r.AnchorCall == "" || len(sets) > 0 && !inPlace(kind, r, sets) {
+			out = append(out, step{r, ""})
+			continue
+		}
+		if kind != pfnl.Filter { // pf goes on to the next anchor after a match, so the last decides
+			sets = slices.Clone(sets)
+			slices.Reverse(sets)
+		}
+		for _, rs := range sets {
+			for j := range rs.Rules {
+				out = append(out, step{&rs.Rules[j], rs.Anchor})
+			}
+		}
+	}
+	return out
+}
+
+// inPlace is whether the rules of the anchors can stand in one list in the place of the rule that steps into them: it has no condition
+// or effect of its own, and among translations no rule ends only its anchor or can see the tag of another anchor's.
+func inPlace(kind uint8, call *pfnl.Rule, sets []*pfnl.Ruleset) bool {
+	bare := pfnl.Rule{Nr: call.Nr, Tracker: call.Tracker, Labels: call.Labels, Action: call.Action, AnchorCall: call.AnchorCall}
+	if !reflect.DeepEqual(*call, bare) {
+		return false
+	}
+	for _, rs := range sets {
+		for _, r := range rs.Rules {
+			if kind != pfnl.Filter && (r.Action != kind || len(sets) > 1 && (r.Tag != "" || r.Tagged != "")) {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 func (c converter) filters(at fwsim.Point) fwsim.List {
 	l := fwsim.List{Kind: fwsim.Filter, Default: fwsim.Pass, DefaultID: "filter/default"}
-	for i := range c.Rules[pfnl.Filter] {
-		r := &c.Rules[pfnl.Filter][i]
+	for _, r := range c.steps(pfnl.Filter) {
 		rule, ok := c.filter(r, at)
 		if !ok {
 			continue
@@ -115,7 +165,7 @@ func (c converter) filters(at fwsim.Point) fwsim.List {
 }
 
 // filter is the rule as pf_match_rule sees it at that end, if it can match a new connection there.
-func (c converter) filter(r *pfnl.Rule, at fwsim.Point) (fwsim.Rule, bool) {
+func (c converter) filter(r step, at fwsim.Point) (fwsim.Rule, bool) {
 	rule, ok := c.common(pfnl.Filter, r, at)
 	if !ok {
 		return rule, false
@@ -152,7 +202,7 @@ func (c converter) filter(r *pfnl.Rule, at fwsim.Point) (fwsim.Rule, bool) {
 	case r.RouteKind != routeTo || r.Action != actPass:
 		rule.Unknown = cmp.Or(rule.Unknown, "route")
 	default:
-		gw, ok := gateways(r)
+		gw, ok := gateways(r.Rule)
 		if !ok {
 			rule.Unknown = cmp.Or(rule.Unknown, "route")
 		}
@@ -162,12 +212,11 @@ func (c converter) filter(r *pfnl.Rule, at fwsim.Point) (fwsim.Rule, bool) {
 }
 
 // common is what filter and translation rules share: whether the rule applies at that end, its conditions, and why it cannot be told.
-func (c converter) common(kind uint8, r *pfnl.Rule, at fwsim.Point) (rule fwsim.Rule, ok bool) {
-	if r.Dir == dirIn && at == fwsim.Egress || r.Dir == dirOut && at == fwsim.Ingress || r.Flags&(fragment|expired) != 0 ||
-		r.AnchorCall != "" && len(c.Anchors[Anchor{kind, r.AnchorCall}]) == 0 {
+func (c converter) common(kind uint8, r step, at fwsim.Point) (rule fwsim.Rule, ok bool) {
+	if r.Dir == dirIn && at == fwsim.Egress || r.Dir == dirOut && at == fwsim.Ingress || r.Flags&(fragment|expired) != 0 {
 		return rule, false
 	}
-	rule.ID = id(kind, r)
+	rule.ID = r.id(kind)
 	m := &rule.Match
 	if r.Iface != "" {
 		ends := &m.In
@@ -213,6 +262,9 @@ func (c converter) common(kind uint8, r *pfnl.Rule, at fwsim.Point) (rule fwsim.
 	rule.Unknown = cmp.Or(rule.Unknown, whySrc, whyDst)
 	if r.AnchorCall != "" {
 		rule.Unknown = cmp.Or(rule.Unknown, "anchor")
+	}
+	if r.anchor != "" && (r.Src.Addr.Type == 3 || r.Dst.Addr.Type == 3) {
+		rule.Unknown = cmp.Or(rule.Unknown, "anchor_table") // the anchor may have a table of that name of its own
 	}
 	if r.Flags&afTo != 0 {
 		rule.Unknown = cmp.Or(rule.Unknown, "af_to")
@@ -392,15 +444,15 @@ func gateways(r *pfnl.Rule) (out []fwsim.Route, ok bool) {
 
 func (c converter) translations(kind uint8, at fwsim.Point) fwsim.List {
 	l := fwsim.List{Kind: fwsim.Translation}
-	for i := range c.Rules[kind] {
-		l.Rules = append(l.Rules, c.translation(kind, &c.Rules[kind][i], at)...)
+	for _, r := range c.steps(kind) {
+		l.Rules = append(l.Rules, c.translation(kind, r, at)...)
 	}
 	return l
 }
 
 // translation is the rule as pf_match_translation sees it, and what pf_get_transaddr makes of the packet. pf keeps SCTP's ports, so a
 // rule that changes the port of all protocols becomes two.
-func (c converter) translation(kind uint8, r *pfnl.Rule, at fwsim.Point) []fwsim.Rule {
+func (c converter) translation(kind uint8, r step, at fwsim.Point) []fwsim.Rule {
 	rule, ok := c.common(kind, r, at)
 	if !ok {
 		return nil
@@ -419,7 +471,7 @@ func (c converter) translation(kind uint8, r *pfnl.Rule, at fwsim.Point) []fwsim
 	if rule.Unknown != "" {
 		return []fwsim.Rule{rule}
 	}
-	rw, why := c.rewrite(kind, r, at)
+	rw, why := c.rewrite(kind, r.Rule, at)
 	if rule.Unknown = why; why != "" {
 		return []fwsim.Rule{rule}
 	}

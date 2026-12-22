@@ -2,8 +2,10 @@ package pfread
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/pfnl"
 )
@@ -59,7 +61,7 @@ func load(src Source) (*Loaded, error) {
 // stale is ErrReloaded when pf loaded one of the rulesets again since it was read, else err.
 func stale(src Source, read []*pfnl.Ruleset, err error) error {
 	for _, rs := range read {
-		if ok, e := src.Current(rs); e != nil {
+		if ok, e := src.Current(rs); e != nil && !gone(rs.Anchor, e) {
 			return errors.Join(err, e)
 		} else if !ok {
 			return pfnl.ErrReloaded
@@ -83,10 +85,15 @@ func anchors(src Source, a Anchor) (out []*pfnl.Ruleset, err error) {
 	}
 	for _, p := range paths {
 		rs, err := src.Rules(p, a.Kind)
-		if err != nil {
+		if gone(p, err) {
+			return nil, fmt.Errorf("%w: %w", pfnl.ErrReloaded, err)
+		} else if err != nil {
 			return nil, err
 		}
 		out = append(out, rs)
 	}
 	return out, nil
 }
+
+// gone: pf removes an anchor when its last rule goes, and then does not find it.
+func gone(anchor string, err error) bool { return anchor != "" && errors.Is(err, syscall.EINVAL) }

@@ -3,6 +3,7 @@ package pfread
 import (
 	"net/netip"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/fwsim"
@@ -133,7 +134,7 @@ func TestRulesThatCannotBeToldAreUnknown(t *testing.T) {
 		"expired":                         {rule: pfnl.Rule{Action: pass, Flags: 0x800000}, gone: true},
 		"for fragments":                   {rule: pfnl.Rule{Action: pass, Flags: 2}, gone: true},
 		"to another family":               {rule: pfnl.Rule{Action: pass, Flags: 0x200000}, unknown: "af_to"},
-		"an anchor that holds rules":      {rule: pfnl.Rule{Action: pass, AnchorCall: "openvpn/*"}, unknown: "anchor"},
+		"a quick anchor that holds rules": {rule: pfnl.Rule{Action: pass, Quick: true, AnchorCall: "openvpn/*"}, unknown: "anchor"},
 		"an anchor that holds none":       {rule: pfnl.Rule{Action: pass, AnchorCall: "ipsec/*"}, gone: true},
 		"flags that a SYN does not have":  {rule: pfnl.Rule{Action: pass, Proto: tcp, TCPFlags: 16, TCPFlagOf: 16}, gone: true},
 		"flags of all protocols":          {rule: pfnl.Rule{Action: pass, TCPFlags: 16, TCPFlagOf: 16}, unknown: "tcp_flags"},
@@ -349,19 +350,19 @@ func TestTranslationsThatCannotBeToldAreUnknown(t *testing.T) {
 		rule    pfnl.Rule
 		unknown string
 	}{
-		"a table":                    {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Opts: 4, Targets: []pfnl.Target{{Addr: pfnl.Addr{Type: 3, Name: "pool"}}}}}, "pool"},
-		"no targets":                 {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet}, "pool"},
-		"no family":                  {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}}, "pool"},
-		"another family":             {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet6, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: host.Addr, Family: inet}}}}, "pool"},
-		"an interface without one":   {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: pfnl.Addr{Type: 2, Name: "igb7"}}}}}, "pool"},
-		"a mask with holes":          {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: pfnl.Addr{Addr: ip("10.0.0.1"), Mask: ip("255.0.255.0")}}}}}, "pool"},
-		"MAP-E":                      {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{MapE: true, Targets: []pfnl.Target{host}}}, "map_e"},
-		"a second pool":              {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}, NAT: pfnl.Pool{Targets: []pfnl.Target{host}}}, "pool"},
-		"a field":                    {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}, Others: []uint16{13}}, "pf_field_13"},
-		"an anchor that holds rules": {pfnl.RDR, pfnl.Rule{Action: pfnl.RDR, AnchorCall: "tftp-proxy/*"}, "anchor"},
-		"a port range from no port":  {pfnl.RDR, pfnl.Rule{Action: pfnl.RDR, Family: inet, Proto: tcp, RDR: pfnl.Pool{Ports: [2]uint16{80, 90}, Targets: []pfnl.Target{host}}}, "port"},
-		"an interface for binat":     {pfnl.Binat, pfnl.Rule{Action: pfnl.Binat, Family: inet, Src: pfnl.Endpoint{Addr: pfnl.Addr{Type: 2, Name: "igb7"}}, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}}, "pool"},
-		"another action":             {pfnl.NAT, pfnl.Rule{Action: pass}, "action"},
+		"a table":                   {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Opts: 4, Targets: []pfnl.Target{{Addr: pfnl.Addr{Type: 3, Name: "pool"}}}}}, "pool"},
+		"no targets":                {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet}, "pool"},
+		"no family":                 {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}}, "pool"},
+		"another family":            {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet6, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: host.Addr, Family: inet}}}}, "pool"},
+		"an interface without one":  {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: pfnl.Addr{Type: 2, Name: "igb7"}}}}}, "pool"},
+		"a mask with holes":         {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: pfnl.Addr{Addr: ip("10.0.0.1"), Mask: ip("255.0.255.0")}}}}}, "pool"},
+		"MAP-E":                     {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{MapE: true, Targets: []pfnl.Target{host}}}, "map_e"},
+		"a second pool":             {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}, NAT: pfnl.Pool{Targets: []pfnl.Target{host}}}, "pool"},
+		"a field":                   {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}, Others: []uint16{13}}, "pf_field_13"},
+		"an anchor on an interface": {pfnl.RDR, pfnl.Rule{Action: pfnl.RDR, Iface: "igb0", AnchorCall: "tftp-proxy/*"}, "anchor"},
+		"a port range from no port": {pfnl.RDR, pfnl.Rule{Action: pfnl.RDR, Family: inet, Proto: tcp, RDR: pfnl.Pool{Ports: [2]uint16{80, 90}, Targets: []pfnl.Target{host}}}, "port"},
+		"an interface for binat":    {pfnl.Binat, pfnl.Rule{Action: pfnl.Binat, Family: inet, Src: pfnl.Endpoint{Addr: pfnl.Addr{Type: 2, Name: "igb7"}}, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}}, "pool"},
+		"another action":            {pfnl.NAT, pfnl.Rule{Action: pass}, "action"},
 	} {
 		rs := Convert(&Loaded{Rules: map[uint8][]pfnl.Rule{c.kind: {c.rule}}, Anchors: map[Anchor][]*pfnl.Ruleset{{pfnl.RDR, "tftp-proxy/*"}: {{}}}})
 		var got []fwsim.Rule
@@ -464,12 +465,14 @@ func TestAConnectionThroughTheStagingFirewall(t *testing.T) {
 		t.Errorf("UDP from the LAN, which no rule passes: %+v", ike)
 	}
 
-	l.Anchors[Anchor{pfnl.Filter, "openvpn/*"}] = []*pfnl.Ruleset{{}}
+	l.Anchors[Anchor{pfnl.Filter, "openvpn/*"}] = []*pfnl.Ruleset{{Anchor: "openvpn/ovpns1", Rules: []pfnl.Rule{
+		{Nr: 0, Action: pass, Dir: in, Quick: true, Iface: "ovpns1", Family: inet, Proto: tcp, Dst: pfnl.Endpoint{Addr: net("192.168.1.20/32")}},
+	}}}
 	vpn, err := fwsim.Simulate(Convert(l), env{}, fwsim.Packet{In: "ovpns1", Proto: tcp, Src: at("10.8.0.2", 40000), Dst: at("192.168.1.20", 22)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if vpn.Verdict != fwsim.VerdictUnknown {
-		t.Errorf("through an anchor that holds rules: %+v", vpn)
+	if vpn.Verdict != fwsim.Passed || !slices.ContainsFunc(vpn.Steps, func(s fwsim.Step) bool { return s.Rule == "filter/openvpn/ovpns1/0" }) {
+		t.Errorf("a VPN client that a rule in an anchor lets in: %+v", vpn)
 	}
 }
