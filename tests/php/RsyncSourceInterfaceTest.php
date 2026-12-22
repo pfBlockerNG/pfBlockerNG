@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/FeedLocalNetworkTrait.php';
+
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
@@ -26,6 +28,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_rsync_transfer_cmd')]
 final class RsyncSourceInterfaceTest extends TestCase
 {
+	use FeedLocalNetworkTrait;
+
 	private const IFACE = 'ovpnc1';
 
 	private const IFACE_V4 = '10.8.0.2';
@@ -112,28 +116,6 @@ final class RsyncSourceInterfaceTest extends TestCase
 		}
 		$this->workdir = '';
 		$this->clearLocalNetworks();
-	}
-
-	private function clearLocalNetworks(): void
-	{
-		unset(
-			$GLOBALS['pfb']['feed_local_networks'],
-			$GLOBALS['pfb_test_interfaces'],
-			$GLOBALS['pfb_test_interfaces_with_gateway'],
-			$GLOBALS['pfb_test_interfaces_with_gatewayv6'],
-			$GLOBALS['pfb_test_configured_ipv6'],
-			$GLOBALS['pfb_test_interface_subnetv6'],
-		);
-	}
-
-	/** LAN IPv6 is track6: only the runtime address, nothing static in config. */
-	private function seedLan(): void
-	{
-		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN'];
-		$GLOBALS['pfb_test_interfaces_with_gateway'] = [];
-		$GLOBALS['pfb_test_interfaces_with_gatewayv6'] = [];
-		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8:100:1::1'];
-		$GLOBALS['pfb_test_interface_subnetv6'] = ['lan' => '64'];
 	}
 
 	/** The double records its arguments, one per line, and lands a small plain-text body at the last one. */

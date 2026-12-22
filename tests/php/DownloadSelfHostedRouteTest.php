@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/FeedLocalNetworkTrait.php';
+
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
@@ -71,6 +73,8 @@ final class PfbSelfRouteHttpRecorder
 #[CoversFunction('pfb_update_check')]
 final class DownloadSelfHostedRouteTest extends TestCase
 {
+	use FeedLocalNetworkTrait;
+
 	private const GUARD_REFUSAL = 'feed host resolves to a non-permitted address';
 
 	private string $workdir = '';
@@ -135,28 +139,6 @@ final class DownloadSelfHostedRouteTest extends TestCase
 		}
 		@rmdir($this->workdir);
 		$this->clearLocalNetworks();
-	}
-
-	private function clearLocalNetworks(): void
-	{
-		unset(
-			$GLOBALS['pfb']['feed_local_networks'],
-			$GLOBALS['pfb_test_interfaces'],
-			$GLOBALS['pfb_test_interfaces_with_gateway'],
-			$GLOBALS['pfb_test_interfaces_with_gatewayv6'],
-			$GLOBALS['pfb_test_configured_ipv6'],
-			$GLOBALS['pfb_test_interface_subnetv6'],
-		);
-	}
-
-	/** LAN IPv6 is track6: only the runtime address, nothing static in config. */
-	private function seedLan(): void
-	{
-		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN'];
-		$GLOBALS['pfb_test_interfaces_with_gateway'] = [];
-		$GLOBALS['pfb_test_interfaces_with_gatewayv6'] = [];
-		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8:100:1::1'];
-		$GLOBALS['pfb_test_interface_subnetv6'] = ['lan' => '64'];
 	}
 
 	private function fetch(string $url): PfbDownloadResult

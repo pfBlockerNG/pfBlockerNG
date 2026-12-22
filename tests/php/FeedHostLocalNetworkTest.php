@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/FeedLocalNetworkTrait.php';
+
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -21,7 +23,9 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_filter')]
 final class FeedHostLocalNetworkTest extends TestCase
 {
-	private const REFUSAL = 'feed host resolves to a non-permitted address';
+	use FeedLocalNetworkTrait;
+
+	private const REFUSAL = 'feed host resolves to a non-permitted address (%s; add it to Block Private-Address Exceptions to allow it)';
 
 	protected function setUp(): void
 	{
@@ -33,22 +37,6 @@ final class FeedHostLocalNetworkTest extends TestCase
 	{
 		$this->clearLocalNetworks();
 		unset($GLOBALS['config'], $GLOBALS['pfb_test_resolve_map'], $GLOBALS['pfb_test_configured_ips']);
-	}
-
-	private function clearLocalNetworks(): void
-	{
-		unset(
-			$GLOBALS['pfb']['feed_local_networks'],
-			$GLOBALS['pfb_test_interface_list_calls'],
-			$GLOBALS['pfb_test_interfaces'],
-			$GLOBALS['pfb_test_interfaces_with_gateway'],
-			$GLOBALS['pfb_test_interfaces_with_gatewayv6'],
-			$GLOBALS['pfb_test_interface_ip'],
-			$GLOBALS['pfb_test_interface_subnet'],
-			$GLOBALS['pfb_test_configured_ipv6'],
-			$GLOBALS['pfb_test_interface_subnetv6'],
-			$GLOBALS['pfb_test_gateway_interfaces'],
-		);
 	}
 
 	/**
@@ -65,6 +53,23 @@ final class FeedHostLocalNetworkTest extends TestCase
 				['network' => '198.51.105.0/24', 'gateway' => 'WAN_GW'],
 				['network' => '11.0.0.0/7', 'gateway' => 'LAN_GW'],
 				['network' => '2000::/8', 'gateway' => 'LAN_GW6'],
+				['network' => '12.0.0.0/8', 'gateway' => 'LAN_GW'],
+				['network' => '14.16.0.0/12', 'gateway' => 'LAN_GW'],
+				['network' => '2a00::/16', 'gateway' => 'LAN_GW6'],
+				['network' => '2a02:100::/32', 'gateway' => 'LAN_GW6'],
+				['network' => '2c00::/15', 'gateway' => 'LAN_GW6'],
+				['network' => 'LabNets', 'gateway' => 'LAN_GW'],
+			]],
+			'aliases' => ['alias' => [
+				['name' => 'LabNets', 'type' => 'network', 'address' => '198.51.110.0/24 198.51.111.0/24'],
+			]],
+			'virtualip' => ['vip' => [
+				['mode' => 'ipalias', 'interface' => 'lan', 'uniqid' => 'a1', 'subnet' => '198.51.106.1', 'subnet_bits' => '28'],
+				['mode' => 'ipalias', 'interface' => 'lan', 'uniqid' => 'a2', 'subnet' => '2001:db8:300::1', 'subnet_bits' => '64'],
+				['mode' => 'carp', 'interface' => 'dmz', 'uniqid' => 'c1', 'subnet' => '198.51.107.1', 'subnet_bits' => '28'],
+				['mode' => 'ipalias', 'interface' => '_vipc1', 'uniqid' => 'a3', 'subnet' => '198.51.108.1', 'subnet_bits' => '28'],
+				['mode' => 'ipalias', 'interface' => 'wan', 'uniqid' => 'a4', 'subnet' => '198.51.109.1', 'subnet_bits' => '28'],
+				['mode' => 'proxyarp', 'interface' => 'lan', 'uniqid' => 'p1', 'subnet' => '198.51.112.0', 'subnet_bits' => '28'],
 			]],
 		];
 		$GLOBALS['pfb_test_resolve_map'] = [];
@@ -99,6 +104,7 @@ final class FeedHostLocalNetworkTest extends TestCase
 		$GLOBALS['pfb_test_configured_ipv6'] = [
 			'wan' => '2001:db8:ffff::9',
 			'lan' => '2001:db8:100:1::1',
+			'noprefix' => '2001:db8:500::1',
 		];
 		$GLOBALS['pfb_test_interface_subnetv6'] = [
 			'wan' => '64',
@@ -132,7 +138,7 @@ final class FeedHostLocalNetworkTest extends TestCase
 	}
 
 	/**
-	 * @return array<string, array{0: string, 1: ?array, 2: string, 3: bool, 4: string}>
+	 * @return array<string, array{0: string, 1: ?array, 2: string, 3: bool, 4: string, 5?: string}>
 	 */
 	public static function localNetworkProvider(): array
 	{
@@ -164,6 +170,20 @@ final class FeedHostLocalNetworkTest extends TestCase
 			'static route behind a LAN router v6' => ['2001:db8:200::10', null, '', false, ''],
 			'disabled static route' => ['198.51.104.10', null, '', true, '198.51.104.10'],
 			'static route through the WAN gateway' => ['198.51.105.10', null, '', true, '198.51.105.10'],
+			'IPv6 address without a prefix length does not cover a neighbour' => ['2001:db8:500::2', null, '', true, '2001:db8:500::2'],
+			'IP alias network on the LAN' => ['198.51.106.5', null, '', false, ''],
+			'first address outside the IP alias network' => ['198.51.106.16', null, '', true, '198.51.106.16'],
+			'IPv6 IP alias network on the LAN' => ['2001:db8:300::50', null, '', false, ''],
+			'CARP network on the DMZ' => ['198.51.107.5', null, '', false, ''],
+			'IP alias on a CARP address of the DMZ' => ['198.51.108.5', null, '', false, ''],
+			'IP alias network on the WAN' => ['198.51.109.5', null, '', true, '198.51.109.5'],
+			'Proxy ARP range on the LAN is no network of the interface' => ['198.51.112.5', null, '', true, '198.51.112.5'],
+			'static route of exactly /8' => ['12.5.5.5', null, '', false, ''],
+			'static route of /12' => ['14.17.0.1', null, '', false, ''],
+			'static route of exactly /16 v6' => ['2a00:1::1', null, '', false, ''],
+			'static route of /32 v6' => ['2a02:100::1', null, '', false, ''],
+			'static route of /15 v6' => ['2c01::1', null, '', true, '2c01::1'],
+			'static route to an alias, its second network' => ['198.51.111.9', null, '', false, ''],
 			'static route wider than /8' => ['11.5.5.5', null, '', true, '11.5.5.5'],
 			'static route wider than /16' => ['2000:db8::1', null, '', true, '2000:db8::1'],
 			'exception IP v4' => ['198.51.100.40', null, '198.51.100.40', true, '198.51.100.40'],
@@ -183,13 +203,13 @@ final class FeedHostLocalNetworkTest extends TestCase
 				'multi.example', [...$both('8.8.8.8', $lan, 'A', 'AAAA'), ['type' => 'A', 'data' => $private]], $private, true, $private,
 			],
 			'internet address and unlisted LAN v6' => [
-				'multi.example', $both('8.8.8.8', $lan, 'A', 'AAAA'), '', false, '',
+				'multi.example', $both('8.8.8.8', $lan, 'A', 'AAAA'), '', false, '', $lan,
 			],
 			'excepted private and unlisted other private' => [
-				'multi.example', $both($private, '172.16.9.9', 'A', 'A'), $private, false, '',
+				'multi.example', $both($private, '172.16.9.9', 'A', 'A'), $private, false, '', '172.16.9.9',
 			],
 			'excepted private and the firewall own address' => [
-				'multi.example', $both($private, '203.0.113.9', 'A', 'A'), $private, false, '',
+				'multi.example', $both($private, '203.0.113.9', 'A', 'A'), $private, false, '', '203.0.113.9',
 			],
 			'internet first and excepted private second pins the first' => [
 				'multi.example', $both('8.8.8.8', $private, 'A', 'A'), $private, true, '8.8.8.8',
@@ -199,12 +219,13 @@ final class FeedHostLocalNetworkTest extends TestCase
 
 	/** @param list<array{type: string, data: string}>|null $records */
 	#[DataProvider('localNetworkProvider')]
-	public function testFeedHostOnThisBox(string $host, ?array $records, string $allowlist, bool $allowed, string $pinned): void
+	public function testFeedHostOnThisBox(string $host, ?array $records, string $allowlist, bool $allowed, string $pinned, ?string $refusedAddress = NULL): void
 	{
 		[$gotAllowed, $reason, $gotPinned] = $this->guard($host, $records, $allowlist);
 
 		$this->assertSame($allowed, $gotAllowed, $allowed ? 'the host must be allowed' : 'the host must be refused');
-		$this->assertSame($allowed ? '' : self::REFUSAL, $reason);
+		$refused = $refusedAddress ?? $host;
+		$this->assertSame($allowed ? '' : sprintf(self::REFUSAL, $refused), $reason);
 		if ($allowed) {
 			$this->assertSame($pinned, $gotPinned, 'pinned address');
 		}
@@ -221,7 +242,33 @@ final class FeedHostLocalNetworkTest extends TestCase
 		}
 
 		$this->assertSame(1, $GLOBALS['pfb_test_interface_list_calls'], 'the interface list is read once per process');
-		$this->assertCount(6, $GLOBALS['pfb']['feed_local_networks'] ?? [], 'LAN v4 and v6, DMZ, WireGuard and the two routes behind the LAN router');
+	}
+
+	/** pfSense's own gateway rule decides, read from the interfaces' settings instead of a seeded list. */
+	public function testGatewaySettingsDecideWhichInterfacesAreLocal(): void
+	{
+		unset($GLOBALS['pfb_test_interfaces_with_gateway'], $GLOBALS['pfb_test_interfaces_with_gatewayv6']);
+		config_set_path('interfaces', [
+			'wan' => ['if' => 'igb0', 'ipaddr' => '203.0.113.9', 'gateway' => 'WAN_GW'],
+			'lan' => ['if' => 'igb1', 'ipaddr' => '192.168.1.1', 'ipaddrv6' => 'track6'],
+			'dmz' => ['if' => 'igb2', 'ipaddr' => '198.51.100.33'],
+			'ovpnc1' => ['if' => 'ovpnc1', 'ipaddr' => '192.0.2.1'],
+			'wg0' => ['if' => 'tun_wg0', 'ipaddr' => '203.0.114.1'],
+			'v6only' => ['if' => 'igb3', 'ipaddr' => '203.0.115.1', 'ipaddrv6' => 'slaac'],
+		]);
+		$verdicts = [];
+		foreach (['203.0.113.10', '2001:db8:100:1::2', '198.51.100.40', '192.0.2.50', '203.0.114.50', '203.0.115.10'] as $address) {
+			$verdicts[$address] = $this->guard($address, null, '')[0];
+		}
+
+		$this->assertSame([
+			'203.0.113.10' => TRUE,
+			'2001:db8:100:1::2' => FALSE,
+			'198.51.100.40' => FALSE,
+			'192.0.2.50' => TRUE,
+			'203.0.114.50' => FALSE,
+			'203.0.115.10' => TRUE,
+		], $verdicts);
 	}
 
 	/** With the filter off, a LAN host is accepted and the interface list is not read. */

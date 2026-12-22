@@ -908,30 +908,49 @@ if (!function_exists('get_interfaces_with_gateway')) {
 if (!function_exists('interface_has_gateway')) {
 	// pfSense interfaces.inc: TRUE for an interface that reaches the Internet through a gateway (a WAN-type
 	// one), FALSE for a LAN-type one. Reads the same $GLOBALS['pfb_test_interfaces_with_gateway'] list as
-	// get_interfaces_with_gateway() above.
+	// get_interfaces_with_gateway() above; without that list, upstream's rule over interfaces/<name> (gif and gre are not
+	// modelled). DHCP counts only while $GLOBALS['pfb_test_interface_gateways'] (name => address) knows a gateway.
 	function interface_has_gateway($friendly) {
+		$interface = config_get_path("interfaces/{$friendly}");
+		if (!isset($GLOBALS['pfb_test_interfaces_with_gateway']) && is_array($interface)) {
+			return match ($interface['ipaddr'] ?? '') {
+				'dhcp' => !empty($GLOBALS['pfb_test_interface_gateways'][$friendly]),
+				'pppoe', 'pptp', 'l2tp', 'ppp' => TRUE,
+				default => preg_match('/^(ovpn|ipsec)/', $interface['if'] ?? '') === 1 || !empty($interface['gateway']),
+			};
+		}
 		return in_array($friendly, $GLOBALS['pfb_test_interfaces_with_gateway'] ?? [], TRUE);
 	}
 }
 
 if (!function_exists('interface_has_gatewayv6')) {
 	// pfSense interfaces.inc: TRUE for an interface with an IPv6 gateway. Tests seed
-	// $GLOBALS['pfb_test_interfaces_with_gatewayv6'] (a plain list of names, default []).
+	// $GLOBALS['pfb_test_interfaces_with_gatewayv6'] (a plain list of names, default []); without that list, upstream's
+	// rule over interfaces/<name> (gif and gre are not modelled).
 	function interface_has_gatewayv6($friendly) {
+		$interface = config_get_path("interfaces/{$friendly}");
+		if (!isset($GLOBALS['pfb_test_interfaces_with_gatewayv6']) && is_array($interface)) {
+			return in_array($interface['ipaddrv6'] ?? '', ['slaac', 'dhcp6', '6to4', '6rd'], TRUE) ||
+			    preg_match('/^(ovpn|ipsec)/', $interface['if'] ?? '') === 1 || !empty($interface['gatewayv6']);
+		}
 		return in_array($friendly, $GLOBALS['pfb_test_interfaces_with_gatewayv6'] ?? [], TRUE);
 	}
 }
 
 if (!function_exists('get_staticroutes')) {
 	// pfSense util.inc: the static routes of config.xml (staticroutes/route) that are subnets, without the
-	// disabled ones when $returnenabledroutesonly (alias expansion is not modelled).
+	// disabled ones when $returnenabledroutesonly. A route to an alias of aliases/alias gives one route per network in it.
 	function get_staticroutes($returnsubnetsonly = false, $returnhostnames = false, $returnenabledroutesonly = false) {
 		$routes = [];
 		foreach (config_get_path('staticroutes/route', []) as $route) {
-			if (($returnenabledroutesonly && isset($route['disabled'])) || !is_subnet($route['network'] ?? '')) {
+			if ($returnenabledroutesonly && isset($route['disabled'])) {
 				continue;
 			}
-			$routes[] = $route;
+			$network = $route['network'] ?? '';
+			$members = array_column(config_get_path('aliases/alias', []), 'address', 'name')[$network] ?? $network;
+			foreach (array_filter(explode(' ', $members), 'is_subnet') as $member) {
+				$routes[] = ['network' => $member] + $route;
+			}
 		}
 		return $returnsubnetsonly ? array_column($routes, 'network') : $routes;
 	}

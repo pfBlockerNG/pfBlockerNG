@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/FeedLocalNetworkTrait.php';
+
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -25,6 +27,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_feed_host_literal_reason')]
 final class FeedRedirectTargetTest extends TestCase
 {
+	use FeedLocalNetworkTrait;
+
 	protected function setUp(): void
 	{
 		$GLOBALS['config'] = [];
@@ -36,29 +40,6 @@ final class FeedRedirectTargetTest extends TestCase
 	{
 		unset($GLOBALS['config'], $GLOBALS['pfb_test_resolve_map']);
 		$this->clearLocalNetworks();
-	}
-
-	private function clearLocalNetworks(): void
-	{
-		unset(
-			$GLOBALS['pfb']['feed_local_networks'],
-			$GLOBALS['pfb_test_interfaces'],
-			$GLOBALS['pfb_test_interfaces_with_gateway'],
-			$GLOBALS['pfb_test_interfaces_with_gatewayv6'],
-			$GLOBALS['pfb_test_configured_ipv6'],
-			$GLOBALS['pfb_test_interface_subnetv6'],
-		);
-	}
-
-	/** LAN IPv6 is track6: only the runtime address, nothing static in config. */
-	private function seedLan(): void
-	{
-		$this->clearLocalNetworks();
-		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN'];
-		$GLOBALS['pfb_test_interfaces_with_gateway'] = [];
-		$GLOBALS['pfb_test_interfaces_with_gatewayv6'] = [];
-		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8:100:1::1'];
-		$GLOBALS['pfb_test_interface_subnetv6'] = ['lan' => '64'];
 	}
 
 	/** Drive the helper, returning [result, reason, pinned]. */
@@ -104,7 +85,7 @@ final class FeedRedirectTargetTest extends TestCase
 			'https://feed.example/list.txt'
 		);
 		$this->assertFalse($result);
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 		$this->assertSame('', $pinned);
 	}
 
@@ -266,7 +247,7 @@ final class FeedRedirectTargetTest extends TestCase
 		[$result, $reason, $pinned] = $this->redirect('https://lan.example/feed.txt', 'https://feed.example/list.txt');
 
 		$this->assertFalse($result);
-		$this->assertSame('feed host resolves to a non-permitted address', $reason);
+		$this->assertStringStartsWith('feed host resolves to a non-permitted address (', $reason);
 		$this->assertSame('', $pinned);
 	}
 

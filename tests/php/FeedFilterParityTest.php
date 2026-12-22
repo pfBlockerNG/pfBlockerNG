@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/FeedLocalNetworkTrait.php';
+
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -36,6 +38,8 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_feed_filter_enabled')]
 final class FeedFilterParityTest extends TestCase
 {
+	use FeedLocalNetworkTrait;
+
 	protected function setUp(): void
 	{
 		// Secure defaults: empty config => filter ON, allowlist empty, no self IP.
@@ -49,29 +53,6 @@ final class FeedFilterParityTest extends TestCase
 	{
 		unset($GLOBALS['config'], $GLOBALS['pfb_test_resolve_map'], $GLOBALS['pfb_test_configured_ips']);
 		$this->clearLocalNetworks();
-	}
-
-	private function clearLocalNetworks(): void
-	{
-		unset(
-			$GLOBALS['pfb']['feed_local_networks'],
-			$GLOBALS['pfb_test_interfaces'],
-			$GLOBALS['pfb_test_interfaces_with_gateway'],
-			$GLOBALS['pfb_test_interfaces_with_gatewayv6'],
-			$GLOBALS['pfb_test_configured_ipv6'],
-			$GLOBALS['pfb_test_interface_subnetv6'],
-		);
-	}
-
-	/** LAN IPv6 is track6: only the runtime address, nothing static in config. */
-	private function seedLan(): void
-	{
-		$this->clearLocalNetworks();
-		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN'];
-		$GLOBALS['pfb_test_interfaces_with_gateway'] = [];
-		$GLOBALS['pfb_test_interfaces_with_gatewayv6'] = [];
-		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8:100:1::1'];
-		$GLOBALS['pfb_test_interface_subnetv6'] = ['lan' => '64'];
 	}
 
 	/** The host guard's boolean verdict for a host (reason/pin discarded — the gate
