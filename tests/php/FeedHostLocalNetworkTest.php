@@ -273,6 +273,48 @@ final class FeedHostLocalNetworkTest extends TestCase
 		], $verdicts);
 	}
 
+	/** @return array<string, array{0: array<string, string>, 1: bool}> an interface's settings, whether its network counts as local */
+	public static function interfaceSettings(): array
+	{
+		return [
+			'DHCP, no gateway known at the moment' => [['ipaddr' => 'dhcp'], FALSE],
+			'PPPoE' => [['ipaddr' => 'pppoe'], FALSE],
+			'PPTP' => [['ipaddr' => 'pptp'], FALSE],
+			'L2TP' => [['ipaddr' => 'l2tp'], FALSE],
+			'PPP' => [['ipaddr' => 'ppp'], FALSE],
+			'DHCPv6' => [['ipaddr' => '203.0.116.1', 'ipaddrv6' => 'dhcp6'], FALSE],
+			'SLAAC' => [['ipaddr' => '203.0.116.1', 'ipaddrv6' => 'slaac'], FALSE],
+			'6rd' => [['ipaddr' => '203.0.116.1', 'ipaddrv6' => '6rd'], FALSE],
+			'6to4' => [['ipaddr' => '203.0.116.1', 'ipaddrv6' => '6to4'], FALSE],
+			'static address, Track Interface' => [['ipaddr' => '203.0.116.1', 'ipaddrv6' => 'track6'], TRUE],
+			'static address only' => [['ipaddr' => '203.0.116.1'], TRUE],
+		];
+	}
+
+	/**
+	 * An interface that gets its address from upstream is an uplink even while its gateway is unknown.
+	 *
+	 * @param array<string, string> $settings
+	 */
+	#[DataProvider('interfaceSettings')]
+	public function testAnInterfaceWithAnAddressFromUpstreamIsNeverLocal(array $settings, bool $local): void
+	{
+		unset($GLOBALS['pfb_test_interfaces_with_gateway'], $GLOBALS['pfb_test_interfaces_with_gatewayv6']);
+		config_set_path('interfaces', ['opt1' => ['if' => 'igb4'] + $settings]);
+		config_set_path('virtualip/vip', []);
+		$GLOBALS['pfb_test_interfaces'] = ['opt1' => 'OPT1'];
+		$GLOBALS['pfb_test_interface_ip'] = ['opt1' => '203.0.116.1'];
+		$GLOBALS['pfb_test_interface_subnet'] = ['opt1' => '24'];
+		$GLOBALS['pfb_test_configured_ipv6'] = ['opt1' => '2001:db8:116::1'];
+		$GLOBALS['pfb_test_interface_subnetv6'] = ['opt1' => '64'];
+
+		$this->assertSame([!$local, !$local], [
+			$this->guard('203.0.116.50', null, '')[0],
+			$this->guard('2001:db8:116::50', null, '')[0],
+		], 'a neighbour by IPv4 and by IPv6: allowed on an uplink, refused on a local network');
+		$this->assertFalse($this->guard('192.168.77.5', null, '')[0], 'a private address is refused whatever the interface is');
+	}
+
 	/** With the filter off, a LAN host is accepted and the interface list is not read. */
 	public function testLocalNetworksAreNotLookedUpWhileTheFilterIsOff(): void
 	{
