@@ -35,7 +35,7 @@ var hookFields = map[string]struct {
 }
 
 // runHooks is `pfb-core --run-hooks <pre|post>` (docs/misc/core-api-protocol.md "Hooks outside an Update"): the hooks
-// of when, read from the hooks projection alone through the adapter program backendCmd, else from the platform's settingsFile,
+// of when, with the credential sets they choose, read from the hooks and credentials projections alone through the adapter program backendCmd, else from the platform's settingsFile,
 // else the file backend of stateDir, run once by runner with the context read from stdin. It needs no Core API, takes no lock and publishes
 // nothing. Every line and all hook output go to stderr, the main log; under the uninstall lifecycle stdout gets a copy,
 // the console of the package operation, of all but a refused context's line. The status is 0 once the hooks ran, whatever they did, or when the settings are
@@ -90,6 +90,8 @@ func runHooks(ctx context.Context, when, stateDir, settingsFile, backendCmd stri
 		logger.Printf("no hooks run: %v", err)
 		return 0
 	}
+	sets, _ := store.GetClear("credentials")
+	runner.Credentials = hooks.Sets(sets)
 	if runner.Run(ctx, when, hooks.Rows(value), c) {
 		return 1
 	}
@@ -121,12 +123,12 @@ func awaitHookInput(ctx context.Context, got <-chan hookInput) (in hookInput, ok
 	}
 }
 
-// hooksOnly reads a backend for its hooks projection alone: what the others hold is not the one-shot's to refuse.
+// hooksOnly reads a backend for its hooks and credentials projections alone: what the others hold is not the one-shot's to refuse.
 type hooksOnly struct{ settings.Backend }
 
 func (b hooksOnly) Read(ctx context.Context) (settings.Stored, error) {
 	s, err := b.Backend.Read(ctx)
-	s.Projections = map[string]map[string]json.RawMessage{"hooks": s.Projections["hooks"]}
+	s.Projections = map[string]map[string]json.RawMessage{"hooks": s.Projections["hooks"], "credentials": s.Projections["credentials"]}
 	return s, err
 }
 

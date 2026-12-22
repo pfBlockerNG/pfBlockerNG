@@ -2,9 +2,11 @@ package output
 
 import (
 	"bytes"
+	"encoding/base64"
 	"io"
 	"maps"
 	"math"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -152,4 +154,21 @@ func Program(log io.Writer) io.Writer {
 		return &stream{svc: t.svc, part: "script", tee: t.tee}
 	}
 	return log
+}
+
+// SecretForms are the forms a text may hold secret in: raw, as it travels in a URL (url.PathEscape, url.QueryEscape and PHP's
+// rawurlencode()), or in the Basic authorization it makes with user. One under six bytes is in its authorization alone.
+func SecretForms(user, secret string) []string {
+	if secret == "" {
+		return nil
+	}
+	var forms []string
+	if len(secret) >= 6 {
+		forms = []string{secret, strings.ReplaceAll(url.QueryEscape(secret), "+", "%20"), url.QueryEscape(secret), url.PathEscape(secret)}
+	}
+	// A password alone is still sent, as Basic ":<password>".
+	if auth := base64.StdEncoding.EncodeToString([]byte(user + ":" + secret)); len(auth) >= 8 {
+		forms = append(forms, auth)
+	}
+	return forms
 }

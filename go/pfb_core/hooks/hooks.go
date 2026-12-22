@@ -5,6 +5,7 @@ package hooks
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -51,6 +52,7 @@ type Hook struct {
 	Description string
 	Timeout     int64 // seconds; below 1 is the default 60
 	Enabled     bool
+	Credentials []string // the ids of the credential sets a .star hook gets (issue #5490)
 }
 
 // Rows are the hook rows of the settings/hooks projection's value (Store.GetClear("hooks")), in list order.
@@ -62,10 +64,42 @@ func Rows(value map[string]any) []Hook {
 		str := func(key string) string { s, _ := row[key].(string); return s }
 		timeout, _ := row["timeout"].(int64)
 		enabled, _ := row["enabled"].(bool)
+		var sets []string
+		for _, set := range objects(row["credentialSets"]) {
+			id, _ := set["id"].(string)
+			sets = append(sets, id)
+		}
 		rows = append(rows, Hook{When: str("when"), Script: str("script"), Description: str("description"), Timeout: timeout,
-			Enabled: enabled})
+			Enabled: enabled, Credentials: sets})
 	}
 	return rows
+}
+
+// Sets are the credential sets of the credentials projection's value (Store.GetClear("credentials")): each set's values by field.
+func Sets(value map[string]any) map[string]map[string]string {
+	sets := map[string]map[string]string{}
+	for _, set := range objects(value["sets"]) {
+		values := map[string]string{}
+		for _, v := range objects(set["values"]) {
+			name, _ := v["name"].(string)
+			values[name], _ = v["value"].(string)
+		}
+		id, _ := set["id"].(string)
+		sets[id] = values
+	}
+	return sets
+}
+
+// objects is a projection's list of objects; nil for anything else.
+func objects(v any) []map[string]any {
+	items, _ := v.([]any)
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		if m, ok := item.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // PkgOps are the package operations a Context's PkgOp may name; "" is none.
@@ -93,6 +127,8 @@ type Runner struct {
 	// Hold, when set, is a lock that each .star hook, and on the Outpost's link each other hook's stand-in, keeps until the hook's
 	// own process exits, so that a caller killed while a hook runs does not free it early; what a hook starts never gets it (issue #4225).
 	Hold *os.File
+	// Credentials are the node's credential sets (Sets): a .star hook gets those its row names, on its child's stdin.
+	Credentials map[string]map[string]string
 }
 
 // Run runs the enabled hooks of when (pre or post) among rows, one after another in list order, and returns when the
@@ -151,6 +187,7 @@ func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []s
 	job := process.Linked() && !star
 	argv := []string{when, h.Script} // the Outpost's hook job judges the file itself (#4452)
 	var cred *syscall.Credential
+	var secrets []byte
 	if !job {
 		if r.Dir == "" { // Vet would take the working directory
 			skip("cannot run: Core was given no folder of Starlark hooks")
@@ -161,6 +198,9 @@ func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []s
 			if cred, why = r.credential(); cred != nil {
 				env = withoutRoots(env)
 			}
+		}
+		if star && why == "" {
+			secrets, why = r.secrets(h.Credentials)
 		}
 		if why != "" {
 			skip(why)
@@ -173,7 +213,7 @@ func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []s
 		timeout = defaultTimeout
 	}
 	r.sinks().Line(false, "\n[ pfB Hook ] %s %s (%s, timeout %ds)\n", when, label, h.Script, timeout)
-	status, skipped, e := r.exec(ctx, job, argv, env, cred, time.Duration(min(timeout, math.MaxInt64/int64(time.Second)))*time.Second)
+	status, skipped, e := r.exec(ctx, job, argv, env, cred, secrets, time.Duration(min(timeout, math.MaxInt64/int64(time.Second)))*time.Second)
 	// decided before any line is written, so that a slow log never widens the window in which a cancel still counts
 	cut := status > 128 && (ctx.Err() != nil || r.SignalLag > 0 && cancelledWithin(ctx, r.SignalLag))
 	switch {
@@ -204,6 +244,29 @@ var cancelledWithin = func(ctx context.Context, lag time.Duration) bool {
 	case <-timer.C:
 		return false
 	}
+}
+
+// secrets are the values of the credential sets ids names, by set and field, as a .star hook's child reads them on its stdin
+// (starscript.Main); nil for none. why names a set the node does not have, or a field of one without a value, never a value.
+func (r Runner) secrets(ids []string) (secrets []byte, why string) {
+	if len(ids) == 0 {
+		return nil, ""
+	}
+	chosen := map[string]map[string]string{}
+	for _, id := range ids {
+		set, ok := r.Credentials[id]
+		if !ok {
+			return nil, "needs the credential set " + id + ", which this node does not have"
+		}
+		for _, field := range slices.Sorted(maps.Keys(set)) {
+			if set[field] == "" {
+				return nil, "needs a value for " + field + " of the credential set " + id
+			}
+		}
+		chosen[id] = set
+	}
+	secrets, _ = json.Marshal(chosen) // strings alone
+	return secrets, ""
 }
 
 // credential is what a .star hook, and so all it starts, runs with: the runner's own (nil), unless the runner is root; then
@@ -254,8 +317,9 @@ func (r Runner) grace() time.Duration {
 // logs while the hook runs, and up to its size sampled once the hook's own process has exited and been reaped, so that
 // what a service the hook left running writes in between is included. status is the exit status: 128+n for signal n; as
 // timeout(1) reports a failure to start, 127 when the program does not exist and 126 when it exists but cannot be
-// started; and -1 when no output file can be made. skipped is why the Outpost did not run the hook, else "".
-func (r Runner) exec(ctx context.Context, job bool, argv, env []string, cred *syscall.Credential, timeout time.Duration) (status int, skipped string, e end) {
+// started; and -1 when no output file can be made. skipped is why the Outpost did not run the hook, else "". secrets, when set,
+// are the stdin of a .star hook's child, which reads them whole before the hook runs.
+func (r Runner) exec(ctx context.Context, job bool, argv, env []string, cred *syscall.Credential, secrets []byte, timeout time.Duration) (status int, skipped string, e end) {
 	ctx, cancel := context.WithTimeoutCause(ctx, timeout, errTimedOut)
 	defer cancel()
 	var out process.Outcome
@@ -264,6 +328,18 @@ func (r Runner) exec(ctx context.Context, job bool, argv, env []string, cred *sy
 			start := func(argv []string) process.Outcome {
 				cmd := hookCommand(job, argv, cred)
 				cmd.Env, cmd.Stdout, cmd.Stderr = env, hook, hook
+				if secrets != nil { // a pipe the child alone reads: the writer ends once it has, or once the child is gone and this end closed
+					in, out, err := os.Pipe()
+					if err != nil {
+						return process.Outcome{CommandErr: err}
+					}
+					defer in.Close()
+					go func() {
+						_, _ = out.Write(secrets)
+						_ = out.Close()
+					}()
+					cmd.Stdin = in
+				}
 				if !job {
 					if r.Hold != nil {
 						cmd.ExtraFiles = []*os.File{r.Hold} // a .star hook's child alone gets here with one; it passes it to nothing

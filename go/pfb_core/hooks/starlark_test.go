@@ -51,9 +51,9 @@ def hook(ctx):
 		t.Fatalf("log:\n%s\nwant the line %q and the hook completed", log, want)
 	}
 
-	// A pre hook gets only what a pre hook gets: nothing has changed yet.
-	log = starHook(t, "pre", "def hook(ctx):\n    print(sorted(ctx.keys()))\n", 0, hooks.Context{Vars: map[string]string{"TRIGGER": "update"}})
-	if want := `["pkg_op", "post_install", "pre_uninstall", "trigger", "when"]`; !strings.Contains(log, want) {
+	// A pre hook gets only what a pre hook gets: nothing has changed yet. A hook without credential sets has them empty (issue #5490).
+	log = starHook(t, "pre", "def hook(ctx):\n    print(sorted(ctx.keys()), ctx[\"secrets\"])\n", 0, hooks.Context{Vars: map[string]string{"TRIGGER": "update"}})
+	if want := `["pkg_op", "post_install", "pre_uninstall", "secrets", "trigger", "when"] {}`; !strings.Contains(log, want) {
 		t.Fatalf("pre hook log:\n%s\nwant the keys %s", log, want)
 	}
 
