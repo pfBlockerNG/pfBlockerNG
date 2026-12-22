@@ -93,6 +93,19 @@ final class AliasUserRuleApplyTest extends TestCase
 			static fn(array $rule): bool => !str_starts_with($rule['descr'], 'pfB_'))), 'the user\'s filter rules are unchanged');
 	}
 
+	public function testARuleChangeKeepsTheTableOfASelectedAggregate(): void
+	{
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_agg_types', 'Deny');
+		$watch = self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $watch);
+		$this->loadTables('pfB_Deny_Aggregated_v4', 'pfB_Permit_Aggregated_v4');
+
+		$this->updatePass(TRUE, $watch, self::group('Other', 'Deny_Inbound', '198.51.100.1'));
+
+		$this->assertContains('pfB_Deny_Aggregated_v4', self::aliases(), 'given: the aggregate is registered');
+		$this->assertSame(['pfB_Permit_Aggregated_v4'], $this->removedTables(), 'an aggregate that is not selected is removed, a selected one stays');
+	}
+
 	public function testAnAliasThatComesBackReloadsTheFilterOnce(): void
 	{
 		config_set_path('filter/rule', [self::FILTER_RULE]);

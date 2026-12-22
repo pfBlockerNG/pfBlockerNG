@@ -29,6 +29,8 @@ ROWS:
   failure: the pass finishes, marks itself pending
   (``/usr/local/etc/pfb_pending_changes``), and names the gate ("missing or
   not executable") in the error log.
+* **User-rule rows** — the tables and the reload an ``Alias_*`` group's update owes
+  the user's own NAT and filter rules (issues #5412, #5413).
 
 The real script is backed up before each swap and restored (and one settling
 reload re-run) in a ``finally``, regardless of outcome, mirroring how other
@@ -401,3 +403,116 @@ def test_filter_reload_a_failed_launch_is_launched_by_the_next_pass(deployed_vm:
             h.apply_filter_sync(deployed_vm)
         except Exception as exc:  # noqa: BLE001 - best-effort teardown, never masks the test result
             print(f"[smoke] post-owed resettle reload failed (non-fatal): {exc!r}")
+
+
+# The user's own rows over an Alias group, removed again by each test (pfBlockerNG never removes a user's row).
+_USER_ROW_DESCR = "smoke user row over an alias"
+
+
+def _set_user_row(vm: SmokeVM, section: str, fields: str = "") -> None:
+    """Replace the user's row in ``section`` with one of the PHP array ``fields``; with none, remove it."""
+    add = f"array_unshift($rows, array('descr' => {h._php_str(_USER_ROW_DESCR)}, {fields}));\n" if fields else ""
+    result = h.php_eval(
+        vm,
+        f"$rows = array_values(array_filter(config_get_path('{section}', array()), "
+        f"fn($r) => ($r['descr'] ?? '') !== {h._php_str(_USER_ROW_DESCR)}));\n"
+        f"{add}config_set_path('{section}', $rows);\n"
+        "write_config('pfBlockerNG smoke: user row over an alias');\n"
+        "echo 'OK';",
+    )
+    assert result.returncode == 0 and "OK" in result.stdout, f"writing the {section} row failed: {result!r}"
+
+
+@pytest.mark.timeout(600)
+def test_a_rule_change_keeps_the_table_a_nat_rule_uses(deployed_vm: SmokeVM) -> None:
+    """Issue #5412: another group's rule change keeps the table that only a user's port forward names.
+
+    Given a port forward for every source that is NOT in the alias, loaded in pf,
+    when an update adds the rules of another group and its filter reload has not run (a no-op double stands in),
+    then pf still finds the listed address in the table the loaded port forward uses.
+    """
+    vm = deployed_vm
+    listed = "203.0.113.72"  # RFC 5737 TEST-NET-3, distinct from the other rows
+    feed = h.write_local_feed(vm, "smoke_frb_smokefrbnat_ip.txt", f"{listed}\n")
+    other = h.write_local_feed(vm, "smoke_frb_smokefrbother_ip.txt", "203.0.113.73\n")
+    used = h.IpCase(aliasname="smokefrbnat", feed_url=feed, header="smokefrbnat", action="Alias_Deny")
+    backed_up = False
+    try:
+        h.inject_ip_lists(vm, [used])
+        h.reload(vm, "update", wait_unbound=False)
+        _set_user_row(
+            vm,
+            "nat/rule",
+            f"'interface' => 'wan', 'ipprotocol' => 'inet', 'protocol' => 'tcp', 'associated-rule-id' => 'pass', "
+            f"'source' => array('address' => '{used.alias}', 'not' => ''), "
+            "'destination' => array('network' => 'wanip', 'port' => '8443'), "
+            "'target' => '192.0.2.10', 'local-port' => '443'",
+        )
+        h.apply_filter_sync(vm)
+        nat_rules = vm.ssh(h.PFCTL, "-sn").stdout
+        assert f"! <{used.alias}>" in nat_rules, f"given: pf runs the port forward over the alias: {nat_rules!r}"
+        matched, raw = h.pfctl_table_test_raw(vm, used.alias, listed)
+        assert matched, f"before: the listed address is in the table: {raw!r}"
+
+        _swap_reload_script(vm, "#!/bin/sh\nexit 0\n")
+        backed_up = True
+        h.inject_ip_lists(vm, [used, h.IpCase(aliasname="smokefrbother", feed_url=other, header="smokefrbother")])
+        log_tail = _trigger_update(vm)
+        assert "Firewall rule changes found" in log_tail, f"given: the other group changes the rules: {log_tail!r}"
+
+        matched, raw = h.pfctl_table_test_raw(vm, used.alias, listed)
+        nat_rules = vm.ssh(h.PFCTL, "-sn").stdout
+        assert f"! <{used.alias}>" in nat_rules, f"pf still runs the port forward over the alias: {nat_rules!r}"
+        assert matched, f"the listed address must stay in the table that port forward uses: {raw!r}"
+    finally:
+        if backed_up:
+            _restore_reload_script(vm)
+        _set_user_row(vm, "nat/rule")
+        h.inject_ip_lists(vm, [])
+        try:
+            h.reload(vm, "update")
+        except Exception as exc:  # noqa: BLE001 - best-effort teardown, never masks the test result
+            print(f"[smoke] post-NAT resettle reload failed (non-fatal): {exc!r}")
+
+
+@pytest.mark.timeout(600)
+def test_an_alias_that_comes_back_loads_the_user_rule_again(deployed_vm: SmokeVM) -> None:
+    """Issue #5413: disabling and enabling an Alias group puts a user's rule over its alias back into pf.
+
+    pfSense leaves the rule out of the ruleset while the alias is missing, so the update that registers the alias
+    again must also reload the filter.
+    """
+    vm = deployed_vm
+    feed = h.write_local_feed(vm, "smoke_frb_smokefrbback_ip.txt", "203.0.113.74\n")
+    enabled = h.IpCase(aliasname="smokefrbback", feed_url=feed, header="smokefrbback", action="Alias_Deny")
+    disabled = h.IpCase(aliasname="smokefrbback", feed_url=feed, header="smokefrbback", action="Disabled")
+    try:
+        h.inject_ip_lists(vm, [enabled])
+        h.reload(vm, "update", wait_unbound=False)
+        _set_user_row(
+            vm,
+            "filter/rule",
+            f"'type' => 'block', 'interface' => 'wan', 'ipprotocol' => 'inet', "
+            f"'source' => array('address' => '{enabled.alias}'), 'destination' => array('any' => '')",
+        )
+        h.apply_filter_sync(vm)
+        assert h.pfctl_rule_has_alias(vm, enabled.alias), "given: pf runs the user's rule over the alias"
+
+        h.inject_ip_lists(vm, [disabled])
+        _trigger_update(vm)
+        h.wait_until(lambda: not h.pfctl_rule_has_alias(vm, enabled.alias), timeout=60.0)
+
+        h.inject_ip_lists(vm, [enabled])
+        log_tail = _trigger_update(vm)
+        assert "applying Filter Reload" in log_tail, (
+            f"the update that registers the alias again must reload the filter; user's rule in pf: "
+            f"{h.pfctl_rule_has_alias(vm, enabled.alias)}; log: {log_tail!r}"
+        )
+        h.wait_until(lambda: h.pfctl_rule_has_alias(vm, enabled.alias), timeout=60.0)
+    finally:
+        _set_user_row(vm, "filter/rule")
+        h.inject_ip_lists(vm, [])
+        try:
+            h.reload(vm, "update")
+        except Exception as exc:  # noqa: BLE001 - best-effort teardown, never masks the test result
+            print(f"[smoke] post-alias resettle reload failed (non-fatal): {exc!r}")
