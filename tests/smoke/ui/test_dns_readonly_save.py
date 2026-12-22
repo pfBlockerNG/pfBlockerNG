@@ -266,13 +266,16 @@ def test_readonly_settings_pages_and_widget_say_the_save_was_refused(
     created = False
     try:
         helpers.install_hook_script(vm, script, "#!/bin/sh\nexit 0\n")
-        _create_scoped_user(vm, username, password)
+        _create_scoped_user(vm, username, password, privs=("page-firewall-pfblockerng", "page-system-login-logout"))
         created = True
         _grant_readonly(vm, username)
         scoped = _operator_ui(deployed_vm, webgui_protocol, username, password)
         guard = PhpErrorLogGuard(vm)
         guard.snapshot()
         before = _write_state(vm)
+        dashboard = scoped.get("/index.php").text
+        assert 'id="pfBNG-table"' in dashboard, "before-state: the operator's dashboard shows the pfBlockerNG widget"
+        assert refused not in dashboard
         hook = {"hook_when-0": "post", "hook_script-0": script, "hook_description-0": "refused"}
         for page, field, overrides in (
             ("safesearch.php?savemsg=LastSaveMessage", "safesearch_youtube", {"safesearch_youtube": "Strict"}),
@@ -298,11 +301,12 @@ def test_readonly_settings_pages_and_widget_say_the_save_was_refused(
             headers={"Sec-Fetch-Site": "same-origin"},
             allow_redirects=False,
             timeout=60.0,
+            verify=webgui_protocol != "https",
         )
-        assert response.headers.get("Location") == "/?pfb_widget_not_saved=1", "the widget must report its refused save"
+        location = response.headers.get("Location")
+        assert location == "/index.php?pfb_widget_not_saved=1", "the widget must report its refused save"
         assert _write_state(vm) == before, "the refused widget save changed config.xml or a pending/apply marker"
-        assert refused not in webui.get(widget).text
-        assert refused in webui.get(f"{widget}?pfb_widget_not_saved=1").text
+        assert refused in scoped.get(location).text, "the operator's own dashboard must say so"
         guard.assert_no_growth()
     finally:
         vm.ssh("/bin/rm", "-f", f"{helpers.HOOK_SCRIPT_DIR}/{script}")

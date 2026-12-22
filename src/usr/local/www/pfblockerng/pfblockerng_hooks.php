@@ -361,7 +361,7 @@ foreach ($rowdata as $r_id => $row) {
 		'hook_timeout-' . $r_id,
 		NULL,
 		'number',
-		htmlspecialchars($row['timeout'] ?? ''),
+		$row['timeout'] ?? '',
 		[ 'min' => 1, 'placeholder' => '60' ]
 	))->setHelp(($numrows == $rowcounter) ? 'Timeout (s)' : NULL)
 	  ->setWidth(1);
@@ -370,7 +370,7 @@ foreach ($rowdata as $r_id => $row) {
 		'hook_description-' . $r_id,
 		NULL,
 		'text',
-		htmlspecialchars($row['description'] ?? ''),
+		$row['description'] ?? '',
 		[ 'placeholder' => 'Description (log label)' ]
 	))->setHelp(($numrows == $rowcounter) ? 'Description' : NULL)
 	  ->setWidth(2);

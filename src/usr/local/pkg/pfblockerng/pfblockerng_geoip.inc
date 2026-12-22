@@ -791,6 +791,8 @@ $options_et_categories		= [	'ET_Cnc'		=> 'ET CNC',
 					'ET_DDosattacker'	=> 'ET DDOS Attacker'
 					];
 
+$input_errors = array();
+
 // Validate input fields and save
 if ($_POST) {
 	if (isset($_POST['save'])) {

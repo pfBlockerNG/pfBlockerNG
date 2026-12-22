@@ -141,8 +141,8 @@ if ($_POST) {
 			header("Location: /");
 			exit(0);
 		}
-		// the dashboard renders this widget, which says so below
-		header("Location: /?pfb_widget_not_saved=1");
+		// the dashboard renders this widget, which says so below; pfSense denies "/?" to a user who may only open index.php
+		header("Location: /index.php?pfb_widget_not_saved=1");
 		exit(0);
 	}
 
@@ -960,7 +960,7 @@ function pfBlockerNG_get_table($pfb_table, $mode='') {
 }
 
 if (isset($_GET['pfb_widget_not_saved'])) {
-	print_info_box(gettext('pfBlockerNG widget: the configuration could not be written, so these settings were not saved. Save again in a moment.'), 'danger');
+	print_info_box(gettext('pfBlockerNG widget: the configuration could not be written, so these settings were not saved. Enter them again in a moment.'), 'danger');
 }
 ?>
 

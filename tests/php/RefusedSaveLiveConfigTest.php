@@ -402,7 +402,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 			+ array_fill_keys(['options_p24_max_var', 'options_p24_pmax_var', 'options_p24_dmax_var'], ['5' => '', '25' => '']);
 		$reputation = ['enable_rep' => 'on', 'p24_max_var' => '25', 'ccwhite' => 'match', 'et_header' => 'MyET', 'etblock' => ['ET_Cnc', 'ET_Bot']];
 		$ip = ['ip_placeholder' => '127.1.9.9', 'maxmind_locale' => 'fr', 'inbound_interface' => ['wan'], 'v4suppression' => '192.0.2.1/32',
-			'autorule_suffix' => 'ar', 'enable_dup' => 'on', 'pfb_agg_types' => ['Deny'], 'pfb_alias_delta_batch' => '99', 'spoa_aliases' => 'pfB_One'];
+			'autorule_suffix' => 'ar', 'enable_dup' => 'on', 'pfb_agg_types' => ['Deny'], 'pfb_alias_delta_batch' => '99', 'spoa_aliases' => 'pfB_One', 'maxmind_key' => 'typedkey'];
 		$continent = ['countries4' => ['ZA', 'EG'], 'action' => 'Deny_Both', 'aliaslog' => 'disabled', 'autoproto_in' => 'tcp'];
 		return [
 			'SafeSearch' => [self::WWW . '/pfblockerng_safesearch.php', '$pconfig = array();', [],
@@ -444,7 +444,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$this->assertNull($scope['redirect'] ?? NULL, 'the page comes back');
 		$this->assertCount(1, $scope['input_errors']);
 		$this->assertStringContainsString('the configuration could not be written, so these settings were not saved', $scope['input_errors'][0]);
-		$this->assertSame($form, array_intersect_key($scope['pconfig'] ?? [], $form) ?: [], 'the form is as it was posted: Save again stores that');
+		$this->assertSame($form, array_intersect_key($scope['pconfig'] ?? [], $form), 'the form is as it was posted: Save again stores that');
 		$this->assertSame($before, $GLOBALS['config']);
 		$this->assertFileDoesNotExist("{$this->dir}/pending", 'nothing waits for the next Update');
 		$this->assertFileDoesNotExist("{$this->dir}/core_settings_failed", 'Core was not told: no Core listens here, so a call would leave this record');
@@ -483,11 +483,30 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$this->assertSame([['script' => '', 'when' => 'post', 'enabled' => 'on', 'description' => 'posted', 'timeout' => '45']], $rows);
 	}
 
+	/** pfSense's Form_Input escapes a value itself: one the page escaped first comes back changed, and the next save stores that. */
+	public function testTheHooksFormGivesFormInputTheTextAsItIs(): void
+	{
+		foreach (['timeout', 'description'] as $field) {
+			$row = [$field => 'R&D "a"'];
+			preg_match("~new Form_Input\\(\\s*'hook_{$field}-'[^,]+,\\s*NULL,\\s*'\\w+',\\s*(.+),\\n~", pfb_test_page_source(self::WWW . '/pfblockerng_hooks.php'), $value);
+			$this->assertSame($row[$field], pfb_test_page_eval("\$value = {$value[1]};", ['row' => $row])['value'], $field);
+		}
+	}
+
+	/** The Reputation page prints its errors on every load: they are defined on one that saves nothing too. */
+	public function testTheReputationPageDefinesItsErrorsOnAPlainLoad(): void
+	{
+		$_POST = [];
+		$region = pfb_test_page_region('src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc', '$options_et_categories', '$pgtitle = array(');
+
+		$this->assertSame([], pfb_test_page_eval($region, [])['input_errors'] ?? NULL);
+	}
+
 	/** The form posts to its own address, which carries the last good save's message. */
 	public function testARefusedSafeSearchSaveDoesNotRepeatTheLastSavesMessage(): void
 	{
-		$box = pfb_test_page_statement(self::WWW . '/pfblockerng_safesearch.php', '/pfb_print_pending_changes_box\(\);/');
-		$region = substr(pfb_test_page_region(self::WWW . '/pfblockerng_safesearch.php', $box, '// Create Form'), strlen($box));
+		$this->pfbMarkers();
+		$region = pfb_test_page_region(self::WWW . '/pfblockerng_safesearch.php', 'pfb_print_pending_changes_box();', '// Create Form');
 		$_REQUEST['savemsg'] = 'Changes saved.';
 		try {
 			foreach ([[[], 'Changes saved.'], [['refused'], '']] as [$errors, $message]) {
@@ -512,15 +531,10 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$_POST = $post + ['save' => 'Save'];
 		$this->pfbMarkers();
 		$pfb = $GLOBALS['pfb'];
-		foreach (['bconfig', 'iconfig', 'geoipconfig', 'repconfig'] as $section) {
-			$pfb[$section] = [];
-		}
 		$pfb['gconfig'] = config_get_path('installedpackages/pfblockerng/config/0', []);
 		set_error_handler(static fn (): bool => TRUE, E_WARNING);	// the pages read fields a browser leaves out
 		try {
-			$code = preg_replace(['~header\((.+)\);~', '~\bexit;~'], ['$redirect = $1;', 'return get_defined_vars();'], pfb_test_page_region($page, $start, '$pgtitle = array('));
-			return pfb_test_page_eval('$pfb_page = (static function (array $pfb_vars): array { extract($pfb_vars); ' . $code . "\nreturn get_defined_vars(); })(\$pfb_vars);",
-				['pfb_vars' => $vars + ['pfb' => $pfb, 'input_errors' => []]])['pfb_page'];
+			return $this->pageCode(pfb_test_page_region($page, $start, '$pgtitle = array('), $vars + ['pfb' => $pfb]);
 		} finally {
 			restore_error_handler();
 		}
@@ -540,7 +554,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'before-state: the widget did try to write');
 		$this->assertSame($before, $GLOBALS['config']);
 		$this->assertFileDoesNotExist("{$this->dir}/core_settings_failed", 'Core was not told: no Core listens here, so a call would leave this record');
-		$this->assertSame('Location: /?pfb_widget_not_saved=1', $scope['redirect'], 'the dashboard says so (issue #5294)');
+		$this->assertSame('Location: /index.php?pfb_widget_not_saved=1', $scope['redirect'], 'the dashboard says so (issue #5294); pfSense denies "/?" to a user who may open index.php');
 	}
 
 	/** issue #5294: the widget saves from the dashboard and goes back to it, so the dashboard's widget says what became of the save. */
@@ -573,7 +587,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 	/** Run a page's code; where it would redirect and exit, the scope comes back with the address as `redirect`. */
 	private function pageCode(string $code, array $vars): array
 	{
-		$code = preg_replace('~header\(((?:[^;"\']|"[^"]*"|\'[^\']*\')+)\);\s*exit(?:\(0\))?;~', '$redirect = $1; return get_defined_vars();', $code, -1, $count);
+		$code = preg_replace(['~header\((.+)\);~', '~\bexit(?:\(0\))?;~'], ['$redirect = $1;', 'return get_defined_vars();'], $code, -1, $count);
 		$this->assertGreaterThan(0, $count, 'the page redirects');
 		$scope = pfb_test_page_eval('$pfb_page = (static function (array $pfb_vars): array { extract($pfb_vars); ' . $code
 			. "\nreturn get_defined_vars(); })(\$pfb_vars);", ['pfb_vars' => $vars]);
