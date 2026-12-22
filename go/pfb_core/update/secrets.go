@@ -76,15 +76,13 @@ func hideLogin(found map[string]string, user, password string) {
 }
 
 // filledIn has a URL filled in from a credential set stand for its template, as sent and as Go writes it. Whole, with its host: a value
-// under six bytes is not hidden alone, and a path alone is also text of Core's own.
+// under six bytes is not hidden alone, and a path alone is also text of Core's own. A template without a field fills in nothing.
 func filledIn(found map[string]string, filled, template string) {
-	forms := []string{filled}
-	if u, err := url.Parse(filled); err == nil {
-		forms = append(forms, u.String())
+	if !strings.Contains(template, "{") {
+		return
 	}
-	for _, form := range forms {
-		if form != template {
-			found[form] = template
-		}
+	found[filled] = template
+	if u, err := url.Parse(filled); err == nil {
+		found[u.String()] = template
 	}
 }

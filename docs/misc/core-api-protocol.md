@@ -2789,8 +2789,8 @@ systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing 
 
   The third field of a parse-error row, the parser's own form of the line, is `[redacted]` whole when the line holds any of these.
 
-  What stays visible: the names of credential sets and their fields; and a secret or a user name under six bytes that stands alone, but in its
-  Basic authorization, such as in a path that a server sends back without the URL's host. They are also ordinary words, which Core's other lines hold. A secret that a server or a script sends back changed is visible
+  What stays visible: the names of credential sets and their fields; and a secret or a user name under six bytes that stands alone, such as
+  in a path that a server sends back without the URL's host, but in its Basic authorization. They are also ordinary words, which Core's other lines hold. A secret that a server or a script sends back changed is visible
   too: cut over two lines, in another letter case, or encoded in another way, such as its percent-encoding in lower case.
 - **What stays a file.** `update.log`, the transcript of one Update, with its limits, and `maxmind_ver`, which is in `--geoip-dir`, beside the CSVs it
   describes, and which no type of the log methods serves there.
