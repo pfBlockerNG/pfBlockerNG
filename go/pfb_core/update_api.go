@@ -159,16 +159,19 @@ func feedFailed(loop *update.Loop, st *settings.Store) func(schedule.Model) bool
 
 // applyOwed is the scheduler's test of issue #4598: an apply failed and none succeeded since (update.ApplyOwed), or the
 // platform holds a change that waits for one (issue #4599), scheduled work is on, and the package is off or now is inside the
-// apply window, read in zone (nil: time.Local) as the Updater reads it.
+// apply window, read in zone (nil: time.Local) as the Updater reads it. An Update that left work to the apply outside the
+// window (update.ApplyHeld) owes one too, with the package on (issue #5486), whatever the platform records.
 func applyOwed(stateDir string, st *settings.Store, zone func() *time.Location) func() bool {
 	return applyDue(stateDir, st, zone, true)
 }
 
 // applyDue is applyOwed, and with scheduled false the test of an HA receive's notice of a pending change (issue #4599): an
-// event, as a page save's apply is, so the scheduled-work off switch does not hold it back.
+// event, as a page save's apply is, so the scheduled-work off switch does not hold it back; work held back for the apply
+// is scheduled work, which the notice does not start.
 func applyDue(stateDir string, st *settings.Store, zone func() *time.Location, scheduled bool) func() bool {
 	return func() bool {
-		if !update.ApplyOwed(stateDir) && !st.PendingApply() {
+		owed := update.ApplyOwed(stateDir) || st.PendingApply()
+		if !owed && !(scheduled && update.ApplyHeld(stateDir)) {
 			return false
 		}
 		snap, err := st.Get([]string{"ingest"})
@@ -176,7 +179,8 @@ func applyDue(stateDir string, st *settings.Store, zone func() *time.Location, s
 			return false
 		}
 		if snap.Projections[0].Value["packageDisabled"] == true {
-			return true // a takedown that failed runs whatever the window, as a pending one does (issue #4563)
+			// a takedown that failed runs whatever the window, as a pending one does (issue #4563); held-back work waits for the package
+			return owed
 		}
 		loc := time.Local
 		if zone != nil {

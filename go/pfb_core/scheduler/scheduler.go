@@ -66,10 +66,10 @@ type Config struct {
 	// gate: a writer refused while they had the receipt's lifetime lock can try again (issue #4993). It must not recover.
 	Released func()
 	// ApplyOwed (may be nil: never) reports that an apply failed and none has succeeded since, or that a change waits for an
-	// apply (issue #4599), inside the apply window and with scheduled work on (issue #4598: Core owns apply retries). It is called without the scheduler's lock, as Model is.
+	// apply (issue #4599) or work was left to it outside the window (issue #5486), inside the apply window and with scheduled work on (issue #4598: Core owns apply retries). It is called without the scheduler's lock, as Model is.
 	ApplyOwed func() bool
 	// NoticeApply (may be nil: never) is ApplyOwed for a notice that a change waits for an apply (ApplyDue), whatever the
-	// scheduled-work off switch says (issue #4599).
+	// scheduled-work off switch says (issue #4599), without the work held back for it: that is scheduled work (issue #5486).
 	NoticeApply func() bool
 	// Off (may be nil: never) reads the settings again and reports whether pfBlockerNG's master switch is off, and whether a
 	// change waits for an apply (issue #4563). It is called without the scheduler's lock, as Model is.

@@ -44,7 +44,8 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 // updaterStateName is the Core Updater's own state in Core's state folder: the feeds earlier Updates left to the apply
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
 // apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
-// not be launched (issue #4598: Core owns apply retries), and each feed's failed downloads on the day FailuresDay (local
+// not be launched (issue #4598: Core owns apply retries), whether an Update left work to the apply outside the window and
+// no apply has applied it since (issue #5486), and each feed's failed downloads on the day FailuresDay (local
 // date), which the retry cap ingest.skipFeedLimit is compared with, the Record the metrics read, and the failures left open
 // (issue #5121). It holds no setting.
 const updaterStateName = "updater.json"
@@ -54,6 +55,7 @@ type updaterState struct {
 	Requested        map[string]uint64 `json:"requested,omitempty"`
 	RequestedRemoved []string          `json:"requestedRemoved,omitempty"`
 	ApplyOwed        bool              `json:"applyOwed,omitempty"`
+	ApplyHeld        bool              `json:"applyHeld,omitempty"`
 	ReloadOwed       bool              `json:"reloadOwed,omitempty"`
 	FailuresDay      string            `json:"failuresDay,omitempty"`
 	Failures         map[string]int    `json:"failures,omitempty"` // feed name -> failed downloads on FailuresDay
@@ -89,6 +91,13 @@ func readUpdaterState(dir string) updaterState {
 // included) and that no apply has made good since: Core's scheduler asks for an apply Update that applies it again.
 func ApplyOwed(dir string) bool {
 	return readUpdaterState(dir).ApplyOwed
+}
+
+// ApplyHeld reports whether the Updater's state in dir records work an Update left to the apply outside the apply window
+// that is not paid yet (issue #5486; when it is paid: docs/misc/core-api-protocol.md): Core's scheduler asks for the apply
+// Update inside the window, whatever the platform records.
+func ApplyHeld(dir string) bool {
+	return readUpdaterState(dir).ApplyHeld
 }
 
 // lockState takes the lock of the Updater's state in dir, which a reset and the Updater's own saves take around their read
@@ -488,8 +497,10 @@ func (u *updater) changeDetection() error {
 		Force: cmp.Or(u.req.Force, "none"),
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
 		InWindow:      u.inWindow,
-		ExtrasChanged: u.extrasOut.Changed, PendingApply: u.settings.PendingApply(), ApplyOwed: u.state.ApplyOwed,
-		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
+		ExtrasChanged: u.extrasOut.Changed, PendingApply: u.settings.PendingApply(),
+		// work held back for the apply (issue #5486) makes a quiet scheduled Update inside the window build, as an owed apply does
+		ApplyOwed: u.state.ApplyOwed || u.state.ApplyHeld && u.inWindow,
+		SkipFeed:  num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
 		GeoIPChanged: u.geoMarker || u.extrasOut.GeoIPChanged, BlacklistDir: u.loop.DBDir,
 		ManifestMissing: dnsblActive(u.snap) && errors.Is(manifestErr, resources.ErrNotFound)})
 	if err != nil {
@@ -505,6 +516,9 @@ func (u *updater) changeDetection() error {
 		}
 	}
 	slices.Sort(held)
+	if plan.Decision == worklist.Pending { // issue #5486: the apply Update the scheduler asks for builds what this one leaves
+		u.state.ApplyHeld = true
+	}
 	if err := u.pendingAfter(slices.Compact(held)); err != nil {
 		return err
 	}
@@ -1193,6 +1207,11 @@ func (u *updater) settle() error {
 			requested[res.ID] = res.Generation
 		}
 		u.state.Requested, u.state.RequestedRemoved = requested, removed
+		// issue #5486: the work left to the apply outside the window is paid by an apply of both scopes of an Update that built
+		// it (an apply Update, or one that leaves no feed pending), in the save that settles the rest
+		if r.Scope == "both" && u.building() && (u.req.Trigger == "apply" || len(u.plan.PendingFeeds) == 0) {
+			u.state.ApplyHeld = false
+		}
 	}
 	if err := u.pendingAfter(u.plan.PendingFeeds); err != nil {
 		return err
