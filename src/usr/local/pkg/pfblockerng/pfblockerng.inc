@@ -23762,9 +23762,8 @@ function pfb_feed_host_literal_reason(string $host, string &$mapped_host = ''): 
 }
 
 
-// Networks behind this firewall, cached in $pfb['feed_local_networks'] for this process.
-// No gateway in either family; a missing address or a non-numeric prefix adds nothing.
-// A static route whose gateway is on such an interface counts unless wider than /8 (v4) or /16 (v6).
+// The networks behind this firewall (CIDR), looked up once per process: those of the interfaces without a gateway in
+// either family, of the IP Alias and CARP addresses on them, and the enabled static routes through them.
 function pfb_feed_local_networks(): array {
 
 	global $pfb;
@@ -23793,10 +23792,20 @@ function pfb_feed_local_networks(): array {
 		}
 	}
 
+	foreach (config_get_path('virtualip/vip', []) as $vip) {
+		if (in_array($vip['mode'] ?? '', array('ipalias', 'carp'), TRUE) && isset($behind[pfb_vip_interface($vip)])) {
+			$network = ($vip['subnet'] ?? '') . '/' . ($vip['subnet_bits'] ?? '');
+			if (is_subnet($network)) {
+				$networks[] = $network;
+			}
+		}
+	}
+
 	foreach (get_staticroutes(FALSE, FALSE, TRUE) as $route) {
 		if (!isset($behind[lookup_gateway_interface_by_name($route['gateway'] ?? '')])) {
 			continue;
 		}
+		// A default route split in halves behind a LAN router would make every Internet host local.
 		list($network, $bits) = explode('/', $route['network'], 2);
 		if ((int) $bits >= (is_ipaddrv4($network) ? 8 : 16)) {
 			$networks[] = $route['network'];
@@ -23805,6 +23814,12 @@ function pfb_feed_local_networks(): array {
 
 	$pfb['feed_local_networks'] = $networks;
 	return $networks;
+}
+
+
+function pfb_feed_refused_reason(string $address): string {
+
+	return "feed host resolves to a non-permitted address ({$address}; add it to Block Private-Address Exceptions to allow it)";
 }
 
 
@@ -23837,36 +23852,31 @@ function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '') {
 
 	$allowlist       = pfb_feed_internal_allowlist();
 	$allowlisted_pin = '';
-	$unlisted_local  = FALSE;
+	$unlisted_local  = '';
 
 	// Local-network refusal waits until every address is seen, so one allowlisted address can pin.
 	foreach ($candidates as $candidate) {
 		$allowlisted = pfb_ip_in_allowlist($candidate, $allowlist);
 		if ((pfb_ip_is_internal($candidate) !== FALSE || pfb_ip_is_self($candidate)) && !$allowlisted) {
-			$reason = 'feed host resolves to a non-permitted address';
+			$reason = pfb_feed_refused_reason($candidate);
 			return FALSE;
 		}
 		if ($allowlisted) {
 			if ($allowlisted_pin === '') {
 				$allowlisted_pin = $candidate;
 			}
-		} elseif (!$unlisted_local && is_string($candidate)) {
-			$checked = pfb_ipv4_from_mapped($candidate) ?? $candidate;
-			foreach (pfb_feed_local_networks() as $cidr) {
-				if (pfb_ip_in_cidr($checked, $cidr)) {
-					$unlisted_local = TRUE;
-					break;
-				}
-			}
+		} elseif ($unlisted_local === '' &&
+		    pfb_ip_in_allowlist(pfb_ipv4_from_mapped($candidate) ?? $candidate, pfb_feed_local_networks())) {
+			$unlisted_local = $candidate;
 		}
 		if ($pinned === '') {
 			$pinned = $candidate;
 		}
 	}
 
-	if ($unlisted_local) {
+	if ($unlisted_local !== '') {
 		if ($allowlisted_pin === '') {
-			$reason = 'feed host resolves to a non-permitted address';
+			$reason = pfb_feed_refused_reason($unlisted_local);
 			$pinned = '';
 			return FALSE;
 		}

@@ -69,6 +69,8 @@ final class FeedHostLocalNetworkTest extends TestCase
 				['mode' => 'carp', 'interface' => 'dmz', 'uniqid' => 'c1', 'subnet' => '198.51.107.1', 'subnet_bits' => '28'],
 				['mode' => 'ipalias', 'interface' => '_vipc1', 'uniqid' => 'a3', 'subnet' => '198.51.108.1', 'subnet_bits' => '28'],
 				['mode' => 'ipalias', 'interface' => 'wan', 'uniqid' => 'a4', 'subnet' => '198.51.109.1', 'subnet_bits' => '28'],
+				// A row without a prefix length must not make every address local.
+				['mode' => 'ipalias', 'interface' => 'lan', 'uniqid' => 'a5', 'subnet' => '198.51.113.1', 'subnet_bits' => ''],
 				['mode' => 'proxyarp', 'interface' => 'lan', 'uniqid' => 'p1', 'subnet' => '198.51.112.0', 'subnet_bits' => '28'],
 			]],
 		];
