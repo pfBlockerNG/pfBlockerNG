@@ -82,11 +82,13 @@ func (d aclDeps) counting() map[string]bool {
 	return counts
 }
 
-// read is the set of files the load read.
+// read is the set of files the load opened.
 func (d aclDeps) read() map[string]bool {
 	read := map[string]bool{}
 	for _, f := range d.files {
-		read[f.path] = f.read
+		if f.read {
+			read[f.path] = true
+		}
 	}
 	return read
 }
