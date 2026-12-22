@@ -106,6 +106,49 @@ final class FilterlogLogWriteLockTest extends TestCase
 		);
 	}
 
+	/**
+	 * Scenario: a flow's first row is in ip_block.log, a repeat arrives while the log is locked, another after the lock is gone.
+	 * Then the last packet is still a repeat ('-'), as the flow's first row is in the log.
+	 */
+	public function testARepeatAfterASkippedRepeatStaysARepeat(): void
+	{
+		$line = $this->blockLine('8000');
+		$reply = 'DNS-reply,' . date('M d H:i:s') . ',resolve,A,IN,192.0.2.20,ok.example,198.51.100.1,US,';
+		$holder = NULL;
+		$args = [
+			[['tracker' => self::TRACKER, 'action' => 'block', 'alias' => 'pfB_Threats_v4']],
+			[$line],
+			['deny/Abuse_v4.txt' => "203.0.113.10\n"],
+			[],
+			NULL,
+			function (string $root, $input) use ($line, $reply, &$holder): void {
+				$path = $root . '/log/ip_block.log';
+				$this->awaitRow($path);
+				$holder = fopen($path, 'c');
+				$this->assertIsResource($holder, 'fixture: open the log to lock it');
+				$this->assertTrue(flock($holder, LOCK_EX | LOCK_NB), 'fixture: lock the log');
+				fwrite($input, $line . "\n" . $reply . "\n");
+				fflush($input);
+				// The DNS reply row is written after the repeat: the repeat is done.
+				$this->awaitText($root . '/log/unified.log', $reply);
+				$this->release($holder);
+				fwrite($input, $line . "\n");
+			},
+		];
+		try {
+			$run = $this->runFilterlogLines(...$args);
+		} finally {
+			$this->release($holder);
+		}
+
+		$rows = $this->parseIpLog($run['logs']['block']);
+		$this->assertSame(
+			['+', '-'],
+			array_column($rows, 'dup'),
+			"the flow keeps its first row; the last packet is a repeat\nrows:\n" . $this->formatRows($rows) . "\nchild stderr:\n" . $run['stderr']
+		);
+	}
+
 	private function blockLine(string $port): string
 	{
 		return $this->filterlogLine([
@@ -162,6 +205,20 @@ final class FilterlogLogWriteLockTest extends TestCase
 			usleep(10000);
 		} while (microtime(TRUE) < $deadline);
 		$this->fail('fixture: the daemon wrote no row to ' . basename($path) . ' within ' . (int) self::ROW_WAIT_S . ' s');
+	}
+
+	/** Return once $path holds $text as a whole row. */
+	private function awaitText(string $path, string $text): void
+	{
+		$deadline = microtime(TRUE) + self::ROW_WAIT_S;
+		do {
+			clearstatcache(TRUE, $path);
+			if (is_file($path) && str_contains((string) file_get_contents($path), $text . "\n")) {
+				return;
+			}
+			usleep(10000);
+		} while (microtime(TRUE) < $deadline);
+		$this->fail('fixture: the daemon wrote no "' . $text . '" row to ' . basename($path) . ' within ' . (int) self::ROW_WAIT_S . ' s');
 	}
 
 	/** @return list<string> */
