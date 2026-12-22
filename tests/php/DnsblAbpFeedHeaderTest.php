@@ -95,7 +95,7 @@ final class DnsblAbpFeedHeaderTest extends TestCase
 		$code = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc');
 		$this->assertIsString($code);
 
-		// issue #4272 owner decision: a header or, failing it, any Adblock rule makes the feed Adblock.
+		// issue #5425, narrowing #4272: a header or, failing it, an anchored Adblock rule makes the feed Adblock.
 		// A custom list is the user's own: only an explicit Adblock header makes it an Adblock feed.
 		$detect  = strpos($code, '$abp_feed = $custom ? pfb_dnsbl_feed_has_abp_header($pfb_parse_path) : pfb_dnsbl_feed_is_abp($pfb_parse_path);');
 		$loop    = strpos($code, 'while (($line = pfb_feed_fgets($fhandle, $feed_oversize)) !== FALSE)', (int) $detect);

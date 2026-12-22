@@ -25,6 +25,9 @@ final class DnsblFeedLineRoutingTest extends TestCase
 	private mixed $savedPfb = NULL;
 	private string $lastDomainData = '';
 
+	/** @var list<string> IPv4 addresses collected by the last parseLine() */
+	private array $lastAddresses = [];
+
 	public static function setUpBeforeClass(): void
 	{
 		$src = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc');
@@ -87,6 +90,7 @@ final class DnsblFeedLineRoutingTest extends TestCase
 		$domain_data = '';
 		eval(self::$region);
 		$this->lastDomainData = $domain_data;
+		$this->lastAddresses = $domain_data_ip;
 		rewind($dhandle);
 		$rows = [];
 		while (($row = fgets($dhandle)) !== FALSE) {
@@ -164,6 +168,49 @@ final class DnsblFeedLineRoutingTest extends TestCase
 		$this->assertSame([['a', '||mp.imgur.com^']], $this->parseLine('||mp.imgur.com^', FALSE, FALSE));
 		$this->assertSame([['d', 'imgur.com']], $this->parseLine('.imgur.com/lumbar.gif', FALSE, TRUE), 'lenient still cuts the host');
 		$this->assertSame([['a', '.imgur.com^']], $this->parseLine('.imgur.com^', FALSE, TRUE), 'issue #4284: lenient never cuts a subdomain-only mask to the host');
+	}
+
+	/** Scheme-less URLs stay per-line until an anchored rule makes the feed Adblock (issue #5425). */
+	public function testSchemeLessUrlsStayPerLineUntilAnAnchoredRule(): void
+	{
+		$lines = [
+			'one.example.com/a/b.php',
+			'two.example.net/',
+			'198.51.100.7/auth/login',
+			'example.org##top',
+		];
+		$anchored = $lines;
+		$anchored[] = '||ads.example.com^';
+		$path = (string) tempnam(sys_get_temp_dir(), 'pfb_route_feed_');
+		$anchoredPath = (string) tempnam(sys_get_temp_dir(), 'pfb_route_feed_');
+		try {
+			file_put_contents($anchoredPath, implode("\n", $anchored) . "\n");
+			$abp = pfb_dnsbl_feed_is_abp($anchoredPath);
+			$this->assertTrue($abp, 'an anchored rule still marks the feed Adblock');
+			$this->assertSame([], $this->parseLine('one.example.com/a/b.php', $abp, TRUE));
+
+			file_put_contents($path, implode("\n", $lines) . "\n");
+			$abp = pfb_dnsbl_feed_is_abp($path);
+			$rows = [];
+			$address = [];
+			foreach ($lines as $line) {
+				foreach ($this->parseLine($line, $abp, TRUE) as $row) {
+					$rows[] = $row;
+				}
+				if ($line === '198.51.100.7/auth/login') {
+					$address = $this->lastAddresses;
+				}
+			}
+			$this->assertSame([
+				['d', 'one.example.com'],
+				['d', 'two.example.net'],
+				['a', 'example.org##top'],
+			], $rows, 'abp=' . var_export($abp, TRUE));
+			$this->assertSame(['198.51.100.7'], $address);
+		} finally {
+			@unlink($path);
+			@unlink($anchoredPath);
+		}
 	}
 
 	/** Any bracketed first line naming an Adblock-family product heads an Adblock-syntax list (owner ruling, #4272). */

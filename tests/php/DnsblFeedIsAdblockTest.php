@@ -6,14 +6,12 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #4272 (owner decisions, second round): a feed is an Adblock feed when its first non-blank
- * line is an Adblock-family header or, failing that, when any line is an Adblock rule. The AdGuard
- * Turkish filter has no header; its 'site#$?#…' rules each blocked the whole site.
- *
- * A '#'-led line never counts: hosts and IP feeds open with banners such as '#####', '###-----',
- * '##Title:' or '#%#%', and taking them for Adblock feeds would drop their IP lines and non-ICANN
- * hosts. A generic '##.ad' rule alone therefore leaves a feed per-line, where the capture guard still
- * takes it to the ABP path; site cosmetic rules ('site##', 'site#$?#') start with the site and count.
+ * issue #5425, narrowing #4272: a feed is Adblock only when it has an Adblock-family header or an
+ * anchored rule ('||...', '@@...', '/regex/' with or without $options, '.host^' with or without
+ * $options). Element-hiding rows ('site##x', 'site#@#x', 'site#$?#x', ...) and HTML filter rows
+ * ('site$$x', 'site$@$x') do not decide the feed. Each such row is still an Adblock row in the
+ * parse loop. A '#'-led line never counts (hosts and IP banners). A custom list is unchanged:
+ * header only.
  */
 final class DnsblFeedIsAdblockTest extends TestCase
 {
@@ -49,16 +47,21 @@ final class DnsblFeedIsAdblockTest extends TestCase
 			'anchor rule, no header'        => ["! Title: x\nexample.com\n||ads.example.com^\n", TRUE],
 			'exception rule'                => ["example.com\n@@||cdn.example.com^\n", TRUE],
 			'regex rule'                    => ["example.com\n/^ad[0-9]+\\.example\\.com$/\n", TRUE],
+			'@@host/x'                      => ["@@host/x\n", TRUE],
+			'.host^'                        => [".host^\n", TRUE],
+			'.host^$important'              => [".host^\$important\n", TRUE],
+			'/re/$important'                => ["/re/\$important\n", TRUE],
 			'generic cosmetic class only'   => ["example.com\n##.ad-banner\n", FALSE],
 			'generic cosmetic id only'      => ["example.com\n###ad\n", FALSE],
 			'BOM-led anchor rule'           => ["\xEF\xBB\xBF||ads.example.com^\n", TRUE],
-			'site cosmetic'                 => ["example.com\nsite.com##.ad\n", TRUE],
-			'AdGuard extended CSS'          => ["eksisozluk.com#\$?#.ads\n", TRUE],
-			'AdGuard extended exception'    => ["site.com#@\$?#.ads\n", TRUE],
-			'AdGuard scriptlet exception'   => ["site.com#@%#//scriptlet('abort')\n", TRUE],
-			'AdGuard CSS exception'         => ["site.com#@\$#body { color: red }\n", TRUE],
-			'AdGuard HTML filter'           => ["site.com\$\$script[data-src=\"ad\"]\n", TRUE],
-			'AdGuard HTML exception'        => ["site.com\$@\$script[data-src=\"ad\"]\n", TRUE],
+			'site cosmetic'                 => ["example.com\nsite.com##.ad\n", FALSE],
+			'AdGuard extended CSS'          => ["eksisozluk.com#\$?#.ads\n", FALSE],
+			'AdGuard extended exception'    => ["site.com#@\$?#.ads\n", FALSE],
+			'AdGuard scriptlet exception'   => ["site.com#@%#//scriptlet('abort')\n", FALSE],
+			'AdGuard CSS exception'         => ["site.com#@\$#body { color: red }\n", FALSE],
+			'AdGuard HTML filter'           => ["site.com\$\$script[data-src=\"ad\"]\n", FALSE],
+			'AdGuard HTML exception'        => ["site.com\$@\$script[data-src=\"ad\"]\n", FALSE],
+			'unanchored, then anchored'     => ["site.com##.ad\n||ads.example.com^\n", TRUE],
 			'plain hosts'                   => [$hosts, FALSE],
 			'StevenBlack banner'            => ["##################################################\n##### Version Information #\n{$hosts}", FALSE],
 			'title comments'                => ["### WindowsSpyBlocker - Hosts spy rules\n### License: MIT\n{$hosts}", FALSE],
@@ -78,7 +81,7 @@ final class DnsblFeedIsAdblockTest extends TestCase
 	}
 
 	#[DataProvider('feedProvider')]
-	public function testAFeedIsAdblockByItsHeaderOrByAnAdblockRule(string $content, bool $adblock): void
+	public function testAFeedIsAdblockByItsHeaderOrByAnAnchoredRule(string $content, bool $adblock): void
 	{
 		$this->assertSame($adblock, pfb_dnsbl_feed_is_abp($this->feed($content)));
 	}
