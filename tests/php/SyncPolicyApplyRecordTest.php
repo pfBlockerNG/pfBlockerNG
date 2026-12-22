@@ -389,6 +389,144 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		);
 	}
 
+	/** @return array<string,mixed> a group whose Custom List blocks one name */
+	private static function customGroup(string $name, string $logging = 'enabled', string $order = 'default', string $top1m = ''): array
+	{
+		return ['aliasname' => $name, 'action' => 'unbound', 'cron' => 'EveryDay', 'logging' => $logging, 'order' => $order,
+			'filter_top1m' => $top1m, 'row' => [], 'custom' => base64_encode("one.example.com\n")];
+	}
+
+	/** Runs one Update with the given groups and settings. @return array<string,mixed> the published manifest */
+	private function updateWith(array $groups, array $settings = []): array
+	{
+		config_set_path('installedpackages/pfblockerngdnsbl/config', $groups);
+		foreach ($settings as $key => $value) {
+			config_set_path("installedpackages/pfblockerngdnsblsettings/config/0/{$key}", $value);
+		}
+		pfb_mark_pending_changes();
+		sync_package_pfblockerng();
+		$this->assertFalse(pfb_pending_changes(), 'the pass applied the pending mark');
+
+		return json_decode((string) file_get_contents($GLOBALS['pfb']['unbound_py_sources']), TRUE, 512, JSON_THROW_ON_ERROR);
+	}
+
+	private function seedDnsblEnvironment(): void
+	{
+		$this->seedApplyEnvironment();
+		foreach ($GLOBALS['pfb'] as $key => $value) {
+			if (is_string($value) && str_starts_with($value, '/var/unbound/')) {
+				$GLOBALS['pfb'][$key] = $this->dir . '/' . basename($value);
+			}
+		}
+		$GLOBALS['pfb']['dnsbldir'] = $this->dir;
+		PfbConfig::write('dnsbl/pfb_dnsbl', 'on');
+		PfbConfig::write('dnsbl/pfb_dnsvip_auto', 'on');
+		foreach (['whitelist' => '', 'tld_wildcard' => 'on', 'tld_wildcard_blacklist' => '', 'tld_wildcard_exclusion' => ''] as $key => $value) {
+			config_set_path("installedpackages/pfblockerngdnsblsettings/config/0/{$key}", $value);
+		}
+	}
+
+	/** @return list<string> group/log flag, plus the row's TOP1M mark */
+	private static function manifestRows(array $manifest): array
+	{
+		return array_map(static fn (array $feed): string => "{$feed['group']}/{$feed['log_flag']}" . (isset($feed['top1m']) ? '/top1m' : ''), $manifest['feeds']);
+	}
+
+	/** @return iterable<string,array{0:list<array<string,mixed>>,1:list<string>}> */
+	public static function changedGroups(): iterable
+	{
+		$a = self::customGroup('A');
+		$b = self::customGroup('B', 'nxdomain_log');
+		yield 'B moved before A'   => [[$b, $a], ['DNSBL_B/3', 'DNSBL_A/1']];
+		yield 'B set to Primary'   => [[$a, self::customGroup('B', 'nxdomain_log', 'primary')], ['DNSBL_B/3', 'DNSBL_A/1']];
+		yield 'A set to NXDOMAIN'  => [[self::customGroup('A', 'nxdomain_log'), $b], ['DNSBL_A/3', 'DNSBL_B/3']];
+		yield 'A filtered by TOP1M' => [[self::customGroup('A', 'enabled', 'default', 'on'), $b], ['DNSBL_A/1/top1m', 'DNSBL_B/3']];
+	}
+
+	/**
+	 * issue #5497. Given two groups whose lists are built and published
+	 * When a group's place, mode or TOP1M filter changes and an Update builds no list again
+	 * Then the manifest the resolver reads carries the change.
+	 */
+	#[DataProvider('changedGroups')]
+	public function testAnUpdatePublishesChangedGroupsWithoutBuildingAList(array $groups, array $rows): void
+	{
+		$this->seedDnsblEnvironment();
+		$first = $this->updateWith([self::customGroup('A'), self::customGroup('B', 'nxdomain_log')]);
+		$this->assertSame(['DNSBL_A/1', 'DNSBL_B/3'], self::manifestRows($first), 'before-state: both groups are published');
+		file_put_contents($GLOBALS['pfb']['log'], '');
+
+		$manifest = $this->updateWith($groups);
+
+		$this->assertSame($rows, self::manifestRows($manifest));
+		$this->assertSame(2, preg_match_all('/\[ [AB]_custom \]\s+exists\./', (string) file_get_contents($GLOBALS['pfb']['log'])), 'no list was built again');
+	}
+
+	/** @return iterable<string,array{0:array<string,string>,1:string,2:mixed}> */
+	public static function changedSettings(): iterable
+	{
+		yield 'global mode' => [['global_log' => 'nxdomain_log'], 'builtin_log_flag', '3'];
+		yield 'TLD Blacklist' => [['tld_wildcard_blacklist' => base64_encode("zip\n")], 'tld_wildcard_blacklist', ['zip']];
+		yield 'TLD Exclusion' => [['tld_wildcard_exclusion' => base64_encode("example.com\n")], 'tld_wildcard_exclusion', ['example.com']];
+	}
+
+	/** issue #5497: the same for a DNSBL setting that the manifest carries. */
+	#[DataProvider('changedSettings')]
+	public function testAnUpdatePublishesChangedManifestSettingsWithoutBuildingAList(array $settings, string $key, mixed $want): void
+	{
+		$this->seedDnsblEnvironment();
+		$groups = [self::customGroup('A'), self::customGroup('B', 'nxdomain_log')];
+		$this->assertNotSame($want, $this->updateWith($groups)['config'][$key], 'before-state: the setting is not published');
+
+		$this->assertSame($want, $this->updateWith($groups, $settings)['config'][$key]);
+	}
+
+	/**
+	 * issue #5497. Given a published list that a pass left out (nothing staged, its download not due)
+	 * When the rows that remain differ from the manifest
+	 * Then no publication is asked for: it would drop the list the resolver still serves.
+	 */
+	public function testAListLeftOutOfAPassDoesNotAskForAPublication(): void
+	{
+		$this->seedDnsblEnvironment();
+		$this->updateWith([self::customGroup('A'), self::customGroup('B')]);
+		$a = pfb_feed_manifest_row('A_custom', 'DNSBL_A', '3', 'user');
+		$b = pfb_feed_manifest_row('B_custom', 'DNSBL_B', '1', 'user');
+
+		$this->assertTrue(pfb_dnsbl_manifest_outdated([$a, $b]), 'both lists are there and A has another mode');
+		$this->assertFalse(pfb_dnsbl_manifest_outdated([$a]), 'B is left out');
+	}
+
+	/** issue #5497: without its TOP1M source a publication fails and holds the reload of every other change. */
+	public function testAMissingTop1mSourceDoesNotAskForAPublication(): void
+	{
+		$this->seedDnsblEnvironment();
+		$this->updateWith([self::customGroup('A')]);
+		$rows = [pfb_feed_manifest_row('A_custom', 'DNSBL_A', '1', 'user')];
+		$this->assertFalse(pfb_dnsbl_manifest_outdated($rows), 'before-state: nothing changed');
+		$GLOBALS['pfb']['dnsbl_top1m'] = PfbToggle::On;
+
+		$this->assertFalse(pfb_dnsbl_manifest_outdated($rows), 'TOP1M is on, its list is not there yet');
+		file_put_contents($this->dir . '/pfbalexawhitelist.txt', "example.com\n");
+		$this->assertTrue(pfb_dnsbl_manifest_outdated($rows), 'its list arrived');
+	}
+
+	/** issue #5497: an Update with nothing to apply publishes nothing, so the resolver does not reload. */
+	public function testAnUpdateWithNoChangeKeepsThePublishedManifest(): void
+	{
+		$this->seedDnsblEnvironment();
+		$groups = [self::customGroup('A'), self::customGroup('B', 'nxdomain_log', 'primary', 'on')];
+		$this->updateWith($groups);
+		$inode = fileinode($GLOBALS['pfb']['unbound_py_sources']);
+		file_put_contents($GLOBALS['pfb']['log'], '');
+
+		$this->updateWith($groups);
+
+		clearstatcache();
+		$this->assertSame($inode, fileinode($GLOBALS['pfb']['unbound_py_sources']), 'the manifest was not replaced');
+		$this->assertStringNotContainsString('Assembling DNSBL database', (string) file_get_contents($GLOBALS['pfb']['log']));
+	}
+
 	public function testUnclearedPendingMarkerSettlesAnOpenRecordAsFailed(): void
 	{
 		$this->seedRecord('waiting');

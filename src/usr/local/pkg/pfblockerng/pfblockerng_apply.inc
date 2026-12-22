@@ -3423,6 +3423,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	#	UPDATE Unbound DNS Database	#
 	#########################################
 
+	// issue #5497: a changed group order, mode or manifest setting is published even when no list was built again.
+	if (!$pfb['domain_update'] && !empty($lists_dnsbl_all) && pfb_dnsbl_manifest_outdated($pfb_py_feeds)) {
+		$pfb['domain_update'] = TRUE;
+	}
+
 	if ($pfb['domain_update']) {
 		if (!empty($lists_dnsbl_all)) {
 			pfb_logger("\n------------------------------------------------------------------------\n", 1);

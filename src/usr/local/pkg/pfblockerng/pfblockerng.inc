@@ -18159,6 +18159,65 @@ function pfb_unbound_py_generation_matches(string $dir, array $metadata): bool {
 	return TRUE;
 }
 
+// The manifest's config values that come from the DNSBL settings alone.
+function pfb_unbound_py_manifest_settings(): array {
+	global $pfb;
+
+	// issue #1255: TLD-Wildcard toggle gates the WHOLE wildcard-blocking contribution --
+	// tld_wildcard_blacklist/tld_wildcard_exclusion (user config, stay in the manifest) are
+	// emptied when off, even if configured. The public-suffix oracle itself (tld_master) no
+	// longer rides the manifest at all: it is a SHIPPED file (unbound_py_psl) gated by the same
+	// toggle's ini flag (python_tld_wildcard), mirroring HSTS (unbound_py_hsts /
+	// python_hsts) -- see pfb_unbound_python()'s ini emit and pfb_unbound.py's
+	// _dnsbl_config_from_manifest().
+	$tld_wildcard_blacklist = array();
+	$tld_wildcard_exclusion = array();
+	if (!empty($pfb['dnsbl_tld_wildcard'])) {
+		$tld_wildcard_blacklist = pfb_text_area_decode($pfb['dnsblconfig']['tld_wildcard_blacklist'], TRUE, FALSE, TRUE) ?: array();
+		$tld_wildcard_exclusion = pfb_text_area_decode($pfb['dnsblconfig']['tld_wildcard_exclusion'], TRUE, FALSE, TRUE) ?: array();
+	}
+	return array(
+		'tld_wildcard_blacklist'	=> array_values($tld_wildcard_blacklist),
+		'tld_wildcard_exclusion'	=> array_values($tld_wildcard_exclusion),
+		'top1m_enabled'	=> ($pfb['dnsbl_top1m'] ?? PfbToggle::Off) === PfbToggle::On,
+		// issue #3291: built-ins (TLD Allow/IDN/regex) have no group, so both modes
+		// resolve them to the global mechanism; issue #3539: no global setting is Null Blocking, logged ('0').
+		'builtin_log_flag'	=> pfb_dnsbl_mechanism_flag($pfb['dnsbl_global_log'] ?? 'disabled_log')
+	);
+}
+
+// issue #5497: does the published manifest differ from this pass's feed rows ($feeds, as pfb_unbound_python_sources() takes
+// them) or settings? A pass that builds no list again publishes only then. The whitelist and the unlocks have their own patches.
+function pfb_dnsbl_manifest_outdated(array $feeds): bool {
+	global $pfb;
+
+	$manifest = json_decode((string) @file_get_contents($pfb['unbound_py_sources']), TRUE);
+	if (!is_array($manifest) || !is_array($manifest['feeds'] ?? NULL) || !is_array($manifest['config'] ?? NULL)) {
+		return TRUE;
+	}
+	$published = array();
+	foreach ($manifest['feeds'] as $feed) {
+		$published[] = pfb_feed_manifest_row($feed['feed'], $feed['group'], $feed['log_flag'], $feed['provenance'],
+			$feed['mode'] ?? 'deny', empty($feed['top1m']) ? NULL : 'on');
+	}
+	// A published list this pass left out (nothing staged and its download not due, or it failed) is still served: a
+	// publication now would drop it. The change waits for the pass that builds that list.
+	if (array_diff(array_column($published, 'header'), array_column($feeds, 'header')) !== array()) {
+		return FALSE;
+	}
+	$settings = pfb_unbound_py_manifest_settings();
+	// Without its TOP1M source the publication would fail, and hold the reload of this pass's other changes.
+	if ($settings['top1m_enabled'] && !is_readable("{$pfb['dbdir']}/pfbalexawhitelist.txt")) {
+		return FALSE;
+	}
+	foreach ($settings as $key => $value) {
+		if (($manifest['config'][$key] ?? NULL) !== $value) {
+			return TRUE;
+		}
+	}
+	return $published !== $feeds;
+}
+
 function pfb_unbound_python_sources($feeds, array $publication_ops=array()) {
 	$lock = pfb_unbound_py_publication_lock();
 	if ($lock === FALSE) {
@@ -18422,25 +18481,12 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 		}
 	}
 
-	// issue #1255: TLD-Wildcard toggle gates the WHOLE wildcard-blocking contribution --
-	// tld_wildcard_blacklist/tld_wildcard_exclusion (user config, stay in the manifest) are
-	// emptied when off, even if configured. The public-suffix oracle itself (tld_master) no
-	// longer rides the manifest at all: it is a SHIPPED file (unbound_py_psl) gated by the same
-	// toggle's ini flag (python_tld_wildcard), mirroring HSTS (unbound_py_hsts /
-	// python_hsts) -- see pfb_unbound_python()'s ini emit and pfb_unbound.py's
-	// _dnsbl_config_from_manifest().
-	$tld_wildcard_blacklist = array();
-	$tld_wildcard_exclusion = array();
-	if (!empty($pfb['dnsbl_tld_wildcard'])) {
-		$tld_wildcard_blacklist = pfb_text_area_decode($pfb['dnsblconfig']['tld_wildcard_blacklist'], TRUE, FALSE, TRUE) ?: array();
-		$tld_wildcard_exclusion = pfb_text_area_decode($pfb['dnsblconfig']['tld_wildcard_exclusion'], TRUE, FALSE, TRUE) ?: array();
-	}
-
+	$settings = pfb_unbound_py_manifest_settings();
 	$manifest = array(
 		'version'	=> 1,
 		'config'	=> array(
-			'tld_wildcard_blacklist'	=> array_values($tld_wildcard_blacklist),
-			'tld_wildcard_exclusion'	=> array_values($tld_wildcard_exclusion),
+			'tld_wildcard_blacklist'	=> $settings['tld_wildcard_blacklist'],
+			'tld_wildcard_exclusion'	=> $settings['tld_wildcard_exclusion'],
 			'user_whitelist'=> $user_whitelist,
 			// ADR-06 (#51): a FULL build CLEARS the temporary unlock set. A Force/Cron
 			// update deletes the pfb_unlock store (pfb_update_unbound) right after this
@@ -18450,10 +18496,8 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 			// "re-locked on Cron/Force" semantic. Only pfb_unbound_python_sources_unlock()
 			// (the incremental alerts dnsbl_remove path) repopulates user_unlock.
 			'user_unlock'	=> array(),
-			'top1m_enabled'	=> $top1m_enabled,
-			// issue #3291: built-ins (TLD Allow/IDN/regex) have no group, so both modes
-			// resolve them to the global mechanism; issue #3539: no global setting is Null Blocking, logged ('0').
-			'builtin_log_flag'	=> pfb_dnsbl_mechanism_flag($pfb['dnsbl_global_log'] ?? 'disabled_log')
+			'top1m_enabled'	=> $settings['top1m_enabled'],
+			'builtin_log_flag'	=> $settings['builtin_log_flag']
 		),
 		'feeds'		=> $manifest_feeds
 	);
