@@ -869,6 +869,8 @@ if (isset($_POST) && !empty($_POST)) {
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$savemsg}");
 			exit;
 		}
+		// A report row spells the name as it was queried; the keys of the stored lists are lower case.
+		$domain = strtolower($domain);
 
 		$descr = '';
 		if (isset($_POST['descr']) && !empty($_POST['descr'])) {
@@ -2462,14 +2464,15 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 					. pfb_alerts_id_token($fields[7]) . '|' . pfb_alerts_id_token($fields[8]) . '" title="' . $s_txt . '"></i>';
 		}
 
-		// Determine if Blocked Domain is in DNSBL Whitelist
-		if (isset($clists['dnsblwhitelist']['data'][$fields[2]])) {
-			$w_line = rtrim($clists['dnsblwhitelist']['data'][$fields[2]], "\x00..\x1F");
+		// Determine if Blocked Domain is in DNSBL Whitelist (its keys are lower case; the row has the name as queried)
+		$wl_key = strtolower($fields[2]);
+		if (isset($clists['dnsblwhitelist']['data'][$wl_key])) {
+			$w_line = rtrim($clists['dnsblwhitelist']['data'][$wl_key], "\x00..\x1F");
 			$h_w_line = pfb_hsc($w_line);
 			$isWhitelist_found = TRUE;
 
 			// Verify if the Whitelisted Domain matches the Evaluated Domain
-			if ($fields[2] == $qdomain || $fields[6] == 'Unknown') {
+			if ($wl_key === strtolower($qdomain) || $fields[6] == 'Unknown') {
 				$s_txt = "Note:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
 					. "Whitelisted:&emsp;[ {$h_w_line} ]\n\n"
 					. "To remove this Domain from the DNSBL Whitelist, press 'OK'";
@@ -2482,7 +2485,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 					. ", Click 'OK'";
 			}
 			$supp_dom = '<i class="fa-solid fa-trash-can no-confirm icon-pointer" id="DNSBLWT|'
-					. 'delete_domain|' . pfb_alerts_id_token($fields[2]) . '" title="' . $s_txt . '"></i>';
+					. 'delete_domain|' . pfb_alerts_id_token($wl_key) . '" title="' . $s_txt . '"></i>';
 		}
 
 		// Determine if Blocked Domain is in DNSBL Whitelist (prefixed by a "dot" )
