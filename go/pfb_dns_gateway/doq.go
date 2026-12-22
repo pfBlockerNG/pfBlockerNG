@@ -14,6 +14,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -282,13 +283,23 @@ func (g *gateway) serveQUICConn(conn *quic.Conn) {
 	local := addrPortOf(conn.LocalAddr())
 	var resolving idleGroup // the queries the ACL let through, until each is answered
 	// A refused client's connection ends once it is told so and its earlier queries are answered. Closing drops what is
-	// unsent, and quic-go does not say when a stream is delivered: hence the wait.
-	endRefused := sync.OnceFunc(func() {
+	// unsent, and quic-go does not say when a stream is delivered: hence the wait. A client allowed again meanwhile keeps
+	// its connection until it is refused again.
+	var ending atomic.Bool
+	endRefused := func() {
+		if !ending.CompareAndSwap(false, true) {
+			return
+		}
 		go func() {
 			resolving.Wait()
-			time.AfterFunc(refuseLinger, func() { _ = conn.CloseWithError(doqNoError, "") })
+			time.AfterFunc(refuseLinger, func() {
+				ending.Store(false) // before the lookup: a refusal from here on starts a wait of its own
+				if g.acl.Lookup(addrKey(addrPortOf(conn.RemoteAddr()).Addr())) == ACLRefuse {
+					_ = conn.CloseWithError(doqNoError, "")
+				}
+			})
 		}()
-	})
+	}
 	for {
 		s, err := conn.AcceptStream(g.ctx)
 		if err != nil {
