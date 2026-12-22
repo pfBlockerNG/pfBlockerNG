@@ -137,13 +137,40 @@ final class AliasUserRuleApplyTest extends TestCase
 		$this->assertSame([self::ALIAS], self::aliases());
 	}
 
+	/** The group Watch with a changed Custom List, marked as changed as the group editor does. @return array<string, mixed> */
+	private function watchWithNewAddress(): array
+	{
+		touch("{$this->dir}/deny/Watch_custom_v4.update");
+		return self::group('Watch', 'Alias_Deny', '198.51.100.7');
+	}
+
+	private function aliasFile(): string
+	{
+		return trim((string) file_get_contents("{$this->dir}/aliastables/" . self::ALIAS . '.txt'));
+	}
+
+	public function testARuleChangeAlsoLoadsTheNewAddressesOfARegisteredAlias(): void
+	{
+		config_set_path('nat/rule', [self::PORT_FORWARD]);
+		$this->updatePass(TRUE, self::group('Watch', 'Alias_Deny'));
+		$this->assertSame('192.0.2.1', $this->aliasFile(), 'before: the old address');
+		$this->loadTables(self::ALIAS);
+
+		$this->updatePass(TRUE, $this->watchWithNewAddress(), self::group('Other', 'Deny_Inbound', '198.51.100.1'));
+
+		$this->assertSame('198.51.100.7', $this->aliasFile(), 'given: this pass changes the addresses');
+		$this->assertStringContainsString('-t ' . self::ALIAS . " -T replace -f {$this->dir}/aliastables/" . self::ALIAS . '.txt',
+			(string) file_get_contents("{$this->dir}/pfctl.log"), 'the table holds them even if pfSense refuses the new ruleset');
+	}
+
 	public function testChangedAddressesOrDescriptionOfAnAliasNeedNoReload(): void
 	{
 		$this->updatePass(TRUE, self::group('Watch', 'Alias_Deny'));
 		$before = config_get_path('aliases/alias');
 
-		$changed = ['stateremoval' => 'disabled'] + self::group('Watch', 'Alias_Deny', '198.51.100.7');
+		$changed = ['stateremoval' => 'disabled'] + $this->watchWithNewAddress();
 		$this->assertSame(0, $this->updatePass(TRUE, $changed), 'a registered alias is updated through its table; log: ' . $this->log());
-		$this->assertNotSame($before, config_get_path('aliases/alias'), 'given: the alias entry itself changed');
+		$this->assertNotSame($before, config_get_path('aliases/alias'), 'given: the description changed');
+		$this->assertSame('198.51.100.7', $this->aliasFile(), 'given: the addresses changed');
 	}
 }
