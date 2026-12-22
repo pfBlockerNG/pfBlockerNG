@@ -28,7 +28,7 @@ const (
 // sets are the node's credential sets.
 var sets = map[string]map[string]string{
 	"telegram": {"token": token, "chat": "4242"},
-	"other":    {"password": other},
+	"other":    {"password": other, "path": "abc/def+gh=ij kl"}, // the path as a failed request prints it: abc/def+gh=ij%20kl
 }
 
 // secretRun runs the .star hooks of bodies (file name: body), each choosing the sets of chosen at its index, with sets, and
@@ -111,20 +111,38 @@ def hook(ctx):
     s = ctx["secrets"]
     print(ctx)
     print(s["other"]["password"])
-    http.get("` + srv.URL + `/bot" + s["telegram"]["token"] + "/sendMessage")
+    http.get("` + srv.URL + `/bot" + s["telegram"]["token"] + "/sendMessage/" + s["other"]["path"])
 `}}, [][]string{{"telegram", "other"}})
 	if !strings.Contains(log, "http.get") || !strings.Contains(log, "/sendMessage") || !strings.Contains(log, "[redacted]") {
 		t.Fatalf("log:\n%s\nwant the failed request, its secrets hidden", log)
 	}
 	for name, text := range map[string]string{"main log": log, "transcript": transcript, "error log": errs} {
-		for _, secret := range []string{token, other} {
+		for _, secret := range []string{token, other, sets["other"]["path"]} {
 			for _, form := range []string{secret, url.QueryEscape(secret), url.PathEscape(secret), strings.ReplaceAll(url.QueryEscape(secret), "+", "%20"),
+				(&url.URL{Path: secret}).EscapedPath(),
 				strings.ReplaceAll(strings.ReplaceAll(secret, `\`, `\\`), `"`, `\"`)} {
 				if strings.Contains(text, form) {
 					t.Errorf("the %s holds %q:\n%s", name, form, text)
 				}
 			}
 		}
+	}
+}
+
+// Scenario: a value with spaces around it, which a hook strips before it prints it. The stripped form is hidden too, as Core
+// hides it.
+func TestAStrippedSecretIsHiddenToo(t *testing.T) {
+	if hookstest.AsUser(t) {
+		return
+	}
+	sets["spaced"] = map[string]string{"v": " tok3nvalue "}
+	t.Cleanup(func() { delete(sets, "spaced") })
+	log, transcript, _ := secretRun(t, [][2]string{{"hook_pre_a.star", `
+def hook(ctx):
+    print("X" + ctx["secrets"]["spaced"]["v"].strip() + "X")
+`}}, [][]string{{"spaced"}})
+	if !strings.Contains(log, "X[redacted]X") || strings.Contains(log+transcript, "tok3nvalue") {
+		t.Errorf("log:\n%s\ntranscript:\n%s\nwant X[redacted]X and no value", log, transcript)
 	}
 }
 

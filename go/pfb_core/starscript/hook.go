@@ -199,16 +199,12 @@ func readSecrets(stdin io.Reader) (map[string]map[string]string, error) {
 	return secrets, nil
 }
 
-// hide is w with each value of secrets, in the forms Core hides (output.SecretForms) and as a Starlark string's repr holds it,
-// written as [redacted]. A write is one print() or one error, so no value is cut between two.
+// hide is w with each value of secrets, in the forms Core hides (output.HiddenForms), written as [redacted]. A write is one print() or one error, so no value is cut between two.
 func hide(w io.Writer, secrets map[string]map[string]string) io.Writer {
 	var forms []string
 	for _, set := range secrets {
 		for _, value := range set {
-			forms = append(forms, output.SecretForms("", value)...)
-			if quoted := starlark.String(value).String(); len(value) >= 6 {
-				forms = append(forms, quoted[1:len(quoted)-1])
-			}
+			forms = append(forms, output.HiddenForms(value)...)
 		}
 	}
 	slices.SortFunc(forms, func(a, b string) int { return len(b) - len(a) }) // the Replacer takes the first that matches
