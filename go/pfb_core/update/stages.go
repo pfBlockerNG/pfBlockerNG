@@ -44,7 +44,8 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 // updaterStateName is the Core Updater's own state in Core's state folder: the feeds earlier Updates left to the apply
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
 // apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
-// not be launched (issue #4598: Core owns apply retries), and each feed's failed downloads on the day FailuresDay (local
+// not be launched (issue #4598: Core owns apply retries), whether an Update left feeds to the apply outside the window and
+// none has built them since (issue #5486), and each feed's failed downloads on the day FailuresDay (local
 // date), which the retry cap ingest.skipFeedLimit is compared with, the Record the metrics read, and the failures left open
 // (issue #5121). It holds no setting.
 const updaterStateName = "updater.json"
@@ -54,6 +55,7 @@ type updaterState struct {
 	Requested        map[string]uint64 `json:"requested,omitempty"`
 	RequestedRemoved []string          `json:"requestedRemoved,omitempty"`
 	ApplyOwed        bool              `json:"applyOwed,omitempty"`
+	ApplyHeld        bool              `json:"applyHeld,omitempty"`
 	ReloadOwed       bool              `json:"reloadOwed,omitempty"`
 	FailuresDay      string            `json:"failuresDay,omitempty"`
 	Failures         map[string]int    `json:"failures,omitempty"` // feed name -> failed downloads on FailuresDay
@@ -89,6 +91,14 @@ func readUpdaterState(dir string) updaterState {
 // included) and that no apply has made good since: Core's scheduler asks for an apply Update that applies it again.
 func ApplyOwed(dir string) bool {
 	return readUpdaterState(dir).ApplyOwed
+}
+
+// ApplyHeld reports whether the Updater's state in dir records feeds an Update left to the apply outside the apply window that
+// no Update has built since (issue #5486): Core's scheduler asks for the apply Update inside the window, whatever the platform
+// records. An apply Update, or an Update that leaves no feed pending, clears it, so a feed it could not build asks for no
+// apply of its own.
+func ApplyHeld(dir string) bool {
+	return readUpdaterState(dir).ApplyHeld
 }
 
 // lockState takes the lock of the Updater's state in dir, which a reset and the Updater's own saves take around their read
@@ -505,6 +515,12 @@ func (u *updater) changeDetection() error {
 		}
 	}
 	slices.Sort(held)
+	switch { // issue #5486: the apply Update the scheduler asks for builds what this Update leaves to it
+	case plan.Decision == worklist.Pending && len(plan.PendingFeeds) > 0:
+		u.state.ApplyHeld = true
+	case plan.Decision == worklist.Now && (u.req.Trigger == "apply" || len(plan.PendingFeeds) == 0):
+		u.state.ApplyHeld = false
+	}
 	if err := u.pendingAfter(slices.Compact(held)); err != nil {
 		return err
 	}
