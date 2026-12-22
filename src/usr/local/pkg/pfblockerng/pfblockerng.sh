@@ -2454,8 +2454,6 @@ processxlsx() {
 	# is "${tmpdir}/xlsx.rc" -- still inside the run's own 0700 mktemp directory.
 	xlsxtarrc="${tmpxlsx%/}.rc"
 	xlsxstage="${pfborig}${alias}.orig.tmp"
-	xlsxaddr='(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)'
-	xlsxaddr="${xlsxaddr}\.${xlsxaddr}\.${xlsxaddr}\.${xlsxaddr}"
 
 	# Only ONE status may be lost to the pipe, and neither of the two that decide
 	# the feed is expendable: POSIX sh has no `pipefail` (and `set -o pipefail` is
@@ -2472,51 +2470,57 @@ processxlsx() {
 	# or file flags restored (the flags PHP passes as PFB_TAR_EXTRACT_FLAGS), and a
 	# workbook that is not a plain file is refused before it is read. The part reaches
 	# `grep` through a pipe, which the per-file ceiling never bounds, so its line length
-	# is bounded here: the first `tr` cuts at blanks, commas, semicolons and tags, so each
-	# line is one entry of a cell; the second turns every other ASCII byte that is neither a
-	# word character nor a dot, slash or dash into `?`. Bytes above ASCII stay, as a letter
-	# they spell is part of a word. A semicolon can also end an escaped character: `&` and `#`
-	# stay, so `awk` reads `&#10` as the line break it is, and puts a `?` before the line after
-	# any other (`&amp`), as that text stands against it.
-	# `fold` cuts every run into pieces of at most 4096 bytes, far beyond an address, so
-	# `awk` never holds more than one piece. `awk` drops the word on each side of such a cut,
-	# never splits it: `grep -w` would read the cut as a word boundary the cell never had
-	# (4095 letters glued to 192.0.2.10 published 92.0.2.10). A run of exactly 4096 bytes (or
-	# a multiple) looks like a cut one, so the line after it loses its first word as well:
-	# fail-closed, an address lost but never one the cell did not hold. In a workbook that
-	# line is the cell's closing tag. All three run on bytes (LC_ALL=C), whatever the
-	# caller's locale.
-	# `awk` also cuts a run at each slash, dash, `?`, `&` and `#`, all word boundaries to `grep -w`,
-	# unless the whole run is one network (address/0-32) or one range (address-address) that
-	# the list parser reads: it takes leading zeros in a network, not in a range (issue #5372).
-	# A URL's host or an address in other text never counts as a network.
+	# is bounded here: `tr` cuts at every ASCII byte that is neither a word character nor
+	# a dot (tags included), which is already a word boundary to `grep -w`, so the matches
+	# are unchanged; bytes above ASCII stay, as a letter they spell is part of a word.
+	# A run longer than that is DROPPED, never split: a split is a line end inside the
+	# run, which `grep -w` would read as a word boundary the cell never had (4095 letters
+	# glued to 192.0.2.10 published 92.0.2.10). `fold` cuts every run into pieces of at
+	# most 4096 bytes, far beyond an address, so `awk` never holds more than one piece;
+	# `awk` then drops each full piece and the piece after it, the run's tail. A run of
+	# exactly 4096 bytes (or a multiple) looks like a full piece, so the line after it is
+	# dropped as well: fail-closed, an address lost but never one the cell did not hold.
+	# In a workbook that line is the cell's closing tag. All three run on bytes
+	# (LC_ALL=C), whatever the caller's locale.
 	"${pathtar}" -xf "${pfborig}${alias}.raw" --no-same-owner --no-same-permissions --numeric-owner \
 		--no-xattrs --no-acls --no-fflags --include='*.[xX][lL][sS][xX]' --exclude='*/*' -C "${tmpxlsx}" &&
 		set -- "${tmpxlsx}"*.[xX][lL][sS][xX] &&
 		[ -f "$1" ] && [ ! -L "$1" ] &&
 		{ "${pathtar}" -xOf "$1" "xl/sharedStrings.xml" || echo "$?" > "${xlsxtarrc}"; } |
-			LC_ALL=C tr ' \t\r,;<>' '[\n*]' |
-			LC_ALL=C tr -c 'A-Za-z0-9_./&#\n\200-\377-' '?' | LC_ALL=C fold -b -w 4096 |
-			XLSX_ADDR="${xlsxaddr}" LC_ALL=C awk '
+			LC_ALL=C tr -c 'A-Za-z0-9_.\n\200-\377' '\n' | LC_ALL=C fold -b -w 4096 |
+			LC_ALL=C awk 'length($0) >= 4096 { long = 1; next } long { long = 0; next } { print }' |
+			grep -aoEw "(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)" > "${xlsxstage}"
+	xlsxrc=$?
+	# issue #5372: the pass above lists every address. This one adds each entry of a cell that is
+	# exactly one network or one range; it ends at the cell's edge, a blank, a comma, a semicolon
+	# or a line break. A semicolon can also end an escaped character: the text after one is no
+	# entry, unless it is an escaped blank or line break. Next to a cut at 4096 bytes that cannot
+	# be told, so nothing is added there. A range with leading zeros is refused by the list parser.
+	# A /32 or a range of one or two addresses is skipped: listed twice, its addresses would count
+	# twice where the rows of a /24 are counted (process255(), Reputation).
+	if [ "${xlsxrc}" -eq 0 ] && [ ! -s "${xlsxtarrc}" ]; then
+		{ "${pathtar}" -xOf "$1" "xl/sharedStrings.xml" || echo "$?" > "${xlsxtarrc}"; } |
+			LC_ALL=C tr ' \t\r,;<>' '[\n*]' | LC_ALL=C fold -b -w 4096 |
+			LC_ALL=C awk '
 				BEGIN {
+					padded = "(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)"
 					octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
+					network = padded "\\." padded "\\." padded "\\." padded "/0*([12]?[0-9]|3[0-2])"
 					address = octet "\\." octet "\\." octet "\\." octet
-					whole = "^(" ENVIRON["XLSX_ADDR"] "/0*([12]?[0-9]|3[0-2])|" address "-" address ")$"
+					entry = "^(" network "|" address "-" address ")$"
 				}
 				{
+					doubt = cut || length($0) >= 4096
 					cut = length($0) >= 4096
-					glue = glued
-					sub(/&#(0*(9|10|13|32)|[xX]0*(9|[aAdD]|20))$/, "")
-					open = /&#?[A-Za-z0-9]*$/ || (open && after && /^#?[A-Za-z0-9]*$/)
-					glued = open ? "?" : ""
-				}
-				after { sub(/^[^\/?&#-]*/, "") }
-				cut { n = split($0, part, /[\/?&#-]/); $0 = substr($0, 1, length($0) - length(part[n])) }
-				{ $0 = glue $0 }
-				$0 !~ whole { gsub(/[\/?&#-]/, "\n") }
-				{ after = cut; print }' |
-			grep -aoEw "${xlsxaddr}(/[0-9]+|-${xlsxaddr})?" > "${xlsxstage}"
-	xlsxrc=$?
+					if (!doubt) sub(/&#(0*(9|10|13|32)|x0*(9|[aAdD]|20))$/, "")
+					if (!doubt && !glued && $0 ~ entry && $0 !~ /\/0*32$/) {
+						split($0, n, /[.-]/)
+						if (n[1] "." n[2] "." n[3] != n[5] "." n[6] "." n[7] || (n[4] - n[8]) ^ 2 > 1) print
+					}
+					glued = doubt || /&[^&]*$/
+				}' >> "${xlsxstage}"
+		xlsxrc=$?
+	fi
 	# tar's stashed status is read only when `grep` ran to completion -- exit 0 or
 	# its no-match 1 -- and BEFORE the publish: a partial read still emits an
 	# address for `grep` to match, so publishing would be issue #2666's defect
