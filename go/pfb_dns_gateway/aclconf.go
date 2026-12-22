@@ -36,16 +36,28 @@ type aclGlob struct {
 	failed  bool
 }
 
+// aclDir is a `directory:` the walk resolved, and whether it was a directory Unbound changed into.
+type aclDir struct {
+	path    string
+	entered bool
+}
+
 // aclDeps is everything a load read: a change to any of it can change the rules.
 type aclDeps struct {
 	files []aclFile
 	globs []aclGlob
+	dirs  []aclDir
 }
 
 func (d aclDeps) changed() bool {
 	for _, f := range d.files {
 		fi, err := os.Stat(f.path)
 		if (err != nil) != (f.info == nil) || (err == nil && !sameFile(f.info, fi)) {
+			return true
+		}
+	}
+	for _, dir := range d.dirs {
+		if isDir(dir.path) != dir.entered {
 			return true
 		}
 	}
@@ -64,6 +76,7 @@ type confWalker struct {
 	deps     aclDeps
 	opened   int
 	implicit []netip.Prefix // netblocks named by an implicit-allow row; allowed after the walk
+	dir      string         // where Unbound stands at this line (its last `directory:` it entered); "" = where it started
 }
 
 func newConfWalker() *confWalker { return &confWalker{rows: map[netip.Prefix]ACLAction{}} }
@@ -136,34 +149,93 @@ func (w *confWalker) line(from string, depth int, raw []byte) error {
 		}
 	case bytes.HasPrefix(line, []byte("include:")), bytes.HasPrefix(line, []byte("include-toplevel:")):
 		return w.include(from, depth, string(line))
+	case bytes.HasPrefix(line, []byte("directory:")):
+		return w.chdir(from, string(line))
 	}
 	return nil
+}
+
+// chdir follows a `directory:` as Unbound does when it reads one: it changes into it at once, a relative one taken from
+// where it stands, and stays where it was when the value is empty or names no directory (Unbound only logs that). Its
+// start reads the config as root, which may change into any directory, so no mode is checked: a later refresh, run as
+// Unbound's user, then stands where the start did.
+func (w *confWalker) chdir(from, directive string) error {
+	value, err := directiveValue(from, directive, `"'`)
+	if err != nil || value == "" {
+		return err
+	}
+	dir := w.resolve(value)
+	ok := isDir(dir)
+	w.deps.dirs = append(w.deps.dirs, aclDir{path: dir, entered: ok})
+	if ok {
+		w.dir = dir
+	}
+	return nil
+}
+
+// resolve gives a relative path from where Unbound stands, joined, not cleaned: the kernel resolves its `..`.
+func (w *confWalker) resolve(path string) string {
+	if w.dir == "" || filepath.IsAbs(path) {
+		return path
+	}
+	return strings.TrimSuffix(w.dir, "/") + "/" + path
+}
+
+// directiveValue is the value after a directive's colon as Unbound's lexer reads it: a word quoted with one of quotes
+// (quotes removed), or an unquoted word, which ends at a space, tab, CR or quote. A backslash and the character after
+// it are kept as they are, so an escaped space or quote does not end the value.
+func directiveValue(from, directive, quotes string) (string, error) {
+	rest := strings.TrimLeft(directive[strings.IndexByte(directive, ':')+1:], " \t")
+	end, quoted := " \t\r\"'", rest != "" && strings.IndexByte(quotes, rest[0]) >= 0
+	if quoted {
+		end, rest = rest[:1], rest[1:]
+	}
+	for i := 0; i < len(rest); i++ {
+		switch {
+		case rest[i] == '\\':
+			i++
+		case strings.IndexByte(end, rest[i]) >= 0:
+			return rest[:i], nil
+		}
+	}
+	if quoted {
+		return "", fmt.Errorf("%s: unterminated quote in %q", from, directive)
+	}
+	return rest, nil
+}
+
+// globMeta escapes the characters filepath.Match reads as a pattern.
+var globMeta = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
+
+// isDir reports whether path is a directory, taking one this process may not stat for lack of permission as one: root,
+// as which Unbound's start reads the config, would see it, and a refresh after the gateway has become Unbound's user
+// must stand where the start did.
+func isDir(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir() || errors.Is(err, fs.ErrPermission)
 }
 
 // include follows one directive: a quoted or unquoted path (an unquoted one ends at a space, tab or CR, as in Unbound's
 // lexer), or a glob (`*`, `?`, `[`) whose matches Unbound reads in sorted order. shortcut: brace and tilde patterns
 // fail the load, so the gateway forwards everything; pfSense writes neither.
 func (w *confWalker) include(from string, depth int, directive string) error {
-	rest := strings.TrimLeft(directive[strings.IndexByte(directive, ':')+1:], " \t")
-	target := rest
-	if strings.HasPrefix(rest, `"`) {
-		end := strings.IndexByte(rest[1:], '"')
-		if end < 0 {
-			return fmt.Errorf("%s: include: unterminated quote in %q", from, directive)
-		}
-		target = rest[1 : 1+end]
-	} else if i := strings.IndexAny(rest, " \t\r"); i >= 0 {
-		target = rest[:i]
+	target, err := directiveValue(from, directive, `"`) // Unbound's include takes double quotes only
+	if err != nil {
+		return err
 	}
 	switch {
 	case target == "":
 		return fmt.Errorf("%s: include without a path", from)
 	case strings.ContainsAny(target, "{~"):
 		return fmt.Errorf("%s: include %q: brace and tilde patterns are not supported", from, target)
-	case !strings.ContainsAny(target, "*?["):
-		return w.file(target, depth+1)
+	}
+	if !strings.ContainsAny(target, "*?[") {
+		return w.file(w.resolve(target), depth+1) // Unbound opens a relative include from its `directory:`
 	}
 	pattern := strings.ReplaceAll(target, "[!", "[^") // glob(3) negates with '!'; filepath.Match negates with '^'
+	if w.dir != "" && !filepath.IsAbs(pattern) {
+		pattern = strings.TrimSuffix(globMeta.Replace(w.dir), "/") + "/" + pattern // the directory is a name, not a pattern
+	}
 	matches, err := globFiles(pattern)
 	w.deps.globs = append(w.deps.globs, aclGlob{pattern: pattern, matches: matches, failed: err != nil})
 	if err != nil {
@@ -231,7 +303,7 @@ func globFiles(pattern string) ([]string, error) {
 				continue
 			}
 			if ok, _ := filepath.Match(file, n); ok {
-				matches = append(matches, filepath.Join(d, n))
+				matches = append(matches, joinName(d, n))
 			}
 		}
 	}
@@ -248,4 +320,16 @@ func readDirNames(dir string) ([]string, error) {
 	names, err := f.Readdirnames(-1)
 	slices.Sort(names)
 	return names, err
+}
+
+// joinName is dir/name without cleaning the path, so a `..` after a symlink goes where the kernel takes it, as glob(3)
+// leaves it.
+func joinName(dir, name string) string {
+	switch {
+	case dir == ".":
+		return name
+	case strings.HasSuffix(dir, "/"):
+		return dir + name
+	}
+	return dir + "/" + name
 }
