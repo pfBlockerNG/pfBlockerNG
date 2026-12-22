@@ -25,14 +25,15 @@ PAGE = "/pfblockerng/pfblockerng_Africa.php"
 CFG = "installedpackages/pfblockerngafrica/config/0"
 
 
-def test_unknown_alias_refuses_the_geoip_save(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+@pytest.mark.parametrize("typed", ["smkgeonone", 'smkgeo"<b>&none'], ids=["name", "markup"])
+def test_unknown_alias_refuses_the_geoip_save(webui: WebUI, smoke_vm: helpers.SmokeVM, typed: str) -> None:
     """Given the stored Africa settings,
 
     When  the page is saved with an Advanced Inbound address that names no alias,
-    Then  the error names it, the form keeps it, and neither the address nor the protocol posted with it is stored.
+    Then  the page reports it, the form keeps it, printed HTML-encoded, and neither the address nor the protocol posted
+      with it is stored.
     """
     vm = smoke_vm
-    typed = "smkgeonone"
     keys = ("aliasaddr_in", "autoaddr_in", "autoproto_in")
     before = {key: helpers.config_get_state(vm, f"{CFG}/{key}") for key in keys}
     assert before["autoaddr_in"][1] != "on", "precondition: Africa already uses a Custom Destination"
@@ -46,4 +47,5 @@ def test_unknown_alias_refuses_the_geoip_save(webui: WebUI, smoke_vm: helpers.Sm
     assert after == before, f"a refused save changed the stored settings: {before!r} -> {after!r}"
     errors = input_errors_block(resp.text) or NO_INPUT_ERRORS
     assert "Must use an existing Alias" in errors, f"the page does not report {typed!r}; input-errors block: {errors}"
+    assert '"<b>&none' not in resp.text, "the refused name is printed as markup"
     assert scrape_form_fields(resp.text).get("aliasaddr_in") == typed, f"the form does not show {typed!r} any more"

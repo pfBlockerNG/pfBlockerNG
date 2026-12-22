@@ -612,7 +612,13 @@ def test_alias_type_port_field_refuses_a_network_alias(
         _mk_alias(vm, port_alias, "port", "8080")
 
         # REFUSE: a network alias, and a name of no alias, in a port field.
-        for typed, error in ((net_alias, "Must use a Port-type alias"), ("smkbwnone", "Must use an existing Alias")):
+        # The last one shows that the page prints the name HTML-encoded in the field; the error does not repeat it.
+        markup = 'smkbw"<b>&none'
+        for typed, error in (
+            (net_alias, "Must use a Port-type alias"),
+            ("smkbwnone", "Must use an existing Alias"),
+            (markup, "Must use an existing Alias"),
+        ):
             body = _post_ipv4_form(
                 webui,
                 _ipv4_payload(rowid, aliasname, autoports_in="on", autoproto_in="tcp", aliasports_in=typed),
@@ -620,6 +626,7 @@ def test_alias_type_port_field_refuses_a_network_alias(
             errors = input_errors_block(body) or NO_INPUT_ERRORS
             assert error in errors, f"typed {typed!r}: expected {error!r}\n  response input-errors block: {errors}"
             assert scrape_form_fields(body).get("aliasports_in") == typed, f"the form does not show {typed!r} any more"
+            assert markup not in body, "the refused name is printed as markup"
             stored = helpers.config_get(vm, f"{base}/aliasname")
             assert stored == "", f"typed {typed!r}: a refused save wrote the group {stored!r}"
 

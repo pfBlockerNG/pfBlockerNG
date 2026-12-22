@@ -4222,7 +4222,7 @@ function pfb_alias_field_type_ok(string $field, string $alias_type): bool
 
 /**
  * pfb_adv_alias_field_errors — validate the Advanced Inbound/Outbound alias
- * fields of a category-edit POST (issue #356, #636).
+ * fields of a save of the group editor or of a GeoIP page (issue #356, #636, #676).
  *
  * Each non-empty field must name an EXISTING firewall alias whose type the field
  * accepts (port fields -> a port alias; address fields -> an address-bearing alias).
@@ -4239,6 +4239,9 @@ function pfb_alias_field_type_ok(string $field, string $alias_type): bool
  *     validation here while the rule builder (which requires an aliases/alias
  *     entry with a non-empty address) silently ignores it — an accepted setting
  *     that is dead at rule build. Reserved names must be rejected at save.
+ *
+ * A pfBlockerNG-managed (pfB_) alias is refused like a name that does not exist, though it is listed under Firewall > Aliases:
+ * the fields do not take one, as their help says, and the autocomplete never offers it.
  *
  * @param  array $post           The submitted form ($_POST).
  * @return array<int, string>    Human-readable input-error strings (empty when valid).
