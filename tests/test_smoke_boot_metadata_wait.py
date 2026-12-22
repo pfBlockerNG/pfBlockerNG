@@ -12,7 +12,8 @@ through the ABI flip window.
 ``gone`` is therefore not a verdict on its own: it means "job not started yet"
 until a ``running`` probe has been seen, and "job died without the sentinel"
 after one. The waiter keeps polling in the first case and RAISES in the second;
-only ``present`` is success.
+only ``present`` is success. The one exception is a refresh that Netgate's server
+refuses to a guest that is not Plus: no wait can produce the sentinel then (issue #4491).
 """
 
 from __future__ import annotations
