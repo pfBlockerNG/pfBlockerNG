@@ -2312,7 +2312,6 @@ EOF
 
 # One failure exit for every writing step of an ET pass: $1 names the step, so an
 # operator reads which one failed rather than a bare status. $2 is that status.
-# The unfinished category files go; the ones in service stay.
 pfb_et_abort() {
 	rm -rf "${etstage}"
 	echo 'ET processing failed'
@@ -2347,9 +2346,9 @@ processet() {
 		rm -rf "${etstage}"
 		mkdir "${etstage}" || { etrc=$?; pfb_et_abort 'the split folder' "${etrc}"; return "${etrc}"; }
 
-		# One row, one category: the files together are never larger than the download. A
-		# category without rows gets an empty file. An FE or FF byte is never UTF-8, and at
-		# the head of a published list FF FE or FE FF reads as a UTF-16 mark (issue #5366).
+		# The names go through the environment: FreeBSD's awk refuses the line breaks of
+		# ${etcat} in a -v value. An FE or FF byte is never UTF-8, and at the head of a
+		# published list FF FE or FE FF reads as a UTF-16 mark (issue #5366).
 		ET_NAMES="${etcat}" ET_STAGE="${etstage}" LC_ALL=C awk -F, '
 			BEGIN {
 				n = split(ENVIRON["ET_NAMES"], name, " ")
@@ -2400,8 +2399,13 @@ processet() {
 		if [ "${etmatch}" != 'x' ]; then
 			mv -f "${tempfile2}" "${pfbmatchgen}pfB_Match_ET_v4.txt" || { etrc=$?; pfb_et_abort 'the match publish' "${etrc}"; return "${etrc}"; }
 		fi
-		{ rm -rf "${etdir}/ET_"* && mv -f "${etstage}/ET_"* "${etdir}/" && rmdir "${etstage}"; } ||
-			{ etrc=$?; pfb_et_abort 'the category publish' "${etrc}"; return "${etrc}"; }
+		mv -f "${etstage}/ET_"* "${etdir}/" || { etrc=$?; pfb_et_abort 'the category publish' "${etrc}"; return "${etrc}"; }
+		rm -rf "${etstage}"
+		# Files of a category name that is no longer used.
+		for file in "${etdir}/ET_"*; do
+			list="${file##*/}"
+			echo "${data}" | grep -qxF "${list%.txt}" || rm -rf "${file}"
+		done
 
 		# issue #1263: awk 1 supplies a record terminator cat doesn't -- an
 		# unterminated ET_* file no longer welds its last row onto the next file's first.
