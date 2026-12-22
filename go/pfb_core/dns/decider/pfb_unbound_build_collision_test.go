@@ -241,3 +241,21 @@ func TestTwoRowsWhoseJoinedNamesMatchKeepTheirOwnRankAndTOP1MFilter(t *testing.T
 		}
 	}
 }
+
+func TestTheTOP1MFilterHoldsForARowTheSuffixPolicyDemotesToExact(t *testing.T) {
+	// Given a TOP1M-filtered row for a listed private suffix that the feed suffix policy blocks as an exact name only,
+	// Then TOP1M leaves the name unblocked, and an unlisted suffix of the same row stays blocked.
+	config := newBuildConfig()
+	config.pslRules = bldRules(t, bldAuthority([]string{"com", "net"}, colHost, "example.net"))
+	config.pslIncludePrivate, config.pslFeedPrivatePolicy = false, "apex"
+	feed := bldFeed("r", "F", "G")
+	feed.top1m = true
+	reader := func(string) iter.Seq2[string, error] { return lineSeq([]string{colHost, "example.net"}) }
+	result, err := build(buildManifest{feeds: []manifestFeed{feed}}, config, reader, true, lineSeq([]string{colHost}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.zoneDB) != 0 || result.dataDB[colHost] != nil || result.dataDB["example.net"] == nil {
+		t.Errorf("data %v, zone %v; want only example.net, as an exact entry", result.dataDB, result.zoneDB)
+	}
+}

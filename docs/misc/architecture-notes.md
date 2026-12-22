@@ -187,7 +187,7 @@ TLD set are part of the stage's parse settings, so a change to either reparses a
 capture guard (feedparse's `isABPRuleLine()` and the decider's `dnsblIsAbpRuleLine()`) also takes AdGuard's subdomain-only mask `.host^` (optionally `$options`), in
 any feed, so it also makes a headerless feed an Adblock feed. The decider's `parseAbp()` reads it as a
 block rule that leaves out the apex, and `build()` writes it as a zone entry whose apex payload is the
-next in rank that blocks the key, or none. The coverage is `apex = a.apex || b.apex`, so a `.host^`
+next entry in rank (resolved the same way for the key itself), or none. The coverage is `apex = a.apex || b.apex`, so a `.host^`
 never unblocks a host that another rule blocks. The key itself is still decided by that
 payload, with its own band, attribution and TOP1M filter. The suffix walk (`zoneEntryFor()`) uses the
 apex payload when the matched key is the query name itself, and keeps walking up when there is none. A

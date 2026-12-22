@@ -248,10 +248,10 @@ func TestIssue4284ASubdomainOnlyBadfilterPrunesOnlySubdomainOnlyMasks(t *testing
 
 func TestIssue4284TheGroupEpochCheckReachesTheApexPayloadOfASubdomainOnlyZone(t *testing.T) {
 	// A '.host^' zone blocks its own key through its apex payload, so that payload's owner is counted against too.
-	result := apexBuildFeeds(t, [][]string{{"||webhop.net^"}, {".webhop.net^"}}, apexBuild{})
+	result := apexBuildFeeds(t, [][]string{{".webhop.net^"}, {"||webhop.net^"}}, apexBuild{})
 	s := &snapshot{zoneDB: result.zoneDB, feedGroupIndexDB: result.feedGroupIndexDB}
-	missing := missingEpochOwners(map[[2]string]string{{"GRP1", "custom"}: "e1"}, s)
-	if !slices.Contains(missing, [2]string{"GRP0", "custom"}) {
-		t.Errorf("missing = %v, want the apex payload's owner GRP0", missing)
+	missing := missingEpochOwners(map[[2]string]string{{"GRP0", "custom"}: "e0"}, s)
+	if !slices.Contains(missing, [2]string{"GRP1", "custom"}) {
+		t.Errorf("missing = %v, want the apex payload's owner GRP1", missing)
 	}
 }
