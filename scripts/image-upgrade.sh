@@ -1027,8 +1027,12 @@ pfb_metadata_clock >/dev/null 2>&1 ||
 IMAGE_TIMEOUT_BIN=$(command -v gnutimeout || command -v gtimeout || command -v timeout) ||
     die "local timeout or gtimeout is required for metadata retries"
 command -v oras >/dev/null 2>&1 || die "required local tool not found: oras"
-(cd "$SCRIPT_DIR" && sh ./read-version-matrix.sh --print-route) >/dev/null ||
-    die "could not read the version matrix (needs git, jq and a pfBlockerNG checkout) — the upgraded image's packages come from it"
+# pfb_dep_precheck BEGIN
+# The upgraded image's packages come from its matrix row: miss it now, not after the upgrade.
+_DEP_ROW="$(_pfb_dep_row "$TYPE" "$TO")" ||
+    die "could not read the version matrix (needs git, jq and a pfBlockerNG checkout)"
+[ -z "$TO" ] || [ -n "$_DEP_ROW" ] || die "no matrix row for the ${TYPE} image of pfSense ${TO}"
+# pfb_dep_precheck END
 if [ "$PX_REMOTE" -eq 1 ]; then
     command -v ssh >/dev/null 2>&1 || die "required local tool not found: ssh"
     log "KVM host: ${PX_USER}@${PX_HOST}${PX_PORT:+:$PX_PORT} (qemu runs there over SSH; guest reached via jump)"
@@ -1194,10 +1198,10 @@ if [ "$SKIP_OS_UPGRADE" -eq 0 ]; then
 fi
 log "upgraded: ${OLD_VER} -> ${NEW_VER}"
 
+# pfb_dep_reconcile BEGIN
 # --- publish tag -----------------------------------------------------------
 # Explicit --to wins; otherwise the major.minor of the detected new version
 # (2.9.0 -> 2.9, 26.05.1 -> 26.05).
-# pfb_dep_reconcile BEGIN
 TAG="${TO:-$(image_version_tag "$NEW_VER")}"
 [ -n "$TAG" ] || die "could not determine target tag"
 

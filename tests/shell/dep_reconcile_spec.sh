@@ -194,8 +194,8 @@ PY
   End
 
   Describe 'the step of image-upgrade.sh that uses it'
-    # reconcile NEEDED_STATUS INSTALLED_AFTER - run the shipped step against a stub guest that
-    # has rsync, where an install ends with INSTALLED_AFTER present.
+    # reconcile [TO] - run the shipped step against a stub guest that has rsync, and has $after
+    # once the step has installed what it wants.
     reconcile() {
       sh -c '
         set -e
@@ -204,7 +204,7 @@ PY
         die()  { printf "ERROR: %s\n" "$*" >&2; exit 1; }
         . "$1/scripts/image-lib.sh"
         . "$1/scripts/lib/dep-reconcile.sh"
-        pfb_dep_needed() { echo "asked for $1 $2" >&2; [ "$needed" = 0 ] || return 1; printf "jq\nrsync\n"; }
+        pfb_dep_needed() { echo "asked for [$1 $2]" >&2; [ "$needed" = 0 ] || return 1; printf "jq\nrsync\n"; }
         ssh_guest() {
           case "$1" in
             "pkg query"*) echo rsync ;;
@@ -214,10 +214,10 @@ PY
               case " $after " in *" $_name "*) ;; *) return 1 ;; esac ;;
           esac
         }
-        LOCAL_DIR=$2 TYPE=ce TO="" NEW_VER=93.1.2-RELEASE
+        LOCAL_DIR=$2 TYPE=ce TO=$3 NEW_VER=93.1.2-RELEASE
         eval "$(sed -n "/^# pfb_dep_reconcile BEGIN/,/^# pfb_dep_reconcile END/p" "$1/scripts/image-upgrade.sh")"
-        echo "publish $TAG"
-      ' sh "$PFB_ROOT" "$WORK"
+        echo "publish [$TAG]"
+      ' sh "$PFB_ROOT" "$WORK" "${1:-}"
     }
 
     It 'installs what the box lacks and goes on'
@@ -226,8 +226,15 @@ PY
       The status should be success
       The output should include 'pkg install -y jq'
       The output should not include 'pkg install -y jq rsync'
-      The output should include 'publish 93.1'
-      The stderr should include 'asked for ce 93.1'
+      The output should include 'publish [93.1]'
+      The stderr should include 'asked for [ce 93.1]'
+    End
+
+    It 'takes the version it was told to publish as'
+      export needed=0 after='jq rsync'
+      When call reconcile 93.7
+      The output should include 'publish [93.7]'
+      The stderr should include 'asked for [ce 93.7]'
     End
 
     It 'does not publish when a needed package is still missing'
@@ -244,6 +251,41 @@ PY
       The status should be failure
       The output should not include 'publish'
       The stderr should include 'refusing to publish'
+    End
+  End
+
+  Describe 'the check of image-upgrade.sh before the upgrade'
+    # precheck TYPE [TO]
+    precheck() {
+      sh -c '
+        set -e
+        die() { printf "ERROR: %s\n" "$*" >&2; exit 1; }
+        . "$1/scripts/lib/dep-reconcile.sh"
+        SCRIPT_DIR=$2 TYPE=$3 TO=$4
+        eval "$(sed -n "/^# pfb_dep_precheck BEGIN/,/^# pfb_dep_precheck END/p" "$1/scripts/image-upgrade.sh")"
+        echo upgrade
+      ' sh "$PFB_ROOT" "$WORK" "$1" "${2:-}"
+    }
+
+    It 'goes on for a version with a matrix row, or one not known yet'
+      When call eval 'precheck ce 93.1 && precheck ce'
+      The status should be success
+      The output should equal "$(printf 'upgrade\nupgrade')"
+    End
+
+    It 'stops for a version without a matrix row'
+      When call precheck plus 93.1
+      The status should be failure
+      The output should equal ''
+      The stderr should include 'no matrix row for the plus image of pfSense 93.1'
+    End
+
+    It 'stops when the matrix cannot be read'
+      echo 'exit 1' > "$WORK/read-version-matrix.sh"
+      When call precheck ce
+      The status should be failure
+      The output should equal ''
+      The stderr should include 'could not read the version matrix'
     End
   End
 End

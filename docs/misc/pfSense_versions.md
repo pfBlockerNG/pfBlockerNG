@@ -59,9 +59,9 @@ Observed on CE **2.8.1** box; 2.8.0 shares same base toolchain.
 
 ### pfBlockerNG runtime dependencies (port `RUN_DEPENDS`)
 
-Must be present for pfBlockerNG to work. By convention ADR-04 smoke image **bakes** them so harness `pkg add` of branch `.pkg` resolves them from local pkg db **offline** (see `legacy/ADRs/ADR_04_VM_Smoke_Tests/IMAGE_RUNBOOK.md` §3). Missing dep = `pkg add` "Missing dependency" = bad image, re-bake.
+Must be present for pfBlockerNG to work. By convention ADR-04 smoke image **bakes** them so harness `pkg add` of branch `.pkg` resolves them from local pkg db **offline**. Missing dep = `pkg add` "Missing dependency" = bad image, re-bake.
 
-`scripts/image-upgrade.sh` installs them on the upgraded box and keeps no list of its own (#5370): `scripts/lib/dep-reconcile.sh` takes what every package still built for that pfSense version declares (the Stable, Testing and Edge recipes and `packaging/nightly/`; a line that `last_line` excludes does not count), for the PHP and Python of that version's matrix row, minus that row's own `extra_pkgs`. It refuses to publish the image when one is missing. To seed an image by hand, print the list from the repository root and `pkg install` it on the box (as root):
+`scripts/image-upgrade.sh` installs them on the upgraded box and keeps no list of its own (#5370): `scripts/lib/dep-reconcile.sh` takes what every package still built for that pfSense version declares (the Stable, Testing and Edge recipes and `packaging/nightly/`; a line that `last_line` excludes does not count), for the PHP and Python of that version's matrix row, minus that row's own `extra_pkgs`. It refuses to publish the image when one is missing. To seed an image by hand, print the list in `sh` from the repository root and `pkg install` it on the box (as root):
 
 ```sh
 SCRIPT_DIR=$PWD/scripts; . scripts/lib/dep-reconcile.sh
