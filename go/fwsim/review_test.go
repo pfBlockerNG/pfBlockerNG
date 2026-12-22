@@ -14,6 +14,7 @@ func TestRulesetsThatCannotBe(t *testing.T) {
 		"an egress interface on the way in":    {Ingress: []List{{Default: Pass, Rules: []Rule{{ID: "r", Action: Pass, Match: Match{Out: on("wan")}}}}}},
 		"an egress interface for the firewall": {Local: []List{{Default: Pass, Rules: []Rule{{ID: "r", Action: Pass, Match: Match{Out: on("wan")}}}}}},
 		"a group in a filter list":             {Ingress: []List{{Default: Pass, Rules: []Rule{{ID: "r", Action: Pass, Group: "g"}}}}},
+		"a group of a rule that is not final":  {Ingress: []List{{Kind: Translation, Rules: []Rule{{ID: "r", Group: "g"}}}}},
 		"a list of another kind":               {Ingress: []List{{Kind: 2}}},
 		"a masquerade to a network": {Egress: []List{{Kind: Translation, Rules: []Rule{{ID: "t", Final: true,
 			Translate: &Rewrite{Masquerade: true, To: pfx("203.0.113.0/24")}}}}}},
@@ -115,7 +116,7 @@ func TestAMatchInAGroupDecidesWhenNoOtherMatches(t *testing.T) {
 	maybe := rule("maybe", "", 4)
 	maybe.Match.SrcPort = port(5000) // the packet does not say its source port
 	rs := &Ruleset{Ingress: []List{{Kind: Translation, Rules: []Rule{
-		rule("a1", "a", 1), rule("a2", "a", 1), rule("a3", "a", 2), rule("a4", "a", 3), rule("a5", "a", 4),
+		rule("a1", "a", 1), {ID: "without effect"}, rule("a2", "a", 1), rule("a3", "a", 2), rule("a4", "a", 3), rule("a5", "a", 4),
 		rule("b1", "b", 2), rule("main", "", 3), maybe,
 	}}}}
 	for p, want := range map[string]struct{ rule, why string }{

@@ -446,7 +446,7 @@ func (c converter) translation(kind uint8, r step, at fwsim.Point) []fwsim.Rule 
 		return nil
 	}
 	rule.Final, rule.SetTag = true, r.Tag // pf_match_translation_rule tags at the match, a no rule's too
-	// Until FreeBSD fe96610ba943 the first match decided, then the last, and since b5219c068fbc none after the anchors.
+	// Until FreeBSD fe96610ba943 the first match decided, then the last, and since b5219c068fbc none after the anchors of that call.
 	rule.Group = r.group
 	switch {
 	case r.Action == actNoNAT || r.Action == actNoBinat || r.Action == actNoRDR:

@@ -53,7 +53,7 @@ type Rule struct {
 	ID     string // the platform's own key, handed back untouched; the evaluator never compares it
 	Match  Match
 	Action Action
-	Final  bool // ends the list when the rule matches
+	Final  bool // ends the list, or its Group, when the rule matches
 
 	// Group is what holds the rule in a Translation list, such as an anchor, where versions of the platform differ on whether a match in it
 	// is final. It ends the group, and when a later rule outside the group matches too, which of them decides is unknown.

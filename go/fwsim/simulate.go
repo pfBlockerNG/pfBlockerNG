@@ -202,7 +202,7 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 			continue
 		}
 		is, why, asked := r.match(&rule.Match)
-		if is == No || is == Maybe && rule.Action == None && !rule.Final && rule.SetTag == "" && rule.Unknown == "" {
+		if is == No || rule.Action == None && !rule.Final && rule.SetTag == "" && rule.Unknown == "" {
 			continue
 		}
 		if grouped {

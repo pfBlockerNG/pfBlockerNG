@@ -56,7 +56,8 @@ func TestFilterRulesOfAnAnchorAreInItsPlace(t *testing.T) {
 }
 
 // Which translation decides when one in an anchor matches, and one outside that anchor too, depends on pf's version: the first, before
-// FreeBSD fe96610ba943; then the last, also after the anchors; and since b5219c068fbc the last of the anchors. So it is unknown.
+// FreeBSD fe96610ba943; then the last, also after the anchors; and since b5219c068fbc the first rule that steps into anchors with a match,
+// and of its anchors the last. So it is unknown.
 func TestATranslationInAnAnchorDecidesWhenNoOtherMatches(t *testing.T) {
 	to := func(a string, p uint16) pfnl.Rule {
 		return pfnl.Rule{Action: pfnl.RDR, Family: inet, Proto: tcp, Dst: port(p), RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net(a)}}}}
@@ -129,14 +130,14 @@ func TestAnAnchorsTagIsKnown(t *testing.T) {
 // changing is pf of which one anchor changes on its own, as when a VPN client leaves: until then its ruleset is not found or not current.
 type changing struct {
 	*fakePF
-	gone, changed bool
-	current       error // what Current gives for the anchor's ruleset until then
+	gone, current error // what Rules, or else Current, gives for the anchor's ruleset until then
+	changed       bool
 }
 
 func (c *changing) Rules(anchor string, kind uint8) (*pfnl.Ruleset, error) {
-	if anchor != "" && c.gone && !c.changed {
+	if anchor != "" && c.gone != nil && !c.changed {
 		c.changed = true
-		return nil, syscall.EINVAL
+		return nil, c.gone
 	}
 	return c.fakePF.Rules(anchor, kind)
 }
@@ -151,7 +152,8 @@ func (c *changing) Current(rs *pfnl.Ruleset) (bool, error) {
 
 func TestAnAnchorThatChangesOnItsOwnStartsOver(t *testing.T) {
 	for name, c := range map[string]*changing{
-		"gone before its rules are read": {gone: true},
+		"gone before its rules are read": {gone: syscall.EINVAL},
+		"gone while they are read":       {gone: syscall.ENOENT},
 		"gone after":                     {current: syscall.EINVAL},
 		"loaded again":                   {},
 	} {
@@ -233,8 +235,51 @@ func TestAnEmptyAnchorWithAnEffectIsUnknown(t *testing.T) {
 		for kind, id := range map[uint8]string{pfnl.Filter: "filter/0", pfnl.RDR: "rdr/0"} {
 			call.Action, call.AnchorCall = kind, "x"
 			res, err := fwsim.Simulate(Convert(&Loaded{Rules: map[uint8][]pfnl.Rule{kind: {call}}}), testEnv(), packetTo(tcp, "198.51.100.9", 443))
-			if s := res.Steps[len(res.Steps)-1]; err != nil || s.Rule != id || s.Why != "anchor" {
-				t.Errorf("%s, %s: got %+v, %v, want unknown", name, id, res, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s := res.Steps[len(res.Steps)-1]; s.Rule != id || s.Why != "anchor" {
+				t.Errorf("%s, %s: got %+v, want unknown", name, id, res)
+			}
+		}
+	}
+}
+
+// listing is pf whose anchors change after they are listed for the first time.
+type listing struct {
+	*fakePF
+	first  []string
+	listed bool
+}
+
+func (l *listing) Anchors(path string) ([]string, error) {
+	if !l.listed {
+		l.listed = true
+		return l.first, nil
+	}
+	return l.fakePF.Anchors(path)
+}
+
+func TestAnchorsThatChangeWhileTheyAreListedStartOver(t *testing.T) {
+	for name, first := range map[string][]string{
+		"one more, whose rules of the other kinds are read": {"a"},
+		"one twice, for another that came or went":          {"b", "b"}, // pf gives them by their place in the order
+	} {
+		pf := &listing{first: first, fakePF: &fakePF{
+			rules: map[string][]pfnl.Rule{
+				"|0": {{AnchorCall: "tftp-proxy/*"}}, "tftp-proxy/a|0": {{}}, "tftp-proxy/b|0": {{}},
+				"|8": {{Action: pfnl.RDR, AnchorCall: "tftp-proxy/*"}}, "tftp-proxy/a|8": {{}}, "tftp-proxy/b|8": {{}},
+			},
+			anchors: map[string][]string{"tftp-proxy": {"a", "b"}},
+		}}
+		l, err := Load(pf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range []uint8{pfnl.Filter, pfnl.RDR} {
+			sets := l.Anchors[Anchor{kind, "tftp-proxy/*"}]
+			if len(sets) != 2 || sets[0].Anchor != "tftp-proxy/a" || sets[1].Anchor != "tftp-proxy/b" {
+				t.Errorf("%s: got %+v of kind %d, want a and b", name, sets, kind)
 			}
 		}
 	}
