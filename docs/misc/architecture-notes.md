@@ -2290,9 +2290,9 @@ registrations, the rule options, tracker ids, the auto rule suffix and the rule 
 `pfb_apply_dot_block()`), `pfb_apply_objects()` (alias and rule writes, the pfctl table updates,
 the saved settings, the filter reload, kill states, the XMLRPC sync and the metrics export; it returns the changed
 aliases, whether an IP unlock forced a re-block and whether the reload launch failed) and `pfb_apply_settle()` (the
-pending mark, the due-ledger flag and the apply record). The v2 apply calls them; so do the boot branch
-(`pfb_outpost_boot()`: retirements and syslog routing, nothing applied) and the uninstall disable pass
-(`pfb_outpost_disable_pass()`), each under the apply lock. The settings and DNS steps are pinned by behaviour
+pending mark, the due-ledger flag and the apply record). The v2 apply calls them all; the uninstall disable pass
+(`pfb_outpost_disable_pass()`) calls all but the settle, and the boot branch (`pfb_outpost_boot()`: retirements and syslog
+routing, nothing applied) only `pfb_apply_enter()`, each under the apply lock. The settings and DNS steps are pinned by behaviour
 (owner decision on #4037, 2026-11-22: `RuntimeGatewayReadsStructureTest`, `SyncCopiedObjectsTest`).
 
 **The Outpost apply (#4037).** Core's Updater runs the update command (`pfb_core_update.sh`, the `core_update` verb) once

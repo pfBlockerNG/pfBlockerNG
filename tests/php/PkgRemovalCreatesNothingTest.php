@@ -9,20 +9,20 @@ use PHPUnit\Framework\TestCase;
  * Issue #5288: pfSense 26.10 runs the package's removal step twice within one `pkg delete` (the package's deinstall
  * script, then a pkg trigger). After a keep=off first pass removed everything, the second pass's disable pass created
  * the package's folders and wrote a fresh DNSBL settings section, which its Keep Settings default (on) then kept. A
- * removal tolerates the absence of what it removes and creates nothing, so a second pass changes nothing.
+ * removal tolerates the absence of what it removes and creates neither of them, so a second pass brings nothing back.
  */
 #[CoversFunction('pfb_global')]
 #[CoversFunction('pfb_apply_enter')]
 final class PkgRemovalCreatesNothingTest extends TestCase
 {
 	private mixed $saved_config;
-	private array $saved_folders;
+	private array $saved_pfb;
 	private string $dir;
 
 	protected function setUp(): void
 	{
 		$this->saved_config = $GLOBALS['config'] ?? NULL;
-		$this->saved_folders = $GLOBALS['pfb']['folder_array'];
+		$this->saved_pfb = $GLOBALS['pfb'];
 		$this->dir = sys_get_temp_dir() . '/pfb5288_' . bin2hex(random_bytes(6));
 		$GLOBALS['pfb']['folder_array'] = ["{$this->dir}/log/pfblockerng", "{$this->dir}/db/pfb_outpost"];
 		$GLOBALS['config'] = [];
@@ -31,8 +31,7 @@ final class PkgRemovalCreatesNothingTest extends TestCase
 	protected function tearDown(): void
 	{
 		$GLOBALS['config'] = $this->saved_config;
-		$GLOBALS['pfb']['folder_array'] = $this->saved_folders;
-		unset($GLOBALS['pfb']['hook_lifecycle']);
+		$GLOBALS['pfb'] = $this->saved_pfb;
 		if (is_dir($this->dir)) {
 			rmdir_recursive($this->dir);
 		}

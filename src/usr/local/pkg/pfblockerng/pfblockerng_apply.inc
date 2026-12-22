@@ -63,7 +63,7 @@ function pfb_apply_enter(): bool {
 	// state up to date under the held feed-pass lock, before this pass
 	// resolves any group's effective mechanism -- refresh pfb_global() only
 	// when something actually changed, so its cached policy fields never lag
-	// behind config.xml. A removal brings no policy up to date: it would write a section the removal then has to remove (#5288).
+	// behind config.xml. A removal brings no policy up to date: a repeated one would write a section and keep it (#5288).
 	if (($GLOBALS['pfb']['hook_lifecycle'] ?? '') !== 'uninstall' && pfb_dnsbl_policy_upgrade()) {
 		pfb_global();
 	}

@@ -424,7 +424,7 @@ if (is_file("{$state}/config.json")) {
 	config_set_path("{$dnsbl}/pfb_dnsvip4", '_vip_test_a');
 	config_set_path("{$dnsbl}/pfb_py_reply", 'on');
 	config_set_path("{$dnsbl}/pfb_control", 'on');
-	config_set_path("{$dnsbl}/pfb_py_cache_max", '7777');	// a cap the apply writes into the ini: the recovery must not reset it to the default
+	config_set_path("{$dnsbl}/pfb_py_cache_max", '7777');	// a cap Core reads with the DNS settings: the recovery must not reset it to the default
 	// The DNSBL logging policy an earlier apply already migrated (issue #3288); without the key (unmigratedPolicy) an apply's
 	// policy upgrade would call pfb_global() again, which a removal skips (#5288).
 	if (empty($scenario['unmigratedPolicy'])) {
