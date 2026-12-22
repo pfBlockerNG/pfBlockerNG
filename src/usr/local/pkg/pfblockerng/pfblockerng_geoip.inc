@@ -383,15 +383,15 @@ if ($_POST) {
 			$pfb['geoipconfig']['agateway_out']		= $_POST['agateway_out']				?: '';
 
 			config_set_path("installedpackages/{$conf_type}/config/0", $pfb['geoipconfig']);
-			$pfb_written = write_config("[pfBlockerNG] save GeoIP [ {$continent_display} ] settings");
-			pfb_mark_pending_changes();	// applies on the next Update, not on save
-			if (!pfb_dns_config_write_failed($pfb_written)) {
+			if (!pfb_dns_config_write_failed(write_config("[pfBlockerNG] save GeoIP [ {$continent_display} ] settings"))) {
+				pfb_mark_pending_changes();	// applies on the next Update, not on save
 				pfb_core_settings_changed(NULL, TRUE);	// Core reads these settings (issue #4031); a failure never undoes the save
+				header("Location: /pfblockerng/pfblockerng_{$continent_en}.php");
+				exit;
 			}
-			header("Location: /pfblockerng/pfblockerng_{$continent_en}.php");
-			exit;
+			$input_errors[] = 'GeoIP: the configuration could not be written, so these settings were not saved. Save again in a moment.';
 		}
-		else {
+		if ($input_errors) {
 			$pconfig = $_POST;	// Restore failed user-entered data
 		}
 	}
@@ -866,16 +866,15 @@ if ($_POST) {
 			$pfb['repconfig']['et_update']	= 'enabled';
 
 			PfbConfig::writeSection('installedpackages/pfblockerngreputation/config/0', $pfb['repconfig']);
-			$pfb_written = write_config('[pfBlockerNG] save Reputation settings');
-			pfb_mark_pending_changes();	// applies on the next Update, not on save
-			if (!pfb_dns_config_write_failed($pfb_written)) {
+			if (!pfb_dns_config_write_failed(write_config('[pfBlockerNG] save Reputation settings'))) {
+				pfb_mark_pending_changes();	// applies on the next Update, not on save
 				pfb_core_settings_changed(NULL, TRUE);	// Core reads these settings (issue #4031); a failure never undoes the save
+				header('Location: /pfblockerng/pfblockerng_reputation.php');
+				exit;
 			}
-			header('Location: /pfblockerng/pfblockerng_reputation.php');
-			exit;
+			$input_errors[] = 'Reputation: the configuration could not be written, so these settings were not saved. Save again in a moment.';
 		}
-		else {
-			print_input_errors($input_errors);
+		if ($input_errors) {
 			$pconfig = $_POST;	// Restore failed user-entered data
 		}
 	}
@@ -885,6 +884,10 @@ $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('IP'), get
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_ip.php', '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
+
+if ($input_errors) {
+	print_input_errors($input_errors);
+}
 
 // Define default Alerts Tab href link (Top row)
 $get_req = pfb_alerts_default_page();

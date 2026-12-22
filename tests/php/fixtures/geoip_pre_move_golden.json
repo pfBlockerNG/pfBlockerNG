@@ -29,18 +29,18 @@
     "ZZ_v4.txt": "454debca5afcd37addd0dcca05094625dcde6402510f8fc664cd567893ec7096"
   },
   "continent_pages": {
-    "pfblockerng_Africa.php": "8c664d99836fee5c82068322e73a24684cc114c62736371f98eac48c91f2fd1f",
-    "pfblockerng_Antarctica.php": "22720b92e10023733999d47e5643b03bd27714a5ebaac63080e04fc68ee93d5a",
-    "pfblockerng_Asia.php": "73ac0b780c211969d231aa1247b06f75fd8f98648244ce1cdac968c67c3f555a",
-    "pfblockerng_Europe.php": "5fef4f33b539c17a160a48bbf84840044e516a085da489f18ea504a3b110ad25",
-    "pfblockerng_North_America.php": "2821ffc9cc1af97ab95722c940f9542b718997417a3d9ede1b1a8fc88f4dc9b6",
-    "pfblockerng_Oceania.php": "e6472e3ae6737b52fe8eb8c209f77a405d51617406c9c9ff65a64490a1db380f",
-    "pfblockerng_South_America.php": "a110194d7397fe00fb72bfcaa0f6c3a4d86b1d690a528e720c532eebe1a5811e",
-    "pfblockerng_Proxy_and_Satellite.php": "a601b213194d5d4bb5c0281c327b7d946b4c28e890781fc380a1e736a71088ab",
-    "pfblockerng_Top_Spammers.php": "0759703b7976a86d4449094ad151caad074b2999ec23b17d99f18d0511875712"
+    "pfblockerng_Africa.php": "4a2b5df80ee1a2271b1f1b1674cd7a0ad258ae778fd0e77d3fc5681e4edb66e2",
+    "pfblockerng_Antarctica.php": "f53bdec93cf258362c6f7239ac5882b91a32016cafc7be405a6ed14b7ea675f1",
+    "pfblockerng_Asia.php": "e4981735ffb2d9a0429c085eca060a0ce8ec65c59cb0d9b963170d4d50c8ad58",
+    "pfblockerng_Europe.php": "ca6da1412165bd20ccd7b1753fce779a3c3ca2cc634d147b4f9a1defa0ec6385",
+    "pfblockerng_North_America.php": "23bbc020321e61a0848c7490bc09f001ce8fe459e25aa2b323f0e98c33ab3eeb",
+    "pfblockerng_Oceania.php": "11b97bd0c6693abc7a1f901b845cd543a1c9936f53a639200012bfbf83e92c16",
+    "pfblockerng_South_America.php": "6dac62abe54da5377a95aeec1919afab710ff839e9d510416bdb93638fef09b4",
+    "pfblockerng_Proxy_and_Satellite.php": "f132fae8dacf52b85e0d7e843f5b631ba606597e40f738845963559ad2fe3bb4",
+    "pfblockerng_Top_Spammers.php": "56e261b09aa9389a8e8d6cc4fdb338841df3dc576d7e903dff9831ef93176d8c"
   },
-  "reputation_empty": "972a7aec63ca8af737e87eb7dbcf821bfdbb88a487dacd6fd42c7bf08b9aad23",
-  "reputation_populated": "7d565c2f5fccf00707ac3972a49abc3d393fb00596f363f8e252b2101b8e066b",
+  "reputation_empty": "69295c53d3803f5e76e89a2226a5e72a667a58e67082804d003c64d2c983523d",
+  "reputation_populated": "87aca49ad70a39579056c244d4d2a0d2fed01d5119cf00c6b2aaebd4d13b0d52",
   "continent_pages_amended": "issue #1845: the generated pages now carry the pfBlockerNG.js cache-buster; the pre-move template is otherwise unchanged",
   "reputation_hashes_amended": "issue #1896: the Reputation section's config_get_path/config_set_path calls now route through PfbConfig::readSection()/writeSection(); the pre-move template is otherwise unchanged",
   "continent_behavior_amended": "issue #2103: generated pages route anchor layout and MaxMind documentation rendering through behavior-tested helpers",
@@ -56,5 +56,6 @@
   "crowdsec_subtab_amended": "issue #4749: the Reputation page's IP row ends with the CrowdSec subtab; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged",
   "ip_general_subtab_amended": "issue #4853: the Reputation page's IP row starts with the General subtab; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged",
   "reputation_directions_amended": "issue #5119: the Reputation help says the /24 block applies in every direction the replaced addresses were blocked in; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged",
-  "reputation_match_lists_amended": "issue #5158: the Reputation help names each Match list Core writes to match/generated; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged"
+  "reputation_match_lists_amended": "issue #5158: the Reputation help names each Match list Core writes to match/generated; reputation_empty/reputation_populated are refreshed, continent_pages and country_files are unchanged",
+  "refused_write_amended": "issue #5294: each generated continent page and the Reputation page shows an error and the posted form when write_config() refuses the save, and the Reputation page prints its errors below the header; continent_pages and reputation_empty/reputation_populated are refreshed, country_files are unchanged"
 }

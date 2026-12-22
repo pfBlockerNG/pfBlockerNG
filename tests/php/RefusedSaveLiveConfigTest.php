@@ -23,6 +23,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 	use ConfigXmlDiskTrait;
 
 	private const WWW = 'src/usr/local/www/pfblockerng';
+	private const WIDGET = 'src/usr/local/www/widgets/widgets/pfblockerng.widget.php';
 	private const SYNC = 'installedpackages/pfblockerngsync/config/0';
 
 	private string $dir = '';
@@ -47,7 +48,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$GLOBALS['config'] = $this->savedConfig;
 		$GLOBALS['pfb'] = $this->savedPfb;
 		$_POST = $this->savedPost;
-		foreach (['write_config_calls', 'write_config_hook', 'write_config_result', 'config_read_hook', 'config_read_calls', 'allowed_pages'] as $name) {
+		foreach (['write_config_calls', 'write_config_hook', 'write_config_result', 'config_read_hook', 'config_read_calls', 'allowed_pages', 'info_boxes'] as $name) {
 			unset($GLOBALS["pfb_test_{$name}"]);
 		}
 	}
@@ -382,6 +383,149 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$this->assertSame($before, $GLOBALS['config']);
 	}
 
+	/**
+	 * issue #5294: each settings page that redirected and marked its change pending whatever write_config() answered.
+	 *
+	 * @return array<string, array{string, string, array<string, mixed>, array<string, mixed>, array<string, mixed>}> the page, the line its
+	 *     code runs from, the variables before that line, what is posted, the form fields that must come back
+	 */
+	public static function settingsPages(): array
+	{
+		$geoip = 'src/usr/local/pkg/pfblockerng/pfblockerng_geoip.inc';
+		$countries = ['ZA' => 'South Africa', 'EG' => 'Egypt'];
+		$geoip_vars = ['conf_type' => 'pfblockerngafrica', 'continent_display' => 'Africa', 'continent_en' => 'Africa', 'options_countries4' => $countries,
+			'options_countries6' => $countries, 'options_action' => ['Disabled' => '', 'Deny_Both' => ''], 'options_aliaslog' => ['enabled' => '', 'disabled' => '']]
+			+ array_fill_keys(['options_aliasports_in', 'options_aliasports_out', 'options_aliasaddr_in', 'options_aliasaddr_out'], ['' => ''])
+			+ array_fill_keys(['options_autoproto_in', 'options_autoproto_out'], ['any' => '', 'tcp' => ''])
+			+ array_fill_keys(['options_agateway_in', 'options_agateway_out'], ['default' => '']);
+		$reputation_vars = ['options_ccexclude' => $countries, 'options_ccwhite' => ['ignore' => '', 'match' => ''], 'options_ccblack' => ['block' => '', 'match' => '']]
+			+ array_fill_keys(['options_p24_max_var', 'options_p24_pmax_var', 'options_p24_dmax_var'], ['5' => '', '25' => '']);
+		$reputation = ['enable_rep' => 'on', 'p24_max_var' => '25', 'ccwhite' => 'match', 'et_header' => 'MyET', 'etblock' => ['ET_Cnc', 'ET_Bot']];
+		$ip = ['ip_placeholder' => '127.1.9.9', 'maxmind_locale' => 'fr', 'inbound_interface' => ['wan'], 'v4suppression' => '192.0.2.1/32',
+			'autorule_suffix' => 'ar', 'enable_dup' => 'on', 'pfb_agg_types' => ['Deny'], 'pfb_alias_delta_batch' => '99', 'spoa_aliases' => 'pfB_One'];
+		$continent = ['countries4' => ['ZA', 'EG'], 'action' => 'Deny_Both', 'aliaslog' => 'disabled', 'autoproto_in' => 'tcp'];
+		return [
+			'SafeSearch' => [self::WWW . '/pfblockerng_safesearch.php', '$pconfig = array();', [],
+				['safesearch_enable' => 'Enable', 'safesearch_youtube' => 'Strict'], ['safesearch_enable' => 'Enable', 'safesearch_youtube' => 'Strict']],
+			'IP' => [self::WWW . '/pfblockerng_ip.php', '$pconfig = array();', [], $ip, $ip + ['outbound_interface' => []]],
+			'GeoIP continent' => [$geoip, "\$pconfig = array();\n\$pconfig['countries4']", $geoip_vars, $continent, $continent],
+			'Reputation' => [$geoip, '$options_et_categories', $reputation_vars, $reputation, $reputation],
+			'Update Hooks' => [self::WWW . '/pfblockerng_hooks.php', "\$options_when = [", [],
+				['hook_enabled-3' => 'on', 'hook_when-3' => 'post', 'hook_timeout-3' => '45', 'hook_description-3' => 'posted'], []],
+		];
+	}
+
+	/** @return array<string, array<int, mixed>> each page with each answer of a refused write */
+	public static function refusedSettingsPages(): array
+	{
+		$cases = [];
+		foreach (self::settingsPages() as $page => $case) {
+			foreach (self::refusedWrites() as $name => [$answer]) {
+				$cases["{$page}: {$name}"] = [...$case, $answer];
+			}
+		}
+		return $cases;
+	}
+
+	/**
+	 * @param array<string, mixed> $vars
+	 * @param array<string, mixed> $post
+	 * @param array<string, mixed> $form
+	 */
+	#[DataProvider('refusedSettingsPages')]
+	public function testARefusedSettingsSaveSaysSoKeepsTheFormAndMarksNothing(string $page, string $start, array $vars, array $post, array $form, mixed $answer): void
+	{
+		$this->configXmlOnDisk($answer);
+		$before = $GLOBALS['config'];
+
+		$scope = $this->settingsSave($page, $start, $vars, $post);
+
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'] ?? [], 'before-state: the page did try to write');
+		$this->assertNull($scope['redirect'] ?? NULL, 'the page comes back');
+		$this->assertCount(1, $scope['input_errors']);
+		$this->assertStringContainsString('the configuration could not be written, so these settings were not saved', $scope['input_errors'][0]);
+		$this->assertSame($form, array_intersect_key($scope['pconfig'] ?? [], $form) ?: [], 'the form is as it was posted: Save again stores that');
+		$this->assertSame($before, $GLOBALS['config']);
+		$this->assertFileDoesNotExist("{$this->dir}/pending", 'nothing waits for the next Update');
+		$this->assertFileDoesNotExist("{$this->dir}/core_settings_failed", 'Core was not told: no Core listens here, so a call would leave this record');
+	}
+
+	/**
+	 * @param array<string, mixed> $vars
+	 * @param array<string, mixed> $post
+	 * @param array<string, mixed> $form
+	 */
+	#[DataProvider('settingsPages')]
+	public function testAStoredSettingsSaveRedirectsAndWaitsForTheNextUpdate(string $page, string $start, array $vars, array $post, array $form): void
+	{
+		$this->configXmlOnDisk();
+		$before = $GLOBALS['config'];
+
+		$scope = $this->settingsSave($page, $start, $vars, $post);
+
+		$this->assertSame([], $scope['input_errors'] ?? []);
+		$this->assertStringStartsWith('Location: /pfblockerng/', $scope['redirect'] ?? '');
+		$this->assertNotSame($before, $this->disk);
+		$this->assertFileExists("{$this->dir}/pending");
+		$this->assertFileExists("{$this->dir}/core_settings_failed", 'Core was told');
+	}
+
+	/** The Hooks form renders its rows from the stored entries, not from $pconfig. */
+	public function testARefusedHooksSaveRendersTheRowsAsTheyWerePosted(): void
+	{
+		config_set_path('installedpackages/pfblockerng/config/0/hooks/row', [['script' => '', 'when' => 'pre', 'enabled' => '', 'description' => 'stored', 'timeout' => '']]);
+		$this->configXmlOnDisk(FALSE);
+		[$page, $start, $vars, $post] = self::settingsPages()['Update Hooks'];
+
+		$scope = $this->settingsSave($page, $start, $vars, $post);
+
+		$rows = pfb_test_page_eval(pfb_test_page_region($page, '$rowdata = ', '$numrows'), ['pfb' => $scope['pfb']])['rowdata'];
+		$this->assertSame([['script' => '', 'when' => 'post', 'enabled' => 'on', 'description' => 'posted', 'timeout' => '45']], $rows);
+	}
+
+	/** The form posts to its own address, which carries the last good save's message. */
+	public function testARefusedSafeSearchSaveDoesNotRepeatTheLastSavesMessage(): void
+	{
+		$box = pfb_test_page_statement(self::WWW . '/pfblockerng_safesearch.php', '/pfb_print_pending_changes_box\(\);/');
+		$region = substr(pfb_test_page_region(self::WWW . '/pfblockerng_safesearch.php', $box, '// Create Form'), strlen($box));
+		$_REQUEST['savemsg'] = 'Changes saved.';
+		try {
+			foreach ([[[], 'Changes saved.'], [['refused'], '']] as [$errors, $message]) {
+				$GLOBALS['pfb_test_info_boxes'] = [];
+				pfb_test_page_eval($region, ['input_errors' => $errors]);
+				$this->assertSame($message, implode('', array_column($GLOBALS['pfb_test_info_boxes'], 0)));
+			}
+		} finally {
+			unset($_REQUEST['savemsg']);
+		}
+	}
+
+	/**
+	 * Run a settings page from its line $start to its title.
+	 *
+	 * @param array<string, mixed> $vars
+	 * @param array<string, mixed> $post
+	 * @return array<string, mixed> the page's variables afterwards
+	 */
+	private function settingsSave(string $page, string $start, array $vars, array $post): array
+	{
+		$_POST = $post + ['save' => 'Save'];
+		$this->pfbMarkers();
+		$pfb = $GLOBALS['pfb'];
+		foreach (['bconfig', 'iconfig', 'geoipconfig', 'repconfig'] as $section) {
+			$pfb[$section] = [];
+		}
+		$pfb['gconfig'] = config_get_path('installedpackages/pfblockerng/config/0', []);
+		set_error_handler(static fn (): bool => TRUE, E_WARNING);	// the pages read fields a browser leaves out
+		try {
+			$code = preg_replace(['~header\((.+)\);~', '~\bexit;~'], ['$redirect = $1;', 'return get_defined_vars();'], pfb_test_page_region($page, $start, '$pgtitle = array('));
+			return pfb_test_page_eval('$pfb_page = (static function (array $pfb_vars): array { extract($pfb_vars); ' . $code . "\nreturn get_defined_vars(); })(\$pfb_vars);",
+				['pfb_vars' => $vars + ['pfb' => $pfb, 'input_errors' => []]])['pfb_page'];
+		} finally {
+			restore_error_handler();
+		}
+	}
+
 	#[DataProvider('refusedWrites')]
 	public function testARefusedWidgetSaveTellsCoreNothing(mixed $answer): void
 	{
@@ -391,11 +535,32 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$_POST = ['pfb_submit' => 'save', 'pfb_clearip' => 'daily'];
 		$this->pfbMarkers();
 
-		$this->pageCode(pfb_test_page_block_from('src/usr/local/www/widgets/widgets/pfblockerng.widget.php', "\$pfb['wglobal']['widget-popup']			="), ['pfb' => $GLOBALS['pfb']]);
+		$scope = $this->pageCode(pfb_test_page_block_from(self::WIDGET, "\$pfb['wglobal']['widget-popup']			="), ['pfb' => $GLOBALS['pfb']]);
 
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'before-state: the widget did try to write');
 		$this->assertSame($before, $GLOBALS['config']);
 		$this->assertFileDoesNotExist("{$this->dir}/core_settings_failed", 'Core was not told: no Core listens here, so a call would leave this record');
+		$this->assertSame('Location: /?pfb_widget_not_saved=1', $scope['redirect'], 'the dashboard says so (issue #5294)');
+	}
+
+	/** issue #5294: the widget saves from the dashboard and goes back to it, so the dashboard's widget says what became of the save. */
+	public function testTheWidgetSaysThatItsSaveWasRefused(): void
+	{
+		$region = pfb_test_page_region(self::WIDGET, "if (isset(\$_GET['pfb_widget_not_saved']))", '?>');
+		$saved = $_GET;
+		try {
+			foreach ([[], ['pfb_widget_not_saved' => '1']] as $get) {
+				$_GET = $get;
+				$GLOBALS['pfb_test_info_boxes'] = [];
+				pfb_test_page_eval($region, []);
+				$boxes[] = $GLOBALS['pfb_test_info_boxes'];
+			}
+		} finally {
+			$_GET = $saved;
+		}
+		$this->assertSame([], $boxes[0]);
+		$this->assertCount(1, $boxes[1]);
+		$this->assertStringContainsString('the configuration could not be written, so these settings were not saved', $boxes[1][0][0]);
 	}
 
 	/** No Core listens in the sandbox: a page that tells it leaves the record of the failed call, and one that marks its change the marker. */

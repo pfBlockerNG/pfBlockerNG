@@ -1,4 +1,4 @@
-"""Tier B: real pfSense read-only users cannot save DNS General, its pfB-DNS settings, DNSBL or a DNSBL group.
+"""Tier B: real pfSense read-only users cannot save a settings page, a DNSBL group or the widget, and are told so.
 
 Reuse the scoped-operator account lifecycle: real auth.inc password/OS provisioning,
 real CSRF login, and user-config-readonly enforced by config.lib.inc::write_config().
@@ -242,5 +242,69 @@ def test_readonly_group_save_of_a_custom_list_writes_no_marker(
     finally:
         vm.ssh("/bin/rm", "-f", marker)
         _del_rowid(vm, CFG_DNSBL, rowid)
+        if created:
+            _delete_scoped_user(vm, username, original_nextuid)
+
+
+def test_readonly_settings_pages_and_widget_say_the_save_was_refused(
+    smoke_vm: SmokeVM, deployed_vm: SmokeVM, webgui_protocol: str, webui: WebUI
+) -> None:
+    """Issue #5294: five settings pages and the widget no longer pass a refused save off as a good one.
+
+    Given: an operator whose saves pfSense's write_config() refuses
+    When:  the operator changes one field on each page and saves, then saves the dashboard widget
+    Then:  each page comes back with the error and the submitted value, never the last save's message; the widget goes
+           back to the dashboard, which shows the error; no byte of config.xml or a pending/apply marker changes
+    """
+    vm = smoke_vm
+    username = f"pfbro{uuid.uuid4().hex[:10]}"
+    password = uuid.uuid4().hex
+    script = f"hook_post_ro{uuid.uuid4().hex[:8]}.sh"
+    refused = "the configuration could not be written"
+    widget = "/widgets/widgets/pfblockerng.widget.php"
+    original_nextuid = helpers.config_get(vm, "system/nextuid")
+    created = False
+    try:
+        helpers.install_hook_script(vm, script, "#!/bin/sh\nexit 0\n")
+        _create_scoped_user(vm, username, password)
+        created = True
+        _grant_readonly(vm, username)
+        scoped = _operator_ui(deployed_vm, webgui_protocol, username, password)
+        guard = PhpErrorLogGuard(vm)
+        guard.snapshot()
+        before = _write_state(vm)
+        hook = {"hook_when-0": "post", "hook_script-0": script, "hook_description-0": "refused"}
+        for page, field, overrides in (
+            ("safesearch.php?savemsg=LastSaveMessage", "safesearch_youtube", {"safesearch_youtube": "Strict"}),
+            ("ip.php", "pass_order", {"pass_order": "order_3"}),
+            ("Africa.php", "aliaslog", {"action": "Disabled", "aliaslog": "disabled"}),
+            ("reputation.php", "et_header", {"et_header": "refused"}),
+            ("hooks.php", "hook_description-0", hook),
+        ):
+            path = f"/pfblockerng/pfblockerng_{page}"
+            stored = scrape_form_fields(scoped.get(path).text).get(field, "")
+            assert stored != overrides[field], f"before-state: {page} already holds the {field} this test submits"
+            response = scoped.post(path, overrides, allow_redirects=False, timeout=300.0)
+            assert response.status_code == 200, f"{page}: a refused save must render, not redirect"
+            errors = input_errors_block(response.text)
+            assert errors and refused in errors, f"{page}: no refusal shown: {response.text[-8000:]}"
+            assert "LastSaveMessage" not in response.text, f"{page}: the last save's message is shown beside the error"
+            assert scrape_form_fields(response.text).get(field, "") == overrides[field], f"{page}: {field} was lost"
+            assert _write_state(vm) == before, f"{page}: the refused save changed config.xml or a pending/apply marker"
+
+        response = scoped.session.post(
+            scoped.url(widget),
+            data={"pfb_submit": "save", "pfb_maxfails": "7"},
+            headers={"Sec-Fetch-Site": "same-origin"},
+            allow_redirects=False,
+            timeout=60.0,
+        )
+        assert response.headers.get("Location") == "/?pfb_widget_not_saved=1", "the widget must report its refused save"
+        assert _write_state(vm) == before, "the refused widget save changed config.xml or a pending/apply marker"
+        assert refused not in webui.get(widget).text
+        assert refused in webui.get(f"{widget}?pfb_widget_not_saved=1").text
+        guard.assert_no_growth()
+    finally:
+        vm.ssh("/bin/rm", "-f", f"{helpers.HOOK_SCRIPT_DIR}/{script}")
         if created:
             _delete_scoped_user(vm, username, original_nextuid)

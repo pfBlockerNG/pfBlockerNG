@@ -138,8 +138,11 @@ if ($_POST) {
 
 		if (!pfb_dns_config_write_failed(write_config('pfBlockerNG: Saved Widget customizations via Dashboard'))) {
 			pfb_core_settings_changed(NULL, TRUE);	// Core decides the counter lane from these cadences; outside any lock, and a failure never undoes the save
+			header("Location: /");
+			exit(0);
 		}
-		header("Location: /");
+		// the dashboard renders this widget, which says so below
+		header("Location: /?pfb_widget_not_saved=1");
 		exit(0);
 	}
 
@@ -954,6 +957,10 @@ function pfBlockerNG_get_table($pfb_table, $mode='') {
 			}
 		}
 	}
+}
+
+if (isset($_GET['pfb_widget_not_saved'])) {
+	print_info_box(gettext('pfBlockerNG widget: the configuration could not be written, so these settings were not saved. Save again in a moment.'), 'danger');
 }
 ?>
 

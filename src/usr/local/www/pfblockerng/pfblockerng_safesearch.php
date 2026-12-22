@@ -61,13 +61,15 @@ if (isset($_POST['save'])) {
 
 		PfbConfig::writeSection('installedpackages/pfblockerngsafesearch', $pfb['bconfig']);
 		$msg = 'Saved SafeSearch configuration';
-		$pfb_written = write_config("[ pfBlockerNG ] {$msg}");
-		pfb_mark_pending_changes();	// applies on the next Update, not on save
-		if (!pfb_dns_config_write_failed($pfb_written)) {
+		if (!pfb_dns_config_write_failed(write_config("[ pfBlockerNG ] {$msg}"))) {
+			pfb_mark_pending_changes();	// applies on the next Update, not on save
 			pfb_core_settings_changed(NULL, TRUE);	// Core reads these settings (issue #4031); a failure never undoes the save
+			$savemsg = 'Changes saved. Apply them using "Run Now" on "Update", or wait for the next automatic apply.';
+			header("Location: /pfblockerng/pfblockerng_safesearch.php?savemsg=" . urlencode($savemsg));
+			exit;
 		}
-		$savemsg = 'Changes saved. Apply them using "Run Now" on "Update", or wait for the next automatic apply.';
-		header("Location: /pfblockerng/pfblockerng_safesearch.php?savemsg=" . urlencode($savemsg));
+		$input_errors[] = 'SafeSearch: the configuration could not be written, so these settings were not saved. Save again in a moment.';
+		$pconfig = array_intersect_key($pfb['bconfig'], $pconfig);	// the form as it was posted
 	}
 }
 
@@ -107,7 +109,7 @@ $tab_array[]	= array(gettext('Group Policies'),	FALSE,	'/pfblockerng/pfblockerng
 display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
 
-if (isset($_REQUEST['savemsg'])) {
+if (!$input_errors && isset($_REQUEST['savemsg'])) {	// the form posts to its own address, which keeps the last save's message
 	$savemsg = htmlspecialchars($_REQUEST['savemsg']);
 	print_info_box($savemsg);
 }

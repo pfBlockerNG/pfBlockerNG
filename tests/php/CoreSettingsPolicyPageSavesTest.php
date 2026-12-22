@@ -87,39 +87,38 @@ final class CoreSettingsPolicyPageSavesTest extends TestCase
 	}
 
 	/**
-	 * Every page save of a setting the new projections read: the page, its statements from the last in-memory write to just before
-	 * the redirect, the variables the page has set there (a `pfb.` key is a member of the page's $pfb), and the write_config()
-	 * description.
+	 * Every page save of a setting the new projections read: the page, the last in-memory write its save runs from, the
+	 * variables the page has set there (a `pfb.` key is a member of the page's $pfb), and the write_config() description.
 	 *
-	 * @return array<string, array{0: string, 1: string, 2: string, 3: array<string, mixed>, 4: string}>
+	 * @return array<string, array{0: string, 1: string, 2: array<string, mixed>, 3: string}>
 	 */
 	public static function writers(): array
 	{
 		return [
 			'the IP page saves' => [self::IP,
-				"PfbConfig::writeSection('installedpackages/pfblockerngipsettings/config/0', \$pfb['iconfig']);", 'if (!empty($savemsg)) {',
+				"PfbConfig::writeSection('installedpackages/pfblockerngipsettings/config/0', \$pfb['iconfig']);",
 				['pfb.iconfig' => ['enable_dup' => 'on', 'maxmind_locale' => 'de']], '[pfBlockerNG] save IP settings'],
 			'a GeoIP continent page saves' => [self::GEOIP,
-				'config_set_path("installedpackages/{$conf_type}/config/0", $pfb[\'geoipconfig\']);', 'header("Location: /pfblockerng/pfblockerng_{$continent_en}.php");',
-				['conf_type' => 'pfblockerngafrica', 'continent_display' => 'Africa', 'pfb.geoipconfig' => ['action' => 'Deny_Both', 'countries4' => 'ZA']],
+				'config_set_path("installedpackages/{$conf_type}/config/0", $pfb[\'geoipconfig\']);',
+				['conf_type' => 'pfblockerngafrica', 'continent_display' => 'Africa', 'continent_en' => 'Africa', 'pfb.geoipconfig' => ['action' => 'Deny_Both', 'countries4' => 'ZA']],
 				'[pfBlockerNG] save GeoIP [ Africa ] settings'],
 			'the Reputation page saves' => [self::GEOIP,
-				"PfbConfig::writeSection('installedpackages/pfblockerngreputation/config/0', \$pfb['repconfig']);", "header('Location: /pfblockerng/pfblockerng_reputation.php');",
+				"PfbConfig::writeSection('installedpackages/pfblockerngreputation/config/0', \$pfb['repconfig']);",
 				['pfb.repconfig' => ['enable_rep' => 'on', 'p24_max_var' => '5']], '[pfBlockerNG] save Reputation settings'],
 			'the SafeSearch page saves' => [self::SAFESEARCH,
-				"PfbConfig::writeSection('installedpackages/pfblockerngsafesearch', \$pfb['bconfig']);", "\$savemsg = 'Changes saved.",
+				"PfbConfig::writeSection('installedpackages/pfblockerngsafesearch', \$pfb['bconfig']);",
 				['pfb.bconfig' => ['safesearch_enable' => 'Enable', 'safesearch_youtube' => 'Strict']], '[ pfBlockerNG ] Saved SafeSearch configuration'],
 			'the Hooks page saves its rows' => [self::HOOKS,
-				'if (empty($hooks)) {', "header('Location: /pfblockerng/pfblockerng_hooks.php');",
+				'if (empty($hooks)) {',
 				['hooks' => [self::ROW]], '[pfBlockerNG] save Update Hooks settings'],
 			'the Hooks page deletes its last row' => [self::HOOKS,
-				'if (empty($hooks)) {', "header('Location: /pfblockerng/pfblockerng_hooks.php');",
+				'if (empty($hooks)) {',
 				['hooks' => [], 'stored.hooks' => TRUE], '[pfBlockerNG] save Update Hooks settings'],
 		];
 	}
 
-	/** Run the page's statements between $start and $end with $vars in scope (and the page's $pfb). */
-	private function runPage(string $page, string $start, string $end, array $vars): void
+	/** Run the page's save from $start to its end with $vars in scope (and the page's $pfb); its redirect sends nothing. */
+	private function runPage(string $page, string $start, array $vars): void
 	{
 		$pfb = $GLOBALS['pfb'];
 		foreach ($vars as $name => $value) {
@@ -131,7 +130,7 @@ final class CoreSettingsPolicyPageSavesTest extends TestCase
 		unset($vars['stored.hooks']);
 		ob_start();
 		try {
-			pfb_test_page_eval(pfb_test_page_region($page, $start, $end), $vars + ['pfb' => $pfb, 'savemsg' => '']);
+			pfb_test_page_eval(preg_replace(['~header\(.+\);~', '~\bexit;~'], ['', 'return [];'], pfb_test_page_block_from($page, $start)), $vars + ['pfb' => $pfb, 'savemsg' => '', 'pconfig' => []]);
 		} finally {
 			ob_end_clean();
 		}
@@ -147,7 +146,7 @@ final class CoreSettingsPolicyPageSavesTest extends TestCase
 
 	/** @param array<string, mixed> $vars */
 	#[DataProvider('writers')]
-	public function testASuccessfulSaveTellsCoreOnceAfterTheWriteAndTheRevisionMoves(string $page, string $start, string $end, array $vars, string $message): void
+	public function testASuccessfulSaveTellsCoreOnceAfterTheWriteAndTheRevisionMoves(string $page, string $start, array $vars, string $message): void
 	{
 		$this->arrange($vars);
 		$this->core();
@@ -157,7 +156,7 @@ final class CoreSettingsPolicyPageSavesTest extends TestCase
 			$toldBeforeTheWrite = $this->requests();
 		};
 
-		$this->runPage($page, $start, $end, $vars);
+		$this->runPage($page, $start, $vars);
 
 		$this->assertSame([$message], $GLOBALS['pfb_test_write_config_calls'], 'the page wrote config.xml');
 		$this->assertSame([], $toldBeforeTheWrite, 'Core hears nothing before config.xml is written');
@@ -166,7 +165,7 @@ final class CoreSettingsPolicyPageSavesTest extends TestCase
 		$this->assertNotSame($before, pfb_core_settings_revision(pfb_core_settings(static fn(): array => [])), 'the revision config.xml projects moved with the save');
 	}
 
-	/** @return array<string, array{0: string, 1: string, 2: string, 3: array<string, mixed>, 4: string, 5: bool|int}> */
+	/** @return array<string, array{0: string, 1: string, 2: array<string, mixed>, 3: string, 4: bool|int}> */
 	public static function failedWrites(): array
 	{
 		$cases = [];
@@ -179,13 +178,13 @@ final class CoreSettingsPolicyPageSavesTest extends TestCase
 
 	/** @param array<string, mixed> $vars */
 	#[DataProvider('failedWrites')]
-	public function testAFailedWriteTellsCoreNothing(string $page, string $start, string $end, array $vars, string $message, bool|int $result): void
+	public function testAFailedWriteTellsCoreNothing(string $page, string $start, array $vars, string $message, bool|int $result): void
 	{
 		$this->arrange($vars);
 		$this->core();
 		$GLOBALS['pfb_test_write_config_result'] = $result;
 
-		$this->runPage($page, $start, $end, $vars);
+		$this->runPage($page, $start, $vars);
 
 		$this->assertSame([$message], $GLOBALS['pfb_test_write_config_calls'], 'the page tried to write config.xml');
 		$this->assertSame([], $this->requests(), 'config.xml did not change: Core is not told');
@@ -193,12 +192,12 @@ final class CoreSettingsPolicyPageSavesTest extends TestCase
 
 	/** @param array<string, mixed> $vars */
 	#[DataProvider('writers')]
-	public function testACoreThatDoesNotAnswerLeavesTheFailureAndTheSaveStands(string $page, string $start, string $end, array $vars, string $message): void
+	public function testACoreThatDoesNotAnswerLeavesTheFailureAndTheSaveStands(string $page, string $start, array $vars, string $message): void
 	{
 		$this->arrange($vars);
 		// Given no Core listening
 
-		$this->runPage($page, $start, $end, $vars);
+		$this->runPage($page, $start, $vars);
 
 		$this->assertSame([$message], $GLOBALS['pfb_test_write_config_calls'], 'the save stands');
 		$this->assertFileExists("{$this->dir}/pending", 'the save still marks its changes pending');
