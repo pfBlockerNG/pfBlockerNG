@@ -2843,7 +2843,7 @@ $section->addInput(new Form_Select(
 		. '<div class="infoblock">'
 		. 'Adblock-format feeds use their own rules: <strong>||domain^</strong>-style rules, plain hostnames, hosts lines and '
 		. 'AdGuard DNS hostname masks block domains, and every other line is dropped. A feed is Adblock-format when it starts with '
-		. 'an Adblock header or holds an Adblock rule (a line starting with <strong>#</strong> never counts); a custom list only with the header.<ul>'
+		. 'an Adblock header or holds an anchored Adblock rule (<strong>||domain^</strong>, <strong>@@</strong>, <strong>/regex/</strong> or <strong>.domain^</strong>); a custom list only with the header.<ul>'
 		. '<li><strong>Strict</strong> - keep only <strong>domain</strong>, <strong>domain/</strong> or <strong>scheme://domain/</strong>, '
 		. 'optionally followed by a space and a <strong>#</strong> comment.</li>'
 		. '<li><strong>Allow Ports</strong> - as Strict, and also <strong>domain:port</strong>.</li>'
