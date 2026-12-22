@@ -738,31 +738,14 @@ final class AutoruleListOracleTest extends TestCase
 		$this->assertUserRulesIntact($existing, $result, 'bypass kept');
 	}
 
-	public function testV4AliasSuffixUpgradeAppliedToUserRuleAddress(): void
+	/** Issue #5462: the names of aliases in a user's rule stay as written, a pfB_ name without a family suffix included. */
+	public function testAUserRuleKeepsTheAliasesItNames(): void
 	{
-		// The ONE sanctioned content mutation: a user rule referencing a bare pfB_ alias on an
-		// inet rule has its source/destination address upgraded to the '_v4' form. A '_v6' alias
-		// on an inet6 rule is left untouched (the issue #360 guard — appending '_v4' would point
-		// at the nonexistent pfB_*_v6_v4). This is the only field-level change the helper may make
-		// to a user rule; assertUserRulesIntact would (correctly) reject it, so assert it directly.
-		$inetRule = ['descr' => 'User via pfB alias v4', 'type' => 'pass', 'interface' => 'lan',
-		             'ipprotocol' => 'inet', 'floating' => '', 'source' => ['address' => 'pfB_CustomList'],
-		             'destination' => ['any' => '']];
-		$inet6Rule = ['descr' => 'User via pfB alias v6', 'type' => 'pass', 'interface' => 'lan',
-		              'ipprotocol' => 'inet6', 'floating' => '', 'source' => ['address' => 'pfB_CustomList_v6'],
-		              'destination' => ['any' => '']];
-		$result = pfb_build_autorule_list([$inetRule, $inet6Rule], $this->genDenyOnly(), 'order_0', PfbToggle::Off, ['lan'], []);
+		$existing = [['descr' => 'User via pfB alias', 'type' => 'pass', 'interface' => 'lan', 'ipprotocol' => 'inet', 'floating' => '',
+			'source' => ['address' => 'pfB_CustomList'], 'destination' => ['address' => 'pfB_DNSBL_VIPs']]];
+		$result = pfb_build_autorule_list($existing, $this->genDenyOnly(), 'order_0', PfbToggle::Off, ['lan'], []);
 
-		$byDescr = [];
-		foreach ($result as $r) {
-			$byDescr[$r['descr'] ?? ''] = $r;
-		}
-		$this->assertSame('pfB_CustomList_v4', $byDescr['User via pfB alias v4']['source']['address'] ?? null,
-			"bare pfB_ alias on an inet rule must be upgraded to '_v4'.\nActual: "
-				. json_encode($byDescr['User via pfB alias v4'] ?? null, JSON_PRETTY_PRINT));
-		$this->assertSame('pfB_CustomList_v6', $byDescr['User via pfB alias v6']['source']['address'] ?? null,
-			"a '_v6' alias on an inet6 rule must be left untouched (#360 guard).\nActual: "
-				. json_encode($byDescr['User via pfB alias v6'] ?? null, JSON_PRETTY_PRINT));
+		$this->assertUserRulesIntact($existing, $result, 'pfB_ alias names');
 	}
 
 	// =======================================================================
