@@ -400,7 +400,7 @@ function pfb_dnsbl_reload_needed(bool $publish_failed, bool $data_changed, bool 
 // The footer of a Cloudflare error page shows the firewall's own address. Outside a tag's class or id, the text is list data.
 function pfb_ip_is_cloudflare_footer(string $line): bool {
 	return str_contains($line, 'cf-footer-item') &&
-		preg_match('/<[a-zA-Z][^<>]*\s(?:class|id)=["\']?[^<>"\']*cf-footer-item/', $line) === 1;
+		preg_match('/<[a-z][^<>]*\s(?:class|id)\s*=\s*(?:["\'][^<>"\']*|[^\s<>"\']*)cf-footer-item/i', $line) === 1;
 }
 
 // Whether a refused IPv6 entry would load with Suppression off. '::', a scoped address and text that is no address would not.
