@@ -2470,7 +2470,7 @@ leaves it owed, so the Update is asked for again on each quarter hour inside the
 pending feeds, the `apply` Update builds every selected Blacklist category whose provider's `.update` marker is there, as a
 scheduled Update inside the window does (issue #5500): a new download held back outside the window. It consumes the marker
 once every category of the provider was built; a category it cannot run or that fails keeps the marker, and a category
-without one is left alone. Any `apply` Update does so, a page save's too. A feed, category,
+without one is left alone. Any `apply` Update with the package on does so, a page save's too. A feed, category,
 continent or whitelist the apply tried and could not build keeps its last good version and is reported, and is tried again
 at its own next check or by the next Update that builds; a feed the apply could not start (a credential set without its
 value, a folder it cannot recover) stays in `pendingFeeds`. Neither asks for another apply. On pfSense the Outpost's pending
