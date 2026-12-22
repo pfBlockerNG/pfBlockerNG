@@ -179,6 +179,7 @@ type gateway struct {
 	udpPerAddr, muxPerAddr, tcpPerAddr, dohPerAddr, doqPerAddr int    // per-address shares of the budgets below; a test lifts one to look at the global cap alone
 	doqAccepted                                                func() // test seam: DoQ's accept loop calls it with a connection taken and not yet registered
 	doqListenerClosed                                          func() // test seam: DoQ's closer calls it once ln.Close() has returned, before it waits for the accept loop
+	doqLetThrough                                              func() // test seam: a DoQ stream calls it once screen has let its query through
 	deciderRead                                                func() // test seam: resolve calls it between reading the active decider and asking it
 
 	ddr                *ddr         // issue #3583: answers resolver.arpa. itself, after the ACL and before the decider; nil = off

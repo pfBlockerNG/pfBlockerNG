@@ -10,6 +10,7 @@ import (
 	"net/http/httptrace"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -437,6 +438,41 @@ func TestDoQClientRefusedAgainGetsTheAnswerToWhatItAskedWhileAllowed(t *testing.
 	}
 	if reply := unframe(t, data); !isAnswer(reply) {
 		t.Fatalf("the query accepted while the client was allowed got %x, want its answer", reply)
+	}
+	requireConnClosed(t, c.conn, rfcDoQNoError)
+}
+
+// The same for a query the ACL has let through and the gateway has only just taken: it is one of those the connection's
+// end waits for.
+func TestDoQClientRefusedAgainGetsTheAnswerToAQueryOnlyJustLetThrough(t *testing.T) {
+	entered, resume := make(chan struct{}, 1), make(chan struct{})
+	r, m, addr := newDoQRig(t, rigConfig{beforeServe: func(g *gateway) {
+		g.doqLinger = 3 * time.Second
+		g.doqLetThrough = func() { entered <- struct{}{}; <-resume }
+	}})
+	r.autoAnswer(echoAnswer)
+	letGo := sync.OnceFunc(func() { close(resume) })
+	t.Cleanup(letGo)
+	c := dialDoQ(t, addr, m, clientRefused)
+	query := refusedQuery(t)
+	requireRefused(t, query, c.query(query))
+
+	serveRowsUnannounced(t, r.g.acl, "access-control: "+clientRefused+"/32 allow\n")
+	allowed := c.stream()
+	sendDoQ(t, allowed, doqQuery(t, "allowed.example."))
+	select {
+	case <-entered:
+	case <-time.After(watchdog):
+		t.Fatal("STUCK/ENVIRONMENT: the query of the client allowed again was not let through")
+	}
+	serveRowsUnannounced(t, r.g.acl, "access-control: "+clientRefused+"/32 refuse\n")
+	requireRefused(t, query, c.query(query))
+	eventually(t, "the refused connection's wait for the query just let through", func() bool {
+		return waitingIn("(*idleGroup).Wait(", "(*gateway).serveQUICConn.")
+	})
+	letGo()
+	if data, err := readDoQ(t, allowed); err != io.EOF || !isAnswer(unframe(t, data)) {
+		t.Fatalf("the query let through before the refusal got %x (%v), want its answer", data, err)
 	}
 	requireConnClosed(t, c.conn, rfcDoQNoError)
 }

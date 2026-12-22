@@ -388,6 +388,9 @@ func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.Ad
 		doqHangUp(conn, s)
 		return
 	case toDecider:
+		if g.doqLetThrough != nil {
+			g.doqLetThrough()
+		}
 		resolving.Add(1)
 		defer resolving.Done()
 		// RFC 9250 4.2.1: "When forwarding a DNS message from DoQ over another transport, a DNS Message ID MUST be
