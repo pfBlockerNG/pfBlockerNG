@@ -452,18 +452,16 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 	$pfbcidr_v6  = $resolved ? 'Disabled' : $config['cidr_floor_v6'];
 	$suppression = pfb_cfg_toggle_read($config['suppression'] ?? '');
 	$parse_error = FALSE;
+	// pfSense's address and range functions refuse a zero-padded octet; it is decimal here, as in a single address.
+	$pfb_padding = '/\b0+(?=\d)/';
 
 	if ($vtype == '_v4') {
-		// iBlocklist/PeerGuardian ".p2p": "<Org Name>:<start-ip>-<end-ip>" (sample
-		// "JKS Media, LLC:4.53.2.12-4.53.2.15") -- strip the org name, leaving the
-		// range for the '-' expander below. Reached because iBlocklist URLs map to
-		// the 'iblock' extension, absent from the 'regex' parser list. Anchored on
-		// the WHOLE shape, split at the LAST colon (issue #1923: a bare "contains
-		// '-' and ':'" test mangles unrelated lines; an org name may contain ':').
-		// A row that starts with an address or a URL has no name: that is its first entry (issues #5442, #5454).
-		if (preg_match('/^(?!(?:\d{1,3}\.){3}\d|[a-z][a-z0-9+.\-]*:\/\/).*:((?:\d{1,3}\.){3}\d{1,3}-(?:\d{1,3}\.){3}\d{1,3})$/i', $line, $pfb_iblock)) {
-			$raw_line = $pfb_iblock[1];
-			if ($pftype == 'auto') {
+		// iBlocklist/PeerGuardian ".p2p": "<Org Name>:<start-ip>-<end-ip>" (sample "JKS Media, LLC:4.53.2.12-4.53.2.15").
+		// The name ends at the colon right before the range; it may hold colons and addresses (issue #1923). A row that
+		// starts with an address or a URL has no name.
+		if (preg_match('/^(?!(?:\d{1,3}\.){3}\d|[a-z][a-z0-9+.\-]*:\/\/).*?:(?=(?:\d{1,3}\.){3}\d{1,3}-(?:\d{1,3}\.){3}\d{1,3}(?![\w.]))/i', $line, $pfb_name)) {
+			$raw_line = substr($line, strlen($pfb_name[0]));
+			if ($pftype == 'auto' && strspn($raw_line, '0123456789.-') === strlen($raw_line)) {
 				$line = $raw_line;
 			}
 		}
@@ -479,7 +477,6 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		$line = trim($line);
 	}
 
-	$pfb_host_read = FALSE;	// TRUE when the row's first entry was a decoded or invalid URL host, cut off $raw_line
 	if ($vtype == '_v4') {
 		$pfb_whole = $result['line'];	// the trimmed raw line ($line may already be cut at a space)
 		if (str_contains($pfb_whole, '://') && preg_match('/^[a-z][a-z0-9+.\-]*:\/\//i', $pfb_whole, $pfb_scheme)) {
@@ -510,8 +507,8 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 						array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
 					}
 				}
-				$raw_line = substr($pfb_rest, strlen($pfb_authority));
-				$pfb_host_read = TRUE;
+				// The host was the first entry of the row, so no range of the rest loads.
+				$raw_line = preg_replace($config['range'], ' ', substr($pfb_rest, strlen($pfb_authority)));
 			}
 		} elseif (($pfb_mapped = pfb_ipv4_from_mapped($pfb_whole)) !== NULL) {
 			// A whole-line IPv4-mapped IPv6 address on a v4 list is its IPv4 address.
@@ -560,7 +557,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 
 	if ($vtype == '_v4' && $pftype == 'auto') {
 		if (strpos($line, '-') !== FALSE) {
-			$matches = explode('-', $line);
+			$matches = preg_replace($pfb_padding, '', explode('-', $line));
 			if (count($matches) == 2 && validate_ipv4($matches[0]) && validate_ipv4($matches[1])) {
 				$a_cidr = ip_range_to_subnet_array($matches[0], $matches[1]);
 				if (!empty($a_cidr)) {
@@ -598,17 +595,17 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 	}
 
 	if ($vtype == '_v4' && ($pftype == 'regex' || $parse_error)) {
-		// The first entry decides: a range loads only when it comes first, and never after an address or a URL host.
+		// The first entry decides (issue #5454): a range loads only when no address comes before it.
 		$pfb_range = FALSE;
 		if (strpos($raw_line, '-') !== FALSE && strpos($raw_line, '.') !== FALSE &&
 			preg_match($config['range'], $raw_line, $matches, PREG_OFFSET_CAPTURE)) {
-			$pfb_range = !$pfb_host_read && preg_match($config['ipv4'], $raw_line, $pfb_first, PREG_OFFSET_CAPTURE) &&
+			$pfb_range = preg_match($config['ipv4'], $raw_line, $pfb_first, PREG_OFFSET_CAPTURE) &&
 				$pfb_first[0][1] === $matches[0][1];
+			// The ends of a range are no single addresses, whether the range loads or not.
 			$raw_line  = preg_replace($config['range'], ' ', $raw_line);
 		}
 		if ($pfb_range) {
-			// ip_range_to_subnet_array() refuses a zero-padded octet; it is decimal here, as in a single address.
-			$a_cidr = ip_range_to_subnet_array(...preg_replace('/\b0+(?=\d)/', '', [$matches[1][0], $matches[2][0]]));
+			$a_cidr = ip_range_to_subnet_array(...preg_replace($pfb_padding, '', [$matches[1][0], $matches[2][0]]));
 			if (!empty($a_cidr)) {
 				foreach ($a_cidr as $cidr) {
 					$sanitized = pfb_sanitize_ipaddr($cidr, $custom, $pfbcidr, $suppression);
