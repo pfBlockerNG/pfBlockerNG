@@ -183,3 +183,58 @@ func TestACLLeaseFileThatAppearedEarlierHoldsNoLaterChangeBack(t *testing.T) {
 	a.Refresh()
 	checkLookup(t, a, "10.1.1.1", ACLDrop)
 }
+
+// An include the start could not open for lack of permission was never read, so it is new once it can be: the deny beside
+// it waits while the file is still being written before its first row.
+func TestACLIncludeUnreadableAtTheStartIsWaitedForWhileItIsWritten(t *testing.T) {
+	if os.Getuid() == 0 {
+		if os.Getenv("PFB_ACL_MODE_USER") == "" {
+			runAsModeUser(t, "TestACLIncludeUnreadableAtTheStartIsWaitedForWhileItIsWritten")
+			return
+		}
+		becomeModeUser(t)
+	}
+	dir := confTree(t, map[string]string{
+		"unbound.conf": aclText("10.0.0.0/8 deny") + "include: {dir}/late.conf\n",
+		"late.conf":    "#\n",
+	})
+	late := filepath.Join(dir, "late.conf")
+	if err := os.Chmod(late, 0); err != nil {
+		t.Fatal(err)
+	}
+	a := NewACL(filepath.Join(dir, "unbound.conf"), t.Logf)
+	checkLookup(t, a, "10.2.1.1", ACLForward)
+	if err := os.Chmod(late, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"# late\n", "# late, longer\n", aclText("10.1.0.0/16 allow")} {
+		rewriteFile(t, late, body)
+		a.Refresh()
+		checkLookup(t, a, "10.1.1.1", ACLForward)
+		checkLookup(t, a, "10.2.1.1", ACLForward)
+	}
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	checkLookup(t, a, "10.2.1.1", ACLDrop)
+}
+
+// A lease file that held a row only in a load that failed is a lease file again: it holds no change back.
+func TestACLRowOnlyInAFailedLoadDoesNotMakeItsFileCount(t *testing.T) {
+	a, dir, _, lease := aclAndLease(t, aclText("10.0.0.0/8 allow"))
+	conf := filepath.Join(dir, "unbound.conf")
+	whole, err := os.ReadFile(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewriteFile(t, filepath.Join(dir, "leases.conf"), aclText("10.1.0.0/16 deny"))
+	rewriteFile(t, conf, string(whole)+"include: "+filepath.Join(dir, "absent.conf")+"\n")
+	a.Refresh()
+
+	rewriteFile(t, conf, string(whole))
+	rewriteFile(t, filepath.Join(dir, "acl.conf"), aclText("10.0.0.0/8 deny"))
+	for range 2 {
+		lease()
+		a.Refresh()
+	}
+	checkLookup(t, a, "10.2.1.1", ACLDrop)
+}
