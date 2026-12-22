@@ -5642,28 +5642,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	}
 
 
-	// issue #5394: '_v4' completes an old IPv4 aliasname in a NAT rule only if that finds the alias; this pass has written the aliases.
-	$pfb_found	= FALSE;
+	// The steps below read and write config.xml: take in what was saved during this pass first.
 	config_read_file(FALSE, TRUE);
-	$pfb_alias_names = array_column(config_get_path('aliases/alias', []), 'name');
-
-	foreach (config_get_path('nat/rule', []) as $key => $ex_nat) {
-		if (($ex_nat['ipprotocol'] ?? '') === 'inet6') {
-			continue;	// a rule for IPv6 only cannot mean an IPv4 alias
-		}
-		foreach (array('source', 'destination') as $rtype) {
-			$address = $ex_nat[$rtype]['address'] ?? '';
-			if (str_starts_with($address, 'pfB_') && !in_array(substr($address, -3), ['_v4', '_v6'], TRUE)
-			    && !in_array($address, $pfb_alias_names, TRUE) && in_array("{$address}_v4", $pfb_alias_names, TRUE)) {
-				config_set_path("nat/rule/{$key}/{$rtype}/address", "{$address}_v4");
-				$pfb_found = TRUE;
-			}
-		}
-	}
-
-	if ($pfb_found) {
-		write_config("pfBlockerNG: update NAT rule(s) aliasnames to include '_v4' suffix");
-	}
 
 	// Before the reload (pfSense HA sync) and the XMLRPC sync below can see this pass's own writes.
 	if ($pfb_sync_absorb) {
