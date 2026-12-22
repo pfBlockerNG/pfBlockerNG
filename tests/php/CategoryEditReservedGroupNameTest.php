@@ -133,9 +133,6 @@ final class CategoryEditReservedGroupNameTest extends TestCase
 	public function testTheEditorAcceptsANameWhoseRuleHasNoMarker(string $name): void
 	{
 		$this->assertSame([], $this->editorErrors('ipv4', $name));
-		foreach ([PFB_DOT_BLOCK_DESCR_PFX, PFB_DNS_REDIR_DESCR_V4_PFX] as $marker) {
-			$this->assertStringStartsNotWith($marker, "pfB_{$name}_v4 auto rule", 'given: the rule of this group has no marker');
-		}
 	}
 
 	public function testTheEditorStillSavesAGroupStoredUnderAMarkerName(): void

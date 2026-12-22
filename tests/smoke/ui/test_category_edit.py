@@ -776,11 +776,9 @@ def test_ipv4_group_reserved_name_is_rejected_leaves_config_unchanged(
 ) -> None:
     """An IPv4 group cannot take a reserved name (issues #4593, #5414).
 
-    pfB_DNSBLIP_v4 is the alias pfBlockerNG builds from the DNSBL feeds' IP addresses, so a
-    group of that name would share its alias and alias file. The rule of a group named
-    DoT_Block or DNS_Redirect_lan would carry the marker of the DoT/DoQ Block or DNS Redirect
-    rules. Transition: a valid save establishes a known name at the rowid, then renaming it
-    to the reserved name is refused and the stored name stays as it was.
+    Why each name is reserved: pfb_ip_group_name_reserved_error(). Transition: a valid save
+    establishes a known name at the rowid, then renaming it to the reserved name is refused
+    and the stored name stays as it was.
     """
     vm = smoke_vm
     rowid = _free_rowid(vm, CFG_IPV4)

@@ -4605,7 +4605,8 @@ function pfb_ip_group_name_reserved_error(string $name): string
 	if ($name === 'DNSBLIP' || in_array("pfB_{$name}", $pfb['continents'], TRUE)) {
 		return "Name '{$name}' is reserved by pfBlockerNG (DNSBL-IP or a GeoIP continent alias) and cannot be used for an IP group.";
 	}
-	if (str_starts_with("pfB_{$name}_", PFB_DOT_BLOCK_DESCR_PFX) || str_starts_with("pfB_{$name}_", PFB_DNS_REDIR_DESCR_V4_PFX)) {
+	$rule_descr = "pfB_{$name}_";	// 'v4' or 'v6' follows
+	if (str_starts_with($rule_descr, PFB_DOT_BLOCK_DESCR_PFX) || str_starts_with($rule_descr, PFB_DNS_REDIR_DESCR_V4_PFX)) {
 		return "Name '{$name}' is reserved by pfBlockerNG (DoT/DoQ Block and DNS Redirect rules) and cannot be used for an IP group.";
 	}
 	return '';
