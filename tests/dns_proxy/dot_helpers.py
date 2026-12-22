@@ -135,11 +135,13 @@ async def dot_exchange(
         "the TLS connection",
     )
     try:
+        # Read before the query: the gateway may close the connection with its reply, and asyncio then forgets both.
+        client, version = writer.get_extra_info("sockname")[:2], writer.get_extra_info("ssl_object").version()
         writer.write(struct.pack("!H", len(wire)) + wire)
         await writer.drain()
         size = struct.unpack("!H", await watchdog(reader.readexactly(2), "the TLS reply length"))[0]
         reply = await watchdog(reader.readexactly(size), "the TLS reply")
-        return reply, writer.get_extra_info("sockname")[:2], writer.get_extra_info("ssl_object").version()
+        return reply, client, version
     finally:
         writer.close()
 
