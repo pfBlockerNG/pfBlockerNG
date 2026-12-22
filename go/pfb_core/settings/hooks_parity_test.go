@@ -19,7 +19,7 @@ func TestTheHooksProjectionIsReadOnlyWithOneListOfRowsKeyedById(t *testing.T) {
 	for _, f := range p.Fields[0].Items {
 		names = append(names, f.Name)
 	}
-	if want := []string{"id", "when", "script", "description", "timeout", "enabled"}; !slices.Equal(names, want) {
+	if want := []string{"id", "when", "script", "description", "timeout", "enabled", "credentialSets"}; !slices.Equal(names, want) {
 		t.Errorf("a row's fields = %v, want %v", names, want)
 	}
 }

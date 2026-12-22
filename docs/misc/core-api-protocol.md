@@ -609,6 +609,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `duplicate_header` | | `repeats a header of another group: it names one file of the type` |
 | `duplicate_key` | | `repeats an earlier item's` |
 | `empty_user_group` | | `names a User Group without members` |
+| `hook_credential_sets` | | `only a Starlark (.star) hook has credential sets` |
 | `hook_script_name` | | `must be named for the row's fire point: hook_<when>_` |
 | `identifier_taken` | `user` (string) | `belongs to the User "{user}" already` |
 | `identifiers_required` | | `needs at least one IP address, network or MAC address` |

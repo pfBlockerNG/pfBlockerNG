@@ -4969,8 +4969,10 @@ function pfb_core_ingest_faults(array $wanted, array $current, string $id = 'ing
  * in that list. A row is listed when today's runner could run it: `when` is `pre` or `post` and `script` a bare file name
  * hook_<when>_*.sh, .py or .star (pfb_hook_script_valid(); whether the file exists is for whoever runs it) without a control character.
  * `enabled` is the runner's exact `on`, `timeout` pfb_hook_timeout() (the default for a non-scalar), `description` the sanitized text.
+ * `credentialSets` are a Starlark hook's sets (issue #5490, pfb_hook_credential_sets()); another hook has none.
  *
- * @return array{rows: list<array{id: string, when: string, script: string, description: string, timeout: int, enabled: bool}>}
+ * @return array{rows: list<array{id: string, when: string, script: string, description: string, timeout: int, enabled: bool,
+ *   credentialSets: list<array{id: string}>}>}
  */
 function pfb_core_hooks_settings(): array {
 	$rows = [];
@@ -4987,6 +4989,8 @@ function pfb_core_hooks_settings(): array {
 			'description' => is_scalar($hook['description'] ?? NULL) ? pfb_sanitize_text((string) $hook['description']) : '',
 			'timeout'     => is_scalar($hook['timeout'] ?? '') ? pfb_hook_timeout($hook) : PFB_HOOK_TIMEOUT_DEFAULT,
 			'enabled'     => ($hook['enabled'] ?? '') === 'on',
+			'credentialSets' => str_ends_with($script, '.star')
+				? array_map(static fn(string $id): array => ['id' => $id], pfb_hook_credential_sets($hook['credential_sets'] ?? NULL)) : [],
 		];
 	}
 	return ['rows' => $rows];
@@ -11432,6 +11436,20 @@ function pfb_hook_rows($pfbconfig) {
 		$list = array($list);
 	}
 	return is_array($list) ? $list : array();
+}
+
+/**
+ * The credential sets a stored hook row chooses (issue #5490): `credential_sets`, ids separated by commas, each a valid set name once,
+ * in the stored order; none for anything but such a text.
+ *
+ * @return list<string>
+ */
+function pfb_hook_credential_sets(mixed $stored): array {
+	if (!is_string($stored)) {
+		return [];
+	}
+	$ids = array_filter(array_map('trim', explode(',', $stored)), static fn(string $id): bool => preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) === 1);
+	return array_values(array_unique($ids));
 }
 
 /*

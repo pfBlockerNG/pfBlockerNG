@@ -33,6 +33,7 @@ var (
 	invalidSuppressionCIDR = reason.New("invalid_suppression_cidr", "must be a lower-case %s CIDR with a prefix length from %d to %d", "family", "min", "max")
 	invalidProxyURL        = reason.New("invalid_proxy_url", "must use http, https, socks5 or socks5h with a port from 1 to 65535 and no credentials, path or query")
 	hookScriptName         = reason.New("hook_script_name", "must be named for the row's fire point: hook_<when>_")
+	hookCredentialSets     = reason.New("hook_credential_sets", "only a Starlark (.star) hook has credential sets")
 	notAQuarterHour        = reason.New("not_a_quarter_hour", "must be 0, 15, 30 or 45")
 	continentsIncomplete   = reason.New("continents_incomplete", "must hold each of the %d continents once", "count")
 	reservedGroupName      = reason.New("reserved_group_name", "%[1]q is reserved: pfBlockerNG builds the alias pfB_%[1]s_v4/_v6 itself", "name")
