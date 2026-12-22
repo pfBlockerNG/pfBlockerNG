@@ -471,6 +471,39 @@ final class PfbWidgetOracleTest extends TestCase
 	// (c) pfBlockerNG_get_failed().
 	// -----------------------------------------------------------------------
 
+	/**
+	 * The failed-downloads list still shows an open failure while the ledger file is locked.
+	 */
+	public function testFailedDownloadsStillListsAnOpenFailureWhileTheLedgerFileIsLocked(): void
+	{
+		pfb_sync_status_open('ip', 'pfB_Example_v4', 'download', 'the download failed', $this->dir, static fn (): int => 1000);
+		$handle = fopen($this->dir . '/pfb_sync_status.json', 'c+');
+		$this->assertNotFalse($handle, 'expected to open the ledger file');
+		$this->assertTrue(flock($handle, LOCK_EX), 'expected an exclusive lock on the ledger file');
+		$html = '';
+		try {
+			// Same render as renderFailed(), with log paths set so the page output is kept.
+			$pfb = $this->basePfb();
+			$pfb['maxfails'] = 3;
+			$pfb['log'] = $this->dir . '/pfblockerng.log';
+			$pfb['errlog'] = $this->dir . '/error.log';
+			$GLOBALS['pfb'] = $pfb;
+			$GLOBALS['config'] = ['installedpackages' => []];
+			ob_start();
+			pfBlockerNG_get_failed();
+			$html = (string) ob_get_clean();
+		} finally {
+			flock($handle, LOCK_UN);
+			fclose($handle);
+		}
+
+		$this->assertStringContainsString(
+			'the download failed',
+			$html,
+			'expected the open failure in the failed-downloads list, actual ' . $html
+		);
+	}
+
 	public function testGetFailedEmptyLedgerShowsMaxmindFallback(): void
 	{
 		$pfb = $this->basePfb();

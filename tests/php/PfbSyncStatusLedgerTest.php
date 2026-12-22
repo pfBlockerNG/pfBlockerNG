@@ -19,40 +19,29 @@ use PHPUnit\Framework\TestCase;
  *   pfb_sync_status_close(string $facility, string $item, string $stage, string $ledger_dir,
  *                          float $timeout_s = 5.0): void
  *   pfb_sync_status_list_open(string $ledger_dir, ?string $facility = null): array
- *   pfb_sync_status_read_all(string $ledger_dir, float $timeout_s = 5.0, ?bool &$unavailable = NULL, ?bool &$corrupt = NULL): array
+ *   pfb_sync_status_read_all(string $ledger_dir, ?bool &$corrupt = NULL): array
  *   pfb_sync_status_locked(string $ledger_dir, callable $fn, float $timeout_s = 5.0): void
  *
- * Coverage mandate (CLAUDE.md "Test coverage") — every branch:
+ * Coverage mandate — every branch:
  *   open:  new key creates an entry; an already-open key refreshes message/
  *          last_seen and preserves first_seen (no duplicate); clock is injectable;
  *          an invalid-UTF8 message must not wipe the rest of the ledger.
+ *          A lock held on the ledger file does not drop the new entry or the old one.
  *   close: existing key removed; absent key is a safe no-op (no write, no throw).
+ *          A lock held on the ledger file does not keep the cleared entry.
  *   list_open: filters by facility; NULL facility returns every facility.
+ *          A lock held on the ledger file still returns the open entries.
  *   read:  absent file, corrupt (non-JSON) file, and corrupt (non-object JSON)
- *          file all read as an empty ledger — never throw.
- *   write: an unwritable ledger dir fails silently (no uncaught exception) —
- *          this suite's chosen contract; see testUnwritableLedgerDirFailsSafely().
+ *          file all read as an empty ledger — never throw. $corrupt is TRUE only
+ *          when the file is present but damaged. The read takes no lock.
+ *   write: stages in its own temporary file in the ledger folder and renames it
+ *          into place (mode 0600). A lock on the shared staging name does not
+ *          stop the write. A missing or read-only folder fails silently, leaves
+ *          the ledger untouched, and leaves nothing in the temp directory.
  *   locked: the read-modify-write span is held under a real cross-process
- *          exclusive lock (proven against an actual second process, not a
- *          single-process simulation) — closes the TOCTOU window between a
- *          read and its paired write that would otherwise let two concurrent
- *          writers silently discard one another's update. issue #1780: the
- *          acquire is now BOUNDED -- a real, still-held lock past the budget
- *          logs an observable timeout and still runs $fn() (fail-open), and
- *          that signal discriminates (never fires on an uncontended success).
- *
- * issue #1780 F1/F2/F9 (review round) — unlike pfb_sync_status_locked() above
- * (whose EX acquire on pfb_sync_status.json.lock keeps its EXISTING fail-open
- * contract: still runs $fn() after a timeout), read_all()'s OWN SH acquire on
- * the DATA file (pfb_sync_status.json) itself is a SEPARATE lock. A bounded
- * expiry there returns [] — a value that already means "empty ledger" to every
- * caller — so open()/close() (both read-modify-write through read_all() inside
- * the _locked() span) must fail closed on it: ABORT, never write back an
- * (apparently empty, actually just-unreadable) ledger over intact data. The
- * signal is the read_all() out-param $unavailable — never conflated with []'s
- * existing "empty" meaning. $timeout_s is injectable end-to-end (open/close
- * gained an optional trailing param alongside read_all itself) so the expiry
- * branch is driven deterministically with a REAL second process (pcntl_fork).
+ *          exclusive lock on pfb_sync_status.json.lock (not on the ledger file).
+ *          issue #1780: a still-held sidecar lock past the budget logs a timeout
+ *          and still runs $fn().
  */
 #[CoversFunction('pfb_sync_status_open')]
 #[CoversFunction('pfb_sync_status_close')]
@@ -65,18 +54,127 @@ final class PfbSyncStatusLedgerTest extends TestCase
 {
 	private string $dir;
 
+	private int $savedUmask;
+
 	protected function setUp(): void
 	{
-		$this->dir = sys_get_temp_dir() . '/pfb_sync_status_test_' . getmypid() . '_' . uniqid();
-		mkdir($this->dir, 0777, TRUE);
+		$this->savedUmask = umask(022);
+		try {
+			$this->dir = sys_get_temp_dir() . '/pfb_sync_status_test_' . getmypid() . '_' . uniqid();
+			if (!mkdir($this->dir, 0777, TRUE) && !is_dir($this->dir)) {
+				throw new RuntimeException('expected to create ' . $this->dir);
+			}
+		} catch (Throwable $error) {
+			umask($this->savedUmask);
+			throw $error;
+		}
 	}
 
 	protected function tearDown(): void
 	{
-		// Restore a writable mode in case testUnwritableLedgerDirFailsSafely ran
+		// Restore a writable mode in case a read-only folder case ran
 		// (chmod 0555), so the recursive cleanup below can actually delete it.
 		@chmod($this->dir, 0777);
-		rmdir_recursive($this->dir);
+		if (is_dir($this->dir)) {
+			rmdir_recursive($this->dir);
+		}
+		umask($this->savedUmask);
+	}
+
+	/** @return resource */
+	private function holdExclusive(string $path)
+	{
+		$handle = fopen($path, 'c+');
+		if ($handle === FALSE || !flock($handle, LOCK_EX)) {
+			if (is_resource($handle)) {
+				fclose($handle);
+			}
+			$this->fail('expected an exclusive lock on ' . $path);
+		}
+		return $handle;
+	}
+
+	/** @param resource $handle */
+	private function releaseExclusive($handle): void
+	{
+		if (is_resource($handle)) {
+			flock($handle, LOCK_UN);
+			fclose($handle);
+		}
+	}
+
+	/** @return array<string,mixed> */
+	private function decodedLedger(): array
+	{
+		$path = $this->dir . '/pfb_sync_status.json';
+		$raw = file_get_contents($path);
+		$data = is_string($raw) ? json_decode($raw, TRUE) : NULL;
+		$this->assertIsArray($data, 'expected the ledger to parse, actual ' . var_export($raw, TRUE));
+		return $data;
+	}
+
+	/** @return list<string> */
+	private function entryNames(string $dir): array
+	{
+		$names = [];
+		foreach (scandir($dir) ?: [] as $name) {
+			if ($name !== '.' && $name !== '..') {
+				$names[] = $name;
+			}
+		}
+		sort($names);
+		return $names;
+	}
+
+	/**
+	 * @param list<string> $args arguments after the code string
+	 * @param array<string,string>|null $env the child's environment; NULL inherits this one
+	 * @return array{timed_out:bool,exit:int,stdout:string,stderr:string}
+	 */
+	private function runPhpChild(string $code, array $args, int $deadlineNs, ?array $env = NULL): array
+	{
+		return $this->runCommand([PHP_BINARY, '-r', $code, ...$args], $deadlineNs, $env);
+	}
+
+	/**
+	 * @param list<string> $command
+	 * @param array<string,string>|null $env the child's environment; NULL inherits this one
+	 * @return array{timed_out:bool,exit:int,stdout:string,stderr:string}
+	 */
+	private function runCommand(array $command, int $deadlineNs, ?array $env = NULL): array
+	{
+		$process = proc_open(
+			$command,
+			[0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+			$pipes,
+			NULL,
+			$env
+		);
+		$this->assertIsResource($process, 'expected a child process');
+		$deadline = hrtime(TRUE) + $deadlineNs;
+		do {
+			$status = proc_get_status($process);
+			if (!$status['running']) {
+				break;
+			}
+			usleep(10000);
+		} while (hrtime(TRUE) < $deadline);
+		$status = proc_get_status($process);
+		$timedOut = $status['running'];
+		if ($timedOut) {
+			proc_terminate($process, 9);
+		}
+		$stdout = stream_get_contents($pipes[1]);
+		$stderr = stream_get_contents($pipes[2]);
+		fclose($pipes[1]);
+		fclose($pipes[2]);
+		$closeExitCode = proc_close($process);
+		return [
+			'timed_out' => $timedOut,
+			'exit'      => $status['exitcode'] !== -1 ? $status['exitcode'] : $closeExitCode,
+			'stdout'    => is_string($stdout) ? $stdout : '',
+			'stderr'    => is_string($stderr) ? $stderr : '',
+		];
 	}
 
 	private static function clockAt(int $ts): callable
@@ -122,81 +220,6 @@ final class PfbSyncStatusLedgerTest extends TestCase
 			$this->markTestSkipped('stream_socket_pair() failed -- cannot signal across the fork.');
 		}
 		return $pair;
-	}
-
-	/** @return array{0:int,1:mixed} */
-	private function forkRealDataFileHolder(string $lockPath): array
-	{
-		if (!function_exists('pcntl_fork') || !function_exists('posix_kill')) {
-			$this->markTestSkipped('pcntl_fork() and posix_kill() required for fork cleanup.');
-		}
-		[$parent, $child] = $this->signalPair();
-		stream_set_timeout($parent, 5);
-		stream_set_timeout($child, 5);
-		$pid = pcntl_fork();
-		if ($pid === -1) {
-			$this->markTestSkipped('pcntl_fork() failed.');
-		}
-		if ($pid === 0) {
-			fclose($parent);
-			$fp = @fopen($lockPath, 'c');
-			if ($fp === FALSE || !@flock($fp, LOCK_EX)) {
-				@fwrite($child, "HOLDER_ERROR\n");
-				exit(1);
-			}
-			fwrite($child, "LOCKED\n");
-			$this->expectChildEvent($child, 'RELEASE', 'data-file holder release');
-			@flock($fp, LOCK_UN);
-			fclose($fp);
-			fwrite($child, "UNLOCKED\n");
-			fclose($child);
-			exit(0);
-		}
-		fclose($child);
-		return [$pid, $parent];
-	}
-
-	private function releaseDataFileHolder(?int &$pid, mixed &$parent): void
-	{
-		$cleanupError = NULL;
-		$released = FALSE;
-		if (is_resource($parent)) {
-			@fwrite($parent, "RELEASE\n");
-			try {
-				$event = trim($this->readEvent($parent, 'data-file holder unlock'));
-				if ($event !== 'UNLOCKED') {
-					throw new RuntimeException("data-file holder cleanup expected UNLOCKED, got {$event}");
-				}
-				$released = TRUE;
-			} catch (Throwable $error) {
-				$cleanupError = $error;
-			}
-			@fclose($parent);
-			$parent = NULL;
-		}
-		if (is_int($pid) && $pid > 0) {
-			if ($released) {
-				$waited = pcntl_waitpid($pid, $status);
-			} else {
-				$waited = pcntl_waitpid($pid, $status, WNOHANG);
-				if ($waited === 0 && function_exists('posix_kill')) {
-					@posix_kill($pid, SIGKILL);
-					$waited = pcntl_waitpid($pid, $status);
-				} elseif ($waited === 0 && $cleanupError === NULL) {
-					$cleanupError = new RuntimeException('data-file holder cannot be reaped: posix_kill unavailable');
-				}
-			}
-			if ($waited < 0 && $cleanupError === NULL) {
-				$cleanupError = new RuntimeException('data-file holder waitpid failed');
-			} elseif ($waited > 0 && (!pcntl_wifexited($status) || pcntl_wexitstatus($status) !== 0)
-				&& $cleanupError === NULL) {
-				$cleanupError = new RuntimeException('data-file holder exited unsuccessfully');
-			}
-			$pid = NULL;
-		}
-		if ($cleanupError !== NULL) {
-			throw $cleanupError;
-		}
 	}
 
 	// -----------------------------------------------------------------------
@@ -873,20 +896,22 @@ final class PfbSyncStatusLedgerTest extends TestCase
 		$this->assertSame('pfB_Foo_v4', $open[0]['item']);
 	}
 
-	// -----------------------------------------------------------------------
-	// issue #1780 F1/F2/F9 — read_all()'s $unavailable discrimination, and the
-	// two read-modify-write callers (open/close) failing closed on it.
-	// -----------------------------------------------------------------------
-
+	// A lock on the ledger file still returns its entries. The due ledger and the
+	// sidecar lock (pfb_sync_status.json.lock) keep their own timeouts. issue #5363.
 	public function testExtraOnlyLockTimeoutDoesNotRequireMain(): void
 	{
+		$syncRaw = '{"ip":{"pfB_Example_v4":{"download":{"message":"HTTP 404","first_seen":1000,"last_seen":1000}}}}';
 		$holders = [];
-		foreach (['pfb_due_ledger.json' => '{}', 'pfb_sync_status.json' => '{}', 'pfb_sync_status.json.lock' => ''] as $name => $contents) {
+		foreach ([
+			'pfb_due_ledger.json'      => '{}',
+			'pfb_sync_status.json'     => $syncRaw,
+			'pfb_sync_status.json.lock' => '',
+		] as $name => $contents) {
 			$path = $this->dir . '/' . $name;
 			file_put_contents($path, $contents);
 			$holder = fopen($path, 'c');
-			$this->assertNotFalse($holder, "test fixture must open {$name}");
-			$this->assertTrue(flock($holder, LOCK_EX), "test fixture must lock {$name}");
+			$this->assertNotFalse($holder, 'expected to open ' . $name);
+			$this->assertTrue(flock($holder, LOCK_EX), 'expected an exclusive lock on ' . $name);
 			$holders[] = $holder;
 		}
 
@@ -898,8 +923,8 @@ if (function_exists('pfb_logger') || !function_exists('logger')) {
 }
 $dueUnavailable = FALSE;
 $due = pfb_due_ledger_read_entry('dcc', $argv[2], 0.05, $dueUnavailable);
-$syncUnavailable = FALSE;
-$sync = pfb_sync_status_read_all($argv[2], 0.05, $syncUnavailable);
+$corrupt = FALSE;
+$sync = pfb_sync_status_read_all($argv[2], $corrupt);
 $callbackRan = FALSE;
 pfb_sync_status_locked($argv[2], static function () use (&$callbackRan): void {
 	$callbackRan = TRUE;
@@ -908,190 +933,329 @@ echo json_encode([
 	'due' => $due,
 	'due_unavailable' => $dueUnavailable,
 	'sync' => $sync,
-	'sync_unavailable' => $syncUnavailable,
+	'corrupt' => $corrupt,
 	'callback_ran' => $callbackRan,
 ], JSON_THROW_ON_ERROR), "\n";
 PHP;
-		$descriptors = [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-		$process = proc_open([PHP_BINARY, '-r', $childCode, $extraPath, $this->dir], $descriptors, $pipes);
-		$this->assertIsResource($process, 'test fixture must launch an extra-only child process');
-		$deadline = hrtime(TRUE) + 5_000_000_000;
-		do {
-			$status = proc_get_status($process);
-			if (!$status['running']) {
-				break;
-			}
-			usleep(10000);
-		} while (hrtime(TRUE) < $deadline);
-		$timedOut = $status['running'];
-		if ($timedOut) {
-			proc_terminate($process, 9);
-		}
-		$output = stream_get_contents($pipes[1]);
-		$errors = stream_get_contents($pipes[2]);
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		$closeExitCode = proc_close($process);
+		$child = $this->runPhpChild($childCode, [$extraPath, $this->dir], 5_000_000_000);
 		foreach ($holders as $holder) {
 			flock($holder, LOCK_UN);
 			fclose($holder);
 		}
 
-		$this->assertFalse($timedOut, 'extra-only child exceeded the 5-second hard deadline');
-		$exitCode = $status['exitcode'] !== -1 ? $status['exitcode'] : $closeExitCode;
-		$this->assertSame(0, $exitCode, "extra-only child failed: {$errors}");
+		$this->assertFalse($child['timed_out'], 'expected the child to finish, actual blocked');
+		$this->assertSame(0, $child['exit'], 'expected exit 0, actual ' . $child['exit'] . ' stderr=' . $child['stderr']);
+		$output = $child['stdout'];
 		$result = json_decode($output, TRUE);
-		$this->assertIsArray($result, "extra-only child output was invalid JSON: {$output}");
-		$this->assertArrayHasKey('due', $result, 'extra-only child must report the due-read result');
-		$this->assertNull($result['due'], 'a timed-out extra-only due read must return no entry');
-		$this->assertTrue($result['due_unavailable'] ?? FALSE, 'a timed-out extra-only due read must report unavailable');
-		$this->assertSame([], $result['sync'] ?? NULL, 'a timed-out extra-only sync read must return an empty ledger');
-		$this->assertTrue($result['sync_unavailable'] ?? FALSE, 'a timed-out extra-only sync read must report unavailable');
-		$this->assertTrue($result['callback_ran'] ?? FALSE, 'a timed-out extra-only sync lock must run its callback');
+		$this->assertIsArray($result, 'expected JSON from the child, actual ' . $output);
+		$expectedSync = json_decode($syncRaw, TRUE);
+		$this->assertArrayHasKey('due', $result, 'expected a due result, actual ' . json_encode($result));
+		$this->assertNull($result['due'], 'expected no due entry, actual ' . json_encode($result['due']));
+		$this->assertTrue(
+			$result['due_unavailable'] ?? FALSE,
+			'expected the due read to report unavailable TRUE, actual ' . var_export($result['due_unavailable'] ?? NULL, TRUE)
+		);
+		$this->assertTrue(
+			$result['callback_ran'] ?? FALSE,
+			'expected the sidecar callback to run, actual ' . var_export($result['callback_ran'] ?? NULL, TRUE)
+		);
+		$this->assertFalse(
+			$result['corrupt'] ?? TRUE,
+			'expected corrupt FALSE, actual ' . var_export($result['corrupt'] ?? NULL, TRUE)
+		);
+		$this->assertSame(
+			$expectedSync,
+			$result['sync'] ?? NULL,
+			'expected the sync ledger while its file is locked, actual ' . json_encode($result['sync'] ?? NULL)
+		);
 	}
 
 	/**
-	 * read_all()'s $unavailable discriminates: TRUE only on a genuine
-	 * lock-acquire expiry against the DATA file (pfb_sync_status.json) itself --
-	 * a SEPARATE lock from pfb_sync_status_locked()'s .json.lock EX acquire.
-	 * FALSE on every other path (absent file, corrupt JSON, success). An
-	 * always-TRUE or always-FALSE flag must fail this test.
+	 * An exclusive lock on the ledger file does not hide the open entries.
 	 */
-	public function testReadAllUnavailableDiscriminatesLockTimeoutFromEveryOtherPath(): void
+	public function testListOpenReturnsEntriesWhileTheLedgerFileIsLocked(): void
 	{
 		pfb_sync_status_open('ip', 'pfB_Example_v4', 'download', 'HTTP 404', $this->dir, self::clockAt(1000));
-
-		$dataPath   = $this->dir . '/pfb_sync_status.json';
-		[$pid, $holderParent] = $this->forkRealDataFileHolder($dataPath);
-		$primaryError = NULL;
-		$cleanupError = NULL;
+		$handle = $this->holdExclusive($this->dir . '/pfb_sync_status.json');
 		try {
-			$this->assertSame("LOCKED\n", $this->readEvent($holderParent, 'read_all data-file holder acquisition'));
-			$unavailable = FALSE;
-			$data = pfb_sync_status_read_all($this->dir, 0.15, $unavailable);
-			$this->assertSame([], $data, 'an expired read must still return [] (same as empty), never a stale/partial ledger');
-			$this->assertTrue($unavailable, 'a genuine lock-acquire expiry must set $unavailable = TRUE');
-		} catch (Throwable $error) {
-			$primaryError = $error;
-		}
-		try {
-			$this->releaseDataFileHolder($pid, $holderParent);
-		} catch (Throwable $error) {
-			$cleanupError = $error;
-		}
-		if ($primaryError !== NULL) {
-			throw $primaryError;
-		}
-		if ($cleanupError !== NULL) {
-			throw $cleanupError;
+			$open = pfb_sync_status_list_open($this->dir);
+		} finally {
+			$this->releaseExclusive($handle);
 		}
 
-		// FALSE: absent ledger file.
-		$absentDir = $this->dir . '/absent_subdir';
-		mkdir($absentDir, 0777, TRUE);
-		$absentUnavailable = TRUE;	// deliberately wrong initial value
-		$absentData = pfb_sync_status_read_all($absentDir, 5.0, $absentUnavailable);
-		$this->assertSame([], $absentData);
-		$this->assertFalse($absentUnavailable, 'an absent ledger file must never report $unavailable = TRUE');
-
-		// FALSE: corrupt JSON.
-		$corruptDir = $this->dir . '/corrupt_subdir';
-		mkdir($corruptDir, 0777, TRUE);
-		file_put_contents($corruptDir . '/pfb_sync_status.json', 'not valid json {{{{');
-		$corruptUnavailable = TRUE;
-		$corruptData = pfb_sync_status_read_all($corruptDir, 5.0, $corruptUnavailable);
-		$this->assertSame([], $corruptData);
-		$this->assertFalse($corruptUnavailable, 'a corrupt JSON ledger must never report $unavailable = TRUE');
-
-		// FALSE: genuine success (the lock was released -- read the real data).
-		$successUnavailable = TRUE;
-		$successData = pfb_sync_status_read_all($this->dir, 5.0, $successUnavailable);
-		$this->assertNotSame([], $successData, 'the lock was released by the child above -- this read must succeed');
-		$this->assertFalse($successUnavailable, 'a successful read must never report $unavailable = TRUE');
+		$actual = array_map(static fn (array $entry): array => [
+			'facility' => $entry['facility'] ?? NULL,
+			'item'     => $entry['item'] ?? NULL,
+			'stage'    => $entry['stage'] ?? NULL,
+			'message'  => $entry['message'] ?? NULL,
+		], $open);
+		$this->assertSame(
+			[['facility' => 'ip', 'item' => 'pfB_Example_v4', 'stage' => 'download', 'message' => 'HTTP 404']],
+			$actual,
+			'expected the open failure, actual ' . json_encode($actual)
+		);
 	}
 
 	/**
-	 * pfb_sync_status_open() must ABORT its read-modify-write on a lock-acquire
-	 * expiry against the DATA file -- never persist an apparently-empty (in
-	 * truth just-unreadable) ledger over an intact pre-existing entry, and never
-	 * add the NEW key it was asked to open either (the read it needed to merge
-	 * against never completed). Discriminates a real fix from a no-op: code
-	 * that merely waits out the contention and then reads the real ledger would
-	 * successfully add the new key here, not abort.
+	 * Opening a second failure while the ledger file is locked keeps the first and records the new one.
 	 */
-	public function testSyncStatusOpenAbortsRmwOnDataFileLockTimeout(): void
+	public function testOpenRecordsTheNewEntryAndKeepsTheOldOneWhileTheLedgerFileIsLocked(): void
 	{
-		pfb_sync_status_open('ip', 'pfB_Existing_v4', 'download', 'HTTP 404', $this->dir, self::clockAt(1000));
-		$this->assertCount(1, pfb_sync_status_list_open($this->dir), 'precondition: one entry exists before the contended open()');
-
-		$dataPath   = $this->dir . '/pfb_sync_status.json';
-		[$pid, $holderParent] = $this->forkRealDataFileHolder($dataPath);
-		$primaryError = NULL;
-		$cleanupError = NULL;
+		pfb_sync_status_open('ip', 'pfB_Example_v4', 'download', 'HTTP 404', $this->dir, self::clockAt(1000));
+		$handle = $this->holdExclusive($this->dir . '/pfb_sync_status.json');
 		try {
-			$this->assertSame("LOCKED\n", $this->readEvent($holderParent, 'open abort data-file holder acquisition'));
-			pfb_sync_status_open('dnsbl', 'SomeGroup', 'apply', 'should never persist', $this->dir, self::clockAt(2000), 0.15);
-		} catch (Throwable $error) {
-			$primaryError = $error;
-		}
-		try {
-			$this->releaseDataFileHolder($pid, $holderParent);
-		} catch (Throwable $error) {
-			$cleanupError = $error;
-		}
-		if ($primaryError !== NULL) {
-			throw $primaryError;
-		}
-		if ($cleanupError !== NULL) {
-			throw $cleanupError;
+			pfb_sync_status_open('dnsbl', 'SomeGroup', 'apply', 'apply failed', $this->dir, self::clockAt(2000));
+			$data = $this->decodedLedger();
+		} finally {
+			$this->releaseExclusive($handle);
 		}
 
-		$open = pfb_sync_status_list_open($this->dir);
-		$this->assertCount(1, $open,
-			'open() must have aborted on the lock-acquire expiry -- the new key must NOT have been added, '
-			. 'got ' . var_export($open, TRUE));
-		$this->assertSame('pfB_Existing_v4', $open[0]['item'],
-			'the pre-existing entry must survive an aborted open() untouched');
+		$expected = [
+			'ip' => [
+				'pfB_Example_v4' => [
+					'download' => ['message' => 'HTTP 404', 'first_seen' => 1000, 'last_seen' => 1000],
+				],
+			],
+			'dnsbl' => [
+				'SomeGroup' => [
+					'apply' => ['message' => 'apply failed', 'first_seen' => 2000, 'last_seen' => 2000],
+				],
+			],
+		];
+		$this->assertSame($expected, $data, 'expected both failures, actual ' . json_encode($data));
 	}
 
 	/**
-	 * pfb_sync_status_close() must ABORT its read-modify-write on a lock-acquire
-	 * expiry against the DATA file -- the entry it was asked to close must
-	 * still be OPEN afterwards (the read it needed never completed, so it never
-	 * learned the key was even there to remove).
+	 * Closing an entry while the ledger file is locked clears that entry.
 	 */
-	public function testSyncStatusCloseAbortsRmwOnDataFileLockTimeout(): void
+	public function testCloseClearsItsEntryWhileTheLedgerFileIsLocked(): void
 	{
-		pfb_sync_status_open('ip', 'pfB_StillOpen_v4', 'download', 'HTTP 404', $this->dir, self::clockAt(1000));
-		$this->assertCount(1, pfb_sync_status_list_open($this->dir), 'precondition: the entry must be open before the contended close()');
-
-		$dataPath   = $this->dir . '/pfb_sync_status.json';
-		[$pid, $holderParent] = $this->forkRealDataFileHolder($dataPath);
-		$primaryError = NULL;
-		$cleanupError = NULL;
+		pfb_sync_status_open('ip', 'pfB_Example_v4', 'download', 'HTTP 404', $this->dir, self::clockAt(1000));
+		$handle = $this->holdExclusive($this->dir . '/pfb_sync_status.json');
 		try {
-			$this->assertSame("LOCKED\n", $this->readEvent($holderParent, 'close abort data-file holder acquisition'));
-			pfb_sync_status_close('ip', 'pfB_StillOpen_v4', 'download', $this->dir, 0.15);
-		} catch (Throwable $error) {
-			$primaryError = $error;
-		}
-		try {
-			$this->releaseDataFileHolder($pid, $holderParent);
-		} catch (Throwable $error) {
-			$cleanupError = $error;
-		}
-		if ($primaryError !== NULL) {
-			throw $primaryError;
-		}
-		if ($cleanupError !== NULL) {
-			throw $cleanupError;
+			pfb_sync_status_close('ip', 'pfB_Example_v4', 'download', $this->dir);
+			$data = $this->decodedLedger();
+		} finally {
+			$this->releaseExclusive($handle);
 		}
 
-		$open = pfb_sync_status_list_open($this->dir);
-		$this->assertCount(1, $open,
-			'close() must have aborted on the lock-acquire expiry -- the entry must still be OPEN, '
-			. 'got ' . var_export($open, TRUE));
-		$this->assertSame('pfB_StillOpen_v4', $open[0]['item']);
+		$this->assertSame([], $data, 'expected the entry to be cleared, actual ' . json_encode($data));
+	}
+
+	/**
+	 * A lock on the shared staging name does not stop a write. issue #5363.
+	 */
+	public function testWriteCompletesWhileTheSharedStagingFileIsLocked(): void
+	{
+		$staging = $this->dir . '/pfb_sync_status.json.tmp';
+		file_put_contents($staging, 'old');
+		$handle = $this->holdExclusive($staging);
+		$payload = [
+			'ip' => [
+				'pfB_Example_v4' => [
+					'download' => ['message' => 'HTTP 404', 'first_seen' => 1000, 'last_seen' => 1000],
+				],
+			],
+		];
+		$extraPath = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
+		$childCode = <<<'PHP'
+require $argv[1];
+$data = json_decode($argv[3], TRUE, 512, JSON_THROW_ON_ERROR);
+pfb_sync_status_write_all($data, $argv[2]);
+echo "done\n";
+PHP;
+		try {
+			$result = $this->runPhpChild($childCode, [$extraPath, $this->dir, json_encode($payload)], 5_000_000_000);
+		} finally {
+			$this->releaseExclusive($handle);
+		}
+
+		$actual = $result['timed_out'] ? 'blocked' : trim($result['stdout']);
+		$this->assertSame(
+			'done',
+			$actual,
+			'expected the write to finish, actual ' . $actual
+				. ($result['stderr'] !== '' ? ' stderr=' . $result['stderr'] : '')
+		);
+		$this->assertSame(0, $result['exit'], 'expected exit 0, actual ' . $result['exit']);
+		$this->assertSame($payload, $this->decodedLedger(), 'expected the written ledger, actual ' . json_encode($this->decodedLedger()));
+	}
+
+	/**
+	 * A finished write leaves a ledger that parses and no staging file in the folder.
+	 */
+	public function testWriteLeavesNoStagingFileAndTheLedgerParses(): void
+	{
+		$payload = [
+			'ip' => [
+				'pfB_Example_v4' => [
+					'download' => ['message' => 'HTTP 404', 'first_seen' => 1000, 'last_seen' => 1000],
+				],
+			],
+		];
+		pfb_sync_status_write_all($payload, $this->dir);
+
+		$names = $this->entryNames($this->dir);
+		$this->assertSame(['pfb_sync_status.json'], $names, 'expected only the ledger file, actual ' . implode(', ', $names));
+		$this->assertSame($payload, $this->decodedLedger(), 'expected the written ledger, actual ' . json_encode($this->decodedLedger()));
+	}
+
+	/**
+	 * The ledger file is mode 0600 when the process umask is 022.
+	 */
+	public function testWriteStoresTheLedgerAsMode0600(): void
+	{
+		pfb_sync_status_write_all([
+			'ip' => [
+				'pfB_Example_v4' => [
+					'download' => ['message' => 'HTTP 404', 'first_seen' => 1000, 'last_seen' => 1000],
+				],
+			],
+		], $this->dir);
+
+		$mode = fileperms($this->dir . '/pfb_sync_status.json') & 0777;
+		$this->assertSame('0600', sprintf('%04o', $mode), 'expected mode 0600, actual ' . sprintf('%04o', $mode));
+	}
+
+	/** A ledger folder reached through a symbolic link is still the ledger's own folder. */
+	public function testAWriteThroughALinkedFolderIsRecorded(): void
+	{
+		$real = $this->dir . '/real';
+		$link = $this->dir . '/link';
+		$this->assertTrue(mkdir($real, 0700));
+		$this->assertTrue(symlink($real, $link));
+
+		pfb_sync_status_open('ip', 'pfB_Example_v4', 'download', 'HTTP 404', $link, self::clockAt(1000));
+
+		$this->assertCount(1, pfb_sync_status_list_open($real), 'expected the failure in the folder behind the link');
+	}
+
+	/** A change removes the staged files that an interrupted write left long ago, and only those. */
+	public function testAChangeRemovesOldStagedFilesAndKeepsRecentOnes(): void
+	{
+		$old = $this->dir . '/.pfb_sync_status.old';
+		$shared = $this->dir . '/pfb_sync_status.json.tmp';	// the one staging name an earlier version used
+		$recent = $this->dir . '/.pfb_sync_status.recent';	// another writer may still be about to rename it
+		$other = $this->dir . '/.pfb_schedule.old';
+		foreach ([$old, $shared, $recent, $other] as $file) {
+			file_put_contents($file, '{}');
+		}
+		touch($old, time() - 7200);
+		touch($shared, time() - 7200);
+		touch($other, time() - 7200);
+
+		pfb_sync_status_open('ip', 'pfB_Example_v4', 'download', 'HTTP 404', $this->dir, self::clockAt(1000));
+
+		$this->assertFileDoesNotExist($old);
+		$this->assertFileDoesNotExist($shared);
+		$this->assertFileExists($recent);
+		$this->assertFileExists($other);
+		$this->assertCount(1, pfb_sync_status_list_open($this->dir));
+	}
+
+	/** A write whose rename fails (a folder is at the ledger's path) removes its staged file. */
+	public function testAWriteWhoseRenameFailsLeavesNoStagedFile(): void
+	{
+		$this->assertTrue(mkdir($this->dir . '/pfb_sync_status.json'));
+
+		pfb_sync_status_write_all(['ip' => []], $this->dir);
+
+		$this->assertSame(['pfb_sync_status.json'], $this->entryNames($this->dir));
+	}
+
+	/** A write that the system cuts short (a file size limit here) leaves the ledger as it was and no staged file. */
+	public function testAWriteThatIsCutShortKeepsTheLedger(): void
+	{
+		$kept = ['ip' => ['pfB_Keep_v4' => ['download' => ['message' => 'keep', 'first_seen' => 1, 'last_seen' => 1]]]];
+		pfb_sync_status_write_all($kept, $this->dir);
+		$extraPath = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
+		$childCode = <<<'PHP'
+require $argv[1];
+$message = str_repeat('x', 65536);
+echo file_put_contents($argv[2] . '/limit', $message) === FALSE ? 'limited' : 'unlimited';
+unlink($argv[2] . '/limit');
+pfb_sync_status_write_all(['ip' => ['pfB_New_v4' => ['download' => ['message' => $message]]]], $argv[2]);
+PHP;
+		// The limit is one block; the signal it raises is ignored, so the write returns a short count instead
+		$result = $this->runCommand(
+			['/bin/sh', '-c', 'trap "" 25; ulimit -f 1; exec "$@"', 'sh', PHP_BINARY, '-d', 'display_errors=stderr', '-r', $childCode, $extraPath, $this->dir],
+			5_000_000_000
+		);
+
+		$this->assertSame('limited', $result['stdout'], "before: the file size limit did not apply; stderr={$result['stderr']}");
+		$this->assertSame($kept, $this->decodedLedger());
+		$this->assertSame(['pfb_sync_status.json'], $this->entryNames($this->dir));
+	}
+
+	/** tempnam() can stage in the system temp folder instead: that copy never replaces the ledger's contents in place. */
+	public function testAFileStagedInAnotherFolderNeverReachesTheLedger(): void
+	{
+		$kept = ['ip' => ['pfB_Keep_v4' => ['download' => ['message' => 'keep', 'first_seen' => 1, 'last_seen' => 1]]]];
+		pfb_sync_status_write_all($kept, $this->dir);
+		$temp = '/dev/shm/pfb_sync_status_test_' . getmypid() . '_' . uniqid();	// another filesystem: a rename from it is a copy
+		$this->assertTrue(mkdir($temp, 0777));
+		chmod($temp, 0777);
+		chmod($this->dir . '/pfb_sync_status.json', 0666);
+		chmod($this->dir, 0555);
+		$extraPath = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
+		$childCode = <<<'PHP'
+require $argv[1];
+if (posix_geteuid() === 0) {
+	posix_seteuid(65534);	// root may write into a read-only folder
+}
+pfb_sync_status_write_all(['ip' => []], $argv[2]);
+echo sys_get_temp_dir();
+PHP;
+		try {
+			$result = $this->runPhpChild($childCode, [$extraPath, $this->dir], 5_000_000_000, ['TMPDIR' => $temp]);
+			$left = $this->entryNames($temp);
+		} finally {
+			chmod($this->dir, 0777);
+			rmdir_recursive($temp);
+		}
+
+		$this->assertSame($temp, $result['stdout'], "expected the child to finish with its own temp folder; stderr={$result['stderr']}");
+		$this->assertSame($kept, $this->decodedLedger());
+		$this->assertSame([], $left, 'expected nothing left in the temp folder');
+	}
+
+	/** A write into a read-only folder leaves the ledger there as it was. */
+	public function testWriteIntoAReadOnlyFolderLeavesTheLedgerUntouched(): void
+	{
+		$kept = ['ip' => ['pfB_Keep_v4' => ['download' => ['message' => 'keep', 'first_seen' => 1, 'last_seen' => 1]]]];
+		pfb_sync_status_write_all($kept, $this->dir);
+		$before = $this->entryNames($this->dir);
+		$dir = $this->dir;
+		$this->assertTrue(chmod($dir, 0555), 'expected to make the ledger folder read-only');
+		try {
+			pfb_test_as_unprivileged(static function () use ($dir): void {
+				pfb_sync_status_write_all(['ip' => []], $dir);
+			}, [$dir]);
+		} finally {
+			chmod($dir, 0777);
+		}
+
+		$this->assertSame($kept, $this->decodedLedger());
+		$this->assertSame($before, $this->entryNames($dir));
+	}
+
+	/** tempnam() falls back to the system temp folder when the ledger folder is missing: nothing may stay there. */
+	public function testWriteIntoAMissingFolderLeavesNothingInTheTempFolder(): void
+	{
+		$temp = $this->dir . '/temp';
+		$this->assertTrue(mkdir($temp, 0700));
+		$extraPath = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
+		$childCode = <<<'PHP'
+require $argv[1];
+pfb_sync_status_write_all(['ip' => []], $argv[2]);
+echo sys_get_temp_dir();
+PHP;
+
+		$result = $this->runPhpChild($childCode, [$extraPath, $this->dir . '/missing'], 5_000_000_000, ['TMPDIR' => $temp]);
+
+		$this->assertSame($temp, $result['stdout'], "expected the child to finish with its own temp folder; stderr={$result['stderr']}");
+		$this->assertSame([], $this->entryNames($temp), 'expected nothing left in the temp folder');
+		$this->assertDirectoryDoesNotExist($this->dir . '/missing');
 	}
 
 	/** @return array<string,array{0:string,1:array<mixed>}> raw file bytes, then what read_all() returns for them */
@@ -1111,14 +1275,12 @@ PHP;
 	public function testReadAllFlagsADamagedLedgerWithoutChangingWhatItReturns(string $raw, array $returned): void
 	{
 		file_put_contents($this->dir . '/pfb_sync_status.json', $raw);
-		$unavailable = TRUE;
-		$corrupt     = FALSE;
+		$corrupt = FALSE;
 
-		$data = pfb_sync_status_read_all($this->dir, 5.0, $unavailable, $corrupt);
+		$data = pfb_sync_status_read_all($this->dir, corrupt: $corrupt);
 
-		$this->assertTrue($corrupt, 'a file that is not an object ledger must set $corrupt');
-		$this->assertFalse($unavailable, 'damage is not a lock timeout');
-		$this->assertSame($returned, $data, 'read_all() keeps its fail-open return value; writers depend on it');
+		$this->assertTrue($corrupt, 'expected $corrupt TRUE, actual ' . var_export($corrupt, TRUE));
+		$this->assertSame($returned, $data, 'expected ' . json_encode($returned) . ', actual ' . json_encode($data));
 	}
 
 	/** @return array<string,array{0:?string}> raw file bytes; NULL leaves the file absent */
@@ -1141,9 +1303,9 @@ PHP;
 		}
 		$corrupt = TRUE;	// deliberately wrong initial value
 
-		pfb_sync_status_read_all($this->dir, 5.0, $unavailable, $corrupt);
+		pfb_sync_status_read_all($this->dir, corrupt: $corrupt);
 
-		$this->assertFalse($corrupt);
+		$this->assertFalse($corrupt, 'expected $corrupt FALSE, actual ' . var_export($corrupt, TRUE));
 	}
 
 	public function testReadAllFlagsANonFileAtTheLedgerPath(): void
@@ -1151,9 +1313,9 @@ PHP;
 		mkdir($this->dir . '/pfb_sync_status.json');
 		$corrupt = FALSE;
 
-		$data = pfb_sync_status_read_all($this->dir, 5.0, $unavailable, $corrupt);
+		$data = pfb_sync_status_read_all($this->dir, corrupt: $corrupt);
 
-		$this->assertSame([], $data);
-		$this->assertTrue($corrupt, 'an unreadable ledger is damage, not an absent file');
+		$this->assertSame([], $data, 'expected an empty ledger, actual ' . json_encode($data));
+		$this->assertTrue($corrupt, 'expected $corrupt TRUE, actual ' . var_export($corrupt, TRUE));
 	}
 }
