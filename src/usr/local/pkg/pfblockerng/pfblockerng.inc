@@ -26554,13 +26554,17 @@ function pfb_firewall_rule($action, $pfb_alias, $vtype, $pfb_log, $agateway_in='
 }
 
 
-// The pass archived the alias files before it wrote the member-list record: on a RAM disk, archive them again when the
-// record changed, so the archive never holds a record older than its alias files. Returns TRUE when it archived.
+// Once the member-list record changed: delete the filter-log lookup cache, whose answers came from the earlier record, and
+// on a RAM disk archive the alias files again, so the archive never holds a record older than its alias files. Returns
+// TRUE when it archived.
 function pfb_alias_members_archive_changed(string $before): bool {
-	if (!config_path_enabled('system', 'use_mfs_tmpvar')) {
+	global $pfb;
+
+	if ((string) @file_get_contents(pfb_alias_members_record_path()) === $before) {
 		return FALSE;
 	}
-	if ((string) @file_get_contents(pfb_alias_members_record_path()) === $before) {
+	unlink_if_exists($pfb['ip_cache']);
+	if (!config_path_enabled('system', 'use_mfs_tmpvar')) {
 		return FALSE;
 	}
 	pfb_aliastables('update');
@@ -28331,8 +28335,7 @@ function pfb_daemon_filterlog() {
 							$pfb_query = find_reported_header($host, '', TRUE);
 						}
 						else {
-							$own_files = pfb_alias_list_files($pfb_alias);
-							$pfb_query = ($own_files === '') ? array('Unknown', 'Unknown') : find_reported_header($host, $own_files, FALSE);
+							$pfb_query = find_reported_header($host, pfb_alias_list_files($pfb_alias));
 						}
 						if ($pfb_query[0] === 'Unknown') {
 							$pfb_query = find_reported_header($host, $folder, $geoip_folder);
