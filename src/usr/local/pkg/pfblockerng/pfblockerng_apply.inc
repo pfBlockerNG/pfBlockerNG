@@ -459,8 +459,8 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		// iBlocklist/PeerGuardian ".p2p": "<Org Name>:<start-ip>-<end-ip>" (sample "JKS Media, LLC:4.53.2.12-4.53.2.15").
 		// The name may hold colons and addresses (issue #1923), and end in a range itself: it ends at the first colon before a
 		// range that no other ':<range>' follows. A row that starts with an address or a URL has no name.
-		$pfb_ends = '(?:\d{1,3}\.){3}\d{1,3}-(?:\d{1,3}\.){3}\d{1,3}';
-		if (preg_match('/^(?!(?:\d{1,3}\.){3}\d|[a-z][a-z0-9+.\-]*:\/\/).*?:(?=' . $pfb_ends . '(?![\w.]|:' . $pfb_ends . '))/i', $line, $pfb_name)) {
+		$pfb_ends = substr($config['range'], 1, -1);	// the range pattern without its delimiters
+		if (preg_match('/^(?!(?:\d{1,3}\.){3}\d|[a-z][a-z0-9+.\-]*:\/\/).*?:(?=' . $pfb_ends . '(?!:' . $pfb_ends . '))/i', $line, $pfb_name)) {
 			$raw_line = substr($line, strlen($pfb_name[0]));
 			if ($pftype == 'auto' && strspn($raw_line, '0123456789.-') === strlen($raw_line)) {
 				$line = $raw_line;
@@ -597,16 +597,17 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 
 	if ($vtype == '_v4' && ($pftype == 'regex' || $parse_error)) {
 		// The first entry decides (issue #5454): a range loads only when no address comes before it.
-		$pfb_range = FALSE;
+		$pfb_range = [];
 		if (strpos($raw_line, '-') !== FALSE && strpos($raw_line, '.') !== FALSE &&
 			preg_match($config['range'], $raw_line, $matches, PREG_OFFSET_CAPTURE)) {
-			$pfb_range = preg_match($config['ipv4'], $raw_line, $pfb_first, PREG_OFFSET_CAPTURE) &&
-				$pfb_first[0][1] === $matches[0][1];
+			if (preg_match($config['ipv4'], $raw_line, $pfb_first, PREG_OFFSET_CAPTURE) && $pfb_first[0][1] === $matches[0][1]) {
+				$pfb_range = preg_replace($pfb_padding, '', [$matches[1][0], $matches[2][0]]);
+			}
 			// The ends of a range are no single addresses, whether the range loads or not.
 			$raw_line  = preg_replace($config['range'], ' ', $raw_line);
 		}
-		if ($pfb_range) {
-			$a_cidr = ip_range_to_subnet_array(...preg_replace($pfb_padding, '', [$matches[1][0], $matches[2][0]]));
+		if (!empty($pfb_range)) {
+			$a_cidr = ip_range_to_subnet_array($pfb_range[0], $pfb_range[1]);
 			if (!empty($a_cidr)) {
 				foreach ($a_cidr as $cidr) {
 					$sanitized = pfb_sanitize_ipaddr($cidr, $custom, $pfbcidr, $suppression);
@@ -638,7 +639,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			}
 			$result['entries'] = array_values(array_unique($result['entries']));
 		}
-		if ($pfb_range || !empty($ipv4_matches)) {
+		if (!empty($pfb_range) || !empty($ipv4_matches)) {
 			$result['line'] = $line;
 			return $result;
 		}
