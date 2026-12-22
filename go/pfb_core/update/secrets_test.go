@@ -59,8 +59,8 @@ func redactor(t *testing.T, changed map[string]map[string]any) func(text string)
 
 // The lines hide the known secrets (#5492): each value of a credential set, a feed's stored login, the proxy password and the MaxMind,
 // ipinfo, TOP1M and Blacklist provider credentials, as stored, percent-encoded and as the Basic authorization they make. A URL that a
-// feed fills in from its set shows as its template, so that no value of the set shows in it, however short. Any other URL shows as it
-// is stored: a key typed into it is no known secret.
+// feed fills in from its set shows as its template, whole or as its server takes it, so that no value of the set shows in it, however
+// short. Any other URL shows as it is stored: a key typed into it is no known secret.
 func TestTheLinesHideTheKnownSecretsAndShowEachURLAsStored(t *testing.T) {
 	redact := redactor(t, map[string]map[string]any{"feeds/dnsbl": feedsOfAGroup([][2]string{
 		{"Typed", "https://h.example/9876543210987654/reputation/list.txt.gz?key=to%2Fken99"},
@@ -69,7 +69,8 @@ func TestTheLinesHideTheKnownSecretsAndShowEachURLAsStored(t *testing.T) {
 		map[string]any{"header": "Stored", "state": "disabled", "format": "auto", "url": "https://c.example/", "credentials": "LOWuser%2fa:LOW%2fsecret"},
 		map[string]any{"header": "setfeed_7d", "state": "disabled", "format": "auto", "url": "https://t.example/setfeed_7d/{short}/list?k={long}", "credential": "my_set",
 			"headers": []any{map[string]any{"name": "X-Key", "value": " key-{short} "}, map[string]any{"name": "X-Kind", "value": "plainlist"}}},
-		map[string]any{"header": "Path", "state": "disabled", "format": "auto", "url": "https://p.example/{long}/list", "credential": "my_set"}}}}},
+		map[string]any{"header": "Path", "state": "disabled", "format": "auto", "url": "https://p.example/{long}/list", "credential": "my_set"},
+		map[string]any{"header": "Accent", "state": "disabled", "format": "auto", "url": "https://u.example/é/{short}", "credential": "my_set"}}}}},
 		"credentials": {"sets": []any{map[string]any{"id": "my_set", "values": []any{map[string]any{"name": "short", "value": "ab1"},
 			map[string]any{"name": "long", "value": "abcdef1235="},
 			map[string]any{"name": "padded", "value": " padded pass "}, map[string]any{"name": "unseen", "value": "zero\u200bwidth"}}}}},
@@ -88,6 +89,8 @@ func TestTheLinesHideTheKnownSecretsAndShowEachURLAsStored(t *testing.T) {
 		{`Get "https://t.example/setfeed_7d/ab1/list?k=abcdef1235%3D": EOF`, `Get "https://t.example/setfeed_7d/{short}/list?k={long}": EOF`},
 		{"detected=https://t.example/setfeed_7d/{short}/list?k={long}", "detected=https://t.example/setfeed_7d/{short}/list?k={long}"},
 		{"https://p.example/abcdef1235=/list", "https://p.example/{long}/list"},
+		{"asked_ /setfeed_7d/ab1/list?k=abcdef1235%3D as /setfeed_7d/ab1/list", "asked_ /setfeed_7d/{short}/list?k={long} as /setfeed_7d/{short}/list"},
+		{"https://u.example/%C3%A9/ab1 or /%C3%A9/ab1 or /é/ab1", "https://u.example/é/{short} or /é/{short} or /é/{short}"},
 		{"X-Key is key-ab1, X-Kind is plainlist", "X-Key is [redacted], X-Kind is plainlist"},
 		{"abcdef1235= and abcdef1235%3D", "[redacted] and [redacted]"},
 		{"ab1 alone is a word", "ab1 alone is a word"},

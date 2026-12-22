@@ -197,7 +197,8 @@ func TestAnUpdateWithALogFolderWritesItsFilesAsBefore(t *testing.T) {
 }
 
 // Without one, each line is in Core's output once, with the part of Core it is from, an error marked, no credential of a feed or a
-// list provider, and no file is made. A URL shows as stored, with a key typed into it, but for the values a credential set fills in (#5492). The transcript has each failure of a feed once, where a log folder's has it twice.
+// list provider, and no file is made. A URL shows as stored, with a key typed into it, but for the values a credential set fills
+// in (#5492). The transcript has each failure of a feed once, where a log folder's has it twice.
 func TestAnUpdateWithoutALogFolderWritesItsLinesToCoresOutput(t *testing.T) {
 	stderr, transcript, logs := loudUpdate(t, false)
 	want := `update: Core Updater: settings revision 3
@@ -213,7 +214,7 @@ dnsbl_parse_error: TIME,Pct,[redacted],key_ of Basic [redacted], [redacted] and 
 dnsbl_parse_error: TIME,Caret,[redacted],key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
 dnsbl_parse_error: TIME,Enc,[redacted],key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
 dnsbl_parse_error: TIME,Token,[redacted],key_ of Basic [redacted], [redacted] and , [redacted], [redacted],2
-dnsbl_parse_error: TIME,Set,[redacted],asked_ /mirror/[redacted]/list?a=b&k=[redacted] as /mirror/[redacted]/list, [redacted], Basic [redacted], [redacted] [redacted]; set my_set of token, tag,2
+dnsbl_parse_error: TIME,Set,[redacted],asked_ /mirror/{token}/list?a=b&k={token} as /mirror/{token}/list, [redacted], Basic [redacted], [redacted] [redacted]; set my_set of token, tag,2
 update: [ DNSBL ] Set: 1 line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)
 dnsbl_parse_error: TIME,SetUser,[redacted],asked_ /mirror as /mirror, [redacted], Basic [redacted], [redacted] ; set my_set of token, tag,2
 update: [ DNSBL ] SetUser: 1 line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)

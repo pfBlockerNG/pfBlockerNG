@@ -2,6 +2,7 @@ package update
 
 import (
 	"encoding/base64"
+	"net/url"
 	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
@@ -35,8 +36,8 @@ func secrets(st *settings.Store) map[string]string {
 			case f.Name == "credential": // the set's values go with its projection; here, what a feed makes of them
 				request, _ := worklist.Rendered(values, sets)
 				hideLogin(found, request.Username, request.Password)
-				if template := str(values, "url"); request.URL != "" && request.URL != template {
-					found[request.URL] = template // whole: a value under six bytes is not hidden alone
+				if request.URL != "" {
+					filledIn(found, request.URL, str(values, "url"))
 				}
 				for i, header := range rows(values["headers"]) {
 					if i < len(request.Headers) && strings.Contains(str(header, "value"), "{") {
@@ -72,4 +73,26 @@ func hideLogin(found map[string]string, user, password string) {
 	if auth := base64.StdEncoding.EncodeToString([]byte(user + ":" + password)); len(auth) >= 8 {
 		found[auth] = redacted
 	}
+}
+
+// filledIn has a URL filled in from a credential set stand for its template: whole, as Go writes it, and as its server takes it, path
+// and query or path alone, encoded or not. Whole, as a value under six bytes is not hidden alone.
+func filledIn(found map[string]string, filled, template string) {
+	add := func(form, stands string) {
+		if form != "" && form != stands && strings.Contains(stands, "{") {
+			found[form] = stands
+		}
+	}
+	add(filled, template)
+	u, err := url.Parse(filled)
+	if err != nil {
+		return
+	}
+	_, rest, _ := strings.Cut(template, "://")
+	target := rest[strings.IndexAny(rest+"/", "/?"):] // the template's path and query: no field stands in its host
+	path, _, _ := strings.Cut(target, "?")
+	add(u.String(), template)
+	add(u.RequestURI(), target)
+	add(u.EscapedPath(), path)
+	add(u.Path, path)
 }
