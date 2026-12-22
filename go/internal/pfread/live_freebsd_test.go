@@ -2,6 +2,7 @@ package pfread
 
 import (
 	"errors"
+	"maps"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -16,10 +17,10 @@ import (
 
 // Scenario (#5138): on a pfSense box, as root, the reader reads the same rules of each kind as pfctl lists in the main ruleset, and
 // none of them has a field that the reader does not know. The smoke test that sets up port forwards, reflection, 1:1 NAT, NPt,
-// policy routing and floating rules runs it there; elsewhere it skips.
+// policy routing and floating rules runs it there, with PFB_LIVE_PF set; elsewhere it skips.
 func TestTheLoadedRules(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("pf answers root alone")
+	if os.Getenv("PFB_LIVE_PF") == "" {
+		t.Skip("PFB_LIVE_PF is not set: this reads and changes the pf of the host")
 	}
 	c, err := pfnl.Dial()
 	if err != nil {
@@ -59,7 +60,7 @@ func TestTheLoadedRules(t *testing.T) {
 		if l, err = Load(c); err != nil {
 			t.Fatal(err)
 		}
-		if want = listed(); equal(before, want) {
+		if want = listed(); maps.EqualFunc(before, want, slices.Equal) {
 			break
 		}
 	}
@@ -88,8 +89,8 @@ func TestTheLoadedRules(t *testing.T) {
 // Scenario (#5138): for each table that pf has loaded, and for one with a negated entry, the reader says of an address what
 // pfctl's own test says of it.
 func TestTheLoadedTables(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("pf answers root alone")
+	if os.Getenv("PFB_LIVE_PF") == "" {
+		t.Skip("PFB_LIVE_PF is not set: this reads and changes the pf of the host")
 	}
 	c, err := pfnl.Dial()
 	if err != nil {
@@ -113,8 +114,8 @@ func TestTheLoadedTables(t *testing.T) {
 		for _, addr := range []string{"192.0.2.1", "192.0.2.7", "192.168.1.10", "2001:db8::1", "2001:4860::1"} {
 			err := exec.Command("pfctl", "-t", table, "-T", "test", addr).Run()
 			var exit *exec.ExitError
-			if err != nil && !errors.As(err, &exit) {
-				t.Fatal(err)
+			if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 2) { // 2: it does not match
+				t.Fatalf("pfctl cannot test %s in %s: %v", addr, table, err)
 			}
 			_, held, asked := c.InTable(table, netip.MustParseAddr(addr))
 			if asked != nil || held != (err == nil) {
@@ -126,13 +127,4 @@ func TestTheLoadedTables(t *testing.T) {
 		entry.IsValid() && entry.String() != "192.0.2.0/24" { // an older pf names no entry
 		t.Errorf("192.0.2.1 is held by %v (%v, %v), want 192.0.2.0/24", entry, held, err)
 	}
-}
-
-func equal(a, b map[uint8][]uint32) bool {
-	for _, kind := range []uint8{pfnl.Filter, pfnl.NAT, pfnl.Binat, pfnl.RDR} {
-		if !slices.Equal(a[kind], b[kind]) {
-			return false
-		}
-	}
-	return true
 }
