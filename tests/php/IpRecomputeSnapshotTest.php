@@ -201,6 +201,16 @@ final class IpRecomputeSnapshotTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->snapdir}/FeedE_v4.rec");
 	}
 
+	// issue #5292: the rows pMAX/dMAX count for a Custom List go with the list when it is removed.
+	public function testForgetHeaderRemovesTheCustomListCountFile(): void
+	{
+		file_put_contents("{$this->snapdir}/Own_custom_v4.counted", "192.0.2.9\n");
+
+		pfb_ip_recompute_forget_header('Own_custom_v4', $this->snapdir, $this->origdir);
+
+		$this->assertFileDoesNotExist("{$this->snapdir}/Own_custom_v4.counted");
+	}
+
 	public function testForgetHeaderIsIdempotentWhenNothingExists(): void
 	{
 		// Must not warn/throw on an absent pair (the download-failure call site calls this

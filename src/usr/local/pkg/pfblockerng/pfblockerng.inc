@@ -13922,6 +13922,7 @@ function pfb_ip_recompute_forget_header(string $header, string $snapdir, string 
 	unlink_if_exists(pfb_ip_recompute_snapshot_path($snapdir, $header));
 	unlink_if_exists("{$origdir}/{$header}.aggcount");
 	unlink_if_exists("{$snapdir}/{$header}.rec");
+	unlink_if_exists("{$snapdir}/{$header}.counted");
 }
 
 

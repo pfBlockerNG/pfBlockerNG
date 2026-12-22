@@ -156,6 +156,7 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# The Deny Custom Lists, one name per line, "<name> resolved" for one with Enable Domain/AS (written
 	# by each update). pMAX/dMAX give a /24 to a feed, else to a resolved list, else to a typed one, and
 	# the rows of the later kinds stay in their list: Suppression carves every list but a typed one.
+	# De-Duplication never drops a row of a list named here.
 	pfbcustomlists=/var/db/pfblockerng/pfb_recompute_custom.lists
 	# issue #1084: pristine post-preprocessing feed snapshots (recompute memberlist inputs).
 	pfbsnap=/var/db/pfblockerng/snapshot/
@@ -974,7 +975,9 @@ pfb_cidr_dedup() {
 #     `pfb_cidr_dedup cumulative snapshot` (full containment only, issue
 #     #3606; the #713 rc gate: rc>=2 aborts the WHOLE pass, prior
 #     artifacts untouched). Ownership is decided by loop order (memberlist
-#     priority).
+#     priority). A Custom List (${pfbcustomlists}) keeps its whole snapshot;
+#     its de-duplicated rows go to "${pfbsnap}<alias>.counted" (swapped in
+#     with the deny files), which the pMAX/dMAX counts read for it (#5292).
 #   B reputation decision (v4 + dmax/pmax only) -- a hashmap awk counts rows
 #     per /24 prefix straight over the owned files (placeholder excluded);
 #     offender prefixes are classified into an actionmap (dMax: today's
@@ -1085,6 +1088,8 @@ pfb_recompute() {
 		rec_prio=$((rec_prio + 1))
 		echo "${rec_alias} ${rec_prio}" >> "${rec_priority}"
 		rec_ownedfile="${rec_scratch}/owned/${rec_alias}.txt"
+		rec_countedfile="${pfbsnap}${rec_alias}.counted.new"
+		rm -f "${rec_countedfile}"
 
 		if [ "${rec_dedup}" != 'on' ] || [ ! -s "${rec_cumulative}" ]; then
 			if ! cp -f "${rec_snap}" "${rec_ownedfile}"; then
@@ -1099,7 +1104,19 @@ pfb_recompute() {
 			if [ "${rec_grc}" -ge 2 ]; then
 				log="recompute [ ${rec_family} ]: grepcidr error (rc=${rec_grc}) de-duplicating [ ${rec_alias} ]; aborting pass, keeping previous artifacts"
 				echo "${log}" | tee -a "${errorlog}"
+				pfb_recompute_clean_counted_new
 				return 1
+			fi
+			# A Custom List keeps every row (Suppression may carve the earlier row that covers it), and all
+			# of them join the cumulative stream; pMAX/dMAX count only the rows kept above (.counted, swapped in
+			# with the deny files).
+			if pfb_recompute_is_custom "${rec_alias}"; then
+				if ! mv -f "${rec_ownedfile}" "${rec_countedfile}" || ! cp -f "${rec_snap}" "${rec_ownedfile}"; then
+					log="recompute [ ${rec_family} ]: could not keep the rows of Custom List [ ${rec_alias} ]; aborting pass, cleaning up partial artifacts"
+					echo "${log}" | tee -a "${errorlog}"
+					pfb_recompute_clean_new
+					return 1
+				fi
 			fi
 		fi
 
@@ -1241,6 +1258,11 @@ pfb_recompute() {
 	return "${rec_rc}"
 }
 
+# True when $1 is a Deny Custom List, typed or resolved (${pfbcustomlists}, read as the /24 window reads it).
+pfb_recompute_is_custom() { # $1 alias
+	[ -f "${pfbcustomlists:-}" ] && LC_ALL=C awk -v a="$1" '$1 == a { f = 1; exit } END { exit !f }' "${pfbcustomlists}"
+}
+
 # One alias's final emit: per-alias sort into the .txt.new sibling, masterfile
 # row append (dedup=on), and the counts line. grep -c ^ counts an unterminated
 # final line (wc -l undercounts; grepcidr/cp both preserve one).
@@ -1264,6 +1286,13 @@ pfb_recompute_clean_new() {
 	done < "${rec_priority}"
 	rm -f "${rec_masterfile_new}" "${rec_mastercat_new}" "${rec_countsfile_new}"
 	pfb_recompute_clean_rep_new
+	pfb_recompute_clean_counted_new
+}
+
+pfb_recompute_clean_counted_new() {
+	while IFS=' ' read -r rec_alias _; do
+		rm -f "${pfbsnap}${rec_alias}.counted.new"
+	done < "${rec_priority}"
 }
 
 # Same cleanup for the per-alias reputation artifacts' .new siblings (dMax emits
@@ -1285,7 +1314,8 @@ pfb_recompute_rep_actionmap() {
 		# offender count -- legacy duplicate()/pmax excluded them the same way
 		# (`find ! -name 'pfB*.txt'`).
 		case "${rec_alias}" in pfB*) continue ;; esac
-		rec_ownedfile="${rec_scratch}/owned/${rec_alias}.txt"
+		rec_ownedfile="${pfbsnap}${rec_alias}.counted.new"
+		[ -f "${rec_ownedfile}" ] || rec_ownedfile="${rec_scratch}/owned/${rec_alias}.txt"
 		[ -f "${rec_ownedfile}" ] && set -- "$@" "${rec_ownedfile}"
 	done < "${rec_priority}"
 
@@ -1623,6 +1653,11 @@ pfb_recompute_finish() {
 		else
 			pfb_recompute_swap_mv "${rec_new}" "${rec_live}" "${rec_alias}.txt.new" || return 1
 			printf '%s\n' "${rec_sum}" > "${rec_stamp}"
+		fi
+		if [ -f "${pfbsnap}${rec_alias}.counted.new" ]; then
+			pfb_recompute_swap_mv "${pfbsnap}${rec_alias}.counted.new" "${pfbsnap}${rec_alias}.counted" "${rec_alias}.counted.new" || return 1
+		else
+			rm -f "${pfbsnap}${rec_alias}.counted"
 		fi
 	done < "${rec_priority}"
 
@@ -2198,7 +2233,10 @@ reputation_pmax(){
 	fi
 	for pfbfile do
 		case "${pfbfile##*/}" in pfB*.txt|*_v6.txt) continue ;; esac
-		if ! cut -d '.' -f 1-3 "${pfbfile}" >> "${tempfile}"; then
+		# A Custom List's rows that an earlier list covers count once (pfb_recompute()'s .counted).
+		pfbcounted="${pfbfile##*/}"; pfbcounted="${pfbsnap}${pfbcounted%.txt}.counted"
+		[ -f "${pfbcounted}" ] || pfbcounted="${pfbfile}"
+		if ! cut -d '.' -f 1-3 "${pfbcounted}" >> "${tempfile}"; then
 			log='reputation_pmax: deny-folder source scan failed; aborting, keeping existing lists.'
 			echo "${log}" | tee -a "${errorlog}"
 			return

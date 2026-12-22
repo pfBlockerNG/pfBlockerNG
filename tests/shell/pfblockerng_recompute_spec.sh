@@ -1601,6 +1601,198 @@ Describe 'pfb_recompute() keeps Custom List rows in their own list when pMAX or 
 	End
 End
 
+Describe 'pfb_recompute() De-Duplication keeps every row of a Custom List (issue #5292)'
+	# A group's Custom List keeps each of its rows even when an earlier list covers it: Suppression
+	# may carve the covering row out of a feed, and the address would then be in no table. The
+	# update names the Custom Lists in ${pfbcustomlists}; a feed is de-duplicated as before.
+	# shellcheck disable=SC2034  # consumed by the sourced pfb_recompute()
+	setup() {
+		work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/reccustomdedup.XXXXXX")"
+		snap="${work}/snap"; pfbdeny="${work}/deny/"; pfbmatch="${work}/match/"; pfbsnap="${work}/stamp/"
+		pfbmatchgen="${work}/match/generated/"
+		mkdir -p "$snap" "$pfbdeny" "$pfbmatch" "$pfbmatchgen" "$pfbsnap"
+		tmpdir="${work}/tmp"; mkdir -p "$tmpdir"
+		masterfile="${work}/master"; mastercat="${work}/mastercat"
+		errorlog="${work}/err.log"
+		ip_placeholder3='240.0.0'
+		pathgrepcidr="${work}/grepcidr"; make_grepcidr_stub "$pathgrepcidr"
+		memberlist="${work}/members"
+		countsfile="${work}/counts"
+		pfbcustomlists="${work}/customlists"
+		printf 'Own_custom_v4\n' > "$pfbcustomlists"
+		printf '192.0.2.0/24\n' > "${snap}/Feed_v4.orig"
+		printf '192.0.2.9\n' > "${snap}/Own_custom_v4.orig"
+	}
+	cleanup() { rm -rf "$work"; }
+	BeforeAll 'pfb_source'
+	Before 'setup'
+	After 'cleanup'
+
+	It "a typed Custom List of a later group keeps the address an earlier group's feed network covers"
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on off
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+		The contents of file "$masterfile" should include 'Own_custom_v4 192.0.2.9'
+		The contents of file "$countsfile" should include 'Own_custom_v4 1'
+	End
+
+	It "a typed Custom List keeps the address an earlier group's Custom List with Enable Domain/AS also holds"
+		printf 'Res_custom_v4 resolved\nOwn_custom_v4\n' > "$pfbcustomlists"
+		printf '192.0.2.9\n' > "${snap}/Res_custom_v4.orig"
+		printf '%s\n%s\n' "${snap}/Res_custom_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on off
+		The status should be success
+		The contents of file "${pfbdeny}Res_custom_v4.txt" should equal '192.0.2.9'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+	End
+
+	It "a Custom List with Enable Domain/AS keeps the address an earlier group's feed network covers"
+		printf 'Own_custom_v4 resolved\n' > "$pfbcustomlists"
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on off
+		The status should be success
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+	End
+
+	It 'a v6 Custom List keeps the address an earlier feed network covers'
+		make_grepcidr_v6_stub "$pathgrepcidr"
+		printf 'Own_custom_v6\n' > "$pfbcustomlists"
+		printf '2001:db8::/32\n' > "${snap}/Feed_v6.orig"
+		printf '2001:db8:1::9\n' > "${snap}/Own_custom_v6.orig"
+		printf '%s\n%s\n' "${snap}/Feed_v6.orig" "${snap}/Own_custom_v6.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v6 "$memberlist" "$countsfile" on off
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v6.txt" should equal '2001:db8::/32'
+		The contents of file "${pfbdeny}Own_custom_v6.txt" should equal '2001:db8:1::9'
+	End
+
+	It 'a feed after a Custom List is still de-duplicated against it, and against the feeds before it'
+		printf '198.51.100.0/24\n' > "${snap}/First_v4.orig"
+		printf '192.0.2.9\n198.51.100.7\n203.0.113.5\n' > "${snap}/Later_v4.orig"
+		printf '%s\n%s\n%s\n' "${snap}/First_v4.orig" "${snap}/Own_custom_v4.orig" "${snap}/Later_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on off
+		The status should be success
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+		The contents of file "${pfbdeny}Later_v4.txt" should equal '203.0.113.5'
+	End
+
+	It 'a feed whose Header ends in _custom but is not a Custom List is still de-duplicated'
+		printf '192.0.2.9\n198.51.100.7\n' > "${snap}/list_custom_v4.orig"
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/list_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on off
+		The status should be success
+		The contents of file "${pfbdeny}list_custom_v4.txt" should equal '198.51.100.7'
+	End
+
+	It 'with no Custom List file, every list is de-duplicated as before'
+		rm -f "$pfbcustomlists"
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on off
+		The status should be success
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal ''
+	End
+
+	# pMAX and dMAX count each address once with De-Duplication on: a Custom List row that an earlier list
+	# covers stays in the list, but does not add to the count of its /24.
+	It 'pMAX: a Custom List address a feed also lists is counted once, so the feed keeps its hosts'
+		printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5\n' > "${snap}/Feed_v4.orig"
+		printf '192.0.2.1\n' > "${snap}/Own_custom_v4.orig"
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 5
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal "$(printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5')"
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.1'
+	End
+
+	It "pMAX: Custom List hosts inside a feed's network do not add to the count of the /24"
+		printf '192.0.2.0/28\n' > "${snap}/Feed_v4.orig"
+		printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5\n192.0.2.6\n' > "${snap}/Own_custom_v4.orig"
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 5
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/28'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal "$(printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5\n192.0.2.6')"
+	End
+
+	It 'pMAX: a Custom List address no other list holds still adds to the count'
+		printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5\n' > "${snap}/Feed_v4.orig"
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 5
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+	End
+
+	# With dMAX and pMAX both on, the update runs the pMAX pass over the deny files after the recompute.
+	recompute_then_pmax() { # <dedup of the last recompute> [<dedup of an earlier recompute>]
+		tempfile="${work}/t1"; tempfile2="${work}/t2"; dedupfile="${work}/d4"; addfile="${work}/d5"
+		true > "$dedupfile"; true > "$addfile"
+		ip_placeholder='240.0.0.0'; now='now'; count=0; countb=0; max=5
+		printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5\n' > "${snap}/Feed_v4.orig"
+		printf '192.0.2.1\n' > "${snap}/Own_custom_v4.orig"
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+		if [ -n "${2:-}" ]; then
+			silently pfb_recompute recompute v4 "$memberlist" "$countsfile" "$2" off || return 1
+		fi
+		silently pfb_recompute recompute v4 "$memberlist" "$countsfile" "$1" off || return 1
+		reputation_pmax > /dev/null
+	}
+
+	It 'pMAX after dMAX: a Custom List address a feed also lists is counted once, so the feed keeps its hosts'
+		When call recompute_then_pmax on
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal "$(printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5')"
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.1'
+	End
+
+	It 'pMAX after dMAX with De-Duplication off counts both copies, also after a pass with it on'
+		When call recompute_then_pmax off on
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.1'
+	End
+
+	# A pass that stops before its swap keeps the deny files as they were, so it keeps their count file too.
+	recompute_stops_then_pmax() { # <alias whose de-duplication fails> <Custom List rows of the stopped pass>
+		recompute_then_pmax on || return 1
+		printf '%b' "$2" > "${snap}/Own_custom_v4.orig"
+		printf '192.0.2.200\n' > "${snap}/Later_v4.orig"
+		printf '%s\n%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" "${snap}/Later_v4.orig" > "$memberlist"
+		mv "$pathgrepcidr" "${pathgrepcidr}.real"
+		printf '#!/bin/sh\ncase "$3" in *%s*) exit 2 ;; esac\nexec "%s" "$@"\n' "$1" "${pathgrepcidr}.real" > "$pathgrepcidr"
+		chmod +x "$pathgrepcidr"
+		silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on off && return 1
+		reputation_pmax > /dev/null
+	}
+
+	It 'a pass that stops on the Custom List keeps the count file of the last pass, so pMAX keeps the feed hosts'
+		When call recompute_stops_then_pmax Own_custom '192.0.2.1\n'
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal "$(printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5')"
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.1'
+	End
+
+	It 'a pass that stops on a later list leaves the count file of the last pass, so pMAX keeps the feed hosts'
+		When call recompute_stops_then_pmax Later '192.0.2.1\n192.0.2.7\n'
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal "$(printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5')"
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.1'
+		The path "${pfbsnap}Own_custom_v4.counted.new" should not be exist
+	End
+End
+
 Describe 'pfb_recompute() finish-arm reputation reconcile (issue #1084 review: stale .new resurrection + GeoIP-outage destructive reconcile)'
 	# shellcheck disable=SC2034  # consumed by the sourced pfb_recompute()
 	setup() {
