@@ -116,6 +116,15 @@ test_smoke_3393_ipv6_deny.py::test_fw_self_outbound_v6_twin_drops_firewall_egres
 test_smoke_3393_ipv6_deny.py::test_v6_deny_rule_drops_client_egress[deny-both-floating-on] 7.53
 test_smoke_3393_ipv6_deny.py::test_v6_deny_rule_drops_client_egress[deny-outbound-floating-off] 7.47
 test_smoke_3393_ipv6_deny.py::test_v6_deny_rule_drops_client_egress[deny-outbound-floating-on] 19.03
+test_smoke_5138_simulate.py 48.15
+test_smoke_5138_simulate.py::test_a_port_forward_from_the_wan 1.44
+test_smoke_5138_simulate.py::test_pf_blocks_what_the_simulator_says 10.82
+test_smoke_5138_simulate.py::test_pf_passes_and_translates_what_the_simulator_says[one-to-one] 4.59
+test_smoke_5138_simulate.py::test_pf_passes_and_translates_what_the_simulator_says[outbound-nat] 1.76
+test_smoke_5138_simulate.py::test_pf_passes_and_translates_what_the_simulator_says[policy-routing] 1.93
+test_smoke_5138_simulate.py::test_pf_passes_and_translates_what_the_simulator_says[reflection] 2.19
+test_smoke_5138_simulate.py::test_the_reader_reads_every_loaded_rule 24.47
+test_smoke_5138_simulate.py::test_the_simulator_translates_by_the_npt_rule 0.95
 test_smoke_714_asn_geoip.py 6.71
 test_smoke_714_asn_geoip.py::test_714_b2_parse_fail_counts_every_bad_line 1.79
 test_smoke_714_asn_geoip.py::test_714_b3_v6_regex_parser_success_not_double_counted 4.81

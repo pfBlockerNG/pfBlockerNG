@@ -242,6 +242,7 @@ class SmokeVM:
     # vm_pid feeds reboot_vm's wait_ready (helpers.reboot_vm); log_path is copied into the artifact upload.
     vm_pid: int | None = None
     log_path: str | None = None
+    qmp_sock: str | None = None  # QEMU's control socket
 
     @property
     def ssh_target(self) -> str:
@@ -651,6 +652,7 @@ def boot_and_probe(
         _kill(process, qmp_sock, overlay)
         log_file.close()
         raise
+    vm.qmp_sock = qmp_sock
     return BootHandle(process=process, vm=vm, log_file=log_file, qmp_sock=qmp_sock, overlay=overlay)
 
 

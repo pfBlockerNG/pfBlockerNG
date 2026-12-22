@@ -276,10 +276,10 @@ func (c *Conn) Anchors(path string) (out []string, err error) {
 }
 
 // InTable is whether pf's table of the main ruleset holds the address, and the entry that does. A negated entry gives its prefix and
-// false. A table that does not exist is syscall.ESRCH.
+// false; an older pf names no entry. A table that does not exist is syscall.ESRCH.
 func (c *Conn) InTable(table string, addr netip.Addr) (entry netip.Prefix, held bool, err error) {
 	const attrTable, attrAddr, attrFlags, tableName = 1, 2, 3, 2
-	const answerAddr, replace = 6, 0x20 // replace: the answer has the entry instead of the address
+	const answerCount, answerAddr, replace = 4, 6, 0x20 // replace: the answer has the entry instead of the address
 	const addrFamily, addrBits, addrNot, addrBytes, addrMatch = 1, 2, 3, 4, 5
 	family := uint8(inet)
 	if !addr.Is4() {
@@ -291,6 +291,9 @@ func (c *Conn) InTable(table string, addr netip.Addr) (entry netip.Prefix, held 
 		nest(attrAddr, u8(addrFamily, family), u8(addrBits, uint8(addr.BitLen())), attr(addrBytes, raw)))
 	if err != nil {
 		return entry, false, fmt.Errorf("pf's table %q: %w", table, err)
+	}
+	if a.get(answerAddr) == nil && a.get(answerCount) != nil { // a kernel before FreeBSD's f05af59fba69 only counts
+		return entry, a.num(answerCount) != 0, nil
 	}
 	got, err := parse(a.get(answerAddr))
 	if err != nil || got == nil {
