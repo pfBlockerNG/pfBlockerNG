@@ -3113,8 +3113,8 @@ _RESOLVER_SNAPSHOT = json.dumps(
 ).encode()
 _VALID_SNAPSHOT = base64.b64encode(_RESOLVER_SNAPSHOT).decode("ascii")
 _PROBE_LOCK_PHP = (
-    'require_once("globals.inc"); require_once("util.inc"); '
-    '$x = try_lock("pfb_dns_config", 1); echo is_resource($x) ? "ACQUIRED" : "NULL";'
+    'require_once("globals.inc"); umask(077); $x = fopen("{$g["varrun_path"]}/pfb_dns_config.lock", "c"); '
+    'echo ($x !== FALSE && flock($x, LOCK_EX | LOCK_NB)) ? "ACQUIRED" : "NULL";'
 )
 
 
@@ -3173,7 +3173,7 @@ def _feeds_catalog_removed(vm: helpers.SmokeVM) -> Iterator[None]:
 
 @contextlib.contextmanager
 def _config_lock_held(vm: helpers.SmokeVM) -> Iterator[None]:
-    """Hold pfSense's pfb_dns_config lock in another process for the body, as a concurrent save does.
+    """Hold the pfB-DNS settings lock (pfb_dns_config.lock) in another process for the body, as a concurrent save does.
 
     The holder is the aborted-removal case's holder (test_smoke_dns_proxy.py): it touches the ready file once it holds
     the lock, then waits for the go file under a bound and unlocks. The body runs only once the holder is observed
@@ -3188,9 +3188,10 @@ def _config_lock_held(vm: helpers.SmokeVM) -> Iterator[None]:
         # Whatever ends the holder before it holds the lock (a refused lock, a fatal error) leaves the failed file
         "/* pfb_ui_wizard_lock_holder */ "
         f'register_shutdown_function(function () {{ if (!file_exists("{ready}")) {{ touch("{failed}"); }} }}); '
-        'require_once("globals.inc"); require_once("util.inc"); '
-        '$k = lock("pfb_dns_config", LOCK_EX); if (!is_resource($k)) { exit(1); } '
-        f'touch("{ready}"); $i = 0; while (!file_exists("{go}") && $i++ < 1800) {{ usleep(100000); }} unlock($k);'
+        'require_once("globals.inc"); umask(077); $k = fopen("{$g["varrun_path"]}/pfb_dns_config.lock", "c"); '
+        "if ($k === FALSE || !flock($k, LOCK_EX)) { exit(1); } "
+        f'touch("{ready}"); $i = 0; while (!file_exists("{go}") && $i++ < 1800) {{ usleep(100000); }} '
+        "flock($k, LOCK_UN); fclose($k);"
     )
     vm.ssh(f"nohup {helpers.PHP_BIN} -r '{holder}' >/dev/null 2>&1 &")
     try:

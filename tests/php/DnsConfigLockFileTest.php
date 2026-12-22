@@ -9,6 +9,7 @@ use PHPUnit\Framework\TestCase;
  * The DNS config lock is one file in the run folder, mode 0600, with no group or other bits.
  * Another open that already holds that file makes the call give up after its wait, without reading config.xml.
  * unlock() releases the file. A file left readable becomes owner-only. A fresh read that fails releases it too.
+ * Another process sees the file held, and a program started while it is held does not keep it (close-on-exec).
  */
 #[CoversFunction('pfb_dns_config_lock')]
 final class DnsConfigLockFileTest extends TestCase
@@ -191,6 +192,56 @@ final class DnsConfigLockFileTest extends TestCase
 		$this->assertNull($lock, 'expected NULL when the fresh read fails, got ' . $this->describe($lock));
 		$this->assertSame('held', $whileReading, "expected the lock file to be held while config.xml is read, got {$whileReading}");
 		$this->assertTrue($this->otherOpenTakesTheLock(), 'expected the lock file to be free after the failed read, got held');
+	}
+
+	public function testAnotherProcessSeesTheLockFileHeldUntilUnlock(): void
+	{
+		// The lock is the file lock itself: a separate process finds it held, then free once unlock() ran.
+		$lock = pfb_dns_config_lock();
+		try {
+			$this->assertIsResource($lock, 'expected a handle for the lock file, got ' . $this->describe($lock));
+			$held = $this->probeFromAnotherProcess();
+			$this->assertSame('NULL', $held, "expected another process to find the lock file held, got {$held}");
+			unlock($lock);
+			$lock = NULL;
+			$free = $this->probeFromAnotherProcess();
+			$this->assertSame('ACQUIRED', $free, "expected another process to take the lock file after unlock, got {$free}");
+		} finally {
+			$this->release($lock);
+		}
+	}
+
+	public function testAProgramStartedUnderTheLockDoesNotKeepIt(): void
+	{
+		// The lock file is opened close-on-exec: a program started while the lock is held does not inherit it, so the
+		// lock is free once this process closes its handle, even while that program still runs.
+		$lock = pfb_dns_config_lock();
+		$this->assertIsResource($lock, 'expected a handle for the lock file, got ' . $this->describe($lock));
+		$child = proc_open(['sleep', '5'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+		$this->assertIsResource($child, 'expected the program to start, got ' . get_debug_type($child));
+		try {
+			// Closed without LOCK_UN: a copy of the open file in the program would keep the lock held.
+			fclose($lock);
+			$state = $this->lockFileState();
+			$this->assertSame('free', $state, "expected the lock file to be free while the program runs, got {$state}");
+		} finally {
+			proc_terminate($child, 9);
+			proc_close($child);
+		}
+	}
+
+	/** ACQUIRED or NULL: a fresh PHP process tries the lock file once without waiting. */
+	private function probeFromAnotherProcess(): string
+	{
+		$script = '$f = fopen($argv[1], "c"); echo ($f !== FALSE && flock($f, LOCK_EX | LOCK_NB)) ? "ACQUIRED" : "NULL";';
+		$process = proc_open([PHP_BINARY, '-r', $script, $this->lockPath()], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+		$this->assertIsResource($process, 'expected the probe process to start, got ' . get_debug_type($process));
+		$out = trim((string) stream_get_contents($pipes[1]));
+		$err = trim((string) stream_get_contents($pipes[2]));
+		fclose($pipes[1]);
+		fclose($pipes[2]);
+		proc_close($process);
+		return $out !== '' ? $out : "no output (stderr: {$err})";
 	}
 
 	private function lockPath(): string
