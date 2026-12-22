@@ -122,8 +122,8 @@ type Rewrite struct {
 
 // Env answers what only the platform knows. All answers are from the moment of the ruleset.
 type Env interface {
-	// Holds is whether the set holds the address. In is the ingress interface, for sets that depend on it.
-	Holds(set string, a netip.Addr, in string) Holding
+	// Holds is whether the set holds the address. Iface is the interface that the rules are for, for sets that depend on it.
+	Holds(set string, a netip.Addr, iface string) Holding
 	// Route is where the routing table sends the packet: one route, or its next hops when the platform picks one of several.
 	Route(p Packet) []Route
 }

@@ -389,7 +389,7 @@ func (r *run) inAddrs(c Addrs, e Endpoint) (is Truth, why string, asked []InSet)
 		if a.Set == "" {
 			t = inRange(a, e)
 		} else if e.Addr.IsValid() {
-			h := r.env.Holds(a.Set, e.Addr, r.p.In)
+			h := r.env.Holds(a.Set, e.Addr, cmp.Or(r.route.Out, r.p.In)) // before the routing, no Out
 			asked = append(asked, InSet{a.Set, e.Addr, h})
 			t, w = h.Is, cmp.Or(h.Why, WhySet)
 		}
