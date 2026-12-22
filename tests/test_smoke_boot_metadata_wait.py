@@ -241,7 +241,7 @@ def test_wait_boot_complete_raises_when_retried_job_exits_without_sentinel(
         ("pfSense", 1, _REFUSED, True),
         ("CE", 1, _REFUSED, True),
         ("Plus", 1, _REFUSED, False),
-        ("pfSense", 1, "failed to fetch the repo data\n", False),
+        ("pfSense", 1, "server returned error response: 400 Bad Request\n10499 0fa8e7b4 another error\n", False),
         ("pfSense", 0, _REFUSED, False),
         ("pfSense", None, _REFUSED, False),
         ("pfSense", 1, _WRONG_LICENSE, True),
