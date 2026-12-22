@@ -1609,7 +1609,8 @@ Describe 'pfb_recompute() De-Duplication keeps every row of a Custom List (issue
 	setup() {
 		work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/reccustomdedup.XXXXXX")"
 		snap="${work}/snap"; pfbdeny="${work}/deny/"; pfbmatch="${work}/match/"; pfbsnap="${work}/stamp/"
-		mkdir -p "$snap" "$pfbdeny" "$pfbmatch" "$pfbsnap"
+		pfbmatchgen="${work}/match/generated/"
+		mkdir -p "$snap" "$pfbdeny" "$pfbmatch" "$pfbmatchgen" "$pfbsnap"
 		tmpdir="${work}/tmp"; mkdir -p "$tmpdir"
 		masterfile="${work}/master"; mastercat="${work}/mastercat"
 		errorlog="${work}/err.log"
@@ -1698,6 +1699,69 @@ Describe 'pfb_recompute() De-Duplication keeps every row of a Custom List (issue
 		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on off
 		The status should be success
 		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal ''
+	End
+
+	# pMAX and dMAX count each address once with De-Duplication on: a Custom List row that an earlier list
+	# covers stays in the list, but does not add to the count of its /24.
+	It 'pMAX: a Custom List address a feed also lists is counted once, so the feed keeps its hosts'
+		printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5\n' > "${snap}/Feed_v4.orig"
+		printf '192.0.2.1\n' > "${snap}/Own_custom_v4.orig"
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 5
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal "$(printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5')"
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.1'
+	End
+
+	It "pMAX: Custom List hosts inside a feed's network do not add to the count of the /24"
+		printf '192.0.2.0/28\n' > "${snap}/Feed_v4.orig"
+		printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5\n192.0.2.6\n' > "${snap}/Own_custom_v4.orig"
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 5
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/28'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal "$(printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5\n192.0.2.6')"
+	End
+
+	It 'pMAX: a Custom List address no other list holds still adds to the count'
+		printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5\n' > "${snap}/Feed_v4.orig"
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 5
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+	End
+
+	# With dMAX and pMAX both on, the update runs the pMAX pass over the deny files after the recompute.
+	recompute_then_pmax() { # <dedup of the last recompute> [<dedup of an earlier recompute>]
+		tempfile="${work}/t1"; tempfile2="${work}/t2"; dedupfile="${work}/d4"; addfile="${work}/d5"
+		true > "$dedupfile"; true > "$addfile"
+		ip_placeholder='240.0.0.0'; now='now'; count=0; countb=0; max=5
+		printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5\n' > "${snap}/Feed_v4.orig"
+		printf '192.0.2.1\n' > "${snap}/Own_custom_v4.orig"
+		printf '%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" > "$memberlist"
+		if [ -n "${2:-}" ]; then
+			silently pfb_recompute recompute v4 "$memberlist" "$countsfile" "$2" off || return 1
+		fi
+		silently pfb_recompute recompute v4 "$memberlist" "$countsfile" "$1" off || return 1
+		reputation_pmax > /dev/null
+	}
+
+	It 'pMAX after dMAX: a Custom List address a feed also lists is counted once, so the feed keeps its hosts'
+		When call recompute_then_pmax on
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal "$(printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5')"
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.1'
+	End
+
+	It 'pMAX after dMAX with De-Duplication off counts both copies, also after a pass with it on'
+		When call recompute_then_pmax off on
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.1'
 	End
 End
 
