@@ -533,6 +533,11 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					$pfb_authority = substr($pfb_authority, 0, $pfb_start + $pfb_length);
 					break;
 				}
+				// A name with escapes or other than ASCII characters holds no address: blank it, or a part of it would load (issue #5455).
+				if ($pfb_host !== '' && $pfb_host[0] !== '[' && preg_match('/[%\x80-\xff]/', $pfb_host)) {
+					$pfb_rest = substr_replace($pfb_rest, str_repeat(' ', $pfb_length), $pfb_start, $pfb_length);
+					$raw_line = $pfb_scheme[0] . $pfb_rest;
+				}
 			}
 			if ($pfb_numeric !== NULL && $pfb_numeric['ip'] !== $pfb_host) {
 				if ($pfb_numeric['ip'] === NULL) {
