@@ -94,6 +94,9 @@ final class IpUrlHostColumnTest extends TestCase
 			'raw byte that is no text'         => ["http://93.184.216.3\xE94/x", [], 0],
 			'escaped letter'                   => ["http://93.184.216.3%414/x", [], 0],
 			'user name before such a host'     => ["http://user,name@93.184.216.3\u{0664}/x", [], 0],
+			'escaped digit in brackets'        => ['http://[93.184.216.3%34]/x', [], 0],
+			'escaped digit, mapped host'       => ['http://[::ffff:93.184.216.3%34]/x', [], 0],
+			'full-width digit in brackets'     => ["http://[93.184.216.3\u{FF14}]/x", [], 0],
 			'such a host, then columns'        => ["http://93.184.216.3\u{0664},8.8.8.8", ['8.8.8.8'], 0],
 			'address, then an escaped mail'    => ['http://93.184.216.34,user@m%61il.example,8.8.8.8', ['93.184.216.34', '8.8.8.8'], 0],
 
