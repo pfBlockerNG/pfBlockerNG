@@ -54,6 +54,7 @@ Describe 'processet() etblock/etmatch tempfile accumulation: multi-category conc
   setup() {
     work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/etaccum.XXXXXX")"
     etdir="${work}/ET"; mkdir -p "$etdir"
+    etstage="${etdir}"
     tempfile="${work}/t1"
     tempfile2="${work}/t2"
     true > "$tempfile"
@@ -63,8 +64,8 @@ Describe 'processet() etblock/etmatch tempfile accumulation: multi-category conc
     # identically so the same fixture drives both the block and match statements).
     printf '1.2.3.4' > "${etdir}/ET_Cnc.txt"
     printf '5.6.7.8\n' > "${etdir}/ET_Bot.txt"
-    blockstmt="$(extract_stmt "${PFB_PKGDIR}/pfblockerng.sh" '"${etdir}/${list}.txt" >> "${tempfile}"')"
-    matchstmt="$(extract_stmt "${PFB_PKGDIR}/pfblockerng.sh" '"${etdir}/${list}.txt" >> "${tempfile2}"')"
+    blockstmt="$(extract_stmt "${PFB_PKGDIR}/pfblockerng.sh" '/${list}.txt" >> "${tempfile}"')"
+    matchstmt="$(extract_stmt "${PFB_PKGDIR}/pfblockerng.sh" '/${list}.txt" >> "${tempfile2}"')"
   }
   cleanup() { rm -rf "$work"; }
   Before 'setup'

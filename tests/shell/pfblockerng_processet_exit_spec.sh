@@ -88,9 +88,14 @@ RUNNER
 	# shell reports as 128 + 25. The shim stands in for the signal: a real
 	# RLIMIT_FSIZE overrun does not report 153 everywhere (Darwin's awk exits 2),
 	# while 153 is the status pfb_extract_cap_note() keys on.
+	# Only the accumulations call it as `awk 1 <file>`; any other awk of the pass is real.
 	plant_killed_awk() {
 		mkdir -p "${work}/shim"
-		printf '#!/bin/sh\nexit 153\n' > "${work}/shim/awk"
+		cat > "${work}/shim/awk" <<SHIM
+#!/bin/sh
+[ "\$1" = 1 ] && exit 153
+exec "$(command -v awk)" "\$@"
+SHIM
 		chmod +x "${work}/shim/awk"
 	}
 
@@ -140,9 +145,8 @@ RUNNER
 	End
 
 	Context 'when a category split cannot be written'
-		# The split is a pipeline, so its status is `cut`'s, not `grep`'s: a
-		# category with no rows makes grep exit 1 and is entirely normal, while a
-		# failed WRITE has to abort rather than publish a truncated block list.
+		# A category with no rows is entirely normal, while a failed WRITE has to
+		# abort rather than publish a truncated block list.
 		plant_readonly_etdir() { chmod 555 "${etdir}"; }
 		Before 'plant_et_orig'
 		Before 'plant_prior_match'
@@ -166,7 +170,7 @@ RUNNER
 		# exactly 153 to tell the operator "too large" instead of printing a bare
 		# exit code.
 		#
-		# The shim breaks every `awk` in the pass, so the two accumulations get one
+		# The shim breaks both accumulations, so they get one
 		# example each with only their own categories selected -- otherwise whichever
 		# runs first covers for the other and neither check is isolated.
 		Before 'plant_et_orig'
@@ -216,7 +220,7 @@ RUNNER
 	End
 
 	Context 'when the match publication cannot be moved into place'
-		# The last write of the pass, and the only failure context that gets past
+		# The second list publish, and the only failure context here that gets past
 		# the block publish -- so this is where the pfB_Match_ET_v4.txt artifact
 		# the issue names is the one left byte-unchanged by the failure itself.
 		plant_readonly_matchdir() { chmod 555 "${match}"; }
