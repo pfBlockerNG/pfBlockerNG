@@ -38,17 +38,13 @@ type aclGlob struct {
 	failed  bool
 }
 
-// aclDir is a `directory:` the walk resolved, and whether it was a directory Unbound changed into.
-type aclDir struct {
-	path    string
-	entered bool
-}
-
 // aclDeps is everything a load read: a change to any of it can change the rules.
 type aclDeps struct {
 	files []aclFile
 	globs []aclGlob
-	dirs  []aclDir
+	dirs  []string // each `directory:` the walk resolved
+	// entered is whether a `directory:` of this load or an earlier one was a directory Unbound changed into.
+	entered map[string]bool
 }
 
 func (d aclDeps) changed() bool {
@@ -59,7 +55,7 @@ func (d aclDeps) changed() bool {
 		}
 	}
 	for _, dir := range d.dirs {
-		if isDir(dir.path) != dir.entered {
+		if isDir(dir, d.entered) != d.entered[dir] {
 			return true
 		}
 	}
@@ -121,7 +117,7 @@ type confWalker struct {
 }
 
 func newConfWalker(open func(path string) (fs.File, error)) *confWalker {
-	return &confWalker{rows: map[netip.Prefix]ACLAction{}, open: open}
+	return &confWalker{rows: map[netip.Prefix]ACLAction{}, deps: aclDeps{entered: map[string]bool{}}, open: open}
 }
 
 // file reads path as a stream (an include can be a DNSBL list of millions of lines). The identity recorded for it
@@ -222,8 +218,8 @@ func (w *confWalker) chdir(from, directive string) error {
 		return err
 	}
 	dir := w.resolve(value)
-	ok := isDir(dir)
-	w.deps.dirs = append(w.deps.dirs, aclDir{path: dir, entered: ok})
+	ok := isDir(dir, w.deps.entered)
+	w.deps.dirs, w.deps.entered[dir] = append(w.deps.dirs, dir), ok
 	if ok {
 		w.dir = dir
 	}
@@ -264,12 +260,16 @@ func directiveValue(from, directive, quotes string) (string, error) {
 // globMeta escapes the characters filepath.Match reads as a pattern.
 var globMeta = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
 
-// isDir reports whether path is a directory, taking one this process may not stat for lack of permission as one: root,
-// as which Unbound's start reads the config, would see it, and a refresh after the gateway has become Unbound's user
-// must stand where the start did.
-func isDir(path string) bool {
+// isDir reports whether path is a directory. When this process may not stat it for lack of permission, the answer an
+// earlier load got stands, or true when there is none: the first load runs as root, as Unbound's start does, and a
+// refresh after the gateway has become Unbound's user must stand where the start did.
+func isDir(path string, entered map[string]bool) bool {
 	fi, err := os.Stat(path)
-	return err == nil && fi.IsDir() || errors.Is(err, fs.ErrPermission)
+	if errors.Is(err, fs.ErrPermission) {
+		was, seen := entered[path]
+		return was || !seen
+	}
+	return err == nil && fi.IsDir()
 }
 
 // include follows one directive: a quoted or unquoted path (an unquoted one ends at a space, tab or CR, as in Unbound's

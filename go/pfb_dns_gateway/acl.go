@@ -167,6 +167,7 @@ func (a *ACL) load(prev *aclSnapshot) (next *aclSnapshot, serve bool) {
 		prev = &aclSnapshot{broken: true}
 	}
 	w := newConfWalker(a.open)
+	maps.Copy(w.deps.entered, prev.deps.entered)
 	err := w.file(a.path, 0)
 	next = &aclSnapshot{
 		deps: w.deps, rules: prev.rules, broken: prev.broken, held: prev.held, known: prev.known, failed: err != nil,

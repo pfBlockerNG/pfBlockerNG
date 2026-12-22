@@ -189,6 +189,256 @@ func checkDirectoryStaysWhenTheUserChanges(t *testing.T, testName, inner, locked
 	checkLookup(t, a, "10.1.2.3", ACLRefuse)
 }
 
+// A directory the first load found absent stays absent when a later refresh cannot stat it. That
+// refresh changes nothing and logs nothing, and an edit of the tree's include is served.
+func TestACLAbsentDirectoryUnderOneOnlyRootMaySearchIsNotEnteredWhenTheUserChanges(t *testing.T) {
+	checkLockedDirectoryWhenTheUserChanges(t,
+		"TestACLAbsentDirectoryUnderOneOnlyRootMaySearchIsNotEnteredWhenTheUserChanges", lockedDirCase{})
+}
+
+// The same when that path is a plain file. A stat that fails for lack of permission leaves the tree's
+// include in force, and an edit of it is served.
+func TestACLPlainFileUnderOneOnlyRootMaySearchIsNotEnteredWhenTheUserChanges(t *testing.T) {
+	checkLockedDirectoryWhenTheUserChanges(t,
+		"TestACLPlainFileUnderOneOnlyRootMaySearchIsNotEnteredWhenTheUserChanges", lockedDirCase{plainFile: true})
+}
+
+// The answer for the absent directory stands when a load fails before reading its line and a later
+// load reads the line again. Once the earlier include is back, an edit of the tree's file is served.
+func TestACLAbsentDirectoryAnswerStandsAfterALoadFailsBeforeTheDirectory(t *testing.T) {
+	checkLockedDirectoryWhenTheUserChanges(t,
+		"TestACLAbsentDirectoryAnswerStandsAfterALoadFailsBeforeTheDirectory", lockedDirCase{earlyInclude: true})
+}
+
+// When a later refresh can stat the path and it is a directory, the walk enters it and serves the
+// include that stands there.
+func TestACLDirectoryUnderOneOnlyRootMaySearchIsEnteredOnceTheUserCanStatIt(t *testing.T) {
+	checkLockedDirectoryWhenTheUserChanges(t,
+		"TestACLDirectoryUnderOneOnlyRootMaySearchIsEnteredOnceTheUserCanStatIt", lockedDirCase{enterLater: true})
+}
+
+type lockedDirCase struct {
+	plainFile    bool // hidden/missing is a file; otherwise it is absent
+	earlyInclude bool // an absolute include stands before the directory lines
+	enterLater   bool // the other user can then search hidden, and the directory exists
+}
+
+// checkLockedDirectoryWhenTheUserChanges loads as root, with hidden mode 0700, then becomes another
+// user. plainFile makes hidden/missing a file; earlyInclude fails a load before that directory line;
+// enterLater lets that user search hidden and creates the directory for the walk to enter.
+func checkLockedDirectoryWhenTheUserChanges(t *testing.T, testName string, c lockedDirCase) {
+	t.Helper()
+	if os.Getuid() != 0 {
+		t.Skip("needs root: what it checks is the gateway's change from root to another user")
+	}
+	dir := os.Getenv("PFB_ACL_DIR_TREE") // the child gets the tree root made, so root also removes it
+	if dir == "" {
+		conf := "directory: {dir}\ndirectory: hidden/missing\ninclude: acl.conf\n"
+		if c.earlyInclude {
+			conf = "include: {dir}/early.conf\n" + conf
+		}
+		files := map[string]string{
+			"unbound.conf": conf,
+			"acl.conf":     aclText("10.1.0.0/16 deny"),
+		}
+		if c.plainFile {
+			files["hidden/missing"] = "not a directory\n"
+		}
+		if c.earlyInclude {
+			files["early.conf"] = "#\n"
+		}
+		dir = confTree(t, files)
+		hidden := filepath.Join(dir, "hidden")
+		if !c.plainFile {
+			if err := os.MkdirAll(hidden, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, d := range []string{filepath.Dir(dir), dir} { // the user may reach the tree, not search hidden
+			if err := os.Chmod(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chmod(hidden, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		modeUser, err := lookupAccount("nobody")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Owned by the user the child becomes, so that user can change it after the drop.
+		if !c.enterLater {
+			if err := os.Chown(filepath.Join(dir, "acl.conf"), modeUser.uid, modeUser.gid); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.earlyInclude {
+			if err := os.Chown(dir, modeUser.uid, modeUser.gid); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.enterLater {
+			// No search bit: the owner cannot stat inside until it chmods, while root still can.
+			if err := os.Chown(hidden, modeUser.uid, modeUser.gid); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(hidden, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("PFB_ACL_DIR_TREE", dir)
+		runAsModeUser(t, testName)
+		return
+	}
+
+	target := filepath.Join(dir, "hidden", "missing")
+	info, err := os.Stat(target)
+	if c.plainFile {
+		if err != nil || info.IsDir() {
+			t.Fatalf("test premise: hidden/missing must be a file, info %v, err %v", info, err)
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatalf("test premise: hidden/missing must be absent, info %v, err %v", info, err)
+	}
+	log := &capturedLog{}
+	a := NewACL(filepath.Join(dir, "unbound.conf"), log.logf)
+	checkLookup(t, a, "10.1.2.3", ACLDrop)
+	becomeModeUser(t)
+	if _, err := os.Stat(target); !os.IsPermission(err) {
+		t.Fatalf("test premise: the other user must not stat hidden/missing, err %v", err)
+	}
+	switch {
+	case c.enterLater:
+		enterTheLockedDirectory(t, a, dir)
+	case c.earlyInclude:
+		serveTheEditAfterTheEarlierIncludeReturns(t, a, log, dir)
+	default:
+		serveTheEditWhenTheLockedPathStaysOut(t, a, log, dir)
+	}
+}
+
+func serveTheEditWhenTheLockedPathStaysOut(t *testing.T, a *ACL, log *capturedLog, dir string) {
+	t.Helper()
+	before := log.joined()
+	if a.Refresh() {
+		t.Errorf("Refresh() after the change of user: got changed=true, want false; log:\n%s", log.joined())
+	}
+	if after := log.joined(); after != before {
+		t.Errorf("Refresh() after the change of user must not log\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	checkLookup(t, a, "10.1.2.3", ACLDrop)
+	rewriteFile(t, filepath.Join(dir, "acl.conf"), aclText("10.1.0.0/16 refuse"))
+	if !settle(a) {
+		t.Errorf("Refresh() after acl.conf was edited: got changed=false, want true; log:\n%s", log.joined())
+	}
+	checkLookup(t, a, "10.1.2.3", ACLRefuse)
+}
+
+func serveTheEditAfterTheEarlierIncludeReturns(t *testing.T, a *ACL, log *capturedLog, dir string) {
+	t.Helper()
+	early := filepath.Join(dir, "early.conf")
+	if err := os.Remove(early); err != nil {
+		t.Fatal(err)
+	}
+	if !a.Refresh() {
+		t.Errorf("Refresh() after the earlier include was removed: got changed=false, want true; log:\n%s", log.joined())
+	}
+	checkLookup(t, a, "10.1.2.3", ACLDrop)
+	if !strings.Contains(log.joined(), "early.conf") {
+		t.Errorf("the failed load should be the removed include; log:\n%s", log.joined())
+	}
+	if got := strings.Count(log.joined(), "keeping the last good rules"); got != 1 {
+		t.Errorf("removing the earlier include should fail the load once, got %d; log:\n%s", got, log.joined())
+	}
+	if err := os.WriteFile(early, []byte("#\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !settle(a) {
+		t.Errorf("Refresh() after the earlier include was put back: got changed=false, want true; log:\n%s", log.joined())
+	}
+	checkLookup(t, a, "10.1.2.3", ACLDrop)
+	if got := strings.Count(log.joined(), "keeping the last good rules"); got != 1 {
+		t.Errorf("putting the earlier include back should load, not fail again, got %d; log:\n%s", got, log.joined())
+	}
+	rewriteFile(t, filepath.Join(dir, "acl.conf"), aclText("10.1.0.0/16 refuse"))
+	if !settle(a) {
+		t.Errorf("Refresh() after acl.conf was edited: got changed=false, want true; log:\n%s", log.joined())
+	}
+	checkLookup(t, a, "10.1.2.3", ACLRefuse)
+}
+
+// The tree's acl.conf still says deny, so a refuse here was read from hidden/missing.
+func enterTheLockedDirectory(t *testing.T, a *ACL, dir string) {
+	t.Helper()
+	hidden := filepath.Join(dir, "hidden")
+	if err := os.Chmod(hidden, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(hidden, "missing")
+	if err := os.Mkdir(missing, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(missing, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(missing)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("test premise: hidden/missing must be a directory the user can stat, info %v, err %v", info, err)
+	}
+	if err := os.WriteFile(filepath.Join(missing, "acl.conf"), []byte(aclText("10.1.0.0/16 refuse")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !settle(a) {
+		t.Error("Refresh() once hidden/missing is a directory the user can stat: got changed=false, want true")
+	}
+	checkLookup(t, a, "10.1.2.3", ACLRefuse)
+}
+
+// A `directory:` line first read after the change of user has no earlier answer: when its lookup fails for lack of
+// permission it is entered, as Unbound's start would. The include after it cannot be read, so the last good rules stay;
+// the rows of the directory before it are not read in its place.
+func TestACLDirectoryFirstReadAfterTheUserChangesIsEntered(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root: what it checks is the gateway's change from root to another user")
+	}
+	dir := os.Getenv("PFB_ACL_DIR_TREE") // the child gets the tree root made, so root also removes it
+	if dir == "" {
+		dir = confTree(t, map[string]string{
+			"unbound.conf":        "directory: {dir}\ninclude: acl.conf\n",
+			"acl.conf":            aclText("10.1.0.0/16 deny"),
+			"hidden/sub/acl.conf": aclText("10.1.0.0/16 allow"),
+		})
+		user, err := lookupAccount("nobody")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for path, mode := range map[string]os.FileMode{filepath.Dir(dir): 0o755, dir: 0o755, filepath.Join(dir, "hidden"): 0o700} {
+			if err := os.Chmod(path, mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, name := range []string{"unbound.conf", "acl.conf"} { // the child edits both after the change of user
+			if err := os.Chown(filepath.Join(dir, name), user.uid, user.gid); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("PFB_ACL_DIR_TREE", dir)
+		runAsModeUser(t, "TestACLDirectoryFirstReadAfterTheUserChangesIsEntered")
+		return
+	}
+	log := &capturedLog{}
+	a := NewACL(filepath.Join(dir, "unbound.conf"), log.logf)
+	checkLookup(t, a, "10.1.2.3", ACLDrop)
+	becomeModeUser(t)
+	rewriteFile(t, filepath.Join(dir, "acl.conf"), aclText("10.1.0.0/16 refuse"))
+	rewriteFile(t, filepath.Join(dir, "unbound.conf"), "directory: "+dir+"\ndirectory: hidden/sub\ninclude: acl.conf\n")
+	settle(a)
+	checkLookup(t, a, "10.1.2.3", ACLDrop)
+	if got := strings.Count(log.joined(), "keeping the last good rules"); got != 1 {
+		t.Errorf("want one failed load, for the include under hidden/sub, got %d; log:\n%s", got, log.joined())
+	}
+}
+
 // The value of `directory:` may be single-quoted, as any Unbound string.
 func TestACLSingleQuotedDirectoryMoves(t *testing.T) {
 	a, _, _ := newACLTree(t, map[string]string{
