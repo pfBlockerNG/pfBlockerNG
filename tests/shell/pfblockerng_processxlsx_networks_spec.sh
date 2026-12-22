@@ -51,6 +51,9 @@ RUNNER
 			'0.0.0.0/0'                         '0.0.0.0/0 '
 			'10.0.0.0/8'                        '10.0.0.0/8 '
 			'192.0.2.1/32'                      '192.0.2.1/32 '
+			'10.0.0.0/08'                       '10.0.0.0/08 '
+			'192.0.2.0/024'                     '192.0.2.0/024 '
+			'010.010.010.010/24'                '010.010.010.010/24 '
 			'198.51.100.0-198.51.100.255'       '198.51.100.0-198.51.100.255 '
 			' 192.0.2.0/24, 198.51.100.0/30 '   '192.0.2.0/24 198.51.100.0/30 '
 			'net 192.0.2.0/24 (abuse)'          '192.0.2.0/24 '
@@ -66,7 +69,6 @@ RUNNER
 	Describe 'a cell with anything else after an address'
 		Parameters
 			'192.0.2.1/33'                      '192.0.2.1 '
-			'192.0.2.1/08'                      '192.0.2.1 '
 			'192.0.2.1/240'                     '192.0.2.1 '
 			'192.0.2.1/24x'                     '192.0.2.1 '
 			'192.0.2.1/24/7'                    '192.0.2.1 '
@@ -88,6 +90,36 @@ RUNNER
 			When call list_of_cell "$1"
 			The status should be success
 			The output should equal "$2"
+		End
+	End
+
+	# A run of cell text is read in pieces of 4096 bytes. Only what stands against the cut
+	# may be lost, as whether it is one word with the text after the cut is not known there.
+	Describe 'a cell whose text is longer than one piece'
+		letters() { head -c "$1" /dev/zero | tr '\0' a; }
+		other_entries() { grep -vxE '198\.51\.100\.20|192\.0\.2\.10|192\.0\.2\.128' "${orig}XlsxFeed.orig" || :; }
+
+		It 'takes the host of a URL with a path of 5000 letters'
+			When call list_of_cell "http://192.0.2.1/$(letters 5000)"
+			The status should be success
+			The output should equal '192.0.2.1 '
+		End
+
+		It 'takes an address that a dash parts from 5000 letters'
+			When call list_of_cell "$(letters 5000)-192.0.2.10"
+			The status should be success
+			The output should equal '192.0.2.10 '
+		End
+
+		Parameters:value 4082 4086 4088 4091 4094 4095 4096
+
+		It "publishes no part of an address the cut runs through or stands against: $1 letters before it"
+			plant_cells '198.51.100.20' "$(letters "$1")/192.0.2.10" "$(letters "$1")-192.0.2.128/25"
+			When run sh "${work}/run.sh"
+			The status should be success
+			The output should be present
+			The contents of file "${orig}XlsxFeed.orig" should include '198.51.100.20'
+			The result of function other_entries should equal ''
 		End
 	End
 
