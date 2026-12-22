@@ -5119,12 +5119,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					// alias file and the table are kept, nothing is rebuilt from the files that are left, and the alias
 					// keeps its last recorded member list, so the next pass that finds every file checks again. This holds on every path
 					// that read member files above (cross-list scope, a feed change, an empty table, a missing alias file). With
-					// no alias file and an empty table there is nothing to keep, so the members that are present are published;
-					// a table that holds addresses keeps them (issue #5460).
+					// no alias file there is nothing to keep, so the members that are present are published, and a rule that names
+					// the alias stays in the ruleset (issue #5460).
 					// Only a member that had a member file in the last applied pass can be missing.
 					$pfb_members_had = pfb_alias_member_files_recorded([$alias])[$alias] ?? [];
 					$pfb_members_missing = pfb_alias_members_missing($pfbfolder, $urlvalue, $pfb_members_had);
-					$pfb_members_keep = $pfb_members_missing && (file_exists("{$pfb['aliasdir']}/{$alias}.txt") || !empty($pfctlck));
+					$pfb_members_keep = $pfb_members_missing && file_exists("{$pfb['aliasdir']}/{$alias}.txt");
 					// Only an alias kept as it is keeps its recorded entry; one published from the members present (no
 					// alias file to keep) drops it, so the next pass compares its alias file with the member files.
 					if (!$pfb_members_missing) {
