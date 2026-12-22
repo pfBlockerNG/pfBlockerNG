@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
@@ -368,11 +367,10 @@ func TestClientRefusedWhileConnectedOverDoQGetsItsEarlierAnswerBeforeTheConnecti
 	serveRowsUnannounced(t, r.g.acl, "access-control: "+clientAllowed+"/32 refuse\n")
 	query := doqQuery(t, "late.example.")
 	requireRefused(t, query, c.query(query))
-	select {
-	case <-c.conn.Context().Done():
-		t.Fatalf("the connection ended with a query accepted before the change unanswered: %v", context.Cause(c.conn.Context()))
-	case <-time.After(2 * refuseLinger): // time for a gateway that does not wait to close it; one that waits passes whatever the timing
-	}
+	// The wait changes nothing a client can see, so the test looks for the wait itself.
+	eventually(t, "the refused connection's wait for the query accepted before the change", func() bool {
+		return waitingIn("(*idleGroup).Wait(", "(*gateway).serveQUICConn.")
+	})
 	close(release)
 	data, err := readDoQ(t, early)
 	if err != io.EOF {

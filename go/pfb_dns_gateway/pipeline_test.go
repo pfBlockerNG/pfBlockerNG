@@ -135,7 +135,11 @@ func TestAConnectionHasAtMostFourQueriesInFlightAndReadsOnWhenOneFinishes(t *tes
 // itself and not in its cleanup after a return, for the queries the client still has in flight. A gateway that drains
 // changes nothing else a test can see (the slot stays held), so this is the barrier that makes "the gateway has seen
 // the close" observable before anything is asserted about what it keeps.
-func gatewayIsDraining() bool {
+func gatewayIsDraining() bool { return waitingIn("sync.(*WaitGroup).Wait(", "(*gateway).serveConn(") }
+
+// waitingIn reports whether a goroutine of this process is in wait, called by caller: both are parts of a stack frame's
+// function line.
+func waitingIn(wait, caller string) bool {
 	buf := make([]byte, 1<<20)
 	for {
 		if n := runtime.Stack(buf, true); n < len(buf) {
@@ -148,7 +152,7 @@ func gatewayIsDraining() bool {
 		lines := strings.Split(goroutine, "\n")
 		for i, line := range lines {
 			// A frame is two lines, the function and its file; the caller of Wait is the next frame.
-			if strings.HasPrefix(line, "sync.(*WaitGroup).Wait(") && i+2 < len(lines) && strings.Contains(lines[i+2], "(*gateway).serveConn(") {
+			if strings.Contains(line, wait) && i+2 < len(lines) && strings.Contains(lines[i+2], caller) {
 				return true
 			}
 		}
