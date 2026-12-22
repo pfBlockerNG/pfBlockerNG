@@ -1,0 +1,128 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// The config gains a broad deny and an include of a new file, which is still being written before its first row, the
+// allow that is the exception to that deny. The deny must not serve without it. A lease file that was there before
+// changes at every reload and holds nothing back.
+func TestACLNewIncludeStillBeingWrittenHoldsTheRowsAddedWithIt(t *testing.T) {
+	a, dir, _, lease := aclAndLease(t, aclText("10.0.0.0/8 allow"))
+	exceptions := filepath.Join(dir, "exceptions.conf")
+	if err := os.WriteFile(exceptions, []byte("# exceptions\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rewriteFile(t, filepath.Join(dir, "unbound.conf"), "include: "+filepath.Join(dir, "leases.conf")+"\n"+
+		aclText("10.0.0.0/8 deny")+"include: "+exceptions+"\n")
+	a.Refresh()
+	for _, body := range []string{"# exceptions\n# to the deny\n", "# exceptions\n# to the deny\n" + aclText("10.1.0.0/16 allow")} {
+		lease()
+		rewriteFile(t, exceptions, body)
+		a.Refresh()
+		checkLookup(t, a, "10.1.1.1", ACLForward)
+		checkLookup(t, a, "10.2.1.1", ACLForward) // the deny waits as well
+	}
+	lease()
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	checkLookup(t, a, "10.2.1.1", ACLDrop)
+}
+
+// The same for a new file a glob matches: once it is unchanged for one reload it holds nothing back.
+func TestACLNewGlobMatchHoldsRowsOnlyUntilItIsUnchangedOnce(t *testing.T) {
+	a, dir, _ := newACLTree(t, map[string]string{
+		"unbound.conf": "include: {dir}/acl.conf\ninclude: {dir}/leases/*\ninclude: {dir}/leases.conf\n",
+		"acl.conf":     aclText("10.0.0.0/8 allow"),
+		"leases.conf":  "",
+	})
+	lease := leaseRewriter(t, filepath.Join(dir, "leases.conf"))
+	if err := os.MkdirAll(filepath.Join(dir, "leases"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	added := filepath.Join(dir, "leases", "new.conf")
+	if err := os.WriteFile(added, []byte("# new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rewriteFile(t, filepath.Join(dir, "acl.conf"), aclText("10.0.0.0/8 deny"))
+	a.Refresh()
+	lease()
+	rewriteFile(t, added, "# new, longer\n")
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	lease()
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+}
+
+// A new file that is rewritten at every reload and never holds a row, as a lease list that has just been turned on, holds
+// new rows back for ten reloads at most.
+func TestACLNewFileWithoutRowsHoldsRowsForTenReloadsAtMost(t *testing.T) {
+	a, dir, log := newACLTree(t, map[string]string{
+		"unbound.conf": aclText("10.0.0.0/8 allow"),
+		"leases.conf":  "",
+	})
+	lease := leaseRewriter(t, filepath.Join(dir, "leases.conf"))
+	rewriteFile(t, filepath.Join(dir, "unbound.conf"),
+		aclText("10.0.0.0/8 deny")+"include: "+filepath.Join(dir, "leases.conf")+"\n")
+	a.Refresh()
+	for range 9 {
+		lease()
+		a.Refresh()
+	}
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	lease()
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+	if naming, other := stillWaiting(log, filepath.Join(dir, "leases.conf")); naming+other != 0 {
+		t.Errorf("\"still waiting\" lines: got %d, want 0; log:\n%s", naming+other, log.joined())
+	}
+
+	// Known by now, it holds the next change back no longer than any lease file.
+	rewriteFile(t, filepath.Join(dir, "unbound.conf"),
+		aclText("10.0.0.0/8 refuse")+"include: "+filepath.Join(dir, "leases.conf")+"\n")
+	for range 2 {
+		lease()
+		a.Refresh()
+	}
+	checkLookup(t, a, "10.1.1.1", ACLRefuse)
+}
+
+// After a failed start the main file is read while it is still being written, before its first row: every client is
+// forwarded until it is whole, not refused for lack of a row.
+func TestACLMainFileStillBeingWrittenAfterAFailedStartForwardsEveryone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "unbound.conf")
+	a := NewACL(path, t.Logf)
+	for _, body := range []string{"# generated\n", "# generated\nserver:\n", "# generated\nserver:\n" + aclText("10.0.0.0/8 allow")} {
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		a.Refresh()
+		checkLookup(t, a, "10.1.1.1", ACLForward)
+		checkLookup(t, a, "192.0.2.1", ACLForward)
+	}
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	checkLookup(t, a, "192.0.2.1", ACLRefuse)
+}
+
+// A file whose rows are gone, and whose going has gone into force, holds a later change back no longer.
+func TestACLFileThatLostItsRowsNoLongerHoldsAChangeBack(t *testing.T) {
+	a, dir, _, lease := aclAndLease(t, aclText("10.0.0.0/8 allow"))
+	leases := filepath.Join(dir, "leases.conf")
+	rewriteFile(t, leases, aclText("10.1.0.0/16 deny"))
+	settle(a)
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+	lease()
+	settle(a)
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+
+	rewriteFile(t, filepath.Join(dir, "acl.conf"), aclText("10.0.0.0/8 refuse"))
+	for range 2 {
+		lease()
+		a.Refresh()
+	}
+	checkLookup(t, a, "10.1.1.1", ACLRefuse)
+}
