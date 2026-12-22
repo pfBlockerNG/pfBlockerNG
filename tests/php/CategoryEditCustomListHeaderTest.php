@@ -118,10 +118,12 @@ final class CategoryEditCustomListHeaderTest extends TestCase
 	}
 
 	/** A row that is off or on Hold is stored too, and turning it on later would no longer be a new pair. */
-	public function testADisabledSourceIsRefusedAsWell(): void
+	public function testASourceThatIsOffOrOnHoldIsRefusedAsWell(): void
 	{
 		$stored = [self::group('Ads', [], 'own')];
-		$this->assertRefused($this->saveErrors($stored, 1, 'Other', ['Ads_custom'], '', 'ipv4', 'Disabled'), 'Ads_custom', 'Other', 'Ads');
+		foreach (['Disabled', 'Hold'] as $state) {
+			$this->assertRefused($this->saveErrors($stored, 1, 'Other', ['Ads_custom'], '', 'ipv4', $state), 'Ads_custom', 'Other', 'Ads');
+		}
 	}
 
 	public function testAStoredPairStillSavesFromEitherGroup(): void
@@ -163,5 +165,15 @@ final class CategoryEditCustomListHeaderTest extends TestCase
 	{
 		$stored = [self::group('Ad s', ['Ads_feed'], 'own')];
 		$this->assertRefused($this->saveErrors($stored, 1, 'Other', ['Ads_custom']), 'Ads_custom', 'Other', 'Ads');
+
+		$stored = [self::group('Other', ['Ad s_custom'])];
+		$this->assertRefused($this->saveErrors($stored, 1, 'Ads', [], 'own'), 'Ads_custom', 'Other', 'Ads');
+	}
+
+	/** A stored name of special characters only is stripped to nothing, and its Custom List is written as '_custom'. */
+	public function testAStoredNameOfSpecialCharactersOnlyIsCompared(): void
+	{
+		$stored = [self::group('***', ['Ads_feed'], 'own')];
+		$this->assertRefused($this->saveErrors($stored, 1, 'Other', ['_custom']), '_custom', 'Other', '');
 	}
 }
