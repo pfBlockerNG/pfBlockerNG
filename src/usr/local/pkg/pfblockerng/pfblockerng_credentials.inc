@@ -262,9 +262,9 @@ function pfb_credential_sets(): array {
 }
 
 /**
- * The feeds that name each credential set, in any state: a disabled feed keeps its set.
+ * The feeds and hooks that name each credential set, in any state: a disabled feed or hook keeps its set.
  *
- * @return array<string, list<string>> set => each feed as `<kind>: <group> / <header>`
+ * @return array<string, list<string>> set => each feed as `<kind>: <group> / <header>`, then each hook as `Hook: <description or script>`
  */
 function pfb_credential_set_uses(): array {
 	$uses = [];
@@ -278,7 +278,45 @@ function pfb_credential_set_uses(): array {
 			}
 		}
 	}
+	foreach (pfb_hook_rows(config_get_path('installedpackages/pfblockerng/config/0', [])) as $hook) {
+		$label = is_array($hook) && is_string($hook['description'] ?? NULL) && trim($hook['description']) !== '' ? trim($hook['description']) : ($hook['script'] ?? '');
+		foreach (pfb_hook_credential_sets(is_array($hook) ? $hook['credential_sets'] ?? NULL : NULL) as $set) {
+			$uses[$set][] = 'Hook: ' . (is_string($label) ? $label : '');
+		}
+	}
 	return $uses;
+}
+
+/**
+ * Why a Hooks page row cannot choose the credential sets $posted names (issue #5490): only a Starlark hook has them, and an enabled one
+ * needs each set on this firewall with a value in every field, as Core runs it. A disabled hook may name a set this firewall lacks.
+ *
+ * @return list<string>
+ */
+function pfb_hook_credential_errors(string $script, bool $enabled, mixed $posted): array {
+	if ($posted === NULL) {
+		return [];
+	}
+	if (!is_array($posted) || array_filter($posted, static fn(mixed $id): bool => !is_string($id) || preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) !== 1) !== []) {
+		return [gettext('A credential set name is not valid.')];
+	}
+	if ($posted !== [] && !str_ends_with($script, '.star')) {
+		return [gettext('Only a Starlark (.star) hook can use credential sets.')];
+	}
+	$errors = [];
+	$sets = $enabled ? pfb_credential_sets() : [];
+	foreach ($enabled ? array_unique($posted) : [] as $id) {
+		if (!isset($sets[$id])) {
+			$errors[] = sprintf(gettext('The credential set %s does not exist on this firewall. Add it under Feeds > Credentials, or disable this hook.'), $id);
+			continue;
+		}
+		foreach ($sets[$id] as $field => $value) {
+			if ($value === '') {
+				$errors[] = sprintf(gettext('The credential set %1$s has no value for %2$s. Fill it in under Feeds > Credentials, or disable this hook.'), $id, $field);
+			}
+		}
+	}
+	return $errors;
 }
 
 /** The Credentials page, on the editor of the set $set when one is named. */
