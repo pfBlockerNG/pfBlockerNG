@@ -15,15 +15,15 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/pfnl"
 )
 
-// Loaded is pf's main ruleset and what its rules depend on.
+// Loaded is pf's main ruleset, the anchors that it steps into, and what the rules depend on.
 type Loaded struct {
-	Rules  map[uint8][]pfnl.Rule     // by kind: pfnl.Filter, NAT, Binat, RDR
-	Busy   map[Anchor]bool           // the anchors that hold rules
-	Groups map[string][]string       // the interface groups and their members
-	Addrs  map[string][]netip.Prefix // the addresses of each interface, in their networks
+	Rules   map[uint8][]pfnl.Rule      // by kind: pfnl.Filter, NAT, Binat, RDR
+	Anchors map[Anchor][]*pfnl.Ruleset // those of each call that hold rules, in pf's order
+	Groups  map[string][]string        // the interface groups and their members
+	Addrs   map[string][]netip.Prefix  // the addresses of each interface, in their networks
 	// Stopped: pf filters nothing, as after pfSense's setting that disables all packet filtering (pfctl -d), which keeps the rules.
 	Stopped bool
-	read    []*pfnl.Ruleset // the main rulesets, to tell whether they are still loaded
+	read    []*pfnl.Ruleset // every ruleset, to tell whether they are still loaded
 }
 
 // Anchor is an anchor as a rule of one kind steps into it.
@@ -164,7 +164,7 @@ func (c converter) filter(r *pfnl.Rule, at fwsim.Point) (fwsim.Rule, bool) {
 // common is what filter and translation rules share: whether the rule applies at that end, its conditions, and why it cannot be told.
 func (c converter) common(kind uint8, r *pfnl.Rule, at fwsim.Point) (rule fwsim.Rule, ok bool) {
 	if r.Dir == dirIn && at == fwsim.Egress || r.Dir == dirOut && at == fwsim.Ingress || r.Flags&(fragment|expired) != 0 ||
-		r.AnchorCall != "" && !c.Busy[Anchor{kind, r.AnchorCall}] {
+		r.AnchorCall != "" && len(c.Anchors[Anchor{kind, r.AnchorCall}]) == 0 {
 		return rule, false
 	}
 	rule.ID = id(kind, r)

@@ -2,6 +2,7 @@ package pfread
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/pfnl"
@@ -14,7 +15,7 @@ type Source interface {
 	Anchors(path string) ([]string, error)
 }
 
-// Load reads pf's main ruleset of each kind, and whether each anchor it steps into holds rules. While pf loads its rules again it
+// Load reads pf's main ruleset of each kind, and the anchors that it steps into. While pf loads its rules again it
 // starts over, four times at most. Groups and Addrs are the caller's to fill.
 func Load(src Source) (*Loaded, error) {
 	for range 4 {
@@ -26,7 +27,7 @@ func Load(src Source) (*Loaded, error) {
 }
 
 func load(src Source) (*Loaded, error) {
-	l := &Loaded{Rules: map[uint8][]pfnl.Rule{}, Busy: map[Anchor]bool{}}
+	l := &Loaded{Rules: map[uint8][]pfnl.Rule{}, Anchors: map[Anchor][]*pfnl.Ruleset{}}
 	var read []*pfnl.Ruleset
 	for _, kind := range []uint8{pfnl.Filter, pfnl.NAT, pfnl.Binat, pfnl.RDR} {
 		rs, err := src.Rules("", kind)
@@ -37,12 +38,15 @@ func load(src Source) (*Loaded, error) {
 		l.Rules[kind] = rs.Rules
 		for _, r := range rs.Rules {
 			a := Anchor{kind, r.AnchorCall}
-			if _, seen := l.Busy[a]; seen || a.Call == "" {
+			if _, seen := l.Anchors[a]; seen || a.Call == "" {
 				continue
 			}
-			if l.Busy[a], err = busy(src, a); err != nil {
+			sets, err := anchors(src, a)
+			if err != nil {
 				return nil, stale(src, read, err) // a reload may have taken the anchor away
 			}
+			read = append(read, sets...)
+			l.Anchors[a] = slices.DeleteFunc(sets, func(rs *pfnl.Ruleset) bool { return len(rs.Rules) == 0 })
 		}
 	}
 	if err := stale(src, read, nil); err != nil {
@@ -64,13 +68,13 @@ func stale(src Source, read []*pfnl.Ruleset, err error) error {
 	return err
 }
 
-// busy is whether the anchor holds rules of its kind. A call that ends in "/*" steps into each anchor directly in that path.
-func busy(src Source, a Anchor) (bool, error) {
+// anchors reads the rulesets that the call steps into. One that ends in "/*" steps into each anchor directly in that path.
+func anchors(src Source, a Anchor) (out []*pfnl.Ruleset, err error) {
 	paths := []string{a.Call}
 	if parent, ok := strings.CutSuffix(a.Call, "/*"); ok {
 		kids, err := src.Anchors(parent)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		paths = paths[:0]
 		for _, k := range kids {
@@ -80,11 +84,9 @@ func busy(src Source, a Anchor) (bool, error) {
 	for _, p := range paths {
 		rs, err := src.Rules(p, a.Kind)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
-		if len(rs.Rules) > 0 {
-			return true, nil
-		}
+		out = append(out, rs)
 	}
-	return false, nil
+	return out, nil
 }

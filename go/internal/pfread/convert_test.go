@@ -156,7 +156,7 @@ func TestRulesThatCannotBeToldAreUnknown(t *testing.T) {
 		"a translation of a filter rule":  {rule: pfnl.Rule{Action: match, NAT: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("192.0.2.1/32")}}}}, unknown: "pool"},
 		"a redirection of a filter rule":  {rule: pfnl.Rule{Action: match, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("192.0.2.1/32")}}}}, unknown: "pool"},
 	} {
-		l := &Loaded{Rules: map[uint8][]pfnl.Rule{pfnl.Filter: {c.rule}}, Busy: map[Anchor]bool{{pfnl.Filter, "openvpn/*"}: true, {pfnl.NAT, "ipsec/*"}: true}}
+		l := &Loaded{Rules: map[uint8][]pfnl.Rule{pfnl.Filter: {c.rule}}, Anchors: map[Anchor][]*pfnl.Ruleset{{pfnl.Filter, "openvpn/*"}: {{}}, {pfnl.NAT, "ipsec/*"}: {{}}}}
 		rs := Convert(l)
 		got := rs.Ingress[2].Rules
 		if c.gone {
@@ -295,8 +295,8 @@ func TestTranslations(t *testing.T) {
 				{Nr: 1, Action: 7, Iface: "igb1"},
 			},
 		},
-		Busy:  map[Anchor]bool{},
-		Addrs: map[string][]netip.Prefix{"igb0": pfx("203.0.113.1/24", "2001:db8::1/64", "2001:db8:5::1/64")},
+		Anchors: map[Anchor][]*pfnl.Ruleset{},
+		Addrs:   map[string][]netip.Prefix{"igb0": pfx("203.0.113.1/24", "2001:db8::1/64", "2001:db8:5::1/64")},
 	}
 	src4 := addrs(false, span("192.168.1.0/24"))
 	rdr1 := fwsim.Rule{ID: "rdr/1", Final: true, Match: fwsim.Match{In: names(false, "igb0"), Family: 4, Proto: []uint8{tcp},
@@ -363,7 +363,7 @@ func TestTranslationsThatCannotBeToldAreUnknown(t *testing.T) {
 		"an interface for binat":     {pfnl.Binat, pfnl.Rule{Action: pfnl.Binat, Family: inet, Src: pfnl.Endpoint{Addr: pfnl.Addr{Type: 2, Name: "igb7"}}, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}}, "pool"},
 		"another action":             {pfnl.NAT, pfnl.Rule{Action: pass}, "action"},
 	} {
-		rs := Convert(&Loaded{Rules: map[uint8][]pfnl.Rule{c.kind: {c.rule}}, Busy: map[Anchor]bool{{pfnl.RDR, "tftp-proxy/*"}: true}})
+		rs := Convert(&Loaded{Rules: map[uint8][]pfnl.Rule{c.kind: {c.rule}}, Anchors: map[Anchor][]*pfnl.Ruleset{{pfnl.RDR, "tftp-proxy/*"}: {{}}}})
 		var got []fwsim.Rule
 		for _, l := range append(rs.Ingress[:2:2], rs.Egress[:2]...) {
 			got = append(got, l.Rules...)
@@ -425,8 +425,8 @@ func TestAConnectionThroughTheStagingFirewall(t *testing.T) {
 					RDR: pfnl.Pool{Ports: [2]uint16{22, 0}, Targets: []pfnl.Target{{Addr: net("192.168.1.20/32")}}}},
 			},
 		},
-		Busy:  map[Anchor]bool{},
-		Addrs: map[string][]netip.Prefix{"vtnet0": pfx("10.10.0.10/24"), "vtnet1": pfx("192.168.1.1/24")},
+		Anchors: map[Anchor][]*pfnl.Ruleset{},
+		Addrs:   map[string][]netip.Prefix{"vtnet0": pfx("10.10.0.10/24"), "vtnet1": pfx("192.168.1.1/24")},
 	}
 	rs := Convert(l)
 	at := func(a string, port uint16) fwsim.Endpoint {
@@ -464,7 +464,7 @@ func TestAConnectionThroughTheStagingFirewall(t *testing.T) {
 		t.Errorf("UDP from the LAN, which no rule passes: %+v", ike)
 	}
 
-	l.Busy[Anchor{pfnl.Filter, "openvpn/*"}] = true
+	l.Anchors[Anchor{pfnl.Filter, "openvpn/*"}] = []*pfnl.Ruleset{{}}
 	vpn, err := fwsim.Simulate(Convert(l), env{}, fwsim.Packet{In: "ovpns1", Proto: tcp, Src: at("10.8.0.2", 40000), Dst: at("192.168.1.20", 22)})
 	if err != nil {
 		t.Fatal(err)
