@@ -199,4 +199,38 @@ final class DnsblFeedLineRoutingTest extends TestCase
 	{
 		$this->assertSame($rows, $this->parseLine($feedLine, FALSE, FALSE), "strict [{$feedLine}]");
 	}
+
+	/**
+	 * issue #5435: an Adblock feed keeps these name endings, bare and in a hosts line.
+	 * Two U+3002 stay dropped.
+	 *
+	 * @return array<string, array{string, list<array{0: string, 1: string}>}>
+	 */
+	public static function adblockNameEndingProvider(): array
+	{
+		$kept = [['d', 'example.com']];
+		$names = [
+			'U+3002'            => "example.com\u{3002}",
+			'U+FF0E'            => "example.com\u{FF0E}",
+			'U+FF61'            => "example.com\u{FF61}",
+			'root dot, U+FE00'  => "example.com.\u{FE00}",
+		];
+		$rows = [];
+		foreach ($names as $label => $name) {
+			$rows[$label] = [$name, $kept];
+			$rows["{$label}, hosts"] = ["0.0.0.0 {$name}", $kept];
+		}
+		$rows['IDN, two root dots'] = ["b\u{00FC}cher.example.com..", [['d', 'xn--bcher-kva.example.com']]];
+		$rows['two U+3002'] = ["example.com\u{3002}\u{3002}", []];
+		return $rows;
+	}
+
+	/** @param list<array{0: string, 1: string}> $rows */
+	#[DataProvider('adblockNameEndingProvider')]
+	public function testAnAdblockFeedKeepsAFullStopNameEnding(string $feedLine, array $rows): void
+	{
+		foreach ([TRUE, FALSE] as $lenient) {
+			$this->assertSame($rows, $this->parseLine($feedLine, TRUE, $lenient), "[{$feedLine}] lenient=" . var_export($lenient, TRUE));
+		}
+	}
 }
