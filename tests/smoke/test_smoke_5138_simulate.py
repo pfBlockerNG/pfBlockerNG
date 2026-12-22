@@ -199,9 +199,11 @@ def test_the_reader_reads_every_loaded_rule(box: Box, go_toolchain: GoToolchain,
         f"port = {FORWARDED}",
         f"binat on {box.wan} inet from {ONE_TO_ONE[0]}",
         "fd00:5138::/64",
-        "rdr on " + box.lan,
     ):
         assert wanted in rules, f"pfSense did not load the rule with {wanted!r}:\n{rules}"
+    # pfSense 26.10 loads a port forward as "rdr pass on".
+    reflected = rf"rdr (pass )?on {box.lan} .*port = {FORWARDED} "
+    assert re.search(reflected, rules), f"pfSense did not load the reflected port forward:\n{rules}"
 
 
 def _simulate(vm: SmokeVM, packet: dict[str, Any]) -> dict[str, Any]:
