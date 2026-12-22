@@ -192,8 +192,8 @@ func TestAMemberNamingTheExtractionFolderWritesNothing(t *testing.T) {
 	}
 }
 
-// redact hides every URL query and every form a secret travels in, and leaves reason codes alone: a short secret is no
-// reason to rewrite them.
+// redact hides every form a known secret travels in, and leaves reason codes and the URLs a row was given alone: a short
+// secret is no reason to rewrite them, and a key typed into a URL is no known secret (#5492).
 func TestRedactHidesSecretsAndKeepsReasonCodes(t *testing.T) {
 	cfg := ExtrasConfig{MaxMindAccount: "123456", MaxMindKey: "maxmind-key", ASNToken: "asn token+1"}
 	row := Extra{Username: "user", Password: "p w+d~x"}
@@ -205,8 +205,8 @@ func TestRedactHidesSecretsAndKeepsReasonCodes(t *testing.T) {
 		want string
 	}{
 		{in: "staging_space_low", x: short, want: "staging_space_low"},
-		{in: `Get "HTTP://lists.example/bl.tar.gz?key=v": refused`, x: row, gone: []string{"key=v"}},
-		{in: "fetch 'ftp://lists.example/bl.tar.gz?key=v' failed", x: row, gone: []string{"key=v"}},
+		{in: `Get "HTTP://lists.example/bl.tar.gz?key=v": refused`, x: row, want: `Get "HTTP://lists.example/bl.tar.gz?key=v": refused`},
+		{in: "fetch ftp://bl:Sup3rSecret@h/x?key=v failed", x: row, want: "fetch ftp://bl:Sup3rSecret@h/x?key=v failed"},
 		{in: "sent p%20w+d~x and p+w%2Bd~x and p%20w%2Bd~x", x: row, gone: []string{"p%20w+d~x", "p+w%2Bd~x", "p%20w%2Bd~x"}},
 		{in: "auth " + base64.StdEncoding.EncodeToString([]byte("user:p w+d~x")), x: row, gone: []string{"dXNlcjpw"}},
 		{in: "auth " + base64.StdEncoding.EncodeToString([]byte("123456:maxmind-key")), x: row, gone: []string{"MTIzNDU2"}},
@@ -268,16 +268,23 @@ func TestAnExtrasExtractionFailureIsWordedAsPHPWordsIt(t *testing.T) {
 	}
 }
 
-// A longer secret is hidden whole even when a shorter one is part of it, and a query quoted with escaped quotes is
-// hidden to its end.
-func TestRedactHidesALongerSecretWholeAndAQuotedQuery(t *testing.T) {
+// A longer secret is hidden whole even when a shorter one is part of it.
+func TestRedactHidesALongerSecretWhole(t *testing.T) {
 	cfg := ExtrasConfig{MaxMindKey: "abcdef", ASNToken: "abcdefSECRETTAIL"}
-	for in, gone := range map[string]string{
-		"sent abcdefSECRETTAIL": "SECRETTAIL",
-		`Get "http://lists.example/bl.tar.gz?key=q\"tok en\"": dial`: "tok en",
-	} {
-		if got := cfg.redact(in, Extra{}); strings.Contains(got, gone) {
-			t.Errorf("redact(%q) = %q still holds %q", in, got, gone)
+	if got := cfg.redact("sent abcdefSECRETTAIL", Extra{}); strings.Contains(got, "SECRETTAIL") {
+		t.Errorf("redact = %q still holds SECRETTAIL", got)
+	}
+}
+
+// The ipinfo token Core puts in an asn row's URL is hidden there whatever its length: the URL a failure names is the
+// row's own, the token [redacted] (#5492).
+func TestRedactNamesAnASNRowsURLWithoutItsToken(t *testing.T) {
+	const asn = "https://ipinfo.io/data/free/asn.csv.gz?token="
+	for token, sent := range map[string]string{"ab1": "ab1", "a b+1": "a%20b%2B1", "LongToken1234": "LongToken1234"} {
+		in := `Get "` + asn + sent + `": dial tcp: refused`
+		got := ExtrasConfig{ASNToken: token}.redact(in, Extra{Kind: "asn", URL: asn})
+		if want := `Get "` + asn + `[redacted]": dial tcp: refused`; got != want {
+			t.Errorf("token %q: redact(%q) = %q, want %q", token, in, got, want)
 		}
 	}
 }
@@ -312,18 +319,11 @@ func TestABlacklistArchiveThatCannotBeKeptIsAPublicationFailure(t *testing.T) {
 	}
 }
 
-// An apostrophe in a URL's path or query does not stop the query being hidden, and a password sent without a user is
-// hidden in the Basic authorization it makes.
-func TestRedactHidesQueriesPastAnApostropheAndAUserlessAuthorization(t *testing.T) {
-	cfg := ExtrasConfig{MaxMindKey: "maxmind-key"}
-	for in, gone := range map[string]string{
-		`Get "https://h/x?token=ab'SECRETVALUE": dial`:                   "SECRETVALUE",
-		`Get "https://h/o'brien/list.tgz?key=PATHSECRET": dial`:          "PATHSECRET",
-		"auth " + base64.StdEncoding.EncodeToString([]byte(":hunter22")): "Omh1bnRlcjIy",
-	} {
-		if got := cfg.redact(in, Extra{Password: "hunter22"}); strings.Contains(got, gone) {
-			t.Errorf("redact(%q) = %q still holds %q", in, got, gone)
-		}
+// A password sent without a user is hidden in the Basic authorization it makes.
+func TestRedactHidesAUserlessAuthorization(t *testing.T) {
+	in := "auth " + base64.StdEncoding.EncodeToString([]byte(":hunter22"))
+	if got := (ExtrasConfig{}).redact(in, Extra{Password: "hunter22"}); strings.Contains(got, "Omh1bnRlcjIy") {
+		t.Errorf("redact(%q) = %q still holds the authorization", in, got)
 	}
 }
 
@@ -333,36 +333,6 @@ func TestRedactHidesAShortPasswordsAuthorization(t *testing.T) {
 	if got := (ExtrasConfig{}).redact("auth "+auth+" staging_space_low", Extra{Username: "user", Password: "pw12"}); strings.Contains(got, auth) ||
 		!strings.Contains(got, "staging_space_low") {
 		t.Errorf("redact = %q, want the authorization hidden and the reason code kept", got)
-	}
-}
-
-// A URL's userinfo is hidden like its query, and an escaped quote in its path does not stop the query being hidden.
-func TestRedactHidesUserinfoAndAQueryPastAnEscapedQuote(t *testing.T) {
-	for in, gone := range map[string]string{
-		"fetch ftp://bl:Sup3rSecret@hostile.example/ut1.tar.gz failed": "Sup3rSecret",
-		`Get "http://user:pw@h/x": dial`:                               "user:pw",
-		`Get "https://h/a\"b?key=TOKENVALUE": dial`:                    "TOKENVALUE",
-	} {
-		if got := (ExtrasConfig{}).redact(in, Extra{}); strings.Contains(got, gone) {
-			t.Errorf("redact(%q) = %q still holds %q", in, got, gone)
-		}
-	}
-}
-
-// A row's own query is hidden whole, past a space that ends the URL pattern (Go's client quotes a URL with %q, which keeps
-// a space; PHP's FILTER_VALIDATE_URL would have refused the URL).
-func TestRedactHidesARowsQueryPastASpace(t *testing.T) {
-	const u = "http://127.0.0.1:1/ut1.tar?k=a SECRETSPACE"
-	if got := (ExtrasConfig{}).redact(`Get "`+u+`": dial tcp`, Extra{URL: u}); strings.Contains(got, "SECRETSPACE") {
-		t.Errorf("redact = %q still holds the query", got)
-	}
-}
-
-// A URL's userinfo is hidden through the last "@" before its host, as net/url splits it; an "@" in the path stays.
-func TestRedactHidesUserinfoThroughTheLastAt(t *testing.T) {
-	const in = "fetch ftp://user:pa@rest@host/x/a@b failed"
-	if got, want := (ExtrasConfig{}).redact(in, Extra{}), "fetch ftp://[redacted]@host/x/a@b failed"; got != want {
-		t.Errorf("redact(%q) = %q, want %q", in, got, want)
 	}
 }
 

@@ -679,6 +679,19 @@ def test_dedup_and_reputation_help_state_the_direction_rule(webui: WebUI) -> Non
         assert text in resp.text, f"{path}: expected the help to hold {text!r}, actual: it does not"
 
 
+def test_feed_editor_help_says_a_key_in_the_source_shows_in_the_logs(webui: WebUI) -> None:
+    """The feed editor's help says the logs show a source as written and hide only the sets' values (#5492)."""
+    text = (
+        "The logs hide the values of the sets, and show a source as it is written: "
+        "a key typed into the source itself shows there."
+    )
+    for kind in ("ipv4", "ipv6", "dnsbl"):
+        path = f"/pfblockerng/pfblockerng_category_edit.php?type={kind}"
+        resp = webui.get(path)
+        assert resp.status_code == 200, f"{path}: expected HTTP 200, actual {resp.status_code}"
+        assert text in resp.text, f"{path}: expected the help to hold {text!r}, actual: it does not"
+
+
 def test_aggregation_help_states_what_is_merged(webui: WebUI) -> None:
     """The help of CIDR Aggregation and of the aggregated aliases says which networks are merged (#5130, #5132)."""
     resp = webui.get(_IP_PAGE)

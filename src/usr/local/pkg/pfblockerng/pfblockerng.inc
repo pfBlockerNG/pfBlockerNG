@@ -16817,61 +16817,6 @@ function pfb_feed_filter_enabled(): bool {
 }
 
 
-// Issue #890: redact the query string and userinfo ('user:pass@') from a feed/download URL
-// before it is written to any log — either can carry a credential, and log files ship inside
-// pfSense support bundles. scheme/host/port/path are kept for diagnosability. A well-formed
-// http(s)/ftp/rsync:// URL is rebuilt from parse_url() (userinfo dropped, query replaced with
-// '[redacted]'); anything parse_url() can't parse (malformed input, or the '[user@]host::module'
-// rsync shorthand) falls back to a regex strip — when in doubt this over-redacts.
-function pfb_redact_url($url) {
-	if (!is_string($url) || $url === '') {
-		return (string) $url;
-	}
-
-	$parts = parse_url($url);
-	if (is_array($parts) && !empty($parts['host'])) {
-		$scheme		= $parts['scheme'] ?? '';
-		$redacted	= ($scheme !== '' ? "{$scheme}://" : '//') . $parts['host'];
-		if (isset($parts['port'])) {
-			$redacted .= ":{$parts['port']}";
-		}
-		$redacted .= $parts['path'] ?? '';
-		if (isset($parts['query'])) {
-			$redacted .= '?[redacted]';
-		}
-		return $redacted;
-	}
-
-	// Fallback (parse_url found no host): a malformed URL, or pfBlockerNG's bare
-	// rsync '[user@]host::module' shorthand. Strip a '[scheme://]user[:pass]@'
-	// userinfo prefix using the RIGHTMOST '@' in the authority -- an rsync
-	// password may itself contain a literal '@' (as Core's feed-host vetting knows,
-	// go/pfb_core/feedfetch/vet.go), so a first-'@' split would leak part of it --
-	// then drop any query AND fragment, either of which can carry a credential.
-	$prefix		= '';
-	$body		= $url;
-	if (preg_match('#^([a-z][a-z0-9+.-]*://|//)#i', $body, $m)) {
-		$prefix	= $m[0];
-		$body	= substr($body, strlen($prefix));
-	}
-	$auth_end	= strcspn($body, '/?#');		// authority = up to the first /?#
-	$authority	= substr($body, 0, $auth_end);
-	$tail		= substr($body, $auth_end);
-	$at		= strrpos($authority, '@');
-	if ($at !== FALSE) {
-		$authority = substr($authority, $at + 1);
-	}
-	$redacted	= $prefix . $authority . $tail;
-	$cut		= strcspn($redacted, '?#');		// truncate a query OR fragment
-	if ($cut < strlen($redacted)) {
-		$redacted = substr($redacted, 0, $cut) . '?[redacted]';
-	}
-	return $redacted;
-}
-
-
-
-
 // Collect tracker IDs from non-pfBlockerNG filter/rule rows so both tracker generators
 // can avoid minting an ID that collides with a GUI or third-party rule. Only filter/rule
 // is consulted -- NAT rules carry no tracker. Rows owned by pfBlockerNG (pfb_is_managed_obj)

@@ -96,6 +96,8 @@ final class FeedCredentialsConvertTest extends TestCase
 				['credential' => 'pulsedive', 'url' => 'https://pulsedive.com/premium?key={api_key}&types=ip']],
 			'a key in the path, of an alternate' => ['https://data.phishtank.com/data/a%2Fb+c/online-valid.csv.bz2', 'phishtank', ['app_key' => 'a/b+c'],
 				['credential' => 'phishtank', 'url' => 'https://data.phishtank.com/data/{app_key}/online-valid.csv.bz2']],
+			'a key in the path that ends in =' => ['https://data.phishtank.com/data/abcdef1235=/online-valid.csv.bz2', 'phishtank',
+				['app_key' => 'abcdef1235='], ['credential' => 'phishtank', 'url' => 'https://data.phishtank.com/data/{app_key}/online-valid.csv.bz2']],
 			'an encoded key, as the server reads it' => [self::QFEEDS . 'a%2Bb+c==%26', 'qfeeds', ['api_token' => 'a+b c==&'],
 				['credential' => 'qfeeds', 'url' => self::QFEEDS . '{api_token}']],
 			'a raw slash and question mark in the query' => [self::QFEEDS . 'ab/c?d==', 'qfeeds', ['api_token' => 'ab/c?d=='],

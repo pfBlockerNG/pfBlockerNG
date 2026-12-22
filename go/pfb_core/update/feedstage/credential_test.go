@@ -9,7 +9,8 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedcred"
 )
 
-// The reject line of a transfer that breaks or is too large names the URL template, never the URL with the set's value.
+// The reject line of a transfer that breaks or is too large names the URL template as stored, its query too (#5492), never
+// the URL with the set's value.
 func TestTheRejectLineOfACredentialSetNamesTheTemplate(t *testing.T) {
 	for stageName, answer := range map[string]http.HandlerFunc{
 		"fetch": func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) },
@@ -27,7 +28,7 @@ func TestTheRejectLineOfACredentialSetNamesTheTemplate(t *testing.T) {
 			if got := run(stage, feed, "download"); got.Disposition != "failed" {
 				t.Fatalf("Run = %+v, want failed", got)
 			}
-			if !strings.Contains(log.String(), " stage="+stageName+" ") || !strings.Contains(log.String(), "detected="+base+"/{key}/list\n") ||
+			if !strings.Contains(log.String(), " stage="+stageName+" ") || !strings.Contains(log.String(), "detected="+base+"/{key}/list?k={key}\n") ||
 				strings.Contains(log.String(), "s3cret") {
 				t.Errorf("the log = %q, want the template at the stage %s", log.String(), stageName)
 			}
