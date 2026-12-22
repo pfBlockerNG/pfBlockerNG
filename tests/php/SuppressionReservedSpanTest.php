@@ -80,6 +80,17 @@ final class SuppressionReservedSpanTest extends TestCase
 		$this->assertSame($expected, self::entries($line, [], 'regex'), 'regex format');
 	}
 
+	/** A DShield row (start, end and prefix length, separated by tabs) has its own path through the auto parser. */
+	public function testATabSeparatedRangeKeepsItsPublicPart(): void
+	{
+		$this->assertSame(['11.0.0.0/8'], self::entries("10.0.0.0\t11.255.255.255\t7"), 'IPv4');
+	}
+
+	public function testATabSeparatedIpv6RangeKeepsItsPublicPart(): void
+	{
+		$this->assertSame(['2001:db9::/32'], self::entries("2001:db8::\t2001:db9:ffff:ffff:ffff:ffff:ffff:ffff\t31"), 'IPv6');
+	}
+
 	/**
 	 * Every IPv4 row that covers a reserved block, at every width from /1 up to one bit wider than the block, publishes
 	 * exactly the row minus the reserved blocks: no published row touches one, and no public address is lost.
