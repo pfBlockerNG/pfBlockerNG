@@ -16,6 +16,8 @@ require_once __DIR__ . '/UpdatePassTrait.php';
  *   it registers. Only the tables of aliases that are no longer registered are removed.
  * - issue #5413: a pass that adds an alias to config.xml launches a filter reload, because pfSense left every rule that
  *   names the missing alias out of the loaded ruleset.
+ * - issue #5460: a pass that writes the missing file of an alias already in config.xml launches a filter reload too: a
+ *   reload that ran while the file was missing may have left a rule that names the alias out of the ruleset.
  *
  * Real update passes on a temp tree (UpdatePassTrait).
  */
@@ -135,6 +137,24 @@ final class AliasUserRuleApplyTest extends TestCase
 		config_set_path($enable, 'on');
 		$this->assertSame(1, $this->updatePass(TRUE, $group), 'the alias is back: the filter is reloaded; log: ' . $this->log());
 		$this->assertSame([self::ALIAS], self::aliases());
+	}
+
+	public function testAPassThatWritesTheMissingFileOfARegisteredAliasReloadsTheFilterOnce(): void
+	{
+		config_set_path('filter/rule', [self::FILTER_RULE]);
+		$group = self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $group);
+		$file = "{$this->dir}/aliastables/" . self::ALIAS . '.txt';
+		$this->assertSame([self::ALIAS], self::aliases(), 'before: the alias is registered');
+		$this->assertTrue(unlink($file), 'before: the alias file is gone, as on a node that received the alias with the configuration');
+
+		$this->assertSame(1, $this->updatePass(TRUE, $group), 'the file is back: the filter is reloaded; log: ' . $this->log());
+		$this->assertSame('192.0.2.1', $this->aliasFile(), 'given: the pass wrote the alias file');
+		$this->assertSame([self::ALIAS], self::aliases(), 'given: the alias stayed registered');
+		$this->assertSame([self::FILTER_RULE], config_get_path('filter/rule'), 'the user\'s rule is unchanged');
+
+		$this->assertSame(0, $this->updatePass(TRUE, $group), 'a file that is there needs no reload; log: ' . $this->log());
+		$this->assertStringContainsString('skipping Filter Reload', $this->log());
 	}
 
 	/** The group Watch with a changed Custom List, marked as changed as the group editor does. @return array<string, mixed> */
