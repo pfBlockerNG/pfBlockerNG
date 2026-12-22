@@ -5183,6 +5183,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	if ($exist_aliases !== $new_aliases) {
 		config_set_path('aliases/alias', $new_aliases);
 		write_config('pfBlockerNG: saving Aliases');
+		// issue #5413: pfSense leaves a rule out of the loaded ruleset while the alias it names is missing, and a user's
+		// rule over an alias that is back is no pfB rule change.
+		if (array_diff(array_column($pfb_aliases_expected, 'name'), array_column($pfb_aliases_current, 'name')) !== []) {
+			$pfb['filter_configure'] = TRUE;
+		}
 	}
 	unset($new_aliases, $exist_aliases);
 
@@ -5190,7 +5195,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	#	Assign Rules	#
 	#########################
 
-	// Any pfB alias not in this list will be killed.
+	// Any pfB alias that is neither in this list nor registered will be killed.
 	$pfb_active_aliases = null;
 
 	// Only execute if autorules are defined or if an alias has been removed.
@@ -5401,7 +5406,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			// to pre-sync the kernel before filter_configure runs. The delta apply
 			// (pfb_apply_alias_delta) is used only on the no-rule-change path below.
 			$pfb_active_aliases = isset($pfb_active_aliases) ? array_unique($pfb_active_aliases) : [];
-			$pfb_table_keep_aliases = pfb_rule_change_keep_aliases($new_aliases_list);
 			$final_alias        = empty($pfb_alias_lists)
 				? []
 				: array_values(array_intersect(array_unique($pfb_alias_lists), $pfb_active_aliases));
@@ -5416,16 +5420,14 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				}
 			}
 			foreach ($pfb_tables as $pfb_table) {
-				if (in_array($pfb_table, $pfb_active_aliases) || in_array($pfb_table, $pfb_presync, TRUE)) {
+				// issue #5412: a registered alias may serve only a user's NAT rule, or another package (the aggregates).
+				// The loaded ruleset uses its table until filter_configure() rebuilds it.
+				if (in_array($pfb_table, $pfb_active_aliases) || in_array($pfb_table, $pfb_presync, TRUE)
+				    || in_array($pfb_table, $new_aliases_list, TRUE)) {
 					continue;
-				} elseif (in_array($pfb_table, $pfb_table_keep_aliases, TRUE)) {
-					// Aggregates are urltable aliases, so ADR-11 deliberately gives them no rule.
-					// Keep selected registrations for filter_configure() to rebuild below.
-					continue;
-				} else {
-					// Remove inactive pfB aliastables
-					pfb_pfctl_table_op($pfb_table, 'kill');
 				}
+				// Remove inactive pfB aliastables
+				pfb_pfctl_table_op($pfb_table, 'kill');
 			}
 			// De-Duplication family tables load in configuration order (pfb_ip_dedup_family_walk()), not pf's table order.
 			foreach (pfb_ip_dedup_family_walk($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], $pfb_presync, $pfb_dedup_families,
@@ -5446,7 +5448,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			pfb_logger("{$log}", 1);
 
 			$log = localize_text($pfb_reload_owed ? "No changes to Firewall rules, applying Filter Reload an earlier pass could not launch"
-				: "No changes to Firewall rules, skipping Filter Reload");
+				: ($pfb['filter_configure'] ? "No changes to Firewall rules, applying Filter Reload for a new alias, DNS Redirect or DoT/DoQ Block"
+				: "No changes to Firewall rules, skipping Filter Reload"));
 			logger(LOG_NOTICE, $log, LOG_PREFIX_PKG_PFBLOCKERNG);
 			pfb_logger("{$log}\n", 1);
 

@@ -14367,23 +14367,6 @@ function pfb_select_reload_aliases(
 	return $final_alias;
 }
 
-/**
- * Return the currently registered aggregate aliases that rule-change cleanup must keep alive.
- *
- * Aggregate aliases are registered urltables without firewall rules; unrelated orphan tables
- * remain removable and rule-referenced aliases stay in the caller's active set.
- */
-function pfb_rule_change_keep_aliases(array $registered_aliases): array {
-	$aggregate_aliases = array();
-	foreach (PFB_AGGREGATE_TYPES as $type) {
-		foreach (array('v4', 'v6') as $family) {
-			$aggregate_aliases[] = "pfB_{$type}_Aggregated_{$family}";
-		}
-	}
-
-	return array_values(array_intersect($registered_aliases, $aggregate_aliases));
-}
-
 
 /**
  * Concatenate the content of the member .txt files for one alias.
