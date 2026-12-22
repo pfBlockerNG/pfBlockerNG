@@ -23775,7 +23775,9 @@ function pfb_feed_local_networks(): array {
 	$behind   = array();
 	$networks = array();
 	foreach (get_configured_interface_list() as $interface) {
-		if (interface_has_gateway($interface) || interface_has_gatewayv6($interface)) {
+		// A DHCP interface is an uplink too while pfSense knows no gateway for it. The other uplink types always have one.
+		if (config_get_path("interfaces/{$interface}/ipaddr") === 'dhcp' ||
+		    interface_has_gateway($interface) || interface_has_gatewayv6($interface)) {
 			continue;
 		}
 		$behind[$interface] = TRUE;
