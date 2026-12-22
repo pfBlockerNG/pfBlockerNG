@@ -121,7 +121,7 @@ func TestOneAddressHasAtMostFourUpstreamTCPConnectionsAndEveryLargeAnswerArrives
 				select {
 				case h.tokens <- struct{}{}:
 				case <-time.After(watchdog):
-					t.Fatalf("STUCK/ENVIRONMENT: Unbound has no query over TCP with %d large answers still owed", large-i)
+					t.Fatalf("Unbound is asked nothing over TCP with %d of %d large answers still owed: a query over the share was dropped", large-i, large)
 				}
 				if reply := awaitBytes(t, replies); !bytes.HasSuffix(reply, []byte("full-answer")) {
 					t.Fatalf("answer %d is %x, want the whole one", i+1, reply)
