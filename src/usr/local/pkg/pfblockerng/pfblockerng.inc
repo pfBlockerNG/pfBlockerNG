@@ -26100,13 +26100,13 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			// Process Emerging Threats IQRisk if required
 			if (strpos($list_url, 'iprepdata.txt') !== FALSE) {
 				// issue #5384: a plain download was renamed onto .orig; keep a gzip of the full body.
+				// One fixed name per feed: a copy left by a stopped pass is replaced by the next one.
 				if (!file_exists($file_download)) {
-					$et_raw_tmp = @tempnam(dirname($file_download), '.pfbet');
-					if ($et_raw_tmp === FALSE
-						|| !@copy($orig_download, 'compress.zlib://' . $et_raw_tmp)
+					$et_raw_tmp = "{$file_download}.tmp";
+					if (!@copy($orig_download, 'compress.zlib://' . $et_raw_tmp)
 						|| !@rename($et_raw_tmp, $file_download)) {
-						if (is_string($et_raw_tmp)) {
-							unlink_if_exists($et_raw_tmp);
+						if (is_file($et_raw_tmp)) {
+							@unlink($et_raw_tmp);
 						}
 						pfb_logger("\n[pfb_download] {$header} the full ET download was not kept; a later reload leaves the lists as they are\n", 2);
 					}

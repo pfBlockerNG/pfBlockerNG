@@ -307,29 +307,24 @@ function pfb_apply_geoip_orig_pipeline(string $source, string $orig, string $mir
 }
 
 function pfb_apply_gunzip_orig_pipeline(string $source, string $orig, ?callable $consumer = NULL): bool {
-	$published = FALSE;
-	if (file_exists($source)) {
-		// issue #2115: stage beside the active file — a redirect onto $orig truncates
-		// the last-good publication before gunzip's exit status can be read.
-		$staged = "{$orig}.tmp";
-		$output = array();
-		// issue #2658: same expansion ceiling every pfb_download() extraction runs under.
-		exec(pfb_extract_cmd('/usr/bin/gunzip -c ' . escapeshellarg($source) . ' > ' . escapeshellarg($staged)), $output, $retval);
-		if ($retval === 0 && pfb_apply_trailing_newline_ok($staged)) {
-			$published = @rename($staged, $orig);
-		}
-		if (!$published) {
-			@unlink($staged);
-			return FALSE;
-		}
-	} else {
-		// issue #5384: the full download is not kept, so the published list stays.
+	// issue #5384: the full download is not kept, so the published list stays.
+	if (!file_exists($source)) {
 		return FALSE;
 	}
-	if ($consumer !== NULL && file_exists($orig)) {
+	// issue #2115: stage beside the active file — a redirect onto $orig truncates
+	// the last-good publication before gunzip's exit status can be read.
+	$staged = "{$orig}.tmp";
+	$output = array();
+	// issue #2658: same expansion ceiling every pfb_download() extraction runs under.
+	exec(pfb_extract_cmd('/usr/bin/gunzip -c ' . escapeshellarg($source) . ' > ' . escapeshellarg($staged)), $output, $retval);
+	if ($retval !== 0 || !pfb_apply_trailing_newline_ok($staged) || !@rename($staged, $orig)) {
+		@unlink($staged);
+		return FALSE;
+	}
+	if ($consumer !== NULL) {
 		$consumer($orig);
 	}
-	return $published;
+	return TRUE;
 }
 
 /**
