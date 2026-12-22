@@ -311,6 +311,24 @@ func ruleHead(words []string) (key, netblock string, tail []string, ok bool) {
 	return key, words[1], words[2:], true
 }
 
+// rowContinues reports whether a row's netblock, or the action of an access-control row, is not on its line: Unbound
+// takes the next word of the file, whichever line it is on.
+func rowContinues(line string) bool {
+	words, ok := aclWords(line)
+	if !ok || len(words) == 0 {
+		return false
+	}
+	key, glued, found := strings.Cut(words[0], ":")
+	values, need := len(words)-1, 1
+	if glued != "" {
+		values++
+	}
+	if key == "access-control" {
+		need = 2
+	}
+	return found && values < need
+}
+
 // parseACLLine accepts `access-control: <netblock> <action>`; a netblock glued to the keyword counts too, as Unbound 1.26.1 reads it.
 func parseACLLine(line string) (netip.Prefix, ACLAction, bool) {
 	words, ok := aclWords(line)

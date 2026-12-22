@@ -184,6 +184,9 @@ func (w *confWalker) file(path string, depth int) error {
 // line, as pfSense and Unbound's own tools write them.
 func (w *confWalker) line(from string, depth int, raw []byte) error {
 	line := bytes.TrimLeft(raw, " \t")
+	if bytes.HasPrefix(line, []byte("access-control")) && rowContinues(string(line)) {
+		return fmt.Errorf("%s: access-control without its netblock and action on one line", from)
+	}
 	switch {
 	case bytes.HasPrefix(line, []byte("access-control:")):
 		w.deps.files[w.cur].counts = true
@@ -206,10 +209,14 @@ func (w *confWalker) line(from string, depth int, raw []byte) error {
 }
 
 // chdir follows a `directory:` as Unbound does when it reads one: it changes into it at once, a relative one taken from
-// where it stands, and stays where it was when the value is empty or names no directory (Unbound only logs that). Its
-// start reads the config as root, which may change into any directory, so no mode is checked: a later refresh, run as
-// Unbound's user, then stands where the start did.
+// where it stands, and stays where it was when the value is `""` or names no directory (Unbound only logs that). A value
+// on a later line, which Unbound would read, is an error. Its start reads the config as root, which may change into any
+// directory, so no mode is checked: a later refresh, run as Unbound's user, then stands where the start did.
 func (w *confWalker) chdir(from, directive string) error {
+	rest := strings.TrimLeft(directive[strings.IndexByte(directive, ':')+1:], " \t\r")
+	if rest == "" || rest[0] == '#' {
+		return fmt.Errorf("%s: directory without a path", from)
+	}
 	value, err := directiveValue(from, directive, `"'`)
 	if err != nil || value == "" {
 		return err
@@ -313,6 +320,8 @@ func (w *confWalker) allowImplicit() {
 // it out or a wildcard names it, fails the walk (issue #3654), where filepath.Glob skips it and the include reads as
 // empty. A directory that is not there, is not one, or is a symlink loop matches nothing, as in glob(3): a stray link
 // in a directory a `*` names must not fail the include, which would forward the clients its rows deny.
+// A component without a pattern character is looked up, not listed, so `.`, `..` and an empty one match and its parent
+// need only be searchable.
 func globFiles(pattern string) ([]string, error) {
 	if _, err := filepath.Match(pattern, ""); err != nil {
 		return nil, err
@@ -332,14 +341,25 @@ func globFiles(pattern string) ([]string, error) {
 			return nil, err
 		}
 	}
+	name, literal := literalComponent(file)
 	var matches []string
 	for _, d := range dirs {
-		fi, err := os.Stat(d)
+		var fi os.FileInfo
+		var err error
+		if literal {
+			_, err = os.Lstat(joinName(d, name))
+		} else {
+			fi, err = os.Stat(d)
+		}
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) {
 				continue
 			}
 			return nil, err
+		}
+		if literal {
+			matches = append(matches, joinName(d, name))
+			continue
 		}
 		if !fi.IsDir() {
 			continue // a wildcard directory component also names plain files
@@ -357,7 +377,23 @@ func globFiles(pattern string) ([]string, error) {
 			}
 		}
 	}
+	slices.Sort(matches) // whole paths: `n-1/x` comes before `n/x`
 	return matches, nil
+}
+
+// literalComponent is component without its backslash escapes; ok is false when it holds an unescaped `*`, `?` or `[`.
+func literalComponent(component string) (name string, ok bool) {
+	var b strings.Builder
+	for i := 0; i < len(component); i++ {
+		switch {
+		case component[i] == '\\' && i+1 < len(component):
+			i++
+		case strings.IndexByte("*?[", component[i]) >= 0:
+			return "", false
+		}
+		b.WriteByte(component[i])
+	}
+	return b.String(), true
 }
 
 // readDirNames returns the sorted names in dir, and any error listing it.

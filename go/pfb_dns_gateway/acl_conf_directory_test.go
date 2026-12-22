@@ -226,3 +226,87 @@ func TestACLSingleQuotedIncludeFailsTheLoad(t *testing.T) {
 		t.Errorf("want the load to fail; log:\n%s", log.joined())
 	}
 }
+
+// A directory whose name holds a pattern character, or a backslash Unbound keeps, is that directory.
+// include: ../p*.conf and include: sub/../*.conf from there are both read.
+func TestACLDirectoryWithAPatternCharacterReadsDotDotGlobs(t *testing.T) {
+	for _, dirName := range []string{"a*b", "a[1]", "a?b", `a\*b`} {
+		t.Run(dirName, func(t *testing.T) {
+			a, _, log := newACLTree(t, map[string]string{
+				"unbound.conf":         "directory: \"{dir}/" + dirName + "\"\ninclude: ../p*.conf\ninclude: sub/../*.conf\n",
+				"p1.conf":              "access-control: 10.1.2.3/32 deny\n",
+				dirName + "/m.conf":    "access-control: 10.4.4.4/32 deny\n",
+				dirName + "/sub/.keep": "",
+			})
+			checkAll(t, a, map[string]ACLAction{
+				"10.1.2.3":  ACLDrop,
+				"10.4.4.4":  ACLDrop,
+				"192.0.2.1": ACLRefuse,
+			})
+			if strings.Contains(log.joined(), "forwarding every query") || strings.Contains(log.joined(), "keeping the last good rules") {
+				t.Errorf("both includes must load; log:\n%s", log.joined())
+			}
+		})
+	}
+}
+
+// A directory: with no value on its line fails the load, as an include: with no path does. The word on the
+// next line is not the value here. The log names directory. An empty pair of quotes is a value, and it moves nothing.
+func TestACLDirectoryWithoutAValueOnItsLineFailsTheLoad(t *testing.T) {
+	cases := []struct{ name, line string }{
+		{"nothing after the colon", "directory:\n"},
+		{"only blanks", "directory:   \n"},
+		{"a comment", "directory: # note\n"},
+		{"only a carriage return", "directory:\r\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Run("first load", func(t *testing.T) {
+				a, _, log := newACLTree(t, map[string]string{
+					"unbound.conf": "access-control: 10.8.8.8/32 allow\n" + c.line + "{dir}/etc\ninclude: {dir}/etc/acl.conf\n",
+					"etc/acl.conf": "access-control: 10.1.2.3/32 deny\n",
+				})
+				checkAll(t, a, map[string]ACLAction{"10.1.2.3": ACLForward, "10.8.8.8": ACLForward, "192.0.2.1": ACLForward})
+				if !strings.Contains(log.joined(), "directory") || !strings.Contains(log.joined(), "forwarding every query") {
+					t.Errorf("want one failed load naming directory; log:\n%s", log.joined())
+				}
+			})
+			t.Run("keeps the last good rules", func(t *testing.T) {
+				a, dir, log := newACLTree(t, map[string]string{
+					"unbound.conf":   "directory: \"{dir}/etc\"\ninclude: {dir}/etc/acl.conf\n",
+					"etc/acl.conf":   "access-control: 10.1.2.3/32 deny\n",
+					"other/acl.conf": "access-control: 10.1.2.3/32 refuse\n",
+				})
+				checkLookup(t, a, "10.1.2.3", ACLDrop)
+				rewriteFile(t, filepath.Join(dir, "unbound.conf"),
+					c.line+dir+"/other\ninclude: "+filepath.Join(dir, "other", "acl.conf")+"\n")
+				if !settle(a) {
+					t.Error("Refresh() after directory: lost its value: got changed=false, want true")
+				}
+				checkAll(t, a, map[string]ACLAction{"10.1.2.3": ACLDrop, "192.0.2.1": ACLRefuse})
+				if !strings.Contains(log.joined(), "directory") || strings.Contains(log.joined(), "forwarding every query") {
+					t.Errorf("want the failed reload to name directory and keep the rules; log:\n%s", log.joined())
+				}
+				if got := strings.Count(log.joined(), "keeping the last good rules"); got != 1 {
+					t.Errorf("the failed reload should be logged once, got %d; log:\n%s", got, log.joined())
+				}
+			})
+		})
+	}
+}
+
+// An empty pair of quotes, double or single, is an empty value. It moves nothing, and the include already in reach is read.
+func TestACLEmptyQuotedDirectoryDoesNotMove(t *testing.T) {
+	for _, line := range []string{`directory: ""`, `directory: ''`} {
+		t.Run(line, func(t *testing.T) {
+			a, _, log := newACLTree(t, map[string]string{
+				"unbound.conf": "directory: {dir}\n" + line + "\ninclude: acl.conf\n",
+				"acl.conf":     "access-control: 10.1.2.3/32 deny\n",
+			})
+			checkAll(t, a, map[string]ACLAction{"10.1.2.3": ACLDrop, "192.0.2.1": ACLRefuse})
+			if strings.Contains(log.joined(), "forwarding every query") || strings.Contains(log.joined(), "keeping the last good rules") {
+				t.Errorf("an empty quoted directory must load; log:\n%s", log.joined())
+			}
+		})
+	}
+}

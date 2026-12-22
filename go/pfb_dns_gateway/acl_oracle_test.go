@@ -806,3 +806,68 @@ func TestACLOracleRelativeIncludeIsReadFromUnboundsDirectory(t *testing.T) {
 		}
 	}
 }
+
+// Includes with ".", ".." or an empty component, and includes with ".." from a directory whose name holds a
+// pattern character or a backslash Unbound keeps, drop the same clients Unbound drops.
+func TestACLOracleGlobDotDotAndPatternDirectoryNames(t *testing.T) {
+	un := startOracleUnbound(t, oracleTree{
+		raw: "access-control: 0.0.0.0/0 allow\n" +
+			"access-control: ::/0 allow\n" +
+			"include: \"{dir}/su*/../p.conf\"\n" +
+			"include: \"{dir}/su*/./q.conf\"\n" +
+			"include: \"{dir}/su*//r.conf\"\n" +
+			"include: \"{dir}/n*n/o.conf\"\n" +
+			"directory: \"{dir}/nest\"\n" +
+			"include: su*/../s.conf\n" +
+			"directory: \"{dir}/a*b\"\n" +
+			"include: ../t*.conf\n" +
+			"include: sub/../*.conf\n" +
+			"directory: \"{dir}/a[1]\"\n" +
+			"include: ../x*.conf\n" +
+			"include: sub/../*.conf\n" +
+			"directory: \"{dir}/a?b\"\n" +
+			"include: ../v*.conf\n" +
+			"include: sub/../*.conf\n" +
+			"directory: \"{dir}/a\\*b\"\n" +
+			"include: ../w*.conf\n" +
+			"include: sub/../*.conf\n" +
+			"directory: \"{dir}\"\n", // Unbound's start changes into the last directory: again, so it must not be relative
+		files: map[string]string{
+			"sub/.keep":      "",
+			"p.conf":         "access-control: 10.1.0.0/16 deny\n",
+			"sub/q.conf":     "access-control: 10.2.0.0/16 deny\n",
+			"sub/r.conf":     "access-control: 10.3.0.0/16 deny\n",
+			"nn/o.conf":      "access-control: 10.13.0.0/16 deny\n",
+			"nn-n/o.conf":    "access-control: 10.13.0.0/16 allow\n",
+			"nest/sub/.keep": "",
+			"nest/s.conf":    "access-control: 10.4.0.0/16 deny\n",
+			"t1.conf":        "access-control: 10.5.0.0/16 deny\n",
+			"a*b/sub/.keep":  "",
+			"a*b/m.conf":     "access-control: 10.6.0.0/16 deny\n",
+			"x1.conf":        "access-control: 10.7.0.0/16 deny\n",
+			"a[1]/sub/.keep": "",
+			"a[1]/m.conf":    "access-control: 10.8.0.0/16 deny\n",
+			"v1.conf":        "access-control: 10.9.0.0/16 deny\n",
+			"a?b/sub/.keep":  "",
+			"a?b/m.conf":     "access-control: 10.10.0.0/16 deny\n",
+			"w1.conf":        "access-control: 10.11.0.0/16 deny\n",
+			`a\*b/sub/.keep`: "",
+			`a\*b/m.conf`:    "access-control: 10.12.0.0/16 deny\n",
+		},
+	})
+	a := NewACL(un.conf, t.Logf)
+	for _, c := range []struct{ client, unbound string }{
+		{"10.1.1.1", "dropped"}, {"10.2.1.1", "dropped"}, {"10.3.1.1", "dropped"}, {"10.4.1.1", "dropped"},
+		{"10.5.1.1", "dropped"}, {"10.6.1.1", "dropped"}, {"10.7.1.1", "dropped"}, {"10.8.1.1", "dropped"},
+		{"10.9.1.1", "dropped"}, {"10.10.1.1", "dropped"}, {"10.11.1.1", "dropped"}, {"10.12.1.1", "dropped"},
+		{"10.13.1.1", "dropped"},
+		{"16.1.1.1", "answered"},
+	} {
+		client := mustAddr(t, c.client)
+		got, out := a.Lookup(client), un.probe(t, client)
+		t.Logf("client=%s go=%v unbound=%s", c.client, got, out)
+		if out != c.unbound || got != outcomeAction[c.unbound] {
+			t.Errorf("%s: Unbound says %s, Go says %v; want Unbound %s and Go %v", c.client, out, got, c.unbound, outcomeAction[c.unbound])
+		}
+	}
+}
