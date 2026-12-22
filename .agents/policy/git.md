@@ -38,8 +38,8 @@ and runs `init-worktree-tools.sh`. The folder ignores itself through a `*` `.git
 `work-branch.sh` and, for a worktree cut below `<repo>/.worktrees/`, `init-worktree-tools.sh`
 (the `.config/wt.toml` pre-start hook, so a plain `wt switch -c` too) write; the
 repository's `.gitignore` lists it too. It
-routes through `wt` under the same fallback rule. Relative paths stay below that root;
-absolute paths stay exact; initialization failure rolls back the worktree and branch.
+routes through `wt` under the same fallback rule. Initialization failure rolls back the
+worktree and branch.
 
 Matching Worktrunk placement: `worktree-path = "{{ repo_path }}/.worktrees/{{ branch | sanitize }}"`
 in `~/.config/worktrunk/config.toml`. Worktrunk reads it from the user configuration

@@ -145,7 +145,7 @@ main() {
 			--worktree) do_worktree=1; shift ;;
 			--claim) do_claim=1; shift ;;
 			--base) [ $# -ge 2 ] || usage; base=$2; shift 2 ;;
-			--*) usage ;;
+			--*) echo "work-branch.sh: unknown option '$1' (quote a title that contains it)" >&2; usage ;;
 			*) title="$title $1"; shift ;;
 		esac
 	done
