@@ -174,6 +174,7 @@ type gateway struct {
 	doqHandshakeIdle                                           time.Duration // QUIC handshake idle timeout, read when the DoQ listener starts; production is 5s
 	closeBound                                                 time.Duration // limit for sending close_notify
 	stopBound                                                  time.Duration // limit for each of stop()'s waits for the serving goroutines
+	doqLinger                                                  time.Duration // from the last answer to the close of a DoQ connection whose client the ACL refuses
 	logf                                                       func(format string, args ...any)
 	udpPerAddr, muxPerAddr, tcpPerAddr, dohPerAddr, doqPerAddr int    // per-address shares of the budgets below; a test lifts one to look at the global cap alone
 	doqAccepted                                                func() // test seam: DoQ's accept loop calls it with a connection taken and not yet registered
@@ -252,7 +253,7 @@ func (q *idleGroup) Wait() {
 func newGateway(acl *ACL, dec *Decider, up *upstream, timeout time.Duration, logf func(format string, args ...any)) *gateway {
 	g := &gateway{
 		acl: acl, up: up, timeout: timeout, grace: defaultGrace, tcpIdle: defaultTCPIdle, handshake: defaultHandshake, doqHandshakeIdle: defaultDoQHandshakeIdle, logf: logf,
-		closeBound: defaultCloseWait, stopBound: defaultStopWait,
+		closeBound: defaultCloseWait, stopBound: defaultStopWait, doqLinger: refuseLinger,
 		udpPerAddr: maxUDPPerAddr, muxPerAddr: maxMuxPerAddr, tcpPerAddr: maxTCPPerAddr, dohPerAddr: maxDoHPerAddr, doqPerAddr: maxDoQPerAddr,
 		clients:    map[net.Conn]struct{}{},
 		peers:      map[*peerConn]struct{}{},

@@ -294,7 +294,7 @@ func (g *gateway) serveQUICConn(conn *quic.Conn) {
 			for {
 				resolving.Wait()
 				select {
-				case <-time.After(refuseLinger):
+				case <-time.After(g.doqLinger):
 				case <-conn.Context().Done():
 					return
 				}

@@ -382,12 +382,15 @@ func TestClientRefusedWhileConnectedOverDoQGetsItsEarlierAnswerBeforeTheConnecti
 	requireConnClosed(t, c.conn, rfcDoQNoError)
 }
 
+// slowLinger leaves a slow host the time to change the rows before a refused client's DoQ connection ends.
+var slowLinger = rigConfig{beforeServe: func(g *gateway) { g.doqLinger = 3 * time.Second }}
+
 // A client that is allowed again after it was told REFUSED keeps its connection: a query it then asks is answered, also
 // when that takes longer than the wait before a refused client's connection ends. Refused once more, its connection ends.
 func TestDoQClientAllowedAgainAfterARefusalKeepsItsConnectionUntilItIsRefusedAgain(t *testing.T) {
-	r, m, addr := newDoQRig(t, rigConfig{})
+	r, m, addr := newDoQRig(t, slowLinger)
 	r.autoAnswer(func(q decidedQuery) []byte {
-		time.Sleep(2 * refuseLinger) // a slow name: the answer comes after the wait, which began at the REFUSED, is over
+		time.Sleep(2 * r.g.doqLinger) // a slow name: the answer comes after the wait, which began at the REFUSED, is over
 		return echoAnswer(q)
 	})
 	c := dialDoQ(t, addr, m, clientRefused)
@@ -411,7 +414,7 @@ func TestDoQClientAllowedAgainAfterARefusalKeepsItsConnectionUntilItIsRefusedAga
 // The same with the second refusal while the client's query is still being resolved: that query is answered first, also
 // when the wait of the first refusal is still running.
 func TestDoQClientRefusedAgainGetsTheAnswerToWhatItAskedWhileAllowed(t *testing.T) {
-	r, m, addr := newDoQRig(t, rigConfig{})
+	r, m, addr := newDoQRig(t, slowLinger)
 	release := make(chan struct{})
 	r.autoAnswer(func(q decidedQuery) []byte { <-release; return echoAnswer(q) })
 	c := dialDoQ(t, addr, m, clientRefused)
