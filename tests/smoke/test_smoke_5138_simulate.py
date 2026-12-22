@@ -39,11 +39,11 @@ GO_DIR = Path(__file__).resolve().parents[2] / "go"
 VICTIM = GUEST_TO_HOST_ALIAS  # the runner's WAN-side address, where the mock feed server answers
 FORWARDED = 8085  # the WAN port that the port forward sends to the mock feed server
 INBOUND = 8086  # the WAN port that the other port forward sends to civm's SSH server
-BLOCKED_PORT = 9  # a port of VICTIM that the floating rule blocks from the LAN
+BLOCKED_PORT, REJECTED_PORT = 9, 10  # ports of VICTIM and VICTIM6 that floating rules block and reject from the LAN
 ONE_TO_ONE = ("192.168.1.77", "192.168.89.77")  # 1:1 NAT: a LAN address of civm and its WAN address
 ROUTED = "192.168.1.78"  # a LAN address of civm whose traffic a rule sends to the WAN gateway
 # go/fwsim/model.go: Verdict, StepKind and Point
-PASSED, BLOCKED = 1, 2
+PASSED, BLOCKED, REJECTED = 1, 2, 3
 STEP_FILTER, STEP_TRANSLATION, STEP_ROUTE = 0, 1, 2
 INGRESS = 0
 TAG = "smoke5138"
@@ -68,6 +68,11 @@ $rule = static function (array $r) use (&$tracker): array {
     return $r + ['tracker' => (string) $tracker++, 'ipprotocol' => 'inet', 'descr' => '%(tag)s'];
 };
 $filter = config_get_path('filter/rule', []);
+foreach (['inet' => '%(victim)s', 'inet6' => '%(victim6)s'] as $family => $victim) {
+    array_unshift($filter, $rule(['type' => 'reject', 'floating' => 'yes', 'quick' => 'yes', 'direction' => 'in',
+        'interface' => 'lan', 'ipprotocol' => $family, 'protocol' => 'tcp', 'source' => ['any' => ''],
+        'destination' => ['address' => $victim, 'port' => '%(rejected)d']]));
+}
 array_unshift($filter,
     $rule(['type' => 'block', 'floating' => 'yes', 'quick' => 'yes', 'direction' => 'in', 'interface' => 'lan',
         'protocol' => 'tcp', 'source' => ['any' => ''],
@@ -147,6 +152,7 @@ def box(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Box]:
         "tag": TAG,
         "victim": VICTIM,
         "blocked": BLOCKED_PORT,
+        "rejected": REJECTED_PORT,
         "inbound": INBOUND,
         "client": CLIENT_LAN_IP,
         "routed": ROUTED,
@@ -255,23 +261,28 @@ def _simulate(vm: SmokeVM, packet: dict[str, Any]) -> dict[str, Any]:
     return reply["body"]
 
 
-def _packet(iface: str, src: str, sport: int, dst: str, dport: int) -> dict[str, Any]:
+def _packet(iface: str, src: str, sport: int, dst: str, dport: int, proto: int = 6) -> dict[str, Any]:
     return {
         "In": iface,
-        "Proto": 6,
+        "Proto": proto,
         "Src": {"Addr": src, "Port": {"First": sport, "Last": sport}},
         "Dst": {"Addr": dst, "Port": {"First": dport, "Last": dport}},
     }
 
 
+def _route(dst: str) -> str:
+    """The command that has civm send what goes to ``dst`` through pfSense."""
+    via, bits = (f"{NPT[0]}1", 128) if ":" in dst else (PFSENSE_LAN_IP, 32)
+    return f'ip route replace {dst}/{bits} via {via} dev "$dev"'
+
+
 def _open(client: SmokeVM, src: str, sport: int, dst: str, dport: int) -> int:
     """civm fetches a file from ``dst`` through pfSense; curl's exit code."""
-    via, bits = (f"{NPT[0]}1", 128) if ":" in dst else (PFSENSE_LAN_IP, 32)
+    host = f"[{dst}]" if ":" in dst else dst
     ran = _client(
         client,
-        f'ip route replace {dst}/{bits} via {via} dev "$dev" && '
-        f"curl -g -s -o /dev/null --connect-timeout 3 --max-time 5 --interface {src} --local-port {sport} "
-        f"'http://{f'[{dst}]' if ':' in dst else dst}:{dport}/smoke5138.txt'; echo rc=$?",
+        f"{_route(dst)} && curl -g -s -o /dev/null --connect-timeout 3 --max-time 5 "
+        f"--interface {src} --local-port {sport} 'http://{host}:{dport}/smoke5138.txt'; echo rc=$?",
     )
     return int(ran.stdout.rsplit("rc=", 1)[1])
 
@@ -310,8 +321,13 @@ def _rule(vm: SmokeVM, rule: str) -> tuple[str, int]:
     raise AssertionError(f"pf has no rule {rule}")
 
 
-def _agree(result: dict[str, Any], states: list[tuple[str, int]], src: str, dst: tuple[str, int]) -> None:
-    """The simulator passes the connection from ``src`` to ``dst``, by the rules and addresses of pf's states."""
+def _agree(
+    result: dict[str, Any], states: list[tuple[str, int]], src: str, dst: tuple[str, int], icmp: int = 0
+) -> None:
+    """The simulator passes the connection from ``src`` to ``dst``, by the rules and addresses of pf's states.
+
+    pf's states have the type of an ICMP message, ``icmp``, where others have the destination port.
+    """
     assert result["Verdict"] == PASSED, f"the simulator does not pass it: {result}"
     after = result["After"]
     assert after["Src"]["Addr"] == src, f"the simulator sends it from {after['Src']}, not {src}"
@@ -320,10 +336,10 @@ def _agree(result: dict[str, Any], states: list[tuple[str, int]], src: str, dst:
     if not any(s["Kind"] == STEP_FILTER and s["Point"] == INGRESS for s in result["Steps"]):  # rdr pass
         named += [s["Rule"] for s in result["Steps"] if s["Rule"].startswith("rdr/")]
     assert sorted(int(rule.split("/")[1]) for rule in named) == sorted(nr for _, nr in states), f"{named}: {states}"
-    assert all(f" {_at(*dst)} " in f"{head} " for head, _ in states), f"pf did not send it to {dst}: {states}"
-    assert [head for head, _ in states if "->" in head and f" {_at(src, after['Src']['Port']['First'])} " in head], (
-        f"pf did not send it from {src}: {states}"
-    )
+    shown = _at(dst[0], icmp or dst[1])
+    assert all(f" {shown} " in f"{head} " for head, _ in states), f"pf did not send it to {shown}: {states}"
+    source = f" {src}{'[' if ':' in src else ':'}"  # and any port: NAT picks one
+    assert [head for head, _ in states if "->" in head and source in head], f"pf did not send it from {src}: {states}"
 
 
 CASES = {
@@ -451,14 +467,41 @@ def test_pf_and_the_simulator_agree_on_ipv6_from_the_wan(box: Box, pfread: str, 
 
 
 @pytest.mark.parametrize("family", ["ipv4", "ipv6"])
-def test_pf_blocks_what_the_simulator_says(box: Box, client_vm: SmokeVM, family: str) -> None:
-    """Given a connection the floating rule blocks, the simulator names that rule, and pf counts the packet on it."""
+@pytest.mark.parametrize("proto", ["udp", "icmp"])
+def test_pf_and_the_simulator_agree_on_udp_and_icmp(box: Box, client_vm: SmokeVM, proto: str, family: str) -> None:
+    """Given a DNS query or a ping that civm sends, the simulator and pf's states agree on its way out."""
+    src, dst, out = (CLIENT_LAN_IP, VICTIM, box.wan_ip) if family == "ipv4" else (box.client6, VICTIM6, box.client6)
+    sport, dport = 40400 + (family == "ipv6"), 5300
+    if proto == "udp":
+        icmp, packet = 0, _packet(box.lan, src, sport, dst, dport, 17)
+        send = f"dig -b '{src}#{sport}' -p {dport} +tries=1 +time=1 smoke5138.test '@{dst}'"
+    else:
+        icmp, dport = (8 if family == "ipv4" else 128), 0
+        packet = _packet(box.lan, src, 0, dst, 0, 1 if family == "ipv4" else 58) | {"ICMP": {"Type": icmp, "Code": 0}}
+        send = f"ping -n -c 1 -W 1 -e {sport} -I {src} {dst}"
+    result = _simulate(box.vm, packet)
+    print(json.dumps(result, indent=1), flush=True)
+    print(_client(client_vm, f"{_route(dst)} && {send}"), flush=True)
+    _agree(result, _states(box.vm, src, sport), out, (dst, dport), icmp)
+
+
+@pytest.mark.parametrize("family", ["ipv4", "ipv6"])
+@pytest.mark.parametrize(
+    ("dport", "verdict", "curl"), [(BLOCKED_PORT, BLOCKED, 28), (REJECTED_PORT, REJECTED, 7)], ids=["block", "reject"]
+)
+def test_pf_blocks_what_the_simulator_says(
+    box: Box, client_vm: SmokeVM, dport: int, verdict: int, curl: int, family: str
+) -> None:
+    """Given a connection a floating rule blocks or rejects, the simulator names that rule, and pf counts it there.
+
+    curl times out (28) on a block, and is refused (7) on a reject.
+    """
     src, dst = (CLIENT_LAN_IP, VICTIM) if family == "ipv4" else (box.client6, VICTIM6)
     sport = 40100
-    result = _simulate(box.vm, _packet(box.lan, src, sport, dst, BLOCKED_PORT))
-    assert result["Verdict"] == BLOCKED, f"the simulator does not block it: {result}"
+    result = _simulate(box.vm, _packet(box.lan, src, sport, dst, dport))
+    assert result["Verdict"] == verdict, f"the simulator does not say so: {result}"
     rule = result["Steps"][-1]["Rule"]
     before = _rule(box.vm, rule)[1]
-    assert _open(client_vm, src, sport, dst, BLOCKED_PORT) == 28, "not a timeout"
+    assert _open(client_vm, src, sport, dst, dport) == curl, "civm did not see it so"
     assert _rule(box.vm, rule)[1] > before, f"pf did not count the connection on {rule}"
     assert not _states(box.vm, src, sport), "pf made a state for a connection it should block"
