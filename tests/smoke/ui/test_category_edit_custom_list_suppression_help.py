@@ -20,7 +20,7 @@ pytestmark = pytest.mark.ui_render
 
 _HELP = (
     "In a Deny group with Suppression enabled on IP, Enable Domain/AS keeps no private, reserved or suppressed "
-    "address. To block such an address, enter it directly in the Custom List of a group without Enable Domain/AS."
+    "address. To block such an address, enter it directly in the Custom List of a Deny group without Enable Domain/AS."
 )
 
 

@@ -1554,6 +1554,51 @@ Describe 'pfb_recompute() keeps Custom List rows in their own list when pMAX or 
 		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.0/24'
 		The contents of file "${pfbdeny}Two_custom_v4.txt" should equal ''
 	End
+
+	# A Custom List with Enable Domain/AS is named "<file> resolved": Suppression does carve it (issue #5431). So a /24
+	# goes to a feed first, then to a resolved Custom List, then to a typed one, and the rows of the later kinds stay.
+	It "a resolved Custom List of an earlier group keeps its row, and the feed holds the /24"
+		printf 'Own_custom_v4 resolved\n' > "$pfbcustomlists"
+		printf '%s\n%s\n' "${snap}/Own_custom_v4.orig" "${snap}/Feed_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 2
+		The status should be success
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
+	End
+
+	It "beside a feed, a resolved and a typed Custom List both keep their rows"
+		printf 'Own_custom_v4 resolved\nTwo_custom_v4\n' > "$pfbcustomlists"
+		printf '192.0.2.7\n' > "${snap}/Two_custom_v4.orig"
+		printf '%s\n%s\n%s\n' "${snap}/Own_custom_v4.orig" "${snap}/Two_custom_v4.orig" "${snap}/Feed_v4.orig" > "$memberlist"
+
+		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 2
+		The status should be success
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.9'
+		The contents of file "${pfbdeny}Two_custom_v4.txt" should equal '192.0.2.7'
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
+	End
+
+	resolved_beside_typed() { # <first member> <second member>
+		printf 'Own_custom_v4 resolved\nTwo_custom_v4\n' > "$pfbcustomlists"
+		printf '192.0.2.1\n192.0.2.2\n' > "${snap}/Two_custom_v4.orig"
+		printf '%s\n%s\n' "${snap}/${1}.orig" "${snap}/${2}.orig" > "$memberlist"
+		silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on pmax 2
+	}
+
+	It 'with no feed, the /24 goes to the resolved Custom List and the typed one of a later group keeps its rows'
+		When call resolved_beside_typed Own_custom_v4 Two_custom_v4
+		The status should be success
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Two_custom_v4.txt" should equal "$(printf '192.0.2.1\n192.0.2.2')"
+	End
+
+	It 'with no feed, the /24 goes to the resolved Custom List also when the typed one is in an earlier group'
+		When call resolved_beside_typed Two_custom_v4 Own_custom_v4
+		The status should be success
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.0/24'
+		The contents of file "${pfbdeny}Two_custom_v4.txt" should equal "$(printf '192.0.2.1\n192.0.2.2')"
+	End
 End
 
 Describe 'pfb_recompute() finish-arm reputation reconcile (issue #1084 review: stale .new resurrection + GeoIP-outage destructive reconcile)'

@@ -27,7 +27,7 @@ final class CustomListSuppressionHelpTest extends TestCase
 		foreach (['ipv4', 'ipv6'] as $gtype) {
 			$help = self::help($gtype);
 			$this->assertStringContainsString('In a Deny group with Suppression enabled on IP, Enable Domain/AS keeps no private, reserved or suppressed address.', $help, $gtype);
-			$this->assertStringContainsString('To block such an address, enter it directly in the Custom List of a group without Enable Domain/AS.', $help, $gtype);
+			$this->assertStringContainsString('To block such an address, enter it directly in the Custom List of a Deny group without Enable Domain/AS.', $help, $gtype);
 		}
 	}
 

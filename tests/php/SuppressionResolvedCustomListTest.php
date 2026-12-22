@@ -105,7 +105,7 @@ final class SuppressionResolvedCustomListTest extends TestCase
 	 * @param bool $pfbadv the loop's deny-table flag: FALSE for a Permit, Match or Native list, or an inverted Deny
 	 * @return list<string>
 	 */
-	private function built(string $vtype, array $group = [], bool $pfbadv = TRUE, bool $changed = TRUE): array
+	private function built(string $vtype, array $group = [], bool $pfbadv = TRUE, bool $changed = TRUE, bool $recomputed = FALSE): array
 	{
 		$list = $group + [
 			'aliasname'     => 'Grp',
@@ -116,7 +116,7 @@ final class SuppressionResolvedCustomListTest extends TestCase
 			'row'           => [['header' => 'feeda', 'url' => '/x', 'state' => 'Enabled']],
 		];
 		$alias = "pfB_Grp{$vtype}";
-		$run = static function (array $list, string $alias, string $vtype, string $pfbfolder, bool $pfbadv, bool $changed): void {
+		$run = static function (array $list, string $alias, string $vtype, string $pfbfolder, bool $pfbadv, bool $changed, bool $recomputed): void {
 			global $pfb;
 			$elog = '> /dev/null 2>&1';
 			$pfb_cross_list = TRUE;
@@ -124,14 +124,15 @@ final class SuppressionResolvedCustomListTest extends TestCase
 			$pfbdescr = 'Deny';
 			$new_aliases_list = $new_aliases = [];
 			$pfbrunonce = TRUE;
-			$pfb_recompute_ran_v4 = $pfb_recompute_ran_v6 = FALSE;
+			$pfb_recompute_ran_v4 = $recomputed && $vtype === '_v4';
+			$pfb_recompute_ran_v6 = $recomputed && $vtype === '_v6';
 			$pfb_alias_prev_sets = $pfb_alias_lists = [];
 			$pfb_alias_members_now = $pfb_alias_members_held = $pfb_alias_member_files_now = [];
 			foreach ([0] as $pfb_test_iter) {
 				eval(self::$region);
 			}
 		};
-		$run($list, $alias, $vtype, "{$this->tmp}/deny", $pfbadv, $changed);
+		$run($list, $alias, $vtype, "{$this->tmp}/deny", $pfbadv, $changed, $recomputed);
 
 		$members = file("{$this->tmp}/aliases/{$alias}.txt", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
 		$members = array_values(array_unique(preg_replace('#/(32|128)$#', '', $members)));
@@ -181,6 +182,16 @@ final class SuppressionResolvedCustomListTest extends TestCase
 			$this->assertSame(1, substr_count($log, 'Suppression Stats (v6)'));
 			$this->assertMatchesRegularExpression('/^Grp_custom_v6 +2 +1 *$/m', $log, 'the list is counted before and after');
 		}
+	}
+
+	/** A recompute pass, run for another group's change, rebuilds this list from before Suppression: suppress it again. */
+	#[DataProvider('familyProvider')]
+	public function testAResolvedCustomListIsSuppressedAfterARecomputePass(string $vtype): void
+	{
+		$ip = self::LISTS[$vtype];
+		$expected = [$ip['feed'], $ip['custom']];
+		sort($expected);
+		$this->assertSame($expected, $this->built($vtype, changed: FALSE, recomputed: TRUE));
 	}
 
 	/** With De-Duplication on, the script is told to update its master list, as for a feed. */
