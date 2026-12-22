@@ -2,7 +2,6 @@ package dns
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"net/netip"
@@ -25,24 +24,6 @@ func dialDoQPinging(t *testing.T, addr netip.AddrPort, m tlsMaterial) *doqClient
 	return &doqClient{t: t, conn: conn}
 }
 
-// requireClosedWithin fails unless the gateway closes the connection with DOQ_NO_ERROR within limit; it returns when it
-// did.
-func requireClosedWithin(t *testing.T, c *doqClient, limit time.Duration, what string) time.Time {
-	t.Helper()
-	select {
-	case <-c.conn.Context().Done():
-		closed := time.Now()
-		var app *quic.ApplicationError
-		if err := context.Cause(c.conn.Context()); !errors.As(err, &app) || !app.Remote || app.ErrorCode != doqNoError {
-			t.Fatalf("%s: the DoQ connection ended with %v, want the gateway's DOQ_NO_ERROR", what, err)
-		}
-		return closed
-	case <-time.After(limit):
-		t.Fatalf("%s: the DoQ connection is still open after %s", what, limit)
-		return time.Time{}
-	}
-}
-
 // #5250: a DoQ connection whose client sends PINGs and opens no stream is closed once the idle limit (tcpIdle, as for
 // TCP and DoT) passes, and gives its connection slot back. A slot kept by PINGs is one a client the ACL denied after it
 // connected could keep, and one client can hold all 128 of them. QUIC's own idle timeout is 30 s, longer than the
@@ -54,7 +35,7 @@ func TestADoQConnectionThatOpensNoStreamIsClosedAfterTheIdleLimitWhateverItSends
 
 	t.Run("never asks anything", func(t *testing.T) {
 		c := dialDoQPinging(t, addr, m)
-		requireClosedWithin(t, c, 3*time.Second, "a connection that only sends PINGs")
+		requireConnClosed(t, c.conn, doqNoError)
 		eventually(t, "the idle connection's slot to be freed", func() bool { return r.g.doqConns.n.Load() == 0 })
 	})
 
@@ -68,7 +49,7 @@ func TestADoQConnectionThatOpensNoStreamIsClosedAfterTheIdleLimitWhateverItSends
 				t.Fatalf("a connection that asked something every %s was closed after query %d; only one idle for %s is", idle/4, i+1, idle)
 			}
 		}
-		requireClosedWithin(t, c, 3*time.Second, "a connection that only sends PINGs after its last query")
+		requireConnClosed(t, c.conn, doqNoError)
 		eventually(t, "the idle connection's slot to be freed", func() bool { return r.g.doqConns.n.Load() == 0 })
 	})
 }
@@ -106,8 +87,8 @@ func TestADoQQueryStillBeingAnsweredWhenTheIdleLimitPassesIsAnswered(t *testing.
 	if reply, want := unframe(t, data), withID0(echoWithQR(seenQuery{wire: query})[0]); !bytes.Equal(reply, want) {
 		t.Fatalf("reply %x, want the decider's answer with Message ID 0: %x", reply, want)
 	}
-	closed := requireClosedWithin(t, c, 3*time.Second, "a connection idle since its last reply")
-	if gap := closed.Sub(answered); gap < idle/2 {
+	requireConnClosed(t, c.conn, doqNoError)
+	if gap := time.Since(answered); gap < idle/2 {
 		t.Fatalf("the connection closed %s after its last reply, want about the %s idle limit counted from it", gap, idle)
 	}
 }

@@ -116,7 +116,7 @@ directory is a separate hardening and is not part of this change.
 |---|---|---|---|---|
 | DoT | `--dot-listen`, `--dot-listen-853` (repeatable), `--dot-port` (853) | TCP | 1.2+ | 128 connections, shared with plain TCP, checked at accept before the handshake; handshake 10 s; 32 queries in flight per connection; 512 queries in flight, shared with plain TCP (over it: the query waits) |
 | DoH | `--doh-listen` (repeatable), `--doh-listen-443` (repeatable), `--doh-port` (4443), `--doh-trusted` (repeatable) | TCP, HTTP/1.1 and HTTP/2 (ALPN `h2`, `http/1.1`) | 1.2+ | 128 connections of their own, closed at accept; read-header 10 s, idle 30 s, 32 streams per connection, 16 KiB of request headers (over it: 431); 512 queries in flight, shared with DoQ and apart from UDP's (over it: the query waits) |
-| DoQ | `--doq-listen`, `--doq-listen-853` (repeatable), `--doq-port` (853) | UDP, ALPN `doq` | 1.3 | 128 connections of their own, admitted before the handshake (the 129th, and an address the ACL denies, are refused with `CONNECTION_REFUSED`); 32 streams, idle `max(30 s, 2*timeout+grace)` (the query budget, so an in-flight query is not cut off) and no keepalive, and closed after 30 s with no stream open, however many PINGs its client sends; receive window one message (65535 bytes) per stream and 32 messages per connection; 512 queries in flight, shared with DoH (over it: the query waits) |
+| DoQ | `--doq-listen`, `--doq-listen-853` (repeatable), `--doq-port` (853) | UDP, ALPN `doq` | 1.3 | 128 connections of their own, admitted before the handshake (the 129th, and an address the ACL denies, are refused with `CONNECTION_REFUSED`); 32 streams, idle `max(30 s, 2*timeout+grace)` (the query budget, so an in-flight query is not cut off, unless the client asked for a shorter timeout) and no keepalive, and closed after 30 s with no stream open, however many PINGs its client sends; receive window one message (65535 bytes) per stream and 32 messages per connection; 512 queries in flight, shared with DoH (over it: the query waits) |
 
 A listener that cannot be bound is logged and skipped. Every start logs `starting pid <pid>` first (before any bind error), so
 that a reader of the log finds where a start begins; then, before `ready upstream`, the readiness lines in the order udp+tcp,
@@ -351,8 +351,9 @@ same directory.
 - The gateway closes a connection with no stream open with `DOQ_NO_ERROR` after the 30 s TCP idle timeout, counted from
   the connect or the end of its last stream, whatever packets its client sends: QUIC PINGs reset QUIC's own idle timer,
   and a connection that only sends them would otherwise keep its slot, also after the ACL denies its address. This limit
-  never closes a connection while it serves a stream, and the last reply has the whole 30 s to be delivered. A client
-  that asked for a shorter QUIC idle timeout and goes silent can still end its own connection sooner.
+  never closes a connection while it serves a stream, and the last reply has the whole 30 s to be delivered. QUIC's own
+  idle timeout ends the connection of a client that goes silent, without that close, and sooner if the client asked for
+  a shorter one.
 - Admission happens before the handshake (quic-go `ConnContext`). An address the ACL denies, and a connection over the
   cap of 128, are refused with the QUIC transport error `CONNECTION_REFUSED`; the cap log line appears once per burst.
   The slot is freed when the connection ends or its handshake fails. Because a slot is taken at the first Initial
