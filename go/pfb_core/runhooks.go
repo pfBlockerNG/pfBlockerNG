@@ -35,8 +35,9 @@ var hookFields = map[string]struct {
 }
 
 // runHooks is `pfb-core --run-hooks <pre|post>` (docs/misc/core-api-protocol.md "Hooks outside an Update"): the hooks
-// of when, with the credential sets they choose, read from the hooks and credentials projections alone through the adapter program backendCmd, else from the platform's settingsFile,
-// else the file backend of stateDir, run once by runner with the context read from stdin. It needs no Core API, takes no lock and publishes
+// of when, with the credential sets they choose, read from the hooks projection alone through the adapter program backendCmd, else from the platform's settingsFile,
+// else the file backend of stateDir, run once by runner with the context read from stdin. The credentials projection is read on its own:
+// when it cannot be, one line says so and the hooks run without sets, so that one that chooses a set is skipped. It needs no Core API, takes no lock and publishes
 // nothing. Every line and all hook output go to stderr, the main log; under the uninstall lifecycle stdout gets a copy,
 // the console of the package operation, of all but a refused context's line. The status is 0 once the hooks ran, whatever they did, or when the settings are
 // not initialized (no hooks); 2 for a context outside the vocabulary and 1 for settings that cannot be read, when nothing
@@ -80,7 +81,7 @@ func runHooks(ctx context.Context, when, stateDir, settingsFile, backendCmd stri
 			return 1
 		}
 	}
-	store, err := settings.Load(hooksOnly{drivers.Settings}, settings.Production()) // a hooks read tells no one: the daemon does
+	store, err := settings.Load(only{drivers.Settings, "hooks"}, settings.Production()) // a hooks read tells no one: the daemon does
 	if err != nil {
 		logger.Printf("cannot read the hooks from the %s backend: %v", kind, err)
 		return 1
@@ -90,8 +91,11 @@ func runHooks(ctx context.Context, when, stateDir, settingsFile, backendCmd stri
 		logger.Printf("no hooks run: %v", err)
 		return 0
 	}
-	sets, _ := store.GetClear("credentials")
-	runner.Credentials = hooks.Sets(sets)
+	if creds, err := settings.Load(only{drivers.Settings, "credentials"}, settings.Production()); err != nil {
+		logger.Printf("cannot read the credential sets from the %s backend, so no hook gets one: %v", kind, err)
+	} else if sets, err := creds.GetClear("credentials"); err == nil {
+		runner.Credentials = hooks.Sets(sets)
+	}
 	if runner.Run(ctx, when, hooks.Rows(value), c) {
 		return 1
 	}
@@ -123,12 +127,15 @@ func awaitHookInput(ctx context.Context, got <-chan hookInput) (in hookInput, ok
 	}
 }
 
-// hooksOnly reads a backend for its hooks and credentials projections alone: what the others hold is not the one-shot's to refuse.
-type hooksOnly struct{ settings.Backend }
+// only reads a backend for one projection alone: what the others hold is not the one-shot's to refuse.
+type only struct {
+	settings.Backend
+	id string
+}
 
-func (b hooksOnly) Read(ctx context.Context) (settings.Stored, error) {
+func (b only) Read(ctx context.Context) (settings.Stored, error) {
 	s, err := b.Backend.Read(ctx)
-	s.Projections = map[string]map[string]json.RawMessage{"hooks": s.Projections["hooks"], "credentials": s.Projections["credentials"]}
+	s.Projections = map[string]map[string]json.RawMessage{b.id: s.Projections[b.id]}
 	return s, err
 }
 
