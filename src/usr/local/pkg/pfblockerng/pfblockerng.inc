@@ -16833,7 +16833,8 @@ function pfb_dnsbl_collect_feed_ip(string $guard_value, string $candidate_value,
 		return FALSE;
 	}
 	if (is_ipaddrv6($guard_value)) {
-		if (!validate_ipv6($candidate_value)) {
+		// A zone ('fe80::1%em0') names an interface of one machine: no list entry.
+		if (!validate_ipv6($candidate_value) || str_contains($candidate_value, '%')) {
 			return FALSE;
 		}
 		// A bare v6 stays raw; a CIDR goes through the sanitizer (mask clamp, canonical form).
