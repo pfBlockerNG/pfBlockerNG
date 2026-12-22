@@ -1463,7 +1463,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	// One process can run several passes: each pass takes its own inventory and builds its own rule templates.
 	$pfb['existing'] = $pfb['actual'] = array_fill_keys(array('match', 'permit', 'deny', 'native', 'dnsbl'), array());
-	$pfb['custom_deny'] = array();	// Typed Deny Custom List headers: the pMAX/dMAX passes keep their rows (pfblockerng.sh)
+	$pfb['custom_deny'] = array();	// Deny Custom List headers: the pMAX/dMAX passes keep their rows (pfblockerng.sh)
 	foreach (array('permit_inbound', 'permit_outbound', 'deny_inbound', 'deny_outbound', 'match_inbound',
 	    'match_outbound', 'permit_self', 'deny_self', 'match_self') as $pfb_template) { $pfb[$pfb_template] = array(); }
 
@@ -1604,8 +1604,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								}
 								elseif (strpos($list['action'], 'Deny') !== FALSE) {
 									$pfb['existing']['deny'][]	= "{$header}";
-									if (isset($row['custom']) && !pfb_ip_custom_list_resolved($list, TRUE, TRUE)) {
-										$pfb['custom_deny'][]	= "{$header}";
+									if (isset($row['custom'])) {
+										$pfb['custom_deny'][]	= $header . (pfb_ip_custom_list_resolved($list, TRUE, TRUE) ? ' resolved' : '');
 									}
 								}
 								elseif ($list['action'] == 'Alias_Native') {
@@ -4783,8 +4783,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// change. Consumed by pfb_ip_suppress_body_active() / pfb_ip_closing_pass_active().
 	$pfb_recompute_ran_v4 = FALSE;
 	$pfb_recompute_ran_v6 = FALSE;
-	// pfblockerng.sh reads it as ${pfbcustomlists}: Suppression never carves a typed Custom List, so a /24 that
-	// feeds (or a Domain/AS Custom List, which it does carve) also hold is not folded into one.
+	// pfblockerng.sh reads it as ${pfbcustomlists}, which says how the pMAX/dMAX passes treat the lists named here.
 	pfb_ip_recompute_memberlist_write("{$pfb['dbdir']}/pfb_recompute_custom.lists", $pfb['custom_deny']);
 
 	foreach (array('v4', 'v6') as $pfb_rec_family) {
