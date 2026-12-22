@@ -28718,8 +28718,8 @@ function pfb_daemon_filterlog() {
 				}
 				// issue #5418: the time is this packet's; $log is the prefix a repeat keeps.
 				$ts_formatted = pfb_filterlog_timestamp($f, $log_type, time());
-				// A skipped row leaves no row of its flow in the log: the next packet of the flow starts it again.
-				if (!pfb_log_append($iplog, "{$ts_formatted},{$log},{$details},{$dup_entry}\n")) {
+				// A skipped first row leaves no row of its flow in the log: the next packet of the flow starts it again.
+				if (!pfb_log_append($iplog, "{$ts_formatted},{$log},{$details},{$dup_entry}\n") && $dup_entry == '+') {
 					$p_entry = '';
 				}
 
