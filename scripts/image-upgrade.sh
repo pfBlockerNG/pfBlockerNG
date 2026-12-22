@@ -1029,9 +1029,9 @@ IMAGE_TIMEOUT_BIN=$(command -v gnutimeout || command -v gtimeout || command -v t
 command -v oras >/dev/null 2>&1 || die "required local tool not found: oras"
 # pfb_dep_precheck BEGIN
 # The upgraded image's packages come from its matrix row: miss it now, not after the upgrade.
-_DEP_ROW="$(_pfb_dep_row "$TYPE" "$TO")" ||
+_DEP_ROW="$(_pfb_dep_row "${IMAGE##*/}" "$TO")" ||
     die "could not read the version matrix (needs git, jq and a pfBlockerNG checkout)"
-[ -z "$TO" ] || [ -n "$_DEP_ROW" ] || die "no matrix row for the ${TYPE} image of pfSense ${TO}"
+[ -z "$TO" ] || [ -n "$_DEP_ROW" ] || die "no matrix row for the ${IMAGE##*/} image of pfSense ${TO}"
 # pfb_dep_precheck END
 if [ "$PX_REMOTE" -eq 1 ]; then
     command -v ssh >/dev/null 2>&1 || die "required local tool not found: ssh"
@@ -1210,7 +1210,7 @@ TAG="${TO:-$(image_version_tag "$NEW_VER")}"
 # lacks, before the health gate/publish below, then verify every one resolves in the
 # pkg db (pkg info -e). Fail-closed like the health gate: an unreadable list or a
 # verify failure aborts BEFORE publish — see scripts/lib/dep-reconcile.sh.
-_DEP_NEEDED="$(pfb_dep_needed "$TYPE" "$TAG" "$LOCAL_DIR/ports")" ||
+_DEP_NEEDED="$(pfb_dep_needed "${IMAGE##*/}" "$TAG" "$LOCAL_DIR/ports")" ||
     die "could not work out which packages pfBlockerNG needs on pfSense ${TAG} — refusing to publish"
 _DEP_INSTALL_LIST="$(pfb_dep_missing "$_DEP_NEEDED" "$(ssh_guest "pkg query '%n'" 2>/dev/null || true)")"
 if [ -n "$_DEP_INSTALL_LIST" ]; then

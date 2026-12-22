@@ -36,7 +36,10 @@ jq -c --arg line "$line" 'map(select($line == "" or (.lines | index($line)))) | 
    "lines":["release/3.3","release/4.0","devel"]},
   {"pfsense_version":"93.1","variant":"pfSense","image_name":"pfsense-ce","php_version":"8.5","py_flavor":"py312",
    "extra_pkgs":[],"lines":["release/3.3","release/4.0","devel"]},
-  {"pfsense_version":"94.1","variant":"CE","php_version":"8.5","py_flavor":"py312","lines":[]}
+  {"pfsense_version":"94.1","variant":"CE","php_version":"8.5","py_flavor":"py312","lines":[]},
+  {"pfsense_version":"95.07","variant":"Plus","channel":"Plus","php_version":"8.5","py_flavor":"py311","lines":["devel"]},
+  {"pfsense_version":"96.1","variant":"CE","channel":"CE","image_name":"pfsense-lab","php_version":"8.5","py_flavor":"py311",
+   "lines":["devel"]}
 ]
 JSON
 SH
@@ -90,42 +93,42 @@ PY
     lines() { printf '%s\n' "$@"; }
 
     It 'is what all packages for the version declare, for the PHP and Python of that version'
-      When call pfb_dep_needed ce 93.1 "$PORTS"
+      When call pfb_dep_needed pfsense-ce 93.1 "$PORTS"
       The status should be success
       The output should equal "$(lines grepcidr iprange jq php85 py312-charset-normalizer py312-maxminddb rsync)"
       The stderr should include 'clone noise'
     End
 
     It 'leaves out a package that pfBlockerNG ships itself for the version'
-      When call pfb_dep_needed ce 91.3 "$PORTS"
+      When call pfb_dep_needed pfsense-ce 91.3 "$PORTS"
       The status should be success
       The output should equal "$(lines grepcidr iprange jq php85 py311-maxminddb rsync)"
       The stderr should include 'clone noise'
     End
 
     It 'keeps that package for the other edition of the same version, whose row does not list it'
-      When call pfb_dep_needed plus 91.3 "$PORTS"
+      When call pfb_dep_needed pfsense-plus 91.3 "$PORTS"
       The status should be success
       The output should equal "$(lines grepcidr iprange jq php85 py311-charset-normalizer py311-maxminddb rsync)"
       The stderr should include 'clone noise'
     End
 
     It 'does not count the package of a line that dropped the version (devel)'
-      When call pfb_dep_needed ce 91.2 "$PORTS"
+      When call pfb_dep_needed pfsense-ce 91.2 "$PORTS"
       The status should be success
       The output should equal "$(lines grepcidr iprange jq php83 py311-charset-normalizer py311-maxminddb)"
       The stderr should include 'clone noise'
     End
 
     It 'does not count the package of a line that dropped the version (a release line)'
-      When call pfb_dep_needed ce 91.1 "$PORTS"
+      When call pfb_dep_needed pfsense-ce 91.1 "$PORTS"
       The status should be success
       The output should equal "$(lines iprange jq php83 py311-maxminddb)"
       The stderr should include 'clone noise'
     End
 
     It 'reads no ports recipe for nightly'
-      When call pfb_dep_needed ce 93.1 "$PORTS"
+      When call pfb_dep_needed pfsense-ce 93.1 "$PORTS"
       The output should include 'rsync'
       The stderr should include 'clone noise'
       The contents of file "$CALLS" should include "$PORTS edge 8.5 py312"
@@ -133,14 +136,14 @@ PY
     End
 
     It 'fails for an image without a matrix row'
-      When call pfb_dep_needed plus 93.1 "$PORTS"
+      When call pfb_dep_needed pfsense-plus 93.1 "$PORTS"
       The status should be failure
       The output should equal ''
-      The stderr should include 'no matrix row for the plus image of pfSense 93.1'
+      The stderr should include 'no matrix row for the pfsense-plus image of pfSense 93.1'
     End
 
     It 'fails when no line builds a package for the version'
-      When call pfb_dep_needed ce 94.1 "$PORTS"
+      When call pfb_dep_needed pfsense-ce 94.1 "$PORTS"
       The status should be failure
       The output should equal ''
       The stderr should include 'no package declares a dependency for pfSense 94.1 (PHP 8.5, py312)'
@@ -148,15 +151,28 @@ PY
 
     It 'fails when the builder prints something else than names and origins'
       export BUILD_GARBLES=edge
-      When call pfb_dep_needed ce 93.1 "$PORTS"
+      When call pfb_dep_needed pfsense-ce 93.1 "$PORTS"
       The status should be failure
       The output should equal ''
       The stderr should include 'a line with too many fields'
     End
 
+    Describe 'the image of a row'
+      Parameters
+        'without an image name, for Plus' pfsense-plus 95.07
+        'with a name of its own'          pfsense-lab  96.1
+      End
+      It "finds a row $1"
+        When call pfb_dep_needed "$2" "$3" "$PORTS"
+        The status should be success
+        The output should equal "$(lines php85 rsync)"
+        The stderr should include 'clone noise'
+      End
+    End
+
     It 'reads the matrix of its own checkout, wherever it is called from'
       cd /
-      When call pfb_dep_needed ce 93.1 "$PORTS"
+      When call pfb_dep_needed pfsense-ce 93.1 "$PORTS"
       The output should include 'rsync'
       The stderr should include 'clone noise'
       The contents of file "$CALLS" should include "matrix in $WORK"
@@ -173,7 +189,7 @@ PY
       End
       It "gives no partial list ($1=$2)"
         export "$1=$2"
-        When call pfb_dep_needed ce 93.1 "$PORTS"
+        When call pfb_dep_needed pfsense-ce 93.1 "$PORTS"
         The status should be failure
         The output should equal ''
         The stderr should include "cannot read the dependencies of the $3 package"
@@ -214,7 +230,7 @@ PY
               case " $after " in *" $_name "*) ;; *) return 1 ;; esac ;;
           esac
         }
-        LOCAL_DIR=$2 TYPE=ce TO=$3 NEW_VER=93.1.2-RELEASE
+        LOCAL_DIR=$2 IMAGE=ghcr.io/x/pfsense-ce TO=$3 NEW_VER=93.1.2-RELEASE
         eval "$(sed -n "/^# pfb_dep_reconcile BEGIN/,/^# pfb_dep_reconcile END/p" "$1/scripts/image-upgrade.sh")"
         echo "publish [$TAG]"
       ' sh "$PFB_ROOT" "$WORK" "${1:-}"
@@ -227,14 +243,14 @@ PY
       The output should include 'pkg install -y jq'
       The output should not include 'pkg install -y jq rsync'
       The output should include 'publish [93.1]'
-      The stderr should include 'asked for [ce 93.1]'
+      The stderr should include 'asked for [pfsense-ce 93.1]'
     End
 
     It 'takes the version it was told to publish as'
       export needed=0 after='jq rsync'
       When call reconcile 93.7
       The output should include 'publish [93.7]'
-      The stderr should include 'asked for [ce 93.7]'
+      The stderr should include 'asked for [pfsense-ce 93.7]'
     End
 
     It 'does not publish when a needed package is still missing'
@@ -255,34 +271,34 @@ PY
   End
 
   Describe 'the check of image-upgrade.sh before the upgrade'
-    # precheck TYPE [TO]
+    # precheck IMAGE_NAME [TO]
     precheck() {
       sh -c '
         set -e
         die() { printf "ERROR: %s\n" "$*" >&2; exit 1; }
         . "$1/scripts/lib/dep-reconcile.sh"
-        SCRIPT_DIR=$2 TYPE=$3 TO=$4
+        SCRIPT_DIR=$2 IMAGE=ghcr.io/x/$3 TO=$4
         eval "$(sed -n "/^# pfb_dep_precheck BEGIN/,/^# pfb_dep_precheck END/p" "$1/scripts/image-upgrade.sh")"
         echo upgrade
       ' sh "$PFB_ROOT" "$WORK" "$1" "${2:-}"
     }
 
     It 'goes on for a version with a matrix row, or one not known yet'
-      When call eval 'precheck ce 93.1 && precheck ce'
+      When call eval 'precheck pfsense-ce 93.1 && precheck pfsense-ce'
       The status should be success
       The output should equal "$(printf 'upgrade\nupgrade')"
     End
 
     It 'stops for a version without a matrix row'
-      When call precheck plus 93.1
+      When call precheck pfsense-plus 93.1
       The status should be failure
       The output should equal ''
-      The stderr should include 'no matrix row for the plus image of pfSense 93.1'
+      The stderr should include 'no matrix row for the pfsense-plus image of pfSense 93.1'
     End
 
     It 'stops when the matrix cannot be read'
       echo 'exit 1' > "$WORK/read-version-matrix.sh"
-      When call precheck ce
+      When call precheck pfsense-ce
       The status should be failure
       The output should equal ''
       The stderr should include 'could not read the version matrix'

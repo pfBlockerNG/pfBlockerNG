@@ -65,7 +65,7 @@ Must be present for pfBlockerNG to work. By convention ADR-04 smoke image **bake
 
 ```sh
 SCRIPT_DIR=$PWD/scripts; . scripts/lib/dep-reconcile.sh
-pfb_dep_needed ce 2.9 /tmp/pfb-ports   # ce|plus, pfSense version, where to clone the recipes
+pfb_dep_needed pfsense-ce 2.9 "$(mktemp -d)"   # image name, pfSense version, where to clone the recipes
 ```
 
 For the nightly package, these = port's explicit `RUN_DEPENDS` (1 package), which the nightly package now declares in `packaging/nightly/package.json` (#4322).
@@ -83,6 +83,8 @@ For the nightly package, these = port's explicit `RUN_DEPENDS` (1 package), whic
 
 Notes:
 
+- The two notes below are about the nightly package: Stable, Testing and Edge packages
+  still declare most of these, so never remove them from an image.
 - **The port dropped `jq` and `iprange`** (issue #4365: the AWS pre-scripts
   are Starlark, which Core runs), `libmaxminddb`, `gnugrep` and `grepcidr` (issue #4322:
   Core does the GeoIP/ASN lookups and the dedup) and `lighttpd` (issue

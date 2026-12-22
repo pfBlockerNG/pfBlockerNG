@@ -17,16 +17,18 @@
 # Needs SCRIPT_DIR (the scripts/ directory), jq, git and python3.
 # POSIX sh; shellcheck clean; no bashisms.
 
-# _pfb_dep_row TYPE FAMILY [LINE] — echo the matrix row of the ce|plus image of
-# FAMILY; nothing when there is none, or when LINE no longer supports the version.
+# _pfb_dep_row IMAGE_NAME FAMILY [LINE] — echo the matrix row of that image of
+# pfSense FAMILY (a row without a name gets the default of image-refresh.yml);
+# nothing when there is none, or when LINE no longer supports the version.
 _pfb_dep_row() {
     # The reader looks for the matrix in the git checkout it is called from.
     _dr_matrix="$(cd "$SCRIPT_DIR" && sh ./read-version-matrix.sh ${3:+--line "$3"} --print-route)" || return 1
-    printf '%s' "$_dr_matrix" | jq -c --arg image "pfsense-$1" --arg family "$2" \
-        '.[] | select(.pfsense_version == $family and (.image_name // "pfsense-ce") == $image)'
+    printf '%s' "$_dr_matrix" | jq -c --arg image "$1" --arg family "$2" \
+        '.[] | select(.pfsense_version == $family and
+            (.image_name // (if .channel == "Plus" then "pfsense-plus" else "pfsense-ce" end)) == $image)'
 }
 
-# _pfb_dep_channel CHANNEL TYPE FAMILY PORTS_DIR PHP PY — echo the `name origin`
+# _pfb_dep_channel CHANNEL IMAGE_NAME FAMILY PORTS_DIR PHP PY — echo the `name origin`
 # lines CHANNEL's package declares; nothing when its release line dropped FAMILY.
 _pfb_dep_channel() {
     if [ "$1" = nightly ]; then
@@ -50,8 +52,9 @@ _pfb_dep_channel() {
         --php "$5" --py-flavor "$6"
 }
 
-# pfb_dep_needed TYPE FAMILY PORTS_DIR — echo, sorted, the names of the packages the
-# ce|plus image of pfSense FAMILY needs. PORTS_DIR: where to clone the ports recipes.
+# pfb_dep_needed IMAGE_NAME FAMILY PORTS_DIR — echo, sorted, the names of the packages that
+# image (pfsense-ce, pfsense-plus) of pfSense FAMILY needs. PORTS_DIR: where to clone
+# the ports recipes.
 # Fails with nothing on stdout when any part of the answer cannot be read.
 pfb_dep_needed() {
     _dn_row="$(_pfb_dep_row "$1" "$2")" || return 1
