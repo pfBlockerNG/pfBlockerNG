@@ -717,6 +717,20 @@ final class DnsblNumericHostTest extends TestCase
 		);
 	}
 
+	/** Issue #5448: a zone ('%em0') names an interface of one machine: such a row is a parse error in every spelling and mode. */
+	public function testAnIpv6AddressWithAZoneIsAParseError(): void
+	{
+		foreach ([TRUE, FALSE] as $lenient) {
+			foreach (['http://[fe80::1%em0]/a', 'http://[fe80::1%em0]', '[fe80::1%em0]', 'fe80::1%em0'] as $feedLine) {
+				file_put_contents($this->failLog, '');
+				$out = $this->runRegion(self::$plainRegion, $feedLine, $lenient);
+				$this->assertSame([[], [], []], [$out['ip4'], $out['ip6'], $out['rows']], $feedLine);
+				$this->assertStringContainsString($feedLine, $out['fail'], $feedLine);
+			}
+		}
+		$this->assertSame([], $this->runRegion(self::$abpRegion, '||[fe80::1%em0]^')['ip6']);
+	}
+
 	/** @return array<string, array{string}> */
 	public static function strictRefusedIpv6UrlProvider(): array
 	{
