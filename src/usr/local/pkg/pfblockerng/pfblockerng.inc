@@ -2446,11 +2446,18 @@ function pfb_idn_to_ascii(string $domain, int $flags = IDNA_DEFAULT, int $varian
 	return idn_to_ascii($domain, $flags, $variant);
 }
 
+// Remove the code points the IDN mapping deletes when they follow a name's root dot: idn_to_ascii() refuses
+// such a name when the rest of it is ASCII. Text that is not valid UTF-8 comes back unchanged.
+function pfb_idn_root_dot(string $host): string {
+	return preg_replace('/\.[\x{034F}\x{180B}-\x{180F}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]+$/uD', '.', $host) ?? $host;
+}
+
 // Punycode-convert a domain, preserving a leading '.' wildcard marker; returns '' when the
 // conversion fails. idn_to_ascii() rejects a leading dot, so strip exactly ONE and re-prefix
 // it (issue #1730/#1740: ltrim() would promote an invalid '..host' row to the wildcard form).
 function pfb_idn_to_ascii_wildcard(string $host): string {
 
+	$host = pfb_idn_root_dot($host);
 	$wildcard = str_starts_with($host, '.');
 	$host = $wildcard ? substr($host, 1) : $host;
 	// No label left to convert: idn_to_ascii() raises on an empty domain. The value is
@@ -3910,8 +3917,9 @@ function pfb_dnsbl_feed_is_abp(string $path): bool {
 
 // A real hostname, lower-case ASCII: every label letters, digits and inner hyphens, and an ICANN TLD.
 function pfb_dnsbl_abp_feed_host(string $token): ?string {
-	$token = rtrim($token, '.');
-	$host = strtolower(pfb_idn_to_ascii($token, IDNA_NONTRANSITIONAL_TO_ASCII) ?: $token);
+	$token = rtrim(pfb_idn_root_dot($token), '.');
+	// The conversion turns an ideographic or fullwidth full stop into a root dot.
+	$host = rtrim(strtolower(pfb_idn_to_ascii($token, IDNA_NONTRANSITIONAL_TO_ASCII) ?: $token), '.');
 	if (strlen($host) > 253 || !preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)$/D', $host, $m)) {
 		return NULL;
 	}
