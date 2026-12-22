@@ -38,7 +38,7 @@ final class NatRuleAliasNameTest extends TestCase
 		config_set_path('nat/rule', $rules);
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 		$this->updatePass(TRUE, ...$groups);
-		return array_map(static fn(mixed $call): string => is_array($call) ? (string) reset($call) : (string) $call, $GLOBALS['pfb_test_write_config_calls']);
+		return $GLOBALS['pfb_test_write_config_calls'];
 	}
 
 	/** @return array<string, array{string}> */
@@ -109,19 +109,19 @@ final class NatRuleAliasNameTest extends TestCase
 	#[DataProvider('suffixedNameProvider')]
 	public function testANameWithASuffixStaysNextToAGroupNamedAfterIt(string $name): void
 	{
-		// A group may itself be named X_v4 or X_v6; its alias is not the one a rule over X's old alias means.
-		$rules = [self::natRule('source', $name)];
-		config_set_path('nat/rule', $rules);
-		config_set_path('aliases/alias', [['name' => "{$name}_v4"]]);
+		$rules = [self::natRule('source', "pfB_{$name}")];
 
-		$this->assertFalse(self::runNameStep(), 'the configuration is not written');
-		$this->assertSame($rules, config_get_path('nat/rule'));
+		$writes = $this->passOver($rules, self::group($name, 'Alias_Deny'));
+
+		$this->assertSame(["pfB_{$name}_v4"], array_column(config_get_path('aliases/alias'), 'name'), 'given: the group\'s alias');
+		$this->assertSame($rules, config_get_path('nat/rule'), 'that alias is not the one the rule names');
+		$this->assertNotContains(self::WRITE, $writes);
 	}
 
 	/** @return array<string, array{string}> */
 	public static function suffixedNameProvider(): array
 	{
-		return ['_v4' => ['pfB_Watch_v4'], '_v6' => ['pfB_Watch_v6']];
+		return ['_v4' => ['Watch_v4'], '_v6' => ['Watch_v6']];
 	}
 
 	public function testANameStaysWhenThePassRemovesTheAliasWithTheSuffix(): void
@@ -155,7 +155,7 @@ final class NatRuleAliasNameTest extends TestCase
 	private static function runNameStep(): bool
 	{
 		$src   = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc');
-		$start = strpos($src, "\t// Query NAT Rules for previous IPv4 pfBlockerNG aliasnames");
+		$start = strpos($src, "\t\$pfb_found\t= FALSE;\n\tconfig_read_file(FALSE, TRUE);\n\t\$pfb_alias_names");
 		$end   = strpos($src, "\t// Before the reload (pfSense HA sync) and the XMLRPC sync below", (int) $start);
 		self::assertNotFalse($start, 'NAT alias name step start not found');
 		self::assertNotFalse($end, 'NAT alias name step end not found');

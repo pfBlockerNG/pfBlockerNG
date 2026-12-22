@@ -5642,8 +5642,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	}
 
 
-	// Query NAT Rules for previous IPv4 pfBlockerNG aliasnames which are not in the new '_v4' suffix format.
-	// issue #5394: only a name whose alias is gone and whose '_v4' alias exists is one; this pass has already written the aliases.
+	// issue #5394: '_v4' completes an old IPv4 aliasname in a NAT rule only if that finds the alias; this pass has written the aliases.
 	$pfb_found	= FALSE;
 	config_read_file(FALSE, TRUE);
 	$pfb_alias_names = array_column(config_get_path('aliases/alias', []), 'name');
