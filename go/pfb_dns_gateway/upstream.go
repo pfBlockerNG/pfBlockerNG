@@ -238,27 +238,26 @@ func (u *upstream) exchangeUDPThenTCP(ctx context.Context, src, dst netip.AddrPo
 }
 
 // exchangeTCP sends one query on a TCP connection of its own, closed once the reply is in: Unbound counts each one against
-// its few slots. An address over its share of them waits for one of its own to end, for at most the timeout; then there is
-// no reply.
+// its few slots. An address over its share of them waits for one of its own to end. The timeout covers the wait and the
+// exchange: with UDP's it is the two the decider waits for.
 func (u *upstream) exchangeTCP(ctx context.Context, src, dst netip.AddrPort, wire []byte) []byte {
 	header, err := proxyHeader(src, dst, true)
 	if err != nil {
 		return nil
 	}
-	wait, cancel := context.WithTimeout(ctx, u.timeout)
+	ctx, cancel := context.WithTimeout(ctx, u.timeout)
 	defer cancel()
-	release, ok := u.tcpShares.take(wait, src.Addr())
+	release, ok := u.tcpShares.take(ctx, src.Addr())
 	if !ok {
 		return nil
 	}
 	defer release()
-	dialer := net.Dialer{Timeout: u.timeout}
+	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "tcp", u.addr)
 	if err != nil {
 		return nil
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(u.timeout))
 	defer interrupt(ctx, conn)()
 	if _, err := conn.Write(slices.Concat(header, binary.BigEndian.AppendUint16(nil, uint16(len(wire))), wire)); err != nil {
 		return nil
@@ -295,7 +294,6 @@ type addrShare struct {
 
 // take waits for a place of a, first come first served; false means ctx ended first. release gives the place back.
 func (l *addrShares) take(ctx context.Context, a netip.Addr) (release func(), ok bool) {
-	a = addrKey(a)
 	l.mu.Lock()
 	s := l.addrs[a]
 	if s == nil {
