@@ -77,14 +77,14 @@ if ($_POST) {
 			$rowid   = $k_field[1];
 
 			// Only handle this page's hook fields.
-			if (!in_array($field, array('hook_enabled', 'hook_when', 'hook_script', 'hook_timeout', 'hook_description'), TRUE)) {
+			if (!in_array($field, array('hook_enabled', 'hook_when', 'hook_script', 'hook_timeout', 'hook_description', 'hook_credentials'), TRUE)) {
 				continue;
 			}
 
 			// A crafted POST (e.g. hook_script-0[]=x) makes $value an array; the
 			// scalar validators below (array_key_exists/preg_match) would throw a
 			// PHP 8 TypeError and break the save. Reject non-scalars up front.
-			if (!is_scalar($value)) {
+			if (!is_scalar($value) && $field !== 'hook_credentials') {	// a list of credential set names
 				$input_errors[] = gettext('Invalid hook field value.');
 				continue;
 			}
@@ -142,6 +142,11 @@ if ($_POST) {
 						$input_errors[] = gettext('The hook description contains invalid control characters.');
 					}
 					break;
+				case 'hook_credentials':
+					// issue #5490: a Starlark hook's credential sets, refused where Core would not run them
+					$input_errors = array_merge($input_errors, pfb_hook_credential_errors((string) ($_POST["hook_script-{$rowid}"] ?? ''),
+						($_POST["hook_enabled-{$rowid}"] ?? '') === 'on', $value));
+					break;
 				default:
 					continue 2;
 			}
@@ -160,6 +165,10 @@ if ($_POST) {
 					'description'	=> (string) ($_POST["hook_description-{$rowid}"] ?? ''),
 					'timeout'	=> (string) ($_POST["hook_timeout-{$rowid}"] ?? ''),
 				);
+				$sets = pfb_hook_credential_sets(implode(',', (array) ($_POST["hook_credentials-{$rowid}"] ?? array())));
+				if ($sets) {	// a row without sets is stored as before
+					$hook['credential_sets'] = implode(',', $sets);
+				}
 				$hooks[] = $hook;
 			}
 
@@ -237,6 +246,24 @@ $section->addInput(new Form_StaticText(
 	. '<ul>'
 	. '<li>' . gettext('<strong>Starlark</strong>: name it <code>hook_pre_NAME.star</code> or <code>hook_post_NAME.star</code>. Its '
 		. '<code>hook(ctx)</code> gets the values below as <code>ctx</code>, in lower case without <code>PFB_</code>.') . '</li>'
+	. '</ul>'
+	. '<p>' . gettext('A Starlark hook can use credential sets from <strong>Feeds &gt; Credentials</strong>: select them in its '
+		. '<strong>Credential sets</strong> column. The hook reads a value as <code>ctx["secrets"]["SET"]["FIELD"]</code>, a string; '
+		. '<code>ctx["secrets"]</code> holds the selected sets alone, and is empty without one. pfBlockerNG writes these values as '
+		. '<code>[redacted]</code> wherever the hook\'s output goes, also in a failed request\'s URL, as typed, without the spaces '
+		. 'around them, and URL-encoded; a value of under six bytes, or one the script changes in another way, it cannot recognize. A hook whose set does not exist '
+		. 'or has a field without a value does not run, and the log names the set, and the field without a value. For example, a post hook that '
+		. 'sends a message with the token of the set <code>telegram</code>:') . '</p>'
+	. '<pre>' . htmlspecialchars(implode("\n", [
+		'def hook(ctx):',
+		'    telegram = ctx["secrets"]["telegram"]',
+		'    http.post("https://api.telegram.org/bot" + telegram["token"] + "/sendMessage",',
+		'              json.encode({"chat_id": telegram["chat"], "text": "pfBlockerNG updated"}),',
+		'              headers = {"Content-Type": "application/json"})',
+	])) . '</pre>'
+	. '<p>' . gettext('A secret written into the script itself is the administrator\'s own responsibility: pfBlockerNG does not '
+		. 'know it, and it can reach the logs.') . '</p>'
+	. '<ul>'
 	. '<li>' . gettext('<strong>Shell</strong> and <strong>Python</strong> (<code>.sh</code>, <code>.py</code>), deprecated: the file '
 		. 'needs a <code>#!</code> line and the execute bit, and runs through the interpreter that line names. pfBlockerNG does '
 		. 'not provide a Python for hooks.') . '</li>'
@@ -298,7 +325,8 @@ $section->addInput(new Form_StaticText(
 	'<small>'
 	. gettext('Hook entries are copied to other firewalls only when <strong>Sync Scope</strong> on <strong>Sync</strong> '
 		. 'is <strong>All settings (legacy)</strong>. Sync never copies hook script files: install them on each node. '
-		. 'Hooks run on whichever node performs the update.')
+		. 'Hooks run on whichever node performs the update. Sync never copies credential sets either: a hook whose set is '
+		. 'missing on the other firewall does not run there until the same set is added under <strong>Feeds &gt; Credentials</strong>.')
 	. '</small>'
 ));
 $form->add($section);
@@ -320,6 +348,18 @@ if (!is_array($rowdata) || empty($rowdata)) {
 
 $numrows	= count($rowdata) - 1;
 $rowcounter	= 0;
+
+// Issue #5490: the credential sets a Starlark hook may use, offered once this firewall has a set or a row names one
+$pfb_credential_options = array();
+foreach (array_keys(pfb_credential_sets()) as $pfb_credential_id) {
+	$pfb_credential_options[$pfb_credential_id] = $pfb_credential_id;
+}
+foreach ($rowdata as $row) {
+	foreach (pfb_hook_credential_sets(is_array($row) ? $row['credential_sets'] ?? NULL : NULL) as $pfb_credential_id) {
+		$pfb_credential_options[$pfb_credential_id] ??= sprintf(gettext('%s (not on this firewall)'), $pfb_credential_id);
+	}
+}
+$pfb_show_credentials = $pfb_credential_options !== array();
 
 foreach ($rowdata as $r_id => $row) {
 
@@ -355,7 +395,26 @@ foreach ($rowdata as $r_id => $row) {
 		($row['script'] ?? ''),
 		$options_script[$row_when]
 	))->setHelp(($numrows == $rowcounter) ? 'Script' : NULL)
-	  ->setWidth(4);
+	  ->setWidth($pfb_show_credentials ? 3 : 4);
+
+	if ($pfb_show_credentials) {
+		// A Starlark hook's alone: the script picker's JS disables it for any other, and a disabled select posts nothing
+		$credentials = new Form_Select(
+			'hook_credentials-' . $r_id,
+			NULL,
+			pfb_hook_credential_sets($row['credential_sets'] ?? NULL),
+			$pfb_credential_options,
+			TRUE
+		);
+		$credentials->setHelp(($numrows == $rowcounter) ? 'Credential sets' : NULL)
+		  ->setAttribute('aria-label', gettext('Credential sets'))
+		  ->setAttribute('size', 2)
+		  ->setWidth(2);
+		if (!str_ends_with((string) ($row['script'] ?? ''), '.star')) {
+			$credentials->setAttribute('disabled', 'disabled');
+		}
+		$group->add($credentials);
+	}
 
 	$group->add(new Form_Input(
 		'hook_timeout-' . $r_id,
@@ -449,12 +508,29 @@ $pfb_hook_scripts_json = json_encode($options_script, JSON_HEX_TAG | JSON_HEX_AM
 		}
 	}
 
+	// A row's credential sets (issue #5490), found by its row: pfSense's renumber() after a row is deleted appends the number
+	// to a name ending in [] ("hook_credentials-1[]0"), so the name is set from the row's Script picker before the form posts.
+	function credentialsOf(script) {
+		var row = script.closest('.repeatable');
+		return row ? row.querySelector('select[id^="hook_credentials-"]') : null;
+	}
+
+	// Only a Starlark hook gets credential sets
+	function syncCredentials(rowid) {
+		var script = document.getElementById('hook_script-' + rowid);
+		var sets = script ? credentialsOf(script) : null;
+		if (sets) {
+			sets.disabled = !/\.star$/.test(script.value);
+		}
+	}
+
 	function syncRow(rowid) {
 		var when = document.getElementById('hook_when-' + rowid);
 		var script = document.getElementById('hook_script-' + rowid);
 		if (when && script) {
 			repopulate(script, when.value);
 		}
+		syncCredentials(rowid);
 	}
 
 	function syncAll() {
@@ -470,6 +546,8 @@ $pfb_hook_scripts_json = json_encode($options_script, JSON_HEX_TAG | JSON_HEX_AM
 		var t = e.target;
 		if (t && t.id && t.id.indexOf('hook_when-') === 0) {
 			syncRow(rowidOf(t.id));
+		} else if (t && t.id && t.id.indexOf('hook_script-') === 0) {
+			syncCredentials(rowidOf(t.id));
 		}
 	});
 
@@ -479,7 +557,29 @@ $pfb_hook_scripts_json = json_encode($options_script, JSON_HEX_TAG | JSON_HEX_AM
 		// re-sync so the new row reflects its own When and resets a stale selection.
 		var add = document.getElementById('addrow');
 		if (add) {
-			add.addEventListener('click', function () { setTimeout(syncAll, 0); });
+			add.addEventListener('click', function () {
+				setTimeout(function () {
+					// the clone keeps the sets the last row was rendered with: a new row has none
+					var rows = document.querySelectorAll('.repeatable');
+					var sets = rows.length ? rows[rows.length - 1].querySelector('select[id^="hook_credentials-"]') : null;
+					if (sets) {
+						sets.selectedIndex = -1;
+					}
+					syncAll();
+				}, 0);
+			});
+		}
+		var scripts = document.querySelectorAll('select[id^="hook_script-"]');
+		if (scripts.length && scripts[0].form) {
+			scripts[0].form.addEventListener('submit', function () {
+				var all = document.querySelectorAll('select[id^="hook_script-"]');
+				for (var i = 0; i < all.length; i++) {
+					var sets = credentialsOf(all[i]);
+					if (sets) {
+						sets.name = sets.id = 'hook_credentials-' + rowidOf(all[i].id) + '[]';
+					}
+				}
+			});
 		}
 	});
 })();

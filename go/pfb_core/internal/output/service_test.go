@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -119,5 +120,22 @@ func TestWritersAtTheSameTimeWriteWholeLines(t *testing.T) {
 	wg.Wait()
 	if want := strings.Repeat("update: a whole line\n", 600); out.String() != want {
 		t.Errorf("%d bytes, want %d of whole lines", out.Len(), len(want))
+	}
+}
+
+// A secret is hidden in every form text carries it in: as a URL path and a URL's user print it, and, with its spaces or without, as it is,
+// URL-encoded and as a Starlark string's repr writes it.
+func TestASecretsFormsHoldHowTextCarriesIt(t *testing.T) {
+	if forms := SecretForms("", "abc/def+gh=ij kl"); !slices.Contains(forms, "abc/def+gh=ij%20kl") {
+		t.Errorf("SecretForms %q: want the form of a URL path", forms)
+	}
+	if forms := SecretForms("", "ab@cd,ef12"); !slices.Contains(forms, "ab%40cd,ef12") {
+		t.Errorf("SecretForms %q: want the form of a URL's user without a password", forms)
+	}
+	forms := HiddenForms(` pa"ss\word `)
+	for _, want := range []string{` pa"ss\word `, `pa"ss\word`, `pa%22ss%5Cword`, `pa\"ss\\word`, ` pa\"ss\\word `} {
+		if !slices.Contains(forms, want) {
+			t.Errorf("HiddenForms %q: want %q", forms, want)
+		}
 	}
 }

@@ -2,13 +2,17 @@ package output
 
 import (
 	"bytes"
+	"encoding/base64"
 	"io"
 	"maps"
 	"math"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"go.starlark.net/syntax"
 )
 
 const (
@@ -152,4 +156,37 @@ func Program(log io.Writer) io.Writer {
 		return &stream{svc: t.svc, part: "script", tee: t.tee}
 	}
 	return log
+}
+
+// SecretForms are the forms a text may hold secret in: raw, as it travels in a URL (url.PathEscape, url.QueryEscape and PHP's
+// rawurlencode()) and as a failed request prints it in a URL's path or as a URL's user, or in the Basic authorization it makes
+// with user. One under six bytes is in its authorization alone.
+func SecretForms(user, secret string) []string {
+	if secret == "" {
+		return nil
+	}
+	var forms []string
+	if len(secret) >= 6 {
+		forms = []string{secret, strings.ReplaceAll(url.QueryEscape(secret), "+", "%20"), url.QueryEscape(secret), url.PathEscape(secret),
+			(&url.URL{Path: secret}).EscapedPath(), url.User(secret).String()}
+	}
+	// A password alone is still sent, as Basic ":<password>".
+	if auth := base64.StdEncoding.EncodeToString([]byte(user + ":" + secret)); len(auth) >= 8 {
+		forms = append(forms, auth)
+	}
+	return forms
+}
+
+// HiddenForms are the forms a stored secret is hidden in, by Core and by a Starlark hook alike: those of SecretForms, with the
+// spaces around it and without (a line, a header and many a script take those away), and the inside of a Starlark string's
+// repr, which escapes a quote and a backslash.
+func HiddenForms(secret string) []string {
+	var forms []string
+	for _, text := range []string{secret, strings.TrimSpace(secret)} {
+		forms = append(forms, SecretForms("", text)...)
+		if quoted := syntax.Quote(text, false); len(text) >= 6 {
+			forms = append(forms, quoted[1:len(quoted)-1])
+		}
+	}
+	return forms
 }

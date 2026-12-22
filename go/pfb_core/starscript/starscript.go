@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	starjson "go.starlark.net/lib/json"
@@ -34,8 +35,8 @@ const (
 // Request is Main's input: Script's function Call applied to Args (a JSON array), with load() of bare .star names
 // resolved in Dirs. Input, when set, is a file whose bytes are the first argument, before Args; Output, when set, is the
 // file the returned list of strings is written to, one per line, instead of JSON on stdout. Hook (HookArg only) makes it an
-// update hook: the one argument is the hook context (Context), the script also gets run() and http, and its return value
-// is dropped.
+// update hook: the one argument is the hook context (Context) with its Secrets, the script also gets run() and http, and its
+// return value is dropped.
 type Request struct {
 	Script string          `json:"script"`
 	Dirs   []string        `json:"dirs,omitempty"`
@@ -46,13 +47,16 @@ type Request struct {
 	// MemoryLimit is the child's memory ceiling in bytes; 0 is childMemoryLimit's default. Core never sets it; the tests do.
 	MemoryLimit int64 `json:"memory_limit,omitempty"`
 	Hook        bool  `json:"-"`
+	// Secrets (HookArg only) are the values of the hook's credential sets, by set and field (issue #5490): ctx["secrets"].
+	Secrets map[string]map[string]string `json:"-"`
 }
 
 // Resolver finds a bare script name in dirs, as the caller resolves its own scripts.
 type Resolver func(name string, dirs []string) (string, bool)
 
 // Main is pfb-core Arg: a Request on stdin, or args HookArg PATH for the hook PATH's hook(ctx), with load() resolved in its
-// folder; the return value as JSON on stdout or in Output, print() and the error on stderr. No file,
+// folder and its Secrets read from stdin, as a JSON object or nothing, and hidden in all it writes (hide); the return value as
+// JSON on stdout or in Output, print() and the error on stderr. No file,
 // network or process access: json and load(); a hook also gets hookBuiltins. Every
 // script runs under the child's memory ceiling (childMemoryLimit), reads at most maxInput of input,
 // and decodes JSON only up to maxJSONDepth, maxJSONContainers and maxJSONItems. 0 once answered, 1 otherwise.
@@ -63,6 +67,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, resolve Reso
 	if len(args) == 2 && args[0] == HookArg {
 		process.KeepDescriptors() // the Update's lock among them (#5107)
 		req = Request{Script: args[1], Dirs: []string{filepath.Dir(args[1])}, Args: json.RawMessage("[]"), Call: "hook", Hook: true}
+		if req.Secrets, err = readSecrets(stdin); len(req.Secrets) > 0 {
+			stdout, stderr = hide(stdout, req.Secrets), hide(stderr, req.Secrets)
+		}
 	} else {
 		err = json.NewDecoder(stdin).Decode(&req)
 	}
@@ -214,7 +221,18 @@ func call(req Request, log io.Writer, resolve Resolver) (string, error) {
 	}
 	var args starlark.Tuple
 	if req.Hook {
-		args = append(args, Context(os.Environ()))
+		ctx := Context(os.Environ())
+		secrets := starlark.NewDict(len(req.Secrets))
+		for _, id := range slices.Sorted(maps.Keys(req.Secrets)) { // a dict keeps the order it is filled in
+			fields := req.Secrets[id]
+			set := starlark.NewDict(len(fields))
+			for _, name := range slices.Sorted(maps.Keys(fields)) {
+				_ = set.SetKey(starlark.String(name), starlark.String(fields[name]))
+			}
+			_ = secrets.SetKey(starlark.String(id), set)
+		}
+		_ = ctx.SetKey(starlark.String("secrets"), secrets)
+		args = append(args, ctx)
 	}
 	if req.Input != "" {
 		text, err := readInput(req.Input, maxInput)

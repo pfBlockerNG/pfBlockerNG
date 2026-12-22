@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
 )
@@ -60,10 +60,10 @@ func secrets(st *settings.Store) map[string]string {
 	return found
 }
 
-// hide hides texts, with the spaces around them and without: a line, a header and many a script take those away.
+// hide hides texts in every form of output.HiddenForms, as a Starlark hook hides its credential sets.
 func hide(found map[string]string, texts ...string) {
 	for _, text := range texts {
-		for _, form := range append(feedfetch.SecretForms("", text), feedfetch.SecretForms("", strings.TrimSpace(text))...) {
+		for _, form := range output.HiddenForms(text) {
 			found[form] = redacted
 		}
 	}

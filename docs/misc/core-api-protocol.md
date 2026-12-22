@@ -191,6 +191,18 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 - **What `run()` started** ends with the child: its process group gets TERM, and KILL 3 seconds later. A program that left the group with
   `setsid()` lives on.
 - **A child that does not start** is logged with the reason and status 126 or 127.
+- **Credential sets** (issue #5490). A row's [`credentialSets`](#projection-hooks) name the sets of the
+  [`credentials`](#projection-credentials) projection the hook gets, in `ctx["secrets"][set][field]`, strings; `ctx["secrets"]` is `{}`
+  without one, and holds no set the row does not name. The child reads them as one JSON object on its stdin, a pipe only it holds, before
+  the hook runs: never in its arguments or environment, and no program that `run()` starts has the pipe (its stdin is `/dev/null`, and it
+  inherits no descriptor but its stdin, stdout and stderr). The child itself writes each value as `[redacted]` in all it writes, print()
+  and errors alike, in the forms Core hides in [the service's output](#logs-in-the-services-output) (as it is, without the spaces around it,
+  percent-encoded and as a URL's path and a URL's user print it, as the Basic authorization of an empty user, and as a Starlark string's `repr()` holds it),
+  which one function gives both, so that the main log, the Update's transcript and Core's output get none of
+  them; each write is a whole line or error, so no value is cut between two. The limits of that section stand: a value under six bytes
+  stands alone, and a changed one is not found. A set the node does not have, or a field of one without a value, does not start the hook:
+  one line names the set, and the field when it is one without a value, never a value, and the next hook runs. The Update and [`--run-hooks`](#hooks-outside-an-update)
+  do the same. A secret written into the script is the administrator's own: Core does not know it.
 
 ## Methods
 
@@ -609,6 +621,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `duplicate_header` | | `repeats a header of another group: it names one file of the type` |
 | `duplicate_key` | | `repeats an earlier item's` |
 | `empty_user_group` | | `names a User Group without members` |
+| `hook_credential_sets` | | `only a Starlark (.star) hook has credential sets` |
 | `hook_script_name` | | `must be named for the row's fire point: hook_<when>_` |
 | `identifier_taken` | `user` (string) | `belongs to the User "{user}" already` |
 | `identifiers_required` | | `needs at least one IP address, network or MAC address` |
@@ -1136,6 +1149,7 @@ It holds one field, `rows`: a list keyed by `id`, in the stored order.
 | `description` | string without control characters, `""` | `description`, sanitized and trimmed |
 | `timeout` | int, at least 1 (seconds), `60` | `timeout` as `pfb_hook_timeout()` reads it: a number of at least 1, else 60 |
 | `enabled` | bool, `false` | `enabled` is exactly `on`, as the runner reads it |
+| `credentialSets` | list keyed by `id`, `[]`: `id` a [credential set](#projection-credentials)'s id; only beside a `.star` script | a `.star` row's `credential_sets`, ids separated by commas, each valid id once, in the stored order (issue #5490); `[]` for another row |
 
 - **Rows that are not listed.** A row today's runner would never run: `when` that is not `pre` or `post`, a `script` that is not a
   bare file name `hook_<when>_*.sh`, `.py` or `.star` (a path, `..`, a leading `-`, another extension, the other fire point's name), a row
@@ -1146,7 +1160,8 @@ It holds one field, `rows`: a list keyed by `id`, in the stored order.
   own directory.
 - **A timeout stored as an array** (hand-edited config.xml) reads as the default; `pfb_hook_timeout()` reads PHP's `1`.
 - **Core refuses what it reads.** A script that is not such a file name or names the other fire point, `when` outside its tokens, a
-  timeout below 1, an id that is no index or repeats, a description with a control character.
+  timeout below 1, an id that is no index or repeats, a description with a control character, credential sets beside a script that is
+  not `.star` (`hook_credential_sets`), a set id outside `[A-Za-z0-9_-]{1,64}` or one given twice.
 
 Parity fixture: `tests/core/fixtures/settings_hooks_parity.json`. `CoreSettingsHooksParityTest` (PHPUnit) freezes it against
 the PHP readers (`pfb_hook_timeout()`, `pfb_hook_script_valid()`; `pfb_get_hooks()` until #3977) and the adapter.
@@ -1236,7 +1251,7 @@ Parity fixture: `tests/core/fixtures/settings_events_parity.json`.
 ### Projection `credentials`
 
 The credential sets feeds name (issue #4983), published as `settings/credentials`. It is **read-only**: the Outpost stores them, in
-`installedpackages/pfblockerngcredentials` on this node only (no sync sends them). It holds one field, `sets`: a list keyed by `id`.
+`installedpackages/pfblockerngcredentials` on this node only (no sync sends them). It holds one field, `sets`: a list keyed by `id`. A [Starlark hook](#starlark-hooks) gets the sets its row names, too (issue #5490).
 
 | Set field | Type, default |
 |---|---|
@@ -2465,9 +2480,11 @@ pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] (--settings-bac
 ```
 
 - **Flags.** The same flags the daemon takes, `--hook-dir`, and `--hook-user`, which the daemon refuses. The hook rows come from the [`hooks`](#projection-hooks) projection, read once
-  through the settings backend: the adapter program of `--settings-backend-cmd` or the platform's `--settings-file`, else `settings.json` in `--state-dir`. Only
-  that projection is read: another projection holding a value Core refuses, or
-  one Core does not know, does not stop the run, although the daemon refuses to start on it. A state directory without
+  through the settings backend: the adapter program of `--settings-backend-cmd` or the platform's `--settings-file`, else `settings.json` in `--state-dir`, with
+  the [`credentials`](#projection-credentials) a `.star` hook chooses, which it gets and hides as in an Update ([Starlark hooks](#starlark-hooks)). Only
+  those two projections are read, each on its own: another projection holding a value Core refuses, or
+  one Core does not know, does not stop the run, although the daemon refuses to start on it. Nor does a `credentials` projection Core
+  refuses: one line says so, and the hooks run without sets, so that one that chooses a set is skipped with its line. A state directory without
   `settings.json` is an uninitialized Core, which the daemon serves: one line is logged, no hook runs, and the status is 0.
   When the settings are read from it (neither `--settings-backend-cmd` nor `--settings-file`), a `--state-dir` that does not
   exist or is not a directory is not one: one line, which quotes the path and gives the reason,
@@ -2737,7 +2754,7 @@ systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing 
   out. A text past 4000 bytes is cut and ends in `…`, so that a line is one write to a pipe and stays far below the 48 KiB at which journald splits one. So no
   text of a feed, a server or a script starts a line, or passes for the line of another part or priority.
 - **Credentials.** In the lines of an Update, `[redacted]` stands for each secret of the settings and the user name that goes with it, as stored,
-  as sent, without the spaces around it, percent-encoded, and as the Basic authorization they make. With a [credential set](#projection-credentials), that is each value of the set,
+  as sent, without the spaces around it, percent-encoded, as a URL's path and a URL's user print it, as a Starlark string's `repr()` holds it, and as the Basic authorization they make. With a [credential set](#projection-credentials), that is each value of the set,
   and the login, the URL and the header values that a feed makes of them. Of the URL of a feed or a Blacklist provider it stands for the user and the
   password, for the path after its host, and for the query. Four parts of it are hidden alone as well: the value
   of a query parameter whose name holds `key`, `token`, `pass`, `secret` or `auth`, in any letter case; the path and any other value of the

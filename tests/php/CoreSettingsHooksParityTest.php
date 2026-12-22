@@ -104,13 +104,15 @@ final class CoreSettingsHooksParityTest extends TestCase
 			'timeout-negative', 'timeout-suffix', 'timeout-array', 'description-trimmed', 'description-control-characters', 'description-array',
 			'script-empty-middle', 'script-slash', 'script-absolute', 'script-parent', 'script-dot-dot', 'script-leading-dash', 'script-trailing-line-break',
 			'script-wrong-fire-point', 'script-wrong-extension', 'script-no-prefix', 'script-control-character', 'script-empty', 'script-array',
-			'when-capitalized', 'when-both', 'when-absent', 'when-array', 'row-not-an-object'] as $id) {
+			'when-capitalized', 'when-both', 'when-absent', 'when-array', 'row-not-an-object', 'credential-sets-star', 'credential-sets-none',
+			'credential-sets-not-star', 'credential-sets-invalid-and-repeated', 'credential-sets-array'] as $id) {
 			$this->assertContains($id, $ids, "the coverage matrix row {$id}");
 		}
 		$refused = array_column($doc['refused'], 'id');
 		$this->assertSame(array_values(array_unique($refused)), $refused, 'a refused row id appears once');
 		foreach (['script-slash', 'script-parent', 'script-leading-dash', 'script-wrong-extension', 'script-wrong-fire-point', 'script-control-character',
-			'when-both', 'timeout-zero', 'timeout-negative', 'id-not-a-number', 'id-repeated'] as $id) {
+			'when-both', 'timeout-zero', 'timeout-negative', 'id-not-a-number', 'id-repeated', 'credential-sets-on-shell-hook', 'credential-set-id-invalid',
+			'credential-set-repeated'] as $id) {
 			$this->assertContains($id, $refused, "the hostile row {$id}");
 		}
 	}

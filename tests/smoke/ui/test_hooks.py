@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
+from .render_oracle import input_errors_block
 from .webui import looks_like_login_page
 
 if TYPE_CHECKING:
@@ -518,3 +519,86 @@ def test_reject_bad_when_leaves_config_unchanged(webui: WebUI, smoke_vm: helpers
         )
     finally:
         helpers.clear_update_hooks(vm)
+
+
+CREDENTIALS_PAGE = "/pfblockerng/pfblockerng_credentials.php"
+CFG_CREDENTIALS = "installedpackages/pfblockerngcredentials"
+SCRIPT_STAR = "hook_post_uismoke.star"
+
+
+def _credential_set(vm: helpers.SmokeVM, present: bool) -> None:
+    """Add the credential set smokehookset, with a value, or remove it: other sets stay as they are, and the section
+    goes only when it is left empty."""
+    add = (
+        "$sets[] = ['id' => 'smokehookset', 'item' => [['name' => 'token', 'value' => 't0ken-smoke']]];"
+        if present
+        else ""
+    )
+    snippet = (
+        f"$sets = array_values(array_filter((array) config_get_path('{CFG_CREDENTIALS}/config', []),\n"
+        "\tfn($s) => !is_array($s) || ($s['id'] ?? '') !== 'smokehookset'));\n"
+        f"{add}\n"
+        f"if ($sets) {{ config_set_path('{CFG_CREDENTIALS}/config', $sets); }}\n"
+        f"else {{ config_del_path('{CFG_CREDENTIALS}'); }}\n"
+        "write_config('pfBlockerNG smoke: hook credential set');\necho 'OK';"
+    )
+    result = helpers.php_eval(vm, snippet)
+    assert result.returncode == 0 and "OK" in result.stdout, result.stderr
+
+
+def test_a_starlark_hook_stores_its_credential_sets_and_the_set_is_in_use(
+    webui: WebUI, smoke_vm: helpers.SmokeVM
+) -> None:
+    """Issue #5490: the Hooks page offers the firewall's credential sets, a Starlark row stores the ones chosen,
+    Feeds > Credentials refuses to delete a set a hook uses, and a shell hook is refused a set.
+
+    Transition: BEFORE there is no hooks node; the POST creates a .star row with the set; then a POST that gives the
+    set to a shell script is refused and leaves the row as it was. Restored in ``finally``.
+    """
+    vm = smoke_vm
+    helpers.clear_update_hooks(vm)
+    _install_test_scripts(vm)
+    helpers.install_hook_script(vm, SCRIPT_STAR, "def hook(ctx):\n    pass\n")
+    _credential_set(vm, True)
+    try:
+        assert not _hooks_node_exists(vm), "hooks node present before the flow seeded anything"
+        assert 'name="hook_credentials-0[]"' in webui.get(HOOKS_PAGE).text, "the Credential sets column is not offered"
+
+        resp = webui.post(
+            HOOKS_PAGE,
+            {
+                "hook_script-0": SCRIPT_STAR,
+                "hook_when-0": "post",
+                "hook_enabled-0": "on",
+                "hook_credentials-0[]": "smokehookset",
+            },
+            timeout=120.0,
+        )
+        assert not looks_like_login_page(resp.text), "hooks save POST returned the login form"
+        assert helpers.config_get(vm, ROW0 + "/credential_sets") == "smokehookset", (
+            f"credential sets not persisted: got {helpers.config_get(vm, ROW0 + '/credential_sets')!r}"
+        )
+
+        resp = webui.post(CREDENTIALS_PAGE, {"id": "smokehookset"}, submit=("delete", "1"), timeout=120.0)
+        errors = input_errors_block(resp.text) or ""
+        assert "in use" in errors and "Hook: " + SCRIPT_STAR in errors, f"a set in use was deleted: {errors!r}"
+
+        # a set the row names and this firewall lacks, as HA sync leaves it: listed as used, with its Add link
+        helpers.config_set(vm, ROW0 + "/credential_sets", "smokehookset,smokeabsent")
+        page = webui.get(CREDENTIALS_PAGE).text
+        row = page[page.find("<code>smokeabsent</code>") :]
+        row = row[: row.find("</tr>")]
+        assert row and "Hook: " + SCRIPT_STAR in row and "act=edit&amp;id=smokeabsent" in row, (
+            f"the missing set is not listed with its use and Add link: {row!r}"
+        )
+
+        shell = {"hook_script-0": SCRIPT_POST, "hook_credentials-0[]": "smokehookset"}
+        resp = webui.post(HOOKS_PAGE, shell, timeout=120.0)
+        errors = input_errors_block(resp.text) or ""
+        assert "Only a Starlark (.star) hook can use credential sets." in errors, f"errors: {errors!r}"
+        assert helpers.config_get(vm, ROW0_SCRIPT) == SCRIPT_STAR, (
+            f"a refused save changed the row: {helpers.config_get(vm, ROW0_SCRIPT)!r}"
+        )
+    finally:
+        helpers.clear_update_hooks(vm)
+        _credential_set(vm, False)

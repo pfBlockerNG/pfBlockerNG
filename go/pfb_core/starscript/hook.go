@@ -3,6 +3,7 @@ package starscript
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkstruct"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 )
 
@@ -173,4 +176,53 @@ func httpCall(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwar
 		return nil, fmt.Errorf("%s: %w", b.Name(), err)
 	}
 	return result(resp.StatusCode, "body", string(data)), nil
+}
+
+// maxSecrets is the most a hook's secrets may take on stdin.
+const maxSecrets = 1 << 20
+
+// readSecrets reads a hook's secrets, the JSON object Runner.secrets writes, from stdin; nothing is none.
+func readSecrets(stdin io.Reader) (map[string]map[string]string, error) {
+	data, err := io.ReadAll(io.LimitReader(stdin, maxSecrets+1))
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("the credential sets cannot be read: %w", err)
+	case len(data) > maxSecrets:
+		return nil, fmt.Errorf("the credential sets are over %d bytes", maxSecrets)
+	case len(data) == 0:
+		return nil, nil
+	}
+	var secrets map[string]map[string]string
+	if err := json.Unmarshal(data, &secrets); err != nil {
+		return nil, fmt.Errorf("the credential sets are not a JSON object of objects of strings: %w", err)
+	}
+	return secrets, nil
+}
+
+// hide is w with each value of secrets, in the forms Core hides (output.HiddenForms), written as [redacted]. A write is one print() or one error, so no value is cut between two.
+func hide(w io.Writer, secrets map[string]map[string]string) io.Writer {
+	var forms []string
+	for _, set := range secrets {
+		for _, value := range set {
+			forms = append(forms, output.HiddenForms(value)...)
+		}
+	}
+	slices.SortFunc(forms, func(a, b string) int { return len(b) - len(a) }) // the Replacer takes the first that matches
+	var pairs []string
+	for _, form := range forms {
+		pairs = append(pairs, form, "[redacted]")
+	}
+	return hidden{w, strings.NewReplacer(pairs...)}
+}
+
+type hidden struct {
+	w    io.Writer
+	hide *strings.Replacer
+}
+
+func (h hidden) Write(p []byte) (int, error) {
+	if _, err := io.WriteString(h.w, h.hide.Replace(string(p))); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }

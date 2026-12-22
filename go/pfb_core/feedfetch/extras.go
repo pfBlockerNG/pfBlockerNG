@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -153,30 +151,13 @@ func (cfg ExtrasConfig) redact(s string, x Extra) string {
 	}
 	s = urlQuery.ReplaceAllString(s, "$1?[redacted]")
 	s = urlUserinfo.ReplaceAllString(s, "$1[redacted]@")
-	forms := slices.Concat(SecretForms(cfg.MaxMindAccount, cfg.MaxMindKey), SecretForms("", cfg.ASNToken),
-		SecretForms("", cfg.Top1MToken), SecretForms(x.Username, x.Password))
+	forms := slices.Concat(output.SecretForms(cfg.MaxMindAccount, cfg.MaxMindKey), output.SecretForms("", cfg.ASNToken),
+		output.SecretForms("", cfg.Top1MToken), output.SecretForms(x.Username, x.Password))
 	slices.SortFunc(forms, func(a, b string) int { return len(b) - len(a) })
 	for _, form := range forms {
 		s = strings.ReplaceAll(s, form, "[redacted]")
 	}
 	return s
-}
-
-// SecretForms are the forms a text may hold secret in: raw, as it travels in a URL, or in the Basic authorization it makes with user.
-// One under six bytes is in its authorization alone (redact).
-func SecretForms(user, secret string) []string {
-	if secret == "" {
-		return nil
-	}
-	var forms []string
-	if len(secret) >= 6 {
-		forms = []string{secret, rawURLEncode(secret), url.QueryEscape(secret), url.PathEscape(secret)}
-	}
-	// A password alone is still sent, as Basic ":<password>".
-	if auth := base64.StdEncoding.EncodeToString([]byte(user + ":" + secret)); len(auth) >= 8 {
-		forms = append(forms, auth)
-	}
-	return forms
 }
 
 // extrasEntry is the entry gate and the proxy every Extra passes before it is fetched: the source, or why it is refused.

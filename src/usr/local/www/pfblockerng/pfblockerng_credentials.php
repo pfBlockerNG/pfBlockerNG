@@ -20,7 +20,7 @@
  * limitations under the License.
  */
 
-// Feeds > Credentials (issue #4983): the credential sets that feeds use. A stored secret is never rendered back.
+// Feeds > Credentials (issue #4983): the credential sets that feeds and Starlark hooks (issue #5490) use. A stored secret is never rendered back.
 
 require_once('guiconfig.inc');
 require_once('globals.inc');
@@ -71,7 +71,7 @@ $uses = pfb_credential_set_uses();
 $catalog = pfb_catalog_credentials();
 if ($editing && $posted === NULL && $loaded !== '' && !isset($sets[$loaded])) {
 	if (isset($catalog[$loaded]) || isset($uses[$loaded])) {
-		$loaded = '';	// a provider of the catalog, or a set that a feed names, as one synced from another firewall: a new set of that name
+		$loaded = '';	// a provider of the catalog, or a set that a feed or hook names, as one synced from another firewall: a new set of that name
 	} else {
 		$input_errors[] = gettext('The credential set does not exist.');
 		$editing = FALSE;
@@ -133,7 +133,8 @@ if (!$editing) {
 			</tr></thead>
 			<tbody>
 <?php
-	foreach ($sets + array_fill_keys(array_keys($catalog), NULL) as $id => $values) {	// the stored sets, then the catalog's others
+	// the stored sets, then the catalog's others, then those a feed or hook names that this firewall lacks, as HA sync leaves them
+	foreach ($sets + array_fill_keys(array_keys($catalog + $uses), NULL) as $id => $values) {
 		$id = (string) $id;
 		$fields = array();
 		foreach (pfb_credential_set_fields($id, $values ?? array()) as $name => $field) {
@@ -147,7 +148,7 @@ if (!$editing) {
 						<code><?=htmlspecialchars($id)?></code> <?=isset($catalog[$id]) ? $provider($id) : ''?>
 					</td>
 					<td><?=implode('<br />', $fields)?></td>
-					<td><?=implode('<br />', array_map('htmlspecialchars', $uses[$id] ?? array())) ?: gettext('No feed')?></td>
+					<td><?=implode('<br />', array_map('htmlspecialchars', $uses[$id] ?? array())) ?: gettext('Not used')?></td>
 					<td>
 <?php
 		if ($values === NULL) {
@@ -178,11 +179,11 @@ if (!$editing) {
 </nav>
 <div class="infoblock">
 <?php
-	print_info_box('<p>A credential set holds the login, key or token of a feed provider. One set serves every feed of that provider: a feed added from the IPv4, IPv6 or DNSBL tab already selects its set. Select one yourself on a feed of your own.</p>'
+	print_info_box('<p>A credential set holds the login, key or token of a feed provider. One set serves every feed of that provider: a feed added from the IPv4, IPv6 or DNSBL tab already selects its set. Select one yourself on a feed of your own, or on a Starlark hook under Update &gt; Hooks.</p>'
 		. '<ul>'
 		. '<li>Stored keys, tokens and passwords are never shown again.</li>'
-		. '<li>A set that a feed uses cannot be deleted.</li>'
-		. '<li>HA sync does not copy credential sets. Add the same set, with the same name, on the other firewall. Without it, that firewall does not download the feeds that use the set and keeps their last list.</li>'
+		. '<li>A set that a feed or a hook uses cannot be deleted.</li>'
+		. '<li>HA sync does not copy credential sets. Add the same set, with the same name, on the other firewall. Without it, that firewall does not download the feeds that use the set and keeps their last list, and does not run the hooks that use it.</li>'
 		. '</ul>', 'info', FALSE);
 ?>
 </div>

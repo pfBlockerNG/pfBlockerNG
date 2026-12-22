@@ -406,7 +406,7 @@ func (u *updater) hooks(ctx context.Context, when string, vars map[string]string
 	}
 	vars["TRIGGER"] = u.hookTrigger()
 	runner := hooks.Runner{Dir: u.loop.HookDir, Log: u.sinks.Log, Errors: u.errors, Transcript: u.sinks.Transcript,
-		Hold: u.lock}
+		Hold: u.lock, Credentials: hooks.Sets(u.snap["credentials"])}
 	runner.Run(ctx, when, hooks.Rows(u.snap["hooks"]), hooks.Context{Lifecycle: u.req.Lifecycle, PkgOp: u.req.PkgOp, Vars: vars})
 }
 
