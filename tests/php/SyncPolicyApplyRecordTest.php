@@ -360,6 +360,35 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		$this->assertLastStillChanged();
 	}
 
+	/** issue #5435: a whole pass goes on past an Adblock list line that holds only a dot, and keeps the names around it. */
+	public function testAPassGoesOnPastAnAdblockLineOfADotAlone(): void
+	{
+		$this->seedRecord('waiting');
+		$this->seedApplyEnvironment();
+		$GLOBALS['pfb']['dnsbl_file'] = $this->dir . '/pfb_dnsbl';
+		$GLOBALS['pfb']['dnsbldir']   = $this->dir;
+		PfbConfig::write('dnsbl/pfb_dnsbl', 'on');
+		PfbConfig::write('dnsbl/pfb_dnsvip_auto', 'on');
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/whitelist', '');
+		config_set_path('installedpackages/pfblockerngdnsbl/config', [[
+			'aliasname' => 'Lists',
+			'action'    => 'unbound',
+			'cron'      => 'EveryDay',
+			'logging'   => 'enabled',
+			'order'     => 'default',
+			'row'       => [],
+			'custom'    => base64_encode("[Adblock Plus 2.0]\none.example.com\n.\n0.0.0.0 .\ntwo.example.com\n"),
+		]]);
+
+		sync_package_pfblockerng();
+
+		$this->assertSame('applied', $this->apply()['outcome'] ?? NULL, 'the pass reaches its end');
+		$this->assertSame(
+			['["d","one.example.com"]', '["d","two.example.com"]'],
+			file($GLOBALS['pfb']['dnsdir'] . '/Lists_custom.txt', FILE_IGNORE_NEW_LINES)
+		);
+	}
+
 	public function testUnclearedPendingMarkerSettlesAnOpenRecordAsFailed(): void
 	{
 		$this->seedRecord('waiting');

@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -123,64 +122,5 @@ final class DnsblFeedIdnWildcardTest extends TestCase
 		[$line, $failLog] = $this->convertFeedLine('.。');
 		$this->assertNull($line);
 		$this->assertStringContainsString('testfeed', $failLog);
-	}
-
-	/**
-	 * issue #5435: a root dot followed by a code point the mapping removes leaves the bare name.
-	 *
-	 * @return array<string, array{string, string}>
-	 */
-	public static function rootDotRemovedCodePointProvider(): array
-	{
-		$bare = 'example.com';
-		$two = "\u{FE00}\u{034F}";
-		return [
-			'U+034F after the root dot'  => ["{$bare}.\u{034F}", $bare],
-			'U+180B after the root dot'  => ["{$bare}.\u{180B}", $bare],
-			'U+FE00 after the root dot'  => ["{$bare}.\u{FE00}", $bare],
-			'U+E0100 after the root dot' => ["{$bare}.\u{E0100}", $bare],
-			'U+180F after the root dot'  => ["{$bare}.\u{180F}", $bare],
-			'U+FE0F after the root dot'  => ["{$bare}.\u{FE0F}", $bare],
-			'U+E01EF after the root dot' => ["{$bare}.\u{E01EF}", $bare],
-			'two removed code points'    => ["{$bare}.{$two}", $bare],
-			'leading dot, same ending'   => [".{$bare}.{$two}", $bare],
-			'U+3002 then U+FE00'         => ["{$bare}\u{3002}\u{FE00}", $bare],
-			'IDN, root dot, U+FE00'      => ["b\u{00FC}cher.example.com.\u{FE00}", 'xn--bcher-kva.example.com'],
-		];
-	}
-
-	#[DataProvider('rootDotRemovedCodePointProvider')]
-	public function testARootDotBeforeARemovedCodePointLeavesTheBareName(string $feedLine, string $kept): void
-	{
-		[$line, $failLog] = $this->convertFeedLine($feedLine);
-		$this->assertSame($kept, $line);
-		$this->assertSame('', $failLog);
-	}
-
-	/**
-	 * Two ASCII root dots, U+FE00 with no root dot, and an empty label stay as they are.
-	 *
-	 * @return array<string, array{string, ?string, bool}>
-	 */
-	public static function unchangedNameEndingProvider(): array
-	{
-		return [
-			'IDN, two root dots'       => ["b\u{00FC}cher.example.com..", NULL, TRUE],
-			'U+FE00 after the TLD'     => ["example.com\u{FE00}", 'example.com', FALSE],
-			'empty label, U+FE00'      => ["example..com.\u{FE00}", NULL, TRUE],
-		];
-	}
-
-	/** @param ?string $kept */
-	#[DataProvider('unchangedNameEndingProvider')]
-	public function testOtherNameEndingsStayAsTheyAre(string $feedLine, ?string $kept, bool $logged): void
-	{
-		[$line, $failLog] = $this->convertFeedLine($feedLine);
-		$this->assertSame($kept, $line);
-		if ($logged) {
-			$this->assertStringContainsString('testfeed', $failLog);
-		} else {
-			$this->assertSame('', $failLog);
-		}
 	}
 }

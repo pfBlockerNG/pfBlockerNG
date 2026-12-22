@@ -196,8 +196,11 @@ final class DnsblNumericHostTest extends TestCase
 
 	public function testCanonicalQuadWithTrailingDotIsCollected(): void
 	{
-		$out = $this->runRegion(self::$plainRegion, '8.8.8.8.');
-		$this->assertSame([[], ['8.8.8.8']], [$out['rows'], $out['ip4']]);
+		// issue #5435: the same with a code point after the dot that the IDN mapping removes.
+		foreach (['8.8.8.8.', "8.8.8.8.\u{FE00}", "http://8.8.8.8.\u{FE00}/"] as $feedLine) {
+			$out = $this->runRegion(self::$plainRegion, $feedLine);
+			$this->assertSame([[], ['8.8.8.8'], ''], [$out['rows'], $out['ip4'], $out['fail']], json_encode($feedLine));
+		}
 	}
 
 	/** @return array<string, array{string}> */
