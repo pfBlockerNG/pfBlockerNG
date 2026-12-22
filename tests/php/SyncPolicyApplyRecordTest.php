@@ -511,6 +511,27 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		$this->assertSame(array_map(static fn (string $name): string => "DNSBL_{$name}/1", $names), self::manifestRows($this->updateWith($groups)));
 	}
 
+	/** issue #5497: a publication that fails for another reason, here no room for the new lists, holds no other change either. */
+	public function testAFailedPublicationHoldsNoOtherChangeAndIsRetried(): void
+	{
+		$this->seedDnsblEnvironment();
+		config_set_path('unbound/enable', '');	// only a pass with the Resolver on writes the whitelist
+		$groups = [self::customGroup('A'), self::customGroup('B')];
+		$this->updateWith($groups);
+		$reversed = array_reverse($groups);
+		$raw_dir = $GLOBALS['pfb']['unbound_py_rawdir'];
+		$GLOBALS['pfb']['unbound_py_rawdir'] = "{$this->dir}/missing/raw";
+
+		$manifest = $this->updateWith($reversed, ['whitelist' => base64_encode("allowed.example.com\n")]);
+
+		$this->assertSame(['DNSBL_A/1', 'DNSBL_B/1'], self::manifestRows($manifest), 'the publication failed');
+		$this->assertContains('allowed.example.com', $manifest['config']['user_whitelist']);
+		$this->assertEmpty($GLOBALS['pfb']['dnsbl_publish_failed'], 'the reload is not held');
+
+		$GLOBALS['pfb']['unbound_py_rawdir'] = $raw_dir;
+		$this->assertSame(['DNSBL_B/1', 'DNSBL_A/1'], self::manifestRows($this->updateWith($reversed)));
+	}
+
 	/** issue #5497: a scheduled pass builds only the lists that are due and leaves saved changes pending, so it publishes none. */
 	public function testAScheduledPassDoesNotPublishASavedChange(): void
 	{

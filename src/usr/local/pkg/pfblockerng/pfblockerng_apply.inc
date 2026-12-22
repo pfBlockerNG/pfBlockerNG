@@ -1902,7 +1902,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$dnsbl_tld_group_counts		= array();	// Deferred DNSBL group counts for TLD-mode statistics
 	$pfb['domain_update']		= FALSE;	// Flag to signal update Unbound
 	$pfb['dnsbl_publish_failed']	= FALSE;	// Fixed TOP1M/manifest publication failed; suppress reload
-	$pfb['dnsbl_publish_refused']	= FALSE;	// The new lists do not fit in RAM alone: publication, whitelist and ini wait
+	$pfb['dnsbl_publish_refused']	= FALSE;	// The new lists do not fit in RAM alone: they wait, and if built in this pass so do whitelist and ini
 	$pfb['dnsbl_accounting_failed']	= FALSE;
 	$pfb_accounting_reconciled	= FALSE;
 	$pfb_dnsbl_published		= FALSE;	// issue #3539: this pass published a new DNSBL manifest
@@ -3442,11 +3442,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			// parse/normalise/classify (the dropped shell/PHP passes) and emits
 			// pfb_py_count itself.
 			$pfb_dnsbl_published = pfb_dnsbl_publish_result(pfb_unbound_python_sources($pfb_py_feeds) !== FALSE);
-			// No list is new here, and lists that do not fit are refused again in every pass: the hold for them would
-			// keep the whitelist, the ini and every reload back for good.
-			if ($pfb_dnsbl_republish && $pfb['dnsbl_publish_refused']) {
+			// No list is new here, and a cause that stays (lists that do not fit in RAM, a full disk) fails every pass:
+			// the hold for it would keep the whitelist, the ini and every reload back for good.
+			if ($pfb_dnsbl_republish && $pfb['dnsbl_publish_failed']) {
 				$pfb['domain_update'] = $pfb['dnsbl_publish_refused'] = $pfb['dnsbl_publish_failed'] = FALSE;
-				pfb_logger("\n The previous lists stay with their group order, modes and TLD lists; the whitelist and the other settings are applied.", 1);
+				pfb_logger("\n The previous lists stay with their group order, modes, TLD lists and TOP1M setting; the whitelist and the other settings are applied.", 1);
 			}
 		}
 

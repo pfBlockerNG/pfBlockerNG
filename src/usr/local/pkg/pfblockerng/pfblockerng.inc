@@ -18418,8 +18418,8 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 			. " estimate with a safety margin); the previous lists are still in use", 2);
 		file_notice('pfBlockerNG DNSBL', 'DNSBL update not applied: the new lists do not fit in RAM even on their own'
 			. ' (an estimate with a safety margin, so lists close to the limit can be refused),'
-			. ' so they were not published and the previous lists are still in use. This update did not apply the whitelist'
-			. ' or DNSBL setting changes made since the last applied update either. Reduce the DNSBL lists or add RAM,'
+			. ' so they were not published and the previous lists are still in use. If this update built a list again,'
+			. ' it did not apply the whitelist or DNSBL setting changes made since the last applied update either. Reduce the DNSBL lists or add RAM,'
 			. ' then run an Update.', 'pfBlockerNG',
 			'/pfblockerng/pfblockerng_dnsbl.php', 2);
 		return FALSE;
