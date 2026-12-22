@@ -19676,6 +19676,9 @@ function pfb_dns_config_lock() {
 	$take = $GLOBALS['pfb_test_dns_config_lock'] ?? NULL;
 	if (is_callable($take)) {
 		$lock = $take(PFB_DNS_CONFIG_LOCK_WAIT);
+		if (!is_resource($lock)) {
+			return NULL;
+		}
 	} else {
 		$lock = pfb_lock_open("{$g['varrun_path']}/" . PFB_DNS_CONFIG_LOCK . '.lock', 'ce');
 		if ($lock === FALSE || !pfb_flock_bounded($lock, LOCK_EX, PFB_DNS_CONFIG_LOCK_WAIT)) {
@@ -19684,9 +19687,6 @@ function pfb_dns_config_lock() {
 			}
 			return NULL;
 		}
-	}
-	if (!is_resource($lock)) {
-		return NULL;
 	}
 	if (config_read_file(FALSE, FALSE) !== TRUE) {
 		unlock($lock);
