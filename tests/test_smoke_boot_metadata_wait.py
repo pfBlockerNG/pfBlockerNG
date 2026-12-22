@@ -30,6 +30,7 @@ from tests.smoke import helpers
 _PROBE_ARGV = ("/bin/sh", "-c", helpers._METADATA_PROBE_CMD)
 _FOREGROUND_REFRESH_ARGV = ("/usr/local/sbin/pfSense-upgrade", "-uf")
 _REFUSED = "server returned error response: 400 Bad Request\n10405 0fa8e7b4 device fingerprint not recognized\n"
+_WRONG_LICENSE = "server returned error response: 400 Bad Request\n10406 046b79da license does not belong to device\n"
 
 
 def test_metadata_probe_waits_for_guest_boot_to_finish(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -243,8 +244,19 @@ def test_wait_boot_complete_raises_when_retried_job_exits_without_sentinel(
         ("pfSense", 1, "failed to fetch the repo data\n", False),
         ("pfSense", 0, _REFUSED, False),
         ("pfSense", None, _REFUSED, False),
+        ("pfSense", 1, _WRONG_LICENSE, True),
+        ("Plus", 1, _WRONG_LICENSE, False),
     ],
-    ids=["unified", "ce", "plus", "other-error", "refresh-succeeded", "refresh-timed-out"],
+    ids=[
+        "unified",
+        "ce",
+        "plus",
+        "other-error",
+        "refresh-succeeded",
+        "refresh-timed-out",
+        "unified-wrong-license",
+        "plus-wrong-license",
+    ],
 )
 def test_wait_boot_complete_accepts_only_a_refused_device_id(
     monkeypatch: pytest.MonkeyPatch,
