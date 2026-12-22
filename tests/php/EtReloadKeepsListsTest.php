@@ -93,23 +93,20 @@ final class EtReloadKeepsListsTest extends TestCase
 		}
 		$this->hadGlobal = [];
 		$this->savedGlobals = [];
-		@rmdir("{$this->workdir}/feed.txt.raw");
+		@rmdir("{$this->workdir}/EtFeed.raw.tmp");
 		foreach ((array) glob("{$this->workdir}/*") as $f) {
 			@unlink((string) $f);
 		}
 		@rmdir($this->workdir);
 	}
 
-	/**
-	 * Answers one request with $response verbatim, then holds the connection open
-	 * for $holdSeconds (hard cap, the process is also reaped in tearDown) before closing.
-	 */
-	private function startRawServer(string $response, int $holdSeconds = 0, int $dripMicros = 0, int $headerDelayMicros = 0, int $headerDripMicros = 0): int
+	/** Answers one request with a 200 and $body, then closes; the process is also reaped in tearDown. */
+	private function serve(string $body): int
 	{
 		$script = "{$this->workdir}/raw.php";
 		$this->assertNotFalse(file_put_contents($script, <<<'PHP'
 <?php
-[, $portFile, $responseFile, $hold, $drip, $hdelay, $hdrip] = $argv;
+[, $portFile, $responseFile] = $argv;
 $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $error);
 if ($server === FALSE) {
 	exit(1);
@@ -120,41 +117,15 @@ rename("{$portFile}.tmp", $portFile);
 while (($conn = @stream_socket_accept($server, 30)) !== FALSE) {
 	while (($line = fgets($conn)) !== FALSE && rtrim($line, "\r\n") !== '') {
 	}
-	usleep((int) $hdelay);
-	file_put_contents("{$portFile}.replied", '1');
-	$resp = (string) file_get_contents($responseFile);
-	if ((int) $hdrip > 0) {
-		// Header lines one per $hdrip microseconds, then the body at once.
-		$cut = strpos($resp, "\r\n\r\n") + 4;
-		foreach (explode("\r\n", substr($resp, 0, $cut - 4)) as $hline) {
-			usleep((int) $hdrip);
-			@fwrite($conn, "{$hline}\r\n");
-		}
-		$resp = "\r\n" . substr($resp, $cut);
-	}
-	if ((int) $drip > 0) {
-		// Headers at once, then the body one byte per $drip microseconds.
-		$cut = strpos($resp, "\r\n\r\n") + 4;
-		fwrite($conn, substr($resp, 0, $cut));
-		foreach (str_split(substr($resp, $cut)) as $byte) {
-			usleep((int) $drip);
-			if (@fwrite($conn, $byte) === FALSE) {
-				break;
-			}
-		}
-	} else {
-		fwrite($conn, $resp);
-	}
-	sleep((int) $hold);
-	// Marker first: a fetch that waited for EOF must not be able to return before it exists.
-	file_put_contents("{$portFile}.closed", '1');
+	fwrite($conn, (string) file_get_contents($responseFile));
 	fclose($conn);
 }
 PHP));
+		$response = "HTTP/1.1 200 OK\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n{$body}";
 		$this->assertNotFalse(file_put_contents("{$this->workdir}/response.bin", $response));
 		$portFile = "{$this->workdir}/port";
 		$proc = proc_open(
-			['php', $script, $portFile, "{$this->workdir}/response.bin", (string) $holdSeconds, (string) $dripMicros, (string) $headerDelayMicros, (string) $headerDripMicros],
+			['php', $script, $portFile, "{$this->workdir}/response.bin"],
 			[1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
 			$pipes
 		);
@@ -164,14 +135,8 @@ PHP));
 			usleep(50000);
 		}
 		$port = (int) @file_get_contents($portFile);
-		$this->assertGreaterThan(0, $port, 'raw fixture server did not start');
+		$this->assertGreaterThan(0, $port, 'local fixture server did not start');
 		return $port;
-	}
-
-	private function serve(string $status, string $body, bool $withLength = TRUE, int $declared = -1, int $holdSeconds = 0, int $dripMicros = 0, int $headerDelayMicros = 0): int
-	{
-		$len = $withLength ? 'Content-Length: ' . ($declared >= 0 ? $declared : strlen($body)) . "\r\n" : '';
-		return $this->startRawServer("HTTP/1.1 {$status}\r\n{$len}Connection: close\r\n\r\n{$body}", $holdSeconds, $dripMicros, $headerDelayMicros);
 	}
 
 	/** Point the ET step at a stub in this test's temp dir. Exit 0 completes; exit 1 refuses. */
@@ -189,7 +154,7 @@ PHP));
 
 	private function download(string $urlPath, string $body): PfbDownloadResult
 	{
-		$port = $this->serve('200 OK', $body);
+		$port = $this->serve($body);
 		return pfb_download(new PfbDownloadRequest(
 			listUrl: "http://127.0.0.1:{$port}{$urlPath}",
 			downloadPath: "{$this->workdir}/EtFeed",
@@ -296,29 +261,55 @@ PHP));
 		$this->assertGreaterThan($gate, $after);
 		$block = substr($scope, $gate, $after - $gate);
 
-		$missing = array();
-		if (preg_match('/unlink(?:_if_exists)?\(\s*"\{\$file_dwn\}\.orig/', $block) !== 1) {
-			$missing[] = 'unlink of {$file_dwn}.orig';
-		}
-		if (preg_match('/unlink(?:_if_exists)?\(\s*"\{\$file_dwn\}\.orig"/', $block) !== 1
-			&& !str_contains($block, "''") && !str_contains($block, '""')) {
-			$missing[] = 'the .orig file itself';
-		}
-		foreach (array('.xxhash128', '.md5', '.etag', '.lastmod') as $suffix) {
-			if (!str_contains($block, $suffix)) {
-				$missing[] = $suffix;
-			}
-		}
-		if (preg_match('/unlink(?:_if_exists)?\(\s*"\{\$file_dwn\}\.raw"/', $block) !== 1) {
-			$missing[] = 'unlink of {$file_dwn}.raw';
-		}
-		if (!str_contains($block, 'continue;')) {
-			$missing[] = 'continue;';
-		}
-		$this->assertSame(
-			array(),
-			$missing,
-			'a failed reload must drop the reprocessed list and its sidecars, drop the kept download, and leave the feed before the parse'
-		);
+		// The whole suffix set, the '.orig' itself ('') included, compared canonically.
+		$this->assertSame(1, preg_match('/foreach \(array\((.*?)\) as \$(\w+)\) \{ ?unlink_if_exists\("\{\$file_dwn\}\.orig\{\$\2\}"\);/', $block, $m),
+			'a failed reload must drop the reprocessed .orig and its sidecars');
+		$this->assertEqualsCanonicalizing(array('', '.xxhash128', '.md5', '.etag', '.lastmod'),
+			array_map(static fn (string $s): string => trim(trim($s), "'"), explode(',', $m[1])),
+			'a failed reload must drop the .orig itself and both sidecar families');
+		$this->assertStringContainsString('unlink_if_exists("{$file_dwn}.raw");', $block, 'a failed reload must drop the kept download');
+		$this->assertStringContainsString('continue;', $block, 'a failed reload must leave the feed before the parse');
+		$this->assertStringContainsString('Keeping the published list', $block, 'a failed reload must say the published list is kept');
+	}
+
+	/**
+	 * Each ET feed starts its reload with a clean status: without the reset, a feed with no full
+	 * download would read an earlier feed's failure (or none at all) and lose its good list.
+	 */
+	public function testEachReloadStartsWithACleanEtStatus(): void
+	{
+		$scope = $this->reuseEtScope();
+		$reset = strpos($scope, '$et_status = 0;');
+		$pipeline = strpos($scope, 'pfb_apply_gunzip_orig_pipeline(');
+		$this->assertNotFalse($reset, 'the reload must reset the ET status for each feed');
+		$this->assertNotFalse($pipeline);
+		$this->assertLessThan($pipeline, $reset, 'the reset must come before the reload pipeline');
+		$this->assertStringNotContainsString('$et_status = 0;', substr($scope, $pipeline),
+			'the reset must not overwrite the status the reload pipeline captured');
+	}
+
+	/** A reload without the full download says that the lists are left as they are. */
+	public function testReloadWithoutFullDownloadLogsThatTheListsStay(): void
+	{
+		$scope = $this->reuseEtScope();
+		$gate = strpos($scope, 'if (!$et_raw_exists) {');
+		$this->assertNotFalse($gate, 'the reload must check for the full download');
+		$end = strpos($scope, '$et_pipeline_ok = pfb_apply_gunzip_orig_pipeline(', $gate);
+		$this->assertNotFalse($end, 'the check must come before the reload pipeline');
+		$block = substr($scope, $gate, $end - $gate);
+		$this->assertStringContainsString('The full download is not kept; the lists are left as they are', $block);
+	}
+
+	/** When the copy of the full download cannot be written, the download still completes and the log says so. */
+	public function testUnwritableCopyStillCompletesAndIsLogged(): void
+	{
+		$this->installEtStub(0);
+		// A directory where the copy is written makes the copy fail.
+		$this->assertTrue(mkdir("{$this->workdir}/EtFeed.raw.tmp", 0700));
+		$result = $this->download('/iprepdata.txt', self::BODY);
+
+		$this->assertTrue($result->success, $this->logText());
+		$this->assertFileDoesNotExist("{$this->workdir}/EtFeed.raw", 'no partial copy may be kept');
+		$this->assertStringContainsString('the full ET download was not kept', $this->logText());
 	}
 }
