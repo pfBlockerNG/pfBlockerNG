@@ -197,11 +197,11 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
   the hook runs: never in its arguments or environment, and no program that `run()` starts has the pipe (its stdin is `/dev/null`, and it
   inherits no descriptor but its stdin, stdout and stderr). The child itself writes each value as `[redacted]` in all it writes, print()
   and errors alike, in the forms Core hides in [the service's output](#logs-in-the-services-output) (as it is, without the spaces around it,
-  percent-encoded and as a URL's path prints it, as the Basic authorization of an empty user, and as a Starlark string's `repr()` holds it),
+  percent-encoded and as a URL's path and a URL's user print it, as the Basic authorization of an empty user, and as a Starlark string's `repr()` holds it),
   which one function gives both, so that the main log, the Update's transcript and Core's output get none of
   them; each write is a whole line or error, so no value is cut between two. The limits of that section stand: a value under six bytes
   stands alone, and a changed one is not found. A set the node does not have, or a field of one without a value, does not start the hook:
-  one line names the set and the field, never a value, and the next hook runs. The Update and [`--run-hooks`](#hooks-outside-an-update)
+  one line names the set, and the field when it is one without a value, never a value, and the next hook runs. The Update and [`--run-hooks`](#hooks-outside-an-update)
   do the same. A secret written into the script is the administrator's own: Core does not know it.
 
 ## Methods
@@ -2738,7 +2738,7 @@ systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing 
   out. A text past 4000 bytes is cut and ends in `…`, so that a line is one write to a pipe and stays far below the 48 KiB at which journald splits one. So no
   text of a feed, a server or a script starts a line, or passes for the line of another part or priority.
 - **Credentials.** In the lines of an Update, `[redacted]` stands for each secret of the settings and the user name that goes with it, as stored,
-  as sent, without the spaces around it, percent-encoded, as a URL's path prints it, as a Starlark string's `repr()` holds it, and as the Basic authorization they make. With a [credential set](#projection-credentials), that is each value of the set,
+  as sent, without the spaces around it, percent-encoded, as a URL's path and a URL's user print it, as a Starlark string's `repr()` holds it, and as the Basic authorization they make. With a [credential set](#projection-credentials), that is each value of the set,
   and the login, the URL and the header values that a feed makes of them. Of the URL of a feed or a Blacklist provider it stands for the user and the
   password, for the path after its host, and for the query. Four parts of it are hidden alone as well: the value
   of a query parameter whose name holds `key`, `token`, `pass`, `secret` or `auth`, in any letter case; the path and any other value of the

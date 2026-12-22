@@ -217,18 +217,18 @@ and objects or 20,000,000 values (and one nested more than 100 levels). That ref
 
 A Starlark hook can use credential sets (**Feeds > Credentials**): select them
 in the hook's **Credential sets** column on the **Hooks** tab. The hook reads a
-value as `ctx["secrets"]["<set>"]["<field>"]`, a string; `ctx["secrets"]`
-holds the selected sets alone, and is empty without one. The values reach the
-hook on a channel of its own, never on a command line or in the environment,
-and a program it starts with `run()` gets them only if the script hands them
-over. pfBlockerNG writes them as `[redacted]` wherever the hook's output goes
-(Core's output, the main log and the Update's log), also in the URL of a failed
+value as `ctx["secrets"]["<set>"]["<field>"]`, a string; `ctx["secrets"]` holds
+the selected sets alone, and is empty without one. The values reach the hook on
+a channel of its own, never on a command line or in the environment, and a
+program it starts with `run()` gets them only if the script hands them over.
+pfBlockerNG writes them as `[redacted]` wherever the hook's output goes (Core's
+output, the main log and the Update's log), also in the URL of a failed
 request: as typed, without the spaces around them, and URL-encoded. A value of
-under six bytes, or one the script changes in another way, it cannot
-recognize. A hook whose set
-does not exist on the firewall, or has a field without a value, does not run;
-the log names the set and the field, and the Update goes on. For example, a
-`post` hook that sends a message with the token of the set `telegram`:
+under six bytes, or one the script changes in another way, it cannot recognize.
+A hook whose set does not exist on the firewall, or has a field without a
+value, does not run; the log names the set, and the field without a value, and
+the Update goes on. For example, a `post` hook that sends a message with the
+token of the set `telegram`:
 
 ```python
 def hook(ctx):
