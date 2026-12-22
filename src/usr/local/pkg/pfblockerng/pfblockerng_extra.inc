@@ -4639,7 +4639,7 @@ function pfb_custom_list_header_errors(array $groups, int|string $rowid, string 
 			foreach ($group['headers'] as $header) {
 				foreach ($owners[$header] ?? [] as $owner_key => $owner) {
 					$pairs["{$key}|{$header}|{$owner_key}"] = "The Header '{$header}' of the group '{$group['name']}' and the Custom List of the group '{$owner}' would use the same files. "
-						. "Change that Header, or the Name of the group '{$owner}'.";
+						. "Change that Header, or rename the group '{$owner}' or remove its Custom List.";
 				}
 			}
 		}
