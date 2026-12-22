@@ -1242,7 +1242,11 @@ def test_dns_redirect_uninstall_keep_on_removes_rules_retains_sections(
     iface = primary_iface
 
     try:
-        # GIVEN — set keep=on; enable redirect; seed user NAT; assert all before-states.
+        # GIVEN — master ON + DNSBL ON (the keep=off uninstall test wipes both, and Core skips an ordinary
+        # Update while the package is off, #5369); set keep=on; enable redirect; seed user NAT; assert all
+        # before-states.
+        h.set_package_enabled(vm, True)
+        h.set_dnsbl_enabled(vm, True)
         h.set_pfb_keep(vm, True)
         _set_dns_redirect(vm, enabled=True, ifaces=[iface], exception="")
         h.reload(vm, "update", wait_unbound=False)
