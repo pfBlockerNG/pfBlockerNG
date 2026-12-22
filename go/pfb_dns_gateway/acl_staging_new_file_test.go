@@ -303,3 +303,18 @@ func TestACLLeaseFileReadByAFailedLoadIsKnown(t *testing.T) {
 	}
 	checkLookup(t, a, "10.1.1.1", ACLDrop)
 }
+
+// A lease file held a row in one load of a wait that still goes on: once the row is gone, the file holds the wait up no
+// longer than any lease file, for it holds no row now and held none in the rules in force.
+func TestACLRowThatCameAndWentDuringAWaitDoesNotMakeItsFileCount(t *testing.T) {
+	a, dir, _, lease := aclAndLease(t, aclText("10.0.0.0/8 allow"))
+	rewriteFile(t, filepath.Join(dir, "acl.conf"), aclText("10.0.0.0/8 deny"))
+	rewriteFile(t, filepath.Join(dir, "leases.conf"), aclText("10.1.0.0/16 refuse"))
+	a.Refresh()
+	lease()
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLForward) // the row went since the reload before
+	lease()
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+}
