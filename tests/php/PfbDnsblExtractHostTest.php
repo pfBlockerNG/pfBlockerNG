@@ -406,6 +406,15 @@ final class PfbDnsblExtractHostTest extends TestCase
 		}
 	}
 
+	/** Issue #5448: Allow Ports keeps a bracketed IPv6 URL host and does not count a skip. */
+	public function testAllowPortsKeepsABracketedIpv6UrlHost(): void
+	{
+		$line = 'http://[2001:db8::7]/a/b';
+		$skipped = 0;
+		$this->assertSame('2001:db8::7', pfb_dnsbl_extract_host($line, TRUE, 'hdr', $line, 5, $this->parseErr, $skipped, TRUE));
+		$this->assertSame(0, $skipped);
+	}
+
 	public function testStrictModeSkipsNearMissDomainShapes(): void
 	{
 		foreach (self::STRICT_SKIPPED_NEAR_MISS as $line) {
