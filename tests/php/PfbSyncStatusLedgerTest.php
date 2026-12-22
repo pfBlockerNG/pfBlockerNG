@@ -1126,6 +1126,19 @@ PHP;
 		$this->assertSame('0600', sprintf('%04o', $mode), 'expected mode 0600, actual ' . sprintf('%04o', $mode));
 	}
 
+	/** A ledger folder reached through a symbolic link is still the ledger's own folder. */
+	public function testAWriteThroughALinkedFolderIsRecorded(): void
+	{
+		$real = $this->dir . '/real';
+		$link = $this->dir . '/link';
+		$this->assertTrue(mkdir($real, 0700));
+		$this->assertTrue(symlink($real, $link));
+
+		pfb_sync_status_open('ip', 'pfB_Example_v4', 'download', 'HTTP 404', $link, self::clockAt(1000));
+
+		$this->assertCount(1, pfb_sync_status_list_open($real), 'expected the failure in the folder behind the link');
+	}
+
 	/** A write into a read-only folder leaves the ledger there as it was. */
 	public function testWriteIntoAReadOnlyFolderLeavesTheLedgerUntouched(): void
 	{
