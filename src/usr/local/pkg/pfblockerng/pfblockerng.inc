@@ -28950,7 +28950,7 @@ function pfb_open_sqlite($table, $message) {
 	// the open, which waits while the database is busy. Only a regular file is changed.
 	foreach (array($database, "{$database}-wal", "{$database}-shm") as $db_file) {
 		clearstatcache(TRUE, $db_file);
-		$db_stat = file_exists($db_file) ? lstat($db_file) : FALSE;
+		$db_stat = file_exists($db_file) ? @lstat($db_file) : FALSE;
 		if ($db_stat !== FALSE && ($db_stat['mode'] & 0170000) === 0100000 && $db_stat['nlink'] === 1 && ($db_stat['mode'] & 0077) !== 0) {
 			@chmod($db_file, 0600);
 		}
