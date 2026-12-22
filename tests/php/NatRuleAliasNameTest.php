@@ -60,6 +60,21 @@ final class NatRuleAliasNameTest extends TestCase
 		$this->assertSame([], $this->passOver(config_get_path('nat/rule'), $group), 'the next pass has nothing to write');
 	}
 
+	/** @return array<string, array{string, string}> the rule's address family, the name it has after the update */
+	public static function familyProvider(): array
+	{
+		return ['IPv6 only' => ['inet6', 'pfB_Watch'], 'IPv4 and IPv6' => ['inet46', 'pfB_Watch_v4']];
+	}
+
+	/** The alias with the suffix holds IPv4 addresses, so a rule for IPv6 only cannot have meant it. */
+	#[DataProvider('familyProvider')]
+	public function testOnlyARuleThatCoversIpv4IsUpdated(string $family, string $name): void
+	{
+		$this->passOver([['ipprotocol' => $family] + self::natRule('source', 'pfB_Watch')], self::group('Watch', 'Alias_Deny'));
+
+		$this->assertSame([['ipprotocol' => $family] + self::natRule('source', $name)], config_get_path('nat/rule'));
+	}
+
 	/** @return array<string, array{string, string}> side, the name the rule keeps */
 	public static function keptNameProvider(): array
 	{
