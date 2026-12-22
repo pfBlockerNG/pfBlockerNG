@@ -6638,15 +6638,15 @@ def build(
 
     Returns a FRESH ``BuildResult`` and mutates no module global -- calling it twice
     yields equal structures (reentrant / zero-downtime-ready). It performs NO dedup,
-    NO subdomain collapse and NO build-time whitelist removal: duplicate keys
-    are simply overwritten last-wins by dict assignment (the documented attribution
-    change, ADR.md SS2), and redundant subdomains stay because their parent zone still
-    matches them.
+    NO subdomain collapse and NO build-time whitelist removal: redundant subdomains stay
+    because their parent zone still matches them. issue #4294: when rows collide on a key, the
+    higher band wins and, within a band, the row the manifest lists first; the winner decides
+    the reply (``log``) and the attribution.
 
     issue #3648: TOP1M is a per-Group list filter, not an allow. A manifest row marked
     ``"top1m": true`` (its Group ticks "TOP1M Whitelist") never blocks a name TOP1M lists
     (``_top1m_listed``): its exact entries for such names are dropped here, and its wildcard
-    entries yield for them to the key's last unmarked writer (``_zone_entry_for``). Every
+    entries yield for them to the key's best unmarked row (``_zone_entry_for``). Every
     other block -- unmarked rows, built-ins, regex -- and every allow is untouched.
 
     ADR-48 (issue #789): every domain target a normalise-fail rejects (permit path,
@@ -6688,7 +6688,7 @@ def build(
         if top1m
         else set()
     )
-    # issue #3648: zone key whose last writer is a TOP1M-filtered row -> the key's last
+    # issue #3648: zone key whose winner is a TOP1M-filtered row -> the key's best
     # unfiltered payload (None when it has none); _zone_entry_for() reads it. issue #4284: a
     # '.host^' apex payload's fallback can itself carry a TOP1M filter, resolved the same way.
     zone_top1m: dict[str, dict[str, Any] | None] = {}
@@ -6709,7 +6709,7 @@ def build(
         nonlocal top1m_held
 
         # The payload that blocks zone ``key`` itself before the next write, carrying its TOP1M
-        # filter (the end-of-build pass below marks only the key's last writer), or None.
+        # filter (the end-of-build pass below marks only the key's winner), or None.
         def blocker(entry: dict[str, Any] | None) -> dict[str, Any] | None:
             apex = None if entry is None else entry.get("apex", entry)
             return apex if isinstance(apex, dict) else None
@@ -6722,6 +6722,14 @@ def build(
         top1m_held = True
         return {**writer, "top1m": top1m, "top1m_fallback": blocker(zone_top1m[key])}
 
+    # issue #4294: feed/group index -> its first manifest row; an entry of no row (DNSBL_TLD) comes last.
+    feed_rows = manifest.get("feeds", [])
+    first_row: dict[str, int] = {}
+    for position, row in enumerate(feed_rows):
+        first_row.setdefault(row["feed"] + row["group"], position)
+    index_row: dict[int, int] = {}
+    filtered_indexes: set[int] = set()
+
     def index_for(feed: str, group: str) -> int:
         nonlocal next_index
         key = feed + group
@@ -6730,8 +6738,61 @@ def build(
             idx = next_index
             feed_group_db[key] = idx
             feed_group_index_db[idx] = {"feed": feed, "group": group}
+            index_row[idx] = first_row.get(key, len(feed_rows))
+            if (feed, group) in top1m_rows:
+                filtered_indexes.add(idx)
             next_index += 1
         return idx
+
+    def outranks(held: dict[str, Any], entry: dict[str, Any]) -> bool:
+        if held["band"] != entry["band"]:
+            return bool(held["band"] > entry["band"])
+        return index_row[held["index"]] < index_row[entry["index"]]
+
+    def add_exact(key: str, entry: dict[str, Any], regex: bool = False) -> None:
+        held = data_db.get(key)
+        if held is not None:
+            regex = regex or "regex" in held
+            if outranks(held, entry):
+                entry = held
+        if regex:
+            entry["regex"] = True  # sticks: an exact line does not undo a regex match, whichever wins
+        data_db[key] = entry
+
+    def write_zone(key: str, entry: dict[str, Any]) -> None:
+        # Puts ``entry`` over what the key holds, which stays reachable where ``entry`` does not block.
+        if "apex" in entry:
+            # issue #4284: a '.host^' blocks the key's subdomains; the key keeps the payload
+            # that already blocked it (apex = a.apex or b.apex), with that payload's own
+            # band, attribution and TOP1M filter.
+            entry["apex"] = apex_writer(key) or False
+        if top1m_rows:
+            track_zone_top1m(key, entry["index"] in filtered_indexes)
+        zone_db[key] = entry
+
+    # Zone keys that need more than one entry, lowest rank first: a '.host^' or TOP1M-filtered winner
+    # leaves names to the next one. Written once every row is in.
+    zone_ranked: dict[str, list[dict[str, Any]]] = {}
+
+    def covers(high: dict[str, Any], low: dict[str, Any]) -> bool:
+        return ("apex" not in high or "apex" in low) and (
+            high["index"] not in filtered_indexes or low["index"] in filtered_indexes
+        )
+
+    def add_zone(key: str, entry: dict[str, Any]) -> None:
+        ranked = zone_ranked.get(key)
+        if ranked is None:
+            held = zone_db.get(key)
+            if held is None:
+                write_zone(key, entry)
+                return
+            ranked = [held]
+        at = len(ranked)
+        while at and outranks(ranked[at - 1], entry):
+            at -= 1
+        if any(covers(high, entry) for high in ranked[at:]):
+            return
+        zone_ranked[key] = [low for low in ranked[:at] if not covers(entry, low)] + [entry] + ranked[at:]
 
     # Whole-TLD block: a blacklisted TLD becomes a synthetic DNSBL_TLD zone entry
     # (feed/group ``DNSBL_TLD``) carrying the global mechanism flag (issue #3332) --
@@ -6788,7 +6849,7 @@ def build(
     # treats ANY whiteDB hit as an unconditional override -- a fail-open.
     permit_allow_inserted = False
 
-    for feed_row in manifest.get("feeds", []):
+    for feed_row in feed_rows:
         feed = feed_row["feed"]
         group = feed_row["group"]
         log_flag = feed_row["log_flag"]
@@ -6903,13 +6964,11 @@ def build(
             if cls == DNSBL_CLASS_ZONE and policy == "apex":
                 _tally_reject(rejects, feed, group, "suffix_demote")
                 if not (top1m_row and _top1m_listed(domain, top1m)):
-                    data_db[domain] = payload
+                    add_exact(domain, payload)
             elif cls == DNSBL_CLASS_ZONE:
-                if top1m_rows:
-                    track_zone_top1m(key, top1m_row)
-                zone_db[key] = payload  # last-wins (dict; ADR-06 SS2 attribution change)
+                add_zone(key, payload)
             elif not (top1m_row and _top1m_listed(key, top1m)):
-                data_db[key] = payload
+                add_exact(key, payload)
 
     # ---- Stage-B reconcile + Stage-C emit for the ABP rule stream -------------- #
     regex_db: dict[str, dict[str, Any]] = {}
@@ -6947,17 +7006,10 @@ def build(
             top1m_row = bool(top1m_rows) and (b.feed, b.group) in top1m_rows
             if cls == DNSBL_CLASS_ZONE:
                 if not b.apex:
-                    # issue #4284: a '.host^' blocks the key's subdomains; the key keeps the payload
-                    # that already blocked it (apex = a.apex or b.apex), with that payload's own
-                    # band, attribution and TOP1M filter.
-                    payload["apex"] = apex_writer(b.key) or False
-                if top1m_rows:
-                    track_zone_top1m(b.key, top1m_row)
-                zone_db[b.key] = payload
+                    payload["apex"] = False
+                add_zone(b.key, payload)
             elif not (top1m_row and _top1m_listed(b.key, top1m)):
-                if b.regex or data_db.get(b.key, {}).get("regex"):
-                    payload["regex"] = True  # sticks: a later exact line does not undo the regex match
-                data_db[b.key] = payload
+                add_exact(b.key, payload, b.regex)
 
         # Domain allows (@@||domain^ and reduced @@/re/) -> whiteDB. A user whitelist
         # entry (band 6) must never be downgraded by a feed allow on the SAME key, so
@@ -7014,6 +7066,11 @@ def build(
         # allow-regex lists, so a user `@@/re/` could not override a plain feed block there.
         important_rules = important_rules or bool(user_regex_db) or bool(user_allow_regex_db)
 
+    for key, ranked in zone_ranked.items():
+        del zone_db[key]
+        zone_top1m.pop(key, None)
+        for entry in ranked:
+            write_zone(key, entry)
     for key, fallback in zone_top1m.items():
         # Every filtered zone shares one immutable name set, retained by the snapshot.
         zone_db[key]["top1m"] = top1m

@@ -546,12 +546,12 @@ class TestBuildStructureSanity:
         idx = result.zone_db["zip"]["index"]
         assert result.feed_group_index_db[idx] == {"feed": "DNSBL_TLD", "group": "DNSBL_TLD"}
 
-    def test_cross_feed_duplicate_last_wins(self) -> None:
+    def test_cross_feed_duplicate_first_wins(self) -> None:
         # tracker.org is in BOTH the hosts feed (Ads) and the plain feed (Malware);
-        # the build keeps LAST (dict assignment; ADR-06 SS2 attribution change).
+        # the build keeps the feed the manifest lists first (issue #4294).
         result, _ = _run_build(top1m_enabled=False)
         idx = result.zone_db["tracker.org"]["index"]
-        assert result.feed_group_index_db[idx] == {"feed": "PlainFeed", "group": "Malware"}
+        assert result.feed_group_index_db[idx] == {"feed": "HostsFeed", "group": "Ads"}
 
     def test_log_flag_carried_per_feed(self) -> None:
         # The log_flag '2' feed (NoLog) carries through to the entry payload.

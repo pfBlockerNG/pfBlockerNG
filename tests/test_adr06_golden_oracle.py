@@ -366,10 +366,10 @@ class ReferencePipeline:
                 idx = self._index_for(feed, group)
                 ckind, key = self._classify(domain)
                 payload = {"log": log_flag, "index": idx, "band": 1}
-                if ckind == "zone":
-                    self.zone_db[key] = payload  # last-wins (dict; ADR-06 §2)
-                else:
-                    self.data_db[key] = payload
+                db = self.zone_db if ckind == "zone" else self.data_db
+                # The feed listed first wins (issue #4294); a TLD-blacklist entry belongs to no feed.
+                if key not in db or self.feed_group_index_db[db[key]["index"]]["feed"] == "DNSBL_TLD":
+                    db[key] = payload
 
 
 # --------------------------------------------------------------------------- #
@@ -686,13 +686,13 @@ class TestReferencePipelineSanity:
         tld_idx = pipeline.zone_db["zip"]["index"]
         assert pipeline.feed_group_index_db[tld_idx] == {"feed": "DNSBL_TLD", "group": "DNSBL_TLD"}
 
-    def test_cross_feed_duplicate_last_wins(self) -> None:
+    def test_cross_feed_duplicate_first_wins(self) -> None:
         """tracker.org is in BOTH the hosts feed (Ads) and the plain feed (Malware);
-        the dict load keeps LAST (ADR-06 §2 attribution change) -> PlainFeed/Malware."""
+        the load keeps the feed the manifest lists first (issue #4294) -> HostsFeed/Ads."""
         pipeline, _ = _make_pipeline(top1m_enabled=False)
         idx = pipeline.zone_db["tracker.org"]["index"]
         fg = pipeline.feed_group_index_db[idx]
-        assert fg == {"feed": "PlainFeed", "group": "Malware"}
+        assert fg == {"feed": "HostsFeed", "group": "Ads"}
 
     def test_whitelist_normalisation(self) -> None:
         pipeline, _ = _make_pipeline(top1m_enabled=False)

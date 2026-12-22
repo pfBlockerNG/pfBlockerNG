@@ -173,7 +173,7 @@ class TestTheLiveResidentMapsArePartOfTheLiveSet:
         assert gate.swaps(incoming) is False, "one live row, three live TOP1M names and 3997 new rows do not"
 
     def test_top1m_names_a_subdomain_mask_keeps_are_charged(self, gate: Any, tmp_path: Path) -> None:
-        # A TOP1M-filtered '||x^' then an unfiltered '.x^' on the same key: the key is rewritten
+        # An unfiltered '.x^' before a TOP1M-filtered '||x^' on the same key: the key's entry is
         # unfiltered, but its apex payload keeps the TOP1M filter, so the names stay resident.
         live = tmp_path / "live"
         live.mkdir()
@@ -181,8 +181,8 @@ class TestTheLiveResidentMapsArePartOfTheLiveSet:
         (live / "b.txt").write_text(".x.example.org^\n", encoding="utf-8")
         (live / "pfb_py_top1m.txt").write_text("".join(n + "\n" for n in _names(3, "t")), encoding="utf-8")
         feeds = [
-            {"raw": "a.txt", "feed": "F0", "group": "G0", "log_flag": "1", "top1m": True},
             {"raw": "b.txt", "feed": "F1", "group": "G1", "log_flag": "1"},
+            {"raw": "a.txt", "feed": "F0", "group": "G0", "log_flag": "1", "top1m": True},
         ]
         manifest = live / "pfb_py_sources.json"
         manifest.write_text(
