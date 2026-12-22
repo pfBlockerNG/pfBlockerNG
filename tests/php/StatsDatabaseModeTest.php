@@ -187,6 +187,52 @@ final class StatsDatabaseModeTest extends TestCase
 		$this->assertSame($before, $after, sprintf('expected the link target mode %s, actual %s', $before, $after));
 	}
 
+	#[DataProvider('tables')]
+	public function testTheModeIsLeftAloneWhenTheFileHasASecondName(int $table): void
+	{
+		$first = "{$this->dir}/first{$table}.sqlite";
+		$holder = $this->track(new SQLite3($first));
+		$this->assertTrue($holder->exec(self::ROW[$table]['create']));
+		pfb_close_sqlite($holder);
+		array_pop($this->handles);
+		$this->assertTrue(chmod($first, 0644));
+		$this->assertTrue(link($first, $this->path($table)));
+
+		$this->open($table, 'statistics database with a second name');
+
+		$this->assertSame(self::WORLD_MODE, self::mode($first));
+	}
+
+	#[DataProvider('tables')]
+	public function testAnExistingDatabaseIsCorrectedBeforeAnythingWaitsForIt(int $table): void
+	{
+		// Every later step waits while the database is busy, so the mode at the first refusal shows what was done before them.
+		$path = $this->path($table);
+		$holder = $this->track(new SQLite3($path));
+		$this->assertTrue($holder->exec(self::ROW[$table]['create']));
+		$this->assertTrue(chmod($path, 0644));
+		$this->assertTrue($holder->exec('BEGIN EXCLUSIVE'), 'expected the holder to lock the database');
+		$GLOBALS['pfb']['sqlite_timeout'] = 1;
+		$atRefusal = [];
+		set_error_handler(static function (int $level, string $message) use ($path, &$atRefusal): bool {
+			if (str_contains($message, 'database is locked')) {
+				$atRefusal[] = self::mode($path);
+			}
+			return TRUE;
+		});
+		try {
+			$handle = pfb_open_sqlite($table, 'busy statistics database');
+		} finally {
+			restore_error_handler();
+		}
+		if ($handle instanceof SQLite3) {
+			$this->track($handle);
+		}
+
+		$this->assertNotSame([], $atRefusal, 'before: the database was not busy');
+		$this->assertSame(self::PRIVATE_MODE, $atRefusal[0]);
+	}
+
 	private function path(int $table): string
 	{
 		return "{$this->dir}/table{$table}.sqlite";
