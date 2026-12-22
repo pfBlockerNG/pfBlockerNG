@@ -86,9 +86,10 @@ function pfb_download_ledger_close_if_clean(string $facility, string $alias, boo
 function pfb_ip_regex_config(): array {
 	$quad = '(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)';
 	// '/number' is no prefix length after the host of a URL, which follows '/' or '@' (then group 1 is set), nor when a URL
-	// goes on after it ('8.8.8.1/1?x', or '&y=2' in plain or HTML text) (issue #5401).
+	// goes on after it: '8.8.8.1/1?x', or any '&' but the entity of a blank, quote or angle bracket (issue #5401).
 	$host = '(?:(?<=([\/@])))?+';
-	$mask = static fn(string $bits): string => '(?(1)|(?:\/(?:' . $bits . ')(?![\w.\/%?~+@=$*!-]|&(?:amp;|#38;|#x26;)?[\w.-]+=))?)';
+	$html = '(?i:nbsp|quot|apos|lt|gt|#0*(?:34|39|60|62|160)|#x0*(?:22|27|3c|3e|a0))(?![\w=])';
+	$mask = static fn(string $bits): string => '(?(1)|(?:\/(?:' . $bits . ')(?![\w.\/%?~+@=$*!-]|&(?!' . $html . ')))?)';
 	return [
 		'range' => '/(?<![\w.])(' . $quad . ')-(' . $quad . ')(?![\w.])/',
 		'ipv4'  => '/(?<![\w.])' . $host . $quad . $mask('\d|[12]\d|3[0-2]') . '(?![\w.])/',
