@@ -40,7 +40,7 @@ def test_a_filter_the_matcher_gives_up_on_shows_every_row_with_a_notice(
     try:
         helpers.ensure_dnsbl_vip(vm)
         helpers.set_dnsbl_enabled(vm, True)
-        # The page matches the shown domain, cut to 59 characters, so the costly subject stays shorter.
+        # The filter runs on the whole logged name; this one is long enough for the costly pattern to give up on.
         costly = "p" * 50 + "qr"
         plain = helpers.unique_domain()
         _append(vm, DNSBL_LOG, _dnsbl_row(costly) + _dnsbl_row(plain))

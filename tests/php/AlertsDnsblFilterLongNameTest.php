@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -79,8 +80,9 @@ final class AlertsDnsblFilterLongNameTest extends TestCase
 		return ['Alerts' => ['Reports', 60, 59], 'Unified' => ['Unified', 40, 39]];
 	}
 
-	#[DataProvider('nameWidths')]
-	public function testFilterMatchesTheEndOfALongName(string $mode, int $gate, int $shown): void
+	#[TestWith(['Reports', 60], 'Alerts')]
+	#[TestWith(['Unified', 40], 'Unified')]
+	public function testFilterMatchesTheEndOfALongName(string $mode, int $gate): void
 	{
 		foreach ([$gate - 1, $gate, $gate + 60] as $length) {
 			$name = self::longName($length);
