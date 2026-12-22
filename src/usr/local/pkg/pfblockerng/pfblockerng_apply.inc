@@ -397,14 +397,15 @@ function pfb_dnsbl_reload_needed(bool $publish_failed, bool $data_changed, bool 
 	return !$publish_failed && ($data_changed || $update || $python || $safesearch_update || $unlock_forced);
 }
 
-// The footer of a Cloudflare error page shows the firewall's own address. Its class or id stands in a tag; elsewhere the text is list data.
+// The footer of a Cloudflare error page shows the firewall's own address. Outside a tag's class or id, the text is list data.
 function pfb_ip_is_cloudflare_footer(string $line): bool {
-	return str_contains($line, 'cf-footer-item') && preg_match('/<[a-z][^<>]*[\s"\']cf-footer-item/i', $line) === 1;
+	return str_contains($line, 'cf-footer-item') &&
+		preg_match('/<[a-zA-Z][^<>]*\s(?:class|id)=["\']?[^<>"\']*cf-footer-item/', $line) === 1;
 }
 
-// Whether a refused IPv6 entry is one with Suppression off. '::', a scoped address and text that is no address never are.
-function pfb_ipv6_loads_unsuppressed(string $entry, bool $custom): bool {
-	return pfb_sanitize_ipaddr_v6($entry, $custom, 'Disabled', PfbToggle::Off)['address'] !== NULL;
+// Whether a refused IPv6 entry would load with Suppression off. '::', a scoped address and text that is no address would not.
+function pfb_ipv6_loads_unsuppressed(string $entry): bool {
+	return pfb_sanitize_ipaddr_v6($entry, FALSE, 'Disabled', PfbToggle::Off)['address'] !== NULL;
 }
 
 /**
@@ -540,7 +541,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					(($vtype == '_v4' && validate_ipv4($sanitized['address'])) ||
 					($vtype == '_v6' && validate_ipv6($sanitized['address'])))) {
 					array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
-				} elseif ($vtype == '_v6' && pfb_ipv6_loads_unsuppressed($a_cidr[0], $custom)) {
+				} elseif ($vtype == '_v6' && pfb_ipv6_loads_unsuppressed($a_cidr[0])) {
 					$result['suppressed'] = TRUE;
 				}
 				return $result;
@@ -638,7 +639,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 				$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 				if (!empty($sanitized['address'])) {
 					array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
-				} elseif (pfb_ipv6_loads_unsuppressed($line, $custom)) {
+				} elseif (pfb_ipv6_loads_unsuppressed($line)) {
 					$result['suppressed'] = TRUE;
 				}
 				$result['line'] = $line;
@@ -659,7 +660,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 								$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 								if (!empty($sanitized['address'])) {
 									array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
-								} elseif (pfb_ipv6_loads_unsuppressed($cidr, $custom)) {
+								} elseif (pfb_ipv6_loads_unsuppressed($cidr)) {
 									$result['suppressed'] = TRUE;
 								}
 							} else {
@@ -689,7 +690,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 					if (!empty($sanitized['address'])) {
 						array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
-					} elseif (pfb_ipv6_loads_unsuppressed($match, $custom)) {
+					} elseif (pfb_ipv6_loads_unsuppressed($match)) {
 						$result['suppressed'] = TRUE;
 					}
 				}
