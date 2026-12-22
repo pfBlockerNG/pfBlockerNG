@@ -5129,6 +5129,11 @@ $pfb['dns_proxy_decider_src'] = [
 	PFB_DNS_PROXY_DIR . '/dnswire.py', PFB_DNS_PROXY_DIR . '/unbound_shim.py', '/var/unbound/pfb_unbound.py', '/var/unbound/pfb_dnsbl_regex_rules.py',
 ];
 
+// The External DNS Server of the Alerts settings, from the configuration as this process holds it.
+function pfb_external_dns(): string {
+	return (string) pfb_filter(config_get_path('installedpackages/pfblockerngglobal/pfbextdns'), PFB_FILTER_IPV4, 'pfb_global', '8.8.8.8');
+}
+
 // [ $pfb ] pfBlockerNG global array. This needs to be called to get the updated settings.
 function pfb_global() {
 	global $g, $pfb;
@@ -5279,7 +5284,7 @@ function pfb_global() {
 	}
 
 	// External DNS Server for TLD drill and CNAME Queries
-	$pfb['extdns'] = pfb_filter($pfb['config_global']['pfbextdns'], PFB_FILTER_IPV4, 'pfb_global', '8.8.8.8');
+	$pfb['extdns'] = pfb_external_dns();
 
 	// Unbound chroot cmd
 	$pfb['chroot_cmd'] = PFB_UNBOUND_CONTROL_BIN . " -c {$g['unbound_chroot_path']}/unbound.conf";

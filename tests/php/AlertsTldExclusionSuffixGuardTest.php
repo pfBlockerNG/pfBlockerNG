@@ -77,7 +77,7 @@ final class AlertsTldExclusionSuffixGuardTest extends TestCase
 		$timeout = $this->fixture('timeout', "shift 5\n\"\$@\"\n");
 
 		$source = (string) file_get_contents(self::ALERTS_PHP);
-		$start = strpos($source, "\t\t\$cname_list = array();");
+		$start = strpos($source, "\t\t\$cname_list = \$wl_cnames;");
 		$this->assertNotFalse($start, 'anchor: the CNAME lookup');
 		$end = strpos($source, "\t\t// issue #2670: durable whitelist/TLD exclusion replaces the temporary unlock row.", $start);
 		$this->assertNotFalse($end, 'anchor: the unlock step after the save');
@@ -86,7 +86,7 @@ final class AlertsTldExclusionSuffixGuardTest extends TestCase
 		$this->assertStringContainsString("\t\t\texit;", $block, 'anchor: the early refusal exit');
 		$block = str_replace("\t\t\texit;", "\t\t\treturn [\$savemsg, \$cname_list, \$domain, TRUE];", $block);
 		$function = 'pfb_alerts_test_tld_excl_' . bin2hex(random_bytes(4));
-		eval("function {$function}(string \$domain, array \$clists): array { global \$pfb, \$g; "
+		eval("function {$function}(string \$domain, array \$clists): array { global \$pfb, \$g; \$wl_cnames = pfb_alerts_cname_lookup(\$domain, \$pfb['extdns']); "
 			. '$wildcard = FALSE; $dnsbl_exclude = TRUE; $descr = \'\'; $savemsg = \'\'; '
 			. $block . ' return [$savemsg, $cname_list, $domain, FALSE]; }');
 

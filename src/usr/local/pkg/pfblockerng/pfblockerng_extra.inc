@@ -9685,6 +9685,53 @@ function pfb_alerts_cname_chain(array $records, string $qname): array
 }
 
 /**
+ * The associated CNAMEs of $domain for the Alerts whitelist, as the external DNS server $server answers them
+ * (pfb_alerts_cname_chain()). A lookup that fails or takes longer than 30 seconds is logged and answers none.
+ *
+ * @return list<string>
+ */
+function pfb_alerts_cname_lookup(string $domain, string $server): array
+{
+	global $g, $pfb;
+
+	$cname_list = array();
+	if (!empty(pfb_filter($server, PFB_FILTER_IP, 'alerts cname lookup'))) {
+		$domain_esc	= escapeshellarg($domain);
+		$ext_dns 	= escapeshellarg("@{$server}");
+		$drill_esc	= escapeshellarg($pfb['drill'] ?? '/usr/bin/drill');
+		$timeout_esc	= escapeshellarg($pfb['timeout'] ?? '/usr/bin/timeout');
+		// 30s DNS ceiling matches the established SafeSearch and whoisconvert lookups (#2014/#2015).
+		$cname_lookup_timeout = 30;
+		$cname_lookup_kill_grace = 5;
+		$cname_lookup_prefix = "{$g['tmp_path']}/pfb_alerts_cname_" . getmypid() . '_' . bin2hex(random_bytes(8));
+		$cname_lookup_file = "{$cname_lookup_prefix}_result";
+		$cname_lookup_raw_file = "{$cname_lookup_prefix}_raw";
+		// '--': a domain that starts with '-' is looked up as a name, never read as a drill option.
+		$cname_lookup_pipeline = "{$drill_esc} -- {$domain_esc} {$ext_dns} > " . escapeshellarg($cname_lookup_raw_file) .
+			" 2>&1 && /usr/bin/awk '/^;; ANSWER SECTION:/ {a = 1; next} /^;;/ || /^\$/ {a = 0} a && \$4 == \"CNAME\" {print \$1, \$5}' " .
+			escapeshellarg($cname_lookup_raw_file);
+		$cname_lookup_cmd = "{$timeout_esc} -s TERM -k {$cname_lookup_kill_grace} {$cname_lookup_timeout} /bin/sh -c " .
+			escapeshellarg($cname_lookup_pipeline) . ' > ' . escapeshellarg($cname_lookup_file) . " 2>&1 < /dev/null";
+		$cname_lookup_output = array();
+		$cname_lookup_status = 0;
+		exec($cname_lookup_cmd, $cname_lookup_output, $cname_lookup_status);
+		if ($cname_lookup_status === 124) {
+			pfb_logger("\npfblockerng_alerts: CNAME lookup TIMED OUT (killed); discarding partial output\n", 2);
+		} elseif ($cname_lookup_status !== 0) {
+			pfb_logger("\npfblockerng_alerts: CNAME lookup FAILED (exit {$cname_lookup_status}); discarding output\n", 2);
+		} elseif (!is_file($cname_lookup_file)) {
+			pfb_logger("\npfblockerng_alerts: CNAME lookup FAILED (capture missing); discarding output\n", 2);
+		} else {
+			// The associated CNAMEs are the answer's chain from the looked-up name, not every CNAME record.
+			$cname_list = pfb_alerts_cname_chain(file($cname_lookup_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: array(), $domain);
+		}
+		@unlink($cname_lookup_file);
+		@unlink($cname_lookup_raw_file);
+	}
+	return $cname_list;
+}
+
+/**
  * Unlock-store tokens that match what addwhitelistdom actually wrote.
  *
  * For every written token, also drop www.<token> — the whitelist matcher

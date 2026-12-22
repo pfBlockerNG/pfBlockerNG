@@ -10,13 +10,10 @@ use PHPUnit\Framework\TestCase;
  * section: it starts at the looked-up name and each record's owner is the previous target. A CNAME record in another
  * section, or one whose owner is not on the chain, is not an associated CNAME and is not whitelisted.
  *
- * The lookup block is cut out of the addwhitelistdom handler (same anchors as AlertsCnameLookupArgvTest) and run with
- * a drill fixture that prints a fixed drill reply.
+ * pfb_alerts_cname_lookup() runs with a drill fixture that prints a fixed drill reply.
  */
 final class AlertsCnameAnswerChainTest extends TestCase
 {
-	private const ALERTS_PHP = __DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_alerts.php';
-
 	private string $tmp;
 
 	/** @var array<string, mixed> */
@@ -58,7 +55,7 @@ final class AlertsCnameAnswerChainTest extends TestCase
 			. ";; Query time: 12 msec\n;; SERVER: 127.0.0.1\n;; WHEN: Fri Dec 11 12:00:00 2026\n;; MSG SIZE  rcvd: 120\n";
 	}
 
-	/** @return list<string> the CNAMEs the handler's lookup returns for $domain when drill prints $reply */
+	/** @return list<string> the CNAMEs the lookup returns for $domain when drill prints $reply */
 	private function cnamesFor(string $domain, string $reply): array
 	{
 		$reply_file = "{$this->tmp}/reply.txt";
@@ -66,17 +63,7 @@ final class AlertsCnameAnswerChainTest extends TestCase
 		$drill = $this->fixture('drill', 'cat ' . escapeshellarg($reply_file) . "\n");
 		$timeout = $this->fixture('timeout', "shift 5\n\"\$@\"\n");
 
-		$source = (string) file_get_contents(self::ALERTS_PHP);
-		$start = strpos($source, "\t\t\$cname_list = array();");
-		$end = strpos($source, "\n\t\t// Remove 'www.' prefix", $start === FALSE ? 0 : $start);
-		$this->assertNotFalse($start, 'CNAME lookup block start anchor');
-		$this->assertNotFalse($end, 'CNAME lookup block end anchor');
-		$function = 'pfb_alerts_test_cname_chain_' . bin2hex(random_bytes(4));
-		eval("function {$function}(string \$domain): array { global \$pfb, \$g; "
-			. substr($source, $start, $end - $start) . ' return $cname_list; }');
-
 		$GLOBALS['pfb'] = [
-			'extdns'  => '127.0.0.1',
 			'drill'   => $drill,
 			'timeout' => $timeout,
 			'log'     => "{$this->tmp}/pfblockerng.log",
@@ -84,7 +71,7 @@ final class AlertsCnameAnswerChainTest extends TestCase
 		];
 		$GLOBALS['g'] = ['tmp_path' => $this->tmp];
 
-		return array_values($function($domain));
+		return pfb_alerts_cname_lookup($domain, '127.0.0.1');
 	}
 
 	private function fixture(string $name, string $body): string

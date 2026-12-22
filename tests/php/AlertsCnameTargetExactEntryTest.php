@@ -61,10 +61,10 @@ final class AlertsCnameTargetExactEntryTest extends TestCase
 		$timeout = $this->fixture('timeout', "shift 5\n\"\$@\"\n");
 
 		$source = (string) file_get_contents(self::ALERTS_PHP);
-		$lookup = $this->cut($source, "\t\t\$cname_list = array();", "\t\t\t// Save changes. Exact apex");
+		$lookup = $this->cut($source, "\t\t\$cname_list = \$wl_cnames;", "\t\t\t// Save changes. Exact apex");
 		$reconcile = $this->cut($source, "\t\t\t\$cl_changed = array();", "\t\t\t// ADR-06: the user whitelist is applied at QUERY TIME");
 		$function = 'pfb_alerts_test_cname_exact_' . bin2hex(random_bytes(4));
-		eval("function {$function}(string \$domain, bool \$wildcard, array \$clists): array { global \$pfb, \$g; "
+		eval("function {$function}(string \$domain, bool \$wildcard, array \$clists): array { global \$pfb, \$g; \$wl_cnames = pfb_alerts_cname_lookup(\$domain, \$pfb['extdns']); "
 			. '$dnsbl_exclude = FALSE; $descr = \'\'; '
 			. $lookup . $reconcile . ' } return [$whitelist, $clists]; }');
 

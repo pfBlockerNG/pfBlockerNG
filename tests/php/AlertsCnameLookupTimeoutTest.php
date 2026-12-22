@@ -7,8 +7,6 @@ use PHPUnit\Framework\TestCase;
 /** Issue #2083: the Alerts CNAME lookup is bounded and never consumes incomplete data. */
 final class AlertsCnameLookupTimeoutTest extends TestCase
 {
-	private const ALERTS_PHP = __DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_alerts.php';
-
 	/**
 	 * Salvage cap for the worker's end-of-run signal. It exists only to reap a stuck
 	 * run; whether the lookup completed is decided by the worker's own result file.
@@ -99,12 +97,9 @@ final class AlertsCnameLookupTimeoutTest extends TestCase
 
 	public function testLookupUsesDefaultReaperAndRegularFileCapture(): void
 	{
-		$source = file_get_contents(self::ALERTS_PHP);
-		$start = strpos((string) $source, '$cname_list = array();');
-		$end = strpos((string) $source, "// Remove 'www.' prefix", $start === FALSE ? 0 : $start);
-		$this->assertNotFalse($start, 'CNAME lookup source anchor must remain present');
-		$this->assertNotFalse($end, 'CNAME lookup source end anchor must remain present');
-		$block = substr($source, $start, $end - $start);
+		$lookup = new ReflectionFunction('pfb_alerts_cname_lookup');
+		$lines = (array) file((string) $lookup->getFileName());
+		$block = implode('', array_slice($lines, $lookup->getStartLine() - 1, $lookup->getEndLine() - $lookup->getStartLine() + 1));
 		$this->assertStringContainsString('$cname_lookup_timeout = 30', $block);
 		$this->assertStringContainsString('$cname_lookup_kill_grace = 5', $block);
 		$this->assertStringContainsString('2>&1 < /dev/null', $block);
@@ -161,7 +156,6 @@ final class AlertsCnameLookupTimeoutTest extends TestCase
 			. "[ -f " . escapeshellarg($timeout_flag) . " ] && exit 124\n"
 			. "exit \$rc\n"
 		);
-		$function = $this->lookupFunction($drill);
 		$worker = "{$this->tmp}/lookup worker.php";
 		$bootstrap = realpath(__DIR__ . '/bootstrap.php');
 		if ($bootstrap === FALSE) {
@@ -175,14 +169,12 @@ final class AlertsCnameLookupTimeoutTest extends TestCase
 			// than as a stuck host.
 			. 'register_shutdown_function(static function (): void { $signal = fopen('
 				. var_export($done_signal, TRUE) . ", 'r+'); fwrite(\$signal, \"done\\n\"); fclose(\$signal); });\n"
-			. 'eval(' . var_export($function, TRUE) . ");\n"
-			. '$GLOBALS[\'pfb\'][\'extdns\'] = \'127.0.0.1\';' . "\n"
 			. '$GLOBALS[\'pfb\'][\'drill\'] = ' . var_export($drill, TRUE) . ";\n"
 			. '$GLOBALS[\'pfb\'][\'timeout\'] = ' . var_export($timeout, TRUE) . ";\n"
 			. '$GLOBALS[\'g\'][\'tmp_path\'] = ' . var_export($captureAvailable ? $this->tmp : "{$this->tmp}/missing", TRUE) . ";\n"
 			. '$GLOBALS[\'pfb\'][\'log\'] = ' . var_export("{$this->tmp}/pfblockerng.log", TRUE) . ";\n"
 			. '$GLOBALS[\'pfb\'][\'errlog\'] = ' . var_export("{$this->tmp}/pfblockerng.errlog", TRUE) . ";\n"
-			. '$list = pfb_alerts_test_cname_lookup(\'example.com\');' . "\n"
+			. '$list = pfb_alerts_cname_lookup(\'example.com\', \'127.0.0.1\');' . "\n"
 			. 'file_put_contents(' . var_export($result, TRUE) . ', json_encode(['
 				. "'list' => \$list, 'log' => file_exists(\$GLOBALS['pfb']['log']) ? file_get_contents(\$GLOBALS['pfb']['log']) : '',"
 				. ' ]));' . "\n";
@@ -252,24 +244,6 @@ final class AlertsCnameLookupTimeoutTest extends TestCase
 			'drill_path' => $drill,
 			'partial_seen' => is_file($marker) && str_contains((string) file_get_contents($marker), '--PARTIAL-WRITTEN--'),
 		];
-	}
-
-	private function lookupFunction(string $drill): string
-	{
-		$source = file_get_contents(self::ALERTS_PHP);
-		if ($source === FALSE) {
-			throw new RuntimeException('test oracle: failed to read pfblockerng_alerts.php');
-		}
-		$start = strpos($source, "\t\t\$cname_list = array();");
-		$end = strpos($source, "\n\t\t// Remove 'www.' prefix", $start === FALSE ? 0 : $start);
-		if ($start === FALSE || $end === FALSE || $end <= $start) {
-			throw new RuntimeException('test oracle: CNAME lookup block bounds not found');
-		}
-		$block = substr($source, $start, $end - $start);
-		if (!str_contains($block, '$pfb[\'drill\']')) {
-			$block = str_replace('/usr/bin/drill', escapeshellarg($drill), $block);
-		}
-		return 'function pfb_alerts_test_cname_lookup(string $domain): array { global $pfb, $g; ' . $block . ' return $cname_list; }';
 	}
 
 	private function fixture(string $name, string $body): string

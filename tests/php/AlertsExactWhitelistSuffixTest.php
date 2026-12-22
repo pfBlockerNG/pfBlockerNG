@@ -57,7 +57,7 @@ final class AlertsExactWhitelistSuffixTest extends TestCase
 		$timeout = $this->fixture('timeout', "shift 5\n\"\$@\"\n");
 
 		$source = (string) file_get_contents(self::ALERTS_PHP);
-		$start = strpos($source, "\t\t\$cname_list = array();");
+		$start = strpos($source, "\t\t\$cname_list = \$wl_cnames;");
 		$this->assertNotFalse($start, 'anchor: the CNAME lookup');
 		$end = strpos($source, "\t\t\t\$cl_changed = array();", $start);
 		$this->assertNotFalse($end, 'anchor: the Custom_List reconcile after the save');
@@ -66,7 +66,7 @@ final class AlertsExactWhitelistSuffixTest extends TestCase
 		$this->assertStringContainsString("\t\t\texit;", $block, 'anchor: the early refusal exit');
 		$block = str_replace("\t\t\texit;", "\t\t\treturn [\$savemsg, TRUE];", $block);
 		$function = 'pfb_alerts_test_exact_wl_' . bin2hex(random_bytes(4));
-		eval("function {$function}(string \$domain, bool \$wildcard, array \$clists): array { global \$pfb, \$g; "
+		eval("function {$function}(string \$domain, bool \$wildcard, array \$clists): array { global \$pfb, \$g; \$wl_cnames = pfb_alerts_cname_lookup(\$domain, \$pfb['extdns']); "
 			. '$dnsbl_exclude = FALSE; $descr = \'\'; $savemsg = \'\'; '
 			. $block . ' } return [$savemsg, FALSE]; }');
 

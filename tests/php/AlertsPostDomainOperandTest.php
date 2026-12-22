@@ -54,27 +54,19 @@ final class AlertsPostDomainOperandTest extends TestCase
 		$this->assertSame($posted, pfb_alerts_post_domain($posted, 'test'));
 	}
 
-	/** @return array<string, array{string, string}> */
-	public static function handlers(): array
-	{
-		return [
-			'whitelist' => ['addwhitelistdom', 'entry_delete'],
-		];
-	}
-
-	#[DataProvider('handlers')]
-	public function testHandlerTakesItsDomainThroughTheOperandGate(string $post, string $next): void
+	public function testTheWhitelistTakesItsDomainThroughTheOperandGate(): void
 	{
 		$source = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_alerts.php');
-		$start = strpos($source, "elseif (isset(\$_POST['{$post}'])");
-		$end = strpos($source, "elseif (isset(\$_POST['{$next}'])", $start === FALSE ? 0 : $start);
-		$this->assertNotFalse($start, "{$post} handler");
-		$this->assertNotFalse($end, "{$next} follows {$post}");
-		$region = substr($source, $start, $end - $start);
+		$this->assertSame(1, substr_count($source, "\$wl_domain = pfb_alerts_post_domain(\$_POST['domain'], 'alerts addwhitelistdom');"),
+			"the whitelist must refuse a leading '.' or '-' domain before it looks the name up");
 
-		$this->assertStringContainsString("\$domain = pfb_alerts_post_domain(\$_POST['domain'], 'alerts {$post}')", $region,
-			"{$post} must refuse a leading '.' or '-' domain");
+		$start = strpos($source, "elseif (isset(\$_POST['addwhitelistdom'])");
+		$end = strpos($source, "elseif (isset(\$_POST['entry_delete'])", $start === FALSE ? 0 : $start);
+		$this->assertNotFalse($start, 'addwhitelistdom handler');
+		$this->assertNotFalse($end, 'entry_delete follows addwhitelistdom');
+		$region = substr($source, $start, $end - $start);
+		$this->assertStringContainsString('$domain = $wl_domain;', $region, 'the handler takes the checked domain');
 		$this->assertStringNotContainsString("pfb_filter(\$_POST['domain']", $region,
-			"{$post} must not read the posted domain past the operand gate");
+			'the handler must not read the posted domain past the operand gate');
 	}
 }
