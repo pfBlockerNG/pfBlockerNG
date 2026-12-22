@@ -333,6 +333,20 @@ final class DnsProxyUninstallAbortTest extends TestCase
 	}
 
 	/**
+	 * Issue #5288: pfSense 26.10 runs the removal a second time in the same `pkg delete`. The second pass finds what the first left
+	 * and writes nothing back: no section after a keep=off removal, the kept ones unchanged after a keep=on one.
+	 */
+	#[DataProvider('keepSettings')]
+	public function testARemovalRunTwiceLeavesTheSectionsTheFirstLeft(string $keep): void
+	{
+		$first = $this->removal('none', $keep);
+		$second = $this->removal('none', $keep, ['state' => $first['state']]);
+
+		$this->assertSame(0, $second['exit'], 'the second pass goes through: ' . json_encode($second['notices']));
+		$this->assertSame($first['sections'], $second['sections'], 'and writes no section back');
+	}
+
+	/**
 	 * #3977: a DNSBL logging policy no apply has migrated yet makes the pass's policy upgrade read the settings again. That
 	 * read once turned the uninstall's disable off for the rest of the pass, so pfB-DNS was wanted again. The disable pass keeps
 	 * pfBlockerNG off throughout, so the removal goes through and nothing of the package runs.
