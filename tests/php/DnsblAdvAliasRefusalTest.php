@@ -10,6 +10,9 @@ use PHPUnit\Framework\TestCase;
  * the group editor and on the GeoIP pages (CategoryEditAdvAliasRefusalTest, IpSettingsAdvAliasValidationTest): clearing the
  * field instead would store the settings without that port or address, and the next Update would build the DNSBL IP rule for any.
  *
+ * With List Action 'Disabled' the page hides the fields and no rule uses them: an unusable name does not stop the save there,
+ * and the stored one stays, so that no field the user cannot see blocks every other setting of the page.
+ *
  * The page's check of its select fields and the check of the alias fields after it are cut from the shipped page and run.
  */
 final class DnsblAdvAliasRefusalTest extends TestCase
@@ -39,10 +42,13 @@ final class DnsblAdvAliasRefusalTest extends TestCase
 	}
 
 	/**
+	 * Run the checks on $post, with a List Action that uses the fields unless $post has another, over the $stored alias names.
+	 *
 	 * @param array<string, string> $post
+	 * @param array<string, string> $stored
 	 * @return array{errors: list<string>, post: array<string, string>}
 	 */
-	private function check(array $post): array
+	private function check(array $post, array $stored = []): array
 	{
 		$source = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php');
 		$select = self::cut($source, "\$select_options = array( 'dnsbl_interface'", "\$select_options = array( 'dnsbl_allow_int'");
@@ -58,12 +64,13 @@ final class DnsblAdvAliasRefusalTest extends TestCase
 		}
 		$options .= '$options_aliasports_in = $options_aliasports_out = $lists["ports"];'
 			. '$options_aliasaddr_in = $options_aliasaddr_out = $lists["networks"];';
-		$_POST = $post;
-		$errors = (static function (array $lists, string $code): array {
-			$pconfig = ['global_log' => 'known', 'global_log_mode' => 'known', 'pfb_dnsbl_parse_mode' => 'known'];
+		$_POST = $post + ['action' => 'known'];
+		$errors = (static function (array $lists, array $stored, string $code): array {
+			$pconfig = $stored + ['aliasports_in' => '', 'aliasports_out' => '', 'aliasaddr_in' => '', 'aliasaddr_out' => '',
+				'global_log' => 'known', 'global_log_mode' => 'known', 'pfb_dnsbl_parse_mode' => 'known'];
 			$input_errors = [];
 			return eval($code);
-		})(pfb_alias_autocomplete_lists($GLOBALS['config']['aliases']['alias']), "{$options} {$select} {$aliases} return \$input_errors;");
+		})(pfb_alias_autocomplete_lists($GLOBALS['config']['aliases']['alias']), $stored, "{$options} {$select} {$aliases} return \$input_errors;");
 		return ['errors' => $errors, 'post' => array_intersect_key($_POST, $post)];
 	}
 
@@ -96,6 +103,30 @@ final class DnsblAdvAliasRefusalTest extends TestCase
 		$post = ['aliasports_in' => 'RemotePorts', 'aliasaddr_in' => 'JumpHosts', 'aliasports_out' => '', 'aliasaddr_out' => ''];
 
 		$this->assertSame(['errors' => [], 'post' => $post], $this->check($post));
+	}
+
+	/**
+	 * Given  List Action 'Disabled' and a stored alias that was deleted since
+	 * When   the page is saved, which posts the hidden field as it is stored
+	 * Then   the save is not refused and the stored name stays
+	 */
+	public function testAHiddenFieldWithADeletedAliasDoesNotStopTheSave(): void
+	{
+		$fields = ['aliasaddr_in' => 'DeletedHosts', 'aliasports_out' => 'DeletedPorts'];
+
+		$this->assertSame(['errors' => [], 'post' => $fields + ['action' => 'Disabled']],
+			$this->check($fields + ['action' => 'Disabled'], $fields));
+		$this->assertCount(2, $this->check($fields, $fields)['errors'], 'the same names are refused when the fields are in use');
+	}
+
+	/** An unusable name typed before List Action was set to 'Disabled' is not stored either; a usable one is. */
+	public function testAnUnusableNameIsNeverStoredWhileTheFieldsAreHidden(): void
+	{
+		$run = $this->check(['action' => 'Disabled', 'aliasaddr_in' => 'JumpHost', 'aliasports_in' => 'RemotePorts', 'aliasaddr_out' => ''],
+			['aliasaddr_in' => 'JumpHosts', 'aliasaddr_out' => 'JumpHosts']);
+
+		$this->assertSame(['errors' => [], 'post' => ['action' => 'Disabled', 'aliasaddr_in' => 'JumpHosts',
+			'aliasports_in' => 'RemotePorts', 'aliasaddr_out' => '']], $run);
 	}
 
 	public function testTheSelectFieldsStillFallBackToTheirDefault(): void
