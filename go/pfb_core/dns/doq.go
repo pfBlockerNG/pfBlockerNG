@@ -200,11 +200,9 @@ func (g *gateway) serveQUICConn(conn *quic.Conn) {
 		if err != nil {
 			return
 		}
-		mu.Lock()
-		if open++; open == 1 {
-			idle.Stop()
+		if !beginDoQStream(&mu, &open, idle) {
+			return
 		}
-		mu.Unlock()
 		g.wg.Add(1)
 		go func() {
 			g.serveDoQStream(conn, s, local)
@@ -215,6 +213,16 @@ func (g *gateway) serveQUICConn(conn *quic.Conn) {
 			mu.Unlock()
 		}()
 	}
+}
+
+// beginDoQStream counts a stream the connection accepted, and stops the idle timer at the first one.
+func beginDoQStream(mu *sync.Mutex, open *int, idle *time.Timer) bool {
+	mu.Lock()
+	defer mu.Unlock()
+	if *open++; *open == 1 {
+		idle.Stop()
+	}
+	return true
 }
 
 // doqDenied reports whether the ACL denies the connection's current address. RemoteAddr moves when the path migrates,
