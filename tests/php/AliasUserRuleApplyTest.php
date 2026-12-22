@@ -158,6 +158,35 @@ final class AliasUserRuleApplyTest extends TestCase
 		$this->assertStringContainsString('skipping Filter Reload', $this->log());
 	}
 
+	/**
+	 * A filter reload that finds no alias file has pfSense refresh the alias from the package's local URL, which prints
+	 * nothing then: pfSense leaves a 0-byte file, which holds no address either.
+	 */
+	public function testAPassThatFillsTheEmptyFileOfARegisteredAliasReloadsTheFilterOnce(): void
+	{
+		config_set_path('filter/rule', [self::FILTER_RULE]);
+		$group = self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $group);
+		$file = "{$this->dir}/aliastables/" . self::ALIAS . '.txt';
+		$this->assertTrue(unlink($file));
+		$this->assertTrue(touch($file), 'before: the alias file is empty, as pfSense leaves it after a reload that found none');
+
+		$this->assertSame(1, $this->updatePass(TRUE, $group), 'the file is filled: the filter is reloaded; log: ' . $this->log());
+		$this->assertSame('192.0.2.1', $this->aliasFile(), 'given: the pass wrote the alias file');
+
+		$this->assertSame(0, $this->updatePass(TRUE, $group), 'a filled file needs no reload; log: ' . $this->log());
+	}
+
+	public function testAPassThatRewritesAFileThatHeldAddressesNeedsNoReload(): void
+	{
+		$group = self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $group);
+		file_put_contents("{$this->dir}/aliastables/" . self::ALIAS . '.txt', "198.51.100.200\n");
+
+		$this->assertSame(0, $this->updatePass(TRUE, $group), 'a file that held addresses was in the last reload; log: ' . $this->log());
+		$this->assertSame('192.0.2.1', $this->aliasFile(), 'given: the pass rewrote the alias file');
+	}
+
 	/** pf lists $address in the table of each alias in "{$this->dir}/tables", and lists those tables. */
 	private function tablesHold(string $address): void
 	{
