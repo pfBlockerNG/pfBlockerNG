@@ -5405,7 +5405,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			// aliasdir files after this block, so we always do a full -T replace here
 			// to pre-sync the kernel before filter_configure runs. The delta apply
 			// (pfb_apply_alias_delta) is used only on the no-rule-change path below.
-			$pfb_active_aliases = isset($pfb_active_aliases) ? array_unique($pfb_active_aliases) : [];
+			// issue #5412: a registered alias is active whatever uses it (a user's NAT rule, say): the loaded ruleset may use
+			// its table until the reload rebuilds it.
+			$pfb_active_aliases = array_unique(array_merge($pfb_active_aliases ?? [], $new_aliases_list));
 			$final_alias        = empty($pfb_alias_lists)
 				? []
 				: array_values(array_intersect(array_unique($pfb_alias_lists), $pfb_active_aliases));
@@ -5420,9 +5422,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				}
 			}
 			foreach ($pfb_tables as $pfb_table) {
-				// issue #5412: keep a registered alias's table; the loaded ruleset may use it until the reload rebuilds it.
-				if (in_array($pfb_table, $pfb_active_aliases) || in_array($pfb_table, $pfb_presync, TRUE)
-				    || in_array($pfb_table, $new_aliases_list, TRUE)) {
+				if (in_array($pfb_table, $pfb_active_aliases) || in_array($pfb_table, $pfb_presync, TRUE)) {
 					continue;
 				}
 				// Remove inactive pfB aliastables
