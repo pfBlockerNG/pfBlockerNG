@@ -14,6 +14,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -170,16 +171,24 @@ func (g *gateway) serveDoQ(udp *net.UDPConn, conf *tls.Config) (closeNow func(),
 	return closeNow, nil
 }
 
-// admitDoQ runs before the handshake (quic-go's ConnContext): an address the ACL denies never holds a slot, and a
-// connection over the cap is refused with CONNECTION_REFUSED. The slot is freed when the connection ends or its
+// admitDoQ runs before the handshake (quic-go's ConnContext): an address the ACL denies never holds a slot, one it
+// refuses holds one of doqRefused only, wherever the connection moves later, and a connection over the cap is refused
+// with CONNECTION_REFUSED. The slot is freed when the connection ends or its
 // handshake fails, which is when ctx ends. The open connections' shares are moved to their current addresses first,
 // so the newcomer's address is judged by what is on it now.
 func (g *gateway) admitDoQ(ctx context.Context, info *quic.ClientInfo) (context.Context, error) {
-	if g.acl.Lookup(addrPortOf(info.RemoteAddr).Addr().Unmap().WithZone("")) == ACLDrop {
+	peer := addrKey(addrPortOf(info.RemoteAddr).Addr())
+	switch g.acl.Lookup(peer) {
+	case ACLDrop:
 		return nil, errors.New("client denied by the ACL")
+	case ACLRefuse:
+		if !g.doqRefused.take(g.logf) {
+			return nil, errors.New("DoQ connection limit of refused clients reached")
+		}
+		context.AfterFunc(ctx, g.doqRefused.release)
+		return ctx, nil
 	}
 	g.followDoQMoves()
-	peer := addrKey(addrPortOf(info.RemoteAddr).Addr())
 	if !g.doqAddrs.take(peer, g.doqPerAddr, "DoQ connections", g.logf) {
 		return nil, errors.New("DoQ connection limit of the address reached")
 	}
@@ -217,6 +226,7 @@ type doqShare struct {
 type doqShareKey struct{}
 
 // shareOf is the connection's doqShare; admitDoQ put it in the context every accepted connection's context derives from.
+// It is nil for a connection admitted from a refused address, which holds no share.
 func shareOf(conn *quic.Conn) *doqShare {
 	share, _ := conn.Context().Value(doqShareKey{}).(*doqShare)
 	return share
@@ -271,13 +281,44 @@ func (g *gateway) serveQUICConn(conn *quic.Conn) {
 		return
 	}
 	local := addrPortOf(conn.LocalAddr())
+	var resolving idleGroup // the queries the ACL let through, until each is answered
+	// A refused client's connection ends once it is told so and its earlier queries are answered. Closing drops what is
+	// unsent, and quic-go does not say when a stream is delivered: hence the wait. A client allowed again meanwhile keeps
+	// its connection until it is refused again.
+	var ending atomic.Bool
+	endRefused := func() {
+		if !ending.CompareAndSwap(false, true) {
+			return
+		}
+		go func() {
+			for {
+				resolving.Wait()
+				select {
+				case <-time.After(g.doqLinger):
+				case <-conn.Context().Done():
+					return
+				}
+				ending.Store(false) // before the lookup: a refusal from here on starts a wait of its own
+				if g.acl.Lookup(addrKey(addrPortOf(conn.RemoteAddr()).Addr())) != ACLRefuse {
+					return
+				}
+				if !resolving.busy() {
+					_ = conn.CloseWithError(doqNoError, "")
+					return
+				}
+				if !ending.CompareAndSwap(false, true) { // that later refusal waits for them
+					return
+				}
+			}
+		}()
+	}
 	for {
 		s, err := conn.AcceptStream(g.ctx)
 		if err != nil {
 			return
 		}
 		g.wg.Add(1)
-		go g.serveDoQStream(conn, s, local)
+		go g.serveDoQStream(conn, s, local, &resolving, endRefused)
 	}
 }
 
@@ -295,10 +336,12 @@ func doqHangUp(conn *quic.Conn, s *quic.Stream) {
 }
 
 // serveDoQStream answers one query stream. A malformed stream is reset with DOQ_PROTOCOL_ERROR and the connection
-// carries on; a non-zero Message ID, or an edns-tcp-keepalive option, closes the connection (RFC 9250 4.3.3 lists the
-// first as a protocol error to be answered with CONNECTION_CLOSE and DOQ_PROTOCOL_ERROR, 5.5.2 the second). An ACL
-// deny of the connection's current address closes it whatever the stream holds, before the stream is parsed.
-func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.AddrPort) {
+// carries on, unless the ACL refuses its current address: any stream from there calls endRefused. A query it lets
+// through is counted in resolving until it is answered. A non-zero Message ID, or an edns-tcp-keepalive option, closes
+// the connection (RFC 9250 4.3.3 lists the first as a protocol error to be answered with CONNECTION_CLOSE and
+// DOQ_PROTOCOL_ERROR, 5.5.2 the second). An ACL deny of the connection's current address closes it whatever the stream
+// holds, before the stream is parsed.
+func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.AddrPort, resolving *idleGroup, endRefused func()) {
 	defer g.wg.Done()
 	// A denied address is refused before the read too, so its stream holds no read budget.
 	if g.doqDenied(conn) {
@@ -312,9 +355,12 @@ func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.Ad
 	// The connection's current path, read once the read ends. A path change during the read is judged here, before the
 	// stream is parsed or dropped as malformed.
 	src, dst := proxyEndpoints(addrPortOf(conn.RemoteAddr()), local)
-	if g.acl.Lookup(src.Addr()) == ACLDrop {
+	switch g.acl.Lookup(src.Addr()) {
+	case ACLDrop:
 		doqHangUp(conn, s)
 		return
+	case ACLRefuse:
+		defer endRefused()
 	}
 	if err != nil {
 		if errors.Is(err, os.ErrDeadlineExceeded) {
@@ -332,7 +378,11 @@ func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.Ad
 		_ = conn.CloseWithError(doqProtocolError, "edns-tcp-keepalive is not allowed")
 		return
 	}
+	resolving.Add(1) // before the ACL is asked: once it refuses the client, every query it let through is counted
 	disp, reply := g.screen(src.Addr(), dst.Addr(), false, false, wire)
+	if disp != toDecider {
+		resolving.Done()
+	}
 	release := func() {} // what a decided query holds of the shared in-flight cap
 	switch disp {
 	case discard:
@@ -342,6 +392,10 @@ func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.Ad
 		doqHangUp(conn, s)
 		return
 	case toDecider:
+		if g.doqLetThrough != nil {
+			g.doqLetThrough()
+		}
+		defer resolving.Done()
 		// RFC 9250 4.2.1: "When forwarding a DNS message from DoQ over another transport, a DNS Message ID MUST be
 		// generated according to the rules of the protocol that is in use."
 		binary.BigEndian.PutUint16(wire, uint16(1+rand.IntN(65535)))

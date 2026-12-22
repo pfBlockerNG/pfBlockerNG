@@ -294,7 +294,7 @@ func TestDoQScreensEachStreamAtItsCurrentAddress(t *testing.T) {
 		}
 	})
 
-	t.Run("a changed address the ACL refuses is answered and the connection stays up", func(t *testing.T) {
+	t.Run("a changed address the ACL refuses is answered and the connection then ends", func(t *testing.T) {
 		r, m, addr := newDoQRig(t, rigConfig{})
 		r.autoAnswer(echoAnswer)
 		pc := listenRebinding(t, clientAllowed)
@@ -320,14 +320,8 @@ func TestDoQScreensEachStreamAtItsCurrentAddress(t *testing.T) {
 		if !refused {
 			t.Fatal("no stream was screened as the refused address")
 		}
-		if c.conn.Context().Err() != nil {
-			t.Fatal("ACL refuse closed the connection")
-		}
-		got, err := doqRound(t, c, query)
-		if err != nil {
-			t.Fatalf("the connection did not answer another stream: %v", err)
-		}
-		requireRefused(t, query, got)
+		requireConnClosed(t, c.conn, rfcDoQNoError)
+		eventually(t, "the ended connection to release its slot", func() bool { return r.g.doqConns.n.Load() == 0 })
 		for {
 			select {
 			case q := <-r.queries:

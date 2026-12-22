@@ -19,6 +19,7 @@ const (
 	connPipeline     = 4                      // queries of one TCP or DoT connection in flight at once; the connection is not read past them
 	maxDoHConns      = 128                    // DoH connections at once; more are closed at accept
 	maxDoQConns      = 128                    // DoQ connections at once; more are refused before their handshake
+	maxRefusedConns  = 8                      // connections of ACL-refused clients at once, apart from each of the three budgets above
 	defaultTCPIdle   = 30 * time.Second       // Unbound's tcp-idle-timeout default
 	defaultGrace     = time.Second            // added to 2 x timeout for the whole query
 	defaultHandshake = 10 * time.Second       // TLS handshake, PROXY header and request headers of a new connection
@@ -173,10 +174,12 @@ type gateway struct {
 	doqHandshakeIdle                                           time.Duration // QUIC handshake idle timeout, read when the DoQ listener starts; production is 5s
 	closeBound                                                 time.Duration // limit for sending close_notify
 	stopBound                                                  time.Duration // limit for each of stop()'s waits for the serving goroutines
+	doqLinger                                                  time.Duration // from the last answer to the close of a DoQ connection whose client the ACL refuses
 	logf                                                       func(format string, args ...any)
 	udpPerAddr, muxPerAddr, tcpPerAddr, dohPerAddr, doqPerAddr int    // per-address shares of the budgets below; a test lifts one to look at the global cap alone
 	doqAccepted                                                func() // test seam: DoQ's accept loop calls it with a connection taken and not yet registered
 	doqListenerClosed                                          func() // test seam: DoQ's closer calls it once ln.Close() has returned, before it waits for the accept loop
+	doqLetThrough                                              func() // test seam: a DoQ stream calls it once screen has let its query through
 	deciderRead                                                func() // test seam: resolve calls it between reading the active decider and asking it
 
 	ddr                *ddr         // issue #3583: answers resolver.arpa. itself, after the ACL and before the decider; nil = off
@@ -194,7 +197,8 @@ type gateway struct {
 	muxOverload                                      atomic.Bool
 	udpFloor, tcpFloor, muxFloor                     logFloor // and at most one line per limitLogInterval
 	dohConns, doqConns                               *connLimit
-	udpAddrs, muxAddrs, tcpAddrs, dohAddrs, doqAddrs addrLimit // what each client address holds of the budgets above
+	tcpRefused, dohRefused, doqRefused               *connLimit // clients the ACL refuses when they connect: they are owed a REFUSED, not a slot of the budgets above
+	udpAddrs, muxAddrs, tcpAddrs, dohAddrs, doqAddrs addrLimit  // what each client address holds of the budgets above
 
 	mu        sync.Mutex
 	closers   []*closer // what stop() closes besides client connections: listeners, servers
@@ -227,6 +231,12 @@ func (q *idleGroup) Add(delta int) {
 
 func (q *idleGroup) Done() { q.Add(-1) }
 
+func (q *idleGroup) busy() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.n > 0
+}
+
 func (q *idleGroup) Wait() {
 	q.mu.Lock()
 	if q.n == 0 {
@@ -244,7 +254,7 @@ func (q *idleGroup) Wait() {
 func newGateway(acl *ACL, dec *Decider, up *upstream, timeout time.Duration, logf func(format string, args ...any)) *gateway {
 	g := &gateway{
 		acl: acl, up: up, timeout: timeout, grace: defaultGrace, tcpIdle: defaultTCPIdle, handshake: defaultHandshake, doqHandshakeIdle: defaultDoQHandshakeIdle, logf: logf,
-		closeBound: defaultCloseWait, stopBound: defaultStopWait,
+		closeBound: defaultCloseWait, stopBound: defaultStopWait, doqLinger: refuseLinger,
 		udpPerAddr: maxUDPPerAddr, muxPerAddr: maxMuxPerAddr, tcpPerAddr: maxTCPPerAddr, dohPerAddr: maxDoHPerAddr, doqPerAddr: maxDoQPerAddr,
 		clients:    map[net.Conn]struct{}{},
 		peers:      map[*peerConn]struct{}{},
@@ -252,11 +262,14 @@ func newGateway(acl *ACL, dec *Decider, up *upstream, timeout time.Duration, log
 		dohBodies:  bodyBudget{max: maxDoHBodies},
 		unwatchACL: func() {},
 		dohConns:   newConnLimit("DoH", maxDoHConns), doqConns: newConnLimit("DoQ", maxDoQConns),
+		tcpRefused: newConnLimit("ACL-refused TCP and DoT", maxRefusedConns),
+		dohRefused: newConnLimit("ACL-refused DoH", maxRefusedConns), doqRefused: newConnLimit("ACL-refused DoQ", maxRefusedConns),
 	}
 	g.now = time.Now
 	// Read g.now at log time: a test replaces it after newGateway returns.
 	clock := func() time.Time { return g.now() }
 	for _, f := range []*logFloor{&g.udpFloor, &g.tcpFloor, &g.muxFloor, &g.dohConns.floor, &g.doqConns.floor,
+		&g.tcpRefused.floor, &g.dohRefused.floor, &g.doqRefused.floor,
 		&g.udpAddrs.floor, &g.muxAddrs.floor, &g.tcpAddrs.floor, &g.dohAddrs.floor, &g.doqAddrs.floor} {
 		f.now = clock
 	}
@@ -285,7 +298,7 @@ func (g *gateway) watchPeer(peer func() netip.Addr, hangUp func()) (unwatch func
 }
 
 // hangUpDenied ends every listed connection whose peer the ACL now denies. Refresh calls it once new rows serve. A
-// refused peer keeps its connection and is answered REFUSED per query. No lock is held while a connection is ended. The
+// peer now refused keeps its connection until its next query, which is answered REFUSED. No lock is held while a connection is ended. The
 // hang-ups run at once, not one after another: ending a DoQ connection waits for it to close, and Refresh waits for them.
 func (g *gateway) hangUpDenied() {
 	g.mu.Lock()
