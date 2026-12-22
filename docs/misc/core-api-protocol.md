@@ -1876,9 +1876,9 @@ pf's ether rules set, has the code `tag`, and a port forward to one of pfSense's
 mapping, which pf would reuse. A step names pf's rule by kind and number (`filter/85`), with the path of its anchor between them for
 one in an anchor (`filter/openvpn/x/0`). A rule in an anchor that asks a table, which may be the anchor's own, has the code
 `anchor_table`, unless another of its conditions rules it out. The code is `anchor` for a rule that steps into an anchor from inside
-another anchor, or that has a condition or an effect of its own; without rules in the anchor, only for a tag or a field such as a
-routing table. When a translation (NAT, 1:1 NAT or a port forward) in an anchor matches and a later one outside it does or may too,
-or the anchor is stepped into again and matches there, pf's version says which decides, and the code is `order`. Nothing is sent and nothing changes.
+another anchor, or that has a condition or an effect of its own, also when that anchor holds no rules. When a
+translation (NAT, 1:1 NAT or a port forward) in an anchor matches and a later one outside it does or may too, or the anchor is
+stepped into again and matches there, pf's version says which decides, and the code is `order`. Nothing is sent and nothing changes.
 
 ### FirewallEvents
 

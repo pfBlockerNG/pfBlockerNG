@@ -104,18 +104,17 @@ func (s step) id(kind uint8) string {
 	return fmt.Sprintf("%s/%d", path.Join(kinds[kind], s.anchor), s.Nr)
 }
 
-// steps lists the rules of the kind with those of an anchor in the place of the rule that steps into it. One that steps into rules under
-// a condition, or with an effect of its own, stays instead, as unknown.
+// steps lists the rules of the kind with those of an anchor in the place of the rule that steps into it. One with a condition
+// or an effect of its own stays instead, as unknown.
 func (c converter) steps(kind uint8) (out []step) {
 	for i := range c.Rules[kind] {
 		r := &c.Rules[kind][i]
-		sets := c.Anchors[Anchor{kind, r.AnchorCall}]
 		bare := pfnl.Rule{Nr: r.Nr, Tracker: r.Tracker, Labels: r.Labels, Action: r.Action, AnchorCall: r.AnchorCall}
-		if r.AnchorCall == "" || (len(sets) > 0 || r.Tag != "" || len(r.Others) > 0) && !reflect.DeepEqual(*r, bare) {
+		if r.AnchorCall == "" || !reflect.DeepEqual(*r, bare) {
 			out = append(out, step{Rule: r})
 			continue
 		}
-		for _, rs := range sets {
+		for _, rs := range c.Anchors[Anchor{kind, r.AnchorCall}] {
 			for j := range rs.Rules {
 				out = append(out, step{&rs.Rules[j], rs.Anchor, fmt.Sprintf("%d %s", r.Nr, rs.Anchor)})
 			}

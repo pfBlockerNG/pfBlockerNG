@@ -229,9 +229,10 @@ func TestATranslationAnchorSteppedIntoTwice(t *testing.T) {
 	}
 }
 
-// pf tags, and picks the routing table, at the rule that steps into an anchor, also when the anchor holds no rules.
+// A rule that steps into an anchor may have an effect when the anchor holds no rules, too: pf tags at it, a translation's picks the
+// routing table, and since FreeBSD fe96610ba943 a quick one ends the evaluation.
 func TestAnEmptyAnchorWithAnEffectIsUnknown(t *testing.T) {
-	for name, call := range map[string]pfnl.Rule{"a tag": {Tag: "a"}, "a routing table": {Others: []uint16{13}}} {
+	for name, call := range map[string]pfnl.Rule{"a tag": {Tag: "a"}, "a routing table": {Others: []uint16{13}}, "quick": {Quick: true}} {
 		for kind, id := range map[uint8]string{pfnl.Filter: "filter/0", pfnl.RDR: "rdr/0"} {
 			call.Action, call.AnchorCall = kind, "x"
 			res, err := fwsim.Simulate(Convert(&Loaded{Rules: map[uint8][]pfnl.Rule{kind: {call}}}), testEnv(), packetTo(tcp, "198.51.100.9", 443))
