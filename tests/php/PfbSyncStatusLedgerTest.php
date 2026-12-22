@@ -1134,17 +1134,20 @@ PHP;
 	public function testAChangeRemovesOldStagedFilesAndKeepsRecentOnes(): void
 	{
 		$old = $this->dir . '/.pfb_sync_status.old';
+		$shared = $this->dir . '/pfb_sync_status.json.tmp';	// the one staging name an earlier version used
 		$recent = $this->dir . '/.pfb_sync_status.recent';	// another writer may still be about to rename it
 		$other = $this->dir . '/.pfb_schedule.old';
-		foreach ([$old, $recent, $other] as $file) {
+		foreach ([$old, $shared, $recent, $other] as $file) {
 			file_put_contents($file, '{}');
 		}
 		touch($old, time() - 7200);
+		touch($shared, time() - 7200);
 		touch($other, time() - 7200);
 
 		pfb_sync_status_open('ip', 'pfB_Example_v4', 'download', 'HTTP 404', $this->dir, self::clockAt(1000));
 
 		$this->assertFileDoesNotExist($old);
+		$this->assertFileDoesNotExist($shared);
 		$this->assertFileExists($recent);
 		$this->assertFileExists($other);
 		$this->assertCount(1, pfb_sync_status_list_open($this->dir));
