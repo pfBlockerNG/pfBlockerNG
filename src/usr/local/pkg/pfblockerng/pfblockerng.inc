@@ -28718,8 +28718,10 @@ function pfb_daemon_filterlog() {
 				}
 				// issue #5418: the time is this packet's; $log is the prefix a repeat keeps.
 				$ts_formatted = pfb_filterlog_timestamp($f, $log_type, time());
-				// A skipped first row leaves no row of its flow in the log: the next packet of the flow starts it again.
-				if (!pfb_log_append($iplog, "{$ts_formatted},{$log},{$details},{$dup_entry}\n") && $dup_entry == '+') {
+				// A skipped first row leaves no row of its flow in the log: the next packet of the flow starts it again,
+				// and only that packet's row is copied to unified.log.
+				$ip_written = pfb_log_append($iplog, "{$ts_formatted},{$log},{$details},{$dup_entry}\n");
+				if (!$ip_written && $dup_entry == '+') {
 					$p_entry = '';
 				}
 
@@ -28772,7 +28774,7 @@ function pfb_daemon_filterlog() {
 				}
 
 				// Write to Unified Log (schema owned by pfb_unified_format_ip — ADR-38 Amendment 1)
-				if ($dup_entry == '+') {
+				if ($dup_entry == '+' && $ip_written) {
 					pfb_log_append($pfb['unilog'], pfb_unified_format_ip(array('l_type' => $l_type, 'log' => "{$ts_formatted},{$log}", 'details' => $details, 'dup' => $dup_entry)) . "\n");
 				}
 			}
