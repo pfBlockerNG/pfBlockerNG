@@ -319,6 +319,27 @@ final class LockFileModeTest extends TestCase
 		$this->assertMode($first, 0644);
 	}
 
+	public function testOnlyTheModeOfARegularFileIsCorrected(): void
+	{
+		// A terminal of this test's own: a device whose owner may change its mode
+		$process = proc_open(['/bin/sh', '-c', 'tty; read -r _'], [['pty'], ['pty'], ['pty']], $pipes);
+		$this->assertIsResource($process);
+		try {
+			$terminal = trim((string) fgets($pipes[1]));
+			$this->assertSame('char', filetype($terminal), "before: no terminal at {$terminal}");
+			$this->assertTrue(chmod($terminal, 0644));
+
+			$handle = pfb_lock_open($terminal, 'r+');
+
+			$this->assertIsResource($handle);
+			fclose($handle);
+			$this->assertMode($terminal, 0644);
+		} finally {
+			proc_terminate($process);
+			proc_close($process);
+		}
+	}
+
 	private function assertMode(string $path, int $expected): void
 	{
 		clearstatcache();
