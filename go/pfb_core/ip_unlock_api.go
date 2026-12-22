@@ -266,8 +266,8 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 	}
 	h.seq++
 	round := h.next
+	h.wake() // under mu: sent after the worker read this Set, it would have it tried again without the backoff
 	h.mu.Unlock()
-	h.wake()
 	select {
 	case <-round.done:
 	case <-time.After(h.answerWait):

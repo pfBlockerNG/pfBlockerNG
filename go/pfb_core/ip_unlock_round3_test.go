@@ -45,7 +45,20 @@ func triedAgainOnlyAfterTheBackoff(t *testing.T, fail error) {
 	gate.Released = h.wake
 	// the worker stays in its call for the backoff until the test lets it go
 	backoff, proceed, retry := make(chan struct{}), make(chan struct{}), make(chan time.Time, 1)
-	h.after = func(time.Duration) <-chan time.Time { backoff <- struct{}{}; <-proceed; return retry }
+	over := make(chan struct{})
+	t.Cleanup(func() { close(over) }) // before the worker is closed: a try the test does not expect still lets the worker end
+	h.after = func(time.Duration) <-chan time.Time {
+		select {
+		case backoff <- struct{}{}:
+		case <-over:
+			return nil
+		}
+		select {
+		case <-proceed:
+		case <-over:
+		}
+		return retry
+	}
 	waitBackoff := func() {
 		t.Helper()
 		select {
@@ -76,6 +89,9 @@ func triedAgainOnlyAfterTheBackoff(t *testing.T, fail error) {
 	}
 	retry <- now.Add(undoRetryMin)
 	waitBackoff()
+	if len(retry) != 0 { // a wake sent after the worker had read the Set
+		t.Error("the Outpost was asked a second time before the backoff's wait ended")
+	}
 	proceed <- struct{}{}
 	if n := tries.Load(); n != 2 {
 		t.Errorf("the Outpost was asked %d times once the backoff's wait ended, want 2", n)
