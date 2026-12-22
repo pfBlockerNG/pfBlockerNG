@@ -971,12 +971,13 @@ pfb_cidr_dedup() {
 #
 # Pipeline (sequential, temp files, no pipes; LC_ALL=C inline per ADR-26):
 #   A cumulative dedup -- for each snapshot in priority order: plain copy
-#     when dedup=off, the cumulative pattern set is still empty, or the
-#     alias is a Custom List (${pfbcustomlists}, issue #5292); else
+#     when dedup=off OR the cumulative pattern set is still empty; else
 #     `pfb_cidr_dedup cumulative snapshot` (full containment only, issue
 #     #3606; the #713 rc gate: rc>=2 aborts the WHOLE pass, prior
 #     artifacts untouched). Ownership is decided by loop order (memberlist
-#     priority).
+#     priority). A Custom List (${pfbcustomlists}) keeps its whole snapshot;
+#     its de-duplicated rows go to "${pfbsnap}<alias>.counted", which is what
+#     the pMAX/dMAX counts read for it (issue #5292).
 #   B reputation decision (v4 + dmax/pmax only) -- a hashmap awk counts rows
 #     per /24 prefix straight over the owned files (placeholder excluded);
 #     offender prefixes are classified into an actionmap (dMax: today's
@@ -1087,10 +1088,10 @@ pfb_recompute() {
 		rec_prio=$((rec_prio + 1))
 		echo "${rec_alias} ${rec_prio}" >> "${rec_priority}"
 		rec_ownedfile="${rec_scratch}/owned/${rec_alias}.txt"
+		rec_countedfile="${pfbsnap}${rec_alias}.counted"
+		rm -f "${rec_countedfile}"
 
-		# A Custom List keeps every row (Suppression may carve the earlier row that covers it); its
-		# rows still join the cumulative stream, so a later feed is de-duplicated against them.
-		if [ "${rec_dedup}" != 'on' ] || [ ! -s "${rec_cumulative}" ] || pfb_recompute_is_custom "${rec_alias}"; then
+		if [ "${rec_dedup}" != 'on' ] || [ ! -s "${rec_cumulative}" ]; then
 			if ! cp -f "${rec_snap}" "${rec_ownedfile}"; then
 				log="recompute [ ${rec_family} ]: could not copy snapshot for [ ${rec_alias} ]; aborting pass, cleaning up partial artifacts"
 				echo "${log}" | tee -a "${errorlog}"
@@ -1104,6 +1105,17 @@ pfb_recompute() {
 				log="recompute [ ${rec_family} ]: grepcidr error (rc=${rec_grc}) de-duplicating [ ${rec_alias} ]; aborting pass, keeping previous artifacts"
 				echo "${log}" | tee -a "${errorlog}"
 				return 1
+			fi
+			# A Custom List keeps every row (Suppression may carve the earlier row that covers it), and all
+			# of them join the cumulative stream; pMAX/dMAX count only the rows kept above (.counted).
+			if pfb_recompute_is_custom "${rec_alias}"; then
+				if ! mv -f "${rec_ownedfile}" "${rec_countedfile}" || ! cp -f "${rec_snap}" "${rec_ownedfile}"; then
+					log="recompute [ ${rec_family} ]: could not keep the rows of Custom List [ ${rec_alias} ]; aborting pass, cleaning up partial artifacts"
+					echo "${log}" | tee -a "${errorlog}"
+					rm -f "${rec_countedfile}"
+					pfb_recompute_clean_new
+					return 1
+				fi
 			fi
 		fi
 
@@ -1294,7 +1306,8 @@ pfb_recompute_rep_actionmap() {
 		# offender count -- legacy duplicate()/pmax excluded them the same way
 		# (`find ! -name 'pfB*.txt'`).
 		case "${rec_alias}" in pfB*) continue ;; esac
-		rec_ownedfile="${rec_scratch}/owned/${rec_alias}.txt"
+		rec_ownedfile="${pfbsnap}${rec_alias}.counted"
+		[ -f "${rec_ownedfile}" ] || rec_ownedfile="${rec_scratch}/owned/${rec_alias}.txt"
 		[ -f "${rec_ownedfile}" ] && set -- "$@" "${rec_ownedfile}"
 	done < "${rec_priority}"
 
@@ -2207,7 +2220,10 @@ reputation_pmax(){
 	fi
 	for pfbfile do
 		case "${pfbfile##*/}" in pfB*.txt|*_v6.txt) continue ;; esac
-		if ! cut -d '.' -f 1-3 "${pfbfile}" >> "${tempfile}"; then
+		# A Custom List's rows that an earlier list covers count once (pfb_recompute()'s .counted).
+		pfbcounted="${pfbfile##*/}"; pfbcounted="${pfbsnap}${pfbcounted%.txt}.counted"
+		[ -f "${pfbcounted}" ] || pfbcounted="${pfbfile}"
+		if ! cut -d '.' -f 1-3 "${pfbcounted}" >> "${tempfile}"; then
 			log='reputation_pmax: deny-folder source scan failed; aborting, keeping existing lists.'
 			echo "${log}" | tee -a "${errorlog}"
 			return
