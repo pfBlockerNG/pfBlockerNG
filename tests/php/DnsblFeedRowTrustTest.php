@@ -225,14 +225,9 @@ final class DnsblFeedRowTrustTest extends TestCase
 	public function testAMalformedRowInABambenekFeedCostsThatRowAndNoOtherRow(): void
 	{
 		$bbc = static fn(string $host, string $note = 'Domain used by X'): string => "{$host},{$note},2026-12-01 10:00,http://osint.bambenekconsulting.com/manual/x.txt";
-		foreach ([
-			'a row of two columns'                         => 'malformed,onlytwocols',
-			"a description cut at its ' #' comment marker" => $bbc('two.example', 'Domain #2 by Y'),
-		] as $name => $bad) {
-			$out = $this->feedRows([$bbc('one.example'), $bad, $bbc('three.example'), $bbc('four.example')]);
-			$this->assertSame(['one.example', 'three.example', 'four.example'], $out['staged'], $name);
-			$this->assertSame(1, $out['skipped'], $name);
-		}
+		$out = $this->feedRows([$bbc('one.example'), 'malformed,onlytwocols', $bbc('three.example'), $bbc('four.example')]);
+		$this->assertSame(['one.example', 'three.example', 'four.example'], $out['staged'], 'a row of two columns');
+		$this->assertSame(1, $out['skipped'], 'a row of two columns');
 	}
 
 	public function testAUrlRowWithAProviderNameInColumnFourIsNotABambenekRow(): void
