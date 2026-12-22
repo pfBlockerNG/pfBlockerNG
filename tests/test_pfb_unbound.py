@@ -722,6 +722,38 @@ class TestDbSubsystem:
             f"expected a non-WAL downgrade warning, stderr was: {err!r}"
         )
 
+    def test_connect_busy_wait_is_100_seconds_during_journal_mode(self, tmp_path: Any, monkeypatch: Any) -> None:
+        """The statistics database busy wait is 100 seconds while journal mode is set."""
+        import sqlite3
+
+        self._resolver(tmp_path)
+        real_connect = sqlite3.connect
+        seen: dict[str, int] = {}
+
+        class _TimeoutProbe:
+            def __init__(self, real: Any) -> None:
+                self._real = real
+
+            def execute(self, sql: str, *args: Any) -> Any:
+                if "journal_mode" in sql:
+                    row = self._real.execute("PRAGMA busy_timeout").fetchone()
+                    seen["journal_mode"] = int(row[0]) if row else -1
+                return self._real.execute(sql, *args)
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(self._real, name)
+
+        monkeypatch.setattr(pfb_unbound.sqlite3, "connect", lambda *a, **k: _TimeoutProbe(real_connect(*a, **k)))
+        con = pfb_unbound._db_connect(pfb_unbound.DB_RESOLVER)
+        try:
+            during = seen.get("journal_mode")
+            assert during == 100000, f"expected busy_timeout 100000 ms during journal_mode, got {during}"
+            after_row = con.execute("PRAGMA busy_timeout").fetchone()
+            after = int(after_row[0]) if after_row else None
+            assert after == 100000, f"expected busy_timeout 100000 ms after connect, got {after}"
+        finally:
+            con.close()
+
 
 class TestDbConcurrencyAndPerf:
     """ADR-03 P3: validate WAL coexistence with a concurrent (PHP-style) writer and
