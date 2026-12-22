@@ -44,8 +44,8 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 // updaterStateName is the Core Updater's own state in Core's state folder: the feeds earlier Updates left to the apply
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
 // apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
-// not be launched (issue #4598: Core owns apply retries), whether an Update left feeds to the apply outside the window and
-// none has built them since (issue #5486), and each feed's failed downloads on the day FailuresDay (local
+// not be launched (issue #4598: Core owns apply retries), whether an Update left work to the apply outside the window and
+// no apply has applied it since (issue #5486), and each feed's failed downloads on the day FailuresDay (local
 // date), which the retry cap ingest.skipFeedLimit is compared with, the Record the metrics read, and the failures left open
 // (issue #5121). It holds no setting.
 const updaterStateName = "updater.json"
@@ -93,10 +93,10 @@ func ApplyOwed(dir string) bool {
 	return readUpdaterState(dir).ApplyOwed
 }
 
-// ApplyHeld reports whether the Updater's state in dir records feeds an Update left to the apply outside the apply window that
-// no Update has built since (issue #5486): Core's scheduler asks for the apply Update inside the window, whatever the platform
-// records. An apply Update, or an Update that leaves no feed pending, clears it, so a feed it could not build asks for no
-// apply of its own.
+// ApplyHeld reports whether the Updater's state in dir records work an Update left to the apply outside the apply window (a
+// changed feed, continent or Extra) that no apply has applied since (issue #5486): Core's scheduler asks for the apply Update
+// inside the window, whatever the platform records. It is paid at the settle of an apply Update, or of an Update that leaves
+// no feed pending, whose apply of both scopes succeeded, so a feed the apply could not build asks for no apply of its own.
 func ApplyHeld(dir string) bool {
 	return readUpdaterState(dir).ApplyHeld
 }
@@ -515,11 +515,8 @@ func (u *updater) changeDetection() error {
 		}
 	}
 	slices.Sort(held)
-	switch { // issue #5486: the apply Update the scheduler asks for builds what this Update leaves to it
-	case plan.Decision == worklist.Pending && len(plan.PendingFeeds) > 0:
+	if plan.Decision == worklist.Pending { // issue #5486: the apply Update the scheduler asks for builds what this one leaves
 		u.state.ApplyHeld = true
-	case plan.Decision == worklist.Now && (u.req.Trigger == "apply" || len(plan.PendingFeeds) == 0):
-		u.state.ApplyHeld = false
 	}
 	if err := u.pendingAfter(slices.Compact(held)); err != nil {
 		return err
@@ -1097,17 +1094,24 @@ func emptyFile(f *os.File) bool {
 }
 
 // owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded inside the
-// window, an owed firewall reload by any apply that launched one. It reports whether the state changed.
+// window, an owed firewall reload by any apply that launched one; and the work left to the apply outside the window (issue
+// #5486) by such an apply of an Update that built it: an apply Update, or one that leaves no feed pending. It reports whether
+// the state changed.
 func (u *updater) owe(res apply.Result) bool {
-	paid := u.state.ApplyOwed && u.requested != nil && u.requested.Scope == "both"
+	both := u.requested != nil && u.requested.Scope == "both"
+	paid := u.state.ApplyOwed && both
 	reloaded := u.state.ReloadOwed && res.ReloadLaunched
+	built := u.state.ApplyHeld && both && u.building() && (u.req.Trigger == "apply" || len(u.plan.PendingFeeds) == 0)
 	if paid {
 		u.state.ApplyOwed = false
 	}
 	if reloaded {
 		u.state.ReloadOwed = false
 	}
-	return paid || reloaded
+	if built {
+		u.state.ApplyHeld = false
+	}
+	return paid || reloaded || built
 }
 
 // unrequested reports whether, inside the apply window, the store holds a generation within the scope (applyPrefixes), or a

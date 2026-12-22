@@ -2277,7 +2277,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   fresh mark and files `pending_token_invalid` (#4263), so such a marker cannot fail every Update. The Core Updater's own state is
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was
   asked to load; `requestedRemoved`, each removal), and the feeds left pending (`pendingFeeds`), which keep, until an Update's settle succeeds, the earlier
-  ones and every feed that Update ran, whether feeds were left to the apply outside the window and no Update has built them
+  ones and every feed that Update ran, whether an Update left work to the apply outside the window that no apply has applied
   since (`applyHeld`, issue #5486), the retry cap's ledger (`failures`, each feed's failed downloads on the local
   day `failuresDay`), and what [GetMetrics](#getmetrics) reads: `lastStart`, `lastEnd` and `openFailures` (De-Duplication reads the tables among them, issue #5214), and what [GetUpdateFailures](#getupdatefailures) answers: `openWork`. The Blacklist providers' `.update` markers and `geoip.update` are consumed only
   once the settle succeeded, `geoip.update` only when no geoip-format feed failed or was out of scope. The first loop run
@@ -2437,12 +2437,15 @@ apply an unchanged table whose `ip/<alias>/apply` ledger entry is open is replac
 apply of both scopes that succeeded inside the window; an owed reload, by any apply that launched one. A failed apply that
 wrote no result line, or one Core cannot read whole, owes the firewall reload too: it may have needed one it did not launch.
 
-An Update that leaves feeds to the apply outside the window owes an apply too, whatever the platform records of it
+An Update that leaves work to the apply outside the window (a changed feed, an enabled continent, a changed Extra such as
+TOP1M: every `Pending` decision, as pfSense's pending mark is set) owes an apply too, whatever the platform records of it
 (issue #5486): the nftables Outpost and the settings file backend keep no pending mark. The Core Updater's state records it
 (`applyHeld` in `updater.json`), and the scheduler asks for the `apply` Update on the first quarter hour with nothing due inside
-the window, with scheduled work and the package on; an HA receive's notice does not start it. An `apply` Update clears it once
-its change detection has run, as does any Update whose build leaves no feed pending; a feed the apply could not build stays
-in `pendingFeeds` without asking for another apply, and is built by the next Update that can build it. On pfSense the
+the window, with scheduled work and the package on; an HA receive's notice does not start it. It is paid at the settle, as
+the owed apply is, by an apply of both scopes that succeeded, of an `apply` Update or of an Update whose build leaves no feed
+pending. An apply that defers, refuses its request or fails, a build that fails, or a crash leaves it owed, so the Update is
+asked for again on each quarter hour inside the window while the fault lasts. A feed the apply could not build stays in
+`pendingFeeds` without asking for another apply, and is built by the next Update that can build it. On pfSense the
 Outpost's pending mark asks for the same `apply` Update, so nothing changes there.
 
 ### Hooks outside an Update
@@ -3004,7 +3007,7 @@ certificate file, pfB-DNS's Resolver VIPs and advertisements unless an Update ru
 move of 4.0's list scripts into Core when the resync could not make it (issue #4454), the apply record `waiting` for a change that waits outside the apply window,
 the DNSBL apply entry's reading, and log maintenance unless Core reports an Update running or a pass runs. Core's scheduler
 starts what the tick asked for: at a quarter hour with nothing else due, an `apply` for a change that waits (the adapter's
-`platform.pendingApply`, or feeds an Update left to the apply outside the window, issue #5486) inside the apply window, and a `retry` for a `*.fail` marker of an enabled feed, in the folder Core's
+`platform.pendingApply`, or work an Update left to the apply outside the window, issue #5486) inside the apply window, and a `retry` for a `*.fail` marker of an enabled feed, in the folder Core's
 feed stages keep it in (`original` for IP feeds, `dnsbl` for DNSBL feeds), whatever the window. The apply comes before any
 retry, and the scheduled-work switch holds back the failed feed's retry. Pinned by `CoreMaintenanceTest`,
 `MaintenanceLogTest` and the Go scheduler tests.

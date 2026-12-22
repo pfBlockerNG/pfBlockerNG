@@ -20,18 +20,22 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 )
 
-// Issue #5486: with a platform that keeps no record of a waiting apply (the settings adapter here never reports
-// pendingApply, as the settings file backend never does), a download held back outside the apply window is built by the apply
-// Update the first quarter hour inside the window starts, and the quarter hour after it starts none.
-//
-// Scenario: a held-back download is applied when the window opens
-//
-//	Given a published IPv4 feed Feed1, updated every day, whose source changed, and a closed apply window
-//	When the quarter hour starts the scheduled Update of its day, which finds the change and holds it back
-//	And the window opens and the next quarter hour comes
-//	Then that quarter hour starts an apply Update, which builds Feed1 and leaves nothing pending
-//	And the quarter hour after it starts no Update
-func TestAHeldBackDownloadIsAppliedByTheFirstQuarterHourInsideTheWindow(t *testing.T) {
+// heldCore is a Core whose scheduled Update held a change of Feed1 back outside the apply window, with the window closed.
+type heldCore struct {
+	c       *runningCore
+	f       *fakeUpdate
+	adapter *fakeAdapter
+	doc     func(window string) string
+	quarter func(armed int32)
+	pending func() []string
+}
+
+// heldBackCore starts a Core with the Core Updater loop, its scheduler on held quarter hours and a settings adapter that
+// never reports pendingApply, as the settings file backend never does. A manual Update publishes the IPv4 feed Feed1,
+// updated every day; its source then changes and the first quarter hour starts the scheduled Update of its day outside the
+// apply window, which holds the change back. The scheduler loop has armed its timer twice.
+func heldBackCore(t *testing.T) *heldCore {
+	t.Helper()
 	src := filepath.Join(t.TempDir(), "Feed1.txt")
 	if err := os.WriteFile(src, []byte("93.184.216.1\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -64,9 +68,11 @@ func TestAHeldBackDownloadIsAppliedByTheFirstQuarterHourInsideTheWindow(t *testi
 	}
 
 	q := holdQuarters(t)
-	// the apply applies the generation of Feed1's group its request names, as an Outpost's apply reports it
+	// the apply applies the generation of Feed1's group its request names, as an Outpost's apply reports it; a file "defer"
+	// makes its next run defer (exit 75) instead
 	f := newFakeUpdate(t)
 	apply := "#!/bin/sh\nD='" + f.dir + "'\n" + `cat > "$D/req"; echo run >> "$D/runs"
+if [ -e "$D/defer" ]; then rm "$D/defer"; exit 75; fi
 g=$(sed -n 's|.*"id":"ip-set/Alpha/ipv4","generation":"\([0-9]*\)".*|\1|p' "$D/req")
 if [ -n "$g" ]; then printf '{"version":2,"applied":{"ip-set/Alpha/ipv4":"%s"}}\n' "$g" >&3; fi
 `
@@ -127,6 +133,23 @@ if [ -n "$g" ]; then printf '{"version":2,"applied":{"ip-set/Alpha/ipv4":"%s"}}\
 		t.Fatalf("after the scheduled Update outside the window, the pending feeds are %q, want Feed1", got)
 	}
 
+	return &heldCore{c: c, f: f, adapter: adapter, doc: doc, quarter: quarter, pending: pending}
+}
+
+// Issue #5486: with a platform that keeps no record of a waiting apply (the settings adapter here never reports
+// pendingApply, as the settings file backend never does), a download held back outside the apply window is built by the apply
+// Update the first quarter hour inside the window starts, and the quarter hour after it starts none.
+//
+// Scenario: a held-back download is applied when the window opens
+//
+//	Given a published IPv4 feed Feed1, updated every day, whose source changed, and a closed apply window
+//	When the quarter hour starts the scheduled Update of its day, which finds the change and holds it back
+//	And the window opens and the next quarter hour comes
+//	Then that quarter hour starts an apply Update, which builds Feed1 and leaves nothing pending
+//	And the quarter hour after it starts no Update
+func TestAHeldBackDownloadIsAppliedByTheFirstQuarterHourInsideTheWindow(t *testing.T) {
+	h := heldBackCore(t)
+	c, f, adapter, doc, quarter, pending := h.c, h.f, h.adapter, h.doc, h.quarter, h.pending
 	adapter.reply(doc(""))
 	quarter(3)
 	if v := c.getUpdate(""); v.Update == nil || v.Update.Trigger != "apply" {
@@ -148,5 +171,44 @@ if [ -n "$g" ]; then printf '{"version":2,"applied":{"ip-set/Alpha/ipv4":"%s"}}\
 	quarter(4)
 	if v := c.getUpdate(""); f.runs() != runs || v.Running || v.Update == nil || v.Update.StartedAt != end.Update.StartedAt {
 		t.Errorf("the quarter hour after the apply started an Update: runs %d (want %d), last %+v", f.runs(), runs, v.Update)
+	}
+}
+
+// Issue #5486: an apply that defers leaves the held-back download to the next quarter hour inside the window, which starts one
+// apply Update; the quarter hour after it starts none.
+//
+// Scenario: an apply that defers is asked for again
+//
+//	Given a download of Feed1 held back outside the window
+//	When the window opens and the apply Update its first quarter hour starts defers (exit 75)
+//	Then the next quarter hour starts another apply Update, which builds Feed1 and leaves nothing pending
+//	And the quarter hour after it starts no Update
+func TestAnApplyThatDefersIsAskedForAgainAtTheNextQuarterHour(t *testing.T) {
+	h := heldBackCore(t)
+	if err := os.WriteFile(filepath.Join(h.f.dir, "defer"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.adapter.reply(h.doc(""))
+	h.quarter(3)
+	if end := h.c.waitFinished("apply"); end.Update.Result != "skipped" {
+		t.Fatalf("the first apply Update ended %q, want skipped: its apply deferred\n%s", end.Update.Result, end.Log)
+	}
+	h.quarter(4)
+	// the deferred one is the last Update unless the quarter hour started another (start times are whole seconds)
+	v := h.c.getUpdate("")
+	if v.Update == nil || v.Update.Trigger != "apply" || v.Update.FinishedAt != nil && v.Update.Result == "skipped" {
+		t.Fatalf("the last Update after the next quarter hour is %+v, want a second apply", v.Update)
+	}
+	end := h.c.waitFinished("apply")
+	if end.Update.Result != "success" {
+		t.Fatalf("the second apply Update ended %q\n%s", end.Update.Result, end.Log)
+	}
+	if got := h.pending(); len(got) != 0 {
+		t.Errorf("after the second apply Update, the pending feeds are %q, want none: it built Feed1", got)
+	}
+	runs := h.f.runs()
+	h.quarter(5)
+	if v := h.c.getUpdate(""); h.f.runs() != runs || v.Running || v.Update == nil || v.Update.StartedAt != end.Update.StartedAt {
+		t.Errorf("the quarter hour after the apply started an Update: runs %d (want %d), last %+v", h.f.runs(), runs, v.Update)
 	}
 }
