@@ -3119,7 +3119,28 @@ def _db_create_tables(db: int, cursor: Any) -> None:
         )
 
 
+def _db_private_mode(path: str) -> None:
+    # issue #5364: whoever can open a database can lock it. An existing one is not opened here: closing the
+    # descriptor would drop this process's SQLite locks. No os.umask: it is process-wide.
+    if path == ":memory:":  # SQLite's name for a database without a file
+        return
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        for item in (path, path + "-wal", path + "-shm"):
+            try:
+                if os.stat(item).st_mode & 0o077:
+                    os.chmod(item, 0o600)
+            except OSError:
+                pass
+    except OSError:
+        return
+    else:
+        os.close(fd)
+
+
 def _db_connect(db: int) -> Any:
+    _db_private_mode(_db_file(db))
     con = sqlite3.connect(_db_file(db), timeout=100000, check_same_thread=False)
     # A silently-failed PRAGMA leaves the connection on SQLite defaults -- most
     # importantly rollback-journal instead of WAL, where a writer's commit blocks

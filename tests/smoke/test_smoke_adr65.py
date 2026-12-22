@@ -775,3 +775,64 @@ def test_vip_hit_increments_widget_counter_with_query_group(adr65_vm: SmokeVM) -
 
     finally:
         _set_py_nolog(adr65_vm, prev_nolog)
+
+
+@pytest.mark.timeout(300)  # an update, an Unbound restart and an async counter flush exceed the default tier
+def test_statistics_databases_left_readable_are_closed_to_other_accounts_at_the_next_start(adr65_vm: SmokeVM) -> None:
+    """Issue #5364: only `unbound` and root may open the statistics databases, and counting goes on.
+
+    Given a box whose databases have mode 0644, as an earlier version left them, and `nobody` able to lock one;
+    When Unbound restarts and its Python module opens them;
+    Then both databases, and their -wal and -shm files, have mode 0600 and still belong to `unbound`, `nobody` can no
+      longer lock them, a listed name is still blocked, its counter goes up, and root's PHP still reads that counter.
+    """
+    vm = adr65_vm
+    databases = (_DNSBL_SQLITE, "/var/unbound/pfb_py_resolver.sqlite")
+    domain = h.unique_domain("statsmode")
+    feed = h.write_local_feed(vm, "statsmode.txt", f"{domain}\n")
+
+    def sh(script: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            vm.ssh_argv("/bin/sh"), input=script, capture_output=True, text=True, timeout=90.0, check=False
+        )
+
+    def lock_as_nobody(path: str) -> str:
+        return sh(f"/usr/sbin/chroot -u nobody / /usr/bin/lockf -k -t 0 {path} /usr/bin/true 2>&1; echo rc=$?").stdout
+
+    with h.CaseContext(
+        vm, h.DnsblCase(aliasname="statsmode", feed_url=feed, header="statsmodehdr", mode=h.DnsblMode.VIP)
+    ):
+        assert h.is_vip(h.dns_probe(vm, domain)), f"before: {domain} is not blocked"
+        group = _query_domain(vm, domain)["group"]
+        counted = h.wait_until(lambda: _read_group_counter(vm, group)[0] >= 1, timeout=30.0)
+        assert counted, f"before: no counter for {group!r}: {_read_group_counter(vm, group)}"
+        before, _ = _read_group_counter(vm, group)
+
+        for path in databases:
+            sh(f"chmod 0644 {path} {path}-wal {path}-shm")
+        bounce = sh(
+            'probe() { /usr/sbin/chroot -u nobody / /usr/bin/lockf -k -t 0 "$1" /usr/bin/true 2>&1; echo rc=$?; }\n'
+            "kill -TERM $(cat /var/run/unbound.pid)\n"
+            "for i in $(seq 1 30); do pgrep -x unbound >/dev/null || break; sleep 1; done\n"
+            f"probe {databases[0]}\nprobe {databases[1]}\n"
+            "/usr/local/sbin/unbound -c /var/unbound/unbound.conf\n"
+        )
+        assert bounce.returncode == 0, f"the Unbound restart failed: {bounce.stdout!r} {bounce.stderr!r}"
+        assert bounce.stdout.split() == ["rc=0", "rc=0"], (
+            f"before: nobody could not lock a 0644 file: {bounce.stdout!r}"
+        )
+        h.wait_unbound_ready(vm)
+
+        modes = {
+            name: sh(f"stat -f '%Lp %Su' {name}").stdout.strip()
+            for path in databases
+            for name in (path, f"{path}-wal", f"{path}-shm")
+        }
+        assert modes == dict.fromkeys(modes, "600 unbound"), f"expected 600 unbound for each file, got {modes}"
+        for path in databases:
+            refused = lock_as_nobody(path)
+            assert "Permission denied" in refused and "rc=0" not in refused, f"nobody could lock {path}: {refused!r}"
+
+        assert h.is_vip(h.dns_probe(vm, domain)), f"{domain} is not blocked after the restart"
+        raised = h.wait_until(lambda: _read_group_counter(vm, group)[0] > before, timeout=30.0)
+        assert raised, f"counter of {group!r}: was {before}, now {_read_group_counter(vm, group)}"
