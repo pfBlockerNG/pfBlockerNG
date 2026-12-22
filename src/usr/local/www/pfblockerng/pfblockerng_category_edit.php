@@ -407,8 +407,6 @@ $options_stateremoval		= [	'enabled' => 'Enabled', 'disabled' => 'Disabled' ];
 // Collect all pfSense 'Port' + address-bearing Aliases
 // foreign section: aliases/alias is a pfSense core section, not in registry
 $pfb_ac_lists			= pfb_alias_autocomplete_lists(config_get_path('aliases/alias', []));
-$options_aliasports_in		= $options_aliasports_out	= $pfb_ac_lists['ports'];
-$options_aliasaddr_in		= $options_aliasaddr_out	= $pfb_ac_lists['networks'];
 $ports_list			= implode(',', array_keys($pfb_ac_lists['ports']));
 $networks_list			= implode(',', array_keys($pfb_ac_lists['networks']));
 
@@ -452,8 +450,7 @@ if ($_POST && isset($_POST['save'])) {
 	// sink below TypeErrors on it. Every field is scalar in normal use; no field is exempt.
 	// Runs before the #1723 sanitize prologue below (which itself string-casts every
 	// target field) and before the select-options coercion below (several of the
-	// #1723 target fields -- aliasports_in/out, aliasaddr_in/out, srcint, script_pre/
-	// post -- are ALSO select_options entries, so the sanitize prologue must run
+	// #1723 target fields -- srcint, script_pre/post -- are ALSO select_options entries, so the sanitize prologue must run
 	// before that coercion too, not just before the free-text-specific checks).
 	foreach ($_POST as $pfb_post_key => $pfb_post_value) {
 		if (!is_scalar($pfb_post_value)) {
@@ -538,16 +535,13 @@ if ($_POST && isset($_POST['save'])) {
 		$_POST = array_merge($_POST, $pfb_schedule_result['values']);
 	}
 
-	// Validate Select field options
+	// Validate Select field options. The Advanced alias fields are free text: pfb_adv_alias_field_errors() below refuses a
+	// name that is no usable alias, so none is cleared here.
 	$select_options = array(	'action'		=> 'Disabled',
 					'cron'			=> 'Never',
 					'sort'			=> 'sort',
 					'aliaslog'		=> 'enabled',
 					'stateremoval'		=> 'enabled',
-					'aliasports_in'		=> '',
-					'aliasports_out'	=> '',
-					'aliasaddr_in'		=> '',
-					'aliasaddr_out'		=> '',
 					'autoproto_in'		=> 'any',
 					'autoproto_out'		=> 'any',
 					'agateway_in'		=> 'default',

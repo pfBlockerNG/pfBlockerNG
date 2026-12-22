@@ -430,8 +430,6 @@ $options_aliaslog		= [	'enabled' => 'Enabled', 'disabled' => 'Disabled' ];
 
 // Collect all pfSense 'Port' Aliases (+ address-bearing types for Custom Source/Destination)
 $pfb_ac_lists			= pfb_alias_autocomplete_lists(config_get_path('aliases/alias', []));
-$options_aliasports_in		= $options_aliasports_out	= $pfb_ac_lists['ports'];
-$options_aliasaddr_in		= $options_aliasaddr_out	= $pfb_ac_lists['networks'];
 $ports_list			= implode(',', array_keys($pfb_ac_lists['ports']));
 $networks_list			= implode(',', array_keys($pfb_ac_lists['networks']));
 
@@ -486,10 +484,6 @@ if ($_POST) {
 		// Validate Select field options
 		$select_options = array(	'action'		=> 'Disabled',
 						'aliaslog'		=> 'enabled',
-						'aliasports_in'		=> '',
-						'aliasports_out'	=> '',
-						'aliasaddr_in'		=> '',
-						'aliasaddr_out'		=> '',
 						'autoproto_in'		=> 'any',
 						'autoproto_out'		=> 'any',
 						'agateway_in'		=> 'default',
@@ -528,6 +522,15 @@ if ($_POST) {
 			elseif (!array_key_exists($_POST[$s_option], ${"options_$s_option"})) {
 				$_POST[$s_option] = $s_default;
 			}
+		}
+
+		// The Advanced alias fields are free text: checked below as typed, never cleared.
+		foreach (array('aliasports_in', 'aliasports_out', 'aliasaddr_in', 'aliasaddr_out') as $pfb_text_field) {
+			if (is_array($_POST[$pfb_text_field] ?? '')) {
+				$input_errors[] = gettext('Invalid value submitted for field:') . " {$pfb_text_field}";
+				$_POST[$pfb_text_field] = '';
+			}
+			$_POST[$pfb_text_field] = pfb_sanitize_text((string) ($_POST[$pfb_text_field] ?? ''));
 		}
 
 		// Validate Adv. In/Outbound firewall rules settings (issue #676, sibling of #636).

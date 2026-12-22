@@ -4254,13 +4254,15 @@ function pfb_adv_alias_field_errors(array $post): array
 
 	$errors = [];
 	foreach ($adv_alias_fields as $field => $meta) {
-		if (empty($post[$field])) {
+		$name = $post[$field] ?? '';
+		if ($name === '') {
 			continue;
 		}
 		// A crafted request can submit the field as an array (aliasaddr_in[]=...);
 		// pfb_alias_type() is string-typed, so a non-string would TypeError. Treat
 		// it as non-existent — same verdict the untyped resolver reached.
-		$alias_type = is_string($post[$field]) ? (pfb_alias_type($post[$field]) ?? '') : '';
+		// So is a pfB_ alias: the fields do not take one, and the autocomplete never offers it.
+		$alias_type = is_string($name) && !str_starts_with($name, PFB_MANAGED_FILTER_PFX) ? (pfb_alias_type($name) ?? '') : '';
 		if ($alias_type === '') {
 			$errors[] = "Settings: Advanced {$meta['dir']}bound Alias error - Must use an existing Alias";
 		} elseif (!pfb_alias_field_type_ok($field, $alias_type)) {
