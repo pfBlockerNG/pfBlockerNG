@@ -233,8 +233,12 @@ func (d *doqStreams) end() {
 	}
 }
 
-// stop ends the idle limit with the connection.
+// stop ends the idle limit with the connection. The extra count keeps a stream that ends later from starting it again,
+// which would hold the dead connection in memory for a whole limit.
 func (d *doqStreams) stop() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.open++
 	d.idle.Stop()
 }
 
