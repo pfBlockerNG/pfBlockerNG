@@ -477,7 +477,7 @@ def test_pf_and_the_simulator_agree_on_udp_and_icmp(box: Box, client_vm: SmokeVM
         send = f"dig -b '{src}#{sport}' -p {dport} +tries=1 +time=1 smoke5138.test '@{dst}'"
     else:
         icmp, dport = (8 if family == "ipv4" else 128), 0
-        packet = _packet(box.lan, src, 0, dst, 0, 1 if family == "ipv4" else 58) | {"ICMP": {"Type": icmp, "Code": 0}}
+        packet = _packet(box.lan, src, 0, dst, 0, 1 if family == "ipv4" else 58) | {"ICMPType": icmp}
         send = f"ping -n -c 1 -W 1 -e {sport} -I {src} {dst}"
     result = _simulate(box.vm, packet)
     print(json.dumps(result, indent=1), flush=True)
