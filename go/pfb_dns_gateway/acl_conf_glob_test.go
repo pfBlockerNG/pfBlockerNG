@@ -534,3 +534,44 @@ func TestACLGlobWildcardInASearchOnlyParentFailsTheLoad(t *testing.T) {
 		t.Errorf("the unlistable wildcard should keep the last good rules once, got %d; log:\n%s", got, log.joined())
 	}
 }
+
+// A `..` after a wildcard that matches a symlink goes where the kernel takes it: above the directory the link names.
+func TestACLGlobDotDotAfterAMatchedSymlinkIsResolvedByTheKernel(t *testing.T) {
+	dir := confTree(t, map[string]string{
+		"unbound.conf":  "include: {dir}/lin*/../rows.conf\n",
+		"rows.conf":     "access-control: 10.1.2.3/32 refuse\n",
+		"far/rows.conf": "access-control: 10.1.2.3/32 deny\n",
+		"far/sub/.keep": "",
+	})
+	if err := os.Symlink(filepath.Join(dir, "far", "sub"), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	checkLookup(t, NewACL(filepath.Join(dir, "unbound.conf"), t.Logf), "10.1.2.3", ACLDrop)
+}
+
+// A named file in a directory that may be listed but not searched cannot be looked up: the load fails, and the last
+// good rules stay, rather than the include reading as empty.
+func TestACLGlobNameThatCannotBeLookedUpKeepsTheLastGoodRules(t *testing.T) {
+	if os.Getuid() == 0 {
+		if os.Getenv("PFB_ACL_MODE_USER") == "" {
+			runAsModeUser(t, "TestACLGlobNameThatCannotBeLookedUpKeepsTheLastGoodRules")
+			return
+		}
+		becomeModeUser(t)
+	}
+	a, dir, log := newACLTree(t, map[string]string{
+		"unbound.conf":    "include: {dir}/acl.*/deny.conf\n",
+		"acl.d/deny.conf": "access-control: 10.1.2.3/32 deny\n",
+	})
+	checkLookup(t, a, "10.1.2.3", ACLDrop)
+	aclDir := filepath.Join(dir, "acl.d")
+	t.Cleanup(func() { _ = os.Chmod(aclDir, 0o755) })
+	if err := os.Chmod(aclDir, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	settle(a)
+	checkLookup(t, a, "10.1.2.3", ACLDrop)
+	if got := strings.Count(log.joined(), "keeping the last good rules"); got != 1 {
+		t.Errorf("want the failed lookup logged once, got %d; log:\n%s", got, log.joined())
+	}
+}
