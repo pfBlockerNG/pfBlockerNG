@@ -50,8 +50,11 @@ func (e Env) Holds(set string, a netip.Addr, in string) fwsim.Holding {
 		default:
 			return fwsim.Holding{Why: r.Why}
 		}
-	case set == "urpf-failed": // no next hop of the route back to the source leaves by the interface the packet came in on
+	case set == "urpf-failed": // no next hop of the route back to the source is of the interface the packet came in on
 		if slices.Contains(e.Groups["enc"], in) { // pf_routable skips the check on IPsec's interfaces
+			return fwsim.Holding{Is: fwsim.No}
+		}
+		if own := e.ifaceOf(a); own == in && own != "" { // its route leaves by lo0, and pf compares the interface that has the address
 			return fwsim.Holding{Is: fwsim.No}
 		}
 		failed := fwsim.Holding{Is: fwsim.Yes}
@@ -126,14 +129,20 @@ func (e Env) dynamic(parts []string, a netip.Addr) fwsim.Holding {
 	return fwsim.Holding{Is: fwsim.No}
 }
 
+// ifaceOf is the interface that has the address, "" for an address that is not the firewall's.
+func (e Env) ifaceOf(a netip.Addr) string {
+	for _, n := range slices.Sorted(maps.Keys(e.Addrs)) {
+		if slices.ContainsFunc(e.Addrs[n], func(x netip.Prefix) bool { return x.Addr() == a }) {
+			return n
+		}
+	}
+	return ""
+}
+
 // Route is to the firewall for one of its addresses, else the routing table's.
 func (e Env) Route(p fwsim.Packet) []fwsim.Route {
-	for _, n := range slices.Sorted(maps.Keys(e.Addrs)) {
-		for _, x := range e.Addrs[n] {
-			if x.Addr() == p.Dst.Addr {
-				return []fwsim.Route{{ID: "local", Kind: fwsim.RouteLocal, Out: n}}
-			}
-		}
+	if n := e.ifaceOf(p.Dst.Addr); n != "" {
+		return []fwsim.Route{{ID: "local", Kind: fwsim.RouteLocal, Out: n}}
 	}
 	in := func(n netip.Prefix, a netip.Addr) bool { return !n.IsValid() || n.Contains(a) }
 	var maybe, bypassed bool      // a partial policy that takes it, or leaves it alone, may hold it

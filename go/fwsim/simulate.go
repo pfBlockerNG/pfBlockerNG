@@ -285,7 +285,7 @@ func (r *run) routing() (done bool) {
 		s.Rule = s.Routes[0].ID
 	}
 	r.route = s.Routes[0]
-	if !noRoute(s.Routes) && slices.ContainsFunc(s.Routes, func(g Route) bool { return !sameWay(g, r.route) }) {
+	if slices.ContainsFunc(s.Routes, func(g Route) bool { return !sameWay(g, r.route) }) {
 		s.Why = WhyOneOf
 		return r.step(s)
 	}
@@ -303,7 +303,9 @@ func (r *run) routing() (done bool) {
 }
 
 // sameWay is whether nothing after the routing depends on which of the two routes the platform picks.
-func sameWay(a, b Route) bool { return a.Kind == b.Kind && a.Out == b.Out && a.Source == b.Source }
+func sameWay(a, b Route) bool {
+	return a.Kind == b.Kind && (a.Kind == RouteNone || a.Out == b.Out && a.Source == b.Source)
+}
 
 func noRoute(routes []Route) bool {
 	return !slices.ContainsFunc(routes, func(g Route) bool { return g.Kind != RouteNone })
