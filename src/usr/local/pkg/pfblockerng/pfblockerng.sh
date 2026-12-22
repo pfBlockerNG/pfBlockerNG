@@ -2506,8 +2506,9 @@ processxlsx() {
 				{
 					cut = length($0) >= 4096
 					glue = glued
-					sub(/&#(9|10|13|32|x(9|[aAdD]|20))$/, "")
-					glued = (after || /&#?[A-Za-z0-9]*$/) ? "?" : ""
+					sub(/&#(0*(9|10|13|32)|[xX]0*(9|[aAdD]|20))$/, "")
+					open = /&#?[A-Za-z0-9]*$/ || (open && after && /^#?[A-Za-z0-9]*$/)
+					glued = open ? "?" : ""
 				}
 				after { sub(/^[^\/?&#-]*/, "") }
 				cut { n = split($0, part, /[\/?&#-]/); $0 = substr($0, 1, length($0) - length(part[n])) }
