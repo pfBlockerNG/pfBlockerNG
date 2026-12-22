@@ -5642,31 +5642,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	}
 
 
-	// Query NAT Rules for previous IPv4 pfBlockerNG aliasnames which are not in the new '_v4' suffix format
-	$pfb_found	= FALSE;
+	// The steps below read and write config.xml: take in what was saved during this pass first.
 	config_read_file(FALSE, TRUE);
-
-	foreach (config_get_path('nat/rule', []) as $key => $ex_nat) {
-		foreach (array('source', 'destination') as $rtype) {
-			if (isset($ex_nat[$rtype]['address']) && str_starts_with($ex_nat[$rtype]['address'], 'pfB_')) {
-				$pfb_suffix = substr($ex_nat[$rtype]['address'], -3);
-
-				if ($pfb_suffix == '_v6') {
-					continue;
-				}
-
-				// Add '_v4' suffix if missing
-				elseif ($pfb_suffix != '_v4') {
-					config_set_path("nat/rule/{$key}/{$rtype}/address", "{$ex_nat[$rtype]['address']}_v4");
-					$pfb_found = TRUE;
-				}
-			}
-		}
-	}
-
-	if ($pfb_found) {
-		write_config("pfBlockerNG: update NAT rule(s) aliasnames to include '_v4' suffix");
-	}
 
 	// Before the reload (pfSense HA sync) and the XMLRPC sync below can see this pass's own writes.
 	if ($pfb_sync_absorb) {

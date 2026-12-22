@@ -16,8 +16,7 @@ use PHPUnit\Framework\TestCase;
  *   - '_v4' already suffixed — no double-suffix.
  *   - '_v6' guard — fixes issue #360: without this guard a rule referencing
  *     'pfB_Bogons_v6' on an inet-family rule would be rewritten to the
- *     nonexistent 'pfB_Bogons_v6_v4', breaking the pf filter reload. The NAT
- *     upgrade path already carried this guard; the filter-rule paths did not.
+ *     nonexistent 'pfB_Bogons_v6_v4', breaking the pf filter reload.
  *
  * Branch coverage: every exit path of the predicate has its own assertion.
  * The '_v6'+inet→FALSE case is paired with a bare-pfB_+inet→TRUE case in the
