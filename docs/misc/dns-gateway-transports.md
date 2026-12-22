@@ -216,10 +216,11 @@ Unbound would answer it over TCP.
 
 One client address has at most 4 Unbound TCP connections open at once, over all its connections and transports. A
 further large answer waits, first come first served, for one of them to end. A query that has no answer after two query
-timeouts (10 s), its wait included, is SERVFAIL, as when Unbound does not answer. Known limits: the share is per
-address, so three addresses that each keep 4 slow large names in flight can still fill the 10 slots of a one-thread
-Unbound; and a TCP or DoT client that closes looks like one that only stopped sending (below), so its waiting queries
-keep their place in line until they are answered or their time is up.
+timeouts (10 s), its wait included, is SERVFAIL, as when Unbound does not answer. One that gets its place during the
+second of them has only what is left of it. Known limits: the share is per address, so three addresses that each keep 4
+slow large names in flight can still fill the 10 slots of a one-thread Unbound; and a TCP or DoT client that closes
+looks like one that only stopped sending (below), so its waiting queries keep their place in line until they are
+answered or their time is up.
 
 A client that closes its sending side between two frames (a FIN, or a TLS close_notify) is still owed every answer: the
 queries it sent are decided and answered, then the connection is closed. A read that hits the idle timeout does the same:

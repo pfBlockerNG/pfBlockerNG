@@ -69,19 +69,24 @@ func TestALargeAnswerWithoutAPlaceWithinTheTimeoutIsNoReply(t *testing.T) {
 	}
 }
 
-// A large answer that gets its place late still has the whole timeout to arrive in: the decider waits for two timeouts,
-// one for UDP and one for TCP, and UDP took next to nothing.
-func TestALargeAnswerThatWaitedForItsPlaceStillHasItsWholeTimeout(t *testing.T) {
-	const timeout = 2 * time.Second
-	f := newFakeUpstream(t, answering(func(q seenQuery) [][]byte {
+// slowOverTCP truncates every answer over UDP and takes d for each over TCP.
+func slowOverTCP(d time.Duration) upstreamOption {
+	return answering(func(q seenQuery) [][]byte {
 		reply := echoWithQR(q)[0]
 		if !q.tcp {
 			reply[2] |= 0x02
 			return [][]byte{reply}
 		}
-		time.Sleep(timeout / 2) // a name Unbound is slow to answer
+		time.Sleep(d)
 		return [][]byte{append(reply, "full-answer"...)}
-	}))
+	})
+}
+
+// answerAfterWaiting is the reply to a large answer that waits for its place for that long, from an Unbound that takes
+// answer over TCP.
+func answerAfterWaiting(t *testing.T, timeout, wait, answer time.Duration) (reply []byte, conns int) {
+	t.Helper()
+	f := newFakeUpstream(t, slowOverTCP(answer))
 	u := newUpstream(f.addr, timeout)
 	src, dst := ap("203.0.113.5:40000"), ap("198.51.100.1:53")
 	release := holdShare(t, &u.tcpShares, src.Addr())
@@ -89,9 +94,30 @@ func TestALargeAnswerThatWaitedForItsPlaceStillHasItsWholeTimeout(t *testing.T) 
 		return u.exchangeUDPThenTCP(context.Background(), src, dst, buildQuery(t, 1, "slow.example.", true))
 	})
 	eventually(t, "the large answer to wait for a place", waitsForAPlace)
-	time.Sleep(timeout * 3 / 4) // the address's other answers take this long
+	time.Sleep(wait) // the address's other answers take this long
 	release[0]()
-	if got := exchange(t, waiting); !bytes.HasSuffix(got, []byte("full-answer")) {
+	reply = exchange(t, waiting)
+	conns, _ = f.counts()
+	return reply, conns
+}
+
+// A large answer that gets its place late still has a whole timeout to arrive in, as long as that ends within the two the
+// decider waits for: one for UDP, which took next to nothing, and one for TCP.
+func TestALargeAnswerThatWaitedForItsPlaceStillHasItsWholeTimeout(t *testing.T) {
+	const timeout = 2 * time.Second
+	if got, _ := answerAfterWaiting(t, timeout, timeout*3/4, timeout/2); !bytes.HasSuffix(got, []byte("full-answer")) {
 		t.Fatalf("got %x, want the whole answer", got)
+	}
+}
+
+// After two timeouts the decider has given up, so a query ends then also when it got its place only during the second.
+func TestALargeAnswerEndsAfterTwoTimeoutsHoweverLateItGotItsPlace(t *testing.T) {
+	const timeout = 2 * time.Second
+	got, conns := answerAfterWaiting(t, timeout, timeout*3/2, timeout*3/4)
+	if got != nil {
+		t.Fatalf("got %x more than two timeouts after the query, want no reply", got)
+	}
+	if conns != 1 {
+		t.Fatalf("%d upstream TCP connections, want 1: the query got a place and asked", conns)
 	}
 }
