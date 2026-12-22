@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `a18e615e6`  pkg: make the package removal idempotent  (#5382) — reviewed `71a3f7b77` only; Codex and Leveret triaged
 - `3afca7341`  pfB-DNS: close a DoQ connection with no stream open for 30 s  (#5354) — reviewed `1db7d61e5` only, then two quota notices; Codex and Leveret triaged
 - `9aaf1901f`  core: SaveSettings takes no expectedRevision and reads its backend first  (#5415) — not requested (owner); Codex and Leveret triaged
 - `8af09264d`  core: wake the IP unlock worker before it can read a new Set  (#5388) — not requested (owner); Codex and Leveret triaged
