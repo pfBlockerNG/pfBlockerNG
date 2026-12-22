@@ -100,6 +100,28 @@ final class FilterRuleAliasNameTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'the configuration is not written');
 	}
 
+	/** @return array<string, array{list<string>, string}> the configured pfB aliases, the name the rule has afterwards */
+	public static function aliasNamesProvider(): array
+	{
+		return [
+			'only the alias it names'      => [['pfB_DNSBL_VIPs'], 'pfB_DNSBL_VIPs'],
+			'both aliases'                 => [['pfB_DNSBL_VIPs', 'pfB_DNSBL_VIPs_v4'], 'pfB_DNSBL_VIPs'],
+			'only the one with the suffix' => [['pfB_DNSBL_VIPs_v4'], 'pfB_DNSBL_VIPs_v4'],
+		];
+	}
+
+	/** @param list<string> $aliases */
+	#[DataProvider('aliasNamesProvider')]
+	public function testARuleIsUpdatedOnlyWhenItsOwnAliasIsGone(array $aliases, string $name): void
+	{
+		$none = array_fill_keys(['permit_inbound', 'permit_outbound', 'deny_inbound', 'deny_outbound', 'match_inbound', 'match_outbound', 'dnsbl_float'], [])
+			+ ['inbound_floating' => '', 'outbound_floating' => ''];
+
+		$built = pfb_build_autorule_list([self::userRule('destination', 'pfB_DNSBL_VIPs')], $none, 'order_0', PfbToggle::Off, ['wan'], ['lan'], $aliases);
+
+		$this->assertSame([self::userRule('destination', $name)], $built);
+	}
+
 	public function testARuleStaysWhenThePassRemovesTheAliasWithTheSuffix(): void
 	{
 		$this->updatePass(TRUE, self::group('Watch', 'Alias_Deny'));
