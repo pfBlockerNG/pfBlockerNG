@@ -177,6 +177,22 @@ final class AliasUserRuleApplyTest extends TestCase
 		$this->assertSame(0, $this->updatePass(TRUE, $group), 'a filled file needs no reload; log: ' . $this->log());
 	}
 
+	public function testAnAliasFileThatStaysEmptyNeedsNoReload(): void
+	{
+		file_put_contents("{$this->dir}/deny/Feed_v4.txt", "198.51.100.9\n");
+		$group = ['row' => [['format' => 'auto', 'state' => 'Hold', 'url' => "{$this->dir}/feed-source.txt", 'header' => 'Feed']]]
+			+ self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $group);
+		$file = "{$this->dir}/aliastables/" . self::ALIAS . '.txt';
+		$this->assertTrue(file_put_contents($file, '') === 0, 'before: the alias file is empty');
+		$this->assertTrue(unlink("{$this->dir}/deny/Feed_v4.txt"), 'given: a member file is missing, so the alias is kept as it is');
+
+		$this->assertSame(0, $this->updatePass(TRUE, $group), 'a file that stays empty needs no reload; log: ' . $this->log());
+		$this->assertSame(0, (int) filesize($file), 'given: the file is still empty');
+		$this->assertSame([self::ALIAS], self::aliases(), 'given: the alias stays registered');
+		$this->assertSame(0, $this->updatePass(TRUE, $group), 'nor on the next pass; log: ' . $this->log());
+	}
+
 	public function testAPassThatRewritesAFileThatHeldAddressesNeedsNoReload(): void
 	{
 		$group = self::group('Watch', 'Alias_Deny');
