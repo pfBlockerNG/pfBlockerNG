@@ -2,6 +2,7 @@ package dns
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/netip"
@@ -12,8 +13,8 @@ import (
 	"github.com/quic-go/quic-go"
 )
 
-// dialDoQPinging connects with a keepalive far shorter than the gateway's idle limit: the client sends a packet,
-// a PING when it has nothing else, every few milliseconds, which resets QUIC's idle timer on both ends.
+// dialDoQPinging connects with a keepalive far shorter than the gateway's idle limit: a client with nothing else to send
+// sends PINGs, which reset QUIC's idle timer on both ends.
 func dialDoQPinging(t *testing.T, addr netip.AddrPort, m tlsMaterial) *doqClient {
 	t.Helper()
 	conn, err := tryDialDoQWith(t, addr, doqConfig(m), clientAllowed,
@@ -24,12 +25,18 @@ func dialDoQPinging(t *testing.T, addr netip.AddrPort, m tlsMaterial) *doqClient
 	return &doqClient{t: t, conn: conn}
 }
 
-// requireClosedWithin fails unless the connection is closed within limit; it returns when it was.
+// requireClosedWithin fails unless the gateway closes the connection with DOQ_NO_ERROR within limit; it returns when it
+// did.
 func requireClosedWithin(t *testing.T, c *doqClient, limit time.Duration, what string) time.Time {
 	t.Helper()
 	select {
 	case <-c.conn.Context().Done():
-		return time.Now()
+		closed := time.Now()
+		var app *quic.ApplicationError
+		if err := context.Cause(c.conn.Context()); !errors.As(err, &app) || !app.Remote || app.ErrorCode != doqNoError {
+			t.Fatalf("%s: the DoQ connection ended with %v, want the gateway's DOQ_NO_ERROR", what, err)
+		}
+		return closed
 	case <-time.After(limit):
 		t.Fatalf("%s: the DoQ connection is still open after %s", what, limit)
 		return time.Time{}
@@ -42,9 +49,7 @@ func requireClosedWithin(t *testing.T, c *doqClient, limit time.Duration, what s
 // waits below, so a gateway that leaves the connection to it fails here.
 func TestADoQConnectionThatOpensNoStreamIsClosedAfterTheIdleLimitWhateverItSends(t *testing.T) {
 	const idle = 400 * time.Millisecond
-	r := newRig(t, rigConfig{acl: aclMixed, tcpIdle: idle})
-	m := newTLSMaterial(t)
-	addr := r.serveDoQ(m)
+	r, m, addr := newDoQRig(t, rigConfig{tcpIdle: idle})
 	r.autoAnswer(echoAnswer)
 
 	t.Run("never asks anything", func(t *testing.T) {
@@ -70,18 +75,18 @@ func TestADoQConnectionThatOpensNoStreamIsClosedAfterTheIdleLimitWhateverItSends
 
 // A query still being answered when the idle limit passes is answered, and the limit then starts again from that
 // answer: a close soon after it would discard the reply while it may still be unsent, as quic-go's CloseWithError
-// drops unsent stream data. The answer is released at 3.75 limits, off any multiple of the limit, so a gateway that
-// counts from when the stream started, or from its last accept deadline, closes a quarter of a limit after the reply.
+// drops unsent stream data. The answer is released off any multiple of the limit, so a gateway that keeps counting in
+// limits from an earlier point closes well before a whole limit after the reply.
 // A quick query answered meanwhile ends its own stream while the slow one is still open, which must not start the limit.
 func TestADoQQueryStillBeingAnsweredWhenTheIdleLimitPassesIsAnswered(t *testing.T) {
 	const idle = 300 * time.Millisecond
-	r := newRig(t, rigConfig{acl: aclMixed, tcpIdle: idle})
-	m := newTLSMaterial(t)
-	addr := r.serveDoQ(m)
-	release := make(chan struct{})
+	r, m, addr := newDoQRig(t, rigConfig{tcpIdle: idle})
+	held := make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release) // a failure before the release below must not leave the answer held
 	r.autoAnswer(func(q decidedQuery) []byte {
 		if bytes.Contains(q.wire, []byte("slow")) {
-			<-release
+			<-held
 		}
 		return echoAnswer(q)
 	})
@@ -92,7 +97,7 @@ func TestADoQQueryStillBeingAnsweredWhenTheIdleLimitPassesIsAnswered(t *testing.
 	_ = r.nextQuery()
 	c.query(doqQuery(t, "quick.example."))
 	time.Sleep(15 * idle / 4)
-	close(release)
+	release()
 	data, err := readDoQ(t, s)
 	answered := time.Now()
 	if !errors.Is(err, io.EOF) {
