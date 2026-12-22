@@ -2846,6 +2846,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 												continue;
 											}
 
+											// Row before the end-of-line comment cut. A ' #' inside a column is kept.
+											$csv_row = $line;
+
 											// Remove any 'End of line' comments (Some contains commas)
 											if (strpos($line, ' #') !== FALSE) {
 												$line = strstr($line, ' #', TRUE);
@@ -2857,11 +2860,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 											// Convert CSV line into array
 											if ($csv_parser) {
-												$csvline = str_getcsv($line, ',', '"', '"');
+												$csvline = pfb_dnsbl_csv_columns($csv_row, $csv_type);
 											}
 											elseif (!$run_once) {
-												if (substr_count($line, ',') >= 2) {
-													$csvline = str_getcsv($line, ',', '"', '"');
+												$csvline = pfb_dnsbl_csv_columns($csv_row, $csv_type);
+												// Two commas, or a Bambenek row whose comment held the extra commas.
+												if (substr_count($line, ',') >= 2 || pfb_dnsbl_csv_is_bambenek($csvline)) {
 													$csv_parser = TRUE;
 												}
 												$run_once = TRUE;

@@ -16863,6 +16863,26 @@ function pfb_dnsbl_collect_feed_ip(string $guard_value, string $candidate_value,
 }
 
 
+// A Bambenek row: four columns, a bare host first and a Bambenek URL last.
+function pfb_dnsbl_csv_is_bambenek(array $csvline): bool {
+	return count($csvline) == 4
+		&& preg_match('~^(?:https?://)?[^/?#:\s]+$~iD', $csvline[0]) === 1
+		&& preg_match('~^(?:https?://)?osint\.bambenekconsulting\.com(?::[0-9]+)?(?:[/?#]|$)~iD', $csvline[3]) === 1;
+}
+
+
+// The columns of a CSV row whose trailing comment is not cut yet. A row with the format's column count (four for
+// a Bambenek row, which has no type) keeps every column, each cut at its own ' #'; any other row is cut at its
+// first ' #' before it is split, so a comment may hold commas.
+function pfb_dnsbl_csv_columns(string $row, string $csv_type): array {
+	$columns = str_getcsv($row, ',', '"', '"');
+	if (count($columns) !== ['pt' => 8, 'h3x' => 8, 'otx' => 3, 'pon' => 9, 'et' => 3, '' => 4][$csv_type]) {
+		$columns = str_getcsv(explode(' #', $row, 2)[0], ',', '"', '"');
+	}
+	return array_map(static fn(?string $column): string => explode(' #', (string) $column, 2)[0], $columns);
+}
+
+
 // issue #1118: the 6-type upstream-CSV classify/extract switch, pulled pure out of
 // the download/parse loop's `if ($csv_parser) { ... }` block (mirrors
 // pfb_dnsbl_extract_host()'s sentinel-action pattern). $csv_parser=FALSE is a pure
@@ -16949,10 +16969,8 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 			// lines that reach this sniff are only 3 columns). The feed has no header: each row is
 			// recognised on its own and leaves csv_type empty, so one stray row cannot switch the
 			// format for the rest of the feed; the CSV mode stays on, so in a Bambenek feed a stray row
-			// (two columns, or a description cut at ' #') costs only itself, and in a plain feed the
-			// rows after a stray one are read as plain rows.
-			elseif ($csv_count == 4 && preg_match('~^(?:https?://)?[^/?#:\s]+$~iD', $csvline[0]) === 1
-					&& preg_match('~^(?:https?://)?osint\.bambenekconsulting\.com(?::[0-9]+)?(?:[/?#]|$)~iD', $csvline[3]) === 1) {
+			// (two columns) costs only itself, and in a plain feed the rows after a stray one are read as plain rows.
+			elseif (pfb_dnsbl_csv_is_bambenek($csvline)) {
 				$line = $csvline[0];
 				return $result('use');
 			}
