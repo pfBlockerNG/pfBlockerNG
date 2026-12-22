@@ -53,11 +53,18 @@ Describe 'processet() for a feed that does not own the shared ET files (issue #5
 		The status should be success
 		The output should be present
 		The contents of file "${etdir}/ET_Cnc.txt" should equal '192.0.2.1'
+		The contents of file "${pfbmatchgen}pfB_Match_ET_v4.txt" should equal '192.0.2.3'
 	End
 
 	It 'reads the scope from the argument after the categories'
 		scope_of() { eval "$(grep '^	etscope=' "${PFB_PKGDIR}/pfblockerng.sh")"; echo "${etscope}"; }
 		When call scope_of et Partner_v4 x x x x x ET_Cnc ET_Spam feed
 		The output should equal 'feed'
+	End
+
+	It 'takes the shared files when that argument is left out'
+		scope_of() { eval "$(grep '^	etscope=' "${PFB_PKGDIR}/pfblockerng.sh")"; echo "${etscope}"; }
+		When call scope_of et Partner_v4 x x x x x ET_Cnc ET_Spam
+		The output should equal 'shared'
 	End
 End

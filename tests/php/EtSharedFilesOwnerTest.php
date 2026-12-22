@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -86,6 +87,8 @@ final class EtSharedFilesOwnerTest extends TestCase
 			'part of a name' => ['On', ['Deny_Both' => $two]],
 			'a disabled feed' => ['ET', ['Deny_Both' => [...$two, self::row('ET', self::ET, 'Disabled')]]],
 			'a feed of a disabled group' => ['ET', ['Deny_Both' => $two, 'Disabled' => [self::row('ET')]]],
+			'no name set, and a feed without one' => ['', ['Deny_Both' => [...$two, self::row('')]]],
+			'a feed of a group the update skips' => ['ET', ['Deny_Both' => $two, 'Deny_Inbound' => [self::row('None', '', 'Disabled'), self::row('ET')]]],
 			'a feed that is no ET list' => ['ET', ['Deny_Both' => [...$two, self::row('ET', 'https://example.com/list.txt')]]],
 		];
 	}
@@ -100,6 +103,25 @@ final class EtSharedFilesOwnerTest extends TestCase
 
 		$this->assertSame(1, substr_count($this->logged(), 'One_v4, Two_v4'), 'one line that names both: ' . $this->logged());
 		$this->assertStringNotContainsString('ET_v4', $this->logged());
+	}
+
+	public function testTheLogNamesFeedsOfBothFamiliesAndTheNameThatFitsNone(): void
+	{
+		$this->configure('ET_v4', ['Deny_Both' => [self::row('ET')]], ['Deny_Both' => [self::row('ET')]]);
+
+		$this->assertSame('shared', pfb_et_scope('ET_v4'));
+		$this->assertSame('shared', pfb_et_scope('ET_v6'));
+		$this->assertStringContainsString('[ ET_v4, ET_v6 ]', $this->logged());
+		$this->assertStringContainsString('No enabled IPv4 ET feed is named [ ET_v4 ]', $this->logged());
+	}
+
+	#[TestWith(['Flex'])]
+	#[TestWith(['Hold'])]
+	public function testAnOwnerIsAnyFeedThatIsNotDisabled(string $state): void
+	{
+		$this->configure('ET', ['Deny_Both' => [self::row('ET', self::ET, $state), self::row('Partner')]]);
+
+		$this->assertSame('feed', pfb_et_scope('Partner_v4'));
 	}
 
 	public function testOneFeedWithoutAnOwnerIsNotWorthALine(): void
