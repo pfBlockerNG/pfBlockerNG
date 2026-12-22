@@ -939,7 +939,7 @@ if (!function_exists('interface_has_gatewayv6')) {
 
 if (!function_exists('get_staticroutes')) {
 	// pfSense util.inc: the static routes of config.xml (staticroutes/route) that are subnets, without the
-	// disabled ones when $returnenabledroutesonly. A route to an alias of aliases/alias gives one route per network in it.
+	// disabled ones when $returnenabledroutesonly. A route to an alias of aliases/alias gives one route per network and host in it.
 	function get_staticroutes($returnsubnetsonly = false, $returnhostnames = false, $returnenabledroutesonly = false) {
 		$routes = [];
 		foreach (config_get_path('staticroutes/route', []) as $route) {
@@ -948,6 +948,11 @@ if (!function_exists('get_staticroutes')) {
 			}
 			$network = $route['network'] ?? '';
 			$members = array_column(config_get_path('aliases/alias', []), 'address', 'name')[$network] ?? $network;
+			$members = preg_replace_callback('/\S+/', static fn (array $m): string => match (is_ipaddr($m[0])) {
+				4 => "{$m[0]}/32",
+				6 => "{$m[0]}/128",
+				default => $m[0],
+			}, $members);
 			foreach (array_filter(explode(' ', $members), 'is_subnet') as $member) {
 				$routes[] = ['network' => $member] + $route;
 			}

@@ -61,7 +61,7 @@ final class FeedHostLocalNetworkTest extends TestCase
 				['network' => 'LabNets', 'gateway' => 'LAN_GW'],
 			]],
 			'aliases' => ['alias' => [
-				['name' => 'LabNets', 'type' => 'network', 'address' => '198.51.110.0/24 198.51.111.0/24'],
+				['name' => 'LabNets', 'type' => 'network', 'address' => '198.51.110.0/24 198.51.111.0/24 198.51.114.7'],
 			]],
 			'virtualip' => ['vip' => [
 				['mode' => 'ipalias', 'interface' => 'lan', 'uniqid' => 'a1', 'subnet' => '198.51.106.1', 'subnet_bits' => '28'],
@@ -186,6 +186,8 @@ final class FeedHostLocalNetworkTest extends TestCase
 			'static route of /32 v6' => ['2a02:100::1', null, '', false, ''],
 			'static route of /15 v6' => ['2c01::1', null, '', true, '2c01::1'],
 			'static route to an alias, its second network' => ['198.51.111.9', null, '', false, ''],
+			'static route to an alias, a host in it' => ['198.51.114.7', null, '', false, ''],
+			'address beside the host of that alias' => ['198.51.114.8', null, '', true, '198.51.114.8'],
 			'static route wider than /8' => ['11.5.5.5', null, '', true, '11.5.5.5'],
 			'static route wider than /16' => ['2000:db8::1', null, '', true, '2000:db8::1'],
 			'exception IP v4' => ['198.51.100.40', null, '198.51.100.40', true, '198.51.100.40'],
