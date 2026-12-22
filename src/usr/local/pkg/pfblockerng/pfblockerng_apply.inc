@@ -409,6 +409,33 @@ function pfb_ipv6_loads_unsuppressed(string $entry): bool {
 }
 
 /**
+ * The host of a URL authority ('user@host:port') and what it says as an IPv4 address: NULL for any other host, else
+ * array('ip' => address), with NULL for a numeric host that is no address.
+ *
+ * @return array{0:string,1:array{ip:?string}|null}
+ */
+function pfb_ip_url_host(string $authority): array {
+	$at	= strrpos($authority, '@');
+	$host	= preg_replace('/:[0-9]*$/', '', $at === FALSE ? $authority : substr($authority, $at + 1));
+	if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
+		$mapped = pfb_ipv4_from_mapped(substr($host, 1, -1));
+		return [$host, $mapped === NULL ? NULL : ['ip' => $mapped]];
+	}
+	// Never split a host of very many labels; leading zeros make a number longer than a DNS name (253), not more labels.
+	if (str_contains($host, '-') || (strlen($host) > 253 && substr_count($host, '.') > 4)) {
+		return [$host, NULL];
+	}
+	$numeric = pfb_ipv4_numeric_host($host);
+	// WHATWG: U+0000 is a forbidden host code point, so a NUL in the authority of an otherwise
+	// numeric host makes the URL invalid: a detailed failure, like any invalid numeric host.
+	if ($numeric === NULL && str_contains($host, "\0") &&
+	    pfb_ipv4_numeric_host(str_replace("\0", '', $host)) !== NULL) {
+		$numeric = ['ip' => NULL];
+	}
+	return [$host, $numeric];
+}
+
+/**
  * Parse one generic IP-feed line without touching run state or emitting output.
  * @param array{vtype:string,pftype:string,custom:bool,resolved?:bool,cidr_floor_v4:int|string,cidr_floor_v6:int|string,suppression:PfbToggle|string,range:string,ipv4:string,ipv6:string} $config
  * @return array{entries:list<string>,line:string,suppressed:bool,parse_fail_delta:int,detailed_parse_fail:bool,messages:list<string>}
@@ -486,15 +513,12 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			// ponytail: a URL mid-line (regex/HTML feeds) is not decoded.
 			$pfb_rest	= substr($pfb_whole, strlen($pfb_scheme[0]));
 			$pfb_authority	= substr($pfb_rest, 0, strcspn($pfb_rest, "/\\?# \t\n\r\v\f"));
-			$pfb_at		= strrpos($pfb_authority, '@');
-			$pfb_host	= preg_replace('/:[0-9]*$/', '', $pfb_at === FALSE ? $pfb_authority : substr($pfb_authority, $pfb_at + 1));
-			// A host longer than a DNS name (253) is no address; skip the label split.
-			$pfb_numeric	= strlen($pfb_host) <= 253 && !str_contains($pfb_host, '-') ? pfb_ipv4_numeric_host($pfb_host) : NULL;
-			// WHATWG: U+0000 is a forbidden host code point, so a NUL in the authority of an otherwise
-			// numeric host makes the URL invalid: a detailed failure, like any invalid numeric host.
-			if ($pfb_numeric === NULL && str_contains($pfb_host, "\0") && !str_contains($pfb_host, "-") &&
-			    pfb_ipv4_numeric_host(str_replace("\0", '', $pfb_host)) !== NULL) {
-				$pfb_numeric = array('ip' => NULL);
+			[$pfb_host, $pfb_numeric] = pfb_ip_url_host($pfb_authority);
+			// A column separator ends the URL as well, unless the whole text reads as an address: a user name may hold one.
+			$pfb_column	= strcspn($pfb_authority, ",;|\"'<>");
+			if (($pfb_numeric['ip'] ?? NULL) === NULL && $pfb_column < strlen($pfb_authority)) {
+				$pfb_authority = substr($pfb_authority, 0, $pfb_column);
+				[$pfb_host, $pfb_numeric] = pfb_ip_url_host($pfb_authority);
 			}
 			if ($pfb_numeric !== NULL && $pfb_numeric['ip'] !== $pfb_host) {
 				if ($pfb_numeric['ip'] === NULL) {
