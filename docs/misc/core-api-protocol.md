@@ -191,6 +191,17 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 - **What `run()` started** ends with the child: its process group gets TERM, and KILL 3 seconds later. A program that left the group with
   `setsid()` lives on.
 - **A child that does not start** is logged with the reason and status 126 or 127.
+- **Credential sets** (issue #5490). A row's [`credentialSets`](#projection-hooks) name the sets of the
+  [`credentials`](#projection-credentials) projection the hook gets, in `ctx["secrets"][set][field]`, strings; `ctx["secrets"]` is `{}`
+  without one, and holds no set the row does not name. The child reads them as one JSON object on its stdin, a pipe only it holds, before
+  the hook runs: never in its arguments or environment, and no program that `run()` starts has the pipe (its stdin is `/dev/null`, and it
+  inherits no descriptor but its stdin, stdout and stderr). The child itself writes each value as `[redacted]` in all it writes, print()
+  and errors alike, in the forms Core hides in [the service's output](#logs-in-the-services-output) (as it is, percent-encoded, as the Basic authorization of an
+  empty user) and as a Starlark string's `repr()` holds it, so that the main log, the Update's transcript and Core's output get none of
+  them; each write is a whole line or error, so no value is cut between two. The limits of that section stand: a value under six bytes
+  stands alone, and a changed one is not found. A set the node does not have, or a field of one without a value, does not start the hook:
+  one line names the set and the field, never a value, and the next hook runs. The Update and [`--run-hooks`](#hooks-outside-an-update)
+  do the same. A secret written into the script is the administrator's own: Core does not know it.
 
 ## Methods
 
@@ -1137,6 +1148,7 @@ It holds one field, `rows`: a list keyed by `id`, in the stored order.
 | `description` | string without control characters, `""` | `description`, sanitized and trimmed |
 | `timeout` | int, at least 1 (seconds), `60` | `timeout` as `pfb_hook_timeout()` reads it: a number of at least 1, else 60 |
 | `enabled` | bool, `false` | `enabled` is exactly `on`, as the runner reads it |
+| `credentialSets` | list keyed by `id`, `[]`: `id` a [credential set](#projection-credentials)'s id; only beside a `.star` script | a `.star` row's `credential_sets`, ids separated by commas, each valid id once, in the stored order (issue #5490); `[]` for another row |
 
 - **Rows that are not listed.** A row today's runner would never run: `when` that is not `pre` or `post`, a `script` that is not a
   bare file name `hook_<when>_*.sh`, `.py` or `.star` (a path, `..`, a leading `-`, another extension, the other fire point's name), a row
@@ -1147,7 +1159,8 @@ It holds one field, `rows`: a list keyed by `id`, in the stored order.
   own directory.
 - **A timeout stored as an array** (hand-edited config.xml) reads as the default; `pfb_hook_timeout()` reads PHP's `1`.
 - **Core refuses what it reads.** A script that is not such a file name or names the other fire point, `when` outside its tokens, a
-  timeout below 1, an id that is no index or repeats, a description with a control character.
+  timeout below 1, an id that is no index or repeats, a description with a control character, credential sets beside a script that is
+  not `.star` (`hook_credential_sets`), a set id outside `[A-Za-z0-9_-]{1,64}` or one given twice.
 
 Parity fixture: `tests/core/fixtures/settings_hooks_parity.json`. `CoreSettingsHooksParityTest` (PHPUnit) freezes it against
 the PHP readers (`pfb_hook_timeout()`, `pfb_hook_script_valid()`; `pfb_get_hooks()` until #3977) and the adapter.
@@ -1237,7 +1250,7 @@ Parity fixture: `tests/core/fixtures/settings_events_parity.json`.
 ### Projection `credentials`
 
 The credential sets feeds name (issue #4983), published as `settings/credentials`. It is **read-only**: the Outpost stores them, in
-`installedpackages/pfblockerngcredentials` on this node only (no sync sends them). It holds one field, `sets`: a list keyed by `id`.
+`installedpackages/pfblockerngcredentials` on this node only (no sync sends them). It holds one field, `sets`: a list keyed by `id`. A [Starlark hook](#starlark-hooks) gets the sets its row names, too (issue #5490).
 
 | Set field | Type, default |
 |---|---|
@@ -2450,8 +2463,9 @@ pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] (--settings-bac
 ```
 
 - **Flags.** The same flags the daemon takes, `--hook-dir`, and `--hook-user`, which the daemon refuses. The hook rows come from the [`hooks`](#projection-hooks) projection, read once
-  through the settings backend: the adapter program of `--settings-backend-cmd` or the platform's `--settings-file`, else `settings.json` in `--state-dir`. Only
-  that projection is read: another projection holding a value Core refuses, or
+  through the settings backend: the adapter program of `--settings-backend-cmd` or the platform's `--settings-file`, else `settings.json` in `--state-dir`, with
+  the [`credentials`](#projection-credentials) a `.star` hook chooses, which it gets and hides as in an Update ([Starlark hooks](#starlark-hooks)). Only
+  those two projections are read: another projection holding a value Core refuses, or
   one Core does not know, does not stop the run, although the daemon refuses to start on it. A state directory without
   `settings.json` is an uninitialized Core, which the daemon serves: one line is logged, no hook runs, and the status is 0.
   When the settings are read from it (neither `--settings-backend-cmd` nor `--settings-file`), a `--state-dir` that does not
