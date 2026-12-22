@@ -5648,6 +5648,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb_alias_names = array_column(config_get_path('aliases/alias', []), 'name');
 
 	foreach (config_get_path('nat/rule', []) as $key => $ex_nat) {
+		if (($ex_nat['ipprotocol'] ?? '') === 'inet6') {
+			continue;	// a rule for IPv6 only cannot mean an IPv4 alias
+		}
 		foreach (array('source', 'destination') as $rtype) {
 			$address = $ex_nat[$rtype]['address'] ?? '';
 			if (str_starts_with($address, 'pfB_') && !in_array(substr($address, -3), ['_v4', '_v6'], TRUE)
