@@ -204,6 +204,8 @@ final class Top1mSemanticMatrixTest extends TestCase
 			'name of 253' => [$name253, TRUE],
 			'name of 255' => ["b.{$name253}", FALSE],
 			'name of 254' => [str_repeat('a.', 125) . 'comm', FALSE],
+			'www. and a name of 253' => ["www.{$name253}", TRUE],
+			'www. and a name of 254' => ['www.' . str_repeat('a.', 125) . 'comm', FALSE],
 		];
 	}
 
