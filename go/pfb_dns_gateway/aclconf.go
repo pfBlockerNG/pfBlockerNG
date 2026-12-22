@@ -24,8 +24,10 @@ const (
 // aclFile is a file the rules came from. info is nil when the path was absent or could not be opened for any
 // reason but permission, so that failure is retried on the next Refresh.
 type aclFile struct {
-	path string
-	info os.FileInfo
+	path   string
+	info   os.FileInfo
+	read   bool // it was opened; false with info set when permission was lacking
+	counts bool // it holds an access-control, include or directory line, parsed or not
 }
 
 // aclGlob is an `include:` pattern and the files it matched. failed is set when a directory the pattern needs could
@@ -69,6 +71,43 @@ func (d aclDeps) changed() bool {
 	return false
 }
 
+// counting is the set of files that can change the rules by what they hold.
+func (d aclDeps) counting() map[string]bool {
+	counts := map[string]bool{}
+	for _, f := range d.files {
+		if f.counts {
+			counts[f.path] = true
+		}
+	}
+	return counts
+}
+
+// read is the set of files the load opened.
+func (d aclDeps) read() map[string]bool {
+	read := map[string]bool{}
+	for _, f := range d.files {
+		if f.read {
+			read[f.path] = true
+		}
+	}
+	return read
+}
+
+// unlike names a file of d for which counts holds and that other, the load before or after d, lacks or saw differently;
+// "" when there is none. A glob or `directory:` needs no comparison: it matters only through the files the walk opens.
+func (d aclDeps) unlike(other aclDeps, counts func(path string) bool) string {
+	infos := map[string]os.FileInfo{}
+	for _, f := range other.files {
+		infos[f.path] = f.info
+	}
+	for _, f := range d.files {
+		if info := infos[f.path]; counts(f.path) && (info == nil || !sameFile(f.info, info)) {
+			return f.path
+		}
+	}
+	return ""
+}
+
 // confWalker reads an Unbound config the way Unbound does: line by line, an `include:` read where it stands, so
 // that of identical prefixes the row read last wins whichever file it is in.
 type confWalker struct {
@@ -77,9 +116,13 @@ type confWalker struct {
 	opened   int
 	implicit []netip.Prefix // netblocks named by an implicit-allow row; allowed after the walk
 	dir      string         // where Unbound stands at this line (its last `directory:` it entered); "" = where it started
+	cur      int            // index in deps.files of the file line() is reading
+	open     func(path string) (fs.File, error)
 }
 
-func newConfWalker() *confWalker { return &confWalker{rows: map[netip.Prefix]ACLAction{}} }
+func newConfWalker(open func(path string) (fs.File, error)) *confWalker {
+	return &confWalker{rows: map[netip.Prefix]ACLAction{}, open: open}
+}
 
 // file reads path as a stream (an include can be a DNSBL list of millions of lines). The identity recorded for it
 // is taken BEFORE the read: a writer racing the read then changes (mtime, size, mode) against it, so the next
@@ -94,7 +137,7 @@ func (w *confWalker) file(path string, depth int) error {
 		return fmt.Errorf("%s: more than %d files included", path, maxACLFiles)
 	}
 	before, statErr := os.Stat(path)
-	f, err := os.Open(path)
+	f, err := w.open(path)
 	if err != nil {
 		failed := aclFile{path: path}
 		if statErr == nil && errors.Is(err, fs.ErrPermission) {
@@ -108,7 +151,10 @@ func (w *confWalker) file(path string, depth int) error {
 	if err != nil {
 		return err
 	}
-	w.deps.files = append(w.deps.files, aclFile{path: path, info: info})
+	w.deps.files = append(w.deps.files, aclFile{path: path, info: info, read: true})
+	from := w.cur
+	w.cur = len(w.deps.files) - 1
+	defer func() { w.cur = from }()
 
 	r := bufio.NewReaderSize(f, maxACLLine+2) // a longer line comes back as ErrBufferFull and is skipped
 	for {
@@ -140,16 +186,20 @@ func (w *confWalker) line(from string, depth int, raw []byte) error {
 	line := bytes.TrimLeft(raw, " \t")
 	switch {
 	case bytes.HasPrefix(line, []byte("access-control:")):
+		w.deps.files[w.cur].counts = true
 		if prefix, action, ok := parseACLLine(string(raw)); ok {
 			w.rows[prefix] = action
 		}
 	case bytes.HasPrefix(line, []byte("access-control-")):
+		w.deps.files[w.cur].counts = true
 		if prefix, ok := parseImplicitRow(string(line)); ok {
 			w.implicit = append(w.implicit, prefix)
 		}
 	case bytes.HasPrefix(line, []byte("include:")), bytes.HasPrefix(line, []byte("include-toplevel:")):
+		w.deps.files[w.cur].counts = true
 		return w.include(from, depth, string(line))
 	case bytes.HasPrefix(line, []byte("directory:")):
+		w.deps.files[w.cur].counts = true
 		return w.chdir(from, string(line))
 	}
 	return nil

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"cmp"
+	"io/fs"
+	"maps"
 	"net/netip"
 	"os"
 	"strings"
@@ -45,14 +48,24 @@ type aclRules struct {
 	bits4, bits6 []int // distinct prefix lengths present, longest first
 }
 
+// aclWaitLog is how many Refreshes, one a second, new rows wait for a file that keeps changing before it is logged, or,
+// for a new file without rows, before it is waited for no longer.
+const aclWaitLog = 10
+
 // aclSnapshot is one load of the config: the rules, and every file and glob they came from.
 type aclSnapshot struct {
 	deps   aclDeps
 	rules  aclRules
 	broken bool // no good load yet: Lookup forwards every client
 
-	staged *aclRules // rows read from deps after a change; they serve once a Refresh finds deps unchanged
+	held   map[string]bool // files that count (see Refresh) in the rules in force
+	known  map[string]bool // files opened before the rows staged next, or now, began to wait
+	failed bool            // the config did not load: deps may be incomplete
+
+	// The wait of new rows, ended when they serve or a load fails.
+	staged *aclRules // rows read but not yet in force (see Refresh)
 	opened int       // files staged was read from, for the log
+	waited int       // Refreshes since rows were first staged
 }
 
 // ACL mirrors the client part of Unbound's access-control list: the rows of its config file and of every file the
@@ -61,15 +74,16 @@ type aclSnapshot struct {
 type ACL struct {
 	path string
 	logf func(format string, args ...any)
+	open func(path string) (fs.File, error)
 	mu   sync.Mutex // serialises Refresh
 	snap atomic.Pointer[aclSnapshot]
 
-	onServed func() // called after every reload that does not only stage rows, with no lock of the ACL held
+	onServed func() // called when new rows go into force, with no lock of the ACL held
 }
 
 // NewACL loads the config at path immediately; one Unbound could not load is logged and forwards everything.
 func NewACL(path string, logf func(format string, args ...any)) *ACL {
-	a := &ACL{path: path, logf: logf}
+	a := &ACL{path: path, logf: logf, open: func(path string) (fs.File, error) { return os.Open(path) }}
 	a.Refresh()
 	return a
 }
@@ -77,20 +91,22 @@ func NewACL(path string, logf func(format string, args ...any)) *ACL {
 // Refresh reloads when any file, glob or `directory:` the rules came from changed (mtime, size, inode, mode, matches,
 // whether a glob could be listed or a `directory:` names a directory) and reports whether it read them or put new rows
 // in force.
-// After the first good load, rows read after a change are staged and serve only once the next Refresh finds every file
-// and glob unchanged, so a file pfSense is rewriting in place is not served cut (#5182;
-// docs/misc/dns-gateway-transports.md). onServed runs, with no lock of the ACL held, after every reload that does not
-// only stage rows; it hangs up connections a new deny drops.
+// Rows read after the start are staged and serve once a Refresh finds every file that counts unchanged since the one
+// before, so a file pfSense is rewriting in place is not served cut (#5182; docs/misc/dns-gateway-transports.md). The
+// main file counts, and a file that holds an access-control, include or directory line, or held one in the rules in
+// force or at the Refresh before. Any other (a DHCP lease list) may change every second, but a new one, which may not
+// have its first row yet, is waited for as well, for aclWaitLog Refreshes at most. onServed runs, with no lock of the
+// ACL held, when new rows go into force; it hangs up connections a new deny drops.
 func (a *ACL) Refresh() (changed bool) {
 	a.mu.Lock()
 	prev := a.snap.Load()
 	var next *aclSnapshot
+	serve := true
 	switch {
 	case prev == nil || prev.deps.changed():
-		next = a.load(prev)
+		next, serve = a.load(prev)
 	case prev.staged != nil:
-		next = &aclSnapshot{deps: prev.deps, rules: *prev.staged}
-		a.logf("acl: loaded %d entries from %d files starting at %s", next.rules.entries, prev.opened, a.path)
+		next = a.serve(prev)
 	default:
 		a.mu.Unlock()
 		return false
@@ -98,13 +114,13 @@ func (a *ACL) Refresh() (changed bool) {
 	a.snap.Store(next)
 	served := a.onServed
 	a.mu.Unlock()
-	if served != nil && next.staged == nil { // staging leaves the rows that serve as they were
+	if serve && served != nil {
 		served()
 	}
 	return true
 }
 
-// watchServed has served called after every reload that does not only stage rows, until the returned unwatch.
+// watchServed has served called when new rows go into force, until the returned unwatch.
 // served runs with no lock of the ACL held.
 func (a *ACL) watchServed(served func()) (unwatch func()) {
 	a.mu.Lock()
@@ -143,25 +159,64 @@ func (r *aclRules) lookup(client netip.Addr) ACLAction {
 
 // load never fails. On trouble it logs and returns a snapshot tied to the files it saw, so an unchanged
 // failure is not retried (and logged) every tick. After a good load those rules stay; only a failure
-// before the first good load forwards every query. A good load after the first stages its rows (see Refresh).
-func (a *ACL) load(prev *aclSnapshot) *aclSnapshot {
-	w := newConfWalker()
+// before the first good load forwards every query. The start serves what it read; every other good load stages its
+// rows (see Refresh). serve is set when new rows go into force.
+func (a *ACL) load(prev *aclSnapshot) (next *aclSnapshot, serve bool) {
+	start := prev == nil
+	if start {
+		prev = &aclSnapshot{broken: true}
+	}
+	w := newConfWalker(a.open)
 	err := w.file(a.path, 0)
-	switch {
-	case err != nil && prev != nil && !prev.broken:
-		a.logf("acl: %v; keeping the last good rules", err)
-		return &aclSnapshot{deps: w.deps, rules: prev.rules}
-	case err != nil:
-		a.logf("acl: %v; forwarding every query", err)
-		return &aclSnapshot{deps: w.deps, broken: true}
+	next = &aclSnapshot{
+		deps: w.deps, rules: prev.rules, broken: prev.broken, held: prev.held, known: prev.known, failed: err != nil,
+	}
+	if err != nil {
+		next.known = w.deps.read()
+		maps.Copy(next.known, prev.known)
+		meanwhile := "keeping the last good rules"
+		if prev.broken {
+			meanwhile = "forwarding every query"
+		}
+		a.logf("acl: %v; %s", err, meanwhile)
+		return next, false
 	}
 	w.allowImplicit()
 	rules := newACLRules(w.rows)
-	if prev != nil && !prev.broken {
-		return &aclSnapshot{deps: w.deps, rules: prev.rules, staged: &rules, opened: w.opened}
+	next.staged, next.opened = &rules, w.opened
+	if start {
+		return a.serve(next), true
 	}
-	a.logf("acl: loaded %d entries from %d files starting at %s", rules.entries, w.opened, a.path)
-	return &aclSnapshot{deps: w.deps, rules: rules}
+	nowOrBefore := w.deps.counting()
+	maps.Copy(nowOrBefore, prev.deps.counting())
+	counts := func(path string) bool { return path == a.path || nowOrBefore[path] || prev.held[path] }
+	changing := cmp.Or(next.deps.unlike(prev.deps, counts), prev.deps.unlike(next.deps, counts))
+	if changing == "" && prev.staged != nil && prev.waited+1 < aclWaitLog {
+		changing = next.deps.unlike(prev.deps, func(path string) bool { return !prev.known[path] })
+	}
+	switch {
+	case prev.failed:
+	case changing == "" && prev.staged != nil:
+		return a.serve(prev), true // read from files since proven unchanged; the rows just read are not yet
+	case changing == "":
+		// no file that counts changed: the rules in force are these
+		next.staged, next.known = nil, w.deps.read()
+	case prev.staged != nil:
+		if next.waited = prev.waited + 1; next.waited == aclWaitLog {
+			meanwhile := "the last good rules stay in force"
+			if prev.broken {
+				meanwhile = "every query is still forwarded"
+			}
+			a.logf("acl: new rows still waiting: %s keeps changing; %s", changing, meanwhile)
+		}
+	}
+	return next, false
+}
+
+// serve puts the rows staged in s in force; which files count starts again from the load that read them.
+func (a *ACL) serve(s *aclSnapshot) *aclSnapshot {
+	a.logf("acl: loaded %d entries from %d files starting at %s", s.staged.entries, s.opened, a.path)
+	return &aclSnapshot{deps: s.deps, rules: *s.staged, held: s.deps.counting(), known: s.deps.read()}
 }
 
 // newACLRules adds Unbound's localhost defaults to rows (of identical prefixes the last row read won, as in Unbound:
