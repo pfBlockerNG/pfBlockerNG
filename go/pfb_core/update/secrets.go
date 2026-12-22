@@ -75,24 +75,16 @@ func hideLogin(found map[string]string, user, password string) {
 	}
 }
 
-// filledIn has a URL filled in from a credential set stand for its template: whole, as Go writes it, and as its server takes it, path
-// and query or path alone, encoded or not. Whole, as a value under six bytes is not hidden alone.
+// filledIn has a URL filled in from a credential set stand for its template, as sent and as Go writes it. Whole, with its host: a value
+// under six bytes is not hidden alone, and a path alone is also text of Core's own.
 func filledIn(found map[string]string, filled, template string) {
-	add := func(form, stands string) {
-		if form != "" && form != stands && strings.Contains(stands, "{") {
-			found[form] = stands
+	forms := []string{filled}
+	if u, err := url.Parse(filled); err == nil {
+		forms = append(forms, u.String())
+	}
+	for _, form := range forms {
+		if form != template {
+			found[form] = template
 		}
 	}
-	add(filled, template)
-	u, err := url.Parse(filled)
-	if err != nil {
-		return
-	}
-	_, rest, _ := strings.Cut(template, "://")
-	target := rest[strings.IndexAny(rest+"/", "/?"):] // the template's path and query: no field stands in its host
-	path, _, _ := strings.Cut(target, "?")
-	add(u.String(), template)
-	add(u.RequestURI(), target)
-	add(u.EscapedPath(), path)
-	add(u.Path, path)
 }

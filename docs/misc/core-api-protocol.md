@@ -2782,15 +2782,15 @@ systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing 
   as sent, without the spaces around it, percent-encoded, as a URL's path and a URL's user print it, as a Starlark string's `repr()` holds it, and as the Basic authorization they make: the values of the
   [credential sets](#projection-credentials), a feed's stored login (`credentials`), the proxy password, and the MaxMind, ipinfo, TOP1M and
   Blacklist provider credentials. Of a feed with a credential set, that is also the login and the header values it makes of them, and the URL
-  it fills in shows as its template, `{field}` and all: whole, and as its server takes it, path and query or path alone, so that no value
-  of the set shows in those forms however short. Only these known secrets are hidden (#5492): any other URL shows as it is stored, its
+  it fills in shows as its template, `{field}` and all, as sent and as Go's client writes it, so that no value of the set shows in the whole
+  URL however short. Only these known secrets are hidden (#5492): any other URL shows as it is stored, its
   path and query too. A key or a login typed into a feed's URL, or into its rsync source, is no known secret and shows in the logs; keep it
   in a credential set instead.
 
   The third field of a parse-error row, the parser's own form of the line, is `[redacted]` whole when the line holds any of these.
 
   What stays visible: the names of credential sets and their fields; and a secret or a user name under six bytes that stands alone, but in its
-  Basic authorization. They are also ordinary words, which Core's other lines hold. A secret that a server or a script sends back changed is visible
+  Basic authorization, such as in a path that a server sends back without the URL's host. They are also ordinary words, which Core's other lines hold. A secret that a server or a script sends back changed is visible
   too: cut over two lines, in another letter case, or encoded in another way, such as its percent-encoding in lower case.
 - **What stays a file.** `update.log`, the transcript of one Update, with its limits, and `maxmind_ver`, which is in `--geoip-dir`, beside the CSVs it
   describes, and which no type of the log methods serves there.
