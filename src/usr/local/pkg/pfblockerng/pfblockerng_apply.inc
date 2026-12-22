@@ -4948,6 +4948,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// mirror BEFORE this pass wrote the new one).  Captured in the write loop (below) so the
 	// no-rule-change reload site can compute add/del deltas without a second file read.
 	$pfb_alias_prev_sets = array();
+	// issue #5460: the registered pfB aliases that have no alias file before this pass writes them.
+	$pfb_alias_files_missing = array_values(array_filter(array_column(config_get_path('aliases/alias', []), 'name'),
+	    static fn (mixed $name): bool => str_starts_with((string) $name, 'pfB_') && !file_exists("{$pfb['aliasdir']}/{$name}.txt")));
 
 	// ADR-40: hoist cross-list scope and feed-changed alias selection here — both
 	// inputs ($pfb['dup'], $pfb['drep'], $pfb['prep'], $pfb_feed_changed,
@@ -5286,6 +5289,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		// issue #5413: pfSense leaves a rule out of the loaded ruleset while the alias it names is missing, and a user's
 		// rule over an alias that is back is no pfB rule change.
 		if (array_diff(array_column($pfb_aliases_expected, 'name'), array_column($pfb_aliases_current, 'name')) !== []) {
+			$pfb['filter_configure'] = TRUE;
+		}
+	}
+	// issue #5460: a filter reload that ran while a registered alias had no file may have left a rule that names it out of
+	// the loaded ruleset, and writing the file changes no rule and no alias.
+	foreach (array_intersect($pfb_alias_files_missing, $new_aliases_list) as $pfb_alias_written) {
+		if (file_exists("{$pfb['aliasdir']}/{$pfb_alias_written}.txt")) {
 			$pfb['filter_configure'] = TRUE;
 		}
 	}
