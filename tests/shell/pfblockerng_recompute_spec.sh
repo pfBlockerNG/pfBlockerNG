@@ -1763,6 +1763,34 @@ Describe 'pfb_recompute() De-Duplication keeps every row of a Custom List (issue
 		The contents of file "${pfbdeny}Feed_v4.txt" should equal '192.0.2.0/24'
 		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.1'
 	End
+
+	# A pass that stops before its swap keeps the deny files as they were, so it keeps their count file too.
+	recompute_stops_then_pmax() { # <alias whose de-duplication fails> <Custom List rows of the stopped pass>
+		recompute_then_pmax on || return 1
+		printf '%b' "$2" > "${snap}/Own_custom_v4.orig"
+		printf '192.0.2.200\n' > "${snap}/Later_v4.orig"
+		printf '%s\n%s\n%s\n' "${snap}/Feed_v4.orig" "${snap}/Own_custom_v4.orig" "${snap}/Later_v4.orig" > "$memberlist"
+		mv "$pathgrepcidr" "${pathgrepcidr}.real"
+		printf '#!/bin/sh\ncase "$3" in *%s*) exit 2 ;; esac\nexec "%s" "$@"\n' "$1" "${pathgrepcidr}.real" > "$pathgrepcidr"
+		chmod +x "$pathgrepcidr"
+		silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on off && return 1
+		reputation_pmax > /dev/null
+	}
+
+	It 'a pass that stops on the Custom List keeps the count file of the last pass, so pMAX keeps the feed hosts'
+		When call recompute_stops_then_pmax Own_custom '192.0.2.1\n'
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal "$(printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5')"
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.1'
+	End
+
+	It 'a pass that stops on a later list leaves the count file of the last pass, so pMAX keeps the feed hosts'
+		When call recompute_stops_then_pmax Later '192.0.2.1\n192.0.2.7\n'
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal "$(printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n192.0.2.5')"
+		The contents of file "${pfbdeny}Own_custom_v4.txt" should equal '192.0.2.1'
+		The path "${pfbsnap}Own_custom_v4.counted.new" should not be exist
+	End
 End
 
 Describe 'pfb_recompute() finish-arm reputation reconcile (issue #1084 review: stale .new resurrection + GeoIP-outage destructive reconcile)'
