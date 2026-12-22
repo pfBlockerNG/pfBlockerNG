@@ -197,6 +197,28 @@ final class DnsblCsvLeadingRowsTest extends TestCase
 			'plain.example.com',
 		], PfbDnsblParseMode::Lenient, 'Deny_Both', ['plain.example.com'], [], 3];
 
+		// The first column holds several words: none of them is the row's host.
+		$wordy = [
+			'Fake shop.example login page,http://ads.example.net/x,2026-12-01',
+			'Host 8.8.8.8 seen,ads.example.net,tag',
+			'Dec 21 2026,ads.example.net,tag',
+			'12:30 shop.example seen,ads.example.net,tag',
+		];
+		foreach ([PfbDnsblParseMode::Ports, PfbDnsblParseMode::Strict, PfbDnsblParseMode::Lenient] as $mode) {
+			$cases["unknown columns led by several words {$mode->value}"] = [$wordy, $mode, 'Deny_Both', [], [], 4];
+		}
+
+		$semicolon = ['ads.example.com;tag1,tag2,tag3', 'plain.example.net'];
+		$cases['semicolon columns lenient comma row first'] = [
+			$semicolon, PfbDnsblParseMode::Lenient, 'Deny_Both', ['ads.example.com', 'plain.example.net'], [], 0,
+		];
+		$cases['semicolon columns lenient comma row last'] = [
+			array_reverse($semicolon), PfbDnsblParseMode::Lenient, 'Deny_Both', ['plain.example.net', 'ads.example.com'], [], 0,
+		];
+		$cases['ipv6 hosts row with a comma remark'] = [
+			['::1 ads.example.com remark, with, commas'], PfbDnsblParseMode::Ports, 'Deny_Both', ['ads.example.com'], [], 0,
+		];
+
 		$cases['phishtank rows'] = [[
 			$ptHeader,
 			'7,http://listed.example.org/login,http://detail.example/7,2026-01-01,yes,2026-01-01,yes,Other',
