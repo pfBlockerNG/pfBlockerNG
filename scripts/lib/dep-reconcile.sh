@@ -20,7 +20,8 @@
 # _pfb_dep_row TYPE FAMILY [LINE] — echo the matrix row of the ce|plus image of
 # FAMILY; nothing when there is none, or when LINE no longer supports the version.
 _pfb_dep_row() {
-    _dr_matrix="$(sh "$SCRIPT_DIR/read-version-matrix.sh" ${3:+--line "$3"} --print-route)" || return 1
+    # The reader looks for the matrix in the git checkout it is called from.
+    _dr_matrix="$(cd "$SCRIPT_DIR" && sh ./read-version-matrix.sh ${3:+--line "$3"} --print-route)" || return 1
     printf '%s' "$_dr_matrix" | jq -c --arg image "pfsense-$1" --arg family "$2" \
         '.[] | select(.pfsense_version == $family and (.image_name // "pfsense-ce") == $image)'
 }
@@ -69,8 +70,15 @@ pfb_dep_needed() {
         _dn_all="$_dn_all$_dn_deps
 "
     done
-    printf '%s' "$_dn_all" | jq -rR --argjson row "$_dn_row" \
-        'split(" ") | select(length == 2 and (.[1] | IN($row.extra_pkgs[]?) | not)) | .[0]' | sort -u
+    _dn_names="$(printf '%s' "$_dn_all" | jq -rRs --argjson row "$_dn_row" '
+        split("\n")[] | select(. != "") | . as $line | split(" ")
+        | if length == 2 then . else error("not a name and an origin: " + $line) end
+        | select(.[1] | IN($row.extra_pkgs[]?) | not) | .[0]')" || return 1
+    [ -n "$_dn_names" ] || {
+        printf 'no package declares a dependency for pfSense %s (PHP %s, %s)\n' "$2" "$_dn_php" "$_dn_py" >&2
+        return 1
+    }
+    printf '%s\n' "$_dn_names" | LC_ALL=C sort -u
 }
 
 # pfb_dep_missing NEEDED INSTALLED — echo each package name of NEEDED that INSTALLED

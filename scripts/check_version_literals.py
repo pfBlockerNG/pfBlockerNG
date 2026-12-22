@@ -149,7 +149,7 @@ def _is_excluded(path: Path) -> bool:
         return True
     if path.name in _EXCLUDED_SELF_NAMES:
         return True
-    # install_deps_* (e.g. scripts/misc/install_deps_CE_2.8.sh): real FreeBSD
+    # install_deps_* (e.g. install_deps_CE_2.8.sh): real FreeBSD
     # package names (py311-sqlite3) legitimately hardcode a flavor -- the spec's
     # one intentional allowlist, matched by filename.
     return path.name.startswith("install_deps_")

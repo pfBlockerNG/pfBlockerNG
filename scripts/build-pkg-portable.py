@@ -1889,7 +1889,7 @@ def print_build_origins(args: argparse.Namespace) -> int:
 def print_deps(args: argparse.Namespace, *, from_packaging: bool) -> int:
     """Print ``name origin`` for each dependency the channel's package declares, sorted, without building it.
 
-    USES=python counts here: the release lines' own builders record the interpreter for a ports recipe.
+    A ports recipe is built by its release line's own builder, which records the target's PHP and Python as well.
     """
     if from_packaging:
         definition, _ = _read_packaging_definition(Path(args.local_src).resolve() / _PACKAGING_DEFINITION)
@@ -1905,9 +1905,9 @@ def print_deps(args: argparse.Namespace, *, from_packaging: bool) -> int:
         seed = seed_vars(portdir, Path("/nonexistent"), args.py_flavor)
         mk = Makefile(makefile, seed)
         deps = resolve_deps(mk, ports_root, seed) + synthesize_uses_deps(mk, ports_root, args.php, seed)
-        if "python" in {u.split(":")[0] for u in mk.get("USES").split()}:
-            python = f"python{args.py_flavor.removeprefix('py')}"
-            deps.append(Dep(python, f"lang/{python}", "0"))
+        python = f"python{args.py_flavor.removeprefix('py')}"
+        guards = [*_resolve_variant_deps(args.php), (python, f"lang/{python}")]
+        deps += [Dep(name, origin, "0") for name, origin in guards]
     for line in sorted({f"{d.name} {d.origin}" for d in deps}):
         print(line)
     return 0

@@ -1,6 +1,7 @@
 """``build-pkg-portable.py --print-deps``: what a channel's package declares for one PHP and Python (issue #5370).
 
-The smoke image build takes its package list from this option, so it must print what a real build records.
+The smoke image build takes its package list from this option, so it must print what the package built by
+that channel's release line records.
 """
 
 from __future__ import annotations
@@ -58,6 +59,18 @@ def test_a_ports_recipe_prints_its_dependencies_for_the_given_php_and_python(por
         f"{py}-maxminddb net/py-maxminddb",
         f"python{py[2:]} lang/python{py[2:]}",
     ]
+
+
+def test_the_php_and_python_guards_do_not_depend_on_the_recipe(ports: Path) -> None:
+    """The release lines' builders record the target's PHP and Python for every recipe, whatever it USES."""
+    recipe = ports / "net/pfSense-pkg-pfBlockerNG/Makefile"
+    recipe.write_text(
+        "PORTNAME=	pfSense-pkg-pfBlockerNG\nPORTVERSION=	3.3.99\nCATEGORIES=	net\n", encoding="utf-8"
+    )
+
+    result = _print_deps("--ports", str(ports), "--channel", "stable", "--php", "8.5", "--py-flavor", "py312")
+
+    assert result.stdout.splitlines() == ["php85 lang/php85", "python312 lang/python312"], result.stderr
 
 
 def test_nightly_prints_the_dependencies_of_its_own_definition() -> None:

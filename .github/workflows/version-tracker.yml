@@ -630,9 +630,10 @@ jobs:
                 printf 'This PR adds the matrix entry with `status: %s` and `ci: false` (no\n' "$STATUS"
                 printf 'image exists yet). Merging it makes the next reconcile run build and\n'
                 printf 'publish the image from that branch; flip `ci` to `true` once it exists.\n\n'
-                printf '**Verify `freebsd_version` / `freebsd_major` before merging** — they\n'
-                printf 'are seeded from the sibling entry and a new family often tracks a\n'
-                printf 'newer FreeBSD.\n\n'
+                printf '**Verify `freebsd_version`, `freebsd_major`, `php_version` and `py_flavor`\n'
+                printf 'before merging**: they are copied from the sibling entry, and a new family\n'
+                printf 'often moves to newer ones. The image build installs the packages that these\n'
+                printf 'PHP and Python versions name, and publishes nothing when one is missing.\n\n'
                 printf '_Opened automatically by the daily image reconcile (issue #1823). It\n'
                 printf 'never pushes to `ci-metadata` — merging is a human decision._\n'
               } > "$BODY_FILE"

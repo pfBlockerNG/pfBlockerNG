@@ -29,7 +29,7 @@ Each cost real misdiagnosis:
   `pkg00-atx.netgate.com`). Smoke harness keeps egress OPEN during `deploy()`/reload
   phase for **resolver + feed-update path** (DNSBL update needs working resolver);
   `pkg add` itself **OFFLINE** — pfBlockerNG RUN_DEPENDS baked into smoke image
-  (`scripts/misc/install_deps_CE_2.8.sh`), so resolves them from local pkg db, no
+  (`scripts/lib/dep-reconcile.sh`), so resolves them from local pkg db, no
   mirror round-trip.
 - **Confirm what installed with `pkg`.** `pkg info` / `pkg info <pkg>` / `pkg info -l <pkg>`
   (files) / `pkg which <path>` (owner); available: `pkg search` / `pkg rquery`. Smoke

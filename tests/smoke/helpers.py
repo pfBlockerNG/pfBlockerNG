@@ -363,9 +363,8 @@ def deploy(vm: SmokeVM, pkg_path: str | None = None, *, timeout: float = 300.0) 
     """Install the branch's built .pkg onto the guest via install-pkg.sh.
 
     ``pkg add`` registers the package in pkg's DB, resolves RUN_DEPENDS from the
-    LOCAL pkg db (this leg's image bakes its own row's RUN_DEPENDS — the CE 2.8 image
-    from scripts/misc/install_deps_CE_2.8.sh, other rows from their own dep set — so
-    this is OFFLINE, no repo round-trip), and runs POST-INSTALL (menus,
+    LOCAL pkg db (this leg's image bakes its own row's RUN_DEPENDS, see
+    scripts/lib/dep-reconcile.sh — so this is OFFLINE, no repo round-trip), and runs POST-INSTALL (menus,
     services, Unbound wiring) — fidelity
     the rsync overlay (``deploy.sh``) does not give. The .pkg is produced by the
     portable Linux build job (build-pkg-linux.yml); its path is ``pkg_path`` or ``SMOKE_PKG``.
@@ -1035,7 +1034,7 @@ SS_TARGET_AAAA = "2001:db8:5350::10"  # RFC 3849: the CNAME chase target address
 # reload/DNSBL-update phase instead — that path needs a working resolver (see
 # CaseContext.__enter__) — and is restored for teardown. NOTE: `pkg add` (deploy)
 # is OFFLINE: pfBlockerNG's RUN_DEPENDS are baked into this leg's smoke image (the
-# row's own dep set; CE 2.8's is scripts/misc/install_deps_CE_2.8.sh), so the install
+# row's own dep set, see scripts/lib/dep-reconcile.sh), so the install
 # never needs egress.
 # Guarded by SMOKE_BLOCK_EGRESS (CI sets it) so a local `pytest -m smoke` never
 # touches the dev machine's firewall. Loopback stays up (the mock feed server is

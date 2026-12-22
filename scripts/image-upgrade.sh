@@ -6,8 +6,8 @@
 # Drive it FROM YOUR MACHINE: the KVM boot + in-VM upgrade must run on a KVM host
 # (your Proxmox host), so pass its SSH coordinates and the script runs qemu there
 # over SSH while `oras` pull/push stay LOCAL (nothing extra to install on Proxmox
-# beyond its native qemu). The local runner needs Python 3.7+ and timeout (or
-# gtimeout) to bound metadata retries.
+# beyond its native qemu). The local runner needs Python 3.9+, timeout (or
+# gtimeout), jq and git, and reaches GitHub for the package recipes.
 # The guest is reached by jumping THROUGH Proxmox, so the
 # guest SSH key never leaves your machine. Omit --proxmox to run locally (i.e.
 # directly on the KVM host), as before.
@@ -1027,6 +1027,8 @@ pfb_metadata_clock >/dev/null 2>&1 ||
 IMAGE_TIMEOUT_BIN=$(command -v gnutimeout || command -v gtimeout || command -v timeout) ||
     die "local timeout or gtimeout is required for metadata retries"
 command -v oras >/dev/null 2>&1 || die "required local tool not found: oras"
+(cd "$SCRIPT_DIR" && sh ./read-version-matrix.sh --print-route) >/dev/null ||
+    die "could not read the version matrix (needs git, jq and a pfBlockerNG checkout) — the upgraded image's packages come from it"
 if [ "$PX_REMOTE" -eq 1 ]; then
     command -v ssh >/dev/null 2>&1 || die "required local tool not found: ssh"
     log "KVM host: ${PX_USER}@${PX_HOST}${PX_PORT:+:$PX_PORT} (qemu runs there over SSH; guest reached via jump)"
@@ -1192,14 +1194,20 @@ if [ "$SKIP_OS_UPGRADE" -eq 0 ]; then
 fi
 log "upgraded: ${OLD_VER} -> ${NEW_VER}"
 
+# --- publish tag -----------------------------------------------------------
+# Explicit --to wins; otherwise the major.minor of the detected new version
+# (2.9.0 -> 2.9, 26.05.1 -> 26.05).
+# pfb_dep_reconcile BEGIN
+TAG="${TO:-$(image_version_tag "$NEW_VER")}"
+[ -n "$TAG" ] || die "could not determine target tag"
+
 # --- post-upgrade dependency reconcile (issue #1806 final step) ------------
 # Install what the pfBlockerNG packages built for the NEW version need and the box
 # lacks, before the health gate/publish below, then verify every one resolves in the
 # pkg db (pkg info -e). Fail-closed like the health gate: an unreadable list or a
 # verify failure aborts BEFORE publish — see scripts/lib/dep-reconcile.sh.
-_DEP_FAMILY="${TO:-$(image_version_tag "$NEW_VER")}"
-_DEP_NEEDED="$(pfb_dep_needed "$TYPE" "$_DEP_FAMILY" "$LOCAL_DIR/ports")" ||
-    die "could not work out which packages pfBlockerNG needs on pfSense ${_DEP_FAMILY} — refusing to publish"
+_DEP_NEEDED="$(pfb_dep_needed "$TYPE" "$TAG" "$LOCAL_DIR/ports")" ||
+    die "could not work out which packages pfBlockerNG needs on pfSense ${TAG} — refusing to publish"
 _DEP_INSTALL_LIST="$(pfb_dep_missing "$_DEP_NEEDED" "$(ssh_guest "pkg query '%n'" 2>/dev/null || true)")"
 if [ -n "$_DEP_INSTALL_LIST" ]; then
     log "installing missing dependencies: $(printf '%s' "$_DEP_INSTALL_LIST" | tr '\n' ' ')"
@@ -1213,8 +1221,9 @@ for _dep_pkg in $_DEP_NEEDED; do
         _DEP_VERIFY_FAIL=1
     }
 done
-[ "$_DEP_VERIFY_FAIL" -eq 0 ] || die "post-upgrade dependency verify failed — refusing to publish (see warnings above)"
+[ "$_DEP_VERIFY_FAIL" -eq 0 ] || die "post-upgrade dependency verify failed — refusing to publish (see warnings above; the names come from the PHP and Python of the pfSense ${TAG} row in the version matrix)"
 log "dependency verify OK"
+# pfb_dep_reconcile END
 
 # --- health gate: wait until box is "working fine" -------------------------
 # Poll up to HEALTH_TIMEOUT seconds. The box is considered healthy when EITHER:
@@ -1269,11 +1278,8 @@ done
 QPID=""
 
 # --- publish the new version (old tag kept) --------------------------------
-# Tag: explicit --to wins; otherwise the major.minor of the detected new version
-# (2.9.0 -> 2.9, 26.05.1 -> 26.05). Description defaults to the same "<edition>
+# Description defaults to the same "<edition>
 # <tag>" wording image-publish.sh emits, so the artifacts match exactly.
-TAG="${TO:-$(image_version_tag "$NEW_VER")}"
-[ -n "$TAG" ] || die "could not determine target tag"
 [ -n "$DESCRIPTION" ] || DESCRIPTION="${IMG_DESC} ${TAG}"
 QCOW_NAME="${IMG_PRETTY}_${TAG}.qcow2"
 

@@ -61,9 +61,14 @@ Observed on CE **2.8.1** box; 2.8.0 shares same base toolchain.
 
 Must be present for pfBlockerNG to work. By convention ADR-04 smoke image **bakes** them so harness `pkg add` of branch `.pkg` resolves them from local pkg db **offline** (see `legacy/ADRs/ADR_04_VM_Smoke_Tests/IMAGE_RUNBOOK.md` §3). Missing dep = `pkg add` "Missing dependency" = bad image, re-bake.
 
-`scripts/image-upgrade.sh` installs them on the upgraded box and keeps no list of its own (#5370): `scripts/lib/dep-reconcile.sh` takes what every package still built for that pfSense version declares (the Stable, Testing and Edge recipes and `packaging/nightly/`; a line that `last_line` excludes does not count), for the PHP and Python of that version's matrix row, minus that row's own `extra_pkgs`. It refuses to publish the image when one is missing.
+`scripts/image-upgrade.sh` installs them on the upgraded box and keeps no list of its own (#5370): `scripts/lib/dep-reconcile.sh` takes what every package still built for that pfSense version declares (the Stable, Testing and Edge recipes and `packaging/nightly/`; a line that `last_line` excludes does not count), for the PHP and Python of that version's matrix row, minus that row's own `extra_pkgs`. It refuses to publish the image when one is missing. To seed an image by hand, print the list from the repository root and `pkg install` it on the box (as root):
 
-For the nightly package, these = port's explicit `RUN_DEPENDS` (1 package), which the nightly package now declares in `packaging/nightly/package.json` (#4322). To bake onto image, run [`scripts/misc/install_deps_CE_2.8.sh`](../../scripts/misc/install_deps_CE_2.8.sh) on box (as root):
+```sh
+SCRIPT_DIR=$PWD/scripts; . scripts/lib/dep-reconcile.sh
+pfb_dep_needed ce 2.9 /tmp/pfb-ports   # ce|plus, pfSense version, where to clone the recipes
+```
+
+For the nightly package, these = port's explicit `RUN_DEPENDS` (1 package), which the nightly package now declares in `packaging/nightly/package.json` (#4322).
 
 > **Built `.pkg` records 3 dependencies, not 1.** Besides this one, the
 > nightly package (built from `packaging/nightly/`, #4322) records `php83`
@@ -100,4 +105,5 @@ Notes:
   NO_ARCH `.pkg` from the Ports-pinned sdist and locked Python toolchain, and
   `build-repo-portable.py --dep-pkgs` folds the result into release/nightly
   catalogs of every matching FreeBSD major. Its only entry, CE's
-  `textproc/py-charset-normalizer`, is no longer a RUN_DEPENDS (#4307).
+  `textproc/py-charset-normalizer`, is no longer a RUN_DEPENDS of the nightly package
+  (#4307), but the 4.0 package still declares it.

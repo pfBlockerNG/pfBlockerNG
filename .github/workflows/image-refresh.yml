@@ -17,7 +17,8 @@ name: Upgrade pfSense smoke images
 #      (baked deps updated; pfBlockerNG is NOT on the base image and is never touched).
 #      Cross-version legs omit --upgrade-pkgs so pfSense-upgrade owns the OS transition.
 #   3. pfSense-upgrade (reboots the box).
-#   4. Wait until version changes.
+#   4. Wait until version changes; install the packages the new version's pfBlockerNG
+#      builds need (scripts/lib/dep-reconcile.sh) and die if one is missing.
 #   5. Health gate: poll up to 300 s for EITHER the webConfigurator to answer
 #      HTTP on-box (fetch https://127.0.0.1/) OR pfctl -sr to show a live ruleset.
 #      If NEITHER within 300 s → die, fail-closed, nothing is published.
