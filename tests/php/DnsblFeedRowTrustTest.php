@@ -281,8 +281,8 @@ final class DnsblFeedRowTrustTest extends TestCase
 	{
 		$ip4 = [];
 		$ip6 = [];
-		$r = pfb_dnsbl_csv_extract('raw', ["other.example\n", 'b', 'c', 'osint.bambenekconsulting.com'], '', TRUE, TRUE, ['domain' => 0],
-			TRUE, FALSE, $ip4, $ip6, 'hdr', 'raw', 3, $this->parseErr);
+		$r = pfb_dnsbl_csv_extract("other.example\n,b,c,osint.bambenekconsulting.com",
+			["other.example\n", 'b', 'c', 'osint.bambenekconsulting.com'], '', TRUE, TRUE, ['domain' => 0], TRUE, FALSE, $ip4, $ip6, 'hdr', 'raw', 3, $this->parseErr);
 		$this->assertSame('skip', $r['action']);
 	}
 
