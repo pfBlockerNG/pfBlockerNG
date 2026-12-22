@@ -9,9 +9,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * IP feeds: '/number' after an address is a prefix length only where a network can stand (issue #5401).
  *
- * In 'http://8.8.8.1/1?x' the '/1' starts the path of a URL. Read as a prefix length it loads half of all
- * IPv4 addresses. The address of such a row loads as one host; a network in any column, quote, tag or
- * bracket of a row keeps its prefix length.
+ * In 'http://8.8.8.1/1?x' the '/1' starts the path of a URL, so the address of the row loads as one host. A network
+ * in any column, quote, tag or bracket of a row keeps its prefix length.
  */
 #[CoversFunction('pfb_ip_regex_config')]
 #[CoversFunction('pfb_ip_parse_line')]
@@ -49,6 +48,8 @@ final class IpPrefixLengthContextTest extends TestCase
 			'query value, then a flag'      => ['_v4', 'http://name.example/x?ip=8.8.8.1/1&debug', ['8.8.8.1']],
 			'query value, then an index'    => ['_v4', 'http://name.example/x?ip=8.8.8.1/1&y[0]=1', ['8.8.8.1']],
 			'query value, entity name'      => ['_v4', 'http://name.example/x?ip=8.8.8.1/1&lt=5', ['8.8.8.1']],
+			'query value, dotted name'      => ['_v4', 'http://name.example/x?ip=8.8.8.1/1&lt.x=5', ['8.8.8.1']],
+			'query value, indexed name'     => ['_v4', 'http://name.example/x?ip=8.8.8.1/1&gt[0]=5', ['8.8.8.1']],
 			'query value, twice escaped'    => ['_v4', '<a href="/x?ip=8.8.8.1/1&amp;amp;y=2">x</a>', ['8.8.8.1']],
 			'IPv6 query value, then a flag' => ['_v6', 'http://name.example/x?ip=2a00:1450::5/1&debug', ['2a00:1450::5']],
 			'IPv6 query value, HTML text'   => ['_v6', '<a href="/x?ip=2a00:1450::5/1&amp;y=2">x</a>', ['2a00:1450::5']],
@@ -72,6 +73,7 @@ final class IpPrefixLengthContextTest extends TestCase
 			'escaped quotes'                => ['_v4', '&quot;8.8.8.0/24&quot;', ['8.8.8.0/24']],
 			'escaped quotes, numeric'       => ['_v4', 'x &#039;8.8.8.0/24&#039;', ['8.8.8.0/24']],
 			'escaped blank, hex'            => ['_v4', 'x 8.8.8.0/24&#xA0;y', ['8.8.8.0/24']],
+			'open entity at the end'        => ['_v4', 'x 8.8.8.0/24&nbsp', ['8.8.8.0/24']],
 			'remark in parentheses'         => ['_v4', '8.8.8.0/24(Google)', ['8.8.8.0/24']],
 			'rule address list'             => ['_v4', 'alert ip [8.8.8.0/24,8.8.4.0/24] any', ['8.8.8.0/24', '8.8.4.0/24']],
 			'parentheses'                   => ['_v4', 'Google (8.8.8.0/24)', ['8.8.8.0/24']],
