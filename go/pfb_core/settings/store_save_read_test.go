@@ -1,7 +1,10 @@
 package settings
 
 import (
+	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -73,5 +76,45 @@ func TestAMigrationStoresNothingWhenTheConfigurationMovedUnderCore(t *testing.T)
 	}
 	if n := len(held(t, st, "dns")["groupPolicyBypassList"].([]any)); n != 2 {
 		t.Errorf("the store holds %d entries, want both, for the next Update to migrate", n)
+	}
+}
+
+// notifierFunc is a Notifier that is a function.
+type notifierFunc func()
+
+func (n notifierFunc) Notify(context.Context, []string) error { n(); return nil }
+
+// A notice may take the platform as long as the save has: it is told after the write, so it cannot use up the write's time.
+func TestASaveWritesBeforeItNotifies(t *testing.T) {
+	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(5000)}})
+	var writes []int
+	st, err := LoadOn(Platform{Settings: b, Notifier: notifierFunc(func() { writes = append(writes, b.writes) })}, testSchema())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Report([]string{"a fault not told yet"})
+	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(writes, []int{1}) {
+		t.Errorf("the notifier was called with %v writes done, want one call, after the write", writes)
+	}
+}
+
+// A name that a page stored unclean since Core last read is written clean by the save itself, not by a write of its own before it.
+func TestASaveWritesOnceWhenItsReadSanitises(t *testing.T) {
+	f := newFakeAdapter(t, readReply(t, 7, nil))
+	st := loadFake(t, f, 0)
+	f.reply(jsonOf(t, map[string]any{"version": 1, "revision": 8, "settings": map[string]any{"feeds/ipv4": map[string]any{"groups": []any{
+		map[string]any{"name": "Pfb Group!", "action": "Deny_Inbound", "feeds": []any{}}}}}}))
+	f.writeReply(`{"version":1,"revision":9}`, readReply(t, 9, map[string]any{"control": true}))
+	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if f.runs() != 4 {
+		t.Errorf("the adapter ran %d times, want 4: the Load, a read, one write and a read", f.runs())
+	}
+	if w := f.lastWrite(); !strings.Contains(w, `"control":true`) || !strings.Contains(w, `"renamed":{"feeds/ipv4":{"name":{"Pfb Group!":"PfbGroup"}}}`) {
+		t.Errorf("the write holds no change with the stored name beside it: %s", w)
 	}
 }

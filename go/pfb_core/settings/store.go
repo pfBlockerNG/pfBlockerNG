@@ -95,8 +95,14 @@ func Open(dir string, schema Schema) (*Store, error) { return Load(NewFileBacken
 
 // fetch replaces the state with what the backend holds now; on any error the state is as it was. A value the load sanitised
 // (Field.Sanitize) is written back once, and the state is what the backend then holds; a write-back the backend refuses
-// leaves the sanitised values at the stored revision, and the next load writes them again.
-func (s *Store) fetch(ctx context.Context) error { return s.load(ctx, true) }
+// leaves the sanitised values at the stored revision, and the next load writes them again. The notifier is told what it left out.
+func (s *Store) fetch(ctx context.Context) error {
+	if err := s.load(ctx, true); err != nil {
+		return err
+	}
+	s.Notify(ctx)
+	return nil
+}
 
 func (s *Store) load(ctx context.Context, writeBack bool) error {
 	stored, err := s.backend.Read(ctx)
@@ -126,7 +132,6 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 	}
 	s.faults = messages(r.faults)
 	s.mu.Unlock()
-	s.Notify(ctx)
 	return nil
 }
 
@@ -663,7 +668,7 @@ func (s *Store) Save(ctx context.Context, changes map[string]map[string]json.Raw
 }
 
 // readToWrite starts a change of stored settings: it refuses one of settings the platform owns, and reads the backend. What that
-// read sanitised is left to the write that follows. The caller holds wmu.
+// read sanitised is left to the write that follows, and what it left out to the read after that, which notifies. The caller holds wmu.
 func (s *Store) readToWrite(ctx context.Context) error {
 	if err := s.refuseWrite(); err != nil {
 		return err

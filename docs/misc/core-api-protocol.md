@@ -336,7 +336,7 @@ Core's native settings (issue #3842). Core holds them in memory, loaded from a [
 
 `settings.Backend` (`go/pfb_core/settings/backend.go`) reads the projections with a revision and writes a whole new
 configuration against an expected revision. Core reads it at start (a failed read stops the start; the Outpost starts
-Core again) and on `SettingsChanged`, and writes through it on `InitializeSettings` and `SaveSettings`, except
+Core again), on `SettingsChanged` and at the start of every `SaveSettings`, and writes through it on `InitializeSettings` and `SaveSettings`, except
 through the platform file, which Core never writes: it refuses both. Values flow only from the backend into Core's memory.
 
 | Deployment | Flag | Backend |
@@ -365,7 +365,7 @@ command once, writes one JSON request to its stdin and reads one JSON reply from
 take 10 s, a write 20 s, and neither outlasts the 25 s of the method that asked: past either, the command's whole process
 group is killed, and the group is killed when any call ends, so nothing the command started outlives the call. Calls run
 one at a time. The method's 25 s starts with the method, so the wait for a turn counts against it: a call whose deadline
-has passed when its turn comes never starts the command. The wait itself is not cut short by the deadline. A write that
+has passed when its turn comes never starts the command, and a save's first read and its write share the 25 s. The wait itself is not cut short by the deadline. A write that
 timed out may still have been applied: the Outpost's next quarter-hour maintenance finds the revision moved and Core reads it. A reply over
 32 MiB (the feed projections carry custom lists), a non-zero exit, a reply that is not exactly one JSON object of
 version 1, a revision of 0, or read values the schema refuses fail the call. The configuration always exists, so
