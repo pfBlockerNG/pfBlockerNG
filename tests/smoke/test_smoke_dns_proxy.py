@@ -1714,6 +1714,25 @@ def test_the_start_lock_is_free_while_the_proxy_runs(rig: Rig, proxy_on: State) 
     )
 
 
+def test_a_start_closes_a_readable_start_lock_to_other_accounts(rig: Rig, proxy_on: State) -> None:
+    """Only root may open the start lock, since whoever can open it can hold it (issue #5362).
+
+    Given the proxy running and its lock file at mode 0644, as an earlier version left it, so `nobody` can lock it,
+    When the service is started again,
+    Then the start exits 0, the file has mode 0600 and belongs to root, and `nobody` can no longer open it.
+    """
+    probe = f"/usr/sbin/chroot -u nobody / /usr/bin/lockf -k -t 0 {START_LOCK} /usr/bin/true 2>&1; echo rc=$?"
+    before = _sh(rig.vm, f"chmod 0644 {START_LOCK}; {probe}")
+    assert before.stdout.strip() == "rc=0", f"before: nobody could not lock a 0644 file: {before.stdout!r}"
+
+    started = _sh(rig.vm, f"{PROXY_RC} start; echo rc=$?")
+
+    assert "rc=0" in started.stdout, f"a repeated start failed: {started.stdout!r} {started.stderr!r}"
+    assert _stat(rig.vm, START_LOCK, "%Lp %Su") == "600 root", _stat(rig.vm, START_LOCK, "%Lp %Su %N")
+    refused = _sh(rig.vm, probe).stdout
+    assert "Permission denied" in refused and "rc=0" not in refused, f"nobody could open the lock: {refused!r}"
+
+
 DECIDER_DIR = "/usr/local/pkg/pfblockerng/dns_proxy"
 DECIDER_APPLIED = "/var/unbound/pfb_dns_decider.applied"  # the decider's code record
 GATEWAY_APPLIED = f"{READY_FILE}.sha256"  # the gateway's binary record

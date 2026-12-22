@@ -18,6 +18,7 @@ Dispatch:
 Tests:
     test_cron_verb_skips_while_feed_pass_lock_held — second pass defers (rc=75) + logs
     test_cron_verb_proceeds_when_lock_free         — normal pass unaffected (rc=0)
+    test_another_account_cannot_hold_a_pass_lock   — a 0644 lock file is closed to other accounts by the next pass
 """
 
 from __future__ import annotations
@@ -165,4 +166,38 @@ def test_cron_verb_proceeds_when_lock_free(deployed_vm: SmokeVM) -> None:
     delta = _log_delta(vm, offset)
     assert _START_LINE in delta, f"expected {_START_LINE!r} in log delta, got: {delta!r}"
     assert _SKIP_LINE not in delta, f"a free lock must not produce a skip, log delta: {delta!r}"
+    h.wait_no_active_pfb_task(vm)
+
+
+@pytest.mark.parametrize(
+    "lock_path",
+    ["/var/db/pfblockerng/pfb_feed_pass.lock", "/usr/local/etc/pfb_schedule_dispatch.lock"],
+    ids=["feed-pass", "scheduler-dispatch"],
+)
+def test_another_account_cannot_hold_a_pass_lock(deployed_vm: SmokeVM, lock_path: str) -> None:
+    """Scenario: a lock file left readable by an earlier version (issue #5362).
+
+    Given the lock file has mode 0644 and `nobody` can lock it,
+    When one pass has run,
+    Then the file has mode 0600, `nobody` can no longer open it, and the next pass runs while `nobody` tries to hold it.
+    """
+    vm = deployed_vm
+    h.wait_no_active_pfb_task(vm)
+    as_nobody = f"/usr/sbin/chroot -u nobody / /usr/bin/lockf -k -t 0 {lock_path}"
+    before = vm.ssh(f"touch {lock_path}; chmod 0644 {lock_path}; {as_nobody} /usr/bin/true 2>&1; echo rc=$?")
+    assert before.stdout.strip() == "rc=0", f"before: nobody could not lock a 0644 file: {before.stdout!r}"
+
+    first = vm.ssh(f"{_PHP} {_PFB_PHP} cron", timeout=240.0)
+    assert first.returncode == 0, f"the pass that corrects the file failed: rc={first.returncode} {first.stderr!r}"
+    h.wait_no_active_pfb_task(vm)
+
+    # The holder, where it gets the lock, keeps it past the pass below and ends by itself.
+    vm.ssh(f"nohup {as_nobody} /bin/sleep 60 >/dev/null 2>&1 &")
+    second = vm.ssh(f"{_PHP} {_PFB_PHP} cron", timeout=240.0)
+    refused = vm.ssh(f"{as_nobody} /usr/bin/true 2>&1; echo rc=$?").stdout
+    mode = vm.ssh(f"stat -f '%Lp %Su' {lock_path}").stdout.strip()
+    vm.ssh("pkill -u nobody -x sleep; pkill -u nobody -x lockf")
+    assert mode == "600 root", f"{lock_path}: expected 600 root, got {mode!r}"
+    assert "Permission denied" in refused and "rc=0" not in refused, f"nobody could open {lock_path}: {refused!r}"
+    assert second.returncode == 0, f"a pass was deferred: rc={second.returncode} stderr={second.stderr!r}"
     h.wait_no_active_pfb_task(vm)
