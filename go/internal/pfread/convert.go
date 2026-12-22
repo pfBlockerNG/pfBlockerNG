@@ -111,7 +111,7 @@ func (c converter) steps(kind uint8) (out []step) {
 		r := &c.Rules[kind][i]
 		sets := c.Anchors[Anchor{kind, r.AnchorCall}]
 		bare := pfnl.Rule{Nr: r.Nr, Tracker: r.Tracker, Labels: r.Labels, Action: r.Action, AnchorCall: r.AnchorCall}
-		if r.AnchorCall == "" || (len(sets) > 0 || r.Tag != "") && !reflect.DeepEqual(*r, bare) {
+		if r.AnchorCall == "" || (len(sets) > 0 || r.Tag != "" || len(r.Others) > 0) && !reflect.DeepEqual(*r, bare) {
 			out = append(out, step{Rule: r})
 			continue
 		}

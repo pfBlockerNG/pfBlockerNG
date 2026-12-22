@@ -191,6 +191,16 @@ func TestATableInAnAnchorIsUnknown(t *testing.T) {
 				if s := res.Steps[len(res.Steps)-1]; res.Verdict != fwsim.VerdictUnknown || s.Rule != "filter/x/0" || s.Why != "anchor_table" {
 					t.Errorf("%s, not %t, %s: got %v by %+v", name, not, side, res.Verdict, s)
 				}
+				rule.Action, rule.Quick = pfnl.RDR, false
+				rule.RDR = pfnl.Pool{Targets: []pfnl.Target{{Addr: net("10.0.0.1/32")}}}
+				rule.Family = inet
+				rdr, err := fwsim.Simulate(Convert(&Loaded{
+					Rules:   map[uint8][]pfnl.Rule{pfnl.RDR: {{Nr: 0, Action: pfnl.RDR, AnchorCall: "x"}}},
+					Anchors: map[Anchor][]*pfnl.Ruleset{{pfnl.RDR, "x"}: {anchored("x", rule)}},
+				}), env, packetTo(tcp, "198.51.100.9", 443))
+				if err != nil || rdr.Steps[0].Rule != "rdr/x/0" || rdr.Steps[0].Why != "anchor_table" {
+					t.Errorf("%s, not %t, %s, for a port forward: got %+v, %v", name, not, side, rdr, err)
+				}
 				udp, err := fwsim.Simulate(Convert(l), env, packetTo(17, "198.51.100.9", 443))
 				if err != nil || udp.Verdict != fwsim.Passed {
 					t.Errorf("%s: another protocol: got %+v, %v, want passed", name, udp, err)
@@ -217,15 +227,15 @@ func TestATranslationAnchorSteppedIntoTwice(t *testing.T) {
 	}
 }
 
-// pf tags at the rule that steps into an anchor, also when the anchor holds no rules.
-func TestAnEmptyAnchorThatTagsIsUnknown(t *testing.T) {
-	l := &Loaded{Rules: map[uint8][]pfnl.Rule{pfnl.Filter: {
-		{Nr: 0, AnchorCall: "x", Tag: "a"},
-		{Nr: 1, Action: match, Iface: "igb9", Tag: "a"},
-		{Nr: 2, Action: drop, Tagged: "a"},
-	}}}
-	res, err := fwsim.Simulate(Convert(l), testEnv(), packetTo(tcp, "198.51.100.9", 443))
-	if err != nil || res.Verdict != fwsim.VerdictUnknown {
-		t.Errorf("got %+v, %v, want unknown", res, err)
+// pf tags, and picks the routing table, at the rule that steps into an anchor, also when the anchor holds no rules.
+func TestAnEmptyAnchorWithAnEffectIsUnknown(t *testing.T) {
+	for name, call := range map[string]pfnl.Rule{"a tag": {Tag: "a"}, "a routing table": {Others: []uint16{13}}} {
+		for kind, id := range map[uint8]string{pfnl.Filter: "filter/0", pfnl.RDR: "rdr/0"} {
+			call.Action, call.AnchorCall = kind, "x"
+			res, err := fwsim.Simulate(Convert(&Loaded{Rules: map[uint8][]pfnl.Rule{kind: {call}}}), testEnv(), packetTo(tcp, "198.51.100.9", 443))
+			if s := res.Steps[len(res.Steps)-1]; err != nil || s.Rule != id || s.Why != "anchor" {
+				t.Errorf("%s, %s: got %+v, %v, want unknown", name, id, res, err)
+			}
+		}
 	}
 }
