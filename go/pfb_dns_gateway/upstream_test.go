@@ -11,7 +11,6 @@ import (
 	"net/netip"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,15 +35,15 @@ type fakeUpstream struct {
 	queries chan seenQuery
 
 	// answer returns the datagrams (UDP) or, for its first element, the frame (TCP) sent back; none = silence.
-	// closeAfter closes each TCP connection once it has answered this many queries; hangUp closes it right
-	// after the header. All three are set by options, before the serving goroutines start.
-	answer     func(seenQuery) [][]byte
-	closeAfter int
-	hangUp     bool
+	// hangUp closes each TCP connection right after the header. Both are set by options, before the serving
+	// goroutines start.
+	answer func(seenQuery) [][]byte
+	hangUp bool
 
 	mu      sync.Mutex
 	conns   int
 	headers int
+	open    int // TCP connections the gateway has not closed
 
 	ipv6 bool
 }
@@ -62,8 +61,6 @@ func answering(fn func(seenQuery) [][]byte) upstreamOption {
 }
 
 func silent() upstreamOption { return answering(func(seenQuery) [][]byte { return nil }) }
-
-func closingAfter(n int) upstreamOption { return func(f *fakeUpstream) { f.closeAfter = n } }
 
 func hangingUp() upstreamOption { return func(f *fakeUpstream) { f.hangUp = true } }
 
@@ -141,6 +138,8 @@ func (f *fakeUpstream) serveTCP() {
 }
 
 func (f *fakeUpstream) serveConn(conn net.Conn) {
+	f.countOpen(1)
+	defer f.countOpen(-1)
 	defer conn.Close()
 	r := bufio.NewReader(conn)
 	fixed := make([]byte, 16)
@@ -157,7 +156,7 @@ func (f *fakeUpstream) serveConn(conn net.Conn) {
 	if f.hangUp {
 		return
 	}
-	for answered := 0; f.closeAfter == 0 || answered < f.closeAfter; answered++ {
+	for {
 		var size [2]byte
 		if _, err := io.ReadFull(r, size[:]); err != nil {
 			return
@@ -179,6 +178,18 @@ func (f *fakeUpstream) counts() (conns, headers int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.conns, f.headers
+}
+
+func (f *fakeUpstream) countOpen(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.open += n
+}
+
+func (f *fakeUpstream) openConns() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.open
 }
 
 func (f *fakeUpstream) next() seenQuery {
@@ -368,9 +379,7 @@ func TestExchangesStopWhenTheContextEnds(t *testing.T) {
 	}
 
 	ctx, cancel = context.WithCancel(context.Background())
-	conn := u.newTCP(headerFor(t, "ipv4 tcp"))
-	defer conn.close()
-	tcp := inBackground(func() []byte { return conn.exchange(ctx, query) })
+	tcp := inBackground(func() []byte { return u.exchangeTCP(ctx, ap("203.0.113.5:40000"), ap("198.51.100.1:53"), query) })
 	f.next()
 	cancel()
 	if got := exchange(t, tcp); got != nil {
@@ -390,9 +399,7 @@ func TestExchangesWithNothingListeningAreNoReply(t *testing.T) {
 	if got := u.exchangeUDP(context.Background(), headerFor(t, "ipv4 udp"), query); got != nil {
 		t.Fatalf("UDP: got %x, want nil", got)
 	}
-	conn := u.newTCP(headerFor(t, "ipv4 tcp"))
-	defer conn.close()
-	if got := conn.exchange(context.Background(), query); got != nil {
+	if got := u.exchangeTCP(context.Background(), ap("203.0.113.5:40000"), ap("198.51.100.1:53"), query); got != nil {
 		t.Fatalf("TCP: got %x, want nil", got)
 	}
 }
@@ -457,51 +464,10 @@ func TestTruncatedUDPReplyWhoseTCPRetryFailsIsNoReply(t *testing.T) {
 	}
 }
 
-// G16: one upstream connection per client connection, header once.
-func TestTCPUpstreamReusesOneConnectionAndSendsTheHeaderOnce(t *testing.T) {
-	f := newFakeUpstream(t)
-	u := newUpstream(f.addr, watchdog)
-	header := headerFor(t, "ipv4 tcp")
-	conn := u.newTCP(header)
-	defer conn.close()
-	for i := range 3 {
-		query := buildQuery(t, uint16(100+i), "example.", true)
-		got := conn.exchange(context.Background(), query)
-		seen := f.next()
-		if !bytes.Equal(seen.wire, query) || !bytes.Equal(got, echoWithQR(seen)[0]) {
-			t.Fatalf("exchange %d: Unbound saw %x and replied %x for %x", i, seen.wire, got, query)
-		}
-		if !bytes.Equal(seen.header, header) || !seen.tcp {
-			t.Fatalf("exchange %d: header %x tcp=%v, want %x tcp=true", i, seen.header, seen.tcp, header)
-		}
-	}
-	if conns, headers := f.counts(); conns != 1 || headers != 1 {
-		t.Fatalf("3 queries used %d connections and %d headers, want 1 and 1", conns, headers)
-	}
-}
-
-func TestTCPUpstreamClosedWhileIdleIsReopenedOnceWithAFreshHeader(t *testing.T) {
-	f := newFakeUpstream(t, closingAfter(1))
-	u := newUpstream(f.addr, watchdog)
-	conn := u.newTCP(headerFor(t, "ipv4 tcp"))
-	defer conn.close()
-	for i := range 2 {
-		query := buildQuery(t, uint16(200+i), "example.", true)
-		if got := conn.exchange(context.Background(), query); !bytes.Equal(got, echoWithQR(seenQuery{wire: query})[0]) {
-			t.Fatalf("exchange %d: got %x", i, got)
-		}
-	}
-	if conns, headers := f.counts(); conns != 2 || headers != 2 {
-		t.Fatalf("an idle-closed connection: %d connections and %d headers, want 2 and 2", conns, headers)
-	}
-}
-
 func TestTCPUpstreamThatFailsOnAFreshConnectionIsNotRetried(t *testing.T) {
 	f := newFakeUpstream(t, hangingUp())
 	u := newUpstream(f.addr, watchdog)
-	conn := u.newTCP(headerFor(t, "ipv4 tcp"))
-	defer conn.close()
-	if got := conn.exchange(context.Background(), buildQuery(t, 1, "example.", true)); got != nil {
+	if got := u.exchangeTCP(context.Background(), ap("203.0.113.5:40000"), ap("198.51.100.1:53"), buildQuery(t, 1, "example.", true)); got != nil {
 		t.Fatalf("got %x, want nil", got)
 	}
 	if conns, _ := f.counts(); conns != 1 {
@@ -512,10 +478,8 @@ func TestTCPUpstreamThatFailsOnAFreshConnectionIsNotRetried(t *testing.T) {
 func TestTCPUpstreamSilenceIsNoReplyAndDropsTheConnection(t *testing.T) {
 	f := newFakeUpstream(t, silent())
 	u := newUpstream(f.addr, 50*time.Millisecond)
-	conn := u.newTCP(headerFor(t, "ipv4 tcp"))
-	defer conn.close()
 	for i := range 2 {
-		if got := conn.exchange(context.Background(), buildQuery(t, uint16(i), "example.", true)); got != nil {
+		if got := u.exchangeTCP(context.Background(), ap("203.0.113.5:40000"), ap("198.51.100.1:53"), buildQuery(t, uint16(i), "example.", true)); got != nil {
 			t.Fatalf("exchange %d: got %x from a silent Unbound, want nil", i, got)
 		}
 	}
@@ -638,21 +602,6 @@ func TestExchangeUsesTCPWhenTheUDPDatagramCannotBeSent(t *testing.T) {
 					t.Fatalf("%d TCP connections, want 1", conns)
 				}
 			})
-			t.Run("pool", func(t *testing.T) {
-				f, u := newMarkedUpstream(t, c.ipv6)
-				wire, udpHeader, tcpHeader := paddedQuery(t, c.src, c.dst, c.payloadMax, 1)
-				p := u.newPool(tcpHeader)
-				t.Cleanup(p.close)
-				got := u.exchangeUDPThenPool(context.Background(), udpHeader, p, wire)
-				requireReply(t, got, markedReply(wire, true))
-				seen := f.next()
-				if !seen.tcp || !bytes.Equal(seen.header, tcpHeader) || !bytes.Equal(seen.wire, wire) {
-					t.Fatalf("pool retry: tcp=%v header=%x wire-len=%d, want the pooled TCP header and the same query", seen.tcp, head(seen.header), len(seen.wire))
-				}
-				if idle := len(p.idle); idle != 1 {
-					t.Fatalf("the TCP connection that answered was not kept (%d idle)", idle)
-				}
-			})
 		})
 	}
 }
@@ -691,11 +640,6 @@ func TestExchangeDoesNotUseTCPWhenUDPFailsOtherwise(t *testing.T) {
 	src, dst := ap("203.0.113.5:40000"), ap("198.51.100.1:53")
 	if got := u.exchangeUDPThenTCP(context.Background(), src, dst, query); got != nil {
 		t.Fatalf("UDP silence became %x", got)
-	}
-	p := u.newPool(headerFor(t, "ipv4 tcp"))
-	t.Cleanup(p.close)
-	if got := u.exchangeUDPThenPool(context.Background(), headerFor(t, "ipv4 udp"), p, query); got != nil {
-		t.Fatalf("UDP silence on the pool path became %x", got)
 	}
 	if conns, _ := f.counts(); conns != 0 {
 		t.Fatalf("a UDP failure opened %d TCP connections, want 0", conns)
@@ -753,38 +697,10 @@ func TestUpstreamTCPRejectsAReplyThatDoesNotCarryTheQueryID(t *testing.T) {
 			reply := c.reply
 			f := newFakeUpstream(t, answering(func(seenQuery) [][]byte { return [][]byte{reply} }))
 			u := newUpstream(f.addr, watchdog)
-			p := u.newPool(headerFor(t, "ipv4 tcp"))
-			t.Cleanup(p.close)
-			got := p.exchange(context.Background(), query)
-			idle := len(p.idle)
-			conns, _ := f.counts()
-			if got != nil || idle != 0 || conns != 1 {
-				t.Fatalf("got %x, idle %d, connections %d; want no reply, nothing idle, one dial", got, idle, conns)
+			got := u.exchangeTCP(context.Background(), ap("203.0.113.5:40000"), ap("198.51.100.1:53"), query)
+			if conns, _ := f.counts(); got != nil || conns != 1 {
+				t.Fatalf("got %x, connections %d; want no reply and one dial", got, conns)
 			}
 		})
-	}
-}
-
-func TestUpstreamTCPDeadlineDoesNotDialAgain(t *testing.T) {
-	var n atomic.Int32
-	f := newFakeUpstream(t, answering(func(q seenQuery) [][]byte {
-		if n.Add(1) == 1 {
-			return echoWithQR(q)
-		}
-		return nil
-	}))
-	u := newUpstream(f.addr, 150*time.Millisecond)
-	conn := u.newTCP(headerFor(t, "ipv4 tcp"))
-	defer conn.close()
-	first := buildQuery(t, 1, "example.", true)
-	if got := conn.exchange(context.Background(), first); !bytes.Equal(got, echoWithQR(seenQuery{wire: first})[0]) {
-		t.Fatalf("first exchange: got %x", got)
-	}
-	if got := conn.exchange(context.Background(), buildQuery(t, 2, "example.", true)); got != nil {
-		t.Fatalf("deadline returned %x, want nil", got)
-	}
-	conns, _ := f.counts()
-	if gotOpen := conn.conn != nil; gotOpen || conns != 1 {
-		t.Fatalf("connections %d, socket still open %v; a deadline must close the socket and not dial again", conns, gotOpen)
 	}
 }

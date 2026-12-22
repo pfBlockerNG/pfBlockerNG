@@ -70,8 +70,8 @@ func TestStreamClientsAskUnboundOverUDPAndOpenNoTCPConnections(t *testing.T) {
 }
 
 // A reply Unbound truncated over UDP reaches a stream client whole, from the TCP retry; both legs carry a PROXYv2
-// header naming the client (UDP header, then TCP header), and the retries of one client connection share one
-// upstream TCP connection.
+// header naming the client (UDP header, then TCP header). Each retry has an upstream TCP connection of its own, closed
+// once it is answered though the client stays connected: Unbound has few TCP slots.
 func TestTruncatedAnswerReachesAStreamClientWholeAndBothLegsNameTheClient(t *testing.T) {
 	for _, k := range streamKinds {
 		t.Run(k.name, func(t *testing.T) {
@@ -79,7 +79,8 @@ func TestTruncatedAnswerReachesAStreamClientWholeAndBothLegsNameTheClient(t *tes
 			r.autoForward()
 			c := k.dial(t, r)
 			gw := netip.MustParseAddrPort(c.RemoteAddr().String())
-			for i, name := range []string{"big.example.", "bigger.example."} {
+			names := []string{"big.example.", "bigger.example."}
+			for i, name := range names {
 				query := buildQuery(t, uint16(i+1), name, true)
 				tcpSend(t, c, query)
 				reply := tcpReply(t, c)
@@ -96,9 +97,10 @@ func TestTruncatedAnswerReachesAStreamClientWholeAndBothLegsNameTheClient(t *tes
 				if want := append(echoWithQR(viaTCP)[0], "full-answer"...); !bytes.Equal(reply, want) {
 					t.Fatalf("client got %x, want the whole answer from the TCP retry %x", reply, want)
 				}
+				eventually(t, "the upstream TCP connection to be closed once its answer is in", func() bool { return r.up.openConns() == 0 })
 			}
-			if upConns, headers := r.up.counts(); upConns != 1 || headers != 1 {
-				t.Fatalf("two truncated answers on one client connection used %d upstream TCP connections and %d headers, want 1 and 1", upConns, headers)
+			if upConns, headers := r.up.counts(); upConns != len(names) || headers != len(names) {
+				t.Fatalf("two truncated answers on one client connection used %d upstream TCP connections and %d headers, want one of each per answer", upConns, headers)
 			}
 		})
 	}

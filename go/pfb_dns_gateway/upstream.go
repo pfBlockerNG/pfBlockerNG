@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"os"
 	"slices"
 	"sync"
 	"syscall"
@@ -51,8 +50,9 @@ func proxyHeader(src, dst netip.AddrPort, tcp bool) ([]byte, error) {
 
 // upstream is Unbound's PROXY-protocol port. Every method answers nil for "no reply": silence, an error, or ctx ending.
 type upstream struct {
-	addr    string
-	timeout time.Duration // per exchange
+	addr      string
+	timeout   time.Duration // per exchange
+	tcpShares addrShares    // what each client address has of the TCP connections
 }
 
 func newUpstream(addr string, timeout time.Duration) *upstream {
@@ -222,160 +222,102 @@ func udpReplyFor(query, reply []byte, question *upstreamQuestion, ok bool) bool 
 // must ask for again over TCP.
 func truncated(reply []byte) bool { return len(reply) >= 3 && reply[2]&0x02 != 0 }
 
-// exchangeUDPThenTCP is for transports without a connection of their own. UDP is skipped when header+wire cannot
-// be one datagram. A truncated reply, or a write refused because the datagram was too long, is asked again over
-// a new TCP connection behind a header of its own. Any other UDP failure is no reply.
+// exchangeUDPThenTCP asks over UDP. UDP is skipped when header+wire cannot be one datagram. A truncated reply, or a
+// write refused because the datagram was too long, is asked again over TCP behind a header of its own. Any other UDP
+// failure is no reply. All of it, the wait for a place included, ends after two timeouts: the decider waits no longer.
 func (u *upstream) exchangeUDPThenTCP(ctx context.Context, src, dst netip.AddrPort, wire []byte) []byte {
+	ctx, cancel := context.WithTimeout(ctx, 2*u.timeout)
+	defer cancel()
 	header, err := proxyHeader(src, dst, false)
 	if err != nil {
 		return nil
 	}
-	return u.udpThen(ctx, header, wire, func() []byte {
-		tcpHeader, tcpErr := proxyHeader(src, dst, true)
-		if tcpErr != nil {
-			return nil
-		}
-		conn := u.newTCP(tcpHeader)
-		defer conn.close()
-		return conn.exchange(ctx, wire)
-	})
-}
-
-// exchangeUDPThenPool is exchangeUDPThenTCP for a client that has a connection of its own. The TCP retry uses one
-// of the client's pool connections, which stay open for the next truncated or oversized answer.
-func (u *upstream) exchangeUDPThenPool(ctx context.Context, udpHeader []byte, p *tcpPool, wire []byte) []byte {
-	return u.udpThen(ctx, udpHeader, wire, func() []byte { return p.exchange(ctx, wire) })
-}
-
-// udpThen asks over UDP, then calls tcp when the datagram cannot be sent or the reply is truncated.
-func (u *upstream) udpThen(ctx context.Context, header, wire []byte, tcp func() []byte) []byte {
 	reply, tooLong := u.exchangeUDPResult(ctx, header, wire)
-	if tooLong || truncated(reply) {
-		return tcp()
+	if !tooLong && !truncated(reply) {
+		return reply
 	}
-	return reply
+	return u.exchangeTCP(ctx, src, dst, wire)
 }
 
-// tcpUpstream is one upstream connection: opened on first use, header first, reused. Exchanges must not overlap.
-type tcpUpstream struct {
-	u      *upstream
-	header []byte
-	conn   net.Conn
-}
-
-func (u *upstream) newTCP(header []byte) *tcpUpstream { return &tcpUpstream{u: u, header: header} }
-
-func (t *tcpUpstream) close() {
-	if t.conn != nil {
-		_ = t.conn.Close()
-		t.conn = nil
+// exchangeTCP sends one query on a TCP connection of its own, closed once the reply is in: Unbound counts each one against
+// its few slots. An address over its share of them waits for one of its own to end, as long as ctx lasts.
+func (u *upstream) exchangeTCP(ctx context.Context, src, dst netip.AddrPort, wire []byte) []byte {
+	header, err := proxyHeader(src, dst, true)
+	if err != nil {
+		return nil
 	}
-}
-
-// tcpPool is the upstream TCP connections of one client connection, for the answers Unbound truncates over UDP:
-// single-flight tcpUpstreams, one taken per retry and put back after it. At most connPipeline retries are in flight, so
-// the pool never holds more. It dials nothing until the first truncated or oversized answer.
-type tcpPool struct {
-	u      *upstream
-	header []byte
-	mu     sync.Mutex
-	idle   []*tcpUpstream
-}
-
-func (u *upstream) newPool(header []byte) *tcpPool { return &tcpPool{u: u, header: header} }
-
-// exchange sends wire on an idle connection, or on a new one. A connection that failed is closed and not put back.
-func (p *tcpPool) exchange(ctx context.Context, wire []byte) []byte {
-	var t *tcpUpstream
-	p.mu.Lock()
-	if n := len(p.idle); n > 0 {
-		t, p.idle = p.idle[n-1], p.idle[:n-1]
+	release, ok := u.tcpShares.take(ctx, src.Addr())
+	if !ok {
+		return nil
 	}
-	p.mu.Unlock()
-	if t == nil {
-		t = p.u.newTCP(p.header)
+	defer release()
+	ctx, cancel := context.WithTimeout(ctx, u.timeout)
+	defer cancel()
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, "tcp", u.addr)
+	if err != nil {
+		return nil
 	}
-	reply := t.exchange(ctx, wire)
-	if t.conn != nil {
-		p.mu.Lock()
-		p.idle = append(p.idle, t)
-		p.mu.Unlock()
-	}
-	return reply
-}
-
-// close closes the idle connections; call it once no exchange is running.
-func (p *tcpPool) close() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, t := range p.idle {
-		t.close()
-	}
-	p.idle = nil
-}
-
-var errMismatchedID = errors.New("upstream reply does not carry the query id")
-
-// exchange sends one length-framed query. A reused connection is dialed once more only after an immediate EOF
-// or a reset, and only while the query context is still active. A deadline closes the socket and is not retried.
-func (t *tcpUpstream) exchange(ctx context.Context, wire []byte) []byte {
-	for range 2 {
-		reused := t.conn != nil
-		reply, err := t.try(ctx, wire)
-		if err == nil {
-			return reply
-		}
-		t.close() // a failed connection may still deliver a late reply for this query: never reuse it
-		if !reused || ctx.Err() != nil || !reusedTCPLost(err) {
-			return nil
-		}
-	}
-	return nil
-}
-
-// reusedTCPLost reports an immediate end of stream or a reset. A deadline is not one: it must not dial again.
-func reusedTCPLost(err error) bool {
-	if errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
-		return false
-	}
-	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() {
-		return false
-	}
-	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
-}
-
-// try writes one query and reads one reply. The reply counts only when it is at least 2 bytes and its id
-// matches; a mismatch closes the connection so a pool cannot reuse it.
-func (t *tcpUpstream) try(ctx context.Context, wire []byte) ([]byte, error) {
-	msg := binary.BigEndian.AppendUint16(nil, uint16(len(wire)))
-	if t.conn == nil {
-		dialer := net.Dialer{Timeout: t.u.timeout}
-		conn, err := dialer.DialContext(ctx, "tcp", t.u.addr)
-		if err != nil {
-			return nil, err
-		}
-		t.conn = conn
-		msg = slices.Concat(t.header, msg) // the header goes out once, in front of the first query
-	}
-	conn := t.conn
-	_ = conn.SetDeadline(time.Now().Add(t.u.timeout))
+	defer conn.Close()
 	defer interrupt(ctx, conn)()
-	if _, err := conn.Write(append(msg, wire...)); err != nil {
-		return nil, err
+	if _, err := conn.Write(slices.Concat(header, binary.BigEndian.AppendUint16(nil, uint16(len(wire))), wire)); err != nil {
+		return nil
 	}
 	var size [2]byte
 	if _, err := io.ReadFull(conn, size[:]); err != nil {
-		return nil, err
+		return nil
 	}
 	reply := make([]byte, binary.BigEndian.Uint16(size[:]))
 	if _, err := io.ReadFull(conn, reply); err != nil {
-		return nil, err
+		return nil
 	}
 	if len(wire) < 2 || len(reply) < 2 || reply[0] != wire[0] || reply[1] != wire[1] {
-		t.close()
-		return nil, errMismatchedID
+		return nil
 	}
-	return reply, nil
+	return reply
+}
+
+// maxUpstreamTCPPerAddr is the upstream TCP connections one client address has open at once: the queries one TCP or DoT
+// connection has in flight, and under half of Unbound's default 10 slots per thread.
+const maxUpstreamTCPPerAddr = 4
+
+// addrShares limits what one address holds at once to maxUpstreamTCPPerAddr places. Unlike addrLimit it makes the next one
+// wait. An address has an entry while it holds a place or waits for one.
+type addrShares struct {
+	mu    sync.Mutex
+	addrs map[netip.Addr]*addrShare
+}
+
+type addrShare struct {
+	places chan struct{}
+	users  int // holders and waiters; guarded by addrShares.mu
+}
+
+// take waits for a place of a, first come first served; false means ctx ended first. release gives the place back.
+func (l *addrShares) take(ctx context.Context, a netip.Addr) (release func(), ok bool) {
+	l.mu.Lock()
+	s := l.addrs[a]
+	if s == nil {
+		if l.addrs == nil {
+			l.addrs = map[netip.Addr]*addrShare{}
+		}
+		s = &addrShare{places: make(chan struct{}, maxUpstreamTCPPerAddr)}
+		l.addrs[a] = s
+	}
+	s.users++
+	l.mu.Unlock()
+	leave := func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if s.users--; s.users == 0 {
+			delete(l.addrs, a)
+		}
+	}
+	select {
+	case s.places <- struct{}{}:
+		return func() { <-s.places; leave() }, true
+	case <-ctx.Done():
+		leave()
+		return nil, false
+	}
 }

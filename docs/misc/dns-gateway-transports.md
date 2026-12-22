@@ -207,13 +207,20 @@ can come in another order than the queries. At 4 the connection is not read unti
 control pushes back, and nothing already accepted is dropped.
 
 Unbound is asked over UDP first, as for a DoH or DoQ client: a PROXYv2 header for UDP naming the client, one datagram
-exchange. Unbound counts every TCP connection against its few TCP slots (`incoming-num-tcp`, 10 per thread by default
-in pfSense), so clients that ask small names open none. Only a reply with TC set is asked again over TCP, on one of the
-connection's own Unbound TCP connections: opened behind a TCP PROXYv2 header naming the same client, kept for that
-client's next truncated answer, used for one exchange at a time; a connection that fails or times out is closed and
-never reused. The client gets the whole TCP answer. The one consequence: a client that a custom `allow_cookie` ACL
-covers (the pfSense GUI does not offer it) is refused over UDP, where a native Unbound would answer it over TCP. DoH and
-DoQ clients already behave this way.
+exchange. Unbound counts every TCP connection against its few TCP slots (`incoming-num-tcp`, 10 per thread by default in
+pfSense), so clients that ask small names open none. Only a reply with TC set is asked again over TCP, for every
+transport, behind a TCP PROXYv2 header naming the same client. Each such query has an Unbound TCP connection of its own,
+closed as soon as the reply is in or the exchange fails. The client gets the whole TCP answer. The one consequence: a
+client that a custom `allow_cookie` ACL covers (the pfSense GUI does not offer it) is refused over UDP, where a native
+Unbound would answer it over TCP.
+
+One client address has at most 4 Unbound TCP connections open at once, over all its connections and transports. A
+further large answer waits, first come first served, for one of them to end. A query that has no answer after two query
+timeouts (10 s), its wait included, is SERVFAIL, as when Unbound does not answer. One that gets its place during the
+second of them has only what is left of it. Known limits: the share is per address, so three addresses that each keep 4
+slow large names in flight can still fill the 10 slots of a one-thread Unbound; and a TCP or DoT client that closes
+looks like one that only stopped sending (below), so its waiting queries keep their place in line until they are
+answered or their time is up.
 
 A client that closes its sending side between two frames (a FIN, or a TLS close_notify) is still owed every answer: the
 queries it sent are decided and answered, then the connection is closed. A read that hits the idle timeout does the same:

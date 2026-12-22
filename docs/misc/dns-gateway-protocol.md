@@ -85,8 +85,7 @@ reply has TC set, again over TCP behind a stream PROXYv2 header for the same cli
 that failed. Only the SafeSearch chase issues a second FORWARD today: it must read the target's addresses whole, and a
 truncated reply says nothing about them. For a stream client (TCP, DoT, DoH, DoQ) every FORWARD goes over UDP and, when
 Unbound's reply has TC set, again over TCP behind a stream PROXYv2 header for the same client, so the client gets the
-whole answer; a TCP or DoT client keeps one pool of upstream TCP connections for those retries, DoH and DoQ open one per
-retry.
+whole answer. Each retry has an upstream TCP connection of its own.
 
 Over UDP the gateway keeps the first datagram that is Unbound's reply to the FORWARD and ignores every other one, such as a
 late reply to an earlier query on a reused local port. A reply is a whole 12-byte DNS header with the query's id and QR set,
