@@ -16971,12 +16971,12 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 			}
 
 			// Not CSV: the next row is examined afresh. A row led by a URL or a host (a '.' or two ':'), with or
-			// without a hosts line's address before it, is a plain row whose commas are in its remark or path. Other
-			// words before the first comma ('Host 8.8.8.8 seen,x,y') are a column, never a host.
+			// without a hosts line's address or '0' before it, is a plain row whose commas are in its remark or path.
+			// A date or a decimal ('21.12.2026 x.example seen,y') is no address: that row is columns.
 			else {
 				$csv_parser = $run_once = FALSE;
 				$host = '[^\s,.:/?#;]*+(?:\.|:[^\s,.:/?#;]*+:)[^\s,/?#;]*+';
-				if (preg_match("~^(?:{$host} ++)?+(?:[^\s,.:/?#;]++://|{$host}(?:[ /?#;]|$))~D", $line) === 1) {
+				if (preg_match("~^(?!(?:[0-9]++\.){1,2}[0-9]++ )(?:(?:0|{$host}) ++)?+(?:[^\s,.:/?#;]++://|{$host}(?:[ /?#;]|$))~D", $line) === 1) {
 					return $result('use');
 				}
 			}
