@@ -7,6 +7,7 @@ real CSRF login, and user-config-readonly enforced by config.lib.inc::write_conf
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import TYPE_CHECKING
 
@@ -246,6 +247,11 @@ def test_readonly_group_save_of_a_custom_list_writes_no_marker(
             _delete_scoped_user(vm, username, original_nextuid)
 
 
+def _visible_text(html: str) -> str:
+    """A page without its tags: pfSense repeats the request address in the breadcrumb link."""
+    return re.sub(r"<[^>]*>", "", html)
+
+
 def test_readonly_settings_pages_and_widget_say_the_save_was_refused(
     smoke_vm: SmokeVM, deployed_vm: SmokeVM, webgui_protocol: str, webui: WebUI
 ) -> None:
@@ -285,13 +291,16 @@ def test_readonly_settings_pages_and_widget_say_the_save_was_refused(
             ("hooks.php", "hook_description-0", hook),
         ):
             path = f"/pfblockerng/pfblockerng_{page}"
-            stored = scrape_form_fields(scoped.get(path).text).get(field, "")
+            loaded = scoped.get(path).text
+            stored = scrape_form_fields(loaded).get(field, "")
+            assert ("LastSaveMessage" in _visible_text(loaded)) == ("savemsg" in page), f"before-state: {page}"
             assert stored != overrides[field], f"before-state: {page} already holds the {field} this test submits"
             response = scoped.post(path, overrides, allow_redirects=False, timeout=300.0)
             assert response.status_code == 200, f"{page}: a refused save must render, not redirect"
             errors = input_errors_block(response.text)
             assert errors and refused in errors, f"{page}: no refusal shown: {response.text[-8000:]}"
-            assert "LastSaveMessage" not in response.text, f"{page}: the last save's message is shown beside the error"
+            shown = _visible_text(response.text)
+            assert "LastSaveMessage" not in shown, f"{page}: the last save's message is shown beside the error"
             assert scrape_form_fields(response.text).get(field, "") == overrides[field], f"{page}: {field} was lost"
             assert _write_state(vm) == before, f"{page}: the refused save changed config.xml or a pending/apply marker"
 
