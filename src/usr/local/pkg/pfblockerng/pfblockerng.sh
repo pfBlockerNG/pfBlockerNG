@@ -2417,6 +2417,19 @@ processet() {
 			{ print $1 > file[$2] }
 		' "${pfborig}${alias}.orig" || { etrc=$?; pfb_et_abort 'the category split' "${etrc}"; return "${etrc}"; }
 
+		# issue #5384: no row named a category, so nothing is published and the lists in service stay.
+		etany=
+		for etfile in "${etstage}/"*.txt; do
+			if [ -s "${etfile}" ]; then
+				etany=1
+			fi
+		done
+		if [ -z "${etany}" ]; then
+			rm -rf "${etstage}"
+			echo " [ ${alias} ] no row names an ET category; the lists in service are kept [ ${now} ]" | tee -a "${errorlog}"
+			return 1
+		fi
+
 		data="$(ls "${etstage}" | sed 's/\.txt//')"
 		printf "%-10s %-25s\n" '  Action' 'Category'
 		echo '-------------------------------------------'

@@ -26099,6 +26099,18 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 
 			// Process Emerging Threats IQRisk if required
 			if (strpos($list_url, 'iprepdata.txt') !== FALSE) {
+				// issue #5384: a plain download was renamed onto .orig; keep a gzip of the full body.
+				// One fixed name per feed: a copy left by a stopped pass is replaced by the next one.
+				if (!file_exists($file_download)) {
+					$et_raw_tmp = "{$file_download}.tmp";
+					if (!@copy($orig_download, 'compress.zlib://' . $et_raw_tmp)
+						|| !@rename($et_raw_tmp, $file_download)) {
+						if (is_file($et_raw_tmp)) {
+							@unlink($et_raw_tmp);
+						}
+						pfb_logger("\n[pfb_download] {$header} the full ET download was not kept; a later reload leaves the lists as they are\n", 2);
+					}
+				}
 				// issue #2683: gated on processet()'s exit status -- which is what lets
 				// issue #2658's ceiling ride along here.
 				exec(pfb_extract_cmd("{$pfb['script']} et {$header_esc} x x x x x {$pfb['etblock']} {$pfb['etmatch']} " . pfb_et_scope($header) . " {$elog}", PFB_EXTRACT_MAX_BLOCKS, FALSE), $output, $retval);

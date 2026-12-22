@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
-/** ET-IQRisk publication orders gunzip, newline normalization, then ET consumer. */
+/**
+ * ET-IQRisk publication orders gunzip, newline normalization, then the consumer.
+ * issue #5384: a reload without the full download leaves the published list as it is.
+ */
 final class GunzipTrailingNewlineWiringTest extends TestCase
 {
 	private const APPLY = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc';
@@ -118,12 +121,13 @@ final class GunzipTrailingNewlineWiringTest extends TestCase
 		$this->assertSame([], $events);
 	}
 
-	/** The supported reuse case: no fresh download, prior publication feeds the consumer. */
-	public function testMissingRawReusesPriorOrigForConsumer(): void
+	/** A reload without the full download leaves the published list as it is. */
+	public function testMissingRawLeavesPublishedListAsItIs(): void
 	{
 		$orig = "{$this->dir}/reuse.orig";
 		$events = [];
 		$this->assertNotFalse(file_put_contents($orig, "prior\n"));
+		$this->assertSame("prior\n", (string) file_get_contents($orig));
 
 		$this->assertFalse(pfb_apply_gunzip_orig_pipeline("{$this->dir}/missing.raw", $orig,
 			static function (string $published) use (&$events): void {
@@ -131,7 +135,8 @@ final class GunzipTrailingNewlineWiringTest extends TestCase
 			}
 		));
 
-		$this->assertSame(["prior\n"], $events);
+		$this->assertSame("prior\n", (string) file_get_contents($orig), 'a reload without the full download must leave the published list as it is');
+		$this->assertSame([], $events, 'a reload without the full download must not run the consumer');
 	}
 
 	/** Nothing to reuse and nothing downloaded means nothing to consume. */

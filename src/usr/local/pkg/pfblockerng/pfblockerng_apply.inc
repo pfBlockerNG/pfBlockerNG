@@ -307,27 +307,24 @@ function pfb_apply_geoip_orig_pipeline(string $source, string $orig, string $mir
 }
 
 function pfb_apply_gunzip_orig_pipeline(string $source, string $orig, ?callable $consumer = NULL): bool {
-	$published = FALSE;
-	if (file_exists($source)) {
-		// issue #2115: stage beside the active file — a redirect onto $orig truncates
-		// the last-good publication before gunzip's exit status can be read.
-		$staged = "{$orig}.tmp";
-		$output = array();
-		// issue #2658: same expansion ceiling every pfb_download() extraction runs under.
-		exec(pfb_extract_cmd('/usr/bin/gunzip -c ' . escapeshellarg($source) . ' > ' . escapeshellarg($staged)), $output, $retval);
-		if ($retval === 0 && pfb_apply_trailing_newline_ok($staged)) {
-			$published = @rename($staged, $orig);
-		}
-		if (!$published) {
-			@unlink($staged);
-			return FALSE;
-		}
+	// issue #5384: the full download is not kept, so the published list stays.
+	if (!file_exists($source)) {
+		return FALSE;
 	}
-	// A missing source is the supported reuse path: consume whatever is already published.
-	if ($consumer !== NULL && file_exists($orig)) {
+	// issue #2115: stage beside the active file — a redirect onto $orig truncates
+	// the last-good publication before gunzip's exit status can be read.
+	$staged = "{$orig}.tmp";
+	$output = array();
+	// issue #2658: same expansion ceiling every pfb_download() extraction runs under.
+	exec(pfb_extract_cmd('/usr/bin/gunzip -c ' . escapeshellarg($source) . ' > ' . escapeshellarg($staged)), $output, $retval);
+	if ($retval !== 0 || !pfb_apply_trailing_newline_ok($staged) || !@rename($staged, $orig)) {
+		@unlink($staged);
+		return FALSE;
+	}
+	if ($consumer !== NULL) {
 		$consumer($orig);
 	}
-	return $published;
+	return TRUE;
 }
 
 /**
@@ -4449,6 +4446,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									// pipeline call -- the supported pure-reuse path (no .raw) also
 									// returns FALSE, so only a leftover .raw may fail the pass.
 									$et_raw_exists = file_exists("{$file_dwn}.raw");
+									// Per feed: a status left by an earlier ET feed of this pass must not be read here.
+									$et_status = 0;
+									if (!$et_raw_exists) {
+										// issue #5384: without the full download the published lists stay.
+										pfb_logger("\n[ {$header} ] The full download is not kept; the lists are left as they are\n", 1);
+									}
 									$et_pipeline_ok = pfb_apply_gunzip_orig_pipeline(
 										"{$file_dwn}.raw", "{$file_dwn}.orig",
 										static function (string $orig) use ($pfb, $header, $header_esc, $elog, &$et_status): void {
@@ -4477,6 +4480,15 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 										$pfb_dl_failed = TRUE;
 										$pfb_reuse_ok = FALSE;
 										pfb_download_ledger_failure('ip', $alias, $header, $pfb['dbdir']);
+										// issue #5384: the reprocessed list is dropped before the parse; the list in service stays.
+										foreach (array('', '.xxhash128', '.md5', '.etag', '.lastmod') as $et_sfx) {
+											unlink_if_exists("{$file_dwn}.orig{$et_sfx}");
+										}
+										unlink_if_exists("{$file_dwn}.raw");
+										if (file_exists("{$pfbfolder}/{$header}.txt")) {
+											pfb_logger("\n  Keeping the published list\n ", 2);
+										}
+										continue;
 									}
 								}
 									if ($pfb_unstaged && $pfb_reuse_ok) {

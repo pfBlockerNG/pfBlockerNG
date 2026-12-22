@@ -14,6 +14,8 @@ use PHPUnit\Framework\TestCase;
  *
  * The helper contract tests below are executable; the call-site pins scan the
  * comment-free #993 sync monolith the way EtReuseProcessetStatusTest does.
+ *
+ * issue #5384: a reload without the full download leaves the published list as it is.
  */
 final class EtReusePipelineFailureGateTest extends TestCase
 {
@@ -85,11 +87,10 @@ final class EtReusePipelineFailureGateTest extends TestCase
 	}
 
 	/**
-	 * The supported pure-reuse path: no .raw at all, the already-published
-	 * .orig is consumed, and the helper's FALSE return must NOT be read as a
-	 * failure -- this is why the call-site gate guards on raw existence.
+	 * A reload without the full download leaves the published list as it is.
+	 * The helper still returns FALSE, and the consumer does not run.
 	 */
-	public function testMissingRawConsumesPublishedOrigAndReturnsFalse(): void
+	public function testMissingRawLeavesPublishedOrigAndSkipsConsumer(): void
 	{
 		$this->makeTempFeedDir();
 		file_put_contents(self::$tmpdir . '/feed.orig', "published\n");
@@ -102,7 +103,12 @@ final class EtReusePipelineFailureGateTest extends TestCase
 			}
 		);
 		$this->assertFalse($ok, 'no publish happened, so the publish flag stays FALSE');
-		$this->assertTrue($consumed, 'the pure-reuse path must consume the published .orig');
+		$this->assertFalse($consumed, 'a reload without the full download must not run the consumer');
+		$this->assertSame(
+			"published\n",
+			(string) file_get_contents(self::$tmpdir . '/feed.orig'),
+			'the published list must stay as it was'
+		);
 	}
 
 	/**
