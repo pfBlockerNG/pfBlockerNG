@@ -3446,7 +3446,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			// keep the whitelist, the ini and every reload back for good.
 			if ($pfb_dnsbl_republish && $pfb['dnsbl_publish_refused']) {
 				$pfb['domain_update'] = $pfb['dnsbl_publish_refused'] = $pfb['dnsbl_publish_failed'] = FALSE;
-				pfb_logger("\n The whitelist and the other settings of this Update apply to the lists in use.", 1);
+				pfb_logger("\n The previous lists stay with their group order, modes and TLD lists; the whitelist and the other settings are applied.", 1);
 			}
 		}
 
