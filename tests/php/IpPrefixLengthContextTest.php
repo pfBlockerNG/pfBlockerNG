@@ -42,6 +42,10 @@ final class IpPrefixLengthContextTest extends TestCase
 			'path, exclamation mark'        => ['_v4', '8.8.8.1/1!x', ['8.8.8.1']],
 			'IPv6 path, query'              => ['_v6', '2a00:1450::5/1?x', ['2a00:1450::5']],
 			'IPv6 path, percent escape'     => ['_v6', '2a00:1450::5/1%20x', ['2a00:1450::5']],
+			'query value'                   => ['_v4', 'http://name.example/x?ip=8.8.8.1/1&y=2', ['8.8.8.1']],
+			'IPv6 url without brackets'     => ['_v6', 'http://2a00:1450::5/1', ['2a00:1450::5']],
+			'IPv6 url with a user name'     => ['_v6', 'http://user@2a00:1450::5/8', ['2a00:1450::5']],
+			'IPv6 url beside a network'     => ['_v6', 'http://2a00:1450::5/1 2a00:1451::/32', ['2a00:1450::5', '2a00:1451::/32']],
 
 			// A network keeps its prefix length wherever feeds write one.
 			'alone'                         => ['_v4', '8.8.8.0/24', ['8.8.8.0/24']],
@@ -53,6 +57,8 @@ final class IpPrefixLengthContextTest extends TestCase
 			'single quotes'                 => ['_v4', "add('8.8.8.0/24')", ['8.8.8.0/24']],
 			'HTML cell'                     => ['_v4', '<td>8.8.8.0/24</td>', ['8.8.8.0/24']],
 			'HTML cell with an entity'      => ['_v4', '<td>8.8.8.0/24&nbsp;</td>', ['8.8.8.0/24']],
+			'HTML cell, numeric entity'     => ['_v4', '<td>8.8.8.0/24&#160;</td>', ['8.8.8.0/24']],
+			'remark in parentheses'         => ['_v4', '8.8.8.0/24(Google)', ['8.8.8.0/24']],
 			'rule address list'             => ['_v4', 'alert ip [8.8.8.0/24,8.8.4.0/24] any', ['8.8.8.0/24', '8.8.4.0/24']],
 			'parentheses'                   => ['_v4', 'Google (8.8.8.0/24)', ['8.8.8.0/24']],
 			'key=value'                     => ['_v4', 'net=8.8.8.0/24', ['8.8.8.0/24']],

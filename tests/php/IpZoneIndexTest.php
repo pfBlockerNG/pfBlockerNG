@@ -31,6 +31,7 @@ final class IpZoneIndexTest extends TestCase
 			'escape in a URL column'    => ['c2,http://b.example/g?k=::%41,2a00:1450::5', ['2a00:1450::5']],
 			'one hyphen in the text'    => ['fe80::1%eth0 2a00:1450::5 some-host', ['2a00:1450::5']],
 			'zone with a VLAN'          => ['fe80::1%igb0.100 2a00:1450::5', ['2a00:1450::5']],
+			'zone in brackets'          => ['[fe80::1%em0][2a00:1450::5]', ['2a00:1450::5']],
 			// The scoped address is dropped whole: neither it nor its network is an entry.
 			'scoped address alone'      => ['fe80::1%em0', []],
 			'scoped address and prefix' => ['x 2a00:1450::5%em0/64 y', []],
