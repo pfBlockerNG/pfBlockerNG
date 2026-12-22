@@ -1140,6 +1140,20 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame($nat, $r['nat']);
 	}
 
+	/** Issue #5394: GIVEN the user's firewall rule names a pfB_ alias without a family suffix WHEN an apply writes the rules THEN it keeps the alias it names. */
+	public function testAnApplyLeavesTheAliasesInTheUsersFirewallRulesAlone(): void
+	{
+		$rules = [['descr' => 'mine', 'type' => 'pass', 'interface' => 'lan', 'ipprotocol' => 'inet', 'source' => ['any' => ''],
+			'destination' => ['address' => 'pfB_DNSBL_VIPs']]];
+		$r = $this->applyOnce(self::at([self::ABUSE => ['1', self::OLD]]) + ['config' => ['filter/rule' => $rules],
+			'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)]),
+				'core' => [self::full(self::ABUSE, '2', self::NEW), self::text(self::NEW)]]]);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertContains('pfB_Abuse_v4 auto rule', array_column($r['rules'], 'descr'), 'before: the apply wrote the rules');
+		$this->assertSame($rules, array_values(array_filter($r['rules'], static fn (array $rule): bool => $rule['descr'] === 'mine')));
+	}
+
 	/** Issue #5132: GIVEN a table whose first load failed WHEN the next generation fails too THEN the mirror pf never held is not loaded back. */
 	public function testAFailedFirstLoadIsNoGenerationToLoadBack(): void
 	{
