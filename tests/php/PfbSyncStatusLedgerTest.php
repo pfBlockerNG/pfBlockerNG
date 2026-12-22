@@ -133,8 +133,18 @@ final class PfbSyncStatusLedgerTest extends TestCase
 	 */
 	private function runPhpChild(string $code, array $args, int $deadlineNs, ?array $env = NULL): array
 	{
+		return $this->runCommand([PHP_BINARY, '-r', $code, ...$args], $deadlineNs, $env);
+	}
+
+	/**
+	 * @param list<string> $command
+	 * @param array<string,string>|null $env the child's environment; NULL inherits this one
+	 * @return array{timed_out:bool,exit:int,stdout:string,stderr:string}
+	 */
+	private function runCommand(array $command, int $deadlineNs, ?array $env = NULL): array
+	{
 		$process = proc_open(
-			[PHP_BINARY, '-r', $code, ...$args],
+			$command,
 			[0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
 			$pipes,
 			NULL,
@@ -927,34 +937,15 @@ echo json_encode([
 	'callback_ran' => $callbackRan,
 ], JSON_THROW_ON_ERROR), "\n";
 PHP;
-		$descriptors = [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-		$process = proc_open([PHP_BINARY, '-r', $childCode, $extraPath, $this->dir], $descriptors, $pipes);
-		$this->assertIsResource($process, 'test fixture must launch an extra-only child process');
-		$deadline = hrtime(TRUE) + 5_000_000_000;
-		do {
-			$status = proc_get_status($process);
-			if (!$status['running']) {
-				break;
-			}
-			usleep(10000);
-		} while (hrtime(TRUE) < $deadline);
-		$timedOut = $status['running'];
-		if ($timedOut) {
-			proc_terminate($process, 9);
-		}
-		$output = stream_get_contents($pipes[1]);
-		$errors = stream_get_contents($pipes[2]);
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		$closeExitCode = proc_close($process);
+		$child = $this->runPhpChild($childCode, [$extraPath, $this->dir], 5_000_000_000);
 		foreach ($holders as $holder) {
 			flock($holder, LOCK_UN);
 			fclose($holder);
 		}
 
-		$this->assertFalse($timedOut, 'expected the child to finish, actual blocked');
-		$exitCode = $status['exitcode'] !== -1 ? $status['exitcode'] : $closeExitCode;
-		$this->assertSame(0, $exitCode, 'expected exit 0, actual ' . $exitCode . ' stderr=' . $errors);
+		$this->assertFalse($child['timed_out'], 'expected the child to finish, actual blocked');
+		$this->assertSame(0, $child['exit'], 'expected exit 0, actual ' . $child['exit'] . ' stderr=' . $child['stderr']);
+		$output = $child['stdout'];
 		$result = json_decode($output, TRUE);
 		$this->assertIsArray($result, 'expected JSON from the child, actual ' . $output);
 		$expectedSync = json_decode($syncRaw, TRUE);
@@ -1137,6 +1128,92 @@ PHP;
 		pfb_sync_status_open('ip', 'pfB_Example_v4', 'download', 'HTTP 404', $link, self::clockAt(1000));
 
 		$this->assertCount(1, pfb_sync_status_list_open($real), 'expected the failure in the folder behind the link');
+	}
+
+	/** A change removes the staged files that an interrupted write left long ago, and only those. */
+	public function testAChangeRemovesOldStagedFilesAndKeepsRecentOnes(): void
+	{
+		$old = $this->dir . '/.pfb_sync_status.old';
+		$recent = $this->dir . '/.pfb_sync_status.recent';	// another writer may still be about to rename it
+		$other = $this->dir . '/.pfb_schedule.old';
+		foreach ([$old, $recent, $other] as $file) {
+			file_put_contents($file, '{}');
+		}
+		touch($old, time() - 7200);
+		touch($other, time() - 7200);
+
+		pfb_sync_status_open('ip', 'pfB_Example_v4', 'download', 'HTTP 404', $this->dir, self::clockAt(1000));
+
+		$this->assertFileDoesNotExist($old);
+		$this->assertFileExists($recent);
+		$this->assertFileExists($other);
+		$this->assertCount(1, pfb_sync_status_list_open($this->dir));
+	}
+
+	/** A write whose rename fails (a folder is at the ledger's path) removes its staged file. */
+	public function testAWriteWhoseRenameFailsLeavesNoStagedFile(): void
+	{
+		$this->assertTrue(mkdir($this->dir . '/pfb_sync_status.json'));
+
+		pfb_sync_status_write_all(['ip' => []], $this->dir);
+
+		$this->assertSame(['pfb_sync_status.json'], $this->entryNames($this->dir));
+	}
+
+	/** A write that the system cuts short (a file size limit here) leaves the ledger as it was and no staged file. */
+	public function testAWriteThatIsCutShortKeepsTheLedger(): void
+	{
+		$kept = ['ip' => ['pfB_Keep_v4' => ['download' => ['message' => 'keep', 'first_seen' => 1, 'last_seen' => 1]]]];
+		pfb_sync_status_write_all($kept, $this->dir);
+		$extraPath = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
+		$childCode = <<<'PHP'
+require $argv[1];
+$message = str_repeat('x', 65536);
+echo file_put_contents($argv[2] . '/limit', $message) === FALSE ? 'limited' : 'unlimited';
+unlink($argv[2] . '/limit');
+pfb_sync_status_write_all(['ip' => ['pfB_New_v4' => ['download' => ['message' => $message]]]], $argv[2]);
+PHP;
+		// The limit is one block; the signal it raises is ignored, so the write returns a short count instead
+		$result = $this->runCommand(
+			['/bin/sh', '-c', 'trap "" 25; ulimit -f 1; exec "$@"', 'sh', PHP_BINARY, '-d', 'display_errors=stderr', '-r', $childCode, $extraPath, $this->dir],
+			5_000_000_000
+		);
+
+		$this->assertSame('limited', $result['stdout'], "before: the file size limit did not apply; stderr={$result['stderr']}");
+		$this->assertSame($kept, $this->decodedLedger());
+		$this->assertSame(['pfb_sync_status.json'], $this->entryNames($this->dir));
+	}
+
+	/** tempnam() can stage in the system temp folder instead: that copy never replaces the ledger's contents in place. */
+	public function testAFileStagedInAnotherFolderNeverReachesTheLedger(): void
+	{
+		$kept = ['ip' => ['pfB_Keep_v4' => ['download' => ['message' => 'keep', 'first_seen' => 1, 'last_seen' => 1]]]];
+		pfb_sync_status_write_all($kept, $this->dir);
+		$temp = '/dev/shm/pfb_sync_status_test_' . getmypid() . '_' . uniqid();	// another filesystem: a rename from it is a copy
+		$this->assertTrue(mkdir($temp, 0777));
+		chmod($temp, 0777);
+		chmod($this->dir . '/pfb_sync_status.json', 0666);
+		chmod($this->dir, 0555);
+		$extraPath = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
+		$childCode = <<<'PHP'
+require $argv[1];
+if (posix_geteuid() === 0) {
+	posix_seteuid(65534);	// root may write into a read-only folder
+}
+pfb_sync_status_write_all(['ip' => []], $argv[2]);
+echo sys_get_temp_dir();
+PHP;
+		try {
+			$result = $this->runPhpChild($childCode, [$extraPath, $this->dir], 5_000_000_000, ['TMPDIR' => $temp]);
+			$left = $this->entryNames($temp);
+		} finally {
+			chmod($this->dir, 0777);
+			rmdir_recursive($temp);
+		}
+
+		$this->assertSame($temp, $result['stdout'], "expected the child to finish with its own temp folder; stderr={$result['stderr']}");
+		$this->assertSame($kept, $this->decodedLedger());
+		$this->assertSame([], $left, 'expected nothing left in the temp folder');
 	}
 
 	/** A write into a read-only folder leaves the ledger there as it was. */
