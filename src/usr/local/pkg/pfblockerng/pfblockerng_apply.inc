@@ -2778,6 +2778,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 												continue;
 											}
 
+											// issue #5425: an AdGuard HTML filter ('site$$script[...]', '$@$') and an element-hiding row
+											// with a non-ASCII site name block no host. Dropped here, or the plain reader would cut a
+											// name or an address out of them.
+											if (!$custom && preg_match('~^[A-Za-z0-9._,\~*\x80-\xFF-]+(?:\$@?\$|#@?(?:\$\?|[?%$])?#)~', $line) === 1) {
+												continue;
+											}
+
 											// issue #4272: an Adblock feed's other lines are dropped (path rules such as
 											// '.imgur.com/lumbar.gif'), except a hostname, a hosts line or a hostname mask.
 											if ($abp_feed) {
