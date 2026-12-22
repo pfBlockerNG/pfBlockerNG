@@ -9,9 +9,10 @@ use PHPUnit\Framework\TestCase;
 /**
  * IPv4 lists: 'start-end' ranges.
  *
- * In the Auto format a row may be a PeerGuardian row, '<name>:<start>-<end>', whose name is dropped. A row that
- * starts with an address, a network or a range lists that, and what follows is a remark, which the Auto format
- * drops. Zero-padded octets are decimal in a range, as they are in a single address.
+ * The first entry of a row decides: a range loads only when it comes first, or first after the name of a PeerGuardian
+ * row ('<name>:<start>-<end>'). A later range never loads, and single addresses load as in a row without a range: in the
+ * Auto format, a row that starts with an address and a blank loads that address only. Zero-padded octets are decimal in
+ * a range, as they are in a single address.
  */
 #[CoversFunction('pfb_ip_parse_line')]
 final class IpRangeRowTest extends TestCase
@@ -57,6 +58,58 @@ final class IpRangeRowTest extends TestCase
 	public function testARemarkNeverReplacesTheAddressOfItsRow(string $line, array $entries): void
 	{
 		$this->assertEntries($entries, $line, 'auto');
+	}
+
+	/** @return array<string, array{string, list<string>}> line, entries, the same in both formats */
+	public static function firstEntryRows(): array
+	{
+		return [
+			// An address first: no range of the row loads, nor do its ends.
+			'range in a URL path'           => ['http://93.184.216.34/x/8.8.0.0-8.8.255.255', ['93.184.216.34']],
+			'range at the end of a URL'     => ['http://93.184.216.34/x:8.8.0.0-8.8.255.255', ['93.184.216.34']],
+			'range in the path of an address' => ['93.184.216.34/8.8.8.8-8.8.8.8/login.php', ['93.184.216.34']],
+			'range in a later column'       => ['93.184.216.34,see 8.8.0.0-8.8.255.255', ['93.184.216.34']],
+			'range after a colon'           => ['93.184.216.34,net:8.8.0.0-8.8.255.255', ['93.184.216.34']],
+			'range between addresses'       => ['93.184.216.34,8.8.0.0-8.8.255.255,1.1.1.1', ['93.184.216.34', '1.1.1.1']],
+			'network, then a range'         => ['93.184.216.0/24,8.8.0.0-8.8.255.255', ['93.184.216.0/24']],
+			'range in a remark'             => ['93.184.216.34 # net 8.8.0.0-8.8.255.255', ['93.184.216.34']],
+			'decoded URL host, then a range' => ['http://0x5db8d822/8.8.0.0-8.8.255.255', ['93.184.216.34']],
+			'mail column with a range'      => ['93.184.216.34,name,8.8.8.8-8.8.8.8@mail.example', ['93.184.216.34']],
+			// A range first: it loads, with the single addresses after it.
+			'range, then an address'        => ['8.8.4.0-8.8.4.255,93.184.216.34', ['8.8.4.0/24', '93.184.216.34']],
+			'range, then a second range'    => ['8.8.4.0-8.8.4.255,8.8.0.0-8.8.255.255', ['8.8.4.0/24']],
+			'range, second range, address'  => ['8.8.4.0-8.8.4.255,8.8.0.0-8.8.255.255,93.184.216.34', ['8.8.4.0/24', '93.184.216.34']],
+			'text, then a range'            => ['name,8.8.4.0-8.8.4.255,93.184.216.34', ['8.8.4.0/24', '93.184.216.34']],
+			'padded range, then an address' => ['008.008.004.000-008.008.004.255,93.184.216.34', ['8.8.4.0/24', '93.184.216.34']],
+			'range that holds the address'  => ['8.8.4.4-8.8.4.4,8.8.4.4', ['8.8.4.4']],
+			// PeerGuardian rows: the range is the first entry after the name.
+			'name with an address inside'   => ['Host 93.184.216.34 Ltd:4.53.2.12-4.53.2.15', ['4.53.2.12/30']],
+			'the same, zero-padded'         => ['Host 93.184.216.34 Ltd:004.053.002.012-004.053.002.015', ['4.53.2.12/30']],
+		];
+	}
+
+	/** @param list<string> $entries */
+	#[DataProvider('firstEntryRows')]
+	public function testTheFirstEntryOfARowDecides(string $line, array $entries): void
+	{
+		foreach (['auto', 'regex'] as $pftype) {
+			$this->assertEntries($entries, $line, $pftype);
+		}
+	}
+
+	public function testARangeAfterAnInvalidUrlHostDoesNotLoad(): void
+	{
+		foreach (['auto', 'regex'] as $pftype) {
+			$result = pfb_ip_parse_line('http://08.08.08.08/8.8.0.0-8.8.255.255', pfb_ip_regex_config() + [
+				'vtype'         => '_v4',
+				'pftype'        => $pftype,
+				'custom'        => FALSE,
+				'cidr_floor_v4' => 'Disabled',
+				'cidr_floor_v6' => 'Disabled',
+				'suppression'   => 'on',
+			]);
+			$this->assertSame([[], 1], [$result['entries'], $result['parse_fail_delta']], $pftype);
+		}
 	}
 
 	/** @return array<string, array{string, list<string>}> line, entries */
