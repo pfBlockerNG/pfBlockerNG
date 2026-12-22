@@ -199,11 +199,12 @@ its own next check or by the next Update that builds, without asking for another
 *Amendment 2026-12-22 (issue #5500): an `apply` Update also builds every selected Blacklist category whose provider's
 `.update` marker is there, as a scheduled Update inside the window does, besides the pending feeds. `pendingFeeds`
 selects no category: the marker is the record of a new download, so one a `Pending` decision held back is built by the `apply`
-Update the window's opening asks for (issue #5486), which consumes the marker once every category of the provider was built.
-A category it cannot run or that fails keeps the marker and its last good list; a scheduled Update is due by the
-marker when at least one selected category of the provider can run, and the `apply` Update still pays `applyHeld`, so no other apply is asked for. A category without a marker is
-left alone. Before, an `apply` Update dropped the categories, so the new download stayed unused until a scheduled Update ran
-inside the window (`go/pfb_core/update/worklist/worklist.go` `Build`).*
+Update the window's opening asks for (issue #5486), whose settle consumes the marker once every selected
+category of the provider was built. A category it cannot run or that fails keeps the marker and its last good list. The marker
+starts no Update: the next scheduled Update that runs builds again by it, when at least one selected category of the provider
+can run. The `apply` Update still pays `applyHeld`, so no other apply is asked for. A category without a marker is left alone.
+Before, an `apply` Update dropped the categories, so the new download stayed unused until a scheduled Update ran inside the
+window or somebody started one by hand (`go/pfb_core/update/worklist/worklist.go` `Build`).*
 
 ### 4. Locks
 
