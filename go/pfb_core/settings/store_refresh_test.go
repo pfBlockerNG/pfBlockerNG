@@ -77,7 +77,7 @@ func storeOver(t *testing.T, b *refreshBackend) *Store {
 }
 
 // movedUnderCore puts b at revision 5 with values a store at revision 1 does not hold (a restore or an HA receive wrote
-// config.xml behind Core's back), and has it refuse the next write as the adapter does.
+// the backend behind Core's back), and has it refuse the next write, as a backend that compares revisions does.
 func movedUnderCore(b *refreshBackend) {
 	b.revision = 5
 	b.values = map[string]map[string]any{"dns": {"decisionCacheMax": int64(9000), "control": true}}
@@ -96,7 +96,7 @@ func TestSaveRereadsTheBackendWhenItsWriteConflicts(t *testing.T) {
 	if snap := get(t, st, "dns"); snap.Revision != 1 || decisionCacheMax(t, st) != int64(5000) {
 		t.Fatalf("before the save: %s, want revision 1 and decisionCacheMax 5000", jsonOf(t, snap))
 	}
-	movedUnderCore(b)
+	b.onWrite = func() { movedUnderCore(b) } // after the read the save starts with
 
 	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"cnameValidation": true}}`)); !isConflict(err) {
 		t.Fatalf("Save over a moved backend = %v, want a conflict", err)
@@ -129,9 +129,11 @@ func TestInitializeRereadsTheBackendWhenItsWriteConflicts(t *testing.T) {
 func TestSaveKeepsItsStateWhenTheRereadAfterAConflictFails(t *testing.T) {
 	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(5000)}})
 	st := storeOver(t, b)
-	movedUnderCore(b)
-	b.readErr = errString("the backend is gone")
-	reads := b.reads
+	var reads int
+	b.onWrite = func() {
+		movedUnderCore(b)
+		b.readErr, reads = errString("the backend is gone"), b.reads
+	}
 
 	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"cnameValidation": true}}`)); !isConflict(err) {
 		t.Fatalf("Save = %v, want the conflict, not the failed re-read", err)
@@ -148,7 +150,8 @@ func TestSaveDoesNotRereadWhenTheBackendRefusesAValidationError(t *testing.T) {
 	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(5000)}})
 	st := storeOver(t, b)
 	b.writeErr = &ValidationError{Fields: []FieldError{{Field: "dns.cnameValidation", Message: "the adapter refuses it"}}}
-	reads := b.reads
+	var reads int
+	b.onWrite = func() { reads = b.reads }
 
 	_, err := st.Save(t.Context(), changes(t, `{"dns": {"cnameValidation": true}}`))
 	if got := strings.Join(validationFields(err), ","); got != "dns.cnameValidation" {
@@ -233,8 +236,8 @@ func TestSaveRereadReportsTheRevisionTheStoreHolds(t *testing.T) {
 func TestSaveKeepsTheWrittenValuesWhenTheRereadAfterItFails(t *testing.T) {
 	b := newRefreshBackend(1, map[string]map[string]any{"dns": {"decisionCacheMax": int64(5000)}})
 	st := storeOver(t, b)
-	b.readErr = errString("the backend is gone")
-	reads := b.reads
+	var reads int
+	b.onWrite = func() { b.readErr, reads = errString("the backend is gone"), b.reads }
 
 	res, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`))
 	if err != nil {

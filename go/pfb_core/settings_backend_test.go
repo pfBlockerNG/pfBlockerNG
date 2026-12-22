@@ -31,7 +31,11 @@ func newFakeAdapter(t *testing.T, reply string) *fakeAdapter {
 	t.Helper()
 	f := &fakeAdapter{t: t, dir: t.TempDir()}
 	f.path = filepath.Join(f.dir, "adapter.sh")
-	f.script(`cat > "$D/req"; echo run >> "$D/runs"; grep -q '"op":"write"' "$D/req" && cp "$D/req" "$D/wreq"; cat "$D/reply"`)
+	f.script(`cat > "$D/req"; echo run >> "$D/runs"
+if grep -q '"op":"write"' "$D/req"; then cp "$D/req" "$D/wreq"
+  if [ -e "$D/wreply" ]; then cat "$D/wreply"; if [ -e "$D/after" ]; then mv "$D/after" "$D/reply"; fi; exit 0; fi
+fi
+cat "$D/reply"`)
 	f.reply(reply)
 	return f
 }
@@ -44,6 +48,14 @@ func (f *fakeAdapter) script(body string) {
 func (f *fakeAdapter) reply(s string) {
 	f.t.Helper()
 	replaceFile(f.t, filepath.Join(f.dir, "reply"), s+"\n", 0o600)
+}
+
+// writeReply answers each later write with s, and the reads after it with after when that is given.
+func (f *fakeAdapter) writeReply(s string, after ...string) {
+	f.t.Helper()
+	for i, text := range append([]string{s}, after...) {
+		replaceFile(f.t, filepath.Join(f.dir, []string{"wreply", "after"}[i]), text+"\n", 0o600)
+	}
 }
 
 // replaceFile replaces path with text through a rename (#4416): Core runs the adapter, and the fake Outpost reads its files,
@@ -279,7 +291,7 @@ func TestSettingsChangedAnswersUnavailableWhileTheAdapterFailsAndRecovers(t *tes
 func TestSaveSettingsGoesThroughTheAdapterAndWritesNothingInTheStateDirectory(t *testing.T) {
 	f := newFakeAdapter(t, readReply(t, 5, nil))
 	c := startCore(t, scratchDir(t), "--settings-backend-cmd", f.path)
-	f.reply(readReply(t, 9, map[string]any{"control": true})) // answers the write (its revision) and the read after it
+	f.writeReply(`{"version":1,"revision":9}`, readReply(t, 9, map[string]any{"control": true}))
 	saved := c.post("SaveSettings", `{"requestId":"s1","changes":{"dns":{"control":true}}}`)
 	if saved.status != http.StatusOK || !bytes.Contains(saved.body, []byte(`"revision":9`)) {
 		t.Fatalf("SaveSettings = %d %s, want the adapter's revision 9", saved.status, saved.body)
@@ -315,21 +327,27 @@ func TestAnAdaptersRefusalOfASaveMapsToTheAPICodes(t *testing.T) {
 		status      int
 		code        string
 		fields      []string
+		message     string
 	}{
-		{"conflict", `{"version":1,"error":{"code":"conflict","message":"config.xml is at revision 8"}}`, http.StatusConflict, codeConflict, nil},
+		{"conflict", `{"version":1,"error":{"code":"conflict","message":"config.xml is at revision 8"}}`, http.StatusConflict, codeConflict, nil,
+			"config.xml is at revision 8"},
+		{"conflict without a message", `{"version":1,"error":{"code":"conflict"}}`, http.StatusConflict, codeConflict, nil, "the adapter holds the settings at another revision"},
 		{"invalid_argument", `{"version":1,"error":{"code":"invalid_argument","message":"bad",` +
 			`"fieldErrors":[{"field":"dns.decisionCacheMax","message":"too big"}]}}`, http.StatusBadRequest, codeInvalidArgument,
-			[]string{"changes.dns.decisionCacheMax"}},
+			[]string{"changes.dns.decisionCacheMax"}, "too big"},
 		{"unavailable", `{"version":1,"error":{"code":"unavailable","message":"write_config refused"}}`, http.StatusServiceUnavailable,
-			codeUnavailable, nil},
+			codeUnavailable, nil, "write_config refused"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeAdapter(t, readReply(t, 5, nil))
 			c := startCore(t, scratchDir(t), "--settings-backend-cmd", f.path)
-			f.reply(tc.reply)
-			wantError(t, c.post("SaveSettings", `{"requestId":"s1","changes":{"dns":{"control":true}}}`),
-				tc.status, tc.code, tc.fields...)
+			f.writeReply(tc.reply)
+			got := c.post("SaveSettings", `{"requestId":"s1","changes":{"dns":{"control":true}}}`)
+			wantError(t, got, tc.status, tc.code, tc.fields...)
+			if !bytes.Contains(got.body, []byte(tc.message)) {
+				t.Errorf("SaveSettings = %s, want it to say %q", got.body, tc.message)
+			}
 			if snap := snapshotOf(t, c.post("GetSettings", `{}`)); snap.Revision != 5 || snap.Projections[0].Value["control"] != false {
 				t.Errorf("GetSettings after the refused save = %+v, want revision 5 and control off", snap)
 			}

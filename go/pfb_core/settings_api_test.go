@@ -202,7 +202,10 @@ const (
 	adapterConflicts = `echo '{"version":1,"error":{"code":"conflict","message":"the configuration moved"}}'`
 	// adapterStallsAfterLoad answers the read that loads the store and stalls on every read after it.
 	adapterStallsAfterLoad = `if [ -e "$D/loaded" ]; then ` + adapterStalls + `; fi; true > "$D/loaded"; ` + adapterReads
-	saveParams             = `{"requestId":"r1","changes":{"dns":{"idnMode":"on"}}}`
+	// adapterStallsAfterWrite answers every read until a write that ran wrote, and stalls on every read after it.
+	adapterStallsAfterWrite = `if [ -e "$D/wrote" ]; then ` + adapterStalls + `; fi; ` + adapterReads
+	wrote                   = `true > "$D/wrote"; `
+	saveParams              = `{"requestId":"r1","changes":{"dns":{"idnMode":"on"}}}`
 )
 
 // pidIn is the pid the adapter recorded in dir/name.
@@ -326,7 +329,7 @@ func TestAStalledAdapterReadEndsWhenTheMethodsContextEnds(t *testing.T) {
 
 func TestASaveSettingsWhoseReReadIsCutOffStillAnswersTheRevisionItWrote(t *testing.T) {
 	// The write answers; the read that follows it stalls until the method's context ends, and that read is best effort.
-	dir, res, err := stalledCall(t, "SaveSettings", saveParams, adapterStallsAfterLoad, adapterWrites)
+	dir, res, err := stalledCall(t, "SaveSettings", saveParams, adapterStallsAfterWrite, wrote+adapterWrites)
 	if err != nil {
 		t.Fatalf("SaveSettings = %T: %v, want the save the adapter took", err, err)
 	}
@@ -338,7 +341,7 @@ func TestASaveSettingsWhoseReReadIsCutOffStillAnswersTheRevisionItWrote(t *testi
 
 func TestASaveSettingsConflictIsStillAConflictWhenTheReReadItStartsIsCutOff(t *testing.T) {
 	// The adapter refuses the write as a conflict; Core reads again (best effort) and that read stalls.
-	dir, _, err := stalledCall(t, "SaveSettings", saveParams, adapterStallsAfterLoad, adapterConflicts)
+	dir, _, err := stalledCall(t, "SaveSettings", saveParams, adapterStallsAfterWrite, wrote+adapterConflicts)
 	var e *apiError
 	if !errors.As(err, &e) || e.Code != codeConflict {
 		t.Errorf("SaveSettings = %T: %v, want the %s *apiError the adapter's refusal maps to", err, err, codeConflict)

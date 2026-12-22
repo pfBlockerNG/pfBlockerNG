@@ -50,6 +50,17 @@ func initialized(t *testing.T) (*Store, string) {
 	return st, dir
 }
 
+// stores has the backend of st hold values, whatever a save would say of them, and st read them.
+func stores(t *testing.T, st *Store, values map[string]map[string]any) {
+	t.Helper()
+	if _, err := st.backend.Write(t.Context(), st.revision, values, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func projection(t *testing.T, snap Snapshot, id string) ProjectionValue {
 	t.Helper()
 	for _, p := range snap.Projections {
@@ -183,22 +194,6 @@ func TestInitializeRefusesInvalidSettingsWhole(t *testing.T) {
 	}
 	if get(t, st).Initialized {
 		t.Error("a refused Initialize initialized the store")
-	}
-}
-
-// MigrateBypass saves only over the revision it compared: a save in between has the store refuse it under its lock.
-func TestASaveOverAnOlderRevisionConflictsAndChangesNothing(t *testing.T) {
-	st, _ := initialized(t)
-	older := st.revision
-	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`)); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	before := jsonOf(t, get(t, st))
-	if _, err := st.save(t.Context(), &older, changes(t, `{"dns": {"cnameValidation": true}}`)); !isConflict(err) {
-		t.Errorf("save over revision %d = %v, want a conflict", older, err)
-	}
-	if after := jsonOf(t, get(t, st)); after != before {
-		t.Errorf("the conflicting save changed the store:\n before %s\n after  %s", before, after)
 	}
 }
 

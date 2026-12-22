@@ -168,12 +168,12 @@ final class CoreSettingsIngestParityTest extends TestCase
 	}
 
 	/** @return array<string, mixed> Core's write of the read with $change applied to its `ingest` */
-	private function writeIngest(callable $change, ?int $revision = NULL): array
+	private function writeIngest(callable $change): array
 	{
 		$read = $this->read();
 		$settings = $read['settings'];
 		$settings['ingest'] = $change($settings['ingest']);
-		return $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $revision ?? $read['revision'], 'settings' => $settings]);
+		return $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings]);
 	}
 
 	public function testTheFixtureHoldsTheCoverageMatrixAndHostileRows(): void

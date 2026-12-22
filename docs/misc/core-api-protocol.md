@@ -290,9 +290,11 @@ Core's native settings (issue #3842). Core holds them in memory, loaded from a [
   [`hooks`](#projection-hooks) are read-only.
 - **Revision and generations.** The configuration *revision* names the state Core read last. It comes from the backend and is
   compared only for equality. A client sends none with a save (issue #5330): pfSense writes `config.xml` whole, and the last
-  writer wins whatever pfBlockerNG checks, so `SaveSettings` applies its changes to what Core read last and a request that
-  still holds `expectedRevision` is `invalid_argument` (an unknown parameter). Core passes that revision to its backend
-  with each write, and a backend may refuse the write when its configuration moved since (`settings.json` does). A projection's *generation* is derived from its value as a read shows it (53 bits of the
+  writer wins whatever pfBlockerNG checks, so `SaveSettings` reads the backend, applies its changes to that configuration and writes it, as a pfSense page reads
+  `config.xml` when its request starts. What a page stored before the save started is kept, though Core had not read it yet;
+  of two saves that overlap, the last one to write wins. A request that
+  still holds `expectedRevision` is `invalid_argument` (an unknown parameter). Core passes the revision it read to its backend
+  with the write, and a backend may refuse the write when its configuration moved since (`settings.json` does). A projection's *generation* is derived from its value as a read shows it (53 bits of the
   SHA-256 of its JSON, secrets as their presence): it is never stored, stays equal across Core restarts while the value
   is unchanged, and moves when what a read shows changes.
 - **`settings` / `changes`.** An object of projection id → field → value. JSON `null` resets a field to its default.
@@ -325,8 +327,10 @@ Core's native settings (issue #3842). Core holds them in memory, loaded from a [
   unknown field still stops the start. Likewise a field may map a legacy stored token to its current value, as
   `PfbConfig`'s read adapters do (#4060): a DNSBL mechanism `enabled`, the removed VIP response, loads as
   `disabled_log`, and the API refuses `enabled`.*
-- **Replay and restarts.** The `requestId` memory is the process's own. A retry after a restart gets `conflict` (the
-  revision moved, or the settings are initialized) instead of the first result; the client then reads `GetSettings`.
+- **Replay and restarts.** The `requestId` memory is the process's own. After a restart, a repeated
+  `InitializeSettings` gets `conflict` (the settings are initialized) instead of the first result, and a repeated
+  `SaveSettings` is applied again, over whatever was stored since. A client that does not know whether its save ran reads
+  `GetSettings` first.
 
 ### Settings backends
 
@@ -441,12 +445,12 @@ not a JSON bool fails the read.
 
 A read carries secrets (feed credentials, the proxy password, the Blacklist providers' passwords) to Core; only Core's API hides them. A write carries `ingest`
 as Core read it; the adapter never writes it, and refuses (`invalid_argument`, field errors `ingest.<field>`) a write whose
-`ingest` differs from what config.xml and the platform project: a Core that read the box before an address or the proxy
-changed gets that refusal until it reads again (a page's notice or the quarter-hour maintenance has it read).
+`ingest` differs from what config.xml and the platform project. Core reads both when a save starts, so only an address or
+proxy that changes during the save is refused so, and the next save reads it.
 
 A refusal is `{"version": 1, "error": {"code", "message", "fieldErrors"}}`: `conflict` (another adapter's refusal of a
 configuration that moved; the pfSense adapter answers none), `invalid_argument` (a malformed request or value; nothing written), `unavailable` (nothing was
-written: a lock stayed taken, the platform refused the write, ...). While it serves Core, the adapter calls Core's DNS statistics
+written: the platform refused the write, ...). While it serves Core, the adapter calls Core's DNS statistics
 methods and nothing else: a `metricsClientIp` change runs `MetricsClientReconcile`, and after a failed grant or undo
 `GetDNSBLStats` and `GetResolverStats` (issue #4449). They share no lock with the settings store, so they never wait on the save that waits on the
 adapter.
@@ -491,7 +495,7 @@ generation change. A fault is the same `invalid_argument` with the same field er
 `changes` (`changes.dns.decisionCacheMax`), except the rules for an entry a write adds to `noAaaaList`, for an IP
 group a write adds, for a permitted or denied domain a write adds to a Group Policy and for a reference a change adds to an alias or a Schedule the platform does not have (`missing_alias`, `missing_schedule`), which only a write (`SaveSettings`, `InitializeSettings`) applies. An item those rules refuse also hides
 its list's list-wide errors, such as a repeated feed header, which the dry run still reports. A page's dry run sends the projection as `config.xml` holds it,
-which may carry an entry Core has not loaded yet. A pass says the values are valid, not that a later `SaveSettings` finds the revision unchanged.
+which may carry an entry Core has not loaded yet. A pass says the values are valid, not that a later `SaveSettings` succeeds.
 
 #### Checking a whole settings document offline
 
@@ -848,8 +852,7 @@ Writes change only changed keys, together with the other projections in one `wri
 provider id is `invalid_argument` naming the field: this projection cannot create them. An item left out of either list
 is unchanged, not deleted. Provider selection removes its id from `blacklist_selected` or appends it, preserving the
 other ids' order. Category changes write the existing item's `selected` CSV, and a changed username or password writes the item's
-`username` or `password` (`""` clears it). A write that changes a provider's title or feed is `invalid_argument` after
-the revision check, so a Core that read before config.xml moved gets `conflict`. Group patches apply after feed merges;
+`username` or `password` (`""` clears it). A write that changes a provider's title or feed is `invalid_argument`. Group patches apply after feed merges;
 a group deleted by a feed projection in the same save is not patched. All these values participate in the revision.
 After a `SaveSettings`, Core reads its backend again, so derived schedule membership is current at once.
 
@@ -867,8 +870,8 @@ from the valid defaulted projection.
 What the feed phase (the Core translation of the download and parse stages, map #3813) reads of the package settings and of the
 platform it runs on (issue #3975), published as `settings/ingest`. It is **read-only** ([`readOnly`](#settings)): Core never
 changes it, the adapter never writes it, and a change set that names it is refused. A fact that is the box's own (an interface
-address, a VIP, the proxy) moves the revision when it changes, as `bindAddress` does; a Core that read before it gets `conflict`
-once and reads again, and the Update's start reads the backend again ([Update and schedule](#update-and-schedule)).
+address, a VIP, the proxy) moves the revision when it changes, as `bindAddress` does; a save's
+start and the Update's start read the backend again ([Update and schedule](#update-and-schedule)).
 
 | Field | Type, default | config.xml / platform (PHP reader) |
 |---|---|---|
@@ -1122,7 +1125,7 @@ runs Core against it, hostile rows included, and pins that a read shows each sec
 
 The Update hook rows of the Hooks page (issue #4031), published as `settings/hooks`. It is **read-only**
 ([`readOnly`](#settings)): the Outpost's page owns the rows, the adapter never writes them, and a write whose `hooks` differs from
-what config.xml projects is refused (`invalid_argument`, field errors `hooks.<field>`), after the revision check, as for `ingest`.
+what config.xml projects is refused (`invalid_argument`, field errors `hooks.<field>`), as for `ingest`.
 It holds one field, `rows`: a list keyed by `id`, in the stored order.
 
 | Row field | Type, default | Stored row (PHP reader) |
@@ -2939,8 +2942,8 @@ the rc script by `PfbCoreServiceTest`; the server by `go/pfb_core/*_test.go`.
 
 On pfSense `config.xml` is Core's settings backend. The rc script starts Core with `--settings-backend-cmd
 /usr/local/pkg/pfblockerng/pfb_core_settings.sh`, which runs `pfblockerng.inc core_settings`: `pfb_core_settings_backend()`
-answers `read` with `pfb_core_dns_settings()` and writes as pfSense's pages do, taking no lock (issue #5330): it checks the
-revision, writes only the fields that differ, runs `write_config()` (so Config History, backups and HA sync cover the
+answers `read` with `pfb_core_dns_settings()` and writes as pfSense's pages do, taking no lock (issue #5330): it
+writes only the fields that differ, runs `write_config()` (so Config History, backups and HA sync cover the
 change), marks the changes pending for the next Update, and reports a refused `write_config()` as `unavailable`. A change
 of `metricsClientIp` goes through `pfb_metrics_client_save()`, as the General page's does, and calls Core's
 `MetricsClientReconcile`. The revision is

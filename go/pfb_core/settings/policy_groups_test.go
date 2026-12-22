@@ -47,6 +47,7 @@ func TestAGroupPolicysDNSBLGroupsStayThere(t *testing.T) {
 
 	// The platform dropped the group behind Core's back: another save passes, also one of the policy itself.
 	st.values["feeds/dnsbl"]["groups"] = []any{}
+	stores(t, st, st.values)
 	saved("another projection", `"dns": {"replyLogging": false}`)
 	saved("the policy as it was", `"policy/clients": {"policies": [{"id": "p", "name": "Kids", "enabled": true}]}`)
 	refused("another missing group", `"policy/clients": {"policies": [{"id": "p", "dnsblGroups": [{"group": "Adverts"}, {"group": "None"}]}]}`, field+"[1].group")
@@ -75,6 +76,7 @@ func TestADNSBLGroupForPoliciesOnlyIsThere(t *testing.T) {
 		}
 	}
 	st.values["schedule"]["categoryProviders"] = []any{} // gone behind Core's back: it stands in no save's way
+	stores(t, st, st.values)
 	if _, err := st.Save(t.Context(), changes(t, `{"dns": {"replyLogging": false}}`)); err != nil {
 		t.Errorf("a save beside a name that was gone already = %v", err)
 	}
@@ -162,6 +164,7 @@ func TestTheDryRunHoldsAPolicysRegexToWhatTheSaveDoes(t *testing.T) {
 			t.Fatal(err)
 		}
 		st.values["policy/clients"]["policies"].([]any)[0].(map[string]any)["denyRegex"] = []any{map[string]any{"pattern": "a(b"}} // as an older version stored it
+		stores(t, st, st.values)
 		dry := st.Validate(changes(t, c.change))
 		_, saved := st.Save(t.Context(), changes(t, c.change))
 		for how, err := range map[string]error{"dry run": dry, "save": saved} {

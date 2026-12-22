@@ -53,7 +53,7 @@ func TestValidateSettingsIsADryRunOfSaveSettings(t *testing.T) {
 				return
 			}
 			wantError(t, got, http.StatusBadRequest, codeInvalidArgument, c.field)
-			// The same changes through SaveSettings (at the revision the store holds) give the same field errors.
+			// The same changes through SaveSettings give the same field errors.
 			save := h.post("/v1/SaveSettings", `{"requestId":"s`+strconv.Itoa(i)+`","changes":`+c.changes+`}`)
 			wantError(t, save, http.StatusBadRequest, codeInvalidArgument, c.field)
 			if v, s := fieldErrorsOf(t, got), fieldErrorsOf(t, save); v != s {

@@ -19,13 +19,18 @@ const (
 // and empties the list, in one save (issue #1621). With an empty list it changes nothing, so it may run again, also after a
 // save that failed: the backend may have stored that one. Core
 // calls it once it serves a snapshot with that policy, which the Update builds ahead (BypassMigrated): the clients never lose their bypass.
-// It stores nothing when the settings are no longer of revision, the one Core compared the served policy with.
+// It stores nothing when the settings, read again first, are no longer of revision, the one Core compared the served policy with.
 func (s *Store) MigrateBypass(ctx context.Context, revision uint64) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	if err := s.readToWrite(ctx); err != nil {
+		return err
+	}
 	now, change, err := s.bypassChange()
 	if err != nil || change == nil || now != revision { // a save since: the next Update migrates the list as it is then
 		return err
 	}
-	_, err = s.save(ctx, &revision, change)
+	_, err = s.save(ctx, change)
 	return err
 }
 

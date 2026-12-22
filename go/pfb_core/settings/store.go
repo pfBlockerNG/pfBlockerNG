@@ -580,14 +580,14 @@ func generation(values map[string]any) uint64 {
 	return binary.BigEndian.Uint64(sum[:8]) >> 11
 }
 
-// write has the backend store values at expected. The new values are the state as soon as the backend took them, even when
-// it then reports an error, and not before: a refused or failed write changes nothing, except that a *ConflictError (the
+// write has the backend store values at the revision the store holds. The new values are the state as soon as the backend
+// took them, even when it then reports an error, and not before: a refused or failed write changes nothing, except that a *ConflictError (the
 // configuration moved under Core) has the state re-read, best effort: a failed read keeps the state. The caller holds wmu.
-func (s *Store) write(ctx context.Context, expected uint64, values map[string]map[string]any) (uint64, error) {
+func (s *Store) write(ctx context.Context, values map[string]map[string]any) (uint64, error) {
 	s.mu.Lock()
 	renamed := s.renamed
 	s.mu.Unlock()
-	revision, err := s.backend.Write(ctx, expected, values, renamed)
+	revision, err := s.backend.Write(ctx, s.revision, values, renamed)
 	if revision != 0 {
 		s.set(true, revision, values)
 	}
@@ -636,7 +636,7 @@ func (s *Store) Initialize(ctx context.Context, settings map[string]map[string]j
 	if errs != nil {
 		return Result{}, &ValidationError{Fields: errs}
 	}
-	revision, err := s.write(ctx, 0, values)
+	revision, err := s.write(ctx, values)
 	if err != nil {
 		return Result{}, err
 	}
@@ -647,28 +647,34 @@ func (s *Store) Initialize(ctx context.Context, settings map[string]map[string]j
 	return res, nil
 }
 
-// Save applies changes (projection → field → value; null resets a field to its default) to the configuration as the store
-// last read it, and the backend is asked to write it at that revision (issue #5330: a client sends none, the last writer
-// wins). The whole result is validated before the backend is asked: any error rejects it all. An accepted save moves
+// Save applies changes (projection → field → value; null resets a field to its default) to the configuration as the backend
+// holds it when the save starts, and the backend is asked to write it at that revision (issue #5330: a client sends none, the
+// last writer wins). A failed read fails the save, as Reload. The whole result is validated before the backend is asked: any error rejects it all. An accepted save moves
 // to the revision the backend answers, then reads the backend again (best effort: a failed read keeps the written values)
 // so Core holds what it stored, which it may have normalized. The result is that state: its revision, and the projections
 // whose values differ from before the save.
 func (s *Store) Save(ctx context.Context, changes map[string]map[string]json.RawMessage) (Result, error) {
-	return s.save(ctx, nil, changes)
-}
-
-// save is Save; with want set, a store no longer at that revision refuses it as a *ConflictError.
-func (s *Store) save(ctx context.Context, want *uint64, changes map[string]map[string]json.RawMessage) (Result, error) {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	if err := s.refuseWrite(); err != nil {
+	if err := s.readToWrite(ctx); err != nil {
 		return Result{}, err
 	}
+	return s.save(ctx, changes)
+}
+
+// readToWrite starts a change of stored settings: it refuses one of settings the platform owns, and reads the backend. What that
+// read sanitised is left to the write that follows. The caller holds wmu.
+func (s *Store) readToWrite(ctx context.Context) error {
+	if err := s.refuseWrite(); err != nil {
+		return err
+	}
+	return readError(s.load(ctx, false))
+}
+
+// save is Save after readToWrite. The caller holds wmu.
+func (s *Store) save(ctx context.Context, changes map[string]map[string]json.RawMessage) (Result, error) {
 	if !s.initialized {
 		return Result{}, &ConflictError{Message: "the settings are not initialized yet"}
-	}
-	if want != nil && *want != s.revision {
-		return Result{}, &ConflictError{Message: fmt.Sprintf("the settings are at revision %d, not %d", s.revision, *want)}
 	}
 	values := make(map[string]map[string]any, len(s.schema.Projections))
 	var errs []FieldError
@@ -690,7 +696,7 @@ func (s *Store) save(ctx context.Context, want *uint64, changes map[string]map[s
 		return Result{}, &ValidationError{Fields: errs}
 	}
 	before := s.values
-	if _, err := s.write(ctx, s.revision, values); err != nil {
+	if _, err := s.write(ctx, values); err != nil {
 		return Result{}, err
 	}
 	_ = s.fetch(ctx)
@@ -709,14 +715,19 @@ func (s *Store) save(ctx context.Context, want *uint64, changes map[string]map[s
 func (s *Store) Reload(ctx context.Context) (Snapshot, error) {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	if err := s.fetch(ctx); err != nil {
-		var b *BackendError
-		if !errors.As(err, &b) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			err = &BackendError{Err: err}
-		}
+	if err := readError(s.fetch(ctx)); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(nil)
+}
+
+// readError is a load's error as a caller gets it: a *BackendError, except that a call its context ended keeps the error that says so.
+func readError(err error) error {
+	var b *BackendError
+	if err == nil || errors.As(err, &b) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	return &BackendError{Err: err}
 }
 
 // Validate is Save's validation without the write: changes are checked over the current settings (the defaults while

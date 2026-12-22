@@ -232,7 +232,7 @@ func TestAnAdaptersRefusalAnswersOneGenericCode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeAdapter(t, readReply(t, 5, nil))
 			c := startCore(t, scratchDir(t), "--settings-backend-cmd", f.path)
-			f.reply(tc.reply)
+			f.writeReply(tc.reply)
 			got := c.post("SaveSettings", `{"requestId":"s1","changes":{"dns":{"control":true}}}`)
 			wantOneFieldError(t, json.RawMessage(fieldErrorsOf(t, got)), tc.field, "platform_refused", `{"detail":"`+tc.message+`"}`, tc.message)
 		})

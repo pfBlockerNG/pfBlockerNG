@@ -29,7 +29,11 @@ func newFakeAdapter(t *testing.T, reply string) *fakeAdapter {
 	t.Helper()
 	f := &fakeAdapter{t: t, dir: t.TempDir()}
 	f.path = filepath.Join(f.dir, "adapter.sh")
-	f.script(`cat > "$D/req"; echo run >> "$D/runs"; grep -q '"op":"write"' "$D/req" && cp "$D/req" "$D/wreq"; cat "$D/reply"`)
+	f.script(`cat > "$D/req"; echo run >> "$D/runs"
+if grep -q '"op":"write"' "$D/req"; then cp "$D/req" "$D/wreq"
+  if [ -e "$D/wreply" ]; then cat "$D/wreply"; if [ -e "$D/after" ]; then mv "$D/after" "$D/reply"; fi; exit 0; fi
+fi
+cat "$D/reply"`)
 	f.reply(reply)
 	return f
 }
@@ -44,6 +48,16 @@ func (f *fakeAdapter) script(body string) {
 }
 
 func (f *fakeAdapter) reply(s string) { f.t.Helper(); f.replyBytes([]byte(s + "\n")) }
+
+// writeReply answers each later write with s, and the reads after it with after when that is given.
+func (f *fakeAdapter) writeReply(s string, after ...string) {
+	f.t.Helper()
+	for i, text := range append([]string{s}, after...) {
+		if err := os.WriteFile(filepath.Join(f.dir, []string{"wreply", "after"}[i]), []byte(text+"\n"), 0o600); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
 
 func (f *fakeAdapter) replyBytes(b []byte) {
 	f.t.Helper()
@@ -366,7 +380,7 @@ const allDnsFields = `{"cnameValidation":false,"control":true,"controlLegacy":fa
 func TestSaveWritesThroughTheAdapter(t *testing.T) {
 	f := newFakeAdapter(t, readReply(t, 7, nil))
 	st := loadFake(t, f, 0)
-	f.reply(readReply(t, 9, map[string]any{"control": true})) // answers the write (its revision) and the read after it
+	f.writeReply(`{"version":1,"revision":9}`, readReply(t, 9, map[string]any{"control": true}))
 	res, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`))
 	if err != nil {
 		t.Fatalf("Save: %v", err)
@@ -396,8 +410,8 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 		`"categoryProviders":[],"categoryUpdates":false,"groups":[],"hour":0,"minute":0,"scheduledUpdates":true,"weekday":7},"spoa":{"aliases":"","enabled":false}}}`; f.lastWrite() != want {
 		t.Errorf("the adapter was sent\n %s\n want\n %s", f.lastWrite(), want)
 	}
-	if f.runs() != 3 || f.request() != `{"version":1,"op":"read"}` {
-		t.Errorf("the adapter ran %d times, last asked %s: want the Load, the write, then a read of what it stored", f.runs(), f.request())
+	if f.runs() != 4 || f.request() != `{"version":1,"op":"read"}` {
+		t.Errorf("the adapter ran %d times, last asked %s: want the Load, a read, the write, then a read of what it stored", f.runs(), f.request())
 	}
 	if res.Revision != 9 || len(res.Projections) != 1 || res.Projections[0].Value["control"] != true {
 		t.Errorf("Save = %s, want the adapter's revision 9 and settings/dns with control on", jsonOf(t, res))
@@ -459,13 +473,13 @@ func TestAnAdapterThatRefusesAWriteLeavesTheValuesAsTheyWere(t *testing.T) {
 			f := newFakeAdapter(t, good)
 			st := loadFake(t, f, 0)
 			before := jsonOf(t, get(t, st))
-			f.reply(c.reply)
+			f.writeReply(c.reply)
 			err := save(st)
 			if err == nil {
 				t.Fatal("Save took the adapter's refusal")
 			}
 			c.check(t, err)
-			wantRuns := 2 // the Load and the one write
+			wantRuns := 3 // the Load, the read a save starts with and the one write
 			if isConflict(err) {
 				wantRuns++ // and the read of the configuration that moved
 			}
@@ -484,7 +498,7 @@ func TestAnAdapterThatRefusesAWriteLeavesTheValuesAsTheyWere(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := jsonOf(t, get(t, st))
-		f.script(beat + "\nsleep 30")
+		f.script(`if grep -q '"op":"read"'; then cat "$D/reply"; exit 0; fi; ` + beat + "\nsleep 30")
 		start := time.Now()
 		err = save(st)
 		if elapsed := time.Since(start); elapsed > slow {
@@ -515,8 +529,8 @@ func TestTheAdapterBackendRefusesInitializeAndNeverAsksTheAdapterToWrite(t *test
 func TestASlowAdapterWriteDoesNotBlockReadsOrValidation(t *testing.T) {
 	f := newFakeAdapter(t, readReply(t, 7, nil))
 	st := loadFake(t, f, 0)
-	f.script(`cat > "$D/req"; touch "$D/started"; sleep 2; cat "$D/reply"`)
-	f.reply(`{"version":1,"revision":9}`)
+	f.script(`if grep -q '"op":"read"'; then cat "$D/reply"; exit 0; fi
+touch "$D/started"; sleep 2; rm "$D/reply"; echo '{"version":1,"revision":9}'`) // the read after the write fails
 	saved := make(chan error, 1)
 	go func() {
 		_, err := st.Save(t.Context(), changes(t, `{"dns": {"control": true}}`))

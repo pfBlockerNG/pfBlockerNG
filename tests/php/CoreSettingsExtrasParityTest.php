@@ -109,12 +109,12 @@ final class CoreSettingsExtrasParityTest extends TestCase
 	}
 
 	/** @return array<string, mixed> Core's write of the read with $change laid over its `extras` */
-	private function writeExtras(array $change, ?int $revision = NULL): array
+	private function writeExtras(array $change): array
 	{
 		$read = $this->read();
 		$settings = $read['settings'];
 		$settings['extras'] = array_replace($settings['extras'], $change);
-		return $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $revision ?? $read['revision'], 'settings' => $settings]);
+		return $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings]);
 	}
 
 	public function testTheFixtureHoldsTheCoverageMatrixAndHostileRows(): void

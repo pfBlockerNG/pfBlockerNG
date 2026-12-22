@@ -82,6 +82,7 @@ func TestARegexListGainsOnlyPatternsThatAreServed(t *testing.T) {
 	} {
 		st, _ := initialized(t)
 		st.values["policy/dnsbl"]["regexList"] = []any{map[string]any{"pattern": "a(b"}} // as an older version stored it
+		stores(t, st, st.values)
 		dry := st.Validate(changes(t, c.change))
 		_, saved := st.Save(t.Context(), changes(t, c.change))
 		for how, err := range map[string]error{"dry run": dry, "save": saved} {
@@ -131,7 +132,7 @@ func TestADescriptionEditOfAStoredRegexIsTaken(t *testing.T) {
 		if errs != nil {
 			t.Fatalf("%s: a load refuses the stored settings: %v", c.why, errs)
 		}
-		st.values = values
+		stores(t, st, values)
 		dry := st.Validate(changes(t, "{"+c.change+"}"))
 		_, saved := st.Save(t.Context(), changes(t, "{"+c.change+"}"))
 		for how, err := range map[string]error{"dry run": dry, "save": saved} {

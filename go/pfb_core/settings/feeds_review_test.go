@@ -114,7 +114,7 @@ func TestNoFeedTakesTheHeaderOfAGroupsOwnEntries(t *testing.T) {
 		if errs != nil {
 			t.Fatalf("%s: a load refuses the stored settings: %v", c.why, errs)
 		}
-		st.values = stored
+		stores(t, st, stored)
 		dry := st.Validate(changes(t, c.change))
 		_, saved := st.Save(t.Context(), changes(t, c.change))
 		for how, err := range map[string]error{"dry run": dry, "save": saved} {

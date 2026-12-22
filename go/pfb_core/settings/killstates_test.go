@@ -111,7 +111,7 @@ func TestAWriteToTheAdapterLeavesOutTheKillStatesOptionsAtTheirDefaults(t *testi
 		`{"policy/ip": {"killStates": true}}`:                                     `"killStates":true`,
 		`{"feeds/ipv6": {"groups": [{"name": "Abuse", "statesRemoval": false}]}}`: `"statesRemoval":false`,
 	} {
-		f.reply(`{"version":1,"error":{"code":"invalid_argument","message":"no","fieldErrors":[{"field":"x","message":"no such field"}]}}`)
+		f.writeReply(`{"version":1,"error":{"code":"invalid_argument","message":"no","fieldErrors":[{"field":"x","message":"no such field"}]}}`)
 		var invalid *ValidationError
 		if _, err := st.Save(t.Context(), changes(t, change)); !errors.As(err, &invalid) {
 			t.Errorf("Save(%s) = %v, want the adapter's refusal", change, err)
