@@ -6948,6 +6948,9 @@ EOF;
 	# lockf holds the lock (file kept, at most 10 s) while this script runs itself once more; the variable stops that inner run
 	# from locking again. The stop takes no lock, so a start that waits can still be stopped.
 	if [ -z "\${PFB_DNS_PROXY_START_LOCKED:-}" ]; then
+		# Only root may open the lock file (issue #5362): whoever can open it can hold the lock. The subshell keeps this script's umask.
+		( umask 077; true >> {$lockfile} ) 2>/dev/null || true
+		/bin/chmod 0600 {$lockfile} 2>/dev/null || true
 		PFB_DNS_PROXY_START_LOCKED=1 /usr/bin/lockf -k -t 10 {$lockfile} /bin/sh "\$0" start
 		lockstatus="\$?"
 		if [ "\${lockstatus}" -eq 75 ]; then
@@ -7798,9 +7801,10 @@ function pfb_dns_proxy_roll_back(?string $what = NULL, ?string $next = NULL, ?st
 
 	// The marker as it stands before this rollback waits for anything: a snapshot another recovery consumed or replaced meanwhile is not ours
 	$expected_saved ??= (string) PfbConfig::read('dns/pfb_dns_saved');
+	// The run directory, not the shared temporary one: only root can create a file there.
 	// Exec'd descendants must not retain the recovery mutex after its owner exits.
 	// A fork-only copy remains open until that child's exec or exit.
-	$operation = @fopen("{$g['tmp_path']}/pfb_dns_proxy_rollback.lock", 'ce');
+	$operation = pfb_lock_open("{$g['varrun_path']}/pfb_dns_proxy_rollback.lock", 'ce');
 	if ($operation === FALSE || !pfb_flock_bounded($operation, LOCK_EX, PFB_DNS_PROXY_START_WAIT)) {
 		if ($operation !== FALSE) {
 			fclose($operation);
@@ -8958,7 +8962,7 @@ function pfb_geoip_generation_read_lock() {
 	if (empty($pfb['ccdir']) || !pfb_geoip_generation_ready()) {
 		return FALSE;
 	}
-	$lock = @fopen($pfb['ccdir'] . '/.pfb_generation.lock', 'c');
+	$lock = pfb_lock_open($pfb['ccdir'] . '/.pfb_generation.lock');
 	if ($lock === FALSE || !@flock($lock, LOCK_SH | LOCK_NB)) {
 		if (is_resource($lock)) {
 			@fclose($lock);
@@ -8991,7 +8995,7 @@ function pfb_geoip_generation_read_unlock($lock): void {
 
 /** Exclude readers while a complete staged GeoIP generation replaces live files. */
 function pfb_geoip_generation_publication_lock(string $ccdir) {
-	$lock = @fopen($ccdir . '/.pfb_generation.lock', 'c');
+	$lock = pfb_lock_open($ccdir . '/.pfb_generation.lock');
 	if ($lock === FALSE) {
 		return FALSE;
 	}
@@ -13209,7 +13213,7 @@ function pfb_metrics_collect(): array {
 // or cannot be taken at all. Closing the handle releases it.
 function pfb_metrics_lock(float $wait_s) {
 	global $pfb;
-	$lock = @fopen($pfb['metrics_lock'], 'c');
+	$lock = pfb_lock_open($pfb['metrics_lock']);
 	if ($lock === FALSE) {
 		return FALSE;
 	}
@@ -17308,7 +17312,7 @@ function pfb_unbound_py_publication_lock(?float $timeout_s=NULL) {
 		pfb_logger("\nDNSBL publication lock path unavailable", 2);
 		return FALSE;
 	}
-	$lock = @fopen(dirname($manifest_path) . '/pfb_py_sources.lock', 'c');
+	$lock = pfb_lock_open(dirname($manifest_path) . '/pfb_py_sources.lock');
 	if ($lock === FALSE) {
 		pfb_logger("\nDNSBL publication lock unavailable", 2);
 		return FALSE;
@@ -17697,7 +17701,7 @@ function pfb_unbound_py_write_control($cmd, $ip = '', $duration = '', $wait_time
 	// so two writers cannot read the same seq and issue duplicate records, and a second
 	// writer cannot overwrite a still-unapplied command.
 	$lockpath = "{$pfb['dnsbldir']}/pfb_py_control.lock";
-	$lock = @fopen($lockpath, 'c');	// 'c': create if absent, no truncate
+	$lock = pfb_lock_open($lockpath);	// 'c': create if absent, no truncate
 	if ($lock === FALSE) {
 		pfb_logger("\nPFBL-03: control channel lock open failed [ {$lockpath} ]", 2);
 		return FALSE;
@@ -29261,7 +29265,7 @@ function pfb_feed_pass_acquire(?bool &$contended = NULL, float $timeout_s = 0.0)
 	}
 
 	$lockpath = "{$pfb['dbdir']}/pfb_feed_pass.lock";
-	$lock = @fopen($lockpath, 'c');	// 'c': create if absent, no truncate
+	$lock = pfb_lock_open($lockpath);	// 'c': create if absent, no truncate
 	if ($lock === FALSE) {
 		// issue #3000: fail CLOSED like the un-contended flock failure below --
 		// continuing without the lock would run the pass unserialised over shared
@@ -29311,7 +29315,7 @@ function pfb_feed_pass_busy(): bool {
 	}
 
 	$lockpath = "{$pfb['dbdir']}/pfb_feed_pass.lock";
-	$probe = @fopen($lockpath, 'c');
+	$probe = pfb_lock_open($lockpath);
 	if ($probe === FALSE) {
 		return FALSE;	// fail open: an unwritable dbdir never reports busy
 	}

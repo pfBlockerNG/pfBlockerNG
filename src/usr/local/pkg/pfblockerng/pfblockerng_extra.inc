@@ -5434,6 +5434,27 @@ function pfb_flock_bounded($fp, int $operation, float $timeout_s, ?bool &$timed_
 	return FALSE;
 }
 
+// issue #5362: open a lock file as mode 0600, since any account that can open it can hold the lock. One an earlier
+// version left readable is changed in place, never replaced: two processes could then hold two different files.
+// @return resource|false
+function pfb_lock_open(string $path, string $mode = 'c') {
+	$umask = umask(0077);
+	$handle = @fopen($path, $mode);
+	umask($umask);
+	if ($handle === FALSE) {
+		return FALSE;
+	}
+	// The mode is corrected only when the opened file is a regular file and is still the one at that path.
+	$opened = fstat($handle);
+	clearstatcache(TRUE, $path);
+	$named = @lstat($path);
+	if ($opened !== FALSE && $named !== FALSE && ($opened['mode'] & 0077) !== 0 && ($opened['mode'] & 0170000) === 0100000 &&
+	    $opened['nlink'] === 1 && $opened['dev'] === $named['dev'] && $opened['ino'] === $named['ino']) {
+		@chmod($path, 0600);
+	}
+	return $handle;
+}
+
 // ---------------------------------------------------------------------------
 // ADR-43 — Due-ledger library: persisted per-job next-due ledger (pfb_due_ledger.json under
 // $pfb['dbdir']) recording {last_run, next_due, jitter} so a tick decides what's due without
@@ -5828,7 +5849,7 @@ function pfb_schedule_atomic_json_publish(
 	float $timeout_s = 5.0
 ): bool {
 	$lock_path = $path . '.lock';
-	$lock_fp = @fopen($lock_path, 'c');
+	$lock_fp = pfb_lock_open($lock_path);
 	if ($lock_fp === FALSE || !pfb_flock_bounded($lock_fp, LOCK_EX, $timeout_s)) {
 		if (is_resource($lock_fp)) {
 			fclose($lock_fp);
@@ -6914,7 +6935,7 @@ function pfb_schedule_dispatch_begin(float $timeout_s = 0.1, ?bool &$contended =
 	}
 	$state_dir = (string) ($pfb['schedule_state_dir'] ?? '/usr/local/etc');
 	$lockpath = $state_dir . '/pfb_schedule_dispatch.lock';
-	$lock = @fopen($lockpath, 'c');
+	$lock = pfb_lock_open($lockpath);
 	if (!is_resource($lock)) {
 		logger(LOG_ERR, localize_text('Scheduler dispatcher lock open failed [ %s ]; feed pass aborted.', $lockpath),
 			LOG_PREFIX_PKG_PFBLOCKERNG);
@@ -7817,7 +7838,7 @@ function pfblockerng_tick(
 	if ($due['ss_refresh']) {
 		$ss_lock_path = "{$dbdir}/pfb_ss_refresh.lock";
 		$ss_default_opener = ($ss_lock_opener === NULL);
-		$ss_lock = $ss_default_opener ? @fopen($ss_lock_path, 'c') : $ss_lock_opener($ss_lock_path);
+		$ss_lock = $ss_default_opener ? pfb_lock_open($ss_lock_path) : $ss_lock_opener($ss_lock_path);
 		if ($ss_lock === FALSE) {
 			pfb_logger("\nTick: SafeSearch lock open failed [ {$ss_lock_path} ]", 2);
 		} else {
@@ -7852,7 +7873,7 @@ function pfblockerng_tick(
 	if ($due['apply_reconcile']) {
 		$apply_lock_path = "{$dbdir}/pfb_apply_reconcile.lock";
 		$apply_default_opener = ($apply_lock_opener === NULL);
-		$apply_lock = $apply_default_opener ? @fopen($apply_lock_path, 'c') : $apply_lock_opener($apply_lock_path);
+		$apply_lock = $apply_default_opener ? pfb_lock_open($apply_lock_path) : $apply_lock_opener($apply_lock_path);
 		if ($apply_lock === FALSE || !is_resource($apply_lock)) {
 			pfb_logger("\nTick: apply reconciliation lock open failed [ {$apply_lock_path} ]", 2);
 		} else {
@@ -8056,7 +8077,7 @@ function pfb_sync_status_write_all(array $data, string $ledger_dir): void
 function pfb_sync_status_locked(string $ledger_dir, callable $fn, float $timeout_s = 5.0): void
 {
 	$lock_path = $ledger_dir . '/pfb_sync_status.json.lock';
-	$fp        = @fopen($lock_path, 'c');
+	$fp        = pfb_lock_open($lock_path);
 	if ($fp === FALSE) {
 		$fn();	// can't open (unwritable dir) -- degrade to best-effort, same fail-open contract as write_all()
 		return;
@@ -10139,7 +10160,7 @@ function pfb_dnsbl_query(string $domain, string $qtype = 'A', float $timeout_s =
 	$wait_s    = max($timeout_s, 0.0);
 	$deadline  = $now() + $wait_s;
 	$lock_path = "{$pfb['dnsbldir']}/pfb_py_query.lock";
-	$lock = is_dir($lock_path) ? FALSE : @fopen($lock_path, 'c');
+	$lock = is_dir($lock_path) ? FALSE : pfb_lock_open($lock_path);
 	if ($lock === FALSE) {
 		pfb_logger("\nADR-65: query channel lock open failed [ {$lock_path} ]", 2);
 		return NULL;

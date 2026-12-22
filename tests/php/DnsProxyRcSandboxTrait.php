@@ -124,6 +124,8 @@ trait DnsProxyRcSandboxTrait
 			done
 			echo "${attached:-none}" >> "$S/fds"
 			ev launch
+			# The umask the new proxy process itself is running with
+			umask >> "$S/daemon.umask"
 			# What the new proxy finds at its launch: the previous marker must be gone (rc removes it before a fresh start)
 			if [ -e "$READY_FILE" ]; then echo present >> "$S/launch.marker"; else echo absent >> "$S/launch.marker"; fi
 			# Descriptors above stdio that the new proxy inherited. FreeBSD lockf closes its lock descriptor before the command runs,
@@ -232,6 +234,9 @@ trait DnsProxyRcSandboxTrait
 		$cp = trim((string) shell_exec('command -v cp'));
 		$this->assertNotSame('', $cp, 'no cp on this host');
 		$this->assertTrue(symlink($cp, "{$this->dir}/bin/cp"));
+		$chmod = trim((string) shell_exec('command -v chmod'));
+		$this->assertNotSame('', $chmod, 'the rc script needs a real chmod');
+		$this->assertTrue(symlink($chmod, "{$this->dir}/bin/chmod"));
 		$dash = trim((string) shell_exec('command -v dash 2>/dev/null'));
 		$this->shell = $dash !== '' ? $dash : '/bin/sh';
 
@@ -310,7 +315,7 @@ trait DnsProxyRcSandboxTrait
 			array_values($vars)
 		)));
 		file_put_contents("{$state}/ticks", "0\n");
-		foreach (['events', 'fds', 'procs', 'logger', 'daemon.argv', 'launch.marker', 'launch.fds', 'lockf.calls', 'timeout.args', 'php.args', 'ancestry', 'ancestry.self', 'ancestry.queries'] as $file) {
+		foreach (['events', 'fds', 'procs', 'logger', 'daemon.argv', 'daemon.umask', 'launch.marker', 'launch.fds', 'lockf.calls', 'timeout.args', 'php.args', 'ancestry', 'ancestry.self', 'ancestry.queries'] as $file) {
 			file_put_contents("{$state}/{$file}", '');
 		}
 		@unlink("{$state}/ps.fail");

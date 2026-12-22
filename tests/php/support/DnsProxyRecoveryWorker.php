@@ -12,8 +12,8 @@ declare(strict_types=1);
  * read BEFORE the owner ran), disk.json (config.xml as it is on disk: every fresh read takes it, every write_config()
  * rewrites it, so the owner's writes reach the contender only through it), pfb.ser (the runtime $pfb, $g and the interface
  * doubles), unbound-start (the Unbound restart command), and the proxy's pidfile and marker, which both processes read.
- * $g['tmp_path'] is the state directory too: it is where pfSense's try_lock() and the rollback's operation lock keep their
- * lock files, so both reach the same inode.
+ * $g['tmp_path'] is the state directory: pfSense's try_lock() keeps its lock files there. The rollback's operation
+ * lock is a different folder, $g['varrun_path'] (the state directory's run/).
  * Each effect is appended to events.log as `<role> <kind> [detail]` in the order it happens: write (write_config), svc (a
  * proxy service call), rc_stop (the rc script's stop), unbound_start (an Unbound restart), lock / blocked / unlock (the
  * locks), done (the recovery returned). On stdout, one line each: `BLOCKED <lock>` when an attempt finds a lock held,
@@ -290,8 +290,13 @@ function file_notice($id, $notice, $category = 'General', $url = '', $priority =
 $state = unserialize((string) file_get_contents($race['dir'] . '/pfb.ser'));
 $GLOBALS['pfb'] = $state['pfb'];
 $GLOBALS['g'] = $state['g'];
-// The lock files of pfSense's try_lock() and of the rollback's operation lock are one directory: $g['tmp_path'] is the state directory's
+// try_lock() keeps its files in the state directory. The rollback's operation lock is the run directory beside it.
 $GLOBALS['g']['tmp_path'] = $race['dir'];
+$GLOBALS['g']['varrun_path'] = $race['dir'] . '/run';
+if (!is_dir($GLOBALS['g']['varrun_path']) && !mkdir($GLOBALS['g']['varrun_path'], 0700, TRUE)) {
+	fwrite(STDERR, "test bootstrap: could not create the run directory\n");
+	exit(2);
+}
 foreach ($state['doubles'] as $name => $value) {
 	$GLOBALS[$name] = $value;
 }

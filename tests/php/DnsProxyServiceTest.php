@@ -40,14 +40,18 @@ final class DnsProxyServiceTest extends TestCase
 
 	private const INC = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng.inc';
 
+	private int $previousUmask;
+
 	protected function setUp(): void
 	{
 		$this->sandboxUp();
+		$this->previousUmask = umask(0022);
 		$this->setting('pfb_dns_name', 'fw.example.lan');
 	}
 
 	protected function tearDown(): void
 	{
+		umask($this->previousUmask);
 		$this->sandboxDown();
 	}
 
@@ -1207,6 +1211,73 @@ final class DnsProxyServiceTest extends TestCase
 			}
 			usleep(20000);
 		}
+	}
+
+	public function testAStartCreatesAnOwnerOnlyLockFile(): void
+	{
+		// Given umask 022 and no start lock yet
+		$this->assertSame('0022', sprintf('%04o', umask()));
+		$this->moveResolver();
+		$this->generate();
+		$this->arrange();
+		$lock = "{$this->dir}/run/pfb_dns_proxy.lock";
+		$this->assertFileDoesNotExist($lock);
+
+		// When the proxy is started
+		[$status, $output] = $this->rc('start');
+
+		// Then the start lock is owner-only
+		$this->assertSame(0, $status, "rc start failed: {$output}");
+		$this->assertSame(['launch'], $this->events());
+		clearstatcache();
+		$actual = sprintf('%04o', fileperms($lock) & 0777);
+		$this->assertSame('0600', $actual, "expected 0600, actual {$actual}");
+	}
+
+	public function testAStartMakesAnExistingWorldReadableLockFileOwnerOnlyInPlace(): void
+	{
+		// Given a start lock that any account can open, with bytes already in it
+		$this->moveResolver();
+		$this->generate();
+		$this->arrange();
+		$lock = "{$this->dir}/run/pfb_dns_proxy.lock";
+		$body = "lock-body\n";
+		$this->assertNotFalse(file_put_contents($lock, $body));
+		$this->assertTrue(chmod($lock, 0644));
+		$this->assertSame('0644', sprintf('%04o', fileperms($lock) & 0777));
+		$inode = fileinode($lock);
+		$this->assertNotFalse($inode);
+
+		// When the proxy is started
+		[$status, $output] = $this->rc('start');
+
+		// Then the same file is owner-only: same inode, same bytes
+		$this->assertSame(0, $status, "rc start failed: {$output}");
+		$this->assertSame(['launch'], $this->events());
+		clearstatcache();
+		$after = fileinode($lock);
+		$this->assertSame($inode, $after, "inode: expected {$inode}, actual " . var_export($after, TRUE));
+		$this->assertSame($body, (string) file_get_contents($lock), 'the lock file contents changed');
+		$actual = sprintf('%04o', fileperms($lock) & 0777);
+		$this->assertSame('0600', $actual, "expected 0600, actual {$actual}");
+	}
+
+	public function testTheLaunchedProxyKeepsTheCallerUmask(): void
+	{
+		// Given umask 022
+		$this->assertSame('0022', sprintf('%04o', umask()));
+		$this->moveResolver();
+		$this->generate();
+		$this->arrange();
+
+		// When the proxy is started
+		[$status, $output] = $this->rc('start');
+
+		// Then the daemon process still has that umask
+		$this->assertSame(0, $status, "rc start failed: {$output}");
+		$this->assertSame(['launch'], $this->events());
+		$recorded = trim((string) file_get_contents("{$this->dir}/state/daemon.umask"));
+		$this->assertSame('0022', $recorded, "expected daemon umask 0022, actual {$recorded}");
 	}
 
 	public function testEveryStartRunsUnderTheKeptLockWithATenSecondWaitAndTheStopDoesNot(): void
