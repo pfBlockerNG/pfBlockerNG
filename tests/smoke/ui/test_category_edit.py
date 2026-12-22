@@ -797,7 +797,7 @@ def test_ipv4_group_reserved_name_is_rejected_leaves_config_unchanged(
 
 @pytest.mark.parametrize("gtype", ["ipv4", "dnsbl"])
 def test_header_that_meets_a_custom_list_is_refused(webui: WebUI, smoke_vm: helpers.SmokeVM, gtype: str) -> None:
-    """A source cannot take the name of a group's Custom List, from either side (issue #5237).
+    """A source cannot take the name of a group's Custom List, from any side (issue #5237).
 
     Given: a group with a Custom List, stored under the name ``<group>_custom``, and a second group,
     When:  the second group is saved with a source of that Header,
@@ -806,6 +806,9 @@ def test_header_that_meets_a_custom_list_is_refused(webui: WebUI, smoke_vm: help
     When:  the first group's Custom List is emptied, the second group takes that Header, and the Custom List is
            filled again,
     Then:  the last save is refused, and the Custom List stays empty.
+
+    When:  the first group is given another name with its Custom List, and then its old name again,
+    Then:  the first rename is saved, and the second is refused and leaves the name as it was.
     """
     vm = smoke_vm
     root, make = (CFG_IPV4, _ipv4_payload) if gtype == "ipv4" else (CFG_DNSBL, _dnsbl_payload)
@@ -829,6 +832,11 @@ def test_header_that_meets_a_custom_list_is_refused(webui: WebUI, smoke_vm: help
         assert helpers.config_get(vm, f"{root}/{second}/row/0/header") == f"{owner}_custom", "nothing meets it now"
         _post_form(webui, make(first, owner, custom=entry), expect_rejection=refused)
         assert helpers.config_get(vm, f"{root}/{first}/custom") == "", "the refused Custom List was stored"
+
+        _post_form(webui, make(first, f"{owner}2", custom=entry))
+        assert helpers.config_get(vm, f"{root}/{first}/aliasname") == f"{owner}2", "nothing meets the new name"
+        _post_form(webui, make(first, owner, custom=entry), expect_rejection=refused)
+        assert helpers.config_get(vm, f"{root}/{first}/aliasname") == f"{owner}2", "the refused name was stored"
     finally:
         _del_rowid(vm, root, second)
         _del_rowid(vm, root, first)

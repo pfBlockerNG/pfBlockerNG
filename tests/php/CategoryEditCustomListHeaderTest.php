@@ -80,6 +80,7 @@ final class CategoryEditCustomListHeaderTest extends TestCase
 		$this->assertCount(1, $errors, implode(' | ', $errors));
 		$this->assertStringContainsString("Header '{$header}' of the group '{$source}'", $errors[0], 'the message names the source');
 		$this->assertStringContainsString("Custom List of the group '{$owner}'", $errors[0], 'and the Custom List');
+		$this->assertStringContainsString("Change that Header, or rename the group '{$owner}' or remove its Custom List.", $errors[0], 'and every way out');
 	}
 
 	/** @return array<string, array{string}> */
