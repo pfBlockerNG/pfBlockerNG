@@ -156,6 +156,7 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# The Deny Custom Lists, one name per line, "<name> resolved" for one with Enable Domain/AS (written
 	# by each update). pMAX/dMAX give a /24 to a feed, else to a resolved list, else to a typed one, and
 	# the rows of the later kinds stay in their list: Suppression carves every list but a typed one.
+	# De-Duplication never drops a row of a list named here.
 	pfbcustomlists=/var/db/pfblockerng/pfb_recompute_custom.lists
 	# issue #1084: pristine post-preprocessing feed snapshots (recompute memberlist inputs).
 	pfbsnap=/var/db/pfblockerng/snapshot/
@@ -970,7 +971,8 @@ pfb_cidr_dedup() {
 #
 # Pipeline (sequential, temp files, no pipes; LC_ALL=C inline per ADR-26):
 #   A cumulative dedup -- for each snapshot in priority order: plain copy
-#     when dedup=off OR the cumulative pattern set is still empty; else
+#     when dedup=off, the cumulative pattern set is still empty, or the
+#     alias is a Custom List (${pfbcustomlists}, issue #5292); else
 #     `pfb_cidr_dedup cumulative snapshot` (full containment only, issue
 #     #3606; the #713 rc gate: rc>=2 aborts the WHOLE pass, prior
 #     artifacts untouched). Ownership is decided by loop order (memberlist
@@ -1086,7 +1088,9 @@ pfb_recompute() {
 		echo "${rec_alias} ${rec_prio}" >> "${rec_priority}"
 		rec_ownedfile="${rec_scratch}/owned/${rec_alias}.txt"
 
-		if [ "${rec_dedup}" != 'on' ] || [ ! -s "${rec_cumulative}" ]; then
+		# A Custom List keeps every row (Suppression may carve the earlier row that covers it); its
+		# rows still join the cumulative stream, so a later feed is de-duplicated against them.
+		if [ "${rec_dedup}" != 'on' ] || [ ! -s "${rec_cumulative}" ] || pfb_recompute_is_custom "${rec_alias}"; then
 			if ! cp -f "${rec_snap}" "${rec_ownedfile}"; then
 				log="recompute [ ${rec_family} ]: could not copy snapshot for [ ${rec_alias} ]; aborting pass, cleaning up partial artifacts"
 				echo "${log}" | tee -a "${errorlog}"
@@ -1239,6 +1243,11 @@ pfb_recompute() {
 	rec_rc=$?
 	[ "${rec_rc}" -eq 0 ] && pfb_recompute_render_stats
 	return "${rec_rc}"
+}
+
+# True when $1 is a Deny Custom List, typed or resolved (${pfbcustomlists}, read as the /24 window reads it).
+pfb_recompute_is_custom() { # $1 alias
+	[ -f "${pfbcustomlists:-}" ] && LC_ALL=C awk -v a="$1" '$1 == a { f = 1; exit } END { exit !f }' "${pfbcustomlists}"
 }
 
 # One alias's final emit: per-alias sort into the .txt.new sibling, masterfile

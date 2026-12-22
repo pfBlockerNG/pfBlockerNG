@@ -412,7 +412,7 @@ $section->addInput(new Form_Checkbox(
 	'on'
 ))->setHelp('Default: <strong>Off</strong><br />'
 		. 'Remove duplicate addresses across Deny lists so the same host is listed only once. '
-		. 'Applies to IPv4 and IPv6 Deny lists.');
+		. 'Applies to IPv4 and IPv6 Deny lists. Custom List entries are not de-duplicated.');
 
 $section->addInput(new Form_Checkbox(
 	'enable_agg',
