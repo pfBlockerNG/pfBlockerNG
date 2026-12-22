@@ -588,6 +588,13 @@ if ($_POST && isset($_POST['save'])) {
 		}
 	}
 
+	// issue #5237: a source and a group's Custom List must not get the same name.
+	$pfb_headers_posted = array_values(array_filter($_POST, static fn($pfb_post_key): bool => str_starts_with((string) $pfb_post_key, 'header-'), ARRAY_FILTER_USE_KEY));
+	foreach (pfb_custom_list_header_errors(PfbConfig::readSection("installedpackages/{$conf_type}/config"), $rowid, $_POST['aliasname'],
+	    ($_POST['custom'] ?? '') !== '', $pfb_headers_posted) as $pfb_header_error) {
+		$input_errors[] = $pfb_header_error;
+	}
+
 	// Validate CIDR Limit
 	if ($gtype == 'ipv4') {
 		if ($_POST['suppression_cidr'] != 'Disabled' && !ctype_digit($_POST['suppression_cidr'])) {
