@@ -72,6 +72,10 @@ final class IpUrlHostColumnTest extends TestCase
 			'escapes, longer than a DNS name'  => ['http://93.184.216.3%34.' . str_repeat(str_repeat('%30', 40) . '.', 3) . '1/x', [], 1],
 			'escaped digit, then a NUL'        => ['http://93.184.216.3%34%00/x', [], 1],
 			'escaped digit and a dot'          => ['http://93.184.216.3%34./x', [], 1],
+			'escaped digit, zero-width space'  => ["http://93.184.216.3%34\u{200B}/x", [], 1],
+			'full-width digit, soft hyphen'    => ["http://93.184.216.3\u{FF14}\u{AD}/x", [], 1],
+			'escaped digit, variation selector' => ["http://93.184.216.3%34\u{FE0F}/x", [], 1],
+			'escaped digit, Hangul filler'     => ["http://93.184.216.3%34\u{3164}/x", [], 1],
 			'range that ends in an escape'     => ['http://93.184.216.34-93.184.216.3%35/x', [], 1],
 			'name with a combining mark'       => ["http://na\u{308}me.example/93.184.216.34", ['93.184.216.34'], 0],
 			'escaped name'                     => ['http://n%61me.example/93.184.216.34', ['93.184.216.34'], 0],
@@ -138,5 +142,19 @@ final class IpUrlHostColumnTest extends TestCase
 		]);
 		$this->assertSame([], $result['entries']);
 		$this->assertLessThan(12 * 1024 * 1024, memory_get_peak_usage() - $before);
+	}
+
+	public function testALongRunOfCombiningMarksIsReadAtOnce(): void
+	{
+		$line = "http://93.184.216.3%34" . str_repeat("\u{301}\u{323}", 200_000) . '/x';
+		$result = pfb_ip_parse_line($line, pfb_ip_regex_config() + [
+			'vtype'         => '_v4',
+			'pftype'        => 'regex',
+			'custom'        => FALSE,
+			'cidr_floor_v4' => 'Disabled',
+			'cidr_floor_v6' => 'Disabled',
+			'suppression'   => 'on',
+		]);
+		$this->assertSame([[], 1], [$result['entries'], $result['parse_fail_delta']]);
 	}
 }
