@@ -1336,7 +1336,7 @@ $section->addInput(new Form_Input(
 	'text',
 	$pconfig['et_header'],
 	['placeholder' => 'Enter the ET IQRisk Header Name']
-))->setHelp('Enter the <strong>Header/Label</strong> used for ET IQRisk under <strong>Source Definitions</strong> on <strong>IPv4</strong>. This improves ET IQRisk reporting on <strong>Reports</strong> &gt; <strong>Alerts</strong>.');
+))->setHelp('Enter the <strong>Header/Label</strong> used for ET IQRisk under <strong>Source Definitions</strong> on <strong>IPv4</strong>. This improves ET IQRisk reporting on <strong>Reports</strong> &gt; <strong>Alerts</strong>. With several ET IQRisk feeds, only this one writes the category files and the Match list.');
 
 $section->addInput(new Form_Select(
 	'etblock',

@@ -49,7 +49,7 @@ final class EtReuseProcessetStatusTest extends TestCase
 	{
 		$this->assertStringContainsString(
 			'exec(pfb_extract_cmd("{$pfb[\'script\']} et {$header_esc} x x x x x '
-			. '{$pfb[\'etblock\']} {$pfb[\'etmatch\']} {$elog}", PFB_EXTRACT_MAX_BLOCKS, FALSE), $et_output, $et_status);',
+			. '{$pfb[\'etblock\']} {$pfb[\'etmatch\']} " . pfb_et_scope($header) . " {$elog}", PFB_EXTRACT_MAX_BLOCKS, FALSE), $et_output, $et_status);',
 			self::reuseEtScope(),
 			'the reuse ET exec must capture its exit status under the extraction ceiling, outside the archive time limit'
 		);
