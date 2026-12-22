@@ -587,10 +587,11 @@ final class RefusedSaveLiveConfigTest extends TestCase
 	/** Run a page's code; where it would redirect and exit, the scope comes back with the address as `redirect`. */
 	private function pageCode(string $code, array $vars): array
 	{
-		$code = preg_replace(['~header\((.+)\);~', '~\bexit(?:\(0\))?;~'], ['$redirect = $1;', 'return get_defined_vars();'], $code, -1, $count);
+		$code = preg_replace(['~header\((.+)\);~', '~\bexit(?:\(0\))?;~'], ['$redirect = $1;', '$exited = TRUE; return get_defined_vars();'], $code, -1, $count);
 		$this->assertGreaterThan(0, $count, 'the page redirects');
 		$scope = pfb_test_page_eval('$pfb_page = (static function (array $pfb_vars): array { extract($pfb_vars); ' . $code
 			. "\nreturn get_defined_vars(); })(\$pfb_vars);", ['pfb_vars' => $vars]);
+		$this->assertSame(isset($scope['pfb_page']['redirect']), isset($scope['pfb_page']['exited']), 'a redirect ends the request');
 		return $scope['pfb_page'];
 	}
 
