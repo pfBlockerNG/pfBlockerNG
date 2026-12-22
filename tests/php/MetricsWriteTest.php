@@ -1512,25 +1512,40 @@ final class MetricsWriteTest extends TestCase
 		$this->assertSame([], $this->cronItems());
 	}
 
-	public function testSyncLedgerWhoseReadLockTimesOutIsDownWithNoRows(): void
+	/**
+	 * The export still reports the open entries when another handle holds the ledger file.
+	 * A damaged file stays down; that case is testDamagedSyncLedgerClearsItsSourceAndEmitsNoFailingRows.
+	 */
+	public function testSyncLedgerReportsOpenEntriesWhileTheFileIsLocked(): void
 	{
 		$path = "{$GLOBALS['pfb']['dbdir']}/pfb_sync_status.json";
 		file_put_contents($path, json_encode([
 			'ip' => ['ipv4:Alias_v4' => ['download' => ['message' => 'x', 'first_seen' => 1, 'last_seen' => 2]]],
 		]));
-		$writer = fopen($path, 'r');
-		$this->assertNotFalse($writer);
-		$this->assertTrue(flock($writer, LOCK_EX));
+		$writer = fopen($path, 'c+');
+		$this->assertNotFalse($writer, 'expected to open the ledger file');
+		$this->assertTrue(flock($writer, LOCK_EX), 'expected an exclusive lock on the ledger file');
 
 		try {
-			$s = pfb_metrics_collect();	// waits out the collector's 5 s read budget
+			$snapshot = pfb_metrics_collect();
 		} finally {
 			flock($writer, LOCK_UN);
 			fclose($writer);
 		}
 
-		$this->assertFalse($s['source_up']['sync_status'], 'a ledger that could not be read is down, not an empty ledger');
-		$this->assertSame([], $s['feed_failing']);
+		$this->assertSame(
+			[
+				'source_up'    => TRUE,
+				'feed_failing' => [['facility' => 'ip', 'feed' => 'ipv4:Alias_v4', 'stage' => 'download']],
+			],
+			[
+				'source_up'    => $snapshot['source_up']['sync_status'],
+				'feed_failing' => $snapshot['feed_failing'],
+			],
+			'expected the open entry with sync_status up, actual source_up='
+				. var_export($snapshot['source_up']['sync_status'], TRUE)
+				. ' feed_failing=' . json_encode($snapshot['feed_failing'])
+		);
 	}
 
 	public function testSyncLedgerRowsAreTakenFromTheSnapshotThatSetTheHealth(): void
