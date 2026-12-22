@@ -24367,6 +24367,39 @@ function pfb_download(PfbDownloadRequest $request): PfbDownloadResult {
 }
 
 
+// Whether the ET IQRisk feed $header ("{header}{vtype}") writes the shared category files and the ET
+// Match list ('shared') or only its own list ('feed'): processet()'s last argument. The feed named by
+// Reputation's et_header owns them. With no such enabled feed every ET feed writes them, which the log
+// tells once per run when there are several.
+function pfb_et_scope(string $header): string {
+	global $pfb;
+	$feeds = array();
+	foreach (array('pfblockernglistsv4' => '_v4', 'pfblockernglistsv6' => '_v6') as $section => $vtype) {
+		foreach (config_get_path("installedpackages/{$section}/config", []) ?: [] as $list) {
+			if (!pfb_group_action_valid($list['action'] ?? NULL, 'ipv4') || $list['action'] === 'Disabled') {
+				continue;
+			}
+			foreach ($list['row'] ?? [] as $row) {
+				if (($row['state'] ?? '') !== 'Disabled' && str_contains($row['url'] ?? '', 'iprepdata.txt')) {
+					$feeds[] = "{$row['header']}{$vtype}";
+				}
+			}
+		}
+	}
+
+	$owner = (string) config_get_path('installedpackages/pfblockerngreputation/config/0/et_header', '') . '_v4';
+	if (in_array($owner, $feeds, TRUE)) {
+		return $header === $owner ? 'shared' : 'feed';
+	}
+	if (count($feeds) > 1 && empty($pfb['et_scope_logged'])) {
+		$pfb['et_scope_logged'] = TRUE;
+		pfb_logger("\n ET IQRisk: the feeds [ " . implode(', ', $feeds) . " ] share the category files and the Match list; the one processed last sets them. "
+			. "To name their owner, set the ET IQRisk Header/Label Name on Reputation.\n", 1);
+	}
+	return 'shared';
+}
+
+
 // Function to download feeds.
 function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 	$list_url = $request->listUrl;
@@ -26034,7 +26067,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			if (strpos($list_url, 'iprepdata.txt') !== FALSE) {
 				// issue #2683: gated on processet()'s exit status -- which is what lets
 				// issue #2658's ceiling ride along here.
-				exec(pfb_extract_cmd("{$pfb['script']} et {$header_esc} x x x x x {$pfb['etblock']} {$pfb['etmatch']} {$elog}", PFB_EXTRACT_MAX_BLOCKS, FALSE), $output, $retval);
+				exec(pfb_extract_cmd("{$pfb['script']} et {$header_esc} x x x x x {$pfb['etblock']} {$pfb['etmatch']} " . pfb_et_scope($header) . " {$elog}", PFB_EXTRACT_MAX_BLOCKS, FALSE), $output, $retval);
 				if (!pfb_download_extraction_succeeded($retval)) {
 					pfb_logger("\n[pfb_download] et processing failed (script exit {$retval})" . pfb_extract_cap_note($retval), 2);
 					// The '.orig' this pass published is the raw ET CSV (processet() rewrites it

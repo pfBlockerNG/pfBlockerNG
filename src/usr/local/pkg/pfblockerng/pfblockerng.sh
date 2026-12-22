@@ -134,6 +134,7 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	ccblack="$(echo "${7}" | tr '[:upper:]' '[:lower:]')"
 	etblock="$(echo "${8}" | sed 's/,/, /g')"
 	etmatch="$(echo "${9}" | sed 's/,/, /g')"
+	etscope="${10:-shared}"
 
 	# File Locations
 	# #468: extension-less BASES -- pfb_archive_{compress,extract} append .zst; extract
@@ -2335,7 +2336,11 @@ pfb_et_abort() {
 # issue #2683: the exit contract pfb_download() gates on. A failing status is
 # returned verbatim rather than collapsed to 1, so a child killed at issue
 # #2658's extraction ceiling reaches the caller as the 153 that names it.
+#
+# issue #5403: with etscope 'feed' the category files and the ET Match list belong to another
+# feed: only this feed's own list is written.
 processet() {
+	[ "${etscope}" = 'feed' ] && etmatch='x'
 	if [ -s "${pfborig}${alias}.orig" ]; then
 		if ! true > "${tempfile}" || ! true > "${tempfile2}"; then
 			log="processet [ ${alias} ]: cannot create ET scratch file(s); aborting ET processing."
@@ -2409,6 +2414,12 @@ processet() {
 		fi
 		if [ "${etmatch}" != 'x' ]; then
 			mv -f "${tempfile2}" "${pfbmatchgen}pfB_Match_ET_v4.txt" || { etrc=$?; pfb_et_abort 'the match publish' "${etrc}"; return "${etrc}"; }
+		fi
+		if [ "${etscope}" = 'feed' ]; then
+			rm -rf "${etstage}"
+			countf="$(grep -cv "^${ip_placeholder2}$" "${pfborig}${alias}.orig")"
+			echo; echo "Category files and Match list left to the feed that owns them  Final count [ ${countf} ]"
+			return 0
 		fi
 		mv -f "${etstage}/ET_"* "${etdir}/" || { etrc=$?; pfb_et_abort 'the category publish' "${etrc}"; return "${etrc}"; }
 		rm -rf "${etstage}"

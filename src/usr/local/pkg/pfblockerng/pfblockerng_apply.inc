@@ -4363,12 +4363,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									$et_raw_exists = file_exists("{$file_dwn}.raw");
 									$et_pipeline_ok = pfb_apply_gunzip_orig_pipeline(
 										"{$file_dwn}.raw", "{$file_dwn}.orig",
-										static function (string $orig) use ($pfb, $header_esc, $elog, &$et_status): void {
+										static function (string $orig) use ($pfb, $header, $header_esc, $elog, &$et_status): void {
 											// issue #2776: the reuse arm reads processet()'s exit status too --
 											// the gated shape issue #2683 gave pfb_download()'s et arm, with the
 											// same extraction ceiling riding along via pfb_extract_cmd(), and, like that
 											// arm, outside the archive time limit: processet() is not an archive command.
-											exec(pfb_extract_cmd("{$pfb['script']} et {$header_esc} x x x x x {$pfb['etblock']} {$pfb['etmatch']} {$elog}", PFB_EXTRACT_MAX_BLOCKS, FALSE), $et_output, $et_status);
+											exec(pfb_extract_cmd("{$pfb['script']} et {$header_esc} x x x x x {$pfb['etblock']} {$pfb['etmatch']} " . pfb_et_scope($header) . " {$elog}", PFB_EXTRACT_MAX_BLOCKS, FALSE), $et_output, $et_status);
 										}
 									);
 									// issue #2776 (CodeRabbit round 2): a leftover .raw whose staged
