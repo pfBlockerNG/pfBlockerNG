@@ -184,6 +184,9 @@ func (w *confWalker) file(path string, depth int) error {
 // line, as pfSense and Unbound's own tools write them.
 func (w *confWalker) line(from string, depth int, raw []byte) error {
 	line := bytes.TrimLeft(raw, " \t")
+	if bytes.HasPrefix(line, []byte("access-control")) && rowContinues(string(line)) {
+		return fmt.Errorf("%s: access-control without its netblock and action on one line", from)
+	}
 	switch {
 	case bytes.HasPrefix(line, []byte("access-control:")):
 		w.deps.files[w.cur].counts = true
@@ -374,6 +377,7 @@ func globFiles(pattern string) ([]string, error) {
 			}
 		}
 	}
+	slices.Sort(matches) // whole paths: `n-1/x` comes before `n/x`
 	return matches, nil
 }
 

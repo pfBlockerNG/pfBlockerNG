@@ -258,7 +258,8 @@ rows accept a netblock immediately after the colon, as Unbound 1.26.1 does: `acc
 As in Unbound, a quoted netblock or action needs no blank next to it (`"10.0.0.0/8"deny` is two words), a comment
 starts only where a word would (a `#` inside a word is part of it), and a prefix length is read as `atoi()` reads it:
 leading blanks, a sign, then digits up to the first non-digit (`/08`, `/+8` and `/8x` are /8), but a zero length must
-be written `0`. A file's last line is read whether or not a newline ends it, as Unbound reads it.
+be written `0`. A file's last line is read whether or not a newline ends it, as Unbound reads it. A row whose netblock
+or action is on a later line, which Unbound reads, fails the load and is logged.
 A start whose config loads serves the rows it reads at once. Rows read later, those of the first good load after a
 failed start included, go into force only once the next reload, a second later, finds every file that counts unchanged;
 until then the last good rules serve whole, or every query is forwarded when there are none. The main file counts, and a
@@ -292,10 +293,11 @@ that can be listed again). A glob whose directory is absent, is not a directory,
 empty include, as in glob(3), and so is an entry a wildcard directory component matches that is a plain file or a symlink
 loop; a wildcard in a directory component is expanded and each directory it names is listed, so an unreadable one (a
 permission or I/O error) fails the load like any other glob directory. A component without a pattern character is looked
-up, not listed, so `.` and `..` work below a wildcard and its parent need only be searchable, as in glob(3). Any other error opening a file, which can be
-transient, is retried and logged every second. After a good load the gateway keeps its last good rules through such a
-failure; before the first good load it forwards everything. Any file, glob match or `directory:` that changes is picked up within a
-second, and new rows go into force a second later unless a file that counts is still changing.
+up, not listed, so `.` and `..` work below a wildcard and its parent need only be searchable, as in glob(3); the matches
+are read in the order of their whole paths. Any other error opening a file, which can be transient, is retried and
+logged every second. After a good load the gateway keeps its last good rules through such a
+failure; before the first good load it forwards everything. Any file, glob match or `directory:` that changes is picked
+up within a second, and new rows go into force a second later unless a file that counts is still changing.
 
 A reload that makes a client deny also ends its open connections: each open TCP, DoT, DoH and DoQ connection is listed
 while it is open, and each time new rows go into force the gateway closes those whose peer now resolves to deny, an HTTP/2 DoH
