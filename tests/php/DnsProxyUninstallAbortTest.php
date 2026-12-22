@@ -348,8 +348,9 @@ final class DnsProxyUninstallAbortTest extends TestCase
 
 	/**
 	 * #3977: a DNSBL logging policy no apply has migrated yet makes the pass's policy upgrade read the settings again. That
-	 * read once turned the uninstall's disable off for the rest of the pass, so pfB-DNS was wanted again. The disable pass keeps
-	 * pfBlockerNG off throughout, so the removal goes through and nothing of the package runs.
+	 * read once turned the uninstall's disable off for the rest of the pass, so pfB-DNS was wanted again. A removal now runs no
+	 * policy upgrade (#5288); the disable pass keeps pfBlockerNG off throughout, so the removal goes through and nothing of the
+	 * package runs.
 	 */
 	public function testAnUnmigratedPolicyDoesNotTurnTheDisablePassBackOn(): void
 	{

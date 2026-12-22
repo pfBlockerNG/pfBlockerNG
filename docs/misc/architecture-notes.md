@@ -2282,7 +2282,8 @@ Every Update is Core's (issue #3941, #3977): `StartUpdate` takes a `{trigger, sc
 - **`force`** ∈ `none` | `download` | `parse` | `both` — what Core re-does whatever ADR-42's detector says.
 
 **The apply functions (#4037).** The parts of the Outpost that touch pfSense are functions of their own in
-`pfblockerng_apply.inc`: `pfb_apply_enter()` (the HA receive-suppression flag and the DNSBL policy upgrade; the DNS listener VIPs are
+`pfblockerng_apply.inc`: `pfb_apply_enter()` (the HA receive-suppression flag and the DNSBL policy upgrade, which a removal skips so it creates nothing,
+issue #5288; the DNS listener VIPs are
 the save's, the HA receive's and the maintenance's, issue #4798), `pfb_apply_settings()` (the RAM-disk
 registrations, the rule options, tracker ids, the auto rule suffix and the rule interfaces),
 `pfb_apply_dns()` (the Resolver integration, the retired block-page objects, then `pfb_apply_dns_redirect()` and

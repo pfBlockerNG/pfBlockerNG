@@ -19074,8 +19074,8 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 
 	update_status("Removing pfBlockerNG...");
 	pfb_outpost_disable_pass();
-	// issue #3515: the disable pass can move the Resolver again (pfb_dns_wanted() reads enable_cb, which its policy upgrade may
-	// re-read), so the check runs once more: Unbound's python settings the pass could not remove stop the removal
+	// issue #3515: the disable pass can move the Resolver again, so the check runs once more: Unbound's python settings the
+	// pass could not remove stop the removal
 	if (!pfb_dns_proxy_deinstall()) {
 		return pfb_package_removal_stopped();
 	}

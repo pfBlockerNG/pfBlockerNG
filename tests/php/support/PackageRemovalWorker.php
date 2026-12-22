@@ -24,8 +24,8 @@ declare(strict_types=1);
  * none = it can), `keep` (on | off: Keep Settings), `stored` (full | dnsbl_off | disabled: what
  * config.xml says is on), `state` (the directory), and two ways the proxy's start can go wrong: `startThrows` (the service handler
  * throws) and `proxyWontStart` (the rc script returns and nothing serves). `unmigratedPolicy`: the DNSBL logging policy was never
- * migrated (no apply has run since the key was introduced), so the disable pass's policy upgrade reads the settings again (#3977:
- * pfBlockerNG stays off through it). `refuseWrite` ({match, answer}): pfSense answers `answer` (FALSE: refused, -1: not written)
+ * migrated (no apply has run since the key was introduced); a removal runs no policy upgrade (#5288), and pfBlockerNG stays off
+ * through its disable pass either way (#3977). `refuseWrite` ({match, answer}): pfSense answers `answer` (FALSE: refused, -1: not written)
  * for each write_config() whose description contains `match`, and config.xml on disk is left as it was; every other write goes
  * through. `observer`: Unbound runs the proxy's upstream observer, as an earlier version left it (its python keys are stored, and
  * unbound.conf in the state directory loads the observer); without it the seed carries none. pfB-DNS serves in Unbound mode by the
@@ -425,8 +425,8 @@ if (is_file("{$state}/config.json")) {
 	config_set_path("{$dnsbl}/pfb_py_reply", 'on');
 	config_set_path("{$dnsbl}/pfb_control", 'on');
 	config_set_path("{$dnsbl}/pfb_py_cache_max", '7777');	// a cap the apply writes into the ini: the recovery must not reset it to the default
-	// The DNSBL logging policy an earlier apply already migrated (issue #3288): without the key the disable pass's policy
-	// upgrade calls pfb_global() again, which re-reads enable_cb and turns the uninstall's disable back on (unmigratedPolicy).
+	// The DNSBL logging policy an earlier apply already migrated (issue #3288); without the key (unmigratedPolicy) an apply's
+	// policy upgrade would call pfb_global() again, which a removal skips (#5288).
 	if (empty($scenario['unmigratedPolicy'])) {
 		config_set_path("{$dnsbl}/global_log_mode", 'default');
 	}
