@@ -420,7 +420,7 @@ function pfb_ip_url_host(string $text): array {
 		return [$host, $mapped === NULL ? NULL : ['ip' => $mapped]];
 	}
 	// A host longer than a DNS name (253) is an address only when leading zeros make it long, so it has at most four labels.
-	if (str_contains($host, '-') || (strlen($host) > 253 && substr_count(rtrim($host, '.'), '.') > 3)) {
+	if (str_contains($host, '-') || (strlen($host) > 253 && substr_count($host, '.') > (str_ends_with($host, '.') ? 4 : 3))) {
 		return [$host, NULL];
 	}
 	$numeric = pfb_ipv4_numeric_host($host);
@@ -429,6 +429,13 @@ function pfb_ip_url_host(string $text): array {
 	if ($numeric === NULL && str_contains($host, "\0") &&
 	    pfb_ipv4_numeric_host(str_replace("\0", '', $host)) !== NULL) {
 		$numeric = ['ip' => NULL];
+	}
+	// A number written with escapes or with Unicode digits or dots is not decoded (issue #3381), so it is no address either.
+	if ($numeric === NULL && preg_match('/[%\x80-\xff]/', $host)) {
+		$ascii = pfb_idn_to_ascii(rawurldecode($host), IDNA_NONTRANSITIONAL_TO_ASCII);
+		if ($ascii !== FALSE && pfb_ipv4_numeric_host($ascii) !== NULL) {
+			$numeric = ['ip' => NULL];
+		}
 	}
 	return [$host, $numeric];
 }
@@ -512,8 +519,9 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			$pfb_rest	= substr($pfb_whole, strlen($pfb_scheme[0]));
 			$pfb_authority	= substr($pfb_rest, 0, strcspn($pfb_rest, "/\\?# \t\n\r\v\f"));
 			// A column separator ends the host. A user name may hold one, so the host after the last '@' is read first; when that
-			// is not numeric, the '@' may stand in a later column.
-			foreach (array_unique([strrpos("@{$pfb_authority}", '@'), 0]) as $pfb_start) {
+			// is not numeric, the '@' may stand in a later column, and the last one of the first column counts.
+			$pfb_column	= substr($pfb_authority, 0, strcspn($pfb_authority, ",;|\"'<>"));
+			foreach (array_unique([strrpos("@{$pfb_authority}", '@'), strrpos("@{$pfb_column}", '@')]) as $pfb_start) {
 				$pfb_length	= strcspn($pfb_authority, ",;|\"'<>", $pfb_start);
 				[$pfb_host, $pfb_numeric] = pfb_ip_url_host(substr($pfb_authority, $pfb_start, $pfb_length));
 				if ($pfb_numeric !== NULL) {
