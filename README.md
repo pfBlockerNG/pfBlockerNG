@@ -223,8 +223,9 @@ hook on a channel of its own, never on a command line or in the environment,
 and a program it starts with `run()` gets them only if the script hands them
 over. pfBlockerNG writes them as `[redacted]` wherever the hook's output goes
 (Core's output, the main log and the Update's log), also in the URL of a failed
-request: as typed, URL-encoded and as Basic authorization. A value of under
-six bytes, or one the script changes, it cannot recognize. A hook whose set
+request: as typed, without the spaces around them, and URL-encoded. A value of
+under six bytes, or one the script changes in another way, it cannot
+recognize. A hook whose set
 does not exist on the firewall, or has a field without a value, does not run;
 the log names the set and the field, and the Update goes on. For example, a
 `post` hook that sends a message with the token of the set `telegram`:

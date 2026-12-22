@@ -196,8 +196,9 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
   without one, and holds no set the row does not name. The child reads them as one JSON object on its stdin, a pipe only it holds, before
   the hook runs: never in its arguments or environment, and no program that `run()` starts has the pipe (its stdin is `/dev/null`, and it
   inherits no descriptor but its stdin, stdout and stderr). The child itself writes each value as `[redacted]` in all it writes, print()
-  and errors alike, in the forms Core hides in [the service's output](#logs-in-the-services-output) (as it is, percent-encoded, as the Basic authorization of an
-  empty user) and as a Starlark string's `repr()` holds it, so that the main log, the Update's transcript and Core's output get none of
+  and errors alike, in the forms Core hides in [the service's output](#logs-in-the-services-output) (as it is, without the spaces around it,
+  percent-encoded and as a URL's path prints it, as the Basic authorization of an empty user, and as a Starlark string's `repr()` holds it),
+  which one function gives both, so that the main log, the Update's transcript and Core's output get none of
   them; each write is a whole line or error, so no value is cut between two. The limits of that section stand: a value under six bytes
   stands alone, and a changed one is not found. A set the node does not have, or a field of one without a value, does not start the hook:
   one line names the set and the field, never a value, and the next hook runs. The Update and [`--run-hooks`](#hooks-outside-an-update)
@@ -2465,8 +2466,9 @@ pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] (--settings-bac
 - **Flags.** The same flags the daemon takes, `--hook-dir`, and `--hook-user`, which the daemon refuses. The hook rows come from the [`hooks`](#projection-hooks) projection, read once
   through the settings backend: the adapter program of `--settings-backend-cmd` or the platform's `--settings-file`, else `settings.json` in `--state-dir`, with
   the [`credentials`](#projection-credentials) a `.star` hook chooses, which it gets and hides as in an Update ([Starlark hooks](#starlark-hooks)). Only
-  those two projections are read: another projection holding a value Core refuses, or
-  one Core does not know, does not stop the run, although the daemon refuses to start on it. A state directory without
+  those two projections are read, each on its own: another projection holding a value Core refuses, or
+  one Core does not know, does not stop the run, although the daemon refuses to start on it. Nor does a `credentials` projection Core
+  refuses: one line says so, and the hooks run without sets, so that one that chooses a set is skipped with its line. A state directory without
   `settings.json` is an uninitialized Core, which the daemon serves: one line is logged, no hook runs, and the status is 0.
   When the settings are read from it (neither `--settings-backend-cmd` nor `--settings-file`), a `--state-dir` that does not
   exist or is not a directory is not one: one line, which quotes the path and gives the reason,
@@ -2736,7 +2738,7 @@ systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing 
   out. A text past 4000 bytes is cut and ends in `…`, so that a line is one write to a pipe and stays far below the 48 KiB at which journald splits one. So no
   text of a feed, a server or a script starts a line, or passes for the line of another part or priority.
 - **Credentials.** In the lines of an Update, `[redacted]` stands for each secret of the settings and the user name that goes with it, as stored,
-  as sent, without the spaces around it, percent-encoded, and as the Basic authorization they make. With a [credential set](#projection-credentials), that is each value of the set,
+  as sent, without the spaces around it, percent-encoded, as a URL's path prints it, as a Starlark string's `repr()` holds it, and as the Basic authorization they make. With a [credential set](#projection-credentials), that is each value of the set,
   and the login, the URL and the header values that a feed makes of them. Of the URL of a feed or a Blacklist provider it stands for the user and the
   password, for the path after its host, and for the query. Four parts of it are hidden alone as well: the value
   of a query parameter whose name holds `key`, `token`, `pass`, `secret` or `auth`, in any letter case; the path and any other value of the

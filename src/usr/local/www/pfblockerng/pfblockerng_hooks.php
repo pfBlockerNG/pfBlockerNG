@@ -249,8 +249,8 @@ $section->addInput(new Form_StaticText(
 	. '<p>' . gettext('A Starlark hook can use credential sets from <strong>Feeds &gt; Credentials</strong>: select them in its '
 		. '<strong>Credential sets</strong> column. The hook reads a value as <code>ctx["secrets"]["SET"]["FIELD"]</code>, a string; '
 		. '<code>ctx["secrets"]</code> holds the selected sets alone, and is empty without one. pfBlockerNG writes these values as '
-		. '<code>[redacted]</code> wherever the hook\'s output goes, also in a failed request\'s URL, as typed, URL-encoded and as Basic '
-		. 'authorization; a value of under six bytes, or one the script changes, it cannot recognize. A hook whose set does not exist '
+		. '<code>[redacted]</code> wherever the hook\'s output goes, also in a failed request\'s URL, as typed, without the spaces '
+		. 'around them, and URL-encoded; a value of under six bytes, or one the script changes in another way, it cannot recognize. A hook whose set does not exist '
 		. 'or has a field without a value does not run, and the log names the set and the field. For example, a post hook that '
 		. 'sends a message with the token of the set <code>telegram</code>:') . '</p>'
 	. '<pre>' . htmlspecialchars(implode("\n", [
