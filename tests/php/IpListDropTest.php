@@ -37,11 +37,14 @@ final class IpListDropTest extends TestCase
 			'mail column'             => ['_v4', 'name,cf-footer-item@mail.example,93.184.216.34', ['93.184.216.34']],
 			'URL path'                => ['_v4', 'http://93.184.216.34:6969/cf-footer-item/announce', ['93.184.216.34']],
 			'link in an HTML list'    => ['_v4', '<a href="/cf-footer-item">93.184.216.34</a>', ['93.184.216.34']],
+			'relative link'           => ['_v4', '<a href="cf-footer-item/x">93.184.216.34</a>', ['93.184.216.34']],
+			'title of a link'         => ['_v4', '<a title="cf-footer-item">93.184.216.34</a>', ['93.184.216.34']],
 			'IPv6 URL path'           => ['_v6', 'http://[2a00:1450::5]:80/cf_x/cf-footer-item', ['2a00:1450::5']],
 			'footer'                  => ['_v4', '<span class="cf-footer-item">93.184.216.34</span>', []],
 			'footer, several classes' => ['_v4', '<p><span class="cf-footer-item sm:block sm:mb-1"><span>Your IP</span>: 93.184.216.34</span>', []],
 			'footer, id'              => ['_v4', "<SPAN id='cf-footer-item-ip'>93.184.216.34</SPAN>", []],
 			'IPv6 footer'             => ['_v6', '<span class="cf-footer-item">2a00:1450::5</span>', []],
+			'footer, no quotes'       => ['_v4', '<span class=cf-footer-item>93.184.216.34</span>', []],
 		];
 	}
 
@@ -89,6 +92,7 @@ final class IpListDropTest extends TestCase
 			], "{$pftype}: {$line}");
 			$this->assertSame($on, self::parse($line, '_v6', $pftype, 'off')['entries'] !== [],
 				"{$pftype}: a row Suppression drops is one that loads with Suppression off: {$line}");
+			$this->assertSame([], self::parse($line, '_v6', $pftype, 'on')['entries'], "{$pftype}, Suppression on: {$line}");
 			$this->assertFalse(self::parse($line, '_v6', $pftype, 'on', TRUE)['suppressed'], "{$pftype}, Custom List: {$line}");
 		}
 	}
