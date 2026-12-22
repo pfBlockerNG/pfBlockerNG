@@ -8,4 +8,6 @@ Edited by hand: in the log-rows oracle, an A or AAAA record too short for its ty
 
 Edited by hand: in the sqlite oracle, the qtype cells of the metric tables were relabelled when the qtype label set was bounded: an unassigned type from 256 up is counted as OTHER, which the Python decider never did.
 
+Edited by hand: in the build oracle, when rows collide on a name the first row of the highest band wins, where Python kept the last one written, and two rows whose feed and group names join to one string keep their own index (#4294). The entries come from the release/4.0 pfb_unbound.py with the same change. The parity-top1m-zone and parity-top1m-zone-order rows keep the feed order they were recorded with, so it differs from the parity corpus.
+
 GeoLite2-Country-Test.mmdb and GeoIP2-Country-Test.mmdb are MaxMind's own test databases, test-data/ of https://github.com/maxmind/MaxMind-DB at commit 1b0113ab55f0428c00fe30b9709742ac52f4e9cc. That repository is dual-licensed Apache-2.0 / MIT (LICENSE-APACHE, LICENSE-MIT there), which this repository's Apache-2.0 licence accepts; they are used unmodified as test data only and are not shipped.
