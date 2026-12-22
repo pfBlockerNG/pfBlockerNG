@@ -527,14 +527,22 @@ SCRIPT_STAR = "hook_post_uismoke.star"
 
 
 def _credential_set(vm: helpers.SmokeVM, present: bool) -> None:
-    """Store the one credential set smokehookset, with a value, or remove every set."""
-    store = (
-        f"config_set_path('{CFG_CREDENTIALS}/config', [['id' => 'smokehookset', 'item' => "
-        "[['name' => 'token', 'value' => 't0ken-smoke']]]]);"
+    """Add the credential set smokehookset, with a value, or remove it: other sets stay as they are, and the section
+    goes only when it is left empty."""
+    add = (
+        "$sets[] = ['id' => 'smokehookset', 'item' => [['name' => 'token', 'value' => 't0ken-smoke']]];"
         if present
-        else f"config_del_path('{CFG_CREDENTIALS}');"
+        else ""
     )
-    result = helpers.php_eval(vm, f"{store}\nwrite_config('pfBlockerNG smoke: hook credential set');\necho 'OK';")
+    snippet = (
+        f"$sets = array_values(array_filter((array) config_get_path('{CFG_CREDENTIALS}/config', []),\n"
+        "\tfn($s) => !is_array($s) || ($s['id'] ?? '') !== 'smokehookset'));\n"
+        f"{add}\n"
+        f"if ($sets) {{ config_set_path('{CFG_CREDENTIALS}/config', $sets); }}\n"
+        f"else {{ config_del_path('{CFG_CREDENTIALS}'); }}\n"
+        "write_config('pfBlockerNG smoke: hook credential set');\necho 'OK';"
+    )
+    result = helpers.php_eval(vm, snippet)
     assert result.returncode == 0 and "OK" in result.stdout, result.stderr
 
 
@@ -574,6 +582,15 @@ def test_a_starlark_hook_stores_its_credential_sets_and_the_set_is_in_use(
         resp = webui.post(CREDENTIALS_PAGE, {"id": "smokehookset"}, submit=("delete", "1"), timeout=120.0)
         errors = input_errors_block(resp.text) or ""
         assert "in use" in errors and "Hook: " + SCRIPT_STAR in errors, f"a set in use was deleted: {errors!r}"
+
+        # a set the row names and this firewall lacks, as HA sync leaves it: listed as used, with its Add link
+        helpers.config_set(vm, ROW0 + "/credential_sets", "smokehookset,smokeabsent")
+        page = webui.get(CREDENTIALS_PAGE).text
+        row = page[page.find("<code>smokeabsent</code>") :]
+        row = row[: row.find("</tr>")]
+        assert row and "Hook: " + SCRIPT_STAR in row and "act=edit&amp;id=smokeabsent" in row, (
+            f"the missing set is not listed with its use and Add link: {row!r}"
+        )
 
         shell = {"hook_script-0": SCRIPT_POST, "hook_credentials-0[]": "smokehookset"}
         resp = webui.post(HOOKS_PAGE, shell, timeout=120.0)

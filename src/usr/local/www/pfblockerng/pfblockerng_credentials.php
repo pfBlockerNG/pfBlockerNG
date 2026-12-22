@@ -133,7 +133,8 @@ if (!$editing) {
 			</tr></thead>
 			<tbody>
 <?php
-	foreach ($sets + array_fill_keys(array_keys($catalog), NULL) as $id => $values) {	// the stored sets, then the catalog's others
+	// the stored sets, then the catalog's others, then those a feed or hook names that this firewall lacks, as HA sync leaves them
+	foreach ($sets + array_fill_keys(array_keys($catalog + $uses), NULL) as $id => $values) {
 		$id = (string) $id;
 		$fields = array();
 		foreach (pfb_credential_set_fields($id, $values ?? array()) as $name => $field) {
