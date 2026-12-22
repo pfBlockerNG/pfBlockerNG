@@ -91,17 +91,9 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	dnsblarchive="/usr/local/etc/pfb_dnsbl_cache.tar"
 	errorlog=/var/log/pfblockerng/error.log
 
-	# Folder Locations
-	pfsensealias=/var/db/aliastables/
-	# issue #4450: the driver's own files, never in a folder of Core's
-	pfboutpost=/var/db/pfb_outpost/
-
 	# ADR-06: domainmaster / dnsbl_tld_remove / dnsbl_python_{data,zone,count} removed
 	# along with dnsbl_scrub + domaintldpy (the dropped build-time DNSBL passes).
 
-
-	if [ ! -d "${pfsensealias}" ]; then mkdir "${pfsensealias}"; fi
-	if [ ! -d "${pfboutpost}" ]; then mkdir "${pfboutpost}"; fi
 fi
 
 
