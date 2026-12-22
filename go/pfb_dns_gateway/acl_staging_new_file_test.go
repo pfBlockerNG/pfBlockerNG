@@ -238,3 +238,24 @@ func TestACLRowOnlyInAFailedLoadDoesNotMakeItsFileCount(t *testing.T) {
 	}
 	checkLookup(t, a, "10.2.1.1", ACLDrop)
 }
+
+// A load that fails between the rules in force and a rewrite does not forget which files held rows: one of them, read
+// empty and then with only a comment, still holds the rules in force.
+func TestACLFilesThatHeldRowsAreRememberedAcrossAFailedLoad(t *testing.T) {
+	a, dir, _, _ := aclAndLease(t, aclText("10.0.0.0/8 allow"))
+	leases, acl := filepath.Join(dir, "leases.conf"), filepath.Join(dir, "acl.conf")
+	if err := os.Remove(leases); err != nil {
+		t.Fatal(err)
+	}
+	a.Refresh()
+	if err := os.WriteFile(leases, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"", "# being written\n", aclText("10.0.0.0/8 deny")} {
+		rewriteFile(t, acl, body)
+		a.Refresh()
+		checkLookup(t, a, "10.1.1.1", ACLForward)
+	}
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+}
