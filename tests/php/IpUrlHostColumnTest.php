@@ -81,7 +81,21 @@ final class IpUrlHostColumnTest extends TestCase
 			'escaped name'                     => ['http://n%61me.example/93.184.216.34', ['93.184.216.34'], 0],
 			'Unicode name'                     => ["http://n\u{E4}me.example/93.184.216.34", ['93.184.216.34'], 0],
 			'name with bytes that are no text' => ["http://n\xE4me.example/93.184.216.34", ['93.184.216.34'], 0],
-			'escaped slash after an address'   => ['http://93.184.216.34%2fx', ['93.184.216.34'], 0],
+			// Such a host that is no number either is a name: its text is not searched, the rest of the row is.
+			'escaped slash after digits'       => ['http://93.184.216.34%2fx', [], 0],
+			'Arabic-Indic digit'               => ["http://93.184.216.3\u{0664}/x", [], 0],
+			'Devanagari digit'                 => ["http://93.184.216.3\u{096A}/x", [], 0],
+			'no-break space'                   => ["http://93.184.216.3\u{A0}4/x", [], 0],
+			'escaped no-break space'           => ["http://93.184.216.3%C2%A04/x", [], 0],
+			'thin space'                       => ["http://93.184.216.3\u{2009}4/x", [], 0],
+			'next line'                        => ["http://93.184.216.3\u{85}4/x", [], 0],
+			'line separator'                   => ["http://93.184.216.3\u{2028}4/x", [], 0],
+			'escaped byte that is no text'     => ["http://93.184.216.3%FF4/x", [], 0],
+			'raw byte that is no text'         => ["http://93.184.216.3\xE94/x", [], 0],
+			'escaped letter'                   => ["http://93.184.216.3%414/x", [], 0],
+			'user name before such a host'     => ["http://user,name@93.184.216.3\u{0664}/x", [], 0],
+			'such a host, then columns'        => ["http://93.184.216.3\u{0664},8.8.8.8", ['8.8.8.8'], 0],
+			'address, then an escaped mail'    => ['http://93.184.216.34,user@m%61il.example,8.8.8.8', ['93.184.216.34', '8.8.8.8'], 0],
 
 			// Leading zeros, past the 253 characters of a DNS name.
 			'padded hex host'                  => ["http://0x{$zeros}5db8d822/x", ['93.184.216.34'], 0],
