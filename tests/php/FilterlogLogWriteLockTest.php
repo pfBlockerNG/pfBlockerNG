@@ -31,7 +31,7 @@ final class FilterlogLogWriteLockTest extends TestCase
 	{
 		return [
 			'unified.log locked, two blocked packets' => ['unified.log', ['block', 'block']],
-			'ip_block.log locked, two blocked packets' => ['ip_block.log', ['block', 'block']],
+			'ip_block.log locked, two blocked packets, then a DNS reply row' => ['ip_block.log', ['block', 'block', 'reply']],
 			'unified.log locked, a DNSBL row, a DNS reply row, then a blocked packet' => ['unified.log', ['dnsbl', 'reply', 'block']],
 		];
 	}
@@ -69,25 +69,29 @@ final class FilterlogLogWriteLockTest extends TestCase
 			$this->assertSame(array_fill(0, $blocked, 'pfB_Threats_v4'), array_column($rows, 'alias'), 'each ip_block.log row names the alias');
 			return;
 		}
+		// A blocked packet's unified.log copy follows its ip_block.log row, so only the DNS reply row is there.
 		$rows = $this->unifiedRows($run['logs']['unified']);
-		$this->assertCount($blocked, $rows, "unified.log has one row per blocked packet\nrows:\n" . implode("\n", $rows) . "\nchild stderr:\n" . $run['stderr']);
-		foreach ($rows as $row) {
-			$this->assertStringStartsWith('Block,', $row, 'each unified.log row is a block row');
-		}
+		$this->assertSame(
+			array_values(array_filter($lines, static fn (string $line): bool => str_starts_with($line, 'DNS-reply,'))),
+			$rows,
+			"unified.log has the DNS reply row and no copy of a skipped ip_block.log row\nrows:\n" . implode("\n", $rows) . "\nchild stderr:\n" . $run['stderr']
+		);
 	}
 
 	/**
 	 * Scenario: the first packet of a flow arrives while ip_block.log is locked, the next one after the lock is gone.
-	 * Then the next packet's row starts the flow ('+'), as no row of the flow is in ip_block.log.
+	 * Then the next packet's row starts the flow ('+'), as no row of the flow is in ip_block.log,
+	 * and unified.log has one row for the flow, the next packet's.
 	 */
 	public function testThePacketAfterASkippedRowStartsTheFlowAgain(): void
 	{
 		$line = $this->blockLine('8000');
+		$reply = 'DNS-reply,' . date('M d H:i:s') . ',resolve,A,IN,192.0.2.20,ok.example,198.51.100.1,US,';
 		$holder = NULL;
-		$args = $this->lockedRun([$line], 'ip_block.log', $holder);
-		$args[] = function (string $root, $input) use ($line, &$holder): void {
-			// The unified.log copy is written after the skipped ip_block.log row: the first packet is done.
-			$this->awaitRow($root . '/log/unified.log');
+		$args = $this->lockedRun([$line, $reply], 'ip_block.log', $holder);
+		$args[] = function (string $root, $input) use ($line, $reply, &$holder): void {
+			// The DNS reply row is written after the skipped ip_block.log row: the first packet is done.
+			$this->awaitText($root . '/log/unified.log', $reply);
 			$this->release($holder);
 			fwrite($input, $line . "\n");
 		};
@@ -104,6 +108,20 @@ final class FilterlogLogWriteLockTest extends TestCase
 			$this->projectRows($rows, ['alias', 'dup']),
 			"the second packet is written as the first row of its flow\nrows:\n" . $this->formatRows($rows) . "\nchild stderr:\n" . $run['stderr']
 		);
+		$unified = array_values(array_filter($this->unifiedRows($run['logs']['unified']), static fn (string $row): bool => str_starts_with($row, 'Block,')));
+		$this->assertSame(
+			['Block,' . $rows[0]['line']],
+			$unified,
+			"unified.log has one row for the flow, the one ip_block.log has\nrows:\n" . implode("\n", $unified)
+		);
+	}
+
+	/** A log locked only for a moment does not lose its row: the lock wait is longer than 0 s. */
+	public function testTheLockWaitIsLongerThanZero(): void
+	{
+		$wait = (new ReflectionFunction('pfb_log_append'))->getParameters()[2];
+		$this->assertTrue($wait->isDefaultValueAvailable(), 'pfb_log_append() has a default lock wait');
+		$this->assertGreaterThan(0.0, $wait->getDefaultValue(), 'the default lock wait is longer than 0 s');
 	}
 
 	/**
