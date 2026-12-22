@@ -183,6 +183,18 @@ accept; DoQ: `CONNECTION_REFUSED` before the handshake). Nothing already accepte
 make room: a newcomer is refused, queries that were accepted are answered. The first refusal of a burst is logged
 (`client address limit of N <what> reached`, without the address) and the log re-arms once nothing is held.
 
+A client the ACL refuses (a refuse row, or no row that names it) needs a connection to be told REFUSED, but takes no
+slot of these budgets. TCP and DoT together, DoH, and DoQ each have 8 more connections for the clients the ACL refuses
+when they connect. One address may hold all 8; the ninth connection is refused as one over the global cap is, and logged
+once per burst (`ACL-refused <what> client limit of 8 reached`). A connection keeps the slot it was given if the ACL or,
+on DoQ, its address changes later.
+
+The connection of a client the ACL refuses ends with its first message. A TCP or DoT connection is read no further,
+answers what was in flight and is closed as a refused HTTP/1.x request's is (below); a DoH answer carries `Connection:
+close` (over HTTP/2: GOAWAY); a DoQ connection is closed with `DOQ_NO_ERROR` 500 ms after its answer, with whatever a
+client that was allowed until then still has in flight on it. A peer in `--doh-trusted` holds an ordinary slot and keeps
+its connection, which carries other clients.
+
 Known limit: a client that rotates its source address (many /128s of one /64, spoofed UDP sources) is held to the global
 cap only, because each address has a share of its own; the cap then bounds the gateway, and since nothing is evicted the
 others' accepted queries are not displaced, but new ones from everyone are refused until the flood drains.
@@ -355,7 +367,8 @@ same directory.
   and at most once per 30 s.
   The slot is freed when the connection ends or its handshake fails. Because a slot is taken at the first Initial
   packet, every new client first proves its address with a Retry (one extra round trip), so a spoofed source cannot
-  hold slots. ACL refuse still needs the handshake: REFUSED is a DNS answer on a stream.
+  hold slots. ACL refuse still needs the handshake: REFUSED is a DNS answer on a stream. It holds one of the 8 slots for
+  refused clients ("Fairness" above).
 - An ACL deny of a connection's current address closes the connection with `DOQ_REQUEST_CANCELLED`, whatever the stream
   holds (a query, a non-zero Message ID, edns-tcp-keepalive, a malformed or partial frame, a response), and frees its
   admission slot. The address is checked before a stream's read and again when the read ends, before the stream is

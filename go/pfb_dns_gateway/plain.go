@@ -334,26 +334,42 @@ func (g *gateway) serveTCP(ln *net.TCPListener, tlsConf *tls.Config) {
 			continue
 		}
 		peer := conn.RemoteAddr().(*net.TCPAddr).AddrPort()
-		if g.acl.Lookup(peer.Addr().Unmap().WithZone("")) == ACLDrop { // a denied client never holds a slot
-			_ = conn.Close()
-			continue
-		}
-		if !g.tcpAddrs.take(peer.Addr(), g.tcpPerAddr, "TCP and DoT connections", g.logf) {
-			_ = conn.Close()
-			continue
-		}
-		if g.tcpConns.Add(1) > maxTCPConns {
-			g.tcpConns.Add(-1)
-			g.tcpAddrs.release(peer.Addr())
-			if g.tcpFloor.arm(&g.tcpOverload) {
-				g.logf("TCP client limit of %d reached: closing new connections until the clients drain", maxTCPConns)
-			}
+		release, ok := g.admitTCP(peer.Addr())
+		if !ok {
 			_ = conn.Close()
 			continue
 		}
 		g.wg.Add(1)
-		go g.serveConn(conn, peer, tlsConf)
+		go g.serveConn(conn, peer, tlsConf, release)
 	}
+}
+
+// admitTCP takes the slot of a TCP or DoT connection from peer; release gives it back. A client the ACL denies never holds
+// one, and one it refuses holds one of tcpRefused only, whatever the ACL says of it later.
+func (g *gateway) admitTCP(peer netip.Addr) (release func(), ok bool) {
+	switch g.acl.Lookup(addrKey(peer)) {
+	case ACLDrop:
+		return nil, false
+	case ACLRefuse:
+		return g.tcpRefused.release, g.tcpRefused.take(g.logf)
+	}
+	if !g.tcpAddrs.take(peer, g.tcpPerAddr, "TCP and DoT connections", g.logf) {
+		return nil, false
+	}
+	if g.tcpConns.Add(1) > maxTCPConns {
+		g.tcpConns.Add(-1)
+		g.tcpAddrs.release(peer)
+		if g.tcpFloor.arm(&g.tcpOverload) {
+			g.logf("TCP client limit of %d reached: closing new connections until the clients drain", maxTCPConns)
+		}
+		return nil, false
+	}
+	return func() {
+		g.tcpAddrs.release(peer)
+		if g.tcpConns.Add(-1) == 0 {
+			g.tcpOverload.Store(false)
+		}
+	}, true
 }
 
 // track registers conn for stop(); false when the gateway is already stopping.
@@ -417,16 +433,15 @@ func (g *gateway) handshakeTLS(tc *tls.Conn) bool {
 // over the connection's own Unbound TCP connections. At the limit the connection is not read until a query is
 // answered. A client that closes its sending side between frames still gets its answers before the connection is
 // closed, and so does one whose next read hits the idle timeout while a query is still running. Any other read
-// error, a timeout with nothing running, or a reply that cannot be written, abandons what is in flight. The slot
-// was taken at accept, so the TLS handshake (bounded by g.handshake) happens inside it.
-func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls.Config) {
+// error, a timeout with nothing running, or a reply that cannot be written, abandons what is in flight. A client the
+// ACL refuses is not read past its first frame: the connection ends once that frame and what was in flight before it are
+// answered. The slot was taken at accept, so the TLS handshake (bounded by g.handshake) happens inside it; release gives
+// it back.
+func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls.Config, release func()) {
 	defer g.wg.Done()
 	defer func() {
 		g.untrack(conn)
-		g.tcpAddrs.release(peer.Addr())
-		if g.tcpConns.Add(-1) == 0 {
-			g.tcpOverload.Store(false)
-		}
+		release()
 	}()
 	defer conn.Close()
 	if !g.track(conn) {
@@ -502,6 +517,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 			}
 			return
 		}
+		refused := g.acl.Lookup(src.Addr()) == ACLRefuse // read before screen: rows served in between do not end the connection on a query screen lets through
 		switch disp, reply := g.screen(src.Addr(), dst.Addr(), plain, false, wire); disp {
 		case hangUp:
 			return
@@ -519,6 +535,11 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 					write(reply)
 				}
 			}()
+		}
+		if refused {
+			handlers.Wait()
+			lingerClose(stream) // what the client sent behind the frame is unread: a plain close could reset the answer away
+			return
 		}
 	}
 }

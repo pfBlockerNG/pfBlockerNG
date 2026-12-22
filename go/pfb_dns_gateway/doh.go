@@ -92,6 +92,7 @@ func addrPortOf(a net.Addr) netip.AddrPort {
 type limitedListener struct {
 	net.Listener
 	limit   *connLimit
+	refused *connLimit // in place of limit and a share of it, for an untrusted peer the ACL refuses when it connects
 	addrs   *addrLimit // what one address may hold of limit, at most perAddr
 	perAddr int
 	trusted []netip.Prefix // front ends: their connections carry many clients, so they hold no share
@@ -114,21 +115,27 @@ func (l *limitedListener) Accept() (net.Conn, error) {
 			return nil, err
 		}
 		peer := addrPortOf(conn.RemoteAddr()).Addr()
-		metered := !trusts(l.trusted, peer)                                // the TCP peer: a PROXY header or X-Forwarded-For is only believed from a trusted one
-		if metered && l.acl.Lookup(peer.Unmap().WithZone("")) == ACLDrop { // an untrusted denied peer never holds a slot
-			_ = conn.Close()
-			continue
+		untrusted := !trusts(l.trusted, peer) // the TCP peer: a PROXY header or X-Forwarded-For is only believed from a trusted one
+		limit, metered := l.limit, untrusted  // metered: the peer's address holds a share of limit
+		if untrusted {
+			switch l.acl.Lookup(addrKey(peer)) {
+			case ACLDrop: // never holds a slot
+				_ = conn.Close()
+				continue
+			case ACLRefuse:
+				limit, metered = l.refused, false
+			}
 		}
 		if metered && !l.addrs.take(peer, l.perAddr, "DoH connections", l.logf) {
 			_ = conn.Close()
 			continue
 		}
-		if l.limit.take(l.logf) {
+		if limit.take(l.logf) {
 			unwatch := func() {}
 			counted := &countedConn{Conn: conn, release: sync.OnceFunc(func() {
 				unwatch()
 				l.untrack(conn)
-				l.limit.release()
+				limit.release()
 				if metered {
 					l.addrs.release(peer)
 				}
@@ -137,7 +144,7 @@ func (l *limitedListener) Accept() (net.Conn, error) {
 				_ = counted.Close()
 				continue
 			}
-			if metered {
+			if untrusted {
 				// A deny closes the connection under the server, which then closes counted: the release runs on the
 				// server's goroutine, after unwatch is set here.
 				var denied bool
@@ -198,7 +205,7 @@ func rawConnInfo(c net.Conn) connInfo {
 // serveDoH answers DoH on ln until stop() or the returned closeNow. Connections: TCP, the cap, PROXY header parsing for
 // trusted peers only (everyone else's bytes are never parsed as one), TLS, HTTP.
 func (g *gateway) serveDoH(ln *net.TCPListener, conf *tls.Config, trusted []netip.Prefix) (closeNow func()) {
-	limited := &limitedListener{Listener: ln, limit: g.dohConns, addrs: &g.dohAddrs, perAddr: g.dohPerAddr, trusted: trusted, acl: g.acl, logf: g.logf,
+	limited := &limitedListener{Listener: ln, limit: g.dohConns, refused: g.dohRefused, addrs: &g.dohAddrs, perAddr: g.dohPerAddr, trusted: trusted, acl: g.acl, logf: g.logf,
 		watch: g.watchPeer, track: g.track, untrack: g.untrack}
 	proxied := &proxyproto.Listener{
 		Listener:          limited,
@@ -287,10 +294,12 @@ func refuseUnread(w http.ResponseWriter, r *http.Request, status int) {
 	}
 }
 
-// refuseLinger bounds how long lingerClose reads and throws away what a refused client still sends.
+// refuseLinger bounds how long lingerClose reads and throws away what a refused client still sends. A DoQ connection of a
+// client the ACL refuses is closed this long after its answer.
 const refuseLinger = 500 * time.Millisecond
 
-// lingerClose ends a hijacked connection whose answer is sent while its client may still be sending a body. Closing the
+// lingerClose ends a connection whose answer is sent while its client may still be sending: the body of a refused DoH
+// request, or another query of a TCP or DoT client the ACL refuses. Closing the
 // socket with those bytes unread would reset the connection, and a reset can throw away the answer before the client
 // reads it. So the TCP write side is closed first (the client reads the answer, then the end), what still arrives is read
 // and dropped for at most refuseLinger, and only then is the connection closed and its slot released.
@@ -326,8 +335,13 @@ func (g *gateway) serveDoHRequest(w http.ResponseWriter, r *http.Request, truste
 	defer g.wg.Done()
 	info := r.Context().Value(connInfoKey{}).(connInfo)
 	src, dst := proxyEndpoints(requestClient(r, info, trusted), info.local)
-	if g.acl.Lookup(src.Addr()) == ACLDrop {
+	switch g.acl.Lookup(src.Addr()) {
+	case ACLDrop:
 		abortDoH(w, r)
+	case ACLRefuse:
+		if !trusts(trusted, info.peer.Addr()) { // a trusted front end's connection carries other clients too
+			w.Header().Set("Connection", "close") // over HTTP/2 the server sends GOAWAY and ends the connection after the answer
+		}
 	}
 	if r.URL.Path != dohPath {
 		refuseUnread(w, r, http.StatusNotFound)

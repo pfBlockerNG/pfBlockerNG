@@ -170,16 +170,24 @@ func (g *gateway) serveDoQ(udp *net.UDPConn, conf *tls.Config) (closeNow func(),
 	return closeNow, nil
 }
 
-// admitDoQ runs before the handshake (quic-go's ConnContext): an address the ACL denies never holds a slot, and a
-// connection over the cap is refused with CONNECTION_REFUSED. The slot is freed when the connection ends or its
+// admitDoQ runs before the handshake (quic-go's ConnContext): an address the ACL denies never holds a slot, one it
+// refuses holds one of doqRefused only, wherever the connection moves later, and a connection over the cap is refused
+// with CONNECTION_REFUSED. The slot is freed when the connection ends or its
 // handshake fails, which is when ctx ends. The open connections' shares are moved to their current addresses first,
 // so the newcomer's address is judged by what is on it now.
 func (g *gateway) admitDoQ(ctx context.Context, info *quic.ClientInfo) (context.Context, error) {
-	if g.acl.Lookup(addrPortOf(info.RemoteAddr).Addr().Unmap().WithZone("")) == ACLDrop {
+	peer := addrKey(addrPortOf(info.RemoteAddr).Addr())
+	switch g.acl.Lookup(peer) {
+	case ACLDrop:
 		return nil, errors.New("client denied by the ACL")
+	case ACLRefuse:
+		if !g.doqRefused.take(g.logf) {
+			return nil, errors.New("DoQ connection limit of refused clients reached")
+		}
+		context.AfterFunc(ctx, g.doqRefused.release)
+		return ctx, nil
 	}
 	g.followDoQMoves()
-	peer := addrKey(addrPortOf(info.RemoteAddr).Addr())
 	if !g.doqAddrs.take(peer, g.doqPerAddr, "DoQ connections", g.logf) {
 		return nil, errors.New("DoQ connection limit of the address reached")
 	}
@@ -217,6 +225,7 @@ type doqShare struct {
 type doqShareKey struct{}
 
 // shareOf is the connection's doqShare; admitDoQ put it in the context every accepted connection's context derives from.
+// It is nil for a connection admitted from a refused address, which holds no share.
 func shareOf(conn *quic.Conn) *doqShare {
 	share, _ := conn.Context().Value(doqShareKey{}).(*doqShare)
 	return share
@@ -312,9 +321,13 @@ func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.Ad
 	// The connection's current path, read once the read ends. A path change during the read is judged here, before the
 	// stream is parsed or dropped as malformed.
 	src, dst := proxyEndpoints(addrPortOf(conn.RemoteAddr()), local)
-	if g.acl.Lookup(src.Addr()) == ACLDrop {
+	switch g.acl.Lookup(src.Addr()) {
+	case ACLDrop:
 		doqHangUp(conn, s)
 		return
+	case ACLRefuse:
+		// Closing the connection drops what is still unsent, and quic-go does not say when a stream is delivered.
+		defer time.AfterFunc(refuseLinger, func() { _ = conn.CloseWithError(doqNoError, "") })
 	}
 	if err != nil {
 		if errors.Is(err, os.ErrDeadlineExceeded) {
