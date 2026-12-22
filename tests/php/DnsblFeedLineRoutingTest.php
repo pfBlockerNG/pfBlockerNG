@@ -59,7 +59,7 @@ final class DnsblFeedLineRoutingTest extends TestCase
 	}
 
 	/** @return list<array{0: string, 1: string}> the staged rows: ['a', rule] or ['d', domain] */
-	private function parseLine(string $feedLine, bool $abpFeed, bool $lenient): array
+	private function parseLine(string $feedLine, bool $abpFeed, bool $lenient, bool $custom = FALSE): array
 	{
 		$pfb = [
 			'dnsbl_parse_mode' => $lenient ? PfbDnsblParseMode::Lenient : PfbDnsblParseMode::Strict,
@@ -80,7 +80,6 @@ final class DnsblFeedLineRoutingTest extends TestCase
 		$domain_data_ip6 = [];
 		$ipcount = 0;
 		$dnsbl_skip = [];
-		$custom = FALSE;
 		$csv_parser = FALSE;
 		$run_once = TRUE;
 		$csv_type = '';
@@ -320,5 +319,42 @@ final class DnsblFeedLineRoutingTest extends TestCase
 		foreach ([TRUE, FALSE] as $lenient) {
 			$this->assertSame($rows, $this->parseLine($feedLine, FALSE, $lenient), json_encode($feedLine) . ' lenient=' . var_export($lenient, TRUE));
 		}
+	}
+
+	/** @return array<string, array{string}> */
+	public static function siteFilterRowProvider(): array
+	{
+		$rows = [
+			'HTML filter'              => ['site.example.com$$script[data-src="ad"]'],
+			'HTML filter exception'    => ['site.example.com$@$div'],
+			'HTML filter, name after a blank'    => ['site.example.com$$script[data-src="ad"] other.example.net'],
+			'HTML filter, address after a blank' => ['site.example.com$$script[data-src="ad"] 198.51.100.7'],
+			'HTML filter, two sites'   => ['a.example.com,b.example.com$$div'],
+		];
+		foreach (PFB_DNSBL_ELEMENT_HIDING_MARKERS as $marker) {
+			$rows["non-ASCII site, {$marker}"] = ["b\u{00FC}cher.example.com{$marker}.banner"];
+		}
+		return $rows;
+	}
+
+	/** issue #5425: these rows name no host to block. A feed that is read line by line drops them, as an Adblock feed does. */
+	#[DataProvider('siteFilterRowProvider')]
+	public function testASiteFilterRowIsDroppedFromAPlainFeed(string $feedLine): void
+	{
+		foreach ([TRUE, FALSE] as $lenient) {
+			$this->assertSame([], $this->parseLine($feedLine, FALSE, $lenient), 'lenient=' . var_export($lenient, TRUE));
+			$this->assertSame([], $this->lastAddresses);
+			$this->assertSame('', file_get_contents($this->failLog), 'a dropped row is no parse error');
+		}
+	}
+
+	/** Near misses keep their reading: a path before the marker, and a site name without one. */
+	public function testARowThatIsNoSiteFilterKeepsItsReading(): void
+	{
+		$name = 'xn--bcher-kva.example.com';
+		foreach (["http://b\u{00FC}cher.example.com/a##top", "b\u{00FC}cher.example.com/a\$\$b", "b\u{00FC}cher.example.com#top", "b\u{00FC}cher.example.com"] as $feedLine) {
+			$this->assertSame([['d', $name]], $this->parseLine($feedLine, FALSE, TRUE), $feedLine);
+		}
+		$this->assertSame([['d', $name]], $this->parseLine("b\u{00FC}cher.example.com##.ad", FALSE, TRUE, TRUE), 'a custom list is read as before');
 	}
 }

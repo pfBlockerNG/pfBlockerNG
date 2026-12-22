@@ -9,8 +9,8 @@ use PHPUnit\Framework\TestCase;
  * issue #5425, narrowing #4272: a feed is Adblock only when it has an Adblock-family header or an
  * anchored rule ('||...', '@@...', '/regex/' with or without $options, '.host^' with or without
  * $options). Element-hiding rows ('site##x', 'site#@#x', 'site#$?#x', ...) and HTML filter rows
- * ('site$$x', 'site$@$x') do not decide the feed. Each such row is still an Adblock row in the
- * parse loop. A '#'-led line never counts (hosts and IP banners). A custom list is unchanged:
+ * ('site$$x', 'site$@$x') do not decide the feed: the parse loop takes the first kind as an Adblock
+ * row and drops the second (DnsblFeedLineRoutingTest). A '#'-led line never counts (hosts and IP banners). A custom list is unchanged:
  * header only.
  */
 final class DnsblFeedIsAdblockTest extends TestCase
