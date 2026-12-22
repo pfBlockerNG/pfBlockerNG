@@ -29,8 +29,8 @@
 # verified package apply (or /etc/version already moved, e.g. BETA->RC) ->
 # publish without running pfSense-upgrade or the version-change poll.
 # Otherwise run pfSense-upgrade over an SSH jump -> wait for /etc/version
-# to change + reboot -> reconcile pfBlockerNG's baked
-# RUN_DEPENDS (install what's missing; verify pkg info -e, fail-closed)
+# to change + reboot -> install what the pfBlockerNG packages
+# for the new version need and the box lacks (verify pkg info -e, fail-closed)
 # -> health-gate (webConfigurator HTTP
 # or pfctl live ruleset; confirms it boots and works on the NEW version) ->
 # wait for pfSense's boot verification to make the new boot environment
@@ -163,8 +163,8 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 [ -f "$SCRIPT_DIR/image-lib.sh" ] || die "image-lib.sh not found next to this script: $SCRIPT_DIR/image-lib.sh"
 # shellcheck source=scripts/image-lib.sh
 . "$SCRIPT_DIR/image-lib.sh"
-# Post-upgrade dependency reconcile decision logic (issue #1806 final step) —
-# pure functions, tested by tests/shell/dep_reconcile_spec.sh.
+# Which packages the upgraded image needs (issue #1806 final step, issue #5370) —
+# tested by tests/shell/dep_reconcile_spec.sh.
 # shellcheck source=scripts/lib/dep-reconcile.sh
 . "$SCRIPT_DIR/lib/dep-reconcile.sh"
 
@@ -1193,19 +1193,21 @@ fi
 log "upgraded: ${OLD_VER} -> ${NEW_VER}"
 
 # --- post-upgrade dependency reconcile (issue #1806 final step) ------------
-# Reinstall any of pfBlockerNG's RUN_DEPENDS the upgrade lost, before the
-# health gate/publish below, then verify every one resolves in the pkg db
-# (pkg info -e). Fail-closed like the health gate: a verify failure aborts
-# BEFORE publish. Packages the port no longer depends on are left installed
-# — see scripts/lib/dep-reconcile.sh.
-_DEP_INSTALL_LIST="$(pfb_dep_missing "$(ssh_guest "pkg query '%n'" 2>/dev/null || true)")"
+# Install what the pfBlockerNG packages built for the NEW version need and the box
+# lacks, before the health gate/publish below, then verify every one resolves in the
+# pkg db (pkg info -e). Fail-closed like the health gate: an unreadable list or a
+# verify failure aborts BEFORE publish — see scripts/lib/dep-reconcile.sh.
+_DEP_FAMILY="${TO:-$(image_version_tag "$NEW_VER")}"
+_DEP_NEEDED="$(pfb_dep_needed "$TYPE" "$_DEP_FAMILY" "$LOCAL_DIR/ports")" ||
+    die "could not work out which packages pfBlockerNG needs on pfSense ${_DEP_FAMILY} — refusing to publish"
+_DEP_INSTALL_LIST="$(pfb_dep_missing "$_DEP_NEEDED" "$(ssh_guest "pkg query '%n'" 2>/dev/null || true)")"
 if [ -n "$_DEP_INSTALL_LIST" ]; then
     log "installing missing dependencies: $(printf '%s' "$_DEP_INSTALL_LIST" | tr '\n' ' ')"
     ssh_guest "env ASSUME_ALWAYS_YES=yes pkg install -y $(printf '%s' "$_DEP_INSTALL_LIST" | tr '\n' ' ')" \
         2>&1 | tee "$LOCAL_DIR/dep-install.log" || true
 fi
 _DEP_VERIFY_FAIL=0
-for _dep_pkg in $(pfb_dep_core_pkgs); do
+for _dep_pkg in $_DEP_NEEDED; do
     ssh_guest "pkg info -e '$_dep_pkg'" >/dev/null 2>&1 || {
         warn "dependency verify: ${_dep_pkg} not resolved on the guest"
         _DEP_VERIFY_FAIL=1

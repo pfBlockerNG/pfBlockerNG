@@ -1886,6 +1886,33 @@ def print_build_origins(args: argparse.Namespace) -> int:
     return 0
 
 
+def print_deps(args: argparse.Namespace, *, from_packaging: bool) -> int:
+    """Print ``name origin`` for each dependency the channel's package declares, sorted, without building it.
+
+    USES=python counts here: the release lines' own builders record the interpreter for a ports recipe.
+    """
+    if from_packaging:
+        definition, _ = _read_packaging_definition(Path(args.local_src).resolve() / _PACKAGING_DEFINITION)
+        deps = _packaging_deps(definition, args.php)
+    else:
+        ports_root = Path(args.ports).resolve()
+        portdir = (
+            Path(args.port_dir).resolve() if args.port_dir else ports_root / "net" / _CHANNEL_PORT_SUB[args.channel]
+        )
+        makefile = portdir / "Makefile"
+        if not makefile.is_file():
+            raise BuildError(f"port Makefile not found: {makefile}")
+        seed = seed_vars(portdir, Path("/nonexistent"), args.py_flavor)
+        mk = Makefile(makefile, seed)
+        deps = resolve_deps(mk, ports_root, seed) + synthesize_uses_deps(mk, ports_root, args.php, seed)
+        if "python" in {u.split(":")[0] for u in mk.get("USES").split()}:
+            python = f"python{args.py_flavor.removeprefix('py')}"
+            deps.append(Dep(python, f"lang/{python}", "0"))
+    for line in sorted({f"{d.name} {d.origin}" for d in deps}):
+        print(line)
+    return 0
+
+
 def _load_project_record(args: argparse.Namespace) -> dict[str, object] | None:
     """Load --build-record, refusing the options whose provenance the record carries instead."""
     if not args.build_record:
@@ -2255,6 +2282,16 @@ def _read_packaging_definition(directory: Path) -> tuple[dict[str, Any], dict[st
     return definition, texts
 
 
+def _packaging_deps(definition: dict, php: str) -> list[Dep]:
+    tokens = {"PHP": php.replace(".", "")}
+    deps = [
+        Dep(_sub_tokens(name, tokens), _sub_tokens(origin, tokens), "0") for name, origin in definition["deps"].items()
+    ]
+    if any("%%" in dep.name + dep.origin for dep in deps):
+        raise BuildError(f"unresolved %%token%% in a {_PACKAGING_DEFINITION}/package.json dependency")
+    return deps
+
+
 def run_packaging_build(args: argparse.Namespace) -> Build:
     """Build the nightly package from the source's packaging/nightly definition, with no FreeBSD-ports tree.
 
@@ -2340,12 +2377,7 @@ def run_packaging_build(args: argparse.Namespace) -> Build:
     if extra_annotations:
         comment += " (" + ", ".join(f"{k}={v}" for k, v in extra_annotations.items()) + ")"
     categories = definition["categories"]
-    tokens = {"PHP": php.replace(".", "")}
-    deps = [
-        Dep(_sub_tokens(name, tokens), _sub_tokens(origin, tokens), "0") for name, origin in definition["deps"].items()
-    ]
-    if any("%%" in dep.name + dep.origin for dep in deps):
-        raise BuildError(f"unresolved %%token%% in a {_PACKAGING_DEFINITION}/package.json dependency")
+    deps = _packaging_deps(definition, php)
     b = Build(
         portname=portname,
         pkgversion=pkgversion,
@@ -2485,6 +2517,15 @@ def main(argv: list[str]) -> int:
         ),
     )
     g_out.add_argument(
+        "--print-deps",
+        action="store_true",
+        help=(
+            "print (one `name origin` per line) every dependency the --channel package declares "
+            "for --php/--py-flavor, then exit 0 without building. "
+            "Used by scripts/lib/dep-reconcile.sh to know what a smoke image needs."
+        ),
+    )
+    g_out.add_argument(
         "--print-port-origin",
         action="store_true",
         help=(
@@ -2512,6 +2553,17 @@ def main(argv: list[str]) -> int:
 
     if args.print_build_origins:
         return print_build_origins(args)
+
+    if args.print_deps:
+        if not args.php or not args.py_flavor:
+            ap.error("--print-deps requires --php and --py-flavor")
+        if from_packaging and not args.local_src:
+            ap.error("--print-deps without --ports requires --local-src")
+        try:
+            return print_deps(args, from_packaging=from_packaging)
+        except BuildError as e:
+            sys.stderr.write(f"build-pkg-portable: {e}\n")
+            return 1
 
     try:
         try:

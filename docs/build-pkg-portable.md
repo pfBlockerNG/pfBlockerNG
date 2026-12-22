@@ -235,6 +235,7 @@ triplet.
 | `--compression zstd\|xz` | `zstd` | Archive compression. `zstd` is the native pkg format; `xz` uses the Python standard library (no external encoder). `pkg add` accepts either regardless of the `.pkg` extension. |
 | `--keep-work` | off | Keep the temporary work/staging directory (printed on exit) for inspection. |
 | `--dry-run` | off | Print the build plan (metadata, dependency list, file count and sample modes) and exit without writing a `.pkg`. |
+| `--print-deps` | off | Print one `name origin` line for each dependency the `--channel` package declares for `--php` and `--py-flavor` (both required), and exit without building. `scripts/lib/dep-reconcile.sh` uses it to know what a smoke image needs. |
 
 ## The two port layouts
 

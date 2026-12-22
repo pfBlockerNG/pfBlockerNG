@@ -1,39 +1,82 @@
 #!/bin/sh
-# scripts/lib/dep-reconcile.sh — post-upgrade dependency reconcile decision
-# logic (issue #1806 final step).
+# scripts/lib/dep-reconcile.sh — which packages a smoke image needs (issue #1806
+# final step, issue #5370).
 #
 # Sourced by scripts/image-upgrade.sh once the box reports the NEW version, so a
-# baked dependency the upgrade lost is reinstalled before the health
-# gate/publish instead of shipping a broken image. Pure functions only — no ssh,
-# no pkg(8), no side effects — so the plan is unit-testable without a live box;
-# the actual `pkg install`/`pkg info -e` execution lives in image-upgrade.sh
-# itself (live-proof-only).
+# dependency the upgrade lost, or one the new version names differently (its PHP or
+# Python moved), is installed before the health gate/publish instead of shipping a
+# broken image. No ssh and no pkg(8) here: image-upgrade.sh runs those.
 #
-# The image's needed/install/verify set is the port's RUN_DEPENDS (docs/misc/
-# pfSense_versions.md "pfBlockerNG runtime dependencies"). None of them tracks
-# the base Python any more (issue #4307), so the set is the same on every row.
+# No list is kept by hand. An image needs everything declared by every pfBlockerNG
+# package still built for its pfSense version, resolved with that version's own PHP
+# and Python from the version matrix, minus what that version's own row says
+# pfBlockerNG ships itself (`extra_pkgs`: its pkg repository does not carry it).
 #
-# Packages the port no longer depends on (py<flavor>-sqlite3,
-# py<flavor>-maxminddb, py<flavor>-charset-normalizer, issue #4307;
-# libmaxminddb, gnugrep, grepcidr, issue #4322; lighttpd, issue #4053) are left
-# installed: nothing here or in an upgrade removes them, because another
-# installed package may still depend on one; an operator removes the rest
-# with `pkg delete`.
+# Extra installed packages are left alone: another package may still depend on one.
 #
+# Needs SCRIPT_DIR (the scripts/ directory), jq, git and python3.
 # POSIX sh; shellcheck clean; no bashisms.
 
-# pfb_dep_core_pkgs — echo the RUN_DEPENDS package names, one per line, in the
-# docs/misc/pfSense_versions.md table's order. This IS the image's full
-# needed/install/verify set.
-pfb_dep_core_pkgs() {
-    printf '%s\n' \
-        rsync
+# _pfb_dep_row TYPE FAMILY [LINE] — echo the matrix row of the ce|plus image of
+# FAMILY; nothing when there is none, or when LINE no longer supports the version.
+_pfb_dep_row() {
+    _dr_matrix="$(sh "$SCRIPT_DIR/read-version-matrix.sh" ${3:+--line "$3"} --print-route)" || return 1
+    printf '%s' "$_dr_matrix" | jq -c --arg image "pfsense-$1" --arg family "$2" \
+        '.[] | select(.pfsense_version == $family and (.image_name // "pfsense-ce") == $image)'
 }
 
-# pfb_dep_missing INSTALLED — echo each pfb_dep_core_pkgs package that
-# INSTALLED (newline-separated package names, e.g. `pkg query '%n'`) lacks.
+# _pfb_dep_channel CHANNEL TYPE FAMILY PORTS_DIR PHP PY — echo the `name origin`
+# lines CHANNEL's package declares; nothing when its release line dropped FAMILY.
+_pfb_dep_channel() {
+    if [ "$1" = nightly ]; then
+        _dc_line=devel
+        _dc_source=--local-src
+        _dc_dir="$SCRIPT_DIR/.."
+    else
+        _dc_source=--ports
+        _dc_dir=$4
+        # The recipe's version names the release line it is built from (3.3.x: release/3.3).
+        sh "$SCRIPT_DIR/sparse-clone-ports.sh" https://github.com/pfBlockerNG/FreeBSD-ports \
+            pfblockerng/use-github "$4" "$1" "$5" "$6" >&2 || return 1
+        _dc_origin="$(python3 "$SCRIPT_DIR/build-pkg-portable.py" --print-port-origin --channel "$1")" || return 1
+        _dc_line="$(sed -n 's/^PORTVERSION=[[:space:]]*\([0-9]*\.[0-9]*\)\..*/release\/\1/p' \
+            "$4/$_dc_origin/Makefile")" || return 1
+        [ -n "$_dc_line" ] || return 1
+    fi
+    _dc_row="$(_pfb_dep_row "$2" "$3" "$_dc_line")" || return 1
+    [ -n "$_dc_row" ] || return 0
+    python3 "$SCRIPT_DIR/build-pkg-portable.py" --print-deps --channel "$1" "$_dc_source" "$_dc_dir" \
+        --php "$5" --py-flavor "$6"
+}
+
+# pfb_dep_needed TYPE FAMILY PORTS_DIR — echo, sorted, the names of the packages the
+# ce|plus image of pfSense FAMILY needs. PORTS_DIR: where to clone the ports recipes.
+# Fails with nothing on stdout when any part of the answer cannot be read.
+pfb_dep_needed() {
+    _dn_row="$(_pfb_dep_row "$1" "$2")" || return 1
+    [ -n "$_dn_row" ] || {
+        printf 'no matrix row for the %s image of pfSense %s\n' "$1" "$2" >&2
+        return 1
+    }
+    _dn_php="$(printf '%s' "$_dn_row" | jq -r .php_version)"
+    _dn_py="$(printf '%s' "$_dn_row" | jq -r .py_flavor)"
+    _dn_all=''
+    for _dn_channel in stable testing edge nightly; do
+        _dn_deps="$(_pfb_dep_channel "$_dn_channel" "$1" "$2" "$3" "$_dn_php" "$_dn_py")" || {
+            printf 'cannot read the dependencies of the %s package\n' "$_dn_channel" >&2
+            return 1
+        }
+        _dn_all="$_dn_all$_dn_deps
+"
+    done
+    printf '%s' "$_dn_all" | jq -rR --argjson row "$_dn_row" \
+        'split(" ") | select(length == 2 and (.[1] | IN($row.extra_pkgs[]?) | not)) | .[0]' | sort -u
+}
+
+# pfb_dep_missing NEEDED INSTALLED — echo each package name of NEEDED that INSTALLED
+# lacks (both newline-separated names, e.g. `pkg query '%n'`).
 pfb_dep_missing() {
-    pfb_dep_core_pkgs | while IFS= read -r _dm_pkg; do
-        printf '%s\n' "$1" | grep -qxF "$_dm_pkg" || printf '%s\n' "$_dm_pkg"
+    printf '%s\n' "$1" | while IFS= read -r _dm_pkg; do
+        printf '%s\n' "$2" | grep -qxF -- "$_dm_pkg" || printf '%s\n' "$_dm_pkg"
     done
 }
