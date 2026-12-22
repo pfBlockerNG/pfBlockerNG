@@ -16,14 +16,14 @@ import (
 // Update that does not run to its settle leaves it to the next quarter hour inside the window; and every Pending decision
 // holds back, as pfSense's pending mark does, whether it left a feed pending or a continent or the TOP1M whitelist.
 
-// Scenario: an apply Update that does not run to its settle leaves the download held back
+// Scenario: an apply Update whose apply or build does not succeed leaves the download held back
 //
 //	Given a download of A held back outside the window
-//	When the window opens and the apply Update's apply defers (exit 75) or refuses its request (exit 2), or its build fails
+//	When the window opens and the apply Update's apply defers (exit 75), refuses its request (exit 2) or fails (exit 1), or its build fails
 //	Then A is still pending and held back, for the next quarter hour inside the window
 //	When the next apply Update runs to its settle
 //	Then it builds A and nothing is held back any more
-func TestAnApplyThatDoesNotRunToItsSettleLeavesTheDownloadHeldBack(t *testing.T) {
+func TestAnApplyUpdateThatDoesNotSucceedLeavesTheDownloadHeldBack(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		fail     func(t *testing.T, fx *loopFixture)
@@ -33,6 +33,8 @@ func TestAnApplyThatDoesNotRunToItsSettleLeavesTheDownloadHeldBack(t *testing.T)
 		{"the apply defers", func(t *testing.T, fx *loopFixture) { touch(t, filepath.Join(fx.applyDir, "exit"), "75") },
 			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, true},
 		{"the apply refuses its request", func(t *testing.T, fx *loopFixture) { touch(t, filepath.Join(fx.applyDir, "exit"), "2") },
+			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, false},
+		{"the apply fails", func(t *testing.T, fx *loopFixture) { touch(t, filepath.Join(fx.applyDir, "exit"), "1") },
 			func(t *testing.T, fx *loopFixture) { succeedApply(t, fx) }, false},
 		{"the build fails", func(t *testing.T, fx *loopFixture) {
 			prev := boundary
@@ -56,7 +58,7 @@ func TestAnApplyThatDoesNotRunToItsSettleLeavesTheDownloadHeldBack(t *testing.T)
 			tc.fail(t, fx)
 			_, err := fx.run(t, Request{Trigger: "apply"})
 			if err == nil || errors.Is(err, ErrDeferred) != tc.deferred {
-				t.Fatalf("the apply Update = %v, want it to end before its settle (deferred %t)", err, tc.deferred)
+				t.Fatalf("the apply Update = %v, want an error (deferred %t)", err, tc.deferred)
 			}
 			if pending := readUpdaterState(fx.state).PendingFeeds; !slices.Contains(pending, "ipv4:A_v4") || !held(t, fx) {
 				t.Fatalf("after %s: pending %q, held %t; want A pending and held back", tc.name, pending, held(t, fx))
@@ -120,7 +122,9 @@ func TestAContinentTheWindowHoldsBackAsksForTheApply(t *testing.T) {
 //	Given the TOP1M whitelist built from top-1m.csv
 //	When the Extras download a new top-1m.csv in a scheduled Update outside the window
 //	Then the change is held back for the apply, though no feed is pending
-//	When the window opens and the apply Update runs
+//	When the window opens and a manual Update of the IP scope runs
+//	Then the change is still held back
+//	When the apply Update runs
 //	Then it builds the whitelist and nothing is held back any more
 func TestATop1MWhitelistTheWindowHoldsBackAsksForTheApply(t *testing.T) {
 	fx := newLoopFixture(t)
@@ -154,6 +158,12 @@ func TestATop1MWhitelistTheWindowHoldsBackAsksForTheApply(t *testing.T) {
 	}
 	code = 0
 	openWindow(t, fx)
+	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "ip", Force: "none"}); err != nil {
+		t.Fatal(err)
+	}
+	if !held(t, fx) {
+		t.Fatal("a manual Update of the IP scope let go of the held-back TOP1M whitelist")
+	}
 	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
 		t.Fatal(err)
 	}
