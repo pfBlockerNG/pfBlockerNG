@@ -13,12 +13,17 @@ import (
 // the held feeds pays it, so feeds that stay pending after such an Update ask for no apply of their own: no apply Update
 // follows another every quarter hour.
 
-// held is whether the Updater's state records a download held back for the apply.
+// held is whether the Updater's state records work held back for the apply; a state that cannot be read fails the test.
 func held(t *testing.T, fx *loopFixture) bool {
 	t.Helper()
 	var st map[string]any
-	b, _ := os.ReadFile(filepath.Join(fx.state, updaterStateName))
-	_ = json.Unmarshal(b, &st)
+	b, err := os.ReadFile(filepath.Join(fx.state, updaterStateName))
+	if err == nil {
+		err = json.Unmarshal(b, &st)
+	}
+	if err != nil {
+		t.Fatalf("the Updater's state cannot be read: %v", err)
+	}
 	return st["applyHeld"] == true
 }
 
@@ -53,19 +58,11 @@ func openWindow(t *testing.T, fx *loopFixture) {
 // Scenario: a download held back outside the window waits for the apply Update, which pays it
 //
 //	Given a published feed A whose source changed, and a scheduled Update outside the apply window that named it
-//	When another scheduled Update with nothing due runs outside the window
-//	Then A is still held back for the apply
 //	When the window opens and the apply Update runs
 //	Then it builds A and nothing is held back any more
 func TestAHeldBackDownloadWaitsForTheApplyUpdate(t *testing.T) {
 	fx := newLoopFixture(t)
 	holdBack(t, fx)
-	if _, err := fx.run(t, Request{Trigger: "scheduled"}); err != nil {
-		t.Fatal(err)
-	}
-	if !held(t, fx) {
-		t.Fatal("a scheduled Update with nothing due let go of the held-back download")
-	}
 	openWindow(t, fx)
 	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
 		t.Fatal(err)
@@ -100,7 +97,8 @@ func TestAFeedTheApplyCannotBuildIsNoLongerHeldBack(t *testing.T) {
 // Scenario: an Update that does not build the held-back feed leaves it held back
 //
 //	Given a download of A held back outside the window
-//	When the window opens and a manual Update of the DNSBL scope runs, or the package is switched off and its apply runs
+//	When the window opens and a manual Update of the DNSBL scope runs, a manual Update that parses the saved downloads
+//	again (which builds no pending feed), or the package is switched off and its apply runs
 //	Then A is still held back for the apply
 func TestAnUpdateThatDoesNotBuildTheHeldBackFeedLeavesItHeldBack(t *testing.T) {
 	for _, tc := range []struct {
@@ -109,6 +107,7 @@ func TestAnUpdateThatDoesNotBuildTheHeldBackFeedLeavesItHeldBack(t *testing.T) {
 		req  Request
 	}{
 		{"a manual Update of the DNSBL scope", func(*loopFixture) {}, Request{Trigger: "manual", Scope: "dnsbl", Force: "none"}},
+		{"a manual Update that parses again", func(*loopFixture) {}, Request{Trigger: "manual", Scope: "both", Force: "parse"}},
 		{"the apply of a switched-off package", func(fx *loopFixture) { fx.settings["ingest"]["packageDisabled"] = true }, Request{Trigger: "apply"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

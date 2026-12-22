@@ -2425,7 +2425,8 @@ unterminated last line of a file within 1 MiB that the apply's death cut short. 
 of printable ASCII, that opens an object and ends before the object does. Then the lines before it count. An unterminated
 last line that is complete, malformed or followed by other data is refused like any other line.
 
-With `pendingOutsideWindow` true the apply marks the changes pending and applies nothing, so its one line holds no `applied`.
+With `pendingOutsideWindow` true the apply applies nothing, so its one line holds no `applied`; pfSense's apply marks the changes
+pending, and the nftables Outpost's keeps no mark (Core records the work held back itself, below).
 
 Core owns every retry of the apply (issue #4598, owner 2026-12-11). The apply reports each resource's outcome, including a
 table it could not remove or re-block, and keeps no retry state: a failed apply marks nothing pending and sets no due flag.
@@ -2441,12 +2442,15 @@ An Update that leaves work to the apply outside the window (a changed feed, an e
 TOP1M: every `Pending` decision, as pfSense's pending mark is set) owes an apply too, whatever the platform records of it
 (issue #5486): the nftables Outpost and the settings file backend keep no pending mark. The Core Updater's state records it
 (`applyHeld` in `updater.json`), and the scheduler asks for the `apply` Update on the first quarter hour with nothing due inside
-the window, with scheduled work and the package on; an HA receive's notice does not start it. It is paid at the settle, as
-the owed apply is, by an apply of both scopes that succeeded, of an `apply` Update or of an Update whose build leaves no feed
-pending. An apply that defers, refuses its request or fails, a build that fails, or a crash leaves it owed, so the Update is
-asked for again on each quarter hour inside the window while the fault lasts. A feed the apply could not build stays in
-`pendingFeeds` without asking for another apply, and is built by the next Update that can build it. On pfSense the
-Outpost's pending mark asks for the same `apply` Update, so nothing changes there.
+the window, with scheduled work and the package on; an HA receive's notice does not start it. A scheduled Update inside the
+window with nothing changed builds for it, as for an owed apply. It is paid in the settle's last save of `updater.json`, by an
+apply of both scopes that succeeded, of an `apply` Update or of an Update whose build leaves no feed pending. An apply that
+defers, refuses its request or fails, a stage that fails the Update (the build or the settle), or a crash before that save
+leaves it owed, so the Update is asked for again on each quarter hour inside the window while the fault lasts. A feed,
+continent or whitelist the apply tried and could not build keeps its last good version and is reported, and is tried again
+at its own next check or by the next Update that builds; a feed the apply could not start (a credential set without its
+value, a folder it cannot recover) stays in `pendingFeeds`. Neither asks for another apply. On pfSense the Outpost's pending
+mark asks for the same `apply` Update, so nothing changes there.
 
 ### Hooks outside an Update
 

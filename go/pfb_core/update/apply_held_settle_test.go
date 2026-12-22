@@ -19,7 +19,8 @@ import (
 // Scenario: an apply Update whose apply or build does not succeed leaves the download held back
 //
 //	Given a download of A held back outside the window
-//	When the window opens and the apply Update's apply defers (exit 75), refuses its request (exit 2) or fails (exit 1), or its build fails
+//	When the window opens and the apply Update's apply defers (exit 75), refuses its request (exit 2) or fails (exit 1), or its
+//	build or its settle fails
 //	Then A is still pending and held back, for the next quarter hour inside the window
 //	When the next apply Update runs to its settle
 //	Then it builds A and nothing is held back any more
@@ -41,6 +42,20 @@ func TestAnApplyUpdateThatDoesNotSucceedLeavesTheDownloadHeldBack(t *testing.T) 
 			t.Cleanup(func() { boundary = prev })
 			boundary = func(name string) {
 				if name == "publish-ip" { // the store cannot save its index: the IP sets are not published
+					mkdirs(t, filepath.Join(fx.store, "index.json.tmp", "x"))
+				}
+			}
+		}, func(t *testing.T, fx *loopFixture) {
+			boundary = func(string) {}
+			if err := os.RemoveAll(filepath.Join(fx.store, "index.json.tmp")); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"the settle fails", func(t *testing.T, fx *loopFixture) {
+			prev := boundary
+			t.Cleanup(func() { boundary = prev })
+			boundary = func(name string) {
+				if name == "settle" { // the store cannot save its index: what the apply applied is not settled
 					mkdirs(t, filepath.Join(fx.store, "index.json.tmp", "x"))
 				}
 			}
@@ -101,9 +116,9 @@ func TestAContinentTheWindowHoldsBackAsksForTheApply(t *testing.T) {
 	if _, err := fx.run(t, Request{Trigger: "scheduled", Feeds: []string{"ipv4:B_v4"}}); err != nil {
 		t.Fatal(err)
 	}
-	if !held(t, fx) {
-		t.Fatalf("after the scheduled Update outside the window: pending %q, nothing held back; want the continent held back",
-			readUpdaterState(fx.state).PendingFeeds)
+	if pending := readUpdaterState(fx.state).PendingFeeds; len(pending) != 0 || !held(t, fx) {
+		t.Fatalf("after the scheduled Update outside the window: pending %q, held %t; want no feed pending and the continent held back",
+			pending, held(t, fx))
 	}
 	openWindow(t, fx)
 	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
@@ -117,16 +132,11 @@ func TestAContinentTheWindowHoldsBackAsksForTheApply(t *testing.T) {
 	}
 }
 
-// Scenario: a TOP1M whitelist the window holds back asks for the apply
-//
-//	Given the TOP1M whitelist built from top-1m.csv
-//	When the Extras download a new top-1m.csv in a scheduled Update outside the window
-//	Then the change is held back for the apply, though no feed is pending
-//	When the window opens and a manual Update of the IP scope runs
-//	Then the change is still held back
-//	When the apply Update runs
-//	Then it builds the whitelist and nothing is held back any more
-func TestATop1MWhitelistTheWindowHoldsBackAsksForTheApply(t *testing.T) {
+// holdBackTop1M builds the TOP1M whitelist from top-1m.csv (old.com), then runs a scheduled Update outside the apply window
+// whose Extras download a new top-1m.csv: the whitelist is held back for the apply, and no feed is pending. The window is left
+// closed, and the Extras report no change from then on.
+func holdBackTop1M(t *testing.T) *loopFixture {
+	t.Helper()
 	fx := newLoopFixture(t)
 	policy := fx.settings["policy/dnsbl"]
 	policy["top1m"], policy["top1mCount"] = true, int64(2)
@@ -153,10 +163,26 @@ func TestATop1MWhitelistTheWindowHoldsBackAsksForTheApply(t *testing.T) {
 	if _, err := fx.run(t, Request{Trigger: "scheduled", Extras: []string{"extra:dcc"}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := storeMembers(t, fx.storeOf(), dnsbl.Top1mID); !slices.Equal(got, []string{"old.com"}) || !held(t, fx) {
-		t.Fatalf("after the scheduled Update outside the window: dnsbl/top1m %q, held %t; want old.com and held back", got, held(t, fx))
+	if got := storeMembers(t, fx.storeOf(), dnsbl.Top1mID); !slices.Equal(got, []string{"old.com"}) || !held(t, fx) ||
+		len(readUpdaterState(fx.state).PendingFeeds) != 0 {
+		t.Fatalf("after the scheduled Update outside the window: dnsbl/top1m %q, held %t, pending %q; want old.com, held back and "+
+			"no feed pending", got, held(t, fx), readUpdaterState(fx.state).PendingFeeds)
 	}
 	code = 0
+	return fx
+}
+
+// Scenario: a TOP1M whitelist the window holds back asks for the apply
+//
+//	Given the TOP1M whitelist built from top-1m.csv
+//	When the Extras download a new top-1m.csv in a scheduled Update outside the window
+//	Then the change is held back for the apply, though no feed is pending
+//	When the window opens and a manual Update of the IP scope runs
+//	Then the change is still held back
+//	When the apply Update runs
+//	Then it builds the whitelist and nothing is held back any more
+func TestATop1MWhitelistTheWindowHoldsBackAsksForTheApply(t *testing.T) {
+	fx := holdBackTop1M(t)
 	openWindow(t, fx)
 	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "ip", Force: "none"}); err != nil {
 		t.Fatal(err)

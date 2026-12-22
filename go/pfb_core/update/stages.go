@@ -93,10 +93,9 @@ func ApplyOwed(dir string) bool {
 	return readUpdaterState(dir).ApplyOwed
 }
 
-// ApplyHeld reports whether the Updater's state in dir records work an Update left to the apply outside the apply window (a
-// changed feed, continent or Extra) that no apply has applied since (issue #5486): Core's scheduler asks for the apply Update
-// inside the window, whatever the platform records. It is paid at the settle of an apply Update, or of an Update that leaves
-// no feed pending, whose apply of both scopes succeeded, so a feed the apply could not build asks for no apply of its own.
+// ApplyHeld reports whether the Updater's state in dir records work an Update left to the apply outside the apply window
+// that is not paid yet (issue #5486; when it is paid: docs/misc/core-api-protocol.md): Core's scheduler asks for the apply
+// Update inside the window, whatever the platform records.
 func ApplyHeld(dir string) bool {
 	return readUpdaterState(dir).ApplyHeld
 }
@@ -498,8 +497,10 @@ func (u *updater) changeDetection() error {
 		Force: cmp.Or(u.req.Force, "none"),
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
 		InWindow:      u.inWindow,
-		ExtrasChanged: u.extrasOut.Changed, PendingApply: u.settings.PendingApply(), ApplyOwed: u.state.ApplyOwed,
-		SkipFeed: num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
+		ExtrasChanged: u.extrasOut.Changed, PendingApply: u.settings.PendingApply(),
+		// work held back for the apply (issue #5486) makes a quiet scheduled Update inside the window build, as an owed apply does
+		ApplyOwed: u.state.ApplyOwed || u.state.ApplyHeld && u.inWindow,
+		SkipFeed:  num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
 		GeoIPChanged: u.geoMarker || u.extrasOut.GeoIPChanged, BlacklistDir: u.loop.DBDir,
 		ManifestMissing: dnsblActive(u.snap) && errors.Is(manifestErr, resources.ErrNotFound)})
 	if err != nil {
@@ -1094,24 +1095,17 @@ func emptyFile(f *os.File) bool {
 }
 
 // owe pays the debts applyStage recorded (issue #4598): an owed apply is paid by one of both scopes that succeeded inside the
-// window, an owed firewall reload by any apply that launched one; and the work left to the apply outside the window (issue
-// #5486) by such an apply of an Update that built it: an apply Update, or one that leaves no feed pending. It reports whether
-// the state changed.
+// window, an owed firewall reload by any apply that launched one. It reports whether the state changed.
 func (u *updater) owe(res apply.Result) bool {
-	both := u.requested != nil && u.requested.Scope == "both"
-	paid := u.state.ApplyOwed && both
+	paid := u.state.ApplyOwed && u.requested != nil && u.requested.Scope == "both"
 	reloaded := u.state.ReloadOwed && res.ReloadLaunched
-	built := u.state.ApplyHeld && both && u.building() && (u.req.Trigger == "apply" || len(u.plan.PendingFeeds) == 0)
 	if paid {
 		u.state.ApplyOwed = false
 	}
 	if reloaded {
 		u.state.ReloadOwed = false
 	}
-	if built {
-		u.state.ApplyHeld = false
-	}
-	return paid || reloaded || built
+	return paid || reloaded
 }
 
 // unrequested reports whether, inside the apply window, the store holds a generation within the scope (applyPrefixes), or a
@@ -1213,6 +1207,11 @@ func (u *updater) settle() error {
 			requested[res.ID] = res.Generation
 		}
 		u.state.Requested, u.state.RequestedRemoved = requested, removed
+		// issue #5486: the work left to the apply outside the window is paid by an apply of both scopes of an Update that built
+		// it (an apply Update, or one that leaves no feed pending), in the save that settles the rest
+		if r.Scope == "both" && u.building() && (u.req.Trigger == "apply" || len(u.plan.PendingFeeds) == 0) {
+			u.state.ApplyHeld = false
+		}
 	}
 	if err := u.pendingAfter(u.plan.PendingFeeds); err != nil {
 		return err

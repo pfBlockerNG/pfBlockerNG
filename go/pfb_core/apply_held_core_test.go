@@ -169,7 +169,9 @@ func TestAHeldBackDownloadIsAppliedByTheFirstQuarterHourInsideTheWindow(t *testi
 
 	runs := f.runs()
 	quarter(4)
-	if v := c.getUpdate(""); f.runs() != runs || v.Running || v.Update == nil || v.Update.StartedAt != end.Update.StartedAt {
+	// an Update that applied nothing would leave the runs as they are: its trigger tells it apart within the same second
+	if v := c.getUpdate(""); f.runs() != runs || v.Running || v.Update == nil || v.Update.Trigger != "apply" ||
+		v.Update.StartedAt != end.Update.StartedAt {
 		t.Errorf("the quarter hour after the apply started an Update: runs %d (want %d), last %+v", f.runs(), runs, v.Update)
 	}
 }
@@ -180,8 +182,8 @@ func TestAHeldBackDownloadIsAppliedByTheFirstQuarterHourInsideTheWindow(t *testi
 // Scenario: an apply that defers is asked for again
 //
 //	Given a download of Feed1 held back outside the window
-//	When the window opens and the apply Update its first quarter hour starts defers (exit 75)
-//	Then the next quarter hour starts another apply Update, which builds Feed1 and leaves nothing pending
+//	When the window opens and the apply Update its first quarter hour starts builds Feed1, and its apply defers (exit 75)
+//	Then the next quarter hour starts another apply Update, whose apply applies Feed1's change and leaves nothing pending
 //	And the quarter hour after it starts no Update
 func TestAnApplyThatDefersIsAskedForAgainAtTheNextQuarterHour(t *testing.T) {
 	h := heldBackCore(t)
@@ -208,7 +210,8 @@ func TestAnApplyThatDefersIsAskedForAgainAtTheNextQuarterHour(t *testing.T) {
 	}
 	runs := h.f.runs()
 	h.quarter(5)
-	if v := h.c.getUpdate(""); h.f.runs() != runs || v.Running || v.Update == nil || v.Update.StartedAt != end.Update.StartedAt {
+	if v := h.c.getUpdate(""); h.f.runs() != runs || v.Running || v.Update == nil || v.Update.Trigger != "apply" ||
+		v.Update.StartedAt != end.Update.StartedAt {
 		t.Errorf("the quarter hour after the apply started an Update: runs %d (want %d), last %+v", h.f.runs(), runs, v.Update)
 	}
 }
