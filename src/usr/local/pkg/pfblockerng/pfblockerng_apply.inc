@@ -3963,6 +3963,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		}
 	}
 
+	// issue #5460: the alias files that exist before this pass writes any.
+	$pfb_alias_files_before = glob("{$pfb['aliasdir']}/pfB_*.txt") ?: [];
+
 	$maxmind_run_once = TRUE;
 	foreach ($pfb['continents'] as $continent => $pfb_alias) {
 		$cont_key = 'pfblockerng' . strtolower(str_replace(' ', '', $continent));
@@ -4047,6 +4050,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						// Check if pfBlockerNG pfctl Continent tables are empty (pfBlockerNG was disabled w/ "keep", then re-enabled)
 						$pfctlck = pfb_pfctl_table_count($cc_alias);
 
+						// issue #5460: a missing alias file is published like an empty table.
+						if (!file_exists("{$pfb['aliasdir']}/{$cc_alias}.txt")) {
+							$pfctlck = 0;
+						}
 						if (empty($pfctlck) && file_exists("{$pfbfolder}/{$cc_alias}.txt")) {
 							// issue #4191: a mirror that cannot be published drops the baseline, so the next pass publishes again
 							if (!pfb_alias_mirror_copy("{$pfbfolder}/{$cc_alias}.txt", "{$pfb['aliasdir']}/{$cc_alias}.txt")) {
@@ -4948,9 +4955,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// mirror BEFORE this pass wrote the new one).  Captured in the write loop (below) so the
 	// no-rule-change reload site can compute add/del deltas without a second file read.
 	$pfb_alias_prev_sets = array();
-	// issue #5460: the registered pfB aliases that have no alias file before this pass writes them.
-	$pfb_alias_files_missing = array_values(array_filter(array_column(config_get_path('aliases/alias', []), 'name'),
-	    static fn (mixed $name): bool => str_starts_with((string) $name, 'pfB_') && !file_exists("{$pfb['aliasdir']}/{$name}.txt")));
 
 	// ADR-40: hoist cross-list scope and feed-changed alias selection here — both
 	// inputs ($pfb['dup'], $pfb['drep'], $pfb['prep'], $pfb_feed_changed,
@@ -5041,6 +5045,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					$pfbupdate	= FALSE;
 					$alias_ips	= '';	// IP Collection of all Lists in the Alias
 					$urlvalue	= '';	// Firewall: Aliases value field
+					// issue #5460: a missing alias file is rebuilt from the member files, like an empty table.
+					$pfb_alias_file_absent = !file_exists("{$pfb['aliasdir']}/{$alias}.txt");
 					$suppression_body_active = pfb_ip_suppress_body_for_vtype($pfb['supp'] === PfbToggle::On, $vtype, $pfb['supp_update'], $pfbadv, in_array($alias, $final_alias_old), $pfb_recompute_ran_v4, $pfb_recompute_ran_v6);
 
 					if (isset($list['row'])) {
@@ -5070,7 +5076,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								//   (c) kernel table is empty (boot/repopulation).
 								$member_eligible = $pfb_cross_list
 									|| in_array($alias, $final_alias_old)
-									|| empty($pfctlck);
+									|| empty($pfctlck) || $pfb_alias_file_absent;
 								if (file_exists("{$pfbfolder}/{$header}.txt") && $member_eligible) {
 									pfb_ip_suppress_member($header, $vtype, $pfbfolder, $suppression_body_active, $pfbrunonce);
 
@@ -5090,7 +5096,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						$urlvalue .= "{$aliasname},";
 						// ADR-40: same scope logic for custom lists.
 						$custom_eligible = file_exists("{$pfbfolder}/{$aliasname}.txt")
-							&& ($pfb_cross_list || in_array($alias, $final_alias_old) || empty($pfctlck));
+							&& ($pfb_cross_list || in_array($alias, $final_alias_old) || empty($pfctlck) || $pfb_alias_file_absent);
 						if ($custom_eligible) {
 							// Suppression never carves a typed Custom List; one that Enable Domain/AS resolved is
 							// suppressed like a feed (issue #5431).
@@ -5294,8 +5300,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	}
 	// issue #5460: a filter reload that ran while a registered alias had no file may have left a rule that names it out of
 	// the loaded ruleset, and writing the file changes no rule and no alias.
-	foreach (array_intersect($pfb_alias_files_missing, $new_aliases_list) as $pfb_alias_written) {
-		if (file_exists("{$pfb['aliasdir']}/{$pfb_alias_written}.txt")) {
+	foreach (array_intersect(array_column($pfb_aliases_current, 'name'), $new_aliases_list) as $pfb_alias_written) {
+		$pfb_alias_file = "{$pfb['aliasdir']}/{$pfb_alias_written}.txt";
+		if (!in_array($pfb_alias_file, $pfb_alias_files_before, TRUE) && file_exists($pfb_alias_file)) {
 			$pfb['filter_configure'] = TRUE;
 		}
 	}
