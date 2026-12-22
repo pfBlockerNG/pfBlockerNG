@@ -126,3 +126,60 @@ func TestACLFileThatLostItsRowsNoLongerHoldsAChangeBack(t *testing.T) {
 	}
 	checkLookup(t, a, "10.1.1.1", ACLRefuse)
 }
+
+// The include a start failed on appears and is still being written: it was named before but never read, so it is new.
+func TestACLIncludeMissingAtTheStartIsWaitedForWhileItIsWritten(t *testing.T) {
+	a, dir, _ := newACLTree(t, map[string]string{
+		"unbound.conf": aclText("10.0.0.0/8 deny") + "include: {dir}/late.conf\n",
+	})
+	late := filepath.Join(dir, "late.conf")
+	for _, body := range []string{"#\n", "# late\n", "# late\n" + aclText("10.1.0.0/16 allow")} {
+		if err := os.WriteFile(late, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		a.Refresh()
+		checkLookup(t, a, "10.1.1.1", ACLForward)
+		checkLookup(t, a, "10.2.1.1", ACLForward)
+	}
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	checkLookup(t, a, "10.2.1.1", ACLDrop)
+}
+
+// The main file is waited for without limit, also before its first row.
+func TestACLMainFileWithoutARowYetIsWaitedForWithoutLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "unbound.conf")
+	a := NewACL(path, t.Logf)
+	body := "#"
+	for range 15 {
+		body += "#"
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		a.Refresh()
+	}
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLRefuse)
+}
+
+// A lease file that appeared while no rows were waiting is known when an ACL row changes later.
+func TestACLLeaseFileThatAppearedEarlierHoldsNoLaterChangeBack(t *testing.T) {
+	a, dir, _ := newACLTree(t, map[string]string{
+		"unbound.conf": "include: {dir}/acl.conf\ninclude: {dir}/leases*.conf\n",
+		"acl.conf":     aclText("10.0.0.0/8 allow"),
+	})
+	leases := filepath.Join(dir, "leases4.conf")
+	if err := os.WriteFile(leases, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.Refresh()
+	lease := leaseRewriter(t, leases)
+	rewriteFile(t, filepath.Join(dir, "acl.conf"), aclText("10.0.0.0/8 deny"))
+	lease()
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLForward)
+	lease()
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+}
