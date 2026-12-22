@@ -419,6 +419,18 @@ function pfb_ip_url_host(string $text): array {
 		$mapped = pfb_ipv4_from_mapped(substr($host, 1, -1));
 		return [$host, $mapped === NULL ? NULL : ['ip' => $mapped]];
 	}
+	// A number written with escapes or with Unicode digits or dots is not decoded (issue #3381): it is an invalid host. The
+	// last label tells a number from a name. No numeric host holds a combining mark, and many are slow to normalize.
+	if (preg_match('/[%\x80-\xff]/', $host)) {
+		$plain = str_replace("\0", '', rawurldecode($host));
+		if (preg_match('/\p{M}/u', $plain) !== 0) {
+			return [$host, NULL];
+		}
+		$plain = str_replace("\u{3002}", '.', Normalizer::normalize($plain, Normalizer::FORM_KC));
+		$plain = str_ends_with($plain, '.') ? substr($plain, 0, -1) : $plain;
+		$last  = substr($plain, strrpos(".{$plain}", '.'));
+		return [$host, pfb_ipv4_numeric_host($last) === NULL ? NULL : ['ip' => NULL]];
+	}
 	// A host longer than a DNS name (253) is an address only when leading zeros make it long, so it has at most four labels.
 	if (str_contains($host, '-') || (strlen($host) > 253 && substr_count($host, '.') > (str_ends_with($host, '.') ? 4 : 3))) {
 		return [$host, NULL];
@@ -429,13 +441,6 @@ function pfb_ip_url_host(string $text): array {
 	if ($numeric === NULL && str_contains($host, "\0") &&
 	    pfb_ipv4_numeric_host(str_replace("\0", '', $host)) !== NULL) {
 		$numeric = ['ip' => NULL];
-	}
-	// A number written with escapes or with Unicode digits or dots is not decoded (issue #3381), so it is no address either.
-	if ($numeric === NULL && preg_match('/[%\x80-\xff]/', $host)) {
-		$ascii = pfb_idn_to_ascii(rawurldecode($host), IDNA_NONTRANSITIONAL_TO_ASCII);
-		if ($ascii !== FALSE && pfb_ipv4_numeric_host($ascii) !== NULL) {
-			$numeric = ['ip' => NULL];
-		}
 	}
 	return [$host, $numeric];
 }
