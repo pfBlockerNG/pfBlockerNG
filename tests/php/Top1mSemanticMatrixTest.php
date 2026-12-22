@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/support/HttpFixtureReadiness.php';
@@ -183,6 +184,42 @@ final class Top1mSemanticMatrixTest extends TestCase
 
 			$this->assertSame($fixtures[$id]['columns'], $provider['columns'] ?? NULL, "{$id}: exact column count descriptor");
 		}
+	}
+
+	/**
+	 * Issue #5358 -- a DNS name has at most 253 characters and a label at most 63: a longer one is not a usable row.
+	 *
+	 * @return array<string, array{string, bool}>
+	 */
+	public static function nameLengths(): array
+	{
+		$label = str_repeat('a', 63);
+		$name253 = "{$label}.{$label}.{$label}." . str_repeat('b', 57) . '.com';
+		return [
+			'label of 63' => ["{$label}.com", TRUE],
+			'label of 64' => ["a{$label}.com", FALSE],
+			'label of 64 behind www.' => ["www.a{$label}.com", FALSE],
+			'last label of 63' => ["example.{$label}", TRUE],
+			'last label of 64' => ["example.a{$label}", FALSE],
+			'name of 253' => [$name253, TRUE],
+			'name of 255' => ["b.{$name253}", FALSE],
+			'name of 254' => [str_repeat('a.', 125) . 'comm', FALSE],
+		];
+	}
+
+	#[DataProvider('nameLengths')]
+	public function testRowNameLengthFollowsDns(string $name, bool $usable): void
+	{
+		$provider = pfb_top1m_providers()['tranco'];
+		$path = "{$this->dir}/length.csv";
+		$this->assertNotFalse(file_put_contents($path, "1,{$name}\n"));
+
+		$this->assertSame(
+			$usable ? $name : NULL,
+			pfb_top1m_parse_source_row("1,{$name}\n", $provider),
+			'parsed row of ' . strlen($name) . ' characters'
+		);
+		$this->assertSame($usable, pfb_top1m_candidate_valid($path, $provider), 'a download that holds only this row');
 	}
 
 	public function testSyntheticDescriptorWithoutColumnCountKeepsMinimumShapeBehavior(): void

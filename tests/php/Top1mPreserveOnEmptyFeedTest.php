@@ -202,6 +202,32 @@ final class Top1mPreserveOnEmptyFeedTest extends TestCase
 		$this->assertStringContainsString('keeping the previous TOP1M whitelist', $this->readMainLog());
 	}
 
+	/** Issue #5358: a name DNS cannot carry takes no place in the Domain count, so the next usable name is listed. */
+	public function testOverlongNameTakesNoPlaceInTheDomainCount(): void
+	{
+		$GLOBALS['pfb']['dnsbl_top1m_cnt'] = '2';
+		$label = str_repeat('a', 63);
+		$rows = "1,first.com\n2,{$label}.{$label}.{$label}.{$label}.com\n3,a{$label}.com\n4,second.com\n5,third.com\n";
+		$this->assertNotFalse(file_put_contents($this->csvPath(), $rows), 'setup: top-1m.csv');
+
+		pfblockerng_top1m();
+
+		$this->assertSame("first.com\nsecond.com\n", file_get_contents($this->whitelistPath()));
+		$this->assertStringContainsString('Parsed 2 lines | Found 2 of 2', $this->readMainLog());
+	}
+
+	/** Issue #5358: a list that holds only such names is a dead feed, not a new whitelist. */
+	public function testListOfOnlyOverlongNamesPreservesPriorWhitelistAndWarns(): void
+	{
+		$this->assertNotFalse(file_put_contents($this->whitelistPath(), "real.com\n"), 'setup: seed prior whitelist');
+		$this->assertNotFalse(file_put_contents($this->csvPath(), '1,' . str_repeat('a', 300) . ".com\n"), 'setup: top-1m.csv');
+
+		pfblockerng_top1m();
+
+		$this->assertSame("real.com\n", file_get_contents($this->whitelistPath()), 'the whitelist in service is kept');
+		$this->assertStringContainsString('keeping the previous TOP1M whitelist', $this->readErrLog());
+	}
+
 	/**
 	 * #886-review guard (finding 2 -- guard the temp-file open): a read-only dbdir must
 	 * warn and keep the previous whitelist, never fatal. RED on pre-fix code (verified
