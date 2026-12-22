@@ -5056,9 +5056,9 @@ const PFB_DNS_PROXY_LOG = '/var/log/pfblockerng/dns_proxy.log';
 const PFB_DNS_PROXY_LOCKFILE = '/var/run/pfb_dns_proxy.lock';
 // pfb_dns_proxy_decider_restart_fits_ram()'s headroom beside two deciders: the 64 MiB pfb_unbound_py_swap_fits_ram() leaves.
 const PFB_DNS_PROXY_DECIDER_RESTART_HEADROOM = 64 * 1024 * 1024;
-// issue #3515: the DNSBL page's section save and pfb_dns_proxy_resolver() both read-modify-write config.xml; the one
-// lock (pfSense try_lock(), seconds to give up after) they hold from a fresh read through write_config(). A restore
-// stops the proxy (up to 7 s) under it, so the wait must stay above that plus the restore's own read and write.
+// The DNSBL page's section save and pfb_dns_proxy_resolver() both read-modify-write config.xml. They hold one
+// lock file in the run folder (this name plus ".lock") that only root can open, from a fresh read through
+// write_config(). A restore stops the proxy (up to 7 s) under it, so the wait stays above that plus the read and write.
 const PFB_DNS_CONFIG_LOCK = 'pfb_dns_config';
 const PFB_DNS_CONFIG_LOCK_WAIT = 10;
 // Overridable before load (a unit test must not touch the appliance's rc.d), like the Unbound start budgets above;
@@ -19661,17 +19661,32 @@ function pfb_dns_proxy_refuse(string $why): bool {
  * Take the config lock the DNSBL settings page's section save and pfb_dns_proxy_resolver() hold from a fresh read of
  * config.xml through write_config(). Both read-modify-write the same section, and write_config() writes the whole
  * copy of config.xml its process read at start, so the later writer would erase what the earlier one wrote. The lock
- * is pfSense's try_lock(): bounded (PFB_DNS_CONFIG_LOCK_WAIT seconds, never an unbounded wait) and per open handle,
- * so a holder must not take it again before unlock(). Release with unlock() after write_config().
+ * is the package's own bounded file lock in the run folder that only root can open: it gives up after
+ * PFB_DNS_CONFIG_LOCK_WAIT seconds (never an unbounded wait) and is per open handle, so a holder must not take it
+ * again before unlock(). Release with unlock() after write_config().
  *
  * @return resource|null the handle for unlock(), with config.xml reloaded under it; NULL when the lock stayed taken
  *         (nothing was reloaded: this process's copy is not replaced by a read made without the lock) or the fresh
  *         read failed (the lock is released: a stale copy must not be written back)
  */
 function pfb_dns_config_lock() {
-	$lock = try_lock(PFB_DNS_CONFIG_LOCK, PFB_DNS_CONFIG_LOCK_WAIT);
-	if (!is_resource($lock)) {
-		return NULL;
+	global $g;
+
+	// Test seam: a callable $GLOBALS['pfb_test_dns_config_lock'] takes the lock instead of the file.
+	$take = $GLOBALS['pfb_test_dns_config_lock'] ?? NULL;
+	if (is_callable($take)) {
+		$lock = $take(PFB_DNS_CONFIG_LOCK_WAIT);
+		if (!is_resource($lock)) {
+			return NULL;
+		}
+	} else {
+		$lock = pfb_lock_open("{$g['varrun_path']}/" . PFB_DNS_CONFIG_LOCK . '.lock', 'ce');
+		if ($lock === FALSE || !pfb_flock_bounded($lock, LOCK_EX, PFB_DNS_CONFIG_LOCK_WAIT)) {
+			if ($lock !== FALSE) {
+				fclose($lock);
+			}
+			return NULL;
+		}
 	}
 	if (config_read_file(FALSE, FALSE) !== TRUE) {
 		unlock($lock);

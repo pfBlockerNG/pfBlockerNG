@@ -2886,7 +2886,7 @@ def test_an_aborted_removal_keeps_pfb_dns_serving_and_a_retry_removes_the_packag
     """`pkg delete` while another save holds the config lock: the removal stops, pfB-DNS keeps answering, a retry works.
 
     Given pfB-DNS on with DNSBL on (the Resolver moved, the proxy answering a listed name with the VIP),
-      and another process holding pfSense's `pfb_dns_config` lock,
+      and another process holding the pfB-DNS settings lock (`pfb_dns_config.lock` in the run folder),
     When `pkg delete` runs (pfSense stops and deregisters the services before the hook; the hook cannot restore the
       Resolver),
     Then pkg leaves the package installed, its output says the removal stopped and that the service entries and the
@@ -2911,11 +2911,13 @@ def test_an_aborted_removal_keeps_pfb_dns_serving_and_a_retry_removes_the_packag
         assert h.is_vip(before), f"before: the listed name is not blocked with the VIP: {before}\n{raw}"
         assert pkg_installed_version(vm) is not None, "before: the package is not installed"
 
-        # lock() takes "{$g['tmp_path']}/pfb_dns_config.lock": $g needs globals.inc first, as pkg-utils.inc loads it.
+        # pfb_dns_config_lock() takes "{$g['varrun_path']}/pfb_dns_config.lock": $g needs globals.inc first.
         holder = (
-            'require_once("globals.inc"); require_once("util.inc"); $k = lock("pfb_dns_config", LOCK_EX); '
-            f'if (!is_resource($k)) {{ touch("{_LOCK_FAILED}"); exit(1); }} touch("{_LOCK_HELD}"); $i = 0; '
-            f'while (!file_exists("{_LOCK_GO}") && $i++ < 1800) {{ usleep(100000); }} unlock($k);'
+            'require_once("globals.inc"); umask(077); $k = fopen("{$g["varrun_path"]}/pfb_dns_config.lock", "c"); '
+            f'if ($k === FALSE || !flock($k, LOCK_EX)) {{ touch("{_LOCK_FAILED}"); exit(1); }} '
+            f'touch("{_LOCK_HELD}"); $i = 0; '
+            f'while (!file_exists("{_LOCK_GO}") && $i++ < 1800) {{ usleep(100000); }} '
+            "flock($k, LOCK_UN); fclose($k);"
         )
         vm.ssh(f"nohup {h.PHP_BIN} -r '{holder}' >/dev/null 2>&1 &")
         h.wait_until(
@@ -2923,16 +2925,16 @@ def test_an_aborted_removal_keeps_pfb_dns_serving_and_a_retry_removes_the_packag
             timeout=60.0,
             interval=1.0,
         )
-        assert h.hook_marker_exists(vm, _LOCK_HELD), "the holder could not take pfb_dns_config: lock() gave no handle"
+        assert h.hook_marker_exists(vm, _LOCK_HELD), "the holder could not take pfb_dns_config.lock"
         # Fail fast unless a fresh process, started as pkg's hook is, finds the lock taken.
         probe_php = (
-            'require_once("globals.inc"); require_once("util.inc"); '
-            '$x = try_lock("pfb_dns_config", 1); echo is_resource($x) ? "ACQUIRED" : "NULL";'
+            'require_once("globals.inc"); umask(077); $x = fopen("{$g["varrun_path"]}/pfb_dns_config.lock", "c"); '
+            'echo ($x !== FALSE && flock($x, LOCK_EX | LOCK_NB)) ? "ACQUIRED" : "NULL";'
         )
         probe = vm.ssh(f"{h.PHP_BIN} -r '{probe_php}'").stdout.strip()
         assert probe == "NULL", (
-            f"a fresh process got pfb_dns_config while the holder has it ({probe}); lock files:\n"
-            + vm.ssh("ls -l /tmp/pfb_dns_config.lock /pfb_dns_config.lock 2>&1").stdout
+            f"a fresh process got pfb_dns_config.lock while the holder has it ({probe}); lock files:\n"
+            + vm.ssh("ls -l /var/run/pfb_dns_config.lock 2>&1").stdout
         )
 
         delete_pid = _delete_in_background(vm)

@@ -613,6 +613,13 @@ if (!function_exists('unlock')) {
 	}
 }
 
+// Existing tests keep taking the DNS config lock through try_lock(). A test that set its own taker is left alone.
+if (!isset($GLOBALS['pfb_test_dns_config_lock'])) {
+	$GLOBALS['pfb_test_dns_config_lock'] = static function ($wait) {
+		return try_lock('pfb_dns_config', $wait);
+	};
+}
+
 if (!function_exists('write_config')) {
 	// Persisting is out of scope off-appliance; record the call (so tests can
 	// assert whether a code path wrote config) and report success like pfSense.

@@ -22,6 +22,10 @@ global $pfb, $g;
 $g['product_label'] = 'pfSense';
 $g['unbound_chroot_path'] = '/var/unbound';
 $g['varetc_path'] = '/etc';
+// The package's config lock is the real file lock, {$g['varrun_path']}/pfb_dns_config.lock, shared by every process of the run
+// (the bootstrap gives each process its own sandbox): the shared doubles' try_lock() stand-in is switched off.
+$g['varrun_path'] = $dir;
+unset($GLOBALS['pfb_test_dns_config_lock']);
 // The proxy here is a real process on the appliance's paths and startup budget: the bootstrap points both at its PHPUnit sandbox
 // and gives readiness one second, and the rc script's daemon writes the pidfile and the --ready-file marker where production says
 $pfb['dns_proxy_pidfile'] = PFB_DNS_PROXY_PIDFILE;

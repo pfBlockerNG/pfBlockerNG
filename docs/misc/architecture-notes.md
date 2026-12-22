@@ -546,12 +546,12 @@ exercised live by `test_the_resolver_pages_own_save_keeps_pfblockerngs_block_and
 
 The pfB-DNS page's save writes its own leaves: the toggle, the twelve listener settings and the two DDR toggles in the section that holds the snapshot marker, and the DNS Reply Logging preference in the DNSBL section. The Resolver move
 rewrites that section and the unbound keys, each from the copy of config.xml its own process read at start (`write_config()`
-writes that whole copy back). Both therefore hold one named lock, `pfb_dns_config_lock()` (pfSense `try_lock()`,
+writes that whole copy back). Both therefore hold one named lock, `pfb_dns_config_lock()` (the file `pfb_dns_config.lock` in the run folder, mode 0600,
 bounded at 10 s), from a fresh `config_read_file()` under it through `write_config()`: `pfb_dns_proxy_resolver()` takes
 the lock for the move or restore and, for a restore, stops the proxy only once it holds the lock and has read config.xml
 afresh, so a lock that stays taken or a failed read leaves the proxy serving the Resolver that stayed moved. The stop
 runs under the lock and waits at most 7 s, so the hold is at most about 8 s (the stop plus the read and the write), inside
-the 10 s `try_lock()` of a settings save queued behind it; the restart after an abandoned restore (a stop, up to 7 s,
+the 10 s lock wait of a settings save queued behind it; the restart after an abandoned restore (a stop, up to 7 s,
 then the start) runs after the lock is released. A restore takes the lock and reads config.xml afresh whatever this process's copy
 says (it can predate a takeover another apply made), and stops nothing when that read shows no snapshot and no block of ours. A lock that stays taken fails the save with an input error, and abandons the
 move or restore with a `file_notice` (snapshot kept, retried by the next apply; a restore files it only while this process's copy, with a snapshot, our block or a stored marker, or a running proxy shows pfB-DNS in use, so a box that never enabled it is told nothing, #3559). So does a write that config.xml does not take (pfSense's `write_config()` answers FALSE when it refuses one and -1 when it did not write): `pfb_dns_config_write_failed()` reads the process's copy of config.xml again from the file, so nothing that reads it (the ownership predicates, the wizard, the removal) takes the move, the restore, the kept Custom Options line or the toggle's Off for made. The wizard's reset stops, with an input
