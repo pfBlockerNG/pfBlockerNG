@@ -39,6 +39,8 @@ func testEnv() Env {
 			switch {
 			case netip.MustParsePrefix("192.168.1.0/24").Contains(a):
 				return []fwsim.Route{{ID: "route/192.168.1.0/24", Kind: fwsim.RouteForward, Out: "igb1"}}
+			case a == netip.MustParseAddr("203.0.113.1"):
+				return []fwsim.Route{{ID: "route/203.0.113.1/32", Kind: fwsim.RouteForward, Out: "lo0"}}
 			case a == netip.MustParseAddr("198.18.0.1"):
 				return []fwsim.Route{{ID: "route/198.18.0.0/15", Kind: fwsim.RouteNone}}
 			case a == netip.MustParseAddr("198.18.0.2"):
@@ -94,6 +96,8 @@ func TestEnvSaysWhetherASetHoldsAnAddress(t *testing.T) {
 		{"urpf-failed", "198.18.0.3", "igb1", yes},
 		{"urpf-failed", "198.18.0.4", "igb2", no},
 		{"urpf-failed", "198.18.0.4", "igb1", fwsim.Holding{Why: "route_interface"}},
+		{"urpf-failed", "203.0.113.1", "igb0", no}, // the firewall's own address, whose route leaves by lo0: its interface counts
+		{"urpf-failed", "203.0.113.1", "igb1", yes},
 		{"what", "10.0.0.7", "", fwsim.Holding{Why: "set_name"}},
 	} {
 		if got := e.Holds(c.set, netip.MustParseAddr(c.addr), c.in); !reflect.DeepEqual(got, c.want) {
@@ -116,7 +120,7 @@ func TestEnvRoutesToTheFirewallOrByTheRoutingTable(t *testing.T) {
 }
 
 func TestRoutesOfTheRoutingTablesAnswer(t *testing.T) {
-	gw, gw2, none := netip.MustParseAddr("203.0.113.254"), netip.MustParseAddr("192.168.1.9"), netip.Addr{}
+	gw, gw2 := netip.MustParseAddr("203.0.113.254"), netip.MustParseAddr("192.168.1.9")
 	name := func(index uint32) string { return map[uint32]string{1: "igb0", 2: "igb1"}[index] }
 	const id = "route/0.0.0.0/0"
 	for what, c := range map[string]struct {
@@ -124,7 +128,7 @@ func TestRoutesOfTheRoutingTablesAnswer(t *testing.T) {
 		want []fwsim.Route
 	}{
 		"through a gateway": {[]pfnl.Hop{{Iface: 1, Gateway: gw}}, []fwsim.Route{{ID: id, Kind: fwsim.RouteForward, Out: "igb0", NextHop: gw}}},
-		"on the link":       {[]pfnl.Hop{{Iface: 1, Gateway: none}}, []fwsim.Route{{ID: id, Kind: fwsim.RouteForward, Out: "igb0"}}},
+		"on the link":       {[]pfnl.Hop{{Iface: 1}}, []fwsim.Route{{ID: id, Kind: fwsim.RouteForward, Out: "igb0"}}},
 		"a reject route":    {[]pfnl.Hop{{Iface: 1, Flags: rtfReject}}, []fwsim.Route{{ID: id, Kind: fwsim.RouteNone}}},
 		"a blackhole":       {[]pfnl.Hop{{Iface: 1, Flags: rtfBlackhole}}, []fwsim.Route{{ID: id, Kind: fwsim.RouteNone}}},
 		"no interface":      {[]pfnl.Hop{{Iface: 9, Gateway: gw}}, []fwsim.Route{{ID: id, Why: "route_interface"}}},

@@ -922,7 +922,8 @@ func TestARouteWithSeveralNextHops(t *testing.T) {
 		"on two interfaces":    {[]Route{hop("wan", "192.0.2.1"), hop("wan2", "198.51.100.1")}, "routing route none r via wan@192.0.2.1 via wan2@198.51.100.1 why=one_of_routes" + last},
 		"with two sources":     {[]Route{from(hop("wan", "192.0.2.1"), "192.0.2.8"), from(hop("wan", "192.0.2.2"), "192.0.2.9")}, "routing route none r via wan@192.0.2.1 via wan@192.0.2.2 why=one_of_routes" + last},
 		"one of them unusable": {[]Route{hop("wan", "192.0.2.1"), {ID: "r", Kind: RouteNone}}, "routing route none r via wan@192.0.2.1 via why=one_of_routes" + last},
-		"none usable":          {[]Route{{ID: "r", Kind: RouteNone}, {ID: "r", Kind: RouteNone}}, "routing route none r via via\nno route: 10.0.0.20 > 9.9.9.9#443"},
+		"none usable":          {[]Route{{ID: "r", Kind: RouteNone, Out: "a"}, {ID: "r", Kind: RouteNone, Out: "b"}}, "routing route none r via a via b\nno route: 10.0.0.20 > 9.9.9.9#443"},
+		"one of them unknown":  {[]Route{{ID: "r", Kind: RouteNone}, {ID: "r", Why: "x"}}, "routing route none r via via why=one_of_routes" + last},
 		"none at all":          {[]Route{}, "routing route none  via why=route" + last},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -930,6 +931,13 @@ func TestARouteWithSeveralNextHops(t *testing.T) {
 			check(t, rs, fakeEnv{hops: c.hops}, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), c.want)
 		})
 	}
+	t.Run("the gateways of a rule", func(t *testing.T) {
+		rs, env := filter(Rule{ID: "in", Action: Pass, Gateways: []Route{hop("wan", "192.0.2.1"), hop("wan", "192.0.2.2")}})
+		check(t, rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), `
+			ingress filter pass in
+			routing route none in via wan@192.0.2.1 via wan@192.0.2.2
+			passed: 10.0.0.20 > 9.9.9.9#443`)
+	})
 }
 
 func TestErrors(t *testing.T) {

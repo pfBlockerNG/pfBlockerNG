@@ -11,7 +11,7 @@ import (
 
 // The answers are laid out as dump_px and dump_rc_nhg of FreeBSD's sys/netlink/route/rt.c do.
 func TestTheRouteToAnAddress(t *testing.T) {
-	v4 := func(s string) []byte { return netip.MustParseAddr(s).AsSlice() }
+	raw := func(s string) []byte { return netip.MustParseAddr(s).AsSlice() }
 	rtmsg := func(family, bits uint8) []byte { return []byte{family, bits, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0} }
 	member := func(iface uint32, attrs ...[]byte) []byte {
 		b := le.AppendUint32(nil, iface)
@@ -25,17 +25,17 @@ func TestTheRouteToAnAddress(t *testing.T) {
 		dst    string
 		hops   []Hop
 	}{
-		"through a gateway": {"8.8.8.8", [][]byte{rtmsg(inet, 0), attr(1, v4("0.0.0.0")), attr(5, v4("192.0.2.1")), u32(14, 0x803), u32(4, 1)},
+		"through a gateway": {"8.8.8.8", [][]byte{rtmsg(inet, 0), attr(1, raw("0.0.0.0")), attr(5, raw("192.0.2.1")), u32(14, 0x803), u32(4, 1)},
 			"0.0.0.0/0", []Hop{{Iface: 1, Gateway: a("192.0.2.1"), Flags: 0x803}}},
-		"on the link": {"192.0.2.7", [][]byte{rtmsg(inet, 24), attr(1, v4("192.0.2.0")), u32(14, 0x1), u32(4, 1)},
+		"on the link": {"192.0.2.7", [][]byte{rtmsg(inet, 24), attr(1, raw("192.0.2.0")), u32(14, 0x1), u32(4, 1)},
 			"192.0.2.0/24", []Hop{{Iface: 1, Flags: 0x1}}},
-		"IPv6": {"2001:db8::7", [][]byte{rtmsg(inet6, 32), attr(1, v4("2001:db8::")), attr(5, v4("fe80::1")), u32(14, 0x3), u32(4, 2)},
+		"IPv6": {"2001:db8::7", [][]byte{rtmsg(inet6, 32), attr(1, raw("2001:db8::")), attr(5, raw("fe80::1")), u32(14, 0x3), u32(4, 2)},
 			"2001:db8::/32", []Hop{{Iface: 2, Gateway: a("fe80::1"), Flags: 0x3}}},
-		"IPv4 through an IPv6 gateway": {"8.8.8.8", [][]byte{rtmsg(inet, 0), attr(1, v4("0.0.0.0")), attr(18, append([]byte{inet6}, v4("fe80::1")...)),
+		"IPv4 through an IPv6 gateway": {"8.8.8.8", [][]byte{rtmsg(inet, 0), attr(1, raw("0.0.0.0")), attr(18, append([]byte{inet6}, raw("fe80::1")...)),
 			u32(14, 0x3), u32(4, 1)}, "0.0.0.0/0", []Hop{{Iface: 1, Gateway: a("fe80::1"), Flags: 0x3}}},
-		// the route's own gateway and interface are of one member; a member names its flags when they differ from the route's
-		"several next hops": {"198.51.100.9", [][]byte{rtmsg(inet, 24), attr(1, v4("198.51.100.0")), attr(5, v4("192.0.2.1")), u32(14, 0x803), u32(4, 1),
-			nest(9, member(1, attr(5, v4("192.0.2.1")), u32(6, 1)), member(2, attr(5, v4("10.0.0.1")), u32(14, 0x807), u32(6, 1)))},
+		// the kernel marks the list as nested; the route's own gateway and interface are of one member; a member names its flags when they differ from the route's
+		"several next hops": {"198.51.100.9", [][]byte{rtmsg(inet, 24), attr(1, raw("198.51.100.0")), attr(5, raw("192.0.2.1")), u32(14, 0x803), u32(4, 1),
+			nest(9|0x8000, member(1, attr(5, raw("192.0.2.1")), u32(6, 1)), member(2, attr(5, raw("10.0.0.1")), u32(14, 0x807), u32(6, 1)))},
 			"198.51.100.0/24", []Hop{{Iface: 1, Gateway: a("192.0.2.1"), Flags: 0x803}, {Iface: 2, Gateway: a("10.0.0.1"), Flags: 0x807}}},
 	} {
 		conn := routeConn(t, c.ask, func(seq uint32) [][]byte { return [][]byte{message(24, seq, c.answer...), status(seq, 0)} })
@@ -50,11 +50,11 @@ func TestTheRouteToAnAddress(t *testing.T) {
 		t.Errorf("no route: %v, want ESRCH", err)
 	}
 
-	good := [][]byte{rtmsg(inet, 24), attr(1, v4("198.51.100.0")), u32(14, 1), u32(4, 1)}
+	good := [][]byte{rtmsg(inet, 24), attr(1, raw("198.51.100.0")), u32(14, 1), u32(4, 1)}
 	for name, body := range map[string][][]byte{
 		"no destination":          {rtmsg(inet, 24), u32(4, 1)},
 		"a destination cut off":   {rtmsg(inet, 24), attr(1, []byte{1, 2}), u32(4, 1)},
-		"a prefix too long":       {rtmsg(inet, 33), attr(1, v4("198.51.100.0")), u32(4, 1)},
+		"a prefix too long":       {rtmsg(inet, 33), attr(1, raw("198.51.100.0")), u32(4, 1)},
 		"a header cut off":        {{inet, 24}},
 		"a gateway cut off":       append(slices.Clone(good), attr(5, []byte{1, 2})),
 		"another gateway cut off": append(slices.Clone(good), attr(18, []byte{inet6, 1})),

@@ -496,6 +496,14 @@ def test_pf_and_the_simulator_agree_over_ipv6(box: Box, client_vm: SmokeVM, case
         _routed(box, result, box.gateway6, src)
 
 
+def _send_in(box: Box, pfread: str, iface: str, src: str, sport: int, dst: str, dport: int) -> None:
+    """Have the box put an IPv6 SYN into its own interface, as if it arrived there."""
+    sent = box.vm.ssh(
+        f"PFB_SEND_IN='{iface} [{src}]:{sport} [{dst}]:{dport}' {pfread} -test.run '^TestSendIn$' -test.v"
+    )
+    assert "--- PASS: TestSendIn" in sent.stdout, sent.stdout + sent.stderr
+
+
 @pytest.mark.parametrize("case", ["npt", "port-forward"])
 def test_pf_and_the_simulator_agree_on_ipv6_from_the_wan(box: Box, pfread: str, case: str) -> None:
     """Given an IPv6 SYN that arrives on the WAN for civm, the simulator and pf's states agree on its way to it."""
@@ -503,10 +511,7 @@ def test_pf_and_the_simulator_agree_on_ipv6_from_the_wan(box: Box, pfread: str, 
     sport = 40300 + (case == "npt")
 
     def send() -> None:
-        sent = box.vm.ssh(
-            f"PFB_SEND_IN='{box.wan} [{VICTIM6}]:{sport} [{dst}]:{dport}' {pfread} -test.run '^TestSendIn$' -test.v"
-        )
-        assert "--- PASS: TestSendIn" in sent.stdout, sent.stdout + sent.stderr
+        _send_in(box, pfread, box.wan, VICTIM6, sport, dst, dport)
 
     packet = _packet(box.wan, VICTIM6, sport, dst, dport)
     _compare(box, packet, send, [kind], VICTIM6, (NPT[0] + NPT_HOST, 22))
@@ -665,6 +670,8 @@ URPF_PORT = 8097  # the port of the connections that a rule drops when their sou
 URPF_RULES = """
     block drop in quick on {lan} inet proto tcp from urpf-failed to any port = {port}
     pass in quick on {lan} inet proto tcp from any to any port = {port} flags S/SA keep state
+    block drop in quick on {lan} inet6 proto tcp from urpf-failed to any port = {port}
+    pass in quick on {lan} inet6 proto tcp from any to any port = {port} flags S/SA keep state
 """
 
 
@@ -759,3 +766,20 @@ def test_a_source_with_both_next_hops_elsewhere_fails_the_check_of_its_route(
     before = _rule(box.vm, rule)[1]
     assert _open(client_vm, src, 40621, VICTIM, URPF_PORT) == 28, "civm did not see it blocked"
     assert _rule(box.vm, rule)[1] > before, f"pf did not count the connection on {rule}"
+
+
+def test_the_firewalls_own_address_as_a_source_passes_the_check_of_its_route(
+    box: Box, pfread: str, two_hops: dict[str, str]
+) -> None:
+    """Given a SYN from the box's own LAN address that arrives on the LAN, urpf-failed does not hold it.
+
+    The route to that address leaves by the loopback; pf compares the interface that has the address.
+    """
+    src, dst = h.get_lan_ipv6(box.vm), (VICTIM6, URPF_PORT)
+
+    def send() -> None:
+        _send_in(box, pfread, box.lan, src, 40622, *dst)
+
+    result = _compare(box, _packet(box.lan, src, 40622, *dst), send, [], src, dst)
+    passed = next(s["Rule"] for s in result["Steps"] if s["Kind"] == STEP_FILTER)
+    assert passed == "filter/openvpn/smoke5138u/3", f"another rule passed it: {passed}"
