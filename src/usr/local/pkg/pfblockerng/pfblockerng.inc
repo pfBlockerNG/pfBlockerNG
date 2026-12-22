@@ -30267,8 +30267,7 @@ function pfb_dot_rule_placed(array $rules, ?string $order, PfbToggle $float = Pf
  * — and the buckets are concatenated in the sequence the `pass_order` setting dictates. Whole
  * buckets move; nothing INSIDE a bucket is reordered (except the per-interface DoT/DoQ block rule,
  * which pfb_dot_rule_placed() places after the concatenation), and no user rule is ever duplicated,
- * dropped, or content-mutated. pfB
- * rules are regenerated from $pfb_generated; user rules pass through verbatim.
+ * dropped, or content-mutated. pfB rules are regenerated from $pfb_generated; user rules pass through verbatim.
  *
  * The reorder is applied INDEPENDENTLY to the two pf rule groups, because pf evaluates them
  * separately: the FLOATING group (always carries the DNSBL/match pass rules and the firewall-traffic

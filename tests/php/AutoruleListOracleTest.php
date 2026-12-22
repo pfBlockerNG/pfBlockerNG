@@ -51,8 +51,8 @@ use PHPUnit\Framework\TestCase;
  * a behaviour-preserving extraction of the inline auto-rule emission that shipped for years). It
  * carries the historical DUP/DROP defects on purpose: it is the behavioural oracle for every
  * dup-free config. DO NOT "fix" or refactor it — its value is being an independent, unchanging
- * witness of the proven pre-change behaviour. Its one later change: the `_v4` upgrade of
- * alias names in user rules went with the helper's (#5462). Calls the real pfb_tracker()/constants from the loaded
+ * witness of the proven pre-change behaviour. Its one later change: the `_v4`
+ * rename of aliases in user rules was removed from it too (#5462). Calls the real pfb_tracker()/constants from the loaded
  * pfblockerng.inc.
  */
 function pfb_autorule_reference_8c4c482(
@@ -487,8 +487,6 @@ final class AutoruleListOracleTest extends TestCase
 	 * just the descr/type/interface/floating/direction shape). Uses canonical (order-insensitive)
 	 * equality so cross-bucket reorder — exactly what pass_order does — is allowed while any
 	 * content mutation goes red. Within-bucket order is pinned by the explicit per-order fixtures.
-	 * (Callers that legitimately mutate content — the _v4 upgrade — assert that transform directly
-	 * instead of via this helper.)
 	 */
 	private function assertUserRulesIntact(array $input, array $output, string $ctx): void
 	{
