@@ -296,8 +296,7 @@ func TestTranslations(t *testing.T) {
 				{Nr: 1, Action: 7, Iface: "igb1"},
 			},
 		},
-		Anchors: map[Anchor][]*pfnl.Ruleset{},
-		Addrs:   map[string][]netip.Prefix{"igb0": pfx("203.0.113.1/24", "2001:db8::1/64", "2001:db8:5::1/64")},
+		Addrs: map[string][]netip.Prefix{"igb0": pfx("203.0.113.1/24", "2001:db8::1/64", "2001:db8:5::1/64")},
 	}
 	src4 := addrs(false, span("192.168.1.0/24"))
 	rdr1 := fwsim.Rule{ID: "rdr/1", Final: true, Match: fwsim.Match{In: names(false, "igb0"), Family: 4, Proto: []uint8{tcp},
@@ -350,19 +349,19 @@ func TestTranslationsThatCannotBeToldAreUnknown(t *testing.T) {
 		rule    pfnl.Rule
 		unknown string
 	}{
-		"a table":                   {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Opts: 4, Targets: []pfnl.Target{{Addr: pfnl.Addr{Type: 3, Name: "pool"}}}}}, "pool"},
-		"no targets":                {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet}, "pool"},
-		"no family":                 {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}}, "pool"},
-		"another family":            {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet6, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: host.Addr, Family: inet}}}}, "pool"},
-		"an interface without one":  {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: pfnl.Addr{Type: 2, Name: "igb7"}}}}}, "pool"},
-		"a mask with holes":         {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: pfnl.Addr{Addr: ip("10.0.0.1"), Mask: ip("255.0.255.0")}}}}}, "pool"},
-		"MAP-E":                     {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{MapE: true, Targets: []pfnl.Target{host}}}, "map_e"},
-		"a second pool":             {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}, NAT: pfnl.Pool{Targets: []pfnl.Target{host}}}, "pool"},
-		"a field":                   {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}, Others: []uint16{13}}, "pf_field_13"},
-		"an anchor on an interface": {pfnl.RDR, pfnl.Rule{Action: pfnl.RDR, Iface: "igb0", AnchorCall: "tftp-proxy/*"}, "anchor"},
-		"a port range from no port": {pfnl.RDR, pfnl.Rule{Action: pfnl.RDR, Family: inet, Proto: tcp, RDR: pfnl.Pool{Ports: [2]uint16{80, 90}, Targets: []pfnl.Target{host}}}, "port"},
-		"an interface for binat":    {pfnl.Binat, pfnl.Rule{Action: pfnl.Binat, Family: inet, Src: pfnl.Endpoint{Addr: pfnl.Addr{Type: 2, Name: "igb7"}}, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}}, "pool"},
-		"another action":            {pfnl.NAT, pfnl.Rule{Action: pass}, "action"},
+		"a table":                    {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Opts: 4, Targets: []pfnl.Target{{Addr: pfnl.Addr{Type: 3, Name: "pool"}}}}}, "pool"},
+		"no targets":                 {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet}, "pool"},
+		"no family":                  {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}}, "pool"},
+		"another family":             {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet6, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: host.Addr, Family: inet}}}}, "pool"},
+		"an interface without one":   {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: pfnl.Addr{Type: 2, Name: "igb7"}}}}}, "pool"},
+		"a mask with holes":          {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: pfnl.Addr{Addr: ip("10.0.0.1"), Mask: ip("255.0.255.0")}}}}}, "pool"},
+		"MAP-E":                      {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{MapE: true, Targets: []pfnl.Target{host}}}, "map_e"},
+		"a second pool":              {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}, NAT: pfnl.Pool{Targets: []pfnl.Target{host}}}, "pool"},
+		"a field":                    {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}, Others: []uint16{13}}, "pf_field_13"},
+		"an anchor on one interface": {pfnl.RDR, pfnl.Rule{Action: pfnl.RDR, Iface: "igb0", AnchorCall: "tftp-proxy/*"}, "anchor"},
+		"a port range from no port":  {pfnl.RDR, pfnl.Rule{Action: pfnl.RDR, Family: inet, Proto: tcp, RDR: pfnl.Pool{Ports: [2]uint16{80, 90}, Targets: []pfnl.Target{host}}}, "port"},
+		"an interface for binat":     {pfnl.Binat, pfnl.Rule{Action: pfnl.Binat, Family: inet, Src: pfnl.Endpoint{Addr: pfnl.Addr{Type: 2, Name: "igb7"}}, RDR: pfnl.Pool{Targets: []pfnl.Target{host}}}, "pool"},
+		"another action":             {pfnl.NAT, pfnl.Rule{Action: pass}, "action"},
 	} {
 		rs := Convert(&Loaded{Rules: map[uint8][]pfnl.Rule{c.kind: {c.rule}}, Anchors: map[Anchor][]*pfnl.Ruleset{{pfnl.RDR, "tftp-proxy/*"}: {{}}}})
 		var got []fwsim.Rule

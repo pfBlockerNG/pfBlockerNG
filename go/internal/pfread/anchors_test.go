@@ -95,23 +95,19 @@ func TestATranslationInAnAnchorDecidesWhenNoOtherMatches(t *testing.T) {
 
 // A condition of the rule that steps into an anchor has no place in the anchor's rules, nor what is in the anchor besides rules.
 func TestAnchorsThatOneListCannotSayAreUnknown(t *testing.T) {
-	table := pfnl.Rule{Action: pass, Src: pfnl.Endpoint{Addr: pfnl.Addr{Type: 3, Name: "vpn"}}}
 	for name, c := range map[string]struct {
-		kind         uint8
-		call         pfnl.Rule
-		sets         []*pfnl.Ruleset
+		call, in     pfnl.Rule
 		rule, reason string
 	}{
-		"quick":                     {pfnl.Filter, pfnl.Rule{Quick: true}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{})}, "filter/0", "anchor"},
-		"on an interface":           {pfnl.Filter, pfnl.Rule{Iface: "igb0"}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{})}, "filter/0", "anchor"},
-		"that tags":                 {pfnl.Filter, pfnl.Rule{Tag: "a"}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{})}, "filter/0", "anchor"},
-		"with a field":              {pfnl.Filter, pfnl.Rule{Others: []uint16{15}}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{})}, "filter/0", "anchor"},
-		"an anchor in it":           {pfnl.Filter, pfnl.Rule{}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{AnchorCall: "y"})}, "filter/x/a/0", "anchor"},
-		"a table, maybe of its own": {pfnl.Filter, pfnl.Rule{}, []*pfnl.Ruleset{anchored("x/a", table)}, "filter/x/a/0", "anchor_table"},
+		"quick":           {pfnl.Rule{Quick: true}, pfnl.Rule{}, "filter/0", "anchor"},
+		"on an interface": {pfnl.Rule{Iface: "igb0"}, pfnl.Rule{}, "filter/0", "anchor"},
+		"that tags":       {pfnl.Rule{Tag: "a"}, pfnl.Rule{}, "filter/0", "anchor"},
+		"with a field":    {pfnl.Rule{Others: []uint16{15}}, pfnl.Rule{}, "filter/0", "anchor"},
+		"an anchor in it": {pfnl.Rule{}, pfnl.Rule{AnchorCall: "y"}, "filter/x/a/0", "anchor"},
 	} {
 		c.call.AnchorCall = "x/*"
-		rs := Convert(&Loaded{Rules: map[uint8][]pfnl.Rule{c.kind: {c.call}}, Anchors: map[Anchor][]*pfnl.Ruleset{{c.kind, "x/*"}: c.sets}})
-		got := slices.Concat(rs.Egress[1].Rules, rs.Egress[2].Rules)
+		rs := Convert(&Loaded{Rules: map[uint8][]pfnl.Rule{pfnl.Filter: {c.call}}, Anchors: map[Anchor][]*pfnl.Ruleset{{pfnl.Filter, "x/*"}: {anchored("x/a", c.in)}}})
+		got := rs.Egress[2].Rules
 		if len(got) == 0 || got[0].ID != c.rule || got[0].Unknown != c.reason {
 			t.Errorf("%s: got %+v, want %s, %q", name, got, c.rule, c.reason)
 		}
@@ -133,38 +129,103 @@ func TestAnAnchorsTagIsKnown(t *testing.T) {
 // changing is pf of which one anchor changes on its own, as when a VPN client leaves: until then its ruleset is not found or not current.
 type changing struct {
 	*fakePF
-	gone, old bool
-	left      int
+	gone, changed bool
+	current       error // what Current gives for the anchor's ruleset until then
 }
 
 func (c *changing) Rules(anchor string, kind uint8) (*pfnl.Ruleset, error) {
-	if anchor != "" && c.gone && c.left > 0 {
-		c.left--
+	if anchor != "" && c.gone && !c.changed {
+		c.changed = true
 		return nil, syscall.EINVAL
 	}
 	return c.fakePF.Rules(anchor, kind)
 }
 
 func (c *changing) Current(rs *pfnl.Ruleset) (bool, error) {
-	if rs.Anchor != "" && !c.gone && c.left > 0 {
-		c.left--
-		if c.old {
-			return false, nil
-		}
-		return false, syscall.EINVAL
+	if rs.Anchor != "" && !c.changed {
+		c.changed = true
+		return false, c.current
 	}
 	return true, nil
 }
 
 func TestAnAnchorThatChangesOnItsOwnStartsOver(t *testing.T) {
 	for name, c := range map[string]*changing{
-		"gone before its rules are read": {gone: true, left: 1},
-		"gone after":                     {left: 1},
-		"loaded again":                   {old: true, left: 1},
+		"gone before its rules are read": {gone: true},
+		"gone after":                     {current: syscall.EINVAL},
+		"loaded again":                   {},
 	} {
 		c.fakePF = &fakePF{rules: map[string][]pfnl.Rule{"|0": {{AnchorCall: "openvpn/*"}}, "openvpn/a|0": {{}}}, anchors: map[string][]string{"openvpn": {"a"}}}
 		if l, err := Load(c); err != nil || len(l.Anchors[Anchor{0, "openvpn/*"}]) != 1 || c.reads != 2 {
 			t.Errorf("%s: got %+v, %v after %d reads, want the rules after 2", name, l, err, c.reads)
 		}
+	}
+}
+
+// A table in an anchor's rule may be the anchor's own, which the main ruleset's table of that name says nothing of, whether it is there,
+// holds the address, or not.
+func TestATableInAnAnchorIsUnknown(t *testing.T) {
+	for _, name := range []string{"missing", "holds", "other"} {
+		for _, not := range []bool{false, true} {
+			for _, side := range []string{"source", "destination"} {
+				rule := pfnl.Rule{Action: drop, Quick: true, Proto: tcp}
+				e := pfnl.Endpoint{Addr: pfnl.Addr{Type: 3, Name: name}, Not: not}
+				if rule.Src = e; side == "destination" {
+					rule.Src, rule.Dst = pfnl.Endpoint{}, e
+				}
+				l := &Loaded{
+					Rules:   map[uint8][]pfnl.Rule{pfnl.Filter: {{Nr: 0, AnchorCall: "x"}, {Nr: 1, Action: pass, Quick: true}}},
+					Anchors: map[Anchor][]*pfnl.Ruleset{{pfnl.Filter, "x"}: {anchored("x", rule)}},
+				}
+				env := testEnv()
+				env.Table = func(table string, _ netip.Addr) (netip.Prefix, bool, error) {
+					if table == "missing" {
+						return netip.Prefix{}, false, syscall.ESRCH
+					}
+					return netip.Prefix{}, table == "holds", nil
+				}
+				res, err := fwsim.Simulate(Convert(l), env, packetTo(tcp, "198.51.100.9", 443))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if s := res.Steps[len(res.Steps)-1]; res.Verdict != fwsim.VerdictUnknown || s.Rule != "filter/x/0" || s.Why != "anchor_table" {
+					t.Errorf("%s, not %t, %s: got %v by %+v", name, not, side, res.Verdict, s)
+				}
+				udp, err := fwsim.Simulate(Convert(l), env, packetTo(17, "198.51.100.9", 443))
+				if err != nil || udp.Verdict != fwsim.Passed {
+					t.Errorf("%s: another protocol: got %+v, %v, want passed", name, udp, err)
+				}
+			}
+		}
+	}
+}
+
+// pf evaluates an anchor each time that a rule steps into it, and a tag of the first time may change what matches the second.
+func TestATranslationAnchorSteppedIntoTwice(t *testing.T) {
+	to := func(a string) pfnl.Rule {
+		return pfnl.Rule{Action: pfnl.RDR, Family: inet, Proto: tcp, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net(a)}}}}
+	}
+	first := to("10.0.0.1/32")
+	first.Tag, first.Tagged, first.TaggedNot = "a", "a", true
+	l := &Loaded{
+		Rules:   map[uint8][]pfnl.Rule{pfnl.RDR: {{Nr: 0, Action: pfnl.RDR, AnchorCall: "x"}, {Nr: 1, Action: pfnl.RDR, AnchorCall: "x"}}},
+		Anchors: map[Anchor][]*pfnl.Ruleset{{pfnl.RDR, "x"}: {anchored("x", first, to("10.0.0.2/32"))}},
+	}
+	res, err := fwsim.Simulate(Convert(l), testEnv(), packetTo(tcp, "192.0.2.1", 1))
+	if err != nil || res.Steps[0].Why != fwsim.WhyOrder {
+		t.Errorf("got %+v, %v, want %q", res, err, fwsim.WhyOrder)
+	}
+}
+
+// pf tags at the rule that steps into an anchor, also when the anchor holds no rules.
+func TestAnEmptyAnchorThatTagsIsUnknown(t *testing.T) {
+	l := &Loaded{Rules: map[uint8][]pfnl.Rule{pfnl.Filter: {
+		{Nr: 0, AnchorCall: "x", Tag: "a"},
+		{Nr: 1, Action: match, Iface: "igb9", Tag: "a"},
+		{Nr: 2, Action: drop, Tagged: "a"},
+	}}}
+	res, err := fwsim.Simulate(Convert(l), testEnv(), packetTo(tcp, "198.51.100.9", 443))
+	if err != nil || res.Verdict != fwsim.VerdictUnknown {
+		t.Errorf("got %+v, %v, want unknown", res, err)
 	}
 }

@@ -194,18 +194,18 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 		return r.step(s)
 	}
 
-	var by *Rule     // what decided; or, without an action, what ended the list
-	var ended string // the group in which it matched
+	var by *Rule // what decided; or, without an action, what ended the list or its group
 	for i := range l.Rules {
 		rule := &l.Rules[i]
-		if ended != "" && rule.Group == ended {
+		grouped := by != nil && by.Group != "" // a match in a group, which ended that group alone
+		if grouped && rule.Group == by.Group {
 			continue
 		}
 		is, why, asked := r.match(&rule.Match)
 		if is == No || is == Maybe && rule.Action == None && !rule.Final && rule.SetTag == "" && rule.Unknown == "" {
 			continue
 		}
-		if ended != "" {
+		if grouped {
 			s.Why = WhyOrder
 			return finish(by)
 		}
@@ -222,7 +222,7 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 		if rule.Action != None || rule.Final && by == nil {
 			by, s.Sets = rule, asked
 		}
-		if ended = rule.Group; rule.Final && ended == "" {
+		if rule.Final && rule.Group == "" {
 			break
 		}
 	}

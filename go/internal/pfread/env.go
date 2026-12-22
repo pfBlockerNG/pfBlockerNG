@@ -33,6 +33,8 @@ func (e Env) Holds(set string, a netip.Addr, in string) fwsim.Holding {
 			return fwsim.Holding{Is: fwsim.Yes, Entry: entry}
 		}
 		return fwsim.Holding{Is: fwsim.No}
+	case strings.HasSuffix(set, ">"): // of an anchor, or else of the main ruleset: which one is not read
+		return fwsim.Holding{Why: "anchor_table"}
 	case strings.HasPrefix(set, "("):
 		return e.dynamic(strings.Split(strings.Trim(set, "()"), ":"), a)
 	case (set == "no-route" || set == "urpf-failed") && a.Is6() && (a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||

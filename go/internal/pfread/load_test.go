@@ -43,10 +43,11 @@ func TestLoadReadsEachKindAndTheAnchorsThatHoldRules(t *testing.T) {
 			"|8":           {{Nr: 7}},
 			"|6":           nil,
 			"openvpn/a|0":  {{Nr: 0}},
+			"openvpn/c|0":  {{Nr: 0}},
 			"natrules/x|0": {{Nr: 0}}, // a filter rule: the nat list does not step into it
 			"miniupnpd|0":  {{Nr: 0}},
 		},
-		anchors: map[string][]string{"openvpn": {"a", "b"}, "natrules": {"x"}},
+		anchors: map[string][]string{"openvpn": {"a", "b", "c"}, "natrules": {"x"}},
 	}
 	l, err := Load(f)
 	if err != nil {
@@ -55,7 +56,7 @@ func TestLoadReadsEachKindAndTheAnchorsThatHoldRules(t *testing.T) {
 	if want := map[uint8][]pfnl.Rule{0: f.rules["|0"], 4: f.rules["|4"], 6: nil, 8: f.rules["|8"]}; !reflect.DeepEqual(l.Rules, want) {
 		t.Errorf("rules: got %v, want %v", l.Rules, want)
 	}
-	want := map[Anchor][]string{{0, "openvpn/*"}: {"openvpn/a"}, {0, "ipsec/*"}: nil, {0, "miniupnpd"}: {"miniupnpd"}, {0, "relayd"}: nil, {4, "natrules/*"}: nil}
+	want := map[Anchor][]string{{0, "openvpn/*"}: {"openvpn/a", "openvpn/c"}, {0, "ipsec/*"}: nil, {0, "miniupnpd"}: {"miniupnpd"}, {0, "relayd"}: nil, {4, "natrules/*"}: nil}
 	got := map[Anchor][]string{}
 	for a, sets := range l.Anchors {
 		got[a] = nil

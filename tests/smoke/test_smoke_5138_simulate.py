@@ -9,7 +9,7 @@ routes by a gateway (policy routing), rules for single ICMP types, and floating 
   counted it.
 
 * the runner opens a connection to a port forward from the WAN side, and the simulator and pf's states agree on it;
-* the same holds with rules in the anchors that pfSense's ruleset steps into, as OpenVPN and miniupnpd fill them.
+* the same holds with rules in the anchors that pfSense's ruleset steps into, as OpenVPN fills them.
 
 The same over IPv6, with NPt in place of the 1:1 NAT. Nothing on the WAN answers there, so only the first packets are
 compared; a connection from the WAN is one SYN that the box puts into its own WAN interface. Run it on the pool::

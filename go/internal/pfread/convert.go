@@ -10,6 +10,7 @@ import (
 	"path"
 	"reflect"
 	"slices"
+	"strings"
 
 	"go4.org/netipx"
 
@@ -95,6 +96,7 @@ var kinds = map[uint8]string{pfnl.Filter: "filter", pfnl.NAT: "nat", pfnl.Binat:
 type step struct {
 	*pfnl.Rule
 	anchor string // that holds the rule, "" for the main ruleset
+	group  string // the anchor, once for each rule that steps into it
 }
 
 // id is the rule's kind and number, with the path of its anchor between them: filter/85, rdr/miniupnpd/0.
@@ -109,13 +111,13 @@ func (c converter) steps(kind uint8) (out []step) {
 		r := &c.Rules[kind][i]
 		sets := c.Anchors[Anchor{kind, r.AnchorCall}]
 		bare := pfnl.Rule{Nr: r.Nr, Tracker: r.Tracker, Labels: r.Labels, Action: r.Action, AnchorCall: r.AnchorCall}
-		if r.AnchorCall == "" || len(sets) > 0 && !reflect.DeepEqual(*r, bare) {
-			out = append(out, step{r, ""})
+		if r.AnchorCall == "" || (len(sets) > 0 || r.Tag != "") && !reflect.DeepEqual(*r, bare) {
+			out = append(out, step{Rule: r})
 			continue
 		}
 		for _, rs := range sets {
 			for j := range rs.Rules {
-				out = append(out, step{&rs.Rules[j], rs.Anchor})
+				out = append(out, step{&rs.Rules[j], rs.Anchor, fmt.Sprintf("%d %s", r.Nr, rs.Anchor)})
 			}
 		}
 	}
@@ -243,8 +245,14 @@ func (c converter) common(kind uint8, r step, at fwsim.Point) (rule fwsim.Rule, 
 	if r.AnchorCall != "" {
 		rule.Unknown = cmp.Or(rule.Unknown, "anchor")
 	}
-	if r.anchor != "" && (r.Src.Addr.Type == 3 || r.Dst.Addr.Type == 3) {
-		rule.Unknown = cmp.Or(rule.Unknown, "anchor_table") // the anchor may have a table of that name of its own
+	if r.anchor != "" { // it may have a table of that name of its own
+		for _, side := range slices.Concat(m.Src, m.Dst) {
+			for i, a := range side.Any {
+				if strings.HasPrefix(a.Set, "<") {
+					side.Any[i].Set = r.anchor + a.Set
+				}
+			}
+		}
 	}
 	if r.Flags&afTo != 0 {
 		rule.Unknown = cmp.Or(rule.Unknown, "af_to")
@@ -439,7 +447,7 @@ func (c converter) translation(kind uint8, r step, at fwsim.Point) []fwsim.Rule 
 	}
 	rule.Final, rule.SetTag = true, r.Tag // pf_match_translation_rule tags at the match, a no rule's too
 	// Until FreeBSD fe96610ba943 the first match decided, then the last, and since b5219c068fbc none after the anchors.
-	rule.Group = r.anchor
+	rule.Group = r.group
 	switch {
 	case r.Action == actNoNAT || r.Action == actNoBinat || r.Action == actNoRDR:
 		return []fwsim.Rule{rule}

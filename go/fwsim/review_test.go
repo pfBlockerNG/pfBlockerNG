@@ -118,20 +118,16 @@ func TestAMatchInAGroupDecidesWhenNoOtherMatches(t *testing.T) {
 		rule("a1", "a", 1), rule("a2", "a", 1), rule("a3", "a", 2), rule("a4", "a", 3), rule("a5", "a", 4),
 		rule("b1", "b", 2), rule("main", "", 3), maybe,
 	}}}}
-	for p, want := range map[string]string{
-		"1": "a1", "2": "a3 why=order", "3": "a4 why=order", "4": "a5 why=order",
+	for p, want := range map[string]struct{ rule, why string }{
+		"1": {"a1", ""}, "2": {"a3", WhyOrder}, "3": {"a4", WhyOrder}, "4": {"a5", WhyOrder},
 	} {
 		got, err := Simulate(rs, fakeEnv{}, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:"+p))
 		if err != nil {
 			t.Fatal(err)
 		}
 		s := got.Steps[0]
-		line := s.Rule
-		if s.Why != "" {
-			line += " why=" + s.Why
-		}
-		if line != want || (s.After.Dst.Addr == addr("1.0.0.1")) != (s.Why == "") {
-			t.Errorf("port %s: got %s, want %s", p, line, want)
+		if s.Rule != want.rule || s.Why != want.why || (s.After.Dst.Addr == addr("1.0.0.1")) != (s.Why == "") {
+			t.Errorf("port %s: got %+v, want %+v", p, s, want)
 		}
 	}
 }
