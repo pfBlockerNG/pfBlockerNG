@@ -381,3 +381,41 @@ func TestClientRefusedWhileConnectedOverDoQGetsItsEarlierAnswerBeforeTheConnecti
 	}
 	requireConnClosed(t, c.conn, rfcDoQNoError)
 }
+
+// A client that is allowed again after it was told REFUSED keeps its connection: a query it then asks is answered, also
+// when that takes longer than the wait before a refused client's connection ends. Refused once more, its connection ends.
+func TestDoQClientAllowedAgainAfterARefusalKeepsItsConnectionUntilItIsRefusedAgain(t *testing.T) {
+	r, m, addr := newDoQRig(t, rigConfig{})
+	r.autoAnswer(func(q decidedQuery) []byte {
+		time.Sleep(2 * refuseLinger) // a slow name: the answer comes after the wait, which began at the REFUSED, is over
+		return echoAnswer(q)
+	})
+	c := dialDoQ(t, addr, m, clientRefused)
+	query := refusedQuery(t)
+	requireRefused(t, query, c.query(query))
+
+	serveRowsUnannounced(t, r.g.acl, "access-control: "+clientRefused+"/32 allow\n")
+	reply, err := doqRound(t, c, doqQuery(t, "slow.example."))
+	if err != nil {
+		t.Fatalf("the query of a client allowed again ended with %v, want its answer", err)
+	}
+	if !isAnswer(reply) {
+		t.Fatalf("the query of a client allowed again got %x, want its answer", reply)
+	}
+
+	serveRowsUnannounced(t, r.g.acl, "access-control: "+clientRefused+"/32 refuse\n")
+	requireRefused(t, query, c.query(query))
+	requireConnClosed(t, c.conn, rfcDoQNoError)
+}
+
+// A deny ends the open connection of a refused DoH client too, though it holds no share of an address.
+func TestDenyEndsTheOpenDoHConnectionOfARefusedClient(t *testing.T) {
+	r := newRig(t, rigConfig{acl: aclMixed, beforeServe: func(g *gateway) { g.handshake = time.Minute }}) // nothing else ends it within the watchdog
+	addr := r.serveDoH(newTLSMaterial(t))
+	c := dialRawFrom(t, addr.String(), clientRefused)
+	eventually(t, "the connection to be accepted", func() bool { return openClients(r.g) == 1 })
+
+	rewriteACL(t, r, "access-control: "+clientRefused+"/32 deny\n")
+	requireHungUp(t, c, "the deny, with nothing sent")
+	eventually(t, "the connection to be released", func() bool { return openClients(r.g) == 0 })
+}
