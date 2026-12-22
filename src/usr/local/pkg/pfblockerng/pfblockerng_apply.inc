@@ -5263,7 +5263,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			$pfb['filter_configure'] = TRUE;
 		}
 	}
-	$pfb_alias_names = array_column($new_aliases, 'name');
 	unset($new_aliases, $exist_aliases);
 
 	#########################
@@ -5272,16 +5271,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	// Any pfB alias that is neither in this list nor registered will be killed.
 	$pfb_active_aliases = null;
-
-	// A rule with an old IPv4 aliasname, whose alias has the '_v4' suffix now, is updated below like an auto rule. Decided here,
-	// after the aliases are written, so an alias this pass adds or removes counts (issue #5462).
-	foreach (config_get_path('filter/rule', []) as $rule) {
-		foreach (array('source', 'destination') as $rtype) {
-			if (pfb_rule_alias_needs_v4_suffix($rule[$rtype]['address'] ?? '', $rule['ipprotocol'] ?? '', $pfb_alias_names)) {
-				$pfb['autorules'] = TRUE;
-			}
-		}
-	}
 
 	// Only execute if autorules are defined or if an alias has been removed.
 	if ($pfb['autorules'] || $pfb['enable'] !== PfbToggle::On || $pfb['remove']) {
@@ -5405,8 +5394,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				$pfb['order'],
 				$pfb['float'],
 				$pfb['inbound_interfaces']  ?? [],
-				$pfb['outbound_interfaces'] ?? [],
-				$pfb_alias_names
+				$pfb['outbound_interfaces'] ?? []
 			);
 
 			// Copied-object detector: only the pfB-owned rules, before the write decision below.

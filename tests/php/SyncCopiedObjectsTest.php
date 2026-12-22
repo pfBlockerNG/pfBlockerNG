@@ -846,7 +846,7 @@ final class SyncCopiedObjectsTest extends TestCase
 		$start = $this->pos($apply, $from);
 		$end   = $this->pos($apply, $to);
 
-		$writer = eval('return static function (string $mode): void { global $pfb; $pfb_alias_names = NULL; ' . substr($apply, $start, $end - $start) . ' };');
+		$writer = eval('return static function (string $mode): void { global $pfb; ' . substr($apply, $start, $end - $start) . ' };');
 		$writer($mode);
 	}
 
