@@ -180,7 +180,8 @@ final class AliasUserRuleApplyTest extends TestCase
 		$this->assertSame('192.0.2.1', $this->aliasFile());
 	}
 
-	public function testAMissingFileOfAnAliasWithAMissingMemberFileLeavesTheTableAsLastApplied(): void
+	/** The missing member's addresses come back on the first pass after its file is back. */
+	public function testAMissingFileOfAnAliasWithAMissingMemberFileIsRebuiltFromTheMembersLeftAndReloadsTheFilter(): void
 	{
 		file_put_contents("{$this->dir}/deny/Feed_v4.txt", "198.51.100.9\n");
 		$group = ['row' => [['format' => 'auto', 'state' => 'Hold', 'url' => "{$this->dir}/feed-source.txt", 'header' => 'Feed']]]
@@ -192,9 +193,10 @@ final class AliasUserRuleApplyTest extends TestCase
 		$this->assertTrue(unlink("{$this->dir}/aliastables/" . self::ALIAS . '.txt'));
 		$this->assertTrue(unlink("{$this->dir}/deny/Feed_v4.txt"), 'given: a member file is missing too');
 
-		$this->assertSame(0, $this->updatePass(TRUE, $group), 'no reload from the members that are left; log: ' . $this->log());
-		$this->assertStringNotContainsString('-T replace', (string) @file_get_contents("{$this->dir}/pfctl.log"), 'the table keeps the last applied set');
-		$this->assertFileDoesNotExist("{$this->dir}/aliastables/" . self::ALIAS . '.txt', 'no alias file of a part of the members');
+		$this->assertSame(1, $this->updatePass(TRUE, $group), 'the rule must not stay out of pf: the filter is reloaded; log: ' . $this->log());
+		$this->assertSame('192.0.2.1', $this->aliasFile(), 'the alias file holds the members that are left');
+		$this->assertStringContainsString('-t ' . self::ALIAS . ' -T replace', (string) @file_get_contents("{$this->dir}/pfctl.log"),
+			'the table is loaded with that set');
 	}
 
 	public function testAnAliasRegisteredDuringThePassWhoseFileThePassWritesReloadsTheFilter(): void
