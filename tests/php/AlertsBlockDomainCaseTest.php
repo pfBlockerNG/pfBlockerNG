@@ -205,4 +205,20 @@ final class AlertsBlockDomainCaseTest extends TestCase
 		$this->assertStringContainsString('DNSBLWT|dnsbl_add|CDN.other.example|', $other, 'a name that is not whitelisted keeps the "+"');
 		$this->assertStringNotContainsString('delete_domain', $other);
 	}
+
+	/**
+	 * Given  a whitelisted name that a wildcard entry of a feed blocks
+	 * When   its DNSBL row spells it with capital letters
+	 * Then   the trash can's dialog has the note of the lower-case row, and says "still blocked by" only for another domain
+	 */
+	public function testTheNoteOfTheTrashCanDoesNotDependOnLetterCase(): void
+	{
+		$clists = ['dnsblwhitelist' => ['data' => ['cdn.partner.example' => "cdn.partner.example\r\n"]]];
+		$note = static fn (string $logged, string $evaluated): string => dnsbl_whitelist_type(
+			['2' => $logged, '5' => 'TLD', '6' => 'Group', '7' => $evaluated, '8' => 'Feed'], $clists, FALSE, TRUE, $evaluated)[0];
+
+		$this->assertStringNotContainsString('still being Wildcard blocked', $note('cdn.partner.example', 'cdn.partner.example'));
+		$this->assertSame($note('cdn.partner.example', 'cdn.partner.example'), $note('CDN.Partner.example', 'cdn.partner.example'));
+		$this->assertStringContainsString('still being Wildcard blocked', $note('CDN.Partner.example', 'partner.example'));
+	}
 }
