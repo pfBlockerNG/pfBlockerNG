@@ -28946,7 +28946,17 @@ function pfb_open_sqlite($table, $message) {
 	// FALSE cleanly instead of reading an undefined variable.
 	$db_handle = NULL;
 
-	// issue #5364: SQLite creates a missing database with the umask, and its -wal and -shm with the database's mode.
+	// issue #5364: whoever can open a database can hold a lock on it. Files an earlier version left readable are corrected before
+	// the open, which waits while the database is busy. Only a regular file is changed.
+	foreach (array($database, "{$database}-wal", "{$database}-shm") as $db_file) {
+		clearstatcache(TRUE, $db_file);
+		$db_stat = file_exists($db_file) ? lstat($db_file) : FALSE;
+		if ($db_stat !== FALSE && ($db_stat['mode'] & 0170000) === 0100000 && $db_stat['nlink'] === 1 && ($db_stat['mode'] & 0077) !== 0) {
+			@chmod($db_file, 0600);
+		}
+	}
+
+	// SQLite creates a missing database with the umask, and its -wal and -shm with the database's mode.
 	$open = static function () use ($database): SQLite3 {
 		$umask = umask(0077);
 		try {
@@ -29031,12 +29041,6 @@ function pfb_open_sqlite($table, $message) {
 		if ($table <= 4 && file_exists($database)) {
 			@chown($database, 'unbound');
 			@chgrp($database, 'unbound');
-		}
-		// Files an earlier version left readable: whoever can open one can hold a lock on it.
-		foreach (array($database, "{$database}-wal", "{$database}-shm") as $db_file) {
-			if (!is_link($db_file) && ((int) @fileperms($db_file) & 0077) !== 0) {
-				@chmod($db_file, 0600);
-			}
 		}
 		return $db_handle;
 	}
