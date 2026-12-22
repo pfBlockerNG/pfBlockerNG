@@ -273,6 +273,64 @@ func TestAFailedDownloadLeavesTheScriptsFailureOpen(t *testing.T) {
 	wantOpen(t, fx, "after the script worked")
 }
 
+// GIVEN a feed whose pre-script fails (issue #5337): on the copy Core has, or on a new download, which Core does not keep
+// WHEN a Reload parses the copy again and the script works
+// THEN the failure on the copy closes, and the one on the new download stays until the source is asked again.
+func TestAReloadClosesTheFailureOfTheCopyItParses(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		changed bool
+		after   []string
+	}{
+		{"the script failed on the copy", false, nil},
+		{"the script failed on a new download", true, []string{"feed/ipv4:A_v4 script script_failed 1000"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newLoopFixture(t)
+			scripts := filepath.Join(fx.root, "scripts")
+			mkdirs(t, scripts)
+			fx.scriptDirs = []string{scripts}
+			groupOf(fx, "feeds/ipv4")["preScript"] = "ip_pre_x.sh"
+			fx.reply(t)
+			script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
+			must(t, fx, manual(), 500, false)
+			onlyA := Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}
+
+			script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 1")
+			if tc.changed {
+				touch(t, filepath.Join(fx.src, "A.txt"), "93.184.217.9\n")
+			}
+			must(t, fx, onlyA, 1000, false)
+			wantOpen(t, fx, "after the script failed", "feed/ipv4:A_v4 script script_failed 1000")
+
+			script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
+			must(t, fx, Request{Trigger: "manual", Scope: "both", Force: "parse"}, 2000, false)
+			wantOpen(t, fx, "after the Reload", tc.after...)
+			must(t, fx, onlyA, 3000, false)
+			wantOpen(t, fx, "after the source was asked")
+		})
+	}
+}
+
+// GIVEN a feed whose pre-script failed on the copy Core has
+// WHEN it fails on a new download too THEN one failure is open, since the first.
+func TestAFailureOnTheCopyKeepsItsTimeWhenANewDownloadFailsToo(t *testing.T) {
+	fx := newLoopFixture(t)
+	scripts := filepath.Join(fx.root, "scripts")
+	mkdirs(t, scripts)
+	fx.scriptDirs = []string{scripts}
+	groupOf(fx, "feeds/ipv4")["preScript"] = "ip_pre_x.sh"
+	fx.reply(t)
+	script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
+	must(t, fx, manual(), 500, false)
+	script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 1")
+	onlyA := Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}
+	must(t, fx, onlyA, 1000, false)
+	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.217.9\n")
+	must(t, fx, onlyA, 2000, false)
+	wantOpen(t, fx, "after both", "feed/ipv4:A_v4 script script_failed 1000")
+}
+
 // GIVEN a download that fails while its count of the day cannot be written THEN the Update fails, and the failure is recorded.
 func TestAFailedDownloadIsRecordedThoughItsCountIsNot(t *testing.T) {
 	fx := newLoopFixture(t)
@@ -742,30 +800,33 @@ func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
 		item   worklist.Item
 		r      feedstage.Result
 		issue  *apply.Issue
-		source string // the failures found by a run that asked the source, "none" when it did not ask
-		copied int    // those of one that used the copy
+		source string // the failures of the download, "none" when the run did not ask the source
+		copied int    // those of the copy Core has
 	}{
 		"downloaded":              {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{}, nil, "0", 0},
-		"downloaded, not parsed":  {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{}, issue, "1", 0},
+		"downloaded, not parsed":  {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{SourceChanged: true}, issue, "1", 0},
+		"checked, not parsed":     {worklist.Item{Feed: ip, Change: unchanged, Checked: true}, feedstage.Result{}, issue, "0", 1},
 		"checked, unchanged":      {worklist.Item{Feed: ip, Change: unchanged, Checked: true}, feedstage.Result{}, nil, "0", 0},
 		"not checked":             {worklist.Item{Feed: ip, Change: unchanged}, feedstage.Result{}, nil, "none", 0},
 		"not checked, not parsed": {worklist.Item{Feed: ip, Change: unchanged}, feedstage.Result{}, issue, "none", 1},
 		"a Reload that fails":     {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}}, feedstage.Result{}, issue, "none", 1},
 		"a Reload that had to download, and failed": {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}},
-			feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "404 Not Found"}, issue, "1", 0},
+			feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "404 Not Found"},
+			&apply.Issue{Stage: "download", Code: "404 Not Found"}, "1", 0},
 		"a Reload whose names do not resolve": {worklist.Item{Feed: whois, Change: feedstage.Change{Force: "parse"}},
 			feedstage.Result{Disposition: "failed", Stage: "whois", Reason: "whois_failed"}, &apply.Issue{Stage: "download", Code: "whois_failed"}, "1", 0},
 		"a Reload that cannot read its copy": {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}},
 			feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "baseline_unavailable"},
 			&apply.Issue{Stage: "download", Code: "baseline_unavailable"}, "none", 1},
-		"a Reload that downloads":   {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}}, feedstage.Result{SourceChanged: true}, nil, "0", 0},
-		"past the retry cap":        {worklist.Item{Feed: ip, Change: unchanged, Checked: true, Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{}, nil, "none", 0},
-		"stopped for its set":       {worklist.Item{Feed: ip, Stopped: "credential_missing", Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{}, issue, "1", 0},
+		"a Reload that downloads": {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}}, feedstage.Result{SourceChanged: true}, nil, "0", 0},
+		"past the retry cap":      {worklist.Item{Feed: ip, Change: unchanged, Checked: true, Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{}, nil, "none", 0},
+		"stopped for its set": {worklist.Item{Feed: ip, Stopped: "credential_missing", Outcome: worklist.OutcomeRetryCapReach}, feedstage.Result{},
+			&apply.Issue{Stage: "download", Code: "credential_missing"}, "1", 0},
 		"a custom list":             {worklist.Item{Feed: custom, Change: unchanged}, feedstage.Result{}, nil, "0", 0},
 		"a whois list":              {worklist.Item{Feed: whois, Change: unchanged}, feedstage.Result{}, nil, "0", 0},
 		"an ASN list":               {worklist.Item{Feed: asn, Change: unchanged}, feedstage.Result{}, nil, "0", 0},
-		"a category, not parsed":    {worklist.Item{Feed: category, Change: changed}, feedstage.Result{}, issue, "1", 0},
-		"a custom list, not parsed": {worklist.Item{Feed: custom, Change: feedstage.Change{Force: "none"}}, feedstage.Result{}, issue, "1", 0},
+		"a category, not parsed":    {worklist.Item{Feed: category, Change: changed}, feedstage.Result{SourceChanged: true}, issue, "1", 0},
+		"a custom list, not parsed": {worklist.Item{Feed: custom, Change: feedstage.Change{Force: "none"}}, feedstage.Result{SourceChanged: true}, issue, "1", 0},
 	} {
 		u := &updater{}
 		u.didFeed(tc.item, tc.r, tc.issue)
