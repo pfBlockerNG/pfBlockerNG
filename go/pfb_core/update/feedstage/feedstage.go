@@ -115,6 +115,8 @@ type Result struct {
 	UnreadLines int `json:"unreadLines,omitempty"`
 	// NotPlainText is what feedparse.NotPlainText names a download refused as converter_script_needed.
 	NotPlainText string `json:"notPlainText,omitempty"`
+	// SameCopy is whether a transfer whose script or parse failed brought the bytes of the copy Core has.
+	SameCopy bool `json:"sameCopy,omitempty"`
 }
 
 // Stage runs feeds one at a time: a feed has one run folder, and the scripts assume no concurrent run on the same feed
@@ -471,6 +473,12 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	}
 	result = s.parseAndPublish(ctx, f, feed, pre, post, force, disposition, whoisPartial, whoisNoPrefixes, result)
 	listOutcome = result.Disposition
+	if result.Disposition == "failed" && sourceChanged {
+		orig := feedPath(feed, ".orig")
+		if info, _ := regularFile(orig); info != nil {
+			result.SameCopy, _ = sameCopy(filepath.Join(dir, f.Name+".orig"), orig, info) // unreadable: as a new download
+		}
+	}
 	if result.Disposition != "failed" && whoisPartial {
 		result.Disposition, result.Stage, result.Reason = "failed", "whois", "whois_partial"
 	}

@@ -109,7 +109,7 @@ func (u *updater) did(work string, found ...Failure) {
 
 // didFeed records the run of item, whose result is r and whose failure is issue, nil for none. A run that never asked the feed's
 // source, such as a Reload or one past the retry cap, says nothing about a new download, which Core does not keep when its script or
-// its parse fails: it closes only what failed on the copy that Core has.
+// its parse fails: it closes only what failed on the copy that Core has, or on a download with the same bytes.
 func (u *updater) didFeed(item worklist.Item, r feedstage.Result, issue *apply.Issue) {
 	var found []Failure
 	if issue != nil {
@@ -120,7 +120,7 @@ func (u *updater) didFeed(item worklist.Item, r feedstage.Result, issue *apply.I
 			u.checked(item.Feed.ID, found...)
 			return
 		}
-		if r.SourceChanged {
+		if r.SourceChanged && !r.SameCopy {
 			u.did("feed/"+item.Feed.ID, found...)
 			found = nil
 		} else {
@@ -340,8 +340,7 @@ func (u *updater) leaveOpen() {
 		return [2]string{work, resource}
 	}
 	for _, was := range u.state.OpenWork {
-		k := key(was.Work, was.Resource)
-		since[k] = min(was.Since, cmp.Or(since[k], was.Since))
+		since[key(was.Work, was.Resource)] = was.Since
 		if _, again := u.works[was.Work]; !again && asked(was.Work, was.Failure) {
 			open = append(open, was)
 		}

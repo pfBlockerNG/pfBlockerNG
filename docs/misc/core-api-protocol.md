@@ -1442,20 +1442,23 @@ nothing is. It survives a restart of Core. Each failure is:
 | `feed`, `group`, `provider` | the names a text needs, each only when there is one: the feed's header (none for a group's custom list), its group (none for a Blacklist category, which `provider` names), and the Blacklist provider's id or the TOP1M provider |
 
 `resource`, `stage` and `code` together identify a failure, and it is open while any entry has those three. Two entries can share them:
-keeping lists and putting them back fail separately, and so do a group's pre- and post-script.
+keeping lists and putting them back fail separately, and so do a group's pre- and post-script, and a feed's new download and the
+copy that Core has.
 
 A failure closes when an Update does the failed work again without it, or when what it names left the settings or was switched off
 there (a feed, a group's list scripts, a Group Policy, Baseline's TOP1M or an Extra), which the next Update sees:
 
-- **A feed** closes once its source answers and its list is built. A failed download also closes when the source answers
-  with a list that its script or its parse then fails at, and when a check outside the apply window finds the feed
-  unchanged. A failure of its script or its parse stays open beside a later failed download or check, which ends before
-  either runs again. An Update that does not ask the source (the feed is not due, is of the other scope, is past the
-  retry cap, or is only parsed again by a Reload) says nothing about a new download. Core does not keep a new download
-  that its script or its parse failed at, so a Reload parses the one before it, and that failure stays open until the
-  source is asked again. A failure of the script or the parse on the copy that Core has, which a Reload finds or a check
-  that finds the feed unchanged, also closes with the next Reload that succeeds (issue #5337). The failures of a feed put on
-  hold close with the next Update that finds its list, as it is not downloaded again.
+- **A feed** closes once its source answers and its list is built, or, for a failure on the copy that Core has, once
+  that copy is parsed again without one. A failed download also closes when the source answers with a list that its
+  script or its parse then fails at, and when a check outside the apply window finds the feed unchanged. A failure of
+  its script or its parse stays open beside a later failed download or check, which ends before either runs again. An
+  Update that does not ask the source (the feed is not due, is of the other scope, is past the retry cap, or is only
+  parsed again by a Reload) says nothing about a new download. Core does not keep a new download that its script or its
+  parse failed at. A Reload parses the one before it, so that failure stays open until the source is asked again. The
+  script or the parse can also fail on the copy that Core has: in a Reload, after a check that finds the feed unchanged,
+  or on a download with the same bytes. That failure closes with the next Update that parses the copy without one, such
+  as a Reload (issue #5337). One that a Core before this rule saved may stay until the source is asked again. The
+  failures of a feed put on hold close with the next Update that finds its list, as it is not downloaded again.
 - **A set** that was not loaded closes with the next apply that reports a whole result and covers the set.
 - **The DNSBL bypass list** closes with the next Update, of any scope, that can make it a Group Policy or finds it empty.
 - **An Extra** closes with its next download, or a check that finds it unchanged. Every other failure closes when its part of the

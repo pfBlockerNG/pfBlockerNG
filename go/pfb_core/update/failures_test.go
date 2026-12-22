@@ -312,6 +312,25 @@ func TestAReloadClosesTheFailureOfTheCopyItParses(t *testing.T) {
 	}
 }
 
+// GIVEN feeds whose pre-script fails on a download with the bytes of the copy Core has
+// WHEN a Reload parses the copy and the script works THEN the failures close: it parsed the same list.
+func TestAReloadClosesTheFailureOfADownloadLikeTheCopy(t *testing.T) {
+	fx := newLoopFixture(t)
+	scripts := filepath.Join(fx.root, "scripts")
+	mkdirs(t, scripts)
+	fx.scriptDirs = []string{scripts}
+	groupOf(fx, "feeds/ipv4")["preScript"] = "ip_pre_x.sh"
+	fx.reply(t)
+	script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
+	must(t, fx, manual(), 500, false)
+	script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 1")
+	must(t, fx, Request{Trigger: "manual", Scope: "ip", Force: "download"}, 1000, false)
+	wantOpen(t, fx, "after the script failed", "feed/ipv4:A_v4 script script_failed 1000", "feed/ipv4:B_v4 script script_failed 1000")
+	script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 0")
+	must(t, fx, Request{Trigger: "manual", Scope: "ip", Force: "parse"}, 2000, false)
+	wantOpen(t, fx, "after the Reload")
+}
+
 // GIVEN a feed whose pre-script failed on the copy Core has
 // WHEN it fails on a new download too THEN one failure is open, since the first.
 func TestAFailureOnTheCopyKeepsItsTimeWhenANewDownloadFailsToo(t *testing.T) {
@@ -803,13 +822,15 @@ func TestOnlyARunThatAsksTheSourceClosesADownload(t *testing.T) {
 		source string // the failures of the download, "none" when the run did not ask the source
 		copied int    // those of the copy Core has
 	}{
-		"downloaded":              {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{}, nil, "0", 0},
-		"downloaded, not parsed":  {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{SourceChanged: true}, issue, "1", 0},
-		"checked, not parsed":     {worklist.Item{Feed: ip, Change: unchanged, Checked: true}, feedstage.Result{}, issue, "0", 1},
-		"checked, unchanged":      {worklist.Item{Feed: ip, Change: unchanged, Checked: true}, feedstage.Result{}, nil, "0", 0},
-		"not checked":             {worklist.Item{Feed: ip, Change: unchanged}, feedstage.Result{}, nil, "none", 0},
-		"not checked, not parsed": {worklist.Item{Feed: ip, Change: unchanged}, feedstage.Result{}, issue, "none", 1},
-		"a Reload that fails":     {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}}, feedstage.Result{}, issue, "none", 1},
+		"downloaded":                      {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{}, nil, "0", 0},
+		"downloaded, not parsed":          {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{SourceChanged: true}, issue, "1", 0},
+		"downloaded the same, not parsed": {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{SourceChanged: true, SameCopy: true}, issue, "0", 1},
+		"answered 304, not parsed":        {worklist.Item{Feed: ip, Change: changed}, feedstage.Result{}, issue, "0", 1},
+		"checked, not parsed":             {worklist.Item{Feed: ip, Change: unchanged, Checked: true}, feedstage.Result{}, issue, "0", 1},
+		"checked, unchanged":              {worklist.Item{Feed: ip, Change: unchanged, Checked: true}, feedstage.Result{}, nil, "0", 0},
+		"not checked":                     {worklist.Item{Feed: ip, Change: unchanged}, feedstage.Result{}, nil, "none", 0},
+		"not checked, not parsed":         {worklist.Item{Feed: ip, Change: unchanged}, feedstage.Result{}, issue, "none", 1},
+		"a Reload that fails":             {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}}, feedstage.Result{}, issue, "none", 1},
 		"a Reload that had to download, and failed": {worklist.Item{Feed: ip, Change: feedstage.Change{Force: "parse"}},
 			feedstage.Result{Disposition: "failed", Stage: "fetch", Reason: "404 Not Found"},
 			&apply.Issue{Stage: "download", Code: "404 Not Found"}, "1", 0},
