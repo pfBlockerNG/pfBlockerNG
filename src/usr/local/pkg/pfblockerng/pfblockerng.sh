@@ -2312,7 +2312,9 @@ EOF
 
 # One failure exit for every writing step of an ET pass: $1 names the step, so an
 # operator reads which one failed rather than a bare status. $2 is that status.
+# The unfinished category files go; the ones in service stay.
 pfb_et_abort() {
+	rm -rf "${etstage}"
 	echo 'ET processing failed'
 	echo " [ ${alias} ] ET processing failed at ${1}, exit ${2}; aborting ET processing [ ${now} ]" >> "${errorlog}"
 }
@@ -2325,8 +2327,6 @@ pfb_et_abort() {
 # #2658's extraction ceiling reaches the caller as the 153 that names it.
 processet() {
 	if [ -s "${pfborig}${alias}.orig" ]; then
-		# Remove previous ET IPRep files
-		[ -d "${etdir}" ] && [ "$(ls -A "${etdir}")" ] && rm -r "${etdir}/ET_"*
 		if ! true > "${tempfile}" || ! true > "${tempfile2}"; then
 			log="processet [ ${alias} ]: cannot create ET scratch file(s); aborting ET processing."
 			echo "${log}" | tee -a "${errorlog}"
@@ -2336,31 +2336,35 @@ processet() {
 		# ET CSV format (IP, Category, Score)
 		echo; echo; echo 'Compiling ET IPREP IQRisk based upon user selected categories'
 
-		category=1
 		etcat='ET_Cnc ET_Bot ET_Spam ET_Drop ET_Spywarecnc ET_Onlinegaming ET_Drivebysrc ET_Cat8 ET_Chatserver ET_Tornode
 			ET_Cat11 ET_Cat12 ET_Compromised ET_Cat14 ET_P2Pnode ET_Proxy ET_Ipcheck ET_Cat18 ET_Utility ET_DDostarget
 			ET_Scanner ET_Cat22 ET_Brute ET_Fakeav ET_Dyndns ET_Undesireable ET_Abusedtld ET_Selfsignedssl ET_Blackhole ET_RAS
 			ET_P2Pcnc ET_Cat32 ET_Parking ET_VPN ET_Exesource ET_Cat36 ET_Mobilecnc ET_Mobilespyware ET_Skypenode
 			ET_Bitcoin ET_DDosattacker'
 
-		for file in ${etcat}; do
+		# Written beside the files in service and moved over them at the end of the pass.
+		etstage="${etdir}/.split"
+		rm -rf "${etstage}"
+		mkdir "${etstage}" || { etrc=$?; pfb_et_abort 'the split folder' "${etrc}"; return "${etrc}"; }
 
-			case "${category}" in
-
-				8|11|12|14|18|22|32|36)
+		# One row, one category: the files together are never larger than the download. A
+		# category without rows gets an empty file. An FE or FF byte is never UTF-8, and at
+		# the head of a published list FF FE or FE FF reads as a UTF-16 mark (issue #5366).
+		ET_NAMES="${etcat}" ET_STAGE="${etstage}" LC_ALL=C awk -F, '
+			BEGIN {
+				n = split(ENVIRON["ET_NAMES"], name, " ")
+				for (c = 1; c <= n; c++) {
 					# Some ET categories are not in use (For future use)
-					;;
-				*)
-					# The pipeline's status is `cut`'s, never grep's: a category with
-					# no rows makes grep exit 1 and is entirely normal, while a failed
-					# WRITE must abort instead of publishing a truncated split.
-					grep ",${category}," "${pfborig}${alias}.orig" | cut -d',' -f1 > "${etdir}/${file}.txt" || { etrc=$?; pfb_et_abort "the ${file} split" "${etrc}"; return "${etrc}"; }
-					;;
-			esac
-			category="$((category + 1))"
-		done
+					if (index(" 8 11 12 14 18 22 32 36 ", " " c " ")) continue
+					file[c] = ENVIRON["ET_STAGE"] "/" name[c] ".txt"
+					printf "" > file[c]
+				}
+			}
+			NF < 3 || !($2 in file) || index($1, "\376") || index($1, "\377") { next }
+			{ print $1 > file[$2] }
+		' "${pfborig}${alias}.orig" || { etrc=$?; pfb_et_abort 'the category split' "${etrc}"; return "${etrc}"; }
 
-		data="$(ls "${etdir}" | sed 's/\.txt//')"
+		data="$(ls "${etstage}" | sed 's/\.txt//')"
 		printf "%-10s %-25s\n" '  Action' 'Category'
 		echo '-------------------------------------------'
 
@@ -2378,13 +2382,13 @@ processet() {
 					# a category file no longer welds onto the next one accumulated.
 					# Both accumulations stay on ONE line: pfblockerng_cat_weld_more_spec.sh
 					# extracts each statement by line number and evals it.
-					awk 1 "${etdir}/${list}.txt" >> "${tempfile}" || { etrc=$?; pfb_et_abort "the ${list} block accumulation" "${etrc}"; return "${etrc}"; }
+					awk 1 "${etstage}/${list}.txt" >> "${tempfile}" || { etrc=$?; pfb_et_abort "the ${list} block accumulation" "${etrc}"; return "${etrc}"; }
 					;;
 			esac
 			case ", ${etmatch}, " in
 				*", ${list}, "*)
 					printf "%-10s %-25s\n" '  Match: ' "${list}"
-					awk 1 "${etdir}/${list}.txt" >> "${tempfile2}" || { etrc=$?; pfb_et_abort "the ${list} match accumulation" "${etrc}"; return "${etrc}"; }
+					awk 1 "${etstage}/${list}.txt" >> "${tempfile2}" || { etrc=$?; pfb_et_abort "the ${list} match accumulation" "${etrc}"; return "${etrc}"; }
 					;;
 			esac
 		done
@@ -2396,6 +2400,9 @@ processet() {
 		if [ "${etmatch}" != 'x' ]; then
 			mv -f "${tempfile2}" "${pfbmatchgen}pfB_Match_ET_v4.txt" || { etrc=$?; pfb_et_abort 'the match publish' "${etrc}"; return "${etrc}"; }
 		fi
+		{ rm -rf "${etdir}/ET_"* && mv -f "${etstage}/ET_"* "${etdir}/" && rmdir "${etstage}"; } ||
+			{ etrc=$?; pfb_et_abort 'the category publish' "${etrc}"; return "${etrc}"; }
+
 		# issue #1263: awk 1 supplies a record terminator cat doesn't -- an
 		# unterminated ET_* file no longer welds its last row onto the next file's first.
 		counto="$(awk 1 "${etdir}"/ET_* | grep -cv '^#\|^$')"; countf="$(grep -cv "^${ip_placeholder2}$" "${pfborig}${alias}.orig")"
