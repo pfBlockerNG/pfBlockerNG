@@ -1,0 +1,104 @@
+#shellcheck shell=sh
+# issue #5372: a workbook cell that holds a network or a range of addresses loads as that
+# network or range, as the same line of a text list does. Only a cell that spells one out is
+# read that way: any other text after an address leaves the bare address, as before.
+
+Describe 'processxlsx() networks and ranges (issue #5372)'
+	setup() {
+		work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/xlsxnet.XXXXXX")"
+		orig="${work}/orig/"
+		bsdtar_bin="$(command -v bsdtar)"
+		mkdir -p "${orig}" "${work}/scratch" "${work}/build" "${work}/inner/xl"
+
+		cat > "${work}/run.sh" <<RUNNER
+#!/bin/sh
+PFB_SOURCED=1
+. "${PFB_PKGDIR}/pfblockerng.sh"
+pathtar="${bsdtar_bin}"
+pfborig="${orig}"
+alias=XlsxFeed
+tmpxlsx="${work}/scratch/"
+errorlog="${work}/error.log"
+now='2026-01-01 00:00:00'
+ip_placeholder2='127\.1\.7\.7'
+processxlsx
+RUNNER
+	}
+	cleanup() { rm -rf "${work}"; }
+	Before 'setup'
+	After 'cleanup'
+
+	# One workbook with one cell per argument.
+	plant_cells() {
+		{
+			printf '<sst>'
+			for cell; do printf '<si><t>%s</t></si>' "${cell}"; done
+			printf '</sst>'
+		} > "${work}/inner/xl/sharedStrings.xml"
+		( cd "${work}/inner" && "${bsdtar_bin}" -czf "${work}/build/XlsxFeed.xlsx" xl )
+		( cd "${work}/build" && "${bsdtar_bin}" -cf "${orig}XlsxFeed.raw" XlsxFeed.xlsx )
+	}
+
+	# What the feed's list holds for a workbook with this one cell, on one line.
+	list_of_cell() {
+		plant_cells "$1"
+		sh "${work}/run.sh" > /dev/null && tr '\n' ' ' < "${orig}XlsxFeed.orig"
+	}
+
+	Describe 'a cell that spells out a network or a range'
+		Parameters
+			'192.0.2.0/24'                      '192.0.2.0/24 '
+			'0.0.0.0/0'                         '0.0.0.0/0 '
+			'10.0.0.0/8'                        '10.0.0.0/8 '
+			'192.0.2.1/32'                      '192.0.2.1/32 '
+			'198.51.100.0-198.51.100.255'       '198.51.100.0-198.51.100.255 '
+			' 192.0.2.0/24, 198.51.100.0/30 '   '192.0.2.0/24 198.51.100.0/30 '
+			'net 192.0.2.0/24 (abuse)'          '192.0.2.0/24 '
+		End
+
+		It "keeps it whole: $1"
+			When call list_of_cell "$1"
+			The status should be success
+			The output should equal "$2"
+		End
+	End
+
+	Describe 'a cell with anything else after an address'
+		Parameters
+			'192.0.2.1/33'                      '192.0.2.1 '
+			'192.0.2.1/08'                      '192.0.2.1 '
+			'192.0.2.1/240'                     '192.0.2.1 '
+			'192.0.2.1/24x'                     '192.0.2.1 '
+			'192.0.2.1/24/7'                    '192.0.2.1 '
+			'192.0.2.1/'                        '192.0.2.1 '
+			'192.0.2.1/255.255.255.0'           '192.0.2.1 255.255.255.0 '
+			'http://192.0.2.1/24'               '192.0.2.1 '
+			'192.0.2.0/25-192.0.2.128/25'       '192.0.2.0 192.0.2.128 '
+			'192.0.2.1-24'                      '192.0.2.1 '
+			'192.0.2.1 - 192.0.2.9'             '192.0.2.1 192.0.2.9 '
+			'192.0.2.1-192.0.2.9-192.0.2.12'    '192.0.2.1 192.0.2.12 192.0.2.9 '
+			'192.0.2.1-192.0.2.9/24'            '192.0.2.1 192.0.2.9 '
+			'192.0.2.01-192.0.2.9'              '192.0.2.01 192.0.2.9 '
+			'192.0.2.1-192.0.2.999'             '192.0.2.1 '
+			'host-192.0.2.1'                    '192.0.2.1 '
+			'192.0.2.1'                         '192.0.2.1 '
+		End
+
+		It "takes the bare addresses, as before: $1"
+			When call list_of_cell "$1"
+			The status should be success
+			The output should equal "$2"
+		End
+	End
+
+	It 'reads each cell on its own and lists an entry once'
+		plant_cells '192.0.2.9' '192.0.2.0/24' '198.51.100.7-198.51.100.9' '192.0.2.0/24' '192.0.2.0'
+		When run sh "${work}/run.sh"
+		The status should be success
+		The output should include 'Final count [ 4 ]'
+		The contents of file "${orig}XlsxFeed.orig" should equal '192.0.2.0
+192.0.2.0/24
+192.0.2.9
+198.51.100.7-198.51.100.9'
+	End
+End
