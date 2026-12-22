@@ -224,8 +224,10 @@ func truncated(reply []byte) bool { return len(reply) >= 3 && reply[2]&0x02 != 0
 
 // exchangeUDPThenTCP asks over UDP. UDP is skipped when header+wire cannot be one datagram. A truncated reply, or a
 // write refused because the datagram was too long, is asked again over TCP behind a header of its own. Any other UDP
-// failure is no reply.
+// failure is no reply. All of it, the wait for a place included, ends after two timeouts: the decider waits no longer.
 func (u *upstream) exchangeUDPThenTCP(ctx context.Context, src, dst netip.AddrPort, wire []byte) []byte {
+	ctx, cancel := context.WithTimeout(ctx, 2*u.timeout)
+	defer cancel()
 	header, err := proxyHeader(src, dst, false)
 	if err != nil {
 		return nil
@@ -238,20 +240,19 @@ func (u *upstream) exchangeUDPThenTCP(ctx context.Context, src, dst netip.AddrPo
 }
 
 // exchangeTCP sends one query on a TCP connection of its own, closed once the reply is in: Unbound counts each one against
-// its few slots. An address over its share of them waits for one of its own to end. The timeout covers the wait and the
-// exchange: with UDP's it is the two the decider waits for.
+// its few slots. An address over its share of them waits for one of its own to end, as long as ctx lasts.
 func (u *upstream) exchangeTCP(ctx context.Context, src, dst netip.AddrPort, wire []byte) []byte {
 	header, err := proxyHeader(src, dst, true)
 	if err != nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, u.timeout)
-	defer cancel()
 	release, ok := u.tcpShares.take(ctx, src.Addr())
 	if !ok {
 		return nil
 	}
 	defer release()
+	ctx, cancel := context.WithTimeout(ctx, u.timeout)
+	defer cancel()
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "tcp", u.addr)
 	if err != nil {

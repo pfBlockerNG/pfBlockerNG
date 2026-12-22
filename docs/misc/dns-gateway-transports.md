@@ -215,10 +215,9 @@ client that a custom `allow_cookie` ACL covers (the pfSense GUI does not offer i
 Unbound would answer it over TCP. DoH and DoQ clients already behave this way.
 
 One client address has at most 4 Unbound TCP connections open at once, over all its connections and transports. A
-further large answer waits, first come first served, for one of them to end. The wait counts against the query timeout
-of its TCP exchange (5 s); when that is over there is SERVFAIL, as when Unbound does not answer. Known limit: the share
-is per address, so three addresses that each keep 4 slow large names in flight can still fill the 10 slots of a
-one-thread Unbound.
+further large answer waits, first come first served, for one of them to end. A query that has no answer after two query
+timeouts (10 s), its wait included, is SERVFAIL, as when Unbound does not answer. Known limit: the share is per address,
+so three addresses that each keep 4 slow large names in flight can still fill the 10 slots of a one-thread Unbound.
 
 A client that closes its sending side between two frames (a FIN, or a TLS close_notify) is still owed every answer: the
 queries it sent are decided and answered, then the connection is closed. A read that hits the idle timeout does the same:
