@@ -530,8 +530,6 @@ $options_safesearch_doh_list	= [
 // Collect all pfSense 'Port' + address-bearing Aliases
 // foreign key — out of ADR-29 gateway scope (aliases/alias is not a pfblockerng* path)
 $pfb_ac_lists			= pfb_alias_autocomplete_lists(config_get_path('aliases/alias', []));
-$options_aliasports_in		= $options_aliasports_out	= $pfb_ac_lists['ports'];
-$options_aliasaddr_in		= $options_aliasaddr_out	= $pfb_ac_lists['networks'];
 $ports_list			= implode(',', array_keys($pfb_ac_lists['ports']));
 $networks_list			= implode(',', array_keys($pfb_ac_lists['networks']));
 
@@ -2113,7 +2111,8 @@ if ($_POST) {
 			$_POST[$pfb_text_area_field] = pfb_sanitize_text_area((string) ($_POST[$pfb_text_area_field] ?? ''));
 		}
 
-		// Validate Select field options
+		// Validate Select field options. The Advanced alias fields are free text: pfb_adv_alias_field_errors() below refuses a
+		// name that is no usable alias, so none is cleared here.
 		$select_options = array(						'dnsbl_interface'	=> 'lo0',
 						'global_log'		=> $pconfig['global_log'],
 						'global_log_mode'	=> $pconfig['global_log_mode'],
@@ -2123,10 +2122,6 @@ if ($_POST) {
 						'top1m_count'		=> '1000',
 						'action'		=> 'Disabled',
 						'aliaslog'		=> 'enabled',
-						'aliasports_in'		=> '',
-						'aliasports_out'	=> '',
-						'aliasaddr_in'		=> '',
-						'aliasaddr_out'		=> '',
 						'autoproto_in'		=> 'any',
 						'autoproto_out'		=> 'any',
 						'agateway_in'		=> 'default',
@@ -2200,10 +2195,8 @@ if ($_POST) {
 			$input_errors[] = 'DNSBL Web Server page is invalid!';
 		}
 
-		foreach (array('aliasports_in', 'aliasaddr_in', 'aliasports_out', 'aliasaddr_out') as $value) {
-			if (!empty($_POST[$value]) && !is_validaliasname($_POST[$value])) {
-				$input_errors[] = 'Settings: Advanced In/Outbound Aliasname error - ' . invalidaliasnamemsg($_POST[$value]);
-			}
+		foreach (pfb_adv_alias_field_errors($_POST) as $pfb_alias_error) {
+			$input_errors[] = $pfb_alias_error;
 		}
 
 		if (isset($_POST['pfb_py_cache_max']) && $_POST['pfb_py_cache_max'] !== '' &&

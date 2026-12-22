@@ -4222,7 +4222,7 @@ function pfb_alias_field_type_ok(string $field, string $alias_type): bool
 
 /**
  * pfb_adv_alias_field_errors — validate the Advanced Inbound/Outbound alias
- * fields of a save of the group editor or of a GeoIP page (issue #356, #636, #676).
+ * fields of a save of the group editor, a GeoIP page or the DNSBL page (issue #356, #636, #676).
  *
  * Each non-empty field must name an EXISTING firewall alias whose type the field
  * accepts (port fields -> a port alias; address fields -> an address-bearing alias).
