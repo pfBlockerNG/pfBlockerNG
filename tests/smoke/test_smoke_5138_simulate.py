@@ -346,6 +346,7 @@ def _agree(result: dict[str, Any], states: list[State], src: str, dst: tuple[str
     by_arrow = {state.arrow: state for state in states}
     assert len(states) == 2 and len(by_arrow) == 2, f"pf has not one state in and one out: {states}"
     into, out = by_arrow["<-"], by_arrow["->"]
+    assert into.proto == out.proto == PROTOCOLS.get(after["Proto"]), f"the simulator has another protocol: {after}"
 
     named = {point: [s["Rule"] for s in steps if s["Kind"] == STEP_FILTER and s["Point"] == point] for point in POINTS}
     if not named[INGRESS]:  # rdr pass
