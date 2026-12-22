@@ -103,16 +103,17 @@ final class SuppressionCidrLimitTest extends TestCase
 	/**
 	 * Scenario: the global limit clamps a DNSBL feed's wide range (the issue's acceptance case).
 	 *   Given IP Suppression is on and the global IPv4 limit is 8,
-	 *   When a DNSBL feed yielded `1.2.3.0/1` and DNSBLIP_v4 is processed,
-	 *   Then DNSBLIP carries the clamped single host `1.2.3.0/32`, not the half-of-IPv4 range.
+	 *   When a DNSBL feed yielded `8.2.3.0/7` and DNSBLIP_v4 is processed,
+	 *   Then DNSBLIP carries the clamped single host `8.2.3.0/32`, not the range. 8.2.3.0/7 covers no
+	 *        reserved block, so only the limit acts on it (SuppressionReservedSpanTest covers the others).
 	 */
 	public function testGlobalLimitClampsAWideDnsblFeedRange(): void
 	{
 		$dnsblip = self::DNSBLIP;
 
-		$this->assertSame("1.2.3.0/1\n", $this->collected($dnsblip, 'auto', 'Disabled', 'Disabled', "1.2.3.0/1\n"),
+		$this->assertSame("8.2.3.0/7\n", $this->collected($dnsblip, 'auto', 'Disabled', 'Disabled', "8.2.3.0/7\n"),
 			'before: no global limit, the wide range is collected as written');
-		$this->assertSame("1.2.3.0/32\n", $this->collected($dnsblip, 'auto', '8', 'Disabled', "1.2.3.0/1\n"));
+		$this->assertSame("8.2.3.0/32\n", $this->collected($dnsblip, 'auto', '8', 'Disabled', "8.2.3.0/7\n"));
 	}
 
 	public function testGlobalIpv6LimitClampsADnsblIpv6Range(): void
@@ -129,17 +130,17 @@ final class SuppressionCidrLimitTest extends TestCase
 	public function testRangeAtOrAboveTheLimitIsKept(): void
 	{
 		$dnsblip = self::DNSBLIP;
-		$this->assertSame("1.2.3.0/8\n", $this->collected($dnsblip, 'auto', '8', '32', "1.2.3.0/8\n"));
-		$this->assertSame("1.2.3.0/16\n", $this->collected($dnsblip, 'auto', '8', '32', "1.2.3.0/16\n"));
+		$this->assertSame("8.2.3.0/8\n", $this->collected($dnsblip, 'auto', '8', '32', "8.2.3.0/8\n"));
+		$this->assertSame("8.2.3.0/16\n", $this->collected($dnsblip, 'auto', '8', '32', "8.2.3.0/16\n"));
 	}
 
 	/** Without Suppression nothing clamps: the limit is a sub-clause of IP-tab Suppression. */
 	public function testGlobalLimitIsInertWhileIpSuppressionIsOff(): void
 	{
 		$dnsblip = self::DNSBLIP;
-		$this->assertSame("1.2.3.0/32\n", $this->collected($dnsblip, 'auto', '8', '32', "1.2.3.0/1\n", PfbToggle::On),
+		$this->assertSame("8.2.3.0/32\n", $this->collected($dnsblip, 'auto', '8', '32', "8.2.3.0/7\n", PfbToggle::On),
 			'before: the limit is live under Suppression');
-		$this->assertSame("1.2.3.0/1\n", $this->collected($dnsblip, 'auto', '8', '32', "1.2.3.0/1\n", PfbToggle::Off));
+		$this->assertSame("8.2.3.0/7\n", $this->collected($dnsblip, 'auto', '8', '32', "8.2.3.0/7\n", PfbToggle::Off));
 
 		$v6 = self::DNSBLIP;
 		$this->assertSame("2606:4700:4700::\n", $this->collected($v6, 'auto', '8', '48', "2606:4700:4700::/32\n", PfbToggle::On));
@@ -149,24 +150,24 @@ final class SuppressionCidrLimitTest extends TestCase
 	/** An IP list with no limit of its own follows the global one. */
 	public function testIpListWithoutItsOwnLimitFollowsTheGlobalLimit(): void
 	{
-		$this->assertSame("1.2.3.0/32\n", $this->collected([], 'auto', '8', 'Disabled', "1.2.3.0/6\n"));
-		$this->assertSame("1.2.3.0/12\n", $this->collected([], 'auto', '8', 'Disabled', "1.2.3.0/12\n"));
-		$this->assertSame("1.2.3.0/6\n", $this->collected([], 'auto', 'Disabled', 'Disabled', "1.2.3.0/6\n"));
+		$this->assertSame("8.2.3.0/32\n", $this->collected([], 'auto', '8', 'Disabled', "8.2.3.0/7\n"));
+		$this->assertSame("8.2.3.0/12\n", $this->collected([], 'auto', '8', 'Disabled', "8.2.3.0/12\n"));
+		$this->assertSame("8.2.3.0/7\n", $this->collected([], 'auto', 'Disabled', 'Disabled', "8.2.3.0/7\n"));
 	}
 
 	/**
 	 * Scenario: a list's own IPv4 limit wins over the global one, in both directions.
 	 *   Given the global limit is 8,
 	 *   When a list has its own limit of 16, Then a /12 is clamped (the own limit applies, not the global),
-	 *   When a list has its own limit of 4, Then a /6 is kept (a looser own limit beats a stricter global).
+	 *   When a list has its own limit of 4, Then a /7 is kept (a looser own limit beats a stricter global).
 	 */
 	public function testPerListIpv4LimitOverridesTheGlobalOne(): void
 	{
-		$this->assertSame("1.2.3.0/12\n", $this->collected([], 'auto', '8', '32', "1.2.3.0/12\n"), 'before: the global limit alone keeps a /12');
-		$this->assertSame("1.2.3.0/32\n", $this->collected(['suppression_cidr' => '16'], 'auto', '8', '32', "1.2.3.0/12\n"));
+		$this->assertSame("8.2.3.0/12\n", $this->collected([], 'auto', '8', '32', "8.2.3.0/12\n"), 'before: the global limit alone keeps a /12');
+		$this->assertSame("8.2.3.0/32\n", $this->collected(['suppression_cidr' => '16'], 'auto', '8', '32', "8.2.3.0/12\n"));
 
-		$this->assertSame("1.2.3.0/32\n", $this->collected([], 'auto', '8', '32', "1.2.3.0/6\n"), 'before: the global limit alone clamps a /6');
-		$this->assertSame("1.2.3.0/6\n", $this->collected(['suppression_cidr' => '4'], 'auto', '8', '32', "1.2.3.0/6\n"));
+		$this->assertSame("8.2.3.0/32\n", $this->collected([], 'auto', '8', '32', "8.2.3.0/7\n"), 'before: the global limit alone clamps a /7');
+		$this->assertSame("8.2.3.0/7\n", $this->collected(['suppression_cidr' => '4'], 'auto', '8', '32', "8.2.3.0/7\n"));
 	}
 
 	/**
@@ -176,14 +177,14 @@ final class SuppressionCidrLimitTest extends TestCase
 	 */
 	public function testGeoipRowIgnoresTheGlobalLimitsButHonoursAnExplicitPerListIpv4Limit(): void
 	{
-		$this->assertSame("1.2.3.0/32\n", $this->collected([], 'auto', '8', '48', "1.2.3.0/1\n"), 'control: a non-GeoIP row IS clamped by the global limit');
-		$this->assertSame("1.2.3.0/1\n", $this->collected([], 'geoip', '8', '48', "1.2.3.0/1\n"));
-		$this->assertSame("1.2.3.0/1\n", $this->collected(['suppression_cidr' => 'Disabled'], 'geoip', '8', '48', "1.2.3.0/1\n"));
+		$this->assertSame("8.2.3.0/32\n", $this->collected([], 'auto', '8', '48', "8.2.3.0/7\n"), 'control: a non-GeoIP row IS clamped by the global limit');
+		$this->assertSame("8.2.3.0/7\n", $this->collected([], 'geoip', '8', '48', "8.2.3.0/7\n"));
+		$this->assertSame("8.2.3.0/7\n", $this->collected(['suppression_cidr' => 'Disabled'], 'geoip', '8', '48', "8.2.3.0/7\n"));
 
 		$this->assertSame("2606:4700:4700::\n", $this->collected([], 'auto', '8', '48', "2606:4700:4700::/32\n"), 'control: a non-GeoIP IPv6 row IS clamped');
 		$this->assertSame("2606:4700:4700::/32\n", $this->collected([], 'geoip', '8', '48', "2606:4700:4700::/32\n"));
 
-		$this->assertSame("1.2.3.0/32\n", $this->collected(['suppression_cidr' => '16'], 'geoip', '8', '48', "1.2.3.0/12\n"));
+		$this->assertSame("8.2.3.0/32\n", $this->collected(['suppression_cidr' => '16'], 'geoip', '8', '48', "8.2.3.0/12\n"));
 	}
 
 	/** A key that was never stored reads Disabled: today's behaviour for every upgrader. */
@@ -194,7 +195,7 @@ final class SuppressionCidrLimitTest extends TestCase
 		$v6 = PfbConfig::read('ip/suppression_cidr_v6');
 		$this->assertSame(['Disabled', 'Disabled'], [$v4, $v6]);
 
-		$this->assertSame("1.2.3.0/1\n", $this->collected(self::DNSBLIP, 'auto', $v4, $v6, "1.2.3.0/1\n"));
+		$this->assertSame("8.2.3.0/7\n", $this->collected(self::DNSBLIP, 'auto', $v4, $v6, "8.2.3.0/7\n"));
 		$this->assertSame("2606:4700:4700::/32\n", $this->collected(self::DNSBLIP, 'auto', $v4, $v6, "2606:4700:4700::/32\n"));
 	}
 
@@ -202,7 +203,7 @@ final class SuppressionCidrLimitTest extends TestCase
 	public function testEachFamilyReadsOnlyItsOwnGlobalLimit(): void
 	{
 		$this->assertSame("2606:4700:4700::/32\n", $this->collected([], 'auto', '8', 'Disabled', "2606:4700:4700::/32\n"));
-		$this->assertSame("1.2.3.0/1\n", $this->collected([], 'auto', 'Disabled', '48', "1.2.3.0/1\n"));
+		$this->assertSame("8.2.3.0/7\n", $this->collected([], 'auto', 'Disabled', '48', "8.2.3.0/7\n"));
 	}
 
 	/** @return iterable<string,array{0:array<string,mixed>,1:string,2:string,3:string,4:array{0:string,1:string}}> list, format, global v4, global v6, expected */
@@ -286,12 +287,12 @@ final class SuppressionCidrLimitTest extends TestCase
 	 */
 	public function testDownloadLoopHandsEachFamilyItsOwnLimitAndSuppressionToTheParser(): void
 	{
-		$v4 = "1.2.3.0/1\n1.2.3.0/12\n";
+		$v4 = "8.2.3.0/7\n8.2.3.0/12\n";
 		$v6 = "2606:4700:4700::/32\n2606:4700:4700::/56\n";
 
-		$this->assertSame("1.2.3.0/1\n1.2.3.0/12\n", $this->collected(self::DNSBLIP, 'auto', '8', '48', $v4, PfbToggle::Off),
+		$this->assertSame("8.2.3.0/7\n8.2.3.0/12\n", $this->collected(self::DNSBLIP, 'auto', '8', '48', $v4, PfbToggle::Off),
 			'before: Suppression Off, nothing is clamped');
-		$this->assertSame("1.2.3.0/32\n1.2.3.0/12\n", $this->collected(self::DNSBLIP, 'auto', '8', '48', $v4));
+		$this->assertSame("8.2.3.0/32\n8.2.3.0/12\n", $this->collected(self::DNSBLIP, 'auto', '8', '48', $v4));
 
 		$this->assertSame("2606:4700:4700::/32\n2606:4700:4700::/56\n", $this->collected(self::DNSBLIP, 'auto', '8', '48', $v6, PfbToggle::Off),
 			'before: Suppression Off, nothing is clamped');
