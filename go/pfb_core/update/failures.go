@@ -328,22 +328,23 @@ func scriptWork(f feedstage.Feed) string { return "group/" + f.Kind + ":" + f.Gr
 func (u *updater) leaveOpen() {
 	configured, since, open := u.configured(), map[[2]string]int64{}, []openWork{}
 	asked := func(work string, f Failure) bool { return configured(work) && configured(f.Resource) }
+	hide := u.service
+	if hide == nil { // the logs go to files, which show what Core's output does not
+		hide = output.NewService(io.Discard)
+		hide.Hide(secrets(u.settings))
+	}
 	for _, was := range u.state.OpenWork {
 		if _, again := u.works[was.Work]; again {
 			since[[2]string{was.Work, was.Resource}] = was.Since
 		} else if asked(was.Work, was.Failure) {
+			was.Message = apply.BoundedText(hide.Redact(was.Message)) // a secret stored since it failed
 			open = append(open, was)
 		}
 	}
-	hide := u.service
 	for _, work := range slices.Sorted(maps.Keys(u.works)) {
 		for _, f := range u.works[work] {
 			if !asked(work, f) { // such as a conversion that dcc runs for TOP1M alone
 				continue
-			}
-			if hide == nil { // the logs go to files, which show what Core's output does not
-				hide = output.NewService(io.Discard)
-				hide.Hide(secrets(u.settings))
 			}
 			f.Message, f.Since = apply.BoundedText(hide.Redact(f.Message)), cmp.Or(since[[2]string{work, f.Resource}], u.started)
 			open = append(open, openWork{work, f})
