@@ -549,7 +549,8 @@ class TestDbSubsystem:
         self, tmp_path: Any, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """issue #4284: a '.host^' zone blocks its own key through its "apex" payload, so the owner
-        of that payload is a Group queries can be counted against, and its missing epoch is reported."""
+        of that payload is a Group queries can be counted against, and its missing epoch is reported.
+        So is the owner of the entry a TOP1M-filtered zone falls back to."""
         db = str(tmp_path / "dnsbl.sqlite")
         pfb_unbound.pfb["pfb_py_dnsbl"] = db
         pfb_unbound.pfb["sqlite3_dnsbl_con"] = True
@@ -559,9 +560,14 @@ class TestDbSubsystem:
         con.execute("INSERT INTO dnsbl_group_epochs VALUES ('Mask', 'custom', lower(hex(randomblob(16))))")
         con.commit()
         apex = {"group_owner": "Anchor", "group_origin": "custom"}
-        zone_db = {"webhop.net": {"group_owner": "Mask", "group_origin": "custom", "apex": apex}}
+        fallback = {"group_owner": "Unfiltered", "group_origin": "custom"}
+        zone_db = {
+            "webhop.net": {"group_owner": "Mask", "group_origin": "custom", "apex": apex, "top1m_fallback": fallback}
+        }
         pfb_unbound._db_group_epochs(True, {}, zone_db)
-        assert "('Anchor', 'custom')" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "('Anchor', 'custom')" in err
+        assert "('Unfiltered', 'custom')" in err
 
     def test_dnsbl_counter_per_group(self, tmp_path: Any) -> None:
         db = str(tmp_path / "dnsbl.sqlite")

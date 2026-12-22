@@ -127,7 +127,7 @@ path rules (EasyPrivacy's `.imgur.com/lumbar.gif`) down to a block of the whole 
 **Amended by issue #4284: zone entries can leave out their apex.** The capture guard also takes
 AdGuard's subdomain-only mask `.host^` (optionally `$options`), in any feed. `parse_abp()` reads
 it as a block rule with `apex=False`, and `build()` writes it as a zone entry whose `"apex"` is
-the payload next in rank that blocks the key, or `false` when none does. The coverage is
+the next entry in rank (resolved the same way for the key itself), or `false`. The coverage is
 `apex = a.apex or b.apex`, so a `.host^` never unblocks a host that another rule blocks. The
 key itself is still decided by that payload, with its own band, attribution and TOP1M
 filter. The suffix walk (`_zone_entry_for()`) uses the `"apex"` payload when the matched key is

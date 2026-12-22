@@ -5158,8 +5158,8 @@ class BuildResult:
         data_db[domain]          = {"log": <flag>, "index": <int>, "important": bool, "band": int}
                                    (+ "regex": True when a regex line folded to this name)
         zone_db[registrable]     = {"log": <flag>,        "index": <int>, "important": bool, "band": int}
-                                   (+ "apex": <payload> | False for a '.host^' zone: the payload that
-                                   blocks the key itself, or False when nothing does)
+                                   (+ "apex": <payload> | False for a '.host^' zone: the next entry in
+                                   rank, resolved the same way for the key itself, or False)
         feed_group_index_db[idx] = {"feed": <str>, "group": <str>}
         white_db[domain]         = {"wildcard": bool, "important": bool, "band": int}
                                    (+ "www_band": int when www.<domain> is allowed at a lower band,
@@ -7584,9 +7584,9 @@ def _zone_entry_for(q_name: str, key: str, entry: dict[str, Any]) -> dict[str, A
     """The zone payload at ``key`` that blocks ``q_name`` (issue #3648): a key won by a
     TOP1M-filtered Group yields, for a name TOP1M lists, to the key's best unfiltered entry --
     or blocks nothing when there is none. All filtered zones share one immutable name set.
-    issue #4284: a ``.host^`` entry blocks ``key`` itself only through its ``"apex"`` payload
-    (the next in rank that blocks ``key``); ``"apex": False`` means none did. An apex
-    payload's fallback can be filtered too, so each fallback is resolved like the entry."""
+    issue #4284: a ``.host^`` entry blocks ``key`` itself only through its ``"apex"`` payload,
+    the next in rank (``False`` when there is none). That one can be a ``.host^`` or filtered
+    too, so it is resolved like the entry."""
     top1m = entry.get("top1m")
     if top1m is not None and _top1m_listed(q_name, top1m):
         # A '.host^' apex payload's fallback can carry a TOP1M filter of its own.

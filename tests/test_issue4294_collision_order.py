@@ -188,3 +188,23 @@ def test_two_rows_whose_joined_names_match_keep_their_own_rank_and_top1m_filter(
         entry = result.data_db.get(name) if exclusion else P.find_zone_match(name, result.zone_db)[1]
         assert entry is not None, name
         assert (_group(result, entry), entry["log"]) == (group, log_flag), name
+
+
+def test_the_top1m_filter_holds_for_a_row_the_suffix_policy_demotes_to_exact() -> None:
+    # Given a TOP1M-filtered row for a listed private suffix that the feed suffix policy blocks as an exact name only,
+    # Then TOP1M leaves the name unblocked, and an unlisted suffix of the same row stays blocked.
+    private = f"// ===BEGIN PRIVATE DOMAINS===\n{HOST}\nexample.net\n"
+    config: dict[str, Any] = {
+        "psl_rules": P.parse_psl_rules(PSL.replace("// ===BEGIN PRIVATE DOMAINS===\n", private)),
+        "psl_include_private": False,
+        "psl_feed_private_policy": "apex",
+    }
+    feeds = [{"feed": "F", "group": "G", "log_flag": "0", "raw": "r", "top1m": True}]
+    result = P.build(
+        {"feeds": feeds},
+        config,
+        line_reader=lambda _: [HOST, "example.net"],
+        top1m_enabled=True,
+        top1m_lines=[HOST],
+    )
+    assert (set(result.data_db), set(result.zone_db)) == ({"example.net"}, set())
