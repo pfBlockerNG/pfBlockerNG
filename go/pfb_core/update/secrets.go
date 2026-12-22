@@ -78,7 +78,7 @@ func hideLogin(found map[string]string, user, password string) {
 // Core's own. A template without a field, no URL, or a local file's, fills in nothing.
 func filledIn(found map[string]string, filled, template string) {
 	filled, template = strings.TrimSpace(filled), strings.TrimSpace(template) // as the download takes them
-	if filled == "" || !strings.Contains(template, "{") || strings.HasPrefix(fromHost(filled), "/") { // a local file has no host
+	if filled == "" || !strings.Contains(template, "{") || strings.HasPrefix(fromHost(filled), "/") {
 		return
 	}
 	whole := fromHost(template)
