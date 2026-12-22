@@ -102,19 +102,16 @@ func (s step) id(kind uint8) string {
 	return fmt.Sprintf("%s/%d", path.Join(kinds[kind], s.anchor), s.Nr)
 }
 
-// steps lists the rules of the kind with those of an anchor in the place of the rule that steps into it. Where that would not say what
-// pf does, the rule that steps into it stays, as unknown.
+// steps lists the rules of the kind with those of an anchor in the place of the rule that steps into it. One that steps into rules under
+// a condition, or with an effect of its own, stays instead, as unknown.
 func (c converter) steps(kind uint8) (out []step) {
 	for i := range c.Rules[kind] {
 		r := &c.Rules[kind][i]
 		sets := c.Anchors[Anchor{kind, r.AnchorCall}]
-		if r.AnchorCall == "" || len(sets) > 0 && !inPlace(kind, r, sets) {
+		bare := pfnl.Rule{Nr: r.Nr, Tracker: r.Tracker, Labels: r.Labels, Action: r.Action, AnchorCall: r.AnchorCall}
+		if r.AnchorCall == "" || len(sets) > 0 && !reflect.DeepEqual(*r, bare) {
 			out = append(out, step{r, ""})
 			continue
-		}
-		if kind != pfnl.Filter { // pf goes on to the next anchor after a match, so the last decides
-			sets = slices.Clone(sets)
-			slices.Reverse(sets)
 		}
 		for _, rs := range sets {
 			for j := range rs.Rules {
@@ -123,23 +120,6 @@ func (c converter) steps(kind uint8) (out []step) {
 		}
 	}
 	return out
-}
-
-// inPlace is whether the rules of the anchors can stand in one list in the place of the rule that steps into them: it has no condition
-// or effect of its own, and among translations no rule ends only its anchor or can see the tag of another anchor's.
-func inPlace(kind uint8, call *pfnl.Rule, sets []*pfnl.Ruleset) bool {
-	bare := pfnl.Rule{Nr: call.Nr, Tracker: call.Tracker, Labels: call.Labels, Action: call.Action, AnchorCall: call.AnchorCall}
-	if !reflect.DeepEqual(*call, bare) {
-		return false
-	}
-	for _, rs := range sets {
-		for _, r := range rs.Rules {
-			if kind != pfnl.Filter && (r.Action != kind || len(sets) > 1 && (r.Tag != "" || r.Tagged != "")) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func (c converter) filters(at fwsim.Point) fwsim.List {
@@ -458,6 +438,8 @@ func (c converter) translation(kind uint8, r step, at fwsim.Point) []fwsim.Rule 
 		return nil
 	}
 	rule.Final, rule.SetTag = true, r.Tag // pf_match_translation_rule tags at the match, a no rule's too
+	// Until FreeBSD fe96610ba943 the first match decided, then the last, and since b5219c068fbc none after the anchors.
+	rule.Group = r.anchor
 	switch {
 	case r.Action == actNoNAT || r.Action == actNoBinat || r.Action == actNoRDR:
 		return []fwsim.Rule{rule}

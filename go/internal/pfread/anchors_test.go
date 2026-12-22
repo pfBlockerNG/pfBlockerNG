@@ -55,53 +55,59 @@ func TestFilterRulesOfAnAnchorAreInItsPlace(t *testing.T) {
 	}
 }
 
-// In an anchor for translations the first rule that matches decides. Of several anchors that one rule steps into, pf goes on to the next
-// after a match (pf_step_into_translation_anchor), so the last that matches decides.
-func TestOfTranslationAnchorsTheLastDecides(t *testing.T) {
+// Which translation decides when one in an anchor matches, and one outside that anchor too, depends on pf's version: the first, before
+// FreeBSD fe96610ba943; then the last, also after the anchors; and since b5219c068fbc the last of the anchors. So it is unknown.
+func TestATranslationInAnAnchorDecidesWhenNoOtherMatches(t *testing.T) {
 	to := func(a string, p uint16) pfnl.Rule {
 		return pfnl.Rule{Action: pfnl.RDR, Family: inet, Proto: tcp, Dst: port(p), RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net(a)}}}}
 	}
-	main := to("10.0.0.9/32", 1)
-	main.Nr = 1
+	no := func(p uint16) pfnl.Rule { return pfnl.Rule{Action: actNoRDR, Family: inet, Proto: tcp, Dst: port(p)} }
+	first, main := to("10.0.0.8/32", 6), to("10.0.0.9/32", 1)
+	first.Nr, main.Nr = 0, 2
+	tags, tagged := to("10.0.0.5/32", 7), to("10.0.0.6/32", 7)
+	tags.Tag, tagged.Tagged = "a", "a"
 	l := &Loaded{
-		Rules: map[uint8][]pfnl.Rule{pfnl.RDR: {{Nr: 0, Action: pfnl.RDR, AnchorCall: "natrules/*"}, main}},
+		Rules: map[uint8][]pfnl.Rule{pfnl.RDR: {first, {Nr: 1, Action: pfnl.RDR, AnchorCall: "natrules/*"}, main}},
 		Anchors: map[Anchor][]*pfnl.Ruleset{{pfnl.RDR, "natrules/*"}: {
-			anchored("natrules/a", to("10.0.0.1/32", 1), to("10.0.0.2/32", 2)),
-			anchored("natrules/b", to("10.0.0.3/32", 1), to("10.0.0.4/32", 1)),
+			anchored("natrules/a", to("10.0.0.1/32", 1), to("10.0.0.2/32", 2), to("10.0.0.3/32", 2), to("10.0.0.3/32", 3), no(4), no(5), to("10.0.0.3/32", 6), tags),
+			anchored("natrules/b", to("10.0.0.4/32", 3), to("10.0.0.4/32", 5), tagged),
 		}},
 	}
-	for p, want := range map[uint16][2]string{1: {"rdr/natrules/b/0", "10.0.0.3"}, 2: {"rdr/natrules/a/1", "10.0.0.2"}} {
-		res, err := fwsim.Simulate(Convert(l), testEnv(), packetTo(tcp, "198.51.100.9", p))
+	for p, want := range map[uint16]struct{ rule, dst, why string }{
+		1: {"rdr/natrules/a/0", "192.0.2.1", fwsim.WhyOrder}, // the main ruleset has one after it
+		2: {"rdr/natrules/a/1", "10.0.0.2", ""},              // the first of its anchor
+		3: {"rdr/natrules/a/3", "192.0.2.1", fwsim.WhyOrder}, // the next anchor has one
+		4: {"rdr/natrules/a/4", "192.0.2.1", ""},             // no rdr
+		5: {"rdr/natrules/a/5", "192.0.2.1", fwsim.WhyOrder}, // no rdr, and the next anchor has one
+		6: {"rdr/0", "10.0.0.8", ""},                         // before the anchors
+		7: {"rdr/natrules/a/7", "192.0.2.1", fwsim.WhyOrder}, // the next anchor has one for its tag
+	} {
+		res, err := fwsim.Simulate(Convert(l), testEnv(), packetTo(tcp, "192.0.2.1", p))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res.Steps[0].Rule != want[0] || res.After.Dst.Addr != netip.MustParseAddr(want[1]) {
-			t.Errorf("port %d: got %s to %s, want %v", p, res.Steps[0].Rule, res.After.Dst.Addr, want)
+		s := res.Steps[0]
+		if s.Rule != want.rule || s.Why != want.why || s.After.Dst.Addr != netip.MustParseAddr(want.dst) {
+			t.Errorf("port %d: got %+v, want %+v", p, s, want)
 		}
 	}
 }
 
-// A condition of the rule that steps into an anchor, and what ends only the anchor, have no place in one list.
+// A condition of the rule that steps into an anchor has no place in the anchor's rules, nor what is in the anchor besides rules.
 func TestAnchorsThatOneListCannotSayAreUnknown(t *testing.T) {
 	table := pfnl.Rule{Action: pass, Src: pfnl.Endpoint{Addr: pfnl.Addr{Type: 3, Name: "vpn"}}}
-	nat := pfnl.Rule{Action: pfnl.NAT, Family: inet, RDR: pfnl.Pool{Targets: []pfnl.Target{{Addr: net("192.0.2.1/32")}}}}
-	tags := nat
-	tags.Tag = "a"
 	for name, c := range map[string]struct {
 		kind         uint8
 		call         pfnl.Rule
 		sets         []*pfnl.Ruleset
-		rule, reason string // "" for a rule that is known
+		rule, reason string
 	}{
-		"quick":                       {pfnl.Filter, pfnl.Rule{Quick: true}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{})}, "filter/0", "anchor"},
-		"on an interface":             {pfnl.Filter, pfnl.Rule{Iface: "igb0"}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{})}, "filter/0", "anchor"},
-		"that tags":                   {pfnl.Filter, pfnl.Rule{Tag: "a"}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{})}, "filter/0", "anchor"},
-		"with a field":                {pfnl.Filter, pfnl.Rule{Others: []uint16{15}}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{})}, "filter/0", "anchor"},
-		"an anchor in it":             {pfnl.Filter, pfnl.Rule{}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{AnchorCall: "y"})}, "filter/x/a/0", "anchor"},
-		"a table, maybe of its own":   {pfnl.Filter, pfnl.Rule{}, []*pfnl.Ruleset{anchored("x/a", table)}, "filter/x/a/0", "anchor_table"},
-		"a rule that ends the anchor": {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{Action: 5}, nat)}, "nat/0", "anchor"},
-		"tags of several":             {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT}, []*pfnl.Ruleset{anchored("x/a", tags), anchored("x/b", nat)}, "nat/0", "anchor"},
-		"tags of one":                 {pfnl.NAT, pfnl.Rule{Action: pfnl.NAT}, []*pfnl.Ruleset{anchored("x/a", tags)}, "nat/x/a/0", ""},
+		"quick":                     {pfnl.Filter, pfnl.Rule{Quick: true}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{})}, "filter/0", "anchor"},
+		"on an interface":           {pfnl.Filter, pfnl.Rule{Iface: "igb0"}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{})}, "filter/0", "anchor"},
+		"that tags":                 {pfnl.Filter, pfnl.Rule{Tag: "a"}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{})}, "filter/0", "anchor"},
+		"with a field":              {pfnl.Filter, pfnl.Rule{Others: []uint16{15}}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{})}, "filter/0", "anchor"},
+		"an anchor in it":           {pfnl.Filter, pfnl.Rule{}, []*pfnl.Ruleset{anchored("x/a", pfnl.Rule{AnchorCall: "y"})}, "filter/x/a/0", "anchor"},
+		"a table, maybe of its own": {pfnl.Filter, pfnl.Rule{}, []*pfnl.Ruleset{anchored("x/a", table)}, "filter/x/a/0", "anchor_table"},
 	} {
 		c.call.AnchorCall = "x/*"
 		rs := Convert(&Loaded{Rules: map[uint8][]pfnl.Rule{c.kind: {c.call}}, Anchors: map[Anchor][]*pfnl.Ruleset{{c.kind, "x/*"}: c.sets}})

@@ -55,6 +55,10 @@ type Rule struct {
 	Action Action
 	Final  bool // ends the list when the rule matches
 
+	// Group is what holds the rule in a Translation list, such as an anchor, where versions of the platform differ on whether a match in it
+	// is final. It ends the group, and when a later rule outside the group matches too, which of them decides is unknown.
+	Group string
+
 	SetTag     string   // at every match, also when another rule decides
 	Translate  *Rewrite // in a Translation list, for a rule with Final and without an action
 	SkipFilter bool     // with Translate, when it changed the packet: the Filter lists after it at this point are skipped
@@ -226,5 +230,6 @@ const (
 	WhyMayNotChange = "may_not_change" // the platform may pick what the packet already has, and a rule asks whether it was translated
 	WhyRoute        = "route"          // the route is not known, and has no code
 	WhyOneOf        = "one_of_routes"  // the platform picks one of Step.Routes
+	WhyOrder        = "order"          // rules in and outside a group match, and the platform's version says which decides
 	WhyToItself     = "to_itself"      // the firewall's traffic to its own address
 )

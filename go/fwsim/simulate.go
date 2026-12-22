@@ -95,6 +95,9 @@ func checkRule(rule *Rule, at Point, kind Kind) error {
 	if kind == Translation && rule.Action != None && !rule.Final {
 		return errors.New("fwsim: in a translation list the first rule with an action decides, so it is final")
 	}
+	if rule.Group != "" && (kind != Translation || !rule.Final) {
+		return errors.New("fwsim: a group is of final rules in a translation list")
+	}
 	rw := rule.Translate
 	switch {
 	case rw == nil:
@@ -191,12 +194,20 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 		return r.step(s)
 	}
 
-	var by *Rule // what decided; or, without an action, what ended the list
+	var by *Rule     // what decided; or, without an action, what ended the list
+	var ended string // the group in which it matched
 	for i := range l.Rules {
 		rule := &l.Rules[i]
+		if ended != "" && rule.Group == ended {
+			continue
+		}
 		is, why, asked := r.match(&rule.Match)
 		if is == No || is == Maybe && rule.Action == None && !rule.Final && rule.SetTag == "" && rule.Unknown == "" {
 			continue
+		}
+		if ended != "" {
+			s.Why = WhyOrder
+			return finish(by)
 		}
 		if why = cmp.Or(why, rule.Unknown); why != "" {
 			s.Why, s.Sets = why, asked
@@ -211,7 +222,7 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 		if rule.Action != None || rule.Final && by == nil {
 			by, s.Sets = rule, asked
 		}
-		if rule.Final {
+		if ended = rule.Group; rule.Final && ended == "" {
 			break
 		}
 	}
