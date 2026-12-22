@@ -717,11 +717,11 @@ def test_a_route_with_two_next_hops_on_one_interface(
     """Given a route with two next hops out of the WAN, the simulator names both, and agrees with pf on the rest."""
     v4 = family == "ipv4"
     src, dst, out = (
-        (CLIENT_LAN_IP, "198.51.100.9", box.wan_ip) if v4 else (box.client6, "2001:db8:5139::9", box.client6)
+        (CLIENT_LAN_IP, "198.51.100.9", box.wan_ip) if v4 else (box.client6, "2001:db8:5139::9", box.wan_ip6)
     )
     sport = 40600 + (not v4)
     packet = _packet(box.lan, src, sport, dst, 80)
-    result = _compare(box, packet, lambda: _open(client_vm, src, sport, dst, 80), ["nat"] if v4 else [], out, (dst, 80))
+    result = _compare(box, packet, lambda: _open(client_vm, src, sport, dst, 80), ["nat"], out, (dst, 80))
     names = TWO_HOPS["198.51.100.0/24" if v4 else "2001:db8:5139::/64"]
     assert _hops(result) == sorted(two_hops[name].split("%")[0] for name in names), f"wrong next hops: {result}"
 
