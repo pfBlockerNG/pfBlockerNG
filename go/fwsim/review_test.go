@@ -13,7 +13,7 @@ func TestRulesetsThatCannotBe(t *testing.T) {
 			Translate: &Rewrite{To: pfx("10.0.0.5/32"), Port: Ports{0, 1}, PortFrom: 2000}}}}}},
 		"an egress interface on the way in":    {Ingress: []List{{Default: Pass, Rules: []Rule{{ID: "r", Action: Pass, Match: Match{Out: on("wan")}}}}}},
 		"an egress interface for the firewall": {Local: []List{{Default: Pass, Rules: []Rule{{ID: "r", Action: Pass, Match: Match{Out: on("wan")}}}}}},
-		"a group in a filter list":             {Ingress: []List{{Default: Pass, Rules: []Rule{{ID: "r", Action: Pass, Group: "g"}}}}},
+		"a group in a filter list":             {Ingress: []List{{Default: Pass, Rules: []Rule{{ID: "r", Action: Pass, Final: true, Group: "g"}}}}},
 		"a group of a rule that is not final":  {Ingress: []List{{Kind: Translation, Rules: []Rule{{ID: "r", Group: "g"}}}}},
 		"a list of another kind":               {Ingress: []List{{Kind: 2}}},
 		"a masquerade to a network": {Egress: []List{{Kind: Translation, Rules: []Rule{{ID: "t", Final: true,
