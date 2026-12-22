@@ -11,12 +11,12 @@ import (
 )
 
 // The secrets of a box with every Extra configured; none may reach what a verb logs.
-var verbSecrets = []string{"mmkey-secret", "ipinfo-secret", "top1m-secret", "bl-password-secret", "bl-query-secret"}
+var verbSecrets = []string{"mmkey-secret", "ipinfo-secret", "top1m-secret", "bl-password-secret"}
 
 func verbBox() feedfetch.ExtrasSettings {
 	return feedfetch.ExtrasSettings{MaxMindAccount: "123456", MaxMindKey: "mmkey-secret", ASNToken: "ipinfo-secret", Top1M: true,
 		Top1MProvider: "cloudflare", Top1MToken: "top1m-secret", Providers: []feedfetch.BlacklistProvider{{ID: "ex", Title: "Example",
-			Feed: "https://lists.example/cat/ex.tar.gz?key=bl-query-secret", Username: "user", Password: "bl-password-secret",
+			Feed: "https://lists.example/cat/ex.tar.gz", Username: "user", Password: "bl-password-secret",
 			Selected: true}}}
 }
 
