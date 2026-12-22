@@ -118,8 +118,8 @@ function pfb_apply_settings(): array {
 
 	// DNSBL settings
 	$pfb['dnsbl_ip']	= pfb_dnsblip_action_value($pfb['dnsblconfig']['action'] ?? NULL);	// Enable/Disable IP blocking from DNSBL lists
-	$pfb['dnsbl_top1m_cnt']	= PfbConfig::read('dnsbl/top1m_count') ?: '1000';		// TOP1M whitelist domain setting
-	$pfb['dnsbl_top1m_inc']	= PfbConfig::read('dnsbl/top1m_inclusion') ?: '';		// TOP1M TLDs inclusions for whitelisting
+	$pfb['dnsbl_top1m_cnt']	= $pfb['dnsblconfig']['top1m_count'] ?? '' ?: '1000';		// TOP1M whitelist domain setting
+	$pfb['dnsbl_top1m_inc']	= $pfb['dnsblconfig']['top1m_inclusion'] ?? '';			// TOP1M TLDs inclusions for whitelisting
 
 	// Validate pfB Script variable
 	$pfb['dnsbl_top1m_inc'] = pfb_filter($pfb['dnsbl_top1m_inc'], PFB_FILTER_CSV, 'Validate pfB Script variable');
