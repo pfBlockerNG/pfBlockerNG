@@ -356,6 +356,34 @@ final class SyncPassInventoryResetTest extends TestCase
 	}
 
 	/**
+	 * Given two IPv4 Deny groups with a Custom List, the second one with Enable Domain/AS
+	 * When  a pass runs
+	 * Then  the file the pMAX and dMAX passes read names only the typed Custom List: Suppression takes addresses out of
+	 *       the resolved one as out of a feed, so a /24 folded into it would lose the typed list's address (#5431).
+	 */
+	public function testAResolvedCustomListIsAFeedForTheReputationPasses(): void
+	{
+		$this->configureGroup('v4', 'Alias_Deny', 'GroupA', 'FeedA', "{$this->root}/deny", '203.0.113.1');
+		$this->configureGroup('v4', 'Alias_Deny', 'GroupB', 'FeedB', "{$this->root}/deny", '198.51.100.1');
+		$section = 'installedpackages/pfblockernglistsv4/config';
+		$groups  = config_get_path($section);
+		$groups[0]['custom'] = base64_encode("192.0.2.9\n");
+		$groups[1]['custom'] = base64_encode("192.0.2.10\n");
+		$groups[1]['whois_convert'] = '';
+		config_set_path($section, $groups);
+		$file = "{$this->root}/pfb_recompute_custom.lists";
+
+		sync_package_pfblockerng();
+		$this->assertSame("GroupA_custom_v4\nGroupB_custom_v4\n", (string) @file_get_contents($file), 'before: both lists are typed');
+
+		$groups[1]['custom'] = base64_encode("example.com\n");
+		$groups[1]['whois_convert'] = 'on';
+		config_set_path($section, $groups);
+		sync_package_pfblockerng();
+		$this->assertSame("GroupA_custom_v4\n", (string) @file_get_contents($file));
+	}
+
+	/**
 	 * Pin: the first pass of a process inventories as it always has.
 	 * Given Deny feeds, a Native list and a stale Native file
 	 * When  one pass runs
