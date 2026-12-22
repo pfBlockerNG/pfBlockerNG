@@ -3288,9 +3288,11 @@ $pfb['core_revision_key'] = "{$pfb['outpostdir']}/core_revision.key";
 function pfb_global() {
 	global $g, $pfb;
 
-	// Create folders if not exist.
-	foreach ($pfb['folder_array'] as $folder) {
-		safe_mkdir("{$folder}", 0755);
+	// Create folders if not exist; a removal creates nothing (issue #5288: pfSense 26.10 runs it twice in one `pkg delete`)
+	if (($pfb['hook_lifecycle'] ?? '') !== 'uninstall') {
+		foreach ($pfb['folder_array'] as $folder) {
+			safe_mkdir("{$folder}", 0755);
+		}
 	}
 
 	// Reload config.xml to get any recent changes
