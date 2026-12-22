@@ -247,6 +247,73 @@ final class DnsblCsvLeadingRowsTest extends TestCase
 			'two.example,Domain used by X,2026-12-01 10:00,http://osint.bambenekconsulting.com/manual/x.txt',
 		], PfbDnsblParseMode::Lenient, 'Deny_Both', ['one.example', 'two.example'], [], 0];
 
+		return $cases + self::blankHashCases();
+	}
+
+	/**
+	 * A ' #' is a comment only in a format's last column, commas in the comment included. The picked column is
+	 * then cut at its own ' #', as a row of a plain feed is.
+	 *
+	 * @return array<string, array{0: list<string>, 1: PfbDnsblParseMode, 2: string, 3: list<string>, 4: list<string>, 5: int}>
+	 */
+	private static function blankHashCases(): array
+	{
+		// format => [header, a row's columns, the column that holds the host, another column or NULL]
+		$formats = [
+			'phishtank' => ['phish_id,url,phish_detail_url,submission_time,verified,verification_time,online,target',
+				['8', '', 'http://detail.example.org/8', '2026-01-02', 'yes', '2026-01-02', 'yes', 'Other'], 1, 2],
+			'h3x'       => ['#family,type,url,status,first_seen,first_active,last_active,last_update',
+				['family', 'type', '', 'active', 'seen', 'active', 'last', 'later'], 2, 3],
+			'otx'       => ['Indicator type,Indicator,Description', ['URL', '', 'noted'], 1, NULL],
+			'ponomocup' => ['timestamp,ip,domain,x,y,z,a,b,c', ['2026-01-01', 'x', '', 'd', 'e', 'f', 'g', 'h', 'i'], 2, 1],
+			'et'        => ['domain, category, score', ['', 'other', '10'], 0, 1],
+			'bambenek'  => [NULL, ['', 'Domain used by X', '2026-12-01 10:00', 'http://osint.bambenekconsulting.com/manual/x.txt'], 0, 1],
+		];
+		$cases = [];
+		foreach ($formats as $format => [$header, $columns, $pick, $other]) {
+			$last = array_key_last($columns);
+			$row = static fn(string $host, array $changed = []): string => implode(',', array_replace($columns, [$pick => $host], $changed));
+			$kept = $row('kept.example.com');
+			$rows = [
+				"' #' in the last column"      => [$row('one.example.com', [$last => "{$columns[$last]} # note"]), 'one.example.com'],
+				'comment with commas'          => [$row('one.example.com', [$last => "{$columns[$last]} # note, with, commas"]), 'one.example.com'],
+				'a column too many'            => ["{$row('one.example.com')},extra", NULL],
+				'a column too many, comment'   => ["{$row('one.example.com')},extra # note", NULL],
+				'a column too few'             => [substr($kept, 0, (int) strrpos($kept, ',')), NULL],
+			];
+			if ($other !== NULL) {
+				$rows["' #' in another column"] = [$row('one.example.com', [$other => 'Domain #2 by Y']), 'one.example.com'];
+			}
+			// A Bambenek row starts with a bare host, never with a URL that has a path.
+			if ($format !== 'bambenek') {
+				$rows["' #' in the URL"]        = [$row('http://login.example.net/ #top'), 'login.example.net'];
+				$rows["tab and '#' in the URL"] = [$row("http://login.example.net/\t#top"), 'login.example.net'];
+				$rows["' #' in a quoted URL"]   = [$row('"http://login.example.net/ #top"'), 'login.example.net'];
+				$rows['a blank in the URL']     = [$row('http://login.example.net/a page'), NULL];
+			}
+			foreach ($rows as $name => [$line, $host]) {
+				foreach ([PfbDnsblParseMode::Lenient, PfbDnsblParseMode::Ports] as $mode) {
+					$cases["{$format}, {$name}, {$mode->value}"] = [
+						array_values(array_filter([$header, $kept, $line, $kept], is_string(...))), $mode, 'Deny_Both',
+						$host === NULL ? ['kept.example.com', 'kept.example.com'] : ['kept.example.com', $host, 'kept.example.com'],
+						[], $host === NULL ? 1 : 0,
+					];
+				}
+			}
+		}
+		$cases["bambenek, ' #' in the first row"] = [
+			['one.example.com,Domain #2 by Y,2026-12-01 10:00,http://osint.bambenekconsulting.com/manual/x.txt', 'kept.example.com'],
+			PfbDnsblParseMode::Ports, 'Deny_Both', ['one.example.com', 'kept.example.com'], [], 0,
+		];
+		// Commas in the comment of a plain row do not make it a row of columns.
+		$cases['plain row, comment with commas'] = [
+			['note one.example.com # a, b, c, d', '0.0.0.0 kept.example.com # a, b, c, d'],
+			PfbDnsblParseMode::Ports, 'Deny_Both', ['one.example.com', 'kept.example.com'], [], 0,
+		];
+		$page = ['Indicator type,Indicator,Description', 'URL,http://login.example.net/page #top,noted'];
+		$cases['a URL with a path and a \' #\', lenient'] = [$page, PfbDnsblParseMode::Lenient, 'Deny_Both', ['login.example.net'], [], 0];
+		$cases['a URL with a path and a \' #\', ports'] = [$page, PfbDnsblParseMode::Ports, 'Deny_Both', [], [], 1];
+
 		return $cases;
 	}
 

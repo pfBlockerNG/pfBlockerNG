@@ -397,6 +397,9 @@ const PFB_UNBOUND_PY_DISTINCT_SAMPLE = 262144;
 // pfb_unbound.py's _DNSBL_ELEMENT_HIDING_MARKERS.
 const PFB_DNSBL_ELEMENT_HIDING_MARKERS = array('##', '#@#', '#?#', '#%#', '#$#', '#$?#', '#@$?#', '#@?#', '#@%#', '#@$#');
 
+// The column count of each upstream CSV format; '' is a Bambenek row, which has no header and so no type.
+const PFB_DNSBL_CSV_COLUMNS = ['pt' => 8, 'h3x' => 8, 'otx' => 3, 'pon' => 9, 'et' => 3, '' => 4];
+
 
 // issue #2658: ceilings on how much one feed may pull down and how much it may
 // expand to. Real feeds are tens to low hundreds of MB, so both sit far above
@@ -16863,6 +16866,26 @@ function pfb_dnsbl_collect_feed_ip(string $guard_value, string $candidate_value,
 }
 
 
+// A Bambenek row: four columns, a bare host first and a Bambenek URL last.
+function pfb_dnsbl_csv_is_bambenek(array $csvline): bool {
+	return count($csvline) === PFB_DNSBL_CSV_COLUMNS['']
+		&& preg_match('~^(?:https?://)?[^/?#:\s]+$~iD', $csvline[0]) === 1
+		&& preg_match('~^(?:https?://)?osint\.bambenekconsulting\.com(?::[0-9]+)?(?:[/?#]|$)~iD', $csvline[3]) === 1;
+}
+
+
+// The columns of a CSV row whose trailing comment is not cut yet. A row with the format's column count keeps
+// every column, each cut at its own ' #'; any other row is cut at its first ' #' before it is split, so a
+// comment may hold commas.
+function pfb_dnsbl_csv_columns(string $row, string $csv_type): array {
+	$columns = str_getcsv($row, ',', '"', '"');
+	if (count($columns) !== PFB_DNSBL_CSV_COLUMNS[$csv_type]) {
+		$columns = str_getcsv(explode(' #', $row, 2)[0], ',', '"', '"');
+	}
+	return array_map(static fn(?string $column): string => explode(' #', (string) $column, 2)[0], $columns);
+}
+
+
 // issue #1118: the 6-type upstream-CSV classify/extract switch, pulled pure out of
 // the download/parse loop's `if ($csv_parser) { ... }` block (mirrors
 // pfb_dnsbl_extract_host()'s sentinel-action pattern). $csv_parser=FALSE is a pure
@@ -16886,12 +16909,12 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 	}
 
 	$csv_found = FALSE;
-	$csv_count = count($csvline);
+	$csv_fits = count($csvline) === PFB_DNSBL_CSV_COLUMNS[$csv_type];
 	$ip_collected = FALSE;
 
 	switch ($csv_type) {
 		case 'pt':
-			if ($csv_count == 8) {
+			if ($csv_fits) {
 				// The URL field stays as the row lists it: a blank inside it is refused later, never
 				// collapsed into another name.
 				$line = $csvline[1];
@@ -16899,7 +16922,7 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 			}
 			break;
 		case 'h3x':
-			if ($csv_count == 8) {
+			if ($csv_fits) {
 				$line		= $csvline[2];
 				if (strpos($line, 'btc://') !== FALSE) {
 					return $result('skip');
@@ -16908,7 +16931,7 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 			}
 			break;
 		case 'otx':
-			if ($csv_count == 3) {
+			if ($csv_fits) {
 				if (isset($alienvault_types[$csvline[0]])) {
 					$line		= $csvline[1];
 					$csv_found	= TRUE;
@@ -16918,7 +16941,7 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 			}
 			break;
 		case 'pon':
-			if ($csv_count == 9) {
+			if ($csv_fits) {
 				$line		= $csvline[2];
 				$csv_found	= TRUE;
 
@@ -16931,7 +16954,7 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 			}
 			break;
 		case 'et':
-			if ($csv_count == 3) {
+			if ($csv_fits) {
 				$line		= $csvline[0];
 				$csv_found	= TRUE;
 			}
@@ -16949,10 +16972,8 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 			// lines that reach this sniff are only 3 columns). The feed has no header: each row is
 			// recognised on its own and leaves csv_type empty, so one stray row cannot switch the
 			// format for the rest of the feed; the CSV mode stays on, so in a Bambenek feed a stray row
-			// (two columns, or a description cut at ' #') costs only itself, and in a plain feed the
-			// rows after a stray one are read as plain rows.
-			elseif ($csv_count == 4 && preg_match('~^(?:https?://)?[^/?#:\s]+$~iD', $csvline[0]) === 1
-					&& preg_match('~^(?:https?://)?osint\.bambenekconsulting\.com(?::[0-9]+)?(?:[/?#]|$)~iD', $csvline[3]) === 1) {
+			// (two columns) costs only itself, and in a plain feed the rows after a stray one are read as plain rows.
+			elseif (pfb_dnsbl_csv_is_bambenek($csvline)) {
 				$line = $csvline[0];
 				return $result('use');
 			}
@@ -16966,7 +16987,7 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 
 			// Parse Ponomocup Feed. The header is unverified: the feed's source could not be fetched, so this
 			// is the shape the earlier code accepted (nine columns, a 'timestamp' first column).
-			elseif ($csv_count == 9 && strtolower(trim($csvline[0])) === 'timestamp') {
+			elseif (count($csvline) === PFB_DNSBL_CSV_COLUMNS['pon'] && strtolower(trim($csvline[0])) === 'timestamp') {
 				$csv_type	= 'pon';
 				return $result('skip');
 			}

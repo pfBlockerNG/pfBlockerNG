@@ -175,7 +175,7 @@ final class DnsblFeedRowTrustTest extends TestCase
 
 	/**
 	 * The rows through the parse loop's CSV state, with the loop's own transitions: the first row with two commas
-	 * turns the CSV mode on, a row no sniff knows turns it off again, and a trailing ' #' comment is cut first.
+	 * turns the CSV mode on, a row no sniff knows turns it off again. The columns come from pfb_dnsbl_csv_columns().
 	 *
 	 * @param list<string> $rows
 	 * @return array{staged: list<string>, skipped: int}
@@ -186,18 +186,11 @@ final class DnsblFeedRowTrustTest extends TestCase
 		$csvType = '';
 		$staged = [];
 		$skipped = 0;
-		foreach ($rows as $line) {
-			if (strpos($line, ' #') !== FALSE) {
-				$line = strstr($line, ' #', TRUE);
-			}
-			$csvline = [];
-			if ($csvParser) {
-				$csvline = str_getcsv($line, ',', '"', '"');
-			} elseif (!$runOnce) {
-				if (substr_count($line, ',') >= 2) {
-					$csvline = str_getcsv($line, ',', '"', '"');
-					$csvParser = TRUE;
-				}
+		foreach ($rows as $row) {
+			$line = explode(' #', $row, 2)[0];
+			$csvline = $csvParser || !$runOnce ? pfb_dnsbl_csv_columns($row, $csvType) : [];
+			if (!$csvParser && !$runOnce) {
+				$csvParser = substr_count($line, ',') >= 2 || pfb_dnsbl_csv_is_bambenek($csvline);
 				$runOnce = TRUE;
 			}
 			$ip4 = [];
@@ -225,14 +218,18 @@ final class DnsblFeedRowTrustTest extends TestCase
 	public function testAMalformedRowInABambenekFeedCostsThatRowAndNoOtherRow(): void
 	{
 		$bbc = static fn(string $host, string $note = 'Domain used by X'): string => "{$host},{$note},2026-12-01 10:00,http://osint.bambenekconsulting.com/manual/x.txt";
-		foreach ([
-			'a row of two columns'                         => 'malformed,onlytwocols',
-			"a description cut at its ' #' comment marker" => $bbc('two.example', 'Domain #2 by Y'),
-		] as $name => $bad) {
-			$out = $this->feedRows([$bbc('one.example'), $bad, $bbc('three.example'), $bbc('four.example')]);
-			$this->assertSame(['one.example', 'three.example', 'four.example'], $out['staged'], $name);
-			$this->assertSame(1, $out['skipped'], $name);
-		}
+		$out = $this->feedRows([$bbc('one.example'), 'malformed,onlytwocols', $bbc('three.example'), $bbc('four.example')]);
+		$this->assertSame(['one.example', 'three.example', 'four.example'], $out['staged'], 'a row of two columns');
+		$this->assertSame(1, $out['skipped'], 'a row of two columns');
+	}
+
+	/** A ' #' in the description is part of that column: the row is kept, as the first row and further down. */
+	public function testABambenekRowWithAHashInItsDescriptionIsKept(): void
+	{
+		$bbc = static fn(string $host, string $note = 'Domain used by X'): string => "{$host},{$note},2026-12-01 10:00,http://osint.bambenekconsulting.com/manual/x.txt";
+		$out = $this->feedRows([$bbc('one.example', 'Domain #1 by Y'), $bbc('two.example', 'Domain #2 by Y'), $bbc('three.example')]);
+		$this->assertSame(['one.example', 'two.example', 'three.example'], $out['staged']);
+		$this->assertSame(0, $out['skipped']);
 	}
 
 	public function testAUrlRowWithAProviderNameInColumnFourIsNotABambenekRow(): void
