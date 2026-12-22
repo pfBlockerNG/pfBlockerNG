@@ -180,6 +180,23 @@ final class AliasUserRuleApplyTest extends TestCase
 		$this->assertSame('192.0.2.1', $this->aliasFile());
 	}
 
+	public function testAMissingFileOfAnAliasWithAMissingMemberFileLeavesTheTableAsLastApplied(): void
+	{
+		file_put_contents("{$this->dir}/deny/Feed_v4.txt", "198.51.100.9\n");
+		$group = ['row' => [['format' => 'auto', 'state' => 'Hold', 'url' => "{$this->dir}/feed-source.txt", 'header' => 'Feed']]]
+			+ self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $group);
+		$this->assertSame("192.0.2.1\n198.51.100.9", $this->aliasFile(), 'before: the alias holds the feed and the Custom List');
+		$this->tablesHold('192.0.2.1');
+		$this->loadTables(self::ALIAS);
+		$this->assertTrue(unlink("{$this->dir}/aliastables/" . self::ALIAS . '.txt'));
+		$this->assertTrue(unlink("{$this->dir}/deny/Feed_v4.txt"), 'given: a member file is missing too');
+
+		$this->assertSame(0, $this->updatePass(TRUE, $group), 'no reload from the members that are left; log: ' . $this->log());
+		$this->assertStringNotContainsString('-T replace', (string) @file_get_contents("{$this->dir}/pfctl.log"), 'the table keeps the last applied set');
+		$this->assertFileDoesNotExist("{$this->dir}/aliastables/" . self::ALIAS . '.txt', 'no alias file of a part of the members');
+	}
+
 	public function testAnAliasRegisteredDuringThePassWhoseFileThePassWritesReloadsTheFilter(): void
 	{
 		$group = self::group('Watch', 'Alias_Deny');
