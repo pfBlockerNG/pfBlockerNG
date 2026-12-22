@@ -64,12 +64,12 @@ final class AlertsWildcardWhitelistCnameTest extends TestCase
 		$timeout = $this->fixture('timeout', "shift 5\n\"\$@\"\n");
 
 		$source = (string) file_get_contents(self::ALERTS_PHP);
-		$start = strpos($source, "\t\t\$cname_list = array();");
+		$start = strpos($source, "\t\t\$cname_list = \$wl_cnames;");
 		$end = strpos($source, "\t\t\t// Save changes. Exact apex", $start === FALSE ? 0 : $start);
 		$this->assertNotFalse($start, 'CNAME lookup block start anchor');
 		$this->assertNotFalse($end, 'whitelist save anchor');
 		$function = 'pfb_alerts_test_wl_cname_' . bin2hex(random_bytes(4));
-		eval("function {$function}(string \$domain, bool \$wildcard): string { global \$pfb, \$g; "
+		eval("function {$function}(string \$domain, bool \$wildcard): string { global \$pfb, \$g; \$wl_cnames = pfb_alerts_cname_lookup(\$domain, \$pfb['extdns']); "
 			. '$dnsbl_exclude = FALSE; $descr = \'\'; $clists = [\'dnsblwhitelist\' => [\'data\' => []]]; '
 			. substr($source, $start, $end - $start) . ' } return $whitelist; }');
 

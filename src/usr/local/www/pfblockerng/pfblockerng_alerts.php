@@ -47,6 +47,18 @@ require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
 require_once('/usr/local/pkg/pfblockerng/pfblockerng_stats.inc');
 
 global $g, $pfb;
+
+// The Whitelist action can wait 30 seconds for its CNAME lookup, so it asks before pfb_global() reads config.xml: that is the
+// copy this request writes back, and a save made during the wait must be in it.
+$wl_domain = $wl_table = '';
+$wl_cnames = array();
+if (!empty($_POST['addwhitelistdom'])) {
+	$wl_domain	= pfb_alerts_post_domain($_POST['domain'], 'alerts addwhitelistdom');
+	$wl_table	= pfb_filter($_POST['table'], PFB_FILTER_WORD, 'alerts addwhitelistdom');
+	if ($wl_domain !== '' && !empty($wl_table)) {
+		$wl_cnames = pfb_alerts_cname_lookup($wl_domain, pfb_external_dns());
+	}
+}
 pfb_global();
 
 // Alerts tab customizations
@@ -973,8 +985,8 @@ if (isset($_POST) && !empty($_POST)) {
 	// Add Domain/CNAME(s) to the DNSBL Whitelist customlist or TLD Exclusion customlist
 	elseif (isset($_POST['addwhitelistdom']) && !empty($_POST['addwhitelistdom'])) {
 
-		$domain	= pfb_alerts_post_domain($_POST['domain'], 'alerts addwhitelistdom');
-		$table	= pfb_filter($_POST['table'], PFB_FILTER_WORD, 'alerts addwhitelistdom');
+		$domain	= $wl_domain;
+		$table	= $wl_table;
 
 		// If Domain or Table field is empty, exit.
 		if (empty($domain) || empty($table)) {
@@ -1000,41 +1012,7 @@ if (isset($_POST) && !empty($_POST)) {
 			$dnsbl_exclude = TRUE;
 		}
 
-		// Query for CNAME(s)
-		$cname_list = array();
-		if (!empty(pfb_filter($pfb['extdns'], PFB_FILTER_IP, 'alerts addwhitelistdom'))) {
-			$domain_esc	= escapeshellarg($domain);
-			$ext_dns 	= escapeshellarg("@{$pfb['extdns']}");
-			$drill_esc	= escapeshellarg($pfb['drill'] ?? '/usr/bin/drill');
-			$timeout_esc	= escapeshellarg($pfb['timeout'] ?? '/usr/bin/timeout');
-			// 30s DNS ceiling matches the established SafeSearch and whoisconvert lookups (#2014/#2015).
-			$cname_lookup_timeout = 30;
-			$cname_lookup_kill_grace = 5;
-			$cname_lookup_prefix = "{$g['tmp_path']}/pfb_alerts_cname_" . getmypid() . '_' . bin2hex(random_bytes(8));
-			$cname_lookup_file = "{$cname_lookup_prefix}_result";
-			$cname_lookup_raw_file = "{$cname_lookup_prefix}_raw";
-			// '--': a domain that starts with '-' is looked up as a name, never read as a drill option.
-			$cname_lookup_pipeline = "{$drill_esc} -- {$domain_esc} {$ext_dns} > " . escapeshellarg($cname_lookup_raw_file) .
-				" 2>&1 && /usr/bin/awk '/^;; ANSWER SECTION:/ {a = 1; next} /^;;/ || /^\$/ {a = 0} a && \$4 == \"CNAME\" {print \$1, \$5}' " .
-				escapeshellarg($cname_lookup_raw_file);
-			$cname_lookup_cmd = "{$timeout_esc} -s TERM -k {$cname_lookup_kill_grace} {$cname_lookup_timeout} /bin/sh -c " .
-				escapeshellarg($cname_lookup_pipeline) . ' > ' . escapeshellarg($cname_lookup_file) . " 2>&1 < /dev/null";
-			$cname_lookup_output = array();
-			$cname_lookup_status = 0;
-			exec($cname_lookup_cmd, $cname_lookup_output, $cname_lookup_status);
-			if ($cname_lookup_status === 124) {
-				pfb_logger("\npfblockerng_alerts: CNAME lookup TIMED OUT (killed); discarding partial output\n", 2);
-			} elseif ($cname_lookup_status !== 0) {
-				pfb_logger("\npfblockerng_alerts: CNAME lookup FAILED (exit {$cname_lookup_status}); discarding output\n", 2);
-			} elseif (!is_file($cname_lookup_file)) {
-				pfb_logger("\npfblockerng_alerts: CNAME lookup FAILED (capture missing); discarding output\n", 2);
-			} else {
-				// The associated CNAMEs are the answer's chain from the looked-up name, not every CNAME record.
-				$cname_list = pfb_alerts_cname_chain(file($cname_lookup_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: array(), $domain);
-			}
-			@unlink($cname_lookup_file);
-			@unlink($cname_lookup_raw_file);
-		}
+		$cname_list = $wl_cnames;	// looked up before the configuration was read
 
 		// Remove 'www.' prefix; no entry may be for a whole public suffix, and a wildcard entry may not cover one
 		$posted_domain = $domain;
