@@ -28946,15 +28946,25 @@ function pfb_open_sqlite($table, $message) {
 	// FALSE cleanly instead of reading an undefined variable.
 	$db_handle = NULL;
 
+	// issue #5364: SQLite creates a missing database with the umask, and its -wal and -shm with the database's mode.
+	$open = static function () use ($database): SQLite3 {
+		$umask = umask(0077);
+		try {
+			return new SQLite3($database);
+		} finally {
+			umask($umask);
+		}
+	};
+
 	try {
-		$db_handle = new SQLite3($database);
+		$db_handle = $open();
 		$db_handle->busyTimeout("{$pfb['sqlite_timeout']}");
 	}
 	catch (Exception $e) {
 		@file_put_contents($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to open DB - {$message}", FILE_APPEND | LOCK_EX);
 
 		try {
-			$db_handle = new SQLite3($database);
+			$db_handle = $open();
 			$db_handle->busyTimeout("{$pfb['sqlite_timeout']}");
 		}
 		catch (Exception $e) {
@@ -29021,6 +29031,12 @@ function pfb_open_sqlite($table, $message) {
 		if ($table <= 4 && file_exists($database)) {
 			@chown($database, 'unbound');
 			@chgrp($database, 'unbound');
+		}
+		// Files an earlier version left readable: whoever can open one can hold a lock on it.
+		foreach (array($database, "{$database}-wal", "{$database}-shm") as $db_file) {
+			if (!is_link($db_file) && ((int) @fileperms($db_file) & 0077) !== 0) {
+				@chmod($db_file, 0600);
+			}
 		}
 		return $db_handle;
 	}
