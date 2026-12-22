@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"sync"
 	"testing"
 	"time"
 
@@ -103,5 +104,24 @@ func TestADoQQueryStillBeingAnsweredWhenTheIdleLimitPassesIsAnswered(t *testing.
 	closed := requireClosedWithin(t, c, 3*time.Second, "a connection idle since its last reply")
 	if gap := closed.Sub(answered); gap < idle/2 {
 		t.Fatalf("the connection closed %s after its last reply, want about the %s idle limit counted from it", gap, idle)
+	}
+}
+
+// Once the idle timer's callback has started, Stop cannot take the close back: a stream accepted after that would have
+// its reply dropped by the close, so it is not admitted.
+func TestADoQStreamAcceptedAfterTheIdleCloseStartedIsNotAdmitted(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	idle := time.AfterFunc(0, func() {
+		close(started)
+		<-release // the close is under way and has not reached the connection yet
+	})
+	<-started
+	var (
+		mu   sync.Mutex
+		open int
+	)
+	if beginDoQStream(&mu, &open, idle) || open != 0 {
+		t.Fatalf("a stream was admitted (%d open) after the idle close had started, want it refused", open)
 	}
 }
