@@ -84,10 +84,16 @@ function pfb_download_ledger_close_if_clean(string $facility, string $alias, boo
 
 /** @return array{range:string,ipv4:string,ipv6:string} */
 function pfb_ip_regex_config(): array {
+	$quad = '(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)';
+	// '/number' is no prefix length after the host of a URL, which follows '/' or '@' (then group 1 is set), nor when a URL
+	// goes on after it: '8.8.8.1/1?x', or any '&' but the entity of a blank, quote or angle bracket (issue #5401).
+	$host = '(?:(?<=([\/@])))?+';
+	$html = '(?i:nbsp|quot|apos|lt|gt|#0*(?:34|39|60|62|160)|#x0*(?:22|27|3c|3e|a0))(?:;|(?=[<\s]|$))';
+	$mask = static fn(string $bits): string => '(?(1)|(?:\/(?:' . $bits . ')(?![\w.\/%?~+@=$*!-]|&(?!' . $html . ')))?)';
 	return [
-		'range' => '/(?<![\w.])((?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?))-((?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?))(?![\w.])/',
-		'ipv4'  => '/(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)(?:\/(?:\d|[12]\d|3[0-2])(?![\w.\/]))?(?![\w.])/',
-		'ipv6'  => '/(?<![\w:.])(?:(?:(?:[[:xdigit:]]{1,4}:){7}(?:[[:xdigit:]]{1,4}|:))|(?:(?:[[:xdigit:]]{1,4}:){6}(?::[[:xdigit:]]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(?:(?:[[:xdigit:]]{1,4}:){5}(?:(?:(?::[[:xdigit:]]{1,4}){1,2})|:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(?:(?:[[:xdigit:]]{1,4}:){4}(?:(?:(?::[[:xdigit:]]{1,4}){1,3})|(?:(?::[[:xdigit:]]{1,4})?:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?:(?:[[:xdigit:]]{1,4}:){3}(?:(?:(?::[[:xdigit:]]{1,4}){1,4})|(?:(?::[[:xdigit:]]{1,4}){0,2}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?:(?:[[:xdigit:]]{1,4}:){2}(?:(?:(?::[[:xdigit:]]{1,4}){1,5})|(?:(?::[[:xdigit:]]{1,4}){0,3}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?:(?:[[:xdigit:]]{1,4}:){1}(?:(?:(?::[[:xdigit:]]{1,4}){1,6})|(?:(?::[[:xdigit:]]{1,4}){0,4}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?::(?:(?:(?::[[:xdigit:]]{1,4}){1,7})|(?:(?::[[:xdigit:]]{1,4}){0,5}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:)))(?:%.+)?(?:\/(?:1(?:2[0-8]|[01]\d)|[1-9]?\d)(?![\w.\/]))?(?![\w:.])/',
+		'range' => '/(?<![\w.])(' . $quad . ')-(' . $quad . ')(?![\w.])/',
+		'ipv4'  => '/(?<![\w.])' . $host . $quad . $mask('\d|[12]\d|3[0-2]') . '(?![\w.])/',
+		'ipv6'  => '/(?<![\w:.])' . $host . '(?:(?:(?:[[:xdigit:]]{1,4}:){7}(?:[[:xdigit:]]{1,4}|:))|(?:(?:[[:xdigit:]]{1,4}:){6}(?::[[:xdigit:]]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(?:(?:[[:xdigit:]]{1,4}:){5}(?:(?:(?::[[:xdigit:]]{1,4}){1,2})|:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(?:(?:[[:xdigit:]]{1,4}:){4}(?:(?:(?::[[:xdigit:]]{1,4}){1,3})|(?:(?::[[:xdigit:]]{1,4})?:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?:(?:[[:xdigit:]]{1,4}:){3}(?:(?:(?::[[:xdigit:]]{1,4}){1,4})|(?:(?::[[:xdigit:]]{1,4}){0,2}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?:(?:[[:xdigit:]]{1,4}:){2}(?:(?:(?::[[:xdigit:]]{1,4}){1,5})|(?:(?::[[:xdigit:]]{1,4}){0,3}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?:(?:[[:xdigit:]]{1,4}:){1}(?:(?:(?::[[:xdigit:]]{1,4}){1,6})|(?:(?::[[:xdigit:]]{1,4}){0,4}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?::(?:(?:(?::[[:xdigit:]]{1,4}){1,7})|(?:(?::[[:xdigit:]]{1,4}){0,5}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:)))(?:%[^\s,;|"\'<>\[\]]+)?' . $mask('1(?:2[0-8]|[01]\d)|[1-9]?\d') . '(?![\w:.])/',
 	];
 }
 
@@ -615,7 +621,8 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			if (strpos($line, '#') !== FALSE) {
 				$line = str_replace('#', '', strstr($line, '#', TRUE));
 			}
-			if (validate_ipv6($line)) {
+			// is_ipaddrv6() takes all that follows the '%' of a link-local address as its zone: leave such a row to the pattern.
+			if (!str_contains($line, '%') && validate_ipv6($line)) {
 				$sanitized = pfb_sanitize_ipaddr_v6($line, $custom, $pfbcidr_v6, $suppression);
 				$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 				if (!empty($sanitized['address'])) {
@@ -630,7 +637,8 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 
 		if (strpos($line, '-') !== FALSE && strpos($line, ':') !== FALSE) {
 			$matches = explode('-', $line);
-			if (count($matches) == 2 && !str_contains($raw_line, "\0")) {
+			// ip_range_to_subnet_array() takes an end with a zone and computes networks outside the range.
+			if (count($matches) == 2 && !str_contains($raw_line, "\0") && !str_contains($line, '%')) {
 				$a_cidr = ip_range_to_subnet_array($matches[0], $matches[1]);
 				if (!empty($a_cidr)) {
 					foreach ($a_cidr as $cidr) {
