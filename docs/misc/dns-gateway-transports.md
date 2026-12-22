@@ -350,9 +350,9 @@ same directory.
   FIN at once, and a stream has no idle wait between queries as a TCP connection has.
 - The gateway closes a connection with no stream open with `DOQ_NO_ERROR` after the 30 s TCP idle timeout, counted from
   the connect or the end of its last stream, whatever packets its client sends: QUIC PINGs reset QUIC's own idle timer,
-  and a connection that only sends them would otherwise keep its slot, also after the ACL denies its address. It does
-  not close a connection while it serves a stream, and the last reply has the whole 30 s to be delivered. A client that
-  asked for a shorter QUIC idle timeout and goes silent can still end its own connection sooner.
+  and a connection that only sends them would otherwise keep its slot, also after the ACL denies its address. This limit
+  never closes a connection while it serves a stream, and the last reply has the whole 30 s to be delivered. A client
+  that asked for a shorter QUIC idle timeout and goes silent can still end its own connection sooner.
 - Admission happens before the handshake (quic-go `ConnContext`). An address the ACL denies, and a connection over the
   cap of 128, are refused with the QUIC transport error `CONNECTION_REFUSED`; the cap log line appears once per burst.
   The slot is freed when the connection ends or its handshake fails. Because a slot is taken at the first Initial
