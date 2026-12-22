@@ -203,9 +203,12 @@ final class DnsblCsvLeadingRowsTest extends TestCase
 			'Host 8.8.8.8 seen,ads.example.net,tag',
 			'Dec 21 2026,ads.example.net,tag',
 			'12:30 shop.example seen,ads.example.net,tag',
+			'21.12.2026 shop.example seen,ads.example.net,tag',
+			'31.12.2026 8.8.8.8 seen,ads.example.net,tag',
+			'1.5 shop.example seen,ads.example.net,tag',
 		];
 		foreach ([PfbDnsblParseMode::Ports, PfbDnsblParseMode::Strict, PfbDnsblParseMode::Lenient] as $mode) {
-			$cases["unknown columns led by several words {$mode->value}"] = [$wordy, $mode, 'Deny_Both', [], [], 4];
+			$cases["unknown columns led by several words {$mode->value}"] = [$wordy, $mode, 'Deny_Both', [], [], count($wordy)];
 		}
 
 		$semicolon = ['ads.example.com;tag1,tag2,tag3', 'plain.example.net'];
@@ -215,9 +218,11 @@ final class DnsblCsvLeadingRowsTest extends TestCase
 		$cases['semicolon columns lenient comma row last'] = [
 			array_reverse($semicolon), PfbDnsblParseMode::Lenient, 'Deny_Both', ['plain.example.net', 'ads.example.com'], [], 0,
 		];
-		$cases['ipv6 hosts row with a comma remark'] = [
-			['::1 ads.example.com remark, with, commas'], PfbDnsblParseMode::Ports, 'Deny_Both', ['ads.example.com'], [], 0,
-		];
+		foreach (['::1', '0', '127.0.0.1'] as $address) {
+			$cases["hosts row at {$address} with a comma remark"] = [
+				["{$address} ads.example.com remark, with, commas"], PfbDnsblParseMode::Ports, 'Deny_Both', ['ads.example.com'], [], 0,
+			];
+		}
 
 		$cases['phishtank rows'] = [[
 			$ptHeader,
