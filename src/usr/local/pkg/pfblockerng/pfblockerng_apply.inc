@@ -460,7 +460,8 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		// the 'iblock' extension, absent from the 'regex' parser list. Anchored on
 		// the WHOLE shape, split at the LAST colon (issue #1923: a bare "contains
 		// '-' and ':'" test mangles unrelated lines; an org name may contain ':').
-		if (preg_match('/^.*:((?:\d{1,3}\.){3}\d{1,3}-(?:\d{1,3}\.){3}\d{1,3})$/', $line, $pfb_iblock)) {
+		// A row that starts with an address, a network or a range, then a blank or '#', lists that: the rest is a remark.
+		if (preg_match('/^(?!(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2}|-(?:\d{1,3}\.){3}\d{1,3})?[\s#]).*:((?:\d{1,3}\.){3}\d{1,3}-(?:\d{1,3}\.){3}\d{1,3})$/', $line, $pfb_iblock)) {
 			$line = $pfb_iblock[1];
 		}
 		if (strpos($line, ' ') !== FALSE) {
@@ -591,6 +592,8 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 	if ($vtype == '_v4' && ($pftype == 'regex' || $parse_error)) {
 		if (strpos($raw_line, '-') !== FALSE && strpos($raw_line, '.') !== FALSE &&
 			preg_match($config['range'], $raw_line, $matches)) {
+			// ip_range_to_subnet_array() refuses a zero-padded octet; it is decimal here, as in a single address.
+			$matches = preg_replace('/\b0+(?=\d)/', '', $matches);
 			$a_cidr = ip_range_to_subnet_array($matches[1], $matches[2]);
 			if (!empty($a_cidr)) {
 				foreach ($a_cidr as $cidr) {
