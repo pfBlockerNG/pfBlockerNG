@@ -35,7 +35,8 @@ declare(strict_types=1);
  * `received` (TRUE: the node accepted the legacy payload it now holds, so the pass starts suppressed), `reload` ("ok"
  * or "missing"), `dispatchHeld` (TRUE:
  * the caller already holds the scheduler dispatcher lock, as a scheduled tick does), `writeConfigFail` (write_config()
- * descriptions that fail), `writeConfigFailAs` (what it returns then: FALSE unless told otherwise, or -1), `writeConfigThrow` (write_config() descriptions that throw), `save` (TRUE: a settings-save pass),
+ * descriptions that fail), `writeConfigFailAs` (what it returns then: FALSE unless told otherwise, or -1), `writeConfigThrow` (write_config() descriptions that throw), `cronThrow`
+ * (TRUE: removing a crontab entry throws, which stops the apply after its pushes), `save` (TRUE: a settings-save pass),
  * `keepNotices` (TRUE: the notices of the step before stand; the first step has none to keep), `pendingToken` (the pending mark holds exactly this token). The
  * record of a pass, compacted by corpus_compact(), is what the test compares with the step's `expect`.
  *
@@ -646,6 +647,9 @@ foreach ($sc['steps'] as $step) {
 			throw new RuntimeException("write_config({$desc}) throws, as the scenario asks");
 		}
 		$GLOBALS['pfb_test_write_config_result'] = in_array($desc, $failing, TRUE) ? $step['writeConfigFailAs'] ?? FALSE : TRUE;
+	};
+	$GLOBALS['pfb_test_install_cron_hook'] = empty($step['cronThrow']) ? NULL : static function (string $command): void {
+		throw new RuntimeException("install_cron_job({$command}) throws, as the scenario asks");
 	};
 	if (!empty($step['openRecord'])) {
 		$time = time() - 100;

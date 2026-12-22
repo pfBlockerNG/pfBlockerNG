@@ -1113,8 +1113,8 @@ final class OutpostApplyTest extends TestCase
 	{
 		$third = ['192.0.2.77'];
 		[, $stopped, $retried] = $this->runSteps([self::prime([self::group('Abuse')]),
-			self::at([self::ABUSE => ['1', self::OLD]]) + ['config' => ['nat/rule' => [['source' => ['address' => 'pfB_Abuse']]]],
-				'writeConfigThrow' => ["pfBlockerNG: update NAT rule(s) aliasnames to include '_v4' suffix"],
+			self::at([self::ABUSE => ['1', self::OLD]]) + ['config' => ['cron/item' => [['command' => '/usr/local/www/pfblockerng/pfblockerng.php tick ']]],
+				'cronThrow' => TRUE,
 				'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)]),
 					'core' => [self::full(self::ABUSE, '2', self::NEW), self::text(self::NEW)]]],
 			['pfctlFail' => ['pfB_Abuse_v4.replace'], 'apply' => ['request' => self::request([self::resource(self::ABUSE, '3', 1)]),
@@ -1124,6 +1124,20 @@ final class OutpostApplyTest extends TestCase
 		$this->assertStringContainsString('throws, as the scenario asks', $stopped['log'], 'before: and stopped after it');
 		$this->assertSame([$third, self::NEW], array_column(self::pushes($retried), 'lines'));
 		$this->assertSame(['pfB_Abuse_v4.txt' => self::NEW], $retried['mirrors']);
+	}
+
+	/** Issue #5394: GIVEN the user's NAT rules name pfB_ aliases without a family suffix WHEN an apply runs THEN each rule keeps the alias it names. */
+	public function testAnApplyLeavesTheAliasesInTheUsersNatRulesAlone(): void
+	{
+		$nat = [['descr' => 'mine', 'source' => ['any' => ''], 'destination' => ['address' => 'pfB_DNSBL_VIPs', 'port' => '80']],
+			['descr' => 'mine too', 'source' => ['address' => 'pfB_Europe', 'not' => ''], 'destination' => ['address' => 'pfB_Abuse_v4']]];
+		$r = $this->applyOnce(self::at([self::ABUSE => ['1', self::OLD]]) + ['config' => ['nat/rule' => $nat],
+			'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)]),
+				'core' => [self::full(self::ABUSE, '2', self::NEW), self::text(self::NEW)]]]);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertSame(['pfB_Abuse_v4 replace'], self::verbs($r), 'before: the apply ran');
+		$this->assertSame($nat, $r['nat']);
 	}
 
 	/** Issue #5132: GIVEN a table whose first load failed WHEN the next generation fails too THEN the mirror pf never held is not loaded back. */
