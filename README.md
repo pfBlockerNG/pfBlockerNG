@@ -232,9 +232,11 @@ the log names the set and the field, and the Update goes on. For example, a
 ```python
 def hook(ctx):
     telegram = ctx["secrets"]["telegram"]
-    http.post("https://api.telegram.org/bot" + telegram["token"] + "/sendMessage",
-              json.encode({"chat_id": telegram["chat"], "text": "pfBlockerNG updated"}),
-              headers = {"Content-Type": "application/json"})
+    http.post(
+        "https://api.telegram.org/bot" + telegram["token"] + "/sendMessage",
+        json.encode({"chat_id": telegram["chat"], "text": "pfBlockerNG updated"}),
+        headers={"Content-Type": "application/json"},
+    )
 ```
 
 A secret written into the script itself is the administrator's own
