@@ -4590,8 +4590,11 @@ function pfb_header_reserved_error(string $header): string
  * pfb_ip_group_name_reserved_error — reject an IPv4/IPv6 group name whose alias
  * pfB_<name>_v4/_v6 is one pfBlockerNG builds itself (issue #4593): DNSBL-IP
  * (pfB_DNSBLIP_v4) or a GeoIP continent (pfB_Africa_v4). Such a group would share
- * that alias and its alias file. A DNSBL group's alias is DNSBL_<name>, so this
- * applies to IP groups only. The match is case-sensitive, as pf alias names are.
+ * that alias and its alias file. Also reject a name that gives the group's rule,
+ * described pfB_<name>_v4/_v6, the marker of the DoT/DoQ Block or DNS Redirect
+ * rules (issue #5414): DoT_Block and DoT_Block_x, but not DoT_Blocked. A DNSBL
+ * group's alias is DNSBL_<name>, so this applies to IP groups only. The match is
+ * case-sensitive, as pf alias names are.
  *
  * @param  string $name  Candidate IP group name.
  * @return string        Human-readable error, or '' when not reserved.
@@ -4601,6 +4604,10 @@ function pfb_ip_group_name_reserved_error(string $name): string
 	global $pfb;
 	if ($name === 'DNSBLIP' || in_array("pfB_{$name}", $pfb['continents'], TRUE)) {
 		return "Name '{$name}' is reserved by pfBlockerNG (DNSBL-IP or a GeoIP continent alias) and cannot be used for an IP group.";
+	}
+	$rule_descr = "pfB_{$name}_";	// 'v4' or 'v6' follows
+	if (str_starts_with($rule_descr, PFB_DOT_BLOCK_DESCR_PFX) || str_starts_with($rule_descr, PFB_DNS_REDIR_DESCR_V4_PFX)) {
+		return "Name '{$name}' is reserved by pfBlockerNG (DoT/DoQ Block and DNS Redirect rules) and cannot be used for an IP group.";
 	}
 	return '';
 }
