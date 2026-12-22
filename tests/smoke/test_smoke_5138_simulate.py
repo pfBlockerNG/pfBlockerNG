@@ -238,13 +238,14 @@ def test_pf_passes_and_translates_what_the_simulator_says(box: Box, client_vm: S
     ]
     assert filters, f"no filter rule passed it: {result}"
 
-    _client(
+    ran = _client(
         client_vm,
-        f'ip route replace {VICTIM}/32 via {PFSENSE_LAN_IP} dev "$dev"; '
+        f'ip route replace {dst}/32 via {PFSENSE_LAN_IP} dev "$dev"; '
         f"curl -s -o /dev/null --connect-timeout 3 --max-time 5 --interface {src} --local-port {sport} "
         f"http://{dst}:{dport}/smoke5138.txt; echo rc=$?",
     )
     states = _states(box.vm, sport)
+    print(f"civm: {ran.stdout.strip()} {ran.stderr.strip()}")
     print("\n".join(f"{head} rule {nr}" for head, nr in states), flush=True)
     for step in filters:
         assert _nr(step["Rule"]) in {nr for _, nr in states}, f"no state of {step['Rule']}: {states}"
