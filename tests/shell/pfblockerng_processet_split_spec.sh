@@ -39,16 +39,13 @@ RUNNER
 		printf '198.51.100.1\n198.51.100.2\n' > "${etdir}/ET_Cnc.txt"
 		printf '198.51.100.3\n' > "${etdir}/ET_Oldname.txt"
 	}
-	cleanup() {
-		chmod -R u+w "${work}" 2>/dev/null
-		rm -rf "${work}"
-	}
+	cleanup() { rm -rf "${work}"; }
 	Before 'setup'
 	After 'cleanup'
 
-	# Every file of the category folder, hidden ones included, with its content.
+	# Every category file that holds rows, with its content.
 	category_files() {
-		(cd "${etdir}" && find . ! -name . -type f -size +0 -exec grep -H . {} + | sort | head -n 20)
+		(cd "${etdir}" && find . -type f -exec grep -H . {} + | sort)
 	}
 
 	Context 'on a completed pass'
@@ -117,6 +114,7 @@ RUNNER
 			The status should be failure
 			The result of function category_files should equal "${previous_files}"
 			The path "${etdir}/ET_Spam.txt" should not be exist
+			The path "${etdir}/.split" should not be exist
 		End
 
 		It 'keeps the previous files when the selected categories cannot be collected'
@@ -128,17 +126,33 @@ RUNNER
 			The output should include 'ET processing failed'
 			The result of function category_files should equal "${previous_files}"
 			The path "${etdir}/ET_Spam.txt" should not be exist
+			The path "${etdir}/.split" should not be exist
 		End
 
 		It 'keeps the previous files when the match list cannot be published'
-			Skip if 'root ignores directory permissions' [ "$(id -u)" -eq 0 ]
-			chmod 555 "${pfbmatchgen}"
+			rmdir "${pfbmatchgen}"
 			When run sh "${runner}"
 			The status should be failure
 			The output should include 'ET processing failed'
 			The stderr should be present
 			The result of function category_files should equal "${previous_files}"
 			The path "${etdir}/ET_Spam.txt" should not be exist
+			The path "${etdir}/.split" should not be exist
+		End
+
+		It 'keeps the previous files when the new ones cannot be moved over them'
+			mkdir "${work}/shim"
+			cat > "${work}/shim/mv" <<SHIM
+#!/bin/sh
+case "\$*" in *"${etdir}/") exit 1 ;; esac
+exec "$(command -v mv)" "\$@"
+SHIM
+			chmod +x "${work}/shim/mv"
+			When run env PATH="${work}/shim:${PATH}" sh "${runner}"
+			The status should equal 1
+			The output should include 'ET processing failed'
+			The result of function category_files should equal "${previous_files}"
+			The path "${etdir}/.split" should not be exist
 		End
 	End
 
