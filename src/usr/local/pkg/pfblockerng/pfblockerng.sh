@@ -2454,6 +2454,8 @@ processxlsx() {
 	# is "${tmpdir}/xlsx.rc" -- still inside the run's own 0700 mktemp directory.
 	xlsxtarrc="${tmpxlsx%/}.rc"
 	xlsxstage="${pfborig}${alias}.orig.tmp"
+	xlsxaddr='(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)'
+	xlsxaddr="${xlsxaddr}\.${xlsxaddr}\.${xlsxaddr}\.${xlsxaddr}"
 
 	# Only ONE status may be lost to the pipe, and neither of the two that decide
 	# the feed is expendable: POSIX sh has no `pipefail` (and `set -o pipefail` is
@@ -2471,8 +2473,8 @@ processxlsx() {
 	# workbook that is not a plain file is refused before it is read. The part reaches
 	# `grep` through a pipe, which the per-file ceiling never bounds, so its line length
 	# is bounded here: `tr` cuts at every ASCII byte that is neither a word character nor
-	# a dot (tags included), which is already a word boundary to `grep -w`, so the matches
-	# are unchanged; bytes above ASCII stay, as a letter they spell is part of a word.
+	# a dot, slash or dash (tags included), which is already a word boundary to `grep -w`;
+	# bytes above ASCII stay, as a letter they spell is part of a word.
 	# A run longer than that is DROPPED, never split: a split is a line end inside the
 	# run, which `grep -w` would read as a word boundary the cell never had (4095 letters
 	# glued to 192.0.2.10 published 92.0.2.10). `fold` cuts every run into pieces of at
@@ -2482,14 +2484,25 @@ processxlsx() {
 	# dropped as well: fail-closed, an address lost but never one the cell did not hold.
 	# In a workbook that line is the cell's closing tag. All three run on bytes
 	# (LC_ALL=C), whatever the caller's locale.
+	# `awk` also cuts a run at each slash and dash, unless the whole run is one network
+	# (address/0-32) or one range (address-address), which the list parser reads (issue #5372).
 	"${pathtar}" -xf "${pfborig}${alias}.raw" --no-same-owner --no-same-permissions --numeric-owner \
 		--no-xattrs --no-acls --no-fflags --include='*.[xX][lL][sS][xX]' --exclude='*/*' -C "${tmpxlsx}" &&
 		set -- "${tmpxlsx}"*.[xX][lL][sS][xX] &&
 		[ -f "$1" ] && [ ! -L "$1" ] &&
 		{ "${pathtar}" -xOf "$1" "xl/sharedStrings.xml" || echo "$?" > "${xlsxtarrc}"; } |
-			LC_ALL=C tr -c 'A-Za-z0-9_.\n\200-\377' '\n' | LC_ALL=C fold -b -w 4096 |
-			LC_ALL=C awk 'length($0) >= 4096 { long = 1; next } long { long = 0; next } { print }' |
-			grep -aoEw "(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)" > "${xlsxstage}"
+			LC_ALL=C tr -c 'A-Za-z0-9_./\n\200-\377-' '\n' | LC_ALL=C fold -b -w 4096 |
+			LC_ALL=C awk '
+				BEGIN {
+					octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
+					address = octet "\\." octet "\\." octet "\\." octet
+					whole = "^" address "(/([12]?[0-9]|3[0-2])|-" address ")$"
+				}
+				length($0) >= 4096 { long = 1; next }
+				long { long = 0; next }
+				/[\/-]/ && $0 !~ whole { gsub(/[\/-]/, "\n") }
+				{ print }' |
+			grep -aoEw "${xlsxaddr}(/[0-9]{1,2}|-${xlsxaddr})?" > "${xlsxstage}"
 	xlsxrc=$?
 	# tar's stashed status is read only when `grep` ran to completion -- exit 0 or
 	# its no-match 1 -- and BEFORE the publish: a partial read still emits an
