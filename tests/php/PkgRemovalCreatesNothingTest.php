@@ -60,6 +60,14 @@ final class PkgRemovalCreatesNothingTest extends TestCase
 		$this->assertSame([], $this->packageSections());
 	}
 
+	public function testAKeepOnRemovalWritesNoDnsblSectionItDidNotHave(): void
+	{
+		$GLOBALS['config'] = ['installedpackages' => ['pfblockerng' => ['config' => [['enable_cb' => 'on', 'pfb_keep' => 'on']]]]];
+		$GLOBALS['pfb']['hook_lifecycle'] = 'uninstall';
+		@pfb_apply_enter();
+		$this->assertSame(['pfblockerng'], $this->packageSections());
+	}
+
 	public function testOutsideARemovalTheFoldersAndTheDnsblPolicyAreStillSetUp(): void
 	{
 		@pfb_global();

@@ -19068,7 +19068,8 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	// hooks fired so external consumers reconfigure to the off state), a no-op if already off.
 	$pfb['save'] = $pfb['install'] = TRUE;
 	// #684: publish the pkg transition to the hooks fired by the disable pass below (they get
-	// PFB_PRE_UNINSTALL=1). Context only -- pfBlockerNG does not branch on it.
+	// PFB_PRE_UNINSTALL=1). It also keeps the removal from creating what it removes: pfb_global() makes no folder and the apply
+	// entry writes no DNSBL policy while it is set (issue #5288).
 	$pfb['hook_lifecycle'] = 'uninstall';
 
 	update_status("Removing pfBlockerNG...");
