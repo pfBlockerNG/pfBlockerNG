@@ -196,10 +196,69 @@ function pfb_dnsbl_custom_row(string $aliasname, mixed $custom): array {
 }
 
 // issue #5317: a Deny group's Custom List with Enable Domain/AS holds the addresses its domains and AS numbers resolve
-// to, not addresses the user typed, so Suppression's private/reserved filter applies to them as to a feed's. $deny is
-// the loop's deny-table flag ($pfbarr['adv']): a Deny list with Advanced Invert is an exception set and keeps them.
+// to, not addresses the user typed, so Suppression's private/reserved filter and its list (issue #5431) apply to them
+// as to a feed's. $deny is the loop's deny-table flag ($pfbarr['adv']): a Deny list with Advanced Invert is an
+// exception set and keeps them.
 function pfb_ip_custom_list_resolved(array $list, bool $custom, bool $deny): bool {
 	return $deny && $custom && ($list['whois_convert'] ?? '') == 'on';
+}
+
+/**
+ * Take the Suppression list's addresses out of one member file of a Deny alias: a feed's, or the Custom List's when it
+ * holds resolved addresses (pfb_ip_custom_list_resolved()).
+ *
+ * @param bool $suppression_body_active pfb_ip_suppress_body_for_vtype() for the alias.
+ * @param bool $pfbrunonce              TRUE until the family's statistics header has been printed.
+ */
+function pfb_ip_suppress_member(string $header, string $vtype, string $pfbfolder, bool $suppression_body_active,
+    bool &$pfbrunonce): void {
+	global $pfb;
+
+	$elog = ">> {$pfb['log']} 2>&1";
+	$header_esc = escapeshellarg($header);
+	// Script to run suppression process (print header only)
+	if ($pfbrunonce && $pfb['supp'] === PfbToggle::On && $vtype == '_v4' && $pfb['supp_update']
+	    && pfb_ip_suppress_list_present($pfb['supptxt'])) {
+		exec("{$pfb['script']} suppress suppressheader {$elog}");
+		$pfbrunonce = FALSE;
+	}
+	// Script to run suppression process (body) — feed-changed aliases, OR any
+	// alias recompute rewrote this pass (issue #1084 review: recompute rewrites
+	// every family alias on any trigger, not just feed-changed ones).
+	if ($suppression_body_active && $vtype == '_v4'
+	    && pfb_ip_suppress_list_present($pfb['supptxt'])) {
+		if ($pfb['dup'] === PfbToggle::On) {
+			exec("{$pfb['script']} suppress {$header_esc} {$pfbfolder} on {$elog}");
+		} else {
+			exec("{$pfb['script']} suppress {$header_esc} {$pfbfolder} off {$elog}");
+		}
+	}
+
+	// ADR-53: v6 sibling of the v4 suppression block above -- a direct
+	// PHP call (pfb_suppress_file_v6()), no shell round-trip (ADR-53 §2.1 v6
+	// wiring). No masterfile/dedup resync here: that bookkeeping is v4-only
+	// (§1.2). $pfbrunonce is reset TRUE at the top of EVERY vtype pass (see
+	// the "$pfbrunonce = TRUE;" above the caller's alias loop), so it is still
+	// available -- untouched by the v4 branch above during a '_v6' pass --
+	// to gate this print-once header the same way v4 gates its own.
+	if ($pfbrunonce && $pfb['supp'] === PfbToggle::On && $vtype == '_v6' && $pfb['supp_update']) {
+		$supp_v6_header = "\n===[ Suppression Stats (v6) ]===============================\n\n"
+			. sprintf("%-20s %-10s %-10s\n", 'List', 'Pre', 'Suppress')
+			. "-------------------------------------------------------------\n";
+		@file_put_contents("{$pfb['log']}", $supp_v6_header, FILE_APPEND);
+		$pfbrunonce = FALSE;
+	}
+	if ($suppression_body_active && $vtype == '_v6'
+	    && pfb_ip_suppress_list_present($pfb['supptxt_v6'])) {
+		$member_file = "{$pfbfolder}/{$header}.txt";
+		$pre_count   = count(@file($member_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []);
+		if (pfb_suppress_file_v6($member_file, "{$pfb['supptxt_v6']}")) {
+			$post_count = count(@file($member_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []);
+			@file_put_contents("{$pfb['log']}", sprintf("%-20s %-10s %-10s\n", $header, $pre_count, $post_count), FILE_APPEND);
+		} else {
+			pfb_logger(" Suppression {$header}: v6 suppression failed; keeping previous list", 2);
+		}
+	}
 }
 
 /** @return array{count:int,loggable:bool} */
@@ -1404,7 +1463,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	// One process can run several passes: each pass takes its own inventory and builds its own rule templates.
 	$pfb['existing'] = $pfb['actual'] = array_fill_keys(array('match', 'permit', 'deny', 'native', 'dnsbl'), array());
-	$pfb['custom_deny'] = array();	// Deny Custom List headers: the pMAX/dMAX passes keep their rows (pfblockerng.sh)
+	$pfb['custom_deny'] = array();	// Deny Custom List headers, for the pMAX/dMAX passes (pfblockerng.sh, pfbcustomlists)
 	foreach (array('permit_inbound', 'permit_outbound', 'deny_inbound', 'deny_outbound', 'match_inbound',
 	    'match_outbound', 'permit_self', 'deny_self', 'match_self') as $pfb_template) { $pfb[$pfb_template] = array(); }
 
@@ -1546,7 +1605,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								elseif (strpos($list['action'], 'Deny') !== FALSE) {
 									$pfb['existing']['deny'][]	= "{$header}";
 									if (isset($row['custom'])) {
-										$pfb['custom_deny'][]	= "{$header}";
+										$pfb['custom_deny'][]	= $header . (pfb_ip_custom_list_resolved($list, TRUE, TRUE) ? ' resolved' : '');
 									}
 								}
 								elseif ($list['action'] == 'Alias_Native') {
@@ -4724,8 +4783,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// change. Consumed by pfb_ip_suppress_body_active() / pfb_ip_closing_pass_active().
 	$pfb_recompute_ran_v4 = FALSE;
 	$pfb_recompute_ran_v6 = FALSE;
-	// pfblockerng.sh reads it as ${pfbcustomlists}: Suppression never carves a Custom List, so a /24 that feeds also
-	// hold is not folded into one.
+	// pfblockerng.sh reads it as ${pfbcustomlists}, which says how the pMAX/dMAX passes treat the lists named here.
 	pfb_ip_recompute_memberlist_write("{$pfb['dbdir']}/pfb_recompute_custom.lists", $pfb['custom_deny']);
 
 	foreach (array('v4', 'v6') as $pfb_rec_family) {
@@ -4869,6 +4927,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					$pfbupdate	= FALSE;
 					$alias_ips	= '';	// IP Collection of all Lists in the Alias
 					$urlvalue	= '';	// Firewall: Aliases value field
+					$suppression_body_active = pfb_ip_suppress_body_for_vtype($pfb['supp'] === PfbToggle::On, $vtype, $pfb['supp_update'], $pfbadv, in_array($alias, $final_alias_old), $pfb_recompute_ran_v4, $pfb_recompute_ran_v6);
 
 					if (isset($list['row'])) {
 						foreach ($list['row'] as $row) {
@@ -4887,7 +4946,6 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									pfb_logger("\n Invalid Aliasname:{$list['aliasname']}{$vtype} | Header:{$row['header']}{$vtype}, *skipping*", 1);
 									continue;
 								}
-								$header_esc	= escapeshellarg($header);
 								$urlvalue	.= "{$header},";
 
 								$pfctlck = pfb_pfctl_table_count($alias);
@@ -4900,50 +4958,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									|| in_array($alias, $final_alias_old)
 									|| empty($pfctlck);
 								if (file_exists("{$pfbfolder}/{$header}.txt") && $member_eligible) {
-									$suppression_body_active = pfb_ip_suppress_body_for_vtype($pfb['supp'] === PfbToggle::On, $vtype, $pfb['supp_update'], $pfbadv, in_array($alias, $final_alias_old), $pfb_recompute_ran_v4, $pfb_recompute_ran_v6);
-									// Script to run suppression process (print header only)
-									if ($pfbrunonce && $pfb['supp'] === PfbToggle::On && $vtype == '_v4' && $pfb['supp_update']
-									    && pfb_ip_suppress_list_present($pfb['supptxt'])) {
-										exec("{$pfb['script']} suppress suppressheader {$elog}");
-										$pfbrunonce = FALSE;
-									}
-									// Script to run suppression process (body) — feed-changed aliases, OR any
-									// alias recompute rewrote this pass (issue #1084 review: recompute rewrites
-									// every family alias on any trigger, not just feed-changed ones).
-									if ($suppression_body_active && $vtype == '_v4'
-									    && pfb_ip_suppress_list_present($pfb['supptxt'])) {
-										if ($pfb['dup'] === PfbToggle::On) {
-											exec("{$pfb['script']} suppress {$header_esc} {$pfbfolder} on {$elog}");
-										} else {
-											exec("{$pfb['script']} suppress {$header_esc} {$pfbfolder} off {$elog}");
-										}
-									}
-
-									// ADR-53: v6 sibling of the v4 suppression block above -- a direct
-									// PHP call (pfb_suppress_file_v6()), no shell round-trip (ADR-53 §2.1 v6
-									// wiring). No masterfile/dedup resync here: that bookkeeping is v4-only
-									// (§1.2). $pfbrunonce is reset TRUE at the top of EVERY vtype pass (see
-									// the "$pfbrunonce = TRUE;" above the alias loop), so it is still
-									// available -- untouched by the v4 branch above during a '_v6' pass --
-									// to gate this print-once header the same way v4 gates its own.
-									if ($pfbrunonce && $pfb['supp'] === PfbToggle::On && $vtype == '_v6' && $pfb['supp_update']) {
-										$supp_v6_header = "\n===[ Suppression Stats (v6) ]===============================\n\n"
-											. sprintf("%-20s %-10s %-10s\n", 'List', 'Pre', 'Suppress')
-											. "-------------------------------------------------------------\n";
-										@file_put_contents("{$pfb['log']}", $supp_v6_header, FILE_APPEND);
-										$pfbrunonce = FALSE;
-									}
-									if ($suppression_body_active && $vtype == '_v6'
-									    && pfb_ip_suppress_list_present($pfb['supptxt_v6'])) {
-										$member_file = "{$pfbfolder}/{$header}.txt";
-										$pre_count   = count(@file($member_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []);
-										if (pfb_suppress_file_v6($member_file, "{$pfb['supptxt_v6']}")) {
-											$post_count = count(@file($member_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []);
-											@file_put_contents("{$pfb['log']}", sprintf("%-20s %-10s %-10s\n", $header, $pre_count, $post_count), FILE_APPEND);
-										} else {
-											pfb_logger(" Suppression {$header}: v6 suppression failed; keeping previous list", 2);
-										}
-									}
+									pfb_ip_suppress_member($header, $vtype, $pfbfolder, $suppression_body_active, $pfbrunonce);
 
 									$alias_ips .= file_get_contents("{$pfbfolder}/{$header}.txt");
 									$pfbupdate = TRUE;
@@ -4963,6 +4978,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						$custom_eligible = file_exists("{$pfbfolder}/{$aliasname}.txt")
 							&& ($pfb_cross_list || in_array($alias, $final_alias_old) || empty($pfctlck));
 						if ($custom_eligible) {
+							// Suppression never carves a typed Custom List; one that Enable Domain/AS resolved is
+							// suppressed like a feed (issue #5431).
+							if (pfb_ip_custom_list_resolved($list, TRUE, $pfbadv)) {
+								pfb_ip_suppress_member($aliasname, $vtype, $pfbfolder, $suppression_body_active, $pfbrunonce);
+							}
 							$alias_ips .= file_get_contents("{$pfbfolder}/{$aliasname}.txt");
 							$pfbupdate = TRUE;
 						}

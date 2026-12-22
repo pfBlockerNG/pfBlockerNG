@@ -49,6 +49,7 @@ probe) -- mirrors the minimal ``test_smoke_714_asn_geoip.py`` deploy shape.
 from __future__ import annotations
 
 import os
+import subprocess
 from collections.abc import Iterator
 
 import pytest
@@ -592,6 +593,80 @@ def test_suppression_cidr_v6_floor_clamps_wide_cidr_to_bare_host(deployed_vm: Sm
     assert matched, f"expected the clamped bare host {cidr_base} to STILL match {spec.alias}; pfctl said: {raw!r}"
     matched, raw = h.pfctl_table_test_raw(deployed_vm, spec.alias, sibling)
     assert matched, f"expected {sibling} to remain unaffected by the CIDR floor; pfctl said: {raw!r}"
+
+
+# --------------------------------------------------------------------------- #
+# Custom List -- a typed entry is exempt, a resolved one is suppressed (issue #5431)
+# --------------------------------------------------------------------------- #
+
+_ASN_CSV = "/usr/local/share/GeoIP/asn.csv"
+
+
+@pytest.fixture
+def asn_table(deployed_vm: SmokeVM) -> Iterator[None]:
+    """Stage an asn.csv in which the private-use AS64500 owns one public range per family."""
+    csv = (
+        "start_ip,end_ip,asn,name,domain\n"
+        "81.169.3.0,81.169.3.255,AS64500,Smoke,example.net\n"
+        "2606:4700:aa::,2606:4700:aa::ffff,AS64500,Smoke,example.net\n"
+    )
+    saved = f"{_ASN_CSV}.smoke-saved"
+    deployed_vm.ssh(f"mkdir -p {_ASN_CSV.rpartition('/')[0]}; if [ -e {_ASN_CSV} ]; then mv {_ASN_CSV} {saved}; fi")
+    try:
+        staged = subprocess.run(
+            deployed_vm.ssh_argv("tee", _ASN_CSV), input=csv.encode(), capture_output=True, timeout=30
+        )
+        assert staged.returncode == 0, f"could not stage {_ASN_CSV}: rc={staged.returncode} {staged.stderr!r}"
+        yield
+    finally:
+        deployed_vm.ssh(f"rm -f {_ASN_CSV}; if [ -e {saved} ]; then mv {saved} {_ASN_CSV}; fi")
+
+
+@pytest.mark.usefixtures("asn_table")
+@pytest.mark.parametrize(
+    ("family", "suppressed", "neighbour", "feed_host", "bits"),
+    [
+        ("v4", "81.169.3.4", "81.169.3.5", "83.246.7.7", 32),
+        ("v6", "2606:4700:aa::4", "2606:4700:aa::5", "2606:4700:99::10", 128),
+    ],
+    ids=["v4", "v6"],
+)
+def test_suppression_applies_to_a_resolved_custom_list_not_to_a_typed_one(
+    deployed_vm: SmokeVM, family: str, suppressed: str, neighbour: str, feed_host: str, bits: int
+) -> None:
+    """Scenario: the Suppression list and a Deny group's Custom List.
+
+    Given: a suppressed address, typed into the Custom List of a Deny group beside a feed,
+    When:  an update runs,
+    Then:  the address is in the pf table, because the user typed it.
+
+    When:  the Custom List is changed to an AS number whose range holds the address, with Enable Domain/AS on,
+    Then:  the address is no longer in the table, and its neighbour in the same range is.
+    """
+    vm = deployed_vm
+    feed_url = h.write_local_feed(vm, f"smoke_5431_{family}.txt", f"{feed_host}\n")
+    spec = h.IpCase(aliasname=f"s5431{family}", feed_url=feed_url, header=f"s5431{family}", family=family)
+    group = f"{h.CFG_IP_V6_LISTS if family == 'v6' else h.CFG_IP_V4_LISTS}/0"
+    h.inject(vm, spec)
+    _set_suppression(vm, **{family: [f"{suppressed}/{bits}"]})
+
+    h.config_set(vm, f"{group}/custom", h._b64_textarea([suppressed, neighbour]))
+    h.reload(vm, "updateip", wait_unbound=False)
+    h.apply_filter_sync(vm)
+    for host in (feed_host, neighbour, suppressed):
+        matched, raw = h.pfctl_table_test_raw(vm, spec.alias, host)
+        assert matched, f"typed Custom List: expected {host} to match {spec.alias}; pfctl said: {raw!r}"
+
+    h.config_set(vm, f"{group}/custom", h._b64_textarea(["AS64500"]))
+    h.config_set(vm, f"{group}/whois_convert", "on")
+    h.reload(vm, "updateip", wait_unbound=False)
+    h.apply_filter_sync(vm)
+    lines = _member_lines(vm, f"{spec.aliasname}_custom_{family}")
+    for host in (feed_host, neighbour):
+        matched, raw = h.pfctl_table_test_raw(vm, spec.alias, host)
+        assert matched, f"resolved Custom List: expected {host} to match {spec.alias}; pfctl: {raw!r}; list: {lines}"
+    matched, raw = h.pfctl_table_test_raw(vm, spec.alias, suppressed)
+    assert not matched, f"resolved Custom List: expected {suppressed} not to match; pfctl: {raw!r}; list: {lines}"
 
 
 # --------------------------------------------------------------------------- #

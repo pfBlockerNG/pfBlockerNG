@@ -1729,7 +1729,8 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 			<ol>
 				<li>IP addresses and CIDRs, entered directly.</li>
 				<li>Domain names or AS numbers, converted to addresses at update time. Select <strong>Enable Domain/AS</strong> for this mode; AS numbers need <strong>ASN IPinfo Token</strong> on <strong>IP</strong>.</li>
-			</ol>' . $alias_roles;
+			</ol>
+			<p>In a Deny group with <strong>Suppression</strong> enabled on <strong>IP</strong>, <strong>Enable Domain/AS</strong> keeps no private, reserved or suppressed address. To block such an address, enter it directly in the <strong>Custom List</strong> of a Deny group without <strong>Enable Domain/AS</strong>.</p>' . $alias_roles;
 }
 else {
 	$custom_txt = '<p>Enter one domain per line; add <code># comment</code> after an entry. Put regular expressions in <strong>Regex List</strong> on <strong>DNS</strong> &gt; <strong>DNSBL</strong>.</p>';
