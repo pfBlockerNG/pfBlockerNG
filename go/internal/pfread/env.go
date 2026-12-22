@@ -1,0 +1,249 @@
+package pfread
+
+import (
+	"cmp"
+	"errors"
+	"maps"
+	"net/netip"
+	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/fwsim"
+)
+
+// Env answers the firewall simulator from what pf and the routing table hold now.
+type Env struct {
+	*Loaded
+	Table  func(table string, a netip.Addr) (entry netip.Prefix, held bool, err error) // pfnl.Conn.InTable
+	Lookup func(a netip.Addr) fwsim.Route                                              // the routing table's route to the address
+	IPsec  []Policy                                                                    // the outbound IPsec policies, in order
+}
+
+// Holds answers for the sets that Convert names.
+func (e Env) Holds(set string, a netip.Addr, in string) fwsim.Holding {
+	switch {
+	case strings.HasPrefix(set, "<"):
+		entry, held, err := e.Table(strings.Trim(set, "<>"), a)
+		switch {
+		case errors.Is(err, syscall.ESRCH): // a table that no rule loaded: pf matches nothing with it
+		case err != nil:
+			return fwsim.Holding{Why: "table"}
+		case held:
+			return fwsim.Holding{Is: fwsim.Yes, Entry: entry}
+		}
+		return fwsim.Holding{Is: fwsim.No}
+	case strings.HasPrefix(set, "("):
+		return e.dynamic(strings.Split(strings.Trim(set, "()"), ":"), a)
+	case (set == "no-route" || set == "urpf-failed") && a.Is6() && (a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
+		a.IsInterfaceLocalMulticast()): // pf_routable takes an address with a scope as routable
+		return fwsim.Holding{Is: fwsim.No}
+	case set == "no-route": // pf_routable without an interface takes any route, a reject or blackhole one too
+		switch r := e.Lookup(a); {
+		case r.ID == noRoute.ID:
+			return fwsim.Holding{Is: fwsim.Yes}
+		case r.ID != "" || r.Kind != fwsim.RouteUnknown: // a route, though perhaps one whose interface is not known
+			return fwsim.Holding{Is: fwsim.No}
+		default:
+			return fwsim.Holding{Why: r.Why}
+		}
+	case set == "urpf-failed": // the route back to the source does not leave by the interface the packet came in on
+		if slices.Contains(e.Groups["enc"], in) { // pf_routable skips the check on IPsec's interfaces
+			return fwsim.Holding{Is: fwsim.No}
+		}
+		return truth(e.Lookup(a), func(r fwsim.Route) bool { return r.Kind == fwsim.RouteNone || r.Out != in })
+	}
+	return fwsim.Holding{Why: "set_name"}
+}
+
+// noRoute is the routing table's answer for an address that no route holds.
+var noRoute = fwsim.Route{ID: "route/none", Kind: fwsim.RouteNone}
+
+// once is the Env that gives each question of a table or of the routing table the answer it first got, as the simulator wants answers
+// from one moment: two rules asking the same see the same.
+func (e Env) once() Env {
+	type question struct {
+		table string
+		a     netip.Addr
+	}
+	type answer struct {
+		entry netip.Prefix
+		held  bool
+		err   error
+	}
+	tables, routes := map[question]answer{}, map[netip.Addr]fwsim.Route{}
+	table, lookup := e.Table, e.Lookup
+	e.Table = func(t string, a netip.Addr) (netip.Prefix, bool, error) {
+		x, ok := tables[question{t, a}]
+		if !ok {
+			x.entry, x.held, x.err = table(t, a)
+			tables[question{t, a}] = x
+		}
+		return x.entry, x.held, x.err
+	}
+	e.Lookup = func(a netip.Addr) fwsim.Route {
+		r, ok := routes[a]
+		if !ok {
+			r = lookup(a)
+			routes[a] = r
+		}
+		return r
+	}
+	return e
+}
+
+func truth(r fwsim.Route, yes func(fwsim.Route) bool) fwsim.Holding {
+	switch {
+	case r.Kind == fwsim.RouteUnknown:
+		return fwsim.Holding{Why: r.Why}
+	case yes(r):
+		return fwsim.Holding{Is: fwsim.Yes}
+	}
+	return fwsim.Holding{Is: fwsim.No}
+}
+
+// dynamic is whether pf's dynamic address of an interface, a group or self holds the address.
+func (e Env) dynamic(parts []string, a netip.Addr) fwsim.Holding {
+	var flags uint8
+	for _, f := range parts[1:] {
+		switch f {
+		case "network":
+			flags |= ifNetwork
+		case "0":
+			flags |= ifNoAlias
+		default:
+			// shortcut: broadcast and peer addresses are not read from the interfaces; read them if pfSense's rules come to use them
+			return fwsim.Holding{Why: "iface_" + f}
+		}
+	}
+	for _, p := range e.ifaceAddrs(parts[0], flags) {
+		if p.Contains(a) {
+			return fwsim.Holding{Is: fwsim.Yes}
+		}
+	}
+	return fwsim.Holding{Is: fwsim.No}
+}
+
+// Route is to the firewall for one of its addresses, else the routing table's.
+func (e Env) Route(p fwsim.Packet) fwsim.Route {
+	for _, n := range slices.Sorted(maps.Keys(e.Addrs)) {
+		for _, x := range e.Addrs[n] {
+			if x.Addr() == p.Dst.Addr {
+				return fwsim.Route{ID: "local", Kind: fwsim.RouteLocal, Out: n}
+			}
+		}
+	}
+	in := func(n netip.Prefix, a netip.Addr) bool { return !n.IsValid() || n.Contains(a) }
+	var maybe, bypassed bool      // a partial policy that takes it, or leaves it alone, may hold it
+	for _, pol := range e.IPsec { // the first policy that holds the packet decides
+		switch {
+		case !in(pol.Src, p.Src.Addr) || !in(pol.Dst, p.Dst.Addr):
+		case pol.Partial && pol.Action == "none":
+			bypassed = true
+		case pol.Partial:
+			maybe = true
+		case pol.Action == "none" && !maybe:
+			return e.Lookup(p.Dst.Addr)
+		case maybe || bypassed:
+			return fwsim.Route{Why: "ipsec_maybe"}
+		case pol.Action == "discard":
+			return fwsim.Route{ID: "ipsec/discard", Kind: fwsim.RouteNone}
+		default:
+			return fwsim.Route{Why: cmp.Or(pol.Why, "ipsec")}
+		}
+	}
+	if maybe {
+		return fwsim.Route{Why: "ipsec_maybe"}
+	}
+	return e.Lookup(p.Dst.Addr)
+}
+
+// The flags of a route, as FreeBSD's net/route.h numbers them.
+const rtfUp, rtfGateway, rtfReject, rtfBlackhole = 0x1, 0x2, 0x8, 0x1000
+
+// routeOf is the route that the routing table answered: its destination, flags, interface and gateway.
+func routeOf(flags int, dst netip.Prefix, out string, gw netip.Addr) fwsim.Route {
+	r := fwsim.Route{ID: "route/" + dst.String(), Kind: fwsim.RouteForward, Out: out}
+	switch {
+	case flags&rtfUp == 0 || flags&(rtfReject|rtfBlackhole) != 0:
+		return fwsim.Route{ID: r.ID, Kind: fwsim.RouteNone}
+	case out == "":
+		return fwsim.Route{ID: r.ID, Why: "route_interface"}
+	case flags&rtfGateway != 0:
+		r.NextHop = gw
+	}
+	return r
+}
+
+// groupsOf is the interface groups and their members, from ifconfig's listing of all interfaces.
+func groupsOf(ifconfig string) map[string][]string {
+	groups := map[string][]string{}
+	var iface string
+	for _, line := range strings.Split(ifconfig, "\n") {
+		if name, _, ok := strings.Cut(line, ": flags="); ok && !strings.HasPrefix(line, "\t") {
+			iface = name
+		} else if g, ok := strings.CutPrefix(line, "\tgroups: "); ok && iface != "" {
+			for _, name := range strings.Fields(g) {
+				groups[name] = append(groups[name], iface)
+			}
+		}
+	}
+	return groups
+}
+
+// Policy is an outbound IPsec policy: what goes from Src to Dst, which IPsec takes (ipsec), drops (discard) or leaves alone (none).
+// Partial: it names a protocol or a port, or an address that cannot be read, so it may not hold what its addresses hold. An invalid
+// prefix is any address.
+type Policy struct {
+	Src, Dst netip.Prefix
+	Action   string
+	Partial  bool
+	Why      string // the route's code when IPsec takes it; "": ipsec
+}
+
+// unreadPolicies stands for policies that setkey could not list: any packet may be IPsec's.
+var unreadPolicies = Policy{Action: "ipsec", Why: "ipsec_unread"}
+
+// policiesOf is the outbound policies that setkey -DP lists, in its order, without those of route-based tunnels (scope=ifnet), which
+// hold only what the routing table sends into their interface. A policy that names a protocol or a port, or an address that cannot
+// be read, is Partial: it may not hold the packet while a later policy does.
+func policiesOf(setkey string) (out []Policy) {
+	lines := strings.Split(setkey, "\n")
+	for i, line := range lines {
+		f := strings.Fields(line)
+		if strings.HasPrefix(line, "\t") || len(f) < 3 || i+1 == len(lines) {
+			continue
+		}
+		dir := strings.Fields(lines[i+1])
+		if len(dir) < 2 || dir[0] != "out" {
+			continue
+		}
+		var scoped bool
+		for _, l := range lines[i+1:] {
+			if !strings.HasPrefix(l, "\t") {
+				break
+			}
+			scoped = scoped || strings.Contains(l, "scope=ifnet")
+		}
+		if scoped {
+			continue
+		}
+		pol := Policy{Src: prefixOf(f[0]), Dst: prefixOf(f[1]), Action: dir[len(dir)-1]}
+		whole := pol.Src.IsValid() && pol.Dst.IsValid() && f[2] == "any" && strings.HasSuffix(f[0], "[any]") && strings.HasSuffix(f[1], "[any]")
+		pol.Partial = !whole
+		out = append(out, pol)
+	}
+	return out
+}
+
+// prefixOf reads setkey's address, as 10.0.0.0/8[any] or 10.0.0.1[500]; one it cannot read is invalid, so any address.
+func prefixOf(s string) netip.Prefix {
+	s, _, _ = strings.Cut(s, "[")
+	if p, err := netip.ParsePrefix(s); err == nil {
+		return p
+	}
+	if a, err := netip.ParseAddr(s); err == nil {
+		return netip.PrefixFrom(a.WithZone(""), a.BitLen())
+	}
+	return netip.Prefix{}
+}

@@ -1,7 +1,8 @@
 // Command pfb-outpost is pfBlockerNG's root process on pfSense (#4303). It owns the API socket that PHP calls and runs Core
-// as its child; Core keeps no listening socket. Every request is reverse-proxied to Core: the Outpost reads the caller's
-// kernel credential, makes a socketpair per request and hands one end to Core over the link (go/internal/link) with that
-// uid, so Core's own admission stays as it was.
+// as its child; Core keeps no listening socket. The Outpost reads the caller's kernel credential and answers SimulateFirewall
+// itself: it reads pf's loaded rules and says what pf would do with a new connection (#5138). Every other request is
+// reverse-proxied to Core: the Outpost makes a socketpair per request and hands one end to Core over the link
+// (go/internal/link) with the caller's uid, so Core's own admission stays as it was.
 //
 //	pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] [--unbound-conf PATH]
 //	            [--filter-log PATH] [--core-user NAME --core-state DIR [--core-folder DIR]...] [--feed-local-dir DIR]... -- CORE-ARGS...
@@ -53,8 +54,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/fwsim"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/peercred"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/pfread"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unixsock"
 )
 
@@ -185,10 +188,11 @@ type supervisor struct {
 	crashFile string // the crash count's file; "": in memory only
 	logf      func(string, ...any)
 	listeners *listeners
-	platform  *platformSource // nil: none, as in a test
-	user      *coreUser       // nil: Core runs as the Outpost
-	firewall  *filterReader   // nil: no filter log is read
-	feedDirs  []string        // the folders a local feed may sit directly in
+	platform  *platformSource                                           // nil: none, as in a test
+	user      *coreUser                                                 // nil: Core runs as the Outpost
+	firewall  *filterReader                                             // nil: no filter log is read
+	feedDirs  []string                                                  // the folders a local feed may sit directly in
+	simulate  func(context.Context, fwsim.Packet) (fwsim.Result, error) // nil: pfread.Simulate
 
 	link atomic.Pointer[net.UnixConn] // nil while no Core runs
 
@@ -424,6 +428,10 @@ func (s *supervisor) proxy() http.Handler {
 			s.platform.refresh(ctx) // Core reads the platform document on this notice: it holds what PHP just changed
 			cancel()
 		}
+		if r.URL.Path == "/v1/SimulateFirewall" {
+			s.simulateFirewall(w, r)
+			return
+		}
 		if r.URL.Path == "/v1/FilterReloaded" {
 			if s.firewall != nil {
 				s.firewall.rules.reloaded()
@@ -432,6 +440,56 @@ func (s *supervisor) proxy() http.Handler {
 		}
 		rp.ServeHTTP(w, r)
 	})
+}
+
+// simulateFirewall answers the Outpost's own read-only method (#5138): what pf, with the rules it has loaded now, would do with the
+// first packet of a new connection. The body is an fwsim.Packet, the answer an fwsim.Result. Like Core it serves root alone, by POST.
+func (s *supervisor) simulateFirewall(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	fail := func(status int, code, message string) {
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": message}})
+	}
+	if c, ok := r.Context().Value(callerKey{}).(caller); !ok || c.uid != 0 {
+		s.logf("refused a caller of uid %d (known: %v) of SimulateFirewall: it serves root alone", c.uid, ok)
+		fail(http.StatusUnauthorized, "unauthenticated", "the caller is not the local privileged process this API serves")
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		fail(http.StatusMethodNotAllowed, "method_not_allowed", "methods are called with POST")
+		return
+	}
+	var p fwsim.Packet
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(&p)
+	if err == io.EOF {
+		err = errors.New("the body holds no packet")
+	} else if err == nil && dec.Decode(&struct{}{}) != io.EOF {
+		err = errors.New("the body is one packet and nothing after it")
+	}
+	if err != nil {
+		fail(http.StatusBadRequest, "invalid_argument", err.Error())
+		return
+	}
+	simulate := s.simulate
+	if simulate == nil {
+		simulate = pfread.Simulate
+	}
+	res, err := simulate(r.Context(), p)
+	switch {
+	case errors.Is(err, pfread.ErrUnavailable):
+		fail(http.StatusServiceUnavailable, "unavailable", err.Error())
+	case errors.Is(err, pfread.ErrInternal):
+		s.logf("SimulateFirewall: %v", err)
+		fail(http.StatusInternalServerError, "internal", err.Error())
+	case err != nil:
+		fail(http.StatusBadRequest, "invalid_argument", err.Error())
+	default:
+		_ = json.NewEncoder(w).Encode(res)
+	}
 }
 
 // callCore calls a method of the running Core as the Outpost itself, and returns the answer's HTTP status.
