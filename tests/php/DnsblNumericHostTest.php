@@ -728,7 +728,12 @@ final class DnsblNumericHostTest extends TestCase
 				$this->assertStringContainsString($feedLine, $out['fail'], $feedLine);
 			}
 		}
-		$this->assertSame([], $this->runRegion(self::$abpRegion, '||[fe80::1%em0]^')['ip6']);
+		foreach (['||[fe80::1%em0]^', '0.0.0.0 fe80::1%em0'] as $feedLine) {
+			file_put_contents($this->failLog, '');
+			$out = $this->runRegion(self::$abpRegion, $feedLine);
+			$this->assertSame([[], [], []], [$out['ip4'], $out['ip6'], $out['rows']], $feedLine);
+			$this->assertStringContainsString($feedLine, $out['fail'], $feedLine);
+		}
 	}
 
 	/** @return array<string, array{string}> */
