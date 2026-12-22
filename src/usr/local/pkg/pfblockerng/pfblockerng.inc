@@ -21655,7 +21655,9 @@ function pfblockerng_top1m(?array $provider_override = NULL, array $stream_ops=a
 // A downloaded feed's explicit /0 is clamped to a single host and logged (issue #744);
 // a custom list's /0 is honored as written. Under Suppression, also drops documentation
 // (RFC 5737), multicast, CGN (RFC 6598), benchmarking (RFC 2544) and the deprecated 6to4
-// relay anycast space that PHP's filter flags leave routable (issue #760).
+// relay anycast space that PHP's filter flags leave routable (issue #760). A row wider than
+// a reserved block it covers is returned whole: the IP list parser it is handed to subtracts
+// the block, after that list's CIDR Limit (issue #5323).
 function sanitize_ipaddr($ipaddr, $custom, $pfbcidr) {
 	global $pfb;
 
@@ -21678,9 +21680,64 @@ function sanitize_ipaddr_v6($ipaddr, $custom, $pfbcidr) {
 }
 
 /**
+ * The public part of a CIDR that is wider than a private or reserved block it covers (issue #5323).
+ *
+ * @param string $addr The row's IPv4 or IPv6 address as inet_pton() bytes; host bits may be set.
+ * @param int    $bits Prefix length.
+ * @return list<string>|null the covering CIDRs in address order, [] when nothing public is left; NULL when the CIDR
+ *                           covers no block narrower than itself, so its address alone decides.
+ */
+function pfb_cidr_public_part(string $addr, int $bits): ?array {
+	// A CIDR as its network bits ('0'/'1' text): one CIDR covers another when its bits start the other's.
+	$to_bits = static fn(string $addr, int $len): string =>
+	    substr(vsprintf(str_repeat('%08b', strlen($addr)), unpack('C*', $addr)), 0, $len);
+
+	static $blocks = [];
+	if (empty($blocks)) {
+		// The blocks pfb_sanitize_ipaddr() and pfb_sanitize_ipaddr_v6() drop as a single address.
+		foreach ([
+			'0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.0.2.0/24',
+			'192.88.99.0/24', '192.168.0.0/16', '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/4', '240.0.0.0/4',
+			'::/128', '::1/128', '::ffff:0:0/96', '64:ff9b::/96', '2001:db8::/32', 'fc00::/7', 'fe80::/10', 'ff00::/8',
+		] as $block) {
+			[$block_ip, $len] = explode('/', $block);
+			$block_addr = inet_pton($block_ip);
+			$blocks[strlen($block_addr)][] = $to_bits($block_addr, (int) $len);
+		}
+	}
+
+	$size	= strlen($addr);
+	$row	= $to_bits($addr, $bits);
+	$inside	= array_filter($blocks[$size], static fn(string $block): bool => $block !== $row && str_starts_with($block, $row));
+	if (empty($inside)) {
+		return NULL;
+	}
+
+	$public	= [];
+	$todo	= [$row];
+	while (($piece = array_pop($todo)) !== NULL) {
+		foreach ($inside as $block) {
+			if ($piece === $block) {
+				continue 2;
+			}
+			if (str_starts_with($block, $piece)) {
+				array_push($todo, "{$piece}1", "{$piece}0");
+				continue 2;
+			}
+		}
+		$bytes = array_map('bindec', str_split(str_pad($piece, $size * 8, '0'), 8));
+		$public[] = inet_ntop(pack('C*', ...$bytes)) . '/' . strlen($piece);
+	}
+	return $public;
+}
+
+/**
  * Normalize one IPv4 entry without reading global state or emitting logs.
  *
- * @return array{address: ?string, messages: list<string>}
+ * 'public' is set only for a row wider than a reserved block it covers: 'address' is then the whole row and 'public'
+ * the CIDRs to publish in its place.
+ *
+ * @return array{address: ?string, messages: list<string>, public?: list<string>}
  */
 function pfb_sanitize_ipaddr($ipaddr, $custom, $pfbcidr, PfbToggle $supp): array {
 	$messages = [];
@@ -21750,15 +21807,21 @@ function pfb_sanitize_ipaddr($ipaddr, $custom, $pfbcidr, PfbToggle $supp): array
 	// Exclude private/reserved IPs (bypass exclusion for custom lists)
 	if ($supp === PfbToggle::On && !$custom) {
 
-		// Remove 'loopback' IPs
-		if ($ip[0] == 127) {
-			return ['address' => NULL, 'messages' => $messages];
-		}
-
 		// Advanced IPv4 Tunable (Set CIDR Block size limit)
 		if ($pfbcidr != 'Disabled' && !empty($mask) && $mask < $pfbcidr) {
 			$messages[] = "\n  Suppression CIDR Limit: {$ip_final}/{$mask}";
 			$mask = '32';
+		}
+
+		// No IPv4 reserved block is narrower than /24.
+		if ($mask !== '' && $mask < 24 && ip2long($ip_final) !== FALSE &&
+		    ($public = pfb_cidr_public_part(inet_pton($ip_final), (int) $mask)) !== NULL) {
+			return ['address' => empty($public) ? NULL : "{$ip_final}/{$mask}", 'messages' => $messages, 'public' => $public];
+		}
+
+		// Remove 'loopback' IPs
+		if ($ip[0] == 127) {
+			return ['address' => NULL, 'messages' => $messages];
 		}
 
 		if (!filter_var($ip_final, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== FALSE) {
@@ -21768,8 +21831,8 @@ function pfb_sanitize_ipaddr($ipaddr, $custom, $pfbcidr, PfbToggle $supp): array
 		// FILTER_FLAG_NO_PRIV_RANGE|NO_RES_RANGE keep documentation (RFC 5737),
 		// multicast, CGN (RFC 6598), benchmarking (RFC 2544) and the deprecated
 		// 6to4 relay anycast prefix routable; explicit checks close that gap
-		// (issue #760). Judged on the address only, same as the filter above -
-		// the CIDR span is not inspected (issue #760 §4).
+		// (issue #760). The address decides: a row that covers a narrower
+		// reserved block has returned its public part above.
 		$long = ip2long($ip_final);
 		if ($long !== FALSE && (
 			($long & 0xffffff00) === 0xc0000200 ||	// 192.0.2.0/24 documentation
@@ -21805,9 +21868,9 @@ function pfb_sanitize_ipaddr($ipaddr, $custom, $pfbcidr, PfbToggle $supp): array
  * CIDR Limit" floor (issue #760 §3). The returned address is the canonical
  * inet_ntop() form (issue #1084): textual variants of one address (case,
  * zero-run, leading zeros) collapse to one string, and an unparseable address
- * is dropped rather than passed through.
+ * is dropped rather than passed through. 'public': as pfb_sanitize_ipaddr().
  *
- * @return array{address: ?string, messages: list<string>}
+ * @return array{address: ?string, messages: list<string>, public?: list<string>}
  */
 function pfb_sanitize_ipaddr_v6($ipaddr, $custom, $pfbcidr, PfbToggle $supp): array {
 	$messages = [];
@@ -21865,6 +21928,11 @@ function pfb_sanitize_ipaddr_v6($ipaddr, $custom, $pfbcidr, PfbToggle $supp): ar
 			$mask_clamped = TRUE;
 		}
 
+		if ($mask !== '' && !$mask_clamped && ctype_digit($mask) && (int) $mask < 128 &&
+		    ($public = pfb_cidr_public_part($bin, (int) $mask)) !== NULL) {
+			return ['address' => empty($public) ? NULL : inet_ntop($bin) . '/' . $mask, 'messages' => $messages, 'public' => $public];
+		}
+
 		// Drop ULA (fc00::/7), link-local (fe80::/10), loopback (::1),
 		// IPv4-mapped and the reserved set (mirrors inc:7118-7119).
 		// The filter reads all eight groups of the parsed address in hex, not the
@@ -21879,9 +21947,7 @@ function pfb_sanitize_ipaddr_v6($ipaddr, $custom, $pfbcidr, PfbToggle $supp): ar
 
 		// The filter flags above keep documentation (2001:db8::/32), multicast
 		// (ff00::/8) and the NAT64 well-known prefix (64:ff9b::/96) routable;
-		// explicit prefix checks close that gap (issue #760). Judged on the
-		// address part only, same as the filter above -- the CIDR span is not
-		// inspected (issue #760 §4).
+		// explicit prefix checks close that gap (issue #760).
 		if (substr($bin, 0, 4) === "\x20\x01\x0d\xb8" ||					// 2001:db8::/32 documentation
 			substr($bin, 0, 1) === "\xff" ||								// ff00::/8 multicast
 			substr($bin, 0, 12) === "\x00\x64\xff\x9b" . str_repeat("\x00", 8)	// 64:ff9b::/96 NAT64

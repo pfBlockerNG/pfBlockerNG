@@ -423,7 +423,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					$result['messages'] = array_merge($result['messages'], $sanitized['messages'],
 					    ["\n  IP literal decoded: [ {$pfb_host} ] -> [ {$pfb_numeric['ip']} ]"]);
 					if (!empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
-						$result['entries'][] = $sanitized['address'];
+						array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
 					}
 				}
 				$raw_line = substr($pfb_rest, strlen($pfb_authority));
@@ -464,7 +464,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 				if (!pfb_is_empty($sanitized['address']) &&
 					(($vtype == '_v4' && validate_ipv4($sanitized['address'])) ||
 					($vtype == '_v6' && validate_ipv6($sanitized['address'])))) {
-					$result['entries'][] = $sanitized['address'];
+					array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
 				} elseif ($vtype == '_v6') {
 					$result['suppressed'] = TRUE;
 				}
@@ -484,7 +484,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 						$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 						if (!empty($sanitized['address'])) {
 							if (validate_ipv4($sanitized['address'])) {
-								$result['entries'][] = $sanitized['address'];
+								array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
 							} else {
 								$parse_error = TRUE;
 							}
@@ -504,7 +504,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			$sanitized = pfb_sanitize_ipaddr($line, $custom, $pfbcidr, $suppression);
 			$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 			if (!empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
-				$result['entries'][] = $sanitized['address'];
+				array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
 				$result['line'] = $line;
 				return $result;
 			}
@@ -521,7 +521,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					$sanitized = pfb_sanitize_ipaddr($cidr, $custom, $pfbcidr, $suppression);
 					$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 					if (!empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
-						$result['entries'][] = $sanitized['address'];
+						array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
 					} elseif ($resolved) {
 						$result['suppressed'] = TRUE;
 					} else {
@@ -540,7 +540,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					$sanitized = pfb_sanitize_ipaddr($match, $custom, $pfbcidr, $suppression);
 					$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 					if (!empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
-						$result['entries'][] = $sanitized['address'];
+						array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
 					} elseif ($resolved) {
 						$result['suppressed'] = TRUE;
 					}
@@ -560,7 +560,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 				$sanitized = pfb_sanitize_ipaddr_v6($line, $custom, $pfbcidr_v6, $suppression);
 				$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 				if (!empty($sanitized['address'])) {
-					$result['entries'][] = $sanitized['address'];
+					array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
 				} else {
 					$result['suppressed'] = TRUE;
 				}
@@ -580,7 +580,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 								$sanitized = pfb_sanitize_ipaddr_v6($cidr, $custom, $pfbcidr_v6, $suppression);
 								$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 								if (!empty($sanitized['address'])) {
-									$result['entries'][] = $sanitized['address'];
+									array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
 								} else {
 									$result['suppressed'] = TRUE;
 								}
@@ -609,7 +609,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					$sanitized = pfb_sanitize_ipaddr_v6($match, $custom, $pfbcidr_v6, $suppression);
 					$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 					if (!empty($sanitized['address'])) {
-						$result['entries'][] = $sanitized['address'];
+						array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
 					} else {
 						$result['suppressed'] = TRUE;
 					}
