@@ -570,7 +570,7 @@ ANCHORS = {
     """,
     "tftp-proxy/smoke5138a": "rdr on {lan} inet proto tcp from any port = 40505 to any port = 8099 -> {victim} port 9",
     "tftp-proxy/smoke5138b": """
-        rdr on {lan} inet proto tcp from any port = {{ 40503, 40505 }} to any port = 8099 -> {victim} port {port}
+        rdr on {lan} inet proto tcp from any port {{ 40503, 40505 }} to any port = 8099 -> {victim} port {port}
     """,
     # pfSense's own outbound NAT has a rule for IPv4 too, and none for the IPv6 address of the feed server
     "natrules/smoke5138a": """
