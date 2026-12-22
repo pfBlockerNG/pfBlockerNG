@@ -166,3 +166,25 @@ def test_a_feed_allow_does_not_unblock_a_custom_list_domain(
     rows = [custom, feed] if custom_first else [feed, custom]
     reply = _answer(tmp_path, monkeypatch, rows, "sub.tracker.example")
     assert (reply["blocked"], reply["group"]) == (True, "Custom")
+
+
+@pytest.mark.parametrize("exclusion", [[], [HOST, "example.net"]], ids=["zone", "exact"])
+def test_two_rows_whose_joined_names_match_keep_their_own_rank_and_top1m_filter(exclusion: list[str]) -> None:
+    # Given two rows whose feed and group names join to one string, the first of them TOP1M-filtered,
+    # Then the first still blocks a name TOP1M does not list, and the second a name it lists.
+    feeds = [
+        {"feed": "F", "group": "DNSBL_XDNSBL_Y", "log_flag": "3", "raw": "a", "top1m": True},
+        {"feed": "FDNSBL_X", "group": "DNSBL_Y", "log_flag": "0", "raw": "b"},
+    ]
+    config: dict[str, Any] = {"psl_rules": PSL_RULES, "tld_wildcard_exclusion": exclusion}
+    result = P.build(
+        {"feeds": feeds},
+        config,
+        line_reader=lambda _: [HOST, "example.net"],
+        top1m_enabled=True,
+        top1m_lines=[HOST],
+    )
+    for name, group, log_flag in (("example.net", "DNSBL_XDNSBL_Y", "3"), (HOST, "DNSBL_Y", "0")):
+        entry = result.data_db.get(name) if exclusion else P.find_zone_match(name, result.zone_db)[1]
+        assert entry is not None, name
+        assert (_group(result, entry), entry["log"]) == (group, log_flag), name

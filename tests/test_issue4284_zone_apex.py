@@ -176,7 +176,7 @@ def test_the_host_keeps_the_band_and_group_of_the_rule_that_blocks_it(feeds: lis
     assert _hit(result, "webhop.net") == (P.PRIO_FEED_BLOCK, f"GRP{anchor}")
 
 
-def test_subdomains_keep_the_last_writer_when_a_mask_follows_an_anchor() -> None:
+def test_subdomains_take_the_higher_band_of_a_mask_over_an_anchor() -> None:
     result = _build([["||webhop.net^"], [".webhop.net^$important"]])
     band, group = _hit(result, "someone.webhop.net")
     assert group == "GRP1" and band > P.PRIO_FEED_BLOCK
@@ -193,7 +193,7 @@ def test_a_top1m_filtered_anchor_never_blocks_a_listed_host_through_a_mask(ancho
 def test_a_listed_host_stays_unblocked_through_nested_top1m_fallbacks() -> None:
     """Codex on #4285: a wrapped apex payload's fallback can itself be TOP1M-filtered."""
     result = _build(
-        [["||webhop.net^"], [".webhop.net^"], ["||webhop.net^"], [".webhop.net^"]],
+        [[".webhop.net^"], [".webhop.net^"], ["||webhop.net^"]],
         top1m=["webhop.net"],
         top1m_feeds=frozenset({0, 2}),
     )
@@ -203,11 +203,11 @@ def test_a_listed_host_stays_unblocked_through_nested_top1m_fallbacks() -> None:
 
 def test_a_listed_host_is_attributed_to_the_unfiltered_end_of_its_fallback_chain() -> None:
     result = _build(
-        [["||webhop.net^"], ["||webhop.net^"], [".webhop.net^"], ["||webhop.net^"], [".webhop.net^"]],
+        [[".webhop.net^"], [".webhop.net^"], ["||webhop.net^"], ["||webhop.net^"]],
         top1m=["webhop.net"],
-        top1m_feeds=frozenset({1, 3}),
+        top1m_feeds=frozenset({0, 2}),
     )
-    assert _hit(result, "webhop.net") == (P.PRIO_FEED_BLOCK, "GRP0")
+    assert _hit(result, "webhop.net") == (P.PRIO_FEED_BLOCK, "GRP3")
 
 
 def test_a_subdomain_only_badfilter_prunes_only_subdomain_only_masks() -> None:

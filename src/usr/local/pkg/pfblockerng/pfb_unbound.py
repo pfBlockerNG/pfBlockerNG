@@ -6678,7 +6678,7 @@ def build(
     data_db: dict[str, dict[str, Any]] = {}
     zone_db: dict[str, dict[str, Any]] = {}
     feed_group_index_db: dict[int, dict[str, str]] = {}
-    feed_group_db: dict[str, int] = {}
+    feed_group_db: dict[tuple[str, str], int] = {}
     next_index = 0
     # ADR-48 (issue #789): the per-entry reject tally this build accumulates.
     rejects: RejectTally = {}
@@ -6688,59 +6688,22 @@ def build(
         if top1m
         else set()
     )
-    # issue #3648: zone key whose winner is a TOP1M-filtered row -> the key's best
-    # unfiltered payload (None when it has none); _zone_entry_for() reads it. issue #4284: a
-    # '.host^' apex payload's fallback can itself carry a TOP1M filter, resolved the same way.
-    zone_top1m: dict[str, dict[str, Any] | None] = {}
-
-    def track_zone_top1m(key: str, filtered: bool) -> None:
-        # Called before zone_db[key] is (over)written, only while some row is filtered.
-        if not filtered:
-            zone_top1m.pop(key, None)
-            return
-        prior = zone_db.get(key)
-        zone_top1m[key] = prior if prior is not None and key not in zone_top1m else zone_top1m.get(key)
-
-    # Whether an entry holds the TOP1M names (a filtered zone key, or a '.host^' apex payload that
-    # carries its filter): only then do they stay resident once the build returns.
-    top1m_held = False
-
-    def apex_writer(key: str) -> dict[str, Any] | None:
-        nonlocal top1m_held
-
-        # The payload that blocks zone ``key`` itself before the next write, carrying its TOP1M
-        # filter (the end-of-build pass below marks only the key's winner), or None.
-        def blocker(entry: dict[str, Any] | None) -> dict[str, Any] | None:
-            apex = None if entry is None else entry.get("apex", entry)
-            return apex if isinstance(apex, dict) else None
-
-        writer = blocker(zone_db.get(key))
-        # A nested apex payload already carries its own TOP1M filter; the key's filter belongs to
-        # the '.host^' that holds it.
-        if writer is None or key not in zone_top1m or writer is not zone_db.get(key):
-            return writer
-        top1m_held = True
-        return {**writer, "top1m": top1m, "top1m_fallback": blocker(zone_top1m[key])}
-
     # issue #4294: feed/group index -> its first manifest row; an entry of no row (DNSBL_TLD) comes last.
     feed_rows = manifest.get("feeds", [])
-    first_row: dict[str, int] = {}
+    first_row: dict[tuple[str, str], int] = {}
     for position, row in enumerate(feed_rows):
-        first_row.setdefault(row["feed"] + row["group"], position)
+        first_row.setdefault((row["feed"], row["group"]), position)
     index_row: dict[int, int] = {}
-    filtered_indexes: set[int] = set()
 
     def index_for(feed: str, group: str) -> int:
         nonlocal next_index
-        key = feed + group
+        key = (feed, group)
         idx = feed_group_db.get(key)
         if idx is None:
             idx = next_index
             feed_group_db[key] = idx
             feed_group_index_db[idx] = {"feed": feed, "group": group}
             index_row[idx] = first_row.get(key, len(feed_rows))
-            if (feed, group) in top1m_rows:
-                filtered_indexes.add(idx)
             next_index += 1
         return idx
 
@@ -6759,32 +6722,21 @@ def build(
             entry["regex"] = True  # sticks: an exact line does not undo a regex match, whichever wins
         data_db[key] = entry
 
-    def write_zone(key: str, entry: dict[str, Any]) -> None:
-        # Puts ``entry`` over what the key holds, which stays reachable where ``entry`` does not block.
-        if "apex" in entry:
-            # issue #4284: a '.host^' blocks the key's subdomains; the key keeps the payload
-            # that already blocked it (apex = a.apex or b.apex), with that payload's own
-            # band, attribution and TOP1M filter.
-            entry["apex"] = apex_writer(key) or False
-        if top1m_rows:
-            track_zone_top1m(key, entry["index"] in filtered_indexes)
-        zone_db[key] = entry
-
     # Zone keys that need more than one entry, lowest rank first: a '.host^' or TOP1M-filtered winner
-    # leaves names to the next one. Written once every row is in.
+    # leaves names to the next one. Linked once every row is in.
     zone_ranked: dict[str, list[dict[str, Any]]] = {}
 
     def covers(high: dict[str, Any], low: dict[str, Any]) -> bool:
-        return ("apex" not in high or "apex" in low) and (
-            high["index"] not in filtered_indexes or low["index"] in filtered_indexes
-        )
+        return ("apex" not in high or "apex" in low) and ("top1m" not in high or "top1m" in low)
 
-    def add_zone(key: str, entry: dict[str, Any]) -> None:
+    def add_zone(key: str, entry: dict[str, Any], filtered: bool) -> None:
+        if filtered:
+            entry["top1m"] = top1m  # one immutable name set, retained by the snapshot
         ranked = zone_ranked.get(key)
         if ranked is None:
             held = zone_db.get(key)
             if held is None:
-                write_zone(key, entry)
+                zone_db[key] = entry
                 return
             ranked = [held]
         at = len(ranked)
@@ -6792,7 +6744,12 @@ def build(
             at -= 1
         if any(covers(high, entry) for high in ranked[at:]):
             return
-        zone_ranked[key] = [low for low in ranked[:at] if not covers(entry, low)] + [entry] + ranked[at:]
+        ranked = [low for low in ranked[:at] if not covers(entry, low)] + [entry] + ranked[at:]
+        if len(ranked) == 1:
+            zone_ranked.pop(key, None)
+            zone_db[key] = entry
+        else:
+            zone_ranked[key] = ranked
 
     # Whole-TLD block: a blacklisted TLD becomes a synthetic DNSBL_TLD zone entry
     # (feed/group ``DNSBL_TLD``) carrying the global mechanism flag (issue #3332) --
@@ -6966,7 +6923,7 @@ def build(
                 if not (top1m_row and _top1m_listed(domain, top1m)):
                     add_exact(domain, payload)
             elif cls == DNSBL_CLASS_ZONE:
-                add_zone(key, payload)
+                add_zone(key, payload, top1m_row)
             elif not (top1m_row and _top1m_listed(key, top1m)):
                 add_exact(key, payload)
 
@@ -7007,7 +6964,7 @@ def build(
             if cls == DNSBL_CLASS_ZONE:
                 if not b.apex:
                     payload["apex"] = False
-                add_zone(b.key, payload)
+                add_zone(b.key, payload, top1m_row)
             elif not (top1m_row and _top1m_listed(b.key, top1m)):
                 add_exact(b.key, payload, b.regex)
 
@@ -7066,16 +7023,19 @@ def build(
         # allow-regex lists, so a user `@@/re/` could not override a plain feed block there.
         important_rules = important_rules or bool(user_regex_db) or bool(user_allow_regex_db)
 
+    # Each entry leaves what it does not block to the next lower one: the names TOP1M lists (issue #3648),
+    # or the key itself (issue #4284). _zone_entry_for() resolves that one the same way.
     for key, ranked in zone_ranked.items():
-        del zone_db[key]
-        zone_top1m.pop(key, None)
-        for entry in ranked:
-            write_zone(key, entry)
-    for key, fallback in zone_top1m.items():
-        # Every filtered zone shares one immutable name set, retained by the snapshot.
-        zone_db[key]["top1m"] = top1m
-        if fallback is not None:
-            zone_db[key]["top1m_fallback"] = fallback
+        for low, entry in itertools.pairwise(ranked):
+            if "top1m" in entry:
+                entry["top1m_fallback"] = low
+            if "apex" in entry:
+                entry["apex"] = low
+        zone_db[key] = ranked[-1]
+    # The TOP1M names stay resident only while a zone entry, or a '.host^' entry's apex payload, holds them.
+    top1m_held = bool(top1m_rows) and any(
+        "top1m" in entry or "top1m" in (entry.get("apex") or ()) for entry in zone_db.values()
+    )
 
     return BuildResult(
         data_db=data_db,
@@ -7092,7 +7052,7 @@ def build(
         rejects=rejects,
         psl_rules=psl_rules,
         builtin_log_flag=builtin_log_flag,
-        top1m_count=len(top1m) if top1m_held or zone_top1m else 0,
+        top1m_count=len(top1m) if top1m_held else 0,
     )
 
 
@@ -7621,11 +7581,11 @@ def iter_domain_suffixes(name: str) -> Iterator[str]:
 
 
 def _zone_entry_for(q_name: str, key: str, entry: dict[str, Any]) -> dict[str, Any] | None:
-    """The zone payload at ``key`` that blocks ``q_name`` (issue #3648): an entry last written by a
-    TOP1M-filtered Group yields, for a name TOP1M lists, to the key's last unfiltered writer --
+    """The zone payload at ``key`` that blocks ``q_name`` (issue #3648): a key won by a
+    TOP1M-filtered Group yields, for a name TOP1M lists, to the key's best unfiltered entry --
     or blocks nothing when there is none. All filtered zones share one immutable name set.
     issue #4284: a ``.host^`` entry blocks ``key`` itself only through its ``"apex"`` payload
-    (the rule that blocked ``key`` before it); ``"apex": False`` means none did. An apex
+    (the next in rank that blocks ``key``); ``"apex": False`` means none did. An apex
     payload's fallback can be filtered too, so each fallback is resolved like the entry."""
     top1m = entry.get("top1m")
     if top1m is not None and _top1m_listed(q_name, top1m):
