@@ -12,6 +12,9 @@ use PHPUnit\Framework\TestCase;
  * settings schema admits it. A DNSBL group's name becomes DNSBL_<name> and stays free. The Feeds catalog's links only
  * pre-fill this editor, so its save is the one gate.
  *
+ * Issue #5414: a group's auto rule is described pfB_<name>_v4 or _v6, so a name that starts with DoT_Block or
+ * DNS_Redirect as a whole word would give it the marker of the DoT/DoQ Block or DNS Redirect rules. Refused the same way.
+ *
  * The page runs at top level and cannot be require()d off-appliance, so its save region is eval-extracted from the real
  * source, as CategoryEditPostGuardTest does.
  */
@@ -64,6 +67,11 @@ final class CategoryEditReservedGroupNameTest extends TestCase
 		}
 		yield 'ipv6 DNSBLIP' => ['ipv6', 'DNSBLIP'];
 		yield 'ipv6 Asia' => ['ipv6', 'Asia'];
+		foreach (['DoT_Block', 'DoT_Block_lan', 'DoT_Block_Floating', 'DoT_Block_', 'DNS_Redirect', 'DNS_Redirect_lan'] as $name) {
+			yield "ipv4 {$name}" => ['ipv4', $name];
+		}
+		yield 'ipv6 DoT_Block' => ['ipv6', 'DoT_Block'];
+		yield 'ipv6 DNS_Redirect' => ['ipv6', 'DNS_Redirect'];
 	}
 
 	/** @param array<int, string> $errors */
@@ -111,6 +119,35 @@ final class CategoryEditReservedGroupNameTest extends TestCase
 	public function testTheEditorMatchesTheReservedNamesExactly(): void
 	{
 		$this->assertSame([], $this->editorErrors('ipv4', 'dnsblip'), 'alias names are case-sensitive: pfB_dnsblip_v4 is not pfB_DNSBLIP_v4');
+	}
+
+	/** @return iterable<string, array{string}> */
+	public static function namesNextToARuleMarker(): iterable
+	{
+		foreach (['DoT_Blocked', 'DoT_Blocklist', 'My_DoT_Block', 'dot_block', 'DNS_Redirects', 'dns_redirect', 'DNS'] as $name) {
+			yield $name => [$name];
+		}
+	}
+
+	#[DataProvider('namesNextToARuleMarker')]
+	public function testTheEditorAcceptsANameWhoseRuleHasNoMarker(string $name): void
+	{
+		$this->assertSame([], $this->editorErrors('ipv4', $name));
+		foreach ([PFB_DOT_BLOCK_DESCR_PFX, PFB_DNS_REDIR_DESCR_V4_PFX] as $marker) {
+			$this->assertStringStartsNotWith($marker, "pfB_{$name}_v4 auto rule", 'given: the rule of this group has no marker');
+		}
+	}
+
+	public function testTheEditorStillSavesAGroupStoredUnderAMarkerName(): void
+	{
+		$this->assertSame([], $this->editorErrors('ipv4', 'DoT_Block', ['DoT_Block']), 'a group saved before the rule keeps being editable');
+		$this->assertCount(1, self::reservedErrors($this->editorErrors('ipv4', 'DoT_Block_2', ['DoT_Block'])), 'it cannot be renamed to another such name');
+		$this->assertSame([], $this->editorErrors('ipv4', 'DoT_Servers', ['DoT_Block']), 'it can be renamed to a free one');
+	}
+
+	public function testTheEditorAcceptsAMarkerNameForADnsblGroup(): void
+	{
+		$this->assertSame([], self::reservedErrors($this->editorErrors('dnsbl', 'DoT_Block')), 'a DNSBL group has no firewall rule');
 	}
 
 	public function testTheEditorAcceptsDnsblipAsADnsblGroupName(): void

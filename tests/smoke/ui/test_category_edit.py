@@ -768,16 +768,19 @@ def test_ipv4_alias_permit_any_guard_rejects_and_valid_persists(
         _del_rowid(vm, CFG_IPV4, rowid)
 
 
-def test_ipv4_group_named_dnsblip_is_rejected_leaves_config_unchanged(
+@pytest.mark.parametrize("reserved", ["DNSBLIP", "DoT_Block", "DNS_Redirect_lan"])
+def test_ipv4_group_reserved_name_is_rejected_leaves_config_unchanged(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
+    reserved: str,
 ) -> None:
-    """An IPv4 group cannot take the name DNSBLIP (issue #4593).
+    """An IPv4 group cannot take a reserved name (issues #4593, #5414).
 
     pfB_DNSBLIP_v4 is the alias pfBlockerNG builds from the DNSBL feeds' IP addresses, so a
-    group of that name would share its alias and alias file. Transition: a valid save
-    establishes a known name at the rowid, then renaming it to DNSBLIP is refused and the
-    stored name stays as it was.
+    group of that name would share its alias and alias file. The rule of a group named
+    DoT_Block or DNS_Redirect_lan would carry the marker of the DoT/DoQ Block or DNS Redirect
+    rules. Transition: a valid save establishes a known name at the rowid, then renaming it
+    to the reserved name is refused and the stored name stays as it was.
     """
     vm = smoke_vm
     rowid = _free_rowid(vm, CFG_IPV4)
@@ -786,9 +789,9 @@ def test_ipv4_group_named_dnsblip_is_rejected_leaves_config_unchanged(
     try:
         _post_form(webui, _ipv4_payload(rowid, good))
         assert helpers.config_get(vm, cfg) == good, "precondition: the valid IPv4 group name did not persist"
-        _post_form(webui, _ipv4_payload(rowid, "DNSBLIP"), expect_rejection="is reserved by pfBlockerNG")
+        _post_form(webui, _ipv4_payload(rowid, reserved), expect_rejection="is reserved by pfBlockerNG")
         assert helpers.config_get(vm, cfg) == good, (
-            "the refused name DNSBLIP must leave the stored group name unchanged"
+            f"the refused name {reserved} must leave the stored group name unchanged"
         )
     finally:
         _del_rowid(vm, CFG_IPV4, rowid)
