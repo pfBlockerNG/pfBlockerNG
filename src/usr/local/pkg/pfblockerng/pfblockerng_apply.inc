@@ -5420,8 +5420,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				}
 			}
 			foreach ($pfb_tables as $pfb_table) {
-				// issue #5412: a registered alias may serve only a user's NAT rule, or another package (the aggregates).
-				// The loaded ruleset uses its table until filter_configure() rebuilds it.
+				// issue #5412: keep a registered alias's table; the loaded ruleset may use it until the reload rebuilds it.
 				if (in_array($pfb_table, $pfb_active_aliases) || in_array($pfb_table, $pfb_presync, TRUE)
 				    || in_array($pfb_table, $new_aliases_list, TRUE)) {
 					continue;
@@ -5448,7 +5447,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			pfb_logger("{$log}", 1);
 
 			$log = localize_text($pfb_reload_owed ? "No changes to Firewall rules, applying Filter Reload an earlier pass could not launch"
-				: ($pfb['filter_configure'] ? "No changes to Firewall rules, applying Filter Reload for a new alias, DNS Redirect or DoT/DoQ Block"
+				: ($pfb['filter_configure'] ? "No changes to Firewall rules, applying Filter Reload"
 				: "No changes to Firewall rules, skipping Filter Reload"));
 			logger(LOG_NOTICE, $log, LOG_PREFIX_PKG_PFBLOCKERNG);
 			pfb_logger("{$log}\n", 1);

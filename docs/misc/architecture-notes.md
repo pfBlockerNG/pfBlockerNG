@@ -1183,7 +1183,7 @@ changed (missing mirror → always reload). `filter_configure()` fires for firew
 for a pass that adds a `pfB_` alias to config.xml: pfSense leaves every rule that names a missing
 alias out of the loaded ruleset, and a user's rule over it is no pfB rule change (#5413). On a rule
 change the pass first removes loaded `pfB_` tables, but only those whose alias is neither registered
-nor named by a filter rule: a registered alias may serve only a NAT rule or another package (#5412).
+nor named by a filter rule (#5412).
 
 **Forward-delta apply (ADR-40 Phase 4).** For a changed alias table, pfBlockerNG applies the
 diff as `pfctl -t <t> -T add -f <adds>` then `-T delete -f <dels>` (lock-hold O(churn) rather
