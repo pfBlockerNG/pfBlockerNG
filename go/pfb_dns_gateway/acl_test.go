@@ -495,12 +495,8 @@ func TestACLHostileInput(t *testing.T) {
 			[]lookupCheck{{"fe80::1", ACLRefuse}, {"12.1.1.1", ACLDrop}}},
 		{"extra trailing token", ignored("access-control: 10.0.0.0/8 deny extra"), skipped},
 		{"empty quoted netblock", ignored("access-control: \"\" deny"), skipped},
-		{"missing netblock", ignored("access-control: deny"), skipped},
-		{"missing action", ignored("access-control: 10.0.0.0/8"), skipped},
 		{"non-UTF-8 byte in the netblock", ignored("access-control: 10.0.0.0/8\xff deny"), skipped},
 		{"non-UTF-8 byte in a trailing comment", "access-control: 10.0.0.0/8 deny # caf\xe9\n", []lookupCheck{{"10.1.1.1", ACLDrop}}},
-		// Unbound's lexer splits on space and tab only; a Unicode space must not make a rule stricter.
-		{"non-breaking space separator", ignored("access-control: 10.0.0.0/8\u00a0deny"), skipped},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

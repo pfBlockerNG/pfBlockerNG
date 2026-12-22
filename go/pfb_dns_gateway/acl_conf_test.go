@@ -585,3 +585,31 @@ func TestACLWideIncludeDAGHitsTheFileCap(t *testing.T) {
 		}
 	})
 }
+
+// Unbound reads a row's words across lines. The gateway reads one line, so a row whose netblock or action is not on it
+// fails the load with a logged reason, rather than a client Unbound answers being refused for a row that was skipped.
+func TestACLRowContinuedOnTheNextLineFailsTheLoad(t *testing.T) {
+	for _, row := range []string{
+		"access-control:\n10.0.0.0/8 allow\n",
+		"access-control: # note\n10.0.0.0/8 allow\n",
+		"access-control:\r\n10.0.0.0/8 allow\r\n",
+		"access-control: 10.0.0.0/8\nallow\n",
+		"access-control:10.0.0.0/8\nallow\n",
+		"access-control-view:\n10.0.0.0/8 lan\n",
+		"access-control: 10.0.0.0/8\u00a0allow\n", // only a space or a tab splits words, so this is one
+	} {
+		t.Run(strings.ReplaceAll(row, "\n", " "), func(t *testing.T) {
+			a, dir, log := newACLTree(t, map[string]string{"unbound.conf": row})
+			checkAll(t, a, map[string]ACLAction{"10.1.1.1": ACLForward, "192.0.2.1": ACLForward})
+			if got := strings.Count(log.joined(), "forwarding every query"); got != 1 || !strings.Contains(log.joined(), "access-control") {
+				t.Errorf("want one failed load that names access-control, got %d; log:\n%s", got, log.joined())
+			}
+			conf := filepath.Join(dir, "unbound.conf")
+			rewriteFile(t, conf, aclText("10.0.0.0/8 deny"))
+			settle(a)
+			rewriteFile(t, conf, row)
+			settle(a)
+			checkAll(t, a, map[string]ACLAction{"10.1.1.1": ACLDrop, "192.0.2.1": ACLRefuse}) // the last good rules
+		})
+	}
+}

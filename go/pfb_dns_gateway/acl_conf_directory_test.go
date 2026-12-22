@@ -257,6 +257,7 @@ func TestACLDirectoryWithoutAValueOnItsLineFailsTheLoad(t *testing.T) {
 		{"nothing after the colon", "directory:\n"},
 		{"only blanks", "directory:   \n"},
 		{"a comment", "directory: # note\n"},
+		{"only a carriage return", "directory:\r\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

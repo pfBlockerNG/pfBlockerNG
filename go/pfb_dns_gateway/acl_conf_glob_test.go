@@ -575,3 +575,18 @@ func TestACLGlobNameThatCannotBeLookedUpKeepsTheLastGoodRules(t *testing.T) {
 		t.Errorf("want the failed lookup logged once, got %d; log:\n%s", got, log.joined())
 	}
 }
+
+// The matches are read in the order of their whole paths, as glob(3) sorts them: `n-1/rows.conf` before `n/rows.conf`,
+// though the directory `n` sorts before `n-1`. Of two rows for one netblock the one read last wins.
+func TestACLGlobMatchesAreReadInTheOrderOfTheirPaths(t *testing.T) {
+	for _, last := range []string{"rows.conf", "*.conf"} {
+		t.Run(last, func(t *testing.T) {
+			a, _, _ := newACLTree(t, map[string]string{
+				"unbound.conf":  "include: {dir}/n*/" + last + "\n",
+				"n/rows.conf":   "access-control: 10.1.0.0/16 deny\n",
+				"n-1/rows.conf": "access-control: 10.1.0.0/16 allow\n",
+			})
+			checkLookup(t, a, "10.1.2.3", ACLDrop)
+		})
+	}
+}

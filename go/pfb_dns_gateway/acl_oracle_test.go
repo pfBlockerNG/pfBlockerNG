@@ -816,6 +816,7 @@ func TestACLOracleGlobDotDotAndPatternDirectoryNames(t *testing.T) {
 			"include: \"{dir}/su*/../p.conf\"\n" +
 			"include: \"{dir}/su*/./q.conf\"\n" +
 			"include: \"{dir}/su*//r.conf\"\n" +
+			"include: \"{dir}/n*n/o.conf\"\n" +
 			"directory: \"{dir}/nest\"\n" +
 			"include: su*/../s.conf\n" +
 			"directory: \"{dir}/a*b\"\n" +
@@ -836,6 +837,8 @@ func TestACLOracleGlobDotDotAndPatternDirectoryNames(t *testing.T) {
 			"p.conf":         "access-control: 10.1.0.0/16 deny\n",
 			"sub/q.conf":     "access-control: 10.2.0.0/16 deny\n",
 			"sub/r.conf":     "access-control: 10.3.0.0/16 deny\n",
+			"nn/o.conf":      "access-control: 10.13.0.0/16 deny\n",
+			"nn-n/o.conf":    "access-control: 10.13.0.0/16 allow\n",
 			"nest/sub/.keep": "",
 			"nest/s.conf":    "access-control: 10.4.0.0/16 deny\n",
 			"t1.conf":        "access-control: 10.5.0.0/16 deny\n",
@@ -857,6 +860,7 @@ func TestACLOracleGlobDotDotAndPatternDirectoryNames(t *testing.T) {
 		{"10.1.1.1", "dropped"}, {"10.2.1.1", "dropped"}, {"10.3.1.1", "dropped"}, {"10.4.1.1", "dropped"},
 		{"10.5.1.1", "dropped"}, {"10.6.1.1", "dropped"}, {"10.7.1.1", "dropped"}, {"10.8.1.1", "dropped"},
 		{"10.9.1.1", "dropped"}, {"10.10.1.1", "dropped"}, {"10.11.1.1", "dropped"}, {"10.12.1.1", "dropped"},
+		{"10.13.1.1", "dropped"},
 		{"16.1.1.1", "answered"},
 	} {
 		client := mustAddr(t, c.client)
