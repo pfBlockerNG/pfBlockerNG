@@ -457,10 +457,10 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 
 	if ($vtype == '_v4') {
 		// iBlocklist/PeerGuardian ".p2p": "<Org Name>:<start-ip>-<end-ip>" (sample "JKS Media, LLC:4.53.2.12-4.53.2.15").
-		// The name may hold colons, addresses and ranges: it ends at the last colon when a range ends the row (issue #1923),
-		// else at the first colon before a range. A row that starts with an address or a URL has no name.
+		// The name may hold colons and addresses (issue #1923), and end in a range itself: it ends at the first colon before a
+		// range that no other ':<range>' follows. A row that starts with an address or a URL has no name.
 		$pfb_ends = '(?:\d{1,3}\.){3}\d{1,3}-(?:\d{1,3}\.){3}\d{1,3}';
-		if (preg_match('/^(?!(?:\d{1,3}\.){3}\d|[a-z][a-z0-9+.\-]*:\/\/)(?:.*:(?=' . $pfb_ends . '$)|.*?:(?=' . $pfb_ends . '(?![\w.])))/i', $line, $pfb_name)) {
+		if (preg_match('/^(?!(?:\d{1,3}\.){3}\d|[a-z][a-z0-9+.\-]*:\/\/).*?:(?=' . $pfb_ends . '(?![\w.]|:' . $pfb_ends . '))/i', $line, $pfb_name)) {
 			$raw_line = substr($line, strlen($pfb_name[0]));
 			if ($pftype == 'auto' && strspn($raw_line, '0123456789.-') === strlen($raw_line)) {
 				$line = $raw_line;
