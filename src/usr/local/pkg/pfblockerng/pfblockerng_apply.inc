@@ -3963,8 +3963,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		}
 	}
 
-	// issue #5460: the alias files that exist before this pass writes any.
-	$pfb_alias_files_before = glob("{$pfb['aliasdir']}/pfB_*.txt") ?: [];
+	// issue #5460: the alias files that hold addresses before this pass writes any. An empty file counts as missing: a
+	// filter reload that finds no alias file has pfSense refresh the alias from the package's local URL, which prints
+	// nothing then, so pfSense leaves a 0-byte file.
+	$pfb_alias_files_before = array_values(array_filter(glob("{$pfb['aliasdir']}/pfB_*.txt") ?: [],
+	    static fn (string $file): bool => @filesize($file) > 0));
 
 	$maxmind_run_once = TRUE;
 	foreach ($pfb['continents'] as $continent => $pfb_alias) {
@@ -5299,11 +5302,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			$pfb['filter_configure'] = TRUE;
 		}
 	}
-	// issue #5460: a filter reload that ran while a registered alias had no file may have left a rule that names it out of
-	// the loaded ruleset, and writing the file changes no rule and no alias.
+	// issue #5460: a filter reload that ran while a registered alias had no file, or an empty one, may have left a rule that
+	// names it out of the loaded ruleset, and filling the file changes no rule and no alias.
 	foreach (array_intersect(array_column($pfb_aliases_current, 'name'), $new_aliases_list) as $pfb_alias_written) {
 		$pfb_alias_file = "{$pfb['aliasdir']}/{$pfb_alias_written}.txt";
-		if (!in_array($pfb_alias_file, $pfb_alias_files_before, TRUE) && file_exists($pfb_alias_file)) {
+		if (!in_array($pfb_alias_file, $pfb_alias_files_before, TRUE) && @filesize($pfb_alias_file) > 0) {
 			$pfb['filter_configure'] = TRUE;
 		}
 	}
