@@ -278,7 +278,7 @@ start reads the config as root, so a refresh after the gateway has become Unboun
 include before any `directory:` is opened as written. The value is read as Unbound's lexer reads it (double or single
 quotes, backslash escapes kept), and a `..` in a relative path goes where the kernel takes it. Like the other keywords,
 `directory:` is read where it starts its line, as pfSense writes it, and in any clause, where Unbound accepts it only
-under `server:`. Known divergence: the gateway reads the config as Unbound's start does; on a reload inside its
+under `server:`; one whose value is on a later line, which Unbound reads, fails the load and is logged. Known divergence: the gateway reads the config as Unbound's start does; on a reload inside its
 `chroot:`, Unbound strips the chroot from each `directory:` and starts from where the previous start or reload left it,
 so a relative `directory:`, or one under the chroot after another, can leave it elsewhere. pfSense writes one absolute
 `directory:` equal to the chroot, which is the same directory on a start and on a reload. Known limit (#5353): a
@@ -291,7 +291,8 @@ pattern) are logged once and retried when a file or glob match changes (a chmod 
 that can be listed again). A glob whose directory is absent, is not a directory, is a symlink loop or has no match is an
 empty include, as in glob(3), and so is an entry a wildcard directory component matches that is a plain file or a symlink
 loop; a wildcard in a directory component is expanded and each directory it names is listed, so an unreadable one (a
-permission or I/O error) fails the load like any other glob directory. Any other error opening a file, which can be
+permission or I/O error) fails the load like any other glob directory. A component without a pattern character is looked
+up, not listed, so `.` and `..` work below a wildcard and its parent need only be searchable, as in glob(3). Any other error opening a file, which can be
 transient, is retried and logged every second. After a good load the gateway keeps its last good rules through such a
 failure; before the first good load it forwards everything. Any file, glob match or `directory:` that changes is picked up within a
 second, and new rows go into force a second later unless a file that counts is still changing.
