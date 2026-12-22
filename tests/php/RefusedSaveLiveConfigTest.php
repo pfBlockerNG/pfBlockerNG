@@ -30,6 +30,8 @@ final class RefusedSaveLiveConfigTest extends TestCase
 	private mixed $savedConfig;
 	private array $savedPfb;
 	private array $savedPost;
+	/** @var list<string> what the last settingsSave() warned of */
+	private array $warnings = [];
 
 	protected function setUp(): void
 	{
@@ -502,6 +504,19 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$this->assertSame([], pfb_test_page_eval($region, [])['input_errors'] ?? NULL);
 	}
 
+	/** A browser leaves out a list with nothing selected; PHP 8.5 deprecates looking up the missing value (NULL) as an array key. */
+	public function testAReputationSaveWithNothingSelectedStoresEmptyListsQuietly(): void
+	{
+		$this->configXmlOnDisk();
+		[$page, $start, $vars, $post] = self::settingsPages()['Reputation'];
+
+		$this->settingsSave($page, $start, $vars, array_diff_key($post, ['etblock' => 0]));
+
+		$lists = ['ccexclude' => '', 'etblock' => '', 'etmatch' => ''];
+		$this->assertSame($lists, array_intersect_key(config_get_path('installedpackages/pfblockerngreputation/config/0'), $lists));
+		$this->assertSame([], preg_grep('/"(ccexclude|etblock|etmatch)"/', $this->warnings));
+	}
+
 	/** The form posts to its own address, which carries the last good save's message. */
 	public function testARefusedSafeSearchSaveDoesNotRepeatTheLastSavesMessage(): void
 	{
@@ -532,7 +547,11 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$this->pfbMarkers();
 		$pfb = $GLOBALS['pfb'];
 		$pfb['gconfig'] = config_get_path('installedpackages/pfblockerng/config/0', []);
-		set_error_handler(static fn (): bool => TRUE, E_WARNING);	// the pages read fields a browser leaves out
+		$this->warnings = [];
+		set_error_handler(function (int $level, string $message): bool {	// the pages read fields a browser leaves out
+			$this->warnings[] = $message;
+			return TRUE;
+		}, E_WARNING);
 		try {
 			return $this->pageCode(pfb_test_page_region($page, $start, '$pgtitle = array('), $vars + ['pfb' => $pfb]);
 		} finally {

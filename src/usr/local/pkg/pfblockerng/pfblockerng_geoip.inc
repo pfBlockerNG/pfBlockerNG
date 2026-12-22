@@ -836,7 +836,7 @@ if ($_POST) {
 				$query = $options_et_categories;
 			}
 
-			if (is_array($_POST[$s_option])) {
+			if (is_array($_POST[$s_option] ?? NULL)) {
 				foreach ($_POST[$s_option] as $post_option) {
 					if (!array_key_exists($post_option, $query)) {
 						$_POST[$s_option] = $s_default;
@@ -844,7 +844,7 @@ if ($_POST) {
 					}
 				}
 			}
-			elseif (!array_key_exists($_POST[$s_option], $query)) {
+			elseif (!array_key_exists($_POST[$s_option] ?? '', $query)) {
 				$_POST[$s_option] = $s_default;
 			}
 		}
