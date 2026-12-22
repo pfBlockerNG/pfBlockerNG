@@ -18,7 +18,7 @@ use PHPUnit\Framework\TestCase;
 final class IpRangeRowTest extends TestCase
 {
 	/** @param list<string> $entries */
-	private function assertEntries(array $entries, string $line, string $pftype): void
+	private function assertEntries(array $entries, string $line, string $pftype, int $failures = 0): void
 	{
 		foreach (['off', 'on'] as $suppression) {
 			$result = pfb_ip_parse_line($line, pfb_ip_regex_config() + [
@@ -29,7 +29,7 @@ final class IpRangeRowTest extends TestCase
 				'cidr_floor_v6' => 'Disabled',
 				'suppression'   => $suppression,
 			]);
-			$this->assertSame([$entries, 0], [$result['entries'], $result['parse_fail_delta']],
+			$this->assertSame([$entries, $failures], [$result['entries'], $result['parse_fail_delta']],
 				"{$pftype}, Suppression {$suppression}: {$line}");
 		}
 	}
@@ -47,7 +47,6 @@ final class IpRangeRowTest extends TestCase
 			// PeerGuardian rows, whatever their name holds.
 			'name'                           => ['Name, LLC:4.53.2.12-4.53.2.15', ['4.53.2.12/30']],
 			'name with a colon'              => ['Name: Second:4.53.2.12-4.53.2.15', ['4.53.2.12/30']],
-			'name with an address inside'    => ['Host 93.184.216.34 Ltd:4.53.2.12-4.53.2.15', ['4.53.2.12/30']],
 			'name that starts with a number' => ['1.2.3 Name:4.53.2.12-4.53.2.15', ['4.53.2.12/30']],
 			'no name'                        => [':4.53.2.12-4.53.2.15', ['4.53.2.12/30']],
 		];
@@ -84,6 +83,8 @@ final class IpRangeRowTest extends TestCase
 			'range that holds the address'  => ['8.8.4.4-8.8.4.4,8.8.4.4', ['8.8.4.4']],
 			// PeerGuardian rows: the range is the first entry after the name.
 			'name with an address inside'   => ['Host 93.184.216.34 Ltd:4.53.2.12-4.53.2.15', ['4.53.2.12/30']],
+			'the same, then a remark'       => ['Host 93.184.216.34 Ltd:4.53.2.12-4.53.2.15 # note', ['4.53.2.12/30']],
+			'the same, then a column'       => ['Host 93.184.216.34 Ltd:4.53.2.12-4.53.2.15,1.1.1.1', ['4.53.2.12/30', '1.1.1.1']],
 			'the same, zero-padded'         => ['Host 93.184.216.34 Ltd:004.053.002.012-004.053.002.015', ['4.53.2.12/30']],
 		];
 	}
@@ -100,15 +101,27 @@ final class IpRangeRowTest extends TestCase
 	public function testARangeAfterAnInvalidUrlHostDoesNotLoad(): void
 	{
 		foreach (['auto', 'regex'] as $pftype) {
-			$result = pfb_ip_parse_line('http://08.08.08.08/8.8.0.0-8.8.255.255', pfb_ip_regex_config() + [
+			$this->assertEntries([], 'http://08.08.08.08/8.8.0.0-8.8.255.255', $pftype, 1);
+		}
+	}
+
+	/** A padded range is read like an unpadded one: its remark is dropped, and a range Suppression drops is no parse error. */
+	public function testAPaddedRangeInTheAutoFormatIsReadLikeAnUnpaddedOne(): void
+	{
+		foreach (['1.9.96.0-1.9.96.255', '001.009.096.000-001.009.096.255', '1.9.96.0-001.009.096.255'] as $range) {
+			$this->assertEntries(['1.9.96.0/24'], "{$range} # 8.8.8.8", 'auto');
+			$this->assertEntries(['1.9.96.0/24'], "{$range}#8.8.8.8", 'auto');
+		}
+		foreach (['192.0.2.1-192.0.2.10', '192.000.002.001-192.000.002.010'] as $range) {
+			$result = pfb_ip_parse_line($range, pfb_ip_regex_config() + [
 				'vtype'         => '_v4',
-				'pftype'        => $pftype,
+				'pftype'        => 'auto',
 				'custom'        => FALSE,
 				'cidr_floor_v4' => 'Disabled',
 				'cidr_floor_v6' => 'Disabled',
 				'suppression'   => 'on',
 			]);
-			$this->assertSame([[], 1], [$result['entries'], $result['parse_fail_delta']], $pftype);
+			$this->assertSame([[], 0], [$result['entries'], $result['parse_fail_delta']], $range);
 		}
 	}
 
