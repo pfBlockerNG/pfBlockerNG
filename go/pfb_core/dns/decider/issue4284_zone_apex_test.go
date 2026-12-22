@@ -194,7 +194,7 @@ func TestIssue4284TheHostKeepsTheBandAndGroupOfTheRuleThatBlocksIt(t *testing.T)
 	}
 }
 
-func TestIssue4284SubdomainsKeepTheLastWriterWhenAMaskFollowsAnAnchor(t *testing.T) {
+func TestIssue4284SubdomainsTakeTheHigherBandOfAMaskOverAnAnchor(t *testing.T) {
 	result := apexBuildFeeds(t, [][]string{{"||webhop.net^"}, {".webhop.net^$important"}}, apexBuild{})
 	if band, group := apexHit(t, result, "someone.webhop.net"); group != "GRP1" || band <= PRIO_FEED_BLOCK {
 		t.Errorf("someone.webhop.net hit (%d, %s), want GRP1 above band %d", band, group, PRIO_FEED_BLOCK)
@@ -219,7 +219,7 @@ func TestIssue4284ATop1mFilteredAnchorNeverBlocksAListedHostThroughAMask(t *test
 
 func TestIssue4284AListedHostStaysUnblockedThroughNestedTop1mFallbacks(t *testing.T) {
 	// Codex on #4285: a wrapped apex payload's fallback can itself be TOP1M-filtered.
-	result := apexBuildFeeds(t, [][]string{{"||webhop.net^"}, {".webhop.net^"}, {"||webhop.net^"}, {".webhop.net^"}},
+	result := apexBuildFeeds(t, [][]string{{".webhop.net^"}, {".webhop.net^"}, {"||webhop.net^"}},
 		apexBuild{top1m: []string{"webhop.net"}, top1mFeeds: []int{0, 2}})
 	if apexBlocks(t, result, "webhop.net") || !apexBlocks(t, result, "someone.webhop.net") {
 		t.Error("the listed host is blocked or its subdomain is not")
@@ -227,10 +227,10 @@ func TestIssue4284AListedHostStaysUnblockedThroughNestedTop1mFallbacks(t *testin
 }
 
 func TestIssue4284AListedHostIsAttributedToTheUnfilteredEndOfItsFallbackChain(t *testing.T) {
-	result := apexBuildFeeds(t, [][]string{{"||webhop.net^"}, {"||webhop.net^"}, {".webhop.net^"}, {"||webhop.net^"}, {".webhop.net^"}},
-		apexBuild{top1m: []string{"webhop.net"}, top1mFeeds: []int{1, 3}})
-	if band, group := apexHit(t, result, "webhop.net"); band != PRIO_FEED_BLOCK || group != "GRP0" {
-		t.Errorf("webhop.net hit (%d, %s), want (%d, GRP0)", band, group, PRIO_FEED_BLOCK)
+	result := apexBuildFeeds(t, [][]string{{".webhop.net^"}, {".webhop.net^"}, {"||webhop.net^"}, {"||webhop.net^"}},
+		apexBuild{top1m: []string{"webhop.net"}, top1mFeeds: []int{0, 2}})
+	if band, group := apexHit(t, result, "webhop.net"); band != PRIO_FEED_BLOCK || group != "GRP3" {
+		t.Errorf("webhop.net hit (%d, %s), want (%d, GRP3)", band, group, PRIO_FEED_BLOCK)
 	}
 }
 

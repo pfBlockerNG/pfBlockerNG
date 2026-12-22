@@ -408,7 +408,7 @@ func mwTop1mZoneFixture() (zone map[string]*blockEntry, fallback *blockEntry) {
 }
 
 // Oracle rows: find_zone_match over TOP1M-filtered zones (issue #3648): a filtered zone yields, for a name TOP1M
-// lists, to the key's last unfiltered writer (index 30) or to the next parent.
+// lists, to the key's best unfiltered entry (index 30) or to the next parent.
 func TestFindZoneMatchTop1mOracleRows(t *testing.T) {
 	zone, fallback := mwTop1mZoneFixture()
 	for _, r := range []struct {

@@ -12140,6 +12140,46 @@
     }
    }
   },
+  "first-row-wins": {
+   "resources": {
+    "dnsbl/feed-First": {
+     "metadata": {},
+     "body": [
+      "data.deep.zone.org",
+      "tracker.org",
+      "||zone.org^"
+     ]
+    },
+    "dnsbl/feed-Second": {
+     "metadata": {},
+     "body": [
+      "tracker.org",
+      "||zone.org^$important"
+     ]
+    },
+    "dnsbl/manifest": {
+     "metadata": {
+      "entries": 5,
+      "feeds": 2,
+      "groups": [
+       {
+        "name": "G",
+        "entries": 3
+       },
+       {
+        "name": "H",
+        "entries": 2
+       }
+      ]
+     },
+     "body": [
+      "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
+      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"First\",\"group\":\"G\",\"logFlag\":\"2\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-First\",\"generation\":\"1\",\"digest\":\"52ca5cde8a4236afb8524ca82f88692c\",\"entries\":3}",
+      "{\"kind\":\"feed\",\"position\":2,\"feed\":\"Second\",\"group\":\"H\",\"logFlag\":\"3\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-Second\",\"generation\":\"1\",\"digest\":\"f5cbd376123d1fef138f212260271694\",\"entries\":2}"
+     ]
+    }
+   }
+  },
   "framing": {
    "resources": {
     "dnsbl/feed-Feed": {
@@ -12509,46 +12549,6 @@
      },
      "body": [
       "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}"
-     ]
-    }
-   }
-  },
-  "first-row-wins": {
-   "resources": {
-    "dnsbl/feed-First": {
-     "metadata": {},
-     "body": [
-      "data.deep.zone.org",
-      "tracker.org",
-      "||zone.org^"
-     ]
-    },
-    "dnsbl/feed-Second": {
-     "metadata": {},
-     "body": [
-      "tracker.org",
-      "||zone.org^$important"
-     ]
-    },
-    "dnsbl/manifest": {
-     "metadata": {
-      "entries": 5,
-      "feeds": 2,
-      "groups": [
-       {
-        "name": "G",
-        "entries": 3
-       },
-       {
-        "name": "H",
-        "entries": 2
-       }
-      ]
-     },
-     "body": [
-      "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
-      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"First\",\"group\":\"G\",\"logFlag\":\"2\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-First\",\"generation\":\"1\",\"digest\":\"52ca5cde8a4236afb8524ca82f88692c\",\"entries\":3}",
-      "{\"kind\":\"feed\",\"position\":2,\"feed\":\"Second\",\"group\":\"H\",\"logFlag\":\"3\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-Second\",\"generation\":\"1\",\"digest\":\"f5cbd376123d1fef138f212260271694\",\"entries\":2}"
      ]
     }
    }

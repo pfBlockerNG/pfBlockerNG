@@ -163,7 +163,7 @@ func TestTheTLDBlacklistNeedsTheWildcard(t *testing.T) {
 	}
 }
 
-// A `.host^` zone keeps the payload of the later feed that blocks its host (issue #4284) through the file.
+// A `.host^` zone keeps the payload next in rank that blocks its host (issue #4284) through the file.
 func TestAHostCaretZoneKeepsItsApexThroughTheFile(t *testing.T) {
 	settings := newModuleSettings("")
 	set := smallSet()

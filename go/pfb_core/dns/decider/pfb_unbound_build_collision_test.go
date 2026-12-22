@@ -215,3 +215,29 @@ func TestTheFirstGroupPicksTheReply(t *testing.T) {
 		}
 	}
 }
+
+func TestTwoRowsWhoseJoinedNamesMatchKeepTheirOwnRankAndTOP1MFilter(t *testing.T) {
+	// Given two rows whose feed and group names join to one string, the first of them TOP1M-filtered,
+	// Then the first still blocks a name TOP1M does not list, and the second a name it lists.
+	first, second := bldFeed("a", "F", "DNSBL_XDNSBL_Y"), bldFeed("b", "FDNSBL_X", "DNSBL_Y")
+	first.logFlag, second.logFlag, first.top1m = "3", "0", true
+	for _, exclusion := range [][]string{nil, {colHost, "example.net"}} {
+		config := newBuildConfig()
+		config.pslRules, config.tldWildcardExclusion = bldRules(t, bldAuthority([]string{"com", "net"})), exclusion
+		reader := func(string) iter.Seq2[string, error] { return lineSeq([]string{colHost, "example.net"}) }
+		result, err := build(buildManifest{feeds: []manifestFeed{first, second}}, config, reader, true, lineSeq([]string{colHost}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range map[string]manifestFeed{"example.net": first, colHost: second} {
+			entry := result.dataDB[name]
+			if exclusion == nil {
+				_, entry = findZoneMatch(name, result.zoneDB, false)
+			}
+			if entry == nil || colGroup(result, entry) != want.group || entry.log != want.logFlag {
+				t.Errorf("exclusion %v: %s is blocked by %q (%+v), want %q with flag %q",
+					exclusion, name, colGroup(result, entry), entry, want.group, want.logFlag)
+			}
+		}
+	}
+}

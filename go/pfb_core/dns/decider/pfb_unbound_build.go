@@ -341,7 +341,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	dataDB, top1mSpared := map[string]*blockEntry{}, map[string]*blockEntry{}
 	zoneDB := map[string]*blockEntry{}
 	feedGroupIndexDB := map[int]feedGroup{}
-	feedGroupDB := map[string]int{}
+	feedGroupDB := map[feedGroup]int{}
 	nextIndex := 0
 	// ADR-48 (issue #789): the per-entry reject tally this build accumulates.
 	rejects := rejectTally{}
@@ -360,70 +360,28 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			}
 		}
 	}
-	// issue #3648: zone key whose winner is a TOP1M-filtered row -> the key's best unfiltered payload (nil when
-	// it has none); the final loop reads it. A key present with a nil value is Python's None. issue #4284: a '.host^'
-	// apex payload's fallback can itself carry a TOP1M filter, resolved the same way.
-	zoneTop1m := map[string]*blockEntry{}
-
-	trackZoneTop1m := func(key string, filtered bool) {
-		// Called before zoneDB[key] is (over)written, only while some row is filtered.
-		if !filtered {
-			delete(zoneTop1m, key)
-			return
-		}
-		prior := zoneDB[key]
-		if _, tracked := zoneTop1m[key]; prior != nil && !tracked {
-			zoneTop1m[key] = prior
-		} else {
-			zoneTop1m[key] = zoneTop1m[key]
-		}
-	}
-
-	// apexWriter is the payload that blocks zone key itself before the next write, carrying its TOP1M filter (the final
-	// loop marks only the key's winner), or nil.
-	apexWriter := func(key string) *blockEntry {
-		blocker := func(entry *blockEntry) *blockEntry {
-			if entry != nil && entry.subdomainsOnly {
-				return entry.apex
-			}
-			return entry
-		}
-		writer := blocker(zoneDB[key])
-		// A nested apex payload already carries its own TOP1M filter; the key's filter belongs to the '.host^' that
-		// holds it.
-		if _, tracked := zoneTop1m[key]; writer == nil || !tracked || writer != zoneDB[key] {
-			return writer
-		}
-		filtered := *writer
-		filtered.top1m, filtered.hasTop1m, filtered.top1mFallback = top1m, true, blocker(zoneTop1m[key])
-		return &filtered
-	}
-
 	// issue #4294: feed/group index -> its first manifest row; an entry of no row (DNSBL_TLD) comes last.
-	firstRow := map[string]int{}
+	firstRow := map[feedGroup]int{}
 	for position, row := range manifest.feeds {
-		if _, ok := firstRow[row.feed+row.group]; !ok {
-			firstRow[row.feed+row.group] = position
+		key := feedGroup{row.feed, row.group}
+		if _, ok := firstRow[key]; !ok {
+			firstRow[key] = position
 		}
 	}
 	var indexRow []int
-	filteredIndexes := map[int]bool{}
 
 	indexFor := func(feed, group string) int {
-		key := feed + group
+		key := feedGroup{feed, group}
 		idx, ok := feedGroupDB[key]
 		if !ok {
 			idx = nextIndex
 			feedGroupDB[key] = idx
-			feedGroupIndexDB[idx] = feedGroup{feed, group}
+			feedGroupIndexDB[idx] = key
 			row, ok := firstRow[key]
 			if !ok {
 				row = len(manifest.feeds)
 			}
 			indexRow = append(indexRow, row)
-			if _, ok := top1mRows[feedGroup{feed, group}]; ok {
-				filteredIndexes[idx] = true
-			}
 			nextIndex++
 		}
 		return idx
@@ -439,7 +397,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 
 	// addExact adds an exact entry. A regex mark sticks to the key, whichever entry wins. top1mSpared keeps what blocks
 	// a name with TOP1M off where that is not the dataDB entry.
-	addExact := func(key string, entry *blockEntry) {
+	addExact := func(key string, entry *blockEntry, filtered bool) {
 		held, first := dataDB[key], top1mSpared[key]
 		if first == nil {
 			first = held
@@ -448,7 +406,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		if first == nil || !outranks(first, entry) {
 			first = entry
 		}
-		if !filteredIndexes[entry.index] || !top1mListed(key, top1m) {
+		if !filtered || !top1mListed(key, top1m) {
 			if held != nil {
 				mark := entry.regex || held.regex
 				if outranks(held, entry) {
@@ -467,31 +425,22 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		top1mSpared[key] = &spared
 	}
 
-	// writeZone puts entry over what the key holds, which stays reachable where entry does not block.
-	writeZone := func(key string, entry *blockEntry) {
-		if entry.subdomainsOnly {
-			// issue #4284: a '.host^' blocks the key's subdomains; the key keeps the payload that already blocked it
-			// (apex = a.apex || b.apex), with that payload's own band, attribution and TOP1M filter.
-			entry.apex = apexWriter(key)
-		}
-		if len(top1mRows) > 0 {
-			trackZoneTop1m(key, filteredIndexes[entry.index])
-		}
-		zoneDB[key] = entry
-	}
-
 	// zoneRanked holds the zone keys that need more than one entry, lowest rank first: a '.host^' or TOP1M-filtered
-	// winner leaves names to the next one. Written once every row is in.
+	// winner leaves names to the next one. Linked once every row is in.
 	zoneRanked := map[string][]*blockEntry{}
 	covers := func(high, low *blockEntry) bool {
-		return (!high.subdomainsOnly || low.subdomainsOnly) && (!filteredIndexes[high.index] || filteredIndexes[low.index])
+		return (!high.subdomainsOnly || low.subdomainsOnly) && (!high.hasTop1m || low.hasTop1m)
 	}
-	addZone := func(key string, entry *blockEntry) {
+	addZone := func(key string, entry *blockEntry, filtered bool) {
+		if filtered {
+			// Every filtered zone shares one immutable name set, retained by the snapshot.
+			entry.top1m, entry.hasTop1m = top1m, true
+		}
 		ranked := zoneRanked[key]
 		if ranked == nil {
 			held := zoneDB[key]
 			if held == nil {
-				writeZone(key, entry)
+				zoneDB[key] = entry
 				return
 			}
 			ranked = []*blockEntry{held}
@@ -504,6 +453,11 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			return
 		}
 		lower := slices.DeleteFunc(slices.Clone(ranked[:at]), func(low *blockEntry) bool { return covers(entry, low) })
+		if len(lower) == 0 && at == len(ranked) {
+			delete(zoneRanked, key)
+			zoneDB[key] = entry
+			return
+		}
 		zoneRanked[key] = slices.Concat(lower, []*blockEntry{entry}, ranked[at:])
 	}
 
@@ -602,6 +556,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		if provenance == RULE_PROV_USER {
 			blockBand = PRIO_USER_BLOCK
 		}
+		_, filtered := top1mRows[feedGroup{feed, group}]
 		for rawLine, err := range lineReader(feedRow.raw) {
 			if err != nil {
 				return nil, err
@@ -648,11 +603,11 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			payload := &blockEntry{log: logFlag, index: idx, important: false, band: blockBand}
 			if cls == DNSBL_CLASS_ZONE && policy == "apex" {
 				tallyReject(rejects, feed, group, "suffix_demote")
-				addExact(domain, payload)
+				addExact(domain, payload, filtered)
 			} else if cls == DNSBL_CLASS_ZONE {
-				addZone(key, payload)
+				addZone(key, payload, filtered)
 			} else {
-				addExact(key, payload)
+				addExact(key, payload, filtered)
 			}
 		}
 	}
@@ -692,12 +647,13 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			idx := indexFor(orDefault(b.feed, "DNSBL"), orDefault(b.group, "DNSBL"))
 			// issue #3539: an unset ABP log is Null Blocking ("0"), never VIP.
 			payload := &blockEntry{log: orDefault(b.log, "0"), index: idx, important: b.important, band: b.band}
+			_, filtered := top1mRows[feedGroupIndexDB[idx]]
 			if cls == DNSBL_CLASS_ZONE {
 				payload.subdomainsOnly = b.subdomainsOnly
-				addZone(b.key, payload)
+				addZone(b.key, payload, filtered)
 			} else {
 				payload.regex = b.regex
-				addExact(b.key, payload)
+				addExact(b.key, payload, filtered)
 			}
 		}
 
@@ -750,20 +706,19 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		importantRules = importantRules || userRegexDB.len() > 0 || userAllowRegexDB.len() > 0
 	}
 
+	// Each entry leaves what it does not block to the next lower one: the names TOP1M lists (issue #3648), or the key
+	// itself (issue #4284). zoneEntryFor resolves that one the same way.
 	for key, ranked := range zoneRanked {
-		delete(zoneDB, key)
-		delete(zoneTop1m, key)
-		for _, entry := range ranked {
-			writeZone(key, entry)
+		for at, low := range ranked[:len(ranked)-1] {
+			entry := ranked[at+1]
+			if entry.hasTop1m {
+				entry.top1mFallback = low
+			}
+			if entry.subdomainsOnly {
+				entry.apex = low
+			}
 		}
-	}
-	for key, fallback := range zoneTop1m {
-		// Every filtered zone shares one immutable name set, retained by the snapshot.
-		zoneDB[key].top1m = top1m
-		zoneDB[key].hasTop1m = true
-		if fallback != nil {
-			zoneDB[key].top1mFallback = fallback
-		}
+		zoneDB[key] = ranked[len(ranked)-1]
 	}
 
 	result := newBuildResult()
