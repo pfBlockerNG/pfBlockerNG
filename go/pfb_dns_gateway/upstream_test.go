@@ -45,6 +45,7 @@ type fakeUpstream struct {
 	mu      sync.Mutex
 	conns   int
 	headers int
+	open    int // TCP connections the gateway has not closed
 
 	ipv6 bool
 }
@@ -141,6 +142,8 @@ func (f *fakeUpstream) serveTCP() {
 }
 
 func (f *fakeUpstream) serveConn(conn net.Conn) {
+	f.countOpen(1)
+	defer f.countOpen(-1)
 	defer conn.Close()
 	r := bufio.NewReader(conn)
 	fixed := make([]byte, 16)
@@ -179,6 +182,18 @@ func (f *fakeUpstream) counts() (conns, headers int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.conns, f.headers
+}
+
+func (f *fakeUpstream) countOpen(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.open += n
+}
+
+func (f *fakeUpstream) openConns() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.open
 }
 
 func (f *fakeUpstream) next() seenQuery {

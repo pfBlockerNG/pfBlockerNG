@@ -253,9 +253,9 @@ func TestPlainUDPChaseIsNotRetriedWhenUnboundDidNotTruncateIt(t *testing.T) {
 	}
 }
 
-// T4: every FORWARD of a stream client is asked over UDP first; a truncated reply is asked again over TCP, and all
-// those retries of one client connection share its one upstream TCP connection.
-func TestStreamClientForwardsGoOverUDPAndTruncatedOnesRetryOnItsOneUpstreamTCPConnection(t *testing.T) {
+// T4: every FORWARD of a stream client is asked over UDP first; a truncated reply is asked again over TCP, each
+// retry on an upstream TCP connection of its own.
+func TestStreamClientForwardsGoOverUDPAndTruncatedOnesAreRetriedOverTCP(t *testing.T) {
 	r := newRig(t, rigConfig{acl: aclMixed, upstream: []upstreamOption{truncatedOverUDP()}})
 	c := r.tcpClient("")
 	tcpSend(t, c, buildQuery(t, 0x3333, "duck.example.", true))
@@ -273,8 +273,8 @@ func TestStreamClientForwardsGoOverUDPAndTruncatedOnesRetryOnItsOneUpstreamTCPCo
 		r.p.expect(tReply, q.id, append(echoWithQR(viaTCP)[0], "full-answer"...))
 	}
 	r.requireNoUpstreamQuery("each FORWARD was asked once over UDP and once over TCP")
-	if conns, headers := r.up.counts(); conns != 1 || headers != 1 {
-		t.Fatalf("Unbound accepted %d TCP connections with %d headers, want the client's one connection and one header", conns, headers)
+	if conns, headers := r.up.counts(); conns != 2 || headers != 2 {
+		t.Fatalf("Unbound accepted %d TCP connections with %d headers, want one of each per truncated FORWARD", conns, headers)
 	}
 	r.p.send(tAnswer, q.id, []byte("done"))
 	if got := tcpReply(t, c); string(got) != "done" {
