@@ -116,9 +116,14 @@ test_smoke_3393_ipv6_deny.py::test_fw_self_outbound_v6_twin_drops_firewall_egres
 test_smoke_3393_ipv6_deny.py::test_v6_deny_rule_drops_client_egress[deny-both-floating-on] 7.53
 test_smoke_3393_ipv6_deny.py::test_v6_deny_rule_drops_client_egress[deny-outbound-floating-off] 7.47
 test_smoke_3393_ipv6_deny.py::test_v6_deny_rule_drops_client_egress[deny-outbound-floating-on] 19.03
-test_smoke_5138_simulate.py 166.33
+test_smoke_5138_simulate.py 225.99
 test_smoke_5138_simulate.py::test_a_port_forward_from_the_wan 1.21
+test_smoke_5138_simulate.py::test_a_route_with_two_next_hops_on_one_interface[ipv4] 8.92
+test_smoke_5138_simulate.py::test_a_route_with_two_next_hops_on_one_interface[ipv6] 4.56
+test_smoke_5138_simulate.py::test_a_route_with_two_next_hops_on_two_interfaces 16.42
 test_smoke_5138_simulate.py::test_a_rule_in_an_anchor_rejects 10.02
+test_smoke_5138_simulate.py::test_a_source_with_both_next_hops_elsewhere_fails_the_check_of_its_route 17.85
+test_smoke_5138_simulate.py::test_a_source_with_two_next_hops_passes_the_check_of_its_route 11.91
 test_smoke_5138_simulate.py::test_pf_and_the_simulator_agree_on_ipv6_from_the_wan[npt] 1.95
 test_smoke_5138_simulate.py::test_pf_and_the_simulator_agree_on_ipv6_from_the_wan[port-forward] 1.70
 test_smoke_5138_simulate.py::test_pf_and_the_simulator_agree_on_rules_in_anchors[nat-ipv6] 5.10

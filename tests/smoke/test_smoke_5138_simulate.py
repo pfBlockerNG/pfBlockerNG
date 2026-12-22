@@ -745,7 +745,8 @@ def test_a_source_with_two_next_hops_passes_the_check_of_its_route(
     """Given a source with a next hop on the interface it comes in on and one elsewhere, urpf-failed does not hold."""
     src, dst = "203.0.113.77", (VICTIM, URPF_PORT)
     result = _compare(box, _packet(box.lan, src, 40620, *dst), lambda: _open(client_vm, src, 40620, *dst), [], src, dst)
-    assert result["Steps"][0]["Rule"] == "filter/openvpn/smoke5138u/1", f"another rule passed it: {result}"
+    passed = next(s["Rule"] for s in result["Steps"] if s["Kind"] == STEP_FILTER)
+    assert passed == "filter/openvpn/smoke5138u/1", f"another rule passed it: {passed}"
 
 
 def test_a_source_with_both_next_hops_elsewhere_fails_the_check_of_its_route(
