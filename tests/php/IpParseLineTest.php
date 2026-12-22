@@ -173,7 +173,8 @@ final class IpParseLineTest extends TestCase
 			'from 1.2.3.4 to 1.2.3.4 and 5.6.7.8',
 			['entries' => ['1.2.3.4', '5.6.7.8']]
 		));
-		$this->assertLine('cf-footer-item 1.2.3.4', $config, $this->expectedResult('cf-footer-item 1.2.3.4'));
+		$footer = '<span class="cf-footer-item">1.2.3.4</span>';
+		$this->assertLine($footer, $config, $this->expectedResult($footer));
 		$this->assertLine('version 1.2.3', $config, $this->expectedResult('version 1.2.3'));
 	}
 
@@ -247,7 +248,8 @@ final class IpParseLineTest extends TestCase
 			'from 2001:db8::1#note to 2001:db8::1',
 			['entries' => ['2001:db8::1']]
 		));
-		$this->assertLine('cf-footer-item 2001:db8::1', $config, $this->expectedResult('cf-footer-item 2001:db8::1'));
+		$footer = '<span class="cf-footer-item">2001:db8::1</span>';
+		$this->assertLine($footer, $config, $this->expectedResult($footer));
 		$this->assertLine('plain-hostname', $config, $this->expectedResult('plain-hostname'));
 	}
 

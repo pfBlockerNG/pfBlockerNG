@@ -397,6 +397,17 @@ function pfb_dnsbl_reload_needed(bool $publish_failed, bool $data_changed, bool 
 	return !$publish_failed && ($data_changed || $update || $python || $safesearch_update || $unlock_forced);
 }
 
+// The footer of a Cloudflare error page shows the firewall's own address. Outside a tag's class or id, the text is list data.
+function pfb_ip_is_cloudflare_footer(string $line): bool {
+	return str_contains($line, 'cf-footer-item') &&
+		preg_match('/<[a-z][^<>]*\s(?:class|id)\s*=\s*(?:["\'][^<>"\']*|[^\s<>"\']*)cf-footer-item/i', $line) === 1;
+}
+
+// Whether a refused IPv6 entry would load with Suppression off. '::', a scoped address and text that is no address would not.
+function pfb_ipv6_loads_unsuppressed(string $entry): bool {
+	return pfb_sanitize_ipaddr_v6($entry, FALSE, 'Disabled', PfbToggle::Off)['address'] !== NULL;
+}
+
 /**
  * Parse one generic IP-feed line without touching run state or emitting output.
  * @param array{vtype:string,pftype:string,custom:bool,resolved?:bool,cidr_floor_v4:int|string,cidr_floor_v6:int|string,suppression:PfbToggle|string,range:string,ipv4:string,ipv6:string} $config
@@ -530,7 +541,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					(($vtype == '_v4' && validate_ipv4($sanitized['address'])) ||
 					($vtype == '_v6' && validate_ipv6($sanitized['address'])))) {
 					array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
-				} elseif ($vtype == '_v6') {
+				} elseif ($vtype == '_v6' && pfb_ipv6_loads_unsuppressed($a_cidr[0])) {
 					$result['suppressed'] = TRUE;
 				}
 				return $result;
@@ -600,8 +611,9 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 
 		$ipv4_matches = pfb_ip_regex_matches('v4', $raw_line, $config);
 		if (!empty($ipv4_matches)) {
+			$pfb_footer = pfb_ip_is_cloudflare_footer($raw_line);
 			foreach (array_unique($ipv4_matches) as $match) {
-				if (strpos($raw_line, 'cf-footer-item') === FALSE) {
+				if (!$pfb_footer) {
 					$sanitized = pfb_sanitize_ipaddr($match, $custom, $pfbcidr, $suppression);
 					$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 					if (!empty($sanitized['address']) && validate_ipv4($sanitized['address'])) {
@@ -627,7 +639,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 				$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 				if (!empty($sanitized['address'])) {
 					array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
-				} else {
+				} elseif (pfb_ipv6_loads_unsuppressed($line)) {
 					$result['suppressed'] = TRUE;
 				}
 				$result['line'] = $line;
@@ -648,7 +660,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 								$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 								if (!empty($sanitized['address'])) {
 									array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
-								} else {
+								} elseif (pfb_ipv6_loads_unsuppressed($cidr)) {
 									$result['suppressed'] = TRUE;
 								}
 							} else {
@@ -668,16 +680,17 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 
 		$ipv6_matches = pfb_ip_regex_matches('v6', $raw_line, $config);
 		if (!empty($ipv6_matches)) {
+			$pfb_footer = pfb_ip_is_cloudflare_footer($raw_line);
 			foreach (array_unique($ipv6_matches) as $match) {
 				if (strpos($match, '#') !== FALSE) {
 					$match = str_replace('#', '', strstr($match, '#', TRUE));
 				}
-				if (strpos($raw_line, 'cf-footer-item') === FALSE && validate_ipv6($match)) {
+				if (!$pfb_footer && validate_ipv6($match)) {
 					$sanitized = pfb_sanitize_ipaddr_v6($match, $custom, $pfbcidr_v6, $suppression);
 					$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
 					if (!empty($sanitized['address'])) {
 						array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
-					} else {
+					} elseif (pfb_ipv6_loads_unsuppressed($match)) {
 						$result['suppressed'] = TRUE;
 					}
 				}
