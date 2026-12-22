@@ -22,19 +22,23 @@ final class FilterlogLogWriteLockTest extends TestCase
 
 	private const TRACKER = '5406001';
 
-	/** @return array<string, array{0: string, 1: list<string>, 2: int, 3: int}> */
+	private const ROW_WAIT_S = 20.0;
+
+	private const KEPT = "kept row\n";
+
+	/** @return array<string, array{0: string, 1: list<string>}> */
 	public static function lockedLogs(): array
 	{
 		return [
-			'unified.log locked, two blocked packets' => ['unified.log', ['block', 'block'], 2, 0],
-			'ip_block.log locked, two blocked packets' => ['ip_block.log', ['block', 'block'], 0, 2],
-			'unified.log locked, a DNSBL row, a DNS reply row, then a blocked packet' => ['unified.log', ['dnsbl', 'reply', 'block'], 1, 0],
+			'unified.log locked, two blocked packets' => ['unified.log', ['block', 'block']],
+			'ip_block.log locked, two blocked packets' => ['ip_block.log', ['block', 'block']],
+			'unified.log locked, a DNSBL row, a DNS reply row, then a blocked packet' => ['unified.log', ['dnsbl', 'reply', 'block']],
 		];
 	}
 
 	/** @param list<string> $kinds */
 	#[DataProvider('lockedLogs')]
-	public function testTheDaemonGoesOnWhileALogStaysLocked(string $locked, array $kinds, int $blockRows, int $unifiedRows): void
+	public function testTheDaemonGoesOnWhileALogStaysLocked(string $locked, array $kinds): void
 	{
 		$lines = [];
 		$port = 8000;
@@ -42,62 +46,127 @@ final class FilterlogLogWriteLockTest extends TestCase
 			$lines[] = match ($kind) {
 				'dnsbl' => 'DNSBL-python,' . date('M d H:i:s') . ',blocked.example,192.0.2.20,Unknown,DNSBL,DNSBL_Test,blocked.example,Test_Feed,+,A',
 				'reply' => 'DNS-reply,' . date('M d H:i:s') . ',resolve,A,IN,192.0.2.20,ok.example,198.51.100.1,US,',
-				default => $this->filterlogLine([
-					'tracker' => self::TRACKER,
-					'src' => '203.0.113.10',
-					'dport' => (string) $port++,
-					'stamp' => $this->bsdPrefix(time() - 60),
-				], 'block'),
+				'block' => $this->blockLine((string) $port++),
 			};
 		}
+		$blocked = count(array_keys($kinds, 'block', TRUE));
 
 		$holder = NULL;
-		$before = '';
 		try {
-			$run = $this->runFilterlogLines(
-				[['tracker' => self::TRACKER, 'action' => 'block', 'alias' => 'pfB_Threats_v4']],
-				$lines,
-				['deny/Abuse_v4.txt' => "203.0.113.10\n"],
-				[],
-				function (string $root) use ($locked, &$holder, &$before): void {
-					$path = $root . '/log/' . $locked;
-					$before = "kept row\n";
-					file_put_contents($path, $before);
-					$holder = fopen($path, 'c');
-					$this->assertIsResource($holder, 'fixture: open the log to lock it');
-					$this->assertTrue(flock($holder, LOCK_EX | LOCK_NB), 'fixture: lock the log');
-				}
-			);
-			$lockedNow = $run['root'] . '/log/' . $locked;
+			$run = $this->runFilterlogLines(...$this->lockedRun($lines, $locked, $holder));
 			$this->assertSame(
-				$before,
-				(string) file_get_contents($lockedNow),
+				self::KEPT,
+				(string) file_get_contents($run['root'] . '/log/' . $locked),
 				"the locked {$locked} is left as it was\nchild stderr:\n" . $run['stderr']
 			);
 		} finally {
-			if (is_resource($holder)) {
-				flock($holder, LOCK_UN);
-				fclose($holder);
-			}
+			$this->release($holder);
 		}
 
-		$block = $locked === 'ip_block.log' ? [] : $this->parseIpLog($run['logs']['block']);
-		$unified = $locked === 'unified.log' ? [] : array_values(array_filter(explode("\n", $run['logs']['unified']), static fn (string $line): bool => $line !== ''));
-		$this->assertCount(
-			$blockRows,
-			$block,
-			"ip_block.log has one row per blocked packet\nrows:\n" . $this->formatRows($block) . "\nchild stderr:\n" . $run['stderr']
-		);
-		$this->assertCount(
-			$unifiedRows,
-			$unified,
-			"unified.log has one row per blocked packet\nrows:\n" . implode("\n", $unified) . "\nchild stderr:\n" . $run['stderr']
-		);
-		foreach ($block as $row) {
-			$this->assertSame('pfB_Threats_v4', $row['alias'], 'each ip_block.log row names the alias: ' . $row['line']);
+		if ($locked === 'unified.log') {
+			$rows = $this->parseIpLog($run['logs']['block']);
+			$this->assertCount($blocked, $rows, "ip_block.log has one row per blocked packet\nrows:\n" . $this->formatRows($rows) . "\nchild stderr:\n" . $run['stderr']);
+			$this->assertSame(array_fill(0, $blocked, 'pfB_Threats_v4'), array_column($rows, 'alias'), 'each ip_block.log row names the alias');
+			return;
 		}
-		foreach ($unified as $row) {
+		$rows = $this->unifiedRows($run['logs']['unified']);
+		$this->assertCount($blocked, $rows, "unified.log has one row per blocked packet\nrows:\n" . implode("\n", $rows) . "\nchild stderr:\n" . $run['stderr']);
+		foreach ($rows as $row) {
 			$this->assertStringStartsWith('Block,', $row, 'each unified.log row is a block row');
 		}
+	}
+
+	/**
+	 * Scenario: the first packet of a flow arrives while ip_block.log is locked, the next one after the lock is gone.
+	 * Then the next packet's row starts the flow ('+'), as no row of the flow is in ip_block.log.
+	 */
+	public function testThePacketAfterASkippedRowStartsTheFlowAgain(): void
+	{
+		$line = $this->blockLine('8000');
+		$holder = NULL;
+		$args = $this->lockedRun([$line], 'ip_block.log', $holder);
+		$args[] = function (string $root, $input) use ($line, &$holder): void {
+			// The unified.log copy is written after the skipped ip_block.log row: the first packet is done.
+			$this->awaitRow($root . '/log/unified.log');
+			$this->release($holder);
+			fwrite($input, $line . "\n");
+		};
+		try {
+			$run = $this->runFilterlogLines(...$args);
+		} finally {
+			$this->release($holder);
+		}
+
+		$this->assertStringStartsWith(self::KEPT, $run['logs']['block'], 'ip_block.log keeps its earlier row');
+		$rows = $this->parseIpLog(substr($run['logs']['block'], strlen(self::KEPT)));
+		$this->assertSame(
+			[['alias' => 'pfB_Threats_v4', 'dup' => '+']],
+			$this->projectRows($rows, ['alias', 'dup']),
+			"the second packet is written as the first row of its flow\nrows:\n" . $this->formatRows($rows) . "\nchild stderr:\n" . $run['stderr']
+		);
+	}
+
+	private function blockLine(string $port): string
+	{
+		return $this->filterlogLine([
+			'tracker' => self::TRACKER,
+			'src' => '203.0.113.10',
+			'dport' => $port,
+			'stamp' => $this->bsdPrefix(time() - 60),
+		], 'block');
+	}
+
+	/**
+	 * Arguments for runFilterlogLines(): $locked holds KEPT and is locked by $holder before the daemon starts.
+	 *
+	 * @param list<string> $lines
+	 * @param resource|null $holder
+	 * @return list<mixed>
+	 */
+	private function lockedRun(array $lines, string $locked, &$holder): array
+	{
+		return [
+			[['tracker' => self::TRACKER, 'action' => 'block', 'alias' => 'pfB_Threats_v4']],
+			$lines,
+			['deny/Abuse_v4.txt' => "203.0.113.10\n"],
+			[],
+			function (string $root) use ($locked, &$holder): void {
+				$path = $root . '/log/' . $locked;
+				file_put_contents($path, self::KEPT);
+				$holder = fopen($path, 'c');
+				$this->assertIsResource($holder, 'fixture: open the log to lock it');
+				$this->assertTrue(flock($holder, LOCK_EX | LOCK_NB), 'fixture: lock the log');
+			},
+		];
+	}
+
+	/** @param resource|null $holder */
+	private function release(&$holder): void
+	{
+		if (is_resource($holder)) {
+			flock($holder, LOCK_UN);
+			fclose($holder);
+		}
+		$holder = NULL;
+	}
+
+	/** Return once $path ends with a whole row. */
+	private function awaitRow(string $path): void
+	{
+		$deadline = microtime(TRUE) + self::ROW_WAIT_S;
+		do {
+			clearstatcache(TRUE, $path);
+			if (is_file($path) && str_ends_with((string) file_get_contents($path), "\n")) {
+				return;
+			}
+			usleep(10000);
+		} while (microtime(TRUE) < $deadline);
+		$this->fail('fixture: the daemon wrote no row to ' . basename($path) . ' within ' . (int) self::ROW_WAIT_S . ' s');
+	}
+
+	/** @return list<string> */
+	private function unifiedRows(string $text): array
+	{
+		return array_values(array_filter(explode("\n", $text), static fn (string $line): bool => $line !== ''));
 	}
 }

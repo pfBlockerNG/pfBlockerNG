@@ -69,9 +69,11 @@ trait FilterlogDaemonTrait
 	 * @param array<string, string> $files path under the sandbox => file body
 	 * @param array<string, list<string>> $members
 	 * @param ?callable(string): void $beforeStart called with the sandbox root just before the daemon starts
+	 * @param ?callable(string, resource): void $beforeInputEnds called with the sandbox root and the daemon's input
+	 *        after $lines are written, before the input is closed; it may write more lines
 	 * @return array{logs: array<string, string>, cache: string, stderr: string, root: string}
 	 */
-	protected function runFilterlogLines(array $rules, array $lines, array $files = [], array $members = [], ?callable $beforeStart = NULL): array
+	protected function runFilterlogLines(array $rules, array $lines, array $files = [], array $members = [], ?callable $beforeStart = NULL, ?callable $beforeInputEnds = NULL): array
 	{
 		$root = sys_get_temp_dir() . '/pfb_filterlog_' . bin2hex(random_bytes(8));
 		$this->filterlogRoots[] = $root;
@@ -125,7 +127,7 @@ trait FilterlogDaemonTrait
 		}
 
 		$stderr = '';
-		$this->spawnFilterlogDaemon($root, $pfctl, implode("\n", $lines) . "\n", $stderr);
+		$this->spawnFilterlogDaemon($root, $pfctl, implode("\n", $lines) . "\n", $stderr, $beforeInputEnds);
 		$logs = [];
 		foreach (['ip_block.log' => 'block', 'ip_permit.log' => 'permit', 'ip_match.log' => 'match', 'unified.log' => 'unified'] as $file => $key) {
 			$path = $root . '/log/' . $file;
@@ -338,7 +340,7 @@ trait FilterlogDaemonTrait
 		return implode(',', $fields);
 	}
 
-	private function spawnFilterlogDaemon(string $root, string $pfctl, string $stdin, string &$stderr): int
+	private function spawnFilterlogDaemon(string $root, string $pfctl, string $stdin, string &$stderr, ?callable $beforeInputEnds = NULL): int
 	{
 		$bootstrap = __DIR__ . '/bootstrap.php';
 		$code = <<<'PHP'
@@ -409,6 +411,10 @@ trait FilterlogDaemonTrait
 		);
 		$this->assertIsResource($proc, 'fixture: failed to spawn the filterlog daemon');
 		fwrite($pipes[0], $stdin);
+		if ($beforeInputEnds !== NULL) {
+			fflush($pipes[0]);
+			$beforeInputEnds($root, $pipes[0]);
+		}
 		fclose($pipes[0]);
 		unset($pipes[0]);
 		stream_set_blocking($pipes[1], FALSE);
