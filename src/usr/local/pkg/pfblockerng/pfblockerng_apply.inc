@@ -2848,7 +2848,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 												$lite = TRUE;
 											}
 
-											$pfb_url_host = pfb_dnsbl_scheme_pos($line) !== FALSE;
+											$pfb_url_host = (int) pfb_dnsbl_scheme_pos($line) > 0;	// 0 is an empty scheme
 											if (!$lite) {
 												$strict = ($pfb['dnsbl_parse_mode'] !== PfbDnsblParseMode::Lenient);
 												$line = pfb_dnsbl_extract_host($line, $strict, $header, $oline,
