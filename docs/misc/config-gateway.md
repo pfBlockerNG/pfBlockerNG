@@ -38,7 +38,7 @@ or checking foreign-key exclusions.
 - **A set is this process's own until `write_config()`** (issue #5148). pfSense 26.10 makes `config_set_path()` live for
   every process at once, and `config_read_file()` does not take it back. `pfb_global()` asks for the older behaviour
   (`pfb_config_own_copy()`): run it before the first set. A writer reached without it (the settings adapter, the
-  Resolver hook and VIP upkeep, a removal's registration recovery) calls `pfb_config_own_copy()` itself (issue #5330). Test snippets that set
+  Resolver hook and VIP upkeep, a removal's registration recovery) calls `pfb_config_own_copy()` and then `config_read_file(FALSE, TRUE)` itself, as `pfb_global()` does (issue #5330). Test snippets that set
   without writing call `config_provider_force_local(TRUE)` themselves when it exists.
 - **Read the stored configuration again with `config_read_file(FALSE, pfb_config_own_copy())`**, never
   `config_read_file(FALSE, FALSE)`: on 26.10 that also drops what another process has set and not written yet.

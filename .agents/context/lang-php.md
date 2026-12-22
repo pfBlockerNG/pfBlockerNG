@@ -15,9 +15,9 @@ Scope: writing or changing PHP (`*.php`/`*.inc`). Load when: any touched PHP fil
 
 - Last writer wins, with the whole file: `write_config()` writes this process's whole copy and holds pfSense's `lock('config')` only around the file write.
 - A GUI request reads config.xml at its start: the pfSense bootstrap reads it, and `pfb_global()` takes a cached read at the start of every page. Every writer changes that copy and calls `write_config()`, as pfSense's own pages do.
-- pfBlockerNG writers take no lock of their own and do not read config.xml again before writing. A save is not retried; a background writer applies its change again on its next run.
+- pfBlockerNG writers take no lock of their own and make no fresh read before writing. A writer that runs without `pfb_global()` takes the same pair first: `pfb_config_own_copy()`, then `config_read_file(FALSE, TRUE)`. A save is not retried; a background writer applies its change again on its next run.
 - One exception: a save that changes the client-IP metrics setting (`pfb_metrics_client_save()`, from the General page and Core's settings adapter) takes the metrics lock (`$pfb['metrics_lock']`). The lock orders the change against a metrics publish, so a publish under way cannot write client addresses after an opt-out purged them. It is held across the purge or grant and the `write_config()` call. The wait for it is bounded: 10 s on the General page, `PFB_CORE_SETTINGS_METRICS_LOCK_WAIT` (2 s) in the adapter; a save that does not get it is refused.
-- Check the answer with `pfb_dns_config_write_failed()` (FALSE or -1 means not written) and report it: an input error on a page, a log line in a background writer.
+- Check the answer with `pfb_dns_config_write_failed()` (FALSE or -1 means not written) and report it: an input error on a page, a log line in a background writer. Two writes on a page only undo the change and tell the administrator nothing: the first-load listener seed (DNS > General tries it again at the next load) and the setup wizard's "Do not show this again" (the wizard then skips for that session only).
 
 ## Resolving pfSense-provided PHP functions from upstream
 

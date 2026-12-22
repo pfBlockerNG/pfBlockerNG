@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/ConfigXmlDiskTrait.php';
+require_once __DIR__ . '/PageStatementLoader.php';
 
 use PHPUnit\Framework\TestCase;
 
@@ -171,6 +172,26 @@ final class WizardDisableCsrfTest extends TestCase
 		$this->assertFalse(pfb_wizard_persist_disable('disable'), 'the persist reports the write that did not happen');
 		$this->assertSame($this->disk, $GLOBALS['config']);
 		$this->assertNull(config_get_path('installedpackages/pfblockerng/pfb_wizard_skip'));
+	}
+
+	/** @return array<string, array{mixed, string}> write_config()'s answer (NULL: written) and the ?wizard= the Skip button redirects to */
+	public static function disableRedirects(): array
+	{
+		return ['written' => [NULL, 'disable'], 'refused' => [FALSE, 'skip'], 'config.xml not written' => [-1, 'skip']];
+	}
+
+	/** issue #5330: ?wizard=disable relies on the stored flag, so a disable that was not stored must redirect as a session-only skip. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('disableRedirects')]
+	public function testTheSkipButtonRedirectsByWhatWasStored(mixed $answer, string $wizard): void
+	{
+		$this->configXmlOnDisk($answer);
+		$region = pfb_test_page_region('src/usr/local/www/wizards/pfblockerng_wizard.inc', '	if (!pfb_wizard_persist_disable($action)) {', '	exit;');
+		$code = str_replace('header(', '$redirect = (', $region, $headers);
+		$this->assertSame(1, $headers, 'the region redirects once');
+
+		$scope = pfb_test_page_eval($code, ['action' => 'disable']);
+
+		$this->assertSame("Location: /pfblockerng/pfblockerng_general.php?wizard={$wizard}", $scope['redirect']);
 	}
 
 	public function testADisableThatIsWrittenAndASkipBothReportSuccess(): void
