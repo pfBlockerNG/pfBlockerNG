@@ -52,6 +52,7 @@ phpunit:AlertsPfctlCheckedSitesTest::testDeleteIpWhitelistWhoseMirrorCannotBeUpd
 phpunit:AlertsPfctlCheckedSitesTest::testDeleteIpWhitelistWhoseMirrorCannotBeUpdatedSaysSo with data set "the alias file cannot be written"  # root writes into a folder of mode 0555; the ci image runs as root (the "folder" row of the same test runs as root)
 phpunit:AliasDedupFamilyLoadTest::testATableWhoseKeptEntriesCannotBeWrittenStillHoldsThem  # root writes into a folder of mode 0555; the ci image runs as root
 phpunit:AliasMemberHeldScopeTest::testAMemberFileThatCannotBeReadIsNotRecordedAsAFile  # root reads a member file of mode 0000; the ci image runs as root
+phpunit:AliasUserRuleApplyTest::testAPassThatCannotWriteTheMissingFileLaunchesNoReload  # root writes into a folder of mode 0555; the ci image runs as root
 phpunit:AliasMemberRecordHeldTest::testAMemberFileThatCannotBeReadIsMissing  # root reads a member file of mode 0000; the ci image runs as root
 phpunit:AliasMemberRecordTest::testAnAliasWhoseFileCannotBeWrittenIsNeitherAppliedNorRecorded  # root writes into a folder of mode 0555, and the case needs the alias file readable; the ci image runs as root (AliasMemberRecordHeldTest covers the failed write as root)
 
