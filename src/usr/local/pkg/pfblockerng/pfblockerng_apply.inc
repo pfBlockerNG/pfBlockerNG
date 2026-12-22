@@ -409,20 +409,18 @@ function pfb_ipv6_loads_unsuppressed(string $entry): bool {
 }
 
 /**
- * The host of a URL authority ('user@host:port') and what it says as an IPv4 address: NULL for any other host, else
- * array('ip' => address), with NULL for a numeric host that is no address.
+ * The host of 'host:port', and its reading as pfb_ipv4_numeric_host() gives it; an IPv4-mapped IPv6 host is its IPv4 address.
  *
  * @return array{0:string,1:array{ip:?string}|null}
  */
-function pfb_ip_url_host(string $authority): array {
-	$at	= strrpos($authority, '@');
-	$host	= preg_replace('/:[0-9]*$/', '', $at === FALSE ? $authority : substr($authority, $at + 1));
+function pfb_ip_url_host(string $text): array {
+	$host = preg_replace('/:[0-9]*$/', '', $text);
 	if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
 		$mapped = pfb_ipv4_from_mapped(substr($host, 1, -1));
 		return [$host, $mapped === NULL ? NULL : ['ip' => $mapped]];
 	}
-	// Never split a host of very many labels; leading zeros make a number longer than a DNS name (253), not more labels.
-	if (str_contains($host, '-') || (strlen($host) > 253 && substr_count($host, '.') > 4)) {
+	// A host longer than a DNS name (253) is an address only when leading zeros make it long, so it has at most four labels.
+	if (str_contains($host, '-') || (strlen($host) > 253 && substr_count(rtrim($host, '.'), '.') > 3)) {
 		return [$host, NULL];
 	}
 	$numeric = pfb_ipv4_numeric_host($host);
@@ -513,12 +511,15 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			// ponytail: a URL mid-line (regex/HTML feeds) is not decoded.
 			$pfb_rest	= substr($pfb_whole, strlen($pfb_scheme[0]));
 			$pfb_authority	= substr($pfb_rest, 0, strcspn($pfb_rest, "/\\?# \t\n\r\v\f"));
-			[$pfb_host, $pfb_numeric] = pfb_ip_url_host($pfb_authority);
-			// A column separator ends the URL as well, unless the whole text reads as an address: a user name may hold one.
-			$pfb_column	= strcspn($pfb_authority, ",;|\"'<>");
-			if (($pfb_numeric['ip'] ?? NULL) === NULL && $pfb_column < strlen($pfb_authority)) {
-				$pfb_authority = substr($pfb_authority, 0, $pfb_column);
-				[$pfb_host, $pfb_numeric] = pfb_ip_url_host($pfb_authority);
+			// A column separator ends the host. A user name may hold one, so the host after the last '@' is read first; when that
+			// is not numeric, the '@' may stand in a later column.
+			foreach (array_unique([strrpos("@{$pfb_authority}", '@'), 0]) as $pfb_start) {
+				$pfb_length	= strcspn($pfb_authority, ",;|\"'<>", $pfb_start);
+				[$pfb_host, $pfb_numeric] = pfb_ip_url_host(substr($pfb_authority, $pfb_start, $pfb_length));
+				if ($pfb_numeric !== NULL) {
+					$pfb_authority = substr($pfb_authority, 0, $pfb_start + $pfb_length);
+					break;
+				}
 			}
 			if ($pfb_numeric !== NULL && $pfb_numeric['ip'] !== $pfb_host) {
 				if ($pfb_numeric['ip'] === NULL) {
