@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `d412bf4e1`  tools: remove --path from work-branch.sh  (#5495) — not requested, limit reached; Codex and Leveret triaged
 - `bfe9fff54`  ip: leave the aliases in the user's NAT and firewall rules alone  (#5493) — one quota notice, no review; Codex and Leveret triaged
 - `f011d813d`  pfnl: answer table lookups on a pf that only counts  (#5391) — reviewed `0e4d07d9c` only; Codex and Leveret triaged
 - `a18e615e6`  pkg: make the package removal idempotent  (#5382) — reviewed `71a3f7b77` only; Codex and Leveret triaged
