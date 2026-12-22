@@ -908,6 +908,18 @@ func TestRoutes(t *testing.T) {
 	})
 }
 
+// A set that depends on the interface is asked for the one that the rules are for.
+func TestASetIsAskedForTheInterfaceOfTheRules(t *testing.T) {
+	rs, env := filter(Rule{ID: "in", Action: Drop, Match: Match{Src: []Addrs{at("<s>")}}})
+	rs.Egress = []List{{Default: Pass, Rules: []Rule{{ID: "out", Action: Drop, Match: Match{Src: []Addrs{at("<s>")}}}}}}
+	env.sets = map[string][]string{"s@wan": {"10.0.0.0/8"}}
+	check(t, rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), `
+		ingress filter pass policy default
+		routing route none gw via wan
+		egress filter drop out
+		blocked: 10.0.0.20 > 9.9.9.9#443`)
+}
+
 // A route with several next hops: the platform picks one, which matters unless all leave by one interface, with one source.
 func TestARouteWithSeveralNextHops(t *testing.T) {
 	hop := func(out, via string) Route { return Route{ID: "r", Kind: RouteForward, Out: out, NextHop: addr(via)} }

@@ -98,6 +98,7 @@ func TestEnvSaysWhetherASetHoldsAnAddress(t *testing.T) {
 		{"urpf-failed", "198.18.0.4", "igb1", fwsim.Holding{Why: "route_interface"}},
 		{"urpf-failed", "203.0.113.1", "igb0", no}, // the firewall's own address, whose route leaves by lo0: its interface counts
 		{"urpf-failed", "203.0.113.1", "igb1", yes},
+		{"urpf-failed", "203.0.113.1", "lo0", yes},
 		{"what", "10.0.0.7", "", fwsim.Holding{Why: "set_name"}},
 	} {
 		if got := e.Holds(c.set, netip.MustParseAddr(c.addr), c.in); !reflect.DeepEqual(got, c.want) {

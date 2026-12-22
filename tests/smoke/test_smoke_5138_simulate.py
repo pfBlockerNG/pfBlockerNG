@@ -666,12 +666,14 @@ TWO_HOPS = {
     "203.0.113.0/24": ("wan", "lan"),
     "2001:db8:5139::/64": ("wan6", "wan6_none"),
 }
-URPF_PORT = 8097  # the port of the connections that a rule drops when their source fails the check of its route
+# The ports of the connections that a rule drops, on the way in or out, when their source fails the check of its route
+URPF_PORT, URPF_PORT_OUT = 8097, 8098
 URPF_RULES = """
     block drop in quick on {lan} inet proto tcp from urpf-failed to any port = {port}
     pass in quick on {lan} inet proto tcp from any to any port = {port} flags S/SA keep state
     block drop in quick on {lan} inet6 proto tcp from urpf-failed to any port = {port}
     pass in quick on {lan} inet6 proto tcp from any to any port = {port} flags S/SA keep state
+    block drop out quick on {wan} inet6 proto tcp from urpf-failed to any port = {port_out}
 """
 
 
@@ -706,7 +708,9 @@ def two_hops(box: Box, client_vm: SmokeVM) -> Iterator[dict[str, str]]:
         undo.callback(h.unpin_client_route6, client_vm, "2001:db8:5139::9")
         h.pin_client_route6(client_vm, "2001:db8:5139::9", h.get_lan_ipv6(box.vm))
         undo.callback(_pfctl, box.vm, "-a openvpn/smoke5138u -F rules")
-        rules = textwrap.dedent(URPF_RULES.format(lan=box.lan, port=URPF_PORT)).strip()
+        rules = textwrap.dedent(
+            URPF_RULES.format(lan=box.lan, wan=box.wan, port=URPF_PORT, port_out=URPF_PORT_OUT)
+        ).strip()
         _done(run, f"echo '{rules}' | pfctl -a openvpn/smoke5138u -f -")
         yield hops
 
@@ -783,3 +787,15 @@ def test_the_firewalls_own_address_as_a_source_passes_the_check_of_its_route(
     result = _compare(box, _packet(box.lan, src, 40622, *dst), send, [], src, dst)
     passed = next(s["Rule"] for s in result["Steps"] if s["Kind"] == STEP_FILTER)
     assert passed == "filter/openvpn/smoke5138u/3", f"another rule passed it: {passed}"
+
+
+def test_a_rule_on_the_way_out_checks_the_route_for_the_interface_it_leaves_by(
+    box: Box, client_vm: SmokeVM, two_hops: dict[str, str]
+) -> None:
+    """Given a connection from the LAN out of the WAN, urpf-failed of a rule on the WAN holds its source."""
+    rule = "filter/openvpn/smoke5138u/4"
+    result = _simulate(box.vm, _packet(box.lan, box.client6, 40623, VICTIM6, URPF_PORT_OUT))
+    assert (result["Verdict"], result["Steps"][-1]["Rule"]) == (BLOCKED, rule), f"wrong answer: {result}"
+    before = _rule(box.vm, rule)[1]
+    _open(client_vm, box.client6, 40623, VICTIM6, URPF_PORT_OUT)
+    assert _rule(box.vm, rule)[1] > before, f"pf did not count the connection on {rule}"

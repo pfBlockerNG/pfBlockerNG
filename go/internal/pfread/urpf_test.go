@@ -7,6 +7,17 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/fwsim"
 )
 
+// The kernel has one route to an address of its own, of one of the interfaces that have it; which one is not read.
+func TestURPFOfAnAddressOnTwoInterfaces(t *testing.T) {
+	e := testEnv()
+	e.Addrs["igb2"] = append(e.Addrs["igb2"], netip.MustParsePrefix("203.0.113.1/24"))
+	for in, want := range map[string]fwsim.Holding{"igb0": {Why: "route_interface"}, "igb2": {Why: "route_interface"}, "igb1": {Is: fwsim.Yes}} {
+		if got := e.Holds("urpf-failed", netip.MustParseAddr("203.0.113.1"), in); got != want {
+			t.Errorf("in on %s: got %+v, want %+v", in, got, want)
+		}
+	}
+}
+
 // pf_routable skips the check on an IPsec interface: what comes in on one never fails it. FreeBSD puts those in the group enc.
 func TestURPFHoldsNothingOnAnIPsecInterface(t *testing.T) {
 	e := testEnv()
