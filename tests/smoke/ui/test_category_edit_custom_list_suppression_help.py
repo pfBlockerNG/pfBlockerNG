@@ -19,8 +19,9 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_render
 
 _HELP = (
-    "In a Deny group with Suppression enabled on IP, Enable Domain/AS keeps no private, reserved or suppressed "
-    "address. To block such an address, enter it directly in the Custom List of a Deny group without Enable Domain/AS."
+    "In a Deny group with Suppression enabled on IP and without Invert, Enable Domain/AS keeps no private, "
+    "reserved or suppressed address. To block such an address, enter it directly in the Custom List of a Deny group "
+    "without Enable Domain/AS."
 )
 
 
