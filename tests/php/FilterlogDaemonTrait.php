@@ -68,9 +68,10 @@ trait FilterlogDaemonTrait
 	 * @param list<string> $lines
 	 * @param array<string, string> $files path under the sandbox => file body
 	 * @param array<string, list<string>> $members
+	 * @param ?callable(string): void $beforeStart called with the sandbox root just before the daemon starts
 	 * @return array{logs: array<string, string>, cache: string, stderr: string, root: string}
 	 */
-	protected function runFilterlogLines(array $rules, array $lines, array $files = [], array $members = []): array
+	protected function runFilterlogLines(array $rules, array $lines, array $files = [], array $members = [], ?callable $beforeStart = NULL): array
 	{
 		$root = sys_get_temp_dir() . '/pfb_filterlog_' . bin2hex(random_bytes(8));
 		$this->filterlogRoots[] = $root;
@@ -119,6 +120,9 @@ trait FilterlogDaemonTrait
 			file_put_contents($path, $body);
 		}
 		$this->settleAliasMembers($root . '/db', $members);
+		if ($beforeStart !== NULL) {
+			$beforeStart($root);
+		}
 
 		$stderr = '';
 		$this->spawnFilterlogDaemon($root, $pfctl, implode("\n", $lines) . "\n", $stderr);
