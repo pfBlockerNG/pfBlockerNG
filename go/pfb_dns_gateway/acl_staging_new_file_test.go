@@ -259,3 +259,47 @@ func TestACLFilesThatHeldRowsAreRememberedAcrossAFailedLoad(t *testing.T) {
 	a.Refresh()
 	checkLookup(t, a, "10.1.1.1", ACLDrop)
 }
+
+// A lease file held a row in a load whose rows were waiting when a later load failed: the wait is over, and the file, a
+// lease file again, holds the next change back no longer than any other.
+func TestACLRowOnlyInAWaitEndedByAFailedLoadDoesNotMakeItsFileCount(t *testing.T) {
+	a, dir, _, lease := aclAndLease(t, aclText("10.0.0.0/8 allow"))
+	conf := filepath.Join(dir, "unbound.conf")
+	whole, err := os.ReadFile(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewriteFile(t, filepath.Join(dir, "leases.conf"), aclText("10.1.0.0/16 deny"))
+	a.Refresh()
+	lease()
+	rewriteFile(t, conf, string(whole)+"include: "+filepath.Join(dir, "absent.conf")+"\n")
+	a.Refresh()
+
+	rewriteFile(t, conf, string(whole))
+	rewriteFile(t, filepath.Join(dir, "acl.conf"), aclText("10.0.0.0/8 deny"))
+	for range 2 {
+		lease()
+		a.Refresh()
+	}
+	checkLookup(t, a, "10.2.1.1", ACLDrop)
+}
+
+// A lease file first read by a load that failed is no new file for the rows of the next good one.
+func TestACLLeaseFileReadByAFailedLoadIsKnown(t *testing.T) {
+	a, dir, _ := newACLTree(t, map[string]string{
+		"unbound.conf": aclText("10.0.0.0/8 allow"),
+		"leases.conf":  "",
+	})
+	conf, leases := filepath.Join(dir, "unbound.conf"), filepath.Join(dir, "leases.conf")
+	lease := leaseRewriter(t, leases)
+	whole := aclText("10.0.0.0/8 deny") + "include: " + leases + "\n"
+	rewriteFile(t, conf, whole+"include: "+filepath.Join(dir, "absent.conf")+"\n")
+	a.Refresh()
+	rewriteFile(t, conf, whole)
+	for range 2 {
+		checkLookup(t, a, "10.1.1.1", ACLForward)
+		lease()
+		a.Refresh()
+	}
+	checkLookup(t, a, "10.1.1.1", ACLDrop)
+}
