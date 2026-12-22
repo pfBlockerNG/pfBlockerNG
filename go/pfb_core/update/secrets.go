@@ -36,9 +36,7 @@ func secrets(st *settings.Store) map[string]string {
 			case f.Name == "credential": // the set's values go with its projection; here, what a feed makes of them
 				request, _ := worklist.Rendered(values, sets)
 				hideLogin(found, request.Username, request.Password)
-				if request.URL != "" {
-					filledIn(found, request.URL, str(values, "url"))
-				}
+				filledIn(found, request.URL, str(values, "url"))
 				for i, header := range rows(values["headers"]) {
 					if i < len(request.Headers) && strings.Contains(str(header, "value"), "{") {
 						_, filled, _ := strings.Cut(request.Headers[i], ": ")
@@ -75,14 +73,24 @@ func hideLogin(found map[string]string, user, password string) {
 	}
 }
 
-// filledIn has a URL filled in from a credential set stand for its template, as sent and as Go writes it. Whole, with its host: a value
-// under six bytes is not hidden alone, and a path alone is also text of Core's own. A template without a field fills in nothing.
+// filledIn has a URL filled in from a credential set stand for its template, as sent and as Go writes it, from its host on: a server
+// that redirects to https names it so. Never a path alone: a value under six bytes is not hidden alone, and a path is also text of
+// Core's own. A template without a field, or no URL, fills in nothing.
 func filledIn(found map[string]string, filled, template string) {
-	if !strings.Contains(template, "{") {
+	filled, template = strings.TrimSpace(filled), strings.TrimSpace(template) // as the download takes them
+	if filled == "" || !strings.Contains(template, "{") {
 		return
 	}
-	found[filled] = template
+	found[fromHost(filled)] = fromHost(template)
 	if u, err := url.Parse(filled); err == nil {
-		found[u.String()] = template
+		found[fromHost(u.String())] = fromHost(template)
 	}
+}
+
+// fromHost is a URL without its scheme.
+func fromHost(raw string) string {
+	if _, rest, ok := strings.Cut(raw, "://"); ok {
+		return rest
+	}
+	return raw
 }

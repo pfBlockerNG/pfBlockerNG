@@ -2783,7 +2783,8 @@ systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing 
   and as the Basic authorization they make: the values of the [credential sets](#projection-credentials), a feed's stored login
   (`credentials`), the proxy password, and the MaxMind, ipinfo, TOP1M and Blacklist provider credentials. Of a feed with a credential set,
   that is also the login and the header values it makes of them, and the URL it fills in shows as its template, `{field}` and all, as sent
-  and as Go's client writes it, so that no value of the set shows in the whole URL however short. Only these known secrets are hidden
+  and as Go's client writes it, from its host on (so also when a server names it with https after a redirect), so that no value of the
+  set shows in the whole URL however short. Only these known secrets are hidden
   (#5492): any other URL shows as it is stored, its path and query too. A key or a login typed into a feed's URL, or into its rsync source,
   is no known secret and shows in the logs; keep it in a credential set instead.
 

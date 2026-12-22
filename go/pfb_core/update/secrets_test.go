@@ -71,6 +71,7 @@ func TestTheLinesHideTheKnownSecretsAndShowEachURLAsStored(t *testing.T) {
 		map[string]any{"header": "setfeed_7d", "state": "disabled", "format": "auto", "url": "https://t.example/setfeed_7d/{short}/list?k={long}", "credential": "my_set",
 			"headers": []any{map[string]any{"name": "X-Key", "value": " key-{short} "}, map[string]any{"name": "X-Kind", "value": "plainlist"}}},
 		map[string]any{"header": "Path", "state": "disabled", "format": "auto", "url": "https://p.example/{long}/list", "credential": "my_set"},
+		map[string]any{"header": "Padded", "state": "disabled", "format": "auto", "url": "http://q.example/{short}/x ", "credential": "my_set"},
 		map[string]any{"header": "Accent", "state": "disabled", "format": "auto", "url": "https://u.example/é/{short}", "credential": "my_set"},
 		map[string]any{"header": "Basic", "state": "disabled", "format": "auto", "url": "https://b.example/é/list", "credential": "my_set",
 			"basicUser": "short", "basicPassword": "long"}}}}},
@@ -94,6 +95,7 @@ func TestTheLinesHideTheKnownSecretsAndShowEachURLAsStored(t *testing.T) {
 		{"https://p.example/abcdef1235=/list", "https://p.example/{long}/list"},
 		{"https://u.example/%C3%A9/ab1 or https://u.example/é/ab1", "https://u.example/é/{short} or https://u.example/é/{short}"},
 		{"https://b.example/%C3%A9/list", "https://b.example/%C3%A9/list"},
+		{"http://q.example/ab1/x, or after a redirect: https://q.example/ab1/x not found", "http://q.example/{short}/x, or after a redirect: https://q.example/{short}/x not found"},
 		{"asked_ /setfeed_7d/ab1/list?k=abcdef1235%3D, /ab1/db/list", "asked_ /setfeed_7d/ab1/list?k=[redacted], /ab1/db/list"},
 		{"X-Key is key-ab1, X-Kind is plainlist", "X-Key is [redacted], X-Kind is plainlist"},
 		{"abcdef1235= and abcdef1235%3D", "[redacted] and [redacted]"},
@@ -122,7 +124,7 @@ func TestTheFeedsOfTheCatalogHideNoWordOfCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	var feeds [][2]string
-	seen := map[string]bool{}
+	seen, urls := map[string]bool{}, map[string]bool{}
 	var walk func(v any)
 	walk = func(v any) {
 		switch v := v.(type) {
@@ -131,6 +133,9 @@ func TestTheFeedsOfTheCatalogHideNoWordOfCore(t *testing.T) {
 				walk(item)
 			}
 		case map[string]any:
+			if url := str(v, "url"); url != "" {
+				urls[strings.TrimSpace(url)] = true // a header's other URLs too
+			}
 			if header := str(v, "header"); header != "" && str(v, "url") != "" && !seen[header] {
 				seen[header] = true
 				feeds = append(feeds, [2]string{header, str(v, "url")})
@@ -148,10 +153,13 @@ func TestTheFeedsOfTheCatalogHideNoWordOfCore(t *testing.T) {
 	lines := []string{"Downloading update .. 200 OK. hosts domains format adblock malware phishing blocklist plaintext nohtml malware_domains",
 		"dnsbl_parse_error TIME,D,domain,<0>not_a domain,2", "Executing post-script: ip_post_exit.sh exited non-zero [ 3 ]"}
 	for _, f := range feeds {
-		lines = append(lines, "feed ipv4:"+f[0]+"_v4", "detected="+strings.TrimSpace(f[1]))
+		lines = append(lines, "feed ipv4:"+f[0]+"_v4")
 		for _, file := range []string{"original/*_v4.orig", "deny/*_v4.txt", "permit/*_v4.txt", "match/*_v4.txt", "native/*_v4.txt", "dnsbl/*.txt"} {
 			lines = append(lines, filepath.Join("/var/db/pfblockerng/core", strings.Replace(file, "*", f[0], 1)))
 		}
+	}
+	for _, url := range slices.Sorted(maps.Keys(urls)) {
+		lines = append(lines, "detected="+url)
 	}
 	for _, line := range lines {
 		if got := redact(line); got != line {
