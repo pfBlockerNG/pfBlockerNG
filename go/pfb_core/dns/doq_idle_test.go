@@ -126,3 +126,17 @@ func TestADoQStreamAcceptedAfterTheIdleCloseStartedIsNotAdmitted(t *testing.T) {
 		t.Fatalf("a stream was admitted (%d open) after the idle close had started, want it refused", streams.open)
 	}
 }
+
+// A stream can end after its connection did: a client that leaves while its query is being answered. The idle timer
+// must stay stopped then, or it would keep the dead connection in memory for a whole limit, outside the connection cap.
+func TestADoQStreamThatEndsAfterItsConnectionDoesNotRestartTheIdleTimer(t *testing.T) {
+	streams := &doqStreams{limit: time.Hour, idle: time.AfterFunc(time.Hour, func() {})}
+	if !streams.begin() {
+		t.Fatal("the first stream was refused")
+	}
+	streams.stop()
+	streams.end()
+	if streams.idle.Stop() {
+		t.Fatal("the idle timer runs again after the connection ended")
+	}
+}
