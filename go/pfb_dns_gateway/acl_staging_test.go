@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -366,6 +367,36 @@ func TestACLMissingFileForOneRefreshThenBackKeepsTheOldRowsUntilItIsUnchanged(t 
 	})
 }
 
+// A file whose only line is an include, a directory: or an implicit allow decides which rows are read as much as one
+// with a row does: read empty, then with only a comment, it holds the rules in force until it is whole again.
+func TestACLFileWithOnlyADirectiveHoldsTheRulesWhileItIsRewritten(t *testing.T) {
+	for _, c := range []struct{ name, line string }{
+		{"include", "include: {dir}/rows.conf\n"},
+		{"directory", "directory: {dir}/sub\n"},
+		{"implicit allow", "access-control-view: 10.1.0.0/16 v\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a, dir, log := newACLTree(t, map[string]string{
+				"unbound.conf":   "directory: {dir}\naccess-control: 10.0.0.0/8 deny\ninclude: {dir}/directive.conf\ninclude: rel.conf\n",
+				"directive.conf": c.line,
+				"rows.conf":      aclText("10.1.0.0/16 allow"),
+				"rel.conf":       "",
+				"sub/rel.conf":   aclText("10.1.0.0/16 allow"),
+			})
+			checkLookup(t, a, "10.1.1.1", ACLForward)
+			for _, body := range []string{"", "# being written\n", strings.ReplaceAll(c.line, "{dir}", dir)} {
+				rewriteFile(t, filepath.Join(dir, "directive.conf"), body)
+				a.Refresh()
+				checkLookup(t, a, "10.1.1.1", ACLForward)
+			}
+			if a.Refresh(); loadedLines(log) != 2 {
+				t.Errorf("loaded lines once the file is whole and unchanged: got %d, want 2; log:\n%s", loadedLines(log), log.joined())
+			}
+			checkLookup(t, a, "10.1.1.1", ACLForward)
+		})
+	}
+}
+
 // A file that counts and changes on every Refresh holds the new rows back. The 9th Refresh after the one that
 // first staged them does not log the wait. The 10th logs one line that says "still waiting" and names that file.
 // Fifteen further changes do not log it again, and the old rows stay in force. Once the file is unchanged the new
@@ -573,4 +604,55 @@ func TestACLFirstGoodLoadAfterAFailedStartWaitsForTheFilesToStayUnchanged(t *tes
 			}
 		}
 	})
+}
+
+// writeDuringRead is a file that another process adds a row to when the walk first reads from it.
+type writeDuringRead struct {
+	*os.File
+	write func()
+}
+
+func (f *writeDuringRead) Read(p []byte) (int, error) {
+	if f.write != nil {
+		f.write()
+		f.write = nil
+	}
+	return f.File.Read(p)
+}
+
+// A write that lands after a file was opened and before its last line was read shows as a change, so the rows of that
+// read never settle: the file's identity is taken before the read, not after it.
+func TestACLWriteDuringTheReadShowsAsAChange(t *testing.T) {
+	path := writeACLFile(t, aclText("10.0.0.0/8 deny"))
+	for _, c := range []struct {
+		name  string
+		write func()
+		want  bool
+	}{
+		{"no write", nil, false},
+		{"a row added", func() {
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if _, err := f.WriteString(aclText("10.1.0.0/16 allow")); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newConfWalker()
+			w.open = func(path string) (fs.File, error) {
+				f, err := os.Open(path)
+				return &writeDuringRead{f, c.write}, err
+			}
+			if err := w.file(path, 0); err != nil {
+				t.Fatal(err)
+			}
+			if got := w.deps.changed(); got != c.want {
+				t.Errorf("changed() after the read: got %t, want %t", got, c.want)
+			}
+		})
+	}
 }
