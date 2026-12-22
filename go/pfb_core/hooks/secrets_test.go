@@ -8,6 +8,7 @@ package hooks_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -143,6 +144,42 @@ def hook(ctx):
 `}}, [][]string{{"spaced"}})
 	if !strings.Contains(log, "X[redacted]X") || strings.Contains(log+transcript, "tok3nvalue") {
 		t.Errorf("log:\n%s\ntranscript:\n%s\nwant X[redacted]X and no value", log, transcript)
+	}
+}
+
+// Scenario: a hook chose many sets, each with many fields. ctx["secrets"] holds the sets in order of their names, and each set
+// its fields in order of theirs, whatever order Go's maps give.
+func TestAStarlarkHookFindsItsSetsAndFieldsInOrder(t *testing.T) {
+	if hookstest.AsUser(t) {
+		return
+	}
+	var chosen, names []string
+	for i := range 12 {
+		id := fmt.Sprintf("set%02d", i)
+		fields := map[string]string{}
+		for j := range 12 {
+			fields[fmt.Sprintf("f%02d", j)] = "4242"
+		}
+		sets[id] = fields
+		chosen, names = append(chosen, id), append(names, fmt.Sprintf("%q", id))
+		t.Cleanup(func() { delete(sets, id) })
+	}
+	log, _, _ := secretRun(t, [][2]string{{"hook_pre_a.star", `
+def hook(ctx):
+    s = ctx["secrets"]
+    print("sets=%r" % list(s.keys()))
+    print("fields=%r" % [list(f.keys()) for f in s.values()])
+`}}, [][]string{chosen})
+	var fields []string
+	for j := range 12 {
+		fields = append(fields, fmt.Sprintf(`"f%02d"`, j))
+	}
+	set := "[" + strings.Join(fields, ", ") + "]"
+	for _, want := range []string{"sets=[" + strings.Join(names, ", ") + "]",
+		"fields=[" + strings.TrimSuffix(strings.Repeat(set+", ", 12), ", ") + "]"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log:\n%s\nwant %s", log, want)
+		}
 	}
 }
 

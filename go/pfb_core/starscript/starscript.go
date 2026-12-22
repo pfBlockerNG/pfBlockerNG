@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	starjson "go.starlark.net/lib/json"
@@ -222,10 +223,11 @@ func call(req Request, log io.Writer, resolve Resolver) (string, error) {
 	if req.Hook {
 		ctx := Context(os.Environ())
 		secrets := starlark.NewDict(len(req.Secrets))
-		for id, fields := range req.Secrets {
+		for _, id := range slices.Sorted(maps.Keys(req.Secrets)) { // a dict keeps the order it is filled in
+			fields := req.Secrets[id]
 			set := starlark.NewDict(len(fields))
-			for name, value := range fields {
-				_ = set.SetKey(starlark.String(name), starlark.String(value))
+			for _, name := range slices.Sorted(maps.Keys(fields)) {
+				_ = set.SetKey(starlark.String(name), starlark.String(fields[name]))
 			}
 			_ = secrets.SetKey(starlark.String(id), set)
 		}
