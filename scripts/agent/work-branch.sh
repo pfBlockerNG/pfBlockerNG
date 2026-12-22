@@ -2,16 +2,16 @@
 # work-branch.sh -- derive the canonical work-item branch name (the CLAUDE.md
 # "Branch naming" sanitiser) and optionally cut the worktree for it.
 #
-# Usage: work-branch.sh <issue|adr> <NN> [TITLE ...] [--worktree] [--claim] [--path PATH] [--base REF]
+# Usage: work-branch.sh <issue|adr> <NN> [TITLE ...] [--worktree] [--claim] [--base REF]
 #   Prints the branch name (`issue/NN-slug` / `adr/NN-slug`; empty slug -> bare `type/NN`).
 #   --worktree  also `git fetch origin` + cut the worktree through `wt` (falling
 #               back to `git worktree add` when wt is absent, fails, or leaves no
-#               worktree) at an ABSOLUTE path (default <repo>/.worktrees/<branch with
-#               '/' replaced by '-'>, the folder ignoring itself through a `*` .gitignore;
-#               a relative --path anchors below that root, while an absolute --path stays
-#               exact). An existing branch or path
-#               gets a `-<epoch>` suffix (collision rule). Every created worktree
-#               runs init-worktree-tools.sh.
+#               worktree) at the ABSOLUTE path <repo>/.worktrees/<branch with '/'
+#               replaced by '-'>, the folder ignoring itself through a `*` .gitignore.
+#               The path follows from the branch, which git reserves atomically, so no
+#               two callers share one (#3717). An existing branch or path gets a
+#               `-<epoch>` suffix (collision rule). Every created worktree runs
+#               init-worktree-tools.sh.
 #               Prints `BRANCH<TAB>PATH` instead.
 #   --base REF  worktree base (default origin/devel)
 #   --claim     with `issue … --worktree`: assign an UNCLAIMED issue to the caller
@@ -29,7 +29,7 @@
 # chars at a '-' boundary (never a trailing '-').
 
 usage() {
-	echo "usage: work-branch.sh <issue|adr> <NN> [TITLE ...] [--worktree] [--claim] [--path PATH] [--base REF]" >&2
+	echo "usage: work-branch.sh <issue|adr> <NN> [TITLE ...] [--worktree] [--claim] [--base REF]" >&2
 	exit 2
 }
 
@@ -87,14 +87,13 @@ claim_gate() {
 }
 
 # wt renders `worktree-path` as a minijinja TEMPLATE, so a marker anywhere in the
-# value makes wt cut somewhere this script never reports — and the value is not only
-# what the caller typed: the worktree root is derived from the CHECKOUT's own path.
-# A control character breaks the TOML the same way. Validate every component this
-# script will hand to wt, before a branch is reserved.
+# value makes wt cut somewhere this script never reports. The worktree root is derived
+# from the CHECKOUT's own path, so validate it before a branch is reserved. A control
+# character breaks the TOML the same way.
 reject_wt_template_chars() {
 	case "$1" in
 		*'{{'* | *'{%'* | *'{#'* | *[[:cntrl:]]*)
-			echo "work-branch.sh: $2 must not contain control characters or template markers" >&2
+			echo "work-branch.sh: the worktree root must not contain control characters or template markers" >&2
 			exit 2
 			;;
 	esac
@@ -122,10 +121,8 @@ cut_worktree() {
 		# `already exists`, and the reserved branch could then not be deleted because
 		# the orphan has it checked out. Reclaim it — that also discards the marker a
 		# half-run hook left, so the retry initializes for real. Reclaim ONLY a tree
-		# holding the branch this call just reserved: at a shared explicit --path a
-		# concurrent creator may already own the tree, and removing that destroys it.
-		# Anything else left at the path is deliberately not reclaimed — it cannot be
-		# told apart from a concurrent creator's, so the caller collision-suffixes.
+		# holding the branch this call just reserved: anything else at the path is not
+		# this call's to remove.
 		if [ -e "$cw_path" ] || [ -L "$cw_path" ]; then
 			cw_head=$(git -C "$cw_path" symbolic-ref --quiet HEAD 2>/dev/null) || cw_head=''
 			if [ "$cw_head" = "refs/heads/$cw_branch" ]; then
@@ -140,15 +137,15 @@ main() {
 	# shellcheck source=scripts/agent/agent_env.sh
 	. "$(dirname "$0")/agent_env.sh"
 	scrub_git_env "$0"
-	kind='' nn='' title='' do_worktree=0 do_claim=0 path='' path_set=0 absolute_path=0 base='origin/devel'
+	kind='' nn='' title='' do_worktree=0 do_claim=0 base='origin/devel'
 	case "$1" in issue|adr) kind=$1; shift ;; *) usage ;; esac
 	case "$1" in *[!0-9]*|'') usage ;; *) nn=$1; shift ;; esac
 	while [ $# -gt 0 ]; do
 		case "$1" in
 			--worktree) do_worktree=1; shift ;;
 			--claim) do_claim=1; shift ;;
-			--path) [ $# -ge 2 ] || usage; path=$2; path_set=1; shift 2 ;;
 			--base) [ $# -ge 2 ] || usage; base=$2; shift 2 ;;
+			--*) usage ;;
 			*) title="$title $1"; shift ;;
 		esac
 	done
@@ -159,33 +156,6 @@ main() {
 	if [ "$do_worktree" -eq 0 ]; then
 		printf '%s\n' "$branch"
 		exit 0
-	fi
-
-	[ "$path_set" -eq 0 ] || reject_wt_template_chars "$path" '--path'
-	if [ "$path_set" -eq 1 ]; then
-		case "$path" in
-			'')
-				echo "work-branch.sh: --path must not be empty" >&2
-				exit 2
-				;;
-			/*) absolute_path=1 ;;
-			.)
-				echo "work-branch.sh: relative --path must not be '.'" >&2
-				exit 2
-				;;
-			*)
-				case "/$path/" in
-					*/../*)
-						echo "work-branch.sh: relative --path must not contain a '..' component" >&2
-						exit 2
-						;;
-				esac
-				;;
-		esac
-	fi
-	if [ "$absolute_path" -eq 1 ] && { [ -e "$path" ] || [ -L "$path" ]; }; then
-		echo "work-branch.sh: absolute --path '$path' is occupied" >&2
-		exit 2
 	fi
 
 	require_tool git
@@ -210,43 +180,14 @@ main() {
 	fi
 
 	worktree_root="$root/.worktrees"
-	reject_wt_template_chars "$worktree_root" 'the worktree root'
-	if [ "$absolute_path" -eq 1 ]; then
-		mkdir -p "$(dirname "$path")" || exit 1
-	else
-		if [ -L "$worktree_root" ]; then
-			echo "work-branch.sh: the worktree root must not be a symlink: '$worktree_root'" >&2
-			exit 2
-		fi
-		mkdir -p "$worktree_root" || exit 1
-		ignore_worktrees "$worktree_root" || exit $?
-		worktree_root=$(CDPATH='' cd "$worktree_root" && pwd -P) || exit 1
-		if [ "$path_set" -eq 1 ]; then
-			requested_parent=$(dirname "$worktree_root/$path")
-			mkdir -p "$requested_parent" || exit 1
-			requested_parent=$(CDPATH='' cd "$requested_parent" && pwd -P) || exit 1
-			path="$requested_parent/$(basename "$path")"
-			case "$path" in
-				"$worktree_root"/*) ;;
-				*)
-					echo "work-branch.sh: relative --path escapes the worktree root '$worktree_root'" >&2
-					exit 2
-					;;
-			esac
-			path_base=$path
-			path_attempt=0
-			path_epoch=''
-			while [ -e "$path" ] || [ -L "$path" ]; do
-				path_attempt=$((path_attempt + 1))
-				if [ "$path_attempt" -eq 1 ]; then
-					path_epoch=$(date +%s) || exit 1
-					path="$path_base-$path_epoch"
-				else
-					path="$path_base-$path_epoch-$path_attempt"
-				fi
-			done
-		fi
+	reject_wt_template_chars "$worktree_root"
+	if [ -L "$worktree_root" ]; then
+		echo "work-branch.sh: the worktree root must not be a symlink: '$worktree_root'" >&2
+		exit 2
 	fi
+	mkdir -p "$worktree_root" || exit 1
+	ignore_worktrees "$worktree_root" || exit $?
+	worktree_root=$(CDPATH='' cd "$worktree_root" && pwd -P) || exit 1
 
 	canonical=$branch
 	branch_attempt=0
@@ -266,16 +207,14 @@ main() {
 			continue
 		fi
 		if git branch -- "$candidate" "$base" >/dev/null 2>&1; then
-			if [ "$path_set" -eq 0 ]; then
-				path="$worktree_root/${kind}-${candidate#*/}"
-				if [ -e "$path" ] || [ -L "$path" ]; then
-					git branch -D "$candidate" >/dev/null 2>&1 || {
-						echo "work-branch.sh: failed to release reserved branch '$candidate'" >&2
-						exit 1
-					}
-					branch_attempt=$((branch_attempt + 1))
-					continue
-				fi
+			path="$worktree_root/${kind}-${candidate#*/}"
+			if [ -e "$path" ] || [ -L "$path" ]; then
+				git branch -D "$candidate" >/dev/null 2>&1 || {
+					echo "work-branch.sh: failed to release reserved branch '$candidate'" >&2
+					exit 1
+				}
+				branch_attempt=$((branch_attempt + 1))
+				continue
 			fi
 			branch=$candidate
 			break
@@ -288,28 +227,13 @@ main() {
 		exit 1
 	done
 
-	while true; do
-		cut_worktree "$path" "$branch"
-		worktree_status=$?
-		[ "$worktree_status" -eq 0 ] && break
-		if [ "$path_set" -eq 1 ] && [ "$absolute_path" -eq 0 ] &&
-		   { [ -e "$path" ] || [ -L "$path" ]; }; then
-			while true; do
-				path_attempt=$((path_attempt + 1))
-				if [ "$path_attempt" -eq 1 ]; then
-					path_epoch=$(date +%s) || exit 1
-					path="$path_base-$path_epoch"
-				else
-					path="$path_base-$path_epoch-$path_attempt"
-				fi
-				[ ! -e "$path" ] && [ ! -L "$path" ] && break
-			done
-			continue
-		fi
+	cut_worktree "$path" "$branch"
+	worktree_status=$?
+	if [ "$worktree_status" -ne 0 ]; then
 		git branch -D "$branch" >/dev/null 2>&1 ||
 			echo "work-branch.sh: failed to delete reserved branch '$branch' after worktree creation failure" >&2
 		exit "$worktree_status"
-	done
+	fi
 	initializer=${PFB_INIT_WORKTREE_TOOLS:-$(dirname "$0")/init-worktree-tools.sh}
 	# A `wt` cut already ran it through `.config/wt.toml`'s pre-start hook; it is idempotent,
 	# and the fallback route (or a pre-start that did not run) still needs the direct call.

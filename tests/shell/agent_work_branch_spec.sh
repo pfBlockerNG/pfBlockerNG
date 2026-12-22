@@ -298,26 +298,6 @@ WT
     Assert [ -n "$(git_fixture -C "$primary" worktree list | grep -F "$worktree_root/adr-58-hookfail")" ]
     Assert [ "$(git_fixture -C "$primary" worktree list | grep -cF "$worktree_root/adr-58-hookfail")" -eq 1 ]
   End
-
-  It 'rejects a --path bearing a wt template marker before reserving a branch'
-    # wt renders `worktree-path` as a minijinja template, so `{{ repo }}` in the path
-    # would place the worktree somewhere this script never reports.
-    add_origin || return 1
-    When run sh -c 'cd "$1" && exec sh "$2" adr 59 template --worktree --base HEAD --path "$3"' _ "$primary" "$script_abs" "$fixture/wt-{{ repo }}"
-    The status should equal 2
-    The stderr should include 'control characters or template markers'
-    The output should equal ''
-    Assert [ -z "$(git_fixture -C "$primary" branch --list 'adr/59-template')" ]
-  End
-
-  It 'rejects a --path bearing a control character before reserving a branch'
-    add_origin || return 1
-    When run sh -c 'cd "$1" && exec sh "$2" adr 60 ctrl --worktree --base HEAD --path "$3"' _ "$primary" "$script_abs" "$(printf '%s/wt-ctrl\t2' "$fixture")"
-    The status should equal 2
-    The stderr should include 'control characters or template markers'
-    The output should equal ''
-    Assert [ -z "$(git_fixture -C "$primary" branch --list 'adr/60-ctrl')" ]
-  End
 End
 
 Describe 'work-branch.sh --worktree placement inside the repository'
@@ -418,39 +398,6 @@ INIT
     The contents of file "$init_log" should equal "init $worktree_root/issue-7-tld"
   End
 
-  It 'anchors a relative --path beneath the worktree root'
-    When run sh -c 'cd "$1" && exec sh "$2" issue 8 tld --worktree --base HEAD --path wt/x' _ "$fixture/session" "$script_abs"
-    The status should equal 0
-    The output should equal "$(printf 'issue/8-tld\t%s/wt/x' "$worktree_root")"
-    The stderr should include 'Created worktree for'
-  End
-
-  It 'rejects a parent-traversing relative --path before creating a branch or worktree'
-    When run sh -c 'cd "$1" && exec sh "$2" adr 45 escape --worktree --base HEAD --path ../escape' _ "$fixture/session" "$script_abs"
-    The status should equal 2
-    The stderr should include "must not contain a '..' component"
-    Assert [ ! -e "$fixture/escape" ]
-    Assert [ -z "$(git_fixture -C "$primary" branch --list 'adr/45-escape')" ]
-  End
-
-  It 'rejects dot as a relative --path before creating a branch or worktree'
-    When run sh -c 'cd "$1" && exec sh "$2" adr 46 dot --worktree --base HEAD --path .' _ "$fixture/session" "$script_abs"
-    The status should equal 2
-    The stderr should include "must not be '.'"
-    Assert [ ! -e "$worktree_root" ]
-    Assert [ -z "$(git_fixture -C "$primary" branch --list 'adr/46-dot')" ]
-  End
-
-  It 'rejects a relative --path whose parent symlink escapes the worktree root'
-    mkdir -p "$worktree_root" "$fixture/outside"
-    ln -s "$fixture/outside" "$worktree_root/link"
-    When run sh -c 'cd "$1" && exec sh "$2" adr 47 symlink --worktree --base HEAD --path link/worktree' _ "$fixture/session" "$script_abs"
-    The status should equal 2
-    The stderr should include 'escapes the worktree root'
-    Assert [ ! -e "$fixture/outside/worktree" ]
-    Assert [ -z "$(git_fixture -C "$primary" branch --list 'adr/47-symlink')" ]
-  End
-
   It 'rejects a symlink at the derived worktree root'
     mkdir -p "$fixture/outside-root"
     ln -s "$fixture/outside-root" "$worktree_root"
@@ -531,42 +478,6 @@ INIT
     The path "$worktree_root/adr-49-race-1700000000" should be directory
   End
 
-  It 'atomically suffixes synchronized creators sharing an explicit relative path'
-    race_dir="$fixture/relative-race"
-    mkdir -p "$race_dir"
-    mkfifo "$race_dir/ready-one" "$race_dir/ready-two" "$race_dir/release-one" "$race_dir/release-two"
-    When run sh -c '
-      (
-        printf "ready\n" > "$3/ready-one"
-        IFS= read -r _ < "$3/release-one"
-        cd "$1" || exit 125
-        exec sh "$2" adr 54 relative-race --worktree --base HEAD --path shared
-      ) > "$3/one.out" 2> "$3/one.err" &
-      one=$!
-      (
-        printf "ready\n" > "$3/ready-two"
-        IFS= read -r _ < "$3/release-two"
-        cd "$1" || exit 125
-        exec sh "$2" adr 54 relative-race --worktree --base HEAD --path shared
-      ) > "$3/two.out" 2> "$3/two.err" &
-      two=$!
-      IFS= read -r _ < "$3/ready-one"
-      IFS= read -r _ < "$3/ready-two"
-      printf "go\n" > "$3/release-one"
-      printf "go\n" > "$3/release-two"
-      wait "$one"; one_rc=$?
-      wait "$two"; two_rc=$?
-      LC_ALL=C sort "$3/one.out" "$3/two.out" > "$3/results"
-      printf "%s %s\n" "$one_rc" "$two_rc"
-      [ "$one_rc" -eq 0 ] && [ "$two_rc" -eq 0 ]
-    ' _ "$fixture/session" "$script_abs" "$race_dir"
-    The status should equal 0
-    The output should equal '0 0'
-    The contents of file "$race_dir/results" should equal "$(printf 'adr/54-relative-race\t%s/shared\nadr/54-relative-race-1700000000\t%s/shared-1700000000' "$worktree_root" "$worktree_root")"
-    The path "$worktree_root/shared" should be directory
-    The path "$worktree_root/shared-1700000000" should be directory
-  End
-
   It 'refuses a --separate-git-dir layout instead of anchoring outside the checkout'
     git_fixture init -q --separate-git-dir "$fixture/gitmeta" "$fixture/sep" &&
       git_fixture -C "$fixture/sep" -c user.email=t@t -c user.name=t -c commit.gpgsign=false \
@@ -574,24 +485,6 @@ INIT
     When run sh -c 'cd "$1/sep" && exec sh "$2" issue 11 tld --worktree --base HEAD' _ "$fixture" "$script_abs"
     The status should equal 2
     The stderr should include 'separate-git-dir'
-  End
-
-  It 'leaves an absolute --path untouched when run from a linked worktree'
-    When run sh -c 'cd "$1" && exec sh "$2" issue 12 tld --worktree --base HEAD --path "$3"' _ "$fixture/session" "$script_abs" "$fixture/abs-target"
-    The status should equal 0
-    The output should equal "$(printf 'issue/12-tld\t%s/abs-target' "$fixture")"
-    The stderr should include 'Created worktree for'
-  End
-
-  It 'fails an occupied explicit absolute --path without suffixing or leaking a branch'
-    mkdir -p "$fixture/occupied"
-    printf 'keep\n' > "$fixture/occupied/marker"
-    When run sh -c 'cd "$1" && exec sh "$2" adr 50 occupied --worktree --base HEAD --path "$3"' _ "$fixture/session" "$script_abs" "$fixture/occupied"
-    The status should equal 2
-    The stderr should include 'is occupied'
-    The contents of file "$fixture/occupied/marker" should equal keep
-    Assert [ ! -e "$fixture/occupied-1700000000" ]
-    Assert [ -z "$(git_fixture -C "$primary" branch --list 'adr/50-occupied*')" ]
   End
 
   It 'treats a leading-dash --base as a ref without deleting the reserved branch'
