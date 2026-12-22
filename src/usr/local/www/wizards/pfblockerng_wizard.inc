@@ -39,14 +39,15 @@ $pfb_wizard['interface_list_cnt']	= count($pfb_wizard['interface_list']) ?: '1';
 // validated POST — the ?wizard= GET on pfblockerng_general.php must never
 // write config (issue #1651: csrf-magic validates POSTs only, so a
 // state-changing GET is CSRF-forgeable).
-function pfb_wizard_persist_disable(?string $action): void {
+function pfb_wizard_persist_disable(?string $action): bool {
 	if ($action !== 'disable') {
-		return;
+		return TRUE;
 	}
 	config_del_path('pfblockerng_wizard');
 	// foreign key — out of ADR-29 gateway scope (pfb_wizard_skip is not a /config/0 scalar)
 	config_set_path('installedpackages/pfblockerng/pfb_wizard_skip', 'on');
-	write_config('[pfBlockerNG] Disable setup wizard auto-launch');
+	// issue #5330: a write config.xml did not take is no disable: the copy goes back, and the caller skips for this session
+	return !pfb_dns_config_write_failed(write_config('[pfBlockerNG] Disable setup wizard auto-launch'));
 }
 
 // Exit the wizard when the 'Skip' button is pressed on any step. If the
@@ -61,7 +62,9 @@ function pfb_wizard_skip_check() {
 		return;
 	}
 
-	pfb_wizard_persist_disable($action);
+	if (!pfb_wizard_persist_disable($action)) {
+		$action = 'skip';
+	}
 
 	header("Location: /pfblockerng/pfblockerng_general.php?wizard={$action}");
 	exit;

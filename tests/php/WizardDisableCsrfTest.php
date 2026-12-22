@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/ConfigXmlDiskTrait.php';
+
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -22,6 +24,8 @@ use PHPUnit\Framework\TestCase;
  */
 final class WizardDisableCsrfTest extends TestCase
 {
+	use ConfigXmlDiskTrait;
+
 	/** Saved globals, restored in tearDown (issue #1063 hygiene). */
 	private array $savedConfig = [];
 	private array $savedGet = [];
@@ -66,6 +70,9 @@ final class WizardDisableCsrfTest extends TestCase
 		$GLOBALS['config'] = $this->savedConfig;
 		$_GET              = $this->savedGet;
 		$GLOBALS['pfb_test_write_config_calls'] = $this->savedWrites;
+		foreach (['write_config_hook', 'write_config_result', 'config_read_hook', 'config_read_calls'] as $global) {
+			unset($GLOBALS["pfb_test_{$global}"]);
+		}
 	}
 
 	/**
@@ -149,6 +156,27 @@ final class WizardDisableCsrfTest extends TestCase
 			$GLOBALS['pfb_test_write_config_calls'],
 			'the wizard POST path must persist via exactly one write_config()'
 		);
+	}
+
+	/**
+	 * issue #5330: a "do not show this again" that config.xml did not take leaves nothing of it in the copy, and the persist
+	 * says so, so the wizard skips for this session only.
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('refusedWrites')]
+	public function testADisableThatConfigXmlDidNotTakeLeavesTheCopyAsStoredAndSaysSo(mixed $answer): void
+	{
+		$GLOBALS['config']['pfblockerng_wizard'] = ['step2' => ['inbound_interface' => 'lan']];
+		$this->configXmlOnDisk($answer);
+
+		$this->assertFalse(pfb_wizard_persist_disable('disable'), 'the persist reports the write that did not happen');
+		$this->assertSame($this->disk, $GLOBALS['config']);
+		$this->assertNull(config_get_path('installedpackages/pfblockerng/pfb_wizard_skip'));
+	}
+
+	public function testADisableThatIsWrittenAndASkipBothReportSuccess(): void
+	{
+		$this->assertTrue(pfb_wizard_persist_disable('disable'));
+		$this->assertTrue(pfb_wizard_persist_disable('skip'));
 	}
 
 	/**

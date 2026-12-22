@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/ConfigXmlDiskTrait.php';
+
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/PageStatementLoader.php';
@@ -15,7 +17,10 @@ final class DnsGeneralPfbDnsMovedBehaviourTest extends TestCase
 {
 	private const PAGE = 'src/usr/local/www/pfblockerng/pfblockerng_dns_general.php';
 	private const SEED_WRITE = '[pfBlockerNG] pfB-DNS took its listener settings from the DNS Resolver';
-	private const GLOBALS = ['config', 'pfb_test_write_config_calls', '_POST'];
+	use ConfigXmlDiskTrait;
+
+	private const GLOBALS = ['config', 'pfb_test_write_config_calls', '_POST', 'pfb_test_write_config_hook', 'pfb_test_write_config_result',
+		'pfb_test_config_read_hook', 'pfb_test_config_read_calls'];
 
 	private array $savedGlobals = [];
 
@@ -65,6 +70,23 @@ final class DnsGeneralPfbDnsMovedBehaviourTest extends TestCase
 		// And a second load seeds nothing and writes nothing
 		self::runRegion('if (pfb_dns_proxy_seed()) {', '$pconfig = array();');
 		$this->assertSame([self::SEED_WRITE], $GLOBALS['pfb_test_write_config_calls'], 'once only');
+	}
+
+	/** issue #5330: a seed config.xml did not take leaves nothing of it in the page's copy, so the next load seeds again. */
+	#[\PHPUnit\Framework\Attributes\DataProvider('refusedWrites')]
+	public function testASeedWriteThatConfigXmlDidNotTakeLeavesTheListenerSettingsUnseeded(mixed $answer): void
+	{
+		// Given a Resolver on LAN and pfB-DNS's listener settings never seeded, and config.xml refusing the write
+		$GLOBALS['config'] = ['unbound' => ['enable' => '', 'port' => '53', 'active_interface' => 'lan', 'enablessl' => 'on', 'tlsport' => '853', 'sslcertref' => 'abc']];
+		$this->configXmlOnDisk($answer);
+
+		// When DNS > General loads
+		self::runRegion('if (pfb_dns_proxy_seed()) {', '$pconfig = array();');
+
+		// Then the seed was tried once, and the page's copy is what config.xml holds
+		$this->assertSame([self::SEED_WRITE], $GLOBALS['pfb_test_write_config_calls']);
+		$this->assertSame($this->disk, $GLOBALS['config']);
+		$this->assertSame('', PfbConfig::read('dns/pfb_dns_interface'));
 	}
 
 	public function testThePfbDnsSaveStripsControlCharactersFromItsTextFieldsBeforeAnythingReadsThem(): void

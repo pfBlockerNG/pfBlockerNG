@@ -44,7 +44,8 @@ if (($_GET['ajax'] ?? '') === 'dnsrow') {
 // issue #3538: the first load takes pfB-DNS's listener settings from the Resolver once, so a box that is already moved has
 // them without a save.
 if (pfb_dns_proxy_seed()) {
-	write_config('[pfBlockerNG] pfB-DNS took its listener settings from the DNS Resolver');
+	// issue #5330: a seed config.xml did not take leaves the copy as stored; the next load seeds again
+	pfb_dns_config_write_failed(write_config('[pfBlockerNG] pfB-DNS took its listener settings from the DNS Resolver'));
 }
 
 $pconfig = array();
