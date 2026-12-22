@@ -23,8 +23,9 @@ use PHPUnit\Framework\TestCase;
  *   absent / unknown → order_0
  *
  * Contract pinned here:
- *   (a) every non-pfB (user) rule survives exactly once, with its content untouched — no DROP (#532), no DUP, no mutation. Cross-bucket
- *       reorder IS allowed (it is what pass_order means); within-bucket order is preserved.
+ *   (a) every non-pfB (user) rule survives exactly once, with its content untouched — no
+ *       DROP (#532), no DUP, no mutation. Cross-bucket reorder IS allowed (it is what
+ *       pass_order means); within-bucket order is preserved.
  *   (b) the pfB rules are regenerated and ordered per the ORDER table — in particular a pfB
  *       Permit list (pass) precedes a user Block for order_1..4 (the precedence a single binary
  *       anchor broke), and order_4 places the user's own Block before its Pass (intended).
@@ -50,8 +51,9 @@ use PHPUnit\Framework\TestCase;
  * a behaviour-preserving extraction of the inline auto-rule emission that shipped for years). It
  * carries the historical DUP/DROP defects on purpose: it is the behavioural oracle for every
  * dup-free config. DO NOT "fix" or refactor it — its value is being an independent, unchanging
- * witness of the proven pre-change behaviour. Its one later change: the `_v4` upgrade of alias names
- * in user rules went with the helper's (#5394). Calls the real pfb_tracker()/constants from the loaded pfblockerng.inc.
+ * witness of the proven pre-change behaviour. One later change: #5394 removed the `_v4` upgrade of
+ * alias names in user rules here and in the helper. Calls the real pfb_tracker()/constants from the
+ * loaded pfblockerng.inc.
  */
 function pfb_autorule_reference_8c4c482(
 	array   $existing_rules,
@@ -485,8 +487,6 @@ final class AutoruleListOracleTest extends TestCase
 	 * just the descr/type/interface/floating/direction shape). Uses canonical (order-insensitive)
 	 * equality so cross-bucket reorder — exactly what pass_order does — is allowed while any
 	 * content mutation goes red. Within-bucket order is pinned by the explicit per-order fixtures.
-	 * (Callers that legitimately mutate content — the _v4 upgrade — assert that transform directly
-	 * instead of via this helper.)
 	 */
 	private function assertUserRulesIntact(array $input, array $output, string $ctx): void
 	{

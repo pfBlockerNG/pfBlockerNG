@@ -18650,8 +18650,8 @@ function pfb_dot_rule_placed(array $rules, ?string $order, PfbToggle $float = Pf
  * — and the buckets are concatenated in the sequence the `pass_order` setting dictates. Whole
  * buckets move; nothing INSIDE a bucket is reordered (except the per-interface DoT/DoQ block rule,
  * which pfb_dot_rule_placed() places after the concatenation), and no user rule is ever duplicated,
- * dropped, or content-mutated. pfB
- * rules are regenerated from $pfb_generated; user rules pass through verbatim.
+ * dropped, or content-mutated. pfB rules are regenerated from $pfb_generated; user rules pass
+ * through verbatim.
  *
  * The reorder is applied INDEPENDENTLY to the two pf rule groups, because pf evaluates them
  * separately: the FLOATING group (always carries the DNSBL/match pass rules and the firewall-traffic
@@ -18724,10 +18724,9 @@ function pfb_build_autorule_list(
 	// A rule is pfB-owned (regenerated below) iff its descr starts 'pfB_' AND it is not a
 	// DNS-redirect / DoT-block bypass rule (those keep the prefix but stay user-managed). Every
 	// surviving user rule lands in EXACTLY ONE bucket -- never duplicated -- and its content is
-	// left untouched. The split mirrors the historical
-	// former PHP update pass's "Assign Rules" logic verbatim; the four floating sub-buckets
-	// only fill when pfB float mode is on (so user floating rules order relative to the floating
-	// pfB rules), and $user_pm only fills when float mode is off (interface-group ordering).
+	// left untouched. The split mirrors the former PHP update pass's "Assign Rules" logic
+	// verbatim; the four floating sub-buckets only fill when pfB float mode is on (so user
+	// floating rules order relative to the floating pfB rules), and $user_pm only fills when float mode is off (interface-group ordering).
 	$user_pm = [];   // user pass/match on a managed iface  (float off, order != order_0)
 	$user_br = [];   // every other non-floating user rule  (block/reject, order_0 catch-all, unmanaged)
 	$fpermit = [];   // user floating pass   (float on)
