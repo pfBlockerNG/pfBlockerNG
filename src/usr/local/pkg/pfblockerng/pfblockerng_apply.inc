@@ -409,6 +409,43 @@ function pfb_ipv6_loads_unsuppressed(string $entry): bool {
 }
 
 /**
+ * The host of 'host:port', and its reading as pfb_ipv4_numeric_host() gives it; an IPv4-mapped IPv6 host is its IPv4 address.
+ *
+ * @return array{0:string,1:array{ip:?string}|null}
+ */
+function pfb_ip_url_host(string $text): array {
+	$host = preg_replace('/:[0-9]*$/', '', $text);
+	if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
+		$mapped = pfb_ipv4_from_mapped(substr($host, 1, -1));
+		return [$host, $mapped === NULL ? NULL : ['ip' => $mapped]];
+	}
+	// A number written with escapes or with Unicode digits or dots is not decoded (issue #3381): it is an invalid host. The
+	// last label tells a number from a name. NUL, invisible characters and combining marks (slow to normalize) do not count.
+	if (preg_match('/[%\x80-\xff]/', $host)) {
+		$plain = preg_replace('/[\0\p{M}\p{Cf}\x{115F}\x{1160}\x{3164}\x{FFA0}]+/u', '', rawurldecode($host));
+		if ($plain === NULL) {	// not UTF-8: a name
+			return [$host, NULL];
+		}
+		$plain = str_replace("\u{3002}", '.', Normalizer::normalize($plain, Normalizer::FORM_KC));
+		$plain = str_ends_with($plain, '.') ? substr($plain, 0, -1) : $plain;
+		$last  = substr($plain, strrpos(".{$plain}", '.'));
+		return [$host, pfb_ipv4_numeric_host($last) === NULL ? NULL : ['ip' => NULL]];
+	}
+	// A host longer than a DNS name (253) is an address only when leading zeros make it long, so it has at most four labels.
+	if (str_contains($host, '-') || (strlen($host) > 253 && substr_count($host, '.') > (str_ends_with($host, '.') ? 4 : 3))) {
+		return [$host, NULL];
+	}
+	$numeric = pfb_ipv4_numeric_host($host);
+	// WHATWG: U+0000 is a forbidden host code point, so a NUL in the authority of an otherwise
+	// numeric host makes the URL invalid: a detailed failure, like any invalid numeric host.
+	if ($numeric === NULL && str_contains($host, "\0") &&
+	    pfb_ipv4_numeric_host(str_replace("\0", '', $host)) !== NULL) {
+		$numeric = ['ip' => NULL];
+	}
+	return [$host, $numeric];
+}
+
+/**
  * Parse one generic IP-feed line without touching run state or emitting output.
  * @param array{vtype:string,pftype:string,custom:bool,resolved?:bool,cidr_floor_v4:int|string,cidr_floor_v6:int|string,suppression:PfbToggle|string,range:string,ipv4:string,ipv6:string} $config
  * @return array{entries:list<string>,line:string,suppressed:bool,parse_fail_delta:int,detailed_parse_fail:bool,messages:list<string>}
@@ -486,15 +523,21 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			// ponytail: a URL mid-line (regex/HTML feeds) is not decoded.
 			$pfb_rest	= substr($pfb_whole, strlen($pfb_scheme[0]));
 			$pfb_authority	= substr($pfb_rest, 0, strcspn($pfb_rest, "/\\?# \t\n\r\v\f"));
-			$pfb_at		= strrpos($pfb_authority, '@');
-			$pfb_host	= preg_replace('/:[0-9]*$/', '', $pfb_at === FALSE ? $pfb_authority : substr($pfb_authority, $pfb_at + 1));
-			// A host longer than a DNS name (253) is no address; skip the label split.
-			$pfb_numeric	= strlen($pfb_host) <= 253 && !str_contains($pfb_host, '-') ? pfb_ipv4_numeric_host($pfb_host) : NULL;
-			// WHATWG: U+0000 is a forbidden host code point, so a NUL in the authority of an otherwise
-			// numeric host makes the URL invalid: a detailed failure, like any invalid numeric host.
-			if ($pfb_numeric === NULL && str_contains($pfb_host, "\0") && !str_contains($pfb_host, "-") &&
-			    pfb_ipv4_numeric_host(str_replace("\0", '', $pfb_host)) !== NULL) {
-				$pfb_numeric = array('ip' => NULL);
+			// A column separator ends the host. A user name may hold one, so the host after the last '@' is read first; when that
+			// is not numeric, the '@' may stand in a later column, and the last one of the first column counts.
+			$pfb_column	= substr($pfb_authority, 0, strcspn($pfb_authority, ",;|\"'<>"));
+			foreach (array_unique([strrpos("@{$pfb_authority}", '@'), strrpos("@{$pfb_column}", '@')]) as $pfb_start) {
+				$pfb_length	= strcspn($pfb_authority, ",;|\"'<>", $pfb_start);
+				[$pfb_host, $pfb_numeric] = pfb_ip_url_host(substr($pfb_authority, $pfb_start, $pfb_length));
+				if ($pfb_numeric !== NULL) {
+					$pfb_authority = substr($pfb_authority, 0, $pfb_start + $pfb_length);
+					break;
+				}
+				// A name with escapes or other than ASCII characters holds no address: blank it, or a part of it would load (issue #5455).
+				if (preg_match('/[%\x80-\xff]/', $pfb_host)) {
+					$pfb_rest = substr_replace($pfb_rest, str_repeat(' ', $pfb_length), $pfb_start, $pfb_length);
+					$raw_line = $pfb_scheme[0] . $pfb_rest;
+				}
 			}
 			if ($pfb_numeric !== NULL && $pfb_numeric['ip'] !== $pfb_host) {
 				if ($pfb_numeric['ip'] === NULL) {
