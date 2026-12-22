@@ -1179,8 +1179,11 @@ actually changed enter `$pfb_alias_lists` and trigger a reload. `PFB_CHANGED_IP_
 driven by this content-diff set — signal-only, no forced `filter_configure()` (same precedent
 as #517/#519's ip_unlock path, which applies a real `-T replace` and signals the change without
 triggering a rule reload). The empty-mirror case (first load / alias reset) treats the set as
-changed (missing mirror → always reload). `filter_configure()` still fires only for actual
-firewall *rule* changes.
+changed (missing mirror → always reload). `filter_configure()` fires for firewall *rule* changes and
+for a pass that adds a `pfB_` alias to config.xml: pfSense leaves every rule that names a missing
+alias out of the loaded ruleset, and a user's rule over it is no pfB rule change (#5413). On a rule
+change the pass first removes loaded `pfB_` tables, but only those whose alias is neither registered
+nor named by a filter rule (#5412).
 
 **Forward-delta apply (ADR-40 Phase 4).** For a changed alias table, pfBlockerNG applies the
 diff as `pfctl -t <t> -T add -f <adds>` then `-T delete -f <dels>` (lock-hold O(churn) rather
