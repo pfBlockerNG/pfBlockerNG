@@ -122,7 +122,8 @@ func TestTheLoadedTables(t *testing.T) {
 			}
 		}
 	}
-	if entry, held, err := c.InTable(own, netip.MustParseAddr("192.0.2.1")); err != nil || !held || entry.String() != "192.0.2.0/24" {
+	if entry, held, err := c.InTable(own, netip.MustParseAddr("192.0.2.1")); err != nil || !held ||
+		entry.IsValid() && entry.String() != "192.0.2.0/24" { // an older pf names no entry
 		t.Errorf("192.0.2.1 is held by %v (%v, %v), want 192.0.2.0/24", entry, held, err)
 	}
 }
