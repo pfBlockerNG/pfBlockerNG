@@ -3141,7 +3141,8 @@ def _db_private_mode(path: str) -> None:
 
 def _db_connect(db: int) -> Any:
     _db_private_mode(_db_file(db))
-    con = sqlite3.connect(_db_file(db), timeout=100000, check_same_thread=False)
+    # sqlite3 timeout is seconds; PRAGMA busy_timeout below is milliseconds.
+    con = sqlite3.connect(_db_file(db), timeout=100, check_same_thread=False)
     # A silently-failed PRAGMA leaves the connection on SQLite defaults -- most
     # importantly rollback-journal instead of WAL, where a writer's commit blocks
     # concurrent readers (issue #771). The connection still works, so don't fail
