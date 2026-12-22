@@ -1,7 +1,8 @@
 // Differential tests of pfb_unbound_build.go against CPython 3.11.
 //
 // testdata/pfb_unbound_build_oracle.json holds what pfb_unbound.py returned for the inputs below, each row recorded by
-// calling the Python function itself (testdata/gen_pfb_unbound_build_oracle.py):
+// calling the Python function itself (testdata/gen_pfb_unbound_build_oracle.py), except the rows testdata/README lists
+// as edited by hand:
 //   - build: a staged module directory (manifest, raw feeds, TOP1M sidecar, PSL authority) and the pfb settings its ini
 //     gives, run through dnsbl_build_from_manifest: the golden and manifest-v1 fixtures, every manifest/v1 contract
 //     violation, the issue #3648 Group/TOP1M matrix, the issue #2371 feed-at-suffix policy matrix, the ADR-07 corpus

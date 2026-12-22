@@ -20,7 +20,8 @@ entries and remain unfiltered.
 
 The manifest carries optional per-feed `top1m: true`. pfB-DNS's build drops an opted-in
 Group's exact TOP1M entries before merging them. Filtered wildcard entries share
-one immutable TOP1M name set and retain the last unchecked writer as their fallback.
+one immutable TOP1M name set and fall back to the next entry in rank (highest band, then
+first row of the manifest), and from there on to the first one that blocks the name.
 Both zone discovery and numeric block-band scanning consult that set and fallback. This keeps
 the six-band allow/block model unchanged and preserves wildcard subdomain blocking,
 which deleting whole zone entries would lose. TOP1M no longer enters `whiteDB` at

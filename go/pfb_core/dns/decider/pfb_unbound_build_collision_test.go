@@ -10,7 +10,7 @@ import (
 
 // issue #4294: when rows collide on a name, the higher band wins and, within a band, the row the manifest lists first.
 // The winner decides the reply (its logFlag) and the group the block is logged under. The manifest lists the groups in
-// the order of the DNSBL page, a Primary group first.
+// this order: the Primary groups, the category feeds, then the other groups as on the DNSBL page.
 
 const colHost = "webhop.net"
 
@@ -164,7 +164,7 @@ func TestALosingRegexRowKeepsItsMarkOnTheWinningExactEntry(t *testing.T) {
 		result := colRegexBuild(t, order, false)
 		entry := result.dataDB[colHost]
 		if colGroup(result, entry) != order[0] || !entry.regex {
-			t.Errorf("%v: entry of %q, regex %t; want %q with the regex mark", order, colGroup(result, entry), entry.regex, order[0])
+			t.Errorf("%v: entry of %q (%+v), want %q with the regex mark", order, colGroup(result, entry), entry, order[0])
 		}
 	}
 }
@@ -177,10 +177,10 @@ func TestALosingRegexRowKeepsItsMarkWithTOP1MOff(t *testing.T) {
 		on := evaluateConfig{top1mSpared: result.top1mSpared}.dataEntry(colHost, result.dataDB)
 		off := evaluateConfig{top1mSpared: result.top1mSpared, top1mOff: true}.dataEntry(colHost, result.dataDB)
 		if colGroup(result, on) != "exact" || on.regex {
-			t.Errorf("%v, TOP1M on: entry of %q, regex %t; want \"exact\" without the mark", order, colGroup(result, on), on.regex)
+			t.Errorf("%v, TOP1M on: entry of %q (%+v), want \"exact\" without the mark", order, colGroup(result, on), on)
 		}
 		if colGroup(result, off) != order[0] || !off.regex {
-			t.Errorf("%v, TOP1M off: entry of %q, regex %t; want %q with the mark", order, colGroup(result, off), off.regex, order[0])
+			t.Errorf("%v, TOP1M off: entry of %q (%+v), want %q with the mark", order, colGroup(result, off), off, order[0])
 		}
 	}
 }
@@ -193,7 +193,7 @@ func TestAFeedRowReplacesAWholeTLDBlock(t *testing.T) {
 	feed.logFlag = "3"
 	result := bldMustBuild(t, []manifestFeed{feed}, config, bldReader("||co.uk^"))
 	if entry := result.zoneDB["co.uk"]; colGroup(result, entry) != "G" || entry.log != "3" {
-		t.Errorf("co.uk is blocked by %q with flag %q, want G with 3", colGroup(result, entry), entry.log)
+		t.Errorf("co.uk is blocked by %q (%+v), want G with flag 3", colGroup(result, entry), entry)
 	}
 }
 
@@ -210,7 +210,7 @@ func TestTheFirstGroupPicksTheReply(t *testing.T) {
 				_, entry = findZoneMatch("mask.icloud.com", result.zoneDB, false)
 			}
 			if colGroup(result, entry) != "First" || entry.log != flags[0] {
-				t.Errorf("%s %v: blocked by %q with flag %q, want First with %q", line, flags, colGroup(result, entry), entry.log, flags[0])
+				t.Errorf("%s %v: blocked by %q (%+v), want First with flag %q", line, flags, colGroup(result, entry), entry, flags[0])
 			}
 		}
 	}

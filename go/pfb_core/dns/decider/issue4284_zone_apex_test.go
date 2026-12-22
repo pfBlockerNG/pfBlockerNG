@@ -2,7 +2,7 @@
 //
 // The capture guard (dnsblIsAbpRuleLine, ported from PHP's
 // the former PHP pfb_dnsbl_is_abp_rule_line()) routes `.host^` to parseAbp, which reads it as a block rule that leaves out
-// the apex. build() writes it as a zone entry whose apex payload is the one that blocked the key before it, or none:
+// the apex. build() writes it as a zone entry whose apex payload is the next entry in rank for the key, or none:
 // the suffix walk decides the key itself from that payload and walks on when there is none. On one zone key the merged
 // entry keeps apex = a.apex || b.apex, so a `.host^` never unblocks a host another rule blocks. A `.host^` whose key
 // cannot be a zone (TLD Exclusion, the PSL feed policy's `apex` demotion) is dropped: an exact block would cover only
