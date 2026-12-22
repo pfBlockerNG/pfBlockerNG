@@ -394,6 +394,51 @@ func enterTheLockedDirectory(t *testing.T, a *ACL, dir string) {
 	checkLookup(t, a, "10.1.2.3", ACLRefuse)
 }
 
+// A `directory:` line first read after the change of user has no earlier answer: when its lookup fails for lack of
+// permission it is entered, as Unbound's start would. The include after it cannot be read, so the last good rules stay;
+// the rows of the directory before it are not read in its place.
+func TestACLDirectoryFirstReadAfterTheUserChangesIsEntered(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root: what it checks is the gateway's change from root to another user")
+	}
+	dir := os.Getenv("PFB_ACL_DIR_TREE") // the child gets the tree root made, so root also removes it
+	if dir == "" {
+		dir = confTree(t, map[string]string{
+			"unbound.conf":        "directory: {dir}\ninclude: acl.conf\n",
+			"acl.conf":            aclText("10.1.0.0/16 deny"),
+			"hidden/sub/acl.conf": aclText("10.1.0.0/16 allow"),
+		})
+		user, err := lookupAccount("nobody")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for path, mode := range map[string]os.FileMode{filepath.Dir(dir): 0o755, dir: 0o755, filepath.Join(dir, "hidden"): 0o700} {
+			if err := os.Chmod(path, mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, name := range []string{"unbound.conf", "acl.conf"} { // the child edits both after the change of user
+			if err := os.Chown(filepath.Join(dir, name), user.uid, user.gid); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("PFB_ACL_DIR_TREE", dir)
+		runAsModeUser(t, "TestACLDirectoryFirstReadAfterTheUserChangesIsEntered")
+		return
+	}
+	log := &capturedLog{}
+	a := NewACL(filepath.Join(dir, "unbound.conf"), log.logf)
+	checkLookup(t, a, "10.1.2.3", ACLDrop)
+	becomeModeUser(t)
+	rewriteFile(t, filepath.Join(dir, "acl.conf"), aclText("10.1.0.0/16 refuse"))
+	rewriteFile(t, filepath.Join(dir, "unbound.conf"), "directory: "+dir+"\ndirectory: hidden/sub\ninclude: acl.conf\n")
+	settle(a)
+	checkLookup(t, a, "10.1.2.3", ACLDrop)
+	if got := strings.Count(log.joined(), "keeping the last good rules"); got != 1 {
+		t.Errorf("want one failed load, for the include under hidden/sub, got %d; log:\n%s", got, log.joined())
+	}
+}
+
 // The value of `directory:` may be single-quoted, as any Unbound string.
 func TestACLSingleQuotedDirectoryMoves(t *testing.T) {
 	a, _, _ := newACLTree(t, map[string]string{
