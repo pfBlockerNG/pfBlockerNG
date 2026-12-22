@@ -418,9 +418,6 @@ define('PFB_EXTRACT_MAX_BLOCKS', 4194304);
 // the 256 octet values, so a feed of nothing but such rules is bounded here.
 define('PFB_ABP_REGEX_IP4_MAX_EXPANSIONS', 1000);
 
-// issue #5406: how long pfb_log_append() waits for a log another process keeps locked, in seconds.
-const PFB_LOG_APPEND_WAIT = 0.5;
-
 // Issue #5279: address-space limit, in KiB (ulimit -v), on each process of the rsync feed transfer.
 // It is per process: rsync's generator and receiver each get it, so a transfer can reach about twice
 // this. rsync holds the whole file list it receives in memory, which neither ulimit -f nor the deadline bounds.
@@ -28161,7 +28158,7 @@ function pfb_filterlog_skip_count(?int $count): int {
 
 // issue #5406: append $data to a log under an exclusive lock that waits at most $wait_s. A file another
 // process keeps locked is skipped (FALSE) instead of holding up the caller; nothing is written to it then.
-function pfb_log_append(string $path, string $data, float $wait_s = PFB_LOG_APPEND_WAIT): bool {
+function pfb_log_append(string $path, string $data, float $wait_s = 0.5): bool {
 	$handle = @fopen($path, 'a');
 	if ($handle === FALSE) {
 		return FALSE;
@@ -28721,7 +28718,10 @@ function pfb_daemon_filterlog() {
 				}
 				// issue #5418: the time is this packet's; $log is the prefix a repeat keeps.
 				$ts_formatted = pfb_filterlog_timestamp($f, $log_type, time());
-				pfb_log_append($iplog, "{$ts_formatted},{$log},{$details},{$dup_entry}\n");
+				// A skipped row leaves no row of its flow in the log: the next packet of the flow starts it again.
+				if (!pfb_log_append($iplog, "{$ts_formatted},{$log},{$details},{$dup_entry}\n")) {
+					$p_entry = '';
+				}
 
 				// ADR-38: emit one syslog record per CSV line when the toggle is on.
 				// Refresh the daemon's config first so a LIVE log_syslog toggle takes
