@@ -16970,12 +16970,13 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 				return $result('skip');
 			}
 
-			// Not CSV: the next row is examined afresh. A row whose host ends before its first comma is a plain
-			// row (hosts line, URL) with commas in its remark or path, so the plain parser reads it. The possessive
-			// first word keeps 'note word,x,y' out.
+			// Not CSV: the next row is examined afresh. A row led by a URL or a host (a '.' or two ':'), with or
+			// without a hosts line's address before it, is a plain row whose commas are in its remark or path. Other
+			// words before the first comma ('Host 8.8.8.8 seen,x,y') are a column, never a host.
 			else {
 				$csv_parser = $run_once = FALSE;
-				if (preg_match('~^(?:[^\s,]++ ++)?+[^\s,/?#]++(?:[ /?#]|$)~D', $line) === 1) {
+				$host = '[^\s,.:/?#;]*+(?:\.|:[^\s,.:/?#;]*+:)[^\s,/?#;]*+';
+				if (preg_match("~^(?:{$host} ++)?+(?:[^\s,.:/?#;]++://|{$host}(?:[ /?#;]|$))~D", $line) === 1) {
 					return $result('use');
 				}
 			}
