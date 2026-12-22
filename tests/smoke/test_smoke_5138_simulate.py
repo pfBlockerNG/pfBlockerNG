@@ -301,8 +301,7 @@ class State(NamedTuple):
     left: tuple[str, int]
     arrow: str
     right: tuple[str, int]
-    anchor: bool  # the rule is in an anchor
-    rule: int  # its number there
+    rule: int  # its number in its ruleset; the anchor that pfctl prints may be one that NAT looked in before
 
 
 def _states(vm: SmokeVM, proto: int, addr: str, port: int) -> list[State]:
@@ -310,15 +309,13 @@ def _states(vm: SmokeVM, proto: int, addr: str, port: int) -> list[State]:
     found = []
     for state in re.split(r"\n(?=\S)", _pfctl(vm, "-vss")):
         head = state.split("\n", 1)[0]
-        if _at(addr, port) in re.split(r"[ ()]", head) and (rule := re.search(r"(, anchor \d+)?, rule (\d+)", state)):
-            print(f"{head}{rule.group(0)}", flush=True)
+        if _at(addr, port) in re.split(r"[ ()]", head) and (rule := re.search(r", rule (\d+)", state)):
+            print(f"{head} rule {rule.group(1)}", flush=True)
             m = re.match(r"(\S+) (\S+) (\S+) (?:\(\S+\) )?(<-|->) (\S+) ", head)
             assert m, f"unknown form of a state: {head}"
             if m.group(2) == PROTOCOLS[proto]:
                 left, right = _endpoint(m.group(3)), _endpoint(m.group(5))
-                found.append(
-                    State(m.group(1), m.group(2), left, m.group(4), right, bool(rule.group(1)), int(rule.group(2)))
-                )
+                found.append(State(m.group(1), m.group(2), left, m.group(4), right, int(rule.group(1))))
     return found
 
 
@@ -357,8 +354,8 @@ def _agree(result: dict[str, Any], states: list[State], src: str, dst: tuple[str
     named = {point: [s["Rule"] for s in steps if s["Kind"] == STEP_FILTER and s["Point"] == point] for point in POINTS}
     if not named[INGRESS]:  # rdr pass
         named[INGRESS] = [s["Rule"] for s in steps if s["Point"] == INGRESS and s["Rule"].startswith("rdr/")]
-    numbers = [[(rule.count("/") > 1, int(rule.rsplit("/", 1)[1])) for rule in named[point]] for point in POINTS]
-    assert numbers == [[(state.anchor, state.rule)] for state in (into, out)], f"the simulator names {named}: {states}"
+    numbers = [[int(rule.rsplit("/", 1)[1]) for rule in named[point]] for point in POINTS]
+    assert numbers == [[into.rule], [out.rule]], f"the simulator names {named}, not the rules of {states}"
 
     routes = [route["Out"] for s in steps if s["Kind"] == STEP_ROUTE for route in s["Routes"]]
     assert routes == [out.iface], f"the simulator sends it out by {routes}, not as {out}"
@@ -589,7 +586,7 @@ def anchors(box: Box) -> Iterator[None]:
             text = textwrap.dedent(
                 rules.format(lan=box.lan, wan=box.wan, wan_ip=box.wan_ip, victim=VICTIM, port=box.port)
             ).strip()
-            undo.callback(_pfctl, box.vm, f"-a {anchor} -F all")
+            undo.callback(_pfctl, box.vm, f"-a {anchor} -F {'rules' if anchor.startswith('openvpn') else 'nat'}")
             _done(functools.partial(box.vm.ssh, "/bin/sh", "-c"), f"echo '{text}' | pfctl -a {anchor} -f -")
         yield
 
