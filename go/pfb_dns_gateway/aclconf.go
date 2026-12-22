@@ -26,6 +26,7 @@ const (
 type aclFile struct {
 	path   string
 	info   os.FileInfo
+	read   bool // it was opened; false with info set when permission was lacking
 	counts bool // it holds an access-control, include or directory line, parsed or not
 }
 
@@ -85,7 +86,7 @@ func (d aclDeps) counting() map[string]bool {
 func (d aclDeps) read() map[string]bool {
 	read := map[string]bool{}
 	for _, f := range d.files {
-		read[f.path] = f.info != nil
+		read[f.path] = f.read
 	}
 	return read
 }
@@ -148,7 +149,7 @@ func (w *confWalker) file(path string, depth int) error {
 	if err != nil {
 		return err
 	}
-	w.deps.files = append(w.deps.files, aclFile{path: path, info: info})
+	w.deps.files = append(w.deps.files, aclFile{path: path, info: info, read: true})
 	from := w.cur
 	w.cur = len(w.deps.files) - 1
 	defer func() { w.cur = from }()

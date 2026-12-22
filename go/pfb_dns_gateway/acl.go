@@ -61,7 +61,7 @@ type aclSnapshot struct {
 	staged *aclRules       // rows read but not yet in force (see Refresh)
 	opened int             // files staged was read from, for the log
 	waited int             // Refreshes since rows were first staged
-	counts map[string]bool // files that count (see Refresh): of the rules in force and of every load since
+	counts map[string]bool // files that count (see Refresh): of the rules in force and of every good load since
 	failed bool            // the config did not load: deps may be incomplete
 	known  map[string]bool // files read before the staged rows began to wait
 }
@@ -160,15 +160,13 @@ func (r *aclRules) lookup(client netip.Addr) ACLAction {
 // before the first good load forwards every query. The start serves what it read; every other good load stages its
 // rows (see Refresh). serve is set when new rows go into force.
 func (a *ACL) load(prev *aclSnapshot) (next *aclSnapshot, serve bool) {
-	w := newConfWalker(a.open)
-	err := w.file(a.path, 0)
-	next = &aclSnapshot{deps: w.deps, counts: w.deps.counting(), failed: err != nil}
 	start := prev == nil
 	if start {
 		prev = &aclSnapshot{broken: true}
 	}
-	next.counts[a.path] = true
-	maps.Copy(next.counts, prev.counts)
+	w := newConfWalker(a.open)
+	err := w.file(a.path, 0)
+	next = &aclSnapshot{deps: w.deps, counts: prev.counts, failed: err != nil}
 	next.rules, next.broken, next.known = prev.rules, prev.broken, prev.known
 	if start {
 		next.known = w.deps.read()
@@ -181,6 +179,9 @@ func (a *ACL) load(prev *aclSnapshot) (next *aclSnapshot, serve bool) {
 		a.logf("acl: %v; keeping the last good rules", err)
 		return next, false
 	}
+	next.counts = w.deps.counting()
+	next.counts[a.path] = true
+	maps.Copy(next.counts, prev.counts)
 	w.allowImplicit()
 	rules := newACLRules(w.rows)
 	next.staged, next.opened = &rules, w.opened
