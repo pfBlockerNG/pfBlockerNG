@@ -51,6 +51,16 @@ final class Adr62DnsblCollectFeedIpTest extends TestCase
 		$this->assertSame([], $ip4);
 	}
 
+	/** issue #5448: a zone names an interface of one machine, so no feed address carries one, with or without a prefix. */
+	public function testAV6AddressWithAZoneAppendsNothing(): void
+	{
+		$ip4 = [];
+		$ip6 = [];
+		$this->assertFalse(pfb_dnsbl_collect_feed_ip('fe80::1%em0', 'fe80::1%em0', FALSE, $ip4, $ip6));
+		$this->assertSame([[], []], [$ip4, $ip6]);
+		$this->assertTrue(pfb_dnsbl_collect_feed_ip('fe80::1', 'fe80::1', FALSE, $ip4, $ip6), 'control: the same address without the zone');
+	}
+
 	public function testV4GuardWithFailingCandidateAppendsNothing(): void
 	{
 		// Guard passes is_ipaddrv4() so the v4 branch runs, but the candidate is not

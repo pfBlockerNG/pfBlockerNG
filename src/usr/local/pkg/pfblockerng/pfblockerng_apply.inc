@@ -2733,7 +2733,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 											// from its Adblock rules (issue #4272).
 											if ($pfb['dnsbl_ip'] != 'Disabled' && (!$abp_feed || pfb_dnsbl_is_abp_rule_line($line))) {
 												$abp_ip = pfb_dnsbl_abp_extract_ip($line);
-												if ($abp_ip === FALSE) {
+												// FALSE is an invalid address; a zone ('%em0') names an interface of one machine.
+												if ($abp_ip === FALSE || str_contains($abp_ip, '%')) {
 													pfb_parse_fail_log($header, $line, $oline, $pfb['dnsbl_parse_err'], $dnsbl_lineno);
 													continue;
 												}
@@ -2953,8 +2954,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 											// check gates the 'continue' regardless of dnsbl_ip -- an IP
 											// line never falls through to domain validation either way.
 											// A CIDR line is family-checked on its address part and collected whole.
+											// An address with a zone ('%em0') does go on, and is logged there as no domain.
 											$pfb_ip_host = explode('/', $line, 2)[0];
-											if (is_ipaddrv4($pfb_ip_host) || is_ipaddrv6($pfb_ip_host)) {
+											if (is_ipaddrv4($pfb_ip_host) || (is_ipaddrv6($pfb_ip_host) && !str_contains($pfb_ip_host, '%'))) {
 												if ($pfb['dnsbl_ip'] != 'Disabled' &&
 												    pfb_dnsbl_collect_feed_ip($pfb_ip_host, $line, $custom, $domain_data_ip, $domain_data_ip6)) {
 													$pfb['updateip'] = TRUE;

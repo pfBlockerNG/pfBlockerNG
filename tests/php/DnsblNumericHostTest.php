@@ -679,6 +679,88 @@ final class DnsblNumericHostTest extends TestCase
 	}
 
 	/**
+	 * Issue #5448: Strict and Lenient collect a bracketed IPv6 URL host. An IPv4-mapped host is its IPv4.
+	 *
+	 * @return array<string, array{string, bool, list<string>, list<string>}>
+	 */
+	public static function ipv6UrlHostProvider(): array
+	{
+		$v6 = '2001:db8::7';
+		$lines = [
+			'path'               => ['http://[2001:db8::7]/a/b', [], [$v6]],
+			'port and path'      => ['http://[2001:db8::7]:8080/a/b', [], [$v6]],
+			'userinfo and path'  => ['http://u:p@[2001:db8::7]/a', [], [$v6]],
+			'query and fragment' => ['HTTPS://[2001:db8::7]/a?x=1#y', [], [$v6]],
+			'ipv4-mapped'        => ['http://[::ffff:198.51.100.7]:8080/a', ['198.51.100.7'], []],
+		];
+		$rows = [];
+		foreach ($lines as $name => [$line, $ip4, $ip6]) {
+			foreach ([FALSE, TRUE] as $lenient) {
+				$rows[$name . ($lenient ? ' lenient' : ' strict')] = [$line, $lenient, $ip4, $ip6];
+			}
+		}
+		return $rows;
+	}
+
+	/**
+	 * @param list<string> $ip4
+	 * @param list<string> $ip6
+	 */
+	#[DataProvider('ipv6UrlHostProvider')]
+	public function testUrlWithAnIpv6HostIsCollected(string $feedLine, bool $lenient, array $ip4, array $ip6): void
+	{
+		$out = $this->runRegion(self::$plainRegion, $feedLine, $lenient);
+		$this->assertSame(
+			[$ip4, $ip6, [], ''],
+			[$out['ip4'], $out['ip6'], $out['rows'], $out['fail']],
+			"line {$feedLine} lenient=" . var_export($lenient, TRUE)
+		);
+	}
+
+	/** Issue #5448: a zone ('%em0') names an interface of one machine: such a row is a parse error in every spelling and mode. */
+	public function testAnIpv6AddressWithAZoneIsAParseError(): void
+	{
+		foreach ([TRUE, FALSE] as $lenient) {
+			foreach (['http://[fe80::1%em0]/a', 'http://[fe80::1%em0]', '[fe80::1%em0]', 'fe80::1%em0'] as $feedLine) {
+				file_put_contents($this->failLog, '');
+				$out = $this->runRegion(self::$plainRegion, $feedLine, $lenient);
+				$this->assertSame([[], [], []], [$out['ip4'], $out['ip6'], $out['rows']], $feedLine);
+				$this->assertStringContainsString($feedLine, $out['fail'], $feedLine);
+			}
+		}
+		foreach (['||[fe80::1%em0]^', '0.0.0.0 fe80::1%em0'] as $feedLine) {
+			file_put_contents($this->failLog, '');
+			$out = $this->runRegion(self::$abpRegion, $feedLine);
+			$this->assertSame([[], [], []], [$out['ip4'], $out['ip6'], $out['rows']], $feedLine);
+			$this->assertStringContainsString($feedLine, $out['fail'], $feedLine);
+		}
+	}
+
+	/** @return array<string, array{string}> */
+	public static function strictRefusedIpv6UrlProvider(): array
+	{
+		return [
+			'unclosed bracket'   => ['http://[2001:db8::7'],
+			'not an ip'          => ['http://[not-an-ip]/a'],
+			'bracketed ipv4'     => ['http://[192.0.2.1]/a'],
+			'junk after bracket' => ['http://[2001:db8::7]x/a'],
+			// Without brackets the port would read as part of the address.
+			'no brackets'        => ['http://2001:db8::7:8080/a'],
+			'domain path'        => ['http://example.com/a'],
+			'empty scheme path'  => ['://[2001:db8::7]/a^'],
+		];
+	}
+
+	/** Issue #5448: Strict still logs and drops these. '://[2001:db8::7]/a^' stays refused. */
+	#[DataProvider('strictRefusedIpv6UrlProvider')]
+	public function testStrictModeStillRefusesANonAddressUrl(string $feedLine): void
+	{
+		$out = $this->runRegion(self::$plainRegion, $feedLine, lenient: FALSE);
+		$this->assertSame([[], [], []], [$out['ip4'], $out['ip6'], $out['rows']], "line {$feedLine}");
+		$this->assertStringContainsString($feedLine, $out['fail'], "line {$feedLine} missing from the parse-error log");
+	}
+
+	/**
 	 * Issue #3366: a scheme-less '<canonical IP>/<valid mask>' line is a range and is collected as
 	 * one through the sanitizers; every row asserts the whole outcome (ip4, ip6, domain rows).
 	 *

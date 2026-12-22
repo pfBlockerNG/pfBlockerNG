@@ -1616,6 +1616,17 @@ def test_dnsbl_parse_mode_field_renders(webui: WebUI, php_error_log_guard: PhpEr
     assert 'name="pfb_dnsbl_lenient"' not in body, "the retired Download Schemes checkbox must be gone"
 
 
+def test_dnsbl_parse_mode_help_states_an_ip_url(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
+    """The DNSBL Feed Line Parsing help says a URL whose host is an IP address is kept."""
+    path = "/pfblockerng/pfblockerng_dnsbl.php"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Webserver Configuration",))
+    assert result.ok, f"DNSBL render oracle failed: {result.detail}"
+    assert "A URL whose host is an IP address" in resp.text, (
+        "DNSBL page help is missing 'A URL whose host is an IP address'"
+    )
+
+
 def test_dnsbl_redir_exception_and_fill_fields_render(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
     """The ADR-36/37 DNS-Redirect & DoT/DoQ-Block exception-alias autocomplete + the
     interface quick-fill rewrite render cleanly on the DNSBL page — so a regression that
