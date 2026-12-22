@@ -194,6 +194,18 @@ final class FeedHostLocalNetworkTest extends TestCase
 			'exception CIDR v4' => ['198.51.100.50', null, '198.51.100.32/27', true, '198.51.100.50'],
 			'exception IP v6' => [$lan, null, $lan, true, $lan],
 			'exception CIDR v6' => ['2001:db8:100:1::abcd', null, '2001:db8:100:1::/64', true, '2001:db8:100:1::abcd'],
+			'IPv4 exception, the DMZ host answered as mapped IPv6' => [
+				'::ffff:198.51.100.40', null, '198.51.100.40', true, '::ffff:198.51.100.40',
+			],
+			'IPv4 CIDR exception, a private host answered as mapped IPv6' => [
+				'::ffff:10.4.5.6', null, '10.4.0.0/16', true, '::ffff:10.4.5.6',
+			],
+			'mapped IPv6 exception still matches its own spelling' => [
+				'::ffff:198.51.100.40', null, '::ffff:198.51.100.40', true, '::ffff:198.51.100.40',
+			],
+			'IPv4 exception for another host, answered as mapped IPv6' => [
+				'::ffff:198.51.100.41', null, '198.51.100.40', false, '',
+			],
 			'excepted private v4 then unlisted LAN v6 pins the v4' => [
 				'multi.example', $both($private, $lan, 'A', 'AAAA'), $private, true, $private,
 			],
