@@ -264,6 +264,18 @@ final class DnsblNumericHostTest extends TestCase
 		}
 	}
 
+	/** An empty scheme is no scheme: Lenient reads the padding as decimal, and Strict refuses the path. */
+	public function testPaddedHostAfterAnEmptySchemeStaysDecimal(): void
+	{
+		foreach (['://192.168.010.1/x' => '192.168.10.1', '://192.168.010.1:8080/x' => '192.168.10.1', '://08.08.08.08/x' => '8.8.8.8'] as $feedLine => $ip) {
+			$out = $this->runRegion(self::$plainRegion, $feedLine, TRUE);
+			$this->assertSame([[], [$ip], [], ''], [$out['rows'], $out['ip4'], $out['ip6'], $out['fail']], $feedLine);
+		}
+		$out = $this->runRegion(self::$plainRegion, '://192.168.010.1/x', FALSE);
+		$this->assertSame([[], [], []], [$out['rows'], $out['ip4'], $out['ip6']]);
+		$this->assertStringContainsString('://192.168.010.1/x', $out['fail']);
+	}
+
 	/** An unpadded URL host is collected unchanged and logs no decode notice, in both modes. */
 	public function testUnpaddedUrlHostIsUnchanged(): void
 	{
