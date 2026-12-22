@@ -39,6 +39,12 @@ final class IpUrlHostColumnTest extends TestCase
 			// A user name may hold a separator: a host that reads as an address up to the path stays the host.
 			'separator in the user name'       => ['http://user,name@0x5db8d822/x', ['93.184.216.34'], 0],
 			'address as part of the user name' => ['http://8.8.8.8,x@0x5db8d822/', ['93.184.216.34'], 0],
+			'user name, host, then a column'   => ['http://8.8.8.8,x@0x5db8d822,1.1.1.1', ['93.184.216.34', '1.1.1.1'], 0],
+			'user name, port, then a column'   => ['http://user,name@0x5db8d822:80,0.87', ['93.184.216.34'], 0],
+			'user name before an invalid host' => ['http://user:pass,word@08.08.08.08/8', [], 1],
+			'user name before a mapped host'   => ['http://user,name@[::ffff:5db8:d822]/x', ['93.184.216.34'], 0],
+			'hex host, then a mail column'     => ['http://0x5db8d822,user@mail.example,8.8.8.8', ['93.184.216.34', '8.8.8.8'], 0],
+			'invalid host, then a mail column' => ['http://08.08.08.08,user@mail.example', [], 1],
 
 			// An IPv4-mapped IPv6 host, in hex or dotted form.
 			'mapped host, hex'                 => ['http://[::ffff:5db8:d822]/x', ['93.184.216.34'], 0],
@@ -56,6 +62,7 @@ final class IpUrlHostColumnTest extends TestCase
 			'padded octal host'                => ["http://{$zeros}135.0270.0330.042/x", ['93.184.216.34'], 0],
 			'padded hex host with a dot'       => ["http://0x{$zeros}5d.0xb8.0xd8.0x22./x", ['93.184.216.34'], 0],
 			'long number that is no address'   => ['http://' . str_repeat('9', 400) . '/x', [], 1],
+			'long name of five labels'         => ['http://' . str_repeat(str_repeat('a', 63) . '.', 4) . '1/x', [], 0],
 		];
 	}
 
@@ -76,6 +83,21 @@ final class IpUrlHostColumnTest extends TestCase
 				$this->assertSame([$entries, $failures], [$result['entries'], $result['parse_fail_delta']],
 					"{$pftype}, Suppression {$suppression}: " . substr($line, 0, 80));
 			}
+		}
+	}
+
+	public function testAMappedHostIsReportedAsDecoded(): void
+	{
+		foreach (['[::ffff:5db8:d822]', '[::ffff:93.184.216.34]'] as $host) {
+			$result = pfb_ip_parse_line("http://{$host}/x", pfb_ip_regex_config() + [
+				'vtype'         => '_v4',
+				'pftype'        => 'auto',
+				'custom'        => FALSE,
+				'cidr_floor_v4' => 'Disabled',
+				'cidr_floor_v6' => 'Disabled',
+				'suppression'   => 'on',
+			]);
+			$this->assertSame(["\n  IP literal decoded: [ {$host} ] -> [ 93.184.216.34 ]"], $result['messages']);
 		}
 	}
 }
