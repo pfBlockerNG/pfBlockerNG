@@ -86,6 +86,8 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	private bool $registered = TRUE;
 	private string $originalStartDouble = '';
 
+	private int $previousUmask;
+
 	protected function setUp(): void
 	{
 		foreach (self::GLOBALS as $name) {
@@ -203,6 +205,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 			return 0;
 		};
 		$this->useMountState(TRUE);
+		$this->previousUmask = umask(0022);
 		// The bootstrap's Unbound start double fails (nothing may start Unbound under test); a rollback that restarts Unbound must
 		// find the start succeed, or the reload's own recovery puts the pre-rollback unbound.conf back
 		$this->originalStartDouble = (string) file_get_contents($this->startDouble());
@@ -212,6 +215,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 
 	protected function tearDown(): void
 	{
+		umask($this->previousUmask);
 		$this->standInsStop();
 		$this->tearDownUpstreamFixture();
 		$this->clearProxyFiles();
@@ -2727,7 +2731,7 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		mkdir($dir, 0700, TRUE);
 		$this->writeRaceState($dir);
 		$nonce = bin2hex(random_bytes(8));
-		$lockFile = "{$dir}/pfb_dns_proxy_rollback.lock";
+		$lockFile = "{$dir}/run/pfb_dns_proxy_rollback.lock";
 		$server = stream_socket_server("unix://{$dir}/leaf.sock", $errno, $error);
 		$this->assertNotFalse($server, "test bootstrap: could not listen for the daemon: {$error}");
 		$owner = NULL;
@@ -2867,9 +2871,13 @@ final class DnsProxyActivationRollbackTest extends TestCase
 	{
 		file_put_contents("{$dir}/memory.json", json_encode($GLOBALS['config'], JSON_THROW_ON_ERROR));
 		file_put_contents("{$dir}/disk.json", json_encode($GLOBALS['config'], JSON_THROW_ON_ERROR));
+		$this->assertTrue(mkdir("{$dir}/run", 0700, TRUE));
+		$g = $GLOBALS['g'];
+		$g['tmp_path'] = $dir;
+		$g['varrun_path'] = "{$dir}/run";
 		file_put_contents("{$dir}/pfb.ser", serialize([
 			'pfb' => $GLOBALS['pfb'],
-			'g' => $GLOBALS['g'],
+			'g' => $g,
 			'doubles' => array_intersect_key($GLOBALS, array_flip(['pfb_test_interface_ip', 'pfb_test_interface_info', 'pfb_test_interfaces', 'pfb_test_process_running'])),
 		]));
 		// The Unbound restart records itself and succeeds. The fd role passes the daemon's command line (php, worker, state directory,
@@ -3007,8 +3015,10 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		// Given a valid snapshot, a live proxy that never serves, and the operation lock's file held by a directory of its name
 		$this->activate(TRUE);
 		$this->proxyStartFails();
-		$GLOBALS['g']['tmp_path'] = "{$this->tmp}/unopenable";
+		$GLOBALS['g']['tmp_path'] = "{$this->tmp}/tmp";
+		$GLOBALS['g']['varrun_path'] = "{$this->tmp}/run";
 		mkdir($GLOBALS['g']['tmp_path'], 0700, TRUE);
+		mkdir($GLOBALS['g']['varrun_path'], 0700, TRUE);
 		mkdir($this->operationLockPath(), 0700);
 		$this->assertFalse(@fopen($this->operationLockPath(), 'ce'), 'before: the operation lock file cannot be opened');
 		$snapshot = (string) config_get_path(self::SAVED, '');
@@ -3038,10 +3048,36 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		$this->assertSame($marker, is_file($this->proxyMarker()) ? (string) file_get_contents($this->proxyMarker()) : NULL, 'the readiness marker is kept, still never published');
 	}
 
-	/** The operation lock's file, which every recovery of this box opens: $g['tmp_path'] is the one directory they share. */
+	/** The recovery lock every rollback opens. It lives in $g['varrun_path'], a different folder from $g['tmp_path']. */
 	private function operationLockPath(): string
 	{
-		return $GLOBALS['g']['tmp_path'] . '/pfb_dns_proxy_rollback.lock';
+		return $GLOBALS['g']['varrun_path'] . '/pfb_dns_proxy_rollback.lock';
+	}
+
+	public function testARollbackLeavesAnOwnerOnlyRecoveryLockInTheRunDirectory(): void
+	{
+		// Given separate temporary and run directories, and umask 022
+		$GLOBALS['g']['tmp_path'] = "{$this->tmp}/tmp";
+		$GLOBALS['g']['varrun_path'] = "{$this->tmp}/run";
+		$this->assertTrue(mkdir($GLOBALS['g']['tmp_path'], 0700, TRUE));
+		$this->assertTrue(mkdir($GLOBALS['g']['varrun_path'], 0700, TRUE));
+		$tmpLock = $GLOBALS['g']['tmp_path'] . '/pfb_dns_proxy_rollback.lock';
+		$runLock = $this->operationLockPath();
+		$this->assertFileDoesNotExist($tmpLock);
+		$this->assertFileDoesNotExist($runLock);
+		$this->assertSame('0022', sprintf('%04o', umask()));
+
+		// When a rollback runs
+		pfb_dns_proxy_roll_back();
+
+		// Then the recovery lock is owner-only in the run directory, and the temporary directory has none of that name
+		$tmpState = is_file($tmpLock) ? 'mode ' . sprintf('%04o', fileperms($tmpLock) & 0777) : 'absent';
+		$this->assertFileDoesNotExist($tmpLock, "expected no pfb_dns_proxy_rollback.lock in tmp_path, actual {$tmpState}");
+		$this->assertFileExists($runLock);
+		$actual = sprintf('%04o', fileperms($runLock) & 0777);
+		$this->assertSame('0600', $actual, "expected 0600, actual {$actual}");
+		$umaskNow = sprintf('%04o', umask());
+		$this->assertSame('0022', $umaskNow, "expected umask 0022, actual {$umaskNow}");
 	}
 
 	/**
