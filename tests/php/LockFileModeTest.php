@@ -218,7 +218,7 @@ final class LockFileModeTest extends TestCase
 			],
 			'safesearch refresh' => [
 				static function (string $dir): bool {
-					self::prepareSafeSearch($dir);
+					self::prepareTick($dir, 'ss_refresh');
 					$ran = FALSE;
 					pfblockerng_tick(['pfblockerng.php dcc'], static function () use (&$ran): void {
 						$ran = TRUE;
@@ -229,7 +229,7 @@ final class LockFileModeTest extends TestCase
 			],
 			'apply reconciliation' => [
 				static function (string $dir): bool {
-					self::prepareApplyReconcile($dir);
+					self::prepareTick($dir, 'apply_reconcile');
 					$ran = FALSE;
 					pfblockerng_tick(NULL, NULL, NULL, 5.0, static function () use (&$ran): void {
 						$ran = TRUE;
@@ -303,6 +303,22 @@ final class LockFileModeTest extends TestCase
 		$this->assertUmask(0022);
 	}
 
+	public function testTheModeIsLeftAloneWhenTheFileHasASecondName(): void
+	{
+		$first = $this->dir . '/first-name';
+		$this->assertNotFalse(file_put_contents($first, self::BODY));
+		$this->assertTrue(chmod($first, 0644));
+		$this->assertTrue(link($first, $this->dir . '/pfb_feed_pass.lock'));
+		$GLOBALS['pfb']['dbdir'] = $this->dir;
+		unset($GLOBALS['pfb_feed_pass_lock']);
+
+		$acquired = pfb_feed_pass_acquire();
+		pfb_feed_pass_release();
+
+		$this->assertTrue($acquired, 'the feed pass did not take its lock');
+		$this->assertMode($first, 0644);
+	}
+
 	private function assertMode(string $path, int $expected): void
 	{
 		clearstatcache();
@@ -325,34 +341,8 @@ final class LockFileModeTest extends TestCase
 		);
 	}
 
-	/** SafeSearch is due; the other tick jobs are not. The lock opener is the package's own. */
-	private static function prepareSafeSearch(string $dir): void
-	{
-		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'] ?? [], [
-			'dbdir' => $dir,
-			'pending_marker' => $dir . '/pfb_pending_changes',
-			'schedule_state_dir' => $dir,
-			'log' => $dir . '/pfblockerng.log',
-			'errlog' => $dir . '/error.log',
-			'runlog' => $dir . '/run.log',
-			'extraslog' => $dir . '/extras.log',
-		]);
-		$GLOBALS['config'] = [];
-		$gen = 'installedpackages/pfblockerng/config/0';
-		config_set_path("{$gen}/pfb_interval", 'Disabled');
-		config_set_path("{$gen}/pfb_quiet_hours", '');
-		$now = time();
-		foreach (['cron', 'dcc', 'bl', 'apply_reconcile'] as $job) {
-			pfb_due_ledger_write_entry($job, [
-				'last_run' => $now - 3600,
-				'next_due' => $now + 3600,
-				'jitter' => 0,
-			], $dir);
-		}
-	}
-
-	/** Apply reconciliation is due; SafeSearch is not. The lock opener is the package's own. */
-	private static function prepareApplyReconcile(string $dir): void
+	/** One tick job is due and the others are not. The lock openers are the package's own. */
+	private static function prepareTick(string $dir, string $due): void
 	{
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'] ?? [], [
 			'dbdir' => $dir,
@@ -389,12 +379,8 @@ final class LockFileModeTest extends TestCase
 		config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '8.8.8.8');
 		$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
 		$now = time();
-		foreach (['cron', 'dcc', 'bl', 'ss_refresh'] as $job) {
-			pfb_due_ledger_write_entry($job, [
-				'last_run' => $now - 3600,
-				'next_due' => $now + 3600,
-				'jitter' => 0,
-			], $dir);
+		foreach (array_diff(['cron', 'dcc', 'bl', 'ss_refresh', 'apply_reconcile'], [$due]) as $job) {
+			pfb_due_ledger_write_entry($job, ['last_run' => $now - 3600, 'next_due' => $now + 3600, 'jitter' => 0], $dir);
 		}
 	}
 }
