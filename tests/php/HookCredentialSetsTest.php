@@ -139,7 +139,8 @@ final class HookCredentialSetsTest extends TestCase
 	{
 		$this->assertArrayNotHasKey('telegram', pfb_credential_set_uses(), 'before-state: nothing uses telegram');
 		config_set_path(self::HOOKS, [['when' => 'post', 'script' => 'hook_post_notify.star', 'description' => 'Notify', 'enabled' => 'on',
-			'credential_sets' => 'telegram'], ['when' => 'pre', 'script' => 'hook_pre_b.star', 'enabled' => '', 'credential_sets' => 'telegram,empty']]);
+			'credential_sets' => 'telegram'], ['when' => 'pre', 'script' => 'hook_pre_b.star', 'enabled' => '', 'credential_sets' => 'telegram,empty'],
+			['when' => 'pre', 'script' => 'hook_pre_c.sh', 'enabled' => 'on', 'credential_sets' => 'telegram']]); // not a Starlark hook: it gets none
 
 		$uses = pfb_credential_set_uses();
 

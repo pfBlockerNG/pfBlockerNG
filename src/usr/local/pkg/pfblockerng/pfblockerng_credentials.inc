@@ -279,9 +279,12 @@ function pfb_credential_set_uses(): array {
 		}
 	}
 	foreach (pfb_hook_rows(config_get_path('installedpackages/pfblockerng/config/0', [])) as $hook) {
-		$label = is_array($hook) && is_string($hook['description'] ?? NULL) && trim($hook['description']) !== '' ? trim($hook['description']) : ($hook['script'] ?? '');
-		foreach (pfb_hook_credential_sets(is_array($hook) ? $hook['credential_sets'] ?? NULL : NULL) as $set) {
-			$uses[$set][] = 'Hook: ' . (is_string($label) ? $label : '');
+		if (!is_array($hook) || !is_string($hook['script'] ?? NULL) || !str_ends_with($hook['script'], '.star')) {
+			continue; // Core gives sets to a Starlark hook alone
+		}
+		$label = is_string($hook['description'] ?? NULL) && trim($hook['description']) !== '' ? trim($hook['description']) : $hook['script'];
+		foreach (pfb_hook_credential_sets($hook['credential_sets'] ?? NULL) as $set) {
+			$uses[$set][] = "Hook: {$label}";
 		}
 	}
 	return $uses;
