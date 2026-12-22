@@ -47,7 +47,8 @@ final class CategoryEditAdvAliasRefusalTest extends TestCase
 		$this->assertStringContainsString($run, $select);
 		$aliases = substr($source, $errors, (int) strpos($source, '}', $errors) + 1 - $errors);
 
-		// The option lists as the page builds them, for the fields these tests post.
+		// Option lists for the posted fields. The page has none for the alias fields: these are what a select check would clear
+		// a name by, so the tests fail if the four fields go back into it.
 		$lists = pfb_alias_autocomplete_lists($GLOBALS['config']['aliases']['alias']);
 		$code = '$options_action = ["Deny_Both" => "", "Disabled" => ""]; $options_autoproto_in = ["any" => "", "tcp" => ""];'
 			. '$options_aliasports_in = $options_aliasports_out = $lists["ports"];'

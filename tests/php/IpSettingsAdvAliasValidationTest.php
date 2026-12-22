@@ -87,6 +87,8 @@ final class IpSettingsAdvAliasValidationTest extends TestCase
 		$options_autoproto_in = $options_autoproto_out = ['any' => 'any', 'tcp' => 'TCP'];
 		$options_agateway_in = $options_agateway_out = ['default' => 'default'];
 		$options_countries4 = $options_countries6 = [];
+		// The page has no lists for the alias fields: these are what a select check would clear a name by, so the tests fail
+		// if the four fields go back into it.
 		$lists = pfb_alias_autocomplete_lists(config_get_path('aliases/alias', []));
 		$options_aliasports_in = $options_aliasports_out = $lists['ports'];
 		$options_aliasaddr_in = $options_aliasaddr_out = $lists['networks'];
