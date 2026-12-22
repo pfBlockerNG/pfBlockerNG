@@ -83,7 +83,7 @@ func TestATargetOfAPeerOrBroadcastIsUnknown(t *testing.T) {
 // pf_routable takes an IPv6 address with a scope, as a link-local one, as routable before it asks the routing table.
 func TestALinkLocalAddressIsRoutable(t *testing.T) {
 	e := testEnv()
-	e.Lookup = func(netip.Addr) fwsim.Route { return fwsim.Route{ID: "route/none", Kind: fwsim.RouteNone} }
+	e.Lookup = func(netip.Addr) []fwsim.Route { return noRoute }
 	for _, set := range []string{"no-route", "urpf-failed"} {
 		if got := e.Holds(set, netip.MustParseAddr("fe80::5"), "igb1"); got.Is != fwsim.No {
 			t.Errorf("%s fe80::5: got %+v, want No", set, got)
@@ -94,11 +94,11 @@ func TestALinkLocalAddressIsRoutable(t *testing.T) {
 // pf_routable without an interface takes any route, a reject or blackhole one too: no-route is an address without one.
 func TestNoRouteIsAnAddressWithoutAnyRoute(t *testing.T) {
 	e := testEnv()
-	e.Lookup = func(a netip.Addr) fwsim.Route {
+	e.Lookup = func(a netip.Addr) []fwsim.Route {
 		if a == netip.MustParseAddr("198.18.0.1") {
-			return fwsim.Route{ID: "route/198.18.0.0/15", Kind: fwsim.RouteNone} // a blackhole
+			return []fwsim.Route{{ID: "route/198.18.0.0/15", Kind: fwsim.RouteNone}} // a blackhole
 		}
-		return fwsim.Route{ID: "route/none", Kind: fwsim.RouteNone}
+		return noRoute
 	}
 	if got := e.Holds("no-route", netip.MustParseAddr("198.18.0.1"), ""); got.Is != fwsim.No {
 		t.Errorf("blackhole: got %+v, want No", got)
@@ -134,15 +134,15 @@ func TestAnEnvAnswersEachQuestionOnce(t *testing.T) {
 			tables++
 			return netip.MustParsePrefix("10.0.0.0/8"), tables == 1, nil
 		},
-		Lookup: func(netip.Addr) fwsim.Route {
+		Lookup: func(netip.Addr) []fwsim.Route {
 			routes++
-			return fwsim.Route{ID: "route/none", Kind: fwsim.RouteNone, Out: string(rune('a' + routes))}
+			return []fwsim.Route{{ID: "route/none", Kind: fwsim.RouteNone, Out: string(rune('a' + routes))}}
 		}}.once()
 	a := netip.MustParseAddr("10.0.0.7")
 	if x, y := e.Holds("<bl>", a, ""), e.Holds("<bl>", a, ""); x != y || x.Is != fwsim.Yes {
 		t.Errorf("table: %+v then %+v, want Yes twice", x, y)
 	}
-	if x, y := e.Lookup(a), e.Lookup(a); x != y {
+	if x, y := e.Lookup(a), e.Lookup(a); !slices.Equal(x, y) {
 		t.Errorf("route: %+v then %+v, want the same", x, y)
 	}
 	if e.Holds("<bl>", netip.MustParseAddr("10.0.0.8"), ""); tables != 2 {

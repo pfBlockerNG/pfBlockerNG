@@ -1,5 +1,6 @@
 // Package pfnl reads what FreeBSD's pf has loaded, from the kernel over netlink (#5138): rules with the targets of their translations and
-// routes, anchors, and whether a table holds an address. It only reads. The numbers are those of sys/netpfil/pf/pf_nl.h.
+// routes, anchors, and whether a table holds an address; and the routing table's route to an address. It only reads. The numbers are those
+// of sys/netpfil/pf/pf_nl.h.
 package pfnl
 
 import (
@@ -52,8 +53,17 @@ type Conn struct {
 
 // Dial needs root: pf refuses other users.
 func Dial() (*Conn, error) {
-	const afNetlink, netlinkGeneric = 38, 16 // FreeBSD's
-	fd, err := syscall.Socket(afNetlink, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, netlinkGeneric)
+	const netlinkGeneric = 16
+	c, err := socket(netlinkGeneric)
+	if err != nil {
+		return nil, err
+	}
+	return open(c)
+}
+
+func socket(protocol int) (*Conn, error) {
+	const afNetlink = 38 // FreeBSD's
+	fd, err := syscall.Socket(afNetlink, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, protocol)
 	if err != nil {
 		return nil, fmt.Errorf("netlink socket: %w", err)
 	}
@@ -63,7 +73,7 @@ func Dial() (*Conn, error) {
 		return nil, fmt.Errorf("netlink socket: %w", err)
 	}
 	buf := make([]byte, 1<<17)
-	return open(&Conn{
+	return &Conn{
 		// The socket is not bound, and the kernel answers on the one that asked.
 		send: func(msg []byte) error { _, err := syscall.Write(fd, msg); return err },
 		recv: func() ([]byte, error) {
@@ -74,7 +84,7 @@ func Dial() (*Conn, error) {
 			}
 		},
 		close: func() error { return syscall.Close(fd) },
-	})
+	}, nil
 }
 
 // open asks for the number of pf's commands, which the kernel gives out when pf loads.
@@ -96,45 +106,52 @@ func (c *Conn) Close() error { return c.close() }
 
 var le = binary.LittleEndian // every platform of pfSense
 
-// ask sends a question and returns the attributes of the answer. The kernel may answer and still fail, so it reads to the final status.
+// ask sends a question of generic netlink and returns the attributes of the answer.
 func (c *Conn) ask(family uint16, cmd byte, body ...[]byte) (attrs, error) {
+	_, a, err := c.exchange(family, family, []byte{cmd, 1, 0, 0}, body...)
+	return a, err
+}
+
+// exchange sends a message of one kind and returns the answer, of the other kind: its header, as long as the question's, and its
+// attributes. The kernel may answer and still fail, so it reads to the final status.
+func (c *Conn) exchange(ask, reply uint16, header []byte, body ...[]byte) ([]byte, attrs, error) {
 	const request, ack = 1, 4
 	const kindError, kindDone = 2, 3
 	c.seq++
 	msg := make([]byte, 4, 64) // its length, below
-	msg = le.AppendUint16(msg, family)
+	msg = le.AppendUint16(msg, ask)
 	msg = le.AppendUint16(msg, request|ack)
 	msg = le.AppendUint32(msg, c.seq)
 	msg = le.AppendUint32(msg, 0)
-	msg = append(msg, cmd, 1, 0, 0)
+	msg = append(msg, header...)
 	msg = append(msg, bytes.Join(body, nil)...)
 	le.PutUint32(msg, uint32(len(msg)))
 	if err := c.send(msg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var head []byte
 	var answer attrs
-	answered := false
-	done := func() (attrs, error) {
-		if !answered {
-			return nil, errShort
+	done := func() ([]byte, attrs, error) {
+		if head == nil {
+			return nil, nil, errShort
 		}
-		return answer, nil
+		return head, answer, nil
 	}
 	for {
 		b, err := c.recv()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if len(b) == 0 {
-			return nil, errors.New("the kernel closed the socket")
+			return nil, nil, errors.New("the kernel closed the socket")
 		}
 		for len(b) > 0 {
 			if len(b) < 16 {
-				return nil, errShort
+				return nil, nil, errShort
 			}
 			n := uint64(le.Uint32(b))
 			if n < 16 || n > uint64(len(b)) {
-				return nil, errShort
+				return nil, nil, errShort
 			}
 			kind, body := le.Uint16(b[4:]), b[16:n]
 			mine := le.Uint32(b[8:]) == c.seq
@@ -143,22 +160,23 @@ func (c *Conn) ask(family uint16, cmd byte, body ...[]byte) (attrs, error) {
 			case !mine: // of a question given up before
 			case kind == kindError:
 				if len(body) < 4 {
-					return nil, errShort
+					return nil, nil, errShort
 				}
 				if e := le.Uint32(body); e != 0 {
-					return nil, syscall.Errno(e)
+					return nil, nil, syscall.Errno(e)
 				}
 				return done()
 			case kind == kindDone:
 				return done()
-			case kind == family:
-				if len(body) < 4 {
-					return nil, errShort
+			case kind == reply:
+				if len(body) < len(header) {
+					return nil, nil, errShort
 				}
-				if answer, err = parse(bytes.Clone(body[4:])); err != nil {
-					return nil, err
+				body = bytes.Clone(body)
+				if answer, err = parse(body[len(header):]); err != nil {
+					return nil, nil, err
 				}
-				answered = true
+				head = body[:len(header)]
 			}
 		}
 	}

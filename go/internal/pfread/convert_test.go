@@ -390,11 +390,11 @@ func (env) Holds(set string, a netip.Addr, _ string) fwsim.Holding {
 	return fwsim.Holding{Is: fwsim.No}
 }
 
-func (env) Route(p fwsim.Packet) fwsim.Route {
+func (env) Route(p fwsim.Packet) []fwsim.Route {
 	if netip.MustParsePrefix("192.168.1.0/24").Contains(p.Dst.Addr) {
-		return fwsim.Route{ID: "lan", Kind: fwsim.RouteForward, Out: "vtnet1"}
+		return []fwsim.Route{{ID: "lan", Kind: fwsim.RouteForward, Out: "vtnet1"}}
 	}
-	return fwsim.Route{ID: "default", Kind: fwsim.RouteForward, Out: "vtnet0", NextHop: netip.MustParseAddr("10.10.0.1")}
+	return []fwsim.Route{{ID: "default", Kind: fwsim.RouteForward, Out: "vtnet0", NextHop: netip.MustParseAddr("10.10.0.1")}}
 }
 
 // The rules of the staging firewall, in part, as pf has them.

@@ -275,18 +275,20 @@ func (r *run) routing() (done bool) {
 	switch {
 	case r.gateway != nil:
 		s.Rule, s.Routes = r.gateway.ID, slices.Clone(r.gateway.Gateways)
-		if len(s.Routes) > 1 && !noRoute(s.Routes) {
-			s.Why = WhyOneOf
-			return r.step(s)
-		}
 	case !r.p.Dst.Addr.IsValid():
 		s.Why = WhyAddress
 		return r.step(s)
 	default:
-		route := r.env.Route(r.p)
-		s.Rule, s.Routes = route.ID, []Route{route}
+		if s.Routes = slices.Clone(r.env.Route(r.p)); len(s.Routes) == 0 {
+			s.Routes = []Route{{}}
+		}
+		s.Rule = s.Routes[0].ID
 	}
 	r.route = s.Routes[0]
+	if !noRoute(s.Routes) && slices.ContainsFunc(s.Routes, func(g Route) bool { return !sameWay(g, r.route) }) {
+		s.Why = WhyOneOf
+		return r.step(s)
+	}
 	switch {
 	case r.route.Kind == RouteNone:
 		r.step(s)
@@ -299,6 +301,9 @@ func (r *run) routing() (done bool) {
 	}
 	return r.step(s)
 }
+
+// sameWay is whether nothing after the routing depends on which of the two routes the platform picks.
+func sameWay(a, b Route) bool { return a.Kind == b.Kind && a.Out == b.Out && a.Source == b.Source }
 
 func noRoute(routes []Route) bool {
 	return !slices.ContainsFunc(routes, func(g Route) bool { return g.Kind != RouteNone })

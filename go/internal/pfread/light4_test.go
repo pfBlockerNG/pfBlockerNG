@@ -19,7 +19,9 @@ func TestBlockReturnThatIsNotQuickDropsICMP(t *testing.T) {
 // A route that the routing table has, though the answer names no interface, is a route for no-route.
 func TestARouteWithoutAnInterfaceIsARoute(t *testing.T) {
 	e := testEnv()
-	e.Lookup = func(netip.Addr) fwsim.Route { return fwsim.Route{ID: "route/198.51.100.0/24", Why: "route_interface"} }
+	e.Lookup = func(netip.Addr) []fwsim.Route {
+		return []fwsim.Route{{ID: "route/198.51.100.0/24", Why: "route_interface"}}
+	}
 	if got := e.Holds("no-route", netip.MustParseAddr("198.51.100.9"), ""); got.Is != fwsim.No {
 		t.Errorf("got %+v, want No", got)
 	}

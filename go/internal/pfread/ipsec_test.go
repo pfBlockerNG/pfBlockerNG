@@ -3,6 +3,7 @@ package pfread
 import (
 	"net/netip"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/fwsim"
@@ -46,7 +47,7 @@ func TestIPsecPoliciesTakeTheRouteFromTheRoutingTable(t *testing.T) {
 		{Src: lan, Dst: netip.MustParsePrefix("10.40.0.0/16"), Action: "discard"},
 		{Src: lan, Dst: netip.MustParsePrefix("10.50.0.0/16"), Action: "none", Partial: true}, // nothing after it
 	}
-	routed := func(dst string) fwsim.Route { return e.Lookup(netip.MustParseAddr(dst)) }
+	routed := func(dst string) fwsim.Route { return e.Lookup(netip.MustParseAddr(dst))[0] }
 	for _, c := range []struct {
 		src, dst string
 		want     fwsim.Route
@@ -61,13 +62,13 @@ func TestIPsecPoliciesTakeTheRouteFromTheRoutingTable(t *testing.T) {
 		{"192.168.1.5", "192.168.1.1", fwsim.Route{ID: "local", Kind: fwsim.RouteLocal, Out: "igb1"}},
 	} {
 		p := fwsim.Packet{In: "igb1", Proto: 6, Src: fwsim.Endpoint{Addr: netip.MustParseAddr(c.src)}, Dst: fwsim.Endpoint{Addr: netip.MustParseAddr(c.dst)}}
-		if got := e.Route(p); got != c.want {
+		if got := e.Route(p); !slices.Equal(got, []fwsim.Route{c.want}) {
 			t.Errorf("%s to %s: got %+v, want %+v", c.src, c.dst, got, c.want)
 		}
 	}
 	e.IPsec = []Policy{unreadPolicies}
 	if got := e.Route(fwsim.Packet{In: "igb1", Proto: 6, Src: fwsim.Endpoint{Addr: netip.MustParseAddr("192.168.2.5")},
-		Dst: fwsim.Endpoint{Addr: netip.MustParseAddr("8.8.8.8")}}); got != (fwsim.Route{Why: "ipsec_unread"}) {
+		Dst: fwsim.Endpoint{Addr: netip.MustParseAddr("8.8.8.8")}}); !slices.Equal(got, []fwsim.Route{{Why: "ipsec_unread"}}) {
 		t.Errorf("unread policies: got %+v, want ipsec_unread", got)
 	}
 }

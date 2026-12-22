@@ -10,13 +10,14 @@ import (
 	"syscall"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/fwsim"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/pfnl"
 )
 
 // Env answers the firewall simulator from what pf and the routing table hold now.
 type Env struct {
 	*Loaded
 	Table  func(table string, a netip.Addr) (entry netip.Prefix, held bool, err error) // pfnl.Conn.InTable
-	Lookup func(a netip.Addr) fwsim.Route                                              // the routing table's route to the address
+	Lookup func(a netip.Addr) []fwsim.Route                                            // the routing table's route to the address, by each of its next hops
 	IPsec  []Policy                                                                    // the outbound IPsec policies, in order
 }
 
@@ -41,25 +42,34 @@ func (e Env) Holds(set string, a netip.Addr, in string) fwsim.Holding {
 		a.IsInterfaceLocalMulticast()): // pf_routable takes an address with a scope as routable
 		return fwsim.Holding{Is: fwsim.No}
 	case set == "no-route": // pf_routable without an interface takes any route, a reject or blackhole one too
-		switch r := e.Lookup(a); {
-		case r.ID == noRoute.ID:
+		switch r := e.Lookup(a)[0]; {
+		case r.ID == noRoute[0].ID:
 			return fwsim.Holding{Is: fwsim.Yes}
 		case r.ID != "" || r.Kind != fwsim.RouteUnknown: // a route, though perhaps one whose interface is not known
 			return fwsim.Holding{Is: fwsim.No}
 		default:
 			return fwsim.Holding{Why: r.Why}
 		}
-	case set == "urpf-failed": // the route back to the source does not leave by the interface the packet came in on
+	case set == "urpf-failed": // no next hop of the route back to the source leaves by the interface the packet came in on
 		if slices.Contains(e.Groups["enc"], in) { // pf_routable skips the check on IPsec's interfaces
 			return fwsim.Holding{Is: fwsim.No}
 		}
-		return truth(e.Lookup(a), func(r fwsim.Route) bool { return r.Kind == fwsim.RouteNone || r.Out != in })
+		failed := fwsim.Holding{Is: fwsim.Yes}
+		for _, r := range e.Lookup(a) {
+			switch {
+			case r.Kind == fwsim.RouteUnknown:
+				failed = fwsim.Holding{Why: r.Why}
+			case r.Kind != fwsim.RouteNone && r.Out == in:
+				return fwsim.Holding{Is: fwsim.No}
+			}
+		}
+		return failed
 	}
 	return fwsim.Holding{Why: "set_name"}
 }
 
 // noRoute is the routing table's answer for an address that no route holds.
-var noRoute = fwsim.Route{ID: "route/none", Kind: fwsim.RouteNone}
+var noRoute = []fwsim.Route{{ID: "route/none", Kind: fwsim.RouteNone}}
 
 // once is the Env that gives each question of a table or of the routing table the answer it first got, as the simulator wants answers
 // from one moment: two rules asking the same see the same.
@@ -73,7 +83,7 @@ func (e Env) once() Env {
 		held  bool
 		err   error
 	}
-	tables, routes := map[question]answer{}, map[netip.Addr]fwsim.Route{}
+	tables, routes := map[question]answer{}, map[netip.Addr][]fwsim.Route{}
 	table, lookup := e.Table, e.Lookup
 	e.Table = func(t string, a netip.Addr) (netip.Prefix, bool, error) {
 		x, ok := tables[question{t, a}]
@@ -83,7 +93,7 @@ func (e Env) once() Env {
 		}
 		return x.entry, x.held, x.err
 	}
-	e.Lookup = func(a netip.Addr) fwsim.Route {
+	e.Lookup = func(a netip.Addr) []fwsim.Route {
 		r, ok := routes[a]
 		if !ok {
 			r = lookup(a)
@@ -92,16 +102,6 @@ func (e Env) once() Env {
 		return r
 	}
 	return e
-}
-
-func truth(r fwsim.Route, yes func(fwsim.Route) bool) fwsim.Holding {
-	switch {
-	case r.Kind == fwsim.RouteUnknown:
-		return fwsim.Holding{Why: r.Why}
-	case yes(r):
-		return fwsim.Holding{Is: fwsim.Yes}
-	}
-	return fwsim.Holding{Is: fwsim.No}
 }
 
 // dynamic is whether pf's dynamic address of an interface, a group or self holds the address.
@@ -127,11 +127,11 @@ func (e Env) dynamic(parts []string, a netip.Addr) fwsim.Holding {
 }
 
 // Route is to the firewall for one of its addresses, else the routing table's.
-func (e Env) Route(p fwsim.Packet) fwsim.Route {
+func (e Env) Route(p fwsim.Packet) []fwsim.Route {
 	for _, n := range slices.Sorted(maps.Keys(e.Addrs)) {
 		for _, x := range e.Addrs[n] {
 			if x.Addr() == p.Dst.Addr {
-				return fwsim.Route{ID: "local", Kind: fwsim.RouteLocal, Out: n}
+				return []fwsim.Route{{ID: "local", Kind: fwsim.RouteLocal, Out: n}}
 			}
 		}
 	}
@@ -147,34 +147,36 @@ func (e Env) Route(p fwsim.Packet) fwsim.Route {
 		case pol.Action == "none" && !maybe:
 			return e.Lookup(p.Dst.Addr)
 		case maybe || bypassed:
-			return fwsim.Route{Why: "ipsec_maybe"}
+			return []fwsim.Route{{Why: "ipsec_maybe"}}
 		case pol.Action == "discard":
-			return fwsim.Route{ID: "ipsec/discard", Kind: fwsim.RouteNone}
+			return []fwsim.Route{{ID: "ipsec/discard", Kind: fwsim.RouteNone}}
 		default:
-			return fwsim.Route{Why: cmp.Or(pol.Why, "ipsec")}
+			return []fwsim.Route{{Why: cmp.Or(pol.Why, "ipsec")}}
 		}
 	}
 	if maybe {
-		return fwsim.Route{Why: "ipsec_maybe"}
+		return []fwsim.Route{{Why: "ipsec_maybe"}}
 	}
 	return e.Lookup(p.Dst.Addr)
 }
 
-// The flags of a route, as FreeBSD's net/route.h numbers them.
-const rtfUp, rtfGateway, rtfReject, rtfBlackhole = 0x1, 0x2, 0x8, 0x1000
+// The flags of a route that drops its packets, as FreeBSD's net/route.h numbers them.
+const rtfReject, rtfBlackhole = 0x8, 0x1000
 
-// routeOf is the route that the routing table answered: its destination, flags, interface and gateway.
-func routeOf(flags int, dst netip.Prefix, out string, gw netip.Addr) fwsim.Route {
-	r := fwsim.Route{ID: "route/" + dst.String(), Kind: fwsim.RouteForward, Out: out}
-	switch {
-	case flags&rtfUp == 0 || flags&(rtfReject|rtfBlackhole) != 0:
-		return fwsim.Route{ID: r.ID, Kind: fwsim.RouteNone}
-	case out == "":
-		return fwsim.Route{ID: r.ID, Why: "route_interface"}
-	case flags&rtfGateway != 0:
-		r.NextHop = gw
+// routesOf is the route to dst that the routing table answered, by each of its next hops. name is the name of an interface, "" for none.
+func routesOf(dst netip.Prefix, hops []pfnl.Hop, name func(index uint32) string) (out []fwsim.Route) {
+	for _, h := range hops {
+		r := fwsim.Route{ID: "route/" + dst.String()}
+		if h.Flags&(rtfReject|rtfBlackhole) != 0 {
+			r.Kind = fwsim.RouteNone
+		} else if r.Out = name(h.Iface); r.Out == "" {
+			r.Why = "route_interface"
+		} else {
+			r.Kind, r.NextHop = fwsim.RouteForward, h.Gateway
+		}
+		out = append(out, r)
 	}
-	return r
+	return out
 }
 
 // groupsOf is the interface groups and their members, from ifconfig's listing of all interfaces.
