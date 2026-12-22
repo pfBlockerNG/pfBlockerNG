@@ -1175,8 +1175,7 @@ function pfb_iso_timestamp(string $raw): string {
 // '_v6' are left alone (the '_v6' skip mirrors the NAT-rule upgrade path and
 // fixes issue #360: a 'pfB_*_v6' alias must never become 'pfB_*_v6_v4').
 //
-// With $alias_names, the names of the configured aliases, also only when '<address>_v4' is one of them and the address is
-// not (issue #5462); without them only the form of the name is judged.
+// $alias_names (the configured aliases) must then hold '<address>_v4' and not '<address>' (issue #5462); NULL skips that check.
 function pfb_rule_alias_needs_v4_suffix($address, $ipprotocol, ?array $alias_names = NULL) {
 	return str_starts_with((string) $address, 'pfB_') &&
 	       !str_ends_with((string) $address, '_v4') &&
@@ -30326,8 +30325,7 @@ function pfb_dot_rule_placed(array $rules, ?string $order, PfbToggle $float = Pf
  *                                this used to coerce to '') can no longer reach here.
  * @param array  $in_ifaces       Inbound interface names.
  * @param array  $out_ifaces      Outbound interface names.
- * @param ?array $alias_names     Names of the configured aliases: a user rule's old alias name gets '_v4' only when that
- *                                finds one (issue #5462). NULL judges the name alone.
+ * @param ?array $alias_names     Names of the configured aliases, for pfb_rule_alias_needs_v4_suffix().
  * @return array The new filter/rule array to write back to config.xml.
  */
 function pfb_build_autorule_list(
