@@ -66,7 +66,7 @@ RUNNER
 		End
 	End
 
-	Describe 'a cell with anything else after an address'
+	Describe 'a cell with anything else against an address'
 		Parameters
 			'192.0.2.1/33'                      '192.0.2.1 '
 			'192.0.2.1/240'                     '192.0.2.1 '
@@ -76,6 +76,17 @@ RUNNER
 			'192.0.2.1/255.255.255.0'           '192.0.2.1 255.255.255.0 '
 			'http://192.0.2.1/24'               '192.0.2.1 '
 			'192.0.2.0/25-192.0.2.128/25'       '192.0.2.0 192.0.2.128 '
+			'192.0.2.1/1?x'                      '192.0.2.1 '
+			'192.0.2.1/1%20x'                    '192.0.2.1 '
+			'http://u:p@192.0.2.1/1?x'           '192.0.2.1 '
+			'http://u@192.0.2.1/24'              '192.0.2.1 '
+			'http://u@192.0.2.1-192.0.2.9'       '192.0.2.1 192.0.2.9 '
+			'192.0.2.1-192.0.2.9?x'              '192.0.2.1 192.0.2.9 '
+			'a&amp;192.0.2.1/1'                  '192.0.2.1 '
+			'&gt;192.0.2.1-192.0.2.9'            '192.0.2.1 192.0.2.9 '
+			'192.0.2.1/24&amp;x=1'               '192.0.2.1 '
+			'&quot;192.0.2.1/24&quot;'           '192.0.2.1 '
+			'(192.0.2.1/24)'                     '192.0.2.1 '
 			'192.0.2.1-24'                      '192.0.2.1 '
 			'192.0.2.1 - 192.0.2.9'             '192.0.2.1 192.0.2.9 '
 			'192.0.2.1-192.0.2.9-192.0.2.12'    '192.0.2.1 192.0.2.12 192.0.2.9 '
@@ -91,6 +102,28 @@ RUNNER
 			The status should be success
 			The output should equal "$2"
 		End
+	End
+
+	It 'takes networks and ranges that a semicolon, a tab or a line break parts'
+		When call list_of_cell "$(printf '192.0.2.0/25;192.0.2.128/25;\t10.0.0.0/8\r\n198.51.100.7-198.51.100.9\n203.0.113.5')"
+		The status should be success
+		The output should equal '10.0.0.0/8 192.0.2.0/25 192.0.2.128/25 198.51.100.7-198.51.100.9 203.0.113.5 '
+	End
+
+	It 'takes networks and ranges that an escaped line break or tab parts'
+		When call list_of_cell '192.0.2.0/25&#10;192.0.2.128/25&#xA;10.0.0.0/8&#x9;198.51.100.7-198.51.100.9&#13;&#10;203.0.113.5'
+		The status should be success
+		The output should equal '10.0.0.0/8 192.0.2.0/25 192.0.2.128/25 198.51.100.7-198.51.100.9 203.0.113.5 '
+	End
+
+	It 'takes no network after an escaped character that a cut at 4096 bytes runs through'
+		letters() { head -c "$1" /dev/zero | tr '\0' a; }
+		plant_cells "$(letters 4094)&amp;192.0.2.1/1" "$(letters 4093)&amp;192.0.2.1/1" "$(letters 4092)&amp;192.0.2.1/1" '198.51.100.20'
+		When run sh "${work}/run.sh"
+		The status should be success
+		The output should be present
+		The contents of file "${orig}XlsxFeed.orig" should not include '/1'
+		The contents of file "${orig}XlsxFeed.orig" should include '198.51.100.20'
 	End
 
 	# A run of cell text is read in pieces of 4096 bytes. Only what stands against the cut
