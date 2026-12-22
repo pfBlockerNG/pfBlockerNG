@@ -47,6 +47,9 @@ final class IpRangeRowTest extends TestCase
 			// PeerGuardian rows, whatever their name holds.
 			'name'                           => ['Name, LLC:4.53.2.12-4.53.2.15', ['4.53.2.12/30']],
 			'name with a colon'              => ['Name: Second:4.53.2.12-4.53.2.15', ['4.53.2.12/30']],
+			'name, range, remark'            => ['Name:4.53.2.12-4.53.2.15 # was 9.9.9.9', ['4.53.2.12/30']],
+			'name, range, remark at once'    => ['Name, LLC:4.53.2.12-4.53.2.15#9.9.9.9', ['4.53.2.12/30']],
+			'name, padded range, remark'     => ['Name:004.053.002.012-004.053.002.015 # was 9.9.9.9', ['4.53.2.12/30']],
 			'name that starts with a number' => ['1.2.3 Name:4.53.2.12-4.53.2.15', ['4.53.2.12/30']],
 			'no name'                        => [':4.53.2.12-4.53.2.15', ['4.53.2.12/30']],
 		];
