@@ -401,7 +401,8 @@ def test_nested_pass_timeout_section_and_save_roundtrip(
     try:
         _open(page, webui, GENERAL_PAGE)
 
-        header = page.get_by_text("Advanced Settings", exact=True)
+        # The help of the converter-script setting (#5313) names Advanced Settings too.
+        header = page.locator("#general_advanced").get_by_text("Advanced Settings", exact=True)
         expect(header).to_be_visible(timeout=JS_TIMEOUT_MS)
 
         field = page.locator('input[name="pfb_reentry_timeout"]')
