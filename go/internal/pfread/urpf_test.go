@@ -18,6 +18,15 @@ func TestURPFOfAnAddressOnTwoInterfaces(t *testing.T) {
 	}
 }
 
+// An interface that is down may keep its address, without the route to it: then the route that the kernel does have counts.
+func TestURPFOfAnAddressWithoutItsOwnRoute(t *testing.T) {
+	for in, want := range map[string]fwsim.Truth{"igb0": fwsim.No, "igb2": fwsim.Yes} { // the default route leaves by igb0
+		if got := testEnv().Holds("urpf-failed", netip.MustParseAddr("192.168.2.1"), in); got.Is != want {
+			t.Errorf("in on %s: got %+v, want %v", in, got, want)
+		}
+	}
+}
+
 // pf_routable skips the check on an IPsec interface: what comes in on one never fails it. FreeBSD puts those in the group enc.
 func TestURPFHoldsNothingOnAnIPsecInterface(t *testing.T) {
 	e := testEnv()

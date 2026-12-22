@@ -908,16 +908,30 @@ func TestRoutes(t *testing.T) {
 	})
 }
 
-// A set that depends on the interface is asked for the one that the rules are for.
+// A set that depends on the interface is asked for the one the packet comes in on, and once it goes out for the one it leaves by.
 func TestASetIsAskedForTheInterfaceOfTheRules(t *testing.T) {
-	rs, env := filter(Rule{ID: "in", Action: Drop, Match: Match{Src: []Addrs{at("<s>")}}})
-	rs.Egress = []List{{Default: Pass, Rules: []Rule{{ID: "out", Action: Drop, Match: Match{Src: []Addrs{at("<s>")}}}}}}
-	env.sets = map[string][]string{"s@wan": {"10.0.0.0/8"}}
-	check(t, rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), `
-		ingress filter pass policy default
-		routing route none gw via wan
-		egress filter drop out
-		blocked: 10.0.0.20 > 9.9.9.9#443`)
+	list := func(id string) []List {
+		return []List{{Default: Pass, Rules: []Rule{{ID: id, Action: Drop, Match: Match{Src: []Addrs{at("<s>")}}}}}}
+	}
+	rs := &Ruleset{Ingress: list("ingress"), Local: list("local"), Forward: list("forward"), Output: list("output"), Egress: list("egress")}
+	forward, local := Route{Kind: RouteForward, Out: "wan"}, Route{Kind: RouteLocal, Out: "wan"}
+	for name, c := range map[string]struct {
+		in    string
+		route Route
+		holds string // the interface that the set holds the source for
+		rule  string // what drops it, "" for nothing
+	}{
+		"in":                {"lan", forward, "lan", "ingress"},
+		"out":               {"lan", forward, "wan", "egress"},
+		"to the firewall":   {"lan", local, "wan", ""},
+		"from the firewall": {"", forward, "wan", "output"},
+	} {
+		env := fakeEnv{sets: map[string][]string{"s@" + c.holds: {"10.0.0.0/8"}}, hops: []Route{c.route}}
+		got, err := Simulate(rs, env, pkt(c.in, "tcp", "10.0.0.20", "9.9.9.9:443"))
+		if dropped := got.Verdict == Blocked; err != nil || dropped != (c.rule != "") || dropped && got.Steps[len(got.Steps)-1].Rule != c.rule {
+			t.Errorf("%s: got %v\n%s\nwant dropped by %q", name, err, show(got), c.rule)
+		}
+	}
 }
 
 // A route with several next hops: the platform picks one, which matters unless all leave by one interface, with one source.
