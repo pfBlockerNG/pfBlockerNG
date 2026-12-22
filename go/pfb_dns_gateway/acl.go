@@ -1,6 +1,8 @@
 package main
 
 import (
+	"cmp"
+	"io/fs"
 	"maps"
 	"net/netip"
 	"os"
@@ -46,7 +48,8 @@ type aclRules struct {
 	bits4, bits6 []int // distinct prefix lengths present, longest first
 }
 
-// aclWaitLog is how many Refreshes, one a second, new rows wait for a file that keeps changing before it is logged.
+// aclWaitLog is how many Refreshes, one a second, new rows wait for a file that keeps changing before it is logged, or,
+// for a new file without rows, before it is waited for no longer.
 const aclWaitLog = 10
 
 // aclSnapshot is one load of the config: the rules, and every file and glob they came from.
@@ -60,6 +63,7 @@ type aclSnapshot struct {
 	waited int             // Refreshes since rows were first staged
 	counts map[string]bool // files that count (see Refresh): of the rules in force and of every load since
 	failed bool            // the config did not load: deps may be incomplete
+	known  map[string]bool // files read before the staged rows began to wait
 }
 
 // ACL mirrors the client part of Unbound's access-control list: the rows of its config file and of every file the
@@ -68,6 +72,7 @@ type aclSnapshot struct {
 type ACL struct {
 	path string
 	logf func(format string, args ...any)
+	open func(path string) (fs.File, error)
 	mu   sync.Mutex // serialises Refresh
 	snap atomic.Pointer[aclSnapshot]
 
@@ -76,7 +81,7 @@ type ACL struct {
 
 // NewACL loads the config at path immediately; one Unbound could not load is logged and forwards everything.
 func NewACL(path string, logf func(format string, args ...any)) *ACL {
-	a := &ACL{path: path, logf: logf}
+	a := &ACL{path: path, logf: logf, open: func(path string) (fs.File, error) { return os.Open(path) }}
 	a.Refresh()
 	return a
 }
@@ -85,10 +90,11 @@ func NewACL(path string, logf func(format string, args ...any)) *ACL {
 // whether a glob could be listed or a `directory:` names a directory) and reports whether it read them or put new rows
 // in force.
 // Rows read after the start are staged and serve once a Refresh finds every file that counts unchanged since the one
-// before, so a file pfSense is rewriting in place is not served cut (#5182; docs/misc/dns-gateway-transports.md). A
-// file counts when it holds an access-control, include or directory line, or held one in the rules in force; any other
-// (a DHCP lease list) may change every second. onServed runs, with no lock of the ACL held, when new rows go into
-// force; it hangs up connections a new deny drops.
+// before, so a file pfSense is rewriting in place is not served cut (#5182; docs/misc/dns-gateway-transports.md). The
+// main file counts, and a file that holds an access-control, include or directory line, or held one in the rules in
+// force. Any other (a DHCP lease list) may change every second, but a new one, which may not have its first row yet,
+// is waited for as well, for aclWaitLog Refreshes at most. onServed runs, with no lock of the ACL held, when new rows
+// go into force; it hangs up connections a new deny drops.
 func (a *ACL) Refresh() (changed bool) {
 	a.mu.Lock()
 	prev := a.snap.Load()
@@ -154,15 +160,19 @@ func (r *aclRules) lookup(client netip.Addr) ACLAction {
 // before the first good load forwards every query. The start serves what it read; every other good load stages its
 // rows (see Refresh). serve is set when new rows go into force.
 func (a *ACL) load(prev *aclSnapshot) (next *aclSnapshot, serve bool) {
-	w := newConfWalker()
+	w := newConfWalker(a.open)
 	err := w.file(a.path, 0)
 	next = &aclSnapshot{deps: w.deps, counts: w.deps.counting(), failed: err != nil}
 	start := prev == nil
 	if start {
 		prev = &aclSnapshot{broken: true}
 	}
+	next.counts[a.path] = true
 	maps.Copy(next.counts, prev.counts)
-	next.rules, next.broken = prev.rules, prev.broken
+	next.rules, next.broken, next.known = prev.rules, prev.broken, prev.known
+	if start {
+		next.known = w.deps.read()
+	}
 	switch {
 	case err != nil && prev.broken:
 		a.logf("acl: %v; forwarding every query", err)
@@ -177,13 +187,18 @@ func (a *ACL) load(prev *aclSnapshot) (next *aclSnapshot, serve bool) {
 	if start {
 		return a.serve(next), true
 	}
-	changing := prev.deps.unsettled(next.deps, next.counts)
+	counts := func(path string) bool { return next.counts[path] }
+	changing := cmp.Or(next.deps.unlike(prev.deps, counts), prev.deps.unlike(next.deps, counts))
+	if changing == "" && prev.staged != nil && prev.waited+1 < aclWaitLog {
+		changing = next.deps.unlike(prev.deps, func(path string) bool { return !prev.known[path] })
+	}
 	switch {
 	case prev.failed:
 	case changing == "" && prev.staged != nil:
 		return a.serve(prev), true // read from files since proven unchanged; the rows just read are not yet
 	case changing == "":
-		next.staged, next.counts = nil, prev.counts // no file that counts changed: the rules in force are these
+		// no file that counts changed: the rules in force are these
+		next.staged, next.counts, next.known = nil, prev.counts, w.deps.read()
 	case prev.staged != nil:
 		if next.waited = prev.waited + 1; next.waited == aclWaitLog {
 			meanwhile := "the last good rules stay in force"
@@ -199,7 +214,7 @@ func (a *ACL) load(prev *aclSnapshot) (next *aclSnapshot, serve bool) {
 // serve puts the rows staged in s in force; which files count starts again from the load that read them.
 func (a *ACL) serve(s *aclSnapshot) *aclSnapshot {
 	a.logf("acl: loaded %d entries from %d files starting at %s", s.staged.entries, s.opened, a.path)
-	return &aclSnapshot{deps: s.deps, rules: *s.staged, counts: s.deps.counting()}
+	return &aclSnapshot{deps: s.deps, rules: *s.staged, counts: s.deps.counting(), known: s.deps.read()}
 }
 
 // newACLRules adds Unbound's localhost defaults to rows (of identical prefixes the last row read won, as in Unbound:

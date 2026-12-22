@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -71,7 +70,7 @@ func (d aclDeps) changed() bool {
 	return false
 }
 
-// counting is the set of files that count: those that can change the rules by what they hold.
+// counting is the set of files that can change the rules by what they hold.
 func (d aclDeps) counting() map[string]bool {
 	counts := map[string]bool{}
 	for _, f := range d.files {
@@ -82,20 +81,24 @@ func (d aclDeps) counting() map[string]bool {
 	return counts
 }
 
-// unsettled names a file in counts that is not the same in d and in next, the load after it; "" when there is none.
-// A glob or `directory:` needs no comparison: it matters only through the files it makes the walk open.
-func (d aclDeps) unsettled(next aclDeps, counts map[string]bool) string {
-	return cmp.Or(next.unlike(d, counts), d.unlike(next, counts))
+// read is the set of files the load read.
+func (d aclDeps) read() map[string]bool {
+	read := map[string]bool{}
+	for _, f := range d.files {
+		read[f.path] = f.info != nil
+	}
+	return read
 }
 
-// unlike names a file in counts that d has and other lacks or saw differently.
-func (d aclDeps) unlike(other aclDeps, counts map[string]bool) string {
+// unlike names a file of d for which counts holds and that other, the load before or after d, lacks or saw differently;
+// "" when there is none. A glob or `directory:` needs no comparison: it matters only through the files the walk opens.
+func (d aclDeps) unlike(other aclDeps, counts func(path string) bool) string {
 	infos := map[string]os.FileInfo{}
 	for _, f := range other.files {
 		infos[f.path] = f.info
 	}
 	for _, f := range d.files {
-		if info := infos[f.path]; counts[f.path] && (info == nil || !sameFile(f.info, info)) {
+		if info := infos[f.path]; counts(f.path) && (info == nil || !sameFile(f.info, info)) {
 			return f.path
 		}
 	}
@@ -114,8 +117,8 @@ type confWalker struct {
 	open     func(path string) (fs.File, error)
 }
 
-func newConfWalker() *confWalker {
-	return &confWalker{rows: map[netip.Prefix]ACLAction{}, open: func(path string) (fs.File, error) { return os.Open(path) }}
+func newConfWalker(open func(path string) (fs.File, error)) *confWalker {
+	return &confWalker{rows: map[netip.Prefix]ACLAction{}, open: open}
 }
 
 // file reads path as a stream (an include can be a DNSBL list of millions of lines). The identity recorded for it

@@ -261,11 +261,12 @@ leading blanks, a sign, then digits up to the first non-digit (`/08`, `/+8` and 
 be written `0`. A file's last line is read whether or not a newline ends it, as Unbound reads it.
 A start whose config loads serves the rows it reads at once. Rows read later, those of the first good load after a failed
 start included, go into force only once the next reload, a second later, finds every file that counts unchanged; until
-then the last good rules serve whole, or every query is forwarded when there are none. A file counts when it holds an
-`access-control` row of any kind, an `include:` or a `directory:` line, or held one in the rules in force or in a load
-since the new rows began to wait. Any other file, such as the DHCP lease lists pfSense includes, which can be rewritten
-every second, does not hold new rows back, nor does a glob that gains or loses such a file. pfSense saves a file in place
-(it truncates it, then writes it), so a reload can read it empty, cut at the end of a line or cut inside a row; the write
+then the last good rules serve whole, or every query is forwarded when there are none. The main file counts, and a file
+that holds an `access-control` row of any kind, an `include:` or a `directory:` line, or held one in the rules in force
+or in a load since the new rows began to wait. Any other file, such as the DHCP lease lists pfSense includes, which can
+be rewritten every second, does not hold new rows back, nor does a glob that gains or loses such a file. The exception
+is a file that was not read before the new rows began to wait: it may still be written before its first row, so it is
+waited for until it is unchanged for a second, for 10 seconds at most. pfSense saves a file in place (it truncates it, then writes it), so a reload can read it empty, cut at the end of a line or cut inside a row; the write
 then changes the file before those rows can serve, and the reload after it reads the whole file. A writer that stops for
 more than a second mid-write still has what it wrote so far served. A file that counts and never settles holds the new
 rows back without limit; after 10 seconds the log names it, once (`acl: new rows still waiting: <path> keeps changing`).

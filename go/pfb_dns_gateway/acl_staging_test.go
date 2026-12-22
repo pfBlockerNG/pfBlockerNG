@@ -642,11 +642,10 @@ func TestACLWriteDuringTheReadShowsAsAChange(t *testing.T) {
 		}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			w := newConfWalker()
-			w.open = func(path string) (fs.File, error) {
+			w := newConfWalker(func(path string) (fs.File, error) {
 				f, err := os.Open(path)
 				return &writeDuringRead{f, c.write}, err
-			}
+			})
 			if err := w.file(path, 0); err != nil {
 				t.Fatal(err)
 			}
@@ -655,4 +654,27 @@ func TestACLWriteDuringTheReadShowsAsAChange(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The rows that go into force while another file changes are those of the load before, whose files are known to have been
+// unchanged throughout. The load that finds them unchanged may itself read a file as it is being rewritten.
+func TestACLRowsServedAreThoseOfTheLoadProvenUnchanged(t *testing.T) {
+	a, dir, _, lease := aclAndLease(t, aclText("10.0.0.0/8 allow"))
+	acl := filepath.Join(dir, "acl.conf")
+	rewriteFile(t, acl, aclText("10.0.0.0/8 deny"))
+	a.Refresh()
+	open := a.open
+	a.open = func(path string) (fs.File, error) {
+		f, err := os.Open(path)
+		if path != acl {
+			return f, err
+		}
+		return &writeDuringRead{f, func() { rewriteFile(t, acl, aclText("10.0.0.0/8 refuse")) }}, err
+	}
+	lease()
+	a.Refresh()
+	checkLookup(t, a, "10.1.1.1", ACLDrop) // the rows read before, not those just read
+	a.open = open
+	settle(a)
+	checkLookup(t, a, "10.1.1.1", ACLRefuse)
 }
