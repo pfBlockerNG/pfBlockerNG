@@ -54,16 +54,18 @@ func (e Env) Holds(set string, a netip.Addr, iface string) fwsim.Holding {
 		if slices.Contains(e.Groups["enc"], iface) { // pf_routable skips the check on IPsec's interfaces
 			return fwsim.Holding{Is: fwsim.No}
 		}
-		switch own := e.ifacesOf(a); { // the route to such an address leaves by lo0, and pf compares the interface that has the address
-		case len(own) > 1 && slices.Contains(own, iface): // of which one the route is, is not read
-			return fwsim.Holding{Why: "route_interface"}
-		case slices.Contains(own, iface):
+		hops := e.Lookup(a)
+		if own := e.ifacesOf(a); len(own) > 0 && hops[0].Out == "lo0" { // pf compares the interface that has the address, not lo0
+			switch {
+			case !slices.Contains(own, iface):
+				return fwsim.Holding{Is: fwsim.Yes}
+			case len(own) > 1: // of which one the route is, is not read
+				return fwsim.Holding{Why: "route_interface"}
+			}
 			return fwsim.Holding{Is: fwsim.No}
-		case len(own) > 0:
-			return fwsim.Holding{Is: fwsim.Yes}
 		}
 		failed := fwsim.Holding{Is: fwsim.Yes}
-		for _, r := range e.Lookup(a) {
+		for _, r := range hops {
 			switch {
 			case r.Kind == fwsim.RouteUnknown:
 				failed = fwsim.Holding{Why: r.Why}

@@ -137,7 +137,8 @@ type run struct {
 	tag     string
 	dnat    Truth
 	route   Route
-	gateway *Rule // of Ingress, whose Gateways are the route
+	iface   string // that the rules are for, as a set may ask
+	gateway *Rule  // of Ingress, whose Gateways are the route
 	steps   []Step
 	verdict Verdict
 }
@@ -160,6 +161,9 @@ func (r *run) step(s Step) (done bool) {
 }
 
 func (r *run) point(at Point, lists []List) (done bool) {
+	if r.iface = r.p.In; at == Output || at == Egress {
+		r.iface = r.route.Out
+	}
 	var translated, skipFilter bool
 	for i := range lists {
 		l := &lists[i]
@@ -389,7 +393,7 @@ func (r *run) inAddrs(c Addrs, e Endpoint) (is Truth, why string, asked []InSet)
 		if a.Set == "" {
 			t = inRange(a, e)
 		} else if e.Addr.IsValid() {
-			h := r.env.Holds(a.Set, e.Addr, cmp.Or(r.route.Out, r.p.In)) // before the routing, no Out
+			h := r.env.Holds(a.Set, e.Addr, r.iface)
 			asked = append(asked, InSet{a.Set, e.Addr, h})
 			t, w = h.Is, cmp.Or(h.Why, WhySet)
 		}
