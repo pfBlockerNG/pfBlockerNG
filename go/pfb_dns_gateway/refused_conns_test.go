@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
@@ -220,7 +221,11 @@ func TestRefusedClientIsAnsweredWhileAllowedClientsHoldEverySlot(t *testing.T) {
 func requireEnd(t *testing.T, c net.Conn, after string) {
 	t.Helper()
 	_ = c.SetReadDeadline(time.Now().Add(watchdog))
-	if n, err := c.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+	n, err := c.Read(make([]byte, 1))
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("STUCK/ENVIRONMENT: after %s the gateway left the connection open for the whole watchdog", after)
+	}
+	if n != 0 || err != io.EOF {
 		t.Fatalf("after %s: read %d bytes, err=%v; want the end of the stream", after, n, err)
 	}
 }
@@ -347,4 +352,34 @@ func TestRefusedDoQConnectionEndsAfterItsAnswer(t *testing.T) {
 	}
 	requireConnClosed(t, c.conn, rfcDoQNoError)
 	r.requireNoOtherQuery()
+}
+
+// The same on DoQ as on TCP and DoT: a client refused only after it connected gets the answer to what it asked before,
+// however long that takes, and then its connection ends.
+func TestClientRefusedWhileConnectedOverDoQGetsItsEarlierAnswerBeforeTheConnectionEnds(t *testing.T) {
+	r, m, addr := newDoQRig(t, rigConfig{})
+	release := make(chan struct{})
+	r.autoAnswer(func(q decidedQuery) []byte { <-release; return echoAnswer(q) })
+	c := dialDoQ(t, addr, m, clientAllowed)
+	early := c.stream()
+	sendDoQ(t, early, doqQuery(t, "early.example."))
+	r.nextQuery()
+
+	serveRowsUnannounced(t, r.g.acl, "access-control: "+clientAllowed+"/32 refuse\n")
+	query := doqQuery(t, "late.example.")
+	requireRefused(t, query, c.query(query))
+	select {
+	case <-c.conn.Context().Done():
+		t.Fatalf("the connection ended with a query accepted before the change unanswered: %v", context.Cause(c.conn.Context()))
+	case <-time.After(2 * refuseLinger): // time for a gateway that does not wait to close it; one that waits passes whatever the timing
+	}
+	close(release)
+	data, err := readDoQ(t, early)
+	if err != io.EOF {
+		t.Fatalf("the query accepted before the change ended with %v, want its answer", err)
+	}
+	if reply := unframe(t, data); !isAnswer(reply) {
+		t.Fatalf("the query accepted before the change got %x, want its answer", reply)
+	}
+	requireConnClosed(t, c.conn, rfcDoQNoError)
 }
