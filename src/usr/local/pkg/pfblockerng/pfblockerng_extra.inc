@@ -4631,7 +4631,7 @@ function pfb_custom_list_header_errors(array $groups, int|string $rowid, string 
 	$pairs = static function (array $groups): array {
 		$owners = $pairs = [];
 		foreach ($groups as $key => $group) {
-			if ($group['custom'] && $group['name'] !== '') {
+			if ($group['custom']) {
 				$owners["{$group['name']}_custom"][$key] = $group['name'];
 			}
 		}
