@@ -229,6 +229,12 @@ func (q *idleGroup) Add(delta int) {
 
 func (q *idleGroup) Done() { q.Add(-1) }
 
+func (q *idleGroup) busy() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.n > 0
+}
+
 func (q *idleGroup) Wait() {
 	q.mu.Lock()
 	if q.n == 0 {

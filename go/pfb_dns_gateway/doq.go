@@ -291,13 +291,25 @@ func (g *gateway) serveQUICConn(conn *quic.Conn) {
 			return
 		}
 		go func() {
-			resolving.Wait()
-			time.AfterFunc(refuseLinger, func() {
-				ending.Store(false) // before the lookup: a refusal from here on starts a wait of its own
-				if g.acl.Lookup(addrKey(addrPortOf(conn.RemoteAddr()).Addr())) == ACLRefuse {
-					_ = conn.CloseWithError(doqNoError, "")
+			for {
+				resolving.Wait()
+				select {
+				case <-time.After(refuseLinger):
+				case <-conn.Context().Done():
+					return
 				}
-			})
+				ending.Store(false) // before the lookup: a refusal from here on starts a wait of its own
+				if g.acl.Lookup(addrKey(addrPortOf(conn.RemoteAddr()).Addr())) != ACLRefuse {
+					return
+				}
+				if !resolving.busy() {
+					_ = conn.CloseWithError(doqNoError, "")
+					return
+				}
+				if !ending.CompareAndSwap(false, true) { // that later refusal waits for them
+					return
+				}
+			}
 		}()
 	}
 	for {
