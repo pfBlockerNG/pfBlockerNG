@@ -14,7 +14,7 @@ import (
 
 // A deny served while a client is connected ends that client's connection at once, on every transport that holds one,
 // whether or not the client sends anything: the deny is how the admin takes a slot back. A refused client keeps its
-// connection and gets REFUSED per query, and a trusted front end, which carries other clients, keeps its connection.
+// connection until its next query, which is answered REFUSED, and a trusted front end, which carries other clients, keeps its connection.
 
 func streamName(dot bool) string {
 	if dot {

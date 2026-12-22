@@ -352,17 +352,16 @@ func TestDoQDeniedAddressClosesTheConnectionWhateverTheStream(t *testing.T) {
 	}
 }
 
-// A refused address still gets REFUSED on a valid query, and a malformed stream from it is only reset: the deny
-// check must not act on REFUSED.
-func TestDoQRefusedAddressMalformedStreamIsResetAndTheConnectionSurvives(t *testing.T) {
+// A malformed stream from a refused address is reset as one from an allowed address is (the deny's code is not used), and
+// the connection ends as it does after a REFUSED answer.
+func TestDoQRefusedAddressMalformedStreamIsResetAndTheConnectionEnds(t *testing.T) {
 	r, m, addr := newDoQRig(t, rigConfig{})
 	r.autoAnswer(echoAnswer)
 	c := dialDoQ(t, addr, m, clientRefused)
 	s := c.stream()
 	sendDoQ(t, s, []byte{0, 0})
 	requireStreamReset(t, s, rfcDoQProtocolError)
-	query := doqQuery(t, "refused.example.")
-	requireRefused(t, query, c.query(query))
+	requireConnClosed(t, c.conn, rfcDoQNoError)
 	r.requireNoOtherQuery()
 }
 
