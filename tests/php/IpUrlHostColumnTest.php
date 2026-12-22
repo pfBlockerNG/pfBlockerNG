@@ -45,6 +45,8 @@ final class IpUrlHostColumnTest extends TestCase
 			'user name before a mapped host'   => ['http://user,name@[::ffff:5db8:d822]/x', ['93.184.216.34'], 0],
 			'hex host, then a mail column'     => ['http://0x5db8d822,user@mail.example,8.8.8.8', ['93.184.216.34', '8.8.8.8'], 0],
 			'invalid host, then a mail column' => ['http://08.08.08.08,user@mail.example', [], 1],
+			'user name, hex host, mail column' => ['http://8.8.8.8@0x5db8d822,user@mail.example', ['93.184.216.34'], 0],
+			'user name, address, mail column'  => ['http://user@93.184.216.34,user@mail.example', ['93.184.216.34'], 0],
 
 			// An IPv4-mapped IPv6 host, in hex or dotted form.
 			'mapped host, hex'                 => ['http://[::ffff:5db8:d822]/x', ['93.184.216.34'], 0],
@@ -56,6 +58,20 @@ final class IpUrlHostColumnTest extends TestCase
 			'mapped host, dotted'              => ['http://[::ffff:93.184.216.34]/x', ['93.184.216.34'], 0],
 			'plain IPv6 host'                  => ['http://[2a00:1450::5]/x', [], 0],
 			'brackets round a name'            => ['http://[name.example]/x', [], 0],
+
+			// A number written with escapes or with Unicode digits or dots is not decoded: a parse error, and no address of it loads.
+			'escaped last digit'               => ['http://93.184.216.3%34/x', [], 1],
+			'escaped dot'                      => ['http://93%2e184.216.34/x', [], 1],
+			'escaped hex host and port'        => ['http://0x5db8d82%32:80/x', [], 1],
+			'full-width last digit'            => ["http://93.184.216.3\u{FF14}/x", [], 1],
+			'ideographic dots'                 => ["http://93\u{3002}184\u{3002}216\u{3002}34/x", [], 1],
+			'escaped full-width digit'         => ['http://93.184.216.3%EF%BC%94/x', [], 1],
+			'escaped host, address in query'   => ['http://93.184.216.3%34/?to=8.8.8.8', ['8.8.8.8'], 1],
+			'escaped host after a user name'   => ['http://user@93.184.216.3%34/x', [], 1],
+			'escaped name'                     => ['http://n%61me.example/93.184.216.34', ['93.184.216.34'], 0],
+			'Unicode name'                     => ["http://n\u{E4}me.example/93.184.216.34", ['93.184.216.34'], 0],
+			'name with bytes that are no text' => ["http://n\xE4me.example/93.184.216.34", ['93.184.216.34'], 0],
+			'escaped slash after an address'   => ['http://93.184.216.34%2fx', ['93.184.216.34'], 0],
 
 			// Leading zeros, past the 253 characters of a DNS name.
 			'padded hex host'                  => ["http://0x{$zeros}5db8d822/x", ['93.184.216.34'], 0],
@@ -99,5 +115,22 @@ final class IpUrlHostColumnTest extends TestCase
 			]);
 			$this->assertSame(["\n  IP literal decoded: [ {$host} ] -> [ 93.184.216.34 ]"], $result['messages']);
 		}
+	}
+
+	public function testAHostWithVeryManyDotsIsNotSplit(): void
+	{
+		$line = 'http://1.2.3.4' . str_repeat('.', 1_000_000) . '/x';
+		memory_reset_peak_usage();
+		$before = memory_get_peak_usage();
+		$result = pfb_ip_parse_line($line, pfb_ip_regex_config() + [
+			'vtype'         => '_v4',
+			'pftype'        => 'regex',
+			'custom'        => FALSE,
+			'cidr_floor_v4' => 'Disabled',
+			'cidr_floor_v6' => 'Disabled',
+			'suppression'   => 'on',
+		]);
+		$this->assertSame([], $result['entries']);
+		$this->assertLessThan(12 * 1024 * 1024, memory_get_peak_usage() - $before);
 	}
 }
