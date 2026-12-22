@@ -23,8 +23,8 @@ use PHPUnit\Framework\TestCase;
  *   absent / unknown → order_0
  *
  * Contract pinned here:
- *   (a) every non-pfB (user) rule survives exactly once, with its content untouched (bar the
- *       legacy `_v4` alias-suffix upgrade) — no DROP (#532), no DUP, no mutation. Cross-bucket
+ *   (a) every non-pfB (user) rule survives exactly once, with its content
+ *       untouched — no DROP (#532), no DUP, no mutation. Cross-bucket
  *       reorder IS allowed (it is what pass_order means); within-bucket order is preserved.
  *   (b) the pfB rules are regenerated and ordered per the ORDER table — in particular a pfB
  *       Permit list (pass) precedes a user Block for order_1..4 (the precedence a single binary
@@ -51,8 +51,9 @@ use PHPUnit\Framework\TestCase;
  * a behaviour-preserving extraction of the inline auto-rule emission that shipped for years). It
  * carries the historical DUP/DROP defects on purpose: it is the behavioural oracle for every
  * dup-free config. DO NOT "fix" or refactor it — its value is being an independent, unchanging
- * witness of the proven pre-change behaviour. Calls the real pfb_tracker()/constants/
- * pfb_rule_alias_needs_v4_suffix() from the loaded pfblockerng.inc.
+ * witness of the proven pre-change behaviour. Its one later change: the `_v4`
+ * rename of aliases in user rules was removed from it too (#5462). Calls the real pfb_tracker()/constants from the loaded
+ * pfblockerng.inc.
  */
 function pfb_autorule_reference_8c4c482(
 	array   $existing_rules,
@@ -79,12 +80,6 @@ function pfb_autorule_reference_8c4c482(
 		    str_starts_with($descr, PFB_DOT_BLOCK_DESCR_PFX);
 
 		if (!str_starts_with($rule['descr'], 'pfB_') || $is_dns_bypass_rule) {
-			foreach (array('source', 'destination') as $rtype) {
-				if (pfb_rule_alias_needs_v4_suffix($rule[$rtype]['address'] ?? '', $rule['ipprotocol'] ?? '')) {
-					$rule[$rtype]['address'] = "{$rule[$rtype]['address']}_v4";
-				}
-			}
-
 			if ($float == 'on') {
 				if ($order == 'order_0' && $rule['floating'] == 'yes') {
 					$fother_rules[] = $rule;
@@ -492,8 +487,6 @@ final class AutoruleListOracleTest extends TestCase
 	 * just the descr/type/interface/floating/direction shape). Uses canonical (order-insensitive)
 	 * equality so cross-bucket reorder — exactly what pass_order does — is allowed while any
 	 * content mutation goes red. Within-bucket order is pinned by the explicit per-order fixtures.
-	 * (Callers that legitimately mutate content — the _v4 upgrade — assert that transform directly
-	 * instead of via this helper.)
 	 */
 	private function assertUserRulesIntact(array $input, array $output, string $ctx): void
 	{
@@ -738,31 +731,14 @@ final class AutoruleListOracleTest extends TestCase
 		$this->assertUserRulesIntact($existing, $result, 'bypass kept');
 	}
 
-	public function testV4AliasSuffixUpgradeAppliedToUserRuleAddress(): void
+	/** Issue #5462: the names of aliases in a user's rule stay as written, a pfB_ name without a family suffix included. */
+	public function testAUserRuleKeepsTheAliasesItNames(): void
 	{
-		// The ONE sanctioned content mutation: a user rule referencing a bare pfB_ alias on an
-		// inet rule has its source/destination address upgraded to the '_v4' form. A '_v6' alias
-		// on an inet6 rule is left untouched (the issue #360 guard — appending '_v4' would point
-		// at the nonexistent pfB_*_v6_v4). This is the only field-level change the helper may make
-		// to a user rule; assertUserRulesIntact would (correctly) reject it, so assert it directly.
-		$inetRule = ['descr' => 'User via pfB alias v4', 'type' => 'pass', 'interface' => 'lan',
-		             'ipprotocol' => 'inet', 'floating' => '', 'source' => ['address' => 'pfB_CustomList'],
-		             'destination' => ['any' => '']];
-		$inet6Rule = ['descr' => 'User via pfB alias v6', 'type' => 'pass', 'interface' => 'lan',
-		              'ipprotocol' => 'inet6', 'floating' => '', 'source' => ['address' => 'pfB_CustomList_v6'],
-		              'destination' => ['any' => '']];
-		$result = pfb_build_autorule_list([$inetRule, $inet6Rule], $this->genDenyOnly(), 'order_0', PfbToggle::Off, ['lan'], []);
+		$existing = [['descr' => 'User via pfB alias', 'type' => 'pass', 'interface' => 'lan', 'ipprotocol' => 'inet', 'floating' => '',
+			'source' => ['address' => 'pfB_CustomList'], 'destination' => ['address' => 'pfB_DNSBL_VIPs']]];
+		$result = pfb_build_autorule_list($existing, $this->genDenyOnly(), 'order_0', PfbToggle::Off, ['lan'], []);
 
-		$byDescr = [];
-		foreach ($result as $r) {
-			$byDescr[$r['descr'] ?? ''] = $r;
-		}
-		$this->assertSame('pfB_CustomList_v4', $byDescr['User via pfB alias v4']['source']['address'] ?? null,
-			"bare pfB_ alias on an inet rule must be upgraded to '_v4'.\nActual: "
-				. json_encode($byDescr['User via pfB alias v4'] ?? null, JSON_PRETTY_PRINT));
-		$this->assertSame('pfB_CustomList_v6', $byDescr['User via pfB alias v6']['source']['address'] ?? null,
-			"a '_v6' alias on an inet6 rule must be left untouched (#360 guard).\nActual: "
-				. json_encode($byDescr['User via pfB alias v6'] ?? null, JSON_PRETTY_PRINT));
+		$this->assertUserRulesIntact($existing, $result, 'pfB_ alias names');
 	}
 
 	// =======================================================================

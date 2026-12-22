@@ -1170,16 +1170,6 @@ function pfb_iso_timestamp(string $raw): string {
 	return date('Y-m-d H:i:s', $epoch);
 }
 
-// Returns TRUE only for a legacy bare pfB_ alias on an IPv4-family rule that
-// still needs the '_v4' suffix appended. Addresses already ending in '_v4' or
-// '_v6' are left alone (issue #360: a 'pfB_*_v6' alias must never become 'pfB_*_v6_v4').
-function pfb_rule_alias_needs_v4_suffix($address, $ipprotocol) {
-	return str_starts_with((string) $address, 'pfB_') &&
-	       !str_ends_with((string) $address, '_v4') &&
-	       !str_ends_with((string) $address, '_v6') &&
-	       $ipprotocol === 'inet';
-}
-
 // Collect the auto-rule suffix already in use by an existing pfB_ firewall rule (issue #713).
 // Scans $rules for the FIRST rule whose descr matches 'pfB_<Type><suffix>'; when found, reports
 // existence ('found') and extracts 'suffix' so the caller preserves it instead of re-applying
@@ -30277,8 +30267,7 @@ function pfb_dot_rule_placed(array $rules, ?string $order, PfbToggle $float = Pf
  * — and the buckets are concatenated in the sequence the `pass_order` setting dictates. Whole
  * buckets move; nothing INSIDE a bucket is reordered (except the per-interface DoT/DoQ block rule,
  * which pfb_dot_rule_placed() places after the concatenation), and no user rule is ever duplicated,
- * dropped, or content-mutated (the one exception is the legacy `_v4` alias-suffix upgrade). pfB
- * rules are regenerated from $pfb_generated; user rules pass through verbatim.
+ * dropped, or content-mutated. pfB rules are regenerated from $pfb_generated; user rules pass through verbatim.
  *
  * The reorder is applied INDEPENDENTLY to the two pf rule groups, because pf evaluates them
  * separately: the FLOATING group (always carries the DNSBL/match pass rules and the firewall-traffic
@@ -30351,7 +30340,7 @@ function pfb_build_autorule_list(
 	// A rule is pfB-owned (regenerated below) iff its descr starts 'pfB_' AND it is not a
 	// DNS-redirect / DoT-block bypass rule (those keep the prefix but stay user-managed). Every
 	// surviving user rule lands in EXACTLY ONE bucket -- never duplicated -- and its content is
-	// left untouched bar the legacy _v4 alias-suffix upgrade. The split mirrors the historical
+	// left untouched. The split mirrors the historical
 	// sync_package_pfblockerng() "Assign Rules" logic verbatim; the four floating sub-buckets
 	// only fill when pfB float mode is on (so user floating rules order relative to the floating
 	// pfB rules), and $user_pm only fills when float mode is off (interface-group ordering).
@@ -30364,14 +30353,6 @@ function pfb_build_autorule_list(
 	foreach ($existing_rules as $rule) {
 		if (pfb_rule_is_pfb_owned($rule)) {
 			continue;  // pfB-owned — regenerated below
-		}
-
-		// Upgrade previous IPv4 pfBlockerNG alias names to '_v4' suffix format — the ONLY
-		// permitted content change to a user rule.
-		foreach (array('source', 'destination') as $rtype) {
-			if (pfb_rule_alias_needs_v4_suffix($rule[$rtype]['address'] ?? '', $rule['ipprotocol'] ?? '')) {
-				$rule[$rtype]['address'] = "{$rule[$rtype]['address']}_v4";
-			}
 		}
 
 		$is_floating = ($rule['floating'] ?? '') === 'yes';
