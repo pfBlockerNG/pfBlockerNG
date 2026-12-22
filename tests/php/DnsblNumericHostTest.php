@@ -172,19 +172,117 @@ final class DnsblNumericHostTest extends TestCase
 			'invalid-octal digit'       => ['192.168.08.1', '192.168.8.1'],
 			'single padded octet'       => ['192.168.01.100', '192.168.1.100'],
 			'all octets padded'         => ['08.08.08.08', '8.8.8.8'],
-			'url + path'                => ['http://192.168.010.1/x', '192.168.10.1'],
-			'url + path, invalid-octal' => ['http://08.08.08.08/login', '8.8.8.8'],
-			'url userinfo + path'       => ['http://user:p@ss@08.08.08.08/login', '8.8.8.8'],
 		];
 	}
 
-	/** A zero-padded all-decimal quad is decimal (the IP-feed rule), not WHATWG octal, in both modes. */
+	/** Rows without a scheme: a zero-padded all-decimal quad is decimal (the IP-feed rule), not WHATWG octal, in both modes. */
 	#[DataProvider('paddedDecimalQuadProvider')]
 	public function testPaddedDecimalQuadIsReadAsDecimal(string $feedLine, string $ip): void
 	{
 		foreach ([TRUE, FALSE] as $lenient) {
 			$out = $this->runRegion(self::$plainRegion, $feedLine, $lenient);
 			$this->assertSame([[], [$ip], [], ''], [$out['rows'], $out['ip4'], $out['ip6'], $out['fail']], "line {$feedLine}");
+		}
+	}
+
+	/** @return array<string, array{string, string, string}> */
+	public static function schemeUrlOctalHostProvider(): array
+	{
+		return [
+			'path'    => ['http://192.168.010.1/x', '192.168.8.1', '192.168.010.1'],
+			'last at' => ['http://a@b@c@192.168.010.100/x', '192.168.8.100', '192.168.010.100'],
+			'port'    => ['https://0300.0.02.04:8080/x', '192.0.2.4', '0300.0.02.04'],
+			'no path' => ['http://192.168.010.1', '192.168.8.1', '192.168.010.1'],
+		];
+	}
+
+	/** Issue #5428: a scheme:// host is the address a client dials (a padded octet is octal), in both modes. */
+	#[DataProvider('schemeUrlOctalHostProvider')]
+	public function testSchemeUrlHostIsOctal(string $feedLine, string $ip, string $host): void
+	{
+		foreach ([TRUE, FALSE] as $lenient) {
+			$out = $this->runRegion(self::$plainRegion, $feedLine, $lenient);
+			$this->assertSame(
+				[[], [$ip], [], ''],
+				[$out['rows'], $out['ip4'], $out['ip6'], $out['fail']],
+				"line {$feedLine} lenient=" . var_export($lenient, TRUE)
+			);
+			$this->assertStringContainsString("IP literal decoded: [ {$host} ] -> [ {$ip} ]", $out['log'], "line {$feedLine}");
+		}
+	}
+
+	/** @return array<string, array{string}> */
+	public static function schemeUrlInvalidHostProvider(): array
+	{
+		return [
+			'host'     => ['http://08.08.08.08/login'],
+			'userinfo' => ['http://user:p@ss@08.08.08.08/login'],
+		];
+	}
+
+	/** Issue #5428: a scheme:// host with no valid reading is one parse error and is not collected, in both modes. */
+	#[DataProvider('schemeUrlInvalidHostProvider')]
+	public function testSchemeUrlInvalidHostIsAParseError(string $feedLine): void
+	{
+		foreach ([TRUE, FALSE] as $lenient) {
+			file_put_contents($this->failLog, '');
+			$out = $this->runRegion(self::$plainRegion, $feedLine, $lenient);
+			$this->assertSame(
+				[[], [], []],
+				[$out['rows'], $out['ip4'], $out['ip6']],
+				"line {$feedLine} lenient=" . var_export($lenient, TRUE) . ' ip4=' . json_encode($out['ip4'])
+			);
+			$this->assertSame(1, substr_count($out['fail'], "\n"), "line {$feedLine} fail={$out['fail']}");
+			$this->assertStringContainsString($feedLine, $out['fail'], "line {$feedLine}");
+		}
+	}
+
+	/** A hosts line whose target is a URL uses that host's octal reading, in both modes. */
+	public function testHostsUrlTargetIsOctal(): void
+	{
+		foreach ([TRUE, FALSE] as $lenient) {
+			$out = $this->runRegion(self::$hostsRegion, '0.0.0.0 http://192.168.010.1/x', $lenient);
+			$this->assertSame(
+				[[], ['192.168.8.1'], [], ''],
+				[$out['rows'], $out['ip4'], $out['ip6'], $out['fail']],
+				'lenient=' . var_export($lenient, TRUE)
+			);
+			$this->assertStringContainsString('IP literal decoded: [ 192.168.010.1 ] -> [ 192.168.8.1 ]', $out['log']);
+		}
+	}
+
+	/** Rows without a scheme keep a padded octet decimal. Strict reads '192.168.010.1/x' the same way. */
+	public function testPaddedHostWithoutSchemeStaysDecimal(): void
+	{
+		foreach ([TRUE, FALSE] as $lenient) {
+			$port = $this->runRegion(self::$plainRegion, '192.168.010.1:8080', $lenient);
+			$this->assertSame([[], ['192.168.10.1'], [], ''], [$port['rows'], $port['ip4'], $port['ip6'], $port['fail']], 'port');
+			$path = $this->runRegion(self::$plainRegion, '192.168.010.1/x', $lenient);
+			$this->assertSame([[], ['192.168.10.1'], [], ''], [$path['rows'], $path['ip4'], $path['ip6'], $path['fail']], 'path lenient=' . var_export($lenient, TRUE));
+			$hosts = $this->runRegion(self::$hostsRegion, '0.0.0.0 192.168.010.1', $lenient);
+			$this->assertSame([[], ['192.168.10.1'], [], ''], [$hosts['rows'], $hosts['ip4'], $hosts['ip6'], $hosts['fail']], 'hosts');
+		}
+	}
+
+	/** An empty scheme is no scheme: Lenient reads the padding as decimal, and Strict refuses the path. */
+	public function testPaddedHostAfterAnEmptySchemeStaysDecimal(): void
+	{
+		foreach (['://192.168.010.1/x' => '192.168.10.1', '://192.168.010.1:8080/x' => '192.168.10.1', '://08.08.08.08/x' => '8.8.8.8'] as $feedLine => $ip) {
+			$out = $this->runRegion(self::$plainRegion, $feedLine, TRUE);
+			$this->assertSame([[], [$ip], [], ''], [$out['rows'], $out['ip4'], $out['ip6'], $out['fail']], $feedLine);
+		}
+		$out = $this->runRegion(self::$plainRegion, '://192.168.010.1/x', FALSE);
+		$this->assertSame([[], [], []], [$out['rows'], $out['ip4'], $out['ip6']]);
+		$this->assertStringContainsString('://192.168.010.1/x', $out['fail']);
+	}
+
+	/** An unpadded URL host is collected unchanged and logs no decode notice, in both modes. */
+	public function testUnpaddedUrlHostIsUnchanged(): void
+	{
+		foreach ([TRUE, FALSE] as $lenient) {
+			$out = $this->runRegion(self::$plainRegion, 'http://192.168.10.1/x', $lenient);
+			$this->assertSame([[], ['192.168.10.1'], [], ''], [$out['rows'], $out['ip4'], $out['ip6'], $out['fail']], 'lenient=' . var_export($lenient, TRUE));
+			$this->assertStringNotContainsString('IP literal decoded', $out['log']);
 		}
 	}
 
@@ -556,7 +654,8 @@ final class DnsblNumericHostTest extends TestCase
 	public function testStrictModeDecodesTheHostAfterTheLastAt(): void
 	{
 		$out = $this->runRegion(self::$plainRegion, 'http://a@b@c@192.168.010.100/x', lenient: FALSE);
-		$this->assertSame([[], ['192.168.10.100']], [$out['rows'], $out['ip4']]);
+		$this->assertSame([[], ['192.168.8.100']], [$out['rows'], $out['ip4']]);
+		$this->assertStringContainsString('IP literal decoded: [ 192.168.010.100 ] -> [ 192.168.8.100 ]', $out['log']);
 	}
 
 	/** @return array<string, array{string}> */

@@ -2848,6 +2848,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 												$lite = TRUE;
 											}
 
+											$pfb_url_host = (int) pfb_dnsbl_scheme_pos($line) > 0;	// 0 is an empty scheme
 											if (!$lite) {
 												$strict = ($pfb['dnsbl_parse_mode'] !== PfbDnsblParseMode::Lenient);
 												$line = pfb_dnsbl_extract_host($line, $strict, $header, $oline,
@@ -2860,8 +2861,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 											}
 											$line = trim($line);
 
-											// Padded decimal octets ('192.168.010.1') are decimal, as in an IP feed.
-											$line = pfb_ipv4_unpad($line) ?? $line;
+											// Padded octets of a bare address ('192.168.010.1') are decimal, as in an IP feed. In a
+											// 'scheme://' host they are octal, as a client reads them: the decode below handles those.
+											if (!$pfb_url_host) {
+												$line = pfb_ipv4_unpad($line) ?? $line;
+											}
 
 											// A non-canonical IPv4 spelling ('0xc0.0xa8.0x1.0x64', '192.168.356')
 											// is the address a client dials, never a domain: decode it (WHATWG
