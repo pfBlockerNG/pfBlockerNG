@@ -472,7 +472,7 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$this->assertFileExists("{$this->dir}/core_settings_failed", 'Core was told');
 	}
 
-	/** The Hooks form renders its rows from the stored entries, not from $pconfig. */
+	/** The Hooks form renders its rows from $pfb['gconfig'], not from $pconfig: a refused save puts the posted rows there. */
 	public function testARefusedHooksSaveRendersTheRowsAsTheyWerePosted(): void
 	{
 		config_set_path('installedpackages/pfblockerng/config/0/hooks/row', [['script' => '', 'when' => 'pre', 'enabled' => '', 'description' => 'stored', 'timeout' => '']]);
@@ -490,7 +490,8 @@ final class RefusedSaveLiveConfigTest extends TestCase
 	{
 		foreach (['timeout', 'description'] as $field) {
 			$row = [$field => 'R&D "a"'];
-			preg_match("~new Form_Input\\(\\s*'hook_{$field}-'[^,]+,\\s*NULL,\\s*'\\w+',\\s*(.+),\\n~", pfb_test_page_source(self::WWW . '/pfblockerng_hooks.php'), $value);
+			$found = preg_match("~new Form_Input\\(\\s*'hook_{$field}-'[^,]+,\\s*NULL,\\s*'\\w+',\\s*(.+),\\n~", pfb_test_page_source(self::WWW . '/pfblockerng_hooks.php'), $value);
+			$this->assertSame(1, $found, "the {$field} field");
 			$this->assertSame($row[$field], pfb_test_page_eval("\$value = {$value[1]};", ['row' => $row])['value'], $field);
 		}
 	}
@@ -574,6 +575,18 @@ final class RefusedSaveLiveConfigTest extends TestCase
 		$this->assertSame($before, $GLOBALS['config']);
 		$this->assertFileDoesNotExist("{$this->dir}/core_settings_failed", 'Core was not told: no Core listens here, so a call would leave this record');
 		$this->assertSame('Location: /index.php?pfb_widget_not_saved=1', $scope['redirect'], 'the dashboard says so (issue #5294); pfSense denies "/?" to a user who may open index.php');
+	}
+
+	public function testAStoredWidgetSaveGoesBackToTheDashboardAndReportsNoError(): void
+	{
+		$this->configXmlOnDisk();
+		$_POST = ['pfb_submit' => 'save', 'pfb_clearip' => 'daily'];
+		$this->pfbMarkers();
+
+		$scope = $this->pageCode(pfb_test_page_block_from(self::WIDGET, "\$pfb['wglobal']['widget-popup']			="), ['pfb' => $GLOBALS['pfb']]);
+
+		$this->assertSame('daily', $this->onDisk('installedpackages/pfblockerngglobal/widget-clearip'));
+		$this->assertSame('Location: /', $scope['redirect']);
 	}
 
 	/** issue #5294: the widget saves from the dashboard and goes back to it, so the dashboard's widget says what became of the save. */

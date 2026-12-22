@@ -7,7 +7,6 @@ real CSRF login, and user-config-readonly enforced by config.lib.inc::write_conf
 from __future__ import annotations
 
 import json
-import re
 import uuid
 from typing import TYPE_CHECKING
 
@@ -16,6 +15,7 @@ import pytest
 from .. import helpers
 from .render_oracle import PhpErrorLogGuard, evaluate_render, input_errors_block
 from .test_category_edit import CFG_DNSBL, _del_rowid, _dnsbl_payload, _free_rowid, _post_form
+from .test_dnsbl_follows_pfb_dns import _plain_text
 from .test_general_scoped_operator import _create_scoped_user, _delete_scoped_user
 from .webui import WebUI, looks_like_login_page, scrape_form_fields
 
@@ -247,11 +247,6 @@ def test_readonly_group_save_of_a_custom_list_writes_no_marker(
             _delete_scoped_user(vm, username, original_nextuid)
 
 
-def _visible_text(html: str) -> str:
-    """A page without its tags: pfSense repeats the request address in the breadcrumb link."""
-    return re.sub(r"<[^>]*>", "", html)
-
-
 def test_readonly_settings_pages_and_widget_say_the_save_was_refused(
     smoke_vm: SmokeVM, deployed_vm: SmokeVM, webgui_protocol: str, webui: WebUI
 ) -> None:
@@ -272,8 +267,8 @@ def test_readonly_settings_pages_and_widget_say_the_save_was_refused(
     created = False
     try:
         helpers.install_hook_script(vm, script, "#!/bin/sh\nexit 0\n")
+        created = True  # the box may hold the user even when the call below fails
         _create_scoped_user(vm, username, password, privs=("page-firewall-pfblockerng", "page-system-login-logout"))
-        created = True
         _grant_readonly(vm, username)
         scoped = _operator_ui(deployed_vm, webgui_protocol, username, password)
         guard = PhpErrorLogGuard(vm)
@@ -293,13 +288,14 @@ def test_readonly_settings_pages_and_widget_say_the_save_was_refused(
             path = f"/pfblockerng/pfblockerng_{page}"
             loaded = scoped.get(path).text
             stored = scrape_form_fields(loaded).get(field, "")
-            assert ("LastSaveMessage" in _visible_text(loaded)) == ("savemsg" in page), f"before-state: {page}"
+            # The text alone: pfSense repeats the request address in the breadcrumb link.
+            assert ("LastSaveMessage" in _plain_text(loaded)) == ("savemsg" in page), f"before-state: {page}"
             assert stored != overrides[field], f"before-state: {page} already holds the {field} this test submits"
             response = scoped.post(path, overrides, allow_redirects=False, timeout=300.0)
             assert response.status_code == 200, f"{page}: a refused save must render, not redirect"
             errors = input_errors_block(response.text)
             assert errors and refused in errors, f"{page}: no refusal shown: {response.text[-8000:]}"
-            shown = _visible_text(response.text)
+            shown = _plain_text(response.text)
             assert "LastSaveMessage" not in shown, f"{page}: the last save's message is shown beside the error"
             assert scrape_form_fields(response.text).get(field, "") == overrides[field], f"{page}: {field} was lost"
             assert _write_state(vm) == before, f"{page}: the refused save changed config.xml or a pending/apply marker"
@@ -318,6 +314,9 @@ def test_readonly_settings_pages_and_widget_say_the_save_was_refused(
         assert refused in scoped.get(location).text, "the operator's own dashboard must say so"
         guard.assert_no_growth()
     finally:
-        vm.ssh("/bin/rm", "-f", f"{helpers.HOOK_SCRIPT_DIR}/{script}")
-        if created:
-            _delete_scoped_user(vm, username, original_nextuid)
+        try:
+            if created:
+                _delete_scoped_user(vm, username, original_nextuid)
+        finally:
+            removed = vm.ssh("/bin/rm", "-f", f"{helpers.HOOK_SCRIPT_DIR}/{script}")
+            assert removed.returncode == 0, f"the hook script {script} is still on the box: {removed.stderr!r}"
