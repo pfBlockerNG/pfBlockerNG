@@ -47,7 +47,7 @@ use PHPUnit\Framework\TestCase;
  */
 
 /**
- * FROZEN reference — pfb_build_autorule_list() exactly as it stood at commit 8c4c482 (ADR-41 P1,
+ * FROZEN reference — pfb_build_autorule_list() as it stood at commit 8c4c482 (ADR-41 P1,
  * a behaviour-preserving extraction of the inline auto-rule emission that shipped for years). It
  * carries the historical DUP/DROP defects on purpose: it is the behavioural oracle for every
  * dup-free config. DO NOT "fix" or refactor it — its value is being an independent, unchanging

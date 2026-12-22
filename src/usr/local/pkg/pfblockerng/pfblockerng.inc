@@ -18725,8 +18725,8 @@ function pfb_build_autorule_list(
 	// DNS-redirect / DoT-block bypass rule (those keep the prefix but stay user-managed). Every
 	// surviving user rule lands in EXACTLY ONE bucket -- never duplicated -- and its content is
 	// left untouched. The split mirrors the former PHP update pass's "Assign Rules" logic
-	// verbatim; the four floating sub-buckets only fill when pfB float mode is on (so user
-	// floating rules order relative to the floating pfB rules), and $user_pm only fills when float mode is off (interface-group ordering).
+	// verbatim. $fpermit and $fmatch only fill when pfB float mode is on (so user floating rules
+	// order relative to the floating pfB rules), and $user_pm only fills when it is off.
 	$user_pm = [];   // user pass/match on a managed iface  (float off, order != order_0)
 	$user_br = [];   // every other non-floating user rule  (block/reject, order_0 catch-all, unmanaged)
 	$fpermit = [];   // user floating pass   (float on)

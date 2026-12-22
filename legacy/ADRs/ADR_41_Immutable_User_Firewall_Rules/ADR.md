@@ -401,3 +401,14 @@ anchor model on live pf.
 - The rewrite cannot keep the **float** path's already-correct behaviour without regression →
   scope the rewrite to the non-floating path only (where all three defects live) and leave floating
   untouched.
+
+## 8. Post-merge amendments (2026-12-22 — issue #5394)
+
+The sections above stay as written for the record; **this section is the authoritative correction.**
+
+1. **§2 allowed one content change to a user rule: the legacy `_v4` upgrade (#5394).** An apply
+   appended `_v4` to a `pfB_` alias name without a family suffix, without a check that the new name
+   existed, so a user rule could end up naming an alias that does not exist. Corrected decision: the
+   exception is removed, and a user rule keeps the alias names the user wrote. The same rename in the
+   user's NAT rules is removed with it. A direct update from a version with the old alias names
+   (stable 2.1.4_26 or older) therefore no longer corrects the names in the user's own rules.
