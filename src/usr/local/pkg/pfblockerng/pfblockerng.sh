@@ -1451,7 +1451,7 @@ pfb_recompute_rep_subset() {
 				curpfx = ""
 				wincount = 0
 			}
-			# Suppression never carves a Custom List: a window holding a feed row gives the /24
+			# Suppression never carves a typed Custom List: a window holding a feed row gives the /24
 			# to a feed and keeps the Custom List rows.
 			function custom(a) { return a in own }
 			function owner(feeds,   a, best, bestprio) {
@@ -2162,7 +2162,7 @@ EOF
 }
 
 
-# The deny files on stdin that are not Deny Custom Lists (${pfbcustomlists}).
+# The deny files on stdin that are not typed Deny Custom Lists (${pfbcustomlists}).
 pfb_pmax_feed_files() {
 	awk -v customfile="${pfbcustomlists}" '
 		BEGIN { while ((getline line < customfile) > 0) own[line] = 1 }
@@ -2236,7 +2236,7 @@ reputation_pmax(){
 				echo "${log}" | tee -a "${errorlog}"
 				return
 			fi
-			# Suppression never carves a Custom List: while a feed holds rows of this /24,
+			# Suppression never carves a typed Custom List: while a feed holds rows of this /24,
 			# the /24 goes to the feed and the Custom List rows stay where they are.
 			pmaxfeeds="$(printf '%s\n' "${list}" | pfb_pmax_feed_files)"
 			[ -n "${pmaxfeeds}" ] && list="${pmaxfeeds}"
