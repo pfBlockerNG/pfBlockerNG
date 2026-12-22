@@ -1,11 +1,14 @@
 package pfread
 
 import (
+	"errors"
+	"net/netip"
 	"os"
 	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/pfnl"
@@ -79,6 +82,48 @@ func TestTheLoadedRules(t *testing.T) {
 	}
 	if total == 0 {
 		t.Error("pf has no rules loaded")
+	}
+}
+
+// Scenario (#5138): for each table that pf has loaded, and for one with a negated entry, the reader says of an address what
+// pfctl's own test says of it.
+func TestTheLoadedTables(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("pf answers root alone")
+	}
+	c, err := pfnl.Dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	const own = "smoke5138_table"
+	if out, err := exec.Command("pfctl", "-t", own, "-T", "add", "192.0.2.0/24", "!192.0.2.7", "2001:db8::/32").CombinedOutput(); err != nil {
+		t.Fatalf("pfctl cannot fill a table: %v: %s", err, out)
+	}
+	defer func() { _ = exec.Command("pfctl", "-t", own, "-T", "kill").Run() }()
+	out, err := exec.Command("pfctl", "-sTables").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables := strings.Fields(string(out))
+	if !slices.Contains(tables, own) {
+		t.Fatalf("pfctl does not list %s: %v", own, tables)
+	}
+	for _, table := range tables {
+		for _, addr := range []string{"192.0.2.1", "192.0.2.7", "192.168.1.10", "2001:db8::1", "2001:4860::1"} {
+			err := exec.Command("pfctl", "-t", table, "-T", "test", addr).Run()
+			var exit *exec.ExitError
+			if err != nil && !errors.As(err, &exit) {
+				t.Fatal(err)
+			}
+			_, held, asked := c.InTable(table, netip.MustParseAddr(addr))
+			if asked != nil || held != (err == nil) {
+				t.Errorf("%s in %s: the reader says %v (%v), pfctl %v", addr, table, held, asked, err == nil)
+			}
+		}
+	}
+	if entry, held, err := c.InTable(own, netip.MustParseAddr("192.0.2.1")); err != nil || !held || entry.String() != "192.0.2.0/24" {
+		t.Errorf("192.0.2.1 is held by %v (%v, %v), want 192.0.2.0/24", entry, held, err)
 	}
 }
 

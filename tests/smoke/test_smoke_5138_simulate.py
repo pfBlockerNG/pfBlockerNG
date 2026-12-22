@@ -148,7 +148,7 @@ def _client(client: SmokeVM, script: str, *, timeout: float = 30.0) -> subproces
 
 
 def test_the_reader_reads_every_loaded_rule(box: Box, go_toolchain: GoToolchain, tmp_path: Path) -> None:
-    """Given pfSense's rules for all of the above, the reader reads each rule that pfctl lists, and knows its fields."""
+    """Given pfSense's rules for all of the above, the reader reads what pfctl lists, and knows its fields."""
     binary, dest = tmp_path / "pfread.test", "/var/tmp/smoke5138_pfread.test"
     built = subprocess.run(
         [str(go_toolchain.go), "test", "-c", "-o", str(binary), "./internal/pfread"],
@@ -162,11 +162,13 @@ def test_the_reader_reads_every_loaded_rule(box: Box, go_toolchain: GoToolchain,
     assert built.returncode == 0, f"building the tests failed:\n{built.stderr}"
     _upload(box.vm, binary, dest, "root")
     try:
-        ran = box.vm.ssh(f"{dest} -test.run '^TestTheLoadedRules$' -test.v", timeout=120.0)
+        ran = box.vm.ssh(f"{dest} -test.run '^TestTheLoaded' -test.v", timeout=120.0)
     finally:
         box.vm.ssh(f"rm -f {dest}")
     print(ran.stdout, flush=True)
-    assert ran.returncode == 0 and "--- PASS: TestTheLoadedRules" in ran.stdout, ran.stdout + ran.stderr
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    for test in ("TestTheLoadedRules", "TestTheLoadedTables"):
+        assert f"--- PASS: {test}" in ran.stdout, ran.stdout + ran.stderr
     rules = box.vm.ssh("/bin/sh", "-c", "pfctl -sn").stdout
     for wanted in (
         f"port = {FORWARDED}",
