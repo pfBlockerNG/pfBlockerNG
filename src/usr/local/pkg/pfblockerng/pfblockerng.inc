@@ -2436,18 +2436,19 @@ function pfb_text_sanity(string $sample): ?string {
 // for minutes.
 define('PFB_IDN_MAX_BYTES', 1024);
 
-// idn_to_ascii() with the input bounded: an input longer than PFB_IDN_MAX_BYTES gets the native
-// failure value without reaching ICU. Every caller that sees feed, network or admin text goes
-// through here.
+// idn_to_ascii() with the input bounded: an empty input (the native call raises on it) or one longer than
+// PFB_IDN_MAX_BYTES gets the native failure value without reaching ICU. Every caller that sees feed, network
+// or admin text goes through here.
 function pfb_idn_to_ascii(string $domain, int $flags = IDNA_DEFAULT, int $variant = INTL_IDNA_VARIANT_UTS46): string|false {
-	if (strlen($domain) > PFB_IDN_MAX_BYTES) {
+	if ($domain === '' || strlen($domain) > PFB_IDN_MAX_BYTES) {
 		return FALSE;
 	}
 	return idn_to_ascii($domain, $flags, $variant);
 }
 
-// Remove the code points the IDN mapping deletes when they follow a name's root dot: idn_to_ascii() refuses
-// such a name when the rest of it is ASCII. Text that is not valid UTF-8 comes back unchanged.
+// Remove the invisible code points that a normalised feed can hold after a name's root dot (some of those the
+// IDN mapping deletes): idn_to_ascii() refuses such a name when the rest of it is ASCII. Text that is not
+// valid UTF-8 comes back unchanged.
 function pfb_idn_root_dot(string $host): string {
 	return preg_replace('/\.[\x{034F}\x{180B}-\x{180F}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]+$/uD', '.', $host) ?? $host;
 }
@@ -2457,7 +2458,6 @@ function pfb_idn_root_dot(string $host): string {
 // it (issue #1730/#1740: ltrim() would promote an invalid '..host' row to the wildcard form).
 function pfb_idn_to_ascii_wildcard(string $host): string {
 
-	$host = pfb_idn_root_dot($host);
 	$wildcard = str_starts_with($host, '.');
 	$host = $wildcard ? substr($host, 1) : $host;
 	// No label left to convert: idn_to_ascii() raises on an empty domain. The value is
