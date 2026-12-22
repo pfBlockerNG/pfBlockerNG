@@ -25,6 +25,9 @@ final class DnsblFeedLineRoutingTest extends TestCase
 	private mixed $savedPfb = NULL;
 	private string $lastDomainData = '';
 
+	/** @var list<string> IPv4 addresses collected by the last parseLine() */
+	private array $lastAddresses = [];
+
 	public static function setUpBeforeClass(): void
 	{
 		$src = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc');
@@ -56,7 +59,7 @@ final class DnsblFeedLineRoutingTest extends TestCase
 	}
 
 	/** @return list<array{0: string, 1: string}> the staged rows: ['a', rule] or ['d', domain] */
-	private function parseLine(string $feedLine, bool $abpFeed, bool $lenient): array
+	private function parseLine(string $feedLine, bool $abpFeed, bool $lenient, bool $custom = FALSE): array
 	{
 		$pfb = [
 			'dnsbl_parse_mode' => $lenient ? PfbDnsblParseMode::Lenient : PfbDnsblParseMode::Strict,
@@ -77,7 +80,6 @@ final class DnsblFeedLineRoutingTest extends TestCase
 		$domain_data_ip6 = [];
 		$ipcount = 0;
 		$dnsbl_skip = [];
-		$custom = FALSE;
 		$csv_parser = FALSE;
 		$run_once = TRUE;
 		$csv_type = '';
@@ -87,6 +89,7 @@ final class DnsblFeedLineRoutingTest extends TestCase
 		$domain_data = '';
 		eval(self::$region);
 		$this->lastDomainData = $domain_data;
+		$this->lastAddresses = $domain_data_ip;
 		rewind($dhandle);
 		$rows = [];
 		while (($row = fgets($dhandle)) !== FALSE) {
@@ -164,6 +167,49 @@ final class DnsblFeedLineRoutingTest extends TestCase
 		$this->assertSame([['a', '||mp.imgur.com^']], $this->parseLine('||mp.imgur.com^', FALSE, FALSE));
 		$this->assertSame([['d', 'imgur.com']], $this->parseLine('.imgur.com/lumbar.gif', FALSE, TRUE), 'lenient still cuts the host');
 		$this->assertSame([['a', '.imgur.com^']], $this->parseLine('.imgur.com^', FALSE, TRUE), 'issue #4284: lenient never cuts a subdomain-only mask to the host');
+	}
+
+	/** Scheme-less URLs stay per-line until an anchored rule makes the feed Adblock (issue #5425). */
+	public function testSchemeLessUrlsStayPerLineUntilAnAnchoredRule(): void
+	{
+		$lines = [
+			'one.example.com/a/b.php',
+			'two.example.net/',
+			'198.51.100.7/auth/login',
+			'example.org##top',
+		];
+		$anchored = $lines;
+		$anchored[] = '||ads.example.com^';
+		$path = (string) tempnam(sys_get_temp_dir(), 'pfb_route_feed_');
+		$anchoredPath = (string) tempnam(sys_get_temp_dir(), 'pfb_route_feed_');
+		try {
+			file_put_contents($anchoredPath, implode("\n", $anchored) . "\n");
+			$abp = pfb_dnsbl_feed_is_abp($anchoredPath);
+			$this->assertTrue($abp, 'an anchored rule still marks the feed Adblock');
+			$this->assertSame([], $this->parseLine('one.example.com/a/b.php', $abp, TRUE));
+
+			file_put_contents($path, implode("\n", $lines) . "\n");
+			$abp = pfb_dnsbl_feed_is_abp($path);
+			$rows = [];
+			$address = [];
+			foreach ($lines as $line) {
+				foreach ($this->parseLine($line, $abp, TRUE) as $row) {
+					$rows[] = $row;
+				}
+				if ($line === '198.51.100.7/auth/login') {
+					$address = $this->lastAddresses;
+				}
+			}
+			$this->assertSame([
+				['d', 'one.example.com'],
+				['d', 'two.example.net'],
+				['a', 'example.org##top'],
+			], $rows, 'abp=' . var_export($abp, TRUE));
+			$this->assertSame(['198.51.100.7'], $address);
+		} finally {
+			@unlink($path);
+			@unlink($anchoredPath);
+		}
 	}
 
 	/** Any bracketed first line naming an Adblock-family product heads an Adblock-syntax list (owner ruling, #4272). */
@@ -273,5 +319,42 @@ final class DnsblFeedLineRoutingTest extends TestCase
 		foreach ([TRUE, FALSE] as $lenient) {
 			$this->assertSame($rows, $this->parseLine($feedLine, FALSE, $lenient), json_encode($feedLine) . ' lenient=' . var_export($lenient, TRUE));
 		}
+	}
+
+	/** @return array<string, array{string}> */
+	public static function siteFilterRowProvider(): array
+	{
+		$rows = [
+			'HTML filter'              => ['site.example.com$$script[data-src="ad"]'],
+			'HTML filter exception'    => ['site.example.com$@$div'],
+			'HTML filter, name after a blank'    => ['site.example.com$$script[data-src="ad"] other.example.net'],
+			'HTML filter, address after a blank' => ['site.example.com$$script[data-src="ad"] 198.51.100.7'],
+			'HTML filter, two sites'   => ['a.example.com,b.example.com$$div'],
+		];
+		foreach (PFB_DNSBL_ELEMENT_HIDING_MARKERS as $marker) {
+			$rows["non-ASCII site, {$marker}"] = ["b\u{00FC}cher.example.com{$marker}.banner"];
+		}
+		return $rows;
+	}
+
+	/** issue #5425: these rows name no host to block. A feed that is read line by line drops them, as an Adblock feed does. */
+	#[DataProvider('siteFilterRowProvider')]
+	public function testASiteFilterRowIsDroppedFromAPlainFeed(string $feedLine): void
+	{
+		foreach ([TRUE, FALSE] as $lenient) {
+			$this->assertSame([], $this->parseLine($feedLine, FALSE, $lenient), 'lenient=' . var_export($lenient, TRUE));
+			$this->assertSame([], $this->lastAddresses);
+			$this->assertSame('', file_get_contents($this->failLog), 'a dropped row is no parse error');
+		}
+	}
+
+	/** Near misses keep their reading: a path before the marker, and a site name without one. */
+	public function testARowThatIsNoSiteFilterKeepsItsReading(): void
+	{
+		$name = 'xn--bcher-kva.example.com';
+		foreach (["http://b\u{00FC}cher.example.com/a##top", "b\u{00FC}cher.example.com/a\$\$b", "b\u{00FC}cher.example.com#top", "b\u{00FC}cher.example.com"] as $feedLine) {
+			$this->assertSame([['d', $name]], $this->parseLine($feedLine, FALSE, TRUE), $feedLine);
+		}
+		$this->assertSame([['d', $name]], $this->parseLine("b\u{00FC}cher.example.com##.ad", FALSE, TRUE, TRUE), 'a custom list is read as before');
 	}
 }

@@ -3893,10 +3893,8 @@ function pfb_psl_icann_tlds(): array {
 	return $tlds;
 }
 
-// issue #4272: a feed is Adblock when its first non-blank line is an Adblock-family header or any line is
-// an Adblock rule. A '#'-led line never counts: hosts and IP feeds open with banners such as '#####',
-// '###-----' or '##Title:'. AdGuard's HTML filters ('site$$script[...]', '$@$') count too; the parse loop
-// then drops them.
+// issues #4272, #5425: a feed is Adblock when its first non-blank line is an Adblock-family header or any line
+// is an anchored rule. An element-hiding row ('site##x') does not count: it is also a URL without its scheme.
 function pfb_dnsbl_feed_is_abp(string $path): bool {
 	if (pfb_dnsbl_feed_has_abp_header($path)) {
 		return TRUE;
@@ -3907,9 +3905,7 @@ function pfb_dnsbl_feed_is_abp(string $path): bool {
 	}
 	$abp = FALSE;
 	while (!$abp && ($line = pfb_feed_fgets($fh)) !== FALSE) {
-		$line = pfb_dnsbl_scrub_line(pfb_dnsbl_strip_bom($line));
-		$abp = !str_starts_with($line, '#') &&
-		    (pfb_dnsbl_is_abp_rule_line($line) || preg_match('/^[A-Za-z0-9._,~*-]+\$@?\$/', $line) === 1);
+		$abp = pfb_dnsbl_is_abp_anchored_rule_line(pfb_dnsbl_scrub_line(pfb_dnsbl_strip_bom($line)));
 	}
 	fclose($fh);
 	return $abp;
@@ -17022,17 +17018,35 @@ function pfb_dnsbl_is_skippable_control_line(string $line): bool {
 }
 
 
+// An anchored Adblock rule: '||', '@@', AdGuard's subdomain-only mask '.host^' (issue #4284, twin of
+// _DNSBL_SUBDOMAIN_MASK_RE) or '/regex/', the last two with optional '$options'. '//' leads a comment.
+function pfb_dnsbl_is_abp_anchored_rule_line(string $line): bool {
+	if (str_starts_with($line, '||') || str_starts_with($line, '@@')) {
+		return TRUE;
+	}
+	if (preg_match('/^\.[A-Za-z0-9_.-]+\^(?:\$.*)?$/sD', $line) === 1) {
+		return TRUE;
+	}
+	if (str_starts_with($line, '/') && !str_starts_with($line, '//')) {
+		if (str_ends_with($line, '/') && strlen($line) > 1) {
+			return TRUE;
+		}
+		$marker = strrpos($line, '/$');
+		return ($marker !== FALSE && $marker > 0);
+	}
+	return FALSE;
+}
+
+
 // ADR-62 §2 Decision 2: the per-line ABP-shape capture guard -- answers "should
 // Python's parse_abp() decide this line?", never parses it itself. Mirrors parse_abp()/
-// _dnsbl_parse_abp_regex()'s recognised shapes: '||'/'@@' anchors, a '/regex/' (optional
-// trailing '$options') block/allow rule, and the element-hiding marker family. A bare
-// domain line is deliberately FALSE (stays on the plain path, delta D1).
+// _dnsbl_parse_abp_regex()'s recognised shapes: the anchored rules above and the
+// element-hiding marker family. A bare domain line is deliberately FALSE (stays on the plain path, delta D1).
 // The element-hiding branch requires everything BEFORE the first marker to be an ABP
 // cosmetic domain-list prefix ([A-Za-z0-9._,~*-]; empty = generic rule) -- a mid-line
 // ' ## ' inline comment (hosts dialect), a '#'-led comment mentioning '##', or a CSV row
 // with a '#'-fragment URL is NOT a cosmetic rule and must keep its plain-path handling
-// (the '#'-classifier's side effects included). '//'-led lines are comments by feed
-// convention, never '/re/' regex rules. A leading ',' is never valid ABP syntax (empty
+// (the '#'-classifier's side effects included). A leading ',' is never valid ABP syntax (empty
 // first cosmetic domain-list entry), excluded up front. Kept in lockstep with
 // _dnsbl_is_abp_rule_line().
 // issue #1792: deliberately does NOT self-strip (unlike the pfb_is_blank_or_comment_line
@@ -17045,11 +17059,7 @@ function pfb_dnsbl_is_abp_rule_line(string $line): bool {
 	if (str_starts_with($line, ',')) {
 		return FALSE;
 	}
-	if (str_starts_with($line, '||') || str_starts_with($line, '@@')) {
-		return TRUE;
-	}
-	// issue #4284: AdGuard's subdomain-only mask '.host^' (twin of _DNSBL_SUBDOMAIN_MASK_RE).
-	if (preg_match('/^\.[A-Za-z0-9_.-]+\^(?:\$.*)?$/sD', $line) === 1) {
+	if (pfb_dnsbl_is_abp_anchored_rule_line($line)) {
 		return TRUE;
 	}
 	if (str_contains($line, '#')) {
@@ -17075,13 +17085,6 @@ function pfb_dnsbl_is_abp_rule_line(string $line): bool {
 				return TRUE;
 			}
 		}
-	}
-	if (str_starts_with($line, '/') && !str_starts_with($line, '//')) {
-		if (str_ends_with($line, '/') && strlen($line) > 1) {
-			return TRUE;
-		}
-		$marker = strrpos($line, '/$');
-		return ($marker !== FALSE && $marker > 0);
 	}
 	return FALSE;
 }

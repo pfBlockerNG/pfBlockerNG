@@ -1597,8 +1597,9 @@ def test_dnsbl_parse_mode_field_renders(webui: WebUI, php_error_log_guard: PhpEr
     Lenient -- so a regression that drops the field or an option is caught at the render tier.
 
     Asserts the page passes the clean-render oracle, that the select (POST name
-    ``pfb_dnsbl_parse_mode``) and its label are present, that each mode is an option, and
-    that the retired checkbox is gone. ``php_error_log_guard`` enrolls this GET in the
+    ``pfb_dnsbl_parse_mode``) and its label are present, that each mode is an option,
+    that the retired checkbox is gone, and that the help text says an anchored Adblock
+    rule decides the feed. ``php_error_log_guard`` enrolls this GET in the
     module-level no-growth sweep.
     """
     path = "/pfblockerng/pfblockerng_dnsbl.php"
@@ -1611,6 +1612,7 @@ def test_dnsbl_parse_mode_field_renders(webui: WebUI, php_error_log_guard: PhpEr
     options = re.findall(r'<option[^>]*\bvalue="([^"]*)"', select.group(1))
     assert options == ["strict", "ports", "lenient"], f"Feed Line Parsing options must be the 3 modes: {options}"
     assert "Feed Line Parsing" in body, "DNSBL page is missing the 'Feed Line Parsing' label"
+    assert "an anchored Adblock rule" in body, "DNSBL Feed Line Parsing help must say an anchored Adblock rule"
     assert 'name="pfb_dnsbl_lenient"' not in body, "the retired Download Schemes checkbox must be gone"
 
 

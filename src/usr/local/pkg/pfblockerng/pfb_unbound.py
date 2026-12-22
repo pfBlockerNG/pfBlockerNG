@@ -5464,7 +5464,7 @@ def _dnsbl_parse_abp_regex(stripped: str) -> tuple[str, str, str] | None:
 _DNSBL_ABP_COSMETIC_PREFIX_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._,~*-")
 
 # issue #4284: AdGuard's subdomain-only mask '.host^', optionally with '$options'; twin of
-# the pattern in PHP's pfb_dnsbl_is_abp_rule_line().
+# the pattern in PHP's pfb_dnsbl_is_abp_anchored_rule_line().
 _DNSBL_SUBDOMAIN_MASK_RE = re.compile(r"\.[A-Za-z0-9_.-]+\^(?:\$.*)?", re.DOTALL)
 
 
