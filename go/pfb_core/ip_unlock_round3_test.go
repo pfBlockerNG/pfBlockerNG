@@ -45,18 +45,13 @@ func triedAgainOnlyAfterTheBackoff(t *testing.T, fail error) {
 	gate.Released = h.wake
 	// the worker stays in its call for the backoff until the test lets it go
 	backoff, proceed, retry := make(chan struct{}), make(chan struct{}), make(chan time.Time, 1)
-	over := make(chan struct{})
-	t.Cleanup(func() { close(over) }) // before the worker is closed: a try the test does not expect still lets the worker end
 	h.after = func(time.Duration) <-chan time.Time {
 		select {
 		case backoff <- struct{}{}:
-		case <-over:
+		case <-t.Context().Done(): // ends before the cleanup closes the worker, which a try the test does not expect would hold
 			return nil
 		}
-		select {
-		case <-proceed:
-		case <-over:
-		}
+		<-proceed
 		return retry
 	}
 	waitBackoff := func() {
