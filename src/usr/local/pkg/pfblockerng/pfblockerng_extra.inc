@@ -4613,6 +4613,56 @@ function pfb_ip_group_name_reserved_error(string $name): string
 }
 
 /**
+ * pfb_custom_list_header_errors — the pairs of a source and a Custom List that saving one group would create, and
+ * that would use the same files (issue #5237): a Custom List is stored and parsed under the name '<group>_custom', so
+ * a source with that Header, in any group of the same type, overwrites it and is overwritten by it. The state of the
+ * source or of the group does not matter, as turning one on later creates no new pair. A pair that is already stored
+ * is no error, so it does not stop an unrelated save.
+ *
+ * @param  array<int|string,mixed> $groups  Stored groups of one type (installedpackages/<type>/config).
+ * @param  int|string $rowid                 Key of the group being saved; a new group's is not in $groups.
+ * @param  string $name                      Its submitted Name.
+ * @param  bool $has_custom                  Whether it is submitted with a Custom List.
+ * @param  list<string> $headers             Its submitted Headers.
+ * @return list<string>                      One message per new pair.
+ */
+function pfb_custom_list_header_errors(array $groups, int|string $rowid, string $name, bool $has_custom, array $headers): array
+{
+	$pairs = static function (array $groups): array {
+		$owners = $pairs = [];
+		foreach ($groups as $key => $group) {
+			if ($group['custom']) {
+				$owners["{$group['name']}_custom"][$key] = $group['name'];
+			}
+		}
+		foreach ($groups as $key => $group) {
+			foreach ($group['headers'] as $header) {
+				foreach ($owners[$header] ?? [] as $owner_key => $owner) {
+					$pairs["{$key}|{$header}|{$owner_key}"] = "The Header '{$header}' of the group '{$group['name']}' and the Custom List of the group '{$owner}' would use the same files. "
+						. "Change that Header, or rename the group '{$owner}' or remove its Custom List.";
+				}
+			}
+		}
+		return $pairs;
+	};
+
+	// Names as an update writes them to disk (pfb_normalize_row_header()).
+	$strip = static fn(mixed $text): string => preg_replace('/\W/', '', is_scalar($text) ? (string) $text : '');
+	$before = [];
+	foreach ($groups as $key => $group) {
+		$rows = is_array($group['row'] ?? NULL) ? $group['row'] : [];
+		$before[$key] = [
+			'name'    => $strip($group['aliasname'] ?? ''),
+			'custom'  => !empty($group['custom']),
+			'headers' => array_map(static fn(mixed $row): string => $strip($row['header'] ?? ''), $rows),
+		];
+	}
+	$after = [$rowid => ['name' => $strip($name), 'custom' => $has_custom, 'headers' => array_map($strip, $headers)]] + $before;
+
+	return array_values(array_diff_key($pairs($after), $pairs($before)));
+}
+
+/**
  * pfb_normalize_row_header — apply the SAME \W-strip sync_package_pfblockerng()
  * persists onto a stored list-row Header, then judge the RESULT against
  * pfb_header_reserved_error() (issue #1270): a Header arriving via config
