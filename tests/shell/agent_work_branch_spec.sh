@@ -46,6 +46,7 @@ Describe 'work-branch.sh branch naming'
     When run sh "$script" issue 5 title --path shared
     The status should equal 2
     The output should equal ''
+    The stderr should include "unknown option '--path'"
     The stderr should include 'usage'
   End
 
@@ -126,6 +127,12 @@ done
   mkdir -p "$wt_path"
   exit 0
 }
+# WB_WT_FOREIGN reproduces another creator's worktree landing at the path first.
+[ "${WB_WT_FOREIGN:-0}" -eq 0 ] || {
+  "$WB_REAL_GIT" worktree add -b foreign "$wt_path" >/dev/null 2>&1 || exit 9
+  printf '%s\n' keep > "$wt_path/unsaved"
+  exit 1
+}
 # Real wt reformats git's progress away and prints its own line; a stub that let
 # git's raw stderr through would let assertions pass on text real wt never emits.
 "$WB_REAL_GIT" worktree add "$wt_path" "$wt_branch" >/dev/null 2>&1 || exit $?
@@ -161,7 +168,7 @@ WT
     The path "$worktree_root" should be directory
   End
 
-  It 'takes no path from the caller, so two creators cannot name the same one (#3717)'
+  It 'cuts nothing when it refuses an unknown option (#3717)'
     add_origin || return 1
     When run sh -c 'cd "$1" && exec sh "$2" adr 54 shared --worktree --base HEAD --path shared' _ "$primary" "$script_abs"
     The status should equal 2
@@ -279,6 +286,17 @@ WT
     The output should equal ''
     Assert [ -z "$(git_fixture -C "$marked" branch --list 'adr/60-ctrl')" ]
     Assert [ ! -e "$marked/.worktrees" ]
+  End
+
+  It 'leaves a worktree of another branch at the path alone and rolls its own branch back'
+    add_origin || return 1
+    export WB_WT_FOREIGN=1
+    When run sh -c 'cd "$1" && exec sh "$2" adr 59 foreign --worktree --base HEAD' _ "$primary" "$script_abs"
+    The status should equal 128
+    The output should equal ''
+    The stderr should include 'already exists'
+    The contents of file "$worktree_root/adr-59-foreign/unsaved" should equal keep
+    Assert [ -z "$(git_fixture -C "$primary" branch --list 'adr/59-foreign*')" ]
   End
 
   It 'reclaims the worktree wt registered before its pre-start hook failed'
