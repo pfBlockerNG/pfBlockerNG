@@ -9,8 +9,8 @@ routes by a gateway (policy routing) and a floating rule that blocks. Then:
 
 * the runner opens a connection to a port forward from the WAN side, and the simulator and pf's states agree on it.
 
-NPt carries no traffic, as the LAN has no IPv6: its rule is read, and the simulator translates by it. Run it on the
-pool::
+The same over IPv6, with NPt in place of the 1:1 NAT. Nothing on the WAN answers there, so only the first packets are
+compared; a connection from the WAN is one SYN that the box puts into its own WAN interface. Run it on the pool::
 
     scripts/local-smoke.sh --filter test_smoke_5138_simulate
 """
@@ -47,17 +47,20 @@ PASSED, BLOCKED = 1, 2
 STEP_FILTER, STEP_TRANSLATION, STEP_ROUTE = 0, 1, 2
 INGRESS = 0
 TAG = "smoke5138"
+VICTIM6 = "fec0::9"  # inside the WAN's IPv6 network, where nothing has it
+NPT = ("fd00:5138::", "2001:db8:5138::")  # NPt: a second /64 of the LAN and what the WAN sees of it
+NPT_HOST, NPT_ROUTED = "5", "6"  # civm's hosts in it; a rule sends the traffic of the second to the WAN's IPv6 gateway
 
 SAVE = "/var/tmp/smoke5138_saved.json"
 SETUP_PHP = """
 require_once('gwlb.inc');
 $saved = json_encode([config_get_path('nat', []), config_get_path('filter', [])]);
 if ($saved === FALSE || file_put_contents('%(save)s', $saved) !== strlen($saved)) { exit(1); }
-$gateway = '';
+$gateway = $address = [];
 foreach (return_gateways_array() as $name => $g) {
-    if (($g['friendlyiface'] ?? '') == 'wan' && ($g['ipprotocol'] ?? 'inet') == 'inet') {
-        $gateway = $name;
-        $address = $g['gateway'];
+    if (($g['friendlyiface'] ?? '') == 'wan') {
+        $gateway[$g['ipprotocol'] ?? 'inet'] = $name;
+        $address[$g['ipprotocol'] ?? 'inet'] = $g['gateway'];
     }
 }
 $tracker = 1513800000;
@@ -69,8 +72,17 @@ array_unshift($filter,
     $rule(['type' => 'block', 'floating' => 'yes', 'quick' => 'yes', 'direction' => 'in', 'interface' => 'lan',
         'protocol' => 'tcp', 'source' => ['any' => ''],
         'destination' => ['address' => '%(victim)s', 'port' => '%(blocked)d']]),
-    $rule(['type' => 'pass', 'interface' => 'lan', 'protocol' => 'tcp', 'gateway' => $gateway,
-        'source' => ['address' => '%(routed)s'], 'destination' => ['any' => '']]));
+    $rule(['type' => 'pass', 'interface' => 'lan', 'protocol' => 'tcp', 'gateway' => $gateway['inet'],
+        'source' => ['address' => '%(routed)s'], 'destination' => ['any' => '']]),
+    $rule(['type' => 'block', 'floating' => 'yes', 'quick' => 'yes', 'direction' => 'in', 'interface' => 'lan',
+        'ipprotocol' => 'inet6', 'protocol' => 'tcp', 'source' => ['any' => ''],
+        'destination' => ['address' => '%(victim6)s', 'port' => '%(blocked)d']]),
+    $rule(['type' => 'pass', 'interface' => 'lan', 'ipprotocol' => 'inet6', 'protocol' => 'tcp',
+        'gateway' => $gateway['inet6'], 'source' => ['address' => '%(npt_routed)s'], 'destination' => ['any' => '']]),
+    $rule(['type' => 'pass', 'interface' => 'lan', 'ipprotocol' => 'inet6', 'protocol' => 'tcp',
+        'source' => ['address' => '%(npt_in)s/64'], 'destination' => ['any' => '']]),
+    $rule(['type' => 'pass', 'interface' => 'wan', 'ipprotocol' => 'inet6', 'protocol' => 'tcp',
+        'source' => ['any' => ''], 'destination' => ['address' => '%(npt_host)s', 'port' => '22']]));
 config_set_path('filter/rule', $filter);
 config_set_path('nat/rule', array_merge(config_get_path('nat/rule', []), [[
     'interface' => 'wan', 'ipprotocol' => 'inet', 'protocol' => 'tcp', 'source' => ['any' => ''],
@@ -80,19 +92,27 @@ config_set_path('nat/rule', array_merge(config_get_path('nat/rule', []), [[
     'interface' => 'wan', 'ipprotocol' => 'inet', 'protocol' => 'tcp', 'source' => ['any' => ''],
     'destination' => ['network' => 'wanip', 'port' => '%(inbound)d'],
     'target' => '%(client)s', 'local-port' => '22',
+    'natreflection' => 'disable', 'associated-rule-id' => 'pass', 'descr' => '%(tag)s'], [
+    'interface' => 'wan', 'ipprotocol' => 'inet6', 'protocol' => 'tcp', 'source' => ['any' => ''],
+    'destination' => ['network' => 'wanip', 'port' => '%(forwarded)d'],
+    'target' => '%(victim6)s', 'local-port' => '%(port)d',
+    'natreflection' => 'purenat', 'associated-rule-id' => 'pass', 'descr' => '%(tag)s'], [
+    'interface' => 'wan', 'ipprotocol' => 'inet6', 'protocol' => 'tcp', 'source' => ['any' => ''],
+    'destination' => ['network' => 'wanip', 'port' => '%(inbound)d'],
+    'target' => '%(npt_host)s', 'local-port' => '22',
     'natreflection' => 'disable', 'associated-rule-id' => 'pass', 'descr' => '%(tag)s']]));
 config_set_path('nat/onetoone', array_merge(config_get_path('nat/onetoone', []), [[
     'interface' => 'wan', 'ipprotocol' => 'inet', 'external' => '%(external)s',
     'source' => ['address' => '%(internal)s'],
     'destination' => ['any' => ''], 'descr' => '%(tag)s']]));
 config_set_path('nat/npt', array_merge(config_get_path('nat/npt', []), [[
-    'interface' => 'wan', 'source' => ['address' => 'fd00:5138::/64'],
-    'destination' => ['address' => '2001:db8:5138::/64'],
+    'interface' => 'wan', 'source' => ['address' => '%(npt_in)s/64'],
+    'destination' => ['address' => '%(npt_out)s/64'],
     'descr' => '%(tag)s']]));
 write_config('pfBlockerNG smoke: #5138 rules');
-echo 'GATEWAY ' . $gateway . ' ' . $address . "\\n";
+echo 'GATEWAY ' . $address['inet'] . ' ' . $address['inet6'] . "\\n";
 echo 'LAN ' . get_real_interface('lan') . "\\n";
-echo 'WAN ' . get_real_interface('wan') . ' ' . get_interface_ip('wan') . "\\n";
+echo 'WAN ' . get_real_interface('wan') . ' ' . get_interface_ip('wan') . ' ' . get_interface_ipv6('wan') . "\\n";
 """
 RESTORE_PHP = """
 $saved = file_exists('%(save)s') ? json_decode(file_get_contents('%(save)s'), TRUE) : NULL;
@@ -109,8 +129,10 @@ if (is_array($saved) && count($saved) === 2 && is_array($saved[0]) && is_array($
 class Box:
     """The box with the rules set up, and what the client needs to know of it."""
 
-    def __init__(self, vm: SmokeVM, lan: str, wan: str, wan_ip: str, gateway: str, port: int) -> None:
-        self.vm, self.lan, self.wan, self.wan_ip, self.gateway, self.port = vm, lan, wan, wan_ip, gateway, port
+    def __init__(self, vm: SmokeVM, lan: str, wan: list[str], gateways: list[str], port: int, client6: str) -> None:
+        self.vm, self.lan, self.port, self.client6 = vm, lan, port, client6
+        self.wan, self.wan_ip, self.wan_ip6 = wan
+        self.gateway, self.gateway6 = gateways
 
 
 @pytest.fixture(scope="module")
@@ -132,22 +154,33 @@ def box(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Box]:
         "port": server.port,
         "internal": ONE_TO_ONE[0],
         "external": ONE_TO_ONE[1],
+        "victim6": VICTIM6,
+        "npt_in": NPT[0],
+        "npt_out": NPT[1],
+        "npt_host": NPT[0] + NPT_HOST,
+        "npt_routed": NPT[0] + NPT_ROUTED,
     }
+    lan = ""
     try:
         ran = h.php_eval(smoke_vm, SETUP_PHP % values, timeout=120.0)
         facts = dict(
             line.split(" ", 1) for line in ran.stdout.splitlines() if line.split(" ", 1)[0] in {"GATEWAY", "LAN", "WAN"}
         )
-        assert facts.keys() == {"GATEWAY", "LAN", "WAN"} and facts["GATEWAY"].strip(), (
+        assert [len(facts.get(fact, "").split()) for fact in ("GATEWAY", "LAN", "WAN")] == [2, 1, 3], (
             f"setup failed:\n{ran.stdout}\n{ran.stderr}"
         )
+        lan = facts["LAN"].strip()
+        aliased = smoke_vm.ssh(f"ifconfig {lan} inet6 {NPT[0]}1/64 alias no_dad")
+        assert aliased.returncode == 0, f"the LAN did not take its second network:\n{aliased.stderr}"
         added = _client(
-            client_vm, f"for a in {ONE_TO_ONE[0]} {ROUTED}; do ip addr replace $a/24 dev $dev || exit 1; done"
+            client_vm,
+            f"for a in {ONE_TO_ONE[0]} {ROUTED}; do ip addr replace $a/24 dev $dev || exit 1; done; "
+            f"for a in {NPT_HOST} {NPT_ROUTED}; do ip addr replace {NPT[0]}$a/64 dev $dev nodad || exit 1; done",
         )
         assert added.returncode == 0, f"civm did not take its addresses:\n{added.stderr}"
+        client6 = h.pin_client_route6(client_vm, VICTIM6, h.get_lan_ipv6(smoke_vm))
         h.apply_filter_sync(smoke_vm)
-        wan, wan_ip = facts["WAN"].split()
-        yield Box(smoke_vm, facts["LAN"], wan, wan_ip, facts["GATEWAY"].split()[1], server.port)
+        yield Box(smoke_vm, lan, facts["WAN"].split(), facts["GATEWAY"].split(), server.port, client6)
     finally:
         try:
             restored = h.php_eval(smoke_vm, RESTORE_PHP % values, timeout=120.0)
@@ -157,8 +190,12 @@ def box(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Box]:
             _client(
                 client_vm,
                 f"for a in {ONE_TO_ONE[0]} {ROUTED}; do ip addr del $a/24 dev $dev; done; "
-                f"ip route flush root {VICTIM.rsplit('.', 1)[0]}.0/24 via {PFSENSE_LAN_IP}; true",
+                f"for a in {NPT_HOST} {NPT_ROUTED}; do ip addr del {NPT[0]}$a/64 dev $dev; done; "
+                f"ip route flush root {VICTIM.rsplit('.', 1)[0]}.0/24 via {PFSENSE_LAN_IP}; "
+                f"ip -6 route flush root fec0::/64 dev $dev; true",
             )
+            if lan:
+                smoke_vm.ssh(f"ifconfig {lan} inet6 {NPT[0]}1 -alias")
             server.stop()
 
 
@@ -172,9 +209,10 @@ def _client(client: SmokeVM, script: str, *, timeout: float = 30.0) -> subproces
     )
 
 
-def test_the_reader_reads_every_loaded_rule(box: Box, go_toolchain: GoToolchain, tmp_path: Path) -> None:
-    """Given pfSense's rules for all of the above, the reader reads what pfctl lists, and knows its fields."""
-    binary, dest = tmp_path / "pfread.test", "/var/tmp/smoke5138_pfread.test"
+@pytest.fixture(scope="module")
+def pfread(box: Box, go_toolchain: GoToolchain, tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    """The live tests of go/internal/pfread, on the box: the path of their binary."""
+    binary, dest = tmp_path_factory.mktemp("pfread") / "pfread.test", "/var/tmp/smoke5138_pfread.test"
     built = subprocess.run(
         [str(go_toolchain.go), "test", "-c", "-o", str(binary), "./internal/pfread"],
         cwd=GO_DIR,
@@ -187,9 +225,14 @@ def test_the_reader_reads_every_loaded_rule(box: Box, go_toolchain: GoToolchain,
     assert built.returncode == 0, f"building the tests failed:\n{built.stderr}"
     _upload(box.vm, binary, dest, "root")
     try:
-        ran = box.vm.ssh(f"PFB_LIVE_PF=1 {dest} -test.run '^TestTheLoaded' -test.v -test.timeout 100s", timeout=120.0)
+        yield dest
     finally:
         box.vm.ssh(f"rm -f {dest}")
+
+
+def test_the_reader_reads_every_loaded_rule(box: Box, pfread: str) -> None:
+    """Given pfSense's rules for all of the above, the reader reads what pfctl lists, and knows its fields."""
+    ran = box.vm.ssh(f"PFB_LIVE_PF=1 {pfread} -test.run '^TestTheLoaded' -test.v -test.timeout 100s", timeout=120.0)
     print(ran.stdout, flush=True)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     for test in ("TestTheLoadedRules", "TestTheLoadedTables"):
@@ -198,7 +241,7 @@ def test_the_reader_reads_every_loaded_rule(box: Box, go_toolchain: GoToolchain,
     for wanted in (
         f"port = {FORWARDED}",
         f"binat on {box.wan} inet from {ONE_TO_ONE[0]}",
-        "fd00:5138::/64",
+        f"{NPT[0]}/64",
     ):
         assert wanted in rules, f"pfSense did not load the rule with {wanted!r}:\n{rules}"
     # pfSense 26.10 loads a port forward as "rdr pass on".
@@ -223,11 +266,12 @@ def _packet(iface: str, src: str, sport: int, dst: str, dport: int) -> dict[str,
 
 def _open(client: SmokeVM, src: str, sport: int, dst: str, dport: int) -> int:
     """civm fetches a file from ``dst`` through pfSense; curl's exit code."""
+    via, bits = (f"{NPT[0]}1", 128) if ":" in dst else (PFSENSE_LAN_IP, 32)
     ran = _client(
         client,
-        f'ip route replace {dst}/32 via {PFSENSE_LAN_IP} dev "$dev" && '
-        f"curl -s -o /dev/null --connect-timeout 3 --max-time 5 --interface {src} --local-port {sport} "
-        f"http://{dst}:{dport}/smoke5138.txt; echo rc=$?",
+        f'ip route replace {dst}/{bits} via {via} dev "$dev" && '
+        f"curl -g -s -o /dev/null --connect-timeout 3 --max-time 5 --interface {src} --local-port {sport} "
+        f"'http://{f'[{dst}]' if ':' in dst else dst}:{dport}/smoke5138.txt'; echo rc=$?",
     )
     return int(ran.stdout.rsplit("rc=", 1)[1])
 
@@ -238,13 +282,18 @@ def _pfctl(vm: SmokeVM, args: str) -> str:
     return ran.stdout
 
 
+def _at(addr: str, port: int) -> str:
+    """The endpoint as pfctl prints it."""
+    return f"{addr}[{port}]" if ":" in addr else f"{addr}:{port}"
+
+
 def _states(vm: SmokeVM, addr: str, port: int) -> list[tuple[str, int]]:
     """pf's states with the endpoint ``addr``:``port``: the first line of each, and the number of the rule behind it."""
     text = _pfctl(vm, "-vss")
     found = []
     for state in re.split(r"\n(?=\S)", text):
         head = state.split("\n", 1)[0]
-        if f"{addr}:{port}" in re.split(r"[ ()]", head) and (rule := re.search(r", rule (\d+)", state)):
+        if _at(addr, port) in re.split(r"[ ()]", head) and (rule := re.search(r", rule (\d+)", state)):
             found.append((head, int(rule.group(1))))
     print("\n".join(f"{head} rule {nr}" for head, nr in found), flush=True)
     return found
@@ -261,18 +310,18 @@ def _rule(vm: SmokeVM, rule: str) -> tuple[str, int]:
     raise AssertionError(f"pf has no rule {rule}")
 
 
-def _agree(result: dict[str, Any], states: list[tuple[str, int]], src: str, dst: str) -> None:
+def _agree(result: dict[str, Any], states: list[tuple[str, int]], src: str, dst: tuple[str, int]) -> None:
     """The simulator passes the connection from ``src`` to ``dst``, by the rules and addresses of pf's states."""
     assert result["Verdict"] == PASSED, f"the simulator does not pass it: {result}"
     after = result["After"]
     assert after["Src"]["Addr"] == src, f"the simulator sends it from {after['Src']}, not {src}"
-    assert f"{after['Dst']['Addr']}:{after['Dst']['Port']['First']}" == dst, f"the simulator sends it to {after['Dst']}"
+    assert (after["Dst"]["Addr"], after["Dst"]["Port"]["First"]) == dst, f"the simulator sends it to {after['Dst']}"
     named = [s["Rule"] for s in result["Steps"] if s["Kind"] == STEP_FILTER]
     if not any(s["Kind"] == STEP_FILTER and s["Point"] == INGRESS for s in result["Steps"]):  # rdr pass
         named += [s["Rule"] for s in result["Steps"] if s["Rule"].startswith("rdr/")]
     assert sorted(int(rule.split("/")[1]) for rule in named) == sorted(nr for _, nr in states), f"{named}: {states}"
-    assert all(f" {dst} " in f"{head} " for head, _ in states), f"pf did not send it to {dst}: {states}"
-    assert [head for head, _ in states if "->" in head and f" {src}:" in head], (
+    assert all(f" {_at(*dst)} " in f"{head} " for head, _ in states), f"pf did not send it to {dst}: {states}"
+    assert [head for head, _ in states if "->" in head and f" {_at(src, after['Src']['Port']['First'])} " in head], (
         f"pf did not send it from {src}: {states}"
     )
 
@@ -300,7 +349,7 @@ def test_pf_passes_and_translates_what_the_simulator_says(box: Box, client_vm: S
     opened = _open(client_vm, src, sport, dst, dport)
     # nothing on the WAN has the route back to the address of the 1:1 NAT, so only its first packets are compared
     assert opened == 0 or case == "one-to-one", f"civm did not reach {dst}:{dport}: curl says {opened}"
-    _agree(result, _states(box.vm, src, sport), translated or box.wan_ip, f"{VICTIM}:{box.port}")
+    _agree(result, _states(box.vm, src, sport), translated or box.wan_ip, (VICTIM, box.port))
     kinds = {"one-to-one": ["binat"], "reflection": ["rdr", "nat"]}.get(case, ["nat"])
     assert [rule.split("/")[0] for rule in translations] == kinds, f"the simulator translates by {translations}"
     for rule, packets in before.items():
@@ -332,7 +381,7 @@ def test_a_port_forward_from_the_wan(box: Box, client_vm: SmokeVM) -> None:
     src, sport = arrived[0].group(1), int(arrived[0].group(2))
     result = _simulate(box.vm, _packet(box.wan, src, sport, box.wan_ip, INBOUND))
     print(json.dumps(result, indent=1), flush=True)
-    _agree(result, _states(box.vm, src, sport), src, f"{CLIENT_LAN_IP}:22")
+    _agree(result, _states(box.vm, src, sport), src, (CLIENT_LAN_IP, 22))
     ingress = {s["Rule"].split("/")[0] for s in result["Steps"] if s["Point"] == INGRESS and s["Rule"]}
     assert ingress == {"rdr"}, f"the port forward alone passes it in, not {ingress}"
 
@@ -348,23 +397,68 @@ def _monitor(sock: str, command: str) -> str:
     return reply["return"]
 
 
-def test_the_simulator_translates_by_the_npt_rule(box: Box) -> None:
-    """Given a connection from the WAN to the outer prefix, the simulator puts the inner prefix in front of the host."""
-    result = _simulate(box.vm, _packet(box.wan, "2001:db8:ffff::1", 40200, "2001:db8:5138::5", 443))
-    steps = [s for s in result["Steps"] if s["Rule"].startswith("binat/")]
-    assert [s["After"]["Dst"]["Addr"] for s in steps] == ["fd00:5138::5"], f"not translated: {result}"
-    rule = _rule(box.vm, steps[0]["Rule"])[0]
-    print(rule, flush=True)
-    assert "-> 2001:db8:5138::/64" in rule, f"{steps[0]['Rule']} is not the NPt rule for connections in: {rule}"
+CASES6 = {
+    # civm's source address (None: its own on the LAN), whether it goes to the port forward, the kinds that translate it
+    "outbound": (None, False, []),
+    "npt": (NPT_HOST, False, ["binat"]),
+    "policy-routing": (NPT_ROUTED, False, ["binat"]),
+    "reflection": (None, True, ["rdr"]),
+}
 
 
-def test_pf_blocks_what_the_simulator_says(box: Box, client_vm: SmokeVM) -> None:
+@pytest.mark.parametrize("case", list(CASES6))
+def test_pf_and_the_simulator_agree_over_ipv6(box: Box, client_vm: SmokeVM, case: str) -> None:
+    """Given an IPv6 connection civm opens, the simulator names what passes and translates it, and pf's states agree."""
+    host, forwarded, kinds = CASES6[case]
+    src, translated = (NPT[0] + host, NPT[1] + host) if host else (box.client6, box.client6)
+    dst, dport = (box.wan_ip6, FORWARDED) if forwarded else (VICTIM6, box.port)
+    sport = 40200 + list(CASES6).index(case)
+    result = _simulate(box.vm, _packet(box.lan, src, sport, dst, dport))
+    print(json.dumps(result, indent=1), flush=True)
+    translations = [s["Rule"] for s in result["Steps"] if s["Kind"] == STEP_TRANSLATION and s["Rule"]]
+    assert [rule.split("/")[0] for rule in translations] == kinds, f"the simulator translates by {translations}"
+    before = {rule: _rule(box.vm, rule)[1] for rule in translations}
+
+    _open(client_vm, src, sport, dst, dport)
+    _agree(result, _states(box.vm, src, sport), translated, (VICTIM6, box.port))
+    for rule, packets in before.items():
+        assert _rule(box.vm, rule)[1] > packets, f"pf did not count the connection on {rule}"
+    if case == "policy-routing":
+        route = next(s for s in result["Steps"] if s["Kind"] == STEP_ROUTE)
+        hops = [(r["Out"], r["NextHop"].split("%")[0]) for r in route["Routes"]]
+        assert hops == [(box.wan, box.gateway6.split("%")[0])], f"wrong route: {route}"
+        rule = _rule(box.vm, route["Rule"])[0]
+        assert "route-to" in rule and src in rule, f"{route['Rule']} is not the rule with the gateway: {rule}"
+
+
+@pytest.mark.parametrize("case", ["npt", "port-forward"])
+def test_pf_and_the_simulator_agree_on_ipv6_from_the_wan(box: Box, pfread: str, case: str) -> None:
+    """Given an IPv6 SYN that arrives on the WAN for civm, the simulator and pf's states agree on its way to it."""
+    dst, dport, kind = (NPT[1] + NPT_HOST, 22, "binat") if case == "npt" else (box.wan_ip6, INBOUND, "rdr")
+    sport = 40300 + (case == "npt")
+    result = _simulate(box.vm, _packet(box.wan, VICTIM6, sport, dst, dport))
+    print(json.dumps(result, indent=1), flush=True)
+    translations = [s["Rule"] for s in result["Steps"] if s["Kind"] == STEP_TRANSLATION and s["Rule"]]
+    assert [rule.split("/")[0] for rule in translations] == [kind], f"the simulator translates by {translations}"
+    before = _rule(box.vm, translations[0])[1]
+
+    sent = box.vm.ssh(
+        f"PFB_SEND_IN='{box.wan} [{VICTIM6}]:{sport} [{dst}]:{dport}' {pfread} -test.run '^TestSendIn$' -test.v"
+    )
+    assert "--- PASS: TestSendIn" in sent.stdout, sent.stdout + sent.stderr
+    _agree(result, _states(box.vm, VICTIM6, sport), VICTIM6, (NPT[0] + NPT_HOST, 22))
+    assert _rule(box.vm, translations[0])[1] > before, f"pf did not count the connection on {translations[0]}"
+
+
+@pytest.mark.parametrize("family", ["ipv4", "ipv6"])
+def test_pf_blocks_what_the_simulator_says(box: Box, client_vm: SmokeVM, family: str) -> None:
     """Given a connection the floating rule blocks, the simulator names that rule, and pf counts the packet on it."""
+    src, dst = (CLIENT_LAN_IP, VICTIM) if family == "ipv4" else (box.client6, VICTIM6)
     sport = 40100
-    result = _simulate(box.vm, _packet(box.lan, CLIENT_LAN_IP, sport, VICTIM, BLOCKED_PORT))
+    result = _simulate(box.vm, _packet(box.lan, src, sport, dst, BLOCKED_PORT))
     assert result["Verdict"] == BLOCKED, f"the simulator does not block it: {result}"
     rule = result["Steps"][-1]["Rule"]
     before = _rule(box.vm, rule)[1]
-    assert _open(client_vm, CLIENT_LAN_IP, sport, VICTIM, BLOCKED_PORT) == 28, "not a timeout"
+    assert _open(client_vm, src, sport, dst, BLOCKED_PORT) == 28, "not a timeout"
     assert _rule(box.vm, rule)[1] > before, f"pf did not count the connection on {rule}"
-    assert not _states(box.vm, CLIENT_LAN_IP, sport), "pf made a state for a connection it should block"
+    assert not _states(box.vm, src, sport), "pf made a state for a connection it should block"
