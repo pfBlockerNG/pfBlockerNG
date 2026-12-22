@@ -378,7 +378,11 @@ func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.Ad
 		_ = conn.CloseWithError(doqProtocolError, "edns-tcp-keepalive is not allowed")
 		return
 	}
+	resolving.Add(1) // before the ACL is asked: once it refuses the client, every query it let through is counted
 	disp, reply := g.screen(src.Addr(), dst.Addr(), false, false, wire)
+	if disp != toDecider {
+		resolving.Done()
+	}
 	release := func() {} // what a decided query holds of the shared in-flight cap
 	switch disp {
 	case discard:
@@ -391,7 +395,6 @@ func (g *gateway) serveDoQStream(conn *quic.Conn, s *quic.Stream, local netip.Ad
 		if g.doqLetThrough != nil {
 			g.doqLetThrough()
 		}
-		resolving.Add(1)
 		defer resolving.Done()
 		// RFC 9250 4.2.1: "When forwarding a DNS message from DoQ over another transport, a DNS Message ID MUST be
 		// generated according to the rules of the protocol that is in use."
