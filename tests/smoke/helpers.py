@@ -4604,8 +4604,12 @@ _METADATA_PROBE_CMD = (
 )
 
 
+# What Netgate's server answered on a CI runner and on a smoke box (issue #4491).
+_DEVICE_REFUSALS = ("device fingerprint not recognized", "license does not belong to device")
+
+
 def _metadata_refused(vm: SmokeVM, *, timeout: float) -> bool:
-    """Whether the refresh fails because Netgate's server does not recognize the guest's device ID.
+    """Whether the refresh fails because Netgate's server refuses the guest's device ID.
 
     No wait can produce the marker then (issue #4491). A Plus guest has a licensed device ID, so a
     refusal there stays an error.
@@ -4617,7 +4621,7 @@ def _metadata_refused(vm: SmokeVM, *, timeout: float) -> bool:
     print(f"PFB_BOOT_METADATA pfSense-upgrade -uf rc={refresh.returncode}\n{refresh.stdout}{refresh.stderr}")
     return (
         refresh.returncode != 0
-        and "device fingerprint not recognized" in refresh.stdout + refresh.stderr
+        and any(refusal in refresh.stdout + refresh.stderr for refusal in _DEVICE_REFUSALS)
         and own_variant().variant != "Plus"
     )
 
@@ -4702,7 +4706,7 @@ def wait_boot_complete(
                         break
                     if _metadata_refused(vm, timeout=min(30.0, remaining)):
                         print(
-                            "PFB_BOOT_METADATA sentinel=absent: Netgate's server does not recognize this "
+                            "PFB_BOOT_METADATA sentinel=absent: Netgate's server refuses this "
                             "guest's device ID; continuing without the package metadata (issue #4491)"
                         )
                         return
