@@ -16942,8 +16942,8 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 			// lines that reach this sniff are only 3 columns). The feed has no header: each row is
 			// recognised on its own and leaves csv_type empty, so one stray row cannot switch the
 			// format for the rest of the feed; the CSV mode stays on, so in a Bambenek feed a stray row
-			// (two columns, or a description cut at ' #') costs only itself, and in a plain feed a stray first
-			// row costs itself and the row after it.
+			// (two columns, or a description cut at ' #') costs only itself, and in a plain feed the
+			// rows after a stray one are read as plain rows.
 			elseif ($csv_count == 4 && preg_match('~^(?:https?://)?[^/?#:\s]+$~iD', $csvline[0]) === 1
 					&& preg_match('~^(?:https?://)?osint\.bambenekconsulting\.com(?::[0-9]+)?(?:[/?#]|$)~iD', $csvline[3]) === 1) {
 				$line = $csvline[0];
@@ -16970,9 +16970,14 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 				return $result('skip');
 			}
 
-			// Reset variables for CSV determination
+			// Not CSV: the next row is examined afresh. A row whose host ends before its first comma is a plain
+			// row (hosts line, URL) with commas in its remark or path, so the plain parser reads it. The possessive
+			// first word keeps 'note word,x,y' out.
 			else {
 				$csv_parser = $run_once = FALSE;
+				if (preg_match('~^(?:[^\s,]++ ++)?+[^\s,/?#]++(?:[ /?#]|$)~D', $line) === 1) {
+					return $result('use');
+				}
 			}
 			break;
 	}
