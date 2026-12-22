@@ -2599,7 +2599,7 @@ function pfb_alerts_unlocked_entry_actions(string $kind, string $entry, string $
 			. '" title="Re-Lock Domain: [ ' . $h_entry . ' ] back into DNSBL? "></i>';
 		$alert = '<a class="fa-solid fa-info icon-pointer" target="_blank" rel="noopener noreferrer"'
 			. ' href="/pfblockerng/pfblockerng_threats.php?domain='
-			. $h_entry . '" title="Click for Threat source Domain Lookup for [ ' . $h_entry . ' ]"></a>';
+			. rawurlencode($entry) . '" title="Click for Threat source Domain Lookup for [ ' . $h_entry . ' ]"></a>';
 		$supp_txt = "Whitelist [ {$h_entry} ]\n\n"
 			. "Note:&emsp;This will immediately remove the blocked Domain\n"
 			. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n\n"
@@ -2899,7 +2899,7 @@ function convert_dnsbl_log($mode, $fields) {
 	$alert_dom = '';
 	if ($fields[6] != 'Unknown') {
 		$alert_dom = '<a class="fa-solid fa-info icon-pointer" title="Click for Threat Domain Lookup." target="_blank" rel="noopener noreferrer" ' .
-				'href="/pfblockerng/pfblockerng_threats.php?domain=' . pfb_hsc($qdomain) . '"></a>';
+				'href="/pfblockerng/pfblockerng_threats.php?domain=' . rawurlencode($qdomain) . '"></a>';
 	}
 
 	$dup_cnt = '';
@@ -3068,7 +3068,7 @@ function convert_dns_reply_log($mode, $fields) {
 
 		// Threat Lookup Icon
 		$icons = '<a class="fa-solid fa-info icon-pointer" title="Click for Threat Domain Lookup." target="_blank" rel="noopener noreferrer" ' .
-				'href="/pfblockerng/pfblockerng_threats.php?domain=' . pfb_hsc($fields[6]) . '"></a>';
+				'href="/pfblockerng/pfblockerng_threats.php?domain=' . rawurlencode($fields[6]) . '"></a>';
 
 		if (!empty($supp_dom)) {
 			$icons .= "&nbsp;{$supp_dom}";
