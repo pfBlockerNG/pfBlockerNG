@@ -187,8 +187,8 @@ TLD set are part of the stage's parse settings, so a change to either reparses a
 capture guard (feedparse's `isABPRuleLine()` and the decider's `dnsblIsAbpRuleLine()`) also takes AdGuard's subdomain-only mask `.host^` (optionally `$options`), in
 any feed, so it also makes a headerless feed an Adblock feed. The decider's `parseAbp()` reads it as a
 block rule that leaves out the apex, and `build()` writes it as a zone entry whose apex payload is the
-one that already blocked the key, or none. The coverage is `apex = a.apex || b.apex`, so a `.host^`
-never unblocks a host that another rule blocks. The key itself is still decided by that earlier
+next in rank that blocks the key, or none. The coverage is `apex = a.apex || b.apex`, so a `.host^`
+never unblocks a host that another rule blocks. The key itself is still decided by that
 payload, with its own band, attribution and TOP1M filter. The suffix walk (`zoneEntryFor()`) uses the
 apex payload when the matched key is the query name itself, and keeps walking up when there is none. A
 `.host^` whose key cannot be a zone is dropped instead of becoming an exact block. That happens on TLD
@@ -196,6 +196,16 @@ Exclusion, and under the PSL feed policy's `apex` demotion, which tallies it as 
 Exclusion drop is not tallied, because it follows the user's own setting. The `$badfilter` signature of
 `.host^` carries a marker, so `.host^$badfilter` prunes only `.host^`, and no `||host^` or `/re/`
 badfilter prunes it.
+
+**Amended by issue #4294: rows that collide on a name are ranked, not overwritten.** The higher
+band wins and, within a band, the row the manifest lists first: the groups in the order of the
+DNSBL page, with the category feeds before them and a `Primary` group before those. The winner
+decides the reply (the group's blocking mode) and the group the block is logged under. It had been
+the row written last, so a `Primary` group lost to every other one, a feed could replace a Custom
+List entry, and an Adblock rule always replaced a plain row. A winner that does not block every
+name of the key (a `.host^`, or a group that TOP1M filters) leaves the rest to the next in rank.
+An exact entry is still looked up before a wildcard one. The whole-TLD entries of the TLD Blacklist
+belong to no row and come last in their band.
 
 **Amended by issue #4286 (ported to devel by #4287): a `$badfilter` prunes only a rule of its own
 type.** `reconcile()` prunes a feed rule whose kind (block or allow) and signature both match a feed

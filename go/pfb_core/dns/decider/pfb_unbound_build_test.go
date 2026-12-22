@@ -255,9 +255,9 @@ func TestBuildStructureSanity(t *testing.T) {
 	if got := result.feedGroupIndexDB[zip.index]; got != (feedGroup{"DNSBL_TLD", "DNSBL_TLD"}) {
 		t.Errorf("zip is attributed to %+v, want DNSBL_TLD", got)
 	}
-	// tracker.org is in BOTH the hosts feed (Ads) and the plain feed (Malware); the build keeps LAST.
-	if got := result.feedGroupIndexDB[result.zoneDB["tracker.org"].index]; got != (feedGroup{"PlainFeed", "Malware"}) {
-		t.Errorf("tracker.org is attributed to %+v, want the last writer PlainFeed/Malware", got)
+	// tracker.org is in BOTH the hosts feed (Ads) and the plain feed (Malware); the build keeps the first (issue #4294).
+	if got := result.feedGroupIndexDB[result.zoneDB["tracker.org"].index]; got != (feedGroup{"HostsFeed", "Ads"}) {
+		t.Errorf("tracker.org is attributed to %+v, want the first row's HostsFeed/Ads", got)
 	}
 	if got := result.zoneDB["silentblock.com"].log; got != "2" {
 		t.Errorf("silentblock.com carries log flag %q, want the feed's \"2\"", got)
@@ -617,24 +617,24 @@ func TestTickedGroupWildcardZoneCarriesTheTop1mNameSet(t *testing.T) {
 	}
 }
 
-func TestClearedGroupWrittenAfterATickedOneOwnsTheZone(t *testing.T) {
+func TestClearedGroupListedBeforeATickedOneOwnsTheZone(t *testing.T) {
 	ticked := bldGroup{"PhishFeed", "DNSBL_Phish", true, false, []string{"||popular.example^"}}
 	cleared := bldGroup{"AdsFeed", "DNSBL_Ads", false, false, []string{"||popular.example^"}}
 
-	after := bldTop1mBuild(t, ticked, cleared)
-	if zone := after.zoneDB["popular.example"]; zone.hasTop1m || zone.top1mFallback != nil {
-		t.Errorf("cleared-last zone = %+v, want an unfiltered payload", zone)
+	first := bldTop1mBuild(t, cleared, ticked)
+	if zone := first.zoneDB["popular.example"]; zone.hasTop1m || zone.top1mFallback != nil {
+		t.Errorf("cleared-first zone = %+v, want an unfiltered payload", zone)
 	}
-	if got := after.feedGroupIndexDB[after.zoneDB["popular.example"].index].group; got != "DNSBL_Ads" {
-		t.Errorf("cleared-last zone is attributed to %q, want DNSBL_Ads", got)
+	if got := first.feedGroupIndexDB[first.zoneDB["popular.example"].index].group; got != "DNSBL_Ads" {
+		t.Errorf("cleared-first zone is attributed to %q, want DNSBL_Ads", got)
 	}
 
-	before := bldTop1mBuild(t, cleared, ticked)
-	zone := before.zoneDB["popular.example"]
+	second := bldTop1mBuild(t, ticked, cleared)
+	zone := second.zoneDB["popular.example"]
 	if !zone.hasTop1m || zone.top1mFallback == nil {
-		t.Fatalf("ticked-last zone = %+v, want a filtered zone falling back to the cleared Group's payload", zone)
+		t.Fatalf("ticked-first zone = %+v, want a filtered zone falling back to the cleared Group's payload", zone)
 	}
-	if got := before.feedGroupIndexDB[zone.top1mFallback.index].group; got != "DNSBL_Ads" {
+	if got := second.feedGroupIndexDB[zone.top1mFallback.index].group; got != "DNSBL_Ads" {
 		t.Errorf("the fallback is attributed to %q, want DNSBL_Ads", got)
 	}
 }

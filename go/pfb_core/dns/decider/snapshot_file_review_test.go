@@ -163,12 +163,12 @@ func TestTheTLDBlacklistNeedsTheWildcard(t *testing.T) {
 	}
 }
 
-// A `.host^` zone keeps the payload that blocked its host before it (issue #4284) through the file.
+// A `.host^` zone keeps the payload of the later feed that blocks its host (issue #4284) through the file.
 func TestAHostCaretZoneKeepsItsApexThroughTheFile(t *testing.T) {
 	settings := newModuleSettings("")
 	set := smallSet()
-	set.Feeds = []dnsbl.Feed{{Name: "A", Group: "DNSBL_A", LogFlag: "1", Rows: []string{"||host.example^"}},
-		{Name: "B", Group: "DNSBL_B", LogFlag: "2", Rows: []string{".host.example^"}}}
+	set.Feeds = []dnsbl.Feed{{Name: "B", Group: "DNSBL_B", LogFlag: "2", Rows: []string{".host.example^"}},
+		{Name: "A", Group: "DNSBL_A", LogFlag: "1", Rows: []string{"||host.example^"}}}
 	built, err := snapshotFromSet(set, &settings, nil)
 	if err != nil {
 		t.Fatal(err)

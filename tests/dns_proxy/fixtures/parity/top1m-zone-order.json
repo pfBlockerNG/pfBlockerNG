@@ -1,6 +1,6 @@
 {
   "schema": 4,
-  "description": "TOP1M on, Wildcard Blocking on: an unmarked Group writes the zone key after a marked Group, so the key is no longer filtered and the unmarked entry blocks even a name TOP1M lists",
+  "description": "TOP1M on, Wildcard Blocking on: an unmarked Group lists the zone key before a marked Group, so the key is not filtered and the unmarked entry blocks even a name TOP1M lists",
   "module": {
     "ini": {
       "MAIN": {
@@ -14,8 +14,8 @@
       "version": 1,
       "config": {"top1m_enabled": true},
       "feeds": [
-        {"raw": "pfb_py_raw/marked.txt", "feed": "MarkedFeed", "group": "MarkedGroup", "log_flag": "0", "top1m": true},
-        {"raw": "pfb_py_raw/unmarked.txt", "feed": "UnmarkedFeed", "group": "UnmarkedGroup", "log_flag": "0"}
+        {"raw": "pfb_py_raw/unmarked.txt", "feed": "UnmarkedFeed", "group": "UnmarkedGroup", "log_flag": "0"},
+        {"raw": "pfb_py_raw/marked.txt", "feed": "MarkedFeed", "group": "MarkedGroup", "log_flag": "0", "top1m": true}
       ]
     },
     "files": {
@@ -36,9 +36,9 @@
   },
   "cases": [
     {
-      "id": "unmarked-writer-after-a-marked-one-blocks-the-listed-name",
+      "id": "unmarked-row-before-a-marked-one-blocks-the-listed-name",
       "family": "top1m",
-      "description": "later.example is listed by TOP1M, written by the marked Group and then by the unmarked one: the unmarked entry (null answer) blocks it",
+      "description": "later.example is listed by TOP1M, and by the unmarked Group and then the marked one: the unmarked entry (null answer) blocks it",
       "query": {"name": "later.example.", "type": "A"},
       "expect": {
         "decision": "answer",
@@ -49,7 +49,7 @@
       }
     },
     {
-      "id": "unmarked-writer-after-a-marked-one-blocks-the-www-form",
+      "id": "unmarked-row-before-a-marked-one-blocks-the-www-form",
       "family": "top1m",
       "description": "the www. form of the listed name is blocked by the same unmarked entry",
       "query": {"name": "www.later.example.", "type": "A"},
@@ -62,9 +62,9 @@
       }
     },
     {
-      "id": "unmarked-writer-after-a-marked-one-owns-the-whole-zone",
+      "id": "unmarked-row-before-a-marked-one-owns-the-whole-zone",
       "family": "top1m",
-      "description": "an unlisted subdomain is answered by the unmarked entry (null), not the marked one (VIP): the unmarked Group wrote the key last",
+      "description": "an unlisted subdomain is answered by the unmarked entry (null), not the marked one (VIP): the unmarked Group lists the key first",
       "query": {"name": "sub.later.example.", "type": "A"},
       "expect": {
         "decision": "answer",

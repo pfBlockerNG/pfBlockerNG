@@ -63,8 +63,8 @@ type blockEntry struct {
 	top1m         map[string]struct{}
 	hasTop1m      bool
 	top1mFallback *blockEntry // nil = Python None
-	// subdomainsOnly marks a '.host^' zone (issue #4284), whose apex is the payload that blocks the key itself: the one
-	// that blocked it before the '.host^' was written, or nil (Python's "apex": False) when none did.
+	// subdomainsOnly marks a '.host^' zone (issue #4284), whose apex is the payload that blocks the key itself: the next
+	// in rank that blocks it, or nil (Python's "apex": False) when none does.
 	subdomainsOnly bool
 	apex           *blockEntry
 	// regex marks a dataDB entry a regex rule was folded into, alone or with exact lines.
@@ -579,8 +579,8 @@ func iterDomainSuffixes(name string) iter.Seq[string] {
 	}
 }
 
-// zoneEntryFor is the zone payload at key that blocks qName (issue #3648): an entry last written by a TOP1M-filtered
-// Group yields, for a name TOP1M lists, to the key's last unfiltered writer, or blocks nothing (nil) when there is none.
+// zoneEntryFor is the zone payload at key that blocks qName (issue #3648): a key won by a TOP1M-filtered
+// Group yields, for a name TOP1M lists, to the key's best unfiltered entry, or blocks nothing (nil) when there is none.
 // issue #4284: a '.host^' entry blocks key itself only through its apex payload, and nil means none did. An apex
 // payload's fallback can be filtered too, so each fallback is resolved like the entry.
 func zoneEntryFor(qName, key string, entry *blockEntry, top1mOff bool) *blockEntry {

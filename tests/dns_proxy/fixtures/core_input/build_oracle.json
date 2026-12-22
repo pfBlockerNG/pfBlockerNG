@@ -12513,7 +12513,7 @@
     }
    }
   },
-  "last-writer-wins": {
+  "first-row-wins": {
    "resources": {
     "dnsbl/feed-First": {
      "metadata": {},

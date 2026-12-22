@@ -376,7 +376,7 @@ func (cfg evaluateConfig) turnOff(off Features) evaluateConfig {
 // dataEntry is the exact-match entry that lists a name, also one that TOP1M spared where it is off.
 func (cfg evaluateConfig) dataEntry(qName string, dataDB map[string]*blockEntry) *blockEntry {
 	if spared := cfg.top1mSpared[qName]; spared != nil && cfg.top1mOff {
-		return spared // a name in both was spared by its later feed
+		return spared // a name in both is blocked first by the feed that TOP1M filters
 	}
 	return dataDB[qName]
 }

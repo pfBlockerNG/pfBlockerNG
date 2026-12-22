@@ -55,18 +55,18 @@ func TestASparedTOP1MRegexEntryStaysARegexEntry(t *testing.T) {
 	}
 }
 
-// Scenario (#1617): two feeds list one TOP1M name with different answers, the later one filtered by TOP1M. A policy with TOP1M off
-// answers as the build does without TOP1M: by the later feed.
-func TestTOP1MOffAnswersByTheLaterFeedOfAName(t *testing.T) {
+// Scenario (#1617, #4294): two feeds list one TOP1M name with different answers, the first one filtered by TOP1M. A policy with TOP1M
+// off answers as the build does without TOP1M: by the first feed.
+func TestTOP1MOffAnswersByTheFirstFeedOfAName(t *testing.T) {
 	for _, top1m := range []bool{false, true} {
 		first, second := feedOf("First", "popular.example"), feedOf("Second", "popular.example")
-		second.LogFlag, second.Top1m = "3", top1m
+		first.LogFlag, first.Top1m = "3", top1m
 		b := baseline()
 		b.set.Feeds = []dnsbl.Feed{first, second}
 		b.set.Top1mEnabled, b.set.Top1m = top1m, []string{"popular.example"}
 		f := b.with(kid, layer("p.kid", nil, func(l *Layer) { l.Off = FeatureTop1m })).open(t)
 		if got := asks(t, f, kid, "popular.example", RR_TYPE_A); got != "nxdomain" {
-			t.Errorf("TOP1M in the build %t: %s, want nxdomain, the later feed's", top1m, got)
+			t.Errorf("TOP1M in the build %t: %s, want nxdomain, the first feed's", top1m, got)
 		}
 	}
 }

@@ -352,14 +352,6 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			return nil, err
 		}
 	}
-	// exactDB is where an exact entry goes: a name that TOP1M takes out of its group's rows is kept aside.
-	exactDB := func(name string, top1mRow bool) map[string]*blockEntry {
-		if top1mRow && top1mListed(name, top1m) {
-			return top1mSpared
-		}
-		delete(top1mSpared, name)
-		return dataDB
-	}
 	top1mRows := map[feedGroup]struct{}{}
 	if len(top1m) > 0 {
 		for _, row := range manifest.feeds {
@@ -368,7 +360,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			}
 		}
 	}
-	// issue #3648: zone key whose last writer is a TOP1M-filtered row -> the key's last unfiltered payload (nil when
+	// issue #3648: zone key whose winner is a TOP1M-filtered row -> the key's best unfiltered payload (nil when
 	// it has none); the final loop reads it. A key present with a nil value is Python's None. issue #4284: a '.host^'
 	// apex payload's fallback can itself carry a TOP1M filter, resolved the same way.
 	zoneTop1m := map[string]*blockEntry{}
@@ -388,7 +380,7 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 	}
 
 	// apexWriter is the payload that blocks zone key itself before the next write, carrying its TOP1M filter (the final
-	// loop marks only the key's last writer), or nil.
+	// loop marks only the key's winner), or nil.
 	apexWriter := func(key string) *blockEntry {
 		blocker := func(entry *blockEntry) *blockEntry {
 			if entry != nil && entry.subdomainsOnly {
@@ -407,6 +399,16 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		return &filtered
 	}
 
+	// issue #4294: feed/group index -> its first manifest row; an entry of no row (DNSBL_TLD) comes last.
+	firstRow := map[string]int{}
+	for position, row := range manifest.feeds {
+		if _, ok := firstRow[row.feed+row.group]; !ok {
+			firstRow[row.feed+row.group] = position
+		}
+	}
+	var indexRow []int
+	filteredIndexes := map[int]bool{}
+
 	indexFor := func(feed, group string) int {
 		key := feed + group
 		idx, ok := feedGroupDB[key]
@@ -414,9 +416,95 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			idx = nextIndex
 			feedGroupDB[key] = idx
 			feedGroupIndexDB[idx] = feedGroup{feed, group}
+			row, ok := firstRow[key]
+			if !ok {
+				row = len(manifest.feeds)
+			}
+			indexRow = append(indexRow, row)
+			if _, ok := top1mRows[feedGroup{feed, group}]; ok {
+				filteredIndexes[idx] = true
+			}
 			nextIndex++
 		}
 		return idx
+	}
+
+	// issue #4294: the higher band wins a key and, within a band, the row the manifest lists first.
+	outranks := func(held, entry *blockEntry) bool {
+		if held.band != entry.band {
+			return held.band > entry.band
+		}
+		return indexRow[held.index] < indexRow[entry.index]
+	}
+
+	// addExact adds an exact entry. A regex mark sticks to the key, whichever entry wins. top1mSpared keeps what blocks
+	// a name with TOP1M off where that is not the dataDB entry.
+	addExact := func(key string, entry *blockEntry) {
+		held, first := dataDB[key], top1mSpared[key]
+		if first == nil {
+			first = held
+		}
+		regex := entry.regex || first != nil && first.regex
+		if first == nil || !outranks(first, entry) {
+			first = entry
+		}
+		if !filteredIndexes[entry.index] || !top1mListed(key, top1m) {
+			if held != nil {
+				mark := entry.regex || held.regex
+				if outranks(held, entry) {
+					entry = held
+				}
+				entry.regex = mark
+			}
+			dataDB[key], held = entry, entry
+		}
+		if held != nil && held.index == first.index && held.band == first.band && held.regex == regex {
+			delete(top1mSpared, key)
+			return
+		}
+		spared := *first
+		spared.regex = regex
+		top1mSpared[key] = &spared
+	}
+
+	// writeZone puts entry over what the key holds, which stays reachable where entry does not block.
+	writeZone := func(key string, entry *blockEntry) {
+		if entry.subdomainsOnly {
+			// issue #4284: a '.host^' blocks the key's subdomains; the key keeps the payload that already blocked it
+			// (apex = a.apex || b.apex), with that payload's own band, attribution and TOP1M filter.
+			entry.apex = apexWriter(key)
+		}
+		if len(top1mRows) > 0 {
+			trackZoneTop1m(key, filteredIndexes[entry.index])
+		}
+		zoneDB[key] = entry
+	}
+
+	// zoneRanked holds the zone keys that need more than one entry, lowest rank first: a '.host^' or TOP1M-filtered
+	// winner leaves names to the next one. Written once every row is in.
+	zoneRanked := map[string][]*blockEntry{}
+	covers := func(high, low *blockEntry) bool {
+		return (!high.subdomainsOnly || low.subdomainsOnly) && (!filteredIndexes[high.index] || filteredIndexes[low.index])
+	}
+	addZone := func(key string, entry *blockEntry) {
+		ranked := zoneRanked[key]
+		if ranked == nil {
+			held := zoneDB[key]
+			if held == nil {
+				writeZone(key, entry)
+				return
+			}
+			ranked = []*blockEntry{held}
+		}
+		at := len(ranked)
+		for at > 0 && outranks(ranked[at-1], entry) {
+			at--
+		}
+		if slices.ContainsFunc(ranked[at:], func(high *blockEntry) bool { return covers(high, entry) }) {
+			return
+		}
+		lower := slices.DeleteFunc(slices.Clone(ranked[:at]), func(low *blockEntry) bool { return covers(entry, low) })
+		zoneRanked[key] = slices.Concat(lower, []*blockEntry{entry}, ranked[at:])
 	}
 
 	// Whole-TLD block: a blacklisted TLD becomes a synthetic DNSBL_TLD zone entry carrying the global mechanism flag
@@ -514,7 +602,6 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		if provenance == RULE_PROV_USER {
 			blockBand = PRIO_USER_BLOCK
 		}
-		_, top1mRow := top1mRows[feedGroup{feed, group}]
 		for rawLine, err := range lineReader(feedRow.raw) {
 			if err != nil {
 				return nil, err
@@ -561,14 +648,11 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			payload := &blockEntry{log: logFlag, index: idx, important: false, band: blockBand}
 			if cls == DNSBL_CLASS_ZONE && policy == "apex" {
 				tallyReject(rejects, feed, group, "suffix_demote")
-				exactDB(domain, top1mRow)[domain] = payload
+				addExact(domain, payload)
 			} else if cls == DNSBL_CLASS_ZONE {
-				if len(top1mRows) > 0 {
-					trackZoneTop1m(key, top1mRow)
-				}
-				zoneDB[key] = payload // last-wins (dict; ADR-06 SS2 attribution change)
+				addZone(key, payload)
 			} else {
-				exactDB(key, top1mRow)[key] = payload
+				addExact(key, payload)
 			}
 		}
 	}
@@ -608,33 +692,12 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 			idx := indexFor(orDefault(b.feed, "DNSBL"), orDefault(b.group, "DNSBL"))
 			// issue #3539: an unset ABP log is Null Blocking ("0"), never VIP.
 			payload := &blockEntry{log: orDefault(b.log, "0"), index: idx, important: b.important, band: b.band}
-			_, top1mRow := top1mRows[feedGroup{b.feed, b.group}]
 			if cls == DNSBL_CLASS_ZONE {
-				if b.subdomainsOnly {
-					// issue #4284: a '.host^' blocks the key's subdomains; the key keeps the payload that already
-					// blocked it (apex = a.apex || b.apex), with that payload's own band, attribution and TOP1M filter.
-					payload.subdomainsOnly, payload.apex = true, apexWriter(b.key)
-				}
-				if len(top1mRows) > 0 {
-					trackZoneTop1m(b.key, top1mRow)
-				}
-				zoneDB[b.key] = payload
-			} else if top1mRow && top1mListed(b.key, top1m) {
-				prev, spared := dataDB[b.key], top1mSpared[b.key]
-				payload.regex = b.regex || prev != nil && prev.regex || spared != nil && spared.regex
-				top1mSpared[b.key] = payload
+				payload.subdomainsOnly = b.subdomainsOnly
+				addZone(b.key, payload)
 			} else {
-				// The last rule for a key wins, but the regex mark of an earlier one stays. A spared one's stays only for the
-				// layers with TOP1M off, which read the spared entry first.
-				prev, spared := dataDB[b.key], top1mSpared[b.key]
-				payload.regex = b.regex || prev != nil && prev.regex
-				delete(top1mSpared, b.key)
-				if spared != nil && spared.regex && !payload.regex {
-					marked := *payload
-					marked.regex = true
-					top1mSpared[b.key] = &marked
-				}
-				dataDB[b.key] = payload
+				payload.regex = b.regex
+				addExact(b.key, payload)
 			}
 		}
 
@@ -687,6 +750,13 @@ func build(manifest buildManifest, config buildConfig, lineReader lineReader, to
 		importantRules = importantRules || userRegexDB.len() > 0 || userAllowRegexDB.len() > 0
 	}
 
+	for key, ranked := range zoneRanked {
+		delete(zoneDB, key)
+		delete(zoneTop1m, key)
+		for _, entry := range ranked {
+			writeZone(key, entry)
+		}
+	}
 	for key, fallback := range zoneTop1m {
 		// Every filtered zone shares one immutable name set, retained by the snapshot.
 		zoneDB[key].top1m = top1m
