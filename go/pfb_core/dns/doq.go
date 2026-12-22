@@ -189,42 +189,53 @@ func (g *gateway) serveQUICConn(conn *quic.Conn) {
 	defer g.wg.Done()
 	defer func() { _ = conn.CloseWithError(doqNoError, "") }()
 	local := addrPortOf(conn.LocalAddr())
-	var (
-		mu   sync.Mutex // orders the timer's Stop and Reset
-		open int        // streams being served; guarded by mu
-	)
-	idle := time.AfterFunc(g.tcpIdle, func() { _ = conn.CloseWithError(doqNoError, "") }) // stopped while a stream is open
-	defer idle.Stop()
+	streams := &doqStreams{limit: g.tcpIdle, idle: time.AfterFunc(g.tcpIdle, func() { _ = conn.CloseWithError(doqNoError, "") })}
+	defer streams.stop()
 	for {
 		s, err := conn.AcceptStream(g.ctx)
-		if err != nil {
-			return
-		}
-		if !beginDoQStream(&mu, &open, idle) {
+		if err != nil || !streams.begin() {
 			return
 		}
 		g.wg.Add(1)
 		go func() {
 			g.serveDoQStream(conn, s, local)
-			mu.Lock()
-			if open--; open == 0 {
-				idle.Reset(g.tcpIdle)
-			}
-			mu.Unlock()
+			streams.end()
 		}()
 	}
 }
 
-// beginDoQStream counts a stream the connection accepted, and stops the idle timer at the first one. It reports false
-// when the timer's close has already started: Stop cannot take that back, and the close would drop the stream's reply.
-func beginDoQStream(mu *sync.Mutex, open *int, idle *time.Timer) bool {
-	mu.Lock()
-	defer mu.Unlock()
-	if *open == 0 && !idle.Stop() {
+// doqStreams counts the streams one connection is serving; idle, stopped while there is one, closes the connection.
+type doqStreams struct {
+	mu    sync.Mutex // orders idle's Stop and Reset
+	open  int
+	idle  *time.Timer
+	limit time.Duration
+}
+
+// begin counts an accepted stream. It reports false when idle's close has already started: Stop cannot take that back,
+// and the close would drop the stream's reply.
+func (d *doqStreams) begin() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.open == 0 && !d.idle.Stop() {
 		return false
 	}
-	*open++
+	d.open++
 	return true
+}
+
+// end counts a stream out, and starts the idle limit when it was the last one.
+func (d *doqStreams) end() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.open--; d.open == 0 {
+		d.idle.Reset(d.limit)
+	}
+}
+
+// stop ends the idle limit with the connection.
+func (d *doqStreams) stop() {
+	d.idle.Stop()
 }
 
 // doqDenied reports whether the ACL denies the connection's current address. RemoteAddr moves when the path migrates,

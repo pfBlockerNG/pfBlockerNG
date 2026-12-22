@@ -117,16 +117,12 @@ func TestADoQQueryStillBeingAnsweredWhenTheIdleLimitPassesIsAnswered(t *testing.
 func TestADoQStreamAcceptedAfterTheIdleCloseStartedIsNotAdmitted(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	defer close(release)
-	idle := time.AfterFunc(0, func() {
+	streams := &doqStreams{idle: time.AfterFunc(0, func() {
 		close(started)
 		<-release // the close is under way and has not reached the connection yet
-	})
+	})}
 	<-started
-	var (
-		mu   sync.Mutex
-		open int
-	)
-	if beginDoQStream(&mu, &open, idle) || open != 0 {
-		t.Fatalf("a stream was admitted (%d open) after the idle close had started, want it refused", open)
+	if streams.begin() || streams.open != 0 {
+		t.Fatalf("a stream was admitted (%d open) after the idle close had started, want it refused", streams.open)
 	}
 }
