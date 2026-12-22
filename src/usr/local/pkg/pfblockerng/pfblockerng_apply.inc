@@ -420,10 +420,10 @@ function pfb_ip_url_host(string $text): array {
 		return [$host, $mapped === NULL ? NULL : ['ip' => $mapped]];
 	}
 	// A number written with escapes or with Unicode digits or dots is not decoded (issue #3381): it is an invalid host. The
-	// last label tells a number from a name. No numeric host holds a combining mark, and many are slow to normalize.
+	// last label tells a number from a name. NUL, invisible characters and combining marks (slow to normalize) do not count.
 	if (preg_match('/[%\x80-\xff]/', $host)) {
-		$plain = str_replace("\0", '', rawurldecode($host));
-		if (preg_match('/\p{M}/u', $plain) !== 0) {
+		$plain = preg_replace('/[\0\p{M}\p{Cf}\x{115F}\x{1160}\x{3164}\x{FFA0}]+/u', '', rawurldecode($host));
+		if ($plain === NULL) {	// not UTF-8: a name
 			return [$host, NULL];
 		}
 		$plain = str_replace("\u{3002}", '.', Normalizer::normalize($plain, Normalizer::FORM_KC));
