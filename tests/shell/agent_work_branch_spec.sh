@@ -212,24 +212,14 @@ WT
     Assert [ -z "$(git_fixture -C "$primary" branch --list 'adr/43-tools')" ]
   End
 
-  It 'falls back to git worktree add when wt fails'
-    add_origin || return 1
-    export WB_WT_RC=1
-    When run sh -c 'cd "$1" && exec sh "$2" adr 55 wtfail --worktree --base HEAD' _ "$primary" "$script_abs"
-    The status should equal 0
-    The output should equal "$(printf 'adr/55-wtfail\t%s/adr-55-wtfail' "$worktree_root")"
-    The stderr should include 'wt could not cut'
-    The contents of file "$events" should equal "$(printf 'fetch\nwt\nadd\ninit:%s/adr-55-wtfail' "$worktree_root")"
-    The path "$worktree_root/adr-55-wtfail" should be directory
-  End
-
-  It 'falls back to git worktree add at the default path with the worktree root ignored'
+  It 'falls back to git worktree add when wt fails, with the worktree root ignored'
     add_origin || return 1
     export WB_WT_RC=1
     When run sh -c 'cd "$1" && exec sh "$2" adr 57 fallback --worktree --base HEAD' _ "$primary" "$script_abs"
     The status should equal 0
     The output should equal "$(printf 'adr/57-fallback\t%s/adr-57-fallback' "$worktree_root")"
     The stderr should include 'wt could not cut'
+    The contents of file "$events" should equal "$(printf 'fetch\nwt\nadd\ninit:%s/adr-57-fallback' "$worktree_root")"
     The contents of file "$worktree_root/.gitignore" should equal '*'
     Assert [ -z "$(git_fixture -C "$primary" status --porcelain --untracked-files=all)" ]
   End
@@ -291,7 +281,7 @@ WT
   It 'leaves a worktree of another branch at the path alone and rolls its own branch back'
     add_origin || return 1
     export WB_WT_FOREIGN=1
-    When run sh -c 'cd "$1" && exec sh "$2" adr 59 foreign --worktree --base HEAD' _ "$primary" "$script_abs"
+    When run sh -c 'cd "$1" && LC_ALL=C exec sh "$2" adr 59 foreign --worktree --base HEAD' _ "$primary" "$script_abs"
     The status should equal 128
     The output should equal ''
     The stderr should include 'already exists'
