@@ -39,12 +39,15 @@ final class IpListDropTest extends TestCase
 			'link in an HTML list'    => ['_v4', '<a href="/cf-footer-item">93.184.216.34</a>', ['93.184.216.34']],
 			'relative link'           => ['_v4', '<a href="cf-footer-item/x">93.184.216.34</a>', ['93.184.216.34']],
 			'title of a link'         => ['_v4', '<a title="cf-footer-item">93.184.216.34</a>', ['93.184.216.34']],
+			'link after a class'      => ['_v4', '<a class=ext href=cf-footer-item/x>93.184.216.34</a>', ['93.184.216.34']],
 			'IPv6 URL path'           => ['_v6', 'http://[2a00:1450::5]:80/cf_x/cf-footer-item', ['2a00:1450::5']],
 			'footer'                  => ['_v4', '<span class="cf-footer-item">93.184.216.34</span>', []],
 			'footer, several classes' => ['_v4', '<p><span class="cf-footer-item sm:block sm:mb-1"><span>Your IP</span>: 93.184.216.34</span>', []],
 			'footer, id'              => ['_v4', "<SPAN id='cf-footer-item-ip'>93.184.216.34</SPAN>", []],
 			'IPv6 footer'             => ['_v6', '<span class="cf-footer-item">2a00:1450::5</span>', []],
 			'footer, no quotes'       => ['_v4', '<span class=cf-footer-item>93.184.216.34</span>', []],
+			'footer, upper case'      => ['_v4', '<SPAN CLASS="cf-footer-item">93.184.216.34</SPAN>', []],
+			'footer, blanks round ='  => ['_v4', '<span class = "cf-footer-item">93.184.216.34</span>', []],
 		];
 	}
 
