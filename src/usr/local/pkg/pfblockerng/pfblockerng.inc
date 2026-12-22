@@ -1172,12 +1172,17 @@ function pfb_iso_timestamp(string $raw): string {
 
 // Returns TRUE only for a legacy bare pfB_ alias on an IPv4-family rule that
 // still needs the '_v4' suffix appended. Addresses already ending in '_v4' or
-// '_v6' are left alone (issue #360: a 'pfB_*_v6' alias must never become 'pfB_*_v6_v4').
-function pfb_rule_alias_needs_v4_suffix($address, $ipprotocol) {
+// '_v6' are left alone (the '_v6' skip mirrors the NAT-rule upgrade path and
+// fixes issue #360: a 'pfB_*_v6' alias must never become 'pfB_*_v6_v4').
+//
+// With $alias_names, the names of the configured aliases, also only when '<address>_v4' is one of them and the address is
+// not (issue #5462); without them only the form of the name is judged.
+function pfb_rule_alias_needs_v4_suffix($address, $ipprotocol, ?array $alias_names = NULL) {
 	return str_starts_with((string) $address, 'pfB_') &&
 	       !str_ends_with((string) $address, '_v4') &&
 	       !str_ends_with((string) $address, '_v6') &&
-	       $ipprotocol === 'inet';
+	       $ipprotocol === 'inet' &&
+	       ($alias_names === NULL || (in_array("{$address}_v4", $alias_names, TRUE) && !in_array($address, $alias_names, TRUE)));
 }
 
 // Collect the auto-rule suffix already in use by an existing pfB_ firewall rule (issue #713).
@@ -30321,6 +30326,8 @@ function pfb_dot_rule_placed(array $rules, ?string $order, PfbToggle $float = Pf
  *                                this used to coerce to '') can no longer reach here.
  * @param array  $in_ifaces       Inbound interface names.
  * @param array  $out_ifaces      Outbound interface names.
+ * @param ?array $alias_names     Names of the configured aliases: a user rule's old alias name gets '_v4' only when that
+ *                                finds one (issue #5462). NULL judges the name alone.
  * @return array The new filter/rule array to write back to config.xml.
  */
 function pfb_build_autorule_list(
@@ -30329,7 +30336,8 @@ function pfb_build_autorule_list(
 	?string $order,
 	PfbToggle $float,
 	array   $in_ifaces,
-	array   $out_ifaces
+	array   $out_ifaces,
+	?array  $alias_names = NULL
 ): array {
 	// $float arrives as a PfbToggle (issue #1887); $order
 	// arrives pre-defaulted to 'order_0' from the call site (#532) but is accepted nullable too.
@@ -30369,7 +30377,7 @@ function pfb_build_autorule_list(
 		// Upgrade previous IPv4 pfBlockerNG alias names to '_v4' suffix format — the ONLY
 		// permitted content change to a user rule.
 		foreach (array('source', 'destination') as $rtype) {
-			if (pfb_rule_alias_needs_v4_suffix($rule[$rtype]['address'] ?? '', $rule['ipprotocol'] ?? '')) {
+			if (pfb_rule_alias_needs_v4_suffix($rule[$rtype]['address'] ?? '', $rule['ipprotocol'] ?? '', $alias_names)) {
 				$rule[$rtype]['address'] = "{$rule[$rtype]['address']}_v4";
 			}
 		}
