@@ -8068,9 +8068,9 @@ function pfb_sync_status_locked(string $ledger_dir, callable $fn, float $timeout
 		return;
 	}
 	try {
-		// Staged files of writes that were interrupted. By age: a writer whose lock wait ran out stages without the lock.
-		foreach (glob("{$ledger_dir}/.pfb_sync_status.*") ?: [] as $stale) {
-			if (time() - (int) @filemtime($stale) > 3600) {
+		// Staged files of writes that were interrupted, an earlier version's included. By age: a writer whose lock wait ran out stages without the lock.
+		foreach ([...(glob("{$ledger_dir}/.pfb_sync_status.*") ?: []), "{$ledger_dir}/pfb_sync_status.json.tmp"] as $stale) {
+			if (is_file($stale) && time() - (int) @filemtime($stale) > 3600) {
 				@unlink($stale);
 			}
 		}
