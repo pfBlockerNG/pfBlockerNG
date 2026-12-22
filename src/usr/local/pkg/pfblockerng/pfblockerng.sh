@@ -2491,6 +2491,70 @@ processxlsx() {
 			LC_ALL=C awk 'length($0) >= 4096 { long = 1; next } long { long = 0; next } { print }' |
 			grep -aoEw "(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)" > "${xlsxstage}"
 	xlsxrc=$?
+	# issue #5372: the pass above lists every address. This one takes each entry of a cell that is
+	# exactly one network or one range, and marks the addresses it was read from ("address -"), one
+	# listed occurrence each, so the entry takes their place. An entry ends at the cell's edge, a
+	# blank, a comma, a semicolon or a line break. A semicolon can also end an escaped character: the
+	# text after one is no entry, unless it is an escaped blank or line break. Nothing is taken next
+	# to a cut at 4096 bytes, or from a cell whose text is stored in parts (more than one <t>), as
+	# the entry may go on there. A cell holds at most 32767 characters, so never 4096 entries.
+	# An address stays listed where the list parser may not load it from the entry. It reads a range
+	# as networks and may drop all but the first address of each (CIDR Limit, reserved blocks), so
+	# the last one stays, unless it is even and thus a network of its own. It rewrites a /24 to end
+	# in .0, so any other address of one stays. It refuses a range with leading zeros.
+	if [ "${xlsxrc}" -eq 0 ] && [ ! -s "${xlsxtarrc}" ]; then
+		{ "${pathtar}" -xOf "$1" "xl/sharedStrings.xml" || echo "$?" > "${xlsxtarrc}"; } |
+			LC_ALL=C tr ' \t\r,;>' '[\n*]' | LC_ALL=C fold -b -w 4096 |
+			LC_ALL=C awk '
+				BEGIN {
+					padded = "(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)"
+					octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])"
+					network = padded "\\." padded "\\." padded "\\." padded "/0*([12]?[0-9]|3[0-2])"
+					address = octet "\\." octet "\\." octet "\\." octet
+					entry = "^(" network "|" address "-" address ")$"
+				}
+				function number(ip,   o) { split(ip, o, "."); return ((o[1] * 256 + o[2]) * 256 + o[3]) * 256 + o[4] }
+				function take(e,   ends, low, high) {
+					print e
+					if (split(e, ends, "/") == 2) {
+						if (ends[2] + 0 != 24 || number(ends[1]) % 256 == 0) print ends[1] " -"
+						return
+					}
+					split(e, ends, "-")
+					low = ends[1]; high = ends[2]
+					if (number(low) > number(high)) { low = ends[2]; high = ends[1] }
+					print low " -"
+					if (high == low || number(high) % 2 == 0) print high " -"
+				}
+				{
+					doubt = cut || length($0) >= 4096
+					cut = length($0) >= 4096
+					at = index($0, "<")
+					text = at ? substr($0, 1, at - 1) : $0
+					if (!doubt) sub(/&#(0*(9|10|13|32)|x0*(9|[aAdD]|20))$/, "", text)
+					if (open && !doubt && !glued && text ~ entry && found < 4096) taken[++found] = text
+					glued = doubt || text ~ /&[^&]*$/
+				}
+				at {
+					tag = substr($0, at + 1)
+					sub(/[A-Za-z0-9_]+:/, "", tag)
+					open = glued = 0
+					if (tag ~ /^t\/?$/) { parts++; open = 1 }
+					if (tag ~ /^!/) parts++ # a comment or CDATA section: the text goes on behind it
+					if (tag ~ /^\/(si|is)$/ && parts == 1 && found < 4096) for (i = 1; i <= found; i++) take(taken[i])
+					if (tag ~ /^\/?(si|is)$/) parts = found = 0
+				}' >> "${xlsxstage}"
+		xlsxrc=$?
+	fi
+	if [ "${xlsxrc}" -eq 0 ] && [ ! -s "${xlsxtarrc}" ]; then
+		LC_ALL=C sort -o "${xlsxstage}" "${xlsxstage}" &&
+			LC_ALL=C awk '
+				$1 != last { if (count > 0) print last; last = $1; count = 0 }
+				{ count += (NF > 1) ? -1 : 1 }
+				END { if (count > 0) print last }' "${xlsxstage}" > "${xlsxstage}.new" &&
+			mv -f "${xlsxstage}.new" "${xlsxstage}"
+		xlsxrc=$?
+	fi
 	# tar's stashed status is read only when `grep` ran to completion -- exit 0 or
 	# its no-match 1 -- and BEFORE the publish: a partial read still emits an
 	# address for `grep` to match, so publishing would be issue #2666's defect
@@ -2517,7 +2581,7 @@ processxlsx() {
 	if [ "${xlsxrc}" -ne 0 ]; then
 		# -rf, not -f: crash-leftover DIRECTORY debris here would otherwise survive
 		# every later run and keep refusing the feed.
-		rm -rf "${xlsxstage}"
+		rm -rf "${xlsxstage}" "${xlsxstage}.new"
 		echo 'XLSX processing failed'
 		echo " [ ${alias} ] XLSX processing failed, exit ${xlsxrc}; keeping existing [ ${now} ]" >> "${errorlog}"
 		return "${xlsxrc}"
