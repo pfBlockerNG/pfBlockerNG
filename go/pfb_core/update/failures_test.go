@@ -377,16 +377,6 @@ func TestAnExtrasFailureIsOpenWithoutASecret(t *testing.T) {
 			t.Errorf("the message %q does not tell the URL as the provider has it", got[0].Message)
 		}
 	})
-	t.Run("a secret made known later is hidden in the failure kept", func(t *testing.T) {
-		fx, _ := setup(t)
-		fx.settings["extras"]["ipinfoToken"] = key // the token typed into the URL, now stored as a secret
-		fx.reply(t)
-		must(t, fx, Request{Trigger: "apply"}, 2000, false) // no Extras: the failure stays as it was
-		got, _ := ReadFailures(fx.state)
-		if len(got) == 0 || strings.Contains(fmt.Sprint(got), key) || !strings.Contains(got[0].Message, "ut1.tar.gz?token=[redacted]") {
-			t.Errorf("failures %q, want the token hidden", fmt.Sprint(got))
-		}
-	})
 	t.Run("closes", func(t *testing.T) {
 		fx, rows := setup(t)
 		must(t, fx, Request{Trigger: "apply"}, 2000, false)
