@@ -5444,8 +5444,12 @@ function pfb_lock_open(string $path, string $mode = 'c') {
 	if ($handle === FALSE) {
 		return FALSE;
 	}
-	$stat = fstat($handle);
-	if (is_array($stat) && ($stat['mode'] & 0077) !== 0 && !is_link($path)) {
+	// The mode is corrected only when the opened file is a regular file and is still the one at that path.
+	$opened = fstat($handle);
+	clearstatcache(TRUE, $path);
+	$named = @lstat($path);
+	if ($opened !== FALSE && $named !== FALSE && ($opened['mode'] & 0077) !== 0 && ($opened['mode'] & 0170000) === 0100000 &&
+	    $opened['nlink'] === 1 && $opened['dev'] === $named['dev'] && $opened['ino'] === $named['ino']) {
 		@chmod($path, 0600);
 	}
 	return $handle;
