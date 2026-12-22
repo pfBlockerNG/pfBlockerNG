@@ -507,11 +507,18 @@ $pfb_hook_scripts_json = json_encode($options_script, JSON_HEX_TAG | JSON_HEX_AM
 		}
 	}
 
-	// Only a Starlark hook gets credential sets (issue #5490)
+	// A row's credential sets (issue #5490), found by its row: pfSense's renumber() after a row is deleted appends the number
+	// to a name ending in [] ("hook_credentials-1[]0"), so the name is set from the row's Script picker before the form posts.
+	function credentialsOf(script) {
+		var row = script.closest('.repeatable');
+		return row ? row.querySelector('select[id^="hook_credentials-"]') : null;
+	}
+
+	// Only a Starlark hook gets credential sets
 	function syncCredentials(rowid) {
 		var script = document.getElementById('hook_script-' + rowid);
-		var sets = document.getElementsByName('hook_credentials-' + rowid + '[]')[0];
-		if (script && sets) {
+		var sets = script ? credentialsOf(script) : null;
+		if (sets) {
 			sets.disabled = !/\.star$/.test(script.value);
 		}
 	}
@@ -549,7 +556,29 @@ $pfb_hook_scripts_json = json_encode($options_script, JSON_HEX_TAG | JSON_HEX_AM
 		// re-sync so the new row reflects its own When and resets a stale selection.
 		var add = document.getElementById('addrow');
 		if (add) {
-			add.addEventListener('click', function () { setTimeout(syncAll, 0); });
+			add.addEventListener('click', function () {
+				setTimeout(function () {
+					// the clone keeps the sets the last row was rendered with: a new row has none
+					var rows = document.querySelectorAll('.repeatable');
+					var sets = rows.length ? rows[rows.length - 1].querySelector('select[id^="hook_credentials-"]') : null;
+					if (sets) {
+						sets.selectedIndex = -1;
+					}
+					syncAll();
+				}, 0);
+			});
+		}
+		var scripts = document.querySelectorAll('select[id^="hook_script-"]');
+		if (scripts.length && scripts[0].form) {
+			scripts[0].form.addEventListener('submit', function () {
+				var all = document.querySelectorAll('select[id^="hook_script-"]');
+				for (var i = 0; i < all.length; i++) {
+					var sets = credentialsOf(all[i]);
+					if (sets) {
+						sets.name = sets.id = 'hook_credentials-' + rowidOf(all[i].id) + '[]';
+					}
+				}
+			});
 		}
 	});
 })();
