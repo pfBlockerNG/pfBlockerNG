@@ -25,7 +25,7 @@ from typing import Any
 import pytest
 
 from . import helpers as h
-from .conftest import CLIENT_LAN_IP, GUEST_TO_HOST_ALIAS, PFSENSE_LAN_IP, SmokeVM, _MockFeedServer
+from .conftest import CLIENT_LAN_IP, FIXTURES_DIR, GUEST_TO_HOST_ALIAS, PFSENSE_LAN_IP, SmokeVM, _MockFeedServer
 from .test_smoke_dns_gateway import GoToolchain, _goarch, _upload
 from .test_smoke_dns_gateway import go_toolchain as go_toolchain
 
@@ -96,10 +96,12 @@ class Box:
 
 
 @pytest.fixture(scope="module")
-def box(smoke_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> Iterator[Box]:
+def box(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Box]:
     """The branch's package, the rules above loaded, and civm's two more LAN addresses; all removed after."""
     h.deploy(smoke_vm)
-    port = int(mock_feeds.register("smoke5138.txt", "smoke5138\n").split("/")[2].split(":")[1])
+    server = _MockFeedServer(FIXTURES_DIR)  # the mock_feeds fixture lives for one test only
+    server.register("smoke5138.txt", "smoke5138\n")
+    server.start()
     values = {
         "save": SAVE,
         "tag": TAG,
@@ -107,21 +109,26 @@ def box(smoke_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> I
         "blocked": BLOCKED,
         "routed": ROUTED,
         "forwarded": FORWARDED,
-        "port": port,
+        "port": server.port,
         "internal": ONE_TO_ONE[0],
         "external": ONE_TO_ONE[1],
     }
-    ran = h.php_eval(smoke_vm, SETUP_PHP % values, timeout=120.0)
-    facts = dict(
-        line.split(" ", 1) for line in ran.stdout.splitlines() if line.split(" ", 1)[0] in {"GATEWAY", "LAN", "WAN"}
-    )
-    assert facts.keys() == {"GATEWAY", "LAN", "WAN"} and facts["GATEWAY"], f"setup failed:\n{ran.stdout}\n{ran.stderr}"
-    _client(client_vm, f"for a in {ONE_TO_ONE[0]} {ROUTED}; do ip addr add $a/24 dev $dev 2>/dev/null || true; done")
     try:
+        ran = h.php_eval(smoke_vm, SETUP_PHP % values, timeout=120.0)
+        facts = dict(
+            line.split(" ", 1) for line in ran.stdout.splitlines() if line.split(" ", 1)[0] in {"GATEWAY", "LAN", "WAN"}
+        )
+        assert facts.keys() == {"GATEWAY", "LAN", "WAN"} and facts["GATEWAY"], (
+            f"setup failed:\n{ran.stdout}\n{ran.stderr}"
+        )
+        _client(
+            client_vm, f"for a in {ONE_TO_ONE[0]} {ROUTED}; do ip addr add $a/24 dev $dev 2>/dev/null || true; done"
+        )
         h.apply_filter_sync(smoke_vm)
         wan, wan_ip = facts["WAN"].split()
-        yield Box(smoke_vm, facts["LAN"], wan, wan_ip, port)
+        yield Box(smoke_vm, facts["LAN"], wan, wan_ip, server.port)
     finally:
+        server.stop()
         _client(
             client_vm, f"for a in {ONE_TO_ONE[0]} {ROUTED}; do ip addr del $a/24 dev $dev 2>/dev/null || true; done"
         )
