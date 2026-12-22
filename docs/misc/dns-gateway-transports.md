@@ -279,8 +279,9 @@ start reads the config as root, so a refresh after the gateway has become Unboun
 include before any `directory:` is opened as written. The value is read as Unbound's lexer reads it (double or single
 quotes, backslash escapes kept), and a `..` in a relative path goes where the kernel takes it. Like the other keywords,
 `directory:` is read where it starts its line, as pfSense writes it, and in any clause, where Unbound accepts it only
-under `server:`; one whose value is on a later line, which Unbound reads, fails the load and is logged. Known divergence: the gateway reads the config as Unbound's start does; on a reload inside its
-`chroot:`, Unbound strips the chroot from each `directory:` and starts from where the previous start or reload left it,
+under `server:`; one whose value is on a later line, which Unbound reads, fails the load and is logged. Known
+divergence: the gateway reads the config as Unbound's start does; on a reload inside its `chroot:`, Unbound strips the
+chroot from each `directory:` and starts from where the previous start or reload left it,
 so a relative `directory:`, or one under the chroot after another, can leave it elsewhere. pfSense writes one absolute
 `directory:` equal to the chroot, which is the same directory on a start and on a reload. Known limit (#5353): a
 `directory:` that is absent, or is not a directory, under a parent only root may search looks the same to Unbound's user
