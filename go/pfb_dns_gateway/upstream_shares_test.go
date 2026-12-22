@@ -85,9 +85,10 @@ func TestTheWaitForAPlaceIsPartOfTheTimeout(t *testing.T) {
 	}
 	ask("the one that waited", "203.0.113.5:40000")
 	eventually(t, "the exchange to wait for a place", waitsForAPlace)
-	time.Sleep(u.timeout / 2) // what it waits: half its timeout
+	time.Sleep(u.timeout / 2) // it waits for three quarters of its timeout; the other is asked before it gets its place
 	ask("the other", "203.0.113.6:40000")
 	f.next()
+	time.Sleep(u.timeout / 4)
 	release[0]()
 	select {
 	case first := <-ended:
