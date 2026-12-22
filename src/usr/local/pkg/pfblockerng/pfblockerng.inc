@@ -18192,7 +18192,7 @@ function pfb_dnsbl_manifest_outdated(array $feeds): bool {
 	global $pfb;
 
 	$manifest = json_decode((string) @file_get_contents($pfb['unbound_py_sources']), TRUE);
-	if (!is_array($manifest) || !is_array($manifest['feeds'] ?? NULL) || !is_array($manifest['config'] ?? NULL)) {
+	if (!isset($manifest['feeds'], $manifest['config'])) {
 		return TRUE;
 	}
 	$published = array();
@@ -18200,22 +18200,17 @@ function pfb_dnsbl_manifest_outdated(array $feeds): bool {
 		$published[] = pfb_feed_manifest_row($feed['feed'], $feed['group'], $feed['log_flag'], $feed['provenance'],
 			$feed['mode'] ?? 'deny', empty($feed['top1m']) ? NULL : 'on');
 	}
-	// A published list this pass left out (nothing staged and its download not due, or it failed) is still served: a
-	// publication now would drop it. The change waits for the pass that builds that list.
-	if (array_diff(array_column($published, 'header'), array_column($feeds, 'header')) !== array()) {
+	$settings = pfb_unbound_py_manifest_settings();
+	if ($published === $feeds && array_intersect_key($manifest['config'], $settings) === $settings) {
 		return FALSE;
 	}
-	$settings = pfb_unbound_py_manifest_settings();
 	// Without its TOP1M source the publication would fail, and hold the reload of this pass's other changes.
 	if ($settings['top1m_enabled'] && !is_readable("{$pfb['dbdir']}/pfbalexawhitelist.txt")) {
+		pfb_logger("\nDNSBL group and setting changes not published: the TOP1M list is missing. Run an Update once it is"
+			. " downloaded, or turn TOP1M off", 2);
 		return FALSE;
 	}
-	foreach ($settings as $key => $value) {
-		if (($manifest['config'][$key] ?? NULL) !== $value) {
-			return TRUE;
-		}
-	}
-	return $published !== $feeds;
+	return TRUE;
 }
 
 function pfb_unbound_python_sources($feeds, array $publication_ops=array()) {
@@ -18240,7 +18235,8 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 	if (!is_array($feeds)) {
 		$feeds = array();
 	}
-	$top1m_enabled = (($pfb['dnsbl_top1m'] ?? PfbToggle::Off) === PfbToggle::On);
+	$settings = pfb_unbound_py_manifest_settings();
+	$top1m_enabled = $settings['top1m_enabled'];
 	$top1m_source = "{$pfb['dbdir']}/pfbalexawhitelist.txt";
 	$top1m_target = $pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt';
 	if ($top1m_enabled && (is_link($top1m_source) || !is_file($top1m_source) || !is_readable($top1m_source))) {
@@ -18481,7 +18477,6 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 		}
 	}
 
-	$settings = pfb_unbound_py_manifest_settings();
 	$manifest = array(
 		'version'	=> 1,
 		'config'	=> array(
@@ -18496,7 +18491,7 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 			// "re-locked on Cron/Force" semantic. Only pfb_unbound_python_sources_unlock()
 			// (the incremental alerts dnsbl_remove path) repopulates user_unlock.
 			'user_unlock'	=> array(),
-			'top1m_enabled'	=> $settings['top1m_enabled'],
+			'top1m_enabled'	=> $top1m_enabled,
 			'builtin_log_flag'	=> $settings['builtin_log_flag']
 		),
 		'feeds'		=> $manifest_feeds

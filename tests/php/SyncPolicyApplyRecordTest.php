@@ -364,12 +364,7 @@ final class SyncPolicyApplyRecordTest extends TestCase
 	public function testAPassGoesOnPastAnAdblockLineOfADotAlone(): void
 	{
 		$this->seedRecord('waiting');
-		$this->seedApplyEnvironment();
-		$GLOBALS['pfb']['dnsbl_file'] = $this->dir . '/pfb_dnsbl';
-		$GLOBALS['pfb']['dnsbldir']   = $this->dir;
-		PfbConfig::write('dnsbl/pfb_dnsbl', 'on');
-		PfbConfig::write('dnsbl/pfb_dnsvip_auto', 'on');
-		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/whitelist', '');
+		$this->seedDnsblEnvironment();
 		config_set_path('installedpackages/pfblockerngdnsbl/config', [[
 			'aliasname' => 'Lists',
 			'action'    => 'unbound',
@@ -481,20 +476,78 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		$this->assertSame($want, $this->updateWith($groups, $settings)['config'][$key]);
 	}
 
+	/** @return iterable<string,array{0:list<string>}> */
+	public static function refusedGroups(): iterable
+	{
+		yield 'a list added'    => [['C', 'A', 'B']];
+		yield 'a list replaced' => [['C', 'A']];
+	}
+
 	/**
-	 * issue #5497. Given a published list that a pass left out (nothing staged, its download not due)
-	 * When the rows that remain differ from the manifest
-	 * Then no publication is asked for: it would drop the list the resolver still serves.
+	 * issue #5497. Given a publication refused because the lists do not fit in RAM
+	 * When the next Update brings a whitelist edit and the lists still do not fit
+	 * Then that edit is applied to the lists in use, and once they fit an Update publishes the refused change.
 	 */
-	public function testAListLeftOutOfAPassDoesNotAskForAPublication(): void
+	#[DataProvider('refusedGroups')]
+	public function testARefusedPublicationHoldsNoLaterChangeAndGoesOutOnceItFits(array $names): void
 	{
 		$this->seedDnsblEnvironment();
+		config_set_path('unbound/enable', '');	// only a pass with the Resolver on writes the whitelist
 		$this->updateWith([self::customGroup('A'), self::customGroup('B')]);
-		$a = pfb_feed_manifest_row('A_custom', 'DNSBL_A', '3', 'user');
-		$b = pfb_feed_manifest_row('B_custom', 'DNSBL_B', '1', 'user');
+		$groups = array_map(self::customGroup(...), $names);
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+		try {
+			$this->assertSame(['DNSBL_A/1', 'DNSBL_B/1'], self::manifestRows($this->updateWith($groups)), 'before-state: the new lists are refused');
 
-		$this->assertTrue(pfb_dnsbl_manifest_outdated([$a, $b]), 'both lists are there and A has another mode');
-		$this->assertFalse(pfb_dnsbl_manifest_outdated([$a]), 'B is left out');
+			$manifest = $this->updateWith($groups, ['whitelist' => base64_encode("allowed.example.com\n")]);
+			$this->assertSame(['DNSBL_A/1', 'DNSBL_B/1'], self::manifestRows($manifest), 'still refused');
+			$this->assertContains('allowed.example.com', $manifest['config']['user_whitelist']);
+			$this->assertStringContainsString('allowed.example.com', (string) file_get_contents($GLOBALS['pfb']['unbound_py_wh']));
+			$this->assertEmpty($GLOBALS['pfb']['dnsbl_publish_failed'], 'the reload is not held');
+		} finally {
+			unset($GLOBALS['pfb_test_sysctl']['hw.usermem']);
+		}
+
+		$this->assertSame(array_map(static fn (string $name): string => "DNSBL_{$name}/1", $names), self::manifestRows($this->updateWith($groups)));
+	}
+
+	/** issue #5497: a scheduled pass builds only the lists that are due and leaves saved changes pending, so it publishes none. */
+	public function testAScheduledPassDoesNotPublishASavedChange(): void
+	{
+		$this->seedDnsblEnvironment();
+		$groups = [self::customGroup('A'), self::customGroup('B')];
+		$this->updateWith($groups);
+		$GLOBALS['pfb']['scheduled_runtime_cron'] = TRUE;
+		config_set_path('installedpackages/pfblockerngdnsbl/config', array_reverse($groups));
+
+		sync_package_pfblockerng();
+
+		$rows = self::manifestRows(json_decode((string) file_get_contents($GLOBALS['pfb']['unbound_py_sources']), TRUE));
+		$this->assertSame(['DNSBL_A/1', 'DNSBL_B/1'], $rows);
+	}
+
+	/** issue #5497: with no list left the pass takes its own branch, which publishes the empty manifest. */
+	public function testAnUpdateWithoutListsPublishesTheEmptyManifestWithTheSettings(): void
+	{
+		$this->seedDnsblEnvironment();
+		$this->updateWith([self::customGroup('A')]);
+
+		$manifest = $this->updateWith([], ['tld_wildcard_blacklist' => base64_encode("zip\n")]);
+
+		$this->assertSame([], $manifest['feeds']);
+	}
+
+	/** issue #5497: a Permit list compares equal to its published row. */
+	public function testAPublishedPermitListIsNotOutdated(): void
+	{
+		$this->seedDnsblEnvironment();
+		$this->updateWith([self::customGroup('A')]);
+		$rows = [pfb_feed_manifest_row('A_custom', 'DNSBL_A', '1', 'feed', 'permit', 'on')];
+		$this->assertTrue(pfb_dnsbl_manifest_outdated($rows), 'before-state: it is published as a block list');
+
+		$this->assertIsArray(pfb_unbound_python_sources($rows));
+
+		$this->assertFalse(pfb_dnsbl_manifest_outdated($rows));
 	}
 
 	/** issue #5497: without its TOP1M source a publication fails and holds the reload of every other change. */
@@ -506,7 +559,9 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		$this->assertFalse(pfb_dnsbl_manifest_outdated($rows), 'before-state: nothing changed');
 		$GLOBALS['pfb']['dnsbl_top1m'] = PfbToggle::On;
 
+		file_put_contents($GLOBALS['pfb']['log'], '');
 		$this->assertFalse(pfb_dnsbl_manifest_outdated($rows), 'TOP1M is on, its list is not there yet');
+		$this->assertStringContainsString('TOP1M list is missing', (string) file_get_contents($GLOBALS['pfb']['log']), 'the log says why the change waits');
 		file_put_contents($this->dir . '/pfbalexawhitelist.txt', "example.com\n");
 		$this->assertTrue(pfb_dnsbl_manifest_outdated($rows), 'its list arrived');
 	}

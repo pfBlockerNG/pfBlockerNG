@@ -3424,7 +3424,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	#########################################
 
 	// issue #5497: a changed group order, mode or manifest setting is published even when no list was built again.
-	if (!$pfb['domain_update'] && !empty($lists_dnsbl_all) && pfb_dnsbl_manifest_outdated($pfb_py_feeds)) {
+	// A scheduled pass applies no saved change, so it leaves this to the next full pass.
+	$pfb_dnsbl_republish = !$pfb['domain_update'] && !empty($lists_dnsbl_all) && empty($pfb['scheduled_runtime_cron'])
+	    && pfb_dnsbl_manifest_outdated($pfb_py_feeds);
+	if ($pfb_dnsbl_republish) {
 		$pfb['domain_update'] = TRUE;
 	}
 
@@ -3439,6 +3442,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			// parse/normalise/classify (the dropped shell/PHP passes) and emits
 			// pfb_py_count itself.
 			$pfb_dnsbl_published = pfb_dnsbl_publish_result(pfb_unbound_python_sources($pfb_py_feeds) !== FALSE);
+			// No list is new here, and lists that do not fit are refused again in every pass: the hold for them would
+			// keep the whitelist, the ini and every reload back for good.
+			if ($pfb_dnsbl_republish && $pfb['dnsbl_publish_refused']) {
+				$pfb['domain_update'] = $pfb['dnsbl_publish_refused'] = $pfb['dnsbl_publish_failed'] = FALSE;
+				pfb_logger("\n The whitelist and the other settings of this Update apply to the lists in use.", 1);
+			}
 		}
 
 		else {
