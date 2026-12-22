@@ -266,8 +266,8 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 	}
 	h.seq++
 	round := h.next
+	h.wake() // under mu, so run's drain after a busy try takes this wake too: a later one would skip the backoff
 	h.mu.Unlock()
-	h.wake()
 	select {
 	case <-round.done:
 	case <-time.After(h.answerWait):
