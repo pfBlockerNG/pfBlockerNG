@@ -1,0 +1,272 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * A plain row whose host sits before its first comma is kept when it leads a feed.
+ * CSV state stays across the rows of one feed. The loop is not a function, so the
+ * scrub-to-domain region is eval-extracted from pfblockerng_apply.inc; a missing
+ * region fails the bootstrap.
+ */
+final class DnsblCsvLeadingRowsTest extends TestCase
+{
+	private static string $region;
+
+	private string $failLog = '';
+	private string $mainLog = '';
+	private mixed $savedPfb = NULL;
+
+	public static function setUpBeforeClass(): void
+	{
+		$src = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc');
+		if ($src === FALSE) {
+			throw new RuntimeException('test bootstrap: failed to read pfblockerng_apply.inc');
+		}
+		if (!preg_match(
+			'/(\t+\$line = pfb_dnsbl_scrub_line\(\$line\);\n.*?\$lite = FALSE;\n.*?@fwrite\(\$dhandle, \$domain_data\)[^\n]*\n[^\n]*\n[^\n]*\n\t+\})/s',
+			$src,
+			$m
+		)) {
+			throw new RuntimeException('test bootstrap: DNSBL scrub-to-plain-path region not found');
+		}
+		self::$region = "foreach ([0] as \$pfb_test_iter) {\n{$m[1]}\n}\n";
+	}
+
+	protected function setUp(): void
+	{
+		$this->failLog = (string) tempnam(sys_get_temp_dir(), 'pfb_csvlead_fail_');
+		$this->mainLog = (string) tempnam(sys_get_temp_dir(), 'pfb_csvlead_log_');
+		$this->savedPfb = $GLOBALS['pfb'] ?? NULL;
+	}
+
+	protected function tearDown(): void
+	{
+		@unlink($this->failLog);
+		@unlink($this->mainLog);
+		$GLOBALS['pfb'] = $this->savedPfb;
+	}
+
+	/**
+	 * One feed. CSV state is kept from row to row; $custom and $abp_feed stay false.
+	 *
+	 * @param list<string> $rows
+	 * @return array{domains: list<string>, ipv4: list<string>, errors: int}
+	 */
+	private function feed(array $rows, PfbDnsblParseMode $mode, string $dnsblIp): array
+	{
+		file_put_contents($this->failLog, '');
+		unset($GLOBALS['pfb']['parse_fail_rows']);
+		$pfb = [
+			'dnsbl_parse_mode'    => $mode,
+			'dnsbl_parse_err'     => $this->failLog,
+			'dnsbl_ip'            => $dnsblIp,
+			'supp'                => PfbToggle::Off,
+			'log'                 => $this->mainLog,
+			'feed_notice_budget'  => [],
+		];
+		$GLOBALS['pfb'] = $pfb;
+		$header = 'testfeed';
+		$dnsbl_lineno = 0;
+		$pfb_scheme_skipped = 0;
+		$abp_feed = FALSE;
+		$abp_regex_budget = PFB_ABP_REGEX_IP4_MAX_EXPANSIONS;
+		$domain_data_ip = [];
+		$domain_data_ip6 = [];
+		$ipcount = 0;
+		$dnsbl_skip = [];
+		$custom = FALSE;
+		$csv_parser = FALSE;
+		$run_once = FALSE;
+		$csv_type = '';
+		$rev_format = FALSE;
+		$alienvault_types = array_flip(['domain', 'hostname', 'URL']);
+		$dhandle = fopen('php://memory', 'w+');
+		if ($dhandle === FALSE) {
+			throw new RuntimeException('test bootstrap: failed to open the domain sink');
+		}
+		foreach ($rows as $feedLine) {
+			$dnsbl_lineno++;
+			$line = $feedLine;
+			$oline = $feedLine;
+			eval(self::$region);
+		}
+		rewind($dhandle);
+		$domains = [];
+		while (($row = fgets($dhandle)) !== FALSE) {
+			$domains[] = json_decode($row, TRUE, 512, JSON_THROW_ON_ERROR)[1];
+		}
+		fclose($dhandle);
+		$logged = (string) file_get_contents($this->failLog);
+		return [
+			'domains' => $domains,
+			'ipv4'    => $domain_data_ip,
+			'errors'  => $logged === '' ? 0 : substr_count($logged, "\n"),
+		];
+	}
+
+	/**
+	 * @return array<string, array{0: list<string>, 1: PfbDnsblParseMode, 2: string, 3: list<string>, 4: list<string>, 5: int}>
+	 */
+	public static function feedProvider(): array
+	{
+		$hosts = [
+			'0.0.0.0 alpha.example.com remark, with, commas',
+			'127.0.0.1 beta.example.net remark, with, commas',
+			'0.0.0.0 gamma.example.org',
+		];
+		$hostDomains = ['alpha.example.com', 'beta.example.net', 'gamma.example.org'];
+		$cases = [];
+		foreach ([PfbDnsblParseMode::Ports, PfbDnsblParseMode::Strict, PfbDnsblParseMode::Lenient] as $mode) {
+			$cases["hosts {$mode->value} comma rows first"] = [$hosts, $mode, 'Deny_Both', $hostDomains, [], 0];
+			$cases["hosts {$mode->value} comma rows last"] = [
+				array_reverse($hosts), $mode, 'Deny_Both', array_reverse($hostDomains), [], 0,
+			];
+		}
+
+		$addressRows = [
+			'http://198.51.100.7/a,b,c',
+			'http://198.51.100.8/d,e,f',
+			'http://198.51.100.9/x',
+		];
+		$addressIps = ['198.51.100.7', '198.51.100.8', '198.51.100.9'];
+		$cases['address urls comma rows first'] = [$addressRows, PfbDnsblParseMode::Ports, 'Deny_Both', [], $addressIps, 0];
+		$cases['address urls comma rows last'] = [
+			array_reverse($addressRows), PfbDnsblParseMode::Ports, 'Deny_Both', [], array_reverse($addressIps), 0,
+		];
+		$cases['address urls dnsbl_ip disabled comma rows first'] = [
+			$addressRows, PfbDnsblParseMode::Ports, 'Disabled', [], [], 0,
+		];
+		$cases['address urls dnsbl_ip disabled comma rows last'] = [
+			array_reverse($addressRows), PfbDnsblParseMode::Ports, 'Disabled', [], [], 0,
+		];
+
+		$queryRows = [
+			'https://alpha.example.com/search?q=one,two,three',
+			'https://beta.example.net/look?q=four,five,six',
+			'gamma.example.org',
+		];
+		$queryDomains = ['alpha.example.com', 'beta.example.net', 'gamma.example.org'];
+		$cases['query urls lenient comma rows first'] = [
+			$queryRows, PfbDnsblParseMode::Lenient, 'Deny_Both', $queryDomains, [], 0,
+		];
+		$cases['query urls lenient comma rows last'] = [
+			array_reverse($queryRows), PfbDnsblParseMode::Lenient, 'Deny_Both', array_reverse($queryDomains), [], 0,
+		];
+		$cases['query urls ports comma rows first'] = [
+			$queryRows, PfbDnsblParseMode::Ports, 'Deny_Both', ['gamma.example.org'], [], 2,
+		];
+		$cases['query urls ports comma rows last'] = [
+			array_reverse($queryRows), PfbDnsblParseMode::Ports, 'Deny_Both', ['gamma.example.org'], [], 2,
+		];
+
+		$cases['only comma rows'] = [[
+			'0.0.0.0 only-a.example.com remark, with, commas',
+			'0.0.0.0 only-b.example.net remark, with, commas',
+		], PfbDnsblParseMode::Ports, 'Deny_Both', ['only-a.example.com', 'only-b.example.net'], [], 0];
+
+		$plain = [
+			'0.0.0.0 lead-a.example.com remark, with, commas',
+			'0.0.0.0 lead-b.example.net remark, with, commas',
+		];
+		$ptHeader = 'phish_id,url,phish_detail_url,submission_time,verified,verification_time,online,target';
+		$cases['phishtank header below two plain rows'] = [[
+			...$plain,
+			$ptHeader,
+			'7,http://listed.example.org/login,http://detail.example/7,2026-01-01,yes,2026-01-01,yes,Other',
+		], PfbDnsblParseMode::Lenient, 'Deny_Both', [
+			'lead-a.example.com', 'lead-b.example.net', 'listed.example.org',
+		], [], 0];
+		$cases['otx header below two plain rows'] = [[
+			...$plain,
+			'Indicator type,Indicator,Description',
+			'URL,http://pulse.example.org/a,noted',
+			'domain,pulse-name.example.com,noted',
+			'hostname,pulse-host.example.net,noted',
+		], PfbDnsblParseMode::Lenient, 'Deny_Both', [
+			'lead-a.example.com', 'lead-b.example.net', 'pulse.example.org',
+			'pulse-name.example.com', 'pulse-host.example.net',
+		], [], 0];
+
+		$cases['unknown columns then a plain row'] = [[
+			'1,2,see other.example',
+			'note word,x,y',
+			'2026-01-01,http://b.example.org/,x',
+			'plain.example.com',
+		], PfbDnsblParseMode::Lenient, 'Deny_Both', ['plain.example.com'], [], 3];
+
+		// The first column holds several words: none of them is the row's host.
+		$wordy = [
+			'Fake shop.example login page,http://ads.example.net/x,2026-12-01',
+			'Host 8.8.8.8 seen,ads.example.net,tag',
+			'Dec 21 2026,ads.example.net,tag',
+			'12:30 shop.example seen,ads.example.net,tag',
+			'21.12.2026 shop.example seen,ads.example.net,tag',
+			'31.12.2026 8.8.8.8 seen,ads.example.net,tag',
+			'1.5 shop.example seen,ads.example.net,tag',
+		];
+		foreach ([PfbDnsblParseMode::Ports, PfbDnsblParseMode::Strict, PfbDnsblParseMode::Lenient] as $mode) {
+			$cases["unknown columns led by several words {$mode->value}"] = [$wordy, $mode, 'Deny_Both', [], [], count($wordy)];
+		}
+
+		$semicolon = ['ads.example.com;tag1,tag2,tag3', 'plain.example.net'];
+		$cases['semicolon columns lenient comma row first'] = [
+			$semicolon, PfbDnsblParseMode::Lenient, 'Deny_Both', ['ads.example.com', 'plain.example.net'], [], 0,
+		];
+		$cases['semicolon columns lenient comma row last'] = [
+			array_reverse($semicolon), PfbDnsblParseMode::Lenient, 'Deny_Both', ['plain.example.net', 'ads.example.com'], [], 0,
+		];
+		foreach (['::1', '0', '127.0.0.1'] as $address) {
+			$cases["hosts row at {$address} with a comma remark"] = [
+				["{$address} ads.example.com remark, with, commas"], PfbDnsblParseMode::Ports, 'Deny_Both', ['ads.example.com'], [], 0,
+			];
+		}
+
+		$cases['phishtank rows'] = [[
+			$ptHeader,
+			'7,http://listed.example.org/login,http://detail.example/7,2026-01-01,yes,2026-01-01,yes,Other',
+			'8,http://second.example.org/a,http://detail.example/8,2026-01-02,yes,2026-01-02,yes,Other',
+		], PfbDnsblParseMode::Lenient, 'Deny_Both', ['listed.example.org', 'second.example.org'], [], 0];
+		$cases['otx rows'] = [[
+			'Indicator type,Indicator,Description',
+			'URL,http://pulse.example.org/a,noted',
+			'domain,pulse-name.example.com,noted',
+			'hostname,pulse-host.example.net,noted',
+		], PfbDnsblParseMode::Lenient, 'Deny_Both', [
+			'pulse.example.org', 'pulse-name.example.com', 'pulse-host.example.net',
+		], [], 0];
+		$cases['et rows'] = [[
+			'domain, category, score',
+			'et-one.example.com,other,10',
+			'et-two.example.net,other,20',
+		], PfbDnsblParseMode::Lenient, 'Deny_Both', ['et-one.example.com', 'et-two.example.net'], [], 0];
+		$cases['bambenek rows'] = [[
+			'one.example,Domain used by X,2026-12-01 10:00,http://osint.bambenekconsulting.com/manual/x.txt',
+			'two.example,Domain used by X,2026-12-01 10:00,http://osint.bambenekconsulting.com/manual/x.txt',
+		], PfbDnsblParseMode::Lenient, 'Deny_Both', ['one.example', 'two.example'], [], 0];
+
+		return $cases;
+	}
+
+	/**
+	 * @param list<string> $rows
+	 * @param list<string> $domains
+	 * @param list<string> $ipv4
+	 */
+	#[DataProvider('feedProvider')]
+	public function testEachFeedYieldsItsDomainsAddressesAndParseErrors(
+		array $rows,
+		PfbDnsblParseMode $mode,
+		string $dnsblIp,
+		array $domains,
+		array $ipv4,
+		int $parseErrors
+	): void {
+		$got = $this->feed($rows, $mode, $dnsblIp);
+		$this->assertSame($domains, $got['domains']);
+		$this->assertSame($ipv4, $got['ipv4']);
+		$this->assertSame($parseErrors, $got['errors']);
+	}
+}

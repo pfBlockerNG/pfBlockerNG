@@ -102,10 +102,10 @@ final class PfbDnsblCsvExtractTest extends TestCase
 
 	public function testBbcWithWrongColumnCountFails(): void
 	{
-		$csvline = ['bbc-malicious.example.com', 'x']; // 2 cols, not 4
-		$r = $this->extract('raw-bbc', $csvline, '', TRUE);
+		$csvline = ['bbc-short.example.com', 'x']; // 2 cols, not 4
+		$r = $this->extract('bbc-short.example.com,x', $csvline, '', TRUE);
 		$this->assertSame('skip', $r['action']);
-		$this->assertStringContainsString('raw-bbc', (string) file_get_contents($this->parseErr));
+		$this->assertStringContainsString('bbc-short.example.com,x', (string) file_get_contents($this->parseErr));
 	}
 
 	// Hostile input: a quoted CSV field with an embedded comma is ONE column after

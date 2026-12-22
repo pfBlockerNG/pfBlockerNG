@@ -238,13 +238,8 @@ final class DnsblFeedRowTrustTest extends TestCase
 	public function testAUrlRowWithAProviderNameInColumnFourIsNotABambenekRow(): void
 	{
 		foreach ([
-			'http://other.example/?x=1,2,3,http://osint.bambenekconsulting.com/',
-			'http://other.example/a,b,c,http://osint.bambenekconsulting.com/,extra',
-			'other.example/a,b,c,osint.bambenekconsulting.com',
 			'other.example:80,b,c,osint.bambenekconsulting.com',
 			'other.example,b,c,osint.bambenekconsulting.com,extra',
-			'other.example?q=1,b,c,osint.bambenekconsulting.com',
-			'other.example#f,b,c,osint.bambenekconsulting.com',
 			'0.0.0.0 other.example,a,b,osint.bambenekconsulting.com',
 			"other.example\t,b,c,osint.bambenekconsulting.com",
 			'other.example,b,c,osint.bambenekconsulting.com.other.example',
@@ -253,21 +248,41 @@ final class DnsblFeedRowTrustTest extends TestCase
 			$r = $this->csv($row);
 			$this->assertSame('skip', $r['action'], $row);
 		}
+		// A comma after '/', '?' or '#' sits past the host: the row stays whole, and it is not a Bambenek row.
+		foreach ([
+			'http://other.example/?x=1,2,3,http://osint.bambenekconsulting.com/',
+			'http://other.example/a,b,c,http://osint.bambenekconsulting.com/,extra',
+			'other.example/a,b,c,osint.bambenekconsulting.com',
+			'other.example?q=1,b,c,osint.bambenekconsulting.com',
+			'other.example#f,b,c,osint.bambenekconsulting.com',
+		] as $row) {
+			$before = is_file($this->parseErr) ? (string) file_get_contents($this->parseErr) : '';
+			$r = $this->csv($row);
+			$this->assertSame($row, $r['line'], $row);
+			$this->assertSame('', $r['csv_type'], $row);
+			$this->assertFalse($r['csv_parser'], $row);
+			$this->assertFalse($r['run_once'], $row);
+			$this->assertSame('use', $r['action'], $row);
+			$after = is_file($this->parseErr) ? (string) file_get_contents($this->parseErr) : '';
+			$this->assertSame($before, $after, $row);
+		}
 	}
 
-	public function testAStrayFirstRowInAPlainFeedCostsItselfAndTheNextRowOnly(): void
+	/** A row with no comma, tried as CSV only because a Bambenek row came first, is kept. */
+	public function testABambenekShapedFirstRowInAPlainFeedCostsNoOtherRow(): void
 	{
 		$out = $this->feedRows(['http://other.example,b,c,http://osint.bambenekconsulting.com/', 'good1.example', 'good2.example', 'good3.example']);
-		$this->assertSame(['http://other.example', 'good2.example', 'good3.example'], $out['staged']);
-		$this->assertSame(1, $out['skipped']);
+		$this->assertSame(['http://other.example', 'good1.example', 'good2.example', 'good3.example'], $out['staged']);
+		$this->assertSame(0, $out['skipped']);
+		$this->assertFileDoesNotExist($this->parseErr);
 	}
 
 	public function testAFirstColumnEndingInANewlineIsNotABambenekRow(): void
 	{
 		$ip4 = [];
 		$ip6 = [];
-		$r = pfb_dnsbl_csv_extract('raw', ["other.example\n", 'b', 'c', 'osint.bambenekconsulting.com'], '', TRUE, TRUE, ['domain' => 0],
-			TRUE, FALSE, $ip4, $ip6, 'hdr', 'raw', 3, $this->parseErr);
+		$r = pfb_dnsbl_csv_extract("other.example\n,b,c,osint.bambenekconsulting.com",
+			["other.example\n", 'b', 'c', 'osint.bambenekconsulting.com'], '', TRUE, TRUE, ['domain' => 0], TRUE, FALSE, $ip4, $ip6, 'hdr', 'raw', 3, $this->parseErr);
 		$this->assertSame('skip', $r['action']);
 	}
 
