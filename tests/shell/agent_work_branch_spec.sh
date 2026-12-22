@@ -42,6 +42,13 @@ Describe 'work-branch.sh branch naming'
     The stderr should include 'usage'
   End
 
+  It 'rejects an unknown option instead of adding it to the title'
+    When run sh "$script" issue 5 title --path shared
+    The status should equal 2
+    The output should equal ''
+    The stderr should include 'usage'
+  End
+
   It 'rejects a non-numeric issue number'
     When run sh "$script" issue abc "title"
     The status should equal 2
@@ -144,60 +151,69 @@ WT
   BeforeEach 'setup'
   AfterEach 'cleanup'
 
-  It 'fetches before add and initializes a relative worktree beneath the worktree root'
+  It 'fetches before add and initializes a worktree beneath the worktree root'
     add_origin || return 1
-    mkdir -p "$primary/nested"
-    When run sh -c 'cd "$1" && exec sh "$2" adr 41 tools --worktree --base HEAD --path nested/worktree' _ "$primary" "$script_abs"
+    When run sh -c 'cd "$1" && exec sh "$2" adr 41 tools --worktree --base HEAD' _ "$primary" "$script_abs"
     The status should equal 0
-    The output should equal "$(printf 'adr/41-tools\t%s/nested/worktree' "$worktree_root")"
+    The output should equal "$(printf 'adr/41-tools\t%s/adr-41-tools' "$worktree_root")"
     The stderr should include 'Created worktree for'
-    The contents of file "$events" should equal "$(printf 'fetch\nwt\ninit:%s/nested/worktree' "$worktree_root")"
+    The contents of file "$events" should equal "$(printf 'fetch\nwt\ninit:%s/adr-41-tools' "$worktree_root")"
     The path "$worktree_root" should be directory
+  End
+
+  It 'takes no path from the caller, so two creators cannot name the same one (#3717)'
+    add_origin || return 1
+    When run sh -c 'cd "$1" && exec sh "$2" adr 54 shared --worktree --base HEAD --path shared' _ "$primary" "$script_abs"
+    The status should equal 2
+    The output should equal ''
+    The stderr should include 'usage'
+    Assert [ ! -e "$worktree_root" ]
+    Assert [ -z "$(git_fixture -C "$primary" branch --list 'adr/54-shared*')" ]
   End
 
   It 'uses the co-located default initializer when no test seam is configured'
     add_origin || return 1
     unset PFB_INIT_WORKTREE_TOOLS
-    When run sh -c 'cd "$1" && exec sh "$2" adr 44 tools --worktree --base HEAD --path "$3"' _ "$primary" "$script_abs" "$fixture/default-init"
+    When run sh -c 'cd "$1" && exec sh "$2" adr 44 tools --worktree --base HEAD' _ "$primary" "$script_abs"
     The status should equal 0
-    The output should equal "$(printf 'adr/44-tools\t%s/default-init' "$fixture")"
+    The output should equal "$(printf 'adr/44-tools\t%s/adr-44-tools' "$worktree_root")"
     The stderr should include 'Created worktree for'
     The contents of file "$events" should equal "$(printf 'fetch\nwt')"
-    Assert [ -f "$fixture/default-init/.git" ]
+    Assert [ -f "$worktree_root/adr-44-tools/.git" ]
   End
 
   It 'aborts a configured origin fetch failure before add or initialization'
     git_fixture -C "$primary" remote add origin "$fixture/missing-origin"
-    When run sh -c 'cd "$1" && exec sh "$2" adr 42 tools --worktree --base HEAD --path "$3"' _ "$primary" "$script_abs" "$fixture/fetch-fail"
+    When run sh -c 'cd "$1" && exec sh "$2" adr 42 tools --worktree --base HEAD' _ "$primary" "$script_abs"
     The status should equal 1
     The output should equal ''
     The stderr should include 'git fetch origin failed'
     The contents of file "$events" should equal fetch
-    Assert [ ! -e "$fixture/fetch-fail" ]
+    Assert [ ! -e "$worktree_root/adr-42-tools" ]
     Assert [ -z "$(git_fixture -C "$primary" branch --list 'adr/42-tools')" ]
   End
 
   It 'force-removes a dirty worktree and preserves the tool initialization status'
     add_origin || return 1
     export WB_INIT_DIRTY=1 WB_INIT_RC=17
-    When run sh -c 'cd "$1" && exec sh "$2" adr 43 tools --worktree --base HEAD --path "$3"' _ "$primary" "$script_abs" "$fixture/init-fail"
+    When run sh -c 'cd "$1" && exec sh "$2" adr 43 tools --worktree --base HEAD' _ "$primary" "$script_abs"
     The status should equal 17
     The output should equal ''
     The stderr should include 'tool initialization failure'
-    The contents of file "$events" should equal "$(printf 'fetch\nwt\ninit:%s/init-fail' "$fixture")"
-    Assert [ ! -e "$fixture/init-fail" ]
+    The contents of file "$events" should equal "$(printf 'fetch\nwt\ninit:%s/adr-43-tools' "$worktree_root")"
+    Assert [ ! -e "$worktree_root/adr-43-tools" ]
     Assert [ -z "$(git_fixture -C "$primary" branch --list 'adr/43-tools')" ]
   End
 
   It 'falls back to git worktree add when wt fails'
     add_origin || return 1
     export WB_WT_RC=1
-    When run sh -c 'cd "$1" && exec sh "$2" adr 55 wtfail --worktree --base HEAD --path "$3"' _ "$primary" "$script_abs" "$fixture/wt-fail"
+    When run sh -c 'cd "$1" && exec sh "$2" adr 55 wtfail --worktree --base HEAD' _ "$primary" "$script_abs"
     The status should equal 0
-    The output should equal "$(printf 'adr/55-wtfail\t%s/wt-fail' "$fixture")"
+    The output should equal "$(printf 'adr/55-wtfail\t%s/adr-55-wtfail' "$worktree_root")"
     The stderr should include 'wt could not cut'
-    The contents of file "$events" should equal "$(printf 'fetch\nwt\nadd\ninit:%s/wt-fail' "$fixture")"
-    The path "$fixture/wt-fail" should be directory
+    The contents of file "$events" should equal "$(printf 'fetch\nwt\nadd\ninit:%s/adr-55-wtfail' "$worktree_root")"
+    The path "$worktree_root/adr-55-wtfail" should be directory
   End
 
   It 'falls back to git worktree add at the default path with the worktree root ignored'
@@ -214,12 +230,12 @@ WT
   It 'falls back when wt reports success without leaving a worktree'
     add_origin || return 1
     export WB_WT_EMPTY=1
-    When run sh -c 'cd "$1" && exec sh "$2" adr 56 wtempty --worktree --base HEAD --path "$3"' _ "$primary" "$script_abs" "$fixture/wt-empty"
+    When run sh -c 'cd "$1" && exec sh "$2" adr 56 wtempty --worktree --base HEAD' _ "$primary" "$script_abs"
     The status should equal 0
-    The output should equal "$(printf 'adr/56-wtempty\t%s/wt-empty' "$fixture")"
+    The output should equal "$(printf 'adr/56-wtempty\t%s/adr-56-wtempty' "$worktree_root")"
     The stderr should include 'wt could not cut'
-    The contents of file "$events" should equal "$(printf 'fetch\nwt\nadd\ninit:%s/wt-empty' "$fixture")"
-    The path "$fixture/wt-empty" should be directory
+    The contents of file "$events" should equal "$(printf 'fetch\nwt\nadd\ninit:%s/adr-56-wtempty' "$worktree_root")"
+    The path "$worktree_root/adr-56-wtempty" should be directory
   End
 
   It 'rejects a bare directory as a successful cut'
@@ -228,18 +244,18 @@ WT
     # taken as a cut, and the branch is reported against a tree that does not exist.
     add_origin || return 1
     export WB_WT_BAREDIR=1
-    When run sh -c 'cd "$1" && exec sh "$2" adr 61 baredir --worktree --base HEAD --path "$3"' _ "$primary" "$script_abs" "$fixture/wt-baredir"
+    When run sh -c 'cd "$1" && exec sh "$2" adr 61 baredir --worktree --base HEAD' _ "$primary" "$script_abs"
     The status should equal 0
-    The output should equal "$(printf 'adr/61-baredir\t%s/wt-baredir' "$fixture")"
+    The output should equal "$(printf 'adr/61-baredir\t%s/adr-61-baredir' "$worktree_root")"
     The stderr should include 'wt could not cut'
-    The contents of file "$events" should equal "$(printf 'fetch\nwt\nadd\ninit:%s/wt-baredir' "$fixture")"
-    Assert [ -f "$fixture/wt-baredir/.git" ]
+    The contents of file "$events" should equal "$(printf 'fetch\nwt\nadd\ninit:%s/adr-61-baredir' "$worktree_root")"
+    Assert [ -f "$worktree_root/adr-61-baredir/.git" ]
   End
 
-  It 'rejects a derived worktree root bearing a template marker, with no --path at all'
-    # The worktree root comes from the CHECKOUT's own directory, so validating
-    # only what the caller typed leaves wt's template renderer reachable through an
-    # ancestor: the cut lands somewhere this script never reports.
+  It 'rejects a derived worktree root bearing a template marker'
+    # The worktree root comes from the CHECKOUT's own directory, so a marker in an
+    # ancestor reaches wt's template renderer: the cut lands somewhere this script
+    # never reports.
     marked="$fixture/pf{{ repo }}"
     git_fixture init -q -b devel "$marked" &&
       git_fixture -C "$marked" -c user.email=t@t -c user.name=t -c commit.gpgsign=false \
@@ -252,6 +268,19 @@ WT
     Assert [ ! -e "$marked/.worktrees" ]
   End
 
+  It 'rejects a derived worktree root bearing a control character'
+    marked="$fixture/pf$(printf '\t')repo"
+    git_fixture init -q -b devel "$marked" &&
+      git_fixture -C "$marked" -c user.email=t@t -c user.name=t -c commit.gpgsign=false \
+        commit -q --allow-empty -m init || return 1
+    When run sh -c 'cd "$1" && exec sh "$2" adr 60 ctrl --worktree --base HEAD' _ "$marked" "$script_abs"
+    The status should equal 2
+    The stderr should include 'control characters or template markers'
+    The output should equal ''
+    Assert [ -z "$(git_fixture -C "$marked" branch --list 'adr/60-ctrl')" ]
+    Assert [ ! -e "$marked/.worktrees" ]
+  End
+
   It 'reclaims the worktree wt registered before its pre-start hook failed'
     # Real wt creates and registers the worktree BEFORE running pre-start, and leaves
     # it on disk when the hook fails. Falling back over the top of it would hit
@@ -260,14 +289,14 @@ WT
     # path plus an undeletable branch.
     add_origin || return 1
     export WB_WT_HOOKFAIL=1
-    When run sh -c 'cd "$1" && exec sh "$2" adr 58 hookfail --worktree --base HEAD --path "$3"' _ "$primary" "$script_abs" "$fixture/wt-hookfail"
+    When run sh -c 'cd "$1" && exec sh "$2" adr 58 hookfail --worktree --base HEAD' _ "$primary" "$script_abs"
     The status should equal 0
-    The output should equal "$(printf 'adr/58-hookfail\t%s/wt-hookfail' "$fixture")"
+    The output should equal "$(printf 'adr/58-hookfail\t%s/adr-58-hookfail' "$worktree_root")"
     The stderr should include 'wt could not cut'
-    The contents of file "$events" should equal "$(printf 'fetch\nwt\nadd\ninit:%s/wt-hookfail' "$fixture")"
-    The path "$fixture/wt-hookfail" should be directory
-    Assert [ -n "$(git_fixture -C "$primary" worktree list | grep -F "$fixture/wt-hookfail")" ]
-    Assert [ "$(git_fixture -C "$primary" worktree list | grep -cF "$fixture/wt-hookfail")" -eq 1 ]
+    The contents of file "$events" should equal "$(printf 'fetch\nwt\nadd\ninit:%s/adr-58-hookfail' "$worktree_root")"
+    The path "$worktree_root/adr-58-hookfail" should be directory
+    Assert [ -n "$(git_fixture -C "$primary" worktree list | grep -F "$worktree_root/adr-58-hookfail")" ]
+    Assert [ "$(git_fixture -C "$primary" worktree list | grep -cF "$worktree_root/adr-58-hookfail")" -eq 1 ]
   End
 
   It 'rejects a --path bearing a wt template marker before reserving a branch'
@@ -567,11 +596,11 @@ INIT
 
   It 'treats a leading-dash --base as a ref without deleting the reserved branch'
     git_fixture -C "$primary" branch adr/52-base-option
-    When run sh -c 'cd "$1" && exec sh "$2" adr 52 base-option --worktree --base -D --path "$3"' _ "$fixture/session" "$script_abs" "$fixture/base-option"
+    When run sh -c 'cd "$1" && exec sh "$2" adr 52 base-option --worktree --base -D' _ "$fixture/session" "$script_abs"
     The stderr should include 'could not reserve branch'
     The status should not equal 0
     Assert [ -n "$(git_fixture -C "$primary" branch --list 'adr/52-base-option')" ]
-    Assert [ ! -e "$fixture/base-option" ]
+    Assert [ ! -e "$worktree_root/adr-52-base-option" ]
   End
 
   It 'advances the branch when only its default worktree path is occupied'
@@ -584,11 +613,11 @@ INIT
   End
 
   It 'keeps worktree creation without a configured origin'
-    When run sh -c 'cd "$1" && exec sh "$2" issue 13 tld --worktree --base HEAD --path "$3"' _ "$fixture/session" "$script_abs" "$fixture/offline"
+    When run sh -c 'cd "$1" && exec sh "$2" issue 13 tld --worktree --base HEAD' _ "$fixture/session" "$script_abs"
     The status should equal 0
-    The output should equal "$(printf 'issue/13-tld\t%s/offline' "$fixture")"
+    The output should equal "$(printf 'issue/13-tld\t%s/issue-13-tld' "$worktree_root")"
     The stderr should include 'Created worktree for'
-    The contents of file "$init_log" should equal "init $fixture/offline"
+    The contents of file "$init_log" should equal "init $worktree_root/issue-13-tld"
   End
 End
 
