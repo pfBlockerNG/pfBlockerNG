@@ -412,6 +412,27 @@ func TestDoQClientAllowedAgainAfterARefusalKeepsItsConnectionUntilItIsRefusedAga
 	requireConnClosed(t, c.conn, rfcDoQNoError)
 }
 
+// The same with nothing asked before the wait is over: the connection is still there for the next query.
+func TestDoQClientAllowedAgainKeepsAnIdleConnectionPastTheWait(t *testing.T) {
+	r, m, addr := newDoQRig(t, slowLinger)
+	r.autoAnswer(echoAnswer)
+	c := dialDoQ(t, addr, m, clientRefused)
+	query := refusedQuery(t)
+	requireRefused(t, query, c.query(query))
+	waits := func() bool { return waitingIn("(*gateway).serveQUICConn.func", "created by") } // the wait's own goroutine
+	eventually(t, "the wait before the refused connection's end to start", waits)
+	serveRowsUnannounced(t, r.g.acl, "access-control: "+clientRefused+"/32 allow\n")
+	eventually(t, "the wait to be over", func() bool { return !waits() })
+
+	reply, err := doqRound(t, c, doqQuery(t, "after.example."))
+	if err != nil {
+		t.Fatalf("the query of a client allowed again ended with %v, want its answer", err)
+	}
+	if !isAnswer(reply) {
+		t.Fatalf("the query of a client allowed again got %x, want its answer", reply)
+	}
+}
+
 // The same with the second refusal while the client's query is still being resolved: that query is answered first, also
 // when the wait of the first refusal is still running.
 func TestDoQClientRefusedAgainGetsTheAnswerToWhatItAskedWhileAllowed(t *testing.T) {
