@@ -424,8 +424,9 @@ function pfblockerng_sync_cron(
 						}
 
 						// issue #5638: the Update skips an ET IQRisk Source of a DNSBL group before its download, so it is
-						// not checked here either, and its scheduled run ends.
+						// not checked here either, and its scheduled run ends. Its failed-download mark goes, as for Hold.
 						if ($is_dnsbl && !isset($row['custom']) && pfb_feed_url_is_et_iqrisk($row['url'])) {
+							unlink_if_exists("{$pfb['dnsdir']}/{$header}.fail");
 							if ($scheduled_runtime && isset($pending_ids[$feed_id])) {
 								pfb_schedule_state_record_outcome(
 									$feed_id, PfbScheduleTerminalResult::Success, $state_dir

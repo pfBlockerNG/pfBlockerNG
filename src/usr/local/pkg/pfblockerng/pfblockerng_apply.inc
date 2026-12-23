@@ -2925,7 +2925,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 							// issue #5638: an ET IQRisk feed is an IP feed; its download is not read here. One saved before the
 							// group page refused it (an older config, a sync) is skipped, and the group's other Sources load.
+							// Its failed-download mark from before goes: the skip is no failure, and the mark would retry it.
 							if (!isset($row['custom']) && pfb_feed_url_is_et_iqrisk($row['url'])) {
+								unlink_if_exists("{$pfb['dnsdir']}/{$header}.fail");
 								pfb_logger("\n[ {$header} ]" . pfb_log_header_pad($header) . ' an ET IQRisk feed belongs in an IPv4 group:'
 								    . " skipped, not downloaded. Add it as a Source of an IPv4 group.\n", 2);
 								continue;
