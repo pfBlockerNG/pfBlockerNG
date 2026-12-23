@@ -574,6 +574,25 @@ final class DnsListenVipLifecycleTest extends TestCase
 		$this->assertCount(1, $GLOBALS['pfb_test_unbound_configure_calls'], 'the Resolver is regenerated once');
 	}
 
+	/** Moving the VIP to another interface changes no list, and is still written before the VIP moves. */
+	public function testMovingTheVipToAnotherInterfaceIsWrittenThoughNoListChanges(): void
+	{
+		$vip = $this->advertisedVip();
+		$lists = config_get_path('dhcpdv6/lan');
+		$moved = [];
+		$GLOBALS['pfb_test_write_config_hook'] = static function () use (&$moved): void {
+			$moved[] = [config_get_path('virtualip/vip/0/interface'), count($GLOBALS['pfb_test_vip_live_calls'])];
+		};
+		PfbConfig::write('gen/pfb_dns_listen_interface', 'lan');
+
+		$this->assertTrue(pfb_dns_listen_vips_apply());
+
+		$this->assertSame([['lan', 0]], $moved, 'one write holds the move, before anything changes live');
+		$this->assertSame([['down', 'lo0', $vip], ['up', 'lan', $vip]],
+			array_map(static fn (array $call): array => [$call[0], $call[1]['interface'], $call[1]['subnet']], $GLOBALS['pfb_test_vip_live_calls']));
+		$this->assertSame($lists, config_get_path('dhcpdv6/lan'), 'the lists name the same address');
+	}
+
 	/** An automatic Resolver VIP named by the LAN's DHCPv6 and RA lists; the call records start empty after it. */
 	private function advertisedVip(): string
 	{
