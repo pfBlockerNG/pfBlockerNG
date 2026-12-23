@@ -57,4 +57,18 @@ Describe 'pfb_recompute_finish() skips the swap only for the same result as last
 		The status should be success
 		The contents of file "${pfbdeny}Feed_v4.txt" should equal "$(printf '192.0.2.112\n198.51.100.199\n203.0.113.228')"
 	End
+
+	It 'publishes when no SHA-256 tool runs, rather than matching two empty stamps'
+		mkdir -p "${work}/bin"
+		printf '#!/bin/sh\nexit 1\n' > "${work}/bin/sha256sum"; chmod +x "${work}/bin/sha256sum"
+		printf '#!/bin/sh\nexit 1\n' > "${work}/bin/sha256"; chmod +x "${work}/bin/sha256"
+		PATH="${work}/bin:${PATH}"
+		# The stamp's command substitution fails here; keep the example's errexit out of the first pass.
+		finish_pass '192.0.2.112\n198.51.100.199\n203.0.113.228\n' || return 1
+		reshape_live
+
+		When call finish_pass '192.0.2.112\n198.51.100.199\n203.0.113.228\n'
+		The status should be success
+		The contents of file "${pfbdeny}Feed_v4.txt" should equal "$(printf '192.0.2.112\n198.51.100.199\n203.0.113.228')"
+	End
 End
