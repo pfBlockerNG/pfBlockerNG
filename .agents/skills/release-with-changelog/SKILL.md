@@ -86,8 +86,9 @@ do not invent a predecessor or use an unrelated global tag. Omit empty or intern
    pfBlockerNG/pkg ingest outcomes from that run. A failed or cancelled
    downstream run is a failed publication: never republish the same version, and never
    leave the downstream outcome unobserved. One exception: when `finalize-pkg` says
-   "the packages are published", the release is out and only an install on a pfSense
-   beta failed (#5706). Report both, and treat the beta breakage as urgent.
+   "the packages are published" in any attempt of the run, the pkg ingest succeeded and
+   its red result is about a pfSense beta (#5706). Report both, treat the beta breakage
+   as urgent, and do not re-run it. The Ports fork bump is still judged by its own job.
 
 Nightly input identity includes source SHA and matrix/dependency digest.
 Every scheduled or manual invocation builds `YYYYMMDDHHMMSS.<7-character source SHA>` using UTC.

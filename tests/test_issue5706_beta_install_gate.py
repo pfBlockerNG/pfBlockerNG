@@ -1,6 +1,6 @@
 """Issue #5706 -- a failed install on a pfSense beta must not discard a release, and must not be hidden.
 
-``pkg-tagged-ingest.yml`` installs every staged package on a live VM before it publishes the stage.
+``pkg-tagged-ingest.yml`` installs the staged packages on live VMs before it publishes the stage.
 Only the installs on released pfSense versions decide between publishing and discarding. The installs
 on the other versions run in a job of their own: its failure leaves the packages published and the run
 red. ``scripts/resolve-legs.sh`` decides which versions are released, as it does for ``release.yml``.
@@ -109,6 +109,15 @@ def test_a_stage_with_only_beta_versions_fails_the_gate(tmp_path: Path) -> None:
     assert outputs == {}
 
 
+@pytest.mark.parametrize("stray", ["edge/ce-2.9", "testing/ce-2.8"], ids=["no leg", "other channel"])
+def test_a_target_that_no_install_covers_fails_the_gate(stray: str, tmp_path: Path) -> None:
+    result, outputs = _build_matrices([_leg("2.8", "active")], ["edge/ce-2.8", stray], tmp_path)
+
+    assert result.returncode != 0, result.stdout
+    assert stray in result.stderr, result.stderr
+    assert outputs == {}
+
+
 def test_the_beta_job_runs_the_same_install_on_its_own_matrix() -> None:
     released, beta = JOBS[RELEASED], JOBS[BETA]
 
@@ -135,6 +144,8 @@ def test_a_failed_beta_install_cannot_discard_the_stage_and_is_not_hidden() -> N
 
     assert BETA in finalize["needs"]
     assert BETA not in promote["env"]["GATE_GREEN"]
+    # A skipped or failed beta job would skip a job without always().
+    assert finalize["if"].startswith("always() && ")
     assert BETA not in finalize["if"]
     assert "nonblocking" not in JOBS[BETA]["with"]
 

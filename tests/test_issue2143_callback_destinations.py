@@ -95,7 +95,7 @@ def test_tagged_callers_forward_live_smoke_secrets_through_both_reusable_hops() 
         assert "PKG_GITHUB_APP_ID:" not in publish_job
         assert "PKG_GITHUB_APP_PRIVATE_KEY:" not in publish_job
 
-    live_gate_job = extract_between(TAGGED_INGEST, "  validate-live-pages-install:", "\n  finalize-pkg:")
+    live_gate_job = extract_between(TAGGED_INGEST, "  validate-live-pages-install:", "\n  validate-beta-pages-install:")
     assert "uses: ./.github/workflows/smoke-single.yml" in live_gate_job
     assert "secrets: inherit" in live_gate_job
     assert "SMOKE_SSH_PRIV_KEY" in SMOKE_SINGLE

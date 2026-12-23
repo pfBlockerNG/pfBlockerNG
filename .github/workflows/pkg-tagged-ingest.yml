@@ -288,5 +288,5 @@ jobs:
         # Not only a failure: GitHub cancels a job that hits its timeout.
         if: contains(fromJSON('["failure", "cancelled"]'), needs.validate-beta-pages-install.result)
         run: |
-          echo "::error::the packages are published, but installing them on a pfSense beta failed: fix this urgently. A re-run cannot test it again, because the staged copy is gone. See validate-beta-pages-install."
+          echo "::error::the packages are published, but the install check on a pfSense beta did not pass (see validate-beta-pages-install): look into it urgently. Do not re-run this run: the staged copy is gone, so a re-run cannot test the beta again, and its result says nothing about the release."
           exit 1

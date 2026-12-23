@@ -326,5 +326,5 @@ def test_prepare_live_gate_step_feeds_route_rows_and_warns_instead_of_failing(tm
     emitted = github_output.read_text(encoding="utf-8")
     assert result.returncode == 0, f"stdout={result.stdout!r} stderr={result.stderr!r}"
     assert "::warning::live gate skipped (ci:false, no smoke image): stable/plus-25.11" in result.stdout, result.stdout
-    assert 'matrix=[{"channel":"stable","varver":"ce-2.8"' in emitted, emitted
+    assert emitted.startswith('matrix=[{"channel":"stable","varver":"ce-2.8"'), emitted
     assert 'skipped=["stable/plus-25.11"]' in emitted, emitted
