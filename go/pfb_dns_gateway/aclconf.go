@@ -321,7 +321,8 @@ func (w *confWalker) allowImplicit() {
 // empty. A directory that is not there, is not one, or is a symlink loop matches nothing, as in glob(3): a stray link
 // in a directory a `*` names must not fail the include, which would forward the clients its rows deny.
 // A component without a pattern character is looked up, not listed, so `.`, `..` and an empty one match and its parent
-// need only be searchable.
+// need only be searchable. A component with one that starts with a dot, escaped or not, is also matched against `.` and
+// `..`, which the listing never names and glob(3) reads from the directory, so `.*` and `\.*` match them.
 func globFiles(pattern string) ([]string, error) {
 	if _, err := filepath.Match(pattern, ""); err != nil {
 		return nil, err
@@ -342,6 +343,7 @@ func globFiles(pattern string) ([]string, error) {
 		}
 	}
 	name, literal := literalComponent(file)
+	dotted := strings.HasPrefix(file, ".") || strings.HasPrefix(file, `\.`) // glob(3) looks for the dot after the escape
 	var matches []string
 	for _, d := range dirs {
 		var fi os.FileInfo
@@ -368,8 +370,11 @@ func globFiles(pattern string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		if dotted {
+			names = append([]string{".", ".."}, names...)
+		}
 		for _, n := range names {
-			if strings.HasPrefix(n, ".") && !strings.HasPrefix(file, ".") {
+			if strings.HasPrefix(n, ".") && !dotted {
 				continue
 			}
 			if ok, _ := filepath.Match(file, n); ok {
