@@ -133,7 +133,8 @@ End
 # tried at most once an hour; the marker file holds the epoch second of the last try. A
 # marker dated in the future, or one that holds no number, counts as an hour old. When
 # the marker cannot be written, no download is started; a try a feed pass deferred
-# (exit 1) is tried again after 5 minutes. pfb_reentry() is replaced by a recorder and
+# (exit 1) is tried again after 5 minutes. The download runs in the background (issue
+# #5800), so each case waits for it. pfb_reentry() is replaced by a recorder and
 # `date +%s` by the test clock $clock.
 Describe 'iptoasn() first-use download back-off (issue #5634)'
   setup() {
@@ -161,7 +162,7 @@ Describe 'iptoasn() first-use download back-off (issue #5634)'
   downloads_after() {
     _i=0
     while [ "${_i}" -lt "$1" ]; do
-      iptoasn >/dev/null 2>&1
+      iptoasn >/dev/null 2>&1; wait
       _i=$((_i + 1))
     done
     grep -c '^asn$' "${work}/reentry.rec" || true
@@ -207,10 +208,10 @@ Describe 'iptoasn() first-use download back-off (issue #5634)'
     reentry_rc=1
     _a="$(downloads_after 2)"
     clock=$((clock + 299))
-    iptoasn >/dev/null 2>&1
+    iptoasn >/dev/null 2>&1; wait
     _b="$(grep -c '^asn$' "${work}/reentry.rec" || true)"
     clock=$((clock + 1))
-    iptoasn >/dev/null 2>&1
+    iptoasn >/dev/null 2>&1; wait
     _c="$(grep -c '^asn$' "${work}/reentry.rec" || true)"
     echo "${_a} ${_b} ${_c}"
   }
@@ -244,5 +245,98 @@ Describe 'iptoasn() first-use download back-off (issue #5634)'
   It 'ships the marker path as an init default'
     When call grep -E '^[[:space:]]*pathasnretry=' "${PFB_PKGDIR}/pfblockerng.sh"
     The output should include 'pathasnretry="/var/db/pfblockerng/asn.retry"'
+  End
+End
+
+# The filter-log daemon waits for this script and reads its output to the end, so the
+# first-use download may neither be waited for nor keep that output open (issue #5800).
+Describe 'iptoasn() first-use download in the background (issue #5800)'
+  setup() {
+    work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/iptoasn.XXXXXX")"
+    pathgeoip="${work}/mmdblookup"
+    make_geoip_stub "$pathgeoip" ''
+    pathasndat="${work}/asn.mmdb"
+    pathasnretry="${work}/asn.retry"
+    errorlog="${work}/error.log"
+    extraslog="${work}/extras.log"
+    now="now"
+    alias="203.0.113.1"
+    reentry_rc=0
+    # A download that goes on until the test lets it end; 'stuck' says the test never did.
+    pfb_reentry() {
+      _n=0
+      until [ -e "${work}/go" ]; do
+        _n=$((_n + 1))
+        [ "${_n}" -le 100 ] || { true > "${work}/stuck"; break; }
+        sleep 0.1
+      done
+      [ -z "${brings_db:-}" ] || true > "${pathasndat}"
+      return "${reentry_rc}"
+    }
+  }
+  cleanup() { rm -rf "$work"; }
+  BeforeAll 'pfb_source'
+  Before 'setup'
+  After 'cleanup'
+
+  # Until the download has logged its end (at most 20 s).
+  download_ended() {
+    _n=0
+    until grep -q ' ended: ' "${extraslog}" 2>/dev/null || [ "${_n}" -ge 200 ]; do _n=$((_n + 1)); sleep 0.1; done
+  }
+
+  # The output of the lookup, read to its end as exec() does, while the download still runs. Descriptor 8 stands for
+  # a file the daemon has open, which the script gets as well: PHP's copy of its input.
+  lookup_during_download() {
+    _out="$(iptoasn 2>&1 8>&1)"
+    if [ -e "${work}/stuck" ]; then echo 'the lookup waited for the download'; else echo "${_out}"; fi
+    true > "${work}/go"
+    download_ended
+  }
+
+  It 'gives the lookup its answer while the download still runs'
+    When call lookup_during_download
+    The output should equal 'Database ASN [ asn.mmdb ] not found. Register for IPinfo Token.'
+  End
+
+  # The last line of the extras log after a download that ended with exit $1.
+  end_line_after() {
+    reentry_rc=$1
+    true > "${work}/go"
+    iptoasn > /dev/null 2>&1
+    download_ended
+    sed -n '1s/ \[ now \]$//p; $s/ \[ [-0-9]* [:0-9]* \]$//p' "${extraslog}"
+  }
+
+  It 'logs the start and the end of a download that brought the database'
+    brings_db=1
+    When call end_line_after 0
+    The line 1 of output should equal 'Downloading [ IPinfo databases ] in the background'
+    The line 2 of output should equal 'Download of [ IPinfo databases ] ended: done'
+  End
+
+  It 'logs a download that failed'
+    When call end_line_after 124
+    The line 2 of output should equal 'Download of [ IPinfo databases ] ended: failed (exit 124), next try in an hour'
+    The line 1 of output should be present
+  End
+
+  It 'logs a download a running update deferred'
+    When call end_line_after 1
+    The line 2 of output should equal 'Download of [ IPinfo databases ] ended: deferred by a running update, next try in 5 minutes'
+    The line 1 of output should be present
+  End
+
+  # The start itself fails: once the marker is written the shell can make no more processes.
+  failed_start() {
+    date() { echo 1800000000; }
+    ( asn_retry_mark() { printf '%s\n' "$1" > "${pathasnretry}"; ulimit -p 1; }; iptoasn ) > /dev/null 2>&1
+    echo "$(cat "${pathasnretry}") $(grep -c 'fork' "${errorlog}")"
+  }
+
+  It 'tries again after 5 minutes when the download cannot be started, and logs one line'
+    Skip if 'root has no process limit' [ "$(id -u)" -eq 0 ]
+    When call failed_start
+    The output should equal '1799996700 1'
   End
 End
