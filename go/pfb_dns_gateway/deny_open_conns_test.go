@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -203,6 +205,49 @@ func TestTrustedFrontEndWithALocalPROXYHeaderKeepsItsConnection(t *testing.T) {
 					t.Fatalf("request %d needed a new connection: a client named by X-Forwarded-For ended the one the front end shares", i+1)
 				}
 			}
+			r.requireNoOtherQuery()
+		})
+	}
+}
+
+// The connection whose PROXY header names the client is that client's from its TLS handshake, before it asks anything: a
+// client denied already is refused the handshake, and a reload that denies the client ends a connection that has sent
+// only the HTTP/2 preface.
+func TestDenyEndsTheDoHConnectionWhosePROXYHeaderNamesTheClientBeforeItAsks(t *testing.T) {
+	const frontEnd = "127.0.0.6"
+	preface := append([]byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"), 0, 0, 0, 4, 0, 0, 0, 0, 0) // and an empty SETTINGS frame
+	open := func(t *testing.T, addr netip.AddrPort, m tlsMaterial, client string) {
+		t.Helper()
+		raw := dialRawFrom(t, addr.String(), frontEnd)
+		t.Cleanup(func() { _ = raw.Close() })
+		if _, err := raw.Write(pp2TCP(client+":51000", "192.0.2.1:443")); err != nil {
+			t.Fatal(err)
+		}
+		c := tls.Client(raw, m.clientConfig("h2"))
+		_ = c.SetDeadline(time.Now().Add(watchdog))
+		if c.Handshake() == nil {
+			_, _ = c.Write(preface)
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		client string
+		reload bool
+	}{
+		{"denied already", clientDenied, false},
+		{"denied by a reload", clientAllowed, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, m, addr := newDoHRig(t, frontEnd)
+			if r.g.tcpIdle <= watchdog {
+				t.Fatalf("the gateway's idle limit %v must outlast the wait for the end %v", r.g.tcpIdle, watchdog)
+			}
+			open(t, addr, m, c.client)
+			if c.reload {
+				eventually(t, "the connection to be served", func() bool { return openClients(r.g) == 1 })
+				rewriteACL(t, r, aclMixed+"access-control: "+clientAllowed+"/32 deny\n")
+			}
+			eventually(t, "the connection whose PROXY header names the denied client to end", func() bool { return openClients(r.g) == 0 })
 			r.requireNoOtherQuery()
 		})
 	}
