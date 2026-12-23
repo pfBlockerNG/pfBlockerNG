@@ -313,12 +313,12 @@ hung up on whatever it sends, before its frame is checked. DoH judges a request 
 a denied client is aborted, a wrong path gets 404, the address's share is taken first (503 with `Retry-After: 1` when
 it is full), and a POST reserves its length, or one DNS message without one, from a budget of 512 DNS messages for all
 bodies held at once (413 over the message size, 503 over the budget). HTTP/1.x request headers over about 20 KiB (16 KiB
-and Go's 4 KiB allowance) get 431; over HTTP/2 a header list over 16 KiB gets 431 on its stream, and a single header
-longer than about 16 KiB, or a list over it that runs on into a further frame, ends the whole connection, every stream
-on it included (see the front-end note below). HTTP/2 flow-control windows are one DNS message. A refusal over HTTP/1.x
-of a request with a body left unread is answered, the write side is half-closed, what still arrives is dropped for at
-most 500 ms, and then the connection is closed; a refused request with no body (a GET, or a Content-Length of 0) keeps
-its connection for the next request (#5157).
+and Go's 4 KiB allowance) get 431; over HTTP/2 a header list over 16 KiB and 320 bytes usually gets 431 on its stream,
+and a single header longer than that ends the whole connection, every stream on it included; so can a long list (see the
+front-end note below). HTTP/2 flow-control windows are one DNS message. A refusal over HTTP/1.x of a request with a body
+left unread is answered, the write side is half-closed, what still arrives is dropped for at most 500 ms, and then the
+connection is closed; a refused request with no body (a GET, or a Content-Length of 0) keeps its connection for the next
+request (#5157).
 
 Two Unbound rules the gateway follows too. A netblock named only by `access-control-view`, `access-control-tag`,
 `access-control-tag-action` or `access-control-tag-data` is allowed, unless an identical `access-control` row names it.
@@ -476,8 +476,9 @@ Keep `option forwardfor` plain on a backend that points at the gateway: no `if-n
 
 A front end whose HTTP/2 connection to the gateway carries several clients' requests at once must cap request headers
 below 16 KiB (#5183). Over HTTP/2, one header field longer than the gateway's decode bound (16 KiB and 320 bytes) ends
-that whole connection, every other client's request on it included. So does a header block over the bound that runs on
-into a further HTTP/2 frame; only a block that ends in the frame where it passes the bound gets 431 on its own stream.
+that whole connection, every other client's request on it included. A block of shorter fields over the bound gets 431 on
+its own stream when it ends in the HTTP/2 frame that passes the bound; a further header frame after that, or one header
+frame larger than about 65 KiB, ends the connection too.
 HAProxy shares an in-use HTTP/2 server connection between clients only with `http-reuse aggressive` or `always`: under
 the default `safe`, such a connection serves the streams of one client, and a connection with a PROXY header is reused
 only for the same client addresses. HAProxy's default `tune.bufsize` of 16384 caps the headers anyway: it answers 400 to a
