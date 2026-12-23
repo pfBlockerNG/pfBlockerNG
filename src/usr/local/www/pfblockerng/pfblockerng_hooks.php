@@ -395,7 +395,7 @@ foreach ($rowdata as $r_id => $row) {
 		($row['script'] ?? ''),
 		$options_script[$row_when]
 	))->setHelp(($numrows == $rowcounter) ? 'Script' : NULL)
-	  ->setWidth($pfb_show_credentials ? 3 : 4);
+	  ->setWidth($pfb_show_credentials ? 2 : 4);	// pfSense throws when no column of its 10 is left for the Delete button
 
 	if ($pfb_show_credentials) {
 		// A Starlark hook's alone: the script picker's JS disables it for any other, and a disabled select posts nothing

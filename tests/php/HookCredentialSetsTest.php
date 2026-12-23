@@ -6,12 +6,15 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PageStatementLoader.php';
+
 /**
  * Issue #5490 -- a Starlark hook's credential sets in the pages: the Hooks page stores the sets a row chooses and refuses what
  * Core would not run, and Feeds > Credentials counts a set that a hook chooses as in use, as it does one that a feed names.
  *
- * The Hooks page carries top-level execution and cannot be require()d off-appliance, so its save loop and the block that
- * builds the stored rows are eval-extracted from the real source, as HooksSanitizeIngestionTest does.
+ * The Hooks page carries top-level execution and cannot be require()d off-appliance, so its save loop, the block that
+ * builds the stored rows and the one that builds a form row (issue #5665) are eval-extracted from the real source, as
+ * HooksSanitizeIngestionTest does.
  */
 #[CoversFunction('pfb_hook_credential_errors')]
 #[CoversFunction('pfb_hook_credential_sets')]
@@ -45,6 +48,22 @@ final class HookCredentialSetsTest extends TestCase
 				throw new RuntimeException('test bootstrap: the Hooks page\'s stored rows were not found');
 			}
 			eval('function pfb_hook_credentials_persist_region(array $rowhelper_exist): array { $hooks = array();' . $m[1] . ' return $hooks; }');
+		}
+		if (!function_exists('PfbHookRowForm\\row')) {
+			$region = pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_hooks.php', "\t\$group = new Form_Group('Hook #", "\t\$rowcounter++;");
+			// The row's form classes, in a namespace of their own: an input keeps its width, refuses one that pfSense's would, and takes every other setter.
+			eval('namespace PfbHookRowForm; use PfbToggle;
+				class Form_Input { public ?int $width = NULL;
+					public function setWidth(int $width): static {
+						if ($width < 1 || $width > 10) { throw new \Exception("Incorrect size"); }
+						$this->width = $width; return $this; }
+					public function __call(string $name, array $args): static { return $this; } }
+				class Form_Checkbox extends Form_Input {} class Form_Select extends Form_Input {} class Form_Button extends Form_Input {}
+				class Form_Group { public array $inputs = []; public function addClass(string $class): void {}
+					public function add(Form_Input $input): Form_Input { return $this->inputs[] = $input; } }
+				function row(bool $pfb_show_credentials): array { $r_id = $rowcounter = $numrows = 0; $row = []; $options_when = [];
+					$options_script = ["pre" => [], "post" => []]; $pfb_credential_options = ["telegram" => "telegram"];' . $region
+				. ' return array_column($group->inputs, "width"); }');
 		}
 	}
 
@@ -114,6 +133,18 @@ final class HookCredentialSetsTest extends TestCase
 		$hooks = pfb_hook_credentials_persist_region(['0' => '', '1' => '']);
 		$this->assertSame('telegram,other', $hooks[0]['credential_sets'] ?? NULL, 'the chosen sets are stored once each, in order');
 		$this->assertArrayNotHasKey('credential_sets', $hooks[1], 'a row without sets is stored as before');
+	}
+
+	/** Issue #5665: pfSense shares what a row's widths leave of its 10 columns among the inputs without one, and refuses a width under 1. */
+	public function testAHookRowLeavesItsDeleteButtonAColumn(): void
+	{
+		foreach (['no credential set' => [FALSE, 6], 'credential sets' => [TRUE, 7]] as $case => [$shown, $count]) {
+			$widths = \PfbHookRowForm\row($shown);
+			$this->assertCount($count, $widths, $case);
+			$unset = count(array_keys($widths, NULL, TRUE));
+			$this->assertSame(1, $unset, "{$case}: the Delete button alone takes what is left");
+			$this->assertGreaterThanOrEqual(1, 10 - array_sum($widths), $case);
+		}
 	}
 
 	/** @return array<string, array{0: mixed, 1: list<string>}> what config.xml stores, the ids a row chooses */

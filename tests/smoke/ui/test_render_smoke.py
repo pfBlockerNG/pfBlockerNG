@@ -692,6 +692,27 @@ def test_feed_editor_help_says_a_key_in_the_source_shows_in_the_logs(webui: WebU
         assert text in resp.text, f"{path}: expected the help to hold {text!r}, actual: it does not"
 
 
+# Dual-marked ui_e2e because this test mutates config.xml, as the write-only credential test below is.
+@pytest.mark.ui_e2e
+def test_hooks_page_renders_with_the_credential_sets_column(
+    smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
+) -> None:
+    """With the Credential sets column shown, a hook row still renders, its Delete button too (#5665).
+
+    The row names a set this firewall lacks, as HA sync can leave it. pfSense throws when a row's widths leave no
+    column for the button.
+    """
+    try:
+        helpers.set_update_hooks(smoke_vm, [{"credential_sets": "smokeabsent"}])
+        resp = webui.get(_HOOKS_PAGE)
+        result = evaluate_render(_HOOKS_PAGE, resp.status_code, resp.text, ("Hook Entries",))
+        assert result.ok, f"{_HOOKS_PAGE}: {result.detail}"
+        for field in ('name="hook_credentials-0[]"', 'name="deleterow0"'):
+            assert field in resp.text, f"{_HOOKS_PAGE}: expected the hook row to hold {field}, actual: it does not"
+    finally:
+        helpers.clear_update_hooks(smoke_vm)
+
+
 def test_aggregation_help_states_what_is_merged(webui: WebUI) -> None:
     """The help of CIDR Aggregation and of the aggregated aliases says which networks are merged (#5130, #5132)."""
     resp = webui.get(_IP_PAGE)
