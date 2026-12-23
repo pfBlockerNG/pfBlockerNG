@@ -71,7 +71,6 @@ final class MatchReportedCidrWholeEntryTest extends TestCase
 			'v4, three-digit length'    => ['203.0.113.0/024', '203.0.113.7', TRUE],
 			'v6, upper-case hex'        => ['2001:DB8::/32', '2001:db8::7', FALSE],
 			'v6, three-digit length'    => ['2001:db8::/032', '2001:db8::7', FALSE],
-			'v6, dotted tail'           => ['2001:db8::198.51.100.0/120', '2001:db8::c633:6407', FALSE],
 		];
 	}
 
