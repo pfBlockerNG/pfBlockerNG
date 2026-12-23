@@ -304,6 +304,11 @@ final class DnsblCsvLeadingRowsTest extends TestCase
 			];
 			if ($other !== NULL) {
 				$rows["' #' in another column"] = [$row('one.example.com', [$other => 'Domain #2 by Y']), 'one.example.com'];
+				// issue #5470: the columns after a last column with a ' #' belong to the comment.
+				$rows["' #' in another column, comment with commas"] = [
+					$row('one.example.com', [$other => 'Domain #2 by Y', $last => "{$columns[$last]} # note, with, commas"]), 'one.example.com',
+				];
+				$rows["' #' in another column, a column too many"] = ["{$row('one.example.com', [$other => 'Domain #2 by Y'])},extra", NULL];
 			}
 			// A Bambenek row starts with a bare host, never with a URL that has a path.
 			if ($format !== 'bambenek') {
@@ -311,6 +316,9 @@ final class DnsblCsvLeadingRowsTest extends TestCase
 				$rows["tab and '#' in the URL"] = [$row("http://login.example.net/\t#top"), 'login.example.net'];
 				$rows["' #' in a quoted URL"]   = [$row('"http://login.example.net/ #top"'), 'login.example.net'];
 				$rows['a blank in the URL']     = [$row('http://login.example.net/a page'), NULL];
+				$rows["' #' in the URL, comment with commas"] = [
+					$row('http://login.example.net/ #top', [$last => "{$columns[$last]} # note, with, commas"]), 'login.example.net',
+				];
 			}
 			foreach ($rows as $name => [$line, $host]) {
 				foreach ([PfbDnsblParseMode::Lenient, PfbDnsblParseMode::Ports] as $mode) {
