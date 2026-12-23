@@ -31,6 +31,8 @@ use PHPUnit\Framework\TestCase;
  *
  *   Scenario: a block row on a permit group's alias names the permit feed
  *
+ *   Scenario: a match row on a deny group's alias names the deny feed
+ *
  *   Scenario: only the lists of the row's own alias are added
  *     A deny feed outside the row's alias does not make a pass row listed.
  */
@@ -335,6 +337,40 @@ final class AlertsIpAliasListsTest extends TestCase
 	}
 
 	/**
+	 * Scenario: a match row on a deny group's alias names the deny feed.
+	 *
+	 * Given: a match row names alias pfB_DenyGroup_v4, which records member DenyFeed_v4.
+	 *        denydir/DenyFeed_v4.txt and the alias file hold 203.0.113.70; the match and
+	 *        native lists do not.
+	 * When: the Alerts page attributes the row, then again after prefetching that row's query.
+	 * Then: both passes keep feed DenyFeed_v4 and leave the title empty.
+	 */
+	public function test_match_row_on_a_deny_alias_names_the_deny_feed_on_both_page_passes(): void
+	{
+		$ip = '203.0.113.70';
+		$this->writeList('denydir', 'DenyFeed_v4', $ip);
+		$this->writeList('aliasdir', 'pfB_DenyGroup_v4', $ip);
+		$this->recordAlias('pfB_DenyGroup_v4', 'DenyFeed_v4');
+		$fields = $this->row('match', 'pfB_DenyGroup_v4', 'DenyFeed_v4', $ip);
+
+		$expected = [
+			'feed' => 'DenyFeed_v4',
+			'feed_new' => '',
+			'eval_new' => '',
+			'pfb_matchtitle' => '',
+		];
+		$actual = $this->bothPasses($fields, 'DenyFeed_v4');
+
+		$this->assertSame(
+			['cold' => $expected, 'prefetched' => $expected],
+			$actual,
+			"expected the match row to name feed DenyFeed_v4 with an empty title\n"
+				. 'expected: ' . var_export(['cold' => $expected, 'prefetched' => $expected], true) . "\n"
+				. 'actual: ' . var_export($actual, true)
+		);
+	}
+
+	/**
 	 * Scenario: only the lists of the row's own alias are added, not every other folder.
 	 *
 	 * Given: a pass row names alias pfB_PermitGroup_v4, which records member PermitFeed_v4.
@@ -454,6 +490,19 @@ final class AlertsIpAliasListsTest extends TestCase
 			'validate_cmd' => $rq['validate_cmd'],
 			'eval_ip_raw' => $fields[14],
 		]]);
+		// The second render must find this row's lookups already made by the prefetch pass:
+		// the validate result, and the fallback lookup when the validate found nothing.
+		$memos = &pfb_ip_render_memos();
+		$missKey = "{$rq['host']}|{$rq['folder']}";
+		$seeded = [
+			'validate' => array_key_exists((string) $rq['validate_cmd'], $memos['validate']),
+			'fallback' => ($memos['validate'][(string) $rq['validate_cmd']] ?? '') !== '' || array_key_exists($missKey, $memos['miss']),
+		];
+		$this->assertSame(
+			['validate' => true, 'fallback' => true],
+			$seeded,
+			'expected the prefetch pass to have looked up this row, got ' . var_export($seeded, true)
+		);
 		$prefetched = $this->project(pfb_ip_render_attribution($fields), $loggedFeed);
 
 		return ['cold' => $cold, 'prefetched' => $prefetched];
