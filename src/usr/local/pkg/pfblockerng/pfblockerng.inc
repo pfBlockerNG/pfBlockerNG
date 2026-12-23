@@ -1673,7 +1673,7 @@ function pfb_archive_last_member_name(string $file): string {
 function pfb_archive_declared_bytes(string $file): ?int {
 	global $pfb;
 
-	// %.0f, never print: awk's print renders a large total as 6e+09.
+	// %.0f, never print: some awks print a large total as 6e+09.
 	$awk = '/^-/ { if (NF < 6 || $5 !~ /^[0-9]+$/) { bad = 1; exit 1 } total += $5 }'
 		. ' END { if (bad) { printf "x\n"; exit 1 } printf "%.0f\n", total + 0 }';
 	$output = array();
