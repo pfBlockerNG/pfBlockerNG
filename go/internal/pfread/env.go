@@ -400,7 +400,7 @@ func undersOf(ifaces []string, policies []Policy, pf seen) map[string]fwsim.Unde
 				break
 			}
 		}
-		u.WhyOut = cmp.Or(u.WhyOut, why)
+		u.WhyOut = cmp.Or(why, u.WhyOut)
 		unders[name] = u
 	}
 	return unders

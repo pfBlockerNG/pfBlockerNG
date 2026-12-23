@@ -210,6 +210,7 @@ func TestARouteBasedTunnelIsOverEnc0(t *testing.T) {
 		{"on both sides of the encryption", []Policy{up}, seen{encIn: 3, encOut: 3}, neither},
 		{"nowhere", []Policy{up}, seen{}, neither},
 		{"without an SA", []Policy{{Action: "ipsec", Iface: "ipsec1", Why: "ipsec_no_sa"}}, seen{encIn: 2, encOut: 1}, why("ipsec_no_sa")},
+		{"without an SA, in neither mode", []Policy{{Action: "ipsec", Iface: "ipsec1", Why: "ipsec_no_sa"}}, seen{}, fwsim.Under{WhyIn: "ipsec", WhyOut: "ipsec_no_sa"}},
 		{"beside others", []Policy{{Action: "ipsec", Why: "a"}, {Action: "ipsec", Iface: "ipsec2", Why: "b"}, {In: true, Action: "ipsec", Iface: "ipsec1", Why: "c"}, up},
 			seen{encIn: 2, encOut: 1}, both},
 		{"without a policy, as before it has its two ends", nil, seen{encIn: 2, encOut: 1}, why("ipsec")},
