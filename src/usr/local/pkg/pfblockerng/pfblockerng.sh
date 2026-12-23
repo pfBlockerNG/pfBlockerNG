@@ -621,7 +621,7 @@ suppress() {
 			if [ -n "${alias}" ]; then
 				countg="$(grep -c ^ "${pfbfolder}${alias}.txt")"
 
-				# Strict-shape pre-filter on BOTH inputs before either reaches iprange
+				# Strict-shape pre-filter on EVERY input before it reaches iprange
 				# (ADR-53 §1.2): a malformed token is NOT rejected by iprange -- it is
 				# silently treated as a HOSTNAME and DNS-resolved (rc=0, no opt-out
 				# flag), so anything not a bare IPv4 host or IPv4 CIDR must never
@@ -671,7 +671,9 @@ EOF
 				"${pathaggregate}" "${dedupfile}" --except "${dupfile}" > "${tempfile2}"
 				irc=$?
 				if [ "${irc}" -eq 0 ] && [ -n "${suppresstyped}" ]; then
-					"${pathaggregate}" "${suppresstyped}" --common "${dupfile}" >> "${tempfile2}" &&
+					# The same filter for the typed rows.
+					grep -E '^[0-9.]+(/[0-9]+)?$' "${suppresstyped}" > "${tempfile}"
+					"${pathaggregate}" "${tempfile}" --common "${dupfile}" >> "${tempfile2}" &&
 						"${pathaggregate}" "${tempfile2}" > "${tempfile}" && mv -f "${tempfile}" "${tempfile2}"
 					irc=$?
 					# Nothing to take out or give back: the list keeps its file as it is, not regrouped.
@@ -704,7 +706,7 @@ EOF
 						# #713: gate the publish on awk's own exit status (awk has no "empty
 						# result = rc 1" quirk -- non-zero is a real error) so a failed dedup
 						# can't truncate masterfile via an unconditional mv.
-						awk -v a="${alias}" '$1 != a' "${masterfile}" > "${tempfile2}" && mv -f "${tempfile2}" "${masterfile}"
+						awk -v a="${alias}" '$1 "" != a ""' "${masterfile}" > "${tempfile2}" && mv -f "${tempfile2}" "${masterfile}"
 						sed -e 's/^/'"$alias"' /' "${pfbfolder}${alias}.txt" >> "${masterfile}"
 						cut -d ' ' -f2 "${masterfile}" > "${mastercat}"
 					fi
