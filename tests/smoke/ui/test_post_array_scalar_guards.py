@@ -229,6 +229,45 @@ _GET_ARRAY_QUERY_CASES = [
 ]
 
 
+_SAVEMSG_PAGES = [
+    "/pfblockerng/pfblockerng_alerts.php",
+    "/pfblockerng/pfblockerng_blacklist.php",
+    "/pfblockerng/pfblockerng_category.php?type=ipv4",
+    "/pfblockerng/pfblockerng_dnsbl.php",
+    "/pfblockerng/pfblockerng_ip.php",
+    "/pfblockerng/pfblockerng_safesearch.php",
+]
+
+
+def _in_message_box(html: str, text: str) -> bool:
+    """Whether a message box (``print_info_box()``) holds ``text``; a page can also repeat its own URL elsewhere."""
+    box = r'class="[^"]*\balert\b[^"]*"[^>]*>(?:(?!class="[^"]*\balert\b|<form|<a ).){0,400}?'
+    return re.search(box + re.escape(text), html, re.DOTALL) is not None
+
+
+@pytest.mark.parametrize("page", _SAVEMSG_PAGES)
+def test_page_shows_its_message_only_when_it_is_text(webui: WebUI, smoke_vm: helpers.SmokeVM, page: str) -> None:
+    """A ``savemsg`` that is text is shown whole; one sent as a list shows nothing, and the page still loads.
+
+    Transition: the text message is shown first, so a page that never shows a message cannot pass.
+    """
+    guard = PhpErrorLogGuard(smoke_vm)
+    guard.snapshot()
+    joint = "&" if "?" in page else "?"
+
+    shown = webui.get(f"{page}{joint}savemsg=smokemsg+fe80%3A%3A1%25bce0+R%26D")
+    assert shown.status_code == 200, f"GET {page} -> HTTP {shown.status_code}"
+    places = re.findall(".{0,160}smokemsg.{0,60}", shown.text)
+    assert _in_message_box(shown.text, "smokemsg fe80::1%bce0 R&amp;D"), f"{page} lost part of its message: {places}"
+
+    listed = webui.get(f"{page}{joint}savemsg[]=smokemsg")
+    assert listed.status_code == 200, f"GET {page} with savemsg as a list -> HTTP {listed.status_code}"
+    assert not looks_like_login_page(listed.text), f"GET {page} bounced to the login form"
+    places = re.findall(".{0,160}smokemsg.{0,60}", listed.text)
+    assert not _in_message_box(listed.text, "smokemsg"), f"{page} showed a savemsg that is not text: {places}"
+    guard.assert_no_growth()
+
+
 @pytest.mark.parametrize("page", _GET_ARRAY_QUERY_CASES)
 def test_get_query_array_value_rejected_gracefully(webui: WebUI, smoke_vm: helpers.SmokeVM, page: str) -> None:
     """Scenario: a crafted GET query carries an array-valued scalar param.

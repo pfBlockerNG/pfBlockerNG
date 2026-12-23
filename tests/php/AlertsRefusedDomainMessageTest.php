@@ -54,7 +54,7 @@ final class AlertsRefusedDomainMessageTest extends TestCase
 	public function testShownMessageEscapesTheNameOnce(): void
 	{
 		$source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_alerts.php');
-		$start = strpos($source, "if (isset(\$_REQUEST['savemsg'])) {");
+		$start = strpos($source, "if ((\$savemsg = pfb_savemsg_read()) !== '') {");
 		$end = strpos($source, "\n}\n", $start === FALSE ? 0 : $start);
 		$this->assertNotFalse($start, 'savemsg display block');
 		$this->assertNotFalse($end, 'savemsg display block end');
@@ -64,8 +64,8 @@ final class AlertsRefusedDomainMessageTest extends TestCase
 		$savedRequest = $_REQUEST;
 		$GLOBALS['pfb_test_info_boxes'] = [];
 		try {
-			// The handler redirects with ?savemsg=urlencode($savemsg); PHP decodes it into $_REQUEST.
-			$_REQUEST = ['savemsg' => urldecode(urlencode($message))];
+			// The handler redirects with pfb_savemsg_query($savemsg); PHP decodes it into $_REQUEST.
+			parse_str(pfb_savemsg_query($message), $_REQUEST);
 			eval($display);
 			$boxes = $GLOBALS['pfb_test_info_boxes'];
 		} finally {

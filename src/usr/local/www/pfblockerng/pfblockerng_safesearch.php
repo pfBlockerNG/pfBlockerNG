@@ -74,7 +74,7 @@ if (isset($_POST['save'])) {
 		write_config("[ pfBlockerNG ] {$msg}");
 		pfb_mark_pending_changes();	// applies on the next Update, not on save
 		$savemsg = 'Changes saved. Apply them using "Run Now" on "Update", or wait for the next automatic apply.';
-		header("Location: /pfblockerng/pfblockerng_safesearch.php?savemsg={$savemsg}");
+		header("Location: /pfblockerng/pfblockerng_safesearch.php?" . pfb_savemsg_query($savemsg));
 	}
 }
 
@@ -112,8 +112,7 @@ $tab_array[]	= array(gettext('DNSBL SafeSearch'),	TRUE,	'/pfblockerng/pfblockern
 display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
 
-if (isset($_REQUEST['savemsg'])) {
-	$savemsg = htmlspecialchars($_REQUEST['savemsg']);
+if (($savemsg = pfb_savemsg_read()) !== '') {
 	print_info_box($savemsg);
 }
 

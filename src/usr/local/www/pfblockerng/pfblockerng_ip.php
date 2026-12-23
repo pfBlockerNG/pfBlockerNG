@@ -146,6 +146,9 @@ if ($_POST) {
 				$_POST[$pfb_post_field] = '';
 			}
 		}
+		foreach ($pfb_multiselect_fields as $pfb_post_field) {
+			$_POST[$pfb_post_field] = array_filter((array) ($_POST[$pfb_post_field] ?? array()), 'is_string');	// a list inside is no option
+		}
 
 		// issue #1723: sanitize at ingestion -- first step, before any evaluation.
 		foreach (array('ip_placeholder', 'asn_token', 'autorule_suffix', 'maxmind_account', 'maxmind_key') as $pfb_text_field) {
@@ -351,7 +354,7 @@ if ($_POST) {
 			}
 			pfb_mark_pending_changes();	// applies on the next Update, not on save
 			if (!empty($savemsg)) {
-				header("Location: /pfblockerng/pfblockerng_ip.php?savemsg={$savemsg}");
+				header("Location: /pfblockerng/pfblockerng_ip.php?" . pfb_savemsg_query($savemsg));
 			} else {
 				header('Location: /pfblockerng/pfblockerng_ip.php');
 			}
@@ -398,8 +401,7 @@ $tab_array[]	= array(gettext('Reputation'),	FALSE,	'/pfblockerng/pfblockerng_rep
 display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
 
-if (!$input_errors && isset($_REQUEST['savemsg'])) {
-	$savemsg = htmlspecialchars($_REQUEST['savemsg']);
+if (!$input_errors && ($savemsg = pfb_savemsg_read()) !== '') {
 	print_info_box($savemsg);
 }
 
