@@ -309,6 +309,40 @@ class TestConfusableMatcherSubToggles:
         assert after.group == IDN_GROUP_SUSPECT
 
 
+class TestConfusableServiceLabels:
+    """#5319: a TLSA or SRV lookup for a legit IDN is decided by its IDN labels only.
+
+    Scenario: the port label (_443, _25) is a plain ASCII service label.
+      Given the default toggles and, in the second case, suspicious names blocked too.
+    """
+
+    SERVICE_NAMES = ("_443._tcp.xn--bcher-kva.de", "_25._tcp.xn--mnchen-3ya.de", "_8443-1._udp.xn--mnchen-3ya.de")
+
+    def test_service_label_name_under_a_legit_idn_resolves_untouched(self) -> None:
+        for name in self.SERVICE_NAMES:
+            for escalate in (False, True):
+                dec = _evaluate(name, python_idn_escalate_suspicious=escalate)
+                assert dec.is_found is False, f"{name} escalate={escalate}: blocked as {dec.feed}/{dec.group}"
+                assert dec.idn_alert is None, f"{name} escalate={escalate}: alert {dec.idn_alert}"
+
+    def test_service_label_does_not_hide_a_flagged_idn_label(self) -> None:
+        # The same port label in front of a scriptless IDN label: that label still alerts, and blocks on escalation.
+        name = "_443._tcp." + FLAGGED_SCRIPTLESS_NAME
+        before = _evaluate(name)
+        assert before.is_found is False and before.idn_alert is not None, name
+        assert before.idn_alert[1] == IDN_GROUP_SUSPECT
+        after = _evaluate(name, python_idn_escalate_suspicious=True)
+        assert after.is_found is True and after.group == IDN_GROUP_SUSPECT, name
+
+    def test_a_label_that_is_not_a_plain_service_label_still_alerts(self) -> None:
+        # An underscore alone, a trailing underscore, non-ASCII digits: no letter-script, still flagged.
+        for label in ("_", "443_", "xn--_-fqcca"):
+            name = f"{label}._tcp.xn--bcher-kva.de"
+            dec = _evaluate(name)
+            assert dec.is_found is False, name
+            assert dec.idn_alert is not None and dec.idn_alert[1] == IDN_GROUP_SUSPECT, f"{name}: {dec.idn_alert}"
+
+
 class TestConfusableWhitelistWins:
     """A user-whitelisted homoglyph is un-blocked by the existing whiteDB override (NOT
     special-cased -- the analyzer feeds is_found, the override applies after)."""

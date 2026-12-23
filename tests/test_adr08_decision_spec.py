@@ -49,7 +49,8 @@ BORDERLINE CALLS RECORDED (consistent with RESULTS/01)
     surfaced so it is never silently passed, and the decode never crashes.
   * EXCEPTION: a digits/hyphen-only label (the EURid Common-only exempt characters,
     section 2's "Legitimate (no action)" row) also carries no letter-script but
-    resolves ``LEGIT``, not ``FLAGGED`` -- the ONLY scriptless case that does (#720).
+    resolves ``LEGIT``, not ``FLAGGED`` (#720); so does a plain ASCII service label,
+    an underscore followed by digits/hyphens (``_443``; #5319).
 
 DECISION-LABEL DRIVER API (imported by Phases 4/5)
 --------------------------------------------------
@@ -128,6 +129,8 @@ _HIGHLY_RESTRICTIVE_SET = frozenset({"Latin", "Han"}) | CJK_COMPANIONS
 # (#720). Kept here so this oracle stays in lockstep with the shipped analyzer's
 # severity_of().
 _DIGIT_HYPHEN_CHARS = frozenset("0123456789-")
+# A plain ASCII service label (_443, _25 of a TLSA/SRV name) is legit too (#5319).
+_SERVICE_LABEL_PREFIX = "_"
 
 
 # --------------------------------------------------------------------------- #
@@ -290,6 +293,7 @@ def severity(text: str) -> str:
       * single resolvable script (incl. all-Latin/-Cyrillic/-Greek) or Latin+CJK
         (Highly Restrictive) -> LEGIT;
       * a digits/hyphen-only label (Common-only mix, section 2) -> LEGIT;
+      * a plain ASCII service label (an underscore, then digits/hyphens) -> LEGIT (#5319);
       * a label with NO resolvable letter-script AND NOT digits/hyphen-only (empty /
         control / emoji) -> FLAGGED;
       * any other multi-script mix (fails Highly Restrictive, not the malicious pair)
@@ -306,7 +310,8 @@ def severity(text: str) -> str:
     # Common-only carve-out (legit); every OTHER scriptless label (empty, control
     # char, emoji) stays flagged.
     if not letters:
-        return SEV_LEGIT if text and set(text) <= _DIGIT_HYPHEN_CHARS else SEV_FLAGGED
+        body = text.removeprefix(_SERVICE_LABEL_PREFIX)
+        return SEV_LEGIT if body and set(body) <= _DIGIT_HYPHEN_CHARS else SEV_FLAGGED
 
     level = restriction_level(scripts, ascii_only=False)
     if level in (LEVEL_SINGLE, LEVEL_HIGHLY_RESTRICTIVE):

@@ -22,7 +22,8 @@
       "Cherokee / Armenian / Coptic mixed with Latin are SUSPICIOUS, not malicious: they confuse with Latin but are outside the high-confidence {Latin,Cyrillic,Greek} trio and have legitimate single-script use; folding them into default-block risks FP without a measured TP need (RESULTS/01 section 3). Revisit only if a future corpus shows a real missed attack class.",
       "Cyrillic+Greek (no Latin) IS malicious: the rule is >=2 of the trio, NOT Latin-anchored (RESULTS/01 section 3); proven by xn--mxa00ab.",
       "An empty / control-char / emoji label resolves to NO letter-script -> severity 'flagged', NOT 'legit'. It carries no confusable mix so it is not malicious, but it is an anomaly and is surfaced (action = alert), never silently passed.",
-      "EXCEPTION to the rule above: a digits/hyphen-only label (the EURid Common-only exempt characters, section 2's 'Legitimate (no action)' row) ALSO resolves to NO letter-script, but is 'legit', NOT 'flagged' -- the ADR-08 Section 2 contract carve-out (#720). It is the ONLY scriptless case that reads legit; every other scriptless label (empty/control-char/emoji/marks-only) stays flagged per the row above."
+      "EXCEPTION to the rule above: a digits/hyphen-only label (the EURid Common-only exempt characters, section 2's 'Legitimate (no action)' row) ALSO resolves to NO letter-script, but is 'legit', NOT 'flagged' -- the ADR-08 Section 2 contract carve-out (#720). It and the plain ASCII service label below are the ONLY scriptless cases that read legit; every other scriptless label (empty/control-char/emoji/marks-only) stays flagged per the row above.",
+      "A plain ASCII service label (an underscore followed by ASCII digits or hyphens, e.g. _443 in a TLSA or SRV name) also resolves to NO letter-script and is 'legit', like the other ASCII labels of the name (#5319). An underscore alone, a trailing underscore, or non-ASCII digits stay flagged."
     ],
     "documented_limitations": [
       "Whole-script confusables (an all-Cyrillic look-alike of a Latin word, e.g. xn--80ak6aa92e 'аррӏе') are single-script -> NOT caught. Out of scope (ADR-08 section 7): catching them needs a confusables + protected-brand table, deliberately not built here.",
@@ -202,6 +203,56 @@
       "intent": "ADR-08 Section 2: a digits/hyphen-only label (the EURid Common-only exempt characters) resolves to NO letter-script but is legit, never touched in Confusable mode -- distinct from an empty/control-char/emoji label (edge_decode section), which stays flagged (#720)."
     },
     {
+      "id": "service_label_digits",
+      "a_label": "_443",
+      "decoded": "_443",
+      "resolved_scripts": [],
+      "restriction_level": "ascii_only",
+      "severity": "legit",
+      "action": "none",
+      "intent": "A plain ASCII service label (an underscore, then digits or hyphens: the port label of a TLSA or SRV name) resolves to NO letter-script but is legit, like the other ASCII labels of the name (#5319)."
+    },
+    {
+      "id": "service_label_digit_hyphen",
+      "a_label": "_25-1",
+      "decoded": "_25-1",
+      "resolved_scripts": [],
+      "restriction_level": "ascii_only",
+      "severity": "legit",
+      "action": "none",
+      "intent": "A service label with a hyphen after its digits is legit as well (#5319)."
+    },
+    {
+      "id": "underscore_alone",
+      "a_label": "_",
+      "decoded": "_",
+      "resolved_scripts": [],
+      "restriction_level": "ascii_only",
+      "severity": "flagged",
+      "action": "alert",
+      "intent": "An underscore with nothing after it is no service label: no letter-script -> flagged (#5319)."
+    },
+    {
+      "id": "underscore_after_digits",
+      "a_label": "443_",
+      "decoded": "443_",
+      "resolved_scripts": [],
+      "restriction_level": "ascii_only",
+      "severity": "flagged",
+      "action": "alert",
+      "intent": "Only a LEADING underscore makes a service label: digits then an underscore stay flagged (#5319)."
+    },
+    {
+      "id": "service_label_non_ascii_digits",
+      "a_label": "xn--_-fqcca",
+      "decoded": "_٤٤٣",
+      "resolved_scripts": [],
+      "restriction_level": "non_restrictive",
+      "severity": "flagged",
+      "action": "alert",
+      "intent": "An underscore then non-ASCII digits (Arabic-Indic) is no plain ASCII service label: stays flagged (#5319)."
+    },
+    {
       "id": "limitation_whole_script_cyrillic",
       "a_label": "xn--80ak6aa92e",
       "decoded": "аррӏе",
@@ -235,6 +286,28 @@
       "severity": "legit",
       "action": "none",
       "intent": "Latin SLD under Han .中国 ccTLD -> per-label legit. Mirror of example.рф with a CJK TLD label."
+    },
+    {
+      "id": "tlsa_name_under_idn",
+      "name": "_443._tcp.bücher.de",
+      "a_name": "_443._tcp.xn--bcher-kva.de",
+      "per_label_scripts": [[], ["Latin"], ["Latin"], ["Latin"]],
+      "per_label_severity": ["legit", "legit", "legit", "legit"],
+      "wrong_union_scripts": ["Latin"],
+      "severity": "legit",
+      "action": "none",
+      "intent": "A TLSA lookup for a legit IDN: the port label _443 is a plain ASCII service label, so the name is decided by its IDN label only -> legit (#5319)."
+    },
+    {
+      "id": "srv_name_under_idn",
+      "name": "_25._tcp.münchen.de",
+      "a_name": "_25._tcp.xn--mnchen-3ya.de",
+      "per_label_scripts": [[], ["Latin"], ["Latin"], ["Latin"]],
+      "per_label_severity": ["legit", "legit", "legit", "legit"],
+      "wrong_union_scripts": ["Latin"],
+      "severity": "legit",
+      "action": "none",
+      "intent": "Same for port 25 under münchen.de -> legit (#5319)."
     },
     {
       "id": "malicious_subdomain_label",
