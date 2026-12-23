@@ -333,6 +333,25 @@ final class InterruptedUpdateTest extends TestCase
 		$this->assertStringContainsString("Failed to write {$GLOBALS['pfb']['aliasdir']}/pfB_Probe_v4.txt", $this->log(), 'the one that waits is tried again');
 	}
 
+	/** A full disk holds neither the alias file nor a new record: the record before stays whole, and the alias is loaded once there is room. */
+	public function testARecordThatCannotBeReplacedKeepsWhatItHeld(): void
+	{
+		$this->saveCustomList("192.0.2.1\n192.0.2.2\n");
+		$this->settle();
+		file_put_contents("{$this->dir}/pfb_ip_unapplied", "pfB_Other_v4\n" . self::TABLE . "\n");
+		mkdir("{$this->dir}/pfb_ip_unapplied.new");
+		$this->saveCustomList("192.0.2.1\n198.51.100.7\n");
+		$undo = $this->blockAliasFile(self::TABLE);
+		$this->update();
+		$undo();
+		rmdir("{$this->dir}/pfb_ip_unapplied.new");
+		$this->assertSame(['pfB_Other_v4', self::TABLE], pfb_ip_unapplied(), $this->log());
+
+		$this->update();
+
+		$this->assertSame(['192.0.2.1', '198.51.100.7'], $this->table(), $this->log());
+	}
+
 	public function testASavePassLeavesNoAliasWaiting(): void
 	{
 		$this->saveCustomList("192.0.2.1\n");
@@ -379,7 +398,7 @@ final class InterruptedUpdateTest extends TestCase
 	{
 		foreach (['_255' => 'installedpackages/pfblockerngipsettings/config/0/enable_dup', '_255_agg' => 'installedpackages/pfblockerngipsettings/config/0/enable_agg',
 			'_rep' => 'installedpackages/pfblockerngreputation/config/0/enable_rep'] as $step => $path) {
-			foreach (['a full Update', 'a scheduled Update that is not due', 'a Force Reload'] as $next) {
+			foreach (['a full Update', 'a scheduled Update that is not due', 'a Force Reload', 'an Update that downloads the same rows'] as $next) {
 				yield "{$step}, then {$next}" => [$path, $step, $next];
 			}
 		}
@@ -408,6 +427,8 @@ final class InterruptedUpdateTest extends TestCase
 
 		if ($next === 'a Force Reload') {
 			$reload();
+		} elseif ($next === 'an Update that downloads the same rows') {
+			touch("{$GLOBALS['pfb']['denydir']}/Feed_v4.update");
 		} elseif ($next !== 'a full Update') {
 			$GLOBALS['pfb']['scheduled_runtime_cron'] = TRUE;
 			$GLOBALS['pfb']['scheduled_selected_ids'] = [];
@@ -415,7 +436,9 @@ final class InterruptedUpdateTest extends TestCase
 		$this->update();
 
 		$this->assertSame(['192.0.2.1', '198.51.100.0/24'], $this->table(), $this->log());
-		$this->assertStringNotContainsString('Downloading', $this->log(), 'no new download');
+		if ($next !== 'an Update that downloads the same rows') {
+			$this->assertStringNotContainsString('Downloading', $this->log(), 'no new download');
+		}
 	}
 
 	public function testAListWithoutADeDuplicationCopyIsNotBuiltAgainWhenNothingWaits(): void
