@@ -360,7 +360,8 @@ def _rule(vm: SmokeVM, rule: str) -> tuple[str, int]:
     kind, *anchor, nr = rule.split("/")
     where = f"-a {'/'.join(anchor)} " if anchor else ""
     lines = _pfctl(vm, where + ("-vvsr" if kind == "filter" else "-vvsn")).splitlines()
-    start = re.compile(rf"@{nr} " + ("" if kind == "filter" else rf"(no )?{kind}\b"))
+    # -sr lists the scrub rules first, which have numbers of their own
+    start = re.compile(rf"@{nr} " + (r"(?!scrub\b)" if kind == "filter" else rf"(no )?{kind}\b"))
     for line, counters in zip(lines, lines[1:]):
         if start.match(line) and (m := re.search(r"Packets: (\d+)", counters)):
             return line, int(m.group(1))
