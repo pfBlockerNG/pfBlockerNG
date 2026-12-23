@@ -506,6 +506,10 @@ define('PFB_PARSE_NOTICE_MAX', 100);
 // Parse-error rows one feed may write to a parse-error log per run; one more row says the rest were dropped.
 define('PFB_PARSE_FAIL_ROWS_MAX', 1000);
 
+// issue #5697: longest grep output line the prefix round of find_reported_header() and
+// pfb_find_reported_headers() reads; a longer line cannot be a list entry and is skipped.
+define('PFB_REPORTED_HEADER_LINE_MAX', 4096);
+
 // Default cURL options
 $pfb['curl_defaults'] = array(  CURLOPT_USERAGENT	=> 'pfSense/pfBlockerNG cURL download agent-' . system_get_uniqueid(),
 				CURLOPT_SSL_CIPHER_LIST	=> 'TLSv1.3, TLSv1.2',
@@ -22292,19 +22296,65 @@ function pfb_reported_header_prefix_args($query, bool $v4_type): string {
 }
 
 
-// Lines whose entry starts with the host's first octet (IPv6: first group) go first, so an entry
-// found before wide networks were looked at (issue #5456) still wins over a wider one listed earlier.
-function pfb_reported_header_prefix_first(array $result, $query, bool $v4_type): array {
+// Prefix round of find_reported_header() and pfb_find_reported_headers(): run $cmd (the prefix
+// grep) and read its output a line at a time, so a list with many rows under one first octet
+// (IPv6: first group) never has to fit in memory. For each host, the first entry in grep order
+// that contains it and starts with the host's first octet wins; without one, the first other
+// entry that contains it (a wider network, issue #5456). Issue #5697: reading stops once every host has
+// an entry of the first kind. PHP closes the pipe then; GNU grep ends on its next write, FreeBSD's grep
+// may read on to the end, and pclose() waits for it. Each CIDR row is parsed once, then checked against
+// every host still open. Returns host => pfb_parse_query() result, for the hosts found only.
+function pfb_match_reported_cidr_stream(string $cmd, array $hosts, $query, bool $v4_type): array {
 	$lead = $v4_type ? "{$query}." : "{$query}:";
 	$first = $rest = array();
-	foreach ($result as $line) {
-		if (str_starts_with(pfb_parse_query($line)[1], $lead)) {
-			$first[] = $line;
-		} else {
-			$rest[] = $line;
+	$open = count($hosts);
+	if ($open === 0) {
+		return array();
+	}
+
+	$handle = @popen($cmd, 'r');
+	if ($handle === FALSE) {
+		return array();
+	}
+	while ($open > 0 && ($line = fgets($handle, PFB_REPORTED_HEADER_LINE_MAX + 1)) !== FALSE) {
+		if (!str_ends_with($line, "\n") && !feof($handle)) {
+			// Over-long line: skip the rest of it
+			while (($more = fgets($handle, PFB_REPORTED_HEADER_LINE_MAX + 1)) !== FALSE) {
+				if (str_ends_with($more, "\n")) {
+					break;
+				}
+			}
+			continue;
+		}
+
+		// The white space exec() takes off the end of a line. Unlike exec(), a line longer than
+		// PFB_REPORTED_HEADER_LINE_MAX bytes is skipped above. A NUL byte never gets here: grep
+		// reports such a file as binary.
+		$line = rtrim($line, " \t\n\r\v\f");
+		$rx = pfb_parse_query($line);
+		$net = pfb_reported_cidr_net($rx[1], $v4_type);
+		if ($net === NULL) {
+			continue;
+		}
+		$is_lead = str_starts_with($rx[1], $lead);
+		foreach ($hosts as $host) {
+			if (isset($first[$host]) || (!$is_lead && isset($rest[$host]))) {
+				continue;
+			}
+			if (!pfb_reported_cidr_has($net, $host)) {
+				continue;
+			}
+			if ($is_lead) {
+				$first[$host] = $rx;
+				$open--;
+			} else {
+				$rest[$host] = $rx;
+			}
 		}
 	}
-	return array_merge($first, $rest);
+	pclose($handle);
+
+	return $first + $rest;
 }
 
 
@@ -22348,92 +22398,75 @@ function find_reported_header($ip, $pfbfolder, $geoip=FALSE) {
 			$v4_type	= TRUE;
 		}
 
-		$result = array();
 		if (!$geoip) {
 			// issue #833: same /dev/null forced-prefix fix as the exact-match exec
 			// above.
-			exec("{$pfb['grep']} -s {$query_esc} {$pfbfolder} /dev/null 2>&1", $result);
+			$cmd = "{$pfb['grep']} -s {$query_esc} {$pfbfolder} /dev/null 2>&1";
 		} else {
 			$geoip_list = "Africa\|Antarctica\|Asia\|Europe\|North_America\|South_America\|Oceania\|Proxy_and_Satellite\|Top_Spammers";
-			exec("{$pfb['grep']} -s {$query_esc} {$pfb['ccdir']}/*.txt /dev/null | {$pfb['grep']} -v '{$geoip_list}' 2>&1", $result);
+			$cmd = "{$pfb['grep']} -s {$query_esc} {$pfb['ccdir']}/*.txt /dev/null | {$pfb['grep']} -v '{$geoip_list}' 2>&1";
 		}
 
-		// issue #809: the CIDR-selection loop (collect CIDR-shaped candidates
-		// from $result, then walk them doing the v4 mask math / v6 gen_subnetv6 +
-		// Net_IPv6::isInNetmask() match) is extracted to pfb_match_reported_cidr() so the
-		// batched pfb_find_reported_headers() sibling below can reuse the EXACT same logic
-		// against a SHARED grep-output array. Both lookups first put the entries that start
-		// with the host's first octet (IPv6: first group) ahead of wider networks (issue
-		// #5456); the first CIDR containing $ip in that order wins.
-		$rx = pfb_match_reported_cidr(pfb_reported_header_prefix_first($result, $query, $v4_type), $ip, $v4_type);
-		unset($result);
+		// issue #809: the CIDR match (v4 mask math / v6 gen_subnetv6 + Net_IPv6::isInNetmask())
+		// is pfb_match_reported_cidr_stream(), shared with the batched pfb_find_reported_headers()
+		// below. An entry that starts with the host's first octet (IPv6: first group) wins over
+		// a wider network (issue #5456); the grep output is read a line at a time (issue #5697).
+		$rx = pfb_match_reported_cidr_stream($cmd, array($ip), $query, $v4_type)[$ip] ?? NULL;
 		if ($rx !== NULL) {
 			pfb_geoip_generation_read_unlock($geoip_lock);
 			return $rx;
 		}
 	}
 
-	unset($result);
 	pfb_geoip_generation_read_unlock($geoip_lock);
 	return array('Unknown', 'Unknown');
 }
 
 
-// Shared CIDR-selection core of find_reported_header()'s prefix-match branch (issue #809):
-// given the grep output lines of the prefix round, in the order the caller gives them,
-// parse out every CIDR-shaped candidate and return the first one containing $ip, or NULL
-// if none does. find_reported_header() calls this on its own single-host $result array;
-// the batched pfb_find_reported_headers()
-// sibling calls it once per GROUP on a SHARED $result array (every still-unresolved host in
-// that group), once per host.
-function pfb_match_reported_cidr(array $result, string $ip, bool $v4_type): ?array {
-
-	$cidrs = array();
-	if (!empty($result)) {
-		foreach ($result as $line) {
-			$rx = pfb_parse_query($line);
-
-			// Collect all CIDRs for analysis if Alert is from a CIDR (a non-".txt:"-shaped
-			// stderr line parses to an empty value and is skipped here -- issue #843)
-			if (strpos($rx[1], '/') !== FALSE) {
-				$cidrs[] = $rx;
-			}
-		}
+// A CIDR row of the feed lookup as a network (issue #5697: parsed once, then checked against each
+// host by pfb_reported_cidr_has()). IPv4: array(TRUE, masked address, mask); IPv6: array(FALSE,
+// prefix/length normalized to its start address, pfSense redmine 14256). NULL when the row is no
+// CIDR or is malformed (issue #1157: a bad mask fataled, a bad IPv6 length false-matched); the
+// whole row is one network (issue #5633).
+function pfb_reported_cidr_net(string $cidr, bool $v4_type): ?array {
+	if (strpos($cidr, '/') === FALSE) {
+		return NULL;
 	}
+	if ($v4_type) {
+		if (!validate_ipv4($cidr)) {
+			return NULL;
+		}
+		list($addr, $mask) = explode('/', $cidr);
+		$mask = (0xffffffff << (32 - (int) $mask)) & 0xffffffff;
+		return array(TRUE, ip2long($addr) & $mask, $mask);
+	}
+	if (!validate_ipv6($cidr)) {
+		return NULL;
+	}
+	list($prefix, $length) = explode('/', $cidr);
+	return array(FALSE, gen_subnetv6($prefix, $length) . "/{$length}");
+}
 
-	if (!empty($cidrs)) {
-		foreach ($cidrs as $line) {
-			$validate = FALSE;
-			if ($v4_type) {
-				// issue #1157: skip malformed CIDR candidates -- a bad mask fataled
-				// (TypeError/negative shift) here. The whole entry is one network (issue #5633).
-				if (!validate_ipv4($line[1])) {
-					continue;
-				}
-				list($addr, $mask) = explode('/', $line[1]);
-				$mask = (0xffffffff << (32 - (int) $mask)) & 0xffffffff;
-				$validate = ((ip2long($ip) & $mask) == (ip2long($addr) & $mask));
-			}
-			else {
-				/* Normalize IPv6 prefix to its start address to avoid PHP errors
-				 * https://redmine.pfsense.org/issues/14256
-				 */
-				// issue #1157: skip malformed CIDR candidates -- a bad length false-matched here.
-				// The whole entry is one network (issue #5633).
-				if (!validate_ipv6($line[1])) {
-					continue;
-				}
-				list($prefix, $length) = explode('/', $line[1]);
-				$prefix = gen_subnetv6($prefix, $length);
-				$subnet = "{$prefix}/{$length}";
 
-				$validate = (Net_IPv6::isInNetmask($ip, $subnet));
-			}
+// TRUE when $ip is in $net, a pfb_reported_cidr_net() result.
+function pfb_reported_cidr_has(array $net, string $ip): bool {
+	if ($net[0]) {
+		return ((ip2long($ip) & $net[2]) == $net[1]);
+	}
+	return Net_IPv6::isInNetmask($ip, $net[1]);
+}
 
-			// Return header on CIDR match
-			if ($validate) {
-				return $line;
-			}
+
+// issue #809: given grep output lines of the prefix round, in the order the caller gives them,
+// return the parsed first CIDR row that contains $ip, or NULL if none does (a non-".txt:"-shaped
+// stderr line parses to an empty value and is skipped -- issue #843). The CIDR rules are
+// pfb_reported_cidr_net()'s, which the line-at-a-time prefix round uses directly.
+function pfb_match_reported_cidr(array $result, string $ip, bool $v4_type): ?array {
+	foreach ($result as $line) {
+		$rx = pfb_parse_query($line);
+		$net = pfb_reported_cidr_net($rx[1], $v4_type);
+		if ($net !== NULL && pfb_reported_cidr_has($net, $ip)) {
+			return $rx;
 		}
 	}
 
@@ -22782,8 +22815,8 @@ function pfb_ip_prefetch_last_match(array $lines, string $raw_entry): ?string {
 // $pfbfolder/$geoip via one exact-match Round-A pass over ALL hosts, then Round B for any
 // Round-A miss: one grep per DISTINCT first-octet (v4) / prefix (v6) group among the
 // still-missing hosts (worst case one PER HOST under fully-diverse prefixes). At most two
-// batched exec()s touch any ONE host, replacing one-to-two exec() calls run independently per
-// host. Returns host => $pfb_query (['Unknown','Unknown'] on a total miss). Round A's batched
+// batched greps touch any ONE host, replacing one-to-two greps run independently per host:
+// Round A's exec(), and Round B's grep read a line at a time (issue #5697). Returns host => $pfb_query (['Unknown','Unknown'] on a total miss). Round A's batched
 // grep can fail with a NULL sentinel (pattern file unwritable, distinct from a genuine
 // zero-hit round); on that failure Round B does NOT run, and every host is reported via
 // $grep_failed so the caller leaves them UNSEEDED rather than caching a false Unknown/Unknown.
@@ -22851,8 +22884,8 @@ function pfb_find_reported_headers(array $hosts, $pfbfolder, $geoip = FALSE, ?ar
 
 	// Round B (prefix + CIDR): group the still-missing hosts by their IDENTICAL first-
 	// octet (v4) / prefix (v6) query string -- find_reported_header()'s own query for that
-	// host -- so hosts sharing one query run it exactly ONCE, then share pfb_match_
-	// reported_cidr()'s CIDR walk over that one shared grep-output array.
+	// host -- so hosts sharing one query run it exactly ONCE, and pfb_match_reported_cidr_
+	// stream() checks each row of that one grep against every host of the group.
 	//
 	// B4 (issue #809 review): the group key is qualified by address family ('4|'/'6|'
 	// prefix) -- a bare $query alone (e.g. "10") collides between a v4 host ("10.0.0.5")
@@ -22885,21 +22918,16 @@ function pfb_find_reported_headers(array $hosts, $pfbfolder, $geoip = FALSE, ?ar
 			$query_esc = pfb_reported_header_prefix_args($group['query'], FALSE);
 		}
 
-		$result = array();
 		if (!$geoip) {
 			// issue #833: same /dev/null forced-prefix fix as Round A above.
-			exec("{$pfb['grep']} -s {$query_esc} {$pfbfolder} /dev/null 2>&1", $result);
+			$cmd = "{$pfb['grep']} -s {$query_esc} {$pfbfolder} /dev/null 2>&1";
 		} else {
 			$geoip_list = "Africa\|Antarctica\|Asia\|Europe\|North_America\|South_America\|Oceania\|Proxy_and_Satellite\|Top_Spammers";
-			exec("{$pfb['grep']} -s {$query_esc} {$pfb['ccdir']}/*.txt /dev/null | {$pfb['grep']} -v '{$geoip_list}' 2>&1", $result);
+			$cmd = "{$pfb['grep']} -s {$query_esc} {$pfb['ccdir']}/*.txt /dev/null | {$pfb['grep']} -v '{$geoip_list}' 2>&1";
 		}
 
-		$result = pfb_reported_header_prefix_first($result, $group['query'], $group['v4_type']);
-		foreach ($group['hosts'] as $host) {
-			$rx = pfb_match_reported_cidr($result, $host, $group['v4_type']);
-			if ($rx !== NULL) {
-				$out[$host] = $rx;
-			}
+		foreach (pfb_match_reported_cidr_stream($cmd, $group['hosts'], $group['query'], $group['v4_type']) as $host => $rx) {
+			$out[$host] = $rx;
 		}
 	}
 
