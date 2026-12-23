@@ -333,6 +333,31 @@ func TestRefusedDoHConnectionEndsAfterItsAnswerButNotATrustedFrontEnds(t *testin
 	}
 }
 
+// A trusted front end that names the client in a PROXY header opens one connection per client, so the connection ends
+// after that client is told REFUSED, over HTTP/1.1 and HTTP/2, as a direct client's does.
+func TestRefusedDoHConnectionEndsAfterItsAnswerWhenAPROXYHeaderNamesTheClient(t *testing.T) {
+	for _, h2 := range []bool{false, true} {
+		t.Run(protoName(h2), func(t *testing.T) {
+			const frontEnd = "127.0.0.6"
+			r, m, addr := newDoHRig(t, frontEnd)
+			if r.g.tcpIdle <= watchdog {
+				t.Fatalf("the gateway's idle limit %v must outlast the wait for the end %v", r.g.tcpIdle, watchdog)
+			}
+			r.autoAnswer(echoAnswer)
+			query := refusedQuery(t)
+
+			named := newDoHClient(t, addr, m, dohOptions{source: frontEnd, h2: h2, prefix: pp2TCP(clientRefused+":51000", "192.0.2.1:443")})
+			resp, body := named.do(named.get(dnsParam(query)))
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("the client the PROXY header names got status %d, want 200 carrying REFUSED", resp.StatusCode)
+			}
+			requireRefused(t, query, body)
+			eventually(t, "the connection whose PROXY header names the refused client to end", func() bool { return openClients(r.g) == 0 })
+			r.requireNoOtherQuery()
+		})
+	}
+}
+
 // A refused DoQ client's connection ends once it is told REFUSED, with DOQ_NO_ERROR; a second query it sent at once is
 // told REFUSED too.
 func TestRefusedDoQConnectionEndsAfterItsAnswer(t *testing.T) {

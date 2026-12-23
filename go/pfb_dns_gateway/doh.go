@@ -339,7 +339,9 @@ func (g *gateway) serveDoHRequest(w http.ResponseWriter, r *http.Request, truste
 	case ACLDrop:
 		abortDoH(w, r)
 	case ACLRefuse:
-		if !trusts(trusted, info.peer.Addr()) { // a trusted front end's connection carries other clients too
+		// A trusted front end's connection carries other clients too, unless its PROXY header named this one: the client
+		// then holds the whole connection.
+		if !trusts(trusted, info.peer.Addr()) || info.namedByProxy() {
 			w.Header().Set("Connection", "close") // over HTTP/2 the server sends GOAWAY and ends the connection after the answer
 		}
 	}
