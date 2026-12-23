@@ -1123,7 +1123,7 @@ SH
 	}
 
 	/**
-	 * Store the IPv<vtype> groups $groups; the Permit group 'Whitelist' at row 0, with no Custom List, receives the IP.
+	 * Store the IPv$vtype groups: the Permit group 'Whitelist' at row 0, with no Custom List, then the groups $others.
 	 *
 	 * @param list<array{string, list<string>}> $others name and Headers of each further group of the same type
 	 * @param list<string> $own_headers the Headers of the group 'Whitelist'

@@ -4663,13 +4663,13 @@ function pfb_custom_list_header_errors(array $groups, int|string $rowid, string 
 }
 
 /**
- * pfb_custom_list_entry_errors — the pairs of a source and a Custom List that an entry added to the Custom List of the
- * stored group $rowid would create (issue #5519): the Alerts page writes a Custom List itself, and the first entry of a
- * group that has none would meet a source with the Header '<group>_custom', as a save on the Groups page would.
+ * pfb_custom_list_entry_errors — what pfb_custom_list_header_errors() returns for the stored group $rowid saved with a
+ * Custom List, its name and Headers unchanged: the Alerts page adds entries to a Custom List itself (issue #5519).
  *
  * @param  array<int|string,mixed> $groups  Stored groups of one type (installedpackages/<type>/config).
  * @param  int|string $rowid                 Key of the group that receives the entry.
- * @return list<string>                      One message per new pair; none for a group that is not stored.
+ * @return list<string>                      One message per new pair; none for a group that is not stored or whose
+ *                                           Custom List is stored already.
  */
 function pfb_custom_list_entry_errors(array $groups, int|string $rowid): array
 {
