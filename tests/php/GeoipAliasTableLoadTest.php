@@ -90,4 +90,22 @@ final class GeoipAliasTableLoadTest extends TestCase
 		$this->assertStringContainsString($this->continentLoad(), $this->pfctlLog(),
 		    'the continent\'s empty table is loaded from its alias file in the same pass; log: ' . $this->log());
 	}
+
+	public function testAContinentWhoseAliasFileHoldsMoreThanItsDataIsPublishedAgainAndLoaded(): void
+	{
+		// With De-Duplication on, the family load can add entries to a continent's alias file while another table of
+		// its family is refused. Once that is over, the continent's alias file must go back to its own data.
+		$this->africa('192.0.2.8');
+		$group = self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $group);
+		$this->tablesHold('192.0.2.8', self::CONTINENT, self::ALIAS);
+		$file = "{$this->dir}/aliastables/" . self::CONTINENT . '.txt';
+		file_put_contents($file, "192.0.2.8\n198.51.100.9\n");
+		$this->assertSame("192.0.2.8\n198.51.100.9\n", file_get_contents($file), 'given: the alias file holds an entry its data lacks');
+
+		$this->assertSame(0, $this->updatePass(TRUE, $group), 'no rule changed, so no filter reload; log: ' . $this->log());
+
+		$this->assertSame('192.0.2.8', trim((string) file_get_contents($file)), 'the alias file holds the continent\'s data again');
+		$this->assertStringContainsString($this->continentLoad(), $this->pfctlLog(), 'the continent\'s table is loaded from it; log: ' . $this->log());
+	}
 }
