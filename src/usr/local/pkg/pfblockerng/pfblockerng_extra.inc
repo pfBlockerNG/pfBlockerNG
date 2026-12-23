@@ -9838,12 +9838,37 @@ function pfb_alerts_user_config_readonly(): bool
 	return is_array($user) && userHasPrivilege($user, 'user-config-readonly');
 }
 
+/** The page's answer to a user with "Deny Config Write" for an Alerts action: $what is named as not changed. */
+function pfb_alerts_config_readonly_msg(string $what): string
+{
+	return "Your account has 'Deny Config Write': {$what} was not changed.";
+}
+
+/**
+ * Store one Alerts change in config.xml with one write_config(), whose Config History entry names each part of it
+ * ($history, in order). TRUE when config.xml took it; otherwise none of it is stored, this process's copy is read again,
+ * and the caller changes nothing else (no Unbound data, no reload, no unlock row).
+ *
+ * @param list<string> $history
+ */
+function pfb_alerts_config_save(array $history): bool
+{
+	return !pfb_dns_config_write_failed(write_config('pfBlockerNG: ' . implode('; ', $history), FALSE));
+}
+
+/** The page's answer when config.xml did not take an Alerts DNSBL change: $what was not done, and nothing else changed. */
+function pfb_alerts_not_saved_msg(string $what): string
+{
+	return "{$what}: the configuration could not be saved, so nothing was changed.";
+}
+
 /**
  * Apply an Alerts IP mutation after the page has filtered its inputs.
  *
  * Refuses a table that is not a pfBlockerNG feed alias for every action (Whitelist also takes a
- * Permit list the page offers), and refuses Unlock and Lock for a user with "Deny Config Write". For
- * that user, Suppress or Whitelist of an address already stored changes no live table and no unlock row.
+ * Permit list the page offers), and refuses Unlock, Lock and Whitelist of a new address for a user with
+ * "Deny Config Write". For that user, Suppress or Whitelist of an address already stored changes no live
+ * table and no unlock row.
  *
  * @return array{redirect: bool, savemsg: string}
  */
@@ -9939,7 +9964,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 	}
 
 	if (($action === 'unlock' || $action === 'lock') && pfb_alerts_user_config_readonly()) {
-		$result['savemsg'] = "Your account has 'Deny Config Write': table [ {$table} ] was not changed.";
+		$result['savemsg'] = pfb_alerts_config_readonly_msg("table [ {$table} ]");
 		return $result;
 	}
 
@@ -10009,6 +10034,11 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 				pfb_unlock('lock', 'ip', $ip_unlock, $ip, $table);
 			}
 			$result['redirect'] = FALSE;
+			return $result;
+		}
+		// The add below comes before the write that pfSense refuses this user: refuse first, so pf is never asked.
+		if (pfb_alerts_user_config_readonly()) {
+			$result['savemsg'] = pfb_alerts_config_readonly_msg("table [ {$table} ]");
 			return $result;
 		}
 

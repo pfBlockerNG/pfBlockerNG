@@ -66,8 +66,8 @@ final class AlertsWhitelistCnameWriteGuardTest extends TestCase
 		$source = (string) file_get_contents(self::ALERTS_PHP);
 		$start = strpos($source, "\t\t\$cname_list = \$wl_cnames;");
 		$this->assertNotFalse($start, 'anchor: the CNAME lookup');
-		$end = strpos($source, "\t\t\t\$cl_changed = array();", $start);
-		$this->assertNotFalse($end, 'anchor: the Custom_List reconcile after the save');
+		$end = strpos($source, "\t\t\t// ADR-06: the user whitelist is applied at QUERY TIME", $start);
+		$this->assertNotFalse($end, 'anchor: the Unbound refresh after the save');
 		$block = substr($source, $start, $end - $start);
 		// The early refusal leaves the page; here it returns what it would have left with.
 		$this->assertStringContainsString("\t\t\texit;", $block, 'anchor: the early refusal exit');

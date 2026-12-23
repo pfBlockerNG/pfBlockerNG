@@ -884,6 +884,12 @@ if (isset($_POST) && !empty($_POST)) {
 		// A report row spells the name as it was queried; the keys of the stored lists are lower case.
 		$domain = strtolower($domain);
 
+		if (pfb_alerts_user_config_readonly()) {
+			$savemsg = pfb_alerts_config_readonly_msg("domain [ {$domain} ]");
+			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+			exit;
+		}
+
 		$descr = '';
 		if (isset($_POST['descr']) && !empty($_POST['descr'])) {
 			$descr = pfb_filter($_POST['descr'], PFB_FILTER_HTML, 'alerts dnsbl_add');
@@ -905,6 +911,7 @@ if (isset($_POST) && !empty($_POST)) {
 			$wl_variants[] = ".{$wl_base}";
 		}
 		$wl_removed = FALSE;
+		$history = array();	// each part of this change: one write below stores all of it, or none
 		foreach ($wl_variants as $variant) {
 			if (isset($clists['dnsblwhitelist']['data'][$variant])) {
 				unset($clists['dnsblwhitelist']['data'][$variant]);
@@ -924,11 +931,7 @@ if (isset($_POST) && !empty($_POST)) {
 			// issue #1872: this description is user-facing (Diagnostics > Config History),
 			// so it spells the field the way the UI does -- "Custom List", not the
 			// code-level "Custom_List".
-			write_config("pfBlockerNG: Removed [ {$wl_base} ] from DNSBL Whitelist (added to Custom List)", FALSE);
-
-			// Refresh the query-time whiteDB so the domain is no longer allowed.
-			pfb_unbound_python_whitelist('alerts');
-			pfb_unbound_python_sources_whitelist();
+			$history[] = "Removed [ {$wl_base} ] from DNSBL Whitelist (added to Custom List)";
 		}
 	
 		$savemsg = gettext(" Added domain [ {$domain} ] to the DNSBL Group [ $list ] customlist. You may need to flush your OS/Browser DNS Cache!");
@@ -951,11 +954,28 @@ if (isset($_POST) && !empty($_POST)) {
 			$clists['dnsbl'][$list]['base64'] = pfb_text_area_encode($data);
 			// foreign structure: pfblockerngdnsbl/config/{row}/custom is a dynamic per-row key, not in registry
 			config_set_path("installedpackages/pfblockerngdnsbl/config/{$clists['dnsbl'][$list]['base64_idx']}/custom", $clists['dnsbl'][$list]['base64']);
-			write_config("pfBlockerNG: Added [ {$domain} ] to DNSBL Group [ {$list} ] customlist", FALSE);
+			$history[] = "Added [ {$domain} ] to DNSBL Group [ {$list} ] customlist";
 			$cl_added = TRUE;
 		}
 		else {
 			$savemsg = gettext("Domain [ {$domain} ] already exists in DNSBL Group [ $list ] customlist");
+		}
+
+		$return_page = pfb_filter($_POST['alert_view'], PFB_FILTER_HTML, 'alerts dnsbl_add');
+		if (!in_array($return_page, array('', 'dnsbl_stat', 'dnsbl_reply_stat', 'ip_block_stat', 'ip_permit_stat', 'ip_match_stat', 'reply', 'unified', 'alert'))) {
+			$return_page = 'alert';
+		}
+
+		// Unbound's data changes only once config.xml holds the change.
+		if ($history && !pfb_alerts_config_save($history)) {
+			$savemsg = pfb_alerts_not_saved_msg("Domain [ {$domain} ] was not added to the DNSBL Group [ {$list} ] customlist");
+			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg) . "&view={$return_page}");
+			exit;
+		}
+		if ($wl_removed) {
+			// Refresh the query-time whiteDB so the domain is no longer allowed.
+			pfb_unbound_python_whitelist('alerts');
+			pfb_unbound_python_sources_whitelist();
 		}
 
 		// Issue #37: note the reverse-direction reconciliation in the UI message.
@@ -971,11 +991,6 @@ if (isset($_POST) && !empty($_POST)) {
 			if ($swapped) {
 				pfb_unbound_py_ccache_flush(array($domain));
 			}
-		}
-
-		$return_page = pfb_filter($_POST['alert_view'], PFB_FILTER_HTML, 'alerts dnsbl_add');
-		if (!in_array($return_page, array('', 'dnsbl_stat', 'dnsbl_reply_stat', 'ip_block_stat', 'ip_permit_stat', 'ip_match_stat', 'reply', 'unified', 'alert'))) {
-			$return_page = 'alert';
 		}
 
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$savemsg}&view={$return_page}");
@@ -994,6 +1009,13 @@ if (isset($_POST) && !empty($_POST)) {
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
+		// Also a Whitelist that needs no write changes Unbound and the unlock list: nothing does it for this user.
+		if (pfb_alerts_user_config_readonly()) {
+			$savemsg = pfb_alerts_config_readonly_msg("domain [ {$domain} ]");
+			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+			exit;
+		}
+
 		// issue #2670: unlock store is keyed by the posted token; www. is stripped below
 		$domain_unlock = $domain;
 
@@ -1026,6 +1048,7 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 
 		// Whitelist Domain/CNAME(s)
+		$history = array();	// each part of this change: one write stores all of it, or none
 		if (!$dnsbl_exclude) {
 
 			// Each entry is compared with the stored whitelist on its own: the named domain and each CNAME target is
@@ -1143,7 +1166,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$data .= "{$whitelist}\r\n";
 				$clists['dnsblwhitelist']['base64'] = pfb_text_area_encode($data);
 				PfbConfig::write('dnsbl/whitelist', $clists['dnsblwhitelist']['base64']);
-				write_config('pfBlockerNG: Added [ ' . implode(' | ', $wl_added) . ' ] to DNSBL Whitelist', FALSE);
+				$history[] = 'Added [ ' . implode(' | ', $wl_added) . ' ] to DNSBL Whitelist';
 			}
 
 			// Issue #37: reconcile the two user stores. Whitelisting a domain is the
@@ -1179,10 +1202,17 @@ if (isset($_POST) && !empty($_POST)) {
 				$clists['dnsbl'][$lname]['base64'] = pfb_text_area_encode($data);
 				// foreign structure: pfblockerngdnsbl/config/{row}/custom is a dynamic per-row key, not in registry
 				config_set_path("installedpackages/pfblockerngdnsbl/config/{$clists['dnsbl'][$lname]['base64_idx']}/custom", $clists['dnsbl'][$lname]['base64']);
-				write_config("pfBlockerNG: Removed [ {$domain} ] from DNSBL Group [ {$lname} ] customlist (whitelisted)", FALSE);
+				$history[] = "Removed [ {$domain} ] from DNSBL Group [ {$lname} ] customlist (whitelisted)";
 			}
 			if (!empty($cl_changed)) {
 				$savemsg .= gettext(' Also removed from DNSBL Group customlist(s): ') . implode(', ', array_keys($cl_changed)) . '.';
+			}
+
+			// Unbound's data and the unlock list change only once config.xml holds the change.
+			if ($history && !pfb_alerts_config_save($history)) {
+				$savemsg = pfb_alerts_not_saved_msg("Domain [ {$domain} ] was not whitelisted");
+				header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+				exit;
 			}
 
 			// ADR-06: the user whitelist is applied at QUERY TIME via the Python
@@ -1277,7 +1307,14 @@ if (isset($_POST) && !empty($_POST)) {
 				$data .= "{$exclude_string}\r\n";
 				$clists['tld_wildcard_exclusion']['base64'] = pfb_text_area_encode($data);
 				PfbConfig::write('dnsbl/tld_wildcard_exclusion', $clists['tld_wildcard_exclusion']['base64']);
-				write_config("pfBlockerNG: Added [ {$domain} ] to DNSBL TLD Exclusion customlist.", FALSE);
+				$history[] = "Added [ {$domain} ] to DNSBL TLD Exclusion customlist.";
+			}
+
+			// The unlock list changes only once config.xml holds the exclusion.
+			if ($history && !pfb_alerts_config_save($history)) {
+				$savemsg = pfb_alerts_not_saved_msg("Domain [ {$domain} ] was not added to the TLD Exclusion customlist");
+				header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+				exit;
 			}
 		}
 		// issue #2670: durable whitelist/TLD exclusion replaces the temporary unlock row.
@@ -1319,8 +1356,16 @@ if (isset($_POST) && !empty($_POST)) {
 			exit;
 		}
 
+		// The IP deletes change the pf table before their write, and a Whitelist delete drops the unlock row: refuse first.
+		if (pfb_alerts_user_config_readonly()) {
+			$savemsg = pfb_alerts_config_readonly_msg("[ {$entry} ]");
+			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+			exit;
+		}
+
 		$pfb_found = TRUE;
 		$dnsbl_py_changes = FALSE;
+		$dnsbl_unlock_drop = FALSE;
 		$config_flushed = FALSE;
 
 		switch ($_POST['entry_delete']) {
@@ -1370,8 +1415,8 @@ if (isset($_POST) && !empty($_POST)) {
 					}
 				}
 
-				// Remove Domain from unlock file
-				pfb_unlock('lock', 'dnsbl', $dnsbl_unlock, $entry, '');
+				// Remove Domain from unlock file, once the delete is stored (below)
+				$dnsbl_unlock_drop = TRUE;
 
 				$data = '';
 				foreach ($clists['dnsblwhitelist']['data'] as $line) {
@@ -1565,8 +1610,13 @@ if (isset($_POST) && !empty($_POST)) {
 				break;
 		}
 
-		if ($pfb_found && !$config_flushed) {
-			write_config("pfBlockerNG: Deleted [ {$entry} ] from {$type} customlist", FALSE);
+		if ($pfb_found && !$config_flushed && !pfb_alerts_config_save(array("Deleted [ {$entry} ] from {$type} customlist"))) {
+			$savemsg = pfb_alerts_not_saved_msg("[ {$entry} ] was not deleted from the {$type} customlist");
+		}
+		elseif ($pfb_found && !$config_flushed) {
+			if ($dnsbl_unlock_drop) {
+				pfb_unlock('lock', 'dnsbl', $dnsbl_unlock, $entry, '');
+			}
 			if ($dnsbl_py_changes) {
 				pfb_unbound_python_whitelist('alerts');
 				pfb_unbound_python_sources_whitelist();
@@ -1638,6 +1688,12 @@ if (isset($_POST) && !empty($_POST)) {
 		// now only toggles $pfb['dnsbl_unlock']; the resolver effect comes from
 		// regenerating the manifest's config.user_unlock from that store and reloading
 		// Unbound.
+		// Lock and Unlock write no config.xml, so no write refuses them for a user with "Deny Config Write": refuse here.
+		if ($ua['mode'] !== '' && pfb_alerts_user_config_readonly()) {
+			$savemsg = pfb_alerts_config_readonly_msg("domain [ {$domain} ]");
+			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+			exit;
+		}
 		if ($ua['mode'] !== '') {
 			pfb_unlock($ua['mode'], 'dnsbl', $dnsbl_unlock, $domain, $dnsbl_type);
 
