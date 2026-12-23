@@ -2571,6 +2571,7 @@ processxlsx() {
 	# text after one is no entry, unless it is an escaped blank or line break. Nothing is taken next
 	# to a cut at 4096 bytes, or from a cell whose text is stored in parts (more than one <t>), as
 	# the entry may go on there. A cell holds at most 32767 characters, so never 4096 entries.
+	# A no-break space, raw or escaped, also ends an entry (issue #5402).
 	# An address stays listed where the list parser may not load it from the entry. It reads a range
 	# as networks and may drop all but the first address of each (CIDR Limit, reserved blocks), so
 	# the last one stays, unless it is even and thus a network of its own. It rewrites a /24 to end
@@ -2604,8 +2605,9 @@ processxlsx() {
 					cut = length($0) >= 4096
 					at = index($0, "<")
 					text = at ? substr($0, 1, at - 1) : $0
-					if (!doubt) sub(/&#(0*(9|10|13|32)|x0*(9|[aAdD]|20))$/, "", text)
-					if (open && !doubt && !glued && text ~ entry && found < 4096) taken[++found] = text
+					if (!doubt) sub(/&#(0*(9|10|13|32|160)|x0*(9|[aAdD]|20|[aA]0))$/, "", text)
+					n = split(text, piece, "\302\240")
+					for (k = 1; k <= n; k++) if (open && !doubt && (k > 1 || !glued) && piece[k] ~ entry && found < 4096) taken[++found] = piece[k]
 					glued = doubt || text ~ /&[^&]*$/
 				}
 				at {
