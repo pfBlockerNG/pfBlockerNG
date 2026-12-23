@@ -95,18 +95,42 @@ final class FilterlogFilterReloadTest extends TestCase
 		$this->assertRows([['in', 'pfB_Threats_v4', '+'], ['in', 'pfB_Threats_v4', '+'], ['out', 'pfB_Threats_v4', '+']], $rows);
 	}
 
-	/** pfctl gives no rules while pf is busy: the daemon goes on with the ones it has, and a later packet tries again. */
-	public function testRulesThatCannotBeReadLeaveTheOldOnesUntilALaterPacket(): void
+	/**
+	 * pfctl gives no rules while pf is busy: the daemon goes on with the ones it has, and a later packet tries again. It tries once a
+	 * second at most, however many packets are logged.
+	 */
+	public function testRulesThatCannotBeReadLeaveTheOldOnesUntilALaterSecond(): void
 	{
 		$rows = $this->drive(function (): void {
 			$this->packet('80');
 			file_put_contents("{$this->root}/rules.txt", "pfctl: DIOCGETRULES: Device busy\n");
+			$before = $this->reads();
+			$from = time();
 			$this->reloaded(20);
-			$this->packet('81');
+			foreach (range(81, 100) as $port) {
+				$this->packet((string) $port);
+			}
+			$tries = $this->reads() - $before;
+			$this->assertGreaterThanOrEqual(1, $tries, 'the rules are read after the reload');
+			$this->assertLessThanOrEqual(time() - $from + 1, $tries, 'pfctl calls for 20 packets, one for each second');
 			$this->rules('from any to <pfB_Threats_v4:1>');
-			$this->packet('82');
+			for ($last = time(); time() === $last;) {
+				usleep(10000);
+			}
+			$this->packet('101');
 		});
-		$this->assertRows([['in', 'pfB_Threats_v4', '+'], ['in', 'pfB_Threats_v4', '+'], ['out', 'pfB_Threats_v4', '+']], $rows);
+		$this->assertCount(22, $rows);
+		$this->assertRows([['in', 'pfB_Threats_v4', '+'], ['out', 'pfB_Threats_v4', '+']], array_slice($rows, -2));
+	}
+
+	/** The rules and the firewall's own addresses are read together: a rule with an alias on both sides needs the addresses. */
+	public function testTheOwnAddressesAreReadWithTheRules(): void
+	{
+		$rows = $this->drive(function (): void {
+			$this->rules('from <pfB_Threats_v4:1> to <pfB_Servers_v4:1>');
+			$this->packet('80', dst: '10.0.0.1');
+		});
+		$this->assertRows([['in', 'pfB_Threats_v4', '+']], $rows);
 	}
 
 	/** After a boot there is no file yet: that is no reload, and no reason for a warning. */
@@ -171,22 +195,22 @@ final class FilterlogFilterReloadTest extends TestCase
 		return substr_count((string) file_get_contents("{$this->root}/pfctl.calls"), "-vvsr\n");
 	}
 
-	private function line(string $dport, string $tracker): void
+	private function line(string $dport, string $tracker, string $dst = self::SERVER): void
 	{
 		fwrite($this->input, $this->filterlogLine([
 			'tracker' => $tracker,
 			'stamp' => $this->bsdPrefix(time() - 60),
 			'src' => self::LISTED,
-			'dst' => self::SERVER,
+			'dst' => $dst,
 			'dport' => $dport,
 		], 'block') . "\n");
 		fflush($this->input);
 	}
 
 	/** Sends a packet and waits for its row. */
-	private function packet(string $dport, string $tracker = self::TRACKER): void
+	private function packet(string $dport, string $tracker = self::TRACKER, string $dst = self::SERVER): void
 	{
-		$this->line($dport, $tracker);
+		$this->line($dport, $tracker, $dst);
 		$this->rows++;
 		$deadline = microtime(TRUE) + self::FILTERLOG_WATCHDOG_S;
 		while (substr_count((string) @file_get_contents("{$this->root}/log/ip_block.log"), "\n") < $this->rows) {
