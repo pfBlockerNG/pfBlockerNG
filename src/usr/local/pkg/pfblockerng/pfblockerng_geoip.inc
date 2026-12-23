@@ -606,7 +606,8 @@ if ($_POST) {
 			$pfb['geoipconfig']['agateway_out']		= $_POST['agateway_out']				?: '';
 
 			config_set_path("installedpackages/{$conf_type}/config/0", $pfb['geoipconfig']);
-			write_config("[pfBlockerNG] save GeoIP [ {$continent_display} ] settings");
+			// The fixed page name, not $continent_display: a name from the Locations file can hold characters XML has no way to store.
+			write_config('[pfBlockerNG] save GeoIP [ ' . str_replace('_', ' ', $continent_en) . ' ] settings');
 			pfb_mark_pending_changes();	// applies on the next Update, not on save
 			header("Location: /pfblockerng/pfblockerng_{$continent_en}.php");
 			exit;

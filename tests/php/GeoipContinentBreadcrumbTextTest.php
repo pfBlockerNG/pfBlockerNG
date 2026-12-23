@@ -51,7 +51,7 @@ final class GeoipContinentBreadcrumbTextTest extends TestCase
 	 * Scenario:
 	 *   Given  Africa's continent files name the continent with an ampersand, quotes and a tag
 	 *   When   the continent pages are generated and the Africa page binds its title
-	 *   Then   the page keeps the name as written for its own use (panel title, save log)
+	 *   Then   the page keeps the name as written for its own use (panel title)
 	 *   And    its last breadcrumb label is that name HTML-encoded once, so it shows as text.
 	 */
 	public function testTheBreadcrumbLabelIsTheContinentNameAsHtmlText(): void
