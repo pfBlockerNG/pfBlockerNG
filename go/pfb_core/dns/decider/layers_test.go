@@ -70,7 +70,7 @@ func (b *layered) write(t *testing.T) {
 	if b.path == "" {
 		b.path = filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	}
-	if err := WriteSnapshot(b.path, b.set, b.dns, b.policy, Policies{Clients: []byte("{}"), Layers: b.layers}); err != nil {
+	if _, err := WriteSnapshot(b.path, b.set, b.dns, b.policy, Policies{Clients: []byte("{}"), Layers: b.layers}); err != nil {
 		t.Fatal(err)
 	}
 }

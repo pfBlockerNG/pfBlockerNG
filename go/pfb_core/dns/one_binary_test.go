@@ -32,7 +32,7 @@ func writeModuleDir(t *testing.T, dir string) {
 	t.Helper()
 	dns, policy := coretest.Settings()
 	set := dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{{Name: "TestFeed", Group: "TestGroup", LogFlag: "2", Rows: []string{"blocked.example"}}}}
-	if err := decider.WriteSnapshot(filepath.Join(dir, "dnsbl.snapshot"), set, dns, policy); err != nil {
+	if _, err := decider.WriteSnapshot(filepath.Join(dir, "dnsbl.snapshot"), set, dns, policy); err != nil {
 		t.Fatal(err)
 	}
 }

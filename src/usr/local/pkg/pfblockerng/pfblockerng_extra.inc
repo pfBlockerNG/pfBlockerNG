@@ -6272,7 +6272,11 @@ function pfb_core_update_v2_request(string $stdin): array
 	$dnsbl = NULL;
 	if (isset($request['dnsbl'])) {
 		$dnsbl = pfb_core_update_v2_object('dnsbl', $request['dnsbl'],
-			['generation' => ['a decimal string that fits 64 bits', 'pfb_core_generation'], 'groups' => ['a list', 'is_array']]);
+			['generation' => ['a decimal string that fits 64 bits', 'pfb_core_generation'], 'groups' => ['a list', 'is_array'],
+				'regexes' => ['a non-negative integer', static fn (mixed $value): bool => $value === NULL || $count($value)]]);
+		if ($dnsbl['regexes'] === NULL) {
+			unset($dnsbl['regexes']);
+		}
 		$groups = $names = [];
 		foreach (pfb_core_update_v2_list('dnsbl.groups', $dnsbl['groups']) as $i => $group) {
 			$group = pfb_core_update_v2_object("dnsbl.groups[{$i}]", $group, [
@@ -6713,7 +6717,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		$reconciled = FALSE;
 		$hasBody = $request['dnsbl'] !== NULL;	// without a body the apply cannot reconcile the accounting retry marker: the pass does
 		if ($hasBody) {
-			$reconciled = $accounting = pfb_outpost_dnsbl_stats($request['dnsbl']['groups']);
+			$reconciled = $accounting = pfb_outpost_dnsbl_stats($request['dnsbl']['groups'], $request['dnsbl']['regexes'] ?? NULL);
 		}
 		[$mode, $update, $python] = ($seams['dns'] ?? 'pfb_apply_dns')();
 		// as the pass: an accounting retry another process recorded, once this apply's accounting succeeded, reloads the
@@ -7200,13 +7204,14 @@ function pfb_outpost_list_script_notices(array $issues): void
 
 /**
  * The built-in DNSBL groups the settings turn on, each with its statistics count: IDN (All mode) or the homoglyph pair
- * (Confusable mode) as symbolic markers, TLD Allow as its TLD count, Regex as the decider's admitted count for Baseline (else the
- * configured list's). Each enabled Group Policy adds its own: its IDN mode, and the count of its TLDs, regexes and Deny rules.
+ * (Confusable mode) as symbolic markers, TLD Allow as its TLD count, Regex as $regexes, the count of
+ * the snapshot this Update wrote, the policies' included (issue #5667), else of the one the decider serves, else the configured
+ * list's. Each enabled Group Policy adds its own: its IDN mode, and the count of its TLDs and Deny rules.
  * Upstream is never on: nothing detects upstream blocks until #4346 (#4303 removed the observer).
  *
  * @return array<string, int>
  */
-function pfb_outpost_dnsbl_builtin_rows(): array
+function pfb_outpost_dnsbl_builtin_rows(?int $regexes = NULL): array
 {
 	global $pfb;
 	$rows = [];
@@ -7223,8 +7228,8 @@ function pfb_outpost_dnsbl_builtin_rows(): array
 			$rows['DNSBL_TLD_Allow'] += $list === '' ? 0 : count(explode(',', $list));
 		}
 	}
-	// the regex patterns the decider loaded, as Core reports them (GetDNSStatus, issue #4459)
-	$admitted = pfb_dns_core_status()['dnsbl']['regex'] ?? NULL;
+	// the decider's is what Core reports it loaded (GetDNSStatus, issue #4459): the previous snapshot's, until this Update ends
+	$admitted = $regexes ?? pfb_dns_core_status()['dnsbl']['regex'] ?? NULL;
 	$admitted = is_int($admitted) ? $admitted : NULL;
 	if ($pfb['dnsbl_regex'] === PfbToggle::On || ($admitted ?? 0) > 0) {
 		$rows['DNSBL_Regex'] = $admitted ?? count(pfb_text_area_decode($pfb['dnsbl_regex_list'] ?? '', TRUE, FALSE, FALSE));
@@ -7240,7 +7245,6 @@ function pfb_outpost_dnsbl_builtin_rows(): array
 		};
 		$lists = [
 			'DNSBL_TLD_Allow' => $policy['tldAllow'] === 'on' ? $policy['tldAllowList'] : [],
-			'DNSBL_Regex'     => $policy['regex'] === 'on' ? $policy['denyRegex'] : [],
 			'DNSBL_Policy'    => $policy['deny'],
 		];
 		foreach (array_filter($lists) as $group => $entries) {
@@ -7314,12 +7318,13 @@ function pfb_outpost_dnsbl_configured(): ?array
  * (accounting kept pending) when they cannot be saved.
  *
  * @param list<array{name: string, entries: int, changed: bool}> $groups
+ * @param ?int $regexes the regexes of the snapshot this Update wrote; NULL when it wrote none
  */
-function pfb_outpost_dnsbl_stats(array $groups): bool
+function pfb_outpost_dnsbl_stats(array $groups, ?int $regexes = NULL): bool
 {
 	global $pfb;
 	$rows = array_column(array_map(static fn (array $group): array => ["DNSBL_{$group['name']}", $group['entries']], $groups), 1, 0)
-		+ pfb_outpost_dnsbl_builtin_rows();
+		+ pfb_outpost_dnsbl_builtin_rows($regexes);
 	$pfb['dnsbl_info_stats'] = array_map(static fn (string $name, int $entries): array => ['groupname' => $name,
 		'timestamp' => date('Y-m-d H:i:s'), 'entries' => (string) $entries], array_keys($rows), $rows);
 	$pfb['alias_dnsbl_all'] = array_keys($rows);

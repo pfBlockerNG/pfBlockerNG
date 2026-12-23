@@ -57,7 +57,7 @@ func TestTwentyOnePassClassRulesAreNotBuilt(t *testing.T) {
 	snapshotTotalRAM = func() (uint64, bool) { return regexGateRAM, true }
 	dns, policy := coretest.Settings()
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
-	err := WriteSnapshot(path, regexGateSet(rows...), dns, policy)
+	_, err := WriteSnapshot(path, regexGateSet(rows...), dns, policy)
 	if err != nil {
 		if !strings.Contains(err.Error(), "RAM-constrained") {
 			t.Fatalf("WriteSnapshot = %v", err)

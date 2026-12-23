@@ -63,6 +63,7 @@ type Resource struct {
 type DNSBL struct {
 	Generation uint64
 	Groups     []Group
+	Regexes    *int // of the DNSBL snapshot this Update wrote (decider.WriteSnapshot); nil when it wrote none
 }
 
 type Group struct {
@@ -126,6 +127,7 @@ type wireResource struct {
 type wireDNSBL struct {
 	Generation string  `json:"generation"`
 	Groups     []Group `json:"groups"`
+	Regexes    *int    `json:"regexes,omitempty"`
 }
 
 // Alias is the alias the apply loads for a resource id (pfb_core_update_v2_alias()): ip-set/<group>/ipv4|ipv6 is
@@ -194,7 +196,7 @@ func Encode(r Request) ([]byte, error) {
 		w.Resources = append(w.Resources, wr)
 	}
 	if r.DNSBL != nil {
-		w.DNSBL = &wireDNSBL{Generation: strconv.FormatUint(r.DNSBL.Generation, 10), Groups: r.DNSBL.Groups}
+		w.DNSBL = &wireDNSBL{Generation: strconv.FormatUint(r.DNSBL.Generation, 10), Groups: r.DNSBL.Groups, Regexes: r.DNSBL.Regexes}
 		if w.DNSBL.Groups == nil {
 			w.DNSBL.Groups = []Group{}
 		}
@@ -341,6 +343,9 @@ func (r Request) check() error {
 	if r.DNSBL != nil {
 		if len(r.DNSBL.Groups) > MaxEntries {
 			return fmt.Errorf("the DNSBL holds more than %d groups", MaxEntries)
+		}
+		if r.DNSBL.Regexes != nil && *r.DNSBL.Regexes < 0 {
+			return errors.New("the DNSBL has a negative count of regular expressions")
 		}
 		names := map[string]bool{}
 		for _, g := range r.DNSBL.Groups {

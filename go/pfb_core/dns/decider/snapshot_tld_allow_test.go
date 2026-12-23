@@ -75,7 +75,7 @@ func TestASavedTLDAllowOrPSLPrivateChangeWaitsForTheNextUpdate(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 			set := dnsbl.Set{BuiltinLogFlag: "1", PSL: []byte(tldAllowPSL), TLDWildcard: true, Feeds: c.feeds}
 			dns, policy := tldAllowSaved(c.builtDNS, c.built...)
-			if err := WriteSnapshot(path, set, dns, policy); err != nil {
+			if _, err := WriteSnapshot(path, set, dns, policy); err != nil {
 				t.Fatalf("WriteSnapshot: %v", err)
 			}
 			want := func(f *Frontend, when string, blocked bool) {
@@ -96,7 +96,7 @@ func TestASavedTLDAllowOrPSLPrivateChangeWaitsForTheNextUpdate(t *testing.T) {
 			want(f, "after a temporary unlock", c.blocked)
 			want(openOn(t, path, dns, policy), "in a Core started after the save", c.blocked)
 
-			if err := WriteSnapshot(path, set, dns, policy); err != nil {
+			if _, err := WriteSnapshot(path, set, dns, policy); err != nil {
 				t.Fatalf("WriteSnapshot: %v", err)
 			}
 			if err := f.Reload(nil); err != nil {
@@ -120,7 +120,7 @@ func TestWithNoSnapshotBuiltYetASavedTLDAllowBlocksNothing(t *testing.T) {
 	if !forwards(t, f, "example.org") {
 		t.Errorf("after the save: example.org answers %v, want it forwarded", answers(t, f, "example.org"))
 	}
-	if err := WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1", PSL: []byte(tldAllowPSL)}, dns, policy); err != nil {
+	if _, err := WriteSnapshot(path, dnsbl.Set{BuiltinLogFlag: "1", PSL: []byte(tldAllowPSL)}, dns, policy); err != nil {
 		t.Fatalf("WriteSnapshot: %v", err)
 	}
 	if err := f.Reload(nil); err != nil {

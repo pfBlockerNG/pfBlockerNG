@@ -100,7 +100,7 @@ func TestTheFeedCapsMeasureEachRuleOncePerPass(t *testing.T) {
 	}
 	bldCaptureLog(t)
 	dns, policy := coretest.Settings()
-	if err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), capSet("deny", rows), dns, policy); err != nil {
+	if _, err := WriteSnapshot(filepath.Join(t.TempDir(), "dnsbl.snapshot"), capSet("deny", rows), dns, policy); err != nil {
 		t.Fatal(err)
 	}
 	if calls != len(rows) {
