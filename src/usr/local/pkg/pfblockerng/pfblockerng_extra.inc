@@ -5203,7 +5203,9 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 					continue;
 				}
 				$value = trim($value);
-				if ($value === '-' || $value === '+' || str_ends_with($value, ' -') || str_ends_with($value, ' +')) {
+				// The duplicate-row marker test is for keys built from two columns; a group key is the group alone.
+				if ($type !== 'dnsblgpblock'
+				    && ($value === '-' || $value === '+' || str_ends_with($value, ' -') || str_ends_with($value, ' +'))) {
 					continue;
 				}
 				$add($type, $value, $frequency);
