@@ -5036,8 +5036,8 @@ function pfb_csv_field(string $value): string
 /**
  * Aggregate enabled DNS statistics in one CSV scan; count is physical log lines.
  * With $since ('Y-m-d H:i:s', #3773) reading starts at pfb_log_window_offset() and only records with an ISO date field
- * at or after $since are aggregated or counted; NULL reads every record. The 'dnsblgpblock' category is keyed
- * "group,b_type" like 'dnsbldomain' is "domain,b_type", so its caller can tell blocks from IDN alerts.
+ * at or after $since are aggregated or counted; NULL reads every record. The 'dnsblgpblock' category counts the group
+ * of each block (#5164): IDN alerts (a b_type starting "Homoglyph_Alert") and rows without a group are not counted.
  * A table holding more than 10002 distinct values keeps the 10002 it lists first; 'distinct' (present only when a
  * table was cut) maps each cut table to the number of distinct values it held.
  */
@@ -5189,6 +5189,12 @@ function pfb_dns_stats(string $path, array $stat_info, string $unknown, ?string 
 			$values = [];
 			foreach ($batch as $fields) {
 				$value = $fields[$column] ?? '';
+				if ($type === 'dnsblgpblock') {
+					if (!str_starts_with($fields[5] ?? '', 'Homoglyph_Alert') && trim($value) !== '') {
+						$values[] = $value;
+					}
+					continue;
+				}
 				$values[] = $type === 'dnsblevald' ? ($fields[5] ?? '') . ',' . $value
 					: $value . ',' . ($fields[$type === 'replysrcipd' ? 7 : 5] ?? '');
 			}
