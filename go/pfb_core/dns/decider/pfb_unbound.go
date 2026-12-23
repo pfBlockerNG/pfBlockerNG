@@ -384,12 +384,23 @@ func (m *pfbUnbound) finishSnapshot(s *snapshot, set *pfbSettings, statsWanted b
 	s.useSettings(set)
 }
 
-// regexes is the count of the regex patterns s holds: Baseline's, block and allow, and those each Group Policy blocks by.
+// regexes is the count of the regex patterns s holds: Baseline's, block and allow, those of each Group Policy's own Regex List, and
+// those of the feeds that only policies block by, each pattern once however many layers hold it.
 func (s *snapshot) regexes() int {
 	n := s.regexDB.len() + s.allowRegexDB.len() + s.userRegexDB.len() + s.userAllowRegexDB.len()
+	feeds := map[string]bool{}
+	for _, e := range s.regexDB.items() {
+		feeds[e.re.String()] = true
+	}
 	for _, l := range s.layers {
-		if l != nil { // nil for one that bypasses all
-			n += l.regexDB.len() + l.userRegexDB.len()
+		if l == nil { // it bypasses all
+			continue
+		}
+		n += l.userRegexDB.len()
+		for _, e := range l.regexDB.items() {
+			if pattern := e.re.String(); !feeds[pattern] {
+				feeds[pattern], n = true, n+1
+			}
 		}
 	}
 	return n

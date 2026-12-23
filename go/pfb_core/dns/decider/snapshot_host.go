@@ -288,7 +288,7 @@ func (m *pfbUnbound) applyLiveSettings(prev *pfbSettings) {
 }
 
 // DNSBLStatus is what the serving decider loaded (#4459): the entry total (dataDB and zoneDB, ADR-06), the regex patterns admitted
-// (feed and user, block and allow, ADR-07; of a Group Policy those it blocks by), the per-entry reject tally of its build, and the
+// (feed and user, block and allow, ADR-07; of the Group Policies those they block by, a feed's once), the per-entry reject tally of its build, and the
 // status ledger's open entries.
 type DNSBLStatus struct {
 	Entries int           `json:"entries"`

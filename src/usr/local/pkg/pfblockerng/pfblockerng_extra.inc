@@ -6155,7 +6155,7 @@ function pfb_core_update_v2_list(string $field, mixed $value, int $max = PFB_COR
  *   lifecycle: ?array{lifecycle: string, pkgOp?: string},
  *   resources: list<array{id: string, alias?: string, generation: string, action?: string, direction?: list<string>, entries?: int}>,
  *   removed: list<array{id: string, alias?: string}>,
- *   dnsbl: ?array{generation: string, groups: list<array{name: string, entries: int, changed: bool}>},
+ *   dnsbl: ?array{generation: string, groups: list<array{name: string, entries: int, changed: bool}>, regexes?: int},
  *   issues: list<array{resource: string, stage: string, code: string, message: string}>}
  * @throws InvalidArgumentException the reason, when the request is refused
  */
