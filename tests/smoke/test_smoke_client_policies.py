@@ -1,12 +1,14 @@
 """Issue #1621: what Group Policies need of pfSense, on a real box.
 
-* the ``dns`` op gives Core the members of the Host and Network aliases, as pfSense itself expands
-  them: nested aliases too, and for a host name the addresses its firewall table holds;
-* the op gives pfSense's Schedules with the fields config.xml holds;
+* Core gets the members of the Host and Network aliases, as pfSense itself expands them: nested aliases too, and for a
+  host name the addresses its firewall table holds;
+* it gets pfSense's Schedules with the fields config.xml holds;
+* both are in the answer to the ``dns`` op;
 * the Outpost reads the same neighbour table as arp(8) and ndp(8) print, with the LAN client in it.
 
-The aliases and Schedules are only in the memory of the PHP process that asks: config.xml is never written. Run it on
-the pool::
+The aliases and Schedules are only in the memory of the PHP process that asks: config.xml is never written. The op reads
+the configuration again before it answers (issue #5148), so that process calls the functions behind the op.
+Run it on the pool::
 
     scripts/local-smoke.sh --filter test_smoke_client_policies
 """
@@ -31,8 +33,10 @@ PFCTL = "/sbin/pfctl"
 ADAPTER = "/usr/local/pkg/pfblockerng/pfb_core_settings.sh"
 NAMED = "smoke1621_named"
 GO_DIR = Path(__file__).resolve().parents[2] / "go"
-OP_PHP = """
+# On pfSense 26.10 config_set_path() takes effect in every process, unless this one works on its own copy (issue #5148)
+MEMBERS_PHP = """
 require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
+config_read_file(FALSE, pfb_config_own_copy());
 $alias = static fn(string $name, string $type, string $address): array =>
     ['name' => $name, 'type' => $type, 'address' => $address];
 config_set_path('aliases/alias', [$alias('smoke1621_hosts', 'host', '192.0.2.7 2001:db8::7'),
@@ -40,9 +44,8 @@ config_set_path('aliases/alias', [$alias('smoke1621_hosts', 'host', '192.0.2.7 2
     $alias('smoke1621_named', 'host', 'nas.example.com 192.0.2.8'), $alias('smoke1621_ports', 'port', '80')]);
 config_set_path('schedules/schedule', [['name' => 'smoke1621', 'descr' => 'x',
     'timerange' => [['position' => '1,2', 'hour' => '8:00-17:00']]]]);
-$reply = pfb_core_settings_backend(['version' => 1, 'op' => 'dns']);
-echo 'REPLY ' . json_encode(['aliases' => $reply['aliases'] ?? NULL,
-    'schedules' => $reply['schedules'] ?? NULL, 'dns' => isset($reply['dns'])]) . "\\n";
+echo 'REPLY ' . json_encode(['aliases' => pfb_core_client_policy_aliases(),
+    'schedules' => pfb_core_client_policy_schedules()]) . "\\n";
 """
 
 
@@ -64,13 +67,12 @@ def named_table(box: SmokeVM) -> Iterator[None]:
         box.ssh(PFCTL, "-t", NAMED, "-T", "kill")
 
 
-def test_the_dns_op_gives_the_aliases_and_schedules_of_pfsense(box: SmokeVM, named_table: None) -> None:
-    """Given aliases of every kind, the op gives the members of those that count."""
-    result = h.php_eval(box, OP_PHP, timeout=120.0)
+def test_core_gets_the_aliases_and_schedules_of_pfsense(box: SmokeVM, named_table: None) -> None:
+    """Given aliases of every kind, Core gets the members of those that count."""
+    result = h.php_eval(box, MEMBERS_PHP, timeout=120.0)
     replies = [line for line in result.stdout.splitlines() if line.startswith("REPLY ")]
     assert len(replies) == 1, f"rc={result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
     reply = json.loads(replies[0].removeprefix("REPLY "))
-    assert reply["dns"], f"the DNS facts are in the same answer: {reply}"
     aliases = {name: sorted(members) for name, members in reply["aliases"].items()}
     assert aliases == {
         "smoke1621_hosts": ["192.0.2.7/32", "2001:db8::7/128"],

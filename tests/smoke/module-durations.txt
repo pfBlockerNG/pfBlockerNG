@@ -247,7 +247,7 @@ test_smoke_boot.py 11.28
 test_smoke_boot.py::test_control_name_resolves 10.96
 test_smoke_boot.py::test_pfctl_ruleset_nonempty 0.32
 test_smoke_client_policies.py 6.16
-test_smoke_client_policies.py::test_the_dns_op_gives_the_aliases_and_schedules_of_pfsense 2.26
+test_smoke_client_policies.py::test_core_gets_the_aliases_and_schedules_of_pfsense 2.26
 test_smoke_client_policies.py::test_the_installed_adapter_answers_with_them 0.42
 test_smoke_client_policies.py::test_the_outpost_reads_the_kernels_neighbour_table 3.48
 test_smoke_core_api.py 57.57
