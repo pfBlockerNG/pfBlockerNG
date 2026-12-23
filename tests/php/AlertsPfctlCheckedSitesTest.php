@@ -2158,6 +2158,29 @@ SH
 		$this->assertSame("keepme.example,pfB_Keep_v4\n", file_get_contents($GLOBALS['pfb']['ip_unlock']));
 	}
 
+	/**
+	 * Given a user whose account denies config writes, When they Whitelist an address the Permit list does not hold yet,
+	 * Then the live table is never changed: the refusal comes before the add, not as an undo after pfSense refuses the save.
+	 */
+	public function testDenyConfigWriteUserWhitelistOfANewAddressChangesNoTable(): void
+	{
+		$ip = '198.51.100.77';
+		$this->loginAs('auditor', ['page-firewall-pfblockerng', 'user-config-readonly']);
+		$GLOBALS['pfb_test_write_config_result'] = FALSE;	// what pfSense's write_config() answers this user
+		$before = "{$ip},pfB_Deny_v4\n";
+		file_put_contents($GLOBALS['pfb']['ip_unlock'], $before);
+
+		$result = pfb_alerts_ip_action('ip_white', $ip, 'pfB_Whitelist_v4', '',
+			['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => []]]], [$ip => 'pfB_Deny_v4']);
+
+		$this->assertTrue($result['redirect']);
+		$this->assertStringContainsString('Deny Config Write', $result['savemsg']);
+		$this->assertStringContainsString('pfB_Whitelist_v4', $result['savemsg']);
+		$this->assertSame([], $this->logRows(), 'a Deny Config Write user must not change a live table, not even for an undo');
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
+		$this->assertSame($before, file_get_contents($GLOBALS['pfb']['ip_unlock']));
+	}
+
 	/** @return string[] the last [op, table, entry] row the shim logged. */
 	private function lastLogRow(): array
 	{

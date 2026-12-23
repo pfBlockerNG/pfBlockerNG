@@ -886,6 +886,71 @@ def test_deny_config_write_operator_unlock_leaves_the_host_blocked(
         helpers.reset(vm)
 
 
+def test_deny_config_write_operator_dnsbl_unlock_leaves_the_domain_blocked(
+    smoke_vm: helpers.SmokeVM,
+    deployed_vm: helpers.SmokeVM,
+    webgui_protocol: str,
+) -> None:
+    """DNSBL Unlock by a "Deny Config Write" user changes nothing.
+
+    * GIVEN: a DNSBL feed that blocks the domain (VIP), and a webConfigurator user holding the
+      pfBlockerNG privilege plus "User - Config: Deny Config Write" (``user-config-readonly``).
+    * WHEN: that user drives the DNSBL Unlock icon (``dnsbl_remove=unlock``) for the domain.
+    * THEN: the page names the Deny Config Write refusal (proof the handler ran), the temporary
+      unlock list is byte-for-byte unchanged, and the domain still answers with the VIP.
+
+    Failability: dropping the account check lets the Unlock write its row -> the store
+    assertion fails, and the success message replaces the refusal.
+    """
+    vm = smoke_vm
+    domain = helpers.unique_domain("uiunlockro")
+    username = f"pfbro{uuid.uuid4().hex[:10]}"
+    password = uuid.uuid4().hex
+    feed_path = helpers.write_local_feed(vm, "ui_dnsbl_unlock_ro.txt", f"{domain}\n")
+    spec = helpers.DnsblCase(
+        aliasname="uiunlockro", feed_url=feed_path, header="uiunlockro", mode=helpers.DnsblMode.VIP
+    )
+    orig_nextuid = helpers.config_get(vm, "system/nextuid")
+
+    helpers.ensure_dnsbl_vip(vm)
+    helpers.set_dnsbl_enabled(vm, True)
+    helpers.inject(vm, spec)
+    helpers.reload(vm, "update")
+    user_created = False
+    try:
+        before = helpers.dns_probe(vm, domain, "A")
+        assert helpers.is_vip(before), f"{domain} expected VIP block before the refused Unlock, got {before}"
+        store_before = helpers.read_log_file(vm, DNSBL_UNLOCK_STORE)
+
+        _create_scoped_user(vm, username, password, ("page-firewall-pfblockerng", "user-config-readonly"))
+        user_created = True
+        https = webgui_protocol == "https"
+        scoped = WebUI(
+            host=deployed_vm.host,
+            port=deployed_vm.web_port,
+            username=username,
+            password=password,
+            scheme="https" if https else "http",
+            verify=not https,
+        )
+        scoped.login()
+
+        resp = _post_action(scoped, {"dnsbl_remove": "unlock", "domain": domain, "dnsbl_type": "python"})
+        assert "Deny Config Write" in resp.text, (
+            "the refused DNSBL Unlock did not name the refusal (did the handler run?)"
+        )
+        store_after = helpers.read_log_file(vm, DNSBL_UNLOCK_STORE)
+        assert store_after == store_before, (
+            f"the unlock list changed after a refused DNSBL Unlock: before={store_before!r} after={store_after!r}"
+        )
+        after = helpers.dns_probe(vm, domain, "A")
+        assert helpers.is_vip(after), f"{domain} no longer VIP-blocked after a refused DNSBL Unlock: {after}"
+    finally:
+        if user_created:
+            _delete_scoped_user(vm, username, orig_nextuid)
+        helpers.reset(vm)
+
+
 def test_lock_refuses_a_table_pfblockerng_does_not_own(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """Lock acts only on pfBlockerNG alias tables.
 
