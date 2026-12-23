@@ -28720,11 +28720,11 @@ function pfb_daemon_filterlog() {
 					continue;
 				}
 
-				// Duplicate entry comparison: "Tracker ID/Action/SRC IP/DST IP/DST Port"
+				// Duplicate entry comparison: "Tracker ID,Action,SRC IP,DST IP,DST Port"; no field holds a comma, so equal keys are equal fields.
 				$dup_entry = '+';
-				if ($d[8] == 4 && "{$d[3]}{$d[6]}{$d[18]}{$d[19]}{$d[21]}" == $p_entry) {
+				if ($d[8] == 4 && "{$d[3]},{$d[6]},{$d[18]},{$d[19]},{$d[21]}" === $p_entry) {
 					$dup_entry = '-';
-				} elseif ($d[8] == 6 && "{$d[3]}{$d[6]}{$d[15]}{$d[16]}{$d[18]}" == $p_entry) {
+				} elseif ($d[8] == 6 && "{$d[3]},{$d[6]},{$d[15]},{$d[16]},{$d[18]}" === $p_entry) {
 					$dup_entry = '-';
 				}
 
@@ -29051,15 +29051,15 @@ function pfb_daemon_filterlog() {
 					}
 
 					if ($d[8] == 4) {
-						// Previous:	"Tracker ID/Action/SRC IP/DST IP/DST Port"
-						$p_entry	= "{$d[3]}{$d[6]}{$d[18]}{$d[19]}{$d[21]}";
+						// Previous:	"Tracker ID,Action,SRC IP,DST IP,DST Port"
+						$p_entry	= "{$d[3]},{$d[6]},{$d[18]},{$d[19]},{$d[21]}";
 						$d[16]		= str_replace('TCP', 'TCP-', strtoupper($d[16]), $d[16]) . $tcp_flags;
 
 						// Log:		"Protocol ID/Protocol/SRC IP/DST IP/SRC Port/DST Port"
 						$log		.= "{$d[15]},{$d[16]},{$d[18]},{$d[19]},{$d[20]},{$d[21]}";
 					}
 					else {
-						$p_entry	= "{$d[3]}{$d[6]}{$d[15]}{$d[16]}{$d[18]}";
+						$p_entry	= "{$d[3]},{$d[6]},{$d[15]},{$d[16]},{$d[18]}";
 						$d[12]		= str_replace('TCP', 'TCP-', strtoupper($d[12]), $d[12]) . $tcp_flags;
 						$log		.= "{$d[13]},{$d[12]},{$d[15]},{$d[16]},{$d[17]},{$d[18]}";
 					}
@@ -29633,14 +29633,15 @@ function pfb_log_event($type, $domain, $src_ip, $req_agent) {
 	$req_agent	= str_replace("'", '', $req_agent);
 
 	// Collect lastevent without saving new event
-	$result		= pfb_dnsbl_lastevent('', "{$domain}{$src_ip}", '');
+	$entry		= "{$domain},{$src_ip}";
+	$result		= pfb_dnsbl_lastevent('', $entry, '');
 	$p_entry	= $result['entry'];
 	$details	= $result['details'];
 	// Cached log details are not authority for a new accounting event.
 	$verdict = pfb_dnsbl_query($domain);
 
-	// Duplicate entry comparison: "Domain/SRC IP"
-	if ("{$domain}{$src_ip}" == $p_entry) {
+	// Duplicate entry comparison: "Domain,SRC IP"; no address holds a comma, so equal entries are the same domain and client.
+	if ($entry === $p_entry) {
 		$dup_entry	= '-';
 		$pfb_group	= $result['groupname'];
 	}
@@ -29667,7 +29668,7 @@ function pfb_log_event($type, $domain, $src_ip, $req_agent) {
 		$details	= "{$log_domain},{$src_ip},{$req_agent},{$pfb_mode},{$pfb_group},{$pfb_final},{$pfb_feed}";
 
 		// Save new lastevent
-		pfb_dnsbl_lastevent($pfb_group, "{$domain}{$src_ip}", $details);
+		pfb_dnsbl_lastevent($pfb_group, $entry, $details);
 	}
 
 	$log = "{$type},{$datereq},{$details},{$dup_entry}\n";
