@@ -109,28 +109,34 @@ func TestASignedBundleWithAFaultIsRefused(t *testing.T) {
 	alternate := func(c tree) tree { return feed(c)["alternate"].([]any)[0].(tree) }
 	set := func(c tree) tree { return c["catalog"].(tree)["credentials"].(tree)["acme"].(tree) }
 	for want, change := range map[string]func(c tree){
-		"format 2":                        func(c tree) { c["format"] = 2 },
-		"format 0":                        func(c tree) { delete(c, "format") },
-		`version "v1"`:                    func(c tree) { c["version"] = "v1" },
-		`version "v2026-12-23.0.aaaaaaa"`: func(c tree) { c["version"] = "v2026-12-23.0.aaaaaaa" },
-		"ipv6: no group":                  func(c tree) { delete(c["catalog"].(tree), "ipv6") },
-		`"a b" is not a group`:            func(c tree) { c["catalog"].(tree)["ipv4"].(tree)["a b"] = group(c, "ipv4", "G4") },
-		"D: no feed":                      func(c tree) { group(c, "dnsbl", "D")["feeds"] = []any{} },
-		`"../x" is not a header`:          func(c tree) { feed(c)["header"] = "../x" },
-		`"a|b" is not a header`:           func(c tree) { alternate(c)["header"] = "a|b" },
-		`"file:///etc/passwd" is not`:     func(c tree) { feed(c)["url"] = "file:///etc/passwd" },
-		`"mailto:a@b" is not a web`:       func(c tree) { alternate(c)["url"] = "mailto:a@b" },
-		`"javascript:alert(1)" is not`:    func(c tree) { feed(c)["website"] = "javascript:alert(1)" },
-		`"https://x/\"onclick" is not`:    func(c tree) { alternate(c)["donate"] = `https://x/"onclick` },
-		`"javascript:1" is not`:           func(c tree) { set(c)["register"] = "javascript:1" },
-		"ip_pre_pfB_Gone.star is not a":   func(c tree) { feed(c)["script"] = "ip_pre_pfB_Gone.star" },
-		"gone: no credential set":         func(c tree) { feed(c)["credential"] = "gone" },
-		`"../../etc/x.star" is not a`:     func(c tree) { c["scripts"].(tree)["../../etc/x.star"] = "x" },
-		`"ip_pre_mine.star" is not a`:     func(c tree) { c["scripts"].(tree)["ip_pre_mine.star"] = "x" },
-		`"ip_pre_pfB_x.sh" is not a`:      func(c tree) { c["scripts"].(tree)["ip_pre_pfB_x.sh"] = "x" },
-		`no English text for "alt"`:       func(c tree) { delete(c["texts"].(tree)["en"].(tree), "alt") },
-		`no English text for "token"`:     func(c tree) { delete(c["texts"].(tree)["en"].(tree), "token") },
-		`no English text for ""`:          func(c tree) { delete(group(c, "ipv6", "G6"), "description") },
+		"format 2":                          func(c tree) { c["format"] = 2 },
+		"format 0":                          func(c tree) { delete(c, "format") },
+		`version "v1"`:                      func(c tree) { c["version"] = "v1" },
+		`version "v2026-12-23.0.aaaaaaa"`:   func(c tree) { c["version"] = "v2026-12-23.0.aaaaaaa" },
+		"ipv6: no group":                    func(c tree) { delete(c["catalog"].(tree), "ipv6") },
+		`"a b" is not a group`:              func(c tree) { c["catalog"].(tree)["ipv4"].(tree)["a b"] = group(c, "ipv4", "G4") },
+		"D: no feed":                        func(c tree) { group(c, "dnsbl", "D")["feeds"] = []any{} },
+		`"../x" is not a header`:            func(c tree) { feed(c)["header"] = "../x" },
+		`"a|b" is not a header`:             func(c tree) { alternate(c)["header"] = "a|b" },
+		`"file:///etc/passwd" is not`:       func(c tree) { feed(c)["url"] = "file:///etc/passwd" },
+		`"mailto:a@b" is not a web`:         func(c tree) { alternate(c)["url"] = "mailto:a@b" },
+		`"javascript:alert(1)" is not`:      func(c tree) { feed(c)["website"] = "javascript:alert(1)" },
+		`"https://x/\"onclick" is not`:      func(c tree) { alternate(c)["donate"] = `https://x/"onclick` },
+		`"javascript:2" is not`:             func(c tree) { feed(c)["contact"] = "javascript:2" },
+		`"javascript:3" is not`:             func(c tree) { feed(c)["delist"] = "javascript:3" },
+		`"javascript:4" is not`:             func(c tree) { feed(c)["register"] = "javascript:4" },
+		`no English text for "note"`:        func(c tree) { delete(c["texts"].(tree)["en"].(tree), "note") },
+		"B: an alternate has no alternates": func(c tree) { alternate(c)["alternate"] = []any{tree{"header": "../z", "url": "javascript:5"}} },
+		"format 3":                          func(c tree) { c["format"], c["scripts"] = 3, []any{} }, // the rest may have another form
+		`"javascript:1" is not`:             func(c tree) { set(c)["register"] = "javascript:1" },
+		"ip_pre_pfB_Gone.star is not a":     func(c tree) { feed(c)["script"] = "ip_pre_pfB_Gone.star" },
+		"gone: no credential set":           func(c tree) { feed(c)["credential"] = "gone" },
+		`"../../etc/x.star" is not a`:       func(c tree) { c["scripts"].(tree)["../../etc/x.star"] = "x" },
+		`"ip_pre_mine.star" is not a`:       func(c tree) { c["scripts"].(tree)["ip_pre_mine.star"] = "x" },
+		`"ip_pre_pfB_x.sh" is not a`:        func(c tree) { c["scripts"].(tree)["ip_pre_pfB_x.sh"] = "x" },
+		`no English text for "alt"`:         func(c tree) { delete(c["texts"].(tree)["en"].(tree), "alt") },
+		`no English text for "token"`:       func(c tree) { delete(c["texts"].(tree)["en"].(tree), "token") },
+		`no English text for ""`:            func(c tree) { delete(group(c, "ipv6", "G6"), "description") },
 	} {
 		c := content(t)
 		change(c)
@@ -147,6 +153,10 @@ func TestASignedBundleWithAFaultIsRefused(t *testing.T) {
 	c["later"], feed(c)["later"] = 1, "x"
 	if _, err := Open(sign(text(t, c))); err != nil {
 		t.Errorf("a bundle with an unknown key: %v, want it taken", err)
+	}
+	feed(c)["status"], feed(c)["credential"] = "discontinued", "gone" // the feeds repository releases such a feed
+	if _, err := Open(sign(text(t, c))); err != nil {
+		t.Errorf("a bundle whose discontinued feed names a removed credential set: %v, want it taken", err)
 	}
 }
 

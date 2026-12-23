@@ -30,7 +30,7 @@ whether pfB-DNS is enabled or not.
   `not_found`, an unknown version included. On pfSense the Outpost answers [SimulateFirewall](#simulatefirewall) itself.
 - A Core started with `--dns-only` (issue #4986: the Outpost's crash-loop safe mode) serves the settings and resource reads,
   `SettingsChanged` and pfB-DNS's own methods; `FilterReloaded` does what `PlatformChanged` does. Any other mutating method is `unavailable`, and the methods of the parts it
-  leaves out (the logs, the DNS statistics, the metrics, CrowdSec, the list scripts) are `not_found`.
+  leaves out (the logs, the DNS statistics, the metrics, CrowdSec, the list scripts, the feeds catalog) are `not_found`.
 
 The method names and shapes are transport-neutral (map #3813, accepted proposal): a gRPC adapter can serve the same methods.
 
@@ -2776,6 +2776,9 @@ writes the second one yet. A package that ships a newer release than the kept on
 - its content could do harm or names something that is not there: a script whose name is a path or an administrator's, a header or
   group that is no word, an address or link that is not http, https or (a link) mailto, or a script, credential set or English text
   that the bundle lacks.
+
+A list whose pre-script has a [name of the built-ins](#list-scripts) that Core does not have fails in an Update, and its last list
+stays: its raw download would list what the script leaves out.
 
 Without a valid file, `GetFeedCatalog` answers `unavailable`, and the built-in scripts stay as the last start left them.
 

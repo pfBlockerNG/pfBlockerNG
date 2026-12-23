@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -56,6 +57,30 @@ func TestTheBuiltInListScriptsAreTheBundles(t *testing.T) {
 	}
 	if !slices.Equal(scripts.dirs(), []string{scripts.builtin, scripts.admin}) {
 		t.Errorf("dirs = %q, want the built-ins first", scripts.dirs())
+	}
+}
+
+// WHEN Core starts with a valid feeds bundle in its state THEN it uses it: the catalog is served and the scripts are built-ins,
+// also those an Update is given.
+func TestCoreUsesTheFeedsBundleInItsState(t *testing.T) {
+	dir := scratchDir(t)
+	file, err := os.ReadFile(filepath.Join(packageShare, "feeds.bundle"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := coreArgs(dir, "run")[3]
+	if os.MkdirAll(state, 0o700) != nil || os.WriteFile(filepath.Join(state, "feeds.bundle"), file, 0o600) != nil {
+		t.Fatal("cannot write the bundle")
+	}
+	c := startCore(t, dir)
+	if got := c.post("GetFeedCatalog", `{}`); got.status != http.StatusOK || !strings.Contains(string(got.body), `"version":"v2026-`) {
+		t.Errorf("GetFeedCatalog = %d %.200s, want the bundle's", got.status, got.body)
+	}
+	if got := c.post("ListListScripts", `{}`); got.status != http.StatusOK || !strings.Contains(string(got.body), `{"name":"ip_pre_pfB_AWS_EU.star","builtin":true}`) {
+		t.Errorf("ListListScripts = %d %.200s, want the bundle's scripts", got.status, got.body)
+	}
+	if _, err := os.Stat(filepath.Join(state, "builtin_scripts", "aws_region_prefixes.star")); err != nil {
+		t.Error(err)
 	}
 }
 

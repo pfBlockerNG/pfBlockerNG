@@ -37,7 +37,7 @@ fails without one while **Require Converter Scripts** is on:
   tag. A script reads at most 128 MiB: a larger list beside it fails.
 - pfBlockerNG's sync with the scope **Policy and lists** sends a shipped script, and the receiver selects it in a group that has
   none. An administrator's own script is a file of one firewall and is never sent.
-- `tests/test_feeds_catalog.py` refuses a script that is not in the feeds bundle (below). A new one is named
+- `tests/test_feeds_catalog.py` refuses a script that is not in the feeds bundle (above). A new one is named
   `<type>_pre_pfB_<Name>.star`.
 
 When a feed moves, its former URL goes into `past_urls`. The Feeds page takes a source with one of them for the feed: it shows the feed as

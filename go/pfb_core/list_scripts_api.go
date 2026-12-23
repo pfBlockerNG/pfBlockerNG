@@ -50,7 +50,7 @@ func scriptName(raw string) (string, error) {
 var reservedScript = regexp.MustCompile(`^(ip|dnsbl)_(pre|post)_(?i:pfB_)`)
 
 // ship makes the built-ins those of scripts. An Update that an earlier Core started may still read them, so a file changes at
-// once or not at all, and one that is right already stays.
+// once or not at all, and one that is right already stays. The set does not change at once.
 func (s listScripts) ship(scripts map[string]string) error {
 	for name, content := range scripts {
 		if old, err := os.ReadFile(filepath.Join(s.builtin, name)); err == nil && string(old) == content {

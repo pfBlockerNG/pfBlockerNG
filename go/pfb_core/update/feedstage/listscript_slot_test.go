@@ -104,6 +104,34 @@ func TestAStarlarkListScriptRunsOnlyFromItsOwnSlot(t *testing.T) {
 	}
 }
 
+// WHEN a feed names a script pfBlockerNG ships (pfB_ after the group prefix) that Core does not have THEN the feed fails and its
+// last list stays, as its raw download would list what the script leaves out, such as every AWS region (#5692). An
+// administrator's missing script is skipped, as ever.
+func TestAFeedWhoseShippedScriptIsMissingKeepsItsLastList(t *testing.T) {
+	for name, fails := range map[string]bool{"ip_pre_pfB_Gone.star": true, "ip_pre_gone.star": false} {
+		t.Run(name, func(t *testing.T) {
+			stage, feed, source := localStage(t)
+			writeFile(t, source, "198.51.100.1\n")
+			if got := stage.Run(context.Background(), feed, Change{Force: "download"}); got.Disposition != "changed" {
+				t.Fatalf("the first run = %+v, want the feed parsed", got)
+			}
+			var log strings.Builder
+			stage.Log = &log
+			writeFile(t, source, "198.51.100.1\n203.0.113.5\n")
+			feed.PreScript = name
+			got := stage.Run(context.Background(), feed, Change{Force: "download"})
+			list := readFile(t, filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip"))
+			if fails && (got.Disposition != "failed" || got.Reason != "script_failed" || !got.PreScriptFailed || list != "198.51.100.1\n" ||
+				!strings.Contains(log.String(), "'"+name+"'")) {
+				t.Errorf("the run = %+v, list %q, log %q; want it failed with the last list kept and the script named", got, list, &log)
+			}
+			if !fails && (got.Disposition != "changed" || list != "198.51.100.1\n203.0.113.5\n") {
+				t.Errorf("the run = %+v, list %q; want the download parsed", got, list)
+			}
+		})
+	}
+}
+
 // Scenario: the Update names each slot whose stored list-script name is refused, so that it can tell the user once.
 // Given one list-script folder holding ip_pre_ok.sh, when a feed's stored names are checked, then a set name that is not a
 // picker name of its kind and slot, or that no folder holds, is refused; an accepted name, "" and "0" are not.

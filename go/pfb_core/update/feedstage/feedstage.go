@@ -641,6 +641,12 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 	if norm.DroppedNUL > 0 {
 		s.sinks().Line(true, "\n[ %s ] dropped %d of %d lines holding a NUL\n", f.Name, norm.DroppedNUL, norm.Lines)
 	}
+	if pre == "" && listScriptName(f.PreScript, f.Kind, "pre") && strings.Contains(f.PreScript, "_pre_pfB_") {
+		// One that pfBlockerNG ships. The raw download would list what it leaves out, such as every AWS region (issue #5692).
+		s.sinks().Line(true, "\n[ %s ] Core does not have the pre-script '%s'; the last list stays\n", f.Name, f.PreScript)
+		result.Disposition, result.Stage, result.Reason, result.PreScriptFailed = "failed", "script", "script_failed", true
+		return result
+	}
 	// Before the reuse below, so that the setting takes effect on a stored download too. A custom list is no download: its text is the
 	// administrator's own.
 	if s.Config.ConverterScripts && pre == "" && !f.Custom {

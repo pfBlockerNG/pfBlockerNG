@@ -197,7 +197,10 @@ func (b *Bundle) check(c catalog) error {
 			}
 			keys = append(append(keys, g.Description), g.Info...)
 			for _, f := range g.Feeds {
-				for _, each := range append([]feed{f}, f.Alternate...) {
+				for i, each := range append([]feed{f}, f.Alternate...) {
+					if i > 0 && len(each.Alternate) > 0 {
+						return fmt.Errorf("%s/%s: %s: an alternate has no alternates of its own", section, name, each.Header)
+					}
 					if err := b.checkFeed(c, each, f.Status == "discontinued"); err != nil {
 						return fmt.Errorf("%s/%s: %w", section, name, err)
 					}
