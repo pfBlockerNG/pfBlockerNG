@@ -2476,8 +2476,8 @@ consumes the marker once every selected category of the provider was built; a ca
 marker. It also builds, without a marker, a selected category that can run and lacks its published list or its saved download,
 when the provider's folder holds its file (issue #5555): a category selected after its provider's download was built. Any
 `apply` Update does so while the package and the Blacklist categories are on, a page save's too. A Reload (`force` `parse`)
-that parses a category's saved download, not the new one, keeps the provider's marker and does not pay `applyHeld`
-(issue #5554). A feed, category,
+that does not read a category's new download, as it parses the saved one, keeps the provider's marker and does not pay
+`applyHeld` (issue #5554). A category without a marker that fails is tried again by the next `apply` Update. A feed, category,
 continent or whitelist the apply tried and could not build keeps its last good version and is reported, and is tried again
 at its own next check or by the next Update that builds; a feed the apply could not start (a credential set without its
 value, a folder it cannot recover) stays in `pendingFeeds`. Neither asks for another apply. On pfSense the Outpost's pending

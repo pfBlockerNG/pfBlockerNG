@@ -157,8 +157,8 @@ type updater struct {
 	extrasOut                                    ExtrasOutcome
 	plan                                         worklist.Plan
 	changed                                      map[string]bool // the feeds (names) parsed this Update
-	markers                                      map[string]bool // Blacklist provider markers: whether a category of it failed
-	reloadKept                                   bool            // a Reload parsed a category's saved download, keeping its marker
+	markers                                      map[string]bool // Blacklist provider markers: whether the marker stays
+	reloadKept                                   bool            // a Reload did not read a category's new download
 	issues                                       []apply.Issue
 	works                                        map[string][]Failure   // the work this Update did, and what of it failed (did)
 	refusedScripts                               map[refusedScript]bool // the list scripts this Update named refused
@@ -174,7 +174,7 @@ type updater struct {
 
 // run runs the stages in order and stops at the first that fails; ErrDeferred is a skipped Update.
 func (u *updater) run() error {
-	u.changed, u.markers, u.reloadKept = map[string]bool{}, map[string]bool{}, false
+	u.changed, u.markers = map[string]bool{}, map[string]bool{}
 	defer func() {
 		u.finish()
 		for _, c := range u.closers {

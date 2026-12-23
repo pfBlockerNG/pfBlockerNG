@@ -3,6 +3,7 @@ package update
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -66,6 +67,37 @@ func TestAReloadThatParsedOneSavedDownloadKeepsTheMarker(t *testing.T) {
 	if _, err := os.Stat(marker); err != nil || adsBuilt(t, fx) {
 		t.Errorf("after the Reload: marker %v, new download of ads built %t; want the marker kept and ads parsed from its saved download",
 			err, adsBuilt(t, fx))
+	}
+}
+
+// Scenario: a Reload whose parse of the saved download fails leaves the apply owed
+//
+//	Given a new download of UT1 held back, and a saved download of ads that holds no entry the parser takes
+//	When a manual Update of both scopes with force parse runs
+//	Then ads fails, and the marker and the held apply stay for the new download, which the Reload did not read
+func TestAReloadThatFailsOnTheSavedDownloadLeavesTheApplyOwed(t *testing.T) {
+	fx := newLoopFixture(t)
+	marker := holdBackCategories(t, fx)
+	touch(t, filepath.Join(fx.db, "dnsbl", "UT1_ads.orig"), "This list has been discontinued\n")
+	fx.settings["schedule"]["categoryProviders"].([]any)[0].(map[string]any)["categories"] = "ads"
+	fx.reply(t)
+	if _, err := fx.run(t, Request{Trigger: "manual", Scope: "both", Force: "parse"}); err != nil {
+		t.Fatal(err)
+	}
+	failures, err := ReadFailures(fx.state)
+	if err != nil || !slices.ContainsFunc(failures, func(f Failure) bool { return f.Feed == "UT1_ads" }) {
+		t.Fatalf("after the Reload: failures %+v, %v; want UT1_ads", failures, err)
+	}
+	if _, err := os.Stat(marker); err != nil || !held(t, fx) {
+		t.Errorf("after the Reload: marker %v, held %t; want the marker kept and the apply owed", err, held(t, fx))
+	}
+	openWindow(t, fx)
+	if _, err := fx.run(t, Request{Trigger: "apply"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); err == nil || held(t, fx) || !adsBuilt(t, fx) {
+		t.Errorf("after the apply Update: marker %v, held %t, new download built %t; want it built, the marker consumed and nothing held",
+			err, held(t, fx), adsBuilt(t, fx))
 	}
 }
 

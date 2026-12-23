@@ -202,14 +202,15 @@ selects no category: the marker is the record of a new download, so one a `Pendi
 Update the window's opening asks for (issue #5486), whose settle consumes the marker once every selected
 category of the provider was built. A category it cannot run or that fails keeps the marker and its last good list. The marker
 starts no Update: the next scheduled Update that runs builds again by it, when at least one selected category of the provider
-can run. The `apply` Update still pays `applyHeld`, so no other apply is asked for. A category without a marker is left alone.
+can run. The `apply` Update still pays `applyHeld`, so no other apply is asked for. A category without a marker is left alone, but
+for one never published (issue #5555).
 Before, an `apply` Update dropped the categories, so the new download stayed unused until a scheduled Update ran inside the
 window or somebody started one by hand (`go/pfb_core/update/worklist/worklist.go` `Build`).*
 
 *Amendment 2026-12-23 (issue #5554): a Reload (`force` `parse`) parses a category's saved download when it has one, not the
-provider's new download. When it parsed one so without failing, it keeps the provider's `.update` marker and does not pay
+provider's new download. While one new file was not read, it keeps the provider's `.update` marker and does not pay
 `applyHeld`: the `apply` Update the window asks for builds the new download. When every category of the provider read the new
-file, the marker is consumed as after a `force` `download` or `both` (`go/pfb_core/update/stages.go` `runFeeds`).*
+file and none failed, the marker is consumed as after a `force` `download` or `both` (`go/pfb_core/update/stages.go` `runFeeds`).*
 
 *Amendment 2026-12-23 (issue #5555): without the provider's marker, an `apply` Update also builds a selected Blacklist
 category that can run and lacks its published list or its saved download (`fetched`), when the provider's folder holds its

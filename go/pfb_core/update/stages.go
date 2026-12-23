@@ -680,11 +680,10 @@ func (u *updater) runFeeds(kinds ...string) error {
 			}
 		}
 		if item.Marker != "" {
-			// a provider's marker stays while a category of it failed, or a Reload parsed its saved download, not the new one
-			// (issue #5554)
-			reparsed := item.Change.Force == "parse" && !r.SourceChanged && r.Disposition != "failed"
-			u.reloadKept = u.reloadKept || reparsed
-			u.markers[item.Marker] = u.markers[item.Marker] || r.Disposition == "failed" || reparsed
+			// a provider's marker stays while a category of it failed, or a Reload did not read its new download (issue #5554)
+			unread := item.Change.Force == "parse" && !r.SourceChanged
+			u.reloadKept = u.reloadKept || unread
+			u.markers[item.Marker] = u.markers[item.Marker] || r.Disposition == "failed" || unread
 		}
 		if item.Outcome != "" {
 			if err := u.outcome(Result{Outcomes: map[string]string{item.Feed.ID: item.Outcome}}); err != nil {
