@@ -149,7 +149,7 @@
         "pfb_dns_max_doh_conns": "13",
         "pfb_dns_max_doq_conns": "14",
         "pfb_dns_max_conn_queries": "8",
-        "pfb_dns_idle_timeout": "13"
+        "pfb_dns_idle_timeout": "23"
       },
       "pfbdns": {
         "udpQueries": 17,
@@ -159,7 +159,7 @@
         "dohConnections": 13,
         "doqConnections": 14,
         "connectionQueries": 8,
-        "idleTimeout": 13
+        "idleTimeout": 23
       }
     },
     {
@@ -183,7 +183,7 @@
         "dohConnections": 8,
         "doqConnections": 8,
         "connectionQueries": 1,
-        "idleTimeout": 5
+        "idleTimeout": 15
       }
     },
     {
@@ -360,7 +360,7 @@
       "id": "idleTimeout-under-its-range",
       "description": "A limit under its range.",
       "pfbdns": {
-        "idleTimeout": 4
+        "idleTimeout": 14
       },
       "field": "idleTimeout"
     },

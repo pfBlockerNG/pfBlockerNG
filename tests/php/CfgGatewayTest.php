@@ -446,7 +446,7 @@ final class CfgGatewayTest extends TestCase
 			'dohConnections' => ['dns/pfb_dns_max_doh_conns', '128', '8'],
 			'doqConnections' => ['dns/pfb_dns_max_doq_conns', '128', '8'],
 			'connectionQueries' => ['dns/pfb_dns_max_conn_queries', '32', '1'],
-			'idleTimeout' => ['dns/pfb_dns_idle_timeout', '30', '5'],
+			'idleTimeout' => ['dns/pfb_dns_idle_timeout', '30', '15'],
 		];
 	}
 

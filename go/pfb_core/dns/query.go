@@ -99,7 +99,7 @@ type connLimit struct {
 	floor logFloor
 }
 
-func newConnLimit(what string, max int64) *connLimit { return &connLimit{what: what, max: max} }
+func newConnLimit(what string, max int) *connLimit { return &connLimit{what: what, max: int64(max)} }
 
 // take reserves a slot; false means the limit is reached and the connection must be refused.
 func (c *connLimit) take(logf func(format string, args ...any)) bool {
@@ -216,7 +216,7 @@ func (g *gateway) setLimits(l Limits) {
 	l = l.orDefaults()
 	g.limits, g.tcpIdle = l, l.Idle
 	g.tcpQueries, g.muxQueries = newQueryBudget("TCP and DoT queries", l.TCPQueries), newQueryBudget("DoH and DoQ queries", l.MuxQueries)
-	g.dohConns, g.doqConns = newConnLimit("DoH", int64(l.DoHConns)), newConnLimit("DoQ", int64(l.DoQConns))
+	g.dohConns, g.doqConns = newConnLimit("DoH", l.DoHConns), newConnLimit("DoQ", l.DoQConns)
 	clock := func() time.Time { return g.now() }
 	for _, f := range []*logFloor{&g.udpFloor, &g.tcpFloor, &g.tcpQueries.floor, &g.muxQueries.floor, &g.dohConns.floor, &g.doqConns.floor} {
 		f.now = clock

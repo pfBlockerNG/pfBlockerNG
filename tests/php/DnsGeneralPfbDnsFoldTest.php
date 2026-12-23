@@ -366,7 +366,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 	/** Issue #5728: each concurrency limit with its least and most value. */
 	private const LIMITS = ['pfb_dns_max_udp_queries' => [16, 4096], 'pfb_dns_max_tcp_queries' => [16, 4096], 'pfb_dns_max_doh_doq_queries' => [16, 4096],
 		'pfb_dns_max_tcp_conns' => [8, 1024], 'pfb_dns_max_doh_conns' => [8, 1024], 'pfb_dns_max_doq_conns' => [8, 1024],
-		'pfb_dns_max_conn_queries' => [1, 100], 'pfb_dns_idle_timeout' => [5, 300]];
+		'pfb_dns_max_conn_queries' => [1, 100], 'pfb_dns_idle_timeout' => [15, 300]];
 
 	public function testTheConcurrencyLimitsAreStoredUpToBothEndsOfTheirRanges(): void
 	{
@@ -405,7 +405,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 
 			$this->assertCount(count(self::LIMITS), $result['inputErrors'], $case);
 			$this->assertStringContainsString('UDP queries at once must be a whole number from 16 to 4096', $result['inputErrors'][0], $case);
-			$this->assertStringContainsString('Idle connection timeout must be a whole number from 5 to 300', $result['inputErrors'][7], $case);
+			$this->assertStringContainsString('Idle connection timeout must be a whole number from 15 to 300', $result['inputErrors'][7], $case);
 			$this->assertNothingSaved($result);
 			foreach ($post as $key => $value) {
 				$this->assertSame(is_string($value) ? $value : '', $result['pconfig'][$key] ?? NULL, "{$case}: the form shows the posted {$key}");

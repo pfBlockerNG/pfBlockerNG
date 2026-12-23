@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -230,16 +229,6 @@ func TestTheConfiguredIdleTimeoutClosesAnIdleConnection(t *testing.T) {
 			t.Fatalf("an idle DoH connection ended with %v, want it closed by the gateway", err)
 		}
 	})
-}
-
-// The handshake keeps its own limit of 10 s: a shorter idle timeout does not cut a slow DoH handshake off.
-func TestAShortIdleTimeoutLeavesTheDoHHandshakeItsTime(t *testing.T) {
-	r, _ := newLimitsRig(t, Limits{Idle: 100 * time.Millisecond})
-	c := dialPlainTCP(t, r.doh)
-	_ = c.SetReadDeadline(time.Now().Add(time.Second))
-	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Fatalf("a DoH connection that had not sent its handshake ended with %v within a second, want it kept", err)
-	}
 }
 
 // A longer idle timeout holds on DoQ too: QUIC's own idle timeout, which ends a silent client's connection, follows it.

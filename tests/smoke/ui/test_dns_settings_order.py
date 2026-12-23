@@ -44,7 +44,7 @@ CONCURRENCY_LIMITS = {
     "pfb_dns_max_doh_conns": ("128", "8", "1024"),
     "pfb_dns_max_doq_conns": ("128", "8", "1024"),
     "pfb_dns_max_conn_queries": ("32", "1", "100"),
-    "pfb_dns_idle_timeout": ("30", "5", "300"),
+    "pfb_dns_idle_timeout": ("30", "15", "300"),
 }
 
 
