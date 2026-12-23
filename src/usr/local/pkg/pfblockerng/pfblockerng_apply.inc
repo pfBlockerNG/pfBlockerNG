@@ -258,9 +258,8 @@ function pfb_ip_suppress_member(string $header, string $vtype, string $pfbfolder
 	if ($suppression_body_active && $vtype == '_v6'
 	    && pfb_ip_suppress_list_present($pfb['supptxt_v6'])) {
 		$member_file = "{$pfbfolder}/{$header}.txt";
-		$pre_count   = count(@file($member_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []);
-		if (pfb_suppress_file_v6($member_file, "{$pfb['supptxt_v6']}")) {
-			$post_count = count(@file($member_file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []);
+		$pre_count   = $post_count = 0;
+		if (pfb_suppress_file_v6($member_file, "{$pfb['supptxt_v6']}", $pre_count, $post_count)) {
 			@file_put_contents("{$pfb['log']}", sprintf("%-20s %-10s %-10s\n", $header, $pre_count, $post_count), FILE_APPEND);
 		} else {
 			pfb_logger(" Suppression {$header}: v6 suppression failed; keeping previous list", 2);
