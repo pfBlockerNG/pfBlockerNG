@@ -4594,13 +4594,14 @@ def python_control_sleep(duration: int, arg: Any) -> bool:
     return True
 
 
-# Python_control Add Bypass IP for specified duration
-def python_control_addbypass(duration: int, b_ip: str) -> bool:
+# Python_control Add Bypass IP for specified duration. ``b_ip`` is None when the address
+# already had an exemption (configured or untimed), which then outlives the timer (#5152).
+def python_control_addbypass(duration: int, b_ip: str | None) -> bool:
     global pfb, gpListDB
 
     try:
         time.sleep(duration)
-        if gpListDB.get(b_ip) is not None:
+        if b_ip is not None and gpListDB.get(b_ip) is not None:
             gpListDB.pop(b_ip)
             return True
     except Exception as e:
@@ -4688,9 +4689,9 @@ def pfb_apply_control_command(control_command: list[str]) -> tuple[bool, str]:
                         if duration:
                             # Ensure thread is not active
                             if not python_control_thread("addbypass" + key):
-                                # Start Thread
+                                added = key if gpListDB.get(key) is None else None
                                 if not python_control_start_thread(
-                                    "addbypass" + key, python_control_addbypass, duration, key
+                                    "addbypass" + key, python_control_addbypass, duration, added
                                 ):
                                     control_rcd = False
                                     control_msg = "Python_control: Add bypass for IP: [ {} ] thread failed".format(b_ip)
