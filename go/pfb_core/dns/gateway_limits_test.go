@@ -216,6 +216,7 @@ func TestTheConfiguredIdleTimeoutClosesAnIdleConnection(t *testing.T) {
 	t.Run("DoT", func(t *testing.T) { requireTCPClosed(t, dialDoT(t, r.dot, r.m, "")) })
 	t.Run("DoQ", func(t *testing.T) { requireConnClosed(t, dialDoQ(t, r.doq, r.m, "").conn, doqNoError) })
 	t.Run("DoH", func(t *testing.T) {
+		r, _ := newLimitsRig(t, Limits{Idle: time.Second}) // the TLS handshake has to end within it too
 		c := tls.Client(dialPlainTCP(t, r.doh), r.m.clientConfig("http/1.1"))
 		if _, err := c.Write([]byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n")); err != nil {
 			t.Fatal(err)

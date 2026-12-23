@@ -125,7 +125,7 @@ func (h *rawH2) readData(stream uint32, want int) (data []byte, end bool) {
 // full, 32 writes wait and every new stream is refused. Once the gateway cannot write to the connection for the idle
 // timeout, it closes it, and the connection's slot goes back.
 func TestADoHConnectionOverHTTP2WhoseClientStopsReadingIsClosedAfterTheIdleTimeout(t *testing.T) {
-	r := newRig(t, rigConfig{acl: aclMixed, tcpIdle: 100 * time.Millisecond})
+	r := newRig(t, rigConfig{acl: aclMixed, tcpIdle: time.Second}) // the TLS handshake has to end within it too
 	r.autoAnswer(func(q decidedQuery) []byte { return append(echoAnswer(q), make([]byte, 60000)...) })
 	m := newTLSMaterial(t)
 	h := dialRawH2(t, r.serveDoH(m), m, h2MaxWindow, 4096)
