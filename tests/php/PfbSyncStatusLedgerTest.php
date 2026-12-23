@@ -896,19 +896,27 @@ final class PfbSyncStatusLedgerTest extends TestCase
 		$this->assertSame('pfB_Foo_v4', $open[0]['item']);
 	}
 
-	// A lock on the ledger file still returns its entries. The due ledger and the
-	// sidecar lock (pfb_sync_status.json.lock) keep their own timeouts. issue #5363.
+	// A lock on each ledger file still returns that file's entries. The due read
+	// returns the seeded entry while pfb_due_ledger.json is locked.
 	public function testExtraOnlyLockTimeoutDoesNotRequireMain(): void
 	{
 		$syncRaw = '{"ip":{"pfB_Example_v4":{"download":{"message":"HTTP 404","first_seen":1000,"last_seen":1000}}}}';
-		$holders = [];
-		foreach ([
-			'pfb_due_ledger.json'      => '{}',
-			'pfb_sync_status.json'     => $syncRaw,
+		$dueEntry = ['last_run' => 1000, 'next_due' => 500, 'jitter' => 7];
+		$files = [
+			'pfb_due_ledger.json'       => json_encode(['dcc' => $dueEntry], JSON_THROW_ON_ERROR),
+			'pfb_sync_status.json'      => $syncRaw,
 			'pfb_sync_status.json.lock' => '',
-		] as $name => $contents) {
+		];
+		foreach ($files as $name => $contents) {
+			file_put_contents($this->dir . '/' . $name, $contents);
+		}
+		$before = pfb_due_ledger_read_entry('dcc', $this->dir);
+		$this->assertSame($dueEntry, $before,
+			'before: expected the seeded due entry ' . json_encode($dueEntry) . ', actual ' . json_encode($before));
+
+		$holders = [];
+		foreach (array_keys($files) as $name) {
 			$path = $this->dir . '/' . $name;
-			file_put_contents($path, $contents);
 			$holder = fopen($path, 'c');
 			$this->assertNotFalse($holder, 'expected to open ' . $name);
 			$this->assertTrue(flock($holder, LOCK_EX), 'expected an exclusive lock on ' . $name);
@@ -921,8 +929,7 @@ require $argv[1];
 if (function_exists('pfb_logger') || !function_exists('logger')) {
 	exit(3);
 }
-$dueUnavailable = FALSE;
-$due = pfb_due_ledger_read_entry('dcc', $argv[2], 0.05, $dueUnavailable);
+$due = pfb_due_ledger_read_entry('dcc', $argv[2]);
 $corrupt = FALSE;
 $sync = pfb_sync_status_read_all($argv[2], $corrupt);
 $callbackRan = FALSE;
@@ -931,13 +938,13 @@ pfb_sync_status_locked($argv[2], static function () use (&$callbackRan): void {
 }, 0.05);
 echo json_encode([
 	'due' => $due,
-	'due_unavailable' => $dueUnavailable,
 	'sync' => $sync,
 	'corrupt' => $corrupt,
 	'callback_ran' => $callbackRan,
 ], JSON_THROW_ON_ERROR), "\n";
 PHP;
-		$child = $this->runPhpChild($childCode, [$extraPath, $this->dir], 5_000_000_000);
+		// Outer cap. A contended due read waits out its lock budget before it returns.
+		$child = $this->runPhpChild($childCode, [$extraPath, $this->dir], 15_000_000_000);
 		foreach ($holders as $holder) {
 			flock($holder, LOCK_UN);
 			fclose($holder);
@@ -949,12 +956,6 @@ PHP;
 		$result = json_decode($output, TRUE);
 		$this->assertIsArray($result, 'expected JSON from the child, actual ' . $output);
 		$expectedSync = json_decode($syncRaw, TRUE);
-		$this->assertArrayHasKey('due', $result, 'expected a due result, actual ' . json_encode($result));
-		$this->assertNull($result['due'], 'expected no due entry, actual ' . json_encode($result['due']));
-		$this->assertTrue(
-			$result['due_unavailable'] ?? FALSE,
-			'expected the due read to report unavailable TRUE, actual ' . var_export($result['due_unavailable'] ?? NULL, TRUE)
-		);
 		$this->assertTrue(
 			$result['callback_ran'] ?? FALSE,
 			'expected the sidecar callback to run, actual ' . var_export($result['callback_ran'] ?? NULL, TRUE)
@@ -967,6 +968,12 @@ PHP;
 			$expectedSync,
 			$result['sync'] ?? NULL,
 			'expected the sync ledger while its file is locked, actual ' . json_encode($result['sync'] ?? NULL)
+		);
+		$this->assertSame(
+			$dueEntry,
+			$result['due'] ?? NULL,
+			'expected the seeded due entry ' . json_encode($dueEntry)
+			. ' while the file is locked, actual ' . json_encode($result['due'] ?? NULL)
 		);
 	}
 
