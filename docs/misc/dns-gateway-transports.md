@@ -317,11 +317,13 @@ hung up on whatever it sends, before its frame is checked. DoH judges a request 
 a denied client is aborted, a wrong path gets 404, the address's share is taken first (503 with `Retry-After: 1` when
 it is full), and a POST reserves its length, or one DNS message without one, from a budget of 512 DNS messages for all
 bodies held at once (413 over the message size, 503 over the budget). HTTP/1.x request headers over about 20 KiB (16 KiB
-and Go's 4 KiB allowance) get 431; over HTTP/2 a header list over 16 KiB gets 431 on its stream, and a single header
-longer than about 16 KiB ends the whole connection, every stream on it included. HTTP/2 flow-control windows are
-one DNS message. A refusal over HTTP/1.x of a request with a body left unread is answered, the write side is
-half-closed, what still arrives is dropped for at most 500 ms, and then the connection is closed; a refused request with
-no body (a GET, or a Content-Length of 0) keeps its connection for the next request (#5157).
+and Go's 4 KiB allowance), or over 500 lines, get 431. Over HTTP/2 the header list is counted as each header's name and
+value plus 32 bytes, against 16704 bytes (16 KiB and 320 bytes), with at most 500 headers: a list past either limit
+usually gets 431 on its stream, a single header name or value longer than 16704 bytes ends the whole connection, every
+stream on it included, and so can a long list (see the front-end note below). HTTP/2 flow-control windows are one DNS
+message. A refusal over HTTP/1.x of a request with a body left unread is answered, the write side is half-closed, what
+still arrives is dropped for at most 500 ms, and then the connection is closed; a refused request with no body (a GET,
+or a Content-Length of 0) keeps its connection for the next request (#5157).
 
 Two Unbound rules the gateway follows too. A netblock named only by `access-control-view`, `access-control-tag`,
 `access-control-tag-action` or `access-control-tag-data` is allowed, unless an identical `access-control` row names it.
@@ -477,9 +479,28 @@ with `--doh-trusted 192.0.2.1/32` (HAProxy's address) on the gateway.
 
 Keep `option forwardfor` plain on a backend that points at the gateway: no `if-none`, no `except` (see the table).
 
-Not verified by a run: the interplay with a live HAProxy. The PROXY-before-TLS order on an `ssl` server line rests on
-the specification text above, and the gateway's side of it (PROXY header, then TLS, then HTTP, per request) is
-exercised with hand-built headers in `doh_test.go`.
+A front end whose HTTP/2 connection to the gateway carries several clients' requests at once must keep every request
+within the gateway's HTTP/2 limit (#5183): header names and values plus 32 bytes per header at most 16704 bytes (16 KiB
+and 320 bytes), and at most 500 headers, pseudo-headers included. Past it, one name or value longer than 16704 bytes ends
+the whole connection, every other client's request on it included. A longer list gets 431 on its own stream, has its
+stream reset with no answer when it is cut short before its `:path`, or ends the connection, depending on its size and
+how it is split into HTTP/2 frames.
+
+HAProxy speaks HTTP/2 to the gateway only with `alpn h2` on the server line, and (2.4 and later) shares an in-use HTTP/2
+server connection between clients only with `http-reuse aggressive` or `always`; under the default `safe`, an idle one
+may still carry another client's later request. HAProxy counts raw bytes and lines, not 32 bytes per header: with the
+defaults of HAProxy 3.4.10, a request of 100 header lines passed it and got 431 from the gateway. On such a front end,
+leave `tune.bufsize` at its default of 16384 (with 32768, one 17000-byte header value ended a shared connection and
+another client's request on it) and `tune.maxrewrite` at its default, and set `tune.http.maxhdr` to 40 or less, which
+applies to the whole HAProxy; per backend, `http-request deny deny_status 431 if { req.fhdr_cnt gt 40 }` does the same.
+With either, no request HAProxy 3.4.10 passed counted more than 16380 bytes in those runs, which sent HTTP/1.1 requests
+to a backend without `option forwardfor`; a header HAProxy adds, such as the one `option forwardfor` adds, counts too,
+and an HTTP/2 client side was not run. A front end in `tcp` mode passes one client's connection through, so a long
+header there ends only that client's connection.
+
+Not verified by a run: the PROXY-before-TLS order on an `ssl` server line. It rests on the specification text above, and
+the gateway's side of it (PROXY header, then TLS, then HTTP, per request) is exercised with hand-built headers in
+`doh_test.go`.
 
 ## DDR
 
