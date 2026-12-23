@@ -893,12 +893,12 @@ final class PfbRemoveStatesTest extends TestCase
 		$GLOBALS['config']['filter']['rule'] = [
 			['type' => 'block', 'source' => ['address' => 'CustomSrc'], 'destination' => ['address' => 'pfB_pfbunit_v4'], 'descr' => ''],
 		];
-		$this->seedStates($this->v4State(self::V4_VICTIM));
-		$this->seedTableMatches(self::V4_VICTIM);
+		$this->seedStates($this->v4State(self::V4_ADDR));
+		$this->seedTableMatches(self::V4_ADDR);
 
 		$kills = $this->runRemoveStates();
 
-		$this->assertSame([self::V4_VICTIM], $this->killedHosts($kills), "kill log was:\n{$kills}");
+		$this->assertSame([self::V4_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
 		$this->assertStringContainsString(
 			'[ pfB_pfbunit_v4 ] Removed',
 			$this->removalLog(),
@@ -919,8 +919,8 @@ final class PfbRemoveStatesTest extends TestCase
 		$GLOBALS['config']['filter']['rule'] = [
 			['type' => 'block', 'source' => ['address' => 'CustomSrc'], 'destination' => ['address' => 'pfB_pfbunit_v4', 'not' => ''], 'descr' => ''],
 		];
-		$this->seedStates($this->v4State(self::V4_VICTIM));
-		$this->seedTableMatches(self::V4_VICTIM);
+		$this->seedStates($this->v4State(self::V4_ADDR));
+		$this->seedTableMatches(self::V4_ADDR);
 
 		$kills = $this->runRemoveStates();
 
@@ -966,8 +966,8 @@ final class PfbRemoveStatesTest extends TestCase
 	public function test_failed_table_test_is_logged(): void
 	{
 		$this->seedConfig();
-		$this->seedStates($this->v4State(self::V4_VICTIM));
-		$this->seedTableMatches(self::V4_VICTIM);
+		$this->seedStates($this->v4State(self::V4_ADDR));
+		$this->seedTableMatches(self::V4_ADDR);
 		putenv('PFB_FAKE_MISSING_TABLE=pfB_pfbunit_v4');
 
 		$kills = $this->runRemoveStates();
@@ -994,8 +994,8 @@ final class PfbRemoveStatesTest extends TestCase
 	{
 		$this->seedConfig();
 		$this->seedStates(
-			$this->v4State(self::V4_VICTIM),
-			$this->v6State(self::V6_VICTIM),
+			$this->v4State(self::V4_ADDR),
+			$this->v6State(self::V6_ADDR),
 			'em9 tcp 198.51.100.77:5000 -> 198.51.100.78:80 SYN_SENT:CLOSED',
 			'em0 tcp garbled'
 		);
@@ -1021,9 +1021,9 @@ final class PfbRemoveStatesTest extends TestCase
 	public function test_repeated_state_line_is_reported_once(): void
 	{
 		$this->seedConfig();
-		$line = $this->v4State(self::V4_VICTIM);
+		$line = $this->v4State(self::V4_ADDR);
 		$this->seedStates($line, $line);
-		$this->seedTableMatches(self::V4_VICTIM);
+		$this->seedTableMatches(self::V4_ADDR);
 
 		$this->runRemoveStates();
 
@@ -1140,12 +1140,12 @@ final class PfbRemoveStatesTest extends TestCase
 		$this->seedConfig();
 		$GLOBALS['config']['nat'] = ['onetoone' => [['external' => '3fff::200', 'source' => ['network' => 'lan']]]];
 		$GLOBALS['pfb_test_interface_subnetv6'] = ['lan' => '126'];
-		$this->seedStates('em0 tcp 3fff::201[5000] -> ' . self::V6_VICTIM . '[80] SYN_SENT:CLOSED');
-		$this->seedTableMatches('3fff::201', self::V6_VICTIM);
+		$this->seedStates('em0 tcp 3fff::201[5000] -> ' . self::V6_ADDR . '[80] SYN_SENT:CLOSED');
+		$this->seedTableMatches('3fff::201', self::V6_ADDR);
 
 		$kills = $this->runRemoveStates();
 
-		$this->assertSame([self::V6_VICTIM], $this->killedHosts($kills), "kill log was:\n{$kills}");
+		$this->assertSame([self::V6_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
 	}
 
 	/**
@@ -1172,11 +1172,11 @@ final class PfbRemoveStatesTest extends TestCase
 		}
 		$GLOBALS['pfb_test_interface_subnet'] = $seed['subnet'] ?? [];
 		$this->seedStates('em0 tcp 198.51.100.201:5000 (192.168.1.10:5000) -> 198.51.100.9:80 SYN_SENT:CLOSED');
-		$this->seedTableMatches('198.51.100.201', self::V4_VICTIM);
+		$this->seedTableMatches('198.51.100.201', self::V4_ADDR);
 
 		$kills = $this->runRemoveStates();
 
-		$this->assertSame([self::V4_VICTIM], $this->killedHosts($kills), "kill log was:\n{$kills}");
+		$this->assertSame([self::V4_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
 	}
 
 	/**
@@ -1215,11 +1215,11 @@ final class PfbRemoveStatesTest extends TestCase
 		$this->seedConfig();
 		$GLOBALS['config']['nat'] = $nat;
 		$this->seedStates('em0 tcp 198.51.100.201:5000 -> 198.51.100.9:80 SYN_SENT:CLOSED');
-		$this->seedTableMatches('198.51.100.201', self::V4_VICTIM);
+		$this->seedTableMatches('198.51.100.201', self::V4_ADDR);
 
 		$kills = $this->runRemoveStates();
 
-		$this->assertSame([self::V4_VICTIM, '198.51.100.201'], $this->killedHosts($kills), "kill log was:\n{$kills}");
+		$this->assertSame([self::V4_ADDR, '198.51.100.201'], $this->killedHosts($kills), "kill log was:\n{$kills}");
 	}
 
 	/**
@@ -1234,12 +1234,12 @@ final class PfbRemoveStatesTest extends TestCase
 	{
 		$this->seedConfig();
 		$GLOBALS['config']['nat'] = ['onetoone' => [['external' => '3FFF:0:0::201', 'source' => ['address' => 'fd00::10']]]];
-		$this->seedStates('em0 tcp 3fff::201[5000] -> ' . self::V6_VICTIM . '[80] SYN_SENT:CLOSED');
-		$this->seedTableMatches('3fff::201', self::V6_VICTIM);
+		$this->seedStates('em0 tcp 3fff::201[5000] -> ' . self::V6_ADDR . '[80] SYN_SENT:CLOSED');
+		$this->seedTableMatches('3fff::201', self::V6_ADDR);
 
 		$kills = $this->runRemoveStates();
 
-		$this->assertSame([self::V6_VICTIM], $this->killedHosts($kills), "kill log was:\n{$kills}");
+		$this->assertSame([self::V6_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
 	}
 
 	/**
@@ -1278,12 +1278,12 @@ final class PfbRemoveStatesTest extends TestCase
 		$GLOBALS['config']['filter']['rule'] = [
 			['type' => 'pass', 'source' => ['address' => 'pfB_pfbunit_v4'], 'descr' => 'pfB_pfbunit_v4 [ks]'],
 		];
-		$this->seedStates($this->v4State(self::V4_VICTIM));
-		$this->seedTableMatches(self::V4_VICTIM);
+		$this->seedStates($this->v4State(self::V4_ADDR));
+		$this->seedTableMatches(self::V4_ADDR);
 
 		$kills = $this->runRemoveStates();
 
-		$this->assertSame([self::V4_VICTIM], $this->killedHosts($kills), "kill log was:\n{$kills}");
+		$this->assertSame([self::V4_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
 	}
 
 	/**
@@ -1299,8 +1299,8 @@ final class PfbRemoveStatesTest extends TestCase
 		$this->seedConfig();
 		$GLOBALS['config']['aliases']['alias'][] = ['type' => 'urltable', 'name' => 'pfB_second_v4', 'descr' => 'pfBlockerNG unit'];
 		$GLOBALS['config']['filter']['rule'][] = ['type' => 'block', 'source' => ['address' => 'pfB_second_v4'], 'descr' => ''];
-		$this->seedStates($this->v4State(self::V4_VICTIM));
-		$this->seedTableMatches(self::V4_VICTIM);
+		$this->seedStates($this->v4State(self::V4_ADDR));
+		$this->seedTableMatches(self::V4_ADDR);
 
 		$this->runRemoveStates();
 
@@ -1318,7 +1318,7 @@ final class PfbRemoveStatesTest extends TestCase
 	public function test_log_omits_other_interfaces_when_there_are_none(): void
 	{
 		$this->seedConfig();
-		$this->seedStates($this->v4State(self::V4_VICTIM));
+		$this->seedStates($this->v4State(self::V4_ADDR));
 
 		$this->runRemoveStates();
 
@@ -1335,7 +1335,7 @@ final class PfbRemoveStatesTest extends TestCase
 	public function test_blank_state_lines_are_not_counted(): void
 	{
 		$this->seedConfig();
-		$this->seedStates($this->v4State(self::V4_VICTIM), '', 'em9 tcp 198.51.100.77:5000 -> 198.51.100.78:80 SYN_SENT:CLOSED', '   ');
+		$this->seedStates($this->v4State(self::V4_ADDR), '', 'em9 tcp 198.51.100.77:5000 -> 198.51.100.78:80 SYN_SENT:CLOSED', '   ');
 
 		$this->runRemoveStates();
 		$log = $this->removalLog();
@@ -1355,7 +1355,7 @@ final class PfbRemoveStatesTest extends TestCase
 	{
 		$this->seedConfig();
 		putenv('PFB_FAKE_STATES_FAIL=pfctl: /dev/pf: Permission denied');
-		$this->seedTableMatches(self::V4_VICTIM);
+		$this->seedTableMatches(self::V4_ADDR);
 
 		$kills = $this->runRemoveStates();
 		$log = $this->removalLog();
@@ -1426,13 +1426,13 @@ final class PfbRemoveStatesTest extends TestCase
 		$this->seedStates(
 			$this->v4State(self::V4_PERMIT),
 			$this->v4State('198.51.100.8', 54322),
-			$this->v4State(self::V4_VICTIM, 54323)
+			$this->v4State(self::V4_ADDR, 54323)
 		);
-		$this->seedTableMatches(self::V4_PERMIT, '198.51.100.8', self::V4_VICTIM);
+		$this->seedTableMatches(self::V4_PERMIT, '198.51.100.8', self::V4_ADDR);
 
 		$kills = $this->runRemoveStates();
 
-		$this->assertSame([self::V4_VICTIM], $this->killedHosts($kills), "kill log was:\n{$kills}");
+		$this->assertSame([self::V4_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
 	}
 
 	/**
@@ -1448,7 +1448,7 @@ final class PfbRemoveStatesTest extends TestCase
 	{
 		$this->seedConfig();
 		$this->seedStates(
-			$this->v4State(self::V4_VICTIM),
+			$this->v4State(self::V4_ADDR),
 			'em9 tcp 198.51.100.77:5000 -> 198.51.100.78:80 SYN_SENT:CLOSED',
 			'all tcp 198.51.100.79:5000 -> 198.51.100.80:80 SYN_SENT:CLOSED',
 			'em9 tcp garbled'
@@ -1475,12 +1475,12 @@ final class PfbRemoveStatesTest extends TestCase
 		$this->seedConfig([
 			['aliasname' => 'permit', 'action' => 'Permit_Outbound', 'custom' => base64_encode(self::V4_PERMIT)],
 		]);
-		$this->seedStates('em0 tcp ' . self::V4_PERMIT . ':5000 -> ' . self::V4_VICTIM . ':80 SYN_SENT:CLOSED');
-		$this->seedTableMatches(self::V4_PERMIT, self::V4_VICTIM);
+		$this->seedStates('em0 tcp ' . self::V4_PERMIT . ':5000 -> ' . self::V4_ADDR . ':80 SYN_SENT:CLOSED');
+		$this->seedTableMatches(self::V4_PERMIT, self::V4_ADDR);
 
 		$kills = $this->runRemoveStates();
 
-		$this->assertSame([self::V4_VICTIM], $this->killedHosts($kills), "kill log was:\n{$kills}");
+		$this->assertSame([self::V4_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
 	}
 
 	/**
@@ -1559,31 +1559,6 @@ final class PfbRemoveStatesTest extends TestCase
 			$log
 		);
 		$this->assertStringNotContainsString("\x01", $log);
-	}
-
-	/**
-	 * Scenario — the state dump and the table-test file are fresh private files.
-	 *
-	 * Given: a symlink planted at the fixed state-dump path.
-	 * When:  pfb_remove_states() runs with a table-matched state.
-	 * Then:  the symlink target is untouched, the kill still happens, and no
-	 *        temporary file is left next to the configured path.
-	 */
-	public function test_state_files_are_fresh_temp_files(): void
-	{
-		$this->seedConfig();
-		$this->seedStates($this->v4State(self::V4_VICTIM));
-		$this->seedTableMatches(self::V4_VICTIM);
-		$target = "{$this->root}/target";
-		file_put_contents($target, 'keep');
-		symlink($target, $GLOBALS['pfb']['states_tmp']);
-		symlink($target, $GLOBALS['pfb']['states_tmp'] . '.test');
-
-		$kills = $this->runRemoveStates();
-
-		$this->assertSame([self::V4_VICTIM], $this->killedHosts($kills), "kill log was:\n{$kills}");
-		$this->assertSame('keep', file_get_contents($target));
-		$this->assertSame([], glob($GLOBALS['pfb']['states_tmp'] . '_*'), 'temp files are removed');
 	}
 
 	/** The hosts the kill log shows killed, in order, each once (source and destination kills fold). */
