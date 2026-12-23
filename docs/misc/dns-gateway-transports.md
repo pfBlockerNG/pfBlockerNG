@@ -293,8 +293,8 @@ empty include, as in glob(3), and so is an entry a wildcard directory component 
 loop; a wildcard in a directory component is expanded and each directory it names is listed, so an unreadable one (a
 permission or I/O error) fails the load like any other glob directory. A component without a pattern character is looked
 up, not listed, so `.` and `..` work below a wildcard and its parent need only be searchable, as in glob(3). A wildcard
-matches a name that begins with a dot only where the component begins with one, and such a component also matches `.` and
-`..`, as in glob(3): `acl.d/.*/rows.conf` reads `acl.d/./rows.conf`, `acl.d/../rows.conf` and the dot-directories of
+matches a name that begins with a dot only where the component begins with one, escaped (`\.`) or not, and such a component
+also matches `.` and `..`, as in glob(3): `acl.d/.*/rows.conf` reads `acl.d/./rows.conf`, `acl.d/../rows.conf` and the dot-directories of
 `acl.d`, and a last component `.*` names the directories `.` and `..`, so the load fails, as Unbound will not start on it.
 The matches are read in the order of their whole paths. Any other error opening a file, which can be transient, is retried and
 logged every second. After a good load the gateway keeps its last good rules through such a
