@@ -31,6 +31,7 @@ pfb_global();
 
 $input_errors = array();
 $act = in_array($_REQUEST['act'] ?? '', array('user', 'group'), TRUE) ? $_REQUEST['act'] : '';
+$kind = $act === 'user' ? 'users' : 'userGroups';
 $loaded = is_string($_REQUEST['id'] ?? NULL) ? $_REQUEST['id'] : '';
 $posted = NULL;
 
@@ -42,7 +43,7 @@ if ($_POST && isset($_POST['save']) && $act !== '') {
 		header('Location: ' . pfb_policy_done_url(PFB_USER_GROUPS_PAGE, $said));
 		exit;
 	}
-	$loaded = pfb_policy_form_loaded($act === 'user' ? 'users' : 'userGroups', $posted, $input_errors);
+	$loaded = pfb_policy_form_loaded($kind, $posted, $input_errors);
 } elseif ($_POST && in_array($_POST['delete'] ?? '', array('users', 'userGroups'), TRUE)) {
 	$act = '';
 	$refused = pfb_policy_delete($_POST['delete'], $loaded);
@@ -57,7 +58,6 @@ $clients = pfb_core_policy_clients_settings();
 if (!$input_errors && ($fault = pfb_policy_clients_fault()) !== NULL) {
 	$input_errors[] = $fault;
 }
-$kind = $act === 'user' ? 'users' : 'userGroups';
 $entry = array_column($clients[$kind], NULL, PFB_POLICY_KINDS[$kind][1])[$loaded] ?? NULL;
 if ($act !== '' && $posted === NULL && $loaded !== '' && $entry === NULL) {
 	$input_errors[] = sprintf(gettext('The %s does not exist.'), PFB_POLICY_KINDS[$kind][0]);

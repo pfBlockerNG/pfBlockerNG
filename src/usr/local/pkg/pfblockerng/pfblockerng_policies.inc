@@ -245,7 +245,8 @@ function pfb_policy_gone(string $kind): string {
 
 /** The refusal of a form whose entry is no longer there: pfb_policy_form_loaded() makes the next save do what it says. */
 function pfb_policy_gone_form(string $kind): string {
-	return pfb_policy_gone($kind) . ' ' . sprintf(gettext('Save again to store it as a new %s.'), PFB_POLICY_KINDS[$kind][0]);
+	$renamed = $kind === 'users' ? gettext('If it was renamed, edit it under its new name.') . ' ' : '';
+	return pfb_policy_gone($kind) . " {$renamed}" . sprintf(gettext('Save again to store it as a new %s.'), PFB_POLICY_KINDS[$kind][0]);
 }
 
 /**

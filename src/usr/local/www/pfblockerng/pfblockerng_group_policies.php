@@ -215,7 +215,11 @@ $section = new Form_Section('Group Policy');
 $section->addInput($check('enabled', gettext('Enable this Group Policy')));
 $section->addInput(new Form_Input('name', '*' . $label('name'), 'text', $value('name'), array('maxlength' => '128')));
 $section->addInput(new Form_Input('description', gettext('Description'), 'text', $value('description')));
-$section->addInput(new Form_Select('userGroups', '*' . $label('userGroups'), $picked('userGroups', $stored['userGroups'] ?? array()), $group_names, TRUE))
+$selected = $picked('userGroups', $stored['userGroups'] ?? array());
+foreach (array_diff($selected, array_keys($group_names)) as $gone) {
+	$group_names[$gone] = sprintf(gettext('%s (does not exist)'), $gone);
+}
+$section->addInput(new Form_Select('userGroups', '*' . $label('userGroups'), $selected, $group_names, TRUE))
 	->setHelp('The policy applies to every client in one of these <a href="' . PFB_USER_GROUPS_PAGE . '">User Groups</a>. Use CTRL-click or COMMAND-click to select several.');
 $schedules = array_keys((array) pfb_core_client_policy_schedules());
 $schedule = $value('schedule');
