@@ -2511,7 +2511,8 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 		// An exact entry of the zone leaves the names below it blocked.
 		if ($isZoneRow) {
 			$s_txt .= "2) Add [ {$h_tld_name} ] to the TLD Exclusion customlist\n\n"
-				. "Either one lifts the block of every name below [ {$h_tld_name} ].\n";
+				. "Either one lifts this zone's block of every name below [ {$h_tld_name} ]."
+				. " The Exclusion does not lift a block by a wider zone.\n";
 		} else {
 			$s_txt .= "2) Whitelist only [ {$h_tld_name} ]\n";
 		}
@@ -2550,8 +2551,8 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 			$isWhitelist_found = TRUE;
 
 			// Verify if the Whitelisted Domain matches the Evaluated Domain; an entry of either name of a _CNAME row lifts its
-			// block, and so does one of the queried name of a TLD_CNAME row (issue #5689).
-			if ($wl_key === strtolower($qdomain) || $isCNAME || $fields[6] == 'Unknown') {
+			// block, and so does one of the queried name of a TLD or TLD_CNAME row (issue #5689).
+			if ($wl_key === strtolower($qdomain) || $isCNAME || $isZoneRow || $fields[6] == 'Unknown') {
 				$s_txt = "Note:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
 					. "Whitelisted:&emsp;[ {$h_w_line} ]\n\n"
 					. "To remove this Domain from the DNSBL Whitelist, press 'OK'";
@@ -5623,7 +5624,8 @@ events.push(function() {
 			}
 			else {
 				msg = 'Do you wish to Wildcard Whitelist [ .' + arr[2] + ' ] or add it to the TLD Exclusion customlist?'
-					+ ' Either one lifts the block of every name below [ ' + arr[2] + ' ].';
+					+ ' Either one lifts this zone\'s block of every name below [ ' + arr[2] + ' ].'
+					+ ' The Exclusion does not lift a block by a wider zone.';
 				buttons['2. Exclude'] = function() {
 							$('#dnsbl_exclude').val('true');
 							$(this).dialog('close');
