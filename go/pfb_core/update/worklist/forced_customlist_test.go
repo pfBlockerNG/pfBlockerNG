@@ -86,3 +86,16 @@ func TestAForcedDownloadBuildsAChangedCustomList(t *testing.T) {
 		}
 	}
 }
+
+// WHEN a scheduled Update checks a list's feed, and an entry of its Custom List did not resolve in the last Update THEN it runs the
+// feed alone: the fail marker of a Custom List asks for no check.
+func TestAScheduledCheckLeavesAFailedCustomListAlone(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, "http://192.0.2.1/list")
+	f.group["customList"], f.group["whoisConvert"] = "host.example\n", true
+	writeFile(t, f.path(".fail"), "")
+	writeFile(t, filepath.Join(f.dir, "G4_custom_v4.fail"), "")
+	if item := onlyItem(t, build(t, f.input(Input{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}))); item.Feed.ID != "ipv4:A_v4" {
+		t.Errorf("expected the feed, actual %+v", item)
+	}
+}
