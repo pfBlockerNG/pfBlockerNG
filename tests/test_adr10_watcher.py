@@ -424,8 +424,8 @@ class _Harness:
         return _snapshot(tag="gen{}.example.com".format(gen), counts=gen)
 
     def start(self) -> None:
-        # The baseline is read before the thread starts, as init does (issue #5498), so a publish()
-        # right after start() is always an advance (issue #957).
+        # The baseline is read before the thread starts, as init does (issue #5498), so a higher
+        # generation published right after start() is an advance (issue #957).
         baseline = P._reload_read_generation(self.sentinel)
         self.thread = threading.Thread(
             name="pfb_reload_watcher_test", target=P.pfb_reload_watcher, args=(baseline, self.builder), daemon=True
@@ -653,6 +653,7 @@ class TestWatcherLoop:
         h.start()
         try:
             assert P._snapshot is old  # BEFORE: old snapshot live, no advance yet.
+            h.wait_publish_processed()  # the watcher looked twice.
             assert h.builds == []  # no sentinel -> no build.
 
             h.publish(1)  # ADVANCE.
