@@ -3963,6 +3963,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		}
 	}
 
+	// issue #5460: the alias files that hold addresses before this pass writes any. An empty file counts as missing: a
+	// filter reload that finds no alias file has pfSense refresh the alias from the package's local URL, which prints
+	// nothing then, so pfSense leaves a 0-byte file.
+	$pfb_alias_files_before = array_values(array_filter(glob("{$pfb['aliasdir']}/pfB_*.txt") ?: [],
+	    static fn (string $file): bool => @filesize($file) > 0));
+
 	$maxmind_run_once = TRUE;
 	foreach ($pfb['continents'] as $continent => $pfb_alias) {
 		$cont_key = 'pfblockerng' . strtolower(str_replace(' ', '', $continent));
@@ -4047,6 +4053,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						// Check if pfBlockerNG pfctl Continent tables are empty (pfBlockerNG was disabled w/ "keep", then re-enabled)
 						$pfctlck = pfb_pfctl_table_count($cc_alias);
 
+						// issue #5460: a missing alias file is published like an empty table.
+						if (!file_exists("{$pfb['aliasdir']}/{$cc_alias}.txt")) {
+							$pfctlck = 0;
+						}
 						if (empty($pfctlck) && file_exists("{$pfbfolder}/{$cc_alias}.txt")) {
 							// issue #4191: a mirror that cannot be published drops the baseline, so the next pass publishes again
 							if (!pfb_alias_mirror_copy("{$pfbfolder}/{$cc_alias}.txt", "{$pfb['aliasdir']}/{$cc_alias}.txt")) {
@@ -5038,6 +5048,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					$pfbupdate	= FALSE;
 					$alias_ips	= '';	// IP Collection of all Lists in the Alias
 					$urlvalue	= '';	// Firewall: Aliases value field
+					// issue #5460: a missing alias file is rebuilt from the member files, like an empty table.
+					$pfb_alias_file_absent = !file_exists("{$pfb['aliasdir']}/{$alias}.txt");
 					$suppression_body_active = pfb_ip_suppress_body_for_vtype($pfb['supp'] === PfbToggle::On, $vtype, $pfb['supp_update'], $pfbadv, in_array($alias, $final_alias_old), $pfb_recompute_ran_v4, $pfb_recompute_ran_v6);
 
 					if (isset($list['row'])) {
@@ -5067,7 +5079,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								//   (c) kernel table is empty (boot/repopulation).
 								$member_eligible = $pfb_cross_list
 									|| in_array($alias, $final_alias_old)
-									|| empty($pfctlck);
+									|| empty($pfctlck) || $pfb_alias_file_absent;
 								if (file_exists("{$pfbfolder}/{$header}.txt") && $member_eligible) {
 									pfb_ip_suppress_member($header, $vtype, $pfbfolder, $suppression_body_active, $pfbrunonce);
 
@@ -5087,7 +5099,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						$urlvalue .= "{$aliasname},";
 						// ADR-40: same scope logic for custom lists.
 						$custom_eligible = file_exists("{$pfbfolder}/{$aliasname}.txt")
-							&& ($pfb_cross_list || in_array($alias, $final_alias_old) || empty($pfctlck));
+							&& ($pfb_cross_list || in_array($alias, $final_alias_old) || empty($pfctlck) || $pfb_alias_file_absent);
 						if ($custom_eligible) {
 							// Suppression never carves a typed Custom List; one that Enable Domain/AS resolved is
 							// suppressed like a feed (issue #5431).
@@ -5109,8 +5121,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					// A member with no member file (a RAM-disk boot, a list not staged again) is not an empty member: the
 					// alias file and the table are kept, nothing is rebuilt from the files that are left, and the alias
 					// keeps its last recorded member list, so the next pass that finds every file checks again. This holds on every path
-					// that read member files above (cross-list scope, a feed change, an empty table). With no alias file
-					// there is nothing to keep, so the members that are present are published.
+					// that read member files above (cross-list scope, a feed change, an empty table, a missing alias file). With
+					// no alias file there is nothing to keep, so the members that are present are published, and a rule that names
+					// the alias stays in the ruleset (issue #5460).
 					// Only a member that had a member file in the last applied pass can be missing.
 					$pfb_members_had = pfb_alias_member_files_recorded([$alias])[$alias] ?? [];
 					$pfb_members_missing = pfb_alias_members_missing($pfbfolder, $urlvalue, $pfb_members_had);
@@ -5286,6 +5299,14 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		// issue #5413: pfSense leaves a rule out of the loaded ruleset while the alias it names is missing, and a user's
 		// rule over an alias that is back is no pfB rule change.
 		if (array_diff(array_column($pfb_aliases_expected, 'name'), array_column($pfb_aliases_current, 'name')) !== []) {
+			$pfb['filter_configure'] = TRUE;
+		}
+	}
+	// issue #5460: a filter reload that ran while a registered alias had no file, or an empty one, may have left a rule that
+	// names it out of the loaded ruleset, and filling the file changes no rule and no alias.
+	foreach (array_intersect(array_column($pfb_aliases_current, 'name'), $new_aliases_list) as $pfb_alias_written) {
+		$pfb_alias_file = "{$pfb['aliasdir']}/{$pfb_alias_written}.txt";
+		if (!in_array($pfb_alias_file, $pfb_alias_files_before, TRUE) && @filesize($pfb_alias_file) > 0) {
 			$pfb['filter_configure'] = TRUE;
 		}
 	}
