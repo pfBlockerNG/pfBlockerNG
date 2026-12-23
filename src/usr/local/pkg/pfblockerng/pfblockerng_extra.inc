@@ -8809,7 +8809,9 @@ define('PFB_SUPPRESS_V6_BATCH', 4096);
  * remainder is left in place (issue #3158). A non-CIDR
  * line in either input is dropped and logged (pfb_logger), never fatal.
  * $file is read PFB_SUPPRESS_V6_BATCH lines at a time and the remainder is
- * written to the tmp file as it is carved (issue #5625).
+ * written to the tmp file as it is carved (issue #5625). Each pass writes its
+ * own tmp file (tempnam() beside $file) and removes only that file, so it never
+ * touches a tmp file or published list another pass is using.
  *
  * PURE aside from the single target-file write (+ its companion log lines).
  *
@@ -8839,20 +8841,19 @@ function pfb_suppress_file_v6(string $file, string $suppfile, ?int &$pre = null,
 	$hole_ranges = pfb_v6_hole_ranges($holes, $errors);
 	unset($holes);
 
-	$tmp = $file . '.tmp';
-	$out = @fopen($tmp, 'cb');
-	if ($out === FALSE || !pfb_flock_bounded($out, LOCK_EX, 5.0) || !ftruncate($out, 0)) {
-		// ADR-53 review finding H1: a failed write can still leave a stray
-		// (empty/partial, or pre-existing debris from a prior crashed run) file
-		// at $tmp -- unlink it on this branch too, matching the rename-failure
-		// branch below.
-		if ($out !== FALSE) {
-			fclose($out);
-		}
+	// tempnam() falls back to the system temp folder when $file's folder is not
+	// writable; a tmp file there cannot be published by a same-folder rename.
+	$dir = realpath(dirname($file));
+	$tmp = $dir === FALSE ? FALSE : @tempnam($dir, basename($file) . '.');
+	$out = ($tmp === FALSE || dirname($tmp) !== $dir) ? FALSE : @fopen($tmp, 'wb');
+	if ($out === FALSE) {
 		fclose($in);
-		@unlink($tmp);
+		if ($tmp !== FALSE) {
+			@unlink($tmp);
+		}
 		return FALSE;
 	}
+	@chmod($tmp, 0666 & ~umask());	// the mode file_put_contents() gave the published list
 
 	$carved   = [];
 	$read     = 0;
@@ -8894,18 +8895,19 @@ function pfb_suppress_file_v6(string $file, string $suppfile, ?int &$pre = null,
 		return FALSE;
 	}
 
-	$pre  = $read;
-	$post = $written;
 	// issue #3158: identical remainder must not move mtime.
-	if (filesize($tmp) === filesize($file) && @hash_file('sha256', $tmp) === @hash_file('sha256', $file)) {
+	$tmp_hash  = @hash_file('sha256', $tmp);
+	$identical = $tmp_hash !== FALSE && @filesize($tmp) === @filesize($file)
+	    && $tmp_hash === @hash_file('sha256', $file);
+	if ($identical) {
 		@unlink($tmp);
-		return TRUE;
-	}
-	if (!@rename($tmp, $file)) {
+	} elseif (!@rename($tmp, $file)) {
 		@unlink($tmp);
 		return FALSE;
 	}
 
+	$pre  = $read;
+	$post = $written;
 	return TRUE;
 }
 
