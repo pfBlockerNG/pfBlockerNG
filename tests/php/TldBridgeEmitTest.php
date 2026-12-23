@@ -195,6 +195,28 @@ final class TldBridgeEmitTest extends TestCase
 		$this->assertStringNotContainsString('TLD Allow', $this->log());
 	}
 
+	/** @return array<string,array{0:string,1:string}> a stored non-ASCII TLD with a root dot, what is written */
+	public static function rootDotTlds(): array
+	{
+		return [
+			'root dot'                              => ['公司.', '公司.'],
+			'root dot and an invisible character'   => ["公司.\u{FE00}", '公司.'],
+			'ASCII, root dot, invisible character'  => ["com.\u{FE00}", 'com.'],
+		];
+	}
+
+	/** A TLD the filter accepts in its cleaned form is written in that form: the module strips the root dot itself. */
+	#[DataProvider('rootDotTlds')]
+	public function testATldWithARootDotIsWrittenAsTheFilterReturnsIt(string $stored, string $written): void
+	{
+		$this->assertSame($written, pfb_filter($stored, PFB_FILTER_TLD, 'test'), 'premise: what the filter returns');
+
+		$ini = $this->emitIni('on', ['tld_allow_gtld' => "net,{$stored},org"]);
+
+		$this->assertMatchesRegularExpression("/^tld_allow_list\\s*=\\s*net,{$written},org$/m", $ini);
+		$this->assertStringNotContainsString('TLD Allow', $this->log());
+	}
+
 	/** Every TLD the page offers is written: the check drops nothing a user can select. */
 	public function testEveryTldThePageOffersIsWritten(): void
 	{
