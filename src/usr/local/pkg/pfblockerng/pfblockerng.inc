@@ -28169,7 +28169,7 @@ function pfb_asn_cache_window(string $asn_reporting): string {
 		case '24hour':
 			return '-24 hours';
 		case 'week':
-			return '-1 week';
+			return '-7 days';	// issue #5634: SQLite has no 'week' modifier
 		default:
 			return '-24 hours';
 	}
