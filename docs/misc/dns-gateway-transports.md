@@ -476,9 +476,9 @@ Keep `option forwardfor` plain on a backend that points at the gateway: no `if-n
 
 A front end whose HTTP/2 connection to the gateway carries several clients' requests at once must cap request headers
 below 16 KiB (#5183). Over HTTP/2, one header field longer than the gateway's decode bound (16 KiB and 320 bytes) ends
-that whole connection, every other client's request on it included. A block of shorter fields over the bound gets 431 on
-its own stream when it ends in the HTTP/2 frame that passes the bound; a further header frame after that, or one header
-frame larger than about 65 KiB, ends the connection too.
+that whole connection, every other client's request on it included. A header list of shorter fields over the bound gets
+431 on its own stream or ends the whole connection, depending on how the client splits it into HTTP/2 frames and on
+their sizes, so only a cap below 16 KiB keeps the other clients' requests answered.
 HAProxy shares an in-use HTTP/2 server connection between clients only with `http-reuse aggressive` or `always`: under
 the default `safe`, such a connection serves the streams of one client, and a connection with a PROXY header is reused
 only for the same client addresses. HAProxy's default `tune.bufsize` of 16384 caps the headers anyway: it answers 400 to a
