@@ -22,6 +22,7 @@ from typing import Any, NoReturn, SupportsIndex
 import pytest
 
 import pfb_dnsbl_regex_rules as rules
+from tests.test_issue5156_regex_dollar_end import served
 
 PKG_DIR = Path(__file__).resolve().parent.parent / "src/usr/local/pkg/pfblockerng"
 SCRIPT = PKG_DIR / "pfb_dnsbl_regex_rules.py"
@@ -1104,9 +1105,12 @@ EQUIVALENCE_NAMES = [
 
 
 # Names that carry a newline (a CNAME target is decoded from Latin-1 bytes and may hold one): compiled with
-# the served flags, the compile text must match exactly the names the pattern as written matches, newline
-# or not -- including a newline that is the one character a leading `.+` must consume ("\na", "b\nads").
+# the served flags, the compile text must match exactly the names the pattern as written matches, each `$`
+# anchor read as the end of the name (`\Z`), newline or not -- including a newline that is the one character
+# a leading `.+` must consume ("\na", "b\nads"), and one that ends the name (#5156).
 NEWLINE_NAMES = [
+    "x.microsoft.com\n",
+    "a.x.com\n",
     "x\n.ads.example",
     "b\nads",
     "\n",
@@ -1132,7 +1136,7 @@ MATCHES_EVERY_NAME = {".*"}
 def test_the_compile_text_and_the_pattern_as_written_agree_on_every_name_newline_or_not(pattern: str) -> None:
     import re
 
-    original = re.compile(pattern, rules.REGEX_FLAGS)
+    original = re.compile(served(pattern), rules.REGEX_FLAGS)
     compiled = re.compile(rules.pfb_regex_admission(pattern)[2], rules.REGEX_FLAGS)
     verdicts = {
         name: (original.search(name) is not None, compiled.search(name) is not None)
