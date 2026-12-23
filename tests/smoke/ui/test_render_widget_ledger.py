@@ -36,6 +36,7 @@ leaks state onward either.
 from __future__ import annotations
 
 import base64
+import html
 import json
 import re
 import subprocess
@@ -214,14 +215,19 @@ def _widget_body(webui: WebUI) -> str:
     return resp.text
 
 
+def _title_attr(msg: str) -> str:
+    """``msg`` as the widget writes it into a title: htmlspecialchars() with ENT_QUOTES (pfb_widget_attr())."""
+    return html.escape(msg, quote=False).replace('"', "&quot;").replace("'", "&#039;")
+
+
 def _pfbstatus_marker(icon_class: str, msg: str) -> str:
     """The exact rendered substring for the IP row (widget.php ~887-888)."""
-    return f'title="{msg}"><i class="PFBSTATUS {icon_class}">'
+    return f'title="{_title_attr(msg)}"><i class="PFBSTATUS {icon_class}">'
 
 
 def _dnsblstatus_marker(icon_class: str, msg: str) -> str:
     """The exact rendered substring for the DNSBL row (widget.php ~893-894)."""
-    return f'title="{msg}"><i class="DNSBLSTATUS {icon_class}">'
+    return f'title="{_title_attr(msg)}"><i class="DNSBLSTATUS {icon_class}">'
 
 
 def _dnsblstatus_class(icon_class: str) -> str:
