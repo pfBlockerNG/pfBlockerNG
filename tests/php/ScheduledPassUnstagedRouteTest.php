@@ -319,4 +319,18 @@ final class ScheduledPassUnstagedRouteTest extends TestCase
 		$this->assertSame('download', $this->routeRow('dnsbl', 'fresh', ['failures' => 2])['route'], 'a full pass keeps its download at the threshold');
 		$this->assertSame('download', $this->routeRow('ip', 'fresh_v4', ['failures' => 2])['route'], 'a full pass keeps its download at the threshold');
 	}
+
+	/** A staged list whose own steps an ended Update did not finish is built again from its download, with its scripts, due or not. */
+	public function testAnUnfinishedIpRowIsBuiltAgainFromItsDownload(): void
+	{
+		global $pfb;
+		$pfb['denydir'] = "{$this->dir}/folder";
+		$pfb['snapdir'] = "{$this->dir}/snap";
+		file_put_contents("{$this->dir}/pfb_ip_unapplied", "pfB_Test_v4\n");
+		foreach (['later_v4', 'due_v4'] as $header) {
+			$row = $this->routeRow('ip', $header, ['staged' => TRUE, 'orig' => TRUE, 'script' => TRUE]);
+			$this->assertSame('reload', $row['route'], $row['log']);
+			$this->assertNotFalse($row['script'], "{$header}: the list is built with its scripts");
+		}
+	}
 }

@@ -250,7 +250,7 @@ final class PfbFeedNormalizeCommitTest extends TestCase
 			. 'if\s*\(\s*pfb_dnsbl_norm_reuse_skip\(/',
 			$code
 		), 'the DNSBL loop must defer the digest record');
-		$this->assertSame(2, substr_count($code, 'pfb_feed_normalize_commit($pfb_norm);'), 'the skip path and the staging path, nothing else');
+		$this->assertSame(4, substr_count($code, 'pfb_feed_normalize_commit($pfb_norm);'), 'the skip path and the staging path of the DNSBL loop and of the IP loop, nothing else');
 		$parse = strpos($code, '$pfb_parse_ok = FALSE;');
 		$this->assertNotFalse($parse);
 		$first = strpos($code, 'pfb_feed_normalize_commit($pfb_norm);');
@@ -289,7 +289,7 @@ final class PfbFeedNormalizeCommitTest extends TestCase
 			'/else\s*\{[^{}]*pfb_dnsbl_build_failed_retry\([^;]*;\s*if\s*\(\$staging_current_generation\s*&&\s*is_file\([^\n]*\.txt"\)\)\s*\{\s*\$pfb_serve_last_good\(\);\s*\}\s*continue;\s*\}/',
 			$code
 		), 'a failed build keeps the current-generation list in the manifest and ends the row');
-		$this->assertSame(2, preg_match_all('/pfb_dnsbl_build_failed_retry\([^;]*\$row\[.state.\]\s*==\s*.Hold.\);/', $code), 'a Hold row never asks for a download');
+		$this->assertSame(3, preg_match_all('/pfb_dnsbl_build_failed_retry\([^;]*\$row\[.state.\]\s*==\s*.Hold.\);/', $code), 'a Hold row never asks for a download, in the DNSBL loop (two) or in the IP loop');
 		$post = strpos($code, 'if ($pfb_row_script_post && is_file(');
 		$failed = strpos($code, 'pfb_dnsbl_build_failed_retry(');
 		$this->assertNotFalse($post);
