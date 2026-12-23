@@ -108,7 +108,8 @@ func (u *updater) did(work string, found ...Failure) {
 }
 
 // didFeed records the run of item, whose result is r and whose failure is issue, nil for none. A run that never asked the feed's
-// source, such as a Reload or one past the retry cap, closes no failure of a run that did: it says nothing about the download.
+// source, such as a Reload or one past the retry cap, says nothing about a new download, which Core does not keep when its script or
+// its parse fails: it closes only what failed on the copy that Core has, or on a download with the same bytes.
 func (u *updater) didFeed(item worklist.Item, r feedstage.Result, issue *apply.Issue) {
 	var found []Failure
 	if issue != nil {
@@ -119,8 +120,11 @@ func (u *updater) didFeed(item worklist.Item, r feedstage.Result, issue *apply.I
 			u.checked(item.Feed.ID, found...)
 			return
 		}
-		u.did("feed/"+item.Feed.ID, found...)
-		found = nil
+		var download []Failure
+		if r.SourceChanged && !r.SameCopy {
+			download, found = found, nil
+		}
+		u.did("feed/"+item.Feed.ID, download...) // the source answered; what is left in found failed on the copy
 	}
 	u.did("reload/"+item.Feed.ID, found...)
 }
@@ -326,12 +330,11 @@ func scriptWork(f feedstage.Feed) string { return "group/" + f.Kind + ":" + f.Gr
 // leaveOpen puts what this Update did in the state: the failures of its work replace the earlier ones of that work, and of the
 // others those stay whose work the settings still ask for.
 func (u *updater) leaveOpen() {
-	configured, since, open := u.configured(), map[[2]string]int64{}, []openWork{}
+	configured, since, open := u.configured(), map[string]int64{}, []openWork{}
 	asked := func(work string, f Failure) bool { return configured(work) && configured(f.Resource) }
 	for _, was := range u.state.OpenWork {
-		if _, again := u.works[was.Work]; again {
-			since[[2]string{was.Work, was.Resource}] = was.Since
-		} else if asked(was.Work, was.Failure) {
+		since[was.Resource] = was.Since // of any work: a feed's copy may fail first, then a new download
+		if _, again := u.works[was.Work]; !again && asked(was.Work, was.Failure) {
 			open = append(open, was)
 		}
 	}
@@ -345,7 +348,7 @@ func (u *updater) leaveOpen() {
 				hide = output.NewService(io.Discard)
 				hide.Hide(secrets(u.settings))
 			}
-			f.Message, f.Since = apply.BoundedText(hide.Redact(f.Message)), cmp.Or(since[[2]string{work, f.Resource}], u.started)
+			f.Message, f.Since = apply.BoundedText(hide.Redact(f.Message)), cmp.Or(since[f.Resource], u.started)
 			open = append(open, openWork{work, f})
 		}
 	}
