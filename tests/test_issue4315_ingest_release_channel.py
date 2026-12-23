@@ -170,7 +170,7 @@ def test_nightly_pkg_step_runs_only_for_a_nightly_channel() -> None:
 
 
 def test_other_smoke_single_callers_keep_the_nightly_default() -> None:
-    """Only the tagged ingest names a channel: every other caller keeps building nightly."""
+    """Only the tagged ingest jobs name a channel: every other caller keeps building nightly."""
     callers = {}
     for path in sorted(WORKFLOWS.glob("*.yml")):
         for job_id, job in (_workflow(path.name).get("jobs") or {}).items():
@@ -179,4 +179,7 @@ def test_other_smoke_single_callers_keep_the_nightly_default() -> None:
 
     assert "pkg-tagged-ingest.yml:validate-live-pages-install" in callers, sorted(callers)
     named = {caller: channel for caller, channel in callers.items() if channel is not None}
-    assert named == {"pkg-tagged-ingest.yml:validate-live-pages-install": "${{ inputs.channel }}"}
+    assert named == {
+        "pkg-tagged-ingest.yml:validate-live-pages-install": "${{ inputs.channel }}",
+        "pkg-tagged-ingest.yml:validate-beta-pages-install": "${{ inputs.channel }}",
+    }

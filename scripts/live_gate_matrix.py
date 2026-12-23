@@ -65,7 +65,8 @@ def compute_live_gate_matrix(
       install legs ``validate-live-pages-install`` fans out over. Each row carries
       ``channel`` (the destination), ``varver``, and the leg's own
       ``pfsense_version``/``image_name``/``mac``/``freebsd_major``/``php_version``/
-      ``py_flavor``/``extra_pkgs``.
+      ``py_flavor``/``extra_pkgs``, and the ``release_blocking`` stamp of
+      ``resolve-legs.sh`` (``"true"`` for a row without one: it may veto the release).
     - ``untestable``: ``touched`` entries whose varver has NO CI-matrix leg
       producing it -- something this publish shipped but the live gate cannot
       install-test, regardless of destination.
@@ -133,6 +134,7 @@ def compute_live_gate_matrix(
                     "php_version": leg["php_version"],
                     "py_flavor": leg["py_flavor"],
                     "extra_pkgs": leg.get("extra_pkgs", []),
+                    "release_blocking": leg.get("release_blocking", "true"),
                 }
             )
     return matrix, untestable, drifted, sorted(skipped)

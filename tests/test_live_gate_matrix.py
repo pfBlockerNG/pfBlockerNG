@@ -100,6 +100,7 @@ def test_one_destination_one_leg_matches() -> None:
             "php_version": "8.3",
             "py_flavor": "py311",
             "extra_pkgs": [],
+            "release_blocking": "true",
         }
     ]
     assert untestable == []

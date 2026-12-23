@@ -231,7 +231,7 @@ class SourcePublicationBoundaryTests(unittest.TestCase):
         self.assertEqual(ast.literal_eval(defaults[0].value), "http://pkg.pfblockerng.com/stable")
         self.assertIn("needs: [stage-pkg, prepare-live-gate]", live)
         self.assertIn(
-            "needs: [stage-pkg, prepare-live-gate, validate-live-pages-install]",
+            "needs: [stage-pkg, prepare-live-gate, validate-live-pages-install, validate-beta-pages-install]",
             finalize,
         )
         self.assertIn("needs.validate-live-pages-install.result == 'success'", finalize)
