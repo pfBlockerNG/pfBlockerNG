@@ -63,7 +63,7 @@ func TestATagThatARuleSetReplacesAnEtherRulesTag(t *testing.T) {
 // IPv6's link-local and interface-local multicast have a scope too.
 func TestScopedMulticastIsRoutable(t *testing.T) {
 	e := testEnv()
-	e.Lookup = func(netip.Addr) fwsim.Route { return noRoute }
+	e.Lookup = func(netip.Addr) []fwsim.Route { return noRoute }
 	for _, a := range []string{"ff02::1", "ff01::1"} {
 		if got := e.Holds("no-route", netip.MustParseAddr(a), "igb1"); got.Is != fwsim.No {
 			t.Errorf("%s: got %+v, want No", a, got)

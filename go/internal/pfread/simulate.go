@@ -73,4 +73,4 @@ func answer(src Source, p fwsim.Packet, env func(*Loaded) (Env, error)) (fwsim.R
 type noEnv struct{}
 
 func (noEnv) Holds(string, netip.Addr, string) fwsim.Holding { return fwsim.Holding{} }
-func (noEnv) Route(fwsim.Packet) fwsim.Route                 { return fwsim.Route{} }
+func (noEnv) Route(fwsim.Packet) []fwsim.Route               { return nil }

@@ -10,7 +10,7 @@ routes by a gateway (policy routing), rules for single ICMP types, and floating 
 
 * the runner opens a connection to a port forward from the WAN side, and the simulator and pf's states agree on it;
 * the same holds for civm's connections with rules in the anchors that pfSense's ruleset steps into, as
-  OpenVPN fills them.
+  OpenVPN fills them, and with routes that have two next hops.
 
 The same over IPv6, with NPt in place of the 1:1 NAT. Nothing on the WAN answers there, so only the first packets are
 compared; a connection from the WAN is one SYN that the box puts into its own WAN interface. Run it on the pool::
@@ -359,7 +359,7 @@ def _agree(result: dict[str, Any], states: list[State], src: str, dst: tuple[str
     assert numbers == [[into.rule], [out.rule]], f"the simulator names {named}, not the rules of {states}"
 
     routes = [route["Out"] for s in steps if s["Kind"] == STEP_ROUTE for route in s["Routes"]]
-    assert routes == [out.iface], f"the simulator sends it out by {routes}, not as {out}"
+    assert set(routes) == {out.iface}, f"the simulator sends it out by {routes}, not as {out}"
     assert into.iface in (after["In"], "all"), f"the simulator has it come in by {after['In']}, not as {into}"
 
     icmp = after[
@@ -496,6 +496,14 @@ def test_pf_and_the_simulator_agree_over_ipv6(box: Box, client_vm: SmokeVM, case
         _routed(box, result, box.gateway6, src)
 
 
+def _send_in(box: Box, pfread: str, iface: str, src: str, sport: int, dst: str, dport: int) -> None:
+    """Have the box put an IPv6 SYN into its own interface, as if it arrived there."""
+    sent = box.vm.ssh(
+        f"PFB_SEND_IN='{iface} [{src}]:{sport} [{dst}]:{dport}' {pfread} -test.run '^TestSendIn$' -test.v"
+    )
+    assert "--- PASS: TestSendIn" in sent.stdout, sent.stdout + sent.stderr
+
+
 @pytest.mark.parametrize("case", ["npt", "port-forward"])
 def test_pf_and_the_simulator_agree_on_ipv6_from_the_wan(box: Box, pfread: str, case: str) -> None:
     """Given an IPv6 SYN that arrives on the WAN for civm, the simulator and pf's states agree on its way to it."""
@@ -503,10 +511,7 @@ def test_pf_and_the_simulator_agree_on_ipv6_from_the_wan(box: Box, pfread: str, 
     sport = 40300 + (case == "npt")
 
     def send() -> None:
-        sent = box.vm.ssh(
-            f"PFB_SEND_IN='{box.wan} [{VICTIM6}]:{sport} [{dst}]:{dport}' {pfread} -test.run '^TestSendIn$' -test.v"
-        )
-        assert "--- PASS: TestSendIn" in sent.stdout, sent.stdout + sent.stderr
+        _send_in(box, pfread, box.wan, VICTIM6, sport, dst, dport)
 
     packet = _packet(box.wan, VICTIM6, sport, dst, dport)
     _compare(box, packet, send, [kind], VICTIM6, (NPT[0] + NPT_HOST, 22))
@@ -653,3 +658,146 @@ def test_a_rule_in_an_anchor_rejects(box: Box, client_vm: SmokeVM) -> None:
     assert _open(client_vm, CLIENT_LAN_IP, 40501, VICTIM, box.port) == 7, "civm was not refused"
     assert _rule(box.vm, rule)[1] > 0, f"pf did not count the connection on {rule}"
     assert not _states(box.vm, 6, CLIENT_LAN_IP, 40501), "pf made a state for a connection it should reject"
+
+
+# Destinations that the routing table has two next hops for, by the names of the next hops in the fixture below.
+TWO_HOPS = {
+    "198.51.100.0/24": ("wan", "wan_none"),  # both out of the WAN
+    "203.0.113.0/24": ("wan", "lan"),
+    "2001:db8:5139::/64": ("wan6", "wan6_none"),
+}
+# The ports of the connections that a rule drops, on the way in or out, when their source fails the check of its route
+URPF_PORT, URPF_PORT_OUT = 8097, 8098
+URPF_RULES = """
+    block drop in quick on {lan} inet proto tcp from urpf-failed to any port = {port}
+    pass in quick on {lan} inet proto tcp from any to any port = {port} flags S/SA keep state
+    block drop in quick on {lan} inet6 proto tcp from urpf-failed to any port = {port}
+    pass in quick on {lan} inet6 proto tcp from any to any port = {port} flags S/SA keep state
+    block drop out quick on {wan} inet6 proto tcp from urpf-failed to any port = {port_out}
+"""
+
+
+@pytest.fixture(scope="module")
+def two_hops(box: Box, client_vm: SmokeVM) -> Iterator[dict[str, str]]:
+    """The routes of TWO_HOPS and the rules of URPF_RULES, taken out after: the next hops by name."""
+    run = functools.partial(box.vm.ssh, "/bin/sh", "-c")
+    on_client = functools.partial(_client, client_vm)
+    hops = {
+        "wan": box.gateway,
+        "wan_none": box.wan_ip.rsplit(".", 1)[0] + ".238",  # nothing has it, nor the IPv6 one
+        "lan": CLIENT_LAN_IP,
+        "wan6": box.gateway6,
+        "wan6_none": "fec0::8",
+    }
+    with contextlib.ExitStack() as undo:
+        was = run("sysctl -n net.route.multipath").stdout.strip()
+        assert was, "net.route.multipath was not read"
+        print(f"net.route.multipath is {was!r}", flush=True)
+        undo.callback(_done, run, f"sysctl net.route.multipath={was}")
+        _done(run, "sysctl net.route.multipath=1")
+        for net, names in TWO_HOPS.items():
+            family = "-inet6" if ":" in net else "-inet"
+            for name in names:
+                _done(run, f"route -n add {family} -net {net} {hops[name]}")
+                undo.callback(_done, run, f"route -n delete {family} -net {net} {hops[name]}")
+        print(run("netstat -rnW").stdout, flush=True)
+        for net in ("198.51.100", "203.0.113"):
+            undo.callback(_done, on_client, f"ip addr del {net}.77/32 dev $dev")
+            _done(on_client, f"ip addr replace {net}.77/32 dev $dev")
+            undo.callback(_done, on_client, f"ip route del {net}.9/32 via {PFSENSE_LAN_IP} dev $dev")
+            _done(on_client, f"ip route replace {net}.9/32 via {PFSENSE_LAN_IP} dev $dev")
+        undo.callback(h.unpin_client_route6, client_vm, "2001:db8:5139::9")
+        h.pin_client_route6(client_vm, "2001:db8:5139::9", h.get_lan_ipv6(box.vm))
+        undo.callback(_pfctl, box.vm, "-a openvpn/smoke5138u -F rules")
+        rules = textwrap.dedent(
+            URPF_RULES.format(lan=box.lan, wan=box.wan, port=URPF_PORT, port_out=URPF_PORT_OUT)
+        ).strip()
+        _done(run, f"echo '{rules}' | pfctl -a openvpn/smoke5138u -f -")
+        yield hops
+
+
+def _hops(result: dict[str, Any]) -> list[str]:
+    """The next hops that the simulator names, without the interface of a link-local one."""
+    route = next(s for s in result["Steps"] if s["Kind"] == STEP_ROUTE)
+    return sorted(r["NextHop"].split("%")[0] for r in route["Routes"])
+
+
+@pytest.mark.parametrize("family", ["ipv4", "ipv6"])
+def test_a_route_with_two_next_hops_on_one_interface(
+    box: Box, client_vm: SmokeVM, two_hops: dict[str, str], family: str
+) -> None:
+    """Given a route with two next hops out of the WAN, the simulator names both, and agrees with pf on the rest."""
+    v4 = family == "ipv4"
+    src, dst, out = (
+        (CLIENT_LAN_IP, "198.51.100.9", box.wan_ip) if v4 else (box.client6, "2001:db8:5139::9", box.wan_ip6)
+    )
+    sport = 40600 + (not v4)
+    packet = _packet(box.lan, src, sport, dst, 80)
+    result = _compare(box, packet, lambda: _open(client_vm, src, sport, dst, 80), ["nat"], out, (dst, 80))
+    names = TWO_HOPS["198.51.100.0/24" if v4 else "2001:db8:5139::/64"]
+    assert _hops(result) == sorted(two_hops[name].split("%")[0] for name in names), f"wrong next hops: {result}"
+
+
+def test_a_route_with_two_next_hops_on_two_interfaces(box: Box, client_vm: SmokeVM, two_hops: dict[str, str]) -> None:
+    """Given a route with a next hop out of the WAN and one out of the LAN, the simulator says it is one of the two."""
+    dst = "203.0.113.9"
+    for sport in range(40610, 40614):
+        result = _simulate(box.vm, _packet(box.lan, CLIENT_LAN_IP, sport, dst, 80))
+        step = result["Steps"][-1]
+        assert (result["Verdict"], step["Kind"], step["Why"]) == (UNKNOWN, STEP_ROUTE, "one_of_routes"), result
+        hops = {r["NextHop"]: r["Out"] for r in step["Routes"]}
+        assert hops == {two_hops["wan"]: box.wan, two_hops["lan"]: box.lan}, f"wrong next hops: {result}"
+        _open(client_vm, CLIENT_LAN_IP, sport, dst, 80)
+        out = [s.iface for s in _states(box.vm, 6, CLIENT_LAN_IP, sport) if s.arrow == "->"]
+        assert len(out) == 1 and out[0] in hops.values(), f"pf sent it out by {out}: {step}"
+
+
+def test_a_source_with_two_next_hops_passes_the_check_of_its_route(
+    box: Box, client_vm: SmokeVM, two_hops: dict[str, str]
+) -> None:
+    """Given a source with a next hop on the interface it comes in on and one elsewhere, urpf-failed does not hold."""
+    src, dst = "203.0.113.77", (VICTIM, URPF_PORT)
+    result = _compare(box, _packet(box.lan, src, 40620, *dst), lambda: _open(client_vm, src, 40620, *dst), [], src, dst)
+    passed = next(s["Rule"] for s in result["Steps"] if s["Kind"] == STEP_FILTER)
+    assert passed == "filter/openvpn/smoke5138u/1", f"another rule passed it: {passed}"
+
+
+def test_a_source_with_both_next_hops_elsewhere_fails_the_check_of_its_route(
+    box: Box, client_vm: SmokeVM, two_hops: dict[str, str]
+) -> None:
+    """Given a source with both next hops out of another interface, urpf-failed holds it, and pf blocks it."""
+    src, rule = "198.51.100.77", "filter/openvpn/smoke5138u/0"
+    result = _simulate(box.vm, _packet(box.lan, src, 40621, VICTIM, URPF_PORT))
+    assert (result["Verdict"], result["Steps"][-1]["Rule"]) == (BLOCKED, rule), f"wrong answer: {result}"
+    before = _rule(box.vm, rule)[1]
+    assert _open(client_vm, src, 40621, VICTIM, URPF_PORT) == 28, "civm did not see it blocked"
+    assert _rule(box.vm, rule)[1] > before, f"pf did not count the connection on {rule}"
+
+
+def test_the_firewalls_own_address_as_a_source_passes_the_check_of_its_route(
+    box: Box, pfread: str, two_hops: dict[str, str]
+) -> None:
+    """Given a SYN from the box's own LAN address that arrives on the LAN, urpf-failed does not hold it.
+
+    The route to that address leaves by the loopback; pf compares the interface that has the address.
+    """
+    src, dst = h.get_lan_ipv6(box.vm), (VICTIM6, URPF_PORT)
+
+    def send() -> None:
+        _send_in(box, pfread, box.lan, src, 40622, *dst)
+
+    result = _compare(box, _packet(box.lan, src, 40622, *dst), send, [], src, dst)
+    passed = next(s["Rule"] for s in result["Steps"] if s["Kind"] == STEP_FILTER)
+    assert passed == "filter/openvpn/smoke5138u/3", f"another rule passed it: {passed}"
+
+
+def test_a_rule_on_the_way_out_checks_the_route_for_the_interface_it_leaves_by(
+    box: Box, client_vm: SmokeVM, two_hops: dict[str, str]
+) -> None:
+    """Given a connection from the LAN out of the WAN, urpf-failed of a rule on the WAN holds its source."""
+    rule = "filter/openvpn/smoke5138u/4"
+    result = _simulate(box.vm, _packet(box.lan, box.client6, 40623, VICTIM6, URPF_PORT_OUT))
+    assert (result["Verdict"], result["Steps"][-1]["Rule"]) == (BLOCKED, rule), f"wrong answer: {result}"
+    before = _rule(box.vm, rule)[1]
+    _open(client_vm, box.client6, 40623, VICTIM6, URPF_PORT_OUT)
+    assert _rule(box.vm, rule)[1] > before, f"pf did not count the connection on {rule}"

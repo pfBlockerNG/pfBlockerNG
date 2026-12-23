@@ -17,6 +17,7 @@ type fakeEnv struct {
 	sets    map[string][]string
 	unknown map[string]string // sets that cannot say, with their code
 	routes  map[string]Route
+	hops    []Route // instead of routes: a route with several next hops
 }
 
 func (e fakeEnv) Holds(set string, a netip.Addr, in string) Holding {
@@ -35,14 +36,17 @@ func (e fakeEnv) Holds(set string, a netip.Addr, in string) Holding {
 	return Holding{Is: No}
 }
 
-func (e fakeEnv) Route(p Packet) Route {
+func (e fakeEnv) Route(p Packet) []Route {
+	if e.hops != nil {
+		return e.hops
+	}
 	best, found := -1, Route{ID: "none", Kind: RouteNone}
 	for s, r := range e.routes {
 		if n := netip.MustParsePrefix(s); n.Contains(p.Dst.Addr) && n.Bits() > best {
 			best, found = n.Bits(), r
 		}
 	}
-	return found
+	return []Route{found}
 }
 
 func addr(s string) netip.Addr { return netip.MustParseAddr(s) }
@@ -900,6 +904,64 @@ func TestRoutes(t *testing.T) {
 			ingress filter pass policy default
 			routing route none gw via wan
 			egress filter pass out via wan2
+			passed: 10.0.0.20 > 9.9.9.9#443`)
+	})
+}
+
+// A set that depends on the interface is asked for the one the packet comes in on, and once it goes out for the one it leaves by.
+func TestASetIsAskedForTheInterfaceOfTheRules(t *testing.T) {
+	list := func(id string) []List {
+		return []List{{Default: Pass, Rules: []Rule{{ID: id, Action: Drop, Match: Match{Src: []Addrs{at("<s>")}}}}}}
+	}
+	rs := &Ruleset{Ingress: list("ingress"), Local: list("local"), Forward: list("forward"), Output: list("output"), Egress: list("egress")}
+	forward, local := Route{Kind: RouteForward, Out: "wan"}, Route{Kind: RouteLocal, Out: "wan"}
+	for name, c := range map[string]struct {
+		in    string
+		route Route
+		holds string // the interface that the set holds the source for
+		rule  string // what drops it, "" for nothing
+	}{
+		"in":                {"lan", forward, "lan", "ingress"},
+		"out":               {"lan", forward, "wan", "egress"},
+		"to the firewall":   {"lan", local, "wan", ""},
+		"from the firewall": {"", forward, "wan", "output"},
+	} {
+		env := fakeEnv{sets: map[string][]string{"s@" + c.holds: {"10.0.0.0/8"}}, hops: []Route{c.route}}
+		got, err := Simulate(rs, env, pkt(c.in, "tcp", "10.0.0.20", "9.9.9.9:443"))
+		if dropped := got.Verdict == Blocked; err != nil || dropped != (c.rule != "") || dropped && got.Steps[len(got.Steps)-1].Rule != c.rule {
+			t.Errorf("%s: got %v\n%s\nwant dropped by %q", name, err, show(got), c.rule)
+		}
+	}
+}
+
+// A route with several next hops: the platform picks one, which matters unless all leave by one interface, with one source.
+func TestARouteWithSeveralNextHops(t *testing.T) {
+	hop := func(out, via string) Route { return Route{ID: "r", Kind: RouteForward, Out: out, NextHop: addr(via)} }
+	from := func(r Route, src string) Route { r.Source = addr(src); return r }
+	const last = "\nunknown: 10.0.0.20 > 9.9.9.9#443"
+	const passed = "routing route none r via wan@192.0.2.1 via wan@192.0.2.2\negress filter pass policy default\npassed: 10.0.0.20 > 9.9.9.9#443"
+	for name, c := range map[string]struct {
+		hops []Route
+		want string
+	}{
+		"on one interface":     {[]Route{hop("wan", "192.0.2.1"), hop("wan", "192.0.2.2")}, passed},
+		"on two interfaces":    {[]Route{hop("wan", "192.0.2.1"), hop("wan2", "198.51.100.1")}, "routing route none r via wan@192.0.2.1 via wan2@198.51.100.1 why=one_of_routes" + last},
+		"with two sources":     {[]Route{from(hop("wan", "192.0.2.1"), "192.0.2.8"), from(hop("wan", "192.0.2.2"), "192.0.2.9")}, "routing route none r via wan@192.0.2.1 via wan@192.0.2.2 why=one_of_routes" + last},
+		"one of them unusable": {[]Route{hop("wan", "192.0.2.1"), {ID: "r", Kind: RouteNone}}, "routing route none r via wan@192.0.2.1 via why=one_of_routes" + last},
+		"none usable":          {[]Route{{ID: "r", Kind: RouteNone, Out: "a"}, {ID: "r", Kind: RouteNone, Out: "b"}}, "routing route none r via a via b\nno route: 10.0.0.20 > 9.9.9.9#443"},
+		"one of them unknown":  {[]Route{{ID: "r", Kind: RouteNone}, {ID: "r", Why: "x"}}, "routing route none r via via why=one_of_routes" + last},
+		"none at all":          {[]Route{}, "routing route none  via why=route" + last},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rs := &Ruleset{Egress: []List{{Default: Pass, DefaultID: "policy"}}}
+			check(t, rs, fakeEnv{hops: c.hops}, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), c.want)
+		})
+	}
+	t.Run("the gateways of a rule", func(t *testing.T) {
+		rs, env := filter(Rule{ID: "in", Action: Pass, Gateways: []Route{hop("wan", "192.0.2.1"), hop("wan", "192.0.2.2")}})
+		check(t, rs, env, pkt("lan", "tcp", "10.0.0.20", "9.9.9.9:443"), `
+			ingress filter pass in
+			routing route none in via wan@192.0.2.1 via wan@192.0.2.2
 			passed: 10.0.0.20 > 9.9.9.9#443`)
 	})
 }

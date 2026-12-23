@@ -137,7 +137,8 @@ type run struct {
 	tag     string
 	dnat    Truth
 	route   Route
-	gateway *Rule // of Ingress, whose Gateways are the route
+	iface   string // that the rules are for, as a set may ask
+	gateway *Rule  // of Ingress, whose Gateways are the route
 	steps   []Step
 	verdict Verdict
 }
@@ -160,6 +161,9 @@ func (r *run) step(s Step) (done bool) {
 }
 
 func (r *run) point(at Point, lists []List) (done bool) {
+	if r.iface = r.p.In; at == Output || at == Egress {
+		r.iface = r.route.Out
+	}
 	var translated, skipFilter bool
 	for i := range lists {
 		l := &lists[i]
@@ -275,18 +279,20 @@ func (r *run) routing() (done bool) {
 	switch {
 	case r.gateway != nil:
 		s.Rule, s.Routes = r.gateway.ID, slices.Clone(r.gateway.Gateways)
-		if len(s.Routes) > 1 && !noRoute(s.Routes) {
-			s.Why = WhyOneOf
-			return r.step(s)
-		}
 	case !r.p.Dst.Addr.IsValid():
 		s.Why = WhyAddress
 		return r.step(s)
 	default:
-		route := r.env.Route(r.p)
-		s.Rule, s.Routes = route.ID, []Route{route}
+		if s.Routes = slices.Clone(r.env.Route(r.p)); len(s.Routes) == 0 {
+			s.Routes = []Route{{}}
+		}
+		s.Rule = s.Routes[0].ID
 	}
 	r.route = s.Routes[0]
+	if slices.ContainsFunc(s.Routes, func(g Route) bool { return !sameWay(g, r.route) }) {
+		s.Why = WhyOneOf
+		return r.step(s)
+	}
 	switch {
 	case r.route.Kind == RouteNone:
 		r.step(s)
@@ -298,6 +304,11 @@ func (r *run) routing() (done bool) {
 		s.Why = whyNot(r.route)
 	}
 	return r.step(s)
+}
+
+// sameWay is whether nothing after the routing depends on which of the two routes the platform picks.
+func sameWay(a, b Route) bool {
+	return a.Kind == b.Kind && (a.Kind == RouteNone || a.Out == b.Out && a.Source == b.Source)
 }
 
 func noRoute(routes []Route) bool {
@@ -382,7 +393,7 @@ func (r *run) inAddrs(c Addrs, e Endpoint) (is Truth, why string, asked []InSet)
 		if a.Set == "" {
 			t = inRange(a, e)
 		} else if e.Addr.IsValid() {
-			h := r.env.Holds(a.Set, e.Addr, r.p.In)
+			h := r.env.Holds(a.Set, e.Addr, r.iface)
 			asked = append(asked, InSet{a.Set, e.Addr, h})
 			t, w = h.Is, cmp.Or(h.Why, WhySet)
 		}

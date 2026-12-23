@@ -110,7 +110,7 @@ func TestALimitIsAssumedBeforeOnce(t *testing.T) {
 func TestTheFirewallsAddressRoutesTheSameEachTime(t *testing.T) {
 	e := Env{Loaded: &Loaded{Addrs: map[string][]netip.Prefix{"lo0": pfx("10.0.0.1/32"), "igb0": pfx("10.0.0.1/24"), "igb1": pfx("10.0.0.1/24")}}}
 	for range 50 {
-		if got := e.Route(fwsim.Packet{Dst: fwsim.Endpoint{Addr: netip.MustParseAddr("10.0.0.1")}}); got.Out != "igb0" {
+		if got := e.Route(fwsim.Packet{Dst: fwsim.Endpoint{Addr: netip.MustParseAddr("10.0.0.1")}}); len(got) != 1 || got[0].Out != "igb0" {
 			t.Fatalf("got %+v, want igb0, the first by name", got)
 		}
 	}
