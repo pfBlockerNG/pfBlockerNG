@@ -14987,9 +14987,12 @@ function pfb_ip_dedup_family_member(bool $dup_on, array $list): bool {
  * The first and last address of a table entry, as binary strings of one length (4 bytes IPv4, 16 IPv6).
  *
  * @return array{string, string}|null NULL when the line is not an address or a network: no address, or a prefix length
- *                                    that is not digits from 0 to the address length in bits.
+ *                                    that is not digits from 0 to the address length in bits, or a NUL byte.
  */
 function pfb_ip_cidr_range(string $entry): ?array {
+	if (str_contains($entry, "\0")) {	// inet_pton() throws on a NUL byte
+		return NULL;
+	}
 	$key   = pfb_pf_table_key(trim($entry));
 	$slash = strpos($key, '/');
 	$low   = $slash === FALSE ? FALSE : @inet_pton(substr($key, 0, $slash));
@@ -22031,7 +22034,8 @@ function pfb_sanitize_ipaddr($ipaddr, $custom, $pfbcidr, PfbToggle $supp): array
 		}
 
 		// No IPv4 reserved block is narrower than /24.
-		if ($mask !== '' && $mask < 24 && ip2long($ip_final) !== FALSE &&
+		// ip2long() throws on a NUL byte; the filter below drops such an address.
+		if ($mask !== '' && $mask < 24 && !str_contains($ip_final, "\0") && ip2long($ip_final) !== FALSE &&
 		    ($public = pfb_cidr_public_part(inet_pton($ip_final), (int) $mask)) !== NULL) {
 			return ['address' => empty($public) ? NULL : "{$ip_final}/{$mask}", 'messages' => $messages, 'public' => $public];
 		}
