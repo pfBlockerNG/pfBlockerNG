@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
  * ADR-53 Phase 7).
  *
  * The function reaches pfctl exclusively through $pfb['pfctl'], reads the state
- * table straight from `pfctl -s state`, and takes every policy input from config — so
+ * table straight from `pfctl -vv -s state`, and takes every policy input from config — so
  * the REAL function runs off-appliance against the committed
  * fixtures/fake_pfctl.sh stub (canned rules/states in, issued kills recorded to
  * a log the tests assert on). The live end-to-end legs (a real pf state killed /
@@ -104,6 +104,7 @@ final class PfbRemoveStatesTest extends TestCase
 		$GLOBALS['pfb']['states_tmp'] = "{$this->root}/states_tmp";
 		$GLOBALS['pfb']['log']        = "{$this->root}/pfblockerng.log";
 		$GLOBALS['pfb']['errlog']     = "{$this->root}/error.log";
+		$GLOBALS['pfb']['supp'] = PfbToggle::On;
 		$GLOBALS['pfb']['ipconfig']['v4suppression'] = '';
 		$GLOBALS['pfb']['ipconfig']['v6suppression'] = '';
 		unset($GLOBALS['pfb']['runlog'], $GLOBALS['pfb']['runlog_active']);
@@ -126,7 +127,8 @@ final class PfbRemoveStatesTest extends TestCase
 	{
 		$GLOBALS['config'] = $this->savedConfig;
 		$GLOBALS['pfb']    = $this->savedPfb;
-		unset($GLOBALS['pfb_test_dns_servers'], $GLOBALS['pfb_test_interface_subnet'], $GLOBALS['pfb_test_interface_subnetv6']);
+		unset($GLOBALS['pfb_test_dns_servers'], $GLOBALS['pfb_test_interface_subnet'], $GLOBALS['pfb_test_interface_subnetv6'],
+			$GLOBALS['pfb_test_configured_ipv6'], $GLOBALS['pfb_test_interfaces_with_gateway'], $GLOBALS['pfb_test_interfaces_with_gatewayv6']);
 		foreach (['PFB_FAKE_RULES', 'PFB_FAKE_STATES', 'PFB_FAKE_STATES_FAIL', 'PFB_FAKE_MATCH', 'PFB_FAKE_KILL_LOG', 'PFB_FAKE_KILLED', 'PFB_FAKE_KILLED_SOURCE', 'PFB_FAKE_TEST_LOG', 'PFB_FAKE_MISSING_TABLE'] as $env) {
 			putenv($env);
 		}
@@ -166,7 +168,7 @@ final class PfbRemoveStatesTest extends TestCase
 		];
 	}
 
-	/** Write the canned `pfctl -s state` dump the walk will parse. */
+	/** Write the canned `pfctl -vv -s state` dump the walk will parse. */
 	private function seedStates(string ...$lines): void
 	{
 		file_put_contents("{$this->root}/states.txt", implode("\n", $lines) . "\n");
@@ -811,7 +813,7 @@ final class PfbRemoveStatesTest extends TestCase
 	// --- Every address on every state-line shape, the matched table, batched tests ---
 
 	/**
-	 * One row per `pfctl -s state` line shape. Each line holds exactly one address
+	 * One row per `pfctl -vv -s state` line shape. Each line holds exactly one address
 	 * that is neither local nor reserved (the victim); every other address on the
 	 * line is private or ULA, so the existing exclusions must drop it.
 	 *
@@ -1347,7 +1349,7 @@ final class PfbRemoveStatesTest extends TestCase
 	/**
 	 * Scenario — a failed state dump stops the pass with its error.
 	 *
-	 * Given: `pfctl -s state` fails ("pfctl: /dev/pf: Permission denied", exit 1).
+	 * Given: `pfctl -vv -s state` fails ("pfctl: /dev/pf: Permission denied", exit 1).
 	 * When:  pfb_remove_states() runs.
 	 * Then:  the log names the failure, nothing is counted, tested or killed.
 	 */
@@ -1360,10 +1362,158 @@ final class PfbRemoveStatesTest extends TestCase
 		$kills = $this->runRemoveStates();
 		$log = $this->removalLog();
 
-		$this->assertStringContainsString('Kill States skipped: pfctl -s state failed: pfctl: /dev/pf: Permission denied', $log);
+		$this->assertStringContainsString('Kill States skipped: pfctl -vv -s state failed: pfctl: /dev/pf: Permission denied', $log);
 		$this->assertStringNotContainsString('Kill States examined', $log);
 		$this->assertSame('', $kills);
 		$this->assertSame('', $this->tableTests());
+	}
+
+	/**
+	 * Scenario — a dump that breaks off after some states stops the pass too.
+	 *
+	 * Given: pfctl prints a table-matched state, then fails.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  the log has pfctl's error, not the state, and nothing is killed.
+	 */
+	public function test_state_dump_that_breaks_off_kills_nothing(): void
+	{
+		$this->seedConfig();
+		$this->seedStates($this->v4State(self::V4_ADDR));
+		$this->seedTableMatches(self::V4_ADDR);
+		putenv('PFB_FAKE_STATES_FAIL=pfctl: DIOCGETSTATES: Cannot allocate memory');
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertStringContainsString('Kill States skipped: pfctl -vv -s state failed: pfctl: DIOCGETSTATES: Cannot allocate memory', $this->removalLog());
+		$this->assertSame('', $kills);
+	}
+
+	/**
+	 * Scenario — the Suppression lists spare addresses only while Suppression is on.
+	 *
+	 * Given: both lists hold a table-matched state's address, and Suppression is off, so that the tables hold it too.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  both addresses are killed.
+	 */
+	public function test_suppression_lists_spare_nothing_while_suppression_is_off(): void
+	{
+		$this->seedConfig();
+		$GLOBALS['pfb']['supp'] = PfbToggle::Off;
+		$this->seedV4Suppression(self::V4_ADDR . '/32');
+		$this->seedV6Suppression(self::V6_ADDR . '/128');
+		$this->seedStates($this->v4State(self::V4_ADDR), $this->v6State(self::V6_ADDR));
+		$this->seedTableMatches(self::V4_ADDR, self::V6_ADDR);
+
+		$this->assertSame([self::V4_ADDR, self::V6_ADDR], $this->killedHosts($this->runRemoveStates()));
+	}
+
+	/**
+	 * Interfaces and virtual IPs, the interfaces with a gateway, and the table-matched addresses that are killed and spared.
+	 *
+	 * @return array<string, array{array<string, mixed>, list<string>, list<string>}>
+	 */
+	public static function wanSubnetProvider(): array
+	{
+		$wan  = ['if' => 'em0', 'ipaddr' => '198.51.100.1', 'subnet' => '24', 'gateway' => 'WANGW'];
+		$lan  = ['if' => 'em1', 'ipaddr' => '203.0.113.1', 'subnet' => '24'];
+		$vip  = static fn (string $mode, string $subnet, string $bits, string $on = 'wan'): array =>
+			['mode' => $mode, 'subnet' => $subnet, 'subnet_bits' => $bits, 'interface' => $on];
+		$v6   = static fn (string $if, string $ipaddr = 'none'): array => ['if' => $if, 'ipaddr' => $ipaddr];
+		$bare = ['if' => 'em0', 'ipaddr' => 'dhcp'];
+		return [
+			'WAN /24: a neighbour, not the own address' => [['interfaces' => ['wan' => $wan]], ['198.51.100.9'], ['198.51.100.1']],
+			'WAN /20: a neighbour, not the own address' => [
+				['interfaces' => ['wan' => ['ipaddr' => '198.51.96.1', 'subnet' => '20'] + $wan]], ['198.51.100.9'], ['198.51.96.1']],
+			'a public network behind the firewall' => [['interfaces' => ['wan' => $wan, 'lan' => $lan]], ['198.51.100.9'], ['203.0.113.9']],
+			'an IP alias and a CARP address on a WAN' => [
+				['interfaces' => ['wan' => $bare], 'vips' => [$vip('ipalias', '198.51.100.20', '24'), $vip('carp', '203.0.113.20', '20')]],
+				['198.51.100.9', '203.0.113.9'], ['198.51.100.20', '203.0.113.20']],
+			'an IP alias on a CARP address of a WAN' => [
+				['interfaces' => ['wan' => $bare], 'vips' => [
+					['uniqid' => 'c1'] + $vip('carp', '203.0.113.20', '32'), $vip('ipalias', '198.51.100.20', '24', '_vipc1')]],
+				['198.51.100.9'], ['198.51.100.20', '203.0.113.20']],
+			'an IP alias on a CARP address that is gone' => [
+				['interfaces' => ['wan' => $bare], 'vips' => [$vip('ipalias', '198.51.100.20', '24', '_vip_gone_1')]], [], ['198.51.100.9']],
+			'a range a WAN answers for' => [
+				['interfaces' => ['wan' => $bare], 'vips' => [$vip('proxyarp', '198.51.100.0', '28'), $vip('other', '203.0.113.0', '28')]],
+				['198.51.100.99'], ['198.51.100.9', '203.0.113.9']],
+			'an IP alias behind the firewall' => [
+				['interfaces' => ['wan' => $wan, 'lan' => $lan], 'vips' => [$vip('ipalias', '192.0.2.1', '24', 'lan')]], [], ['192.0.2.9']],
+			'an IPv6 WAN: a neighbour, not the own address' => [
+				['interfaces' => ['wan' => $v6('em0'), 'lan' => $v6('em1')], 'v6' => ['wan' => '3fff:1::1', 'lan' => '3fff:2::1']],
+				['3fff:1::9'], ['3fff:1::1', '3fff:2::9']],
+			'an IPv6 alias on a WAN, as typed' => [
+				['interfaces' => ['wan' => $v6('em0')], 'vips' => [$vip('ipalias', '3FFF:3:0::1', '64')]], ['3fff:3::9'], ['3fff:3::1']],
+			'the clients of an OpenVPN server' => [
+				['interfaces' => ['wan' => $v6('ovpns1')], 'v6' => ['wan' => '3fff:1::1']], [], ['3fff:1::1', '3fff:1::9']],
+			'the far end of an OpenVPN client' => [
+				['interfaces' => ['wan' => $v6('ovpnc1')], 'v6' => ['wan' => '3fff:1::1']], ['3fff:1::9'], ['3fff:1::1']],
+		];
+	}
+
+	/**
+	 * Scenario — a listed host in a WAN's own subnet is killed; the firewall's addresses and the networks behind it are not.
+	 *
+	 * @param array<string, mixed> $seed
+	 * @param list<string> $killed
+	 * @param list<string> $spared
+	 */
+	#[DataProvider('wanSubnetProvider')]
+	public function test_wan_neighbours_are_killed_and_local_addresses_spared(array $seed, array $killed, array $spared): void
+	{
+		$this->seedConfig();
+		$GLOBALS['config']['interfaces'] = $seed['interfaces'];
+		$GLOBALS['config']['virtualip']['vip'] = $seed['vips'] ?? [];
+		$all = [...$killed, ...$spared];
+		$ipv6 = str_contains($all[0], ':');
+		$GLOBALS['pfb_test_interfaces_with_gateway'] = $ipv6 ? [] : ['wan'];
+		$GLOBALS['pfb_test_interfaces_with_gatewayv6'] = $ipv6 ? ['wan'] : [];
+		$GLOBALS['pfb_test_configured_ipv6'] = $seed['v6'] ?? [];
+		$GLOBALS['pfb_test_interface_subnetv6'] = array_map(static fn (): string => '64', $seed['v6'] ?? []);
+		$this->seedStates(...array_map(fn (string $ip): string => str_contains($ip, ':') ? $this->v6InState($ip) : $this->v4State($ip), $all));
+		$this->seedTableMatches(...$all);
+
+		$this->assertSame($killed, $this->killedHosts($this->runRemoveStates()), $this->removalLog());
+	}
+
+	/** One state as `pfctl -vv -s state` prints it on FreeBSD, with the interface it was made on when it floats. */
+	private function verboseState(string $line, string $origif = ''): string
+	{
+		return "{$line}\n   [3673298563 + 65537] wscale 8  [2556266855 + 65792] wscale 8\n"
+			. "   age 00:00:04, expires in 23:59:56, 2:1 pkts, 112:60 bytes, rule 1\n   id: 18f32b6b00000000 creatorid: 565e0ff9"
+			. ($origif === '' ? '' : "\n   origif: {$origif}");
+	}
+
+	/**
+	 * Scenario — a floating state is judged by the interface it was made on.
+	 *
+	 * Given: floating states ("all") made on the pfB interface and on another one, one that names no interface, and an
+	 *        interface-bound state after each kind, all with table-matched addresses.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  those of the pfB interface are killed, the others counted and left alone.
+	 */
+	public function test_floating_state_is_judged_by_the_interface_it_was_made_on(): void
+	{
+		$this->seedConfig();
+		$state = static fn (string $if, string $ip): string => "{$if} tcp 203.0.113.1:41479 -> {$ip}:80       ESTABLISHED:ESTABLISHED";
+		$this->seedStates(
+			$this->verboseState($state('all', '198.51.100.11'), self::IFACE),
+			$this->verboseState($state('all', '198.51.100.12'), 'em1'),
+			$this->verboseState($state('em1', '198.51.100.13')),
+			$this->verboseState($state('all', '198.51.100.14')),
+			$this->verboseState($state(self::IFACE, '198.51.100.15')),
+			$this->verboseState('all tcp 3fff:2::9[80] <- 3fff:1::2[53147]       ESTABLISHED:ESTABLISHED', self::IFACE)
+		);
+		$this->seedTableMatches('198.51.100.11', '198.51.100.12', '198.51.100.13', '198.51.100.14', '198.51.100.15', '3fff:2::9');
+
+		$kills = $this->runRemoveStates();
+		$log = $this->removalLog();
+
+		$this->assertSame(['198.51.100.11', '198.51.100.15', '3fff:2::9'], $this->killedHosts($kills), $log);
+		$this->assertStringContainsString('examined [ 3 ] state line(s) on pfB interfaces', $log);
+		$this->assertStringContainsString('[ 2 ] state line(s) on other interfaces skipped', $log);
+		$this->assertStringContainsString('[ 1 ] floating state(s) without an interface skipped, first: all tcp 203.0.113.1:41479 -> 198.51.100.14:80', $log);
+		$this->assertStringNotContainsString('origif', $log);
 	}
 
 	/** A stand-in pfctl for the batched table test that prints $out (stdout) and exits $rc. */
@@ -1438,10 +1588,10 @@ final class PfbRemoveStatesTest extends TestCase
 	/**
 	 * Scenario — lines on other interfaces are counted, never taken as unrecognised.
 	 *
-	 * Given: one pfB-interface state and three lines on other interfaces: a
-	 *        parsed one, a floating `all` one and one of an unrecognised shape.
+	 * Given: one pfB-interface state and two lines on another interface: a
+	 *        parsed one and one of an unrecognised shape.
 	 * When:  pfb_remove_states() runs.
-	 * Then:  the log counts 1 pfB-interface line and 3 lines on other interfaces
+	 * Then:  the log counts 1 pfB-interface line and 2 lines on other interfaces
 	 *        skipped, and reports no unrecognised line.
 	 */
 	public function test_log_counts_lines_on_other_interfaces(): void
@@ -1450,7 +1600,6 @@ final class PfbRemoveStatesTest extends TestCase
 		$this->seedStates(
 			$this->v4State(self::V4_ADDR),
 			'em9 tcp 198.51.100.77:5000 -> 198.51.100.78:80 SYN_SENT:CLOSED',
-			'all tcp 198.51.100.79:5000 -> 198.51.100.80:80 SYN_SENT:CLOSED',
 			'em9 tcp garbled'
 		);
 
@@ -1458,7 +1607,7 @@ final class PfbRemoveStatesTest extends TestCase
 		$log = $this->removalLog();
 
 		$this->assertStringContainsString('Kill States examined [ 1 ] state line(s) on pfB interfaces', $log);
-		$this->assertStringContainsString('[ 3 ] state line(s) on other interfaces skipped', $log);
+		$this->assertStringContainsString('[ 2 ] state line(s) on other interfaces skipped', $log);
 		$this->assertStringNotContainsString('unrecognised format', $log);
 	}
 
