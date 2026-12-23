@@ -82,6 +82,22 @@ final class DnsblUnlockLegacyRowTest extends TestCase
 		$this->assertSame(['track.example.net'], pfb_dnsbl_unlock_lines());
 	}
 
+	/**
+	 * A row with no name could never be locked again from the panel: it is dropped, and a store holding only such a row
+	 * is removed.
+	 */
+	public function testRowWithNoNameIsNeitherListedNorKept(): void
+	{
+		file_put_contents($this->store, ",DNSBL\n   ,DNSBL\n\u{FE00},DNSBL\ntrack.example.net,DNSBL\n");
+		$this->assertSame(['track.example.net' => 'DNSBL'], pfb_unlock('read', 'dnsbl', '', '', ''));
+		$this->assertSame(['track.example.net'], pfb_dnsbl_unlock_lines());
+
+		file_put_contents($this->store, ",DNSBL\n");
+		$this->assertSame([], pfb_unlock('read', 'dnsbl', '', '', ''));
+		clearstatcache();
+		$this->assertFileDoesNotExist($this->store);
+	}
+
 	public function testLeadingDotRowLocksAgainFromThePanel(): void
 	{
 		file_put_contents($this->store, "ads.example,python\n.com,python\n");
