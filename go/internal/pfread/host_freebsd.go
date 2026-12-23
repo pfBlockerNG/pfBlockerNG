@@ -19,10 +19,9 @@ import (
 
 // Lookup asks the routing table for its route to the address.
 func Lookup(a netip.Addr) []fwsim.Route {
-	unread := []fwsim.Route{{Why: "route_socket"}}
 	c, err := pfnl.DialRoutes()
 	if err != nil {
-		return unread
+		return routeUnread
 	}
 	defer c.Close()
 	dst, hops, err := c.Route(a)
@@ -30,7 +29,7 @@ func Lookup(a netip.Addr) []fwsim.Route {
 		return noRoute
 	}
 	if err != nil {
-		return unread
+		return routeUnread
 	}
 	return routesOf(dst, hops, func(index uint32) string {
 		ifc, err := gonet.InterfaceByIndex(int(index))
@@ -70,7 +69,7 @@ func Interfaces(ctx context.Context) (groups map[string][]string, addrs map[stri
 	return groupsOf(string(listing)), addrs, nil
 }
 
-// IPsec is the outbound IPsec policies, from setkey -DP, and whether their tunnels are up, from setkey -D, which lists their keys too.
+// IPsec is the IPsec policies, from setkey -DP, and whether their tunnels are up, from setkey -D, which lists their keys too.
 func IPsec(ctx context.Context) ([]Policy, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -88,7 +87,7 @@ func IPsec(ctx context.Context) ([]Policy, error) {
 	enc, errEnc := gonet.InterfaceByName(encOut)
 	if err != nil || errEnc != nil || mask != 1 || enc.Flags&gonet.FlagUp == 0 {
 		for i := range policies {
-			policies[i].Why = cmp.Or(policies[i].Why, "ipsec")
+			policies[i].Why = cmp.Or(policies[i].Why, "ipsec") // which says nothing of an inbound one
 		}
 	}
 	return policies, nil
