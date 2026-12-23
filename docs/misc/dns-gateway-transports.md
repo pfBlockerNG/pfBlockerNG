@@ -231,8 +231,11 @@ connection is closed at once. Any other end of the client's stream (a reset, an 
 cannot be written abandon what is in flight and free the slot. A connection at its 4 queries is not read, so it learns of
 such an end when one of them finishes (at most one whole-query limit).
 
-A DoT connection ends with a TLS close_notify (RFC 8446 6.1) when the idle timeout, a failed write or the gateway
-stopping ends it; one ended by an ACL deny is closed without it (#5181). A client that does not take it is cut off at the TCP level after 250 ms.
+A DoT connection ends with a TLS close_notify (RFC 8446 6.1) when the idle timeout, a failed write, the gateway
+stopping or an ACL deny ends it. A client that does not take it is cut off at the TCP level after 250 ms. A deny gives up
+what the connection has in flight and frees its slot at once, without waiting for those queries, and writes nothing more
+to it; a reply already being written is cut off at the TCP level after the same 250 ms. A deny during the TLS handshake,
+and of a plain TCP connection, closes it at the TCP level.
 
 ## Stopping
 

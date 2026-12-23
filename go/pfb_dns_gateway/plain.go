@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -447,7 +448,24 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 	if !g.track(conn) {
 		return
 	}
-	unwatch, denied := g.watchPeer(peer.Addr, func() { _ = conn.Close() }) // a deny served from now on ends it at once
+	ctx, cancel := context.WithCancel(g.ctx)
+	defer cancel()
+	var (
+		hungUp      atomic.Bool // a deny ended the connection: nothing more is written to it
+		established atomic.Bool // the TLS session is up: a deny ends it with close_notify
+	)
+	// A deny served from now on ends the connection at once. What is in flight is given up, so the slot is freed without
+	// waiting for the decider. A DoT session that is up is closed with close_notify, and a reply being written when the deny
+	// came is cut off at the TCP level after closeBound; a plain TCP connection, or a TLS handshake, is closed at once.
+	unwatch, denied := g.watchPeer(peer.Addr, func() {
+		hungUp.Store(true)
+		cancel()
+		if !established.Load() {
+			_ = conn.Close()
+			return
+		}
+		time.AfterFunc(g.closeBound, func() { _ = conn.Close() })
+	})
 	defer unwatch()
 	if denied {
 		return
@@ -460,6 +478,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 			return
 		}
 		defer closeTLS(tc, conn, g.closeBound)
+		established.Store(true)
 		stream = tc
 	}
 	listener := conn.LocalAddr().(*net.TCPAddr).AddrPort()
@@ -470,7 +489,6 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 		transport = clientDoT
 	}
 	fwd := func(ctx context.Context, wire []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, wire) }
-	ctx, cancel := context.WithCancel(g.ctx)
 	var (
 		handlers sync.WaitGroup
 		wmu      sync.Mutex // frames are written one at a time, each by one Write
@@ -485,7 +503,7 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 	write := func(reply []byte) {
 		wmu.Lock()
 		defer wmu.Unlock()
-		if !broken && g.writeReply(stream, reply) != nil {
+		if !broken && !hungUp.Load() && g.writeReply(stream, reply) != nil {
 			broken = true
 			cancel() // a client that cannot be written to is as good as gone
 		}
