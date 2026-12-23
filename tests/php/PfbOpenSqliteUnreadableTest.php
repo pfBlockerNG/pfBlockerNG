@@ -62,11 +62,60 @@ final class PfbOpenSqliteUnreadableTest extends TestCase
 		$this->assertFalse($result, 'a database SQLite cannot read must not be handed to the caller as usable');
 		$errlog = (string) @file_get_contents($GLOBALS['pfb']['errlog']);
 		$this->assertStringContainsString('file is not a database', $errlog, "error.log must carry SQLite's own error, got: {$errlog}");
+		foreach (['Failed to enable WAL (file is not a database)', 'Failed to validate database (file is not a database)', 'Database failure (file is not a database)'] as $step) {
+			$this->assertStringContainsString("DNSBL_SQL: {$step} - Test unreadable database", $errlog, "each failed step must be logged with SQLite's error, got: {$errlog}");
+		}
 		foreach ($GLOBALS['pfb_test_logger_calls'] as $call) {
 			$this->assertStringNotContainsString('completed', $call['message'], 'a re-creation that failed must not be reported as done');
 		}
 		$this->assertNotSame([], array_filter($GLOBALS['pfb_test_logger_calls'], static fn (array $c): bool => str_contains($c['message'], 'failed')),
 			'the failed re-creation must be reported to the system log');
+	}
+
+	public function testADatabaseWhoseIntegrityCheckFailsIsReCreatedAndOpened(): void
+	{
+		$path = $GLOBALS['pfb']['asn_cache'];
+		// An index that points at another index's pages: the rows still read, the integrity check fails.
+		$defensive = ini_set('sqlite3.defensive', '0');
+		try {
+			$db = new SQLite3($path);
+			$this->assertTrue($db->exec("CREATE TABLE asncache ( asn TEXT, host TEXT, timestamp TEXT ); INSERT INTO asncache VALUES ('a', 'h1', '1'), ('b', 'h2', '2');"
+				. ' CREATE INDEX ix ON asncache(asn); CREATE TABLE other ( a TEXT ); INSERT INTO other VALUES (1); CREATE INDEX ix_other ON other(a);'));
+			$root = $db->querySingle("SELECT rootpage FROM sqlite_master WHERE name = 'ix_other';");
+			$this->assertTrue($db->exec('PRAGMA writable_schema = ON;'));
+			$this->assertTrue($db->exec("UPDATE sqlite_master SET rootpage = {$root} WHERE name = 'ix';"), 'fixture: point the index at another index');
+			$db->close();
+		} finally {
+			ini_set('sqlite3.defensive', (string) $defensive);
+		}
+		$check = new SQLite3($path);
+		$this->assertNotSame('ok', $check->querySingle('PRAGMA integrity_check;'), 'fixture: the integrity check must fail');
+		$check->close();
+
+		$db = $this->assertNoPhpWarning(function () {
+			return pfb_open_sqlite(5, 'Test recoverable database');
+		});
+
+		$this->assertInstanceOf(SQLite3::class, $db, 'a database whose table was re-created must open');
+		$this->assertSame(0, $db->querySingle('SELECT count(*) FROM asncache;'), 'the table must be re-created empty');
+		$db->close();
+		$this->assertFileExists("{$path}.invalid", 'the corrupt database is kept beside it');
+		$messages = array_column($GLOBALS['pfb_test_logger_calls'], 'message');
+		$this->assertCount(1, $messages, 'one system log line: ' . implode(' | ', $messages));
+		$this->assertStringContainsString('re-creation completed', $messages[0]);
+	}
+
+	public function testAJournalModeOtherThanWalIsLoggedAndTheDatabaseStillOpens(): void
+	{
+		$GLOBALS['pfb']['asn_cache'] = ':memory:'; // an in-memory database keeps journal mode "memory"
+
+		$db = $this->assertNoPhpWarning(function () {
+			return pfb_open_sqlite(5, 'Test memory database');
+		});
+
+		$this->assertInstanceOf(SQLite3::class, $db, 'a database with another journal mode must still open');
+		$db->close();
+		$this->assertStringContainsString('DNSBL_SQL: Failed to enable WAL (memory) - Test memory database', (string) @file_get_contents($GLOBALS['pfb']['errlog']));
 	}
 
 	public function testADatabaseSqliteCanReadStillOpensWithItsTable(): void
