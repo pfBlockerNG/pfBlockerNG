@@ -103,20 +103,27 @@ SH
 		$mirror = "{$this->tmp}/" . self::TABLE . '.txt';
 		file_put_contents($mirror, "192.0.2.1\n192.0.2.3\n");
 		$paths = [];
-		$tempnam = function (string $dir, string $prefix) use ($failing, $how, &$paths): string|false {
-			if ($how === 'tempnam' && str_contains($prefix, $failing)) {
+		$batch = "pfb_{$failing}_";
+		$tempnam = function (string $dir, string $prefix) use ($batch, $how, &$paths): string|false {
+			if ($how === 'tempnam' && str_starts_with($prefix, $batch)) {
 				return FALSE;
 			}
-			$path = tempnam($this->tmp, $prefix);
+			// The suffix holds del so a match on the whole name, not the prefix, picks the wrong batch.
+			$path = $this->tmp . '/' . $prefix . 'XdelYZ';
+			$handle = fopen($path, 'x');
+			if ($handle === FALSE) {
+				return FALSE;
+			}
+			fclose($handle);
 			$paths[] = $path;
 			return $path;
 		};
-		$write = static function (string $path, string $data) use ($failing, $how): int|false {
-			if ($how === 'short' && str_contains(basename($path), $failing)) {
+		$write = static function (string $path, string $data) use ($batch, $how): int|false {
+			if ($how === 'short' && str_starts_with(basename($path), $batch)) {
 				// A full /tmp: only part of the batch lands.
 				return file_put_contents($path, substr($data, 0, 3));
 			}
-			if ($how === 'false' && str_contains(basename($path), $failing)) {
+			if ($how === 'false' && str_starts_with(basename($path), $batch)) {
 				return FALSE;
 			}
 			return file_put_contents($path, $data);
