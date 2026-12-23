@@ -30,6 +30,16 @@ type Ports struct{ First, Last uint16 }
 //	from the firewall:     routing, Output, Egress
 type Ruleset struct {
 	Ingress, Local, Forward, Output, Egress []List
+
+	// Under is, by its name, an interface whose traffic also passes the rules for another one, as a tunnel's may.
+	Under map[string]Under
+}
+
+// Under is the interface under another, between that and the wire: at Ingress its rules come first, and at Egress last. The rules of the
+// second of the two are asked only when what passed the first does not cover them (Rule.Covers).
+type Under struct {
+	In, Out string // for each way; "": none
+	Why     string // a code for why what leaves may not get past the first interface
 }
 
 // List is one ordered list of rules. The last matching rule decides, unless one with Final ends the list first. Drop and Reject end the
@@ -64,6 +74,7 @@ type Rule struct {
 	SkipFilter bool     // with Translate, when it changed the packet: the Filter lists after it at this point are skipped
 	Gateways   []Route  // for Pass, when the rule decides, at Ingress for the routing table's answer and at Egress for the route; of several the platform picks one
 	Reset      bool     // with Reject: TCP is refused with a reset
+	Covers     bool     // for Pass, when the rule decides: also passes an unchanged packet on the other interface of an Under
 
 	Unknown string // a code for why the effect or a condition cannot be told. Match holds what is known.
 	Assumes string // a code for what the answer takes for granted, such as a connection limit that is not reached
