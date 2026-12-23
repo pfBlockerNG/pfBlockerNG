@@ -264,8 +264,8 @@ final class DnsblCsvLeadingRowsTest extends TestCase
 				["{$address} ads.example.com seen, by, list"], PfbDnsblParseMode::Ports, 'Deny_Both', [], [], 1,
 			];
 		}
-		// A short decimal reads as an address only from the 0.0.0.x end (1 = 0.0.0.1): in a row of columns it is an
-		// id, a count or a year, so its row stays an error, also when a decimal follows it.
+		// A decimal below 16777216 reads as an address that starts with 0. (1 = 0.0.0.1, 2026 = 0.0.7.234): in a row
+		// of columns it is an id, a count or a year, so its row stays an error, also when a decimal follows it.
 		foreach (['1', '15', '2026', '16777215'] as $number) {
 			$cases["row of columns led by the number {$number}"] = [
 				["{$number} shop.example seen,ads.example.net,tag"], PfbDnsblParseMode::Ports, 'Deny_Both', [], [], 1,
