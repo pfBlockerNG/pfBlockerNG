@@ -111,3 +111,109 @@ function pfb_fixture_check_ipv6(string $ip): bool {
 	}
 	return $count == 4;
 }
+
+/*
+ * gen_subnetv6() and text_to_compressed_ip6() as util.inc has them, over the Net_IPv6 1.3.0b4 methods below (issue
+ * #5650). Net_IPv6 reads an address the way ip6_to_bin() does: Uncompress(), then base_convert() of each ':'-separated
+ * part, so a dotted IPv4 tail is read as one hex group. isInNetmask() compares the first bits of the two strings it
+ * gets, so an address or a network written with a dotted tail does not match its hex spelling.
+ */
+function gen_subnetv6($ipaddr, $bits) {
+	if (is_ipaddrv6($ipaddr) && is_numericint($bits) && $bits <= 128) {
+		return text_to_compressed_ip6(Net_IPv6::getNetmask($ipaddr, $bits));
+	}
+	return '';
+}
+
+function text_to_compressed_ip6($text) {
+	return Net_IPv6::compress($text, true);
+}
+
+/* The Net_IPv6 1.3.0b4 methods that gen_subnetv6() and isInNetmask() use, for an address without a prefix length. */
+class Net_IPv6 {
+	public static function isInNetmask($ip, $netmask, $bits = null) {
+		if (null == $bits) {
+			$elements = explode('/', $ip);
+			if (2 == count($elements)) {
+				[$ip, $bits] = $elements;
+			} else {
+				$elements = explode('/', $netmask);
+				if (2 == count($elements)) {
+					[$netmask, $bits] = $elements;
+				}
+				if (null == $bits) {
+					return false;
+				}
+			}
+		}
+		$binIp = self::_ip2Bin(self::removeNetmaskSpec($ip));
+		$binNetmask = self::_ip2Bin(self::removeNetmaskSpec($netmask));
+		return null != $bits && '' != $bits && 0 == strncmp($binNetmask, $binIp, (int) $bits);
+	}
+
+	public static function getNetmask($ip, $bits) {
+		$binNetmask = str_repeat('1', (int) $bits) . str_repeat('0', 128 - (int) $bits);
+		return self::_bin2Ip(self::_ip2Bin(self::uncompress($ip)) & $binNetmask);
+	}
+
+	public static function uncompress($ip) {
+		return pfb_fixture_uncompress_ipv6($ip);
+	}
+
+	public static function compress($ip, $force = false) {
+		if (false !== strpos($ip, '::')) {
+			if (true == $force) {
+				$ip = self::uncompress($ip);
+			} else {
+				return $ip;
+			}
+		}
+		$ipp = explode(':', $ip);
+		for ($i = 0; $i < count($ipp); $i++) {
+			$ipp[$i] = dechex((int) @hexdec($ipp[$i]));
+		}
+		$cip = ':' . join(':', $ipp) . ':';
+		preg_match_all('/(:0)(:0)+/', $cip, $zeros);
+		if (count($zeros[0]) > 0) {
+			$match = '';
+			foreach ($zeros[0] as $zero) {
+				if (strlen($zero) > strlen($match)) {
+					$match = $zero;
+				}
+			}
+			$cip = preg_replace('/' . $match . '/', ':', $cip, 1);
+		}
+		$cip = preg_replace('/((^:)|(:$))/', '', $cip);
+		$cip = preg_replace('/((^:)|(:$))/', '::', $cip);
+		return empty($cip) ? '::' : $cip;
+	}
+
+	public static function removeNetmaskSpec($ip) {
+		$elements = explode('/', $ip);
+		return false !== strrpos($ip, '/') && 2 == count($elements) ? $elements[0] : $ip;
+	}
+
+	public static function _ip2Bin($ip) {
+		$binstr = '';
+		foreach (explode(':', self::uncompress(self::removeNetmaskSpec($ip))) as $v) {
+			$binstr .= str_pad(@base_convert($v, 16, 2), 16, '0', STR_PAD_LEFT);
+		}
+		return $binstr;
+	}
+
+	public static function _bin2Ip($bin) {
+		if (strlen($bin) < 128) {
+			$bin = str_pad($bin, 128, '0', STR_PAD_LEFT);
+		}
+		$ip = '';
+		foreach (str_split($bin, 16) as $v) {
+			$ip .= base_convert($v, 2, 16) . ':';
+		}
+		return substr($ip, 0, -1);
+	}
+}
+
+/* bin_to_compressed_ip6() as util.inc has it: bin_to_ip6(), which is Net_IPv6::_bin2Ip(), then text_to_compressed_ip6(). */
+function bin_to_compressed_ip6($bin) {
+	return text_to_compressed_ip6(Net_IPv6::_bin2Ip($bin));
+}
