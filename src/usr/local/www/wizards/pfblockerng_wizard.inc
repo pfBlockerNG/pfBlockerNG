@@ -289,7 +289,8 @@ function step4_submitphpaction() {
 	// foreign section: pfblockerng_wizard/step3/suppression is a wizard temp key, not in registry
 	if (pfb_cfg_toggle_read(config_get_path('pfblockerng_wizard/step3/suppression')) === PfbToggle::On) {
 
-		$new_config['pfblockerngdnsblsettings']['config'][0]['whitelist']	=
+		// Stored on one line, as the DNSBL page saves it.
+		$new_config['pfblockerngdnsblsettings']['config'][0]['whitelist']	= str_replace(array("\r", "\n"), '',
 
 "czMuYW1hem9uYXdzLmNvbQ0KczMtMS5hbWF6b25hd3MuY29tICMgQ05BTUUgZm9yIChzMy5hbWF6
 b25hd3MuY29tKQ0KLmdpdGh1Yi5jb20NCi5naXRodWJ1c2VyY29udGVudC5jb20gDQpnaXRodWIu
@@ -322,7 +323,7 @@ LmVkZ2VjYXN0ZG5zLm5ldCAjIENOQU1FIGZvciAocGJzLnR3aW1nLmNvbSkNCmNzMi13YWMtdXMu
 ODMxNS5lY2Rucy5uZXQgIyBDTkFNRSBmb3IgKHBicy50d2ltZy5jb20pDQpjczQ1LndhYy5lZGdl
 Y2FzdGNkbi5uZXQgIyBDTkFNRSBmb3IgKHBicy50d2ltZy5jb20pDQoucGZzZW5zZS5vcmcNCi5u
 ZXRnYXRlLmNvbQ0K
-";
+");
 	}
 
 	// Selected Alias/Groups to add to default installation
