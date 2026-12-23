@@ -943,7 +943,7 @@ echo json_encode([
 	'callback_ran' => $callbackRan,
 ], JSON_THROW_ON_ERROR), "\n";
 PHP;
-		// Outer cap. A contended due read waits out its lock budget before it returns.
+		// Outer cap. The due read takes no lock; the cap only bounds a read that would block.
 		$child = $this->runPhpChild($childCode, [$extraPath, $this->dir], 15_000_000_000);
 		foreach ($holders as $holder) {
 			flock($holder, LOCK_UN);
