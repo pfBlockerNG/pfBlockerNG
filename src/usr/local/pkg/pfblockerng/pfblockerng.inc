@@ -7253,6 +7253,7 @@ function pfb_dns_proxy_restart(): bool {
 	$since = pfb_dns_proxy_log_size();
 	restart_service('pfb_dns_proxy');
 	unlink_if_exists($pfb['dns_proxy_restart_pending']);
+	unset($pfb['dns_proxy_rc_before']);
 	return pfb_dns_proxy_confirm_ready($since);
 }
 
@@ -8020,6 +8021,9 @@ function pfb_dns_proxy_decider_restart_fits_ram(): array {
 function pfb_dns_proxy_ensure_running(string $proxyDir = PFB_DNS_PROXY_DIR): bool {
 	global $pfb;
 
+	// What the running proxy was started from, when this pass has already written the script (pfb_unbound_python())
+	$before = $pfb['dns_proxy_rc_before'] ?? @file_get_contents(PFB_DNS_PROXY_RCFILE);
+	unset($pfb['dns_proxy_rc_before']);
 	if (!pfb_dns_proxy_owns_resolver()) {
 		return TRUE;
 	}
@@ -8027,7 +8031,6 @@ function pfb_dns_proxy_ensure_running(string $proxyDir = PFB_DNS_PROXY_DIR): boo
 	if (pfb_dns_proxy_saved() === NULL) {
 		return FALSE;
 	}
-	$before = @file_get_contents(PFB_DNS_PROXY_RCFILE);
 	pfb_dns_proxy_service($proxyDir);
 	$deferred = pfb_dns_proxy_restart_deferred();
 	$why = NULL;		// why the running proxy restarts as a whole pair
@@ -20525,6 +20528,10 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 		// observer the hook loads is staged before pfSense regenerates Unbound with it
 		if ($owned) {
 			exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1');
+			// pfb_dns_proxy_ensure_running() judges a running proxy by the script from before this write
+			if (pfb_dns_proxy_running()) {
+				$pfb['dns_proxy_rc_before'] ??= @file_get_contents(PFB_DNS_PROXY_RCFILE);
+			}
 			pfb_dns_proxy_service();
 		}
 		services_unbound_configure(FALSE);
