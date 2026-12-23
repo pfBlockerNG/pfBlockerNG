@@ -197,7 +197,8 @@ func TestAnUpdateWithALogFolderWritesItsFilesAsBefore(t *testing.T) {
 }
 
 // Without one, each line is in Core's output once, with the part of Core it is from, an error marked, no credential of a feed or a
-// list provider, and no file is made. The transcript has each failure of a feed once, where a log folder's has it twice.
+// list provider, and no file is made. A URL shows as stored, with a key typed into it, but for the values a credential set fills
+// in (#5492). The transcript has each failure of a feed once, where a log folder's has it twice.
 func TestAnUpdateWithoutALogFolderWritesItsLinesToCoresOutput(t *testing.T) {
 	stderr, transcript, logs := loudUpdate(t, false)
 	want := `update: Core Updater: settings revision 3
@@ -208,12 +209,12 @@ extras: MaxMind locale changed ("fr" to "en"): converting the country lists agai
 extras: Country code update Start
 <3>extras: [ MAXMIND UPDATE FAIL, malformed row in GeoLite2-Country-Locations-en.csv, using previous Country code database ]
 dnsbl_parse_error: TIME,D,domain,<0>not_a domain,2
-dnsbl_parse_error: TIME,Echo_list1,[redacted],key_[redacted] of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
+dnsbl_parse_error: TIME,Echo_list1,[redacted],key_QUERYsecret04 of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
 dnsbl_parse_error: TIME,Pct,[redacted],key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
 dnsbl_parse_error: TIME,Caret,[redacted],key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
 dnsbl_parse_error: TIME,Enc,[redacted],key_ of Basic [redacted], [redacted] and [redacted], [redacted], [redacted],2
 dnsbl_parse_error: TIME,Token,[redacted],key_ of Basic [redacted], [redacted] and , [redacted], [redacted],2
-dnsbl_parse_error: TIME,Set,[redacted],asked_ [redacted]?[redacted] as [redacted], [redacted], Basic [redacted], [redacted] [redacted]; set my_set of token, tag,2
+dnsbl_parse_error: TIME,Set,[redacted],asked_ /mirror/[redacted]/list?a=b&k=[redacted] as /mirror/[redacted]/list, [redacted], Basic [redacted], [redacted] [redacted]; set my_set of token, tag,2
 update: [ DNSBL ] Set: 1 line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)
 dnsbl_parse_error: TIME,SetUser,[redacted],asked_ /mirror as /mirror, [redacted], Basic [redacted], [redacted] ; set my_set of token, tag,2
 update: [ DNSBL ] SetUser: 1 line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)
@@ -224,7 +225,7 @@ update: feed ipv4:A_v4:
 update: Feed /0 CIDR clamped to single host: 93.184.216.0/0
 ip_parse_error: TIME,A_v4,<0>1.2.3.999,<0>1.2.3.999,3
 <3>update: [!] Parse Errors [ A_v4 ]: 1
-<3>update: pfb_validate: REJECT feed=Big_v4 stage=size reason=download_too_large detected=BASE[redacted]
+<3>update: pfb_validate: REJECT feed=Big_v4 stage=size reason=download_too_large detected=BASE/big/PATHsecret01/list
 update: ===[ FINAL Processing ]=====================================
 update: [ Original IP count   ]  [ 2 ]
 update: [ Final IP Count  ]  [ 2 ]

@@ -336,7 +336,8 @@ func extrasAnswer(t *testing.T) map[string][]feedfetch.ExtrasRow {
 }
 
 // GIVEN a GeoIP and a Blacklist download that fail, one with an error that quotes its URL
-// THEN both are open without the log being read, and no user, password, key or token of them is in the state or the answer;
+// THEN both are open without the log being read, and no user, password or key of the settings is in the state or the answer, while
+// the token typed into the provider's URL, no known secret, is (#5492);
 // an Update that does not run them leaves them, one that downloads them closes them, and so does switching one off.
 func TestAnExtrasFailureIsOpenWithoutASecret(t *testing.T) {
 	const password, key = "hunter2-PROVIDER", "TOKENsecret0123"
@@ -367,13 +368,13 @@ func TestAnExtrasFailureIsOpenWithoutASecret(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i, secret := range []string{password, key, "listuser", "MMKEYsecret01"} {
+		for i, secret := range []string{password, "listuser", "MMKEYsecret01"} {
 			if strings.Contains(string(state)+fmt.Sprint(got), secret) {
 				t.Errorf("secret %d of the fixture is in the state or the answer", i) // which, not the text around it
 			}
 		}
-		if len(got) > 0 && !strings.Contains(got[0].Message, "lists.example") {
-			t.Errorf("the message %q does not tell the host", got[0].Message)
+		if len(got) > 0 && !strings.Contains(got[0].Message, "lists.example/k/ut1.tar.gz?token="+key) {
+			t.Errorf("the message %q does not tell the URL as the provider has it", got[0].Message)
 		}
 	})
 	t.Run("closes", func(t *testing.T) {

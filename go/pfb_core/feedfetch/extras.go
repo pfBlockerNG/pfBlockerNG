@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -56,8 +55,8 @@ type ExtrasConfig struct {
 // ExtrasRow is one Extra's outcome. A refused row's Reason, Stage and Detected say why, as Result does for a feed, so the
 // verbs can tell a bad key from a full disk. Unlike a feed's, every refusal has a Stage: pfb_validate_log()'s fetch, size,
 // mime, plaintext, structural, member or extract, or top1m, publish, aborted (the run's context ended) or unsupported;
-// Reason is the code pfb_validate_log() writes wherever today's PHP writes one. No URL query and no secret reaches them,
-// except a secret under six bytes as plain text: such a secret collides with reason text too often to be told from it. A
+// Reason is the code pfb_validate_log() writes wherever today's PHP writes one. No known secret reaches them, except a
+// secret under six bytes as plain text: such a secret collides with reason text too often to be told from it. A
 // row refused for its own reason just as the run's context ends reads aborted: the run ended. Status is set on a transfer
 // refusal only.
 type ExtrasRow struct {
@@ -133,24 +132,14 @@ func refused(stage, reason, detected string) Result {
 // accepted is a row that succeeded.
 var accepted = Result{OK: true}
 
-// urlQuery is a URL's query string in a reason, to its closing double quote (Go's client quotes the URL it failed on,
-// escaping a quote inside it) or to white space; an apostrophe, in the path or the query, is part of the URL.
-var urlQuery = regexp.MustCompile(`(?i)((?:https?|ftp)://(?:\\.|[^\s"?\\])*)\?(?:\\.|[^\s"\\])*`)
-
-// urlUserinfo is a URL's user and password, as a Blacklist row's ftp://user:pass@host carries them, through the last "@"
-// before the host, as net/url splits them.
-var urlUserinfo = regexp.MustCompile(`(?i)((?:https?|ftp)://)(?:\\.|[^\s"/?#\\])*@`)
-
-// redact is what a refused row may carry: every URL query, as pfb_redact_url() hides it, and every secret of the run and
-// row, raw, as it travels in a URL or in the Basic authorization it makes, gone, the longest form first. A secret under
-// six bytes stays as plain text, where it would collide with reason text too often; its Basic authorization, eight bytes
-// or more, still goes.
+// redact is what a refused row may carry: every secret of the run and row, raw, as it travels in a URL or in the Basic
+// authorization it makes, gone, the longest form first. A secret under six bytes stays as plain text, where it would
+// collide with reason text too often; its Basic authorization, eight bytes or more, still goes, and in the URL of an asn
+// row the token goes whatever its length. A URL shows as the row has it: a key typed into it is no known secret (#5492).
 func (cfg ExtrasConfig) redact(s string, x Extra) string {
-	if _, query, ok := strings.Cut(x.URL, "?"); ok && query != "" {
-		s = strings.ReplaceAll(s, "?"+query, "?[redacted]") // whole, though a space would end urlQuery's match
+	if x.Kind == "asn" && cfg.ASNToken != "" {
+		s = strings.ReplaceAll(s, x.URL+rawURLEncode(cfg.ASNToken), x.URL+"[redacted]")
 	}
-	s = urlQuery.ReplaceAllString(s, "$1?[redacted]")
-	s = urlUserinfo.ReplaceAllString(s, "$1[redacted]@")
 	forms := slices.Concat(output.SecretForms(cfg.MaxMindAccount, cfg.MaxMindKey), output.SecretForms("", cfg.ASNToken),
 		output.SecretForms("", cfg.Top1MToken), output.SecretForms(x.Username, x.Password))
 	slices.SortFunc(forms, func(a, b string) int { return len(b) - len(a) })

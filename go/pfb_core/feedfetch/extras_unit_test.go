@@ -250,9 +250,9 @@ func TestATop1MListWithoutRoomKeepsTheList(t *testing.T) {
 	}
 }
 
-// A self-hosted source's transfer error never carries the URL's query into the refusal: a key in a configured Blacklist
-// URL stays out of what the verbs log.
-func TestATransferRefusalCarriesNoQuery(t *testing.T) {
+// A self-hosted source's transfer error names the URL as the row has it, its query too: a key typed into a Blacklist URL
+// is no known secret (#5492).
+func TestATransferRefusalNamesTheURLAsConfigured(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -266,8 +266,8 @@ func TestATransferRefusalCarriesNoQuery(t *testing.T) {
 	db := t.TempDir()
 	res := f.DownloadExtras(context.Background(), feedfetch.ExtrasConfig{DBDir: db}, []feedfetch.Extra{{Kind: "blacklist",
 		URL: "http://lists.example:" + port + "/bl.tar.gz?key=qtoken", Dir: db, Download: "bl.tar.gz", File: "bl.tar.gz", Name: "BL"}})
-	if r := res.Rows[0]; res.OK || r.Reason == "" || strings.Contains(r.Reason+r.Detected, "qtoken") {
-		t.Errorf("(ok, reason, detected) = (%v, %q, %q), want a refusal without the query", res.OK, r.Reason, r.Detected)
+	if r := res.Rows[0]; res.OK || !strings.Contains(r.Reason, "/bl.tar.gz?key=qtoken") {
+		t.Errorf("(ok, reason, detected) = (%v, %q, %q), want a refusal naming the URL with its query", res.OK, r.Reason, r.Detected)
 	}
 }
 

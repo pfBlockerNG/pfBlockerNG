@@ -83,7 +83,15 @@ def test_a_hooks_save_with_core_serving_leaves_core_at_the_revision_config_xml_p
 
             rows = php_json(vm, "pfb_core_settings()['hooks']['rows']")
             expected = [
-                {"id": "0", "when": "pre", "script": SCRIPT_PRE, "description": "", "timeout": 45, "enabled": True}
+                {
+                    "id": "0",
+                    "when": "pre",
+                    "script": SCRIPT_PRE,
+                    "description": "",
+                    "timeout": 45,
+                    "enabled": True,
+                    "credentialSets": [],
+                }
             ]
             assert rows == expected, f"the adapter's read must list the saved row: {rows}"
             after = config_revision(vm)
