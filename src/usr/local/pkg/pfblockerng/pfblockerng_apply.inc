@@ -1399,6 +1399,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb_alias_lists_all	= array();		// An array of all active aliases. ('Reputation' enabled)
 	$pfb_geoip_alias_lists	= array();		// GeoIP aliases of the "Changes found" branch, loaded this pass (issue #5211).
 	$pfb_dedup_families	= array();		// Alias => family of every Deny alias De-Duplication covers, in configuration order (pfb_ip_dedup_family_walk()).
+	$pfb_geoip_origs	= array();		// GeoIP alias of a De-Duplication family => its saved Continent data (issue #5211).
 	$pfb_alias_members_now	= array();		// IP alias => its member list this pass (recorded once the tables are applied).
 	$pfb_alias_members_held	= array();		// IP aliases left as they are this pass: they keep their recorded member list.
 	$pfb_alias_member_files_now	= array();	// IP alias => its members that have a member file this pass.
@@ -4071,13 +4072,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						// Collect active alias lists (Used for pfctl update when 'Reputation' is enabled).
 						$pfb_alias_lists_all[] = "{$cc_alias}";
 
-						// Compare existing (original file) and new Continent data. An alias file that differs from the
-						// Continent file (the De-Duplication family load added entries a refused table lacked) is published
-						// again from it.
+						// Compare existing (original file) and new Continent data
 						if ($continent == $continent_ex && !empty($pfctlck)
 						    && $pfb['reuse'] == ''
 						    && file_exists("{$pfbfolder}/{$cc_alias}.txt")
-						    && @md5_file("{$pfbfolder}/{$cc_alias}.txt") === @md5_file("{$pfb['aliasdir']}/{$cc_alias}.txt")
 						    && !file_exists("{$pfb['dbdir']}/geoip.update")) {
 							if (!$pfb['save']) {
 								$log = "\n[ {$cc_alias} ]{$logtab} exists.";
@@ -4166,6 +4164,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							    ...pfb_list_rule_args($pfbarr));
 							if (pfb_ip_dedup_family_member($pfb['dup'] === PfbToggle::On, $continent_config)) {
 								$pfb_dedup_families[$cc_alias] = $vtype;
+								$pfb_geoip_origs[$cc_alias] = "{$pfborig}/{$cc_alias}.orig";
 							}
 						}
 						else {
@@ -5489,6 +5488,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	#	pfSense Integration	#
 	#################################
 
+	// issue #5211: the De-Duplication family load below may add to a GeoIP alias file the entries a refused table of its
+	// family lacks. That GeoIP alias drops its saved data after the load, so the next pass publishes its data again.
+	$pfb_geoip_alias_md5 = array();
+	foreach ($pfb_geoip_origs as $pfb_cc => $pfb_cc_orig) {
+		$pfb_geoip_alias_md5[$pfb_cc] = @md5_file("{$pfb['aliasdir']}/{$pfb_cc}.txt");
+	}
+
 	// If 'Rule Changes' are found, utilize the 'filter_configure()' function, if not, utilize 'pfctl replace' command
 	// Captured here (before the if/else) so it is always defined at the post-hook emit.
 	$pfb_ip_unlock_forced = FALSE;
@@ -5659,6 +5665,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		}
 	}
 	unset($rules, $new_rules, $orig_rules_nocreated, $new_rules_nocreated);
+
+	foreach ($pfb_geoip_origs as $pfb_cc => $pfb_cc_orig) {
+		if (@md5_file("{$pfb['aliasdir']}/{$pfb_cc}.txt") !== $pfb_geoip_alias_md5[$pfb_cc]) {
+			unlink_if_exists($pfb_cc_orig);
+		}
+	}
+	unset($pfb_geoip_alias_md5, $pfb_cc, $pfb_cc_orig);
 
 
 	#################################
