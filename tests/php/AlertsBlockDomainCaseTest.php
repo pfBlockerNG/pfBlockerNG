@@ -204,7 +204,7 @@ final class AlertsBlockDomainCaseTest extends TestCase
 		$this->assertSame([...$kept, 'keep.example.org'], $run['whitelist'], 'only the entries the chosen Block removes are gone');
 		$this->assertSame(['ads.partner.example'], $run['custom']);
 		$this->assertStringContainsString("[ ads.partner.example ] is still whitelisted by {$named}: delete it from the DNSBL Whitelist "
-			. 'to block the name.', urldecode($run['message']));
+			. 'to block the name.', $run['message']);
 	}
 
 	/**
@@ -223,7 +223,7 @@ final class AlertsBlockDomainCaseTest extends TestCase
 	{
 		$run = $this->block('ads.partner.example', $wildcard, [...$entries, 'keep.example.org']);
 
-		$this->assertStringNotContainsString('still whitelisted', urldecode($run['message']));
+		$this->assertStringNotContainsString('still whitelisted', $run['message']);
 		$this->assertNotContains('ads.partner.example', $run['whitelist']);
 	}
 
