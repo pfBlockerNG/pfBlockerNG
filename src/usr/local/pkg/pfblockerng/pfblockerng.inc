@@ -4816,9 +4816,6 @@ function pfb_dns_listen_vips_apply(): bool {
 	foreach ($foreign as $scope) {
 		pfb_logger("\nDNS listener VIP: the {$scope['type']} DNS servers on {$scope['interface']} name " . implode(', ', $scope['servers']) . ', which pfBlockerNG did not add; the Resolver VIP is not added there', 1);
 	}
-	foreach ($frozen as $scope) {
-		pfb_logger("\nDNS listener VIP: the {$scope['type']} DNS servers on {$scope['interface']} are left unchanged; the interface's own address is unknown", 1);
-	}
 	$next = [];
 	$rows = config_get_path('virtualip/vip', []);
 	foreach ([4, 6] as $family) {
@@ -4868,7 +4865,8 @@ function pfb_dns_listen_vips_apply(): bool {
 	// new one in its place, or goes when the list already names the new one. Every other entry stays.
 	$packed = static fn (mixed $address): string|false => is_string($address) ? @inet_pton($address) : FALSE;
 	$gone = array_diff(array_map($packed, array_column($live['down'] ?? [], 'subnet')), array_map($packed, array_column($live['up'] ?? [], 'subnet')));
-	$keep = static function (string $path, ?string $new) use ($added, $packed, $gone, &$next, &$changed, &$dhcp_changed): void {
+	$followed = [];	// path => log line, for a list that got the new VIP this way
+	$keep = static function (string $path, ?string $new) use ($added, $packed, $gone, &$next, &$changed, &$dhcp_changed, &$followed): void {
 		$list = config_get_path($path, []);
 		$list = is_array($list) ? $list : [];
 		$edited = FALSE;
@@ -4890,7 +4888,7 @@ function pfb_dns_listen_vips_apply(): bool {
 		if ($edited) {
 			config_set_path($path, array_values($list));
 			$changed = $dhcp_changed = TRUE;
-			pfb_logger("\nDNS listener VIP: {$path} named the Resolver VIP that is replaced; " . ($new === NULL ? 'it is taken out there' : "it names {$new} now"), 1);
+			$followed[$path] = "\nDNS listener VIP: {$path} named the Resolver VIP that is replaced; " . ($new === NULL ? 'it is taken out there' : "it names {$new} now");
 		}
 	};
 	foreach (['dhcpd' => 4, 'dhcpdv6' => 6] as $section => $family) {
@@ -4913,6 +4911,9 @@ function pfb_dns_listen_vips_apply(): bool {
 			}
 		}
 	}
+	foreach (array_diff_key($frozen, $followed) as $scope) {
+		pfb_logger("\nDNS listener VIP: the {$scope['type']} DNS servers on {$scope['interface']} are left unchanged; the interface's own address is unknown", 1);
+	}
 	if (PfbConfig::read('dns/pfb_dns') !== PfbToggle::On && pfb_dns_proxy_saved() === NULL) {
 		$active = pfb_dns_proxy_tokens((string) config_get_path('unbound/active_interface', ''));
 		$wanted = $active === [] || in_array('all', $active, TRUE) || $vips === [] ? [] : ['lo0', ...array_values($vips)];
@@ -4928,6 +4929,9 @@ function pfb_dns_listen_vips_apply(): bool {
 	if ($changed) {
 		if (pfb_dns_config_write_failed(write_config($live !== [] ? PFB_VIP_WRITE_DESCR : 'pfBlockerNG: saving DNS listener advertisements'))) {
 			return FALSE;
+		}
+		foreach ($followed as $line) {
+			pfb_logger($line, 1);
 		}
 		if ($live !== []) {
 			pfb_vip_rows_live($live);
