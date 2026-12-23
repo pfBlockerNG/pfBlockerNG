@@ -1,0 +1,98 @@
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/FilterlogDaemonTrait.php';
+
+use PHPUnit\Framework\TestCase;
+
+/**
+ * issue #5544: a database open error does not hold up the filter-log daemon while error.log stays locked.
+ *
+ * pfb_open_sqlite() writes its error messages to error.log; the daemon opens the IP cache for each new IP row.
+ */
+final class FilterlogErrorLogLockTest extends TestCase
+{
+	use FilterlogDaemonTrait;
+
+	private const TRACKER = '5544001';
+
+	private const KEPT = "kept row\n";
+
+	/**
+	 * Scenario: the IP cache cannot be opened and another process keeps error.log locked for the whole run.
+	 * Given a blocked packet,
+	 * When the daemon reads it and its input ends,
+	 * Then it ends on its own (the lock is still held), ip_block.log has the packet's row,
+	 * and the locked error.log is left as it was.
+	 */
+	public function testTheDaemonGoesOnWhileErrorLogStaysLockedAndTheCacheCannotOpen(): void
+	{
+		$holder = NULL;
+		try {
+			$run = $this->runFilterlogLines(
+				[['tracker' => self::TRACKER, 'action' => 'block', 'alias' => 'pfB_Threats_v4']],
+				[$this->blockLine()],
+				['deny/Abuse_v4.txt' => "203.0.113.10\n"],
+				[],
+				function (string $root) use (&$holder): void {
+					// A folder in the place of the cache database: every open of it fails.
+					$this->assertTrue(mkdir($root . '/db/ip_cache.sqlite'), 'fixture: put a folder where the IP cache goes');
+					$path = $root . '/log/error.log';
+					file_put_contents($path, self::KEPT);
+					$holder = fopen($path, 'c');
+					$this->assertIsResource($holder, 'fixture: open error.log to lock it');
+					$this->assertTrue(flock($holder, LOCK_EX | LOCK_NB), 'fixture: lock error.log');
+				},
+			);
+			$this->assertSame(
+				self::KEPT,
+				(string) file_get_contents($run['root'] . '/log/error.log'),
+				"the locked error.log is left as it was\nchild stderr:\n" . $run['stderr']
+			);
+		} finally {
+			if (is_resource($holder)) {
+				flock($holder, LOCK_UN);
+				fclose($holder);
+			}
+		}
+
+		$rows = $this->parseIpLog($run['logs']['block']);
+		$this->assertSame(
+			['pfB_Threats_v4'],
+			array_column($rows, 'alias'),
+			"ip_block.log has the blocked packet's row\nrows:\n" . $this->formatRows($rows) . "\nchild stderr:\n" . $run['stderr']
+		);
+	}
+
+	/**
+	 * Scenario: the IP cache cannot be opened and error.log is not locked.
+	 * Then error.log gets the message of both open attempts.
+	 */
+	public function testAnOpenErrorIsWrittenToAnUnlockedErrorLog(): void
+	{
+		$run = $this->runFilterlogLines(
+			[['tracker' => self::TRACKER, 'action' => 'block', 'alias' => 'pfB_Threats_v4']],
+			[$this->blockLine()],
+			['deny/Abuse_v4.txt' => "203.0.113.10\n"],
+			[],
+			function (string $root): void {
+				$this->assertTrue(mkdir($root . '/db/ip_cache.sqlite'), 'fixture: put a folder where the IP cache goes');
+			},
+		);
+
+		$errors = (string) @file_get_contents($run['root'] . '/log/error.log');
+		$this->assertStringContainsString('DNSBL_SQL: Failed to open DB - Query ip cache', $errors, "error.log names the failed open\nerror.log:\n{$errors}");
+		$this->assertStringContainsString('DNSBL_SQL: Failed to open DB 2nd attempt - Query ip cache', $errors, "error.log names the failed second attempt\nerror.log:\n{$errors}");
+	}
+
+	private function blockLine(): string
+	{
+		return $this->filterlogLine([
+			'tracker' => self::TRACKER,
+			'src' => '203.0.113.10',
+			'dport' => '8000',
+			'stamp' => $this->bsdPrefix(time() - 60),
+		], 'block');
+	}
+}
