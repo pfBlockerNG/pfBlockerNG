@@ -128,6 +128,14 @@ final class IpUrlHostColumnTest extends TestCase
 			'NUL and a port in brackets'       => ["http://[93.184.216.3\x004:80]/x", [], 0],
 			'NUL in a mapped name'             => ["http://[::ffff:93.184.216.3\x004.example]/x", [], 0],
 
+			// Rows that only look like a URL, and text after the host that is no port, read as on release/4.0.
+			'scheme and a number, a column'    => ['http:1.1,8.8.8.8', ['8.8.8.8'], 0],
+			'scheme and a port, then a range'  => ['https:443,1.2.3.4-1.2.3.10', ['1.2.3.4/30', '1.2.3.8/31', '1.2.3.10'], 0],
+			'scheme, address, two columns'     => ['https:93.184.216.34:443:c2', ['93.184.216.34'], 0],
+			'address, then a quoted mail'      => ['http://93.184.216.34,"user@8.8.8.8"', ['93.184.216.34', '8.8.8.8'], 0],
+			'name, then a range for a port'    => ['http://name.example:1.2.3.4-1.2.3.10', ['1.2.3.4/30', '1.2.3.8/31', '1.2.3.10'], 0],
+			'address, then a port range'       => ['http://93.184.216.34:80-90', ['93.184.216.34'], 0],
+
 			// Leading zeros, past the 253 characters of a DNS name.
 			'padded hex host'                  => ["http://0x{$zeros}5db8d822/x", ['93.184.216.34'], 0],
 			'padded octal host'                => ["http://{$zeros}135.0270.0330.042/x", ['93.184.216.34'], 0],

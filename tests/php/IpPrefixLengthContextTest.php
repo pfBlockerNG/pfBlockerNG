@@ -60,6 +60,8 @@ final class IpPrefixLengthContextTest extends TestCase
 			'query, then a column'          => ['_v4', 'http://name.example/x?id=1,8.8.8.0/24', ['8.8.8.0/24']],
 			'url, query, then a column'     => ['_v4', 'http://8.8.8.0/24?x=1,1.2.3.0/24', ['8.8.8.0', '1.2.3.0/24']],
 			'query, semicolon, column'      => ['_v4', 'http://name.example/x?ip=8.8.8.1/1;y=2,8.8.4.0/24', ['8.8.8.1', '8.8.4.0/24']],
+			'query, semicolon then a network' => ['_v4', 'http://name.example/x?id=1;8.8.8.0/24', ['8.8.8.0/24']],
+			'path column, then a fragment'  => ['_v4', 'http://name.example/path,note#8.8.8.0/24', ['8.8.8.0/24']],
 			'query, then a pipe column'     => ['_v4', 'http://name.example/x?id=1|8.8.8.0/24', ['8.8.8.0/24']],
 			'query, remark in parentheses'  => ['_v4', 'http://a.example/x?y=1(8.8.8.0/24)', ['8.8.8.0/24']],
 			// A URL later in the row is read the same way.
@@ -70,7 +72,8 @@ final class IpPrefixLengthContextTest extends TestCase
 			'url, slash then backslash'     => ['_v4', 'http:/\\8.8.8.1/1', ['8.8.8.1']],
 			'url with backslashes'          => ['_v4', 'https:\\\\8.8.8.1/24', ['8.8.8.1']],
 			'url, slashes then backslash'   => ['_v4', 'http://\\8.8.8.1/1', ['8.8.8.1']],
-			'url without slashes, hex host' => ['_v4', 'http:0x08080801/1', ['8.8.8.1']],
+			// Without '/' after the colon, only a plain address and a port are read as a host: 'proto:value' rows stay text.
+			'url without slashes, hex host' => ['_v4', 'http:0x08080801/1', []],
 			'url without slashes, network'  => ['_v4', 'http:8.8.8.1/24 8.8.4.0/24', ['8.8.8.1', '8.8.4.0/24']],
 			'IPv6 query value, then a flag' => ['_v6', 'http://name.example/x?ip=2a00:1450::5/1&debug', ['2a00:1450::5']],
 			'IPv6 query value, HTML text'   => ['_v6', '<a href="/x?ip=2a00:1450::5/1&amp;y=2">x</a>', ['2a00:1450::5']],
