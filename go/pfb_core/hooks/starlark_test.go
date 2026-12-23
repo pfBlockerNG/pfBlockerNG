@@ -140,8 +140,8 @@ func TestAStarlarkHookIsKilledAtItsTimeout(t *testing.T) {
 	}
 }
 
-// A .star hook starts no program (issue #5715). WHEN a hook, or a file it loads, names run(), which it had, THEN it fails before it
-// does anything and its log says that run() was removed and what can start programs instead. A script's own run() is not touched.
+// A .star hook starts no program (issue #5715). WHEN a hook, or a file it loads, names run(), which it had, THEN it fails before
+// hook(ctx) runs and its log says that run() was removed and what can start programs instead. A script's own run() is not touched.
 func TestAStarlarkHookThatNamesRunIsToldItWasRemoved(t *testing.T) {
 	if hookstest.AsUser(t) {
 		return
@@ -157,6 +157,7 @@ func TestAStarlarkHookThatNamesRunIsToldItWasRemoved(t *testing.T) {
 		{"a file it loads", "load(\"lib.star\", \"restart\")\n\ndef hook(ctx):\n    restart()\n", "def restart():\n    run([])\n", true},
 		{"its own run()", "def run(argv):\n    print(\"own \" + argv[0])\n\ndef hook(ctx):\n    run([\"x\"])\n", "", false},
 		{"another undefined name", "def hook(ctx):\n    gone()\n", "", false},
+		{"a name that starts with run", "def hook(ctx):\n    runner()\n", "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()

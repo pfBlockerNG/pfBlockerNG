@@ -105,7 +105,7 @@ def hook(ctx):
 			t.Errorf("want %q in what the kernel says of the .star hook's process:\n%s", want, process)
 		}
 	}
-	for _, not := range []string{"ROOTS_TOKEN", "\nHOME="} {
+	for _, not := range []string{"ROOTS_TOKEN", "\nHOME=", "\nPATH="} {
 		if strings.Contains(process, not) {
 			t.Errorf("%q of root's environment reached the .star hook's process:\n%s", not, process)
 		}
