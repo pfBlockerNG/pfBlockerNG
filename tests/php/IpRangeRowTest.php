@@ -172,6 +172,9 @@ final class IpRangeRowTest extends TestCase
 			'blank before the hyphen'     => ['8.8.4.0 -8.8.4.255', ['8.8.4.0/24'], ['8.8.4.0/24']],
 			'blanks, then an address'     => ['8.8.4.0 - 8.8.4.255,93.184.216.34', ['8.8.4.0/24', '93.184.216.34'], ['8.8.4.0/24', '93.184.216.34']],
 			'address, then a remark'      => ['8.8.8.8 - name', ['8.8.8.8'], ['8.8.8.8']],
+			// A network is no end of a range: the address and the network load as written.
+			'address, blanks, a network'  => ['8.8.4.0 - 8.8.5.0/24', ['8.8.4.0'], ['8.8.4.0', '8.8.5.0/24']],
+			'address, hyphen, a network'  => ['8.8.4.0-8.8.5.0/24', ['8.8.4.0', '8.8.5.0/24'], ['8.8.4.0', '8.8.5.0/24']],
 			// A tab is a column: a hyphen in a column of its own between two addresses makes no range.
 			'hyphen in a tab column'      => ["8.8.4.0\t-\t8.8.4.255", ['8.8.4.0', '8.8.4.255'], ['8.8.4.0', '8.8.4.255']],
 			'hyphen in a tab column, name' => ["8.8.4.0\t-\t8.8.4.255\tname", ['8.8.4.0', '8.8.4.255'], ['8.8.4.0', '8.8.4.255']],
@@ -207,6 +210,7 @@ final class IpRangeRowTest extends TestCase
 			// A network and an address round a hyphen are searched, as on an IPv4 list ('8.8.8.0/24-8.8.8.1').
 			'network, then an address'       => ['2607:f8b0:4000::/48-2607:f8b0:4000::1', ['2607:f8b0:4000::', '2607:f8b0:4000::1']],
 			'address, then a network'        => ['2001:db8::1-2001:db8::ff/64', ['2001:db8::1', '2001:db8::ff/64']],
+			'the same network twice'         => ['2001:db8:1::/48-2001:db8:1::/48', ['2001:db8:1::/48']],
 		];
 	}
 
