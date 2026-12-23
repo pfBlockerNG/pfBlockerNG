@@ -1550,7 +1550,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	// One process can run several passes: each pass takes its own inventory and builds its own rule templates.
 	$pfb['existing'] = $pfb['actual'] = array_fill_keys(array('match', 'permit', 'deny', 'native', 'dnsbl'), array());
-	$pfb['custom_deny'] = array();	// Deny Custom List headers, for the pMAX/dMAX passes (pfblockerng.sh, pfbcustomlists)
+	$pfb['custom_deny'] = array();	// Deny Custom List headers, for the pMAX/dMAX passes and the closing report's duplication listings (pfblockerng.sh, pfbcustomlists)
 	foreach (array('permit_inbound', 'permit_outbound', 'deny_inbound', 'deny_outbound', 'match_inbound',
 	    'match_outbound', 'permit_self', 'deny_self', 'match_self') as $pfb_template) { $pfb[$pfb_template] = array(); }
 
@@ -4939,7 +4939,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// change. Consumed by pfb_ip_suppress_body_active() / pfb_ip_closing_pass_active().
 	$pfb_recompute_ran_v4 = FALSE;
 	$pfb_recompute_ran_v6 = FALSE;
-	// pfblockerng.sh reads it as ${pfbcustomlists}, which says how the pMAX/dMAX passes treat the lists named here.
+	// pfblockerng.sh reads it as ${pfbcustomlists}, which says how the pMAX/dMAX passes and the closing report's duplication listings treat the lists named here.
 	pfb_ip_recompute_memberlist_write("{$pfb['dbdir']}/pfb_recompute_custom.lists", $pfb['custom_deny']);
 
 	foreach (array('v4', 'v6') as $pfb_rec_family) {
