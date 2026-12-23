@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /** The configured regex textarea remains an opaque stored blob in MAIN. */
@@ -23,6 +24,8 @@ final class RegexIniTransportTest extends TestCase
 		mkdir($this->tmp, 0777, TRUE);
 		$GLOBALS['pfb'] = array_merge($this->originalPfb, [
 			'logdir'          => $this->tmp,
+			'log'             => "{$this->tmp}/pfblockerng.log",
+			'errlog'          => "{$this->tmp}/error.log",
 			'unbound_py_conf' => "{$this->tmp}/pfb_unbound.ini",
 			'unbound_py_wh'   => "{$this->tmp}/pfb_whitelist.txt",
 			'unbound_py_sources' => "{$this->tmp}/pfb_sources.json",
@@ -94,6 +97,39 @@ final class RegexIniTransportTest extends TestCase
 	{
 		$ini = $this->emit('on', '');
 		$this->assertStringNotContainsString('regex_list =', $ini);
+	}
+
+	/** @return array<string,array{0:string}> A stored value the page never writes: not one line of base64. */
+	public static function valuesThatAreNoBase64Line(): array
+	{
+		return [
+			'more settings after a line break' => ["Zm9v\npython_control = on\n[x]"],
+			'trailing line break'              => ["Zm9v\n"],
+			'trailing line break, length of base64' => ["Zm9\n"],
+			'base64 wrapped over two lines'    => ["Zm9v\nYmFy"],
+			'plain text'                       => ['^ads\\.example\\.com$'],
+			'text after the padding'           => ['Zm8=Zm8='],
+			'a word of base64 letters'         => ['example'],
+			'one padding character too many'   => ['Zm9v='],
+		];
+	}
+
+	#[DataProvider('valuesThatAreNoBase64Line')]
+	public function testWriterSkipsAndLogsAValueThatIsNotOneLineOfBase64(string $stored): void
+	{
+		$log = "{$this->tmp}/pfblockerng.log";
+		$strip = static fn(string $ini): string => (string) preg_replace('/File created:.* ]/', 'File created: ]', $ini);
+		$good = $this->emit('on', base64_encode('^main\\.example\\.com$'));
+		$this->assertStringContainsString('regex_list =', $good, 'control: a base64 value is written');
+		$this->assertStringNotContainsString('Regex List', (string) @file_get_contents($log), 'control: a base64 value logs nothing');
+		$empty = $strip($this->emit('on', ''));
+
+		$ini = $strip($this->emit('on', $stored));
+
+		$this->assertSame($empty, $ini, 'the ini is the one an empty Regex List gives');
+		$this->assertStringContainsString('Regex List', (string) @file_get_contents($log), 'the skipped value is logged');
+		$errors = (string) @file_get_contents("{$this->tmp}/error.log");
+		$this->assertSame(1, substr_count($errors, 'Regex List'), "one error line per ini, got:\n{$errors}");
 	}
 
 	/**

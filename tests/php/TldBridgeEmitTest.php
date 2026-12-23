@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /** PHP-side TLD bridge tests exercise the writer and manifest at runtime. */
@@ -143,6 +144,107 @@ final class TldBridgeEmitTest extends TestCase
 		]);
 		$this->assertMatchesRegularExpression('/^tld_allow\s*=\s*off$/m', $ini);
 		$this->assertMatchesRegularExpression('/^tld_allow_list\s*=\s*$/m', $ini);
+	}
+
+	/** @return array<string,array{0:string}> A stored entry that is no TLD. */
+	public static function invalidTldEntries(): array
+	{
+		return [
+			'line break and more settings' => ["net\npython_nolog = on\npython_control = on\n[x]"],
+			'carriage return'              => ["net\rcom"],
+			'blank inside'                 => ['a b'],
+			'percent sign'                 => ['a%b'],
+			'other punctuation'            => ['com;net'],
+			'invalid UTF-8'                => ["n\xffet"],
+			'byte-order mark'              => ["\u{FEFF}net"],
+		];
+	}
+
+	/** A stored entry that is no TLD stays out of the ini and is logged; the valid entries around it are written. */
+	#[DataProvider('invalidTldEntries')]
+	public function testInvalidTldAllowEntryIsSkippedAndLoggedAndTheOthersAreWritten(string $invalid): void
+	{
+		$valid = ['tld_allow_gtld' => 'com,org', 'tld_allow_cctld' => 'uk', 'tld_allow_itld' => '', 'tld_allow_bgtld' => ''];
+		$expected = $this->withoutTimestamp($this->emitIni('on', $valid));
+		$this->assertMatchesRegularExpression('/^tld_allow_list\s*=\s*com,org,uk$/m', $expected);
+		$this->assertStringNotContainsString('TLD Allow', $this->log(), 'control: a valid selection logs nothing');
+
+		$ini = $this->emitIni('on', ['tld_allow_gtld' => "com,{$invalid},org"] + $valid);
+
+		$this->assertSame($expected, $this->withoutTimestamp($ini), 'the ini is the one the valid entries alone give');
+		$this->assertStringContainsString('TLD Allow', $this->log(), 'the skipped entry is logged');
+		$this->assertStringContainsString('[ ' . pfb_filter_log_value($invalid) . ' ]', $this->log(), 'the log names the skipped entry');
+		$errors = (string) @file_get_contents("{$this->tmp}/error.log");
+		$this->assertSame(1, substr_count($errors, pfb_filter_log_value($invalid)), "one error line per ini, got:\n{$errors}");
+	}
+
+	/** Without one valid entry TLD Allow is written off, as with empty lists: "on" would name no TLD that is allowed. */
+	#[DataProvider('invalidTldEntries')]
+	public function testTldAllowIsOffWhenNoStoredEntryIsValid(string $invalid): void
+	{
+		$ini = $this->emitIni('on', ['tld_allow_gtld' => $invalid, 'tld_allow_cctld' => $invalid]);
+		$this->assertMatchesRegularExpression('/^tld_allow\s*=\s*off$/m', $ini);
+		$this->assertMatchesRegularExpression('/^tld_allow_list\s*=\s*$/m', $ini);
+	}
+
+	/** Blanks around an entry and empty entries (a firewall without a domain stores "arpa,,...") are no invalid entry. */
+	public function testBlanksAndEmptyTldAllowEntriesAreDroppedWithoutALogLine(): void
+	{
+		$ini = $this->emitIni('on', ['tld_allow_gtld' => "arpa,, com ,net\n"]);
+		$this->assertMatchesRegularExpression('/^tld_allow_list\s*=\s*arpa,com,net$/m', $ini);
+		$this->assertStringNotContainsString('TLD Allow', $this->log());
+	}
+
+	/** @return array<string,array{0:string,1:string}> a stored non-ASCII TLD with a root dot, what is written */
+	public static function rootDotTlds(): array
+	{
+		return [
+			'root dot'                              => ['公司.', '公司.'],
+			'root dot and an invisible character'   => ["公司.\u{FE00}", '公司.'],
+			'ASCII, root dot, invisible character'  => ["com.\u{FE00}", 'com.'],
+		];
+	}
+
+	/** A TLD the filter accepts in its cleaned form is written in that form: the module strips the root dot itself. */
+	#[DataProvider('rootDotTlds')]
+	public function testATldWithARootDotIsWrittenAsTheFilterReturnsIt(string $stored, string $written): void
+	{
+		$this->assertSame($written, pfb_filter($stored, PFB_FILTER_TLD, 'test'), 'premise: what the filter returns');
+
+		$ini = $this->emitIni('on', ['tld_allow_gtld' => "net,{$stored},org"]);
+
+		$this->assertMatchesRegularExpression("/^tld_allow_list\\s*=\\s*net,{$written},org$/m", $ini);
+		$this->assertStringNotContainsString('TLD Allow', $this->log());
+	}
+
+	/** Every TLD the page offers is written: the check drops nothing a user can select. */
+	public function testEveryTldThePageOffersIsWritten(): void
+	{
+		require_once __DIR__ . '/PageStatementLoader.php';
+		$scope = pfb_test_page_eval(
+			pfb_test_page_region('src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php', '$tld_list = array();', '// $input_errors and $savemsg are read unconditionally'),
+			[]
+		);
+		$fields = [];
+		foreach (['gtld' => 'gTLD', 'cctld' => 'ccTLD', 'itld' => 'iTLD', 'bgtld' => 'bgTLD'] as $field => $list) {
+			$this->assertNotEmpty($scope['tld_list'][$list], "premise: the page has a {$list} list");
+			$fields["tld_allow_{$field}"] = implode(',', array_keys($scope['tld_list'][$list]));
+		}
+
+		$ini = $this->emitIni('on', $fields);
+
+		preg_match('/^tld_allow_list\s*=\s*(.*)$/m', $ini, $match);
+		$this->assertSame(implode(',', $fields), $match[1] ?? '');
+	}
+
+	private function withoutTimestamp(string $ini): string
+	{
+		return (string) preg_replace('/File created:.* ]/', 'File created: ]', $ini);
+	}
+
+	private function log(): string
+	{
+		return (string) @file_get_contents("{$this->tmp}/pfblockerng.log");
 	}
 
 	public function testPslPolicyIniPreservesCanonicalTldStorageByteForByte(): void
