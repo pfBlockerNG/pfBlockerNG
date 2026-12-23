@@ -4323,9 +4323,9 @@ function pfb_vip_rows_live(array $live): void {
 // pinned by tests/php/PfbFilterContractTest.php.
 // issue #3540: a policy receiver creates the VIP only at the synced pfb_dnsvip_auto4/6 address (not free =
 // no VIP + $pfb['dnsbl_vip_conflict'] finding); any other node publishes the address it uses.
-// Returns FALSE iff config.xml did not take the VIP write (no VIP is brought down or up live then).
-// $live: a caller that passes [] and gets it back filled has a VIP to take off its interface: the change is in the config
-// copy only, and the caller writes it, then hands $live to pfb_vip_rows_live().
+// Returns FALSE iff config.xml refused the VIP write this call made (no VIP is brought down or up live then).
+// $live: a caller that passes [] and gets it back filled, with TRUE, has a VIP to take off its interface: nothing is written
+// yet, the change is in the config copy only. The caller writes it, then hands $live to pfb_vip_rows_live().
 function pfb_manage_dnsbl_vip(string $mode, bool $listen = FALSE, ?array &$live = NULL): bool {
 	global $pfb;
 
