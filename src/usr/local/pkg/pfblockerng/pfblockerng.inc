@@ -2559,6 +2559,16 @@ function pfb_filter_log_value($input): string {
 	return pfb_log_value($input, PFB_FILTER_LOG_VALUE_MAX);
 }
 
+// The PFB_FILTER_TLD check, for a caller that must not log. issue #1723: a non-ASCII (IDN) TLD is converted to its
+// punycode candidate before the charset check (the read path IDN-converts separately). issue #1812: nontransitional
+// CONTEXTJ validation rejects forbidden joiner placements.
+function pfb_tld_valid(string $tld): bool {
+	if (preg_match('/[^\x00-\x7F]/', $tld)) {
+		$tld = (string) pfb_idn_to_ascii($tld, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+	}
+	return preg_match('/^[a-zA-Z0-9_\.\-]+$/', $tld) === 1;
+}
+
 // Function to filter/sanitize user input.
 //
 // ADR-48: $reject_detail is an optional by-ref out-param for the PFB_FILTER_FILE_MIME /
@@ -2898,17 +2908,8 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			}
 			break;
 		case PFB_FILTER_TLD:
-			// Validate TLD. issue #1723: a non-ASCII (IDN) TLD is converted to its
-			// punycode candidate before the charset check; on success the ORIGINAL
-			// input is returned (the read path IDN-converts separately). issue #1812:
-			// nontransitional CONTEXTJ validation rejects forbidden joiner placements.
-			$candidate = $input;
-			if (preg_match('/[^\x00-\x7F]/', $input)) {
-				$input     = pfb_idn_root_dot($input);
-				$candidate = pfb_idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
-				$candidate = empty($candidate) ? FALSE : $candidate;
-			}
-			if (($candidate !== FALSE) && preg_match("/^[a-zA-Z0-9_\.\-]+$/", $candidate)) {
+			$input = pfb_idn_root_dot($input);
+			if (pfb_tld_valid($input)) {
 				$result = htmlspecialchars($input);
 			}
 			break;
@@ -18760,28 +18761,49 @@ function pfb_dnsbl_ini_inputs(): void {
 	$pfb['dnsbl_control_legacy'] = pfb_cfg_toggle_read($dnsblconfig['pfb_control_legacy'] ?? '');
 }
 
-// The ini's [MAIN] switches that decide which shipped files the build reads besides the manifest
-// (pfb_unbound_py_resident_files()), from the gateway-loaded DNSBL settings. Unset settings read as off.
-function pfb_unbound_py_resident_switches(): array {
-	global $pfb;
-
-	$tld_allow = 'off';
-	$tld_allow_list = '';
-	if (($pfb['dnsbl_tld_allow'] ?? NULL) === PfbToggle::On) {
-		foreach (['tld_allow_gtld', 'tld_allow_cctld', 'tld_allow_itld', 'tld_allow_bgtld'] as $field) {
-			if (!empty($pfb['dnsblconfig'][$field])) {
-				$tld_allow = 'on';
-				$tld_allow_list .= ',' . $pfb['dnsblconfig'][$field];
+/**
+ * The valid TLDs of the stored TLD Allow selections (dnsbl/tld_allow_*), in stored order. The page stores picker entries,
+ * but a policy sync or a restored configuration can hold other text, which must not reach pfb_unbound.ini.
+ *
+ * @param ?array<int,string> $refused Out: the entries that are no TLD.
+ * @return array<int,string>
+ */
+function pfb_tld_allow_entries(array $dnsblconfig, ?array &$refused = NULL): array {
+	$valid = $refused = array();
+	foreach (array('tld_allow_gtld', 'tld_allow_cctld', 'tld_allow_itld', 'tld_allow_bgtld') as $field) {
+		$stored = $dnsblconfig[$field] ?? '';
+		foreach (is_string($stored) ? explode(',', $stored) : array() as $tld) {
+			$tld = trim($tld);
+			if ($tld === '') {
+				continue;
+			}
+			// What pfb_filter() accepts, without its log line: this runs on every settings load, the ini writer logs.
+			if (preg_match('/[\p{Cc}\x{FEFF}]/u', $tld) === 0 && pfb_tld_valid($tld)) {
+				$valid[] = $tld;
+			} else {
+				$refused[] = $tld;
 			}
 		}
-		$tld_allow_list = ltrim($tld_allow_list, ',');
+	}
+	return $valid;
+}
+
+// The ini's [MAIN] switches that decide which shipped files the build reads besides the manifest
+// (pfb_unbound_py_resident_files()), from the gateway-loaded DNSBL settings. Unset settings read as off.
+function pfb_unbound_py_resident_switches(?array &$refused_tlds = NULL): array {
+	global $pfb;
+
+	$refused_tlds = array();
+	$tld_allow_list = '';
+	if (($pfb['dnsbl_tld_allow'] ?? NULL) === PfbToggle::On) {
+		$tld_allow_list = implode(',', pfb_tld_allow_entries($pfb['dnsblconfig'] ?? array(), $refused_tlds));
 	}
 	return array(
 		'python_hsts'			=> (($pfb['dnsbl_hsts'] ?? NULL) === PfbToggle::On) ? 'on' : 'off',
 		'python_tld_wildcard'		=> !empty($pfb['dnsbl_tld_wildcard']) ? 'on' : 'off',
 		'psl_feed_private_policy'	=> ($pfb['dnsbl_psl_feed_private_policy'] ?? NULL)?->toStored() ?? '',
 		'psl_feed_icann_policy'		=> ($pfb['dnsbl_psl_feed_icann_policy'] ?? NULL)?->toStored() ?? '',
-		'tld_allow'			=> $tld_allow,
+		'tld_allow'			=> $tld_allow_list !== '' ? 'on' : 'off',
 		'tld_allow_list'		=> $tld_allow_list,
 	);
 }
@@ -18801,7 +18823,10 @@ function pfb_unbound_python_ini($mode, ?string $now = NULL): string {
 		'psl_feed_icann_policy'		=> $psl_feed_icann_policy,
 		'tld_allow'			=> $tld_allow,
 		'tld_allow_list'		=> $tld_allow_list,
-	] = pfb_unbound_py_resident_switches();
+	] = pfb_unbound_py_resident_switches($refused_tlds);
+	if ($refused_tlds !== array()) {
+		pfb_logger("\n TLD Allow: skipped " . count($refused_tlds) . " stored value(s) that are no TLD, the first is [ " . pfb_filter_log_value($refused_tlds[0]) . " ]", 2);
+	}
 	$psl_include_private = ($pfb['dnsbl_psl_include_private'] === PfbToggle::On) ? 'on' : 'off';
 	$psl_allow_private = ($pfb['dnsbl_psl_allow_private'] === PfbToggle::On) ? 'on' : 'off';
 
@@ -18856,7 +18881,12 @@ forwarding	= {$forwarding}
 
 EOF;
 	if ($pfb['dnsbl_regex'] === PfbToggle::On && isset($pfb['dnsbl_regex_list']) && !empty($pfb['dnsbl_regex_list'])) {
-		$pfb_py_conf .= "regex_list = {$pfb['dnsbl_regex_list']}\n";
+		// The page stores one line of base64; a line break in any other text would add ini lines.
+		if (preg_match('/^[A-Za-z0-9+\/]+={0,2}$/D', $pfb['dnsbl_regex_list']) === 1) {
+			$pfb_py_conf .= "regex_list = {$pfb['dnsbl_regex_list']}\n";
+		} else {
+			pfb_logger("\n Regex List: skipped, the stored value is not one line of base64", 2);
+		}
 	}
 
 	if ($pfb['dnsbl_noaaaa'] === PfbToggle::On && isset($pfb['dnsbl_noaaaa_list']) && !empty($pfb['dnsbl_noaaaa_list'])) {
@@ -23459,9 +23489,9 @@ function pfb_dnsbl_vip_demand(array $dconfig, array $groups, array $blconfig): b
 	return $uses_vip('default') && (
 		(pfb_cfg_toggle_read($field('pfb_regex')) === PfbToggle::On && !empty($field('pfb_regex_list')))
 		|| pfb_cfg_idn_mode_read($field('pfb_idn')) !== PfbIdnMode::Off
-		// Like the INI writer: TLD Allow is on only with a selection in one of its buckets.
+		// Like the INI writer: TLD Allow is on only with a valid TLD in one of its buckets.
 		|| (pfb_cfg_toggle_read($field('tld_allow')) === PfbToggle::On
-		    && array_filter(array_map($field, ['tld_allow_gtld', 'tld_allow_cctld', 'tld_allow_itld', 'tld_allow_bgtld'])))
+		    && pfb_tld_allow_entries($dconfig) !== array())
 		|| (!empty($field('tld_wildcard')) && !empty(pfb_text_area_decode($field('tld_wildcard_blacklist'), TRUE, FALSE, TRUE)))
 	);
 }
