@@ -836,4 +836,56 @@ final class V6CidrSubtractTest extends TestCase
 			@rmdir($dir);
 		}
 	}
+
+	/**
+	 * Scenario: the disk fills while the remainder is written (a file-size limit
+	 * cuts the write short).
+	 * Then the step fails, the member file is left as it was, and no .tmp stays.
+	 */
+	public function testAShortWriteKeepsThePreviousMemberFile(): void
+	{
+		$original = "2001:db8::/64\n";
+		$file     = $this->makeTempFile($original);
+		$suppfile = $this->makeTempFile("2001:db8::5353/128\n");
+
+		pcntl_signal(SIGXFSZ, SIG_IGN);
+		$this->assertTrue(posix_setrlimit(POSIX_RLIMIT_FSIZE, 512, -1), 'the file-size limit could not be set');
+		try {
+			$ok = pfb_suppress_file_v6($file, $suppfile);
+		} finally {
+			posix_setrlimit(POSIX_RLIMIT_FSIZE, -1, -1);
+			pcntl_signal(SIGXFSZ, SIG_DFL);
+		}
+
+		$this->assertFalse($ok, 'a remainder that was not written in full must not publish');
+		$this->assertSame($original, file_get_contents($file), 'the previous member file stays');
+		$this->assertFileDoesNotExist($file . '.tmp');
+	}
+
+	/**
+	 * Scenario: another process holds the lock on the .tmp file.
+	 * Then the step gives up after its bounded wait instead of waiting forever,
+	 * and the member file is left as it was.
+	 */
+	public function testALockedTmpFileFailsTheStepAfterABoundedWait(): void
+	{
+		$original = "2001:db8::/64\n";
+		$file     = $this->makeTempFile($original);
+		$suppfile = $this->makeTempFile("2001:db8::5353/128\n");
+		$tmp      = $file . '.tmp';
+		$this->tmpfiles[] = $tmp;
+		$holder   = fopen($tmp, 'c');
+		$this->assertNotFalse($holder);
+		$this->assertTrue(flock($holder, LOCK_EX), 'before: the other holder has the lock');
+
+		try {
+			$ok = pfb_suppress_file_v6($file, $suppfile);
+		} finally {
+			flock($holder, LOCK_UN);
+			fclose($holder);
+		}
+
+		$this->assertFalse($ok, 'a lock that is not taken must fail the step');
+		$this->assertSame($original, file_get_contents($file), 'the previous member file stays');
+	}
 }
