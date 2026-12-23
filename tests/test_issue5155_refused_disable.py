@@ -16,13 +16,23 @@ import pytest
 import pfb_unbound as P
 
 
+def _recorder(started: list[tuple[str, Any]]) -> Any:
+    """A stand-in for python_control_start_thread that records (name, duration) and succeeds."""
+
+    def start(name: str, _fcall: Any, arg1: Any, _arg2: Any) -> bool:
+        started.append((name, arg1))
+        return True
+
+    return start
+
+
 @pytest.mark.parametrize("duration", ["0", "3601", "60s", "-5"])
 def test_disable_with_a_duration_out_of_range_leaves_dnsbl_on(duration: str, monkeypatch: Any) -> None:
     # Given: DNSBL is on and no timer would be started
     P.pfb["python_blacklist"] = True
     P.pfb["mod_threading"] = True
-    started: list[str] = []
-    monkeypatch.setattr(P, "python_control_start_thread", lambda name, *_a: started.append(name) or True)
+    started: list[tuple[str, Any]] = []
+    monkeypatch.setattr(P, "python_control_start_thread", _recorder(started))
 
     # When: a disable command with an unusable duration is applied
     applied, msg = P.pfb_apply_control_command(["python_control", "disable", duration])
@@ -55,8 +65,8 @@ def test_disable_while_an_earlier_timer_runs_changes_nothing(monkeypatch: Any) -
     P.pfb["python_blacklist"] = True
     P.pfb["mod_threading"] = True
     monkeypatch.setattr(P, "python_control_thread", lambda name: name == "sleep")
-    started: list[str] = []
-    monkeypatch.setattr(P, "python_control_start_thread", lambda name, *_a: started.append(name) or True)
+    started: list[tuple[str, Any]] = []
+    monkeypatch.setattr(P, "python_control_start_thread", _recorder(started))
 
     # When: another timed disable is applied
     applied, msg = P.pfb_apply_control_command(["python_control", "disable", "60"])
@@ -74,9 +84,7 @@ def test_accepted_timed_disable_turns_dnsbl_off(monkeypatch: Any) -> None:
     P.pfb["mod_threading"] = True
     monkeypatch.setattr(P, "python_control_thread", lambda _name: False)
     started: list[tuple[str, Any]] = []
-    monkeypatch.setattr(
-        P, "python_control_start_thread", lambda name, _f, arg1, _a2: started.append((name, arg1)) or True
-    )
+    monkeypatch.setattr(P, "python_control_start_thread", _recorder(started))
 
     # When: a valid timed disable is applied
     applied, msg = P.pfb_apply_control_command(["python_control", "disable", "60"])
