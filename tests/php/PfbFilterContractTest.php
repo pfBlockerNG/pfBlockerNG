@@ -712,13 +712,23 @@ final class PfbFilterContractTest extends TestCase
 		];
 	}
 
-	/** The DNSBL whitelist, the TLD lists and the list editor check a row with these; it is kept as typed. */
+	/**
+	 * The DNSBL whitelist, the TLD lists and the list editor check a row with these. The Alerts buttons and the
+	 * Sync targets use the value returned, so it comes back without the character, as the root dot alone.
+	 */
 	#[DataProvider('rootDotMarkProvider')]
 	public function testAnInvisibleCharacterAfterTheRootDotIsAcceptedLikeTheRootDotAlone(string $input, int $type): void
 	{
 		$plain = (string) preg_replace('/\.[^.]+$/uD', '.', $input);
 		$this->assertSame($plain, pfb_filter($plain, $type, 'PFBL-01 contract'), 'the root dot alone is accepted');
-		$this->assertSame($input, pfb_filter($input, $type, 'PFBL-01 contract'));
+		$this->assertSame($plain, pfb_filter($input, $type, 'PFBL-01 contract'));
+	}
+
+	/** The Alerts Whitelist and TLD Exclusion buttons look the name up in the Public Suffix List. */
+	public function testAnAlertsNameWithTheCharacterAfterItsRootDotHasAPublicSuffixListName(): void
+	{
+		$domain = pfb_alerts_post_domain("example.com.\u{FE00}", 'PFBL-01 contract');
+		$this->assertSame('example.com', pfb_psl_rule_name($domain));
 	}
 
 	/** @return array<string, array{string, int}> */
