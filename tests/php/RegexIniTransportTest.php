@@ -108,6 +108,8 @@ final class RegexIniTransportTest extends TestCase
 			'base64 wrapped over two lines'    => ["Zm9v\nYmFy"],
 			'plain text'                       => ['^ads\\.example\\.com$'],
 			'text after the padding'           => ['Zm8=Zm8='],
+			'a word of base64 letters'         => ['example'],
+			'one padding character too many'   => ['Zm9v='],
 		];
 	}
 
@@ -125,6 +127,8 @@ final class RegexIniTransportTest extends TestCase
 
 		$this->assertSame($empty, $ini, 'the ini is the one an empty Regex List gives');
 		$this->assertStringContainsString('Regex List', (string) @file_get_contents($log), 'the skipped value is logged');
+		$errors = (string) @file_get_contents("{$this->tmp}/error.log");
+		$this->assertSame(1, substr_count($errors, 'Regex List'), "one error line per ini, got:\n{$errors}");
 	}
 
 	/**

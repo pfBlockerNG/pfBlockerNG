@@ -356,6 +356,7 @@ final class DnsblVipDemandTest extends TestCase
 			'regex on, empty list'      => [['pfb_regex' => 'on', 'pfb_regex_list' => ''], FALSE],
 			'regex on, absent list'     => [['pfb_regex' => 'on'], FALSE],
 			'regex off, list'           => [['pfb_regex' => '', 'pfb_regex_list' => 'cmVnZXgK'], FALSE],
+			'regex on, no base64 line'  => [['pfb_regex' => 'on', 'pfb_regex_list' => "cmVnZXgK\nx = 1"], FALSE],
 			'idn all'                   => [['pfb_idn' => 'on'], TRUE],
 			'idn confusable'            => [['pfb_idn' => 'confusable'], TRUE],
 			'idn off token'             => [['pfb_idn' => 'off'], FALSE],
