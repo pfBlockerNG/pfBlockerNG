@@ -388,7 +388,7 @@ loaded, else its lease CSV, read from every file Kea itself loads so that Kea's 
 
 *Pinholes (#5744, pfB-ZTA, in progress). `go/pfb_core/pinhole` tracks, in memory, which addresses each client got in a reply: the A and
 AAAA records of the answer and the address hints of its HTTPS and SVCB records, each for its TTL (a day at most) and 10 minutes more. `0.0.0.0` and `::`,
-which answer a blocked name, open nothing. Every reply with an address in it passes `gateway.replying()` before it is sent, whoever made it (the decider, DDR, the
+which answer a blocked name, open nothing, and one reply opens 256 addresses at most. Every reply with an address in it passes `gateway.replying()` before it is sent, whoever made it (the decider, DDR, the
 DNS name, local records). Nothing sets `gateway.pinholes` yet, so production tracks nothing, and no Outpost reads the table.*
 
 pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its listener lists and transports stay node-local) is

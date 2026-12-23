@@ -100,12 +100,12 @@ func TestRepliesOpenPinholesOnEveryTransport(t *testing.T) {
 
 // What pfB-DNS answers without the decider opens pinholes too: a local record's address is as good as any.
 func TestALocalRecordOpensAPinhole(t *testing.T) {
-	r := newRig(t, rigConfig{acl: aclMixed, beforeServe: func(g *gateway) {
-		trackPinholes(g)
-		g.records.Store(local.New([]local.Record{{Name: "nas.example", Addrs: []netip.Addr{pinholeDestination}}}))
-	}})
 	for _, tr := range transports {
 		t.Run(tr.name, func(t *testing.T) {
+			r := newRig(t, rigConfig{acl: aclMixed, beforeServe: func(g *gateway) {
+				trackPinholes(g)
+				g.records.Store(local.New([]local.Record{{Name: "nas.example", Addrs: []netip.Addr{pinholeDestination}}}))
+			}})
 			r.roundTrip(tr, clientAllowed, buildQuery(t, 7, "nas.example.", true))
 			requireTracked(t, r, clientAllowed+">192.0.2.1 11m0s")
 		})
@@ -121,12 +121,10 @@ func TestRepliesWithoutAnAllowedAddressOpenNothing(t *testing.T) {
 		requireTracked(t, r)
 	})
 	t.Run("late", func(t *testing.T) {
-		r := newRig(t, rigConfig{acl: aclMixed, timeout: time.Millisecond, grace: time.Millisecond, beforeServe: trackPinholes})
-		r.autoAnswer(func(q decidedQuery) []byte {
-			time.Sleep(50 * time.Millisecond)
-			return replyWithAddresses(t, q.wire, pinholeDestination)
-		})
-		r.roundTrip(transports[0], clientAllowed, buildQuery(t, 7, "allowed.example.", true))
+		// The grace makes the limit of the query zero: every answer comes too late.
+		r := newRig(t, rigConfig{acl: aclMixed, timeout: time.Hour, grace: -2 * time.Hour, beforeServe: trackPinholes})
+		r.autoAnswer(func(q decidedQuery) []byte { return replyWithAddresses(t, q.wire, pinholeDestination) })
+		servfailFor(t, r.roundTrip(transports[0], clientAllowed, buildQuery(t, 7, "allowed.example.", true)))
 		requireTracked(t, r)
 	})
 }

@@ -82,6 +82,8 @@ func TestAReplyOpensTheAddressesOfItsAnswer(t *testing.T) {
 		Priority: 1, Target: dnsmessage.MustNewName("."), Params: []dnsmessage.SVCParam{{Key: dnsmessage.SVCParamIPv4Hint, Value: []byte{192, 0, 2, 9}}}}}
 	noHints := dnsmessage.Resource{Header: header("www.example.", 60), Body: &dnsmessage.HTTPSResource{SVCBResource: dnsmessage.SVCBResource{
 		Priority: 1, Target: dnsmessage.MustNewName(".")}}}
+	aliasMode := dnsmessage.Resource{Header: header("www.example.", 60), Body: &dnsmessage.HTTPSResource{SVCBResource: dnsmessage.SVCBResource{
+		Priority: 0, Target: dnsmessage.MustNewName("cdn.example."), Params: []dnsmessage.SVCParam{{Key: dnsmessage.SVCParamIPv4Hint, Value: []byte{192, 0, 2, 1}}}}}}
 	otherClass := address(dest1, 60)
 	otherClass.Header.Class = dnsmessage.ClassCHAOS
 	malformed := dnsmessage.Resource{Header: header("www.example.", 60), Body: &dnsmessage.UnknownResource{Type: dnsmessage.TypeA, Data: []byte{192, 0, 2}}}
@@ -110,13 +112,18 @@ func TestAReplyOpensTheAddressesOfItsAnswer(t *testing.T) {
 		"another class": {answers(t, otherClass, address(dest2, 60)), []string{"10.0.2.3>192.0.2.2 until 11m0s"}},
 		"outside the answer": {replyOf(t, dnsmessage.Message{Authorities: []dnsmessage.Resource{address(dest1, 60)},
 			Additionals: []dnsmessage.Resource{address(dest2, 60)}}), nil},
-		"a malformed record is skipped":        {answers(t, malformed, address(dest2, 60)), []string{"10.0.2.3>192.0.2.2 until 11m0s"}},
-		"a record that is too long is skipped": {answers(t, tooLong, address(dest2, 60)), []string{"10.0.2.3>192.0.2.2 until 11m0s"}},
-		"a hint cut short is skipped":          {answers(t, badHint, address(dest2, 60)), []string{"10.0.2.3>192.0.2.2 until 11m0s"}},
-		"a TTL over a day counts as a day":     {answers(t, address(dest1, 0xffffffff)), []string{"10.0.2.3>192.0.2.1 until 24h10m0s"}},
-		"cut short":                            {good[:len(good)-1], []string{"10.0.2.3>192.0.2.1 until 11m0s"}},
-		"not a message":                        {[]byte("no"), nil},
-		"no reply":                             {nil, nil},
+		"a malformed record is skipped":               {answers(t, malformed, address(dest2, 60)), []string{"10.0.2.3>192.0.2.2 until 11m0s"}},
+		"a record that is too long is skipped":        {answers(t, tooLong, address(dest2, 60)), []string{"10.0.2.3>192.0.2.2 until 11m0s"}},
+		"a hint cut short is skipped":                 {answers(t, badHint, address(dest2, 60)), []string{"10.0.2.3>192.0.2.2 until 11m0s"}},
+		"a TTL over a day counts as a day":            {answers(t, address(dest1, 0xffffffff)), []string{"10.0.2.3>192.0.2.1 until 24h10m0s"}},
+		"the hints of an alias, which clients ignore": {answers(t, aliasMode, address(dest2, 60)), []string{"10.0.2.3>192.0.2.2 until 11m0s"}},
+		"an error that echoes the client's records": {replyOf(t, dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeFormatError},
+			Answers: []dnsmessage.Resource{address(dest1, 60)}}), nil},
+		"another opcode that echoes the client's records": {replyOf(t, dnsmessage.Message{Header: dnsmessage.Header{OpCode: 5},
+			Answers: []dnsmessage.Resource{address(dest1, 60)}}), nil},
+		"cut short":     {good[:len(good)-1], []string{"10.0.2.3>192.0.2.1 until 11m0s"}},
+		"not a message": {[]byte("no"), nil},
+		"no reply":      {nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			opened, closed := New().Open(clientA, c.reply, t0)
@@ -188,7 +195,7 @@ func fill(t *testing.T, table *Table, client netip.Addr, first, n int, ttl uint3
 	t.Helper()
 	for done := 0; done < n; {
 		var rrs []dnsmessage.Resource
-		for ; len(rrs) < 1024 && done < n; done++ {
+		for ; len(rrs) < 256 && done < n; done++ {
 			rrs = append(rrs, address(numbered(first+done), ttl+uint32(done)))
 		}
 		opened, closed := table.Open(client, answers(t, rrs...), t0)
@@ -245,26 +252,39 @@ func TestTheTotalLimitClosesThePinholeClosestToExpiry(t *testing.T) {
 	want(t, "closed after an expiry", closed, "10.0.2.3>192.0.2.2 until 11m0s")
 }
 
-// A reply with more addresses than a client may have leaves the client at its limit, with the longest-lived ones, and tells
-// of none that it did not leave open.
-func TestAReplyOverTheClientsLimit(t *testing.T) {
+// One reply opens 256 addresses at most, the first ones: it can neither hold the lock for long nor close all else of a client.
+func TestOneReplyOpensALimitedNumberOfAddresses(t *testing.T) {
+	var records []dnsmessage.Resource
+	var hints []byte
+	for i := range 300 {
+		a := netip.AddrFrom4([4]byte{198, 18, byte(i >> 8), byte(i)})
+		records = append(records, address(a, 60))
+		hints = append(hints, a.AsSlice()...)
+	}
+	https := dnsmessage.Resource{Header: header("www.example.", 60), Body: &dnsmessage.HTTPSResource{SVCBResource: dnsmessage.SVCBResource{
+		Priority: 1, Target: dnsmessage.MustNewName("."), Params: []dnsmessage.SVCParam{{Key: dnsmessage.SVCParamIPv4Hint, Value: hints}}}}}
+	for name, reply := range map[string][]byte{"records": answers(t, records...), "hints": answers(t, https)} {
+		t.Run(name, func(t *testing.T) {
+			opened, _ := New().Open(clientA, reply, t0)
+			last := netip.MustParseAddr("198.18.0.255")
+			if len(opened) != 256 || slices.ContainsFunc(opened, func(p Pinhole) bool { return last.Less(p.Destination) }) {
+				t.Fatalf("opened %d, want the first 256", len(opened))
+			}
+		})
+	}
+}
+
+// A client that had many pinholes and has one left holds the memory of one: the limits bound the memory too.
+func TestAClientsMemoryFollowsItsPinholes(t *testing.T) {
 	table := New()
-	var rrs []dnsmessage.Resource
-	for i := range 4098 {
-		rr := address(netip.AddrFrom4([4]byte{198, 18, byte(i >> 8), byte(i)}), uint32(i))
-		rr.Header.Name = dnsmessage.MustNewName(".")
-		rrs = append(rrs, rr)
+	fill(t, table, clientA, 1, 4095, 0)
+	table.Open(clientA, answers(t, address(dest1, 80000)), t0)
+	_, closed := table.Open(clientA, nil, t0.Add(12*time.Hour))
+	if len(closed) != 4095 {
+		t.Fatalf("closed %d, want 4095", len(closed))
 	}
-	table.Open(clientA, answers(t, rrs[0]), t0)
-	opened, closed := table.Open(clientA, answers(t, rrs...), t0)
-	want(t, "closed", closed, "10.0.2.3>198.18.0.0 until 10m0s")
-	if len(opened) != 4096 {
-		t.Fatalf("opened %d, want 4096", len(opened))
-	}
-	for _, p := range opened {
-		if p.Expires.Before(t0.Add(10*time.Minute + 2*time.Second)) {
-			t.Fatalf("told that %s is open, which made room for a longer-lived one", p.Destination)
-		}
+	if held := cap(table.clients[clientA].entries); held > 16 {
+		t.Fatalf("a client with 1 pinhole holds memory for %d", held)
 	}
 }
 
@@ -306,11 +326,9 @@ func TestRandomRepliesMatchAPlainMap(t *testing.T) {
 		if len(table.clients) != len(clients) || len(table.all.entries) != len(model) {
 			t.Fatalf("step %d: the table holds %d clients and %d pinholes, want %d and %d", step, len(table.clients), len(table.all.entries), len(clients), len(model))
 		}
-		for _, c := range table.clients {
-			for _, e := range c.open {
-				if table.all.entries[e.at[inAll]] != e || c.queue.entries[e.at[inClient]] != e {
-					t.Fatalf("step %d: a queue does not hold the pinhole to %s where it says", step, e.Destination)
-				}
+		for _, e := range table.open {
+			if table.all.entries[e.at[inAll]] != e || table.clients[e.Client].entries[e.at[inClient]] != e {
+				t.Fatalf("step %d: a queue does not hold the pinhole to %s where it says", step, e.Destination)
 			}
 		}
 	}

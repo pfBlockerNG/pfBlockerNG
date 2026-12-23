@@ -15,6 +15,7 @@ import (
 const (
 	grace     = 10 * time.Minute // a pinhole outlives its record's TTL by this: applications reuse addresses
 	maxTTL    = 24 * time.Hour   // a longer TTL counts as this, Unbound's default limit: the TTL is the remote server's to choose
+	maxReply  = 256              // addresses taken from one reply, the first ones
 	maxClient = 4096             // pinholes of one client
 	maxTotal  = 65536            // pinholes of all clients
 )
@@ -28,22 +29,21 @@ type Pinhole struct {
 // Table holds the open pinholes in memory. Its methods are safe for concurrent use.
 type Table struct {
 	mu      sync.Mutex
-	clients map[netip.Addr]*client
+	open    map[key]*entry
+	clients map[netip.Addr]*queue // each client's own pinholes; a client without one is not there
 	all     queue
 }
 
-type client struct {
-	open  map[netip.Addr]*entry // by destination
-	queue queue
-}
+type key struct{ client, destination netip.Addr }
 
 // New is an empty Table.
-func New() *Table { return &Table{clients: map[netip.Addr]*client{}, all: queue{which: inAll}} }
+func New() *Table {
+	return &Table{open: map[key]*entry{}, clients: map[netip.Addr]*queue{}, all: queue{which: inAll}}
+}
 
-// Open opens the addresses of reply's answer to the client it goes to. An address that is open already stays open for the
-// longer of the two times. opened is what is open now and was not before; closed is what has expired by now, for any
-// client, and what made room at a limit: the pinholes closest to their expiry, and one of this
-// reply's only when it alone has more than a client may have. No pinhole is in both.
+// Open opens the addresses of reply's answer to the client it goes to; one that is open already keeps the longer of its two
+// times. opened is what was not open before. closed is what has expired by now, for any client, and what made room at a
+// limit: the pinholes closest to their expiry, but none of this reply's. No pinhole is in both.
 func (t *Table) Open(to netip.Addr, reply []byte, now time.Time) (opened, closed []Pinhole) {
 	to = to.Unmap().WithZone("")
 	found := addresses(reply)
@@ -53,8 +53,9 @@ func (t *Table) Open(to netip.Addr, reply []byte, now time.Time) (opened, closed
 	renewed := map[*entry]bool{}
 	for addr, ttl := range found {
 		e := &entry{Pinhole: Pinhole{Client: to, Destination: addr, Expires: now.Add(min(ttl, maxTTL) + grace)}}
-		if c := t.clients[to]; c != nil && c.open[addr] != nil {
-			if old := t.close(c.open[addr]); old.Expires.After(e.Expires) {
+		if old := t.open[key{to, addr}]; old != nil {
+			t.close(old)
+			if old.Expires.After(e.Expires) {
 				e.Expires = old.Expires
 			}
 			renewed[e] = true
@@ -64,17 +65,8 @@ func (t *Table) Open(to netip.Addr, reply []byte, now time.Time) (opened, closed
 	for len(t.all.entries) > 0 && !t.all.entries[0].Expires.After(now) {
 		closed = append(closed, t.close(t.all.entries[0]))
 	}
-	if len(entries) > maxClient { // the longest-lived ones
-		slices.SortFunc(entries, func(a, b *entry) int { return b.Expires.Compare(a.Expires) })
-		for _, e := range entries[maxClient:] {
-			if renewed[e] {
-				closed = append(closed, e.Pinhole)
-			}
-		}
-		entries = entries[:maxClient]
-	}
-	for c := t.clients[to]; c != nil && len(c.queue.entries)+len(entries) > maxClient; {
-		closed = append(closed, t.close(c.queue.entries[0]))
+	for q := t.clients[to]; q != nil && len(q.entries)+len(entries) > maxClient; {
+		closed = append(closed, t.close(q.entries[0]))
 	}
 	for len(t.all.entries)+len(entries) > maxTotal {
 		closed = append(closed, t.close(t.all.entries[0]))
@@ -90,22 +82,22 @@ func (t *Table) Open(to netip.Addr, reply []byte, now time.Time) (opened, closed
 
 // add puts e in the table; t.mu is held.
 func (t *Table) add(e *entry) {
-	c := t.clients[e.Client]
-	if c == nil {
-		c = &client{open: map[netip.Addr]*entry{}, queue: queue{which: inClient}}
-		t.clients[e.Client] = c
+	q := t.clients[e.Client]
+	if q == nil {
+		q = &queue{which: inClient}
+		t.clients[e.Client] = q
 	}
-	c.open[e.Destination] = e
+	t.open[key{e.Client, e.Destination}] = e
 	heap.Push(&t.all, e)
-	heap.Push(&c.queue, e)
+	heap.Push(q, e)
 }
 
 // close takes e out of the table; t.mu is held.
 func (t *Table) close(e *entry) Pinhole {
-	c := t.clients[e.Client]
+	q := t.clients[e.Client]
+	delete(t.open, key{e.Client, e.Destination})
 	heap.Remove(&t.all, e.at[inAll])
-	heap.Remove(&c.queue, e.at[inClient])
-	if delete(c.open, e.Destination); len(c.open) == 0 {
+	if heap.Remove(q, e.at[inClient]); len(q.entries) == 0 {
 		delete(t.clients, e.Client)
 	}
 	return e.Pinhole
@@ -113,11 +105,12 @@ func (t *Table) close(e *entry) Pinhole {
 
 // addresses are what a client can connect to by reply's answer, each with the longest TTL it has there: its A and AAAA
 // records, and the address hints of its HTTPS and SVCB records. 0.0.0.0 and :: are how a blocked name is answered, and no
-// destination. A malformed record or hint is skipped; what cannot be parsed at all ends the search.
+// destination, and an error may echo records that the client sent. A malformed record or hint is skipped; what cannot be
+// parsed at all ends the search.
 func addresses(reply []byte) map[netip.Addr]time.Duration {
 	found := map[netip.Addr]time.Duration{}
 	var p dnsmessage.Parser
-	if _, err := p.Start(reply); err != nil || p.SkipAllQuestions() != nil {
+	if h, err := p.Start(reply); err != nil || h.OpCode != 0 || h.RCode != dnsmessage.RCodeSuccess || p.SkipAllQuestions() != nil {
 		return found
 	}
 	for {
@@ -129,7 +122,7 @@ func addresses(reply []byte) map[netip.Addr]time.Duration {
 			if len(raw)%size != 0 {
 				return
 			}
-			for ; len(raw) > 0; raw = raw[size:] {
+			for ; len(raw) > 0 && len(found) < maxReply; raw = raw[size:] {
 				a, _ := netip.AddrFromSlice(raw[:size])
 				if a = a.Unmap(); !a.IsUnspecified() {
 					found[a] = max(found[a], time.Duration(h.TTL)*time.Second)
@@ -137,6 +130,9 @@ func addresses(reply []byte) map[netip.Addr]time.Duration {
 			}
 		}
 		hints := func(r dnsmessage.SVCBResource) {
+			if r.Priority == 0 { // an alias: clients ignore its parameters (RFC 9460 2.4.2)
+				return
+			}
 			v4, _ := r.GetParam(dnsmessage.SVCParamIPv4Hint)
 			add(v4, 4)
 			v6, _ := r.GetParam(dnsmessage.SVCParamIPv6Hint)
@@ -205,6 +201,8 @@ func (q *queue) Pop() any {
 	last := len(q.entries) - 1
 	e := q.entries[last]
 	q.entries[last] = nil
-	q.entries = q.entries[:last]
+	if q.entries = q.entries[:last]; last < cap(q.entries)/4 {
+		q.entries = slices.Clone(q.entries) // the memory follows what is held, not what once was
+	}
 	return e
 }
