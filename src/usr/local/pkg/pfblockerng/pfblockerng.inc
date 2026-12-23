@@ -22308,7 +22308,8 @@ function pfb_ip_render_query(array $fields): array {
 	$folder_dirs	= array();
 	$query_prefix	= "|";
 	$query		= "{$pfb['grep']}";
-	$query_host	= "{$fields[15]}.txt";
+	// The whole file name of the feed: a feed whose name ends with this one's is another feed.
+	$query_host	= '/' . addcslashes((string) $fields[15], '.[]*^$\\') . '\.txt$';
 
 	if ($pfb_geoip) {
 		$folder = "{$pfb['ccdir']}/*.txt";
