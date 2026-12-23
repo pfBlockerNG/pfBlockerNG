@@ -215,6 +215,29 @@ func TestTheDNSBLBuildWritesThePolicies(t *testing.T) {
 	}
 }
 
+// Scenario (#5667): the apply gets the count of the regular expressions this Update's snapshot blocks by: Baseline's Regex List, the
+// policy's own, and those of a feed that only the policy uses. pfB-DNS still serves the previous snapshot then, so it cannot be asked.
+// A snapshot that is not written leaves the previous one served, so the request gives no count.
+func TestTheApplyIsToldHowManyRegexesTheSnapshotHolds(t *testing.T) {
+	t.Parallel()
+	for folder, want := range map[string]string{"": `"regexes":4`, "no such folder": ""} {
+		s := dnsblTree(t)
+		s.Snapshot = filepath.Join(t.TempDir(), folder, "dnsbl.snapshot")
+		stagedRegex(t, s, "Games_feed", []string{`^game[0-9]\.example$`, `^play[0-9]\.example$`})
+		out, err := s.Build(t.Context(), DNSBLInput{Settings: clientSettings(t, kidsPolicy, `,"policyOnlyGroups":[{"group":"Games"}]`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := apply.Encode(apply.Request{Trigger: "manual", Scope: "dnsbl", DNSBL: out.DNSBL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == "" && bytes.Contains(request, []byte("regexes")) || !bytes.Contains(request, []byte(want)) {
+			t.Errorf("snapshot in %q: the request is %s, want the count %q", folder, request, want)
+		}
+	}
+}
+
 // The Update builds the bypass list as the policy it becomes, though Core stores that only once it serves this Update's snapshot (issue #1617).
 func TestAnUpdateBuildsTheBypassListAsAPolicy(t *testing.T) {
 	for _, taken := range []bool{false, true} {

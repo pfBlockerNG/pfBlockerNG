@@ -63,11 +63,11 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 		rmdir_recursive($this->root);
 	}
 
-	/** One Update: the Outpost apply saves the statistics of Core's one group, DNSBL_A. */
-	private function update(): void
+	/** One Update: the Outpost apply saves the statistics of Core's one group, DNSBL_A, and of the regexes Core says its snapshot holds. */
+	private function update(?int $regexes = NULL): void
 	{
 		$this->saved = NULL;
-		$this->assertTrue(pfb_outpost_dnsbl_stats([['name' => 'A', 'entries' => 5, 'changed' => FALSE]]), 'the statistics save succeeds');
+		$this->assertTrue(pfb_outpost_dnsbl_stats([['name' => 'A', 'entries' => 5, 'changed' => FALSE]], $regexes), 'the statistics save succeeds');
 		$this->assertNotNull($this->saved, 'Core was asked to save the statistics');
 	}
 
@@ -185,7 +185,7 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 			['tldAllow' => 'on', 'tldAllowList' => [['tld' => 'info']], 'regex' => 'on', 'denyRegex' => [['pattern' => '^tracker']], 'idnMode' => 'on'],
 			['enabled' => FALSE, 'deny' => [['domain' => 'd.example']], 'tldAllow' => 'on', 'tldAllowList' => [['tld' => 'net']]],
 		]);
-		$this->update();
+		$this->update(2);
 
 		// Then each group they block by is active, and the policy that is off adds nothing
 		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_IDN' => '1', 'DNSBL_Homoglyph' => '1', 'DNSBL_Homoglyph_Suspect' => '1', 'DNSBL_TLD_Allow' => '3',
@@ -193,17 +193,36 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 		$this->assertEqualsCanonicalizing(array_keys($this->entries()), $this->saved['active']);
 	}
 
+	/**
+	 * Scenario (#5667): the regex row is Core's count of the snapshot this Update built, which holds the Group Policies' regexes and
+	 * those of the feeds only a policy uses. pfB-DNS still serves the previous snapshot, so its count answers only when Core sent none.
+	 */
+	public function testTheRegexRowIsTheCountOfTheSnapshotThisUpdateBuilt(): void
+	{
+		$this->regex = 1;
+		$this->policies([['regex' => 'on', 'denyRegex' => [['pattern' => '^ads']]]]);
+
+		$this->update(3);
+		$this->assertSame(['DNSBL_A' => '5', 'DNSBL_Regex' => '3'], $this->entries());
+		$this->assertSame(['DNSBL_A', 'DNSBL_Regex'], $this->saved['active']);
+
+		$this->update(0);
+		$this->assertSame(['DNSBL_A' => '5'], $this->entries(), 'the new snapshot holds none, whatever the previous one holds');
+
+		$this->update();
+		$this->assertSame(['DNSBL_A' => '5', 'DNSBL_Regex' => '1'], $this->entries(), 'no new snapshot: the count of the one served');
+	}
+
 	/** Scenario (#5192): Baseline and a policy both use a feature: the row counts the entries of both. */
 	public function testAPolicysEntriesAreAddedToBaselines(): void
 	{
 		$GLOBALS['pfb']['dnsbl_tld_allow'] = PfbToggle::On;
 		$GLOBALS['pfb']['dnsblconfig']['tld_allow_gtld'] = 'com,net';
-		$this->regex = 2;
-		$this->policies([['tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com']], 'regex' => 'on', 'denyRegex' => [['pattern' => '^ads'], ['pattern' => '^tracker']]]]);
+		$this->policies([['tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com']]]]);
 
 		$this->update();
 
-		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_TLD_Allow' => '3', 'DNSBL_Regex' => '4'], $this->entries());
+		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_TLD_Allow' => '3'], $this->entries());
 	}
 
 	/** Scenario (#5192): a policy that is off, or has no Deny rule and its features off or left to Baseline, makes no built-in group active. */

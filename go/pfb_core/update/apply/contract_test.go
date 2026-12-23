@@ -319,7 +319,7 @@ var writtenOtherwise = map[string]struct{ reason, message string }{
 }
 
 // The rows Core writes byte for byte as the fixture holds them: the rows of #4038 that show what Core writes.
-var writtenByteForByte = []string{"core-writes-scope-ip", "core-writes-scope-dnsbl", "core-writes-dnsbl-without-groups",
+var writtenByteForByte = []string{"core-writes-scope-ip", "core-writes-scope-dnsbl", "core-writes-dnsbl-without-groups", "core-writes-dnsbl-regexes",
 	"core-writes-scope-both", "core-writes-nothing-to-apply", "core-writes-issues-left-out"}
 
 // firstIssue is the first issue of a decoded request, or a failure of the test that names the row.
