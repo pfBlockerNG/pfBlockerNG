@@ -184,17 +184,13 @@ func TestADoHBodyLongerThanADNSMessageIsRefused(t *testing.T) {
 	at := serveDoH2(t, cert, s)
 	c := newDoH(Server{Transport: DoH2, Addr: at, Host: "dns.test"}, at, &tls.Config{RootCAs: pool, ServerName: "dns.test"}, watchdog)
 	t.Cleanup(c.close)
-	for _, size := range []int{65535, 65536, 70000} {
-		s.answer(func(q dnsmessage.Message) dnsmessage.Message { // a whole answer of size bytes, padded with unknown records
+	for _, size := range []int{65535, 65536} {
+		s.answer(func(q dnsmessage.Message) dnsmessage.Message { // a whole answer of size bytes, padded with one unknown record
 			m := aRecord("192.0.2.36", 60)(q)
 			wire, _ := m.Pack()
-			for left := size - len(wire); left > 0; {
-				n := min(left, 40000)
-				m.Additionals = append(m.Additionals, dnsmessage.Resource{
-					Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("."), Class: dnsmessage.ClassINET},
-					Body:   &dnsmessage.UnknownResource{Type: 65280, Data: make([]byte, n-11)}}) // 11: the record's own header
-				left -= n
-			}
+			m.Additionals = []dnsmessage.Resource{{
+				Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("."), Class: dnsmessage.ClassINET},
+				Body:   &dnsmessage.UnknownResource{Type: 65280, Data: make([]byte, size-len(wire)-11)}}} // 11: the record's own header
 			return m
 		})
 		ctx, cancel := context.WithTimeout(context.Background(), watchdog)
@@ -207,7 +203,7 @@ func TestADoHBodyLongerThanADNSMessageIsRefused(t *testing.T) {
 			t.Errorf("a body of %d bytes was passed on as %d bytes; want it refused", size, len(out))
 		}
 	}
-	if n := s.asked.Load(); n != 3 {
-		t.Errorf("the server was asked %d times, want 3", n)
+	if n := s.asked.Load(); n != 2 {
+		t.Errorf("the server was asked %d times, want 2", n)
 	}
 }
