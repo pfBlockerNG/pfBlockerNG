@@ -25774,7 +25774,9 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 				// issue #2666: the helper's exit status decides the ingest, which is what
 				// lets issue #2658's ceiling ride along. No unlink up front -- the
 				// '.orig' already in service must survive a refused refresh.
-				exec(pfb_extract_cmd("{$pfb['script']} xlsx {$header_esc} {$elog}"), $output, $retval);
+				// issue #5424: the helper reads the workbook from the folder of the download.
+				$xlsx_folder = rtrim(dirname($file_download), '/') === rtrim($pfb['dnsorigdir'], '/') ? ' dnsbl' : '';
+				exec(pfb_extract_cmd("{$pfb['script']} xlsx {$header_esc}{$xlsx_folder} {$elog}"), $output, $retval);
 				if (!pfb_download_extraction_succeeded($retval)) {
 					pfb_logger("\n[pfb_download] xlsx extraction failed (script exit {$retval})" . pfb_extract_cap_note($retval), 2);
 					unlink_if_exists($file_download);

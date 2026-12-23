@@ -2509,13 +2509,20 @@ processet() {
 # on a real ZIP-in-ZIP workbook -- while ${tmpdir} is a RAM disk on a default
 # use_mfs_tmpvar install.
 processxlsx() {
+	# issue #5424: dnsbl reads ${pfbdomainorig}; any other argument keeps ${pfborig}.
+	if [ "${1:-}" = 'dnsbl' ]; then
+		xlsxorig="${pfbdomainorig}"
+	else
+		xlsxorig="${pfborig}"
+	fi
+
 	if [ ! -x "${pathtar}" ]; then
 		log='Application [ TAR ] Not found, cannot proceed.'
 		echo "${log}" | tee -a "${errorlog}"
 		return 1
 	fi
 
-	if [ ! -s "${pfborig}${alias}.raw" ]; then
+	if [ ! -s "${xlsxorig}${alias}.raw" ]; then
 		echo 'XLSX download file missing'
 		echo " [ ${alias} ] XLSX download file missing [ ${now} ]" >> "${errorlog}"
 		return 1
@@ -2526,7 +2533,7 @@ processxlsx() {
 	# status the publish gate below reads. ${tmpxlsx} is "${tmpdir}/xlsx/", so this
 	# is "${tmpdir}/xlsx.rc" -- still inside the run's own 0700 mktemp directory.
 	xlsxtarrc="${tmpxlsx%/}.rc"
-	xlsxstage="${pfborig}${alias}.orig.tmp"
+	xlsxstage="${xlsxorig}${alias}.orig.tmp"
 
 	# Only ONE status may be lost to the pipe, and neither of the two that decide
 	# the feed is expendable: POSIX sh has no `pipefail` (and `set -o pipefail` is
@@ -2555,7 +2562,7 @@ processxlsx() {
 	# dropped as well: fail-closed, an address lost but never one the cell did not hold.
 	# In a workbook that line is the cell's closing tag. All three run on bytes
 	# (LC_ALL=C), whatever the caller's locale.
-	"${pathtar}" -xf "${pfborig}${alias}.raw" --no-same-owner --no-same-permissions --numeric-owner \
+	"${pathtar}" -xf "${xlsxorig}${alias}.raw" --no-same-owner --no-same-permissions --numeric-owner \
 		--no-xattrs --no-acls --no-fflags --include='*.[xX][lL][sS][xX]' --exclude='*/*' -C "${tmpxlsx}" &&
 		set -- "${tmpxlsx}"*.[xX][lL][sS][xX] &&
 		[ -f "$1" ] && [ ! -L "$1" ] &&
@@ -2646,7 +2653,7 @@ processxlsx() {
 	if [ "${xlsxrc}" -eq 0 ]; then
 		LC_ALL=C sort -u -o "${xlsxstage}" "${xlsxstage}" &&
 			chmod 644 "${xlsxstage}" &&
-			mv -f "${xlsxstage}" "${pfborig}${alias}.orig"
+			mv -f "${xlsxstage}" "${xlsxorig}${alias}.orig"
 		xlsxrc=$?
 	fi
 	rm -rf "${tmpxlsx}"* "${xlsxtarrc}"
@@ -2660,7 +2667,7 @@ processxlsx() {
 		return "${xlsxrc}"
 	fi
 
-	countf="$(grep -cv "^${ip_placeholder2}$" "${pfborig}${alias}.orig")"
+	countf="$(grep -cv "^${ip_placeholder2}$" "${xlsxorig}${alias}.orig")"
 	echo; echo "Final count [ ${countf} ]"
 	return 0
 }
@@ -2877,8 +2884,9 @@ case "${1}" in
 	xlsx)
 		# issue #2666: the tail's bare `exitnow` defaults to 0, so the status has to
 		# be threaded through here (as `recompute` does).
+		# pfblockerng.sh xlsx <alias> [dnsbl]
 		pfb_ensure_tmpdir
-		processxlsx
+		processxlsx "${3:-}"
 		exitnow "$?"
 		;;
 	remove)
