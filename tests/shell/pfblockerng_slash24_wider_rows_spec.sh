@@ -55,6 +55,27 @@ Describe 'process255() keeps a row wider than the full /24 it starts in'
 		The status should be success
 		The value "$(s24_rows ${pfbdeny}${alias}.txt)" should equal '198.51.100.0/24'
 	End
+
+	It 'keeps every row of the list when only wider rows fill the /24'
+		alias='ONLYWIDE_v4'
+		{ _h=1; while [ "$_h" -le 254 ]; do printf '10.0.0.%s/16\n' "$_h"; _h=$((_h + 1)); done
+		  printf '203.0.113.9\n'; } > "${pfbdeny}${alias}.txt"
+
+		When call process255
+		The status should be success
+		The value "$(wc -l < ${pfbdeny}${alias}.txt | tr -d ' ')" should equal 256
+		The value "$(grep -c '^10\.0\.0\.[0-9]*/16$' ${pfbdeny}${alias}.txt)" should equal 254
+		The value "$(grep -c -x -e '10.0.0.0/24' -e '203.0.113.9' ${pfbdeny}${alias}.txt)" should equal 2
+	End
+
+	It 'replaces an exact /24 row of a full /24 like its hosts, leaving one /24 row'
+		alias='EXACT_v4'
+		{ s24_hosts 198.51.100 1 253; printf '198.51.100.0/24\n'; } > "${pfbdeny}${alias}.txt"
+
+		When call process255
+		The status should be success
+		The value "$(s24_rows ${pfbdeny}${alias}.txt)" should equal '198.51.100.0/24'
+	End
 End
 
 Describe 'reputation_max() keeps a row wider than the /24 it starts in'
@@ -127,6 +148,18 @@ Describe 'reputation_pmax() keeps a row wider than the /24 it starts in'
 		The value "$(s24_rows ${pfbdeny}A_v4.txt)" should equal '198.51.100.0/22'
 		The value "$(s24_rows ${pfbdeny}Cust_v4.txt)" should equal '198.51.100.0/24'
 		The value "$(s24_rows ${masterfile})" should equal 'A_v4 198.51.100.0/22 Cust_v4 198.51.100.0/24'
+	End
+
+	It 'keeps a /16 of the list that gets the /24, in its deny file and in the masterfile'
+		max=2
+		printf '198.51.100.0/16\n198.51.100.1\n198.51.100.2\n' > "${pfbdeny}B_v4.txt"
+		printf 'B_v4 198.51.100.0/16\nB_v4 198.51.100.1\nB_v4 198.51.100.2\n' > "$masterfile"
+
+		When call reputation_pmax
+		The status should be success
+		The stdout should include 'Reputation - pMax Stats'
+		The value "$(s24_rows ${pfbdeny}B_v4.txt)" should equal '198.51.100.0/16 198.51.100.0/24'
+		The value "$(s24_rows ${masterfile})" should equal 'B_v4 198.51.100.0/16 B_v4 198.51.100.0/24'
 	End
 
 	It 'changes no list and no masterfile row when only wider rows put a /24 over the limit'
