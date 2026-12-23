@@ -171,12 +171,14 @@ final class DnsblEtIqriskSourceTest extends TestCase
 		$files = array_merge(glob("{$root}/pkg/pfblockerng/*.inc") ?: [], glob("{$root}/www/pfblockerng/*.php") ?: []);
 		$found = [];
 		foreach ($files as $file) {
-			foreach (file($file) ?: [] as $n => $text) {
+			$lines = file($file) ?: [];
+			foreach ($lines as $n => $text) {
 				if (preg_match("/(strpos|str_contains)\\([^;]*'iprepdata\\.txt'/", $text) === 1) {
-					$found[] = basename($file) . ':' . ($n + 1);
+					$in = $n > 0 && str_contains($lines[$n - 1], 'function pfb_feed_url_is_et_iqrisk(');
+					$found[] = $in ? 'pfb_feed_url_is_et_iqrisk()' : basename($file) . ':' . ($n + 1);
 				}
 			}
 		}
-		$this->assertSame([], $found, 'each place calls pfb_feed_url_is_et_iqrisk()');
+		$this->assertSame(['pfb_feed_url_is_et_iqrisk()'], $found, 'only pfb_feed_url_is_et_iqrisk() tests the URL; each place calls it');
 	}
 }
