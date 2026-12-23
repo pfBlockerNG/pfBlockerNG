@@ -262,21 +262,22 @@ function pfb_stats_pie(array $summary, int $topcount, string $stat_type): ?array
 //   leaves out the row; left as it is, the filter box shows a name as it reads;
 // - '&', '<', '>', '"' and "'", the control, format and line/paragraph separator characters (a bidi control, the soft
 //   hyphen, U+0085, ...), and a blank at either end become \xhh, one for each byte (the page matches bytes);
-// - a '!' at the start gets a backslash, so it does not turn the filter into "does not match".
+// - every '!' gets a backslash: one that starts the value, or a field of a paired value once the page splits it at
+//   its comma, would turn that filter into "does not match".
 // The DNSBL report matches its rows as pfb_hsc() writes them (convert_dnsbl_log()), so for a DNSBL Stats type the value
 // is encoded the same way first.
 function pfb_stats_filter_literal(string $value, string $stat_type): string {
 	if (str_starts_with($stat_type, 'dnsbl')) {
 		$value = pfb_hsc($value);
 	}
-	$value = preg_replace('/[\\\\^$|?*+()\[\]{}\/]/', '\\\\$0', $value);
+	$value = preg_replace('/[\\\\^$|?*+()\[\]{}\/!]/', '\\\\$0', $value);
 	$hex = static function (array $m): string {
 		return implode('', array_map(static fn(string $byte): string => sprintf('\\x%02x', ord($byte)), str_split($m[0])));
 	};
 	// Not valid UTF-8 (an older row): every byte from 0x7F up is escaped, so the value still reaches the page as it is.
 	$escaped = preg_replace_callback('/[&<>"\'\p{Cc}\p{Cf}\p{Zl}\p{Zp}]|^ +| +$/u', $hex, $value)
 		?? preg_replace_callback('/[&<>"\'\x00-\x1f\x7f-\xff]|^ +| +$/', $hex, $value);
-	return str_starts_with($escaped, '!') ? '\\' . $escaped : $escaped;
+	return $escaped;
 }
 
 // $distinct: how many distinct values a table cut to fewer rows held (pfb_dns_stats() 'distinct'); NULL when whole.
