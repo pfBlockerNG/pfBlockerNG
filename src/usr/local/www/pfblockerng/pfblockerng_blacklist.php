@@ -306,7 +306,7 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 		write_config('[ pfBlockerNG ] save DNSBL Category settings');
 		pfb_mark_pending_changes();	// applies on the next Update, not on save
 		if ($savemsg) {
-			header("Location: /pfblockerng/pfblockerng_blacklist.php?savemsg={$savemsg}");
+			header("Location: /pfblockerng/pfblockerng_blacklist.php?" . pfb_savemsg_query($savemsg));
 		} else {
 			header('Location: /pfblockerng/pfblockerng_blacklist.php');
 		}
@@ -347,9 +347,8 @@ $tab_array[]	= array(gettext('DNSBL SafeSearch'),	FALSE,	'/pfblockerng/pfblocker
 display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
 
-if (isset($_REQUEST['savemsg'])) {
-	$savemsg = str_replace('BR', '<br />', htmlspecialchars($_REQUEST['savemsg']));
-	print_info_box($savemsg, 'info');
+if (($savemsg = pfb_savemsg_read()) !== '') {
+	print_info_box(str_replace('BR', '<br />', $savemsg), 'info');
 }
 
 // Create Form

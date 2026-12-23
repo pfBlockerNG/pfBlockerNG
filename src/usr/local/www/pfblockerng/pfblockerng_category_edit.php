@@ -313,7 +313,7 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 
 			if (empty(pfb_filter($data[1], PFB_FILTER_IP, 'Category_edit addgroup'))) {
 				$savemsg = 'Cannot create new IP Whitelist! Invalid data!';
-				header("Location: /pfblockerng/pfblockerng_category_edit.php?type={$gtype}&rowid={$rowid}&savemsg={$savemsg}");
+				header("Location: /pfblockerng/pfblockerng_category_edit.php?type={$gtype}&rowid={$rowid}&" . pfb_savemsg_query($savemsg));
 				exit;
 			}
 
@@ -971,7 +971,7 @@ if ($_POST && isset($_POST['save'])) {
 		$cache_ok = $cache_stage === '';
 		pfb_mark_pending_changes();	// applies on the next Update, not on save
 		$failure = $cache_ok ? '' : '&schcache=failed&schstage=' . $cache_stage;
-		header("Location: /pfblockerng/pfblockerng_category_edit.php?type={$gtype}&rowid={$rowid}&savemsg={$savemsg}{$failure}");
+		header("Location: /pfblockerng/pfblockerng_category_edit.php?type={$gtype}&rowid={$rowid}&" . pfb_savemsg_query($savemsg) . "{$failure}");
 		exit;
 	}
 	else {
@@ -1116,8 +1116,7 @@ if (isset($savemsg)) {
 	print_info_box($savemsg);
 }
 
-if (isset($_REQUEST['savemsg']) && is_string($_REQUEST['savemsg'])) {
-	$savemsg = htmlspecialchars($_REQUEST['savemsg']);
+if (($savemsg = pfb_savemsg_read()) !== '') {
 	print_info_box($savemsg);
 }
 

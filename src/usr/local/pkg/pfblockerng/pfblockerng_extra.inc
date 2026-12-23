@@ -9320,6 +9320,19 @@ function pfb_pfctl_checked_undo(string $pfctl, string $table, string $op, string
 	return pfb_pfctl_checked_op($pfctl, $table, $op === 'add' ? 'delete' : 'add', $entry)['ok'];
 }
 
+/** The query field that carries a page's $message across its redirect; pfb_savemsg_read() returns it on the next load. */
+function pfb_savemsg_query(string $message): string
+{
+	return 'savemsg=' . urlencode($message);
+}
+
+/** The message a redirect sent with pfb_savemsg_query(), escaped for HTML; '' when there is none or it is no text. */
+function pfb_savemsg_read(): string
+{
+	$message = $_REQUEST['savemsg'] ?? '';
+	return is_string($message) ? htmlspecialchars($message) : '';
+}
+
 /** The page's answer when config.xml did not take an Alerts change: what was not done, and what the live table holds. */
 function pfb_alerts_write_refused_msg(string $what, string $table, bool $restored): string {
 	return "{$what}: the configuration could not be saved. "

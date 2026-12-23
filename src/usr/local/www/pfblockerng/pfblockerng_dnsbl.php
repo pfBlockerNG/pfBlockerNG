@@ -2634,8 +2634,7 @@ $tab_array[]	= array(gettext('DNSBL SafeSearch'),	FALSE,		'/pfblockerng/pfblocke
 display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
 
-if (isset($_REQUEST['savemsg'])) {
-	$savemsg = htmlspecialchars($_REQUEST['savemsg']);
+if (($savemsg = pfb_savemsg_read()) !== '') {
 	print_info_box($savemsg);
 }
 

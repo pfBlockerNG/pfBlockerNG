@@ -170,20 +170,20 @@ final class CategoryEditPostGuardTest extends TestCase
 		if (!function_exists('pfb_category_oracle_savemsg')) {
 			if (!preg_match(
 				'/if \(isset\(\$savemsg\)\) \{\s*print_info_box\(\$savemsg\);\s*\}'
-				. '\s*(if \(isset\(\$_REQUEST\[\x27savemsg\x27\]\).*?\})'
+				. '\s*(if \(\(\$savemsg = pfb_savemsg_read\(\)\).*?\})'
 				. '\s*\$form = new Form\(/s',
 				$src,
 				$m
 			)) {
 				throw new RuntimeException('test bootstrap: savemsg executable region not found');
 			}
-			if (strpos($m[1], 'is_string($_REQUEST[\'savemsg\'])') === FALSE) {
+			if (strpos($m[1], 'print_info_box($savemsg)') === FALSE) {
 				throw new RuntimeException('test bootstrap: savemsg executable region incomplete');
 			}
 			eval(
 				'function pfb_category_oracle_savemsg(): ?string {'
 				. ' ' . $m[1]
-				. ' return $savemsg ?? null; }'
+				. ' return $savemsg === \'\' ? null : $savemsg; }'	// null: no message box is shown
 			);
 		}
 
@@ -961,7 +961,7 @@ final class CategoryEditPostGuardTest extends TestCase
 		} catch (\TypeError $e) {
 			$this->fail('an array savemsg must not TypeError htmlspecialchars(): ' . $e->getMessage());
 		}
-		$this->assertNull($savemsg, 'an array savemsg must be ignored -- $savemsg stays unset');
+		$this->assertNull($savemsg, 'an array savemsg must be ignored -- no message box is shown');
 	}
 
 	public function testSavemsgScalarValueIsEscaped(): void
