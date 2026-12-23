@@ -71,6 +71,7 @@ final class ThreatsDomainLookupTest extends TestCase
 			'SRV service name'              => ['_sip._tcp.example.com'],
 			'TLSA name'                     => ['_443._tcp.mail.example.com'],
 			'underscore inside a host name' => ['my_host.example.com'],
+			'underscore as a whole label'   => ['_.example.com'],
 			'single label'                  => ['localhost'],
 		];
 	}
