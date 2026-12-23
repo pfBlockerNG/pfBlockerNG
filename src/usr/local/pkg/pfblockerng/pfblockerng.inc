@@ -3662,15 +3662,17 @@ function pfb_dnsbl_concat_files(string $dest, array $sources): bool {
 	return FALSE;
 }
 
-// A scheme-less '<IP>/<digits>' line: NULL = not a CIDR, FALSE = reject (a valid address with a bad
-// mask, or a numeric network -- no '/', else a URL path -- that is not a canonical dotted quad),
-// else the range with an unpadded network and a canonical mask. Padded octets are decimal (IP-feed rule).
+// A scheme-less '<IP>/<digits>' line, with a ':<port>' at its very end or none: NULL = not a CIDR,
+// FALSE = reject (a valid address with a bad mask or a port that is not 1-65535, or a numeric network
+// -- no '/', else a URL path -- that is not a canonical dotted quad), else the range with an unpadded
+// network and a canonical mask, the port dropped as after an address. Padded octets are decimal (IP-feed rule).
 function pfb_dnsbl_cidr(string $line): string|false|null {
-	if (!preg_match('#^(.+)/([0-9]+)$#D', $line, $cidr)) {
+	if (!preg_match('#^(.+)/([0-9]+)(?::([0-9]*))?$#D', $line, $cidr)) {
 		return NULL;
 	}
 	$net = pfb_ipv4_unpad($cidr[1]) ?? $cidr[1];
-	if (is_ipaddr($net) && is_subnet("{$net}/{$cidr[2]}")) {
+	$port_ok = !isset($cidr[3]) || (preg_match('/^[1-9][0-9]{0,4}$/D', $cidr[3]) === 1 && (int) $cidr[3] <= 65535);
+	if (is_ipaddr($net) && is_subnet("{$net}/{$cidr[2]}") && $port_ok) {
 		return "{$net}/" . (int) $cidr[2];
 	}
 	if (is_ipaddr($net) || (!str_contains($net, '/') && pfb_ipv4_numeric_host($net) !== NULL)) {
