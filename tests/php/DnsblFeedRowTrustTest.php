@@ -174,8 +174,8 @@ final class DnsblFeedRowTrustTest extends TestCase
 	}
 
 	/**
-	 * The rows through the parse loop's CSV state, with the loop's own transitions: the first row with two commas
-	 * turns the CSV mode on, a row no sniff knows turns it off again. The columns come from pfb_dnsbl_csv_columns().
+	 * The rows through the parse loop's CSV state, with the loop's own transitions: while it is off, a row with two
+	 * commas turns the CSV mode on, a row no sniff knows turns it off again. The columns come from pfb_dnsbl_csv_columns().
 	 *
 	 * @param list<string> $rows
 	 * @return array{staged: list<string>, skipped: int}
@@ -188,10 +188,9 @@ final class DnsblFeedRowTrustTest extends TestCase
 		$skipped = 0;
 		foreach ($rows as $row) {
 			$line = explode(' #', $row, 2)[0];
-			$csvline = $csvParser || !$runOnce ? pfb_dnsbl_csv_columns($row, $csvType) : [];
-			if (!$csvParser && !$runOnce) {
+			$csvline = $csvParser || str_contains($row, ',') ? pfb_dnsbl_csv_columns($row, $csvType) : [];
+			if (!$csvParser && str_contains($row, ',')) {
 				$csvParser = substr_count($line, ',') >= 2 || pfb_dnsbl_csv_is_bambenek($csvline);
-				$runOnce = TRUE;
 			}
 			$ip4 = [];
 			$ip6 = [];
