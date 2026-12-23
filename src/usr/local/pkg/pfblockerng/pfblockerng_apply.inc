@@ -401,17 +401,26 @@ function pfb_ip_unapplied(): array {
 
 /** Name an alias in pfb_ip_unapplied(), before its list or its alias file is replaced. */
 function pfb_ip_unapplied_mark(string $alias): void {
-	if (!in_array($alias, pfb_ip_unapplied(), TRUE)) {
-		pfb_unapplied_write('pfb_ip_unapplied', "{$alias}\n", FILE_APPEND);
+	$names = pfb_ip_unapplied();
+	if (!in_array($alias, $names, TRUE)) {
+		pfb_unapplied_write('pfb_ip_unapplied', implode("\n", [...$names, $alias]) . "\n");
 	}
 }
 
-/** Write a record of what this Update has not applied yet. One that cannot be written (a full disk) is logged once in the Update. */
-function pfb_unapplied_write(string $name, string $data, int $flags = 0): void {
+/**
+ * Replace a record of what this Update has not applied yet, whole. One that cannot be written (a full disk) keeps what it held
+ * and is logged once in the Update.
+ */
+function pfb_unapplied_write(string $name, string $data): void {
 	global $pfb;
-	if (@file_put_contents("{$pfb['dbdir']}/{$name}", $data, $flags | LOCK_EX) !== strlen($data) && empty($pfb['unapplied_write_failed'])) {
+	$path = "{$pfb['dbdir']}/{$name}";
+	if (@file_put_contents("{$path}.new", $data, LOCK_EX) === strlen($data) && @rename("{$path}.new", $path)) {
+		return;
+	}
+	@unlink("{$path}.new");
+	if (empty($pfb['unapplied_write_failed'])) {
 		$pfb['unapplied_write_failed'] = TRUE;
-		pfb_logger("\nCould not record what this Update has not applied yet [ {$pfb['dbdir']}/{$name} ]: if it ends partway, the next one may miss a changed list\n", 2);
+		pfb_logger("\nCould not record what this Update has not applied yet [ {$path} ]: if it ends partway, the next one may miss a changed list\n", 2);
 	}
 }
 
@@ -4713,7 +4722,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// this normalized output, never on the raw download.
 							$pfb_norm = pfb_feed_normalize("{$file_dwn}.orig", NULL, TRUE);
 							if (pfb_ip_norm_reuse_skip($downloaded_fresh, (bool) $custom, $orig_content_stale,
-							    $pfb_norm['changed'], file_exists("{$pfbfolder}/{$header}.txt"), $pfb_user_script,
+							    $pfb_norm['changed'], file_exists("{$pfbfolder}/{$header}.txt") && !$pfb_unfinished, $pfb_user_script,
 							    $pfbreuse_on, isset($list['dnsblip']))) {
 								pfb_logger("\n[ {$header} ]{$logtab} unchanged after normalization.\n", 1);
 								unlink_if_exists("{$pfbfolder}/{$header}.update");
