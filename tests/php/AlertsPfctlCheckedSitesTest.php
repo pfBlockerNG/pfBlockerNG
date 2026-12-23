@@ -1122,6 +1122,82 @@ SH
 		$this->assertFileExists("{$GLOBALS['pfb']['permitdir']}/Whitelist_custom_v6.update");
 	}
 
+	/**
+	 * Store the IPv<vtype> groups $groups; the Permit group 'Whitelist' at row 0, with no Custom List, receives the IP.
+	 *
+	 * @param list<array{string, list<string>}> $others name and Headers of each further group of the same type
+	 * @param list<string> $own_headers the Headers of the group 'Whitelist'
+	 */
+	private function storeIpGroups(string $vtype, array $others, array $own_headers = []): void
+	{
+		$group = static fn (string $name, array $headers): array => ['aliasname' => $name, 'action' => 'Permit_Outbound',
+			'custom' => '', 'row' => array_map(static fn (string $h): array => ['header' => $h, 'url' => '/x'], $headers)];
+		$groups = [$group('Whitelist', $own_headers)];
+		foreach ($others as [$name, $headers]) {
+			$groups[] = $group($name, $headers);
+		}
+		$GLOBALS['config']['installedpackages']["pfblockernglistsv{$vtype}"]['config'] = $groups;
+	}
+
+	/** @return array<string, array{string, string, list<array{string, list<string>}>, list<string>, string}> */
+	public static function permitHeadersInTheWay(): array
+	{
+		return [
+			'IPv4, a source of another group' => ['4', '198.51.100.40', [['Partners', ['Whitelist_custom']]], [], 'Partners'],
+			'IPv4, a source of the same group' => ['4', '198.51.100.40', [], ['Whitelist_custom'], 'Whitelist'],
+			'IPv6, a source of another group' => ['6', '2001:db8::40', [['Partners', ['Whitelist_custom']]], [], 'Partners'],
+		];
+	}
+
+	/**
+	 * Issue #5519. Given a Permit group with no Custom List, and a source whose Header is that Custom List's name
+	 * When  an IP is added to the group's Permit alias from the Alerts page
+	 * Then  it is refused before pfctl runs, the message names the Header and its group, and nothing is written
+	 *
+	 * @param list<array{string, list<string>}> $others
+	 * @param list<string> $own_headers
+	 */
+	#[DataProvider('permitHeadersInTheWay')]
+	public function testIpWhiteFirstEntryIsRefusedWhenASourceHasTheCustomListsName(string $vtype, string $ip, array $others,
+		array $own_headers, string $source): void
+	{
+		$table = "pfB_Whitelist_v{$vtype}";
+		$this->storeIpGroups($vtype, $others, $own_headers);
+		$before = $GLOBALS['config']['installedpackages'];
+		$clists = ["ipwhitelist{$vtype}" => [$table => ['base64_idx' => 0, 'data' => []]]];
+
+		$result = pfb_alerts_ip_action('ip_white', $ip, $table, '', $clists, []);
+
+		$this->assertStringContainsString("The IP [ {$ip} ] was not added to the [ {$table} ] Permit Alias customlist", $result['savemsg']);
+		$this->assertStringContainsString("The Header 'Whitelist_custom' of the group '{$source}' and the Custom List of the group 'Whitelist'",
+			$result['savemsg']);
+		$this->assertTrue($result['redirect']);
+		$this->assertFileDoesNotExist($this->logPath, 'a refused entry must not call pfctl');
+		$this->assertSame($before, $GLOBALS['config']['installedpackages'], 'a refused entry stores no Custom List');
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
+		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['aliasdir']}/{$table}.txt");
+		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['permitdir']}/Whitelist_custom_v{$vtype}.update");
+	}
+
+	/**
+	 * Issue #5519. Given a Permit group with no Custom List, beside sources whose Headers are other names, a group of the
+	 * other IP type, or the name in another case
+	 * When  an IP is added to its Permit alias
+	 * Then  it is added as before
+	 */
+	public function testIpWhiteFirstEntryIsAddedWhenNoSourceOfTheTypeHasTheCustomListsName(): void
+	{
+		$this->storeIpGroups('4', [['Partners', ['Others_custom', 'whitelist_custom', 'Feed']]]);
+		$this->storeIpGroups('6', [['Partners', ['Whitelist_custom']]]);
+		$clists = ['ipwhitelist4' => ['pfB_Whitelist_v4' => ['base64_idx' => 0, 'data' => []]]];
+
+		$result = pfb_alerts_ip_action('ip_white', '198.51.100.41', 'pfB_Whitelist_v4', '', $clists, []);
+
+		$this->assertSame('The IP [ 198.51.100.41 ] has been added to the [ pfB_Whitelist_v4 ] Permit Alias customlist.', $result['savemsg']);
+		$this->assertSame(base64_encode("198.51.100.41\n"),
+			$GLOBALS['config']['installedpackages']['pfblockernglistsv4']['config'][0]['custom']);
+	}
+
 	public function testIpWhiteDescriptionRejectsMissingNestedDataShape(): void
 	{
 		$table = 'pfB_Hostile_v4';
