@@ -218,6 +218,10 @@ file: a category selected after its provider's download was built. One without a
 the provider's next download runs it and reports it. A category never published makes no scheduled Update due
 (`go/pfb_core/update/worklist/worklist.go` `Build`).*
 
+*Amendment 2026-12-23 (issue #5718): a `manual` Update with `force` `download` or `both` also runs every Custom List of its scope,
+with that force and from the settings as they are, in a group updated `Never` too. The feeds of such a group stay out of it.
+Before, it left the Custom Lists as an earlier Update had built them (`go/pfb_core/update/worklist/worklist.go` `walk`).*
+
 ### 4. Locks
 
 | Lock today | Where | After |

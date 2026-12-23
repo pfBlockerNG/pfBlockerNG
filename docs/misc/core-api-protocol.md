@@ -793,8 +793,9 @@ earlier group holds (a row of a hidden group included). A new group cannot take 
 project; a new feed cannot take the header of any stored row of its type that does not project. Edit these entries on
 the Groups page first. A write leaves a hidden group's own fields and rows untouched; the one exception is the type-wide
 rule above: a header Core drops from the type is removed from every group of the type, hidden ones included.
-A write flags no custom list for a rebuild: Core rebuilds every group's custom list from the projection on each Update
-(issue #4450).
+A write flags no custom list for a rebuild: Core rebuilds every enabled group's custom list from the projection on each `manual`
+Update of its scope, whatever the `force`, and on each `apply` Update (issues #4450 and #5718). A `scheduled` or `retry` Update
+leaves it alone when it checks feeds, and rebuilds it when it runs only for a changed Extra or an apply still owed.
 
 `listClass` (issue #4031) is where the Update pass keeps the group's list, derived by the adapter and never stored: `none` for a
 `Disabled` group; `native` when either Advanced Inbound or Outbound invert (`autoaddrnot_in`, `autoaddrnot_out`) is stored `on`
