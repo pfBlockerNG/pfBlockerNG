@@ -2191,7 +2191,7 @@ function pfb_hsc($value) {
 	// #1814 exists to keep rendering. No entity htmlspecialchars() emits is in this set, so
 	// running after it cannot corrupt one.
 	//
-	// Only the bidi set, not all of \p{C}: this is the encode chokepoint for every Alerts
+	// Only these characters, not all of \p{C}: this is the encode chokepoint for every Alerts
 	// and Reports cell, and \p{C} would also take newlines and tabs out of values that may
 	// legitimately carry them.
 	// The marks (U+061C, U+200E, U+200F), the embedding/override set (U+202A-U+202E) and
