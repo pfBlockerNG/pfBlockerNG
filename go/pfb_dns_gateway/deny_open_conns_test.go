@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -138,4 +140,123 @@ func TestDenyEndsAStreamlessDoQConnectionKeptUpByPings(t *testing.T) {
 	}
 	requireConnClosed(t, conn, rfcDoQRequestCancelled)
 	eventually(t, "the denied connection to free its slots", func() bool { return r.g.doqConns.n.Load() == 0 && doqHeld(r.g, clientAllowed) == 0 })
+}
+
+// A trusted front end that names the client in a PROXY header opens one connection per client, so the connection is that
+// client's: a deny ends it, over HTTP/1.1 and HTTP/2, whether the client is denied when it asks or a reload denies it
+// later, as a direct client's connection ends.
+func TestDenyEndsTheDoHConnectionWhosePROXYHeaderNamesTheClient(t *testing.T) {
+	const frontEnd = "127.0.0.6"
+	for _, h2 := range []bool{false, true} {
+		t.Run(protoName(h2)+"/denied when it asks", func(t *testing.T) {
+			r, m, addr := newDoHRig(t, frontEnd)
+			if r.g.tcpIdle <= watchdog {
+				t.Fatalf("the gateway's idle limit %v must outlast the wait for the end %v", r.g.tcpIdle, watchdog)
+			}
+			named := newDoHClient(t, addr, m, dohOptions{source: frontEnd, h2: h2, prefix: pp2TCP(clientDenied+":51000", "192.0.2.1:443")})
+			if resp, err := named.http.Do(named.get(dnsParam(buildQuery(t, 0, "example.", true)))); err == nil {
+				resp.Body.Close()
+				t.Fatalf("the denied client the PROXY header names got a response (status %d)", resp.StatusCode)
+			}
+			eventually(t, "the connection whose PROXY header names the denied client to end", func() bool { return openClients(r.g) == 0 && peersListed(r.g) == 0 })
+			r.requireNoOtherQuery()
+		})
+		t.Run(protoName(h2)+"/denied by a reload", func(t *testing.T) {
+			r, m, addr := newDoHRig(t, frontEnd)
+			if r.g.tcpIdle <= watchdog {
+				t.Fatalf("the gateway's idle limit %v must outlast the wait for the end %v", r.g.tcpIdle, watchdog)
+			}
+			r.autoAnswer(echoAnswer)
+			named := newDoHClient(t, addr, m, dohOptions{source: frontEnd, h2: h2, prefix: pp2TCP(clientAllowed+":51000", "192.0.2.1:443")})
+			if resp, _ := named.do(named.get(dnsParam(buildQuery(t, 0, "before.example.", true)))); resp.StatusCode != http.StatusOK {
+				t.Fatalf("before the deny: the client the PROXY header names got status %d, want 200", resp.StatusCode)
+			}
+			r.nextQuery()
+			if n := openClients(r.g); n != 1 {
+				t.Fatalf("before the deny: %d DoH connections open, want 1", n)
+			}
+			rewriteACL(t, r, aclMixed+"access-control: "+clientAllowed+"/32 deny\n")
+			eventually(t, "the deny to end the connection whose PROXY header names the client", func() bool { return openClients(r.g) == 0 && peersListed(r.g) == 0 })
+		})
+	}
+}
+
+// A trusted front end whose PROXY header names no client (LOCAL) names its clients by X-Forwarded-For: a refused one does
+// not end the connection that carries the others.
+func TestTrustedFrontEndWithALocalPROXYHeaderKeepsItsConnection(t *testing.T) {
+	const frontEnd = "127.0.0.6"
+	// A LOCAL header may carry an address block; its source names no client either.
+	withAddresses := pp2TCP(clientDenied+":51000", "192.0.2.1:443")
+	withAddresses[len(pp2Signature)] = 0x20 // LOCAL
+	for _, h2 := range []bool{false, true} {
+		for _, local := range []struct {
+			name   string
+			header []byte
+		}{{"no address block", pp2(0, 0x00, nil)}, {"an address block naming a denied client", withAddresses}} {
+			t.Run(protoName(h2)+"/"+local.name, func(t *testing.T) {
+				r, m, addr := newDoHRig(t, frontEnd)
+				r.autoAnswer(echoAnswer)
+				front := newDoHClient(t, addr, m, dohOptions{source: frontEnd, h2: h2, prefix: local.header})
+				query := buildQuery(t, 0x6666, "example.", true)
+				for i := range 3 {
+					reused := false
+					req := front.get(dnsParam(query), "X-Forwarded-For", clientRefused)
+					req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+						GotConn: func(info httptrace.GotConnInfo) { reused = info.Reused }}))
+					resp, body := front.do(req)
+					if resp.StatusCode != http.StatusOK {
+						t.Fatalf("request %d got status %d, want 200 carrying REFUSED", i+1, resp.StatusCode)
+					}
+					requireRefused(t, query, body)
+					if i > 0 && !reused {
+						t.Fatalf("request %d needed a new connection: a client named by X-Forwarded-For ended the one the front end shares", i+1)
+					}
+				}
+				r.requireNoOtherQuery()
+			})
+		}
+	}
+}
+
+// The connection whose PROXY header names the client is that client's from its TLS handshake, before it asks anything: a
+// client denied already is refused the handshake, and a reload that denies the client ends a connection that has sent
+// only the HTTP/2 preface.
+func TestDenyEndsTheDoHConnectionWhosePROXYHeaderNamesTheClientBeforeItAsks(t *testing.T) {
+	const frontEnd = "127.0.0.6"
+	preface := append([]byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"), 0, 0, 0, 4, 0, 0, 0, 0, 0) // and an empty SETTINGS frame
+	open := func(t *testing.T, addr netip.AddrPort, m tlsMaterial, client string) {
+		t.Helper()
+		raw := dialRawFrom(t, addr.String(), frontEnd)
+		t.Cleanup(func() { _ = raw.Close() })
+		if _, err := raw.Write(pp2TCP(client+":51000", "192.0.2.1:443")); err != nil {
+			t.Fatal(err)
+		}
+		c := tls.Client(raw, m.clientConfig("h2"))
+		_ = c.SetDeadline(time.Now().Add(watchdog))
+		if c.Handshake() == nil {
+			_, _ = c.Write(preface)
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		client string
+		reload bool
+	}{
+		{"denied already", clientDenied, false},
+		{"denied by a reload", clientAllowed, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, m, addr := newDoHRig(t, frontEnd)
+			if r.g.tcpIdle <= watchdog {
+				t.Fatalf("the gateway's idle limit %v must outlast the wait for the end %v", r.g.tcpIdle, watchdog)
+			}
+			open(t, addr, m, c.client)
+			if c.reload {
+				eventually(t, "the connection to be served", func() bool { return openClients(r.g) == 1 })
+				rewriteACL(t, r, aclMixed+"access-control: "+clientAllowed+"/32 deny\n")
+			}
+			eventually(t, "the connection whose PROXY header names the denied client to end", func() bool { return openClients(r.g) == 0 && peersListed(r.g) == 0 })
+			r.requireNoOtherQuery()
+		})
+	}
 }
