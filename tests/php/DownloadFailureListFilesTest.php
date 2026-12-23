@@ -144,6 +144,22 @@ final class DownloadFailureListFilesTest extends TestCase
 	}
 
 	/**
+	 * Scenario: DNSBL IP is off, its Advanced Inbound "Invert" setting is still on (which routes DNSBL IP
+	 * to the native folder), and a DNSBLIP_v6 list is still on disk there with the address.
+	 * Then no block is reported: nothing blocks with that list.
+	 */
+	public function testADnsblFeedHostIsNotLookedUpInTheNativeDnsblIpListWhenDnsblIpIsOff(): void
+	{
+		$GLOBALS['config']['installedpackages']['pfblockerngdnsblsettings']['config'][0] = ['autoaddrnot_in' => 'on'];
+		$this->assertTrue(mkdir("{$this->dir}/native", 0755, TRUE));
+		file_put_contents("{$this->dir}/native/DNSBLIP_v6.txt", self::ADDR . "\n");
+
+		$log = $this->reportDnsbl();
+
+		$this->assertStringNotContainsString('Firewall IP block found', $log);
+	}
+
+	/**
 	 * Scenario: the DNSBL loop that reports the failure holds its own list detail in $pfbarr.
 	 * Then the report leaves it as it was.
 	 */
