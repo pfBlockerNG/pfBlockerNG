@@ -234,8 +234,9 @@ such an end when one of them finishes (at most one whole-query limit).
 A DoT connection ends with a TLS close_notify (RFC 8446 6.1) when the idle timeout, a failed write, the gateway
 stopping or an ACL deny ends it. A client that does not take it is cut off at the TCP level after 250 ms. A deny gives up
 what the connection has in flight and frees its slot at once, without waiting for those queries, and writes nothing more
-to it; a reply already being written is cut off at the TCP level after the same 250 ms. A deny during the TLS handshake,
-and of a plain TCP connection, closes it at the TCP level.
+to it. A plain TCP connection is closed at once. A DoT connection is not closed under its session: the deny ends its
+handshake, read or reply write in progress, a session that is up then gets close_notify, and what is still open 250 ms
+after the deny (a reply write cut off cannot send the alert) is closed at the TCP level.
 
 ## Stopping
 

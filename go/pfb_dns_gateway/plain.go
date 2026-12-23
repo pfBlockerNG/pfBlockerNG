@@ -404,7 +404,8 @@ func (g *gateway) enter() bool {
 }
 
 // closeTLS ends a TLS connection with close_notify (RFC 8446 6.1). A peer that does not take it within bound is cut
-// off at the TCP level: tls.Conn.Close alone gives it 5 s, and the rc stop loop kills after 5 s.
+// off at the TCP level: tls.Conn.Close alone gives it 5 s (it sets that write deadline itself), and the rc stop loop
+// kills after 5 s.
 func closeTLS(tc *tls.Conn, raw net.Conn, bound time.Duration) {
 	cut := time.AfterFunc(bound, func() { _ = raw.Close() })
 	_ = tc.Close()
@@ -451,20 +452,28 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 	ctx, cancel := context.WithCancel(g.ctx)
 	defer cancel()
 	var (
-		hungUp      atomic.Bool // a deny ended the connection: nothing more is written to it
-		established atomic.Bool // the TLS session is up: a deny ends it with close_notify
+		hungUp  atomic.Bool // a deny ended the connection: nothing more is written to it
+		dmu     sync.Mutex  // orders a deny's deadline before the one tls.Conn.Close sets for close_notify
+		closing bool        // close_notify is being sent: a deny leaves the deadline alone; guarded by dmu
 	)
 	// A deny served from now on ends the connection at once. What is in flight is given up, so the slot is freed without
-	// waiting for the decider. A DoT session that is up is closed with close_notify, and a reply being written when the deny
-	// came is cut off at the TCP level after closeBound; a plain TCP connection, or a TLS handshake, is closed at once.
+	// waiting for the decider. A plain TCP connection is closed. A DoT connection is never closed under its session: the deny
+	// moves its deadline back, which ends a handshake, a read or a reply being written, and a session that is up then ends
+	// with close_notify; whatever is still open closeBound after the deny (a reply write cut off cannot send the alert) is
+	// closed at the TCP level.
 	unwatch, denied := g.watchPeer(peer.Addr, func() {
 		hungUp.Store(true)
 		cancel()
-		if !established.Load() {
+		if tlsConf == nil {
 			_ = conn.Close()
 			return
 		}
-		time.AfterFunc(g.closeBound, func() { _ = conn.Close() })
+		dmu.Lock()
+		defer dmu.Unlock()
+		if !closing {
+			_ = conn.SetDeadline(time.Unix(1, 0))
+		}
+		time.AfterFunc(g.closeBound, func() { _ = conn.Close() }) // a reply write that set its own deadline after this one
 	})
 	defer unwatch()
 	if denied {
@@ -474,14 +483,21 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 	if tlsConf != nil {
 		tc := tls.Server(conn, tlsConf)
 		_ = tc.SetDeadline(time.Now().Add(g.handshake))
+		if ctx.Err() != nil { // a deny before the deadline above was set: its own was overwritten
+			return
+		}
 		if !g.handshakeTLS(tc) {
 			return
 		}
 		if g.dotHandshaken != nil {
 			g.dotHandshaken()
 		}
-		defer closeTLS(tc, conn, g.closeBound)
-		established.Store(true)
+		defer func() {
+			dmu.Lock()
+			closing = true
+			dmu.Unlock()
+			closeTLS(tc, conn, g.closeBound)
+		}()
 		stream = tc
 	}
 	listener := conn.LocalAddr().(*net.TCPAddr).AddrPort()
