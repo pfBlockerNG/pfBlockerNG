@@ -26274,7 +26274,12 @@ function pfb_download_failure($alias, $header, $pfbfolder, $list_url, $format, $
 			}
 
 			if (!$pfbfound) {
-				$log = "  DNSBL, Firewall, and IDS (Legacy mode only) are not blocking download.\n";
+				if ($unchecked > 0) {
+					$max = PFB_DOWNLOAD_FAILURE_MAX_ADDRS;
+					$log = "  DNSBL, Firewall, and IDS (Legacy mode only) are not blocking the {$max} checked addresses.\n";
+				} else {
+					$log = "  DNSBL, Firewall, and IDS (Legacy mode only) are not blocking download.\n";
+				}
 				pfb_logger("{$log}", 2);
 			}
 		}
