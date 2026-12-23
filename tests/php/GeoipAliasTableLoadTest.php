@@ -91,21 +91,76 @@ final class GeoipAliasTableLoadTest extends TestCase
 		    'the continent\'s empty table is loaded from its alias file in the same pass; log: ' . $this->log());
 	}
 
-	public function testAContinentWhoseAliasFileHoldsMoreThanItsDataIsPublishedAgainAndLoaded(): void
+	/**
+	 * pf lists $tables; each table shows what "{$this->dir}/show.<table>" holds, and a table with a "refuse.<table>"
+	 * file refuses its load.
+	 */
+	private function pfPerTable(string ...$tables): void
 	{
-		// With De-Duplication on, the family load can add entries to a continent's alias file while another table of
-		// its family is refused. Once that is over, the continent's alias file must go back to its own data.
-		$this->africa('192.0.2.8');
+		file_put_contents("{$this->dir}/tables", implode("\n", $tables) . "\n");
+		$dir = escapeshellarg($this->dir);
+		file_put_contents("{$this->dir}/bin/pfctl.sh", "#!/bin/sh\necho \"\$*\" >> {$dir}/pfctl.log\n"
+			. "[ \"\$1\" = -s ] && cat {$dir}/tables 2>/dev/null\n"
+			. "[ \"\$1\" = -t ] && [ \"\$4\" = show ] && cat {$dir}/show.\"\$2\" 2>/dev/null\n"
+			. "[ \"\$1\" = -t ] && [ \"\$4\" = replace ] && [ -e {$dir}/refuse.\"\$2\" ] && { echo 'pfctl: Table does not exist.' >&2; exit 1; }\n"
+			. "exit 0\n");
+	}
+
+	private function deDuplicationOn(): void
+	{
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_dup', 'on');
+	}
+
+	public function testAContinentThatKeptEntriesForARefusedTableIsPublishedAgainOnceTheTableLoads(): void
+	{
+		// With De-Duplication on, the family load adds to a continent's alias file what its table held and a refused
+		// table of its family lacks. Once that table loads, the continent's alias file goes back to its own data.
+		$this->deDuplicationOn();
+		$this->africa('192.0.2.7');
+		$group = self::group('Watch', 'Alias_Deny', '192.0.2.7');
+		$this->updatePass(TRUE, $group);
+		// The group's table is gone and refuses its load; the continent's table holds its old data.
+		$this->pfPerTable(self::CONTINENT);
+		file_put_contents("{$this->dir}/show." . self::CONTINENT, "192.0.2.7\n");
+		file_put_contents("{$this->dir}/refuse." . self::ALIAS, '');
+		file_put_contents("{$this->dir}/cc/ZZ_v4.txt", "192.0.2.9\n");
+		$this->updatePass(TRUE, $group);
+		$file = "{$this->dir}/aliastables/" . self::CONTINENT . '.txt';
+		$this->assertSame(['192.0.2.7', '192.0.2.9'], pfb_canonical_alias_set((string) file_get_contents($file)),
+		    'given: the continent keeps the entry the refused table lacks; log: ' . $this->log());
+
+		unlink("{$this->dir}/refuse." . self::ALIAS);
+		$this->pfPerTable(self::CONTINENT, self::ALIAS);
+		file_put_contents("{$this->dir}/show." . self::CONTINENT, "192.0.2.7\n192.0.2.9\n");
+		file_put_contents("{$this->dir}/show." . self::ALIAS, "192.0.2.7\n");
+		$this->updatePass(TRUE, $group);
+		$this->assertSame('192.0.2.9', trim((string) file_get_contents($file)), 'the alias file holds the continent\'s data again; log: ' . $this->log());
+		$this->assertStringContainsString($this->continentLoad(), $this->pfctlLog(), 'the continent\'s table is loaded from it; log: ' . $this->log());
+
+		@unlink("{$this->dir}/pfctl.log");
+		$this->updatePass(TRUE, $group);
+		$this->assertStringNotContainsString($this->continentLoad(), $this->pfctlLog(), 'the next quiet pass leaves the continent as it is');
+	}
+
+	public function testAQuietPassLeavesAContinentAsItIsWhenDeDuplicationRewroteItsFile(): void
+	{
+		// The De-Duplication pass rewrites a continent's file sorted, after its alias file was published from it.
+		$this->deDuplicationOn();
+		$script = "{$this->dir}/bin/pfblockerng.sh";
+		$file   = escapeshellarg("{$this->dir}/deny/" . self::CONTINENT . '.txt');
+		file_put_contents($script, "#!/bin/sh\n[ \"\$1\" = recompute ] && [ -e {$file} ] && sort -r {$file} > {$file}.t && mv {$file}.t {$file}\nexit 0\n");
+		chmod($script, 0755);
+		$GLOBALS['pfb']['script'] = $script;
+		$this->africa("192.0.2.8\n192.0.2.9");
 		$group = self::group('Watch', 'Alias_Deny');
 		$this->updatePass(TRUE, $group);
+		$this->assertSame("192.0.2.9\n192.0.2.8\n", (string) @file_get_contents("{$this->dir}/deny/" . self::CONTINENT . '.txt'),
+		    'given: the De-Duplication pass rewrote the continent file; log: ' . $this->log());
 		$this->tablesHold('192.0.2.8', self::CONTINENT, self::ALIAS);
-		$file = "{$this->dir}/aliastables/" . self::CONTINENT . '.txt';
-		file_put_contents($file, "192.0.2.8\n198.51.100.9\n");
-		$this->assertSame("192.0.2.8\n198.51.100.9\n", file_get_contents($file), 'given: the alias file holds an entry its data lacks');
 
-		$this->assertSame(0, $this->updatePass(TRUE, $group), 'no rule changed, so no filter reload; log: ' . $this->log());
+		$this->updatePass(TRUE, $group);
 
-		$this->assertSame('192.0.2.8', trim((string) file_get_contents($file)), 'the alias file holds the continent\'s data again');
-		$this->assertStringContainsString($this->continentLoad(), $this->pfctlLog(), 'the continent\'s table is loaded from it; log: ' . $this->log());
+		$this->assertStringNotContainsString('Changes found', $this->log(), 'nothing changed, so the continent is not published again');
+		$this->assertStringNotContainsString($this->continentLoad(), $this->pfctlLog(), 'nor loaded again');
 	}
 }
