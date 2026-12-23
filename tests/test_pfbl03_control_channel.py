@@ -12,7 +12,7 @@ authentication change. These tests pin:
     every command + every validation branch (BEFORE/AFTER state asserted);
   * the reader's JSON record -> token translation + re-validation;
   * the reader thread: a FRESH seq is applied, a replayed/stale seq (<= last applied) is
-    IGNORED, the pre-existing record at startup is adopted as the baseline (not replayed);
+    IGNORED, the record from before the start is the baseline (not replayed);
   * the applied-seq marker handshake the writer confirms execution with.
 
 Per the repo coverage rules every transition test asserts the BEFORE state first, so a
@@ -1008,8 +1008,8 @@ class TestControlWatcherLoop:
         assert P.pfb["python_blacklist"] is False
 
     def test_preexisting_record_adopted_as_baseline_not_replayed(self, control_harness: _ControlHarness) -> None:
-        # A record already on disk at startup (e.g. from a prior run) is the baseline --
-        # the reader adopts its seq WITHOUT applying it; only a future advance acts.
+        # The record whose seq the reader is handed as its baseline (one from a prior run)
+        # is not applied; only a future advance acts.
         h = control_harness
         # Pre-existing disable at seq 9, but blocking is ON: if it were replayed, blocking
         # would be flipped OFF. It must NOT be.
@@ -1048,6 +1048,7 @@ class TestCommandSentWhileTheModuleStarts:
     @pytest.mark.parametrize(
         ("before", "during"),
         [
+            pytest.param(None, None, id="no command ever"),
             pytest.param(None, 1, id="first command ever, during the start"),
             pytest.param(7, 8, id="one before and one during the start"),
             pytest.param(7, None, id="one before the start only"),
@@ -1093,14 +1094,14 @@ class TestCommandSentWhileTheModuleStarts:
         try:
             assert P.init_standard(0, unboundmodule.module_env()) is True
             for _ in range(2):
-                assert looks.acquire(timeout=10.0), "the control watcher never looked at the channel"
+                assert looks.acquire(timeout=10.0), "the control watcher stopped, or stuck/environment"
             bypassed = sorted(P.gpListDB)
         finally:
             P.deinit(0)
 
         assert bypassed == ([] if during is None else ["192.0.2.8"])
         last = (tmp_path / "pfb_py_control.applied").read_text(encoding="utf-8").strip()
-        assert last == str(during or before)
+        assert last == str(during or before or 0)
 
 
 # --------------------------------------------------------------------------- #
