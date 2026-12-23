@@ -3008,8 +3008,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 											}
 
 											// issue #5424: two IPv4 addresses joined by one '-' load as the networks that cover them.
-											// The row is numeric-shaped, so this stands above the invalid-numeric reject.
-											if (preg_match('/^([0-9.]+)-([0-9.]+)$/D', $line, $pfb_range) === 1
+											// The row is numeric-shaped, so this stands above the invalid-numeric reject. A URL host names no range.
+											if (!$pfb_url_host && preg_match('/^([0-9.]+)-([0-9.]+)$/D', $line, $pfb_range) === 1
 											    && is_ipaddrv4($pfb_range[1]) && is_ipaddrv4($pfb_range[2])) {
 												if ($pfb['dnsbl_ip'] != 'Disabled') {
 													foreach (ip_range_to_subnet_array($pfb_range[1], $pfb_range[2]) as $pfb_net) {
