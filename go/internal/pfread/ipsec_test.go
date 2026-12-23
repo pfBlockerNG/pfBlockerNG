@@ -86,7 +86,7 @@ func TestATunnelIsUpWithAnSAOfItsPolicy(t *testing.T) {
 	}
 }
 
-func TestIPsecPoliciesTakeTheRouteFromTheRoutingTable(t *testing.T) {
+func TestAnIPsecPolicyGoesBeforeTheRoutingTable(t *testing.T) {
 	lan, tun, far := netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("10.20.0.0/16"), netip.MustParsePrefix("10.30.0.0/16")
 	e := testEnv()
 	e.IPsec = []Policy{
@@ -135,7 +135,7 @@ func TestWhatTheKernelDropsBeforeIPsecTakesIt(t *testing.T) {
 		if a.Is4() {
 			return []fwsim.Route{map[byte]fwsim.Route{1: none, 2: hole, 3: unread}[a.As4()[2]]}
 		}
-		return []fwsim.Route{hole}
+		return []fwsim.Route{map[byte]fwsim.Route{1: hole, 2: none, 3: unread}[a.As16()[15]]}
 	}
 	peer := netip.MustParseAddr("198.51.100.2")
 	v4, v6 := netip.MustParsePrefix("10.20.0.0/16"), netip.MustParsePrefix("fd20::/64")
@@ -162,6 +162,10 @@ func TestWhatTheKernelDropsBeforeIPsecTakesIt(t *testing.T) {
 		{"igb1", "192.168.1.5", "10.20.3.1", unread},
 		{"", "192.168.1.1", "10.20.2.1", tunnel(v4)}, // the firewall's own goes through ip_output
 		{"igb1", "fd00::5", "fd20::1", tunnel(v6)},
+		{"igb1", "fd00::5", "fd20::2", tunnel(v6)},
+		{"", "fd00::1", "fd20::1", tunnel(v6)},
+		{"", "fd00::1", "fd20::2", none}, // ip6_output needs a route before it asks IPsec
+		{"", "fd00::1", "fd20::3", unread},
 		{"igb1", "10.9.0.5", "10.20.1.1", clear},
 		{"igb1", "fd09::5", "fd20::1", clear},
 		{"enc0", "10.9.0.5", "10.20.1.1", tunnel(v4)}, // it came out of a tunnel

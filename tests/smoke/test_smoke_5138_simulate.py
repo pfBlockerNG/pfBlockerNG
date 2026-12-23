@@ -71,7 +71,7 @@ TUNNEL6 = "2001:db8:5140::"
 SAVE = "/var/tmp/smoke5138_saved.json"
 SETUP_PHP = """
 require_once('gwlb.inc');
-$saved = json_encode([config_get_path('nat', []), config_get_path('filter', []), config_get_path('ipsec', [])]);
+$saved = json_encode([config_get_path('nat', []), config_get_path('filter', []), config_get_path('ipsec')]);
 if ($saved === FALSE || file_put_contents('%(save)s', $saved) !== strlen($saved)) { exit(1); }
 $gateway = $address = [];
 foreach (return_gateways_array() as $name => $g) {
@@ -152,7 +152,7 @@ $saved = file_exists('%(save)s') ? json_decode(file_get_contents('%(save)s'), TR
 if (is_array($saved) && count($saved) === 3 && is_array($saved[0]) && is_array($saved[1])) {
     config_set_path('nat', $saved[0]);
     config_set_path('filter', $saved[1]);
-    config_set_path('ipsec', $saved[2]);
+    $saved[2] === NULL ? config_del_path('ipsec') : config_set_path('ipsec', $saved[2]);
     if (write_config('pfBlockerNG smoke: #5138 rules removed') === -1) { exit(1); }
     unlink('%(save)s');
     echo 'RESTORED';
@@ -865,17 +865,22 @@ def tunnel(box: Box, client_vm: SmokeVM) -> Iterator[None]:
         _done(run, "ifconfig enc0 up")
         undo.callback(_done, run, "echo 'flush; spdflush;' | setkey -c")
         _done(run, "echo '" + "\n".join(keys + policies) + "' | setkey -c")
-        assert "esp-udp mode=tunnel" in run("setkey -D").stdout, "the box has no tunnel behind NAT"
+        sas = run("setkey -D").stdout
+        assert (sas.count("\tesp mode=tunnel"), sas.count("\tesp-udp mode=tunnel")) == (2, 1), (
+            "the box did not take the keys"
+        )
         listed = run("setkey -DP").stdout
         print(listed, flush=True)
-        assert listed.count("\tout ") == 6, f"the box did not take the policies:\n{listed}"
+        assert (listed.count("\tout "), listed.count("\tin ")) == (6, 2), (
+            f"the box did not take the policies:\n{listed}"
+        )
         undo.callback(_done, run, f"route -n delete -net {BLACKHOLE}.0/24")
         _done(run, f"route -n add -net {BLACKHOLE}.0/24 127.0.0.1 -blackhole")
 
         for addr in (f"{PEER}/24 dev $dev", f"{TUNNEL}.1/32 dev lo"):
             undo.callback(_done, on_client, f"ip addr del {addr}")
             _done(on_client, f"ip addr replace {addr}")
-        undo.callback(_done, on_client, "ip xfrm policy flush; ip xfrm state flush")
+        undo.callback(_done, on_client, "ip xfrm policy flush && ip xfrm state flush")
         for src, dst, spi in ways:
             _done(
                 on_client,
@@ -953,6 +958,26 @@ def test_the_firewalls_own_connection_into_an_ipsec_tunnel(box: Box) -> None:
     box.vm.ssh(f"nc -z -w 2 -s {PFSENSE_LAN_IP} -p 40730 {dst} 80")
     states = _states(box.vm, 6, PFSENSE_LAN_IP, 40730)
     assert [(s.iface, s.arrow, s.rule) for s in states] == [("enc0", "->", rule)], f"pf has it otherwise: {states}"
+
+
+@pytest.mark.usefixtures("tunnel")
+def test_the_firewalls_own_ipv6_connection_needs_a_route_before_the_tunnel(box: Box) -> None:
+    """Given a connection of the box itself over IPv6, the tunnel takes it only while the box has a route for it."""
+    src, dst = h.get_lan_ipv6(box.vm), f"{TUNNEL6}9"
+    found = re.search(r"gateway: (\S+)", box.vm.ssh("route -n get -inet6 default").stdout)
+    assert found, "the box has no IPv6 default route to take away"
+
+    def answers(sport: int) -> tuple[int, str, list[str]]:
+        result = _simulate(box.vm, _packet("", src, sport, dst, 80) | {"FromFirewall": True})
+        route = next(s for s in result["Steps"] if s["Kind"] == STEP_ROUTE)["Rule"]
+        box.vm.ssh(f"nc -6 -z -w 2 -s {src} -p {sport} {dst} 80")
+        return result["Verdict"], route, [s.iface for s in _states(box.vm, 6, src, sport)]
+
+    assert answers(40731) == (PASSED, f"ipsec/{TUNNEL6}/64", ["enc0"])
+    with contextlib.ExitStack() as undo:
+        undo.callback(_done, box.vm.ssh, f"route -n add -inet6 default {found[1]}")
+        _done(box.vm.ssh, "route -n delete -inet6 default")
+        assert answers(40732) == (NO_ROUTE, "route/none", [])
 
 
 @pytest.mark.usefixtures("tunnel")
