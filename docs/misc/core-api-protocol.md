@@ -440,7 +440,7 @@ The same adapter is pfB-DNS's pfSense DNS platform driver (issues #4303, #4298; 
   closes it when `text` is `""`.
 
 A read also answers `platform.pendingToken` (issue #4031): the Outpost's pending-changes token (`pfb_pending_changes_token()`), a
-string, or `null` when nothing is marked. The adapter takes it before it reads the settings, as the apply pass does, so a change
+string, or `null` when nothing is marked. The adapter takes it before it reads the configuration, so a change
 marked meanwhile stays pending. It is not a setting and not part of the revision. Core keeps its JSON value as the adapter wrote
 it (`Store.PendingToken`, in-process only), hands it back to the platform in the apply request and never parses, compares or logs
 it; no API method answers it. A token outside the request's `pendingToken` rule (below), such as bytes that are not UTF-8

@@ -7315,9 +7315,11 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		$token = pfb_pending_token_valid($marked) ? $marked : NULL;
 		$settings = pfb_core_settings($interfaces);
 		// issue #4038: pending state beside the token, outside the settings and their revision; Core never reads the token to decide it.
-		// pfb_core_update_pending_apply() on the token just taken, reading no file that is absent: a read must not warn
+		// pfb_core_update_pending_apply() on the marker as it is now, not the token taken first: a save marked meanwhile counts (issue #5513).
+		// It reads no file that is absent: a read must not warn
 		$applied = pfb_pending_changes_marker() . '.applied';
-		$pending = ($marked !== NULL && $marked !== (is_file($applied) ? @file_get_contents($applied) : FALSE))
+		$now = is_file(pfb_pending_changes_marker()) ? @file_get_contents(pfb_pending_changes_marker()) : FALSE;
+		$pending = ($now !== FALSE && $now !== (is_file($applied) ? @file_get_contents($applied) : FALSE))
 			|| pfb_due_ledger_is_pending('cron', (string) $pfb['outpostdir']);
 		$platform = ['pendingToken' => $token, 'pendingApply' => $pending];
 		// issue #4599: an install lifecycle the resync could not hand Core waits for the apply that carries it (#3977)

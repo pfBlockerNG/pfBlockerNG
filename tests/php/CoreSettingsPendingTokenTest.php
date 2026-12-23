@@ -120,6 +120,19 @@ final class CoreSettingsPendingTokenTest extends TestCase
 		$this->assertTrue(pfb_pending_changes(), 'the Update that built the old settings leaves the save pending');
 	}
 
+	/** issue #5513: nothing was pending before the read, and a save that lands just after config.xml was read is answered as pending at once */
+	public function testASaveDuringTheConfigurationReadIsAnsweredAsPending(): void
+	{
+		file_put_contents($this->marker, 'applied-already');
+		pfb_settle_pending_changes('applied-already');
+		$this->assertFalse($this->read()['platform']['pendingApply'] ?? NULL, 'before-state: nothing pending');
+		$GLOBALS['pfb_test_config_read_hook'] = function (): void {
+			file_put_contents($this->marker, 'marked-meanwhile');
+		};
+
+		$this->assertSame(['pendingToken' => 'applied-already', 'pendingApply' => TRUE], $this->read()['platform'] ?? 'no platform member');
+	}
+
 	public function testTheRevisionDoesNotDependOnTheToken(): void
 	{
 		$none = $this->read()['revision'];
