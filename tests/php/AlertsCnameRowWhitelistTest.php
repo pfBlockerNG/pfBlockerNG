@@ -133,8 +133,7 @@ final class AlertsCnameRowWhitelistTest extends TestCase
 	/**
 	 * Given  a TLD_CNAME row, its "+" adding the zone that blocked the target, and a TLD row of the same names
 	 * When   they render with no whitelist entry
-	 * Then   the TLD_CNAME tooltip offers the zone's wildcard and TLD Exclusion (issue #5689); the TLD row's tooltip names
-	 *        the queried name, as before
+	 * Then   both tooltips name the zone and offer its wildcard and TLD Exclusion, as their dialog does (issue #5689)
 	 */
 	public function testTheAddTooltipOfATldCnameRowNamesItsZone(): void
 	{
@@ -153,8 +152,9 @@ final class AlertsCnameRowWhitelistTest extends TestCase
 		$this->assertStringNotContainsString('Whitelist [ ' . self::QUERIED . ' ]', $cname);
 
 		$tld = $tooltip('TLD');
-		$this->assertStringContainsString('Whitelist [ ' . self::QUERIED . ' ]', $tld);
-		$this->assertStringContainsString('2) Whitelist only [ ' . self::QUERIED . ' ]', $tld);
+		$this->assertStringContainsString('Whitelist [ example.net ]', $tld);
+		$this->assertStringContainsString('2) Add [ example.net ] to the TLD Exclusion customlist', $tld);
+		$this->assertStringNotContainsString('Whitelist [ ' . self::QUERIED . ' ]', $tld);
 	}
 
 	/**

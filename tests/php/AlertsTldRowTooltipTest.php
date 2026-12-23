@@ -1,0 +1,56 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Issue #5689: the "+" of a TLD row (a name below a wildcard-blocked zone) posts the zone, and its dialog offers the
+ * zone's wildcard whitelist or its TLD Exclusion. Its tooltip says the same: it names the zone, not the queried name,
+ * and offers the Exclusion, not an exact entry.
+ */
+#[CoversFunction('dnsbl_whitelist_type')]
+final class AlertsTldRowTooltipTest extends TestCase
+{
+	private const ZONE = 'tracker.example';
+
+	public static function setUpBeforeClass(): void
+	{
+		require_once __DIR__ . '/AlertsPageLoader.php';
+		pfb_test_load_alerts_page_functions();
+	}
+
+	/** @return array<string, array{string}> */
+	public static function queriedNames(): array
+	{
+		return ['a name below the zone' => ['ads.' . self::ZONE], 'the zone itself' => [self::ZONE]];
+	}
+
+	/**
+	 * Given  a TLD row with no whitelist entry
+	 * When   the row renders
+	 * Then   the "+" tooltip names the zone and offers its wildcard and its TLD Exclusion
+	 */
+	#[DataProvider('queriedNames')]
+	public function testTheTooltipOfATldRowNamesTheZoneAndOffersTheExclusion(string $queried): void
+	{
+		$fields = ['DNSBL-python', '2026-01-01 00:00:00', $queried, '10.0.0.9', 'Python', 'TLD', 'DNSBL_Ads', self::ZONE,
+			'AdsFeed', '+'];
+		$GLOBALS['clists'] = ['dnsblwhitelist' => ['data' => []], 'tld_wildcard_exclusion' => ['data' => []]];
+		[$isTLD, , , $isExclusion, , $qdomain] = dnsbl_log_details($fields);
+		[$supp_dom] = dnsbl_whitelist_type($fields, $GLOBALS['clists'], $isExclusion, $isTLD, $qdomain);
+		$icon = html_entity_decode($supp_dom, ENT_QUOTES | ENT_HTML5);
+
+		$this->assertStringContainsString('id="DNSBLWT|add|' . self::ZONE . '|AdsFeed|TLD"', $icon);
+		$this->assertStringContainsString('Whitelist [ ' . self::ZONE . ' ]', $icon);
+		$this->assertStringContainsString('1) Wildcard whitelist [ .' . self::ZONE . ' ]', $icon);
+		$this->assertStringContainsString('2) Add [ ' . self::ZONE . ' ] to the TLD Exclusion customlist', $icon);
+		$this->assertStringContainsString('Either one lifts the block of every name below [ ' . self::ZONE . ' ]', $icon);
+		$this->assertStringNotContainsString('Whitelist only', $icon);
+		if ($queried !== self::ZONE) {
+			$this->assertStringNotContainsString('Whitelist [ ' . $queried . ' ]', $icon, 'the tooltip names the queried name');
+		}
+	}
+}

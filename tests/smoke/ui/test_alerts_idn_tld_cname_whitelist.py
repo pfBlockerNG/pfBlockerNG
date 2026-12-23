@@ -1,8 +1,8 @@
 """Reports > Alerts: the Whitelist icon of an IDN row and of a TLD_CNAME row (issue #5689).
 
 * Tier A (``ui_render``): a direct IDN block row logs the dual form as its evaluated domain; its "+" posts the queried
-  name, and a wildcard entry of that name shows the row as whitelisted. A TLD_CNAME row's "+" tooltip offers the
-  zone's wildcard and the TLD Exclusion.
+  name, and a wildcard entry of that name shows the row as whitelisted. The "+" tooltip of a TLD_CNAME row and of a
+  TLD row names the zone and offers its wildcard and its TLD Exclusion, as their dialog does.
 * Tier B (``ui_browser``): in a real browser the TLD_CNAME row's icon opens the dialog of a TLD row, "1. Wildcard
   Whitelist" and "2. Exclude". The flow is cancelled before it submits; what each choice posts is pinned
   hermetically by ``tests/js/alerts_whitelist_dialog.test.js``, and that both lift the block by
@@ -43,11 +43,13 @@ class _Rows:
         self.idn_listed = f"xn--bnk-1ce.{helpers.unique_domain('uiidnw')}"
         self.queried = helpers.unique_domain("uitcq")
         self.zone = helpers.unique_domain("uitcz")
+        self.tld_zone = helpers.unique_domain("uitldz")
+        self.tld_queried = f"ads.{self.tld_zone}"
 
 
 @pytest.fixture
 def rows(smoke_vm: helpers.SmokeVM) -> Iterator[_Rows]:
-    """Seed two direct IDN block rows (the second's name wildcard whitelisted) and one TLD_CNAME row."""
+    """Seed two direct IDN block rows (the second's name wildcard whitelisted), a TLD_CNAME row and a TLD row."""
     vm = smoke_vm
     seeded = _Rows()
     whitelist_before = helpers.config_get(vm, CFG_WHITELIST)
@@ -68,6 +70,13 @@ def rows(smoke_vm: helpers.SmokeVM) -> Iterator[_Rows]:
                 block_mode="TLD_CNAME",
                 final_domain=seeded.zone,
             ),
+            _dnsbl_line(
+                domain=seeded.tld_queried,
+                group="UiTldGroup",
+                feed="UiTldFeed",
+                block_mode="TLD",
+                final_domain=seeded.tld_zone,
+            ),
         ]
         _append(vm, DNSBL_LOG, "".join(lines))
         yield seeded
@@ -86,11 +95,11 @@ def rows(smoke_vm: helpers.SmokeVM) -> Iterator[_Rows]:
 def test_idn_and_tld_cname_rows_offer_what_lifts_their_block(
     webui: WebUI, smoke_vm: helpers.SmokeVM, rows: _Rows
 ) -> None:
-    """Given two direct IDN block rows, the second's name wildcard whitelisted, and a TLD_CNAME row,
+    """Given two direct IDN block rows, the second's name wildcard whitelisted, a TLD_CNAME row and a TLD row,
 
     When  the Alerts report renders,
     Then  the first IDN row's "+" posts its queried name, the second shows the trash can of the wildcard entry,
-          and the TLD_CNAME row's tooltip offers the zone's wildcard and the TLD Exclusion.
+          and the TLD_CNAME and TLD rows' tooltips name the zone and offer its wildcard and its TLD Exclusion.
     """
     guard = PhpErrorLogGuard(smoke_vm)
     guard.snapshot()
@@ -114,6 +123,12 @@ def test_idn_and_tld_cname_rows_offer_what_lifts_their_block(
     assert f"2) Add [ {rows.zone} ] to the TLD Exclusion customlist" in tld_cname, tld_cname
     assert f"Either one lifts the block of every name below [ {rows.zone} ]" in tld_cname, tld_cname
     assert "Whitelist only" not in tld_cname, f"the tooltip offers an exact entry of the zone: {tld_cname!r}"
+
+    tld = html.unescape(row_containing(resp.text, rows.tld_queried))
+    assert f'id="DNSBLWT|add|{rows.tld_zone}|UiTldFeed|TLD"' in tld, f"no '+' for the zone: {tld!r}"
+    assert f"1) Wildcard whitelist [ .{rows.tld_zone} ]" in tld, tld
+    assert f"2) Add [ {rows.tld_zone} ] to the TLD Exclusion customlist" in tld, tld
+    assert f"Whitelist [ {rows.tld_queried} ]" not in tld, f"the TLD row's tooltip names the queried name: {tld!r}"
     guard.assert_no_growth()
 
 
