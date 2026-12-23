@@ -315,8 +315,9 @@ it is full), and a POST reserves its length, or one DNS message without one, fro
 bodies held at once (413 over the message size, 503 over the budget). HTTP/1.x request headers over about 20 KiB (16 KiB
 and Go's 4 KiB allowance) get 431; over HTTP/2 a header list over 16 KiB gets 431 on its stream, and a single header
 longer than about 16 KiB ends the whole connection, every stream on it included. HTTP/2 flow-control windows are
-one DNS message. A refusal over HTTP/1.x is answered, the write side is half-closed, what still arrives is dropped for at
-most 500 ms, and then the connection is closed (#5157).
+one DNS message. A refusal over HTTP/1.x of a request with a body left unread is answered, the write side is
+half-closed, what still arrives is dropped for at most 500 ms, and then the connection is closed; a refused request with
+no body (a GET, or a Content-Length of 0) keeps its connection for the next request (#5157).
 
 Two Unbound rules the gateway follows too. A netblock named only by `access-control-view`, `access-control-tag`,
 `access-control-tag-action` or `access-control-tag-data` is allowed, unless an identical `access-control` row names it.
