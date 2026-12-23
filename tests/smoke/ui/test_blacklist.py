@@ -53,9 +53,12 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
+from .render_oracle import PhpErrorLogGuard, input_errors_block
 from .webui import extract_csrf_token, looks_like_login_page
 
 if TYPE_CHECKING:
+    import requests
+
     from .webui import WebUI
 
 pytestmark = pytest.mark.ui_e2e
@@ -66,6 +69,7 @@ CFG_ROOT = "installedpackages/pfblockerngblacklist"
 CFG_ENABLE = f"{CFG_ROOT}/blacklist_enable"
 CFG_LANG = f"{CFG_ROOT}/blacklist_lang"
 CFG_LOGGING = f"{CFG_ROOT}/blacklist_logging"
+CFG_SELECTED = f"{CFG_ROOT}/blacklist_selected"
 
 # The single live provider on the smoke image (ut1_global_usage). shallalist is
 # dropped by the page, and ut1 has no REG: line -> no username/password fields.
@@ -124,7 +128,7 @@ def _restore_scalar(vm: helpers.SmokeVM, path: str, value: str, existed: bool) -
     assert _config_path_exists(vm, path) is existed, f"failed to restore {path!r} presence"
 
 
-def _direct_post(webui: WebUI, data: dict[str, str], *, timeout: float = SAVE_TIMEOUT) -> None:
+def _direct_post(webui: WebUI, data: dict[str, str], *, timeout: float = SAVE_TIMEOUT) -> requests.Response:
     """POST a FULLY-CONTROLLED payload to the blacklist page (token added here).
 
     Bypasses the form-scrape ``webui.post`` so the caller owns the EXACT field set
@@ -132,7 +136,8 @@ def _direct_post(webui: WebUI, data: dict[str, str], *, timeout: float = SAVE_TI
     asserting. The ``__csrf_magic`` token is fetched from a current GET and
     prepended; the caller supplies everything else (``save`` is included only when
     the SAVE path is wanted -- the auto-submit path omits it deliberately). The
-    response body is NOT the oracle: callers re-read config.xml.
+    response body is NOT the oracle: callers re-read config.xml. It is returned for the
+    cases that also pin how a refused save is answered.
     """
     token = _csrf_token(webui)
     payload = {"__csrf_magic": token, **data}
@@ -144,6 +149,7 @@ def _direct_post(webui: WebUI, data: dict[str, str], *, timeout: float = SAVE_TI
         allow_redirects=True,
     )
     assert not looks_like_login_page(resp.text), "blacklist POST returned the login form (session lost)"
+    return resp
 
 
 def _save_payload(**fields: str) -> dict[str, str]:
@@ -347,6 +353,68 @@ def test_blacklist_bogus_category_rejected_config_unchanged(
             _direct_post(webui, _save_payload(**{cat_field: original}))
         else:
             _direct_post(webui, _save_payload())
+
+
+def test_blacklist_malformed_post_is_an_input_error_and_saves_nothing(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """A list posted for a single select, or a list inside a list, is an input error that names the field.
+
+    Transition: a valid Save is stored first; a second Save with malformed values answers with one
+    error per field, logs no PHP error and leaves the stored values in place.
+    """
+    vm = smoke_vm
+    cat_field = f"blacklist_{PROVIDER_XML}"
+    paths = (CFG_ENABLE, CFG_LANG, CFG_SELECTED)
+    originals = {path: (helpers.config_get(vm, path), _config_path_exists(vm, path)) for path in paths}
+    selection = _provider_selected(vm)
+    try:
+        _direct_post(webui, _save_payload(blacklist_lang="DE", **{f"{cat_field}[]": VALID_CATEGORY}))
+        stored = {path: helpers.config_get(vm, path) for path in paths}
+        assert stored == {CFG_ENABLE: "Disable", CFG_LANG: "DE", CFG_SELECTED: PROVIDER_XML}, f"before: {stored!r}"
+        assert _provider_selected(vm) == VALID_CATEGORY, "before: the valid category was not stored"
+        guard = PhpErrorLogGuard(vm)
+        guard.snapshot()
+        payload = _save_payload(
+            **{
+                "blacklist_enable[]": "Enable",
+                "blacklist_lang[]": "FR",
+                "blacklist_selected[0][]": PROVIDER_XML,
+                f"{cat_field}[0][]": VALID_CATEGORY,
+            }
+        )
+        for field in ("blacklist_enable", "blacklist_lang", "blacklist_selected"):
+            del payload[field]
+        resp = _direct_post(webui, payload)
+        assert resp.status_code == 200, f"the save answered HTTP {resp.status_code}"
+        errors = input_errors_block(resp.text) or ""
+        for field in ("blacklist_enable", "blacklist_lang", "blacklist_selected", cat_field):
+            assert f"the {field} selection is invalid" in errors, f"{field} is not named in {errors!r}"
+        guard.assert_no_growth()
+        after = {path: helpers.config_get(vm, path) for path in paths}
+        assert after == stored, f"a refused save changed the selects from {stored!r} to {after!r}"
+        got = _provider_selected(vm)
+        assert got == VALID_CATEGORY, f"a refused save changed the ut1 selection to {got!r}"
+    finally:
+        _direct_post(webui, _save_payload(**({f"{cat_field}[]": selection} if selection else {})))
+        for path, (value, existed) in originals.items():
+            _restore_scalar(vm, path, value, existed)
+
+
+def test_blacklist_single_category_posted_without_a_list_is_stored(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """One category sent as ``blacklist_ut1=adult`` is stored like the same category sent as a list."""
+    vm = smoke_vm
+    original = _provider_selected(vm)
+    try:
+        _direct_post(webui, _save_payload())
+        assert _provider_selected(vm) == "", "precondition: the ut1 selection is not empty"
+        resp = _direct_post(webui, _save_payload(**{f"blacklist_{PROVIDER_XML}": VALID_CATEGORY}))
+        assert resp.status_code == 200, f"the save answered HTTP {resp.status_code}"
+        got = _provider_selected(vm)
+        assert got == VALID_CATEGORY, f"expected {VALID_CATEGORY!r}, got {got!r}"
+    finally:
+        _direct_post(webui, _save_payload(**({f"blacklist_{PROVIDER_XML}[]": original} if original else {})))
 
 
 # --------------------------------------------------------------------------- #

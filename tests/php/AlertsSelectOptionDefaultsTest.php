@@ -124,4 +124,32 @@ final class AlertsSelectOptionDefaultsTest extends TestCase
 		$this->assertSame('', $result['post']['pfbblockstat']);
 		$this->assertSame('', $result['post']['pfbdnsblstat']);
 	}
+
+	/** One option of each multi-select. */
+	private const MULTI_OPTIONS = [
+		'pfbreplytypes'		=> 'resolver',
+		'pfbreplyrec'		=> 'A',
+		'pfbblockstat'		=> 'ipchart',
+		'pfbpermitstat'		=> 'ipchart',
+		'pfbmatchstat'		=> 'ipchart',
+		'pfbdnsblstat'		=> 'dnsblchart',
+		'pfbdnsblreplystat'	=> 'replychart',
+	];
+
+	/** A list inside a multi-select is no option: that select takes its default, the others are kept. */
+	public function testNestedListInAMultiSelectFallsBackToTheDefault(): void
+	{
+		foreach (self::MULTI_OPTIONS as $select => $option) {
+			$kept = $select === 'pfbblockstat' ? 'pfbpermitstat' : 'pfbblockstat';
+			$valid = self::validateSelects(['save' => '1', $select => [$option]]);
+			$this->assertSame([$option], $valid['post'][$select], "{$select}: {$option} is an option");
+			foreach (['alone' => [[$option]], 'after an option' => [$option, [$option]]] as $case => $posted) {
+				$result = self::validateSelects(['save' => '1', $select => $posted, $kept => ['ipchart']]);
+
+				$this->assertSame([], $result['diagnostics'], "{$select}, {$case}");
+				$this->assertSame('', $result['post'][$select], "{$select}, {$case}");
+				$this->assertSame(['ipchart'], $result['post'][$kept], "{$select}, {$case}: the other select is kept");
+			}
+		}
+	}
 }
