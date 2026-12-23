@@ -5788,13 +5788,14 @@ def _dnsbl_within_wire_caps(host: str) -> bool:
 def _normalise_verdict(value: str, single_label_ok: bool = False) -> tuple[str | None, str | None]:
     """The classified body of ``normalise()``: returns ``(domain, None)`` on
     accept, or ``(None, bucket)`` on reject where ``bucket`` is ``'shape'`` (no
-    dot / edge hyphen / empty label / bad char -- a domain-SHAPE defect) or
+    dot / empty or hyphen-only label / bad char -- a domain-SHAPE defect) or
     ``'wire_cap'`` (the #753 length caps -- a well-shaped but unqueryable name).
     Split out of ``normalise()`` so callers that need the #789 reject tally
     (``build()`` / ``parse_abp()`` / ``reconcile()``) can bucket it; ``normalise()``
     itself stays a pure ``str | None`` wrapper (public contract unchanged).
     ``single_label_ok`` lifts only the has-a-dot rule (#3378: a user-whitelist wildcard
     such as ``.lan``); charset, hyphen, numeric-label and length checks still apply.
+    A hyphen at a label edge is refused in host names only: DNS answers such names (issue #5767).
     """
     host = value.strip().strip(".").lower()
     if ("." not in host and not single_label_ok) or (_dnsbl_is_numeric_host(host) and not _dnsbl_is_ipv4(host)):
@@ -5804,7 +5805,7 @@ def _normalise_verdict(value: str, single_label_ok: bool = False) -> tuple[str |
     if not _dnsbl_within_wire_caps(host):
         return None, "wire_cap"
     for label in host.split("."):
-        if not label or label[0] == "-" or label[-1] == "-":
+        if not label.strip("-"):
             return None, "shape"
         if not _DNSBL_LABEL_CHARS.issuperset(label):
             return None, "shape"
