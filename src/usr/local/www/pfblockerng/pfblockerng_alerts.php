@@ -2472,6 +2472,10 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 	$isCNAME	= strpos($fields[5], '_CNAME') !== FALSE;
 	$h_tld_name	= $isCNAME ? $h_f7 : $h_f2;
 
+	// Issue #5689: a direct IDN block or alert row logs the dual form ("xn--... [decoded] script") as its evaluated
+	// domain; its "+" and wildcard lookup use the queried name. Every other row keeps its evaluated domain.
+	$wl_name	= in_array($fields[5], array('Python', 'Homoglyph_Alert'), TRUE) ? $fields[2] : $fields[7];
+
 	$ex_dom = $s_txt = '';
 	if ($isExclusion) {
 		$wt_line = rtrim(array_get_path($clists, "tld_wildcard_exclusion/data/{$fields[7]}", ''), "\x00..\x1F");
@@ -2500,8 +2504,15 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 			. "&emsp;&emsp;&emsp;&nbsp;(CNAMES: Define the external DNS server in 'Alert Settings' on 'Reports'\n"
 			. "&emsp;&emsp;&emsp;&nbsp;&nbsp;and ensure that the Resolver has access to the External DNS server.)\n\n"
 			. "Whitelisting Options:\n\n"
-			. "1) Wildcard whitelist [ .{$h_tld_name} ]\n"
-			. "2) Whitelist only [ {$h_tld_name} ]\n";
+			. "1) Wildcard whitelist [ .{$h_tld_name} ]\n";
+		// issue #5689: a TLD_CNAME row offers what its dialog offers; an exact entry of the zone leaves the names
+		// below it blocked.
+		if ($fields[5] === 'TLD_CNAME') {
+			$s_txt .= "2) Add [ {$h_tld_name} ] to the TLD Exclusion customlist\n\n"
+				. "Either one lifts the block of every name below [ {$h_tld_name} ].\n";
+		} else {
+			$s_txt .= "2) Whitelist only [ {$h_tld_name} ]\n";
+		}
 	}
 	else {
 		$s_txt = "Whitelist [ {$h_qdomain} ]\n\n"
@@ -2522,7 +2533,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 		
 			// Default - Domain not in Whitelist
 			$supp_dom = '<i class="fa-solid fa-plus icon-pointer" id="DNSBLWT|' . 'add|'
-					. pfb_alerts_id_token($fields[7]) . '|' . pfb_alerts_id_token($fields[8]) . '" title="' . $s_txt . '"></i>';
+					. pfb_alerts_id_token($wl_name) . '|' . pfb_alerts_id_token($fields[8]) . '" title="' . $s_txt . '"></i>';
 		}
 
 		// Determine if Blocked Domain is in DNSBL Whitelist (its keys are lower case; the row has the name as queried).
@@ -2536,8 +2547,9 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 			$h_w_line = pfb_hsc($w_line);
 			$isWhitelist_found = TRUE;
 
-			// Verify if the Whitelisted Domain matches the Evaluated Domain; an entry of either name of a _CNAME row lifts its block.
-			if ($wl_key === strtolower($qdomain) || ($isCNAME && !$isTLD) || $fields[6] == 'Unknown') {
+			// Verify if the Whitelisted Domain matches the Evaluated Domain; an entry of either name of a _CNAME row lifts its
+			// block, and so does one of the queried name of a TLD_CNAME row (issue #5689).
+			if ($wl_key === strtolower($qdomain) || $isCNAME || $fields[6] == 'Unknown') {
 				$s_txt = "Note:&emsp;The following Domain exists in the DNSBL Whitelist:\n\n"
 					. "Whitelisted:&emsp;[ {$h_w_line} ]\n\n"
 					. "To remove this Domain from the DNSBL Whitelist, press 'OK'";
@@ -2556,7 +2568,8 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 		// Determine if Blocked Domain is in DNSBL Whitelist (prefixed by a "dot" )
 		elseif (!empty($clists['dnsblwhitelist']['data'])) {
 
-			$q_wdomain = ltrim($fields[7], '.');	// Is this needed?
+			// Issue #5689: in lower case, like the stored keys.
+			$q_wdomain = strtolower(ltrim($wl_name, '.'));
 			$dparts	= explode('.', $q_wdomain);
 			$dcnt	= count($dparts);
 			for ($i=$dcnt; $i > 0; $i--) {
@@ -2568,7 +2581,7 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 					$h_d_query = pfb_hsc($d_query);
 					$isWhitelist_found = TRUE;
 
-					if ($d_query == $qdomain || $fields[6] == 'Unknown') {
+					if ($d_query === strtolower($qdomain) || $fields[6] == 'Unknown') {
 						$s_txt = "Note:&emsp;The following Domain exists"
 							. " in the DNSBL Whitelist:\n\n"
 							. "Whitelisted:&emsp;[ {$h_w_line} ]\n\n"
@@ -5594,7 +5607,8 @@ events.push(function() {
 					}
 				};
 
-			if (blocktype != 'TLD') {
+			// Issue #5689: a TLD_CNAME row is blocked by its zone, as a TLD row is; an exact entry of the zone would not lift it.
+			if (blocktype != 'TLD' && blocktype != 'TLD_CNAME') {
 				msg = 'Do you wish to Wildcard ' + button_text + ' [ .' + arr[2] + ' ] or only ' + button_text + ' [ ' + arr[2] + ' ]?';
 				buttons['2. ' + button_text] = function() {
 							$(this).dialog('close');
@@ -5606,7 +5620,8 @@ events.push(function() {
 						};
 			}
 			else {
-				msg = 'Do you wish to Wildcard Whitelist [ .' + arr[2] + ' ] or add it to the TLD Exclusion customlist?';
+				msg = 'Do you wish to Wildcard Whitelist [ .' + arr[2] + ' ] or add it to the TLD Exclusion customlist?'
+					+ ' Either one lifts the block of every name below [ ' + arr[2] + ' ].';
 				buttons['2. Exclude'] = function() {
 							$('#dnsbl_exclude').val('true');
 							$(this).dialog('close');
