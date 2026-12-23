@@ -333,7 +333,7 @@ final class GroupPolicyPagesTest extends TestCase
 	 */
 	public function testTheValuesOfARemovedEntryAreStoredAsANewOneByTheNextSave(): void
 	{
-		$this->group('Kids');
+		$this->assertSame([], $this->group('Kids'));
 		$saves = [
 			'policies'   => fn(string $loaded): array => $this->policy('Evening', ['loaded' => $loaded, 'seen' => 'old', 'deny' => 'example.com']),
 			'userGroups' => fn(string $loaded): array => $this->group('Adults', ['loaded' => $loaded, 'seen' => 'old']),
@@ -344,7 +344,8 @@ final class GroupPolicyPagesTest extends TestCase
 			$errors = $save('gone');
 			$this->assertCount(1, $errors, $kind);
 			$this->assertStringContainsString($kind === 'users' ? 'removed or renamed by another save' : 'removed by another save', $errors[0], 'a User is known by its name');
-			$this->assertStringContainsString('Save again to store it as a new', $errors[0]);
+			$this->assertStringEndsWith(['policies' => ' Save again to store it as a new Group Policy.', 'userGroups' => ' Save again to store it as a new User Group.',
+				'users' => ' If it was renamed, edit it under its new name. Save again to store it as a new User.'][$kind], $errors[0]);
 			$this->assertSame($before, self::stored(), 'the refused save stores nothing');
 
 			$loaded = pfb_policy_form_loaded($kind, ['loaded' => 'gone'], $errors);
@@ -358,8 +359,8 @@ final class GroupPolicyPagesTest extends TestCase
 	/** A form refused for another reason stays on its entry: a later save must not add a copy of it. */
 	public function testAFormRefusedForAnotherReasonStaysOnItsEntry(): void
 	{
-		$this->group('Kids');
-		$this->policy('Evening');
+		$this->assertSame([], $this->group('Kids'));
+		$this->assertSame([], $this->policy('Evening'));
 		$id = self::stored()['policies'][0]['id'];
 		$typo = $this->policy('Evening', ['loaded' => $id, 'deny' => 'localhost']);
 		$stale = $this->policy('Evening', ['loaded' => $id, 'seen' => 'old']);
@@ -418,7 +419,7 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertNull(pfb_policy_move($ids['C'], -1, $this->coreDir()));
 		$this->assertNull(pfb_policy_move($ids['B'], 1, $this->coreDir()));
 		$this->assertSame('CAB', $names(), 'the first and the last stay');
-		$this->assertNotNull(pfb_policy_move('gone', 1, $this->coreDir()));
+		$this->assertSame('The Group Policy was removed by another save, so nothing was saved.', pfb_policy_move('gone', 1, $this->coreDir()), 'the list has no form to save again');
 	}
 
 	/** The groups a policy can name are the DNSBL groups and the Blacklist categories, and whether each is on. */

@@ -9,6 +9,7 @@ Marker ``ui_e2e``: the pages are driven through their real forms (CSRF round tri
 * A User Group takes an alias without members only once that is confirmed.
 * A confirmation stays ticked when a save is refused for another reason.
 * The values of an entry that another save removed are stored as a new one by the next save.
+* A User Group that is gone stays selected in the form of a policy, so that a save cannot drop it unseen.
 * A policy whose Schedule is gone says that it does not apply.
 * Baseline stores the DNSBL groups that only Group Policies use.
 """
@@ -235,6 +236,7 @@ def test_a_refused_save_keeps_the_confirmations(webui: WebUI, policies_vm: helpe
     page = _post(webui, f"{GROUPS}?act=group", kids | {"networks": "300.1.1.1"}, "300.1.1.1")
     fields = scrape_form_fields(page)
     assert fields.get("confirm_empty") == "on", fields
+    assert selected_options(page, "aliases[]") == ["smoke1621"], "with the alias it confirms"
     _post(webui, f"{GROUPS}?act=group", fields | {"networks": "198.51.100.0/24"})
     group = stored(vm)["userGroups"][0]["id"]
 
@@ -247,7 +249,11 @@ def test_a_refused_save_keeps_the_confirmations(webui: WebUI, policies_vm: helpe
     _post(webui, POLICY, fields | {"deny": "example.com"})
     policy = stored(vm)["policies"][0]
     assert policy["permit"] == [{"domain": ".xyz"}]
-    assert "confirm_suffix" not in scrape_form_fields(webui.get(f"{POLICY}&id={policy['id']}").text)
+    edit = f"{POLICY}&id={policy['id']}"
+    fields = scrape_form_fields(webui.get(edit).text)
+    assert fields["name"] == "Evening" and "confirm_suffix" not in fields, fields
+    page = _post(webui, edit, {"deny": "localhost"}, "localhost")
+    assert scrape_form_fields(page)["loaded"] == policy["id"], "the form stays on its policy"
 
 
 def test_a_removed_entry_is_stored_again_by_the_next_save(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
@@ -285,6 +291,27 @@ def test_a_removed_entry_is_stored_again_by_the_next_save(webui: WebUI, policies
     page = _post(webui, f"{GROUPS}?act=user", typed, "removed or renamed by another save", "Save again")
     _post(webui, f"{GROUPS}?act=user", scrape_form_fields(page))
     assert [u["name"] for u in stored(vm)["users"]] == ["Alice"]
+
+
+def test_a_user_group_that_is_gone_stays_selected(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
+    """Given an editor is open while another session deletes its policy and then one of its User Groups, the refused
+    form still has that group selected, and saving again is refused: the policy is not stored for fewer clients."""
+    vm = policies_vm
+    for name, network in (("Kids", "198.51.100.0/24"), ("Guests", "203.0.113.0/24")):
+        _post(webui, f"{GROUPS}?act=group", {"name": name, "networks": network})
+    kids, guests = (group["id"] for group in stored(vm)["userGroups"])
+    _post(webui, POLICY, {"name": "Evening", "userGroups[]": [kids, guests], "deny": "example.com"})
+    policy = stored(vm)["policies"][0]["id"]
+    html = webui.get(f"{POLICY}&id={policy}").text
+    opened = {name: value for name, value in scrape_form_fields(html).items() if name != "__csrf_magic"}
+    _post(webui, POLICIES, {"id": policy}, submit=("delete", "policies"))
+    _post(webui, GROUPS, {"id": guests}, submit=("delete", "userGroups"))
+
+    page = _post(webui, POLICY, opened | {"userGroups[]": [kids, guests]}, "Save again")
+    selected = selected_options(page, "userGroups[]")
+    assert selected == [kids, guests] and f"{guests} (does not exist)" in page, selected
+    _post(webui, POLICY, scrape_form_fields(page) | {"userGroups[]": selected}, guests, "names no User Group")
+    assert _names(vm) == []
 
 
 def test_a_policy_without_its_schedule_says_that_it_does_not_apply(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
