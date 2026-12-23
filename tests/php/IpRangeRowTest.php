@@ -197,8 +197,9 @@ final class IpRangeRowTest extends TestCase
 			'two addresses round a name'     => ['2a00:1450::5 some-host 2a00:1450::6', ['2a00:1450::5', '2a00:1450::6']],
 			'range'                          => ['2001:db8::1-2001:db8::5', ['2001:db8::1/128', '2001:db8::2/127', '2001:db8::4/127']],
 			'range with blanks'              => ['2001:db8::1 - 2001:db8::5', ['2001:db8::1/128', '2001:db8::2/127', '2001:db8::4/127']],
-			// Networks round a hyphen are no range.
-			'networks round a hyphen'        => ['2001:db8::1/128-2001:db8::5/128', ['2001:db8::1', '2001:db8::5/128']],
+			// Networks round a hyphen are no range: each loads as a network.
+			'networks round a hyphen'        => ['2001:db8:1::/48-2001:db8:2::/48', ['2001:db8:1::/48', '2001:db8:2::/48']],
+			'networks, blanks round a hyphen' => ['2001:db8:1::/48 - 2001:db8:2::/48', ['2001:db8:1::/48', '2001:db8:2::/48']],
 		];
 	}
 
