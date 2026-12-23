@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -88,5 +89,116 @@ final class RuleAliasPacketsTest extends TestCase
 			['pfB_Epsilon_v4' => ['rule' => 1, 'packets' => 5, 'type' => 'unknown']],
 			pfb_rule_alias_packets($filter_rules, $pf_rules)
 		);
+	}
+
+	/**
+	 * IP groups named DNSBL_Permit, DNSBL_Ping, DNSBL_Permitted, or DNSBL_Pinger
+	 * (v4 and v6; suffix " auto rule", " AR", or none). Each row is that group's
+	 * own rule: descr is its alias plus the suffix, and the alias sits on source
+	 * or destination.
+	 *
+	 * @return array<string, array{string, string, string, string, string, int, int}>
+	 */
+	public static function ipGroupRulesNamedLikeDnsblPingOrPermit(): array
+	{
+		$rows = [];
+		$tracker = 1000;
+		foreach (['DNSBL_Permit', 'DNSBL_Ping', 'DNSBL_Permitted', 'DNSBL_Pinger'] as $group) {
+			foreach (['v4', 'v6'] as $family) {
+				foreach ([' auto rule', ' AR', ''] as $suffix) {
+					foreach (['source', 'destination'] as $side) {
+						$alias = "pfB_{$group}_{$family}";
+						$type = $side === 'source' ? 'block' : 'reject';
+						$type_label = $side === 'source' ? 'Block' : 'Reject';
+						$packets = $tracker - 900;
+						$suffix_label = $suffix === '' ? 'no suffix' : trim($suffix);
+						$rows["{$alias} {$suffix_label} on {$side}"] = [
+							"{$alias}{$suffix}",
+							$alias,
+							$side,
+							$type,
+							$type_label,
+							$packets,
+							$tracker,
+						];
+						$tracker++;
+					}
+				}
+			}
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * Issue #5466: a group's own rule is counted when its name only starts like
+	 * the DNSBL ping or permit rule. One rule, that rule's packets, its type.
+	 *
+	 * @param 'source'|'destination' $side
+	 */
+	#[DataProvider('ipGroupRulesNamedLikeDnsblPingOrPermit')]
+	public function testCountsAnIpGroupRuleWhoseNameStartsLikeTheDnsblPingOrPermitRule(
+		string $descr,
+		string $alias,
+		string $side,
+		string $type,
+		string $type_label,
+		int $packets,
+		int $tracker
+	): void {
+		$filter_rules = [[
+			'descr' => $descr,
+			'tracker' => $tracker,
+			'type' => $type,
+			'source' => ['address' => $side === 'source' ? $alias : 'any'],
+			'destination' => ['address' => $side === 'destination' ? $alias : 'any'],
+		]];
+		$pf_rules = [['tracker' => $tracker, 'packets' => $packets]];
+
+		$this->assertSame(
+			[$alias => ['rule' => 1, 'packets' => $packets, 'type' => $type_label]],
+			pfb_rule_alias_packets($filter_rules, $pf_rules)
+		);
+	}
+
+	/**
+	 * The ping and permit rules DNSBL itself writes, for every suffix form.
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public static function dnsblMadePingAndPermitRules(): array
+	{
+		$rows = [];
+		foreach ([
+			'pfB_DNSBL_Ping',
+			'pfB_DNSBL_Ping auto rule',
+			'pfB_DNSBL_Ping AR',
+			'pfB_DNSBL_Permit',
+			'pfB_DNSBL_Permit auto rule',
+			'pfB_DNSBL_Permit AR',
+		] as $descr) {
+			$rows[$descr] = [$descr];
+		}
+
+		return $rows;
+	}
+
+	/**
+	 * Those DNSBL-made rules stay out of the widget totals. The rule names
+	 * pfB_Delta_v4 and carries packets, so an empty result means it was left out.
+	 */
+	#[DataProvider('dnsblMadePingAndPermitRules')]
+	public function testDnsblMadePingAndPermitRulesStayOutForEverySuffix(string $descr): void
+	{
+		$filter_rules = [[
+			'descr' => $descr,
+			'tracker' => 301,
+			'type' => 'pass',
+			'source' => ['address' => 'pfB_Delta_v4'],
+			'destination' => ['address' => 'any'],
+		]];
+		$pf_rules = [['tracker' => 301, 'packets' => 500]];
+
+		$this->assertSame([], pfb_rule_alias_packets($filter_rules, $pf_rules));
 	}
 }
