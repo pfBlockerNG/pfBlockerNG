@@ -160,6 +160,10 @@ func (e Env) Route(p fwsim.Packet) []fwsim.Route {
 	if routeFirst && routes[0].Kind == fwsim.RouteNone && routes[0].ID != noRoute[0].ID {
 		return routes
 	}
+	// for the firewall's own over IPv6, ip6_output wants a route, if only a blackhole one, before it asks IPsec
+	if p.FromFirewall && p.Dst.Addr.Is6() && (routes[0].ID == noRoute[0].ID || routes[0].Why == routeUnread[0].Why) {
+		return routes
+	}
 	if !p.FromFirewall && !slices.Contains(e.Groups["enc"], p.In) && !slices.Contains(e.Groups["ipsec"], p.In) { // so not out of a tunnel
 		switch pol := e.policy(true, p); pol.Action {
 		case "ipsec":
