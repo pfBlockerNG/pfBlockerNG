@@ -2665,14 +2665,15 @@ function pfb_dnsbl_webpage_accepts(string $path): bool
 	return $retval == 0 && ($output[0] ?? '') === 'text/html';
 }
 
-// DNSBL block-page picker options: the *.php/*.html pages the save accepts,
-// excluding index.php and dnsbl_active.php (substring match).
+// DNSBL block-page picker options: the *.php/*.html pages the save accepts under a name it stores
+// (it saves the default page for any other), excluding index.php and dnsbl_active.php (substring match).
 function pfb_dnsbl_webpage_options(string $dir = '/usr/local/www/pfblockerng/www'): array
 {
 	$options = [];
 	foreach (glob("{$dir}/*.{php,html}", GLOB_BRACE) ?: [] as $path) {
 		$file = basename($path);
 		if (strpos($file, 'index.php') !== FALSE || strpos($file, 'dnsbl_active.php') !== FALSE ||
+		    preg_match('/^[a-zA-Z0-9_\-]+\.[a-zA-Z0-9_\-]+$/D', $file) !== 1 ||	// PFB_FILTER_WORD_DOT, without its log line
 		    !pfb_dnsbl_webpage_accepts($path)) {
 			continue;
 		}
