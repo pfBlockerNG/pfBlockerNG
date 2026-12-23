@@ -8795,6 +8795,9 @@ function pfb_v6_carve_entries(array $cidrs, array $hole_ranges, array &$errors, 
 
 // issue #5625: member lines pfb_suppress_file_v6() reads and carves at a time.
 define('PFB_SUPPRESS_V6_BATCH', 4096);
+// issue #5625: a pass's temp file is "<member>.pfbv6.<16 hex>"; one older than this many
+// seconds is a leftover of a pass that was stopped, and the next pass removes it.
+define('PFB_SUPPRESS_V6_TMP_AGE', 3600);
 
 /**
  * pfb_suppress_file_v6 — set-subtract $suppfile's IPv6 suppression entries
@@ -8810,8 +8813,10 @@ define('PFB_SUPPRESS_V6_BATCH', 4096);
  * line in either input is dropped and logged (pfb_logger), never fatal.
  * $file is read PFB_SUPPRESS_V6_BATCH lines at a time and the remainder is
  * written to the tmp file as it is carved (issue #5625). Each pass writes its
- * own tmp file (tempnam() beside $file) and removes only that file, so it never
- * touches a tmp file or published list another pass is using.
+ * own tmp file, "<member>.pfbv6.<16 hex>" beside $file, and removes only that
+ * file, plus this member's tmp files older than PFB_SUPPRESS_V6_TMP_AGE; it
+ * never touches another file. It publishes only when $file was read to its
+ * end and the tmp file was written, flushed and closed in full.
  *
  * PURE aside from the single target-file write (+ its companion log lines).
  *
@@ -8841,19 +8846,22 @@ function pfb_suppress_file_v6(string $file, string $suppfile, ?int &$pre = null,
 	$hole_ranges = pfb_v6_hole_ranges($holes, $errors);
 	unset($holes);
 
-	// tempnam() falls back to the system temp folder when $file's folder is not
-	// writable; a tmp file there cannot be published by a same-folder rename.
-	$dir = realpath(dirname($file));
-	$tmp = $dir === FALSE ? FALSE : @tempnam($dir, basename($file) . '.');
-	$out = ($tmp === FALSE || dirname($tmp) !== $dir) ? FALSE : @fopen($tmp, 'wb');
+	$mark = $file . '.pfbv6.';
+	foreach (glob(addcslashes($mark, '\\*?[') . '*', GLOB_NOSORT) ?: [] as $left) {
+		$mtime = @filemtime($left);
+		if (preg_match('/^[0-9a-f]{16}$/', substr($left, strlen($mark))) === 1
+		    && $mtime !== FALSE && $mtime < time() - PFB_SUPPRESS_V6_TMP_AGE) {
+			@unlink($left);
+		}
+	}
+
+	// 'x' creates the file or fails, so a pass only ever writes a file it made.
+	$tmp = $mark . bin2hex(random_bytes(8));
+	$out = @fopen($tmp, 'xb');
 	if ($out === FALSE) {
 		fclose($in);
-		if ($tmp !== FALSE) {
-			@unlink($tmp);
-		}
 		return FALSE;
 	}
-	@chmod($tmp, 0666 & ~umask());	// the mode file_put_contents() gave the published list
 
 	$carved   = [];
 	$read     = 0;
@@ -8886,10 +8894,12 @@ function pfb_suppress_file_v6(string $file, string $suppfile, ?int &$pre = null,
 		}
 		$errors = [];
 	}
-	$read_ok = feof($in);
+	// PHP also reports end of file after a failed read: the position must be the file's size.
+	$stat     = fstat($in);
+	$read_ok  = feof($in) && $stat !== FALSE && ftell($in) === $stat['size'];
 	fclose($in);
 	$write_ok = $write_ok && fflush($out);
-	fclose($out);
+	$write_ok = fclose($out) && $write_ok;
 	if (!$read_ok || !$write_ok) {
 		@unlink($tmp);
 		return FALSE;
