@@ -71,6 +71,8 @@ func TestTheRulesOfAnInterfaceUnderATunnels(t *testing.T) {
 		{name: "out, dropped though nothing is under it", in: "lan0", out: "tun0", under: map[string]Under{"tun0": {WhyOut: "down"}}, want: []string{"route", "down"}, verdict: VerdictUnknown},
 		{name: "out, by a gateway of the way in", in: "lan0", ingress: []List{block(gw(on("lan", "lan0", Pass, KeepsHere), hop("tun0")))},
 			egress: []List{block(out("tun", "tun0", Pass, KeepsHere))}, want: []string{"lan", "lan", "tun", "policy"}, verdict: Blocked},
+		{name: "out, by a gateway of the way in, and remembered", in: "lan0", ingress: []List{block(gw(on("lan", "lan0", Pass, KeepsHere), hop("tun0")))},
+			egress: []List{block(out("tun", "tun0", Pass, KeepsEverywhere))}, want: []string{"lan", "lan", "tun", WhyPassedTwice}, verdict: VerdictUnknown},
 		{name: "out, by a gateway of the way out", in: "lan0", egress: []List{block(gw(out("wan", "wan0", Pass, KeepsHere), hop("tun0")))},
 			want: []string{"route", "wan", "policy"}, verdict: Blocked},
 		{name: "out, by a gateway away from it", in: "lan0", out: "tun0", egress: []List{block(gw(out("tun", "tun0", Pass, KeepsHere), hop("wan0")))},

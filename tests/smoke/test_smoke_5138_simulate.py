@@ -1046,12 +1046,12 @@ VTI_NAT = {40754: 50005, 40755: 50007, 40761: 50006, 40767: 50008}
 VTI_ANCHORS = {
     "openvpn/smoke5138v": """
         pass out quick on {vti} inet proto tcp from any port {{ 40752, 40753, 40762, 40768 }} keep state (if-bound)
-        pass out quick on {vti} inet proto tcp from any port {{ 40763, 50006 }} keep state (if-bound)
+        pass out quick on {vti} inet proto tcp from any port {{ 40763, 40769, 50006 }} keep state (if-bound)
         pass out quick on {vti} inet proto tcp from any port = 50008 no state
         pass out quick on {vti} route-to ({vti} {far}) inet proto tcp from any port = 40766 keep state
         block out quick on enc0 inet proto tcp from any port = 40768 received-on {lan}
         block out quick on enc0 inet proto tcp from any port = 40768 received-on enc0
-        pass in quick on {lan} route-to ({vti} {far}) inet proto tcp from any port = 40760 to any keep state
+        pass in quick on {lan} route-to ({vti} {far}) inet proto tcp from any port {{ 40760, 40769 }} to any keep state
     """,
     "natrules/smoke5138v": """
         nat on {vti} inet proto tcp from any port = 40754 to any -> {near} port 50005
@@ -1173,8 +1173,10 @@ def _encrypted(vm: SmokeVM) -> int:
         (40754, 80, UNKNOWN, ["lan", "all"]),  # pf has no place for the second state, and drops it
         (40755, BLOCKED_PORT, BLOCKED, ["lan", "all"]),
         (40761, 80, PASSED, ["lan", VTI, "all"]),
-        (40760, 80, PASSED, ["all", "all"]),
-        (40766, 80, UNKNOWN, ["lan", "all"]),  # on enc0 the state sends it to its gateway again, until pf drops it
+        # on enc0 a state that floats sends it to its gateway again, until pf drops it
+        (40760, 80, UNKNOWN, ["all", "all"]),
+        (40769, 80, PASSED, ["all", VTI, "all"]),
+        (40766, 80, UNKNOWN, ["lan", "all"]),
         (40767, 80, UNKNOWN, ["lan", "all"]),  # as in "translated": pf keeps a state for a translation in any case
         (40768, 80, BLOCKED, ["lan", VTI]),
     ],
@@ -1187,6 +1189,7 @@ def _encrypted(vm: SmokeVM) -> int:
         "translated-blocked",
         "translated-bound",
         "policy-routing",
+        "policy-routing-bound",
         "gateway-on-the-way-out",
         "translated-without-a-state",
         "received-on",
@@ -1197,7 +1200,7 @@ def test_a_connection_into_a_route_based_tunnel(
 ) -> None:
     """Given a connection that is routed into a VTI, pf asks enc0's rules only where the VTI's state does not hold."""
     src, dst = (box.client6, f"{ROUTED_IN6}9") if sport == 40751 else (CLIENT_LAN_IP, f"{ROUTED_IN}.9")
-    if sport == 40760:
+    if sport in (40760, 40769):
         dst = VICTIM  # which the routing table sends out of the WAN
     on = [box.lan if iface == "lan" else iface for iface in ifaces]
     packet = _packet(box.lan, src, sport, dst, dport)

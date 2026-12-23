@@ -191,7 +191,8 @@ func (r *run) egress(lists []List) (done bool) {
 	case first == KeepsEverywhere && changed == Maybe:
 		return stop(WhyMayNotChange)
 	case first == KeepsEverywhere && changed == No:
-		return r.redirected && stop(WhyPassedTwice) // what is kept has the gateway, to which it sends the packet over and over
+		// what is kept has the gateway of either end, and sends the packet there over and over
+		return (r.redirected || r.gateway != nil) && stop(WhyPassedTwice)
 	}
 	own := r.p.In
 	r.p.In, r.route = under.Out, Route{Kind: RouteForward, Out: under.Out}
