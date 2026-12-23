@@ -322,14 +322,48 @@ final class StatsFilterButtonLiteralTest extends TestCase
 	}
 
 	/**
-	 * Given  the Top Reply TTL row of a long TTL
+	 * Given  the Top Reply TTL row of a TTL, short or of nine or more digits (issue #5801)
 	 * When   the report is filtered by that row's button
-	 * Then   the button still posts the pattern of its range of TTLs
+	 * Then   the report lists the rows of that TTL and no other: each row counts one exact TTL
 	 */
-	public function testTheLongTtlButtonKeepsItsPattern(): void
+	public function testATtlButtonListsTheRowsOfItsTtl(): void
 	{
-		$this->assertSame('^15\d{6,10}', $this->buttonValue('dnsbl_reply_stat', 'replyttl', '1500000000'));
-		$this->assertSame('^300$', $this->buttonValue('dnsbl_reply_stat', 'replyttl', '300'));
+		foreach (['300' => '3000', '1700000000' => '1500000000', '1500000000' => '1512345678'] as $ttl => $other) {
+			$this->assertSame("^{$ttl}$", $this->buttonValue('dnsbl_reply_stat', 'replyttl', (string) $ttl));
+			$filter = $this->buttonFilter('dnsbl_reply_stat', 'replyttl', (string) $ttl);
+			$this->assertTrue($this->replyListed($filter, [5 => (string) $ttl]), "TTL {$ttl} lists its own row");
+			$this->assertFalse($this->replyListed($filter, [5 => (string) $other]), "TTL {$ttl} leaves out {$other}");
+		}
+	}
+
+	/**
+	 * Given  a Top Reply TLD row of the 2nd or 3rd level, whose count includes a reply for the name itself (issue #5801)
+	 * When   the report is filtered by that row's button
+	 * Then   the report lists that name and the names under it, and not a name that only ends in it
+	 */
+	public function testAReplyTldButtonOfALowerLevelListsTheNameItself(): void
+	{
+		foreach (['replytld2' => 'co.uk', 'replytld3' => 'example.co.uk'] as $type => $suffix) {
+			$filter = $this->buttonFilter('dnsbl_reply_stat', $type, $suffix);
+			$this->assertTrue($this->replyListed($filter, [6 => $suffix]), "{$type} {$suffix} lists the name itself");
+			$this->assertTrue($this->replyListed($filter, [6 => "www.{$suffix}"]), "{$type} {$suffix} lists a name under it");
+			$this->assertFalse($this->replyListed($filter, [6 => "x{$suffix}"]), "{$type} {$suffix} leaves out x{$suffix}");
+		}
+		// The 1st level counts no one-label name, so its button lists the names under the TLD only.
+		$this->assertSame('\.uk$', $this->buttonValue('dnsbl_reply_stat', 'replytld', 'uk'));
+	}
+
+	/**
+	 * Given  the Blocking Type row "Unknown", whose rows the report shows without an agent (issue #5801)
+	 * When   the Stats panel is drawn
+	 * Then   that row has no filter button, which could list none of its rows; a row of a named agent keeps its button
+	 */
+	public function testTheUnknownBlockingTypeRowHasNoFilterButton(): void
+	{
+		$stype = pfb_stats_definitions('dnsbl_stat', 'max')['dnsblagent'];
+		$html = pfb_stats_panel('dnsblagent', $stype, ['Unknown' => 3, 'Python' => 2], 'max', [])['html'];
+		$this->assertSame(1, substr_count($html, 'name="filterlogentries_submit_dnsblagent"'));
+		$this->assertStringContainsString('name="filterlogentries_submit_dnsblagent" id="filterlogentries_submit_dnsblagent" value="Python"', $html);
 	}
 
 	/**

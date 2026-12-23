@@ -107,3 +107,38 @@ def test_a_reply_domain_button_lists_the_rows_of_its_name(webui: WebUI, smoke_vm
             page = _filtered(webui, "replydomain", buttons[name])
             shown = {n for n in (name, other) if html.escape(n) in page}
             assert shown == {name}, f"the button of {name!r} lists {sorted(shown)!r}"
+
+
+def test_a_long_ttl_and_a_lower_level_tld_button_list_their_rows(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """Given DNS Reply events with a ten-digit TTL, and replies for a 2nd-level name and a name under it (issue #5801),
+
+    When  the report is filtered by the Top Reply TTL button of that TTL, and by the Top Reply TLD 2nd level button,
+    Then  the TTL button lists the event of that TTL and not the one of another, and the TLD button lists both names.
+    """
+    apex = helpers.unique_domain("lvl")
+    rows = [
+        ("1700000000", f"t1.{helpers.unique_domain('ttl')}", "192.0.2.71"),
+        ("1500000000", f"t2.{helpers.unique_domain('ttl')}", "192.0.2.72"),
+        ("300", apex, "192.0.2.73"),
+        ("300", f"www.{apex}", "192.0.2.74"),
+    ]
+    log = "".join(
+        _csv(["DNS-reply", "2030-01-15 09:00:00", "cache", "A", "A", ttl, name, source, "192.0.2.53", "US"])
+        for ttl, name, source in rows
+    )
+    with _stats_log(smoke_vm, "dns_reply.log", "pfbdnsblreplystat", log):
+        ttl_buttons = _buttons(webui, "dnsbl_reply_stat", "replyttl")
+        assert "1700000000" in ttl_buttons, (
+            f"the Top Reply TTL panel has no row for 1700000000: {sorted(ttl_buttons)!r}"
+        )
+        page = _filtered(webui, "replyttl", ttl_buttons["1700000000"])
+        assert rows[0][1] in page, "the TTL button leaves out the event of its TTL"
+        assert rows[1][1] not in page, "the TTL button lists the event of another TTL"
+
+        tld_buttons = _buttons(webui, "dnsbl_reply_stat", "replytld2")
+        assert apex in tld_buttons, (
+            f"the Top Reply TLD 2nd level panel has no row for {apex!r}: {sorted(tld_buttons)!r}"
+        )
+        page = _filtered(webui, "replytld2", tld_buttons[apex])
+        assert "192.0.2.73" in page, "the TLD button leaves out the reply for the name itself"
+        assert "192.0.2.74" in page, "the TLD button leaves out the reply for the name under it"
