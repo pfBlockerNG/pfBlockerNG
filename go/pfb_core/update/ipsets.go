@@ -175,7 +175,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		}
 		for _, l := range g.lists {
 			cfg.Feeds = append(cfg.Feeds, ipset.PipelineFeed{Name: l.name, Alias: strconv.Itoa(i), Text: l.text, Prepared: l.geo,
-				NoSuppress: l.geo || l.kind() == ipset.TypedCustom, Scope: scope, Kind: l.kind()})
+				NoSuppress: l.geo, Scope: scope, Kind: l.kind()})
 			order = append(order, l.name)
 			// a change the caller did not name (an Update that failed before its state was saved) is found here, and so is a
 			// member whose processing flags changed with its list unchanged (a feed that became a custom list, or whose group's

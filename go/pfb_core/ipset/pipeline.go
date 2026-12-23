@@ -58,8 +58,8 @@ type Settings struct {
 // PipelineFeed is a configured deny feed: Name ends "_v4" or "_v6", Alias is its logical set, Text its first parse and Scope
 // what it blocks.
 // Prepared: the caller already ran the feed's per-feed stage (a GeoIP continent, only aggregated), so a change snapshots Text
-// as it is. NoSuppress: the list is never suppressed (a group's typed custom list, a continent: today's alias loop reads them
-// beside the suppression pass).
+// as it is. NoSuppress: the list is never suppressed (a continent: today's alias loop reads it beside the
+// suppression pass). In a typed Custom List, Suppression opens only what Reputation added (suppressTyped).
 type PipelineFeed struct {
 	Name, Alias, Text    string
 	Prepared, NoSuppress bool
@@ -296,9 +296,22 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 				continue
 			}
 			if cfg.Supp && trigger && !f.NoSuppress && (touched[f.Alias] || ran) && holes != nil && *holes != "" {
-				if s := Suppress(SuppressIn{Family: family, Members: text, Holes: holes}); s.Applied {
-					text = fileOf(s.Members)
-					p.deny[f.Name], suppressed[f.Name] = text, s.Members
+				var rows []string
+				applied := false
+				if f.Kind != TypedCustom {
+					s := Suppress(SuppressIn{Family: family, Members: text, Holes: holes})
+					rows, applied = s.Members, s.Applied
+				} else if family == V4 { // Reputation is IPv4's
+					rows, applied = suppressTyped(text, p.text[f.Name], *holes)
+					rows = slices.DeleteFunc(rows, func(r string) bool { return r == cfg.Placeholder })
+					own := func(r string) bool { return strings.HasPrefix(r, f.Name+" ") }
+					if applied && cfg.Dup && !slices.ContainsFunc(p.master, own) {
+						p.master = append(p.master, f.Name+" ") // the /24 of another list took every row: a place for withRows
+					}
+				}
+				if applied {
+					text = fileOf(rows)
+					p.deny[f.Name], suppressed[f.Name] = text, rows
 				}
 			}
 			out.Canonical[key] = append(out.Canonical[key], text)

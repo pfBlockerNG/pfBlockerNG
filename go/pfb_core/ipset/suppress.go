@@ -94,6 +94,36 @@ func suppressV4(in SuppressIn) Suppressed {
 	return out
 }
 
+// suppressTyped is the suppression of a typed IPv4 Custom List, whose members are the list after Reputation and typed its text: a hole
+// takes no typed address (issue #5746), and gives back one that went into the /24 of another Custom List, which the hole opens.
+// ok is false when that changes nothing: the rows then stay as they are.
+func suppressTyped(members, typed, holes string) (rows []string, ok bool) {
+	read := func(text string, mask bool, each func(lo, hi netip.Addr)) {
+		for _, row := range textRows(text) {
+			if lo, hi, ok := parseRangeLine(row); ok && isNetToken(row, mask) {
+				each(addrOf(lo), addrOf(hi))
+			}
+		}
+	}
+	var before, after, outside, kept addrSet // outside: the typed addresses in no hole; kept: those in one
+	read(members, false, before.add)
+	read(members, false, after.add)
+	read(typed, false, outside.add)
+	read(typed, false, kept.add)
+	read(holes, true, after.remove)
+	read(holes, true, outside.remove)
+	for _, r := range outside.spans() {
+		kept.remove(r.lo, r.hi)
+	}
+	for _, r := range kept.spans() {
+		after.add(r.lo, r.hi)
+	}
+	if slices.Equal(before.spans(), after.spans()) {
+		return nil, false
+	}
+	return v4Rows(after.prefixes()), true
+}
+
 // withRows is master with the rows of each list that lists names replaced by its rows there; a list without a row in master
 // gets none.
 func withRows(master []string, lists map[string][]string) []string {

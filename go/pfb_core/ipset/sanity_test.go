@@ -155,12 +155,12 @@ func randomUpdates(seed uint64, visit func(update int, cfg PipelineConfig, out P
 	scopes := []Scope{{Ingress: true}, {Egress: true}, {Ingress: true, Egress: true}, {Group: "1"}, {Group: "2"}}
 	feeds := func() []PipelineFeed {
 		var out []PipelineFeed
-		for _, name := range []string{"pfB_Asia", "BadAds", "Ads", "Ads2", "Ads_custom", "DNSBLIP"} {
+		for _, name := range []string{"pfB_Asia", "BadAds", "Ads", "Ads2", "Ads_custom", "BadAds_custom", "DNSBLIP"} {
 			for _, family := range []Family{V4, V6} {
 				if on(2) {
 					out = append(out, PipelineFeed{Name: name + "_" + string(family), Alias: pick("X", "Y", "Z"), Text: list(family, r.IntN(8)),
-						Prepared: name == "pfB_Asia", NoSuppress: name == "pfB_Asia" || name == "Ads_custom",
-						Kind: map[string]Kind{"Ads_custom": TypedCustom, "Ads2": ResolvedCustom}[name]})
+						Prepared: name == "pfB_Asia", NoSuppress: name == "pfB_Asia",
+						Kind: map[string]Kind{"Ads_custom": TypedCustom, "BadAds_custom": TypedCustom, "Ads2": ResolvedCustom}[name]})
 				}
 			}
 		}

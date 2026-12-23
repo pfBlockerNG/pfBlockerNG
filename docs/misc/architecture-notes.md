@@ -1179,22 +1179,28 @@ scope. A continent and DNSBLIP follow their own action. The rows of a continent 
 (dMax, pMax) nor are replaced by a /24. Core does not know a group's advanced rule settings (ports, protocol, addresses,
 gateway), so a group whose rule they narrow still stands in for another one.
 
-**Custom Lists (issues #5316, #5332, #5516, #5552).** A group's Custom List holds addresses the user typed, or, with Enable
+**Custom Lists (issues #5316, #5332, #5516, #5552, #5746).** A group's Custom List holds addresses the user typed, or, with Enable
 Domain/AS, what its domains and AS numbers resolve to. `ipset.Kind` tells the two from each other and from a feed:
 
 | In a Deny list | Feed | Resolved Custom List | Typed Custom List |
 | --- | --- | --- | --- |
 | De-Duplication takes a row that an earlier list covers | yes | no | no |
 | Gets the /24 of dMax or pMax | first | when no feed holds a row in it | when only typed lists do |
-| Suppression takes the addresses of the Suppression list | yes | yes | no |
+| Suppression takes the addresses of the Suppression list | yes | yes | only those not typed, from a /24 that Core made |
 | Suppression leaves out private and reserved addresses | yes | yes | no |
 | The Suppression CIDR Limit applies | yes | no | no |
 
 The rows of a Custom List still count for the lists after it: a feed gives up a row that an earlier Custom List covers. A row that
 a Custom List keeps although an earlier list covers it does not count towards the limit of dMax or pMax
 (`RecomputeOut.Covered`), and the closing check does not report it as repeated. The rows of the kinds that do not get the /24
-stay in their lists. A /24 that only typed lists hold becomes one row of the first of them, by the rules under Directions. An
-unlock opens neither kind of Custom List. A Domain/AS list left without an address is published empty, but a domain that
+stay in their lists. A /24 that only typed lists hold becomes one row of the first of them, by the rules under Directions.
+
+Suppression opens a typed list only where Core added to it (`suppressTyped`): the /24 of Max, dMax or pMax, or of a full /24, stays
+blocked without the addresses of the Suppression list, except those that the list itself holds, as an address or in a network. When
+the /24 of one typed list took a row of another one, a suppressed address of that row goes back to the list it was typed in. A typed
+list that this does not change keeps its rows as they are. The /24 counts towards the limits before Suppression.
+
+An unlock opens neither kind of Custom List. A Domain/AS list left without an address is published empty, but a domain that
 resolves to `0.0.0.0` alone leaves the last IPv4 list in place. Permit, Match and Native lists, and an inverted Deny group, whose
 list is Native, are not filtered.
 
@@ -1248,9 +1254,8 @@ address and finds it there. Nothing of it is in the pipeline's state. The file h
 read and as published: an Update compares only the aliases whose key is another one, or that the file does not have, as after an
 upgrade. An Update of scope `dnsbl` replaces DNSBLIP's entry alone. The file is for the logs: when it cannot be
 written, it is removed and reported (`reputation_not_recorded`), and the lists are published all the same.
-Two cases get no marker: a /24 of which
-Suppression left nothing but single addresses, besides what the feeds list, and one that the feeds of the table hold whole, where Suppression opened a part of it and
-Reputation put the /24 in the group's typed Custom List, which Suppression does not open.
+One case gets no marker: a /24 of which
+Suppression left nothing but single addresses, besides what the feeds list.
 
 **Without the country database (issue #5159).** While it is missing or cannot be opened, an Update that has nothing to recompute
 leaves the lists as they are, so a /24 that dMax blocks stays blocked as a whole. One that recomputes them cannot tell the
