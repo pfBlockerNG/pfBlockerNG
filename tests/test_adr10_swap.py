@@ -23,6 +23,7 @@ from __future__ import annotations
 import dataclasses
 import gc
 import json
+import logging
 import re
 import sys
 import weakref
@@ -635,6 +636,7 @@ class TestReloadReleasesTheStartupLists:
         del index
         markers = {name: weakref.ref(row["marker"]) for name, rows in lists.items() for row in rows.values()}
         lists.clear()
+        assert [name for name, ref in markers.items() if ref() is None] == [], "the live lists must hold them"
 
         # When a data reload installs a snapshot without any regex rule
         assert P.rebuild_and_swap(_snapshot, emit_counts=False) is True
@@ -643,8 +645,17 @@ class TestReloadReleasesTheStartupLists:
         gc.collect()
         assert [name for name, ref in markers.items() if ref() is not None] == []
 
-    @pytest.mark.parametrize("manifest", [True, False], ids=["lists loaded at the start", "no manifest at the start"])
-    def test_every_startup_map_is_released(self, tmp_path: Path, monkeypatch: Any, manifest: bool) -> None:
+    @pytest.mark.parametrize(
+        ("manifest", "log_opens"),
+        [
+            pytest.param(True, True, id="lists loaded at the start"),
+            pytest.param(False, True, id="no manifest at the start"),
+            pytest.param(True, False, id="py_error.log cannot be opened at the start"),
+        ],
+    )
+    def test_every_startup_map_is_released(
+        self, tmp_path: Path, monkeypatch: Any, manifest: bool, log_opens: bool
+    ) -> None:
         # Given the module as the real init starts it, with a marker in every map of its snapshot
         def publish(name: str) -> None:
             (tmp_path / "feed.raw").write_text(name + "\n", encoding="utf-8")
@@ -661,6 +672,15 @@ class TestReloadReleasesTheStartupLists:
             P.pfb[key] = "stub"
         P.pfb["mod_sqlite3"] = False
         P.pfb["mod_threading"] = False
+        log_config = logging.basicConfig
+
+        def open_log(**kwargs: Any) -> None:
+            if "filename" in kwargs and not log_opens:
+                raise OSError("no log folder")
+            log_config(**kwargs)
+
+        monkeypatch.setattr(logging, "basicConfig", open_log)
+        gc.disable()  # a collection may come late, or free a list that a reference cycle holds
         try:
             assert P.init_standard(0, unboundmodule.module_env()) is True
             assert set(P._snapshot.data_db) == ({"start.example.com"} if manifest else set())
@@ -672,7 +692,6 @@ class TestReloadReleasesTheStartupLists:
                 startup_map["marker"] = marker
                 markers[name] = weakref.ref(marker)
             del startup_map, marker
-            gc.collect()
             assert len(markers) == 9, sorted(markers)
             assert [name for name, ref in markers.items() if ref() is None] == [], "the live maps must hold them"
 
@@ -682,7 +701,7 @@ class TestReloadReleasesTheStartupLists:
             assert set(P._snapshot.data_db) == {"reload.example.com"}
 
             # Then no startup map is in memory any more
-            gc.collect()
             assert [name for name, ref in markers.items() if ref() is not None] == []
         finally:
+            gc.enable()
             P.deinit(0)

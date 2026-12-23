@@ -1697,7 +1697,8 @@ def init_standard(id: int, env: module_env) -> bool:
     except OSError as e:
         # No py_error.log (a failed mount, a folder the hook skipped): the module still loads, and
         # its messages go to the stderr Unbound gave it, never back through this logger.
-        log_error = e
+        # Only the text: the exception would hold this frame, and with it the loaded lists.
+        log_error = str(e)
         logging.basicConfig(format=log_format, stream=sys.stderr)
     sys.stderr = log_stderr(logging.getLogger("pfb_stderr"))
     if log_error is not None:

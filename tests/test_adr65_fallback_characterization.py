@@ -135,7 +135,7 @@ class TestFactCStaleness:
             "group": "OldGroup",
         }
         pfb_unbound.pfb["pfb_py_data"] = _write_ndjson([stale_row], tmp_path, "pfb_py_data.txt")
-        pfb_unbound.pfb["pfb_py_zone"] = str(tmp_path / "pfb_py_zone.txt")  # absent
+        pfb_unbound.pfb["pfb_py_zone"] = _write_ndjson([stale_row], tmp_path, "pfb_py_zone.txt")
         status_path = tmp_path / "pfb_py_status.json"
         pfb_unbound.pfb["pfb_py_status"] = str(status_path)
 
@@ -148,7 +148,7 @@ class TestFactCStaleness:
         assert entries[0]["item"] == str(manifest_path)
         assert entries[0]["stage"] == "parse"
 
-        # The real start over the same directory serves nothing from the stale file.
+        # The real start over the same directory serves nothing from the stale files.
         (tmp_path / "pfb_unbound.ini").write_text("[MAIN]\npython_enable = true\n", encoding="utf-8")
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(sys, "stderr", sys.stderr)  # init replaces it
@@ -156,9 +156,12 @@ class TestFactCStaleness:
             pfb_unbound.pfb[key] = "stub"
         pfb_unbound.pfb["mod_sqlite3"] = False
         pfb_unbound.pfb["mod_threading"] = False
+        fixture_snapshot = pfb_unbound._snapshot
         try:
             assert pfb_unbound.init_standard(0, unboundmodule.module_env()) is True
-            assert os.path.isfile(pfb_unbound.pfb["pfb_py_data"]), "init must look at the stale file's name"
+            for key in ("pfb_py_data", "pfb_py_zone"):
+                assert os.path.isfile(pfb_unbound.pfb[key]), "init must look at the stale file's name"
+            assert pfb_unbound._snapshot is not fixture_snapshot, "the start must install its own snapshot"
             assert pfb_unbound._snapshot.data_db == {}
             assert pfb_unbound._snapshot.zone_db == {}
         finally:

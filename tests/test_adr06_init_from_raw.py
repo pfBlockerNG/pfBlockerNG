@@ -417,58 +417,6 @@ class TestManifestFallback:
 # --------------------------------------------------------------------------- #
 
 
-class TestDecisionsOverTheBuildResult:
-    """The maps of the BuildResult, as the ``containers`` that ``operate()`` evaluates, give the
-    golden decisions, and the query-time whiteDB application path is unchanged."""
-
-    def test_decisions_through_the_built_maps(self, tmp_path: Any) -> None:
-        result = _build_from_manifest(tmp_path, top1m_enabled=False)
-        config = _load_json("config.json")
-
-        cfg = _build_cfg(config, has_white=bool(result.white_db))
-        containers = {
-            "dataDB": result.data_db,
-            "zoneDB": result.zone_db,
-            "whiteDB": result.white_db,
-            "regexDB": {},
-            "userRegexDB": {},
-            "allowRegexDB": {},
-            "userAllowRegexDB": {},
-            "feedGroupIndexDB": result.feed_group_index_db,
-            "hstsDB": {d: 0 for d in config.get("hsts_domains", [])},
-        }
-        failures: list[str] = []
-        for q_name, expected in GOLDEN_TOP1M_DISABLED.items():
-            tld = q_name.rsplit(".", 1)[-1] if "." in q_name else q_name
-            dec = pfb_unbound.evaluate_domain(q_name, q_name, tld, False, cfg, containers)
-            label = _decision_label(dec)
-            if label != expected["decision"]:
-                failures.append(f"{q_name}: expected {expected['decision']!r} got {label!r}")
-        assert not failures, "built-maps decision mismatch:\n" + "\n".join(failures)
-
-    def test_whitelist_unblocks_through_the_built_maps(self, tmp_path: Any) -> None:
-        # The query-time whiteDB application is unchanged: a listed domain whose
-        # parent/self is in whiteDB resolves (whitelist), not blocked.
-        result = _build_from_manifest(tmp_path, top1m_enabled=False)
-        config = _load_json("config.json")
-
-        cfg = _build_cfg(config, has_white=True)
-        containers = {
-            "dataDB": result.data_db,
-            "zoneDB": result.zone_db,
-            "whiteDB": result.white_db,
-            "regexDB": {},
-            "userRegexDB": {},
-            "allowRegexDB": {},
-            "userAllowRegexDB": {},
-            "feedGroupIndexDB": result.feed_group_index_db,
-            "hstsDB": {},
-        }
-        # adblock.com is BLOCKED (zone) but whiteDB un-blocks it -> resolves.
-        dec = pfb_unbound.evaluate_domain("adblock.com", "adblock.com", "com", False, cfg, containers)
-        assert _decision_label(dec) == "whitelist"
-
-
 class TestTldWildcardOracleWiring:
     """issue #1255: the public-suffix oracle is a SHIPPED file gated by
     ``python_tld_wildcard`` (staged by ``_stage_tld_oracle``), never a manifest

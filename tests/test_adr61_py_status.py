@@ -251,7 +251,7 @@ class TestLoadZoneAndDataDbsLedgerWiring:
 
         assert _read_status_file(pfb_unbound.pfb["pfb_py_status"]) == []
 
-    def test_manifest_not_built_also_closes_preexisting_entries_and_loads_nothing(self, tmp_path: Any) -> None:
+    def test_manifest_not_built_also_closes_preexisting_entries(self, tmp_path: Any) -> None:
         # ADR-65: dnsbl_built=False no longer reaches the (retired) legacy loaders --
         # the seeded files are ignored, only the ledger entries close.
         zone_path = tmp_path / "zone.txt"
