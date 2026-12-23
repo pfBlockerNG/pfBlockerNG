@@ -17568,7 +17568,7 @@ function pfb_remove_states() {
 	// via array_fill_keys(). No trailing array_flip(array_unique()) dedup -- issue #769:
 	// re-flipping the already-flipped map turned its keys back into integers, so the
 	// isset($pfb_local[$s_ip]) exclusion below could never match those entries.
-	$data = pfb_collect_localip();
+	$data = pfb_collect_localip(FALSE);
 	if (!empty($data[0])) {
 		$pfb_local = array_merge($pfb_local, $data[0]);
 	}
@@ -17855,8 +17855,18 @@ function pfb_alias_members(string $name, array $alias_addrs): array {
 }
 
 
-// Collect local IP addresses
-function pfb_collect_localip() {
+// TRUE when interface $ifname is a WAN: pfSense has a gateway on it. pfSense counts every OpenVPN interface as one, also a
+// server's, whose subnet holds its own clients.
+function pfb_interface_is_wan(string $ifname, bool $ipv6): bool {
+	$ifcfg = $ifname === '' ? NULL : config_get_path("interfaces/{$ifname}");
+	return is_array($ifcfg) && !str_starts_with($ifcfg['if'] ?? '', 'ovpns')
+	    && ($ipv6 ? interface_has_gatewayv6($ifname) : interface_has_gateway($ifname));
+}
+
+
+// Collect local IP addresses. Without $wan_neighbours, a WAN's subnet adds only the firewall's own address in it, not the
+// other hosts there.
+function pfb_collect_localip(bool $wan_neighbours = TRUE) {
 	$pfb_local = $pfb_localsub = array();
 
 	// Collect gateway IP addresses for inbound/outbound list matching.
@@ -17884,7 +17894,12 @@ function pfb_collect_localip() {
 	// Collect virtual IP aliases for inbound/outbound list matching
 	foreach (config_get_path('virtualip/vip', []) as $list) {
 		if (!empty($list['subnet']) && !empty($list['subnet_bits']) && is_subnet("{$list['subnet']}/{$list['subnet_bits']}")) {
-			if (is_ipaddrv4($list['subnet'])) {
+			$ipv6 = is_ipaddrv6($list['subnet']);
+			// The firewall answers for the whole range of a Proxy ARP or Other VIP, for one address of the other modes.
+			if (!$wan_neighbours && in_array($list['mode'] ?? '', ['ipalias', 'carp'], TRUE) && pfb_interface_is_wan(pfb_vip_interface($list), $ipv6)) {
+				$pfb_localsub[] = $list['subnet'] . ($ipv6 ? '/128' : '/32');
+			}
+			elseif (is_ipaddrv4($list['subnet'])) {
 				if ($list['subnet_bits'] >= 24) {
 					$pfb_local	= array_merge(subnetv4_expand("{$list['subnet']}/{$list['subnet_bits']}"), $pfb_local);
 				} else {
@@ -17946,12 +17961,15 @@ function pfb_collect_localip() {
 	}
 
 	// Collect all interface addresses for inbound/outbound list matching
-	foreach (config_get_path('interfaces', []) as $int) {
+	foreach (config_get_path('interfaces', []) as $ifname => $int) {
 		if (!is_array($int)) {
 			continue;
 		}
 		if ($int['ipaddr'] != 'dhcp') {
-			if (!empty($int['ipaddr']) && !empty($int['subnet']) && is_subnet("{$int['ipaddr']}/{$int['subnet']}")) {
+			if (!$wan_neighbours && is_ipaddrv4($int['ipaddr']) && pfb_interface_is_wan((string) $ifname, FALSE)) {
+				$pfb_local[] = $int['ipaddr'];
+			}
+			elseif (!empty($int['ipaddr']) && !empty($int['subnet']) && is_subnet("{$int['ipaddr']}/{$int['subnet']}")) {
 				if (is_ipaddrv4($int['ipaddr'])) {
 					if ($int['subnet'] >= 24) {
 						$pfb_local	= array_merge(subnetv4_expand("{$int['ipaddr']}/{$int['subnet']}"), $pfb_local);
@@ -17980,6 +17998,9 @@ function pfb_collect_localip() {
 				continue;
 			}
 			$pfb_local[] = $v6addr;
+			if (!$wan_neighbours && pfb_interface_is_wan($iface, TRUE)) {
+				continue;
+			}
 			$bits = get_interface_subnetv6($iface);
 			if ($bits !== null && $bits !== '') {
 				$subnet = gen_subnetv6($v6addr, (string) $bits);
