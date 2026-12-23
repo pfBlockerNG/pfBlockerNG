@@ -40,6 +40,12 @@ Describe 'closingprocess() dedup-mode sort trim (#3154)'
     closing_body | grep -c 'set -- "${pfbdeny}"\|find "${pfbdeny}"'
   }
 
+  # issue #5545: any sort fed by a pipe, with or without LC_ALL=C in front of it.
+  piped_sort_count() {
+    # grep -c exits 1 when it counts 0; the count is the result.
+    closing_body | grep -cE '\|[[:space:]]*(LC_ALL=C[[:space:]]+)?sort([[:space:]]|$)' || :
+  }
+
   It 'leaves mastercat in byte order, not octet-numeric order (C1)'
     # Given a mastercat whose rows sort differently by byte than by octet value
     # (9. before 10. numerically; 10. before 9. by byte).
@@ -110,7 +116,7 @@ Describe 'closingprocess() dedup-mode sort trim (#3154)'
     The result of function deny_concat_count should equal 1
     # issue #5545: the Custom List branches count repeats in the files already sorted,
     # with no second sort piped in.
-    The output should not include '| LC_ALL=C sort |'
+    The result of function piped_sort_count should equal 0
   End
 
   It 'reports FAILED with both counts when the two sides disagree (C5)'
@@ -261,6 +267,26 @@ Describe 'closingprocess() dedup-mode sort trim (#3154)'
       The stdout should include 'Database Sanity check [  PASSED  ]'
       The stdout should include "$(printf 'Masterfile/Deny folder uniq check\nDeny folder/Masterfile uniq check')"
       The stdout should include "$(printf 'Deny folder/Masterfile uniq check\n\nSync check')"
+    End
+
+    It 'lists several feed repeats in byte order while a Custom List file is set'
+      # Given three addresses each held by feeds Feed_v4 and Other_v4, written out of
+      # byte order, and a Custom List that holds one of them as well.
+      pfbcustomlists="${work}/customlists"
+      printf 'Own_custom_v4\n' > "$pfbcustomlists"
+      printf 'Feed_v4 198.51.100.7\nFeed_v4 10.0.0.1\nFeed_v4 9.0.0.0\nOther_v4 198.51.100.7\nOther_v4 10.0.0.1\nOther_v4 9.0.0.0\nOwn_custom_v4 10.0.0.1\n' > "$masterfile"
+      printf '198.51.100.7\n10.0.0.1\n9.0.0.0\n198.51.100.7\n10.0.0.1\n9.0.0.0\n10.0.0.1\n' > "$mastercat"
+      printf '198.51.100.7\n10.0.0.1\n9.0.0.0\n' > "${pfbdeny}Feed_v4.txt"
+      printf '9.0.0.0\n10.0.0.1\n198.51.100.7\n' > "${pfbdeny}Other_v4.txt"
+      printf '10.0.0.1\n' > "${pfbdeny}Own_custom_v4.txt"
+
+      # When the final report runs.
+      When call closingprocess
+
+      # Then both listings name the three addresses once each, in byte order.
+      The status should be success
+      The stdout should include "$(printf 'Masterfile/Deny folder uniq check\n10.0.0.1\n198.51.100.7\n9.0.0.0\nDeny folder/Masterfile uniq check')"
+      The stdout should include "$(printf 'Deny folder/Masterfile uniq check\n10.0.0.1\n198.51.100.7\n9.0.0.0\n\nSync check')"
     End
 
     It 'keeps the placeholder in the masterfile listing while a Custom List file is set'
