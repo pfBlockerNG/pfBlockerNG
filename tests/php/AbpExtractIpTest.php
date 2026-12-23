@@ -55,6 +55,9 @@ final class AbpExtractIpTest extends TestCase
 			// issue #5640: one port after the network is dropped; two ports are no port.
 			'abp anchor cidr, port with a leading zero' => ['||192.168.1.0/24:080^', '192.168.1.0/24'],
 			'abp anchor cidr, two ports -> no address' => ['||192.168.1.0/24:80:80^', ''],
+			// Unchanged here: an anchor row names the network, so a port outside 1-65535 is a typo that still loads it.
+			'abp anchor cidr, port 65536 still loads the network' => ['||192.168.1.0/24:65536^', '192.168.1.0/24'],
+			'abp anchor cidr, port 0 still loads the network' => ['||192.168.1.0/24:0^', '192.168.1.0/24'],
 			'abp anchor dword cidr -> reject' => ['||3232235876/8^', FALSE],
 			'abp anchor v6 cidr /129 -> reject' => ['||2001:db8::/129^', FALSE],
 			'abp anchor huge mask -> reject' => ['||1.2.3.4/' . str_repeat('9', 5000) . '^', FALSE],

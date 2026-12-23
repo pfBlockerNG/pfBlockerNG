@@ -373,6 +373,8 @@ final class PfbDnsblExtractHostTest extends TestCase
 			'[2001:db8::]/32:80' => '2001:db8::', 'http://192.168.1.0/24:80' => '192.168.1.0',
 			// Two ports are no port: the network row is not honoured, with or without an empty scheme.
 			'192.168.1.0/24:80:80' => '192.168.1.0', '://192.168.1.0/24:80:80' => '192.168.1.0',
+			// Unchanged here: an empty-scheme anchor names the network, so a port outside 1-65535 still loads it.
+			'://192.168.1.0/24:65536' => '192.168.1.0/24', '://192.168.1.0/24:0' => '192.168.1.0/24',
 			'example.com/24' => 'example.com', '/24' => '',
 			'cdn.example.com/v1.2/3' => 'cdn.example.com', 'example.com/path/setup_1.0/1' => 'example.com',
 			'example.com/1.2.3.4/24' => 'example.com',
