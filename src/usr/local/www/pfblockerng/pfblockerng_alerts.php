@@ -4096,33 +4096,34 @@ if (!$alert_summary) {
 
 if (!$alert_summary && ($alert_title != 'DNS Reply')) {
 
+	// A filter keeps only the fields that hold a value (issue #5398): a field it does not hold reads as empty.
 	$group = new Form_Group('IP');
 	$group->add(new Form_Input(
 		'filterlogentries_ipdate',
 		'IP - Date',
 		'text',
-		$filterfieldsarray[0][99]
+		$filterfieldsarray[0][99] ?? ''
 	))->setAttribute('title', 'Enter filter \'Date\'.');
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipint',
 		'IP - Interface',
 		'text',
-		$filterfieldsarray[0][2]
+		$filterfieldsarray[0][2] ?? ''
 	))->setAttribute('title', 'Enter filter \'Interface\'.');
 
 	$group->add(new Form_Input(
 		'filterlogentries_iprule',
 		'IP - Rule Number Only',
 		'text',
-		$filterfieldsarray[0][0]
+		$filterfieldsarray[0][0] ?? ''
 	))->setAttribute('title', 'Enter filter \'Rule Number\' only.');
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipproto',
 		'IP - Protocol',
 		'text',
-		$filterfieldsarray[0][6]
+		$filterfieldsarray[0][6] ?? ''
 	))->setAttribute('title', 'Enter filter \'Protocol\'.');
 	$section->add($group);
 
@@ -4131,21 +4132,21 @@ if (!$alert_summary && ($alert_title != 'DNS Reply')) {
 		'filterlogentries_ipsrcip',
 		'IP - Source Address',
 		'text',
-		$filterfieldsarray[0][7]
+		$filterfieldsarray[0][7] ?? ''
 	))->setAttribute('title', 'Enter filter \'Source IP Address\'.');
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipsrchostname',
 		'IP - Source Hostname',
 		'text',
-		$filterfieldsarray[0][17]
+		$filterfieldsarray[0][17] ?? ''
 	))->setAttribute('title', 'Enter filter \'Source Hostname\'.');
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipsrcport',
 		'IP - Source:Port',
 		'text',
-		$filterfieldsarray[0][9]
+		$filterfieldsarray[0][9] ?? ''
 	))->setAttribute('title', 'Enter filter \'Source:Port\'.');
 	$section->add($group);
 
@@ -4154,21 +4155,21 @@ if (!$alert_summary && ($alert_title != 'DNS Reply')) {
 		'filterlogentries_ipdstip',
 		'IP - Destination Address',
 		'text',
-		$filterfieldsarray[0][8]
+		$filterfieldsarray[0][8] ?? ''
 	))->setAttribute('title', 'Enter filter \'Destination IP Address\'.');
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipdsthostname',
 		'IP - Destination Hostname',
 		'text',
-		$filterfieldsarray[0][16]
+		$filterfieldsarray[0][16] ?? ''
 	))->setAttribute('title', 'Enter filter \'Destination Hostname\'.');
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipdstport',
 		'IP - Destination:Port',
 		'text',
-		$filterfieldsarray[0][10]
+		$filterfieldsarray[0][10] ?? ''
 	))->setAttribute('title', 'Enter filter \'Destination:Port\'.');
 	$section->add($group);
 
@@ -4177,21 +4178,21 @@ if (!$alert_summary && ($alert_title != 'DNS Reply')) {
 		'filterlogentries_ipfeed',
 		'IP - Feed',
 		'text',
-		$filterfieldsarray[0][15]
+		$filterfieldsarray[0][15] ?? ''
 	))->setAttribute('title', 'Enter filter \'Feed name\'.');
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipalias',
 		'IP - Alias',
 		'text',
-		$filterfieldsarray[0][13]
+		$filterfieldsarray[0][13] ?? ''
 	))->setAttribute('title', 'Enter filter \'Aliasname\'.');
 
 	$group->add(new Form_Input(
 		'filterlogentries_ipgeoip',
 		'IP - GeoIP',
 		'text',
-		$filterfieldsarray[0][12]
+		$filterfieldsarray[0][12] ?? ''
 	))->setAttribute('title', 'Enter filter \'GeoIP\'.')
 	  ->setwidth(2);
 
@@ -4199,7 +4200,7 @@ if (!$alert_summary && ($alert_title != 'DNS Reply')) {
 		'filterlogentries_ipasn',
 		'IP - ASN',
 		'text',
-		$filterfieldsarray[0][18]
+		$filterfieldsarray[0][18] ?? ''
 	))->setAttribute('title', 'Enter filter \'ASN\'.')
 	  ->setwidth(2);
 	$section->add($group);
@@ -4210,14 +4211,14 @@ if (!$alert_summary && ($alert_title != 'DNS Reply')) {
 			'filterlogentries_dnsbldate',
 			'DNSBL - Date',
 			'text',
-			$filterfieldsarray[1][99]
+			$filterfieldsarray[1][99] ?? ''
 		))->setAttribute('title', 'Enter filter \'Date\'.');
 
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblint',
 			'DNSBL - Interface',
 			'text',
-			$filterfieldsarray[1][2]
+			$filterfieldsarray[1][2] ?? ''
 		))->setAttribute('title', 'Enter filter \'Interface\'.');
 		$section->add($group);
 
@@ -4226,21 +4227,21 @@ if (!$alert_summary && ($alert_title != 'DNS Reply')) {
 			'filterlogentries_dnsbldomain',
 			'DNSBL - Domain',
 			'text',
-			$filterfieldsarray[1][8]
+			$filterfieldsarray[1][8] ?? ''
 		))->setAttribute('title', 'Filter by domain');
 
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblsrcip',
 			'DNSBL - Source Address',
 			'text',
-			$filterfieldsarray[1][7]
+			$filterfieldsarray[1][7] ?? ''
 		))->setAttribute('title', 'Enter filter \'Source IP Address\'.');
 
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblsrchostname',
 			'DNSBL - Source Hostname',
 			'text',
-			$filterfieldsarray[1][17]
+			$filterfieldsarray[1][17] ?? ''
 		))->setAttribute('title', 'Enter filter \'Source Hostname\'.');
 		$section->add($group);
 
@@ -4249,14 +4250,14 @@ if (!$alert_summary && ($alert_title != 'DNS Reply')) {
 			'filterlogentries_dnsblfeed',
 			'DNSBL - Feed',
 			'text',
-			$filterfieldsarray[1][15]
+			$filterfieldsarray[1][15] ?? ''
 		))->setAttribute('title', 'Enter filter \'Feed name\'.');
 
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblgroup',
 			'DNSBL - Group',
 			'text',
-			$filterfieldsarray[1][13]
+			$filterfieldsarray[1][13] ?? ''
 		))->setAttribute('title', 'Enter filter \'Group name\'.');
 		$section->add($group);
 
@@ -4266,26 +4267,26 @@ if (!$alert_summary && ($alert_title != 'DNS Reply')) {
 			'filterlogentries_dnsbltype',
 			$f19_title,
 			'text',
-			$filterfieldsarray[1][19]
+			$filterfieldsarray[1][19] ?? ''
 		))->setAttribute('title', "Enter filter '{$f19_title}'.");
 
 		$group->add(new Form_Input(
 			'filterlogentries_dnsblmode',
 			'DNSBL - Blocking Mode',
 			'text',
-			$filterfieldsarray[1][20]
+			$filterfieldsarray[1][20] ?? ''
 		))->setAttribute('title', 'Enter filter \'DNSBL Blocking Mode (ie: DNSBL/TLD)\'.');
 		$group->add(new Form_Input(
 			'filterlogentries_dnsbltransport',
 			'DNSBL - Transport',
 			'text',
-			$filterfieldsarray[1][21]
+			$filterfieldsarray[1][21] ?? ''
 		))->setAttribute('title', 'Filter TCP, UDP, DoT, DoH, DoQ or —.');
 		$section->add($group);
 		$group = new Form_Group(NULL);
-		$group->add(new Form_Input('filterlogentries_dnsbllistenerip', 'DNSBL - Receiving IP', 'text', $filterfieldsarray[1][22]))
+		$group->add(new Form_Input('filterlogentries_dnsbllistenerip', 'DNSBL - Receiving IP', 'text', $filterfieldsarray[1][22] ?? ''))
 			->setAttribute('title', 'Filter the receiving gateway IP at event time, or —.');
-		$group->add(new Form_Input('filterlogentries_dnsbllistenerinterface', 'DNSBL - Receiving interface', 'text', $filterfieldsarray[1][23]))
+		$group->add(new Form_Input('filterlogentries_dnsbllistenerinterface', 'DNSBL - Receiving interface', 'text', $filterfieldsarray[1][23] ?? ''))
 			->setAttribute('title', 'Filter the owning interface at event time, not packet ingress, or —.');
 		$section->add($group);
 	}
@@ -4298,14 +4299,14 @@ if (!$alert_summary && ($alert_title == 'DNS Reply' || $alert_title == 'Unified 
 		'filterlogentries_replydate',
 		'Reply - Date',
 		'text',
-		$filterfieldsarray[2][89]
+		$filterfieldsarray[2][89] ?? ''
 	))->setAttribute('title', 'Enter filter \'DNS Reply Date\'.');
 
 	$group->add(new Form_Input(
 		'filterlogentries_replydomain',
 		'Reply - Domain',
 		'text',
-		$filterfieldsarray[2][85]
+		$filterfieldsarray[2][85] ?? ''
 	))->setAttribute('title', 'Enter filter \'DNS Reply Domain\'.');
 	$section->add($group);
 
@@ -4314,21 +4315,21 @@ if (!$alert_summary && ($alert_title == 'DNS Reply' || $alert_title == 'Unified 
 		'filterlogentries_replysrcip',
 		'Reply - Source IP',
 		'text',
-		$filterfieldsarray[2][86]
+		$filterfieldsarray[2][86] ?? ''
 	))->setAttribute('title', 'Enter filter \'DNS Reply SRC IP\'.');
 
 	$group->add(new Form_Input(
 		'filterlogentries_replydstip',
 		'Reply - Resolved IP',
 		'text',
-		$filterfieldsarray[2][87]
+		$filterfieldsarray[2][87] ?? ''
 	))->setAttribute('title', 'Enter filter \'DNS Resolved IP\'.');
 
 	$group->add(new Form_Input(
 		'filterlogentries_replygeoip',
 		'Reply - GeoIP',
 		'text',
-		$filterfieldsarray[2][88]
+		$filterfieldsarray[2][88] ?? ''
 	))->setAttribute('title', 'Enter filter \'DNS Reply GeoIP\'.')
 	  ->setwidth(2);
 	$section->add($group);
@@ -4338,28 +4339,28 @@ if (!$alert_summary && ($alert_title == 'DNS Reply' || $alert_title == 'Unified 
 		'filterlogentries_replytype',
 		'Reply - Type',
 		'text',
-		$filterfieldsarray[2][81]
+		$filterfieldsarray[2][81] ?? ''
 	))->setAttribute('title', 'Enter filter \'DNS Reply Type\'.');
 
 	$group->add(new Form_Input(
 		'filterlogentries_replyorec',
 		'Reply - Original Record',
 		'text',
-		$filterfieldsarray[2][82]
+		$filterfieldsarray[2][82] ?? ''
 	))->setAttribute('title', 'Enter filter \'DNS Reply Orig Record\'.');
 
 	$group->add(new Form_Input(
 		'filterlogentries_replyrec',
 		'Reply - DNS Record',
 		'text',
-		$filterfieldsarray[2][83]
+		$filterfieldsarray[2][83] ?? ''
 	))->setAttribute('title', 'Enter filter \'DNS Reply Record\'.');
 
 	$group->add(new Form_Input(
 		'filterlogentries_replyttl',
 		'Reply - TTL',
 		'text',
-		$filterfieldsarray[2][84]
+		$filterfieldsarray[2][84] ?? ''
 	))->setAttribute('title', 'Enter filter \'DNS Reply TTL\'.');
 	$section->add($group);
 	$group = new Form_Group(NULL);
@@ -4367,13 +4368,13 @@ if (!$alert_summary && ($alert_title == 'DNS Reply' || $alert_title == 'Unified 
 		'filterlogentries_replytransport',
 		'Reply - Transport',
 		'text',
-		$filterfieldsarray[2][90]
+		$filterfieldsarray[2][90] ?? ''
 	))->setAttribute('title', 'Filter TCP, UDP, DoT, DoH, DoQ or —.');
 	$section->add($group);
 	$group = new Form_Group(NULL);
-	$group->add(new Form_Input('filterlogentries_replylistenerip', 'Reply - Receiving IP', 'text', $filterfieldsarray[2][91]))
+	$group->add(new Form_Input('filterlogentries_replylistenerip', 'Reply - Receiving IP', 'text', $filterfieldsarray[2][91] ?? ''))
 		->setAttribute('title', 'Filter the receiving gateway IP at event time, or —.');
-	$group->add(new Form_Input('filterlogentries_replylistenerinterface', 'Reply - Receiving interface', 'text', $filterfieldsarray[2][92]))
+	$group->add(new Form_Input('filterlogentries_replylistenerinterface', 'Reply - Receiving interface', 'text', $filterfieldsarray[2][92] ?? ''))
 		->setAttribute('title', 'Filter the owning interface at event time, not packet ingress, or —.');
 	$section->add($group);
 }
