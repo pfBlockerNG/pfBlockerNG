@@ -104,7 +104,14 @@ from pathlib import Path
 import pytest
 
 from . import helpers as h
-from .conftest import CLIENT_LAN_IP, PFSENSE_LAN_IP, STUB_DNS_A, SmokeVM, _StubDnsServer
+from .conftest import (
+    CLIENT_LAN_IP,
+    LAN_INTERFACE_DESCRIPTION,
+    PFSENSE_LAN_IP,
+    STUB_DNS_A,
+    SmokeVM,
+    _StubDnsServer,
+)
 from .test_repo_install import (
     NETGATE_REPO_NAME,
     OURS_REPO_NAME,
@@ -1132,8 +1139,8 @@ def _reply_logging(rig: Rig, on: bool) -> Iterator[str]:
 
 
 def _reply_rows(vm: SmokeVM, name: str, path: str = REPLY_LOG) -> list[list[str]]:
-    """The DNS-reply rows of `name` in dns_reply.log (or unified.log, same eleven columns):
-    DNS-reply,timestamp,type,orig_type,final_type,ttl,name,client,answer,geoip,transport."""
+    """The DNS-reply rows of `name` in dns_reply.log (or unified.log, same thirteen columns): DNS-reply, timestamp,
+    type, orig_type, final_type, ttl, name, client, answer, geoip, transport, listener_ip, listener_interface."""
     rows = csv.reader(io.StringIO(h.read_log_file(vm, path)))
     return [row for row in rows if row[:1] == ["DNS-reply"] and row[6:7] == [name]]
 
@@ -1164,7 +1171,8 @@ def test_pfb_dns_without_dnsbl_logs_replies_for_the_client_only_while_dns_reply_
             except RuntimeError as exc:
                 raise RuntimeError(f"{exc}\ndns_reply.log gained no row for {logged}:\n{_proxy_log(vm)}") from exc
             [row] = _reply_rows(vm, logged)
-            assert len(row) == 11 and row[10] == "UDP", row
+            assert len(row) == 13 and row[10] == "UDP", row
+            assert row[11:13] == [PFSENSE_LAN_IP, LAN_INTERFACE_DESCRIPTION], row
             assert row[2:5] == ["reply", "A", "A"] and row[5].isdigit(), f"row: {row}"
             assert row[6:9] == [logged, CLIENT_LAN_IP, STUB_DNS_A], f"row: {row}"
             try:

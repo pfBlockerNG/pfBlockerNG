@@ -180,6 +180,7 @@ os.environ["SMOKE_LAN_SOCKET_PORT"] = str(DEFAULT_LAN_SOCKET_PORT)
 
 # The address civm uses to reach pfSense (pfSense LAN side of the socket crossover).
 PFSENSE_LAN_IP = "192.168.1.1"  # pfSense LAN IP baked in the two-VM image
+LAN_INTERFACE_DESCRIPTION = "LAN"  # the smoke box's LAN description, as the reply log's listener_interface names it
 
 # civm's pfSense static-DHCP lease address (informational; keyed by SMOKE_CLIENT_MAC_ADDRESS).
 CLIENT_LAN_IP = "192.168.1.10"  # civm's static lease on the pfSense LAN
