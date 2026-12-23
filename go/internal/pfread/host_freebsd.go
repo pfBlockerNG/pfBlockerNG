@@ -69,26 +69,32 @@ func Interfaces(ctx context.Context) (groups map[string][]string, addrs map[stri
 	return groupsOf(string(listing)), addrs, nil
 }
 
-// IPsec is the IPsec policies, from setkey -DP, and whether their tunnels are up, from setkey -D, which lists their keys too.
-func IPsec(ctx context.Context) ([]Policy, error) {
+// IPsec is the IPsec policies, from setkey -DP, and whether their tunnels are up, from setkey -D, which lists their keys too; and what is
+// under each of vtis, the interfaces of route-based tunnels.
+func IPsec(ctx context.Context, vtis []string) ([]Policy, map[string]fwsim.Under, error) {
+	var pf seen
+	for name, v := range map[string]*uint32{"net.enc.in.ipsec_filter_mask": &pf.encIn, "net.enc.out.ipsec_filter_mask": &pf.encOut,
+		"net.inet.ipsec.filtertunnel": &pf.tunnel4, "net.inet6.ipsec6.filtertunnel": &pf.tunnel6} {
+		var err error
+		if *v, err = unix.SysctlUint32(name); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	if enc, err := gonet.InterfaceByName(encOut); err != nil || enc.Flags&gonet.FlagUp == 0 {
+		pf.encIn, pf.encOut = 0, 0
+	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	var out [2]string
-	for i, arg := range []string{"-DP", "-D"} {
-		b, err := exec.CommandContext(ctx, "/sbin/setkey", arg).Output()
-		if err != nil {
-			return nil, fmt.Errorf("setkey %s: %w", arg, err)
-		}
-		out[i] = string(b)
-	}
-	policies := policiesOf(out[0], out[1])
-	// pf sees what IPsec takes on enc0 when that is up and its filter mask is 1, before the encryption alone
-	mask, err := unix.SysctlUint32("net.enc.out.ipsec_filter_mask")
-	enc, errEnc := gonet.InterfaceByName(encOut)
-	if err != nil || errEnc != nil || mask != 1 || enc.Flags&gonet.FlagUp == 0 {
-		for i := range policies {
-			policies[i].Why = cmp.Or(policies[i].Why, "ipsec") // which says nothing of an inbound one
+	policies := []Policy{unreadPolicies}
+	if list, err := exec.CommandContext(ctx, "/sbin/setkey", "-DP").Output(); err == nil {
+		if sas, err := exec.CommandContext(ctx, "/sbin/setkey", "-D").Output(); err == nil {
+			policies = policiesOf(string(list), string(sas))
 		}
 	}
-	return policies, nil
+	for i, pol := range policies {
+		if pf.encOut != 1 && pol.Iface == "" { // pf sees what a policy takes when the mask is 1, before the encryption alone
+			policies[i].Why = cmp.Or(pol.Why, "ipsec") // which says nothing of an inbound one
+		}
+	}
+	return policies, undersOf(vtis, policies, pf), nil
 }

@@ -31,15 +31,16 @@ type Ports struct{ First, Last uint16 }
 type Ruleset struct {
 	Ingress, Local, Forward, Output, Egress []List
 
-	// Under is, by its name, an interface whose traffic also passes the rules for another one, as a tunnel's may.
+	// Under is, by the name of an interface, such as a tunnel's, the one between it and the wire that its traffic passes too.
 	Under map[string]Under
 }
 
-// Under is the interface under another, between that and the wire: at Ingress its rules come first, and at Egress last. The rules of the
-// second of the two are asked only when what passed the first does not cover them (Rule.Covers).
+// Under is the interface under another, and what the rules see of the traffic there.
 type Under struct {
-	In, Out string // for each way; "": none
-	Why     string // a code for why what leaves may not get past the first interface
+	In     string // the rules at Ingress see the packet on this one instead; "": on its own
+	WhyIn  string // a code for why it is not known where they do
+	Out    string // the rules at Egress see it here again after its own, unless what passed it there covers this one too (Rule.Covers); "": they do not
+	WhyOut string // a code for why it may not get past its own interface
 }
 
 // List is one ordered list of rules. The last matching rule decides, unless one with Final ends the list first. Drop and Reject end the
@@ -74,7 +75,7 @@ type Rule struct {
 	SkipFilter bool     // with Translate, when it changed the packet: the Filter lists after it at this point are skipped
 	Gateways   []Route  // for Pass, when the rule decides, at Ingress for the routing table's answer and at Egress for the route; of several the platform picks one
 	Reset      bool     // with Reject: TCP is refused with a reset
-	Covers     bool     // for Pass, when the rule decides: also passes an unchanged packet on the other interface of an Under
+	Covers     bool     // for Pass, when the rule decides at Egress: an unchanged packet also passes the interface under that of the route
 
 	Unknown string // a code for why the effect or a condition cannot be told. Match holds what is known.
 	Assumes string // a code for what the answer takes for granted, such as a connection limit that is not reached
@@ -244,4 +245,5 @@ const (
 	WhyOneOf        = "one_of_routes"  // the platform picks one of Step.Routes
 	WhyOrder        = "order"          // rules in and outside a group match, and the platform's version says which decides
 	WhyToItself     = "to_itself"      // the firewall's traffic to its own address
+	WhyPassedTwice  = "passed_twice"   // a translated packet that rules cover on both interfaces (Under), for which the platform has one place
 )

@@ -17,16 +17,16 @@ func Simulate(rs *Ruleset, env Env, p Packet) (Result, error) {
 	if err := cmp.Or(checkPacket(p), checkRuleset(rs)); err != nil {
 		return Result{}, err
 	}
-	r := &run{env: env, p: p, is4: p.Src.Addr.Is4(), dnat: No}
-	done := !p.FromFirewall && r.point(Ingress, rs.Ingress) || r.routing()
+	r := &run{env: env, p: p, is4: p.Src.Addr.Is4(), dnat: No, under: rs.Under}
+	done := !p.FromFirewall && r.ingress(rs.Ingress) || r.routing()
 	switch {
 	case done:
 	case r.route.Kind == RouteLocal:
 		done = r.point(Local, rs.Local)
 	case p.FromFirewall:
-		done = r.point(Output, rs.Output) || r.point(Egress, rs.Egress)
+		done = r.point(Output, rs.Output) || r.egress(rs.Egress)
 	default:
-		done = r.point(Forward, rs.Forward) || r.point(Egress, rs.Egress)
+		done = r.point(Forward, rs.Forward) || r.egress(rs.Egress)
 	}
 	if !done {
 		r.verdict = Passed
@@ -137,6 +137,9 @@ type run struct {
 	tag     string
 	dnat    Truth
 	route   Route
+	under   map[string]Under
+	covered bool   // what passed the last point does so on the interface under it too, if the packet did not change
+	changed Truth  // whether a translation of the last point changed the packet
 	iface   string // that the rules are for, as a set may ask
 	gateway *Rule  // of Ingress, whose Gateways are the route
 	steps   []Step
@@ -160,7 +163,43 @@ func (r *run) step(s Step) (done bool) {
 	return true
 }
 
+// ingress is Ingress, for the interface under that of the packet when the rules see it there.
+func (r *run) ingress(lists []List) (done bool) {
+	own := r.p.In
+	under := r.under[own]
+	if under.WhyIn != "" {
+		return r.step(Step{Point: Ingress, Kind: StepFilter, Why: under.WhyIn})
+	}
+	r.p.In = cmp.Or(under.In, own)
+	done = r.point(Ingress, lists)
+	r.p.In = own
+	return done
+}
+
+// egress is Egress, and then again for the interface under that of the route, if there is one.
+func (r *run) egress(lists []List) (done bool) {
+	if r.point(Egress, lists) {
+		return true
+	}
+	under := r.under[r.route.Out]
+	covered := r.covered
+	switch {
+	case under.WhyOut != "":
+		return r.step(Step{Point: Egress, Kind: StepFilter, Why: under.WhyOut})
+	case under.Out == "" || covered && r.changed == No:
+		return false
+	case covered && r.changed == Maybe:
+		return r.step(Step{Point: Egress, Kind: StepFilter, Why: WhyMayNotChange})
+	}
+	r.route = Route{Kind: RouteForward, Out: under.Out}
+	if r.point(Egress, lists) {
+		return true
+	}
+	return covered && r.covered && r.changed != Yes && r.step(Step{Point: Egress, Kind: StepFilter, Why: WhyPassedTwice})
+}
+
 func (r *run) point(at Point, lists []List) (done bool) {
+	r.covered, r.changed = false, No
 	if r.iface = r.p.In; at == Output || at == Egress {
 		r.iface = r.route.Out
 	}
@@ -241,6 +280,7 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 	switch {
 	case by.Translate != nil:
 		changed, why := r.translate(at, by.Translate)
+		r.changed = changed
 		if s.Why = why; by.SkipFilter && changed == Maybe {
 			s.Why = cmp.Or(why, WhyMayNotChange)
 		}
@@ -263,7 +303,12 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 		if slices.ContainsFunc(s.Routes, func(g Route) bool { return g.Kind == RouteNone }) {
 			s.Why = cmp.Or(s.Why, WhyOneOf)
 		}
+		r.route = s.Routes[0]
+		if slices.ContainsFunc(s.Routes, func(g Route) bool { return r.under[g.Out] != r.under[r.route.Out] }) {
+			s.Why = cmp.Or(s.Why, WhyOneOf)
+		}
 	}
+	r.covered = by.Covers && by.Action == Pass
 	return finish(by)
 }
 
@@ -447,11 +492,14 @@ func lastAddr(n netip.Prefix) netip.Addr {
 }
 
 // translate changes the destination at Ingress and the source at Egress, and says whether that changed the packet. It gives a code when
-// the translation does not fit. Each side is translated once, so the address before is known; a source port may not be.
+// the translation does not fit, or when the address before is not known; a source port may not be either.
 func (r *run) translate(at Point, rw *Rewrite) (changed Truth, why string) {
 	e := &r.p.Dst
 	if at == Egress {
 		e = &r.p.Src
+	}
+	if !e.Addr.IsValid() { // a translation on the interface over this one left it open
+		return Maybe, WhyAddress
 	}
 	to := *e
 	changed = No

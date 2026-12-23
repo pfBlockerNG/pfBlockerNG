@@ -24,6 +24,7 @@ type Loaded struct {
 	Anchors map[Anchor][]*pfnl.Ruleset // those of each call that hold rules, in pf's order
 	Groups  map[string][]string        // the interface groups and their members
 	Addrs   map[string][]netip.Prefix  // the addresses of each interface, in their networks
+	Under   map[string]fwsim.Under     // the interface under each of those of route-based IPsec tunnels
 	// Stopped: pf filters nothing, as after pfSense's setting that disables all packet filtering (pfctl -d), which keeps the rules.
 	Stopped bool
 	read    []*pfnl.Ruleset // every ruleset, to tell whether they are still loaded
@@ -49,7 +50,7 @@ const (
 // pf's rule_flag.
 const (
 	returnRST, fragment, returnICMP, returnBoth = 0x1, 0x2, 0x4, 0x8
-	afTo, once, expired                         = 0x200000, 0x400000, 0x800000
+	ifBound, afTo, once, expired                = 0x10000, 0x200000, 0x400000, 0x800000
 )
 
 // pf's pool types, and its option PF_POOL_ENDPI.
@@ -71,7 +72,7 @@ var limits = map[uint16]bool{15: true, 16: true, 17: true, 18: true, 19: true, 7
 // Convert lists pf's rules where pf evaluates them: translation and then filter rules on the way in, and on the way out.
 func Convert(l *Loaded) *fwsim.Ruleset {
 	if l.Stopped {
-		return &fwsim.Ruleset{}
+		return &fwsim.Ruleset{Under: l.Under}
 	}
 	c := converter{l, map[string]bool{}}
 	for kind := range kinds {
@@ -82,6 +83,7 @@ func Convert(l *Loaded) *fwsim.Ruleset {
 	return &fwsim.Ruleset{
 		Ingress: []fwsim.List{c.translations(pfnl.RDR, fwsim.Ingress), c.translations(pfnl.Binat, fwsim.Ingress), c.filters(fwsim.Ingress)},
 		Egress:  []fwsim.List{c.translations(pfnl.Binat, fwsim.Egress), c.translations(pfnl.NAT, fwsim.Egress), c.filters(fwsim.Egress)},
+		Under:   l.Under,
 	}
 }
 
@@ -166,6 +168,8 @@ func (c converter) filter(r step, at fwsim.Point) (fwsim.Rule, bool) {
 	switch r.Action {
 	case actPass:
 		rule.Action = fwsim.Pass
+		// the state is not of one interface (BOUND_IFACE), so pf finds it on the next one before it asks the rules there
+		rule.Covers = r.State != 0 && (r.Flags&ifBound == 0 || r.RouteKind == replyTo)
 	case actDrop:
 		rule.Action = fwsim.Drop
 		if r.Flags&(returnRST|returnICMP|returnBoth) != 0 {

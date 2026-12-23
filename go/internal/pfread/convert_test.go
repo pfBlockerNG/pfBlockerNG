@@ -112,7 +112,7 @@ func TestFilterRulesAreListedWhereTheyApply(t *testing.T) {
 				Match: fwsim.Match{Tag: names(true, "seen"), In: names(false, "igb2", "igb3")}},
 		},
 		[]fwsim.Rule{
-			{ID: "filter/1", Action: fwsim.Pass, Match: fwsim.Match{Out: names(false, "igb2", "igb3"), Proto: []uint8{tcp},
+			{ID: "filter/1", Action: fwsim.Pass, Covers: true, Match: fwsim.Match{Out: names(false, "igb2", "igb3"), Proto: []uint8{tcp},
 				Dst: addrs(false, set("<pfB_Web>")), DstPort: []fwsim.Ports{pr(443, 443)}}},
 			r2out,
 			{ID: "filter/6", Action: fwsim.Reject, Reset: true, Match: fwsim.Match{Proto: []uint8{tcp}}},
