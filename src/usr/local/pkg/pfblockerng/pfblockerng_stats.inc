@@ -343,7 +343,8 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 								// Unicode form after it ("name [form]") or as "Domain: name<br />CNAME: target". The
 								// filter escapes brackets and parentheses and stores '<' and '>' encoded: hence one branch
 								// per shape, and '.br ' for the '<br ' of '<br />' (a name holds no blank).
-								$filter_value = "^\\S*\\.{$data}$|^\\S*\\.{$data} \\[|^Domain: \\S*\\.{$data}.br |^Domain: \\S*\\.{$data} \\[";
+								$tld = pfb_stats_filter_literal($data, $stat_type);
+								$filter_value = "^\\S*\\.{$tld}$|^\\S*\\.{$tld} \\[|^Domain: \\S*\\.{$tld}.br |^Domain: \\S*\\.{$tld} \\[";
 							}
 							elseif ($stat_type == 'replytld' ||
 							    $stat_type == 'replytld2'|| $stat_type == 'replytld3' ) {
