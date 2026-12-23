@@ -932,6 +932,73 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		$this->assertSame([], $this->notices());
 	}
 
+	/** A pfB-DNS that serves DoH with DNSBL off and trusts one front end, started from the rc script it has now. */
+	private function serveDohTrusting(string $frontEnd): void
+	{
+		$this->activate(FALSE);
+		PfbConfig::write('dns_shared/pfb_dns_doh', 'on');
+		PfbConfig::write('dns_shared/pfb_dns_doh_trusted', $frontEnd);
+		pfb_dns_proxy_service();
+		$this->proxyServes();
+		$this->seedRunningGateway();
+		file_put_contents(pfb_dns_proxy_certificate_pushed_path(), hash('sha256', (string) file_get_contents($GLOBALS['pfb']['dns_proxy_cert'])));
+		$this->proxyCalls = [];
+		$this->assertStringContainsString("--doh-trusted '{$frontEnd}/32'", (string) file_get_contents(PFB_DNS_PROXY_RCFILE),
+			'before: the running gateway was started trusting the front end');
+	}
+
+	/** An apply pass that also rewrites our Custom Options clause: the Resolver page's EDNS buffer size takes our line out of it. */
+	private function applyWithAnotherClause(): void
+	{
+		config_set_path('unbound/edns_buffer_size', '1232');
+		$before = config_get_path('unbound/custom_options');
+		pfb_unbound_python('disabled', TRUE);
+		$this->assertNotSame($before, config_get_path('unbound/custom_options'), 'the pass rewrote our clause');
+	}
+
+	public function testAFrontEndTakenOffTheListInAPassThatRewritesOurClauseRestartsTheGateway(): void
+	{
+		// Given a gateway that trusts 192.0.2.50, and an admin who takes it off Trusted front ends
+		$this->serveDohTrusting('192.0.2.50');
+		$this->behaviour = 'serves';
+		PfbConfig::write('dns_shared/pfb_dns_doh_trusted', '');
+
+		// When the same Update also has a new clause to write for the Resolver
+		$this->applyWithAnotherClause();
+		$this->assertTrue(pfb_dns_proxy_ensure_running());
+
+		// Then the gateway, which reads the list only at start, is started again from a script without it
+		$this->assertStringNotContainsString('--doh-trusted', (string) file_get_contents(PFB_DNS_PROXY_RCFILE));
+		$this->assertSame(['restart_service'], $this->proxyCalls);
+		$this->assertTrue(pfb_dns_proxy_ensure_running());
+		$this->assertSame(['restart_service'], $this->proxyCalls, 'the next pass finds nothing left to restart for');
+	}
+
+	public function testAPassThatRewritesOnlyOurClauseDoesNotRestartTheGateway(): void
+	{
+		$this->serveDohTrusting('192.0.2.50');
+
+		$this->applyWithAnotherClause();
+		$this->assertTrue(pfb_dns_proxy_ensure_running());
+
+		$this->assertSame([], $this->proxyCalls, 'the gateway already runs with every setting the script names');
+	}
+
+	public function testAGatewayTheReloadRestartedForTheNewScriptIsNotRestartedAgain(): void
+	{
+		// Given the same change, and a reload that restarts the gateway before the pass looks at it
+		$this->serveDohTrusting('192.0.2.50');
+		$this->behaviour = 'serves';
+		PfbConfig::write('dns_shared/pfb_dns_doh_trusted', '');
+		$this->applyWithAnotherClause();
+		$this->assertTrue(pfb_dns_proxy_restart());
+		$this->assertSame(['restart_service'], $this->proxyCalls, 'before: the reload restarted it');
+
+		$this->assertTrue(pfb_dns_proxy_ensure_running());
+
+		$this->assertSame(['restart_service'], $this->proxyCalls);
+	}
+
 	public function testOwnershipOnlyCommandChangeReconcilesLiveWithoutRestart(): void
 	{
 		$this->activate(TRUE);
