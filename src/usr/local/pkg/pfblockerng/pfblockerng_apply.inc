@@ -211,14 +211,25 @@ function pfb_ip_custom_list_resolved(array $list, bool $custom, bool $deny): boo
 }
 
 /**
- * Take the Suppression list's addresses out of one member file of a Deny alias: a feed's, or the Custom List's when it
- * holds resolved addresses (pfb_ip_custom_list_resolved()).
+ * Keep the rows of an IPv4 Deny Custom List as they are before Max for the Suppression step, which leaves typed rows in
+ * the list (issue #5746). $rows is NULL for a list of resolved addresses: it keeps no copy.
+ */
+function pfb_ip_custom_list_keep_typed(string $header, ?string $rows, string $snapdir): void {
+	$file = "{$snapdir}/{$header}.typed";
+	if ($rows === NULL || @file_put_contents($file, $rows, LOCK_EX) !== strlen($rows)) {
+		unlink_if_exists($file);
+	}
+}
+
+/**
+ * Take the Suppression list's addresses out of one member file of a Deny alias: a feed's, or a Custom List's.
  *
  * @param bool $suppression_body_active pfb_ip_suppress_body_for_vtype() for the alias.
  * @param bool $pfbrunonce              TRUE until the family's statistics header has been printed.
+ * @param bool $typed                   An IPv4 Custom List of typed addresses: they stay in it, suppressed or not.
  */
 function pfb_ip_suppress_member(string $header, string $vtype, string $pfbfolder, bool $suppression_body_active,
-    bool &$pfbrunonce): void {
+    bool &$pfbrunonce, bool $typed = FALSE): void {
 	global $pfb;
 
 	$elog = ">> {$pfb['log']} 2>&1";
@@ -234,10 +245,11 @@ function pfb_ip_suppress_member(string $header, string $vtype, string $pfbfolder
 	// every family alias on any trigger, not just feed-changed ones).
 	if ($suppression_body_active && $vtype == '_v4'
 	    && pfb_ip_suppress_list_present($pfb['supptxt'])) {
+		$typed_arg = $typed ? 'typed' : '';
 		if ($pfb['dup'] === PfbToggle::On) {
-			exec("{$pfb['script']} suppress {$header_esc} {$pfbfolder} on {$elog}");
+			exec("{$pfb['script']} suppress {$header_esc} {$pfbfolder} on {$typed_arg} {$elog}");
 		} else {
-			exec("{$pfb['script']} suppress {$header_esc} {$pfbfolder} off {$elog}");
+			exec("{$pfb['script']} suppress {$header_esc} {$pfbfolder} off {$typed_arg} {$elog}");
 		}
 	}
 
@@ -4943,6 +4955,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 								// Call 'shell script' functions (Deny Actions only)
 								if ($pfbadv && $list['vtype'] == '_v4') {
+									if ($custom) {
+										pfb_ip_custom_list_keep_typed($header, pfb_ip_custom_list_resolved($list, $custom, $pfbadv) ? NULL : $ip_data, $pfb['snapdir']);
+									}
 									$args = pfb_ip_preprocess_args($pfb['dup'] === PfbToggle::On, $pfb['agg'] === PfbToggle::On, $pfb['rep'] === PfbToggle::On);
 									if (!empty($args)) {
 										// issue #1896: boundary conversion -- the shell script reads this
@@ -5287,10 +5302,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						$custom_eligible = file_exists("{$pfbfolder}/{$aliasname}.txt")
 							&& ($pfb_cross_list || in_array($alias, $final_alias_old) || empty($pfctlck) || $pfb_alias_file_absent);
 						if ($custom_eligible) {
-							// Suppression never carves a typed Custom List; one that Enable Domain/AS resolved is
-							// suppressed like a feed (issue #5431).
-							if (pfb_ip_custom_list_resolved($list, TRUE, $pfbadv)) {
-								pfb_ip_suppress_member($aliasname, $vtype, $pfbfolder, $suppression_body_active, $pfbrunonce);
+							// A Custom List that Enable Domain/AS resolved is suppressed like a feed (issue #5431). A typed
+							// one keeps what is typed and loses only the rest of a /24 made of its rows (issue #5746); no IPv6 step makes one.
+							$pfb_custom_typed = !pfb_ip_custom_list_resolved($list, TRUE, $pfbadv);
+							if ($pfbadv && ($vtype == '_v4' || !$pfb_custom_typed)) {
+								pfb_ip_suppress_member($aliasname, $vtype, $pfbfolder, $suppression_body_active, $pfbrunonce, $pfb_custom_typed);
 							}
 							$alias_ips .= file_get_contents("{$pfbfolder}/{$aliasname}.txt");
 							$pfbupdate = TRUE;

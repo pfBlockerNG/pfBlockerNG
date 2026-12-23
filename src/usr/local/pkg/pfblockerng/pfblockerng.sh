@@ -157,7 +157,7 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	mastercat=/var/db/pfblockerng/mastercat
 	# The Deny Custom Lists, one name per line, "<name> resolved" for one with Enable Domain/AS (written
 	# by each update). pMAX/dMAX give a /24 to a feed, else to a resolved list, else to a typed one, and
-	# the rows of the later kinds stay in their list: Suppression carves every list but a typed one.
+	# the rows of the later kinds stay in their list: Suppression never takes a typed row out of a typed one.
 	# De-Duplication never drops a row of a list named here.
 	pfbcustomlists=/var/db/pfblockerng/pfb_recompute_custom.lists
 	# issue #1084: pristine post-preprocessing feed snapshots (recompute memberlist inputs).
@@ -589,7 +589,16 @@ EOF
 # remainder, so a suppressed host is carved out of ANY containing entry (not
 # just the exact /24 the old grep -F explode required) -- with no per-hole
 # dedup bookkeeping, since iprange subtracts every hole in one pass.
+# $1 'typed': a typed Custom List. Its rows (${pfbsnap}<alias>.typed) stay in it whole, so only the rest of a
+# /24 made of them is suppressed (issue #5746), and a suppressed one that went into another list's /24 comes back.
 suppress() {
+	suppresstyped=''
+	if [ "${1:-}" = 'typed' ]; then
+		suppresstyped="${pfbsnap}${alias}.typed"
+		# A list an earlier version parsed has no .typed yet: its snapshot, taken after Max, stands in.
+		[ -s "${suppresstyped}" ] || suppresstyped="${pfbsnap}${alias}.snap"
+		[ -s "${suppresstyped}" ] || return 0
+	fi
 	if [ ! -x "${pathaggregate}" ]; then
 		log="Application [ iprange ] Not found. Cannot proceed."
 		echo "${log}" | tee -a "${errorlog}"
@@ -661,6 +670,15 @@ EOF
 				# intact and log, mirroring the #713 fail-safe pattern.
 				"${pathaggregate}" "${dedupfile}" --except "${dupfile}" > "${tempfile2}"
 				irc=$?
+				if [ "${irc}" -eq 0 ] && [ -n "${suppresstyped}" ]; then
+					"${pathaggregate}" "${suppresstyped}" --common "${dupfile}" >> "${tempfile2}" &&
+						"${pathaggregate}" "${tempfile2}" > "${tempfile}" && mv -f "${tempfile}" "${tempfile2}"
+					irc=$?
+					# Nothing to take out or give back: the list keeps its file as it is.
+					if [ "${irc}" -eq 0 ] && "${pathaggregate}" "${dedupfile}" | cmp -s - "${tempfile2}"; then
+						return
+					fi
+				fi
 				if [ "${irc}" -eq 0 ]; then
 					# issue #3158: identical remainder must not move mtime.
 					if cmp -s "${tempfile2}" "${pfbfolder}${alias}.txt"; then
@@ -676,18 +694,17 @@ EOF
 
 				# Update masterfiles. Don't execute if duplication process is disabled
 				if [ "${dedup}" = 'on' ]; then
-					# Don't execute if alias doesn't exist in masterfile
+					# Don't execute if alias doesn't exist in masterfile (a typed Custom List may get its first row here)
 					lcheck="$(grep -m1 "${alias}" "${masterfile}")"
 
-					if [ -n "${lcheck}" ]; then
-						# Replace masterfile with changes to list. Anchored (^) --
+					if [ -n "${lcheck}" ] || [ -n "${suppresstyped}" ]; then
+						# Replace masterfile with changes to list. The whole name is compared:
 						# see remove()'s sibling grep for the suffix-over-match
 						# rationale (issue #714).
-						grep "^${alias}[[:space:]]" "${masterfile}" > "${tempfile}"
 						# #713: gate the publish on awk's own exit status (awk has no "empty
 						# result = rc 1" quirk -- non-zero is a real error) so a failed dedup
 						# can't truncate masterfile via an unconditional mv.
-						awk 'FNR==NR{a[$0];next}!($0 in a)' "${tempfile}" "${masterfile}" > "${tempfile2}" && mv -f "${tempfile2}" "${masterfile}"
+						awk -v a="${alias}" '$1 != a' "${masterfile}" > "${tempfile2}" && mv -f "${tempfile2}" "${masterfile}"
 						sed -e 's/^/'"$alias"' /' "${pfbfolder}${alias}.txt" >> "${masterfile}"
 						cut -d ' ' -f2 "${masterfile}" > "${mastercat}"
 					fi
@@ -2956,8 +2973,9 @@ case "${1}" in
 		asn_table
 		;;
 	suppress)
+		# pfblockerng.sh suppress <header> <folder> <on|off> [typed]
 		pfb_ensure_tmpdir
-		suppress
+		suppress "${5:-}"
 		;;
 	pmax)
 		pfb_ensure_tmpdir

@@ -2704,6 +2704,15 @@ DNS-resolves it** (`rc=0` regardless, no opt-out flag). Both the member file and
 list are pre-filtered to strict IPv4/CIDR token shape (`pfb_is_cidr_token` / `pfb_is_ip_or_cidr_token`)
 before either reaches `iprange`, so a malformed token is dropped and logged, never DNS-resolved.
 
+**A typed Custom List (issue #5746).** What the user typed into a Custom List stays blocked, suppressed or not, but
+a /24 that Max, dMAX or pMAX makes of its rows also holds addresses nobody typed. `suppress <header> <folder>
+<on|off> typed` publishes the list without the suppressed addresses, plus the suppressed addresses that are typed.
+The typed rows are `snapshot/<header>.typed`, written when the list is parsed, before Max; without that file (a list
+an earlier version parsed) the snapshot stands in for them. Each list keeps its own typed rows only, so a suppressed
+address whose list gave its /24 to another typed list is blocked by its own list. A list with nothing to take out or
+give back keeps its file as it is. IPv6 has no such /24, so an IPv6 typed list is not suppressed. A Custom List with
+**Enable Domain/AS** holds nothing typed and is suppressed like a feed (issue #5431).
+
 **v6 engine — pure PHP** (`pfb_cidr_subtract_v6()` + `pfb_suppress_file_v6()`). `iprange` cannot
 take v6 input at all, so v6 is a from-scratch fixed-width 128-bit binary-string set-diff, emitting
 the minimal covering-CIDR remainder via pfSense's own `ip_range_to_subnet_array()` (verified at
