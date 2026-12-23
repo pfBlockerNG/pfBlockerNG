@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `d517875b5`  dnsbl (4.0): build a reload published during the start  (#5561) — two quota notices, no review; Codex and Leveret triaged
 - `bf426f553`  images: install what every package for the pfSense version declares  (#5523) — quota notice, no review; Codex and Leveret triaged
 - `43da72c22`  smoke: turn the package on in the keep=on uninstall test  (#5520) — quota notice, no review; Codex and Leveret triaged
 - `803eb3903`  dnsbl (4.0): publish a changed group order with no list built  (#5524) — two quota notices, no review; Codex and Leveret triaged
