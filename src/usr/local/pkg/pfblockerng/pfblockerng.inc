@@ -19708,8 +19708,9 @@ function pfb_dns_proxy_admin_acl_keys(string $admin_code): array {
 			$networks[] = ($row['acl_network'] ?? '') . '/' . ($row['mask'] ?? '');
 		}
 	}
-	preg_match_all('~(?<![a-z0-9_-])access-control[[:space:]]*:[[:space:]]*["\']?([0-9a-f.:]+(?:/[0-9]+)?)~i', $admin_code, $lines);
-	return array_map('pfb_pf_table_key', array_merge($networks, $lines[1]));
+	// A quoted word that is no row's network is passed over whole, with the comment that can follow its closing quote
+	preg_match_all('~(["\'])(?:(?!\1).)*\1(?:#.*)?|(?<![a-z0-9_-])access-control[[:space:]]*:[[:space:]]*(["\']?)([0-9a-f.:]+(?:/[0-9]+)?)\2~i', $admin_code, $lines);
+	return array_map('pfb_pf_table_key', array_merge($networks, array_filter($lines[3])));
 }
 
 /**
