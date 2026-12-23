@@ -352,7 +352,8 @@ final class InterruptedUpdateTest extends TestCase
 		$this->assertSame(['192.0.2.1', '198.51.100.7'], $this->table(), $this->log());
 	}
 
-	public function testASavePassLeavesNoAliasWaiting(): void
+	/** A Save loads no table, so an empty one alone gives the next Update nothing to pick up that it would not find itself. */
+	public function testASavePassLeavesNoAliasWaitingForAnEmptyTable(): void
 	{
 		$this->saveCustomList("192.0.2.1\n");
 		$this->settle();
@@ -362,6 +363,50 @@ final class InterruptedUpdateTest extends TestCase
 		$GLOBALS['pfb']['save'] = FALSE;
 
 		$this->assertFileDoesNotExist("{$this->dir}/pfb_ip_unapplied");
+	}
+
+	/** @return array<string,array{bool,bool}> */
+	public static function savedLists(): array
+	{
+		return ['De-Duplication off in the next Update' => [FALSE, FALSE], 'De-Duplication on in the next Update' => [TRUE, FALSE],
+			'the Save also changes a rule' => [FALSE, TRUE]];
+	}
+
+	/**
+	 * Given a Save that wrote a changed set to an alias file, which holds the set the table is taken to have
+	 * When the next Update runs
+	 * Then the table is loaded from it once, and no list is built again for it.
+	 */
+	#[DataProvider('savedLists')]
+	public function testAnAliasFileThatASaveChangedIsLoadedByTheNextUpdate(bool $dedup, bool $rule): void
+	{
+		$this->recordScriptCalls();
+		$this->saveCustomList("192.0.2.1\n");
+		$this->saveCustomList("203.0.113.1\n203.0.113.2\n", 'Other');
+		PfbConfig::writeSystem('ip/enable_dup', PfbToggle::On);	// a Save reads every alias from its member files again
+		$this->settle();
+		file_put_contents("{$GLOBALS['pfb']['denydir']}/Other_custom_v4.txt", "203.0.113.1\n203.0.113.9\n");
+		if ($rule) {
+			config_set_path('installedpackages/pfblockernglistsv4/config/1/action', 'Deny_Both');
+		}
+		$save = static function (): void {
+			$GLOBALS['pfb']['save'] = TRUE;
+			sync_package_pfblockerng();
+			$GLOBALS['pfb']['save'] = FALSE;
+		};
+		$save();
+		$this->assertStringContainsString('203.0.113.9', (string) file_get_contents("{$GLOBALS['pfb']['aliasdir']}/pfB_Other_v4.txt"), 'given: the Save wrote the alias file');
+		$this->assertSame(['pfB_Other_v4'], pfb_ip_unapplied(), 'only the alias whose set changed waits');
+		$save();
+		$this->assertSame(['pfB_Other_v4'], pfb_ip_unapplied(), 'a second Save finds nothing changed');
+		PfbConfig::writeSystem('ip/enable_dup', $dedup ? PfbToggle::On : PfbToggle::Off);
+
+		$this->update();
+
+		$this->assertSame(['203.0.113.1', '203.0.113.9'], $this->table('pfB_Other_v4'), $this->log());
+		$this->assertSame(2, preg_match_all('/\[ \w+_custom_v4 \]\s+exists\./', $this->log()), 'no list is built again');
+		$this->update();
+		$this->assertStringNotContainsString('-T replace', (string) file_get_contents("{$this->dir}/pfctl.log"), 'it is loaded once');
 	}
 
 	public function testAnAliasThatIsNoLongerConfiguredDoesNotWait(): void
