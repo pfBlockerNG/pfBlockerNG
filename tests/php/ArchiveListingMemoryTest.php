@@ -16,6 +16,7 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversFunction('pfb_archive_declared_bytes')]
 #[CoversFunction('pfb_geoip_extract_tar_to_share')]
+#[CoversFunction('pfb_archive_member_scan')]
 final class ArchiveListingMemoryTest extends TestCase
 {
 	/** Peak growth allowed around one call. A buffered listing of 200,000 lines is far larger. */
@@ -82,15 +83,26 @@ SH);
 			'expected peak growth under ' . self::PEAK_BYTES . " bytes, actual {$grown}");
 	}
 
-	/** A regular member line with fewer than six fields leaves the total unreadable. */
+	/** A regular member line with a size but fewer than six fields leaves the total unreadable. */
 	public function test_a_short_regular_member_line_is_unreadable(): void
 	{
 		$this->requirePipefailShell();
-		$GLOBALS['pfb']['tar'] = $this->script('tar', "printf '%s\\n' '-rw-r--r-- 0 0 0'\n");
+		$GLOBALS['pfb']['tar'] = $this->script('tar', "printf '%s\\n' '-rw-r--r-- 0 0 0 12'\n");
 
 		$total = pfb_archive_declared_bytes($this->feed());
 
 		$this->assertNull($total, 'expected NULL, actual ' . var_export($total, TRUE));
+	}
+
+	/** A blank line in a member listing is not a member. */
+	public function test_a_blank_line_in_a_member_listing_is_not_counted(): void
+	{
+		$GLOBALS['pfb']['tar'] = $this->script('tar', "printf '%s\\n\\n' 'GeoLite2-Country.mmdb'\n");
+
+		$members = pfb_archive_member_scan($this->feed(), 'application/x-tar', 'pfb_archive_unsafe_member');
+
+		$this->assertSame(['count' => 1, 'unsafe' => NULL], $members,
+			'expected one member, actual ' . var_export($members, TRUE));
 	}
 
 	/** A regular member whose size is not all digits leaves the total unreadable. */

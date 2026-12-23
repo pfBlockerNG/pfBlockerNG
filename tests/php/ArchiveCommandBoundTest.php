@@ -164,6 +164,7 @@ final class ArchiveCommandBoundTest extends TestCase
 		$this->assertFalse($run['fed'], 'the lister must be gone before its stalled input was ever fed');
 		$this->assertIsArray($run['result']);
 		$this->assertNull($run['result']['count'], 'a listing that timed out must read as unlistable');
+		$this->assertSame('unlistable-archive', $run['result']['unsafe'], 'a listing that timed out must read as unsafe');
 		$this->assertStringContainsString('timed out after ' . self::BUDGET . 's', $run['log'],
 			"the expiry must be named in the log; log was:\n{$run['log']}");
 	}

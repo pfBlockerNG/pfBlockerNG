@@ -99,12 +99,33 @@ final class ArchiveMemberSafetyTest extends TestCase
 		unset($tar);
 
 		$members = pfb_archive_member_scan($path, 'application/x-tar', 'pfb_archive_unsafe_member');
+		$seen = $this->scannedNames($path, 'application/x-tar');
 		@unlink($path);
 		@rmdir($dir);
 
 		$this->assertSame(3, $members['count'], 'a readable archive must list, not fail closed');
 		$this->assertNull($members['unsafe'],
 			'the "tar: "-prefixed member is kept and none of the three names is unsafe');
+		$this->assertSame(['dir/two.txt', 'one.txt', 'tar: keep.txt'], $seen,
+			'every member name must reach the check verbatim');
+	}
+
+	/**
+	 * Every name pfb_archive_member_scan() hands to its check, sorted.
+	 *
+	 * @return list<string>
+	 */
+	private function scannedNames(string $path, string $type): array
+	{
+		$seen = [];
+		pfb_archive_member_scan($path, $type, static function (?array $names) use (&$seen): ?string {
+			foreach ($names ?? ['<null>'] as $name) {
+				$seen[] = $name;
+			}
+			return NULL;
+		});
+		sort($seen);
+		return $seen;
 	}
 
 	/**
@@ -136,12 +157,15 @@ final class ArchiveMemberSafetyTest extends TestCase
 		$this->assertTrue($zip->close());
 
 		$members = pfb_archive_member_scan($path, 'application/zip', 'pfb_archive_unsafe_member');
+		$seen = $this->scannedNames($path, 'application/zip');
 		@unlink($path);
 		@rmdir($dir);
 
 		$this->assertSame(4, $members['count'], 'a readable zip must list, not fail closed');
 		$this->assertSame('../pfb3068_escape.txt', $members['unsafe'],
 			'the zip lister must report the first unsafe member name verbatim, never normalised away');
+		$this->assertSame(['../pfb3068_escape.txt', '/pfb3068_absolute.txt', 'GeoLite2-Country.mmdb', 'dir/two.txt'], $seen,
+			'every member name must reach the check verbatim');
 	}
 
 	public function testMemberNamesOnUnreadableArchiveIsNullFailClosed(): void
@@ -150,11 +174,14 @@ final class ArchiveMemberSafetyTest extends TestCase
 		// sites the ADR-45 probe is only `gunzip -t` (stream integrity, not the inner
 		// tar), so a corrupt-inner archive that passed the probe must be rejected here,
 		// never fail-open extracted.
-		$this->assertNull(pfb_archive_member_scan(
+		$members = pfb_archive_member_scan(
 			sys_get_temp_dir() . '/pfb_members_does_not_exist.tar',
 			'application/x-tar',
 			'pfb_archive_unsafe_member'
-		)['count']);
+		);
+		$this->assertNull($members['count']);
+		$this->assertSame('unlistable-archive', $members['unsafe'],
+			'an archive that cannot be listed must read as unsafe, so a caller that checks only the name refuses it');
 	}
 
 	/**
@@ -173,9 +200,13 @@ final class ArchiveMemberSafetyTest extends TestCase
 		$notAZip = "{$dir}/feed.tar.gz";
 		$this->assertNotFalse(file_put_contents($notAZip, gzencode(str_repeat("\0", 1024))));
 
-		$this->assertNull(pfb_archive_member_scan($notAZip, 'application/zip', 'pfb_archive_unsafe_member')['count'],
+		$notZip = pfb_archive_member_scan($notAZip, 'application/zip', 'pfb_archive_unsafe_member');
+		$this->assertNull($notZip['count'],
 			'a gzip stream is not a zip: the zip lister must fail closed, never fall back to tar');
-		$this->assertNull(pfb_archive_member_scan("{$dir}/absent.zip", 'application/zip', 'pfb_archive_unsafe_member')['count']);
+		$this->assertSame('unlistable-archive', $notZip['unsafe'], 'a zip that cannot be listed must read as unsafe');
+		$absent = pfb_archive_member_scan("{$dir}/absent.zip", 'application/zip', 'pfb_archive_unsafe_member');
+		$this->assertNull($absent['count']);
+		$this->assertSame('unlistable-archive', $absent['unsafe'], 'a missing zip must read as unsafe');
 
 		@unlink($notAZip);
 		@rmdir($dir);
