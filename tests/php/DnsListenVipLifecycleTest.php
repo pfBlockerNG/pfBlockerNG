@@ -436,6 +436,59 @@ final class DnsListenVipLifecycleTest extends TestCase
 		$this->assertSame([], config_get_path('virtualip/vip'));
 	}
 
+	/** @return array<string, array{string}> the write_config() description refused, one per write pfb_dns_listen_vips_apply() makes */
+	public static function refusedListenerWrites(): array
+	{
+		return [
+			'VIP write' => ['DNSBL auto-VIP'],
+			'DNS server list write' => ['DNS listener advertisements'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('refusedListenerWrites')]
+	public function testAResolverApplyWhoseListenerWriteIsRefusedLogsItAndLeavesTheChangePending(string $refused): void
+	{
+		$GLOBALS['pfb']['pending_marker'] = $this->dir . '/pfb_pending_changes';
+		$GLOBALS['pfb']['errlog'] = $this->dir . '/error.log';
+		PfbConfig::write('gen/pfb_dns_listen_vip6', 'auto');
+		config_set_path('dhcpdv6/lan/dnsserver', ['2001:db8::1']);
+		$disk = $GLOBALS['config'];
+		$writes = [];
+		$GLOBALS['pfb_test_write_config_hook'] = static function (string $description) use (&$disk, &$writes, $refused): void {
+			$writes[] = $description;
+			$GLOBALS['pfb_test_write_config_result'] = !str_contains($description, $refused);
+			if ($GLOBALS['pfb_test_write_config_result']) {
+				$disk = $GLOBALS['config'];
+			}
+		};
+		$GLOBALS['pfb_test_config_read_hook'] = static function () use (&$disk): void {
+			$GLOBALS['config'] = $disk;
+		};
+		$this->assertFalse(pfb_pending_changes(), 'nothing is pending before the apply');
+
+		pfb_dns_proxy_resolver(FALSE);
+
+		$this->assertNotEmpty(array_filter($writes, static fn (string $description): bool => str_contains($description, $refused)), 'the refused write was attempted');
+		$this->assertTrue(pfb_pending_changes(), 'the refused write stays pending for the next Update');
+		$this->assertStringContainsString('DNS listener advertisements could not be written', (string) @file_get_contents($GLOBALS['pfb']['log']));
+		$this->assertStringContainsString('DNS listener advertisements could not be written', (string) @file_get_contents($GLOBALS['pfb']['errlog']));
+	}
+
+	public function testAResolverApplyWhoseListenerWritesAreTakenLeavesNothingPending(): void
+	{
+		$GLOBALS['pfb']['pending_marker'] = $this->dir . '/pfb_pending_changes';
+		$GLOBALS['pfb']['errlog'] = $this->dir . '/error.log';
+		PfbConfig::write('gen/pfb_dns_listen_vip6', 'auto');
+		config_set_path('dhcpdv6/lan/dnsserver', ['2001:db8::1']);
+
+		pfb_dns_proxy_resolver(FALSE);
+
+		$this->assertSame('fd00:53:53:53:53:53:53:53', config_get_path('virtualip/vip/0/subnet'));
+		$this->assertSame(['2001:db8::1', 'fd00:53:53:53:53:53:53:53'], config_get_path('dhcpdv6/lan/dnsserver'));
+		$this->assertFalse(pfb_pending_changes());
+		$this->assertStringNotContainsString('could not be written', (string) @file_get_contents($GLOBALS['pfb']['log']));
+	}
+
 	public function testDroppingAnEmptyLedgerDoesNotRegenerateServices(): void
 	{
 		PfbConfig::write('gen/pfb_dns_listen_added', '{}');
