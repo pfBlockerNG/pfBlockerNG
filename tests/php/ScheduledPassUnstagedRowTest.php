@@ -58,7 +58,8 @@ final class ScheduledPassUnstagedRowTest extends TestCase
 	/** @return array{reached: bool, rebuilt: bool, script: bool} what the pass does with one row */
 	private function selectRow(string $loop, string $header, bool $staged): array
 	{
-		$pfbfolder = $this->dir;
+		$pfbfolder = $pfborig = $GLOBALS['pfb']['dbdir'] = $this->dir;
+		$alias = 'pfB_Test_v4';
 		if ($staged) {
 			file_put_contents("{$pfbfolder}/{$header}.txt", "example.com\n");
 		}

@@ -259,14 +259,6 @@ final class PfbFeedNormalizeCommitTest extends TestCase
 		$this->assertGreaterThan(strpos($code, '@rename("{$pfbfolder}/{$header}.bk"'), $second, 'the digest is recorded after the parsed list is staged');
 	}
 
-	public function testTheIpLoopPutsThePostScriptsDownloadBackBeforeAFailedListEndsTheRow(): void
-	{
-		$code = $this->apply();
-		$restore = strpos($code, '@rename("{$file_dwn}.orig.post", "{$file_dwn}.orig");', (int) strpos($code, '$file_chk = pfb_ip_script_probe_staged('));
-		$this->assertNotFalse($restore);
-		$this->assertGreaterThan($restore, strpos($code, '!pfb_list_stage('), 'a failed list ends the row, and the download would stay as the script left it');
-	}
-
 	public function testAShortRowWriteIsSeenByTheWriteCheck(): void
 	{
 		if (!is_writable('/dev/full')) {

@@ -21,6 +21,8 @@ require_once __DIR__ . '/UpdatePassTrait.php';
 #[CoversFunction('pfb_ip_unapplied')]
 #[CoversFunction('pfb_list_stage')]
 #[CoversFunction('pfb_dnsbl_publish_notice')]
+#[CoversFunction('pfb_ip_row_unfinished')]
+#[CoversFunction('pfb_unapplied_write')]
 final class InterruptedUpdateTest extends TestCase
 {
 	use UpdatePassTrait {
@@ -220,11 +222,11 @@ final class InterruptedUpdateTest extends TestCase
 		$this->assertContains('198.51.100.7', $this->table(), $this->log());
 	}
 
-	/** The list script records its calls in "{dir}/script.log" and works on no list. */
-	private function recordScriptCalls(): void
+	/** The list script records its calls in "{dir}/script.log" and does $work, a shell command. */
+	private function recordScriptCalls(string $work = ''): void
 	{
 		$d = escapeshellarg($this->dir);
-		file_put_contents("{$this->dir}/bin/script.sh", "#!/bin/sh\nd={$d}\n[ -f \"\$d/kill_at\" ] && { case \"\$* \" in *\"\$(cat \"\$d/kill_at\")\"*) kill -9 \"\$(cat \"\$d/pid\")\"; exit 1 ;; esac; }\necho \"\$* \" >> \"\$d/script.log\"\n");
+		file_put_contents("{$this->dir}/bin/script.sh", "#!/bin/sh\nd={$d}\n[ -f \"\$d/kill_at\" ] && { case \"\$* \" in *\"\$(cat \"\$d/kill_at\")\"*) kill -9 \"\$(cat \"\$d/pid\")\"; exit 1 ;; esac; }\necho \"\$* \" >> \"\$d/script.log\"\n{$work}\nexit 0\n");
 		chmod("{$this->dir}/bin/script.sh", 0755);
 		$GLOBALS['pfb']['script'] = "{$this->dir}/bin/script.sh";
 	}
@@ -283,19 +285,28 @@ final class InterruptedUpdateTest extends TestCase
 		$this->assertContains('198.51.100.7', $this->table(), $this->log());
 	}
 
+	/** A folder in the place of an alias file: no write replaces it, root's neither. The alias file comes back with $undo(). */
+	private function blockAliasFile(string $table): callable
+	{
+		$file = "{$GLOBALS['pfb']['aliasdir']}/{$table}.txt";
+		rename($file, "{$this->dir}/kept.txt");
+		mkdir($file);
+		return function () use ($file): void {
+			rmdir($file);
+			rename("{$this->dir}/kept.txt", $file);
+		};
+	}
+
 	public function testAnAliasFileThatCouldNotBeWrittenIsWrittenAndLoadedByTheNextUpdate(): void
 	{
-		if (posix_getuid() === 0) {
-			$this->markTestSkipped('root writes read-only folders');
-		}
 		$this->feed("192.0.2.1\n192.0.2.2\n");
 		$this->settle();
 		$this->feed("192.0.2.1\n198.51.100.7\n");
-		chmod($GLOBALS['pfb']['aliasdir'], 0555);
+		$undo = $this->blockAliasFile(self::TABLE);
 		$this->update();
 		$this->update();
 		$this->assertStringNotContainsString('Updating [ pfB_Probe_v4 ]', $this->log(), 'the table is left alone while its alias file is the old one');
-		chmod($GLOBALS['pfb']['aliasdir'], 0755);
+		$undo();
 		$this->assertSame(['192.0.2.1', '192.0.2.2'], $this->table(), 'given: the table keeps the last list');
 
 		$this->update();
@@ -303,6 +314,186 @@ final class InterruptedUpdateTest extends TestCase
 		$this->assertSame(['192.0.2.1', '198.51.100.7'], $this->table(), $this->log());
 		$this->update();
 		$this->assertStringContainsString('No changes to Aliases', $this->log(), 'a later Update has nothing left to load');
+	}
+
+	public function testAnAliasFileThatStaysUnwrittenKeepsNoOtherAliasWaiting(): void
+	{
+		$this->saveCustomList("192.0.2.1\n192.0.2.2\n");
+		$this->saveCustomList("203.0.113.1\n203.0.113.2\n", 'Other');
+		$this->settle();
+		$this->saveCustomList("192.0.2.1\n198.51.100.7\n");
+		$this->saveCustomList("203.0.113.1\n203.0.113.9\n", 'Other');
+		$this->blockAliasFile(self::TABLE);
+		$this->update();
+		$this->assertSame(['203.0.113.1', '203.0.113.9'], $this->table('pfB_Other_v4'), 'given: the other alias is loaded');
+
+		$this->update();
+
+		$this->assertStringNotContainsString('pfB_Other_v4 -T replace', (string) file_get_contents("{$this->dir}/pfctl.log"), 'it is not loaded again');
+		$this->assertStringContainsString("Failed to write {$GLOBALS['pfb']['aliasdir']}/pfB_Probe_v4.txt", $this->log(), 'the one that waits is tried again');
+	}
+
+	public function testASavePassLeavesNoAliasWaiting(): void
+	{
+		$this->saveCustomList("192.0.2.1\n");
+		$this->settle();
+		unlink("{$this->dir}/kernel/" . self::TABLE);
+		$GLOBALS['pfb']['save'] = TRUE;
+		sync_package_pfblockerng();
+		$GLOBALS['pfb']['save'] = FALSE;
+
+		$this->assertFileDoesNotExist("{$this->dir}/pfb_ip_unapplied");
+	}
+
+	public function testAnAliasThatIsNoLongerConfiguredDoesNotWait(): void
+	{
+		$this->saveCustomList("192.0.2.1\n");
+		$this->settle();
+		file_put_contents("{$this->dir}/pfb_ip_unapplied", "pfB_Gone_v4\n");
+		file_put_contents("{$GLOBALS['pfb']['aliasdir']}/pfB_Gone_v4.txt", "198.51.100.7\n");
+
+		$this->update();
+
+		$this->assertStringNotContainsString('pfB_Gone_v4 -T replace', (string) file_get_contents("{$this->dir}/pfctl.log"));
+		$this->assertStringContainsString('No changes to Aliases', $this->log(), 'nor does it make any other list count as changed');
+	}
+
+	/** What waits cannot be recorded: the lists are applied as ever, and the log says it once in the Update. */
+	public function testARecordThatCannotBeWrittenIsLoggedOnce(): void
+	{
+		$this->seedDnsbl();
+		$this->saveCustomList("192.0.2.1\n");
+		$this->saveCustomList("203.0.113.1\n", 'Other');
+		$this->saveDnsblList("one.example.com\ntwo.example.com\n");
+		mkdir("{$this->dir}/pfb_ip_unapplied");
+		mkdir("{$this->dir}/pfb_dnsbl_unapplied");
+
+		$this->update();
+
+		$this->assertSame(1, substr_count($this->log(), 'Could not record what this Update has not applied yet'), $this->log());
+		$this->assertSame(['one.example.com', 'two.example.com'], $this->published());
+	}
+
+	/** @return iterable<string,array{string,string,string}> setting, step, kind of the next pass */
+	public static function unfinishedSteps(): iterable
+	{
+		foreach (['_255' => 'installedpackages/pfblockerngipsettings/config/0/enable_dup', '_255_agg' => 'installedpackages/pfblockerngipsettings/config/0/enable_agg',
+			'_rep' => 'installedpackages/pfblockerngreputation/config/0/enable_rep'] as $step => $path) {
+			foreach (['a full Update', 'a scheduled Update that is not due', 'a Force Reload'] as $next) {
+				yield "{$step}, then {$next}" => [$path, $step, $next];
+			}
+		}
+	}
+
+	/**
+	 * Given a Force Reload that ended inside the step that works on the built list of one feed
+	 * When the next Update runs, whatever its kind
+	 * Then the list is built again from its download, and the table holds what the step makes of it.
+	 */
+	#[DataProvider('unfinishedSteps')]
+	public function testAListWhoseOwnStepDidNotEndIsBuiltAgain(string $path, string $step, string $next): void
+	{
+		$this->feed("192.0.2.1\n198.51.100.7\n");
+		$this->settle();
+		$this->recordScriptCalls('case "$1" in _*) sed -i \'s,^198.51.100.7$,198.51.100.0/24,\' "$d/deny/$2.txt" ;; '
+			. 'recompute) while read -r s; do cp "$s" "$d/deny/$(basename "$s" .snap).txt"; done < "$3" ;; esac');
+		config_set_path($path, 'on');
+		$reload = static fn () => config_set_path('installedpackages/pfblockerng/config/0/pfb_reuse', 'on');
+		$end = $this->atCall("{$step} Feed_v4");
+		$this->update(static function () use ($reload, $end): void {
+			$reload();
+			$end();
+		});
+		$this->assertStringContainsString('198.51.100.7', (string) file_get_contents("{$GLOBALS['pfb']['denydir']}/Feed_v4.txt"), 'given: the list is built, its step has not run');
+
+		if ($next === 'a Force Reload') {
+			$reload();
+		} elseif ($next !== 'a full Update') {
+			$GLOBALS['pfb']['scheduled_runtime_cron'] = TRUE;
+			$GLOBALS['pfb']['scheduled_selected_ids'] = [];
+		}
+		$this->update();
+
+		$this->assertSame(['192.0.2.1', '198.51.100.0/24'], $this->table(), $this->log());
+		$this->assertStringNotContainsString('Downloading', $this->log(), 'no new download');
+	}
+
+	public function testAListWithoutADeDuplicationCopyIsNotBuiltAgainWhenNothingWaits(): void
+	{
+		$this->feed("192.0.2.1\n192.0.2.2\n");
+		$this->settle();
+		unlink("{$GLOBALS['pfb']['snapdir']}/Feed_v4.snap");
+
+		$this->update();
+
+		$this->assertMatchesRegularExpression('/\[ Feed_v4 \]\s+exists\./', $this->log());
+	}
+
+	/** The pass that builds a waiting list again reads its last download, so a newer one that is due still comes. */
+	public function testAListBuiltAgainKeepsTheMarkOfAFeedThatIsDue(): void
+	{
+		$this->feed("192.0.2.1\n192.0.2.2\n");
+		$this->settle();
+		unlink("{$GLOBALS['pfb']['snapdir']}/Feed_v4.snap");
+		file_put_contents("{$this->dir}/pfb_ip_unapplied", self::TABLE . "\n");
+		$this->feed("192.0.2.1\n198.51.100.7\n");
+		$GLOBALS['pfb']['scheduled_runtime_cron'] = TRUE;
+		$GLOBALS['pfb']['scheduled_selected_ids'] = [];
+		$this->update();
+		$this->assertSame(['192.0.2.1', '192.0.2.2'], $this->table(), 'given: the feed is not due');
+		$this->assertFileExists("{$GLOBALS['pfb']['denydir']}/Feed_v4.update");
+
+		unset($GLOBALS['pfb']['scheduled_runtime_cron'], $GLOBALS['pfb']['scheduled_selected_ids']);
+		$this->update();
+
+		$this->assertSame(['192.0.2.1', '198.51.100.7'], $this->table(), $this->log());
+	}
+
+	/** @return array<string,array{callable(string): mixed}> */
+	public static function stageFailures(): array
+	{
+		return [
+			'the new file cannot be written whole' => [static fn (string $list) => symlink('/dev/full', "{$list}.bk")],
+			'the new file cannot take its place'   => [static fn (string $list) => unlink("{$list}.txt") && mkdir("{$list}.txt")],
+		];
+	}
+
+	#[DataProvider('stageFailures')]
+	public function testAListThatIsNotReplacedLeavesNoStagedFile(callable $block): void
+	{
+		$list = "{$this->dir}/deny/Feed_v4";
+		file_put_contents("{$list}.txt", "192.0.2.1\n");
+		file_put_contents("{$list}.copy", "192.0.2.1\n");
+		$block($list);
+
+		$this->assertFalse(pfb_list_stage("{$list}.txt", "192.0.2.2\n", "{$list}.copy"));
+
+		$this->assertFalse(is_link("{$list}.bk") || file_exists("{$list}.bk"));
+		$this->assertSame(is_dir("{$list}.txt"), !file_exists("{$list}.copy"), 'the copy of the list before goes only when the list is about to be replaced');
+	}
+
+	/** The row's staging region of the IP loop, run on its own: a post-script changed the download, then the list cannot be written. */
+	public function testAFailedListStillPutsThePostScriptsDownloadBack(): void
+	{
+		$source = (string) file_get_contents(__DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc');
+		$start = strpos($source, "// Restore Original Downloaded file after Post Script function");
+		$end = strpos($source, "if (!empty(\$ip_data)) {\n\t\t\t\t\t\t\t\t// Save List to '.txt'", (int) $start);
+		$this->assertNotFalse($start);
+		$this->assertNotFalse($end);
+		$region = substr($source, $start, $end - $start);
+		$file_dwn = "{$this->dir}/orig/Feed_v4";
+		file_put_contents("{$file_dwn}.orig", "changed by the script\n");
+		file_put_contents("{$file_dwn}.orig.post", "192.0.2.1\n");
+		mkdir("{$this->dir}/deny/Feed_v4.bk");
+		(static function () use ($region, $file_dwn): void {
+			global $pfb;
+			[$pfb_post_staged, $ip_data, $alias, $header] = [TRUE, "192.0.2.1\n", 'pfB_Probe_v4', 'Feed_v4'];
+			[$pfbfolder, $row] = [$pfb['denydir'], ['state' => 'Enabled']];
+			eval("foreach ([0] as \$once) {\n{$region}\n}");
+		})();
+
+		$this->assertStringContainsString('could not be written whole', $this->log(), 'given: the list failed');
+		$this->assertSame("192.0.2.1\n", file_get_contents("{$file_dwn}.orig"));
 	}
 
 	public function testAFeedIsReadAgainWhenTheUpdateEndedBeforeItsListWasBuilt(): void
@@ -333,34 +524,18 @@ final class InterruptedUpdateTest extends TestCase
 		}
 	}
 
-	/** @return array<string,array{bool}> */
-	public static function unwritableLists(): array
+	public function testAnIpListThatCannotBeWrittenIsBuiltByTheNextUpdate(): void
 	{
-		return ['the list in service is read-only' => [FALSE], 'the new list has no place' => [TRUE]];
-	}
-
-	#[DataProvider('unwritableLists')]
-	public function testAnIpListThatCannotBeWrittenIsBuiltByTheNextUpdate(bool $blockStage): void
-	{
-		if (posix_getuid() === 0) {
-			$this->markTestSkipped('root writes read-only files');
-		}
 		$this->feed("192.0.2.1\n192.0.2.2\n");
 		$this->settle();
-		$list = "{$GLOBALS['pfb']['denydir']}/Feed_v4";
+		$staged = "{$GLOBALS['pfb']['denydir']}/Feed_v4.bk";
 		$this->feed("192.0.2.1\n198.51.100.7\n");
-		chmod("{$list}.txt", 0444);
-		if ($blockStage) {
-			mkdir("{$list}.bk");
-		}
-
+		mkdir($staged);
 		$this->update();
-		if ($blockStage) {
-			$this->assertSame(['192.0.2.1', '192.0.2.2'], $this->table(), 'the last good list stays');
-			$this->assertStringContainsString('could not be written whole', $this->log());
-			rmdir("{$list}.bk");
-		}
-		chmod("{$list}.txt", 0644);
+		$this->assertSame(['192.0.2.1', '192.0.2.2'], $this->table(), 'the last good list stays');
+		$this->assertStringContainsString('could not be written whole', $this->log());
+		rmdir($staged);
+
 		$this->update();
 
 		$this->assertSame(['192.0.2.1', '198.51.100.7'], $this->table(), $this->log());
@@ -528,13 +703,9 @@ final class InterruptedUpdateTest extends TestCase
 	/** A full disk keeps no record of what was told; the first Update tells it, and the ones that only try again log it. */
 	public function testAWaitingListRepeatsNoNoticeWhenItsRecordCannotBeWritten(): void
 	{
-		if (posix_getuid() === 0) {
-			$this->markTestSkipped('root writes read-only files');
-		}
 		$this->seedDnsbl();
 		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
-		touch("{$this->dir}/pfb_dnsbl_unapplied");
-		chmod("{$this->dir}/pfb_dnsbl_unapplied", 0444);
+		mkdir("{$this->dir}/pfb_dnsbl_told");
 		$this->saveDnsblList("one.example.com\ntwo.example.com\n");
 
 		for ($i = 0; $i < 4; $i++) {
@@ -543,7 +714,7 @@ final class InterruptedUpdateTest extends TestCase
 		}
 		$this->assertSame(1, $this->publishNotices());
 
-		chmod("{$this->dir}/pfb_dnsbl_unapplied", 0644);	// room again
+		rmdir("{$this->dir}/pfb_dnsbl_told");	// room again
 		$this->update();
 		$this->assertSame(2, $this->publishNotices(), 'told once more, now that it is recorded');
 		$this->update();
@@ -565,6 +736,29 @@ final class InterruptedUpdateTest extends TestCase
 		$this->assertSame(2, $this->publishNotices());
 	}
 
+	/** A setting that the manifest carries is refused: told once, until it changes again, is taken back or goes out. */
+	public function testARefusedSettingIsToldOncePerChange(): void
+	{
+		$this->seedDnsbl();
+		$log = function (string $mode): void {
+			config_set_path('installedpackages/pfblockerngdnsbl/config/0/logging', $mode);
+			$this->update();
+		};
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+		foreach ([['nxdomain_log', 1], ['nxdomain_log', 1], ['nodata_log', 2], ['nodata_log', 2], ['disabled_log', 2], ['nodata_log', 3]] as $i => [$mode, $told]) {
+			$log($mode);
+			$this->assertSame($told, $this->publishNotices(), "Update {$i}: {$mode}; " . $this->log());
+		}
+		unset($GLOBALS['pfb_test_sysctl']['hw.usermem']);
+		$this->update();
+		$log('disabled_log');
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+
+		$log('nodata_log');
+
+		$this->assertSame(4, $this->publishNotices(), 'it went out since: told');
+	}
+
 	public function testNothingWaitsOnceDnsblIsTurnedOff(): void
 	{
 		$this->seedDnsbl();
@@ -583,6 +777,12 @@ final class InterruptedUpdateTest extends TestCase
 	{
 		$this->seedDnsbl();
 		PfbConfig::writeSystem('dnsbl/action', 'Deny_Outbound');
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/aliaslog', 'enabled');
+		$warnings = [];
+		set_error_handler(static function (int $no, string $message) use (&$warnings): bool {
+			$warnings[] = $message;
+			return TRUE;
+		}, E_WARNING);
 		$this->update();
 		$this->saveDnsblList("one.example.com\n198.51.100.7\n");
 		$collected = "{$this->dir}/DNSBLIP_v4.txt";
@@ -596,5 +796,7 @@ final class InterruptedUpdateTest extends TestCase
 		$this->update();
 
 		$this->assertStringContainsString('198.51.100.7', (string) file_get_contents($collected), $this->log());
+		restore_error_handler();
+		$this->assertSame([], array_values(array_filter($warnings, static fn (string $w): bool => str_contains($w, 'Undefined array key'))));
 	}
 }
