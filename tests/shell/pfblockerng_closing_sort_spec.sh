@@ -16,6 +16,8 @@ Describe 'closingprocess() dedup-mode sort trim (#3154)'
     tempfile="${work}/t1"; errorlog="${work}/err.log"; now="now"
     ip_placeholder2="127.0.0.1"
     alias="on"
+    # issue #5545: a missing Custom List file in the work dir, so no row reads the host's.
+    pfbcustomlists="${work}/no-customlists"
     pathpfctl="${work}/pfctl"; printf '#!/bin/sh\n' > "$pathpfctl"; chmod +x "$pathpfctl"
   }
   cleanup() { rm -rf "$work"; }
@@ -106,6 +108,9 @@ Describe 'closingprocess() dedup-mode sort trim (#3154)'
     The output should not include 'find "${pfbdeny}"'
     The output should include 'uniq -d'
     The result of function deny_concat_count should equal 1
+    # issue #5545: the Custom List branches count repeats in the files already sorted,
+    # with no second sort piped in.
+    The output should not include '| LC_ALL=C sort |'
   End
 
   It 'reports FAILED with both counts when the two sides disagree (C5)'
@@ -255,6 +260,26 @@ Describe 'closingprocess() dedup-mode sort trim (#3154)'
       The status should be success
       The stdout should include 'Database Sanity check [  PASSED  ]'
       The stdout should include "$(printf 'Masterfile/Deny folder uniq check\nDeny folder/Masterfile uniq check')"
+      The stdout should include "$(printf 'Deny folder/Masterfile uniq check\n\nSync check')"
+    End
+
+    It 'keeps the placeholder in the masterfile listing while a Custom List file is set'
+      # Given the C3 placeholder rows in two feeds, and a Custom List file that names
+      # neither feed.
+      pfbcustomlists="${work}/customlists"
+      printf 'Own_custom_v4\n' > "$pfbcustomlists"
+      printf 'A 127.0.0.1\nB 127.0.0.1\nB 1.2.3.4\n' > "$masterfile"
+      printf '127.0.0.1\n127.0.0.1\n1.2.3.4\n'       > "$mastercat"
+      printf '127.0.0.1\n' > "${pfbdeny}A.txt"
+      printf '127.0.0.1\n1.2.3.4\n' > "${pfbdeny}B.txt"
+
+      # When the final report runs.
+      When call closingprocess
+
+      # Then the masterfile listing names the placeholder and the deny listing does not.
+      The status should be success
+      The stdout should include 'Database Sanity check [  PASSED  ]'
+      The stdout should include "$(printf 'Masterfile/Deny folder uniq check\n127.0.0.1\nDeny folder/Masterfile uniq check')"
       The stdout should include "$(printf 'Deny folder/Masterfile uniq check\n\nSync check')"
     End
 
