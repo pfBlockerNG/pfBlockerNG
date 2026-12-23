@@ -29,11 +29,12 @@ final class IpPageLocaleSaveOnlyTest extends TestCase
 	/** The save's own apply Update runs no Extras stage: the next scheduled or manual Update converts the lists. */
 	public function testALocaleChangeSaysTheNextScheduledOrManualUpdateConvertsTheLists(): void
 	{
-		$this->assertStringContainsString('The next scheduled or manual Update converts the MaxMind GeoIP lists to the new language locale', self::$source);
+		$this->assertStringContainsString("\$savemsg = pfb_text('ip.maxmind_locale.changed');", self::$source);
+		$this->assertSame('The next scheduled or manual Update converts the MaxMind GeoIP lists to the new language locale.', pfb_text('ip.maxmind_locale.changed'));
 	}
 
 	public function testAnInvalidLocaleIsStillRefused(): void
 	{
-		$this->assertStringContainsString("\$input_errors[] = 'MaxMind Locale is not valid!';", self::$source);
+		$this->assertStringContainsString("\$input_errors[] = pfb_text('ip.maxmind_locale.error');", self::$source);
 	}
 }

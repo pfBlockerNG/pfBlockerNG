@@ -25,10 +25,10 @@ final class IpRuleOrderLayoutUiTest extends TestCase
 			'Firewall Auto Rule Order must keep order_0 as its fallback default');
 		$this->assertSame(1, preg_match('/\\$options_pass_order\\s*=\\s*\\[(.*?)\\];/s', $source, $block),
 			'could not locate the Firewall Auto Rule Order options');
-		preg_match_all("/'(order_\\d+)'\\s*=>\\s*'([^']+)'/", $block[1], $options, PREG_SET_ORDER);
+		preg_match_all("/'(order_\\d+)'\\s*=>\\s*pfb_text\\('([^']+)'\\)/", $block[1], $options, PREG_SET_ORDER);
 
 		$values = array_column($options, 1);
-		$labels = array_column($options, 2);
+		$labels = array_map(pfb_text(...), array_column($options, 2));
 		$this->assertSame(['order_0', 'order_1', 'order_2', 'order_3', 'order_4'], $values);
 		$this->assertCount(5, array_unique($labels), 'all five rule orderings must remain distinguishable');
 	}
