@@ -22,13 +22,13 @@ final class GeoipAliasTableLoadTest extends TestCase
 	private const CONTINENT = 'pfB_Africa_v4';
 	private const ALIAS     = 'pfB_Watch_v4';
 
-	private function africa(string $address): void
+	private function africa(string $address, string $action = 'Alias_Deny'): void
 	{
 		$GLOBALS['pfb']['ccdir']     = "{$this->dir}/cc";
 		$GLOBALS['pfb']['geoip_tmp'] = "{$this->dir}/pfb_continent";
 		@mkdir("{$this->dir}/cc");
 		file_put_contents("{$this->dir}/cc/ZZ_v4.txt", "{$address}\n");
-		config_set_path('installedpackages/pfblockerngafrica/config/0', ['action' => 'Alias_Deny', 'countries4' => 'ZZ', 'countries6' => '',
+		config_set_path('installedpackages/pfblockerngafrica/config/0', ['action' => $action, 'countries4' => 'ZZ', 'countries6' => '',
 			'aliaslog' => 'enabled', 'stateremoval' => 'enabled', 'autoproto_in' => '', 'agateway_in' => 'default', 'aaddr_in' => '',
 			'aports_in' => '', 'autoproto_out' => '', 'agateway_out' => 'default', 'aaddr_out' => '', 'aports_out' => '']);
 	}
@@ -162,5 +162,61 @@ final class GeoipAliasTableLoadTest extends TestCase
 
 		$this->assertStringNotContainsString('Changes found', $this->log(), 'nothing changed, so the continent is not published again');
 		$this->assertStringNotContainsString($this->continentLoad(), $this->pfctlLog(), 'nor loaded again');
+	}
+
+	public function testAChangedContinentWhoseAliasFileCannotBePublishedIsNotLoadedUntilItIs(): void
+	{
+		$this->africa('192.0.2.8');
+		$group = self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $group);
+		$this->tablesHold('192.0.2.8', self::CONTINENT, self::ALIAS);
+		file_put_contents("{$this->dir}/cc/ZZ_v4.txt", "192.0.2.9\n");
+		$file = "{$this->dir}/aliastables/" . self::CONTINENT . '.txt';
+		unlink($file);
+		$this->assertTrue(mkdir($file), 'setup: a folder in the alias file\'s place makes its publication fail');
+
+		$this->assertSame(0, $this->updatePass(TRUE, $group), 'given: no rule changed, so no filter reload; log: ' . $this->log());
+		$this->assertStringNotContainsString($this->continentLoad(), $this->pfctlLog(),
+		    'a continent whose alias file was not published is not loaded from it; log: ' . $this->log());
+		$this->assertNotContains(self::CONTINENT, $GLOBALS['pfb']['changed_ip_aliases'], 'nor reported as changed');
+
+		rmdir($file);
+		$this->updatePass(TRUE, $group);
+		$this->assertSame('192.0.2.9', trim((string) @file_get_contents($file)), 'the next pass publishes the change; log: ' . $this->log());
+		$this->assertStringContainsString($this->continentLoad(), $this->pfctlLog(), 'and loads it; log: ' . $this->log());
+	}
+
+	public function testAChangedContinentWhoseAliasFileCannotBePublishedIsNotLoadedBeforeARuleChangeReload(): void
+	{
+		$this->africa('192.0.2.8', 'Deny_Inbound');
+		$group = self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $group);
+		$this->tablesHold('192.0.2.8', self::CONTINENT, self::ALIAS);
+		$this->updatePass(TRUE, $group);
+		file_put_contents("{$this->dir}/cc/ZZ_v4.txt", "192.0.2.9\n");
+		$file = "{$this->dir}/aliastables/" . self::CONTINENT . '.txt';
+		unlink($file);
+		$this->assertTrue(mkdir($file), 'setup: a folder in the alias file\'s place makes its publication fail');
+		config_set_path('installedpackages/pfblockerngafrica/config/0/aliaslog', 'disabled');
+
+		$this->assertSame(1, $this->updatePass(TRUE, $group), 'given: the rule changed, so the pass reloads the filter; log: ' . $this->log());
+		$this->assertStringNotContainsString($this->continentLoad(), $this->pfctlLog(),
+		    'a continent whose alias file was not published is not loaded from it before the reload; log: ' . $this->log());
+	}
+
+	public function testAContinentGivenThePlaceholderIsLoadedWhenNoRuleChanged(): void
+	{
+		$this->africa('192.0.2.8');
+		$group = self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $group);
+		$this->tablesHold('192.0.2.8', self::CONTINENT, self::ALIAS);
+		// The continent's data cannot be built this pass, and its file is gone, so it gets the placeholder.
+		$GLOBALS['pfb']['geoip_tmp'] = "{$this->dir}/missing/pfb_continent";
+		unlink("{$this->dir}/deny/" . self::CONTINENT . '.txt');
+
+		$this->assertSame(0, $this->updatePass(TRUE, $group), 'given: no rule changed, so no filter reload; log: ' . $this->log());
+
+		$this->assertStringContainsString('Found no unique IPs', $this->log(), 'given: the continent got the placeholder');
+		$this->assertStringContainsString($this->continentLoad(), $this->pfctlLog(), 'its table is loaded from it; log: ' . $this->log());
 	}
 }
