@@ -401,17 +401,39 @@ function pfb_ip_unapplied(): array {
 
 /** Name an alias in pfb_ip_unapplied(), before its list or its alias file is replaced. */
 function pfb_ip_unapplied_mark(string $alias): void {
-	global $pfb;
 	if (!in_array($alias, pfb_ip_unapplied(), TRUE)) {
-		@file_put_contents("{$pfb['dbdir']}/pfb_ip_unapplied", "{$alias}\n", FILE_APPEND | LOCK_EX);
+		pfb_unapplied_write('pfb_ip_unapplied', "{$alias}\n", FILE_APPEND);
 	}
 }
 
-/** Replace a list file whole, or leave it as it is (a full disk): FALSE. */
-function pfb_list_stage(string $path, string $data): bool {
+/** Write a record of what this Update has not applied yet. One that cannot be written (a full disk) is logged once in the Update. */
+function pfb_unapplied_write(string $name, string $data, int $flags = 0): void {
+	global $pfb;
+	if (@file_put_contents("{$pfb['dbdir']}/{$name}", $data, $flags | LOCK_EX) !== strlen($data) && empty($pfb['unapplied_write_failed'])) {
+		$pfb['unapplied_write_failed'] = TRUE;
+		pfb_logger("\nCould not record what this Update has not applied yet [ {$pfb['dbdir']}/{$name} ]: if it ends partway, the next one may miss a changed list\n", 2);
+	}
+}
+
+/**
+ * Did an earlier Update end while it worked on this Deny list? Its alias waits (pfb_ip_unapplied()) and De-Duplication's copy of
+ * the list is missing: it goes before the list is replaced, and is taken again after the list's own steps. Such a list is
+ * built again from its last download ($orig).
+ */
+function pfb_ip_row_unfinished(string $alias, string $header, string $folder, string $orig): bool {
+	global $pfb;
+	return in_array($alias, pfb_ip_unapplied(), TRUE) && $folder === $pfb['denydir'] && file_exists($orig)
+	    && !file_exists(pfb_ip_recompute_snapshot_path($pfb['snapdir'], $header));
+}
+
+/** Replace a list file whole, or leave it as it is (a full disk): FALSE. $copy, made from the list before, goes just before. */
+function pfb_list_stage(string $path, string $data, string $copy): bool {
 	$staged = substr($path, 0, -strlen('.txt')) . '.bk';
-	if (pfb_dnsbl_concat_write_ok(@file_put_contents($staged, $data, LOCK_EX), $data) && @rename($staged, $path)) {
-		return TRUE;
+	if (pfb_dnsbl_concat_write_ok(@file_put_contents($staged, $data, LOCK_EX), $data)) {
+		unlink_if_exists($copy);
+		if (@rename($staged, $path)) {
+			return TRUE;
+		}
 	}
 	@unlink($staged);
 	return FALSE;
@@ -1641,7 +1663,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			// ADD DNSBL IP
 			if (($ltype == 'pfblockernglistsv4' || $ltype == 'pfblockernglistsv6') && $pfb['enable'] === PfbToggle::On && $pfb['dnsbl'] === PfbToggle::On
 			    && pfb_group_action_valid($pfb['dnsbl_ip'] ?? NULL, 'ipv4') && $pfb['dnsbl_ip'] != 'Disabled') {
-				$list = array();
+				$list = array('aliasname' => 'DNSBLIP');
 				$list['action'] = "{$pfb['dnsbl_ip']}";
 				$list['row'][]	= array('format'	=> 'auto',
 							'state'		=> 'Enabled',
@@ -1937,6 +1959,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// or the publication failed. They are published and loaded in this pass.
 	$pfb_dnsbl_unapplied		= file_exists("{$pfb['dbdir']}/pfb_dnsbl_unapplied");
 	$pfb['updateip']		= $pfb_dnsbl_unapplied;	// Flag to signal updates to DNSBL IP lists
+	$pfb['unapplied_write_failed']	= FALSE;	// pfb_unapplied_write() has logged in this pass
 	$pfb_py_feeds			= array();	// ADR-06: per-feed manifest rows [header,group,log] for pfb_unbound_python_sources()
 	$safesearch_update		= FALSE;	// Flag: SafeSearch CSV changed -> force an Unbound restart (issue #149)
 	$pfb_fp_old			= null;		// Fingerprint of loaded input files BEFORE this pass (null => DNSBL not active this pass)
@@ -3255,7 +3278,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 
 								// It waits until this pass has published and loaded it; nothing is told about this list yet.
-								@file_put_contents("{$pfb['dbdir']}/pfb_dnsbl_unapplied", '');
+								pfb_unapplied_write('pfb_dnsbl_unapplied', '');
+								@unlink("{$pfb['dbdir']}/pfb_dnsbl_told");
 
 								// Rename newly downloaded file to final location. Nothing of this feed is published until the
 								// list is in place: a rename that fails keeps the last good list and retries next pass.
@@ -3481,6 +3505,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb['dnsbl_publish_retry'] = !$pfb['domain_update'] && $pfb_dnsbl_unapplied;	// no list built in this pass
 	if ($pfb_dnsbl_republish) {
 		$pfb['domain_update'] = TRUE;
+	} elseif (!$pfb['domain_update'] && !$pfb['save'] && empty($pfb['scheduled_runtime_cron'])) {
+		@unlink("{$pfb['dbdir']}/pfb_dnsbl_told");	// nothing waits any more
 	}
 
 	if ($pfb['domain_update']) {
@@ -3493,6 +3519,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			// plugin's init builds the DNSBL structures from. Python then owns
 			// parse/normalise/classify (the dropped shell/PHP passes) and emits
 			// pfb_py_count itself.
+			$pfb['dnsbl_publish_for'] = md5(serialize([$pfb_py_feeds, pfb_unbound_py_manifest_settings()]));	// what a notice is told for
 			$pfb_dnsbl_published = pfb_dnsbl_publish_result(pfb_unbound_python_sources($pfb_py_feeds) !== FALSE);
 			// No list is new here, and a cause that stays (lists that do not fit in RAM, a full disk) fails every pass:
 			// the hold for it would keep the whitelist, the ini and every reload back for good.
@@ -3547,6 +3574,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			}
 			pfb_top1m_teardown_call();
 			unlink_if_exists("{$pfb['dbdir']}/pfb_dnsbl_unapplied");
+			@unlink("{$pfb['dbdir']}/pfb_dnsbl_told");
 		}
 	}
 
@@ -3935,6 +3963,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 	if ($pfb_dnsbl_published && empty($pfb['dnsbl_publish_failed'])) {
 		unlink_if_exists("{$pfb['dbdir']}/pfb_dnsbl_unapplied");
+		@unlink("{$pfb['dbdir']}/pfb_dnsbl_told");
 	}
 
 	if ($pfb_accounting_retry && empty($pfb['dnsbl_publish_failed'])
@@ -4292,6 +4321,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						'vtype'		=> "{$vtype}",
 						'key'		=> 0,
 						'dnsblip'	=> '',
+						'srcint'	=> '',
 						'action'	=> "{$pfb['dnsbl_ip']}",
 						);
 
@@ -4407,7 +4437,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						// keeps its schedule: rebuilt from its previous download, or left for its schedule without one.
 						$pfb_feed_due	= pfb_schedule_feed_selected($scheduled_family, $header);
 						$pfb_unstaged	= !file_exists("{$pfbfolder}/{$header}.txt");
-						$scheduled_selected = $pfb_unstaged || $pfb_feed_due;
+						// A list whose own steps an ended Update did not finish is built again from its last download, due or not.
+						$pfb_unfinished	= pfb_ip_row_unfinished($alias, $header, $pfbfolder, "{$pfborig}/{$header}.orig");
+						$scheduled_selected = $pfb_unstaged || $pfb_unfinished || $pfb_feed_due;
 						$pfb_unstaged_not_due = $pfb_unstaged && !$pfb_feed_due;
 						if (!$scheduled_selected) {
 							$pfb_script_pre = $pfb_script_post = FALSE;
@@ -4430,7 +4462,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						// off it solely when a local '.orig' baseline exists to reparse (routes
 						// to the existing local-reuse branch below, never the network). No
 						// baseline -> stay on the fast path. A Hold row with nothing staged is routed below.
-						$pfb_ip_verbatim_reuse = file_exists("{$pfbfolder}/{$header}.txt") &&
+						$pfb_ip_verbatim_reuse = file_exists("{$pfbfolder}/{$header}.txt") && !$pfb_unfinished &&
 						    (!$scheduled_selected || !file_exists("{$pfbfolder}/{$header}.update")) &&
 						    (!$scheduled_selected || !file_exists("{$pfbfolder}/{$header}.fail")) &&
 						    $pfbreuse == '';
@@ -4455,7 +4487,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// issue #1278: OR in the script-reparse route -- a scripted row with a
 							// local '.orig' baseline reuses it (never a network refetch).
 							// A Hold row with nothing staged is rebuilt from its previous download; with none it has no copy left to hold and is fetched below.
-							$pfbreuse_on = $pfbreuse == 'on' || $pfb_script_reparse || $pfb_unstaged_not_due || ($pfb_unstaged && $row['state'] == 'Hold');
+							$pfbreuse_on = $pfbreuse == 'on' || $pfb_script_reparse || $pfb_unstaged_not_due || ($pfb_unstaged && $row['state'] == 'Hold')
+							    || ($pfb_unfinished && (!$pfb_feed_due || !file_exists("{$pfbfolder}/{$header}.update")));
 							if ($pfb_unstaged && !empty($pfb['scheduled_runtime_cron']) && !$custom
 							    && !file_exists("{$pfborig}/{$header}.orig")
 							    && pfb_unstaged_fetch_skipped($header, $logtab, $pfb_feed_due)) {
@@ -4469,7 +4502,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							}
 							pfb_logger("{$log}", 1);
 							$file_dwn = "{$pfborig}/{$header}";
-							$orig_content_stale = FALSE;
+							$orig_content_stale = $pfb_unfinished && $pfbreuse_on && !$custom;	// the '.update' marker of a newer download stays
 							$downloaded_fresh = FALSE;
 
 							// Force 'Alias Native' setting to any Alias with 'Advanced Inbound/Outbound -Invert src/dst' settings.
@@ -4831,12 +4864,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// A list that cannot be written whole leaves the last good one in service, and the next Update builds it again.
 							if (!empty($ip_data)) {
 								pfb_ip_unapplied_mark($alias);
-								if (!pfb_list_stage("{$pfbfolder}/{$header}.txt", $ip_data)) {
+								if (!pfb_list_stage("{$pfbfolder}/{$header}.txt", $ip_data, pfb_ip_recompute_snapshot_path($pfb['snapdir'], $header))) {
 									pfb_dnsbl_build_failed_retry($pfbfolder, $header, "{$file_dwn}.orig", $row['state'] == 'Hold');
 									continue;
 								}
-								// The De-Duplication copy of the list before would undo this one if the pass ended before the new copy.
-								unlink_if_exists(pfb_ip_recompute_snapshot_path($pfb['snapdir'], $header));
 							}
 
 							if (!empty($ip_data)) {
@@ -5078,6 +5109,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					'vtype'		=> "{$vtype}",
 					'key'		=> 0,
 					'dnsblip'	=> '',
+					'stateremoval'	=> '',
 					'action'	=> "{$pfb['dnsbl_ip']}",
 					'aliaslog'	=> "{$pfb['dnsblconfig']['aliaslog']}");
 
@@ -5249,7 +5281,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							$canonical_set = pfb_canonical_alias_set($alias_ips);
 							$pfb_set_changed = pfb_alias_set_different($canonical_set, $alias_mirror);
 							if ($pfb_set_changed || empty($pfctlck) || $pfb_members_changed) {
-								pfb_ip_unapplied_mark($alias);
+								if (empty($pfb['save'])) {
+									pfb_ip_unapplied_mark($alias);
+								}
 								// ADR-40: capture the previous canonical set before overwriting
 								// the mirror, so the reload site has last_set for delta computation.
 								// When the kernel table is empty (empty($pfctlck)), stash an empty
@@ -5854,8 +5888,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb_alias_members_now += pfb_alias_members_recorded(array_values(array_unique($pfb_alias_members_held)));
 	pfb_alias_members_settle($pfb_alias_members_now, !$pfb['save'] && !$pfb_filter_reload_unknown, $pfb_alias_member_files_now);
 	// A filter reload that is still owed loads every table from its alias file. An alias file that was not written keeps its alias waiting.
-	if (!$pfb['save'] && empty($pfb_ip_unwritten)) {
-		unlink_if_exists("{$pfb['dbdir']}/pfb_ip_unapplied");
+	if (!$pfb['save']) {
+		if (empty($pfb_ip_unwritten)) {
+			unlink_if_exists("{$pfb['dbdir']}/pfb_ip_unapplied");
+		} else {
+			pfb_unapplied_write('pfb_ip_unapplied', implode("\n", array_unique($pfb_ip_unwritten)) . "\n");
+		}
 	}
 	pfb_alias_members_archive_changed($pfb_alias_members_before);
 

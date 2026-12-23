@@ -18284,15 +18284,18 @@ function pfb_dnsbl_manifest_outdated(array $feeds): bool {
 	return TRUE;
 }
 
-// Tell why a publication failed. The next Update tries lists that wait again ('pfb_dnsbl_unapplied'): the cause already told
-// for them is not told on every Update, only for a list built since or for another cause. The log has it each time. A retry
-// whose record cannot be written (a full disk) only logs: it would tell the cause on every Update.
+// Tell why a publication failed. Each Update tries again, and the log has the cause each time. The notice comes once for the
+// same cause, rows and settings ('pfb_dnsbl_told' holds the last one told; a list built since removes it). A retry of a waiting
+// list whose record cannot be written (a full disk) only logs: it would tell the cause on every Update.
 function pfb_dnsbl_publish_notice(string $notice): void {
 	global $pfb;
 
-	$waiting = "{$pfb['dbdir']}/pfb_dnsbl_unapplied";
-	$told = @file_get_contents($waiting);
-	$recorded = $told !== FALSE && $told !== $notice && @file_put_contents($waiting, $notice, LOCK_EX) === strlen($notice);
+	$told	= "{$pfb['dbdir']}/pfb_dnsbl_told";
+	$record	= $notice . "\n" . ($pfb['dnsbl_publish_for'] ?? '');
+	if (@file_get_contents($told) === $record) {
+		return;
+	}
+	$recorded = @file_put_contents($told, $record, LOCK_EX) === strlen($record);
 	if ($recorded || empty($pfb['dnsbl_publish_retry'])) {
 		file_notice('pfBlockerNG DNSBL', $notice, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
 	}
