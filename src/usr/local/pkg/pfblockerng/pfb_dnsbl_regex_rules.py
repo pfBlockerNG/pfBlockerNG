@@ -301,22 +301,33 @@ def _branch_cost(items: list[_Item], top: bool) -> tuple[int, int]:
 # Latin-1 bytes may hold one), so the compiled run crosses a newline too.
 _DOT_RUNS = {".*": "(?s:.*)", ".*?": "(?s:.*?)", ".+": "(?s:.+)", ".+?": "(?s:.+?)"}
 
+# `$` as compiled: `\Z`, the end of the name only. A plain `$` also matches before a newline that ends the
+# name, which the folded zone form of the same rule does not match (#5156).
+_DOLLAR = "\\Z"
 
-def _compile_text(pattern: str, dot_runs: list[tuple[int, int]]) -> str:
-    """``pattern`` behind a written ``^``, each leading dot run (as the ``(start, end)`` offsets) spelled
-    so that it crosses a newline."""
+
+def _compile_text(pattern: str, dot_runs: list[tuple[int, int]], dollars: list[int]) -> str:
+    """``pattern`` with each ``$`` (at the offsets ``dollars``) spelled ``\\Z``; when ``dot_runs`` names the
+    ``(start, end)`` offsets of leading dot runs, each run is spelled so that it crosses a newline and the
+    whole text goes behind a written ``^``."""
+    edits = sorted(
+        [(start, end, _DOT_RUNS[pattern[start:end]]) for start, end in dot_runs]
+        + [(index, index + 1, _DOLLAR) for index in dollars]
+    )
     parts: list[str] = []
     last = 0
-    for start, end in dot_runs:
-        parts += (pattern[last:start], _DOT_RUNS[pattern[start:end]])
+    for start, end, text in edits:
+        parts += (pattern[last:start], text)
         last = end
     parts.append(pattern[last:])
-    return "^(?:" + "".join(parts) + ")"
+    text = "".join(parts)
+    return "^(?:" + text + ")" if dot_runs else text
 
 
 def _admit(pattern: str) -> tuple[int, str]:
-    """``(cost, compile_text)`` of an admitted pattern: ``compile_text`` wraps a pattern that is
-    anchored only through leading ``.*`` / ``.+`` runs behind a ``^``, so the compile text carries the anchor."""
+    """``(cost, compile_text)`` of an admitted pattern: ``compile_text`` serves each ``$`` anchor as ``\\Z``
+    and wraps a pattern that is anchored only through leading ``.*`` / ``.+`` runs behind a ``^``, so the
+    compile text carries the anchor."""
     if len(pattern) == 0:
         raise _Refusal("empty pattern")
     if len(pattern) > REGEX_PATTERN_MAX_LEN:
@@ -326,6 +337,7 @@ def _admit(pattern: str) -> tuple[int, str]:
     stack = [_Frame(top=True)]
     index = 0
     width = 0
+    dollars: list[int] = []  # offsets of each `$` (zero-width; an escaped or class `$` is a literal)
     while index < len(pattern):
         char = pattern[index]
         frame = stack[-1]
@@ -363,6 +375,8 @@ def _admit(pattern: str) -> tuple[int, str]:
             if char == "^" and not frame.items:
                 frame.branch_anchored = True
             frame.simple = False
+            if char == "$":
+                dollars.append(index)
             frame.items.append(_Item(_ZERO, dollar=char == "$"))
             index += 1 if char in "^$" else 2
         elif char in _QUANTIFIER_START:
@@ -416,20 +430,22 @@ def _admit(pattern: str) -> tuple[int, str]:
         raise _Refusal(f"too costly to match (bound {cost} > {REGEX_COST_MAX})")
     if width > REGEX_CLASS_WIDTH_MAX:
         raise _Refusal(f"character classes too wide (width {width} > {REGEX_CLASS_WIDTH_MAX})")
-    return cost, (_compile_text(pattern, top.dot_runs) if anchored and top.dot_runs else pattern)
+    return cost, _compile_text(pattern, top.dot_runs if anchored else [], dollars)
 
 
 def pfb_regex_admission(pattern: str) -> tuple[int, str | None, str]:
     """``(cost, None, compile_text)`` when ``pattern`` is admitted, ``(0, reason, pattern)``
     when refused.
 
-    ``compile_text`` is the text to hand ``re.compile``: ``pattern`` as written, except that when every
-    top-level branch starts with ``^``, ``.*`` or ``.+`` and at least one relies on its leading dot run it
-    is ``^(?:`` + the pattern with each such run spelled to cross a newline (``.*`` as ``(?s:.*)``,
-    ``.+`` as ``(?s:.+)``) + ``)``. A dot run stands for everything before the match, so compiled with
-    ``REGEX_FLAGS``, with or without it the pattern matches exactly the same names, newline or not, and
-    ``re`` skips every later start position of a pattern that begins with ``^``; the cost counts that
-    pattern as anchored, so it is compiled as one. A refused pattern is never compiled.
+    ``compile_text`` is the text to hand ``re.compile``: ``pattern`` as written with each ``$`` anchor
+    spelled ``\\Z``, so that it matches only at the end of the name and not before a newline that ends it
+    (an escaped or class ``$`` is a literal and stays). Also, when every top-level branch starts with
+    ``^``, ``.*`` or ``.+`` and at least one relies on its leading dot run, it is ``^(?:`` + that text
+    with each such run spelled to cross a newline (``.*`` as ``(?s:.*)``, ``.+`` as ``(?s:.+)``) + ``)``.
+    A dot run stands for everything before the match, so compiled with ``REGEX_FLAGS``, with or without
+    that wrap the text matches exactly the same names, newline or not, and ``re`` skips every later start
+    position of a pattern that begins with ``^``; the cost counts that pattern as anchored, so it is
+    compiled as one. A refused pattern is never compiled.
 
     The gate is applied to FEED and user regex UNCONDITIONALLY at load (independent
     of the opt-in length cap). It admits only the constructs a host-name pattern

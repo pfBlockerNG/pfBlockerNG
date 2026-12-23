@@ -28,6 +28,7 @@ from pfb_unbound import (
     evaluate_domain,
 )
 from tests.test_adr07_regex_safety import (
+    KEEP_COMPILED,
     KEEP_ROW,
     SLOW_LIST_LINE,
     _cfg,
@@ -36,6 +37,7 @@ from tests.test_adr07_regex_safety import (
     _patterns,
     _user_regex_loads,
 )
+from tests.test_issue5156_regex_dollar_end import served
 
 
 def _build(
@@ -77,16 +79,16 @@ MINE_ALLOW = r"@@/^ok[0-9]+\.example$/"
 class TestBuildSplitsRegexByProvenance:
     def test_a_custom_list_block_and_allow_regex_land_in_the_user_containers_only(self) -> None:
         result = _build({"Custom": [MINE, MINE_ALLOW]}, user_feeds=("Custom",))
-        assert _patterns(result.user_regex_db) == {"Custom#0": r"^mine[0-9]+\.example$"}
-        assert _patterns(result.user_allow_regex_db) == {"Custom#0": r"^ok[0-9]+\.example$"}
+        assert _patterns(result.user_regex_db) == {"Custom#0": r"^mine[0-9]+\.example\Z"}
+        assert _patterns(result.user_allow_regex_db) == {"Custom#0": r"^ok[0-9]+\.example\Z"}
         assert result.user_regex_db["Custom#0"]["band"] == PRIO_USER_BLOCK
         assert result.user_allow_regex_db["Custom#0"]["band"] == PRIO_USER_ALLOW
         assert (result.regex_db, result.allow_regex_db) == ({}, {})
 
     def test_a_feed_regex_lands_in_the_feed_containers_only(self) -> None:
         result = _build({"Feed": [MINE, MINE_ALLOW]})
-        assert _patterns(result.regex_db) == {"Feed#0": r"^mine[0-9]+\.example$"}
-        assert _patterns(result.allow_regex_db) == {"Feed#0": r"^ok[0-9]+\.example$"}
+        assert _patterns(result.regex_db) == {"Feed#0": r"^mine[0-9]+\.example\Z"}
+        assert _patterns(result.allow_regex_db) == {"Feed#0": r"^ok[0-9]+\.example\Z"}
         assert (result.user_regex_db, result.user_allow_regex_db) == ({}, {})
 
     def test_the_regex_count_sums_all_four_containers(self) -> None:
@@ -105,9 +107,11 @@ class TestBuildSplitsRegexByProvenance:
         hostile = "^[a-z]{1,255}[a-z]{1,255}[a-z]{1,255}x"
         feeds = {"Custom": [f"/{hostile}/", f"/{long_row}/", "/^keep[0-9]+\\.example$/"]}
         uncapped = _build(feeds, user_feeds=("Custom",), regex_cap=False)
-        assert sorted(_patterns(uncapped.user_regex_db).values()) == sorted([long_row, "^keep[0-9]+\\.example$"])
+        assert sorted(_patterns(uncapped.user_regex_db).values()) == sorted(
+            [served(long_row), "^keep[0-9]+\\.example\\Z"]
+        )
         capped = _build(feeds, user_feeds=("Custom",), regex_cap=True)
-        assert list(_patterns(capped.user_regex_db).values()) == ["^keep[0-9]+\\.example$"]
+        assert list(_patterns(capped.user_regex_db).values()) == ["^keep[0-9]+\\.example\\Z"]
 
     def test_a_user_rule_loads_and_blocks_after_1500_feed_rules(self) -> None:
         feeds = {"Feed": [f"/^b[0-9]+x{i}\\.example$/" for i in range(1500)], "Custom": [MINE]}
@@ -295,9 +299,9 @@ class TestLoadSitesFillTheUserContainers:
             (loads.initial, loads.feed_initial, loads.user_allow_initial),
             (loads.swapped, loads.feed_swapped, loads.user_allow_swapped),
         ):
-            assert _patterns(user) == {"keep": KEEP_ROW, "Custom#0": r"^c[0-9]+\.example$"}
-            assert _patterns(feed) == {"Feed#0": r"^f[0-9]+\.example$"}
-            assert _patterns(user_allow) == {"Custom#0": r"^ca[0-9]+\.example$"}
+            assert _patterns(user) == {"keep": KEEP_COMPILED, "Custom#0": r"^c[0-9]+\.example\Z"}
+            assert _patterns(feed) == {"Feed#0": r"^f[0-9]+\.example\Z"}
+            assert _patterns(user_allow) == {"Custom#0": r"^ca[0-9]+\.example\Z"}
 
     def test_init_and_the_swap_count_every_container(self, tmp_path: Path, monkeypatch: Any) -> None:
         loads = _user_regex_loads(tmp_path, monkeypatch, [f"{KEEP_ROW}#keep"], feeds=self.FEEDS, user_feeds=("Custom",))
@@ -314,7 +318,7 @@ class TestLoadSitesFillTheUserContainers:
 # A leading `.*` / `.+` is compiled behind a written `^` (see pfb_regex_admission): the rules a build
 # loads carry that text whichever list they come from.
 LEADING_DOT_ROW = r".*[0-9]\.x\.com$"
-LEADING_DOT_COMPILED = r"^(?:(?s:.*)[0-9]\.x\.com$)"
+LEADING_DOT_COMPILED = r"^(?:(?s:.*)[0-9]\.x\.com\Z)"
 
 
 class TestBuildCompilesLeadingDotRunsBehindACaret:

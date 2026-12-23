@@ -22,6 +22,7 @@ from typing import Any, NoReturn, SupportsIndex
 import pytest
 
 import pfb_dnsbl_regex_rules as rules
+from tests.test_issue5156_regex_dollar_end import served
 
 PKG_DIR = Path(__file__).resolve().parent.parent / "src/usr/local/pkg/pfblockerng"
 SCRIPT = PKG_DIR / "pfb_dnsbl_regex_rules.py"
@@ -615,7 +616,7 @@ UNANCHORED_DOT_ROWS = [
 # `(?s:.*)`, `.+` as `(?s:.+)` (lazy forms likewise). Every other pattern is compiled as written.
 COMPILE_TEXT = [
     (".*a|.+b", r"^(?:(?s:.*)a|(?s:.+)b)"),
-    (r".*\.microsoft\.com$", r"^(?:(?s:.*)\.microsoft\.com$)"),
+    (r".*\.microsoft\.com$", r"^(?:(?s:.*)\.microsoft\.com\Z)"),
     (".+?a", r"^(?:(?s:.+?)a)"),
     (".*?a", r"^(?:(?s:.*?)a)"),
     (".+a", r"^(?:(?s:.+)a)"),
@@ -1023,7 +1024,7 @@ def test_the_compile_text_is_wrapped_behind_a_caret_only_when_a_leading_dot_run_
 # 0 and carries its own text as the compile text (nothing compiles it).
 ADMISSION_RESULTS = [
     (".*a|.+b", (1027, None, r"^(?:(?s:.*)a|(?s:.+)b)")),
-    (r"^keep\.example$", (None, None, r"^keep\.example$")),
+    (r"^keep\.example$", (None, None, r"^keep\.example\Z")),
     ("a|.*b", (131584, None, "a|.*b")),
     ("(a+)+", (0, "quantified group", "(a+)+")),
     ("a" * (MAX_LEN + 1), (0, f"over {MAX_LEN} characters", "a" * (MAX_LEN + 1))),
@@ -1104,9 +1105,12 @@ EQUIVALENCE_NAMES = [
 
 
 # Names that carry a newline (a CNAME target is decoded from Latin-1 bytes and may hold one): compiled with
-# the served flags, the compile text must match exactly the names the pattern as written matches, newline
-# or not -- including a newline that is the one character a leading `.+` must consume ("\na", "b\nads").
+# the served flags, the compile text must match exactly the names the pattern as written matches, each `$`
+# anchor read as the end of the name (`\Z`), newline or not -- including a newline that is the one character
+# a leading `.+` must consume ("\na", "b\nads"), and one that ends the name (#5156).
 NEWLINE_NAMES = [
+    "x.microsoft.com\n",
+    "a.x.com\n",
     "x\n.ads.example",
     "b\nads",
     "\n",
@@ -1132,7 +1136,7 @@ MATCHES_EVERY_NAME = {".*"}
 def test_the_compile_text_and_the_pattern_as_written_agree_on_every_name_newline_or_not(pattern: str) -> None:
     import re
 
-    original = re.compile(pattern, rules.REGEX_FLAGS)
+    original = re.compile(served(pattern), rules.REGEX_FLAGS)
     compiled = re.compile(rules.pfb_regex_admission(pattern)[2], rules.REGEX_FLAGS)
     verdicts = {
         name: (original.search(name) is not None, compiled.search(name) is not None)
@@ -1240,7 +1244,7 @@ def test_probe_compiles_the_text_the_resolver_compiles(
     monkeypatch.setattr(sys, "stdin", io.StringIO(".*\\.microsoft\\.com$\n^ok\\.example$\n"))
     assert rules.main(["probe"]) == 0
     assert capsys.readouterr().err == ""
-    assert seen == [r"^(?:(?s:.*)\.microsoft\.com$)", r"^ok\.example$"]
+    assert seen == [r"^(?:(?s:.*)\.microsoft\.com\Z)", r"^ok\.example\Z"]
 
 
 def test_probe_refuses_an_over_costly_pattern_and_quotes_it_in_full_when_short() -> None:

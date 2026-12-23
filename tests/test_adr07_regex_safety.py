@@ -52,6 +52,7 @@ from pfb_unbound import (
     _scan_block_band,
     evaluate_domain,
 )
+from tests.test_issue5156_regex_dollar_end import served
 
 
 # --------------------------------------------------------------------------- #
@@ -173,7 +174,7 @@ class TestAdmissionGateAtLoad:
             )
             assert admitted == 1, cap
             assert len(db) == 1, cap
-            assert next(iter(db.values()))["re"].pattern == safe
+            assert next(iter(db.values()))["re"].pattern == served(safe)
 
 
 # --------------------------------------------------------------------------- #
@@ -711,14 +712,14 @@ def test_unexpected_compile_failure_drops_only_that_rule(monkeypatch: Any, failu
     real_compile = re.compile
 
     def compile_or_fail(pattern: Any, flags: int = 0) -> Any:
-        if pattern == middle:
+        if pattern == served(middle):
             raise failure("simulated compile failure")
         return real_compile(pattern, flags)
 
     monkeypatch.setattr(pfb_unbound.re, "compile", compile_or_fail)
     db, admitted = _dnsbl_compile_regex_rules([_block_rule(first), _block_rule(middle), _block_rule(last)])
     assert admitted == 2
-    assert _compiled_patterns(db) == [first, last]
+    assert _compiled_patterns(db) == [served(first), served(last)]
 
 
 @pytest.mark.parametrize("count", [1000, 1001, 1500])
@@ -726,7 +727,7 @@ def test_every_admitted_rule_of_a_list_loads_however_many_there_are(capsys: Any,
     rules = [_block_rule(rf"^r{i}\.example$") for i in range(count)]
     db, admitted = _dnsbl_compile_regex_rules(rules)
     assert admitted == count
-    assert _compiled_patterns(db) == [rule.pattern for rule in rules]
+    assert _compiled_patterns(db) == [served(rule.pattern) for rule in rules]
     assert capsys.readouterr().err == ""
 
 
@@ -743,7 +744,7 @@ def test_a_list_far_over_the_old_summed_cost_budget_loads_in_full(capsys: Any) -
     rules = [_costed_rule(i) for i in range(300)]
     db, admitted = _dnsbl_compile_regex_rules(rules)
     assert admitted == 300
-    assert _compiled_patterns(db) == [rule.pattern for rule in rules]
+    assert _compiled_patterns(db) == [served(rule.pattern) for rule in rules]
     assert capsys.readouterr().err == ""
 
 
@@ -882,7 +883,7 @@ def test_feed_pattern_that_fails_to_compile_is_logged_as_a_short_excerpt(
     real_compile = re.compile
 
     def compile_or_fail(candidate: Any, flags: int = 0) -> Any:
-        if candidate == pattern:
+        if candidate == served(pattern):
             raise failure("cannot compile " + pattern)  # a message that quotes the whole pattern
         return real_compile(candidate, flags)
 
@@ -1046,14 +1047,15 @@ def _user_regex_loads(
 
 HOSTILE_ROW = "^[a-z]{1,255}[a-z]{1,255}[a-z]{1,255}x"
 KEEP_ROW = r"^keep\.example$"
+KEEP_COMPILED = served(KEEP_ROW)
 
 
 def test_user_regex_refused_by_the_gate_is_dropped_and_the_next_row_still_loads(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
     loads = _user_regex_loads(tmp_path, monkeypatch, [f"{HOSTILE_ROW}#hostile", f"{KEEP_ROW}#keep"])
-    assert _patterns(loads.initial) == {"keep": KEEP_ROW}
-    assert _patterns(loads.swapped) == {"keep": KEEP_ROW}
+    assert _patterns(loads.initial) == {"keep": KEEP_COMPILED}
+    assert _patterns(loads.swapped) == {"keep": KEEP_COMPILED}
 
 
 WIDE_ROW = "^" + "[!-~]" * 6 + "x"
@@ -1061,8 +1063,8 @@ WIDE_ROW = "^" + "[!-~]" * 6 + "x"
 
 def test_user_regex_with_wide_classes_is_dropped_and_the_next_row_still_loads(tmp_path: Path, monkeypatch: Any) -> None:
     loads = _user_regex_loads(tmp_path, monkeypatch, [f"{WIDE_ROW}#wide", f"{KEEP_ROW}#keep"])
-    assert _patterns(loads.initial) == {"keep": KEEP_ROW}
-    assert _patterns(loads.swapped) == {"keep": KEEP_ROW}
+    assert _patterns(loads.initial) == {"keep": KEEP_COMPILED}
+    assert _patterns(loads.swapped) == {"keep": KEEP_COMPILED}
 
 
 def test_user_regex_entries_are_non_important_band_five_blocks_at_both_load_sites(
@@ -1110,7 +1112,7 @@ def test_the_opt_in_length_cap_drops_an_over_length_user_pattern_at_both_load_si
     long_row = "^" + "a" * 210 + "$"
     assert pfb_unbound.REGEX_STATIC_LEN_CAP < len(long_row) <= 256
     loads = _user_regex_loads(tmp_path, monkeypatch, [f"{long_row}#long", f"{KEEP_ROW}#keep"], regex_cap=regex_cap)
-    expected = {"keep": KEEP_ROW} if regex_cap else {"long": long_row, "keep": KEEP_ROW}
+    expected = {"keep": KEEP_COMPILED} if regex_cap else {"long": served(long_row), "keep": KEEP_COMPILED}
     assert _patterns(loads.initial) == expected
     assert _patterns(loads.swapped) == expected
 
@@ -1130,7 +1132,7 @@ def test_refused_user_regex_is_logged_as_a_short_excerpt_at_both_load_sites(
 ) -> None:
     pattern = "(a+)+" + "b" * 285 + "TAILMARKER"  # refused by every gate generation: only its log form differs
     loads = _user_regex_loads(tmp_path, monkeypatch, [f"{pattern}#long", f"{KEEP_ROW}#keep"])
-    assert _patterns(loads.initial) == _patterns(loads.swapped) == {"keep": KEEP_ROW}
+    assert _patterns(loads.initial) == _patterns(loads.swapped) == {"keep": KEEP_COMPILED}
     assert caplog.text.count(_excerpt_of(pattern)) == 2, caplog.text
     assert "TAILMARKER" not in caplog.text
 
@@ -1154,13 +1156,13 @@ def test_a_user_pattern_whose_compile_raises_anything_is_dropped_alone(
     real_compile = re.compile
 
     def compile_or_fail(pattern: Any, flags: int = 0) -> Any:
-        if pattern == middle:
+        if pattern == served(middle):
             raise failure("simulated compile failure")
         return real_compile(pattern, flags)
 
     monkeypatch.setattr(pfb_unbound.re, "compile", compile_or_fail)
     db = _dnsbl_compile_user_regex([("first", first), ("middle", middle), ("last", last)], False)
-    assert _patterns(db) == {"first": first, "last": last}
+    assert _patterns(db) == {"first": served(first), "last": served(last)}
 
 
 def test_user_pattern_dropped_by_the_length_cap_is_logged_as_a_short_excerpt(capsys: Any) -> None:
@@ -1177,7 +1179,7 @@ def test_user_pattern_that_fails_to_compile_is_logged_as_a_short_excerpt(capsys:
     real_compile = re.compile
 
     def compile_or_fail(candidate: Any, flags: int = 0) -> Any:
-        if candidate == pattern:
+        if candidate == served(pattern):
             raise ValueError("cannot compile " + pattern)  # a message that quotes the whole pattern
         return real_compile(candidate, flags)
 
@@ -1191,13 +1193,13 @@ def test_user_pattern_that_fails_to_compile_is_logged_as_a_short_excerpt(capsys:
 # A pattern anchored only through a leading `.*` / `.+` is compiled behind a written `^`, so the engine
 # itself skips every other start position. Every load site compiles that text, not the pattern as fed.
 LEADING_DOT_ROW = r".*\.x\.com$"
-LEADING_DOT_COMPILED = r"^(?:(?s:.*)\.x\.com$)"
+LEADING_DOT_COMPILED = r"^(?:(?s:.*)\.x\.com\Z)"
 
 
 def test_a_feed_block_rule_anchored_by_a_leading_dot_run_is_compiled_behind_a_caret() -> None:
     db, admitted = _dnsbl_compile_regex_rules([_block_rule(LEADING_DOT_ROW), _block_rule(KEEP_ROW)])
     assert admitted == 2
-    assert _compiled_patterns(db) == [LEADING_DOT_COMPILED, KEEP_ROW]
+    assert _compiled_patterns(db) == [LEADING_DOT_COMPILED, KEEP_COMPILED]
     assert [entry["re"].search("www.x.com") is not None for entry in db.values()] == [True, False]
 
 
@@ -1209,13 +1211,13 @@ def test_a_feed_allow_rule_anchored_by_a_leading_dot_run_is_compiled_behind_a_ca
 
 def test_a_user_row_anchored_by_a_leading_dot_run_is_compiled_behind_a_caret() -> None:
     db = _dnsbl_compile_user_regex([("lead", LEADING_DOT_ROW), ("keep", KEEP_ROW)], False)
-    assert _patterns(db) == {"lead": LEADING_DOT_COMPILED, "keep": KEEP_ROW}
+    assert _patterns(db) == {"lead": LEADING_DOT_COMPILED, "keep": KEEP_COMPILED}
     assert db["lead"]["re"].search("www.x.com") is not None
 
 
 def test_both_user_regex_load_sites_compile_a_leading_dot_run_behind_a_caret(tmp_path: Path, monkeypatch: Any) -> None:
     loads = _user_regex_loads(tmp_path, monkeypatch, [f"{LEADING_DOT_ROW}#lead", f"{KEEP_ROW}#keep"])
-    expected = {"lead": LEADING_DOT_COMPILED, "keep": KEEP_ROW}
+    expected = {"lead": LEADING_DOT_COMPILED, "keep": KEEP_COMPILED}
     assert _patterns(loads.initial) == expected
     assert _patterns(loads.swapped) == expected
 
@@ -1252,7 +1254,7 @@ def test_a_feed_rule_is_parsed_once_by_the_load(monkeypatch: Any) -> None:
     over_length = "^" + "a" * 210 + "$"
     patterns = [LEADING_DOT_ROW, KEEP_ROW, "(a+)+", over_length]
     db, admitted = _dnsbl_compile_regex_rules([_block_rule(pattern) for pattern in patterns], static_cap=True)
-    assert (admitted, _compiled_patterns(db)) == (2, [LEADING_DOT_COMPILED, KEEP_ROW])
+    assert (admitted, _compiled_patterns(db)) == (2, [LEADING_DOT_COMPILED, KEEP_COMPILED])
     assert parses.texts == patterns
 
 
@@ -1260,7 +1262,7 @@ def test_a_user_row_is_parsed_once_by_the_load(monkeypatch: Any) -> None:
     parses = _ParseCounter(monkeypatch)
     patterns = [LEADING_DOT_ROW, KEEP_ROW, "(a+)+"]
     db = _dnsbl_compile_user_regex([(f"row{index}", pattern) for index, pattern in enumerate(patterns)], False)
-    assert _patterns(db) == {"row0": LEADING_DOT_COMPILED, "row1": KEEP_ROW}
+    assert _patterns(db) == {"row0": LEADING_DOT_COMPILED, "row1": KEEP_COMPILED}
     assert parses.texts == patterns
 
 

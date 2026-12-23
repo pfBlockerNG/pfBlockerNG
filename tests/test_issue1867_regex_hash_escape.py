@@ -34,7 +34,7 @@ def test_escaped_hash_stays_in_the_pattern_and_the_description_follows_the_real_
     try:
         _load(tmp_path, monkeypatch, "^track\\.example\\.com/\\#/ads$#adshash\n")
         assert set(P.userRegexDB) == {"adshash"}
-        assert P.userRegexDB["adshash"]["re"].pattern == "^track\\.example\\.com/\\#/ads$"
+        assert P.userRegexDB["adshash"]["re"].pattern == "^track\\.example\\.com/\\#/ads\\Z"
     finally:
         P.deinit(0)
 
@@ -59,7 +59,7 @@ def test_escaped_hash_with_no_description_keeps_the_whole_line_as_the_pattern(tm
     try:
         _load(tmp_path, monkeypatch, "^ads\\#tag\\.example\\.com$\n")
         assert set(P.userRegexDB) == {"regex_1"}
-        assert P.userRegexDB["regex_1"]["re"].pattern == "^ads\\#tag\\.example\\.com$"
+        assert P.userRegexDB["regex_1"]["re"].pattern == "^ads\\#tag\\.example\\.com\\Z"
     finally:
         P.deinit(0)
 
@@ -84,7 +84,7 @@ def test_an_unescaped_hash_still_starts_the_description(tmp_path: Path, monkeypa
     try:
         _load(tmp_path, monkeypatch, "^ads\\.example\\.com$#plain\n")
         assert set(P.userRegexDB) == {"plain"}
-        assert P.userRegexDB["plain"]["re"].pattern == "^ads\\.example\\.com$"
+        assert P.userRegexDB["plain"]["re"].pattern == "^ads\\.example\\.com\\Z"
     finally:
         P.deinit(0)
 
