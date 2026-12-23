@@ -167,4 +167,76 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 		$this->assertSame(['DNSBL_A' => '5', 'DNSBL_IDN' => '1', 'DNSBL_TLD_Allow' => '3', 'DNSBL_Regex' => '2'], $this->entries());
 		$this->assertSame(['DNSBL_A', 'DNSBL_IDN', 'DNSBL_TLD_Allow', 'DNSBL_Regex'], $this->saved['active']);
 	}
+
+	/**
+	 * Scenario (#5192): a Group Policy blocks by its own rules or by a feature that Baseline has off. Core counts those blocks under the
+	 * built-in groups, so the Update hands them over as active, with the entries of every policy that is on.
+	 */
+	public function testAnUpdateHandsCoreTheBuiltInGroupsThatOnlyGroupPoliciesBlockBy(): void
+	{
+		// Given every built-in feature off in Baseline, and no policy: no built-in group is active
+		$this->update();
+		$this->assertSame(['DNSBL_A'], $this->saved['active']);
+
+		// When two policies are on, and a third is off
+		$this->policies([
+			['deny' => [['domain' => 'a.example'], ['domain' => '.b.example']], 'tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com'], ['tld' => 'org']], 'idnMode' => 'on'],
+			['deny' => [['domain' => 'c.example']], 'regex' => 'on', 'denyRegex' => [['pattern' => '^ads']], 'idnMode' => 'confusable'],
+			['enabled' => FALSE, 'deny' => [['domain' => 'd.example']], 'tldAllow' => 'on', 'tldAllowList' => [['tld' => 'net']]],
+		]);
+		$this->update();
+
+		// Then each group they block by is active, and the policy that is off adds nothing
+		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_IDN' => '1', 'DNSBL_Homoglyph' => '1', 'DNSBL_Homoglyph_Suspect' => '1', 'DNSBL_TLD_Allow' => '2',
+			'DNSBL_Regex' => '1', 'DNSBL_Policy' => '3'], $this->entries());
+		$this->assertEqualsCanonicalizing(array_keys($this->entries()), $this->saved['active']);
+	}
+
+	/** Scenario (#5192): Baseline and a policy both use a feature: the row counts the entries of both. */
+	public function testAPolicysEntriesAreAddedToBaselines(): void
+	{
+		$GLOBALS['pfb']['dnsbl_tld_allow'] = PfbToggle::On;
+		$GLOBALS['pfb']['dnsblconfig']['tld_allow_gtld'] = 'com,net';
+		$this->regex = 2;
+		$this->policies([['tldAllow' => 'on', 'tldAllowList' => [['tld' => 'com']], 'regex' => 'on', 'denyRegex' => [['pattern' => '^ads'], ['pattern' => '^tracker']]]]);
+
+		$this->update();
+
+		$this->assertEquals(['DNSBL_A' => '5', 'DNSBL_TLD_Allow' => '3', 'DNSBL_Regex' => '4'], $this->entries());
+	}
+
+	/** Scenario (#5192): a policy without a Deny rule, and with its features off or left to Baseline, makes no built-in group active. */
+	public function testAPolicyThatBlocksByNoBuiltInGroupHandsNoneOver(): void
+	{
+		$this->policies([
+			['bypassAll' => TRUE],
+			['permit' => [['domain' => 'a.example']], 'tldAllow' => 'off', 'tldAllowList' => [['tld' => 'com']], 'idnMode' => 'off', 'regex' => 'fallthrough', 'denyRegex' => [['pattern' => '^ads']]],
+		]);
+
+		$this->update();
+
+		$this->assertSame(['DNSBL_A' => '5'], $this->entries());
+	}
+
+	/**
+	 * Store Group Policies: each on, with what $policies says and nothing else.
+	 *
+	 * @param list<array<string, mixed>> $policies
+	 */
+	private function policies(array $policies): void
+	{
+		$clients = ['users' => [], 'userGroups' => [['id' => 'kids', 'name' => 'Kids', 'description' => '', 'users' => [], 'networks' => [['network' => '192.0.2.0/24']], 'aliases' => []]],
+			'policies' => [], 'policyOnlyGroups' => []];
+		foreach ($policies as $i => $policy) {
+			$clients['policies'][] = $policy + ['id' => "p{$i}", 'name' => "P{$i}", 'description' => '', 'enabled' => TRUE, 'userGroups' => [['group' => 'kids']], 'schedule' => '',
+				'scheduleLabel' => '', 'bypassAll' => FALSE, 'dnsblGroups' => [], 'permit' => [], 'deny' => [], 'permitRegex' => [], 'denyRegex' => [], 'regex' => 'fallthrough',
+				'tldWildcard' => 'fallthrough', 'tldExclusions' => [], 'tldAllow' => 'fallthrough', 'tldAllowList' => [], 'top1m' => 'fallthrough', 'top1mCount' => 1000,
+				'top1mInclusions' => [], 'idnMode' => 'fallthrough', 'idnBlockMalicious' => TRUE, 'idnEscalateSuspicious' => FALSE, 'cnameValidation' => 'fallthrough',
+				'noAaaa' => 'fallthrough', 'noAaaaList' => [], 'safeSearch' => 'fallthrough', 'safeSearchYoutube' => 'fallthrough', 'safeSearchDoh' => 'fallthrough',
+				'safeSearchDohList' => [], 'logging' => 'disabled_log'];
+		}
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/pfb_client_policies',
+			pfb_core_policy_clients_stored(pfb_core_table_ordered($clients, pfb_core_policy_clients_fields())));
+		$this->assertCount(count($policies), pfb_core_policy_clients_settings()['policies'], 'the stored policies can be read');
+	}
 }

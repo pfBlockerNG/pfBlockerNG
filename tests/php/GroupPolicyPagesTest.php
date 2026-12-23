@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_policy_save')]
 #[CoversFunction('pfb_policy_only_groups_save')]
 #[CoversFunction('pfb_policy_delete')]
+#[CoversFunction('pfb_policy_form_loaded')]
 #[CoversFunction('pfb_policy_move')]
 #[CoversFunction('pfb_policy_clients_change')]
 #[CoversFunction('pfb_policy_clients_check')]
@@ -324,6 +325,49 @@ final class GroupPolicyPagesTest extends TestCase
 		$this->assertStringContainsString('another save', implode("\n", $this->user('Alice', '', 'Alice')));
 		$this->assertStringContainsString('another save', implode("\n", $this->group('Kids', ['loaded' => 'gone'])));
 		$this->assertSame('', pfb_core_table_text('dnsbl/pfb_client_policies'));
+	}
+
+	/**
+	 * Scenario (#5194): another save removes the entry that a form is open on. The save is refused and says that the next one stores the
+	 * entered values as a new entry, and the form shown then is one for a new entry, so the next save does it.
+	 */
+	public function testTheValuesOfARemovedEntryAreStoredAsANewOneByTheNextSave(): void
+	{
+		$this->group('Kids');
+		$saves = [
+			'policies'   => fn(string $loaded): array => $this->policy('Evening', ['loaded' => $loaded, 'seen' => 'old', 'deny' => 'example.com']),
+			'userGroups' => fn(string $loaded): array => $this->group('Adults', ['loaded' => $loaded, 'seen' => 'old']),
+			'users'      => fn(string $loaded): array => $this->user('Alice', '192.0.2.7', $loaded),
+		];
+		foreach ($saves as $kind => $save) {
+			$before = self::stored();
+			$errors = $save('gone');
+			$this->assertCount(1, $errors, $kind);
+			$this->assertStringContainsString('removed by another save', $errors[0]);
+			$this->assertStringContainsString('Save again to store it as a new', $errors[0]);
+			$this->assertSame($before, self::stored(), 'the refused save stores nothing');
+
+			$loaded = pfb_policy_form_loaded($kind, ['loaded' => 'gone'], $errors);
+			$this->assertSame('', $loaded, 'the form is now for a new entry');
+			$this->assertSame([], $save($loaded));
+			$this->assertCount(count($before[$kind]) + 1, self::stored()[$kind]);
+		}
+		$this->assertNotContains('gone', array_column(self::stored()['policies'], 'id'), 'a new policy has its own ID');
+	}
+
+	/** A form refused for another reason stays on its entry: a later save must not add a copy of it. */
+	public function testAFormRefusedForAnotherReasonStaysOnItsEntry(): void
+	{
+		$this->group('Kids');
+		$this->policy('Evening');
+		$id = self::stored()['policies'][0]['id'];
+		$typo = $this->policy('Evening', ['loaded' => $id, 'deny' => 'localhost']);
+		$stale = $this->policy('Evening', ['loaded' => $id, 'seen' => 'old']);
+		$this->assertNotSame([], $typo);
+		$this->assertStringContainsString('changed by another save', implode($stale));
+		$this->assertSame($id, pfb_policy_form_loaded('policies', ['loaded' => $id], $typo));
+		$this->assertSame($id, pfb_policy_form_loaded('policies', ['loaded' => $id], $stale));
+		$this->assertSame('', pfb_policy_form_loaded('policies', ['loaded' => ['x']], ['Invalid value submitted.']));
 	}
 
 	/** A form is saved over the entry it was opened on: one that another save changed since is not put back. */

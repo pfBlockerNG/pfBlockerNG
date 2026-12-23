@@ -7,6 +7,8 @@ Marker ``ui_e2e``: the pages are driven through their real forms (CSRF round tri
 * Policies move up and down; Baseline stays last and has no Delete.
 * A refused save stores nothing, shows what was typed, and names the line.
 * A User Group takes an alias without members only once that is confirmed.
+* A confirmation stays ticked when a save is refused for another reason.
+* The values of an entry that another save removed are stored as a new one by the next save.
 * A policy whose Schedule is gone says that it does not apply.
 * Baseline stores the DNSBL groups that only Group Policies use.
 """
@@ -223,6 +225,58 @@ def test_an_alias_without_members_needs_a_confirmation(webui: WebUI, policies_vm
     group = stored(vm)["userGroups"][0]
     assert group["aliases"] == [{"alias": "smoke1621", "label": ""}]
     _post(webui, f"{GROUPS}?act=group&id={group['id']}", {"description": "No tablets yet"})
+
+
+def test_a_refused_save_keeps_the_confirmations(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
+    """Given a confirmed rule or alias and a typo elsewhere, the refused form still has the box ticked, so that the save
+    after the typo is fixed goes through (issue #5193). A form that was not confirmed shows it unticked."""
+    vm = policies_vm
+    kids = {"name": "Kids", "aliases[]": ["smoke1621"], "confirm_empty": "on"}
+    page = _post(webui, f"{GROUPS}?act=group", kids | {"networks": "300.1.1.1"}, "300.1.1.1")
+    fields = scrape_form_fields(page)
+    assert fields.get("confirm_empty") == "on", fields
+    _post(webui, f"{GROUPS}?act=group", fields | {"networks": "198.51.100.0/24"})
+    group = stored(vm)["userGroups"][0]["id"]
+
+    evening = {"name": "Evening", "userGroups[]": [group], "permit": ".xyz"}
+    page = _post(webui, POLICY, evening | {"deny": "localhost"}, "localhost", ".xyz", "confirm")
+    assert "confirm_suffix" not in scrape_form_fields(page), "nobody confirmed it"
+    page = _post(webui, POLICY, evening | {"deny": "localhost", "confirm_suffix": "on"}, "localhost")
+    fields = scrape_form_fields(page)
+    assert fields.get("confirm_suffix") == "on", fields
+    _post(webui, POLICY, fields | {"deny": "example.com"})
+    policy = stored(vm)["policies"][0]
+    assert policy["permit"] == [{"domain": ".xyz"}]
+    assert "confirm_suffix" not in scrape_form_fields(webui.get(f"{POLICY}&id={policy['id']}").text)
+
+
+def test_a_removed_entry_is_stored_again_by_the_next_save(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
+    """Given an editor is open while another session deletes its entry, the first save is refused and says what the next
+    one does, and that one stores the entered values as a new entry (issue #5194)."""
+    vm = policies_vm
+    _post(webui, f"{GROUPS}?act=group", {"name": "Kids", "networks": "198.51.100.0/24"})
+    group = stored(vm)["userGroups"][0]["id"]
+    _post(webui, POLICY, {"name": "Evening", "userGroups[]": [group], "deny": "example.com"})
+    policy = stored(vm)["policies"][0]["id"]
+    opened = scrape_form_fields(webui.get(f"{POLICY}&id={policy}").text)
+    _post(webui, POLICIES, {"id": policy}, submit=("delete", "policies"))
+
+    typed = {name: value for name, value in opened.items() if name != "__csrf_magic"} | {"description": "Typed"}
+    page = _post(webui, POLICY, typed, "removed by another save", "Save again")
+    assert _names(vm) == []
+    fields = scrape_form_fields(page)
+    assert (fields["loaded"], fields["description"], fields["deny"]) == ("", "Typed", "example.com")
+    _post(webui, POLICY, fields)
+    again = stored(vm)["policies"]
+    assert [(p["name"], p["description"]) for p in again] == [("Evening", "Typed")] and again[0]["id"] != policy
+
+    _post(webui, POLICIES, {"id": again[0]["id"]}, submit=("delete", "policies"))
+    opened = scrape_form_fields(webui.get(f"{GROUPS}?act=group&id={group}").text)
+    _post(webui, GROUPS, {"id": group}, submit=("delete", "userGroups"))
+    typed = {name: value for name, value in opened.items() if name != "__csrf_magic"}
+    page = _post(webui, f"{GROUPS}?act=group", typed, "removed by another save", "Save again")
+    _post(webui, f"{GROUPS}?act=group", scrape_form_fields(page))
+    assert [g["name"] for g in stored(vm)["userGroups"]] == ["Kids"]
 
 
 def test_a_policy_without_its_schedule_says_that_it_does_not_apply(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
