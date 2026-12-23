@@ -312,7 +312,8 @@ final class AlertsBlockDomainCaseTest extends TestCase
 	/**
 	 * Given  a whitelisted name that a wildcard entry of a feed blocks
 	 * When   its DNSBL row spells it with capital letters
-	 * Then   the trash can's dialog has the note of the lower-case row, and says "still blocked by" only for another domain
+	 * Then   the trash can's dialog has the note of the lower-case row. Issue #5689: an exact entry of the queried name
+	 *        lifts a TLD row's block, so no note says "still blocked", also when the zone is another domain
 	 */
 	public function testTheNoteOfTheTrashCanDoesNotDependOnLetterCase(): void
 	{
@@ -322,6 +323,7 @@ final class AlertsBlockDomainCaseTest extends TestCase
 
 		$this->assertStringNotContainsString('still being Wildcard blocked', $note('cdn.partner.example', 'cdn.partner.example'));
 		$this->assertSame($note('cdn.partner.example', 'cdn.partner.example'), $note('CDN.Partner.example', 'cdn.partner.example'));
-		$this->assertStringContainsString('still being Wildcard blocked', $note('CDN.Partner.example', 'partner.example'));
+		$this->assertStringNotContainsString('still being Wildcard blocked', $note('CDN.Partner.example', 'partner.example'));
+		$this->assertSame($note('cdn.partner.example', 'partner.example'), $note('CDN.Partner.example', 'partner.example'));
 	}
 }

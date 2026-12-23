@@ -131,7 +131,8 @@ final class AlertsIdnAndTldCnameWhitelistTest extends TestCase
 		$this->assertStringContainsString('id="DNSBLWT|add|' . self::ZONE . '|AdsFeed|TLD_CNAME"', $row['icon']);
 		$this->assertStringContainsString('1) Wildcard whitelist [ .' . self::ZONE . ' ]', $row['icon']);
 		$this->assertStringContainsString('2) Add [ ' . self::ZONE . ' ] to the TLD Exclusion customlist', $row['icon']);
-		$this->assertStringContainsString('Either one lifts the block of every name below [ ' . self::ZONE . ' ]', $row['icon']);
+		$this->assertStringContainsString('Either one lifts this zone\'s block of every name below [ ' . self::ZONE . ' ].'
+			. ' The Exclusion does not lift a block by a wider zone.', $row['icon']);
 		$this->assertStringNotContainsString('Whitelist only', $row['icon']);
 	}
 }

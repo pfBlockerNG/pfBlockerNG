@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 CFG_DNSBL_ENABLE = "installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl"
 DUAL = "xn--bnk-1ce [bաnk] Armenian Latin"
 JS_TIMEOUT_MS = 10_000
+WIDER_ZONE_NOTE = "The Exclusion does not lift a block by a wider zone."
 
 
 class _Rows:
@@ -45,11 +46,13 @@ class _Rows:
         self.zone = helpers.unique_domain("uitcz")
         self.tld_zone = helpers.unique_domain("uitldz")
         self.tld_queried = f"ads.{self.tld_zone}"
+        self.tld_listed = f"listed.{self.tld_zone}"
 
 
 @pytest.fixture
 def rows(smoke_vm: helpers.SmokeVM) -> Iterator[_Rows]:
-    """Seed two direct IDN block rows (the second's name wildcard whitelisted), a TLD_CNAME row and a TLD row."""
+    """Seed two direct IDN block rows (the second's name wildcard whitelisted), a TLD_CNAME row, and two TLD rows (the
+    first's queried name exactly whitelisted)."""
     vm = smoke_vm
     seeded = _Rows()
     whitelist_before = helpers.config_get(vm, CFG_WHITELIST)
@@ -58,7 +61,9 @@ def rows(smoke_vm: helpers.SmokeVM) -> Iterator[_Rows]:
     try:
         helpers.ensure_dnsbl_vip(vm)
         helpers.set_dnsbl_enabled(vm, True)
-        helpers.config_set(vm, CFG_WHITELIST, base64.b64encode(f".{seeded.idn_listed}".encode()).decode())
+        helpers.config_set(
+            vm, CFG_WHITELIST, base64.b64encode(f".{seeded.idn_listed}\r\n{seeded.tld_listed}".encode()).decode()
+        )
         idn = {"group": "UiIdnGroup", "feed": "UiIdnFeed", "block_mode": "Python", "final_domain": DUAL}
         lines = [
             _dnsbl_line(domain=seeded.idn, **idn),
@@ -69,6 +74,13 @@ def rows(smoke_vm: helpers.SmokeVM) -> Iterator[_Rows]:
                 feed="UiTcFeed",
                 block_mode="TLD_CNAME",
                 final_domain=seeded.zone,
+            ),
+            _dnsbl_line(
+                domain=seeded.tld_listed,
+                group="UiTldGroup",
+                feed="UiTldFeed",
+                block_mode="TLD",
+                final_domain=seeded.tld_zone,
             ),
             _dnsbl_line(
                 domain=seeded.tld_queried,
@@ -121,7 +133,9 @@ def test_idn_and_tld_cname_rows_offer_what_lifts_their_block(
     tld_cname = html.unescape(row_containing(resp.text, rows.queried))
     assert f'id="DNSBLWT|add|{rows.zone}|UiTcFeed|TLD_CNAME"' in tld_cname, f"no '+' for the zone: {tld_cname!r}"
     assert f"2) Add [ {rows.zone} ] to the TLD Exclusion customlist" in tld_cname, tld_cname
-    assert f"Either one lifts the block of every name below [ {rows.zone} ]" in tld_cname, tld_cname
+    assert f"Either one lifts this zone's block of every name below [ {rows.zone} ]. {WIDER_ZONE_NOTE}" in tld_cname, (
+        tld_cname
+    )
     assert "Whitelist only" not in tld_cname, f"the tooltip offers an exact entry of the zone: {tld_cname!r}"
 
     tld = html.unescape(row_containing(resp.text, rows.tld_queried))
@@ -129,6 +143,10 @@ def test_idn_and_tld_cname_rows_offer_what_lifts_their_block(
     assert f"1) Wildcard whitelist [ .{rows.tld_zone} ]" in tld, tld
     assert f"2) Add [ {rows.tld_zone} ] to the TLD Exclusion customlist" in tld, tld
     assert f"Whitelist [ {rows.tld_queried} ]" not in tld, f"the TLD row's tooltip names the queried name: {tld!r}"
+
+    tld_listed = html.unescape(row_containing(resp.text, rows.tld_listed))
+    assert f'id="DNSBLWT|delete_domain|{rows.tld_listed}"' in tld_listed, f"no trash can: {tld_listed!r}"
+    assert "still being Wildcard blocked" not in tld_listed, f"an exact entry is called still blocked: {tld_listed!r}"
     guard.assert_no_growth()
 
 
@@ -161,7 +179,7 @@ def test_tld_cname_dialog_offers_the_wildcard_and_the_exclusion(
         ["1. Wildcard Whitelist", "2. Exclude", "Cancel"]
     )
     expect(open_dialog.locator(".ui-dialog-content")).to_contain_text(
-        f"Either one lifts the block of every name below [ {rows.zone} ]."
+        f"Either one lifts this zone's block of every name below [ {rows.zone} ]. {WIDER_ZONE_NOTE}"
     )
     open_dialog.locator(".ui-dialog-buttonpane button", has_text="Cancel").click()
     expect(open_dialog).to_have_count(0, timeout=JS_TIMEOUT_MS)

@@ -229,10 +229,10 @@ for (const [kind, icon, shown] of [
 		'Do you wish to Wildcard Whitelist [ .a<b>.example ] or only Whitelist [ a<b>.example ]?'],
 	['TLD-wildcard add', 'DNSBLWT|add|a<b>.example|FeedA|TLD',
 		'Do you wish to Wildcard Whitelist [ .a<b>.example ] or add it to the TLD Exclusion customlist?'
-		+ ' Either one lifts the block of every name below [ a<b>.example ].'],
+		+ ' Either one lifts this zone\'s block of every name below [ a<b>.example ]. The Exclusion does not lift a block by a wider zone.'],
 	['TLD_CNAME add', 'DNSBLWT|add|a<b>.example|FeedA|TLD_CNAME',
 		'Do you wish to Wildcard Whitelist [ .a<b>.example ] or add it to the TLD Exclusion customlist?'
-		+ ' Either one lifts the block of every name below [ a<b>.example ].'],
+		+ ' Either one lifts this zone\'s block of every name below [ a<b>.example ]. The Exclusion does not lift a block by a wider zone.'],
 	['dnsbl_add', 'DNSBLWT|dnsbl_add|a<b>.example|GroupA', 'Do you wish to Wildcard Block [ .a<b>.example ] or only Block [ a<b>.example ]?'],
 ]) {
 	test('DNSBLWT ' + kind + ' dialog shows the logged name as text, never as markup', () => {

@@ -47,10 +47,32 @@ final class AlertsTldRowTooltipTest extends TestCase
 		$this->assertStringContainsString('Whitelist [ ' . self::ZONE . ' ]', $icon);
 		$this->assertStringContainsString('1) Wildcard whitelist [ .' . self::ZONE . ' ]', $icon);
 		$this->assertStringContainsString('2) Add [ ' . self::ZONE . ' ] to the TLD Exclusion customlist', $icon);
-		$this->assertStringContainsString('Either one lifts the block of every name below [ ' . self::ZONE . ' ]', $icon);
+		$this->assertStringContainsString('Either one lifts this zone\'s block of every name below [ ' . self::ZONE . ' ].'
+			. ' The Exclusion does not lift a block by a wider zone.', $icon);
 		$this->assertStringNotContainsString('Whitelist only', $icon);
 		if ($queried !== self::ZONE) {
 			$this->assertStringNotContainsString('Whitelist [ ' . $queried . ' ]', $icon, 'the tooltip names the queried name');
 		}
+	}
+
+	/**
+	 * Given  a TLD row whose queried name has an exact whitelist entry, which lifts the zone's block of that name
+	 * When   the row renders
+	 * Then   the entry is shown as whitelisting the row, with no "still being Wildcard blocked" text
+	 */
+	public function testAnExactEntryOfATldRowsQueriedNameHasThePlainText(): void
+	{
+		$queried = 'ads.' . self::ZONE;
+		$fields = ['DNSBL-python', '2026-01-01 00:00:00', $queried, '10.0.0.9', 'Python', 'TLD', 'DNSBL_Ads', self::ZONE,
+			'AdsFeed', '+'];
+		$GLOBALS['clists'] = ['dnsblwhitelist' => ['data' => [$queried => "{$queried}\r\n"]], 'tld_wildcard_exclusion' => ['data' => []]];
+		[$isTLD, , , $isExclusion, , $qdomain] = dnsbl_log_details($fields);
+		[$supp_dom, , $found] = dnsbl_whitelist_type($fields, $GLOBALS['clists'], $isExclusion, $isTLD, $qdomain);
+		$icon = html_entity_decode($supp_dom, ENT_QUOTES | ENT_HTML5);
+
+		$this->assertTrue($found);
+		$this->assertStringContainsString('id="DNSBLWT|delete_domain|' . $queried . '"', $icon);
+		$this->assertStringContainsString('The following Domain exists in the DNSBL Whitelist', $icon);
+		$this->assertStringNotContainsString('still being Wildcard blocked', $icon);
 	}
 }
