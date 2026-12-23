@@ -11,6 +11,8 @@ from __future__ import annotations
 import base64
 import re
 import subprocess
+from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING
 
 import pytest
@@ -40,9 +42,9 @@ def test_a_continent_name_xml_cannot_store_does_not_stop_the_save(webui: WebUI, 
     """
     vm = smoke_vm
     section = _section(vm)
-    for path in FILES:
-        _ok(vm.ssh(f"cp -p {path} {path}{BACKUP}"), f"back up {path}")
     try:
+        for path in FILES:
+            _ok(vm.ssh(f"cp -p {path} {path}{BACKUP} || {{ rm -f {path}{BACKUP}; false; }}"), f"back up {path}")
         for path in FILES:
             current = _ok(vm.ssh("cat", path), f"read {path}")
             renamed, count = HEADER.subn(lambda m: f"# Continent IPv{m.group(1)}: {NAME}", current)
@@ -61,9 +63,7 @@ def test_a_continent_name_xml_cannot_store_does_not_stop_the_save(webui: WebUI, 
         description = helpers.config_get(vm, "revision/description")
         assert "[pfBlockerNG] save GeoIP [ Africa ] settings" in description, f"newest history entry: {description!r}"
     finally:
-        _ok(vm.ssh(" && ".join(f"mv {path}{BACKUP} {path}" for path in FILES)), "restore the Africa files")
-        _ok(vm.ssh(helpers.PHP_BIN, helpers.PFB_CLI, "gc", timeout=600), "gc after the restore")
-        _restore_section(vm, section)
+        _restore(vm, section)
 
 
 def _ok(result: subprocess.CompletedProcess[str], what: str) -> str:
@@ -88,6 +88,26 @@ def _section(vm: helpers.SmokeVM) -> str:
     assert found, f"no Africa settings in the output: {out!r}"
     base64.b64decode(found[-1], validate=True)
     return str(found[-1])
+
+
+def _restore(vm: helpers.SmokeVM, section: str) -> None:
+    """Put back the Africa files, pages and settings; a step that fails does not keep the later ones from running."""
+    steps: list[tuple[str, Callable[[], object]]] = [
+        # No backup: the test stopped before it changed this file.
+        (path, partial(vm.ssh, f"if [ -e {path}{BACKUP} ]; then mv {path}{BACKUP} {path}; fi"))
+        for path in FILES
+    ]
+    steps.append(("gc", lambda: vm.ssh(helpers.PHP_BIN, helpers.PFB_CLI, "gc", timeout=600)))
+    steps.append(("the Africa settings", lambda: _restore_section(vm, section)))
+    failed = []
+    for what, step in steps:
+        try:
+            result = step()
+            if isinstance(result, subprocess.CompletedProcess):
+                _ok(result, what)
+        except Exception as exc:  # reported below, with those of the other steps
+            failed.append(f"{what}: {exc}")
+    assert not failed, f"the box was not restored: {failed}"
 
 
 def _restore_section(vm: helpers.SmokeVM, section: str) -> None:

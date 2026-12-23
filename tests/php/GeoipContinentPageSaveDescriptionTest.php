@@ -73,11 +73,11 @@ final class GeoipContinentPageSaveDescriptionTest extends TestCase
 
 		[$saved, $config, $display] = $this->save($source, $page);
 
-		$this->assertSame($description, $saved);
-		$this->assertSame('RW', $config['countries4'] ?? '', 'the selected country is in the saved settings');
 		$parser = xml_parser_create();
 		// pfSense writes a description as CDATA, HTML-encoded.
 		$this->assertSame(1, xml_parse($parser, '<d><![CDATA[' . htmlentities($saved) . ']]></d>', TRUE), 'config.xml must parse: ' . json_encode($saved));
+		$this->assertSame($description, $saved);
+		$this->assertSame('RW', $config['countries4'] ?? '', 'the selected country is in the saved settings');
 		$this->assertSame($name, $display, 'the page shows the name of the Locations file');
 	}
 
