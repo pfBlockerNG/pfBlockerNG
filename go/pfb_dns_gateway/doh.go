@@ -266,15 +266,16 @@ func retryLater(w http.ResponseWriter) {
 	http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 }
 
-// refuseUnread answers status to a request whose body is not read. Over HTTP/1.x the connection then ends without
-// waiting for the body: the server would otherwise read what is left of it, as long as the client takes to send it, and
-// the socket and its DoH slot would be held that long (lingerClose). The answer carries its length, so the client has
-// all of it when the connection ends.
+// refuseUnread answers status to a request whose body is not read. Over HTTP/1.x, when the request has a body, the
+// connection then ends without waiting for it: the server would otherwise read what is left of it, as long as the client
+// takes to send it, and the socket and its DoH slot would be held that long (lingerClose). The answer carries its length,
+// so the client has all of it when the connection ends. A request with no body (a GET, or a Content-Length of 0) leaves
+// nothing unread and keeps its connection.
 func refuseUnread(w http.ResponseWriter, r *http.Request, status int) {
 	if status == http.StatusServiceUnavailable {
 		w.Header().Set("Retry-After", "1")
 	}
-	if r.ProtoMajor != 1 {
+	if r.ProtoMajor != 1 || r.Body == http.NoBody {
 		http.Error(w, http.StatusText(status), status)
 		return
 	}
@@ -326,7 +327,7 @@ func lingerClose(c net.Conn) {
 // serveDoHRequest answers one request. Its headers alone decide whether anything more of it is read: the ACL's deny aborts
 // it, a client over its share of the DoH and DoQ queries (held from here to the answer) and a POST whose body would take the
 // bodies held past maxDoHBodies are told to retry later. The gateway never reads the body of a request it refuses, and over
-// HTTP/1.x it closes the connection once the refusal is sent (refuseUnread).
+// HTTP/1.x it closes the connection of such a request that has a body once the refusal is sent (refuseUnread).
 func (g *gateway) serveDoHRequest(w http.ResponseWriter, r *http.Request, trusted []netip.Prefix) {
 	if !g.enter() { // stopping
 		retryLater(w)
