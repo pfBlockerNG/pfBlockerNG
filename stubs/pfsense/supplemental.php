@@ -7,8 +7,8 @@
  * stub-source version used by scripts/update-pfsense-stubs.py (currently
  * 2.7.2 — the newest public pfSense source; Netgate's GitHub mirror has no
  * RELENG_2_8_0 ref) — plus symbols the generator can never cover: a bundled
- * third-party library pfSense's core requires (Net_IPv6) and a native PHP
- * extension function with no PHP source at all (pfSense_get_pf_rules).
+ * third-party library pfSense's core requires (Net_IPv6) and native PHP
+ * extension functions with no PHP source at all (pfSense_get_pf_rules, pfSense_get_ifaddrs).
  *
  * The generator never overwrites this file (it is not a STUB_MODULES output),
  * and its symbols seed the generator's cross-file dedup set. Drop an entry once
@@ -81,3 +81,9 @@ function phpsession_end(bool $write = false): void {}
  * Shape inferred from its sole call site in pfblockerng.widget.php.
  */
 function pfSense_get_pf_rules(mixed ...$args): array {}
+
+/**
+ * Native PHP extension function (pfSense PHP module) — every address a real interface carries:
+ * ['addrs' => [['addr' => ...], ...], 'addrs6' => [...], ...], NULL when the system has no such interface.
+ */
+function pfSense_get_ifaddrs(string $interface): ?array {}
