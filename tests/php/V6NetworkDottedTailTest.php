@@ -163,4 +163,43 @@ final class V6NetworkDottedTailTest extends TestCase
 
 		$this->assertSame($found ? ['Feed', $network] : NULL, $match);
 	}
+
+	/** @return array<string, array{string, string}> list line network inet_pton() cannot read, address pfSense reads in it */
+	public static function networksNoAddressReads(): array
+	{
+		return [
+			'a zero-padded octet'                 => ['::ffff:1.2.3.000/120', '::1f:fff2:3000'],
+			'zero-padded octets'                  => ['::ffff:001.002.003.000/104', '::ffff:8000:0'],
+			'text after the tail'                 => ['::ffff:1.2.3.0_1/120', '::1:ffff:2301'],
+			'a zero-padded octet outside ::/96'   => ['2001:db8::1.2.3.000/120', '4:21:b700::12:3000'],
+		];
+	}
+
+	/**
+	 * Given an IPv6 list line whose network pfSense takes but inet_pton() cannot read, such as a zero-padded octet,
+	 *   followed by a line with the logged address alone,
+	 * When the line that covers an address pfSense would read in the first network is looked up,
+	 * Then the first line is no network and the second line is returned.
+	 */
+	#[DataProvider('networksNoAddressReads')]
+	public function testALineNoAddressReadsIsNoNetwork(string $network, string $ip): void
+	{
+		$lines = ['/var/db/pfblockerng/deny/BadFeed.txt:' . $network, "/var/db/pfblockerng/deny/GoodFeed.txt:{$ip}/128"];
+
+		[$match] = $this->runOnAppliance([['lookup', $lines, $ip]]);
+
+		$this->assertSame(['GoodFeed', "{$ip}/128"], $match);
+	}
+
+	/**
+	 * Given a logged address that inet_pton() cannot read, and a list line with the network pfSense would read it in,
+	 * When the line that covers the address is looked up,
+	 * Then no line is returned.
+	 */
+	public function testAnAddressNoAddressReadsIsInNoNetwork(): void
+	{
+		[$match] = $this->runOnAppliance([['lookup', ['/var/db/pfblockerng/deny/Feed.txt:::ffff:9180:0/112'], '::ffff:1.2.3.000']]);
+
+		$this->assertNull($match);
+	}
 }
