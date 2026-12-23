@@ -333,7 +333,7 @@ class TestSkip:
 
     @pytest.mark.parametrize(
         "line",
-        ["||-bad.example^", "||bad-.example^", "||no_dot^", "0.0.0.0 -invalid.example"],
+        ["||-.example^", "||bad.--.example^", "||no_dot^", "0.0.0.0 -.example"],
     )
     def test_skip_invalid_domain(self, line: str) -> None:
         # normalise() shape gate rejects invalid domains -> None.

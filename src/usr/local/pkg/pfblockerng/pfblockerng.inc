@@ -21718,7 +21718,8 @@ function pfb_top1m_parse_source_row(string $line, array $provider): ?string
 	}
 	$domain = strtolower($csvline[$domain_col] ?? '');
 	// The name the whitelist build writes (without a leading 'www.') must pass the DNSBL build: 253 characters at
-	// most, a label of 63 at most, a dot, and no label that starts or ends with a hyphen (issue #5396).
+	// most, a label of 63 at most, a dot (issue #5396). A label that starts or ends with a hyphen is skipped here
+	// although the build takes one (issue #5767).
 	$name = str_starts_with($domain, 'www.') ? substr($domain, 4) : $domain;
 	if (strlen($name) > 253 || !str_contains($name, '.') || preg_match('/[^.]{64}|(?:^|\.)-|-(?:\.|$)/', $name)) {
 		return NULL;
