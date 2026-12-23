@@ -1017,10 +1017,11 @@ def _reload_run_swap(builder: Callable[[], Snapshot | None]) -> bool:
     return False
 
 
-def pfb_reload_watcher(builder: Callable[[], Snapshot | None] = _build_swap_snapshot) -> None:
+def pfb_reload_watcher(last_gen: int | None, builder: Callable[[], Snapshot | None] = _build_swap_snapshot) -> None:
     """Daemon body: wait on the reload sentinel and run a single-flight, RAM-gated swap
     on every generation ADVANCE, until the stop Event is set.
 
+    ``last_gen`` is the generation init read before it loaded the lists.
     ``builder`` is injectable (the production default rebuilds from the manifest; tests
     pass a stub). The function reads the sentinel's generation, swaps on an advance, then
     waits for the next change via kqueue EVFILT_VNODE on the sentinel's DIRECTORY (or the
@@ -1030,11 +1031,10 @@ def pfb_reload_watcher(builder: Callable[[], Snapshot | None] = _build_swap_snap
     sentinel = pfb["pfb_py_reload"]
     watch_dir = os.path.dirname(os.path.abspath(sentinel)) or "."
 
-    # Baseline: adopt the generation init read before it loaded the lists, WITHOUT building
-    # (the watcher only acts on an advance past it). Publish that baseline as the applied
-    # generation so PHP's first wait-for-apply (after a flip) has a floor to compare against
-    # and never blocks on a stale/absent marker.
-    last_gen: int | None = pfb["reload_baseline"]
+    # Baseline: adopt init's generation WITHOUT building (init already loaded the lists
+    # synchronously -- the watcher only acts on an advance past it). Publish that
+    # baseline as the applied generation so PHP's first wait-for-apply (after a flip)
+    # has a floor to compare against and never blocks on a stale/absent marker.
     if last_gen is not None:
         _reload_write_applied(last_gen)
 
@@ -1850,7 +1850,7 @@ def init_standard(id: int, env: module_env) -> bool:
     # + the generation compare, NOT on notify latency (a missed event only delays).
     pfb["pfb_py_reload"] = "pfb_py_reload"
     # issue #5498: read before the lists are, so a reload published while they are built is an advance for the watcher.
-    pfb["reload_baseline"] = _reload_read_generation(pfb["pfb_py_reload"])
+    reload_baseline = _reload_read_generation(pfb["pfb_py_reload"])
     # ADR-10: the APPLIED-generation marker. After the watcher successfully swaps in the
     # snapshot for generation N it writes N here (atomic temp+rename, first line). PHP's
     # data fast path waits (bounded) for this to reach the generation it just flipped
@@ -2317,7 +2317,7 @@ def init_standard(id: int, env: module_env) -> bool:
         try:
             pfb_reload_stop = threading.Event()
             pfb_reload_watcher_thread = threading.Thread(
-                name="pfb_reload_watcher", target=pfb_reload_watcher, daemon=True
+                name="pfb_reload_watcher", target=pfb_reload_watcher, args=(reload_baseline,), daemon=True
             )
             pfb_reload_watcher_thread.start()
             pfb["reload_watcher"] = True

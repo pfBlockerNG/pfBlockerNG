@@ -24,7 +24,6 @@ from __future__ import annotations
 import json
 import sys
 import threading
-import time
 from typing import Any
 
 import pytest
@@ -427,9 +426,9 @@ class _Harness:
     def start(self) -> None:
         # The baseline is read before the thread starts, as init does (issue #5498), so a publish()
         # right after start() is always an advance (issue #957).
-        P.pfb["reload_baseline"] = P._reload_read_generation(self.sentinel)
+        baseline = P._reload_read_generation(self.sentinel)
         self.thread = threading.Thread(
-            name="pfb_reload_watcher_test", target=P.pfb_reload_watcher, args=(self.builder,), daemon=True
+            name="pfb_reload_watcher_test", target=P.pfb_reload_watcher, args=(baseline, self.builder), daemon=True
         )
         self.thread.start()
 
@@ -525,11 +524,6 @@ class TestHarnessWaiterDiagnostics:
     snapshot/applied waiters raise descriptive RuntimeErrors; existing build/read waiters
     retain their AssertionError contracts.
     (Against the pre-fix silent-return waiters these tests FAIL -- no exception is raised.)
-
-    issue #957 adds a second contract: start() must not return before the watcher's
-    baseline sentinel read, so a publish() immediately after start() can never be
-    adopted as the baseline (test_start_waits_for_baseline_read_before_returning pins
-    it with a deterministic starved-thread delay).
     """
 
     def test_wait_builds_raises_on_timeout(self, tmp_path: Any, monkeypatch: Any) -> None:
@@ -600,34 +594,6 @@ class TestHarnessWaiterDiagnostics:
         P._snapshot = _snapshot(tag="gen1.example.com", counts=1)
         h.wait_snapshot_contains("gen1.example.com", timeout=0.0)  # must return, not raise.
 
-    def test_start_waits_for_baseline_read_before_returning(self, tmp_path: Any, monkeypatch: Any) -> None:
-        # issue #957: THE PIN for the primary flake. Delay the watcher's FIRST sentinel
-        # read (simulating a starved daemon thread under contention) and replay the
-        # start()-then-publish() shape every TestWatcherLoop test relies on. Against the
-        # pre-fix harness (no start()-blocks-on-baseline-read handshake) this exact
-        # sequence FAILS: the publish lands before the delayed baseline read, so the
-        # published generation is adopted AS the baseline, no build ever happens, and
-        # wait_builds raises its timeout. The handshake makes it deterministic.
-        h = _Harness(tmp_path, monkeypatch)
-        orig = P._reload_read_generation  # the harness's own counting wrapper.
-        delayed_once = threading.Event()
-
-        def _delayed_read(path: str) -> int | None:
-            if path == h.sentinel and not delayed_once.is_set():
-                delayed_once.set()
-                time.sleep(0.15)  # deterministic starved-thread simulation.
-            return orig(path)
-
-        monkeypatch.setattr(P, "_reload_read_generation", _delayed_read)  # stacks on the harness wrapper.
-
-        h.start()
-        try:
-            h.publish(5)
-            h.wait_builds(1)
-            assert h.builds == [5]
-        finally:
-            h.stop_join()
-
 
 class TestWatcherLoop:
     @pytest.mark.parametrize(
@@ -687,9 +653,6 @@ class TestWatcherLoop:
         h.start()
         try:
             assert P._snapshot is old  # BEFORE: old snapshot live, no advance yet.
-            # issue #957: start()'s handshake already waited for the baseline sentinel
-            # read (there is no sentinel yet -> baseline None), so no build can have
-            # happened -- deterministic immediately, no sleep needed.
             assert h.builds == []  # no sentinel -> no build.
 
             h.publish(1)  # ADVANCE.
@@ -725,8 +688,7 @@ class TestWatcherLoop:
         h.publish(5)  # sentinel pre-exists at gen 5 BEFORE the watcher starts.
         h.start()
         try:
-            # issue #957: start()'s handshake already waited for the baseline sentinel
-            # read, so gen 5 was adopted as baseline (no build) before start() returned.
+            h.wait_publish_processed()  # the watcher looked at gen 5 twice.
             assert h.builds == []  # baseline adopted, NO build for the pre-existing gen.
             h.publish(6)  # a genuine future advance.
             h.wait_builds(1)
@@ -949,18 +911,15 @@ class TestAppliedMarker:
 
 
 class TestReloadPublishedWhileTheModuleStarts:
-    """issue #5498: init reads the lists before it starts the watcher. A reload published between the two is built."""
+    """issue #5498: a reload published after init has read the lists, and before the watcher starts, is built."""
 
     @pytest.mark.parametrize("before", [None, 4], ids=["no reload yet", "a reload before the start"])
     def test_it_is_built_and_then_marked_applied(self, tmp_path: Any, monkeypatch: Any, before: int | None) -> None:
-        def publish_list(domain: str) -> None:
-            _publish_lists(tmp_path, {"a.txt": 0})
-            (tmp_path / "a.txt").write_text(domain + "\n", encoding="utf-8")
-
         sentinel = str(tmp_path / "pfb_py_reload")
         if before is not None:
             _write_generation(sentinel, before)
-        publish_list("old.example.com")
+        _publish_lists(tmp_path, {"a.txt": 0})
+        (tmp_path / "a.txt").write_text("old.example.com\n", encoding="utf-8")
         (tmp_path / "pfb_unbound.ini").write_text("[MAIN]\npython_enable = true\n", encoding="utf-8")
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(sys, "stderr", sys.stderr)  # init replaces it
@@ -983,20 +942,19 @@ class TestReloadPublishedWhileTheModuleStarts:
                 marked.set()
 
         monkeypatch.setattr(P, "_reload_write_applied", record_mark)
-        install = P.rebuild_and_swap
-        published = False
+        read_lists = P.dnsbl_build_from_manifest
+        reads = 0
 
-        def install_then_publish(build: Any, **kwargs: Any) -> bool:
-            nonlocal published
-            installed = install(build, **kwargs)
-            if not published:
-                published = True
-                assert list(P._snapshot.data_db) == ["old.example.com"], "before-state: init built the old list"
-                publish_list("new.example.com")
+        def read_then_publish(path: str) -> Any:
+            nonlocal reads
+            result = read_lists(path)
+            reads += 1
+            if reads == 1:  # init has read the old list and has not installed it yet
+                (tmp_path / "a.txt").write_text("new.example.com\n", encoding="utf-8")
                 _write_generation(sentinel, 5)
-            return installed
+            return result
 
-        monkeypatch.setattr(P, "rebuild_and_swap", install_then_publish)
+        monkeypatch.setattr(P, "dnsbl_build_from_manifest", read_then_publish)
         try:
             assert P.init_standard(0, unboundmodule.module_env()) is True
             assert marked.wait(10.0), "the watcher never marked generation 5"
