@@ -951,6 +951,51 @@ def test_deny_config_write_operator_dnsbl_unlock_leaves_the_domain_blocked(
         helpers.reset(vm)
 
 
+def test_deny_config_write_operator_reports_settings_save_says_it_was_not_saved(
+    smoke_vm: helpers.SmokeVM,
+    deployed_vm: helpers.SmokeVM,
+    webgui_protocol: str,
+) -> None:
+    """A Reports settings save by a "Deny Config Write" user is reported as not saved.
+
+    * GIVEN: a webConfigurator user holding the pfBlockerNG privilege plus "User - Config: Deny Config Write".
+    * WHEN: that user saves the Reports settings with another table size.
+    * THEN: the page says the configuration could not be saved, and the stored table size is unchanged.
+    """
+    vm = smoke_vm
+    path = "installedpackages/pfblockerngglobal/pfbmaxtable"
+    username = f"pfbro{uuid.uuid4().hex[:10]}"
+    password = uuid.uuid4().hex
+    orig_nextuid = helpers.config_get(vm, "system/nextuid")
+    before = helpers.config_get_state(vm, path)
+    other = "5000" if before[1] != "5000" else "1000"
+    user_created = False
+    try:
+        _create_scoped_user(vm, username, password, ("page-firewall-pfblockerng", "user-config-readonly"))
+        user_created = True
+        https = webgui_protocol == "https"
+        scoped = WebUI(
+            host=deployed_vm.host,
+            port=deployed_vm.web_port,
+            username=username,
+            password=password,
+            scheme="https" if https else "http",
+            verify=not https,
+        )
+        scoped.login()
+
+        resp = scoped.post("/pfblockerng/pfblockerng_alerts.php", {"pfbmaxtable": other})
+        assert resp.status_code == 200, f"the save answered HTTP {resp.status_code}"
+        assert "Reports settings: the configuration could not be saved" in resp.text, (
+            "the refused settings save did not say so"
+        )
+        after = helpers.config_get_state(vm, path)
+        assert after == before, f"a refused save changed the table size from {before!r} to {after!r}"
+    finally:
+        if user_created:
+            _delete_scoped_user(vm, username, orig_nextuid)
+
+
 def test_lock_refuses_a_table_pfblockerng_does_not_own(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
     """Lock acts only on pfBlockerNG alias tables.
 

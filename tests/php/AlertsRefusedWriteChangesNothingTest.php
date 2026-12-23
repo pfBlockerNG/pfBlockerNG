@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
  * - A write that config.xml does not take (write_config() answers FALSE or -1) stores none of the action's change, so
  *   Unbound's whitelist data, the DNSBL manifest, the temporary unlock list and the resolver are left as they were, and
  *   the page says the change was not saved. An action that changes two lists stores both in one write.
+ * - Reports settings that are not stored are reported the same way.
  * - A "Deny Config Write" user is told so before anything changes: no pf table, no unlock row, no Unbound data, no
  *   reload, and no write is tried. DNSBL Unlock and Lock write no config.xml, so nothing else would refuse them.
  *
@@ -233,6 +234,25 @@ final class AlertsRefusedWriteChangesNothingTest extends TestCase
 		$this->assertSame("other.example,DNSBL_Test\n", $run['unlock']);
 		$this->assertTrue($run['whitelist_data']);
 		$this->assertTrue($run['reloaded']);
+	}
+
+	/** When the Reports settings are not saved, Then the page says so. */
+	#[DataProvider('failedWrites')]
+	public function testReportsSettingsNotSavedSaysSo(mixed $answer): void
+	{
+		$run = $this->runPage(['save' => 'Save unified', 'pfbmaxtable' => '5000'], $this->seed(), $answer);
+
+		$this->assertSame(['pfBlockerNG: Update ALERT tab settings.'], $run['writes']);
+		$this->assertStringContainsString('could not be saved', (string) $run['savemsg'], 'the page must say the settings were not saved');
+	}
+
+	/** Saved Reports settings give no message, as before. */
+	public function testReportsSettingsSavedGivesNoMessage(): void
+	{
+		$run = $this->runPage(['save' => 'Save unified', 'pfbmaxtable' => '5000'], $this->seed(), TRUE);
+
+		$this->assertSame(['pfBlockerNG: Update ALERT tab settings.'], $run['writes']);
+		$this->assertNull($run['savemsg']);
 	}
 
 	/** A user with config write access still Unlocks a domain: the unlock list and the manifest take it and Unbound reloads. */
