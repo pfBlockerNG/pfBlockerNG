@@ -122,8 +122,10 @@ FEED_ET = f"{ET_DIR}/RVFeedS10.txt"
 FEED_GEO = f"{GEOIP_CC_DIR}/RVGeoFeed.txt"
 ALIAS_S8_A = f"{ALIASTABLES_DIR}/pfB_RVAliasA_v4.txt"
 ALIAS_S8_Z = f"{ALIASTABLES_DIR}/pfB_RVAliasZ_v4.txt"
+# S11: an urltable file that is not pfBlockerNG's (no pfB_ prefix), as the admin or another package keeps.
+ALIAS_S11_OTHER = f"{ALIASTABLES_DIR}/RVAdminListK.txt"
 
-SEEDED_FILES = (FEED_A, FEED_B, FEED_PERMIT, FEED_MATCH, FEED_ET, FEED_GEO, ALIAS_S8_A, ALIAS_S8_Z)
+SEEDED_FILES = (FEED_A, FEED_B, FEED_PERMIT, FEED_MATCH, FEED_ET, FEED_GEO, ALIAS_S8_A, ALIAS_S8_Z, ALIAS_S11_OTHER)
 
 
 @dataclass(frozen=True)
@@ -279,7 +281,7 @@ def _backup_seeded_files(vm: Any, paths: tuple[str, ...]) -> list[SeededFileBack
     return backups
 
 
-# --- ip_block.log scenarios (S1-S10) -- RFC 5737/3849 addresses. S3 and S8
+# --- ip_block.log scenarios (S1-S11) -- RFC 5737/3849 addresses. S3 and S8
 # deliberately pair an exact address with a longer textual prefix collision;
 # the remaining values avoid accidental prefix overlap. ---
 S1_IP = "192.0.2.10"  # still-listed (found in FEED_A)
@@ -292,6 +294,7 @@ S6_LOCAL = "2001:db8:1234::1"  # the local/dst side of the v6 row (unmatched, co
 S8_IP = "198.51.100.4"  # alias-changed: exact A alias precedes longer Z decoy
 S9_IP = "192.0.2.50"  # outbound copy of S1 (dst side), also in FEED_A
 S10_IP = "192.0.2.90"  # ET feed, found in FEED_ET
+S11_IP = "198.51.100.5"  # moved feed; its entry is in an alias file that is not pfBlockerNG's only
 
 # Letter suffixes (not digits) -- filterip's unanchored regex would let "SA" match a
 # would-be "SA0"/"SA1" digit-suffixed sibling; letters avoid that entirely.
@@ -304,11 +307,13 @@ S6_ALIAS = "RVAliasSF"
 S8_ALIAS_LOGGED = "RVAliasSHOld"  # deliberately stale; ALIAS_S8_A's basename is the "new" one
 S9_ALIAS = "RVAliasSI"
 S10_ALIAS = "RVAliasSJ"
+S11_ALIAS = "RVAliasSK"
 FILLER_IP_ALIAS = "RVAliasFill"
 
 FEED_A_NAME = "RVFeedA"
 FEED_B_NAME = "RVFeedB"
 FEED_C8_NAME = "RVFeedC8"  # logged for S8 -- deliberately absent, forces the miss path
+FEED_C11_NAME = "RVFeedC11"  # logged for S11 -- deliberately absent, forces the miss path
 FEED_GEO_NAME = "RVGeoFeed"
 FEED_ET_NAME = "RVFeedS10"
 FEED_ET_LOGGED = f"RVETCat:{FEED_ET_NAME}"  # ':' marks an ET/Proofpoint-header feed
@@ -412,7 +417,7 @@ def _dns_reply_line(
 
 
 def _ip_scenarios() -> list[str]:
-    """S1-S10 (+ S7, the dup marker for S1) -- see the module docstring's scenario table."""
+    """S1-S11 (+ S7, the dup marker for S1) -- see the module docstring's scenario table."""
     return [
         _ip_line(src_ip=S1_IP, dst_ip="10.0.0.5", direction="in", alias=S1_ALIAS, ip_eval=S1_IP, feed=FEED_A_NAME),
         # S7 dup of S1, appended immediately after: tail -r reads it FIRST (reverse
@@ -438,6 +443,7 @@ def _ip_scenarios() -> list[str]:
         _ip_line(
             src_ip=S8_IP, dst_ip="10.0.0.5", direction="in", alias=S8_ALIAS_LOGGED, ip_eval=S8_IP, feed=FEED_C8_NAME
         ),
+        _ip_line(src_ip=S11_IP, dst_ip="10.0.0.5", direction="in", alias=S11_ALIAS, ip_eval=S11_IP, feed=FEED_C11_NAME),
         _ip_line(src_ip="10.0.0.7", dst_ip=S9_IP, direction="out", alias=S9_ALIAS, ip_eval=S9_IP, feed=FEED_A_NAME),
         _ip_line(
             src_ip=S10_IP, dst_ip="10.0.0.5", direction="in", alias=S10_ALIAS, ip_eval=S10_IP, feed=FEED_ET_LOGGED
@@ -702,6 +708,7 @@ def _seed_feed_files(vm: helpers.SmokeVM) -> None:
         S6_IP,
         S8_IP,
         S9_IP,
+        S11_IP,
         *IP_BLOCK_FILLER_IPS,
         *UNIFIED_ONLY_FILLER_IPS,
     ]
@@ -714,6 +721,7 @@ def _seed_feed_files(vm: helpers.SmokeVM) -> None:
         FEED_GEO: f"{S5_IP}\n",
         ALIAS_S8_A: f"{S8_IP}\n",
         ALIAS_S8_Z: f"{S8_IP}0\n",
+        ALIAS_S11_OTHER: f"{S11_IP}\n",
     }
     for path, content in files.items():
         result = subprocess.run(
@@ -1014,6 +1022,25 @@ def test_s8_alias_changed_cell_renders(render_diff_state: dict[str, dict[str, Ca
     assert cells[-1] == feed_change, f"S8 ({S8_IP}) expected Feed cell {feed_change!r}, got {cells[-1]!r}"
 
 
+@pytest.mark.ui_render
+def test_s11_alias_file_that_is_not_pfblockerngs_is_not_named(render_diff_state: dict[str, dict[str, Capture]]) -> None:
+    """S11: a moved address found only in an alias file that is not pfBlockerNG's keeps its logged alias.
+
+    Given: 198.51.100.5 is logged under alias RVAliasSK (feed RVFeedC11, which has
+    no on-disk file -- forces the miss path), is found via FEED_A, and its entry is
+    in RVAdminListK.txt only, an aliastables file without the pfB_ prefix.
+    Then: the Rule column does not strike the logged alias or name RVAdminListK,
+    and the Suppress and Unlock icons post the logged alias, the table the row's
+    rule blocked with.
+    """
+    body = render_diff_state["captures"]["alert"].body
+    row = row_containing(body, f"host={S11_IP}")
+    assert "RVAdminListK" not in row, f"S11 ({S11_IP}) named an alias file that is not pfBlockerNG's: {row!r}"
+    assert f"<s>{S11_ALIAS}</s>" not in row, f"S11 ({S11_IP}) unexpectedly struck its logged alias: {row!r}"
+    assert f"PFBIPSUP|add|{S11_IP}|{S11_ALIAS}" in row, f"S11 ({S11_IP}) Suppress icon must post {S11_ALIAS}: {row!r}"
+    assert f"IPULCK|{S11_IP}|{S11_ALIAS}" in row, f"S11 ({S11_IP}) Unlock icon must post {S11_ALIAS}: {row!r}"
+
+
 def test_s9_outbound_direction_still_listed(render_diff_state: dict[str, dict[str, Capture]]) -> None:
     """S9: an OUTBOUND still-listed row attributes the DST (not SRC) as the blocked host.
 
@@ -1192,7 +1219,7 @@ def test_d8_covered_metachar_domain_data_bait_ignored(
 def test_ip_block_nonfilter_cap_enforced(render_diff_state: dict[str, dict[str, Capture]]) -> None:
     """The default alert view never renders more than pfbdenycnt=25 Block rows.
 
-    Given: 39 non-dup Block rows were fed (30 filler + 9 scenarios -- S7 is a
+    Given: 40 non-dup Block rows were fed (30 filler + 10 scenarios -- S7 is a
     dup marker, not its own row).
     Then: the Block panel's <tbody> (region 0 -- alert_view='alert' iterates
     Block, DNSBL Python, Permit, Match in that literal array order; the
@@ -1214,7 +1241,7 @@ def test_ip_block_nonfilter_cap_enforced(render_diff_state: dict[str, dict[str, 
     block_rows = len(_TR_RE.findall(regions[0]))
     assert block_rows <= 25, (
         f"Block panel rendered {block_rows} rows -- expected <= 25 (pfbdenycnt default); "
-        f"39 non-dup rows were fed, so the cap must have truncated"
+        f"40 non-dup rows were fed, so the cap must have truncated"
     )
 
 

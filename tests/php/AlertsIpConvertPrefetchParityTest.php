@@ -473,8 +473,8 @@ final class AlertsIpConvertPrefetchParityTest extends TestCase
 	public function test_longer_alias_decoy_never_wins_over_exact_alias_prefetched_and_cold(): void
 	{
 		file_put_contents("{$this->denydir}/CurrentFeed.txt", "192.0.2.5\n");
-		file_put_contents("{$this->aliasdir}/A_pfB_Correct_v4.txt", "192.0.2.5\n");
-		file_put_contents("{$this->aliasdir}/Z_pfB_Decoy_v4.txt", "192.0.2.54\n");
+		file_put_contents("{$this->aliasdir}/pfB_A_Correct_v4.txt", "192.0.2.5\n");
+		file_put_contents("{$this->aliasdir}/pfB_Z_Decoy_v4.txt", "192.0.2.54\n");
 
 		$fields = $this->rawFields([
 			8 => '192.0.2.5', 15 => '192.0.2.5',
@@ -483,12 +483,12 @@ final class AlertsIpConvertPrefetchParityTest extends TestCase
 
 		$html = $this->assertParity($fields, 'Block', 'longer alias decoy cannot beat exact alias');
 		$this->assertStringContainsString(
-			'<s>pfB_OldAlias_v4</s><br />A_pfB_Correct_v4',
+			'<s>pfB_OldAlias_v4</s><br />pfB_A_Correct_v4',
 			$html,
 			"expected exact current alias to replace the historical alias, got:\n{$html}"
 		);
 		$this->assertStringNotContainsString(
-			'Z_pfB_Decoy_v4',
+			'pfB_Z_Decoy_v4',
 			$html,
 			"expected the longer-prefix alias decoy to stay absent, got:\n{$html}"
 		);
