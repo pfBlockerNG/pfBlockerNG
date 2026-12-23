@@ -9551,8 +9551,8 @@ function pfb_hook_editor_template(string $when, string $lang): string {
 /** Template for a new Starlark hook (issue #4365): hook(ctx), its context and builtins, as starscript.Context gives them. */
 function pfb_hook_editor_star_template(string $when_label): string {
 	return "# pfBlockerNG update hook, created as a '{$when_label}' hook. pfBlockerNG Core runs hook(ctx)\n" .
-		"# during the update pass, as the unprivileged account " . PFB_CORE_USER . ", and so every program run()\n" .
-		"# starts. A failure (fail(), an error) or a timeout is logged and the update continues. At its timeout the hook is stopped (SIGTERM, then SIGKILL).\n" .
+		"# during the update pass, as the unprivileged account " . PFB_CORE_USER . ".\n" .
+		"# A failure (fail(), an error) or a timeout is logged and the update continues. At its timeout the hook is stopped (SIGTERM, then SIGKILL).\n" .
 		"#\n" .
 		"# ctx on every hook:\n" .
 		"#   ctx[\"when\"]                 \"pre\" or \"post\"\n" .
@@ -9569,7 +9569,6 @@ function pfb_hook_editor_star_template(string $when_label): string {
 		"#\n" .
 		"# Builtins, besides json and load() of .star files in the hook folder:\n" .
 		"#   print(...)                             a line in the pfBlockerNG log\n" .
-		"#   run(argv, timeout = 60)                runs a program (no shell); {\"status\", \"output\"}\n" .
 		"#   http.get(url, headers = {}, timeout = 30)\n" .
 		"#   http.post(url, body, headers = {}, timeout = 30)\n" .
 		"#                                          {\"status\", \"body\"}\n" .

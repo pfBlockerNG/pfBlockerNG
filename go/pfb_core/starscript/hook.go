@@ -1,33 +1,27 @@
 package starscript
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"net/http"
-	"os/exec"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
+	"go.starlark.net/resolve"
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkstruct"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 )
 
 const (
-	runGrace    = 5 * time.Second // run(): between TERM to the program's group and KILL
-	httpBodyCap = 16 << 20        // http: the most of a response body a hook gets
-	defaultRun  = 60              // run()'s timeout, in seconds, as a hook's own
-	defaultHTTP = 30              // http's timeout, in seconds
+	httpBodyCap = 16 << 20 // http: the most of a response body a hook gets
+	defaultHTTP = 30       // http's timeout, in seconds
 )
 
 // Context is a hook's ctx: each PFB_<NAME> entry of environ as the key name in lower case, typed: the flags as bools, the
@@ -55,10 +49,9 @@ func Context(environ []string) *starlark.Dict {
 	return ctx
 }
 
-// hookBuiltins is what a hook sees besides Starlark's universe: every script's builtins, run() and http.
+// hookBuiltins is what a hook sees besides Starlark's universe: every script's builtins and http.
 func hookBuiltins() starlark.StringDict {
 	d := maps.Clone(predeclared)
-	d["run"] = starlark.NewBuiltin("run", run)
 	d["http"] = &starlarkstruct.Module{Name: "http", Members: starlark.StringDict{
 		"get":  starlark.NewBuiltin("http.get", httpCall),
 		"post": starlark.NewBuiltin("http.post", httpCall),
@@ -82,55 +75,15 @@ func result(status int, key, value string) *starlark.Dict {
 	return d
 }
 
-// run is run(argv, timeout=60): argv[0] run directly, never through a shell, in a process group of its own that gets TERM at
-// the timeout and KILL runGrace later. It returns {"status", "output"}: stdout and stderr together; the status is 128+n for
-// signal n, 127 for a program that does not exist, 126 for one that cannot start, -1 for one its timeout ended.
-func run(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
-	var list *starlark.List
-	var limit starlark.Value = starlark.MakeInt(defaultRun)
-	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "argv", &list, "timeout?", &limit); err != nil {
-		return nil, err
+// removedRun is what to say of err, a hook's error, when the hook or a file it loads names run(), which it had until issue #5715.
+func removedRun(err error) string {
+	var list resolve.ErrorList
+	if errors.As(err, &list) && slices.ContainsFunc(list, func(e resolve.Error) bool {
+		return e.Msg == "undefined: run" || strings.HasPrefix(e.Msg, "undefined: run (") // " (did you mean ...?)"
+	}) {
+		return "\nrun() was removed: a Starlark hook starts no programs. On pfSense, a shell or Python hook can."
 	}
-	timeout, err := seconds(b.Name(), limit)
-	if err != nil {
-		return nil, err
-	}
-	argv := make([]string, list.Len())
-	for i := range argv {
-		s, ok := starlark.AsString(list.Index(i))
-		if !ok {
-			return nil, fmt.Errorf("%s: argv[%d] is %s, want a string", b.Name(), i, list.Index(i).Type())
-		}
-		argv[i] = s
-	}
-	if len(argv) == 0 {
-		return nil, errors.New("run: argv is empty")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	var out bytes.Buffer
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Stdout, cmd.Stderr = &out, &out
-	cmd.WaitDelay = runGrace + time.Second // a detached descendant holding the output open does not hold the call
-	o := process.Run(ctx, cmd, runGrace)
-	err = errors.Join(o.CommandErr, o.Interrupted, o.WatchdogErr)
-	var exit *exec.ExitError
-	status := 0
-	switch {
-	case o.Interrupted == nil && o.WatchdogErr == nil && (o.CommandErr == nil || errors.Is(o.CommandErr, exec.ErrWaitDelay)):
-	case ctx.Err() != nil:
-		status = -1
-	case errors.As(err, &exit):
-		status = exit.ExitCode()
-		if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-			status = 128 + int(ws.Signal())
-		}
-	case errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.ENOEXEC):
-		status = 126
-	default:
-		status = 127
-	}
-	return result(status, "output", out.String()), nil
+	return ""
 }
 
 // httpCall is http.get(url, headers={}, timeout=30) and http.post(url, body, headers={}, timeout=30). It returns {"status",

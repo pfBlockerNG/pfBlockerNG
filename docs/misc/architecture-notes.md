@@ -992,7 +992,7 @@ root** (issue #5107): Core reads it in the folder `--hook-dir` names, so `pfb_ho
 shell or Python hook runs **as root** as the Outpost's `hook` job (issue #4303,
 `go/pfb_outpost/jobs.go`): Core sends only the fire point, the hook's name and its `PFB_*` environment, and the Outpost vets
 the file and its `#!` interpreter and runs it from its own fixed hook folder, or says why not, which Core logs (#4452). Outside an Update (the pre-deinstall and the `runhooks` test verb),
-`pfb-core --run-hooks` runs them itself: shell and Python ones as root like the PHP that starts it, Starlark ones and all they start as
+`pfb-core --run-hooks` runs them itself: shell and Python ones as root like the PHP that starts it, Starlark ones as
 the account `--hook-user` names, or not at all when it cannot drop to it. On a platform with the nftables Outpost only Starlark hooks
 run; a shell or Python one is logged and skipped. The runner
 captures output to the Update's log, and **non-zero/timeout → log + continue** (a hook can

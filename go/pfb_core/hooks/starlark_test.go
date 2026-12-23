@@ -32,6 +32,47 @@ func starHook(t *testing.T, when, body string, timeout int64, c hooks.Context) s
 	return log.String()
 }
 
+// heldService is a web service that keeps each request waiting until the test closes answer. gone says that a request's client closed
+// its connection, which a hook's process that waits for the answer does only by its end.
+type heldService struct {
+	url         string
+	asked, gone chan struct{}
+	answer      chan struct{}
+}
+
+func newHeldService(t *testing.T) heldService {
+	t.Helper()
+	s := heldService{asked: make(chan struct{}, 1), gone: make(chan struct{}, 1), answer: make(chan struct{})}
+	stop := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		s.asked <- struct{}{}
+		select {
+		case <-r.Context().Done():
+			s.gone <- struct{}{}
+		case <-s.answer:
+		case <-stop:
+		}
+	}))
+	t.Cleanup(func() { close(stop); srv.Close() })
+	s.url = srv.URL
+	return s
+}
+
+// hook is a .star hook that waits for the service's answer.
+func (s heldService) hook() string {
+	return fmt.Sprintf("def hook(ctx):\n    http.get(%q, timeout = 3600)\n", s.url)
+}
+
+// awaitEvent waits for c; the cap only fails a hung test.
+func awaitEvent(t *testing.T, what string, c <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-c:
+	case <-time.After(hang):
+		t.Fatalf("hung: %s", what)
+	}
+}
+
 // A .star hook is a hook like a shell one: its hook(ctx) gets the PFB_* context as a dict of typed values (flags as bools,
 // the changed lists as lists), print() reaches the hook's log, and a failing script is logged as a non-zero exit while the
 // run goes on.
@@ -60,28 +101,6 @@ def hook(ctx):
 	log = starHook(t, "pre", "def hook(ctx):\n    fail(\"webhook refused\")\n", 0, hooks.Context{})
 	if !strings.Contains(log, "webhook refused") || !strings.Contains(log, "exited non-zero [ 1 ]; continuing") {
 		t.Fatalf("failing hook log:\n%s\nwant the error and a non-zero exit", log)
-	}
-}
-
-// run(argv, timeout) runs a program directly, never through a shell, and returns its status and combined output; a program
-// that outlives its timeout is killed and has status -1.
-func TestAStarlarkHookRunsProgramsDirectly(t *testing.T) {
-	if hookstest.AsUser(t) {
-		return
-	}
-	log := starHook(t, "pre", `
-def hook(ctx):
-    r = run(["/bin/sh", "-c", "echo out; echo err >&2; exit 3"])
-    print("status=%d output=%r" % (r["status"], r["output"]))
-    r = run(["/bin/echo", "$HOME", ";", "id"])
-    print("literal=%r" % r["output"])
-    r = run(["/bin/sleep", "30"], timeout = 0.2)
-    print("killed=%d" % r["status"])
-`, 0, hooks.Context{})
-	for _, want := range []string{`status=3 output="out\nerr\n"`, `literal="$HOME ; id\n"`, "killed=-1", "pre #0 completed"} {
-		if !strings.Contains(log, want) {
-			t.Errorf("log:\n%s\nwant %q", log, want)
-		}
 	}
 }
 
@@ -115,9 +134,47 @@ func TestAStarlarkHookIsKilledAtItsTimeout(t *testing.T) {
 	if hookstest.AsUser(t) {
 		return
 	}
-	log := starHook(t, "pre", "def hook(ctx):\n    run([\"/bin/sleep\", \"30\"], timeout = 60)\n    print(\"not reached\")\n", 1,
-		hooks.Context{})
+	log := starHook(t, "pre", newHeldService(t).hook()+"    print(\"not reached\")\n", 1, hooks.Context{})
 	if !strings.Contains(log, "TIMED OUT after 1s (killed); continuing") || strings.Contains(log, "not reached") {
 		t.Fatalf("log:\n%s\nwant the hook timed out and killed", log)
+	}
+}
+
+// A .star hook starts no program (issue #5715). WHEN a hook, or a file it loads, names run(), which it had, THEN it fails before it
+// does anything and its log says that run() was removed and what can start programs instead. A script's own run() is not touched.
+func TestAStarlarkHookThatNamesRunIsToldItWasRemoved(t *testing.T) {
+	if hookstest.AsUser(t) {
+		return
+	}
+	const calls = "print(\"early\")\n\ndef hook(ctx):\n    run([\"/bin/echo\", \"x\"])\n"
+	for _, c := range []struct {
+		name, hook, lib string
+		removed         bool
+	}{
+		{"the hook", calls, "", true},
+		{"after another undefined name", "def hook(ctx):\n    gone()\n    run([])\n", "", true},
+		{"beside a name like it", "def ran():\n    pass\n\n" + calls, "", true},
+		{"a file it loads", "load(\"lib.star\", \"restart\")\n\ndef hook(ctx):\n    restart()\n", "def restart():\n    run([])\n", true},
+		{"its own run()", "def run(argv):\n    print(\"own \" + argv[0])\n\ndef hook(ctx):\n    run([\"x\"])\n", "", false},
+		{"another undefined name", "def hook(ctx):\n    gone()\n", "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, "hook_pre_t.star"), c.hook, 0o644)
+			writeFile(t, filepath.Join(dir, "lib.star"), c.lib, 0o644)
+			var out bytes.Buffer
+			hooks.Runner{Dir: dir, Log: &out, Grace: time.Second}.Run(context.Background(), "pre", pre("hook_pre_t.star"), hooks.Context{})
+			log := out.String()
+			const removed = "run() was removed: a Starlark hook starts no programs. On pfSense, a shell or Python hook can.\n"
+			if strings.Contains(log, removed) != c.removed || strings.Contains(log, "early") {
+				t.Errorf("log:\n%s\nwant %q in it: %v, and nothing run before it", log, removed, c.removed)
+			}
+			if own := strings.Contains(log, "own x\n[ pfB Hook ] pre #0 completed\n"); own != (c.name == "its own run()") {
+				t.Errorf("log:\n%s\nthe script's own run() ran: %v", log, own)
+			}
+			if failed := strings.Contains(log, "exited non-zero [ 1 ]; continuing"); failed != (c.name != "its own run()") {
+				t.Errorf("log:\n%s\nfailed: %v", log, failed)
+			}
+		})
 	}
 }
