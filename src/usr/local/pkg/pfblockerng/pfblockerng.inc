@@ -17073,10 +17073,15 @@ function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, b
 			// Not CSV: the next row is examined afresh. A row led by a URL or a host (a '.' or two ':'), with or
 			// without a hosts line's address or '0' before it, is a plain row whose commas are in its remark or path.
 			// A date or a decimal ('21.12.2026 x.example seen,y') is no address: that row is columns.
+			// A hex, long-number or octal sink address (issue #5594) counts as the '0' before a host.
 			else {
 				$csv_parser = $run_once = FALSE;
 				$host = '[^\s,.:/?#;]*+(?:\.|:[^\s,.:/?#;]*+:)[^\s,/?#;]*+';
-				if (preg_match("~^(?!(?:[0-9]++\.){1,2}[0-9]++ )(?:(?:0|{$host}) ++)?+(?:[^\s,.:/?#;]++://|{$host}(?:[ /?#;]|$))~D", $line) === 1) {
+				$plain = $line;
+				if (preg_match('~^([^\s,.:]++) ++(.*)$~sD', $line, $lead) === 1 && pfb_dnsbl_is_sink_address($lead[1])) {
+					$plain = "0 {$lead[2]}";
+				}
+				if (preg_match("~^(?!(?:[0-9]++\.){1,2}[0-9]++ )(?:(?:0|{$host}) ++)?+(?:[^\s,.:/?#;]++://|{$host}(?:[ /?#;]|$))~D", $plain) === 1) {
 					return $result('use');
 				}
 			}
