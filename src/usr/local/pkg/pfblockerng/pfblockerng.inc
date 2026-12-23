@@ -30149,9 +30149,9 @@ function pfb_unlock($mode, $type, $filename_unlock, $remove='', $r_type='') {
 			while (($line = @fgetcsv($handle)) !== FALSE) {
 				$entry = (string) ($line[0] ?? '');
 				$entry_type = (string) ($line[1] ?? '');
-				// A domain row whose checked name differs from its stored text could not be locked again from the panel.
+				// A domain row with no name, or whose checked name differs from its stored text, cannot be locked again.
 				$entry_ok = ($type == 'ip') ? !empty(pfb_filter($entry, PFB_FILTER_IP, 'pfb_unlock'))
-				    : (pfb_filter($entry, PFB_FILTER_DOMAIN, 'pfb_unlock') === $entry);
+				    : ($entry !== '' && pfb_filter($entry, PFB_FILTER_DOMAIN, 'pfb_unlock') === $entry);
 				if ($entry_ok && !empty(pfb_filter($entry_type, PFB_FILTER_WORD, 'pfb_unlock'))) {
 					$filename_unlock[$entry] = $entry_type;
 				}
