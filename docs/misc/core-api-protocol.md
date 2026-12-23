@@ -2792,7 +2792,7 @@ systemd keeps in its journal. pfSense starts Core with `--log-dir`, and nothing 
   The third field of a parse-error row, the parser's own form of the line, is `[redacted]` whole when the line holds any of these.
 
   What stays visible: the names of credential sets and their fields; and a secret or a user name under six bytes that stands alone, such as
-  in a path that a server sends back without the URL's host, or in a URL that a server writes in another form (another port, or its path
+  in a path that a server sends back without the URL's host, or in a URL that a server writes in another form (another port, another letter case of the host, or its path
   decoded with the query kept), but in its Basic authorization of eight bytes or more. They are also ordinary words,
   which Core's other lines hold. A secret that a server or a script sends back changed is visible too: cut over two lines, in another letter
   case, or encoded in another way, such as its percent-encoding in lower case.

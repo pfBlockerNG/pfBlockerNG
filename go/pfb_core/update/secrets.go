@@ -89,6 +89,11 @@ func filledIn(found map[string]string, filled, template string) {
 	keys := map[string]string{fromHost(filled): whole}
 	if u, err := url.Parse(filled); err == nil {
 		keys[fromHost(u.String())] = whole
+		if sent, _, cut := strings.Cut(whole, "#"); cut && strings.Contains(sent, "{") { // as the download sends it
+			u := *u
+			u.Fragment, u.RawFragment = "", ""
+			keys[fromHost(u.String())] = sent
+		}
 		if strings.Contains(path, "{") { // a server may name it without its query, its path decoded or not
 			keys[u.Host+u.EscapedPath()], keys[u.Host+u.Path] = path, path
 		}
