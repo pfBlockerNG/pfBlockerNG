@@ -58,6 +58,10 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 		}
 		$this->suppress(self::SUPPRESSED . '/32');
 		$this->script('pfctl.sh', 'exit 0');
+		// CI has no grepcidr: use the stand-in of the shell specs, which test it themselves.
+		$spec = (string) file_get_contents(dirname(__DIR__) . '/shell/pfblockerng_recompute_spec.sh');
+		$this->assertSame(1, preg_match("/^make_grepcidr_stub\\(\\) .*?<<'EOF'\n#!\/bin\/sh\n(.*?)\nEOF$/ms", $spec, $grepcidr));
+		$this->script('grepcidr', $grepcidr[1]);
 		$this->script('geo.sh', "echo 'Could not find an entry for this IP address'");
 		$r = $this->root;
 		$this->script('pfblockerng.sh', "PFB_SOURCED=1; . '" . realpath(self::PKG) . "/pfblockerng.sh'\n" . <<<SH
@@ -71,7 +75,7 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 			matchfile="\$tmpdir/7"; tempmatchfile="\$tmpdir/8"
 			ip_placeholder=240.0.0.0; ip_placeholder3=240.0.0
 			pathgeoip='{$r}/geo.sh'; pathgeoipdat='{$r}/geo.mmdb'; pathaggregate="\$(command -v iprange)"
-			pathgrepcidr="\$(command -v grepcidr)"
+			pathgrepcidr='{$r}/grepcidr'
 			case "\$1" in
 				_rep) reputation_max ;;
 				recompute) pfb_recompute "\$@" ;;
@@ -120,9 +124,6 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 
 	private function dedup(string $dedup): void
 	{
-		if ($dedup === 'on' && trim((string) shell_exec('command -v grepcidr')) === '') {
-			$this->markTestSkipped('grepcidr is not installed');
-		}
 		$this->dedup = $dedup;
 		$GLOBALS['pfb']['dup'] = $dedup === 'on' ? PfbToggle::On : PfbToggle::Off;
 	}
