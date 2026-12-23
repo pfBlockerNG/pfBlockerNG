@@ -51,6 +51,17 @@ final class IpPrefixLengthContextTest extends TestCase
 			'query value, dotted name'      => ['_v4', 'http://name.example/x?ip=8.8.8.1/1&lt.x=5', ['8.8.8.1']],
 			'query value, indexed name'     => ['_v4', 'http://name.example/x?ip=8.8.8.1/1&gt[0]=5', ['8.8.8.1']],
 			'query value, twice escaped'    => ['_v4', '<a href="/x?ip=8.8.8.1/1&amp;amp;y=2">x</a>', ['8.8.8.1']],
+			// In the query or fragment of a URL, '#' or ';' after the number does not make it a prefix length (issue #5504).
+			'query value, then a fragment'   => ['_v4', 'http://name.example/x?ip=8.8.8.1/1#top', ['8.8.8.1']],
+			'query value, then a semicolon'  => ['_v4', 'http://name.example/x?ip=8.8.8.1/1;y=2', ['8.8.8.1']],
+			'fragment value'                => ['_v4', 'http://name.example/x#ip=8.8.8.1/1', ['8.8.8.1']],
+			'query value, then a network'   => ['_v4', 'http://name.example/x?ip=8.8.8.1/1 8.8.4.0/24', ['8.8.8.1', '8.8.4.0/24']],
+			// A client reads the host of 'http:' without the '//' too (issue #5504).
+			'url without slashes'           => ['_v4', 'http:8.8.8.1/1', ['8.8.8.1']],
+			'url, slash then backslash'     => ['_v4', 'http:/\\8.8.8.1/1', ['8.8.8.1']],
+			'url with backslashes'          => ['_v4', 'https:\\\\8.8.8.1/24', ['8.8.8.1']],
+			'url without slashes, hex host' => ['_v4', 'http:0x08080801/1', ['8.8.8.1']],
+			'url without slashes, network'  => ['_v4', 'http:8.8.8.1/24 8.8.4.0/24', ['8.8.8.1', '8.8.4.0/24']],
 			'IPv6 query value, then a flag' => ['_v6', 'http://name.example/x?ip=2a00:1450::5/1&debug', ['2a00:1450::5']],
 			'IPv6 query value, HTML text'   => ['_v6', '<a href="/x?ip=2a00:1450::5/1&amp;y=2">x</a>', ['2a00:1450::5']],
 			'IPv6 url without brackets'     => ['_v6', 'http://2a00:1450::5/1', ['2a00:1450::5']],
