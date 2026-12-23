@@ -112,3 +112,27 @@ def test_an_alert_on_the_queried_name_and_on_its_target_gives_one_row_each(_conf
         (queried, "Homoglyph_Alert", "xn--pple-43d"),
         (queried, "Homoglyph_Alert_CNAME", TARGET),
     ], f"expected the direct alert, then the target's, got {_confusable!r}"
+
+
+def test_an_idn_block_of_a_cname_target_names_the_target_in_the_evaluated_domain_column(
+    _confusable: list[list[str]],
+) -> None:
+    """#5302: the Alerts page acts on the evaluated-domain column of a ``_CNAME`` row, so it holds the target's name."""
+    pfb_unbound.pfb["python_idn_escalate_suspicious"] = True
+
+    _resolve(QUERIED, HOP, TARGET)
+
+    assert [(row[NAME], row[B_TYPE], row[B_EVAL]) for row in _confusable] == [(QUERIED, "Python_CNAME", TARGET)], (
+        f"expected the target's name in the evaluated-domain column, got {_confusable!r}"
+    )
+
+
+def test_an_idn_block_of_the_queried_name_keeps_the_dual_form(_confusable: list[list[str]]) -> None:
+    """A direct IDN block row still describes the offending label in the evaluated-domain column."""
+    pfb_unbound.pfb["python_idn_escalate_suspicious"] = True
+
+    _resolve(TARGET)
+
+    assert [(row[NAME], row[B_TYPE], row[B_EVAL]) for row in _confusable] == [(TARGET, "Python", TARGET_DUAL_FORM)], (
+        f"expected the direct block row with the dual form, got {_confusable!r}"
+    )
