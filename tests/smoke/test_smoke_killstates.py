@@ -566,3 +566,49 @@ def test_killstates_on_clears_a_state_the_firewall_opened(ip_block_vm: SmokeVM) 
         "/bin/sh", "-c", "grep -F 'Kill States examined [' /var/log/pfblockerng/pfblockerng.log | tail -1", timeout=30
     ).stdout
     assert "address(es)" in log, f"the Kill States pass must log what it examined, got {log!r}"
+
+
+# --------------------------------------------------------------------------- #
+# Test 6: a floating state, whose line names no interface
+# --------------------------------------------------------------------------- #
+
+STATE_POLICY = "system/statepolicy"
+
+
+def test_killstates_on_clears_a_floating_state(ip_block_vm: SmokeVM) -> None:
+    """killstates ON: a floating state made on an interface with pfB rules is cleared.
+
+    Given: the firewall's state policy is Floating States, Clear-States is ON, and the
+           firewall opened a state to FW_VICTIM on WAN: pf prints it with "all" for its
+           interface, and ``pfctl -vv`` adds an "origif:" line that names WAN.
+    When:  FW_VICTIM is added to the block alias and pfBlockerNG runs an Update.
+    Then:  the state is gone.
+    """
+    vm = ip_block_vm
+    wan = h._php_read_scalar(vm, "", "get_real_interface('wan')").strip()
+    policy = h.config_get_state(vm, STATE_POLICY)
+    try:
+        h.config_set(vm, STATE_POLICY, "floating")
+        h.apply_filter_sync(vm)
+        _unblock_baseline(vm, kill_on=True)
+        for kill in (f"pfctl -k {FW_VICTIM}", f"pfctl -k 0.0.0.0/0 -k {FW_VICTIM}"):  # none left from another test
+            vm.ssh("/bin/sh", "-c", f"{kill} >/dev/null 2>&1; true", timeout=30)
+
+        before = _firewall_connect(vm, FW_VICTIM)
+        assert before.startswith("all "), f"expected a floating state, got {before!r}"
+        verbose = vm.ssh("pfctl", "-vv", "-s", "state", timeout=30).stdout
+        _, _, detail = verbose.partition(f"-> {FW_VICTIM}:80 ")
+        lines = detail.splitlines()[1:]
+        own = lines[: next((i for i, ln in enumerate(lines) if not ln.startswith(" ")), len(lines))]
+        assert f"origif: {wan}" in [ln.strip() for ln in own], f"pfctl -vv -s state changed:\n{verbose}"
+
+        _block_victim(vm, (FW_VICTIM,))
+
+        after = _victim_states(vm, FW_VICTIM)
+        assert FW_VICTIM not in after, (
+            f"killstates ON must CLEAR the floating state to {FW_VICTIM}, but it survived.\n"
+            f"  before: {before!r}\n  after: {after!r}\n{_state_diag(vm)}"
+        )
+    finally:
+        h.config_restore_state(vm, STATE_POLICY, policy)
+        h.apply_filter_sync(vm)
