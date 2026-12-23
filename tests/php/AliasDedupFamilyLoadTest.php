@@ -852,24 +852,26 @@ SH
 		}
 
 		$this->assertNotContains("{$this->tmp}/pfb_held_left", $copiesDuringWalk[self::FEEDA], 'a copy an earlier pass left is removed when the walk starts');
-		$this->assertCount(2, $copiesDuringWalk[self::CUSTOM], 'FeedB and Custom, with no previous set, are saved to the database folder before their loads');
+		$this->assertCount(3, $copiesDuringWalk[self::CUSTOM], 'FeedA, FeedB and Custom, with no previous set, are saved to the database folder before their loads');
 		$this->assertSame([], $this->savedCopies(), 'no saved copy is left once the walk ends');
 		$this->assertSame($elsewhere, glob(sys_get_temp_dir() . '/pfb_held_*') ?: [], 'no copy goes to the temporary folder');
 		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'), 'given: the saved copies were read for the refused FeedA');
 	}
 
-	public function testEachSavedTableIsFreedOnceItsStepIsDone(): void
+	/**
+	 * pf refuses FeedA, which takes 198.51.100.0/24 over. FeedB and Custom, with no previous set, are saved from pf before
+	 * their loads and read for the refused FeedA once every table has loaded; the $big of them hold 50000 more entries.
+	 * @return int the memory the walk took at its peak, in bytes
+	 */
+	private function walkPeakWithLargeSavedTables(string ...$big): int
 	{
-		// pf refuses FeedA, which takes 198.51.100.0/24 over. FeedB and Custom, with no previous set, are saved from pf
-		// before their loads and read for the refused FeedA once every table has loaded.
 		$this->setLimit(1000000);
-		$per = 50000;
 		file_put_contents("{$this->tmp}/refuse." . self::FEEDA, '');
 		$this->setTable(self::FEEDA, ['203.0.113.94']);
 		$this->setMirror(self::FEEDA, self::FEEDA_GROWN);
 		foreach ([self::FEEDB => 10, self::CUSTOM => 11] as $alias => $octet) {
 			$entries = ['198.51.100.' . $octet];
-			for ($i = 0; $i < $per; $i++) {
+			for ($i = 0; in_array($alias, $big, TRUE) && $i < 50000; $i++) {
 				$entries[] = "{$octet}." . intdiv($i, 65536) . '.' . (intdiv($i, 256) % 256) . '.' . ($i % 256);
 			}
 			$this->setTable($alias, $entries);
@@ -877,10 +879,6 @@ SH
 		}
 		unset($entries);
 		gc_collect_cycles();
-		$before = memory_get_usage();
-		$one = pfb_ip_saved_entries("{$this->tmp}/tables/" . self::FEEDB);
-		$table = memory_get_usage() - $before;
-		unset($one);
 		$pfb = $GLOBALS['pfb'];
 		$before = memory_get_usage();
 		memory_reset_peak_usage();
@@ -893,6 +891,14 @@ SH
 
 		$this->assertSame(['127.1.7.7', '198.51.100.10'], $this->table(self::FEEDB), 'given: FeedB keeps what the refused FeedA lacks');
 		$this->assertSame(['127.1.7.7', '198.51.100.11'], $this->table(self::CUSTOM));
-		$this->assertLessThan(1.5 * $table, $peak, "the walk held {$peak} bytes: more than one saved table ({$table} bytes) at a time");
+		return $peak;
+	}
+
+	public function testEachSavedTableIsFreedOnceItsStepIsDone(): void
+	{
+		$one = $this->walkPeakWithLargeSavedTables(self::FEEDB);
+		$two = $this->walkPeakWithLargeSavedTables(self::FEEDB, self::CUSTOM);
+
+		$this->assertLessThan(1.2 * $one, $two, "with two large saved tables the walk took {$two} bytes, with one {$one}: it held both at once");
 	}
 }
