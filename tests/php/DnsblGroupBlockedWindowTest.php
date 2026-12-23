@@ -124,6 +124,45 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 	}
 
 	/**
+	 * Issue #5164: a table is cut to the 10002 values it lists first. The group panel must count every block of a group
+	 * before that cut, so a group whose blocks are spread over several block types is neither dropped nor under-counted.
+	 */
+	public function testAGroupWhoseBlocksSpreadOverSeveralBlockTypesIsCountedWhole(): void
+	{
+		$log = '';
+		for ($n = 0; $n < 10001; $n++) {
+			$log .= str_repeat(self::row('2030-01-16 08:00:00', "Fill{$n}"), 2);
+		}
+		foreach (['DNSBL', 'TLD', 'DNSBL_TLD'] as $mode) {
+			$log .= self::row('2030-01-16 09:00:00', 'GroupSpread', $mode);
+		}
+		$stats = $this->collectLog($log, self::SINCE, []);
+		$groups = $stats['dnsbl_stat']['dnsblgpblock'];
+		$this->assertSame(['GroupSpread' => 3], array_slice($groups, 0, 1, TRUE), 'the group with the most blocks leads the panel');
+		$this->assertCount(10002, $groups, 'all 10002 groups are listed');
+		$this->assertArrayNotHasKey('dnsblgpblock', $stats['distinct']['dnsbl_stat'] ?? [], '10002 groups are not a cut panel');
+	}
+
+	/** Issue #5164: a group panel cut to its first 10002 groups says how many groups the window held. */
+	public function testACutGroupPanelKeepsTheNumberOfGroupsItHeld(): void
+	{
+		$log = str_repeat(self::row('2030-01-16 08:00:00', 'GroupTop'), 2);
+		for ($n = 0; $n < 10004; $n++) {
+			$log .= self::row('2030-01-16 09:00:00', "Fill{$n}", $n % 2 === 0 ? 'DNSBL' : 'TLD');
+		}
+		$stats = $this->collectLog($log, self::SINCE, []);
+		$groups = $stats['dnsbl_stat']['dnsblgpblock'];
+		$this->assertSame(['GroupTop' => 2], array_slice($groups, 0, 1, TRUE));
+		$this->assertCount(10002, $groups, 'the panel keeps the 10002 groups it lists first');
+		$this->assertSame(10005, $stats['distinct']['dnsbl_stat']['dnsblgpblock'] ?? NULL, 'the cut panel names how many groups it held');
+	}
+
+	private static function row(string $date, string $group, string $mode = 'DNSBL'): string
+	{
+		return "DNSBL-python,{$date},blocked.example,192.0.2.1,Python,{$mode}," . pfb_csv_field($group) . ",blocked.example,Feed,+,A\n";
+	}
+
+	/**
 	 * Run the page's own stats collector (through the widget statistics) over a seeded dnsbl.log.
 	 *
 	 * @param string[] $hidden stat ids hidden by the Reports preference
@@ -148,6 +187,19 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 			// every other b_type is a block (TLD blocks, for one)
 			. str_repeat($line('2030-01-16 15:00:00', 'GroupTld', 'TLD'), 4)
 		);
+		return $this->collectLog((string) file_get_contents($log), $since, $hidden);
+	}
+
+	/**
+	 * Run the page's own stats collector over a dnsbl.log holding $content.
+	 *
+	 * @param string[] $hidden stat ids hidden by the Reports preference
+	 * @return array<string, mixed> `$alert_stats`
+	 */
+	private function collectLog(string $content, ?string $since, array $hidden): array
+	{
+		$log = $this->tempFile('pfb_gp_dnsbl_');
+		file_put_contents($log, $content);
 		$code = pfb_test_page_region(self::PAGE, '// Collect Alert Statistics', "if (\$stats_data) {\n\t\$stats_payload = [");
 		$scope = pfb_test_page_eval($code, [
 			'stats_data' => TRUE,
