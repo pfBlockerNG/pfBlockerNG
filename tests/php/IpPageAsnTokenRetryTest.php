@@ -7,7 +7,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * Issue #5634 -- saving an IPinfo token on the IP page removes the ASN download marker, so the next ASN lookup tries
  * the download at once instead of waiting out the hour, and drops the cached 'Unknown' lookups, so the networks
- * already seen are looked up again. A save with the token field left blank keeps both.
+ * already seen are looked up again. A save with the token field left blank keeps both. A save that changes the ASN
+ * cache time also drops the cached 'Unknown' lookups, whose age was set for the old cache time.
  *
  * pfblockerng_ip.php cannot be require()d off-appliance (#993): this class runs the page's own code between its
  * config write and its pending-changes mark. The live save flow is tests/smoke/ui/test_ip_asn_token_retry.py.
@@ -39,8 +40,8 @@ final class IpPageAsnTokenRetryTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	/** Run the page's code after its config write for a save that posted $token. */
-	private function afterSave(string $token): void
+	/** Run the page's code after its config write for a save that posted $token and moved the ASN cache time. */
+	private function afterSave(string $token, string $was = '24hour', string $now = '24hour'): void
 	{
 		$src = (string) file_get_contents(self::IP_PHP);
 		$start = strpos($src, "write_config('[pfBlockerNG] save IP settings');");
@@ -49,11 +50,12 @@ final class IpPageAsnTokenRetryTest extends TestCase
 		$this->assertNotFalse($end, 'the IP save pending-changes mark not found');
 		$region = substr($src, $start + strlen("write_config('[pfBlockerNG] save IP settings');"), $end - $start
 		    - strlen("write_config('[pfBlockerNG] save IP settings');"));
-		$run = static function (string $region, string $pfb_asn_token_post): void {
+		$GLOBALS['pfb']['iconfig']['asn_reporting'] = $now;
+		$run = static function (string $region, string $pfb_asn_token_post, array $pconfig): void {
 			global $pfb;
 			eval($region);
 		};
-		$run($region, $token);
+		$run($region, $token, ['asn_reporting' => $was]);
 	}
 
 	public function testSavingATokenRemovesTheAsnDownloadMarker(): void
@@ -118,5 +120,18 @@ final class IpPageAsnTokenRetryTest extends TestCase
 		$this->afterSave('');
 
 		$this->assertSame(['198.51.100.0', '203.0.113.0'], $this->cachedHosts());
+	}
+
+	public function testChangingTheAsnCacheTimeDropsTheCachedUnknownLookups(): void
+	{
+		if (!class_exists('SQLite3')) {
+			$this->markTestSkipped('sqlite3 extension not available');
+		}
+		$this->seedCache();
+
+		$this->afterSave('', '1hour', 'week');
+
+		$this->assertSame(['198.51.100.0'], $this->cachedHosts(), 'the Unknown entry is dropped; the found ASN stays');
+		$this->assertFileExists($GLOBALS['pfb']['asn_retry'], 'no new token: the hourly limit stays');
 	}
 }
