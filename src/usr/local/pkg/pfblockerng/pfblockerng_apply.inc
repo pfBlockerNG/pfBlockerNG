@@ -700,7 +700,8 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 	if ($vtype == '_v6') {
 		if ($pftype == 'auto' && strpos($line, ':') !== FALSE) {
 			if (strpos($line, '#') !== FALSE) {
-				$line = str_replace('#', '', strstr($line, '#', TRUE));
+				// pfSense's is_ipaddrv6() accepts '2620:fe::9 ': without the trim such a row would load nothing (issue #5631).
+				$line = trim(str_replace('#', '', strstr($line, '#', TRUE)));
 			}
 			// is_ipaddrv6() takes all that follows the '%' of a link-local address as its zone: leave such a row to the pattern.
 			if (!str_contains($line, '%') && validate_ipv6($line)) {
