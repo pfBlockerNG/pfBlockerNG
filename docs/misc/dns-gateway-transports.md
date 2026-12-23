@@ -236,7 +236,8 @@ stopping or an ACL deny ends it. A client that does not take it is cut off at th
 what the connection has in flight and frees its slot at once, without waiting for those queries, and writes nothing more
 to it. A plain TCP connection is closed at once. A DoT connection is not closed under its session: the deny ends its
 handshake, read or reply write in progress, a session that is up then gets close_notify, and what is still open 250 ms
-after the deny (a reply write cut off cannot send the alert) is closed at the TCP level.
+after the deny (a reply write cut off cannot send the alert) is closed at the TCP level. A query read before the deny
+reaches its connection meets the deny on its own check and ends the connection the same way: nothing in flight is answered.
 
 ## Stopping
 
