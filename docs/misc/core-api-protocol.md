@@ -89,8 +89,8 @@ the `set-counters` operation for the counters of pfBlockerNG's sets, the `kill-l
   Core, its API and pfB-DNS go on serving. What Core does on a schedule it tries again at the next time. A
   [temporary IP unlock](#settemporaryipunlocks) is queued and carried out once the Outpost can be reached, unless it has ended by then. An Update a caller asked for
   fails, with the reason in its log, which `GetUpdate` answers, and is the caller's to ask for again: a platform that asked for an
-  `apply` Update and sees it end as failed has to ask again, since with `--settings-file` nothing else records that the apply is
-  owed. With `--settings-backend-cmd outpost:settings` Core does not start without the Outpost.
+  `apply` Update and sees it end as failed has to ask again, unless its [settings file](#settings-backends) carries the
+  `pendingToken` of the change, for which Core asks again itself. With `--settings-backend-cmd outpost:settings` Core does not start without the Outpost.
 - **Who may reach the socket:** the platform must give access to the socket's folder to nobody but the Outpost's and Core's users. Whoever can
   listen at `PATH` receives the jobs with their data (settings with their secrets, and the descriptors that go with them), and
   decides what Core is told of them. Whoever can connect there can ask for every job. Core checks neither the folder nor who listens, and
@@ -235,7 +235,7 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `SimulateFirewall` | a `fwsim.Packet` | a `fwsim.Result`: what pf would do with a new connection ([SimulateFirewall](#simulatefirewall)); the pfSense Outpost's own, read-only |
 | `CrowdSecStatus` | none | `{"running": bool, "status": {...} \| null}`: the CrowdSec bouncer's status, `null` while none runs |
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `force`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
-| `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string |
+| `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string; `pendingApply` too while a settings file's change waits for an apply |
 | `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the scheduled Updates last ran and are next due, and each item's last successful check |
 | `GetUpdateFailures` | none | `{"failures": [{"resource", "stage", "code", "params", "message", "since", "feed", "group", "provider"}]}`: what Updates left failed, such as feeds that do not download ([GetUpdateFailures](#getupdatefailures)) |
 | `ResetFeedFailures` | `requestId` | `{}`: every feed's failed-download count for the day is reset ([ResetFeedFailures](#resetfeedfailures)); `unavailable` when the Updater's state cannot be read or written |
@@ -371,6 +371,26 @@ load sanitises is used clean and stays as it is in the file, its faults in Core'
 or holds a value Core refuses is a failed read, never an uninitialized Core: it stops the start, and later Core keeps the
 settings it read last. The Update loop and `--run-hooks` read the same file, and nothing falls back to `settings.json`. The
 flag excludes `--settings-backend-cmd` (exit status 2).
+
+The document may carry one member more, `pendingToken` (issue #5713), so that a change that waits for an apply survives a
+restart of Core and of the platform: a string of 1 to 64 printable ASCII characters (`0x21` to `0x7e`), which the platform makes
+new for each change that needs an apply and otherwise leaves as it was. Core records the token it applied last (`appliedToken` in
+`updater.json`), and the change waits for an apply while the file holds another one. It then counts as `platform.pendingApply`
+does for the adapter: Core starts the `apply` Update at its next quarter hour inside the apply window with scheduled work on, or
+at once on a [`SettingsChanged`](#settingschanged) with `pendingApply` inside the window.
+
+- **What settles it:** an `apply` Update, or a `manual` Update of scope `both`, whose apply succeeded, and only the token that
+  Update read at its start: one placed while it runs still waits. An Update that fails, is skipped or ends before its record
+  leaves the change waiting, and so does a `retry`, `scheduled` or one-scope Update (as issue #4621).
+- **What does not wait:** a file without the member, or with `null`, and a file placed again with the token applied last. A
+  file with an earlier token than that does wait.
+- **A token outside the rule** does not refuse the file or lose the change (as issue #4263): Core logs it, and uses a mark
+  derived from the value's bytes in its place, so that the change waits until an apply succeeds.
+- **An `updater.json` that is missing or cannot be read** records no token, so a file that holds one is applied once more.
+
+The token is not a setting and not part of the revision, the apply request does not carry it, and [`GetUpdate`](#getupdate)
+answers whether the change waits. It asks for no download: a feed whose source changed is checked when it is next due.
+Core refuses to read a `settings.json` of its own that holds one.
 
 **Adapter backend.** Core holds no platform path or name: the command comes only from the flag. Each call runs the
 command once, writes one JSON request to its stdin and reads one JSON reply from its stdout (exit status 0). A read may
@@ -1416,6 +1436,7 @@ number, `"-1"`, `"abc"`, `"1.5"`, `""`), is `invalid_argument` with a field erro
 | `update` | `null` until Core has a current Update or retained worker receipt; otherwise `{"trigger", "scope", "force", "startedAt", "finishedAt", "result"}` from that Update's status: times are Unix seconds, `finishedAt` and `result` appear only once it ended, `result` `success` (exit 0 and usable result), `skipped` (exit 75) or `failed` |
 | `log` | the per-Update transcript's bytes from the cursor, at most 64 KiB, never ending inside a UTF-8 character; `""` before the first Update |
 | `next` | the cursor after `log`, a JSON string: pass it as `after` in the next call; `"0"` before the first Update |
+| `pendingApply` | `true` while the settings file Core read last (`--settings-file`) holds a `pendingToken` that no apply has settled ([Settings backends](#settings-backends)); absent otherwise, and always absent with another settings backend |
 
 The last Update stays readable until the next one starts. A client follows an Update by calling again with the last `next`
 as `after`. The cursor names the Update it belongs to, so the first call after a new Update has started reads that Update's
@@ -2278,7 +2299,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   `ip-aggregate` or `geo-catalog` resource and no removal: the Outpost takes the package down (its rules, and the pfB
   tables its teardown removes), and the store keeps its resources. The feeds pending stay pending until the package is on again. While the switch is off, Core's quarter hour reads
   the settings backend again and starts nothing but an `apply` Update, and that only while `platform.pendingApply` is
-  true and `ingest.scheduledWorkDisabled` is false: the save that turned the package off could not start its own
+  true, or the settings file's `pendingToken` waits, and `ingest.scheduledWorkDisabled` is false: the save that turned the package off could not start its own
   (`conflict`). A package resync of a switched-off package (an install or upgrade) asks for an `apply` too, with its
   lifecycle: its apply, not a skipped `manual` Update, settles the change the resync marks pending (an apply that fails or
   is deferred leaves it pending).
@@ -2314,7 +2335,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was
   asked to load; `requestedRemoved`, each removal), and the feeds left pending (`pendingFeeds`), which keep, until an Update's settle succeeds, the earlier
   ones and every feed that Update ran, whether an Update left work to the apply outside the window that no apply has applied
-  since (`applyHeld`, issue #5486), the retry cap's ledger (`failures`, each feed's failed downloads on the local
+  since (`applyHeld`, issue #5486), the settings file's token applied last (`appliedToken`, issue #5713), the retry cap's ledger (`failures`, each feed's failed downloads on the local
   day `failuresDay`), and what [GetMetrics](#getmetrics) reads: `lastStart`, `lastEnd` and `openFailures` (De-Duplication reads the tables among them, issue #5214), and what [GetUpdateFailures](#getupdatefailures) answers: `openWork`. The Blacklist providers' `.update` markers and `geoip.update` are consumed only
   once the settle succeeded, `geoip.update` only when no geoip-format feed failed or was out of scope. The first loop run
   moves the PHP pass's DNSBL downloads from `dnsblorig` into `dnsbl` under `dbDir` (`update/dnsblorig.go`).
@@ -2476,7 +2497,7 @@ wrote no result line, or one Core cannot read whole, owes the firewall reload to
 
 An Update that leaves work to the apply outside the window (a changed feed, an enabled continent, a changed Extra such as
 TOP1M: every `Pending` decision, as pfSense's pending mark is set) owes an apply too, whatever the platform records of it
-(issue #5486): the nftables Outpost and the settings file backend keep no pending mark. The Core Updater's state records it
+(issue #5486): the nftables Outpost keeps no pending mark, and a settings file's token marks the platform's own changes alone. The Core Updater's state records it
 (`applyHeld` in `updater.json`), and the scheduler asks for the `apply` Update on the first quarter hour with nothing due inside
 the window, with scheduled work and the package on; an HA receive's notice does not start it. A scheduled Update inside the
 window with nothing changed builds for it, as for an owed apply. It is paid in the settle's last save of `updater.json`, by an

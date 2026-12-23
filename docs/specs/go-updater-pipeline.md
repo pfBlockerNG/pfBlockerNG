@@ -583,6 +583,10 @@ The apply settles exactly that token (`apply.inc:5617`), so a change marked whil
 `apply` Update or a `manual` Update of scope `both` hands it back: a `retry`, `scheduled` or one-scope walk never builds all a
 pending change added, so it hands no token and settles nothing (issue #4621).
 
+*Amendment 2026-12-23 (issue #5713): a platform that renders its settings into a file (`--settings-file`) has no marker for an
+Outpost to settle. The file carries the token, and Core compares it with the one it applied last, which the settle records as
+`appliedToken` in `updater.json`; the same Updates settle it. The request to the apply does not carry it.*
+
 ### 9. DNSBL data
 
 - pfB-DNS reads its inputs from the module directory today (`go/pfb_core/dns/decider/pfb_unbound.go:327-345`) and builds

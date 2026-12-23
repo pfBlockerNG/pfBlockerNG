@@ -3,6 +3,7 @@ package settings
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 )
 
 // storeFile, in the state directory, holds a FileBackend's whole configuration. A write goes to storeFile+".tmp", is synced
@@ -50,12 +52,15 @@ func (f *FileBackend) Read(_ context.Context) (Stored, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Stored{}, err
 	}
+	if stored.FileToken != "" {
+		return Stored{}, fmt.Errorf("%s: a token of a waiting change: only a platform's file holds one", storeFile)
+	}
 	f.revision = stored.Revision
 	return stored, nil
 }
 
 // PlatformFile is the settings file at Path, which the platform owns and writes (#4752): Core only reads it. Its document is
-// storeFile's, at the revision the platform gives it. A missing file is an error: the platform has settings, Core cannot see them.
+// storeFile's, at the revision the platform gives it, with the token of a change that waits for an apply (#5713). A missing file is an error: the platform has settings, Core cannot see them.
 type PlatformFile struct{ Path string }
 
 func (f *PlatformFile) Read(_ context.Context) (Stored, error) { return readFile(f.Path) }
@@ -75,8 +80,9 @@ func readFile(path string) (Stored, error) {
 	}
 	name := filepath.Base(path)
 	var stored struct {
-		Format      int    `json:"format"`
-		Revision    uint64 `json:"revision"`
+		Format      int             `json:"format"`
+		Revision    uint64          `json:"revision"`
+		FileToken   json.RawMessage `json:"pendingToken"`
 		Projections map[string]struct {
 			Generation json.RawMessage            `json:"generation"` // an older Core stored it; it is derived now, so ignored
 			Values     map[string]json.RawMessage `json:"values"`
@@ -97,7 +103,23 @@ func readFile(path string) (Stored, error) {
 	for id, p := range stored.Projections {
 		projections[id] = p.Values
 	}
-	return Stored{Initialized: true, Revision: stored.Revision, Projections: projections}, nil
+	token, fault := fileToken(stored.FileToken)
+	return Stored{Initialized: true, Revision: stored.Revision, Projections: projections, FileToken: token, TokenFault: fault}, nil
+}
+
+var validFileToken = regexp.MustCompile(`^[\x21-\x7e]{1,64}$`)
+
+// fileToken is the token raw holds ("": none). One outside the rule still marks a change, as #4263 has it: it reads as a mark
+// derived from its bytes, the same at every read, with the fault to report.
+func fileToken(raw json.RawMessage) (token, fault string) {
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return "", ""
+	}
+	if json.Unmarshal(raw, &token) == nil && validFileToken.MatchString(token) {
+		return token, ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(raw)),
+		"the settings file's pendingToken is not 1 to 64 printable ASCII characters: its change waits for an apply all the same"
 }
 
 // Write stores values as revision expected+1 when the file is at expected (0: there is none): the new file whole and synced,

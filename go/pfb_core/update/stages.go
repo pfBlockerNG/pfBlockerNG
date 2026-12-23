@@ -28,6 +28,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/schedule"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
@@ -45,7 +46,7 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
 // apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
 // not be launched (issue #4598: Core owns apply retries), whether an Update left work to the apply outside the window and
-// no apply has applied it since (issue #5486), and each feed's failed downloads on the day FailuresDay (local
+// no apply has applied it since (issue #5486), the settings file's token applied last (issue #5713), and each feed's failed downloads on the day FailuresDay (local
 // date), which the retry cap ingest.skipFeedLimit is compared with, the Record the metrics read, and the failures left open
 // (issue #5121). It holds no setting.
 const updaterStateName = "updater.json"
@@ -59,6 +60,7 @@ type updaterState struct {
 	ReloadOwed       bool              `json:"reloadOwed,omitempty"`
 	FailuresDay      string            `json:"failuresDay,omitempty"`
 	Failures         map[string]int    `json:"failures,omitempty"` // feed name -> failed downloads on FailuresDay
+	AppliedToken     string            `json:"appliedToken,omitempty"`
 	Record
 	OpenWork []openWork `json:"openWork,omitempty"` // what GetUpdateFailures answers
 }
@@ -98,6 +100,19 @@ func ApplyOwed(dir string) bool {
 // Update inside the window, whatever the platform records.
 func ApplyHeld(dir string) bool {
 	return readUpdaterState(dir).ApplyHeld
+}
+
+// PendingApply reports whether the platform holds a change that waits for an apply: as the settings adapter answers it, or for
+// a settings file as FilePending finds it.
+func PendingApply(dir string, st *settings.Store) bool {
+	return st.PendingApply() || FilePending(dir, st)
+}
+
+// FilePending reports whether the settings file st read holds a token other than the one the Updater's state in dir records as
+// applied last (issue #5713). A state that cannot be read records none: one apply more, never a lost change.
+func FilePending(dir string, st *settings.Store) bool {
+	token := st.FileToken()
+	return token != "" && token != readUpdaterState(dir).AppliedToken
 }
 
 // lockState takes the lock of the Updater's state in dir, which a reset and the Updater's own saves take around their read
@@ -497,7 +512,7 @@ func (u *updater) changeDetection() error {
 		Force: cmp.Or(u.req.Force, "none"),
 		Feeds: u.req.Feeds, PendingFeeds: u.pending, Settings: u.snap, Stages: u.stages,
 		InWindow:      u.inWindow,
-		ExtrasChanged: u.extrasOut.Changed, PendingApply: u.settings.PendingApply(),
+		ExtrasChanged: u.extrasOut.Changed, PendingApply: PendingApply(u.stateDir, u.settings),
 		// work held back for the apply (issue #5486) makes a quiet scheduled Update inside the window build, as an owed apply does
 		ApplyOwed: u.state.ApplyOwed || u.state.ApplyHeld && u.inWindow,
 		SkipFeed:  num(u.snap["ingest"], "skipFeedLimit"), Failures: u.state.Failures,
@@ -1215,6 +1230,9 @@ func (u *updater) settle() error {
 		// save that settles the rest
 		if r.Scope == "both" && u.building() && (u.req.Trigger == "apply" || len(u.plan.PendingFeeds) == 0 && !u.reloadKept) {
 			u.state.ApplyHeld = false
+		}
+		if u.fileToken != "" { // a walk of every feed applied the change the file marked (issue #5713)
+			u.state.AppliedToken = u.fileToken
 		}
 	}
 	if err := u.pendingAfter(u.plan.PendingFeeds); err != nil {

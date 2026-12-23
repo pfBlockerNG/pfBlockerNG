@@ -75,6 +75,7 @@ type Store struct {
 	values       map[string]map[string]any // projection → field → value; replaced whole, never changed in place
 	pendingToken json.RawMessage           // Stored.PendingToken of the last read
 	pendingApply bool                      // Stored.PendingApply of the last read
+	fileToken    string                    // Stored.FileToken of the last read
 	lifecycle    [2]string                 // Stored.Lifecycle and Stored.PkgOp of the last read
 	renamed      Renamed                   // what the last read sanitised (nil: nothing); every write names it until a read finds none
 	notifier     Notifier                  // nil: no one is told
@@ -130,7 +131,11 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 	if len(r.renamed) > 0 {
 		s.renamed = r.renamed
 	}
+	s.fileToken = stored.FileToken
 	s.faults = messages(r.faults)
+	if stored.TokenFault != "" {
+		s.faults = append(s.faults, stored.TokenFault)
+	}
 	s.mu.Unlock()
 	return nil
 }
@@ -421,6 +426,13 @@ func (s *Store) PendingToken() json.RawMessage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.pendingToken)
+}
+
+// FileToken is Stored.FileToken of the last read.
+func (s *Store) FileToken() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fileToken
 }
 
 // PendingApply is whether the platform held a change that waits for an apply at the last backend read (issue #4038).
