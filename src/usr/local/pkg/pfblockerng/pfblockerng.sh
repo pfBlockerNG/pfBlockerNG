@@ -2198,7 +2198,8 @@ iptoasn() {
 		_asn_now="$(date +%s)"
 		if asn_retry_due "${_asn_now}" && asn_retry_mark "$((_asn_now - 3300))"; then
 			# exec, not a redirection on the call: for that the shell keeps a copy of the daemon's pipe open.
-			# 3 to 9 are files of the daemon this script got from it.
+			# 3 to 9 are files of the daemon this script got from it, its copy of the log input among them;
+			# the shell cannot name a higher one.
 			exec 2>> "${errorlog}"
 			{ exec < /dev/null > /dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; asn_first_download "${_asn_now}"; } &
 		fi
