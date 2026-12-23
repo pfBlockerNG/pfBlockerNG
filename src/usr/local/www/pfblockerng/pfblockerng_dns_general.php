@@ -83,9 +83,7 @@ $pconfig['pfb_dns_custom_rows']		= pfb_dns_custom_rows((string) PfbConfig::read(
 $pconfig['pfb_dns_transport']		= PfbConfig::read('dns/pfb_dns_transport');
 $pconfig['pfb_dns_cache_max']		= PfbConfig::read('dns/pfb_dns_cache_max');
 $pconfig['pfb_dns_cache_size']		= PfbConfig::read('dns/pfb_dns_cache_size');
-foreach (array_keys(pfb_dns_limits()) as $pfb_dns_field) {	// issue #5728
-	$pconfig[$pfb_dns_field] = PfbConfig::read("dns/{$pfb_dns_field}");
-}
+$pconfig = array_merge($pconfig, pfb_dns_limits_read());	// issue #5728
 
 $pconfig['pfb_py_reply'] = PfbConfig::read('dnsbl/pfb_py_reply');
 $pconfig['pfb_dns_listen_vip'] = PfbConfig::read('gen/pfb_dns_listen_vip');
@@ -280,6 +278,8 @@ foreach (pfb_dns_listen_foreign_warnings() as $pfb_foreign_warning) {
 }
 
 $form = new Form('Save DNS settings');
+// issue #5728: a browser stops a save, without a word, for a number out of range in a closed section; the server names the setting
+$form->setAttribute('novalidate', 'novalidate');
 
 $section = new Form_Section('pfB-DNS Settings');
 $section->addInput(new Form_Checkbox(

@@ -5586,9 +5586,7 @@ function pfb_core_pfbdns_settings(): array {
 		'transport'           => (string) PfbConfig::read('dns/pfb_dns_transport'),
 		'cacheMaxTime'        => $cache('dns/pfb_dns_cache_max', 604800),
 		'cacheSize'           => $cache('dns/pfb_dns_cache_size', 1000000),
-	] + array_combine(array_column(pfb_dns_limits(), 'field'), array_map(
-	    static fn(string $key, array $limit): int => min(max((int) PfbConfig::read("dns/{$key}"), $limit['min']), $limit['max']),
-	    array_keys(pfb_dns_limits()), pfb_dns_limits()));
+	] + array_combine(array_column(pfb_dns_limits(), 'field'), pfb_dns_limits_read());
 }
 
 /**
@@ -5769,6 +5767,19 @@ function pfb_validate_dns_forwarding_post(array $post): array {
 		$errors[] = gettext('Forwarding: Standalone mode with System DNS servers needs a server in System > General Setup.');
 	}
 	return $errors;
+}
+
+/**
+ * The concurrency limits pfB-DNS serves with (issue #5728), by stored key: the stored ones, a hand edit out of its range clamped.
+ *
+ * @return array<string, int>
+ */
+function pfb_dns_limits_read(): array {
+	$values = [];
+	foreach (pfb_dns_limits() as $key => $limit) {
+		$values[$key] = min(max((int) PfbConfig::read("dns/{$key}"), $limit['min']), $limit['max']);
+	}
+	return $values;
 }
 
 /**

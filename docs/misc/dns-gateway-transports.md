@@ -135,6 +135,25 @@ Core always adds `127.0.0.1` and `::1` to the
 DoT, DoH and DoQ listen lists, next to the interfaces' addresses, so a local HAProxy has a stable backend; the DoT,
 DoH and DoQ ports are their own, so nothing collides with the plain DNS listeners there.
 
+## Configurable limits
+
+The caps below and in the table above are defaults. DNS > General, Advanced Settings, changes these (#5728):
+
+| Setting (stored under `dns/`) | Limits | Default | Range |
+|---|---|---|---|
+| `pfb_dns_max_udp_queries` | UDP queries in flight | 512 | 16 to 4096 |
+| `pfb_dns_max_tcp_queries` | TCP and DoT queries in flight, together | 512 | 16 to 4096 |
+| `pfb_dns_max_doh_doq_queries` | DoH and DoQ queries in flight, together | 512 | 16 to 4096 |
+| `pfb_dns_max_tcp_conns` | TCP and DoT connections, together | 128 | 8 to 1024 |
+| `pfb_dns_max_doh_conns` | DoH connections | 128 | 8 to 1024 |
+| `pfb_dns_max_doq_conns` | DoQ connections | 128 | 8 to 1024 |
+| `pfb_dns_max_conn_queries` | queries in flight on one TCP or DoT connection; streams of one DoH or DoQ connection | 32 | 1 to 100 |
+| `pfb_dns_idle_timeout` | seconds an idle connection is kept, and a client may take to take a reply | 30 | 5 to 300 |
+
+They are node-local. Core clamps nothing: the page refuses a value out of range, and the settings adapter clamps a hand edit of
+config.xml. A changed limit restarts pfB-DNS, as a changed listener does. The handshake limits, the DoH header cap, the
+message size and the wait for an upstream are fixed. The rest of this document uses the defaults.
+
 ## One address and the caps
 
 The caps in the table are global, and one client address may hold the whole of each (#5245). No budget has a share per
@@ -217,6 +236,10 @@ client that needs more opens another connection.
 The 16 KiB header cap bounds what a waiting DoH request holds; Go's default is 1 MiB, which would let 7,680 waiting
 requests hold several GB. A GET carries its query in the URL, so a GET of a query over about 12 KB (HTTP/2) or 15 KB
 (HTTP/1.1) is refused with 431; POST carries up to 65535 bytes. Real queries are under 1 KB.
+
+The figures above are for the default limits. They grow with the settings: running queries with the three query limits, and
+waiting DoH and DoQ queries with connections times queries per connection. With every setting at the top of its range, the
+hostile worst case is tens of GB (up to 204,800 DoH and DoQ streams), more than a firewall has; nothing else bounds it.
 
 ## TCP and DoT connections
 
