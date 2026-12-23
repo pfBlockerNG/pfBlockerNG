@@ -179,7 +179,8 @@ func feedReputation(rows []string, in PrepIn) (members, match []string) {
 func listed(list, cc string) bool { return slices.Contains(strings.Split(list, ","), cc) }
 
 // RecomputeIn is one family's batch recompute. Feeds are the pristine per-feed snapshots in priority order, highest first (the
-// caller resolves a missing snapshot); a row leaves a feed when an earlier one whose scope covers the feed's holds it. Master is
+// caller resolves a missing snapshot); a row leaves a feed when an earlier one whose scope covers the feed's holds it, but a Custom
+// List keeps every row. Master is
 // the masterfile as it stands, both families. With Dedup off no row leaves for an earlier feed's and Master is returned
 // unchanged, but dMax and pMax still put a /24 in the place of rows, and every list comes back sorted, a repeated row once.
 // Placeholder keeps its /24 out of the offender count.
@@ -195,9 +196,11 @@ type RecomputeIn struct {
 
 // RecomputeOut is the pass result. Lists are the surviving rows per feed, in Feeds order. Master is the new masterfile. The
 // match lists are the reputation artifacts the pass writes (MatchExempt nil for none); DropRep and DropExempt name the previous
-// ones it supersedes (none when GeoIP is unavailable, which keeps them).
+// ones it supersedes (none when GeoIP is unavailable, which keeps them). Covered is, by name, the rows a Custom List keeps though
+// an earlier list covers them: they do not count towards a /24's limit.
 type RecomputeOut struct {
 	Lists       []List
+	Covered     map[string][]string
 	Master      []string
 	MatchRep    []List
 	MatchExempt []string
@@ -559,17 +562,30 @@ func (p *placed) add(s Scope) bool {
 
 // Recompute is the recompute verb for one family.
 func Recompute(in RecomputeIn) RecomputeOut {
-	out := RecomputeOut{Lists: make([]List, len(in.Feeds)), Master: in.Master}
-	owned := make([][]string, len(in.Feeds))
+	out := RecomputeOut{Lists: make([]List, len(in.Feeds)), Master: in.Master, Covered: map[string][]string{}}
+	owned, counted := make([][]string, len(in.Feeds)), make([][]string, len(in.Feeds))
 	earlier := map[Scope]*cover{}
 	for i, f := range in.Feeds {
 		rows := textRows(f.Text)
+		counted[i] = rows
 		if in.Dedup {
+			if f.Kind != FeedList {
+				counted[i] = slices.Clone(rows)
+			}
 			for scope, c := range earlier {
 				if c.rows > 0 && scope.covers(f.Scope) {
 					c.freeze()
-					rows = slices.DeleteFunc(rows, c.drops)
+					counted[i] = slices.DeleteFunc(counted[i], func(r string) bool {
+						drops := c.drops(r)
+						if drops && f.Kind != FeedList {
+							out.Covered[f.Name] = append(out.Covered[f.Name], r)
+						}
+						return drops
+					})
 				}
+			}
+			if f.Kind == FeedList {
+				rows = counted[i]
 			}
 			own := earlier[f.Scope]
 			if own == nil {
@@ -591,7 +607,7 @@ func Recompute(in RecomputeIn) RecomputeOut {
 		var scanned [][]string
 		for i, f := range in.Feeds {
 			if !strings.HasPrefix(f.Name, "pfB") {
-				scanned = append(scanned, owned[i])
+				scanned = append(scanned, counted[i])
 			}
 		}
 		count := count24(scanned, in.Dedup && mixed(in.Feeds), octets3)
@@ -711,8 +727,8 @@ type PMaxOut struct {
 // PMax is the pmax verb: every /24 holding more than max rows across the deny feeds (none named "pfB..." or ending "_v6")
 // becomes one "x.y.z.0/24" row in the first feed, in byte order of name with DNSBLIP last, that held it, and in each later one
 // that held it and that no earlier holder of the row covers: a dnsbl Update publishes DNSBLIP's own rows alone, so no other
-// feed's may rest on its set (#4564). dedup is whether the folder is deduplicated: a row two feeds hold for two directions then
-// counts once. The first holder may be narrower than a later one, whose row then makes its own redundant: no address is lost.
+// feed's may rest on its set (#4564). dedup is
+// whether the folder is deduplicated: a row two feeds hold for two directions then counts once. The Covered rows of a list do not count. The first holder may be narrower than a later one, whose row then makes its own redundant: no address is lost.
 // A feed left empty gets the placeholder, unless placeholder is "" (none: Core's, #4038). A max below 1 is unset:
 // nothing changes and Applied is false.
 // The masterfile loses the rows of those /24s and gains the new ones; when it held none of them it is emptied first. A /24 over
@@ -737,6 +753,9 @@ func PMax(deny []Feed, master []string, max int, placeholder string, dedup bool)
 	rows := make([][]string, len(scanned))
 	for n, i := range scanned {
 		rows[n] = out.Lists[i].Lines
+		if covered := keySet(deny[i].Covered); len(covered) > 0 {
+			rows[n] = slices.DeleteFunc(slices.Clone(rows[n]), func(r string) bool { return covered[r] })
+		}
 	}
 	count := count24(rows, dedup && mixed(deny), func(r string) (string, bool) { return cut3(r), true })
 	delete(count, cut3(placeholder))

@@ -404,7 +404,7 @@ $section->addInput(new Form_Checkbox(
 ))->setHelp('Default: <strong>Off</strong><br />'
 		. 'Remove duplicate addresses across Deny lists: an address leaves a list when an earlier one keeps it and blocks at least the same directions. The order is the continents, the groups as on the IPv4 and IPv6 pages, then DNSBLIP. '
 		. 'An <strong>Alias Deny</strong> group is only deduplicated within itself. '
-		. 'Applies to IPv4 and IPv6 Deny lists.');
+		. 'Applies to IPv4 and IPv6 Deny lists. Custom List entries are not de-duplicated.');
 
 $section->addInput(new Form_Checkbox(
 	'enable_agg',

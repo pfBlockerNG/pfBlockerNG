@@ -27,7 +27,8 @@
 // cannot answer.
 //
 // A list's Scope, what it blocks, is Core's own addition (issue #5119): Recompute, PMax and Closing let a list stand in for
-// another one only if it blocks at least as much. Lists of one scope give today's results.
+// another one only if it blocks at least as much. Lists of one scope give today's results. A list's Kind (issues #5316, #5552) is
+// another addition: a Custom List loses no row to another list, except for a /24 of dMax or pMax that Custom Lists alone hold.
 //
 // With De-Duplication on, the masterfile follows every suppression, IPv6 too, where today's does not (issue #5129). With it off,
 // nothing compares the masterfile with the lists, and a suppression leaves it alone.

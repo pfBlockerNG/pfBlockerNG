@@ -64,6 +64,7 @@ type PipelineFeed struct {
 	Name, Alias, Text    string
 	Prepared, NoSuppress bool
 	Scope                Scope
+	Kind                 Kind
 }
 
 // PipelineConfig is a run: Feeds in config order (the priority order), the suppression lists of both families (nil for no
@@ -155,7 +156,7 @@ func (p *Pipeline) folder() []Feed {
 	var out []Feed
 	for _, f := range p.cfg.Feeds {
 		if text, ok := p.deny[f.Name]; ok {
-			out = append(out, Feed{f.Name, text, f.Scope})
+			out = append(out, Feed{Name: f.Name, Text: text, Scope: f.Scope, Kind: f.Kind})
 		}
 	}
 	return out
@@ -222,6 +223,7 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 	}
 
 	out := PassOut{Matrix: RecomputeMatrix(cfg.Dup && trigger, trigger, cfg.DRep, cfg.PRep), Canonical: map[string][]string{}, NoCountry: noCountry}
+	var coveredV4 map[string][]string
 	for _, family := range []Family{V4, V6} {
 		if family == V4 && !out.Matrix.InvokeV4 || family == V6 && !out.Matrix.InvokeV6 {
 			continue
@@ -240,12 +242,15 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 			}
 			// A feed that never changed has no snapshot and no deny file, and is left out.
 			if snap, ok := p.snap[f.Name]; ok {
-				in.Feeds = append(in.Feeds, Feed{f.Name, snap, f.Scope})
+				in.Feeds = append(in.Feeds, Feed{Name: f.Name, Text: snap, Scope: f.Scope, Kind: f.Kind})
 			}
 		}
 		rec := Recompute(in)
 		p.store(rec.Lists)
 		p.master = rec.Master
+		if family == V4 {
+			coveredV4 = rec.Covered
+		}
 		for _, name := range rec.DropRep {
 			p.setMatchRep(name, nil)
 		}
@@ -258,7 +263,11 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 		out.RanV4, out.RanV6 = out.RanV4 || family == V4, out.RanV6 || family == V6
 	}
 	if out.Matrix.LegacyPMax {
-		pm := PMax(p.folder(), p.master, cfg.PMax, cfg.Placeholder, cfg.Dup)
+		deny := p.folder()
+		for i := range deny {
+			deny[i].Covered = coveredV4[deny[i].Name]
+		}
+		pm := PMax(deny, p.master, cfg.PMax, cfg.Placeholder, cfg.Dup)
 		p.store(pm.Lists)
 		p.master = pm.Master
 	}

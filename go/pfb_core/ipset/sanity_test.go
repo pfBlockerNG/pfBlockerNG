@@ -159,7 +159,8 @@ func randomUpdates(seed uint64, visit func(update int, cfg PipelineConfig, out P
 			for _, family := range []Family{V4, V6} {
 				if on(2) {
 					out = append(out, PipelineFeed{Name: name + "_" + string(family), Alias: pick("X", "Y", "Z"), Text: list(family, r.IntN(8)),
-						Prepared: name == "pfB_Asia", NoSuppress: name == "pfB_Asia" || name == "Ads_custom"})
+						Prepared: name == "pfB_Asia", NoSuppress: name == "pfB_Asia" || name == "Ads_custom",
+						Kind: map[string]Kind{"Ads_custom": TypedCustom, "Ads2": ResolvedCustom}[name]})
 				}
 			}
 		}

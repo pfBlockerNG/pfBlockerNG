@@ -84,6 +84,18 @@ type ipList struct {
 	name, text      string
 	geo, changed    bool
 	custom, dnsblip bool
+	resolved        bool // a custom list with Enable Domain/AS
+}
+
+// kind is how De-Duplication, Reputation and Suppression treat the list.
+func (l ipList) kind() ipset.Kind {
+	switch {
+	case l.resolved:
+		return ipset.ResolvedCustom
+	case l.custom:
+		return ipset.TypedCustom
+	}
+	return ipset.FeedList
 }
 
 // ipGroup is one set before publication.
@@ -163,12 +175,13 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		}
 		for _, l := range g.lists {
 			cfg.Feeds = append(cfg.Feeds, ipset.PipelineFeed{Name: l.name, Alias: strconv.Itoa(i), Text: l.text, Prepared: l.geo,
-				NoSuppress: l.geo || l.custom, Scope: scope})
+				NoSuppress: l.geo || l.custom, Scope: scope, Kind: l.kind()})
 			order = append(order, l.name)
 			// a change the caller did not name (an Update that failed before its state was saved) is found here, and so is a
 			// member whose processing flags changed with its list unchanged (a feed that became a custom list, or whose group's
-			// action did): the recompute that one changed member starts covers every list
-			if inputs[l.name] = digestOf(fmt.Sprintf("prepared=%t nosuppress=%t action=%s group=%q\n", l.geo, l.geo || l.custom, action, g.group) + l.text); l.changed || st.Inputs[l.name] != inputs[l.name] {
+			// action did): the recompute that one changed member starts covers every list. A state saved before issue #5552 knows no
+			// kind, so its lists are recomputed
+			if inputs[l.name] = digestOf(fmt.Sprintf("prepared=%t kind=%d action=%s group=%q\n", l.geo, l.kind(), action, g.group) + l.text); l.changed || st.Inputs[l.name] != inputs[l.name] {
 				changed = append(changed, l.name)
 			}
 		}
@@ -502,7 +515,7 @@ func configuredGroups(settings map[string]map[string]any, family string) []ipGro
 			}
 		}
 		if str(group, "customList") != "" {
-			g.lists = append(g.lists, ipList{name: g.group + "_custom" + suffix, custom: true})
+			g.lists = append(g.lists, ipList{name: g.group + "_custom" + suffix, custom: true, resolved: flag(group, "whoisConvert")})
 		}
 		if len(g.lists) > 0 {
 			out = append(out, g)
