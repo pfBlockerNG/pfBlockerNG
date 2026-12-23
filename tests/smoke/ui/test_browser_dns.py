@@ -1048,15 +1048,23 @@ def test_the_advanced_settings_save_a_limit_and_open_for_one_out_of_range_when_t
         assert field.input_value() == "4096", "a stored value over the range must show as the most pfB-DNS serves with"
         _shot(page, screenshot_dir, "dns_general_advanced_settings")
 
-        field.fill("15")
+        # the last field of the section, which the opening section moves furthest
+        refused = page.locator('input[name="pfb_dns_idle_timeout"]')
+        refused.fill("14")
         toggle.click()
-        field.wait_for(state="hidden", timeout=JS_TIMEOUT_MS)
+        refused.wait_for(state="hidden", timeout=JS_TIMEOUT_MS)
         page.locator('button[type="submit"][name="save"]').click()
-        field.wait_for(state="visible", timeout=JS_TIMEOUT_MS)
+        refused.wait_for(state="visible", timeout=JS_TIMEOUT_MS)
+        sync_api.expect(page.locator("#dns_advanced_panel-body")).to_have_class(
+            re.compile(r"\bcollapse in\b"), timeout=JS_TIMEOUT_MS
+        )
+        sync_api.expect(refused).to_be_in_viewport(timeout=JS_TIMEOUT_MS)
         focused = page.evaluate("document.activeElement.name")
-        assert focused == UDP_QUERIES, f"the browser must point at the refused field, the focus is on {focused!r}"
-        assert field.input_value() == "15", "the page must still hold what was typed"
+        assert focused == "pfb_dns_idle_timeout", f"the browser must point at the refused field, not {focused!r}"
+        assert refused.input_value() == "14", "the page must still hold what was typed"
         assert helpers.config_get(smoke_vm, limit_cfg) == "99999", "a refused save changed config.xml"
+
+        refused.fill("30")
 
         field.fill("1024")
         _save(page)
@@ -1093,6 +1101,8 @@ def test_a_mistyped_ipv6_port_is_never_saved_as_an_empty_one(
         page.wait_for_timeout(1000)
         page.wait_for_load_state("networkidle", timeout=JS_TIMEOUT_MS * 3)
 
+        focused = page.evaluate("document.activeElement.name")
+        assert focused == "pfb_dns_dot_port6", f"the browser must refuse the port, not {focused!r}"
         saves = [url for url in posts if urlsplit(url).path == DNS_GENERAL_PAGE]
         assert saves == [], "the browser posted a form with a port that is no number"
         assert helpers.config_get(smoke_vm, port_cfg) == "8853", "the stored IPv6 port was lost"
