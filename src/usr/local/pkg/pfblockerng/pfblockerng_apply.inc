@@ -1817,7 +1817,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					// header's masterfile rows (memberlist completeness).
 					foreach ($results as $pfb_removed_header) {
 						pfb_ip_recompute_forget_header($pfb_removed_header, $pfb['snapdir'], $pfb['origdir']);
-						$pfb['repcheck'] = TRUE;
+						pfb_ip_recompute_request($pfb, TRUE);
 					}
 					$pfb['summary'] = $pfb['remove'] = TRUE;
 					break;
@@ -4126,7 +4126,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 								// Execute Reputation functions, when changes are found.
 								if ($pfbadv && $vtype == '_v4') {
-									$pfb['repcheck'] = TRUE;
+									pfb_ip_recompute_request($pfb, $pfbadv);
 								}
 
 								// Collect updated alias lists ('Reputation' disabled)
@@ -4927,7 +4927,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 			    pfb_ip_recompute_family_headers($pfb['existing']['deny'] ?? [], $pfb_rec_family),
 			    $pfb['snapdir'],
 			    "{$pfb['dbdir']}/pfb_recompute_{$pfb_rec_family}.members")) {
-				$pfb['repcheck'] = TRUE;
+				pfb_ip_recompute_request($pfb, TRUE);
 				break;
 			}
 		}
