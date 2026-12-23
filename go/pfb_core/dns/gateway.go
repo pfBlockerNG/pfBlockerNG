@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -50,6 +51,12 @@ type Limits struct {
 	TCPConns, DoHConns, DoQConns       int           // open at once: TCP and DoT together; DoH; DoQ
 	ConnQueries                        int           // in flight on one TCP or DoT connection; the streams of a DoH or DoQ one
 	Idle                               time.Duration // how long an idle connection is kept, and a client may take to take a reply
+}
+
+func (l Limits) orDefaults() Limits {
+	return Limits{UDPQueries: cmp.Or(l.UDPQueries, maxUDPInflight), TCPQueries: cmp.Or(l.TCPQueries, maxTCPInflight),
+		MuxQueries: cmp.Or(l.MuxQueries, maxMuxInflight), TCPConns: cmp.Or(l.TCPConns, maxTCPConns), DoHConns: cmp.Or(l.DoHConns, maxDoHConns),
+		DoQConns: cmp.Or(l.DoQConns, maxDoQConns), ConnQueries: cmp.Or(l.ConnQueries, maxConnQueries), Idle: cmp.Or(l.Idle, defaultTCPIdle)}
 }
 
 // sameListeners is whether a and b serve the same listeners and decider: only their forwarding may differ.

@@ -41,14 +41,15 @@ const maxWire = 65535 // the largest DNS message
 const (
 	// The query budgets bound what queries in flight cost: each holds an upstream socket and up to three DNS messages of
 	// 64 KiB, and a DoH or DoQ query that waits for a slot holds its own. With the connection limits they keep ordinary
-	// load near 1 GB and the hostile worst case near 1.5 GB (docs/misc/dns-gateway-transports.md, "Memory").
+	// load near 1 GB and the hostile worst case near 1.5 GB (docs/misc/dns-gateway-transports.md, "Memory"). They and
+	// defaultTCPIdle are the defaults of Limits, which an administrator may change (#5728).
 	maxUDPInflight   = 512                    // concurrent UDP queries; more are dropped
 	maxTCPInflight   = 512                    // TCP and DoT queries in flight together; more wait for a slot
 	maxMuxInflight   = 512                    // DoH and DoQ queries in flight together; more wait for a slot
 	maxTCPConns      = 128                    // TCP and DoT connections at once; more are closed at accept
 	maxDoHConns      = 128                    // DoH connections at once; more are closed at accept
 	maxDoQConns      = 128                    // DoQ connections at once; more are refused before their handshake
-	connPipeline     = 32                     // queries of one TCP or DoT connection in flight at once; the connection is not read past them
+	maxConnQueries   = 32                     // queries of one TCP or DoT connection in flight at once (it is not read past them); streams of a DoH or DoQ one
 	defaultTCPIdle   = 30 * time.Second       // Unbound's tcp-idle-timeout default
 	defaultGrace     = time.Second            // added to 2 x timeout for the whole query
 	defaultHandshake = 10 * time.Second       // TLS handshake, PROXY header and request headers of a new connection
@@ -125,6 +126,7 @@ type gateway struct {
 	up                *upstream
 	timeout           time.Duration // wait for Unbound per exchange
 	grace             time.Duration
+	limits            Limits        // no field zero (setLimits)
 	tcpIdle           time.Duration // idle limit for reading a query and for writing a reply
 	handshake         time.Duration // limit for a TLS handshake, a PROXY header, request headers and a DoQ query read
 	doqHandshakeIdle  time.Duration // QUIC handshake idle timeout, read when the DoQ listener starts; production is 5s
@@ -199,20 +201,26 @@ func (q *idleGroup) Wait() {
 
 func newGateway(acl *ACL, decide decideFunc, up *upstream, timeout time.Duration, logf func(format string, args ...any)) *gateway {
 	g := &gateway{
-		acl: acl, up: up, timeout: timeout, grace: defaultGrace, tcpIdle: defaultTCPIdle, handshake: defaultHandshake, doqHandshakeIdle: defaultDoQHandshakeIdle, logf: logf,
+		acl: acl, up: up, timeout: timeout, grace: defaultGrace, handshake: defaultHandshake, doqHandshakeIdle: defaultDoQHandshakeIdle, logf: logf,
 		closeBound: defaultCloseWait, stopBound: defaultStopWait,
-		clients:    map[net.Conn]struct{}{},
-		tcpQueries: newQueryBudget("TCP and DoT queries", maxTCPInflight), muxQueries: newQueryBudget("DoH and DoQ queries", maxMuxInflight),
-		dohConns: newConnLimit("DoH", maxDoHConns), doqConns: newConnLimit("DoQ", maxDoQConns),
+		clients: map[net.Conn]struct{}{}, now: time.Now,
 	}
-	g.now = time.Now
+	g.setLimits(Limits{})
+	g.ctx, g.cancel = context.WithCancel(context.Background())
+	g.decide = decide
+	return g
+}
+
+// setLimits has the gateway serve with l. Before it serves only: what is served counts against the budgets it replaces.
+func (g *gateway) setLimits(l Limits) {
+	l = l.orDefaults()
+	g.limits, g.tcpIdle = l, l.Idle
+	g.tcpQueries, g.muxQueries = newQueryBudget("TCP and DoT queries", l.TCPQueries), newQueryBudget("DoH and DoQ queries", l.MuxQueries)
+	g.dohConns, g.doqConns = newConnLimit("DoH", int64(l.DoHConns)), newConnLimit("DoQ", int64(l.DoQConns))
 	clock := func() time.Time { return g.now() }
 	for _, f := range []*logFloor{&g.udpFloor, &g.tcpFloor, &g.tcpQueries.floor, &g.muxQueries.floor, &g.dohConns.floor, &g.doqConns.floor} {
 		f.now = clock
 	}
-	g.ctx, g.cancel = context.WithCancel(context.Background())
-	g.decide = decide
-	return g
 }
 
 // disposition is what a client's packet is owed before the decider is asked.

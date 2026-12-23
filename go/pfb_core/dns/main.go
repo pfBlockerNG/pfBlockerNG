@@ -273,6 +273,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	trace("ready")
 
 	g := newGateway(acl, fe.Resolve, newUpstream(cfg.upstream, cfg.timeout), cfg.timeout, logf)
+	g.setLimits(cfg.limits)
 	g.ddr, g.names = ddrAnswers, names
 	if cfg.forward != nil {
 		g.installRouter(cfg.forward, cfg.notify)

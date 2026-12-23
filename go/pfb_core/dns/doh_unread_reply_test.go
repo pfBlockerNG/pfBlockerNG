@@ -133,7 +133,7 @@ func TestADoHConnectionOverHTTP2WhoseClientStopsReadingIsClosedAfterTheIdleTimeo
 	// Given streams opened until more than the connection's 32 have been taken and then 10 in a row are refused: 32
 	// writes then wait for a client that does not read.
 	taken, refused := 0, 0
-	for i := uint32(0); refused < 10 || taken <= maxDoHStreams; i++ {
+	for i := uint32(0); refused < 10 || taken <= maxConnQueries; i++ {
 		if i == 300 {
 			t.Fatalf("the gateway took %d streams of 60000-byte replies and did not then refuse 10 in a row", taken)
 		}
