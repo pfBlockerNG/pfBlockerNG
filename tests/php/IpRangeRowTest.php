@@ -7,7 +7,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * IPv4 lists: 'start-end' ranges.
+ * IPv4 lists: 'start-end' ranges (and, at the end, IPv6 rows with a hyphen).
  *
  * The first entry of a row decides: a range loads only when it comes first, or first after the name of a PeerGuardian
  * row ('<name>:<start>-<end>'). A later range never loads, and single addresses load as in a row without a range: in the
@@ -155,6 +155,65 @@ final class IpRangeRowTest extends TestCase
 		// In 'range in text' the Auto format keeps only the first word; the range is found in the whole row.
 		foreach (['auto', 'regex'] as $pftype) {
 			$this->assertEntries($entries, $line, $pftype);
+		}
+	}
+
+	/** @return array<string, array{string, list<string>, list<string>}> line, entries in the Auto format, in the Regex format */
+	public static function columnRows(): array
+	{
+		return [
+			// Start, end and prefix length in tab-separated columns are one network in the Auto format, padded or not (issue #5506).
+			'tab columns'                 => ["8.8.4.0\t8.8.4.255\t24", ['8.8.4.0/24'], ['8.8.4.0', '8.8.4.255']],
+			'tab columns, padded'         => ["008.008.004.000\t008.008.004.255\t24", ['8.8.4.0/24'], ['8.8.4.0', '8.8.4.255']],
+			'tab columns, one padded end' => ["8.8.4.0\t008.008.004.255\t24", ['8.8.4.0/24'], ['8.8.4.0', '8.8.4.255']],
+			// A range with blanks round the hyphen, as in ipfilter.dat (issue #5506).
+			'ipfilter row'                => ['8.8.4.0 - 8.8.4.255 , 000 , name', ['8.8.4.0/24'], ['8.8.4.0/24']],
+			'ipfilter row, padded'        => ['008.008.004.000 - 008.008.004.255 , 000 , name', ['8.8.4.0/24'], ['8.8.4.0/24']],
+			'blank before the hyphen'     => ['8.8.4.0 -8.8.4.255', ['8.8.4.0/24'], ['8.8.4.0/24']],
+			'blanks, then an address'     => ['8.8.4.0 - 8.8.4.255,93.184.216.34', ['8.8.4.0/24', '93.184.216.34'], ['8.8.4.0/24', '93.184.216.34']],
+			'address, then a remark'      => ['8.8.8.8 - name', ['8.8.8.8'], ['8.8.8.8']],
+		];
+	}
+
+	/**
+	 * @param list<string> $auto
+	 * @param list<string> $regex
+	 */
+	#[DataProvider('columnRows')]
+	public function testAStartAndEndInColumnsAreOneNetwork(string $line, array $auto, array $regex): void
+	{
+		$this->assertEntries($auto, $line, 'auto');
+		$this->assertEntries($regex, $line, 'regex');
+	}
+
+	/** @return array<string, array{string, list<string>}> line, entries in both formats */
+	public static function ipv6HyphenRows(): array
+	{
+		return [
+			// A row with one hyphen that is no range is searched for addresses, as with none or two (issue #5449).
+			'address, name with a hyphen'    => ['2a00:1450::5,some-host', ['2a00:1450::5']],
+			'address, name without a hyphen' => ['2a00:1450::5,host', ['2a00:1450::5']],
+			'address, name with two hyphens' => ['2a00:1450::5,some-host-name', ['2a00:1450::5']],
+			'two addresses round a name'     => ['2a00:1450::5 some-host 2a00:1450::6', ['2a00:1450::5', '2a00:1450::6']],
+			'range'                          => ['2001:db8::1-2001:db8::5', ['2001:db8::1/128', '2001:db8::2/127', '2001:db8::4/127']],
+			'range with blanks'              => ['2001:db8::1 - 2001:db8::5', ['2001:db8::1/128', '2001:db8::2/127', '2001:db8::4/127']],
+		];
+	}
+
+	/** @param list<string> $entries */
+	#[DataProvider('ipv6HyphenRows')]
+	public function testAnIpv6RowWithAHyphenThatIsNoRangeIsSearched(string $line, array $entries): void
+	{
+		foreach (['auto', 'regex'] as $pftype) {
+			$result = pfb_ip_parse_line($line, pfb_ip_regex_config() + [
+				'vtype'         => '_v6',
+				'pftype'        => $pftype,
+				'custom'        => FALSE,
+				'cidr_floor_v4' => 'Disabled',
+				'cidr_floor_v6' => 'Disabled',
+				'suppression'   => 'off',
+			]);
+			$this->assertSame([$entries, 0], [$result['entries'], $result['parse_fail_delta']], "{$pftype}: {$line}");
 		}
 	}
 }

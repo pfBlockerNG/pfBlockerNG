@@ -366,9 +366,10 @@ final class IpParseLineTest extends TestCase
 	{
 		$config = $this->config('_v6');
 		$config['ipv6'] = '/(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4})/';
-		foreach (['2001:db8::1-', '1234:5678-1234:5678'] as $line) {
-			$this->assertLine($line, $config, $this->expectedResult($line));
-		}
+		$this->assertLine('2001:db8::1-', $config, $this->expectedResult('2001:db8::1-'));
+		// No range and no address: a parse failure, as with no hyphen or with two (issue #5449).
+		$this->assertLine('1234:5678-1234:5678', $config,
+			$this->expectedResult('1234:5678-1234:5678', ['parse_fail_delta' => 1, 'detailed_parse_fail' => TRUE]));
 	}
 
 	/**
