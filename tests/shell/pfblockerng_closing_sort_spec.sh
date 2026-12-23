@@ -168,4 +168,113 @@ Describe 'closingprocess() dedup-mode sort trim (#3154)'
     The stdout should include 'deny folder concatenation'
     The contents of the file "$errorlog" should include 'sanity counts unreliable'
   End
+
+  # issue #5545: a Deny Custom List keeps every row while De-Duplication is on, so an
+  # address shared with a Custom List is not a failed duplication check. Both listings
+  # are the duplicates among the lists that are not Custom Lists (${pfbcustomlists},
+  # one alias per line, optional " resolved"). With that file unset, the listings stay
+  # as they are today. Nested so these rows reuse this file's setup() and hooks.
+  Describe 'closingprocess() leaves Custom List repeats out of the duplication listings (#5545)'
+    It 'does not list an address that a feed and a Custom List both keep'
+      # Given De-Duplication on, and 192.0.2.9 kept by feed Feed_v4 and by Custom
+      # List Own_custom_v4 (masterfile rows, mastercat rows, and both deny files).
+      pfbcustomlists="${work}/customlists"
+      printf 'Own_custom_v4\n' > "$pfbcustomlists"
+      printf 'Feed_v4 192.0.2.9\nOwn_custom_v4 192.0.2.9\n' > "$masterfile"
+      printf '192.0.2.9\n192.0.2.9\n' > "$mastercat"
+      printf '192.0.2.9\n' > "${pfbdeny}Feed_v4.txt"
+      printf '192.0.2.9\n' > "${pfbdeny}Own_custom_v4.txt"
+
+      # When the final report runs.
+      When call closingprocess
+
+      # Then the sanity check passes, and neither listing names 192.0.2.9: each
+      # heading is followed directly by the next heading or the blank line.
+      The status should be success
+      The stdout should include 'Database Sanity check [  PASSED  ]'
+      The stdout should include "$(printf 'Masterfile/Deny folder uniq check\nDeny folder/Masterfile uniq check')"
+      The stdout should include "$(printf 'Deny folder/Masterfile uniq check\n\nSync check')"
+    End
+
+    It 'still lists a feed repeat and omits the Custom List repeat beside it'
+      # Given the same Custom List repeat of 192.0.2.9, plus 198.51.100.7 held by
+      # feeds Feed_v4 and Other_v4.
+      pfbcustomlists="${work}/customlists"
+      printf 'Own_custom_v4\n' > "$pfbcustomlists"
+      printf 'Feed_v4 192.0.2.9\nFeed_v4 198.51.100.7\nOwn_custom_v4 192.0.2.9\nOther_v4 198.51.100.7\n' > "$masterfile"
+      printf '192.0.2.9\n198.51.100.7\n192.0.2.9\n198.51.100.7\n' > "$mastercat"
+      printf '192.0.2.9\n198.51.100.7\n' > "${pfbdeny}Feed_v4.txt"
+      printf '192.0.2.9\n' > "${pfbdeny}Own_custom_v4.txt"
+      printf '198.51.100.7\n' > "${pfbdeny}Other_v4.txt"
+
+      # When the final report runs.
+      When call closingprocess
+
+      # Then both listings name 198.51.100.7 and neither names 192.0.2.9.
+      The status should be success
+      The stdout should include 'Database Sanity check [  PASSED  ]'
+      The stdout should include "$(printf 'Masterfile/Deny folder uniq check\n198.51.100.7\nDeny folder/Masterfile uniq check')"
+      The stdout should include "$(printf 'Deny folder/Masterfile uniq check\n198.51.100.7\n\nSync check')"
+      The stdout should not include '192.0.2.9'
+    End
+
+    It 'lists an address that two feeds share when a Custom List holds it too'
+      # Given 203.0.113.5 in Feed_v4, Other_v4, and Custom List Own_custom_v4.
+      pfbcustomlists="${work}/customlists"
+      printf 'Own_custom_v4\n' > "$pfbcustomlists"
+      printf 'Feed_v4 203.0.113.5\nOther_v4 203.0.113.5\nOwn_custom_v4 203.0.113.5\n' > "$masterfile"
+      printf '203.0.113.5\n203.0.113.5\n203.0.113.5\n' > "$mastercat"
+      printf '203.0.113.5\n' > "${pfbdeny}Feed_v4.txt"
+      printf '203.0.113.5\n' > "${pfbdeny}Other_v4.txt"
+      printf '203.0.113.5\n' > "${pfbdeny}Own_custom_v4.txt"
+
+      # When the final report runs.
+      When call closingprocess
+
+      # Then the sanity check passes and both listings name 203.0.113.5.
+      The status should be success
+      The stdout should include 'Database Sanity check [  PASSED  ]'
+      The stdout should include "$(printf 'Masterfile/Deny folder uniq check\n203.0.113.5\nDeny folder/Masterfile uniq check')"
+      The stdout should include "$(printf 'Deny folder/Masterfile uniq check\n203.0.113.5\n\nSync check')"
+    End
+
+    It 'does not list an address that only two Custom Lists share'
+      # Given 198.51.100.4 kept by Own_custom_v4 and by Two_custom_v4, the latter
+      # recorded with the resolved marker.
+      pfbcustomlists="${work}/customlists"
+      printf 'Own_custom_v4\nTwo_custom_v4 resolved\n' > "$pfbcustomlists"
+      printf 'Own_custom_v4 198.51.100.4\nTwo_custom_v4 198.51.100.4\n' > "$masterfile"
+      printf '198.51.100.4\n198.51.100.4\n' > "$mastercat"
+      printf '198.51.100.4\n' > "${pfbdeny}Own_custom_v4.txt"
+      printf '198.51.100.4\n' > "${pfbdeny}Two_custom_v4.txt"
+
+      # When the final report runs.
+      When call closingprocess
+
+      # Then the sanity check passes and neither listing names 198.51.100.4.
+      The status should be success
+      The stdout should include 'Database Sanity check [  PASSED  ]'
+      The stdout should include "$(printf 'Masterfile/Deny folder uniq check\nDeny folder/Masterfile uniq check')"
+      The stdout should include "$(printf 'Deny folder/Masterfile uniq check\n\nSync check')"
+    End
+
+    It 'lists the repeat in both duplication listings when no Custom List file is set'
+      # Given the same feed and Custom List deny files as the omitted case, with
+      # no custom-list file and pfbcustomlists left unset.
+      unset pfbcustomlists
+      printf 'Feed_v4 192.0.2.9\nOwn_custom_v4 192.0.2.9\n' > "$masterfile"
+      printf '192.0.2.9\n192.0.2.9\n' > "$mastercat"
+      printf '192.0.2.9\n' > "${pfbdeny}Feed_v4.txt"
+      printf '192.0.2.9\n' > "${pfbdeny}Own_custom_v4.txt"
+
+      # When the final report runs.
+      When call closingprocess
+
+      # Then both listings still name 192.0.2.9, which is today's check.
+      The status should be success
+      The stdout should include 'Database Sanity check [  PASSED  ]'
+      The stdout should include "$(printf 'Masterfile/Deny folder uniq check\n192.0.2.9')"
+      The stdout should include "$(printf 'Deny folder/Masterfile uniq check\n192.0.2.9')"
+    End
+  End
 End
