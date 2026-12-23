@@ -13,8 +13,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -217,15 +219,20 @@ func hookProcess(script string, files ...string) (content, descriptors string) {
 			continue
 		}
 		dir := filepath.Dir(path)
+		// Read as the process's own user: root in a container may not look into another user's process.
+		read := func(name string, args ...string) string {
+			cmd := exec.Command(name, args...)
+			if info, err := os.Stat(dir); err == nil && os.Geteuid() == 0 {
+				owner := info.Sys().(*syscall.Stat_t)
+				cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: owner.Uid, Gid: owner.Gid}}
+			}
+			out, _ := cmd.Output()
+			return string(out)
+		}
 		for _, file := range files {
-			data, _ := os.ReadFile(filepath.Join(dir, file))
-			content += "\n" + strings.ReplaceAll(string(data), "\x00", "\n") + "\n"
+			content += "\n" + strings.ReplaceAll(read("cat", filepath.Join(dir, file)), "\x00", "\n") + "\n"
 		}
-		links, _ := filepath.Glob(filepath.Join(dir, "fd", "*"))
-		for _, link := range links {
-			target, _ := os.Readlink(link)
-			descriptors += target + "\n"
-		}
+		descriptors = read("ls", "-l", filepath.Join(dir, "fd"))
 		return content, descriptors
 	}
 	return "no process runs " + script, ""
