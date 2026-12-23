@@ -288,7 +288,8 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 			'an old error and nothing from this start' => [['pfb_dns_gateway: old error'], [], 0, ''],
 			'an old error, then this start\'s own' => [['pfb_dns_gateway: old error'], ['pfb_dns_gateway: this start'], 0, ' (last gateway error: pfb_dns_gateway: this start)'],
 			'an old error, then lines of this start that are no error' => [['pfb_dns_gateway: old error'], ['listening udp+tcp 127.0.0.1:53'], 0, ''],
-			'a log rotated since the size was taken' => [['pfb_dns_gateway: rotated'], [], 4096, ' (last gateway error: pfb_dns_gateway: rotated)'],
+			// Shorter than the size: cut since (a trim or a rotation), so what it holds may be an older start's
+			'a log cut since the size was taken' => [['pfb_dns_gateway: before the cut'], [], 4096, ''],
 		];
 	}
 
@@ -299,7 +300,7 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 	#[DataProvider('notReadyStarts')]
 	public function testAStartThatNeverBecameReadyQuotesOnlyTheGatewayErrorTheCurrentStartLogged(array $before, array $after, int $past, string $quote): void
 	{
-		// Given an error logged before the size was taken, and what the start itself logged after it (a rotation: shorter than the size)
+		// Given an error logged before the size was taken, and what the start itself logged after it (a cut: shorter than the size)
 		$this->box();
 		$this->log($before);
 		$since = $this->logSize() + $past;

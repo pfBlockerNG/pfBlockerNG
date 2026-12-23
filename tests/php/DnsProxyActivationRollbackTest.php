@@ -2386,6 +2386,62 @@ final class DnsProxyActivationRollbackTest extends TestCase
 		}
 	}
 
+	/**
+	 * @return array<string,array{list<string>,string}> the lines this start logged after the restart was asked for (fewer than the trim
+	 *         cut: the trimmed log is shorter than the size taken before the start), and the quote its notice carries
+	 */
+	public static function startsDuringWhichTheLogIsTrimmed(): array
+	{
+		return [
+			'this start logged no error' => [['starting pid 4242'], ''],
+			// What it logged before the trim is not quoted either: a log shorter than the size taken before the start was cut since,
+			// and the check cannot tell this start's lines in it from an older one's
+			'this start logged its own error' => [['starting pid 4242', 'pfb_dns_gateway: this start'], ''],
+		];
+	}
+
+	/** @param list<string> $after */
+	#[DataProvider('startsDuringWhichTheLogIsTrimmed')]
+	public function testARestartWhoseLogIsTrimmedWhileItStartsQuotesNoGatewayErrorOfAnOlderStart(array $after, string $quote): void
+	{
+		// Given a moved Resolver, a log whose last lines hold an older start's error, and a restart that never becomes ready; while it
+		// starts, the start logs $after and the log management trims the log in place to its last 40 lines (the older error stays in them)
+		$this->activate(TRUE);
+		$log = $GLOBALS['pfb']['dns_proxy_log'];
+		$older = ['starting pid 4000', ...array_fill(0, 30, 'pfb_dns_proxy warning: no reply from Unbound for 2.2.0.192.in-addr.arpa. PTR'),
+		    'pfb_dns_gateway: old error', ...array_fill(0, 15, 'pfb_dns_proxy warning: no reply from Unbound for 3.2.0.192.in-addr.arpa. PTR')];
+		file_put_contents($log, implode("\n", $older) . "\n");
+		$proxy = $GLOBALS['pfb_test_service_hook'];
+		$GLOBALS['pfb_test_service_hook'] = static function (string $fn, string $service) use ($proxy, $log, $after): void {
+			$proxy($fn, $service);
+			if ($service === 'pfb_dns_proxy' && $fn === 'restart_service') {
+				file_put_contents($log, implode("\n", $after) . "\n", FILE_APPEND);
+				pfb_log_trim_one($log, 40, 0, 'dns_proxy_log', 0);
+			}
+		};
+		try {
+			// When the restart is confirmed and the proxy is not ready
+			$ok = pfb_dns_proxy_restart();
+			$trimmed = (string) file_get_contents($log);
+		} finally {
+			@unlink($log);
+		}
+
+		// Then the trim did cut the log, the activation is rolled back, and the startup notice quotes no error of an older start
+		$this->assertStringNotContainsString('starting pid 4000', $trimmed, 'before: the trim cut the log');
+		$this->assertStringContainsString('pfb_dns_gateway: old error', $trimmed, 'before: the older error is still in the trimmed log');
+		$this->assertFalse($ok);
+		$this->assertResolverIsTheOriginal('rolled back');
+		$startup = array_values(array_filter($this->notices(), static fn (array $notice): bool => $notice['id'] === 'pfBlockerNG DNS Proxy startup'));
+		$this->assertCount(1, $startup, 'one startup notice');
+		$this->assertStringNotContainsString('old error', $startup[0]['notice'], 'an older start\'s error is never blamed on this one');
+		if ($quote === '') {
+			$this->assertStringNotContainsString('last gateway error', $startup[0]['notice']);
+		} else {
+			$this->assertStringContainsString($quote, $startup[0]['notice']);
+		}
+	}
+
 	public function testTheDnsFollowArmRollsBackTheFailedStartOfTheChildItIsTold(): void
 	{
 		// Given a start on record whose child 4242 has failed (its supervisor keeps starting new ones)
