@@ -107,7 +107,13 @@ SH
 			if ($how === 'tempnam' && str_contains($prefix, $failing)) {
 				return FALSE;
 			}
-			$path = tempnam($this->tmp, $prefix);
+			// The suffix holds del so a match on the whole name, not the prefix, picks the wrong batch.
+			$path = $this->tmp . '/' . $prefix . 'XdelYZ';
+			$handle = fopen($path, 'x');
+			if ($handle === FALSE) {
+				return FALSE;
+			}
+			fclose($handle);
 			$paths[] = $path;
 			return $path;
 		};
