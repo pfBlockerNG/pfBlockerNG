@@ -477,6 +477,14 @@ final class DnsblQueryClientTest extends TestCase
 		$this->assertFileDoesNotExist($this->channel());
 	}
 
+	public function testTldWithAnInvisibleCharacterAfterItsRootDotRejected(): void
+	{
+		$this->assertNull(pfb_dnsbl_query("com.\u{FE00}", 'A', 0.0));
+		$this->assertFileDoesNotExist($this->channel());
+		$logs = (string) @file_get_contents($GLOBALS['pfb']['log']) . (string) @file_get_contents($GLOBALS['pfb']['errlog']);
+		$this->assertStringContainsString('pfb_dnsbl_query rejected an invalid domain', $logs);
+	}
+
 	public function testOverlongDomainRejected(): void
 	{
 		// PFB_FILTER_DOMAIN requires strlen() < 255.

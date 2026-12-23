@@ -257,4 +257,17 @@ final class TextAreaDecodeTest extends TestCase
 			$this->assertSame(['a.com', 'b.com'], pfb_text_area_decode($in, true, false, true));
 		});
 	}
+
+	// --- issue #5469: an invisible character after the root dot of a custom list or whitelist name ---
+
+	public function testInvisibleCharacterAfterTheRootDotIsReadLikeTheRootDotAlone(): void
+	{
+		self::underCLocale(function (): void {
+			$plain = self::enc('example.com.', '.example.org.');
+			$marked = self::enc("example.com.\u{FE00}", ".example.org.\u{E0100}");
+			$this->assertSame("example.com.\n.example.org.\n", pfb_text_area_decode($plain, false, true, true));
+			$this->assertSame(pfb_text_area_decode($plain, false, true, true), pfb_text_area_decode($marked, false, true, true));
+			$this->assertSame(pfb_text_area_decode($plain, true, false, true), pfb_text_area_decode($marked, true, false, true));
+		});
+	}
 }

@@ -2477,7 +2477,7 @@ function pfb_idn_to_ascii_wildcard(string $host): string {
 	if (pfb_is_blank($host)) {
 		return '';
 	}
-	$ascii = pfb_idn_to_ascii($host);
+	$ascii = pfb_idn_to_ascii(pfb_idn_root_dot($host));
 	if (empty($ascii)) {
 		return '';
 	}
@@ -2877,6 +2877,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			// nontransitional CONTEXTJ validation rejects forbidden joiner placements.
 			$candidate = $input;
 			if (preg_match('/[^\x00-\x7F]/', $input)) {
+				$input     = pfb_idn_root_dot($input);
 				$candidate = pfb_idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 				$candidate = empty($candidate) ? FALSE : $candidate;
 			}
@@ -2894,8 +2895,11 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			// read time, so what is returned on success must not change. issue #1812:
 			// validation uses nontransitional CONTEXTJ checks; read conversion stays
 			// on pfb_idn_to_ascii_wildcard()'s existing default semantics.
+			// In this case and in TLD and HOSTNAME, an invisible character after the root dot is
+			// dropped from what is returned, since the Alerts buttons and the Sync targets use it.
 			$candidate = $input;
 			if (preg_match('/[^\x00-\x7F]/', $input)) {
+				$input    = pfb_idn_root_dot($input);
 				$wildcard = str_starts_with($input, '.');
 				$host      = $wildcard ? substr($input, 1) : $input;
 				if (pfb_is_blank($host)) {
@@ -2929,6 +2933,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			// placement and returning the joiner-bearing original.
 			$candidate = $input;
 			if (preg_match('/[^\x00-\x7F]/', $input)) {
+				$input     = pfb_idn_root_dot($input);
 				$candidate = pfb_idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 				$candidate = empty($candidate) ? FALSE : $candidate;
 			}
@@ -24639,10 +24644,13 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 	$entry_detail	= NULL;
 	$url_route	= '';
 	if ($format == 'whois') {
-		if (empty(pfb_filter($list_url, PFB_FILTER_DOMAIN, 'pfb_download'))) {
+		// The checked name is the one looked up: it drops an invisible character after the root dot.
+		$checked = pfb_filter($list_url, PFB_FILTER_DOMAIN, 'pfb_download');
+		if (empty($checked)) {
 			pfb_logger("\n Failed", 2);
 			return PfbDownloadResult::failure();
 		}
+		$list_url = (string) $checked;
 	}
 	elseif ($format == 'asn') {
 		if (empty(pfb_filter($list_url, PFB_FILTER_ALNUM, 'pfb_download'))) {
@@ -30353,8 +30361,9 @@ function pfb_unlock($mode, $type, $filename_unlock, $remove='', $r_type='') {
 			while (($line = @fgetcsv($handle)) !== FALSE) {
 				$entry = (string) ($line[0] ?? '');
 				$entry_type = (string) ($line[1] ?? '');
+				// A domain row with no name, or whose checked name differs from its stored text, cannot be locked again.
 				$entry_ok = ($type == 'ip') ? !empty(pfb_filter($entry, PFB_FILTER_IP, 'pfb_unlock'))
-				    : !empty(pfb_filter($entry, PFB_FILTER_DOMAIN, 'pfb_unlock'));
+				    : ($entry !== '' && pfb_filter($entry, PFB_FILTER_DOMAIN, 'pfb_unlock') === $entry);
 				if ($entry_ok && !empty(pfb_filter($entry_type, PFB_FILTER_WORD, 'pfb_unlock'))) {
 					$filename_unlock[$entry] = $entry_type;
 				}
