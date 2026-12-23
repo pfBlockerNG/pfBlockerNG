@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,12 +15,29 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedbundle"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/starscript"
 )
 
-// shippedScripts is Core's built-in list-script folder (its share's list_scripts, #4454), where the AWS region pre-scripts
-// ship, searched before the admin's.
-const shippedScripts = "../../../src/usr/local/pkg/pfblockerng/core/share/list_scripts"
+// shippedScripts is a folder with the list scripts of the feeds bundle the package ships (#5692), as Core's built-in one.
+var shippedScripts string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "list_scripts")
+	if err != nil {
+		panic(err)
+	}
+	shippedScripts = dir
+	bundle := feedbundle.Newest(log.Printf, "../../../src/usr/local/pkg/pfblockerng/core/share/feeds.bundle")
+	for name, content := range bundle.Scripts {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			panic(err)
+		}
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
 
 // runShippedStar runs the shipped pre-script name on a copy of feed and returns the result, the staged rows and the log.
 func runShippedStar(t *testing.T, name, feed, family string) (PreScriptResult, string, string) {

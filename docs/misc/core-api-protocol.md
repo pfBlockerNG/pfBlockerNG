@@ -256,10 +256,11 @@ A `.star` hook runs in Core on every platform, never on the Outpost and never as
 | `GetGeoISOs` | none | `{"isos"}`: the GeoIP country folder's ISO list (`.geoip_isos`), as one comma-separated string; `""` before a conversion published one. Read-only (issue #4453) |
 | `CheckListed` | `rows`: `[{"action" (block, permit or match), "list", "feed", "entry", "address"}]`, as rows of the block, permit and match logs name them | `{"rows": [{"listed", "feed", "entry", "alias", "reputation", "custom"}]}`, in the order asked: `listed`, with `feed`, `entry` and `alias` empty, when that entry is still in that feed's published list; otherwise the feed that holds the address now and its entry, `""` when none does, the feeds of the group of `list` first, as [the event log](#the-event-log) looks for it. A row of an ET IQRisk category (`feed` holds a `:`) is compared with the categories alone. `alias` is the alias the last Update of scope `ip` or `both` (for DNSBLIP's list, also `dnsbl`) published that list in: its group's; for a country's, the continent that holds the entry; for a category, that of a feed the row names. Of two, it is `list` itself. It is `""` for a listed row, for no feed, and for a list published in no alias. `reputation` is the /24 that Reputation blocks as a whole and that holds the address now, also of a listed row, else `""` (issue #5134). Then `entry` of a row that is not listed is the feed's own entry, as the last Update read it, or `feed` is the fixed word `Reputation` and `entry` the /24 when no feed of the group has the address itself. `custom`, `false` without a /24, is whether the group's Custom List, as published, holds the address: no Suppression or unlock opens that list. It follows the published lists, so until the host has applied them the firewall may still hold the address in another table. Read-only; `unavailable` in a Core without the event log (issue #4725) |
 | `GeoLookup` | `address` | `{"country", "asn"}`: the ISO code the GeoIP database holds for the address, and the record of the ASN database as one text (`ASN:  AS64500 \| domain:  example.com \| name:  Example Inc. \|`); `""` for what they do not hold, and for a database that is not there. Read-only; only in a Core with `--db-dir` (issue #4724) |
-| `ListListScripts` | none | `{"scripts": [{"name", "builtin"}]}`: the list scripts Core keeps, the built-ins in its share (`builtin` true) first, then the admin's, each sorted by name; an admin script a built-in shadows is not listed. Read-only (issue #4454) |
+| `ListListScripts` | none | `{"scripts": [{"name", "builtin"}]}`: the list scripts Core keeps, the built-ins (`builtin` true) first, then the admin's, each sorted by name; an admin script a built-in shadows is not listed. Read-only (issue #4454) |
 | `ReadListScript` | `name` | `{"name", "builtin", "content"}`: the script a feed's bare `name` finds; `not_found` for none. Read-only |
 | `SaveListScript` | `requestId`, `name`, `content`, `create` (optional, default false) | `{}`: the admin's script `name` holds `content` (a shell or Python script executable, a Starlark one only read), written whole; `invalid_argument` for a [reserved name](#list-scripts), and with `create` true `conflict` for a name the admin already has, which keeps its content |
 | `DeleteListScript` | `requestId`, `name` | `{}`: the admin's script is gone; `not_found` for none, `conflict` for a built-in |
+| `GetFeedCatalog` | `locale` (optional, such as `pt_BR`) | `{"version", "catalog", "texts": {key: text}}`: [the feeds bundle](#the-feeds-bundle) Core uses: its version, its catalog, and every text that the catalog names, in `locale` or else in its base language or English. The texts are plain text and the links come from a file, so a page escapes both. `unavailable` without a valid bundle. Read-only (issue #5692) |
 | `CheckFeedURL` | `url`, `rsync` (optional boolean: the feed's format is rsync) | `{"allowed": bool, "reason"}`: whether a feed download would accept `url`, by the download's own gate (`feedfetch.Policy.Check`) over the `ingest` and `schedule` projections' feed-host policy; `reason`, only on a refusal, says why. Literal hosts are vetted as written, names are resolved by Core. Read-only; only in a Core started with `--update-loop` (issue #4510) |
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests. `version` (issue #4978) is the
@@ -2737,9 +2738,9 @@ is answered `not_found`, as for any method Core does not have.
 
 ## List scripts
 
-Core keeps the list scripts a feed's `script_pre` and `script_post` name (issue #4454). The built-ins ship in Core's share
-(`list_scripts` beside `dnsbl_psl`) and are searched first; the admin's sit in `list_scripts` in `--state-dir`, which only the
-list-script methods change. No flag names a folder of them. A name is one file name, stripped of leading and trailing white
+Core keeps the list scripts a feed's `script_pre` and `script_post` name (issue #4454). The built-ins come from [the feeds
+bundle](#the-feeds-bundle) and are searched first: Core writes them to `builtin_scripts` in `--state-dir` when it starts. The admin's
+sit in `list_scripts` there, which only the list-script methods change. No flag names a folder of them. A name is one file name, stripped of leading and trailing white
 space: `ip_pre_`, `ip_post_`, `dnsbl_pre_` or `dnsbl_post_`, then the rest of the name (possibly empty, as 4.0's `ip_pre_*.sh` match allowed), then `.star`, `.sh` or `.py`, with no control or
 format character; anything else is `invalid_argument` (`name`). A feed stores the bare name, so a saved reference survives
 the move. A name with `pfB_` after the group prefix (`ip_pre_pfB_AWS_EU.star`), in any letter case, is reserved for the built-ins
@@ -2760,6 +2761,23 @@ stays for the next run to compare (`pfb_list_scripts_import()`, pinned by `ListS
 helper file a 4.0 script ran beside it does not. The exception is the 25 AWS region scripts 3.3 and 4.0 shipped
 (`ip_pre_AWS_<region>.sh`): an install or upgrade removes them from both folders before the import, edited or not, and points
 the IP lists that name one at `ip_pre_pfB_AWS_<region>.star` (`pfb_list_scripts_star_retire()`, issue #5173).
+
+## The feeds bundle
+
+Issue #5692. The catalog of feeds, the built-in list scripts and all their texts are released by
+[pfBlockerNG/feeds](https://github.com/pfBlockerNG/feeds) as one signed file, whose format its README describes. The package ships a
+release as `feeds.bundle` in Core's share. When Core starts, it uses the newer of that file and `feeds.bundle` in `--state-dir`. Nothing
+writes the second one yet. A package that ships a newer release than the kept one therefore wins.
+
+`go/pfb_core/feedbundle` refuses a file, whole, and Core logs why, when:
+
+- the public key in that package does not accept the signature in the first line;
+- its `format` is above the one this Core reads;
+- its content could do harm or names something that is not there: a script whose name is a path or an administrator's, a header or
+  group that is no word, an address or link that is not http, https or (a link) mailto, or a script, credential set or English text
+  that the bundle lacks.
+
+Without a valid file, `GetFeedCatalog` answers `unavailable`, and the built-in scripts stay as the last start left them.
 
 ## Logs in the service's output
 

@@ -15,18 +15,15 @@ import (
 	"unicode/utf8"
 )
 
-// listScripts is Core's store of list scripts (#4454): the built-ins it ships in its share, searched first, and the admin's,
-// kept in its own state and changed only through ListListScripts, ReadListScript, SaveListScript and DeleteListScript. A
+// listScripts is Core's store of list scripts (#4454): the built-ins of the feeds bundle (#5692), searched first, and the
+// admin's, changed only through ListListScripts, ReadListScript, SaveListScript and DeleteListScript. A
 // feed names its script by bare file name, which an Update looks up in dirs().
 type listScripts struct {
-	builtin string // <share>/list_scripts; "": Core found no share, so no built-ins
+	builtin string // <state-dir>/builtin_scripts, which ship fills
 	admin   string // <state-dir>/list_scripts
 }
 
 func (s listScripts) dirs() []string {
-	if s.builtin == "" {
-		return []string{s.admin}
-	}
 	return []string{s.builtin, s.admin}
 }
 
@@ -52,11 +49,28 @@ func scriptName(raw string) (string, error) {
 // an admin's: pfB_ after the group prefix, in any letter case.
 var reservedScript = regexp.MustCompile(`^(ip|dnsbl)_(pre|post)_(?i:pfB_)`)
 
-// builtinHas is whether name is one of the share's scripts.
-func (s listScripts) builtinHas(name string) bool {
-	if s.builtin == "" {
-		return false
+// ship makes the built-ins those of scripts. An Update that an earlier Core started may still read them, so a file changes at
+// once or not at all, and one that is right already stays.
+func (s listScripts) ship(scripts map[string]string) error {
+	for name, content := range scripts {
+		if old, err := os.ReadFile(filepath.Join(s.builtin, name)); err == nil && string(old) == content {
+			continue
+		}
+		if err := writeScript(s.builtin, name, content, 0o644, false); err != nil {
+			return err
+		}
 	}
+	entries, err := os.ReadDir(s.builtin)
+	for _, e := range entries {
+		if _, ok := scripts[e.Name()]; !ok {
+			err = errors.Join(err, os.RemoveAll(filepath.Join(s.builtin, e.Name())))
+		}
+	}
+	return err
+}
+
+// builtinHas is whether name is one of the built-ins.
+func (s listScripts) builtinHas(name string) bool {
 	info, err := os.Lstat(filepath.Join(s.builtin, name))
 	return err == nil && info.Mode().IsRegular()
 }
@@ -91,9 +105,6 @@ func (s listScripts) wrap(methods map[string]method) {
 			dir     string
 			builtin bool
 		}{{s.builtin, true}, {s.admin, false}} {
-			if d.dir == "" {
-				continue
-			}
 			names, err := listed(d.dir)
 			if err != nil {
 				return nil, err

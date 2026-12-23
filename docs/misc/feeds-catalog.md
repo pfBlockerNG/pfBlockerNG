@@ -3,6 +3,19 @@
 `src/usr/local/www/pfblockerng/pfblockerng_feeds.json` lists the feeds that the Feeds page offers. This note covers the part added by
 issue #4983: the credentials a feed needs, and the texts that name them.
 
+## The feeds bundle
+
+[pfBlockerNG/feeds](https://github.com/pfBlockerNG/feeds) holds the catalog, the built-in list scripts and the texts, and releases them
+as one signed file (issue #5692). The package ships a release as `src/usr/local/pkg/pfblockerng/core/share/feeds.bundle`. Core checks
+it, takes the list scripts from it and serves the catalog and the texts through `GetFeedCatalog`
+([core-api-protocol.md](core-api-protocol.md#the-feeds-bundle)).
+
+The pages of pfSense still read `pfblockerng_feeds.json` and `i18n/`. Until they ask Core, make each change of a feed or a text in both
+repositories.
+
+To ship a newer release, replace the file with <https://feeds.pfblockerng.com/feeds.bundle>, never by an edit, and run the tests of
+`go/pfb_core/feedbundle` and `go/pfb_core/feedparse`, which run its scripts.
+
 ## What a feed serves
 
 A feed should be plain text, the same list in text where the provider offers it: the Internet Storm Center's `api/threatlist` answers in
@@ -24,7 +37,7 @@ fails without one while **Require Converter Scripts** is on:
   tag. A script reads at most 128 MiB: a larger list beside it fails.
 - pfBlockerNG's sync with the scope **Policy and lists** sends a shipped script, and the receiver selects it in a group that has
   none. An administrator's own script is a file of one firewall and is never sent.
-- `tests/test_feeds_catalog.py` refuses a script that is not among the built-ins (`core/share/list_scripts/`). A new one is named
+- `tests/test_feeds_catalog.py` refuses a script that is not in the feeds bundle (below). A new one is named
   `<type>_pre_pfB_<Name>.star`.
 
 When a feed moves, its former URL goes into `past_urls`. The Feeds page takes a source with one of them for the feed: it shows the feed as

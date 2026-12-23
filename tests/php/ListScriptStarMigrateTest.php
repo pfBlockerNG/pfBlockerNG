@@ -68,10 +68,12 @@ final class ListScriptStarMigrateTest extends TestCase
 		$migrated = pfb_list_scripts_star_migrate($sections);
 
 		$this->assertNotNull($migrated);
-		$share = dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/core/share/list_scripts';
+		// line 1 is the signature
+		$bundle = explode("\n", (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/core/share/feeds.bundle'), 2)[1];
+		$scripts = json_decode($bundle, TRUE)['scripts'];
 		foreach (self::SHIPPED as $i => $region) {
 			$this->assertSame("ip_pre_pfB_AWS_{$region}.star", $migrated[self::V4][$i]['script_pre']);
-			$this->assertFileExists("{$share}/ip_pre_pfB_AWS_{$region}.star", 'the package ships the script it points the list at');
+			$this->assertArrayHasKey("ip_pre_pfB_AWS_{$region}.star", $scripts, 'the package ships the script it points the list at');
 		}
 		$this->assertSame(['ip_pre_AWS_Mine.sh', 'ip_pre_aws_eu.sh', 'ip_pre_aws_EU.sh', 'ip_pre_custom.sh', ''],
 			array_column(array_slice($migrated[self::V4], count(self::SHIPPED)), 'script_pre'));

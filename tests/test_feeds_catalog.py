@@ -30,7 +30,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-_LIST_SCRIPTS = Path(__file__).parent.parent / "src/usr/local/pkg/pfblockerng/core/share/list_scripts"
+_FEEDS_BUNDLE = Path(__file__).parent.parent / "src/usr/local/pkg/pfblockerng/core/share/feeds.bundle"
 _FEEDS_JSON = Path(__file__).parent.parent / "src" / "usr" / "local" / "www" / "pfblockerng" / "pfblockerng_feeds.json"
 
 # (retired 404 endpoint, live endpoint, section, feed header) per Maltrail feed:
@@ -144,7 +144,7 @@ def test_blocklist_de_6_headers_unique_across_catalog(catalog: dict) -> None:  #
 
 def test_every_script_the_catalog_names_is_shipped(catalog: dict) -> None:  # type: ignore[type-arg]
     """A feed's ``script`` is a built-in pre-script of its group's type, one for the whole group (issue #5136)."""
-    shipped = {path.name for path in _LIST_SCRIPTS.glob("*.star")}
+    shipped = json.loads(_FEEDS_BUNDLE.read_text(encoding="utf-8").split("\n", 1)[1])["scripts"]  # line 1: signature
     named = set()
     for section, prefix in (("ipv4", "ip_pre_"), ("ipv6", "ip_pre_"), ("dnsbl", "dnsbl_pre_")):
         for group, data in catalog[section].items():

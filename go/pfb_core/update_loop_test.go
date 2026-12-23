@@ -78,8 +78,8 @@ func TestWithTheUpdateLoopSwitchOnAnUpdateRunsTheLoopNotTheProgram(t *testing.T)
 		t.Errorf("the adapter ran %d times for the Update, want 2: the Core API's read before launch and the loop's own", n)
 	}
 	paths["settingsCmd"] = adapter.path
-	// issue #4454: the list scripts are Core's own, the built-ins in its share searched before the admin's in its state
-	paths["scriptDirs"] = []any{filepath.Join(paths["shareDir"].(string), "list_scripts"), filepath.Join(c.state, "list_scripts")}
+	// issue #4454: the list scripts are Core's own, the built-ins searched before the admin's
+	paths["scriptDirs"] = []any{filepath.Join(c.state, "builtin_scripts"), filepath.Join(c.state, "list_scripts")}
 	var loop map[string]any
 	if err := json.Unmarshal(workerMembers(t, c, "update.log.request")["loop"], &loop); err != nil {
 		t.Fatalf("the worker request has no loop: %v", err)
