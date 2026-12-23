@@ -236,4 +236,24 @@ final class GeoipAliasTableLoadTest extends TestCase
 		$this->assertStringContainsString($this->continentLoad(), $this->pfctlLog(),
 		    'the continent\'s empty table is loaded from its alias file in the same pass; log: ' . $this->log());
 	}
+
+	public function testAContinentWhoseTableIsEmptyIsLoadedFromItsLastDataWhenItsNewDataCannotBeSaved(): void
+	{
+		$this->africa('192.0.2.8');
+		$group = self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $group);
+		// pf holds the group's table but not the continent's; the continent's new data cannot be saved this pass.
+		$this->tablesHold('192.0.2.1', self::ALIAS);
+		file_put_contents("{$this->dir}/cc/ZZ_v4.txt", "192.0.2.9\n");
+		$orig = "{$this->dir}/orig/" . self::CONTINENT . '.orig';
+		@unlink($orig);
+		$this->assertTrue(mkdir($orig), 'setup: a folder in the place of the saved data makes the save fail');
+
+		$this->assertSame(0, $this->updatePass(TRUE, $group), 'given: no rule changed, so no filter reload; log: ' . $this->log());
+
+		$this->assertSame('192.0.2.8', trim((string) @file_get_contents("{$this->dir}/aliastables/" . self::CONTINENT . '.txt')),
+		    'given: the alias file holds the continent\'s last data');
+		$this->assertStringContainsString($this->continentLoad(), $this->pfctlLog(),
+		    'the continent\'s empty table is loaded from its last data in the same pass; log: ' . $this->log());
+	}
 }
