@@ -12889,6 +12889,31 @@ function pfb_nat_owned_addresses(array $outbound_rules, array $onetoone, array $
 	return ['hosts' => $hosts, 'subnets' => $subnets];
 }
 
+/**
+ * The states read from $pfctl (`pfctl -vv -s state`), each as [its line, its interface]: the indented lines after a state's line
+ * detail it. A floating state prints "all" for its interface, and the one it was made on, when pf knows it, as "origif".
+ * @param resource $pfctl
+ * @return Generator<int, array{string, string}>
+ */
+function pfb_read_states($pfctl): Generator {
+	$state = $if = '';
+	do {
+		$line = @fgets($pfctl);
+		if ($line !== FALSE && preg_match('/^\s/', $line) === 1) {
+			if (preg_match('/^\s+origif: (\S+)/', $line, $m) === 1) {
+				$if = $m[1];
+			}
+			continue;
+		}
+		if ($state !== '') {
+			yield [$state, $if];
+		}
+		$state = rtrim((string) $line, "\x00..\x1F");
+		$if = (string) strtok($state, " \t");
+	} while ($line !== FALSE);
+}
+
+
 // Split one `pfctl -s state` line into its interface and every address on it, ports
 // removed. pfctl prints 6 fields for an un-translated state (`if proto A -> B state`,
 // or `<-`), 7 when one side was translated (`A (A') -> B` or `A <- B (B')`) and 8 when
@@ -17595,8 +17620,9 @@ function pfb_remove_states() {
 	}
 	unset($custom);
 
-	$state_lines = $other_lines = $unknown_lines = 0;
-	$unknown_sample = $last_line = '';
+	$state_lines = $other_lines = $floating_lines = $unknown_lines = 0;
+	$floating_sample = $unknown_sample = $state = '';
+	$sample		= static fn (string $line): string => addcslashes(substr($line, 0, 200), "\0..\37\177..\377");
 	$examined	= array();
 	$excluded	= array();
 	$states		= array();
@@ -17604,40 +17630,34 @@ function pfb_remove_states() {
 	$states[6]	= array();
 
 	// Read the state table straight from pfctl: no dump file at a fixed name in /tmp.
-	if (($s_handle = @popen("{$pfb['pfctl']} -s state 2>&1", 'r')) !== FALSE) {
-		while (($sline = @fgets($s_handle)) !== FALSE) {
-			if (trim($sline) === '') {
-				continue;
-			}
-			$last_line = trim($sline);
-
+	if (($s_handle = @popen("{$pfb['pfctl']} -vv -s state 2>&1", 'r')) !== FALSE) {
+		foreach (pfb_read_states($s_handle) as [$state, $s_if]) {
 			// SAMPLE : em0 udp 93.15.36.22:6881 -> 192.168.0.3:681		MULTIPLE:MULTIPLE
 			// SAMPLE : pppoe0 udp 35.170.3.40:57197 (192.168.0.45:681) -> 22.41.123.206:1001	MULTIPLE:MULTIPLE
 			// SAMPLE : em0 tcp 2001:65c:1398:101:124[443] <- 2001:170:2f:3e:a4c4:7b23:fe5f:b36e[52725]	FIN_WAIT_2:FIN_WAIT_2
 
-			// Every address on the line is a candidate: either end, and a NAT
-			// translation address in parentheses.
-			$parsed = pfb_state_line_addresses($sline);
-			if ($parsed === NULL) {
-				$s_if = strtok(trim($sline), " \t");
-				if ($s_if !== FALSE && isset($pfb_int[$s_if])) {
-					$state_lines++;
-					if ($unknown_lines++ == 0) {
-						$unknown_sample = addcslashes(substr(trim($sline), 0, 200), "\0..\37\177..\377");
-					}
-				} else {
-					$other_lines++;
+			// Validate states for pfB Interfaces only
+			if ($s_if === 'all') {
+				if ($floating_lines++ == 0) {
+					$floating_sample = $sample($state);
 				}
 				continue;
 			}
-
-			// Validate states for pfB Interfaces only
-			if (!isset($pfb_int[$parsed['if']])) {
+			if (!isset($pfb_int[$s_if])) {
 				$other_lines++;
 				continue;
 			}
 			$state_lines++;
-			$state = rtrim($sline, "\x00..\x1F");
+
+			// Every address on the line is a candidate: either end, and a NAT
+			// translation address in parentheses.
+			$parsed = pfb_state_line_addresses($state);
+			if ($parsed === NULL) {
+				if ($unknown_lines++ == 0) {
+					$unknown_sample = $sample($state);
+				}
+				continue;
+			}
 
 			foreach ($parsed['addrs'] as $s_ip) {
 				$examined[$s_ip] = TRUE;
@@ -17694,7 +17714,7 @@ function pfb_remove_states() {
 	unset($pfb_local, $pfb_localsub, $custom_supp, $excluded);
 	// pfctl ends with its error, after any states it printed before it.
 	if ($dump_rc !== 0) {
-		pfb_logger("\n Kill States skipped: pfctl -s state failed: " . ($last_line !== '' ? $last_line : "exit {$dump_rc}") . "\n", 1);
+		pfb_logger("\n Kill States skipped: pfctl -vv -s state failed: " . ($state !== '' ? $state : "exit {$dump_rc}") . "\n", 1);
 		return;
 	}
 
@@ -17703,6 +17723,9 @@ function pfb_remove_states() {
 	    . " ] IPv6 address(es) against [ " . count($pfb_tables) . " ] table(s)";
 	if ($other_lines > 0) {
 		$log .= "\n[ {$other_lines} ] state line(s) on other interfaces skipped";
+	}
+	if ($floating_lines > 0) {
+		$log .= "\n[ {$floating_lines} ] floating state(s) without an interface skipped, first: {$floating_sample}";
 	}
 	if ($unknown_lines > 0) {
 		$log .= "\n[ {$unknown_lines} ] state line(s) of an unrecognised format skipped, first: {$unknown_sample}";
