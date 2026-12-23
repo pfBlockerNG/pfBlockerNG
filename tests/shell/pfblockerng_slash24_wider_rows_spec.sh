@@ -114,6 +114,21 @@ Describe 'reputation_pmax() keeps a row wider than the /24 it starts in'
 		The value "$(s24_rows ${masterfile})" should equal 'A_v4 198.51.100.0/22 B_v4 198.51.100.0/24'
 	End
 
+	It "gives the /24 to a Custom List that lost its hosts when a feed holds only a /22 of it"
+		max=1
+		printf '198.51.100.0/22\n' > "${pfbdeny}A_v4.txt"
+		printf '198.51.100.1\n198.51.100.2\n' > "${pfbdeny}Cust_v4.txt"
+		printf 'Cust_v4\n' > "$pfbcustomlists"
+		printf 'A_v4 198.51.100.0/22\nCust_v4 198.51.100.1\nCust_v4 198.51.100.2\n' > "$masterfile"
+
+		When call reputation_pmax
+		The status should be success
+		The stdout should include 'Reputation - pMax Stats'
+		The value "$(s24_rows ${pfbdeny}A_v4.txt)" should equal '198.51.100.0/22'
+		The value "$(s24_rows ${pfbdeny}Cust_v4.txt)" should equal '198.51.100.0/24'
+		The value "$(s24_rows ${masterfile})" should equal 'A_v4 198.51.100.0/22 Cust_v4 198.51.100.0/24'
+	End
+
 	It 'changes no list and no masterfile row when only wider rows put a /24 over the limit'
 		max=1
 		printf '198.51.100.0/22\n198.51.100.0/23\n' > "${pfbdeny}A_v4.txt"
