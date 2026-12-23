@@ -89,7 +89,14 @@ final class FilterlogRuleSideTest extends TestCase
 			'a rule of a port forward' => ['from <pfB_Threats_v4:3> to 10.0.0.5 port = https flags S/SA keep state label "NAT auto rule"', 'in', 'pass in log quick on em0 reply-to (em0 192.0.2.1) inet proto tcp'],
 			'a list of sources, one of them the alias' => ["from <pfB_Threats_v4:3> to any label \"USER_RULE\" ridentifier 5418201\n@7(0) block drop in log quick on em0 inet from 192.0.2.0/24 to any label \"USER_RULE\"", 'in'],
 			'lists with the alias on both sides' => ["from <pfB_Threats_v4:3> to 10.0.0.5 label \"USER_RULE\" ridentifier 5418201\n@7(0) block drop in log quick on em0 inet from 192.0.2.7 to <pfB_Threats_v4:3> label \"USER_RULE\"", NULL],
+			// pfctl prints a source OS in quotes in front of the destination, and one more label with the tracker.
+			'a source OS, alias is the destination' => ['from any os "Linux" to <pfB_Threats_v4:2> flags S/SA label "USER_RULE: own rule" label "id:5418201"', 'out', 'block drop in log quick on em0 inet proto tcp'],
+			'a source OS, alias is the source' => ['from <pfB_Threats_v4:2> os "Linux" to any flags S/SA label "USER_RULE: own rule" label "id:5418201"', 'in', 'block drop in log quick on em0 inet proto tcp'],
+			'a source OS, an alias on both sides' => ['from <pfB_Threats_v4:2> os "Linux" to <pfB_Servers_v4:2> flags S/SA label "USER_RULE: own rule" label "id:5418201"', NULL, 'block drop in log quick on em0 inet proto tcp'],
+			'the label holds a label and the other side' => ['from any to <pfB_Threats_v4:3> label "USER_RULE: a label "b" from <pfB_Threats_v4>"', 'out'],
+			'a rule on two interfaces' => ["from <pfB_Threats_v4:3> to any label \"USER_RULE\" ridentifier 5418201\n@7(0) block drop in log quick on em1 inet from <pfB_Threats_v4:3> to any label \"USER_RULE\"", 'in'],
 			'an alias on both sides' => ['from <pfB_Threats_v4:3> to <pfB_Servers_v4:3> label "USER_RULE: auto rule"', NULL],
+			// The rule list takes such a rule for one of pfBlockerNG's, by its label. This case only says that it has no side.
 			'the alias only in the label' => ['from any to any label "USER_RULE: not <pfB_Threats_v4:3>"', NULL],
 		];
 	}
