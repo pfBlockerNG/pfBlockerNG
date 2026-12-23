@@ -10,7 +10,8 @@ routes by a gateway (policy routing), rules for single ICMP types, and floating 
 
 * the runner opens a connection to a port forward from the WAN side, and the simulator and pf's states agree on it;
 * the same holds for civm's connections with rules in the anchors that pfSense's ruleset steps into, as
-  OpenVPN fills them, and with routes that have two next hops.
+  OpenVPN fills them, and with routes that have two next hops;
+* and with IPsec policies whose tunnel, with fixed keys, ends on civm.
 
 The same over IPv6, with NPt in place of the 1:1 NAT. Nothing on the WAN answers there, so only the first packets are
 compared; a connection from the WAN is one SYN that the box puts into its own WAN interface. Run it on the pool::
@@ -49,7 +50,7 @@ BLOCKED_PORT, REJECTED_PORT = 9, 10  # ports of VICTIM and VICTIM6 that floating
 ONE_TO_ONE = ("192.168.1.77", "192.168.89.77")  # 1:1 NAT: a LAN address of civm and its WAN address
 ROUTED = "192.168.1.78"  # a LAN address of civm whose traffic a rule sends to the WAN gateway
 # go/fwsim/model.go: Verdict, StepKind and Point
-UNKNOWN, PASSED, BLOCKED, REJECTED = 0, 1, 2, 3
+UNKNOWN, PASSED, BLOCKED, REJECTED, NO_ROUTE = 0, 1, 2, 3, 4
 STEP_FILTER, STEP_TRANSLATION, STEP_ROUTE = 0, 1, 2
 INGRESS = 0
 POINTS = (INGRESS, 5)  # and Egress
@@ -59,10 +60,16 @@ VICTIM6 = "fec0::9"  # inside the WAN's IPv6 network, where nothing has it
 NPT = ("fd00:5138::", "2001:db8:5138::")  # NPt: a second /64 of the LAN and what the WAN sees of it
 NPT_HOST, NPT_ROUTED = "5", "6"  # civm's hosts in it; a rule sends the traffic of the second to the WAN's IPv6 gateway
 
+PEER = "192.168.1.79"  # a LAN address of civm: the far end of the IPsec tunnels
+# The /24 networks that IPsec policies are for: of a tunnel, of one that translates the LAN to NATTED, of a policy
+# without keys and of one that discards; and an IPv6 /64 in a tunnel
+TUNNEL, TUNNEL_NAT, NATTED, NO_KEYS, DISCARDED = "10.51.38", "10.51.39", "10.51.40", "10.51.41", "10.51.42"
+TUNNEL6 = "2001:db8:5140::"
+
 SAVE = "/var/tmp/smoke5138_saved.json"
 SETUP_PHP = """
 require_once('gwlb.inc');
-$saved = json_encode([config_get_path('nat', []), config_get_path('filter', [])]);
+$saved = json_encode([config_get_path('nat', []), config_get_path('filter', []), config_get_path('ipsec', [])]);
 if ($saved === FALSE || file_put_contents('%(save)s', $saved) !== strlen($saved)) { exit(1); }
 $gateway = $address = [];
 foreach (return_gateways_array() as $name => $g) {
@@ -98,6 +105,22 @@ array_unshift($filter,
         'source' => ['address' => '%(npt_in)s/64'], 'destination' => ['any' => '']]),
     $rule(['type' => 'pass', 'interface' => 'wan', 'ipprotocol' => 'inet6', 'protocol' => 'tcp',
         'source' => ['any' => ''], 'destination' => ['address' => '%(npt_host)s', 'port' => '22']]));
+// IPsec, for its rules alone: nothing starts its daemon. The second tunnel translates the LAN on its way in.
+$net = static function (string $address): array {
+    return ['type' => 'network', 'address' => $address, 'netbits' => '24'];
+};
+$phase2 = ['ikeid' => '1', 'mode' => 'tunnel', 'protocol' => 'esp', 'localid' => $net('192.168.1.0')];
+config_set_path('ipsec', [
+    'phase1' => [['ikeid' => '1', 'iketype' => 'ikev2', 'interface' => 'lan', 'protocol' => 'inet',
+        'remote-gateway' => '%(peer)s', 'authentication_method' => 'pre_shared_key', 'descr' => '%(tag)s']],
+    'phase2' => [$phase2 + ['uniqid' => '%(tag)sa', 'reqid' => '1', 'remoteid' => $net('%(tunnel)s.0')],
+        $phase2 + ['uniqid' => '%(tag)sb', 'reqid' => '2', 'remoteid' => $net('%(tunnel_nat)s.0'),
+            'natlocalid' => $net('%(natted)s.0')]]]);
+array_unshift($filter,
+    $rule(['type' => 'block', 'floating' => 'yes', 'quick' => 'yes', 'direction' => 'out', 'interface' => 'enc0',
+        'protocol' => 'tcp', 'source' => ['any' => ''], 'destination' => ['any' => '', 'port' => '%(blocked)d']]),
+    $rule(['type' => 'pass', 'interface' => 'enc0', 'protocol' => 'tcp', 'source' => ['any' => ''],
+        'destination' => ['address' => '%(victim)s', 'port' => '%(port)d']]));
 config_set_path('filter/rule', $filter);
 $forward = static function (string $family, string $port, string $target, string $local, string $reflection): array {
     return ['interface' => 'wan', 'ipprotocol' => $family, 'protocol' => 'tcp', 'source' => ['any' => ''],
@@ -124,9 +147,10 @@ echo 'WAN ' . get_real_interface('wan') . ' ' . get_interface_ip('wan') . ' ' . 
 """
 RESTORE_PHP = """
 $saved = file_exists('%(save)s') ? json_decode(file_get_contents('%(save)s'), TRUE) : NULL;
-if (is_array($saved) && count($saved) === 2 && is_array($saved[0]) && is_array($saved[1])) {
+if (is_array($saved) && count($saved) === 3 && is_array($saved[0]) && is_array($saved[1])) {
     config_set_path('nat', $saved[0]);
     config_set_path('filter', $saved[1]);
+    config_set_path('ipsec', $saved[2]);
     if (write_config('pfBlockerNG smoke: #5138 rules removed') === -1) { exit(1); }
     unlink('%(save)s');
     echo 'RESTORED';
@@ -168,6 +192,10 @@ def box(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[Box]:
         "npt_out": NPT[1],
         "npt_host": NPT[0] + NPT_HOST,
         "npt_routed": NPT[0] + NPT_ROUTED,
+        "peer": PEER,
+        "tunnel": TUNNEL,
+        "tunnel_nat": TUNNEL_NAT,
+        "natted": NATTED,
     }
     with contextlib.ExitStack() as undo:  # each step undone on its own, whatever happens to the others
         undo.callback(server.stop)
@@ -801,3 +829,133 @@ def test_a_rule_on_the_way_out_checks_the_route_for_the_interface_it_leaves_by(
     before = _rule(box.vm, rule)[1]
     _open(client_vm, box.client6, 40623, VICTIM6, URPF_PORT_OUT)
     assert _rule(box.vm, rule)[1] > before, f"pf did not count the connection on {rule}"
+
+
+@pytest.fixture(scope="module")
+def tunnel(box: Box, client_vm: SmokeVM) -> Iterator[None]:
+    """IPsec tunnels with fixed keys between the box's LAN address and PEER on civm, and policies without one."""
+    run = functools.partial(box.vm.ssh, "/bin/sh", "-c")
+    on_client = functools.partial(_client, client_vm)
+    aes, sha = (f"0x{bytes(range(n)).hex()}" for n in (16, 32))
+    ways = [(PFSENSE_LAN_IP, PEER, spi) for spi in (0x5138, 0x5139)] + [(PEER, PFSENSE_LAN_IP, 0x513A)]
+    keys = [
+        f"add {src} {dst} esp {spi} -m tunnel -u {2 if spi == 0x5139 else 1} "
+        f"-E rijndael-cbc {aes} -A hmac-sha2-256 {sha};"
+        for src, dst, spi in ways
+    ]
+    out, back = f"esp/tunnel/{PFSENSE_LAN_IP}-{PEER}", f"esp/tunnel/{PEER}-{PFSENSE_LAN_IP}"
+    policies = [
+        f"spdadd 0.0.0.0/0 {TUNNEL}.0/24 any -P out ipsec {out}/unique:1;",
+        f"spdadd {TUNNEL}.0/24 0.0.0.0/0 any -P in ipsec {back}/unique:1;",
+        f"spdadd 192.168.1.0/24 {TUNNEL_NAT}.0/24 any -P out ipsec {out}/unique:2;",
+        f"spdadd ::/0 {TUNNEL6}/64 any -P out ipsec {out}/unique:1;",
+        f"spdadd 0.0.0.0/0 {NO_KEYS}.0/24 any -P out ipsec {out}/unique:3;",
+        f"spdadd 0.0.0.0/0 {DISCARDED}.0/24 any -P out discard;",
+    ]
+    with contextlib.ExitStack() as undo:
+        undo.callback(_done, run, "ifconfig enc0 down")
+        _done(run, "ifconfig enc0 up")
+        undo.callback(_done, run, "echo 'flush; spdflush;' | setkey -c")
+        _done(run, "echo '" + "\n".join(keys + policies) + "' | setkey -c")
+        listed = run("setkey -DP").stdout
+        print(listed, flush=True)
+        assert listed.count("\tout ") == 5, f"the box did not take the policies:\n{listed}"
+
+        for addr in (f"{PEER}/24 dev $dev", f"{TUNNEL}.1/32 dev lo"):
+            undo.callback(_done, on_client, f"ip addr del {addr}")
+            _done(on_client, f"ip addr replace {addr}")
+        undo.callback(_done, on_client, "ip xfrm policy flush; ip xfrm state flush")
+        for src, dst, spi in ways:
+            _done(
+                on_client,
+                f"ip xfrm state add src {src} dst {dst} proto esp spi {spi} reqid 1 mode tunnel "
+                f"enc 'cbc(aes)' {aes} auth-trunc 'hmac(sha256)' {sha} 128",
+            )
+        _done(
+            on_client,
+            f"ip xfrm policy add src {TUNNEL}.0/24 dst 0.0.0.0/0 dir out "
+            f"tmpl src {PEER} dst {PFSENSE_LAN_IP} proto esp reqid 1 mode tunnel",
+        )
+        for net in (TUNNEL, TUNNEL_NAT, NO_KEYS, DISCARDED):
+            undo.callback(_done, on_client, f"ip route del {net}.9/32 via {PFSENSE_LAN_IP} dev $dev")
+            _done(on_client, f"ip route replace {net}.9/32 via {PFSENSE_LAN_IP} dev $dev")
+        undo.callback(h.unpin_client_route6, client_vm, f"{TUNNEL6}9")
+        h.pin_client_route6(client_vm, f"{TUNNEL6}9", h.get_lan_ipv6(box.vm))
+        yield
+
+
+@pytest.mark.usefixtures("tunnel")
+@pytest.mark.parametrize("case", ["ipv4", "translated", "ipv6"])
+def test_a_connection_into_an_ipsec_tunnel(box: Box, client_vm: SmokeVM, case: str) -> None:
+    """Given a connection that an IPsec policy takes, the simulator sends it out by enc0, as pf's states have it."""
+    src, dst, out, kinds = {
+        "ipv4": (CLIENT_LAN_IP, f"{TUNNEL}.9", CLIENT_LAN_IP, []),
+        "translated": (CLIENT_LAN_IP, f"{TUNNEL_NAT}.9", f"{NATTED}.{CLIENT_LAN_IP.rsplit('.', 1)[1]}", ["binat"]),
+        "ipv6": (box.client6, f"{TUNNEL6}9", box.client6, []),
+    }[case]
+    sport = 40700 + ["ipv4", "translated", "ipv6"].index(case)
+    packet = _packet(box.lan, src, sport, dst, 80)
+    result = _compare(box, packet, lambda: _open(client_vm, src, sport, dst, 80), kinds, out, (dst, 80))
+    route = next(s for s in result["Steps"] if s["Kind"] == STEP_ROUTE)["Routes"]
+    assert [(r["Out"], r["NextHop"]) for r in route] == [("enc0", PEER)], f"not into the tunnel: {route}"
+
+
+@pytest.mark.usefixtures("tunnel")
+def test_a_connection_out_of_an_ipsec_tunnel(box: Box, client_vm: SmokeVM) -> None:
+    """Given a connection that arrives through the tunnel, the simulator and pf agree on it, in on enc0."""
+    src, dst = f"{TUNNEL}.1", (VICTIM, box.port)
+    _compare(box, _packet("enc0", src, 40710, *dst), lambda: _open(client_vm, src, 40710, *dst), [], src, dst)
+
+
+@pytest.mark.usefixtures("tunnel")
+@pytest.mark.parametrize("way", ["in", "out"])
+def test_pf_blocks_on_ipsecs_interface_what_the_simulator_says(box: Box, client_vm: SmokeVM, way: str) -> None:
+    """Given a connection that no rule passes out of the tunnel, or that a rule blocks into it, the two agree."""
+    iface, src, dst = ("enc0", f"{TUNNEL}.1", VICTIM) if way == "in" else (box.lan, CLIENT_LAN_IP, f"{TUNNEL}.9")
+    sport = 40720 + (way == "in")
+    result = _simulate(box.vm, _packet(iface, src, sport, dst, BLOCKED_PORT))
+    rule = result["Steps"][-1]["Rule"]
+    assert result["Verdict"] == BLOCKED and rule.startswith("filter/"), f"the simulator does not say so: {result}"
+    text, before = _rule(box.vm, rule)
+    assert ("out quick on enc0" in text) == (way == "out"), f"{rule} is not the rule for it: {text}"
+    assert _open(client_vm, src, sport, dst, BLOCKED_PORT) == 28, "civm did not see it blocked"
+    assert _rule(box.vm, rule)[1] > before, f"pf did not count the connection on {rule}"
+
+
+@pytest.mark.usefixtures("tunnel")
+def test_the_firewalls_own_connection_into_an_ipsec_tunnel(box: Box) -> None:
+    """Given a connection of the box itself that an IPsec policy takes, the simulator and pf's state agree on it."""
+    dst = f"{TUNNEL}.9"
+    packet = _packet("", PFSENSE_LAN_IP, 40730, dst, 80) | {"FromFirewall": True}
+    result = _simulate(box.vm, packet)
+    assert result["Verdict"] == PASSED, f"the simulator does not pass it: {result}"
+    rule = int(result["Steps"][-1]["Rule"].rsplit("/", 1)[1])
+    box.vm.ssh(f"nc -z -w 2 -s {PFSENSE_LAN_IP} -p 40730 {dst} 80")
+    states = _states(box.vm, 6, PFSENSE_LAN_IP, 40730)
+    assert [(s.iface, s.arrow, s.rule) for s in states] == [("enc0", "->", rule)], f"pf has it otherwise: {states}"
+
+
+@pytest.mark.usefixtures("tunnel")
+@pytest.mark.parametrize(
+    ("net", "mask", "verdict", "why"),
+    [
+        (NO_KEYS, 1, UNKNOWN, "ipsec_no_sa"),
+        (DISCARDED, 1, NO_ROUTE, ""),
+        (TUNNEL, 0, UNKNOWN, "ipsec"),  # as pfSense sets it to filter on the interfaces of route-based tunnels
+    ],
+    ids=["no-keys", "discard", "enc0-not-filtered"],
+)
+def test_pf_never_sees_on_its_way_out_what_ipsec_keeps_from_it(
+    box: Box, client_vm: SmokeVM, net: str, mask: int, verdict: int, why: str
+) -> None:
+    """Given a policy that has no keys, or discards, or enc0 without filtering, the simulator passes nothing."""
+    dst, sport = f"{net}.9", 40740 + [NO_KEYS, DISCARDED, TUNNEL].index(net)
+    with contextlib.ExitStack() as undo:
+        undo.callback(_done, box.vm.ssh, "sysctl net.enc.out.ipsec_filter_mask=1")
+        _done(box.vm.ssh, f"sysctl net.enc.out.ipsec_filter_mask={mask}")
+        result = _simulate(box.vm, _packet(box.lan, CLIENT_LAN_IP, sport, dst, 80))
+        step = result["Steps"][-1]
+        assert (result["Verdict"], step["Kind"], step["Why"]) == (verdict, STEP_ROUTE, why), f"wrong answer: {result}"
+        _open(client_vm, CLIENT_LAN_IP, sport, dst, 80)
+        arrows = [s.arrow for s in _states(box.vm, 6, CLIENT_LAN_IP, sport)]
+        assert arrows == ["<-"], f"pf saw it leave: {arrows}"
