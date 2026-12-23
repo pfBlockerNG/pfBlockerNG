@@ -1308,7 +1308,9 @@ final class IpPrefetchTest extends TestCase
 	/**
 	 * Regression guard: the issue #832 fix only special-cases the ET branch's
 	 * blanked $query/$query_host/$query_prefix -- a normal (non-ET) Block row's
-	 * validate_file_cmd must stay byte-for-byte the command it was before.
+	 * validate_file_cmd keeps its find | grep shape. Since issue #5457 the grep
+	 * matches the feed's whole file name ('/OldFeed\.txt$'), so a feed whose name
+	 * ends with this one's is not taken for it.
 	 */
 	public function test_non_et_validate_file_cmd_shape_is_unchanged(): void
 	{
@@ -1316,7 +1318,7 @@ final class IpPrefetchTest extends TestCase
 		$rq     = pfb_ip_render_query($fields);
 
 		$queryEsc     = escapeshellarg($GLOBALS['pfb']['grep']);
-		$queryHostEsc = escapeshellarg('OldFeed.txt');	// buildBlockFields()'s fields[15]
+		$queryHostEsc = escapeshellarg('/OldFeed\.txt$');	// buildBlockFields()'s fields[15]
 		$expected     = "/usr/bin/find {$rq['folder']} -type f | {$queryEsc} {$queryHostEsc}";
 
 		$this->assertSame(
