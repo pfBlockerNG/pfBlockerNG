@@ -27686,9 +27686,11 @@ function pfb_filterrules() {
 					}
 
 					// Add the rule to the list
-					if (strpos($result, ' <pfB_') !== FALSE) {
-						$descr = ltrim(stristr($result, '<pfb_', FALSE), '<');
-						$descr = strstr($descr, ':', TRUE);
+					// The first table named with pfBlockerNG's prefix in its exact case names the rule;
+					// another table matching it only in another letter case is not pfBlockerNG's.
+					$pfb_table_at = strpos($result, ' <' . PFB_MANAGED_FILTER_PFX);
+					if ($pfb_table_at !== FALSE) {
+						$descr = strstr(substr($result, $pfb_table_at + 2), ':', TRUE);
 						$type  = strstr(ltrim(strstr($result, ' ', FALSE), ' '), ' ', TRUE);
 						if ($type == 'match') {
 							$type = 'unkn(%u)';
