@@ -1037,7 +1037,7 @@ echo 'REMOVED';
 """
 # civm's source port says which case a rule is for, or the port that its source is translated to. States of enc0 and the
 # VTI float by pfSense's own rules, and these bind some to the VTI. The gateway is the far end of the VTI.
-VTI_NAT = {40754: 50005, 40755: 50005, 40761: 50006}
+VTI_NAT = {40754: 50005, 40755: 50007, 40761: 50006}
 VTI_ANCHORS = {
     "openvpn/smoke5138v": """
         pass out quick on {vti} inet proto tcp from any port {{ 40752, 40753, 40762 }} keep state (if-bound)
@@ -1045,7 +1045,8 @@ VTI_ANCHORS = {
         pass in quick on {lan} route-to ({vti} {far}) inet proto tcp from any port = 40760 to any keep state
     """,
     "natrules/smoke5138v": """
-        nat on {vti} inet proto tcp from any port {{ 40754, 40755 }} to any -> {near} port 50005
+        nat on {vti} inet proto tcp from any port = 40754 to any -> {near} port 50005
+        nat on {vti} inet proto tcp from any port = 40755 to any -> {near} port 50007
         nat on {vti} inet proto tcp from any port = 40761 to any -> {near} port 50006
     """,
 }
