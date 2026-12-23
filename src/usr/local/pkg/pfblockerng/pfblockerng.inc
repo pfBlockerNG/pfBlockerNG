@@ -18781,7 +18781,7 @@ function pfb_tld_allow_entries(array $dnsblconfig, ?array &$refused = NULL): arr
 	foreach (array('tld_allow_gtld', 'tld_allow_cctld', 'tld_allow_itld', 'tld_allow_bgtld') as $field) {
 		$stored = $dnsblconfig[$field] ?? '';
 		foreach (is_string($stored) ? explode(',', $stored) : array() as $tld) {
-			$tld = trim($tld);
+			$tld = pfb_idn_root_dot(trim($tld));	// as pfb_filter() cleans it
 			if ($tld === '') {
 				continue;
 			}
