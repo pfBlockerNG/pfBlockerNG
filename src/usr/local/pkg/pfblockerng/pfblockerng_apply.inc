@@ -410,7 +410,11 @@ function pfb_ip_unapplied_mark(string $alias): void {
 /** Replace a list file whole, or leave it as it is (a full disk): FALSE. */
 function pfb_list_stage(string $path, string $data): bool {
 	$staged = substr($path, 0, -strlen('.txt')) . '.bk';
-	return pfb_dnsbl_concat_write_ok(@file_put_contents($staged, $data, LOCK_EX), $data) && @rename($staged, $path);
+	if (pfb_dnsbl_concat_write_ok(@file_put_contents($staged, $data, LOCK_EX), $data) && @rename($staged, $path)) {
+		return TRUE;
+	}
+	@unlink($staged);
+	return FALSE;
 }
 
 /** Keep the reload and ADR-12 post-hook change signal on one predicate. */
@@ -1425,6 +1429,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb_dedup_families	= array();		// Alias => family of every Deny alias De-Duplication covers, in configuration order (pfb_ip_dedup_family_walk()).
 	$pfb_alias_members_now	= array();		// IP alias => its member list this pass (recorded once the tables are applied).
 	$pfb_alias_members_held	= array();		// IP aliases left as they are this pass: they keep their recorded member list.
+	$pfb_ip_unwritten	= array();		// IP aliases whose alias file could not be written: they wait for the next pass.
 	$pfb_alias_member_files_now	= array();	// IP alias => its members that have a member file this pass.
 
 	$ip_types		= array( 'pfblockernglistsv4' => '_v4', 'pfblockernglistsv6' => '_v6');
@@ -3249,7 +3254,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// If parse error found, use previously downloaded file if available
 
 
-								@touch("{$pfb['dbdir']}/pfb_dnsbl_unapplied");	// until this pass has published and loaded it
+								// It waits until this pass has published and loaded it; nothing is told about this list yet.
+								@file_put_contents("{$pfb['dbdir']}/pfb_dnsbl_unapplied", '');
 
 								// Rename newly downloaded file to final location. Nothing of this feed is published until the
 								// list is in place: a rename that fails keeps the last good list and retries next pass.
@@ -3540,6 +3546,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				}
 			}
 			pfb_top1m_teardown_call();
+			unlink_if_exists("{$pfb['dbdir']}/pfb_dnsbl_unapplied");
 		}
 	}
 
@@ -4828,6 +4835,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									pfb_dnsbl_build_failed_retry($pfbfolder, $header, "{$file_dwn}.orig", $row['state'] == 'Hold');
 									continue;
 								}
+								// The De-Duplication copy of the list before would undo this one if the pass ended before the new copy.
+								unlink_if_exists(pfb_ip_recompute_snapshot_path($pfb['snapdir'], $header));
 							}
 
 							if (!empty($ip_data)) {
@@ -5265,6 +5274,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									pfb_logger("\n Failed to write {$alias_mirror}: the {$alias} table is left as it is until the next pass.\n", 2);
 									unset($pfb_alias_members_now[$alias], $pfb_alias_member_files_now[$alias]);
 									$pfb_alias_members_held[] = $alias;
+									$pfb_ip_unwritten[] = $alias;
 								}
 							}
 							// When set is unchanged: aliasdir file is already correct; no reload needed.
@@ -5843,7 +5853,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$pfb_alias_member_files_now += pfb_alias_member_files_recorded(array_values(array_unique($pfb_alias_members_held)));
 	$pfb_alias_members_now += pfb_alias_members_recorded(array_values(array_unique($pfb_alias_members_held)));
 	pfb_alias_members_settle($pfb_alias_members_now, !$pfb['save'] && !$pfb_filter_reload_unknown, $pfb_alias_member_files_now);
-	if (!$pfb['save'] && !$pfb_filter_reload_unknown) {
+	// A filter reload that is still owed loads every table from its alias file. An alias file that was not written keeps its alias waiting.
+	if (!$pfb['save'] && empty($pfb_ip_unwritten)) {
 		unlink_if_exists("{$pfb['dbdir']}/pfb_ip_unapplied");
 	}
 	pfb_alias_members_archive_changed($pfb_alias_members_before);
