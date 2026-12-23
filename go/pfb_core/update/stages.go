@@ -725,9 +725,12 @@ func (u *updater) noteRefusedScripts(f feedstage.Feed) {
 			u.refusedScripts = map[refusedScript]bool{}
 		}
 		u.refusedScripts[key] = true
-		issue := apply.Issue{Resource: u.issueResource(f), Stage: "script", Code: "list_script_refused",
-			Message: fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; it was skipped",
-				f.Group, slot, name)}
+		message := fmt.Sprintf("[ %s ] %s-script '%s' is not a list script of this group type and slot, or its file no longer exists; it was skipped",
+			f.Group, slot, name)
+		if slot == "pre" && feedstage.ShippedPreScript(f) {
+			message = fmt.Sprintf("[ %s ] pre-script '%s', which pfBlockerNG ships, is missing; the group's lists fail and their last ones stay", f.Group, name)
+		}
+		issue := apply.Issue{Resource: u.issueResource(f), Stage: "script", Code: "list_script_refused", Message: message}
 		u.issues = append(u.issues, issue)
 		u.did(scriptWork(f), Failure{Resource: scriptWork(f), Stage: issue.Stage, Code: issue.Code, Message: issue.Message, Group: f.Group,
 			Params: map[string]any{"slot": slot, "script": name}})

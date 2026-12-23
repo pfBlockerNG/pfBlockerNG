@@ -36,8 +36,8 @@ func shippedScripts(t *testing.T) string {
 
 // runShippedStar runs the shipped pre-script name on a copy of feed and returns the result, the staged rows and the log.
 func runShippedStar(t *testing.T, name, feed, family string) (PreScriptResult, string, string) {
-	shipped := shippedScripts(t)
 	t.Helper()
+	shipped := shippedScripts(t)
 	work := t.TempDir()
 	norm, staged := filepath.Join(work, "feed"+family+".norm"), filepath.Join(work, "feed"+family+".pre")
 	if err := os.WriteFile(norm, []byte(feed), 0o644); err != nil {
@@ -361,8 +361,8 @@ func init() {
 // childRun runs script on a copy of feed in a child of the test binary, as the stage does, and returns its exit status and
 // the child's peak resident memory in kilobytes.
 func childRun(t *testing.T, script, feed, family string) (status int, maxRSSKB int64, log string) {
-	shipped := shippedScripts(t)
 	t.Helper()
+	shipped := shippedScripts(t)
 	work := t.TempDir()
 	in, out := filepath.Join(work, "in"), filepath.Join(work, "out")
 	if err := os.WriteFile(in, []byte(feed), 0o644); err != nil {

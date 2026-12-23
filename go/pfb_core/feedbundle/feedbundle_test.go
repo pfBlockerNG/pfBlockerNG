@@ -135,6 +135,10 @@ func TestASignedBundleWithAFaultIsRefused(t *testing.T) {
 		`"ip_pre_mine.star" is not a`:       func(c tree) { c["scripts"].(tree)["ip_pre_mine.star"] = "x" },
 		`"ip_pre_pfB_x.sh" is not a`:        func(c tree) { c["scripts"].(tree)["ip_pre_pfB_x.sh"] = "x" },
 		`no English text for "alt"`:         func(c tree) { delete(c["texts"].(tree)["en"].(tree), "alt") },
+		`no English text for "acme"`:        func(c tree) { delete(c["texts"].(tree)["en"].(tree), "acme") },
+		`"https:///x" is not`:               func(c tree) { feed(c)["url"] = "https:///x" },
+		`"https://x/ y" is not`:             func(c tree) { feed(c)["website"] = "https://x/ y" },
+		`"https://x/<b>" is not`:            func(c tree) { feed(c)["website"] = "https://x/<b>" },
 		`no English text for "token"`:       func(c tree) { delete(c["texts"].(tree)["en"].(tree), "token") },
 		`no English text for ""`:            func(c tree) { delete(group(c, "ipv6", "G6"), "description") },
 	} {

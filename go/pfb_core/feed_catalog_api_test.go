@@ -60,8 +60,7 @@ func TestTheBuiltInListScriptsAreTheBundles(t *testing.T) {
 	}
 }
 
-// WHEN Core starts with a valid feeds bundle in its state THEN it uses it: the catalog is served and the scripts are built-ins,
-// also those an Update is given.
+// WHEN Core starts with a valid feeds bundle in its state THEN it uses it: the catalog is served and the scripts are built-ins.
 func TestCoreUsesTheFeedsBundleInItsState(t *testing.T) {
 	dir := scratchDir(t)
 	file, err := os.ReadFile(filepath.Join(packageShare, "feeds.bundle"))

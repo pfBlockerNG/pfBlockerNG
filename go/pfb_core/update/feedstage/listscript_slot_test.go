@@ -108,24 +108,40 @@ func TestAStarlarkListScriptRunsOnlyFromItsOwnSlot(t *testing.T) {
 // last list stays, as its raw download would list what the script leaves out, such as every AWS region (#5692). An
 // administrator's missing script is skipped, as ever.
 func TestAFeedWhoseShippedScriptIsMissingKeepsItsLastList(t *testing.T) {
-	for name, fails := range map[string]bool{"ip_pre_pfB_Gone.star": true, "ip_pre_gone.star": false} {
-		t.Run(name, func(t *testing.T) {
-			stage, feed, source := localStage(t)
-			writeFile(t, source, "198.51.100.1\n")
+	for _, tc := range []struct {
+		kind, name string
+		fails      bool
+	}{
+		{"ipv4", "ip_pre_pfB_Gone.star", true},
+		{"dnsbl", "dnsbl_pre_pfB_Gone.star", true},
+		{"ipv4", "ip_pre_gone.star", false},
+		{"ipv4", "ip_pre_my_pre_pfB_copy.star", false},
+		{"ipv4", "ip_pre_pfB_mine.sh", false}, // an administrator's from 4.0: none that is shipped is a shell script
+		{"ipv4", "dnsbl_pre_pfB_Gone.star", false},
+	} {
+		t.Run(tc.kind+"/"+tc.name, func(t *testing.T) {
+			stage, _, source := localStage(t)
+			feed := testFeed(tc.kind, "enabled", "auto", "file://"+source)
+			first, both, parsed := "198.51.100.1\n", "198.51.100.1\n203.0.113.5\n", ListFiles(tc.kind, feed.Name)[0]
+			if tc.kind == "dnsbl" {
+				first, both = "a.example\n", "a.example\nb.example\n"
+			}
+			writeFile(t, source, first)
 			if got := stage.Run(context.Background(), feed, Change{Force: "download"}); got.Disposition != "changed" {
 				t.Fatalf("the first run = %+v, want the feed parsed", got)
 			}
+			before := readFile(t, filepath.Join(stage.Paths.FeedDir, parsed))
 			var log strings.Builder
 			stage.Log = &log
-			writeFile(t, source, "198.51.100.1\n203.0.113.5\n")
-			feed.PreScript = name
+			writeFile(t, source, both)
+			feed.PreScript = tc.name
 			got := stage.Run(context.Background(), feed, Change{Force: "download"})
-			list := readFile(t, filepath.Join(stage.Paths.FeedDir, "feed_v4.parsed.ip"))
-			if fails && (got.Disposition != "failed" || got.Reason != "script_failed" || !got.PreScriptFailed || list != "198.51.100.1\n" ||
-				!strings.Contains(log.String(), "'"+name+"'")) {
+			list := readFile(t, filepath.Join(stage.Paths.FeedDir, parsed))
+			if tc.fails && (got.Disposition != "failed" || got.Reason != "script_failed" || !got.PreScriptFailed || list != before ||
+				!strings.Contains(log.String(), "'"+tc.name+"'")) {
 				t.Errorf("the run = %+v, list %q, log %q; want it failed with the last list kept and the script named", got, list, &log)
 			}
-			if !fails && (got.Disposition != "changed" || list != "198.51.100.1\n203.0.113.5\n") {
+			if !tc.fails && (got.Disposition != "changed" || list == before) {
 				t.Errorf("the run = %+v, list %q; want the download parsed", got, list)
 			}
 		})
