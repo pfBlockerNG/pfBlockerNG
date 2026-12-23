@@ -128,3 +128,72 @@ STUB
     The output should equal "${head_fields}Example Hosting | key1:  v1 | key2:  v2 | key3:  v3 | key4:  v4 | key5:  v5 |"
   End
 End
+
+# iptoasn() first-use download (issue #5634): with no asn.mmdb, the IPinfo download is
+# tried at most once an hour, recorded by a marker file; when the marker cannot be
+# written, no download is started. pfb_reentry() is replaced by a recorder.
+Describe 'iptoasn() first-use download back-off (issue #5634)'
+  setup() {
+    work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/iptoasn.XXXXXX")"
+    pathgeoip="${work}/mmdblookup"
+    make_geoip_stub "$pathgeoip" ''
+    pathasndat="${work}/absent-asn.mmdb"
+    pathasnretry="${work}/asn.retry"
+    errorlog="${work}/error.log"
+    extraslog="${work}/extras.log"
+    now="now"
+    alias="203.0.113.1"
+    true > "${work}/reentry.rec"
+    pfb_reentry() { echo "$*" >> "${work}/reentry.rec"; }
+  }
+  cleanup() { rm -rf "$work"; }
+  BeforeAll 'pfb_source'
+  Before 'setup'
+  After 'cleanup'
+
+  # Run iptoasn $1 times; print how many downloads it started.
+  downloads_after() {
+    _i=0
+    while [ "${_i}" -lt "$1" ]; do
+      iptoasn >/dev/null 2>&1
+      _i=$((_i + 1))
+    done
+    grep -c '^asn$' "${work}/reentry.rec" || true
+  }
+
+  It 'tries the download once for three lookups within an hour'
+    When call downloads_after 3
+    The output should equal 1
+  End
+
+  It 'writes the marker when it tries the download'
+    downloads_after 1 >/dev/null
+    When call test -f "${pathasnretry}"
+    The status should be success
+  End
+
+  It 'tries again once the marker is more than an hour old'
+    touch -t 200001010000 "${pathasnretry}"
+    When call downloads_after 1
+    The output should equal 1
+  End
+
+  It 'starts no download when the marker cannot be written'
+    pathasnretry="${work}/no-such-dir/asn.retry"
+    When call downloads_after 2
+    The output should equal 0
+  End
+
+  It 'neither downloads nor writes the marker when the database exists'
+    pathasndat="${work}/asn.mmdb"
+    touch "${pathasndat}"
+    When call downloads_after 2
+    The output should equal 0
+    The path "${work}/asn.retry" should not be exist
+  End
+
+  It 'ships the marker path as an init default'
+    When call grep -E '^[[:space:]]*pathasnretry=' "${PFB_PKGDIR}/pfblockerng.sh"
+    The output should include 'pathasnretry="/var/db/pfblockerng/asn.retry"'
+  End
+End
