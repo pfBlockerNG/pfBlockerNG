@@ -219,7 +219,8 @@ the provider's next download runs it and reports it. A category never published 
 (`go/pfb_core/update/worklist/worklist.go` `Build`).*
 
 *Amendment 2026-12-23 (issue #5718): a `manual` Update with `force` `download` or `both` also runs every Custom List of its scope,
-with that force and from the settings as they are, in a group updated `Never` too. The feeds of such a group stay out of it.
+with that force and from the settings as they are, in a group updated `Never` too. The feeds of such a group stay out of it,
+unless an earlier Update left them pending.
 Before, it left the Custom Lists as an earlier Update had built them (`go/pfb_core/update/worklist/worklist.go` `walk`).*
 
 ### 4. Locks
