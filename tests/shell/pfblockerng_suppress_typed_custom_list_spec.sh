@@ -34,7 +34,7 @@ Describe 'suppress() on a typed Custom List'
 
 		When call suppress typed
 		The status should be success
-		The stdout should equal ''
+		The stdout should start with 'Own_custom_v4'
 		The contents of file "$list" should equal "$(printf '192.0.2.101\n192.0.2.100\n198.51.100.7')"
 	End
 
@@ -58,7 +58,7 @@ Describe 'suppress() on a typed Custom List'
 
 		When call suppress typed
 		The status should be success
-		The stdout should equal ''
+		The stdout should start with 'Own_custom_v4'
 		The contents of file "$list" should equal '192.0.2.0/24'
 	End
 
@@ -97,6 +97,22 @@ Describe 'suppress() on a typed Custom List'
 		The stdout should include 'keeping previous list'
 		The contents of file "$list" should equal '192.0.2.0/24'
 		The contents of file "$errorlog" should include 'iprange error'
+	End
+
+	# The recompute writes the masterfile rows of a list it leaves as Suppression left it: they follow the list, as a feed's do.
+	It 'with De-Duplication on, gives a list it does not change the masterfile rows of its file'
+		Skip if 'iprange is not installed' no_iprange
+		dedup='on'
+		printf '192.0.2.0/25\n' > "$list"
+		printf '192.0.2.1\n' > "$typed"
+		printf '192.0.2.128/25\n' > "$pfbsuppression"
+		printf 'Feed_v4 203.0.113.1\nOwn_custom_v4 192.0.2.0/24\n' > "$masterfile"
+
+		When call suppress typed
+		The status should be success
+		The stdout should start with 'Own_custom_v4'
+		The contents of file "$list" should equal '192.0.2.0/25'
+		The contents of file "$masterfile" should equal "$(printf 'Feed_v4 203.0.113.1\nOwn_custom_v4 192.0.2.0/25')"
 	End
 
 	# Its /24 went to another typed list, so the list and the masterfile hold no row of it. BOwn_custom_v4 ends in its name.
