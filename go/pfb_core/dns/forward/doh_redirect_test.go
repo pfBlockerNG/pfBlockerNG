@@ -65,6 +65,7 @@ func TestADoHRedirectIsNotFollowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = u.Close() }) // http3.Server.Close leaves it open
 	h3s := &http3.Server{Handler: redirect, TLSConfig: http3.ConfigureTLSConfig(&tls.Config{Certificates: []tls.Certificate{cert}})}
 	go func() { _ = h3s.Serve(u) }()
 	t.Cleanup(func() { _ = h3s.Close() })
@@ -97,7 +98,6 @@ func TestADoHRedirectIsNotFollowed(t *testing.T) {
 			t.Errorf("%s, %d to %s: the server was asked %d times, want once", c.transport, c.status, c.location, n)
 		}
 	}
-	_ = h2s.Close()
 	for len(seen) > 0 {
 		if first := <-seen; !strings.HasPrefix(first, "\x16") { // a TLS handshake record
 			t.Errorf("sent without TLS: %q", first)
