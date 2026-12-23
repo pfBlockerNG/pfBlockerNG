@@ -406,7 +406,8 @@ func TestACLGlobWildcardStillDoesNotMatchDotNames(t *testing.T) {
 	}
 }
 
-// A component that starts with a dot also matches . and .., which a directory listing never names, as glob(3) does:
+// A component that starts with a dot, escaped or not, also matches . and .., which a directory listing never names, as
+// glob(3) does:
 // Unbound 1.26.2 reads acl.d/./rows.conf, acl.d/../rows.conf and acl.d/.hid/rows.conf for acl.d/.*/rows.conf, and
 // only acl.d/../rows.conf for acl.d/.?/rows.conf.
 func TestACLGlobDotComponentMatchesDotAndDotDot(t *testing.T) {
@@ -416,6 +417,9 @@ func TestACLGlobDotComponentMatchesDotAndDotDot(t *testing.T) {
 	}{
 		{"star", "{dir}/acl.d/.*/rows.conf", map[string]ACLAction{"10.1.1.1": ACLDrop, "10.2.2.2": ACLDrop, "10.3.3.3": ACLDrop}},
 		{"question mark", "{dir}/acl.d/.?/rows.conf", map[string]ACLAction{"10.1.1.1": ACLRefuse, "10.2.2.2": ACLDrop, "10.3.3.3": ACLRefuse}},
+		// An escaped dot is a dot once glob(3) has removed the escape.
+		{"escaped dot", `"{dir}/acl.d/\.*/rows.conf"`, map[string]ACLAction{"10.1.1.1": ACLDrop, "10.2.2.2": ACLDrop, "10.3.3.3": ACLDrop}},
+		{"escaped dot, then a dot", `"{dir}/acl.d/\..*/rows.conf"`, map[string]ACLAction{"10.1.1.1": ACLRefuse, "10.2.2.2": ACLDrop, "10.3.3.3": ACLRefuse}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
