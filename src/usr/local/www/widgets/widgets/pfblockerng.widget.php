@@ -387,7 +387,7 @@ function pfBlockerNG_get_failed() {
 	// a feed has a failure counted today, whatever the list holds.
 	pfb_failures();
 	$failed_feeds = count($pfb['failed']);
-	$dismissable = pfBlockerNG_dismissable($php_entries) !== [] || $failed_feeds > 0;
+	$show_clear = $failed_feeds > 0 || pfBlockerNG_dismissable($php_entries) !== [];
 	$clear_icon = "<i class=\"fa-regular fa-trash-can icon-pointer\" id=\"pfblockerngackicon\"
 						title=\"" . gettext("Clear Failed Downloads") . "\" ></i>";
 	$entries = array_merge($php_entries, pfb_py_sync_status_list_open($pfb['dnsbldir']));
@@ -458,7 +458,7 @@ function pfBlockerNG_get_failed() {
 				$final = $text;
 			}
 
-			if ($counter == 1 && $dismissable) {
+			if ($counter == 1 && $show_clear) {
 				$response .= "{$tab6}<li>{$final}&emsp;\n{$tab7}{$clear_icon}</li>\n";
 			} else {
 				$response .= "{$tab6}<li>{$final}</li>\n";

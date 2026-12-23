@@ -37,9 +37,11 @@ require_once __DIR__ . '/../../src/usr/local/www/widgets/include/widget-pfblocke
  *                     path) item renders as plain text, no link attempted, no
  *                     crash; an empty ledger falls back to the MaxMind version
  *                     line exactly as today; the "Clear Failed Downloads" icon
- *                     renders only when a listed entry is one the click closes
- *                     (an apply-only or Python-only list renders without it),
- *                     once, whatever row it is on.
+ *                     renders once, whatever row it is on, when a listed entry
+ *                     is one the click closes or while error.log counts a
+ *                     download failure today (issue #5210); else an apply-only
+ *                     or Python-only list renders without it, and an empty
+ *                     list with such a count shows the count line with it.
  *   (d) pfBlockerNG_clearfailed() — issue #999: the "Clear Failed Downloads"
  *                     icon closes every open PHP-owned ledger entry (facility
  *                     'ip' and 'dnsbl' alike, single or multiple) except stage
@@ -659,20 +661,11 @@ final class PfbWidgetOracleTest extends TestCase
 		$this->assertSame(1, substr_count($html, 'pfblockerngackicon'), "one closable entry is listed, so the icon shows once:\n{$html}");
 	}
 
-	/** Render the list with error.log holding $lines, each "<date> <time> [ <alias> - <feed> ] Download FAIL"-shaped. */
+	/** Write $lines to error.log, then render the list. */
 	private function renderFailedWithErrlog(array $lines): string
 	{
-		$errlog = $this->dir . '/error.log';
-		file_put_contents($errlog, $lines === [] ? '' : implode("\n", $lines) . "\n");
-		$pfb = $this->basePfb();
-		$pfb['maxfails'] = 3;
-		$pfb['errlog'] = $errlog;
-		$GLOBALS['pfb'] = $pfb;
-		$GLOBALS['config'] = ['installedpackages' => []];
-
-		ob_start();
-		pfBlockerNG_get_failed();
-		return (string) ob_get_clean();
+		file_put_contents($this->dir . '/error.log', $lines === [] ? '' : implode("\n", $lines) . "\n");
+		return $this->renderFailed();
 	}
 
 	private static function failLine(string $date, string $feed): string
