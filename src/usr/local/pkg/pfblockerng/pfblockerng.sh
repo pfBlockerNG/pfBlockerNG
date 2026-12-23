@@ -280,6 +280,13 @@ pfb_anchor_octet_pattern() {
 	printf '^%s' "${1}" | sed 's/\./\\./g'
 }
 
+# Pass only the rows of stdin that lie inside the /24 they are written under: a host or a /24../32.
+# A wider row ('10.20.0.0/16') only starts there: a /24 step counts it toward its limit but never
+# replaces it. The mask is the field after the row's first '/'.
+pfb_slash24_members() {
+	awk -F '/' 'NF < 2 || $2 + 0 >= 24'
+}
+
 # List the '*.orig' files in directory $1 oldest-first, one line per file:
 # "<YYYY-MM-DD> <HH:MM><TAB><name>" (path stripped, '.orig' removed). ISO-8601 date
 # (unambiguous, sorts lexically) replacing the old locale-dependent "<Mon> <Day>" form.
@@ -553,7 +560,7 @@ process255() {
 		while IFS= read -r ip; do
 			pfb_is_octet_prefix "${ip}" || continue
 			ii="$(pfb_anchor_octet_pattern "${ip}.")"
-			grep "${ii}" "${tempfile}" >> "${dedupfile}"
+			grep "${ii}" "${tempfile}" | pfb_slash24_members >> "${dedupfile}"
 		done <<EOF
 ${data255}
 EOF
@@ -562,7 +569,9 @@ EOF
 		# result = rc 1" quirk -- non-zero is a real error) so a failed dedup
 		# can't truncate the live deny list via a direct redirect; write to a
 		# sibling temp and publish only on success.
-		awk 'FNR==NR{a[$0];next}!($0 in a)' "${dedupfile}" "${tempfile}" > "${pfbdeny}${alias}.txt.tmp" && mv -f "${pfbdeny}${alias}.txt.tmp" "${pfbdeny}${alias}.txt"
+		# An empty ${dedupfile} (wider rows only) must not empty the list: FNR==NR would hold for every row.
+		[ ! -s "${dedupfile}" ] ||
+			{ awk 'FNR==NR{a[$0];next}!($0 in a)' "${dedupfile}" "${tempfile}" > "${pfbdeny}${alias}.txt.tmp" && mv -f "${pfbdeny}${alias}.txt.tmp" "${pfbdeny}${alias}.txt"; }
 		while IFS= read -r ip; do
 			pfb_is_octet_prefix "${ip}" || continue
 			echo "${ip}.0/24" >> "${pfbdeny}${alias}.txt"
@@ -1432,7 +1441,8 @@ pfb_recompute_rep_subset() {
 			{
 				n = split($1, o, ".")
 				pfx = (n >= 3) ? o[1] "." o[2] "." o[3] : ""
-				if (pfx in act) { print $0 " " a >> side; next }
+				# A row wider than /24 stays in its list (pfb_slash24_members).
+				if ((pfx in act) && (split($1, m, "/") < 2 || m[2] + 0 >= 24)) { print $0 " " a >> side; next }
 				print
 			}
 		' "${rec_ownedfile}" > "${rec_scratch}/keep/${rec_alias}.keep"
@@ -2135,7 +2145,7 @@ EOF
 		# only a literal prefix reaches grep.
 		while IFS= read -r ip; do
 			pfb_is_octet_prefix "${ip}" || continue
-			grep "$(pfb_anchor_octet_pattern "${ip}")" "${tempfile}" >> "${tempfile2}"
+			grep "$(pfb_anchor_octet_pattern "${ip}")" "${tempfile}" | pfb_slash24_members >> "${tempfile2}"
 		done < "${matchfile}"
 		counts="$(grep -c ^ "${tempfile2}")"
 		if [ "${ccwhite}" = 'match' ]; then
@@ -2166,7 +2176,7 @@ EOF
 		# literal prefix reaches grep.
 		while IFS= read -r ip; do
 			pfb_is_octet_prefix "${ip}" || continue
-			grep "$(pfb_anchor_octet_pattern "${ip}")" "${tempfile}" >> "${tempfile2}"
+			grep "$(pfb_anchor_octet_pattern "${ip}")" "${tempfile}" | pfb_slash24_members >> "${tempfile2}"
 		done < "${dupfile}"
 		countb="$(grep -c ^ "${tempfile2}")"
 
@@ -2175,7 +2185,9 @@ EOF
 			# result = rc 1" quirk -- non-zero is a real error) so a failed dedup
 			# can't truncate the live deny list via a direct redirect; write to a
 			# sibling temp and publish only on success.
-			awk 'FNR==NR{a[$0];next}!($0 in a)' "${tempfile2}" "${tempfile}" > "${pfbdeny}${alias}.txt.tmp" && mv -f "${pfbdeny}${alias}.txt.tmp" "${pfbdeny}${alias}.txt"
+			# An empty ${tempfile2} (wider rows only) must not empty the list: FNR==NR would hold for every row.
+			[ ! -s "${tempfile2}" ] ||
+				{ awk 'FNR==NR{a[$0];next}!($0 in a)' "${tempfile2}" "${tempfile}" > "${pfbdeny}${alias}.txt.tmp" && mv -f "${pfbdeny}${alias}.txt.tmp" "${pfbdeny}${alias}.txt"; }
 			sed 's/$/0\/24/' "${dupfile}" >> "${pfbdeny}${alias}.txt"
 		elif [ "${ccblack}" = 'match' ]; then
 			sed 's/$/0\/24/' "${dupfile}" >> "${tempmatchfile}"
@@ -2252,12 +2264,14 @@ reputation_pmax(){
 		# Find repeat offenders in each individual blocklist outfile
 		echo '  Processing [ Block ] IPs'
 		count=0
-		# Create the list of added ranges up front, so the reads below always find it.
-		if ! true > "${addfile}"; then
-			log="reputation_pmax: cannot create [ ${addfile} ]; aborting, keeping existing lists."
-			echo "${log}" | tee -a "${errorlog}"
-			return
-		fi
+		# Create the lists of added ranges and taken rows up front, so the reads below always find them.
+		for pfbnew in "${addfile}" "${dedupfile}"; do
+			if ! true > "${pfbnew}"; then
+				log="reputation_pmax: cannot create [ ${pfbnew} ]; aborting, keeping existing lists."
+				echo "${log}" | tee -a "${errorlog}"
+				return
+			fi
+		done
 
 		# Iterate the octet prefixes via a here-doc (no IFS re-splitting) so the
 		# loop body stays in THIS shell -- it accumulates ${count} and appends to
@@ -2296,7 +2310,9 @@ reputation_pmax(){
 			while IFS= read -r blfile; do
 				[ -z "${blfile}" ] && continue
 				header="${blfile##*/}"; header="${header%%.*}"
-				grep "${ii}" "${blfile}" > "${tempfile}"
+				grep "${ii}" "${blfile}" | pfb_slash24_members > "${tempfile}"
+				# Only a wider row of this list is in the /24: the list loses nothing and gets no /24.
+				[ -s "${tempfile}" ] || continue
 				# #713: gate the publish on awk's own exit status (awk has no "empty
 				# result = rc 1" quirk -- non-zero is a real error) so a failed dedup
 				# can't truncate this blocklist via an unconditional mv.
@@ -2332,13 +2348,15 @@ EOF
 		# the substring 'MYLIST 1.2.3.'), silently dropping its masterfile entry (#730).
 		while IFS= read -r ips; do
 			[ -z "${ips}" ] && continue
-			grep "$(pfb_anchor_octet_pattern "${ips}")" "${masterfile}" >> "${tempfile}"
+			grep "$(pfb_anchor_octet_pattern "${ips}")" "${masterfile}" | pfb_slash24_members >> "${tempfile}"
 		done < "${dedupfile}"
 		countb="$(grep -c ^ "${tempfile}")"
 		# #713: gate the publish on awk's own exit status (awk has no "empty
 		# result = rc 1" quirk -- non-zero is a real error) so a failed dedup
-		# can't truncate masterfile via an unconditional mv.
-		awk 'FNR==NR{a[$0];next}!($0 in a)' "${tempfile}" "${masterfile}" > "${tempfile2}" && mv -f "${tempfile2}" "${masterfile}"
+		# can't truncate masterfile via an unconditional mv. An empty ${tempfile} (no list lost a row) must
+		# not empty it either: FNR==NR would hold for every row.
+		[ ! -s "${tempfile}" ] ||
+			{ awk 'FNR==NR{a[$0];next}!($0 in a)' "${tempfile}" "${masterfile}" > "${tempfile2}" && mv -f "${tempfile2}" "${masterfile}"; }
 		# issue #1263: awk 1 guarantees masterfile stays newline-terminated --
 		# cat would silently inherit addfile's bare tail if it lacked one.
 		awk 1 "${addfile}" >> "${masterfile}"
