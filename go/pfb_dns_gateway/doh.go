@@ -170,7 +170,8 @@ type countedConn struct {
 	release func()
 
 	// watch is set for a trusted peer only. Its connection carries other clients unless its PROXY header names one; it is
-	// then that client's and is listed, from its first request, so that a later deny of the client ends it.
+	// then that client's and is listed once, in its TLS handshake (watchNamedInHandshake), so that a later deny of the
+	// client ends it.
 	watch     func(peer func() netip.Addr, hangUp func()) (unwatch func(), denied bool)
 	watchOnce sync.Once
 	mu        sync.Mutex
