@@ -27177,8 +27177,8 @@ function pfb_filterrules() {
 						}
 	
 						// The side where the rule has the alias: 'in' for the source, 'out' for the destination. NULL when that is
-						// both, also over the lines that pf makes of one rule with a list. The label starts at the first quote.
-						$addresses	= strstr($result, '"', TRUE) ?: $result;
+						// both, also over the lines that pf makes of one rule with a list. A label can hold any text.
+						$addresses	= strstr($result, ' label "', TRUE) ?: $result;
 						$source		= preg_match('/ from (?:! )?<pfB_/', $addresses) === 1;
 						$destination	= preg_match('/ to (?:! )?<pfB_/', $addresses) === 1;
 						$dir		= $source === $destination ? NULL : ($source ? 'in' : 'out');
