@@ -5290,7 +5290,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							$canonical_set = pfb_canonical_alias_set($alias_ips);
 							$pfb_set_changed = pfb_alias_set_different($canonical_set, $alias_mirror);
 							if ($pfb_set_changed || empty($pfctlck) || $pfb_members_changed) {
-								if (empty($pfb['save'])) {
+								// The next pass finds an empty table or a changed member list itself, but not a set the alias file already
+								// holds and the table never got: a pass that ended partway, or a save pass, which loads no table.
+								if ($pfb_set_changed) {
 									pfb_ip_unapplied_mark($alias);
 								}
 								// ADR-40: capture the previous canonical set before overwriting
