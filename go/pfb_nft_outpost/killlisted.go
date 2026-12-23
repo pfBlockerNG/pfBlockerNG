@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"maps"
@@ -15,18 +16,20 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
 // killListed ends the connections that have an address in one of the request's sets, as their files hold them: what was loaded last,
 // without the addresses unlocked since. An address that the request exempts, or that is in a network of the platform's own interfaces,
-// ends none. A set that cannot be read does not stop the others.
+// ends none; of a WAN's network only the platform's address is exempt. A set that cannot be read does not stop the others.
 func (s *server) killListed(ctx context.Context, request []byte) (ended int, err error) {
 	sets, exempt, err := killRequest(request)
 	if err != nil {
 		return 0, fmt.Errorf("refused: %w", err)
 	}
-	own, err := s.own()
+	own, err := s.own(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("cannot read the networks of the platform's interfaces: %w", err)
 	}
@@ -71,6 +74,81 @@ func (s *server) killListed(ctx context.Context, request []byte) (ended int, err
 		ended, err = endConnections(ctx, s.flows, end)
 	}
 	return ended, errors.Join(append(failed, err)...)
+}
+
+// uplink is an interface that a default route of family leaves through: a WAN.
+type uplink struct {
+	family uint8
+	index  int
+}
+
+// ownNetworks are the addresses of the platform's interfaces, each with the mask of its network, but on a WAN with a full one: the
+// other hosts there are not local.
+func ownNetworks(ctx context.Context) (own []net.Addr, err error) {
+	wans, err := uplinks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	for _, i := range interfaces {
+		addresses, err := i.Addrs()
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range addresses {
+			if n, ok := a.(*net.IPNet); ok {
+				if v4 := n.IP.To4() != nil; v4 && wans[uplink{unix.AF_INET, i.Index}] {
+					n.Mask = net.CIDRMask(32, 32)
+				} else if !v4 && wans[uplink{unix.AF_INET6, i.Index}] {
+					n.Mask = net.CIDRMask(128, 128)
+				}
+			}
+			own = append(own, a)
+		}
+	}
+	return own, nil
+}
+
+// uplinks reads the kernel's default routes, of every routing table, again when its answer is incomplete.
+func uplinks(ctx context.Context) (found map[uplink]bool, err error) {
+	for try := 0; try == 0 || err == errIncomplete && try < dumpTries; try++ {
+		found = map[uplink]bool{}
+		err = withConntrack(ctx, func() (netfilter, error) { return openNetlink(unix.NETLINK_ROUTE) }, func(c *conntrack) error {
+			request := append(netfilterRequest(unix.RTM_GETROUTE, unix.NLM_F_DUMP, unix.AF_UNSPEC, 0), make([]byte, unix.SizeofRtMsg-sizeofNfgenmsg)...)
+			binary.NativeEndian.PutUint32(request, uint32(len(request)))
+			return c.ask(request, func(body []byte) error { addUplinks(found, body); return nil })
+		})
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the routes: %w", err)
+	}
+	return found, nil
+}
+
+// addUplinks adds the interfaces of the route in body to found when it is a default route.
+func addUplinks(found map[uplink]bool, body []byte) {
+	if len(body) < unix.SizeofRtMsg || body[1] != 0 || body[7] != unix.RTN_UNICAST {
+		return
+	}
+	add := func(index []byte) { found[uplink{body[0], int(binary.NativeEndian.Uint32(index))}] = true }
+	for kind, value := range attributes(body[unix.SizeofRtMsg:]) {
+		switch {
+		case kind == unix.RTA_OIF && len(value) == 4:
+			add(value)
+		case kind == unix.RTA_MULTIPATH:
+			for len(value) >= unix.SizeofRtNexthop {
+				size := int(binary.NativeEndian.Uint16(value))
+				if size < unix.SizeofRtNexthop {
+					break
+				}
+				add(value[4:])
+				value = value[min(len(value), aligned(size)):]
+			}
+		}
+	}
 }
 
 // killRequest reads the lines of a kill-listed request: "set <id>", a firewall set by its resource id, and "exempt <address or

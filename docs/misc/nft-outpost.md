@@ -189,10 +189,13 @@ Any other line refuses the whole request before the kernel is asked anything.
   DNSBLIP has no `statesRemoval`, as on pfSense: with a Deny action its loaded sets are always among them.
 - **Which addresses count as listed:** those in the sets' files, so what was loaded last, without the addresses a temporary unlock took out. The
   direction of the list's rule does not matter.
-- **What is exempt:** the networks of the host's own interfaces, which the Outpost reads itself (of an interface with a prefix length of 0, the address
-  alone), and what Core names: the unspecified, private, shared (`100.64.0.0/10`), loopback, link-local, multicast and reserved ranges, the suppression
-  lists, and the custom list of each Permit group as the last Update parsed it. A GeoIP list of the administrator's own country also lists the LAN's
-  public IPv6 addresses, whose connections to unlisted addresses therefore go on. The cost: a listed host in the WAN's own network keeps its connections.
+- **What is exempt:** the networks of the host's own interfaces, which the Outpost reads itself, and what Core names: the unspecified, private,
+  shared (`100.64.0.0/10`), loopback, link-local, multicast and reserved ranges, the suppression lists while Suppression is on (while it is off, the
+  sets hold their addresses too), and the custom list of each Permit group as the last Update parsed it. A GeoIP list of the administrator's own country
+  also lists the LAN's public IPv6 addresses, whose connections to unlisted addresses therefore go on.
+- **A WAN's network is not exempt**, only the host's own addresses in it: a listed neighbour there loses its connections. An interface is a WAN of
+  IPv4 or IPv6 when a default route of that family, in any routing table, leaves through it. An interface with a prefix length of 0 exempts its
+  address alone too. When the routes cannot be read, the request fails and nothing ends.
 - **What is ended:** the Outpost reads the connection tracking table for the four addresses of each entry and tests each address once. When some are
   listed and not exempt, it ends their connections as `kill` does, whatever the other addresses of each are. That reads the table a second time, so a
   connection that such an address made meanwhile ends too. An incomplete read and the bounds are those of `kill`.
@@ -206,15 +209,14 @@ all again. An Update whose apply was deferred, failed or only recorded pending w
 
 How it differs from pfSense's Kill States (`pfb_remove_states()`):
 
-- It tests all four addresses of a connection, on every interface. pfSense tests one address of each state, on the interfaces that have pfBlockerNG rules.
+- It tests the connections of every interface. pfSense tests the states made on the interfaces that have pfBlockerNG rules; a floating state counts for
+  the interface it was made on.
 - It follows a list's action, not the firewall's rules: an alias that an administrator's own rule blocks is not tested.
 - The DNS servers of the system are not exempt: nothing names them to Core or to this Outpost. Put a listed one that is in use on a suppression list.
-- The network of every interface is exempt, also that of an IPv4 WAN whose address comes from DHCP. pfSense exempts the static IPv4 networks and all IPv6
-  ones.
-- Aliases, port forward targets, the sources of 1:1 NAT and networks behind another router of the LAN are not exempt beyond the ranges above: a
-  listed public address in one of them ends its connections. Such networks belong on a suppression list.
-- In a Permit custom list, an IPv6 entry without a prefix length exempts that one address (on pfSense, the whole /32 around it), and the last entry
-  is exempt like the others (on pfSense it is lost).
+- A WAN is an interface with a default route. On pfSense it is an interface with a gateway, but for an OpenVPN server's.
+- Aliases, port forward targets, the addresses of outbound and 1:1 NAT and networks behind another router of the LAN are not exempt beyond the
+  ranges above: a listed public address in one of them ends its connections. Such networks belong on a suppression list.
+- In a Permit custom list, an IPv6 entry without a prefix length exempts that one address (on pfSense, the whole /32 around it).
 
 ## The apply job
 

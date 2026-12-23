@@ -4,7 +4,9 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -27,7 +29,7 @@ func listedRig(t *testing.T, sets map[string]string, own []string, table ...[]by
 	s, _ = newTestServer(t, dir)
 	k = &fakeKernel{t: t, table: table, asked: make(chan struct{})}
 	s.flows = k.open
-	s.own = func() (out []net.Addr, err error) {
+	s.own = func(context.Context) (out []net.Addr, err error) {
 		for _, a := range own {
 			ip, n, err := net.ParseCIDR(a)
 			if err != nil {
@@ -157,6 +159,37 @@ func TestAKillListedLeavesOutTheNetworksOfTheOwnInterfaces(t *testing.T) {
 	k.deletedAre(want...)
 }
 
+// routeOf is the kernel's message of a route: its family, prefix length and type, and its attributes.
+func routeOf(family, bits, kind byte, attributes ...[]byte) []byte {
+	return join([]byte{family, bits, 0, 0, unix.RT_TABLE_MAIN, unix.RTPROT_BOOT, unix.RT_SCOPE_UNIVERSE, kind, 0, 0, 0, 0}, join(attributes...))
+}
+
+func native32(n uint32) []byte { return binary.NativeEndian.AppendUint32(nil, n) }
+
+// An interface is a WAN of a family when a default route of that family leaves through it, alone or as one of several next hops.
+func TestTheUplinksAreTheInterfacesOfTheDefaultRoutes(t *testing.T) {
+	hop := func(index uint32) []byte {
+		gateway := attribute(unix.RTA_GATEWAY, 192, 0, 2, 1)
+		return join(binary.NativeEndian.AppendUint16(nil, uint16(8+len(gateway))), []byte{0, 0}, native32(index), gateway)
+	}
+	out := func(index uint32) []byte { return attribute(unix.RTA_OIF, native32(index)...) }
+	got := map[uplink]bool{}
+	for _, body := range [][]byte{
+		routeOf(unix.AF_INET, 0, unix.RTN_UNICAST, attribute(unix.RTA_GATEWAY, 192, 0, 2, 1), out(2)),
+		routeOf(unix.AF_INET, 24, unix.RTN_UNICAST, out(3)),
+		routeOf(unix.AF_INET, 0, unix.RTN_UNREACHABLE, out(4)),
+		routeOf(unix.AF_INET6, 0, unix.RTN_UNICAST, out(5)),
+		routeOf(unix.AF_INET, 0, unix.RTN_UNICAST, attribute(unix.RTA_MULTIPATH, join(hop(6), hop(7))...)),
+		routeOf(unix.AF_INET, 0, unix.RTN_UNICAST, attribute(unix.RTA_MULTIPATH, 4, 0, 0, 0, 8, 0, 0, 0)), // a next hop shorter than its header
+		routeOf(unix.AF_INET, 0, unix.RTN_UNICAST)[:11],
+	} {
+		addUplinks(got, body)
+	}
+	if want := (map[uplink]bool{{unix.AF_INET, 2}: true, {unix.AF_INET6, 5}: true, {unix.AF_INET, 6}: true, {unix.AF_INET, 7}: true}); !maps.Equal(got, want) {
+		t.Errorf("the uplinks = %v, want %v", got, want)
+	}
+}
+
 // An address that a temporary unlock took out of its set keeps its connections, and the rest of its range does not.
 func TestAKillListedLeavesOutAnUnlockedAddress(t *testing.T) {
 	unlocked, listed := between("198.51.100.7", "192.0.2.50", 1), between("198.51.100.8", "192.0.2.50", 2)
@@ -213,7 +246,7 @@ func TestAKillListedThatFailsTellsWhatItEnded(t *testing.T) {
 	sets := map[string]string{"pfB_Abuse_v4": "198.51.100.0/24\n"}
 
 	s, dial, k := listedRig(t, sets, nil, first)
-	s.own = func() ([]net.Addr, error) { return nil, errors.New("no interfaces") }
+	s.own = func(context.Context) ([]net.Addr, error) { return nil, errors.New("no interfaces") }
 	if n, err := killListed(t, dial, setAbuse); n != 0 || err == nil || !strings.Contains(err.Error(), "no interfaces") {
 		t.Errorf("with its own addresses unknown kill-listed = %d, %v; want it to fail", n, err)
 	}

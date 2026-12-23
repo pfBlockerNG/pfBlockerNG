@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -193,6 +194,24 @@ func liveKillListed(t *testing.T, s *server, dial func() *net.UnixConn) {
 		err := answered(c)
 		if reset := errors.Is(err, unix.ECONNRESET) || errors.Is(err, unix.EPIPE); reset != c.ends || err != nil && !reset {
 			t.Errorf("after the request the connection of %s: %v; want it reset: %v", c.name, err, c.ends)
+		}
+	}
+
+	// With a default route the interface is a WAN, whose other hosts are not local.
+	for _, family := range []byte{unix.AF_INET, unix.AF_INET6} {
+		routeRequest(t, unix.RTM_NEWROUTE, routeOf(family, 0, unix.RTN_UNICAST, attribute(unix.RTA_OIF, native32(1)...)))
+	}
+	for family, from := range map[string]string{"v4": "192.0.2.9\n", "v6": "2001:db8:1::9\n"} {
+		if err := ask(t, dial, []string{"replace", family}, []byte(from)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := killListed(t, dial, "set ip-set/Live/ipv4\nset ip-set/Live/ipv6\nexempt 198.51.100.8\n"); err != nil { // the number counts what the resets above left too
+		t.Errorf("kill-listed on a WAN: %v", err)
+	}
+	for _, c := range conns {
+		if err := answered(c); strings.HasPrefix(c.name, "a LAN host") != (errors.Is(err, unix.ECONNRESET) || errors.Is(err, unix.EPIPE)) {
+			t.Errorf("after the request on a WAN the connection of %s: %v", c.name, err)
 		}
 	}
 }

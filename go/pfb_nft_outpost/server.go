@@ -56,7 +56,7 @@ type server struct {
 	nft     func(ctx context.Context, args ...string) ([]byte, error) // runs nft with args: its output
 	replace func(ctx context.Context, set string, body []byte) error  // replaces a set's members whole with body's, or changes nothing; an unix.ENOENT: there is no such set
 	flows   func() (netfilter, error)                                 // opens a socket to the kernel's connection tracking table
-	own     func() ([]net.Addr, error)                                // the addresses of the platform's own interfaces, with their masks
+	own     func(context.Context) ([]net.Addr, error)                 // the addresses of the platform's own interfaces, with their masks
 	logf    func(string, ...any)
 	waiting func()                                              // an operation found the set lock, or an apply the pass, held and waits for it
 	watch   func(ctrl *net.UnixConn, cancel context.CancelFunc) // calls cancel once Core hangs up ctrl
@@ -76,7 +76,7 @@ type server struct {
 
 func newServer(dir, table string, coreUID uint32, nft func(context.Context, ...string) ([]byte, error), logf func(string, ...any)) *server {
 	return &server{dir: dir, table: table, coreUID: coreUID, nft: nft, logf: logf, waiting: func() {}, watch: watchHangUp, replace: replaceOverNetlink(table),
-		flows: func() (netfilter, error) { return openNetfilter() }, own: net.InterfaceAddrs, now: time.Now, pass: make(chan struct{}, 1), unheld: map[string][sha256.Size]byte{}}
+		flows: func() (netfilter, error) { return openNetfilter() }, own: ownNetworks, now: time.Now, pass: make(chan struct{}, 1), unheld: map[string][sha256.Size]byte{}}
 }
 
 // runNft is the nft runner: the program at path, never through a shell, killed when ctx ends.
