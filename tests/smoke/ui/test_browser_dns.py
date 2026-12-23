@@ -1039,12 +1039,15 @@ def test_the_advanced_settings_save_a_limit_and_open_for_one_out_of_range_when_t
     restored = _read_config_paths(smoke_vm, [*SAVE_RESTORED, limit_cfg])
     field = page.locator(f'input[name="{UDP_QUERIES}"]')
     toggle = page.locator('a[data-toggle="collapse"][href="#dns_advanced_panel-body"]')
+    # Bootstrap ignores a click on the toggle while the section still opens, when its fields are visible already
+    section = sync_api.expect(page.locator("#dns_advanced_panel-body"))
+    opened = re.compile(r"\bcollapse in\b")
     try:
         _write_config_paths(smoke_vm, {limit_cfg: "99999"})
         _open(page, webui, DNS_GENERAL_PAGE)
         assert not field.is_visible(), "the Advanced Settings section must start closed"
         toggle.click()
-        field.wait_for(state="visible", timeout=JS_TIMEOUT_MS)
+        section.to_have_class(opened, timeout=JS_TIMEOUT_MS)
         assert field.input_value() == "4096", "a stored value over the range must show as the most pfB-DNS serves with"
         _shot(page, screenshot_dir, "dns_general_advanced_settings")
 
@@ -1054,10 +1057,7 @@ def test_the_advanced_settings_save_a_limit_and_open_for_one_out_of_range_when_t
         toggle.click()
         refused.wait_for(state="hidden", timeout=JS_TIMEOUT_MS)
         page.locator('button[type="submit"][name="save"]').click()
-        refused.wait_for(state="visible", timeout=JS_TIMEOUT_MS)
-        sync_api.expect(page.locator("#dns_advanced_panel-body")).to_have_class(
-            re.compile(r"\bcollapse in\b"), timeout=JS_TIMEOUT_MS
-        )
+        section.to_have_class(opened, timeout=JS_TIMEOUT_MS)
         sync_api.expect(refused).to_be_in_viewport(timeout=JS_TIMEOUT_MS)
         focused = page.evaluate("document.activeElement.name")
         assert focused == "pfb_dns_idle_timeout", f"the browser must point at the refused field, not {focused!r}"
