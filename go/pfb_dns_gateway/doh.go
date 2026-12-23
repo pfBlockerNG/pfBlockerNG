@@ -105,7 +105,7 @@ type limitedListener struct {
 	untrack func(conn net.Conn)
 	// watch lists an untrusted peer's connection so that a later deny ends it (gateway.watchPeer). A trusted front end's
 	// connection carries other clients and stays, its denied clients screened per request, unless its PROXY header names
-	// a client: it is then listed for that client from its first request (countedConn.watchNamed).
+	// a client: it is then listed for that client from its TLS handshake (watchNamedInHandshake).
 	watch func(peer func() netip.Addr, hangUp func()) (unwatch func(), denied bool)
 }
 
@@ -194,14 +194,15 @@ func (c *countedConn) Close() error {
 // hangUp ends the connection at the TCP level, as a deny of a watched peer does; the server then closes c.
 func (c *countedConn) hangUp() { _ = c.Conn.Close() }
 
-// watchNamed lists the connection for a deny of client, the source its PROXY header named, once. The caller judges the
-// client after this, so a deny served in between is seen by one of the two.
-func (c *countedConn) watchNamed(client netip.Addr) {
+// watchNamed lists the connection for a deny of client, the source its PROXY header named, once; denied reports that
+// the client is denied now, and the caller ends the connection. A deny served after the listing ends it.
+func (c *countedConn) watchNamed(client netip.Addr) (denied bool) {
 	if c.watch == nil {
-		return
+		return false
 	}
 	c.watchOnce.Do(func() {
-		unwatch, _ := c.watch(func() netip.Addr { return client }, c.hangUp)
+		var unwatch func()
+		unwatch, denied = c.watch(func() netip.Addr { return client }, c.hangUp)
 		c.mu.Lock()
 		if c.closed {
 			c.mu.Unlock()
@@ -211,6 +212,23 @@ func (c *countedConn) watchNamed(client netip.Addr) {
 		c.unwatch = unwatch
 		c.mu.Unlock()
 	})
+	return denied
+}
+
+var errDeniedClient = errors.New("the ACL denies the client the PROXY header names")
+
+// watchNamedInHandshake is tls.Config.GetConfigForClient for DoH. The PROXY header has been read by the time of the
+// ClientHello, on the connection's own goroutine: a connection whose header names the client is that client's and is
+// listed for a deny from here, before it asks anything, and the handshake of a client denied already fails.
+func watchNamedInHandshake(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+	p, ok := hello.Conn.(*proxyproto.Conn)
+	if !ok || !(connInfo{proxy: p}).namedByProxy() {
+		return nil, nil
+	}
+	if counted, ok := p.Raw().(*countedConn); ok && counted.watchNamed(addrPortOf(p.ProxyHeader().SourceAddr).Addr()) {
+		return nil, errDeniedClient
+	}
+	return nil, nil
 }
 
 // connInfo is the TCP connection as the kernel sees it, whatever a PROXY header says. proxy is the connection's PROXY
@@ -286,7 +304,9 @@ func (g *gateway) serveDoH(ln *net.TCPListener, conf *tls.Config, trusted []neti
 	g.wg.Add(1)
 	go func() {
 		defer g.wg.Done()
-		_ = srv.Serve(tls.NewListener(proxied, conf))
+		dohConf := conf.Clone()
+		dohConf.GetConfigForClient = watchNamedInHandshake
+		_ = srv.Serve(tls.NewListener(proxied, dohConf))
 		_ = srv.Close()
 	}()
 	return closeNow
@@ -379,15 +399,9 @@ func (g *gateway) serveDoHRequest(w http.ResponseWriter, r *http.Request, truste
 	defer g.wg.Done()
 	info := r.Context().Value(connInfoKey{}).(connInfo)
 	src, dst := proxyEndpoints(requestClient(r, info, trusted), info.local)
-	named := info.namedByProxy() && info.counted != nil // the connection is this client's alone
-	if named {
-		info.counted.watchNamed(src.Addr())
-	}
+	named := info.namedByProxy() && info.counted != nil // the connection is this client's alone, listed in its handshake
 	switch g.acl.Lookup(src.Addr()) {
-	case ACLDrop:
-		if named {
-			info.counted.hangUp() // the whole connection, as for a direct client: over HTTP/2 an abort ends one stream only
-		}
+	case ACLDrop: // a connection named for this client is ended by the deny watch it joined in its handshake
 		abortDoH(w, r)
 	case ACLRefuse:
 		// A trusted front end's connection carries other clients too, unless its PROXY header named this one: the client

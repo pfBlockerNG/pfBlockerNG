@@ -304,8 +304,8 @@ A reload that makes a client deny also ends its open connections: each open TCP,
 while it is open, and each time new rows go into force the gateway closes those whose peer now resolves to deny, an HTTP/2 DoH
 connection and a DoQ connection that opens no stream included; one denied during its handshake is ended once it is
 served. A trusted DoH front end's connection is not ended: its clients are judged per request. When its PROXY header names
-the client, the connection is that client's: a deny ends it, whether the client is denied when it asks or a reload denies it
-after its first request, over HTTP/1.1 and HTTP/2. A denied client is also
+the client, the connection is that client's and is listed for a deny from its TLS handshake, before it asks anything: the
+handshake of a client denied already fails, and a reload that denies the client ends it, over HTTP/1.1 and HTTP/2. A denied client is also
 hung up on whatever it sends, before its frame is checked. DoH judges a request on its headers before it reads the body:
 a denied client is aborted, a wrong path gets 404, the address's share is taken first (503 with `Retry-After: 1` when
 it is full), and a POST reserves its length, or one DNS message without one, from a budget of 512 DNS messages for all
