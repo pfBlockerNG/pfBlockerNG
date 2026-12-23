@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/FilterlogDaemonTrait.php';
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -19,14 +20,24 @@ final class FilterlogErrorLogLockTest extends TestCase
 
 	private const KEPT = "kept row\n";
 
+	/** @return array<string, array{0: string}> what is in the place of the IP cache database */
+	public static function brokenCaches(): array
+	{
+		return [
+			'a folder: both open attempts fail' => ['folder'],
+			'a file that is not a database: the WAL setting fails' => ['not a database'],
+		];
+	}
+
 	/**
-	 * Scenario: the IP cache cannot be opened and another process keeps error.log locked for the whole run.
+	 * Scenario: the IP cache cannot be used and another process keeps error.log locked for the whole run.
 	 * Given a blocked packet,
 	 * When the daemon reads it and its input ends,
 	 * Then it ends on its own (the lock is still held), ip_block.log has the packet's row,
 	 * and the locked error.log is left as it was.
 	 */
-	public function testTheDaemonGoesOnWhileErrorLogStaysLockedAndTheCacheCannotOpen(): void
+	#[DataProvider('brokenCaches')]
+	public function testTheDaemonGoesOnWhileErrorLogStaysLockedAndTheCacheCannotBeUsed(string $cache): void
 	{
 		$holder = NULL;
 		try {
@@ -35,9 +46,8 @@ final class FilterlogErrorLogLockTest extends TestCase
 				[$this->blockLine()],
 				['deny/Abuse_v4.txt' => "203.0.113.10\n"],
 				[],
-				function (string $root) use (&$holder): void {
-					// A folder in the place of the cache database: every open of it fails.
-					$this->assertTrue(mkdir($root . '/db/ip_cache.sqlite'), 'fixture: put a folder where the IP cache goes');
+				function (string $root) use ($cache, &$holder): void {
+					$this->brokenCache($root, $cache);
 					$path = $root . '/log/error.log';
 					file_put_contents($path, self::KEPT);
 					$holder = fopen($path, 'c');
@@ -77,13 +87,25 @@ final class FilterlogErrorLogLockTest extends TestCase
 			['deny/Abuse_v4.txt' => "203.0.113.10\n"],
 			[],
 			function (string $root): void {
-				$this->assertTrue(mkdir($root . '/db/ip_cache.sqlite'), 'fixture: put a folder where the IP cache goes');
+				$this->brokenCache($root, 'folder');
 			},
 		);
 
 		$errors = (string) @file_get_contents($run['root'] . '/log/error.log');
 		$this->assertStringContainsString('DNSBL_SQL: Failed to open DB - Query ip cache', $errors, "error.log names the failed open\nerror.log:\n{$errors}");
 		$this->assertStringContainsString('DNSBL_SQL: Failed to open DB 2nd attempt - Query ip cache', $errors, "error.log names the failed second attempt\nerror.log:\n{$errors}");
+	}
+
+	private function brokenCache(string $root, string $kind): void
+	{
+		$path = $root . '/db/ip_cache.sqlite';
+		if ($kind === 'folder') {
+			// Every open of a folder fails.
+			$this->assertTrue(mkdir($path), 'fixture: put a folder where the IP cache goes');
+			return;
+		}
+		// Opens, but no statement on it runs.
+		$this->assertSame(4096, file_put_contents($path, str_repeat('x', 4096)), 'fixture: put a file that is not a database where the IP cache goes');
 	}
 
 	private function blockLine(): string
