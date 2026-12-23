@@ -156,6 +156,16 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 	$a_list		= array();
 	$config_mod	= FALSE;
 
+	// issue #4000: a list where one value is read, or a list inside a list, is refused (the typed calls below throw on it)
+	$pfb_list_fields = array_fill_keys(preg_filter('/^/', 'blacklist_', array_keys($blacklist_types ?: [])), TRUE) + ['blacklist_selected' => TRUE];
+	foreach ($pfb_list_fields + ['blacklist_enable' => FALSE, 'blacklist_lang' => FALSE] as $pfb_field => $pfb_is_list) {
+		$pfb_value = $_POST[$pfb_field] ?? '';
+		if (!is_string($pfb_value) && !($pfb_is_list && is_array($pfb_value) && !array_filter($pfb_value, 'is_array'))) {
+			$input_errors[] = "DNSBL Category: the {$pfb_field} selection is invalid!";
+			$_POST[$pfb_field] = '';
+		}
+	}
+
 	if (isset($_POST['blacklist_enable'])) {
 		if (!array_key_exists($_POST['blacklist_enable'], $options_blacklist_enable)) {
 			$_POST['blacklist_enable'] = 'Disable';
@@ -277,7 +287,7 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 		foreach ($blacklist_types as $type => $setting) {
 			if (isset($_POST['blacklist_' . $type])) {
 				foreach (array('porn', 'adult', 'prime') as $cat) {
-					if (in_array($cat, $_POST['blacklist_' . $type])) {
+					if (in_array($cat, (array) $_POST['blacklist_' . $type])) {
 						$savemsg .= "{$type} category [ " . ucfirst($cat) . " ] enabled.BR";
 					}
 				}
