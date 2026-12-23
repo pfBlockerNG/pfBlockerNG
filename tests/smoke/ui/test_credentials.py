@@ -215,10 +215,13 @@ def test_the_pickers_select_the_stored_set_alone_when_two_names_are_equal_number
         page = webui.get(CATEGORY_PAGE, params={"type": "ipv4", "rowid": str(rowid)}).text
         assert selected_options(page, "credential-0") == ["1"]
 
-        helpers.set_update_hooks(vm, [{"credential_sets": "01"}])
-        assert selected_options(webui.get("/pfblockerng/pfblockerng_hooks.php").text, "hook_credentials-0[]") == ["01"]
+        try:
+            helpers.set_update_hooks(vm, [{"credential_sets": "01"}])
+            hooks = webui.get("/pfblockerng/pfblockerng_hooks.php").text
+            assert selected_options(hooks, "hook_credentials-0[]") == ["01"]
+        finally:
+            helpers.clear_update_hooks(vm)
     finally:
-        helpers.clear_update_hooks(vm)
         _del_rowid(vm, CFG_IPV4, rowid)
 
 

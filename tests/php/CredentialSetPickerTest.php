@@ -68,8 +68,19 @@ final class CredentialSetPickerTest extends TestCase
 			'an equal number, exponent' => ['1e1'], 'a set this firewall lacks' => ['001']];
 	}
 
+	/** config.xml edited by hand: an element with children reads as an array. */
+	public function testAFeedWhoseStoredSetIsNotATextSelectsNone(): void
+	{
+		$this->assertFeedPicker(['item' => ['1']], '');
+	}
+
 	#[DataProvider('feedRows')]
 	public function testAFeedRowSelectsTheSetItStoresAlone(string $stored): void
+	{
+		$this->assertFeedPicker($stored, $stored);
+	}
+
+	private function assertFeedPicker(mixed $stored, string $want): void
 	{
 		$row = ['credential' => $stored];
 		$group = new class {
@@ -83,7 +94,7 @@ final class CredentialSetPickerTest extends TestCase
 			['rowdata' => [['row' => [$row]]], 'rowid' => 0]);
 		pfb_test_page_eval(pfb_test_page_statement(self::GROUP, '/\$group->add\([^;]*?\'credential-\' \. \$r_id/'),
 			['row' => $row, 'r_id' => 0, 'numrows' => 0, 'group' => $group] + $scope);
-		$this->assertPicker('credential-0', [$stored], ['', '1', '01', '10', '1e1', 'telegram'], (string) $group->input);
+		$this->assertPicker('credential-0', [$want], ['', '1', '01', '10', '1e1', 'telegram'], (string) $group->input);
 	}
 
 	/** The picker posts the names of the sets as they are, and only $want are selected. */

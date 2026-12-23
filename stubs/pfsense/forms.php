@@ -115,12 +115,6 @@ class Form_Input extends Form_Element
     {
         return $this;
     }
-
-    /** @return string */
-    protected function _getInput()
-    {
-        return '';
-    }
 }
 
 class Form_Select extends Form_Input {}
