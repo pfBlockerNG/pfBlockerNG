@@ -219,4 +219,21 @@ final class GeoipAliasTableLoadTest extends TestCase
 		$this->assertStringContainsString('Found no unique IPs', $this->log(), 'given: the continent got the placeholder');
 		$this->assertStringContainsString($this->continentLoad(), $this->pfctlLog(), 'its table is loaded from it; log: ' . $this->log());
 	}
+
+	public function testAContinentWhoseTableIsEmptyIsLoadedWhenItsDataCannotBeBuiltThisPass(): void
+	{
+		$this->africa('192.0.2.8');
+		$group = self::group('Watch', 'Alias_Deny');
+		$this->updatePass(TRUE, $group);
+		// pf holds the group's table but not the continent's, and the continent's data cannot be built this pass.
+		$this->tablesHold('192.0.2.1', self::ALIAS);
+		$GLOBALS['pfb']['geoip_tmp'] = "{$this->dir}/missing/pfb_continent";
+
+		$this->assertSame(0, $this->updatePass(TRUE, $group), 'given: no rule changed, so no filter reload; log: ' . $this->log());
+
+		$this->assertSame('192.0.2.8', trim((string) @file_get_contents("{$this->dir}/aliastables/" . self::CONTINENT . '.txt')),
+		    'given: the alias file holds the continent\'s last data');
+		$this->assertStringContainsString($this->continentLoad(), $this->pfctlLog(),
+		    'the continent\'s empty table is loaded from its alias file in the same pass; log: ' . $this->log());
+	}
 }
