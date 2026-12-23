@@ -1456,6 +1456,25 @@ final class IpPrefetchTest extends TestCase
 	}
 
 	/**
+	 * Scenario: a host inside an IPv6 /8 feed network names that feed.
+	 *
+	 * Given: WideFeed lists 2a00::/8, which holds 2aff::1. The entry's first group is
+	 * 2a00 and the host's first group is 2aff.
+	 * When: both lookups run.
+	 * Then: each returns ['WideFeed', '2a00::/8'].
+	 */
+	public function test_a_host_inside_an_ipv6_slash_8_feed_network_names_that_feed(): void
+	{
+		$this->assertReportedHeaderNamesFeed(
+			'WideFeed',
+			'2a00::/8',
+			'2aff::1',
+			['WideFeed', '2a00::/8'],
+			'IPv6 /8 whose first group differs from the host'
+		);
+	}
+
+	/**
 	 * Scenario: a host inside an IPv6 /15 feed network names that feed.
 	 *
 	 * Given: WideFeed lists 2000::/15, which holds 2001:db8::5.
