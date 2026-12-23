@@ -3031,7 +3031,8 @@ $section->addInput(new Form_Select(
 ))->sethelp('Default: <code>dnsbl_default.php</code><br />Select the <strong>Blocked Webpage</strong>.<br /><br />'
 	. 'Custom block web pages can be added to <code>/usr/local/www/pfblockerng/www/</code>. '
 	. 'Only HTML pages are listed, as <code>file</code> reports them: a page that is empty, or one that is not HTML, such as PHP code starting with <code>&lt;?php</code>, is not offered, '
-	. 'and a selected page that is no longer listed is replaced by the default page on the next save.')
+	. 'and a selected page that is no longer listed is replaced by the default page on the next save. '
+	. 'A page name holds only letters, digits, <code>_</code> and <code>-</code>, and one dot, before the extension; a page with any other name is not listed.')
   ->setAttribute('style', 'width: auto')
   ->setAttribute('size', $options_dnsbl_webpage_cnt);
 $form->add($section);

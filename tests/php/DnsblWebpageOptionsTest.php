@@ -78,6 +78,39 @@ final class DnsblWebpageOptionsTest extends TestCase
 		$this->assertNotEmpty($offered);
 	}
 
+	/** The save stores the default page for a name its filter refuses, so the picker leaves such a page out, quietly. */
+	public function testPickerOffersOnlyNamesTheSaveStores(): void
+	{
+		global $pfb;
+		$stored = ['block-page_2.html', 'UPPER.php', '0.html'];
+		$replaced = ['my.block.html', 'block page.html', ' lead.html', "tab\tname.html", 'a+b.html'];
+		foreach ([...$stored, ...$replaced] as $name) {
+			file_put_contents("{$this->dir}/{$name}", self::HTML);
+			$this->assertTrue(pfb_dnsbl_webpage_accepts("{$this->dir}/{$name}"), 'premise: only the name can keep the page out');
+		}
+		$logdir = "{$this->dir}/logs";
+		mkdir($logdir, 0700);
+		$saved = [$pfb['log'] ?? null, $pfb['errlog'] ?? null];
+		$pfb['log'] = $pfb['errlog'] = "{$logdir}/any.log";
+		try {
+			$offered = array_keys(pfb_dnsbl_webpage_options($this->dir));
+			$logged = (string) @file_get_contents("{$logdir}/any.log");
+			// What the save makes of each name (pfblockerng_dnsbl.php).
+			$save = static fn(string $name): string => pfb_filter(basename(pfb_sanitize_text($name)), PFB_FILTER_WORD_DOT, 'dnsbl', 'dnsbl_default.php');
+			$kept = array_values(array_filter([...$stored, ...$replaced], static fn(string $name): bool => $save($name) === $name));
+		} finally {
+			[$pfb['log'], $pfb['errlog']] = $saved;
+			@unlink("{$logdir}/any.log");
+			rmdir($logdir);
+		}
+		$this->assertSame($stored, $kept, 'premise: the save stores the first names and replaces the others');
+		$expected = ['ok.html', 'ok2.php', ...$stored];
+		sort($expected);
+		sort($offered);
+		$this->assertSame($expected, $offered);
+		$this->assertSame('', $logged, 'the picker runs on every page render: it must not log');
+	}
+
 	public function testSavedPageAcceptanceIsTheSharedPredicate(): void
 	{
 		$block = $this->pageSource();
@@ -127,6 +160,14 @@ final class DnsblWebpageOptionsTest extends TestCase
 		$this->assertStringContainsString('one that is not HTML, such as', $source);
 		$this->assertStringContainsString('<code>&lt;?php</code>', $source);
 		$this->assertStringContainsString('replaced by the default page on the next save', $source);
+	}
+
+	public function testHelpSaysWhichPageNamesAreOffered(): void
+	{
+		$this->assertStringContainsString(
+			'A page name holds only letters, digits, <code>_</code> and <code>-</code>, and one dot, before the extension',
+			$this->pageSource()
+		);
 	}
 
 	private function pageSource(): string
