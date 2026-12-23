@@ -27176,9 +27176,20 @@ function pfb_filterrules() {
 							$rule_list[$id] = array();
 						}
 	
+						// The side where the rule has the alias: 'in' for the source, 'out' for the destination. NULL when that is
+						// both, also over the lines that pf makes of one rule with a list. The label starts at the first quote.
+						$addresses	= strstr($result, '"', TRUE) ?: $result;
+						$source		= preg_match('/ from (?:! )?<pfB_/', $addresses) === 1;
+						$destination	= preg_match('/ to (?:! )?<pfB_/', $addresses) === 1;
+						$dir		= $source === $destination ? NULL : ($source ? 'in' : 'out');
+						if (array_key_exists('dir', $rule_list[$id]) && $rule_list[$id]['dir'] !== $dir) {
+							$dir = NULL;
+						}
+
 						$rule_list['id'][]	= $id;
 						$rule_list[$id]['name']	= $descr;
 						$rule_list[$id]['type']	= $type;
+						$rule_list[$id]['dir']	= $dir;
 	
 						$int = strstr(ltrim(strstr($result, ' on ', FALSE), ' on '), ' ', TRUE);
 						if (!empty($int)) {
@@ -28626,9 +28637,11 @@ function pfb_daemon_filterlog() {
 						$tcp_flags	= $d[12] == 'tcp' ? $d[20] : '';
 					}
 
-					// Determine if DST IP or SRC IP is the external host
+					// The external host is on the side where the rule has its alias. A rule with an alias on both sides does not
+					// tell: there the destination is the external host unless it is a local address.
 					// issue #713: port field is selected by IP version -- see pfb_filterlog_port().
-					if (isset($pfb_local[$dstip]) || pfb_local_ip($dstip, $pfb_localsub)) {
+					$rule_dir = $rule_list[$d[3]]['dir'] ?? NULL;
+					if ($rule_dir !== NULL ? $rule_dir === 'in' : (isset($pfb_local[$dstip]) || pfb_local_ip($dstip, $pfb_localsub))) {
 						$dir	= 'in';
 						$host	= $srcip;
 						$client	= $dstip;
