@@ -1452,8 +1452,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		}
 	}
 
-	// Check if DNSBL auto permit rule or DNSBL 'Auto Deny' rules for DNSBL IPs are defined
-	if (!empty($pfb['dnsblconfig']['dnsbl_allow_int']) || strpos($pfb['dnsbl_ip'], 'Deny_') !== FALSE) {
+	// Check if the DNSBL auto permit rule or a DNSBL IP action that makes a rule (#5476) is defined
+	if (!empty($pfb['dnsblconfig']['dnsbl_allow_int']) || in_array($pfb['dnsbl_ip'], $action, TRUE)) {
 		$pfb['autorules'] = TRUE;
 	}
 
@@ -5030,21 +5030,20 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 					$list_type = "{$ip_type}";
 				}
 
-				// Determine 'list' details (return array $pfbarr). Use the list's own key
-				// (the synthetic DNSBLIP entry carries key=0 for the pfblockerngdnsblsettings
-				// singleton); real config rows have no 'key', so fall back to the foreach index
-				// = the config row index (#710). Mirrors the download-loop call.
-				pfb_determine_list_detail($list['action'], '', $list_type, $list['key'] ?? $key);
-				$pfbadv		= $pfbarr['adv'];
-				$pfbdescr	= $pfbarr['descr'];
-				$pfbfolder	= $pfbarr['folder'];
-
 				// ADR-40: Content-addressed reload gate (hybrid scope).
 				// $pfb_cross_list and $final_alias_old are computed once before the
 				// $ip_types / $lists loops (their inputs are loop-invariant) — see
 				// the hoist above.
 
 				if ($list['action'] != 'Disabled') {
+					// Determine 'list' details (return array $pfbarr). Use the list's own key
+					// (the synthetic DNSBLIP entry carries key=0 for the pfblockerngdnsblsettings
+					// singleton); real config rows have no 'key', so fall back to the foreach index
+					// = the config row index (#710). Mirrors the download-loop call.
+					pfb_determine_list_detail($list['action'], '', $list_type, $list['key'] ?? $key);
+					$pfbadv		= $pfbarr['adv'];
+					$pfbdescr	= $pfbarr['descr'];
+					$pfbfolder	= $pfbarr['folder'];
 					$pfbupdate	= FALSE;
 					$alias_ips	= '';	// IP Collection of all Lists in the Alias
 					$urlvalue	= '';	// Firewall: Aliases value field
