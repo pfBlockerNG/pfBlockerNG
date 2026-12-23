@@ -96,6 +96,27 @@ final class DnsblCustomListWildcardValidationTest extends TestCase
 		$this->assertSame([], $this->validateRow('whitelist', "example.com.\u{FE00}"));
 	}
 
+	/** issue #5724: the list reader drops a row with a dot after the invisible character, so the save refuses it. */
+	public function testRowWithADotAfterTheInvisibleCharacterRejected(): void
+	{
+		$this->assertCount(1, $this->validateRow('whitelist', "example.com.\u{FE00}."));
+		$this->assertCount(1, $this->validateRow('pfb_noaaaa_list', "example.com.\u{FE00}."));
+		$this->assertCount(1, $this->validateRow('whitelist', "com.\u{FE00}."));
+		$this->assertCount(1, $this->validateRow('pfb_noaaaa_list', ".example.com.\u{FE00}."));
+		$this->assertSame([], $this->validateRow('whitelist', "b\u{00FC}cher.example.com."));
+	}
+
+	/** issue #5724: the TLD lists take the invisible character after the root dot as they take the root dot alone. */
+	public function testTldListRowWithAnInvisibleCharacterAfterItsRootDotAccepted(): void
+	{
+		$this->assertSame([], $this->validateRow('tld_wildcard_exclusion', 'com.'));
+		$this->assertSame([], $this->validateRow('tld_wildcard_exclusion', "com.\u{FE00}"));
+		$this->assertSame([], $this->validateRow('tld_wildcard_blacklist', '.com.'));
+		$this->assertSame([], $this->validateRow('tld_wildcard_blacklist', ".com.\u{FE00}"));
+		$this->assertCount(1, $this->validateRow('tld_wildcard_exclusion', "c om.\u{FE00}"));
+		$this->assertCount(1, $this->validateRow('tld_wildcard_blacklist', ".c om.\u{FE00}"));
+	}
+
 	public function testWhitelistDoubleDotRowRejected(): void
 	{
 		$this->assertSame(

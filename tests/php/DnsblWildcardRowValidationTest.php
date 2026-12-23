@@ -205,4 +205,14 @@ final class DnsblWildcardRowValidationTest extends TestCase
 		$this->assertStringContainsString('plain.net,0', $section);
 		$this->assertStringNotContainsString('example.com', $section);
 	}
+
+	/** issue #5724: the resolver looks a query name up without its trailing dot, so the row is written without it. */
+	public function testNoAaaaSectionWritesARowWithoutItsRootDot(): void
+	{
+		$section = $this->buildNoAaaaSection("example.com.\n.wild.example.org.\nexample.info.\u{FE00}\nplain.example.net\n");
+		$this->assertSame(
+			"\n[noAAAA]\n0 = example.com,0\n1 = wild.example.org,1\n2 = example.info,0\n3 = plain.example.net,0\n",
+			$section
+		);
+	}
 }

@@ -202,6 +202,9 @@ final class TldBridgeEmitTest extends TestCase
 			'root dot'                              => ['公司.', '公司.'],
 			'root dot and an invisible character'   => ["公司.\u{FE00}", '公司.'],
 			'ASCII, root dot, invisible character'  => ["com.\u{FE00}", 'com.'],
+			// issue #5724: a leading wildcard dot, as the TLD Blacklist takes it, and a filler character after the root dot.
+			'leading dot'                           => ['.公司', '.公司'],
+			'root dot and a filler character'       => ["公司.\u{3164}", '公司.'],
 		];
 	}
 

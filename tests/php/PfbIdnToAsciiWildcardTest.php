@@ -84,4 +84,13 @@ final class PfbIdnToAsciiWildcardTest extends TestCase
 		}
 		$this->assertSame('xn--bcher-kva.de.', pfb_idn_to_ascii_wildcard("bücher.de.\u{FE00}"));
 	}
+
+	public function testAFillerCharacterAfterTheRootDotIsDropped(): void
+	{
+		// issue #5724: the Hangul and Khmer filler characters, which the IDN mapping ignores as it ignores U+FE00.
+		foreach (["\u{115F}", "\u{1160}", "\u{17B4}", "\u{17B5}", "\u{3164}", "\u{FFA0}", "\u{3164}\u{FE00}"] as $mark) {
+			$this->assertSame('example.com.', pfb_idn_to_ascii_wildcard("example.com.{$mark}"), bin2hex($mark));
+			$this->assertSame('.example.com.', pfb_idn_to_ascii_wildcard(".example.com.{$mark}"), bin2hex($mark));
+		}
+	}
 }
