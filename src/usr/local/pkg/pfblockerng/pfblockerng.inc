@@ -2458,7 +2458,7 @@ function pfb_idn_to_ascii_wildcard(string $host): string {
 	if (pfb_is_blank($host)) {
 		return '';
 	}
-	$ascii = pfb_idn_to_ascii($host);
+	$ascii = pfb_idn_to_ascii(pfb_idn_root_dot($host));
 	if (empty($ascii)) {
 		return '';
 	}
