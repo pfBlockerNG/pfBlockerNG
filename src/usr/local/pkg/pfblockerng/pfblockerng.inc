@@ -15473,10 +15473,12 @@ function pfb_ip_apply_open(string $dbdir): array {
  * each alias from its alias file before it asks for the next one.
  *
  * What a table held before its load is its stashed previous set, or what pf shows for it when it is already short of
- * its alias file. A table with no stashed set (an unlock pass, a member-list change, an empty or missing alias file)
- * is saved from pf to a temporary file before its load, and that file is read only for a family that has a short
- * table, so a pass whose family tables all load holds none of them in memory. A table that cannot be saved whole is
- * read into memory before its load instead.
+ * its alias file. A table that was empty when the pass began (removed or flushed outside a pass) held its last alias
+ * file ($last_sets), so it keeps again what it kept for a short table of its family. A table with no stashed set (an
+ * unlock pass, a member-list change, an empty or missing alias file) is saved from pf to a file in $dbdir before its
+ * load, and that file is read only for a family that has a short table, one table at a time, so a pass whose family
+ * tables all load holds none of them in memory. A table that cannot be saved whole is read into memory before its load
+ * instead. Saved files a pass that died left behind are removed when the walk starts.
  *
  * Once every alias is loaded, each family table of a touched family that is short of its alias file (its apply entry
  * is open: its load failed this pass, or an earlier pass left it short) is replaced from its alias file again, now
@@ -15492,10 +15494,12 @@ function pfb_ip_apply_open(string $dbdir): array {
  *                                               covers, in configuration order.
  * @param array<string, list<string>> $prev_sets Alias => the set its alias file held before this pass.
  * @param callable|null               $write     The alias file write, as pfb_write_canonical_alias() takes it (tests).
+ * @param array<string, list<string>> $last_sets Alias => the set its alias file held before this pass, for a table that
+ *                                               was empty when the pass began.
  * @return \Generator<int, string, mixed, void>
  */
 function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $dbdir, array $load, array $families, array $prev_sets,
-	?callable $write = NULL): \Generator {
+	?callable $write = NULL, array $last_sets = array()): \Generator {
 	$load    = array_values(array_unique($load));
 	$rank    = array_flip(array_keys($families));
 	$members = array_values(array_filter($load, static fn (string $alias): bool => isset($families[$alias])));
@@ -15505,7 +15509,10 @@ function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $d
 		$order[] = isset($families[$alias]) ? array_shift($members) : $alias;
 	}
 
-	$saved = array();	// Alias => the temporary file that holds what its table held before this pass (read when needed).
+	$saved = array();	// Alias => the file in $dbdir that holds what its table held before this pass (read when needed).
+	foreach (glob("{$dbdir}/pfb_held_*") ?: array() as $left) {
+		@unlink($left);
+	}
 	try {
 		$open    = pfb_ip_apply_open($dbdir);
 		$held    = array();	// Alias => what its table held before this pass (a family table loaded this pass).
@@ -15519,10 +15526,13 @@ function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $d
 					$held[$alias] = pfb_ip_table_entries($pfctl_bin, $alias) ?? ($prev_sets[$alias] ?? array());
 				} elseif (!empty($prev_sets[$alias])) {
 					$held[$alias] = $prev_sets[$alias];
+				} elseif (!empty($last_sets[$alias])) {
+					$held[$alias] = $last_sets[$alias];
 				} else {
-					// A table that cannot be saved whole is read into memory instead.
-					$file = tempnam(sys_get_temp_dir(), 'pfb_held_');
-					if ($file !== FALSE && pfb_ip_table_save($pfctl_bin, $alias, $file)) {
+					// A table that cannot be saved whole is read into memory instead. tempnam() falls back to the temporary
+					// folder when it cannot create the file in $dbdir; such a file is not used.
+					$file = tempnam($dbdir, 'pfb_held_');
+					if ($file !== FALSE && dirname($file) === (realpath($dbdir) ?: $dbdir) && pfb_ip_table_save($pfctl_bin, $alias, $file)) {
 						$saved[$alias] = $file;
 					} else {
 						if ($file !== FALSE) {
@@ -15563,12 +15573,17 @@ function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $d
 			}
 
 			foreach ($list as $alias) {
+				// What the table held is read for this step alone: one saved table at a time is in memory.
+				unset($had, $was);
 				$is_short = isset($open[$alias]);
 				if (!isset($held[$alias]) && !isset($saved[$alias]) && !$is_short) {
 					continue;	// Not loaded this pass and not short: its table is its alias file, unchanged.
 				}
-				if (!isset($held[$alias]) && isset($saved[$alias])) {
-					$held[$alias] = pfb_ip_saved_entries($saved[$alias]);
+				$had = $held[$alias] ?? (isset($saved[$alias]) ? pfb_ip_saved_entries($saved[$alias]) : NULL);
+				unset($held[$alias]);
+				if (isset($saved[$alias])) {
+					@unlink($saved[$alias]);
+					unset($saved[$alias]);
 				}
 				$cover = array();
 				foreach ($missing as $short_alias => $entries) {
@@ -15576,7 +15591,7 @@ function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $d
 						$cover = array_merge($cover, $entries);
 					}
 				}
-				$was = $is_short ? (pfb_ip_table_entries($pfctl_bin, $alias) ?? ($held[$alias] ?? array())) : $held[$alias];
+				$was = $is_short ? (pfb_ip_table_entries($pfctl_bin, $alias) ?? ($had ?? array())) : $had;
 				$file = "{$aliasdir}/{$alias}.txt";
 				$want = pfb_canonical_alias_set(@file_get_contents($file) ?: '');
 				$keep = pfb_ip_set_minus(pfb_ip_cidr_covered_by($was, $cover), $want);
