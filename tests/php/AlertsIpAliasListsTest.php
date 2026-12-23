@@ -28,6 +28,11 @@ use PHPUnit\Framework\TestCase;
  *
  *   Scenario: alias list files already in the action's folders add nothing
  *     Only the alias's files in other folders are added to the row's folder.
+ *
+ *   Scenario: a block row on a permit group's alias names the permit feed
+ *
+ *   Scenario: only the lists of the row's own alias are added
+ *     A deny feed outside the row's alias does not make a pass row listed.
  */
 #[CoversFunction('pfb_ip_render_query')]
 #[CoversFunction('pfb_ip_render_attribution')]
@@ -291,6 +296,74 @@ final class AlertsIpAliasListsTest extends TestCase
 			$actual,
 			"expected only alias list files outside the action's folders to be added\n"
 				. 'expected: ' . var_export($expected, true) . "\n"
+				. 'actual: ' . var_export($actual, true)
+		);
+	}
+
+	/**
+	 * Scenario: a block row on a permit group's alias names the permit feed.
+	 *
+	 * Given: a block row names alias pfB_PermitGroup_v4, which records member PermitFeed_v4.
+	 *        permitdir/PermitFeed_v4.txt and the alias file hold 198.51.100.50; the deny and
+	 *        native lists do not.
+	 * When: the Alerts page attributes the row, then again after prefetching that row's query.
+	 * Then: both passes keep feed PermitFeed_v4 and leave the title empty.
+	 */
+	public function test_block_row_on_a_permit_alias_names_the_permit_feed_on_both_page_passes(): void
+	{
+		$ip = '198.51.100.50';
+		$this->writeList('permitdir', 'PermitFeed_v4', $ip);
+		$this->writeList('aliasdir', 'pfB_PermitGroup_v4', $ip);
+		$this->recordAlias('pfB_PermitGroup_v4', 'PermitFeed_v4');
+		$fields = $this->row('block', 'pfB_PermitGroup_v4', 'PermitFeed_v4', $ip);
+
+		$expected = [
+			'feed' => 'PermitFeed_v4',
+			'feed_new' => '',
+			'eval_new' => '',
+			'pfb_matchtitle' => '',
+		];
+		$actual = $this->bothPasses($fields, 'PermitFeed_v4');
+
+		$this->assertSame(
+			['cold' => $expected, 'prefetched' => $expected],
+			$actual,
+			"expected the block row to name feed PermitFeed_v4 with an empty title\n"
+				. 'expected: ' . var_export(['cold' => $expected, 'prefetched' => $expected], true) . "\n"
+				. 'actual: ' . var_export($actual, true)
+		);
+	}
+
+	/**
+	 * Scenario: only the lists of the row's own alias are added, not every other folder.
+	 *
+	 * Given: a pass row names alias pfB_PermitGroup_v4, which records member PermitFeed_v4.
+	 *        PermitFeed_v4.txt no longer holds 192.0.2.60; the deny feed OtherDeny_v4, which
+	 *        belongs to no alias on the row, does.
+	 * When: the Alerts page attributes the row, then again after prefetching that row's query.
+	 * Then: both passes show 'Not listed!' and "This IP is not currently listed!": the entry
+	 *       is not in any list of the row's alias.
+	 */
+	public function test_pass_row_ignores_a_deny_feed_outside_its_alias_on_both_page_passes(): void
+	{
+		$ip = '192.0.2.60';
+		$this->writeList('permitdir', 'PermitFeed_v4', '198.51.100.61');
+		$this->writeList('denydir', 'OtherDeny_v4', $ip);
+		$this->recordAlias('pfB_PermitGroup_v4', 'PermitFeed_v4');
+		$fields = $this->row('pass', 'pfB_PermitGroup_v4', 'PermitFeed_v4', $ip);
+
+		$expected = [
+			'feed_new' => 'Not listed!',
+			'eval_new' => 'Not listed!',
+			'pfb_matchtitle' => 'This IP is not currently listed!',
+		];
+		$actual = $this->bothPasses($fields, null);
+
+		$this->assertSame(
+			['cold' => $expected, 'prefetched' => $expected],
+			$actual,
+			"expected the pass row to stay 'Not listed!' when only a deny feed outside its alias holds the entry\n"
+				. 'expected: ' . var_export(['cold' => $expected, 'prefetched' => $expected], true) . "\n"
 				. 'actual: ' . var_export($actual, true)
 		);
 	}
