@@ -87,6 +87,15 @@ final class DnsblCustomListWildcardValidationTest extends TestCase
 		$this->assertSame([], $this->validateRow('whitelist', 'example.com.'));
 	}
 
+	public function testWhitelistTldWithAnInvisibleCharacterAfterItsRootDotRejected(): void
+	{
+		// A lone TLD is refused with its root dot; the character after the dot changes nothing.
+		$this->assertCount(1, $this->validateRow('whitelist', 'com.'));
+		$this->assertCount(1, $this->validateRow('whitelist', "com.\u{FE00}"));
+		$this->assertCount(1, $this->validateRow('pfb_noaaaa_list', "com.\u{FE00}"));
+		$this->assertSame([], $this->validateRow('whitelist', "example.com.\u{FE00}"));
+	}
+
 	public function testWhitelistDoubleDotRowRejected(): void
 	{
 		$this->assertSame(
