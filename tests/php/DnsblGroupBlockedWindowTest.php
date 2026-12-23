@@ -170,11 +170,8 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 	 */
 	private function collect(?string $since, array $hidden): array
 	{
-		$line = static fn (string $date, string $group, string $mode = 'DNSBL'): string => "DNSBL-python,{$date},blocked.example,192.0.2.1,Python,{$mode}," . pfb_csv_field($group) . ",blocked.example,Feed,+,A\n";
-		$log = $this->tempFile('pfb_gp_dnsbl_');
-		file_put_contents(
-			$log,
-			str_repeat($line('2030-01-10 08:00:00', 'GroupOld'), 3) . $line('2030-01-10 09:00:00', 'GroupNew') // before the window
+		$line = self::row(...);
+		$log = str_repeat($line('2030-01-10 08:00:00', 'GroupOld'), 3) . $line('2030-01-10 09:00:00', 'GroupNew') // before the window
 			. str_repeat($line('2030-01-16 08:00:00', 'GroupOff'), 5) . str_repeat($line('2030-01-16 09:00:00', 'GroupNew'), 2)
 			. $line('2030-01-16 10:00:00', 'GroupDeleted') . $line('2030-01-16 11:00:00', '')
 			// IDN homoglyph alerts (pfb_unbound.py::_log_idn_alert): real group, b_type "Homoglyph_Alert", never a block
@@ -182,12 +179,11 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 			. str_repeat($line('2030-01-16 13:00:00', 'GroupAlertOnly', 'Homoglyph_Alert'), 4)
 			// an alert on a CNAME target has the _CNAME suffix of a CNAME block, and is no block either
 			. $line('2030-01-16 13:30:00', 'GroupAlertOnly', 'Homoglyph_Alert_CNAME')
-			// a group name with a comma (quoted in the CSV): the b_type is split off at the LAST comma
+			// a group name with a comma is quoted in the CSV and stays one group; its homoglyph alert is no block
 			. str_repeat($line('2030-01-16 14:00:00', 'Comma,Group'), 3) . $line('2030-01-16 14:30:00', 'Comma,Group', 'Homoglyph_Alert')
 			// every other b_type is a block (TLD blocks, for one)
-			. str_repeat($line('2030-01-16 15:00:00', 'GroupTld', 'TLD'), 4)
-		);
-		return $this->collectLog((string) file_get_contents($log), $since, $hidden);
+			. str_repeat($line('2030-01-16 15:00:00', 'GroupTld', 'TLD'), 4);
+		return $this->collectLog($log, $since, $hidden);
 	}
 
 	/**
