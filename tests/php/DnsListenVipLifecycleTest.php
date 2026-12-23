@@ -719,6 +719,20 @@ final class DnsListenVipLifecycleTest extends TestCase
 		}
 	}
 
+	/** The log says what happened to such a list: changed or left unchanged, never both, and changed only once config.xml took the write. */
+	#[\PHPUnit\Framework\Attributes\TestWith([TRUE, 2])]
+	#[\PHPUnit\Framework\Attributes\TestWith([FALSE, 0])]
+	public function testTheLogNamesAReplacedEntryOnlyWhenItWasWritten(bool $written, int $named): void
+	{
+		$this->advertisedVip();
+		$this->leaveListAlone('unknown');
+		$this->takeVipAway('replaced');
+		$GLOBALS['pfb_test_write_config_result'] = $written;
+		$this->assertSame($written, pfb_dns_listen_vips_apply());
+		$log = (string) @file_get_contents($GLOBALS['pfb']['log']);
+		$this->assertSame([$named, 0], [substr_count($log, 'it names fd12:3456::99 now'), substr_count($log, 'are left unchanged')], $log);
+	}
+
 	/** Makes the apply leave the LAN's DHCPv6 list alone: the LAN's own address is unknown, or VIP-only mode and a server of the admin's own. */
 	private function leaveListAlone(string $why): void
 	{
