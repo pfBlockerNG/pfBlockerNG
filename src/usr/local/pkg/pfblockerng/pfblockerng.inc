@@ -28506,9 +28506,9 @@ function pfb_daemon_filterlog() {
 						if ($dnsline !== '') {
 							$df = str_getcsv($dnsline, ',', '"', '');
 							pfb_log_append($pfb['unilog'], "{$dnsline}\n");
-							// Emit syslog only for a well-formed logical python row; raw
-							// unified.log preservation above covers every other row shape
-							// (including the 10-field webserver-mode rows) without corruption.
+							// Emit syslog only for a row with 11, 12 or 14 fields, as the python
+							// rows have; webserver-mode rows have 10. Every row, also a malformed
+							// one, is in unified.log as written.
 							if (in_array(count($df), array(11, 12, 14), TRUE)) {
 								// Every DNSBL block line syslogs uniformly (incl. the PHP-path
 								// block the old python-only emitter missed). pfb_syslog_event
