@@ -190,7 +190,7 @@ final class DnsblEtIqriskSourceTest extends TestCase
 	{
 		global $pfb;
 		$src = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_cron.inc');
-		$this->assertSame(1, preg_match("/(\\t+\\/\\/ Bypass update if state is defined as 'Hold'.*?\\n\\t+if \\(\\\$force_all\\) \\{.*?\\n\\t+\\}\\n)/s",
+		$this->assertSame(1, preg_match("/(\\t+if \\(\\\$row\\['state'\\] == 'Hold' && file_exists\\(.*?\\n\\t+if \\(\\\$force_all\\) \\{.*?\\n\\t+\\}\\n)/s",
 			$src, $m), 'the row region of the scheduled change check was not found');
 		$dir = sys_get_temp_dir() . '/pfb_et_cron_' . getmypid() . '_' . uniqid();
 		foreach (['folder', 'orig', 'state'] as $sub) {
