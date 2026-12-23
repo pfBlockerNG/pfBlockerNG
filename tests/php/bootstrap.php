@@ -451,6 +451,9 @@ $GLOBALS['pfb_shipped_mime_types'] = $GLOBALS['pfb']['mime_types'] ?? [];
 //    file_exists() check that is not satisfied off-appliance, so we load it explicitly
 //    here by its repo-relative path.
 require_once dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
+// Issue #5355: the settings revision's key and its folder, db/pfb_outpost, exist before any test. The key's first creation raises
+// silenced warnings, which failed the no-warning check of whichever test file read the settings first.
+pfb_core_revision_key();
 // issue #4453: the former package GeoIP page generator, the oracle the geo-catalog renderer is compared against
 require_once __DIR__ . '/support/GeoipCountriesOracle.php';
 if (!function_exists('step3_submitphpaction')) {
