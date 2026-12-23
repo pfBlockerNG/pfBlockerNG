@@ -10,6 +10,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 _ROOT = Path(__file__).parent.parent
 
 # Of the names that golang.org/x/mod/module.CheckFilePath refuses, those a file here could plausibly get: a Windows
@@ -20,6 +22,16 @@ _CHARACTERS = re.compile(r"[\"'*<>?`|/\\:;\x00-\x1f\x7f]")
 
 def _refused(path: str) -> bool:
     return any(_DEVICE.match(part) or part.endswith(".") or _CHARACTERS.search(part) for part in path.split("/"))
+
+
+@pytest.mark.parametrize("path", ["go/nul", "go/CON.txt", "go/lpt1/x.go", "go/name.", "go/bad:name", "go/a\nb"])
+def test_a_name_that_go_cannot_pack_is_refused(path: str) -> None:
+    assert _refused(path)
+
+
+@pytest.mark.parametrize("path", ["go/nul-byte", "go/console.txt", "go/com10", "go/.name", "go/a b+c.go"])
+def test_a_name_that_go_can_pack_is_accepted(path: str) -> None:
+    assert not _refused(path)
 
 
 def test_go_accepts_every_file_name_of_the_module() -> None:
