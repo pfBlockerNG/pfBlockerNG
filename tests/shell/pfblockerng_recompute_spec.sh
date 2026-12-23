@@ -259,7 +259,7 @@ Describe 'pfb_recompute() v4 cross-feed dedup (Stage A/B/D/E)'
 		When call silently pfb_recompute recompute v4 "$memberlist" "$countsfile" on off
 		The status should be success
 		The path "${work}/FeedA_v4.rec" should not be exist
-		The contents of file "${pfbsnap:-unset/}FeedA_v4.rec" should equal "$(cksum < "${pfbdeny}FeedA_v4.txt")"
+		The contents of file "${pfbsnap:-unset/}FeedA_v4.rec" should equal "$(pfb_recompute_stamp < "${pfbdeny}FeedA_v4.txt")"
 	End
 
 	It 'prunes via CIDR containment, not exact string match (a host inside an aggregated /24)'
@@ -2126,7 +2126,7 @@ Describe 'pfb_recompute_finish() skips identical member swap (issue #3158)'
 				true > "${pfbdeny}Change_v4.txt.new"
 			fi
 			cp "${pfbdeny}Change_v4.txt" "${pfbsnap}Change_v4.snap"
-			cksum < "${pfbdeny}Change_v4.txt.new" > "${pfbsnap}Change_v4.rec"
+			pfb_recompute_stamp < "${pfbdeny}Change_v4.txt.new" > "${pfbsnap}Change_v4.rec"
 			touch -t 200001010000.00 "${pfbdeny}Change_v4.txt"
 			When call run_finish_check_mtimes
 			The status should be success
@@ -2136,7 +2136,7 @@ Describe 'pfb_recompute_finish() skips identical member swap (issue #3158)'
 	End
 
 	It 'publishes rather than trusting a stamp when the raw snapshot is unavailable'
-		cksum < "${pfbdeny}Change_v4.txt.new" > "${pfbsnap}Change_v4.rec"
+		pfb_recompute_stamp < "${pfbdeny}Change_v4.txt.new" > "${pfbsnap}Change_v4.rec"
 		When call run_finish_check_mtimes
 		The status should be success
 		The contents of file "${pfbdeny}Change_v4.txt" should equal '198.51.100.9'
@@ -2147,7 +2147,7 @@ Describe 'pfb_recompute_finish() skips identical member swap (issue #3158)'
 		printf '192.0.2.2/31\n9.9.9.9\n' > "${pfbdeny}Keep_v4.txt"
 		printf '192.0.2.1\n192.0.2.2\n192.0.2.3\n9.9.9.9\n' > "${pfbdeny}Keep_v4.txt.new"
 		cp "${pfbdeny}Keep_v4.txt.new" "${pfbsnap}Keep_v4.snap"
-		cksum < "${pfbdeny}Keep_v4.txt.new" > "${pfbsnap}Keep_v4.rec"
+		pfb_recompute_stamp < "${pfbdeny}Keep_v4.txt.new" > "${pfbsnap}Keep_v4.rec"
 		touch -t 200001010000.00 "${pfbdeny}Keep_v4.txt"
 		pfb_mtime "${pfbdeny}Keep_v4.txt" > "${work}/keep.before"
 		check_stamp_skip() {
