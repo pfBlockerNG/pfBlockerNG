@@ -834,14 +834,17 @@ def test_a_rule_on_the_way_out_checks_the_route_for_the_interface_it_leaves_by(
 
 @pytest.fixture(scope="module")
 def tunnel(box: Box, client_vm: SmokeVM) -> Iterator[None]:
-    """IPsec tunnels with fixed keys between the box's LAN address and PEER on civm, and policies without one."""
+    """IPsec tunnels with fixed keys between the box's LAN address and PEER on civm, and policies without one.
+
+    The tunnel that translates is one behind NAT, in UDP; civm does not listen for that, but pf sees it leave before.
+    """
     run = functools.partial(box.vm.ssh, "/bin/sh", "-c")
     on_client = functools.partial(_client, client_vm)
     aes, sha = (f"0x{bytes(range(n)).hex()}" for n in (16, 32))
     ways = [(PFSENSE_LAN_IP, PEER, spi) for spi in (0x5138, 0x5139)] + [(PEER, PFSENSE_LAN_IP, 0x513A)]
     keys = [
         f"add {src} {dst} esp {spi} -m tunnel -u {2 if spi == 0x5139 else 1} "
-        f"-E rijndael-cbc {aes} -A hmac-sha2-256 {sha};"
+        f"{f'-natt {src} [4500] {dst} [4500] ' if spi == 0x5139 else ''}-E rijndael-cbc {aes} -A hmac-sha2-256 {sha};"
         for src, dst, spi in ways
     ]
     out, back = f"esp/tunnel/{PFSENSE_LAN_IP}-{PEER}", f"esp/tunnel/{PEER}-{PFSENSE_LAN_IP}"
@@ -858,6 +861,7 @@ def tunnel(box: Box, client_vm: SmokeVM) -> Iterator[None]:
         _done(run, "ifconfig enc0 up")
         undo.callback(_done, run, "echo 'flush; spdflush;' | setkey -c")
         _done(run, "echo '" + "\n".join(keys + policies) + "' | setkey -c")
+        assert "esp-udp mode=tunnel" in run("setkey -D").stdout, "the box has no tunnel behind NAT"
         listed = run("setkey -DP").stdout
         print(listed, flush=True)
         assert listed.count("\tout ") == 5, f"the box did not take the policies:\n{listed}"

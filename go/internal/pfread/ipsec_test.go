@@ -37,8 +37,9 @@ func TestPoliciesOfSetkey(t *testing.T) {
 	}
 }
 
-// key_allocsa_policy (FreeBSD's netipsec/key.c) takes a mature or dying SA of the policy's protocol and addresses, of its mode or of any,
-// and of its request ID when the policy has one. Without one the kernel drops the packet, unless the policy's level is use.
+// key_allocsa_policy (FreeBSD's netipsec/key.c) takes a mature or dying SA of the policy's protocol, addresses, mode and request ID.
+// Without one the kernel drops the packet. strongSwan gives every policy the level unique and an ID. Of other policies, which may take
+// the SAs of several requests, the answer stays unknown. setkey names the protocol of an SA behind NAT esp-udp (libipsec's pfkey_dump.c).
 func TestATunnelIsUpWithAnSAOfItsPolicy(t *testing.T) {
 	const sa = "203.0.113.1 198.51.100.2\n\tesp mode=tunnel spi=1(0x00000001) reqid=1(0x00000001)\n" +
 		"\tE: aes-cbc  00010203\n\tseq=0x00000000 replay=0 flags=0x00000040 state=mature \n\tsadb_seq=0 pid=1 refcnt=1\n"
@@ -48,17 +49,16 @@ func TestATunnelIsUpWithAnSAOfItsPolicy(t *testing.T) {
 		name, request, sas, why string
 	}{
 		{"its own", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", sa, up},
-		{"one behind NAT", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("203.0.113.1 198.51.100.2", "203.0.113.1[4500] 198.51.100.2[4500]"), up},
-		{"one of any mode", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("mode=tunnel", "mode=any"), up},
+		{"one behind NAT", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", "203.0.113.1[4500] 198.51.100.2[4500]\n\tesp-udp mode=" + strings.SplitN(sa, "mode=", 2)[1], up},
 		{"a dying one", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("state=mature", "state=dying"), up},
 		{"a second one", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("reqid=1(", "reqid=2(") + sa, up},
-		{"without a request ID", "esp/tunnel/203.0.113.1-198.51.100.2/require", swap("reqid=1(", "reqid=2("), up},
 		{"none", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", "No SAD entries.\n", down},
 		{"one that is not ready", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("state=mature", "state=larval"), down},
 		{"another request's", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("reqid=1(", "reqid=11("), down},
 		{"the way back's", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("203.0.113.1 198.51.100.2", "198.51.100.2 203.0.113.1"), down},
 		{"another protocol's", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("\tesp mode", "\tah mode"), down},
 		{"another mode's", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("mode=tunnel", "mode=transport"), down},
+		{"without a request ID", "esp/tunnel/203.0.113.1-198.51.100.2/require", sa, "ipsec"},
 		{"a level that takes none", "esp/tunnel/203.0.113.1-198.51.100.2/use", sa, "ipsec"},
 		{"two transforms", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1\n\tah/tunnel/203.0.113.1-198.51.100.2/unique:1", sa, "ipsec"},
 		{"transport", "esp/transport//unique:1", sa, "ipsec"},
