@@ -519,12 +519,14 @@ if (!function_exists('config_read_file')) {
 	// whether, and how, a path reloaded config; returns TRUE like pfSense's bool). Also runs an optional
 	// $GLOBALS['pfb_test_config_read_hook'] callable, which stands in for the file on disk: a test uses it to
 	// replace the in-memory config with what another process wrote since this one read it.
+	// pfb_test_config_read_result FALSE fails the read as pfSense does for an empty, truncated or missing config.xml: the
+	// in-memory config stays as it was (probed on 2.9 and 26.10, issue #5575).
 	function config_read_file(bool $use_backup = false, bool $use_cache = true): bool {
 		$GLOBALS['pfb_test_config_read_calls'][] = [$use_backup, $use_cache];
-		if (is_callable($GLOBALS['pfb_test_config_read_hook'] ?? NULL)) {
+		if (($GLOBALS['pfb_test_config_read_result'] ?? true) && is_callable($GLOBALS['pfb_test_config_read_hook'] ?? NULL)) {
 			$GLOBALS['pfb_test_config_read_hook']();
 		}
-		return true;
+		return $GLOBALS['pfb_test_config_read_result'] ?? true;
 	}
 }
 

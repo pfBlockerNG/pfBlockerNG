@@ -53,7 +53,7 @@ final class DnsProxyRuntimeMoveTest extends TestCase
 	{
 		[$GLOBALS['config'], $GLOBALS['pfb'], $GLOBALS['pfb_test_interface_ip'], $GLOBALS['pfb_test_service_running']] = $this->saved;
 		unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_unbound_configure_calls'], $GLOBALS['pfb_test_unbound_configure_resolver'],
-			$GLOBALS['pfb_test_file_notices'], $GLOBALS['pfb_test_unbound_configure_hook']);
+			$GLOBALS['pfb_test_file_notices'], $GLOBALS['pfb_test_unbound_configure_hook'], $GLOBALS['pfb_test_config_read_result']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -88,6 +88,15 @@ final class DnsProxyRuntimeMoveTest extends TestCase
 		$extra = pfb_core_settings_backend(['version' => 1, 'op' => 'unbound', 'action' => 'move', 'regenerate' => TRUE],
 			"{$this->dir}/node_exporter", static fn(): array => []);
 		$this->assertSame('invalid_argument', $extra['error']['code'] ?? NULL, json_encode($extra));
+	}
+
+	/** issue #5575: the Outpost drops its DNS listeners when a move is refused, so a read of config.xml that fails refuses none */
+	public function testMoveIsServedWhileTheConfigurationCannotBeRead(): void
+	{
+		$GLOBALS['pfb_test_config_read_result'] = FALSE;
+
+		$this->assertSame(['version' => 1], $this->unbound('move'));
+		$this->assertTrue($this->confMoved());
 	}
 
 	public function testMoveRegeneratesUnboundAndNeverWritesConfigXml(): void

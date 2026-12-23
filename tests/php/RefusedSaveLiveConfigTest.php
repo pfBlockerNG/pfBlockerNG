@@ -160,6 +160,8 @@ final class RefusedSaveLiveConfigTest extends TestCase
 					$body .= $token[1];
 				}
 			}
+			// issue #5575: a writer may check the read's answer
+			$body = str_replace('if(config_read_file(FALSE,TRUE)!==TRUE', 'config_read_file(FALSE,TRUE);if(FALSE', $body);
 			$first = min(array_filter(array_map(static fn(string $write): int|false => strpos($body, $write), $writes), 'is_int'));
 			$asked = strpos($body, 'pfb_config_own_copy();config_read_file(FALSE,TRUE);');
 			$this->assertNotFalse($asked, "{$writer} never asks for its own copy");

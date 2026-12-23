@@ -462,7 +462,9 @@ that changes during the save is refused so, and the next save reads it.
 
 A refusal is `{"version": 1, "error": {"code", "message", "fieldErrors"}}`: `conflict` (another adapter's refusal of a
 configuration that moved; the pfSense adapter answers none), `invalid_argument` (a malformed request or value; nothing written), `unavailable` (nothing was
-written: the platform refused the write, ...). While it serves Core, the adapter calls Core's DNS statistics
+written: the platform refused the write, the configuration could not be read, ...). The adapter refuses a `read` and a
+`write` so while pfSense cannot read `config.xml`, for example while a restore replaces it; it serves the other requests from
+the configuration it holds, as a refusal would stop DNS or lose a notice (issue #5575). While it serves Core, the adapter calls Core's DNS statistics
 methods and nothing else: a `metricsClientIp` change runs `MetricsClientReconcile`, and after a failed grant or undo
 `GetDNSBLStats` and `GetResolverStats` (issue #4449). They share no lock with the settings store, so they never wait on the save that waits on the
 adapter.

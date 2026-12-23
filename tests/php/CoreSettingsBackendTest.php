@@ -19,6 +19,8 @@ use PHPUnit\Framework\TestCase;
  *   - a write is stored whatever revision Core read (issue #5330: pfSense's last writer wins); a refused or failed write_config()
  *     and a failed client-IP privacy step answer unavailable and leave config.xml as it was; a malformed
  *     request answers invalid_argument before any write;
+ *   - a read or a write while the configuration cannot be read answers unavailable, never the copy the process held before; any
+ *     other request is served (issue #5575);
  *   - the verb prints one JSON object and nothing else, and the adapter calls Core, which is waiting on it, only for its DNS
  *     statistics methods: the client-IP privacy step (issue #4449).
  */
@@ -123,7 +125,7 @@ final class CoreSettingsBackendTest extends TestCase
 		$GLOBALS['g'] = $this->priorG;
 		$GLOBALS['pfb'] = $this->priorPfb;
 		unset($GLOBALS['pfb_test_core_call']);
-		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls'] as $global) {
+		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_result', 'config_read_calls', 'file_notices'] as $global) {
 			unset($GLOBALS["pfb_test_{$global}"]);
 		}
 		rmdir_recursive($this->dir);
@@ -518,6 +520,65 @@ final class CoreSettingsBackendTest extends TestCase
 		$this->assertSame($current, pfb_core_dns_settings(), 'the copy of config.xml holds what the file holds, not the refused change');
 		$this->assertSame([], self::changedLeaves($before, $GLOBALS['config']));
 		$this->assertFileDoesNotExist("{$this->dir}/pending");
+	}
+
+	/** @return array<string, array{0: string}> the ops that answer the settings or store them */
+	public static function settingsOps(): array
+	{
+		return ['read' => ['read'], 'write' => ['write']];
+	}
+
+	/**
+	 * Issue #5575: while a restore copies over config.xml, a read of it fails and the process still holds its older copy. Core must
+	 * not take that copy for the settings, and a write must not put it over the restored file.
+	 */
+	#[DataProvider('settingsOps')]
+	public function testAConfigurationThatCannotBeReadIsUnavailableAndNothingIsWritten(string $op): void
+	{
+		$this->arrange([]);
+		$current = pfb_core_dns_settings();
+		$before = $GLOBALS['config'];
+		$request = $op === 'write' ? self::writeRequest($current, array_merge($current, ['control' => TRUE])) : ['version' => 1, 'op' => $op];
+		$GLOBALS['pfb_test_config_read_result'] = FALSE;
+
+		$reply = $this->backend($request);
+
+		$this->assertSame(['version' => 1, 'error' => ['code' => 'unavailable', 'message' => 'the configuration could not be read']], $reply);
+		$this->assertNothingWritten($before, 'a failed read');
+
+		$GLOBALS['pfb_test_config_read_result'] = TRUE;
+		$this->assertArrayNotHasKey('error', $this->backend($request), 'the same request is served once the configuration can be read');
+	}
+
+	/** @return array<string, array{0: array<string, mixed>, 1: int}> a request of each op that reads no settings for Core, and the notices it files */
+	public static function otherRequests(): array
+	{
+		return [
+			'listeners'   => [['op' => 'listeners'], 0],
+			'dns'         => [['op' => 'dns'], 0],
+			'notify'      => [['op' => 'notify', 'faults' => ['a fault']], 1],
+			'dns_notice'  => [['op' => 'dns_notice', 'text' => 'a notice'], 1],
+			'core_notice' => [['op' => 'core_notice', 'text' => 'a notice'], 1],
+		];
+	}
+
+	/**
+	 * Issue #5575: these run DNS and file notices, and their callers ask again late or never: a refusal would leave pfB-DNS without
+	 * its first platform data for minutes, or lose the safe-mode notice.
+	 *
+	 * @param array<string, mixed> $request
+	 */
+	#[DataProvider('otherRequests')]
+	public function testARequestThatIsNoSettingsReadOrWriteIsServedWhileTheConfigurationCannotBeRead(array $request, int $notices): void
+	{
+		$this->arrange([]);
+		$GLOBALS['pfb_test_file_notices'] = [];
+		$GLOBALS['pfb_test_config_read_result'] = FALSE;
+
+		$reply = $this->backend(['version' => 1] + $request);
+
+		$this->assertArrayNotHasKey('error', $reply, (string) json_encode($reply));
+		$this->assertCount($notices, $GLOBALS['pfb_test_file_notices']);
 	}
 
 	public function testAMetricsClientIpChangeSettlesThePrivacyDataBeforeConfigXmlIsWritten(): void
