@@ -73,4 +73,15 @@ final class PfbIdnToAsciiWildcardTest extends TestCase
 		$long = str_repeat('a', 64);
 		$this->assertSame('', pfb_idn_to_ascii_wildcard(".{$long}.de"));
 	}
+
+	public function testAnInvisibleCharacterAfterTheRootDotIsDropped(): void
+	{
+		// issue #5469: a variation selector or a combining grapheme joiner after the root dot of an ASCII name
+		// (copied from a web page) converts like the name with its root dot alone.
+		foreach (["\u{FE00}", "\u{FE0F}", "\u{034F}", "\u{180B}", "\u{E0100}", "\u{FE00}\u{FE01}"] as $mark) {
+			$this->assertSame('example.com.', pfb_idn_to_ascii_wildcard("example.com.{$mark}"), bin2hex($mark));
+			$this->assertSame('.example.com.', pfb_idn_to_ascii_wildcard(".example.com.{$mark}"), bin2hex($mark));
+		}
+		$this->assertSame('xn--bcher-kva.de.', pfb_idn_to_ascii_wildcard("bücher.de.\u{FE00}"));
+	}
 }
