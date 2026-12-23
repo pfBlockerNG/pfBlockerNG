@@ -7453,9 +7453,11 @@ function pfb_dns_proxy_log_size(): int {
 }
 
 /**
- * The gateway log's lines from byte $from on (NULL, or past the log's end, which a rotation leaves: from its start), within its last
- * 64 KiB, right-trimmed; none when it is missing or unreadable. The read starts one byte early: a cut at a line start leaves an empty
- * first element, a cut inside a line its partial remainder, and the first element is dropped either way.
+ * The gateway log's lines from byte $from on (NULL: from its start), within its last 64 KiB, right-trimmed; none when it is missing or
+ * unreadable, and none when it is now shorter than $from: it was cut since (pfb_log_mgmt()'s trim, or a rotation), and what is left
+ * of its start may be an older start's lines, which are never quoted for this one (a start's own lines from before the cut go with
+ * them). The read starts one byte early: a cut at a line start leaves an empty first element, a cut inside a line its partial
+ * remainder, and the first element is dropped either way.
  *
  * @return list<string>
  */
@@ -7467,7 +7469,11 @@ function pfb_dns_proxy_log_lines(?int $from = NULL): array {
 		return [];
 	}
 	$size = pfb_dns_proxy_log_size();
-	$start = ($from === NULL || $from > $size) ? 0 : $from;
+	if ($from !== NULL && $from > $size) {
+		fclose($handle);
+		return [];
+	}
+	$start = $from ?? 0;
 	$at = max($start, $size - 65536);
 	$cut = $at > 0 && fseek($handle, $at - 1) === 0;
 	$lines = array_map('rtrim', explode("\n", (string) @stream_get_contents($handle)));
@@ -7625,8 +7631,8 @@ function pfb_dns_proxy_listeners_sync(?array $served): ?string {
  *        and the proxy ready, nothing is checked, closed or waited for
  * @param int|null $since the log's size from before the start being checked (pfb_dns_proxy_log_size()), taken by the caller that made
  *        it; NULL = no start was made (a cron tick that restarted nothing, an apply that restarted nothing). It bounds only the gateway
- *        error quoted when the proxy is not ready: the bytes after it (none quoted when this start logged none; a log now shorter
- *        than $since was rotated and is read from its start); with NULL, the whole tail. A ready gateway is judged by its list, never by the log
+ *        error quoted when the proxy is not ready: the bytes after it (none quoted when this start logged none, or when the log is
+ *        now shorter than $since: see pfb_dns_proxy_log_lines()); with NULL, the whole tail. A ready gateway is judged by its list, never by the log
  * @param bool $starting for a proxy that is not ready, that its start is still being made, as pfb_dns_proxy_confirm_ready() judged it
  *        from the gateway child (issue #4671): no error is quoted
  */
