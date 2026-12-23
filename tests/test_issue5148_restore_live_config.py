@@ -86,10 +86,12 @@ function config_del_path($p) { global $conf, $gone; unset($conf[$p]); $gone[$p] 
 function config_set_path($p, $v) { global $conf, $gone; if (!isset($gone[$p])) { $conf[$p] = $v; } }
 function write_config($why) {}
 function services_unbound_configure() {}
+function unlink_if_exists($file) { global $conf; $conf['unlinked'] = $file; }
 """
 
 
-def test_the_clean_baseline_leaves_suppression_off_on_26_10(monkeypatch: pytest.MonkeyPatch) -> None:
+def _after_baseline(monkeypatch: pytest.MonkeyPatch, before: str, path: str) -> str:
+    """The configuration at ``path``, as JSON, once the clean baseline's PHP ran on ``before`` (a PHP array)."""
     if PHP is None:
         pytest.skip("php is not installed")
     snippets: list[str] = []
@@ -103,9 +105,27 @@ def test_the_clean_baseline_leaves_suppression_off_on_26_10(monkeypatch: pytest.
     with pytest.raises(RuntimeError, match="all this test needs"):
         helpers.reset_pfb_baseline(SimpleNamespace())  # type: ignore[arg-type]
 
-    before = f"$conf = array('{helpers.CFG_IP_SETTINGS}' => array('suppression' => 'on', 'spoa_enable' => 'on'));"
-    after = f"echo json_encode($conf['{helpers.CFG_IP_SETTINGS}'] ?? NULL);"
-    code = f"{SHARED_STORE}{before}ob_start();{snippets[0]}ob_end_clean();{after}"
+    after = f"echo json_encode($conf['{path}'] ?? NULL);"
+    code = f"{SHARED_STORE}$conf = {before};ob_start();{snippets[0]}ob_end_clean();{after}"
     result = subprocess.run([PHP, "-r", code], capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 0, result
+    return result.stdout
 
-    assert result.stdout == '{"suppression":"off"}', result
+
+def test_the_clean_baseline_leaves_suppression_off_on_26_10(monkeypatch: pytest.MonkeyPatch) -> None:
+    before = f"array('{helpers.CFG_IP_SETTINGS}' => array('suppression' => 'on', 'spoa_enable' => 'on'))"
+
+    assert _after_baseline(monkeypatch, before, helpers.CFG_IP_SETTINGS) == '{"suppression":"off"}'
+
+
+def test_the_clean_baseline_drops_the_rules_of_the_lists_it_deletes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rule left behind still blocks the addresses of its list in the next module (issue #5556)."""
+    rows = "array('descr' => 'Default allow LAN'), array('descr' => 'pfB_smoke_v4'), array('type' => 'pass')"
+    before = f"array('filter/rule' => array({rows}))"
+
+    assert _after_baseline(monkeypatch, before, "filter/rule") == '[{"descr":"Default allow LAN"},{"type":"pass"}]'
+
+
+def test_the_clean_baseline_drops_the_record_of_the_rules_it_deletes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With the record left behind, the next Update reports each of those rules as missing (issue #5556)."""
+    assert "pfb_sync_copied.json" in _after_baseline(monkeypatch, "array()", "unlinked")

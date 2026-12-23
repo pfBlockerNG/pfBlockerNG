@@ -3848,6 +3848,7 @@ def reset_pfb_baseline(vm: SmokeVM, *, timeout: float = 300.0) -> None:
       * removes the ``pfBlockerNG smoke control`` Host Overrides (so a stale ``local-data``
         row cannot answer a later module's probe before the DNSBL module) and regenerates
         the resolver config so the live daemon matches;
+      * removes the firewall rules pfBlockerNG made (``pfB_*``) and its record of them;
       * drops the derived state — ``clearip``/``cleardnsbl`` (tables/sqlite) then a blocking
         ``apply_filter_sync`` (pf rules);
       * removes any :func:`seed_geoip_dataset` footprint (issue #1214) so a later module never
@@ -3876,6 +3877,15 @@ def reset_pfb_baseline(vm: SmokeVM, *, timeout: float = 300.0) -> None:
         f"  return ($r['descr'] ?? '') !== {_php_str(CONTROL_DESCR)};\n"
         "}));\n"
         f"config_set_path({_php_str(CFG_UNBOUND_HOSTS)}, $hosts);\n"
+        # Only an Update removes the rules of the lists deleted above. In a module that runs none they would still
+        # block its traffic, as their tables stay filled (#5556). Their record goes too: with it, the next Update
+        # reports them as missing.
+        "$rules = config_get_path('filter/rule', array());\n"
+        "$rules = array_values(array_filter($rules, function($r) {\n"
+        "  return !str_starts_with($r['descr'] ?? '', 'pfB_');\n"
+        "}));\n"
+        "config_set_path('filter/rule', $rules);\n"
+        f"unlink_if_exists({_php_str(PFB_OUTPOSTDIR + '/pfb_sync_copied.json')});\n"
         # issue #1946: in an empty ip section, an absent 'suppression' resolves to the
         # #1907 registry default ON, and Suppression drops the RFC 5737 documentation
         # ranges (issue #760) the fixture policy mandates — every IP table would come up
