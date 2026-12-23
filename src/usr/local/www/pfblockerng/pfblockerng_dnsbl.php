@@ -2877,7 +2877,8 @@ $section->addInput(new Form_Checkbox(
 	'on'
 ))->setHelp('Enable <strong>Allow Only Selected Domain Suffixes</strong> (' . number_format($tld_total) . ' TLDs available). '
 		. 'This will block all TLDs that are not specifically selected. '
-		. pfb_list_section_help_note(['TLD Allow list'], TRUE));
+		. pfb_list_section_help_note(['TLD Allow list'], TRUE)
+		. '<div class="infoblock">A name is judged by its TLD even when another label of it is not valid UTF-8, so such a name is blocked too when its TLD is not selected.</div>');
 
 $form->add($section);
 

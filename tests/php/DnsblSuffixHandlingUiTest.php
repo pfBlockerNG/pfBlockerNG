@@ -89,6 +89,16 @@ final class DnsblSuffixHandlingUiTest extends TestCase
 		);
 	}
 
+	/** issue #5736: a name whose other label is not valid UTF-8 is no exception, and the help says so. */
+	public function testTldAllowHelpSaysThatEveryNameIsJudgedByItsTld(): void
+	{
+		$this->assertSame(1, preg_match("/new Form_Checkbox\(\s*'tld_allow'.*?->setHelp\((.*?)\);/s", self::source(), $help));
+		$this->assertStringContainsString(
+			'A name is judged by its TLD even when another label of it is not valid UTF-8, so such a name is blocked too when its TLD is not selected.',
+			$help[1]
+		);
+	}
+
 	public function testFeedPolicySelectsLiveInSuffixSectionAndStayUngated(): void
 	{
 		$source = self::source();
