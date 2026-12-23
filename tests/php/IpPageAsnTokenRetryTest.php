@@ -6,7 +6,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #5634 -- saving an IPinfo token on the IP page removes the ASN download marker, so the next ASN lookup tries
- * the download at once instead of waiting out the hour. A save with the token field left blank keeps the marker.
+ * the download at once instead of waiting out the hour, and drops the cached 'Unknown' lookups, so the networks
+ * already seen are looked up again. A save with the token field left blank keeps both.
  *
  * pfblockerng_ip.php cannot be require()d off-appliance (#993): this class runs the page's own code between its
  * config write and its pending-changes mark. The live save flow is tests/smoke/ui/test_ip_asn_token_retry.py.
@@ -27,6 +28,9 @@ final class IpPageAsnTokenRetryTest extends TestCase
 		$this->assertTrue(mkdir($this->dir, 0700, TRUE));
 		$GLOBALS['pfb']['asn_retry'] = "{$this->dir}/asn.retry";
 		touch($GLOBALS['pfb']['asn_retry']);
+		$GLOBALS['pfb']['asn_cache']      = "{$this->dir}/asn_cache.sqlite";
+		$GLOBALS['pfb']['errlog']         = "{$this->dir}/error.log";
+		$GLOBALS['pfb']['sqlite_timeout'] = 1000;
 	}
 
 	protected function tearDown(): void
@@ -66,5 +70,53 @@ final class IpPageAsnTokenRetryTest extends TestCase
 		$this->afterSave('');
 
 		$this->assertFileExists($GLOBALS['pfb']['asn_retry'], 'no new token: the hourly limit stays');
+	}
+
+	/** Cache rows as asn => host, after seeding one Unknown and one found entry. */
+	private function seedCache(): void
+	{
+		$db = new SQLite3($GLOBALS['pfb']['asn_cache']);
+		$this->assertTrue($db->exec('CREATE TABLE IF NOT EXISTS asncache ( asn TEXT, host TEXT, timestamp TEXT );'));
+		$this->assertTrue($db->exec("INSERT INTO asncache VALUES ('Unknown', '203.0.113.0', datetime('now', 'localtime'))"));
+		$this->assertTrue($db->exec("INSERT INTO asncache VALUES ('| ASN: 64500 |', '198.51.100.0', datetime('now', 'localtime'))"));
+		$db->close();
+	}
+
+	/** @return list<string> the hosts left in the ASN cache */
+	private function cachedHosts(): array
+	{
+		$db = new SQLite3($GLOBALS['pfb']['asn_cache']);
+		$rows = [];
+		$res = $db->query('SELECT host FROM asncache ORDER BY host');
+		while (($row = $res->fetchArray(SQLITE3_NUM)) !== FALSE) {
+			$rows[] = $row[0];
+		}
+		$db->close();
+		return $rows;
+	}
+
+	public function testSavingATokenDropsTheCachedUnknownLookups(): void
+	{
+		if (!class_exists('SQLite3')) {
+			$this->markTestSkipped('sqlite3 extension not available');
+		}
+		$this->seedCache();
+		$this->assertSame(['198.51.100.0', '203.0.113.0'], $this->cachedHosts(), 'before: one found and one Unknown entry');
+
+		$this->afterSave('abcdef0123456789');
+
+		$this->assertSame(['198.51.100.0'], $this->cachedHosts(), 'the Unknown entry is dropped; the found ASN stays');
+	}
+
+	public function testASaveWithTheTokenFieldBlankKeepsTheCachedLookups(): void
+	{
+		if (!class_exists('SQLite3')) {
+			$this->markTestSkipped('sqlite3 extension not available');
+		}
+		$this->seedCache();
+
+		$this->afterSave('');
+
+		$this->assertSame(['198.51.100.0', '203.0.113.0'], $this->cachedHosts());
 	}
 }
