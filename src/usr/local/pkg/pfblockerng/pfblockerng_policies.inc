@@ -237,9 +237,10 @@ function pfb_policy_put(array $entries, string $kind, array $post, array $entry)
 	return $entries;
 }
 
-/** The reason when the entry a form was opened on is no longer there. */
+/** The reason when the entry a form was opened on is no longer there. A User is known by its name, so a renamed one is gone too. */
 function pfb_policy_gone(string $kind): string {
-	return sprintf(gettext('The %s was removed by another save, so nothing was saved.'), PFB_POLICY_KINDS[$kind][0]);
+	return sprintf($kind === 'users' ? gettext('The %s was removed or renamed by another save, so nothing was saved.')
+		: gettext('The %s was removed by another save, so nothing was saved.'), PFB_POLICY_KINDS[$kind][0]);
 }
 
 /** The refusal of a form whose entry is no longer there: pfb_policy_form_loaded() makes the next save do what it says. */

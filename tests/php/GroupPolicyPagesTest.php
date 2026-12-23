@@ -343,7 +343,7 @@ final class GroupPolicyPagesTest extends TestCase
 			$before = self::stored();
 			$errors = $save('gone');
 			$this->assertCount(1, $errors, $kind);
-			$this->assertStringContainsString('removed by another save', $errors[0]);
+			$this->assertStringContainsString($kind === 'users' ? 'removed or renamed by another save' : 'removed by another save', $errors[0], 'a User is known by its name');
 			$this->assertStringContainsString('Save again to store it as a new', $errors[0]);
 			$this->assertSame($before, self::stored(), 'the refused save stores nothing');
 

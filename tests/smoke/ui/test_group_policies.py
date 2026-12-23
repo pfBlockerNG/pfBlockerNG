@@ -278,6 +278,14 @@ def test_a_removed_entry_is_stored_again_by_the_next_save(webui: WebUI, policies
     _post(webui, f"{GROUPS}?act=group", scrape_form_fields(page))
     assert [g["name"] for g in stored(vm)["userGroups"]] == ["Kids"]
 
+    _post(webui, f"{GROUPS}?act=user", {"name": "Alice", "identifiers": "192.0.2.7"})
+    opened = scrape_form_fields(webui.get(f"{GROUPS}?act=user&id=Alice").text)
+    _post(webui, GROUPS, {"id": "Alice"}, submit=("delete", "users"))
+    typed = {name: value for name, value in opened.items() if name != "__csrf_magic"}
+    page = _post(webui, f"{GROUPS}?act=user", typed, "removed or renamed by another save", "Save again")
+    _post(webui, f"{GROUPS}?act=user", scrape_form_fields(page))
+    assert [u["name"] for u in stored(vm)["users"]] == ["Alice"]
+
 
 def test_a_policy_without_its_schedule_says_that_it_does_not_apply(webui: WebUI, policies_vm: helpers.SmokeVM) -> None:
     vm = policies_vm
