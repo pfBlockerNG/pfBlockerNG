@@ -354,21 +354,23 @@ func newDoH(s Server, at netip.AddrPort, conf *tls.Config, timeout time.Duration
 			host = net.JoinHostPort(at.Addr().String(), strconv.Itoa(int(at.Port())))
 		}
 	}
-	c := &dohClient{url: "https://" + host + "/dns-query", timeout: timeout, h2: s.Transport == DoH2}
+	c := &dohClient{url: "https://" + host + "/dns-query", timeout: timeout, h2: s.Transport == DoH2,
+		// No redirect is followed: one to http:// would send the query without TLS (#5759).
+		hc: &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if c.h2 {
 		dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", at.String())
 		}
 		h2conf := conf.Clone()
 		h2conf.NextProtos = []string{"h2"}
-		c.hc = &http.Client{Timeout: timeout, Transport: &http.Transport{DialContext: dial, TLSClientConfig: h2conf, ForceAttemptHTTP2: true,
-			MaxIdleConnsPerHost: 4, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: timeout}}
+		c.hc.Transport = &http.Transport{DialContext: dial, TLSClientConfig: h2conf, ForceAttemptHTTP2: true,
+			MaxIdleConnsPerHost: 4, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: timeout}
 		return c
 	}
-	c.hc = &http.Client{Timeout: timeout, Transport: &http3.Transport{TLSClientConfig: conf.Clone(),
+	c.hc.Transport = &http3.Transport{TLSClientConfig: conf.Clone(),
 		Dial: func(ctx context.Context, _ string, tc *tls.Config, qc *quic.Config) (*quic.Conn, error) {
 			return quic.DialAddr(ctx, at.String(), tc, qc)
-		}}}
+		}}
 	return c
 }
 
