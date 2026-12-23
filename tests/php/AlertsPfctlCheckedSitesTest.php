@@ -852,6 +852,45 @@ SH
 		$this->assertFileDoesNotExist($GLOBALS['pfb']['ip_unlock']);
 	}
 
+	/**
+	 * The unlock rows a Lock of 198.51.100.22 in pfB_Deny_v4 must not take as its own.
+	 *
+	 * @return array<string, array{array<string, string>}>
+	 */
+	public static function lockWithoutMatchingUnlockRow(): array
+	{
+		return [
+			'no unlock row'              => [[]],
+			'a row for another table'    => [['198.51.100.22' => 'pfB_Other_v4']],
+			'a row for another address'  => [['198.51.100.23' => 'pfB_Deny_v4']],
+		];
+	}
+
+	/**
+	 * Given no temporary unlock of this address in this table, When Lock is posted for it, Then pf is not asked to add
+	 * it and the unlock list is left as it was: Lock only undoes an Unlock, it never adds an address the feed did not list.
+	 *
+	 * @param array<string, string> $rows
+	 */
+	#[DataProvider('lockWithoutMatchingUnlockRow')]
+	public function testIpRemoveLockWithoutAMatchingUnlockRowChangesNothing(array $rows): void
+	{
+		$ip_unlock = $rows + ['keepme.example' => 'pfB_Keep_v4'];
+		$before = '';
+		foreach ($ip_unlock as $entry => $table) {
+			$before .= "{$entry},{$table}\n";
+		}
+		file_put_contents($GLOBALS['pfb']['ip_unlock'], $before);
+
+		$result = pfb_alerts_ip_action('lock', '198.51.100.22', 'pfB_Deny_v4', '', [], $ip_unlock);
+
+		$this->assertTrue($result['redirect']);
+		$this->assertStringContainsString('no temporary unlock', $result['savemsg']);
+		$this->assertStringContainsString('198.51.100.22', $result['savemsg']);
+		$this->assertSame([], $this->logRows(), 'a Lock with no matching unlock row must not reach pfctl');
+		$this->assertSame($before, file_get_contents($GLOBALS['pfb']['ip_unlock']));
+	}
+
 	#[DataProvider('invalidActionProvider')]
 	public function testUnexpectedAlertActionIsInert(mixed $action): void
 	{
@@ -2081,7 +2120,7 @@ SH
 		$ip = '198.51.100.74';
 		$this->loginAs('admin', ['user-config-readonly']);
 
-		$result = pfb_alerts_ip_action('lock', $ip, 'pfB_Deny_v4', '', [], []);
+		$result = pfb_alerts_ip_action('lock', $ip, 'pfB_Deny_v4', '', [], [$ip => 'pfB_Deny_v4']);
 
 		$this->assertStringContainsString('re-locked', $result['savemsg']);
 		$this->assertSame(['add', 'pfB_Deny_v4', $ip], $this->lastLogRow());
