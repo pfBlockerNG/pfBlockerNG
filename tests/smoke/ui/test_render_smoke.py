@@ -725,13 +725,15 @@ def test_aggregation_help_states_what_is_merged(webui: WebUI) -> None:
 
 
 def test_ip_page_shows_no_text_key_or_placeholder(webui: WebUI) -> None:
-    """The IP page finds its texts in the installed i18n/en.json: no key and no {placeholder} shows (#2767)."""
+    """The IP page finds its texts in the installed i18n/en.json and shows no key, placeholder or markup (#2767)."""
     resp = webui.get(_IP_PAGE)
     assert resp.status_code == 200, f"GET {_IP_PAGE} -> HTTP {resp.status_code} (expected 200)"
     assert "Save IP settings" in resp.text, "the Save button has no text"
-    form = resp.text[resp.text.index("IP Configuration") : resp.text.index("Save IP settings")]
-    leaks = re.findall(r"\b(?:ip|common)\.[a-z0-9_]+\.[a-z0-9_.-]+|\{(?:value|link|file|entry|field)\}", form)
+    leaks = re.findall(r"\b(?:ip|common)\.[a-z][a-z0-9_.-]+|\{(?:value|link|file|entry|field)\}", resp.text)
     assert not leaks, f"the IP page shows text keys or placeholders: {leaks}"
+    # a text escaped twice, a link escaped as a value, and emphasis in a plain text; `/**` starts a comment of a script
+    wrong = re.findall(r"&amp;(?:#039|lt|gt|quot);|&lt;a href|(?<!/)\*\*(?!/)", resp.text)
+    assert not wrong, f"the IP page shows markup as text: {wrong}"
 
 
 def test_ip_page_renders_v6_suppression_section(webui: WebUI) -> None:

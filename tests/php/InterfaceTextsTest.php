@@ -92,13 +92,10 @@ final class InterfaceTextsTest extends TestCase
 		$english = self::english();
 		foreach (self::calls() as $call) {
 			$this->assertSame([], array_diff(self::placeholders($english[$call['key']] ?? ''), $call['strings']), $call['key']);
-			if ($call['function'] === 'pfb_text') {
-				$this->assertDoesNotMatchRegularExpression('/\*\*|`/', $english[$call['key']] ?? '', "{$call['key']}: pfb_text() shows markup as it is");
-			}
 		}
 	}
 
-	public function testTheEnglishFileIsFlatSortedAndHoldsNoHtml(): void
+	public function testTheEnglishFileIsFlatAndSorted(): void
 	{
 		$english = self::english();
 		$sorted = $english;
@@ -108,31 +105,66 @@ final class InterfaceTextsTest extends TestCase
 			$this->assertMatchesRegularExpression('/^[a-z][a-z0-9_]*(?:\.[A-Za-z0-9_-]+)+$/D', $key);
 			$this->assertIsString($text, $key);
 			$this->assertNotSame('', trim($text), $key);
-			// `<port>` and the like are text, which the code escapes
-			$this->assertDoesNotMatchRegularExpression('~</|/>|<(?:a|b|br|code|div|em|i|li|ol|p|small|span|strong|ul)\b|&(?:#\d+|[a-z]+);|[\r\n\t]~i', $text, $key);
-			$this->assertDoesNotMatchRegularExpression('/\*\*|`/', (string) preg_replace(['/`[^`]+`/', '/\*\*.+?\*\*/'], '', $text), "{$key}: emphasis that does not end");
 		}
 	}
 
-	public function testATranslationHoldsTheKeysAndThePlaceholdersOfTheEnglish(): void
+	public function testEveryLanguageFileFitsTheEnglishAndThePages(): void
 	{
-		foreach (glob(self::TEXTS . '/*.json') ?: [] as $file) {
-			$this->assertSame([], self::faults(self::read($file), self::english()), basename($file));
+		$plain = array_column(array_filter(self::calls(), static fn(array $call): bool => $call['function'] === 'pfb_text'), 'key');
+		$files = glob(self::TEXTS . '/*.json') ?: [];
+		$this->assertNotSame([], $files);
+		foreach ($files as $file) {
+			$this->assertSame([], self::faults($file, self::english(), $plain), basename($file));
 		}
-		$english = ['a' => 'From {min} to {max}', 'b' => 'B'];
-		$this->assertSame([], self::faults(['a' => 'Ate {max}, de {min}'], $english), 'another order, and a text not yet translated');
-		$this->assertSame(['a: placeholders', 'c: unknown'], self::faults(['a' => 'De {min}', 'c' => 'C'], $english));
 	}
 
-	/** @return list<string> */
-	private static function faults(array $texts, array $english): array
+	#[TestWith(['{"range": "Até {max}, de {min}: `<port>`"}', []])]
+	#[TestWith(['{"range": "De {min}"}', ['range: placeholders']])]
+	#[TestWith(['{"other": "Outro"}', ['other: unknown']])]
+	#[TestWith(['{"label": ["Nome"]}', ['label: no text']])]
+	#[TestWith(['{"help": "Um <b>nome</b>"}', ['help: HTML']])]
+	#[TestWith(['{"help": "Um nome<br />"}', ['help: HTML']])]
+	#[TestWith(['{"help": "L&#039;adresse"}', ['help: HTML']])]
+	#[TestWith(['{"help": "Um **nome"}', ['help: markup that does not end']])]
+	#[TestWith(['{"help": "Um `nome"}', ['help: markup that does not end']])]
+	#[TestWith(['{"label": "**Nome**"}', ['label: markup in plain text']])]
+	#[TestWith(['{"label": "`Nome`"}', ['label: markup in plain text']])]
+	public function testABadLanguageFileIsRefused(string $json, array $faults): void
+	{
+		file_put_contents("{$this->dir}/pt.json", $json);
+		$english = ['range' => 'From {min} to {max}: `<port>`', 'help' => 'A **name**', 'label' => 'Name'];
+		$this->assertSame($faults, self::faults("{$this->dir}/pt.json", $english, ['label']));
+	}
+
+	/**
+	 * What is wrong with the language file $file.
+	 *
+	 * @param list<string> $plain the keys that pfb_text() reads, which shows markup as it is
+	 * @return list<string>
+	 */
+	private static function faults(string $file, array $english, array $plain): array
 	{
 		$faults = [];
-		foreach ($texts as $key => $text) {
+		foreach (self::read($file) as $key => $text) {
 			if (!isset($english[$key])) {
 				$faults[] = "{$key}: unknown";
-			} elseif (self::placeholders($text) !== self::placeholders($english[$key])) {
+				continue;
+			}
+			if (!is_string($text)) {
+				$faults[] = "{$key}: no text";
+				continue;
+			}
+			if (self::placeholders($text) !== self::placeholders($english[$key])) {
 				$faults[] = "{$key}: placeholders";
+			}
+			// `<port>` and the like are text, which the code escapes
+			if (preg_match('~</|/>|<(?:a|b|br|code|div|em|i|li|ol|p|small|span|strong|ul)\b|&(?:#\d+|[a-z]+);|[\r\n\t]~i', $text) === 1) {
+				$faults[] = "{$key}: HTML";
+			}
+			if (preg_match('/\*\*|`/', (string) preg_replace(['/`[^`]+`/', '/\*\*.+?\*\*/'], '', $text)) === 1) {
+				$faults[] = "{$key}: markup that does not end";
+			} elseif (in_array($key, $plain, TRUE) && preg_match('/\*\*|`/', $text) === 1) {
+				$faults[] = "{$key}: markup in plain text";
 			}
 		}
 		return $faults;
