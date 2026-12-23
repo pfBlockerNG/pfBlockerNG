@@ -1179,6 +1179,30 @@ scope. A continent and DNSBLIP follow their own action. The rows of a continent 
 (dMax, pMax) nor are replaced by a /24. Core does not know a group's advanced rule settings (ports, protocol, addresses,
 gateway), so a group whose rule they narrow still stands in for another one.
 
+**Custom Lists (issues #5316, #5332, #5516, #5552).** A group's Custom List holds addresses the user typed, or, with Enable
+Domain/AS, what its domains and AS numbers resolve to. `ipset.Kind` tells the two from each other and from a feed:
+
+| In a Deny list | Feed | Resolved Custom List | Typed Custom List |
+| --- | --- | --- | --- |
+| De-Duplication takes a row that an earlier list covers | yes | no | no |
+| Gets the /24 of dMax or pMax | first | when no feed holds a row in it | when only typed lists do |
+| Suppression takes the addresses of the Suppression list | yes | yes | no |
+| Suppression leaves out private and reserved addresses | yes | yes | no |
+| The Suppression CIDR Limit applies | yes | no | no |
+
+The rows of a Custom List still count for the lists after it: a feed gives up a row that an earlier Custom List covers. A row that
+a Custom List keeps although an earlier list covers it does not count towards the limit of dMax or pMax
+(`RecomputeOut.Covered`), and the closing check does not report it as repeated. The rows of the kinds that do not get the /24
+stay in their lists. A /24 that only typed lists hold becomes one row of the first of them, by the rules under Directions. An
+unlock opens neither kind of Custom List. A Domain/AS list left without an address is published empty, but a domain that
+resolves to `0.0.0.0` alone leaves the last IPv4 list in place. Permit, Match and Native lists, and an inverted Deny group, whose
+list is Native, are not filtered.
+
+Lists stored by a Core without these rules change by themselves. The first Update that builds the IP lists recomputes every Deny
+list, as the stored digest of each names no kind. The private and reserved addresses leave a Domain/AS list when it is next
+resolved, as a manual Update without a force and an apply do; a Reload filters the stored answer. The parse setting is new in the
+digest of every IP feed, so each is parsed once more from its stored download when it next runs.
+
 **A table that did not load (issue #5214).** A Deny group whose set the last apply reported as failed stands in for no
 list of another group, a custom list included: from the next Update on, a list that gave up an address for it alone
 holds that address again. The other groups go on standing in for each other. The failed group itself still yields to the
@@ -1226,7 +1250,7 @@ upgrade. An Update of scope `dnsbl` replaces DNSBLIP's entry alone. The file is 
 written, it is removed and reported (`reputation_not_recorded`), and the lists are published all the same.
 Two cases get no marker: a /24 of which
 Suppression left nothing but single addresses, besides what the feeds list, and one that the feeds of the table hold whole, where Suppression opened a part of it and
-Reputation put the /24 in the group's Custom List, which Suppression does not open.
+Reputation put the /24 in the group's typed Custom List, which Suppression does not open.
 
 **Without the country database (issue #5159).** While it is missing or cannot be opened, an Update that has nothing to recompute
 leaves the lists as they are, so a /24 that dMax blocks stays blocked as a whole. One that recomputes them cannot tell the
@@ -1266,9 +1290,6 @@ Reputation counts the rows of a /24 and De-Duplication compares rows. Example, D
 holds `192.0.2.5` and `.7`, feed B `192.0.2.4` to `.7`. Merged, B is the one row `192.0.2.4/30`, which A does not stand in for, and
 the /24 has 3 rows. Unmerged, B loses the two addresses A has, the /24 has 4 rows, and the whole /24 is blocked. Counting on merged
 copies does not help, as De-Duplication has removed other rows by then.
-
-As with a feed that holds the entry whole (#4220), a custom list loses an entry that the merged rows of an earlier feed hold, and
-Suppression may then open an address in it.
 
 **Refused rows (issue #5132).** A row whose network the address guard refuses, such as `1.2.3.4/1` (it is `0.0.0.0/1`), leaves its
 list before the recompute (`withoutRefused`; a continent's file, which the GeoIP stage owns, keeps it), and the group's table and the aggregated alias each report it with a `member_refused`
@@ -2427,8 +2448,8 @@ alone, or stores a setting for the next Update:
 - The Alerts page's temporary IP unlocks are Core's too (`GetTemporaryIPUnlocks`, `SetTemporaryIPUnlocks`, issue #1508): the
   page runs no `pfctl` for them and keeps no store. Core records each in its ledger, has the Outpost's `iphole` job punch
   each Deny table that holds the address through a feed, and the alert's own table (issue #4716), live and alias file together,
-  keeps it out of every Update's sets, and restores it once at its expiry. GeoIP and Custom List entries keep blocking, as they do
-  for a suppression. An upgrade
+  keeps it out of every Update's sets, and restores it once at its expiry. GeoIP and Custom List entries keep blocking.
+  An upgrade
   from a release that kept `/tmp/ip_unlock` blocks each of those addresses again where its alias file still holds it
   (`pfb_ip_unlock_retire()`, run by the installer).
 - The package resync after an install or upgrade starts one `manual` Update (`pfb_resync_update_start()`, above); the boot branch
@@ -2780,7 +2801,8 @@ rebuilds the canonical set, which blocks that coverage again unless another stor
 The `entry_delete` gate validates `PFB_FILTER_IP` (both families), and the Alerts suppression
 icons render for any Block/non-GeoIP row — v6 and broader-than-`/24` v4 rows included; the
 unlock-icon eligibility is deliberately unchanged. A row that names a group's Custom List offers neither "+" nor
-Unlock/Re-Lock, because neither covers its entries (issue #4718); the trash-can stays.
+Unlock/Re-Lock (issue #4718): no unlock covers its entries, and a suppression covers only those that Enable Domain/AS
+resolved, which the row does not tell; the trash-can stays.
 
 **Tests.** Off-appliance: Core's ipset corpus (the suppression rows), `tests/php/V6CidrSubtractTest.php` (the live
 punch's v6 subtraction, incl. the `/64 − /128 = 64` vector),
