@@ -1185,15 +1185,15 @@ Domain/AS, what its domains and AS numbers resolve to. `ipset.Kind` tells the tw
 | In a Deny list | Feed | Resolved Custom List | Typed Custom List |
 | --- | --- | --- | --- |
 | De-Duplication takes a row that an earlier list covers | yes | no | no |
-| Gets the /24 of dMax or pMax | first | when no feed holds a row in it | when only typed lists do |
+| Keeps its rows instead of getting the /24 of dMax or pMax | no | when a feed that gets it covers its directions | when a feed or a resolved list that gets it does |
 | Suppression takes the addresses of the Suppression list | yes | yes | only those not typed, from a /24 that Core made |
 | Suppression leaves out private and reserved addresses | yes | yes | no |
 | The Suppression CIDR Limit applies | yes | no | no |
 
-The rows of a Custom List still count for the lists after it: a feed gives up a row that an earlier Custom List covers. A row that
-a Custom List keeps although an earlier list covers it does not count towards the limit of dMax or pMax
-(`RecomputeOut.Covered`), and the closing check does not report it as repeated. The rows of the kinds that do not get the /24
-stay in their lists. A /24 that only typed lists hold becomes one row of the first of them, by the rules under Directions.
+The rows of a Custom List still count for the lists after it: a feed gives up a row that an earlier Custom List covers. A row that a
+Custom List keeps although an earlier list covers it does not count towards the limit of dMax or pMax (`RecomputeOut.Covered`), and
+the closing check does not report it as repeated. Otherwise the /24 goes by the rules under Directions (`share24`): beside a feed that
+blocks only outbound, the typed list of a Deny Inbound group gets the /24 too.
 
 Suppression opens a typed list only where Core added to it (`suppressTyped`): the /24 of Max, dMax or pMax, or of a full /24, stays
 blocked without the addresses of the Suppression list, except those that the list itself holds, as an address or in a network. When

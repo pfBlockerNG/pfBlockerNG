@@ -560,6 +560,22 @@ func (p *placed) add(s Scope) bool {
 	return true
 }
 
+// share24 decides what the lists that hold rows of a /24, in priority order, do when it takes the place of rows. A list keeps its rows
+// if one of an earlier Kind that gets the /24 covers it. Any other gives them up: folds. It gets the /24, unless one that does covers it.
+func share24(lists []Feed) (folds, gets []bool) {
+	folds, gets = make([]bool, len(lists)), make([]bool, len(lists))
+	var holders placed
+	for kind := FeedList; kind <= TypedCustom; kind++ {
+		earlier := slices.Clone(holders)
+		for i, f := range lists {
+			if f.Kind == kind && !slices.ContainsFunc(earlier, func(o Scope) bool { return o.covers(f.Scope) }) {
+				folds[i], gets[i] = true, holders.add(f.Scope)
+			}
+		}
+	}
+	return folds, gets
+}
+
 // Recompute is the recompute verb for one family.
 func Recompute(in RecomputeIn) RecomputeOut {
 	out := RecomputeOut{Lists: make([]List, len(in.Feeds)), Master: in.Master, Covered: map[string][]string{}}
@@ -639,7 +655,8 @@ func Recompute(in RecomputeIn) RecomputeOut {
 	}
 
 	// Offender rows leave their feeds: a blocked /24 becomes one row of its highest-priority feed, and of each later one that no
-	// earlier holder of it covers, while the rows of a later Kind go back; a matched one keeps its rows (first field only) and is listed in the match artifacts.
+	// earlier holder of it covers, while the rows of a list that does not fold them (share24) go back; a matched one keeps its rows
+	// (first field only) and is listed in the match artifacts.
 	type diverted struct {
 		ip   string
 		feed int
@@ -665,16 +682,26 @@ func Recompute(in RecomputeIn) RecomputeOut {
 	for _, key := range slices.Sorted(maps.Keys(windows)) {
 		w := windows[key]
 		if action[key] == "block" {
-			var holders placed
-			kind := TypedCustom
+			var lists []Feed
+			var holding []int // the feed of each
 			for _, d := range w {
-				kind = min(kind, in.Feeds[d.feed].Kind)
+				if n := len(holding); n == 0 || holding[n-1] != d.feed {
+					lists, holding = append(lists, in.Feeds[d.feed]), append(holding, d.feed)
+				}
 			}
-			for _, d := range w {
-				if in.Feeds[d.feed].Kind != kind {
+			folds, gets := share24(lists)
+			for n, i := range holding {
+				if gets[n] {
+					keep[i] = append(keep[i], key+".0/24")
+				}
+			}
+			n := 0
+			for _, d := range w { // in the order of holding
+				if d.feed != holding[n] {
+					n++
+				}
+				if !folds[n] {
 					keep[d.feed] = append(keep[d.feed], d.ip)
-				} else if holders.add(in.Feeds[d.feed].Scope) {
-					keep[d.feed] = append(keep[d.feed], key+".0/24")
 				}
 			}
 			continue
@@ -733,7 +760,7 @@ type PMaxOut struct {
 // PMax is the pmax verb: every /24 holding more than max rows across the deny feeds (none named "pfB..." or ending "_v6")
 // becomes one "x.y.z.0/24" row in the first feed, in byte order of name with DNSBLIP last, that held it, and in each later one
 // that held it and that no earlier holder of the row covers: a dnsbl Update publishes DNSBLIP's own rows alone, so no other
-// feed's may rest on its set (#4564). Only the lists of the first Kind that held one take part: the rows of the others stay. dedup is
+// feed's may rest on its set (#4564). A Custom List that one of an earlier Kind stands in for keeps its rows instead (share24). dedup is
 // whether the folder is deduplicated: a row two feeds hold for two directions then counts once. The Covered rows of a list do not count. The first holder may be narrower than a later one, whose row then makes its own redundant: no address is lost.
 // A feed left empty gets the placeholder, unless placeholder is "" (none: Core's, #4038). A max below 1 is unset:
 // nothing changes and Applied is false.
@@ -772,24 +799,24 @@ func PMax(deny []Feed, master []string, max int, placeholder string, dedup bool)
 	var held []string // "feed key." of every feed an offender /24 was taken from
 	var added []string
 	for _, key := range offenders {
-		var holders placed
 		set := map[string]bool{key: true}
 		inside := func(r string) bool { return in24(r, set) }
-		var holding []int
-		kind := TypedCustom
+		var lists []Feed
+		var holding []int // the list of each
 		for _, i := range scanned {
 			if slices.ContainsFunc(out.Lists[i].Lines, inside) {
-				holding, kind = append(holding, i), min(kind, deny[i].Kind)
+				lists, holding = append(lists, deny[i]), append(holding, i)
 			}
 		}
-		for _, i := range holding {
-			if deny[i].Kind != kind {
+		folds, gets := share24(lists)
+		for n, i := range holding {
+			if !folds[n] {
 				continue
 			}
 			l := &out.Lists[i]
 			l.Lines = slices.DeleteFunc(l.Lines, inside)
 			held = append(held, l.Name+" "+key+".")
-			if holders.add(deny[i].Scope) {
+			if gets[n] {
 				l.Lines = append(l.Lines, key+".0/24")
 				added = append(added, l.Name+" "+key+".0/24")
 			}

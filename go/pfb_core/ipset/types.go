@@ -19,8 +19,9 @@ type Feed struct {
 }
 
 // Kind tells a group's Custom List from every other list. De-Duplication takes no row of a Custom List (issue #5552). The kinds are in
-// the order in which they get the /24 that dMax or pMax puts in the place of rows: it goes to lists of the first kind that holds
-// one, and the rows of the other kinds stay (issue #5316), so that no typed address rests on a list that Suppression opens. Suppression takes no typed address (issue #5746).
+// the order in which they get the /24 that dMax or pMax puts in the place of rows: a Custom List keeps its rows beside a list of an
+// earlier kind that gets it and covers its scope (issue #5316), so that no typed address rests on a list that Suppression opens.
+// Suppression takes no typed address (issue #5746).
 type Kind int
 
 const (
