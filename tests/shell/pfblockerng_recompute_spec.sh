@@ -1419,11 +1419,11 @@ Describe 'pfb_recompute() continent/Uber alias exclusion from reputation (issue 
 End
 
 Describe 'pfb_recompute() keeps Custom List rows in their own list when pMAX or dMAX collapses their /24'
-	# Suppression carves feed lists, never a group's typed Custom List (the update names the
-	# Custom Lists' deny files in ${pfbcustomlists}; the examples of a resolved one are last).
-	# A collapsed /24 must therefore land in a feed list, and the Custom List keeps its
-	# own rows: folded into a feed's /24 they would be carved away, and a /24 left in
-	# the Custom List would never be carved.
+	# Suppression never takes what is typed into a group's Custom List out of that list (the update
+	# names the Custom Lists' deny files in ${pfbcustomlists}; the examples of a resolved one are last).
+	# So the Custom List keeps its own rows: folded into a feed's /24, a suppressed one would be
+	# carved away with the rest. The /24 goes to a feed list; one left in a typed Custom List is
+	# carved too, except for what is typed there (issue #5746).
 	# shellcheck disable=SC2034  # consumed by the sourced pfb_recompute()
 	setup() {
 		work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/reccustom.XXXXXX")"
