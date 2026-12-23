@@ -1047,9 +1047,11 @@ VTI_ANCHORS = {
     "openvpn/smoke5138v": """
         pass out quick on {vti} inet proto tcp from any port {{ 40752, 40753, 40762, 40768 }} keep state (if-bound)
         pass out quick on {vti} inet proto tcp from any port {{ 40763, 40769, 40770, 50006 }} keep state (if-bound)
+        pass out quick on {vti} inet proto tcp from any port = 40771 keep state (if-bound)
         pass out quick on {vti} inet proto tcp from any port = 50008 no state
         pass out quick on {vti} route-to ({vti} {far}) inet proto tcp from any port = 40766 keep state
         pass out quick on enc0 route-to ({vti} {far}) inet proto tcp from any port = 40770 keep state
+        pass out quick on enc0 route-to ({wan} {gateway}) inet proto tcp from any port = 40771 keep state
         block out quick on enc0 inet proto tcp from any port = 40768 received-on {lan}
         block out quick on enc0 inet proto tcp from any port = 40768 received-on enc0
         pass in quick on {lan} route-to ({vti} {far}) inet proto tcp from any port {{ 40760, 40769 }} to any keep state
@@ -1090,7 +1092,9 @@ def vti(box: Box, client_vm: SmokeVM, tunnel: None) -> Iterator[None]:
         undo.callback(configure, VTI_UNDO_PHP, "REMOVED")
         configure(VTI_PHP, "ADDED")
         for anchor, rules in VTI_ANCHORS.items():
-            text = rules.format(vti=VTI, lan=box.lan, near=VTI_ENDS[0], far=VTI_ENDS[1])
+            text = rules.format(
+                vti=VTI, lan=box.lan, near=VTI_ENDS[0], far=VTI_ENDS[1], wan=box.wan, gateway=box.gateway
+            )
             _load_anchor(box.vm, undo, anchor, text)
 
         aes, sha = (f"0x{bytes(range(n)).hex()}" for n in (16, 32))
@@ -1120,7 +1124,7 @@ def vti(box: Box, client_vm: SmokeVM, tunnel: None) -> Iterator[None]:
             _done(on_client, f"ip route replace {dst}/32 via {PFSENSE_LAN_IP} dev $dev")
         undo.callback(h.unpin_client_route6, client_vm, f"{ROUTED_IN6}9")
         h.pin_client_route6(client_vm, f"{ROUTED_IN6}9", h.get_lan_ipv6(box.vm))
-        print(run("setkey -DP; ifconfig ipsec8; pfctl -vvsr | grep -E 'ipsec|enc0'").stdout, flush=True)
+        print(run(f"setkey -DP; ifconfig {VTI}; pfctl -vvsr | grep -E 'ipsec|enc0'").stdout, flush=True)
         yield
 
 
@@ -1231,7 +1235,27 @@ def test_the_firewalls_own_connection_into_a_route_based_tunnel(box: Box) -> Non
     """Given a connection of the box itself that is routed into a VTI, the simulator and pf agree on both interfaces."""
     src, dst = VTI_ENDS[0], f"{ROUTED_IN}.9"
     packet = _packet("", src, 40762, dst, 80) | {"FromFirewall": True}
+    before = _encrypted(box.vm)
     _follow(box, packet, lambda: box.vm.ssh(f"nc -z -w 2 -s {src} -p 40762 {dst} 80"), PASSED, [VTI, "all"])
+    assert _encrypted(box.vm) > before, "the kernel encrypted nothing"
+
+
+@pytest.mark.usefixtures("vti")
+def test_a_gateway_on_enc0_takes_a_connection_out_of_the_tunnel(box: Box, client_vm: SmokeVM) -> None:
+    """Given a rule of enc0 with the WAN's gateway, pf sends what was routed into a VTI out of the WAN, in the clear."""
+    dst, seen = f"{ROUTED_IN}.9", "/tmp/smoke5138.pcap"
+    run = functools.partial(box.vm.ssh, "/bin/sh", "-c")
+    with contextlib.ExitStack() as undo:
+        undo.callback(run, f"rm -f {seen}")
+        filt = f"tcp and src port 40771 and dst host {dst}"
+        _done(run, f"timeout 20 tcpdump -Uni {box.wan} -c 1 -w {seen} '{filt}' >/dev/null 2>&1 & sleep 1")
+        before = _encrypted(box.vm)
+        packet = _packet(box.lan, CLIENT_LAN_IP, 40771, dst, 80)
+        send = functools.partial(_open, client_vm, CLIENT_LAN_IP, 40771, dst, 80)
+        result = _follow(box, packet, send, PASSED, [box.lan, VTI, "all"])
+        assert [r["Out"] for r in result["Steps"][-1]["Routes"]] == [box.wan], f"the simulator sends it on: {result}"
+        assert _encrypted(box.vm) == before, "the kernel encrypted it"
+        assert "40771" in run(f"tcpdump -nr {seen} 2>/dev/null").stdout, "it did not leave by the WAN"
 
 
 @pytest.mark.usefixtures("vti")
@@ -1257,7 +1281,9 @@ def test_enc0_is_not_asked_when_pfsense_filters_on_the_tunnels_interface(
             else (box.lan, CLIENT_LAN_IP, 40763, f"{ROUTED_IN}.9", BLOCKED_PORT, PASSED, [box.lan, VTI])
         )
         packet = _packet(iface, src, sport, dst, dport)
+        before = _encrypted(box.vm)
         _follow(box, packet, lambda: _open(client_vm, src, sport, dst, dport), verdict, on)
+        assert (_encrypted(box.vm) > before) == (way == "out"), "the kernel did otherwise with it"
 
 
 @pytest.mark.usefixtures("vti")

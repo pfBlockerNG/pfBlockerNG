@@ -1904,14 +1904,22 @@ as its next hop. The encrypted packet, which the firewall itself sends, is not s
 What a route-based tunnel (VTI) carries, pf also sees on `enc0`, unless pfSense is set to filter IPsec on assigned interfaces. What comes
 out of the tunnel it sees there alone, so with `In` the tunnel's interface, such as `ipsec1`, the first steps are those of `enc0`, and
 their `After` says so. What goes in has the steps of the tunnel's interface and then those of `enc0`, whose `After` has `enc0` as `In`,
-as pf then has it. The second are left out when the rule that passed it on the first keeps a state that is not bound to that interface,
-as pfSense's own rules do here and one with `reply-to` always does, and no translation changed the packet: pf finds that state before it
-asks the rules. Such a state can be in the way instead, so that pf drops the packet, and the code is `passed_twice`: after a translation,
-which always keeps one unless the rule binds it, when the rule of `enc0` keeps one that is not bound either; and when a gateway of
-a rule sent the packet into the tunnel, on the way in (policy routing) or on the first interface, as pf then sends it there again each
-time it finds the state. A rule of `enc0` with a gateway does the same. The code after the steps of the tunnel's interface is `ipsec_no_sa` when the tunnel has no usable
-security association, so that the kernel drops the packet there, and `ipsec` when it has no ends yet. Else it is `ipsec` for both directions
-when the kernel's settings are of neither of pfSense's two modes.
+as pf then has it, also for a connection of the firewall itself. The second are left out when the rule that passed it on the first keeps a
+state that is not bound to that interface, as pfSense's own rules do here and one with `reply-to` always does, and no translation on that
+interface changed the packet: pf finds that state before it asks the rules.
+
+Such a state can be in the way instead, so that pf drops the packet. The verdict is then unknown, with the code `passed_twice`:
+
+- After a translation on the tunnel's interface, which always keeps a state that is not bound unless the rule binds it, when the rule of
+  `enc0` keeps one too and `enc0` does not translate the packet for certain.
+- When no translation there changed the packet, the state is not bound, and a gateway of a rule sent the packet into the tunnel, on the way
+  in (policy routing) or on the tunnel's interface: pf sends it there again each time it finds the state.
+- When a rule of `enc0` has a gateway into a tunnel, for the same reason. With another gateway, such as the WAN's, the packet leaves there
+  without encryption, and pf asks no more rules.
+
+After the steps of the tunnel's interface the code is `ipsec_no_sa` when the tunnel has no usable security association, so that the kernel
+drops the packet there, and `ipsec` when it has no ends yet. Else it is `ipsec` when `enc0` is down or the kernel's settings are of neither
+of pfSense's two modes, and also for what comes out of the tunnel, unless pf is stopped.
 
 A policy that a socket has of its own is not known, such as the bypass of strongSwan's IKE. For a policy the code is `ipsec` when
 it is not of one tunnel with a request ID of its own; else `ipsec_no_sa` when that tunnel has no usable security

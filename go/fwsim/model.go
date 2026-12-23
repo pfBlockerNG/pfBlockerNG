@@ -198,7 +198,7 @@ const (
 	NoRoute
 )
 
-// Step is one list, or the routing. Lists that were skipped have none. Platforms write their sentences from it.
+// Step is one list, or the routing, or what Under says of an interface: then it has a Why and no rule. Lists that were skipped have none. Platforms write their sentences from it.
 type Step struct {
 	Point   Point
 	Kind    StepKind
@@ -254,5 +254,5 @@ const (
 	WhyOneOf        = "one_of_routes"  // the platform picks one of Step.Routes
 	WhyOrder        = "order"          // rules in and outside a group match, and the platform's version says which decides
 	WhyToItself     = "to_itself"      // the firewall's traffic to its own address
-	WhyPassedTwice  = "passed_twice"   // what the platform keeps of the pass on one interface is in the way on the one under it: it drops the packet
+	WhyPassedTwice  = "passed_twice"   // what the platform keeps of the pass on one interface is in the way on the one under it, or may be: then it drops the packet
 )

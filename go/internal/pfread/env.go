@@ -263,10 +263,11 @@ type Policy struct {
 	Partial  bool
 	Peer     netip.Addr
 	Iface    string // of a route-based tunnel: the policy holds only what is routed into it
-	Why      string // when IPsec takes it, a code for why pf's part in that is not known; "": pf sees it leave by enc0
+	Why      string // when IPsec takes it, a code for why pf's part in that is not known; "": pf sees it leave by enc0, or for one with an Iface, by that and as undersOf says
 }
 
-// encOut is the interface that shows pf what IPsec takes, before it encrypts it (FreeBSD's enc(4) and ipsec4_perform_request).
+// encOut is the interface that shows pf what IPsec takes, before it encrypts it (FreeBSD's enc(4) and ipsec4_perform_request), and what
+// comes out of a tunnel, after it decrypted it.
 const encOut = "enc0"
 
 var ipsecDiscards = []fwsim.Route{{ID: "ipsec/discard", Kind: fwsim.RouteNone}}

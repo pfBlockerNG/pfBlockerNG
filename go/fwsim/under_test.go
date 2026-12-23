@@ -98,6 +98,8 @@ func TestTheRulesOfAnInterfaceUnderATunnels(t *testing.T) {
 			want: []string{"route", "tun", WhyPassedTwice}, verdict: VerdictUnknown},
 		{name: "out, by a gateway under it", in: "lan0", out: "tun0", egress: []List{block(out("tun", "tun0", Pass, KeepsHere), gw(out("enc", "enc0", Pass, KeepsHere), hop("tun0")))},
 			want: []string{"route", "tun", "enc", WhyPassedTwice}, verdict: VerdictUnknown},
+		{name: "out, by a gateway under it, away from it", in: "lan0", out: "tun0", egress: []List{block(out("tun", "tun0", Pass, KeepsHere), gw(out("enc", "enc0", Pass, KeepsHere), hop("wan0")))},
+			want: []string{"route", "tun", "enc"}, verdict: Passed},
 		{name: "out, a later list's default forgets it", in: "lan0", out: "tun0", egress: []List{{Rules: []Rule{out("tun", "tun0", Pass, KeepsEverywhere)}, Default: Pass, DefaultID: "first"},
 			{Rules: []Rule{out("enc", "enc0", Drop, KeepsNothing)}, Default: Pass, DefaultID: "second"}}, want: []string{"route", "tun", "second", "first", "enc"}, verdict: Blocked},
 		{name: "in, not known where, without rules", in: "tun0", under: map[string]Under{"tun0": {WhyIn: "both"}}, want: []string{"route"}, verdict: Passed},

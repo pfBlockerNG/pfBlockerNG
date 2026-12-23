@@ -188,10 +188,8 @@ func TestWhatTheKernelDropsBeforeIPsecTakesIt(t *testing.T) {
 	}
 }
 
-// pf sees what goes into a route-based tunnel on its interface, and then on enc0 with a filter mask of 1, before the encryption (if_enc.c).
-// It sees what comes out on enc0 with a mask of 2, after the decryption, and on the tunnel's interface with filtertunnel
-// (IPSEC_CAP_BYPASS_FILTER in ipsec.c). pfSense sets the masks alone, or filtertunnel alone to filter on assigned interfaces. Without an SA
-// the kernel drops what goes out after pf passed it on the interface.
+// pfSense sets the two masks, which show pf the packets on enc0 (if_enc.c), or filtertunnel, which shows it what comes in on the tunnel's
+// interface (IPSEC_CAP_BYPASS_FILTER in ipsec.c). Without an SA the kernel drops what goes out after pf passed it on that interface.
 func TestARouteBasedTunnelIsOverEnc0(t *testing.T) {
 	up := Policy{Action: "ipsec", Iface: "ipsec1"}
 	both := fwsim.Under{In: "enc0", Out: "enc0"}
