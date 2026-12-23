@@ -1349,6 +1349,10 @@ if (isset($_POST) && !empty($_POST)) {
 				header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 				exit;
 			}
+			if ($history) {
+				// Wildcard Blocking reads the list when an Update builds DNSBL, as after a Save on the DNSBL page.
+				pfb_mark_pending_changes();
+			}
 		}
 		// issue #2670: durable whitelist/TLD exclusion replaces the temporary unlock row.
 		$unlock_drop = pfb_alerts_whitelist_unlock_tokens($domain_unlock, $domain, $dnsbl_exclude, $cname_list);
@@ -1399,6 +1403,7 @@ if (isset($_POST) && !empty($_POST)) {
 		$pfb_found = TRUE;
 		$dnsbl_py_changes = FALSE;
 		$dnsbl_unlock_drop = FALSE;
+		$tld_exclusion_changes = FALSE;
 		$config_flushed = FALSE;
 
 		switch ($_POST['entry_delete']) {
@@ -1466,6 +1471,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$savemsg = "The Domain [ {$entry} ] has been deleted from the {$type} customlist!";
 				if (isset($clists['tld_wildcard_exclusion']['data'][$entry])) {
 					unset($clists['tld_wildcard_exclusion']['data'][$entry]);
+					$tld_exclusion_changes = TRUE;
 				}
 				$data = '';
 				foreach ($clists['tld_wildcard_exclusion']['data'] as $line) {
@@ -1647,6 +1653,10 @@ if (isset($_POST) && !empty($_POST)) {
 			$savemsg = pfb_alerts_not_saved_msg("[ {$entry} ] was not deleted from the {$type} customlist");
 		}
 		elseif ($pfb_found && !$config_flushed) {
+			if ($tld_exclusion_changes) {
+				// Wildcard Blocking reads the list when an Update builds DNSBL, as after a Save on the DNSBL page.
+				pfb_mark_pending_changes();
+			}
 			if ($dnsbl_unlock_drop) {
 				pfb_unlock('lock', 'dnsbl', $dnsbl_unlock, $entry, '');
 			}
