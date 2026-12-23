@@ -554,6 +554,19 @@ if ($_POST && isset($_POST['save'])) {
 					'script_post'		=> ''
 					);
 
+	// A source row's selects: a value outside its options is refused, as the other row checks do, never replaced.
+	foreach ($_POST as $pfb_post_key => $pfb_post_value) {
+		$pfb_row_options = match (strstr((string) $pfb_post_key, '-', TRUE)) {
+			'format'	=> $options_format,
+			'state'		=> $options_state,
+			'action'	=> $options_row_action,
+			default		=> NULL,
+		};
+		if (is_array($pfb_row_options) && !array_key_exists($pfb_post_value, $pfb_row_options)) {
+			$input_errors[] = gettext('Invalid value submitted for field:') . ' ' . htmlspecialchars((string) $pfb_post_key);
+		}
+	}
+
 	foreach ($select_options as $s_option => $s_default) {
 		if (!isset($_POST[$s_option])) {
 			// do nothing
