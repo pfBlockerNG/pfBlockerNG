@@ -27629,8 +27629,10 @@ function pfb_remove_states() {
 	// ADR-53 review finding B: '?? ""' -- same absent-key guard as
 	// pfb_create_suppression_file() (both keys are absent from config.xml
 	// until their first save on an upgraded or fresh install).
-	$v4suppression = pfb_text_area_decode($pfb['ipconfig']['v4suppression'] ?? '', TRUE, FALSE);
-	$v6suppression = pfb_text_area_decode($pfb['ipconfig']['v6suppression'] ?? '', TRUE, FALSE);
+	// The lists count only while Suppression is on: while it is off, the tables hold their addresses too.
+	$suppress = $pfb['supp'] === PfbToggle::On;
+	$v4suppression = $suppress ? pfb_text_area_decode($pfb['ipconfig']['v4suppression'] ?? '', TRUE, FALSE) : [];
+	$v6suppression = $suppress ? pfb_text_area_decode($pfb['ipconfig']['v6suppression'] ?? '', TRUE, FALSE) : [];
 
 	// Collect Interface list that have pfB Rules assigned
 	$data		= pfb_filterrules();
