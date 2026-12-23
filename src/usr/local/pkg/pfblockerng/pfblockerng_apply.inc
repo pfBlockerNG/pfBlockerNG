@@ -4094,9 +4094,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 								// Collect updated alias lists ('Reputation' disabled)
 								$pfb_alias_lists[] = "{$cc_alias}";
-								$pfb_geoip_alias_lists[] = "{$cc_alias}";
 
 								$geoip_saved = TRUE;
+								$geoip_published = FALSE;	// The alias file now holds this pass's data or placeholder.
 								if ($continent != 'md5_0') {
 									// The pipeline also reports empty data as unsaved; that data gets the placeholder below. Its size is
 									// read before the rename, which across filesystems is a copy that can leave an empty baseline.
@@ -4119,6 +4119,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									if (!$geoip_saved
 									    || !pfb_alias_mirror_copy("{$pfbfolder}/{$cc_alias}.txt", "{$pfb['aliasdir']}/{$cc_alias}.txt")) {
 										unlink_if_exists("{$pfborig}/{$cc_alias}.orig");
+									} else {
+										$geoip_published = TRUE;
 									}
 								}
 
@@ -4138,11 +4140,17 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 									@file_put_contents("{$pfbfolder}/{$cc_alias}.txt", "{$p_ip}\n", LOCK_EX);
 									// issue #4191: as above, an unpublished placeholder leaves the change for the next pass
-									if (!pfb_alias_mirror_copy("{$pfbfolder}/{$cc_alias}.txt", "{$pfb['aliasdir']}/{$cc_alias}.txt")) {
+									$geoip_published = pfb_alias_mirror_copy("{$pfbfolder}/{$cc_alias}.txt", "{$pfb['aliasdir']}/{$cc_alias}.txt");
+									if (!$geoip_published) {
 										unlink_if_exists("{$pfborig}/{$cc_alias}.orig");
 									}
 									$log = "[ {$cc_alias} ] Found no unique IPs, adding '{$p_ip}' to avoid empty file\n";
 									pfb_logger("{$log}", 1);
+								}
+
+								// issue #5211: loaded this pass only from an alias file this pass published (issue #4191)
+								if ($geoip_published) {
+									$pfb_geoip_alias_lists[] = "{$cc_alias}";
 								}
 							}
 						}
