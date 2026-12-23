@@ -71,7 +71,13 @@ if (isset($_POST['save'])) {
 
 	if (!$input_errors) {
 		$msg = 'Saved SafeSearch configuration';
-		write_config("[ pfBlockerNG ] {$msg}");
+		if (pfb_dns_config_write_failed(write_config("[ pfBlockerNG ] {$msg}"))) {
+			$input_errors[] = gettext('SafeSearch: the configuration could not be written, so these settings were not saved. Save again in a moment.');
+			$pconfig = array_intersect_key($_POST, $pconfig);	// show what was typed
+		}
+	}
+
+	if (!$input_errors) {
 		pfb_mark_pending_changes();	// applies on the next Update, not on save
 		$savemsg = 'Changes saved. Apply them using "Run Now" on "Update", or wait for the next automatic apply.';
 		header("Location: /pfblockerng/pfblockerng_safesearch.php?" . pfb_savemsg_query($savemsg));
