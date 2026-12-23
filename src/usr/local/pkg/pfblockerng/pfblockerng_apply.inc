@@ -511,7 +511,9 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			    $pfb_spaced[0][1] === 0) {
 				$line = "{$pfb_spaced[1][0]}-{$pfb_spaced[2][0]}" . substr($line, strlen($pfb_spaced[0][0]));
 			}
-			$line = strstr($line, ' ', TRUE);
+			if (strpos($line, ' ') !== FALSE) {
+				$line = strstr($line, ' ', TRUE);
+			}
 		}
 		if (strpos($line, '#') !== FALSE) {
 			$line = str_replace('#', '', strstr($line, '#', TRUE));
@@ -717,9 +719,9 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		if (strpos($line, '-') !== FALSE && strpos($line, ':') !== FALSE) {
 			$matches = array_map('trim', explode('-', $line));
 			// ip_range_to_subnet_array() takes an end with a zone and computes networks outside the range. A row whose two
-			// halves are not both addresses is no range: it is searched below (issue #5449).
+			// halves are not both addresses (networks neither) is no range: it is searched below (issue #5449).
 			if (count($matches) == 2 && !str_contains($raw_line, "\0") && !str_contains($line, '%') &&
-			    validate_ipv6($matches[0]) && validate_ipv6($matches[1])) {
+			    validate_ipv6($matches[0]) && validate_ipv6($matches[1]) && !str_contains($line, '/')) {
 				$a_cidr = ip_range_to_subnet_array($matches[0], $matches[1]);
 				if (!empty($a_cidr)) {
 					foreach ($a_cidr as $cidr) {
