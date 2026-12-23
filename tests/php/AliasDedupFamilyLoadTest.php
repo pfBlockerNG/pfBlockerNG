@@ -95,7 +95,9 @@ while [ "\$#" -gt 0 ]; do
 done
 case "\$op" in
     sTables) ls "\$T"; exit 0 ;;
-    show) echo "\$table" >> '{$this->tmp}/shows'; [ -f "\$T/\$table" ] || { echo 'pfctl: Table does not exist.' >&2; exit 1; }; sed 's/^/   /' "\$T/\$table"; exit 0 ;;
+    show) echo "\$table" >> '{$this->tmp}/shows'
+          if [ -f '{$this->tmp}/failshow.'"\$table" ]; then rm -f '{$this->tmp}/failshow.'"\$table"; echo 'pfctl: Device busy.' >&2; exit 1; fi
+          [ -f "\$T/\$table" ] || { echo 'pfctl: Table does not exist.' >&2; exit 1; }; sed 's/^/   /' "\$T/\$table"; exit 0 ;;
     kill) rm -f "\$T/\$table"; exit 0 ;;
 esac
 touch "\$T/\$table"
@@ -586,6 +588,39 @@ SH
 		$this->assertSame(['203.0.113.94'], $this->table(self::FEEDA), 'FeedA is still refused');
 		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'), 'FeedB keeps the entry its table held, though its alias file lacks it');
 		$this->assertSame(self::CUSTOM, $this->blockedBy('198.51.100.11'));
+	}
+
+	public function testATableIsSavedWholeOrNotAtAll(): void
+	{
+		$entries = [];
+		for ($i = 0; $i < 2000; $i++) {
+			$entries[] = '10.1.' . intdiv($i, 256) . '.' . ($i % 256);
+		}
+		$this->setTable(self::FEEDB, $entries);
+		$file = "{$this->tmp}/saved";
+
+		$this->assertTrue(pfb_ip_table_save($GLOBALS['pfb']['pfctl'], self::FEEDB, $file), 'a table saved to a file that takes every line');
+		$this->assertSame($entries, pfb_ip_saved_entries($file), 'the file holds every entry the table holds');
+
+		// A file that takes no line (a full disk): the save is not whole.
+		$this->assertFalse(pfb_ip_table_save($GLOBALS['pfb']['pfctl'], self::FEEDB, '/dev/full'), 'a save that is not written whole fails');
+		$this->assertFalse(pfb_ip_table_save($GLOBALS['pfb']['pfctl'], 'pfB_Absent_v4', $file), 'a table pf cannot show is not saved');
+	}
+
+	public function testATableThatCannotBeSavedIsReadIntoMemoryInstead(): void
+	{
+		// FeedA's member list changed (no previous set) and dropped three entries that FeedB now holds; pf refuses the
+		// grown FeedB. The first show of FeedA fails, so the walk cannot save it to a file.
+		$this->shrinkFeedAIntoARefusedFeedB();
+		file_put_contents("{$this->tmp}/failshow." . self::FEEDA, '');
+		$prev = [self::FEEDA => [], self::FEEDB => ['10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4']];
+
+		$this->load('no rule change', 'auto', [self::FEEDA, self::FEEDB], $prev, [self::FEEDA => '_v4', self::FEEDB => '_v4']);
+
+		$this->assertFileDoesNotExist("{$this->tmp}/failshow." . self::FEEDA, 'given: the first show of FeedA failed');
+		foreach (['10.0.0.1', '10.0.0.2', '10.0.0.3'] as $address) {
+			$this->assertSame(self::FEEDA, $this->blockedBy($address), "FeedA must keep {$address}, which its table held and the refused FeedB does not");
+		}
 	}
 
 	public function testATableAnEarlierPassLeftShortIsStillReadBeforeItsFamilyLoads(): void
