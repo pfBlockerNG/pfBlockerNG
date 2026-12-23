@@ -31,6 +31,9 @@ const (
 	// Ids reserved at once, in flight or abandoned until the decider's final frame. Live queries top out at 1536 (512 UDP,
 	// 512 DoH and DoQ, 4 for each of 128 TCP and DoT connections); the rest is room for abandoned ones.
 	maxOutstanding = 4096
+	// What one client address may hold of them, abandoned ones included: half, as each other per-address share is half of
+	// its budget, so a client that keeps going away from its queries cannot take the ids the others need.
+	maxOutstandingPerAddr = maxOutstanding / 2
 )
 
 // protocolError is a framing violation: the session cannot be trusted any further.
@@ -109,6 +112,7 @@ type forwarder func(ctx context.Context, wire []byte) []byte
 type call struct {
 	forward chan []byte // at most one FORWARD is outstanding, so one slot never blocks the reader
 	final   chan []byte // the ANSWER wire, nil for DROP; written once, by the reader
+	client  netip.Addr  // whose share of the ids it holds until its final frame; Decide sets it
 
 	mu        sync.Mutex
 	busy      bool // a FORWARD was accepted and its REPLY not yet sent
@@ -164,6 +168,7 @@ type Decider struct {
 
 	mu       sync.Mutex
 	calls    map[uint32]*call
+	clients  addrLimit // each client's share of calls
 	nextID   uint32
 	err      error
 	closing  bool
@@ -257,6 +262,9 @@ func (d *Decider) finish(id uint32, answer []byte) {
 	if c := d.calls[id]; c != nil {
 		c.final <- answer
 		delete(d.calls, id)
+		if c.client.IsValid() {
+			d.clients.release(c.client)
+		}
 	}
 	if len(d.calls) == 0 {
 		d.capHit = false
@@ -344,7 +352,8 @@ func (d *Decider) read() {
 	}
 }
 
-// register reserves an id no unfinished query holds, 0 (READY's) excepted.
+// register reserves an id no unfinished query holds, 0 (READY's) excepted, within the cap and within the share of the
+// query's client.
 func (d *Decider) register(c *call) (uint32, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -361,6 +370,9 @@ func (d *Decider) register(c *call) (uint32, error) {
 			d.capHit = true
 			d.logf("%d decider queries outstanding: answering new ones SERVFAIL until they finish", maxOutstanding)
 		}
+		return 0, errDeciderBusy
+	}
+	if c.client.IsValid() && !d.clients.take(c.client, maxOutstandingPerAddr, "decider queries", d.logf) {
 		return 0, errDeciderBusy
 	}
 	for {
@@ -385,10 +397,10 @@ const (
 )
 
 // Decide sends the query to the decider and serves its FORWARDs through fwd until it answers: the ANSWER wire,
-// or nil for DROP. ctx ending abandons the query; the id stays reserved
+// or nil for DROP. ctx ending abandons the query; the id stays reserved, and charged to the client's share,
 // until the decider's final frame.
 func (d *Decider) Decide(ctx context.Context, client, listener netip.Addr, listenerInterface string, transport clientTransport, wire []byte, fwd forwarder) ([]byte, error) {
-	c := &call{forward: make(chan []byte, 1), final: make(chan []byte, 1)}
+	c := &call{forward: make(chan []byte, 1), final: make(chan []byte, 1), client: addrKey(client)}
 	id, err := d.register(c)
 	if err != nil {
 		return nil, err
