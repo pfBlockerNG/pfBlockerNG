@@ -112,6 +112,31 @@ final class FilterlogRuleFeedTest extends TestCase
 				'block',
 				[self::hit('pfB_Threats_v6', 'Abuse_v6', '2001:db8:ab::/64')]
 			),
+			'e2 a temp file beside a list is not a feed' => self::spec(
+				'a host only a leftover <member>.txt.pfbv6.<hex> file holds is not named after that file (issue #5655)',
+				[self::rule('5417007', 'block', 'pfB_Threats_v6')],
+				['pfB_Threats_v6' => ['Abuse_v6']],
+				[
+					'deny/Abuse_v6.txt' => "2001:db8:ff::/64\n",
+					'deny/Abuse_v6.txt.pfbv6.0123456789abcdef' => "2001:db8:ab::10\n",
+				],
+				[self::packet('5417007', '2001:db8:ab::10', '80', '6')],
+				'block',
+				[self::hit('pfB_Threats_v6', 'Unknown', 'Unknown')]
+			),
+			'e3 a list wins over a temp file that sorts after it' => self::spec(
+				'a host that another list and a leftover temp file of that list both hold names the list (issue #5655)',
+				[self::rule('5417008', 'block', 'pfB_Threats_v6')],
+				['pfB_Threats_v6' => ['Abuse_v6']],
+				[
+					'deny/Abuse_v6.txt' => "2001:db8:ff::/64\n",
+					'deny/Other_v6.txt' => "2001:db8:ab::10\n",
+					'deny/Other_v6.txt.pfbv6.0123456789abcdef' => "2001:db8:ab::10\n",
+				],
+				[self::packet('5417008', '2001:db8:ab::10', '80', '6')],
+				'block',
+				[self::hit('pfB_Threats_v6', 'Other_v6', '2001:db8:ab::10')]
+			),
 			'f permit rule of the group whose file sorts first' => self::spec(
 				'a permit rule of Alpha names Alpha_v4 when Zulu lists the same host',
 				[self::rule('5417101', 'pass', 'pfB_Alpha_v4')],
