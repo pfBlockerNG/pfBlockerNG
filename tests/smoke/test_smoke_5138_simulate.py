@@ -11,7 +11,7 @@ routes by a gateway (policy routing), rules for single ICMP types, and floating 
 * the runner opens a connection to a port forward from the WAN side, and the simulator and pf's states agree on it;
 * the same holds for civm's connections with rules in the anchors that pfSense's ruleset steps into, as
   OpenVPN fills them, and with routes that have two next hops;
-* and with IPsec policies whose tunnel, with fixed keys, ends on civm.
+* and with IPsec tunnels, with fixed keys, that end on civm: by policies, and by an interface of their own (VTI).
 
 The same over IPv6, with NPt in place of the 1:1 NAT. Nothing on the WAN answers there, so only the first packets are
 compared; a connection from the WAN is one SYN that the box puts into its own WAN interface. Run it on the pool::
@@ -67,6 +67,10 @@ PEER = "192.168.1.79"  # a LAN address of civm: the far end of the IPsec tunnels
 TUNNEL, TUNNEL_NAT, NATTED, NO_KEYS, DISCARDED = "10.51.38", "10.51.39", "10.51.40", "10.51.41", "10.51.42"
 BLACKHOLE, CLEARTEXT = "10.51.43", "10.51.44"
 TUNNEL6 = "2001:db8:5140::"
+# A route-based tunnel (VTI): its interface and request ID, its two ends inside, and what the box routes into it; then
+# an interface without keys, and what the box routes into that
+VTI, VTI_ID, VTI_ENDS, ROUTED_IN, ROUTED_IN6 = "ipsec8", 8, ("10.51.50.1", "10.51.50.2"), "10.51.45", "2001:db8:5141::"
+VTI_DOWN, VTI_DOWN_ID, VTI_DOWN_ENDS, ROUTED_DOWN = "ipsec9", 9, ("10.51.50.5", "10.51.50.6"), "10.51.46"
 
 SAVE = "/var/tmp/smoke5138_saved.json"
 SETUP_PHP = """
@@ -1008,3 +1012,217 @@ def test_pf_never_sees_on_its_way_out_what_ipsec_keeps_from_it(
         _open(client_vm, CLIENT_LAN_IP, sport, dst, 80)
         arrows = [s.arrow for s in _states(box.vm, 6, CLIENT_LAN_IP, sport)]
         assert arrows == ["<-"], f"pf saw it leave: {arrows}"
+
+
+VTI_PHP = """
+$phase1 = config_get_path('ipsec/phase1', []);
+$phase2 = config_get_path('ipsec/phase2', []);
+$phase1[] = ['ikeid' => '%(id)d', 'iketype' => 'ikev2', 'interface' => 'lan', 'protocol' => 'inet',
+    'remote-gateway' => '%(peer)s', 'authentication_method' => 'pre_shared_key', 'descr' => '%(tag)s'];
+$phase2[] = ['ikeid' => '%(id)d', 'uniqid' => '%(tag)sv', 'reqid' => '%(id)d', 'mode' => 'vti',
+    'protocol' => 'esp', 'localid' => ['type' => 'network', 'address' => '%(near)s', 'netbits' => '30'],
+    'remoteid' => ['type' => 'address', 'address' => '%(far)s']];
+config_set_path('ipsec/phase1', $phase1);
+config_set_path('ipsec/phase2', $phase2);
+write_config('pfBlockerNG smoke: #5138 route-based tunnel');
+echo 'ADDED';
+"""
+VTI_UNDO_PHP = """
+foreach (['phase1', 'phase2'] as $phase) {
+    config_set_path("ipsec/$phase", array_values(array_filter(config_get_path("ipsec/$phase", []),
+        static function (array $p): bool { return $p['ikeid'] !== '%(id)d'; })));
+}
+write_config('pfBlockerNG smoke: #5138 route-based tunnel removed');
+echo 'REMOVED';
+"""
+# civm's source port says which case a rule is for. States of enc0 and the VTI float by pfSense's own rules, and these
+# bind some to their interface. The gateway is the far end of the VTI.
+VTI_ANCHORS = {
+    "openvpn/smoke5138v": """
+        pass out quick on {vti} inet proto tcp from any port {{ 40752, 40753, 40762, 40763 }} keep state (if-bound)
+        pass in quick on enc0 inet proto tcp from any port {{ 40757, 40758 }} to any keep state (if-bound)
+        pass in quick on {vti} inet proto tcp from any port = 40758 to any keep state
+        pass in quick on {lan} route-to ({vti} {far}) inet proto tcp from any port = 40760 to any keep state
+    """,
+    "natrules/smoke5138v": """
+        nat on {vti} inet proto tcp from any port {{ 40754, 40755 }} to any -> {near} port 50005
+    """,
+}
+
+
+@pytest.fixture(scope="module")
+def vti(box: Box, client_vm: SmokeVM, tunnel: None) -> Iterator[None]:
+    """A route-based tunnel with fixed keys, as pfSense makes it, to PEER on civm, one without keys, and VTI_ANCHORS."""
+    del tunnel  # it has enc0 up and PEER on civm
+    run = functools.partial(box.vm.ssh, "/bin/sh", "-c")
+    on_client = functools.partial(_client, client_vm)
+    values = {"id": VTI_ID, "tag": TAG, "peer": PEER, "near": VTI_ENDS[0], "far": VTI_ENDS[1]}
+
+    def configure(php: str, said: str) -> None:
+        ran = h.php_eval(box.vm, php % values, timeout=120.0)
+        assert said in ran.stdout, f"the tunnel's configuration failed:\n{ran.stdout}\n{ran.stderr}"
+        h.apply_filter_sync(box.vm)
+
+    with contextlib.ExitStack() as undo:
+        for name, reqid, (near, far), nets in (
+            (VTI, VTI_ID, VTI_ENDS, [f"{ROUTED_IN}.0/24", f"-inet6 {ROUTED_IN6}/64"]),
+            (VTI_DOWN, VTI_DOWN_ID, VTI_DOWN_ENDS, [f"{ROUTED_DOWN}.0/24"]),
+        ):
+            undo.callback(_done, run, f"ifconfig {name} destroy")
+            _done(run, f"ifconfig {name} create reqid {reqid}")
+            _done(run, f"ifconfig {name} inet tunnel {PFSENSE_LAN_IP} {PEER} up")
+            _done(run, f"ifconfig {name} inet {near}/30 {far}")
+            for net in nets:
+                _done(run, f"route -n add {net if ':' in net else f'-net {net}'} -interface {name}")
+        undo.callback(configure, VTI_UNDO_PHP, "REMOVED")
+        configure(VTI_PHP, "ADDED")
+        for anchor, rules in VTI_ANCHORS.items():
+            text = textwrap.dedent(rules.format(vti=VTI, lan=box.lan, near=VTI_ENDS[0], far=VTI_ENDS[1])).strip()
+            undo.callback(_pfctl, box.vm, f"-a {anchor} -F {'rules' if anchor.startswith('openvpn') else 'nat'}")
+            _done(run, f"echo '{text}' | pfctl -a {anchor} -f -")
+
+        aes, sha = (f"0x{bytes(range(n)).hex()}" for n in (16, 32))
+        for src, dst, spi in ((PFSENSE_LAN_IP, PEER, 0x513B), (PEER, PFSENSE_LAN_IP, 0x513C)):
+            undo.callback(_done, run, f"echo 'delete {src} {dst} esp {spi};' | setkey -c")
+            _done(
+                run,
+                f"echo 'add {src} {dst} esp {spi} -m tunnel -u {VTI_ID} -E rijndael-cbc {aes} "
+                f"-A hmac-sha2-256 {sha};' | setkey -c",
+            )
+            undo.callback(_done, on_client, f"ip xfrm state delete src {src} dst {dst} proto esp spi {spi}")
+            _done(
+                on_client,
+                f"ip xfrm state add src {src} dst {dst} proto esp spi {spi} reqid {VTI_ID} mode tunnel "
+                f"enc 'cbc(aes)' {aes} auth-trunc 'hmac(sha256)' {sha} 128",
+            )
+        policy = f"src {ROUTED_IN}.0/24 dst 0.0.0.0/0 dir out"
+        undo.callback(_done, on_client, f"ip xfrm policy delete {policy}")
+        _done(
+            on_client,
+            f"ip xfrm policy add {policy} tmpl src {PEER} dst {PFSENSE_LAN_IP} proto esp reqid {VTI_ID} mode tunnel",
+        )
+        undo.callback(_done, on_client, f"ip addr del {ROUTED_IN}.1/32 dev lo")
+        _done(on_client, f"ip addr replace {ROUTED_IN}.1/32 dev lo")
+        for dst in (f"{ROUTED_IN}.9", f"{ROUTED_DOWN}.9"):
+            undo.callback(_done, on_client, f"ip route del {dst}/32 via {PFSENSE_LAN_IP} dev $dev")
+            _done(on_client, f"ip route replace {dst}/32 via {PFSENSE_LAN_IP} dev $dev")
+        undo.callback(h.unpin_client_route6, client_vm, f"{ROUTED_IN6}9")
+        h.pin_client_route6(client_vm, f"{ROUTED_IN6}9", h.get_lan_ipv6(box.vm))
+        print(run("setkey -D; setkey -DP; ifconfig ipsec8; pfctl -vvsr | grep -E 'ipsec|enc0'").stdout, flush=True)
+        yield
+
+
+def _follow(box: Box, packet: dict[str, Any], send: Callable[[], object], verdict: int, ifaces: list[str]) -> None:
+    """Simulate ``packet``, then ``send`` it: pf has a state, on ``ifaces``, by each rule that passes it.
+
+    A state that floats is on "all". A rule that blocks it counts it.
+    """
+    result = _simulate(box.vm, packet)
+    print(json.dumps(result, indent=1), flush=True)
+    assert result["Verdict"] == verdict, f"the simulator does not say so: {result}"
+    filters = [(s["Point"], s["Rule"]) for s in result["Steps"] if s["Kind"] == STEP_FILTER]
+    blocks = filters.pop()[1] if verdict == BLOCKED else None
+    before = _rule(box.vm, blocks)[1] if blocks else 0
+    send()
+    src, port = packet["Src"]["Addr"], packet["Src"]["Port"]["First"]
+    states = set(_states(box.vm, packet["Proto"], src, port))
+    if port in (40754, 40755):  # after its translation
+        states |= set(_states(box.vm, packet["Proto"], VTI_ENDS[0], 50005))
+    named = sorted(("<-" if point == INGRESS else "->", int(rule.rsplit("/", 1)[1])) for point, rule in filters)
+    assert sorted((s.arrow, s.rule) for s in states) == named, f"pf has it otherwise than {filters}: {states}"
+    assert sorted(s.iface for s in states) == sorted(ifaces), f"pf has its states elsewhere: {states}"
+    if blocks:
+        assert _rule(box.vm, blocks)[1] > before, f"pf did not count the connection on {blocks}"
+
+
+@pytest.mark.usefixtures("vti")
+@pytest.mark.parametrize(
+    ("sport", "dport", "verdict", "ifaces"),
+    [
+        (40750, BLOCKED_PORT, PASSED, ["lan", "all"]),  # the state of the VTI holds on enc0, whose rule would block it
+        (40751, 80, PASSED, ["lan", "all"]),
+        (40752, 80, PASSED, ["lan", VTI, "enc0"]),
+        (40753, BLOCKED_PORT, BLOCKED, ["lan", VTI]),
+        (40754, 80, PASSED, ["lan", "all", "all"]),
+        (40755, BLOCKED_PORT, BLOCKED, ["lan", "all"]),
+        (40760, 80, PASSED, ["lan", "all"]),
+    ],
+    ids=["floating", "ipv6", "bound", "bound-blocked", "translated", "translated-blocked", "policy-routing"],
+)
+def test_a_connection_into_a_route_based_tunnel(
+    box: Box, client_vm: SmokeVM, sport: int, dport: int, verdict: int, ifaces: list[str]
+) -> None:
+    """Given a connection that is routed into a VTI, pf asks enc0's rules only where the VTI's state does not hold."""
+    src, dst = (box.client6, f"{ROUTED_IN6}9") if sport == 40751 else (CLIENT_LAN_IP, f"{ROUTED_IN}.9")
+    if sport == 40760:
+        dst = VICTIM  # which the routing table sends out of the WAN
+    on = [box.lan if iface == "lan" else iface for iface in ifaces]
+    packet = _packet(box.lan, src, sport, dst, dport)
+    _follow(box, packet, lambda: _open(client_vm, src, sport, dst, dport), verdict, on)
+
+
+@pytest.mark.usefixtures("vti")
+@pytest.mark.parametrize(
+    ("sport", "blocked_port", "verdict", "ifaces"),
+    [
+        (40756, False, PASSED, ["all", "wan"]),  # the state of enc0 holds on the VTI, where no rule passes it
+        (40757, False, BLOCKED, ["enc0"]),
+        (40758, False, PASSED, ["enc0", VTI, "wan"]),
+        (40759, True, BLOCKED, []),
+    ],
+    ids=["floating", "bound-blocked", "bound", "blocked"],
+)
+def test_a_connection_out_of_a_route_based_tunnel(
+    box: Box, client_vm: SmokeVM, sport: int, blocked_port: bool, verdict: int, ifaces: list[str]
+) -> None:
+    """Given a connection that arrives through a VTI, pf asks enc0's rules first, and the VTI's where no state holds."""
+    src, dport = f"{ROUTED_IN}.1", BLOCKED_PORT if blocked_port else box.port
+    on = [box.wan if iface == "wan" else iface for iface in ifaces]
+    packet = _packet(VTI, src, sport, VICTIM, dport)
+    _follow(box, packet, lambda: _open(client_vm, src, sport, VICTIM, dport), verdict, on)
+
+
+@pytest.mark.usefixtures("vti")
+def test_the_firewalls_own_connection_into_a_route_based_tunnel(box: Box) -> None:
+    """Given a connection of the box itself that is routed into a VTI, the simulator and pf agree on both interfaces."""
+    src, dst = VTI_ENDS[0], f"{ROUTED_IN}.9"
+    packet = _packet("", src, 40762, dst, 80) | {"FromFirewall": True}
+    _follow(box, packet, lambda: box.vm.ssh(f"nc -z -w 2 -s {src} -p 40762 {dst} 80"), PASSED, [VTI, "enc0"])
+
+
+@pytest.mark.usefixtures("vti")
+@pytest.mark.parametrize("way", ["in", "out"])
+def test_enc0_is_not_asked_when_pfsense_filters_on_the_tunnels_interface(
+    box: Box, client_vm: SmokeVM, way: str
+) -> None:
+    """Given pfSense's setting that filters IPsec on assigned interfaces, the rules of the VTI alone decide."""
+    sysctls = {"net.enc.in.ipsec_filter_mask": 2, "net.enc.out.ipsec_filter_mask": 1}
+    with contextlib.ExitStack() as undo:
+        for name, usual in sysctls.items():
+            undo.callback(_done, box.vm.ssh, f"sysctl {name}={usual}")
+            _done(box.vm.ssh, f"sysctl {name}=0")
+        # as the connections above that enc0's rules pass, and block
+        iface, src, sport, dst, dport, verdict, on = (
+            (VTI, f"{ROUTED_IN}.1", 40764, VICTIM, box.port, BLOCKED, [])
+            if way == "in"
+            else (box.lan, CLIENT_LAN_IP, 40763, f"{ROUTED_IN}.9", BLOCKED_PORT, PASSED, [box.lan, VTI])
+        )
+        packet = _packet(iface, src, sport, dst, dport)
+        _follow(box, packet, lambda: _open(client_vm, src, sport, dst, dport), verdict, on)
+
+
+@pytest.mark.usefixtures("vti")
+def test_a_route_based_tunnel_without_keys(box: Box, client_vm: SmokeVM) -> None:
+    """Given a VTI without a security association, the kernel drops the connection between pf's two looks at it."""
+
+    def sent() -> str:
+        return box.vm.ssh("netstat -n -b -I enc0").stdout  # which counts what gets as far as the encryption
+
+    dst = f"{ROUTED_DOWN}.9"
+    result = _simulate(box.vm, _packet(box.lan, CLIENT_LAN_IP, 40765, dst, 80))
+    last = result["Steps"][-1]
+    assert (result["Verdict"], last["Point"], last["Why"]) == (UNKNOWN, POINTS[1], "ipsec_no_sa"), f"wrong: {result}"
+    before = sent()
+    _open(client_vm, CLIENT_LAN_IP, 40765, dst, 80)
+    assert [s.iface for s in _states(box.vm, 6, CLIENT_LAN_IP, 40765) if s.arrow == "->"] == [VTI_DOWN]
+    assert sent() == before, "enc0 saw it"
