@@ -5922,7 +5922,7 @@ _DNSBL_RX_DOMAIN_LITERAL = re.compile(r"^[A-Za-z0-9_-]+(?:\\\.[A-Za-z0-9_-]+)+$"
 _DNSBL_RX_WILDCARD_PREFIXES = (r"^(.+\.)?", r"(^|\.)", r"^(?:.+\.)?")
 # Prefix that means "exact domain only" (-> exact data after fold):
 _DNSBL_RX_EXACT_PREFIXES = (r"^",)
-# A leading ``(www\.)?`` after ``^`` is exact-with-optional-www -> still exact.
+# One ``(www\.)?`` right after ``^`` is exact-with-optional-www -> still exact, for D and www.D (issue #5738).
 _DNSBL_RX_WWW_OPT = r"(www\.)?"
 
 
@@ -6189,20 +6189,22 @@ def reconcile(
                 continue  # issue #4284: exact DATA would block only the excluded apex
             else:
                 cls, key = DNSBL_CLASS_DATA, domain
-            result.block_domains.append(
-                BlockDomainRule(
-                    cls=cls,
-                    key=key,
-                    band=band,
-                    important=r.important,
-                    provenance=r.provenance,
-                    feed=r.feed,
-                    group=r.group,
-                    log=r.log,
-                    apex=apex,
-                    regex=r.target == RULE_TARGET_REGEX,
-                )
+            block = BlockDomainRule(
+                cls=cls,
+                key=key,
+                band=band,
+                important=r.important,
+                provenance=r.provenance,
+                feed=r.feed,
+                group=r.group,
+                log=r.log,
+                apex=apex,
+                regex=r.target == RULE_TARGET_REGEX,
             )
+            result.block_domains.append(block)
+            # ``^(www\.)?D$`` names www.D too; a www.D over the wire caps can never be queried.
+            if block.regex and covers_www and not wildcard and _dnsbl_within_wire_caps(f"www.{key}"):
+                result.block_domains.append(replace(block, key=f"www.{key}"))
         # NOTE: a plain user rule alone does NOT force ``important_rules`` -- the fast
         # path already handles a pure user whitelist (important whiteDB) + user
         # blocks. The flag is about the feed $important/@@/regex the fast path cannot
