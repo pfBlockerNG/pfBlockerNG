@@ -7199,9 +7199,10 @@ function pfb_outpost_list_script_notices(array $issues): void
 }
 
 /**
- * The built-in DNSBL groups the settings turn on, each with its statistics count: IDN (All mode) or the homoglyph pair
- * (Confusable mode) as symbolic markers, TLD Allow as its TLD count, Regex as the decider's admitted count (else the
- * configured list's). Upstream is never on: nothing detects upstream blocks until #4346 (#4303 removed the observer).
+ * The built-in DNSBL groups that Baseline or an enabled Group Policy blocks by, each with its statistics count: IDN (All mode) or the
+ * homoglyph pair (Confusable mode) as symbolic markers, TLD Allow as its TLD count, Regex as Baseline's admitted count (else the
+ * configured list's), and Policy as the Deny rules of the policies. A policy's TLDs and regexes add to Baseline's.
+ * Upstream is never on: nothing detects upstream blocks until #4346 (#4303 removed the observer).
  *
  * @return array<string, int>
  */
@@ -7227,6 +7228,22 @@ function pfb_outpost_dnsbl_builtin_rows(): array
 	$admitted = is_int($admitted) ? $admitted : NULL;
 	if ($pfb['dnsbl_regex'] === PfbToggle::On || ($admitted ?? 0) > 0) {
 		$rows['DNSBL_Regex'] = $admitted ?? count(pfb_text_area_decode($pfb['dnsbl_regex_list'] ?? '', TRUE, FALSE, FALSE));
+	}
+	foreach (pfb_core_policy_clients_settings()['policies'] as $policy) {
+		if (!$policy['enabled']) {
+			continue;
+		}
+		$rows += match ($policy['idnMode']) {
+			'on' => ['DNSBL_IDN' => 1],
+			'confusable' => ['DNSBL_Homoglyph' => 1, 'DNSBL_Homoglyph_Suspect' => 1],
+			default => [],
+		};
+		foreach (['DNSBL_TLD_Allow' => $policy['tldAllow'] === 'on' ? $policy['tldAllowList'] : [], 'DNSBL_Regex' => $policy['regex'] === 'on' ? $policy['denyRegex'] : [],
+			'DNSBL_Policy' => $policy['deny']] as $group => $entries) {
+			if ($entries !== []) {
+				$rows[$group] = ($rows[$group] ?? 0) + count($entries);
+			}
+		}
 	}
 	return $rows;
 }

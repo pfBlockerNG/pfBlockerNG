@@ -228,7 +228,7 @@ function pfb_policy_put(array $entries, string $kind, array $post, array $entry)
 	$loaded = $post['loaded'] ?? '';
 	$at = $loaded === '' ? count($entries) : array_search($loaded, array_column($entries, PFB_POLICY_KINDS[$kind][1]), TRUE);
 	if ($at === FALSE) {
-		return pfb_policy_gone($kind);
+		return pfb_policy_gone_form($kind);
 	}
 	if ($loaded !== '' && isset($post['seen']) && $post['seen'] !== pfb_policy_seen($entries[$at])) {
 		return sprintf(gettext('The %s was changed by another save, so nothing was saved. Open it again to edit it.'), PFB_POLICY_KINDS[$kind][0]);
@@ -240,6 +240,21 @@ function pfb_policy_put(array $entries, string $kind, array $post, array $entry)
 /** The reason when the entry a form was opened on is no longer there. */
 function pfb_policy_gone(string $kind): string {
 	return sprintf(gettext('The %s was removed by another save, so nothing was saved.'), PFB_POLICY_KINDS[$kind][0]);
+}
+
+/** The refusal of a form whose entry is no longer there: pfb_policy_form_loaded() makes the next save do what it says. */
+function pfb_policy_gone_form(string $kind): string {
+	return pfb_policy_gone($kind) . ' ' . sprintf(gettext('Save again to store it as a new %s.'), PFB_POLICY_KINDS[$kind][0]);
+}
+
+/**
+ * The entry of $kind that a refused form is shown for: the one it was opened on, or '' (a new one) once that is gone.
+ *
+ * @param array<mixed> $post
+ * @param list<string> $errors why it was refused
+ */
+function pfb_policy_form_loaded(string $kind, array $post, array $errors): string {
+	return is_string($post['loaded'] ?? NULL) && !in_array(pfb_policy_gone_form($kind), $errors, TRUE) ? $post['loaded'] : '';
 }
 
 /**

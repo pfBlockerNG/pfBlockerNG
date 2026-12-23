@@ -42,7 +42,7 @@ if ($_POST && isset($_POST['save']) && $act !== '') {
 		header('Location: ' . pfb_policy_done_url(PFB_USER_GROUPS_PAGE, $said));
 		exit;
 	}
-	$loaded = is_string($posted['loaded'] ?? NULL) ? $posted['loaded'] : '';
+	$loaded = pfb_policy_form_loaded($act === 'user' ? 'users' : 'userGroups', $posted, $input_errors);
 } elseif ($_POST && in_array($_POST['delete'] ?? '', array('users', 'userGroups'), TRUE)) {
 	$act = '';
 	$refused = pfb_policy_delete($_POST['delete'], $loaded);
@@ -225,7 +225,7 @@ if ($act === 'user') {
 	$section->addInput(new Form_Select('aliases', gettext('Aliases'), $aliases, $options(pfb_policy_alias_names(), $aliases), TRUE))
 		->setHelp('Host and Network <a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">Firewall Aliases</a>. A change of an alias takes effect here without a new save.'
 			. '<div class="infoblock">An alias that is deleted or renamed switches off every Group Policy of this User Group, and a notice says so. An alias without members matches no client.</div>');
-	$section->addInput(new Form_Checkbox('confirm_empty', gettext('Empty Aliases'), gettext('Store aliases without members'), FALSE, 'on'))
+	$section->addInput(new Form_Checkbox('confirm_empty', gettext('Empty Aliases'), gettext('Store aliases without members'), isset($posted['confirm_empty']), 'on'))
 		->setHelp('Confirm a new alias above that has no members now. Stored aliases need no confirmation.');
 }
 $form->add($section);

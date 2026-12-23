@@ -41,7 +41,7 @@ if ($_POST && isset($_POST['save']) && $act !== '') {
 	if (!$input_errors) {
 		$done = $act === 'policy' ? sprintf(gettext('The Group Policy "%s" was saved.'), pfb_sanitize_text($posted['name'])) : gettext('Baseline was saved.');
 	}
-	$loaded = is_string($posted['loaded'] ?? NULL) ? $posted['loaded'] : '';
+	$loaded = pfb_policy_form_loaded('policies', $posted, $input_errors);
 } elseif ($_POST && (isset($_POST['delete']) || isset($_POST['move']))) {
 	$act = '';
 	$refused = isset($_POST['delete']) ? pfb_policy_delete('policies', $loaded) : pfb_policy_move($loaded, $_POST['move'] === 'up' ? -1 : 1);
@@ -237,7 +237,7 @@ $section->addInput(new Form_Select('dnsblGroups', $label('dnsblGroups'), $select
 	->setHelp('The policy blocks by these groups. A group must be enabled to be added.');
 $section->addInput($lines('permit'))->setHelp('One domain per line. A leading dot covers the domain and everything under it: <code>.example.com</code>.');
 $section->addInput($lines('deny'))->setHelp('One domain per line, as above.');
-$section->addInput(new Form_Checkbox('confirm_suffix', gettext('Whole Suffixes'), gettext('Store rules that cover a whole suffix'), FALSE, 'on'))
+$section->addInput(new Form_Checkbox('confirm_suffix', gettext('Whole Suffixes'), gettext('Store rules that cover a whole suffix'), isset($posted['confirm_suffix']), 'on'))
 	->setHelp('Confirm a new rule such as <code>.xyz</code> or <code>.co.uk</code> above: it decides for <strong>every</strong> domain of that suffix. Stored rules need no confirmation.');
 $section->addInput($lines('permitRegex'))->setHelp('One regular expression per line. Text after <code>#</code> is a description.');
 $form->add($section);
