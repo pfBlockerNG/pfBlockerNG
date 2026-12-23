@@ -485,7 +485,7 @@ final class LogTimestampBaselineTest extends TestCase
 		$db->exec('CREATE TABLE IF NOT EXISTS lastevent ( row INTEGER, groupname TEXT, entry TEXT, details TEXT )');
 		$stmt = $db->prepare('INSERT INTO lastevent (row, groupname, entry, details) VALUES (0, :g, :e, :d)');
 		$stmt->bindValue(':g', 'PreGroup', SQLITE3_TEXT);
-		$stmt->bindValue(':e', "{$domain}{$src_ip}", SQLITE3_TEXT);
+		$stmt->bindValue(':e', "{$domain},{$src_ip}", SQLITE3_TEXT);
 		$stmt->bindValue(':d', 'predetails', SQLITE3_TEXT);
 		$stmt->execute();
 		$db->close();
