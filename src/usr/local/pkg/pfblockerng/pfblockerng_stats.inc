@@ -347,20 +347,22 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 								$tld = pfb_stats_filter_literal($data, $stat_type);
 								$filter_value = "^\\S*\\.{$tld}$|^\\S*\\.{$tld} \\[|^Domain: \\S*\\.{$tld}.br |^Domain: \\S*\\.{$tld} \\[";
 							}
-							elseif ($stat_type == 'replytld' ||
-							    $stat_type == 'replytld2'|| $stat_type == 'replytld3' ) {
+							elseif ($stat_type == 'replytld') {
 								$filter_value = "\\." . pfb_stats_filter_literal($data, $stat_type) . '$';
+							}
+							elseif ($stat_type == 'replytld2' || $stat_type == 'replytld3') {
+								// issue #5801: the 2nd and 3rd level count a reply for the name itself too (the 1st level
+								// counts no one-label name). No group: the page's filter takes '(' as a character.
+								$tld = pfb_stats_filter_literal($data, $stat_type);
+								$filter_value = "^{$tld}$|\\.{$tld}$";
 							}
 							elseif ($stat_type == 'ipsrcport' || $stat_type == 'ipdstport' ||
 								$stat_type == 'replyorec' || $stat_type == 'replyrec') {
 								$filter_value = '^' . pfb_stats_filter_literal($data, $stat_type) . '$';
 							}
 							elseif ($stat_type == 'replyttl') {
-								if (strlen($data) > 8) {
-									$filter_value = "^15\d{6,10}";
-								} else {
-									$filter_value = '^' . pfb_stats_filter_literal($data, $stat_type) . '$';
-								}
+								// issue #5801: a row counts one exact TTL, however many digits it has.
+								$filter_value = '^' . pfb_stats_filter_literal($data, $stat_type) . '$';
 							}
 							elseif ($stat_type == 'ipasn') {
 								if ($data == 'null') {
@@ -387,7 +389,9 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 								$filter_value = pfb_stats_filter_literal($subdata[1], $stat_type);
 							}
 
-							if ($stat_type != 'ipdirection') {
+							// issue #5801: the report shows the rows of the Blocking Type "Unknown" without an agent, so no
+							// filter on their type field can list them: that row gets no button.
+							if ($stat_type != 'ipdirection' && !($stat_type == 'dnsblagent' && $data == 'Unknown')) {
 								// issue #1069: filter_value/data are log-derived -- HTML-encode
 								// both attribute values.
 								$btnsubmit = '<button type="submit" class="fa-solid fa-filter button-icon"'
