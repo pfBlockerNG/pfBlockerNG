@@ -75,25 +75,38 @@ final class FilterlogErrorLogLockTest extends TestCase
 		);
 	}
 
+	/** @return array<string, array{0: string, 1: list<string>}> the broken cache and the messages error.log gets for it */
+	public static function unlockedMessages(): array
+	{
+		return [
+			'a folder' => ['folder', ['DNSBL_SQL: Failed to open DB - Query ip cache', 'DNSBL_SQL: Failed to open DB 2nd attempt - Query ip cache']],
+			'a file that is not a database' => ['not a database', ['DNSBL_SQL: Failed to enable WAL () - Query ip cache']],
+		];
+	}
+
 	/**
-	 * Scenario: the IP cache cannot be opened and error.log is not locked.
-	 * Then error.log gets the message of both open attempts.
+	 * Scenario: the IP cache cannot be used and error.log is not locked.
+	 * Then error.log gets the message of each failed step.
+	 *
+	 * @param list<string> $messages
 	 */
-	public function testAnOpenErrorIsWrittenToAnUnlockedErrorLog(): void
+	#[DataProvider('unlockedMessages')]
+	public function testAnOpenErrorIsWrittenToAnUnlockedErrorLog(string $cache, array $messages): void
 	{
 		$run = $this->runFilterlogLines(
 			[['tracker' => self::TRACKER, 'action' => 'block', 'alias' => 'pfB_Threats_v4']],
 			[$this->blockLine()],
 			['deny/Abuse_v4.txt' => "203.0.113.10\n"],
 			[],
-			function (string $root): void {
-				$this->brokenCache($root, 'folder');
+			function (string $root) use ($cache): void {
+				$this->brokenCache($root, $cache);
 			},
 		);
 
 		$errors = (string) @file_get_contents($run['root'] . '/log/error.log');
-		$this->assertStringContainsString('DNSBL_SQL: Failed to open DB - Query ip cache', $errors, "error.log names the failed open\nerror.log:\n{$errors}");
-		$this->assertStringContainsString('DNSBL_SQL: Failed to open DB 2nd attempt - Query ip cache', $errors, "error.log names the failed second attempt\nerror.log:\n{$errors}");
+		foreach ($messages as $message) {
+			$this->assertStringContainsString($message, $errors, "error.log has \"{$message}\"\nerror.log:\n{$errors}");
+		}
 	}
 
 	private function brokenCache(string $root, string $kind): void
