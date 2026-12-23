@@ -2302,8 +2302,11 @@ reputation_pmax(){
 				echo "${log}" | tee -a "${errorlog}"
 				return
 			fi
+			# A file whose only row in the /24 is wider than it loses nothing, so it is not a candidate.
 			# The rows of the other files stay where they are.
-			list="$(printf '%s\n' "${list}" | pfb_pmax_owner_files)"
+			list="$(printf '%s\n' "${list}" | while IFS= read -r blfile; do
+				[ -n "${blfile}" ] && grep "${ii}" "${blfile}" | pfb_slash24_members | grep -q . && echo "${blfile}"
+			done | pfb_pmax_owner_files)"
 
 			# Iterate the matched blocklist files via a here-doc (no IFS re-split)
 			# so the inner body's ${runonce}/file accumulation stays in THIS shell.
