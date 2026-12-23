@@ -22305,6 +22305,7 @@ function pfb_ip_render_query(array $fields): array {
 
 	// Determine folder type
 	$folder		= '';
+	$folder_dirs	= array();
 	$query_prefix	= "|";
 	$query		= "{$pfb['grep']}";
 	$query_host	= "{$fields[15]}.txt";
@@ -22318,10 +22319,27 @@ function pfb_ip_render_query(array $fields): array {
 		$query_prefix	= '';
 	} elseif ($fields[3] == 'block') {
 		$folder = "{$pfb['denydir']}/*.txt {$pfb['nativedir']}/*.txt";
+		$folder_dirs = array($pfb['denydir'], $pfb['nativedir']);
 	} elseif ($fields[3] == 'pass') {
 		$folder = "{$pfb['permitdir']}/*.txt {$pfb['nativedir']}/*.txt";
+		$folder_dirs = array($pfb['permitdir'], $pfb['nativedir']);
 	} elseif ($fields[3] == 'match') {
 		$folder = pfb_ip_match_folders() . " {$pfb['nativedir']}/*.txt";
+		$folder_dirs = array($pfb['matchdir'], $pfb['nativedir']);
+	}
+
+	// issue #5457: a rule can use an alias whose lists are not in its action's folders (a pass
+	// rule on a deny group's alias). Also search that alias's list files that lie outside them.
+	if (!empty($folder_dirs) && !empty($pfb['dbdir'])) {
+		$extra = array();
+		foreach (explode(' ', pfb_alias_list_files((string) $fields[13])) as $file) {
+			if ($file !== '' && !in_array(dirname(trim($file, "'")), $folder_dirs, TRUE)) {
+				$extra[] = $file;
+			}
+		}
+		if (!empty($extra)) {
+			$folder .= ' ' . implode(' ', $extra);
+		}
 	}
 
 	// Determine if event IP still exists in Feed Aliastable -- builds the exact validate
