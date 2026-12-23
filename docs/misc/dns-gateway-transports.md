@@ -473,6 +473,14 @@ with `--doh-trusted 192.0.2.1/32` (HAProxy's address) on the gateway.
 
 Keep `option forwardfor` plain on a backend that points at the gateway: no `if-none`, no `except` (see the table).
 
+A front end in `http` mode that reaches the gateway over HTTP/2 carries many clients' requests on one connection, so it
+must cap request headers below 16 KiB (#5183). One header longer than the gateway's HTTP/2 decode bound (about 16 KiB)
+ends that whole connection, every other client's request on it included; a header list over the bound made of shorter
+fields gets 431 on its own stream. HAProxy's default `tune.bufsize` of 16384 already caps them: it answers 400 to a
+request whose header block is larger than `tune.bufsize` minus `tune.maxrewrite`. Do not raise `tune.bufsize` on a
+front end that points at the gateway. A front end in `tcp` mode passes one client's connection through, so a long header
+there ends only that client's connection.
+
 Not verified by a run: the interplay with a live HAProxy. The PROXY-before-TLS order on an `ssl` server line rests on
 the specification text above, and the gateway's side of it (PROXY header, then TLS, then HTTP, per request) is
 exercised with hand-built headers in `doh_test.go`.
