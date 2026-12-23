@@ -55,8 +55,9 @@ handoff so Phases 4-6 implement the same thing):
   * ``||domain^`` covers the domain and all subdomains (ABP ``^`` separator +
     ``||`` host-anchor). ``@@||domain^`` un-blocks the domain and subdomains.
   * Reducible regex folds to the SAME shape as its literal form: ``^(.+\\.)?D$``
-    / ``(^|\\.)D$`` -> wildcard (domain + subs); ``^D$`` / ``^(www\\.)?D$`` ->
-    exact (domain only). Mirrors ``legacy/benchmarks/spike_adr07_regex.reduce_pattern``.
+    / ``(^|\\.)D$`` -> wildcard (domain + subs); ``^D$`` -> exact
+    (domain only); ``^(www\\.)?D$`` -> exact, D and www.D.
+    Mirrors ``legacy/benchmarks/spike_adr07_regex.reduce_pattern``.
   * Irreducible regex matches the query string as written (``re.search`` over the
     full query name), block or ``@@`` allow.
   * ``$important`` raises a feed rule from band 1/2 to 3/4 (inverts allow-vs-block
@@ -116,6 +117,7 @@ class Rule:
     key: str
     provenance: Provenance
     wildcard: bool = False
+    www: bool = False  # an exact key that also covers www.<key>
     important: bool = False
     badfilter: bool = False
     options: tuple[str, ...] = ()
@@ -314,6 +316,7 @@ def parse_abp_line(line: str, provenance: Provenance) -> Rule | None:
                 key=rdom,
                 provenance=provenance,
                 wildcard=wildcard,
+                www=inner.lower().startswith(r"^(www\.)?"),
                 important=important,
                 badfilter=badfilter,
                 options=dns_opts,
@@ -451,7 +454,7 @@ def priority(rule: Rule) -> int:
 def _domain_matches(rule: Rule, query: str) -> bool:
     """Does a DOMAIN-target rule match the query name?"""
     q = query.strip(".").lower()
-    if q == rule.key:
+    if q == rule.key or (rule.www and q == "www." + rule.key):
         return True
     if rule.wildcard and q.endswith("." + rule.key):
         return True
