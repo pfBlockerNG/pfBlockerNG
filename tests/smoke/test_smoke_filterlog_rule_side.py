@@ -109,6 +109,9 @@ def _own_rule(vm: SmokeVM, source: str, destination: str) -> None:
     )
     assert result.returncode == 0 and "OK" in result.stdout, f"own rule: {result.stdout!r} {result.stderr!r}"
     h.apply_filter_sync(vm)
+    # The daemon reads the rules in the second after the last write of the reload.
+    past = 'test "$(date +%s)" -gt "$(stat -f %m /var/run/filter_reload_status)"'
+    h.wait_until(lambda: vm.ssh(past).returncode == 0, timeout=ROW_WAIT_SECS, interval=0.5)
 
 
 def test_a_blocked_inbound_packet_to_a_routed_network_is_logged_as_inbound(
