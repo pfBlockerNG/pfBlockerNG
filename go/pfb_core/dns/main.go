@@ -61,6 +61,7 @@ type config struct {
 	source             decider.Options // what Core gives the decider: the snapshot file, the settings and the unlocks
 	noModule           bool            // pfB-DNS modes: decider.Options' fields of the same names
 	replyLog           bool
+	limits             Limits   // Config.Limits
 	dnsName            string   // Config.DNSName: DDR's target and the name answered A and AAAA; "" = none
 	nameAnswers        []string // Config.NameAnswers: LOCAL=ADDR[,ADDR] values, each parsed by newNameAnswers; need dnsName
 	ddr                bool     // Config.DDR: answer resolver.arpa. and designate the encrypted transports (RFC 9462); needs dnsName

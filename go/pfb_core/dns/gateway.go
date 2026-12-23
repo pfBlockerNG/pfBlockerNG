@@ -40,7 +40,16 @@ type Config struct {
 	DDRDoH443, NameAnswers, ListenerInfo []string // ADDR; LOCAL=ADDR[,ADDR]; IP=BASE64UTF8 (each listener's interface)
 	NoModule, ReplyLog                   bool     // DNSBL off; with it, log the replies relayed
 	Unbound                              string   // Unbound's PROXYv2 HOST:PORT; "" is Standalone
+	Limits                               Limits   // the zero value is every default
 	Forward                              forward.Config
+}
+
+// Limits are the concurrency limits an administrator may set (#5728); a zero field is its default (query.go).
+type Limits struct {
+	UDPQueries, TCPQueries, MuxQueries int           // in flight at once: UDP; TCP and DoT together; DoH and DoQ together
+	TCPConns, DoHConns, DoQConns       int           // open at once: TCP and DoT together; DoH; DoQ
+	ConnQueries                        int           // in flight on one TCP or DoT connection; the streams of a DoH or DoQ one
+	Idle                               time.Duration // how long an idle connection is kept, and a client may take to take a reply
 }
 
 // sameListeners is whether a and b serve the same listeners and decider: only their forwarding may differ.
@@ -403,7 +412,7 @@ func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struc
 	cfg.dohListen, cfg.dohListen443, cfg.dohPort, cfg.dohPort6, cfg.dohTrusted = c.DoHListen, c.DoHListen443, c.DoHPort, c.DoHPort6, c.DoHTrusted
 	cfg.doqListen, cfg.doqListen853, cfg.doqPort, cfg.doqPort6 = c.DoQListen, c.DoQListen853, c.DoQPort, c.DoQPort6
 	cfg.dnsName, cfg.ddr, cfg.ddrDoH443, cfg.nameAnswers, cfg.listenerInterfaces = c.DNSName, c.DDR, c.DDRDoH443, c.NameAnswers, c.ListenerInfo
-	cfg.noModule, cfg.replyLog = c.NoModule, c.ReplyLog
+	cfg.noModule, cfg.replyLog, cfg.limits = c.NoModule, c.ReplyLog, c.Limits
 	cfg.upstream, cfg.standalone = c.Unbound, c.Unbound == ""
 	cfg.acl, cfg.statsDir, cfg.logDir, cfg.maxmindDB = &g.acl, g.paths.StatsDir, g.paths.LogDir, g.paths.MaxmindDB
 	cfg.source, cfg.interrupt, cfg.seams = opts, interrupt, g.seams

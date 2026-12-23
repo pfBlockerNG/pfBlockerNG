@@ -310,7 +310,14 @@ func TestADoQConnectionHasAtMost32QueryStreams(t *testing.T) {
 func TestADoHConnectionTakesAtMost32Streams(t *testing.T) {
 	r := newRig(t, rigConfig{acl: aclMixed})
 	m := newTLSMaterial(t)
-	addr := r.serveDoH(m)
+	if v := dohMaxStreams(t, r.serveDoH(m), m); v != 32 {
+		t.Fatalf("SETTINGS_MAX_CONCURRENT_STREAMS is %d, want 32", v)
+	}
+}
+
+// dohMaxStreams is the SETTINGS_MAX_CONCURRENT_STREAMS the DoH server at addr sends.
+func dohMaxStreams(t *testing.T, addr netip.AddrPort, m tlsMaterial) uint32 {
+	t.Helper()
 	c, err := tls.Dial("tcp4", addr.String(), m.clientConfig("h2"))
 	if err != nil {
 		t.Fatal(err)
@@ -330,10 +337,11 @@ func TestADoHConnectionTakesAtMost32Streams(t *testing.T) {
 			t.Fatalf("no SETTINGS from the server: %v", err)
 		}
 		if s, ok := frame.(*http2.SettingsFrame); ok && !s.IsAck() {
-			if v, ok := s.Value(http2.SettingMaxConcurrentStreams); !ok || v != 32 {
-				t.Fatalf("SETTINGS_MAX_CONCURRENT_STREAMS is %d (sent: %v), want 32", v, ok)
+			v, ok := s.Value(http2.SettingMaxConcurrentStreams)
+			if !ok {
+				t.Fatal("the server's SETTINGS set no SETTINGS_MAX_CONCURRENT_STREAMS")
 			}
-			return
+			return v
 		}
 	}
 }
