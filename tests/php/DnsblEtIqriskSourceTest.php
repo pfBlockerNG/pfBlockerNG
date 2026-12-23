@@ -181,4 +181,65 @@ final class DnsblEtIqriskSourceTest extends TestCase
 		}
 		$this->assertSame(['pfb_feed_url_is_et_iqrisk()'], $found, 'only pfb_feed_url_is_et_iqrisk() tests the URL; each place calls it');
 	}
+
+	/**
+	 * Run the row region of the scheduled change check (pfblockerng_sync_cron()) for one enabled Source.
+	 * @return array{checked: int, pending: bool}
+	 */
+	private function scheduledCheck(bool $is_dnsbl, string $url): array
+	{
+		global $pfb;
+		$src = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_cron.inc');
+		$this->assertSame(1, preg_match("/(\\t+\\/\\/ Bypass update if state is defined as 'Hold'.*?\\n\\t+if \\(\\\$force_all\\) \\{.*?\\n\\t+\\}\\n)/s",
+			$src, $m), 'the row region of the scheduled change check was not found');
+		$dir = sys_get_temp_dir() . '/pfb_et_cron_' . getmypid() . '_' . uniqid();
+		foreach (['folder', 'orig', 'state'] as $sub) {
+			mkdir("{$dir}/{$sub}", 0755, TRUE);
+		}
+		$pfb['update_cron'] = FALSE;
+		$pfb['scheduled_selected_ids'] = [];
+		$header = 'ETIQRisk';
+		$feed_id = ($is_dnsbl ? 'dnsbl:' : 'ipv4:') . $header;
+		$pfbfolder = "{$dir}/folder";
+		$pfborig = "{$dir}/orig";
+		$state_dir = "{$dir}/state";
+		$this->assertTrue(pfb_schedule_state_set_pending([$feed_id => 1000], $state_dir));
+		$scheduled_runtime = TRUE;
+		$force_all = FALSE;
+		$pending_ids = [$feed_id => TRUE];
+		$row = ['header' => $header, 'state' => 'Enabled', 'url' => $url, 'format' => 'auto'];
+		$vtype = '_v4';
+		$srcint = FALSE;
+		$checked = 0;
+		$check = static function () use (&$checked): void {
+			$checked++;
+		};
+		eval("foreach ([0] as \$pfb_test_iter) {\n{$m[1]}\n}\n");
+		$state = pfb_schedule_state_read($state_dir);
+		rmdir_recursive($dir);
+		return ['checked' => $checked, 'pending' => array_key_exists('pending_occurrence', $state['items'][$feed_id] ?? [])];
+	}
+
+	public function testTheScheduledCheckDoesNotContactAnEtIqriskSourceOfADnsblGroup(): void
+	{
+		$result = $this->scheduledCheck(TRUE, self::ET_URL);
+
+		$this->assertSame(0, $result['checked'], 'the Update skips it, so the scheduled check does not download it either');
+		$this->assertFalse($result['pending'], 'its scheduled run ends, as it would load nothing');
+	}
+
+	/** @return array<string, array{bool, string}> */
+	public static function scheduledCheckedProvider(): array
+	{
+		return [
+			'an ET IQRisk Source of an IPv4 group' => [FALSE, self::ET_URL],
+			'another DNSBL Source'                 => [TRUE, self::DNSBL_URL],
+		];
+	}
+
+	#[DataProvider('scheduledCheckedProvider')]
+	public function testTheScheduledCheckStillChecksOtherSources(bool $is_dnsbl, string $url): void
+	{
+		$this->assertSame(1, $this->scheduledCheck($is_dnsbl, $url)['checked']);
+	}
 }
