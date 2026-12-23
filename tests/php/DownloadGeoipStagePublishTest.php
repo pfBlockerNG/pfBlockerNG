@@ -342,7 +342,7 @@ final class DownloadGeoipStagePublishTest extends TestCase
 	{
 		$before = $this->seedServedShare();
 		$archive = $this->buildCorruptArchive();
-		$this->assertNotNull(pfb_archive_member_names($archive, 'application/zip'),
+		$this->assertNotNull(pfb_archive_member_scan($archive, 'application/zip', 'pfb_archive_unsafe_member')['count'],
 			'the archive must list cleanly, or the branch refuses it before extracting');
 		$retval = pfb_download_initial_retval();
 		$output = array();
@@ -395,7 +395,7 @@ final class DownloadGeoipStagePublishTest extends TestCase
 			. ' GeoLite2-Country_20260801/GeoLite2-Country.mmdb GeoLite2-Country_20260801/sub/two.csv',
 			$output, $retval);
 		$this->assertSame(0, $retval);
-		$this->assertNotNull(pfb_archive_member_names($archive, 'application/x-tar'),
+		$this->assertNotNull(pfb_archive_member_scan($archive, 'application/x-tar', 'pfb_archive_unsafe_member')['count'],
 			'the archive must list cleanly, or the branch refuses it before extracting');
 
 		$result = pfb_geoip_extract_tar_to_share('GeoIP', $archive, escapeshellarg($archive), $retval);

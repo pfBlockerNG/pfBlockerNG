@@ -541,7 +541,7 @@ final class DownloadExtractionExitCodeTest extends TestCase
 		$scope = substr(self::$source, $top1m, $blacklist - $top1m);
 		$this->assertStringContainsString("if (\$file_type == 'application/x-tar') {", $scope);
 		$this->assertMatchesRegularExpression('/tar.* -xOf/', $scope);
-		$this->assertStringContainsString('count($archive_members) !== 1', $scope);
+		$this->assertStringContainsString("\$archive_members['count'] !== 1", $scope);
 	}
 
 	/**

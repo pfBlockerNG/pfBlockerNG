@@ -114,6 +114,6 @@ final class ArchiveLastMemberNameTest extends TestCase
 		$this->assertNotFalse($site);
 		$lead = substr($source, max(0, $site - 600), 600);
 		$this->assertStringContainsString('$xlsxtest = pfb_archive_last_member_name($file_download);', $lead);
-		$this->assertStringNotContainsString('pfb_archive_member_names(', $lead);
+		$this->assertStringNotContainsString('pfb_archive_member_scan(', $lead);
 	}
 }

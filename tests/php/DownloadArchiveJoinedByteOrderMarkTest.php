@@ -62,7 +62,7 @@ final class DownloadArchiveJoinedByteOrderMarkTest extends TestCase
 	{
 		$this->dir = sys_get_temp_dir() . '/pfb_joined_mark_' . getmypid() . '_' . uniqid();
 		$this->assertTrue(mkdir($this->dir, 0777, TRUE));
-		foreach (['log', 'errlog', 'pnow', 'dbdir', 'mime_types', 'tar'] as $key) {
+		foreach (['log', 'errlog', 'pnow', 'dbdir', 'mime_types', 'tar', 'timeout'] as $key) {
 			$this->saved_pfb_exists[$key] = array_key_exists($key, $GLOBALS['pfb'] ?? []);
 			$this->saved_pfb[$key] = $GLOBALS['pfb'][$key] ?? NULL;
 		}
@@ -179,6 +179,7 @@ final class DownloadArchiveJoinedByteOrderMarkTest extends TestCase
 	 */
 	public function test_a_long_listing_is_counted_without_holding_it_in_memory(): void
 	{
+		$this->requirePipefailShell();
 		$stub = "{$this->dir}/tar-stub";
 		$this->assertNotFalse(file_put_contents($stub, "#!/bin/sh\n"
 			. "awk 'BEGIN { for (i = 0; i < 200000; i++) print \"-rw-r--r--  0 0 0 0 Jan  1  2026 member-\" i; "
@@ -258,6 +259,45 @@ final class DownloadArchiveJoinedByteOrderMarkTest extends TestCase
 
 		$this->assertSame('file count unknown, UTF-16LE',
 			pfb_archive_joined_mark_refusal("{$this->dir}/missing.tar", $staged, 0));
+	}
+
+	/** Two count lines are not one file count, so a marked archive stays refused. */
+	public function test_two_count_lines_leave_the_file_count_unknown(): void
+	{
+		$this->installTimeout(<<<'SH'
+printf '%s\n' 2 3
+exit 0
+SH);
+		$refusal = pfb_archive_joined_mark_refusal("{$this->dir}/feed.tar", $this->markedStage(), 0);
+
+		$this->assertSame('file count unknown, UTF-16LE', $refusal,
+			'expected file count unknown, UTF-16LE, actual ' . var_export($refusal, TRUE));
+	}
+
+	/** A count that is not all digits is not a file count, so a marked archive stays refused. */
+	public function test_a_non_digit_count_leaves_the_file_count_unknown(): void
+	{
+		$this->installTimeout(<<<'SH'
+printf '%s\n' abc
+exit 0
+SH);
+		$refusal = pfb_archive_joined_mark_refusal("{$this->dir}/feed.tar", $this->markedStage(), 0);
+
+		$this->assertSame('file count unknown, UTF-16LE', $refusal,
+			'expected file count unknown, UTF-16LE, actual ' . var_export($refusal, TRUE));
+	}
+
+	/** A member listing that hits the time limit leaves the file count unknown, and the log names it. */
+	public function test_a_member_listing_that_hits_the_time_limit_leaves_the_file_count_unknown(): void
+	{
+		$this->installTimeout("exit 124\n");
+		$refusal = pfb_archive_joined_mark_refusal("{$this->dir}/feed.tar", $this->markedStage(), 0);
+		$log = $this->log();
+
+		$this->assertSame('file count unknown, UTF-16LE', $refusal,
+			'expected file count unknown, UTF-16LE, actual ' . var_export($refusal, TRUE));
+		$this->assertStringContainsString('member listing timed out', $log,
+			"expected the log to contain \"member listing timed out\", actual log:\n{$log}");
 	}
 
 	/** With no mark there is nothing to refuse, and the archive is not listed at all. */
@@ -376,6 +416,24 @@ final class DownloadArchiveJoinedByteOrderMarkTest extends TestCase
 				return $path;
 		}
 		throw new InvalidArgumentException("unknown archive kind [{$kind}]");
+	}
+
+	/** The archive time limit is replaced whole: the stub ignores the bounded command it is given. */
+	private function installTimeout(string $body): void
+	{
+		$path = "{$this->dir}/timeout";
+		$this->assertNotFalse(file_put_contents($path, "#!/bin/sh\n{$body}"),
+			"expected to write {$path}, actual write failed");
+		$this->assertTrue(chmod($path, 0755), "expected {$path} mode 0755, actual chmod failed");
+		$GLOBALS['pfb']['timeout'] = $path;
+	}
+
+	private function markedStage(): string
+	{
+		$staged = "{$this->dir}/staged";
+		$this->assertNotFalse(file_put_contents($staged, self::UTF16_FIRST),
+			"expected to write {$staged}, actual write failed");
+		return $staged;
 	}
 
 	/**

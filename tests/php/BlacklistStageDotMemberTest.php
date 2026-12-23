@@ -175,7 +175,7 @@ PHP;
 	public function testAMemberNamedLikeAGlobOrADotEntryIsRefusedBeforeExtraction(): void
 	{
 		$archive = $this->archive(['blacklists/adult/domains' => "a\n", '.*/domains' => "b\n"]);
-		$this->assertSame('.*/domains', pfb_blacklist_unsafe_member(pfb_archive_member_names($archive, 'application/x-tar')));
+		$this->assertSame('.*/domains', pfb_archive_member_scan($archive, 'application/x-tar', 'pfb_blacklist_unsafe_member')['unsafe']);
 
 		foreach (['.*/domains', 'a?/domains', 'blacklists/[ab]/domains', 'x*/domains', '.hidden/domains', 'blacklists/.adult/domains', 'blacklists/adult/.domains'] as $member) {
 			$this->assertSame($member, pfb_blacklist_unsafe_member(['blacklists/adult/domains', $member]), $member);
@@ -209,7 +209,7 @@ PHP;
 	{
 		$source = (string) file_get_contents(self::ROOT . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc');
 
-		$this->assertSame(2, substr_count($source, 'pfb_blacklist_unsafe_member(pfb_archive_member_names($file_dwn, $file_type))'));
-		$this->assertSame(0, substr_count($source, 'pfb_archive_unsafe_member(pfb_archive_member_names($file_dwn, $file_type))'));
+		$this->assertSame(2, substr_count($source, "pfb_archive_member_scan(\$file_dwn, \$file_type, 'pfb_blacklist_unsafe_member')"));
+		$this->assertSame(0, substr_count($source, "pfb_archive_member_scan(\$file_dwn, \$file_type, 'pfb_archive_unsafe_member')"));
 	}
 }

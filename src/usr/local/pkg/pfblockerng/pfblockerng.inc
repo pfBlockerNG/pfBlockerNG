@@ -1545,11 +1545,17 @@ function pfb_archive_exec(string $cmd, string $what, array &$output): int {
 	if (exec(pfb_archive_bound_cmd($cmd), $output, $status) === FALSE && $status === 0) {
 		$status = -1;
 	}
-	if ($status === 124) {
-		pfb_logger("\n[pfb_download] archive {$what} timed out after " . max(1, (int) PFB_ARCHIVE_TIMEOUT) .
-		    's and was killed', 2);
-	}
+	pfb_archive_log_expiry($status, $what);
 	return $status;
+}
+
+// 124 is the archive time limit. One logger, so every lister names the expiry the same way.
+function pfb_archive_log_expiry(int $status, string $what): void {
+	if ($status !== 124) {
+		return;
+	}
+	pfb_logger("\n[pfb_download] archive {$what} timed out after " . max(1, (int) PFB_ARCHIVE_TIMEOUT) .
+	    's and was killed', 2);
 }
 
 // ADR-45: seamed recovery helper for application/octet-stream (or empty) MIME.
@@ -1599,40 +1605,55 @@ function pfb_reject_detail_summary(array $reject_detail): string {
 	return "{$reject_detail['mime_raw']} rc={$reject_detail['retval']}";
 }
 
-// ADR-46: list an archive's member names. The lister is chosen by the archive's own
-// canonical MIME type (issue #3068): `unzip -Z1` for application/zip, `tar -tf` for
-// every other container. Listing a ZIP with tar only worked because the appliance's
-// /usr/bin/tar is bsdtar; /usr/bin/unzip is present on both platforms (bsdunzip on
-// FreeBSD, Info-ZIP on Debian) and reads exactly one format, so the guard no longer
-// depends on which tar the host installed. Callers pass the type they already
-// dispatched on; a gzip-wrapped tar lists through the tar arm, which reads it.
-//
-// stderr goes to /dev/null so a tool diagnostic (e.g. "tar: Failed to set default
-// locale") can NEVER be mistaken for a member name -- merging streams and
-// prefix-filtering would let a member literally named "tar: ../x" be silently
-// dropped, bypassing the guard. Info-ZIP additionally writes some complaints to
-// STDOUT, which is why the rc check comes FIRST and $output is never read on a
-// failure: rc, not the absence of output, is what decides.
-//
-// Returns NULL on a listing failure (rc != 0) so every DISK-writing caller fails
-// CLOSED: the gzip/UT1 sites' ADR-45 probe is only `gunzip -t` (gzip-stream
-// integrity, not the inner tar), so a valid-gzip / corrupt-inner-tar archive lists
-// rc != 0 here and must be rejected, not fail-open extracted. A genuinely intact
-// archive always lists rc 0, so this rejects nothing legitimate.
-function pfb_archive_member_names(string $file, string $canonical_type): ?array {
+/**
+ * ADR-46: list an archive's member names and check each one, reading the listing one line at
+ * a time so PHP never holds it whole. The lister follows the archive's canonical MIME type
+ * (issue #3068): `unzip -Z1` for application/zip, `tar -tf` for every other container.
+ *
+ * stderr goes to /dev/null, so a tool diagnostic is never read as a member name. The exit
+ * status decides, never the output (Info-ZIP writes some complaints to stdout): a listing
+ * that fails or times out gives count NULL and unsafe = $unsafe(NULL), so every disk-writing
+ * caller fails closed; the gzip probe only checks the gzip stream, not the inner tar.
+ *
+ * @param callable(?array):?string $unsafe pfb_archive_unsafe_member or pfb_blacklist_unsafe_member
+ * @return array{count:?int,unsafe:?string} member count, and the first unsafe name (or NULL)
+ */
+function pfb_archive_member_scan(string $file, string $canonical_type, callable $unsafe): array {
 	global $pfb;
+
 	$tar_bin = $pfb['tar'] ?? '/usr/bin/tar';
 	$lister = $canonical_type === 'application/zip'
 		? '/usr/bin/unzip -Z1 '
 		: escapeshellcmd($tar_bin) . ' -tf ';
-	$output = array();
-	$retval = pfb_archive_exec($lister . escapeshellarg($file) . ' 2>/dev/null', 'member listing', $output);
-	if ($retval != 0) {
-		return NULL;
+	$pipe = popen(pfb_archive_bound_cmd($lister . escapeshellarg($file) . ' 2>/dev/null'), 'r');
+	if ($pipe === FALSE) {
+		return array('count' => NULL, 'unsafe' => $unsafe(NULL));
 	}
-	return array_values(array_filter($output, static function (string $line): bool {
-		return $line !== '';
-	}));
+	$count = 0;
+	$found = NULL;
+	$status = -1;
+	try {
+		while (($line = fgets($pipe)) !== FALSE) {
+			$line = rtrim($line);
+			if ($line === '') {
+				continue;
+			}
+			$count++;
+			if ($found === NULL) {
+				$reason = $unsafe(array($line));
+				if (is_string($reason)) {
+					$found = $reason;
+				}
+			}
+		}
+	} finally {
+		$status = pclose($pipe);
+	}
+	pfb_archive_log_expiry($status, 'member listing');
+	if ($status !== 0) {
+		return array('count' => NULL, 'unsafe' => $unsafe(NULL));
+	}
+	return array('count' => $count, 'unsafe' => $found);
 }
 
 // The last member name `tar -tf` lists for $file, or '' when the listing fails or times out.
@@ -1647,30 +1668,24 @@ function pfb_archive_last_member_name(string $file): string {
 	return ($retval === 0) ? (string) end($output) : '';
 }
 
-// The total size the regular members of an archive declare, from a bounded verbose
-// listing (libarchive reads tar, its compressed forms and zip alike), or NULL when the
-// listing fails. A sparse member counts at its logical size, which is what extraction
-// writes. Field 5 of `tar -tv --numeric-owner` is the size; links declare none.
+/**
+ * Total logical size regular members declare (sparse holes included), or NULL
+ * when the listing fails or the one result line is not all digits. A '-' line
+ * with fewer than 6 fields, or a non-digit field 5, is unreadable.
+ */
 function pfb_archive_declared_bytes(string $file): ?int {
 	global $pfb;
 
+	// %.0f, never print: some awks print a large total as 6e+09.
+	$awk = '/^-/ { if (NF < 6 || $5 !~ /^[0-9]+$/) { bad = 1; exit 1 } total += $5 }'
+		. ' END { if (bad) { printf "x\n"; exit 1 } printf "%.0f\n", total + 0 }';
 	$output = array();
-	$cmd = escapeshellarg($pfb['tar'] ?? '/usr/bin/tar') . ' -tvf ' . escapeshellarg($file) . ' --numeric-owner 2>/dev/null';
-	if (pfb_archive_exec($cmd, 'size listing', $output) !== 0) {
+	$cmd = 'set -o pipefail; ' . escapeshellarg($pfb['tar'] ?? '/usr/bin/tar') . ' -tvf ' .
+		escapeshellarg($file) . ' --numeric-owner 2>/dev/null | /usr/bin/awk ' . escapeshellarg($awk);
+	if (pfb_archive_exec($cmd, 'size listing', $output) !== 0 || count($output) !== 1 || !ctype_digit($output[0])) {
 		return NULL;
 	}
-	$total = 0;
-	foreach ($output as $line) {
-		if (!str_starts_with($line, '-')) {
-			continue;
-		}
-		$fields = preg_split('/\s+/', $line, 6);
-		if ($fields === FALSE || count($fields) < 6 || !ctype_digit($fields[4])) {
-			return NULL;
-		}
-		$total += (int) $fields[4];
-	}
-	return $total;
+	return (int) $output[0];
 }
 
 // The refusal detail ("<n> files, <encoding>") when $staged, joined from $archive, starts with a
@@ -9312,7 +9327,7 @@ function pfb_geoip_extract_tar_to_share(
 
 	// The gzip and uncompressed x-tar GeoIP arms share this helper; both are tar
 	// containers, and tar reads the gzip wrapper itself.
-	$unsafe_member = pfb_archive_unsafe_member(pfb_archive_member_names($file_download, 'application/x-tar'));
+	$unsafe_member = pfb_archive_member_scan($file_download, 'application/x-tar', 'pfb_archive_unsafe_member')['unsafe'];
 	if ($unsafe_member !== NULL) {
 		pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
 		unlink_if_exists($file_download);
@@ -25540,8 +25555,8 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 
 				// ADR-46: disk-writing extraction of a THIRD-PARTY archive (member
 				// names feed on-disk filenames) -- reject hostile member names first
-				// (a NULL member list = unlistable archive rejects too, fail-closed).
-				$unsafe_member = pfb_blacklist_unsafe_member(pfb_archive_member_names($file_dwn, $file_type));
+				// (an unlistable archive rejects too, fail-closed).
+				$unsafe_member = pfb_archive_member_scan($file_dwn, $file_type, 'pfb_blacklist_unsafe_member')['unsafe'];
 				if ($unsafe_member !== NULL) {
 					pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
 					unlink_if_exists($file_dwn);
@@ -25673,12 +25688,11 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			// Extras - MaxMind downloads. GeoIP publishes to its caller target;
 			// TOP1M's staged/atomic branch is kept separate below.
 			if ($type == 'geoip') {
-				// Determine if the Zip contains multiple files. A NULL list
-				// (unlistable) falls through to stdout extraction exactly as before.
-				$archive_members = pfb_archive_member_names($file_download, $file_type);
-				if ($archive_members !== NULL && count($archive_members) > 1) {
+				// Several members take the disk path. An unlistable archive falls through.
+				$archive_members = pfb_archive_member_scan($file_download, $file_type, 'pfb_archive_unsafe_member');
+				if ($archive_members['count'] !== NULL && $archive_members['count'] > 1) {
 					// ADR-46: disk-writing extraction -- reject hostile member names first.
-					$unsafe_member = pfb_archive_unsafe_member($archive_members);
+					$unsafe_member = $archive_members['unsafe'];
 					if ($unsafe_member !== NULL) {
 						pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
 						unlink_if_exists($file_download);
@@ -25727,9 +25741,9 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			}
 
 			if ($type == 'top1m') {
-				$archive_members = pfb_archive_member_names($file_download, $file_type);
-				$unsafe_member = pfb_archive_unsafe_member($archive_members);
-				if ($unsafe_member !== NULL || $archive_members === NULL || count($archive_members) === 0) {
+				$archive_members = pfb_archive_member_scan($file_download, $file_type, 'pfb_archive_unsafe_member');
+				$unsafe_member = $archive_members['unsafe'];
+				if ($unsafe_member !== NULL || $archive_members['count'] === NULL || $archive_members['count'] === 0) {
 					if ($unsafe_member !== NULL) {
 						pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
 					}
@@ -25740,7 +25754,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 					return $budget_refused;
 				}
 				$top1m_target_dir = is_dir($head_download);
-				if (!$top1m_target_dir && count($archive_members) !== 1) {
+				if (!$top1m_target_dir && $archive_members['count'] !== 1) {
 					unlink_if_exists($file_download);
 					return PfbDownloadResult::failure();
 				}
@@ -26031,9 +26045,9 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 						unlink_if_exists($file_download);
 						return PfbDownloadResult::failure();
 					}
-					$archive_members = pfb_archive_member_names($file_download, $file_type);
-					$unsafe_member = pfb_archive_unsafe_member($archive_members);
-					if ($unsafe_member !== NULL || $archive_members === NULL || count($archive_members) !== 1) {
+					$archive_members = pfb_archive_member_scan($file_download, $file_type, 'pfb_archive_unsafe_member');
+					$unsafe_member = $archive_members['unsafe'];
+					if ($unsafe_member !== NULL || $archive_members['count'] !== 1) {
 						if ($unsafe_member !== NULL) {
 							pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
 						}
@@ -26156,7 +26170,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 						return PfbDownloadResult::failure();
 					}
 					@rename("{$file_download}", strstr("{$file_download}", '.raw', TRUE));
-					$unsafe_member = pfb_blacklist_unsafe_member(pfb_archive_member_names($file_dwn, $file_type));
+					$unsafe_member = pfb_archive_member_scan($file_dwn, $file_type, 'pfb_blacklist_unsafe_member')['unsafe'];
 					if ($unsafe_member !== NULL) {
 						pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
 						unlink_if_exists($file_dwn);

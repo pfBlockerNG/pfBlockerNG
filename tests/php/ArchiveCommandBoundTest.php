@@ -22,7 +22,7 @@ use PHPUnit\Framework\TestCase;
  * bound, the command is gone long before the feed and the writer finds no reader.
  */
 #[CoversFunction('pfb_validate_archive')]
-#[CoversFunction('pfb_archive_member_names')]
+#[CoversFunction('pfb_archive_member_scan')]
 #[CoversFunction('pfb_extract_cmd')]
 #[CoversFunction('pfb_extract_cap_note')]
 final class ArchiveCommandBoundTest extends TestCase
@@ -150,19 +150,21 @@ final class ArchiveCommandBoundTest extends TestCase
 	 * Scenario: a member listing whose input never ends fails closed at the time limit
 	 *
 	 * Given  a tar-typed download the lister can never finish reading
-	 * When   pfb_archive_member_names() lists it
-	 * Then   the lister is killed at the archive time limit and the listing is NULL
+	 * When   pfb_archive_member_scan() lists it
+	 * Then   the lister is killed at the archive time limit and the count is NULL
 	 *        (unlistable, so every disk-writing caller refuses it), with the expiry
 	 *        named in the log.
 	 */
 	public function test_a_member_listing_that_never_finishes_fails_closed_at_the_time_limit(): void
 	{
 		$run = $this->runIsolated(
-			'echo json_encode(["result" => pfb_archive_member_names($fifo, "application/x-tar")]), "\n";'
+			'echo json_encode(["result" => pfb_archive_member_scan($fifo, "application/x-tar", "pfb_archive_unsafe_member")]), "\n";'
 		);
 
 		$this->assertFalse($run['fed'], 'the lister must be gone before its stalled input was ever fed');
-		$this->assertNull($run['result'], 'a listing that timed out must read as unlistable');
+		$this->assertIsArray($run['result']);
+		$this->assertNull($run['result']['count'], 'a listing that timed out must read as unlistable');
+		$this->assertSame('unlistable-archive', $run['result']['unsafe'], 'a listing that timed out must read as unsafe');
 		$this->assertStringContainsString('timed out after ' . self::BUDGET . 's', $run['log'],
 			"the expiry must be named in the log; log was:\n{$run['log']}");
 	}

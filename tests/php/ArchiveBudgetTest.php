@@ -126,7 +126,7 @@ final class ArchiveBudgetTest extends TestCase
 	 * Scenario: every disk-writing extraction checks the budget
 	 *
 	 * Given  every place pfblockerng.inc vets member names before a disk-writing
-	 *        extraction (pfb_archive_unsafe_member() or pfb_blacklist_unsafe_member())
+	 *        extraction (pfb_archive_member_scan())
 	 * When   the source is read
 	 * Then   the same site also checks the archive budget, so a new disk-writing
 	 *        extraction that copies the name check without the budget fails here.
@@ -134,7 +134,7 @@ final class ArchiveBudgetTest extends TestCase
 	public function test_every_disk_writing_extraction_checks_the_budget(): void
 	{
 		$source = (string) file_get_contents(self::INC);
-		$sites = preg_match_all('/\$unsafe_member = pfb_(?:archive|blacklist)_unsafe_member\(/', $source, $m, PREG_OFFSET_CAPTURE);
+		$sites = preg_match_all('/(?<!function )pfb_archive_member_scan\(/', $source, $m, PREG_OFFSET_CAPTURE);
 		$this->assertGreaterThanOrEqual(6, $sites, 'the six disk-writing extraction sites must still vet member names');
 		foreach ($m[0] as [, $offset]) {
 			$window = substr($source, $offset, 1200);
