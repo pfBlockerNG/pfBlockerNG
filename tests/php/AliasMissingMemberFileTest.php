@@ -158,20 +158,18 @@ final class AliasMissingMemberFileTest extends TestCase
 			$pfb_recompute_ran_v4 = FALSE;
 			$pfb_recompute_ran_v6 = FALSE;
 			$pfb_alias_prev_sets = [];
-			$pfb_alias_replace_whole = [];
 			$pfb_alias_lists = [];
 			$pfb_alias_members_now = [];
 			foreach ([0] as $pfb_test_iter) {
 				eval(self::$region);
 			}
-			return [$pfb_alias_lists, $pfb_alias_prev_sets, $pfb_alias_members_now, $pfbupdate, $pfb_alias_replace_whole];
+			return [$pfb_alias_lists, $pfb_alias_prev_sets, $pfb_alias_members_now, $pfbupdate];
 		};
-		[$lists, $prev, $now, $update, $whole] = $run($list, "{$this->tmp}/deny");
+		[$lists, $prev, $now, $update] = $run($list, "{$this->tmp}/deny");
 
 		return [
 			'lists'  => $lists,
 			'prev'   => $prev,
-			'whole'  => $whole,
 			'now'    => $now,
 			'mirror' => (string) file_get_contents("{$GLOBALS['pfb']['aliasdir']}/" . self::ALIAS . '.txt'),
 			'update' => $update,
@@ -208,7 +206,6 @@ final class AliasMissingMemberFileTest extends TestCase
 		$this->assertSame($mirror, $out['mirror'], 'a missing member file is not an empty member: the alias file stays as it is');
 		$this->assertSame([], $out['lists'], 'the table is not replaced from members that could not be read');
 		$this->assertSame([], $out['prev']);
-		$this->assertSame([], $out['whole']);
 		$this->assertFalse($out['update'], 'nothing is rebuilt from the members that are left');
 		$this->assertArrayNotHasKey(self::ALIAS, $out['now'], 'the member list is not recorded as applied');
 	}
@@ -230,7 +227,7 @@ final class AliasMissingMemberFileTest extends TestCase
 
 		$this->assertSame("192.0.2.1\n192.0.2.2\n", $out['mirror']);
 		$this->assertSame([self::ALIAS], $out['lists']);
-		$this->assertReplacedWhole($out, 'replace the table, never a delta');
+		$this->assertSame([self::ALIAS => []], $out['prev'], 'replace the table, never a delta');
 		$this->assertSame([self::ALIAS => 'feeda_v4,feedb_v4,'], $out['now']);
 	}
 
@@ -244,18 +241,5 @@ final class AliasMissingMemberFileTest extends TestCase
 
 		$this->assertSame('', $out['mirror']);
 		$this->assertSame([self::ALIAS], $out['lists']);
-	}
-
-	/**
-	 * The alias's table is replaced whole this pass, never given a delta from its alias file: it is stashed with no
-	 * previous set, or marked to be replaced whole.
-	 *
-	 * @param array{prev: array<string, list<string>>, whole: array<string, true>} $out
-	 */
-	private function assertReplacedWhole(array $out, string $why): void
-	{
-		$this->assertArrayHasKey(self::ALIAS, $out['prev'], "{$why}: the alias is applied this pass");
-		$this->assertTrue($out['prev'][self::ALIAS] === [] || isset($out['whole'][self::ALIAS]),
-		    "{$why}: prev " . json_encode($out['prev']) . ', whole ' . json_encode($out['whole']));
 	}
 }

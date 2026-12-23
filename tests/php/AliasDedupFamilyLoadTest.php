@@ -217,22 +217,20 @@ SH
 	 *                                               configuration (De-Duplication ownership) order
 	 */
 	private function load(string $path, string $mode, array $changed, array $prevSets, array $families, ?array $active = NULL,
-	    bool $unlock = FALSE, array $whole = []): void
+	    bool $unlock = FALSE): void
 	{
 		$GLOBALS['config']['installedpackages']['pfblockerng']['config'][0]['pfb_alias_delta_mode'] = $mode;
 		$all = [self::FEEDA, self::FEEDB, self::CUSTOM, self::SIX, self::NEWEST];
 
 		if ($path === 'no rule change') {
-			$run = static function (array $pfb_alias_lists, array $pfb_alias_prev_sets, array $pfb_dedup_families) use ($unlock, $whole): void {
+			$run = static function (array $pfb_alias_lists, array $pfb_alias_prev_sets, array $pfb_dedup_families) use ($unlock): void {
 				global $pfb;
 				$pfb_ip_unlock_forced = $unlock;
-				$pfb_alias_replace_whole = $whole;
 				eval(self::$loadRegion);
 			};
 		} else {
-			$run = static function (array $pfb_alias_lists, array $pfb_alias_prev_sets, array $pfb_dedup_families) use ($all, $active, $whole): void {
+			$run = static function (array $pfb_alias_lists, array $pfb_alias_prev_sets, array $pfb_dedup_families) use ($all, $active): void {
 				global $pfb;
-				$pfb_alias_replace_whole = $whole;
 				$pfb_active_aliases = $active ?? $all;
 				$new_aliases_list = $all;
 				eval(self::$ruleChangeRegion);
@@ -513,43 +511,81 @@ SH
 
 	public function testAnUnlockPassLoadsTheFamilyInConfigurationOrderAndKeepsTheMovedAddresses(): void
 	{
-		// An unlock pass lists the changed later list ahead of the rest; each changed list knows the set it held.
+		// An unlock pass lists the changed later list ahead of the rest and knows no previous set.
 		$this->growFeedA();
-		$this->load('no rule change', 'auto', [self::FEEDB, self::CUSTOM, self::FEEDA], self::prevSets(), self::family(), NULL, TRUE);
+		$this->load('no rule change', 'auto', [self::FEEDB, self::CUSTOM, self::FEEDA], [], self::family(), NULL, TRUE);
 
 		$this->assertSame(['203.0.113.94'], $this->table(self::FEEDA));
-		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'));
+		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'), 'FeedB reads what its table holds when no previous set is known');
 		$this->assertSame(self::CUSTOM, $this->blockedBy('198.51.100.11'));
 	}
 
-	/** @return array<string, array{string}> */
-	public static function everyPathProvider(): array
+	public function testAPassWhoseTablesAllLoadHoldsNoTableInMemory(): void
 	{
-		return [
-			'no rule change' => ['no rule change'],
-			'rule change'    => ['rule change'],
-		];
+		// An unlock pass reloads every list, and those whose lists did not change know no previous set. Every table
+		// fits, so no table of the family is short: what the tables held is never needed in memory.
+		$this->setLimit(1000000);
+		$per = 50000;
+		foreach ([self::FEEDA => 10, self::FEEDB => 11, self::CUSTOM => 12] as $alias => $octet) {
+			$entries = [];
+			for ($i = 0; $i < $per; $i++) {
+				$entries[] = "{$octet}." . intdiv($i, 65536) . '.' . (intdiv($i, 256) % 256) . '.' . ($i % 256);
+			}
+			$this->setTable($alias, $entries);
+			$this->setMirror($alias, $entries);
+		}
+		unset($entries);
+		gc_collect_cycles();
+		$pfb = $GLOBALS['pfb'];
+		$before = memory_get_usage();
+		memory_reset_peak_usage();
+
+		foreach (pfb_ip_dedup_family_walk($pfb['pfctl'], $pfb['aliasdir'], $pfb['dbdir'], [self::FEEDA, self::FEEDB, self::CUSTOM],
+		    self::family(), []) as $alias) {
+			pfb_pfctl_table_op($alias, 'replace', '-f ' . escapeshellarg("{$pfb['aliasdir']}/{$alias}.txt"), $pfb['pfctl']);
+		}
+		$peak = memory_get_peak_usage() - $before;
+
+		// One table of 50000 entries read into PHP takes several MB; the three together far more.
+		$this->assertLessThan(2 * 1024 * 1024, $peak, "the walk held {$peak} bytes for 150000 table entries it never needed");
+		$this->assertSame([], $this->openApply());
+		$this->assertCount($per, $this->table(self::CUSTOM));
 	}
 
-	#[DataProvider('everyPathProvider')]
-	public function testAPassWhoseTablesAllLoadReadsNoTableEvenWithNoPreviousSet(string $path): void
+	public function testAListWhoseMembersChangedAfterASaveKeepsWhatItsTableStillHolds(): void
 	{
-		// An unlock pass reloads every list, and those whose lists did not change know no previous set: their tables
-		// hold their alias files. Every table fits, so no table of the family is short and none needs to be read.
-		$this->setTable(self::FEEDA, ['10.0.0.1', '10.0.0.2']);
-		$this->setTable(self::FEEDB, ['10.1.0.1']);
-		$this->setTable(self::CUSTOM, ['10.2.0.1']);
-		$this->setMirror(self::FEEDA, ['10.0.0.1', '10.0.0.2']);
-		$this->setMirror(self::FEEDB, ['10.1.0.1']);
-		$this->setMirror(self::CUSTOM, ['10.2.0.1']);
+		// A Save wrote FeedA's new alias file for a member-list change and loaded no table, so FeedA's table still
+		// holds 10.0.0.1-10.0.0.3, which FeedB now lists. The next pass rebuilds FeedA with no previous set, and pf
+		// refuses the grown FeedB.
+		$this->shrinkFeedAIntoARefusedFeedB();
+		$prev = [self::FEEDA => [], self::FEEDB => ['10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4']];
 
-		$this->load($path, 'auto', [self::FEEDA, self::FEEDB, self::CUSTOM], [], self::family(), NULL, $path === 'no rule change');
+		$this->load('no rule change', 'auto', [self::FEEDA, self::FEEDB], $prev, [self::FEEDA => '_v4', self::FEEDB => '_v4']);
 
-		$this->assertSame([], $this->tablesRead(), 'no table of a family with no short table is read into memory');
-		$this->assertSame(['10.0.0.1', '10.0.0.2'], $this->table(self::FEEDA));
-		$this->assertSame(['10.1.0.1'], $this->table(self::FEEDB));
-		$this->assertSame(['10.2.0.1'], $this->table(self::CUSTOM));
-		$this->assertSame([], $this->openApply());
+		$this->assertSame(['10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4'], $this->table(self::FEEDB), 'pf refuses the grown FeedB table');
+		foreach (['10.0.0.1', '10.0.0.2', '10.0.0.3'] as $address) {
+			$this->assertSame(self::FEEDA, $this->blockedBy($address), "FeedA must keep {$address}, which its table held and the refused FeedB does not");
+		}
+		$this->assertSame([self::FEEDB], $this->openApply());
+	}
+
+	public function testAnEntryAddedToItsTableAloneStaysThroughAnUnlockPass(): void
+	{
+		// An earlier pass could not write FeedB's alias file, so FeedB holds 198.51.100.9, which the short FeedA lacks,
+		// in its table alone. An unlock pass then reloads every list with no previous set.
+		$this->setTable(self::FEEDA, ['203.0.113.94']);
+		$this->setMirror(self::FEEDA, self::FEEDA_GROWN);
+		pfb_sync_status_open('ip', self::FEEDA, 'apply', 'earlier pass refused', $this->tmp);
+		$this->setTable(self::FEEDB, ['127.1.7.7', '198.51.100.9']);
+		$this->setMirror(self::FEEDB, ['127.1.7.7']);
+		$this->setTable(self::CUSTOM, ['127.1.7.7', '198.51.100.11']);
+		$this->setMirror(self::CUSTOM, ['127.1.7.7']);
+
+		$this->load('no rule change', 'auto', [self::FEEDA, self::FEEDB, self::CUSTOM], [], self::family(), NULL, TRUE);
+
+		$this->assertSame(['203.0.113.94'], $this->table(self::FEEDA), 'FeedA is still refused');
+		$this->assertSame(self::FEEDB, $this->blockedBy('198.51.100.9'), 'FeedB keeps the entry its table held, though its alias file lacks it');
+		$this->assertSame(self::CUSTOM, $this->blockedBy('198.51.100.11'));
 	}
 
 	public function testATableAnEarlierPassLeftShortIsStillReadBeforeItsFamilyLoads(): void
@@ -565,43 +601,6 @@ SH
 
 		$this->assertContains(self::FEEDA, $this->tablesRead(), 'the short table is read: it holds less than its alias file');
 		$this->assertSame(['127.1.7.7', '198.51.100.9'], $this->table(self::FEEDB), 'FeedB keeps the address the short FeedA does not hold');
-	}
-
-	/** @return array<string, array{string}> */
-	public static function deltaModeProvider(): array
-	{
-		return ['auto' => ['auto'], 'delta' => ['delta']];
-	}
-
-	#[DataProvider('deltaModeProvider')]
-	public function testAListWhoseMembersChangedIsReplacedWholeThoughItsPreviousSetIsKnown(string $mode): void
-	{
-		// FeedB's member list changed: its previous set is known, and its table also holds an entry no alias file
-		// lists, which a delta from that set would leave.
-		$this->setTable(self::FEEDB, ['10.1.0.1', '10.9.9.9']);
-		$this->setMirror(self::FEEDB, ['10.1.0.1', '10.1.0.2']);
-
-		$this->load('no rule change', $mode, [self::FEEDB], [self::FEEDB => ['10.1.0.1']], [self::FEEDB => '_v4'], NULL, FALSE,
-		    [self::FEEDB => TRUE]);
-
-		$this->assertSame(['10.1.0.1', '10.1.0.2'], $this->table(self::FEEDB), 'the table holds exactly its alias file');
-		$this->assertSame([], $this->tablesRead(), 'its previous set is known, so its table is not read');
-	}
-
-	public function testAListWhoseMembersChangedKeepsTheEntriesItHandsToARefusedLaterTable(): void
-	{
-		// FeedA's member list changed and dropped three entries that FeedB now holds; FeedB grows past the limit.
-		$this->shrinkFeedAIntoARefusedFeedB();
-		$prev = [self::FEEDA => ['10.0.0.1', '10.0.0.2', '10.0.0.3', '10.0.0.4'], self::FEEDB => ['10.1.0.1', '10.1.0.2', '10.1.0.3', '10.1.0.4']];
-
-		$this->load('no rule change', 'auto', [self::FEEDA, self::FEEDB], $prev, [self::FEEDA => '_v4', self::FEEDB => '_v4'], NULL, FALSE,
-		    [self::FEEDA => TRUE]);
-
-		foreach (['10.0.0.1', '10.0.0.2', '10.0.0.3'] as $address) {
-			$this->assertSame(self::FEEDA, $this->blockedBy($address), "FeedA must keep {$address}, which the refused FeedB does not hold");
-		}
-		$this->assertSame([self::FEEDB], $this->openApply());
-		$this->assertNotContains(self::FEEDA, $this->tablesRead(), 'FeedA\'s previous set is known, so its table is not read');
 	}
 
 	public function testATableAnEarlierPassLeftShortKeepsTheOthersFromDroppingItsAddresses(): void

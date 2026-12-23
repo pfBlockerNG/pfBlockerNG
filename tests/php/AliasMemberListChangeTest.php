@@ -95,7 +95,7 @@ final class AliasMemberListChangeTest extends TestCase
 	 * Run the region for one Deny group.
 	 *
 	 * @param list<array{string, string}> $rows   [header, state] per configured row
-	 * @return array{lists: list<string>, mirror: string, prev: array<string, list<string>>, whole: array<string, true>}
+	 * @return array{lists: list<string>, mirror: string}
 	 */
 	private function runRegion(?string $lastMembers, array $rows, string $custom, string $mirror): array
 	{
@@ -121,20 +121,17 @@ final class AliasMemberListChangeTest extends TestCase
 			$pfb_recompute_ran_v4 = FALSE;
 			$pfb_recompute_ran_v6 = FALSE;
 			$pfb_alias_prev_sets = [];
-			$pfb_alias_replace_whole = [];
 			$pfb_alias_lists = [];
 			foreach ([0] as $pfb_test_iter) {
 				eval(self::$region);
 			}
-			return [$pfb_alias_lists, $pfb_alias_prev_sets, $pfb_alias_replace_whole];
+			return $pfb_alias_lists;
 		};
-		[$lists, $prev, $whole] = $run($list, "{$this->tmp}/deny");
+		$lists = $run($list, "{$this->tmp}/deny");
 
 		return [
 			'lists'  => $lists,
 			'mirror' => (string) file_get_contents("{$GLOBALS['pfb']['aliasdir']}/" . self::ALIAS . '.txt'),
-			'prev'   => $prev,
-			'whole'  => $whole,
 		];
 	}
 
@@ -161,9 +158,6 @@ final class AliasMemberListChangeTest extends TestCase
 
 		$this->assertSame($expected, $out['mirror'], 'the alias file must hold exactly the current members');
 		$this->assertSame([self::ALIAS], $out['lists'], 'the rebuilt alias must be applied to its table this pass');
-		// The table held the old alias file, so the De-Duplication family load knows what it held without reading it.
-		$this->assertSame([self::ALIAS => pfb_canonical_alias_set($mirror)], $out['prev'], 'the set the alias file held before this pass is kept');
-		$this->assertSame([self::ALIAS => TRUE], $out['whole'], 'the rebuilt alias is replaced whole in its table, never by a delta');
 	}
 
 	/**
@@ -188,7 +182,6 @@ final class AliasMemberListChangeTest extends TestCase
 
 		$this->assertSame($mirror, $out['mirror'], 'the alias must not be rebuilt from its members');
 		$this->assertSame([], $out['lists'], 'no feed and no member changed: the content gate skips the alias');
-		$this->assertSame([], $out['whole'], 'an alias that is not rebuilt is not marked to be replaced whole');
 	}
 
 	public function testAnAliasWithNoRecordHasNoRecordedList(): void

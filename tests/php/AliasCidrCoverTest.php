@@ -91,6 +91,7 @@ final class AliasCidrCoverTest extends TestCase
 			'an IPv6 mask past 128'     => ['2001:db8::/129'],
 			'a mask with a plus sign'   => ['10.0.0.0/+8'],
 			'a mask with a space'       => ['10.0.0.0/ 8'],
+			'a mask of twenty nines'    => ['10.0.0.0/99999999999999999999'],
 		];
 	}
 

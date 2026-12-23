@@ -150,20 +150,18 @@ final class AliasMemberRecordTest extends TestCase
 			$pfb_recompute_ran_v4 = FALSE;
 			$pfb_recompute_ran_v6 = FALSE;
 			$pfb_alias_prev_sets = [];
-			$pfb_alias_replace_whole = [];
 			$pfb_alias_lists = [];
 			$pfb_alias_members_now = [];
 			foreach ([0] as $pfb_test_iter) {
 				eval(self::$region);
 			}
-			return [$pfb_alias_lists, $pfb_alias_prev_sets, $pfb_alias_members_now, $pfbupdate, $pfb_alias_replace_whole];
+			return [$pfb_alias_lists, $pfb_alias_prev_sets, $pfb_alias_members_now, $pfbupdate];
 		};
-		[$lists, $prev, $now, $update, $whole] = $run($list, "{$this->tmp}/deny");
+		[$lists, $prev, $now, $update] = $run($list, "{$this->tmp}/deny");
 
 		return [
 			'lists'  => $lists,
 			'prev'   => $prev,
-			'whole'  => $whole,
 			'now'    => $now,
 			'mirror' => @file_get_contents("{$GLOBALS['pfb']['aliasdir']}/" . self::ALIAS . '.txt'),
 			'update' => $update,
@@ -180,7 +178,7 @@ final class AliasMemberRecordTest extends TestCase
 		$out = $this->runRegion('feeda_v4,feedb_v4,', $both);
 
 		$this->assertSame([self::ALIAS], $out['lists'], 'the member list changed since the last applied pass: apply the alias');
-		$this->assertReplacedWhole($out, 'the table may not match the alias file: replace it, never a delta from the file');
+		$this->assertSame([self::ALIAS => []], $out['prev'], 'the table may not match the alias file: replace it, never a delta from the file');
 		$this->assertSame($both, $out['mirror']);
 	}
 
@@ -217,7 +215,7 @@ final class AliasMemberRecordTest extends TestCase
 		$out = $this->runRegion('feeda_v4,feedb_v4,', "192.0.2.1\n");
 
 		$this->assertSame([self::ALIAS], $out['lists'], 'the alias file lacks a member: apply the alias');
-		$this->assertReplacedWhole($out, 'replace the table, never a delta from the file');
+		$this->assertSame([self::ALIAS => []], $out['prev'], 'replace the table, never a delta from the file');
 		$this->assertSame($both, $out['mirror']);
 
 		$out = $this->runRegion('feeda_v4,feedb_v4,', $both);
@@ -242,7 +240,7 @@ final class AliasMemberRecordTest extends TestCase
 		$out = $this->runRegion('feeda_v4,feedb_v4,', NULL);
 
 		$this->assertSame([self::ALIAS], $out['lists'], 'the applying pass sees the disagreement: apply the alias');
-		$this->assertReplacedWhole($out, 'replace the table, never a delta from the file');
+		$this->assertSame([self::ALIAS => []], $out['prev'], 'replace the table, never a delta from the file');
 		$this->assertSame("192.0.2.1\n192.0.2.2\n", $out['mirror']);
 	}
 
@@ -310,7 +308,6 @@ final class AliasMemberRecordTest extends TestCase
 		$this->assertSame($mirror, $out['mirror'], 'the alias file is left as it was');
 		$this->assertSame([], $out['lists'], 'a table is never replaced from an alias file that was not written');
 		$this->assertSame([], $out['prev']);
-		$this->assertSame([], $out['whole']);
 		$this->assertArrayNotHasKey(self::ALIAS, $out['now'], 'the old record entry stays, so the next pass retries the change');
 		$open = array_filter(pfb_sync_status_list_open($GLOBALS['pfb']['dbdir'], 'ip'),
 			static fn (array $e): bool => $e['item'] === self::ALIAS && $e['stage'] === 'apply');
@@ -331,7 +328,7 @@ final class AliasMemberRecordTest extends TestCase
 		}
 
 		$this->assertSame([self::ALIAS], $out['lists'], 'the member list changed: the table is replaced from the file');
-		$this->assertReplacedWhole($out, 'replace, never a delta');
+		$this->assertSame([self::ALIAS => []], $out['prev'], 'replace, never a delta');
 		$this->assertSame([self::ALIAS => 'feeda_v4,feedb_v4,'], $out['now'], 'and the list is recorded once applied');
 		$this->assertSame($both, $out['mirror']);
 	}
@@ -358,7 +355,7 @@ final class AliasMemberRecordTest extends TestCase
 		$out = $this->runRegion('feeda_v4,feedb_v4,', $both);
 
 		$this->assertSame([self::ALIAS], $out['lists'], 'an empty table is refilled from its alias file');
-		$this->assertReplacedWhole($out, 'an empty table is replaced, never given a delta');
+		$this->assertSame([self::ALIAS => []], $out['prev'], 'an empty table is replaced, never given a delta');
 	}
 
 	public function testThePassStartsWithNoMemberListRecorded(): void
@@ -470,19 +467,6 @@ final class AliasMemberRecordTest extends TestCase
 		$this->assertFalse($gate(TRUE, FALSE), 'a save pass applies no table');
 		$this->assertFalse($gate(FALSE, TRUE), 'a filter reload that could not be launched applied nothing');
 	}
-	/**
-	 * The alias's table is replaced whole this pass, never given a delta from its alias file: it is stashed with no
-	 * previous set, or marked to be replaced whole.
-	 *
-	 * @param array{prev: array<string, list<string>>, whole: array<string, true>} $out
-	 */
-	private function assertReplacedWhole(array $out, string $why): void
-	{
-		$this->assertArrayHasKey(self::ALIAS, $out['prev'], "{$why}: the alias is applied this pass");
-		$this->assertTrue($out['prev'][self::ALIAS] === [] || isset($out['whole'][self::ALIAS]),
-		    "{$why}: prev " . json_encode($out['prev']) . ', whole ' . json_encode($out['whole']));
-	}
-
 }
 
 /** A filesystem whose writes land one byte short (a full disk), over a real folder. */
@@ -532,5 +516,4 @@ final class AliasMemberRecordShortStream
 	{
 		return @stat(self::real($path));
 	}
-
 }

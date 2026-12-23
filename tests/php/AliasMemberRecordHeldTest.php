@@ -160,21 +160,19 @@ final class AliasMemberRecordHeldTest extends TestCase
 			$pfb_recompute_ran_v4 = FALSE;
 			$pfb_recompute_ran_v6 = FALSE;
 			$pfb_alias_prev_sets = [];
-			$pfb_alias_replace_whole = [];
 			$pfb_alias_lists = [];
 			$pfb_alias_members_now = [];
 			$pfb_alias_members_held = [];
 			foreach ([0] as $pfb_test_iter) {
 				eval(self::$region);
 			}
-			return [$pfb_alias_lists, $pfb_alias_prev_sets, $pfb_alias_members_now, $new_aliases_list, $pfb_alias_members_held, $pfb_alias_replace_whole];
+			return [$pfb_alias_lists, $pfb_alias_prev_sets, $pfb_alias_members_now, $new_aliases_list, $pfb_alias_members_held];
 		};
-		[$lists, $prev, $now, $registered, $held, $whole] = $run($list, "{$this->tmp}/deny");
+		[$lists, $prev, $now, $registered, $held] = $run($list, "{$this->tmp}/deny");
 
 		return [
 			'lists'  => $lists,
 			'prev'   => $prev,
-			'whole'  => $whole,
 			'now'    => $now,
 			'mirror'     => @file_get_contents("{$GLOBALS['pfb']['aliasdir']}/" . self::ALIAS . '.txt'),
 			'registered' => $registered,
@@ -275,7 +273,7 @@ final class AliasMemberRecordHeldTest extends TestCase
 		$out = $this->runRegion(NULL, [['feeda', 'Enabled'], ['feedb', 'Enabled']], '', "192.0.2.1\n192.0.2.2\n");
 
 		$this->assertSame([self::ALIAS], $out['lists'], 'the member list changed since the last applied pass: replace the table');
-		$this->assertReplacedWhole($out, 'a replace, never a delta from the alias file');
+		$this->assertSame([self::ALIAS => []], $out['prev'], 'a replace, never a delta from the alias file');
 	}
 
 	/** With no alias file, no member file and an empty table there is nothing to keep: no file, no rules, no record. */
@@ -299,18 +297,5 @@ final class AliasMemberRecordHeldTest extends TestCase
 		file_put_contents("{$GLOBALS['pfb']['dbdir']}/pfb_alias_members.json", '{not json');
 
 		$this->assertSame([], pfb_alias_members_recorded([self::ALIAS]));
-	}
-
-	/**
-	 * The alias's table is replaced whole this pass, never given a delta from its alias file: it is stashed with no
-	 * previous set, or marked to be replaced whole.
-	 *
-	 * @param array{prev: array<string, list<string>>, whole: array<string, true>} $out
-	 */
-	private function assertReplacedWhole(array $out, string $why): void
-	{
-		$this->assertArrayHasKey(self::ALIAS, $out['prev'], "{$why}: the alias is applied this pass");
-		$this->assertTrue($out['prev'][self::ALIAS] === [] || isset($out['whole'][self::ALIAS]),
-		    "{$why}: prev " . json_encode($out['prev']) . ', whole ' . json_encode($out['whole']));
 	}
 }
