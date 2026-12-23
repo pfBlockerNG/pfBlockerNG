@@ -48,6 +48,11 @@ final class IpListDropTest extends TestCase
 			'footer, no quotes'       => ['_v4', '<span class=cf-footer-item>93.184.216.34</span>', []],
 			'footer, upper case'      => ['_v4', '<SPAN CLASS="cf-footer-item">93.184.216.34</SPAN>', []],
 			'footer, blanks round ='  => ['_v4', '<span class = "cf-footer-item">93.184.216.34</span>', []],
+			// A footer over several lines: the address stands alone in a tag with the id 'cf-footer-ip' (issue #5459).
+			'footer address alone'    => ['_v4', '  <span class="hidden" id="cf-footer-ip">93.184.216.34</span>', []],
+			'footer address, no quotes' => ['_v4', '<span id=cf-footer-ip>93.184.216.34</span>', []],
+			'IPv6 footer address'     => ['_v6', '<span class="hidden" id="cf-footer-ip">2a00:1450::5</span>', []],
+			'link to the footer id'   => ['_v4', '<a href="#cf-footer-ip">93.184.216.34</a>', ['93.184.216.34']],
 		];
 	}
 
