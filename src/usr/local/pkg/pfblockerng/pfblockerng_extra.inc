@@ -8653,9 +8653,10 @@ function pfb_v6_emit_covering_cidrs(string $start_bin, string $end_bin): array
  * entries subtracts from each in turn; a hole containing an entry removes it
  * entirely; an entry with no intersecting hole re-emits unchanged (still
  * routed through ip_range_to_subnet_array() so notation/merging stays
- * consistent with the carved path -- ADR-53 §2.3 fork 4). An
- * entirely-suppressed input legitimately returns [] (ADR-53 §2.2
- * empty-is-legit).
+ * consistent with the carved path -- ADR-53 §2.3 fork 4). An entry that
+ * names a network already carved (issue #5625: same network, other host bits)
+ * emits nothing more. An entirely-suppressed input legitimately returns []
+ * (ADR-53 §2.2 empty-is-legit).
  *
  * A malformed token in EITHER array is skipped -- never a throw that aborts
  * the whole file -- and appended to $errors verbatim; a blank/'#'-comment
@@ -8671,21 +8672,21 @@ function pfb_v6_emit_covering_cidrs(string $start_bin, string $end_bin): array
  */
 function pfb_cidr_subtract_v6(array $cidrs, array $holes, ?array &$errors = null): array
 {
-	$errors = [];
+	$errors  = [];
+	$ranges  = pfb_v6_hole_ranges($holes, $errors);
+	$carved  = [];
+	return pfb_v6_carve_entries($cidrs, $ranges, $errors, $carved);
+}
 
-	$entries = [];
-	foreach ($cidrs as $token) {
-		$is_blank = FALSE;
-		$range    = pfb_v6_cidr_to_range((string) $token, $is_blank);
-		if ($range === NULL) {
-			if (!$is_blank) {
-				$errors[] = (string) $token;
-			}
-			continue;
-		}
-		$entries[] = $range;
-	}
-
+/**
+ * pfb_v6_hole_ranges — parse suppression CIDR lines into binary-string ranges,
+ * sorted by start. A malformed token is appended to $errors; blank and
+ * '#'-comment lines are skipped silently.
+ *
+ * @return array<int,array{string,string}>
+ */
+function pfb_v6_hole_ranges(array $holes, array &$errors): array
+{
 	$hole_ranges = [];
 	foreach ($holes as $token) {
 		$is_blank = FALSE;
@@ -8699,24 +8700,55 @@ function pfb_cidr_subtract_v6(array $cidrs, array $holes, ?array &$errors = null
 		$hole_ranges[] = $range;
 	}
 
-	// Sort once, up front (not per entry): the per-entry filter below preserves
-	// this order, so no repeated sort is needed.
+	// Sort once, up front (not per entry): the per-entry filter in
+	// pfb_v6_carve_entries() preserves this order.
 	usort($hole_ranges, static function (array $a, array $b): int {
 		return strcmp($a[0], $b[0]);
 	});
+	return $hole_ranges;
+}
 
+/**
+ * pfb_v6_carve_entries — carve the sorted $hole_ranges out of each member
+ * line in $cidrs (see pfb_cidr_subtract_v6()). $carved holds the networks
+ * already carved across calls: CIDRs nest or are disjoint, so only a network
+ * that contains a hole is recorded, at most 128 per hole.
+ *
+ * @param  array<string,true> &$carved
+ * @return string[]
+ */
+function pfb_v6_carve_entries(array $cidrs, array $hole_ranges, array &$errors, array &$carved): array
+{
 	$out = [];
-	foreach ($entries as [$estart, $eend]) {
+	foreach ($cidrs as $token) {
+		$is_blank = FALSE;
+		$range    = pfb_v6_cidr_to_range((string) $token, $is_blank);
+		if ($range === NULL) {
+			if (!$is_blank) {
+				$errors[] = (string) $token;
+			}
+			continue;
+		}
+		[$estart, $eend] = $range;
+
 		// Clip every hole that intersects this entry to the entry's own bounds.
 		$intersecting = [];
+		$covered      = FALSE;
 		foreach ($hole_ranges as [$hstart, $hend]) {
 			if (strcmp($hstart, $eend) > 0 || strcmp($hend, $estart) < 0) {
 				continue; // no overlap with this entry
+			}
+			if (strcmp($hstart, $estart) <= 0 && strcmp($hend, $eend) >= 0) {
+				$covered = TRUE; // the hole holds the whole entry
+				break;
 			}
 			$intersecting[] = [
 				strcmp($hstart, $estart) > 0 ? $hstart : $estart, // clipped start
 				strcmp($hend, $eend) < 0 ? $hend : $eend,         // clipped end
 			];
+		}
+		if ($covered) {
+			continue;
 		}
 
 		if (empty($intersecting)) {
@@ -8728,6 +8760,12 @@ function pfb_cidr_subtract_v6(array $cidrs, array $holes, ?array &$errors = null
 			array_push($out, ...pfb_v6_emit_covering_cidrs($estart, $eend));
 			continue;
 		}
+
+		$key = "{$estart}/{$eend}";
+		if (isset($carved[$key])) {
+			continue;
+		}
+		$carved[$key] = TRUE;
 
 		// Walk the (already sorted) intersecting holes, emitting the gap before
 		// each one, then advancing the cursor past it; a final gap after the
@@ -8755,6 +8793,9 @@ function pfb_cidr_subtract_v6(array $cidrs, array $holes, ?array &$errors = null
 	return $out;
 }
 
+// issue #5625: member lines pfb_suppress_file_v6() reads and carves at a time.
+define('PFB_SUPPRESS_V6_BATCH', 4096);
+
 /**
  * pfb_suppress_file_v6 — set-subtract $suppfile's IPv6 suppression entries
  * from $file's member-list CIDR lines and publish the covering-CIDR
@@ -8767,47 +8808,96 @@ function pfb_cidr_subtract_v6(array $cidrs, array $holes, ?array &$errors = null
  * suppressed) still publishes an empty file, never a stale one. A byte-identical
  * remainder is left in place (issue #3158). A non-CIDR
  * line in either input is dropped and logged (pfb_logger), never fatal.
+ * $file is read PFB_SUPPRESS_V6_BATCH lines at a time and the remainder is
+ * written to the tmp file as it is carved (issue #5625).
  *
  * PURE aside from the single target-file write (+ its companion log lines).
  *
- * @param  string $file     Member/deny CIDR list to carve (rewritten in place).
- * @param  string $suppfile Suppression CIDR list (the holes).
+ * @param  string   $file     Member/deny CIDR list to carve (rewritten in place).
+ * @param  string   $suppfile Suppression CIDR list (the holes).
+ * @param  int|null &$pre     Non-empty lines read from $file (set on TRUE).
+ * @param  int|null &$post    Lines in the published remainder (set on TRUE).
  * @return bool TRUE on a successful publish (including an empty one), FALSE
  *              on any fail-safe path (previous $file left intact).
  */
-function pfb_suppress_file_v6(string $file, string $suppfile): bool
+function pfb_suppress_file_v6(string $file, string $suppfile, ?int &$pre = null, ?int &$post = null): bool
 {
 	if (!is_readable($file) || !is_readable($suppfile)) {
 		return FALSE;
 	}
 
-	$cidrs = @file($file, FILE_IGNORE_NEW_LINES);
 	$holes = @file($suppfile, FILE_IGNORE_NEW_LINES);
-	if ($cidrs === FALSE || $holes === FALSE) {
+	$in    = @fopen($file, 'rb');
+	if ($holes === FALSE || $in === FALSE) {
+		if ($in !== FALSE) {
+			fclose($in);
+		}
 		return FALSE;
 	}
 
-	$errors = [];
-	$result = pfb_cidr_subtract_v6($cidrs, $holes, $errors);
+	$errors      = [];
+	$hole_ranges = pfb_v6_hole_ranges($holes, $errors);
+	unset($holes);
 
-	foreach ($errors as $bad_token) {
-		pfb_logger("IPv6 Suppression: dropping malformed entry [ {$bad_token} ]", 2);
-	}
-
-	$body = empty($result) ? '' : implode(PHP_EOL, $result) . PHP_EOL;
-	// issue #3158: identical remainder must not move mtime.
-	if (@file_get_contents($file) === $body) {
-		@unlink($file . '.tmp');
-		return TRUE;
-	}
-	$tmp  = $file . '.tmp';
-	if (@file_put_contents($tmp, $body, LOCK_EX) === FALSE) {
+	$tmp = $file . '.tmp';
+	$out = @fopen($tmp, 'cb');
+	if ($out === FALSE || !flock($out, LOCK_EX) || !ftruncate($out, 0)) {
 		// ADR-53 review finding H1: a failed write can still leave a stray
 		// (empty/partial, or pre-existing debris from a prior crashed run) file
 		// at $tmp -- unlink it on this branch too, matching the rename-failure
 		// branch below.
+		if ($out !== FALSE) {
+			fclose($out);
+		}
+		fclose($in);
 		@unlink($tmp);
 		return FALSE;
+	}
+
+	$carved   = [];
+	$read     = 0;
+	$written  = 0;
+	$write_ok = TRUE;
+	$done     = FALSE;
+	while (!$done && $write_ok) {
+		$batch = [];
+		while (count($batch) < PFB_SUPPRESS_V6_BATCH) {
+			$line = fgets($in);
+			if ($line === FALSE) {
+				$done = TRUE;
+				break;
+			}
+			$line = rtrim($line, "\r\n");
+			if ($line !== '') {
+				$read++;
+			}
+			$batch[] = $line;
+		}
+		$result = pfb_v6_carve_entries($batch, $hole_ranges, $errors, $carved);
+		if (!empty($result)) {
+			$write_ok = fwrite($out, implode(PHP_EOL, $result) . PHP_EOL) !== FALSE;
+			$written += count($result);
+		}
+		foreach ($errors as $bad_token) {
+			pfb_logger("IPv6 Suppression: dropping malformed entry [ {$bad_token} ]", 2);
+		}
+		$errors = [];
+	}
+	$read_ok = feof($in);
+	fclose($in);
+	$write_ok = $write_ok && fflush($out);
+	fclose($out);
+	if (!$read_ok || !$write_ok) {
+		@unlink($tmp);
+		return FALSE;
+	}
+
+	$pre  = $read;
+	$post = $written;
+	// issue #3158: identical remainder must not move mtime.
+	if (filesize($tmp) === filesize($file) && @hash_file('sha256', $tmp) === @hash_file('sha256', $file)) {
+		@unlink($tmp);
+		return TRUE;
 	}
 	if (!@rename($tmp, $file)) {
 		@unlink($tmp);
