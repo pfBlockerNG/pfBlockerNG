@@ -40,9 +40,9 @@ Every expected answer is pinned to the REAL semantics in
   ``log_type='1'`` → NOERROR + DNSBL VIP; a **regex** block forces ``log_type='1'``
   (null) at pfb_unbound.py:3545. NXDOMAIN is NEVER an ABP feed-match shape.
 * The DNSBL_Regex alias count (``dnsbl.regex`` of Core's ``GetDNSStatus``) is
-  ``len(regexDB)+len(allowRegexDB)+len(userRegexDB)+len(userAllowRegexDB)`` AFTER the static cap
-  drops over-cap patterns — the **admitted** count (pfb_unbound.py:755), which shrinks by design
-  with the cap on.
+  ``len(regexDB)+len(allowRegexDB)+len(userRegexDB)+len(userAllowRegexDB)`` and the patterns that only
+  Group Policies block by, AFTER the static cap drops over-cap patterns — the **admitted** count
+  (``regexes()`` in pfb_unbound.go), which shrinks by design with the cap on.
 
 HERMETIC PROBE NOTE (load-bearing, inherited from the ADR-04 matrix): during the
 per-case probe ``CaseContext`` blocks the runner's egress, so a name that is NOT
@@ -391,6 +391,8 @@ def test_a_group_policys_regexes_are_in_the_first_updates_count(
     try:
         h.inject(deployed_vm, spec)  # it replaces the DNSBL settings, so the policy is stored after it
         _store_policy_regexes(deployed_vm, [r"^kids[0-9]+\.", r"^games[0-9]+\."])
+        before = h.regex_admitted_count(deployed_vm)
+        assert before != 3, "pfB-DNS serves 3 regexes before the Update, so the count after it would prove nothing"
         h.reload(deployed_vm, "updatednsbl", data_path=True)
         reply = h.core_call(deployed_vm, "GetDNSBLStats")
         loaded = h.regex_admitted_count(deployed_vm)
