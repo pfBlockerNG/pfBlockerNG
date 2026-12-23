@@ -860,6 +860,13 @@ if (!function_exists('interface_has_gateway')) {
 	}
 }
 
+if (!function_exists('interface_has_gatewayv6')) {
+	// pfSense interfaces.inc: the IPv6 twin of interface_has_gateway(). Reads $GLOBALS['pfb_test_interfaces_with_gatewayv6'].
+	function interface_has_gatewayv6($friendly) {
+		return in_array($friendly, $GLOBALS['pfb_test_interfaces_with_gatewayv6'] ?? [], TRUE);
+	}
+}
+
 if (!function_exists('get_staticroutes')) {
 	// pfSense util.inc: the static routes of config.xml (staticroutes/route) that are subnets, without the
 	// disabled ones when $returnenabledroutesonly (alias expansion is not modelled).

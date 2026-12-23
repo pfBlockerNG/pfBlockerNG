@@ -6,8 +6,8 @@
 # env-configured canned data so the REAL function runs off-appliance:
 #
 #   pfctl -vvsr                   -> cat "$PFB_FAKE_RULES"   (pfb_rule_interfaces)
-#   pfctl -s state                -> cat "$PFB_FAKE_STATES"  (read through popen()), or print
-#                                    PFB_FAKE_STATES_FAIL on stderr and exit 1 when that is set
+#   pfctl -vv -s state            -> cat "$PFB_FAKE_STATES" (read through popen()), then, when
+#                                    PFB_FAKE_STATES_FAIL is set, print it on stderr and exit 1
 #   pfctl -t <table> -T test <ip> -> "1/1 addresses match." when <ip> is listed in
 #                                    PFB_FAKE_MATCH (space-separated), else "0/1 ..."
 #   pfctl -t <table> -T test -v -f <file>
@@ -30,13 +30,13 @@ case "$1" in
 	-vvsr)
 		cat "${PFB_FAKE_RULES}"
 		;;
-	-s)
-		[ "$#" -eq 2 ] && [ "$2" = "state" ] || { echo "fake_pfctl: unexpected invocation: $*" >&2; exit 64; }
+	-vv)
+		[ "$#" -eq 3 ] && [ "$2 $3" = "-s state" ] || { echo "fake_pfctl: unexpected invocation: $*" >&2; exit 64; }
+		[ -z "${PFB_FAKE_STATES}" ] || cat "${PFB_FAKE_STATES}"
 		if [ -n "${PFB_FAKE_STATES_FAIL}" ]; then
 			echo "${PFB_FAKE_STATES_FAIL}" >&2
 			exit 1
 		fi
-		cat "${PFB_FAKE_STATES}"
 		;;
 	-t)
 		table="$2"
