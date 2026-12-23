@@ -228,6 +228,31 @@ final class Top1mPreserveOnEmptyFeedTest extends TestCase
 		$this->assertStringContainsString('keeping the previous TOP1M whitelist', $this->readErrLog());
 	}
 
+	/** Issue #5396: a name the DNSBL build drops takes no place in the Domain count, so the next usable name is listed. */
+	public function testNameTheBuildDropsTakesNoPlaceInTheDomainCount(): void
+	{
+		$GLOBALS['pfb']['dnsbl_top1m_cnt'] = '2';
+		$rows = "1,first.com\n2,www.com\n3,x.a-.com\n4,second.com\n5,third.com\n";
+		$this->assertNotFalse(file_put_contents($this->csvPath(), $rows), 'setup: top-1m.csv');
+
+		pfblockerng_top1m();
+
+		$this->assertSame("first.com\nsecond.com\n", file_get_contents($this->whitelistPath()));
+		$this->assertStringContainsString('Parsed 2 lines | Found 2 of 2', $this->readMainLog());
+	}
+
+	/** Issue #5396: a list that holds only such names is a dead feed, not a new whitelist. */
+	public function testListOfOnlyNamesTheBuildDropsPreservesPriorWhitelistAndWarns(): void
+	{
+		$this->assertNotFalse(file_put_contents($this->whitelistPath(), "real.com\n"), 'setup: seed prior whitelist');
+		$this->assertNotFalse(file_put_contents($this->csvPath(), "1,www.com\n2,x.a-.com\n3,-a.net\n"), 'setup: top-1m.csv');
+
+		pfblockerng_top1m();
+
+		$this->assertSame("real.com\n", file_get_contents($this->whitelistPath()), 'the whitelist in service is kept');
+		$this->assertStringContainsString('keeping the previous TOP1M whitelist', $this->readErrLog());
+	}
+
 	/**
 	 * #886-review guard (finding 2 -- guard the temp-file open): a read-only dbdir must
 	 * warn and keep the previous whitelist, never fatal. RED on pre-fix code (verified
