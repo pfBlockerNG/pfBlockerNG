@@ -4664,6 +4664,26 @@ function pfb_custom_list_header_errors(array $groups, int|string $rowid, string 
 }
 
 /**
+ * pfb_custom_list_entry_errors — what pfb_custom_list_header_errors() returns for the stored group $rowid saved with a
+ * Custom List, its name and Headers unchanged: the Alerts page adds entries to a Custom List itself (issue #5519).
+ *
+ * @param  array<int|string,mixed> $groups  Stored groups of one type (installedpackages/<type>/config).
+ * @param  int|string $rowid                 Key of the group that receives the entry.
+ * @return list<string>                      One message per new pair; none for a group that is not stored or whose
+ *                                           Custom List is stored already.
+ */
+function pfb_custom_list_entry_errors(array $groups, int|string $rowid): array
+{
+	$group = $groups[$rowid] ?? NULL;
+	if (!is_array($group)) {
+		return [];
+	}
+	$rows = is_array($group['row'] ?? NULL) ? $group['row'] : [];
+	$headers = array_map(static fn(mixed $row): string => is_array($row) && is_scalar($row['header'] ?? NULL) ? (string) $row['header'] : '', $rows);
+	return pfb_custom_list_header_errors($groups, $rowid, is_scalar($group['aliasname'] ?? NULL) ? (string) $group['aliasname'] : '', TRUE, array_values($headers));
+}
+
+/**
  * pfb_normalize_row_header — apply the SAME \W-strip sync_package_pfblockerng()
  * persists onto a stored list-row Header, then judge the RESULT against
  * pfb_header_reserved_error() (issue #1270): a Header arriving via config
@@ -10144,6 +10164,12 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 		// The add below comes before the write that pfSense refuses this user: refuse first, so pf is never asked.
 		if (pfb_alerts_user_config_readonly()) {
 			$result['savemsg'] = pfb_alerts_config_readonly_msg("table [ {$table} ]");
+			return $result;
+		}
+		// issue #5519: the first entry must not give the group a Custom List whose name a source has as its Header.
+		$pair_errors = pfb_custom_list_entry_errors(PfbConfig::readSection("installedpackages/pfblockernglistsv{$vtype}/config"), $metadata['base64_idx']);
+		if (!empty($pair_errors)) {
+			$result['savemsg'] = "The IP [ {$ip} ] was not added to the [ {$table} ] Permit Alias customlist: {$pair_errors[0]}";
 			return $result;
 		}
 
