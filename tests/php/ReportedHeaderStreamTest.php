@@ -149,6 +149,18 @@ final class ReportedHeaderStreamTest extends TestCase
 	}
 
 	/**
+	 * Scenario: the row that holds the address ends in a form feed.
+	 * Then it is found: trailing white space is taken off as exec() did, form feed included.
+	 */
+	public function testARowEndingInAFormFeedIsFound(): void
+	{
+		file_put_contents("{$this->dir}/pfB_Ff.txt", "10.250.1.0/24\f\n");
+
+		$this->assertSame(['pfB_Ff', '10.250.1.0/24'], find_reported_header('10.250.1.9', "{$this->dir}/*"));
+		$this->assertSame(['pfB_Ff', '10.250.1.0/24'], pfb_find_reported_headers(['10.250.1.9'], "{$this->dir}/*")['10.250.1.9']);
+	}
+
+	/**
 	 * Scenario: an IPv6 list holds 200,000 rows under 2001::/16 and, last, the /48 that holds
 	 * the address.
 	 * Then the lookup names that row and adds less than 4 MB of memory.
@@ -173,7 +185,9 @@ final class ReportedHeaderStreamTest extends TestCase
 
 	/**
 	 * Scenario: the prefix grep's first row holds the address, and more rows follow than a pipe holds.
-	 * Then the lookup stops reading there: the grep is ended before it writes all of its rows.
+	 * Then PHP stops reading there and closes the pipe. This grep stand-in ends on the failed
+	 * write, before it writes all of its rows; GNU grep does the same, while FreeBSD's grep may
+	 * read on to the end, and the close waits for it.
 	 */
 	public function testTheLookupStopsReadingOnceTheAddressIsFound(): void
 	{
