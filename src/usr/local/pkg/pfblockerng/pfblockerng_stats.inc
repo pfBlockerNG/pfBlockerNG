@@ -254,6 +254,29 @@ function pfb_stats_pie(array $summary, int $topcount, string $stat_type): ?array
 	return ['id' => 'pieChart_' . $stat_type, 'content' => $content];
 }
 
+// The filter a Stats button posts for $value, a value of the row as the log holds it (issue #5651): it selects the rows that
+// hold that value, whatever characters it holds. The page reads every filter as a regular expression
+// (pfb_match_filter_field()) after pfb_filter() has HTML-encoded and trimmed it (twice for a button) and refused it for a
+// control character, so the value is written as a pattern that matches it as it is and that those steps leave alone:
+// - every operator but '.' gets a backslash. A '.' also matches any other character, as in a typed filter, and never
+//   leaves out the row; left as it is, the filter box shows a name as it reads;
+// - '&', '<', '>', '"' and "'", the control, format and line/paragraph separator characters (a bidi control, the soft
+//   hyphen, U+0085, ...) become \xhh, one for each byte (the page matches bytes);
+// - a '!' at the start gets a backslash, so it does not turn the filter into "does not match".
+// The DNSBL report matches its rows as pfb_hsc() writes them (convert_dnsbl_log()), so for a DNSBL Stats type the value
+// is encoded the same way first.
+function pfb_stats_filter_literal(string $value, string $stat_type): string {
+	if (str_starts_with($stat_type, 'dnsbl')) {
+		$value = pfb_hsc($value);
+	}
+	$value = preg_replace('/[\\\\^$|?*+()\[\]{}\/]/', '\\\\$0', $value);
+	$hex = static function (array $m): string {
+		return implode('', array_map(static fn(string $byte): string => sprintf('\\x%02x', ord($byte)), str_split($m[0])));
+	};
+	$escaped = preg_replace_callback('/[&<>"\'\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $hex, $value);
+	return str_starts_with($escaped, '!') ? '\\' . $escaped : $escaped;
+}
+
 // $distinct: how many distinct values a table cut to fewer rows held (pfb_dns_stats() 'distinct'); NULL when whole.
 function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbmaxtable, array $local_hosts, ?int $distinct = NULL): array {
 	$kept = count($summary);
@@ -312,7 +335,7 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 							// final <td> out of escaping; otherwise it defaults to pfb_hsc($data).
 							$data_disp = NULL;
 
-							$filter_value = $data;
+							$filter_value = pfb_stats_filter_literal($data, $stat_type);
 							if ($stat_type == 'dnsbltld') {
 								// issue #5390: the row counts by the queried name, which the report may show with its
 								// Unicode form after it ("name [form]") or as "Domain: name<br />CNAME: target". The
@@ -322,17 +345,17 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 							}
 							elseif ($stat_type == 'replytld' ||
 							    $stat_type == 'replytld2'|| $stat_type == 'replytld3' ) {
-								$filter_value = "\.{$data}$";
+								$filter_value = "\\." . pfb_stats_filter_literal($data, $stat_type) . '$';
 							}
 							elseif ($stat_type == 'ipsrcport' || $stat_type == 'ipdstport' ||
 								$stat_type == 'replyorec' || $stat_type == 'replyrec') {
-								$filter_value = "^{$data}$";
+								$filter_value = '^' . pfb_stats_filter_literal($data, $stat_type) . '$';
 							}
 							elseif ($stat_type == 'replyttl') {
 								if (strlen($data) > 8) {
 									$filter_value = "^15\d{6,10}";
 								} else {
-									$filter_value = "^{$data}$";
+									$filter_value = '^' . pfb_stats_filter_literal($data, $stat_type) . '$';
 								}
 							}
 							elseif ($stat_type == 'ipasn') {
@@ -341,11 +364,11 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 								} elseif ($data != 'Unknown' && !ctype_digit($data)) { 
 									if (strpos($data, '| ') !== FALSE) {
 										$ex		= explode('| ', $data, 3);
-										$filter_value	= $ex[1];
+										$filter_value	= pfb_stats_filter_literal($ex[1], $stat_type);
 										$data		= "{$ex[1]} | {$ex[2]}";
 									} else {
 										$ex		= explode(' ', $data, 2);
-										$filter_value	= $ex[0];
+										$filter_value	= pfb_stats_filter_literal($ex[0], $stat_type);
 										$data		= "{$ex[0]} | {$ex[1]}";
 									}
 								}
@@ -353,11 +376,11 @@ function pfb_stats_panel(string $stat_type, array $stype, array $summary, $pfbma
 							elseif ($stat_type == 'dnsbldomain') {
 								$split = strrpos($data, ',');
 								$subdata = [substr($data, 0, $split), substr($data, $split + 1)];
-								$filter_value = $subdata[0];
+								$filter_value = pfb_stats_filter_literal($subdata[0], $stat_type);
 							}
 							elseif ($stat_type == 'dnsblevald') {
 								$subdata = explode(',', $data, 2);
-								$filter_value = $subdata[1];
+								$filter_value = pfb_stats_filter_literal($subdata[1], $stat_type);
 							}
 
 							if ($stat_type != 'ipdirection') {
