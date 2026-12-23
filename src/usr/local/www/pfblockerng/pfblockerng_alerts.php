@@ -2195,8 +2195,9 @@ function pfb_hsc($value) {
 	// and Reports cell, and \p{C} would also take newlines and tabs out of values that may
 	// legitimately carry them.
 	// The marks (U+061C, U+200E, U+200F), the embedding/override set (U+202A-U+202E) and
-	// the isolates (U+2066-U+2069). None carry textual content.
-	$stripped = preg_replace('/[\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', $encoded);
+	// the isolates (U+2066-U+2069). None carry textual content. Also the soft hyphen (U+00AD),
+	// which a cell shows as nothing (issue #5249).
+	$stripped = preg_replace('/[\x{00AD}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', $encoded);
 
 	return $stripped === NULL ? $encoded : $stripped;
 }
