@@ -1593,6 +1593,12 @@ pfb_recompute_rep_subset() {
 	return 0
 }
 
+# The .rec stamp of the recompute result on stdin: its SHA-256 (sha256(1) on FreeBSD, sha256sum
+# elsewhere). Empty when neither runs; an empty stamp never authorizes a skip.
+pfb_recompute_stamp() {
+	if command -v sha256 >/dev/null 2>&1; then sha256 -q; else sha256sum | cut -d ' ' -f 1; fi
+}
+
 # One rc-checked swap move: a mid-swap failure cannot be rolled back (earlier
 # moves in the same pass may already be live), so this only logs the
 # offending artifact and lets the caller abort further swapping.
@@ -1642,10 +1648,10 @@ pfb_recompute_finish() {
 		rec_new="${pfbdeny}${rec_alias}.txt.new"
 		rec_live="${pfbdeny}${rec_alias}.txt"
 		rec_stamp="${pfbsnap}${rec_alias}.rec"
-		rec_sum=$(cksum < "${rec_new}")
+		rec_sum=$(pfb_recompute_stamp < "${rec_new}")
 		if [ -f "${rec_live}" ] && {
 			cmp -s "${rec_new}" "${rec_live}" ||
-				{ [ -f "${rec_stamp}" ] && [ "$(cat "${rec_stamp}")" = "${rec_sum}" ] &&
+				{ [ -n "${rec_sum}" ] && [ -f "${rec_stamp}" ] && [ "$(cat "${rec_stamp}")" = "${rec_sum}" ] &&
 					{ cmp -s "${rec_live}" "${pfbsnap}${rec_alias}.snap"; [ "$?" -eq 1 ]; }; }
 		}; then
 			printf '%s\n' "${rec_sum}" > "${rec_stamp}"
