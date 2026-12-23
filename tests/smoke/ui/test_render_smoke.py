@@ -2577,8 +2577,12 @@ def test_pfb_dns_page_renders_its_interface_dot_certificate_doh_and_doq_settings
         "send-proxy-v2",
         "option forwardfor",
         # a request past the gateway's HTTP/2 header limit can end a front end's whole connection
+        "whose HTTP/2 connection to DoH",
+        "http-reuse aggressive",
         "plus 32 per header at most 16704 bytes",
-        "tune.http.maxhdr",
+        "at most 500 headers",
+        "<code>tune.bufsize</code> at its default of 16384",
+        "<code>tune.http.maxhdr</code> to 40 or less",
         "can end the whole connection",
     ):
         assert needle in block, f"the listener help is missing {needle!r}"
