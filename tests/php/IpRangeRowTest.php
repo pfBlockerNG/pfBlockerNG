@@ -204,6 +204,9 @@ final class IpRangeRowTest extends TestCase
 			'networks round a hyphen'        => ['2001:db8:1::/48-2001:db8:2::/48', ['2001:db8:1::/48', '2001:db8:2::/48']],
 			'networks, blanks round a hyphen' => ['2001:db8:1::/48 - 2001:db8:2::/48', ['2001:db8:1::/48', '2001:db8:2::/48']],
 			'hyphen in a tab column'         => ["2001:db8::1\t-\t2001:db8::5", ['2001:db8::1', '2001:db8::5']],
+			// A network and an address round a hyphen are searched, as on an IPv4 list ('8.8.8.0/24-8.8.8.1').
+			'network, then an address'       => ['2607:f8b0:4000::/48-2607:f8b0:4000::1', ['2607:f8b0:4000::', '2607:f8b0:4000::1']],
+			'address, then a network'        => ['2001:db8::1-2001:db8::ff/64', ['2001:db8::1', '2001:db8::ff/64']],
 		];
 	}
 
