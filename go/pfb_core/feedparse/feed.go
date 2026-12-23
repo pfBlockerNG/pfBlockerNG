@@ -101,7 +101,7 @@ func isHeader(line string, domains bool) bool {
 }
 
 // IPFeed is what the IP loop keeps of one feed: the entry count, the failed lines, whether Suppression dropped valid IPv6
-// entries and the placeholder written instead of an empty result ("" for none).
+// entries, or any of a Resolved list, and the placeholder written instead of an empty result ("" for none).
 type IPFeed struct {
 	Entries, ParseFail int
 	Suppressed         bool
@@ -118,7 +118,7 @@ type IPFeed struct {
 // content is the empty-feed probe, the caller's: CountContent of the file the old path probes, the raw .orig, or the staged
 // copy after a pre-script. What r holds says nothing about it (a .norm has lost its BOM and control characters, which are
 // content to the probe). The placeholder is written when content is 0 and there is no entry, unless the list is custom, or, for
-// an IPv6 list, when Suppression dropped every entry.
+// an IPv6 list and a Resolved one, when Suppression dropped every entry.
 func ParseIPFeed(r io.Reader, cfg IPConfig, ph string, content int, out io.Writer, sink Sink) (IPFeed, error) {
 	var feed IPFeed
 	lineNo := 0
@@ -165,7 +165,7 @@ func ParseIPFeed(r io.Reader, cfg IPConfig, ph string, content int, out io.Write
 	case feed.Entries > 0:
 	case !cfg.Custom && content == 0:
 		feed.Placeholder = PlaceholderEmpty
-	case feed.Suppressed && cfg.VType == "_v6":
+	case feed.Suppressed && (cfg.VType == "_v6" || cfg.Resolved):
 		feed.Placeholder = PlaceholderSuppressed
 	}
 	if feed.Placeholder != "" {

@@ -266,7 +266,7 @@ func TestCustomListRunsOnManualAndApply(t *testing.T) {
 		}
 		custom := plan.Items[1]
 		want := feedstage.Feed{ID: "custom:ipv4:G4", Kind: "ipv4", Name: "G4_custom_v4", Group: "G4", State: "enabled", Format: "auto",
-			Custom: true, CustomText: "198.51.100.7\n", WhoisConvert: true}
+			Custom: true, CustomText: "198.51.100.7\n", WhoisConvert: true, Resolved: true}
 		if !reflect.DeepEqual(custom.Feed, want) || custom.Change.Force != c.req.Force {
 			t.Fatalf("%+v: custom item %+v, want feed %+v with force %s", c.req, custom, want, c.req.Force)
 		}

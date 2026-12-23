@@ -7,10 +7,11 @@ import (
 
 // IPConfig is what the former PHP pfb_ip_parse_line() read for one feed: the list family (VType "_v4" or "_v6"), the
 // parser (PFType "auto" or "regex"), whether it is a custom list, the Suppression CIDR Limit of each family ("Disabled"
-// or a decimal string) and whether Suppression is on.
+// or a decimal string) and whether Suppression is on. Resolved, of a custom list, leaves out the private and reserved addresses that
+// Suppression takes from a feed, and no more: what the list holds came from resolving domains and AS numbers (issue #5332).
 type IPConfig struct {
 	VType, PFType    string
-	Custom           bool
+	Custom, Resolved bool
 	FloorV4, FloorV6 string
 	Suppression      bool
 }
@@ -28,6 +29,13 @@ type IPLine struct {
 // ParseIPLine is pfb_ip_parse_line_replay() for one line as fgets() returns it.
 func ParseIPLine(raw string, cfg IPConfig) IPLine {
 	p := parseIPLine(raw, cfg)
+	if cfg.Resolved && cfg.Suppression {
+		all := p
+		cfg.Custom, cfg.FloorV4, cfg.FloorV6 = false, "Disabled", "Disabled"
+		p = parseIPLine(raw, cfg)
+		// An address left out here is no parse failure.
+		p.fail, p.detailed, p.suppressed = all.fail, all.detailed, all.suppressed || len(p.entries) < len(all.entries)
+	}
 	out := IPLine{Line: p.line, Suppressed: p.suppressed, ParseFail: p.fail, DetailedParseFail: p.detailed, Messages: p.messages}
 	for _, entry := range p.entries {
 		// An IPv4-mapped entry on a v6 list never matches a packet: drop it and count it.
