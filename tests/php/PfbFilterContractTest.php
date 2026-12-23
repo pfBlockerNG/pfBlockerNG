@@ -696,4 +696,47 @@ final class PfbFilterContractTest extends TestCase
 			"expected a control-char rejection for an array element with invalid UTF-8, but errlog was:\n{$log}"
 		);
 	}
+
+	// --- issue #5469: an invisible character after the root dot, as a name copied from a web page has --------
+
+	/** @return array<string, array{string, int}> */
+	public static function rootDotMarkProvider(): array
+	{
+		return [
+			'DOMAIN, U+FE00'           => ["example.com.\u{FE00}", PFB_FILTER_DOMAIN],
+			'DOMAIN wildcard, U+FE0F'  => [".example.com.\u{FE0F}", PFB_FILTER_DOMAIN],
+			'DOMAIN, U+E0100'          => ["example.com.\u{E0100}", PFB_FILTER_DOMAIN],
+			'DOMAIN, U+034F U+180B'    => ["example.com.\u{034F}\u{180B}", PFB_FILTER_DOMAIN],
+			'HOSTNAME, U+FE00'         => ["host.example.com.\u{FE00}", PFB_FILTER_HOSTNAME],
+			'TLD, U+FE00'              => ["com.\u{FE00}", PFB_FILTER_TLD],
+		];
+	}
+
+	/** The DNSBL whitelist, the TLD lists and the list editor check a row with these; it is kept as typed. */
+	#[DataProvider('rootDotMarkProvider')]
+	public function testAnInvisibleCharacterAfterTheRootDotIsAcceptedLikeTheRootDotAlone(string $input, int $type): void
+	{
+		$plain = (string) preg_replace('/\.[^.]+$/uD', '.', $input);
+		$this->assertSame($plain, pfb_filter($plain, $type, 'PFBL-01 contract'), 'the root dot alone is accepted');
+		$this->assertSame($input, pfb_filter($input, $type, 'PFBL-01 contract'));
+	}
+
+	/** @return array<string, array{string, int}> */
+	public static function rootDotMarkRejectProvider(): array
+	{
+		return [
+			'DOMAIN, double leading dot' => ["..example.com.\u{FE00}", PFB_FILTER_DOMAIN],
+			'DOMAIN, empty label'        => ["example..com.\u{FE00}", PFB_FILTER_DOMAIN],
+			'DOMAIN, a dot alone'        => [".\u{FE00}", PFB_FILTER_DOMAIN],
+			'HOSTNAME, a blank'          => ["host .example.com.\u{FE00}", PFB_FILTER_HOSTNAME],
+			'TLD, a blank'               => ["c om.\u{FE00}", PFB_FILTER_TLD],
+		];
+	}
+
+	/** Dropping the character after the root dot leaves every other check as it is. */
+	#[DataProvider('rootDotMarkRejectProvider')]
+	public function testARowThatIsNoNameStaysRefusedWithTheCharacterAfterItsRootDot(string $input, int $type): void
+	{
+		$this->assertSame('', pfb_filter($input, $type, 'PFBL-01 contract'));
+	}
 }
