@@ -101,6 +101,7 @@ Describe 'whoisconvert() bounds the total batch duration (issue #2877)'
     alias="BudgetList"
     max="_v4"
     errorlog="${work}/error.log"
+    pathasnretry="${work}/asn.retry"   # the first-use ASN download marker (issue #5691)
     timeout_args="${work}/timeout.args"
     true > "$timeout_args"
     host_count="${work}/host.count"; echo 0 > "$host_count"
