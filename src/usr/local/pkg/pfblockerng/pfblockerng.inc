@@ -15037,20 +15037,28 @@ function pfb_ip_table_entries(string $pfctl_bin, string $table): ?array {
 	return $rc === 0 ? array_values(array_filter(array_map('trim', $out), static fn (string $line): bool => $line !== '')) : NULL;
 }
 
-/** Save what pf table $table holds to a new temporary file; NULL when it cannot be read (it does not exist, or pfctl fails). */
-function pfb_ip_table_save(string $pfctl_bin, string $table): ?string {
-	$file = tempnam(sys_get_temp_dir(), 'pfb_held_');
-	if ($file === FALSE) {
-		return NULL;
+/**
+ * Save what pf table $table holds to $file, one line at a time. FALSE unless every line was written and pfctl succeeded
+ * (the table exists): a file that is not whole must not be read as what the table held.
+ */
+function pfb_ip_table_save(string $pfctl_bin, string $table, string $file): bool {
+	$out = @fopen($file, 'w');
+	if ($out === FALSE) {
+		return FALSE;
 	}
-	$out = array();
-	$rc  = 0;
-	exec("{$pfctl_bin} -t " . escapeshellarg($table) . ' -T show > ' . escapeshellarg($file) . ' 2>/dev/null', $out, $rc);
-	if ($rc !== 0) {
-		@unlink($file);
-		return NULL;
+	$in = @popen("{$pfctl_bin} -t " . escapeshellarg($table) . ' -T show 2>/dev/null', 'r');
+	if ($in === FALSE) {
+		fclose($out);
+		return FALSE;
 	}
-	return $file;
+	$whole = TRUE;
+	while (($line = fgets($in)) !== FALSE) {
+		// After a short write the rest is still read, so pfctl is not cut off mid-write.
+		$whole = $whole && @fwrite($out, $line) === strlen($line);
+	}
+	$rc    = pclose($in);
+	$whole = @fclose($out) && $whole;
+	return $whole && $rc === 0;
 }
 
 /** @return list<string> The table entries a file pfb_ip_table_save() wrote holds, as pfb_ip_table_entries() reads them. */
@@ -15082,7 +15090,8 @@ function pfb_ip_apply_open(string $dbdir): array {
  * What a table held before its load is its stashed previous set, or what pf shows for it when it is already short of
  * its alias file. A table with no stashed set (an unlock pass, a member-list change, an empty or missing alias file)
  * is saved from pf to a temporary file before its load, and that file is read only for a family that has a short
- * table, so a pass whose family tables all load holds none of them in memory.
+ * table, so a pass whose family tables all load holds none of them in memory. A table that cannot be saved whole is
+ * read into memory before its load instead.
  *
  * Once every alias is loaded, each family table of a touched family that is short of its alias file (its apply entry
  * is open: its load failed this pass, or an earlier pass left it short) is replaced from its alias file again, now
@@ -15126,11 +15135,15 @@ function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $d
 				} elseif (!empty($prev_sets[$alias])) {
 					$held[$alias] = $prev_sets[$alias];
 				} else {
-					$file = pfb_ip_table_save($pfctl_bin, $alias);
-					if ($file === NULL) {
-						$held[$alias] = array();
-					} else {
+					// A table that cannot be saved whole is read into memory instead.
+					$file = tempnam(sys_get_temp_dir(), 'pfb_held_');
+					if ($file !== FALSE && pfb_ip_table_save($pfctl_bin, $alias, $file)) {
 						$saved[$alias] = $file;
+					} else {
+						if ($file !== FALSE) {
+							@unlink($file);
+						}
+						$held[$alias] = pfb_ip_table_entries($pfctl_bin, $alias) ?? array();
 					}
 				}
 			}
