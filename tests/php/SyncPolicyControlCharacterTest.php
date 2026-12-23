@@ -173,6 +173,12 @@ final class SyncPolicyControlCharacterTest extends TestCase
 			'C1 control character'      => ['pfblockernglistsv4/config/0/description', "SENTVALUE\u{0085}", 'IPv4 group "PRI1" (pfblockernglistsv4), description: control character \x85'],
 			'tab in a base64 list'      => ['pfblockerngdnsblsettings/config/0/whitelist', "Zm9v\n\tYmFy", 'DNSBL settings (pfblockerngdnsblsettings), whitelist: control character \x09'],
 			'line break in a base64 list that is no base64' => ['pfblockerngdnsblsettings/config/0/whitelist', "SENT-VALUE\nx", 'DNSBL settings (pfblockerngdnsblsettings), whitelist: control character \x0A'],
+			'another control character in a wrapped base64 list' => ['pfblockerngdnsblsettings/config/0/whitelist', "Zm9v\n\x1BYmFy", 'DNSBL settings (pfblockerngdnsblsettings), whitelist: control character \x1B'],
+			'blanks in a wrapped base64 list' => ['pfblockerngdnsblsettings/config/0/whitelist', "Zm9v \n YmFy", 'DNSBL settings (pfblockerngdnsblsettings), whitelist: control character \x0A'],
+			'only a line break in a base64 list' => ['pfblockernglistsv4/config/0/custom', "\n", 'IPv4 group "PRI1" (pfblockernglistsv4), custom: control character \x0A'],
+			'a base64 name on a source row' => ['pfblockernglistsv4/config/0/row/0/custom', "Zm9v\nYmFy", 'IPv4 group "PRI1" (pfblockernglistsv4), row 1, custom: control character \x0A'],
+			'a base64 name in another section' => ['pfblockerngafrica/config/0/custom', "Zm9v\nYmFy", 'GeoIP settings (pfblockerngafrica), custom: control character \x0A'],
+			'Reputation ET update'      => ['pfblockerngreputation/config/0/et_update', "enabled\n", 'Reputation settings (pfblockerngreputation), et_update: control character \x0A'],
 			'base64 with a line break in a field that is no base64 list' => ['pfblockerngdnsbl/config/0/description', "Zm9v\nYmFy", 'DNSBL group "ADs_Basic" (pfblockerngdnsbl), description: control character \x0A'],
 		];
 	}
@@ -234,6 +240,41 @@ final class SyncPolicyControlCharacterTest extends TestCase
 
 		$this->node($sections, 'auto');
 		$this->assertNotSame([], pfblockerng_plugin_xmlrpc_send());
+	}
+
+	/** @return array<string,array{array<string,string>,string}> one row's leaves, the text that names it */
+	public static function rowNames(): array
+	{
+		return [
+			'Blacklist name with a hyphen' => ['pfblockerngblacklist', 'item', ['xml' => 'my-list', 'title' => "T\t"], 'Blacklist provider "my-list" (pfblockerngblacklist), title: control character \x09'],
+			'Blacklist name that is none'  => ['pfblockerngblacklist', 'item', ['xml' => 'a b', 'title' => "T\t"], 'Blacklist provider 1 (pfblockerngblacklist), title: control character \x09'],
+			'group name 0'                 => ['pfblockernglistsv4', 'config', ['aliasname' => '0', 'description' => "d\t"], 'IPv4 group 1 (pfblockernglistsv4), description: control character \x09'],
+			'IPv4 group name too long'     => ['pfblockernglistsv4', 'config', ['aliasname' => str_repeat('n', 25), 'description' => "d\t"], 'IPv4 group 1 (pfblockernglistsv4), description: control character \x09'],
+			'long DNSBL group name'        => ['pfblockerngdnsbl', 'config', ['aliasname' => str_repeat('n', 30), 'description' => "d\t"], 'DNSBL group "' . str_repeat('n', 30) . '" (pfblockerngdnsbl), description: control character \x09'],
+		];
+	}
+
+	/** Only a name the receiver would accept is shown; any other row is named by its position. */
+	#[DataProvider('rowNames')]
+	public function testOnlyAValidRowNameIsShown(string $section, string $list, array $row, string $reason): void
+	{
+		$this->receive([$section => [$list => [0 => $row]]] + self::policy());
+		$this->assertSame($reason, $this->refusal());
+	}
+
+	/** A key that is no element name is ignored, also when it reads like the path of a setting. */
+	public function testAKeyThatReadsLikeAPathNeitherStandsForASettingNorHidesOne(): void
+	{
+		$sections = self::policy();
+		$sections['pfblockernglistsv4']['config/0/description'] = "a\tb";
+		$sections['pfblockerngsafesearch']['safesearch_enable'] = 'Enable';
+		$this->assertSame(['installedpackages/pfblockerngsafesearch'], array_keys($this->receive($sections)), 'the key is ignored');
+		$this->assertNull($this->refusal());
+
+		$sections = self::with('pfblockernglistsv4/config/0/description', "a\tb");
+		$sections['pfblockernglistsv4']['config/0/description'] = 'clean';
+		$this->assertSame([], $this->receive($sections), 'the setting itself is still checked');
+		$this->assertSame('IPv4 group "PRI1" (pfblockernglistsv4), description: control character \x09', $this->refusal());
 	}
 
 	// ---- base64 lists --------------------------------------------------------------------
@@ -329,13 +370,31 @@ final class SyncPolicyControlCharacterTest extends TestCase
 		$this->assertSame(['held', 'held'], array_column($attempts, 'outcome'));
 		$this->assertSame([$reason, $reason], array_column($attempts, 'error'));
 		$this->assertSame([$line], $this->warnings(), 'manual: one log line for the pass, not one per target');
+		$this->assertSame(array_fill(0, 2, pfb_sync_policy_current_digest()), array_column($attempts, 'digest'), 'the digest of the policy that was held');
+		$this->assertStringContainsString("https://192.0.2.10:443 ] not sent: {$reason}\n", (string) file_get_contents("{$this->dir}/pfblockerng.log"));
 
 		$this->resetCalls();
 		$this->node(self::with($path, $value), 'auto');
 		$this->assertSame([], pfblockerng_plugin_xmlrpc_send(), 'auto: pfSense HA sync gets no pfBlockerNG path and sends its own sections');
 		$attempts = pfb_sync_send_state_read($this->dir)['attempts'];
-		$this->assertSame([['pfSense HA sync', 'held', $reason]], array_map(static fn (array $a): array => [$a['target'], $a['outcome'], $a['error']], $attempts));
+		$this->assertSame(
+			[['pfSense HA sync', 'held', $reason, pfb_sync_policy_current_digest()]],
+			array_map(static fn (array $a): array => [$a['target'], $a['outcome'], $a['error'], $a['digest']], $attempts)
+		);
 		$this->assertSame([$line], $this->warnings());
+	}
+
+	/** Nothing was going to be sent, so nothing is reported as held back. */
+	public function testAPassWithoutAUsableTargetReportsNothingHeldBack(): void
+	{
+		$this->node(self::with('pfblockernglistsv4/config/0/description', "x\t"), 'manual');
+		config_set_path('installedpackages/pfblockerngsync/config/0/row/0/varsyncdestinenable', '');
+		config_set_path('installedpackages/pfblockerngsync/config/0/row/1/varsyncpassword', '');
+
+		pfblockerng_sync_on_changes();
+
+		$this->assertSame(['failed'], array_column(pfb_sync_send_state_read($this->dir)['attempts'], 'outcome'), 'the target without a password');
+		$this->assertStringNotContainsString('not sent', implode("\n", array_column($GLOBALS['pfb_test_logger_calls'], 'message')));
 	}
 
 	#[DataProvider('legacyScopes')]
@@ -360,5 +419,6 @@ final class SyncPolicyControlCharacterTest extends TestCase
 		$html = pfb_sync_sender_panel(pfb_sync_send_state_read($this->dir));
 
 		$this->assertStringContainsString('<td>not sent: DNSBL group &quot;ADs_Basic&quot; (pfblockerngdnsbl), row 2, url: control character \x09</td>', $html);
+		$this->assertStringContainsString('<strong>Not sent</strong> names a setting that holds a control character: save it again on its own page.', $html);
 	}
 }
