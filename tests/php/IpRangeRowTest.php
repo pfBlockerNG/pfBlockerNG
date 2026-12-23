@@ -172,6 +172,9 @@ final class IpRangeRowTest extends TestCase
 			'blank before the hyphen'     => ['8.8.4.0 -8.8.4.255', ['8.8.4.0/24'], ['8.8.4.0/24']],
 			'blanks, then an address'     => ['8.8.4.0 - 8.8.4.255,93.184.216.34', ['8.8.4.0/24', '93.184.216.34'], ['8.8.4.0/24', '93.184.216.34']],
 			'address, then a remark'      => ['8.8.8.8 - name', ['8.8.8.8'], ['8.8.8.8']],
+			// A tab is a column: a hyphen in a column of its own between two addresses makes no range.
+			'hyphen in a tab column'      => ["8.8.4.0\t-\t8.8.4.255", ['8.8.4.0', '8.8.4.255'], ['8.8.4.0', '8.8.4.255']],
+			'hyphen in a tab column, name' => ["8.8.4.0\t-\t8.8.4.255\tname", ['8.8.4.0', '8.8.4.255'], ['8.8.4.0', '8.8.4.255']],
 		];
 	}
 
@@ -200,6 +203,7 @@ final class IpRangeRowTest extends TestCase
 			// Networks round a hyphen are no range: each loads as a network.
 			'networks round a hyphen'        => ['2001:db8:1::/48-2001:db8:2::/48', ['2001:db8:1::/48', '2001:db8:2::/48']],
 			'networks, blanks round a hyphen' => ['2001:db8:1::/48 - 2001:db8:2::/48', ['2001:db8:1::/48', '2001:db8:2::/48']],
+			'hyphen in a tab column'         => ["2001:db8::1\t-\t2001:db8::5", ['2001:db8::1', '2001:db8::5']],
 		];
 	}
 
