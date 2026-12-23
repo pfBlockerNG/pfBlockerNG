@@ -124,6 +124,58 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 	}
 
 	/**
+	 * Issue #5164: a table is cut to the 10002 values it lists first. The group panel must count every block of a group
+	 * before that cut, so a group whose blocks are spread over several block types is neither dropped nor under-counted.
+	 */
+	public function testAGroupWhoseBlocksSpreadOverSeveralBlockTypesIsCountedWhole(): void
+	{
+		$log = '';
+		for ($n = 0; $n < 10001; $n++) {
+			$log .= str_repeat(self::row('2030-01-16 08:00:00', "Fill{$n}"), 2);
+		}
+		foreach (['DNSBL', 'TLD', 'DNSBL_TLD'] as $mode) {
+			$log .= self::row('2030-01-16 09:00:00', 'GroupSpread', $mode);
+		}
+		$stats = $this->collectLog($log, self::SINCE, []);
+		$groups = $stats['dnsbl_stat']['dnsblgpblock'];
+		$this->assertSame(['GroupSpread' => 3], array_slice($groups, 0, 1, TRUE), 'the group with the most blocks leads the panel');
+		$this->assertCount(10002, $groups, 'all 10002 groups are listed');
+		$this->assertArrayNotHasKey('dnsblgpblock', $stats['distinct']['dnsbl_stat'] ?? [], '10002 groups are not a cut panel');
+	}
+
+	/** Issue #5164: a group panel cut to its first 10002 groups says how many groups the window held. */
+	public function testACutGroupPanelKeepsTheNumberOfGroupsItHeld(): void
+	{
+		$log = str_repeat(self::row('2030-01-16 08:00:00', 'GroupTop'), 2);
+		for ($n = 0; $n < 10004; $n++) {
+			$log .= self::row('2030-01-16 09:00:00', "Fill{$n}", $n % 2 === 0 ? 'DNSBL' : 'TLD');
+		}
+		$stats = $this->collectLog($log, self::SINCE, []);
+		$groups = $stats['dnsbl_stat']['dnsblgpblock'];
+		$this->assertSame(['GroupTop' => 2], array_slice($groups, 0, 1, TRUE));
+		$this->assertCount(10002, $groups, 'the panel keeps the 10002 groups it lists first');
+		$this->assertSame(10005, $stats['distinct']['dnsbl_stat']['dnsblgpblock'] ?? NULL, 'the cut panel names how many groups it held');
+	}
+
+	public function testAGroupNamedLikeTheDuplicateMarkerIsStillCounted(): void
+	{
+		// The marker filter (a value of "-" or "+", or one ending in " -" or " +") is for column values; a group key held
+		// the block type after it before, so it never matched a group.
+		$log = '';
+		foreach (['Trail -' => 2, '-' => 1, '+' => 1, 'Plain' => 1] as $group => $count) {
+			$log .= str_repeat(self::row('2030-01-16 09:00:00', $group), $count);
+		}
+		$groups = $this->collectLog($log, self::SINCE, [])['dnsbl_stat']['dnsblgpblock'];
+		ksort($groups, SORT_STRING);
+		$this->assertSame(['+' => 1, '-' => 1, 'Plain' => 1, 'Trail -' => 2], $groups, 'ties have no set order: compared by name');
+	}
+
+	private static function row(string $date, string $group, string $mode = 'DNSBL'): string
+	{
+		return "DNSBL-python,{$date},blocked.example,192.0.2.1,Python,{$mode}," . pfb_csv_field($group) . ",blocked.example,Feed,+,A\n";
+	}
+
+	/**
 	 * Run the page's own stats collector (through the widget statistics) over a seeded dnsbl.log.
 	 *
 	 * @param string[] $hidden stat ids hidden by the Reports preference
@@ -131,11 +183,8 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 	 */
 	private function collect(?string $since, array $hidden): array
 	{
-		$line = static fn (string $date, string $group, string $mode = 'DNSBL'): string => "DNSBL-python,{$date},blocked.example,192.0.2.1,Python,{$mode}," . pfb_csv_field($group) . ",blocked.example,Feed,+,A\n";
-		$log = $this->tempFile('pfb_gp_dnsbl_');
-		file_put_contents(
-			$log,
-			str_repeat($line('2030-01-10 08:00:00', 'GroupOld'), 3) . $line('2030-01-10 09:00:00', 'GroupNew') // before the window
+		$line = self::row(...);
+		$log = str_repeat($line('2030-01-10 08:00:00', 'GroupOld'), 3) . $line('2030-01-10 09:00:00', 'GroupNew') // before the window
 			. str_repeat($line('2030-01-16 08:00:00', 'GroupOff'), 5) . str_repeat($line('2030-01-16 09:00:00', 'GroupNew'), 2)
 			. $line('2030-01-16 10:00:00', 'GroupDeleted') . $line('2030-01-16 11:00:00', '')
 			// IDN homoglyph alerts (pfb_unbound.py::_log_idn_alert): real group, b_type "Homoglyph_Alert", never a block
@@ -143,11 +192,23 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 			. str_repeat($line('2030-01-16 13:00:00', 'GroupAlertOnly', 'Homoglyph_Alert'), 4)
 			// an alert on a CNAME target has the _CNAME suffix of a CNAME block, and is no block either
 			. $line('2030-01-16 13:30:00', 'GroupAlertOnly', 'Homoglyph_Alert_CNAME')
-			// a group name with a comma (quoted in the CSV): the b_type is split off at the LAST comma
+			// a group name with a comma is quoted in the CSV and stays one group; its homoglyph alert is no block
 			. str_repeat($line('2030-01-16 14:00:00', 'Comma,Group'), 3) . $line('2030-01-16 14:30:00', 'Comma,Group', 'Homoglyph_Alert')
 			// every other b_type is a block (TLD blocks, for one)
-			. str_repeat($line('2030-01-16 15:00:00', 'GroupTld', 'TLD'), 4)
-		);
+			. str_repeat($line('2030-01-16 15:00:00', 'GroupTld', 'TLD'), 4);
+		return $this->collectLog($log, $since, $hidden);
+	}
+
+	/**
+	 * Run the page's own stats collector over a dnsbl.log holding $content.
+	 *
+	 * @param string[] $hidden stat ids hidden by the Reports preference
+	 * @return array<string, mixed> `$alert_stats`
+	 */
+	private function collectLog(string $content, ?string $since, array $hidden): array
+	{
+		$log = $this->tempFile('pfb_gp_dnsbl_');
+		file_put_contents($log, $content);
 		$code = pfb_test_page_region(self::PAGE, '// Collect Alert Statistics', "if (\$stats_data) {\n\t\$stats_payload = [");
 		$scope = pfb_test_page_eval($code, [
 			'stats_data' => TRUE,

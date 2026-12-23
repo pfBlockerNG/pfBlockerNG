@@ -1948,9 +1948,8 @@ if ($alert_summary) {
 			$visible_stats = array_diff_key($stat_info, $stat_hidden);
 			$unknown_msg = $alert_view == 'dnsbl_stat' ? pfb_dnsbl_mechanism_labels()['enabled'] : 'Unknown';
 			// #3773: "Top Blocked Group" is a SQLite counter (cumulative, see the widget statistics below). In a bounded
-			// window it counts the window's own events instead: the group is column 7 of dnsbl.log (keyed with the
-			// b_type, column 6, so the widget statistics can leave IDN alerts out). A hidden panel is not scanned for,
-			// and does not make the total computed.
+			// window it counts the window's own blocks instead: the group is column 7 of dnsbl.log, counted before any
+			// cut (#5164). A hidden panel is not scanned for, and does not make the total computed.
 			$scan_stats = $visible_stats;
 			$window_groups = $alert_view == 'dnsbl_stat' && $stats_since !== NULL && !isset($stat_hidden['dnsblgpblock']);
 			if ($window_groups) {
@@ -1961,10 +1960,9 @@ if ($alert_summary) {
 			if ($visible_stats) {
 				$alert_stats['count'][$alert_view] = $dns_stats['count'];
 			}
-			// Tables cut to their kept values; the windowed group panel is rebuilt from its rows below.
-			$cut_stats = array_diff_key($dns_stats['distinct'] ?? [], ['dnsblgpblock' => TRUE]);
-			if ($cut_stats) {
-				$alert_stats['distinct'][$alert_view] = $cut_stats;
+			// Tables cut to their kept values.
+			if (!empty($dns_stats['distinct'])) {
+				$alert_stats['distinct'][$alert_view] = $dns_stats['distinct'];
 			}
 			foreach ($dns_stats['chart'] as $hour => $count) {
 				$date_hour = explode(' ', $hour, 2);
@@ -2129,18 +2127,13 @@ if ($alert_summary) {
 			unset($db_handle);
 		}
 
-		// #3773: a bounded window counted the groups from dnsbl.log keyed "group,b_type" (above). IDN homoglyph alerts
-		// ("Homoglyph_Alert", and "Homoglyph_Alert_CNAME" on a CNAME target) are not blocks (and never reach the SQLite
-		// counter), so they do not count here; rows without a group are no group. Label the rest like the SQLite list does.
+		// #3773: a bounded window counted the blocks of each group from dnsbl.log (above), without IDN homoglyph alerts
+		// ("Homoglyph_Alert", and "Homoglyph_Alert_CNAME" on a CNAME target), which never reach the SQLite counter
+		// either. Label the groups like the SQLite list does.
 		if ($window_groups) {
 			$group_blocks = array();
 			foreach ($alert_stats[$alert_view]['dnsblgpblock'] as $key => $count) {
-				$key = (string) $key;
-				$split = strrpos($key, ',');
-				if ($split === FALSE || str_starts_with(substr($key, $split + 1), 'Homoglyph_Alert')) {
-					continue;
-				}
-				$group = pfb_filter(substr($key, 0, $split), PFB_FILTER_HTML, 'alerts widget stat');
+				$group = pfb_filter((string) $key, PFB_FILTER_HTML, 'alerts widget stat');
 				if (empty($group)) {
 					continue;
 				}
