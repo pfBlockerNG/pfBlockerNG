@@ -158,7 +158,6 @@ def test_docs_only_diff_is_neutral() -> None:
 # decision, so the test states it independently and a silent widening of the
 # tool's own set cannot rewrite the expectation it is checked against.
 _EXEMPT_DATA_PATHS = (
-    "src/usr/local/pkg/pfblockerng/core/share/feeds.bundle",
     "src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl",
     "src/usr/local/www/pfblockerng/vendor/codemirror/MANIFEST.sha256",
 )

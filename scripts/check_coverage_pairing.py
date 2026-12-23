@@ -48,8 +48,6 @@ _DATA_ONLY = frozenset(
     {
         # Public Suffix List snapshot; regenerated weekly by psl-refresh.yml.
         "src/usr/local/pkg/pfblockerng/core/share/dnsbl_psl",
-        # Signed release of pfBlockerNG/feeds, which tests it; Core's feedbundle tests open it.
-        "src/usr/local/pkg/pfblockerng/core/share/feeds.bundle",
         # Vendored-asset digest manifest; guarded by its own webassets drift job.
         "src/usr/local/www/pfblockerng/vendor/codemirror/MANIFEST.sha256",
     }

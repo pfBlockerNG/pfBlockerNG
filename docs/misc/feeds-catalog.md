@@ -14,7 +14,8 @@ The pages of pfSense still read `pfblockerng_feeds.json` and `i18n/`. Until they
 repositories.
 
 To ship a newer release, replace the file with <https://feeds.pfblockerng.com/feeds.bundle>, never by an edit, and run the tests of
-`go/pfb_core/feedbundle` and `go/pfb_core/feedparse`, which run its scripts.
+`go/pfb_core/feedbundle` and `go/pfb_core/feedparse`, which run its scripts. A pull request that only does this has no new
+test: write `no-test-needed: a signed release, tested in pfBlockerNG/feeds` on a line of its body.
 
 ## What a feed serves
 
