@@ -179,6 +179,11 @@ final class AlertsBlockDomainCaseTest extends TestCase
 			'"2. Block", its own and a parent'             => [FALSE, ['.ads.partner.example', '.partner.example'],
 				['.ads.partner.example', '.partner.example'], '[ .ads.partner.example ], [ .partner.example ]'],
 			'"1. Wildcard Block", a wildcard of the TLD'  => [TRUE, ['.example'], ['.example'], '[ .example ]'],
+			'"2. Block", its own wildcard with a trailing dot' => [FALSE, ['.ads.partner.example.'], ['.ads.partner.example.'],
+				'[ .ads.partner.example. ]'],
+			'"1. Wildcard Block", its own wildcard with a trailing dot' => [TRUE, ['.ads.partner.example.'], ['.ads.partner.example.'],
+				'[ .ads.partner.example. ]'],
+			'"1. Wildcard Block", the TLD with a trailing dot' => [TRUE, ['.example.'], ['.example.'], '[ .example. ]'],
 		];
 	}
 
@@ -203,7 +208,7 @@ final class AlertsBlockDomainCaseTest extends TestCase
 
 	/**
 	 * Issue #5400. Given  only exact entries of the name, or an entry the wildcard Block removes, or a wildcard of another
-	 * name
+	 * name, or a wildcard whose comment names the name, which Block drops with its CNAME entries
 	 * When   the name is blocked
 	 * Then   the page says nothing of an entry that still whitelists it
 	 *
@@ -212,6 +217,7 @@ final class AlertsBlockDomainCaseTest extends TestCase
 	#[TestWith([FALSE, ['ads.partner.example', 'www.ads.partner.example']])]
 	#[TestWith([TRUE, ['.ads.partner.example']])]
 	#[TestWith([FALSE, ['.other.partner.example', '.partner.example.org']])]
+	#[TestWith([FALSE, ['ads.partner.example', '.partner.example # note (ADS.Partner.example)']])]
 	public function testBlockNamesNoEntryWhenNoneStillWhitelistsTheName(bool $wildcard, array $entries): void
 	{
 		$run = $this->block('ads.partner.example', $wildcard, [...$entries, 'keep.example.org']);
