@@ -22204,9 +22204,9 @@ function find_reported_header($ip, $pfbfolder, $geoip=FALSE) {
 		// from $result, then walk them doing the v4 mask math / v6 gen_subnetv6 +
 		// Net_IPv6::isInNetmask() match) is extracted to pfb_match_reported_cidr() so the
 		// batched pfb_find_reported_headers() sibling below can reuse the EXACT same logic
-		// against a SHARED grep-output array. Same $result, same v4/v6 math, same
-		// "first CIDR containing $ip wins" order -- this function's own behaviour is
-		// unchanged.
+		// against a SHARED grep-output array. Both lookups first put the entries that start
+		// with the host's first octet (IPv6: first group) ahead of wider networks (issue
+		// #5456); the first CIDR containing $ip in that order wins.
 		$rx = pfb_match_reported_cidr(pfb_reported_header_prefix_first($result, $query, $v4_type), $ip, $v4_type);
 		unset($result);
 		if ($rx !== NULL) {
@@ -22222,10 +22222,10 @@ function find_reported_header($ip, $pfbfolder, $geoip=FALSE) {
 
 
 // Shared CIDR-selection core of find_reported_header()'s prefix-match branch (issue #809):
-// given the RAW grep output lines already collected for a first-octet (v4) or
-// prefix (v6) query, parse out every CIDR-shaped candidate and return the first one
-// containing $ip, or NULL if none does. find_reported_header() calls this on its own
-// single-host $result array (behaviour unchanged); the batched pfb_find_reported_headers()
+// given the grep output lines of the prefix round, in the order the caller gives them,
+// parse out every CIDR-shaped candidate and return the first one containing $ip, or NULL
+// if none does. find_reported_header() calls this on its own single-host $result array;
+// the batched pfb_find_reported_headers()
 // sibling calls it once per GROUP on a SHARED $result array (every still-unresolved host in
 // that group), once per host.
 function pfb_match_reported_cidr(array $result, string $ip, bool $v4_type): ?array {
