@@ -2858,7 +2858,8 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			// nontransitional CONTEXTJ validation rejects forbidden joiner placements.
 			$candidate = $input;
 			if (preg_match('/[^\x00-\x7F]/', $input)) {
-				$candidate = pfb_idn_to_ascii(pfb_idn_root_dot($input), IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+				$input     = pfb_idn_root_dot($input);
+				$candidate = pfb_idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 				$candidate = empty($candidate) ? FALSE : $candidate;
 			}
 			if (($candidate !== FALSE) && preg_match("/^[a-zA-Z0-9_\.\-]+$/", $candidate)) {
@@ -2875,14 +2876,17 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			// read time, so what is returned on success must not change. issue #1812:
 			// validation uses nontransitional CONTEXTJ checks; read conversion stays
 			// on pfb_idn_to_ascii_wildcard()'s existing default semantics.
+			// In this case and in TLD and HOSTNAME, an invisible character after the root dot is
+			// dropped from what is returned, since the Alerts buttons and the Sync targets use it.
 			$candidate = $input;
 			if (preg_match('/[^\x00-\x7F]/', $input)) {
+				$input    = pfb_idn_root_dot($input);
 				$wildcard = str_starts_with($input, '.');
 				$host      = $wildcard ? substr($input, 1) : $input;
 				if (pfb_is_blank($host)) {
 					$candidate = FALSE;
 				} else {
-					$ascii = pfb_idn_to_ascii(pfb_idn_root_dot($host), IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+					$ascii = pfb_idn_to_ascii($host, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 					$candidate = empty($ascii) ? FALSE : ($wildcard ? ".{$ascii}" : $ascii);
 				}
 			}
@@ -2910,7 +2914,8 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			// placement and returning the joiner-bearing original.
 			$candidate = $input;
 			if (preg_match('/[^\x00-\x7F]/', $input)) {
-				$candidate = pfb_idn_to_ascii(pfb_idn_root_dot($input), IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+				$input     = pfb_idn_root_dot($input);
+				$candidate = pfb_idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 				$candidate = empty($candidate) ? FALSE : $candidate;
 			}
 			if (($candidate !== FALSE) && is_hostname($candidate)) {
