@@ -2,9 +2,11 @@ package update
 
 import (
 	"encoding/base64"
+	"maps"
 	"net/url"
 	"strings"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/worklist"
@@ -74,7 +76,7 @@ func hideLogin(found map[string]string, user, password string) {
 }
 
 // filledIn has a URL filled in from a credential set stand for its template, as sent, as Go writes it and without its query, from its
-// host on: a server that redirects to https names it so. Never a path alone: a value under six bytes is not hidden alone, and a path is also text of
+// host on, which an IDN host also stands for in its ASCII form: a server that redirects to https names it so. Never a path alone: a value under six bytes is not hidden alone, and a path is also text of
 // Core's own. A template without a field, no URL, or a local file's, fills in nothing.
 func filledIn(found map[string]string, filled, template string) {
 	filled, template = strings.TrimSpace(filled), strings.TrimSpace(template) // as the download takes them
@@ -84,13 +86,21 @@ func filledIn(found map[string]string, filled, template string) {
 	whole := fromHost(template)
 	path, _, _ := strings.Cut(whole, "?")
 	path, _, _ = strings.Cut(path, "#") // a fragment is never sent
-	found[fromHost(filled)] = whole
+	keys := map[string]string{fromHost(filled): whole}
 	if u, err := url.Parse(filled); err == nil {
-		found[fromHost(u.String())] = whole
+		keys[fromHost(u.String())] = whole
 		if strings.Contains(path, "{") { // a server may name it without its query, its path decoded or not
-			found[u.Host+u.EscapedPath()], found[u.Host+u.Path] = path, path
+			keys[u.Host+u.EscapedPath()], keys[u.Host+u.Path] = path, path
+		}
+		if ascii, ok := feedparse.IDNToASCII(u.Hostname()); ok && ascii != u.Hostname() { // the host the download dials
+			for key, template := range maps.Clone(keys) {
+				if rest, ok := strings.CutPrefix(key, u.Hostname()); ok {
+					keys[ascii+rest] = template
+				}
+			}
 		}
 	}
+	maps.Copy(found, keys)
 }
 
 // fromHost is a URL without its scheme.
