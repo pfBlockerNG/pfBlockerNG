@@ -486,10 +486,11 @@ HAProxy speaks HTTP/2 to the gateway only with `alpn h2` on the server line, and
 server connection between clients only with `http-reuse aggressive` or `always`; under the default `safe`, an idle one
 may still carry another client's later request. HAProxy counts raw bytes and lines, not 32 bytes per header: with the
 defaults of HAProxy 3.4.10, a request of 100 header lines passed it and got 431 from the gateway. On such a front end,
-leave `tune.bufsize` at its default of 16384 and `tune.maxrewrite` at its default, and set `tune.http.maxhdr` to 40 or
-less, which applies to the whole HAProxy; per backend, `http-request deny deny_status 431 if { req.fhdr_cnt gt 40 }`
-does the same. With either, no request HAProxy 3.4.10 passed counted more than 16380 bytes. A front end in `tcp` mode
-passes one client's connection through, so a long header there ends only that client's connection.
+leave `tune.bufsize` at its default of 16384 (with 32768, one 17000-byte header value ended a shared connection and
+another client's request on it) and `tune.maxrewrite` at its default, and set `tune.http.maxhdr` to 40 or less, which
+applies to the whole HAProxy; per backend, `http-request deny deny_status 431 if { req.fhdr_cnt gt 40 }` does the same.
+With either, no request HAProxy 3.4.10 passed counted more than 16380 bytes. A front end in `tcp` mode passes one
+client's connection through, so a long header there ends only that client's connection.
 
 Not verified by a run: the interplay with a live HAProxy. The PROXY-before-TLS order on an `ssl` server line rests on
 the specification text above, and the gateway's side of it (PROXY header, then TLS, then HTTP, per request) is
