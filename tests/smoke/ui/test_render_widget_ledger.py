@@ -1,9 +1,9 @@
 """ADR-61 Phase 6 — Tier-A render coverage for the ledger-driven dashboard widget.
 
-The dashboard widget (``pfblockerng.widget.php``) no longer reads ``error.log``/
-``py_error.log``: both status icons (IP row ``PFBSTATUS``, DNSBL row
-``DNSBLSTATUS``) and the reporting list (``pfBlockerNG_get_failed()``) are pure
-readers of the sync-status ledger (``pfb_sync_status.json`` under
+The dashboard widget (``pfblockerng.widget.php``) does not read ``py_error.log``,
+and reads ``error.log`` only for today's download failure count (issue #5210): both
+status icons (IP row ``PFBSTATUS``, DNSBL row ``DNSBLSTATUS``) and the reporting
+list's entries (``pfBlockerNG_get_failed()``) are pure readers of the sync-status ledger (``pfb_sync_status.json`` under
 ``$pfb['dbdir']``, merged with Python's own ``pfb_py_status.json`` under
 ``$pfb['dnsbldir']``). A plain authenticated GET of the widget page renders
 BOTH the icon row (``pfBlockerNG_get_header()``) and the reporting list
@@ -60,6 +60,7 @@ _LEDGER_DIR = helpers.PFB_DBDIR
 _PY_STATUS_DIR = "/var/unbound"
 _LEDGER_PATH = f"{_LEDGER_DIR}/pfb_sync_status.json"
 _PY_STATUS_PATH = f"{_PY_STATUS_DIR}/pfb_py_status.json"
+_ERROR_LOG_PATH = "/var/log/pfblockerng/error.log"
 
 ICON_GREEN = "fa-solid fa-check-circle text-success"
 ICON_YELLOW = "fa-solid fa-exclamation-circle text-warning"
@@ -157,6 +158,24 @@ def clean_ledger(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
             _write_remote_file(smoke_vm, _PY_STATUS_PATH, py_backup)
         else:
             _remove_remote_file(smoke_vm, _PY_STATUS_PATH)
+
+
+@pytest.fixture
+def empty_error_log(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
+    """Snapshot ``error.log``, empty it for the test, and restore the original bytes after.
+
+    The list shows the Clear Failed Downloads icon (and, with no entry, a count line) while ``error.log``
+    counts a download failure today (issue #5210); an empty log keeps a test's expected list independent of it.
+    """
+    backup = helpers.read_log_file(smoke_vm, _ERROR_LOG_PATH)
+    _write_remote_file(smoke_vm, _ERROR_LOG_PATH, "")
+    try:
+        yield
+    finally:
+        if backup:
+            _write_remote_file(smoke_vm, _ERROR_LOG_PATH, backup)
+        else:
+            _remove_remote_file(smoke_vm, _ERROR_LOG_PATH)
 
 
 def _ledger_open(vm: helpers.SmokeVM, facility: str, item: str, stage: str, message: str) -> None:
@@ -449,9 +468,10 @@ def test_dnsbl_row_live_states_transition_on_php_and_python_entries(
 def test_get_failed_empty_ledger_shows_maxmind_fallback(
     webui: WebUI,
     clean_ledger: None,
+    empty_error_log: None,
     php_error_log_guard: PhpErrorLogGuard,  # noqa: ARG001
 ) -> None:
-    """An empty (merged) ledger falls back to the MaxMind version line, same as today."""
+    """An empty (merged) ledger with no download failure counted today falls back to the MaxMind version line."""
     body = _widget_body(webui)
     assert "MaxMind:" in body, "empty ledger must fall back to the MaxMind version line"
     assert "<ol" not in body, "empty ledger must not render the issues list"
@@ -539,9 +559,11 @@ def test_get_failed_offers_clear_only_for_an_entry_the_click_closes(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
     clean_ledger: None,
+    empty_error_log: None,
     php_error_log_guard: PhpErrorLogGuard,  # noqa: ARG001
 ) -> None:
-    """The "Clear Failed Downloads" icon shows only while a listed entry is one the click closes.
+    """With no download failure counted today, the "Clear Failed Downloads" icon shows only while a listed entry
+    is one the click closes.
 
     Given only apply entries (the click leaves them open for the tick's apply reconciliation), the list renders
     without the icon; when a download failure is listed too, the icon appears once.

@@ -269,11 +269,14 @@ def test_dismiss_still_flips_legacy_error_log_fail_marker(
 
 def test_dismiss_with_no_open_entries_is_a_safe_noop(
     webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
     clean_ledger: None,
+    clean_error_log: None,
     php_error_log_guard: PhpErrorLogGuard,  # noqa: ARG001
 ) -> None:
-    """An empty ledger: dismiss is a safe no-op at the HTTP layer -- normal redirect
-    response, no error, no login-page bounce."""
+    """An empty ledger and no download failure counted today: dismiss is a safe no-op at the HTTP layer --
+    normal redirect response, no error, no login-page bounce."""
+    _write_error_log(smoke_vm, "")
     before = _get_failed_body(webui)
     assert "MaxMind:" in before, "empty ledger must fall back to the MaxMind version line before dismiss"
 

@@ -2644,18 +2644,21 @@ entry, PHP ledger merged with the Python file. The reporting list
 already *is* the clean alias name (no more log-line text-parsing), so a recognized
 `pfB_*`/`DNSBL_*` item still deep-links to its editor page exactly as before; a Python-side
 entry (whose `item` is a raw file path, e.g. `pfb_py_zone.txt`) renders as plain text, never
-attempts a link. `error.log`/`py_error.log` are no longer read anywhere in the widget — they
-stay pure, freetext operator logs, governed only by their existing rotation, never required to
-be "cleared" for the icon to go green.
+attempts a link. `py_error.log` is not read anywhere in the widget, and `error.log` only for
+today's download failure count (`pfb_failures()`, below) — they stay freetext operator logs,
+governed only by their existing rotation, never required to be "cleared" for the icon to go green.
 
 **Clear Failed Downloads:** the trash-can icon closes the open PHP-owned entries except stage
 `apply` (`pfBlockerNG_dismissable()`; issue #999 for the close itself). The tick's apply
 reconciliation (`pfblockerng_tick()`) replays an `ip/<alias>/apply` entry's table from its mirror,
 and re-settles the DNSBL apply for `dnsbl/dnsbl/apply`, only while that entry is open, so a click
 before the apply converges must not close them; they close when it does. The Python-owned entries
-are `pfb_unbound.py`'s to write and are never closed here. The icon renders only while that
-dismissable set is non-empty, so a list of apply or Python-owned entries shows no icon. The click
-still flips `FAIL` in `error.log`.
+are `pfb_unbound.py`'s to write and are never closed here. The icon renders while that
+dismissable set is non-empty, or while `pfb_failures()` counts a download failure today (the
+click also resets that count, which the cron's threshold message points to; issue #5210); with an
+empty list that count shows as one line, "N feed(s) at their daily download failure count", with
+the icon. Else a list of apply or Python-owned entries shows no icon. The click still flips `FAIL`
+in `error.log`.
 
 ### Tests & DoD
 
