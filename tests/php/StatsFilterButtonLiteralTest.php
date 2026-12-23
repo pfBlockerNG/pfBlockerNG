@@ -269,6 +269,7 @@ final class StatsFilterButtonLiteralTest extends TestCase
 			'an alias with a dollar sign'    => ['ipaliasname', 'pfB_A$B', [13 => 'pfB_A$B'], [13 => 'pfB_AB']],
 			'an interface with a backslash'  => ['ipinterface', 'LAN\1', [2 => 'LAN\1'], [2 => "LAN\1"]],
 			'a source IP and its GeoIP'      => ['ipsrcipin', '192.0.2.1,U+S,host', [7 => '192.0.2.1', 12 => 'U+S'], [7 => '192.0.2.1', 12 => 'UUS']],
+			'a GeoIP that starts with !'     => ['ipsrcipin', '192.0.2.1,!US,host', [7 => '192.0.2.1', 12 => '!US'], [7 => '192.0.2.1', 12 => 'US']],
 		];
 	}
 
