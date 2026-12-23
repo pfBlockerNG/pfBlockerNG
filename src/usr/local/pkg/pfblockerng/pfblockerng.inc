@@ -4864,6 +4864,35 @@ function pfb_dns_listen_vips_apply(): bool {
 			}
 		}
 	};
+	// A list that is left alone still follows our own VIP: the address we recorded there, when this apply takes it down, becomes the
+	// new one in its place, or goes when the list already names the new one. Every other entry stays.
+	$packed = static fn (mixed $address): string|false => is_string($address) ? @inet_pton($address) : FALSE;
+	$gone = array_diff(array_map($packed, array_column($live['down'] ?? [], 'subnet')), array_map($packed, array_column($live['up'] ?? [], 'subnet')));
+	$keep = static function (string $path, ?string $new) use ($added, $packed, $gone, &$next, &$changed, &$dhcp_changed): void {
+		$list = config_get_path($path, []);
+		$list = is_array($list) ? $list : [];
+		$edited = FALSE;
+		foreach ($added[$path] ?? [] as $address) {
+			if (!in_array($packed($address), $gone, TRUE)) {
+				$next[$path][] = $address;
+				continue;
+			}
+			foreach (array_keys(array_map($packed, $list), $packed($address), TRUE) as $i) {
+				if ($new === NULL || in_array($packed($new), array_map($packed, $list), TRUE)) {
+					unset($list[$i]);
+				} else {
+					$list[$i] = $new;
+					$next[$path][] = $new;
+				}
+				$edited = TRUE;
+			}
+		}
+		if ($edited) {
+			config_set_path($path, array_values($list));
+			$changed = $dhcp_changed = TRUE;
+			pfb_logger("\nDNS listener VIP: {$path} named the Resolver VIP that is replaced; " . ($new === NULL ? 'it is taken out there' : "it names {$new} now"), 1);
+		}
+	};
 	foreach (['dhcpd' => 4, 'dhcpdv6' => 6] as $section => $family) {
 		foreach (config_get_path($section, []) as $interface => $settings) {
 			if (!is_array($settings)) {
@@ -4876,16 +4905,10 @@ function pfb_dns_listen_vips_apply(): bool {
 			}
 			foreach ($lists as $list => $list_wanted) {
 				$path = "{$section}/{$interface}/{$list}";
-				if ($vip_only && (isset($foreign[$path]) || isset($frozen[$path]))) {
-					if (isset($added[$path])) {
-						$next[$path] = $added[$path];
-					}
-					continue;
-				}
-				if (!isset($frozen[$path])) {
+				if (isset($frozen[$path]) || ($vip_only && isset($foreign[$path]))) {
+					$keep($path, $list_wanted[0] ?? NULL);
+				} else {
 					$sync($path, isset($foreign[$path]) ? [] : $list_wanted);
-				} elseif (isset($added[$path])) {
-					$next[$path] = $added[$path];
 				}
 			}
 		}
