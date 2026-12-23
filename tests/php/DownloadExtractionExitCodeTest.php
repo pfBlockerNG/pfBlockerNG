@@ -560,8 +560,10 @@ final class DownloadExtractionExitCodeTest extends TestCase
 		$zipBranch = strpos(self::$source, '} else {', $xlsx);
 		$this->assertNotFalse($zipBranch);
 		$scope = substr(self::$source, $xlsx, $zipBranch - $xlsx);
+		// issue #5424: the helper is told the folder of the download (' dnsbl' or nothing);
+		// DownloadXlsxDnsblFolderTest pins which word each folder gets.
 		$this->assertStringContainsString(
-			'exec(pfb_extract_cmd("{$pfb[\'script\']} xlsx {$header_esc} {$elog}"), $output, $retval);', $scope);
+			'exec(pfb_extract_cmd("{$pfb[\'script\']} xlsx {$header_esc}{$xlsx_folder} {$elog}"), $output, $retval);', $scope);
 		$this->assertStringContainsString('pfb_download_extraction_succeeded($retval)', $scope);
 		$this->assertStringNotContainsString('file_exists("{$orig_download}")', $scope);
 		$this->assertStringNotContainsString('unlink_if_exists("{$orig_download}")', $scope);

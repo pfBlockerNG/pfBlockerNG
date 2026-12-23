@@ -3008,6 +3008,22 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 												$line = pfb_ipv4_unpad($line) ?? $line;
 											}
 
+											// issue #5424: two IPv4 addresses joined by one '-' load as the networks that cover them.
+											// The row is numeric-shaped, so this stands above the invalid-numeric reject. A URL host names no range.
+											if (!$pfb_url_host && preg_match('/^([0-9.]+)-([0-9.]+)$/D', $line, $pfb_range) === 1
+											    && is_ipaddrv4($pfb_range[1]) && is_ipaddrv4($pfb_range[2])) {
+												if ($pfb['dnsbl_ip'] != 'Disabled') {
+													foreach (ip_range_to_subnet_array($pfb_range[1], $pfb_range[2]) as $pfb_net) {
+														$pfb_net_host = explode('/', $pfb_net, 2)[0];
+														if (pfb_dnsbl_collect_feed_ip($pfb_net_host, $pfb_net, $custom, $domain_data_ip, $domain_data_ip6)) {
+															$pfb['updateip'] = TRUE;
+															$ipcount++;
+														}
+													}
+												}
+												continue;
+											}
+
 											// A non-canonical IPv4 spelling ('0xc0.0xa8.0x1.0x64', '192.168.356')
 											// is the address a client dials, never a domain: decode it (WHATWG
 											// rules) for the IP branch below, or log it when it is invalid.
