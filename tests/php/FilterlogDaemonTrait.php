@@ -76,9 +76,10 @@ trait FilterlogDaemonTrait
 	 *        after $lines are written, before the input is closed; it may write more lines
 	 * @param array<string, string> $pfb $pfb settings the daemon uses instead of the sandbox defaults;
 	 *        {root} in a value is the sandbox root
+	 * @param array<string, mixed> $config entries added to the daemon's config, beside its interfaces
 	 * @return array{logs: array<string, string>, cache: string, stderr: string, root: string}
 	 */
-	protected function runFilterlogLines(array $rules, array $lines, array $files = [], array $members = [], ?callable $beforeStart = NULL, ?callable $beforeInputEnds = NULL, array $pfb = []): array
+	protected function runFilterlogLines(array $rules, array $lines, array $files = [], array $members = [], ?callable $beforeStart = NULL, ?callable $beforeInputEnds = NULL, array $pfb = [], array $config = []): array
 	{
 		$root = sys_get_temp_dir() . '/pfb_filterlog_' . bin2hex(random_bytes(8));
 		$this->filterlogRoots[] = $root;
@@ -132,7 +133,7 @@ trait FilterlogDaemonTrait
 		}
 
 		$stderr = '';
-		$this->spawnFilterlogDaemon($root, $pfctl, implode("\n", $lines) . "\n", $stderr, $beforeInputEnds, $pfb);
+		$this->spawnFilterlogDaemon($root, $pfctl, implode("\n", $lines) . "\n", $stderr, $beforeInputEnds, $pfb, $config);
 		$logs = [];
 		foreach (['ip_block.log' => 'block', 'ip_permit.log' => 'permit', 'ip_match.log' => 'match', 'unified.log' => 'unified'] as $file => $key) {
 			$path = $root . '/log/' . $file;
@@ -345,7 +346,7 @@ trait FilterlogDaemonTrait
 		return implode(',', $fields);
 	}
 
-	private function spawnFilterlogDaemon(string $root, string $pfctl, string $stdin, string &$stderr, ?callable $beforeInputEnds = NULL, array $settings = []): int
+	private function spawnFilterlogDaemon(string $root, string $pfctl, string $stdin, string &$stderr, ?callable $beforeInputEnds = NULL, array $settings = [], array $config = []): int
 	{
 		$bootstrap = __DIR__ . '/bootstrap.php';
 		$code = <<<'PHP'
@@ -353,6 +354,7 @@ trait FilterlogDaemonTrait
 			$bootstrap = $argv[2];
 			$pfctl = $argv[3];
 			$settings = json_decode($argv[4], TRUE);
+			$config = json_decode($argv[5], TRUE);
 			require $bootstrap;
 			date_default_timezone_set('UTC');
 			$pfb = &$GLOBALS['pfb'];
@@ -399,7 +401,7 @@ trait FilterlogDaemonTrait
 					return $text;
 				}
 			}
-			$GLOBALS['config'] = [
+			$GLOBALS['config'] = $config + [
 				'interfaces' => [
 					'lan' => [
 						'enable' => TRUE,
@@ -414,7 +416,7 @@ trait FilterlogDaemonTrait
 			pfb_daemon_filterlog();
 			PHP;
 		$proc = proc_open(
-			[PHP_BINARY, '-d', 'display_errors=stderr', '-r', $code, $root, $bootstrap, $pfctl, json_encode($settings)],
+			[PHP_BINARY, '-d', 'display_errors=stderr', '-r', $code, $root, $bootstrap, $pfctl, json_encode($settings), json_encode((object) $config)],
 			[0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
 			$pipes
 		);

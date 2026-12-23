@@ -26533,12 +26533,27 @@ function pfb_download_failure($alias, $header, $pfbfolder, $list_url, $format, $
 				pfb_logger(" {$unchecked} more {$noun} not checked for HOST:{$data['host']}\n", 2);
 			}
 
+			// issue #5655: the .txt lists only; a temp file beside a list is not a feed. A DNSBL feed
+			// (no list type) is blocked through pfB_DNSBLIP when DNSBL IP is on: read its lists too.
+			// 'Disabled' is checked here as by the DNSBL IP build: with an Advanced "Invert" setting
+			// on, pfb_dnsblip_action_folder() routes even 'Disabled' to the native folder.
+			$lists = "{$pfbfolder}/*.txt";
+			$dnsbl_ip = $pfb['dnsbl_ip'] ?? 'Disabled';
+			if ($vtype === '' && $dnsbl_ip !== 'Disabled') {
+				$pfbarr_caller = $GLOBALS['pfbarr'] ?? NULL;
+				$ip_folder = pfb_dnsblip_action_folder($dnsbl_ip);
+				$GLOBALS['pfbarr'] = $pfbarr_caller;
+				if ($ip_folder !== '') {
+					$lists .= " {$ip_folder}/DNSBLIP_v4.txt {$ip_folder}/DNSBLIP_v6.txt";
+				}
+			}
+
 			if (!empty($validate_list_final)) {
 				foreach ($validate_list_final as $ip => $host) {
 					if (is_ipaddr($ip)) {
 
 						// Query Firewall aliastables
-						$result = find_reported_header($ip, "{$pfbfolder}/*", FALSE);
+						$result = find_reported_header($ip, $lists, FALSE);
 						if (!empty($result) && $result[0] != 'Unknown') {
 							$log = " [ {$ip} ] Firewall IP block found in: [ {$result[0]} | {$result[1]} ] for HOST:{$host}!\n";
 							pfb_logger("{$log}", 2);
@@ -28805,20 +28820,20 @@ function pfb_daemon_filterlog() {
 					$int		= convert_real_interface_to_friendly_descr($d[4]);
 					$pfb_alias	= pfb_filter($rule_list[$d[3]]['name'], PFB_FILTER_WORD, 'pfb_daemon_filterlog', 'Unknown');
 
-					// Action setting variables
+					// Action setting variables; the .txt lists only, as on the Alerts page (issue #5655)
 					if ($d[6] == 'block') {
-						$folder = "{$pfb['denydir']}/* {$pfb['nativedir']}/*";
+						$folder = "{$pfb['denydir']}/*.txt {$pfb['nativedir']}/*.txt";
 						$iplog	= "{$pfb['ip_blocklog']}";
 						$l_type = 'Block';
 					}
 					elseif ($d[6] == 'pass') {
-						$folder = "{$pfb['permitdir']}/* {$pfb['nativedir']}/*";
+						$folder = "{$pfb['permitdir']}/*.txt {$pfb['nativedir']}/*.txt";
 						$iplog	= "{$pfb['ip_permitlog']}";
 						$l_type = 'Permit';
 					}
 					elseif ($d[6] == 'unkn(%u)') {
 						$d[6]	= 'match';
-						$folder = pfb_ip_match_folders() . " {$pfb['nativedir']}/*";
+						$folder = pfb_ip_match_folders() . " {$pfb['nativedir']}/*.txt";
 						$iplog	= "{$pfb['ip_matchlog']}";
 						$l_type = 'Match';
 					}
@@ -28920,7 +28935,7 @@ function pfb_daemon_filterlog() {
 						// Report specific ET IQRisk details
 						if ($et_enabled && strpos($pfb_query[0], "{$et_header}") !== FALSE) {
 							$ET_orig = $pfb_query;
-							$pfb_query = find_reported_header($host, "{$pfb['etdir']}/*", FALSE);
+							$pfb_query = find_reported_header($host, "{$pfb['etdir']}/*.txt", FALSE);
 
 							// ET IQRisk category is unknown.
 							if ($pfb_query[1] == 'Unknown') {

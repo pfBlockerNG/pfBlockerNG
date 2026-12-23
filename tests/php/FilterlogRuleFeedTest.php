@@ -112,6 +112,67 @@ final class FilterlogRuleFeedTest extends TestCase
 				'block',
 				[self::hit('pfB_Threats_v6', 'Abuse_v6', '2001:db8:ab::/64')]
 			),
+			'e2 a temp file beside a list is not a feed' => self::spec(
+				'a host only a leftover <member>.txt.pfbv6.<hex> file holds is not named after that file (issue #5655)',
+				[self::rule('5417007', 'block', 'pfB_Threats_v6')],
+				['pfB_Threats_v6' => ['Abuse_v6']],
+				[
+					'deny/Abuse_v6.txt' => "2001:db8:ff::/64\n",
+					'deny/Abuse_v6.txt.pfbv6.0123456789abcdef' => "2001:db8:ab::10\n",
+				],
+				[self::packet('5417007', '2001:db8:ab::10', '80', '6')],
+				'block',
+				[self::hit('pfB_Threats_v6', 'Unknown', 'Unknown')]
+			),
+			'e3 a list wins over a temp file that sorts after it' => self::spec(
+				'a host that another list and a leftover temp file of that list both hold names the list (issue #5655)',
+				[self::rule('5417008', 'block', 'pfB_Threats_v6')],
+				['pfB_Threats_v6' => ['Abuse_v6']],
+				[
+					'deny/Abuse_v6.txt' => "2001:db8:ff::/64\n",
+					'deny/Other_v6.txt' => "2001:db8:ab::10\n",
+					'deny/Other_v6.txt.pfbv6.0123456789abcdef' => "2001:db8:ab::10\n",
+				],
+				[self::packet('5417008', '2001:db8:ab::10', '80', '6')],
+				'block',
+				[self::hit('pfB_Threats_v6', 'Other_v6', '2001:db8:ab::10')]
+			),
+			'e4 a temp file in the Permit folder is not a feed' => self::spec(
+				'a permitted host only a leftover temp file in the Permit folder holds names no feed (issue #5655)',
+				[self::rule('5417009', 'pass', 'pfB_Allow_v6')],
+				['pfB_Allow_v6' => ['Allow_v6']],
+				[
+					'permit/Allow_v6.txt' => "2001:db8:ff::/64\n",
+					'permit/Allow_v6.txt.pfbv6.0123456789abcdef' => "2001:db8:ab::10\n",
+				],
+				[self::packet('5417009', '2001:db8:ab::10', '80', '6')],
+				'permit',
+				[self::hit('pfB_Allow_v6', 'Unknown', 'Unknown')]
+			),
+			'e5 a temp file in the native folder is not a feed for a Block rule' => self::spec(
+				'a blocked host only a leftover temp file in the native folder holds names no feed (issue #5655)',
+				[self::rule('5417010', 'block', 'pfB_Threats_v6')],
+				['pfB_Threats_v6' => ['Abuse_v6']],
+				[
+					'deny/Abuse_v6.txt' => "2001:db8:ff::/64\n",
+					'native/Native_v6.txt.pfbv6.0123456789abcdef' => "2001:db8:ab::10\n",
+				],
+				[self::packet('5417010', '2001:db8:ab::10', '80', '6')],
+				'block',
+				[self::hit('pfB_Threats_v6', 'Unknown', 'Unknown')]
+			),
+			'e6 a temp file in the native folder is not a feed for a Match rule' => self::spec(
+				'a matched host only a leftover temp file in the native folder holds names no feed (issue #5655)',
+				[self::rule('5417011', 'match', 'pfB_Watch_v6')],
+				['pfB_Watch_v6' => ['Watch_v6']],
+				[
+					'match/Watch_v6.txt' => "2001:db8:ff::/64\n",
+					'native/Native_v6.txt.pfbv6.0123456789abcdef' => "2001:db8:ab::10\n",
+				],
+				[self::packet('5417011', '2001:db8:ab::10', '80', '6')],
+				'match',
+				[self::hit('pfB_Watch_v6', 'Unknown', 'Unknown')]
+			),
 			'f permit rule of the group whose file sorts first' => self::spec(
 				'a permit rule of Alpha names Alpha_v4 when Zulu lists the same host',
 				[self::rule('5417101', 'pass', 'pfB_Alpha_v4')],
@@ -319,6 +380,32 @@ final class FilterlogRuleFeedTest extends TestCase
 			. "\nexpected cache:\n" . $this->formatRows($expectCache)
 			. "\nactual cache:\n" . $this->formatRows($cache);
 		$this->assertSame(['rows' => $spec['expect'], 'cache' => $expectCache], ['rows' => $got, 'cache' => $cache], $message);
+	}
+
+	/**
+	 * An ET IQRisk hit looks up its category in the ET folder's .txt lists only (issue #5655): a leftover file there
+	 * that holds the host names no category, and the row keeps the ET feed and its entry.
+	 */
+	public function testAnEtCategoryIsNotTakenFromAFileThatIsNotAList(): void
+	{
+		$host = '198.51.100.20';
+		$packet = self::packet('5417012', $host, '80');
+		$run = $this->runFilterlogLines(
+			[self::rule('5417012', 'block', 'pfB_ET_v4')],
+			[$this->filterlogLine($packet, 'block')],
+			[
+				'deny/ET_IQRisk_v4.txt' => $host . "\n",
+				'et/ET_Botnet.txt' => "192.0.2.20\n",
+				'et/ET_Botnet.txt.bk' => $host . "\n",
+			],
+			['pfB_ET_v4' => ['ET_IQRisk_v4']],
+			NULL,
+			NULL,
+			[],
+			['installedpackages' => ['pfblockerngreputation' => ['config' => [['et_header' => 'ET_IQRisk']]]]]
+		);
+		$got = $this->projectRows($this->parseIpLog($run['logs']['block']), ['alias', 'feed', 'entry']);
+		$this->assertSame([self::hit('pfB_ET_v4', 'ET_IQRisk_v4', $host)], $got, $run['logs']['block'] . $run['stderr']);
 	}
 
 	/** @return array<string, array{0: bool, 1: string, 2: bool}> /var on a RAM disk, the member list a pass records, whether the cache stays */
