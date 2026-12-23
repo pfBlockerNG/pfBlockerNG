@@ -18,7 +18,8 @@ final class SettingsSaveNotWrittenTest extends TestCase
 {
 	private const WWW = 'src/usr/local/www/pfblockerng/pfblockerng_';
 	private const NOT_SAVED = 'the configuration could not be written, so these settings were not saved. Save again in a moment.';
-	private const GROUP = ['aliasname' => 'Ads', 'description' => 'stored', 'action' => 'unbound', 'custom' => ''];
+	private const GROUP = ['aliasname' => 'Ads', 'description' => 'stored', 'action' => 'unbound', 'custom' => '',
+		'autoproto_in' => '', 'autoproto_out' => '', 'agateway_in' => '', 'agateway_out' => ''];
 
 	private string $dir = '';
 	private mixed $savedConfig = NULL;
@@ -36,7 +37,7 @@ final class SettingsSaveNotWrittenTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_not_saved_' . getmypid() . '_' . bin2hex(random_bytes(6));
 		mkdir("{$this->dir}/dnsbl", 0700, TRUE);
 		$GLOBALS['pfb'] = ['pending_marker' => "{$this->dir}/pending", 'dbdir' => $this->dir, 'dnsdir' => "{$this->dir}/dnsbl", 
-			'errlog' => "{$this->dir}/error.log", 'log' => "{$this->dir}/pfb.log", 'schedule_state_dir' => $this->dir] + $this->savedPfb;
+			'reuse_dnsbl' => '', 'errlog' => "{$this->dir}/error.log", 'log' => "{$this->dir}/pfb.log", 'schedule_state_dir' => $this->dir] + $this->savedPfb;
 		$GLOBALS['config'] = [];
 		config_set_path('installedpackages/pfblockerngdnsbl/config', [self::GROUP]);
 		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0', ['global_log_mode' => 'Enabled']);
@@ -126,6 +127,52 @@ final class SettingsSaveNotWrittenTest extends TestCase
 
 		$this->assertSame([], $scope['input_errors']);
 		$this->assertTrue($scope['reached']);
+	}
+
+	/**
+	 * The whole General save, from the raw request: the browser does not send a greyed-out field.
+	 *
+	 * @param array<string, string> $sent
+	 * @return array<string, mixed> what the form shows after a write that failed
+	 */
+	private function wholeGeneralSave(array $sent): array
+	{
+		$suffixes = ['log', 'errlog', 'extraslog', 'ip_blocklog', 'ip_permitlog', 'ip_matchlog', 'ip_parse_err', 'dnslog', 'dnsbl_parse_err', 'dnsreplylog', 'unilog'];
+		$post = ['save' => 'Save', 'enable_cb' => 'on', 'log_syslog' => '', 'skipfeed' => '4', 'pfb_schedule_weekday' => '7', 'pfb_schedule_hour' => '0', 'pfb_schedule_minute' => '0'] + $sent;
+		foreach ($suffixes as $suffix) {
+			$post += ["log_max_{$suffix}" => '20000', "log_max_days_{$suffix}" => '0'];
+		}
+		$GLOBALS['pfb']['gconfig'] = PfbConfig::readSection('installedpackages/pfblockerng/config/0');
+		$scope = $this->evaluate($this->region('general', '// Validate input fields and save', '$runtime_model = ') . '} } } }', $post, [
+			'options_log_types' => ['20000' => ''], 'options_skipfeed' => ['0' => '', '4' => ''], 'log_suffixes' => $suffixes,
+			'metrics_export_pkg' => FALSE, 'metrics_export_stored_on' => FALSE,
+			'pconfig' => ['skipfeed' => '0', 'pfb_feed_internal_filter' => 'on', 'pfb_feed_internal_allowlist' => '10.0.0.0/8',
+				'pfb_quiet_hours_enabled' => '', 'pfb_quiet_hours_start' => '00:00', 'pfb_quiet_hours_end' => '06:00'],
+		], FALSE);
+		$this->assertSame(['General: ' . self::NOT_SAVED], $scope['input_errors']);
+		return $scope['pconfig'];
+	}
+
+	public function testAFailedGeneralSaveKeepsTheTextOfGreyedOutFields(): void
+	{
+		$shown = $this->wholeGeneralSave([]);
+
+		$this->assertSame('4', $shown['skipfeed'], 'what was typed');
+		$this->assertSame('', $shown['pfb_feed_internal_filter'], 'the box that was unticked');
+		$this->assertSame('10.0.0.0/8', $shown['pfb_feed_internal_allowlist'], 'a later save must not store an empty list');
+		$this->assertSame(['00:00', '06:00'], [$shown['pfb_quiet_hours_start'], $shown['pfb_quiet_hours_end']]);
+	}
+
+	public function testAFailedGeneralSaveShowsTheTypedTextOfFieldsThatAreNotGreyedOut(): void
+	{
+		$shown = $this->wholeGeneralSave(['pfb_feed_internal_filter' => 'on', 'pfb_feed_internal_allowlist' => '192.168.0.0/16',
+			'pfb_quiet_hours_enabled' => 'on', 'pfb_quiet_hours_start' => '01:00', 'pfb_quiet_hours_end' => '02:00']);
+
+		$this->assertSame('192.168.0.0/16', $shown['pfb_feed_internal_allowlist']);
+		$this->assertSame(['on', '01:00', '02:00'], [$shown['pfb_quiet_hours_enabled'], $shown['pfb_quiet_hours_start'], $shown['pfb_quiet_hours_end']]);
+
+		$this->assertSame('', $this->wholeGeneralSave(['pfb_feed_internal_filter' => 'on', 'pfb_feed_internal_allowlist' => ''])['pfb_feed_internal_allowlist'],
+			'a list that was emptied is shown empty');
 	}
 
 	// ----- group editor -----
@@ -220,6 +267,29 @@ final class SettingsSaveNotWrittenTest extends TestCase
 		$this->assertSame('', $scope['printed']);
 		$this->assertSame('Weekly', config_get_path('installedpackages/pfblockerngdnsbl/config/0/cron'));
 		$this->assertFileExists("{$this->dir}/pending");
+	}
+
+	/** @return array<string, array{string, string}> message, box style */
+	public static function groupListMessages(): array
+	{
+		return [
+			'not deleted' => ['Could not delete [ Type: DNSBL Groups, Name: Ads ]: the configuration could not be written, so nothing was changed.', 'danger'],
+			'deleted'     => ['Removed [ Type: DNSBL Groups, Name: Ads ]', 'success'],
+		];
+	}
+
+	#[DataProvider('groupListMessages')]
+	public function testTheGroupListShowsAFailedDeleteAsAnError(string $message, string $style): void
+	{
+		$_REQUEST = ['savemsg' => $message];
+		$GLOBALS['pfb_test_info_boxes'] = [];
+		try {
+			$this->evaluate($this->region('category', "if ((\$savemsg = pfb_savemsg_read()) !== '') {", '?>'), [], [], TRUE);
+			$this->assertSame([[$message, $style]], array_map(static fn (array $box): array => array_slice($box, 0, 2), $GLOBALS['pfb_test_info_boxes']));
+		} finally {
+			$_REQUEST = [];
+			unset($GLOBALS['pfb_test_info_boxes']);
+		}
 	}
 
 	// ----- DNSBL Category -----
