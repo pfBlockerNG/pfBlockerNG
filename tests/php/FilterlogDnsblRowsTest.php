@@ -58,7 +58,7 @@ final class FilterlogDnsblRowsTest extends TestCase
 
 	/**
 	 * Scenario: a filter.log line stops before the IP version, and a packet is blocked after it.
-	 * Then the short line is skipped and the packet is logged.
+	 * Then the short line is skipped, no field it lacks is read, and the packet is logged.
 	 */
 	#[DataProvider('shortEvents')]
 	public function testAFirewallLineThatStopsEarlyIsSkippedAndTheNextPacketIsLogged(string $event): void
@@ -67,6 +67,9 @@ final class FilterlogDnsblRowsTest extends TestCase
 
 		$this->assertOnlyThePacketIsInTheBlockLog($logs['block']);
 		$this->assertSame(1, substr_count($logs['unified'], "\n"), "unified.log has the packet only\nunified.log:\n{$logs['unified']}");
+		// Reading a new Tracker ID warns once with that ID as the key; a missing field warns with its number, 0 to 23.
+		$missing = preg_grep('/Undefined array key \d{1,2} /', explode("\n", $this->filterlogRawStderr));
+		$this->assertSame([], array_values($missing ?: []), 'the daemon read no field the short line lacks');
 	}
 
 	/** @return array<string, string> the logs after the daemon read $line and then a blocked packet */
