@@ -14916,7 +14916,8 @@ function pfb_ip_dedup_family_member(bool $dup_on, array $list): bool {
 /**
  * The first and last address of a table entry, as binary strings of one length (4 bytes IPv4, 16 IPv6).
  *
- * @return array{string, string}|null NULL when the line is not an address or a network.
+ * @return array{string, string}|null NULL when the line is not an address or a network: no address, or a prefix length
+ *                                    that is not digits from 0 to the address length in bits.
  */
 function pfb_ip_cidr_range(string $entry): ?array {
 	$key   = pfb_pf_table_key(trim($entry));
@@ -14926,7 +14927,12 @@ function pfb_ip_cidr_range(string $entry): ?array {
 		return NULL;
 	}
 	$len  = strlen($low);
-	$bits = (int) substr($key, $slash + 1);
+	$bits = substr($key, $slash + 1);
+	// pfb_pf_table_key() writes a prefix length it takes as plain digits; any other line keeps its own text.
+	if (!ctype_digit($bits) || strlen($bits) > 3 || (int) $bits > $len * 8) {
+		return NULL;
+	}
+	$bits = (int) $bits;
 	$mask = substr(str_pad(str_repeat("\xff", $bits >> 3) . chr((0xFF << (8 - ($bits & 7))) & 0xFF), $len, "\0"), 0, $len);
 	return array($low, $low | ~$mask);
 }
@@ -15051,6 +15057,10 @@ function pfb_ip_apply_open(string $dbdir): array {
  * aliases take in $load, so an earlier table drops its entries before a later one needs the room. The caller loads
  * each alias from its alias file before it asks for the next one.
  *
+ * What a table held before its load is its stashed previous set. Only a table already short of its alias file is read
+ * from pf before its load. A table with no stashed set held its alias file, which this pass did not change, so it
+ * hands over no entry and is not read: a pass whose family tables all load reads none of them.
+ *
  * Once every alias is loaded, each family table of a touched family that is short of its alias file (its apply entry
  * is open: its load failed this pass, or an earlier pass left it short) is replaced from its alias file again, now
  * that the others hold their new sets. Every table still short then misses the entries it does not hold. Each other
@@ -15064,9 +15074,11 @@ function pfb_ip_apply_open(string $dbdir): array {
  * @param array<string, string>       $families  Alias => family ('_v4'/'_v6') of every Deny alias De-Duplication
  *                                               covers, in configuration order.
  * @param array<string, list<string>> $prev_sets Alias => the set its alias file held before this pass.
+ * @param callable|null               $write     The alias file write, as pfb_write_canonical_alias() takes it (tests).
  * @return \Generator<int, string, mixed, void>
  */
-function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $dbdir, array $load, array $families, array $prev_sets): \Generator {
+function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $dbdir, array $load, array $families, array $prev_sets,
+    ?callable $write = NULL): \Generator {
 	$load    = array_values(array_unique($load));
 	$rank    = array_flip(array_keys($families));
 	$members = array_values(array_filter($load, static fn (string $alias): bool => isset($families[$alias])));
@@ -15076,21 +15088,23 @@ function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $d
 		$order[] = isset($families[$alias]) ? array_shift($members) : $alias;
 	}
 
-	$open = pfb_ip_apply_open($dbdir);
-	$held = array();	// Alias => what its table held before this pass (a family table loaded this pass).
+	$open    = pfb_ip_apply_open($dbdir);
+	$held    = array();	// Alias => what its table held before this pass (a family table loaded this pass that may hand over entries).
+	$touched = array();	// Family => TRUE when one of its tables loaded this pass.
 	foreach ($order as $alias) {
 		if (isset($families[$alias])) {
-			// The stashed set is what an in-sync table holds; a short table, or one with no stashed set, is read.
-			$held[$alias] = !isset($open[$alias]) && !empty($prev_sets[$alias]) ? $prev_sets[$alias]
-			    : (pfb_ip_table_entries($pfctl_bin, $alias) ?? ($prev_sets[$alias] ?? array()));
+			$touched[$families[$alias]] = TRUE;
+			// The stashed set is what an in-sync table holds; a short table is read. A table with no stashed set holds
+			// its unchanged alias file, which it keeps whole: it hands over nothing, so nothing is held for it.
+			if (isset($open[$alias])) {
+				$held[$alias] = pfb_ip_table_entries($pfctl_bin, $alias) ?? ($prev_sets[$alias] ?? array());
+			} elseif (!empty($prev_sets[$alias])) {
+				$held[$alias] = $prev_sets[$alias];
+			}
 		}
 		yield $alias;
 	}
 
-	$touched = array();
-	foreach ($held as $alias => $unused) {
-		$touched[$families[$alias]] = TRUE;
-	}
 	$open = $touched === array() ? array() : pfb_ip_apply_open($dbdir);
 	foreach (array_keys($touched) as $family) {
 		$list  = array_keys($families, $family, TRUE);
@@ -15137,7 +15151,7 @@ function pfb_ip_dedup_family_walk(string $pfctl_bin, string $aliasdir, string $d
 				continue;
 			}
 			$names = implode(', ', array_keys(array_diff_key($missing, array($alias => TRUE))));
-			if (!pfb_write_canonical_alias($file, pfb_canonical_alias_set(implode("\n", array_merge($want, $keep))))) {
+			if (!pfb_write_canonical_alias($file, pfb_canonical_alias_set(implode("\n", array_merge($want, $keep))), $write)) {
 				// The table already loaded its alias file: add the kept entries to the table alone. No apply entry is
 				// opened, as its retry would replace the table from that file and drop them again.
 				pfb_logger(" De-Duplication [ {$family} ]: could not write {$file}; {$alias} keeps " . count($keep)

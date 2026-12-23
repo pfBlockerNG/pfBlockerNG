@@ -4958,6 +4958,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// mirror BEFORE this pass wrote the new one).  Captured in the write loop (below) so the
 	// no-rule-change reload site can compute add/del deltas without a second file read.
 	$pfb_alias_prev_sets = array();
+	// Alias => TRUE for an alias whose member list changed: its table is replaced whole, never by a delta.
+	$pfb_alias_replace_whole = array();
 
 	// ADR-40: hoist cross-list scope and feed-changed alias selection here — both
 	// inputs ($pfb['dup'], $pfb['drep'], $pfb['prep'], $pfb_feed_changed,
@@ -5182,7 +5184,12 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 								// A file that already holds the set is not rewritten (a save pass may have written it). A missing
 								// file "holds" an empty set too, so it is written.
 								if ((!$pfb_set_changed && is_readable($alias_mirror)) || pfb_write_canonical_alias($alias_mirror, $canonical_set)) {
-									$pfb_alias_prev_sets[$alias] = (empty($pfctlck) || $pfb_members_changed) ? array() : pfb_canonical_alias_set($prev_raw ?: '');
+									// A member-list change keeps the previous set (the De-Duplication family load reads it rather
+									// than the table) and is replaced whole.
+									$pfb_alias_prev_sets[$alias] = empty($pfctlck) ? array() : pfb_canonical_alias_set($prev_raw ?: '');
+									if ($pfb_members_changed) {
+										$pfb_alias_replace_whole[$alias] = TRUE;
+									}
 									$pfb_alias_lists[] = "{$alias}";
 								} else {
 									pfb_logger("\n Failed to write {$alias_mirror}: the {$alias} table is left as it is until the next pass.\n", 2);
@@ -5608,7 +5615,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 				    $pfb_alias_prev_sets) as $final) {
 					if (file_exists("{$pfb['aliasdir']}/{$final}.txt")) {
 						// ADR-40: compute delta from the stashed previous canonical set.
-						// Four cases always get force_rpl = TRUE here:
+						// Five cases always get force_rpl = TRUE here:
 						//   • every alias in the pass that consumed an ip_unlock, content-changed
 						//     or not: the unlock removed a host from the live table only, so a
 						//     delta from the mirror's last set never adds it back.
@@ -5617,6 +5624,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						//   • Aliases with no stashed previous set: ?? NULL → empty(NULL) = TRUE.
 						//   • Aliases with an open apply entry: the table is short of the last set,
 						//     so a delta from that set would not add what it lacks.
+						//   • Aliases whose member list changed ($pfb_alias_replace_whole), which also
+						//     stash their previous set for the De-Duplication family load.
 						// Otherwise a content-changed alias stashes its actual previous set
 						// (non-empty array), so force_rpl = FALSE and the delta path applies.
 						$mirror_path = "{$pfb['aliasdir']}/{$final}.txt";
@@ -5624,7 +5633,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						$previous    = $pfb_alias_prev_sets[$final] ?? $desired;
 						// Boot / empty-table signal: if the alias was not in the prev-set stash
 						// and the kernel table was empty, force a full replace.
-						$force_rpl   = $pfb_ip_unlock_forced || empty($pfb_alias_prev_sets[$final] ?? NULL) || isset($pfb_ip_open[$final]);
+						$force_rpl   = $pfb_ip_unlock_forced || empty($pfb_alias_prev_sets[$final] ?? NULL) || isset($pfb_ip_open[$final])
+						    || isset($pfb_alias_replace_whole[$final]);
 						pfb_apply_alias_delta(
 							$pfb['pfctl'],
 							$final,
