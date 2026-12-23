@@ -297,6 +297,12 @@ final class PfbDnsblExtractHostTest extends TestCase
 			'://192.168.1.0/24' => '192.168.1.0/24',
 			'://10.0.0.0/8^' => '10.0.0.0/8',
 			'://192.168.010.0/24^$important' => '192.168.10.0/24',
+			// issue #5640: a port at the very end of a scheme-less network row is a port, as after an address.
+			'192.168.1.0/24:80' => '192.168.1.0/24',
+			'192.168.1.0/24:1' => '192.168.1.0/24',
+			'192.168.1.0/24:65535' => '192.168.1.0/24',
+			'192.168.010.0/24:443' => '192.168.10.0/24',
+			'2001:db8::/32:80' => '2001:db8::/32',
 		];
 		$rows = [];
 		foreach ($lines as $line => $expected) {
@@ -324,6 +330,9 @@ final class PfbDnsblExtractHostTest extends TestCase
 			'192.168.256.0/24', '000.0.0.0/8', '0xc0.0xa8.1.0/24', '3232235876/24', '192.168.1/24', '999.1.1.1/24',
 			// An empty-scheme anchor takes the same CIDR rules; the host is not collected without its mask.
 			'://10.0.0.0/33^', '://192.168.1/24^',
+			// issue #5640: a network row with an empty port or one that is no port, or a bad network before a port.
+			'192.168.1.0/24:', '192.168.1.0/24:0', '192.168.1.0/24:65536', '192.168.1.0/24:99999', '192.168.1.0/24:080',
+			'192.168.1.0/33:80', '2001:db8::/129:80', '192.168.256.0/24:80',
 		];
 		$rows = [];
 		foreach ($lines as $line) {
@@ -351,12 +360,15 @@ final class PfbDnsblExtractHostTest extends TestCase
 		$controls = [
 			'192.168.1.0/' => '192.168.1.0', '192.168.1.0/abc' => '192.168.1.0', '192.168.1.0/24/' => '192.168.1.0',
 			'192.168.1.0/24#x' => '192.168.1.0', '192.168.1.0/+24' => '192.168.1.0', '192.168.1.0//24' => '192.168.1.0',
-			'192.168.1.0/24;x' => '192.168.1.0', '192.168.1.0/24?x' => '192.168.1.0', '192.168.1.0/24:80' => '192.168.1.0',
+			'192.168.1.0/24;x' => '192.168.1.0', '192.168.1.0/24?x' => '192.168.1.0',
 			"192.168.1.0/2\u{FF14}" => '192.168.1.0', '192.168.1.0/24^' => '192.168.1.0', '192.168.1.0/-1' => '192.168.1.0',
 			'192.168.1.0/ 24' => '192.168.1.0',
 			'http://192.168.1.0/24' => '192.168.1.0',
 			'192.168.1.0:80/24' => '192.168.1.0',
 			'3232235876/' => '3232235876', '[2001:db8::]/32' => '2001:db8::',
+			// issue #5640: only a port at the very end counts; in brackets, or after a scheme, '/<digits>' is a path.
+			'192.168.1.0/24:8080/x' => '192.168.1.0', '192.168.1.0/24:80/' => '192.168.1.0', '192.168.1.0/24:80x' => '192.168.1.0',
+			'[2001:db8::]/32:80' => '2001:db8::', 'http://192.168.1.0/24:80' => '192.168.1.0',
 			'example.com/24' => 'example.com', '/24' => '',
 			'cdn.example.com/v1.2/3' => 'cdn.example.com', 'example.com/path/setup_1.0/1' => 'example.com',
 			'example.com/1.2.3.4/24' => 'example.com',
@@ -485,5 +497,28 @@ final class PfbDnsblExtractHostTest extends TestCase
 		foreach ([TRUE, FALSE] as $strict) {
 			$this->assertSame('5.8.0.67', $this->extract('://5.8.67', $strict), 'strict=' . var_export($strict, TRUE));
 		}
+	}
+
+	/** @return array<string, array{string, string|false}> */
+	public static function networkRowPortAllowPortsProvider(): array
+	{
+		return [
+			'network, port'        => ['192.168.1.0/24:80', '192.168.1.0/24'],
+			'IPv6 network, port'   => ['2001:db8::/32:80', '2001:db8::/32'],
+			'network, empty port'  => ['192.168.1.0/24:', FALSE],
+			'network, bad port'    => ['192.168.1.0/24:99999', FALSE],
+			'bad prefix, port'     => ['192.168.1.0/33:80', FALSE],
+			'network, port, path'  => ['192.168.1.0/24:8080/x', '192.168.1.0'],
+			'bracketed IPv6, port' => ['[2001:db8::]/32:80', '2001:db8::'],
+		];
+	}
+
+	/** issue #5640: Allow Ports reads a network row with a port as the other modes do. */
+	#[DataProvider('networkRowPortAllowPortsProvider')]
+	public function testAllowPortsReadsANetworkRowWithAPortAsTheOtherModes(string $line, string|false $expected): void
+	{
+		$skipped = 0;
+		$this->assertSame($expected, pfb_dnsbl_extract_host($line, TRUE, 'hdr', $line, 5, $this->parseErr, $skipped, TRUE));
+		$this->assertSame($expected === FALSE, is_file($this->parseErr), 'a refused row is logged, a loaded one is not');
 	}
 }
