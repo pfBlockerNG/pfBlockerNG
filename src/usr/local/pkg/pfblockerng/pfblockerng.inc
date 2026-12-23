@@ -16264,12 +16264,13 @@ function pfb_dnsbl_unlock_lines() {
 			}
 			// PFBL-01: the store is re-read from a plain file; re-validate each
 			// domain before it enters the manifest (skip the row + log on failure).
-			if (pfb_alerts_post_domain($domain, 'pfb_dnsbl_unlock_lines') === '') {
+			$clean = pfb_alerts_post_domain($domain, 'pfb_dnsbl_unlock_lines');
+			if ($clean === '') {
 				pfb_logger("\npfb_dnsbl_unlock_lines: Unlock domain failed validation [ " .
 					substr(htmlspecialchars($domain), 0, 100) . " ] *skipping*", 2);
 				continue;
 			}
-			$out[] = $domain;
+			$out[] = $clean;
 		}
 	}
 	return $out;
@@ -24484,10 +24485,13 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 	$entry_detail	= NULL;
 	$url_route	= '';
 	if ($format == 'whois') {
-		if (empty(pfb_filter($list_url, PFB_FILTER_DOMAIN, 'pfb_download'))) {
+		// The checked name is the one looked up: it drops an invisible character after the root dot.
+		$checked = pfb_filter($list_url, PFB_FILTER_DOMAIN, 'pfb_download');
+		if (empty($checked)) {
 			pfb_logger("\n Failed", 2);
 			return PfbDownloadResult::failure();
 		}
+		$list_url = (string) $checked;
 	}
 	elseif ($format == 'asn') {
 		if (empty(pfb_filter($list_url, PFB_FILTER_ALNUM, 'pfb_download'))) {
