@@ -690,6 +690,35 @@ final class DnsListenVipLifecycleTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_vip_bring_down_calls'], 'the old VIP stays up');
 	}
 
+	/** Given such a list, When the VIP only moves to another interface, Then the list keeps naming it: the address did not change. */
+	#[\PHPUnit\Framework\Attributes\TestWith(['unknown'])]
+	#[\PHPUnit\Framework\Attributes\TestWith(['vip-only'])]
+	public function testAListThatIsLeftAloneKeepsAVipThatOnlyMoves(string $why): void
+	{
+		$vip = $this->advertisedVip();
+		config_set_path('dhcpdv6/lan/dnsserver', ['2001:db8::1', $vip, '2001:db8::9']);
+		$this->leaveListAlone($why);
+		PfbConfig::write('gen/pfb_dns_listen_interface', 'lan');
+		$this->assertTrue(pfb_dns_listen_vips_apply());
+		$this->assertSame([$vip, $vip], [array_column($GLOBALS['pfb_test_vip_live_calls'], 1)[0]['subnet'], array_column($GLOBALS['pfb_test_vip_live_calls'], 1)[1]['subnet']], 'the same VIP went down and came up');
+		$this->assertSame(['2001:db8::1', $vip, '2001:db8::9'], config_get_path('dhcpdv6/lan/dnsserver'));
+		$this->assertSame([$vip], $this->ledger()['dhcpdv6/lan/dnsserver'] ?? NULL);
+	}
+
+	/** DHCP and RA are regenerated for such a list, and the log names it. */
+	public function testReplacingTheVipInAListThatIsLeftAloneIsServedAndLogged(): void
+	{
+		$this->advertisedVip();
+		$this->leaveListAlone('unknown');
+		$this->takeVipAway('replaced');
+		$this->assertTrue(pfb_dns_listen_vips_apply());
+		$this->assertContains('services_dhcpd_configure', array_column($GLOBALS['pfb_test_service_calls'], 0));
+		$log = (string) @file_get_contents($GLOBALS['pfb']['log']);
+		foreach (['dnsserver', 'radnsserver'] as $list) {
+			$this->assertStringContainsString("dhcpdv6/lan/{$list} named the Resolver VIP that is replaced; it names fd12:3456::99 now", $log);
+		}
+	}
+
 	/** Makes the apply leave the LAN's DHCPv6 list alone: the LAN's own address is unknown, or VIP-only mode and a server of the admin's own. */
 	private function leaveListAlone(string $why): void
 	{
