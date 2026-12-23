@@ -719,10 +719,10 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		if (strpos($line, '-') !== FALSE && strpos($line, ':') !== FALSE) {
 			$matches = array_map('trim', explode('-', $line));
 			// ip_range_to_subnet_array() takes an end with a zone and computes networks outside the range. A row whose two
-			// halves are not both addresses (networks neither) is no range: it is searched below (issue #5449).
+			// halves are not both addresses or networks is no range: it is searched below (issue #5449). Two networks load as such.
 			if (count($matches) == 2 && !str_contains($raw_line, "\0") && !str_contains($line, '%') &&
-			    validate_ipv6($matches[0]) && validate_ipv6($matches[1]) && !str_contains($line, '/')) {
-				$a_cidr = ip_range_to_subnet_array($matches[0], $matches[1]);
+			    validate_ipv6($matches[0]) && validate_ipv6($matches[1])) {
+				$a_cidr = str_contains($line, '/') ? $matches : ip_range_to_subnet_array($matches[0], $matches[1]);
 				if (!empty($a_cidr)) {
 					foreach ($a_cidr as $cidr) {
 						if (!empty($cidr)) {
