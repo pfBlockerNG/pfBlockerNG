@@ -8371,8 +8371,9 @@ def evaluate_domain(
             # ADR-08: a Confusable BLOCK reports the dual-form (xn-- [decoded] script)
             # instead of the bare A-label, so the dnsbl.log line / alerts page are
             # actionable. Only set on the homoglyph block path; the All-IDN feed and every
-            # other stratum keep b_eval = q_name untouched.
-            if idn_block_b_eval is not None:
+            # other stratum keep b_eval = q_name untouched. A CNAME target's block keeps its
+            # name (issue #5302): the Alerts page acts on b_eval of a _CNAME row.
+            if idn_block_b_eval is not None and not is_cname:
                 b_eval = idn_block_b_eval
 
     # Resolution stratum. FAST PATH (important_rules False): the historical "a block is
