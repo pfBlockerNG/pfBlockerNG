@@ -84,6 +84,14 @@ use PHPUnit\Framework\TestCase;
  *     skip-seed guard (a defensive no-fatal patch, not a real fix) is now dead
  *     code and removed; its regression test is updated to pin the row being
  *     correctly SEEDED instead of merely left alone.
+ *
+ *   Scenario: issue #5456 -- a host inside a feed network wider than /8
+ *             (IPv6: wider than /16) names that feed
+ *     198.0.0.0/7 holds 199.51.100.9, 192.0.0.0/4 and 128.0.0.0/1 hold
+ *     203.0.113.9, and 2000::/3 holds 2001:db8::5, even when the entry's first
+ *     octet or group differs from the host's. An address outside that network
+ *     stays Unknown/Unknown. A /8 (IPv6: /16) or narrower entry whose first
+ *     octet or group matches the host still names that feed.
  */
 #[CoversFunction('pfb_match_reported_cidr')]
 #[CoversFunction('pfb_ip_match_folders')]
@@ -1317,5 +1325,275 @@ final class IpPrefetchTest extends TestCase
 			"expected a non-ET row's validate_file_cmd shape to stay unchanged, got "
 				. var_export($rq['validate_file_cmd'], true)
 		);
+	}
+
+	// ------------------------------------------------------------------------------
+	// issue #5456: a host inside a feed network wider than /8 (IPv6: wider than
+	// /16) names that feed, for any prefix width
+	// ------------------------------------------------------------------------------
+
+	/**
+	 * Per-row find_reported_header() and batched pfb_find_reported_headers() must
+	 * both name $feed/$entry for $host. One temp feed file, removed afterwards.
+	 *
+	 * @param array{0:string,1:string} $expected
+	 */
+	private function assertReportedHeaderNamesFeed(string $feed, string $entry, string $host, array $expected, string $scenario): void
+	{
+		$tmp = sys_get_temp_dir() . '/pfb_5456_' . bin2hex(random_bytes(6));
+		$this->assertTrue(mkdir($tmp, 0777, true), "could not create the test fixture dir {$tmp}");
+		file_put_contents("{$tmp}/{$feed}.txt", $entry . "\n");
+		$folder = "{$tmp}/*.txt";
+
+		try {
+			$perRow = find_reported_header($host, $folder, FALSE);
+			$batched = pfb_find_reported_headers([$host], $folder, FALSE);
+			$batchedRow = $batched[$host] ?? null;
+			$this->assertSame(
+				['per-row' => $expected, 'batched' => $expected],
+				['per-row' => $perRow, 'batched' => $batchedRow],
+				"[{$scenario}] expected find_reported_header() and pfb_find_reported_headers('{$host}') to return "
+					. var_export($expected, true)
+					. ', got per-row ' . var_export($perRow, true)
+					. ', batched ' . var_export($batchedRow, true)
+			);
+		} finally {
+			rmdir_recursive($tmp);
+		}
+	}
+
+	/**
+	 * Scenario: a host inside a feed network wider than /8 names that feed.
+	 *
+	 * Given: WideFeed lists 198.0.0.0/7, which holds 199.51.100.9. The entry
+	 * starts with 198 and the host starts with 199.
+	 * When: the per-row lookup and the batched lookup both run.
+	 * Then: each returns ['WideFeed', '198.0.0.0/7'].
+	 */
+	public function test_a_host_inside_a_feed_network_wider_than_slash_8_names_that_feed(): void
+	{
+		$this->assertReportedHeaderNamesFeed(
+			'WideFeed',
+			'198.0.0.0/7',
+			'199.51.100.9',
+			['WideFeed', '198.0.0.0/7'],
+			'IPv4 /7 whose first octet differs from the host'
+		);
+	}
+
+	/**
+	 * Scenario: a host inside a /4 feed network names that feed.
+	 *
+	 * Given: WideFeed lists 192.0.0.0/4, which holds 203.0.113.9.
+	 * When: both lookups run.
+	 * Then: each returns ['WideFeed', '192.0.0.0/4'].
+	 */
+	public function test_a_host_inside_a_slash_4_feed_network_names_that_feed(): void
+	{
+		$this->assertReportedHeaderNamesFeed(
+			'WideFeed',
+			'192.0.0.0/4',
+			'203.0.113.9',
+			['WideFeed', '192.0.0.0/4'],
+			'IPv4 /4 whose first octet differs from the host'
+		);
+	}
+
+	/**
+	 * Scenario: a host inside a /1 feed network names that feed.
+	 *
+	 * Given: WideFeed lists 128.0.0.0/1, which holds 203.0.113.9.
+	 * When: both lookups run.
+	 * Then: each returns ['WideFeed', '128.0.0.0/1'].
+	 */
+	public function test_a_host_inside_a_slash_1_feed_network_names_that_feed(): void
+	{
+		$this->assertReportedHeaderNamesFeed(
+			'WideFeed',
+			'128.0.0.0/1',
+			'203.0.113.9',
+			['WideFeed', '128.0.0.0/1'],
+			'IPv4 /1 whose first octet differs from the host'
+		);
+	}
+
+	/**
+	 * Scenario: a host inside an IPv6 /3 feed network names that feed.
+	 *
+	 * Given: WideFeed lists 2000::/3, which holds 2001:db8::5. The entry's first
+	 * group is 2000 and the host's first group is 2001.
+	 * When: both lookups run.
+	 * Then: each returns ['WideFeed', '2000::/3'].
+	 */
+	public function test_a_host_inside_an_ipv6_slash_3_feed_network_names_that_feed(): void
+	{
+		$this->assertReportedHeaderNamesFeed(
+			'WideFeed',
+			'2000::/3',
+			'2001:db8::5',
+			['WideFeed', '2000::/3'],
+			'IPv6 /3 whose first group differs from the host'
+		);
+	}
+
+	/**
+	 * Scenario: a host inside an IPv6 /7 feed network names that feed.
+	 *
+	 * Given: WideFeed lists 2a00::/7, which holds 2b00::5. The entry's first
+	 * group is 2a00 and the host's first group is 2b00.
+	 * When: both lookups run.
+	 * Then: each returns ['WideFeed', '2a00::/7'].
+	 */
+	public function test_a_host_inside_an_ipv6_slash_7_feed_network_names_that_feed(): void
+	{
+		$this->assertReportedHeaderNamesFeed(
+			'WideFeed',
+			'2a00::/7',
+			'2b00::5',
+			['WideFeed', '2a00::/7'],
+			'IPv6 /7 whose first group differs from the host'
+		);
+	}
+
+	/**
+	 * Scenario: a host inside an IPv6 /8 feed network names that feed.
+	 *
+	 * Given: WideFeed lists 2a00::/8, which holds 2aff::1. The entry's first group is
+	 * 2a00 and the host's first group is 2aff.
+	 * When: both lookups run.
+	 * Then: each returns ['WideFeed', '2a00::/8'].
+	 */
+	public function test_a_host_inside_an_ipv6_slash_8_feed_network_names_that_feed(): void
+	{
+		$this->assertReportedHeaderNamesFeed(
+			'WideFeed',
+			'2a00::/8',
+			'2aff::1',
+			['WideFeed', '2a00::/8'],
+			'IPv6 /8 whose first group differs from the host'
+		);
+	}
+
+	/**
+	 * Scenario: a host inside an IPv6 /15 feed network names that feed.
+	 *
+	 * Given: WideFeed lists 2000::/15, which holds 2001:db8::5.
+	 * When: both lookups run.
+	 * Then: each returns ['WideFeed', '2000::/15'].
+	 */
+	public function test_a_host_inside_an_ipv6_slash_15_feed_network_names_that_feed(): void
+	{
+		$this->assertReportedHeaderNamesFeed(
+			'WideFeed',
+			'2000::/15',
+			'2001:db8::5',
+			['WideFeed', '2000::/15'],
+			'IPv6 /15 whose first group differs from the host'
+		);
+	}
+
+	/**
+	 * Scenario: an address outside a wide feed network stays Unknown.
+	 *
+	 * Given: a feed that lists only one wide network, and a host outside it
+	 * (200.1.2.3 against 198.0.0.0/7; 4000::1 against 2000::/3).
+	 * When: both lookups run.
+	 * Then: each returns ['Unknown', 'Unknown'].
+	 */
+	public function test_an_address_outside_a_wide_feed_network_stays_unknown(): void
+	{
+		$unknown = ['Unknown', 'Unknown'];
+		$this->assertReportedHeaderNamesFeed(
+			'WideFeed',
+			'198.0.0.0/7',
+			'200.1.2.3',
+			$unknown,
+			'IPv4 host outside 198.0.0.0/7'
+		);
+		$this->assertReportedHeaderNamesFeed(
+			'WideFeed',
+			'2000::/3',
+			'4000::1',
+			$unknown,
+			'IPv6 host outside 2000::/3'
+		);
+	}
+
+	/**
+	 * Scenario: a /8-or-narrower feed network with the same first octet still
+	 * names that feed.
+	 *
+	 * Given: 199.0.0.0/8 holds 199.51.100.9, 203.0.113.0/24 holds 203.0.113.9,
+	 * and 2001::/16 holds 2001:db8::5. Each entry's first octet or group matches
+	 * the host.
+	 * When: both lookups run.
+	 * Then: each names that feed and entry.
+	 */
+	public function test_a_slash_8_or_narrower_feed_network_with_the_same_first_octet_still_names_that_feed(): void
+	{
+		$this->assertReportedHeaderNamesFeed(
+			'NarrowFeed',
+			'199.0.0.0/8',
+			'199.51.100.9',
+			['NarrowFeed', '199.0.0.0/8'],
+			'IPv4 /8 with the same first octet'
+		);
+		$this->assertReportedHeaderNamesFeed(
+			'NarrowFeed',
+			'203.0.113.0/24',
+			'203.0.113.9',
+			['NarrowFeed', '203.0.113.0/24'],
+			'IPv4 /24 with the same first octet'
+		);
+		$this->assertReportedHeaderNamesFeed(
+			'NarrowFeed',
+			'2001::/16',
+			'2001:db8::5',
+			['NarrowFeed', '2001::/16'],
+			'IPv6 /16 with the same first group'
+		);
+	}
+
+	/**
+	 * Scenario: an entry that starts with the host's first octet or group still wins
+	 * over a wider network listed before it.
+	 *
+	 * Given: the host is inside both a wide network that starts with another number
+	 * and a narrower entry that starts with the host's own first octet (IPv6: first
+	 * group), and the wide network comes first: earlier in the same file, or in a
+	 * feed file whose name sorts first.
+	 * When: the per-row lookup and the batched lookup both run.
+	 * Then: each names the narrower entry, as it did before wide networks were looked
+	 * at, so a row that named a feed keeps naming the same one.
+	 */
+	public function test_an_entry_with_the_hosts_first_octet_still_wins_over_a_wider_network_listed_first(): void
+	{
+		$cases = [
+			'IPv4, one file' => [['MixFeed' => "198.0.0.0/7\n199.0.0.0/8\n"], '199.51.100.9', ['MixFeed', '199.0.0.0/8']],
+			'IPv4, two files' => [['AWide' => "198.0.0.0/7\n", 'BNarrow' => "199.51.100.0/24\n"], '199.51.100.9', ['BNarrow', '199.51.100.0/24']],
+			'IPv6, one file' => [['MixFeed' => "2000::/3\n2001:db8::/32\n"], '2001:db8::5', ['MixFeed', '2001:db8::/32']],
+		];
+		foreach ($cases as $scenario => [$files, $host, $expected]) {
+			$tmp = sys_get_temp_dir() . '/pfb_5456_' . bin2hex(random_bytes(6));
+			$this->assertTrue(mkdir($tmp, 0777, true), "could not create the test fixture dir {$tmp}");
+			foreach ($files as $feed => $body) {
+				file_put_contents("{$tmp}/{$feed}.txt", $body);
+			}
+			$folder = "{$tmp}/*.txt";
+
+			try {
+				$perRow = find_reported_header($host, $folder, FALSE);
+				$batchedRow = pfb_find_reported_headers([$host], $folder, FALSE)[$host] ?? null;
+				$this->assertSame(
+					['per-row' => $expected, 'batched' => $expected],
+					['per-row' => $perRow, 'batched' => $batchedRow],
+					"[{$scenario}] expected both lookups of '{$host}' to name " . var_export($expected, true)
+						. ', got per-row ' . var_export($perRow, true)
+						. ', batched ' . var_export($batchedRow, true)
+				);
+			} finally {
+				rmdir_recursive($tmp);
+			}
+		}
 	}
 }
