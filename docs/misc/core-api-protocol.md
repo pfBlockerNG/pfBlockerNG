@@ -90,7 +90,8 @@ the `set-counters` operation for the counters of pfBlockerNG's sets, the `kill-l
   [temporary IP unlock](#settemporaryipunlocks) is queued and carried out once the Outpost can be reached, unless it has ended by then. An Update a caller asked for
   fails, with the reason in its log, which `GetUpdate` answers, and is the caller's to ask for again: a platform that asked for an
   `apply` Update and sees it end as failed has to ask again, unless its [settings file](#settings-backends) carries the
-  `pendingToken` of the change, for which Core asks again itself, but only on its schedule: at a quarter hour inside the apply window. With `--settings-backend-cmd outpost:settings` Core does not start without the Outpost.
+  `pendingToken` of the change, for which Core asks again itself, but only on its schedule: at a quarter hour inside the apply window with nothing else due, and
+  not while scheduled work is off. With `--settings-backend-cmd outpost:settings` Core does not start without the Outpost.
 - **Who may reach the socket:** the platform must give access to the socket's folder to nobody but the Outpost's and Core's users. Whoever can
   listen at `PATH` receives the jobs with their data (settings with their secrets, and the descriptors that go with them), and
   decides what Core is told of them. Whoever can connect there can ask for every job. Core checks neither the folder nor who listens, and
@@ -377,14 +378,16 @@ restart of Core and of the platform: a string of 1 to 64 printable ASCII charact
 new for each change that needs an apply and otherwise leaves as it was. Core records the token it applied last (`appliedToken` in
 `updater.json`), and the change waits for an apply while the file holds another one. It then counts as `platform.pendingApply`
 does for the adapter: Core starts the `apply` Update at the next quarter hour inside the apply window with nothing else due and scheduled work on, or
-at once on a [`SettingsChanged`](#settingschanged) with `pendingApply` inside the window.
+at once on a [`SettingsChanged`](#settingschanged) with `pendingApply` inside the window. A file that switches the package off
+does not wait for the window.
 
 - **What settles it:** an `apply` Update, or a `manual` Update of scope `both`, whose apply succeeded, and only the token that
   Update read at its start: one placed while it runs still waits. An Update whose apply fails, or that is skipped or ends before its record,
   leaves the change waiting, and so does a `retry`, `scheduled` or one-scope Update (as issue #4621).
 - **What does not wait:** a file without the member, or with `null`, and a file placed again with the token applied last, as after
-  a rollback before any Update took up the change. Once an Update began to build the lists of another file, or ran
-  for one that switches the package off, the earlier file waits when it is placed again, whatever became of that Update.
+  a rollback before any Update took up the change. Once an Update began to build the lists of another file, or an
+  `apply` Update began to take the package down for one that switches it off, the earlier file waits when it is placed again,
+  whatever became of that Update.
 - **A token outside the rule** does not refuse the file or lose the change (as issue #4263): Core logs it, and uses a mark
   derived from the value's bytes in its place, so that the change waits until an apply succeeds.
 - **An `updater.json` that is missing or cannot be read** records no token, so a file that holds one is applied once more.
@@ -2300,7 +2303,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   `ip-aggregate` or `geo-catalog` resource and no removal: the Outpost takes the package down (its rules, and the pfB
   tables its teardown removes), and the store keeps its resources. The feeds pending stay pending until the package is on again. While the switch is off, Core's quarter hour reads
   the settings backend again and starts nothing but an `apply` Update, and that only while `platform.pendingApply` is
-  true, or the settings file's `pendingToken` waits, and `ingest.scheduledWorkDisabled` is false: the save that turned the package off could not start its own
+  true, the settings file's `pendingToken` waits, or an earlier apply failed, and `ingest.scheduledWorkDisabled` is false: the save that turned the package off could not start its own
   (`conflict`). A package resync of a switched-off package (an install or upgrade) asks for an `apply` too, with its
   lifecycle: its apply, not a skipped `manual` Update, settles the change the resync marks pending (an apply that fails or
   is deferred leaves it pending).

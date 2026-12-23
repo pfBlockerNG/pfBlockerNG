@@ -119,7 +119,7 @@ func fileToken(raw json.RawMessage) (token, fault string) {
 		return token, ""
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(raw)),
-		"the settings file's pendingToken is not 1 to 64 printable ASCII characters: its change waits for an apply all the same"
+		"the settings file's pendingToken is not 1 to 64 printable ASCII characters without spaces: its change waits for an apply all the same"
 }
 
 // Write stores values as revision expected+1 when the file is at expected (0: there is none): the new file whole and synced,

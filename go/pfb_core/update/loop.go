@@ -121,7 +121,8 @@ var stages = []struct {
 // refusedScript is a stored list script an Update named refused, once per kind, group, slot and name.
 type refusedScript struct{ kind, group, slot, name string }
 
-// updater is one run of the loop. The snapshot and its token stay in memory: nothing of them is written anywhere.
+// updater is one run of the loop. The snapshot and the adapter's token stay in memory: nothing of them is
+// written anywhere. The settings file's token is written once it is applied (settle).
 type updater struct {
 	loop        Loop
 	req         Request

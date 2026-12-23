@@ -81,7 +81,7 @@ func TestPackageOffStartsNoApplyWhileScheduledWorkIsDisabled(t *testing.T) {
 //
 // GIVEN a settings file that turns the package off and holds a token no apply has applied
 // WHEN the scheduler's quarter hour reads the switch
-// THEN packageOff reports an apply to start, and none while scheduled work is disabled.
+// THEN packageOff reports an apply to start, and none while scheduled work is disabled or once that token was applied.
 func TestPackageOffStartsTheApplyOfASettingsFilesToken(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "settings")
 	for _, disabled := range []bool{false, true} {
@@ -94,5 +94,15 @@ func TestPackageOffStartsTheApplyOfASettingsFilesToken(t *testing.T) {
 		if off, pending := packageOff(t.TempDir(), st)(); !off || pending == disabled {
 			t.Errorf("scheduledWorkDisabled %t: packageOff = off=%t pending=%t, want off=true pending=%t", disabled, off, pending, !disabled)
 		}
+	}
+	replaceFile(t, file, tokenDocument(t, `"tok-A"`, map[string]any{"ingest": map[string]any{"packageDisabled": true}}), 0o600)
+	st, err := settings.Load(&settings.PlatformFile{Path: file}, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "updater.json"), `{"appliedToken":"tok-A"}`)
+	if off, pending := packageOff(dir, st)(); !off || pending {
+		t.Errorf("the token was applied: packageOff = off=%t pending=%t, want off=true pending=false", off, pending)
 	}
 }

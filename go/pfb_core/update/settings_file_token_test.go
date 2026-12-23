@@ -75,10 +75,41 @@ func atStage(t *testing.T, name string, f func()) {
 	}
 }
 
+// GIVEN a file that switches the package off, and a state file that cannot be written
+// WHEN its apply Update runs
+// THEN the apply takes the package down all the same.
+func TestAPackageIsTakenDownWithoutARecordOfIt(t *testing.T) {
+	fx := newFileFixture(t)
+	fx.place(t, `"tok-A"`)
+	if err := fx.update(t, Request{Trigger: "apply"}); err != nil {
+		t.Fatal(err)
+	}
+	fx.settings["ingest"]["packageDisabled"] = true
+	fx.place(t, `"tok-B"`)
+	atStage(t, "work-list", func() { // its lock cannot be opened
+		lock := filepath.Join(fx.state, updaterStateName+".lock")
+		if err := os.RemoveAll(lock); err != nil {
+			t.Error(err)
+		}
+		mkdirs(t, lock)
+	})
+	if err := fx.update(t, Request{Trigger: "apply"}); err == nil {
+		t.Error("the Update hides that it could not record the token")
+	}
+	if n := fx.applyRuns(t); n != 2 {
+		t.Fatalf("the apply ran %d times, want two: the takedown did not run", n)
+	}
+	if !fx.waits(t) {
+		t.Error("the change no longer waits, though nothing recorded it")
+	}
+}
+
 // WHEN an Update that settles no token applies the file applied last THEN that file still does not wait.
 func TestTheFileAppliedLastWaitsForNoFurtherApply(t *testing.T) {
 	fx := newFileFixture(t)
-	fx.place(t, `"tok-A"`)
+	if fx.place(t, `"tok-A"`); !fx.waits(t) {
+		t.Fatal("before any Update the change does not wait")
+	}
 	for _, req := range []Request{{Trigger: "apply"}, {Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, {Trigger: "manual", Scope: "ip", Force: "parse"}} {
 		if err := fx.update(t, req); err != nil {
 			t.Fatal(err)
@@ -236,17 +267,10 @@ func TestOnlyAWalkOfEveryFeedSettlesASettingsFilesToken(t *testing.T) {
 func TestATokenPlacedWhileAnUpdateRunsStillWaits(t *testing.T) {
 	fx := newFileFixture(t)
 	fx.place(t, `"tok-A"`)
-	prev := boundary
-	t.Cleanup(func() { boundary = prev })
-	boundary = func(name string) {
-		if name == "work-list" {
-			fx.place(t, `"tok-B"`)
-		}
-	}
+	atStage(t, "work-list", func() { fx.place(t, `"tok-B"`) })
 	if err := fx.update(t, Request{Trigger: "apply"}); err != nil {
 		t.Fatal(err)
 	}
-	boundary = prev
 	if !fx.waits(t) {
 		t.Error("the change placed during the Update does not wait")
 	}

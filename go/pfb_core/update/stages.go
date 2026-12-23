@@ -507,7 +507,10 @@ func (u *updater) changeDetection() error {
 		// whatever the window (owner, 2026-12-11): the window paces Updates, it does not delay switching the package off.
 		u.plan = worklist.Plan{Decision: worklist.Nothing, PendingFeeds: u.pending}
 		if u.supersede() {
-			return u.saveState()
+			// The takedown runs without this record too; the settle and the end of the Update write it again.
+			if err := u.saveState(); err != nil {
+				u.sinks.Line(true, "Core Updater: the state could not be saved before the package is taken down: %s\n", oneLine(err))
+			}
 		}
 		return nil
 	}
