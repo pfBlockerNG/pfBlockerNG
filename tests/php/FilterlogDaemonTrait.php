@@ -71,9 +71,11 @@ trait FilterlogDaemonTrait
 	 * @param ?callable(string): void $beforeStart called with the sandbox root just before the daemon starts
 	 * @param ?callable(string, resource): void $beforeInputEnds called with the sandbox root and the daemon's input
 	 *        after $lines are written, before the input is closed; it may write more lines
+	 * @param array<string, string> $pfb $pfb settings the daemon uses instead of the sandbox defaults;
+	 *        {root} in a value is the sandbox root
 	 * @return array{logs: array<string, string>, cache: string, stderr: string, root: string}
 	 */
-	protected function runFilterlogLines(array $rules, array $lines, array $files = [], array $members = [], ?callable $beforeStart = NULL, ?callable $beforeInputEnds = NULL): array
+	protected function runFilterlogLines(array $rules, array $lines, array $files = [], array $members = [], ?callable $beforeStart = NULL, ?callable $beforeInputEnds = NULL, array $pfb = []): array
 	{
 		$root = sys_get_temp_dir() . '/pfb_filterlog_' . bin2hex(random_bytes(8));
 		$this->filterlogRoots[] = $root;
@@ -127,7 +129,7 @@ trait FilterlogDaemonTrait
 		}
 
 		$stderr = '';
-		$this->spawnFilterlogDaemon($root, $pfctl, implode("\n", $lines) . "\n", $stderr, $beforeInputEnds);
+		$this->spawnFilterlogDaemon($root, $pfctl, implode("\n", $lines) . "\n", $stderr, $beforeInputEnds, $pfb);
 		$logs = [];
 		foreach (['ip_block.log' => 'block', 'ip_permit.log' => 'permit', 'ip_match.log' => 'match', 'unified.log' => 'unified'] as $file => $key) {
 			$path = $root . '/log/' . $file;
@@ -340,13 +342,14 @@ trait FilterlogDaemonTrait
 		return implode(',', $fields);
 	}
 
-	private function spawnFilterlogDaemon(string $root, string $pfctl, string $stdin, string &$stderr, ?callable $beforeInputEnds = NULL): int
+	private function spawnFilterlogDaemon(string $root, string $pfctl, string $stdin, string &$stderr, ?callable $beforeInputEnds = NULL, array $settings = []): int
 	{
 		$bootstrap = __DIR__ . '/bootstrap.php';
 		$code = <<<'PHP'
 			$root = $argv[1];
 			$bootstrap = $argv[2];
 			$pfctl = $argv[3];
+			$settings = json_decode($argv[4], TRUE);
 			require $bootstrap;
 			date_default_timezone_set('UTC');
 			$pfb = &$GLOBALS['pfb'];
@@ -375,6 +378,9 @@ trait FilterlogDaemonTrait
 			$pfb['rdns'] = FALSE;
 			$pfb['sqlite_timeout'] = 1000;
 			$pfb['script'] = '/bin/true';
+			foreach ($settings as $key => $value) {
+				$pfb[$key] = str_replace('{root}', $root, $value);
+			}
 			if (!function_exists('convert_real_interface_to_friendly_descr')) {
 				function convert_real_interface_to_friendly_descr($interface) {
 					return 'LAN';
@@ -405,7 +411,7 @@ trait FilterlogDaemonTrait
 			pfb_daemon_filterlog();
 			PHP;
 		$proc = proc_open(
-			[PHP_BINARY, '-d', 'display_errors=stderr', '-r', $code, $root, $bootstrap, $pfctl],
+			[PHP_BINARY, '-d', 'display_errors=stderr', '-r', $code, $root, $bootstrap, $pfctl, json_encode((object) $settings)],
 			[0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
 			$pipes
 		);
