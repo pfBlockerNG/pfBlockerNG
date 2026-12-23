@@ -26443,10 +26443,13 @@ function pfb_download_failure($alias, $header, $pfbfolder, $list_url, $format, $
 
 			// issue #5655: the .txt lists only; a temp file beside a list is not a feed. A DNSBL feed
 			// (no list type) is blocked through pfB_DNSBLIP when DNSBL IP is on: read its lists too.
+			// 'Disabled' is checked here as by the DNSBL IP build: with an Advanced "Invert" setting
+			// on, pfb_dnsblip_action_folder() routes even 'Disabled' to the native folder.
 			$lists = "{$pfbfolder}/*.txt";
-			if ($vtype === '') {
+			$dnsbl_ip = $pfb['dnsbl_ip'] ?? 'Disabled';
+			if ($vtype === '' && $dnsbl_ip !== 'Disabled') {
 				$pfbarr_caller = $GLOBALS['pfbarr'] ?? NULL;
-				$ip_folder = pfb_dnsblip_action_folder($pfb['dnsbl_ip'] ?? NULL);	// '' when DNSBL IP is off
+				$ip_folder = pfb_dnsblip_action_folder($dnsbl_ip);
 				$GLOBALS['pfbarr'] = $pfbarr_caller;
 				if ($ip_folder !== '') {
 					$lists .= " {$ip_folder}/DNSBLIP_v4.txt {$ip_folder}/DNSBLIP_v6.txt";
