@@ -1978,6 +1978,26 @@ EOF
 }
 
 
+# issue #5634: true when the last first-use ASN download try, the epoch second in
+# ${pathasnretry}, is 3600 s or more before $1 or after it, or the marker holds no number.
+asn_retry_due() {
+	_asn_last=''
+	if [ -f "${pathasnretry}" ]; then
+		read -r _asn_last 2>/dev/null < "${pathasnretry}" || :
+	fi
+	case "${_asn_last}" in
+	''|0*|*[!0-9]*|?????????????*) return 0 ;;
+	esac
+	[ "${_asn_last}" -gt "$1" ] || [ "$(( $1 - _asn_last ))" -ge 3600 ]
+}
+
+
+# issue #5634: write the epoch second $1 to ${pathasnretry}; false when it cannot be written.
+asn_retry_mark() {
+	{ printf '%s\n' "$1" > "${pathasnretry}"; } 2>/dev/null
+}
+
+
 # Function to convert IP to ASN
 iptoasn() {
 
@@ -1989,11 +2009,16 @@ iptoasn() {
 	fi
 
 	# Download IPinfo asn databases on first use, at most once an hour (issue #5634):
-	# no try when the marker cannot be written.
+	# no try when the marker cannot be written; a try a feed pass deferred (exit 1)
+	# is tried again after 5 minutes.
 	if [ ! -f "${pathasndat}" ]; then
-		if [ -z "$(find "${pathasnretry}" -mmin -60 2>/dev/null)" ] && touch "${pathasnretry}" 2>/dev/null; then
+		_asn_now="$(date +%s)"
+		if asn_retry_due "${_asn_now}" && asn_retry_mark "${_asn_now}"; then
 			echo "Downloading [ IPinfo databases ] [ ${now} ]" >> "${extraslog}"
 			pfb_reentry asn
+			if [ "$?" -eq 1 ]; then
+				asn_retry_mark "$((_asn_now - 3300))"
+			fi
 		fi
 	fi
 

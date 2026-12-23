@@ -28176,26 +28176,6 @@ function pfb_asn_cache_window(string $asn_reporting): string {
 }
 
 
-// issue #5634: the age a lookup that ended in 'Unknown' is stored with, so the eviction of
-// pfb_asn_cache_window() drops it after 1 hour, or after the ASN cache time when that is shorter.
-//
-// PURE -- no I/O, no globals, no side effects.
-function pfb_asn_unknown_cache_age(string $asn_reporting): string {
-	switch ($asn_reporting) {
-		case '1hour':
-			return '-0 hours';
-		case '4hour':
-			return '-3 hours';
-		case '12hour':
-			return '-11 hours';
-		case 'week':
-			return '-167 hours';
-		default:
-			return '-23 hours';
-	}
-}
-
-
 // Number of already-processed filter.log lines to skip on daemon (re)start.
 // issue #713/#1261: $count is pfb_count_lines()'s ?int -- NULL (e.g. a TOCTOU
 // race between the caller's file_exists() guard and the read) means "count
@@ -28654,8 +28634,9 @@ function pfb_daemon_filterlog() {
 						$db_handle = pfb_open_sqlite(5, 'Query ASN cache');
 						if ($db_handle) {
 
-							// Clear cached entries older than defined cache setting
-							$db_update = "DELETE FROM asncache WHERE timestamp <= datetime('now', 'localtime', :asn_cache)";
+							// Clear cached entries older than defined cache setting, and an 'Unknown' after 1 hour (issue #5634)
+							$db_update = "DELETE FROM asncache WHERE timestamp <= datetime('now', 'localtime', :asn_cache)"
+							    . " OR (asn = 'Unknown' AND timestamp <= datetime('now', 'localtime', '-1 hour'))";
 							$stmt = $db_handle->prepare($db_update);
 							if ($stmt) {
 								$stmt->bindValue(':asn_cache', $asn_cache, SQLITE3_TEXT);
@@ -28710,14 +28691,13 @@ function pfb_daemon_filterlog() {
 								$asn = 'Unknown';
 
 								// issue #5634: cache the miss too, or a missing database costs one lookup per packet
-								$db_update = "INSERT into asncache ( asn, host, timestamp ) VALUES ( :asn, :host, datetime('now', 'localtime', :age))";
+								$db_update = "INSERT into asncache ( asn, host, timestamp ) VALUES ( :asn, :host, datetime('now', 'localtime'))";
 								$db_handle = pfb_open_sqlite(5, 'Add to ASN cache');
 								if ($db_handle) {
 									$stmt	= $db_handle->prepare($db_update);
 									if ($stmt) {
 										$stmt->bindValue(':asn', $asn, SQLITE3_TEXT);
 										$stmt->bindValue(':host', $ip, SQLITE3_TEXT);
-										$stmt->bindValue(':age', pfb_asn_unknown_cache_age((string) $pfb['asn_reporting']), SQLITE3_TEXT);
 										$stmt->execute();
 									}
 								}
