@@ -1,9 +1,15 @@
 package dns
 
 import (
+	"bufio"
 	"bytes"
+	"crypto/tls"
+	"errors"
+	"io"
 	"net"
+	"net/http"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,12 +75,7 @@ func newLimitsRig(t *testing.T, limits Limits) (*reloadRig, *heldQueries) {
 
 func dialPlainTCP(t *testing.T, addr netip.AddrPort) net.Conn {
 	t.Helper()
-	c, err := net.DialTimeout("tcp4", addr.String(), watchdog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = c.Close() })
-	return c
+	return dialRawFrom(t, addr.String(), "127.0.0.1")
 }
 
 // requireReached waits for the log line of a limit reached. While it waits, a query the decider gets is one the limit let through.
@@ -199,8 +200,11 @@ func TestTheConfiguredLimitPerConnectionHoldsOnEveryTransport(t *testing.T) {
 	for range 40 {
 		tcpReply(t, tcp)
 	}
-	if got := d.peak.Load(); got > 2 {
-		t.Errorf("%d queries of one TCP connection were in flight at once, want at most 2", got)
+	if got := d.peak.Load(); got != 2 {
+		t.Errorf("at most %d queries of one TCP connection were in flight at once, want 2", got)
+	}
+	if got := r.g.srv.g.doqQUICConfig().MaxConnectionReceiveWindow; got != 2*65535 {
+		t.Errorf("a DoQ connection's receive window is %d bytes, want one message for each of its 2 streams", got)
 	}
 }
 
@@ -210,6 +214,32 @@ func TestTheConfiguredIdleTimeoutClosesAnIdleConnection(t *testing.T) {
 	t.Run("TCP", func(t *testing.T) { requireTCPClosed(t, dialPlainTCP(t, r.plain)) })
 	t.Run("DoT", func(t *testing.T) { requireTCPClosed(t, dialDoT(t, r.dot, r.m, "")) })
 	t.Run("DoQ", func(t *testing.T) { requireConnClosed(t, dialDoQ(t, r.doq, r.m, "").conn, doqNoError) })
+	t.Run("DoH", func(t *testing.T) {
+		c := tls.Client(dialPlainTCP(t, r.doh), r.m.clientConfig("http/1.1"))
+		if _, err := c.Write([]byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n")); err != nil {
+			t.Fatal(err)
+		}
+		in := bufio.NewReader(c)
+		resp, err := http.ReadResponse(in, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = c.SetReadDeadline(time.Now().Add(watchdog))
+		if _, err := in.ReadByte(); !errors.Is(err, io.EOF) {
+			t.Fatalf("an idle DoH connection ended with %v, want it closed by the gateway", err)
+		}
+	})
+}
+
+// The handshake keeps its own limit of 10 s: a shorter idle timeout does not cut a slow DoH handshake off.
+func TestAShortIdleTimeoutLeavesTheDoHHandshakeItsTime(t *testing.T) {
+	r, _ := newLimitsRig(t, Limits{Idle: 100 * time.Millisecond})
+	c := dialPlainTCP(t, r.doh)
+	_ = c.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("a DoH connection that had not sent its handshake ended with %v within a second, want it kept", err)
+	}
 }
 
 // A longer idle timeout holds on DoQ too: QUIC's own idle timeout, which ends a silent client's connection, follows it.

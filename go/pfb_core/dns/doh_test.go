@@ -718,6 +718,7 @@ func TestDoHOversizePostIsRefusedWithoutReadingTheBody(t *testing.T) {
 // timeout passes, and the decider is never asked.
 func TestDoHPostWithAShortBodyEndsAtTheReadTimeout(t *testing.T) {
 	r := newRig(t, rigConfig{acl: aclMixed, tcpIdle: 300 * time.Millisecond})
+	r.g.handshake = 300 * time.Millisecond // the read timeout is never shorter
 	m := newTLSMaterial(t)
 	addr := r.serveDoH(m)
 	r.autoAnswer(echoAnswer)
