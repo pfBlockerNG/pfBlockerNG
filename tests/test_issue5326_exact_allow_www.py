@@ -79,8 +79,7 @@ class TestRulesThatCoverTheWwwName:
     )
     def test_allow_regex_lifts_the_www_name_exactly_when_it_matches_it(self, exception: str, www_answer: str) -> None:
         # An allow regex lifts what it literally matches: ^(www\.)?host$ (any letter case) also matches
-        # www.host, ^host$ does not. The reference oracle and the block side read ^(www\.)?host$ as host
-        # alone; for allows this keeps the earlier behaviour.
+        # www.host, ^host$ does not. A block regex covers the same names (issue #5738).
         result = _build({"block": ["||shop.example^"], "allow": [exception]})
         assert _labels(result, "shop.example", "www.shop.example") == {
             "shop.example": "resolve",

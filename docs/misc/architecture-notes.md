@@ -77,7 +77,8 @@ folded key at fold time, so a mixed-case literal reduces identically to its lowe
 The exact-form fold's optional `(www\.)?` prefix strip is the one fixed-text token in the
 grammar that contains a letter (the other prefixes -- `^`, `(.+\.)?`, `(^|\.)` -- are pure
 metacharacters, so case never applied to them); that token is matched case-insensitively too
-(#2199) -- a source pattern spelling it `(WWW\.)?` folds exactly like the lowercase form.
+(#2199) -- a source pattern spelling it `(WWW\.)?` folds exactly like the lowercase form. Such a block
+rule gives two exact entries, `D` and `www.D` (#5738).
 Two constructs stay deliberately case-sensitive because they analyse **pattern text**, not
 domains: the admission gate in `pfb_dnsbl_regex_rules.py` (it reads regex syntax punctuation
 and the case-significant escape letters), and the plain-domain label charset `_DNSBL_LABEL_CHARS`
