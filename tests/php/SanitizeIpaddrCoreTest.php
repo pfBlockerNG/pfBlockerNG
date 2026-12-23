@@ -136,6 +136,22 @@ final class SanitizeIpaddrCoreTest extends TestCase
 		}
 	}
 
+	/** @return array<string, array{string}> */
+	public static function nulEntries(): array
+	{
+		return ['before a /2' => ["8.8.4.0\0/2"], 'before a /8' => ["8.8.4.7\0/8"], 'before a /23' => ["8.8.4.0\0/23"], 'inside an octet' => ["8.8\0.4.0/8"]];
+	}
+
+	/** An entry with a NUL byte is no address: it is dropped under Suppression as it is refused without it, and nothing throws (#5733). */
+	#[\PHPUnit\Framework\Attributes\DataProvider('nulEntries')]
+	public function testIpv4CoreGivesNoValidAddressForAnEntryWithANulByte(string $entry): void
+	{
+		foreach ([PfbToggle::On, PfbToggle::Off] as $suppression) {
+			$address = pfb_sanitize_ipaddr($entry, FALSE, 'Disabled', $suppression)['address'];
+			$this->assertFalse($address !== NULL && validate_ipv4($address), "Suppression {$suppression->value}: " . json_encode($address));
+		}
+	}
+
 	public function testIpv4CoreSuppressesReservedClassesWithoutMessages(): void
 	{
 		$addresses = [
