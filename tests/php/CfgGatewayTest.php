@@ -438,6 +438,15 @@ final class CfgGatewayTest extends TestCase
 			'certificate'         => ['dns/pfb_dns_sslcertref', '', 'cert123'],
 			'DNS name'            => ['dns/pfb_dns_name', '', 'fw.example.lan'],
 			'DoH 443 interfaces'  => ['dns/pfb_dns_ddr_doh_443_interfaces', '', 'lan,opt1'],
+			// issue #5728: the concurrency limits
+			'udpQueries' => ['dns/pfb_dns_max_udp_queries', '512', '16'],
+			'tcpQueries' => ['dns/pfb_dns_max_tcp_queries', '512', '16'],
+			'dohDoqQueries' => ['dns/pfb_dns_max_doh_doq_queries', '512', '16'],
+			'tcpConnections' => ['dns/pfb_dns_max_tcp_conns', '128', '8'],
+			'dohConnections' => ['dns/pfb_dns_max_doh_conns', '128', '8'],
+			'doqConnections' => ['dns/pfb_dns_max_doq_conns', '128', '8'],
+			'connectionQueries' => ['dns/pfb_dns_max_conn_queries', '32', '1'],
+			'idleTimeout' => ['dns/pfb_dns_idle_timeout', '30', '5'],
 		];
 	}
 

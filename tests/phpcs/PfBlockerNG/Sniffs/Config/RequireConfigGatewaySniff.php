@@ -292,6 +292,15 @@ class RequireConfigGatewaySniff implements Sniff
 		'installedpackages/pfblockerngdns/config/0/pfb_dns_transport',
 		'installedpackages/pfblockerngdns/config/0/pfb_dns_cache_max',
 		'installedpackages/pfblockerngdns/config/0/pfb_dns_cache_size',
+		// issue #5728: pfB-DNS's concurrency limits
+		'installedpackages/pfblockerngdns/config/0/pfb_dns_max_udp_queries',
+		'installedpackages/pfblockerngdns/config/0/pfb_dns_max_tcp_queries',
+		'installedpackages/pfblockerngdns/config/0/pfb_dns_max_doh_doq_queries',
+		'installedpackages/pfblockerngdns/config/0/pfb_dns_max_tcp_conns',
+		'installedpackages/pfblockerngdns/config/0/pfb_dns_max_doh_conns',
+		'installedpackages/pfblockerngdns/config/0/pfb_dns_max_doq_conns',
+		'installedpackages/pfblockerngdns/config/0/pfb_dns_max_conn_queries',
+		'installedpackages/pfblockerngdns/config/0/pfb_dns_idle_timeout',
 		// issue #3583: pfB-DNS's DDR toggle and its DoH on port 443 toggle
 		'installedpackages/pfblockerngdnssettings/config/0/pfb_dns_ddr',
 		'installedpackages/pfblockerngdns/config/0/pfb_dns_ddr_doh_443_interfaces',

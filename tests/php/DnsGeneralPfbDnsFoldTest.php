@@ -363,6 +363,56 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		));
 	}
 
+	/** Issue #5728: each concurrency limit with its least and most value. */
+	private const LIMITS = ['pfb_dns_max_udp_queries' => [16, 4096], 'pfb_dns_max_tcp_queries' => [16, 4096], 'pfb_dns_max_doh_doq_queries' => [16, 4096],
+		'pfb_dns_max_tcp_conns' => [8, 1024], 'pfb_dns_max_doh_conns' => [8, 1024], 'pfb_dns_max_doq_conns' => [8, 1024],
+		'pfb_dns_max_conn_queries' => [1, 100], 'pfb_dns_idle_timeout' => [5, 300]];
+
+	public function testTheConcurrencyLimitsAreStoredUpToBothEndsOfTheirRanges(): void
+	{
+		foreach (['the least' => 0, 'the most' => 1] as $case => $end) {
+			$limits = array_map(static fn (array $range): string => (string) $range[$end], self::LIMITS);
+			$result = $this->runSave(['post' => $limits]);
+
+			$this->assertSame([], $result['inputErrors'], $case);
+			foreach ($limits as $key => $value) {
+				$this->assertNull(self::at($result['before'], self::path("dns/{$key}")), "before: no {$key} is stored");
+				$this->assertSame($value, self::at($result['disk'], self::path("dns/{$key}")), "{$case}: {$key}");
+			}
+		}
+	}
+
+	public function testASaveThatChangesNoConcurrencyLimitStoresNone(): void
+	{
+		$result = $this->runSave();
+
+		$this->assertSame([], $result['inputErrors']);
+		foreach (array_keys(self::LIMITS) as $key) {
+			$this->assertNull(self::at($result['disk'], self::path("dns/{$key}")), $key);
+		}
+	}
+
+	public function testAConcurrencyLimitOutsideItsRangeOrNoWholeNumberIsRefusedByItsNameAndNothingIsSaved(): void
+	{
+		$under = array_map(static fn (array $range): string => (string) ($range[0] - 1), self::LIMITS);
+		$over = array_map(static fn (array $range): string => (string) ($range[1] + 1), self::LIMITS);
+		$cases = ['under' => $under, 'over' => $over];
+		foreach (['empty' => '', 'negative' => '-20', 'a fraction' => '20.5', 'text' => 'many', 'over any integer' => str_repeat('9', 30), 'an array' => ['20']] as $case => $value) {
+			$cases[$case] = array_fill_keys(array_keys(self::LIMITS), $value);
+		}
+		foreach ($cases as $case => $post) {
+			$result = $this->runSave(['post' => $post]);
+
+			$this->assertCount(count(self::LIMITS), $result['inputErrors'], $case);
+			$this->assertStringContainsString('UDP queries at once must be a whole number from 16 to 4096', $result['inputErrors'][0], $case);
+			$this->assertStringContainsString('Idle connection timeout must be a whole number from 5 to 300', $result['inputErrors'][7], $case);
+			$this->assertNothingSaved($result);
+			foreach ($post as $key => $value) {
+				$this->assertSame(is_string($value) ? $value : '', $result['pconfig'][$key] ?? NULL, "{$case}: the form shows the posted {$key}");
+			}
+		}
+	}
+
 	public function testASaveWithAnEncryptedServerReturnsToThePageWithALinkToTheServerCheckAndOneWithoutDoesNot(): void
 	{
 		// Given saves with no encrypted server, an encrypted System transport, and an encrypted custom row beside Normal System servers

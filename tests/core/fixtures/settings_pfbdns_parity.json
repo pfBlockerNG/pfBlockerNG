@@ -25,7 +25,15 @@
     "customServers": "",
     "transport": "normal",
     "cacheMaxTime": 3600,
-    "cacheSize": 10000
+    "cacheSize": 10000,
+    "udpQueries": 512,
+    "tcpQueries": 512,
+    "dohDoqQueries": 512,
+    "tcpConnections": 128,
+    "dohConnections": 128,
+    "doqConnections": 128,
+    "connectionQueries": 32,
+    "idleTimeout": 30
   },
   "cases": [
     {
@@ -129,6 +137,78 @@
         "doqPort": "abc",
         "doqInterfaces": "opt1"
       }
+    },
+    {
+      "id": "limits",
+      "description": "The concurrency limits (#5728), each its own value.",
+      "config": {
+        "pfb_dns_max_udp_queries": "17",
+        "pfb_dns_max_tcp_queries": "18",
+        "pfb_dns_max_doh_doq_queries": "19",
+        "pfb_dns_max_tcp_conns": "12",
+        "pfb_dns_max_doh_conns": "13",
+        "pfb_dns_max_doq_conns": "14",
+        "pfb_dns_max_conn_queries": "8",
+        "pfb_dns_idle_timeout": "13"
+      },
+      "pfbdns": {
+        "udpQueries": 17,
+        "tcpQueries": 18,
+        "dohDoqQueries": 19,
+        "tcpConnections": 12,
+        "dohConnections": 13,
+        "doqConnections": 14,
+        "connectionQueries": 8,
+        "idleTimeout": 13
+      }
+    },
+    {
+      "id": "limits-below-their-ranges",
+      "description": "A stored limit under its range (a hand edit) is clamped to the least.",
+      "config": {
+        "pfb_dns_max_udp_queries": "0",
+        "pfb_dns_max_tcp_queries": "0",
+        "pfb_dns_max_doh_doq_queries": "0",
+        "pfb_dns_max_tcp_conns": "0",
+        "pfb_dns_max_doh_conns": "0",
+        "pfb_dns_max_doq_conns": "0",
+        "pfb_dns_max_conn_queries": "0",
+        "pfb_dns_idle_timeout": "0"
+      },
+      "pfbdns": {
+        "udpQueries": 16,
+        "tcpQueries": 16,
+        "dohDoqQueries": 16,
+        "tcpConnections": 8,
+        "dohConnections": 8,
+        "doqConnections": 8,
+        "connectionQueries": 1,
+        "idleTimeout": 5
+      }
+    },
+    {
+      "id": "limits-above-their-ranges",
+      "description": "A stored limit over its range (a hand edit) is clamped to the most.",
+      "config": {
+        "pfb_dns_max_udp_queries": "99999",
+        "pfb_dns_max_tcp_queries": "99999",
+        "pfb_dns_max_doh_doq_queries": "99999",
+        "pfb_dns_max_tcp_conns": "99999",
+        "pfb_dns_max_doh_conns": "99999",
+        "pfb_dns_max_doq_conns": "99999",
+        "pfb_dns_max_conn_queries": "99999",
+        "pfb_dns_idle_timeout": "99999"
+      },
+      "pfbdns": {
+        "udpQueries": 4096,
+        "tcpQueries": 4096,
+        "dohDoqQueries": 4096,
+        "tcpConnections": 1024,
+        "dohConnections": 1024,
+        "doqConnections": 1024,
+        "connectionQueries": 100,
+        "idleTimeout": 300
+      }
     }
   ],
   "refused": [
@@ -163,6 +243,134 @@
         "cacheSize": -1
       },
       "field": "cacheSize"
+    },
+    {
+      "id": "udpQueries-under-its-range",
+      "description": "A limit under its range.",
+      "pfbdns": {
+        "udpQueries": 15
+      },
+      "field": "udpQueries"
+    },
+    {
+      "id": "udpQueries-over-its-range",
+      "description": "A limit over its range.",
+      "pfbdns": {
+        "udpQueries": 4097
+      },
+      "field": "udpQueries"
+    },
+    {
+      "id": "tcpQueries-under-its-range",
+      "description": "A limit under its range.",
+      "pfbdns": {
+        "tcpQueries": 15
+      },
+      "field": "tcpQueries"
+    },
+    {
+      "id": "tcpQueries-over-its-range",
+      "description": "A limit over its range.",
+      "pfbdns": {
+        "tcpQueries": 4097
+      },
+      "field": "tcpQueries"
+    },
+    {
+      "id": "dohDoqQueries-under-its-range",
+      "description": "A limit under its range.",
+      "pfbdns": {
+        "dohDoqQueries": 15
+      },
+      "field": "dohDoqQueries"
+    },
+    {
+      "id": "dohDoqQueries-over-its-range",
+      "description": "A limit over its range.",
+      "pfbdns": {
+        "dohDoqQueries": 4097
+      },
+      "field": "dohDoqQueries"
+    },
+    {
+      "id": "tcpConnections-under-its-range",
+      "description": "A limit under its range.",
+      "pfbdns": {
+        "tcpConnections": 7
+      },
+      "field": "tcpConnections"
+    },
+    {
+      "id": "tcpConnections-over-its-range",
+      "description": "A limit over its range.",
+      "pfbdns": {
+        "tcpConnections": 1025
+      },
+      "field": "tcpConnections"
+    },
+    {
+      "id": "dohConnections-under-its-range",
+      "description": "A limit under its range.",
+      "pfbdns": {
+        "dohConnections": 7
+      },
+      "field": "dohConnections"
+    },
+    {
+      "id": "dohConnections-over-its-range",
+      "description": "A limit over its range.",
+      "pfbdns": {
+        "dohConnections": 1025
+      },
+      "field": "dohConnections"
+    },
+    {
+      "id": "doqConnections-under-its-range",
+      "description": "A limit under its range.",
+      "pfbdns": {
+        "doqConnections": 7
+      },
+      "field": "doqConnections"
+    },
+    {
+      "id": "doqConnections-over-its-range",
+      "description": "A limit over its range.",
+      "pfbdns": {
+        "doqConnections": 1025
+      },
+      "field": "doqConnections"
+    },
+    {
+      "id": "connectionQueries-under-its-range",
+      "description": "A limit under its range.",
+      "pfbdns": {
+        "connectionQueries": 0
+      },
+      "field": "connectionQueries"
+    },
+    {
+      "id": "connectionQueries-over-its-range",
+      "description": "A limit over its range.",
+      "pfbdns": {
+        "connectionQueries": 101
+      },
+      "field": "connectionQueries"
+    },
+    {
+      "id": "idleTimeout-under-its-range",
+      "description": "A limit under its range.",
+      "pfbdns": {
+        "idleTimeout": 4
+      },
+      "field": "idleTimeout"
+    },
+    {
+      "id": "idleTimeout-over-its-range",
+      "description": "A limit over its range.",
+      "pfbdns": {
+        "idleTimeout": 301
+      },
+      "field": "idleTimeout"
     }
   ]
 }

@@ -398,9 +398,9 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 		`"logMaxDaysDnsblParseErr":0,"logMaxDaysDnslog":0,"logMaxDaysDnsreplylog":0,"logMaxDaysErrlog":0,"logMaxDaysExtraslog":0,"logMaxDaysIpBlocklog":0,"logMaxDaysIpMatchlog":0,"logMaxDaysIpParseErr":0,"logMaxDaysIpPermitlog":0,"logMaxDaysLog":0,"logMaxDaysUnilog":0,` +
 		`"logMaxLinesDnsblParseErr":20000,"logMaxLinesDnslog":20000,"logMaxLinesDnsreplylog":20000,"logMaxLinesErrlog":20000,"logMaxLinesExtraslog":20000,` +
 		`"logMaxLinesIpBlocklog":20000,"logMaxLinesIpMatchlog":20000,"logMaxLinesIpParseErr":20000,"logMaxLinesIpPermitlog":20000,"logMaxLinesLog":20000,"logMaxLinesUnilog":20000,"logTrimMarginPct":0,"metricsExport":false,"scheduledWorkDisabled":false},` +
-		`"pfbdns":{"cacheMaxTime":3600,"cacheSize":10000,"customServers":"","ddr":false,"ddrDoH443Interfaces":"","dnsName":"","doh":false,"dohInterfaces":"all",` +
-		`"dohPort":"4443","dohPort6":"","dohTrusted":"","doq":false,"doqInterfaces":"all","doqPort":"853","doqPort6":"","dot":false,"dotInterfaces":"all","dotPort":"853","dotPort6":"",` +
-		`"interfaces":"all","mode":"unbound","servers":"system","transport":"normal","vipOnly":false},` +
+		`"pfbdns":{"cacheMaxTime":3600,"cacheSize":10000,"connectionQueries":32,"customServers":"","ddr":false,"ddrDoH443Interfaces":"","dnsName":"","doh":false,"dohConnections":128,"dohDoqQueries":512,"dohInterfaces":"all",` +
+		`"dohPort":"4443","dohPort6":"","dohTrusted":"","doq":false,"doqConnections":128,"doqInterfaces":"all","doqPort":"853","doqPort6":"","dot":false,"dotInterfaces":"all","dotPort":"853","dotPort6":"",` +
+		`"idleTimeout":30,"interfaces":"all","mode":"unbound","servers":"system","tcpConnections":128,"tcpQueries":512,"transport":"normal","udpQueries":512,"vipOnly":false},` +
 		`"policy/clients":{"policies":[],"policyOnlyGroups":[],"userGroups":[],"users":[]},` +
 		`"policy/dnsbl":{"blacklistLogging":"disabled_log","dnsblIpAction":"Disabled","enabled":false,"groups":[],"logging":"disabled_log","regex":false,"regexList":[],` +
 		`"safeSearch":false,"safeSearchDoh":false,"safeSearchDohList":[],"safeSearchYoutube":"Disable","tldAllow":false,"tldAllowBgtld":[],"tldAllowCctld":[],"tldAllowGtld":[],` +
