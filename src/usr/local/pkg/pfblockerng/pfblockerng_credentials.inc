@@ -322,6 +322,23 @@ function pfb_hook_credential_errors(string $script, bool $enabled, mixed $posted
 	return $errors;
 }
 
+/**
+ * A picker of credential sets with only $chosen selected (issue #5748). pfSense's Form_Select compares loosely, so the names `1` and
+ * `01` are one value to it: each name carries a prefix while it compares, and the page gets the names as they are.
+ *
+ * @param string|list<string> $chosen
+ * @param array<string> $options label by set name
+ */
+function pfb_credential_select(string $name, string|array $chosen, array $options, bool $multiple = FALSE): Form_Select {
+	$prefix = static fn(string|int $id): string => "set:{$id}";
+	return new class($name, NULL, is_array($chosen) ? array_map($prefix, $chosen) : $prefix($chosen),
+	    array_combine(array_map($prefix, array_keys($options)), $options), $multiple) extends Form_Select {
+		protected function _getInput() {
+			return str_replace('<option value="set:', '<option value="', parent::_getInput());
+		}
+	};
+}
+
 /** The Credentials page, on the editor of the set $set when one is named. */
 function pfb_credential_set_url(string $set): string {
 	return PFB_CREDENTIALS_PAGE . ($set === '' ? '' : '?act=edit&id=' . urlencode($set));

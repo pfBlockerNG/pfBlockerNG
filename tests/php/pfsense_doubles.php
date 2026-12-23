@@ -2167,6 +2167,48 @@ if (!class_exists('Form_Input', FALSE)) {
 	}
 }
 
+if (!class_exists('Form_Select', FALSE)) {
+	// pfSense's Form_Select: it marks the selected options with the loose comparisons of Form_Select::_getInput().
+	class Form_Select extends Form_Input
+	{
+		/** @var array<string, mixed> */
+		protected array $_attributes = [];
+
+		public function __construct(string $name, ?string $title, protected mixed $_value, protected array $_values, bool $allowMultiple = FALSE)
+		{
+			parent::__construct($allowMultiple ? "{$name}[]" : $name, $title);
+			if ($allowMultiple) {
+				$this->_attributes['multiple'] = 'multiple';
+			}
+		}
+
+		public function setAttribute(string $key, mixed $value = NULL): static
+		{
+			$this->_attributes[$key] = $value;
+			return $this;
+		}
+
+		protected function _getInput()
+		{
+			$options = '';
+			foreach ($this->_values as $value => $name) {
+				if (is_int($value) && is_string($this->_value)) {
+					$value = strval($value);
+				}
+				$selected = isset($this->_attributes['multiple']) ? in_array($value, (array) $this->_value) : $this->_value == $value;
+				$options .= '<option value="' . htmlspecialchars((string) $value) . '"' . ($selected ? ' selected' : '') . '>'
+					. htmlspecialchars((string) $name) . '</option>';
+			}
+			return '<select name="' . htmlspecialchars($this->name) . "\">{$options}</select>";
+		}
+
+		public function __toString(): string
+		{
+			return $this->_getInput();
+		}
+	}
+}
+
 // Stand-ins for the functions of pfSense that expand a firewall alias.
 
 if (!function_exists('alias_make_table')) {
