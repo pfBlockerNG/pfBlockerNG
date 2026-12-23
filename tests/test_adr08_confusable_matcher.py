@@ -335,8 +335,8 @@ class TestConfusableServiceLabels:
         assert after.is_found is True and after.group == IDN_GROUP_SUSPECT, name
 
     def test_a_label_that_is_not_a_plain_service_label_still_alerts(self) -> None:
-        # An underscore alone, a trailing underscore, non-ASCII digits: no letter-script, still flagged.
-        for label in ("_", "443_", "xn--_-fqcca"):
+        # An underscore alone or more than one leading underscore, non-ASCII digits: no letter-script, still flagged.
+        for label in ("_", "443_", "__443", "_443_", "_4_3", "xn--_-fqcca"):
             name = f"{label}._tcp.xn--bcher-kva.de"
             dec = _evaluate(name)
             assert dec.is_found is False, name

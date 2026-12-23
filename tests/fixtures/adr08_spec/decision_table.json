@@ -243,6 +243,36 @@
       "intent": "Only a LEADING underscore makes a service label: digits then an underscore stay flagged (#5319)."
     },
     {
+      "id": "service_label_extra_underscore_1",
+      "a_label": "__443",
+      "decoded": "__443",
+      "resolved_scripts": [],
+      "restriction_level": "ascii_only",
+      "severity": "flagged",
+      "action": "alert",
+      "intent": "Two leading underscores: only ONE leading underscore makes a plain ASCII service label -> flagged (#5319)."
+    },
+    {
+      "id": "service_label_extra_underscore_2",
+      "a_label": "_443_",
+      "decoded": "_443_",
+      "resolved_scripts": [],
+      "restriction_level": "ascii_only",
+      "severity": "flagged",
+      "action": "alert",
+      "intent": "A trailing underscore after the digits: only ONE leading underscore makes a plain ASCII service label -> flagged (#5319)."
+    },
+    {
+      "id": "service_label_extra_underscore_3",
+      "a_label": "_4_3",
+      "decoded": "_4_3",
+      "resolved_scripts": [],
+      "restriction_level": "ascii_only",
+      "severity": "flagged",
+      "action": "alert",
+      "intent": "An underscore between the digits: only ONE leading underscore makes a plain ASCII service label -> flagged (#5319)."
+    },
+    {
       "id": "service_label_non_ascii_digits",
       "a_label": "xn--_-fqcca",
       "decoded": "_٤٤٣",
