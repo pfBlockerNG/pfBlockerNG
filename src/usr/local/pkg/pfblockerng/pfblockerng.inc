@@ -22489,6 +22489,17 @@ function pfb_ip_render_query(array $fields): array {
 }
 
 
+// Lists the alias table files an Alerts IP row may take its current alias name from: pfBlockerNG's
+// own pfB_*.txt files only. The same folder holds the urltable aliases of the admin and of other
+// packages, and the row's actions accept only a pfBlockerNG alias. A pattern that matches no file
+// lists nothing (find's complaint is discarded, so it is never read as a file name).
+function pfb_ip_alias_files_cmd(): string {
+	global $pfb;
+
+	return "/usr/bin/find {$pfb['aliasdir']}/" . PFB_MANAGED_FILTER_PFX . '*.txt -type f 2>/dev/null';
+}
+
+
 // Render-time attribution for one POST-timestamp-reorder IP row. The page keeps
 // filtering, counters, icons, and HTML; this seam owns the per-row lookup fallback.
 function pfb_ip_render_attribution(array $fields): array {
@@ -22536,7 +22547,7 @@ function pfb_ip_render_attribution(array $fields): array {
 			$q_ip = pfb_ip_exact_entry_pattern($eval_new);
 			if ($q_ip !== NULL) {
 				$q_ip_esc = escapeshellarg($q_ip);
-				$raw_validate = exec("/usr/bin/find {$pfb['aliasdir']}/*.txt -type f | xargs {$pfb['grep']} {$q_ip_esc} /dev/null 2>&1");
+				$raw_validate = exec(pfb_ip_alias_files_cmd() . " | xargs {$pfb['grep']} {$q_ip_esc} /dev/null 2>&1");
 			}
 			return array($pfb_query, $raw_validate);
 		});
@@ -22960,7 +22971,7 @@ function pfb_ip_prefetch(array $rows): void {
 	// pfb_ip_render_attribution()'s per-row aliastables exec, which needs that same
 	// forced-prefix fix for its downstream alias-name parse.
 	$alias_lines = pfb_ip_prefetch_grep_lines(
-		"/usr/bin/find {$pfb['aliasdir']}/*.txt -type f | xargs {$pfb['grep']} -f",
+		pfb_ip_alias_files_cmd() . " | xargs {$pfb['grep']} -f",
 		'/dev/null 2>&1',
 		$alias_patterns
 	);
