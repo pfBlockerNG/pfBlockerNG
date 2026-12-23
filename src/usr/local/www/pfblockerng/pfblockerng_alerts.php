@@ -2389,6 +2389,10 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 	$h_f8		= pfb_hsc($fields[8]);
 	$h_qdomain	= pfb_hsc($qdomain);
 
+	// issue #5302: a _CNAME row's icons act on the CNAME target, its evaluated domain; name that domain too.
+	$isCnameTarget	= !$isTLD && strpos($fields[5], '_CNAME') !== FALSE;
+	$h_name		= $isCnameTarget ? $h_f7 : $h_f2;
+
 	$ex_dom = $s_txt = '';
 	if ($isExclusion) {
 		$wt_line = rtrim(array_get_path($clists, "tld_wildcard_exclusion/data/{$fields[7]}", ''), "\x00..\x1F");
@@ -2421,14 +2425,14 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 			. "2) Whitelist only [ {$h_f2} ]\n";
 	}
 	else {
-		$s_txt = "Whitelist [ {$h_f2} ]\n\n"
+		$s_txt = "Whitelist [ {$h_name} ]\n\n"
 			. "Note:&emsp;This will immediately remove the blocked Domain\n"
 			. "&emsp;&emsp;&emsp;&nbsp;and associated CNAMES from DNSBL.\n"
 			. "&emsp;&emsp;&emsp;&nbsp;(CNAMES: Define the external DNS server in 'Alert Settings' on 'Reports'\n"
 			. "&emsp;&emsp;&emsp;&nbsp;&nbsp;and ensure that the Resolver has access to the External DNS server.)\n\n"
 			. "Whitelisting Options:\n\n"
-			. "1) Wildcard whitelist [ .{$h_f2} ]\n"
-			. "2) Whitelist only [ {$h_f2} ]\n";
+			. "1) Wildcard whitelist [ .{$h_name} ]\n"
+			. "2) Whitelist only [ {$h_name} ]\n";
 	}
 
 	// Determine if Domain is blocked via TLD Blacklist
@@ -2442,8 +2446,12 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 					. pfb_alerts_id_token($fields[7]) . '|' . pfb_alerts_id_token($fields[8]) . '" title="' . $s_txt . '"></i>';
 		}
 
-		// Determine if Blocked Domain is in DNSBL Whitelist (its keys are lower case; the row has the name as queried)
+		// Determine if Blocked Domain is in DNSBL Whitelist (its keys are lower case; the row has the name as queried).
+		// A _CNAME row: the queried name's entry first, then the target's.
 		$wl_key = strtolower($fields[2]);
+		if ($isCnameTarget && !isset($clists['dnsblwhitelist']['data'][$wl_key])) {
+			$wl_key = strtolower($fields[7]);
+		}
 		if (isset($clists['dnsblwhitelist']['data'][$wl_key])) {
 			$w_line = rtrim($clists['dnsblwhitelist']['data'][$wl_key], "\x00..\x1F");
 			$h_w_line = pfb_hsc($w_line);
