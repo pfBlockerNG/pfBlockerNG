@@ -128,3 +128,121 @@ STUB
     The output should equal "${head_fields}Example Hosting | key1:  v1 | key2:  v2 | key3:  v3 | key4:  v4 | key5:  v5 |"
   End
 End
+
+# iptoasn() first-use download (issue #5634): with no asn.mmdb, the IPinfo download is
+# tried at most once an hour; the marker file holds the epoch second of the last try. A
+# marker dated in the future, or one that holds no number, counts as an hour old. When
+# the marker cannot be written, no download is started; a try a feed pass deferred
+# (exit 1) is tried again after 5 minutes. pfb_reentry() is replaced by a recorder and
+# `date +%s` by the test clock $clock.
+Describe 'iptoasn() first-use download back-off (issue #5634)'
+  setup() {
+    work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/iptoasn.XXXXXX")"
+    pathgeoip="${work}/mmdblookup"
+    make_geoip_stub "$pathgeoip" ''
+    pathasndat="${work}/absent-asn.mmdb"
+    pathasnretry="${work}/asn.retry"
+    errorlog="${work}/error.log"
+    extraslog="${work}/extras.log"
+    now="now"
+    alias="203.0.113.1"
+    true > "${work}/reentry.rec"
+    reentry_rc=0
+    pfb_reentry() { echo "$*" >> "${work}/reentry.rec"; return "${reentry_rc}"; }
+    clock=1800000000
+    date() { if [ "${1:-}" = '+%s' ]; then echo "${clock}"; else command date "$@"; fi; }
+  }
+  cleanup() { rm -rf "$work"; }
+  BeforeAll 'pfb_source'
+  Before 'setup'
+  After 'cleanup'
+
+  # Run iptoasn $1 times; print how many downloads it started.
+  downloads_after() {
+    _i=0
+    while [ "${_i}" -lt "$1" ]; do
+      iptoasn >/dev/null 2>&1
+      _i=$((_i + 1))
+    done
+    grep -c '^asn$' "${work}/reentry.rec" || true
+  }
+
+  It 'tries the download once for three lookups within an hour'
+    When call downloads_after 3
+    The output should equal 1
+  End
+
+  It 'writes the time of the try to the marker'
+    downloads_after 1 >/dev/null
+    When call cat "${pathasnretry}"
+    The output should equal 1800000000
+  End
+
+  It 'does not try again 3599 seconds after the last try'
+    echo $((clock - 3599)) > "${pathasnretry}"
+    When call downloads_after 1
+    The output should equal 0
+  End
+
+  It 'tries again 3600 seconds after the last try'
+    echo $((clock - 3600)) > "${pathasnretry}"
+    When call downloads_after 1
+    The output should equal 1
+  End
+
+  It 'tries when the marker is dated in the future'
+    echo $((clock + 7200)) > "${pathasnretry}"
+    When call downloads_after 1
+    The output should equal 1
+  End
+
+  It 'tries when the marker holds no number'
+    echo 'not a time' > "${pathasnretry}"
+    When call downloads_after 1
+    The output should equal 1
+  End
+
+  # After a try the feed pass deferred: downloads after 299 s, then after 300 s.
+  deferred_then() {
+    reentry_rc=1
+    _a="$(downloads_after 2)"
+    clock=$((clock + 299))
+    iptoasn >/dev/null 2>&1
+    _b="$(grep -c '^asn$' "${work}/reentry.rec" || true)"
+    clock=$((clock + 1))
+    iptoasn >/dev/null 2>&1
+    _c="$(grep -c '^asn$' "${work}/reentry.rec" || true)"
+    echo "${_a} ${_b} ${_c}"
+  }
+
+  It 'tries a download a feed pass deferred again after 5 minutes, not sooner'
+    When call deferred_then
+    The output should equal '1 1 2'
+  End
+
+  It 'keeps the hour after a try that ran'
+    downloads_after 1 >/dev/null
+    clock=$((clock + 3599))
+    When call downloads_after 1
+    The output should equal 1
+  End
+
+  It 'starts no download when the marker cannot be written'
+    pathasnretry="${work}/no-such-dir/asn.retry"
+    When call downloads_after 2
+    The output should equal 0
+  End
+
+  It 'neither downloads nor writes the marker when the database exists'
+    pathasndat="${work}/asn.mmdb"
+    touch "${pathasndat}"
+    When call downloads_after 2
+    The output should equal 0
+    The path "${work}/asn.retry" should not be exist
+  End
+
+  It 'ships the marker path as an init default'
+    When call grep -E '^[[:space:]]*pathasnretry=' "${PFB_PKGDIR}/pfblockerng.sh"
+    The output should include 'pathasnretry="/var/db/pfblockerng/asn.retry"'
+  End
+End

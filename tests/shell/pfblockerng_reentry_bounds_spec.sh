@@ -279,6 +279,7 @@ Describe 'every shell re-entry call site reaches the bounded seam (issue #2016)'
     pathgeoip="${work}/mmdblookup"
     printf '#!/bin/sh\nexit 0\n' > "${pathgeoip}"; chmod +x "${pathgeoip}"
     pathasndat="${work}/absent-asn.mmdb"
+    pathasnretry="${work}/asn.retry"
     pathgeoipdat="${work}/absent-country.mmdb"
   }
   cleanup() { rm -rf "${work}"; }

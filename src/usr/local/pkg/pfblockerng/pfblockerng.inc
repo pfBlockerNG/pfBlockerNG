@@ -283,6 +283,7 @@ $pfb['dnsbl_resolver']	= '/var/unbound/pfb_py_resolver.sqlite';
 // Legacy reports-cache path retained for exact upgrade cleanup only.
 $pfb['dnsbl_cache']	= '/var/unbound/pfb_py_cache.sqlite';
 $pfb['asn_cache']	= "{$pfb['dbdir']}/asn_cache.sqlite";
+$pfb['asn_retry']	= "{$pfb['dbdir']}/asn.retry";	// issue #5634: pfblockerng.sh pathasnretry
 $pfb['ip_cache']	= "{$pfb['dbdir']}/ip_cache.sqlite";
 
 $pfb['script']		= '/usr/local/pkg/pfblockerng/pfblockerng.sh';
@@ -28338,7 +28339,7 @@ function pfb_asn_cache_window(string $asn_reporting): string {
 		case '24hour':
 			return '-24 hours';
 		case 'week':
-			return '-1 week';
+			return '-7 days';	// issue #5634: SQLite has no 'week' modifier
 		default:
 			return '-24 hours';
 	}
@@ -28828,8 +28829,9 @@ function pfb_daemon_filterlog() {
 						$db_handle = pfb_open_sqlite(5, 'Query ASN cache');
 						if ($db_handle) {
 
-							// Clear cached entries older than defined cache setting
-							$db_update = "DELETE FROM asncache WHERE timestamp <= datetime('now', 'localtime', :asn_cache)";
+							// Clear cached entries older than defined cache setting, and an 'Unknown' after 1 hour (issue #5634)
+							$db_update = "DELETE FROM asncache WHERE timestamp <= datetime('now', 'localtime', :asn_cache)"
+							    . " OR (asn = 'Unknown' AND timestamp <= datetime('now', 'localtime', '-1 hour'))";
 							$stmt = $db_handle->prepare($db_update);
 							if ($stmt) {
 								$stmt->bindValue(':asn_cache', $asn_cache, SQLITE3_TEXT);
@@ -28882,6 +28884,19 @@ function pfb_daemon_filterlog() {
 
 							if (empty($asn) || strpos($asn, 'ASN:') === FALSE) {
 								$asn = 'Unknown';
+
+								// issue #5634: cache the miss too, or a missing database costs one lookup per packet
+								$db_update = "INSERT into asncache ( asn, host, timestamp ) VALUES ( :asn, :host, datetime('now', 'localtime'))";
+								$db_handle = pfb_open_sqlite(5, 'Add to ASN cache');
+								if ($db_handle) {
+									$stmt	= $db_handle->prepare($db_update);
+									if ($stmt) {
+										$stmt->bindValue(':asn', $asn, SQLITE3_TEXT);
+										$stmt->bindValue(':host', $ip, SQLITE3_TEXT);
+										$stmt->execute();
+									}
+								}
+								pfb_close_sqlite($db_handle);
 							}
 
 							// Save entry to ASN cache

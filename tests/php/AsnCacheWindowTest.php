@@ -46,9 +46,30 @@ final class AsnCacheWindowTest extends TestCase
 		$this->assertSame('-24 hours', pfb_asn_cache_window('24hour'));
 	}
 
-	public function testWeek_MapsToMinusOneWeek(): void
+	public function testWeek_MapsToMinusSevenDays(): void
 	{
-		$this->assertSame('-1 week', pfb_asn_cache_window('week'));
+		// issue #5634: SQLite has no 'week' modifier ('-1 week' gives NULL), so a week is 7 days.
+		$this->assertSame('-7 days', pfb_asn_cache_window('week'));
+	}
+
+	/**
+	 * Every window is a modifier SQLite applies: the cache eviction compares against
+	 * datetime('now', 'localtime', <window>), and NULL there drops nothing.
+	 */
+	public function testEveryWindowIsAModifierSqliteApplies(): void
+	{
+		if (!class_exists('SQLite3')) {
+			$this->markTestSkipped('sqlite3 extension not available');
+		}
+		$db = new SQLite3(':memory:');
+		foreach (['1hour', '4hour', '12hour', '24hour', 'week', 'disabled'] as $setting) {
+			$window = pfb_asn_cache_window($setting);
+			$stmt = $db->prepare("SELECT datetime('now', 'localtime', :w)");
+			$stmt->bindValue(':w', $window, SQLITE3_TEXT);
+			$row = $stmt->execute()->fetchArray(SQLITE3_NUM);
+			$this->assertNotNull($row[0], "'{$setting}' maps to '{$window}', which SQLite does not apply");
+		}
+		$db->close();
 	}
 
 	// ---------- Scenario F — the regression: 'disabled' must still be defined ----------
