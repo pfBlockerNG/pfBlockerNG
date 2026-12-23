@@ -302,8 +302,8 @@ class TestLiveMatcherEqualsOracle:
         }
         res = _build(feeds)
 
-        assert {entry["re"].pattern for entry in res.regex_db.values()} == {r"AD[0-9]\.EXAMPLE\.COM$"}
-        assert {entry["re"].pattern for entry in res.allow_regex_db.values()} == {r"SAFE[0-9]\.EXAMPLE\.COM$"}
+        assert {entry["re"].pattern for entry in res.regex_db.values()} == {r"AD[0-9]\.EXAMPLE\.COM\Z"}
+        assert {entry["re"].pattern for entry in res.allow_regex_db.values()} == {r"SAFE[0-9]\.EXAMPLE\.COM\Z"}
         assert _live_label(res, "ad7.example.com") == "block"
         assert _live_label(res, "safe7.example.com") == "resolve"
 

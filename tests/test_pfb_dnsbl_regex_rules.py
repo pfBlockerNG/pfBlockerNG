@@ -615,7 +615,7 @@ UNANCHORED_DOT_ROWS = [
 # `(?s:.*)`, `.+` as `(?s:.+)` (lazy forms likewise). Every other pattern is compiled as written.
 COMPILE_TEXT = [
     (".*a|.+b", r"^(?:(?s:.*)a|(?s:.+)b)"),
-    (r".*\.microsoft\.com$", r"^(?:(?s:.*)\.microsoft\.com$)"),
+    (r".*\.microsoft\.com$", r"^(?:(?s:.*)\.microsoft\.com\Z)"),
     (".+?a", r"^(?:(?s:.+?)a)"),
     (".*?a", r"^(?:(?s:.*?)a)"),
     (".+a", r"^(?:(?s:.+)a)"),
@@ -1023,7 +1023,7 @@ def test_the_compile_text_is_wrapped_behind_a_caret_only_when_a_leading_dot_run_
 # 0 and carries its own text as the compile text (nothing compiles it).
 ADMISSION_RESULTS = [
     (".*a|.+b", (1027, None, r"^(?:(?s:.*)a|(?s:.+)b)")),
-    (r"^keep\.example$", (None, None, r"^keep\.example$")),
+    (r"^keep\.example$", (None, None, r"^keep\.example\Z")),
     ("a|.*b", (131584, None, "a|.*b")),
     ("(a+)+", (0, "quantified group", "(a+)+")),
     ("a" * (MAX_LEN + 1), (0, f"over {MAX_LEN} characters", "a" * (MAX_LEN + 1))),
@@ -1240,7 +1240,7 @@ def test_probe_compiles_the_text_the_resolver_compiles(
     monkeypatch.setattr(sys, "stdin", io.StringIO(".*\\.microsoft\\.com$\n^ok\\.example$\n"))
     assert rules.main(["probe"]) == 0
     assert capsys.readouterr().err == ""
-    assert seen == [r"^(?:(?s:.*)\.microsoft\.com$)", r"^ok\.example$"]
+    assert seen == [r"^(?:(?s:.*)\.microsoft\.com\Z)", r"^ok\.example\Z"]
 
 
 def test_probe_refuses_an_over_costly_pattern_and_quotes_it_in_full_when_short() -> None:

@@ -11,6 +11,7 @@ import pytest
 import unboundmodule
 
 import pfb_unbound as P
+from tests.test_issue5156_regex_dollar_end import served
 
 
 def _manifest(path: Path) -> None:
@@ -90,12 +91,12 @@ def test_issue2364_unsafe_row_is_dropped_by_the_initial_and_swap_user_loads(tmp_
     try:
         _initial_load(tmp_path, monkeypatch, _ini(encoded))
         assert set(P.userRegexDB) == {"safe"}
-        assert P.userRegexDB["safe"]["re"].pattern == safe
+        assert P.userRegexDB["safe"]["re"].pattern == served(safe)
 
         swapped = P._build_swap_snapshot()
         assert swapped is not None
         assert set(swapped.user_regex_db) == {"safe"}
-        assert swapped.user_regex_db["safe"]["re"].pattern == safe
+        assert swapped.user_regex_db["safe"]["re"].pattern == served(safe)
     finally:
         P.deinit(0)
 
