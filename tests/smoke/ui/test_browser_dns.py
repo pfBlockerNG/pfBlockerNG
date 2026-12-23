@@ -197,7 +197,7 @@ def test_dns_general_holds_the_pfb_dns_enable_and_reply_logging_in_one_form_with
     _open(page, webui, DNS_GENERAL_PAGE)
     _assert_dns_navigation(page, "General")
     titles = [title.strip() for title in page.locator(".panel-title").all_inner_texts()]
-    expected = [*PFB_DNS_SECTIONS, "DNS Reply Logging", "Resolver addresses"]
+    expected = [*PFB_DNS_SECTIONS, "DNS Reply Logging", "Resolver addresses", "Advanced Settings"]
     assert titles[: len(expected)] == expected, f"expected the first panels {expected}, got {titles}"
     reply = page.locator('input[name="pfb_py_reply"]')
     assert reply.is_visible() and reply.is_enabled()
@@ -1098,7 +1098,6 @@ def test_a_mistyped_ipv6_port_is_never_saved_as_an_empty_one(
         assert field.evaluate("el => el.validity.badInput"), "the browser must hold text that is no number"
 
         page.locator('button[type="submit"][name="save"]').click()
-        page.wait_for_timeout(1000)
         page.wait_for_load_state("networkidle", timeout=JS_TIMEOUT_MS * 3)
 
         focused = page.evaluate("document.activeElement.name")

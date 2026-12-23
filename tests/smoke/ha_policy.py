@@ -194,7 +194,7 @@ def group_local_values(tag: str, gateway: str) -> dict[str, str]:
     }
 
 
-# Every ``sync: local`` registry key (pfb_cfg_registry(): the 60 that never leave a node) the two guests keep apart, as
+# Every ``sync: local`` registry key (pfb_cfg_registry(): those that never leave a node) the two guests keep apart, as
 # (A's value, B's value). Each is a value the package reads as given, and none breaks a node's apply pass or DNSBL.
 _LOG_SINKS = (
     "log",

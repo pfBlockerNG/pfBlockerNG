@@ -149,7 +149,15 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 	// V1: the page, as source
 	// -----------------------------------------------------------------------
 
-	public function testDnsGeneralHoldsOneFormWithOneSaveDnsSettingsButtonAndItsEightSectionsInOrder(): void
+	/** issue #5728: what a limit costs is read without opening the info block. */
+	public function testTheMemoryWarningOfTheLimitsIsVisible(): void
+	{
+		$this->assertSame(1, preg_match("/new Form_StaticText\\(\\s*gettext\\('Limits'\\),(.*?)<div class=\"infoblock\">/s", self::page(), $m));
+		$this->assertStringContainsString('<strong>Warning:</strong>', $m[1]);
+		$this->assertStringContainsString('memory', $m[1]);
+	}
+
+	public function testDnsGeneralHoldsOneFormWithOneSaveDnsSettingsButtonAndItsNineSectionsInOrder(): void
 	{
 		$page = self::page();
 
@@ -164,6 +172,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 			"/new Form_Section\\('Discovery of Designated Resolvers \\(DDR\\)'\\)/",
 			"/new Form_Section\\('DNS Reply Logging'\\)/",
 			"/new Form_Section\\('Resolver addresses'\\)/",
+			"/new Form_Section\\('Advanced Settings', 'dns_advanced', COLLAPSIBLE\\|SEC_CLOSED\\)/",
 			'/print \(\$form\);/',
 			"/include\\('foot\\.inc'\\);/",	// issue #4410: the status panel is on DNS > Status
 		], 'the page');
