@@ -165,7 +165,7 @@ func TestAStarlarkHookThatNamesRunIsToldItWasRemoved(t *testing.T) {
 			var out bytes.Buffer
 			hooks.Runner{Dir: dir, Log: &out, Grace: time.Second}.Run(context.Background(), "pre", pre("hook_pre_t.star"), hooks.Context{})
 			log := out.String()
-			const removed = "run() was removed: a Starlark hook starts no programs. On pfSense, a shell or Python hook can.\n"
+			const removed = "run() was removed: a Starlark hook starts no programs. Where the platform runs them, a shell or Python hook can.\n"
 			if strings.Contains(log, removed) != c.removed || strings.Contains(log, "early") {
 				t.Errorf("log:\n%s\nwant %q in it: %v, and nothing run before it", log, removed, c.removed)
 			}

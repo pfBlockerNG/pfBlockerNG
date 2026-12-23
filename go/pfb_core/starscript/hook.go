@@ -81,7 +81,7 @@ func removedRun(err error) string {
 	if errors.As(err, &list) && slices.ContainsFunc(list, func(e resolve.Error) bool {
 		return e.Msg == "undefined: run" || strings.HasPrefix(e.Msg, "undefined: run (") // " (did you mean ...?)"
 	}) {
-		return "\nrun() was removed: a Starlark hook starts no programs. On pfSense, a shell or Python hook can."
+		return "\nrun() was removed: a Starlark hook starts no programs. Where the platform runs them, a shell or Python hook can."
 	}
 	return ""
 }
