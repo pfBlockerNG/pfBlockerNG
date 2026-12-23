@@ -495,12 +495,14 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 	// pfSense's address and range functions refuse a zero-padded octet; it is decimal here, as in a single address.
 	$pfb_padding = '/\b0+(?=\d)/';
 
+	$pfb_p2p = FALSE;
 	if ($vtype == '_v4') {
 		// iBlocklist/PeerGuardian ".p2p": "<Org Name>:<start-ip>-<end-ip>" (sample "JKS Media, LLC:4.53.2.12-4.53.2.15").
 		// The name may hold colons and addresses (issue #1923), and end in a range itself: it ends at the first colon before a
 		// range that no other ':<range>' follows. A row that starts with an address or a URL has no name.
 		$pfb_ends = substr($config['range'], 1, -1);	// the pattern between its '/' delimiters; it has no flags
 		if (preg_match('/^(?!(?:\d{1,3}\.){3}\d|[a-z][a-z0-9+.\-]*:\/\/).*?:(?=' . $pfb_ends . '(?!:' . $pfb_ends . '))/i', $line, $pfb_name)) {
+			$pfb_p2p  = TRUE;
 			$raw_line = substr($line, strlen($pfb_name[0]));
 			if ($pftype == 'auto') {
 				$line = $raw_line;
@@ -520,12 +522,21 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 
 	if ($vtype == '_v4') {
 		$pfb_whole = $result['line'];	// the trimmed raw line ($line may already be cut at a space)
-		if (str_contains($pfb_whole, '://') && preg_match('/^[a-z][a-z0-9+.\-]*:\/\//i', $pfb_whole, $pfb_scheme)) {
+		// A client reads the host of 'http:' and the other schemes with a host also without '//', or with '\' (issue #5504).
+		if (!$pfb_p2p && str_contains($pfb_whole, ':') &&
+		    preg_match('/^(?:[a-z][a-z0-9+.\-]*:\/\/|(?:https?|ftp|wss?):[\/\\\\]*)/i', $pfb_whole, $pfb_scheme)) {
 			// 'scheme://' + a non-canonical IPv4 host: decode it the way a client does (WHATWG);
 			// the regex below then reads only the rest of the line, never the host or userinfo.
 			// ponytail: a URL mid-line (regex/HTML feeds) is not decoded.
 			$pfb_rest	= substr($pfb_whole, strlen($pfb_scheme[0]));
 			$pfb_authority	= substr($pfb_rest, 0, strcspn($pfb_rest, "/\\?# \t\n\r\v\f"));
+			// In the query or fragment, up to a blank, '/number' after an address is no prefix length: '?' takes the place of '/'.
+			$pfb_query	= strlen($pfb_authority) + strcspn($pfb_rest, "?# \t\n\r\v\f", strlen($pfb_authority));
+			if (($pfb_rest[$pfb_query] ?? ' ') === '?' || ($pfb_rest[$pfb_query] ?? ' ') === '#') {
+				$pfb_length	= strcspn($pfb_rest, " \t\n\r\v\f\"'<>", $pfb_query);
+				$pfb_rest	= substr_replace($pfb_rest, preg_replace('/(?<=\d)\//', '?', substr($pfb_rest, $pfb_query, $pfb_length)),
+				    $pfb_query, $pfb_length);
+			}
 			// A column separator ends the host. A user name may hold one, so the host after the last '@' is read first; when that
 			// is not numeric, the '@' may stand in a later column, and the last one of the first column counts.
 			$pfb_column	= substr($pfb_authority, 0, strcspn($pfb_authority, ",;|\"'<>"));
@@ -539,21 +550,21 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 				// A name with escapes or other than ASCII characters holds no address: blank it, or a part of it would load (issue #5455).
 				if (preg_match('/[%\x80-\xff]/', $pfb_host)) {
 					$pfb_rest = substr_replace($pfb_rest, str_repeat(' ', $pfb_length), $pfb_start, $pfb_length);
-					$raw_line = $pfb_scheme[0] . $pfb_rest;
 				}
 			}
 			// The user name is not read (the '@' before the host stays), nor a host that is a name: one whose last label is no
 			// number (issues #5515, #5505).
 			if ($pfb_numeric === NULL || $pfb_numeric['ip'] === $pfb_host) {
 				$pfb_label = rtrim($pfb_host, '.');
-				$pfb_name  = $pfb_numeric === NULL && !str_starts_with($pfb_host, '[') &&
+				$pfb_is_name = $pfb_numeric === NULL && !str_starts_with($pfb_host, '[') &&
 				    pfb_ipv4_numeric_host(substr($pfb_label, strrpos(".{$pfb_label}", '.'))) === NULL;
-				$pfb_blank = $pfb_name ? $pfb_start + $pfb_length : $pfb_start - 1;
+				$pfb_blank = $pfb_is_name ? $pfb_start + $pfb_length : $pfb_start - 1;
 				if ($pfb_blank > 0) {
 					$pfb_rest = substr_replace($pfb_rest, str_repeat(' ', $pfb_blank), 0, $pfb_blank);
-					$raw_line = $pfb_scheme[0] . $pfb_rest;
 				}
 			}
+			// The host follows '//', so a number after a plain dotted host starts the path.
+			$raw_line = rtrim($pfb_scheme[0], '/\\') . "//{$pfb_rest}";
 			if ($pfb_numeric !== NULL && $pfb_numeric['ip'] !== $pfb_host) {
 				if ($pfb_numeric['ip'] === NULL) {
 					$result['parse_fail_delta']++;
