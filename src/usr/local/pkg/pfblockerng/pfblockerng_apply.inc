@@ -2932,13 +2932,14 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 											if ($csv_parser) {
 												$csvline = pfb_dnsbl_csv_columns($csv_row, $csv_type);
 											}
-											elseif (!$run_once) {
+											// issue #5411: every row of a plain feed is examined, not only its first, so a row
+											// of columns is read the same wherever it stands.
+											elseif (str_contains($csv_row, ',')) {
 												$csvline = pfb_dnsbl_csv_columns($csv_row, $csv_type);
 												// Two commas, or a Bambenek row whose comment held the extra commas.
 												if (substr_count($line, ',') >= 2 || pfb_dnsbl_csv_is_bambenek($csvline)) {
 													$csv_parser = TRUE;
 												}
-												$run_once = TRUE;
 											}
 
 											// Remove blank lines
