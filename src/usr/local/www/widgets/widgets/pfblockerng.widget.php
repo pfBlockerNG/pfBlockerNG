@@ -383,7 +383,13 @@ function pfBlockerNG_get_failed() {
 	// ADR-61: ledger-driven -- merge PHP (both facilities) + Python-owned entries,
 	// most-recently-touched first (the old grep's array_reverse equivalent).
 	$php_entries = pfb_sync_status_list_open($pfb['dbdir']);
-	$dismissable = pfBlockerNG_dismissable($php_entries) !== [];
+	// Issue #5210: the click also resets the daily download failure count (pfb_failures()), so the icon shows while
+	// a feed has a failure counted today, whatever the list holds.
+	pfb_failures();
+	$failed_feeds = count($pfb['failed']);
+	$show_clear = $failed_feeds > 0 || pfBlockerNG_dismissable($php_entries) !== [];
+	$clear_icon = "<i class=\"fa-regular fa-trash-can icon-pointer\" id=\"pfblockerngackicon\"
+						title=\"" . gettext("Clear Failed Downloads") . "\" ></i>";
 	$entries = array_merge($php_entries, pfb_py_sync_status_list_open($pfb['dnsbldir']));
 	usort($entries, fn ($a, $b) => $b['last_seen'] <=> $a['last_seen']);
 
@@ -452,9 +458,8 @@ function pfBlockerNG_get_failed() {
 				$final = $text;
 			}
 
-			if ($counter == 1 && $dismissable) {
-				$response .= "{$tab6}<li>{$final}&emsp;\n{$tab7}<i class=\"fa-regular fa-trash-can icon-pointer\" id=\"pfblockerngackicon\"
-						title=\"" . gettext("Clear Failed Downloads") . "\" ></i></li>\n";
+			if ($counter == 1 && $show_clear) {
+				$response .= "{$tab6}<li>{$final}&emsp;\n{$tab7}{$clear_icon}</li>\n";
 			} else {
 				$response .= "{$tab6}<li>{$final}</li>\n";
 			}
@@ -462,6 +467,8 @@ function pfBlockerNG_get_failed() {
 		}
 		$response .= "</small>
 				</ol>";
+	} elseif ($failed_feeds > 0) {
+		$response .= "\r<ol><small>\n\t\t\t\t\t<li>{$failed_feeds} feed(s) at their daily download failure count&emsp;\n\t\t\t\t\t\t{$clear_icon}</li>\n</small>\n\t\t\t\t</ol>";
 	} else {
 		// Print MaxMind version when failed downloads is null
 		$maxver = htmlspecialchars( exec("grep -o 'Last-.*' /var/log/pfblockerng/maxmind_ver"));

@@ -37,9 +37,11 @@ require_once __DIR__ . '/../../src/usr/local/www/widgets/include/widget-pfblocke
  *                     path) item renders as plain text, no link attempted, no
  *                     crash; an empty ledger falls back to the MaxMind version
  *                     line exactly as today; the "Clear Failed Downloads" icon
- *                     renders only when a listed entry is one the click closes
- *                     (an apply-only or Python-only list renders without it),
- *                     once, whatever row it is on.
+ *                     renders once, whatever row it is on, when a listed entry
+ *                     is one the click closes or while error.log counts a
+ *                     download failure today (issue #5210); else an apply-only
+ *                     or Python-only list renders without it, and an empty
+ *                     list with such a count shows the count line with it.
  *   (d) pfBlockerNG_clearfailed() — issue #999: the "Clear Failed Downloads"
  *                     icon closes every open PHP-owned ledger entry (facility
  *                     'ip' and 'dnsbl' alike, single or multiple) except stage
@@ -150,6 +152,7 @@ final class PfbWidgetOracleTest extends TestCase
 			'unbound_state'  => PfbToggle::On,
 			'dbdir'          => $this->dir,	// PHP-owned ledger (pfb_sync_status.json)
 			'dnsbldir'       => $this->dir,	// Python-owned ledger (pfb_py_status.json)
+			'errlog'         => $this->dir . '/error.log',	// pfb_failures(): no file, no failure counted
 			'dnsbl_vip4'     => '198.51.100.1',
 			'dnsbl_port'     => '8080',
 			'dnsbl_port_ssl' => '8443',
@@ -656,6 +659,86 @@ final class PfbWidgetOracleTest extends TestCase
 
 		$this->assertLessThan(strpos($html, 'closable failure msg'), strpos($html, 'ip apply failure msg'), 'the apply row must be listed first');
 		$this->assertSame(1, substr_count($html, 'pfblockerngackicon'), "one closable entry is listed, so the icon shows once:\n{$html}");
+	}
+
+	/** Write $lines to error.log, then render the list. */
+	private function renderFailedWithErrlog(array $lines): string
+	{
+		file_put_contents($this->dir . '/error.log', $lines === [] ? '' : implode("\n", $lines) . "\n");
+		return $this->renderFailed();
+	}
+
+	private static function failLine(string $date, string $feed): string
+	{
+		return "{$date} 10:00:00 [ pfB_Example - {$feed} ] Download FAIL";
+	}
+
+	/** @return array<string, array{0: string}> */
+	public static function unclosableListProvider(): array
+	{
+		return ['only an apply entry' => ['apply'], 'only a pfb_unbound.py entry' => ['python']];
+	}
+
+	/**
+	 * Issue #5210: a feed at its daily download failure count is reset by the widget's Clear Failed Downloads click.
+	 * Given the list holds no entry the click closes, and error.log counts a download failure today,
+	 * Then  the icon still shows, once.
+	 */
+	#[DataProvider('unclosableListProvider')]
+	public function testTheClearIconShowsWhileAFeedHasDownloadFailuresTodayBesideAnUnclosableList(string $list): void
+	{
+		if ($list === 'apply') {
+			pfb_sync_status_open('ip', 'pfB_Example_v4', 'apply', 'ip apply failure msg', $this->dir);
+		} else {
+			$this->writePyStatusFile([
+				['facility' => 'dnsbl', 'item' => 'pfb_py_zone.txt', 'stage' => 'parse', 'message' => 'Failed to load: pfb_py_zone.txt: boom', 'first_seen' => 1, 'last_seen' => 1],
+			]);
+		}
+		$this->assertSame(0, substr_count($this->renderFailedWithErrlog([]), 'pfblockerngackicon'), 'before-state: no failure counted, no icon');
+
+		$html = $this->renderFailedWithErrlog([self::failLine(date('Y-m-d'), 'FeedA')]);
+
+		$this->assertStringContainsString($list === 'apply' ? 'ip apply failure msg' : 'pfb_py_zone.txt', $html, 'the entry is still listed');
+		$this->assertSame(1, substr_count($html, 'pfblockerngackicon'), "a failure counted today must leave a way to reset it:\n{$html}");
+	}
+
+	/**
+	 * Issue #5210: Given an empty list and download failures counted today for two feeds,
+	 * Then  the widget shows one line naming how many feeds are at their count, with the icon.
+	 */
+	public function testAnEmptyListWithDownloadFailuresTodayShowsTheCountLineWithTheClearIcon(): void
+	{
+		$today = date('Y-m-d');
+		$html = $this->renderFailedWithErrlog([self::failLine($today, 'FeedA'), self::failLine($today, 'FeedA'), self::failLine($today, 'FeedB')]);
+
+		$this->assertStringContainsString('2 feed(s) at their daily download failure count', $html, "the count line is missing:\n{$html}");
+		$this->assertSame(1, substr_count($html, 'pfblockerngackicon'), "the count line carries the icon once:\n{$html}");
+		$this->assertStringNotContainsString('MaxMind:', $html, 'the count line takes the place of the MaxMind line');
+	}
+
+	/** @return array<string, array{0: list<string>}> */
+	public static function noFailureTodayProvider(): array
+	{
+		$earlier = date('Y-m-d', time() - 86400 * 2);
+		return [
+			'no error.log line' => [[]],
+			'a failure of an earlier day' => [["{$earlier} 10:00:00 [ pfB_Example - FeedA ] Download FAIL"]],
+			'a failure the click already reset' => [[date('Y-m-d') . ' 10:00:00 [ pfB_Example - FeedA ] Download Fail']],
+		];
+	}
+
+	/**
+	 * Issue #5210: Given an empty list and no download failure counted today,
+	 * Then  the widget shows the MaxMind line and no icon, as before.
+	 */
+	#[DataProvider('noFailureTodayProvider')]
+	public function testAnEmptyListWithoutADownloadFailureTodayKeepsTheMaxmindLine(array $lines): void
+	{
+		$html = $this->renderFailedWithErrlog($lines);
+
+		$this->assertStringContainsString('MaxMind:', $html);
+		$this->assertSame(0, substr_count($html, 'pfblockerngackicon'), "nothing to reset, so no icon:\n{$html}");
+		$this->assertStringNotContainsString('daily download failure count', $html);
 	}
 
 	// -----------------------------------------------------------------------
