@@ -84,6 +84,25 @@ Describe 'suppress() on a typed Custom List'
 		The contents of file "$list" should equal '192.0.2.0/24'
 	End
 
+	# iprange looks a name up in DNS and would take its addresses for typed ones.
+	Describe 'with a row that is not an address'
+		Parameters
+			typed
+			snap
+		End
+		It "hands iprange no row of the .$1 file that is not an address"
+			Skip if 'iprange is not installed' no_iprange
+			printf '192.0.2.0/24\n' > "$list"
+			printf 'localhost\n192.0.2.100\n' > "${work}/snap/Own_custom_v4.$1"
+			printf '192.0.2.100/32\n127.0.0.0/8\n' > "$pfbsuppression"
+
+			When call suppress typed
+			The status should be success
+			The stdout should start with 'Own_custom_v4'
+			The contents of file "$list" should equal '192.0.2.0/24'
+		End
+	End
+
 	It 'keeps the list whole when iprange fails on the typed rows'
 		printf '192.0.2.0/24\n' > "$list"
 		printf '192.0.2.1\n' > "$typed"
@@ -142,5 +161,20 @@ Describe 'suppress() on a typed Custom List'
 		The status should be success
 		The stdout should start with 'Own_custom_v4'
 		The contents of file "$masterfile" should equal "$(printf 'Aone_custom_v4 192.0.2.0/24\nOwn_custom_v4 192.0.2.100')"
+	End
+
+	# awk compares two values that look like numbers as numbers, and 1e1 is 10. The names of an Update end in _v4.
+	It 'with De-Duplication on, keeps the masterfile rows of a list whose name is the same number'
+		Skip if 'iprange is not installed' no_iprange
+		dedup='on'
+		alias='1e1'; list="${work}/deny/1e1.txt"
+		printf '192.0.2.1\n' > "$list"
+		cp "$list" "${work}/snap/1e1.typed"
+		printf '10 203.0.113.1\n1e1 192.0.2.1\n' > "$masterfile"
+
+		When call suppress typed
+		The status should be success
+		The stdout should start with '1e1'
+		The contents of file "$masterfile" should equal "$(printf '10 203.0.113.1\n1e1 192.0.2.1')"
 	End
 End
