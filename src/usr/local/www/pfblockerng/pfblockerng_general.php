@@ -276,19 +276,25 @@ if ($_POST) {
 			$pfb['gconfig']['pfb_metrics_client_ip'] = pfb_filter($_POST['pfb_metrics_client_ip'] ?? '', PFB_FILTER_ON_OFF, 'general') ?: '';
 
 			$pfb_section_refused = FALSE;
-			$privacy_error = pfb_metrics_client_save(pfb_cfg_toggle_read($pfb['gconfig']['pfb_metrics_client_ip']), static function () use (&$pfb, &$pfb_section_refused): void {
+			$pfb_write_failed = FALSE;
+			$privacy_error = pfb_metrics_client_save(pfb_cfg_toggle_read($pfb['gconfig']['pfb_metrics_client_ip']), static function () use (&$pfb, &$pfb_section_refused, &$pfb_write_failed): void {
 				try {
 					PfbConfig::writeSection('installedpackages/pfblockerng/config/0', $pfb['gconfig']);
 				} catch (InvalidArgumentException $e) {
 					$pfb_section_refused = TRUE;	// a refused value: nothing written
 					return;
 				}
-				write_config('[pfBlockerNG] save General settings');
+				$pfb_write_failed = pfb_dns_config_write_failed(write_config('[pfBlockerNG] save General settings'));
 			});
 			if ($pfb_section_refused) {
 				$privacy_error = gettext('Invalid value submitted.');
 			}
-			if ($privacy_error !== NULL) {
+			if ($pfb_write_failed) {
+				$input_errors[] = gettext('General: the configuration could not be written, so these settings were not saved. Save again in a moment.');
+				foreach ($pconfig as $pfb_field => $pfb_stored_value) {	// show what was typed; the greyed-out allowlist is not posted
+					$pconfig[$pfb_field] = $_POST[$pfb_field] ?? ($pfb_field === 'pfb_feed_internal_allowlist' ? $pfb_stored_value : '');
+				}
+			} elseif ($privacy_error !== NULL) {
 				$input_errors[] = $privacy_error . ' ' . gettext('No General settings were saved.');
 			} else {
 				$runtime_model = pfb_schedule_runtime_config();
