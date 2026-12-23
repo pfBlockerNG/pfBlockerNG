@@ -91,7 +91,8 @@ function pfb_ip_regex_config(): array {
 	$html = '(?i:nbsp|quot|apos|lt|gt|#0*(?:34|39|60|62|160)|#x0*(?:22|27|3c|3e|a0))(?:;|(?=[<\s]|$))';
 	$mask = static fn(string $bits): string => '(?(1)|(?:\/(?:' . $bits . ')(?![\w.\/%?~+@=$*!-]|&(?!' . $html . ')))?)';
 	return [
-		'range' => '/(?<![\w.])(' . $quad . ')-(' . $quad . ')(?![\w.])/',
+		// Blanks may stand round the hyphen, as in ipfilter.dat (issue #5506).
+		'range' => '/(?<![\w.])(' . $quad . ')[ \t]*-[ \t]*(' . $quad . ')(?![\w.])/',
 		'ipv4'  => '/(?<![\w.])' . $host . $quad . $mask('\d|[12]\d|3[0-2]') . '(?![\w.])/',
 		'ipv6'  => '/(?<![\w:.])' . $host . '(?:(?:(?:[[:xdigit:]]{1,4}:){7}(?:[[:xdigit:]]{1,4}|:))|(?:(?:[[:xdigit:]]{1,4}:){6}(?::[[:xdigit:]]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(?:(?:[[:xdigit:]]{1,4}:){5}(?:(?:(?::[[:xdigit:]]{1,4}){1,2})|:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(?:(?:[[:xdigit:]]{1,4}:){4}(?:(?:(?::[[:xdigit:]]{1,4}){1,3})|(?:(?::[[:xdigit:]]{1,4})?:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?:(?:[[:xdigit:]]{1,4}:){3}(?:(?:(?::[[:xdigit:]]{1,4}){1,4})|(?:(?::[[:xdigit:]]{1,4}){0,2}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?:(?:[[:xdigit:]]{1,4}:){2}(?:(?:(?::[[:xdigit:]]{1,4}){1,5})|(?:(?::[[:xdigit:]]{1,4}){0,3}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?:(?:[[:xdigit:]]{1,4}:){1}(?:(?:(?::[[:xdigit:]]{1,4}){1,6})|(?:(?::[[:xdigit:]]{1,4}){0,4}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?::(?:(?:(?::[[:xdigit:]]{1,4}){1,7})|(?:(?::[[:xdigit:]]{1,4}){0,5}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:)))(?:%[^\s,;|"\'<>\[\]]+)?' . $mask('1(?:2[0-8]|[01]\d)|[1-9]?\d') . '(?![\w:.])/',
 	];
@@ -394,10 +395,11 @@ function pfb_dnsbl_reload_needed(bool $publish_failed, bool $data_changed, bool 
 	return !$publish_failed && ($data_changed || $update || $python || $safesearch_update || $unlock_forced);
 }
 
-// The footer of a Cloudflare error page shows the firewall's own address. Outside a tag's class or id, the text is list data.
+// The footer of a Cloudflare error page shows the firewall's own address, in 'cf-footer-item' or, when the footer spans
+// several lines, alone in 'cf-footer-ip' (issue #5459). Outside a tag's class or id, the text is list data.
 function pfb_ip_is_cloudflare_footer(string $line): bool {
-	return str_contains($line, 'cf-footer-item') &&
-		preg_match('/<[a-z][^<>]*\s(?:class|id)\s*=\s*(?:["\'][^<>"\']*|[^\s<>"\']*)cf-footer-item/i', $line) === 1;
+	return str_contains($line, 'cf-footer-i') &&
+		preg_match('/<[a-z][^<>]*\s(?:class|id)\s*=\s*(?:["\'][^<>"\']*|[^\s<>"\']*)cf-footer-i(?:tem|p)/i', $line) === 1;
 }
 
 // Whether a refused IPv6 entry would load with Suppression off. '::', a scoped address and text that is no address would not.
@@ -504,6 +506,11 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 
 	if ($vtype == '_v4' && $pftype == 'auto') {
 		if (strpos($line, ' ') !== FALSE) {
+			// A range that starts the row stays whole when blanks stand round its hyphen (issue #5506).
+			if (str_contains($line, '-') && preg_match($config['range'], $line, $pfb_spaced, PREG_OFFSET_CAPTURE) &&
+			    $pfb_spaced[0][1] === 0) {
+				$line = "{$pfb_spaced[1][0]}-{$pfb_spaced[2][0]}" . substr($line, strlen($pfb_spaced[0][0]));
+			}
 			$line = strstr($line, ' ', TRUE);
 		}
 		if (strpos($line, '#') !== FALSE) {
@@ -565,7 +572,10 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		$pfb_tab_family = NULL;
 		if (count($pfb_tab) >= 3 && ctype_digit($pfb_tab[2]) &&
 			!str_contains($pfb_tab[0], "\0") && !str_contains($pfb_tab[1], "\0")) {
-			if (validate_ipv4($pfb_tab[0]) && validate_ipv4($pfb_tab[1])) {
+			// Leading zeros in an IPv4 start or end are decimal (issue #5506).
+			$pfb_unpadded = preg_replace($pfb_padding, '', [$pfb_tab[0], $pfb_tab[1]]);
+			if (validate_ipv4($pfb_unpadded[0]) && validate_ipv4($pfb_unpadded[1])) {
+				[$pfb_tab[0], $pfb_tab[1]] = $pfb_unpadded;
 				$pfb_tab_family = '_v4';
 			} elseif (validate_ipv6($pfb_tab[0]) && validate_ipv6($pfb_tab[1])) {
 				$pfb_tab_family = '_v6';
@@ -705,9 +715,11 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		}
 
 		if (strpos($line, '-') !== FALSE && strpos($line, ':') !== FALSE) {
-			$matches = explode('-', $line);
-			// ip_range_to_subnet_array() takes an end with a zone and computes networks outside the range.
-			if (count($matches) == 2 && !str_contains($raw_line, "\0") && !str_contains($line, '%')) {
+			$matches = array_map('trim', explode('-', $line));
+			// ip_range_to_subnet_array() takes an end with a zone and computes networks outside the range. A row whose two
+			// halves are not both addresses is no range: it is searched below (issue #5449).
+			if (count($matches) == 2 && !str_contains($raw_line, "\0") && !str_contains($line, '%') &&
+			    validate_ipv6($matches[0]) && validate_ipv6($matches[1])) {
 				$a_cidr = ip_range_to_subnet_array($matches[0], $matches[1]);
 				if (!empty($a_cidr)) {
 					foreach ($a_cidr as $cidr) {
