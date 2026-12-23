@@ -22134,6 +22134,22 @@ function pfb_reported_header_prefix_args($query, bool $v4_type): string {
 }
 
 
+// Lines whose entry starts with the host's first octet (IPv6: first group) go first, so an entry
+// found before wide networks were looked at (issue #5456) still wins over a wider one listed earlier.
+function pfb_reported_header_prefix_first(array $result, $query, bool $v4_type): array {
+	$lead = $v4_type ? "{$query}." : "{$query}:";
+	$first = $rest = array();
+	foreach ($result as $line) {
+		if (str_starts_with(pfb_parse_query($line)[1], $lead)) {
+			$first[] = $line;
+		} else {
+			$rest[] = $line;
+		}
+	}
+	return array_merge($first, $rest);
+}
+
+
 // Determine the header which Alerted an IP address and return the header name
 function find_reported_header($ip, $pfbfolder, $geoip=FALSE) {
 	global $pfb;
@@ -22191,7 +22207,7 @@ function find_reported_header($ip, $pfbfolder, $geoip=FALSE) {
 		// against a SHARED grep-output array. Same $result, same v4/v6 math, same
 		// "first CIDR containing $ip wins" order -- this function's own behaviour is
 		// unchanged.
-		$rx = pfb_match_reported_cidr($result, $ip, $v4_type);
+		$rx = pfb_match_reported_cidr(pfb_reported_header_prefix_first($result, $query, $v4_type), $ip, $v4_type);
 		unset($result);
 		if ($rx !== NULL) {
 			pfb_geoip_generation_read_unlock($geoip_lock);
@@ -22689,6 +22705,7 @@ function pfb_find_reported_headers(array $hosts, $pfbfolder, $geoip = FALSE, ?ar
 			exec("{$pfb['grep']} -s {$query_esc} {$pfb['ccdir']}/*.txt /dev/null | {$pfb['grep']} -v '{$geoip_list}' 2>&1", $result);
 		}
 
+		$result = pfb_reported_header_prefix_first($result, $group['query'], $group['v4_type']);
 		foreach ($group['hosts'] as $host) {
 			$rx = pfb_match_reported_cidr($result, $host, $group['v4_type']);
 			if ($rx !== NULL) {
