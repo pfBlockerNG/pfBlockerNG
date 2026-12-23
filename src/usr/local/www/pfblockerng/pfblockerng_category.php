@@ -380,7 +380,7 @@ display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
 
 if (($savemsg = pfb_savemsg_read()) !== '') {
-	print_info_box($savemsg, 'success');
+	print_info_box($savemsg, str_starts_with($savemsg, 'Could not delete') ? 'danger' : 'success');
 }
 
 ?>

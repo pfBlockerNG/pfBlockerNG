@@ -291,8 +291,13 @@ if ($_POST) {
 			}
 			if ($pfb_write_failed) {
 				$input_errors[] = gettext('General: the configuration could not be written, so these settings were not saved. Save again in a moment.');
-				foreach ($pconfig as $pfb_field => $pfb_stored_value) {	// show what was typed; the greyed-out allowlist is not posted
-					$pconfig[$pfb_field] = $_POST[$pfb_field] ?? ($pfb_field === 'pfb_feed_internal_allowlist' ? $pfb_stored_value : '');
+				// Show what was typed. A field that is greyed out without its box is not posted: it keeps the stored text.
+				$pfb_greyed_without = array('pfb_feed_internal_allowlist' => 'pfb_feed_internal_filter',
+					'pfb_quiet_hours_start' => 'pfb_quiet_hours_enabled', 'pfb_quiet_hours_end' => 'pfb_quiet_hours_enabled');
+				foreach (array_keys($pconfig) as $pfb_field) {
+					if (!isset($pfb_greyed_without[$pfb_field]) || ($_POST[$pfb_greyed_without[$pfb_field]] ?? '') === 'on') {
+						$pconfig[$pfb_field] = $_POST[$pfb_field] ?? '';
+					}
 				}
 			} elseif ($privacy_error !== NULL) {
 				$input_errors[] = $privacy_error . ' ' . gettext('No General settings were saved.');
