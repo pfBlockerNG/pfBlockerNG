@@ -387,6 +387,46 @@ def test_dnsbl_row_without_state_rejected_leaves_config_unchanged(
         _del_rowid(vm, CFG_DNSBL, rowid)
 
 
+@pytest.mark.parametrize(("field", "value"), [("format-0", "whois"), ("state-0", "Whatever"), ("action-0", "Allow")])
+def test_dnsbl_row_choice_that_is_not_offered_rejected_leaves_config_unchanged(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    field: str,
+    value: str,
+) -> None:
+    """A source row's Format, State or Action that its select does not offer aborts the save; nothing is stored.
+
+    Transition: seed a known-good alias, then POST the same alias with that value and a
+    different description. The page names the field, and neither value reaches config.xml.
+    """
+    vm = smoke_vm
+    rowid = _free_rowid(vm, CFG_DNSBL)
+    base = f"{CFG_DNSBL}/{rowid}"
+    # A complete row, so that no other check on source rows refuses the save.
+    valid = {
+        "format-0": "auto",
+        "state-0": "Disabled",
+        "url-0": "http://192.0.2.1/feed",
+        "header-0": "smokecatopts_feed",
+        "action-0": "Deny",
+    }
+    column = field.split("-")[0]
+    try:
+        _post_form(webui, _dnsbl_payload(rowid, "smokecatopts", **valid))
+        assert helpers.config_get(vm, f"{base}/row/0/{column}") == valid[field], "precondition: the row was not stored"
+
+        _post_form(
+            webui,
+            _dnsbl_payload(rowid, "smokecatopts", **{**valid, "description": "changed", field: value}),
+            expect_rejection=f"Invalid value submitted for field: {field}",
+        )
+        assert helpers.config_get(vm, f"{base}/description") == "smoke category-edit", "a rejected save changed config"
+        got = helpers.config_get(vm, f"{base}/row/0/{column}")
+        assert got == valid[field], f"{field}: expected {valid[field]!r} to stay, got {got!r}"
+    finally:
+        _del_rowid(vm, CFG_DNSBL, rowid)
+
+
 def test_dnsbl_disabled_row_reserved_header_rejected_leaves_config_unchanged(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
