@@ -436,6 +436,40 @@ final class InterruptedUpdateTest extends TestCase
 		$this->assertSame(['one.example.com', 'two.example.com'], $this->published(), $this->log());
 	}
 
+	/** Every Update tries a waiting list again. A cause that stays is logged each time, and told in a notice once per changed list and cause. */
+	public function testAWaitingListRepeatsNoNoticeAndLeavesNoFilesBehind(): void
+	{
+		$this->seedDnsbl();
+		$notices = fn (): int => count(array_filter($GLOBALS['pfb_test_file_notices'],
+			static fn (array $n): bool => str_contains($n['notice'], 'DNSBL update not applied') || $n['notice'] === PFB_DNSBL_UPDATE_FAILED_NOTICE));
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+		$this->saveDnsblList("one.example.com\ntwo.example.com\n");
+		$this->update();
+		$this->assertSame(1, $notices(), 'the refusal is told');
+		$files = scandir($this->dir);
+
+		for ($i = 0; $i < 3; $i++) {
+			$this->update();
+			$this->assertStringContainsString('DNSBL update not published', $this->log(), 'it is tried again and logged');
+			$this->assertStringNotContainsString(self::RELOADED, $this->log(), 'nothing new for the resolver to load');
+		}
+		$this->assertSame(1, $notices(), 'the same refusal is not told again');
+		$this->assertSame($files, scandir($this->dir), 'a refused publication leaves nothing behind');
+
+		$sources = $GLOBALS['pfb']['unbound_py_sources'];
+		$GLOBALS['pfb']['unbound_py_sources'] = "{$this->dir}/missing/sources.json";
+		unset($GLOBALS['pfb_test_sysctl']['hw.usermem']);
+		$this->update();
+		$this->assertSame(2, $notices(), 'another cause is told');
+		$GLOBALS['pfb']['unbound_py_sources'] = $sources;
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+
+		$this->saveDnsblList("one.example.com\nthree.example.com\n");
+		$this->update();
+		$this->assertSame(3, $notices(), 'a list changed since: told');
+		$this->assertSame(['one.example.com'], $this->published());
+	}
+
 	public function testTheAddressesOfAnUnpublishedDnsblListReachTheirAlias(): void
 	{
 		$this->seedDnsbl();
