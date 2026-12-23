@@ -5611,7 +5611,7 @@ function pfb_dns_limits(): array {
 		    'help' => gettext('Over this limit, new connections are refused.')],
 		'pfb_dns_max_conn_queries'    => ['field' => 'connectionQueries', 'label' => gettext('Queries at once per connection'), 'min' => 1, 'max' => 100,
 		    'help' => gettext('For each TCP, DoT, DoH and DoQ connection. Over this limit, new queries of that connection wait.')],
-		'pfb_dns_idle_timeout'        => ['field' => 'idleTimeout', 'label' => gettext('Idle connection timeout'), 'min' => 5, 'max' => 300,
+		'pfb_dns_idle_timeout'        => ['field' => 'idleTimeout', 'label' => gettext('Idle connection timeout'), 'min' => 15, 'max' => 300,
 		    'help' => gettext('Seconds before a TCP, DoT, DoH or DoQ connection without queries is closed.')],
 	];
 }

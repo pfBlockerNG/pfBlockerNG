@@ -26,7 +26,7 @@ type Paths struct {
 }
 
 // Config is what pfB-DNS serves, as Core derives it from its settings and the platform's data (pfb_dns_config.go in Core);
-// a nil *Config is pfB-DNS off. Listener and decider fields restart the gateway when they change; Forward is swapped in place.
+// a nil *Config is pfB-DNS off. Every field but Forward, which is swapped in place, restarts the gateway when it changes.
 type Config struct {
 	Listen, Listen53                     []string // plain DNS addresses: on Port, and on 53
 	Port                                 int
@@ -59,7 +59,7 @@ func (l Limits) orDefaults() Limits {
 		DoQConns: cmp.Or(l.DoQConns, maxDoQConns), ConnQueries: cmp.Or(l.ConnQueries, maxConnQueries), Idle: cmp.Or(l.Idle, defaultTCPIdle)}
 }
 
-// sameListeners is whether a and b serve the same listeners and decider: only their forwarding may differ.
+// sameListeners is whether a and b serve the same listeners, decider and limits: only their forwarding may differ.
 func sameListeners(a, b *Config) bool {
 	x, y := *a, *b
 	x.Forward, y.Forward = forward.Config{}, forward.Config{}

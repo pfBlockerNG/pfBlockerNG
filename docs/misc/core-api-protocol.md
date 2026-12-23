@@ -1393,14 +1393,14 @@ Core checks itself (a port that is no port leaves its transport out, with a warn
 | `transport` | enum `normal`, `dot`, `doh`, `doq`; `normal` | `dns/pfb_dns_transport`; anything else is `normal` |
 | `cacheMaxTime` | int 0..604800, `3600` | `dns/pfb_dns_cache_max`, clamped |
 | `cacheSize` | int 0..1000000, `10000` | `dns/pfb_dns_cache_size`, clamped |
-| `udpQueries` | int 16..4096, `512` | `dns/pfb_dns_max_udp_queries`, clamped: UDP queries in flight (#5728) |
-| `tcpQueries` | int 16..4096, `512` | `dns/pfb_dns_max_tcp_queries`, clamped: TCP and DoT queries in flight (#5728) |
-| `dohDoqQueries` | int 16..4096, `512` | `dns/pfb_dns_max_doh_doq_queries`, clamped: DoH and DoQ queries in flight (#5728) |
-| `tcpConnections` | int 8..1024, `128` | `dns/pfb_dns_max_tcp_conns`, clamped: TCP and DoT connections (#5728) |
-| `dohConnections` | int 8..1024, `128` | `dns/pfb_dns_max_doh_conns`, clamped: DoH connections (#5728) |
-| `doqConnections` | int 8..1024, `128` | `dns/pfb_dns_max_doq_conns`, clamped: DoQ connections (#5728) |
-| `connectionQueries` | int 1..100, `32` | `dns/pfb_dns_max_conn_queries`, clamped: queries in flight on one connection (#5728) |
-| `idleTimeout` | int 5..300, `30` | `dns/pfb_dns_idle_timeout`, clamped: seconds an idle connection is kept (#5728) |
+| `udpQueries` | int 16..4096, `512` | `dns/pfb_dns_max_udp_queries`, clamped: UDP queries in flight |
+| `tcpQueries` | int 16..4096, `512` | `dns/pfb_dns_max_tcp_queries`, clamped: TCP and DoT queries in flight |
+| `dohDoqQueries` | int 16..4096, `512` | `dns/pfb_dns_max_doh_doq_queries`, clamped: DoH and DoQ queries in flight |
+| `tcpConnections` | int 8..1024, `128` | `dns/pfb_dns_max_tcp_conns`, clamped: TCP and DoT connections |
+| `dohConnections` | int 8..1024, `128` | `dns/pfb_dns_max_doh_conns`, clamped: DoH connections |
+| `doqConnections` | int 8..1024, `128` | `dns/pfb_dns_max_doq_conns`, clamped: DoQ connections |
+| `connectionQueries` | int 1..100, `32` | `dns/pfb_dns_max_conn_queries`, clamped: queries in flight on one connection |
+| `idleTimeout` | int 15..300, `30` | `dns/pfb_dns_idle_timeout`, clamped: seconds an idle connection is kept |
 
 Parity fixture: `tests/core/fixtures/settings_pfbdns_parity.json` (`config` as stored keys), passed by
 `go/pfb_core/settings/pfbdns_parity_test.go` and `tests/php/CoreSettingsPfbDnsProjectionParityTest.php`.

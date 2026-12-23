@@ -148,7 +148,7 @@ The caps below and in the table above are defaults. DNS > General, Advanced Sett
 | `pfb_dns_max_doh_conns` | DoH connections | 128 | 8 to 1024 |
 | `pfb_dns_max_doq_conns` | DoQ connections | 128 | 8 to 1024 |
 | `pfb_dns_max_conn_queries` | queries in flight on one TCP or DoT connection; streams of one DoH or DoQ connection | 32 | 1 to 100 |
-| `pfb_dns_idle_timeout` | seconds an idle connection is kept, and a client may take to take a reply | 30 | 5 to 300 |
+| `pfb_dns_idle_timeout` | seconds an idle connection is kept, and a client may take to take a reply; the least is longer than a TLS handshake (10 s) or a query (11 s) may take | 30 | 15 to 300 |
 
 They are node-local. Core clamps nothing: the page refuses a value out of range, and the settings adapter clamps a hand edit of
 config.xml. A changed limit restarts pfB-DNS, as a changed listener does. The handshake limits, the DoH header cap, the

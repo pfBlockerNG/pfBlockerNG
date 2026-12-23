@@ -29,9 +29,9 @@ func pfbDNSProjection() Projection {
 		{Name: "transport", Type: TypeEnum, Default: "normal", Enum: []string{"normal", "auto", "doq", "doh", "dot"}},
 		{Name: "cacheMaxTime", Type: TypeInt, Default: int64(3600), Min: new(int64(0)), Max: new(int64(604800))},
 		{Name: "cacheSize", Type: TypeInt, Default: int64(10000), Min: new(int64(0)), Max: new(int64(1000000))},
-		// what it serves at once (#5728); idleTimeout is in seconds
+		// what it serves at once (#5728); idleTimeout is in seconds, and longer than a TLS handshake (10 s) or a query (11 s) may take
 		limit("udpQueries", 512, 16, 4096), limit("tcpQueries", 512, 16, 4096), limit("dohDoqQueries", 512, 16, 4096),
 		limit("tcpConnections", 128, 8, 1024), limit("dohConnections", 128, 8, 1024), limit("doqConnections", 128, 8, 1024),
-		limit("connectionQueries", 32, 1, 100), limit("idleTimeout", 30, 5, 300),
+		limit("connectionQueries", 32, 1, 100), limit("idleTimeout", 30, 15, 300),
 	}}
 }

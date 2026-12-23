@@ -110,8 +110,9 @@ if ($_POST && isset($_POST['save'])) {
 
 	// issue #4298: the forwarding settings (sanitized at ingestion, then validated); issue #4410: the custom servers are rows
 	$pfb_dns_rows = pfb_dns_custom_rows_post($_POST);
-	foreach (['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size', ...array_keys(pfb_dns_limits())] as $pfb_text_field) {
-		$_POST[$pfb_text_field] = pfb_sanitize_text((string) (is_string($_POST[$pfb_text_field] ?? '') ? $_POST[$pfb_text_field] : ''));
+	$pfb_dns_text_fields = ['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size', ...array_keys(pfb_dns_limits())];
+	foreach ($pfb_dns_text_fields as $pfb_text_field) {
+		$_POST[$pfb_text_field] = pfb_sanitize_text((string) (is_string($_POST[$pfb_text_field] ?? NULL) ? $_POST[$pfb_text_field] : ''));
 	}
 	$input_errors = array_merge($input_errors, pfb_validate_dns_forwarding_post($_POST), pfb_validate_dns_limits_post($_POST));
 	$input_errors = array_merge($input_errors, pfb_validate_dns_proxy_listeners_post(
@@ -221,7 +222,7 @@ if ($_POST && isset($_POST['save'])) {
 	if (!is_string($pconfig['pfb_dns_name'])) {
 		$pconfig['pfb_dns_name'] = '';	// the validator refused a non-text name: the form cannot show it
 	}
-	foreach (['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size', ...array_keys(pfb_dns_limits())] as $pfb_dns_field) {
+	foreach ($pfb_dns_text_fields as $pfb_dns_field) {
 		$pconfig[$pfb_dns_field] = $_POST[$pfb_dns_field];
 	}
 	$pconfig['pfb_dns_custom_rows'] = $pfb_dns_rows;
