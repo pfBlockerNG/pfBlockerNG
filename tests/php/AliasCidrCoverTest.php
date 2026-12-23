@@ -12,10 +12,12 @@ use PHPUnit\Framework\TestCase;
  * pfb_ip_cidr_covered_by() picks the table entries that a set of networks covers whole. De-Duplication drops a host
  * or a smaller network from a later list when an earlier list holds a network around it, so a plain set intersection
  * would miss every such move. pfb_ip_set_minus() takes away the entries a table holds, compared the way pf keys them
- * (pfctl shows 198.51.100.9 for 198.51.100.9/32 and masks the host bits of a network).
+ * (pfctl shows 198.51.100.9 for 198.51.100.9/32 and masks the host bits of a network). Both read a line's addresses
+ * with pfb_ip_cidr_range(), which takes a prefix length only as digits from 0 to the address length in bits.
  */
 #[CoversFunction('pfb_ip_cidr_covered_by')]
 #[CoversFunction('pfb_ip_set_minus')]
+#[CoversFunction('pfb_ip_cidr_range')]
 final class AliasCidrCoverTest extends TestCase
 {
 	/** @return array<string, array{list<string>, list<string>, list<string>}> */
@@ -76,5 +78,50 @@ final class AliasCidrCoverTest extends TestCase
 	public function testTakesAwayWhatTheTableHoldsByThePfKey(array $set, array $held, array $expected): void
 	{
 		$this->assertSame($expected, pfb_ip_set_minus($set, $held));
+	}
+
+	/** @return array<string, array{string}> */
+	public static function badMaskProvider(): array
+	{
+		return [
+			'a negative IPv4 mask'      => ['10.0.0.0/-1'],
+			'a word for a mask'         => ['10.0.0.0/abc'],
+			'an empty mask'             => ['10.0.0.0/'],
+			'an IPv4 mask past 32'      => ['10.0.0.0/33'],
+			'an IPv6 mask past 128'     => ['2001:db8::/129'],
+			'a mask with a plus sign'   => ['10.0.0.0/+8'],
+			'a mask with a space'       => ['10.0.0.0/ 8'],
+			'a mask of twenty nines'    => ['10.0.0.0/99999999999999999999'],
+		];
+	}
+
+	/** A line whose prefix length is not one pf takes is not an address range, and covers or is covered by nothing. */
+	#[DataProvider('badMaskProvider')]
+	public function testALineWithAMaskThatIsNotAPrefixLengthIsNoRange(string $entry): void
+	{
+		$this->assertNull(pfb_ip_cidr_range($entry));
+		$this->assertSame([], pfb_ip_cidr_covered_by(['10.0.0.1', '2001:db8::1'], [$entry]), 'it covers no address');
+		$this->assertSame([], pfb_ip_cidr_covered_by([$entry], ['0.0.0.0/0', '::/0']), 'no network covers it');
+	}
+
+	/** @return array<string, array{string, string, string}> */
+	public static function goodMaskProvider(): array
+	{
+		return [
+			'a bare IPv4 address'    => ['10.0.0.1', '10.0.0.1', '10.0.0.1'],
+			'an IPv4 /0'             => ['10.0.0.0/0', '0.0.0.0', '255.255.255.255'],
+			'an IPv4 /32'            => ['10.0.0.1/32', '10.0.0.1', '10.0.0.1'],
+			'a zero-padded IPv4 /24' => ['10.0.0.0/024', '10.0.0.0', '10.0.0.255'],
+			'an IPv6 /128'           => ['2001:db8::1/128', '2001:db8::1', '2001:db8::1'],
+			'an IPv6 /0'             => ['2001:db8::/0', '::', 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'],
+		];
+	}
+
+	#[DataProvider('goodMaskProvider')]
+	public function testAPrefixLengthWithinTheAddressLengthGivesItsRange(string $entry, string $first, string $last): void
+	{
+		$range = pfb_ip_cidr_range($entry);
+		$this->assertNotNull($range);
+		$this->assertSame([$first, $last], [inet_ntop($range[0]), inet_ntop($range[1])]);
 	}
 }
