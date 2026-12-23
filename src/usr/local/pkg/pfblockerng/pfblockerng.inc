@@ -28996,13 +28996,13 @@ function pfb_daemon_filterlog() {
 						pfb_geoip_generation_read_unlock($geoip_lock);
 					}
 
-					// Use cached entries
+					// Use cached entries; q0, q1 and geoip were stored escaped (issue #5623)
 					else {
 						$host		= htmlspecialchars($ip_cache['host'])		?: 'Unknown';
 						$pfb_query	= array();
-						$pfb_query[0]	= htmlspecialchars($ip_cache['q0'])		?: 'Unknown';
-						$pfb_query[1]	= htmlspecialchars($ip_cache['q1'])		?: 'Unknown';
-						$geoip		= htmlspecialchars($ip_cache['geoip'])		?: 'Unknown';
+						$pfb_query[0]	= (string) $ip_cache['q0']			?: 'Unknown';
+						$pfb_query[1]	= (string) $ip_cache['q1']			?: 'Unknown';
+						$geoip		= (string) $ip_cache['geoip']			?: 'Unknown';
 						$resolved_host	= htmlspecialchars($ip_cache['resolved_host'])	?: 'Unknown';
 					}
 
@@ -29112,9 +29112,9 @@ function pfb_daemon_filterlog() {
 							}
 						}
 
-						// Use cached ASN Entry
+						// Use cached ASN Entry; it was stored escaped (issue #5623)
 						else {
-							$asn = htmlspecialchars($is_asn_cache['asn'])	?: 'Unknown';
+							$asn = (string) $is_asn_cache['asn']	?: 'Unknown';
 						}
 					}
 
