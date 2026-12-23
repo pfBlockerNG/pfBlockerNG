@@ -99,6 +99,31 @@ final class DnsProxyRuntimeMoveTest extends TestCase
 		$this->assertTrue($this->confMoved());
 	}
 
+	/** @return array<string, array{0: string}> */
+	public static function actionsThatNameTheHook(): array
+	{
+		return ['move' => ['move'], 'start' => ['start']];
+	}
+
+	/** issue #5575: the hook is named with a write of the whole configuration, which must not be the older copy a failed read leaves */
+	#[DataProvider('actionsThatNameTheHook')]
+	public function testAnUnnamedHookIsNotWrittenFromACopyThatCouldNotBeReadAgain(string $action): void
+	{
+		config_set_path('unbound/python_script', '');
+		$GLOBALS['pfb_test_config_read_result'] = FALSE;
+
+		$refused = $this->unbound($action);
+
+		$this->assertSame('unavailable', $refused['error']['code'] ?? NULL, json_encode($refused));
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'config.xml is left alone');
+		$this->assertSame([], $GLOBALS['pfb_test_unbound_configure_calls'], 'Unbound is not regenerated without its hook');
+
+		$GLOBALS['pfb_test_config_read_result'] = TRUE;
+		$this->assertArrayNotHasKey('error', $this->unbound($action));
+
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'the next request names the hook');
+	}
+
 	public function testMoveRegeneratesUnboundAndNeverWritesConfigXml(): void
 	{
 		$before = config_get_path('unbound');

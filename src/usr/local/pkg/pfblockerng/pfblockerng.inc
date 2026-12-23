@@ -5991,7 +5991,7 @@ function pfb_core_unbound(string $action, ?bool &$held = NULL): ?string {
 	$running = is_service_running('unbound');
 	if ($takeover === NULL) {
 		if ($why === PFB_DNS_HOOK_UNNAMED) {
-			return $why; // config.xml could not be written, which pfSense files a notice of: the Outpost asks again
+			return $why; // config.xml could not be read or written, either of which pfSense files a notice of: the Outpost asks again
 		}
 		if ($action === 'move') {
 			$why ??= pfb_dns_proxy_move_refusal() ?? 'pfB-DNS is off';
@@ -15159,7 +15159,7 @@ function pfb_dns_resolver_hook_write(): void {
 /**
  * Name the Resolver hook again while pfB-DNS is on and nothing is named: each save of pfSense's DNS Resolver page with its Python Module off
  * deletes python_script. Its Apply then regenerates Unbound without the hook, which the Outpost sees (listeners.recheck) and asks about
- * (pfb_core_unbound()); the maintenance finds a save that was not applied. A write that fails is tried again by the next of these.
+ * (pfb_core_unbound()); the maintenance finds a save that was not applied. A read or a write that fails is tried again by the next of these.
  *
  * @param ?callable(): bool $skip asked only when there is something to name: TRUE leaves it to the next run (an Update names it itself)
  */
@@ -15168,7 +15168,9 @@ function pfb_dns_resolver_hook_keep(?callable $skip = NULL): void {
 		return;
 	}
 	pfb_config_own_copy();	// issue #5148: own copy and cached read, as pfb_global(); Core's dns_unbound verb runs no pfb_global()
-	config_read_file(FALSE, TRUE);
+	if (config_read_file(FALSE, TRUE) !== TRUE) {	// issue #5575: the older copy is not stored over the file; the next of these names it
+		return;
+	}
 	pfb_dns_resolver_hook_write();
 }
 
