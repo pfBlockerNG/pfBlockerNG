@@ -382,7 +382,7 @@ def pfb_sections(vm: SmokeVM) -> dict[str, Any]:
     Before pfSense 26.10 a fresh process reads config.xml; since then it can see an empty list nobody wrote (#5148).
     """
     sections = hp.php_json(vm, _SECTIONS_PHP.format(value="$t") + hp.emit("$o"))
-    return {name: _as_stored(tree) for name, tree in dict(sections).items()}
+    return {name: _as_stored(tree) or "" for name, tree in dict(sections).items()}
 
 
 def pfb_hashes(vm: SmokeVM) -> dict[str, str]:

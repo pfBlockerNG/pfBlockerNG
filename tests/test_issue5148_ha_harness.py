@@ -14,6 +14,7 @@ def test_an_empty_list_that_is_live_reads_as_config_xml_stores_it(monkeypatch: p
         "pfblockerngdnsbl": {"config": []},
         "pfblockernglistsv4": {"config": [{"aliasname": "a", "row": []}, {"aliasname": "b", "row": [{"url": ""}]}]},
         "pfblockerngglobal": "",
+        "pfblockerngsync": [],
     }
     monkeypatch.setattr(ha_versions.hp, "php_json", lambda *_a, **_k: live)
 
@@ -21,6 +22,7 @@ def test_an_empty_list_that_is_live_reads_as_config_xml_stores_it(monkeypatch: p
         "pfblockerngdnsbl": "",
         "pfblockernglistsv4": {"config": [{"aliasname": "a"}, {"aliasname": "b", "row": [{"url": ""}]}]},
         "pfblockerngglobal": "",
+        "pfblockerngsync": "",
     }
 
 
