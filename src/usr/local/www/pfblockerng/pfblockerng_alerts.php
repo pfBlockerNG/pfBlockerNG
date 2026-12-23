@@ -2470,7 +2470,10 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 
 	// issue #5302: a _CNAME row's icons act on its evaluated domain ($qdomain): the CNAME target, or the zone of TLD_CNAME.
 	$isCNAME	= strpos($fields[5], '_CNAME') !== FALSE;
-	$h_tld_name	= $isCNAME ? $h_f7 : $h_f2;
+	// issue #5689: the "+" of a TLD or TLD_CNAME row posts its zone, and the dialog offers the zone's wildcard or its
+	// TLD Exclusion; the tooltip names the same zone and offers the same choices.
+	$isZoneRow	= in_array($fields[5], array('TLD', 'TLD_CNAME'), TRUE);
+	$h_tld_name	= ($isCNAME || $isZoneRow) ? $h_f7 : $h_f2;
 
 	// Issue #5689: a direct IDN block or alert row logs the dual form ("xn--... [decoded] script") as its evaluated
 	// domain; its "+" and wildcard lookup use the queried name. Every other row keeps its evaluated domain.
@@ -2505,9 +2508,8 @@ function dnsbl_whitelist_type($fields, $clists, $isExclusion, $isTLD, $qdomain) 
 			. "&emsp;&emsp;&emsp;&nbsp;&nbsp;and ensure that the Resolver has access to the External DNS server.)\n\n"
 			. "Whitelisting Options:\n\n"
 			. "1) Wildcard whitelist [ .{$h_tld_name} ]\n";
-		// issue #5689: a TLD_CNAME row offers what its dialog offers; an exact entry of the zone leaves the names
-		// below it blocked.
-		if ($fields[5] === 'TLD_CNAME') {
+		// An exact entry of the zone leaves the names below it blocked.
+		if ($isZoneRow) {
 			$s_txt .= "2) Add [ {$h_tld_name} ] to the TLD Exclusion customlist\n\n"
 				. "Either one lifts the block of every name below [ {$h_tld_name} ].\n";
 		} else {
