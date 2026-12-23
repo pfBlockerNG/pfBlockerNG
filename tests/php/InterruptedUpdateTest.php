@@ -539,8 +539,13 @@ final class InterruptedUpdateTest extends TestCase
 			$this->update();
 			$this->assertStringContainsString('DNSBL update not published', $this->log());
 		}
-
 		$this->assertSame(1, $this->publishNotices());
+
+		chmod("{$this->dir}/pfb_dnsbl_unapplied", 0644);	// room again
+		$this->update();
+		$this->assertSame(2, $this->publishNotices(), 'told once more, now that it is recorded');
+		$this->update();
+		$this->assertSame(2, $this->publishNotices());
 	}
 
 	public function testAListBuiltByAnEndedUpdateIsToldThoughTheListBeforeWasRefusedToo(): void
