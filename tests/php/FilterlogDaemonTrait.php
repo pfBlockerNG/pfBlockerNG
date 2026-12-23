@@ -20,6 +20,9 @@ trait FilterlogDaemonTrait
 	/** @var list<string> */
 	private array $filterlogRoots = [];
 
+	/** What the last daemon child wrote to stderr, with the array-key warnings 'stderr' leaves out. */
+	private string $filterlogRawStderr = '';
+
 	protected function setUp(): void
 	{
 		$this->savedTz = date_default_timezone_get();
@@ -461,6 +464,7 @@ trait FilterlogDaemonTrait
 			}
 		}
 		$exit = proc_close($proc);
+		$this->filterlogRawStderr = $stderr;
 		$eof = str_contains($stderr, 'str_starts_with(): Argument #1 ($haystack) must be of type string, false given');
 		$marker = 'Fatal error: Uncaught TypeError: str_starts_with(): Argument #1 ($haystack) must be of type string, false given';
 		$pos = strpos($stderr, $marker);

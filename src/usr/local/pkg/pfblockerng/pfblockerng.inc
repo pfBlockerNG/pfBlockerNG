@@ -28623,13 +28623,17 @@ function pfb_daemon_filterlog() {
 				// htmlspecialchars below (those feature-log rows are written verbatim, so
 				// their bytes must not be altered — unified.log fidelity).
 				if (is_string($line)) {
-					if (strncmp($line, 'DNSBL-python,', 13) === 0) {
+					// Every 'DNSBL-' prefixed row -- the python-mode 'DNSBL-python' row and
+					// the webserver-mode rows pfb_log_event() writes (DNSBL-Full/1x1/JS/
+					// HTTPS/Unknown) -- is a dnsbl.log row, never a filter.log line.
+					if (strncmp($line, 'DNSBL-', 6) === 0) {
 						$dnsline = rtrim($line, "\r\n");
 						if ($dnsline !== '') {
 							$df = str_getcsv($dnsline, ',', '"', '');
 							pfb_log_append($pfb['unilog'], "{$dnsline}\n");
-							// Emit syslog only for a well-formed logical row; raw unified.log
-							// preservation above covers malformed rows without corruption.
+							// Emit syslog only for a row with 11, 12 or 14 fields, as the python
+							// rows have; webserver-mode rows have 10. Every row, also a malformed
+							// one, is in unified.log as written.
 							if (in_array(count($df), array(11, 12, 14), TRUE)) {
 								// Every DNSBL block line syslogs uniformly (incl. the PHP-path
 								// block the old python-only emitter missed). pfb_syslog_event
@@ -28688,7 +28692,10 @@ function pfb_daemon_filterlog() {
 
 			// Resolve the Tracker ID: reparse at most once per unknown tracker; persistent
 			// negative cache prevents repeated reparses for anchor/trackerless rules.
-			if (!empty($d[3])) {
+			// A line that carries a Tracker-ID-shaped field but stops short of the
+			// action/IP-version fields (truncated, or not a pf line at all) is skipped
+			// here rather than handing pfb_resolve_tracker() a NULL action.
+			if (!empty($d[3]) && isset($d[6], $d[8])) {
 				// On reparse: refresh the daemon-local IP/host collections from the box.
 				$pfb_reparse_cb = function () use (&$pfb_local, &$pfb_localsub, &$local_hosts) {
 					$data		= pfb_collect_localip();

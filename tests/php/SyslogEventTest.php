@@ -348,4 +348,20 @@ final class SyslogEventTest extends TestCase
 			$this->assertSame($case['body'], $calls[0]['body'], $case['label'] . ': syslog body fields must remain exact');
 		}
 	}
+
+	/**
+	 * A webserver-mode dnsbl.log row (pfb_log_event(), 10 fields) is a DNSBL row, never
+	 * a pf filter.log line: it reaches unified.log verbatim and stays out of syslog,
+	 * exactly like today, now that the daemon recognises every DNSBL- prefixed row
+	 * (issue #5711).
+	 */
+	public function testFilterlogDaemonRoutesAWebserverModeRowToUnifiedLogOnly(): void
+	{
+		$row = 'DNSBL-Full,2026-10-10 05:02:12,ads.example.com,10.0.0.9,-|GET / HTTP/1.1|a b c,Unknown,Unknown,Unknown,Unknown,+';
+
+		[$calls, $unified] = $this->runFilterlogDaemon($row);
+
+		$this->assertSame($row . "\n", $unified, 'unified.log must preserve raw row bytes');
+		$this->assertSame([], $calls, 'a webserver-mode row must emit no syslog event');
+	}
 }
