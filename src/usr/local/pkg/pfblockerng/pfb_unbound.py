@@ -3835,6 +3835,7 @@ _LOG_TEXT_ESCAPE = str.maketrans(
             0x5C,
             0x7F,
             *range(0x80, 0xA0),
+            0x00AD,
             0x061C,
             0x200B,
             0x200E,
@@ -3863,8 +3864,8 @@ def _log_text(v: str) -> str:
     which is what closes CVE-2026-78902. This is a second layer, so a new reader that
     forgets to encode, or a non-web consumer such as syslog, cannot be fed markup,
     terminal escapes or a stray quote. It rewrites < > " ' & and backslash, C0/C1
-    control characters and DEL, the line/paragraph separators U+2028/U+2029, U+200B
-    and the bidi controls pfb_hsc() strips, using the RFC 1035 presentation escape:
+    control characters and DEL, the line/paragraph separators U+2028/U+2029, U+200B,
+    the soft hyphen U+00AD and the bidi controls pfb_hsc() strips, using the RFC 1035 presentation escape:
     a code point up to U+00FF becomes one \\DDD of its value, anything above becomes
     the \\DDD of each UTF-8 octet. Backslash is escaped too, so the result reads back
     unambiguously. Commas and CR/LF are left to _csv_row (issue #1648). Other text
