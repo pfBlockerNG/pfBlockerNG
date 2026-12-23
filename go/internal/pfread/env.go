@@ -1,6 +1,7 @@
 package pfread
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"net/netip"
@@ -289,18 +290,24 @@ func policiesOf(setkey, sas string) (out []Policy) {
 		if len(dir) < 2 || dir[0] != "out" && dir[0] != "in" {
 			continue
 		}
-		var iface string // of a policy with scope=ifnet
+		var scoped bool
+		var iface string // of a scoped policy
 		var transforms []string
 		for _, l := range lines[i+1:] {
 			if !strings.HasPrefix(l, "\t") {
 				break
 			}
-			if _, name, ok := strings.Cut(l, "ifname="); ok {
-				iface, _, _ = strings.Cut(name, " ")
+			l = strings.TrimSpace(l)
+			if strings.Contains(l, "scope=ifnet") {
+				scoped = true
+				_, iface, _ = strings.Cut(l, "ifname=")
 			}
-			if l = strings.TrimSpace(l); strings.Count(l, "/") >= 3 {
+			if strings.Count(l, "/") >= 3 {
 				transforms = append(transforms, l)
 			}
+		}
+		if scoped && iface == "" { // the interface is gone
+			continue
 		}
 		pol := Policy{Iface: iface, In: dir[0] == "in", Src: prefixOf(f[0]), Dst: prefixOf(f[1]), Action: dir[len(dir)-1]}
 		whole := pol.Src.IsValid() && pol.Dst.IsValid() && f[2] == "any" && strings.HasSuffix(f[0], "[any]") && strings.HasSuffix(f[1], "[any]")
@@ -374,29 +381,26 @@ func prefixOf(s string) netip.Prefix {
 // decryption) and goes out (1, before the encryption), and for what comes in, on the interface of its tunnel, by filtertunnel of each family.
 type seen struct{ encIn, encOut, tunnel4, tunnel6 uint32 }
 
-// undersOf is what is under each of ifaces, those of route-based tunnels.
+// undersOf is what is under each of ifaces, those of route-based tunnels, in the two modes that pfSense has.
 func undersOf(ifaces []string, policies []Policy, pf seen) map[string]fwsim.Under {
-	var both fwsim.Under
-	onEnc := pf.encIn&2 != 0
-	switch {
-	case onEnc && pf.tunnel4 == 0 && pf.tunnel6 == 0:
-		both.In = encOut
-	case onEnc || pf.tunnel4 == 0 || pf.tunnel6 == 0: // on both or on none, as pfSense never sets it
-		both.WhyIn = "ipsec"
-	}
-	if pf.encOut&1 != 0 {
-		both.Out = encOut
+	var all fwsim.Under
+	switch pf {
+	case seen{encIn: 2, encOut: 1}:
+		all.In, all.Out = encOut, encOut
+	case seen{tunnel4: 1, tunnel6: 1}:
+	default: // by a tunable of the user
+		all.WhyIn, all.WhyOut = "ipsec", "ipsec"
 	}
 	unders := map[string]fwsim.Under{}
 	for _, name := range ifaces {
-		u := both
-		u.WhyOut = "ipsec" // without a policy the tunnel has no ends yet
+		u, why := all, "ipsec" // without a policy the tunnel has no ends yet
 		for _, pol := range policies {
 			if !pol.In && (pol.Iface == name || pol == unreadPolicies) {
-				u.WhyOut = pol.Why
+				why = pol.Why
 				break
 			}
 		}
+		u.WhyOut = cmp.Or(u.WhyOut, why)
 		unders[name] = u
 	}
 	return unders

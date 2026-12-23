@@ -8,11 +8,11 @@ import (
 // The rules see the traffic of tun0 on enc0: instead of on tun0 on the way in, and after it on the way out. Each step is written as its rule
 // or its code.
 func TestTheRulesOfAnInterfaceUnderATunnels(t *testing.T) {
-	on := func(id, iface string, action Action, covers bool) Rule {
-		return Rule{ID: id, Match: Match{In: []Names{{Any: []string{iface}}}}, Action: action, Covers: covers}
+	on := func(id, iface string, action Action, keeps Keeps) Rule {
+		return Rule{ID: id, Match: Match{In: []Names{{Any: []string{iface}}}}, Action: action, Keeps: keeps}
 	}
-	out := func(id, iface string, action Action, covers bool) Rule {
-		return Rule{ID: id, Match: Match{Out: []Names{{Any: []string{iface}}}}, Action: action, Covers: covers}
+	out := func(id, iface string, action Action, keeps Keeps) Rule {
+		return Rule{ID: id, Match: Match{Out: []Names{{Any: []string{iface}}}}, Action: action, Keeps: keeps}
 	}
 	from := func(id, iface string, rw Rewrite) Rule {
 		return Rule{ID: id, Match: Match{Out: []Names{{Any: []string{iface}}}}, Final: true, Translate: &rw}
@@ -34,50 +34,70 @@ func TestTheRulesOfAnInterfaceUnderATunnels(t *testing.T) {
 		want            []string
 		verdict         Verdict
 	}{
-		{name: "in, seen under it alone", in: "tun0", ingress: []List{block(on("enc", "enc0", Pass, false))}, want: []string{"enc", "route"}, verdict: Passed},
-		{name: "in, not seen on its own", in: "tun0", ingress: []List{block(on("tun", "tun0", Pass, true))}, want: []string{"policy"}, verdict: Blocked},
-		{name: "in, sent to a gateway under it", in: "tun0", ingress: []List{block(gw(on("enc", "enc0", Pass, false), hop("wan0")))},
+		{name: "in, seen under it alone", in: "tun0", ingress: []List{block(on("enc", "enc0", Pass, KeepsHere))}, want: []string{"enc", "route"}, verdict: Passed},
+		{name: "in, not seen on its own", in: "tun0", ingress: []List{block(on("tun", "tun0", Pass, KeepsEverywhere))}, want: []string{"policy"}, verdict: Blocked},
+		{name: "in, sent to a gateway under it", in: "tun0", ingress: []List{block(gw(on("enc", "enc0", Pass, KeepsHere), hop("wan0")))},
 			want: []string{"enc", "enc"}, verdict: Passed},
-		{name: "in, by another interface", in: "lan0", ingress: []List{block(on("enc", "enc0", Pass, true))}, want: []string{"policy"}, verdict: Blocked},
-		{name: "in, seen on its own alone", in: "tun0", under: map[string]Under{"tun0": {}}, ingress: []List{block(on("enc", "enc0", Pass, true))},
+		{name: "in, by another interface", in: "lan0", ingress: []List{block(on("enc", "enc0", Pass, KeepsEverywhere))}, want: []string{"policy"}, verdict: Blocked},
+		{name: "in, seen on its own alone", in: "tun0", under: map[string]Under{"tun0": {}}, ingress: []List{block(on("enc", "enc0", Pass, KeepsEverywhere))},
 			want: []string{"policy"}, verdict: Blocked},
-		{name: "in, not known where", in: "tun0", under: map[string]Under{"tun0": {In: "enc0", WhyIn: "both"}}, ingress: []List{block(on("enc", "enc0", Pass, true))},
+		{name: "in, not known where", in: "tun0", under: map[string]Under{"tun0": {In: "enc0", WhyIn: "both"}}, ingress: []List{block(on("enc", "enc0", Pass, KeepsEverywhere))},
 			want: []string{"both"}, verdict: VerdictUnknown},
 
-		{name: "out, a pass that covers", in: "lan0", out: "tun0", egress: []List{block(out("tun", "tun0", Pass, true))}, want: []string{"route", "tun"}, verdict: Passed},
-		{name: "out, one that does not", in: "lan0", out: "tun0", egress: []List{block(out("tun", "tun0", Pass, false))},
+		{name: "out, a pass that covers", in: "lan0", out: "tun0", egress: []List{block(out("tun", "tun0", Pass, KeepsEverywhere))}, want: []string{"route", "tun"}, verdict: Passed},
+		{name: "out, one that does not", in: "lan0", out: "tun0", egress: []List{block(out("tun", "tun0", Pass, KeepsHere))},
 			want: []string{"route", "tun", "policy"}, verdict: Blocked},
-		{name: "out, both pass", in: "lan0", out: "tun0", egress: []List{block(out("tun", "tun0", Pass, false), out("enc", "enc0", Pass, false))},
+		{name: "out, both pass", in: "lan0", out: "tun0", egress: []List{block(out("tun", "tun0", Pass, KeepsHere), out("enc", "enc0", Pass, KeepsHere))},
 			want: []string{"route", "tun", "enc"}, verdict: Passed},
-		{name: "out, blocked on its own", in: "lan0", out: "tun0", egress: []List{block(out("enc", "enc0", Pass, false))}, want: []string{"route", "policy"}, verdict: Blocked},
+		{name: "out, blocked on its own", in: "lan0", out: "tun0", egress: []List{block(out("enc", "enc0", Pass, KeepsHere))}, want: []string{"route", "policy"}, verdict: Blocked},
 		{name: "out, translated twice", in: "lan0", out: "tun0", egress: []List{
 			nat(from("nat", "tun0", Rewrite{To: pfx("10.0.0.1/32")}), from("nat2", "enc0", Rewrite{To: pfx("10.0.0.2/32")})),
-			block(out("tun", "tun0", Pass, true), out("enc", "enc0", Pass, true))}, want: []string{"route", "nat", "tun", "nat2", "enc"}, verdict: Passed},
+			block(out("tun", "tun0", Pass, KeepsEverywhere), out("enc", "enc0", Pass, KeepsEverywhere))}, want: []string{"route", "nat", "tun", "nat2", "enc"}, verdict: Passed},
 		{name: "out, translated once", in: "lan0", out: "tun0", egress: []List{nat(from("nat", "tun0", Rewrite{To: pfx("10.0.0.1/32")})),
-			block(out("tun", "tun0", Pass, true), out("enc", "enc0", Pass, false))}, want: []string{"route", "nat", "tun", "enc"}, verdict: Passed},
+			block(out("tun", "tun0", Pass, KeepsEverywhere), out("enc", "enc0", Pass, KeepsHere))}, want: []string{"route", "nat", "tun", "enc"}, verdict: Passed},
 		{name: "out, translated once, and covered on both", in: "lan0", out: "tun0", egress: []List{nat(from("nat", "tun0", Rewrite{To: pfx("10.0.0.1/32")})),
-			block(out("tun", "tun0", Pass, true), out("enc", "enc0", Pass, true))}, want: []string{"route", "nat", "tun", "enc", WhyPassedTwice}, verdict: VerdictUnknown},
+			block(out("tun", "tun0", Pass, KeepsEverywhere), out("enc", "enc0", Pass, KeepsEverywhere))}, want: []string{"route", "nat", "tun", "enc", WhyPassedTwice}, verdict: VerdictUnknown},
 		{name: "out, translated once, and blocked under it", in: "lan0", out: "tun0", egress: []List{nat(from("nat", "tun0", Rewrite{To: pfx("10.0.0.1/32")})),
-			block(out("tun", "tun0", Pass, true))}, want: []string{"route", "nat", "tun", "policy"}, verdict: Blocked},
+			block(out("tun", "tun0", Pass, KeepsEverywhere))}, want: []string{"route", "nat", "tun", "policy"}, verdict: Blocked},
 		{name: "out, translated to what it has", in: "lan0", out: "tun0", egress: []List{nat(from("nat", "tun0", Rewrite{To: pfx("198.51.100.7/32")})),
-			block(out("tun", "tun0", Pass, true))}, want: []string{"route", "nat", "tun"}, verdict: Passed},
+			block(out("tun", "tun0", Pass, KeepsEverywhere))}, want: []string{"route", "nat", "tun"}, verdict: Passed},
 		{name: "out, perhaps translated", in: "lan0", out: "tun0", egress: []List{nat(from("nat", "tun0", Rewrite{To: pfx("198.51.100.0/24")})),
-			block(out("tun", "tun0", Pass, true))}, want: []string{"route", "nat", "tun", WhyMayNotChange}, verdict: VerdictUnknown},
+			block(out("tun", "tun0", Pass, KeepsEverywhere))}, want: []string{"route", "nat", "tun", WhyMayNotChange}, verdict: VerdictUnknown},
 		{name: "out, an open address translated by its host", in: "lan0", out: "tun0", egress: []List{
 			nat(from("nat", "tun0", Rewrite{To: pfx("10.0.0.0/24")}), from("binat", "enc0", Rewrite{To: pfx("10.1.0.0/24"), KeepHost: true})),
-			block(out("tun", "tun0", Pass, true), out("enc", "enc0", Pass, true))}, want: []string{"route", "nat", "tun", WhyAddress}, verdict: VerdictUnknown},
+			block(out("tun", "tun0", Pass, KeepsEverywhere), out("enc", "enc0", Pass, KeepsEverywhere))}, want: []string{"route", "nat", "tun", WhyAddress}, verdict: VerdictUnknown},
 		{name: "out, dropped between the two", in: "lan0", out: "tun0", under: map[string]Under{"tun0": {Out: "enc0", WhyOut: "down"}},
-			egress: []List{block(out("tun", "tun0", Pass, true))}, want: []string{"route", "tun", "down"}, verdict: VerdictUnknown},
+			egress: []List{block(out("tun", "tun0", Pass, KeepsEverywhere))}, want: []string{"route", "tun", "down"}, verdict: VerdictUnknown},
 		{name: "out, dropped though nothing is under it", in: "lan0", out: "tun0", under: map[string]Under{"tun0": {WhyOut: "down"}}, want: []string{"route", "down"}, verdict: VerdictUnknown},
-		{name: "out, by a gateway of the way in", in: "lan0", ingress: []List{block(gw(on("lan", "lan0", Pass, false), hop("tun0")))},
-			egress: []List{block(out("tun", "tun0", Pass, false))}, want: []string{"lan", "lan", "tun", "policy"}, verdict: Blocked},
-		{name: "out, by a gateway of the way out", in: "lan0", egress: []List{block(gw(out("wan", "wan0", Pass, false), hop("tun0")))},
+		{name: "out, by a gateway of the way in", in: "lan0", ingress: []List{block(gw(on("lan", "lan0", Pass, KeepsHere), hop("tun0")))},
+			egress: []List{block(out("tun", "tun0", Pass, KeepsHere))}, want: []string{"lan", "lan", "tun", "policy"}, verdict: Blocked},
+		{name: "out, by a gateway of the way out", in: "lan0", egress: []List{block(gw(out("wan", "wan0", Pass, KeepsHere), hop("tun0")))},
 			want: []string{"route", "wan", "policy"}, verdict: Blocked},
-		{name: "out, by a gateway away from it", in: "lan0", out: "tun0", egress: []List{block(gw(out("tun", "tun0", Pass, false), hop("wan0")))},
+		{name: "out, by a gateway away from it", in: "lan0", out: "tun0", egress: []List{block(gw(out("tun", "tun0", Pass, KeepsHere), hop("wan0")))},
 			want: []string{"route", "tun"}, verdict: Passed},
-		{name: "out, by one of two gateways", in: "lan0", egress: []List{block(gw(out("wan", "wan0", Pass, false), hop("wan0"), hop("tun0")))},
+		{name: "out, by one of two gateways", in: "lan0", egress: []List{block(gw(out("wan", "wan0", Pass, KeepsHere), hop("wan0"), hop("tun0")))},
 			want: []string{"route", WhyOneOf}, verdict: VerdictUnknown},
-		{name: "the firewall's own", out: "tun0", egress: []List{block(out("tun", "tun0", Pass, false))}, want: []string{"route", "tun", "policy"}, verdict: Blocked},
+		{name: "out, translated once, and covered under it alone", in: "lan0", out: "tun0", egress: []List{nat(from("nat", "tun0", Rewrite{To: pfx("10.0.0.1/32")})),
+			block(out("tun", "tun0", Pass, KeepsHere), out("enc", "enc0", Pass, KeepsEverywhere))}, want: []string{"route", "nat", "tun", "enc"}, verdict: Passed},
+		{name: "out, translated once, by a rule that keeps nothing else", in: "lan0", out: "tun0", egress: []List{nat(from("nat", "tun0", Rewrite{To: pfx("10.0.0.1/32")})),
+			block(out("tun", "tun0", Pass, KeepsNothing), out("enc", "enc0", Pass, KeepsEverywhere))}, want: []string{"route", "nat", "tun", "enc", WhyPassedTwice}, verdict: VerdictUnknown},
+		{name: "out, passed by its translation", in: "lan0", out: "tun0", egress: []List{nat(func() Rule {
+			r := from("nat", "tun0", Rewrite{To: pfx("10.0.0.1/32")})
+			r.SkipFilter = true
+			return r
+		}()), block(out("enc", "enc0", Pass, KeepsEverywhere))}, want: []string{"route", "nat", "enc", WhyPassedTwice}, verdict: VerdictUnknown},
+		{name: "out, translated, and perhaps again", in: "lan0", out: "tun0", egress: []List{
+			nat(from("nat", "tun0", Rewrite{To: pfx("10.0.0.1/32")}), from("nat2", "enc0", Rewrite{To: pfx("10.0.0.0/24")})),
+			block(out("tun", "tun0", Pass, KeepsEverywhere), out("enc", "enc0", Pass, KeepsEverywhere))},
+			want: []string{"route", "nat", "tun", "nat2", "enc", WhyPassedTwice}, verdict: VerdictUnknown},
+		{name: "out, by a rule that keeps nothing", in: "lan0", out: "tun0", egress: []List{block(out("tun", "tun0", Pass, KeepsNothing), out("enc", "enc0", Pass, KeepsEverywhere))},
+			want: []string{"route", "tun", "enc"}, verdict: Passed},
+		{name: "out, by a gateway that is remembered", in: "lan0", out: "tun0", egress: []List{block(gw(out("tun", "tun0", Pass, KeepsEverywhere), hop("tun0")))},
+			want: []string{"route", "tun", WhyPassedTwice}, verdict: VerdictUnknown},
+		{name: "out, a later list's default forgets it", in: "lan0", out: "tun0", egress: []List{{Rules: []Rule{out("tun", "tun0", Pass, KeepsEverywhere)}, Default: Pass, DefaultID: "first"},
+			{Rules: []Rule{out("enc", "enc0", Drop, KeepsNothing)}, Default: Pass, DefaultID: "second"}}, want: []string{"route", "tun", "second", "first", "enc"}, verdict: Blocked},
+		{name: "in, not known where, without rules", in: "tun0", under: map[string]Under{"tun0": {WhyIn: "both"}}, want: []string{"route"}, verdict: Passed},
+		{name: "the firewall's own", out: "tun0", egress: []List{block(out("tun", "tun0", Pass, KeepsHere))}, want: []string{"route", "tun", "policy"}, verdict: Blocked},
 	} {
 		if c.under == nil {
 			c.under = under
@@ -116,13 +136,13 @@ func TestTheInterfaceUnderATunnelIsTheOneThatItsRulesSee(t *testing.T) {
 	res, err := Simulate(&Ruleset{
 		Ingress: []List{{Rules: []Rule{{ID: "in", Match: Match{In: enc0, Src: way}, Action: Pass}}, Default: Drop, DefaultID: "policy"}},
 		Egress: []List{{Rules: []Rule{{ID: "first", Match: Match{Out: []Names{{Any: []string{"tun1"}}}}, Action: Pass},
-			{ID: "out", Match: Match{Out: enc0, Src: way}, Action: Pass}}, Default: Drop, DefaultID: "policy"}},
+			{ID: "out", Match: Match{In: enc0, Out: enc0, Src: way}, Action: Pass}}, Default: Drop, DefaultID: "policy"}},
 		Under: map[string]Under{"tun0": {In: "enc0"}, "tun1": {Out: "enc0"}}}, env,
 		Packet{In: "tun0", Proto: 50, Src: Endpoint{Addr: addr("198.51.100.7")}, Dst: Endpoint{Addr: addr("192.0.2.1")}})
 	if err != nil || len(res.Steps) != 4 {
 		t.Fatalf("got %+v, %v", res, err)
 	}
-	for i, want := range []struct{ rule, in string }{{"in", "enc0"}, {"route", "tun0"}, {"first", "tun0"}, {"out", "tun0"}} {
+	for i, want := range []struct{ rule, in string }{{"in", "enc0"}, {"route", "tun0"}, {"first", "tun0"}, {"out", "enc0"}} {
 		if s := res.Steps[i]; s.Rule != want.rule || s.After.In != want.in {
 			t.Errorf("step %d: got %s in on %s, want %+v", i, s.Rule, s.After.In, want)
 		}

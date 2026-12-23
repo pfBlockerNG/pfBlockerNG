@@ -131,19 +131,20 @@ func checkMatch(m *Match) error {
 
 // run is one simulation: the packet as it is now, what later steps need of earlier ones, and the steps so far.
 type run struct {
-	env     Env
-	p       Packet
-	is4     bool // the family, which no translation changes
-	tag     string
-	dnat    Truth
-	route   Route
-	under   map[string]Under
-	covered bool   // what passed the last point does so on the interface under it too, if the packet did not change
-	changed Truth  // whether a translation of the last point changed the packet
-	iface   string // that the rules are for, as a set may ask
-	gateway *Rule  // of Ingress, whose Gateways are the route
-	steps   []Step
-	verdict Verdict
+	env        Env
+	p          Packet
+	is4        bool // the family, which no translation changes
+	tag        string
+	dnat       Truth
+	route      Route
+	under      map[string]Under
+	keeps      Keeps  // of the rule that passed the last point
+	changed    Truth  // whether a translation of the last point changed the packet
+	redirected bool   // whether the rule that passed the last point sent the packet to a gateway of its own
+	iface      string // that the rules are for, as a set may ask
+	gateway    *Rule  // of Ingress, whose Gateways are the route
+	steps      []Step
+	verdict    Verdict
 }
 
 // step adds the step and says whether it ends the path.
@@ -167,13 +168,12 @@ func (r *run) step(s Step) (done bool) {
 func (r *run) ingress(lists []List) (done bool) {
 	own := r.p.In
 	under := r.under[own]
-	if under.WhyIn != "" {
+	if under.WhyIn != "" && len(lists) > 0 {
 		return r.step(Step{Point: Ingress, Kind: StepFilter, Why: under.WhyIn})
 	}
 	r.p.In = cmp.Or(under.In, own)
-	done = r.point(Ingress, lists)
-	r.p.In = own
-	return done
+	defer func() { r.p.In = own }()
+	return r.point(Ingress, lists)
 }
 
 // egress is Egress, and then again for the interface under that of the route, if there is one.
@@ -181,25 +181,30 @@ func (r *run) egress(lists []List) (done bool) {
 	if r.point(Egress, lists) {
 		return true
 	}
-	under := r.under[r.route.Out]
-	covered := r.covered
+	stop := func(why string) bool { return r.step(Step{Point: Egress, Kind: StepFilter, Why: why}) }
+	under, first, changed := r.under[r.route.Out], r.keeps, r.changed
 	switch {
 	case under.WhyOut != "":
-		return r.step(Step{Point: Egress, Kind: StepFilter, Why: under.WhyOut})
-	case under.Out == "" || covered && r.changed == No:
+		return stop(under.WhyOut)
+	case under.Out == "":
 		return false
-	case covered && r.changed == Maybe:
-		return r.step(Step{Point: Egress, Kind: StepFilter, Why: WhyMayNotChange})
+	case first == KeepsEverywhere && changed == Maybe:
+		return stop(WhyMayNotChange)
+	case first == KeepsEverywhere && changed == No:
+		return r.redirected && stop(WhyPassedTwice) // what is kept has the gateway, to which it sends the packet over and over
 	}
-	r.route = Route{Kind: RouteForward, Out: under.Out}
+	own := r.p.In
+	r.p.In, r.route = under.Out, Route{Kind: RouteForward, Out: under.Out}
+	defer func() { r.p.In = own }()
 	if r.point(Egress, lists) {
 		return true
 	}
-	return covered && r.covered && r.changed != Yes && r.step(Step{Point: Egress, Kind: StepFilter, Why: WhyPassedTwice})
+	// each keeps the packet as its translation left it, and there is one place for that
+	return changed != No && first != KeepsHere && r.keeps == KeepsEverywhere && r.changed != Yes && stop(WhyPassedTwice)
 }
 
 func (r *run) point(at Point, lists []List) (done bool) {
-	r.covered, r.changed = false, No
+	r.keeps, r.changed, r.redirected = KeepsNothing, No, false
 	if r.iface = r.p.In; at == Output || at == Egress {
 		r.iface = r.route.Out
 	}
@@ -273,6 +278,7 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 	// A rule that only ended the list does not stand in for a policy that blocks.
 	if by == nil || by.Action == None && l.Default != None && l.Default != Pass {
 		s.Action, s.Rule, s.Default, s.Sets = l.Default, l.DefaultID, true, nil
+		r.keeps = KeepsNothing
 		return finish(nil)
 	}
 	s.Action = by.Action
@@ -300,15 +306,12 @@ func (r *run) list(at Point, l *List, translated, skipFilter *bool) (done bool) 
 		for _, g := range s.Routes {
 			s.Why = cmp.Or(s.Why, whyNot(g))
 		}
-		if slices.ContainsFunc(s.Routes, func(g Route) bool { return g.Kind == RouteNone }) {
-			s.Why = cmp.Or(s.Why, WhyOneOf)
-		}
-		r.route = s.Routes[0]
-		if slices.ContainsFunc(s.Routes, func(g Route) bool { return r.under[g.Out] != r.under[r.route.Out] }) {
+		r.route, r.redirected = s.Routes[0], true
+		if slices.ContainsFunc(s.Routes, func(g Route) bool { return g.Kind == RouteNone || r.under[g.Out] != r.under[r.route.Out] }) {
 			s.Why = cmp.Or(s.Why, WhyOneOf)
 		}
 	}
-	r.covered = by.Covers && by.Action == Pass
+	r.keeps = by.Keeps
 	return finish(by)
 }
 

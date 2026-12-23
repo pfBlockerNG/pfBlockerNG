@@ -71,15 +71,16 @@ func Interfaces(ctx context.Context) (groups map[string][]string, addrs map[stri
 
 // IPsec is the IPsec policies, from setkey -DP, and whether their tunnels are up, from setkey -D, which lists their keys too; and what is
 // under each of vtis, the interfaces of route-based tunnels.
-func IPsec(ctx context.Context, vtis []string) ([]Policy, map[string]fwsim.Under, error) {
-	var pf seen
-	for name, v := range map[string]*uint32{"net.enc.in.ipsec_filter_mask": &pf.encIn, "net.enc.out.ipsec_filter_mask": &pf.encOut,
-		"net.inet.ipsec.filtertunnel": &pf.tunnel4, "net.inet6.ipsec6.filtertunnel": &pf.tunnel6} {
-		var err error
-		if *v, err = unix.SysctlUint32(name); err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", name, err)
+func IPsec(ctx context.Context, vtis []string) ([]Policy, map[string]fwsim.Under) {
+	read := func(name string) uint32 {
+		v, err := unix.SysctlUint32(name)
+		if err != nil {
+			return ^uint32(0) // as no mode has it
 		}
+		return v
 	}
+	pf := seen{encIn: read("net.enc.in.ipsec_filter_mask"), encOut: read("net.enc.out.ipsec_filter_mask"),
+		tunnel4: read("net.inet.ipsec.filtertunnel"), tunnel6: read("net.inet6.ipsec6.filtertunnel")}
 	if enc, err := gonet.InterfaceByName(encOut); err != nil || enc.Flags&gonet.FlagUp == 0 {
 		pf.encIn, pf.encOut = 0, 0
 	}
@@ -96,5 +97,5 @@ func IPsec(ctx context.Context, vtis []string) ([]Policy, map[string]fwsim.Under
 			policies[i].Why = cmp.Or(pol.Why, "ipsec") // which says nothing of an inbound one
 		}
 	}
-	return policies, undersOf(vtis, policies, pf), nil
+	return policies, undersOf(vtis, policies, pf)
 }

@@ -25,6 +25,8 @@ func TestPoliciesOfSetkey(t *testing.T) {
 		"10.24.0.0/16[any] 192.168.1.0/24[any] any\n\tin ipsec\n\tipcomp/tunnel/198.51.100.2-203.0.113.1/require\n" +
 		"0.0.0.0/0[any] 0.0.0.0/0[any] any\n\tout ipsec\n\tesp/tunnel/203.0.113.1-198.51.100.2/unique:5\n" +
 		"\tspid=7 seq=1 pid=0 scope=ifnet ifname=ipsec1\n\trefcnt=1\n" +
+		"0.0.0.0/0[any] 0.0.0.0/0[any] any\n\tout ipsec\n\tesp/tunnel/203.0.113.1-198.51.100.2/unique:6\n" +
+		"\tspid=8 seq=1 pid=0 scope=ifnet\n\trefcnt=1\n" + // its interface is gone
 		"fd00::/64[any] fd20::5[500] udp\n\tout discard\n" +
 		"fe80::1%igb0[any] fe80::2%igb0[any] any\n\tout none\n" +
 		"what[any] 10.0.0.0/8[any] any\n\tout ipsec\n"
@@ -193,6 +195,7 @@ func TestWhatTheKernelDropsBeforeIPsecTakesIt(t *testing.T) {
 func TestARouteBasedTunnelIsOverEnc0(t *testing.T) {
 	up := Policy{Action: "ipsec", Iface: "ipsec1"}
 	both := fwsim.Under{In: "enc0", Out: "enc0"}
+	neither := fwsim.Under{WhyIn: "ipsec", WhyOut: "ipsec"} // as only a tunable of the user sets it
 	why := func(why string) fwsim.Under { return fwsim.Under{In: "enc0", Out: "enc0", WhyOut: why} }
 	for _, c := range []struct {
 		name     string
@@ -201,11 +204,11 @@ func TestARouteBasedTunnelIsOverEnc0(t *testing.T) {
 		want     fwsim.Under
 	}{
 		{"filtered on enc0", []Policy{up}, seen{encIn: 2, encOut: 1}, both},
-		{"on both sides of the encryption", []Policy{up}, seen{encIn: 3, encOut: 3}, both},
 		{"filtered on its own interface", []Policy{up}, seen{tunnel4: 1, tunnel6: 1}, fwsim.Under{}},
-		{"on both interfaces", []Policy{up}, seen{encIn: 2, encOut: 1, tunnel4: 1, tunnel6: 1}, fwsim.Under{WhyIn: "ipsec", Out: "enc0"}},
-		{"of one family alone", []Policy{up}, seen{tunnel4: 1}, fwsim.Under{WhyIn: "ipsec"}},
-		{"nowhere but in the tunnel", []Policy{up}, seen{encIn: 1, encOut: 2}, fwsim.Under{WhyIn: "ipsec"}},
+		{"on both interfaces", []Policy{up}, seen{encIn: 2, encOut: 1, tunnel4: 1, tunnel6: 1}, neither},
+		{"on both for IPv6 alone", []Policy{up}, seen{encIn: 2, encOut: 1, tunnel6: 1}, neither},
+		{"on both sides of the encryption", []Policy{up}, seen{encIn: 3, encOut: 3}, neither},
+		{"nowhere", []Policy{up}, seen{}, neither},
 		{"without an SA", []Policy{{Action: "ipsec", Iface: "ipsec1", Why: "ipsec_no_sa"}}, seen{encIn: 2, encOut: 1}, why("ipsec_no_sa")},
 		{"beside others", []Policy{{Action: "ipsec", Why: "a"}, {Action: "ipsec", Iface: "ipsec2", Why: "b"}, {In: true, Action: "ipsec", Iface: "ipsec1", Why: "c"}, up},
 			seen{encIn: 2, encOut: 1}, both},
@@ -231,17 +234,17 @@ func TestARuleWhoseStateFloatsCoversTheNextInterface(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		rule pfnl.Rule
-		want bool
+		want fwsim.Keeps
 	}{
-		{"floating", pfnl.Rule{State: 1}, true},
-		{"bound", pfnl.Rule{State: 1, Flags: ifBound}, false},
-		{"bound, with reply-to", pfnl.Rule{State: 1, Flags: ifBound, RouteKind: replyTo}, true},
-		{"no state", pfnl.Rule{}, false},
-		{"block", pfnl.Rule{State: 1, Action: drop}, false},
+		{"floating", pfnl.Rule{State: 1}, fwsim.KeepsEverywhere},
+		{"bound", pfnl.Rule{State: 1, Flags: ifBound}, fwsim.KeepsHere},
+		{"bound, with reply-to", pfnl.Rule{State: 1, Flags: ifBound, RouteKind: replyTo}, fwsim.KeepsEverywhere},
+		{"no state", pfnl.Rule{}, fwsim.KeepsNothing},
+		{"block", pfnl.Rule{State: 1, Action: drop}, fwsim.KeepsNothing},
 	} {
 		got := Convert(&Loaded{Rules: map[uint8][]pfnl.Rule{pfnl.Filter: {c.rule}}}).Ingress[2].Rules[0]
-		if got.Covers != c.want {
-			t.Errorf("%s: got %+v, want it to cover: %t", c.name, got, c.want)
+		if got.Keeps != c.want {
+			t.Errorf("%s: got %+v, want %d", c.name, got, c.want)
 		}
 	}
 }

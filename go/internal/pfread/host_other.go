@@ -19,6 +19,6 @@ func Interfaces(context.Context) (map[string][]string, map[string][]netip.Prefix
 }
 
 // IPsec knows FreeBSD's alone.
-func IPsec(context.Context, []string) ([]Policy, map[string]fwsim.Under, error) {
-	return nil, nil, errors.ErrUnsupported
+func IPsec(context.Context, []string) ([]Policy, map[string]fwsim.Under) {
+	return []Policy{unreadPolicies}, nil
 }

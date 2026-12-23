@@ -168,8 +168,13 @@ func (c converter) filter(r step, at fwsim.Point) (fwsim.Rule, bool) {
 	switch r.Action {
 	case actPass:
 		rule.Action = fwsim.Pass
-		// the state is not of one interface (BOUND_IFACE), so pf finds it on the next one before it asks the rules there
-		rule.Covers = r.State != 0 && (r.Flags&ifBound == 0 || r.RouteKind == replyTo)
+		switch { // pf looks for a state before it asks the rules, and BOUND_IFACE says on which interfaces it finds that
+		case r.State == 0:
+		case r.Flags&ifBound != 0 && r.RouteKind != replyTo:
+			rule.Keeps = fwsim.KeepsHere
+		default:
+			rule.Keeps = fwsim.KeepsEverywhere
+		}
 	case actDrop:
 		rule.Action = fwsim.Drop
 		if r.Flags&(returnRST|returnICMP|returnBoth) != 0 {

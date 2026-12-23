@@ -1903,12 +1903,14 @@ as its next hop. The encrypted packet, which the firewall itself sends, is not s
 
 What a route-based tunnel (VTI) carries, pf also sees on `enc0`, unless pfSense is set to filter IPsec on assigned interfaces. What comes
 out of the tunnel it sees there alone, so with `In` the tunnel's interface, such as `ipsec1`, the first steps are those of `enc0`, and
-their `After` says so. What goes in has the steps of the tunnel's interface and then those of `enc0`. The second have none when the rule
-that passed it on the first keeps a state that is not bound to that interface, as pfSense's own rules do here, and no translation
-changed the packet: pf finds that state before it asks the rules. After a translation such a state is in the way instead when the rule
-of `enc0` keeps one that is not bound either: pf drops the packet, and the code is `passed_twice`. It is `ipsec_no_sa` between the two
-when the tunnel has no usable security association, `ipsec` when it has no ends yet, and `ipsec` for what comes out when the kernel's
-settings are of neither of pfSense's two modes.
+their `After` says so. What goes in has the steps of the tunnel's interface and then those of `enc0`, whose `After` has `enc0` as `In`,
+as pf then has it. The second are left out when the rule that passed it on the first keeps a state that is not bound to that interface,
+as pfSense's own rules do here and one with `reply-to` always does, and no translation changed the packet: pf finds that state before it
+asks the rules. Such a state can be in the way instead, so that pf drops the packet, and the code is `passed_twice`: after a translation,
+which always keeps one unless the rule binds it, when the rule of `enc0` keeps one that is not bound either; and when the rule on the
+first interface has a gateway. The code after the steps of the tunnel's interface is `ipsec_no_sa` when the tunnel has no usable
+security association, so that the kernel drops the packet there, and `ipsec` when it has no ends yet. It is `ipsec` for both directions
+when the kernel's settings are of neither of pfSense's two modes.
 
 A policy that a socket has of its own is not known, such as the bypass of strongSwan's IKE. For a policy the code is `ipsec` when
 it is not of one tunnel with a request ID of its own; else `ipsec_no_sa` when that tunnel has no usable security
