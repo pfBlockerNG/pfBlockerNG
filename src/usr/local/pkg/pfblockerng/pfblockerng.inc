@@ -19851,7 +19851,11 @@ function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL): bool {
 	}
 	try {
 		$changed = pfb_dns_proxy_resolver_locked($on, $unsafe_line);
-		pfb_dns_listen_vips_apply();
+		// As in the update pass: a refused listener VIP or DNS server list write stays pending, so the next Update retries it.
+		if (!pfb_dns_listen_vips_apply()) {
+			pfb_mark_pending_changes();
+			pfb_logger("\n DNS listener advertisements could not be written.\n", 2);
+		}
 	} finally {
 		unlock($lock);
 	}
