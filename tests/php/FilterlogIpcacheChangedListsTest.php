@@ -56,11 +56,43 @@ final class FilterlogIpcacheChangedListsTest extends TestCase
 	}
 
 	/**
-	 * A grep that, on the first lookup in the lists, answers from the lists as they are and then does what an
-	 * update ending does: the address moves to another feed and the lookup cache is deleted.
+	 * Scenario: as above, with a feed whose name has a character the log escapes.
+	 * Then the first packet's row, whose answer is not cached, has the feed name escaped as every other row has.
 	 */
-	private function updateDuringLookup(string $root): string
+	public function testTheRowOfAnAnswerThatIsNotCachedIsWrittenAsEveryOtherRow(): void
 	{
+		$run = $this->runFilterlogLines(
+			[['tracker' => self::TRACKER, 'action' => 'block', 'alias' => 'pfB_Threats_v4']],
+			[$this->blockLine('8000'), $this->blockLine('8001')],
+			['deny/Abuse&Co_v4.txt' => self::HOST . "\n"],
+			[],
+			function (string $root): void {
+				$this->assertTrue(file_put_contents($root . '/grep', $this->updateDuringLookup($root, 'Abuse&Co_v4')) !== FALSE, 'fixture: write the lookup step');
+				$this->assertTrue(chmod($root . '/grep', 0755), 'fixture: make the lookup step runnable');
+			},
+			NULL,
+			['grep' => '{root}/grep'],
+		);
+
+		$this->assertFileExists($run['root'] . '/update-done', "fixture: the update ran during the first lookup\nchild stderr:\n" . $run['stderr']);
+		$rows = $this->projectRows($this->parseIpLog($run['logs']['block']), ['feed', 'entry']);
+		$this->assertSame(
+			[
+				['feed' => 'Abuse&amp;Co_v4', 'entry' => self::HOST],
+				['feed' => 'Other_v4', 'entry' => self::HOST],
+			],
+			$rows,
+			"the first row has the feed name escaped\nrows:\n" . $this->formatRows($rows) . "\nchild stderr:\n" . $run['stderr']
+		);
+	}
+
+	/**
+	 * A grep that, on the first lookup in the lists, answers from the lists as they are and then does what an
+	 * update ending does: the address moves from $feed to another feed and the lookup cache is deleted.
+	 */
+	private function updateDuringLookup(string $root, string $feed = 'Abuse_v4'): string
+	{
+		$old = escapeshellarg($root . '/deny/' . $feed . '.txt');
 		$deny = escapeshellarg($root . '/deny');
 		$done = escapeshellarg($root . '/update-done');
 		$cache = escapeshellarg($root . '/db/ip_cache.sqlite');
@@ -72,7 +104,7 @@ final class FilterlogIpcacheChangedListsTest extends TestCase
 				if [ ! -e {$done} ]; then
 					out=\$(/usr/bin/grep "\$@")
 					rc=\$?
-					true > {$deny}/Abuse_v4.txt
+					true > {$old}
 					echo {$host} > {$deny}/Other_v4.txt
 					rm -f {$cache}
 					true > {$done}

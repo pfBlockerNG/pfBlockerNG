@@ -411,7 +411,7 @@ trait FilterlogDaemonTrait
 			pfb_daemon_filterlog();
 			PHP;
 		$proc = proc_open(
-			[PHP_BINARY, '-d', 'display_errors=stderr', '-r', $code, $root, $bootstrap, $pfctl, json_encode((object) $settings)],
+			[PHP_BINARY, '-d', 'display_errors=stderr', '-r', $code, $root, $bootstrap, $pfctl, json_encode($settings)],
 			[0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
 			$pipes
 		);
