@@ -3849,8 +3849,8 @@ def reset_pfb_baseline(vm: SmokeVM, *, timeout: float = 300.0) -> None:
         row cannot answer a later module's probe before the DNSBL module) and regenerates
         the resolver config so the live daemon matches;
       * removes the firewall rules pfBlockerNG made (``pfB_*``) and its record of them;
-      * drops the derived state — ``clearip``/``cleardnsbl`` (tables/sqlite) then a blocking
-        ``apply_filter_sync`` (pf rules);
+      * clears the counters (``clearip``/``cleardnsbl``), then loads the pf rules with a blocking
+        ``apply_filter_sync``; the ``pfB_*`` aliases and their tables stay until the next Update;
       * removes any :func:`seed_geoip_dataset` footprint (issue #1214) so a later module never
         reads a fake GeoIP corpus a prior module seeded.
 
@@ -3877,8 +3877,8 @@ def reset_pfb_baseline(vm: SmokeVM, *, timeout: float = 300.0) -> None:
         f"  return ($r['descr'] ?? '') !== {_php_str(CONTROL_DESCR)};\n"
         "}));\n"
         f"config_set_path({_php_str(CFG_UNBOUND_HOSTS)}, $hosts);\n"
-        # Only an Update removes the rules of the lists deleted above. In a module that runs none they would still
-        # block its traffic, as their tables stay filled (#5556). Their record goes too: with it, the next Update
+        # Without this, the rules of the lists deleted above stay until the next Update and still match traffic, as
+        # their tables stay filled (#5556). Their record goes too: with it, an Update that makes the same rules again
         # reports them as missing.
         "$rules = config_get_path('filter/rule', array());\n"
         "$rules = array_values(array_filter($rules, function($r) {\n"
@@ -3905,7 +3905,7 @@ def reset_pfb_baseline(vm: SmokeVM, *, timeout: float = 300.0) -> None:
     # Plain filesystem cleanup, independent of package install state (unlike the CLI-driven
     # clears below) — always undo any GeoIP corpus a prior module seeded.
     teardown_geoip_dataset(vm)
-    # Drop the derived state: tables/sqlite (clearip/cleardnsbl) + pf rules (blocking sync).
+    # Clear the counters (clearip/cleardnsbl), then load the pf rules (blocking sync).
     # Skip the CLI-driven clears when the package is uninstalled — a prior test's `pkg delete`
     # (e.g. test_dot_doq_block's uninstall case) removes PFB_CLI, so shelling it here fails with
     # "Could not open input file". The uninstall already dropped the tables/rules, so there is no

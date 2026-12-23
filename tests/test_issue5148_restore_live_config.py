@@ -119,7 +119,7 @@ def test_the_clean_baseline_leaves_suppression_off_on_26_10(monkeypatch: pytest.
 
 
 def test_the_clean_baseline_drops_the_rules_of_the_lists_it_deletes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A rule left behind still blocks the addresses of its list in the next module (issue #5556)."""
+    """A rule left behind still matches the addresses of its list in the next module (issue #5556)."""
     rows = "array('descr' => 'Default allow LAN'), array('descr' => 'pfB_smoke_v4'), array('type' => 'pass')"
     before = f"array('filter/rule' => array({rows}))"
 
@@ -127,5 +127,5 @@ def test_the_clean_baseline_drops_the_rules_of_the_lists_it_deletes(monkeypatch:
 
 
 def test_the_clean_baseline_drops_the_record_of_the_rules_it_deletes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With the record left behind, the next Update reports each of those rules as missing (issue #5556)."""
+    """With the record left behind, an Update that makes the same rules again reports them as missing (issue #5556)."""
     assert "pfb_sync_copied.json" in _after_baseline(monkeypatch, "array()", "unlinked")
