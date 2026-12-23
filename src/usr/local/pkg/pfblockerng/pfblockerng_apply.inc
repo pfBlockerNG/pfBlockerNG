@@ -5305,7 +5305,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							// A Custom List that Enable Domain/AS resolved is suppressed like a feed (issue #5431). A typed
 							// one keeps what is typed and loses only the rest of a /24 made of its rows (issue #5746); no IPv6 step makes one.
 							$pfb_custom_typed = !pfb_ip_custom_list_resolved($list, TRUE, $pfbadv);
-							if ($pfbadv && ($vtype == '_v4' || !$pfb_custom_typed)) {
+							if ($vtype == '_v4' || !$pfb_custom_typed) {
 								pfb_ip_suppress_member($aliasname, $vtype, $pfbfolder, $suppression_body_active, $pfbrunonce, $pfb_custom_typed);
 							}
 							$alias_ips .= file_get_contents("{$pfbfolder}/{$aliasname}.txt");
