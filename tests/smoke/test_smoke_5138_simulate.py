@@ -62,8 +62,10 @@ NPT_HOST, NPT_ROUTED = "5", "6"  # civm's hosts in it; a rule sends the traffic 
 
 PEER = "192.168.1.79"  # a LAN address of civm: the far end of the IPsec tunnels
 # The /24 networks that IPsec policies are for: of a tunnel, of one that translates the LAN to NATTED, of a policy
-# without keys and of one that discards; and an IPv6 /64 in a tunnel
+# without keys, of one that discards, of a tunnel with a blackhole route over it, and of an inbound policy that wants
+# what the LAN sends there out of a tunnel; and an IPv6 /64 in a tunnel
 TUNNEL, TUNNEL_NAT, NATTED, NO_KEYS, DISCARDED = "10.51.38", "10.51.39", "10.51.40", "10.51.41", "10.51.42"
+BLACKHOLE, CLEARTEXT = "10.51.43", "10.51.44"
 TUNNEL6 = "2001:db8:5140::"
 
 SAVE = "/var/tmp/smoke5138_saved.json"
@@ -855,6 +857,8 @@ def tunnel(box: Box, client_vm: SmokeVM) -> Iterator[None]:
         f"spdadd ::/0 {TUNNEL6}/64 any -P out ipsec {out}/unique:1;",
         f"spdadd 0.0.0.0/0 {NO_KEYS}.0/24 any -P out ipsec {out}/unique:3;",
         f"spdadd 0.0.0.0/0 {DISCARDED}.0/24 any -P out discard;",
+        f"spdadd 0.0.0.0/0 {BLACKHOLE}.0/24 any -P out ipsec {out}/unique:1;",
+        f"spdadd 192.168.1.0/24 {CLEARTEXT}.0/24 any -P in ipsec {back}/unique:1;",
     ]
     with contextlib.ExitStack() as undo:
         undo.callback(_done, run, "ifconfig enc0 down")
@@ -864,7 +868,9 @@ def tunnel(box: Box, client_vm: SmokeVM) -> Iterator[None]:
         assert "esp-udp mode=tunnel" in run("setkey -D").stdout, "the box has no tunnel behind NAT"
         listed = run("setkey -DP").stdout
         print(listed, flush=True)
-        assert listed.count("\tout ") == 5, f"the box did not take the policies:\n{listed}"
+        assert listed.count("\tout ") == 6, f"the box did not take the policies:\n{listed}"
+        undo.callback(_done, run, f"route -n delete -net {BLACKHOLE}.0/24")
+        _done(run, f"route -n add -net {BLACKHOLE}.0/24 127.0.0.1 -blackhole")
 
         for addr in (f"{PEER}/24 dev $dev", f"{TUNNEL}.1/32 dev lo"):
             undo.callback(_done, on_client, f"ip addr del {addr}")
@@ -881,7 +887,7 @@ def tunnel(box: Box, client_vm: SmokeVM) -> Iterator[None]:
             f"ip xfrm policy add src {TUNNEL}.0/24 dst 0.0.0.0/0 dir out "
             f"tmpl src {PEER} dst {PFSENSE_LAN_IP} proto esp reqid 1 mode tunnel",
         )
-        for net in (TUNNEL, TUNNEL_NAT, NO_KEYS, DISCARDED):
+        for net in (TUNNEL, TUNNEL_NAT, NO_KEYS, DISCARDED, BLACKHOLE, CLEARTEXT):
             undo.callback(_done, on_client, f"ip route del {net}.9/32 via {PFSENSE_LAN_IP} dev $dev")
             _done(on_client, f"ip route replace {net}.9/32 via {PFSENSE_LAN_IP} dev $dev")
         undo.callback(h.unpin_client_route6, client_vm, f"{TUNNEL6}9")
@@ -893,16 +899,25 @@ def tunnel(box: Box, client_vm: SmokeVM) -> Iterator[None]:
 @pytest.mark.parametrize("case", ["ipv4", "translated", "ipv6"])
 def test_a_connection_into_an_ipsec_tunnel(box: Box, client_vm: SmokeVM, case: str) -> None:
     """Given a connection that an IPsec policy takes, the simulator sends it out by enc0, as pf's states have it."""
-    src, dst, out, kinds = {
-        "ipv4": (CLIENT_LAN_IP, f"{TUNNEL}.9", CLIENT_LAN_IP, []),
-        "translated": (CLIENT_LAN_IP, f"{TUNNEL_NAT}.9", f"{NATTED}.{CLIENT_LAN_IP.rsplit('.', 1)[1]}", ["binat"]),
-        "ipv6": (box.client6, f"{TUNNEL6}9", box.client6, []),
+    natted = f"{NATTED}.{CLIENT_LAN_IP.rsplit('.', 1)[1]}"
+    sport, src, dst, out, kinds = {
+        "ipv4": (40700, CLIENT_LAN_IP, f"{TUNNEL}.9", CLIENT_LAN_IP, []),
+        "translated": (40701, CLIENT_LAN_IP, f"{TUNNEL_NAT}.9", natted, ["binat"]),
+        "ipv6": (40702, box.client6, f"{TUNNEL6}9", box.client6, []),
     }[case]
-    sport = 40700 + ["ipv4", "translated", "ipv6"].index(case)
     packet = _packet(box.lan, src, sport, dst, 80)
     result = _compare(box, packet, lambda: _open(client_vm, src, sport, dst, 80), kinds, out, (dst, 80))
     route = next(s for s in result["Steps"] if s["Kind"] == STEP_ROUTE)["Routes"]
     assert [(r["Out"], r["NextHop"]) for r in route] == [("enc0", PEER)], f"not into the tunnel: {route}"
+
+
+@pytest.mark.usefixtures("tunnel")
+def test_a_rule_with_a_gateway_goes_before_an_ipsec_policy(box: Box, client_vm: SmokeVM) -> None:
+    """Given a connection that a rule sends to a gateway, no IPsec policy takes it: pf sends it itself."""
+    dst = (f"{NO_KEYS}.9", 80)
+    packet = _packet(box.lan, ROUTED, 40705, *dst)
+    result = _compare(box, packet, lambda: _open(client_vm, ROUTED, 40705, *dst), ["nat"], box.wan_ip, dst)
+    _routed(box, result, box.gateway, ROUTED)
 
 
 @pytest.mark.usefixtures("tunnel")
@@ -942,25 +957,29 @@ def test_the_firewalls_own_connection_into_an_ipsec_tunnel(box: Box) -> None:
 
 @pytest.mark.usefixtures("tunnel")
 @pytest.mark.parametrize(
-    ("net", "mask", "verdict", "why"),
+    ("net", "sport", "mask", "verdict", "why", "route"),
     [
-        (NO_KEYS, 1, UNKNOWN, "ipsec_no_sa"),
-        (DISCARDED, 1, NO_ROUTE, ""),
-        (TUNNEL, 0, UNKNOWN, "ipsec"),  # as pfSense sets it to filter on the interfaces of route-based tunnels
+        (NO_KEYS, 40740, 1, UNKNOWN, "ipsec_no_sa", ""),
+        (DISCARDED, 40741, 1, NO_ROUTE, "", "ipsec/discard"),
+        (BLACKHOLE, 40742, 1, NO_ROUTE, "", f"route/{BLACKHOLE}.0/24"),
+        (CLEARTEXT, 40743, 1, NO_ROUTE, "", "ipsec/cleartext"),
+        # as pfSense sets it to filter on the interfaces of route-based tunnels
+        (TUNNEL, 40744, 0, UNKNOWN, "ipsec", ""),
     ],
-    ids=["no-keys", "discard", "enc0-not-filtered"],
+    ids=["no-keys", "discard", "blackhole", "cleartext", "enc0-not-filtered"],
 )
 def test_pf_never_sees_on_its_way_out_what_ipsec_keeps_from_it(
-    box: Box, client_vm: SmokeVM, net: str, mask: int, verdict: int, why: str
+    box: Box, client_vm: SmokeVM, net: str, sport: int, mask: int, verdict: int, why: str, route: str
 ) -> None:
-    """Given a policy that has no keys, or discards, or enc0 without filtering, the simulator passes nothing."""
-    dst, sport = f"{net}.9", 40740 + [NO_KEYS, DISCARDED, TUNNEL].index(net)
+    """Given that the kernel drops it before pf sees it leave, or keeps enc0 from pf, the simulator passes nothing."""
+    dst = f"{net}.9"
     with contextlib.ExitStack() as undo:
         undo.callback(_done, box.vm.ssh, "sysctl net.enc.out.ipsec_filter_mask=1")
         _done(box.vm.ssh, f"sysctl net.enc.out.ipsec_filter_mask={mask}")
         result = _simulate(box.vm, _packet(box.lan, CLIENT_LAN_IP, sport, dst, 80))
         step = result["Steps"][-1]
-        assert (result["Verdict"], step["Kind"], step["Why"]) == (verdict, STEP_ROUTE, why), f"wrong answer: {result}"
+        said = (result["Verdict"], step["Kind"], step["Why"], step["Rule"])
+        assert said == (verdict, STEP_ROUTE, why, route), f"wrong answer: {result}"
         _open(client_vm, CLIENT_LAN_IP, sport, dst, 80)
         arrows = [s.arrow for s in _states(box.vm, 6, CLIENT_LAN_IP, sport)]
         assert arrows == ["<-"], f"pf saw it leave: {arrows}"
