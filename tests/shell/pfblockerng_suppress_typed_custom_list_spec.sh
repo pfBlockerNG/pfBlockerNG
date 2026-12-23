@@ -130,4 +130,17 @@ Describe 'suppress() on a typed Custom List'
 		The contents of file "$masterfile" should equal "$(printf 'BOwn_custom_v4 192.0.2.0/24\nOwn_custom_v4 192.0.2.100')"
 		The contents of file "$mastercat" should equal "$(printf '192.0.2.0/24\n192.0.2.100')"
 	End
+
+	It 'with De-Duplication on, adds the masterfile rows of such a list when no name there holds its name'
+		Skip if 'iprange is not installed' no_iprange
+		dedup='on'
+		true > "$list"
+		printf '192.0.2.100\n' > "$typed"
+		printf 'Aone_custom_v4 192.0.2.0/24\n' > "$masterfile"
+
+		When call suppress typed
+		The status should be success
+		The stdout should start with 'Own_custom_v4'
+		The contents of file "$masterfile" should equal "$(printf 'Aone_custom_v4 192.0.2.0/24\nOwn_custom_v4 192.0.2.100')"
+	End
 End
