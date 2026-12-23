@@ -58,10 +58,11 @@ func TestDoTConnectionEndsWithCloseNotify(t *testing.T) {
 	for _, how := range []struct {
 		name string
 		idle time.Duration // 0 = the gateway's own
-		end  func(r *rig)
+		end  func(t *testing.T, r *rig)
 	}{
-		{"the idle timeout", 100 * time.Millisecond, func(*rig) {}},
-		{"the gateway stopping", 0, func(r *rig) { r.g.stop() }},
+		{"the idle timeout", 100 * time.Millisecond, func(*testing.T, *rig) {}},
+		{"the gateway stopping", 0, func(_ *testing.T, r *rig) { r.g.stop() }},
+		{"an ACL deny", 0, func(t *testing.T, r *rig) { rewriteACL(t, r, "access-control: 127.0.0.0/8 deny\n") }},
 	} {
 		t.Run(how.name, func(t *testing.T) {
 			m := newTLSMaterial(t)
@@ -80,7 +81,7 @@ func TestDoTConnectionEndsWithCloseNotify(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			how.end(r)
+			how.end(t, r)
 			_ = c.SetReadDeadline(time.Now().Add(watchdog))
 			if _, err := io.Copy(io.Discard, c); err != nil {
 				t.Fatalf("the connection ended with %v, want a clean close", err)
