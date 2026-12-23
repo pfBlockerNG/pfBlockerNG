@@ -997,8 +997,8 @@ pfb_cidr_dedup() {
 #   C emit. Actionmap EMPTY (the common case): each owned file is
 #     blank-filtered and sorted straight into its "<denydir><alias>.txt.new"
 #     sibling -- no class-wide sort of any kind. Actionmap non-empty:
-#     offender-/24 rows are diverted out of each owned file into one tagged
-#     side set, ONE small sort makes it prefix-contiguous, and a windowed
+#     the hosts and /24-/32 rows of an offender /24 are diverted out of each
+#     owned file into one tagged side set (a wider row stays in the keep file), ONE small sort makes it prefix-contiguous, and a windowed
 #     awk drops block-mode offenders' member rows and emits ONE collapsed
 #     "x.y.z.0/24" row owned by the HIGHEST-PRIORITY alias among that
 #     window's members (a documented delta from today's incidental glob-
