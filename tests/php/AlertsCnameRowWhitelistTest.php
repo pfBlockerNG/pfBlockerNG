@@ -115,6 +115,48 @@ final class AlertsCnameRowWhitelistTest extends TestCase
 	}
 
 	/**
+	 * Given  a _CNAME row whose queried name has an exact whitelist entry, which lets the reply through
+	 * When   the row renders
+	 * Then   the trash can deletes that entry and says it is in the Whitelist, not that the target still blocks the name
+	 */
+	#[DataProvider('cnameModes')]
+	public function testAnExactEntryOfTheQueriedNameIsShownAsWhitelisted(string $mode): void
+	{
+		$row = $this->icon($mode, [self::QUERIED, 'keep.example.org']);
+
+		$this->assertTrue($row['found']);
+		$this->assertStringContainsString('id="DNSBLWT|delete_domain|' . self::QUERIED . '"', $row['icon']);
+		$this->assertStringContainsString('Whitelisted:&emsp;[ ' . self::QUERIED . ' ]', str_replace("\u{2003}", '&emsp;', $row['icon']));
+		$this->assertStringNotContainsString('still being Wildcard blocked', $row['icon']);
+	}
+
+	/**
+	 * Given  a TLD_CNAME row, its "+" adding the zone that blocked the target, and a TLD row of the same names
+	 * When   they render with no whitelist entry
+	 * Then   the TLD_CNAME tooltip offers to whitelist the zone; the TLD row's tooltip names the queried name, as before
+	 */
+	public function testTheAddTooltipOfATldCnameRowNamesItsZone(): void
+	{
+		$tooltip = static function (string $mode): string {
+			$fields = ['DNSBL-python', '2026-01-01 00:00:00', self::QUERIED, '10.0.0.9', 'Python', $mode, 'DNSBL_Ads', 'example.net',
+				'AdsFeed', '+'];
+			[$supp_dom] = dnsbl_whitelist_type($fields, ['dnsblwhitelist' => ['data' => []]], FALSE, TRUE, 'example.net');
+			return html_entity_decode($supp_dom, ENT_QUOTES | ENT_HTML5);
+		};
+
+		$cname = $tooltip('TLD_CNAME');
+		$this->assertStringContainsString('id="DNSBLWT|add|example.net|AdsFeed|TLD_CNAME"', $cname);
+		$this->assertStringContainsString('Whitelist [ example.net ]', $cname);
+		$this->assertStringContainsString('1) Wildcard whitelist [ .example.net ]', $cname);
+		$this->assertStringContainsString('2) Whitelist only [ example.net ]', $cname);
+		$this->assertStringNotContainsString('Whitelist [ ' . self::QUERIED . ' ]', $cname);
+
+		$tld = $tooltip('TLD');
+		$this->assertStringContainsString('Whitelist [ ' . self::QUERIED . ' ]', $tld);
+		$this->assertStringContainsString('2) Whitelist only [ ' . self::QUERIED . ' ]', $tld);
+	}
+
+	/**
 	 * Given  a row of a mode without _CNAME, whose evaluated domain is the queried name
 	 * When   it renders, with the name whitelisted or not
 	 * Then   the tooltip and the trash can name the queried name, as before
