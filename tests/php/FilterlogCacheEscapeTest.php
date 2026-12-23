@@ -106,13 +106,41 @@ final class FilterlogCacheEscapeTest extends TestCase
 
 	/**
 	 * The cached rows are used as stored, so no row written by an earlier package version may survive an install or
-	 * upgrade: the installer removes both cache databases.
+	 * upgrade: the installer's cleanup block, run with its paths in a temp folder, removes both cache databases.
 	 */
 	public function testTheInstallerRemovesBothCacheDatabases(): void
 	{
-		$install = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
+		$dir = sys_get_temp_dir() . '/pfb_cache_install_' . getmypid() . '_' . uniqid();
+		$this->assertTrue(mkdir($dir, 0700));
+		file_put_contents("{$dir}/asn.sqlite", 'old');
+		file_put_contents("{$dir}/ip.sqlite", 'old');
 
-		$this->assertStringContainsString("unlink_if_exists(\"{\$pfb['asn_cache']}\");", $install);
-		$this->assertStringContainsString("unlink_if_exists(\"{\$pfb['ip_cache']}\");", $install);
+		$source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
+		$start = strpos($source, '// Remove cache databases');
+		$this->assertNotFalse($start, 'the installer has no cache cleanup block');
+		$end = strpos($source, 'rmdir_recursive(', $start);
+		$this->assertNotFalse($end);
+		$script = '<?php function unlink_if_exists($file) { if (file_exists($file)) { unlink($file); } }'
+			. ' $pfb = ' . var_export([
+				'asn_cache' => "{$dir}/asn.sqlite", 'ip_cache' => "{$dir}/ip.sqlite", 'dnsbl_cache' => "{$dir}/dnsbl.sqlite",
+			], TRUE) . '; ' . substr($source, $start, $end - $start);
+
+		try {
+			$process = proc_open([PHP_BINARY], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+			$this->assertIsResource($process);
+			fwrite($pipes[0], $script);
+			fclose($pipes[0]);
+			$output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+			fclose($pipes[1]);
+			fclose($pipes[2]);
+			$this->assertSame(0, proc_close($process), $output);
+			$this->assertFileDoesNotExist("{$dir}/asn.sqlite", 'the ASN cache database was kept');
+			$this->assertFileDoesNotExist("{$dir}/ip.sqlite", 'the IP cache database was kept');
+		} finally {
+			foreach (glob("{$dir}/*") ?: [] as $f) {
+				@unlink($f);
+			}
+			@rmdir($dir);
+		}
 	}
 }
