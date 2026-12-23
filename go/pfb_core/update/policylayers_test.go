@@ -215,25 +215,46 @@ func TestTheDNSBLBuildWritesThePolicies(t *testing.T) {
 	}
 }
 
-// Scenario (#5667): the apply gets the count of the regular expressions this Update's snapshot blocks by: Baseline's Regex List, the
-// policy's own, and those of a feed that only the policy uses. pfB-DNS still serves the previous snapshot then, so it cannot be asked.
-// A snapshot that is not written leaves the previous one served, so the request gives no count.
+// Scenario (#5667): the apply gets the count of the regular expressions this Update's snapshot blocks by: Baseline's Regex List, each
+// policy's own, and those of the feeds, each once however many policies use its group. pfB-DNS still serves the previous snapshot then,
+// so it cannot be asked. A snapshot without any says 0; one that is not written leaves the previous one served, so there is no count.
 func TestTheApplyIsToldHowManyRegexesTheSnapshotHolds(t *testing.T) {
 	t.Parallel()
-	for folder, want := range map[string]string{"": `"regexes":4`, "no such folder": ""} {
+	two := kidsPolicy + `,` + strings.NewReplacer("p.kids", "p.two", "Kids", "Two").Replace(kidsPolicy)
+	for name, c := range map[string]struct {
+		policies, more, folder string
+		off                    bool // Baseline's Regex List
+		feed                   []string
+		want                   any
+	}{
+		"a group only a policy uses":            {policies: kidsPolicy, more: `,"policyOnlyGroups":[{"group":"Games"}]`, want: 4.0},
+		"a group Baseline and two policies use": {policies: two, want: 5.0},
+		"a group only two policies use":         {policies: two, more: `,"policyOnlyGroups":[{"group":"Games"}]`, want: 5.0},
+		"none":                                  {off: true, feed: []string{}, want: 0.0},
+		"a snapshot not written":                {policies: kidsPolicy, folder: "no such folder"},
+	} {
 		s := dnsblTree(t)
-		s.Snapshot = filepath.Join(t.TempDir(), folder, "dnsbl.snapshot")
-		stagedRegex(t, s, "Games_feed", []string{`^game[0-9]\.example$`, `^play[0-9]\.example$`})
-		out, err := s.Build(t.Context(), DNSBLInput{Settings: clientSettings(t, kidsPolicy, `,"policyOnlyGroups":[{"group":"Games"}]`)})
+		s.Snapshot = filepath.Join(t.TempDir(), c.folder, "dnsbl.snapshot")
+		if c.feed == nil {
+			c.feed = []string{`^game[0-9]\.example$`, `^play[0-9]\.example$`}
+		}
+		stagedRegex(t, s, "Games_feed", c.feed)
+		in := clientSettings(t, c.policies, c.more)
+		in["policy/dnsbl"]["regex"] = !c.off
+		out, err := s.Build(t.Context(), DNSBLInput{Settings: in})
 		if err != nil {
 			t.Fatal(err)
 		}
-		request, err := apply.Encode(apply.Request{Trigger: "manual", Scope: "dnsbl", DNSBL: out.DNSBL})
+		written, err := apply.Encode(apply.Request{Trigger: "manual", Scope: "dnsbl", DNSBL: out.DNSBL})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want == "" && bytes.Contains(request, []byte("regexes")) || !bytes.Contains(request, []byte(want)) {
-			t.Errorf("snapshot in %q: the request is %s, want the count %q", folder, request, want)
+		var request struct{ DNSBL map[string]any }
+		if err := json.Unmarshal(written, &request); err != nil {
+			t.Fatal(err)
+		}
+		if got := request.DNSBL["regexes"]; got != c.want {
+			t.Errorf("%s: the request counts %v, want %v: %s", name, got, c.want, written)
 		}
 	}
 }

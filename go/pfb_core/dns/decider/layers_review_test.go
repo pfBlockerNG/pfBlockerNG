@@ -114,7 +114,7 @@ func TestTheStepsEndWithTheBypassAll(t *testing.T) {
 	}
 }
 
-// Scenario (#1617): the DNSBL status counts the entries the policies serve too, and the Regex List alone as its expressions.
+// Scenario (#1617): the DNSBL status counts the entries the policies serve too, and the regular expressions they block by (#5667).
 func TestTheDNSBLStatusCountsThePolicies(t *testing.T) {
 	b := baseline()
 	b.set.Feeds = nil

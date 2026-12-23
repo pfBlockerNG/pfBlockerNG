@@ -67,7 +67,6 @@ reason).
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Iterator
 
@@ -81,7 +80,6 @@ pytestmark = pytest.mark.smoke
 # TEST-NET-2 (RFC 5737) control answers for names a case expects to RESOLVE.
 PASS_IP = "198.51.100.60"
 PASS_IP2 = "198.51.100.61"
-CFG_CLIENT_POLICIES = f"{h.CFG_DNSBL_SETTINGS}/pfb_client_policies"
 
 
 @pytest.fixture(scope="module")
@@ -359,45 +357,21 @@ def test_abp_regex_admitted_count(deployed_vm: SmokeVM, mock_feeds: _MockFeedSer
 
 
 def _store_policy_regexes(vm: SmokeVM, patterns: list[str]) -> None:
-    """Store one Group Policy that is on and blocks by ``patterns`` alone, as its page does."""
-    fallthrough = ("tldWildcard", "tldAllow", "top1m", "idnMode", "cnameValidation", "noAaaa")
-    safe_search = ("safeSearch", "safeSearchYoutube", "safeSearchDoh")
-    lists = ("dnsblGroups", "permit", "deny", "permitRegex", "tldExclusions", "tldAllowList", "top1mInclusions")
-    policy = {
-        "id": "p.smoke5667",
-        "name": "Smoke5667",
-        "description": "",
-        "enabled": True,
-        "userGroups": [{"group": "g.smoke5667"}],
-        "schedule": "",
-        "scheduleLabel": "",
-        "bypassAll": False,
-        "regex": "on",
-        "denyRegex": [{"pattern": pattern} for pattern in patterns],
-        "top1mCount": 1000,
-        "idnBlockMalicious": True,
-        "idnEscalateSuspicious": False,
-        "logging": "disabled_log",
-        **{name: "fallthrough" for name in (*fallthrough, *safe_search)},
-        **{name: [] for name in (*lists, "noAaaaList", "safeSearchDohList")},
-    }
-    group = {"id": "g.smoke5667", "name": "Smoke5667", "description": "", "users": [], "aliases": []}
-    clients = {
-        "users": [],
-        "userGroups": [group | {"networks": [{"network": "192.0.2.0/24"}]}],
-        "policies": [policy],
-        "policyOnlyGroups": [],
-    }
+    """Store one Group Policy that is on and blocks by ``patterns`` alone, through its page's own save."""
     result = h.php_eval(
         vm,
         "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
-        f"$clients = json_decode({h._php_str(json.dumps(clients))}, TRUE);\n"
-        f"config_set_path({h._php_str(CFG_CLIENT_POLICIES)}, pfb_core_policy_clients_stored("
-        "pfb_core_table_ordered($clients, pfb_core_policy_clients_fields())));\n"
-        "write_config('pfBlockerNG smoke: store a Group Policy');\n"
-        "echo 'POLICIES ' . count(pfb_core_policy_clients_settings()['policies']);",
+        # As the page's administrator: PfbConfig::write() refuses a caller without a web session
+        "if (!function_exists('isAllowedPage')) { function isAllowedPage($page) { return TRUE; } }\n"
+        "$no = pfb_policy_user_group_save(['name' => 'Kids', 'networks' => '192.0.2.0/24']);\n"
+        "$group = array_column(pfb_core_policy_clients_settings()['userGroups'], 'id', 'name')['Kids'] ?? '';\n"
+        "$post = ['name' => 'Kids', 'enabled' => 'on', 'userGroups' => [$group], 'top1mCount' => '1000',\n"
+        f"    'logging' => 'disabled_log', 'regex' => 'on', 'denyRegex' => {h._php_str(chr(10).join(patterns))}]\n"
+        "    + array_fill_keys(array_keys(pfb_policy_features()), 'fallthrough');\n"
+        "$no = array_merge($no, pfb_policy_save($post));\n"
+        "echo $no ? 'REFUSED ' . implode('; ', $no) : 'STORED';",
     )
-    assert "POLICIES 1" in result.stdout, f"the policy is not stored: {result.stdout!r} {result.stderr!r}"
+    assert "STORED" in result.stdout, f"the policy is not stored: {result.stdout!r} {result.stderr!r}"
 
 
 def test_a_group_policys_regexes_are_in_the_first_updates_count(
@@ -417,7 +391,7 @@ def test_a_group_policys_regexes_are_in_the_first_updates_count(
     try:
         h.inject(deployed_vm, spec)  # it replaces the DNSBL settings, so the policy is stored after it
         _store_policy_regexes(deployed_vm, [r"^kids[0-9]+\.", r"^games[0-9]+\."])
-        h.reload(deployed_vm, "updatednsbl")
+        h.reload(deployed_vm, "updatednsbl", data_path=True)
         reply = h.core_call(deployed_vm, "GetDNSBLStats")
         loaded = h.regex_admitted_count(deployed_vm)
     finally:
