@@ -265,8 +265,8 @@ final class InterruptedUpdateTest extends TestCase
 	public function testDeDuplicationReadsTheNewListWhenTheUpdateEndedBeforeItWasCopied(): void
 	{
 		$this->recordScriptCalls();
-		config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_dup', 'on');
-		config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_agg', 'on');
+		PfbConfig::writeSystem('ip/enable_dup', PfbToggle::On);
+		PfbConfig::writeSystem('ip/enable_agg', PfbToggle::On);
 		$this->feed("192.0.2.1\n192.0.2.2\n");
 		$this->settle();
 		$copy = "{$GLOBALS['pfb']['snapdir']}/Feed_v4.snap";
@@ -293,6 +293,8 @@ final class InterruptedUpdateTest extends TestCase
 		$this->feed("192.0.2.1\n198.51.100.7\n");
 		chmod($GLOBALS['pfb']['aliasdir'], 0555);
 		$this->update();
+		$this->update();
+		$this->assertStringNotContainsString('Updating [ pfB_Probe_v4 ]', $this->log(), 'the table is left alone while its alias file is the old one');
 		chmod($GLOBALS['pfb']['aliasdir'], 0755);
 		$this->assertSame(['192.0.2.1', '192.0.2.2'], $this->table(), 'given: the table keeps the last list');
 
