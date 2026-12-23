@@ -301,7 +301,7 @@ apply fetches the full body and replaces the set.
 | 75 | Nothing changed, and Core tries again later: an apply runs, or the set lock could not be had within the request's 90 seconds. |
 
 When the `punch` of one table fails and that of another succeeded, Core keeps the unlock, and sends the `restore` when it ends
-(it expires, or is locked). Until then a set whose file could not be written stays punched in nftables while its file holds
+(it expires, is locked, or lifts nothing any more after an Update). Until then a set whose file could not be written stays punched in nftables while its file holds
 the old body, so a load by the platform blocks the address again.
 
 Jobs run one at a time, in arrival order, so a `restore` never runs before the `punch` it undoes. A hang-up does not stop

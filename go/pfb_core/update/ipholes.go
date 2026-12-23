@@ -219,6 +219,20 @@ func HoleTables(store *resources.Store, h IPHole, end bool, others ...IPHole) ([
 	return tables, errors.Join(errs...)
 }
 
+// Lapsed reports whether h lifts nothing any more because GeoIP or a Custom List blocks its address (issue #5811): a table h covers
+// holds the address, and none of them holds it through feeds alone. An address no table holds is no such case: a feed can bring it back.
+func Lapsed(store *resources.Store, h IPHole) (bool, error) {
+	lifts, err := HoleTables(store, h, false)
+	if len(lifts) > 0 {
+		return false, nil // also when another set cannot be read
+	}
+	if err != nil {
+		return false, err
+	}
+	holds, err := HoleTables(store, h, true)
+	return err == nil && len(holds) > 0, err
+}
+
 // LiveIPHoles are the holes whose expiry is after now, in their order.
 func LiveIPHoles(holes []IPHole, now time.Time) []IPHole {
 	live, t := []IPHole{}, now.Unix()
