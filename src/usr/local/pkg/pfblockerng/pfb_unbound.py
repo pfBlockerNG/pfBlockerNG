@@ -7491,7 +7491,9 @@ def rebuild_and_swap(build_snapshot: Callable[[], Snapshot | None], *, emit_coun
          also stamped with its ``Snapshot.gen`` and a reader rejects a foreign-
          generation entry -- the clear remains as eager eviction, the stamp is the
          correctness guard;
-      3. re-emit ``pfb_py_count`` / ``pfb_py_regex_count`` (the ``DNSBL_Regex`` UI alias)
+      3. drop the four regex prefilter indexes, which hold the lists they were built from
+         (best effort: a query still on the old snapshot can store one again);
+      4. re-emit ``pfb_py_count`` / ``pfb_py_regex_count`` (the ``DNSBL_Regex`` UI alias)
          from the NEW snapshot so the UI reflects the live lists without a restart --
          skipped when ``emit_counts=False`` (init opts out: it keeps its own existing
          path-specific inline emits to stay byte-identical -- see the call site).

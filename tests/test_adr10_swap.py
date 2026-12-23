@@ -614,7 +614,7 @@ class _Marker:
 class TestReloadReleasesTheStartupLists:
     """issue #5499: after a data reload nothing holds the lists that the start loaded."""
 
-    def test_a_scanned_regex_list_is_released(self, monkeypatch: Any) -> None:
+    def test_a_scanned_regex_list_is_released(self) -> None:
         # Given a snapshot whose four regex lists a query has scanned, so each has its index
         def rule(pattern: str, band: int) -> dict[str, Any]:
             return {"re": re.compile(pattern), "important": False, "band": band, "marker": _Marker()}
