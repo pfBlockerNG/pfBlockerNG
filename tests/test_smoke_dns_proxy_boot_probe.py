@@ -13,6 +13,9 @@ change the verdict (see `test_a_clock_that_steps_backwards_does_not_change_an_or
 
 from __future__ import annotations
 
+import subprocess
+from pathlib import Path
+
 import pytest
 
 from tests.smoke import test_smoke_dns_proxy as dns
@@ -238,3 +241,28 @@ def test_the_upgrade_dns_gap_runs_from_the_last_answer_to_the_next(rows: list[st
 def test_an_upgrade_probe_that_never_answers_again_is_an_unbounded_gap() -> None:
     assert dns._dns_gap(["10 NOERROR:0.0.0.0", "11 NONE:-", "20 NONE:-"], "0.0.0.0") is None
     assert dns._dns_gap(["10 NONE:-"], "0.0.0.0") is None
+
+
+def test_the_probe_sees_a_package_stage_shorter_than_any_look_at_it(tmp_path: Path) -> None:
+    """Given rc.start_packages creates and removes its marker between two looks, the probe still sees it begun and over.
+
+    The probe polled for the marker (issue #5177): a boot that kept it for less than one look ran into the deadline.
+    """
+    running, booting = tmp_path / "running", tmp_path / "booting"
+    script = dns.PROBE_SCRIPT[dns.PROBE_SCRIPT.index("n=0 pkg=0") : dns.PROBE_SCRIPT.index("say() {")]
+    for path, stand_in in (("/tmp/.rc.start_packages.running", running), ("/var/run/booting", booting)):
+        assert path in script
+        script = script.replace(path, str(stand_in))
+    looks = f"""DIR={tmp_path}
+{script}
+look() {{ stage; echo "$pkg"; }}
+true >"$BOOTING"
+look
+[ ! -e "$RUNNING" ] || echo "rc.start_packages would skip the packages"
+true >"$RUNNING"; rm "$RUNNING"
+look
+rm "$BOOTING"
+look
+"""
+    subprocess.run(["/bin/sh", "-c", f"exec >{tmp_path}/out 2>&1\n{looks}"], timeout=30, check=True)
+    assert (tmp_path / "out").read_text().split() == ["0", "1", "2"]

@@ -1549,6 +1549,7 @@ PROBE_LOG = f"{PROBE_DIR}/log"
 PROBE_ORIG = f"{PROBE_DIR}/hook.orig"  # the hook as it was, bytes and mode (PROBE_NO_HOOK exists if it was absent)
 PROBE_NO_HOOK = f"{PROBE_DIR}/hook.absent"
 PROBE_PROCESS = "pfb3515_boot_probe[.]d/probe[.]sh"  # for pgrep/pkill -f; the brackets keep it off its own command
+PACKAGES_RUNNING = "/tmp/.rc.start_packages.running"  # exists while pfSense's rc.start_packages runs
 PROBE_DEADLINE = 300  # s from the hook: the probe exits by then whatever happens
 PROBE_SERVED = 10  # rounds port 53 answers after the package stage before the probe ends: the "after" of the takeover
 PROBE_REAP_CAP = (
@@ -1571,32 +1572,24 @@ STEM=${PROBE_STEM:?}
 BOOT=$(/sbin/sysctl -n kern.boottime | /usr/bin/sed 's/^[^0-9]*\([0-9]*\).*/\1/')
 START=$(/bin/date +%s)
 n=0 pkg=0 last='' served=0
-# rc.start_packages logs this when it begins; system.log outlives a reboot, so count against what it holds now. CE 2.9's
-# syslog drops INFO and never writes it: there RUNNING (below) is what shows the stage begun.
-MARK='Restarting/Starting all packages'
-packages() { c=$(/usr/bin/grep -c "$MARK" /var/log/system.log 2>/dev/null); echo "${c:-0}"; }
-base=$(packages)
-# rc.start_packages creates RUNNING before it logs MARK and removes it as its last act, after it has started every other
+# rc.start_packages creates RUNNING as its first act and removes it as its last act, after it has started every other
 # package rc script in the background (`<script> start &`); the proxy's rc script is one of them, and its repeated start
 # is the one thing in that stage that can replace the proxy. The package stage is over when RUNNING is gone and that
 # start is not running.
 # shortcut: a start forked but not yet exec'd still shows as a bare `/bin/sh`, so one sample can miss it; the proxy pids
 # the test compares after the probe's end still show a proxy that start replaced
-RUNNING=/tmp/.rc.start_packages.running
+RUNNING=@PACKAGES_RUNNING@
 STAGE_RC='@PROXY_START@'
 # is_platform_booting() holds while this file exists: rc.bootup removes it when the boot is complete
 BOOTING=/var/run/booting
-# RUNNING can exist for less than one sampling round (two queries and a pause), so the watcher latches its first sight
-# in SEEN, which `stage` reads; it ends with the probe, or as soon as it has seen RUNNING
+# RUNNING can exist for less than one sampling round, so it is a link to SEEN, which does not exist yet:
+# rc.start_packages finds no RUNNING, creates SEEN through the link, and removes the link only
 SEEN=$DIR/stage_seen
 /bin/rm -f "$SEEN"
-(
-	while [ ! -e "$RUNNING" ] && kill -0 $$ 2>/dev/null; do /bin/sleep 0.05; done
-	[ ! -e "$RUNNING" ] || true >"$SEEN"
-) &
+/bin/ln -sf "$SEEN" "$RUNNING"
 # pkg: 0 the package stage has not begun, 1 it has, 2 it is over and the boot is complete
 stage() {
-	if [ "$pkg" -eq 0 ] && { [ -e "$SEEN" ] || [ "$(packages)" -gt "$base" ]; }; then pkg=1; fi
+	if [ "$pkg" -eq 0 ] && [ -e "$SEEN" ]; then pkg=1; fi
 	if [ "$pkg" -eq 1 ] && [ ! -e "$RUNNING" ] && [ ! -e "$BOOTING" ] \
 		&& ! /bin/pgrep -f "$STAGE_RC" >/dev/null; then pkg=2; fi
 }
@@ -1646,6 +1639,7 @@ done
 PROBE_SCRIPT = (
     _PROBE_TEMPLATE.replace("@DEADLINE@", str(PROBE_DEADLINE))
     .replace("@SERVED@", str(PROBE_SERVED))
+    .replace("@PACKAGES_RUNNING@", PACKAGES_RUNNING)
     .replace("@PROXY_PID@", PROXY_PID_FILE)
     .replace("@DAEMON_PID@", DAEMON_PID_FILE)
     .replace("@PROXY_START@", f"{PROXY_RC.replace('.', '[.]')} start")
@@ -1723,6 +1717,7 @@ def _unplant_probe_script() -> str:
         f"        && [ \"$(stat -f '%p %u %g' {PROBE_ORIG})\" = \"$(stat -f '%p %u %g' {EARLY_HOOK})\" ] \\\n"
         "        || { echo 'hook not restored'; rc=1; }\n"
         "fi\n"
+        f"[ ! -L {PACKAGES_RUNNING} ] || rm -f {PACKAGES_RUNNING}\n"  # the probe's link, if no package stage took it
         f"rm -rf {PROBE_DIR}\n"
         "exit $rc\n"
     )
@@ -2044,8 +2039,7 @@ def test_after_a_reboot_port_53_is_silent_until_pfb_dns_serves(
     When the firewall reboots,
     Then no query is answered before pfB-DNS holds 127.0.0.1:53, and the listed name never gets another answer than
       pfB-DNS's own (the DNSBL's null address, or the upstream's with DNSBL off);
-      And Core runs before rc.start_packages begins (it creates its running marker and, on CE 2.8, logs
-      `Restarting/Starting all packages`; CE 2.9's syslog drops that line);
+      And Core runs before rc.start_packages begins (it creates its running marker);
       And from pfB-DNS's first answers to the end of the probe (the package stage over and PROBE_SERVED rounds
       answered after it) every query is answered and pfB-DNS keeps its pids and the port;
       And Unbound runs moved while config.xml's `unbound` section is what the admin saved, and a lookup from the
