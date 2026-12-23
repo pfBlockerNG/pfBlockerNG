@@ -11,7 +11,8 @@ transport and reads the records the package writes, never a double:
 Rows: R1/R2 policy mirrors and local values stay, R3 one receive applies once and enforces, R4 deletes, empties,
 renames and reorders, R5 + X6 idempotent repeat and a timed-out retry over a stalled transport, R7 + X8 credentials
 and local keys never reach B, R8 an injected local field is ignored and listed, X1 Blacklist provider credentials
-follow their xml, X7 empty values survive core's encoding (inside R4).
+follow their xml, X7 empty values survive core's encoding (inside R4), X9 a wrapped base64 list syncs and a control
+character stops the policy on both nodes.
 
 DESELECTED from the default ``python -m pytest`` (``--ignore=tests/smoke``). Run locally::
 
@@ -80,6 +81,7 @@ from .ha_policy import (
     show,
     sync_once,
     token,
+    trigger_send,
     unexpected_additions,
     wait_apply,
     wait_filter_idle,
@@ -578,3 +580,63 @@ def test_blacklist_provider_credentials_follow_their_xml(ha_pair: HaPair, baseli
         leaked = grep_leaks(b, credential_values("A"), [CONFIG, "/var/log"])
         assert leaked == [], f"{name}: A's credentials reached B in {leaked}"
         assert_b_keeps_its_own_values(ha_pair)
+
+
+# --------------------------------------------------------------------------- #
+# X9
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+@pytest.mark.timeout(1200)  # a send with B's apply pass, a held send, one real XMLRPC call, node-state reads
+def test_wrapped_whitelist_syncs_and_a_control_character_stops_the_policy(
+    ha_pair: HaPair, baseline: Baseline, transport: Transport
+) -> None:
+    """The setup wizard's whitelist, wrapped as earlier versions stored it, still syncs; a tab in a setting does not.
+
+    A holds the policy back and names the setting; B refuses the same policy when it arrives anyway, with the same text.
+    """
+    a, b = ha_pair.primary, ha_pair.secondary
+    configure_sender(ha_pair, transport)
+    names = "".join(f"wizard{n}.example.com\r\n" for n in range(12))
+    wrapped = base64.encodebytes(names.encode()).decode().rstrip("\n")
+    assert "\n" in wrapped, "premise: the whitelist holds a line break"
+    whitelist = f"{DNSBL}/whitelist"
+    set_leaves(a, {whitelist: wrapped}, "pfBlockerNG smoke: HA wizard whitelist")
+    assert read_leaves(a, [whitelist]) == {whitelist: wrapped}, "premise: A stores the line breaks"
+
+    run = sync_policy(ha_pair, transport)
+
+    assert_mirrored(ha_pair, run, transport)
+    assert read_leaves(b, [whitelist]) == {whitelist: wrapped}, "B must store the whitelist as A sent it"
+
+    description = f"{row_prefix(a, V4, 'pfbha_k2')}/description"
+    set_leaves(a, {description: "pfbha\tnote"}, "pfBlockerNG smoke: HA description with a tab")
+    reason = 'IPv4 group "pfbha_k2" (pfblockernglistsv4), description: control character \\x09'
+    not_sent, refused = f"XMLRPC policy sync not sent: {reason}.", f"XMLRPC policy receive: refused ({reason})."
+    before, last_before, banners = node_state(b), receive_state(b)["last"], apply_banners(b)
+    sent_lines, refused_lines = (
+        h.count_log_marker(a, SYSTEM_LOG, not_sent),
+        h.count_log_marker(b, SYSTEM_LOG, refused),
+    )
+
+    trigger_send(ha_pair, transport)
+
+    attempts = send_state(a).get("attempts") or []
+    show(f"{transport} held send record", attempts)
+    assert [(entry.get("outcome"), entry.get("error")) for entry in attempts] == [("held", reason)], (
+        f"A must hold the policy back and name the setting: got {attempts!r}"
+    )
+    assert h.count_log_marker(a, SYSTEM_LOG, not_sent) > sent_lines, "A's system log must name the setting"
+    assert receive_state(b)["last"] == last_before, "nothing may reach B's policy receive"
+
+    result = send_payload(ha_pair, policy_payload(a))
+
+    assert result.get("ok") is True, f"the call itself must succeed: {result}"
+    last = receive_state(b).get("last") or {}
+    show(f"{transport} B receive record", last)
+    assert (last.get("outcome"), last.get("reason")) == ("refused", reason), f"B must refuse and say why: got {last!r}"
+    assert h.count_log_marker(b, SYSTEM_LOG, refused) > refused_lines, "B's system log must name the setting"
+    settle(b)
+    assert apply_banners(b) == banners, "a refused policy must run no update pass on B"
+    assert node_state(b).installedpackages_sha256 == before.installedpackages_sha256, "B's settings must not change"

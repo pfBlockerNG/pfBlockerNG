@@ -360,6 +360,38 @@ def test_sender_panel_never_claims_more_than_a_returned_call_shows(
     _assert_nothing_raw(html)
 
 
+def test_sender_panel_names_the_setting_that_holds_the_policy_back(
+    smoke_vm: SmokeVM, webui: WebUI, state_files: None
+) -> None:
+    """A control character in a synced setting: the real send hook hands nothing over and the page says which setting.
+
+    Red when: the hook hands the policy to pfSense HA sync; the sender row does not name the group and the field; the
+    panel does not say how to correct it.
+    """
+    alias = "pfbtest_ctl"
+    result = helpers.php_eval(
+        smoke_vm,
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc'); global $pfb; pfb_global();"
+        "config_set_path('installedpackages/pfblockerngsync/config/0/varsynconchanges', 'auto');"
+        "config_set_path('installedpackages/pfblockerngsync/config/0/syncscope', 'policy');"
+        "config_set_path('installedpackages/pfblockernglistsv4/config',"
+        f" array(array('aliasname' => '{alias}', 'description' => \"a\\tb\")));"
+        # In this process only, without write_config(): config.xml keeps the guest's own settings.
+        "echo 'paths=' . count(pfblockerng_plugin_xmlrpc_send()) . '.';",
+    )
+    assert "paths=0." in result.stdout, f"the hook must hand nothing over: {result.stdout!r} {result.stderr!r}"
+
+    sender = _sender(render_sync_page(smoke_vm, webui))
+
+    rows = sender_rows(sender)
+    reason = f'IPv4 group "{alias}" (pfblockernglistsv4), description: control character \\x09'
+    assert [(row[0], row[3]) for row in rows] == [("pfSense HA sync", f"not sent: {php_escape(reason)}")], (
+        f"expected one row that names the setting, got {rows!r}"
+    )
+    help_text = "Not sent names a setting that holds a control character: save it again on its own page."
+    assert help_text in unescape(plain(sender)), f"the panel must say what to do: got {plain(sender)!r}"
+
+
 def test_refused_receive_is_never_accepted_wording(smoke_vm: SmokeVM, webui: WebUI, state_files: None) -> None:
     """A refusal shows its escaped reason and claims no digest of its own, though an older accepted digest is stored.
 
