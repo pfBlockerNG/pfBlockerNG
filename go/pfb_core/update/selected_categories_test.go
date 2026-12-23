@@ -66,6 +66,6 @@ func TestACategorySelectedLaterIsBuiltByTheApplyUpdate(t *testing.T) {
 		t.Errorf("after a second apply and a scheduled Update: failures %q, want none", got)
 	}
 	if _, err := os.Stat(filepath.Join(fx.db, "dnsbl", "UT1_absent.fail")); err == nil {
-		t.Error("UT1_absent has a fail marker, which would start a retry each quarter hour")
+		t.Error("UT1_absent has a fail marker, want none: the apply does not run it")
 	}
 }

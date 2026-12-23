@@ -1379,7 +1379,7 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 
 | `trigger` | Runs | Other parameters |
 |---|---|---|
-| `manual` | the feeds and Extras of `scope` (`ip`, `dnsbl` or `both`, default `both`) with `force` (`none`, `parse`, `download` or `both`, default `none`); a `parse` that parses a Blacklist category's saved download keeps its provider's `.update` marker | `scope`, `force` |
+| `manual` | the feeds and Extras of `scope` (`ip`, `dnsbl` or `both`, default `both`) with `force` (`none`, `parse`, `download` or `both`, default `none`) | `scope`, `force` |
 | `apply` | the apply, with the pending feeds, every feed whose list was never published (a group a save or an HA receive added) and the selected Blacklist categories of a provider downloaded anew, or never published whose file the provider's folder holds; no Extras | none: `scope` and `force` are refused |
 | `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due | none: `scope` and `force` are refused |
 
@@ -2473,14 +2473,11 @@ leaves it owed, so the Update is asked for again on each quarter hour inside the
 pending feeds, the `apply` Update builds every selected Blacklist category whose provider's `.update` marker is there, as a
 scheduled Update inside the window does (issue #5500): a new download held back outside the window. Its settle
 consumes the marker once every selected category of the provider was built; a category it cannot run or that fails keeps the
-marker. It also builds a selected category that can run and has no published list, or no saved download (lists put back
-after a reboot, issue #5002), from the file of it the provider's folder holds, without a marker (issue #5555): a category
-selected after its provider's download was built. A category without a marker that has its list is left alone, and so is
-one the provider's folder holds no file of: the provider's next download runs it and reports it. Any `apply` Update does so while the package and the Blacklist categories
-are on, a page save's too. A Reload (`force` `parse`) parses a category's saved download when it has one, not the new
-download: once one is parsed so without failing, the provider's marker stays, for every category of it, and the Reload does not pay `applyHeld` (issue #5554). A
-category without a saved download is downloaded from the provider's file, as a `force` `download` or `both` downloads every
-category; a category that ran without failing and read the new file does not keep the marker. A feed, category,
+marker. It also builds, without a marker, a selected category that can run and lacks its published list or its saved download,
+when the provider's folder holds its file (issue #5555): a category selected after its provider's download was built. Any
+`apply` Update does so while the package and the Blacklist categories are on, a page save's too. A Reload (`force` `parse`)
+that parses a category's saved download, not the new one, keeps the provider's marker and does not pay `applyHeld`
+(issue #5554). A feed, category,
 continent or whitelist the apply tried and could not build keeps its last good version and is reported, and is tried again
 at its own next check or by the next Update that builds; a feed the apply could not start (a credential set without its
 value, a folder it cannot recover) stays in `pendingFeeds`. Neither asks for another apply. On pfSense the Outpost's pending

@@ -98,3 +98,26 @@ func TestAnApplyBuildsASelectedCategoryNeverPublished(t *testing.T) {
 		t.Errorf("scheduled: decision %q, want nothing: a category never published makes no Update due", plan.Decision)
 	}
 }
+
+// Scenario: an apply leaves out a category never published that it cannot run
+//
+//	Given the category ads never published, no marker, its file in the provider's folder, and a configured DNSBL feed that
+//	holds its name
+//	When an apply runs
+//	Then ads is not in the plan: the name belongs to the other feed
+func TestAnApplyLeavesOutANeverPublishedCategoryItCannotRun(t *testing.T) {
+	c := newCategoryFixture(t)
+	in := c.in
+	in.Trigger = "apply"
+	in.Settings["schedule"]["categoryProviders"].([]any)[0].(map[string]any)["categories"] = "ads"
+	if got := categories(build(t, in)); len(got) != 1 || got["UT1_ads"].Stopped != "" {
+		t.Fatalf("without the other feed: categories %+v, want ads to run", got)
+	}
+	in.Settings["feeds/dnsbl"] = map[string]any{"groups": []any{map[string]any{"name": "D", "action": "unbound",
+		"updateFrequency": "EveryDay", "feeds": []any{map[string]any{"header": "UT1_ads", "state": "enabled", "url": "http://d.example/x"}}}}}
+	for _, item := range build(t, in).Items {
+		if item.Feed.ID == "blacklist:UT1:ads" {
+			t.Errorf("%+v is in the plan, want it left out", item)
+		}
+	}
+}

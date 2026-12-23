@@ -207,19 +207,14 @@ Before, an `apply` Update dropped the categories, so the new download stayed unu
 window or somebody started one by hand (`go/pfb_core/update/worklist/worklist.go` `Build`).*
 
 *Amendment 2026-12-23 (issue #5554): a Reload (`force` `parse`) parses a category's saved download when it has one, not the
-provider's new download, so the provider's `.update` marker stays when any category of it was parsed that way without
-failing, and an Update that kept it so does not pay `applyHeld`: the `apply` Update the window asks for builds the new
-download. A category without a saved download is downloaded from the new file, and when every category ran that way, the
-marker is consumed as after a `force` `download` or `both`. Before, the Reload consumed the marker, so the new download stayed
-unused until the provider's next download (`go/pfb_core/update/stages.go` `runFeeds`).*
+provider's new download. When it parsed one so without failing, it keeps the provider's `.update` marker and does not pay
+`applyHeld`: the `apply` Update the window asks for builds the new download. When every category of the provider read the new
+file, the marker is consumed as after a `force` `download` or `both` (`go/pfb_core/update/stages.go` `runFeeds`).*
 
-*Amendment 2026-12-23 (issue #5555): an `apply` Update also builds a selected Blacklist category that can run and was never
-published (no published list or no saved download, as `fetched` reads a feed), when the provider's folder holds its file,
-with or without the provider's marker: a category selected after its provider's download was built. One whose file is not
-there is left out: it fails nothing and starts nothing, and the provider's next download runs it and reports it. A scheduled
-Update is unchanged: its walk runs a category only by its provider's marker, as it checks an ordinary feed only when it is
-named or failed, and its pass, as for an ordinary feed, builds a category without its lists; such a category makes no
-scheduled Update due. Before, only a manual Update or the provider's next download built the category
+*Amendment 2026-12-23 (issue #5555): without the provider's marker, an `apply` Update also builds a selected Blacklist
+category that can run and lacks its published list or its saved download (`fetched`), when the provider's folder holds its
+file: a category selected after its provider's download was built. One without a file there is left out, so it fails nothing;
+the provider's next download runs it and reports it. A category never published makes no scheduled Update due
 (`go/pfb_core/update/worklist/worklist.go` `Build`).*
 
 ### 4. Locks
