@@ -26,8 +26,11 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from collections import defaultdict
 from typing import Any
+
+import unboundmodule
 
 import pfb_unbound
 
@@ -43,7 +46,7 @@ class TestFactATrigger:
     close the parse-stage ledger entries the loaders used to own (issue #1049);
     neither state ever reads pfb_py_zone.txt/pfb_py_data.txt again."""
 
-    def test_dnsbl_built_true_populates_nothing_and_closes_ledger(self, tmp_path: Any) -> None:
+    def test_dnsbl_built_true_closes_ledger(self, tmp_path: Any) -> None:
         zone_path, data_path = _seed_zone_and_data(tmp_path)
         pfb_unbound.pfb["pfb_py_zone"] = zone_path
         pfb_unbound.pfb["pfb_py_data"] = data_path
@@ -58,13 +61,11 @@ class TestFactATrigger:
         feed_group_db: defaultdict[str, int] = defaultdict(int)
         pfb_unbound._load_zone_and_data_dbs(True, feed_group_db, 0)
 
-        assert dict(pfb_unbound._snapshot.zone_db) == {}
-        assert dict(pfb_unbound._snapshot.data_db) == {}
         with open(status_path, encoding="utf-8") as fh:
             entries = json.load(fh)
         assert entries == []  # both parse-stage entries closed, none left open
 
-    def test_dnsbl_built_false_populates_nothing_and_closes_ledger(self, tmp_path: Any) -> None:
+    def test_dnsbl_built_false_closes_ledger(self, tmp_path: Any) -> None:
         """ADR-65: the fallback is RETIRED -- dnsbl_built=False no longer reads the
         seeded interchange files; it closes the same two entries the True arm does."""
         zone_path, data_path = _seed_zone_and_data(tmp_path)
@@ -79,8 +80,6 @@ class TestFactATrigger:
         feed_group_db: defaultdict[str, int] = defaultdict(int)
         pfb_unbound._load_zone_and_data_dbs(False, feed_group_db, 0)
 
-        assert dict(pfb_unbound._snapshot.zone_db) == {}
-        assert dict(pfb_unbound._snapshot.data_db) == {}
         with open(status_path, encoding="utf-8") as fh:
             entries = json.load(fh)
         assert entries == []
@@ -122,7 +121,7 @@ class TestFactBLossiness:
 
 
 class TestFactCStaleness:
-    def test_manifest_absent_opens_the_ledger_and_keeps_dbs_empty(self, tmp_path: Any) -> None:
+    def test_manifest_absent_opens_the_ledger_and_keeps_dbs_empty(self, tmp_path: Any, monkeypatch: Any) -> None:
         """ADR-65 SS2.3: an absent manifest is a LOUD failure -- OPENS a
         parse-stage ledger entry (never close-only) and the retired loaders
         leave dataDB/zoneDB EMPTY. A stale orphaned interchange file sitting on
@@ -135,14 +134,13 @@ class TestFactCStaleness:
             "feed": "OldFeed",
             "group": "OldGroup",
         }
-        pfb_unbound.pfb["pfb_py_data"] = _write_ndjson([stale_row], tmp_path)
+        pfb_unbound.pfb["pfb_py_data"] = _write_ndjson([stale_row], tmp_path, "pfb_py_data.txt")
         pfb_unbound.pfb["pfb_py_zone"] = str(tmp_path / "pfb_py_zone.txt")  # absent
         status_path = tmp_path / "pfb_py_status.json"
         pfb_unbound.pfb["pfb_py_status"] = str(status_path)
 
         build_result = pfb_unbound.dnsbl_build_from_manifest(str(manifest_path))
         assert build_result is None  # manifest absent -> build failed
-        dnsbl_built = build_result is not None
 
         with open(status_path, encoding="utf-8") as fh:
             entries = json.load(fh)
@@ -150,12 +148,21 @@ class TestFactCStaleness:
         assert entries[0]["item"] == str(manifest_path)
         assert entries[0]["stage"] == "parse"
 
-        feed_group_db: defaultdict[str, int] = defaultdict(int)
-        pfb_unbound._load_zone_and_data_dbs(dnsbl_built, feed_group_db, 0)
-
-        assert dict(pfb_unbound._snapshot.data_db) == {}
-        assert dict(pfb_unbound._snapshot.zone_db) == {}
-        assert "stale-orphan.uuidb003.com" not in pfb_unbound._snapshot.data_db
+        # The real start over the same directory serves nothing from the stale file.
+        (tmp_path / "pfb_unbound.ini").write_text("[MAIN]\npython_enable = true\n", encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "stderr", sys.stderr)  # init replaces it
+        for key in ("mod_maxminddb_e", "mod_threading_e", "mod_sqlite3_e"):
+            pfb_unbound.pfb[key] = "stub"
+        pfb_unbound.pfb["mod_sqlite3"] = False
+        pfb_unbound.pfb["mod_threading"] = False
+        try:
+            assert pfb_unbound.init_standard(0, unboundmodule.module_env()) is True
+            assert os.path.isfile(pfb_unbound.pfb["pfb_py_data"]), "init must look at the stale file's name"
+            assert pfb_unbound._snapshot.data_db == {}
+            assert pfb_unbound._snapshot.zone_db == {}
+        finally:
+            pfb_unbound.deinit(0)
 
 
 # --------------------------------------------------------------------------- #

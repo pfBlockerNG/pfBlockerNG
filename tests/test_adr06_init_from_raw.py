@@ -3,8 +3,8 @@
 WHY THIS FILE EXISTS
 --------------------
 Phase 4 switches ``pfb_unbound`` init to BUILD the DNSBL structures from the raw
-feeds via the Phase-3 ``build()`` layer (the new shell->Python boundary), assign
-them into the matcher globals, and EMIT ``pfb_py_count``. This module proves the
+feeds via the Phase-3 ``build()`` layer (the new shell->Python boundary), put
+them into the first snapshot, and EMIT ``pfb_py_count``. This module proves the
 new init-from-raw path is decision-equivalent to BOTH:
 
   * the Phase-2 golden oracle (the pinned current decisions), AND

@@ -386,7 +386,7 @@ class TestPurity:
         with pytest.raises(dataclasses.FrozenInstanceError):
             r.kind = P.DNSBL_KIND_ALLOW  # type: ignore[misc]
 
-    def test_parse_does_not_touch_module_globals(self) -> None:
+    def test_parse_does_not_touch_the_live_snapshot(self) -> None:
         # parse_abp is pure -- the matcher DBs are untouched (not wired into build).
         before = (dict(P._snapshot.data_db), dict(P._snapshot.zone_db))
         P.parse_abp("||pure.example^")

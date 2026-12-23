@@ -544,8 +544,8 @@ class TestPurityReentrancy:
         assert len(res.block_regex_irreducible) == 1
         assert res.block_regex_irreducible[0].pattern == "ad[0-9\\.broken$"
 
-    def test_no_global_mutation(self) -> None:
-        # reconcile touches no matcher global (dataDB/zoneDB).
+    def test_no_live_snapshot_mutation(self) -> None:
+        # reconcile does not touch the maps of the live snapshot.
         before_data = dict(P._snapshot.data_db)
         before_zone = dict(P._snapshot.zone_db)
         _reconcile(_corpus_lines())

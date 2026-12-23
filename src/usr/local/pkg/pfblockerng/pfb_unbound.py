@@ -5214,7 +5214,7 @@ _snapshot_gen = itertools.count(1)
 class Snapshot:
     """ADR-10: the immutable bundle of every matcher stratum a DNS query reads.
 
-    Today the matcher reads several independent module globals per query
+    The matcher once read several independent module globals per query
     (``dataDB``/``zoneDB``/``whiteDB``/``regexDB`` + ADR-07's ``allowRegexDB`` and the
     ``important_rules`` flag, plus ``hstsDB`` and ``feedGroupIndexDB``), each assigned
     one-by-one at init. A background swap that reassigns them individually would let a
@@ -7509,7 +7509,7 @@ def rebuild_and_swap(build_snapshot: Callable[[], Snapshot | None], *, emit_coun
     unchanged inline count emits). The background reload-watcher thread calls this
     same function with the default ``emit_counts=True``.
     """
-    global _snapshot
+    global _snapshot, _block_regex_index, _allow_regex_index, _user_block_regex_index, _user_allow_regex_index
 
     try:
         new_snapshot = build_snapshot()
@@ -7538,6 +7538,9 @@ def rebuild_and_swap(build_snapshot: Callable[[], Snapshot | None], *, emit_coun
     # suppression from the OLD pattern object. Mirrors the init_standard clear (ADR-07)
     # so a no-restart swap resets the same state a restart would.
     _regex_warned.clear()
+    # issue #5499: a prefilter index holds the regex list it was built from, and a list without
+    # rules is never scanned, so without this a removed list stays in memory.
+    _block_regex_index = _allow_regex_index = _user_block_regex_index = _user_allow_regex_index = None
     # ADR-10: refresh the MASTER DNSBL gate from the new snapshot, parity with init
     # (init sets pfb["python_blacklist"] True when any blocking stratum loaded -- line
     # ~1061). operate() gates ALL DNSBL evaluation on this flag; it is otherwise written
@@ -8767,7 +8770,7 @@ def safesearch_cname_redirect(id: int, qstate: module_qstate, q_type: Any, isSaf
 
 
 def operate(id: int, event: int, qstate: module_qstate, qdata: Any) -> bool:
-    global pfb, dataDB, zoneDB, hstsDB, whiteDB, decisionDB
+    global pfb, decisionDB
     global noAAAADB, gpListDB, safeSearchDB
 
     qstate_valid = False

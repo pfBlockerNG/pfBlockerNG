@@ -270,8 +270,6 @@ class TestLoadZoneAndDataDbsLedgerWiring:
 
         pfb_unbound._load_zone_and_data_dbs(False, _new_feed_group_db(), 0)
 
-        assert dict(pfb_unbound._snapshot.zone_db) == {}
-        assert dict(pfb_unbound._snapshot.data_db) == {}
         assert _read_status_file(pfb_unbound.pfb["pfb_py_status"]) == []
 
 
@@ -455,7 +453,6 @@ class TestLoadWhitelistAndHstsDbsLedgerWiring:
 
         hsts_db = pfb_unbound._load_whitelist_and_hsts_dbs(False)
 
-        assert dict(pfb_unbound._snapshot.white_db) == {}
         assert _read_status_file(pfb_unbound.pfb["pfb_py_status"]) == []
         assert "bad.example" in hsts_db
 

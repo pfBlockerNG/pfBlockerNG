@@ -602,8 +602,8 @@ class TestBuildPurity:
         assert r1.feed_group_index_db is not r2.feed_group_index_db
         assert r1.white_db is not r2.white_db
 
-    def test_does_not_mutate_module_globals(self) -> None:
-        # build() must touch no module global (it operates only on locals it returns).
+    def test_does_not_mutate_the_live_snapshot(self) -> None:
+        # build() must not touch the live snapshot (it operates only on locals it returns).
         before_data = dict(pfb_unbound._snapshot.data_db)
         before_zone = dict(pfb_unbound._snapshot.zone_db)
         before_white = dict(pfb_unbound._snapshot.white_db)
@@ -613,7 +613,7 @@ class TestBuildPurity:
         assert pfb_unbound._snapshot.zone_db == before_zone
         assert pfb_unbound._snapshot.white_db == before_white
         assert pfb_unbound._snapshot.feed_group_index_db == before_fgi
-        # And the returned structures are NOT the module globals.
+        # And the returned structures are NOT the live maps.
         assert result.data_db is not pfb_unbound._snapshot.data_db
         assert result.zone_db is not pfb_unbound._snapshot.zone_db
 

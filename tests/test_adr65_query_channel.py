@@ -625,9 +625,8 @@ def query_harness(tmp_path: Any, monkeypatch: Any) -> Any:
 
 
 def _seed_blocked_domain(q: str) -> None:
-    """Populate the LIVE module globals (the default _snapshot wraps these -- see
-    conftest.reset_pfb_globals) with one feed-block entry, for watcher-thread tests
-    that must exercise the real global state, not a monkeypatched Snapshot."""
+    """Add one feed-block entry to the live snapshot (see conftest.reset_pfb_globals),
+    for watcher-thread tests that must exercise it, not a monkeypatched Snapshot."""
     P.pfb["python_blocking"] = True
     P._snapshot.data_db[q] = {"log": "1", "index": 0, "important": False, "band": PRIO_FEED_BLOCK}
     P._snapshot.feed_group_index_db[0] = {"feed": "TestFeed", "group": "TestGroup"}

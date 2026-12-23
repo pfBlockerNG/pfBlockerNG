@@ -20,6 +20,7 @@ shape -- None and raising builder).
 
 from __future__ import annotations
 
+import dataclasses
 import gc
 import json
 import re
@@ -612,6 +613,35 @@ class _Marker:
 
 class TestReloadReleasesTheStartupLists:
     """issue #5499: after a data reload nothing holds the lists that the start loaded."""
+
+    def test_a_scanned_regex_list_is_released(self, monkeypatch: Any) -> None:
+        # Given a snapshot whose four regex lists a query has scanned, so each has its index
+        def rule(pattern: str, band: int) -> dict[str, Any]:
+            return {"re": re.compile(pattern), "important": False, "band": band, "marker": _Marker()}
+
+        lists = {
+            "regex_db": {"feed": rule("ads", P.PRIO_FEED_BLOCK)},
+            "user_regex_db": {"user": rule("ads", P.PRIO_USER_BLOCK)},
+            "allow_regex_db": {"feed": rule("ads", P.PRIO_FEED_ALLOW)},
+            "user_allow_regex_db": {"user": rule("ads", P.PRIO_USER_ALLOW)},
+        }
+        assert P.rebuild_and_swap(lambda: dataclasses.replace(_snapshot(), **lists), emit_counts=False) is True
+        P._scan_block_band(
+            "ads.example", P._evaluate_cfg(P._snapshot), {}, {}, lists["regex_db"], lists["user_regex_db"]
+        )
+        P._scan_allow_regex_band("ads.example", lists["allow_regex_db"], lists["user_allow_regex_db"])
+        for index in (P._block_regex_index, P._user_block_regex_index, P._allow_regex_index, P._user_allow_regex_index):
+            assert index is not None, "the scan must build the index of every list"
+        del index
+        markers = {name: weakref.ref(row["marker"]) for name, rows in lists.items() for row in rows.values()}
+        lists.clear()
+
+        # When a data reload installs a snapshot without any regex rule
+        assert P.rebuild_and_swap(_snapshot, emit_counts=False) is True
+
+        # Then no scanned list is in memory any more
+        gc.collect()
+        assert [name for name, ref in markers.items() if ref() is not None] == []
 
     @pytest.mark.parametrize("manifest", [True, False], ids=["lists loaded at the start", "no manifest at the start"])
     def test_every_startup_map_is_released(self, tmp_path: Path, monkeypatch: Any, manifest: bool) -> None:
