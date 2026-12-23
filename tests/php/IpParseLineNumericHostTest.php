@@ -105,7 +105,7 @@ final class IpParseLineNumericHostTest extends TestCase
 			'text quote-prefixed'        => ["'3.3.2", [], FALSE],
 			// Pins for the URL-host parser.
 			'userinfo with two @'        => ['http://u:p@ss@0x7f000001/', ['127.0.0.1'], FALSE],
-			'canonical host + userinfo'  => ['http://1.2.3.4@5.6.7.8/', ['1.2.3.4', '5.6.7.8'], FALSE],
+			'canonical host + userinfo'  => ['http://1.2.3.4@5.6.7.8/', ['5.6.7.8'], FALSE],
 			'trailing NUL after path'    => ["http://0x7f000001/\x00", ['127.0.0.1'], FALSE],
 			'query ends the authority'   => ['http://0x7f000001?to=1.2.3.4', ['127.0.0.1', '1.2.3.4'], FALSE],
 			'fragment ends the authority' => ['http://0x7f000001#1.2.3.4', ['127.0.0.1', '1.2.3.4'], FALSE],

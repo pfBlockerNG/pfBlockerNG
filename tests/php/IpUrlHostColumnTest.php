@@ -100,6 +100,25 @@ final class IpUrlHostColumnTest extends TestCase
 			'such a host, then columns'        => ["http://93.184.216.3\u{0664},8.8.8.8", ['8.8.8.8'], 0],
 			'address, then an escaped mail'    => ['http://93.184.216.34,user@m%61il.example,8.8.8.8', ['93.184.216.34', '8.8.8.8'], 0],
 
+			// The user name is not read, whichever way the host is written (issue #5515).
+			'address in the user name'         => ['http://8.8.8.8@93.184.216.34/', ['93.184.216.34'], 0],
+			'user, address and port'           => ['http://user:8.8.8.8@93.184.216.34:80/x', ['93.184.216.34'], 0],
+			'address in the user name, path'   => ['http://8.8.8.8@93.184.216.34/24', ['93.184.216.34'], 0],
+			'address in the user name, a name' => ['http://8.8.8.8@name.example/', [], 0],
+			'user names in two columns'        => ['http://8.8.8.8,x@93.184.216.34,1.1.1.1', ['93.184.216.34', '1.1.1.1'], 0],
+
+			// A host that is a name loads nothing; the rest of the row is read (issue #5505).
+			'name that starts with an address' => ['http://93.184.216.34-x.example/', [], 0],
+			'such a name and a port'           => ['http://93.184.216.34-x.example:80/', [], 0],
+			'address between hyphens'          => ['http://x-93.184.216.34-y.example/', [], 0],
+			'such a name, address in the path' => ['http://93.184.216.34-x.example/8.8.8.8', ['8.8.8.8'], 0],
+			'such a name, then a column'       => ['http://93.184.216.34-x.example,8.8.8.8', ['8.8.8.8'], 0],
+
+			// A NUL in a host in brackets makes it invalid, as without them (issue #5514).
+			'NUL in brackets'                  => ["http://[93.184.216.3\x004]/x", [], 1],
+			'NUL in a mapped host'             => ["http://[::ffff:93.184.216.3\x004]/x", [], 1],
+			'NUL in brackets, address in path' => ["http://[93.184.216.3\x004]/8.8.8.8", ['8.8.8.8'], 1],
+
 			// Leading zeros, past the 253 characters of a DNS name.
 			'padded hex host'                  => ["http://0x{$zeros}5db8d822/x", ['93.184.216.34'], 0],
 			'padded octal host'                => ["http://{$zeros}135.0270.0330.042/x", ['93.184.216.34'], 0],
