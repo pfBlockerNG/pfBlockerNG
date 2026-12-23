@@ -12703,7 +12703,8 @@ function pfb_rule_alias_packets(array $filter_rules, array $pf_rules): array {
 	$tracked_rules = array();
 
 	foreach ($filter_rules as $rule) {
-		if (strpos($rule['descr'], 'pfB_DNSBL_Ping') !== FALSE || strpos($rule['descr'], 'pfB_DNSBL_Permit') !== FALSE) {
+		// issue #5466: DNSBL suffix is '' or whitespace-led; a longer group name still counts.
+		if (preg_match('/^pfB_DNSBL_(?:Ping|Permit)(?:\s.*)?$/', $rule['descr']) === 1) {
 			continue;
 		}
 
