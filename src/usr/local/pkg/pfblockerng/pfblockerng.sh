@@ -2765,9 +2765,25 @@ closingprocess() {
 		# Only an unmatched glob leaves the pattern itself in $1; a real path awk cannot open
 		# has to reach awk, so the count refuses instead of reading zero.
 		case "${1}" in "${pfbdeny}*.txt") [ -e "${1}" ] || set -- /dev/null ;; esac
+		# A Custom List keeps its rows, so its repeats are not duplicates.
+		customset=/dev/null
+		if [ -f "${pfbcustomlists:-}" ]; then
+			customset="${pfbcustomlists}"
+		fi
 		if awk 1 "$@" > "${tempfile}" && LC_ALL=C sort -o "${tempfile}" "${tempfile}"; then
 			s2="$(grep -cv "^${ip_placeholder2}$" "${tempfile}")"
-			s4="$(LC_ALL=C uniq -d "${tempfile}" | tail -30 | grep -v "^${ip_placeholder2}$")"
+			if [ -s "${customset}" ]; then
+				# The sorted concatenation names the candidates in order; the deny files
+				# that are not Custom Lists then count them, with no second sort.
+				s4="$(LC_ALL=C awk '
+					FILENAME == ARGV[1] { c[$1]; next }
+					FILENAME == ARGV[2] { k = $0 ""; if (FNR > 1 && k == p && !(k in w)) { w[k] = 0; d[++n] = k }; p = k; next }
+					n == 0 { exit }
+					{ b = FILENAME; sub(/.*\//, "", b); sub(/\.txt$/, "", b); if (!(b in c) && ($0 in w)) w[$0]++ }
+					END { for (i = 1; i <= n; i++) if (w[d[i]] > 1) print d[i] }' "${customset}" "${tempfile}" "$@" | tail -30 | grep -v "^${ip_placeholder2}$")"
+			else
+				s4="$(LC_ALL=C uniq -d "${tempfile}" | tail -30 | grep -v "^${ip_placeholder2}$")"
+			fi
 		else
 			s2='incomplete'
 			s4='incomplete'
@@ -2775,7 +2791,17 @@ closingprocess() {
 			echo "${log}" | tee -a "${errorlog}"
 		fi
 		s1="$(grep -cv "^${ip_placeholder2}$" "${mastercat}")"
-		s3="$(LC_ALL=C uniq -d "${mastercat}" | tail -30)"
+		if [ -s "${customset}" ]; then
+			# The same count over the masterfile rows, with the sorted mastercat as candidates.
+			s3="$(LC_ALL=C awk '
+				FILENAME == ARGV[1] { c[$1]; next }
+				FILENAME == ARGV[2] { k = $0 ""; if (FNR > 1 && k == p && !(k in w)) { w[k] = 0; d[++n] = k }; p = k; next }
+				n == 0 { exit }
+				!($1 in c) && ($2 in w) { w[$2]++ }
+				END { for (i = 1; i <= n; i++) if (w[d[i]] > 1) print d[i] }' "${customset}" "${mastercat}" "${masterfile}" | tail -30)"
+		else
+			s3="$(LC_ALL=C uniq -d "${mastercat}" | tail -30)"
+		fi
 	else
 		echo "   [ Original IP count   ]  [ ${counto} ]"
 	fi
