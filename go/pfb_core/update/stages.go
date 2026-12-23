@@ -46,7 +46,7 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
 // apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
 // not be launched (issue #4598: Core owns apply retries), whether an Update left work to the apply outside the window and
-// no apply has applied it since (issue #5486), the token of the settings file applied last, or none once an Update began to build or apply another one (issue #5713), and each feed's failed downloads on the day FailuresDay (local
+// no apply has applied it since (issue #5486), the token of the settings file applied last, or none once supersede forgot it (issue #5713), and each feed's failed downloads on the day FailuresDay (local
 // date), which the retry cap ingest.skipFeedLimit is compared with, the Record the metrics read, and the failures left open
 // (issue #5121). It holds no setting.
 const updaterStateName = "updater.json"

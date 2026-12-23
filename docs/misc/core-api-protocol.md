@@ -383,8 +383,8 @@ at once on a [`SettingsChanged`](#settingschanged) with `pendingApply` inside th
   Update read at its start: one placed while it runs still waits. An Update whose apply fails, or that is skipped or ends before its record,
   leaves the change waiting, and so does a `retry`, `scheduled` or one-scope Update (as issue #4621).
 - **What does not wait:** a file without the member, or with `null`, and a file placed again with the token applied last, as after
-  a rollback before any Update took up the change. Once an Update began to build the lists of another file, or its apply took a
-  switched-off package down, the earlier file waits when it is placed again, whatever became of that Update.
+  a rollback before any Update took up the change. Once an Update began to build the lists of another file, or ran
+  for one that switches the package off, the earlier file waits when it is placed again, whatever became of that Update.
 - **A token outside the rule** does not refuse the file or lose the change (as issue #4263): Core logs it, and uses a mark
   derived from the value's bytes in its place, so that the change waits until an apply succeeds.
 - **An `updater.json` that is missing or cannot be read** records no token, so a file that holds one is applied once more.
@@ -2336,7 +2336,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was
   asked to load; `requestedRemoved`, each removal), and the feeds left pending (`pendingFeeds`), which keep, until an Update's settle succeeds, the earlier
   ones and every feed that Update ran, whether an Update left work to the apply outside the window that no apply has applied
-  since (`applyHeld`, issue #5486), the token of the settings file applied last, unless an Update began to build or apply another file since (`appliedToken`, issue #5713), the retry cap's ledger (`failures`, each feed's failed downloads on the local
+  since (`applyHeld`, issue #5486), the token of the settings file applied last, unless an Update since began to build another file's lists or found the package switched off by it (`appliedToken`, issue #5713), the retry cap's ledger (`failures`, each feed's failed downloads on the local
   day `failuresDay`), and what [GetMetrics](#getmetrics) reads: `lastStart`, `lastEnd` and `openFailures` (De-Duplication reads the tables among them, issue #5214), and what [GetUpdateFailures](#getupdatefailures) answers: `openWork`. The Blacklist providers' `.update` markers and `geoip.update` are consumed only
   once the settle succeeded, `geoip.update` only when no geoip-format feed failed or was out of scope. The first loop run
   moves the PHP pass's DNSBL downloads from `dnsblorig` into `dnsbl` under `dbDir` (`update/dnsblorig.go`).

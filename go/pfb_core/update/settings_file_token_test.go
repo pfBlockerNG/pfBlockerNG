@@ -68,6 +68,7 @@ func atStage(t *testing.T, name string, f func()) {
 	prev := boundary
 	t.Cleanup(func() { boundary = prev })
 	boundary = func(stage string) {
+		prev(stage)
 		if stage == name {
 			f()
 		}
@@ -96,6 +97,20 @@ func TestTheFileAppliedLastWaitsForNoFurtherApply(t *testing.T) {
 // THEN the change still waits, and so does the file before it if it is placed again, since the firewall may hold either; the next
 // apply Update that succeeds settles the change. The apply's request names no token.
 func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
+	noApply := func(t *testing.T, fx *fileFixture) {
+		atStage(t, "apply-window", func() {
+			if token := readUpdaterState(fx.state).AppliedToken; token != "" {
+				t.Errorf("the state still names the token %q once the Update has decided to build", token)
+			}
+		})
+		atStage(t, "apply", func() { // its result file cannot be made
+			result := fx.log.Name() + apply.ResultSuffix
+			if err := os.RemoveAll(result); err != nil {
+				t.Error(err)
+			}
+			mkdirs(t, filepath.Join(result, "x"))
+		})
+	}
 	exit := func(status string) func(*testing.T, *fileFixture) {
 		return func(t *testing.T, fx *fileFixture) { touch(t, filepath.Join(fx.applyDir, "exit"), status) }
 	}
@@ -106,20 +121,12 @@ func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 		unrun    bool // the apply does not run
 	}{
 		{name: "the apply fails", fail: exit("1")},
-		{name: "the apply of a switched-off package fails", fail: func(t *testing.T, fx *fileFixture) {
+		{name: "the Update of a switched-off package ends before the apply", unrun: true, fail: func(t *testing.T, fx *fileFixture) {
 			fx.settings["ingest"]["packageDisabled"] = true
 			fx.place(t, `"tok-A"`)
-			exit("1")(t, fx)
+			noApply(t, fx)
 		}},
-		{name: "the Update ends after it published, before the apply", unrun: true, fail: func(t *testing.T, fx *fileFixture) {
-			atStage(t, "apply", func() { // its result file cannot be made
-				result := fx.log.Name() + apply.ResultSuffix
-				if err := os.RemoveAll(result); err != nil {
-					t.Error(err)
-				}
-				mkdirs(t, filepath.Join(result, "x"))
-			})
-		}},
+		{name: "the Update ends after it published, before the apply", unrun: true, fail: noApply},
 		{name: "the apply refuses its request", fail: exit("2")},
 		{name: "the apply defers", fail: exit("75"), deferred: true},
 		{name: "the Update ends after the apply, before the record", fail: func(t *testing.T, fx *fileFixture) {
