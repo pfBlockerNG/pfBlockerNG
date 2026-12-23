@@ -338,7 +338,7 @@ SHIM
 	End
 
 	# issue #5402: a no-break space beside a network or a range is a blank, raw or
-	# escaped. The letter a-grave is not a blank. Those examples run under LC_ALL=C,
+	# escaped. The letter a-grave is not a blank. The a-grave examples run under LC_ALL=C,
 	# because the first pass's word match may depend on the locale.
 	Describe 'a no-break space beside an entry (issue #5402)'
 		It 'takes a network that a no-break space follows'
@@ -381,6 +381,12 @@ SHIM
 			When call list_of_cell "$(printf '192.0.2.0/24\302\24010.0.0.0/30')"
 			The status should be success
 			The output should equal '10.0.0.0/30 192.0.2.0/24 '
+		End
+
+		It 'takes a network after a no-break space that follows an escaped character'
+			When call list_of_cell "$(printf 'x&amp;\302\240192.0.2.0/24')"
+			The status should be success
+			The output should equal '192.0.2.0/24 '
 		End
 
 		Describe 'an escaped no-break space'
