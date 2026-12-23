@@ -2576,8 +2576,9 @@ def test_pfb_dns_page_renders_its_interface_dot_certificate_doh_and_doq_settings
         "Experimental",
         "send-proxy-v2",
         "option forwardfor",
-        # one HTTP/2 header past the gateway's decode bound ends a front end's whole connection
-        "must cap request headers below 16 KiB",
+        # a request past the gateway's HTTP/2 header limit can end a front end's whole connection
+        "plus 32 per header at most 16704 bytes",
+        "tune.http.maxhdr",
         "can end the whole connection",
     ):
         assert needle in block, f"the listener help is missing {needle!r}"
