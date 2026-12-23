@@ -215,8 +215,8 @@ func TestTheDNSBLBuildWritesThePolicies(t *testing.T) {
 	}
 }
 
-// Scenario (#5667): the apply gets the count of the regular expressions this Update's snapshot blocks by: Baseline's Regex List, each
-// policy's own, and those of the feeds, each once however many policies use its group. pfB-DNS still serves the previous snapshot then,
+// Scenario (#5667): the apply gets the count of the regular expressions this Update's snapshot blocks by: Baseline's Regex List, the
+// policies' own, and those of the feeds, each once however many policies have it. pfB-DNS still serves the previous snapshot then,
 // so it cannot be asked. A snapshot without any says 0; one that is not written leaves the previous one served, so there is no count.
 func TestTheApplyIsToldHowManyRegexesTheSnapshotHolds(t *testing.T) {
 	t.Parallel()
@@ -228,8 +228,8 @@ func TestTheApplyIsToldHowManyRegexesTheSnapshotHolds(t *testing.T) {
 		want                   any
 	}{
 		"a group only a policy uses":            {policies: kidsPolicy, more: `,"policyOnlyGroups":[{"group":"Games"}]`, want: 4.0},
-		"a group Baseline and two policies use": {policies: two, want: 5.0},
-		"a group only two policies use":         {policies: two, more: `,"policyOnlyGroups":[{"group":"Games"}]`, want: 5.0},
+		"a group Baseline and two policies use": {policies: two, want: 4.0},
+		"a group only two policies use":         {policies: two, more: `,"policyOnlyGroups":[{"group":"Games"}]`, want: 4.0},
 		"none":                                  {off: true, feed: []string{}, want: 0.0},
 		"a snapshot not written":                {policies: kidsPolicy, folder: "no such folder"},
 	} {

@@ -129,6 +129,25 @@ func TestTheDNSBLStatusCountsThePolicies(t *testing.T) {
 	}
 }
 
+// Scenario (#5667): Baseline and two policies use one group with a custom list, and both policies two groups with the same pattern. Each
+// group's pattern counts once, however many policies use the group, and so does one that both policies have in their own lists.
+func TestTheStatusCountsAGroupsRegexOnce(t *testing.T) {
+	rx := func(group, provenance string) dnsbl.Feed {
+		return dnsbl.Feed{Name: group, Group: "DNSBL_" + group, LogFlag: "1", Provenance: provenance, Rows: []string{`/^same[0-9]\.example$/`}}
+	}
+	b := baseline()
+	b.set.Feeds = []dnsbl.Feed{rx("Shared", "user")}
+	for _, client := range []string{kid, "192.0.2.11"} {
+		b.with(client, layer("p."+client, nil, func(l *Layer) {
+			l.Set.Feeds = []dnsbl.Feed{rx("Shared", "user"), rx("One", ""), rx("Two", "")}
+			l.Policy["regex"], l.Policy["regexList"] = true, []any{map[string]any{"pattern": `^ads[0-9]\.example$`}}
+		}))
+	}
+	if s := b.open(t).DNSBL(); s.Regex != 4 {
+		t.Errorf("%d regular expressions, want 4: of Shared, One, Two and the policies' own lists", s.Regex)
+	}
+}
+
 // Scenario (#1617): a timed disable ends while a reload is built. Once the reload is served, Baseline and the policies block again.
 func TestADisableThatEndsDuringAReloadStaysEnded(t *testing.T) {
 	b := baseline("ads.example")
