@@ -449,12 +449,12 @@ function pfb_ip_url_host(string $text): array {
 }
 
 // In the query or fragment of a URL, up to a blank, quote, angle bracket, column or remark, '/number' after an address is no
-// prefix length (issue #5504): '?' takes the place of the '/'. The text keeps its length.
+// prefix length (issue #5504): '?' takes the place of the '/'. The text keeps its length. A column also ends the path.
 function pfb_ip_url_query_text(string $text): string {
 	if (!str_contains($text, ':') || strpbrk($text, '?#') === FALSE) {
 		return $text;
 	}
-	return preg_replace_callback('~(?<![a-z0-9+.\-])(?:(?:https?|ftp|wss?):[/\\\\]*|[a-z][a-z0-9+.\-]*://)[^?#\s"\'<>]*\K[?#][^\s"\'<>,|()]*~i',
+	return preg_replace_callback('~(?<![a-z0-9+.\-])(?:(?:https?|ftp|wss?):[/\\\\]+|[a-z][a-z0-9+.\-]*://)[^?#\s"\'<>,;|()]*\K[?#][^\s"\'<>,;|()]*~i',
 	    static fn(array $m): string => preg_replace('~(?<=\d)/~', '?', $m[0]), $text) ?? $text;
 }
 
@@ -534,13 +534,14 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		$pfb_whole = pfb_ip_url_query_text($result['line']);	// the trimmed raw line ($line may already be cut at a space)
 		$raw_line  = pfb_ip_url_query_text($raw_line);
 		// A client reads the host of 'http:' and the other schemes with a host also without '//', or with '\' (issue #5504).
-		if (!$pfb_p2p && str_contains($pfb_whole, ':') &&
-		    preg_match('/^(?:(?:https?|ftp|wss?):[\/\\\\]*|[a-z][a-z0-9+.\-]*:\/\/)/i', $pfb_whole, $pfb_scheme)) {
+		// With no slash, only a plain address (and port) that the URL goes on after is a host: 'http:1.1,x' is text.
+		if (!$pfb_p2p && str_contains($pfb_whole, ':') && preg_match('/^(?:(?:https?|ftp|wss?):(?:[\/\\\\]+|' .
+		    '(?=(?:\d{1,3}\.){3}\d{1,3}(?::\d*)?(?:[\/\\\\?#\s]|$)))|[a-z][a-z0-9+.\-]*:\/\/)/i', $pfb_whole, $pfb_scheme)) {
 			// 'scheme://' + a non-canonical IPv4 host: decode it the way a client does (WHATWG);
 			// the regex below then reads only the rest of the line, never the host or userinfo.
 			// ponytail: a URL mid-line (regex/HTML feeds) is not decoded.
 			$pfb_rest	= substr($pfb_whole, strlen($pfb_scheme[0]));
-			$pfb_authority	= substr($pfb_rest, 0, strcspn($pfb_rest, "/\\?# \t\n\r\v\f"));
+			$pfb_authority	= substr($pfb_rest, 0, strcspn($pfb_rest, "/\\?# \t\n\r\v\f\"'<>"));
 			// A column separator ends the host. A user name may hold one, so the host after the last '@' is read first; when that
 			// is not numeric, the '@' may stand in a later column, and the last one of the first column counts.
 			$pfb_column	= substr($pfb_authority, 0, strcspn($pfb_authority, ",;|\"'<>"));
@@ -557,10 +558,11 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 				}
 			}
 			// The user name is not read (the '@' before the host stays), nor a host that is a name: one whose last label is no
-			// number, in brackets or not, or one with a hyphen that is not one range (issues #5515, #5505).
+			// number, in brackets or not, or one with a hyphen that is not one range (issues #5515, #5505). Text after a ':'
+			// that is no port leaves the host as it is.
 			if ($pfb_numeric === NULL || $pfb_numeric['ip'] === $pfb_host) {
 				$pfb_label   = rtrim(trim($pfb_host, '[]'), '.');
-				$pfb_is_name = $pfb_numeric === NULL &&
+				$pfb_is_name = $pfb_numeric === NULL && (str_starts_with($pfb_host, '[') || !str_contains($pfb_host, ':')) &&
 				    (pfb_ipv4_numeric_host(substr($pfb_label, strrpos(".{$pfb_label}", '.'))) === NULL || (str_contains($pfb_host, '-') &&
 				    !(preg_match($config['range'], $pfb_host, $pfb_whole_range) && $pfb_whole_range[0] === $pfb_host)));
 				$pfb_blank = $pfb_is_name ? $pfb_start + $pfb_length : $pfb_start - 1;
