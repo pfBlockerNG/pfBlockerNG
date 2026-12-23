@@ -64,7 +64,7 @@ final class AlertsIpAliasListsTest extends TestCase
 		$this->savedContinents = $GLOBALS['continents'] ?? null;
 
 		$this->root = sys_get_temp_dir() . '/pfb_alerts_alias_lists_' . bin2hex(random_bytes(6));
-		foreach (['deny', 'permit', 'match', 'native', 'alias', 'db'] as $dir) {
+		foreach (['deny', 'permit', 'match', 'match/generated', 'native', 'alias', 'db'] as $dir) {
 			$this->assertTrue(
 				mkdir("{$this->root}/{$dir}", 0777, true),
 				"expected to create {$this->root}/{$dir}"
@@ -75,6 +75,7 @@ final class AlertsIpAliasListsTest extends TestCase
 		$GLOBALS['pfb']['denydir'] = "{$this->root}/deny";
 		$GLOBALS['pfb']['permitdir'] = "{$this->root}/permit";
 		$GLOBALS['pfb']['matchdir'] = "{$this->root}/match";
+		$GLOBALS['pfb']['matchgendir'] = "{$this->root}/match/generated";
 		$GLOBALS['pfb']['nativedir'] = "{$this->root}/native";
 		$GLOBALS['pfb']['aliasdir'] = "{$this->root}/alias";
 		$GLOBALS['pfb']['dbdir'] = "{$this->root}/db";
@@ -83,7 +84,7 @@ final class AlertsIpAliasListsTest extends TestCase
 			'pfB_NAmerica', 'pfB_Oceania', 'pfB_SAmerica', 'pfB_Top',
 		]);
 
-		foreach (['denydir', 'permitdir', 'matchdir', 'nativedir', 'aliasdir'] as $key) {
+		foreach (['denydir', 'permitdir', 'matchdir', 'matchgendir', 'nativedir', 'aliasdir'] as $key) {
 			$this->writeList($key, 'Placeholder', self::PLACEHOLDER);
 		}
 
