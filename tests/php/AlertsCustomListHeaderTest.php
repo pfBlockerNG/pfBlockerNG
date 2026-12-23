@@ -161,6 +161,36 @@ final class AlertsCustomListHeaderTest extends TestCase
 			$run['message']);
 	}
 
+	/**
+	 * Given  a DNSBL group with no Custom List, a source whose Header is that Custom List's name, and a user whose account
+	 *        denies config writes
+	 * When   that user blocks a name into the group's Custom List
+	 * Then   the account's refusal answers first: it names neither the Header nor its group, and nothing is written
+	 */
+	public function testABlockOfADenyConfigWriteUserGetsTheAccountRefusalFirst(): void
+	{
+		$hadSession = isset($_SESSION);
+		$savedSession = $_SESSION ?? NULL;
+		$_SESSION = ['Username' => 'auditor'];
+		$GLOBALS['config']['system']['user'] = [['name' => 'auditor', 'priv' => ['page-firewall-pfblockerng', 'user-config-readonly']]];
+		try {
+			$run = $this->block([self::group('Mine'), self::group('Partners', ['Mine_custom'])], 'ads.partner.example');
+		} finally {
+			if ($hadSession) {
+				$_SESSION = $savedSession;
+			} else {
+				unset($_SESSION);
+			}
+		}
+
+		$this->assertStringContainsString('Deny Config Write', $run['message']);
+		$this->assertStringNotContainsString('Mine_custom', $run['message'], 'the account refusal names no Header');
+		$this->assertStringNotContainsString('Partners', $run['message'], 'the account refusal names no other group');
+		$this->assertSame([], $run['custom'], 'the Custom List must stay empty');
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'a refused entry saves nothing');
+		$this->assertSame([], $run['calls'], 'a refused entry reloads nothing');
+	}
+
 	/** @return array<string, array{list<array<string, mixed>>}> */
 	public static function noHeaderInTheWay(): array
 	{

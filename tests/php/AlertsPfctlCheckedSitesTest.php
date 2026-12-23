@@ -1180,6 +1180,30 @@ SH
 	}
 
 	/**
+	 * Issue #5519. Given a Permit group with no Custom List, a source whose Header is that Custom List's name, and a user
+	 * whose account denies config writes
+	 * When  that user adds an IP to the group's Permit alias
+	 * Then  the account's refusal answers first: it names neither the Header nor its group, and nothing is written
+	 */
+	public function testIpWhiteFirstEntryOfADenyConfigWriteUserGetsTheAccountRefusalFirst(): void
+	{
+		$table = 'pfB_Whitelist_v4';
+		$this->storeIpGroups('4', [['Partners', ['Whitelist_custom']]]);
+		$this->loginAs('auditor', ['page-firewall-pfblockerng', 'user-config-readonly']);
+		$before = $GLOBALS['config']['installedpackages'];
+		$clists = ['ipwhitelist4' => [$table => ['base64_idx' => 0, 'data' => []]]];
+
+		$result = pfb_alerts_ip_action('ip_white', '198.51.100.41', $table, '', $clists, []);
+
+		$this->assertStringContainsString('Deny Config Write', $result['savemsg']);
+		$this->assertStringNotContainsString('Whitelist_custom', $result['savemsg'], 'the account refusal names no Header');
+		$this->assertStringNotContainsString('Partners', $result['savemsg'], 'the account refusal names no other group');
+		$this->assertFileDoesNotExist($this->logPath, 'a refused entry must not call pfctl');
+		$this->assertSame($before, $GLOBALS['config']['installedpackages'], 'a refused entry stores no Custom List');
+		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'] ?? []);
+	}
+
+	/**
 	 * Issue #5519. Given a Permit group with no Custom List, beside sources whose Headers are other names, a group of the
 	 * other IP type, or the name in another case
 	 * When  an IP is added to its Permit alias
