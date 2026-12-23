@@ -10591,7 +10591,7 @@ function pfb_dnsbl_query(string $domain, string $qtype = 'A', float $timeout_s =
 	$channel    = "{$pfb['dnsbldir']}/pfb_py_query";
 	$reply_path = "{$pfb['dnsbldir']}/pfb_py_query.reply";
 
-	$domain = rtrim(pfb_idn_root_dot($domain), '.');
+	$domain = rtrim(pfb_idn_root_dot(rtrim($domain, '.')), '.');
 	$clean  = pfb_filter($domain, PFB_FILTER_DOMAIN, 'pfb_dnsbl_query');
 	if (empty($clean)) {
 		pfb_logger("\nADR-65: pfb_dnsbl_query rejected an invalid domain [ " . pfb_log_value($domain) . " ]", 2);
