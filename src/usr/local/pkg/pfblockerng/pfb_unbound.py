@@ -2878,9 +2878,10 @@ def get_tld(qstate: module_qstate) -> str:
             # than at every membership-test call site (#720).
             tld = qstate.qinfo.qname_list[-2].lower()
     except Exception:
-        # A label that is not UTF-8 raises here on every query of it. The empty TLD is
-        # the answer; a row per query would fill py_error.log (#5064).
-        pass
+        # A label that is not UTF-8 raises here on every query of it; a row per query would fill
+        # py_error.log (#5064). The printed name still ends in the TLD (issue #5736).
+        name = getattr(qstate.qinfo, "qname_str", None) or ""
+        tld = name.rstrip(".").rsplit(".", 1)[-1].lower()
     return tld
 
 
