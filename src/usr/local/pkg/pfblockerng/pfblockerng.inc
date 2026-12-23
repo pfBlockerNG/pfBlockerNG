@@ -27350,9 +27350,20 @@ function pfb_filterrules() {
 							$rule_list[$id] = array();
 						}
 	
+						// The side where the rule has the alias: 'in' for the source, 'out' for the destination. NULL when that is
+						// both, also over the lines that pf makes of one rule with a list. A label can hold any text.
+						$addresses	= strstr($result, ' label "', TRUE) ?: $result;
+						$source		= preg_match('/ from (?:! )?<pfB_/', $addresses) === 1;
+						$destination	= preg_match('/ to (?:! )?<pfB_/', $addresses) === 1;
+						$dir		= $source === $destination ? NULL : ($source ? 'in' : 'out');
+						if (array_key_exists('dir', $rule_list[$id]) && $rule_list[$id]['dir'] !== $dir) {
+							$dir = NULL;
+						}
+
 						$rule_list['id'][]	= $id;
 						$rule_list[$id]['name']	= $descr;
 						$rule_list[$id]['type']	= $type;
+						$rule_list[$id]['dir']	= $dir;
 	
 						$int = strstr(ltrim(strstr($result, ' on ', FALSE), ' on '), ' ', TRUE);
 						if (!empty($int)) {
@@ -28659,6 +28670,9 @@ function pfb_daemon_filterlog() {
 
 	// Persistent negative cache: trackers absent from the ruleset are never reparsed again.
 	$tracker_misses = array();
+	$reload_file	= $pfb['filter_reload_status'] ?? '/var/run/filter_reload_status';
+	$reload_seen	= FALSE;
+	$reload_failed	= 0;
 
 	if (($s_handle = @fopen('php://stdin', 'r')) !== FALSE) {
 		logger(LOG_NOTICE, localize_text('filterlog daemon started'), LOG_PREFIX_PKG_PFBLOCKERNG);
@@ -28753,6 +28767,25 @@ function pfb_daemon_filterlog() {
 					$local_hosts	= pfb_collect_localhosts();
 				};
 
+				// issue #5708: an edited rule keeps its tracker, so read the rules again after a filter reload. pfSense writes
+				// this file until the reload ends; wait for the next second, as a later write in this one has the same time.
+				clearstatcache();
+				$reload	= @filemtime($reload_file);
+				$now	= time();
+				if ($reload !== FALSE && $reload !== $reload_seen && $reload < $now && $reload_failed !== $now) {
+					$fresh_rules = pfb_filterrules();
+					if (!empty($fresh_rules['id']) || !empty($fresh_rules['other'])) {
+						$rule_list	= $fresh_rules;
+						$reload_seen	= $reload;
+						$p_entry	= '';
+						$pfb_reparse_cb();
+					}
+					else {
+						// pfctl failed: keep the old rules, and try again on a packet in a later second.
+						$reload_failed	= $now;
+					}
+				}
+
 				// Resolve the Tracker ID — returns TRUE when a matching pfB rule is found.
 				if (!pfb_resolve_tracker($rule_list, $tracker_misses, $d[3], $d[6], 'pfb_filterrules', $pfb_reparse_cb)) {
 					continue;
@@ -28807,9 +28840,11 @@ function pfb_daemon_filterlog() {
 						$tcp_flags	= $d[12] == 'tcp' ? $d[20] : '';
 					}
 
-					// Determine if DST IP or SRC IP is the external host
+					// The external host is on the side where the rule has its alias. A rule with an alias on both sides does not
+					// tell: there the destination is the external host unless it is a local address.
 					// issue #713: port field is selected by IP version -- see pfb_filterlog_port().
-					if (isset($pfb_local[$dstip]) || pfb_local_ip($dstip, $pfb_localsub)) {
+					$rule_dir = $rule_list[$d[3]]['dir'] ?? NULL;
+					if ($rule_dir !== NULL ? $rule_dir === 'in' : (isset($pfb_local[$dstip]) || pfb_local_ip($dstip, $pfb_localsub))) {
 						$dir	= 'in';
 						$host	= $srcip;
 						$client	= $dstip;
