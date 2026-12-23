@@ -242,7 +242,7 @@ final class SyncPolicyControlCharacterTest extends TestCase
 		$this->assertNotSame([], pfblockerng_plugin_xmlrpc_send());
 	}
 
-	/** @return array<string,array{array<string,string>,string}> one row's leaves, the text that names it */
+	/** @return array<string,array{string,string,array<string,string>,string}> one row's leaves, the text that names it */
 	public static function rowNames(): array
 	{
 		return [
