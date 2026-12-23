@@ -29317,18 +29317,33 @@ function pfb_filterlog_skip_count(?int $count): int {
 
 // issue #5406: append $data to a log under an exclusive lock that waits at most $wait_s. A file another
 // process keeps locked is skipped (FALSE) instead of holding up the caller; nothing is written to it then.
+// issue #5550: syslog gets one line when a log starts being skipped, and one with the count when it is written again.
 function pfb_log_append(string $path, string $data, float $wait_s = 0.5): bool {
+	static $skipped = array();
+
 	$handle = @fopen($path, 'a');
 	if ($handle === FALSE) {
 		return FALSE;
 	}
-	$written = FALSE;
-	if (pfb_flock_bounded($handle, LOCK_EX, $wait_s)) {
+	$written = $timed_out = FALSE;
+	if (pfb_flock_bounded($handle, LOCK_EX, $wait_s, $timed_out)) {
 		$written = @fwrite($handle, $data) === strlen($data);
 		@fflush($handle);
 		@flock($handle, LOCK_UN);
 	}
 	@fclose($handle);
+
+	if ($timed_out) {
+		if (!isset($skipped[$path])) {
+			$skipped[$path] = 0;
+			logger(LOG_WARNING, localize_text('Log [ %s ] stays locked by another process: its rows are skipped until it can be written again.', $path), LOG_PREFIX_PKG_PFBLOCKERNG);
+		}
+		$skipped[$path]++;
+	} elseif ($written && isset($skipped[$path])) {
+		$count = $skipped[$path];
+		unset($skipped[$path]);
+		logger(LOG_NOTICE, localize_text('Log [ %s ] is written again: %d %s skipped while it was locked.', $path, $count, $count === 1 ? 'row was' : 'rows were'), LOG_PREFIX_PKG_PFBLOCKERNG);
+	}
 	return $written;
 }
 
