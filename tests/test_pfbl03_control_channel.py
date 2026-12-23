@@ -736,21 +736,6 @@ class _ControlHarness:
         )
         self.thread.start()
 
-    def wait_started(self, timeout: float = 5.0) -> None:
-        """Wait until the watcher has written its startup baseline to the applied file.
-
-        The watcher writes the baseline ``start()`` handed it before entering its poll
-        loop, so a test that waits here sees the state of a running, idle watcher."""
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if self.read_applied() is not None:
-                return
-            time.sleep(0.005)
-        raise RuntimeError(
-            "salvage cap expired / stuck or environment: control watcher startup baseline "
-            f"marker; observed {self.read_applied()!r}"
-        )
-
     def wait_applied(self, seq: int, timeout: float = 3.0) -> None:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -907,7 +892,6 @@ class TestControlWatcherLoop:
         monkeypatch.setattr(P, "pfb_apply_control_command", apply_command)
         P.pfb["python_blacklist"] = False
         h.start()
-        h.wait_started()
         assert P.pfb["python_blacklist"] is False
 
         h.publish({"seq": 1, "cmd": "disable"})
@@ -950,7 +934,6 @@ class TestControlWatcherLoop:
         monkeypatch.setattr(P, "pfb_apply_control_command", apply_command)
         P.pfb["python_blacklist"] = False
         h.start()
-        h.wait_started()
         assert P.pfb["python_blacklist"] is False
 
         h.publish({"seq": 1, "cmd": "disable"})
@@ -971,8 +954,6 @@ class TestControlWatcherLoop:
         # Given: DNSBL blocking is ON (BEFORE).
         P.pfb["python_blacklist"] = True
         h.start()
-        # Wait for the watcher's startup baseline before publishing.
-        h.wait_started()
 
         assert P.pfb["python_blacklist"] is True  # BEFORE: still on, nothing applied.
 
@@ -988,8 +969,6 @@ class TestControlWatcherLoop:
         # Given: the IP is NOT bypassed (BEFORE).
         assert P.gpListDB.get("192.0.2.10") is None
         h.start()
-        # Wait for the watcher's startup baseline before publishing.
-        h.wait_started()
 
         h.publish({"seq": 1, "cmd": "addbypass", "ip": "192.0.2.10"})
         h.wait_applied(1)
@@ -1005,8 +984,6 @@ class TestControlWatcherLoop:
         h = control_harness
         P.pfb["python_blacklist"] = True
         h.start()
-        # Wait for the watcher's startup baseline before publishing.
-        h.wait_started()
 
         # Apply seq 5 (disable): blocking OFF.
         h.publish({"seq": 5, "cmd": "disable"})
@@ -1039,9 +1016,8 @@ class TestControlWatcherLoop:
         h.publish({"seq": 9, "cmd": "disable"})
         P.pfb["python_blacklist"] = True
         h.start(last_seq=9)
-        # wait_applied(9) itself is the started gate here (seq 9 = baseline): the
-        # watcher adopts it and publishes it without applying the command.
-        h.wait_applied(9)  # baseline adopted + published.
+        # Seq 9 is the baseline handed to the watcher: it publishes it without applying the command.
+        h.wait_applied(9)
         h.wait_read(9, count=2)
 
         # A fresh unknown command proves the watcher progressed past the baseline
@@ -1060,7 +1036,6 @@ class TestControlWatcherLoop:
         h = control_harness
         P.pfb["python_blacklist"] = True
         h.start()
-        h.wait_started()  # ensure baseline before publishing
         assert P.pfb["python_blacklist"] is True  # BEFORE: on, nothing applied yet.
         h.publish({"seq": 1, "cmd": "wipe-everything"})
         h.wait_applied(1)  # consumed (marker advances) ...
@@ -1076,12 +1051,13 @@ class TestCommandSentWhileTheModuleStarts:
             pytest.param(None, 1, id="first command ever, during the start"),
             pytest.param(7, 8, id="one before and one during the start"),
             pytest.param(7, None, id="one before the start only"),
+            pytest.param("7", 1, id="a number that is no integer before the start"),
         ],
     )
     def test_only_the_command_sent_during_the_start_runs(
-        self, tmp_path: Any, monkeypatch: Any, before: int | None, during: int | None
+        self, tmp_path: Any, monkeypatch: Any, before: int | str | None, during: int | None
     ) -> None:
-        def send(seq: int, ip: str) -> None:
+        def send(seq: int | str, ip: str) -> None:
             record = {"seq": seq, "cmd": "addbypass", "ip": ip}
             (tmp_path / "pfb_py_control").write_text(json.dumps(record), encoding="utf-8")
 
@@ -1096,31 +1072,28 @@ class TestCommandSentWhileTheModuleStarts:
             P.pfb[key] = "stub"
         P.pfb["mod_sqlite3"] = False
         P.pfb["mod_threading"] = True
-        read_lists = P.rebuild_and_swap
+        read_lists = P.dnsbl_build_from_manifest
 
-        def read_lists_then_send(*args: Any, **kwargs: Any) -> Any:
-            result = read_lists(*args, **kwargs)
+        def send_then_read_lists(path: str) -> Any:
             if during is not None:
                 send(during, "192.0.2.8")
-            return result
+            return read_lists(path)
 
-        monkeypatch.setattr(P, "rebuild_and_swap", read_lists_then_send)
-        looked = threading.Event()
+        monkeypatch.setattr(P, "dnsbl_build_from_manifest", send_then_read_lists)
+        looks = threading.Semaphore(0)
         read_record = P._control_read_record
 
         def note_look(path: str) -> dict[str, Any] | None:
             # The watcher reads again only after it has dealt with what it read before.
             if threading.current_thread().name == "pfb_control_watcher":
-                looks.append(path)
-                if len(looks) == 3:
-                    looked.set()
+                looks.release()
             return read_record(path)
 
-        looks: list[str] = []
         monkeypatch.setattr(P, "_control_read_record", note_look)
         try:
             assert P.init_standard(0, unboundmodule.module_env()) is True
-            assert looked.wait(10.0), "the control watcher never looked at the channel"
+            for _ in range(2):
+                assert looks.acquire(timeout=10.0), "the control watcher never looked at the channel"
             bypassed = sorted(P.gpListDB)
         finally:
             P.deinit(0)

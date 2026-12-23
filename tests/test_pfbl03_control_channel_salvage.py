@@ -17,14 +17,6 @@ def test_control_timer_stop_expiry_is_distinct(monkeypatch: Any) -> None:
         channel._await_control_thread_stopped("sleep", timeout=0)
 
 
-def test_watcher_start_expiry_is_distinct(monkeypatch: Any) -> None:
-    harness = object.__new__(channel._ControlHarness)
-    monkeypatch.setattr(harness, "read_applied", lambda: None)
-
-    with pytest.raises(RuntimeError, match="salvage cap expired / stuck or environment.*startup baseline"):
-        harness.wait_started(timeout=0)
-
-
 def test_applied_marker_expiry_is_distinct(monkeypatch: Any) -> None:
     harness = object.__new__(channel._ControlHarness)
     monkeypatch.setattr(harness, "read_applied", lambda: None)
