@@ -1397,6 +1397,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$new_aliases_list	= array();		// An array of alias names
 	$pfb_alias_lists	= array();		// An array of aliases whose lists were updated during this pass. ('Reputation' disabled)
 	$pfb_alias_lists_all	= array();		// An array of all active aliases. ('Reputation' enabled)
+	$pfb_geoip_alias_lists	= array();		// GeoIP aliases with changes found (a changed alias file or an empty table), loaded this pass (issue #5211).
 	$pfb_dedup_families	= array();		// Alias => family of every Deny alias De-Duplication covers, in configuration order (pfb_ip_dedup_family_walk()).
 	$pfb_alias_members_now	= array();		// IP alias => its member list this pass (recorded once the tables are applied).
 	$pfb_alias_members_held	= array();		// IP aliases left as they are this pass: they keep their recorded member list.
@@ -4092,6 +4093,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 								// Collect updated alias lists ('Reputation' disabled)
 								$pfb_alias_lists[] = "{$cc_alias}";
+								$pfb_geoip_alias_lists[] = "{$cc_alias}";
 
 								$geoip_saved = TRUE;
 								if ($continent != 'md5_0') {
@@ -4954,7 +4956,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// $pfb_feed_changed: input to the hybrid scope gate; keeps the suppression sub-process
 	// and "read member files" decision anchored to feed-changed aliases.
 	$pfb_feed_changed    = $pfb_alias_lists;
-	$pfb_alias_lists     = array();   // reset: refilled below with content-validated aliases
+	// reset: refilled below with content-validated aliases. A GeoIP alias is written above, outside that loop, so the
+	// GeoIP aliases that changed or have an empty table stay in the set and are loaded this pass (issue #5211).
+	$pfb_alias_lists     = array_values(array_unique($pfb_geoip_alias_lists));
 	// ADR-40: per-alias map from alias name -> previous canonical set (what was in the
 	// mirror BEFORE this pass wrote the new one).  Captured in the write loop (below) so the
 	// no-rule-change reload site can compute add/del deltas without a second file read.
