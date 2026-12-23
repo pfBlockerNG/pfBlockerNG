@@ -104,6 +104,16 @@ RUNNER
 		The result of function ip_orig_unchanged should equal 'same'
 	End
 
+	It 'needs no IP folder for dnsbl: it stages, publishes and counts in the DNSBL folder'
+		plant_cell "${dns}" '203.0.113.20'
+		sed 's|^pfborig=.*|pfborig="'"${work}"'/none/"|' "${work}/run.sh" > "${work}/run-noip.sh"
+		When run sh "${work}/run-noip.sh" dnsbl
+		The status should be success
+		The stdout should include 'Final count [ 1 ]'
+		The contents of file "${dns}${alias}.orig" should equal '203.0.113.20'
+		The path "${work}/none" should not be exist
+	End
+
 	It 'refuses a missing DNSBL workbook and leaves the IP folder untouched'
 		plant_cell "${ip}" '198.51.100.10'
 		printf 'PRIOR\n' > "${ip}${alias}.orig"

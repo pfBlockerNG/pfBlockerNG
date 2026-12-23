@@ -171,6 +171,19 @@ final class DnsblRangeRowTest extends TestCase
 		$this->assertNotCollected('2001:db8::1-2001:db8::9');
 	}
 
+	/** A URL whose host looks like a range names no range: it loads no network and is logged. */
+	public function testARangeInTheHostOfAUrlIsNotCollectedAsNetworks(): void
+	{
+		foreach ([FALSE, TRUE] as $lenient) {
+			$mode = $lenient ? 'lenient' : 'strict';
+			$parsed = $this->parseLine('http://192.0.2.1-192.0.2.9/', 'Deny_Both', $lenient);
+			$this->assertSame([], $parsed['ip4'], "a URL host is not collected as IPv4 ({$mode})");
+			$this->assertSame([], $parsed['ip6'], "a URL host is not collected as IPv6 ({$mode})");
+			$this->assertSame([], $parsed['rows'], "a URL host writes no domain ({$mode})");
+			$this->assertNotSame('', $parsed['fail'], "a URL host is logged as a row that failed to parse ({$mode})");
+		}
+	}
+
 	/** A domain that holds a hyphen, and a numeric-looking label, stay domains. */
 	public function testADomainThatHoldsAHyphenKeepsItsDomainReading(): void
 	{
