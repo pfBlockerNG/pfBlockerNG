@@ -1572,7 +1572,7 @@ STEM=${PROBE_STEM:?}
 BOOT=$(/sbin/sysctl -n kern.boottime | /usr/bin/sed 's/^[^0-9]*\([0-9]*\).*/\1/')
 START=$(/bin/date +%s)
 n=0 pkg=0 last='' served=0
-# rc.start_packages creates RUNNING as its first act and removes it as its last act, after it has started every other
+# rc.start_packages creates RUNNING before any package and removes it as its last act, after it has started every other
 # package rc script in the background (`<script> start &`); the proxy's rc script is one of them, and its repeated start
 # is the one thing in that stage that can replace the proxy. The package stage is over when RUNNING is gone and that
 # start is not running.
@@ -1645,6 +1645,7 @@ PROBE_SCRIPT = (
     .replace("@PROXY_START@", f"{PROXY_RC.replace('.', '[.]')} start")
 )
 
+# packages_started stays empty on CE 2.9, whose syslog drops INFO
 BOOT_TIMELINE_PHP = r"""
 $boot = 0;
 if (preg_match('/sec = (\d+)/', (string) shell_exec('/sbin/sysctl -n kern.boottime'), $m)) { $boot = (int) $m[1]; }
@@ -1717,7 +1718,7 @@ def _unplant_probe_script() -> str:
         f"        && [ \"$(stat -f '%p %u %g' {PROBE_ORIG})\" = \"$(stat -f '%p %u %g' {EARLY_HOOK})\" ] \\\n"
         "        || { echo 'hook not restored'; rc=1; }\n"
         "fi\n"
-        f"[ ! -L {PACKAGES_RUNNING} ] || rm -f {PACKAGES_RUNNING}\n"  # the probe's link, if no package stage took it
+        f"[ ! -L {PACKAGES_RUNNING} ] || rm -f {PACKAGES_RUNNING}\n"  # the probe's link; pfSense's own marker stays
         f"rm -rf {PROBE_DIR}\n"
         "exit $rc\n"
     )
