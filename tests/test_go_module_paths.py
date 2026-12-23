@@ -7,24 +7,28 @@ makes the whole module impossible to import, at every commit that has it (issue 
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 
 import pytest
 
+from scripts._git_paths import nul_listing
+
 _ROOT = Path(__file__).parent.parent
 
 # Of the names that golang.org/x/mod/module.CheckFilePath refuses, those a file here could plausibly get: a Windows
-# device, also with an extension, a final dot, and these characters.
+# device, also with an extension, a final dot, and these characters. Go takes letters outside ASCII,
+# but nothing here needs them.
 _DEVICE = re.compile(r"(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)", re.IGNORECASE)
-_CHARACTERS = re.compile(r"[\"'*<>?`|/\\:;\x00-\x1f\x7f]")
+_CHARACTERS = re.compile(r"[\"'*<>?`|/\\:;]|[^ -~]")
 
 
 def _refused(path: str) -> bool:
     return any(_DEVICE.match(part) or part.endswith(".") or _CHARACTERS.search(part) for part in path.split("/"))
 
 
-@pytest.mark.parametrize("path", ["go/nul", "go/CON.txt", "go/lpt1/x.go", "go/name.", "go/bad:name", "go/a\nb"])
+@pytest.mark.parametrize(
+    "path", ["go/nul", "go/CON.txt", "go/lpt1/x.go", "go/name.", "go/bad:name", "go/a\nb", "go/a\u2014b"]
+)
 def test_a_name_that_go_cannot_pack_is_refused(path: str) -> None:
     assert _refused(path)
 
@@ -35,7 +39,6 @@ def test_a_name_that_go_can_pack_is_accepted(path: str) -> None:
 
 
 def test_go_accepts_every_file_name_of_the_module() -> None:
-    listed = subprocess.run(["git", "ls-files", "-z", "go"], cwd=_ROOT, check=True, capture_output=True, text=True)
-    paths = [path for path in listed.stdout.split("\0") if path]
+    paths = nul_listing(_ROOT, "ls-files", "-z", "go")
     assert "go/go.mod" in paths
     assert [path for path in paths if _refused(path)] == [], "Go cannot pack the module with these names"
