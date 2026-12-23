@@ -2576,6 +2576,8 @@ def test_pfb_dns_page_renders_its_interface_dot_certificate_doh_and_doq_settings
         "Experimental",
         "send-proxy-v2",
         "option forwardfor",
+        # one HTTP/2 header past the gateway's decode bound ends a front end's whole connection
+        "must cap request headers below 16 KiB",
     ):
         assert needle in block, f"the listener help is missing {needle!r}"
     assert block.count("At least one entry is required.") == len(_DNS_INTERFACE_LISTS), "every interface list says so"
