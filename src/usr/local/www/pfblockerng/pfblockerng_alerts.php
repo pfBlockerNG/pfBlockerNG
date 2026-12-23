@@ -679,7 +679,7 @@ if (isset($_POST) && !empty($_POST)) {
 		} catch (InvalidArgumentException $e) {
 			// This page reports errors through the savemsg redirect; nothing is saved.
 			$savemsg = gettext('Invalid value submitted; settings were not saved.');
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg) . "&view={$pageview}");
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg) . "&view={$pageview}");
 			exit;
 		}
 		write_config('pfBlockerNG: Update ALERT tab settings.', FALSE);
@@ -856,7 +856,7 @@ if (isset($_POST) && !empty($_POST)) {
 		// If IP is not valid or Table not valid, exit.
 		if (empty($ip) || empty($table)) {
 			$savemsg = gettext('Cannot Suppress: IP address not valid or Table not valid');
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$savemsg}");
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 			exit;
 		}
 
@@ -865,7 +865,7 @@ if (isset($_POST) && !empty($_POST)) {
 			$descr = pfb_filter($_POST['descr'], PFB_FILTER_HTML, 'alerts addsuppress');
 		}
 		$result = pfb_alerts_ip_action('addsuppress', $ip, $table, $descr, $clists, $ip_unlock);
-		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$result['savemsg']}");
+		header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($result['savemsg']));
 		exit;
 	}
 
@@ -878,7 +878,7 @@ if (isset($_POST) && !empty($_POST)) {
 		// If Domain or customlist field is empty, exit.
 		if (empty($domain) || empty($list)) {
 			$savemsg = gettext('Cannot Add domain to DNSBL Group customlist - Domain name or customlist value missing');
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$savemsg}");
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 			exit;
 		}
 		// A report row spells the name as it was queried; the keys of the stored lists are lower case.
@@ -886,7 +886,7 @@ if (isset($_POST) && !empty($_POST)) {
 
 		if (pfb_alerts_user_config_readonly()) {
 			$savemsg = pfb_alerts_config_readonly_msg("domain [ {$domain} ]");
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 			exit;
 		}
 		// issue #5519: the first entry must not give the group a Custom List whose name a source has as its Header.
@@ -895,7 +895,7 @@ if (isset($_POST) && !empty($_POST)) {
 				$clists['dnsbl'][$list]['base64_idx']);
 			if (!empty($pair_errors)) {
 				$savemsg = gettext("Domain [ {$domain} ] was not added to the DNSBL Group [ {$list} ] Custom List: ") . $pair_errors[0];
-				header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+				header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 				exit;
 			}
 		}
@@ -981,7 +981,7 @@ if (isset($_POST) && !empty($_POST)) {
 		// Unbound's data changes only once config.xml holds the change.
 		if ($history && !pfb_alerts_config_save($history)) {
 			$savemsg = pfb_alerts_not_saved_msg("Domain [ {$domain} ] was not added to the DNSBL Group [ {$list} ] customlist");
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg) . "&view={$return_page}");
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg) . "&view={$return_page}");
 			exit;
 		}
 		if ($wl_removed) {
@@ -1022,7 +1022,7 @@ if (isset($_POST) && !empty($_POST)) {
 			}
 		}
 
-		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$savemsg}&view={$return_page}");
+		header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg) . "&view={$return_page}");
 		exit;
 	}
 
@@ -1035,13 +1035,13 @@ if (isset($_POST) && !empty($_POST)) {
 		// If Domain or Table field is empty, exit.
 		if (empty($domain) || empty($table)) {
 			$savemsg = pfb_alerts_domain_error('Whitelist', $_POST['domain'] ?? '', (string) $domain, gettext('Cannot Whitelist - Domain name or DNSBL Table value missing'));
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 			exit;
 		}
 		// Also a Whitelist that needs no write changes Unbound and the unlock list: nothing does it for this user.
 		if (pfb_alerts_user_config_readonly()) {
 			$savemsg = pfb_alerts_config_readonly_msg("domain [ {$domain} ]");
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 			exit;
 		}
 
@@ -1072,7 +1072,7 @@ if (isset($_POST) && !empty($_POST)) {
 			: ($wildcard ? pfb_alerts_wildcard_refusal($posted_domain, $domain) : pfb_alerts_exact_refusal($posted_domain, $domain));
 		if ($refusal !== '') {
 			$savemsg = $refusal;
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 			exit;
 		}
 
@@ -1240,7 +1240,7 @@ if (isset($_POST) && !empty($_POST)) {
 			// Unbound's data and the unlock list change only once config.xml holds the change.
 			if ($history && !pfb_alerts_config_save($history)) {
 				$savemsg = pfb_alerts_not_saved_msg("Domain [ {$domain} ] was not whitelisted");
-				header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+				header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 				exit;
 			}
 
@@ -1342,14 +1342,14 @@ if (isset($_POST) && !empty($_POST)) {
 			// The unlock list changes only once config.xml holds the exclusion.
 			if ($history && !pfb_alerts_config_save($history)) {
 				$savemsg = pfb_alerts_not_saved_msg("Domain [ {$domain} ] was not added to the TLD Exclusion customlist");
-				header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+				header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 				exit;
 			}
 		}
 		// issue #2670: durable whitelist/TLD exclusion replaces the temporary unlock row.
 		$unlock_drop = pfb_alerts_whitelist_unlock_tokens($domain_unlock, $domain, $dnsbl_exclude, $cname_list);
 		$dnsbl_unlock = pfb_alerts_unlock_drop('dnsbl', $dnsbl_unlock, $unlock_drop);
-		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$savemsg}");
+		header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 		exit;
 	}
 
@@ -1370,7 +1370,7 @@ if (isset($_POST) && !empty($_POST)) {
 			$table = pfb_filter($_POST['table'], PFB_FILTER_WORD, 'alerts entry_delete', '', TRUE);
 			if (empty($entry) || empty($table)) {
 				$savemsg = "IP: [ {$entry} ] Table name is not valid and IP cannot be removed !";
-				header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$savemsg}");
+				header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 				exit;
 			}
 		}
@@ -1381,14 +1381,14 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 		else {
 			$savemsg = gettext('Cannot Delete this entry, value missing or invalid.');
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$savemsg}");
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 			exit;
 		}
 
 		// The IP deletes change the pf table before their write, and a Whitelist delete drops the unlock row: refuse first.
 		if (pfb_alerts_user_config_readonly()) {
 			$savemsg = pfb_alerts_config_readonly_msg("[ {$entry} ]");
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 			exit;
 		}
 
@@ -1687,7 +1687,7 @@ if (isset($_POST) && !empty($_POST)) {
 				}
 			}
 		}
-		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$savemsg}");
+		header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 		exit;
 	}
 
@@ -1706,7 +1706,7 @@ if (isset($_POST) && !empty($_POST)) {
 		// If Domain or DNSBL type field is empty, exit.
 		if (empty($domain) || empty($dnsbl_type)) {
 			$savemsg = pfb_alerts_domain_error('Lock/Unlock', $_POST['domain'] ?? '', (string) $domain, gettext('Cannot Lock/Unlock - Domain name or DNSBL Type value missing'));
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 			exit;
 		}
 
@@ -1720,7 +1720,7 @@ if (isset($_POST) && !empty($_POST)) {
 		// Lock and Unlock write no config.xml, so no write refuses them for a user with "Deny Config Write": refuse here.
 		if ($ua['mode'] !== '' && pfb_alerts_user_config_readonly()) {
 			$savemsg = pfb_alerts_config_readonly_msg("domain [ {$domain} ]");
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 			exit;
 		}
 		if ($ua['mode'] !== '') {
@@ -1750,7 +1750,7 @@ if (isset($_POST) && !empty($_POST)) {
 		// sprintf with the (domain-filtered, so '%'-free) name; an unknown action's
 		// empty 'msg' yields an empty savemsg.
 		$savemsg = sprintf($ua['msg'], $domain);
-		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$savemsg}");
+		header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 		exit;
 	}
 
@@ -1767,7 +1767,7 @@ if (isset($_POST) && !empty($_POST)) {
 		// If IP or table field is empty, exit.
 		if (empty($ip) || empty($table)) {
 			$savemsg = gettext('Cannot Lock/Unlock - IP Invalid or table missing');
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$savemsg}");
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 			exit;
 		}
 
@@ -1778,7 +1778,7 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 		$result = pfb_alerts_ip_action($ip_remove_action, $ip, $table, '', $clists, $ip_unlock);
 		if ($result['redirect']) {
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$result['savemsg']}");
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($result['savemsg']));
 			exit;
 		}
 	}
@@ -1797,7 +1797,7 @@ if (isset($_POST) && !empty($_POST)) {
 		// If IP or table field is empty, exit.
 		if (empty($ip) || empty($table)) {
 			$savemsg = gettext('Cannot Whitelist - IP address or Whitelist missing');
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$savemsg}");
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($savemsg));
 			exit;
 		}
 
@@ -1815,7 +1815,7 @@ if (isset($_POST) && !empty($_POST)) {
 
 		$result = pfb_alerts_ip_action('ip_white', $ip, $table, $descr, $clists, $ip_unlock);
 		if ($result['redirect']) {
-			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$result['savemsg']}");
+			header("Location: /pfblockerng/pfblockerng_alerts.php?" . pfb_savemsg_query($result['savemsg']));
 			exit;
 		}
 	}
@@ -3823,8 +3823,7 @@ if (isset($savemsg)) {
 	print_info_box($savemsg);
 }
 
-if (isset($_REQUEST['savemsg'])) {
-	$savemsg = htmlspecialchars($_REQUEST['savemsg']);
+if (($savemsg = pfb_savemsg_read()) !== '') {
 	print_info_box($savemsg);
 }
 

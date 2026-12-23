@@ -8,8 +8,8 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The refused-domain message of the Alerts whitelist and Lock/Unlock POST names the posted value as posted (the page
- * escapes it once when it shows it), so it can carry '&', '#', '<' or spaces. The redirect that shows it URL-encodes
- * it: a raw value in the query string would end the savemsg parameter at its first '&' or '#'.
+ * escapes it once when it shows it), so it can carry '&', '#', '<' or spaces. The redirect that shows it encodes
+ * it with pfb_savemsg_query(): a raw value in the query string would end the savemsg parameter at its first '&' or '#'.
  *
  * The page dispatch is top-level with no callable seam, so the handler wiring is pinned on php_strip_whitespace() output.
  */
@@ -38,7 +38,7 @@ final class AlertsRefusedDomainRedirectTest extends TestCase
 		$at = strpos($region, $call);
 		$this->assertNotFalse($at, "{$post} builds its refusal message with pfb_alerts_domain_error()");
 		$this->assertStringStartsWith(
-			"header(\"Location: /pfblockerng/pfblockerng_alerts.php?savemsg=\" . urlencode(\$savemsg)); exit;",
+			"header(\"Location: /pfblockerng/pfblockerng_alerts.php?\" . pfb_savemsg_query(\$savemsg)); exit;",
 			substr($region, strpos($region, ';', $at) + 2),
 			"{$post} redirects with the message URL-encoded"
 		);

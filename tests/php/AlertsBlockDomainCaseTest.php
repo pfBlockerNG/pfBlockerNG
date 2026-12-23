@@ -95,10 +95,11 @@ final class AlertsBlockDomainCaseTest extends TestCase
 		$calls = $GLOBALS['pfb_test_block_calls'];
 		$redirect = (string) array_pop($calls);
 		$this->assertStringStartsWith('Location: ', $redirect, 'the handler ends in its redirect');
+		parse_str((string) parse_url(substr($redirect, strlen('Location: ')), PHP_URL_QUERY), $query);
 		return [
 			'whitelist' => array_keys($this->stored((string) PfbConfig::read('dnsbl/whitelist'))),
 			'custom'    => array_keys($this->stored((string) config_get_path(self::CUSTOM))),
-			'message'   => $redirect,
+			'message'   => (string) ($query['savemsg'] ?? ''),
 			'calls'     => $calls,
 		];
 	}

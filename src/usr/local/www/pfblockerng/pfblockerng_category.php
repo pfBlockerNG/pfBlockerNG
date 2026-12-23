@@ -33,9 +33,6 @@ $rowdata = array();
 $rowid = 0;
 
 if (isset($_GET)) {
-	if (isset($_GET['savemsg']) && !empty($_GET['savemsg'])) {
-		$savemsg = htmlspecialchars($_GET['savemsg']);
-	}
 	if (isset($_GET['rowid']) && !empty($_GET['rowid'])) {
 		$temp_value = pfb_filter($_GET['rowid'], PFB_FILTER_NUM, 'Category');
                 if (!empty($temp_value)) {
@@ -51,9 +48,6 @@ if (isset($_GET)) {
 }
 
 if (isset($_POST)) {
-	if (isset($_POST['savemsg']) && !empty($_POST['savemsg'])) {
-		$savemsg = htmlspecialchars($_POST['savemsg']);
-	}
 	if (isset($_POST['rowid']) && !empty($_POST['rowid'])) {
 		$temp_value = pfb_filter($_POST['rowid'], PFB_FILTER_NUM, 'Category');
 		if (!empty($temp_value)) {
@@ -171,7 +165,7 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 			} else {
 				$savemsg = "Could not delete [ Type: {$type}, Name: {$name} ], not found";
 			}
-			header("Location: /pfblockerng/pfblockerng_category.php?type={$gtype}&savemsg={$savemsg}");
+			header("Location: /pfblockerng/pfblockerng_category.php?type={$gtype}&" . pfb_savemsg_query($savemsg));
 			exit;
 
 		case 'update':
@@ -380,7 +374,7 @@ else {
 display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
 
-if (isset($savemsg)) {
+if (($savemsg = pfb_savemsg_read()) !== '') {
 	print_info_box($savemsg, 'success');
 }
 
