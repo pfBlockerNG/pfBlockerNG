@@ -423,6 +423,17 @@ function pfblockerng_sync_cron(
 							continue;
 						}
 
+						// issue #5638: the Update skips an ET IQRisk Source of a DNSBL group before its download, so it is
+						// not checked here either, and its scheduled run ends.
+						if ($is_dnsbl && !isset($row['custom']) && pfb_feed_url_is_et_iqrisk($row['url'])) {
+							if ($scheduled_runtime && isset($pending_ids[$feed_id])) {
+								pfb_schedule_state_record_outcome(
+									$feed_id, PfbScheduleTerminalResult::Success, $state_dir
+								);
+							}
+							continue;
+						}
+
 						// Allow cURL SSL downgrade if user configured. $pflex must be derived
 						// per-row before any update-check call below — PHP loop variables
 						// persist across iterations (issue #1154).

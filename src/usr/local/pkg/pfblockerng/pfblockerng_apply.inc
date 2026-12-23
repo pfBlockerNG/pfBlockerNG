@@ -2923,6 +2923,14 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							}
 							$header_esc	= escapeshellarg($header);
 
+							// issue #5638: an ET IQRisk feed is an IP feed; its download is not read here. One saved before the
+							// group page refused it (an older config, a sync) is skipped, and the group's other Sources load.
+							if (!isset($row['custom']) && pfb_feed_url_is_et_iqrisk($row['url'])) {
+								pfb_logger("\n[ {$header} ]" . pfb_log_header_pad($header) . ' an ET IQRisk feed belongs in an IPv4 group:'
+								    . " skipped, not downloaded. Add it as a Source of an IPv4 group.\n", 2);
+								continue;
+							}
+
 							$rev_format	= FALSE;	// Host style format is reversed
 							$domain_data_ip	= array();	// Array of IPs found in feed
 							$domain_data_ip6 = array();	// Array of IPv6 IPs found in feed
@@ -4982,7 +4990,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									$pfb_reuse_ok = TRUE;
 
 									// Process Emerging Threats IQRisk if required
-								if (strpos($row['url'], 'iprepdata.txt') !== FALSE) {
+								if (pfb_feed_url_is_et_iqrisk($row['url'])) {
 									// issue #2776: record whether a leftover .raw existed BEFORE the
 									// pipeline call -- the supported pure-reuse path (no .raw) also
 									// returns FALSE, so only a leftover .raw may fail the pass.

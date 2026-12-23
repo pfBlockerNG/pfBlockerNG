@@ -644,6 +644,13 @@ if ($_POST && isset($_POST['save'])) {
 				}
 			}
 
+			// issue #5638: an ET IQRisk feed is an IP feed; a DNSBL group cannot read it.
+			if ($type === 'DNSBL' && $value != 'Disabled' && pfb_feed_url_is_et_iqrisk((string) ($_POST["url-{$key_1}"] ?? ''))) {
+				$input_errors[] = "{$type} Source Definitions, Line {$line}: the ET IQRisk feed [ "
+							. htmlspecialchars((string) ($_POST["header-{$key_1}"] ?? '')) . " ] belongs in an IPv4 group."
+							. " Add it as a Source of an IPv4 group, or disable or remove this row.";
+			}
+
 			if ($value != 'Disabled' && strpos($_POST["url-{$key_1}"], '_API_KEY_') !== FALSE) {
 				$input_errors[] = "{$type} Source Definitions, Line {$line}: "
 							. "API key not defined! Add your subscripton API Key to the Source field URL or disable/remove feed.";

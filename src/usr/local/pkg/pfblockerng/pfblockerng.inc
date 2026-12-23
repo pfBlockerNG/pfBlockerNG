@@ -25044,6 +25044,12 @@ function pfb_download(PfbDownloadRequest $request): PfbDownloadResult {
 }
 
 
+// An ET IQRisk feed: its URL names iprepdata.txt. The one test the download step, the IP and DNSBL loops and the group
+// page use (issue #5638), so they cannot disagree.
+function pfb_feed_url_is_et_iqrisk(string $url): bool {
+	return str_contains($url, 'iprepdata.txt');
+}
+
 // Whether the ET IQRisk feed $header ("{header}{vtype}") writes the shared category files and the ET
 // Match list ('shared') or only its own list ('feed'): processet()'s last argument. The feed named by
 // Reputation's et_header owns them. With no such enabled feed every ET feed writes them, which the log
@@ -25058,7 +25064,7 @@ function pfb_et_scope(string $header): string {
 				continue;
 			}
 			foreach ($list['row'] as $row) {
-				if (($row['state'] ?? '') !== 'Disabled' && str_contains($row['url'] ?? '', 'iprepdata.txt')) {
+				if (($row['state'] ?? '') !== 'Disabled' && pfb_feed_url_is_et_iqrisk($row['url'] ?? '')) {
 					$feeds[] = ($row['header'] ?? '') . $vtype;
 				}
 			}
@@ -26747,7 +26753,7 @@ function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
 			// archive paths return above (issue #2735) and never reach the text pipeline.
 
 			// Process Emerging Threats IQRisk if required
-			if (strpos($list_url, 'iprepdata.txt') !== FALSE) {
+			if (pfb_feed_url_is_et_iqrisk($list_url)) {
 				// issue #5384: a plain download was renamed onto .orig; keep a gzip of the full body.
 				// One fixed name per feed: a copy left by a stopped pass is replaced by the next one.
 				if (!file_exists($file_download)) {
