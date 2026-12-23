@@ -33,6 +33,8 @@ use PHPUnit\Framework\TestCase;
  *
  *   Scenario: a match row on a deny group's alias names the deny feed
  *
+ *   Scenario: a feed whose name ends with the logged feed's name does not stand in for it
+ *
  *   Scenario: only the lists of the row's own alias are added
  *     A deny feed outside the row's alias does not make a pass row listed.
  */
@@ -365,6 +367,43 @@ final class AlertsIpAliasListsTest extends TestCase
 			['cold' => $expected, 'prefetched' => $expected],
 			$actual,
 			"expected the match row to name feed DenyFeed_v4 with an empty title\n"
+				. 'expected: ' . var_export(['cold' => $expected, 'prefetched' => $expected], true) . "\n"
+				. 'actual: ' . var_export($actual, true)
+		);
+	}
+
+	/**
+	 * Scenario: a feed whose name ends with the logged feed's name does not stand in for it.
+	 *
+	 * Given: a pass row names alias pfB_DenyGroup_v4, which records DROP_v4 and Spamhaus_DROP_v4.
+	 *        The logged feed DROP_v4 no longer holds 192.0.2.80; Spamhaus_DROP_v4 does.
+	 * When: the Alerts page attributes the row, then again after prefetching that row's query.
+	 * Then: both passes name Spamhaus_DROP_v4 as the feed that holds the entry now, not the
+	 *       logged DROP_v4.
+	 */
+	public function test_a_feed_whose_name_ends_with_the_logged_feed_does_not_confirm_it_on_both_page_passes(): void
+	{
+		$ip = '192.0.2.80';
+		$this->writeList('denydir', 'DROP_v4', '198.51.100.81');
+		$this->writeList('denydir', 'Spamhaus_DROP_v4', $ip);
+		$this->writeList('aliasdir', 'pfB_DenyGroup_v4', $ip);
+		$this->assertTrue(
+			pfb_alias_members_settle(['pfB_DenyGroup_v4' => 'DROP_v4,Spamhaus_DROP_v4,'], true),
+			'expected the member record to be written'
+		);
+		$fields = $this->row('pass', 'pfB_DenyGroup_v4', 'DROP_v4', $ip);
+
+		$expected = [
+			'feed_new' => 'Spamhaus_DROP_v4',
+			'eval_new' => $ip,
+			'pfb_matchtitle' => '',
+		];
+		$actual = $this->bothPasses($fields, null);
+
+		$this->assertSame(
+			['cold' => $expected, 'prefetched' => $expected],
+			$actual,
+			"expected the row to name Spamhaus_DROP_v4, the feed that holds {$ip} now\n"
 				. 'expected: ' . var_export(['cold' => $expected, 'prefetched' => $expected], true) . "\n"
 				. 'actual: ' . var_export($actual, true)
 		);
