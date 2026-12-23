@@ -394,9 +394,12 @@ func (c *dohClient) exchange(ctx context.Context, wire []byte) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP status %d", resp.StatusCode)
 	}
-	reply, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
+	reply, err := io.ReadAll(io.LimitReader(resp.Body, 65536)) // one byte over the longest DNS message
 	if err != nil {
 		return nil, err
+	}
+	if len(reply) > 65535 {
+		return nil, errors.New("the reply is longer than a DNS message can be")
 	}
 	if len(reply) >= 2 {
 		copy(reply, wire[:2])
