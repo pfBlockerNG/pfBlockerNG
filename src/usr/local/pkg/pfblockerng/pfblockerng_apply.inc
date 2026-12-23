@@ -719,11 +719,13 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		if (strpos($line, '-') !== FALSE && strpos($line, ':') !== FALSE) {
 			$matches = array_map(static fn(string $half): string => trim($half, ' '), explode('-', $line));
 			// ip_range_to_subnet_array() takes an end with a zone and computes networks outside the range. A row whose two
-			// halves are not both addresses or networks is no range: it is searched below (issue #5449). Two networks load as such.
-			// Only blanks stand round the hyphen of a range; a tab separates columns.
+			// halves are not both addresses or both networks is no range: it is searched below (issue #5449), as on an IPv4 list.
+			// Two networks load as such. Only blanks stand round the hyphen of a range; a tab separates columns.
+			$pfb_networks = substr_count($line, '/');
 			if (count($matches) == 2 && !str_contains($raw_line, "\0") && !str_contains($line, '%') &&
+			    ($pfb_networks == 0 || ($pfb_networks == 2 && str_contains($matches[0], '/') && str_contains($matches[1], '/'))) &&
 			    validate_ipv6($matches[0]) && validate_ipv6($matches[1])) {
-				$a_cidr = str_contains($line, '/') ? $matches : ip_range_to_subnet_array($matches[0], $matches[1]);
+				$a_cidr = $pfb_networks == 2 ? $matches : ip_range_to_subnet_array($matches[0], $matches[1]);
 				if (!empty($a_cidr)) {
 					foreach ($a_cidr as $cidr) {
 						if (!empty($cidr)) {
