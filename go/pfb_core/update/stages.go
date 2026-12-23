@@ -679,8 +679,11 @@ func (u *updater) runFeeds(kinds ...string) error {
 				return err
 			}
 		}
-		if item.Marker != "" { // a provider's marker stays while a category of it failed
-			u.markers[item.Marker] = u.markers[item.Marker] || r.Disposition == "failed"
+		if item.Marker != "" {
+			// a provider's marker stays while a category of it failed, or a Reload did not read its new download (issue #5554)
+			unread := item.Change.Force == "parse" && !r.SourceChanged
+			u.reloadKept = u.reloadKept || unread
+			u.markers[item.Marker] = u.markers[item.Marker] || r.Disposition == "failed" || unread
 		}
 		if item.Outcome != "" {
 			if err := u.outcome(Result{Outcomes: map[string]string{item.Feed.ID: item.Outcome}}); err != nil {
@@ -1208,8 +1211,9 @@ func (u *updater) settle() error {
 		}
 		u.state.Requested, u.state.RequestedRemoved = requested, removed
 		// issue #5486: the work left to the apply outside the window is paid by an apply of both scopes of an Update that built
-		// it (an apply Update, or one that leaves no feed pending), in the save that settles the rest
-		if r.Scope == "both" && u.building() && (u.req.Trigger == "apply" || len(u.plan.PendingFeeds) == 0) {
+		// it (an apply Update, or one that leaves no feed pending and no new download a Reload did not read: issue #5554), in the
+		// save that settles the rest
+		if r.Scope == "both" && u.building() && (u.req.Trigger == "apply" || len(u.plan.PendingFeeds) == 0 && !u.reloadKept) {
 			u.state.ApplyHeld = false
 		}
 	}

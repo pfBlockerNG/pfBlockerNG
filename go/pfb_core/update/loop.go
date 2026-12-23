@@ -157,7 +157,8 @@ type updater struct {
 	extrasOut                                    ExtrasOutcome
 	plan                                         worklist.Plan
 	changed                                      map[string]bool // the feeds (names) parsed this Update
-	markers                                      map[string]bool // Blacklist provider markers: whether a category of it failed
+	markers                                      map[string]bool // Blacklist provider markers: whether the marker stays
+	reloadKept                                   bool            // a Reload did not read a category's new download
 	issues                                       []apply.Issue
 	works                                        map[string][]Failure   // the work this Update did, and what of it failed (did)
 	refusedScripts                               map[refusedScript]bool // the list scripts this Update named refused
