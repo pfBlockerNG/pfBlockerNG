@@ -28494,8 +28494,10 @@ function pfb_daemon_filterlog() {
 		[18]	= Client Hostname
 		[19]	= Duplicate ID indicator		*/
 
-	// Persistent negative cache: trackers absent from the ruleset are never reparsed again.
+	// Persistent negative cache: trackers absent from the ruleset are never reparsed again until a filter reload.
 	$tracker_misses = array();
+	$reload_file	= $pfb['filter_reload_status'] ?? '/var/run/filter_reload_status';
+	$reload_seen	= FALSE;
 
 	if (($s_handle = @fopen('php://stdin', 'r')) !== FALSE) {
 		logger(LOG_NOTICE, localize_text('filterlog daemon started'), LOG_PREFIX_PKG_PFBLOCKERNG);
@@ -28582,6 +28584,22 @@ function pfb_daemon_filterlog() {
 					$pfb_localsub	= $data[1] ?: array();
 					$local_hosts	= pfb_collect_localhosts();
 				};
+
+				// issue #5708: an edited rule keeps its tracker, so read the rules again after a filter reload. pfSense writes
+				// this file until the reload ends; wait for the next second, as a later write in this one has the same time.
+				clearstatcache(TRUE, $reload_file);
+				$reload = @filemtime($reload_file);
+				if ($reload !== FALSE && $reload !== $reload_seen && $reload < time()) {
+					$fresh_rules = pfb_filterrules();
+					// None at all: pfctl failed. Keep the old rules; the next packet tries again.
+					if (!empty($fresh_rules['id']) || !empty($fresh_rules['other'])) {
+						$rule_list	= $fresh_rules;
+						$tracker_misses	= array();
+						$reload_seen	= $reload;
+						$p_entry	= '';
+						$pfb_reparse_cb();
+					}
+				}
 
 				// Resolve the Tracker ID — returns TRUE when a matching pfB rule is found.
 				if (!pfb_resolve_tracker($rule_list, $tracker_misses, $d[3], $d[6], 'pfb_filterrules', $pfb_reparse_cb)) {
