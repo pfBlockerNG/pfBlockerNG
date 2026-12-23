@@ -128,7 +128,8 @@ final class PfbRemoveStatesTest extends TestCase
 		$GLOBALS['config'] = $this->savedConfig;
 		$GLOBALS['pfb']    = $this->savedPfb;
 		unset($GLOBALS['pfb_test_dns_servers'], $GLOBALS['pfb_test_interface_subnet'], $GLOBALS['pfb_test_interface_subnetv6'],
-			$GLOBALS['pfb_test_configured_ipv6'], $GLOBALS['pfb_test_interfaces_with_gateway'], $GLOBALS['pfb_test_interfaces_with_gatewayv6']);
+			$GLOBALS['pfb_test_configured_ipv6'], $GLOBALS['pfb_test_interfaces_with_gateway'], $GLOBALS['pfb_test_interfaces_with_gatewayv6'],
+			$GLOBALS['pfb_test_ifaddrs'], $GLOBALS['pfb_test_real_interface'], $GLOBALS['pfb_test_real_interface_inet6']);
 		foreach (['PFB_FAKE_RULES', 'PFB_FAKE_STATES', 'PFB_FAKE_STATES_FAIL', 'PFB_FAKE_MATCH', 'PFB_FAKE_KILL_LOG', 'PFB_FAKE_KILLED', 'PFB_FAKE_KILLED_SOURCE', 'PFB_FAKE_TEST_LOG', 'PFB_FAKE_MISSING_TABLE'] as $env) {
 			putenv($env);
 		}
@@ -1397,7 +1398,7 @@ final class PfbRemoveStatesTest extends TestCase
 		$this->seedConfig();
 		$this->seedStates($this->v4State(self::V4_ADDR));
 		$this->seedTableMatches(self::V4_ADDR);
-		putenv('PFB_FAKE_STATES_FAIL=pfctl: DIOCGETSTATES: Cannot allocate memory');
+		putenv("PFB_FAKE_STATES_FAIL=No ALTQ support in kernel\npfctl: DIOCGETSTATES: Cannot allocate memory");
 
 		$kills = $this->runRemoveStates();
 
@@ -1434,7 +1435,7 @@ final class PfbRemoveStatesTest extends TestCase
 		$wan  = ['if' => 'em0', 'ipaddr' => '198.51.100.1', 'subnet' => '24', 'gateway' => 'WANGW'];
 		$lan  = ['if' => 'em1', 'ipaddr' => '203.0.113.1', 'subnet' => '24'];
 		$vip  = static fn (string $mode, string $subnet, string $bits, string $on = 'wan'): array =>
-			['mode' => $mode, 'subnet' => $subnet, 'subnet_bits' => $bits, 'interface' => $on];
+			['mode' => $mode, 'subnet' => $subnet, 'subnet_bits' => $bits, 'interface' => $on, 'uniqid' => $subnet];
 		$v6   = static fn (string $if, string $ipaddr = 'none'): array => ['if' => $if, 'ipaddr' => $ipaddr];
 		$bare = ['if' => 'em0', 'ipaddr' => 'dhcp'];
 		return [
@@ -1461,6 +1462,23 @@ final class PfbRemoveStatesTest extends TestCase
 				['3fff:1::9'], ['3fff:1::1', '3fff:2::9']],
 			'an IPv6 alias on a WAN, as typed' => [
 				['interfaces' => ['wan' => $v6('em0')], 'vips' => [$vip('ipalias', '3FFF:3:0::1', '64')]], ['3fff:3::9'], ['3fff:3::1']],
+			'an IPv6 CARP address on a WAN, and an alias on it' => [
+				['interfaces' => ['wan' => $v6('em0')], 'vips' => [
+					['uniqid' => 'c1'] + $vip('carp', '3fff:3::1', '64'), $vip('ipalias', '3fff:4::1', '64', '_vipc1')]],
+				['3fff:3::9', '3fff:4::9'], ['3fff:3::1', '3fff:4::1']],
+			'an IPv6 alias behind the firewall' => [
+				['interfaces' => ['wan' => $v6('em0'), 'lan' => $v6('em1')], 'vips' => [$vip('ipalias', '3fff:3::1', '64', 'lan')]],
+				[], ['3fff:3::1', '3fff:3::9']],
+			'a WAN with a DHCPv6 and a SLAAC address' => [
+				['interfaces' => ['wan' => $v6('em0')], 'v6' => ['wan' => '3fff:1::1'], 'ifaddrs' => ['em0' => ['3fff:1::1', '3fff:4::1']]],
+				['3fff:1::9', '3fff:4::9'], ['3fff:1::1', '3fff:4::1']],
+			'a PPPoE WAN whose IPv6 is on the port below' => [
+				['interfaces' => ['wan' => $v6('pppoe0', 'pppoe')], 'real6' => ['wan' => 'em0'],
+					'ifaddrs' => ['pppoe0' => ['3fff:1::1'], 'em0' => ['3fff:4::1']]],
+				['3fff:4::9'], ['3fff:1::1', '3fff:4::1']],
+			'a DHCP WAN with a second address' => [
+				['interfaces' => ['wan' => $bare], 'ifaddrs' => ['em0' => ['198.51.100.1', '203.0.113.1']]],
+				['198.51.100.9', '203.0.113.9'], ['198.51.100.1', '203.0.113.1']],
 			'the clients of an OpenVPN server' => [
 				['interfaces' => ['wan' => $v6('ovpns1')], 'v6' => ['wan' => '3fff:1::1']], [], ['3fff:1::1', '3fff:1::9']],
 			'the far end of an OpenVPN client' => [
@@ -1486,6 +1504,9 @@ final class PfbRemoveStatesTest extends TestCase
 		$GLOBALS['pfb_test_interfaces_with_gateway'] = $ipv6 ? [] : ['wan'];
 		$GLOBALS['pfb_test_interfaces_with_gatewayv6'] = $ipv6 ? ['wan'] : [];
 		$GLOBALS['pfb_test_configured_ipv6'] = $seed['v6'] ?? [];
+		$GLOBALS['pfb_test_real_interface'] = array_map(static fn (array $if): string => $if['if'], $seed['interfaces']);
+		$GLOBALS['pfb_test_real_interface_inet6'] = $seed['real6'] ?? [];
+		$GLOBALS['pfb_test_ifaddrs'] = $seed['ifaddrs'] ?? [];
 		$GLOBALS['pfb_test_interface_subnetv6'] = array_map(static fn (): string => '64', $seed['v6'] ?? []);
 		$this->seedStates(...array_map(fn (string $ip): string => str_contains($ip, ':') ? $this->v6InState($ip) : $this->v4State($ip), $all));
 		$this->seedTableMatches(...$all);
