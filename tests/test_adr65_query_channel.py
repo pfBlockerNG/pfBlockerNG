@@ -629,8 +629,8 @@ def _seed_blocked_domain(q: str) -> None:
     conftest.reset_pfb_globals) with one feed-block entry, for watcher-thread tests
     that must exercise the real global state, not a monkeypatched Snapshot."""
     P.pfb["python_blocking"] = True
-    P.dataDB[q] = {"log": "1", "index": 0, "important": False, "band": PRIO_FEED_BLOCK}
-    P.feedGroupIndexDB[0] = {"feed": "TestFeed", "group": "TestGroup"}
+    P._snapshot.data_db[q] = {"log": "1", "index": 0, "important": False, "band": PRIO_FEED_BLOCK}
+    P._snapshot.feed_group_index_db[0] = {"feed": "TestFeed", "group": "TestGroup"}
 
 
 def _assert_hostile_no_reply_then_barrier(

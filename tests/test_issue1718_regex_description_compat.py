@@ -15,8 +15,8 @@ def test_extra_hash_in_description_is_not_part_of_regex_name(tmp_path: Path, mon
 
     try:
         _initial_load(tmp_path, monkeypatch, _ini(encoded))
-        assert set(P.userRegexDB) == {"foo"}
-        assert P.userRegexDB["foo"]["re"].pattern == "alpha"
+        assert set(P._snapshot.user_regex_db) == {"foo"}
+        assert P._snapshot.user_regex_db["foo"]["re"].pattern == "alpha"
 
         swapped = P._build_swap_snapshot()
         assert swapped is not None

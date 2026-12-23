@@ -43,8 +43,7 @@ def _load_hsts_site_b(hsts_path: Path) -> dict[str, Any]:
     pfb_unbound.pfb["python_hsts"] = True
     pfb_unbound.pfb["pfb_py_hsts"] = str(hsts_path)
     pfb_unbound.pfb["pfb_py_status"] = str(hsts_path.parent / "pfb_py_status.json")
-    pfb_unbound._load_hsts_db()
-    return dict(pfb_unbound.hstsDB)
+    return pfb_unbound._load_hsts_db()
 
 
 def _load_hsts_site_a(hsts_path: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:

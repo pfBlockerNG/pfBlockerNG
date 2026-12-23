@@ -417,36 +417,25 @@ class TestManifestFallback:
 # --------------------------------------------------------------------------- #
 
 
-class TestInitGlobalAssignment:
-    """The init glue assigns the BuildResult into the matcher's module globals
-    (dataDB/zoneDB/whiteDB/feedGroupIndexDB) -- the exact dicts ``operate()`` builds
-    its ``containers`` from at query time (pfb_unbound.py:2660-2667). Mimic that
-    assignment and evaluate THROUGH the globals to prove the wiring + that the
-    query-time whiteDB application path is unchanged."""
+class TestDecisionsOverTheBuildResult:
+    """The maps of the BuildResult, as the ``containers`` that ``operate()`` evaluates, give the
+    golden decisions, and the query-time whiteDB application path is unchanged."""
 
-    def test_decisions_through_module_globals(self, tmp_path: Any) -> None:
+    def test_decisions_through_the_built_maps(self, tmp_path: Any) -> None:
         result = _build_from_manifest(tmp_path, top1m_enabled=False)
         config = _load_json("config.json")
 
-        # Exactly what init_standard does after a successful build.
-        pfb_unbound.dataDB = result.data_db
-        pfb_unbound.zoneDB = result.zone_db
-        pfb_unbound.feedGroupIndexDB = result.feed_group_index_db
-        pfb_unbound.whiteDB = result.white_db
-        pfb_unbound.hstsDB = {d: 0 for d in config.get("hsts_domains", [])}
-
         cfg = _build_cfg(config, has_white=bool(result.white_db))
-        # Build containers from the GLOBALS, mirroring operate().
         containers = {
-            "dataDB": pfb_unbound.dataDB,
-            "zoneDB": pfb_unbound.zoneDB,
-            "whiteDB": pfb_unbound.whiteDB,
-            "regexDB": pfb_unbound.regexDB,
-            "userRegexDB": pfb_unbound.userRegexDB,
-            "allowRegexDB": pfb_unbound.allowRegexDB,
-            "userAllowRegexDB": pfb_unbound.userAllowRegexDB,
-            "feedGroupIndexDB": pfb_unbound.feedGroupIndexDB,
-            "hstsDB": pfb_unbound.hstsDB,
+            "dataDB": result.data_db,
+            "zoneDB": result.zone_db,
+            "whiteDB": result.white_db,
+            "regexDB": {},
+            "userRegexDB": {},
+            "allowRegexDB": {},
+            "userAllowRegexDB": {},
+            "feedGroupIndexDB": result.feed_group_index_db,
+            "hstsDB": {d: 0 for d in config.get("hsts_domains", [])},
         }
         failures: list[str] = []
         for q_name, expected in GOLDEN_TOP1M_DISABLED.items():
@@ -455,28 +444,24 @@ class TestInitGlobalAssignment:
             label = _decision_label(dec)
             if label != expected["decision"]:
                 failures.append(f"{q_name}: expected {expected['decision']!r} got {label!r}")
-        assert not failures, "global-assignment decision mismatch:\n" + "\n".join(failures)
+        assert not failures, "built-maps decision mismatch:\n" + "\n".join(failures)
 
-    def test_whitelist_unblocks_through_globals(self, tmp_path: Any) -> None:
+    def test_whitelist_unblocks_through_the_built_maps(self, tmp_path: Any) -> None:
         # The query-time whiteDB application is unchanged: a listed domain whose
         # parent/self is in whiteDB resolves (whitelist), not blocked.
         result = _build_from_manifest(tmp_path, top1m_enabled=False)
         config = _load_json("config.json")
-        pfb_unbound.dataDB = result.data_db
-        pfb_unbound.zoneDB = result.zone_db
-        pfb_unbound.feedGroupIndexDB = result.feed_group_index_db
-        pfb_unbound.whiteDB = result.white_db
 
         cfg = _build_cfg(config, has_white=True)
         containers = {
-            "dataDB": pfb_unbound.dataDB,
-            "zoneDB": pfb_unbound.zoneDB,
-            "whiteDB": pfb_unbound.whiteDB,
+            "dataDB": result.data_db,
+            "zoneDB": result.zone_db,
+            "whiteDB": result.white_db,
             "regexDB": {},
             "userRegexDB": {},
             "allowRegexDB": {},
             "userAllowRegexDB": {},
-            "feedGroupIndexDB": pfb_unbound.feedGroupIndexDB,
+            "feedGroupIndexDB": result.feed_group_index_db,
             "hstsDB": {},
         }
         # adblock.com is BLOCKED (zone) but whiteDB un-blocks it -> resolves.

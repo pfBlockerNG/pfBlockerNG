@@ -388,10 +388,10 @@ class TestPurity:
 
     def test_parse_does_not_touch_module_globals(self) -> None:
         # parse_abp is pure -- the matcher DBs are untouched (not wired into build).
-        before = (dict(P.dataDB), dict(P.zoneDB))
+        before = (dict(P._snapshot.data_db), dict(P._snapshot.zone_db))
         P.parse_abp("||pure.example^")
         P.parse_abp(r"/re[0-9]+\.example$/")
-        assert (dict(P.dataDB), dict(P.zoneDB)) == before
+        assert (dict(P._snapshot.data_db), dict(P._snapshot.zone_db)) == before
 
 
 # --------------------------------------------------------------------------- #

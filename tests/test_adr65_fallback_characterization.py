@@ -58,8 +58,8 @@ class TestFactATrigger:
         feed_group_db: defaultdict[str, int] = defaultdict(int)
         pfb_unbound._load_zone_and_data_dbs(True, feed_group_db, 0)
 
-        assert dict(pfb_unbound.zoneDB) == {}
-        assert dict(pfb_unbound.dataDB) == {}
+        assert dict(pfb_unbound._snapshot.zone_db) == {}
+        assert dict(pfb_unbound._snapshot.data_db) == {}
         with open(status_path, encoding="utf-8") as fh:
             entries = json.load(fh)
         assert entries == []  # both parse-stage entries closed, none left open
@@ -79,8 +79,8 @@ class TestFactATrigger:
         feed_group_db: defaultdict[str, int] = defaultdict(int)
         pfb_unbound._load_zone_and_data_dbs(False, feed_group_db, 0)
 
-        assert dict(pfb_unbound.zoneDB) == {}
-        assert dict(pfb_unbound.dataDB) == {}
+        assert dict(pfb_unbound._snapshot.zone_db) == {}
+        assert dict(pfb_unbound._snapshot.data_db) == {}
         with open(status_path, encoding="utf-8") as fh:
             entries = json.load(fh)
         assert entries == []
@@ -153,9 +153,9 @@ class TestFactCStaleness:
         feed_group_db: defaultdict[str, int] = defaultdict(int)
         pfb_unbound._load_zone_and_data_dbs(dnsbl_built, feed_group_db, 0)
 
-        assert dict(pfb_unbound.dataDB) == {}
-        assert dict(pfb_unbound.zoneDB) == {}
-        assert "stale-orphan.uuidb003.com" not in pfb_unbound.dataDB
+        assert dict(pfb_unbound._snapshot.data_db) == {}
+        assert dict(pfb_unbound._snapshot.zone_db) == {}
+        assert "stale-orphan.uuidb003.com" not in pfb_unbound._snapshot.data_db
 
 
 # --------------------------------------------------------------------------- #
@@ -177,9 +177,9 @@ class TestFactDHstsIndependence:
         pfb_unbound.pfb["pfb_py_status"] = str(status_path)
         pfb_unbound.pfb_py_status_open("dnsbl", pfb_unbound.pfb["pfb_py_whitelist"], "parse", "prior failure")
 
-        pfb_unbound._load_whitelist_and_hsts_dbs(False)
+        hsts_db = pfb_unbound._load_whitelist_and_hsts_dbs(False)
 
-        assert "bad.uuidb004.example" in pfb_unbound.hstsDB
+        assert "bad.uuidb004.example" in hsts_db
         with open(status_path, encoding="utf-8") as fh:
             entries = json.load(fh)
         assert entries == []  # whitelist parse entry closed too

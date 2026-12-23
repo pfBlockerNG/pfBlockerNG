@@ -1,5 +1,5 @@
 """issue #1303: the two HSTS preload loaders (_build_swap_snapshot's hsts_db and
-_load_hsts_db's hstsDB) must skip blank/whitespace-only and '#'-comment lines --
+_load_hsts_db's result) must skip blank/whitespace-only and '#'-comment lines --
 the same contract _dnsbl_load_tld_wildcard_master() already has -- so a later step can ship
 pfb_py_hsts.txt with a '#' traceability header. A falsy-but-valid line like '0' MUST
 still survive: 'not suffix' is only safe because '' is the sole falsy str after
@@ -33,12 +33,11 @@ _JUNK_KEYS = {"# comment line", "#no-space", "", "   ", "\t", " x.com ", "a.b\r"
 
 
 def _load_via_site_b(hsts_path: Path) -> dict[str, Any]:
-    """Drive _load_hsts_db() (site B) -- the global hstsDB it fills."""
+    """Drive _load_hsts_db() (site B) -- the names it returns."""
     pfb_unbound.pfb["python_hsts"] = True
     pfb_unbound.pfb["pfb_py_hsts"] = str(hsts_path)
     pfb_unbound.pfb["pfb_py_status"] = str(hsts_path.parent / "pfb_py_status.json")
-    pfb_unbound._load_hsts_db()
-    return dict(pfb_unbound.hstsDB)
+    return pfb_unbound._load_hsts_db()
 
 
 def _load_via_site_a(hsts_path: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:

@@ -30,7 +30,7 @@ def test_empty_main_regex_marker_loads_no_user_regexes(tmp_path: Path, monkeypat
 
     try:
         assert P.init_standard(0, unboundmodule.module_env()) is True
-        assert dict(P.regexDB) == {}
+        assert P._snapshot.regex_db == {}
 
         swapped = P._build_swap_snapshot()
         assert swapped is not None

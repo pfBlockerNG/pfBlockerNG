@@ -84,7 +84,7 @@ def test_every_regex_list_row_blocks_its_domain_after_load(case: str, tmp_path: 
         assert swapped is not None
 
         # Then every row is in the user regex table and blocks its own domain
-        for label, table in (("start", P.userRegexDB), ("reload", swapped.user_regex_db)):
+        for label, table in (("start", P._snapshot.user_regex_db), ("reload", swapped.user_regex_db)):
             assert len(table) == len(rows), "{}: expected {} rows, got {}".format(label, len(rows), sorted(table))
             for _text, domain in rows:
                 hits = sorted(name for name, entry in table.items() if entry["re"].search(domain))

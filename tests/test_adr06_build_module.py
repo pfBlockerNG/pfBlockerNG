@@ -604,18 +604,18 @@ class TestBuildPurity:
 
     def test_does_not_mutate_module_globals(self) -> None:
         # build() must touch no module global (it operates only on locals it returns).
-        before_data = dict(pfb_unbound.dataDB)
-        before_zone = dict(pfb_unbound.zoneDB)
-        before_white = dict(pfb_unbound.whiteDB)
-        before_fgi = dict(pfb_unbound.feedGroupIndexDB)
+        before_data = dict(pfb_unbound._snapshot.data_db)
+        before_zone = dict(pfb_unbound._snapshot.zone_db)
+        before_white = dict(pfb_unbound._snapshot.white_db)
+        before_fgi = dict(pfb_unbound._snapshot.feed_group_index_db)
         result, _ = _run_build(top1m_enabled=False)
-        assert pfb_unbound.dataDB == before_data
-        assert pfb_unbound.zoneDB == before_zone
-        assert pfb_unbound.whiteDB == before_white
-        assert pfb_unbound.feedGroupIndexDB == before_fgi
+        assert pfb_unbound._snapshot.data_db == before_data
+        assert pfb_unbound._snapshot.zone_db == before_zone
+        assert pfb_unbound._snapshot.white_db == before_white
+        assert pfb_unbound._snapshot.feed_group_index_db == before_fgi
         # And the returned structures are NOT the module globals.
-        assert result.data_db is not pfb_unbound.dataDB
-        assert result.zone_db is not pfb_unbound.zoneDB
+        assert result.data_db is not pfb_unbound._snapshot.data_db
+        assert result.zone_db is not pfb_unbound._snapshot.zone_db
 
 
 # --------------------------------------------------------------------------- #

@@ -546,11 +546,11 @@ class TestPurityReentrancy:
 
     def test_no_global_mutation(self) -> None:
         # reconcile touches no matcher global (dataDB/zoneDB).
-        before_data = dict(P.dataDB)
-        before_zone = dict(P.zoneDB)
+        before_data = dict(P._snapshot.data_db)
+        before_zone = dict(P._snapshot.zone_db)
         _reconcile(_corpus_lines())
-        assert dict(P.dataDB) == before_data
-        assert dict(P.zoneDB) == before_zone
+        assert dict(P._snapshot.data_db) == before_data
+        assert dict(P._snapshot.zone_db) == before_zone
 
 
 # --------------------------------------------------------------------------- #

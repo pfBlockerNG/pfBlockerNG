@@ -234,9 +234,6 @@ class TestLoadZoneAndDataDbsLedgerWiring:
     to own (issue #1049 orphan class); neither state reads a file."""
 
     def setup_method(self) -> None:
-        pfb_unbound.zoneDB = defaultdict(list)
-        pfb_unbound.dataDB = defaultdict(list)
-        pfb_unbound.feedGroupIndexDB = defaultdict(list)
         pfb_unbound.pfb["zoneDB"] = False
         pfb_unbound.pfb["dataDB"] = False
         pfb_unbound.pfb["python_blacklist"] = False
@@ -273,8 +270,8 @@ class TestLoadZoneAndDataDbsLedgerWiring:
 
         pfb_unbound._load_zone_and_data_dbs(False, _new_feed_group_db(), 0)
 
-        assert dict(pfb_unbound.zoneDB) == {}
-        assert dict(pfb_unbound.dataDB) == {}
+        assert dict(pfb_unbound._snapshot.zone_db) == {}
+        assert dict(pfb_unbound._snapshot.data_db) == {}
         assert _read_status_file(pfb_unbound.pfb["pfb_py_status"]) == []
 
 
@@ -284,7 +281,6 @@ class TestLoadHstsDbLedgerWiring:
     a fault production could never hit)."""
 
     def setup_method(self) -> None:
-        pfb_unbound.hstsDB = defaultdict(str)
         pfb_unbound.pfb["hstsDB"] = False
         pfb_unbound.pfb["python_hsts"] = True
 
@@ -330,10 +326,10 @@ class TestLoadHstsDbLedgerWiring:
 
         monkeypatch.undo()
 
-        pfb_unbound._load_hsts_db()
+        hsts_db = pfb_unbound._load_hsts_db()
 
         assert _read_status_file(pfb_unbound.pfb["pfb_py_status"]) == []
-        assert "bad.example" in pfb_unbound.hstsDB
+        assert "bad.example" in hsts_db
 
     def test_file_removed_after_failure_closes_the_orphaned_entry(self, tmp_path: Any, monkeypatch: Any) -> None:
         hsts_path = tmp_path / "pfb_py_hsts.txt"
@@ -405,8 +401,6 @@ class TestLoadWhitelistAndHstsDbsLedgerWiring:
     still self-gates on ``python_hsts``/file presence via ``_load_hsts_db``."""
 
     def setup_method(self) -> None:
-        pfb_unbound.whiteDB = defaultdict(str)
-        pfb_unbound.hstsDB = defaultdict(str)
         pfb_unbound.pfb["whiteDB"] = False
         pfb_unbound.pfb["hstsDB"] = False
         pfb_unbound.pfb["python_hsts"] = True
@@ -423,11 +417,11 @@ class TestLoadWhitelistAndHstsDbsLedgerWiring:
         # Before-state: the whitelist entry is genuinely open first.
         assert len(_read_status_file(pfb_unbound.pfb["pfb_py_status"])) == 1
 
-        pfb_unbound._load_whitelist_and_hsts_dbs(True)
+        hsts_db = pfb_unbound._load_whitelist_and_hsts_dbs(True)
 
         assert _read_status_file(pfb_unbound.pfb["pfb_py_status"]) == []
         # HSTS still ran normally -- only the manifest-shadowed whitelist load was skipped.
-        assert "bad.example" in pfb_unbound.hstsDB
+        assert "bad.example" in hsts_db
 
     def test_blacklist_off_closes_preexisting_whitelist_and_hsts_entries(self, tmp_path: Any) -> None:
         wl_path = tmp_path / "whitelist.txt"
@@ -459,11 +453,11 @@ class TestLoadWhitelistAndHstsDbsLedgerWiring:
         pfb_unbound.pfb["python_blacklist"] = True
         pfb_unbound.pfb_py_status_open("dnsbl", str(wl_path), "parse", "boom")
 
-        pfb_unbound._load_whitelist_and_hsts_dbs(False)
+        hsts_db = pfb_unbound._load_whitelist_and_hsts_dbs(False)
 
-        assert dict(pfb_unbound.whiteDB) == {}
+        assert dict(pfb_unbound._snapshot.white_db) == {}
         assert _read_status_file(pfb_unbound.pfb["pfb_py_status"]) == []
-        assert "bad.example" in pfb_unbound.hstsDB
+        assert "bad.example" in hsts_db
 
 
 class TestLoadSafeSearchDbLedgerWiring:

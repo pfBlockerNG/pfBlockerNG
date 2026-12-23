@@ -103,19 +103,21 @@ def test_init_standard_reports_duration_and_the_exact_loaded_total(tmp_path: Pat
     assert match is not None, f"no duration/entry count in: {loaded[0]!r}"
     assert float(match.group(1)) >= 0.0
 
-    data_len = len(pfb_unbound.dataDB)
-    zone_len = len(pfb_unbound.zoneDB)
+    data_len = len(pfb_unbound._snapshot.data_db)
+    zone_len = len(pfb_unbound._snapshot.zone_db)
     assert data_len, "fixture built no dataDB rows; the count assertion below would be vacuous"
     assert zone_len, "fixture built no zoneDB rows; dropping the zoneDB term would go unnoticed"
     assert data_len != zone_len, "equal halves make a swapped/duplicated term invisible"
-    assert len(pfb_unbound.userRegexDB), "fixture loaded no user regex; the regex term would be vacuous"
-    assert len(pfb_unbound.whiteDB), "fixture loaded no whitelist; the whitelist term would be vacuous"
-    assert len(pfb_unbound.allowRegexDB), "fixture loaded no allow-regex; half the regex term would be vacuous"
+    assert len(pfb_unbound._snapshot.user_regex_db), "fixture loaded no user regex; the regex term would be vacuous"
+    assert len(pfb_unbound._snapshot.white_db), "fixture loaded no whitelist; the whitelist term would be vacuous"
+    assert len(pfb_unbound._snapshot.allow_regex_db), (
+        "fixture loaded no allow-regex; half the regex term would be vacuous"
+    )
 
     # Each structure is asserted against its own live length, so no term can be
     # dropped, swapped or folded into another without changing the line.
     assert int(match.group(2)) == data_len + zone_len
-    regex_len = len(pfb_unbound.regexDB) + len(pfb_unbound.allowRegexDB)
-    regex_len += len(pfb_unbound.userRegexDB) + len(pfb_unbound.userAllowRegexDB)
+    regex_len = len(pfb_unbound._snapshot.regex_db) + len(pfb_unbound._snapshot.allow_regex_db)
+    regex_len += len(pfb_unbound._snapshot.user_regex_db) + len(pfb_unbound._snapshot.user_allow_regex_db)
     assert int(match.group(3)) == regex_len
-    assert int(match.group(4)) == len(pfb_unbound.whiteDB)
+    assert int(match.group(4)) == len(pfb_unbound._snapshot.white_db)

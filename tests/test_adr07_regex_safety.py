@@ -996,9 +996,9 @@ def _user_regex_loads(
     pfb_unbound._regex_warned.update(stale_warnings)
     try:
         assert pfb_unbound.init_standard(0, unboundmodule.module_env()) is True
-        initial = dict(pfb_unbound.userRegexDB)
-        feed_initial = dict(pfb_unbound.regexDB)
-        user_allow_initial = dict(pfb_unbound.userAllowRegexDB)
+        initial = dict(pfb_unbound._snapshot.user_regex_db)
+        feed_initial = dict(pfb_unbound._snapshot.regex_db)
+        user_allow_initial = dict(pfb_unbound._snapshot.user_allow_regex_db)
         count_initial = emitted.get(pfb_unbound.pfb["pfb_py_regex_count"])
         snapshot_count_initial = pfb_unbound._snapshot.regex_count
         warned_after_init = set(pfb_unbound._regex_warned)

@@ -124,16 +124,9 @@ def reset_pfb_globals() -> None:
         "pfb_py_control": "pfb_py_control",
         "pfb_py_control_applied": "pfb_py_control.applied",
     }
-    pfb_unbound.dataDB = defaultdict(list)
-    pfb_unbound.zoneDB = defaultdict(list)
     pfb_unbound.decisionDB = pfb_unbound._LruCache(0)  # real type at the 10000 default bound -> logic tests never evict
     pfb_unbound._dnsbl_last_event = None
     pfb_unbound.safeSearchDB = defaultdict(list)
-    pfb_unbound.feedGroupIndexDB = defaultdict(list)
-    pfb_unbound.regexDB = defaultdict(str)
-    pfb_unbound.allowRegexDB = defaultdict(str)
-    pfb_unbound.userRegexDB = defaultdict(str)
-    pfb_unbound.userAllowRegexDB = defaultdict(str)
     # ADR-07 P7: reset the per-pattern warn rate-limit so each test starts with a clean
     # runtime warn bookkeeping.
     pfb_unbound._regex_warned.clear()
@@ -142,29 +135,24 @@ def reset_pfb_globals() -> None:
     pfb_unbound._allow_regex_index = None
     pfb_unbound._user_block_regex_index = None
     pfb_unbound._user_allow_regex_index = None
-    pfb_unbound.whiteDB = defaultdict(str)
-    pfb_unbound.hstsDB = defaultdict(str)
     pfb_unbound.gpListDB = defaultdict(str)
     pfb_unbound.gpNetDB = []
     pfb_unbound.noAAAADB = defaultdict(str)
 
     # ADR-10 P2: init_standard bundles the matcher strata into ONE immutable Snapshot
-    # and operate() reads every stratum off it. Mirror that here: build the single
-    # ``_snapshot`` ref from the SAME dict objects assigned above, so a test helper that
-    # mutates a global dict IN PLACE (e.g. ``pfb_unbound.dataDB[name] = ...``) is visible
-    # through the snapshot -- exactly as the shared dict objects behave at runtime
-    # between reloads. (A reload rebuilds the whole Snapshot; tests that need a fresh
-    # snapshot rebind ``pfb_unbound._snapshot`` themselves.)
+    # and operate() reads every stratum off it. Mirror that here with empty maps: a test
+    # helper fills them IN PLACE (e.g. ``pfb_unbound._snapshot.data_db[name] = ...``), and a
+    # test that needs a fresh snapshot rebinds ``pfb_unbound._snapshot`` itself.
     pfb_unbound._snapshot = pfb_unbound.Snapshot(
-        data_db=pfb_unbound.dataDB,
-        zone_db=pfb_unbound.zoneDB,
-        white_db=pfb_unbound.whiteDB,
-        regex_db=pfb_unbound.regexDB,
-        allow_regex_db=pfb_unbound.allowRegexDB,
-        user_regex_db=pfb_unbound.userRegexDB,
-        user_allow_regex_db=pfb_unbound.userAllowRegexDB,
-        feed_group_index_db=pfb_unbound.feedGroupIndexDB,
-        hsts_db=pfb_unbound.hstsDB,
+        data_db={},
+        zone_db={},
+        white_db={},
+        regex_db={},
+        allow_regex_db={},
+        user_regex_db={},
+        user_allow_regex_db={},
+        feed_group_index_db={},
+        hsts_db={},
         important_rules=False,
     )
 

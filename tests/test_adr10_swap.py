@@ -20,11 +20,16 @@ shape -- None and raising builder).
 
 from __future__ import annotations
 
+import gc
+import json
 import re
 import sys
+import weakref
+from pathlib import Path
 from typing import Any
 
 import pytest
+import unboundmodule
 
 import pfb_unbound as P
 from pfb_unbound import _db_flush_dnsbl, _dnsbl_stats_wanted
@@ -599,3 +604,55 @@ class TestSwapOpensDnsblStatsDb:
         assert P.pfb["sqlite3_dnsbl_con"]
         assert P._db_conns[P.DB_DNSBL] is first_con, "an already-open stats DB must not be reconnected by the swap"
         assert first_con.execute("SELECT counter FROM dnsbl WHERE groupname = 'Upstream'").fetchone() == (7,)
+
+
+class _Marker:
+    """A value put into a loaded map, to see whether the map is still held in memory."""
+
+
+class TestReloadReleasesTheStartupLists:
+    """issue #5499: after a data reload nothing holds the lists that the start loaded."""
+
+    @pytest.mark.parametrize("manifest", [True, False], ids=["lists loaded at the start", "no manifest at the start"])
+    def test_every_startup_map_is_released(self, tmp_path: Path, monkeypatch: Any, manifest: bool) -> None:
+        # Given the module as the real init starts it, with a marker in every map of its snapshot
+        def publish(name: str) -> None:
+            (tmp_path / "feed.raw").write_text(name + "\n", encoding="utf-8")
+            feeds = [{"raw": "feed.raw", "feed": "F", "group": "G", "log_flag": "1"}]
+            manifest_text = json.dumps({"version": 1, "config": {}, "feeds": feeds})
+            (tmp_path / "pfb_py_sources.json").write_text(manifest_text, encoding="utf-8")
+
+        if manifest:
+            publish("start.example.com")
+        (tmp_path / "pfb_unbound.ini").write_text("[MAIN]\npython_enable = true\n", encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "stderr", sys.stderr)  # init replaces it
+        for key in ("mod_maxminddb_e", "mod_threading_e", "mod_sqlite3_e"):
+            P.pfb[key] = "stub"
+        P.pfb["mod_sqlite3"] = False
+        P.pfb["mod_threading"] = False
+        try:
+            assert P.init_standard(0, unboundmodule.module_env()) is True
+            assert set(P._snapshot.data_db) == ({"start.example.com"} if manifest else set())
+            markers = {}
+            for name, startup_map in P._snapshot.containers().items():
+                if not name.endswith("DB"):
+                    continue  # the PSL rules and the flags are no maps of a list
+                marker = _Marker()
+                startup_map["marker"] = marker
+                markers[name] = weakref.ref(marker)
+            del startup_map, marker
+            gc.collect()
+            assert len(markers) == 9, sorted(markers)
+            assert [name for name, ref in markers.items() if ref() is None] == [], "the live maps must hold them"
+
+            # When a data reload replaces the snapshot
+            publish("reload.example.com")
+            assert P.rebuild_and_swap(P._build_swap_snapshot) is True
+            assert set(P._snapshot.data_db) == {"reload.example.com"}
+
+            # Then no startup map is in memory any more
+            gc.collect()
+            assert [name for name, ref in markers.items() if ref() is not None] == []
+        finally:
+            P.deinit(0)

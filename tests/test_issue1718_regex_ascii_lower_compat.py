@@ -39,7 +39,7 @@ def test_user_regex_preserves_raw_patterns_and_matches_case_insensitively(tmp_pa
     try:
         _initial_load(tmp_path, monkeypatch, _ini(encoded))
         for name, (pattern, matching_query, non_matching_query) in expected.items():
-            compiled = P.userRegexDB[name]["re"]
+            compiled = P._snapshot.user_regex_db[name]["re"]
             assert compiled.pattern == pattern
             assert compiled.flags & re.IGNORECASE
             assert compiled.search(matching_query), (name, matching_query)

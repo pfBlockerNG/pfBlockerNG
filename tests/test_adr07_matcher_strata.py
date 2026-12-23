@@ -525,4 +525,4 @@ def test_module_init_defaults_present() -> None:
     # must be importable -- a smoke check that the matcher's band scale loaded.
     assert pfb_unbound.PRIO_USER_ALLOW == 6
     assert pfb_unbound.PRIO_FEED_BLOCK == 1
-    assert "allowRegexDB" in pfb_unbound.__annotations__
+    assert "allow_regex_db" in pfb_unbound.Snapshot.__annotations__

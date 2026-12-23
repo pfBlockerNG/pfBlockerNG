@@ -167,7 +167,7 @@ def test_a_listed_confusable_target_of_a_whitelisted_alias_stays_blocked_and_is_
     pfb_unbound.pfb["python_idn_block_malicious"] = False
     pfb_unbound.pfb["python_idn_escalate_suspicious"] = False
     confusable = "xn--pple-43d.com"
-    pfb_unbound.regexDB["rule"] = _regex_entry("^xn--pple")
+    pfb_unbound._snapshot.regex_db["rule"] = _regex_entry("^xn--pple")
     pfb_unbound.pfb["regexDB"] = True
     add_white("alias.com", wildcard=False)
     for _ in range(2):

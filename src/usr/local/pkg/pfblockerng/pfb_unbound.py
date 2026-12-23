@@ -381,21 +381,12 @@ from configparser import ConfigParser
 # without assignment (PEP 526) so type checkers can resolve them across the
 # functions that reference them via `global`; no runtime object is created.
 rcodeDB: dict[int, str]
-dataDB: defaultdict[str, Any]
-zoneDB: defaultdict[str, Any]
-regexDB: defaultdict[str, Any]
-allowRegexDB: defaultdict[str, Any]
-userRegexDB: defaultdict[str, Any]
-userAllowRegexDB: defaultdict[str, Any]
-hstsDB: defaultdict[str, Any]
-whiteDB: defaultdict[str, Any]
 gpListDB: defaultdict[str, Any]
 gpNetDB: list[ipaddress.IPv4Network | ipaddress.IPv6Network]
 noAAAADB: defaultdict[str, Any]
 decisionDB: _LruCache
 _dnsbl_last_event: Any = None
 safeSearchDB: defaultdict[str, Any]
-feedGroupIndexDB: defaultdict[int, Any]
 maxmindReader: Any
 
 # ADR-10: the single module-level reference to the current immutable matcher
@@ -1473,13 +1464,14 @@ def warn_if_legacy_control_enabled(enabled: bool) -> None:
         )
 
 
-def _load_hsts_db() -> None:
-    """Parse the HSTS preload file (``pfb["pfb_py_hsts"]``) into ``hstsDB`` --
+def _load_hsts_db() -> dict[str, Any]:
+    """Parse the HSTS preload file (``pfb["pfb_py_hsts"]``) and return its names --
     gated on ``pfb["python_hsts"]`` (not on the ADR-06 manifest: hstsDB is NOT
     part of the manifest build). Extracted out of init_standard for unit-testability."""
+    hsts_db: dict[str, Any] = {}
     if not (pfb["python_hsts"] and os.path.isfile(pfb["pfb_py_hsts"])):
         pfb_py_status_close("dnsbl", pfb["pfb_py_hsts"], "parse")
-        return
+        return hsts_db
     try:
         with open(pfb["pfb_py_hsts"], encoding="utf-8", errors="replace") as hsts:
             for line in hsts:
@@ -1487,12 +1479,13 @@ def _load_hsts_db() -> None:
                 key = line.strip()
                 if not key or key.startswith("#"):
                     continue
-                hstsDB[key] = 0
+                hsts_db[key] = 0
             pfb["hstsDB"] = True
         pfb_py_status_close("dnsbl", pfb["pfb_py_hsts"], "parse")
     except Exception as e:
         sys.stderr.write("[pfBlockerNG]: Failed to load: {}: {}".format(pfb["pfb_py_hsts"], e))
         pfb_py_status_open("dnsbl", pfb["pfb_py_hsts"], "parse", "Failed to load: {}: {}".format(pfb["pfb_py_hsts"], e))
+    return hsts_db
 
 
 def _load_zone_and_data_dbs(dnsbl_built: bool, feed_group_db: defaultdict[str, int], feed_group_index: int) -> int:
@@ -1504,12 +1497,13 @@ def _load_zone_and_data_dbs(dnsbl_built: bool, feed_group_db: defaultdict[str, i
     return feed_group_index
 
 
-def _load_whitelist_and_hsts_dbs(dnsbl_built: bool) -> None:
+def _load_whitelist_and_hsts_dbs(dnsbl_built: bool) -> dict[str, Any]:
     """ADR-65: the legacy whitelist CSV loader is RETIRED -- close its parse-stage
     entry unconditionally. HSTS is INDEPENDENT of the manifest/blacklist gate
-    (Semantic 4): ``_load_hsts_db`` self-gates on ``python_hsts`` + file presence."""
+    (Semantic 4): ``_load_hsts_db`` self-gates on ``python_hsts`` + file presence.
+    Returns the HSTS names."""
     pfb_py_status_close("dnsbl", pfb["pfb_py_whitelist"], "parse")
-    _load_hsts_db()
+    return _load_hsts_db()
 
 
 def _close_dnsbl_loader_entries_when_disabled() -> None:
@@ -1632,21 +1626,12 @@ def init_standard(id: int, env: module_env) -> bool:
     global \
         pfb, \
         rcodeDB, \
-        dataDB, \
-        zoneDB, \
-        regexDB, \
-        allowRegexDB, \
-        userRegexDB, \
-        userAllowRegexDB, \
-        hstsDB, \
-        whiteDB, \
         decisionDB, \
         _dnsbl_last_event, \
         noAAAADB, \
         gpListDB, \
         gpNetDB, \
         safeSearchDB, \
-        feedGroupIndexDB, \
         maxmindReader, \
         pfb_task_queue, \
         pfb_worker_thread, \
@@ -1926,20 +1911,21 @@ def init_standard(id: int, env: module_env) -> bool:
         "youtube",
     )
 
-    # Initialize dicts/lists
-    dataDB = defaultdict(list)
-    zoneDB = defaultdict(list)
+    # Initialize dicts/lists. The maps the snapshot holds are locals: a module global would keep the
+    # lists loaded here in memory after a reload replaces the snapshot (issue #5499).
+    dataDB: dict[str, Any] = {}
+    zoneDB: dict[str, Any] = {}
     # Built with the preset cap; the configured value (read from the ini below) is
     # applied to .maxsize while the cache is still empty.
     decisionDB = _LruCache(pfb["decisiondb_max"])
     _dnsbl_last_event = None
     safeSearchDB = defaultdict(list)
-    feedGroupIndexDB = defaultdict(list)
+    feedGroupIndexDB: dict[int, Any] = {}
 
-    regexDB = defaultdict(str)
-    allowRegexDB = defaultdict(str)
-    userRegexDB = defaultdict(str)
-    userAllowRegexDB = defaultdict(str)
+    regexDB: dict[str, Any] = {}
+    allowRegexDB: dict[str, Any] = {}
+    userRegexDB: dict[str, Any] = {}
+    userAllowRegexDB: dict[str, Any] = {}
     psl_rules = PslRules()
     # ADR-07: clear the runtime warn rate-limit on a (re)load so a fresh regex set
     # starts with clean warn bookkeeping.
@@ -1952,8 +1938,8 @@ def init_standard(id: int, env: module_env) -> bool:
     _allow_regex_index = None
     _user_block_regex_index = None
     _user_allow_regex_index = None
-    whiteDB = defaultdict(str)
-    hstsDB = defaultdict(str)
+    whiteDB: dict[str, Any] = {}
+    hstsDB: dict[str, Any] = {}
     gpListDB = defaultdict(str)
     gpNetDB = []
     noAAAADB = defaultdict(str)
@@ -2131,8 +2117,7 @@ def init_standard(id: int, env: module_env) -> bool:
             builtin_log_flag = "0"
             build_result = dnsbl_build_from_manifest(pfb["pfb_py_sources"])
             if build_result is not None:
-                # Atomic assign of the freshly-built structures into the module
-                # globals (build() mutated nothing global; this is the swap).
+                # The freshly-built structures; the snapshot below takes them.
                 dataDB = build_result.data_db
                 zoneDB = build_result.zone_db
                 feedGroupIndexDB = build_result.feed_group_index_db
@@ -2181,7 +2166,7 @@ def init_standard(id: int, env: module_env) -> bool:
             feedGroupDB.clear()
 
             # Whitelist/HSTS dicts -- or close their entries when the blacklist gate is off.
-            _load_whitelist_and_hsts_dbs(dnsbl_built)
+            hstsDB = _load_whitelist_and_hsts_dbs(dnsbl_built)
 
             # Emit the admitted regex total (feed and user, block and allow) for PHP's
             # DNSBL_Regex alias, even when only feed regex is enabled.
@@ -2231,14 +2216,14 @@ def init_standard(id: int, env: module_env) -> bool:
 
     # ADR-10: BUNDLE the loaded matcher strata into ONE immutable Snapshot and
     # install it through the shared fail-closed rebuild_and_swap(). Up to here init
-    # populated the scratch globals (dataDB/zoneDB/whiteDB/regexDB/allowRegexDB/userRegexDB/
+    # populated the scratch locals (dataDB/zoneDB/whiteDB/regexDB/allowRegexDB/userRegexDB/
     # userAllowRegexDB/feedGroupIndexDB/hstsDB) exactly as before -- from the manifest build(), plus
     # the user REGEX ini and the HSTS file; the
     # ``important_rules`` fast-path gate sits in pfb["important_rules"]. The builder
     # closure wraps those SAME dict objects into a fresh Snapshot (no copy, no shape
     # change), and rebuild_and_swap is the SINGLE place the ``_snapshot`` ref is bound
     # (one GIL-atomic store; the zero-downtime reload-watcher reuses this same point). It
-    # runs on BOTH the python_enable and the else (empty defaultdicts) paths, so a
+    # runs on BOTH the python_enable and the else (empty dicts) paths, so a
     # snapshot is always present for operate(). Decision-identical to the old per-global
     # read -- the same dict objects, just bundled (pinned by the retained ADR-06/07
     # oracles). Net init behaviour is UNCHANGED: this builder never returns None (so the
@@ -7358,7 +7343,7 @@ def dnsbl_build_from_manifest(manifest_path: str) -> BuildResult | None:
     This is the ADR-06 init swap point: a pure ``(manifest+raw) -> BuildResult``
     step (build() mutates no global) that a future zero-downtime reload can run on a
     background thread and atomically swap in. This phase only calls it synchronously
-    at init and assigns the result into the module globals -- no background/restart-
+    at init, which puts the result into the first snapshot -- no background/restart-
     free behaviour is added here.
 
     The manifest carries ``feeds`` (one row per raw feed file) and a ``config`` block.

@@ -81,17 +81,17 @@ def _psl_rules(lines: list[str], *_ignored: object) -> pfb_unbound.PslRules:
 
 
 def add_data(domain: str, log: str = "1", index: int = 0) -> None:
-    pfb_unbound.dataDB[domain] = {"log": log, "index": index, "band": 1}
+    pfb_unbound._snapshot.data_db[domain] = {"log": log, "index": index, "band": 1}
     pfb_unbound.pfb["dataDB"] = True
 
 
 def add_zone(domain: str, log: str = "1", index: int = 0) -> None:
-    pfb_unbound.zoneDB[domain] = {"log": log, "index": index, "band": 1}
+    pfb_unbound._snapshot.zone_db[domain] = {"log": log, "index": index, "band": 1}
     pfb_unbound.pfb["zoneDB"] = True
 
 
 def add_white(domain: str, wildcard: bool = False) -> None:
-    pfb_unbound.whiteDB[domain] = wildcard
+    pfb_unbound._snapshot.white_db[domain] = wildcard
     pfb_unbound.pfb["whiteDB"] = True
 
 
@@ -101,12 +101,12 @@ def add_noaaaa(domain: str, wildcard: bool = False) -> None:
 
 
 def add_hsts(domain: str) -> None:
-    pfb_unbound.hstsDB[domain] = 0
+    pfb_unbound._snapshot.hsts_db[domain] = 0
     pfb_unbound.pfb["hstsDB"] = True
 
 
 def set_feed_group(index: int, feed: str, group: str) -> None:
-    pfb_unbound.feedGroupIndexDB[index] = {"feed": feed, "group": group}
+    pfb_unbound._snapshot.feed_group_index_db[index] = {"feed": feed, "group": group}
     pfb_unbound._snapshot.group_epochs.setdefault((group, "custom"), "fixture-epoch")
 
 
@@ -2188,9 +2188,9 @@ class TestOperateDnsbl:
         elif cover == "parent zone":
             add_zone("sub.com")
         elif cover == "user regex":
-            pfb_unbound.userRegexDB["rule"] = _regex_entry(r"^evil\.")
+            pfb_unbound._snapshot.user_regex_db["rule"] = _regex_entry(r"^evil\.")
         elif cover == "feed regex":
-            pfb_unbound.regexDB["rule"] = _regex_entry(r"^evil\.")
+            pfb_unbound._snapshot.regex_db["rule"] = _regex_entry(r"^evil\.")
         elif cover == "tld allow":
             pfb_unbound.pfb["tld_allow"] = True
             pfb_unbound.pfb["tld_allow_list"] = ["net"]
@@ -2211,7 +2211,7 @@ class TestOperateDnsbl:
     @pytest.mark.parametrize("qtype", [43, 48])
     def test_regex_entry_alone_blocks_ds_and_dnskey(self, monkeypatch: Any, qtype: int) -> None:
         self._enable(monkeypatch)
-        pfb_unbound.regexDB["rule"] = _regex_entry(r"^ads\.")
+        pfb_unbound._snapshot.regex_db["rule"] = _regex_entry(r"^ads\.")
         rows = self._capture_dnsbl_rows(monkeypatch)
         self._assert_nodata_block(self._ask("ads.net.", qtype), "ads.net", self.TYPE_TEXT[qtype])
         assert [row[10] for row in rows] == [self.TYPE_TEXT[qtype]], (
@@ -2233,7 +2233,7 @@ class TestOperateDnsbl:
     def test_regex_block_applies_to_any_type(self, monkeypatch: Any) -> None:
         self._enable(monkeypatch)
         pfb_unbound.pfb["regexDB"] = True
-        pfb_unbound.regexDB["bad-pattern"] = _regex_entry(r"evil")
+        pfb_unbound._snapshot.regex_db["bad-pattern"] = _regex_entry(r"evil")
         qstate = make_qstate("evil-domain.com.", qtype=10, q_ip="192.168.1.66")
         pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
         assert qstate.ext_state[0] == MODULE_FINISHED, f"expected {MODULE_FINISHED!r}, got {qstate.ext_state[0]!r}"
@@ -2572,7 +2572,7 @@ class TestOperateDnsbl:
     def test_regex_block(self, monkeypatch: Any) -> None:
         self._enable(monkeypatch)
         pfb_unbound.pfb["regexDB"] = True
-        pfb_unbound.regexDB["bad-pattern"] = _regex_entry(r"evil")
+        pfb_unbound._snapshot.regex_db["bad-pattern"] = _regex_entry(r"evil")
         qstate = make_qstate("evil-domain.com.", qtype=RR_A)
         rcd = pfb_unbound.operate(0, MODULE_EVENT_NEW, qstate, None)
         assert rcd is True, f"expected True, got {rcd!r}"
@@ -2585,7 +2585,7 @@ class TestOperateDnsbl:
         pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_CONFUSABLE
         pfb_unbound.pfb["python_idn_block_malicious"] = False
         pfb_unbound.pfb["python_idn_escalate_suspicious"] = False
-        pfb_unbound.regexDB["user-overlap"] = _regex_entry(r"xn--bnk-1ce")
+        pfb_unbound._snapshot.regex_db["user-overlap"] = _regex_entry(r"xn--bnk-1ce")
         logs: list[tuple[str, str]] = []
         monkeypatch.setattr(pfb_unbound, "pfb_log", lambda path, line: logs.append((path, line)))
 
@@ -2680,7 +2680,7 @@ class TestOperateDnsbl:
         pfb_unbound.pfb["idn_mode"] = pfb_unbound.IDN_MODE_CONFUSABLE
         pfb_unbound.pfb["python_idn_block_malicious"] = False
         pfb_unbound.pfb["python_idn_escalate_suspicious"] = False
-        pfb_unbound.regexDB["user-overlap"] = _regex_entry(r"xn--bnk-1ce")
+        pfb_unbound._snapshot.regex_db["user-overlap"] = _regex_entry(r"xn--bnk-1ce")
         add_white("xn--bnk-1ce.com", wildcard=False)
         logs: list[tuple[str, str]] = []
         monkeypatch.setattr(pfb_unbound, "pfb_log", lambda path, line: logs.append((path, line)))
