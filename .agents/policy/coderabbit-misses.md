@@ -13,6 +13,7 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `fd71c4765`  core: close the failure of a feed's copy when a Reload parses it again (#5337)  (#5489) — not requested (owner); Codex and Leveret triaged
 - `306c3d6b0`  feeds: hide known secrets only in the logs, instead of guessing at URLs  (#5549) — two quota notices, no review; Codex and Leveret triaged
 - `acffb41f9`  smoke: read the aliases of the Group Policies test where they are set  (#5671) — quota notice, no review; Codex and Leveret triaged
 - `3460d7234`  smoke: read a section that is an empty list as config.xml stores it  (#5560) — quota notice, no review; Codex and Leveret triaged
