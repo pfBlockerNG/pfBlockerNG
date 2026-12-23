@@ -58,7 +58,7 @@ type Settings struct {
 // PipelineFeed is a configured deny feed: Name ends "_v4" or "_v6", Alias is its logical set, Text its first parse and Scope
 // what it blocks.
 // Prepared: the caller already ran the feed's per-feed stage (a GeoIP continent, only aggregated), so a change snapshots Text
-// as it is. NoSuppress: the list is never suppressed (a group's custom list, a continent: today's alias loop reads them
+// as it is. NoSuppress: the list is never suppressed (a group's typed custom list, a continent: today's alias loop reads them
 // beside the suppression pass).
 type PipelineFeed struct {
 	Name, Alias, Text    string

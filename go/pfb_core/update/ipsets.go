@@ -175,7 +175,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		}
 		for _, l := range g.lists {
 			cfg.Feeds = append(cfg.Feeds, ipset.PipelineFeed{Name: l.name, Alias: strconv.Itoa(i), Text: l.text, Prepared: l.geo,
-				NoSuppress: l.geo || l.custom, Scope: scope, Kind: l.kind()})
+				NoSuppress: l.geo || l.kind() == ipset.TypedCustom, Scope: scope, Kind: l.kind()})
 			order = append(order, l.name)
 			// a change the caller did not name (an Update that failed before its state was saved) is found here, and so is a
 			// member whose processing flags changed with its list unchanged (a feed that became a custom list, or whose group's
@@ -383,7 +383,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	return out, nil
 }
 
-// kept are the files of g's GeoIP and Custom Lists, which neither a suppression nor an unlock opens. Build has written them.
+// kept are the files of g's GeoIP and Custom Lists, which no unlock opens, a resolved one included. Build has written them.
 func (s IPSets) kept(g ipGroup) []string {
 	var files []string
 	for _, l := range g.lists {
