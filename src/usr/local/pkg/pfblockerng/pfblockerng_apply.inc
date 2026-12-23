@@ -4060,7 +4060,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						if (!file_exists("{$pfb['aliasdir']}/{$cc_alias}.txt")) {
 							$pfctlck = 0;
 						}
-						// issue #5211: whether this pass published the alias file (into an empty table, its data, or the placeholder)
+						// issue #5211: whether this pass published the alias file (into an empty table, its data, or the placeholder); a later
+						// publication that fails leaves an earlier one in place
 						$geoip_published = FALSE;
 						if (empty($pfctlck) && file_exists("{$pfbfolder}/{$cc_alias}.txt")) {
 							// issue #4191: a mirror that cannot be published drops the baseline, so the next pass publishes again
@@ -4118,10 +4119,11 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									// Save Continent data to aliastable folder. Data that was not saved whole (a short write) keeps the last
 									// good alias; it, or a mirror that cannot be published, drops the baseline just advanced, so the next pass
 									// finds the data changed and publishes again (issue #4191).
-									$geoip_published = $geoip_saved
-									    && pfb_alias_mirror_copy("{$pfbfolder}/{$cc_alias}.txt", "{$pfb['aliasdir']}/{$cc_alias}.txt");
-									if (!$geoip_published) {
+									if (!$geoip_saved
+									    || !pfb_alias_mirror_copy("{$pfbfolder}/{$cc_alias}.txt", "{$pfb['aliasdir']}/{$cc_alias}.txt")) {
 										unlink_if_exists("{$pfborig}/{$cc_alias}.orig");
+									} else {
+										$geoip_published = TRUE;
 									}
 								}
 
@@ -4141,9 +4143,10 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 
 									@file_put_contents("{$pfbfolder}/{$cc_alias}.txt", "{$p_ip}\n", LOCK_EX);
 									// issue #4191: as above, an unpublished placeholder leaves the change for the next pass
-									$geoip_published = pfb_alias_mirror_copy("{$pfbfolder}/{$cc_alias}.txt", "{$pfb['aliasdir']}/{$cc_alias}.txt");
-									if (!$geoip_published) {
+									if (!pfb_alias_mirror_copy("{$pfbfolder}/{$cc_alias}.txt", "{$pfb['aliasdir']}/{$cc_alias}.txt")) {
 										unlink_if_exists("{$pfborig}/{$cc_alias}.orig");
+									} else {
+										$geoip_published = TRUE;
 									}
 									$log = "[ {$cc_alias} ] Found no unique IPs, adding '{$p_ip}' to avoid empty file\n";
 									pfb_logger("{$log}", 1);
