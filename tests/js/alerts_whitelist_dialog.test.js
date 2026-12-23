@@ -168,3 +168,42 @@ for (const [name, icon, title] of [
 		assert.equal(tld.opts.title, 'Domain Whitelisting:');
 	});
 }
+
+// Issue #5689: a TLD_CNAME row (the queried name is a CNAME of a name below a wildcard-blocked zone) offers what a TLD
+// row offers. An exact entry of the zone, the old "2. Whitelist", leaves the names below it blocked.
+const TLD_CNAME_ICON = 'DNSBLWT|add|tracker.example|FeedA|TLD_CNAME';
+const ZONE_BUTTONS = ['1. Wildcard Whitelist', '2. Exclude', 'Cancel'];
+
+for (const [kind, icon] of [['TLD', 'DNSBLWT|add|tracker.example|FeedA|TLD'], ['TLD_CNAME', TLD_CNAME_ICON]]) {
+	test('a ' + kind + ' row offers the wildcard whitelist and the TLD Exclusion of its zone', () => {
+		const page = loadPage();
+		const opened = page.click(icon);
+		assert.deepEqual(page.labels(opened), ZONE_BUTTONS);
+
+		page.press('2. Exclude');
+		page.press('No');
+		assert.equal(page.submits.length, 1);
+		assert.equal(page.submits[0]['#addwhitelistdom'], 'true');
+		assert.equal(page.submits[0]['#domain'], 'tracker.example');
+		assert.equal(page.submits[0]['#dnsbl_exclude'], 'true');
+		assert.notEqual(page.submits[0]['#dnsbl_wildcard'], 'true');
+	});
+}
+
+test('a TLD_CNAME row\'s wildcard choice posts the wildcard whitelist of its zone', () => {
+	const page = loadPage();
+	page.click(TLD_CNAME_ICON);
+	page.press('1. Wildcard Whitelist');
+	page.press('No');
+
+	assert.equal(page.submits[0]['#domain'], 'tracker.example');
+	assert.equal(page.submits[0]['#dnsbl_wildcard'], 'true');
+	assert.notEqual(page.submits[0]['#dnsbl_exclude'], 'true');
+});
+
+for (const kind of ['DNSBL', 'DNSBL_CNAME', 'Python']) {
+	test('a ' + kind + ' row keeps its exact whitelist choice', () => {
+		const page = loadPage();
+		assert.deepEqual(page.labels(page.click('DNSBLWT|add|bad.example|FeedA|' + kind)), WHITELIST_BUTTONS);
+	});
+}

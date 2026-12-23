@@ -133,7 +133,8 @@ final class AlertsCnameRowWhitelistTest extends TestCase
 	/**
 	 * Given  a TLD_CNAME row, its "+" adding the zone that blocked the target, and a TLD row of the same names
 	 * When   they render with no whitelist entry
-	 * Then   the TLD_CNAME tooltip offers to whitelist the zone; the TLD row's tooltip names the queried name, as before
+	 * Then   the TLD_CNAME tooltip offers the zone's wildcard and TLD Exclusion (issue #5689); the TLD row's tooltip names
+	 *        the queried name, as before
 	 */
 	public function testTheAddTooltipOfATldCnameRowNamesItsZone(): void
 	{
@@ -148,7 +149,7 @@ final class AlertsCnameRowWhitelistTest extends TestCase
 		$this->assertStringContainsString('id="DNSBLWT|add|example.net|AdsFeed|TLD_CNAME"', $cname);
 		$this->assertStringContainsString('Whitelist [ example.net ]', $cname);
 		$this->assertStringContainsString('1) Wildcard whitelist [ .example.net ]', $cname);
-		$this->assertStringContainsString('2) Whitelist only [ example.net ]', $cname);
+		$this->assertStringContainsString('2) Add [ example.net ] to the TLD Exclusion customlist', $cname);
 		$this->assertStringNotContainsString('Whitelist [ ' . self::QUERIED . ' ]', $cname);
 
 		$tld = $tooltip('TLD');
@@ -171,5 +172,27 @@ final class AlertsCnameRowWhitelistTest extends TestCase
 
 		$other = $this->icon('Python', [self::TARGET], self::QUERIED, self::QUERIED);
 		$this->assertFalse($other['found'], 'an entry of another name does not count for a row without _CNAME');
+	}
+
+	/**
+	 * Issue #5689 uses the queried name for the "+" only on a direct IDN block or alert row.
+	 * Given  a row of another mode whose evaluated domain is not the queried name
+	 * When   it renders, its evaluated domain chosen as the page chooses it
+	 * Then   its "+" keeps posting the evaluated domain
+	 */
+	public function testOnlyAnIdnRowsAddIconPostsTheQueriedName(): void
+	{
+		$add = static function (string $mode, string $evaluated): string {
+			$fields = ['DNSBL-python', '2026-01-01 00:00:00', self::QUERIED, '10.0.0.9', 'Python', $mode, 'DNSBL_Ads', $evaluated,
+				'AdsFeed', '+'];
+			$GLOBALS['clists'] = ['dnsblwhitelist' => ['data' => []], 'tld_wildcard_exclusion' => ['data' => []]];
+			[$isTLD, , , $isExclusion, , $qdomain] = dnsbl_log_details($fields);
+			[$supp_dom] = dnsbl_whitelist_type($fields, $GLOBALS['clists'], $isExclusion, $isTLD, $qdomain);
+			return html_entity_decode($supp_dom, ENT_QUOTES | ENT_HTML5);
+		};
+
+		$this->assertStringContainsString('id="DNSBLWT|add|NXRA|AdsFeed"', $add('Upstream_Block', 'NXRA'));
+		$this->assertStringContainsString('id="DNSBLWT|add|' . self::QUERIED . '|AdsFeed"',
+			$add('Homoglyph_Alert', 'xn--bnk-1ce [bաnk] Armenian Latin'));
 	}
 }
