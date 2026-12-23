@@ -913,10 +913,12 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 		if ($wl_removed) {
 			$data = '';
-			foreach ($clists['dnsblwhitelist']['data'] as $line) {
+			foreach ($clists['dnsblwhitelist']['data'] as $wl_key => $line) {
 				// Drop CNAME entries that had been whitelisted for this domain, in any letter case
 				if (stripos($line, "({$wl_base})") === FALSE) {
 					$data .= "{$line}";
+				} else {
+					unset($clists['dnsblwhitelist']['data'][$wl_key]);
 				}
 			}
 			$clists['dnsblwhitelist']['base64'] = pfb_text_area_encode($data);
@@ -963,13 +965,16 @@ if (isset($_POST) && !empty($_POST)) {
 			$savemsg .= gettext(' Removed [ ') . "{$wl_base}" . gettext(' ] from the DNSBL Whitelist.');
 		}
 
-		// issue #5400: a wildcard entry the chosen Block leaves, the name's own or a parent's, still whitelists the name.
+		// issue #5400: a wildcard entry the chosen Block leaves, the name's own or a parent's, still whitelists the name,
+		// also when saved with a trailing dot.
 		$wl_covering = array();
 		$labels = explode('.', $domain);
 		foreach (array_keys($labels) as $i) {
 			$suffix = '.' . implode('.', array_slice($labels, $i));
-			if (isset($clists['dnsblwhitelist']['data'][$suffix])) {
-				$wl_covering[] = "[ {$suffix} ]";
+			foreach (array($suffix, "{$suffix}.") as $wl_key) {
+				if (isset($clists['dnsblwhitelist']['data'][$wl_key])) {
+					$wl_covering[] = "[ {$wl_key} ]";
+				}
 			}
 		}
 		if (!empty($wl_covering)) {
