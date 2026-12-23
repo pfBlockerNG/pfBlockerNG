@@ -313,12 +313,13 @@ hung up on whatever it sends, before its frame is checked. DoH judges a request 
 a denied client is aborted, a wrong path gets 404, the address's share is taken first (503 with `Retry-After: 1` when
 it is full), and a POST reserves its length, or one DNS message without one, from a budget of 512 DNS messages for all
 bodies held at once (413 over the message size, 503 over the budget). HTTP/1.x request headers over about 20 KiB (16 KiB
-and Go's 4 KiB allowance) get 431; over HTTP/2 a header list over 16 KiB and 320 bytes usually gets 431 on its stream,
-and a single header longer than that ends the whole connection, every stream on it included; so can a long list (see the
-front-end note below). HTTP/2 flow-control windows are one DNS message. A refusal over HTTP/1.x of a request with a body
-left unread is answered, the write side is half-closed, what still arrives is dropped for at most 500 ms, and then the
-connection is closed; a refused request with no body (a GET, or a Content-Length of 0) keeps its connection for the next
-request (#5157).
+and Go's 4 KiB allowance) get 431. Over HTTP/2 the header list is counted as each header's name and value plus 32 bytes,
+against 16704 bytes (16 KiB and 320 bytes), with at most 500 headers: a list past either limit usually gets 431 on its
+stream, a single header name or value longer than 16704 bytes ends the whole connection, every stream on it included,
+and so can a long list (see the front-end note below). HTTP/2 flow-control windows are one DNS message. A refusal over
+HTTP/1.x of a request with a body left unread is answered, the write side is half-closed, what still arrives is dropped
+for at most 500 ms, and then the connection is closed; a refused request with no body (a GET, or a Content-Length of 0)
+keeps its connection for the next request (#5157).
 
 Two Unbound rules the gateway follows too. A netblock named only by `access-control-view`, `access-control-tag`,
 `access-control-tag-action` or `access-control-tag-data` is allowed, unless an identical `access-control` row names it.
@@ -474,17 +475,23 @@ with `--doh-trusted 192.0.2.1/32` (HAProxy's address) on the gateway.
 
 Keep `option forwardfor` plain on a backend that points at the gateway: no `if-none`, no `except` (see the table).
 
-A front end whose HTTP/2 connection to the gateway carries several clients' requests at once must cap request headers
-below 16 KiB (#5183). Over HTTP/2, one header field longer than the gateway's decode bound (16 KiB and 320 bytes) ends
-that whole connection, every other client's request on it included. A header list of shorter fields over the bound gets
-431 on its own stream or ends the whole connection, depending on how the client splits it into HTTP/2 frames and on
-their sizes, so only a cap below 16 KiB keeps the other clients' requests answered.
-HAProxy shares an in-use HTTP/2 server connection between clients only with `http-reuse aggressive` or `always`: under
-the default `safe`, such a connection serves the streams of one client, and a connection with a PROXY header is reused
-only for the same client addresses. HAProxy's default `tune.bufsize` of 16384 caps the headers anyway: it answers 400 to a
-request whose header block is larger than `tune.bufsize` minus `tune.maxrewrite`. Do not raise `tune.bufsize` on a front
-end that points at the gateway. A front end in `tcp` mode passes one client's connection through, so a long header there
-ends only that client's connection.
+A front end whose HTTP/2 connection to the gateway carries several clients' requests at once must keep every request's
+headers within the gateway's HTTP/2 limit (#5183): the header names and values plus 32 bytes per header at most 16704
+bytes (16 KiB and 320 bytes), and at most 500 headers, the pseudo-headers (`:method`, `:path` and the others) included.
+Past it, one header name or value longer than 16704 bytes ends that whole connection, every other client's request on it
+included, and a longer list either gets 431 on its own stream or ends the connection, depending on how it is split into
+HTTP/2 frames.
+
+HAProxy shares an in-use HTTP/2 server connection between clients only with `http-reuse aggressive` or `always`. Under
+the default `safe`, an in-use connection serves the streams of one client only, though an idle one may later carry
+another client's later request, and a connection with a PROXY header is reused only for the same client addresses.
+HAProxy bounds a request by `tune.bufsize` and `tune.maxrewrite` (it answers 400 to a request whose header block is
+larger than `tune.bufsize` minus `tune.maxrewrite`) and by `tune.http.maxhdr` (the most headers a request may have).
+These count raw bytes, not 32 bytes per header: with the defaults, a request of 99 headers and about 14 KiB fits
+HAProxy's limits and counts as 17237 bytes in the gateway's. Keep `tune.http.maxhdr` low and do not raise
+`tune.bufsize`, so that the largest request the front end passes on stays within the gateway's limit. Whether HAProxy
+splits such a header block over more than one HTTP/2 frame was not checked. A front end in `tcp` mode passes one
+client's connection through, so a long header there ends only that client's connection.
 
 Not verified by a run: the interplay with a live HAProxy. The PROXY-before-TLS order on an `ssl` server line rests on
 the specification text above, and the gateway's side of it (PROXY header, then TLS, then HTTP, per request) is

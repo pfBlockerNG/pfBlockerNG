@@ -371,8 +371,9 @@ $section->addInput(new Form_Input(
 		. 'the PROXY protocol v2 header (HAProxy <code>send-proxy-v2</code>) and X-Forwarded-For (HAProxy <code>option forwardfor</code>). '
 		. 'Empty: no front end is trusted, DoH sees each connection\'s own address. '
 		. 'A front end whose HTTP/2 connection to DoH carries several clients\' requests at once (HAProxy: <code>http-reuse aggressive</code> or <code>always</code>) '
-		. 'must cap request headers below 16 KiB. HAProxy\'s default <code>tune.bufsize</code> already does. '
-		. 'Past that, one request\'s headers can end the whole connection, every client\'s request on it included.');
+		. 'must keep each request\'s headers within the HTTP/2 limit of DoH: header names and values plus 32 per header at most 16704 bytes, '
+		. 'and at most 500 headers. On HAProxy, keep <code>tune.http.maxhdr</code> low and do not raise <code>tune.bufsize</code>. '
+		. 'Past that limit, one request\'s headers can end the whole connection, every client\'s request on it included.');
 $form->add($section);
 
 $section = new Form_Section('DNS over QUIC (DoQ)');
