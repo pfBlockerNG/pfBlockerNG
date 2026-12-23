@@ -276,6 +276,12 @@ PAGE_TABLE: tuple[Page, ...] = (
     # rule (never a fixed/RFC-6761 name); host/port use a documentation IP (TEST-NET-3) + a valid
     # port (no network coupling either way).
     Page("threats_domain", "/pfblockerng/pfblockerng_threats.php?domain={domain}", ("Threat Domain", "Source IP")),
+    # issue #5399: a DNS Reply row's service name (underscores) opens the lookup too.
+    Page(
+        "threats_domain_service",
+        "/pfblockerng/pfblockerng_threats.php?domain=_sip._tcp.{domain}",
+        ("Threat Domain", "Source IP"),
+    ),
     Page(
         "threats_host", "/pfblockerng/pfblockerng_threats.php?host=203.0.113.5", ("Threat Source IP", "Threat Lookups")
     ),
@@ -3929,6 +3935,7 @@ THREATS_PAGE = "/pfblockerng/pfblockerng_threats.php"
 THREATS_REJECTS: tuple[tuple[str, str, str], ...] = (
     ("invalid_host", "host=not-an-ip", "Invalid IP Address, cannot proceed!"),
     ("invalid_port", "port=99999", "Invalid Port cannot proceed!"),
+    ("invalid_domain", "domain=host%20.example.com", "Invalid Domain name, cannot proceed!"),
     ("no_request", "", "No Requests found, cannot proceed!"),
 )
 # The lookup-page chrome titles ("Threat <title> Lookup") that MUST be absent on a
