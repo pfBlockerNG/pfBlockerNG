@@ -52,6 +52,9 @@ final class AbpExtractIpTest extends TestCase
 			'abp anchor cidr /0'        => ['||1.2.3.4/0^', '1.2.3.4/0'],
 			'abp anchor cidr /33 -> reject'  => ['||10.0.0.0/33^', FALSE],
 			'abp anchor short-form cidr -> reject' => ['||192.168.1/24^', FALSE],
+			// issue #5640: one port after the network is dropped; two ports are no port.
+			'abp anchor cidr, port with a leading zero' => ['||192.168.1.0/24:080^', '192.168.1.0/24'],
+			'abp anchor cidr, two ports -> no address' => ['||192.168.1.0/24:80:80^', ''],
 			'abp anchor dword cidr -> reject' => ['||3232235876/8^', FALSE],
 			'abp anchor v6 cidr /129 -> reject' => ['||2001:db8::/129^', FALSE],
 			'abp anchor huge mask -> reject' => ['||1.2.3.4/' . str_repeat('9', 5000) . '^', FALSE],

@@ -302,6 +302,8 @@ final class PfbDnsblExtractHostTest extends TestCase
 			'192.168.1.0/24:1' => '192.168.1.0/24',
 			'192.168.1.0/24:65535' => '192.168.1.0/24',
 			'192.168.010.0/24:443' => '192.168.10.0/24',
+			// A port is its digits as a number, as after an address: ':080' is port 80.
+			'192.168.1.0/24:080' => '192.168.1.0/24',
 			'2001:db8::/32:80' => '2001:db8::/32',
 		];
 		$rows = [];
@@ -331,7 +333,7 @@ final class PfbDnsblExtractHostTest extends TestCase
 			// An empty-scheme anchor takes the same CIDR rules; the host is not collected without its mask.
 			'://10.0.0.0/33^', '://192.168.1/24^',
 			// issue #5640: a network row with an empty port or one that is no port, or a bad network before a port.
-			'192.168.1.0/24:', '192.168.1.0/24:0', '192.168.1.0/24:65536', '192.168.1.0/24:99999', '192.168.1.0/24:080',
+			'192.168.1.0/24:', '192.168.1.0/24:0', '192.168.1.0/24:65536', '192.168.1.0/24:99999',
 			'192.168.1.0/33:80', '2001:db8::/129:80', '192.168.256.0/24:80',
 		];
 		$rows = [];
@@ -369,6 +371,8 @@ final class PfbDnsblExtractHostTest extends TestCase
 			// issue #5640: only a port at the very end counts; in brackets, or after a scheme, '/<digits>' is a path.
 			'192.168.1.0/24:8080/x' => '192.168.1.0', '192.168.1.0/24:80/' => '192.168.1.0', '192.168.1.0/24:80x' => '192.168.1.0',
 			'[2001:db8::]/32:80' => '2001:db8::', 'http://192.168.1.0/24:80' => '192.168.1.0',
+			// Two ports are no port: the network row is not honoured, with or without an empty scheme.
+			'192.168.1.0/24:80:80' => '192.168.1.0', '://192.168.1.0/24:80:80' => '192.168.1.0',
 			'example.com/24' => 'example.com', '/24' => '',
 			'cdn.example.com/v1.2/3' => 'cdn.example.com', 'example.com/path/setup_1.0/1' => 'example.com',
 			'example.com/1.2.3.4/24' => 'example.com',
