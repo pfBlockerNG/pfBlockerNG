@@ -63,7 +63,8 @@ func (fx *fileFixture) waits(t *testing.T) bool {
 
 // GIVEN a file with a new token
 // WHEN its apply Update does not succeed, or ends between the apply and the record
-// THEN the change still waits, and the next apply Update that succeeds settles it. The apply's request names no token.
+// THEN the change still waits, and so does the file before it if it is placed again, since the firewall may hold either; the next
+// apply Update that succeeds settles the change. The apply's request names no token.
 func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 	exit := func(status string) func(*testing.T, *fileFixture) {
 		return func(t *testing.T, fx *fileFixture) { touch(t, filepath.Join(fx.applyDir, "exit"), status) }
@@ -91,6 +92,10 @@ func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 			if fx.waits(t) {
 				t.Fatal("a file without a token holds a change pending")
 			}
+			fx.place(t, `"tok-0"`)
+			if err := fx.update(t, Request{Trigger: "apply"}); err != nil {
+				t.Fatal(err)
+			}
 			fx.place(t, `"tok-A"`)
 			if !fx.waits(t) {
 				t.Fatal("before any Update the change does not wait")
@@ -100,12 +105,16 @@ func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 			if err := fx.update(t, Request{Trigger: "apply"}); err == nil || errors.Is(err, ErrDeferred) != tc.deferred {
 				t.Fatalf("the Update ended with %v, want a failure (deferred: %t)", err, tc.deferred)
 			}
-			if fx.applyRuns(t) != 1 {
-				t.Fatalf("the apply ran %d times, want once", fx.applyRuns(t))
+			if fx.applyRuns(t) != 2 {
+				t.Fatalf("the apply ran %d times, want twice", fx.applyRuns(t))
 			}
 			if !fx.waits(t) {
 				t.Error("the change no longer waits after an Update that did not succeed")
 			}
+			if fx.place(t, `"tok-0"`); !fx.waits(t) {
+				t.Error("the earlier file, placed again, does not wait after an Update that did not succeed")
+			}
+			fx.place(t, `"tok-A"`)
 			boundary = prev
 			succeedApply(t, fx.loopFixture)
 			if err := os.RemoveAll(filepath.Join(fx.store, "index.json.tmp")); err != nil {
@@ -125,7 +134,8 @@ func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 }
 
 // WHEN an Update other than a walk of every feed applies THEN the change still waits (issue #4621), and it does after one
-// outside the apply window; a manual Update of both scopes settles it, and so does the apply of a switched-off package.
+// outside the apply window; a manual Update of both scopes settles it, and so does the apply of a switched-off package. The file
+// before it, placed again, waits after each of them but the one outside the window, which loads nothing.
 func TestOnlyAWalkOfEveryFeedSettlesASettingsFilesToken(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -143,6 +153,7 @@ func TestOnlyAWalkOfEveryFeedSettlesASettingsFilesToken(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newFileFixture(t)
+			fx.place(t, `"tok-0"`)
 			if err := fx.update(t, manual()); err != nil {
 				t.Fatal(err)
 			}
@@ -163,6 +174,9 @@ func TestOnlyAWalkOfEveryFeedSettlesASettingsFilesToken(t *testing.T) {
 			}
 			if got := fx.waits(t); got != tc.waits {
 				t.Errorf("after the Update the change waits: %t, want %t", got, tc.waits)
+			}
+			if fx.place(t, `"tok-0"`); fx.waits(t) == tc.outside {
+				t.Errorf("the earlier file, placed again, waits: %t, want %t", tc.outside, !tc.outside)
 			}
 		})
 	}
@@ -194,13 +208,13 @@ func TestATokenPlacedWhileAnUpdateRunsStillWaits(t *testing.T) {
 }
 
 // WHEN files follow one another, each applied THEN one waits exactly when its token is not the one applied last; a file without
-// a token waits for nothing and its apply leaves the record; a token outside the rule waits until it is applied too.
+// a token waits for nothing, and once it is applied the file before it waits again; a token outside the rule waits until it is applied too.
 func TestASettingsFileWaitsWhileItsTokenIsNotTheOneAppliedLast(t *testing.T) {
 	fx := newFileFixture(t)
 	for i, step := range []struct {
 		token string
 		waits bool
-	}{{`"tok-A"`, true}, {`"tok-A"`, false}, {`"tok-B"`, true}, {`null`, false}, {`"tok-B"`, false}, {`"tok-A"`, true}, {`"a b"`, true}, {`"a b"`, false},
+	}{{`"tok-A"`, true}, {`"tok-A"`, false}, {`"tok-B"`, true}, {`null`, false}, {`"tok-B"`, true}, {`"tok-B"`, false}, {`"tok-A"`, true}, {`"a b"`, true}, {`"a b"`, false},
 		{`""`, true}} {
 		fx.place(t, step.token)
 		if got := fx.waits(t); got != step.waits {

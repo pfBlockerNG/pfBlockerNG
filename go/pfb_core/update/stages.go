@@ -46,7 +46,7 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
 // apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
 // not be launched (issue #4598: Core owns apply retries), whether an Update left work to the apply outside the window and
-// no apply has applied it since (issue #5486), the settings file's token applied last (issue #5713), and each feed's failed downloads on the day FailuresDay (local
+// no apply has applied it since (issue #5486), the token of the settings file applied last, if nothing of another one was since (issue #5713), and each feed's failed downloads on the day FailuresDay (local
 // date), which the retry cap ingest.skipFeedLimit is compared with, the Record the metrics read, and the failures left open
 // (issue #5121). It holds no setting.
 const updaterStateName = "updater.json"
@@ -1047,6 +1047,14 @@ func (u *updater) applyStage() error {
 		return err
 	}
 	defer result.Close()
+	// issue #5713: from here on the firewall may hold what this settings file says, whether or not the Update settles its token:
+	// no earlier file counts as applied any more
+	if !req.PendingOutsideWindow && u.state.AppliedToken != u.settings.FileToken() {
+		u.state.AppliedToken = ""
+		if err := u.saveState(); err != nil {
+			return err
+		}
+	}
 	var st workerState
 	if err := runNative(u.program, u.lock, result, in, u.log, &st); err != nil {
 		return err

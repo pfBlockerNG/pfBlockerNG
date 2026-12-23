@@ -90,7 +90,7 @@ the `set-counters` operation for the counters of pfBlockerNG's sets, the `kill-l
   [temporary IP unlock](#settemporaryipunlocks) is queued and carried out once the Outpost can be reached, unless it has ended by then. An Update a caller asked for
   fails, with the reason in its log, which `GetUpdate` answers, and is the caller's to ask for again: a platform that asked for an
   `apply` Update and sees it end as failed has to ask again, unless its [settings file](#settings-backends) carries the
-  `pendingToken` of the change, for which Core asks again itself. With `--settings-backend-cmd outpost:settings` Core does not start without the Outpost.
+  `pendingToken` of the change, for which Core asks again itself, but only on its schedule: at a quarter hour inside the apply window. With `--settings-backend-cmd outpost:settings` Core does not start without the Outpost.
 - **Who may reach the socket:** the platform must give access to the socket's folder to nobody but the Outpost's and Core's users. Whoever can
   listen at `PATH` receives the jobs with their data (settings with their secrets, and the descriptors that go with them), and
   decides what Core is told of them. Whoever can connect there can ask for every job. Core checks neither the folder nor who listens, and
@@ -376,14 +376,15 @@ The document may carry one member more, `pendingToken` (issue #5713), so that a 
 restart of Core and of the platform: a string of 1 to 64 printable ASCII characters (`0x21` to `0x7e`), which the platform makes
 new for each change that needs an apply and otherwise leaves as it was. Core records the token it applied last (`appliedToken` in
 `updater.json`), and the change waits for an apply while the file holds another one. It then counts as `platform.pendingApply`
-does for the adapter: Core starts the `apply` Update at its next quarter hour inside the apply window with scheduled work on, or
+does for the adapter: Core starts the `apply` Update at the next quarter hour inside the apply window with nothing else due and scheduled work on, or
 at once on a [`SettingsChanged`](#settingschanged) with `pendingApply` inside the window.
 
 - **What settles it:** an `apply` Update, or a `manual` Update of scope `both`, whose apply succeeded, and only the token that
-  Update read at its start: one placed while it runs still waits. An Update that fails, is skipped or ends before its record
+  Update read at its start: one placed while it runs still waits. An Update whose apply fails, or that is skipped or ends before its record,
   leaves the change waiting, and so does a `retry`, `scheduled` or one-scope Update (as issue #4621).
-- **What does not wait:** a file without the member, or with `null`, and a file placed again with the token applied last. A
-  file with an earlier token than that does wait.
+- **What does not wait:** a file without the member, or with `null`, and a file placed again with the token applied last, as after
+  a rollback of a change that no apply took. Once an apply ran inside the window for another file, whether it settled that file's token or
+  not, the earlier file waits when it is placed again.
 - **A token outside the rule** does not refuse the file or lose the change (as issue #4263): Core logs it, and uses a mark
   derived from the value's bytes in its place, so that the change waits until an apply succeeds.
 - **An `updater.json` that is missing or cannot be read** records no token, so a file that holds one is applied once more.
@@ -2335,7 +2336,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was
   asked to load; `requestedRemoved`, each removal), and the feeds left pending (`pendingFeeds`), which keep, until an Update's settle succeeds, the earlier
   ones and every feed that Update ran, whether an Update left work to the apply outside the window that no apply has applied
-  since (`applyHeld`, issue #5486), the settings file's token applied last (`appliedToken`, issue #5713), the retry cap's ledger (`failures`, each feed's failed downloads on the local
+  since (`applyHeld`, issue #5486), the token of the settings file applied last, unless an apply ran for another file since (`appliedToken`, issue #5713), the retry cap's ledger (`failures`, each feed's failed downloads on the local
   day `failuresDay`), and what [GetMetrics](#getmetrics) reads: `lastStart`, `lastEnd` and `openFailures` (De-Duplication reads the tables among them, issue #5214), and what [GetUpdateFailures](#getupdatefailures) answers: `openWork`. The Blacklist providers' `.update` markers and `geoip.update` are consumed only
   once the settle succeeded, `geoip.update` only when no geoip-format feed failed or was out of scope. The first loop run
   moves the PHP pass's DNSBL downloads from `dnsblorig` into `dnsbl` under `dbDir` (`update/dnsblorig.go`).
