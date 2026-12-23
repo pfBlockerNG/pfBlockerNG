@@ -339,6 +339,10 @@ if ($_POST) {
 
 		if (!$input_errors) {
 			write_config('[pfBlockerNG] save IP settings');
+			// issue #5634: a new token lets the next ASN lookup try the download at once.
+			if ($pfb_asn_token_post !== '') {
+				@unlink($pfb['asn_retry']);
+			}
 			pfb_mark_pending_changes();	// applies on the next Update, not on save
 			if (!empty($savemsg)) {
 				header("Location: /pfblockerng/pfblockerng_ip.php?savemsg={$savemsg}");

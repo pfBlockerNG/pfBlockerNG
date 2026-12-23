@@ -145,6 +145,8 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	dnsblarchive="/usr/local/etc/pfb_dnsbl_cache.tar"
 	pathgeoipdat="/usr/local/share/GeoIP/GeoLite2-Country.mmdb"
 	pathasndat="/usr/local/share/GeoIP/asn.mmdb"
+	# issue #5634: the last first-use IPinfo download try; iptoasn() tries at most once an hour.
+	pathasnretry="/var/db/pfblockerng/asn.retry"
 	pathasncsv="/usr/local/share/GeoIP/asn.csv"
 	pathasntable="/usr/local/www/pfblockerng/pfblockerng_asn.txt"
 	pfbsuppression=/var/db/pfblockerng/pfbsuppression.txt
@@ -1986,11 +1988,14 @@ iptoasn() {
 		return
 	fi
 
-        # Download IPinfo asn databases on first use.
-        if [ ! -f "${pathasndat}" ]; then
-                echo "Downloading [ IPinfo databases ] [ ${now} ]" >> "${extraslog}" 
-                pfb_reentry asn
-        fi
+	# Download IPinfo asn databases on first use, at most once an hour (issue #5634):
+	# no try when the marker cannot be written.
+	if [ ! -f "${pathasndat}" ]; then
+		if [ -z "$(find "${pathasnretry}" -mmin -60 2>/dev/null)" ] && touch "${pathasnretry}" 2>/dev/null; then
+			echo "Downloading [ IPinfo databases ] [ ${now} ]" >> "${extraslog}"
+			pfb_reentry asn
+		fi
+	fi
 
 	# Exit if asn.mmdb is not found
 	if [ ! -f "${pathasndat}" ]; then
