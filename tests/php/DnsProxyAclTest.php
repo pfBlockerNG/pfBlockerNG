@@ -539,6 +539,11 @@ final class DnsProxyAclTest extends TestCase
 			'quoted'                        => ['access-control: "2001:db8:1::/64" refuse', TRUE],
 			'commented out'                 => ['# access-control: 2001:db8:1::/64 refuse', FALSE],
 			'a wider network'               => ['access-control: 2001:db8::/32 refuse', FALSE],
+			'on one line with server:'      => ['server: access-control: 2001:db8:1::/64 refuse', TRUE],
+			'after a quoted word'           => ['local-zone: "example.com." static access-control: "2001:db8:1::/64" refuse', TRUE],
+			'inside a quoted word'          => ['local-data: "example.com. TXT access-control: 2001:db8:1::/64"', FALSE],
+			'inside a single-quoted word'   => ["local-data: 'example.com. TXT access-control: 2001:db8:1::/64'", FALSE],
+			'commented out after a quote'   => ['local-zone: "example.com."# access-control: 2001:db8:1::/64 refuse', FALSE],
 			'another directive'             => ['access-control-view: 2001:db8:1::/64 guests', FALSE],
 		];
 	}
