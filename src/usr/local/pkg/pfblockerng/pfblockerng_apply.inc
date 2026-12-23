@@ -1415,7 +1415,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$new_aliases_list	= array();		// An array of alias names
 	$pfb_alias_lists	= array();		// An array of aliases whose lists were updated during this pass. ('Reputation' disabled)
 	$pfb_alias_lists_all	= array();		// An array of all active aliases. ('Reputation' enabled)
+	$pfb_geoip_alias_lists	= array();		// GeoIP aliases of the "Changes found" branch, loaded this pass (issue #5211).
 	$pfb_dedup_families	= array();		// Alias => family of every Deny alias De-Duplication covers, in configuration order (pfb_ip_dedup_family_walk()).
+	$pfb_geoip_origs	= array();		// GeoIP alias of a De-Duplication family => its saved Continent data (issue #5211).
 	$pfb_alias_members_now	= array();		// IP alias => its member list this pass (recorded once the tables are applied).
 	$pfb_alias_members_held	= array();		// IP aliases left as they are this pass: they keep their recorded member list.
 	$pfb_alias_member_files_now	= array();	// IP alias => its members that have a member file this pass.
@@ -4092,9 +4094,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 						if (!file_exists("{$pfb['aliasdir']}/{$cc_alias}.txt")) {
 							$pfctlck = 0;
 						}
+						// issue #5211: whether this pass published the alias file (into an empty table, its data, or the placeholder); a later
+						// publication that fails leaves an earlier one in place
+						$geoip_published = FALSE;
 						if (empty($pfctlck) && file_exists("{$pfbfolder}/{$cc_alias}.txt")) {
 							// issue #4191: a mirror that cannot be published drops the baseline, so the next pass publishes again
-							if (!pfb_alias_mirror_copy("{$pfbfolder}/{$cc_alias}.txt", "{$pfb['aliasdir']}/{$cc_alias}.txt")) {
+							$geoip_published = pfb_alias_mirror_copy("{$pfbfolder}/{$cc_alias}.txt", "{$pfb['aliasdir']}/{$cc_alias}.txt");
+							if (!$geoip_published) {
 								unlink_if_exists("{$pfborig}/{$cc_alias}.orig");
 							}
 							// Collect updated alias lists ('Reputation' disabled)
@@ -4150,6 +4156,8 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									if (!$geoip_saved
 									    || !pfb_alias_mirror_copy("{$pfbfolder}/{$cc_alias}.txt", "{$pfb['aliasdir']}/{$cc_alias}.txt")) {
 										unlink_if_exists("{$pfborig}/{$cc_alias}.orig");
+									} else {
+										$geoip_published = TRUE;
 									}
 								}
 
@@ -4171,9 +4179,16 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 									// issue #4191: as above, an unpublished placeholder leaves the change for the next pass
 									if (!pfb_alias_mirror_copy("{$pfbfolder}/{$cc_alias}.txt", "{$pfb['aliasdir']}/{$cc_alias}.txt")) {
 										unlink_if_exists("{$pfborig}/{$cc_alias}.orig");
+									} else {
+										$geoip_published = TRUE;
 									}
 									$log = "[ {$cc_alias} ] Found no unique IPs, adding '{$p_ip}' to avoid empty file\n";
 									pfb_logger("{$log}", 1);
+								}
+
+								// issue #5211: loaded this pass only from an alias file this pass published (issue #4191)
+								if ($geoip_published) {
+									$pfb_geoip_alias_lists[] = "{$cc_alias}";
 								}
 							}
 						}
@@ -4195,6 +4210,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 							    ...pfb_list_rule_args($pfbarr));
 							if (pfb_ip_dedup_family_member($pfb['dup'] === PfbToggle::On, $continent_config)) {
 								$pfb_dedup_families[$cc_alias] = $vtype;
+								$pfb_geoip_origs[$cc_alias] = "{$pfborig}/{$cc_alias}.orig";
 							}
 						}
 						else {
@@ -4988,7 +5004,9 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// $pfb_feed_changed: input to the hybrid scope gate; keeps the suppression sub-process
 	// and "read member files" decision anchored to feed-changed aliases.
 	$pfb_feed_changed    = $pfb_alias_lists;
-	$pfb_alias_lists     = array();   // reset: refilled below with content-validated aliases
+	// reset: refilled below with content-validated aliases. A GeoIP alias is written above, outside that loop, so the
+	// GeoIP aliases the GeoIP loop found changes for stay in the set and are loaded this pass (issue #5211).
+	$pfb_alias_lists     = array_values(array_unique($pfb_geoip_alias_lists));
 	// ADR-40: per-alias map from alias name -> previous canonical set (what was in the
 	// mirror BEFORE this pass wrote the new one).  Captured in the write loop (below) so the
 	// no-rule-change reload site can compute add/del deltas without a second file read.
@@ -5515,6 +5533,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	#	pfSense Integration	#
 	#################################
 
+	// issue #5211: the De-Duplication family load below may add to a GeoIP alias file the entries a refused table of its
+	// family lacks. That GeoIP alias drops its saved data after the load, so the next pass publishes its data again.
+	$pfb_geoip_alias_md5 = array();
+	foreach ($pfb_geoip_origs as $pfb_cc => $pfb_cc_orig) {
+		$pfb_geoip_alias_md5[$pfb_cc] = @md5_file("{$pfb['aliasdir']}/{$pfb_cc}.txt");
+	}
+
 	// If 'Rule Changes' are found, utilize the 'filter_configure()' function, if not, utilize 'pfctl replace' command
 	// Captured here (before the if/else) so it is always defined at the post-hook emit.
 	$pfb_ip_unlock_forced = FALSE;
@@ -5685,6 +5710,13 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 		}
 	}
 	unset($rules, $new_rules, $orig_rules_nocreated, $new_rules_nocreated);
+
+	foreach ($pfb_geoip_origs as $pfb_cc => $pfb_cc_orig) {
+		if (@md5_file("{$pfb['aliasdir']}/{$pfb_cc}.txt") !== $pfb_geoip_alias_md5[$pfb_cc]) {
+			unlink_if_exists($pfb_cc_orig);
+		}
+	}
+	unset($pfb_geoip_alias_md5, $pfb_cc, $pfb_cc_orig);
 
 
 	#################################
