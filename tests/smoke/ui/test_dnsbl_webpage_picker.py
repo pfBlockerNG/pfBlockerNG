@@ -75,3 +75,33 @@ def test_picker_hides_non_html_page_and_save_falls_back(webui: WebUI, smoke_vm: 
         vm.ssh("rm", "-f", stray_path, timeout=30)
         helpers.config_restore_state(vm, WEBPAGE_CFG, page_state)
         helpers.config_restore_state(vm, GLOBAL_LOG_MODE_CFG, mode_state)
+
+
+@pytest.mark.ui_e2e
+def test_picker_hides_a_page_whose_name_the_save_replaces(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """An HTML page with a second dot in its name is stored as the default page, so the picker leaves it out."""
+    vm = smoke_vm
+    stem = f"pfbtest_picker_{uuid.uuid4().hex[:12]}"
+    listed, hidden = f"{stem}.html", f"{stem}.second.html"
+    guard = PhpErrorLogGuard(vm)
+    guard.snapshot()
+    try:
+        for name in (listed, hidden):
+            wrote = subprocess.run(
+                vm.ssh_argv("tee", f"{WWW_DIR}/{name}"),
+                input="<!DOCTYPE html><html><body>x</body></html>",
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            assert wrote.returncode == 0, f"could not write {name}: {wrote.stderr!r}"
+
+        page = webui.get(DNSBL_PAGE).text
+        offered = re.findall(rf'<option\b[^>]*\bvalue=["\']({re.escape(stem)}[^"\']*)["\']', page)
+        assert offered == [listed], f"expected only {listed!r} to be offered, got {offered!r}"
+        assert "A page name holds only letters, digits" in page, "the help text must say which names are offered"
+        guard.assert_no_growth()
+    finally:
+        for name in (listed, hidden):
+            vm.ssh("rm", "-f", f"{WWW_DIR}/{name}", timeout=30)
