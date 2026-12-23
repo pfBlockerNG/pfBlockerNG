@@ -20,6 +20,7 @@ require_once __DIR__ . '/UpdatePassTrait.php';
 #[CoversFunction('pfb_ip_unapplied_mark')]
 #[CoversFunction('pfb_ip_unapplied')]
 #[CoversFunction('pfb_list_stage')]
+#[CoversFunction('pfb_dnsbl_publish_notice')]
 final class InterruptedUpdateTest extends TestCase
 {
 	use UpdatePassTrait {
@@ -219,6 +220,15 @@ final class InterruptedUpdateTest extends TestCase
 		$this->assertContains('198.51.100.7', $this->table(), $this->log());
 	}
 
+	/** The list script records its calls in "{dir}/script.log" and works on no list. */
+	private function recordScriptCalls(): void
+	{
+		$d = escapeshellarg($this->dir);
+		file_put_contents("{$this->dir}/bin/script.sh", "#!/bin/sh\nd={$d}\n[ -f \"\$d/kill_at\" ] && { case \"\$* \" in *\"\$(cat \"\$d/kill_at\")\"*) kill -9 \"\$(cat \"\$d/pid\")\"; exit 1 ;; esac; }\necho \"\$* \" >> \"\$d/script.log\"\n");
+		chmod("{$this->dir}/bin/script.sh", 0755);
+		$GLOBALS['pfb']['script'] = "{$this->dir}/bin/script.sh";
+	}
+
 	/** @return array<string,array{string,string}> */
 	public static function listSteps(): array
 	{
@@ -229,13 +239,10 @@ final class InterruptedUpdateTest extends TestCase
 	#[DataProvider('listSteps')]
 	public function testTheNextUpdateRunsTheListStepsAnEndedUpdateDidNotReach(string $setting, string $step): void
 	{
-		$d = escapeshellarg($this->dir);
-		file_put_contents("{$this->dir}/bin/script.sh", "#!/bin/sh\nd={$d}\n[ -f \"\$d/kill_at\" ] && { case \"\$* \" in *\"\$(cat \"\$d/kill_at\")\"*) kill -9 \"\$(cat \"\$d/pid\")\"; exit 1 ;; esac; }\necho \"\$* \" >> \"\$d/script.log\"\n");
-		chmod("{$this->dir}/bin/script.sh", 0755);
-		$GLOBALS['pfb']['script'] = "{$this->dir}/bin/script.sh";
+		$this->recordScriptCalls();
 		config_set_path("installedpackages/pfblockerngipsettings/config/0/{$setting}", 'on');
 		$GLOBALS['pfb']['supptxt'] = "{$this->dir}/suppression.txt";
-		config_set_path('installedpackages/pfblockerngipsettings/config/0/v4suppression', base64_encode("9.9.9.9/32\n"));
+		PfbConfig::writeSystem('ip/v4suppression', base64_encode("9.9.9.9/32\n"));
 		$this->feed("1.2.3.4\n1.2.3.5\n");	// Suppression drops the documentation networks
 		$this->settle();
 		$this->update();
@@ -252,6 +259,48 @@ final class InterruptedUpdateTest extends TestCase
 		$this->update();
 
 		$this->assertStringContainsString($step, (string) @file_get_contents("{$this->dir}/script.log"), $this->log());
+	}
+
+	/** De-Duplication starts from the copy it took of each list, so the copy of the list before must not outlive that list. */
+	public function testDeDuplicationReadsTheNewListWhenTheUpdateEndedBeforeItWasCopied(): void
+	{
+		$this->recordScriptCalls();
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_dup', 'on');
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/enable_agg', 'on');
+		$this->feed("192.0.2.1\n192.0.2.2\n");
+		$this->settle();
+		$copy = "{$GLOBALS['pfb']['snapdir']}/Feed_v4.snap";
+		$this->assertStringContainsString('192.0.2.2', (string) file_get_contents($copy), 'before-state');
+		$this->feed("192.0.2.1\n198.51.100.7\n");
+		$this->update($this->atCall('Feed_v4'));	// the first step on the built list
+		$this->assertStringContainsString('198.51.100.7', (string) file_get_contents("{$GLOBALS['pfb']['denydir']}/Feed_v4.txt"), 'given: the new list is built');
+
+		$GLOBALS['pfb']['scheduled_runtime_cron'] = TRUE;	// a pass this feed is not due in
+		$GLOBALS['pfb']['scheduled_selected_ids'] = [];
+		$this->update();
+
+		$this->assertStringContainsString('198.51.100.7', (string) file_get_contents($copy), $this->log());
+		$this->assertContains('198.51.100.7', $this->table(), $this->log());
+	}
+
+	public function testAnAliasFileThatCouldNotBeWrittenIsWrittenAndLoadedByTheNextUpdate(): void
+	{
+		if (posix_getuid() === 0) {
+			$this->markTestSkipped('root writes read-only folders');
+		}
+		$this->feed("192.0.2.1\n192.0.2.2\n");
+		$this->settle();
+		$this->feed("192.0.2.1\n198.51.100.7\n");
+		chmod($GLOBALS['pfb']['aliasdir'], 0555);
+		$this->update();
+		chmod($GLOBALS['pfb']['aliasdir'], 0755);
+		$this->assertSame(['192.0.2.1', '192.0.2.2'], $this->table(), 'given: the table keeps the last list');
+
+		$this->update();
+
+		$this->assertSame(['192.0.2.1', '198.51.100.7'], $this->table(), $this->log());
+		$this->update();
+		$this->assertStringContainsString('No changes to Aliases', $this->log(), 'a later Update has nothing left to load');
 	}
 
 	public function testAFeedIsReadAgainWhenTheUpdateEndedBeforeItsListWasBuilt(): void
@@ -425,7 +474,7 @@ final class InterruptedUpdateTest extends TestCase
 		$this->assertSame(['one.example.com'], $this->published(), 'given: the publication failed');
 
 		// It fails again: that holds no other change back.
-		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/whitelist', base64_encode("allowed.example.com\n"));
+		PfbConfig::writeSystem('dnsbl/whitelist', base64_encode("allowed.example.com\n"));
 		$this->update();
 		$this->assertSame(['one.example.com'], $this->published(), 'given: it failed again');
 		$this->assertStringContainsString('allowed.example.com', (string) file_get_contents($GLOBALS['pfb']['unbound_py_wh']));
@@ -440,12 +489,10 @@ final class InterruptedUpdateTest extends TestCase
 	public function testAWaitingListRepeatsNoNoticeAndLeavesNoFilesBehind(): void
 	{
 		$this->seedDnsbl();
-		$notices = fn (): int => count(array_filter($GLOBALS['pfb_test_file_notices'],
-			static fn (array $n): bool => str_contains($n['notice'], 'DNSBL update not applied') || $n['notice'] === PFB_DNSBL_UPDATE_FAILED_NOTICE));
 		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
 		$this->saveDnsblList("one.example.com\ntwo.example.com\n");
 		$this->update();
-		$this->assertSame(1, $notices(), 'the refusal is told');
+		$this->assertSame(1, $this->publishNotices(), 'the refusal is told');
 		$files = scandir($this->dir);
 
 		for ($i = 0; $i < 3; $i++) {
@@ -453,27 +500,82 @@ final class InterruptedUpdateTest extends TestCase
 			$this->assertStringContainsString('DNSBL update not published', $this->log(), 'it is tried again and logged');
 			$this->assertStringNotContainsString(self::RELOADED, $this->log(), 'nothing new for the resolver to load');
 		}
-		$this->assertSame(1, $notices(), 'the same refusal is not told again');
+		$this->assertSame(1, $this->publishNotices(), 'the same refusal is not told again');
 		$this->assertSame($files, scandir($this->dir), 'a refused publication leaves nothing behind');
 
 		$sources = $GLOBALS['pfb']['unbound_py_sources'];
 		$GLOBALS['pfb']['unbound_py_sources'] = "{$this->dir}/missing/sources.json";
 		unset($GLOBALS['pfb_test_sysctl']['hw.usermem']);
 		$this->update();
-		$this->assertSame(2, $notices(), 'another cause is told');
+		$this->assertSame(2, $this->publishNotices(), 'another cause is told');
 		$GLOBALS['pfb']['unbound_py_sources'] = $sources;
 		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
 
 		$this->saveDnsblList("one.example.com\nthree.example.com\n");
 		$this->update();
-		$this->assertSame(3, $notices(), 'a list changed since: told');
+		$this->assertSame(3, $this->publishNotices(), 'a list changed since: told');
 		$this->assertSame(['one.example.com'], $this->published());
+	}
+
+	private function publishNotices(): int
+	{
+		return count(array_filter($GLOBALS['pfb_test_file_notices'],
+			static fn (array $n): bool => str_contains($n['notice'], 'DNSBL update not applied') || $n['notice'] === PFB_DNSBL_UPDATE_FAILED_NOTICE));
+	}
+
+	/** A full disk keeps no record of what was told; the first Update tells it, and the ones that only try again log it. */
+	public function testAWaitingListRepeatsNoNoticeWhenItsRecordCannotBeWritten(): void
+	{
+		if (posix_getuid() === 0) {
+			$this->markTestSkipped('root writes read-only files');
+		}
+		$this->seedDnsbl();
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+		touch("{$this->dir}/pfb_dnsbl_unapplied");
+		chmod("{$this->dir}/pfb_dnsbl_unapplied", 0444);
+		$this->saveDnsblList("one.example.com\ntwo.example.com\n");
+
+		for ($i = 0; $i < 4; $i++) {
+			$this->update();
+			$this->assertStringContainsString('DNSBL update not published', $this->log());
+		}
+
+		$this->assertSame(1, $this->publishNotices());
+	}
+
+	public function testAListBuiltByAnEndedUpdateIsToldThoughTheListBeforeWasRefusedToo(): void
+	{
+		$this->seedDnsbl();
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+		$this->saveDnsblList("one.example.com\ntwo.example.com\n");
+		$this->update();
+		$this->assertSame(1, $this->publishNotices(), 'given: the first list is refused');
+		$this->saveDnsblList("one.example.com\nthree.example.com\n");
+		$this->update(self::atPublication());
+
+		$this->update();
+
+		$this->assertSame(2, $this->publishNotices());
+	}
+
+	public function testNothingWaitsOnceDnsblIsTurnedOff(): void
+	{
+		$this->seedDnsbl();
+		$GLOBALS['pfb_test_sysctl']['hw.usermem'] = '1';
+		$this->saveDnsblList("one.example.com\ntwo.example.com\n");
+		$this->update();
+		$this->assertFileExists("{$this->dir}/pfb_dnsbl_unapplied", 'before-state: the refused list waits');
+		PfbConfig::write('dnsbl/pfb_dnsbl', '');
+
+		$this->update();
+
+		$this->assertFileDoesNotExist("{$this->dir}/pfb_dnsbl_unapplied");
 	}
 
 	public function testTheAddressesOfAnUnpublishedDnsblListReachTheirAlias(): void
 	{
 		$this->seedDnsbl();
-		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/action', 'Deny_Outbound');
+		PfbConfig::writeSystem('dnsbl/action', 'Deny_Outbound');
 		$this->update();
 		$this->saveDnsblList("one.example.com\n198.51.100.7\n");
 		$collected = "{$this->dir}/DNSBLIP_v4.txt";
