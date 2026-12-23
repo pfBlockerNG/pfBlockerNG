@@ -627,43 +627,46 @@ final class V6CidrSubtractTest extends TestCase
 
 		$this->assertTrue($ok);
 		$this->assertFileDoesNotExist($file . '.tmp', 'the tmp+rename publish must never leave a stray .tmp file behind');
+		$this->assertSame([], glob($file . '.*'), 'the pass must not leave its own temp file behind');
 	}
 
 	/**
-	 * ADR-53 review finding H1: a file_put_contents() FAILURE on the .tmp path
-	 * (not the rename step -- that branch already unlinked) must not leave a
-	 * stray .tmp file behind either.
-	 *
-	 * Deterministic trick: pre-create the .tmp path (simulating debris left by
-	 * a prior crashed run) and strip its write permission -- file_put_contents()
-	 * fails to open it for writing (its own internal fopen()), so it returns
-	 * FALSE without ever touching the pre-existing file's content. The FIX
-	 * must still unlink it on that failure branch.
+	 * Scenario: the member file's folder cannot be written, and another pass's
+	 * temp file sits beside the member file.
+	 * Then the step fails, the member file is left as it was, the other pass's
+	 * temp file keeps its content, and the step leaves no temp file of its own.
 	 */
-	public function testFilePutContentsFailureUnlinksStrayTmpFile(): void
+	public function testAnUnwritableFolderFailsTheStepAndLeavesAnotherPassesTempFile(): void
 	{
-
-		$file     = $this->makeTempFile("2001:db8::/64\n");
+		$dir = sys_get_temp_dir() . '/pfb_v6ro_' . getmypid() . '_' . uniqid();
+		$this->assertTrue(mkdir($dir));
+		$original = "2001:db8::/64\n";
+		$file     = "{$dir}/feedv6.txt";
+		$other    = "{$file}.tmp";
+		file_put_contents($file, $original);
+		file_put_contents($other, 'another pass is writing this');
 		$suppfile = $this->makeTempFile("2001:db8::5353/128\n");
-
-		$tmp = $file . '.tmp';
-		file_put_contents($tmp, 'stale debris from a prior crashed run');
-		chmod($tmp, 0444);
-		$this->tmpfiles[] = $tmp;
+		$before   = glob(sys_get_temp_dir() . '/feedv6.txt.*');
+		chmod($dir, 0555);
 
 		try {
 			$ok = pfb_test_as_unprivileged(
-				fn () => pfb_suppress_file_v6($file, $suppfile),
-				[$file, $suppfile, $tmp]
+				fn () => @pfb_suppress_file_v6($file, $suppfile),
+				[$dir, $file, $other, $suppfile]
 			);
 
-			$this->assertFalse($ok, 'a file_put_contents() failure on the tmp path must fail safe (FALSE)');
-			$this->assertFileDoesNotExist(
-				$tmp,
-				'a stray .tmp must not survive a file_put_contents() failure -- it must be unlinked on that branch too'
-			);
+			$this->assertFalse($ok, 'a temp file that cannot be made beside the member file must fail the step');
+			$this->assertSame($original, file_get_contents($file), 'the previous member file stays');
+			$this->assertSame('another pass is writing this', file_get_contents($other),
+				'a temp file this pass did not create must keep its content');
+			$this->assertSame([$other], glob("{$file}.*"), 'no temp file of this pass stays beside the member file');
+			$this->assertSame($before, glob(sys_get_temp_dir() . '/feedv6.txt.*'),
+				'no temp file of this pass stays in the system temp folder');
 		} finally {
-			@chmod($tmp, 0644); // restore writability so tearDown's cleanup can remove it if still present
+			chmod($dir, 0755);
+			@unlink($other);
+			@unlink($file);
+			@rmdir($dir);
 		}
 	}
 
@@ -705,13 +708,16 @@ final class V6CidrSubtractTest extends TestCase
 			'a real carve must publish (mtime moves)');
 	}
 
-	/** issue #3158: the skip path must still consume leftover .tmp debris. */
-	public function testIdenticalRemainderUnlinksStrayTmpFile(): void
+	/**
+	 * issue #3158: the skip path removes its own temp file and leaves a temp
+	 * file it did not create.
+	 */
+	public function testIdenticalRemainderLeavesAnotherPassesTempFile(): void
 	{
 		$file     = $this->makeTempFile("2001:db8::/64\n");
 		$suppfile = $this->makeTempFile("2001:db9::/64\n");
 		$tmp      = $file . '.tmp';
-		file_put_contents($tmp, 'stale debris from a prior crashed run');
+		file_put_contents($tmp, 'another pass is writing this');
 		$this->tmpfiles[] = $tmp;
 		$before = time() - 3600;
 		touch($file, $before);
@@ -725,7 +731,9 @@ final class V6CidrSubtractTest extends TestCase
 		$this->assertSame("2001:db8::/64\n", file_get_contents($file));
 		$this->assertSame($before, filemtime($file),
 			'byte-identical remainder must not republish (mtime unchanged)');
-		$this->assertFileDoesNotExist($tmp, 'skip path must unlink leftover .tmp debris');
+		$this->assertSame('another pass is writing this', file_get_contents($tmp),
+			'a temp file this pass did not create must keep its content');
+		$this->assertSame([$tmp], glob($file . '.*'), 'the skip path must remove its own temp file');
 	}
 
 	// =========================================================================
@@ -798,7 +806,8 @@ final class V6CidrSubtractTest extends TestCase
 	/**
 	 * Scenario: the update pass suppresses a 60,000-host IPv6 member list.
 	 * Then its Pre and Suppress counts are logged as before, and counting the
-	 * file does not load it: the step adds less than 8 MB of memory.
+	 * file does not load it: the step adds less than 2 MB of memory (loading the
+	 * file to count it adds about 4.7 MB).
 	 */
 	public function testTheUpdatePassCountsALargeMemberFileWithoutLoadingIt(): void
 	{
@@ -823,7 +832,7 @@ final class V6CidrSubtractTest extends TestCase
 
 			$log = (string) file_get_contents($GLOBALS['pfb']['log']);
 			$this->assertMatchesRegularExpression('/^feedv6 +60000 +60000 *$/m', $log, "log: {$log}");
-			$this->assertLessThan(8 * 1048576, $growth, 'the step added ' . round($growth / 1048576, 1) . ' MB of memory');
+			$this->assertLessThan(2 * 1048576, $growth, 'the step added ' . round($growth / 1048576, 1) . ' MB of memory');
 		} finally {
 			foreach ($saved as $k => $v) {
 				if ($v === NULL) {
@@ -840,13 +849,17 @@ final class V6CidrSubtractTest extends TestCase
 	/**
 	 * Scenario: the disk fills while the remainder is written (a file-size limit
 	 * cuts the write short).
-	 * Then the step fails, the member file is left as it was, and no .tmp stays.
+	 * Then the step fails, the member file is left as it was, its own temp file
+	 * is removed, and another pass's temp file keeps its content.
 	 */
 	public function testAShortWriteKeepsThePreviousMemberFile(): void
 	{
 		$original = "2001:db8::/64\n";
 		$file     = $this->makeTempFile($original);
 		$suppfile = $this->makeTempFile("2001:db8::5353/128\n");
+		$other    = $file . '.tmp';
+		file_put_contents($other, 'another pass is writing this');
+		$this->tmpfiles[] = $other;
 
 		pcntl_signal(SIGXFSZ, SIG_IGN);
 		$this->assertTrue(posix_setrlimit(POSIX_RLIMIT_FSIZE, 512, -1), 'the file-size limit could not be set');
@@ -859,33 +872,90 @@ final class V6CidrSubtractTest extends TestCase
 
 		$this->assertFalse($ok, 'a remainder that was not written in full must not publish');
 		$this->assertSame($original, file_get_contents($file), 'the previous member file stays');
-		$this->assertFileDoesNotExist($file . '.tmp');
+		$this->assertSame('another pass is writing this', file_get_contents($other),
+			'a temp file this pass did not create must keep its content');
+		$this->assertSame([$other], glob($file . '.*'), 'the failed pass must remove its own temp file');
 	}
 
 	/**
-	 * Scenario: another process holds the lock on the .tmp file.
-	 * Then the step gives up after its bounded wait instead of waiting forever,
-	 * and the member file is left as it was.
+	 * Scenario: another pass holds a lock on its temp file beside the member file.
+	 * Then the step does not wait for it: it publishes its own remainder, and the
+	 * other pass's temp file keeps its content.
 	 */
-	public function testALockedTmpFileFailsTheStepAfterABoundedWait(): void
+	public function testAnotherPassesLockedTempFileIsLeftAlone(): void
 	{
-		$original = "2001:db8::/64\n";
-		$file     = $this->makeTempFile($original);
-		$suppfile = $this->makeTempFile("2001:db8::5353/128\n");
+		$file     = $this->makeTempFile("2001:db8::1/128\n2001:db8::2/128\n");
+		$suppfile = $this->makeTempFile("2001:db8::1/128\n");
 		$tmp      = $file . '.tmp';
 		$this->tmpfiles[] = $tmp;
-		$holder   = fopen($tmp, 'c');
+		file_put_contents($tmp, 'another pass is writing this');
+		$holder   = fopen($tmp, 'r+');
 		$this->assertNotFalse($holder);
-		$this->assertTrue(flock($holder, LOCK_EX), 'before: the other holder has the lock');
+		$this->assertTrue(flock($holder, LOCK_EX), 'before: the other pass has the lock');
 
 		try {
-			$ok = pfb_suppress_file_v6($file, $suppfile);
+			$start   = microtime(TRUE);
+			$ok      = pfb_suppress_file_v6($file, $suppfile);
+			$elapsed = microtime(TRUE) - $start;
 		} finally {
 			flock($holder, LOCK_UN);
 			fclose($holder);
 		}
 
-		$this->assertFalse($ok, 'a lock that is not taken must fail the step');
-		$this->assertSame($original, file_get_contents($file), 'the previous member file stays');
+		$this->assertTrue($ok);
+		$this->assertLessThan(2.0, $elapsed, 'the step must not wait on another pass');
+		$this->assertSame("2001:db8::2/128\n", file_get_contents($file));
+		$this->assertSame('another pass is writing this', file_get_contents($tmp),
+			'a temp file this pass did not create must keep its content');
+	}
+
+	/**
+	 * Scenario: the temp name beside the member file is a second name of the
+	 * published member file itself (a link to the same file).
+	 * Then the step still reads the whole member list and publishes its
+	 * remainder; the published list is never emptied.
+	 */
+	public function testATempNameLinkedToThePublishedListCannotEmptyIt(): void
+	{
+		$file     = $this->makeTempFile("2001:db8::1/128\n2001:db8::2/128\n2001:db8::3/128\n");
+		$suppfile = $this->makeTempFile("2001:db8::1/128\n");
+		$tmp      = $file . '.tmp';
+		$this->tmpfiles[] = $tmp;
+		$this->assertTrue(link($file, $tmp), 'before: the temp name links to the member file');
+
+		$ok = pfb_suppress_file_v6($file, $suppfile);
+
+		$this->assertTrue($ok);
+		$this->assertSame("2001:db8::2/128\n2001:db8::3/128\n", file_get_contents($file),
+			'the published list holds the remainder of the whole member list');
+	}
+
+	/**
+	 * Scenario: the publish step fails (the member path is a folder, so the
+	 * rename is refused).
+	 * Then the step returns FALSE, leaves the Pre and Suppress counts unset,
+	 * and leaves no temp file of its own.
+	 */
+	public function testAFailedPublishLeavesTheCountsUnset(): void
+	{
+		$dir = sys_get_temp_dir() . '/pfb_v6dir_' . getmypid() . '_' . uniqid();
+		$this->assertTrue(mkdir($dir));
+		$suppfile = $this->makeTempFile("2001:db8::5353/128\n");
+		$pre  = -1;
+		$post = -1;
+
+		try {
+			$ok = @pfb_suppress_file_v6($dir, $suppfile, $pre, $post);
+
+			$this->assertFalse($ok);
+			$this->assertSame(-1, $pre, 'Pre is set only on a publish');
+			$this->assertSame(-1, $post, 'Suppress is set only on a publish');
+			$this->assertSame([], glob($dir . '.*'), 'no temp file of this pass stays');
+		} finally {
+			foreach (glob($dir . '.*') ?: [] as $left) {
+				@unlink($left);
+			}
+			@rmdir($dir);
+		}
 	}
 }
