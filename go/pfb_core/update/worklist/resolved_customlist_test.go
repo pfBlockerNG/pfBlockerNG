@@ -149,3 +149,14 @@ func TestAStoredResolvedListIsFilteredWithoutANewAnswer(t *testing.T) {
 		t.Errorf("expected the private address left out, actual %q", got)
 	}
 }
+
+// WHEN the domain of a resolved IPv4 list answers 0.0.0.0 alone, as a DNS blocklist does for a name it blocks THEN the last list stays, as
+// it does in any Custom List: Suppression did not empty it.
+func TestAResolvedDenyCustomListKeepsItsLastListWhenItsDomainIsBlocked(t *testing.T) {
+	stage := resolver(t, "ipv4", "9.9.9.9", "")
+	runCustom(t, stage, "ipv4", "deny", "host.example\n", true)
+	stage.Fetcher.Lookup = resolver(t, "ipv4", "0.0.0.0", "").Fetcher.Lookup
+	if result, got := runCustom(t, stage, "ipv4", "deny", "host.example\n", true); !slices.Equal(got, []string{"9.9.9.9"}) || result.Disposition != "empty" {
+		t.Errorf("expected the last list, actual %q, %+v", got, result)
+	}
+}
