@@ -5317,7 +5317,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	$alias_ips = '';
 
 	// The alias file of an earlier Update that ended partway may already hold the set its table never got: replace the table.
-	foreach ($pfb_ip_unapplied as $alias) {
+	foreach (array_diff($pfb_ip_unapplied, $pfb_ip_unwritten) as $alias) {
 		if (file_exists("{$pfb['aliasdir']}/{$alias}.txt")) {
 			$pfb_alias_prev_sets[$alias] = array();
 			$pfb_alias_lists[] = "{$alias}";
