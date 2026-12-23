@@ -372,7 +372,7 @@ $section->addInput(new Form_Input(
 		. 'Empty: no front end is trusted, DoH sees each connection\'s own address. '
 		. 'A front end whose HTTP/2 connection to DoH carries several clients\' requests at once (HAProxy: <code>http-reuse aggressive</code> or <code>always</code>) '
 		. 'must keep each request\'s headers within the HTTP/2 limit of DoH: header names and values plus 32 per header at most 16704 bytes, '
-		. 'and at most 500 headers. On HAProxy, keep <code>tune.http.maxhdr</code> low and do not raise <code>tune.bufsize</code>. '
+		. 'and at most 500 headers. On HAProxy, leave <code>tune.bufsize</code> at its default of 16384 and <code>tune.maxrewrite</code> at its default, and set <code>tune.http.maxhdr</code> to 40 or less. '
 		. 'Past that limit, one request\'s headers can end the whole connection, every client\'s request on it included.');
 $form->add($section);
 
