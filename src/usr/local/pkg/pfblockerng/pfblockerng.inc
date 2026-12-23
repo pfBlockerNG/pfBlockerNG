@@ -636,6 +636,9 @@ define('PFB_FILTER_TOKEN', 22);
 // previous cURL CURLOPT_MAXREDIRS auto-follow cap.
 define('PFB_DOWNLOAD_MAXREDIRS', 10);
 
+// issue #5630: resolved feed-host addresses a failed download's block check looks at.
+define('PFB_DOWNLOAD_FAILURE_MAX_ADDRS', 16);
+
 // One wall-clock budget (seconds) for a whole cURL feed download: every attempt and every
 // redirect hop spends it, as libcurl restarts its own timeout on each transfer.
 define('PFB_DOWNLOAD_DEADLINE', 900);
@@ -26224,6 +26227,13 @@ function pfb_download_failure($alias, $header, $pfbfolder, $list_url, $format, $
 			}
 			else {
 				pfb_logger("\n Cannot Resolve Host:{$data['host']}", 1);
+			}
+
+			$unchecked = count($validate_list_final) - PFB_DOWNLOAD_FAILURE_MAX_ADDRS;
+			if ($unchecked > 0) {
+				$validate_list_final = array_slice($validate_list_final, 0, PFB_DOWNLOAD_FAILURE_MAX_ADDRS, TRUE);
+				$noun = $unchecked === 1 ? 'address' : 'addresses';
+				pfb_logger(" {$unchecked} more {$noun} not checked for HOST:{$data['host']}\n", 2);
 			}
 
 			if (!empty($validate_list_final)) {
