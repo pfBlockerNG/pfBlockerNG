@@ -82,7 +82,7 @@ function pfb_download_ledger_close_if_clean(string $facility, string $alias, boo
 	}
 }
 
-/** @return array{range:string,ipv4:string,ipv6:string} */
+/** @return array{range:string,ipv4:string,range6:string,ipv6:string} */
 function pfb_ip_regex_config(): array {
 	$quad = '(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)';
 	// '/number' is no prefix length after the host of a URL, which follows '/' or '@' (then group 1 is set), nor when a URL
@@ -90,11 +90,14 @@ function pfb_ip_regex_config(): array {
 	$host = '(?:(?<=([\/@])))?+';
 	$html = '(?i:nbsp|quot|apos|lt|gt|#0*(?:34|39|60|62|160)|#x0*(?:22|27|3c|3e|a0))(?:;|(?=[<\s]|$))';
 	$mask = static fn(string $bits): string => '(?(1)|(?:\/(?:' . $bits . ')(?![\w.\/%?~+@=$*!-]|&(?!' . $html . ')))?)';
+	$v6   = '(?:(?:(?:[[:xdigit:]]{1,4}:){7}(?:[[:xdigit:]]{1,4}|:))|(?:(?:[[:xdigit:]]{1,4}:){6}(?::[[:xdigit:]]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(?:(?:[[:xdigit:]]{1,4}:){5}(?:(?:(?::[[:xdigit:]]{1,4}){1,2})|:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(?:(?:[[:xdigit:]]{1,4}:){4}(?:(?:(?::[[:xdigit:]]{1,4}){1,3})|(?:(?::[[:xdigit:]]{1,4})?:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?:(?:[[:xdigit:]]{1,4}:){3}(?:(?:(?::[[:xdigit:]]{1,4}){1,4})|(?:(?::[[:xdigit:]]{1,4}){0,2}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?:(?:[[:xdigit:]]{1,4}:){2}(?:(?:(?::[[:xdigit:]]{1,4}){1,5})|(?:(?::[[:xdigit:]]{1,4}){0,3}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?:(?:[[:xdigit:]]{1,4}:){1}(?:(?:(?::[[:xdigit:]]{1,4}){1,6})|(?:(?::[[:xdigit:]]{1,4}){0,4}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?::(?:(?:(?::[[:xdigit:]]{1,4}){1,7})|(?:(?::[[:xdigit:]]{1,4}){0,5}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:)))';
 	return [
 		// Blanks may stand round the hyphen, as in ipfilter.dat (issue #5506); a tab separates columns. A network is no end.
 		'range' => '/(?<![\w.])(' . $quad . ') *- *(' . $quad . ')(?![\w.]|\/\d)/',
 		'ipv4'  => '/(?<![\w.])' . $host . $quad . $mask('\d|[12]\d|3[0-2]') . '(?![\w.])/',
-		'ipv6'  => '/(?<![\w:.])' . $host . '(?:(?:(?:[[:xdigit:]]{1,4}:){7}(?:[[:xdigit:]]{1,4}|:))|(?:(?:[[:xdigit:]]{1,4}:){6}(?::[[:xdigit:]]{1,4}|(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(?:(?:[[:xdigit:]]{1,4}:){5}(?:(?:(?::[[:xdigit:]]{1,4}){1,2})|:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(?:(?:[[:xdigit:]]{1,4}:){4}(?:(?:(?::[[:xdigit:]]{1,4}){1,3})|(?:(?::[[:xdigit:]]{1,4})?:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?:(?:[[:xdigit:]]{1,4}:){3}(?:(?:(?::[[:xdigit:]]{1,4}){1,4})|(?:(?::[[:xdigit:]]{1,4}){0,2}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?:(?:[[:xdigit:]]{1,4}:){2}(?:(?:(?::[[:xdigit:]]{1,4}){1,5})|(?:(?::[[:xdigit:]]{1,4}){0,3}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?:(?:[[:xdigit:]]{1,4}:){1}(?:(?:(?::[[:xdigit:]]{1,4}){1,6})|(?:(?::[[:xdigit:]]{1,4}){0,4}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(?::(?:(?:(?::[[:xdigit:]]{1,4}){1,7})|(?:(?::[[:xdigit:]]{1,4}){0,5}:(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:)))(?:%[^\s,;|"\'<>\[\]]+)?' . $mask('1(?:2[0-8]|[01]\d)|[1-9]?\d') . '(?![\w:.])/',
+		// An IPv6 range that shares its row (issue #5579); as for 'range', a tab separates columns.
+		'range6' => '/(?<![\w:.])(' . $v6 . ') *- *(' . $v6 . ')(?![\w:.%\/])/',
+		'ipv6'  => '/(?<![\w:.])' . $host . $v6 . '(?:%[^\s,;|"\'<>\[\]]+)?' . $mask('1(?:2[0-8]|[01]\d)|[1-9]?\d') . '(?![\w:.])/',
 	];
 }
 
@@ -884,6 +887,21 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		}
 	}
 
+	// The same name before an IPv6 range (issue #5579). A row that starts with an address or a URL has no name, and the
+	// colon that ends a name is no colon of an address: hex digits before it follow a letter ('Ltd:'), not a blank or '>'.
+	static $pfb_range6_built = NULL;
+	$pfb_range6 = $config['range6'] ?? ($pfb_range6_built ??= pfb_ip_regex_config()['range6']);
+	if ($vtype == '_v6' && str_contains($line, '-')) {
+		$pfb_ends = substr($pfb_range6, strlen('/(?<![\w:.])'), -1);	// the pattern without its boundary; it has no flags
+		if (preg_match('/^(?![[:xdigit:]]*:|\[|[a-z][a-z0-9+.\-]*:\/\/).*?(?:(?<![[:xdigit:]:])|(?<=[^\W[:xdigit:]])[[:xdigit:]]+):' .
+		    '(?=' . $pfb_ends . '(?!:' . $pfb_ends . '))/i', $line, $pfb_name)) {
+			$raw_line = substr($line, strlen($pfb_name[0]));
+			if ($pftype == 'auto') {
+				$line = $raw_line;
+			}
+		}
+	}
+
 	if ($vtype == '_v4' && $pftype == 'auto') {
 		if (strpos($line, ' ') !== FALSE) {
 			// A range that starts the row stays whole when blanks stand round its hyphen (issue #5506).
@@ -1151,8 +1169,29 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			}
 		}
 
+		// The first entry decides (issue #5579), as on an IPv4 list: a range loads only when no address comes before it.
+		$pfb_range = [];
+		if (str_contains($raw_line, '-') && preg_match($pfb_range6, $raw_line, $matches, PREG_OFFSET_CAPTURE)) {
+			if (preg_match($config['ipv6'], $raw_line, $pfb_first, PREG_OFFSET_CAPTURE) && $pfb_first[0][1] === $matches[0][1]) {
+				$pfb_range = [$matches[1][0], $matches[2][0]];
+			}
+			// The ends of a range are no single addresses, whether the range loads or not.
+			$raw_line = preg_replace($pfb_range6, ' ', $raw_line);
+		}
+		if (!empty($pfb_range)) {
+			foreach (ip_range_to_subnet_array($pfb_range[0], $pfb_range[1]) ?: [] as $cidr) {
+				$sanitized = pfb_sanitize_ipaddr_v6($cidr, $custom, $pfbcidr_v6, $suppression);
+				$result['messages'] = array_merge($result['messages'], $sanitized['messages']);
+				if (!empty($sanitized['address'])) {
+					array_push($result['entries'], ...($sanitized['public'] ?? [$sanitized['address']]));
+				} elseif (pfb_ipv6_loads_unsuppressed($cidr)) {
+					$result['suppressed'] = TRUE;
+				}
+			}
+		}
+
 		$ipv6_matches = pfb_ip_regex_matches('v6', $raw_line, $config);
-		if (!empty($ipv6_matches)) {
+		if (!empty($pfb_range) || !empty($ipv6_matches)) {
 			$pfb_footer = pfb_ip_is_cloudflare_footer($raw_line);
 			foreach (array_unique($ipv6_matches) as $match) {
 				if (strpos($match, '#') !== FALSE) {
@@ -1168,6 +1207,7 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 					}
 				}
 			}
+			$result['entries'] = array_values(array_unique($result['entries']));
 			$result['line'] = $line;
 			return $result;
 		}
