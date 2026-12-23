@@ -354,3 +354,32 @@ def test_dismiss_leaves_the_dnsbl_apply_entry_open(
     finally:
         _ledger_close(vm, "ip", f"SmokeDnsblKeep_{tag}_v4", "download")
         _ledger_close(vm, "dnsbl", "dnsbl", "apply")
+
+
+@pytest.mark.ui_render
+def test_a_download_failure_today_with_an_empty_list_offers_the_reset(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    clean_ledger: None,
+    clean_error_log: None,
+    php_error_log_guard: PhpErrorLogGuard,  # noqa: ARG001
+) -> None:
+    """Given an empty Failed Downloads list and a download failure counted today (issue #5210),
+
+    When  the widget renders its list,
+    Then  it shows the count line with the Clear Failed Downloads icon, and the click resets the count.
+    """
+    vm = smoke_vm
+    _write_error_log(vm, "")
+    before = _get_failed_body(webui)
+    assert "pfblockerngackicon" not in before, f"before-state: nothing counted, yet the icon shows: {before!r}"
+
+    _seed_error_log_fail_line(vm, f"pfB_Smoke5210_{uuid.uuid4().hex[:8]}")
+    counted = _get_failed_body(webui)
+    assert "1 feed(s) at their daily download failure count" in counted, f"the count line is missing: {counted!r}"
+    assert counted.count('id="pfblockerngackicon"') == 1, f"the count line must carry the icon once: {counted!r}"
+
+    _dismiss(webui)
+    after = _get_failed_body(webui)
+    assert "pfblockerngackicon" not in after, f"the click must reset the count, yet the icon still shows: {after!r}"
+    assert "MaxMind:" in after, f"with nothing counted the MaxMind line comes back: {after!r}"
