@@ -3472,6 +3472,7 @@ function sync_package_pfblockerng($cron='', ?string &$deferred_by = NULL): bool 
 	// did not apply go out in either.
 	$pfb_dnsbl_republish = !$pfb['domain_update'] && !empty($lists_dnsbl_all) && ($pfb_dnsbl_unapplied
 	    || empty($pfb['scheduled_runtime_cron']) && pfb_dnsbl_manifest_outdated($pfb_py_feeds));
+	$pfb['dnsbl_publish_retry'] = !$pfb['domain_update'] && $pfb_dnsbl_unapplied;	// no list built in this pass
 	if ($pfb_dnsbl_republish) {
 		$pfb['domain_update'] = TRUE;
 	}

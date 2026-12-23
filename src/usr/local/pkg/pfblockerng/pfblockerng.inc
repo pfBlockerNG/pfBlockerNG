@@ -18284,13 +18284,27 @@ function pfb_dnsbl_manifest_outdated(array $feeds): bool {
 	return TRUE;
 }
 
+// Tell why a publication failed. The next Update tries lists that wait again ('pfb_dnsbl_unapplied'): the cause already told
+// for them is not told on every Update, only for a list built since or for another cause. The log has it each time.
+function pfb_dnsbl_publish_notice(string $notice): void {
+	global $pfb;
+
+	$waiting = "{$pfb['dbdir']}/pfb_dnsbl_unapplied";
+	if (!empty($pfb['dnsbl_publish_retry']) && @file_get_contents($waiting) === $notice) {
+		return;
+	}
+	file_notice('pfBlockerNG DNSBL', $notice, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
+	if (file_exists($waiting)) {
+		@file_put_contents($waiting, $notice, LOCK_EX);
+	}
+}
+
 function pfb_unbound_python_sources($feeds, array $publication_ops=array()) {
 	$lock = pfb_unbound_py_publication_lock();
 	if ($lock === FALSE) {
 		$manifest_path = $GLOBALS['pfb']['unbound_py_sources'] ?? 'unknown path';
 		pfb_logger("\nDNSBL manifest publication lock failed: {$manifest_path}", 2);
-		file_notice('pfBlockerNG DNSBL', PFB_DNSBL_UPDATE_FAILED_NOTICE, 'pfBlockerNG',
-			'/pfblockerng/pfblockerng_dnsbl.php', 2);
+		pfb_dnsbl_publish_notice(PFB_DNSBL_UPDATE_FAILED_NOTICE);
 		return FALSE;
 	}
 	try {
@@ -18327,8 +18341,7 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 	$abort_generation = static function (string $reason) use ($stage_dir) {
 		rmdir_recursive($stage_dir);
 		pfb_logger("\nDNSBL raw generation failed: {$reason}", 2);
-		file_notice('pfBlockerNG DNSBL', PFB_DNSBL_UPDATE_FAILED_NOTICE, 'pfBlockerNG',
-			'/pfblockerng/pfblockerng_dnsbl.php', 2);
+		pfb_dnsbl_publish_notice(PFB_DNSBL_UPDATE_FAILED_NOTICE);
 		return FALSE;
 	};
 
@@ -18487,12 +18500,11 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 		$discard_unpublished_generation();
 		pfb_logger("\nDNSBL update not published: the new lists do not fit in RAM even on their own (hw.usermem; an"
 			. " estimate with a safety margin); the previous lists are still in use", 2);
-		file_notice('pfBlockerNG DNSBL', 'DNSBL update not applied: the new lists do not fit in RAM even on their own'
+		pfb_dnsbl_publish_notice('DNSBL update not applied: the new lists do not fit in RAM even on their own'
 			. ' (an estimate with a safety margin, so lists close to the limit can be refused),'
 			. ' so they were not published and the previous lists are still in use. If this update built a list again,'
 			. ' it did not apply the whitelist or DNSBL setting changes made since the last applied update either. Reduce the DNSBL lists or add RAM,'
-			. ' then run an Update.', 'pfBlockerNG',
-			'/pfblockerng/pfblockerng_dnsbl.php', 2);
+			. ' then run an Update.');
 		return FALSE;
 	}
 
@@ -18584,7 +18596,7 @@ function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array(
 			// manifest with no operator-visible signal -- surface it like the existing
 			// MaxMind/VIP credential notices (issue #331 pattern).
 			pfb_logger("\nDNSBL manifest publish failed: {$pfb['unbound_py_sources']}", 2);
-			file_notice('pfBlockerNG DNSBL', PFB_DNSBL_UPDATE_FAILED_NOTICE, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
+			pfb_dnsbl_publish_notice(PFB_DNSBL_UPDATE_FAILED_NOTICE);
 			return FALSE;
 		}
 		if ($top1m_enabled && $top1m_backup !== FALSE) {
