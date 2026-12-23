@@ -230,4 +230,39 @@ final class IpRangeRowTest extends TestCase
 			$this->assertSame([$entries, 0], [$result['entries'], $result['parse_fail_delta']], "{$pftype}: {$line}");
 		}
 	}
+
+	/** @return array<string, array{string, list<string>}> line, entries in both formats */
+	public static function ipv6RangeInRowRows(): array
+	{
+		$range = ['2001:db8::1/128', '2001:db8::2/127', '2001:db8::4/127'];
+		return [
+			// An IPv6 range that shares its row loads, as on an IPv4 list; the first entry decides (issue #5579).
+			'range, then a column'        => ['2001:db8::1-2001:db8::5,2a00:1450::9', [...$range, '2a00:1450::9']],
+			'range, then an address'      => ['2001:db8::1-2001:db8::5 2a00:1450::9', [...$range, '2a00:1450::9']],
+			'range with blanks in a tag'  => ['<td>2001:db8::1 - 2001:db8::5</td>', $range],
+			'text, then a range'          => ['name,2001:db8::1-2001:db8::5', $range],
+			'PeerGuardian row'            => ['Org:2001:db8::1-2001:db8::5', $range],
+			'name with a colon'           => ['Org: Second:2001:db8::1-2001:db8::5', $range],
+			'address, then a range'       => ['2a00:1450::9,2001:db8::1-2001:db8::5', ['2a00:1450::9']],
+			// A tab is a column: a hyphen in a column of its own between two addresses makes no range.
+			'text, then a tab column'     => ["name\t2001:db8::1\t-\t2001:db8::5", ['2001:db8::1', '2001:db8::5']],
+		];
+	}
+
+	/** @param list<string> $entries */
+	#[DataProvider('ipv6RangeInRowRows')]
+	public function testAnIpv6RangeInARowLoads(string $line, array $entries): void
+	{
+		foreach (['auto', 'regex'] as $pftype) {
+			$result = pfb_ip_parse_line($line, pfb_ip_regex_config() + [
+				'vtype'         => '_v6',
+				'pftype'        => $pftype,
+				'custom'        => FALSE,
+				'cidr_floor_v4' => 'Disabled',
+				'cidr_floor_v6' => 'Disabled',
+				'suppression'   => 'off',
+			]);
+			$this->assertSame([$entries, 0], [$result['entries'], $result['parse_fail_delta']], "{$pftype}: {$line}");
+		}
+	}
 }
