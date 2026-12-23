@@ -1900,11 +1900,15 @@ whoisconvert() {
 			;;
 		*)
 			asnok=false
-			# Download IPinfo asn databases on first use.
+			# Download IPinfo asn databases on first use, at most once an hour, as in iptoasn()
+			# (issue #5691): no try when the marker cannot be written.
 			if [ ! -f "${pathasncsv}" ]; then
-				printf 'Downloading [ IPinfo databases ] [ %s ]' "${now}"
-				pfb_reentry asn_shell scheduled
-				printf "... completed"
+				_asn_now="$(date +%s)"
+				if asn_retry_due "${_asn_now}" && asn_retry_mark "${_asn_now}"; then
+					printf 'Downloading [ IPinfo databases ] [ %s ]' "${now}"
+					pfb_reentry asn_shell scheduled
+					printf "... completed"
+				fi
 			fi
 
 			# Exit if asn.csv is not found
