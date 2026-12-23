@@ -92,6 +92,10 @@ final class AliasCidrCoverTest extends TestCase
 			'a mask with a plus sign'   => ['10.0.0.0/+8'],
 			'a mask with a space'       => ['10.0.0.0/ 8'],
 			'a mask of twenty nines'    => ['10.0.0.0/99999999999999999999'],
+			'a NUL before the mask'     => ["10.0.0.1\0/24"],
+			'a NUL after the address'   => ["10.0.0.1\0"],
+			'a NUL in an IPv6 network'  => ["2001:db8::\0/32"],
+			'a NUL in the mask'         => ["10.0.0.0/2\0004"],
 		];
 	}
 

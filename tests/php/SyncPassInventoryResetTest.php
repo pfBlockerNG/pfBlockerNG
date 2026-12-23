@@ -20,6 +20,7 @@ require_once __DIR__ . '/SyncPrereqSeedTrait.php';
  *   Scenario: a list removal made by the first pass is not made again by the second
  *   Scenario: the firewall rule templates built by the first pass are not built again by the second
  *   Scenario: the recompute header selection names each Deny list once after two passes
+ *   Scenario: a feed row with a NUL byte does not end the pass
  *   Scenario: the first pass of a process inventories exactly as before (pins)
  */
 #[CoversFunction('sync_package_pfblockerng')]
@@ -381,6 +382,46 @@ final class SyncPassInventoryResetTest extends TestCase
 		config_set_path($section, $groups);
 		sync_package_pfblockerng();
 		$this->assertSame("GroupA_custom_v4\nGroupB_custom_v4 resolved\n", (string) @file_get_contents($file));
+	}
+
+	/** @return array<string, array{string}> */
+	public static function nulRows(): array
+	{
+		return ['before a /2' => ["8.8.4.0\0/2 x"], 'before a /8' => ["8.8.4.0\0/8"], 'with no prefix' => ["8.8.4.0\0 x"]];
+	}
+
+	/**
+	 * Given three IPv4 Deny feeds and Suppression on, the second feed holding a row with a NUL byte that could not be normalized
+	 * When  a pass runs
+	 * Then  the row loads its address alone, the feeds round it load, and the pass runs to its end (#5733).
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('nulRows')]
+	public function testAFeedRowWithANulByteDoesNotEndThePass(string $row): void
+	{
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_reuse', 'on');
+		config_set_path('installedpackages/pfblockerngipsettings/config/0/suppression', 'on');
+		$GLOBALS['pfb']['normalize_tmo'] = 'false';	// every step of the normalizer fails
+		$GLOBALS['pfb']['save']          = FALSE;
+		foreach (['FeedA' => '9.9.9.1', 'FeedB' => $row, 'FeedC' => '9.9.9.3'] as $header => $entry) {
+			$this->configureGroup('v4', 'Alias_Deny', "Group{$header}", $header, "{$this->root}/deny", '');
+			unlink("{$this->root}/deny/{$header}_v4.txt");
+			file_put_contents("{$this->root}/original/{$header}_v4.orig", "{$entry}\n");
+		}
+		$groups = config_get_path('installedpackages/pfblockernglistsv4/config');
+		foreach ($groups as $i => $group) {
+			$groups[$i]['row'][0]['url'] = "https://example.com/{$group['row'][0]['header']}.txt";	// .txt: parsed as an address list
+		}
+		config_set_path('installedpackages/pfblockernglistsv4/config', $groups);
+
+		sync_package_pfblockerng();
+
+		$loaded = [];
+		foreach (['FeedA', 'FeedB', 'FeedC'] as $header) {
+			$loaded[$header] = trim((string) @file_get_contents("{$this->root}/deny/{$header}_v4.txt"));
+		}
+		$this->assertStringContainsString('parsing the raw .orig', $this->log(), 'before-state: the feeds were not normalized');
+		$this->assertSame(['FeedA' => '9.9.9.1', 'FeedB' => '8.8.4.0', 'FeedC' => '9.9.9.3'], $loaded);
+		$this->assertStringContainsString('UPDATE PROCESS ENDED', $this->log());
 	}
 
 	/**

@@ -586,4 +586,28 @@ final class IpParseLineTest extends TestCase
 			$legacyTwo('2001:4860:4860::', '2001:4860:4860::3')
 		));
 	}
+
+	/** @return array<string, array{string, string, string, list<string>}> row, format, Suppression, entries */
+	public static function nulBeforePrefixRows(): array
+	{
+		$rows = [];
+		foreach (["8.8.4.0\0/2 x", "8.8.4.7\0/8", "8.8.4.0\0/23"] as $row) {
+			foreach (['auto', 'regex'] as $format) {
+				foreach (['on', 'off'] as $suppression) {
+					$rows[addcslashes($row, "\0") . ", {$format}, Suppression {$suppression}"] = [$row, $format, $suppression, [strstr($row, "\0", TRUE)]];
+				}
+			}
+		}
+		$rows['a private address, auto, Suppression on'] = ["10.0.0.7\0/2", 'auto', 'on', []];
+		return $rows;
+	}
+
+	/** A NUL byte ends the address: the row loads that address alone, whatever the list format and Suppression are (#5733). */
+	#[\PHPUnit\Framework\Attributes\DataProvider('nulBeforePrefixRows')]
+	public function testANulByteBeforeThePrefixEndsTheAddressWithEverySetting(string $row, string $format, string $suppression, array $entries): void
+	{
+		$config = pfb_ip_regex_config() + $this->config('_v4', $format, FALSE, $suppression);
+		$parsed = pfb_ip_parse_line($row, $config);
+		$this->assertSame([$entries, 0], [$parsed['entries'], $parsed['parse_fail_delta']]);
+	}
 }
