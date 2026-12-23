@@ -290,7 +290,7 @@ function step4_submitphpaction() {
 	if (pfb_cfg_toggle_read(config_get_path('pfblockerng_wizard/step3/suppression')) === PfbToggle::On) {
 
 		// Stored on one line, as the DNSBL page saves it.
-		$new_config['pfblockerngdnsblsettings']['config'][0]['whitelist']	= str_replace("\n", '',
+		$new_config['pfblockerngdnsblsettings']['config'][0]['whitelist']	= str_replace(array("\r", "\n"), '',
 
 "czMuYW1hem9uYXdzLmNvbQ0KczMtMS5hbWF6b25hd3MuY29tICMgQ05BTUUgZm9yIChzMy5hbWF6
 b25hd3MuY29tKQ0KLmdpdGh1Yi5jb20NCi5naXRodWJ1c2VyY29udGVudC5jb20gDQpnaXRodWIu

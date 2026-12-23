@@ -376,6 +376,33 @@ $pfb['base_rule_float'] = array('quick' => 'yes', 'floating' => 'yes', 'ipprotoc
 // Canonical action types supported by aggregate aliases; Native intentionally has no firewall rule.
 const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
 
+// What a control-character message may call a field of a section that is not in the registry; any other key is not shown.
+const PFB_SYNC_FIELD_NAMES = array(
+	'aliasname', 'description', 'action', 'cron', 'dow', 'schedule_override', 'schedule_weekday', 'schedule_hour', 'schedule_minute',
+	'sort', 'aliaslog', 'stateremoval', 'suppression_cidr', 'whois_convert', 'logging', 'order', 'filter_top1m', 'filter_alexa', 'custom',
+	'autoaddrnot_in', 'autoports_in', 'aliasports_in', 'autoaddr_in', 'autonot_in', 'aliasaddr_in', 'autoproto_in',
+	'autoaddrnot_out', 'autoports_out', 'aliasports_out', 'autoaddr_out', 'autonot_out', 'aliasaddr_out', 'autoproto_out',
+	'format', 'state', 'url', 'header', 'countries4', 'countries6',
+	'enable_rep', 'p24_max_var', 'enable_pdup', 'p24_pmax_var', 'enable_dedup', 'p24_dmax_var',
+	'ccwhite', 'ccblack', 'ccexclude', 'et_header', 'etblock', 'etmatch', 'et_update',
+	'blacklist_enable', 'blacklist_lang', 'blacklist_selected', 'blacklist_freq', 'blacklist_logging', 'title', 'xml', 'feed', 'size', 'selected',
+	'safesearch_enable', 'safesearch_youtube', 'safesearch_doh', 'safesearch_doh_list',
+);
+
+// A C0, DEL or C1 control character, in bytes: a value that is no valid UTF-8 is checked too.
+const PFB_SYNC_CONTROL_CHARACTER = '/[\x00-\x1F\x7F]|\xC2[\x80-\x9F]/';
+
+// The config/N fields a page saves as base64 text, by synced section: the setup wizard stored one of them wrapped over
+// several lines.
+const PFB_SYNC_BASE64_FIELDS = array(
+	'pfblockerng'              => array('pfb_feed_internal_allowlist'),
+	'pfblockerngipsettings'    => array('v4suppression', 'v6suppression'),
+	'pfblockerngdnsblsettings' => array('pfb_regex_list', 'pfb_noaaaa_list', 'pfb_gp_bypass_list', 'tld_wildcard_blacklist', 'tld_wildcard_exclusion', 'whitelist'),
+	'pfblockernglistsv4'       => array('custom'),
+	'pfblockernglistsv6'       => array('custom'),
+	'pfblockerngdnsbl'         => array('custom'),
+);
+
 /**
  * Work files the package keeps in its database folder under fixed names (earlier versions kept
  * them in /tmp; pfb_sweep_legacy_tmp() removes those). A Blacklist category must not take one of
@@ -31071,7 +31098,8 @@ function pfblockerng_sync_on_changes() {
 			// Every entry carries the digest of the payload this pass sent; the legacy scopes have none.
 			$attempts = array();
 			$digest   = $scope === 'policy' ? pfb_sync_policy_current_digest() : NULL;
-			$held     = $scope === 'policy' ? pfb_sync_policy_held() : NULL;
+			$held     = $scope === 'policy' ? pfb_sync_policy_control_error(pfb_sync_stored_sections()) : NULL;
+			$logged   = FALSE;
 			foreach ($rs as $sh) {
 				// Only sync enabled replication targets
 				if ($sh['varsyncdestinenable']) {
@@ -31117,6 +31145,10 @@ function pfblockerng_sync_on_changes() {
 					}
 
 					if ($validate && $held !== NULL) {
+						if (!$logged) {
+							pfb_sync_policy_held($held);
+							$logged = TRUE;
+						}
 						pfb_logger("\n Sync with [ {$protocol}://{$sync_to_ip_display}:{$port} ] not sent: {$held}\n", 1);
 						$attempts[] = array('target' => "{$sync_to_ip_display}:{$port}", 'time' => time(), 'outcome' => 'held', 'error' => $held, 'digest' => $digest);
 					} elseif ($validate) {
@@ -31414,25 +31446,6 @@ function pfb_sync_policy_digest(array $projection): string {
 	return hash('sha256', serialize($tree));
 }
 
-// What a control-character message may call a field of a section that is not in the registry; any other key is not shown.
-const PFB_SYNC_FIELD_NAMES = array(
-	'aliasname', 'description', 'action', 'cron', 'dow', 'schedule_override', 'schedule_weekday', 'schedule_hour', 'schedule_minute',
-	'sort', 'aliaslog', 'stateremoval', 'suppression_cidr', 'whois_convert', 'logging', 'order', 'filter_top1m', 'filter_alexa', 'custom',
-	'autoaddrnot_in', 'autoports_in', 'aliasports_in', 'autoaddr_in', 'autonot_in', 'aliasaddr_in', 'autoproto_in',
-	'autoaddrnot_out', 'autoports_out', 'aliasports_out', 'autoaddr_out', 'autonot_out', 'aliasaddr_out', 'autoproto_out',
-	'format', 'state', 'url', 'header', 'countries4', 'countries6',
-	'enable_rep', 'p24_max_var', 'enable_pdup', 'p24_pmax_var', 'enable_dedup', 'p24_dmax_var',
-	'ccwhite', 'ccblack', 'ccexclude', 'et_header', 'etblock', 'etmatch',
-	'blacklist_enable', 'blacklist_lang', 'blacklist_selected', 'blacklist_freq', 'blacklist_logging', 'title', 'xml', 'feed', 'size', 'selected',
-	'safesearch_enable', 'safesearch_youtube', 'safesearch_doh', 'safesearch_doh_list',
-);
-
-// The synced fields a page saves as base64 text: the setup wizard stored one of them wrapped over several lines.
-const PFB_SYNC_BASE64_FIELDS = array(
-	'pfb_feed_internal_allowlist', 'pfb_regex_list', 'pfb_noaaaa_list', 'pfb_gp_bypass_list', 'tld_wildcard_blacklist',
-	'tld_wildcard_exclusion', 'whitelist', 'v4suppression', 'v6suppression', 'custom',
-);
-
 /**
  * The first policy value of $sections (section name => stored subtree) that holds a control character, as the text the logs
  * and the Sync page show, or NULL. The sender and the receiver both decide by it (docs/specs/xmlrpc-per-field-sync.md,
@@ -31455,34 +31468,51 @@ function pfb_sync_policy_control_error(array $sections): ?string {
 		'pfblockerngsafesearch'  => 'SafeSearch settings',
 	);
 	$settings = pfb_sync_settings_sections();
+	// The longest name shown: the receiver's limit for IP groups; a DNSBL group name has none.
+	$group_length = array('pfblockernglistsv4' => 24, 'pfblockernglistsv6' => 24, 'pfblockerngdnsbl' => 64);
 
-	foreach (pfb_sync_policy_projection($sections) as $path => $value) {
+	foreach (array_keys(pfb_sync_policy_projection($sections)) as $path) {
 		// Any other path is no setting: the receiver ignores it or refuses its shape.
-		if (!is_string($value) || preg_match('#^installedpackages/([^/]+)/(?:(config|item)/(\d+)/(?:row/(\d+)/)?)?([a-z_][a-z0-9_.-]*)$#D', (string) $path, $m) !== 1) {
+		if (preg_match('#^installedpackages/([^/]+)/(?:(config|item)/(\d+)/(?:row/(\d+)/)?)?([a-z_][a-z0-9_.-]*)$#D', (string) $path, $m) !== 1) {
 			continue;
 		}
 		[, $section, $list, $index, $row, $field] = $m;
 
-		if (in_array($field, PFB_SYNC_BASE64_FIELDS, TRUE) && strpbrk($value, "\r\n") !== FALSE) {
-			$joined = str_replace(array("\r", "\n"), '', $value);
-			if (base64_decode($joined, TRUE) !== FALSE) {
-				$value = $joined;
-			}
+		// Read by its own keys: a key as sent may hold a '/' and read like the path of a setting.
+		$parent = $sections[$section];
+		$entry  = $list === '' ? $parent : ($parent[$list][$index] ?? NULL);
+		$node   = $row === '' ? $entry : ($entry['row'][$row] ?? NULL);
+		$value  = is_array($node) ? ($node[$field] ?? NULL) : NULL;
+		if (!is_string($value)) {
+			continue;
 		}
-		if (preg_match('/[\x00-\x1F\x7F]|\xC2[\x80-\x9F]/', $value, $found) !== 1) {
+
+		if ($list === 'config' && $row === '' && in_array($field, PFB_SYNC_BASE64_FIELDS[$section] ?? array(), TRUE)) {
+			$joined = str_replace(array("\r", "\n"), '', $value);
+			$bad    = preg_match(PFB_SYNC_CONTROL_CHARACTER, $joined, $found) === 1;
+			if (!$bad && strlen($joined) % 4 === 0 && preg_match('/^[A-Za-z0-9+\/]+={0,2}$/D', $joined) === 1) {
+				continue;
+			}
+			$value = $bad ? $joined : $value;
+		}
+		if (preg_match(PFB_SYNC_CONTROL_CHARACTER, $value, $found) !== 1) {
 			continue;
 		}
 
 		$label = $labels[$section] ?? 'GeoIP settings';
 		$name  = NULL;
-		if ($list === 'item') {
+		if ($section === 'pfblockerngblacklist' && $list === 'item') {
 			$label = 'Blacklist provider';
-			$name  = $sections[$section]['item'][$index]['xml'] ?? NULL;
-		} elseif (str_ends_with($label, 'group')) {
-			$name  = $sections[$section]['config'][$index]['aliasname'] ?? NULL;
+			$name  = $entry['xml'] ?? NULL;
+			$valid = pfb_blacklist_identity_valid($name) && !str_contains($name, ',') && strlen($name) <= 64;
+		} elseif ($list === 'config' && isset($group_length[$section])) {
+			$name  = $entry['aliasname'] ?? NULL;
+			$valid = is_string($name) && $name !== '0' && preg_match('/^\w+$/D', $name) === 1 && strlen($name) <= $group_length[$section];
+		} else {
+			$valid = NULL;
 		}
-		if ($list === 'item' || str_ends_with($label, 'group')) {
-			$label .= is_string($name) && preg_match('/^\w{1,64}$/D', $name) === 1 ? " \"{$name}\"" : ' ' . ((int) $index + 1);
+		if ($valid !== NULL) {
+			$label .= $valid ? " \"{$name}\"" : ' ' . ((int) $index + 1);
 		}
 		if ($section === 'pfblockerngglobal') {
 			$field = 'feed_*';
@@ -31859,13 +31889,9 @@ function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $p
 	}
 }
 
-// Why this node holds its policy back, or NULL to send it: a receiver would refuse it whole. Logs the reason once per call.
-function pfb_sync_policy_held(): ?string {
-	$held = pfb_sync_policy_control_error(pfb_sync_stored_sections());
-	if ($held !== NULL) {
-		logger(LOG_WARNING, localize_text('XMLRPC policy sync not sent: %s. Save that setting again on its own page.', $held), LOG_PREFIX_PKG_PFBLOCKERNG);
-	}
-	return $held;
+// Logs why this node holds its policy back: a receiver would refuse it whole.
+function pfb_sync_policy_held(string $held): void {
+	logger(LOG_WARNING, localize_text('XMLRPC policy sync not sent: %s. Save that setting again on its own page.', $held), LOG_PREFIX_PKG_PFBLOCKERNG);
 }
 
 function pfblockerng_plugin_xmlrpc_send() {
@@ -31883,12 +31909,14 @@ function pfblockerng_plugin_xmlrpc_send() {
 	// issue #3452: only the stored leaf selects a scope; the registry default never sends.
 	$scope = pfb_sync_stored_scope();
 	if ($scope === 'policy') {
-		$held = pfb_sync_policy_held();
+		$stored = pfb_sync_stored_sections();
+		$held   = pfb_sync_policy_control_error($stored);
 		if ($held !== NULL) {
+			pfb_sync_policy_held($held);
 			pfb_sync_send_record(array(array('target' => 'pfSense HA sync', 'time' => time(), 'outcome' => 'held', 'error' => $held, 'digest' => pfb_sync_policy_current_digest())), $pfb['dbdir']);
 			return [];
 		}
-		$paths = [PFB_SECTIONS['sync'] . '/syncscope', ...array_keys(pfb_sync_policy_projection(pfb_sync_stored_sections()))];
+		$paths = [PFB_SECTIONS['sync'] . '/syncscope', ...array_keys(pfb_sync_policy_projection($stored))];
 		pfb_sync_send_record(array(array('target' => 'pfSense HA sync', 'time' => time(), 'outcome' => 'handed', 'digest' => pfb_sync_policy_current_digest())), $pfb['dbdir']);
 		return $paths;
 	}
