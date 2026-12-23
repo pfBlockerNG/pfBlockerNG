@@ -114,6 +114,7 @@ final class DnsblEtIqriskSourceTest extends TestCase
 	 */
 	private function dnsblRowsGoingOn(array $rows): array
 	{
+		global $pfb;
 		$logtab = '';
 		$going = [];
 		// The region's own 'continue' skips a row, as in the loop it comes from.
@@ -135,6 +136,29 @@ final class DnsblEtIqriskSourceTest extends TestCase
 		$this->assertStringContainsString('[ ETIQRisk ]', $errlog);
 		$this->assertStringContainsString('belongs in an IPv4 group', $errlog);
 		$this->assertStringContainsString('belongs in an IPv4 group', (string) file_get_contents($this->log));
+	}
+
+	public function testAnUpdateClearsTheFailedDownloadMarkOfTheEtIqriskSourceItSkips(): void
+	{
+		global $pfb;
+		$dir = sys_get_temp_dir() . '/pfb_et_fail_' . getmypid() . '_' . uniqid();
+		mkdir($dir, 0755, TRUE);
+		$pfb['dnsdir'] = $dir;
+		// Before this fix, each Update dropped the download and marked it failed (yellow on the group page).
+		touch("{$dir}/ETIQRisk.fail");
+		touch("{$dir}/Hosts.fail");
+		$rows = [
+			['url' => self::ET_URL, 'state' => 'Enabled', 'header' => 'ETIQRisk', 'format' => 'auto'],
+			['url' => self::DNSBL_URL, 'state' => 'Enabled', 'header' => 'Hosts', 'format' => 'auto'],
+		];
+
+		$this->dnsblRowsGoingOn($rows);
+		$et_left = file_exists("{$dir}/ETIQRisk.fail");
+		$other_left = file_exists("{$dir}/Hosts.fail");
+		rmdir_recursive($dir);
+
+		$this->assertFalse($et_left, 'the skipped Source is not a failed download, and its mark would retry every tick');
+		$this->assertTrue($other_left, 'the mark of a Source that goes on to its download is left to that download');
 	}
 
 	public function testACustomListRowIsNotTakenForAnEtIqriskFeed(): void
@@ -184,7 +208,7 @@ final class DnsblEtIqriskSourceTest extends TestCase
 
 	/**
 	 * Run the row region of the scheduled change check (pfblockerng_sync_cron()) for one enabled Source.
-	 * @return array{checked: int, pending: bool}
+	 * @return array{checked: int, pending: bool, fail_left: bool}
 	 */
 	private function scheduledCheck(bool $is_dnsbl, string $url): array
 	{
@@ -203,6 +227,9 @@ final class DnsblEtIqriskSourceTest extends TestCase
 		$pfbfolder = "{$dir}/folder";
 		$pfborig = "{$dir}/orig";
 		$state_dir = "{$dir}/state";
+		$pfb['dnsdir'] = $is_dnsbl ? $pfbfolder : "{$dir}/dns";
+		// A failed-download mark left by an Update from before this fix.
+		touch("{$pfbfolder}/{$header}.fail");
 		$this->assertTrue(pfb_schedule_state_set_pending([$feed_id => 1000], $state_dir));
 		$scheduled_runtime = TRUE;
 		$force_all = FALSE;
@@ -216,8 +243,13 @@ final class DnsblEtIqriskSourceTest extends TestCase
 		};
 		eval("foreach ([0] as \$pfb_test_iter) {\n{$m[1]}\n}\n");
 		$state = pfb_schedule_state_read($state_dir);
+		$fail_left = file_exists("{$pfbfolder}/{$header}.fail");
 		rmdir_recursive($dir);
-		return ['checked' => $checked, 'pending' => array_key_exists('pending_occurrence', $state['items'][$feed_id] ?? [])];
+		return [
+			'checked' => $checked,
+			'pending' => array_key_exists('pending_occurrence', $state['items'][$feed_id] ?? []),
+			'fail_left' => $fail_left,
+		];
 	}
 
 	public function testTheScheduledCheckDoesNotContactAnEtIqriskSourceOfADnsblGroup(): void
@@ -226,6 +258,7 @@ final class DnsblEtIqriskSourceTest extends TestCase
 
 		$this->assertSame(0, $result['checked'], 'the Update skips it, so the scheduled check does not download it either');
 		$this->assertFalse($result['pending'], 'its scheduled run ends, as it would load nothing');
+		$this->assertFalse($result['fail_left'], 'its failed-download mark goes, as a Hold row\'s does, so the tick stops retrying it');
 	}
 
 	/** @return array<string, array{bool, string}> */
@@ -240,6 +273,8 @@ final class DnsblEtIqriskSourceTest extends TestCase
 	#[DataProvider('scheduledCheckedProvider')]
 	public function testTheScheduledCheckStillChecksOtherSources(bool $is_dnsbl, string $url): void
 	{
-		$this->assertSame(1, $this->scheduledCheck($is_dnsbl, $url)['checked']);
+		$result = $this->scheduledCheck($is_dnsbl, $url);
+		$this->assertSame(1, $result['checked']);
+		$this->assertTrue($result['fail_left'], 'a Source that is checked keeps its mark until its download');
 	}
 }
