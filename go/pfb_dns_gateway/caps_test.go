@@ -56,10 +56,10 @@ func TestTCPConnectionsOverTheCapAreClosedAtAccept(t *testing.T) {
 		_ = c.Close()
 	}
 	_ = again.Close()
-	eventually(t, "every connection to drain", func() bool { return r.g.tcpConns.Load() == 0 })
-	if r.g.tcpOverload.Load() {
-		t.Fatal("the over-limit log latch must reset once the clients have drained")
-	}
+	// The slot count reaches 0 a moment before the latch is cleared, so both are waited for (#3804).
+	eventually(t, "every connection to drain and the over-limit log latch to reset", func() bool {
+		return r.g.tcpConns.Load() == 0 && !r.g.tcpOverload.Load()
+	})
 }
 
 // G17: 512 UDP queries in flight; more are dropped without a trace, one log line per flood.
@@ -110,10 +110,10 @@ func TestUDPQueriesOverTheInflightCapAreDropped(t *testing.T) {
 	}
 
 	close(releaseRest)
-	eventually(t, "every query to finish", func() bool { return r.g.udpInflight.Load() == 0 })
-	if r.g.udpOverload.Load() {
-		t.Fatal("the over-limit log latch must reset once the queries have drained")
-	}
+	// The in-flight count reaches 0 a moment before the latch is cleared, so both are waited for (#3804).
+	eventually(t, "every query to finish and the over-limit log latch to reset", func() bool {
+		return r.g.udpInflight.Load() == 0 && !r.g.udpOverload.Load()
+	})
 }
 
 // A flood inside the interval is not logged again, however many queries it loses. One after the interval is.
