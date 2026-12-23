@@ -5,9 +5,10 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #5634 -- the filter log daemon's ASN lookup caches a lookup that ends in 'Unknown' for 1 hour, or for the ASN
- * cache time when that is shorter, so a missing ASN database no longer costs one iptoasn run per logged packet. A
- * lookup that names an ASN keeps the whole ASN cache time.
+ * Issue #5634 -- the filter log daemon's ASN lookup caches a lookup that ends in 'Unknown' for 1 hour, so a missing
+ * ASN database no longer costs one iptoasn run per logged packet. The row holds the time of the lookup and is dropped
+ * an hour later whatever the ASN cache time, also when that time changed since the row was written. A lookup that
+ * names an ASN keeps the whole ASN cache time.
  *
  * The lookup region of pfb_daemon_filterlog() runs extracted from the real source, against a real SQLite cache file
  * in a temp dir. pfblockerng.sh is a stand-in that records each iptoasn call and prints $PFB_TEST_ASN_OUT.
@@ -172,5 +173,101 @@ final class AsnLookupUnknownCacheTest extends TestCase
 		$this->age(2 * 24 * 60);
 		$this->lookup('week');
 		$this->assertSame(4, $this->calls(), 'after 8 days the ASN is looked up again');
+	}
+
+	/** @return array<string,string> the timestamp of each cached host, read from the cache file */
+	private function stamps(): array
+	{
+		$db = new SQLite3($GLOBALS['pfb']['asn_cache']);
+		$out = [];
+		$res = $db->query('SELECT host, timestamp FROM asncache');
+		while (($row = $res->fetchArray(SQLITE3_NUM)) !== FALSE) {
+			$out[$row[0]] = $row[1];
+		}
+		$db->close();
+		return $out;
+	}
+
+	/**
+	 * Scenario: ASN entries are cached for 24 hours and the lookup ends in 'Unknown'.
+	 * Then the row holds the time of the lookup, not a time set back by the cache time.
+	 */
+	public function testAnUnknownRowHoldsTheTimeOfTheLookup(): void
+	{
+		$this->lookup('24hour');
+
+		$stamp = $this->stamps()[self::IP] ?? NULL;
+		$this->assertNotNull($stamp, 'the Unknown lookup is cached');
+		$db = new SQLite3(':memory:');
+		$age = (int) $db->querySingle("SELECT CAST(strftime('%s', datetime('now', 'localtime')) AS INTEGER) - CAST(strftime('%s', '"
+		    . SQLite3::escapeString((string) $stamp) . "') AS INTEGER)");
+		$db->close();
+		$this->assertLessThan(60, abs($age), "the row is stamped {$age} s before the lookup");
+	}
+
+	/**
+	 * Scenario: the daemon still runs on a 1 hour ASN cache time when an 'Unknown' row is written, then the cache
+	 * time is raised to 1 week and the daemon restarts on it.
+	 * Then the row is looked up again after 61 minutes, as under any cache time.
+	 */
+	public function testAnUnknownRowLivesOneHourAfterTheCacheTimeIsRaised(): void
+	{
+		$this->lookup('1hour');
+		$this->age(59);
+		$this->lookup('week');
+		$this->assertSame(1, $this->calls(), 'after 59 minutes the cached Unknown is used');
+
+		$this->age(2);
+		$this->lookup('week');
+		$this->assertSame(2, $this->calls(), 'after 61 minutes the lookup runs again');
+	}
+
+	/** @return array<string,array{string}> */
+	public static function settings(): array
+	{
+		return ['1hour' => ['1hour'], '4hour' => ['4hour'], '12hour' => ['12hour'], '24hour' => ['24hour'],
+		    'week' => ['week']];
+	}
+
+	/**
+	 * Scenario: an 'Unknown' row under each ASN cache time.
+	 * Then it is used after 59 minutes and looked up again after 61.
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('settings')]
+	public function testAnUnknownRowLivesOneHourUnderEveryCacheTime(string $setting): void
+	{
+		$this->lookup($setting);
+		$this->age(59);
+		$this->lookup($setting);
+		$this->assertSame(1, $this->calls(), "{$setting}: after 59 minutes the cached Unknown is used");
+
+		$this->age(2);
+		$this->lookup($setting);
+		$this->assertSame(2, $this->calls(), "{$setting}: after 61 minutes the lookup runs again");
+	}
+
+	/** @return array<string,array{string,int}> setting, cache time in minutes */
+	public static function foundWindows(): array
+	{
+		return ['4hour' => ['4hour', 240], '12hour' => ['12hour', 720]];
+	}
+
+	/**
+	 * Scenario: the lookup names an ASN under a 4 or 12 hour cache time.
+	 * Then the entry is used a minute before the cache time ends and looked up again a minute after.
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('foundWindows')]
+	public function testAFoundAsnKeepsItsCacheTime(string $setting, int $minutes): void
+	{
+		putenv('PFB_TEST_ASN_OUT= ASN: 64500 | as_name: Example Net|');
+
+		$this->lookup($setting);
+		$this->age($minutes - 1);
+		$this->lookup($setting);
+		$this->assertSame(1, $this->calls(), "{$setting}: a minute before the cache time ends the entry is used");
+
+		$this->age(2);
+		$this->lookup($setting);
+		$this->assertSame(2, $this->calls(), "{$setting}: a minute after, the ASN is looked up again");
 	}
 }

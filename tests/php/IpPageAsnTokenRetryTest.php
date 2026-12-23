@@ -7,8 +7,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * Issue #5634 -- saving an IPinfo token on the IP page removes the ASN download marker, so the next ASN lookup tries
  * the download at once instead of waiting out the hour, and drops the cached 'Unknown' lookups, so the networks
- * already seen are looked up again. A save with the token field left blank keeps both. A save that changes the ASN
- * cache time also drops the cached 'Unknown' lookups, whose age was set for the old cache time.
+ * already seen are looked up again. A save with the token field left blank keeps both. A save that only changes the
+ * ASN cache time keeps the cache: an 'Unknown' row is dropped an hour after its lookup whatever the cache time.
  *
  * pfblockerng_ip.php cannot be require()d off-appliance (#993): this class runs the page's own code between its
  * config write and its pending-changes mark. The live save flow is tests/smoke/ui/test_ip_asn_token_retry.py.
@@ -122,7 +122,7 @@ final class IpPageAsnTokenRetryTest extends TestCase
 		$this->assertSame(['198.51.100.0', '203.0.113.0'], $this->cachedHosts());
 	}
 
-	public function testChangingTheAsnCacheTimeDropsTheCachedUnknownLookups(): void
+	public function testChangingOnlyTheAsnCacheTimeKeepsTheCachedLookups(): void
 	{
 		if (!class_exists('SQLite3')) {
 			$this->markTestSkipped('sqlite3 extension not available');
@@ -131,7 +131,22 @@ final class IpPageAsnTokenRetryTest extends TestCase
 
 		$this->afterSave('', '1hour', 'week');
 
-		$this->assertSame(['198.51.100.0'], $this->cachedHosts(), 'the Unknown entry is dropped; the found ASN stays');
+		$this->assertSame(['198.51.100.0', '203.0.113.0'], $this->cachedHosts(), 'the Unknown row expires an hour after its lookup');
 		$this->assertFileExists($GLOBALS['pfb']['asn_retry'], 'no new token: the hourly limit stays');
+	}
+
+	/**
+	 * The page removes the marker iptoasn() in pfblockerng.sh writes: the path in $pfb, with the package's own
+	 * database folder, is the one the shell script ships.
+	 */
+	public function testThePageRemovesTheMarkerThatTheShellScriptWrites(): void
+	{
+		$sh = (string) file_get_contents(__DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng.sh');
+		$this->assertSame(1, preg_match('/^\s*pathasnretry="([^"]+)"$/m', $sh, $m), 'pathasnretry not found in pfblockerng.sh');
+		$pfb = $this->savedPfb;
+		$this->assertSame(dirname((string) $pfb['asn_retry']), $pfb['dbdir'], 'the marker sits in the package database folder');
+		$this->assertSame($m[1], '/var/db/pfblockerng/' . basename((string) $pfb['asn_retry']));
+		$inc = (string) file_get_contents(__DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng.inc');
+		$this->assertStringContainsString("\$pfb['dbdir']\t\t= \"{\$g['vardb_path']}/pfblockerng\";", $inc);
 	}
 }

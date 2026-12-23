@@ -130,8 +130,11 @@ STUB
 End
 
 # iptoasn() first-use download (issue #5634): with no asn.mmdb, the IPinfo download is
-# tried at most once an hour, recorded by a marker file; when the marker cannot be
-# written, no download is started. pfb_reentry() is replaced by a recorder.
+# tried at most once an hour; the marker file holds the epoch second of the last try. A
+# marker dated in the future, or one that holds no number, counts as an hour old. When
+# the marker cannot be written, no download is started; a try a feed pass deferred
+# (exit 1) is tried again after 5 minutes. pfb_reentry() is replaced by a recorder and
+# `date +%s` by the test clock $clock.
 Describe 'iptoasn() first-use download back-off (issue #5634)'
   setup() {
     work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/iptoasn.XXXXXX")"
@@ -144,7 +147,10 @@ Describe 'iptoasn() first-use download back-off (issue #5634)'
     now="now"
     alias="203.0.113.1"
     true > "${work}/reentry.rec"
-    pfb_reentry() { echo "$*" >> "${work}/reentry.rec"; }
+    reentry_rc=0
+    pfb_reentry() { echo "$*" >> "${work}/reentry.rec"; return "${reentry_rc}"; }
+    clock=1800000000
+    date() { if [ "${1:-}" = '+%s' ]; then echo "${clock}"; else command date "$@"; fi; }
   }
   cleanup() { rm -rf "$work"; }
   BeforeAll 'pfb_source'
@@ -166,14 +172,57 @@ Describe 'iptoasn() first-use download back-off (issue #5634)'
     The output should equal 1
   End
 
-  It 'writes the marker when it tries the download'
+  It 'writes the time of the try to the marker'
     downloads_after 1 >/dev/null
-    When call test -f "${pathasnretry}"
-    The status should be success
+    When call cat "${pathasnretry}"
+    The output should equal 1800000000
   End
 
-  It 'tries again once the marker is more than an hour old'
-    touch -t 200001010000 "${pathasnretry}"
+  It 'does not try again 3599 seconds after the last try'
+    echo $((clock - 3599)) > "${pathasnretry}"
+    When call downloads_after 1
+    The output should equal 0
+  End
+
+  It 'tries again 3600 seconds after the last try'
+    echo $((clock - 3600)) > "${pathasnretry}"
+    When call downloads_after 1
+    The output should equal 1
+  End
+
+  It 'tries when the marker is dated in the future'
+    echo $((clock + 7200)) > "${pathasnretry}"
+    When call downloads_after 1
+    The output should equal 1
+  End
+
+  It 'tries when the marker holds no number'
+    echo 'not a time' > "${pathasnretry}"
+    When call downloads_after 1
+    The output should equal 1
+  End
+
+  # After a try the feed pass deferred: downloads after 299 s, then after 300 s.
+  deferred_then() {
+    reentry_rc=1
+    _a="$(downloads_after 2)"
+    clock=$((clock + 299))
+    iptoasn >/dev/null 2>&1
+    _b="$(grep -c '^asn$' "${work}/reentry.rec" || true)"
+    clock=$((clock + 1))
+    iptoasn >/dev/null 2>&1
+    _c="$(grep -c '^asn$' "${work}/reentry.rec" || true)"
+    echo "${_a} ${_b} ${_c}"
+  }
+
+  It 'tries a download a feed pass deferred again after 5 minutes, not sooner'
+    When call deferred_then
+    The output should equal '1 1 2'
+  End
+
+  It 'keeps the hour after a try that ran'
+    downloads_after 1 >/dev/null
+    clock=$((clock + 3599))
     When call downloads_after 1
     The output should equal 1
   End
