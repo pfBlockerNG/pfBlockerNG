@@ -336,4 +336,135 @@ SHIM
 198.51.100.7-198.51.100.9
 198.51.100.9'
 	End
+
+	# issue #5402: a no-break space beside a network or a range is a blank, raw or
+	# escaped. The letter a-grave is not a blank. Those examples run under LC_ALL=C,
+	# because the first pass's word match may depend on the locale.
+	Describe 'a no-break space beside an entry (issue #5402)'
+		It 'takes a network that a no-break space follows'
+			When call list_of_cell "$(printf '192.0.2.0/24\302\240')"
+			The status should be success
+			The output should equal '192.0.2.0/24 '
+		End
+
+		It 'takes a network that a no-break space precedes'
+			When call list_of_cell "$(printf '\302\240192.0.2.0/24')"
+			The status should be success
+			The output should equal '192.0.2.0/24 '
+		End
+
+		It 'takes a network that a no-break space stands on both sides of'
+			When call list_of_cell "$(printf '\302\240192.0.2.0/24\302\240')"
+			The status should be success
+			The output should equal '192.0.2.0/24 '
+		End
+
+		It 'takes a range that a no-break space follows'
+			When call list_of_cell "$(printf '198.51.100.7-198.51.100.10\302\240')"
+			The status should be success
+			The output should equal '198.51.100.7-198.51.100.10 '
+		End
+
+		It 'takes a range that a no-break space precedes'
+			When call list_of_cell "$(printf '\302\240198.51.100.7-198.51.100.10')"
+			The status should be success
+			The output should equal '198.51.100.7-198.51.100.10 '
+		End
+
+		It 'takes a range that a no-break space stands on both sides of'
+			When call list_of_cell "$(printf '\302\240198.51.100.7-198.51.100.10\302\240')"
+			The status should be success
+			The output should equal '198.51.100.7-198.51.100.10 '
+		End
+
+		It 'takes both entries that a no-break space parts'
+			When call list_of_cell "$(printf '192.0.2.0/24\302\24010.0.0.0/30')"
+			The status should be success
+			The output should equal '10.0.0.0/30 192.0.2.0/24 '
+		End
+
+		Describe 'an escaped no-break space'
+			Parameters
+				'&#160;'
+				'&#xA0;'
+				'&#xa0;'
+				'&#00160;'
+				'&#x00A0;'
+			End
+
+			It "takes a network that $1 follows"
+				When call list_of_cell "192.0.2.0/24${1}"
+				The status should be success
+				The output should equal '192.0.2.0/24 '
+			End
+
+			It "takes a network that $1 precedes"
+				When call list_of_cell "${1}192.0.2.0/24"
+				The status should be success
+				The output should equal '192.0.2.0/24 '
+			End
+		End
+
+		# Whole list, under LC_ALL=C, as the reader gives it when the letter is not a blank.
+		Describe 'the letter a-grave beside an entry'
+			list_c() {
+				plant_cells "$1"
+				LC_ALL=C sh "${work}/run.sh" > /dev/null && tr '\n' ' ' < "${orig}XlsxFeed.orig"
+			}
+
+			It 'leaves a network that the letter a-grave follows out of the list'
+				When call list_c "$(printf '192.0.2.0/24\303\240')"
+				The status should be success
+				The output should equal '192.0.2.0 '
+			End
+
+			It 'leaves a network that the letter a-grave precedes out of the list'
+				When call list_c "$(printf '\303\240192.0.2.0/24')"
+				The status should be success
+				The output should equal '192.0.2.0 '
+			End
+
+			It 'leaves a range that the letter a-grave follows out of the list'
+				When call list_c "$(printf '198.51.100.7-198.51.100.10\303\240')"
+				The status should be success
+				The output should equal '198.51.100.10 198.51.100.7 '
+			End
+
+			It 'leaves a range that the letter a-grave precedes out of the list'
+				When call list_c "$(printf '\303\240198.51.100.7-198.51.100.10')"
+				The status should be success
+				The output should equal '198.51.100.10 198.51.100.7 '
+			End
+		End
+
+		It 'takes nothing from a no-break space in a network cell stored in two parts'
+			plant_part "$(printf '<sst><si><r><t>192.0.2.0/24</t></r><r><t>\302\240</t></r></si></sst>')"
+			When call list_of_part
+			The status should be success
+			The output should equal '192.0.2.0 '
+		End
+
+		It 'takes nothing from a no-break space in a range cell stored in two parts'
+			plant_part "$(printf '<sst><si><r><t>198.51.100.7-198.51.100.10</t></r><r><t>\302\240</t></r></si></sst>')"
+			When call list_of_part
+			The status should be success
+			The output should equal '198.51.100.10 198.51.100.7 '
+		End
+
+		Describe 'text next to a cut at 4096 bytes'
+			letters() { head -c "$1" /dev/zero | tr '\0' a; }
+
+			It 'takes nothing from a network next to that cut'
+				When call list_of_cell "$(letters 4091)&#160;192.0.2.0/24"
+				The status should be success
+				The output should equal '192.0.2.0 '
+			End
+
+			It 'takes nothing from a range next to that cut'
+				When call list_of_cell "$(letters 4091)&#160;198.51.100.7-198.51.100.10"
+				The status should be success
+				The output should equal '198.51.100.10 198.51.100.7 '
+			End
+		End
+	End
 End
