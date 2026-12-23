@@ -35,7 +35,8 @@ if (isset($_REQUEST)) {
 		$host	= htmlspecialchars($_REQUEST['host']);
 	}
 	elseif (isset($_REQUEST['domain'])) {
-		if (!filter_var($_REQUEST['domain'], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
+		// An underscore is valid in a DNS name (_dmarc, _sip._tcp), though not in a host name: check it as a letter.
+		if (!filter_var(str_replace('_', 'a', $_REQUEST['domain']), FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) {
 			print_info_box("Invalid Domain name, cannot proceed!");
 			exit;
 		}
