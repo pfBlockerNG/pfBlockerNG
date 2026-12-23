@@ -208,6 +208,32 @@ SH
 		);
 	}
 
+	/**
+	 * Given  a plan whose first add pfctl reports as changing nothing (the table already held that entry)
+	 * When   a later add of the plan fails
+	 * Then   the rollback deletes only the entries this call added, and the entry the table held stays
+	 */
+	public function testAddFailureRollbackLeavesAnEntryTheTableAlreadyHeld(): void
+	{
+		$this->scriptFailure('add', '198.18.0.1/32', 0, '0/1 addresses added.');
+		$this->scriptFailure('add', '198.18.0.3/32', 1, 'pfctl: forced failure for R3');
+		$plan = [
+			'add'    => ['198.18.0.1/32', '198.18.0.2/32', '198.18.0.3/32'],
+			'delete' => ['198.18.0.0/24'],
+		];
+
+		$result = pfb_live_punch_apply($this->shim, $this->table, $plan);
+
+		$this->assertFalse($result['ok']);
+		$this->assertSame('add 198.18.0.3/32', $result['fail']);
+		$this->assertSame(['198.18.0.1/32'], $result['noop'], 'the add that changed nothing is reported as such');
+		$this->assertSame(
+			['add 198.18.0.1/32', 'add 198.18.0.2/32', 'add 198.18.0.3/32', 'delete 198.18.0.2/32'],
+			$this->opEntryRows($this->readLog()),
+			'only R2, which this call added, is rolled back; R1 was in the table before and stays'
+		);
+	}
+
 	// -------------------------------------------------------------------
 	// Coverage matrix row 4 -- rollback delete itself fails: swallowed,
 	// no exception, no further ops after the rollback attempt
