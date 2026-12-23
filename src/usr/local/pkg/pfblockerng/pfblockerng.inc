@@ -28328,6 +28328,25 @@ function pfb_log_append(string $path, string $data, float $wait_s = 0.5): bool {
 }
 
 
+// issue #5478: the id of the filter-log lookup cache file $db_handle has open, set at random the first time; NULL on an error.
+// An update deletes the file when the lists change, so the next file has another id.
+function pfb_ip_cache_id(SQLite3 $db_handle): ?int {
+	try {
+		$id = $db_handle->querySingle('PRAGMA user_version;');
+		if ($id === 0) {
+			$id = random_int(1, 0x7fffffff);
+			if (!$db_handle->exec("PRAGMA user_version = {$id};")) {
+				return NULL;
+			}
+		}
+	}
+	catch (Exception $e) {
+		return NULL;
+	}
+	return is_int($id) ? $id : NULL;
+}
+
+
 // Firewall filter.log parser daemon
 function pfb_daemon_filterlog() {
 	global $pfb;
@@ -28631,8 +28650,10 @@ function pfb_daemon_filterlog() {
 					}
 
 					$ip_cache = FALSE;
+					$ip_cache_id = NULL;
 					$db_handle = pfb_open_sqlite(7, 'Query ip cache');
 					if ($db_handle) {
+						$ip_cache_id = pfb_ip_cache_id($db_handle);
 						$db_update = "SELECT host, alias, q0, q1, geoip, resolved_host FROM ipcache WHERE host = :host AND alias = :alias;";
 						$stmt = $db_handle->prepare($db_update);
 						if ($stmt) {
@@ -28711,7 +28732,11 @@ function pfb_daemon_filterlog() {
 								$geoip		= pfb_filter($geoip, PFB_FILTER_HTML, 'pfb_daemon_filterlog');
 								$resolved_host	= pfb_filter($resolved_host, PFB_FILTER_HOSTNAME, 'pfb_daemon_filterlog', 'Unknown');
 
-								$stmt = $db_handle->prepare($db_update);
+								// issue #5478: a cache deleted since the lookup is a new file with another id; the answer may be from the earlier lists.
+								$stmt = FALSE;
+								if ($ip_cache_id !== NULL && pfb_ip_cache_id($db_handle) === $ip_cache_id) {
+									$stmt = $db_handle->prepare($db_update);
+								}
 								if ($stmt) {
 									$stmt->bindValue(':host', $host, SQLITE3_TEXT);
 									$stmt->bindValue(':alias', $pfb_alias, SQLITE3_TEXT);
