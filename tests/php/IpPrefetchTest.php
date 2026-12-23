@@ -1534,4 +1534,47 @@ final class IpPrefetchTest extends TestCase
 			'IPv6 /16 with the same first group'
 		);
 	}
+
+	/**
+	 * Scenario: an entry that starts with the host's first octet or group still wins
+	 * over a wider network listed before it.
+	 *
+	 * Given: the host is inside both a wide network that starts with another number
+	 * and a narrower entry that starts with the host's own first octet (IPv6: first
+	 * group), and the wide network comes first: earlier in the same file, or in a
+	 * feed file whose name sorts first.
+	 * When: the per-row lookup and the batched lookup both run.
+	 * Then: each names the narrower entry, as it did before wide networks were looked
+	 * at, so a row that named a feed keeps naming the same one.
+	 */
+	public function test_an_entry_with_the_hosts_first_octet_still_wins_over_a_wider_network_listed_first(): void
+	{
+		$cases = [
+			'IPv4, one file' => [['MixFeed' => "198.0.0.0/7\n199.0.0.0/8\n"], '199.51.100.9', ['MixFeed', '199.0.0.0/8']],
+			'IPv4, two files' => [['AWide' => "198.0.0.0/7\n", 'BNarrow' => "199.51.100.0/24\n"], '199.51.100.9', ['BNarrow', '199.51.100.0/24']],
+			'IPv6, one file' => [['MixFeed' => "2000::/3\n2001:db8::/32\n"], '2001:db8::5', ['MixFeed', '2001:db8::/32']],
+		];
+		foreach ($cases as $scenario => [$files, $host, $expected]) {
+			$tmp = sys_get_temp_dir() . '/pfb_5456_' . bin2hex(random_bytes(6));
+			$this->assertTrue(mkdir($tmp, 0777, true), "could not create the test fixture dir {$tmp}");
+			foreach ($files as $feed => $body) {
+				file_put_contents("{$tmp}/{$feed}.txt", $body);
+			}
+			$folder = "{$tmp}/*.txt";
+
+			try {
+				$perRow = find_reported_header($host, $folder, FALSE);
+				$batchedRow = pfb_find_reported_headers([$host], $folder, FALSE)[$host] ?? null;
+				$this->assertSame(
+					['per-row' => $expected, 'batched' => $expected],
+					['per-row' => $perRow, 'batched' => $batchedRow],
+					"[{$scenario}] expected both lookups of '{$host}' to name " . var_export($expected, true)
+						. ', got per-row ' . var_export($perRow, true)
+						. ', batched ' . var_export($batchedRow, true)
+				);
+			} finally {
+				rmdir_recursive($tmp);
+			}
+		}
+	}
 }
