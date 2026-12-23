@@ -4392,6 +4392,8 @@ def get_details_reply(
         return True
 
     r_addr = ""
+    # The parts of the column, joined once with "|" after the walk (#5712).
+    r_parts: list[str] = []
     # Set while the column starts with record text rather than an address or DNSSEC.
     text_first = False
     if rep and rep is not None:
@@ -4407,7 +4409,7 @@ def get_details_reply(
                         for j in range(0, d.count):
                             x = d.rr_data[j]
                             if e.type_str == "A":
-                                r_addr = convert_ipv4(x)
+                                r_parts = [convert_ipv4(x)]
                                 text_first = False
                                 break
                             elif e.type_str == "AAAA":
@@ -4421,17 +4423,22 @@ def get_details_reply(
                                             "[pfBlockerNG]: Failed to compress IPv6: {}, {}".format(r_addr, ex)
                                         )
                                         pass
+                                    r_parts = [r_addr]
                                 break
                             elif e.type_str in ("DNSKEY", "DS"):
-                                r_addr = "DNSSEC"
+                                r_parts = ["DNSSEC"]
                                 text_first = False
                                 break
                             else:
-                                if not r_addr:
+                                if not r_parts:
                                     text_first = True
-                                r_addr = r_addr + "|" + convert_other(x)
-                                r_addr = r_addr.strip("|")
+                                # The joined text never starts or ends with "|"; a part that is only "|" adds nothing.
+                                text = convert_other(x)
+                                text = text.rstrip("|") if r_parts else text.strip("|")
+                                if text:
+                                    r_parts.append(text)
 
+            r_addr = "|".join(r_parts)
             if text_first:
                 r_addr = _mark_record_text(r_addr)
 
