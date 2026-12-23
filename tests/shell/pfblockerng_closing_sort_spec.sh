@@ -43,7 +43,7 @@ Describe 'closingprocess() dedup-mode sort trim (#3154)'
   # issue #5545: any sort fed by a pipe, with or without LC_ALL=C in front of it.
   piped_sort_count() {
     # grep -c exits 1 when it counts 0; the count is the result.
-    closing_body | grep -cE '\|[[:space:]]*(LC_ALL=C[[:space:]]+)?sort([[:space:]]|$)' || :
+    closing_body | grep -cE '\|[[:space:]]*(LC_ALL=C[[:space:]]+)?sort([^[:alnum:]_-]|$)' || :
   }
 
   It 'leaves mastercat in byte order, not octet-numeric order (C1)'
@@ -283,8 +283,10 @@ Describe 'closingprocess() dedup-mode sort trim (#3154)'
       # When the final report runs.
       When call closingprocess
 
-      # Then both listings name the three addresses once each, in byte order.
+      # Then the sanity check passes and both listings name the three addresses once
+      # each, in byte order.
       The status should be success
+      The stdout should include 'Database Sanity check [  PASSED  ]'
       The stdout should include "$(printf 'Masterfile/Deny folder uniq check\n10.0.0.1\n198.51.100.7\n9.0.0.0\nDeny folder/Masterfile uniq check')"
       The stdout should include "$(printf 'Deny folder/Masterfile uniq check\n10.0.0.1\n198.51.100.7\n9.0.0.0\n\nSync check')"
     End
