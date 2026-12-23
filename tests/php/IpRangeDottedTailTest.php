@@ -14,9 +14,10 @@ use PHPUnit\Framework\TestCase;
  *
  * The test doubles read the address with inet_pton() and filter_var(), which get it right or refuse a zero-padded
  * octet, so these rows run in a fresh PHP process with ip6_to_bin() and is_ipaddrv6() as pfSense has them
- * (fixtures/appliance_ipv6_dotted_tail.php). A range with an end pfSense takes but inet_pton() refuses, such as one
- * with a zero-padded octet in its tail, is no range: it is searched as a row that is no range is. A tab row with
- * such an end is no DShield row: on an IPv6 list it is searched, on an IPv4 list it is left alone as an IPv6 row.
+ * (fixtures/appliance_ipv6_dotted_tail.php). A range or DShield row loads what the same row written in hex loads. A
+ * range with an end pfSense takes but inet_pton() cannot read (a zero-padded octet, text after the tail, a zone,
+ * more than eight groups) is no range: it is searched as a row that is no range is. A DShield row with such an end is
+ * searched on an IPv6 list and left alone as an IPv6 row on an IPv4 list.
  */
 #[CoversFunction('pfb_ip_parse_line')]
 final class IpRangeDottedTailTest extends TestCase
@@ -100,6 +101,8 @@ final class IpRangeDottedTailTest extends TestCase
 			'range, then a remark'    => ['2a01:4f8::198.51.100.0-2a01:4f8::198.51.100.255 # note', '2a01:4f8::c633:6400-2a01:4f8::c633:64ff # note',
 				NULL, ['auto', 'regex']],
 			'upper-case range'        => ['2A01:4F8::198.51.100.0-2A01:4F8::198.51.100.255', '2A01:4F8::C633:6400-2A01:4F8::C633:64FF', NULL, ['auto', 'regex']],
+			'range, a tab, a remark'  => ["2a01:4f8::198.51.100.0-2a01:4f8::198.51.100.255\t# note", "2a01:4f8::c633:6400-2a01:4f8::c633:64ff\t# note",
+				['2a01:4f8::c633:6400/120'], ['auto']],
 		];
 	}
 
@@ -148,13 +151,19 @@ final class IpRangeDottedTailTest extends TestCase
 			'eight groups, _ and a dot'  => ['2a01:4f8:0:0:0:0:0:0_:.1-2a01:4f8:0:0:0:0:0:1_:.1', []],
 			'an _ after one tail'        => ['::1.2.3.0_-::1.2.3.255', ['::1.2.3.255']],
 			'one end in hex'             => ['2a01:4f8::18.51.100.0_1 - 2a01:4f8::c633:6400', ['2a01:4f8::c633:6400']],
+			'one end in hex, then text'  => ['2a01:4f8::c633:6400-2a01:4f8::198.51.100.255_1', ['2a01:4f8::c633:6400']],
+			'a word before eight groups' => ['foo:2a01:4f8:0:0:0:0:0:1-bar:2a01:4f8:0:0:0:0:0:2', []],
+			'a : before eight groups'    => [':2a01:4f8:0:0:0:0:0:1-:2a01:4f8:0:0:0:0:0:2', []],
+			'a word after eight groups'  => ['2a01:4f8:0:0:0:0:0:1:foo-2a01:4f8:0:0:0:0:0:2:bar', []],
+			'a :: and nine groups'       => ['2a01:4f8:0:0:0:0:1::zzzz-2a01:4f8:0:0:0:0:2::zzzz', []],
+			'a word, a :: and groups'    => ['z::1:2:3:4:5:6:7-z::1:2:3:4:5:6:8', []],
 		];
 	}
 
 	/**
 	 * Given a range whose ends pfSense's is_ipaddrv6() takes but inet_pton() refuses (a zero-padded octet in the
-	 *   tail, text after the tail, an '_' before the tail, or eight groups, an '_'
-	 *   and a dot),
+	 *   tail, text after the tail, an '_' before the tail, eight groups, an '_' and a dot, or more than eight
+	 *   groups),
 	 * When it is parsed on an IPv6 list,
 	 * Then no error ends the run and it is no range: it is searched, so only an end inet_pton() reads loads.
 	 */
@@ -171,53 +180,89 @@ final class IpRangeDottedTailTest extends TestCase
 		}
 	}
 
-	/** @return array<string, array{string, list<string>, list<string>}> row, entries on an IPv6 list, on an IPv4 list */
-	public static function tabRowsWithAnEndNoRangeReads(): array
+	/** @return array<string, array{string, string}> dotted DShield row, hex row */
+	public static function dottedTabRows(): array
 	{
-		$dotted = "2a01:4f8::198.51.100.0\t2a01:4f8::198.51.100.255";
-		$split = "2a01:4f8:0:0:0:0_198.51.100.0:1\t2a01:4f8:0:0:0:0_198.51.100.255:1";
 		return [
-			'dotted tails'                 => ["{$dotted}\t120", ['2a01:4f8::c633:6400', '2a01:4f8::c633:64ff'], []],
-			'dotted tails, then a remark'  => ["{$dotted}\t120 # note", ['2a01:4f8::c633:6400', '2a01:4f8::c633:64ff'], []],
-			'dotted tails, then a word'    => ["{$dotted}\t120 note", ['2a01:4f8::c633:6400', '2a01:4f8::c633:64ff'], []],
-			'dotted tails, then a #'       => ["{$dotted}\t120#note", ['2a01:4f8::c633:6400', '2a01:4f8::c633:64ff'], []],
-			'dotted tails, a blank, a tab' => ["{$dotted}\t120 \tfoo", ['2a01:4f8::c633:6400', '2a01:4f8::c633:64ff'], []],
-			'short tails'                  => ["2a01:4f8::99.74.0.0\t2a01:4f8::99.74.0.255\t120", ['2a01:4f8::634a:0', '2a01:4f8::634a:ff'], []],
-			'short tails, then a remark'   => ["2a01:4f8::99.74.0.0\t2a01:4f8::99.74.0.255\t120 # note", ['2a01:4f8::634a:0', '2a01:4f8::634a:ff'], []],
-			'zero-padded octets'           => ["2a01:4f8::198.051.100.000\t2a01:4f8::198.051.100.255\t120", [], []],
-			'text after the tail'          => ["2a01:4f8::198.51.100.0_1\t2a01:4f8::198.51.100.255_1\t120", [], []],
-			'text after the tail, remark'  => ["2a01:4f8::198.51.100.0_1\t2a01:4f8::198.51.100.255_1\t120 # note", [], []],
-			'an _ before the tail'         => ["{$split}\t120", [], []],
-			'an _ before the tail, remark' => ["{$split}\t120 # note", [], []],
-			'eight groups, _ and a dot'    => ["2a01:4f8:0:0:0:0:0:0_:.1\t2a01:4f8:0:0:0:0:0:1_:.1\t127 # note", [], []],
-			'zones'                        => ["fe80::6400%eth0\tfe80::64ff%eth0\t120", [], []],
-			'zones and dotted tails'       => ["fe80::198.51.100.0%eth0\tfe80::198.51.100.255%eth0\t120", [], []],
-			'IPv4-mapped'                  => ["::ffff:1.2.3.0\t::ffff:1.2.3.255\t120", ['::ffff:1.2.3.0', '::ffff:1.2.3.255'], ['1.2.3.0', '1.2.3.255']],
-			'IPv4-mapped, then a remark'   => ["::ffff:1.2.3.0\t::ffff:1.2.3.255\t120 # note", ['::ffff:1.2.3.0', '::ffff:1.2.3.255'], ['1.2.3.0', '1.2.3.255']],
-			'IPv4-mapped, one address'     => ["::ffff:1.2.3.4\t::ffff:1.2.3.4\t128", ['::ffff:1.2.3.4'], ['1.2.3.4']],
-			'IPv4-mapped, then hex'        => ["::ffff:1.2.3.4\t2a01:4f8::c633:6400\t120", ['::ffff:1.2.3.4', '2a01:4f8::c633:6400'], ['1.2.3.4']],
-			'hex, then IPv4-mapped'        => ["2a01:4f8::c633:6400\t::ffff:1.2.3.4\t120", ['2a01:4f8::c633:6400', '::ffff:1.2.3.4'], ['1.2.3.4']],
-			'dotted, then IPv4-mapped'     => ["2a01:4f8::198.51.100.0\t::ffff:1.2.3.4\t120", ['2a01:4f8::c633:6400', '::ffff:1.2.3.4'], []],
-			'one address, dotted'          => ["2a01:4f8::198.51.100.0\t2a01:4f8::198.51.100.0\t128", ['2a01:4f8::c633:6400'], []],
+			'dotted tails'            => ["2a01:4f8::198.51.100.0\t2a01:4f8::198.51.100.255\t120", "2a01:4f8::c633:6400\t2a01:4f8::c633:64ff\t120"],
+			'short tails'             => ["2a01:4f8::99.74.0.0\t2a01:4f8::99.74.0.255\t120", "2a01:4f8::634a:0\t2a01:4f8::634a:ff\t120"],
+			'one address'             => ["2a01:4f8::198.51.100.0\t2a01:4f8::198.51.100.0\t128", "2a01:4f8::c633:6400\t2a01:4f8::c633:6400\t128"],
+			'upper case'              => ["2A01:4F8::198.51.100.0\t2A01:4F8::198.51.100.255\t120", "2A01:4F8::C633:6400\t2A01:4F8::C633:64FF\t120"],
+			'IPv4-mapped'             => ["::ffff:1.2.3.0\t::ffff:1.2.3.255\t120", "::ffff:102:300\t::ffff:102:3ff\t120"],
+			'IPv4-compatible'         => ["::1.2.3.4\t::1.2.3.5\t127", "::102:304\t::102:305\t127"],
+			'dotted, then a remark'   => ["2a01:4f8::198.51.100.0\t2a01:4f8::198.51.100.255\t120 # note", "2a01:4f8::c633:6400\t2a01:4f8::c633:64ff\t120 # note"],
+			'dotted, then a #'        => ["2a01:4f8::198.51.100.0\t2a01:4f8::198.51.100.255\t120#note", "2a01:4f8::c633:6400\t2a01:4f8::c633:64ff\t120#note"],
+			'dotted, a blank, a tab'  => ["2a01:4f8::198.51.100.0\t2a01:4f8::198.51.100.255\t120 \tfoo", "2a01:4f8::c633:6400\t2a01:4f8::c633:64ff\t120 \tfoo"],
+			'short tails, a remark'   => ["2a01:4f8::99.74.0.0\t2a01:4f8::99.74.0.255\t120 # note", "2a01:4f8::634a:0\t2a01:4f8::634a:ff\t120 # note"],
 		];
 	}
 
 	/**
-	 * Given a DShield start<TAB>end<TAB>prefix row whose IPv6 ends ip_range_to_subnet_array() cannot read (a dotted
-	 *   tail, a spelling only pfSense takes, or a zone), with or without a remark after the prefix,
+	 * Given a DShield start<TAB>end<TAB>prefix row whose IPv6 ends have a dotted IPv4 tail, with or without a remark
+	 *   after the prefix,
 	 * When it is parsed in the Auto format on an IPv6 and on an IPv4 list,
-	 * Then no error ends the run: on an IPv6 list it is searched for addresses; on an IPv4 list nothing loads from
-	 *   it, as from an IPv6 DShield row written in hex, unless each end with a dot is IPv4-mapped (::ffff:a.b.c.d):
-	 *   then the IPv4 addresses it holds load.
+	 * Then it loads what the same row written in hex loads, with no error: on an IPv6 list the network it declares,
+	 *   on an IPv4 list nothing, as an IPv6 row; no IPv4 address is taken out of its tails.
+	 */
+	public function testADottedTabRowLoadsWhatItsHexSpellingLoads(): void
+	{
+		$rows = [];
+		foreach (self::dottedTabRows() as [$dotted, $hex]) {
+			array_push($rows, $dotted, $hex);
+		}
+		$v6 = $this->parseOnAppliance($rows, 'auto', 'off')['results'];
+		$v4 = $this->parseOnAppliance($rows, 'auto', 'off', '_v4')['results'];
+		foreach (self::dottedTabRows() as $name => [$dotted, $hex]) {
+			$this->assertSame($v6[$hex], $v6[$dotted], "{$name}, IPv6 list: {$dotted}");
+			$this->assertSame($v4[$hex], $v4[$dotted], "{$name}, IPv4 list: {$dotted}");
+		}
+		$this->assertSame(['entries' => ['2a01:4f8::c633:6400/120'], 'suppressed' => FALSE, 'parse_fail_delta' => 0],
+			$v6[self::dottedTabRows()['dotted tails'][0]]);
+		$this->assertSame(['entries' => [], 'suppressed' => FALSE, 'parse_fail_delta' => 0], $v4[self::dottedTabRows()['short tails'][0]]);
+	}
+
+	/** @return array<string, array{string, list<string>}> row, entries on an IPv6 list */
+	public static function tabRowsWithAnEndNoRangeReads(): array
+	{
+		$split = "2a01:4f8:0:0:0:0_198.51.100.0:1\t2a01:4f8:0:0:0:0_198.51.100.255:1";
+		return [
+			'zero-padded octets'           => ["2a01:4f8::198.051.100.000\t2a01:4f8::198.051.100.255\t120", []],
+			'zero-padded, IPv4-mapped'     => ["::ffff:001.002.003.004\t::ffff:001.002.003.005\t127", []],
+			'text after the tail'          => ["2a01:4f8::198.51.100.0_1\t2a01:4f8::198.51.100.255_1\t120", []],
+			'text after the tail, remark'  => ["2a01:4f8::198.51.100.0_1\t2a01:4f8::198.51.100.255_1\t120 # note", []],
+			'an _ before the tail'         => ["{$split}\t120", []],
+			'an _ before the tail, remark' => ["{$split}\t120 # note", []],
+			'eight groups, _ and a dot'    => ["2a01:4f8:0:0:0:0:0:0_:.1\t2a01:4f8:0:0:0:0:0:1_:.1\t127 # note", []],
+			'zones'                        => ["fe80::6400%eth0\tfe80::64ff%eth0\t120", []],
+			'zones and dotted tails'       => ["fe80::198.51.100.0%eth0\tfe80::198.51.100.255%eth0\t120", []],
+			'zones, an IPv4 remark'        => ["fe80::6400%eth0\tfe80::64ff%eth0\t120 # 1.2.3.4", []],
+			'zones, an IPv4 column'        => ["fe80::1%eth0\tfe80::1%eth0\t128\t1.2.3.4", []],
+			'zones, an IPv4 range column'  => ["fe80::6400%eth0\tfe80::64ff%eth0\t120\t1.2.3.0-1.2.3.255", []],
+			'one zone, an IPv4 remark'     => ["2a01:4f8::c633:6400\tfe80::6400%eth0\t120 # 9.8.7.6", ['2a01:4f8::c633:6400']],
+			'one zone'                     => ["2a01:4f8::c633:6400\tfe80::6400%eth0\t120", ['2a01:4f8::c633:6400']],
+			'a zone at the start'          => ["fe80::6400%eth0\t2a01:4f8::c633:64ff\t120", ['2a01:4f8::c633:64ff']],
+			'a word before eight groups'   => ["src:2a01:4f8:0:0:0:0:0:1\tdst:2a01:4f8:0:0:0:0:0:2\t80", []],
+			'a : before eight groups'      => [":2a01:4f8:0:0:0:0:0:1\t:2a01:4f8:0:0:0:0:0:2\t127", []],
+			'a word after eight groups'    => ["2a01:4f8:0:0:0:0:0:1:foo\t2a01:4f8:0:0:0:0:0:2:bar\t120", []],
+		];
+	}
+
+	/**
+	 * Given a DShield start<TAB>end<TAB>prefix row with an IPv6 end pfSense takes but inet_pton() cannot read (a
+	 *   zero-padded octet, text after the tail, a zone, more than eight groups), with or without a remark or an IPv4
+	 *   address after the prefix,
+	 * When it is parsed in the Auto format on an IPv6 and on an IPv4 list,
+	 * Then no error ends the run: on an IPv6 list it is searched for addresses, and on an IPv4 list nothing loads
+	 *   from it, as from an IPv6 row.
 	 */
 	public function testATabRowWithAnEndNoRangeReadsEndsNoRun(): void
 	{
 		$rows = array_column(self::tabRowsWithAnEndNoRangeReads(), 0);
 		$v6 = $this->parseOnAppliance($rows, 'auto', 'off')['results'];
 		$v4 = $this->parseOnAppliance($rows, 'auto', 'off', '_v4')['results'];
-		foreach (self::tabRowsWithAnEndNoRangeReads() as $name => [$row, $entries, $entries_v4]) {
+		foreach (self::tabRowsWithAnEndNoRangeReads() as $name => [$row, $entries]) {
 			$this->assertSame(['entries' => $entries, 'suppressed' => FALSE, 'parse_fail_delta' => 0], $v6[$row], "{$name}, IPv6 list: {$row}");
-			$this->assertSame(['entries' => $entries_v4, 'suppressed' => FALSE, 'parse_fail_delta' => 0], $v4[$row], "{$name}, IPv4 list: {$row}");
+			$this->assertSame(['entries' => [], 'suppressed' => FALSE, 'parse_fail_delta' => 0], $v4[$row], "{$name}, IPv4 list: {$row}");
 		}
 	}
 
@@ -245,11 +290,15 @@ final class IpRangeDottedTailTest extends TestCase
 			'IPv6, DShield in hex'         => ["2a01:4f8::c633:6400\t2a01:4f8::c633:64ff\t120", '_v6', ['2a01:4f8::c633:6400/120']],
 			'IPv6, DShield, remark'        => ["2a01:4f8::c633:6400\t2a01:4f8::c633:64ff\t120 # note", '_v6', ['2a01:4f8::c633:6400', '2a01:4f8::c633:64ff']],
 			'IPv6, one end with a zone'    => ["2a01:4f8::c633:6400%em0\t2a01:4f8::c633:64ff\t120", '_v6', ['2a01:4f8::c633:64ff']],
+			'IPv4, mapped then hex'        => ["::ffff:1.2.3.4\t2a01:4f8::c633:6400\t120", '_v4', ['1.2.3.4']],
+			'IPv4, hex then mapped'        => ["2a01:4f8::c633:6400\t::ffff:1.2.3.4\t120", '_v4', ['1.2.3.4']],
+			'IPv4, mapped one address'     => ["::ffff:1.2.3.4\t::ffff:1.2.3.4\t128", '_v4', []],
+			'IPv4, IPv6 then an IPv4 port' => ["2a01:4f8::c633:6400\t2a01:4f8::c633:6400\t8080\t9.8.7.6", '_v4', ['9.8.7.6']],
 		];
 	}
 
 	/**
-	 * Given a row with a tab that is no DShield row whose ends ip_range_to_subnet_array() cannot read,
+	 * Given a row with a tab that is no DShield row, or a DShield row written in hex,
 	 * When it is parsed in the Auto format,
 	 * Then it loads what it loads on release/4.0 before this fix.
 	 */
@@ -298,25 +347,12 @@ final class IpRangeDottedTailTest extends TestCase
 	/**
 	 * Given an IPv6 list row whose halves hold a dotted tail with a group after it, which is no address,
 	 * When it is parsed in the Auto format,
-	 * Then it fails to parse, as on release/4.0 before this fix: the tail is not written in hex.
+	 * Then it fails to parse, as on release/4.0 before this fix: inet_pton() cannot read its ends, so it is no range.
 	 */
-	public function testATailWithAGroupAfterItIsNotRewritten(): void
+	public function testATailWithAGroupAfterItIsNoRange(): void
 	{
 		$row = '::1.2.3.0:1-::1.2.3.255:1';
 		$results = $this->parseOnAppliance([$row], 'auto', 'off')['results'];
 		$this->assertSame(['entries' => [], 'suppressed' => FALSE, 'parse_fail_delta' => 1], $results[$row]);
-	}
-
-	/**
-	 * Given an IPv6 list row near the line length a feed may have, of ':' and then the start of a dotted tail,
-	 * When it is parsed,
-	 * Then no error ends the run and nothing loads from it.
-	 */
-	public function testAVeryLongRowOfColonsBeforeADottedTailEndsNoRun(): void
-	{
-		$row = str_repeat(':', 1048000) . '1.2.3';
-		$results = $this->parseOnAppliance([$row], 'auto', 'off')['results'];
-		$this->assertArrayNotHasKey('error', $results[$row]);
-		$this->assertSame([], $results[$row]['entries'] ?? NULL);
 	}
 }

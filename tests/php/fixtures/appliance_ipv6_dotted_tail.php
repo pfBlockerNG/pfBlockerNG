@@ -6,21 +6,15 @@
  * ip6_to_bin(), from util.inc: pfSense uncompresses the address with Net_IPv6::Uncompress(), which
  * keeps a dotted IPv4 tail as written and counts it as two groups, then appends base_convert($group, 16, 2)
  * padded to 16 bits for each ':'-separated part. base_convert() skips the dots, so '198.51.100.0' is read
- * as the hex number 19851100: the string is not 128 bits long. For the addresses tests use, this gives
- * the same strings as pfSense 2.8 util.inc with Net_IPv6 1.3.0b4.
+ * as the hex number 19851100: the string is not 128 bits long. An address of more than eight groups gives more
+ * than 128 bits. This gives the same strings as pfSense 2.8 util.inc with Net_IPv6 1.3.0b4.
  */
 function ip6_to_bin($ip) {
 	$slash = strpos($ip, '/');
 	if ($slash !== false) {
 		$ip = substr($ip, 0, $slash);
 	}
-	if (str_contains($ip, '::')) {
-		[$left, $right] = explode('::', $ip, 2);
-		$head = $left === '' ? [] : explode(':', $left);
-		$tail = $right === '' ? [] : explode(':', $right);
-		$used = count($head) + count($tail) + (str_contains($right, '.') ? 1 : 0);
-		$ip = implode(':', array_merge($head, array_fill(0, 8 - $used, '0'), $tail));
-	}
+	$ip = pfb_fixture_uncompress_ipv6($ip);
 	$bin = '';
 	foreach (explode(':', $ip) as $group) {
 		$bin .= str_pad(@base_convert($group, 16, 2), 16, '0', STR_PAD_LEFT);
