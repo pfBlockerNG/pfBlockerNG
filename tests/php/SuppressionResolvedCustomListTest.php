@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
  *
  * The alias-build region runs extracted from the real source, up to the alias registration. IPv6 suppression is the
  * real pfb_suppress_file_v6(); the IPv4 'suppress' verb of pfblockerng.sh (its own specs cover it) is a stand-in that
- * removes the listed addresses and records each call.
+ * removes the listed addresses, except from a list it is told is typed, and records each call.
  */
 final class SuppressionResolvedCustomListTest extends TestCase
 {
@@ -48,10 +48,11 @@ final class SuppressionResolvedCustomListTest extends TestCase
 			$this->assertTrue(mkdir("{$this->tmp}/{$dir}", 0777, TRUE));
 		}
 		$this->script('pfctl.sh', 'exit 0');
-		// suppress <header> <folder> <on|off>
+		// suppress <header> <folder> <on|off> [typed]
 		$this->script('pfblockerng.sh', <<<SH
 			echo "\$1 \$2 \$4" >> '{$this->tmp}/calls'
 			[ "\$2" = suppressheader ] && exit 0
+			[ "\$5" = typed ] && exit 0
 			grep -vxF -f '{$this->tmp}/supp_v4.txt' "\$3/\$2.txt" > "\$3/\$2.new"
 			mv "\$3/\$2.new" "\$3/\$2.txt"
 			SH);

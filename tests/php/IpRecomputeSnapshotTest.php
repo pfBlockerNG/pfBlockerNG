@@ -211,6 +211,16 @@ final class IpRecomputeSnapshotTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->snapdir}/Own_custom_v4.counted");
 	}
 
+	// issue #5746: the rows typed into a Custom List go with the list when it is removed.
+	public function testForgetHeaderRemovesTheTypedRows(): void
+	{
+		file_put_contents("{$this->snapdir}/Own_custom_v4.typed", "192.0.2.9\n");
+
+		pfb_ip_recompute_forget_header('Own_custom_v4', $this->snapdir, $this->origdir);
+
+		$this->assertFileDoesNotExist("{$this->snapdir}/Own_custom_v4.typed");
+	}
+
 	public function testForgetHeaderIsIdempotentWhenNothingExists(): void
 	{
 		// Must not warn/throw on an absent pair (the download-failure call site calls this

@@ -357,6 +357,43 @@ final class SyncPassInventoryResetTest extends TestCase
 	}
 
 	/**
+	 * Given an IPv4 Deny group with a feed and a typed Custom List, and a Permit group with a Custom List
+	 * When  a pass parses the lists
+	 * Then  the rows typed into the Deny Custom List are kept beside its snapshot for the Suppression step, those of no
+	 *       other list are, and a list that Enable Domain/AS resolves from now on loses its copy.
+	 */
+	public function testAPassKeepsWhatIsTypedIntoADenyCustomList(): void
+	{
+		$this->configureGroup('v4', 'Alias_Deny', 'GroupA', 'FeedA', "{$this->root}/deny", '203.0.113.1');
+		$this->configureGroup('v4', 'Alias_Permit', 'GroupP', 'FeedP', "{$this->root}/permit", '192.0.2.1');
+		$section = 'installedpackages/pfblockernglistsv4/config';
+		$groups  = config_get_path($section);
+		$groups[0]['custom'] = base64_encode("45.66.77.88 # note\n45.66.78.0/30\n");
+		$groups[1]['custom'] = base64_encode("45.66.77.99\n");
+		$groups[0]['whois_convert'] = $groups[1]['whois_convert'] = '';
+		config_set_path($section, $groups);
+		// A pass that parses, not one a page save starts.
+		$GLOBALS['pfb']['save'] = FALSE;
+
+		sync_package_pfblockerng();
+		$this->assertSame(["{$this->root}/snapshot/GroupA_custom_v4.typed"], glob("{$this->root}/snapshot/*.typed"));
+		$this->assertSame("45.66.77.88\n45.66.78.0/30\n", file_get_contents("{$this->root}/snapshot/GroupA_custom_v4.typed"));
+
+		// The names resolve to one address: the script that looks them up is a stand-in.
+		$script = "{$this->root}/script.sh";
+		file_put_contents($script, "#!/bin/sh\n[ \"\$1\" = whoisconvert ] && echo 45.66.77.11 > '{$this->root}/original/'\"\$2\".orig\nexit 0\n");
+		chmod($script, 0755);
+		$GLOBALS['pfb']['script'] = $script;
+		$groups[0]['custom'] = base64_encode("example.com\n");
+		$groups[0]['whois_convert'] = 'on';
+		config_set_path($section, $groups);
+		touch("{$this->root}/deny/GroupA_custom_v4.update");
+		sync_package_pfblockerng();
+		$this->assertSame("45.66.77.11\n", file_get_contents("{$this->root}/deny/GroupA_custom_v4.txt"), 'precondition: the pass resolved the list');
+		$this->assertSame([], glob("{$this->root}/snapshot/*.typed"));
+	}
+
+	/**
 	 * Given two IPv4 Deny groups with a Custom List, the second one with Enable Domain/AS
 	 * When  a pass runs
 	 * Then  the file the pMAX and dMAX passes read marks the second one as resolved: Suppression takes addresses out of

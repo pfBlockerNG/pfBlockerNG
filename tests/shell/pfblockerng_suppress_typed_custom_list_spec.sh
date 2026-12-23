@@ -1,0 +1,117 @@
+#shellcheck shell=sh
+# suppress() on a typed Custom List (issue #5746): only what Reputation added to it is suppressed, and what is typed
+# into the list (${pfbsnap}<alias>.typed) stays in it whole. The scenarios over the four Reputation steps are in
+# tests/php/ReputationTypedCustomListSuppressionTest.php. Addresses: RFC 5737.
+
+Describe 'suppress() on a typed Custom List'
+	# The real iprange (the CIDR arithmetic is the point): spec_helper puts a stand-in ahead of it on PATH.
+	real_iprange() { ( PATH="$(printf '%s\n' "${PATH}" | sed "s#${PFB_SHIMS}:##")"; command -v iprange 2>/dev/null ); }
+	# Skipped only off CI; CI installs iprange, so a missing one fails there.
+	no_iprange() { [ -z "$(real_iprange)" ] && [ -z "${CI:-}" ]; }
+
+	# shellcheck disable=SC2034  # consumed by the sourced suppress()
+	setup() {
+		work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/supptyped.XXXXXX")"
+		mkdir -p "${work}/deny" "${work}/snap"
+		pfbsnap="${work}/snap/"; max="${work}/deny"; alias='Own_custom_v4'
+		list="${work}/deny/Own_custom_v4.txt"; typed="${work}/snap/Own_custom_v4.typed"
+		pfbsuppression="${work}/suppression.txt"; printf '192.0.2.100/32\n' > "$pfbsuppression"
+		tempfile="${work}/t1"; tempfile2="${work}/t2"; dupfile="${work}/t3"; dedupfile="${work}/t4"
+		masterfile="${work}/master"; mastercat="${work}/mastercat"; errorlog="${work}/err.log"
+		true > "$masterfile"; true > "$errorlog"
+		dedup='off'
+		pathaggregate="$(real_iprange)"
+	}
+	cleanup() { rm -rf "$work"; }
+	BeforeAll 'pfb_source'
+	Before 'setup'
+	After 'cleanup'
+
+	It 'leaves the file of a list that holds only what is typed as it is, a suppressed address included'
+		Skip if 'iprange is not installed' no_iprange
+		printf '192.0.2.101\n192.0.2.100\n198.51.100.7\n' > "$list"
+		cp "$list" "$typed"
+
+		When call suppress typed
+		The status should be success
+		The stdout should equal ''
+		The contents of file "$list" should equal "$(printf '192.0.2.101\n192.0.2.100\n198.51.100.7')"
+	End
+
+	It 'takes a suppressed address out of the /24 of a list, and reports it'
+		Skip if 'iprange is not installed' no_iprange
+		printf '192.0.2.0/24\n' > "$list"
+		printf '192.0.2.1\n' > "$typed"
+
+		When call suppress typed
+		The status should be success
+		The stdout should start with 'Own_custom_v4'
+		The contents of file "$list" should include '192.0.2.0/26'
+		The contents of file "$list" should include '192.0.2.101'
+		The contents of file "$list" should not include '192.0.2.100'
+	End
+
+	It 'keeps the /24 as one row when the suppressed address in it is typed'
+		Skip if 'iprange is not installed' no_iprange
+		printf '192.0.2.0/24\n' > "$list"
+		printf '192.0.2.1\n192.0.2.100\n' > "$typed"
+
+		When call suppress typed
+		The status should be success
+		The stdout should equal ''
+		The contents of file "$list" should equal '192.0.2.0/24'
+	End
+
+	It 'with no copy of the typed rows (a list parsed by an earlier version), takes the snapshot for them'
+		Skip if 'iprange is not installed' no_iprange
+		printf '192.0.2.0/24\n198.51.100.0/24\n' > "$list"
+		printf '192.0.2.0/24\n198.51.100.1\n' > "${work}/snap/Own_custom_v4.snap"
+		printf '192.0.2.100/32\n198.51.100.0/25\n' > "$pfbsuppression"
+
+		When call suppress typed
+		The status should be success
+		The stdout should start with 'Own_custom_v4'
+		The contents of file "$list" should equal "$(printf '192.0.2.0/24\n198.51.100.1\n198.51.100.128/25')"
+	End
+
+	It 'with neither, keeps the list whole'
+		Skip if 'iprange is not installed' no_iprange
+		printf '192.0.2.0/24\n' > "$list"
+
+		When call suppress typed
+		The status should be success
+		The stdout should equal ''
+		The contents of file "$list" should equal '192.0.2.0/24'
+	End
+
+	It 'keeps the list whole when iprange fails on the typed rows'
+		printf '192.0.2.0/24\n' > "$list"
+		printf '192.0.2.1\n' > "$typed"
+		# shellcheck disable=SC2016  # expanded by the stand-in
+		printf '#!/bin/sh\ncase "$*" in *--common*) exit 1 ;; esac\necho 192.0.2.0/26\n' > "${work}/iprange"
+		chmod +x "${work}/iprange"
+		pathaggregate="${work}/iprange"
+
+		When call suppress typed
+		The status should be success
+		The stdout should include 'keeping previous list'
+		The contents of file "$list" should equal '192.0.2.0/24'
+		The contents of file "$errorlog" should include 'iprange error'
+	End
+
+	# Its /24 went to another typed list, so the list and the masterfile hold no row of it. BOwn_custom_v4 ends in its name.
+	It 'with De-Duplication on, gives a list without rows its typed address back and keeps the masterfile rows of the others'
+		Skip if 'iprange is not installed' no_iprange
+		dedup='on'
+		true > "$list"
+		printf '192.0.2.100\n' > "$typed"
+		printf 'BOwn_custom_v4 192.0.2.0/24\n' > "$masterfile"
+
+		When call suppress typed
+		The status should be success
+		The stdout should start with 'Own_custom_v4'
+		The contents of file "$list" should equal '192.0.2.100'
+		The contents of file "$masterfile" should equal "$(printf 'BOwn_custom_v4 192.0.2.0/24\nOwn_custom_v4 192.0.2.100')"
+		The contents of file "$mastercat" should equal "$(printf '192.0.2.0/24\n192.0.2.100')"
+	End
+End
