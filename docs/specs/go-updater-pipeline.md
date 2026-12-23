@@ -206,6 +206,13 @@ can run. The `apply` Update still pays `applyHeld`, so no other apply is asked f
 Before, an `apply` Update dropped the categories, so the new download stayed unused until a scheduled Update ran inside the
 window or somebody started one by hand (`go/pfb_core/update/worklist/worklist.go` `Build`).*
 
+*Amendment 2026-12-23 (issue #5554): a Reload (`force` `parse`) parses a category's saved download when it has one, not the
+provider's new download, so the provider's `.update` marker stays when any category of it was parsed that way without
+failing, and an Update that kept it so does not pay `applyHeld`: the `apply` Update the window asks for builds the new
+download. A category without a saved download is downloaded from the new file, and when every category ran that way, the
+marker is consumed as after a `force` `download` or `both`. Before, the Reload consumed the marker, so the new download stayed
+unused until the provider's next download (`go/pfb_core/update/stages.go` `runFeeds`).*
+
 ### 4. Locks
 
 | Lock today | Where | After |

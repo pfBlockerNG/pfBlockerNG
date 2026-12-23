@@ -1379,7 +1379,7 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 
 | `trigger` | Runs | Other parameters |
 |---|---|---|
-| `manual` | the feeds and Extras of `scope` (`ip`, `dnsbl` or `both`, default `both`) with `force` (`none`, `parse`, `download` or `both`, default `none`) | `scope`, `force` |
+| `manual` | the feeds and Extras of `scope` (`ip`, `dnsbl` or `both`, default `both`) with `force` (`none`, `parse`, `download` or `both`, default `none`); a `parse` that parses a Blacklist category's saved download keeps its provider's `.update` marker | `scope`, `force` |
 | `apply` | the apply, with the pending feeds, every feed whose list was never published (a group a save or an HA receive added) and the selected Blacklist categories of a provider downloaded anew; no Extras | none: `scope` and `force` are refused |
 | `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due | none: `scope` and `force` are refused |
 
@@ -2466,14 +2466,18 @@ TOP1M: every `Pending` decision, as pfSense's pending mark is set) owes an apply
 (`applyHeld` in `updater.json`), and the scheduler asks for the `apply` Update on the first quarter hour with nothing due inside
 the window, with scheduled work and the package on; an HA receive's notice does not start it. A scheduled Update inside the
 window with nothing changed builds for it, as for an owed apply. It is paid in the settle's last save of `updater.json`, by an
-apply of both scopes that succeeded, of an `apply` Update or of an Update whose build leaves no feed pending. An apply that
+apply of both scopes that succeeded, of an `apply` Update or of an Update whose build leaves no feed pending and parsed no
+Blacklist category from its saved download, without failing, while its provider's `.update` marker was there. An apply that
 defers, refuses its request or fails, a stage that fails the Update (the build or the settle), or a crash before that save
 leaves it owed, so the Update is asked for again on each quarter hour inside the window while the fault lasts. Besides the
 pending feeds, the `apply` Update builds every selected Blacklist category whose provider's `.update` marker is there, as a
 scheduled Update inside the window does (issue #5500): a new download held back outside the window. Its settle
 consumes the marker once every selected category of the provider was built; a category it cannot run or that fails keeps the
 marker, and a category without one is left alone. Any `apply` Update does so while the package and the Blacklist categories
-are on, a page save's too. A feed, category,
+are on, a page save's too. A Reload (`force` `parse`) parses a category's saved download when it has one, not the new
+download: once one is parsed so without failing, the provider's marker stays, for every category of it, and the Reload does not pay `applyHeld` (issue #5554). A
+category without a saved download is downloaded from the provider's file, as a `force` `download` or `both` downloads every
+category; a category that ran without failing and read the new file does not keep the marker. A feed, category,
 continent or whitelist the apply tried and could not build keeps its last good version and is reported, and is tried again
 at its own next check or by the next Update that builds; a feed the apply could not start (a credential set without its
 value, a folder it cannot recover) stays in `pendingFeeds`. Neither asks for another apply. On pfSense the Outpost's pending
