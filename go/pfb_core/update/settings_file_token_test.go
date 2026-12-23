@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
 )
 
 // Issue #5713: with --settings-file the platform's file carries the token of a change that waits for an apply, and Core records
@@ -61,6 +62,35 @@ func (fx *fileFixture) waits(t *testing.T) bool {
 	return PendingApply(fx.state, st)
 }
 
+// atStage runs f before the stage name of every Update of this test, until the test puts boundary back.
+func atStage(t *testing.T, name string, f func()) {
+	t.Helper()
+	prev := boundary
+	t.Cleanup(func() { boundary = prev })
+	boundary = func(stage string) {
+		if stage == name {
+			f()
+		}
+	}
+}
+
+// WHEN an Update that settles no token applies the file applied last THEN that file still does not wait.
+func TestTheFileAppliedLastWaitsForNoFurtherApply(t *testing.T) {
+	fx := newFileFixture(t)
+	fx.place(t, `"tok-A"`)
+	for _, req := range []Request{{Trigger: "apply"}, {Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}, {Trigger: "manual", Scope: "ip", Force: "parse"}} {
+		if err := fx.update(t, req); err != nil {
+			t.Fatal(err)
+		}
+		if fx.waits(t) {
+			t.Errorf("the file waits again after an Update of trigger %s", req.Trigger)
+		}
+	}
+	if fx.applyRuns(t) != 3 {
+		t.Fatalf("the apply ran %d times, want three", fx.applyRuns(t))
+	}
+}
+
 // GIVEN a file with a new token
 // WHEN its apply Update does not succeed, or ends between the apply and the record
 // THEN the change still waits, and so does the file before it if it is placed again, since the firewall may hold either; the next
@@ -73,19 +103,29 @@ func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 		name     string
 		fail     func(*testing.T, *fileFixture)
 		deferred bool
+		unrun    bool // the apply does not run
 	}{
-		{"the apply fails", exit("1"), false},
-		{"the apply refuses its request", exit("2"), false},
-		{"the apply defers", exit("75"), true},
-		{"the Update ends after the apply, before the record", func(t *testing.T, fx *fileFixture) {
-			prev := boundary
-			t.Cleanup(func() { boundary = prev })
-			boundary = func(name string) {
-				if name == "settle" { // the store cannot save its index: the settle stops before it records anything
-					mkdirs(t, filepath.Join(fx.store, "index.json.tmp", "x"))
+		{name: "the apply fails", fail: exit("1")},
+		{name: "the apply of a switched-off package fails", fail: func(t *testing.T, fx *fileFixture) {
+			fx.settings["ingest"]["packageDisabled"] = true
+			fx.place(t, `"tok-A"`)
+			exit("1")(t, fx)
+		}},
+		{name: "the Update ends after it published, before the apply", unrun: true, fail: func(t *testing.T, fx *fileFixture) {
+			atStage(t, "apply", func() { // its result file cannot be made
+				result := fx.log.Name() + apply.ResultSuffix
+				if err := os.RemoveAll(result); err != nil {
+					t.Error(err)
 				}
-			}
-		}, false},
+				mkdirs(t, filepath.Join(result, "x"))
+			})
+		}},
+		{name: "the apply refuses its request", fail: exit("2")},
+		{name: "the apply defers", fail: exit("75"), deferred: true},
+		{name: "the Update ends after the apply, before the record", fail: func(t *testing.T, fx *fileFixture) {
+			// the store cannot save its index: the settle stops before it records anything
+			atStage(t, "settle", func() { mkdirs(t, filepath.Join(fx.store, "index.json.tmp", "x")) })
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newFileFixture(t)
@@ -105,8 +145,8 @@ func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 			if err := fx.update(t, Request{Trigger: "apply"}); err == nil || errors.Is(err, ErrDeferred) != tc.deferred {
 				t.Fatalf("the Update ended with %v, want a failure (deferred: %t)", err, tc.deferred)
 			}
-			if fx.applyRuns(t) != 2 {
-				t.Fatalf("the apply ran %d times, want twice", fx.applyRuns(t))
+			if ran := fx.applyRuns(t) == 2; ran == tc.unrun {
+				t.Fatalf("this Update's apply ran: %t, want %t", ran, !tc.unrun)
 			}
 			if !fx.waits(t) {
 				t.Error("the change no longer waits after an Update that did not succeed")
@@ -117,8 +157,10 @@ func TestASettingsFilesTokenWaitsUntilAnApplySucceeds(t *testing.T) {
 			fx.place(t, `"tok-A"`)
 			boundary = prev
 			succeedApply(t, fx.loopFixture)
-			if err := os.RemoveAll(filepath.Join(fx.store, "index.json.tmp")); err != nil {
-				t.Fatal(err)
+			for _, path := range []string{filepath.Join(fx.store, "index.json.tmp"), fx.log.Name() + apply.ResultSuffix} {
+				if err := os.RemoveAll(path); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := fx.update(t, Request{Trigger: "apply"}); err != nil {
 				t.Fatal(err)

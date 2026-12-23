@@ -46,7 +46,7 @@ var loopProjections = []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl",
 // (worklist.Plan.PendingFeeds), what the applies that ran to their end were last requested to load and remove (a dnsbl
 // apply's DNSBLIP sets beside the others), whether an apply is owed since one failed and a firewall reload since one could
 // not be launched (issue #4598: Core owns apply retries), whether an Update left work to the apply outside the window and
-// no apply has applied it since (issue #5486), the token of the settings file applied last, if nothing of another one was since (issue #5713), and each feed's failed downloads on the day FailuresDay (local
+// no apply has applied it since (issue #5486), the token of the settings file applied last, or none once an Update began to build or apply another one (issue #5713), and each feed's failed downloads on the day FailuresDay (local
 // date), which the retry cap ingest.skipFeedLimit is compared with, the Record the metrics read, and the failures left open
 // (issue #5121). It holds no setting.
 const updaterStateName = "updater.json"
@@ -506,6 +506,9 @@ func (u *updater) changeDetection() error {
 		// A switched-off package builds nothing, and the pending feeds wait for it to be on again. Its apply runs at once,
 		// whatever the window (owner, 2026-12-11): the window paces Updates, it does not delay switching the package off.
 		u.plan = worklist.Plan{Decision: worklist.Nothing, PendingFeeds: u.pending}
+		if u.supersede() {
+			return u.saveState()
+		}
 		return nil
 	}
 	plan, err := worklist.Build(context.Background(), worklist.Input{Trigger: u.req.Trigger, Scope: u.scope(),
@@ -534,6 +537,9 @@ func (u *updater) changeDetection() error {
 	if plan.Decision == worklist.Pending { // issue #5486: the apply Update the scheduler asks for builds what this one leaves
 		u.state.ApplyHeld = true
 	}
+	if u.building() {
+		u.supersede()
+	}
 	if err := u.pendingAfter(slices.Compact(held)); err != nil {
 		return err
 	}
@@ -559,6 +565,16 @@ func (u *updater) changeDetection() error {
 		}
 	}
 	return nil
+}
+
+// supersede forgets the token applied last when the settings file is another one, and says whether it did (issue #5713): what
+// this Update builds may reach the firewall whether or not it settles the file's token, so the earlier file has to wait again.
+func (u *updater) supersede() bool {
+	if u.state.AppliedToken == "" || u.state.AppliedToken == u.settings.FileToken() {
+		return false
+	}
+	u.state.AppliedToken = ""
+	return true
 }
 
 // stoppedMessage names the credential set to fill in for a feed that waits for one.
@@ -1047,14 +1063,6 @@ func (u *updater) applyStage() error {
 		return err
 	}
 	defer result.Close()
-	// issue #5713: from here on the firewall may hold what this settings file says, whether or not the Update settles its token:
-	// no earlier file counts as applied any more
-	if !req.PendingOutsideWindow && u.state.AppliedToken != u.settings.FileToken() {
-		u.state.AppliedToken = ""
-		if err := u.saveState(); err != nil {
-			return err
-		}
-	}
 	var st workerState
 	if err := runNative(u.program, u.lock, result, in, u.log, &st); err != nil {
 		return err
