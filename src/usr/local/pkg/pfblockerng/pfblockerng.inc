@@ -2858,7 +2858,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			// nontransitional CONTEXTJ validation rejects forbidden joiner placements.
 			$candidate = $input;
 			if (preg_match('/[^\x00-\x7F]/', $input)) {
-				$candidate = pfb_idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+				$candidate = pfb_idn_to_ascii(pfb_idn_root_dot($input), IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 				$candidate = empty($candidate) ? FALSE : $candidate;
 			}
 			if (($candidate !== FALSE) && preg_match("/^[a-zA-Z0-9_\.\-]+$/", $candidate)) {
@@ -2882,7 +2882,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 				if (pfb_is_blank($host)) {
 					$candidate = FALSE;
 				} else {
-					$ascii = pfb_idn_to_ascii($host, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+					$ascii = pfb_idn_to_ascii(pfb_idn_root_dot($host), IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 					$candidate = empty($ascii) ? FALSE : ($wildcard ? ".{$ascii}" : $ascii);
 				}
 			}
@@ -2910,7 +2910,7 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			// placement and returning the joiner-bearing original.
 			$candidate = $input;
 			if (preg_match('/[^\x00-\x7F]/', $input)) {
-				$candidate = pfb_idn_to_ascii($input, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
+				$candidate = pfb_idn_to_ascii(pfb_idn_root_dot($input), IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 				$candidate = empty($candidate) ? FALSE : $candidate;
 			}
 			if (($candidate !== FALSE) && is_hostname($candidate)) {
