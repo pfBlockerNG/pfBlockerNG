@@ -2161,6 +2161,25 @@ asn_retry_mark() {
 }
 
 
+# issue #5800: the first-use IPinfo download that iptoasn() starts in the background at epoch second $1.
+# The hour until the next try starts here; a try a feed pass deferred (exit 1) is tried again after 5 minutes.
+asn_first_download() {
+	asn_retry_mark "$1"
+	echo "Downloading [ IPinfo databases ] in the background [ ${now} ]" >> "${extraslog}"
+	pfb_reentry asn
+	_asn_rc=$?
+	if [ "${_asn_rc}" -eq 1 ]; then
+		asn_retry_mark "$(($1 - 3300))"
+		_asn_end='deferred by a running update, next try in 5 minutes'
+	elif [ -f "${pathasndat}" ]; then
+		_asn_end='done'
+	else
+		_asn_end="failed (exit ${_asn_rc}), next try in an hour"
+	fi
+	echo "Download of [ IPinfo databases ] ended: ${_asn_end} [ $(date +'%Y-%m-%d %T') ]" >> "${extraslog}"
+}
+
+
 # Function to convert IP to ASN
 iptoasn() {
 
@@ -2171,17 +2190,17 @@ iptoasn() {
 		return
 	fi
 
-	# Download IPinfo asn databases on first use, at most once an hour (issue #5634):
-	# no try when the marker cannot be written; a try a feed pass deferred (exit 1)
-	# is tried again after 5 minutes.
+	# Download IPinfo asn databases on first use, at most once an hour (issue #5634): no try when
+	# the marker cannot be written. The filter-log daemon waits for this script, so the download runs
+	# in the background and holds none of its files (issue #5800). The marker first gives a retry after
+	# 5 minutes, for a start that fails; the shell then ends with its message in the error log.
 	if [ ! -f "${pathasndat}" ]; then
 		_asn_now="$(date +%s)"
-		if asn_retry_due "${_asn_now}" && asn_retry_mark "${_asn_now}"; then
-			echo "Downloading [ IPinfo databases ] [ ${now} ]" >> "${extraslog}"
-			pfb_reentry asn
-			if [ "$?" -eq 1 ]; then
-				asn_retry_mark "$((_asn_now - 3300))"
-			fi
+		if asn_retry_due "${_asn_now}" && asn_retry_mark "$((_asn_now - 3300))"; then
+			# exec, not a redirection on the call: for that the shell keeps a copy of the daemon's pipe open.
+			# 3 to 9 are files of the daemon this script got from it.
+			exec 2>> "${errorlog}"
+			{ exec < /dev/null > /dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; asn_first_download "${_asn_now}"; } &
 		fi
 	fi
 
