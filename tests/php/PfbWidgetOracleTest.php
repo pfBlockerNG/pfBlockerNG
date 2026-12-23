@@ -150,6 +150,7 @@ final class PfbWidgetOracleTest extends TestCase
 			'unbound_state'  => PfbToggle::On,
 			'dbdir'          => $this->dir,	// PHP-owned ledger (pfb_sync_status.json)
 			'dnsbldir'       => $this->dir,	// Python-owned ledger (pfb_py_status.json)
+			'errlog'         => $this->dir . '/error.log',	// pfb_failures(): no file, no failure counted
 			'dnsbl_vip4'     => '198.51.100.1',
 			'dnsbl_port'     => '8080',
 			'dnsbl_port_ssl' => '8443',
