@@ -4615,7 +4615,7 @@ def python_control_addbypass(duration: int, b_ip: str) -> bool:
 # dot-split token list both build identically; validated here (never
 # trusting the transport): a bypass IP via ipaddress.ip_address(), a
 # duration via python_control_duration() (1-3600). Returns
-# ``(applied, message)``; behaviour is byte-for-byte the prior DNS-TXT branch.
+# ``(applied, message)``; a refused disable (``applied`` False) leaves DNSBL as it was.
 def pfb_apply_control_command(control_command: list[str]) -> tuple[bool, str]:
     global pfb, gpListDB
 
