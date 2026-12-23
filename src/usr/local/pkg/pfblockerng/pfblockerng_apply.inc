@@ -443,6 +443,14 @@ function pfb_ip_url_host(string $text): array {
 	return [$host, $numeric];
 }
 
+// An IPv6 range end in eight hex groups, or NULL when inet_pton() cannot read it as an IPv6 address (inet_pton()
+// throws on a NUL byte). pfSense's ip6_to_bin() reads a dotted IPv4 tail as one hex group and takes ends with a zone
+// or junk that is_ipaddrv6() lets through, so ip_range_to_subnet_array() gets only ends written this way (issue #5632).
+function pfb_ipv6_range_end(string $address): ?string {
+	$packed = str_contains($address, "\0") ? FALSE : @inet_pton($address);
+	return $packed === FALSE || strlen($packed) !== 16 ? NULL : implode(':', str_split(bin2hex($packed), 4));
+}
+
 /**
  * Parse one generic IP-feed line without touching run state or emitting output.
  * @param array{vtype:string,pftype:string,custom:bool,resolved?:bool,cidr_floor_v4:int|string,cidr_floor_v6:int|string,suppression:PfbToggle|string,range:string,ipv4:string,ipv6:string} $config
@@ -580,6 +588,20 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 				$pfb_tab_family = '_v4';
 			} elseif (validate_ipv6($pfb_tab[0]) && validate_ipv6($pfb_tab[1])) {
 				$pfb_tab_family = '_v6';
+			}
+		}
+		// An IPv6 start and end are read in eight hex groups; one inet_pton() cannot read is no range here (issue #5632):
+		// on an IPv4 list the row is left alone as an IPv6 row, on an IPv6 list it is searched below.
+		if ($pfb_tab_family === '_v6') {
+			$pfb_start = pfb_ipv6_range_end($pfb_tab[0]);
+			$pfb_end = pfb_ipv6_range_end($pfb_tab[1]);
+			if ($pfb_start === NULL || $pfb_end === NULL) {
+				if ($vtype == '_v4') {
+					return $result;
+				}
+				$pfb_tab_family = NULL;
+			} else {
+				[$pfb_tab[0], $pfb_tab[1]] = [$pfb_start, $pfb_end];
 			}
 		}
 		if ($pfb_tab_family !== NULL) {
@@ -720,12 +742,16 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			$matches = array_map(static fn(string $half): string => trim($half, ' '), explode('-', $line));
 			// ip_range_to_subnet_array() takes an end with a zone and computes networks outside the range. A row whose two
 			// halves are not both addresses or both networks is no range: it is searched below (issue #5449), as on an IPv4 list.
-			// Two networks load as such. Only blanks stand round the hyphen of a range; a tab separates columns.
+			// Two networks load as such. Only blanks stand round the hyphen of a range; a tab separates columns. The ends of a
+			// range are passed in eight hex groups; an end inet_pton() cannot read is no range either (issue #5632).
 			$pfb_networks = substr_count($line, '/');
+			$pfb_start = $pfb_networks == 0 ? pfb_ipv6_range_end($matches[0]) : NULL;
+			$pfb_end = $pfb_networks == 0 ? pfb_ipv6_range_end($matches[1]) : NULL;
 			if (count($matches) == 2 && !str_contains($raw_line, "\0") && !str_contains($line, '%') &&
-			    ($pfb_networks == 0 || ($pfb_networks == 2 && str_contains($matches[0], '/') && str_contains($matches[1], '/'))) &&
+			    (($pfb_networks == 0 && $pfb_start !== NULL && $pfb_end !== NULL) ||
+			    ($pfb_networks == 2 && str_contains($matches[0], '/') && str_contains($matches[1], '/'))) &&
 			    validate_ipv6($matches[0]) && validate_ipv6($matches[1])) {
-				$a_cidr = $pfb_networks == 2 ? array_unique($matches) : ip_range_to_subnet_array($matches[0], $matches[1]);
+				$a_cidr = $pfb_start !== NULL && $pfb_end !== NULL ? ip_range_to_subnet_array($pfb_start, $pfb_end) : array_unique($matches);
 				if (!empty($a_cidr)) {
 					foreach ($a_cidr as $cidr) {
 						if (!empty($cidr)) {
