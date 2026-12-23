@@ -9994,6 +9994,7 @@ function pfb_alerts_not_saved_msg(string $what): string
  * Permit list the page offers), and refuses Unlock, Lock and Whitelist of a new address for a user with
  * "Deny Config Write". For that user, Suppress or Whitelist of an address already stored changes no live
  * table and no unlock row.
+ * Lock acts only on an address with a temporary unlock for that same table in $ip_unlock.
  *
  * @return array{redirect: bool, savemsg: string}
  */
@@ -10118,6 +10119,12 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
 	}
 
 	if ($action === 'lock') {
+		// Lock undoes an Unlock: it re-adds only an address the unlock list holds for this same table.
+		if (($ip_unlock[$ip] ?? NULL) !== $table) {
+			$result['savemsg'] = "The IP [ {$ip} ] has no temporary unlock in table [ {$table} ]: nothing was locked.";
+			return $result;
+		}
+
 		$was_held = isset($GLOBALS['pfb_feed_pass_lock']) && is_resource($GLOBALS['pfb_feed_pass_lock']);
 		$contended = FALSE;
 		if (!pfb_feed_pass_acquire($contended)) {
