@@ -105,6 +105,17 @@ SH);
 			'expected one member, actual ' . var_export($members, TRUE));
 	}
 
+	/** A lister that prints a name and then fails gives the failure answer, not that name. */
+	public function test_a_member_listing_that_prints_a_name_and_then_fails_is_unlistable(): void
+	{
+		$GLOBALS['pfb']['tar'] = $this->script('tar', "printf '%s\\n' '../escape.txt'\nexit 2\n");
+
+		$members = pfb_archive_member_scan($this->feed(), 'application/x-tar', 'pfb_archive_unsafe_member');
+
+		$this->assertSame(['count' => NULL, 'unsafe' => 'unlistable-archive'], $members,
+			'expected the failure answer, actual ' . var_export($members, TRUE));
+	}
+
 	/** A regular member whose size is not all digits leaves the total unreadable. */
 	public function test_a_regular_member_size_that_is_not_digits_is_unreadable(): void
 	{

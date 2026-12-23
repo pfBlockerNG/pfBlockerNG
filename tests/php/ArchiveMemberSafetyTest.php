@@ -13,10 +13,11 @@ use PHPUnit\Framework\TestCase;
  * component, a component over 255 bytes = FreeBSD NAME_MAX, or a total name over
  * 1024 bytes = PATH_MAX), a fail-closed sentinel for a NULL (unlistable) list, or
  * NULL when all are safe. Pure -- the full hostile/benign matrix is pinned
- * off-appliance. pfb_archive_member_scan() is the thin lister the call sites feed
- * it from -- `unzip -Z1` for application/zip, `tar -tf` for every other container
- * (issue #3068) -- and its count is NULL on a listing failure (rc != 0) so a caller
- * fails closed, and it must NOT drop a member merely because its name begins with
+ * off-appliance. pfb_archive_member_scan() reads the listing one line at a time and
+ * applies the check to each name -- `unzip -Z1` for application/zip, `tar -tf` for
+ * every other container (issue #3068) -- and on a listing failure (rc != 0) its count
+ * is NULL and its answer is the sentinel, whatever the lister printed first, so a caller
+ * fails closed. It must NOT drop a member merely because its name begins with
  * "tar: " (stderr is discarded, never merged into the member list).
  */
 #[CoversFunction('pfb_archive_unsafe_member')]

@@ -134,7 +134,7 @@ final class ArchiveBudgetTest extends TestCase
 	public function test_every_disk_writing_extraction_checks_the_budget(): void
 	{
 		$source = (string) file_get_contents(self::INC);
-		$sites = preg_match_all('/pfb_archive_member_scan\(\$file_(?:download|dwn)/', $source, $m, PREG_OFFSET_CAPTURE);
+		$sites = preg_match_all('/(?<!function )pfb_archive_member_scan\(/', $source, $m, PREG_OFFSET_CAPTURE);
 		$this->assertGreaterThanOrEqual(6, $sites, 'the six disk-writing extraction sites must still vet member names');
 		foreach ($m[0] as [, $offset]) {
 			$window = substr($source, $offset, 1200);
