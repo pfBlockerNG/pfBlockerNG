@@ -23,11 +23,14 @@ import pfb_unbound as P
 def timers(monkeypatch: Any) -> list[tuple[str, Any, Any, Any]]:
     """Capture each timer the command starts instead of running it on a thread."""
     started: list[tuple[str, Any, Any, Any]] = []
+
+    def start(name: str, fcall: Any, arg1: Any, arg2: Any) -> bool:
+        started.append((name, fcall, arg1, arg2))
+        return True
+
     P.pfb["mod_threading"] = True
     monkeypatch.setattr(P, "python_control_thread", lambda _name: False)
-    monkeypatch.setattr(
-        P, "python_control_start_thread", lambda name, fcall, a1, a2: started.append((name, fcall, a1, a2)) or True
-    )
+    monkeypatch.setattr(P, "python_control_start_thread", start)
     return started
 
 
