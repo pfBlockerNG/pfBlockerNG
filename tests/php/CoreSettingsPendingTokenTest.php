@@ -44,7 +44,7 @@ final class CoreSettingsPendingTokenTest extends TestCase
 	{
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['pfb'] = $this->priorPfb;
-		unset($GLOBALS['pfb_test_write_config_calls']);
+		unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_config_read_hook']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -100,6 +100,24 @@ final class CoreSettingsPendingTokenTest extends TestCase
 		$this->assertTrue($marked, 'the settings read ran the seam');
 		$this->assertSame('before-the-read', $reply['platform']['pendingToken'] ?? 'no token',
 			'the token of before the read: settling it leaves the change marked meanwhile pending');
+	}
+
+	/** issue #5513: a save that lands just after config.xml was read is not in the settings answered, so its token must not be either */
+	public function testTheTokenIsTakenBeforeTheConfigurationIsRead(): void
+	{
+		file_put_contents($this->marker, 'before-the-read');
+		$reads = 0;
+		$GLOBALS['pfb_test_config_read_hook'] = function () use (&$reads): void {
+			$reads++;
+			file_put_contents($this->marker, 'marked-meanwhile');
+		};
+
+		$platform = $this->read()['platform'] ?? [];
+
+		$this->assertGreaterThan(0, $reads, 'the read loaded the configuration');
+		$this->assertSame('before-the-read', $platform['pendingToken'] ?? 'no token');
+		pfb_settle_pending_changes($platform['pendingToken']);
+		$this->assertTrue(pfb_pending_changes(), 'the Update that built the old settings leaves the save pending');
 	}
 
 	public function testTheRevisionDoesNotDependOnTheToken(): void

@@ -7265,6 +7265,8 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
  */
 function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tmp/node_exporter', ?callable $interfaces = NULL): array {
 	global $pfb;
+	// Before config.xml is read (issue #5513): a change saved and marked after this stays pending
+	$marked = ($request['op'] ?? NULL) === 'read' && is_file(pfb_pending_changes_marker()) ? pfb_pending_changes_token() : NULL;
 	pfb_config_own_copy();	// issue #5148: own copy and cached read, as pfb_global(); the core_settings verb runs no pfb_global()
 	config_read_file(FALSE, TRUE);
 	$lookup = $interfaces ?? 'pfb_core_interface_addresses';
@@ -7307,9 +7309,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 			'enabled' => PfbConfig::read('gen/enable_cb') === PfbToggle::On, 'spoa' => pfb_spoa_listen_address(), 'dns' => pfb_core_dns_platform()]];
 	}
 	if ($request['op'] === 'read') {
-		// Before the settings, as the apply pass takes it: a change marked while they are read stays pending. JSON carries text only
-		$marked = is_file(pfb_pending_changes_marker()) ? pfb_pending_changes_token() : NULL;
-		// issue #4263: a token outside the apply's rule never leaves the Outpost (a mebibyte of it would put Core's request over
+		// JSON carries text only. issue #4263: a token outside the apply's rule never leaves the Outpost (a mebibyte of it would put Core's request over
 		// what the apply reads); answered as none, while pendingApply counts the marker, and the apply replaces the token
 		$token = pfb_pending_token_valid($marked) ? $marked : NULL;
 		$settings = pfb_core_settings($interfaces);
