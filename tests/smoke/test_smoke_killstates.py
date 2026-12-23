@@ -481,3 +481,88 @@ def test_killstates_on_spares_permit_customlist_state(ip_block_vm: SmokeVM, clie
         f"killstates must EXCLUDE the Permit-customlist IP {PERMIT_VICTIM} from clearing, but its "
         f"state was killed.\n  before: {before_permit!r}\n  after: {after_permit!r}\n{_state_diag(vm)}"
     )
+
+
+# --------------------------------------------------------------------------- #
+# Test 4: the batched `pfctl -T test -v -f` output format Kill States parses
+# --------------------------------------------------------------------------- #
+
+PROBE_TABLE = "pfb_smoke_tprobe"
+
+
+def test_pfctl_batched_table_test_output_format(smoke_vm: SmokeVM) -> None:
+    """The real FreeBSD pfctl prints one "M  <address>" line per matched address.
+
+    Given: a scratch pf table holding 198.51.100.9 and 3fff::9.
+    When:  ``pfctl -t <table> -T test -v -f <file>`` tests a file of three addresses
+           (both members and the non-member 198.51.100.10).
+    Then:  stdout is exactly the two "M  <address>" lines, stderr is the
+           "2/3 addresses match." summary, and pfctl exits 2 (not every address
+           matched). Kill States parses exactly this shape; the PHPUnit fake pfctl
+           mirrors it.
+    """
+    script = (
+        f"t={PROBE_TABLE}; f=/tmp/{PROBE_TABLE}.addrs; "
+        "pfctl -t $t -T kill >/dev/null 2>&1; "
+        "pfctl -t $t -T add 198.51.100.9 3fff::9 >/dev/null 2>&1; "
+        "printf '198.51.100.9\\n198.51.100.10\\n3fff::9\\n' > $f; "
+        "pfctl -t $t -T test -v -f $f >$f.out 2>$f.err; echo rc=$?; "
+        "echo '--out'; cat $f.out; echo '--err'; cat $f.err; "
+        "pfctl -t $t -T kill >/dev/null 2>&1; rm -f $f $f.out $f.err"
+    )
+    out = smoke_vm.ssh("/bin/sh", "-c", script, timeout=30).stdout
+    rc_line, _, rest = out.partition("\n--out\n")
+    stdout, _, stderr = rest.partition("--err\n")
+    assert rc_line.strip() == "rc=2", f"pfctl exit status changed:\n{out}"
+    assert stdout.splitlines() == ["M  198.51.100.9", "M  3fff::9"], f"pfctl -T test -v stdout changed:\n{out}"
+    assert stderr.strip() == "2/3 addresses match.", f"pfctl -T test -v stderr changed:\n{out}"
+
+
+# --------------------------------------------------------------------------- #
+# Test 5: a state the firewall itself opens (6-field, remote end on the right)
+# --------------------------------------------------------------------------- #
+
+FW_VICTIM = "203.0.113.11"
+
+
+def _firewall_connect(vm: SmokeVM, ip: str, *, attempts: int = 6) -> str:
+    """The firewall itself opens a TCP connection to ``ip`` until a pf state appears.
+
+    The SYN leaves WAN un-translated, so pf prints the state as a 6-field
+    ``<wan>:<port> -> <ip>:80`` line: the remote end is on the RIGHT. ``nc -w 3``
+    gives up after 3 s, so no later SYN re-creates the state after a kill.
+    """
+    for _ in range(attempts):
+        vm.ssh("/bin/sh", "-c", f"nc -z -w 3 {ip} 80 >/dev/null 2>&1; true", timeout=20)
+        st = _victim_states(vm, ip)
+        if ip in st:
+            return st
+        time.sleep(2.0)
+    raise AssertionError(f"the firewall could not create a state to {ip}.\n{_state_diag(vm)}")
+
+
+def test_killstates_on_clears_a_state_the_firewall_opened(ip_block_vm: SmokeVM) -> None:
+    """killstates ON: a state whose blocked address is the RIGHT end of a 6-field line is cleared.
+
+    Given: Clear-States ON and a state the firewall opened to FW_VICTIM (un-translated,
+           so the blocked address is the remote, right-hand end of a 6-field line).
+    When:  FW_VICTIM is added to the block alias and pfBlockerNG runs an Update.
+    Then:  the state is gone, and the Kill States log records what it examined.
+    """
+    vm = ip_block_vm
+    _unblock_baseline(vm, kill_on=True)
+
+    before = _firewall_connect(vm, FW_VICTIM)
+    assert "(" not in before and " -> " in before, f"expected an un-translated outbound state, got {before!r}"
+
+    _block_victim(vm, (FW_VICTIM,))
+
+    after = _victim_states(vm, FW_VICTIM)
+    assert FW_VICTIM not in after, (
+        f"killstates ON must CLEAR the firewall's state to {FW_VICTIM}, but it survived.\n"
+        f"  before: {before!r}\n  after: {after!r}\n{_state_diag(vm)}"
+    )
+    log = vm.ssh(
+        "/bin/sh", "-c", "grep -F 'Kill States examined [' /var/log/pfblockerng/pfblockerng.log | tail -1", timeout=30
+    ).stdout
+    assert "address(es)" in log, f"the Kill States pass must log what it examined, got {log!r}"

@@ -6,9 +6,18 @@
 # env-configured canned data so the REAL function runs off-appliance:
 #
 #   pfctl -vvsr                   -> cat "$PFB_FAKE_RULES"   (pfb_rule_interfaces)
-#   pfctl -s state                -> cat "$PFB_FAKE_STATES"  (read through popen())
+#   pfctl -s state                -> cat "$PFB_FAKE_STATES"  (read through popen()), or print
+#                                    PFB_FAKE_STATES_FAIL on stderr and exit 1 when that is set
 #   pfctl -t <table> -T test <ip> -> "1/1 addresses match." when <ip> is listed in
 #                                    PFB_FAKE_MATCH (space-separated), else "0/1 ..."
+#   pfctl -t <table> -T test -v -f <file>
+#                                 -> the batched form: one "M  <ip>" line on stdout per
+#                                    address in <file> listed in PFB_FAKE_MATCH, then
+#                                    "<n>/<total> addresses match." on stderr; exit 2 when
+#                                    not every address matched (FreeBSD pfctl_table.c).
+#   Both test forms append "<table> <address count>" to "$PFB_FAKE_TEST_LOG" (one line per
+#   fork) and answer "pfctl: Table does not exist." (exit 1) for the table named in
+#   PFB_FAKE_MISSING_TABLE.
 #   pfctl -k <ip> [-k <ip>]       -> append the argv to "$PFB_FAKE_KILL_LOG" and print pfctl's
 #                                    "killed N states ..." on stderr. The one-host form reports
 #                                    PFB_FAKE_KILLED_SOURCE (default 0). The two-host form reports
@@ -23,10 +32,43 @@ case "$1" in
 		;;
 	-s)
 		[ "$#" -eq 2 ] && [ "$2" = "state" ] || { echo "fake_pfctl: unexpected invocation: $*" >&2; exit 64; }
+		if [ -n "${PFB_FAKE_STATES_FAIL}" ]; then
+			echo "${PFB_FAKE_STATES_FAIL}" >&2
+			exit 1
+		fi
 		cat "${PFB_FAKE_STATES}"
 		;;
 	-t)
-		# argv: -t <table> -T test <ip>
+		table="$2"
+		if [ "$5" = "-v" ] && [ "$6" = "-f" ]; then
+			# argv: -t <table> -T test -v -f <file>
+			total=$(grep -c . "$7")
+		else
+			# argv: -t <table> -T test <ip>
+			total=1
+		fi
+		[ -n "${PFB_FAKE_TEST_LOG}" ] && echo "${table} ${total}" >> "${PFB_FAKE_TEST_LOG}"
+		if [ -n "${PFB_FAKE_MISSING_TABLE}" ] && [ "${table}" = "${PFB_FAKE_MISSING_TABLE}" ]; then
+			echo "pfctl: Table does not exist." >&2
+			exit 1
+		fi
+		if [ "$5" = "-v" ]; then
+			matched=0
+			while IFS= read -r ip; do
+				[ -n "${ip}" ] || continue
+				# shellcheck disable=SC2086 # PFB_FAKE_MATCH is a deliberate space-separated word list
+				for m in ${PFB_FAKE_MATCH}; do
+					if [ "${m}" = "${ip}" ]; then
+						echo "M  ${ip}"
+						matched=$((matched + 1))
+						break
+					fi
+				done
+			done < "$7"
+			echo "${matched}/${total} addresses match." >&2
+			[ "${matched}" -eq "${total}" ] || exit 2
+			exit 0
+		fi
 		ip="$5"
 		# shellcheck disable=SC2086 # PFB_FAKE_MATCH is a deliberate space-separated word list
 		for m in ${PFB_FAKE_MATCH}; do

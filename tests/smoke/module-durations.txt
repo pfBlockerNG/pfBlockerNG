@@ -536,10 +536,12 @@ test_smoke_isolation.py::test_inject_ip_lists_resets_untouched_family 2.56
 test_smoke_isolation.py::test_inject_resets_untouched_family 2.51
 test_smoke_isolation.py::test_reset_pfb_baseline_clears_geoip_dataset 17.97
 test_smoke_isolation.py::test_reset_pfb_baseline_clears_injected_config 7.16
-test_smoke_killstates.py 43.21
+test_smoke_killstates.py 49.15
 test_smoke_killstates.py::test_killstates_off_preserves_state_bypassing_new_block 16.25
+test_smoke_killstates.py::test_killstates_on_clears_a_state_the_firewall_opened 5.80
 test_smoke_killstates.py::test_killstates_on_clears_state_so_block_takes_effect 9.41
 test_smoke_killstates.py::test_killstates_on_spares_permit_customlist_state 17.55
+test_smoke_killstates.py::test_pfctl_batched_table_test_output_format 0.14
 test_smoke_killstates_v6.py 44.98
 test_smoke_killstates_v6.py::test_killstates_v6_off_preserves_state_bypassing_new_block 16.85
 test_smoke_killstates_v6.py::test_killstates_v6_on_clears_state_so_block_takes_effect 10.10

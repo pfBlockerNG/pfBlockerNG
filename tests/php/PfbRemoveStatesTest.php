@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -117,14 +118,16 @@ final class PfbRemoveStatesTest extends TestCase
 		putenv("PFB_FAKE_KILL_LOG={$this->root}/kill.log");
 		putenv('PFB_FAKE_MATCH=');
 		putenv('PFB_FAKE_STATES=');
+		putenv("PFB_FAKE_TEST_LOG={$this->root}/test.log");
+		putenv('PFB_FAKE_MISSING_TABLE=');
 	}
 
 	protected function tearDown(): void
 	{
 		$GLOBALS['config'] = $this->savedConfig;
 		$GLOBALS['pfb']    = $this->savedPfb;
-		unset($GLOBALS['pfb_test_dns_servers']);
-		foreach (['PFB_FAKE_RULES', 'PFB_FAKE_STATES', 'PFB_FAKE_MATCH', 'PFB_FAKE_KILL_LOG', 'PFB_FAKE_KILLED', 'PFB_FAKE_KILLED_SOURCE'] as $env) {
+		unset($GLOBALS['pfb_test_dns_servers'], $GLOBALS['pfb_test_interface_subnet'], $GLOBALS['pfb_test_interface_subnetv6']);
+		foreach (['PFB_FAKE_RULES', 'PFB_FAKE_STATES', 'PFB_FAKE_STATES_FAIL', 'PFB_FAKE_MATCH', 'PFB_FAKE_KILL_LOG', 'PFB_FAKE_KILLED', 'PFB_FAKE_KILLED_SOURCE', 'PFB_FAKE_TEST_LOG', 'PFB_FAKE_MISSING_TABLE'] as $env) {
 			putenv($env);
 		}
 		// Best-effort recursive cleanup of the sandbox.
@@ -820,5 +823,776 @@ final class PfbRemoveStatesTest extends TestCase
 			$kills,
 			"the configured DNS server {$dns6} must be excluded from clearing — kill log was:\n{$kills}"
 		);
+	}
+
+	// --- Every address on every state-line shape, the matched table, batched tests ---
+
+	/**
+	 * One row per `pfctl -s state` line shape. Each line holds exactly one address
+	 * that is neither local nor reserved (the victim); every other address on the
+	 * line is private or ULA, so the existing exclusions must drop it.
+	 *
+	 * The third element lists every address on the line; the fake pfctl reports
+	 * all of them as table members, so only the exclusions can spare one.
+	 *
+	 * @return array<string, array{string, string, list<string>}>
+	 */
+	public static function stateShapeProvider(): array
+	{
+		return [
+			'6-field inbound, remote end on the right' => [
+				'em0 tcp 192.168.1.1:22 <- 198.51.100.9:50000 ESTABLISHED:ESTABLISHED', '198.51.100.9', ['192.168.1.1', '198.51.100.9'],
+			],
+			'6-field outbound, remote end on the right' => [
+				'em0 tcp 192.168.1.1:50000 -> 198.51.100.9:443 SYN_SENT:CLOSED', '198.51.100.9', ['192.168.1.1', '198.51.100.9'],
+			],
+			'6-field without ports' => [
+				'em0 gre 192.168.1.1 <- 198.51.100.9 MULTIPLE:MULTIPLE', '198.51.100.9', ['192.168.1.1', '198.51.100.9'],
+			],
+			'7-field A <- B (C), translation address in parentheses' => [
+				'em0 tcp 192.168.1.10:80 <- 10.0.0.5:50000 (198.51.100.9:50000) ESTABLISHED:ESTABLISHED', '198.51.100.9', ['192.168.1.10', '10.0.0.5', '198.51.100.9'],
+			],
+			'7-field A (B) -> C, translation address in parentheses' => [
+				'em0 tcp 10.0.2.15:5000 (198.51.100.9:5000) -> 10.0.0.9:80 SYN_SENT:CLOSED', '198.51.100.9', ['10.0.2.15', '198.51.100.9', '10.0.0.9'],
+			],
+			'8-field A (B) <- C (D)' => [
+				'em0 tcp 10.0.0.1:80 (198.51.100.9:80) <- 10.0.0.2:5555 (10.0.0.3:5555) ESTABLISHED:ESTABLISHED', '198.51.100.9', ['10.0.0.1', '198.51.100.9', '10.0.0.2', '10.0.0.3'],
+			],
+			'6-field IPv6 inbound, remote end on the right' => [
+				'em0 tcp fd00::1[22] <- 3fff::9[50000] ESTABLISHED:ESTABLISHED', '3fff::9', ['fd00::1', '3fff::9'],
+			],
+			'8-field IPv6 A (B) <- C (D)' => [
+				'em0 tcp fd00::1[80] (3fff::9[80]) <- fd00::2[5555] (fd00::3[5555]) ESTABLISHED:ESTABLISHED', '3fff::9', ['fd00::1', '3fff::9', 'fd00::2', 'fd00::3'],
+			],
+		];
+	}
+
+	/**
+	 * Scenario — every address on every state-line shape is examined.
+	 *
+	 * Given: a state line of the given shape on a pfB interface, and the fake
+	 *        pfctl reporting EVERY address on that line as a table member.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  the one non-local, non-reserved address is killed, wherever it sits
+	 *        on the line (either end, or a NAT translation address in
+	 *        parentheses), and no private or ULA address is killed: the local
+	 *        and reserved exclusions still apply to every address.
+	 */
+	#[DataProvider('stateShapeProvider')]
+	public function test_every_address_on_every_state_line_shape_is_examined(string $line, string $victim, array $all): void
+	{
+		$this->seedConfig();
+		$this->seedStates($line);
+		$this->seedTableMatches(...$all);
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertSame(
+			[$victim],
+			$this->killedHosts($kills),
+			"only {$victim} may be killed from the line '{$line}' — kill log was:\n{$kills}"
+		);
+	}
+
+	/**
+	 * Scenario — a Deny Outbound rule with a Custom Source tests the pfB_ table.
+	 *
+	 * Given: the only rule is `block from <CustomSrc> to <pfB_pfbunit_v4>` (the
+	 *        pfB_ alias is the DESTINATION), and a state to a table member.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  the state is killed and the removal log names pfB_pfbunit_v4, the
+	 *        side of the rule that holds the pfB_ alias, not the Custom Source.
+	 */
+	public function test_custom_source_rule_tests_the_pfb_table_on_the_destination(): void
+	{
+		$this->seedConfig();
+		$GLOBALS['config']['aliases']['alias'][] = ['type' => 'host', 'name' => 'CustomSrc', 'descr' => ''];
+		$GLOBALS['config']['filter']['rule'] = [
+			['type' => 'block', 'source' => ['address' => 'CustomSrc'], 'destination' => ['address' => 'pfB_pfbunit_v4'], 'descr' => ''],
+		];
+		$this->seedStates($this->v4State(self::V4_ADDR));
+		$this->seedTableMatches(self::V4_ADDR);
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertSame([self::V4_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
+		$this->assertStringContainsString(
+			'[ pfB_pfbunit_v4 ] Removed',
+			$this->removalLog(),
+			"the removal must name the pfB_ table — log was:\n" . $this->removalLog()
+		);
+	}
+
+	/**
+	 * Scenario (pin) — an inverted pfB_ side is not a kill candidate.
+	 *
+	 * Given: the only rule is `block from <CustomSrc> to ! <pfB_pfbunit_v4>`.
+	 * When:  pfb_remove_states() runs with a table-matched state.
+	 * Then:  nothing is tested or killed: a `not` side never contributes a table.
+	 */
+	public function test_inverted_pfb_side_is_not_a_kill_candidate(): void
+	{
+		$this->seedConfig();
+		$GLOBALS['config']['filter']['rule'] = [
+			['type' => 'block', 'source' => ['address' => 'CustomSrc'], 'destination' => ['address' => 'pfB_pfbunit_v4', 'not' => ''], 'descr' => ''],
+		];
+		$this->seedStates($this->v4State(self::V4_ADDR));
+		$this->seedTableMatches(self::V4_ADDR);
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertSame([], $this->killedHosts($kills), "kill log was:\n{$kills}");
+		$this->assertSame('', $this->tableTests(), 'no table may be tested');
+	}
+
+	/**
+	 * Scenario — the table test is batched: one fork per table, not per address.
+	 *
+	 * Given: 40 distinct public IPv4 states, all members of pfB_pfbunit_v4, and
+	 *        no IPv6 state.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  pfB_pfbunit_v4 is tested exactly once, with all 40 addresses in one
+	 *        file, pfB_pfbunit_v6 is not tested at all, and all 40 are killed.
+	 */
+	public function test_table_test_is_one_batched_fork_per_table(): void
+	{
+		$this->seedConfig();
+		$victims = [];
+		$lines = [];
+		for ($i = 10; $i < 50; $i++) {
+			$victims[] = "198.51.100.{$i}";
+			$lines[] = $this->v4State("198.51.100.{$i}", 50000 + $i);
+		}
+		$this->seedStates(...$lines);
+		$this->seedTableMatches(...$victims);
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertSame("pfB_pfbunit_v4 40\n", $this->tableTests(), 'one batched test of 40 addresses on the v4 table only');
+		$this->assertSame($victims, $this->killedHosts($kills), "kill log was:\n{$kills}");
+	}
+
+	/**
+	 * Scenario — a failed table test is logged, never read as "no match".
+	 *
+	 * Given: pfctl answering "Table does not exist." for pfB_pfbunit_v4, and a
+	 *        state to an address that would otherwise be tested against it.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  nothing is killed and the log names the table and pfctl's error.
+	 */
+	public function test_failed_table_test_is_logged(): void
+	{
+		$this->seedConfig();
+		$this->seedStates($this->v4State(self::V4_ADDR));
+		$this->seedTableMatches(self::V4_ADDR);
+		putenv('PFB_FAKE_MISSING_TABLE=pfB_pfbunit_v4');
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertSame([], $this->killedHosts($kills), "kill log was:\n{$kills}");
+		$this->assertMatchesRegularExpression(
+			'/\[ pfB_pfbunit_v4 \] table test failed: pfctl: Table does not exist\./',
+			$this->removalLog()
+		);
+	}
+
+	/**
+	 * Scenario — the log records what was examined, so a miss is not silent.
+	 *
+	 * Given: a 7-field v4 state (two private addresses and the victim), a 6-field
+	 *        v6 state (two public addresses), a state on a non-pfB interface, and
+	 *        a pfB-interface line of an unrecognised shape.
+	 * When:  pfb_remove_states() runs with no table match.
+	 * Then:  the log counts 3 pfB-interface lines, 5 distinct addresses examined,
+	 *        1 IPv4 and 2 IPv6 addresses tested against 2 tables, and 1 line of
+	 *        an unrecognised shape skipped.
+	 */
+	public function test_log_counts_what_was_examined(): void
+	{
+		$this->seedConfig();
+		$this->seedStates(
+			$this->v4State(self::V4_ADDR),
+			$this->v6State(self::V6_ADDR),
+			'em9 tcp 198.51.100.77:5000 -> 198.51.100.78:80 SYN_SENT:CLOSED',
+			'em0 tcp garbled'
+		);
+
+		$this->runRemoveStates();
+		$log = $this->removalLog();
+
+		$this->assertStringContainsString(
+			'Kill States examined [ 3 ] state line(s) on pfB interfaces and [ 5 ] address(es); '
+			. 'tested [ 1 ] IPv4 and [ 2 ] IPv6 address(es) against [ 2 ] table(s)',
+			$log
+		);
+		$this->assertStringContainsString('[ 1 ] state line(s) of an unrecognised format skipped', $log);
+	}
+
+	/**
+	 * Scenario (pin) — a repeated state line is reported once.
+	 *
+	 * Given: the same table-matched state line twice in the state dump.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  the removal report lists that line once.
+	 */
+	public function test_repeated_state_line_is_reported_once(): void
+	{
+		$this->seedConfig();
+		$line = $this->v4State(self::V4_ADDR);
+		$this->seedStates($line, $line);
+		$this->seedTableMatches(self::V4_ADDR);
+
+		$this->runRemoveStates();
+
+		$this->assertSame(1, substr_count($this->removalLog(), $line), "log was:\n" . $this->removalLog());
+	}
+
+	/**
+	 * Scenario — the `pfctl -T test -v` parser takes only "M" (match) lines.
+	 *
+	 * Given: verbose test output with a match per family, a negated-entry match
+	 *        ("X"), the summary line, and an error line.
+	 * When:  pfb_pfctl_test_verbose_matches() parses it.
+	 * Then:  only the two "M" addresses are returned, keyed for lookup.
+	 */
+	public function test_verbose_test_parser_takes_match_lines_only(): void
+	{
+		$out = [
+			'M  198.51.100.9',
+			'X !198.51.100.11',
+			'M  3fff::9',
+			'2/4 addresses match.',
+			'pfctl: Table does not exist.',
+		];
+
+		$this->assertSame(
+			['198.51.100.9' => TRUE, '3fff::9' => TRUE],
+			pfb_pfctl_test_verbose_matches($out)
+		);
+	}
+
+	/**
+	 * Scenario — the batched table test is bounded by its chunk size.
+	 *
+	 * Given: 7 addresses, 3 of them table members, and a chunk size of 3.
+	 * When:  pfb_pfctl_table_test() runs.
+	 * Then:  pfctl is forked 3 times (3 + 3 + 1 addresses), the 3 members are
+	 *        returned, and no error is reported.
+	 */
+	public function test_batched_table_test_is_bounded_by_chunk_size(): void
+	{
+		$addrs = [];
+		for ($i = 1; $i <= 7; $i++) {
+			$addrs[] = "198.51.100.{$i}";
+		}
+		$this->seedTableMatches('198.51.100.2', '198.51.100.5', '198.51.100.7');
+
+		$result = pfb_pfctl_table_test('pfB_pfbunit_v4', $addrs, $GLOBALS['pfb']['pfctl'], "{$this->root}/batch", 3);
+
+		$this->assertSame("pfB_pfbunit_v4 3\npfB_pfbunit_v4 3\npfB_pfbunit_v4 1\n", $this->tableTests());
+		$this->assertSame(
+			['matched' => ['198.51.100.2' => TRUE, '198.51.100.5' => TRUE, '198.51.100.7' => TRUE], 'error' => ''],
+			$result
+		);
+		$this->assertFileDoesNotExist("{$this->root}/batch", 'the address file is removed after the test');
+	}
+
+	/**
+	 * Firewall-owned NAT addresses without a VIP, one row per config source.
+	 * 198.51.100.201 is the owned address in every row.
+	 *
+	 * @return array<string, array{array<string, mixed>}>
+	 */
+	public static function natOwnedProvider(): array
+	{
+		return [
+			'outbound NAT target, other subnet' => [[
+				'nat' => ['outbound' => ['mode' => 'hybrid', 'rule' => [['target' => 'other-subnet', 'targetip' => '198.51.100.200', 'targetip_subnet' => '30']]]],
+			]],
+			'outbound NAT target, single address' => [[
+				'nat' => ['outbound' => ['mode' => 'advanced', 'rule' => [['target' => '198.51.100.201']]]],
+			]],
+			'outbound NAT target, host alias pool' => [[
+				'nat' => ['outbound' => ['mode' => 'hybrid', 'rule' => [['target' => 'NatPool']]]],
+				'alias' => ['type' => 'host', 'name' => 'NatPool', 'address' => '198.51.100.222 198.51.100.201', 'descr' => ''],
+			]],
+			'1:1 NAT external address' => [[
+				'nat' => ['onetoone' => [['external' => '198.51.100.201', 'source' => ['address' => '192.168.1.10']]]],
+			]],
+			'1:1 NAT external subnet' => [[
+				'nat' => ['onetoone' => [['external' => '198.51.100.200', 'source' => ['address' => '192.168.1.8/29']]]],
+			]],
+			'outbound NAT target, routed pool (address + subnet bits)' => [[
+				'nat' => ['outbound' => ['mode' => 'hybrid', 'rule' => [['target' => '198.51.100.200', 'target_subnet' => '30']]]],
+			]],
+			'outbound NAT target, nested alias pool' => [[
+				'nat' => ['outbound' => ['mode' => 'hybrid', 'rule' => [['target' => 'NatPool']]]],
+				'aliases' => [
+					['type' => 'host', 'name' => 'NatPool', 'address' => '198.51.100.222 NatInner', 'descr' => ''],
+					['type' => 'host', 'name' => 'NatInner', 'address' => 'NatPool 198.51.100.201', 'descr' => ''],
+				],
+			]],
+			'outbound NAT target, alias pool holding a range' => [[
+				'nat' => ['outbound' => ['mode' => 'hybrid', 'rule' => [['target' => 'NatPool']]]],
+				'aliases' => [['type' => 'host', 'name' => 'NatPool', 'address' => '198.51.100.200-198.51.100.203', 'descr' => '']],
+			]],
+			'1:1 NAT, internal side an interface net' => [[
+				'nat' => ['onetoone' => [['external' => '198.51.100.200', 'source' => ['network' => 'lan']]]],
+				'subnet' => ['lan' => '29'],
+			]],
+		];
+	}
+
+	/**
+	 * Scenario — an IPv6 1:1 rule whose internal side is an interface net owns its range.
+	 *
+	 * Given: a 1:1 rule with external 3fff::200 and internal side the LAN net, LAN's
+	 *        IPv6 prefix length 126 (no IPv4 one), and a state whose address
+	 *        3fff::201 is in that range, both it and the victim table-matched.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  only the victim is killed: the IPv6 prefix length sized the range.
+	 */
+	public function test_ipv6_interface_net_one_to_one_range_is_excluded(): void
+	{
+		$this->seedConfig();
+		$GLOBALS['config']['nat'] = ['onetoone' => [['external' => '3fff::200', 'source' => ['network' => 'lan']]]];
+		$GLOBALS['pfb_test_interface_subnetv6'] = ['lan' => '126'];
+		$this->seedStates('em0 tcp 3fff::201[5000] -> ' . self::V6_ADDR . '[80] SYN_SENT:CLOSED');
+		$this->seedTableMatches('3fff::201', self::V6_ADDR);
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertSame([self::V6_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
+	}
+
+	/**
+	 * Scenario — a firewall-owned NAT address is never a kill candidate.
+	 *
+	 * Given: an outbound-NAT or 1:1 NAT address the firewall owns without a VIP
+	 *        (198.51.100.201), a NAT state whose post-NAT address is that address,
+	 *        and the fake pfctl reporting both it and the remote victim as table
+	 *        members.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  only the victim is killed: killing by the firewall's own NAT address
+	 *        would clear every state translated through it.
+	 */
+	#[DataProvider('natOwnedProvider')]
+	public function test_firewall_owned_nat_address_is_excluded(array $seed): void
+	{
+		$this->seedConfig();
+		$GLOBALS['config']['nat'] = $seed['nat'];
+		if (isset($seed['alias'])) {
+			$GLOBALS['config']['aliases']['alias'][] = $seed['alias'];
+		}
+		foreach ($seed['aliases'] ?? [] as $alias) {
+			$GLOBALS['config']['aliases']['alias'][] = $alias;
+		}
+		$GLOBALS['pfb_test_interface_subnet'] = $seed['subnet'] ?? [];
+		$this->seedStates('em0 tcp 198.51.100.201:5000 (192.168.1.10:5000) -> 198.51.100.9:80 SYN_SENT:CLOSED');
+		$this->seedTableMatches('198.51.100.201', self::V4_ADDR);
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertSame([self::V4_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
+	}
+
+	/**
+	 * Disabled NAT rules, one row per config source. 198.51.100.201 would be the
+	 * owned address if the rule were enabled.
+	 *
+	 * @return array<string, array{array<string, mixed>}>
+	 */
+	public static function disabledNatProvider(): array
+	{
+		return [
+			'disabled outbound NAT rule' => [['outbound' => ['mode' => 'hybrid', 'rule' => [['target' => '198.51.100.201', 'disabled' => '']]]]],
+			'disabled 1:1 NAT rule' => [['onetoone' => [['external' => '198.51.100.201', 'source' => ['address' => '192.168.1.10'], 'disabled' => '']]]],
+			'outbound "Do not NAT" rule' => [['outbound' => ['mode' => 'hybrid', 'rule' => [['target' => '198.51.100.201', 'nonat' => '']]]]],
+			'1:1 "Do not BINAT" rule' => [['onetoone' => [['external' => '198.51.100.201', 'source' => ['address' => '192.168.1.10'], 'nobinat' => '']]]],
+			'outbound rule in automatic mode' => [['outbound' => ['mode' => 'automatic', 'rule' => [['target' => '198.51.100.201']]]]],
+			'outbound rule in disabled mode' => [['outbound' => ['mode' => 'disabled', 'rule' => [['target' => '198.51.100.201']]]]],
+			'outbound rule with no mode saved' => [['outbound' => ['rule' => [['target' => '198.51.100.201']]]]],
+		];
+	}
+
+	/**
+	 * Scenario — a NAT rule pf does not load or that translates nothing owns no address.
+	 *
+	 * Given: an outbound or 1:1 NAT rule that is disabled, a "Do not NAT" / "Do not
+	 *        BINAT" rule, or an outbound rule while outbound NAT is not in advanced or
+	 *        hybrid mode (pfSense loads those rules only then), whose address
+	 *        198.51.100.201 is a table-matched remote peer on a state line.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  both that peer and the victim are killed: a retired translation
+	 *        address is not the firewall's.
+	 */
+	#[DataProvider('disabledNatProvider')]
+	public function test_disabled_nat_rule_excludes_nothing(array $nat): void
+	{
+		$this->seedConfig();
+		$GLOBALS['config']['nat'] = $nat;
+		$this->seedStates('em0 tcp 198.51.100.201:5000 -> 198.51.100.9:80 SYN_SENT:CLOSED');
+		$this->seedTableMatches('198.51.100.201', self::V4_ADDR);
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertSame([self::V4_ADDR, '198.51.100.201'], $this->killedHosts($kills), "kill log was:\n{$kills}");
+	}
+
+	/**
+	 * Scenario — an IPv6 NAT address written in a non-canonical form is still excluded.
+	 *
+	 * Given: a 1:1 NAT external address typed as 3FFF:0:0::201 and a state line
+	 *        where pfctl prints it as 3fff::201, both it and the victim table-matched.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  only the victim is killed.
+	 */
+	public function test_ipv6_nat_address_is_matched_in_canonical_form(): void
+	{
+		$this->seedConfig();
+		$GLOBALS['config']['nat'] = ['onetoone' => [['external' => '3FFF:0:0::201', 'source' => ['address' => 'fd00::10']]]];
+		$this->seedStates('em0 tcp 3fff::201[5000] -> ' . self::V6_ADDR . '[80] SYN_SENT:CLOSED');
+		$this->seedTableMatches('3fff::201', self::V6_ADDR);
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertSame([self::V6_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
+	}
+
+	/**
+	 * Scenario — a NAT address inet_pton() cannot read is kept as typed.
+	 *
+	 * Given: a 1:1 NAT external address fe80::1%em0 (pfSense's is_ipaddr()
+	 *        accepts a scoped link-local address; inet_pton() does not) and one
+	 *        written in upper case.
+	 * When:  pfb_nat_owned_addresses() reads them.
+	 * Then:  the scoped one comes back unchanged, the other in canonical form.
+	 */
+	public function test_nat_address_inet_pton_cannot_read_is_kept_as_typed(): void
+	{
+		$onetoone = [
+			['external' => 'fe80::1%em0', 'source' => ['address' => 'fd00::10']],
+			['external' => '3FFF:0:0::201', 'source' => ['address' => 'fd00::11']],
+		];
+
+		$this->assertSame(
+			['hosts' => ['fe80::1%em0', '3fff::201'], 'subnets' => []],
+			pfb_nat_owned_addresses([], $onetoone, [])
+		);
+	}
+
+	/**
+	 * Scenario — a pass rule marked [ks] still contributes its pfB_ table.
+	 *
+	 * Given: the only rule naming the v4 pfB_ alias is a pass rule whose
+	 *        description carries [ks], and a table-matched victim.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  the victim is killed.
+	 */
+	public function test_ks_marked_pass_rule_contributes_its_table(): void
+	{
+		$this->seedConfig();
+		$GLOBALS['config']['filter']['rule'] = [
+			['type' => 'pass', 'source' => ['address' => 'pfB_pfbunit_v4'], 'descr' => 'pfB_pfbunit_v4 [ks]'],
+		];
+		$this->seedStates($this->v4State(self::V4_ADDR));
+		$this->seedTableMatches(self::V4_ADDR);
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertSame([self::V4_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
+	}
+
+	/**
+	 * Scenario — an address matched by one table is not tested against the next.
+	 *
+	 * Given: two v4 pfB_ tables on block rules and one table-matched victim.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  only the first table is tested (one fork, one address), and the
+	 *        removal is reported against it.
+	 */
+	public function test_an_address_matched_by_one_table_is_not_tested_again(): void
+	{
+		$this->seedConfig();
+		$GLOBALS['config']['aliases']['alias'][] = ['type' => 'urltable', 'name' => 'pfB_second_v4', 'descr' => 'pfBlockerNG unit'];
+		$GLOBALS['config']['filter']['rule'][] = ['type' => 'block', 'source' => ['address' => 'pfB_second_v4'], 'descr' => ''];
+		$this->seedStates($this->v4State(self::V4_ADDR));
+		$this->seedTableMatches(self::V4_ADDR);
+
+		$this->runRemoveStates();
+
+		$this->assertSame("pfB_pfbunit_v4 1\n", $this->tableTests());
+		$this->assertStringContainsString('[ pfB_pfbunit_v4 ] Removed', $this->removalLog());
+	}
+
+	/**
+	 * Scenario — with no line on another interface, the log does not mention them.
+	 *
+	 * Given: one pfB-interface state and nothing else.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  the log carries no "on other interfaces skipped" line.
+	 */
+	public function test_log_omits_other_interfaces_when_there_are_none(): void
+	{
+		$this->seedConfig();
+		$this->seedStates($this->v4State(self::V4_ADDR));
+
+		$this->runRemoveStates();
+
+		$this->assertStringNotContainsString('on other interfaces skipped', $this->removalLog());
+	}
+
+	/**
+	 * Scenario — blank lines in the state dump are not counted as state lines.
+	 *
+	 * Given: a pfB-interface state, a line on another interface, and blank lines.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  the log counts 1 pfB-interface line and 1 line on other interfaces.
+	 */
+	public function test_blank_state_lines_are_not_counted(): void
+	{
+		$this->seedConfig();
+		$this->seedStates($this->v4State(self::V4_ADDR), '', 'em9 tcp 198.51.100.77:5000 -> 198.51.100.78:80 SYN_SENT:CLOSED', '   ');
+
+		$this->runRemoveStates();
+		$log = $this->removalLog();
+
+		$this->assertStringContainsString('Kill States examined [ 1 ] state line(s) on pfB interfaces', $log);
+		$this->assertStringContainsString('[ 1 ] state line(s) on other interfaces skipped', $log);
+	}
+
+	/**
+	 * Scenario — a failed state dump stops the pass with its error.
+	 *
+	 * Given: `pfctl -s state` fails ("pfctl: /dev/pf: Permission denied", exit 1).
+	 * When:  pfb_remove_states() runs.
+	 * Then:  the log names the failure, nothing is counted, tested or killed.
+	 */
+	public function test_failed_state_dump_is_logged_and_stops_the_pass(): void
+	{
+		$this->seedConfig();
+		putenv('PFB_FAKE_STATES_FAIL=pfctl: /dev/pf: Permission denied');
+		$this->seedTableMatches(self::V4_ADDR);
+
+		$kills = $this->runRemoveStates();
+		$log = $this->removalLog();
+
+		$this->assertStringContainsString('Kill States skipped: pfctl -s state failed: pfctl: /dev/pf: Permission denied', $log);
+		$this->assertStringNotContainsString('Kill States examined', $log);
+		$this->assertSame('', $kills);
+		$this->assertSame('', $this->tableTests());
+	}
+
+	/** A stand-in pfctl for the batched table test that prints $out (stdout) and exits $rc. */
+	private function scriptedPfctl(string $out, int $rc): string
+	{
+		$bin = "{$this->root}/pfctl_scripted.sh";
+		file_put_contents($bin, "#!/bin/sh\nprintf '%s' " . escapeshellarg($out) . "\nexit {$rc}\n");
+		chmod($bin, 0755);
+		return $bin;
+	}
+
+	/**
+	 * Scenario — indented table-test output is still read.
+	 *
+	 * Given: a pfctl that prints its match and summary lines indented.
+	 * When:  pfb_pfctl_table_test() runs.
+	 * Then:  the match is taken and no error is reported.
+	 */
+	public function test_table_test_reads_indented_output(): void
+	{
+		$bin = $this->scriptedPfctl("  M  198.51.100.9\n  1/1 addresses match.\n", 0);
+
+		$this->assertSame(
+			['matched' => ['198.51.100.9' => TRUE], 'error' => ''],
+			pfb_pfctl_table_test('pfB_pfbunit_v4', ['198.51.100.9'], $bin, "{$this->root}/batch")
+		);
+	}
+
+	/**
+	 * Scenario — a table-test error is its first non-empty line.
+	 *
+	 * Given: a pfctl that prints two blank lines, then an error, and fails.
+	 * When:  pfb_pfctl_table_test() runs.
+	 * Then:  the error is that line, nothing matched.
+	 */
+	public function test_table_test_error_is_the_first_non_empty_line(): void
+	{
+		$bin = $this->scriptedPfctl("\n\npfctl: bad table\n", 1);
+
+		$this->assertSame(
+			['matched' => [], 'error' => 'pfctl: bad table'],
+			pfb_pfctl_table_test('pfB_pfbunit_v4', ['198.51.100.9'], $bin, "{$this->root}/batch")
+		);
+	}
+
+	/**
+	 * Scenario — every Permit custom list entry spares its own address.
+	 *
+	 * Given: a Permit custom list holding two bare addresses, each a table-matched
+	 *        peer with its own state, and a table-matched victim.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  only the victim is killed; the last Permit entry protects its address
+	 *        as well as the first.
+	 */
+	public function test_every_permit_entry_spares_its_address(): void
+	{
+		$this->seedConfig([
+			['aliasname' => 'permit', 'action' => 'Permit_Outbound', 'custom' => base64_encode(self::V4_PERMIT . "\r\n198.51.100.8")],
+		]);
+		$this->seedStates(
+			$this->v4State(self::V4_PERMIT),
+			$this->v4State('198.51.100.8', 54322),
+			$this->v4State(self::V4_ADDR, 54323)
+		);
+		$this->seedTableMatches(self::V4_PERMIT, '198.51.100.8', self::V4_ADDR);
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertSame([self::V4_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
+	}
+
+	/**
+	 * Scenario — lines on other interfaces are counted, never taken as unrecognised.
+	 *
+	 * Given: one pfB-interface state and three lines on other interfaces: a
+	 *        parsed one, a floating `all` one and one of an unrecognised shape.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  the log counts 1 pfB-interface line and 3 lines on other interfaces
+	 *        skipped, and reports no unrecognised line.
+	 */
+	public function test_log_counts_lines_on_other_interfaces(): void
+	{
+		$this->seedConfig();
+		$this->seedStates(
+			$this->v4State(self::V4_ADDR),
+			'em9 tcp 198.51.100.77:5000 -> 198.51.100.78:80 SYN_SENT:CLOSED',
+			'all tcp 198.51.100.79:5000 -> 198.51.100.80:80 SYN_SENT:CLOSED',
+			'em9 tcp garbled'
+		);
+
+		$this->runRemoveStates();
+		$log = $this->removalLog();
+
+		$this->assertStringContainsString('Kill States examined [ 1 ] state line(s) on pfB interfaces', $log);
+		$this->assertStringContainsString('[ 3 ] state line(s) on other interfaces skipped', $log);
+		$this->assertStringNotContainsString('unrecognised format', $log);
+	}
+
+	/**
+	 * Scenario — a Permit address spares only itself, not the rest of its line.
+	 *
+	 * Given: one state line whose LEFT address is on a Permit custom list and
+	 *        whose right address is a table-matched victim.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  the victim is killed and the Permit address is not.
+	 */
+	public function test_permit_address_does_not_spare_the_rest_of_its_line(): void
+	{
+		$this->seedConfig([
+			['aliasname' => 'permit', 'action' => 'Permit_Outbound', 'custom' => base64_encode(self::V4_PERMIT)],
+		]);
+		$this->seedStates('em0 tcp ' . self::V4_PERMIT . ':5000 -> ' . self::V4_ADDR . ':80 SYN_SENT:CLOSED');
+		$this->seedTableMatches(self::V4_PERMIT, self::V4_ADDR);
+
+		$kills = $this->runRemoveStates();
+
+		$this->assertSame([self::V4_ADDR], $this->killedHosts($kills), "kill log was:\n{$kills}");
+	}
+
+	/**
+	 * Lines the state parser must refuse (counted as unrecognised, never killed).
+	 *
+	 * @return array<string, array{string}>
+	 */
+	public static function rejectedLineProvider(): array
+	{
+		return [
+			'leading translation address' => ['em0 tcp (10.0.0.1:5) 198.51.100.9:80 -> 10.0.0.2:5 SYN_SENT:CLOSED'],
+			'two translation addresses in a row' => ['em0 tcp 10.0.0.1:5 (10.0.0.3:5) (198.51.100.9:5) -> 10.0.0.2:5 X:Y'],
+			'no arrow' => ['em0 tcp 10.0.0.1:5 198.51.100.9:80 SYN_SENT:CLOSED X'],
+			'two arrows' => ['em0 tcp 10.0.0.1:5 -> 198.51.100.9:80 -> 10.0.0.2:5 X'],
+			'5 fields' => ['em0 tcp 10.0.0.1:5 -> 198.51.100.9:80'],
+			'9 fields' => ['em0 tcp 10.0.0.1:5 (10.0.0.3:5) <- 198.51.100.9:80 (10.0.0.4:5) X:Y extra'],
+			'scoped IPv6' => ['em0 tcp fe80::1%em0[22] <- 3fff::9[5000] ESTABLISHED:ESTABLISHED'],
+			'host name' => ['em0 tcp example.com:22 <- 198.51.100.9:5000 ESTABLISHED:ESTABLISHED'],
+		];
+	}
+
+	/** Scenario — malformed state lines parse to NULL. */
+	#[DataProvider('rejectedLineProvider')]
+	public function test_state_line_parser_rejects_malformed_lines(string $line): void
+	{
+		$this->assertNull(pfb_state_line_addresses($line));
+	}
+
+	/** Scenario — a well-formed 8-field line yields its interface and all four addresses in order. */
+	public function test_state_line_parser_returns_every_address(): void
+	{
+		$this->assertSame(
+			['if' => 'em0', 'addrs' => ['10.0.0.1', '198.51.100.9', '10.0.0.2', '10.0.0.3']],
+			pfb_state_line_addresses("em0 tcp 10.0.0.1:80 (198.51.100.9:80) <- 10.0.0.2:5555\t(10.0.0.3:5555)  ESTABLISHED:ESTABLISHED\n")
+		);
+	}
+
+	/**
+	 * Scenario — a failed chunk stops the table test.
+	 *
+	 * Given: a missing table and 4 addresses with a chunk size of 2.
+	 * When:  pfb_pfctl_table_test() runs.
+	 * Then:  pfctl is forked once, the error is pfctl's message, nothing matched.
+	 */
+	public function test_failed_chunk_stops_the_table_test(): void
+	{
+		putenv('PFB_FAKE_MISSING_TABLE=pfB_pfbunit_v4');
+		$this->seedTableMatches('198.51.100.1', '198.51.100.4');
+
+		$result = pfb_pfctl_table_test('pfB_pfbunit_v4', ['198.51.100.1', '198.51.100.2', '198.51.100.3', '198.51.100.4'], $GLOBALS['pfb']['pfctl'], "{$this->root}/batch", 2);
+
+		$this->assertSame("pfB_pfbunit_v4 2\n", $this->tableTests());
+		$this->assertSame(['matched' => [], 'error' => 'pfctl: Table does not exist.'], $result);
+	}
+
+	/**
+	 * Scenario — the log carries one escaped, capped sample of a skipped line.
+	 *
+	 * Given: two unrecognised pfB-interface lines, the first holding a control
+	 *        byte and over 200 characters.
+	 * When:  pfb_remove_states() runs.
+	 * Then:  the log counts 2 skipped lines and shows the first one, its control
+	 *        byte escaped and cut at 200 characters.
+	 */
+	public function test_log_samples_the_first_unrecognised_line(): void
+	{
+		$this->seedConfig();
+		$first = "em0 tcp \x01" . str_repeat('x', 300);
+		$this->seedStates($first, 'em0 tcp other');
+
+		$this->runRemoveStates();
+		$log = $this->removalLog();
+
+		$this->assertStringContainsString(
+			'[ 2 ] state line(s) of an unrecognised format skipped, first: em0 tcp \001' . str_repeat('x', 191) . "\n",
+			$log
+		);
+		$this->assertStringNotContainsString("\x01", $log);
+	}
+
+	/** The hosts the kill log shows killed, in order, each once (source and destination kills fold). */
+	private function killedHosts(string $kills): array
+	{
+		$hosts = [];
+		foreach (preg_split('/\R/', trim($kills), -1, PREG_SPLIT_NO_EMPTY) as $argv) {
+			$parts = explode(' ', $argv);
+			$hosts[end($parts)] = TRUE;
+		}
+		return array_keys($hosts);
+	}
+
+	/** The fake pfctl's table-test log: one "<table> <address count>" line per fork. */
+	private function tableTests(): string
+	{
+		$log = "{$this->root}/test.log";
+		return is_file($log) ? (string) file_get_contents($log) : '';
 	}
 }
