@@ -22219,24 +22219,25 @@ function pfb_match_reported_cidr(array $result, string $ip, bool $v4_type): ?arr
 		foreach ($cidrs as $line) {
 			$validate = FALSE;
 			if ($v4_type) {
-				list($addr, $mask) = explode('/', $line[1]);
 				// issue #1157: skip malformed CIDR candidates -- a bad mask fataled
-				// (TypeError/negative shift) here
-				if (!ctype_digit((string) $mask) || (int) $mask > 32 || !is_ipaddrv4($addr)) {
+				// (TypeError/negative shift) here. The whole entry is one network (issue #5633).
+				if (!validate_ipv4($line[1])) {
 					continue;
 				}
-				$mask = (0xffffffff << (32 - $mask)) & 0xffffffff;
+				list($addr, $mask) = explode('/', $line[1]);
+				$mask = (0xffffffff << (32 - (int) $mask)) & 0xffffffff;
 				$validate = ((ip2long($ip) & $mask) == (ip2long($addr) & $mask));
 			}
 			else {
 				/* Normalize IPv6 prefix to its start address to avoid PHP errors
 				 * https://redmine.pfsense.org/issues/14256
 				 */
-				list($prefix, $length) = explode('/', $line[1]);
-				// issue #1157: skip malformed CIDR candidates -- a bad length false-matched here
-				if (!ctype_digit((string) $length) || (int) $length > 128 || !is_ipaddrv6($prefix)) {
+				// issue #1157: skip malformed CIDR candidates -- a bad length false-matched here.
+				// The whole entry is one network (issue #5633).
+				if (!validate_ipv6($line[1])) {
 					continue;
 				}
+				list($prefix, $length) = explode('/', $line[1]);
 				$prefix = gen_subnetv6($prefix, $length);
 				$subnet = "{$prefix}/{$length}";
 
