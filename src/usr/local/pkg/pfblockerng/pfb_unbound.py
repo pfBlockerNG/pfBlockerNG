@@ -2463,6 +2463,8 @@ _HIGHLY_RESTRICTIVE_SET = frozenset({"Latin", "Han", "Hiragana", "Katakana", "Ha
 # -- legitimate and never touched in Confusable mode, even though they resolve to NO
 # letter-script (same as an empty/control-char/emoji label, which stays flagged; #720).
 _DIGIT_HYPHEN_CHARS = frozenset("0123456789-")
+# #5319: a plain ASCII service label (_443, _25 of a TLSA/SRV name) is digits/hyphens after its underscore.
+_SERVICE_LABEL_PREFIX = "_"
 _SEV_ORDER = {SEV_LEGIT: 0, SEV_FLAGGED: 1, SEV_SUSPICIOUS: 2, SEV_MALICIOUS: 3}
 _DECODE_ERRORS = (UnicodeDecodeError, UnicodeError, ValueError)
 # unicodedata.name() leading token -> script; CJK ideographs name themselves "CJK".
@@ -2518,10 +2520,11 @@ def severity_of(text: str) -> str:
         return SEV_MALICIOUS
     if not scripts:
         # A digits/hyphen-only label is the ADR-08 Section 2 Common-only carve-out --
-        # legit, not flagged. Every OTHER scriptless label (empty, control-char, emoji,
-        # combining-marks-alone) has no such contract exemption and stays flagged (the
-        # decision-table's borderline call: "no letter-script -> flagged, NOT legit").
-        return SEV_LEGIT if text and set(text) <= _DIGIT_HYPHEN_CHARS else SEV_FLAGGED
+        # legit, not flagged -- and so is a plain ASCII service label (_443). Every OTHER
+        # scriptless label (empty, control-char, emoji, combining-marks-alone) stays
+        # flagged (the decision-table's borderline call: "no letter-script -> flagged").
+        body = text.removeprefix(_SERVICE_LABEL_PREFIX)
+        return SEV_LEGIT if body and set(body) <= _DIGIT_HYPHEN_CHARS else SEV_FLAGGED
     if restriction_level(scripts) in (LEVEL_SINGLE, LEVEL_HIGHLY_RESTRICTIVE):
         return SEV_LEGIT
     return SEV_SUSPICIOUS
