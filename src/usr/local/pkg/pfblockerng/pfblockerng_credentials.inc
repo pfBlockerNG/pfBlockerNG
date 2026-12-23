@@ -51,16 +51,7 @@ function pfb_catalog_text(mixed $text, string $id): string {
 	if (!is_array($text)) {
 		return is_string($text) ? $text : $id;
 	}
-	$language = (string) config_get_path('system/language', '');
-	foreach ([$language, explode('_', $language)[0], 'en'] as $locale) {
-		if (preg_match('/^[A-Za-z_]+$/D', $locale) === 1) {
-			$found = json_decode((string) @file_get_contents(dirname($pfb['feeds']) . "/i18n/{$locale}.json"), TRUE)[$text['i18n'] ?? ''] ?? '';
-			if (is_string($found) && $found !== '') {
-				return $found;
-			}
-		}
-	}
-	return $id;
+	return pfb_text_find(dirname($pfb['feeds']) . '/i18n', (string) ($text['i18n'] ?? '')) ?? $id;
 }
 
 /**

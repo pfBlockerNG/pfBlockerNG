@@ -50,11 +50,13 @@ $pconfig['enable_agg']		= PfbConfig::read('ip/enable_agg');
 // nothing in the multi-select. Options defined here (before the POST handler) so the
 // save-time sanitiser and the rendered select share one source of allowed values.
 // Stored VALUES are Deny/Permit/Match/Native; Native's label keeps "Alias Native".
-$options_pfb_agg_types		= [ 'Deny' => 'Deny', 'Permit' => 'Permit', 'Match' => 'Match', 'Native' => 'Alias Native' ];
+$options_pfb_agg_types		= [ 'Deny' => pfb_text('ip.aggregated_aliases.deny'), 'Permit' => pfb_text('ip.aggregated_aliases.permit'),
+					'Match' => pfb_text('ip.aggregated_aliases.match'), 'Native' => pfb_text('ip.aggregated_aliases.native') ];
 $pconfig['pfb_agg_types']	= explode(',', (string) PfbConfig::read('gen/pfb_agg_types'));
 
 // ADR-40: alias-table apply mode (gateway-registered, general section).
-$options_pfb_alias_delta_mode	= [ 'auto' => 'Auto (recommended)', 'delta' => 'Always incremental', 'replace' => 'Always full replace' ];
+$options_pfb_alias_delta_mode	= [ 'auto' => pfb_text('ip.table_apply_mode.auto'), 'delta' => pfb_text('ip.table_apply_mode.delta'),
+					'replace' => pfb_text('ip.table_apply_mode.replace') ];
 $pconfig['pfb_alias_delta_mode']	= (string) PfbConfig::read('gen/pfb_alias_delta_mode')->toStored();
 $pconfig['pfb_alias_delta_batch']	= pfb_alias_delta_batch_clamp((string) PfbConfig::read('gen/pfb_alias_delta_batch'));
 
@@ -96,29 +98,32 @@ $pconfig['spoa_listen']		= PfbConfig::read('ip/spoa_listen');
 $pconfig['spoa_aliases']	= PfbConfig::read('ip/spoa_aliases');
 
 // Select array options
-$options_asn_reporting 		= [	'disabled'	=> 'Disabled',
-					'week'		=> 'Enabled - ASN entries cached for 1 week',
-					'24hour'	=> 'Enabled - ASN entries cached for 24 hours',
-					'12hour'	=> 'Enabled - ASN entries cached for 12 hours',
-					'4hour'		=> 'Enabled - ASN entries cached for 4 hours',
-					'1hour'		=> 'Enabled - ASN entries cached for 1 hour' ];
+$options_asn_reporting 		= [	'disabled'	=> pfb_text('common.disabled'),
+					'week'		=> pfb_text('ip.asn_reporting.week'),
+					'24hour'	=> pfb_text('ip.asn_reporting.24hour'),
+					'12hour'	=> pfb_text('ip.asn_reporting.12hour'),
+					'4hour'		=> pfb_text('ip.asn_reporting.4hour'),
+					'1hour'		=> pfb_text('ip.asn_reporting.1hour') ];
 
-$options_maxmind_locale		= [	'en' => 'English', 'fr' => 'French', 'pt-BR' => 'Brazilian Portuguese', 'de' => 'German',
-					'ja' => 'Japanese', 'zh-CN' => 'Simplified Chinese', 'es' => 'Spanish' ];
+$options_maxmind_locale		= [	'en' => pfb_text('ip.maxmind_locale.en'), 'fr' => pfb_text('ip.maxmind_locale.fr'),
+					'pt-BR' => pfb_text('ip.maxmind_locale.pt-BR'), 'de' => pfb_text('ip.maxmind_locale.de'),
+					'ja' => pfb_text('ip.maxmind_locale.ja'), 'zh-CN' => pfb_text('ip.maxmind_locale.zh-CN'),
+					'es' => pfb_text('ip.maxmind_locale.es') ];
 
 $options_inbound_interface	= $options_outbound_interface		= pfb_build_if_list(TRUE, FALSE);
-$options_inbound_deny_action	= $options_outbound_deny_action		= [ 'block' => 'Block', 'reject' => 'Reject' ];
+$options_inbound_deny_action	= $options_outbound_deny_action		= [ 'block' => pfb_text('ip.rule_action.block'), 'reject' => pfb_text('ip.rule_action.reject') ];
 $options_interface_cnt		= count($options_inbound_interface) ?: '1';
 
-$options_pass_order		= [	'order_0' => '| pfB_Pass/Match/Block/Reject | All other Rules | (Default format)',
-					'order_1' => '| pfSense Pass/Match | pfB_Pass/Match | pfB_Block/Reject | pfSense Block/Reject |',
-					'order_2' => '| pfB_Pass/Match | pfSense Pass/Match | pfB_Block/Reject | pfSense Block/Reject |',
-					'order_3' => '| pfB_Pass/Match | pfB_Block/Reject | pfSense Pass/Match | pfSense Block/Reject |',
-					'order_4' => '| pfB_Pass/Match | pfB_Block/Reject | pfSense Block/Reject | pfSense Pass/Match |' ];
+$options_pass_order		= [	'order_0' => pfb_text('ip.rule_order.order_0'),
+					'order_1' => pfb_text('ip.rule_order.order_1'),
+					'order_2' => pfb_text('ip.rule_order.order_2'),
+					'order_3' => pfb_text('ip.rule_order.order_3'),
+					'order_4' => pfb_text('ip.rule_order.order_4') ];
 
-$options_autorule_suffix = [ 'autorule' => 'auto rule', 'standard' => 'Null (no suffix)', 'ar' => 'AR' ];
-$options_suppression_cidr	= [ 'Disabled' => 'Disabled' ] + array_combine(range(1, 17, 1), range(1, 17, 1));
-$options_suppression_cidr_v6	= [ 'Disabled' => 'Disabled' ] + array_combine(range(1, 64, 1), range(1, 64, 1));
+$options_autorule_suffix = [ 'autorule' => pfb_text('ip.rule_suffix.autorule'), 'standard' => pfb_text('ip.rule_suffix.standard'),
+				'ar' => pfb_text('ip.rule_suffix.ar') ];
+$options_suppression_cidr	= [ 'Disabled' => pfb_text('common.disabled') ] + array_combine(range(1, 17, 1), range(1, 17, 1));
+$options_suppression_cidr_v6	= [ 'Disabled' => pfb_text('common.disabled') ] + array_combine(range(1, 64, 1), range(1, 64, 1));
 
 // $input_errors is read unconditionally in the render section below, so it must be
 // defined on every request path (incl. a POST without 'save'). Initialise it once.
@@ -145,7 +150,7 @@ if ($_POST) {
 		$pfb_multiselect_fields = array('inbound_interface', 'outbound_interface', 'pfb_agg_types');
 		foreach (array_keys($_POST) as $pfb_post_field) {
 			if (!is_scalar($_POST[$pfb_post_field]) && !in_array($pfb_post_field, $pfb_multiselect_fields, TRUE)) {
-				$input_errors[] = gettext('Invalid value submitted for field:') . ' ' . htmlspecialchars($pfb_post_field);
+				$input_errors[] = pfb_text('common.error.invalid_field', ['field' => htmlspecialchars($pfb_post_field)]);
 				$_POST[$pfb_post_field] = '';
 			}
 		}
@@ -180,17 +185,17 @@ if ($_POST) {
 
 		// Validate Placeholder IP address
 		if (!is_ipaddrv4($_POST['ip_placeholder'])) {
-			$input_errors[] = 'Placeholder IP: A valid IPv4 address must be specified.';
+			$input_errors[] = pfb_text('ip.placeholder.error.address');
 		}
 		else {
 			$ip_validate = where_is_ipaddr_configured($_POST['ip_placeholder'], '' , TRUE, TRUE, '');
 			if (count($ip_validate)) {
-				$input_errors[] = 'Placeholder IP: Address must be in an isolated Range that is not used in your Network.';
+				$input_errors[] = pfb_text('ip.placeholder.error.in_use');
 			}
 		}
 
 		if (!empty($_POST['maxmind_account']) && empty(pfb_filter($_POST['maxmind_account'], PFB_FILTER_WORD, 'ip'))) {
-			$input_errors[] = 'MaxMind Account Invalid';
+			$input_errors[] = pfb_text('ip.maxmind_account.error');
 		}
 
 		// issue #924: maxmind_key is masked/write-only -- a blank POST keeps the stored key, so
@@ -199,20 +204,20 @@ if ($_POST) {
 		// issue #1723: already sanitized by the ingestion prologue above -- plain read.
 		$pfb_maxmind_key_post = (string) ($_POST['maxmind_key'] ?? '');
 		if ($pfb_maxmind_key_post !== '' && empty(pfb_filter($pfb_maxmind_key_post, PFB_FILTER_WORD, 'maxmind_key'))) {
-			$input_errors[] = 'MaxMind License key Invalid';
+			$input_errors[] = pfb_text('ip.maxmind_key.error');
 		}
 
 		$pfb_asn_token_post = (string) ($_POST['asn_token'] ?? '');
 		if ($pfb_asn_token_post !== '' && empty(pfb_filter($pfb_asn_token_post, PFB_FILTER_WORD, 'asn_token'))) {
-			$input_errors[] = 'IPinfo Token Invalid';
+			$input_errors[] = pfb_text('ip.asn_token.error');
 		}
 
 		$pfb_spoa_listen_post = $_POST['spoa_listen'] !== '' ? $_POST['spoa_listen'] : PFB_CORE_SPOA_DEFAULT_LISTEN;
 		if (!pfb_spoa_listen_valid($pfb_spoa_listen_post)) {
-			$input_errors[] = gettext('HAProxy SPOA Listen Address must be 127.0.0.1:<port> or [::1]:<port>.');
+			$input_errors[] = pfb_text('ip.spoa_listen.error');
 		}
 		if (!pfb_spoa_aliases_valid($_POST['spoa_aliases'])) {
-			$input_errors[] = gettext('HAProxy SPOA Aliases must be empty or a comma-separated list of alias names (A-Z, a-z, 0-9, _, -).');
+			$input_errors[] = pfb_text('ip.spoa_aliases.error');
 		}
 
 		// issue #1723: the ingestion prologue already normalized CRLF/CR to LF, so
@@ -244,7 +249,7 @@ if ($_POST) {
 		$pfb_fw_self_post = pfb_filter($_POST['fw_self_outbound'] ?? '', PFB_FILTER_ON_OFF, 'ip') ?: '';
 		if (pfb_cfg_toggle_read($pfb_fw_self_post) === PfbToggle::On &&
 		    !array_intersect((array)($_POST['inbound_interface'] ?? array()), array_keys($options_inbound_interface))) {
-			$input_errors[] = 'Apply outbound rules to firewall traffic requires at least one Inbound interface.';
+			$input_errors[] = pfb_text('ip.firewall_traffic.error.interface');
 		}
 
 		// #3977: a MaxMind locale change is only saved. The Core Updater records the locale it built the GeoIP lists with
@@ -252,11 +257,11 @@ if ($_POST) {
 		if (in_array($_POST['maxmind_locale'], array('en', 'fr', 'de', 'pt-BR', 'ja', 'zh-CN', 'es')) &&
 		    in_array($pconfig['maxmind_locale'], array('en', 'fr', 'de', 'pt-BR', 'ja', 'zh-CN', 'es'))) {
 			if ($pconfig['maxmind_locale'] != $_POST['maxmind_locale'] && !$input_errors) {
-				$savemsg = 'The next scheduled or manual Update converts the MaxMind GeoIP lists to the new language locale.';
+				$savemsg = pfb_text('ip.maxmind_locale.changed');
 			}
 		}
 		else {
-			$input_errors[] = 'MaxMind Locale is not valid!';
+			$input_errors[] = pfb_text('ip.maxmind_locale.error');
 		}
 
 		if (!$input_errors) {
@@ -334,7 +339,7 @@ if ($_POST) {
 				}
 				exit;
 			}
-			$input_errors[] = 'IP: the configuration could not be written, so these settings were not saved. Save again in a moment.';
+			$input_errors[] = pfb_text('ip.save.error');
 		}
 		if ($input_errors) {
 			$pconfig = $_POST;
@@ -384,290 +389,279 @@ if (!$input_errors && isset($_REQUEST['savemsg'])) {
 	print_info_box($savemsg);
 }
 
-$form = new Form('Save IP settings');
+$default = static fn(string $value): string => pfb_text_html('common.default', ['value' => $value]) . '<br />';
+$default_off = $default(pfb_text('common.off'));
+$warning = '<span class="text-danger">' . pfb_text_html('common.warning') . '</span> ';
+// These links open a new tab
+$external_link = static fn(string $url, string $text): string => '<a href="' . $url . '" target="_blank" rel="noopener noreferrer">' . htmlspecialchars($text) . '</a>';
 
-$section = new Form_Section('IP Configuration');
+$form = new Form(pfb_text('ip.save.label'));
+
+$section = new Form_Section(pfb_text('ip.section.general'));
 $section->addInput(new Form_StaticText(
-	'Links',
+	pfb_text('ip.links.label'),
 	'<small>'
-	. '<a href="/firewall_aliases.php" target="_blank" rel="noopener noreferrer">Firewall Aliases</a>&emsp;'
-	. '<a href="/firewall_rules.php" target="_blank" rel="noopener noreferrer">Firewall Rules</a>&emsp;'
-	. '<a href="/status_logs_filter.php" target="_blank" rel="noopener noreferrer">Firewall Logs</a></small>'
+	. $external_link('/firewall_aliases.php', pfb_text('ip.links.aliases')) . '&emsp;'
+	. $external_link('/firewall_rules.php', pfb_text('ip.links.rules')) . '&emsp;'
+	. $external_link('/status_logs_filter.php', pfb_text('ip.links.logs')) . '</small>'
 ));
 
 $section->addInput(new Form_Checkbox(
 	'enable_dup',
-	'De-Duplication',
-	'Enable',
+	pfb_text('ip.deduplication.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['enable_dup'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Default: <strong>Off</strong><br />'
-		. 'Remove duplicate addresses across Deny lists: an address leaves a list when an earlier one keeps it and blocks at least the same directions. The order is the continents, the groups as on the IPv4 and IPv6 pages, then DNSBLIP. '
-		. 'An <strong>Alias Deny</strong> group is only deduplicated within itself. '
-		. 'Applies to IPv4 and IPv6 Deny lists.');
+))->setHelp($default_off . pfb_text_html('ip.deduplication.help'));
 
 $section->addInput(new Form_Checkbox(
 	'enable_agg',
-	'CIDR Aggregation',
-	'Enable',
+	pfb_text('ip.aggregation.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['enable_agg'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Default: <strong>Off</strong><br />'
-		. 'Merge adjacent and overlapping networks of each alias, across its feeds, into fewer, larger ones. Applies to IPv4 and IPv6.');
+))->setHelp($default_off . pfb_text_html('ip.aggregation.help'));
 
 $section->addInput(new Form_Checkbox(
 	'suppression',
-	'Suppression',
-	'Enable',
+	pfb_text('ip.suppression.label'),
+	pfb_text('common.enable'),
 	pfb_ip_suppression_enabled($pconfig['suppression'] ?? NULL),
 	'on'
-))->setHelp('Default: <strong>Enabled</strong><br />Prevent selected IPs and private/reserved addresses from being blocked. Applies to IPv4 entries from <code>/8</code> through <code>/32</code> and IPv6 entries from <code>/32</code> through <code>/128</code>. '
-	. pfb_list_section_help_note(['IPv4 Suppression', 'IPv6 Suppression'], FALSE)
+))->setHelp($default(pfb_text('common.enabled'))
+	. pfb_text_html('ip.suppression.help') . ' '
+	. pfb_list_section_help_note([pfb_text('ip.suppression_list.ipv4.label'), pfb_text('ip.suppression_list.ipv6.label')], FALSE)
 	. '<div class="infoblock">'
-	. '<p>Use the <strong>+</strong> icon on <strong>Reports</strong> &gt; <strong>Alerts</strong> to suppress a single host, even inside a large feed range. The IP is added to the matching family\'s suppression custom list.</p>'
-	. '<p>GeoIP blocks cannot be suppressed; for those, create a list with <strong>List Action</strong> set to <strong>Permit Outbound</strong> and add the addresses to allow.</p>'
-	. '<p>Only Deny-type aliases can be suppressed.</p>'
+	. '<p>' . pfb_text_html('ip.suppression.help.alerts') . '</p>'
+	. '<p>' . pfb_text_html('ip.suppression.help.geoip') . '</p>'
+	. '<p>' . pfb_text_html('ip.suppression.help.deny_only') . '</p>'
 	. '</div>'
 );
 
-$group = new Form_Group('Suppression CIDR Limit');
+$group = new Form_Group(pfb_text('ip.suppression_cidr.label'));
 $group->add(new Form_Select(
 	'suppression_cidr',
-	'IPv4',
+	pfb_text('ip.suppression_cidr.ipv4.label'),
 	$pconfig['suppression_cidr'],
 	$options_suppression_cidr
-))->setHelp('Default: <strong>8</strong> on a new install, <strong>Disabled</strong> after an upgrade<br />'
-	. 'Reduces an IPv4 range broader than this limit to a single address, for the DNSBL IPs alias (pfB_DNSBLIP_v4) and every IPv4 list without its own '
-	. '<strong>Suppression CIDR Limit</strong> (<strong>Advanced Settings</strong>). Applies only when <strong>Suppression</strong> is enabled. Not applied to GeoIP feeds.')
+))->setHelp(pfb_text_html('ip.suppression_cidr.default', ['value' => 8]) . '<br />'
+	. pfb_text_html('ip.suppression_cidr.ipv4.help'))
   ->setAttribute('style', 'width: auto');
 
 $group->add(new Form_Select(
 	'suppression_cidr_v6',
-	'IPv6',
+	pfb_text('ip.suppression_cidr.ipv6.label'),
 	$pconfig['suppression_cidr_v6'],
 	$options_suppression_cidr_v6
-))->setHelp('Default: <strong>32</strong> on a new install, <strong>Disabled</strong> after an upgrade<br />'
-	. 'Reduces an IPv6 range broader than this limit to a single address, for the DNSBL IPs alias (pfB_DNSBLIP_v6) and every IPv6 list. '
-	. 'Applies only when <strong>Suppression</strong> is enabled. Not applied to GeoIP feeds.')
+))->setHelp(pfb_text_html('ip.suppression_cidr.default', ['value' => 32]) . '<br />'
+	. pfb_text_html('ip.suppression_cidr.ipv6.help'))
   ->setAttribute('style', 'width: auto');
 $section->add($group);
 
 $section->addInput(new Form_Checkbox(
 	'enable_log',
-	'Force Global IP Logging',
-	'Enable',
+	pfb_text('ip.force_logging.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['enable_log'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Default: <strong>Off</strong><br />'
-		. 'Forces logging on for every IP alias, overriding the per-alias <strong>Enable Logging</strong> settings on <strong>GeoIP</strong>, <strong>IPv4</strong> and <strong>IPv6</strong>. '
-		. 'It cannot turn logging off.'
-);
+))->setHelp($default_off . pfb_text_html('ip.force_logging.help'));
 
 $section->addInput(new Form_Checkbox(
 	'enable_rdns',
-	'Reverse DNS Lookups',
-	'Enable',
+	pfb_text('ip.reverse_dns.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['enable_rdns'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Default: <strong>Off</strong><br />'
-		. 'Perform a reverse DNS (PTR) lookup to resolve the hostname of each blocked IP address shown in the Alerts and logs.<br />'
-		. 'Enabling this increases the number of DNS queries performed, though the impact is usually negligible.');
+))->setHelp($default_off . pfb_text_html('ip.reverse_dns.help') . '<br />'
+	. pfb_text_html('ip.reverse_dns.help.queries'));
 
 $section->addInput(new Form_Checkbox(
 	'killstates',
-	'Kill States',
-	'Enable',
+	pfb_text('ip.kill_states.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['killstates'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Default: <strong>Off</strong><br />'
-		. 'After each update, clear firewall states for addresses that are now blocked. Not done on an update that also reloads the firewall rules (for example when an alias or auto rule is added); those states stay until they expire.');
+))->setHelp($default_off . pfb_text_html('ip.kill_states.help'));
 
 $form->add($section);
 
-$section = new Form_Section('IP Interface/Rules Configuration');
+$section = new Form_Section(pfb_text('ip.section.rules'));
 
-$group = new Form_Group('Inbound Firewall Rules');
+$group = new Form_Group(pfb_text('ip.inbound_rules.label'));
 $group->add(new Form_Select(
 	'inbound_interface',
-	'Interface(s)',
+	pfb_text('ip.rule_interfaces.label'),
 	$pconfig['inbound_interface'],
 	$options_inbound_interface,
 	TRUE
-))->setHelp('Select the Inbound interface(s) you want to apply auto rules to:')
+))->setHelp(pfb_text_html('ip.inbound_rules.interfaces.help'))
   ->setAttribute('size', $options_interface_cnt);
 
 $group->add(new Form_Select(
 	'inbound_deny_action',
-	'Rule Action',
+	pfb_text('ip.rule_action.label'),
 	$pconfig['inbound_deny_action'],
 	$options_inbound_deny_action
-))->setHelp('Default: <strong>Block</strong><br />Select <strong>Rule Action</strong> for inbound rules:')
+))->setHelp($default(pfb_text('ip.rule_action.block'))
+	. pfb_text_html('ip.inbound_rules.action.help'))
   ->setAttribute('style', 'width: auto');
 $section->add($group);
 
-$group = new Form_Group('Outbound Firewall Rules');
+$group = new Form_Group(pfb_text('ip.outbound_rules.label'));
 $group->add(new Form_Select(
 	'outbound_interface',
-	'Interface(s)',
+	pfb_text('ip.rule_interfaces.label'),
 	$pconfig['outbound_interface'],
 	$options_outbound_interface,
 	TRUE
-))->setHelp('Select the Outbound interface(s) you want to apply auto rules to:<br />'
-		. 'Outbound rules apply to traffic entering the selected interfaces, so select the client-facing (e.g. LAN) interfaces.')
+))->setHelp(pfb_text_html('ip.outbound_rules.interfaces.help') . '<br />'
+	. pfb_text_html('ip.outbound_rules.interfaces.help.direction'))
   ->setAttribute('size', $options_interface_cnt);
 
 $group->add(new Form_Select(
 	'outbound_deny_action',
-	'Rule Action',
+	pfb_text('ip.rule_action.label'),
 	$pconfig['outbound_deny_action'],
 	$options_outbound_deny_action
-))->setHelp('Default: <strong>Reject</strong><br />Select <strong>Rule Action</strong> for outbound rules:')
+))->setHelp($default(pfb_text('ip.rule_action.reject'))
+	. pfb_text_html('ip.outbound_rules.action.help'))
   ->setAttribute('style', 'width: auto');
 $section->add($group);
 
 $section->addInput(new Form_Checkbox(
 	'enable_float',
-	'Floating Rules',
-	'Enable',
+	pfb_text('ip.floating_rules.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['enable_float'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Default: <strong>Off</strong><br />'
-		. '<strong>Enabled:</strong> Auto-rules will be generated in the \'Floating Rules\' tab.<br />'
-		. '<strong>Disabled:</strong> Auto-rules will be generated in the selected Inbound/Outbound interfaces.'
-);
+))->setHelp($default_off . pfb_text_html('ip.floating_rules.help.enabled') . '<br />'
+	. pfb_text_html('ip.floating_rules.help.disabled'));
 
 $section->addInput(new Form_Checkbox(
 	'fw_self_outbound',
-	'Apply outbound rules to firewall traffic',
-	'Enable',
+	pfb_text('ip.firewall_traffic.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['fw_self_outbound'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('<p>Default: <strong>Off</strong>.</p>'
-		. '<p>Apply outbound automatic rules to firewall-originated traffic as well.</p>'
-		. '<p><span class="text-danger"><strong>Warning:</strong></span> These rules can block the firewall\'s own updates, feed downloads, NTP, DNS upstreams and VPN connections. A large GeoIP outbound list can cut the firewall off from the Internet.</p>'
-		. '<p>The additional floating rule uses direction <code>out</code> on the interfaces selected under <strong>Inbound Firewall Rules</strong>, matching the firewall\'s source address:</p>'
-		. '<ul>'
-		. '<li>With IPv4 NAT, translated clients can also match the firewall address and are logged with that address. Clients on selected <strong>Outbound Firewall Rules</strong> interfaces are already blocked on ingress; this can newly affect clients on interfaces not selected there.</li>'
-		. '<li>With IPv6 and no NAT, only firewall-originated traffic matches.</li>'
-		. '</ul>'
+))->setHelp('<p>' . pfb_text_html('ip.firewall_traffic.default') . '</p>'
+	. '<p>' . pfb_text_html('ip.firewall_traffic.help') . '</p>'
+	. '<p>' . $warning . pfb_text_html('ip.firewall_traffic.warning') . '</p>'
+	. '<p>' . pfb_text_html('ip.firewall_traffic.help.direction') . '</p>'
+	. '<ul>'
+	. '<li>' . pfb_text_html('ip.firewall_traffic.help.ipv4') . '</li>'
+	. '<li>' . pfb_text_html('ip.firewall_traffic.help.ipv6') . '</li>'
+	. '</ul>'
 );
 
 $section->addInput(new Form_Select(
 	'pass_order',
-	'Firewall \'Auto\' Rule Order',
+	pfb_text('ip.rule_order.label'),
 	$pconfig['pass_order'],
 	$options_pass_order
-))->setHelp('Default Order:<strong>| pfB_Pass/Match/Block/Reject | All other Rules | (Default format)</strong><br />'
-		. '<p><span class="text-danger"><strong>Warning:</strong></span> This selection can reorder all firewall rules, not just pfBlockerNG rules.</p>'
-		. '<div class="infoblock">'
-		. '<p>See <strong>List Action</strong> on <strong>IPv4</strong> for alias-only actions such as <strong>Alias Deny</strong>, if you need to manage your own firewall rules.</p>'
-		. '<p>The default format places pfBlockerNG rules at the top. Any other selection reorders all rules to the displayed format.</p></div>')
+))->setHelp(pfb_text_html('ip.rule_order.default', ['value' => $options_pass_order['order_0']]) . '<br />'
+	. '<p>' . $warning . pfb_text_html('ip.rule_order.warning') . '</p>'
+	. '<div class="infoblock">'
+	. '<p>' . pfb_text_html('ip.rule_order.help.alias_actions') . '</p>'
+	. '<p>' . pfb_text_html('ip.rule_order.help.placement') . '</p>'
+	. '</div>')
   ->setAttribute('style', 'width: auto; max-width: 100%');
 
 $section->addInput(new Form_Select(
 	'autorule_suffix',
-	'Firewall \'Auto\' Rule Suffix',
+	pfb_text('ip.rule_suffix.label'),
 	$pconfig['autorule_suffix'],
 	$options_autorule_suffix
-))->setHelp('Default: <strong>auto rule</strong><br />Select the description suffix for automatic rules. Turn off <strong>pfBlockerNG</strong> on <strong>General</strong> before changing the suffix.')
+))->setHelp($default($options_autorule_suffix['autorule'])
+	. pfb_text_html('ip.rule_suffix.help'))
   ->setAttribute('style', 'width: auto');
 
 $form->add($section);
 
-$section = new Form_Section('ASN configuration');
+$section = new Form_Section(pfb_text('ip.section.asn'));
 $section->addInput(new Form_StaticText(
-	'Attribution',
+	pfb_text('ip.attribution.label'),
 	'<small>'
-	. 'ASN database distributed under the Creative Commons Attribution-ShareAlike 4.0 International License by: '
-	. '<a target="_blank" rel="noopener noreferrer" href="https://ipinfo.io">IPinfo</a><br />'
-	. 'Checked daily at <strong>Default Schedule</strong> on <strong>General</strong>.</small>'
+	. pfb_text_html('ip.attribution.asn', [], ['link' => $external_link('https://ipinfo.io', 'IPinfo')]) . '<br />'
+	. pfb_text_html('ip.attribution.schedule') . '</small>'
 ));
 
 
 $section->addInput(new Form_Select(
 	'asn_reporting',
-	'ASN Reporting',
+	pfb_text('ip.asn_reporting.label'),
 	$pconfig['asn_reporting'],
 	$options_asn_reporting
-))->setHelp('Default: <strong>Disabled</strong><br />Query for the ASN (IPinfo downloaded ASN database) for each block/reject/permit/match IP entry. ASN values are cached as per the defined selection.')
+))->setHelp($default(pfb_text('common.disabled')) . pfb_text_html('ip.asn_reporting.help'))
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Input(
 	'asn_token',
-	gettext('ASN IPinfo Token'),
+	pfb_text('ip.asn_token.label'),
 	'password',
 	$pconfig['asn_token'] ?? '',
-	['placeholder' => 'Enter your IPinfo Token -- leave blank to keep the current token']
-))->setHelp('To utilize the free IPinfo ASN functionality, you must first register for a free IPinfo user account. Visit the following '
-	. '<a href="https://ipinfo.io/signup" target="_blank" rel="noopener noreferrer">Link to Register</a> for a free IPinfo user account. '
-	. '<p><strong>Note:</strong> If you use Snort/Suricata, check for IPinfo blocked events.</p>'
-	. '<p>The stored token is never displayed here; leaving this field blank when saving keeps the existing token unchanged.</p>')
+	['placeholder' => pfb_text('ip.asn_token.placeholder')]
+))->setHelp(pfb_text_html('ip.asn_token.help', [], ['link' => $external_link('https://ipinfo.io/signup', pfb_text('common.register_link'))]) . ' '
+	. '<p>' . pfb_text_html('ip.asn_token.help.blocked') . '</p>'
+	. '<p>' . pfb_text_html('ip.asn_token.help.stored') . '</p>')
   ->setAttribute('autocomplete', 'off');
 
 $form->add($section);
-$section = new Form_Section('MaxMind GeoIP configuration');
+$section = new Form_Section(pfb_text('ip.section.maxmind'));
 
 $section->addInput(new Form_StaticText(
-        'Attribution',
-        '<small>'
-        . 'GeoIP database GeoLite2 distributed under the Creative Commons Attribution-ShareAlike 4.0 International License by: '
-	. '<a target="_blank" rel="noopener noreferrer" href="https://www.maxmind.com">MaxMind Inc.</a><br />'
-	. 'Checked daily at <strong>Default Schedule</strong> on <strong>General</strong>.</small>'
+	pfb_text('ip.attribution.label'),
+	'<small>'
+	. pfb_text_html('ip.attribution.maxmind', [], ['link' => $external_link('https://www.maxmind.com', 'MaxMind Inc.')]) . '<br />'
+	. pfb_text_html('ip.attribution.schedule') . '</small>'
 ));
 
+$maxmind_register = pfb_text_html('ip.maxmind.register', [], ['link' => $external_link('https://www.maxmind.com/en/geolite2/signup', pfb_text('common.register_link'))]);
 $section->addInput(new Form_Input(
 	'maxmind_account',
-	gettext('MaxMind Account ID'),
+	pfb_text('ip.maxmind_account.label'),
 	'text',
 	$pconfig['maxmind_account'],
-	['placeholder' => 'Enter your MaxMind GeoLite2 Account ID']
-))->setHelp('To utilize the free MaxMind GeoLite2 GeoIP functionality, you must first register for a free MaxMind user account. Visit the following '
-	. '<a href="https://www.maxmind.com/en/geolite2/signup" target="_blank" rel="noopener noreferrer">Link to Register</a> for a free MaxMind user account. '
-	. 'Use the GeoIP Update version 3.1.1 or newer registration option.')
+	['placeholder' => pfb_text('ip.maxmind_account.placeholder')]
+))->setHelp($maxmind_register)
   ->setAttribute('autocomplete', 'off');
 
 $section->addInput(new Form_Input(
 	'maxmind_key',
-	gettext('MaxMind License Key'),
+	pfb_text('ip.maxmind_key.label'),
 	'password',
 	$pconfig['maxmind_key'] ?? '',
-	['placeholder' => 'Enter your MaxMind GeoLite2 License Key -- leave blank to keep the current key']
-))->setHelp('To utilize the free MaxMind GeoLite2 GeoIP functionality, you must first register for a free MaxMind user account. Visit the following '
-	. '<a href="https://www.maxmind.com/en/geolite2/signup" target="_blank" rel="noopener noreferrer">Link to Register</a> for a free MaxMind user account. '
-	. 'Use the GeoIP Update version 3.1.1 or newer registration option. '
-	. 'The stored key is never displayed here; leaving this field blank when saving keeps the existing key unchanged.')
+	['placeholder' => pfb_text('ip.maxmind_key.placeholder')]
+))->setHelp($maxmind_register . ' ' . pfb_text_html('ip.maxmind_key.help'))
   ->setAttribute('autocomplete', 'off');
 
 $section->addInput(new Form_Select(
 	'maxmind_locale',
-	'MaxMind Localized Language',
+	pfb_text('ip.maxmind_locale.label'),
 	$pconfig['maxmind_locale'],
 	$options_maxmind_locale
-))->setHelp('Default: <strong>English</strong><br />Select the localized name data from the Language options available.<br />'
-		. 'Changes to the Locale will be executed in the background, and will take a few minutes to complete.<br />'
-		. 'Upon completion, a pfSense Notice will be generated.')
+))->setHelp($default($options_maxmind_locale['en'])
+	. pfb_text_html('ip.maxmind_locale.help') . '<br />'
+	. pfb_text_html('ip.maxmind_locale.help.background') . '<br />'
+	. pfb_text_html('ip.maxmind_locale.help.notice'))
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Checkbox(
 	'database_cc',
-	'MaxMind CSV Updates',
-	'Check to disable MaxMind CSV updates',
+	pfb_text('ip.maxmind_csv.label'),
+	pfb_text('ip.maxmind_csv.disable'),
 	pfb_cfg_toggle_read($pconfig['database_cc'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Default: <strong>Off</strong> (CSV updates run).<br />Stop the daily MaxMind CSV download. The MaxMind binary database (used by <strong>Reports</strong> and GeoIP lookups) still updates.');
+))->setHelp(pfb_text_html('ip.maxmind_csv.default') . '<br />' . pfb_text_html('ip.maxmind_csv.help'));
 
 $form->add($section);
 
 $pfb_ip_anchor_layout = pfb_ip_anchor_layout_render();
-$section = new Form_Section('IPv4 Suppression', $pfb_ip_anchor_layout['suppression'], COLLAPSIBLE|SEC_CLOSED);
-$suppression_text = '<p>Applies to IPv4 entries from <code>/8</code> through <code>/32</code>.</p>
-			<p>When <strong>Suppression</strong> is enabled, RFC1918, loopback and reserved (documentation, multicast, CGN, benchmarking, 6to4)
-			addresses are also filtered on feed download, update or reload.</p>
-			<p>Enter one IPv4 address per line. Use <code>#</code> after an address to add a comment, for example <code>203.0.113.7/32 # example.com</code>.</p>
-			<p>Enable <strong>Suppression</strong> and use the <strong>+</strong> icon on <strong>Reports</strong> &gt; <strong>Alerts</strong>
-			to add IPv4 addresses automatically to <strong>IPv4 Suppression</strong>; the next Update removes them from the Deny alias table.</p>
-			<p>After manually adding addresses, open <strong>Update</strong>, set <strong>Run Scope</strong> to <strong>IP</strong> and
-			<strong>Force</strong> to <strong>Parse</strong>, then use <strong>Run Now</strong>.</p>';
+$section = new Form_Section(pfb_text('ip.suppression_list.ipv4.label'), $pfb_ip_anchor_layout['suppression'], COLLAPSIBLE|SEC_CLOSED);
+$suppression_text = '<p>' . pfb_text_html('ip.suppression_list.ipv4.help.range') . '</p>'
+	. '<p>' . pfb_text_html('ip.suppression_list.ipv4.help.reserved') . '</p>'
+	. '<p>' . pfb_text_html('ip.suppression_list.ipv4.help.format') . '</p>'
+	. '<p>' . pfb_text_html('ip.suppression_list.ipv4.help.alerts') . '</p>'
+	. '<p>' . pfb_text_html('ip.suppression_list.help.apply') . '</p>';
 
 $section->addInput(new Form_Textarea(
 	'v4suppression',
@@ -683,15 +677,12 @@ $section->addInput(new Form_Textarea(
 
 $form->add($section);
 
-$section = new Form_Section('IPv6 Suppression', 'IPv6_Suppression_customlist', COLLAPSIBLE|SEC_CLOSED);
-$suppression_text_v6 = '<p>Applies to IPv6 entries from <code>/32</code> through <code>/128</code>.</p>
-			<p>When <strong>Suppression</strong> is enabled, ULA (<code>fc00::/7</code>), link-local, loopback and reserved (documentation, multicast, NAT64)
-			addresses are also filtered on feed download, update or reload.</p>
-			<p>Enter one IPv6 address per line. Use <code>#</code> after an address to add a comment, for example <code>2001:db8::1/128 # example.com</code>.</p>
-			<p>Enable <strong>Suppression</strong> and use the <strong>+</strong> icon on <strong>Reports</strong> &gt; <strong>Alerts</strong>
-			to add IPv6 addresses automatically to <strong>IPv6 Suppression</strong>; the next Update removes them from the Deny alias table.</p>
-			<p>After manually adding addresses, open <strong>Update</strong>, set <strong>Run Scope</strong> to <strong>IP</strong> and
-			<strong>Force</strong> to <strong>Parse</strong>, then use <strong>Run Now</strong>.</p>';
+$section = new Form_Section(pfb_text('ip.suppression_list.ipv6.label'), 'IPv6_Suppression_customlist', COLLAPSIBLE|SEC_CLOSED);
+$suppression_text_v6 = '<p>' . pfb_text_html('ip.suppression_list.ipv6.help.range') . '</p>'
+	. '<p>' . pfb_text_html('ip.suppression_list.ipv6.help.reserved') . '</p>'
+	. '<p>' . pfb_text_html('ip.suppression_list.ipv6.help.format') . '</p>'
+	. '<p>' . pfb_text_html('ip.suppression_list.ipv6.help.alerts') . '</p>'
+	. '<p>' . pfb_text_html('ip.suppression_list.help.apply') . '</p>';
 
 $section->addInput(new Form_Textarea(
 	'v6suppression',
@@ -707,93 +698,93 @@ $section->addInput(new Form_Textarea(
 
 $form->add($section);
 
-$section = new Form_Section('Advanced Settings', 'ip_advanced', COLLAPSIBLE|SEC_CLOSED);
+$section = new Form_Section(pfb_text('ip.section.advanced'), 'ip_advanced', COLLAPSIBLE|SEC_CLOSED);
 
 $section->addInput(new Form_Select(
 	'pfb_agg_types',
-	'Aggregated Aliases',
+	pfb_text('ip.aggregated_aliases.label'),
 	$pconfig['pfb_agg_types'],
 	$options_pfb_agg_types,
 	TRUE
-))->setHelp('Build a combined <code>pfB_&lt;Type&gt;_Aggregated_v4/_v6</code> alias for each selected type. Default: <strong>None</strong>.'
-		. '<div class="infoblock"><ul>'
-		. '<li>Each alias contains the union of feeds with the matching <strong>List Action</strong> type.</li>'
-		. '<li><strong>Deny</strong> includes <strong>Deny Inbound</strong>, <strong>Deny Outbound</strong>, <strong>Deny Both</strong> and <strong>Alias Deny</strong>.</li>'
-		. '<li>Adjacent and overlapping networks are merged, whether <strong>CIDR Aggregation</strong> is on or off.</li>'
-		. '<li>No firewall rules are created. Use the aliases in your own rules or integrations such as HAProxy.</li>'
-		. '</ul><p>Each aggregate loads an additional firewall table; enable only the types you need.</p></div>')
+))->setHelp(pfb_text_html('ip.aggregated_aliases.help')
+	. '<div class="infoblock"><ul>'
+	. '<li>' . pfb_text_html('ip.aggregated_aliases.help.union') . '</li>'
+	. '<li>' . pfb_text_html('ip.aggregated_aliases.help.deny') . '</li>'
+	. '<li>' . pfb_text_html('ip.aggregated_aliases.help.merged') . '</li>'
+	. '<li>' . pfb_text_html('ip.aggregated_aliases.help.rules') . '</li>'
+	. '</ul><p>' . pfb_text_html('ip.aggregated_aliases.help.tables') . '</p></div>')
   ->setAttribute('size', count($options_pfb_agg_types))
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Select(
 	'pfb_alias_delta_mode',
-	'Alias Table Apply Mode',
+	pfb_text('ip.table_apply_mode.label'),
 	$pconfig['pfb_alias_delta_mode'],
 	$options_pfb_alias_delta_mode
-))->setHelp('How the firewall tables are updated when IP lists change. Default: <strong>Auto (recommended)</strong>.'
-		. '<div class="infoblock"><ul>'
-		. '<li><strong>Auto (recommended)</strong>: apply small changes incrementally. Replace the table when changes reach 5%, on first load or at boot.</li>'
-		. '<li><strong>Always incremental</strong>: apply additions and removals, however large the change.</li>'
-		. '<li><strong>Always full replace</strong>: replace the entire table.</li>'
-		. '</ul></div>')
+))->setHelp(pfb_text_html('ip.table_apply_mode.help')
+	. '<div class="infoblock"><ul>'
+	. '<li>' . pfb_text_html('ip.table_apply_mode.help.auto') . '</li>'
+	. '<li>' . pfb_text_html('ip.table_apply_mode.help.delta') . '</li>'
+	. '<li>' . pfb_text_html('ip.table_apply_mode.help.replace') . '</li>'
+	. '</ul></div>')
   ->setAttribute('id', 'pfb_alias_delta_mode')
   ->setAttribute('style', 'width: auto');
 
 $section->addInput(new Form_Input(
 	'pfb_alias_delta_batch',
-	'Alias Table Incremental Batch Size',
+	pfb_text('ip.table_batch_size.label'),
 	'number',
 	$pconfig['pfb_alias_delta_batch'],
 	[ 'min' => '64', 'max' => '4096', 'placeholder' => '512' ]
-))->setHelp('Default: 512 (range 64–4096). '
-		. 'Number of entries applied per update step in <strong>Auto (recommended)</strong> and <strong>Always incremental</strong> modes. '
-		. 'Use 512 for typical tables; 1024+ for tables with 1M+ entries.');
+))->setHelp(pfb_text_html('ip.table_batch_size.help'));
 
 $section->addInput(new Form_Input(
 	'ip_placeholder',
-	gettext('Placeholder IP Address'),
+	pfb_text('ip.placeholder.label'),
 	'text',
 	$pconfig['ip_placeholder'],
 	[ 'placeholder' => '127.1.7.7' ]
-))->setHelp('Default: <strong>127.1.7.7</strong><br />Enter a single IPv4 placeholder address<br />'
-	. 'For IPv6 \'::\' will be prefixed to the placeholder IP.<br />'
-	. 'This address should be in an Isolated Range that is not used in your Network.<br />'
-	. 'This IP address will be used as a placeholder IP to avoid empty Feeds/Aliases.'
+))->setHelp($default('127.1.7.7')
+	. pfb_text_html('ip.placeholder.help') . '<br />'
+	. pfb_text_html('ip.placeholder.help.ipv6') . '<br />'
+	. pfb_text_html('ip.placeholder.help.range') . '<br />'
+	. pfb_text_html('ip.placeholder.help.purpose')
 );
 
 $form->add($section);
 
-$section = new Form_Section('HAProxy SPOA', 'ip_spoa', COLLAPSIBLE|SEC_CLOSED);
+$section = new Form_Section(pfb_text('ip.spoa.label'), 'ip_spoa', COLLAPSIBLE|SEC_CLOSED);
 $section->addInput(new Form_Checkbox(
 	'spoa_enable',
-	gettext('HAProxy SPOA'),
-	gettext('Enable'),
+	pfb_text('ip.spoa.label'),
+	pfb_text('common.enable'),
 	pfb_cfg_toggle_read($pconfig['spoa_enable'] ?? NULL) === PfbToggle::On,
 	'on'
-))->setHelp('Check HAProxy client requests against the pfBlockerNG IP lists and, while <strong>CrowdSec</strong> is enabled, its decisions and AppSec. Default: <strong>Disabled</strong>.<p><span class="text-danger"><strong>Warning:</strong></span> Enable this before you add the snippets below to HAProxy, and remove them from HAProxy before you disable it. With <strong>AppSec Failure Action</strong> set to <strong>Deny (fail-closed)</strong>, HAProxy otherwise answers <code>403</code> to every request.</p>'
-		. '<div class="infoblock"><p>List updates need no HAProxy reload. Each check sets these HAProxy variables:</p>'
-		. '<ul>'
-		. '<li><code>txn.pfb.remediation</code>: <code>ban</code>, <code>captcha</code> or <code>allow</code>. The frontend snippet acts on this one.</li>'
-		. '<li><code>txn.pfb.blocked</code>, <code>txn.pfb.alias</code>, <code>txn.pfb.feed</code> and <code>txn.pfb.action</code>: the pfBlockerNG list match.</li>'
-		. '<li><code>txn.pfb.crowdsec.remediation</code>, <code>txn.pfb.crowdsec.origin</code> and <code>txn.pfb.crowdsec.scenario</code>: the CrowdSec match.</li>'
-		. '</ul></div>');
+))->setHelp(pfb_text_html('ip.spoa.help')
+	. '<p>' . $warning . pfb_text_html('ip.spoa.warning') . '</p>'
+	. '<div class="infoblock"><p>' . pfb_text_html('ip.spoa.help.variables') . '</p>'
+	. '<ul>'
+	. '<li>' . pfb_text_html('ip.spoa.help.remediation') . '</li>'
+	. '<li>' . pfb_text_html('ip.spoa.help.lists') . '</li>'
+	. '<li>' . pfb_text_html('ip.spoa.help.crowdsec') . '</li>'
+	. '</ul></div>');
 
 $section->addInput(new Form_Input(
 	'spoa_listen',
-	gettext('SPOA Listen Address'),
+	pfb_text('ip.spoa_listen.label'),
 	'text',
 	$pconfig['spoa_listen'] ?: PFB_CORE_SPOA_DEFAULT_LISTEN,
 	['placeholder' => PFB_CORE_SPOA_DEFAULT_LISTEN]
-))->setHelp('The address HAProxy connects to: <code>127.0.0.1:&lt;port&gt;</code> or <code>[::1]:&lt;port&gt;</code>. Default: <code>127.0.0.1:10090</code>.');
+))->setHelp(pfb_text_html('ip.spoa_listen.help'));
 
 $section->addInput(new Form_Input(
 	'spoa_aliases',
-	gettext('SPOA Aliases (optional)'),
+	pfb_text('ip.spoa_aliases.label'),
 	'text',
 	$pconfig['spoa_aliases'] ?? '',
-	['placeholder' => 'Leave blank for all active Deny aliases']
-))->setHelp('Names of Deny IP aliases or feeds to check, separated by commas, for example <code>pfB_PRI1_v4,pfB_PRI1_v6</code>. Permit, Match and Native lists are never checked. Default: blank, all active Deny lists.'
-		. '<div class="infoblock">HAProxy can also pass an <code>alias</code> argument per message, to check one alias for one frontend.</div>');
+	['placeholder' => pfb_text('ip.spoa_aliases.placeholder')]
+))->setHelp(pfb_text_html('ip.spoa_aliases.help')
+	. '<div class="infoblock">' . pfb_text_html('ip.spoa_aliases.help.argument') . '</div>');
 
 // #4777: the saved address, never a refused submission the form shows again
 $coreListen = (string) PfbConfig::read('ip/spoa_listen');
@@ -814,7 +805,7 @@ foreach (pfb_spoa_haproxy_snippet_fields($spoaSnippets) as $title => $html) {
 }
 $form->add($section);
 
-print_callout('<p>Saved changes are applied automatically at a schedule check, normally within 15 minutes while pfBlockerNG is enabled. If an <strong>Automatic Apply Window</strong> is set on <strong>General</strong>, changes wait for that window. To apply them now, open <strong>Update</strong> and use <strong>Run Now</strong>.</p>');
+print_callout('<p>' . pfb_text_html('common.changes_applied') . '</p>');
 print ($form);
 
 ?>

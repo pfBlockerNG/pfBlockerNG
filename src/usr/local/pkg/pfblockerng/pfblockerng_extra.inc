@@ -410,6 +410,53 @@ function pfb_editor_mount_lists_for_sort(array $fields, string $sort, bool $enab
 	return pfb_editor_mount_lists($fields, $enabled);
 }
 
+/**
+ * The text of $key in the files of $dir, `<locale>.json`: in the language of the UI, else in its base language (`pt` for `pt_BR`), else
+ * in English; NULL when none has it. Each file is read at most once per request.
+ */
+function pfb_text_find(string $dir, string $key): ?string
+{
+	static $files = [];
+	$language = (string) config_get_path('system/language', '');
+	foreach ([$language, explode('_', $language)[0], 'en'] as $locale) {
+		if (preg_match('/^[A-Za-z_]+$/D', $locale) === 1) {
+			$file = "{$dir}/{$locale}.json";
+			$files[$file] ??= json_decode((string) @file_get_contents($file), TRUE) ?? [];
+			$text = $files[$file][$key] ?? '';
+			if (is_string($text) && $text !== '') {
+				return $text;
+			}
+		}
+	}
+	return NULL;
+}
+
+/** $text with each `{name}` replaced by $values['name']. */
+function pfb_text_fill(string $text, array $values): string
+{
+	return strtr($text, array_combine(array_map(static fn(string $name): string => "{{$name}}", array_keys($values)), $values));
+}
+
+/**
+ * An interface text of i18n/ (docs/misc/interface-texts.md) as plain text, for what escapes it itself: pfSense's form labels, choices,
+ * placeholders and input errors. A key without a text is shown itself.
+ */
+function pfb_text(string $key, array $values = []): string
+{
+	return pfb_text_fill(pfb_text_find(__DIR__ . '/i18n', $key) ?? $key, $values);
+}
+
+/**
+ * The same text as HTML: the text and $values escaped, `**bold**` as <strong> and `code` in backticks as <code>. $html holds the values
+ * that are markup the page built, such as a link.
+ */
+function pfb_text_html(string $key, array $values = [], array $html = []): string
+{
+	$text = htmlspecialchars(pfb_text_find(__DIR__ . '/i18n', $key) ?? $key);
+	$text = preg_replace(['/`([^`]+)`/', '/\*\*(.+?)\*\*/'], ['<code>$1</code>', '<strong>$1</strong>'], $text);
+	return pfb_text_fill($text, array_map('htmlspecialchars', $values) + $html);
+}
+
 /** Pointer from a toggle to the list section(s) it owns. $hiddenUntilEnabled is for DNSBL JS show/hide. */
 function pfb_list_section_help_note(array $sectionTitles, bool $hiddenUntilEnabled): string
 {
@@ -7753,8 +7800,8 @@ function pfb_py_sync_status_list_open(mixed $ledger): array
  * address/mask. IPv4 accepts masks /8-/32, IPv6 accepts masks /32-/128 (ADR-53 §2.3
  * fork 1 — pure fail-open-typo guards; both carve engines are themselves mask-agnostic).
  *
- * PURE — no config access, no I/O; only the pfSense is_subnetv4()/is_subnetv6()
- * predicates.
+ * Judges with the pfSense is_subnetv4()/is_subnetv6() predicates alone; only the
+ * message of a refused line reads the config (its language) and a file (pfb_text()).
  *
  * @param  string $line   One raw textarea line (as split on "\n" post-ingestion-sanitize, issue #1723), untrimmed.
  * @param  string $family 'ipv4' or 'ipv6'.
@@ -7781,12 +7828,12 @@ function pfb_validate_suppression_line(string $line, string $family): ?string
 		if ($mask !== FALSE && ctype_digit(substr($mask, 1))) {
 			$mask_num = (int) substr($mask, 1);
 			if ($mask_num < 32 || $mask_num > 128) {
-				return "IPv6 Suppression: Invalid mask [ {$entry} ]. Mask must be between /32 and /128.";
+				return pfb_text('ip.suppression_list.ipv6.error.mask', ['entry' => $entry]);
 			}
 		}
 
 		if (!is_subnetv6($entry)) {
-			return "IPv6 Suppression: Invalid IPv6 subnet address defined [ {$entry} ]";
+			return pfb_text('ip.suppression_list.ipv6.error.subnet', ['entry' => $entry]);
 		}
 
 		return NULL;
@@ -7799,12 +7846,12 @@ function pfb_validate_suppression_line(string $line, string $family): ?string
 	if ($mask !== FALSE && ctype_digit(substr($mask, 1))) {
 		$mask_num = (int) substr($mask, 1);
 		if ($mask_num < 8 || $mask_num > 32) {
-			return "IPv4 Suppression: Invalid mask [ {$entry} ]. Mask must be between /8 and /32.";
+			return pfb_text('ip.suppression_list.ipv4.error.mask', ['entry' => $entry]);
 		}
 	}
 
 	if (!is_subnetv4($entry)) {
-		return "IPv4 Suppression: Invalid IPv4 subnet address defined [ {$entry} ]";
+		return pfb_text('ip.suppression_list.ipv4.error.subnet', ['entry' => $entry]);
 	}
 
 	return NULL;

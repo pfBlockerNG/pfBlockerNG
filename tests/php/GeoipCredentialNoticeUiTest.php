@@ -100,8 +100,9 @@ final class GeoipCredentialNoticeUiTest extends TestCase
 			$source
 		);
 		$this->assertStringContainsString(
-			"['placeholder' => 'Enter your MaxMind GeoLite2 License Key -- leave blank to keep the current key']",
+			"['placeholder' => pfb_text('ip.maxmind_key.placeholder')]",
 			$source
 		);
+		$this->assertSame('Enter your MaxMind GeoLite2 License Key -- leave blank to keep the current key', pfb_text('ip.maxmind_key.placeholder'));
 	}
 }

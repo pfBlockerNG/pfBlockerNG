@@ -53,7 +53,7 @@ final class ListSectionHelpNoteTest extends TestCase
 		$source = file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_ip.php');
 		$this->assertNotFalse($source);
 		$this->assertStringContainsString(
-			"pfb_list_section_help_note(['IPv4 Suppression', 'IPv6 Suppression'], FALSE)",
+			"pfb_list_section_help_note([pfb_text('ip.suppression_list.ipv4.label'), pfb_text('ip.suppression_list.ipv6.label')], FALSE)",
 			$source
 		);
 	}
@@ -78,13 +78,14 @@ final class ListSectionHelpNoteTest extends TestCase
 				basename($path) . ' must call pfb_list_section_help_note'
 			);
 			foreach ($calls[1] as $inner) {
-				preg_match_all("/'([^']+)'/", $inner, $named);
-				foreach ($named[1] as $title) {
+				// a title is a literal, or the key of a text
+				preg_match_all("/pfb_text\('[^']+'\)|'[^']+'/", $inner, $named);
+				foreach ($named[0] as $title) {
 					$titles[$path][] = $title;
 					$this->assertStringContainsString(
-						"new Form_Section('{$title}'",
+						"new Form_Section({$title}",
 						$source,
-						"note title '{$title}' must be a Form_Section on " . basename($path)
+						"note title {$title} must be a Form_Section on " . basename($path)
 					);
 				}
 			}
