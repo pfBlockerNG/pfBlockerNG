@@ -105,6 +105,7 @@ final class RegexIniTransportTest extends TestCase
 		return [
 			'more settings after a line break' => ["Zm9v\npython_control = on\n[x]"],
 			'trailing line break'              => ["Zm9v\n"],
+			'trailing line break, length of base64' => ["Zm9\n"],
 			'base64 wrapped over two lines'    => ["Zm9v\nYmFy"],
 			'plain text'                       => ['^ads\\.example\\.com$'],
 			'text after the padding'           => ['Zm8=Zm8='],
