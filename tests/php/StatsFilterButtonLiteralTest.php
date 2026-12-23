@@ -306,6 +306,21 @@ final class StatsFilterButtonLiteralTest extends TestCase
 	}
 
 	/**
+	 * Given  a Stats row of a name with a '.'
+	 * When   the report is filtered by that row's button
+	 * Then   the button posts the name as it reads, and its '.' is still a wildcard, as in a typed filter: the report
+	 *        lists that name and also a name with another character in place of the '.'
+	 */
+	public function testADotInAButtonValueStillMatchesAnyCharacter(): void
+	{
+		$this->assertSame('a.example.org', $this->buttonValue('dnsbl_reply_stat', 'replydomain', 'a.example.org'));
+		$filter = $this->buttonFilter('dnsbl_reply_stat', 'replydomain', 'a.example.org');
+		$this->assertTrue($this->replyListed($filter, [6 => 'a.example.org']));
+		$this->assertTrue($this->replyListed($filter, [6 => 'axexample.org']));
+		$this->assertFalse($this->replyListed($filter, [6 => 'b.example.org']));
+	}
+
+	/**
 	 * Given  the Top Reply TTL row of a long TTL
 	 * When   the report is filtered by that row's button
 	 * Then   the button still posts the pattern of its range of TTLs
