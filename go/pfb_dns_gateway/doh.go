@@ -104,7 +104,8 @@ type limitedListener struct {
 	track   func(conn net.Conn) bool
 	untrack func(conn net.Conn)
 	// watch lists an untrusted peer's connection so that a later deny ends it (gateway.watchPeer). A trusted front end's
-	// connection carries other clients and stays; its denied clients are screened per request.
+	// connection carries other clients and stays, its denied clients screened per request, unless its PROXY header names
+	// a client: it is then listed for that client from its first request (countedConn.watchNamed).
 	watch func(peer func() netip.Addr, hangUp func()) (unwatch func(), denied bool)
 }
 
@@ -152,6 +153,8 @@ func (l *limitedListener) Accept() (net.Conn, error) {
 					_ = counted.Close()
 					continue
 				}
+			} else {
+				counted.watch = l.watch // listed once its PROXY header names a client (watchNamed)
 			}
 			return counted, nil
 		}
@@ -165,18 +168,58 @@ func (l *limitedListener) Accept() (net.Conn, error) {
 type countedConn struct {
 	net.Conn
 	release func()
+
+	// watch is set for a trusted peer only. Its connection carries other clients unless its PROXY header names one; it is
+	// then that client's and is listed, from its first request, so that a later deny of the client ends it.
+	watch     func(peer func() netip.Addr, hangUp func()) (unwatch func(), denied bool)
+	watchOnce sync.Once
+	mu        sync.Mutex
+	closed    bool
+	unwatch   func()
 }
 
 func (c *countedConn) Close() error {
+	c.mu.Lock()
+	c.closed = true
+	unwatch := c.unwatch
+	c.unwatch = nil
+	c.mu.Unlock()
+	if unwatch != nil {
+		unwatch()
+	}
 	c.release()
 	return c.Conn.Close()
 }
 
+// hangUp ends the connection at the TCP level, as a deny of a watched peer does; the server then closes c.
+func (c *countedConn) hangUp() { _ = c.Conn.Close() }
+
+// watchNamed lists the connection for a deny of client, the source its PROXY header named, once. The caller judges the
+// client after this, so a deny served in between is seen by one of the two.
+func (c *countedConn) watchNamed(client netip.Addr) {
+	if c.watch == nil {
+		return
+	}
+	c.watchOnce.Do(func() {
+		unwatch, _ := c.watch(func() netip.Addr { return client }, c.hangUp)
+		c.mu.Lock()
+		if c.closed {
+			c.mu.Unlock()
+			unwatch()
+			return
+		}
+		c.unwatch = unwatch
+		c.mu.Unlock()
+	})
+}
+
 // connInfo is the TCP connection as the kernel sees it, whatever a PROXY header says. proxy is the connection's PROXY
 // reader, nil unless the peer is trusted: its header is read by the time a request is handled, never in ConnContext.
+// counted is the connection the listener accepted.
 type connInfo struct {
 	peer, local netip.AddrPort
 	proxy       *proxyproto.Conn
+	counted     *countedConn
 }
 
 // namedByProxy reports whether the connection's PROXY header named a client: a header that is not LOCAL and has an
@@ -199,7 +242,8 @@ func rawConnInfo(c net.Conn) connInfo {
 	if p, ok := c.(*proxyproto.Conn); ok {
 		proxy, c = p, p.Raw()
 	}
-	return connInfo{peer: addrPortOf(c.RemoteAddr()), local: addrPortOf(c.LocalAddr()), proxy: proxy}
+	counted, _ := c.(*countedConn)
+	return connInfo{peer: addrPortOf(c.RemoteAddr()), local: addrPortOf(c.LocalAddr()), proxy: proxy, counted: counted}
 }
 
 // serveDoH answers DoH on ln until stop() or the returned closeNow. Connections: TCP, the cap, PROXY header parsing for
@@ -335,13 +379,20 @@ func (g *gateway) serveDoHRequest(w http.ResponseWriter, r *http.Request, truste
 	defer g.wg.Done()
 	info := r.Context().Value(connInfoKey{}).(connInfo)
 	src, dst := proxyEndpoints(requestClient(r, info, trusted), info.local)
+	named := info.namedByProxy() && info.counted != nil // the connection is this client's alone
+	if named {
+		info.counted.watchNamed(src.Addr())
+	}
 	switch g.acl.Lookup(src.Addr()) {
 	case ACLDrop:
+		if named {
+			info.counted.hangUp() // the whole connection, as for a direct client: over HTTP/2 an abort ends one stream only
+		}
 		abortDoH(w, r)
 	case ACLRefuse:
 		// A trusted front end's connection carries other clients too, unless its PROXY header named this one: the client
 		// then holds the whole connection.
-		if !trusts(trusted, info.peer.Addr()) || info.namedByProxy() {
+		if !trusts(trusted, info.peer.Addr()) || named {
 			w.Header().Set("Connection", "close") // over HTTP/2 the server sends GOAWAY and ends the connection after the answer
 		}
 	}
