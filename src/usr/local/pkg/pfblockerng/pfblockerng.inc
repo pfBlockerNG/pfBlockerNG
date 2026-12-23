@@ -29220,14 +29220,14 @@ function pfb_open_sqlite($table, $message) {
 		$db_handle->busyTimeout("{$pfb['sqlite_timeout']}");
 	}
 	catch (Exception $e) {
-		@file_put_contents($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to open DB - {$message}", FILE_APPEND | LOCK_EX);
+		pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to open DB - {$message}");
 
 		try {
 			$db_handle = $open();
 			$db_handle->busyTimeout("{$pfb['sqlite_timeout']}");
 		}
 		catch (Exception $e) {
-			@file_put_contents($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to open DB 2nd attempt - {$message}", FILE_APPEND | LOCK_EX);
+			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to open DB 2nd attempt - {$message}");
 		}
 	}
 
@@ -29242,11 +29242,11 @@ function pfb_open_sqlite($table, $message) {
 			// can confirm WAL stuck (exec() returns only success, not the mode).
 			$journal_mode = strtolower((string) $db_handle->querySingle('PRAGMA journal_mode = WAL;'));
 			if ($journal_mode !== 'wal') {
-				@file_put_contents($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to enable WAL ({$journal_mode}) - {$message}", FILE_APPEND | LOCK_EX);
+				pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to enable WAL ({$journal_mode}) - {$message}");
 			}
 		}
 		catch (Exception $e) {
-			@file_put_contents($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to enable WAL - {$message}", FILE_APPEND | LOCK_EX);
+			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to enable WAL - {$message}");
 		}
 
 		// Validate database integrity
@@ -29255,7 +29255,7 @@ function pfb_open_sqlite($table, $message) {
 			$validate = $db_handle->query("PRAGMA integrity_check;");
 		}
 		catch (Exception $e) {
-			@file_put_contents($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to validate database - {$message}", FILE_APPEND | LOCK_EX);
+			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Failed to validate database - {$message}");
 		}
 
 		if ($validate) {
@@ -29283,7 +29283,7 @@ function pfb_open_sqlite($table, $message) {
 					. "END TRANSACTION;");
 		}
 		catch (Exception $e) {
-			@file_put_contents($pfb['errlog'], "\n{$now} DNSBL_SQL: Database failure - {$message}", FILE_APPEND | LOCK_EX);
+			pfb_log_append($pfb['errlog'], "\n{$now} DNSBL_SQL: Database failure - {$message}");
 			return;
 		}
 
