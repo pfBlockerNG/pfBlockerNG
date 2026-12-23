@@ -314,10 +314,11 @@ a denied client is aborted, a wrong path gets 404, the address's share is taken 
 it is full), and a POST reserves its length, or one DNS message without one, from a budget of 512 DNS messages for all
 bodies held at once (413 over the message size, 503 over the budget). HTTP/1.x request headers over about 20 KiB (16 KiB
 and Go's 4 KiB allowance) get 431; over HTTP/2 a header list over 16 KiB gets 431 on its stream, and a single header
-longer than about 16 KiB ends the whole connection, every stream on it included. HTTP/2 flow-control windows are
-one DNS message. A refusal over HTTP/1.x of a request with a body left unread is answered, the write side is
-half-closed, what still arrives is dropped for at most 500 ms, and then the connection is closed; a refused request with
-no body (a GET, or a Content-Length of 0) keeps its connection for the next request (#5157).
+longer than about 16 KiB, or a list over it that runs on into a further frame, ends the whole connection, every stream
+on it included (see the front-end note below). HTTP/2 flow-control windows are one DNS message. A refusal over HTTP/1.x
+of a request with a body left unread is answered, the write side is half-closed, what still arrives is dropped for at
+most 500 ms, and then the connection is closed; a refused request with no body (a GET, or a Content-Length of 0) keeps
+its connection for the next request (#5157).
 
 Two Unbound rules the gateway follows too. A netblock named only by `access-control-view`, `access-control-tag`,
 `access-control-tag-action` or `access-control-tag-data` is allowed, unless an identical `access-control` row names it.
@@ -473,13 +474,16 @@ with `--doh-trusted 192.0.2.1/32` (HAProxy's address) on the gateway.
 
 Keep `option forwardfor` plain on a backend that points at the gateway: no `if-none`, no `except` (see the table).
 
-A front end in `http` mode that reaches the gateway over HTTP/2 carries many clients' requests on one connection, so it
-must cap request headers below 16 KiB (#5183). One header longer than the gateway's HTTP/2 decode bound (about 16 KiB)
-ends that whole connection, every other client's request on it included; a header list over the bound made of shorter
-fields gets 431 on its own stream. HAProxy's default `tune.bufsize` of 16384 already caps them: it answers 400 to a
-request whose header block is larger than `tune.bufsize` minus `tune.maxrewrite`. Do not raise `tune.bufsize` on a
-front end that points at the gateway. A front end in `tcp` mode passes one client's connection through, so a long header
-there ends only that client's connection.
+A front end whose HTTP/2 connection to the gateway carries several clients' requests at once must cap request headers
+below 16 KiB (#5183). Over HTTP/2, one header field longer than the gateway's decode bound (16 KiB and 320 bytes) ends
+that whole connection, every other client's request on it included. So does a header block over the bound that runs on
+into a further HTTP/2 frame; only a block that ends in the frame where it passes the bound gets 431 on its own stream.
+HAProxy shares an in-use HTTP/2 server connection between clients only with `http-reuse aggressive` or `always`: under
+the default `safe`, such a connection serves the streams of one client, and a connection with a PROXY header is reused
+only for the same client addresses. HAProxy's default `tune.bufsize` of 16384 caps the headers anyway: it answers 400 to a
+request whose header block is larger than `tune.bufsize` minus `tune.maxrewrite`. Do not raise `tune.bufsize` on a front
+end that points at the gateway. A front end in `tcp` mode passes one client's connection through, so a long header there
+ends only that client's connection.
 
 Not verified by a run: the interplay with a live HAProxy. The PROXY-before-TLS order on an `ssl` server line rests on
 the specification text above, and the gateway's side of it (PROXY header, then TLS, then HTTP, per request) is

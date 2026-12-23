@@ -370,8 +370,9 @@ $section->addInput(new Form_Input(
 ))->setHelp('Optional. IP addresses or CIDR prefixes, separated by spaces or commas, of a front end trusted to send the client address: '
 		. 'the PROXY protocol v2 header (HAProxy <code>send-proxy-v2</code>) and X-Forwarded-For (HAProxy <code>option forwardfor</code>). '
 		. 'Empty: no front end is trusted, DoH sees each connection\'s own address. '
-		. 'A front end that sends many clients\' requests over one HTTP/2 connection must cap request headers below 16 KiB '
-		. '(HAProxy\'s default <code>tune.bufsize</code> does): one longer header ends the whole connection, every client\'s request on it included.');
+		. 'A front end whose HTTP/2 connection to DoH carries several clients\' requests at once (HAProxy: <code>http-reuse aggressive</code> or <code>always</code>) '
+		. 'must cap request headers below 16 KiB. HAProxy\'s default <code>tune.bufsize</code> already does. '
+		. 'Past that, one request\'s headers can end the whole connection, every client\'s request on it included.');
 $form->add($section);
 
 $section = new Form_Section('DNS over QUIC (DoQ)');
