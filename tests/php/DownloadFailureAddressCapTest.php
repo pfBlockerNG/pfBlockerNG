@@ -157,4 +157,42 @@ final class DownloadFailureAddressCapTest extends TestCase
 
 		$this->assertStringContainsString(' [ 203.0.113.7 ] IDS IP block found for HOST:' . self::HOST, $this->log());
 	}
+
+	/**
+	 * Scenario: the feed host resolves to 17 addresses.
+	 * Then 16 are checked and the line names the one left, in the singular.
+	 */
+	public function testSeventeenAddressesLeaveOneUnchecked(): void
+	{
+		$tested = $this->reportFailure([self::HOST => self::aRecords(1, 17)]);
+
+		$this->assertCount(16, $tested);
+		$this->assertStringContainsString(' 1 more address not checked for HOST:' . self::HOST, $this->log());
+	}
+
+	/**
+	 * Scenario: addresses were left unchecked, and the only block is on the 17th address.
+	 * Then the report does not say that nothing blocks the download: it says only the checked addresses are clear.
+	 */
+	public function testAReportCutShortDoesNotSayNothingBlocksTheDownload(): void
+	{
+		putenv('PFB_TEST_BLOCKED=203.0.113.17');
+
+		$this->reportFailure([self::HOST => self::aRecords(1, 20)]);
+
+		$log = $this->log();
+		$this->assertStringNotContainsString('are not blocking download.', $log, "log: {$log}");
+		$this->assertStringContainsString('are not blocking the 16 checked addresses.', $log, "log: {$log}");
+	}
+
+	/**
+	 * Scenario: every address was checked and none is blocked.
+	 * Then the report says nothing blocks the download, as before.
+	 */
+	public function testACompleteCheckWithNoBlockSaysNothingBlocksTheDownload(): void
+	{
+		$this->reportFailure([self::HOST => self::aRecords(1, 3)]);
+
+		$this->assertStringContainsString('are not blocking download.', $this->log());
+	}
 }
