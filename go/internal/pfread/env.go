@@ -248,8 +248,9 @@ func groupsOf(ifconfig string) map[string][]string {
 }
 
 // Policy is an IPsec policy: what goes from Src to Dst, which IPsec takes (ipsec), drops (discard) or leaves alone (none). One for what
-// comes in takes only what came out of a tunnel, and drops the rest (ipsec_in_reject). Partial: it names a protocol or a port, or an address that cannot be read, so it may not hold what its addresses hold. An invalid
-// prefix is any address. Peer is the far end of a tunnel.
+// comes in takes only what came out of a tunnel, and drops the rest (ipsec_in_reject). Partial: it names a protocol or a port, or an
+// address that cannot be read, so it may not hold what its addresses hold. An invalid prefix is any address. Peer is the far end of a
+// tunnel.
 type Policy struct {
 	In       bool // for what comes in, else for what goes out
 	Src, Dst netip.Prefix

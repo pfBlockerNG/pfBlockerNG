@@ -1874,19 +1874,19 @@ changes neither pf's rules nor its translations. What an outbound IPsec policy (
 as its next hop. The encrypted packet, which the firewall itself sends, is not simulated. Neither is `enc0` for a route-based
 tunnel, whose packets pf sees there as well as on the tunnel's own interface. The code is `ipsec_no_sa` when the tunnel has no
 usable security association (`setkey -D`), so that the kernel drops the packet and asks for one; `ipsec` when the policy is not of
-one tunnel or pf does not filter on `enc0`; `ipsec_maybe` when a policy that may hold the packet names a protocol, a port or an
-address that cannot be read, and no policy before it surely decides; and `ipsec_unread` when the policies cannot be listed. One
-that a `discard` policy drops is no route (`ipsec/discard`), as is one through the firewall that an inbound policy takes only out
-of a tunnel (`ipsec/cleartext`). A blackhole or reject route goes before the policies for IPv4 that the firewall forwards. A rule
-that tests a tag no loaded rule sets, such as Captive Portal's, which pf's ether rules set, has the code `tag`, and a port forward
-to one of pfSense's proxies on the loopback, its reflection's (tagged `PFREFLECT`) or `tftp-proxy` (port 6969), `proxy`. An
-outbound NAT rule with `endpoint-independent` assumes `endpoint_independent` for UDP: the source has no UDP mapping, which pf
-would reuse. A step names pf's rule by kind and number (`filter/85`), with the path of its anchor between them for one in an
-anchor (`filter/openvpn/x/0`). A rule in an anchor that asks a table, which may be the anchor's own, has the code `anchor_table`,
-unless another of its conditions rules it out. The code is `anchor` for a rule that steps into an anchor from inside another
-anchor, or that has a condition or an effect of its own, also when that anchor holds no rules. When a translation (NAT, 1:1 NAT or
-a port forward) in an anchor matches and a later one outside it does or may too, or the anchor is stepped into again and matches
-there, pf's version says which decides, and the code is `order`. Nothing is sent and nothing changes.
+one tunnel with a request ID of its own, or pf does not filter on `enc0`; `ipsec_maybe` when a policy that may hold the packet
+names a protocol, a port or an address that cannot be read, and no policy before it surely decides; and `ipsec_unread` when the
+policies cannot be listed. One that a `discard` policy drops is no route (`ipsec/discard`), as is one through the firewall that an
+inbound policy takes only out of a tunnel (`ipsec/cleartext`). A blackhole or reject route goes before the policies for IPv4 that
+the firewall forwards. A rule that tests a tag no loaded rule sets, such as Captive Portal's, which pf's ether rules set, has the
+code `tag`, and a port forward to one of pfSense's proxies on the loopback, its reflection's (tagged `PFREFLECT`) or `tftp-proxy`
+(port 6969), `proxy`. An outbound NAT rule with `endpoint-independent` assumes `endpoint_independent` for UDP: the source has no
+UDP mapping, which pf would reuse. A step names pf's rule by kind and number (`filter/85`), with the path of its anchor between
+them for one in an anchor (`filter/openvpn/x/0`). A rule in an anchor that asks a table, which may be the anchor's own, has the
+code `anchor_table`, unless another of its conditions rules it out. The code is `anchor` for a rule that steps into an anchor from
+inside another anchor, or that has a condition or an effect of its own, also when that anchor holds no rules. When a translation
+(NAT, 1:1 NAT or a port forward) in an anchor matches and a later one outside it does or may too, or the anchor is stepped into
+again and matches there, pf's version says which decides, and the code is `order`. Nothing is sent and nothing changes.
 
 ### FirewallEvents
 

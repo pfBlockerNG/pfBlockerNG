@@ -19,6 +19,8 @@ func TestPoliciesOfSetkey(t *testing.T) {
 		"10.20.0.0/16[any] 192.168.1.0/24[any] any\n\tin ipsec\n\tesp/tunnel/198.51.100.2-203.0.113.1/unique:1\n" +
 		"10.21.0.0/16[any] 192.168.1.0/24[any] any\n\tin ipsec\n\tesp/tunnel/198.51.100.2-203.0.113.1/use\n" +
 		"10.22.0.0/16[any] 192.168.1.0/24[any] any\n\tin discard\n" +
+		"10.23.0.0/16[any] 192.168.1.0/24[any] any\n\tin ipsec\n\tah/transport//require\n" +
+		"10.24.0.0/16[any] 192.168.1.0/24[any] any\n\tin ipsec\n\tipcomp/tunnel/198.51.100.2-203.0.113.1/require\n" +
 		"0.0.0.0/0[any] 0.0.0.0/0[any] any\n\tout ipsec\n\tesp/tunnel/203.0.113.1-198.51.100.2/unique:5\n" +
 		"\tspid=7 seq=1 pid=0 scope=ifnet ifname=ipsec1\n\trefcnt=1\n" +
 		"fd00::/64[any] fd20::5[500] udp\n\tout discard\n" +
@@ -30,6 +32,8 @@ func TestPoliciesOfSetkey(t *testing.T) {
 		{In: true, Src: netip.MustParsePrefix("10.20.0.0/16"), Dst: netip.MustParsePrefix("192.168.1.0/24"), Action: "ipsec"},
 		{In: true, Src: netip.MustParsePrefix("10.21.0.0/16"), Dst: netip.MustParsePrefix("192.168.1.0/24"), Action: "none"}, // takes cleartext too
 		{In: true, Src: netip.MustParsePrefix("10.22.0.0/16"), Dst: netip.MustParsePrefix("192.168.1.0/24"), Action: "discard"},
+		{In: true, Src: netip.MustParsePrefix("10.23.0.0/16"), Dst: netip.MustParsePrefix("192.168.1.0/24"), Action: "ipsec"},
+		{In: true, Src: netip.MustParsePrefix("10.24.0.0/16"), Dst: netip.MustParsePrefix("192.168.1.0/24"), Action: "none"}, // ipsec_in_reject skips IPComp
 		{Src: netip.MustParsePrefix("fd00::/64"), Dst: netip.MustParsePrefix("fd20::5/128"), Action: "discard", Partial: true},
 		{Src: netip.MustParsePrefix("fe80::1/128"), Dst: netip.MustParsePrefix("fe80::2/128"), Action: "none"},
 		{Dst: netip.MustParsePrefix("10.0.0.0/8"), Action: "ipsec", Partial: true, Why: "ipsec"},
@@ -140,6 +144,7 @@ func TestWhatTheKernelDropsBeforeIPsecTakesIt(t *testing.T) {
 		{In: true, Src: netip.MustParsePrefix("10.9.2.0/24"), Action: "ipsec", Partial: true},
 		{In: true, Src: netip.MustParsePrefix("10.9.3.0/24"), Action: "discard"},
 		{In: true, Src: netip.MustParsePrefix("10.9.0.0/16"), Action: "ipsec"},
+		{In: true, Src: netip.MustParsePrefix("fd09::/64"), Action: "ipsec"},
 		{Dst: v4, Action: "ipsec", Peer: peer},
 		{Dst: v6, Action: "ipsec", Peer: peer},
 	}
@@ -158,6 +163,7 @@ func TestWhatTheKernelDropsBeforeIPsecTakesIt(t *testing.T) {
 		{"", "192.168.1.1", "10.20.2.1", tunnel(v4)}, // the firewall's own goes through ip_output
 		{"igb1", "fd00::5", "fd20::1", tunnel(v6)},
 		{"igb1", "10.9.0.5", "10.20.1.1", clear},
+		{"igb1", "fd09::5", "fd20::1", clear},
 		{"enc0", "10.9.0.5", "10.20.1.1", tunnel(v4)}, // it came out of a tunnel
 		{"ipsec1", "10.9.0.5", "10.20.1.1", tunnel(v4)},
 		{"", "10.9.0.5", "10.20.1.1", tunnel(v4)},
