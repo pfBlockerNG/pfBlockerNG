@@ -16850,10 +16850,9 @@ function pfb_dnsbl_csv_is_bambenek(array $csvline): bool {
 }
 
 
-// The columns of a CSV row whose trailing comment is not cut yet. A row with the format's column count keeps
-// every column, each cut at its own ' #'. A row with more columns whose last format column holds a ' #' keeps
-// the format's columns: the rest belong to a comment with commas. Any other row is cut at its first ' #'
-// before it is split.
+// The columns of a CSV row whose trailing comment is not cut yet, each cut at its own ' #'. A longer row whose
+// last format column holds a ' #' keeps the format's columns (the rest is a comment with commas); any other row
+// whose column count is not the format's is cut at its first ' #' before it is split.
 function pfb_dnsbl_csv_columns(string $row, string $csv_type): array {
 	$columns = str_getcsv($row, ',', '"', '"');
 	$count = PFB_DNSBL_CSV_COLUMNS[$csv_type];
