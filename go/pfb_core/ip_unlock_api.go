@@ -47,8 +47,8 @@ var (
 	errIPKept = errors.New("an Unlock covers the entries of feeds only")
 )
 
-// ipUnlockExpiresMessage refuses an expiry: a new unlock must end after now, and every unlock within a day.
-const ipUnlockExpiresMessage = "is not a time, in Unix seconds, after now and within a day"
+// ipUnlockExpiresMessage refuses an expiry. One already past is none of these: its unlock has ended and is left out (ipHoles.set).
+const ipUnlockExpiresMessage = "is not a time, in Unix seconds, at most a day ahead"
 
 // ipHoleJob has the Outpost carry out op on table for address (issue #1508): "punch" takes the address out of the live pf
 // table and the table's alias file, "restore" puts it back into both. Only a test replaces it.
@@ -214,17 +214,12 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 	}
 	prev, _ := h.readPending()
 	now := clockNow()
+	// an unlock that ended since the page read it is no part of the Set: once its undo has run, Core cannot tell it from one it
+	// never held (issue #5813)
+	req.Unlocks = update.LiveIPHoles(req.Unlocks, now)
 	// an expired unlock's address may be back in its table: a renewal of it is checked and punched as a new one
 	live := update.LiveIPHoles(held, now)
-	for i, u := range req.Unlocks { // a known unlock that ended since the page read it is dropped; a new one must end after now
-		known := func(o update.IPHole) bool { return sameHole(o, u) }
-		if u.Expires <= now.Unix() && !slices.ContainsFunc(held, known) && !slices.ContainsFunc(prev.Unlocks, known) {
-			h.mu.Unlock()
-			return false, newError(codeInvalidArgument, "an unlock is not valid; nothing was changed",
-				fieldError{Field: fmt.Sprintf("unlocks[%d].expires", i), Message: ipUnlockExpiresMessage})
-		}
-	}
-	for _, w := range update.LiveIPHoles(req.Unlocks, now) { // the flush, under the hold, works out what to punch
+	for _, w := range req.Unlocks { // the flush, under the hold, works out what to punch
 		known := func(o update.IPHole) bool { return sameHole(o, w) }
 		carried := slices.ContainsFunc(prev.Punch, known)
 		if carried {
@@ -589,7 +584,7 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 				if id, ok := update.TableID(u.Table); !ok || valid && strings.HasSuffix(id, "ipv4") != a.Is4() {
 					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].table", i), Message: "is not a table of the address's family"})
 				}
-				if u.Expires == 0 || u.Expires > latest { // one at or before now: ipHoles.set, which knows the unlocks Core holds
+				if u.Expires <= 0 || u.Expires > latest { // one in the past has ended: ipHoles.set leaves it out
 					bad = append(bad, fieldError{Field: fmt.Sprintf("unlocks[%d].expires", i), Message: ipUnlockExpiresMessage})
 				}
 			}
@@ -607,9 +602,6 @@ func ipUnlockMethods(h *ipHoles) map[string]method {
 				return nil, unavailable
 			}
 			queued, err := h.set(ipUnlockRequest{Unlocks: *p.Unlocks, Exempt: p.Exempt})
-			if refused, ok := errors.AsType[*apiError](err); ok {
-				return nil, refused
-			}
 			if errors.Is(err, errIPNotBlocked) || errors.Is(err, errIPKept) {
 				return nil, newError(codeConflict, err.Error())
 			}

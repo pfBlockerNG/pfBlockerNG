@@ -2169,9 +2169,11 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   user's rules decide what a Native table does, so no other Native table is changed, nor a Permit or Match one. In each table the range that holds the address is split on its own.
 - Each `address` is one host address, without a zone and not IPv4-mapped, named once for a `table`; `table` is a pfBlockerNG
   table of the address's family. Several rows may name one address from several tables: the end of one leaves out the tables
-  another still covers. `expires` is required: Unix seconds at most a day ahead, and after Core's clock for an unlock Core
-  does not hold or keep queued yet. A held unlock sent back with an `expires` already past (it ended between the page's
-  Get and its Set) is dropped, as if the Set did not name it. Leading and trailing whitespace is dropped. A row outside
+  another still covers. `expires` is required: Unix seconds, more than 0 and at most a day ahead. An unlock whose `expires` is not
+  after Core's clock has ended (often between the page's Get and its Set) and is dropped, as if the Set did not name it, also
+  one Core does not hold: once its undo has run, Core cannot tell it from one it never held (issue #5813). The reply does not say so: a Set
+  of ended unlocks alone is carried out as an empty one, which locks every address, and is answered as one. `GetTemporaryIPUnlocks` names
+  what is unlocked. Leading and trailing whitespace is dropped. A row outside
   these rules is `invalid_argument` with a field error, and nothing changes. `unlocks` and `exempt` hold at most 4096
   entries each; more is `invalid_argument` naming the field.
 - A new unlock of an address neither the table's set nor a Deny set (as Core last built them) holds is refused with `conflict`

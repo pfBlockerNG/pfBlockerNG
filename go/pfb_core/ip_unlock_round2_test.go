@@ -100,14 +100,14 @@ func TestAnIPUnlockKeptOutByAnEarlierCoresWorkerIsTriedAgain(t *testing.T) {
 	waitFor(t, func() bool { return slices.Equal(storedHoles(t, store), []update.IPHole{want}) })
 }
 
-// Scenario: an unlock that expired between the page's Get and its Set does not fail the Set; only a row the Set adds must
-// end after now.
+// Scenario: an unlock that expired between the page's Get and its Set does not fail the Set, whether Core still holds it or not
+// (issue #5813).
 //
 // GIVEN Core holding 192.0.2.1 unlocked from pfB_Abuse_v4 until now (its undo not run yet)
 // WHEN the page sends that unlock back with a new unlock of 192.0.2.2
 // THEN the Set is carried out: 192.0.2.2 is punched and held, and the expired unlock is put back and dropped
-// WHEN the page sends a new unlock of 192.0.2.3 that ends now
-// THEN it is refused, naming its expiry.
+// WHEN the page sends an unlock of 192.0.2.3 that ends now, which Core does not hold, beside that of 192.0.2.2
+// THEN the Set is carried out without it: the Outpost is asked nothing more, and Core holds 192.0.2.2 alone.
 func TestASetCarryingAnUnlockThatHasJustExpiredIsCarriedOut(t *testing.T) {
 	now := time.Unix(time.Now().Unix(), 0)
 	useWallClock(t, now)
@@ -132,14 +132,15 @@ func TestASetCarryingAnUnlockThatHasJustExpiredIsCarriedOut(t *testing.T) {
 		t.Errorf("Core holds %v", got)
 	}
 
-	_, err := set(context.Background(), []byte(`{"unlocks":[{"address":"192.0.2.2","table":"pfB_Abuse_v4","expires":`+exp+
-		`},{"address":"192.0.2.3","table":"pfB_Abuse_v4","expires":`+past+`}]}`))
-	var apiErr *apiError
-	if !errors.As(err, &apiErr) || apiErr.Code != codeInvalidArgument || len(apiErr.FieldErrors) != 1 || apiErr.FieldErrors[0].Field != "unlocks[1].expires" {
-		t.Errorf("a new unlock that ends now was answered %#v, want it refused naming unlocks[1].expires", err)
+	if _, err := set(context.Background(), []byte(`{"unlocks":[{"address":"192.0.2.2","table":"pfB_Abuse_v4","expires":`+exp+
+		`},{"address":"192.0.2.3","table":"pfB_Abuse_v4","expires":`+past+`}]}`)); err != nil {
+		t.Errorf("a Set with an unlock that ends now = %v, want it carried out without that one", err)
 	}
 	if got := tables.did(); len(got) != 2 {
-		t.Errorf("the refused Set had the Outpost run %q", got[2:])
+		t.Errorf("the second Set had the Outpost run %q", got[2:])
+	}
+	if got := storedHoles(t, store); !slices.Equal(got, []update.IPHole{hole("192.0.2.2", "pfB_Abuse_v4", now.Add(time.Hour))}) {
+		t.Errorf("Core holds %v after the second Set", got)
 	}
 }
 
