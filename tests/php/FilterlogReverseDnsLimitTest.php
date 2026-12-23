@@ -74,10 +74,11 @@ final class FilterlogReverseDnsLimitTest extends TestCase
 	public function testAnAddressPastTheLimitIsNotLookedUpAgain(): void
 	{
 		$script = ['203.0.113.1' => ['203.0.113.1', 6000], '203.0.113.2' => ['b.example', 0]];
-		for ($i = 3; $i <= 40; $i++) {
+		for ($i = 3; $i <= 31; $i++) {
 			$script["203.0.113.{$i}"] = ["host{$i}.example", 0];
 		}
 
+		// The repeat comes right after .31, when one second of the six is used: without the cached answer it would be looked up.
 		$run = $this->runLookups($script, [...array_keys($script), '203.0.113.2']);
 
 		$this->assertSame('host31.example', $run['names']['203.0.113.31'], 'before-state: lookups are made again by then');
