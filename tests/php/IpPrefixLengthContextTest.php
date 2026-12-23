@@ -56,10 +56,20 @@ final class IpPrefixLengthContextTest extends TestCase
 			'query value, then a semicolon'  => ['_v4', 'http://name.example/x?ip=8.8.8.1/1;y=2', ['8.8.8.1']],
 			'fragment value'                => ['_v4', 'http://name.example/x#ip=8.8.8.1/1', ['8.8.8.1']],
 			'query value, then a network'   => ['_v4', 'http://name.example/x?ip=8.8.8.1/1 8.8.4.0/24', ['8.8.8.1', '8.8.4.0/24']],
+			// A column or a remark ends the query.
+			'query, then a column'          => ['_v4', 'http://name.example/x?id=1,8.8.8.0/24', ['8.8.8.0/24']],
+			'url, query, then a column'     => ['_v4', 'http://8.8.8.0/24?x=1,1.2.3.0/24', ['8.8.8.0', '1.2.3.0/24']],
+			'query, semicolon, column'      => ['_v4', 'http://name.example/x?ip=8.8.8.1/1;y=2,8.8.4.0/24', ['8.8.8.1', '8.8.4.0/24']],
+			'query, then a pipe column'     => ['_v4', 'http://name.example/x?id=1|8.8.8.0/24', ['8.8.8.0/24']],
+			'query, remark in parentheses'  => ['_v4', 'http://a.example/x?y=1(8.8.8.0/24)', ['8.8.8.0/24']],
+			// A URL later in the row is read the same way.
+			'link, query then a fragment'   => ['_v4', '<a href="http://name.example/x?ip=8.8.8.1/1#top">x</a>', ['8.8.8.1']],
+			'cell, query then a semicolon'  => ['_v4', '<td>http://name.example/x?ip=8.8.8.1/1;y=2</td>', ['8.8.8.1']],
 			// A client reads the host of 'http:' without the '//' too (issue #5504).
 			'url without slashes'           => ['_v4', 'http:8.8.8.1/1', ['8.8.8.1']],
 			'url, slash then backslash'     => ['_v4', 'http:/\\8.8.8.1/1', ['8.8.8.1']],
 			'url with backslashes'          => ['_v4', 'https:\\\\8.8.8.1/24', ['8.8.8.1']],
+			'url, slashes then backslash'   => ['_v4', 'http://\\8.8.8.1/1', ['8.8.8.1']],
 			'url without slashes, hex host' => ['_v4', 'http:0x08080801/1', ['8.8.8.1']],
 			'url without slashes, network'  => ['_v4', 'http:8.8.8.1/24 8.8.4.0/24', ['8.8.8.1', '8.8.4.0/24']],
 			'IPv6 query value, then a flag' => ['_v6', 'http://name.example/x?ip=2a00:1450::5/1&debug', ['2a00:1450::5']],

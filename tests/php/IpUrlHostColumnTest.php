@@ -113,11 +113,20 @@ final class IpUrlHostColumnTest extends TestCase
 			'address between hyphens'          => ['http://x-93.184.216.34-y.example/', [], 0],
 			'such a name, address in the path' => ['http://93.184.216.34-x.example/8.8.8.8', ['8.8.8.8'], 0],
 			'such a name, then a column'       => ['http://93.184.216.34-x.example,8.8.8.8', ['8.8.8.8'], 0],
+			'name with a numeric last label'   => ['http://93.184.216.34-x.8/', [], 0],
+			'name with a hex last label'       => ['http://93.184.216.34-x.0x10/', [], 0],
+			'name, last label no number'       => ['http://93.184.216.34-x.08/', [], 0],
+			'range that goes on in a name'     => ['http://1.0.0.0-1.255.255.254-x.1/', [], 0],
+			'such a name in brackets'          => ['http://[93.184.216.34-x.example]/', [], 0],
 
 			// A NUL in a host in brackets makes it invalid, as without them (issue #5514).
 			'NUL in brackets'                  => ["http://[93.184.216.3\x004]/x", [], 1],
 			'NUL in a mapped host'             => ["http://[::ffff:93.184.216.3\x004]/x", [], 1],
 			'NUL in brackets, address in path' => ["http://[93.184.216.3\x004]/8.8.8.8", ['8.8.8.8'], 1],
+			'NUL in a name in brackets'        => ["http://[93.184.216.3\x004.example]/x", [], 0],
+			'NUL, then a name, in brackets'    => ["http://[93.184.216.34\x00example]/x", [], 0],
+			'NUL and a port in brackets'       => ["http://[93.184.216.3\x004:80]/x", [], 0],
+			'NUL in a mapped name'             => ["http://[::ffff:93.184.216.3\x004.example]/x", [], 0],
 
 			// Leading zeros, past the 253 characters of a DNS name.
 			'padded hex host'                  => ["http://0x{$zeros}5db8d822/x", ['93.184.216.34'], 0],
