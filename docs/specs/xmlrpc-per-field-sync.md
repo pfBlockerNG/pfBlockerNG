@@ -734,3 +734,23 @@ win on upgrade; review and reapply intended transport choices in the upgraded UI
 Node-local activation and recovery state remain untouched. Whole-section sync also means an
 unseeded sender's absent DoT fields clear the receiver's explicit DoT choices; configure those
 choices on the sender first if needed. See `docs/misc/config-gateway.md` for downgrade semantics.
+
+## Amendment 2026-12-23: control characters (#5684)
+
+No page stores a control character in a synced setting, but a restored or edited configuration can hold one.
+
+- **Rule.** A policy value with a control character (C0, DEL or C1) stops the whole policy. The only exception is a line
+  break in a setting a page saves as base64 text (`PFB_SYNC_BASE64_FIELDS`: the DNSBL, suppression and feed allowlist
+  boxes and a group's Custom List) when the value without its line breaks is base64: the setup wizard stored its default
+  DNSBL Whitelist wrapped over several lines. Such a value is copied as it is.
+- **One check.** `pfb_sync_policy_control_error()` decides for both nodes over the policy projection, so a value that does
+  not sync never counts.
+- **Receiver.** It refuses the payload before any other check of step 1, records the reason and logs it.
+- **Sender.** Before it sends in `policy` scope it checks its own policy. A bad value holds the policy back: the manual
+  transport calls no target and the automatic hook returns no path, while pfSense still syncs its own sections. The attempt
+  is recorded as **not sent** with the reason, and logged. This reports what the sender itself knows; it still never learns
+  what a peer did.
+- **What the reason shows.** The kind of setting, a valid group or provider name (else its position), the row number, a
+  known field name and the escaped character. It never shows another part of the value, nor a key or name as sent. The other
+  refusals of step 1 keep their wording.
+- The legacy scopes are unchanged.

@@ -377,6 +377,33 @@ $pfb['base_rule_float'] = array('quick' => 'yes', 'floating' => 'yes', 'ipprotoc
 // Canonical action types supported by aggregate aliases; Native intentionally has no firewall rule.
 const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
 
+// What a control-character message may call a field of a section that is not in the registry; any other key is not shown.
+const PFB_SYNC_FIELD_NAMES = array(
+	'aliasname', 'description', 'action', 'cron', 'dow', 'schedule_override', 'schedule_weekday', 'schedule_hour', 'schedule_minute',
+	'sort', 'aliaslog', 'stateremoval', 'suppression_cidr', 'whois_convert', 'logging', 'order', 'filter_top1m', 'filter_alexa', 'custom',
+	'autoaddrnot_in', 'autoports_in', 'aliasports_in', 'autoaddr_in', 'autonot_in', 'aliasaddr_in', 'autoproto_in',
+	'autoaddrnot_out', 'autoports_out', 'aliasports_out', 'autoaddr_out', 'autonot_out', 'aliasaddr_out', 'autoproto_out',
+	'format', 'state', 'url', 'header', 'countries4', 'countries6',
+	'enable_rep', 'p24_max_var', 'enable_pdup', 'p24_pmax_var', 'enable_dedup', 'p24_dmax_var',
+	'ccwhite', 'ccblack', 'ccexclude', 'et_header', 'etblock', 'etmatch', 'et_update',
+	'blacklist_enable', 'blacklist_lang', 'blacklist_selected', 'blacklist_freq', 'blacklist_logging', 'title', 'xml', 'feed', 'size', 'selected',
+	'safesearch_enable', 'safesearch_youtube', 'safesearch_doh', 'safesearch_doh_list',
+);
+
+// A C0, DEL or C1 control character, in bytes: a value that is no valid UTF-8 is checked too.
+const PFB_SYNC_CONTROL_CHARACTER = '/[\x00-\x1F\x7F]|\xC2[\x80-\x9F]/';
+
+// The config/N fields a page saves as base64 text, by synced section: the setup wizard stored one of them wrapped over
+// several lines.
+const PFB_SYNC_BASE64_FIELDS = array(
+	'pfblockerng'              => array('pfb_feed_internal_allowlist'),
+	'pfblockerngipsettings'    => array('v4suppression', 'v6suppression'),
+	'pfblockerngdnsblsettings' => array('pfb_regex_list', 'pfb_noaaaa_list', 'pfb_gp_bypass_list', 'tld_wildcard_blacklist', 'tld_wildcard_exclusion', 'whitelist'),
+	'pfblockernglistsv4'       => array('custom'),
+	'pfblockernglistsv6'       => array('custom'),
+	'pfblockerngdnsbl'         => array('custom'),
+);
+
 /**
  * Work files the package keeps in its database folder under fixed names (earlier versions kept
  * them in /tmp; pfb_sweep_legacy_tmp() removes those). A Blacklist category must not take one of
@@ -31180,6 +31207,8 @@ function pfblockerng_sync_on_changes() {
 			// Every entry carries the digest of the payload this pass sent; the legacy scopes have none.
 			$attempts = array();
 			$digest   = $scope === 'policy' ? pfb_sync_policy_current_digest() : NULL;
+			$held     = $scope === 'policy' ? pfb_sync_policy_control_error(pfb_sync_stored_sections()) : NULL;
+			$logged   = FALSE;
 			foreach ($rs as $sh) {
 				// Only sync enabled replication targets
 				if ($sh['varsyncdestinenable']) {
@@ -31224,7 +31253,14 @@ function pfblockerng_sync_on_changes() {
 						$validate = FALSE;
 					}
 
-					if ($validate) {
+					if ($validate && $held !== NULL) {
+						if (!$logged) {
+							pfb_sync_policy_held($held);
+							$logged = TRUE;
+						}
+						pfb_logger("\n Sync with [ {$protocol}://{$sync_to_ip_display}:{$port} ] not sent: {$held}\n", 1);
+						$attempts[] = array('target' => "{$sync_to_ip_display}:{$port}", 'time' => time(), 'outcome' => 'held', 'error' => $held, 'digest' => $digest);
+					} elseif ($validate) {
 						pfb_logger("\n Sync with [ {$protocol}://{$sync_to_ip_display}:{$port} ] ...", 1);
 						$client_error = NULL;
 						$success = pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $password, $synctimeout, $client_error);
@@ -31520,6 +31556,85 @@ function pfb_sync_policy_digest(array $projection): string {
 }
 
 /**
+ * The first policy value of $sections (section name => stored subtree) that holds a control character, as the text the logs
+ * and the Sync page show, or NULL. The sender and the receiver both decide by it (docs/specs/xmlrpc-per-field-sync.md,
+ * "Control characters"). Line breaks in a base64 list field are allowed when the rest is base64. The text names a known
+ * field, a valid group name and the escaped character, never another part of the value nor a key or name as sent.
+ *
+ * @param array<string,mixed> $sections
+ */
+function pfb_sync_policy_control_error(array $sections): ?string {
+	$labels = array(
+		'pfblockerng'            => 'General settings',
+		'pfblockerngipsettings'  => 'IP settings',
+		'pfblockerngdnsblsettings' => 'DNSBL settings',
+		'pfblockernglistsv4'     => 'IPv4 group',
+		'pfblockernglistsv6'     => 'IPv6 group',
+		'pfblockerngdnsbl'       => 'DNSBL group',
+		'pfblockerngreputation'  => 'Reputation settings',
+		'pfblockerngblacklist'   => 'Blacklist settings',
+		'pfblockerngglobal'      => 'Feeds settings',
+		'pfblockerngsafesearch'  => 'SafeSearch settings',
+	);
+	$settings = pfb_sync_settings_sections();
+	// The longest name shown: the receiver's limit for IP groups; a DNSBL group name has none.
+	$group_length = array('pfblockernglistsv4' => 24, 'pfblockernglistsv6' => 24, 'pfblockerngdnsbl' => 64);
+
+	foreach (array_keys(pfb_sync_policy_projection($sections)) as $path) {
+		// Any other path is no setting: the receiver ignores it or refuses its shape.
+		if (preg_match('#^installedpackages/([^/]+)/(?:(config|item)/(\d+)/(?:row/(\d+)/)?)?([a-z_][a-z0-9_.-]*)$#D', (string) $path, $m) !== 1) {
+			continue;
+		}
+		[, $section, $list, $index, $row, $field] = $m;
+
+		// Read by its own keys: a key as sent may hold a '/' and read like the path of a setting.
+		$parent = $sections[$section];
+		$entry  = $list === '' ? $parent : ($parent[$list][$index] ?? NULL);
+		$node   = $row === '' ? $entry : ($entry['row'][$row] ?? NULL);
+		$value  = is_array($node) ? ($node[$field] ?? NULL) : NULL;
+		if (!is_string($value)) {
+			continue;
+		}
+
+		if ($list === 'config' && $row === '' && in_array($field, PFB_SYNC_BASE64_FIELDS[$section] ?? array(), TRUE)) {
+			$joined = str_replace(array("\r", "\n"), '', $value);
+			$bad    = preg_match(PFB_SYNC_CONTROL_CHARACTER, $joined, $found) === 1;
+			if (!$bad && strlen($joined) % 4 === 0 && preg_match('/^[A-Za-z0-9+\/]+={0,2}$/D', $joined) === 1) {
+				continue;
+			}
+			$value = $bad ? $joined : $value;
+		}
+		if (preg_match(PFB_SYNC_CONTROL_CHARACTER, $value, $found) !== 1) {
+			continue;
+		}
+
+		$label = $labels[$section] ?? 'GeoIP settings';
+		$name  = NULL;
+		if ($section === 'pfblockerngblacklist' && $list === 'item') {
+			$label = 'Blacklist provider';
+			$name  = $entry['xml'] ?? NULL;
+			$valid = pfb_blacklist_identity_valid($name) && !str_contains($name, ',') && strlen($name) <= 64;
+		} elseif ($list === 'config' && isset($group_length[$section])) {
+			$name  = $entry['aliasname'] ?? NULL;
+			$valid = is_string($name) && $name !== '0' && preg_match('/^\w+$/D', $name) === 1 && strlen($name) <= $group_length[$section];
+		} else {
+			$valid = NULL;
+		}
+		if ($valid !== NULL) {
+			$label .= $valid ? " \"{$name}\"" : ' ' . ((int) $index + 1);
+		}
+		if ($section === 'pfblockerngglobal') {
+			$field = 'feed_*';
+		} elseif (!isset($settings[$section]) && !in_array($field, PFB_SYNC_FIELD_NAMES, TRUE)) {
+			$field = 'a field this version does not know';
+		}
+		return "{$label} ({$section})" . ($row === '' ? '' : ', row ' . ((int) $row + 1)) . ", {$field}: control character "
+		    . sprintf('\x%02X', ord(substr($found[0], -1)));
+	}
+	return NULL;
+}
+
+/**
  * pfb_sync_policy_merge — apply a sender's policy snapshot to a receiver's sections
  * (issue #3451; docs/specs/xmlrpc-per-field-sync.md, "Receive merge").
  *
@@ -31544,7 +31659,8 @@ function pfb_sync_policy_digest(array $projection): string {
  * and writes them unescaped) cannot be classified and is ignored at every depth; digit-only keys are
  * valid only as list positions.
  *
- * Both inputs are validated whole before anything is built. A malformed shape, a leaf that is
+ * Both inputs are validated whole before anything is built. An incoming value with a control character throws the text of
+ * pfb_sync_policy_control_error(). A malformed shape, a leaf that is
  * neither a string nor [], a feed Header that pfb_normalize_row_header() would change, or a missing
  * or duplicate row identity throws \InvalidArgumentException naming the section path (integer
  * segments only; every key shows as '*'); the message never carries a value. An aliasname is the
@@ -31733,6 +31849,12 @@ function pfb_sync_policy_merge(array $incoming, array $current, ?array &$ignored
 		return $out === array() && $iv === NULL ? NULL : $out;
 	};
 
+	// First, so that the refusal names the field, an identity included.
+	$control = pfb_sync_policy_control_error($incoming);
+	if ($control !== NULL) {
+		throw new \InvalidArgumentException($control);
+	}
+
 	$sections = pfblockerng_sync_sections(TRUE);
 	foreach ($sections as $s) {
 		$inc = $incoming[$s] ?? NULL;
@@ -31876,6 +31998,11 @@ function pfblockerng_do_xmlrpc_sync($sync_to_ip, $port, $protocol, $username, $p
 	}
 }
 
+// Logs why this node holds its policy back: a receiver would refuse it whole.
+function pfb_sync_policy_held(string $held): void {
+	logger(LOG_WARNING, localize_text('XMLRPC policy sync not sent: %s. Save that setting again on its own page.', $held), LOG_PREFIX_PKG_PFBLOCKERNG);
+}
+
 function pfblockerng_plugin_xmlrpc_send() {
 	global $pfb;
 
@@ -31891,7 +32018,14 @@ function pfblockerng_plugin_xmlrpc_send() {
 	// issue #3452: only the stored leaf selects a scope; the registry default never sends.
 	$scope = pfb_sync_stored_scope();
 	if ($scope === 'policy') {
-		$paths = [PFB_SECTIONS['sync'] . '/syncscope', ...array_keys(pfb_sync_policy_projection(pfb_sync_stored_sections()))];
+		$stored = pfb_sync_stored_sections();
+		$held   = pfb_sync_policy_control_error($stored);
+		if ($held !== NULL) {
+			pfb_sync_policy_held($held);
+			pfb_sync_send_record(array(array('target' => 'pfSense HA sync', 'time' => time(), 'outcome' => 'held', 'error' => $held, 'digest' => pfb_sync_policy_current_digest())), $pfb['dbdir']);
+			return [];
+		}
+		$paths = [PFB_SECTIONS['sync'] . '/syncscope', ...array_keys(pfb_sync_policy_projection($stored))];
 		pfb_sync_send_record(array(array('target' => 'pfSense HA sync', 'time' => time(), 'outcome' => 'handed', 'digest' => pfb_sync_policy_current_digest())), $pfb['dbdir']);
 		return $paths;
 	}
@@ -32126,7 +32260,7 @@ function pfb_sync_send_state_read(string $dbdir): array {
 	$state['time'] = is_int($data['time'] ?? NULL) ? $data['time'] : NULL;
 	foreach (is_array($data['attempts'] ?? NULL) ? $data['attempts'] : array() as $entry) {
 		if (!is_array($entry) || !is_string($entry['target'] ?? NULL) || !is_int($entry['time'] ?? NULL)
-		    || !in_array($entry['outcome'] ?? NULL, array('sent', 'failed', 'handed'), TRUE)) {
+		    || !in_array($entry['outcome'] ?? NULL, array('sent', 'failed', 'handed', 'held'), TRUE)) {
 			continue;
 		}
 		$attempt = array('target' => $entry['target'], 'time' => $entry['time'], 'outcome' => $entry['outcome']);
@@ -32255,6 +32389,7 @@ function pfb_sync_sender_panel(array $send): string {
 			'sent'   => 'sent, acceptance unconfirmed',
 			'failed' => 'failed' . (is_string($error) && $error !== '' ? ': ' . $e($error) : ''),
 			'handed' => 'handed to pfSense HA sync',
+			'held'   => 'not sent' . (is_string($error) && $error !== '' ? ': ' . $e($error) : ''),
 			default  => 'unknown result',
 		};
 		$digest = $attempt['digest'] ?? NULL;
@@ -32267,7 +32402,7 @@ function pfb_sync_sender_panel(array $send): string {
 	}
 	return '<div class="panel panel-default" id="pfb-sync-sender"><div class="panel-heading"><h2 class="panel-title">Sender: last sync attempts</h2></div><div class="panel-body">'
 	    . '<table class="table table-condensed"><thead><tr><th>Target</th><th>Time</th><th>Payload digest</th><th>Result</th></tr></thead><tbody>' . $rows . '</tbody></table>'
-	    . '<p class="help-block">A returned call does not show what the peer did with it; the receiving firewall\'s own <strong>Sync</strong> page shows its receive. A failure shows its class; the system log keeps the client\'s full message.</p></div></div>';
+	    . '<p class="help-block">A returned call does not show what the peer did with it; the receiving firewall\'s own <strong>Sync</strong> page shows its receive. A failure shows its class; the system log keeps the client\'s full message. <strong>Not sent</strong> names a setting that holds a control character: save it again on its own page.</p></div></div>';
 }
 
 /*
