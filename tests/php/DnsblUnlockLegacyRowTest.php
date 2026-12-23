@@ -70,6 +70,13 @@ final class DnsblUnlockLegacyRowTest extends TestCase
 		$this->assertSame(['ads.example', 'track.example.net'], pfb_dnsbl_unlock_lines());
 	}
 
+	public function testRowWithAnInvisibleCharacterAfterItsRootDotReachesTheManifestWithoutIt(): void
+	{
+		file_put_contents($this->store, "ads.example.\u{FE00},DNSBL\n");
+
+		$this->assertSame(['ads.example.'], pfb_dnsbl_unlock_lines());
+	}
+
 	public function testLeadingDotRowLocksAgainFromThePanel(): void
 	{
 		file_put_contents($this->store, "ads.example,python\n.com,python\n");
