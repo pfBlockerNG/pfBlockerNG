@@ -158,6 +158,8 @@ func TestACLConfigUnboundCannotLoadForwardsEverythingAndLogsOnce(t *testing.T) {
 		"brace pattern":          {"unbound.conf": head + "include: {dir}/{a,b}.conf\n", "a.conf": "", "b.conf": ""},
 		"include without a path": {"unbound.conf": head + "include:\n"},
 		"malformed glob":         {"unbound.conf": head + "include: {dir}/[.conf\n"},
+		// The last component .* also matches the directories . and .. (TestACLGlobDotComponentMatchesDotAndDotDot).
+		"glob whose last component is .*": {"unbound.conf": head + "include: {dir}/d/.*\n", "d/.x.conf": ""},
 	}
 	for name, files := range cases {
 		t.Run(name, func(t *testing.T) {

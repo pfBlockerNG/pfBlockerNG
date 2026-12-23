@@ -406,6 +406,34 @@ func TestACLGlobWildcardStillDoesNotMatchDotNames(t *testing.T) {
 	}
 }
 
+// A component that starts with a dot also matches . and .., which a directory listing never names, as glob(3) does:
+// Unbound 1.26.2 reads acl.d/./rows.conf, acl.d/../rows.conf and acl.d/.hid/rows.conf for acl.d/.*/rows.conf, and
+// only acl.d/../rows.conf for acl.d/.?/rows.conf.
+func TestACLGlobDotComponentMatchesDotAndDotDot(t *testing.T) {
+	cases := []struct {
+		name, include string
+		want          map[string]ACLAction
+	}{
+		{"star", "{dir}/acl.d/.*/rows.conf", map[string]ACLAction{"10.1.1.1": ACLDrop, "10.2.2.2": ACLDrop, "10.3.3.3": ACLDrop}},
+		{"question mark", "{dir}/acl.d/.?/rows.conf", map[string]ACLAction{"10.1.1.1": ACLRefuse, "10.2.2.2": ACLDrop, "10.3.3.3": ACLRefuse}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			a, _, log := newACLTree(t, map[string]string{
+				"unbound.conf":         "include: " + c.include + "\n",
+				"acl.d/rows.conf":      "access-control: 10.1.1.1/32 deny\n", // through acl.d/.
+				"rows.conf":            "access-control: 10.2.2.2/32 deny\n", // through acl.d/..
+				"acl.d/.hid/rows.conf": "access-control: 10.3.3.3/32 deny\n",
+			})
+			c.want["192.0.2.1"] = ACLRefuse
+			checkAll(t, a, c.want)
+			if strings.Contains(log.joined(), "forwarding every query") || strings.Contains(log.joined(), "keeping the last good rules") {
+				t.Errorf("the include must load; log:\n%s", log.joined())
+			}
+		})
+	}
+}
+
 // A literal last component that is not there matches nothing. The rows beside that include stay in force.
 func TestACLGlobAbsentLiteralComponentMatchesNothing(t *testing.T) {
 	a, _, log := newACLTree(t, map[string]string{
