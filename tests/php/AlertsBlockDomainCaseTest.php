@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -161,6 +162,102 @@ final class AlertsBlockDomainCaseTest extends TestCase
 		$this->assertStringContainsString('already exists in DNSBL Group', $run['message']);
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'an unchanged list is not saved again');
 		$this->assertSame([], $run['calls'], 'an unchanged list reloads nothing');
+	}
+
+	/** @return array<string, array{bool, list<string>, list<string>, string}> */
+	public static function wildcardEntriesThatStay(): array
+	{
+		return [
+			'"2. Block", the name\'s own wildcard'          => [FALSE, ['.ads.partner.example'], ['.ads.partner.example'],
+				'[ .ads.partner.example ]'],
+			'"2. Block", a parent wildcard'                => [FALSE, ['.partner.example'], ['.partner.example'], '[ .partner.example ]'],
+			'"1. Wildcard Block", a parent wildcard'       => [TRUE, ['.partner.example'], ['.partner.example'], '[ .partner.example ]'],
+			'"2. Block", the exact entry and a parent'     => [FALSE, ['ads.partner.example', '.partner.example'], ['.partner.example'],
+				'[ .partner.example ]'],
+			'"1. Wildcard Block", its own and a parent'    => [TRUE, ['.ads.partner.example', '.partner.example'], ['.partner.example'],
+				'[ .partner.example ]'],
+			'"2. Block", its own and a parent'             => [FALSE, ['.ads.partner.example', '.partner.example'],
+				['.ads.partner.example', '.partner.example'], '[ .ads.partner.example ], [ .partner.example ]'],
+			'"1. Wildcard Block", a wildcard of the TLD'  => [TRUE, ['.example'], ['.example'], '[ .example ]'],
+		];
+	}
+
+	/**
+	 * Issue #5400. Given  a wildcard whitelist entry that covers the name, and that the chosen Block does not remove
+	 * When   the name is blocked
+	 * Then   the entry stays, and the page says which entry still whitelists the name
+	 *
+	 * @param list<string> $entries
+	 * @param list<string> $kept
+	 */
+	#[DataProvider('wildcardEntriesThatStay')]
+	public function testBlockNamesAWildcardEntryThatStillWhitelistsTheName(bool $wildcard, array $entries, array $kept, string $named): void
+	{
+		$run = $this->block('ads.partner.example', $wildcard, [...$entries, 'keep.example.org']);
+
+		$this->assertSame([...$kept, 'keep.example.org'], $run['whitelist'], 'only the entries the chosen Block removes are gone');
+		$this->assertSame(['ads.partner.example'], $run['custom']);
+		$this->assertStringContainsString("[ ads.partner.example ] is still whitelisted by {$named}: delete it from the DNSBL Whitelist "
+			. 'to block the name.', urldecode($run['message']));
+	}
+
+	/**
+	 * Issue #5400. Given  only exact entries of the name, or an entry the wildcard Block removes, or a wildcard of another
+	 * name
+	 * When   the name is blocked
+	 * Then   the page says nothing of an entry that still whitelists it
+	 *
+	 * @param list<string> $entries
+	 */
+	#[TestWith([FALSE, ['ads.partner.example', 'www.ads.partner.example']])]
+	#[TestWith([TRUE, ['.ads.partner.example']])]
+	#[TestWith([FALSE, ['.other.partner.example', '.partner.example.org']])]
+	public function testBlockNamesNoEntryWhenNoneStillWhitelistsTheName(bool $wildcard, array $entries): void
+	{
+		$run = $this->block('ads.partner.example', $wildcard, [...$entries, 'keep.example.org']);
+
+		$this->assertStringNotContainsString('still whitelisted', urldecode($run['message']));
+		$this->assertNotContains('ads.partner.example', $run['whitelist']);
+	}
+
+	/**
+	 * Issue #5400. Given  a whitelisted name and a CNAME entry whose comment names it with capital letters
+	 * When   the name is blocked
+	 * Then   the CNAME entry goes with it
+	 */
+	public function testBlockRemovesACnameEntryWhoseCommentHasCapitals(): void
+	{
+		$run = $this->block('ads.partner.example', FALSE,
+			['ads.partner.example', 'edge.example.net # CNAME for (ADS.Partner.example)', 'keep.example.org']);
+
+		$this->assertSame(['keep.example.org'], $run['whitelist']);
+	}
+
+	/**
+	 * Issue #5400. Given  a whitelisted name and a CNAME entry whose comment names it with capital letters
+	 * When   the name's whitelist entry is deleted from the page (the trash can)
+	 * Then   the CNAME entry goes with it, and an unrelated entry stays
+	 */
+	public function testDeletingAWhitelistEntryRemovesACnameEntryWhoseCommentHasCapitals(): void
+	{
+		$source = php_strip_whitespace(self::ALERTS_PHP);
+		$start = strpos($source, "case 'delete_domain':");
+		$end = strpos($source, "case 'delete_exclusion':", (int) $start);
+		$this->assertNotFalse($start, 'anchor: the delete_domain case');
+		$this->assertNotFalse($end, 'anchor: the delete_exclusion case after it');
+		$namespace = 'AlertsDeleteDomainCase' . bin2hex(random_bytes(4));
+		eval("namespace {$namespace}; use PfbConfig;"
+			. 'function pfb_unlock(...$args): void {}'
+			. 'function handler(string $entry, array $clists): void { global $pfb; $dnsbl_unlock = []; $type = ""; $dnsbl_py_changes = FALSE;'
+			. ' switch ($_POST["entry_delete"]) { ' . substr($source, $start, $end - $start) . ' } }');
+
+		$whitelist = ['ads.partner.example', 'edge.example.net # CNAME for (ADS.Partner.example)', 'keep.example.org'];
+		PfbConfig::write('dnsbl/whitelist', base64_encode(implode("\r\n", $whitelist)));
+		$_POST = ['entry_delete' => 'delete_domain'];
+		("{$namespace}\\handler")('ads.partner.example',
+			['dnsblwhitelist' => ['data' => $this->stored((string) PfbConfig::read('dnsbl/whitelist'))]]);
+
+		$this->assertSame(['keep.example.org'], array_keys($this->stored((string) PfbConfig::read('dnsbl/whitelist'))));
 	}
 
 	private function replyRow(string $domain): string
