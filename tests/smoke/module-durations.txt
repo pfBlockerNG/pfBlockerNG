@@ -116,7 +116,7 @@ test_smoke_3393_ipv6_deny.py::test_fw_self_outbound_v6_twin_drops_firewall_egres
 test_smoke_3393_ipv6_deny.py::test_v6_deny_rule_drops_client_egress[deny-both-floating-on] 7.53
 test_smoke_3393_ipv6_deny.py::test_v6_deny_rule_drops_client_egress[deny-outbound-floating-off] 7.47
 test_smoke_3393_ipv6_deny.py::test_v6_deny_rule_drops_client_egress[deny-outbound-floating-on] 19.03
-test_smoke_5138_simulate.py 292.26
+test_smoke_5138_simulate.py 297.76
 test_smoke_5138_simulate.py::test_a_connection_into_an_ipsec_tunnel[ipv4] 10.63
 test_smoke_5138_simulate.py::test_a_connection_into_an_ipsec_tunnel[ipv6] 4.55
 test_smoke_5138_simulate.py::test_a_connection_into_an_ipsec_tunnel[translated] 5.20
@@ -161,6 +161,7 @@ test_smoke_5138_simulate.py::test_pf_passes_and_translates_what_the_simulator_sa
 test_smoke_5138_simulate.py::test_pf_passes_and_translates_what_the_simulator_says[reflection] 2.52
 test_smoke_5138_simulate.py::test_the_firewalls_own_address_as_a_source_passes_the_check_of_its_route 1.88
 test_smoke_5138_simulate.py::test_the_firewalls_own_connection_into_an_ipsec_tunnel 3.21
+test_smoke_5138_simulate.py::test_the_firewalls_own_ipv6_connection_needs_a_route_before_the_tunnel 5.50
 test_smoke_5138_simulate.py::test_the_reader_reads_every_loaded_rule 82.62
 test_smoke_5138_simulate.py::test_which_translation_decides_is_unknown_when_pf_versions_differ[anchor-and-main] 0.77
 test_smoke_5138_simulate.py::test_which_translation_decides_is_unknown_when_pf_versions_differ[two-anchors] 0.85
