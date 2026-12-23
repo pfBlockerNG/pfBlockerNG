@@ -1,6 +1,7 @@
 package worklist
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
@@ -57,5 +58,43 @@ func TestAnApplyKeepsTheMarkerOfACategoryItCannotRun(t *testing.T) {
 	}
 	if porn := got["UT1_porn_x"]; porn.Stopped != "" || porn.Change.Verdict != feedstage.VerdictChanged || porn.Marker != c.marker() {
 		t.Errorf("UT1_porn_x: %+v, want changed, carrying the marker", porn)
+	}
+}
+
+// Issue #5555: a category selected after its provider's download was built is built by an apply, as a feed whose list was
+// never published is, when the provider's file of it is there.
+
+// Scenario: an apply builds a selected category that was never published
+//
+//	Given published categories ads and porn-x, no marker, and the categories games, whose file the provider's folder holds,
+//	and absent, whose file it does not hold, selected later
+//	When an apply runs, and a scheduled Update with nothing named
+//	Then the apply builds games as changed, carrying no marker, and leaves absent out; the scheduled Update does nothing
+func TestAnApplyBuildsASelectedCategoryNeverPublished(t *testing.T) {
+	c := newCategoryFixture(t)
+	c.publish(t)
+	writeFile(t, filepath.Join(c.db, "UT1", "UT1_games"), "games.example\n")
+	providers := c.in.Settings["schedule"]["categoryProviders"].([]any)
+	providers[0].(map[string]any)["categories"] = "ads,porn-x,games,absent"
+	in := c.in
+	in.Trigger = "apply"
+	plan := build(t, in)
+	var names []string
+	for _, item := range plan.Items {
+		names = append(names, item.Feed.Name)
+	}
+	if plan.Decision != Now || len(plan.Items) != 1 {
+		t.Fatalf("apply: decision %q, items %q, want now with UT1_games alone", plan.Decision, names)
+	}
+	if games := plan.Items[0]; games.Feed.Name != "UT1_games" || games.Stopped != "" ||
+		games.Change.Verdict != feedstage.VerdictChanged || games.Marker != "" {
+		t.Errorf("UT1_games: %+v, want changed, without a marker", games)
+	}
+	if len(plan.PendingFeeds) != 0 {
+		t.Errorf("pending = %q, want none: a category is never a pending feed", plan.PendingFeeds)
+	}
+	in.Trigger = "scheduled"
+	if plan := build(t, in); plan.Decision != Nothing {
+		t.Errorf("scheduled: decision %q, want nothing: a category never published makes no Update due", plan.Decision)
 	}
 }

@@ -172,7 +172,7 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		// an apply reads the folders of the kinds it has a stage for: it runs the pending feeds, every feed whose list was never
 		// published (a group a page save or an HA receive added), the custom lists (#3977: a page save's apply rebuilds a
 		// custom list it edited; one left as it was compares equal), and the Blacklist categories of a provider downloaded anew
-		// (#5500: a download the window held back)
+		// (#5500: a download the window held back) or never published, from the file the provider's folder holds (#5555)
 		want = func(id string) bool {
 			kind, _, _ := strings.Cut(id, ":")
 			return b.pending[id] || kind == "custom" || in.Stages[kind] != nil || kind == "blacklist" && in.Stages["dnsbl"] != nil
@@ -188,7 +188,7 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 			if !c.feed.Custom && c.marker == "" && c.stop == "" && !b.never(c) && !fetched(c) {
 				b.pending[c.feed.ID] = true
 			}
-			if b.pending[c.feed.ID] || c.feed.Custom || c.marker != "" && present(c.marker) {
+			if b.pending[c.feed.ID] || c.feed.Custom || c.marker != "" && (present(c.marker) || unpublished(c)) {
 				kept = append(kept, c)
 			}
 		}
@@ -200,7 +200,8 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		plan = b.scheduled(cands)
 	case in.Trigger == "apply":
 		// the pending feeds, which settle adds, the custom lists, as a pass runs them, and the categories of a new download, as
-		// the walk runs them (a stopped one carries the marker, which keeps it): no probe, no outcome, no Extras
+		// the walk runs them (a stopped one carries the marker, which keeps it), or never published: no probe, no outcome, no
+		// Extras
 		plan = Plan{Decision: Now}
 		for _, c := range cands {
 			switch {
@@ -374,6 +375,12 @@ func (b *builder) deferred(plan Plan, cands []candidate, changed []string, done 
 // fetched reports whether c's lists and the download they came from are there: lists put back after a reboot have none (#5002).
 func fetched(c candidate) bool {
 	return feedstage.ListsPublished(c.dir, c.feed) && present(c.path(".orig"))
+}
+
+// unpublished reports whether c is a Blacklist category that can run and was never published, whose file the provider's
+// folder holds: a category the download lacks is left to the provider's next download, which runs and reports it.
+func unpublished(c candidate) bool {
+	return c.stop == "" && !fetched(c) && regularExists(strings.TrimPrefix(c.feed.Source, "file://"))
 }
 
 // pass is a pass without a check (the former PHP sync_package_pfblockerng() called directly): every feed of the scope, a feed

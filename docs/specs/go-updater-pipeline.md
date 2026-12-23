@@ -213,6 +213,15 @@ download. A category without a saved download is downloaded from the new file, a
 marker is consumed as after a `force` `download` or `both`. Before, the Reload consumed the marker, so the new download stayed
 unused until the provider's next download (`go/pfb_core/update/stages.go` `runFeeds`).*
 
+*Amendment 2026-12-23 (issue #5555): an `apply` Update also builds a selected Blacklist category that can run and was never
+published (no published list or no saved download, as `fetched` reads a feed), when the provider's folder holds its file,
+with or without the provider's marker: a category selected after its provider's download was built. One whose file is not
+there is left out: it fails nothing and starts nothing, and the provider's next download runs it and reports it. A scheduled
+Update is unchanged: its walk runs a category only by its provider's marker, as it checks an ordinary feed only when it is
+named or failed, and its pass, as for an ordinary feed, builds a category without its lists; such a category makes no
+scheduled Update due. Before, only a manual Update or the provider's next download built the category
+(`go/pfb_core/update/worklist/worklist.go` `Build`).*
+
 ### 4. Locks
 
 | Lock today | Where | After |
