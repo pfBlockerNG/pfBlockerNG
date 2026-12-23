@@ -35,9 +35,10 @@ text is shown itself.
 3. Write no HTML. `**bold**` and `` `code` `` are the only markup, and only `pfb_text_html()` turns them into HTML. The page adds paragraphs,
    lists and line breaks.
 4. Use the key as a string literal in the call, so that the test finds it.
+5. Leave in PHP what is no wording but a value, such as the suffix `auto rule` that pfBlockerNG puts on its rules.
 
 `tests/php/InterfaceTextsTest.php` refuses a key without an English text, a key that no code uses, a call without a value its text takes,
-an unsorted file and HTML in `en.json`.
+an unsorted `en.json`, and HTML or markup that does not end in any language file.
 
 ## Add a language
 
@@ -45,4 +46,10 @@ an unsorted file and HTML in `en.json`.
    variant.
 2. Translate the values. Keep the keys, the placeholders and the names in `` `code` ``. Placeholders may change their order.
 3. Leave out what is not translated yet: it is shown in English.
-4. Open a pull request against `devel`. The test refuses a key that `en.json` does not have and a translation with other placeholders.
+4. Keep `**` and backticks in pairs, and use neither in a label or another text whose English has none.
+5. A bold name of a page, field or button that is still shown in English stays in English, so that it matches the screen.
+6. Save the file as UTF-8 without a byte order mark.
+7. To see the result, copy the file to `/usr/local/pkg/pfblockerng/i18n/` on a pfSense test system, choose the language in
+   **System > General Setup** and open **Firewall > pfBlockerNG > IP**.
+8. Open a pull request against `devel`. The test refuses a key that `en.json` does not have, other placeholders, HTML, and
+   markup that does not end or stands in a label.
