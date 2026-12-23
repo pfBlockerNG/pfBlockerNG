@@ -157,10 +157,12 @@ func TestTheConfiguredConnectionLimitsRefuseTheConnectionOverThem(t *testing.T) 
 		requireTCPClosed(t, dialPlainTCP(t, r.plain))
 	})
 	t.Run("DoH", func(t *testing.T) {
-		r, _ := newLimitsRig(t, Limits{DoHConns: 2})
+		r, d := newLimitsRig(t, Limits{DoHConns: 2})
 		dialPlainTCP(t, r.doh)
 		dialPlainTCP(t, r.doh)
-		requireTCPClosed(t, dialPlainTCP(t, r.doh)) // accepted in order, so the two before it are counted
+		over := dialPlainTCP(t, r.doh)                           // accepted in order, so the two before it are counted
+		requireReached(t, r, d, "DoH client limit of 2 reached") // a connection let in is closed too, by the handshake's limit
+		requireTCPClosed(t, over)
 	})
 	t.Run("DoQ", func(t *testing.T) {
 		r, _ := newLimitsRig(t, Limits{DoQConns: 2})
