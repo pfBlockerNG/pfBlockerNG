@@ -1,9 +1,11 @@
 package update
 
 import (
+	"fmt"
 	"maps"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -103,4 +105,30 @@ func TestATypedListWithoutAReputationNetworkKeepsItsRows(t *testing.T) {
 	settings := ipSettings([]any{customOf("A", "Deny_Both", false)}, nil)
 	settings["policy/ip"] = map[string]any{"suppressionV4": []any{map[string]any{"cidr": "192.0.2.4/32"}, map[string]any{"cidr": "198.51.100.7/32"}}}
 	wantBodies(t, s, IPInput{Settings: settings}, map[string][]string{"ip-set/A/ipv4": {"192.0.2.0/28", "192.0.2.4", "198.51.100.0/24"}})
+}
+
+// Scenario: the one row that stands for a full /24 follows the same rule with Reputation off (issue #5746)
+// GIVEN De-Duplication or CIDR Aggregation on, a typed list of 254 addresses of a /24, and the 255th and one of the 254 suppressed
+// WHEN the sets are built
+// THEN the 255th address is left out, and the typed one stays.
+func TestAFullNetworkOfATypedListIsOpenedWhereNothingWasTyped(t *testing.T) {
+	t.Parallel()
+	var hosts strings.Builder
+	for i := range 254 {
+		fmt.Fprintf(&hosts, "192.0.2.%d\n", i)
+	}
+	for _, stage := range []string{"dedup", "aggregate"} {
+		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
+			s := ipTree(t)
+			parsed(t, s, "A_custom_v4", hosts.String())
+			settings := ipSettings([]any{customOf("A", "Deny_Both", false)}, nil)
+			settings["policy/ip"] = map[string]any{stage: true, "suppressionV4": []any{map[string]any{"cidr": "192.0.2.255/32"}, map[string]any{"cidr": "192.0.2.7/32"}}}
+			wantBodies(t, s, IPInput{Settings: settings}, nil)
+			rows := body(t, s.Store, "ip-set/A/ipv4")
+			if rowsHold(t, rows, "192.0.2.255") || !rowsHold(t, rows, "192.0.2.254") || !rowsHold(t, rows, "192.0.2.7") {
+				t.Errorf("expected the /24 without 192.0.2.255, actual %q", rows)
+			}
+		})
+	}
 }

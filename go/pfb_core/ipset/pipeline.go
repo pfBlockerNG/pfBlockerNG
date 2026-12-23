@@ -301,9 +301,9 @@ func (p *Pipeline) Pass(changed []string, set map[string]string) PassOut {
 				if f.Kind != TypedCustom {
 					s := Suppress(SuppressIn{Family: family, Members: text, Holes: holes})
 					rows, applied = s.Members, s.Applied
-				} else if family == V4 { // Reputation is IPv4's
+				} else if family == V4 && (cfg.Rep || cfg.DRep || cfg.PRep || (cfg.Dup || cfg.Agg) && hasFull24(textRows(p.text[f.Name]))) {
+					// only a /24 that a stage made, which are IPv4's, can hold what nobody typed
 					rows, applied = suppressTyped(text, p.text[f.Name], *holes)
-					rows = slices.DeleteFunc(rows, func(r string) bool { return r == cfg.Placeholder })
 					own := func(r string) bool { return strings.HasPrefix(r, f.Name+" ") }
 					if applied && cfg.Dup && !slices.ContainsFunc(p.master, own) {
 						p.master = append(p.master, f.Name+" ") // the /24 of another list took every row: a place for withRows

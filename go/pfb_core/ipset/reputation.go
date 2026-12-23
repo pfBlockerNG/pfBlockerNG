@@ -115,6 +115,19 @@ func minus(rows []string, remove func(string) bool) []string {
 	return kept
 }
 
+// hasFull24 reports whether full24 would make a /24 of rows.
+func hasFull24(rows []string) bool {
+	count := map[string]int{}
+	for _, r := range rows {
+		if n := strings.LastIndexByte(r, '.'); n >= 0 {
+			if count[r[:n]]++; count[r[:n]] > 253 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // full24 is the _255 stage: the rows inside a /24 whose key more than 253 rows have become the one row "key.0/24".
 func full24(rows []string) []string {
 	count := map[string]int{}
