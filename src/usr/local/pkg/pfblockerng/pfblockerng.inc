@@ -22122,6 +22122,18 @@ function pfb_alias_list_files(string $alias): string {
 }
 
 
+// grep -e arguments for the prefix round of find_reported_header() and pfb_find_reported_headers():
+// lines that start with the host's first octet (IPv6: first group), and (issue #5456) every entry
+// wider than /8 (IPv6: /16), which can start with another number.
+function pfb_reported_header_prefix_args($query, bool $v4_type): string {
+	$patterns = $v4_type ? array("^{$query}\.", '/[0-7]$') : array("^{$query}:", '/[0-9]$', '/1[0-5]$');
+	foreach ($patterns as $index => $pattern) {
+		$patterns[$index] = '-e ' . escapeshellarg($pattern);
+	}
+	return implode(' ', $patterns);
+}
+
+
 // Determine the header which Alerted an IP address and return the header name
 function find_reported_header($ip, $pfbfolder, $geoip=FALSE) {
 	global $pfb;
@@ -22155,10 +22167,10 @@ function find_reported_header($ip, $pfbfolder, $geoip=FALSE) {
 		$v4_type = FALSE;
 		if (substr_count($ip, ':') > 1) {
 			$query		= strstr($ip, ':', TRUE);	// IPv6 Prefix
-			$query_esc	= escapeshellarg("^{$query}:");
+			$query_esc	= pfb_reported_header_prefix_args($query, FALSE);
 		} else {
 			$query		= strstr($ip, '.', TRUE);	// IPv4 Octet #1
-			$query_esc	= escapeshellarg("^{$query}\.");
+			$query_esc	= pfb_reported_header_prefix_args($query, TRUE);
 			$v4_type	= TRUE;
 		}
 
@@ -22663,9 +22675,9 @@ function pfb_find_reported_headers(array $hosts, $pfbfolder, $geoip = FALSE, ?ar
 
 	foreach ($groups as $group) {
 		if ($group['v4_type']) {
-			$query_esc = escapeshellarg("^{$group['query']}\.");
+			$query_esc = pfb_reported_header_prefix_args($group['query'], TRUE);
 		} else {
-			$query_esc = escapeshellarg("^{$group['query']}:");
+			$query_esc = pfb_reported_header_prefix_args($group['query'], FALSE);
 		}
 
 		$result = array();
