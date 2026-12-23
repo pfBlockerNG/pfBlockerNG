@@ -7254,7 +7254,8 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
  * config.xml with one write_config(), taking no lock (issue #5330): each changed `dns` field in its registered key, and each feed
  * projection merged into its section (pfb_core_feed_merge(), issue #3937) and `schedule` merged into its keys (pfb_core_schedule_merge(),
  * issue #3941) and each table-driven projection merged into its keys (pfb_core_table_merge(), issue #4031); `ingest` is never written (a write that changes it is `invalid_argument`), nor is a Blacklist provider's title or feed (issue #3978, the same way). It compares no
- * revision (pfSense's last writer wins with the whole file) and refuses with `unavailable` when it could not change config.xml (a refused write_config(), a client-IP metrics privacy step that failed). A malformed request is `invalid_argument` and touches nothing.
+ * revision (pfSense's last writer wins with the whole file) and refuses with `unavailable` when it could not change config.xml (a refused write_config(), a client-IP metrics privacy step that failed). A malformed request is `invalid_argument` and touches nothing,
+ * except that a malformed `read` may version an empty pending marker (issue #5513), which stays pending.
  * The interface lookup runs at most once per request. Calls Core, which waits on this, only for its DNS statistics methods: the client-IP
  * privacy step (pfb_metrics_client_save(), issue #4449).
  *

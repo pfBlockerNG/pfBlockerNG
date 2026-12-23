@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #4031 (docs/specs/go-updater-pipeline.md §8.6): the settings adapter's read answers the pending-changes token beside the
- * settings, as `platform.pendingToken`, taken before the settings are read as sync_package_pfblockerng() takes it at its start. The
+ * settings, as `platform.pendingToken`, taken before the configuration is read. The
  * Core Updater hands it back unread and the Outpost apply settles exactly that token, so a change marked while the Update ran stays
  * pending. The token is opaque: a token the apply takes is carried whole; any other is answered as none (issue #4263), never
  * altered or truncated.
