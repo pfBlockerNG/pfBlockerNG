@@ -25,6 +25,9 @@ use PHPUnit\Framework\TestCase;
  *
  *   Scenario: an alias with no list file does not change the action folder
  *     A block row whose alias has no list file keeps the deny and native globs.
+ *
+ *   Scenario: alias list files already in the action's folders add nothing
+ *     Only the alias's files in other folders are added to the row's folder.
  */
 #[CoversFunction('pfb_ip_render_query')]
 #[CoversFunction('pfb_ip_render_attribution')]
@@ -252,6 +255,43 @@ final class AlertsIpAliasListsTest extends TestCase
 			$expected,
 			$actual,
 			"expected the block action folder\nexpected: {$expected}\nactual: {$actual}"
+		);
+	}
+
+	/**
+	 * Scenario: alias list files already in the action's folders add nothing.
+	 *
+	 * Given: a block row whose alias records DenyFeed_v4, and denydir/DenyFeed_v4.txt exists;
+	 *        a pass row whose alias records DenyFeed_v4 and PermitFeed_v4, both files present.
+	 * When: the page builds each row's query.
+	 * Then: the block row keeps the deny and native globs a block row uses today; the pass row
+	 *       adds only the deny file, after the permit and native globs.
+	 */
+	public function test_alias_list_files_inside_the_action_folders_add_nothing(): void
+	{
+		$pfb = $GLOBALS['pfb'];
+		$this->writeList('denydir', 'DenyFeed_v4', '198.51.100.40');
+		$this->writeList('permitdir', 'PermitFeed_v4', '198.51.100.41');
+		$this->assertTrue(
+			pfb_alias_members_settle(['pfB_DenyGroup_v4' => 'DenyFeed_v4,', 'pfB_Mixed_v4' => 'DenyFeed_v4,PermitFeed_v4,'], true),
+			'expected the member record to be written'
+		);
+
+		$expected = [
+			'block' => "{$pfb['denydir']}/*.txt {$pfb['nativedir']}/*.txt",
+			'pass' => "{$pfb['permitdir']}/*.txt {$pfb['nativedir']}/*.txt " . escapeshellarg("{$pfb['denydir']}/DenyFeed_v4.txt"),
+		];
+		$actual = [
+			'block' => pfb_ip_render_query($this->row('block', 'pfB_DenyGroup_v4', 'DenyFeed_v4', '198.51.100.40'))['folder'],
+			'pass' => pfb_ip_render_query($this->row('pass', 'pfB_Mixed_v4', 'DenyFeed_v4', '198.51.100.40'))['folder'],
+		];
+
+		$this->assertSame(
+			$expected,
+			$actual,
+			"expected only alias list files outside the action's folders to be added\n"
+				. 'expected: ' . var_export($expected, true) . "\n"
+				. 'actual: ' . var_export($actual, true)
 		);
 	}
 
