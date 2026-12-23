@@ -1812,6 +1812,16 @@ if (!function_exists('bin_to_compressed_ip6')) {
 	}
 }
 
+if (!function_exists('text_to_compressed_ip6')) {
+	// FAITHFUL REIMPLEMENTATION (no PEAR off-appliance): upstream util.inc returns
+	// Net_IPv6::compress(Net_IPv6::uncompress($text), true), the RFC 5952 form,
+	// and gives back the text unchanged when it is not an IPv6 address.
+	function text_to_compressed_ip6($text) {
+		$packed = @inet_pton((string) $text);
+		return ($packed === false || strlen($packed) !== 16) ? $text : inet_ntop($packed);
+	}
+}
+
 if (!function_exists('ip_range_to_subnet_array')) {
 	/*
 	 * Convert an IPv4 or IPv6 IP range to an array of subnets which can contain the range.
