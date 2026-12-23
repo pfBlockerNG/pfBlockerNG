@@ -224,6 +224,41 @@ final class Top1mSemanticMatrixTest extends TestCase
 		$this->assertSame($usable, pfb_top1m_candidate_valid($path, $provider), 'a download that holds only this row');
 	}
 
+	/**
+	 * Issue #5396 -- a name the DNSBL build drops is not a usable row: a label that starts or ends with a hyphen, or a
+	 * name that has no dot once the build removes its leading www.
+	 *
+	 * @return array<string, array{string, bool}>
+	 */
+	public static function nameShapes(): array
+	{
+		return [
+			'label ending with a hyphen' => ['x.a-.com', FALSE],
+			'label starting with a hyphen' => ['x.-a.com', FALSE],
+			'first label ending with a hyphen' => ['a-.com', FALSE],
+			'last label ending with a hyphen' => ['example.xn--p1ai-', FALSE],
+			'hyphen label behind www.' => ['www.-a.com', FALSE],
+			'www. and a top-level domain' => ['www.com', FALSE],
+			'www. and an IDN top-level domain' => ['www.xn--p1ai', FALSE],
+			'hyphen inside a label' => ['a-b.example.com', TRUE],
+			'IDN top-level domain' => ['example.xn--p1ai', TRUE],
+			'www. and a two-label name' => ['www.example.com', TRUE],
+			'www. and a public suffix of two labels' => ['www.co.uk', TRUE],
+			'www as a whole first label' => ['www.com.example', TRUE],
+		];
+	}
+
+	#[DataProvider('nameShapes')]
+	public function testRowNameShapeFollowsTheDnsblBuild(string $name, bool $usable): void
+	{
+		$provider = pfb_top1m_providers()['tranco'];
+		$path = "{$this->dir}/shape.csv";
+		$this->assertNotFalse(file_put_contents($path, "1,{$name}\n"));
+
+		$this->assertSame($usable ? $name : NULL, pfb_top1m_parse_source_row("1,{$name}\n", $provider), "parsed row {$name}");
+		$this->assertSame($usable, pfb_top1m_candidate_valid($path, $provider), 'a download that holds only this row');
+	}
+
 	public function testSyntheticDescriptorWithoutColumnCountKeepsMinimumShapeBehavior(): void
 	{
 		$provider = ['parse' => 'csv', 'header' => FALSE, 'domain_col' => 1];
