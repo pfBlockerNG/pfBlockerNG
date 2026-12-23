@@ -476,7 +476,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	if result.Disposition == "failed" && sourceChanged {
 		orig := feedPath(feed, ".orig")
 		if info, _ := regularFile(orig); info != nil {
-			result.SameCopy, _ = sameCopy(filepath.Join(dir, f.Name+".orig"), orig, info) // unreadable: as a new download
+			result.SameCopy, _ = sameCopy(feedPath(live, ".orig"), orig, info) // unreadable: as a new download
 		}
 	}
 	if result.Disposition != "failed" && whoisPartial {

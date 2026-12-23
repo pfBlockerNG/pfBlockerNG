@@ -1454,11 +1454,11 @@ there (a feed, a group's list scripts, a Group Policy, Baseline's TOP1M or an Ex
   its script or its parse stays open beside a later failed download or check, which ends before either runs again. An
   Update that does not ask the source (the feed is not due, is of the other scope, is past the retry cap, or is only
   parsed again by a Reload) says nothing about a new download. Core does not keep a new download that its script or its
-  parse failed at. A Reload parses the one before it, so that failure stays open until the source is asked again. The
-  script or the parse can also fail on the copy that Core has: in a Reload, after a check that finds the feed unchanged,
-  or on a download with the same bytes. That failure closes with the next Update that parses the copy without one, such
-  as a Reload (issue #5337). One that a Core before this rule saved may stay until the source is asked again. The
-  failures of a feed put on hold close with the next Update that finds its list, as it is not downloaded again.
+  parse failed at. A Reload parses the one before it, so that failure stays open until an Update asks the source and then
+  runs the script and the parse again. The script or the parse can also fail on the copy that Core has: in a Reload,
+  after a check that finds the feed unchanged, or on a download with the same bytes. That failure closes with the next
+  Update that parses the copy without one, such as a Reload (issue #5337). The failures of a feed put on hold close with
+  the next Update that finds its list, as it is not downloaded again.
 - **A set** that was not loaded closes with the next apply that reports a whole result and covers the set.
 - **The DNSBL bypass list** closes with the next Update, of any scope, that can make it a Group Policy or finds it empty.
 - **An Extra** closes with its next download, or a check that finds it unchanged. Every other failure closes when its part of the

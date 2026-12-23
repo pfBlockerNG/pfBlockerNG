@@ -345,6 +345,7 @@ func TestAFailureOnTheCopyKeepsItsTimeWhenANewDownloadFailsToo(t *testing.T) {
 	script(t, filepath.Join(scripts, "ip_pre_x.sh"), "exit 1")
 	onlyA := Request{Trigger: "scheduled", Feeds: []string{"ipv4:A_v4"}}
 	must(t, fx, onlyA, 1000, false)
+	wantOpen(t, fx, "after the copy", "feed/ipv4:A_v4 script script_failed 1000")
 	touch(t, filepath.Join(fx.src, "A.txt"), "93.184.217.9\n")
 	must(t, fx, onlyA, 2000, false)
 	wantOpen(t, fx, "after both", "feed/ipv4:A_v4 script script_failed 1000")
