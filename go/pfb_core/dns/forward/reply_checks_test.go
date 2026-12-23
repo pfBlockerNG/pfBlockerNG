@@ -176,3 +176,38 @@ func TestDoHOverHTTP2RefusesAnHTTP1Server(t *testing.T) {
 		t.Errorf("an HTTP/1.1-only server answered DoH's HTTP/2 (asked %d times): %x", asked.Load(), out)
 	}
 }
+
+// Scenario (#5346): a DoH body longer than a DNS message can be is refused, not cut and passed on; the longest message is not.
+func TestADoHBodyLongerThanADNSMessageIsRefused(t *testing.T) {
+	cert, pool := testCert(t)
+	s := &plainServer{}
+	at := serveDoH2(t, cert, s)
+	c := newDoH(Server{Transport: DoH2, Addr: at, Host: "dns.test"}, at, &tls.Config{RootCAs: pool, ServerName: "dns.test"}, watchdog)
+	t.Cleanup(c.close)
+	for _, size := range []int{65535, 65536, 70000} {
+		s.answer(func(q dnsmessage.Message) dnsmessage.Message { // a whole answer of size bytes, padded with unknown records
+			m := aRecord("192.0.2.36", 60)(q)
+			wire, _ := m.Pack()
+			for left := size - len(wire); left > 0; {
+				n := min(left, 40000)
+				m.Additionals = append(m.Additionals, dnsmessage.Resource{
+					Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("."), Class: dnsmessage.ClassINET},
+					Body:   &dnsmessage.UnknownResource{Type: 65280, Data: make([]byte, n-11)}}) // 11: the record's own header
+				left -= n
+			}
+			return m
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), watchdog)
+		out, err := c.exchange(ctx, query(t, "long.example.", dnsmessage.TypeA, false, false))
+		cancel()
+		if size <= 65535 && (err != nil || len(out) != size) {
+			t.Errorf("a body of %d bytes: %d bytes, error %v; want it whole", size, len(out), err)
+		}
+		if size > 65535 && err == nil {
+			t.Errorf("a body of %d bytes was passed on as %d bytes; want it refused", size, len(out))
+		}
+	}
+	if n := s.asked.Load(); n != 3 {
+		t.Errorf("the server was asked %d times, want 3", n)
+	}
+}
