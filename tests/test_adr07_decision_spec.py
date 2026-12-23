@@ -184,7 +184,7 @@ def _valid_domain(host: str) -> str | None:
     if not _DOMAIN_RE.match(host):
         return None
     for label in host.split("."):
-        if not label or label[0] == "-" or label[-1] == "-":
+        if not label.strip("-"):
             return None
     return host
 

@@ -205,7 +205,7 @@ class ReferencePipeline:
     @staticmethod
     def _validate_domain(host: str, single_label_ok: bool = False) -> str | None:
         """Lower-case + domain-shape gate, written independently of production normalise():
-        label charset ``[a-z0-9_-]`` (underscore per #723), no edge hyphen, labels <= 63, a
+        label charset ``[a-z0-9_-]`` (underscore per #723), no label of hyphens only, labels <= 63, a
         numeric last label only for a canonical IPv4 quad (parse() owns those); ``single_label_ok``
         admits a wildcard single label for the user whitelist (#3378)."""
         host = host.strip().strip(".").lower()
@@ -222,7 +222,7 @@ class ReferencePipeline:
             except ValueError:
                 return None
         for label in host.split("."):
-            if not label or len(label) > 63 or label[0] == "-" or label[-1] == "-":
+            if not label or len(label) > 63 or set(label) == {"-"}:
                 return None
             if any(c not in "abcdefghijklmnopqrstuvwxyz0123456789-_" for c in label):
                 return None
@@ -744,6 +744,8 @@ class TestReferencePipelineSanity:
             "." + "a" * 63,
             ".-bad",
             ".bad-",
+            ".-",
+            "a.--.com",
             "www..lan",
             "www.com",
             "example.123",
@@ -759,7 +761,7 @@ class TestReferencePipelineSanity:
         pipeline._build_whitelist()
         prod = pfb_unbound._dnsbl_normalise_whitelist(entries)
         assert {k: v["wildcard"] for k, v in prod.items()} == pipeline.white_db
-        assert {"lan", "internal", "a" * 63, "www.com", "1.2.3.4"} <= set(pipeline.white_db)
+        assert {"lan", "internal", "a" * 63, "-bad", "bad-", "www.com", "1.2.3.4"} <= set(pipeline.white_db)
         assert not {"123", "1", "a" * 64, "example.123", "01.02.03.04", "0x10", "example.0x10", entries[-1]} & set(
             pipeline.white_db
         )

@@ -179,9 +179,9 @@ class TestNormalise:
         assert pfb_unbound.parse("198.51.100.23") is None
         assert pfb_unbound.normalise("198.51.100.23") == "198.51.100.23"
 
-    def test_rejects_edge_hyphen_and_bad_chars(self) -> None:
-        assert pfb_unbound.normalise("-bad.com") is None
-        assert pfb_unbound.normalise("bad-.com") is None
+    def test_rejects_hyphen_only_label_and_bad_chars(self) -> None:
+        assert pfb_unbound.normalise("-.com") is None
+        assert pfb_unbound.normalise("bad.--.com") is None
         assert pfb_unbound.normalise("emp..ty") is None
         assert pfb_unbound.normalise("sp ace.com") is None
 
@@ -231,9 +231,9 @@ class TestNormaliseVerdictBucket:
     def test_no_dot_is_shape(self) -> None:
         assert pfb_unbound._normalise_verdict("localhost") == (None, "shape")
 
-    def test_edge_hyphen_is_shape(self) -> None:
-        assert pfb_unbound._normalise_verdict("-bad.com") == (None, "shape")
-        assert pfb_unbound._normalise_verdict("bad-.com") == (None, "shape")
+    def test_hyphen_only_label_is_shape(self) -> None:
+        assert pfb_unbound._normalise_verdict("-.com") == (None, "shape")
+        assert pfb_unbound._normalise_verdict("bad.--.com") == (None, "shape")
 
     def test_empty_label_is_shape(self) -> None:
         assert pfb_unbound._normalise_verdict("emp..ty") == (None, "shape")
@@ -334,7 +334,7 @@ class TestWhitelistNormalisation:
         assert pfb_unbound._dnsbl_normalise_whitelist(["lan", "com.", "www.", "www.."]) == {}
 
     def test_single_label_wildcard_still_validates_the_label(self) -> None:
-        bad = [".-bad", ".bad-", "." + "a" * 64, ". example.com", ". lan", ".bad!", ".123", ".", ".."]
+        bad = [".-", ".--", "." + "a" * 64, ". example.com", ". lan", ".bad!", ".123", ".", ".."]
         for entry in bad:
             assert pfb_unbound._dnsbl_normalise_whitelist([entry]) == {}, entry
         assert list(pfb_unbound._dnsbl_normalise_whitelist(["." + "a" * 63])) == ["a" * 63]
@@ -389,7 +389,7 @@ class TestWhitelistNormalisation:
             assert pfb_unbound.whitelist_lookup_domain(name, wl, 2)[0] is True
 
     def test_invalid_names_behind_www_prefix_are_rejected(self) -> None:
-        assert pfb_unbound._dnsbl_normalise_whitelist(["www.-bad.com", "www.bad domain"]) == {}
+        assert pfb_unbound._dnsbl_normalise_whitelist(["www.-.com", "www.bad domain"]) == {}
 
     def test_top1m_names_are_normalised_and_invalid_entries_rejected(self) -> None:
         names = pfb_unbound._dnsbl_top1m_names(
@@ -641,7 +641,7 @@ class TestEntryRejectTally:
 
     def test_abp_feed_tallies_exact_shape_and_wire_cap_counts(self) -> None:
         # Given: an ABP feed with EXACTLY 2 shape-rejectable entries (no-dot host,
-        # edge-hyphen label) and 2 wire-cap-rejectable entries (a 64-char label, a
+        # hyphen-only label) and 2 wire-cap-rejectable entries (a 64-char label, a
         # >253-char total name) among otherwise-healthy accepted entries.
         long_label = "a" * 64
         name_254 = ".".join(["b" * 61] * 4) + "." + "b" * 6
@@ -649,7 +649,7 @@ class TestEntryRejectTally:
         lines = [
             "||good.example.com^",  # accepted -- must not be counted
             "||no-dot-host^",  # shape: no "." in host
-            "||-bad.example.com^",  # shape: edge-hyphen label
+            "||-.example.com^",  # shape: hyphen-only label
             f"||{long_label}.com^",  # wire_cap: 64-char label
             f"||{name_254}^",  # wire_cap: >253-char total
         ]
@@ -686,7 +686,7 @@ class TestUserListRejectTally:
         monkeypatch.setattr(builtins, "log_info", logged.append, raising=False)
         config = {
             "user_whitelist": ["bad domain!", "ok.com"],
-            "user_unlock": ["-bad.com", "also-bad", "ok2.com"],
+            "user_unlock": ["-.com", "also-bad", "ok2.com"],
         }
         result = pfb_unbound.build({"feeds": []}, config, line_reader=lambda raw: [])
         assert result.rejects == {
