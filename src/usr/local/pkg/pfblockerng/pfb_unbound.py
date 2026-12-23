@@ -4617,7 +4617,7 @@ def python_control_addbypass(duration: int, b_ip: str | None) -> bool:
 # dot-split token list both build identically; validated here (never
 # trusting the transport): a bypass IP via ipaddress.ip_address(), a
 # duration via python_control_duration() (1-3600). Returns
-# ``(applied, message)``; behaviour is byte-for-byte the prior DNS-TXT branch.
+# ``(applied, message)``; a refused disable (``applied`` False) leaves DNSBL as it was.
 def pfb_apply_control_command(control_command: list[str]) -> tuple[bool, str]:
     global pfb, gpListDB
 
@@ -4628,7 +4628,6 @@ def pfb_apply_control_command(control_command: list[str]) -> tuple[bool, str]:
         if control_command[1] == "disable":
             control_rcd = True
             control_msg = "Python_control: DNSBL disabled"
-            pfb["python_blacklist"] = False
 
             # If duration specified, disable DNSBL Blocking for specified time in seconds
             if pfb["mod_threading"] and len(control_command) == 3 and control_command[2] != "":
@@ -4637,8 +4636,12 @@ def pfb_apply_control_command(control_command: list[str]) -> tuple[bool, str]:
                 if duration:
                     # Ensure thread is not active
                     if not python_control_thread("sleep"):
-                        # Start Thread
+                        # Off before the timer starts, so its re-enable comes after; a refused
+                        # command leaves the setting as it was (#5155).
+                        previous = pfb["python_blacklist"]
+                        pfb["python_blacklist"] = False
                         if not python_control_start_thread("sleep", python_control_sleep, duration, None):
+                            pfb["python_blacklist"] = previous
                             control_rcd = False
                             control_msg = "Python_control: DNSBL disabled: Thread failed"
                         else:
@@ -4651,6 +4654,8 @@ def pfb_apply_control_command(control_command: list[str]) -> tuple[bool, str]:
                     control_msg = "Python_control: DNSBL disabled: duration [ {} ] out of range (1-3600sec)".format(
                         control_command[2]
                     )
+            else:
+                pfb["python_blacklist"] = False
 
         elif control_command[1] == "enable":
             control_rcd = True

@@ -94,15 +94,13 @@ class TestSharedHandlerDisableEnable:
         _await_control_thread_stopped("sleep")
 
     def test_disable_with_out_of_range_duration_rejected(self) -> None:
-        # The toggle still flips (semantics preserved) but the command is NOT marked
-        # applied and no timer is started -- the duration is out of range (1-3600).
+        # The command is NOT marked applied, no timer is started and blocking stays ON --
+        # the duration is out of range (1-3600), so the refused command changes nothing (#5155).
         P.pfb["python_blacklist"] = True
         applied, msg = P.pfb_apply_control_command(["python_control", "disable", "3601"])
         assert applied is False
         assert "out of range" in msg
-        # The toggle still flipped (the legacy semantics: disable takes effect, only the
-        # TIMED re-enable is refused for the bad duration).
-        assert P.pfb["python_blacklist"] is False
+        assert P.pfb["python_blacklist"] is True
 
 
 class TestControlEnableOpensDnsblStatsDb:
