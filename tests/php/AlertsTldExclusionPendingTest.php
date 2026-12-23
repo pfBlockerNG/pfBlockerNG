@@ -2,13 +2,15 @@
 
 declare(strict_types=1);
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
  * A TLD Exclusion edit made on the Alerts page is a saved change like a Save of the TLD Exclusion field on the DNSBL
  * page: Wildcard Blocking reads the list only when an Update builds DNSBL, so the page marks the change pending, the
  * banner shows it and the next schedule check applies it. Adding a domain ('2. Exclude') and deleting one (the trash
- * can) both mark it; a post that changes nothing in the list marks nothing.
+ * can) both mark it; a post that changes nothing in the list marks nothing, and neither does a post whose config.xml
+ * write is refused or fails.
  *
  * Both handlers are top-level page code. The Exclude save (from the CNAME lookup to the unlock step) and the whole
  * entry_delete handler are cut out of the page and run with the pending marker in a temporary folder, where the redirect
@@ -28,7 +30,8 @@ final class AlertsTldExclusionPendingTest extends TestCase
 	{
 		$this->tmp = sys_get_temp_dir() . '/pfb_alerts_tld_pending_' . bin2hex(random_bytes(6));
 		$this->assertTrue(mkdir($this->tmp, 0777, TRUE), 'could not create the test folder');
-		foreach (['pfb', 'g', 'config', 'pfb_test_write_config_calls', 'pfb_test_tld_pending_calls'] as $name) {
+		foreach (['pfb', 'g', 'config', 'pfb_test_write_config_calls', 'pfb_test_write_config_result',
+			'pfb_test_tld_pending_calls'] as $name) {
 			$this->savedGlobals[$name] = $GLOBALS[$name] ?? NULL;
 		}
 		$GLOBALS['pfb'] = [
@@ -185,5 +188,46 @@ final class AlertsTldExclusionPendingTest extends TestCase
 
 		$this->assertSame(['cdn.example.com'], $stored, 'the list is unchanged');
 		$this->assertFalse(pfb_pending_changes(), 'nothing was added, so nothing is pending');
+	}
+
+	/** @return array<string, array{false|int}> */
+	public static function failedWrites(): array
+	{
+		return [
+			'write refused' => [FALSE],
+			'write failed'  => [-1],
+		];
+	}
+
+	/**
+	 * Given  no saved change is pending, and cdn.example.com is in the TLD Exclusion list
+	 * When   its row's trash can is posted and the config.xml write is refused or fails
+	 * Then   nothing is pending: config.xml still holds the old list
+	 */
+	#[DataProvider('failedWrites')]
+	public function testADeleteWhoseWriteDidNotTakeMarksNothing(false|int $result): void
+	{
+		$GLOBALS['pfb_test_write_config_result'] = $result;
+
+		$this->delete('cdn.example.com', ['cdn.example.com', 'other.example.org']);
+
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'the delete tried to write config.xml');
+		$this->assertFalse(pfb_pending_changes(), 'config.xml did not take the delete, so nothing is pending');
+	}
+
+	/**
+	 * Given  no saved change is pending, and an empty TLD Exclusion list
+	 * When   cdn.example.com is excluded and the config.xml write is refused or fails
+	 * Then   nothing is pending: config.xml still holds the old list
+	 */
+	#[DataProvider('failedWrites')]
+	public function testAnExcludeWhoseWriteDidNotTakeMarksNothing(false|int $result): void
+	{
+		$GLOBALS['pfb_test_write_config_result'] = $result;
+
+		$this->exclude('cdn.example.com', []);
+
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'the Exclude tried to write config.xml');
+		$this->assertFalse(pfb_pending_changes(), 'config.xml did not take the Exclude, so nothing is pending');
 	}
 }
