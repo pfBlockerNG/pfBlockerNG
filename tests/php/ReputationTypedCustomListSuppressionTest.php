@@ -24,6 +24,9 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 
 	private string $root = '';
 
+	/** De-Duplication: 'on' or 'off'. With it on, each Update also checks the masterfile. */
+	private string $dedup = 'off';
+
 	/** @var array<string,array{bool,mixed}> */
 	private array $saved = [];
 
@@ -68,6 +71,7 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 			matchfile="\$tmpdir/7"; tempmatchfile="\$tmpdir/8"
 			ip_placeholder=240.0.0.0; ip_placeholder3=240.0.0
 			pathgeoip='{$r}/geo.sh'; pathgeoipdat='{$r}/geo.mmdb'; pathaggregate="\$(command -v iprange)"
+			pathgrepcidr="\$(command -v grepcidr)"
 			case "\$1" in
 				_rep) reputation_max ;;
 				recompute) pfb_recompute "\$@" ;;
@@ -114,6 +118,15 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 		$this->assertTrue(chmod("{$this->root}/{$name}", 0755));
 	}
 
+	private function dedup(string $dedup): void
+	{
+		if ($dedup === 'on' && trim((string) shell_exec('command -v grepcidr')) === '') {
+			$this->markTestSkipped('grepcidr is not installed');
+		}
+		$this->dedup = $dedup;
+		$GLOBALS['pfb']['dup'] = $dedup === 'on' ? PfbToggle::On : PfbToggle::Off;
+	}
+
 	private function suppress(string ...$entries): void
 	{
 		file_put_contents("{$this->root}/suppression.txt", implode('', array_map(static fn(string $e): string => "{$e}\n", $entries)));
@@ -155,16 +168,36 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 		}
 		file_put_contents("{$r}/custom.lists", $lists);
 		file_put_contents("{$r}/members", $members);
-		if ($step !== 'max') {
-			[$mode, $max] = ['pmax' => ['pmax', 5], 'dmax' => ['dmax', 5], 'dmax+pmax' => ['dmax', 50]][$step];
-			$this->runScript("recompute v4 {$r}/members {$r}/counts off {$mode} {$max} US off block");
+		$recomputed = $step !== 'max' || $this->dedup === 'on';
+		if ($recomputed) {
+			[$mode, $max] = ['max' => ['off', 0], 'pmax' => ['pmax', 5], 'dmax' => ['dmax', 5], 'dmax+pmax' => ['dmax', 50]][$step];
+			$this->runScript("recompute v4 {$r}/members {$r}/counts {$this->dedup} {$mode} {$max} US off block");
 		}
 		if ($step === 'dmax+pmax') {
 			$this->runScript('pmax x 5');
 		}
 		foreach (array_keys($groups) as $group) {
-			$this->build($group, in_array($group, $resolved, TRUE), in_array($group, $parsed, TRUE), $step !== 'max');
+			$this->build($group, in_array($group, $resolved, TRUE), in_array($group, $parsed, TRUE), $recomputed);
 		}
+		if ($this->dedup === 'on') {
+			$this->assertMasterfileHoldsTheDenyLists(array_keys($groups));
+		}
+	}
+
+	/** @param list<string> $groups */
+	private function assertMasterfileHoldsTheDenyLists(array $groups): void
+	{
+		$rows = static fn(string $file): array => file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
+		$expected = [];
+		foreach ($groups as $group) {
+			foreach ($rows("{$this->root}/deny/{$group}_custom_v4.txt") as $row) {
+				$expected[] = "{$group}_custom_v4 {$row}";
+			}
+		}
+		$this->assertNotEmpty($expected);
+		$master = $rows("{$this->root}/master");
+		$this->assertEqualsCanonicalizing($expected, $master, 'the masterfile holds the rows of the deny lists');
+		$this->assertSame(array_map(static fn(string $row): string => explode(' ', $row)[1], $master), $rows("{$this->root}/mastercat"));
 	}
 
 	/** The alias build of one group, as the Update runs it. */
@@ -207,10 +240,15 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 		return FALSE;
 	}
 
-	/** @return array<string, array{string}> */
+	/** @return array<string, array{string, string}> each Reputation step, with De-Duplication off and on */
 	public static function stepProvider(): array
 	{
-		return ['Max' => ['max'], 'pMAX' => ['pmax'], 'dMAX' => ['dmax'], 'pMAX after dMAX' => ['dmax+pmax']];
+		$cases = [];
+		foreach (['Max' => 'max', 'pMAX' => 'pmax', 'dMAX' => 'dmax', 'pMAX after dMAX' => 'dmax+pmax'] as $name => $step) {
+			$cases[$name] = [$step, 'off'];
+			$cases["{$name}, De-Duplication on"] = [$step, 'on'];
+		}
+		return $cases;
 	}
 
 	/**
@@ -219,8 +257,9 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 	 * Then  after both the /24 is blocked without the suppressed address.
 	 */
 	#[DataProvider('stepProvider')]
-	public function testTheRangeIsBlockedWithoutASuppressedAddressNobodyTyped(string $step): void
+	public function testTheRangeIsBlockedWithoutASuppressedAddressNobodyTyped(string $step, string $dedup): void
 	{
+		$this->dedup($dedup);
 		foreach ([['Grp'], []] as $n => $parsed) {
 			$this->update($step, ['Grp' => self::SIX], $parsed);
 			$this->assertTrue($this->blocks('Grp', '198.51.100.200'), "Update {$n}: Reputation blocks the rest of the /24");
@@ -231,8 +270,9 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 
 	/** A typed address stays blocked when it is suppressed, and a typed network stays whole inside a wider Suppression entry. */
 	#[DataProvider('stepProvider')]
-	public function testWhatIsTypedStaysBlockedWhole(string $step): void
+	public function testWhatIsTypedStaysBlockedWhole(string $step, string $dedup): void
 	{
+		$this->dedup($dedup);
 		$this->suppress(self::SUPPRESSED . '/32', '198.51.100.128/25');
 		$rows = [self::SUPPRESSED, '198.51.100.200/30', '198.51.100.3', '198.51.100.41', '198.51.100.77', '198.51.100.90'];
 		foreach ([['Grp'], []] as $n => $parsed) {
@@ -247,8 +287,9 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 
 	/** An entry removed from the Suppression list gives the address back at the next Update with Force: Parse, as for a feed. */
 	#[DataProvider('stepProvider')]
-	public function testARemovedSuppressionEntryGivesTheAddressBack(string $step): void
+	public function testARemovedSuppressionEntryGivesTheAddressBack(string $step, string $dedup): void
 	{
+		$this->dedup($dedup);
 		$this->update($step, ['Grp' => self::SIX], ['Grp']);
 		$this->assertFalse($this->blocks('Grp', self::SUPPRESSED), 'precondition: suppressed');
 
@@ -257,10 +298,10 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 		$this->assertTrue($this->blocks('Grp', self::SUPPRESSED));
 	}
 
-	/** @return array<string, array{string}> */
+	/** @return array<string, array{string, string}> */
 	public static function crossListProvider(): array
 	{
-		return array_diff_key(self::stepProvider(), ['Max' => TRUE]);
+		return array_filter(self::stepProvider(), static fn(array $case): bool => $case[0] !== 'max');
 	}
 
 	/**
@@ -269,8 +310,9 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 	 * Then  the second list blocks it at that Update and at the next, and the first one, where it is not typed, does not.
 	 */
 	#[DataProvider('crossListProvider')]
-	public function testAnAddressTypedInTheListThatGaveUpItsRowsStaysBlockedThere(string $step): void
+	public function testAnAddressTypedInTheListThatGaveUpItsRowsStaysBlockedThere(string $step, string $dedup): void
 	{
+		$this->dedup($dedup);
 		$first = array_slice(self::SIX, 0, 5);
 		$this->update($step, ['Aone' => $first, 'Btwo' => [self::SIX[5]]], ['Aone', 'Btwo']);
 		$this->assertTrue($this->blocks('Aone', self::SIX[5]), 'precondition: the /24 went to the first list');
@@ -286,8 +328,9 @@ final class ReputationTypedCustomListSuppressionTest extends TestCase
 
 	/** What a Custom List with Enable Domain/AS resolves is not typed: a suppressed address leaves it, as before (issue #5431). */
 	#[DataProvider('stepProvider')]
-	public function testAResolvedCustomListLosesTheSuppressedAddress(string $step): void
+	public function testAResolvedCustomListLosesTheSuppressedAddress(string $step, string $dedup): void
 	{
+		$this->dedup($dedup);
 		$rows = [self::SUPPRESSED, ...array_slice(self::SIX, 0, 5)];
 		foreach ([['Grp'], []] as $n => $parsed) {
 			$this->update($step, ['Grp' => $rows], $parsed, ['Grp']);
