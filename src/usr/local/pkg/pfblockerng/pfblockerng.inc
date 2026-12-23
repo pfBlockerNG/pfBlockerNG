@@ -2563,10 +2563,18 @@ function pfb_filter_log_value($input): string {
 // punycode candidate before the charset check (the read path IDN-converts separately). issue #1812: nontransitional
 // CONTEXTJ validation rejects forbidden joiner placements.
 function pfb_tld_valid(string $tld): bool {
+	if (preg_match('/[\p{Cc}\x{FEFF}]/u', $tld) !== 0) {
+		return FALSE;
+	}
 	if (preg_match('/[^\x00-\x7F]/', $tld)) {
 		$tld = (string) pfb_idn_to_ascii($tld, IDNA_CHECK_CONTEXTJ | IDNA_NONTRANSITIONAL_TO_ASCII);
 	}
 	return preg_match('/^[a-zA-Z0-9_\.\-]+$/', $tld) === 1;
+}
+
+// TRUE for a Regex List value as the DNSBL page stores it: one line of base64, which the DNSBL module can decode.
+function pfb_regex_list_valid(mixed $stored): bool {
+	return is_string($stored) && strlen($stored) % 4 === 0 && preg_match('/^[A-Za-z0-9+\/]+={0,2}$/D', $stored) === 1;
 }
 
 // Function to filter/sanitize user input.
@@ -18777,8 +18785,8 @@ function pfb_tld_allow_entries(array $dnsblconfig, ?array &$refused = NULL): arr
 			if ($tld === '') {
 				continue;
 			}
-			// What pfb_filter() accepts, without its log line: this runs on every settings load, the ini writer logs.
-			if (preg_match('/[\p{Cc}\x{FEFF}]/u', $tld) === 0 && pfb_tld_valid($tld)) {
+			// Not pfb_filter(), which logs: this runs on every settings load, and the ini writer logs once.
+			if (pfb_tld_valid($tld)) {
 				$valid[] = $tld;
 			} else {
 				$refused[] = $tld;
@@ -18881,8 +18889,8 @@ forwarding	= {$forwarding}
 
 EOF;
 	if ($pfb['dnsbl_regex'] === PfbToggle::On && isset($pfb['dnsbl_regex_list']) && !empty($pfb['dnsbl_regex_list'])) {
-		// The page stores one line of base64; a line break in any other text would add ini lines.
-		if (preg_match('/^[A-Za-z0-9+\/]+={0,2}$/D', $pfb['dnsbl_regex_list']) === 1) {
+		// A line break in any other text would add ini lines.
+		if (pfb_regex_list_valid($pfb['dnsbl_regex_list'])) {
 			$pfb_py_conf .= "regex_list = {$pfb['dnsbl_regex_list']}\n";
 		} else {
 			pfb_logger("\n Regex List: skipped, the stored value is not one line of base64", 2);
@@ -23487,9 +23495,9 @@ function pfb_dnsbl_vip_demand(array $dconfig, array $groups, array $blconfig): b
 	$registry = pfb_cfg_registry();
 	$field    = static fn(string $key): mixed => $dconfig[$key] ?? $registry["dnsbl/{$key}"]['default'];
 	return $uses_vip('default') && (
-		(pfb_cfg_toggle_read($field('pfb_regex')) === PfbToggle::On && !empty($field('pfb_regex_list')))
+		// Like the INI writer: the Regex List counts only when it is valid, and TLD Allow only with a valid TLD in one of its buckets.
+		(pfb_cfg_toggle_read($field('pfb_regex')) === PfbToggle::On && pfb_regex_list_valid($field('pfb_regex_list')))
 		|| pfb_cfg_idn_mode_read($field('pfb_idn')) !== PfbIdnMode::Off
-		// Like the INI writer: TLD Allow is on only with a valid TLD in one of its buckets.
 		|| (pfb_cfg_toggle_read($field('tld_allow')) === PfbToggle::On
 		    && pfb_tld_allow_entries($dconfig) !== array())
 		|| (!empty($field('tld_wildcard')) && !empty(pfb_text_area_decode($field('tld_wildcard_blacklist'), TRUE, FALSE, TRUE)))
