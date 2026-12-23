@@ -1909,7 +1909,7 @@ as pfSense's own rules do here and one with `reply-to` always does, and no trans
 asks the rules. Such a state can be in the way instead, so that pf drops the packet, and the code is `passed_twice`: after a translation,
 which always keeps one unless the rule binds it, when the rule of `enc0` keeps one that is not bound either; and when a gateway of
 a rule sent the packet into the tunnel, on the way in (policy routing) or on the first interface, as pf then sends it there again each
-time it finds the state. The code after the steps of the tunnel's interface is `ipsec_no_sa` when the tunnel has no usable
+time it finds the state. A rule of `enc0` with a gateway does the same. The code after the steps of the tunnel's interface is `ipsec_no_sa` when the tunnel has no usable
 security association, so that the kernel drops the packet there, and `ipsec` when it has no ends yet. It is `ipsec` for both directions
 when the kernel's settings are of neither of pfSense's two modes.
 

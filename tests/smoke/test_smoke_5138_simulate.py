@@ -1046,9 +1046,10 @@ VTI_NAT = {40754: 50005, 40755: 50007, 40761: 50006, 40767: 50008}
 VTI_ANCHORS = {
     "openvpn/smoke5138v": """
         pass out quick on {vti} inet proto tcp from any port {{ 40752, 40753, 40762, 40768 }} keep state (if-bound)
-        pass out quick on {vti} inet proto tcp from any port {{ 40763, 40769, 50006 }} keep state (if-bound)
+        pass out quick on {vti} inet proto tcp from any port {{ 40763, 40769, 40770, 50006 }} keep state (if-bound)
         pass out quick on {vti} inet proto tcp from any port = 50008 no state
         pass out quick on {vti} route-to ({vti} {far}) inet proto tcp from any port = 40766 keep state
+        pass out quick on enc0 route-to ({vti} {far}) inet proto tcp from any port = 40770 keep state
         block out quick on enc0 inet proto tcp from any port = 40768 received-on {lan}
         block out quick on enc0 inet proto tcp from any port = 40768 received-on enc0
         pass in quick on {lan} route-to ({vti} {far}) inet proto tcp from any port {{ 40760, 40769 }} to any keep state
@@ -1177,6 +1178,7 @@ def _encrypted(vm: SmokeVM) -> int:
         (40760, 80, UNKNOWN, ["all", "all"]),
         (40769, 80, PASSED, ["all", VTI, "all"]),
         (40766, 80, UNKNOWN, ["lan", "all"]),
+        (40770, 80, UNKNOWN, ["lan", VTI, "all"]),
         (40767, 80, UNKNOWN, ["lan", "all"]),  # as in "translated": pf keeps a state for a translation in any case
         (40768, 80, BLOCKED, ["lan", VTI]),
     ],
@@ -1191,6 +1193,7 @@ def _encrypted(vm: SmokeVM) -> int:
         "policy-routing",
         "policy-routing-bound",
         "gateway-on-the-way-out",
+        "gateway-on-enc0",
         "translated-without-a-state",
         "received-on",
     ],

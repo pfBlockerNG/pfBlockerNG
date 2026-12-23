@@ -200,8 +200,8 @@ func (r *run) egress(lists []List) (done bool) {
 	if r.point(Egress, lists) {
 		return true
 	}
-	// each keeps the packet as its translation left it, and there is one place for that
-	return changed != No && first != KeepsHere && r.keeps == KeepsEverywhere && r.changed != Yes && stop(WhyPassedTwice)
+	// a gateway sends the packet there over and over; and each keeps it as its translation left it, in one place
+	return (r.redirected || changed != No && first != KeepsHere && r.keeps == KeepsEverywhere && r.changed != Yes) && stop(WhyPassedTwice)
 }
 
 func (r *run) point(at Point, lists []List) (done bool) {
