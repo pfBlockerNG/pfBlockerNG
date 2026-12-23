@@ -692,6 +692,54 @@ def test_gateway_dnsbl_parse_mode_save_roundtrip(
             helpers.config_restore_state(smoke_vm, _CFG_PARSE_MODE, original_state)
 
 
+def test_input_error_keeps_the_stored_vips_while_auto_vip_is_ticked(
+    browser_page: Page,
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    dnsbl_vip_ready_browser: None,
+    screenshot_dir: Path,
+) -> None:
+    """The VIP selects are greyed out while auto-create is ticked, so the browser does not send them.
+
+    Given a stored IPv4 and IPv6 VIP,
+    When  "Create VIPs automatically" is ticked and a save ends with an input error,
+    Then  the box is still ticked, and unticking it shows the stored VIPs again.
+    """
+    page = browser_page
+    auto = page.locator("#pfb_dnsvip_auto")
+    vips = {
+        "#pfb_dnsvip4": f"_vip{helpers.SMOKE_VIP_UNIQID}",
+        "#pfb_dnsvip6": f"_vip{helpers.SMOKE_VIP6_UNIQID}",
+    }
+    helpers.set_dnsbl_vip6(smoke_vm, True)
+    try:
+        _open(page, webui, DNSBL_PAGE)
+        _expand_section(page, "dnsbl_webserver")
+        for select, stored in vips.items():
+            expect(page.locator(select)).to_have_value(stored, timeout=JS_TIMEOUT_MS)
+        auto.check()
+        for select in vips:
+            expect(page.locator(select)).to_be_disabled(timeout=JS_TIMEOUT_MS)
+
+        _expand_section(page, "DNSBL_Whitelist_customlist")
+        content = page.locator("#DNSBL_Whitelist_customlist_panel-body .cm-content")
+        content.click()
+        page.keyboard.press("ControlOrMeta+End")
+        content.press_sequentially("\nnot a domain", delay=20)
+        page.click("[name='save']")
+        page.wait_for_load_state("networkidle", timeout=int(_DNSBL_POST_TIMEOUT * 1000))
+
+        expect(page.locator(".input-errors")).to_contain_text("[ not a domain ]", timeout=JS_TIMEOUT_MS)
+        _expand_section(page, "dnsbl_webserver")
+        expect(auto).to_be_checked(timeout=JS_TIMEOUT_MS)
+        auto.uncheck()
+        _shot(page, screenshot_dir, "dnsbl_auto_vip_unticked_after_input_error")
+        for select, stored in vips.items():
+            expect(page.locator(select)).to_have_value(stored, timeout=JS_TIMEOUT_MS)
+    finally:
+        helpers.set_dnsbl_vip6(smoke_vm, False)
+
+
 # --------------------------------------------------------------------------- #
 # issue #2371 Step 3: ADR-29 gateway save->reload round-trip for BOTH feed-at-suffix
 # policy selects (pfb_psl_feed_private_policy / pfb_psl_feed_icann_policy).
