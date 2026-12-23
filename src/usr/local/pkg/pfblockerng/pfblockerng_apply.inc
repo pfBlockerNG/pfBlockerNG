@@ -413,7 +413,13 @@ function pfb_ipv6_loads_unsuppressed(string $entry): bool {
 function pfb_ip_url_host(string $text): array {
 	$host = preg_replace('/:[0-9]*$/', '', $text);
 	if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
-		$mapped = pfb_ipv4_from_mapped(substr($host, 1, -1));
+		$inner = substr($host, 1, -1);
+		// A NUL makes a numeric host invalid in brackets too (WHATWG: a forbidden host code point).
+		if (str_contains($inner, "\0") && (pfb_ipv4_numeric_host($plain = str_replace("\0", '', $inner)) !== NULL ||
+		    pfb_ipv4_from_mapped($plain) !== NULL)) {
+			return [$host, ['ip' => NULL]];
+		}
+		$mapped = pfb_ipv4_from_mapped($inner);
 		return [$host, $mapped === NULL ? NULL : ['ip' => $mapped]];
 	}
 	// A number written with escapes or with Unicode digits or dots is not decoded (issue #3381): it is an invalid host. The
@@ -533,6 +539,18 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 				// A name with escapes or other than ASCII characters holds no address: blank it, or a part of it would load (issue #5455).
 				if (preg_match('/[%\x80-\xff]/', $pfb_host)) {
 					$pfb_rest = substr_replace($pfb_rest, str_repeat(' ', $pfb_length), $pfb_start, $pfb_length);
+					$raw_line = $pfb_scheme[0] . $pfb_rest;
+				}
+			}
+			// The user name is not read (the '@' before the host stays), nor a host that is a name: one whose last label is no
+			// number (issues #5515, #5505).
+			if ($pfb_numeric === NULL || $pfb_numeric['ip'] === $pfb_host) {
+				$pfb_label = rtrim($pfb_host, '.');
+				$pfb_name  = $pfb_numeric === NULL && !str_starts_with($pfb_host, '[') &&
+				    pfb_ipv4_numeric_host(substr($pfb_label, strrpos(".{$pfb_label}", '.'))) === NULL;
+				$pfb_blank = $pfb_name ? $pfb_start + $pfb_length : $pfb_start - 1;
+				if ($pfb_blank > 0) {
+					$pfb_rest = substr_replace($pfb_rest, str_repeat(' ', $pfb_blank), 0, $pfb_blank);
 					$raw_line = $pfb_scheme[0] . $pfb_rest;
 				}
 			}
