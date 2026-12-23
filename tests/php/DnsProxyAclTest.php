@@ -435,6 +435,128 @@ final class DnsProxyAclTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
+	// A network the admin already ruled on is not granted: Unbound takes the last row of a netblock, and ours comes last
+	// -----------------------------------------------------------------------
+
+	/** One Services > DNS Resolver > Access Lists entry. */
+	private function seedAccessList(string $action, string $network, string $mask): void
+	{
+		config_set_path('unbound/acls', [[
+			'aclid' => '0', 'aclname' => 'Mine', 'aclaction' => $action, 'description' => '',
+			'row' => [['acl_network' => $network, 'mask' => $mask, 'description' => '']],
+		]]);
+	}
+
+	/** @return array<string,array{string,string,string,list<string>}> action, network, mask, the grants that stay */
+	public static function accessListRows(): array
+	{
+		$lan = 'access-control: 2001:db8:1::/64 allow';
+		$route = 'access-control: 2001:db8:100::/48 allow';
+		return [
+			'allow on the LAN subnet'              => ['allow', '2001:db8:1::', '64', [$route]],
+			'refuse on the LAN subnet'             => ['refuse', '2001:db8:1::', '64', [$route]],
+			'deny on the LAN subnet'               => ['deny', '2001:db8:1::', '64', [$route]],
+			'allow snoop on the LAN subnet'        => ['allow snoop', '2001:db8:1::', '64', [$route]],
+			'the LAN subnet, written another way'  => ['refuse', '2001:0DB8:0001:0::0', '64', [$route]],
+			'the LAN subnet, by a host in it'      => ['refuse', '2001:db8:1::77', '64', [$route]],
+			'refuse on the static route'           => ['refuse', '2001:db8:100::', '48', [$lan]],
+			'a wider network'                      => ['refuse', '2001:db8::', '32', [$lan, $route]],
+			'a part of the LAN subnet'             => ['refuse', '2001:db8:1::', '80', [$lan, $route]],
+			'an IPv4 network'                      => ['refuse', '192.0.2.0', '24', [$lan, $route]],
+			'a row that is no network'             => ['refuse', '', '64', [$lan, $route]],
+		];
+	}
+
+	/** @param list<string> $expected */
+	#[DataProvider('accessListRows')]
+	public function testANetworkAnAccessListNamesKeepsTheAccessListsAction(string $action, string $network, string $mask, array $expected): void
+	{
+		// Given a LAN and a static route behind it that are both granted without an Access List
+		$this->seedBox(['lan' => '2001:db8:1::1'], ['lan' => '64']);
+		$GLOBALS['pfb_test_gateway_interfaces'] = ['LAN_GW' => 'lan'];
+		$GLOBALS['config']['staticroutes']['route'] = [['network' => '2001:db8:100::/48', 'gateway' => 'LAN_GW']];
+		$this->seedResolver('lan');
+		$this->moveOn();
+		$this->assertSame(['access-control: 2001:db8:1::/64 allow', 'access-control: 2001:db8:100::/48 allow'], $this->grants(), 'before: both granted');
+
+		// When the admin saves an Access List and the proxy is applied again
+		$this->seedAccessList($action, $network, $mask);
+		pfb_dns_proxy_resolver(TRUE);
+
+		// Then only a network the list names itself is left to it
+		$this->assertSame($expected, $this->grants());
+	}
+
+	public function testRemovingTheAccessListGivesTheGrantBack(): void
+	{
+		$this->seedBox(['lan' => '2001:db8:1::1'], ['lan' => '64']);
+		$this->seedResolver('lan');
+		$this->seedAccessList('refuse', '2001:db8:1::', '64');
+		$this->moveOn();
+		$this->assertSame([], $this->grants(), 'before: the Access List has the LAN subnet');
+
+		config_del_path('unbound/acls');
+		pfb_dns_proxy_resolver(TRUE);
+
+		$this->assertSame(['access-control: 2001:db8:1::/64 allow'], $this->grants());
+	}
+
+	public function testAnAccessListOnAnIpv4StaticRouteKeepsItsAction(): void
+	{
+		$this->seedBox(['lan' => '2001:db8:1::1'], ['lan' => '64']);
+		$GLOBALS['pfb_test_gateway_interfaces'] = ['LAN_GW' => 'lan'];
+		$GLOBALS['config']['staticroutes']['route'] = [['network' => '198.51.100.0/24', 'gateway' => 'LAN_GW']];
+		$this->seedResolver('lan');
+		$this->moveOn();
+		$this->assertSame(['access-control: 2001:db8:1::/64 allow', 'access-control: 198.51.100.0/24 allow'], $this->grants(), 'before: both granted');
+
+		$this->seedAccessList('refuse', '198.51.100.0', '24');
+		pfb_dns_proxy_resolver(TRUE);
+
+		$this->assertSame(['access-control: 2001:db8:1::/64 allow'], $this->grants());
+	}
+
+	public function testRemovingTheCustomOptionsLineGivesTheGrantBack(): void
+	{
+		$this->seedBox(['lan' => '2001:db8:1::1'], ['lan' => '64']);
+		$line = 'access-control: 2001:db8:1::/64 refuse';
+		$this->seedResolver('lan', "server:\n{$line}");
+		$this->moveOn();
+		$this->assertSame([$line], $this->grants(), 'before: the admin\'s line alone');
+
+		config_set_path('unbound/custom_options', base64_encode(str_replace("{$line}\n", '', $this->customText())));
+		pfb_dns_proxy_resolver(TRUE);
+
+		$this->assertSame(['access-control: 2001:db8:1::/64 allow'], $this->grants());
+	}
+
+	/** @return array<string,array{string,bool}> a Custom Options line, whether it names the LAN subnet */
+	public static function customOptionsRows(): array
+	{
+		return [
+			'refuse'                        => ['access-control: 2001:db8:1::/64 refuse', TRUE],
+			'another spelling of it'        => ["\taccess-control:  2001:0DB8:1:0::/64\tdeny # mine", TRUE],
+			'quoted'                        => ['access-control: "2001:db8:1::/64" refuse', TRUE],
+			'commented out'                 => ['# access-control: 2001:db8:1::/64 refuse', FALSE],
+			'a wider network'               => ['access-control: 2001:db8::/32 refuse', FALSE],
+			'another directive'             => ['access-control-view: 2001:db8:1::/64 guests', FALSE],
+		];
+	}
+
+	#[DataProvider('customOptionsRows')]
+	public function testANetworkTheAdminsCustomOptionsNameKeepsTheirAction(string $line, bool $named): void
+	{
+		$this->seedBox(['lan' => '2001:db8:1::1'], ['lan' => '64']);
+		$this->seedResolver('lan', "server:\n{$line}\nprefetch: yes");
+
+		$this->moveOn();
+
+		$granted = str_contains($this->customText(), 'access-control: 2001:db8:1::/64 allow');
+		$this->assertSame(!$named, $granted, $this->customText());
+		$this->assertStringContainsString($line, $this->customText(), 'the admin\'s line stays as it is');
+	}
+
+	// -----------------------------------------------------------------------
 	// Never invent a grant
 	// -----------------------------------------------------------------------
 
