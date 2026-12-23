@@ -8841,7 +8841,7 @@ function pfb_suppress_file_v6(string $file, string $suppfile, ?int &$pre = null,
 
 	$tmp = $file . '.tmp';
 	$out = @fopen($tmp, 'cb');
-	if ($out === FALSE || !flock($out, LOCK_EX) || !ftruncate($out, 0)) {
+	if ($out === FALSE || !pfb_flock_bounded($out, LOCK_EX, 5.0) || !ftruncate($out, 0)) {
 		// ADR-53 review finding H1: a failed write can still leave a stray
 		// (empty/partial, or pre-existing debris from a prior crashed run) file
 		// at $tmp -- unlink it on this branch too, matching the rename-failure
@@ -8875,7 +8875,9 @@ function pfb_suppress_file_v6(string $file, string $suppfile, ?int &$pre = null,
 		}
 		$result = pfb_v6_carve_entries($batch, $hole_ranges, $errors, $carved);
 		if (!empty($result)) {
-			$write_ok = fwrite($out, implode(PHP_EOL, $result) . PHP_EOL) !== FALSE;
+			// Only a full-length write counts: a short (disk-full) one must not publish.
+			$chunk    = implode(PHP_EOL, $result) . PHP_EOL;
+			$write_ok = @fwrite($out, $chunk) === strlen($chunk);
 			$written += count($result);
 		}
 		foreach ($errors as $bad_token) {
