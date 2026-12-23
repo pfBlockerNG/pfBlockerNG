@@ -510,6 +510,12 @@ define('PFB_PARSE_FAIL_ROWS_MAX', 1000);
 // pfb_find_reported_headers() reads; a longer line cannot be a list entry and is skipped.
 define('PFB_REPORTED_HEADER_LINE_MAX', 4096);
 
+// Reverse DNS lookups of the filter-log daemon (pfb_rdns_lookup()), in seconds: the wait for each DNS server, and how much
+// time all lookups may use in any period of this length.
+define('PFB_RDNS_WAIT', 3);
+define('PFB_RDNS_BUDGET', 6);
+define('PFB_RDNS_PERIOD', 30);
+
 // Default cURL options
 $pfb['curl_defaults'] = array(  CURLOPT_USERAGENT	=> 'pfSense/pfBlockerNG cURL download agent-' . system_get_uniqueid(),
 				CURLOPT_SSL_CIPHER_LIST	=> 'TLSv1.3, TLSv1.2',
@@ -28450,6 +28456,28 @@ function pfb_resolve_enabled(): bool {
 	return PfbConfig::read('ip/enable_rdns') === PfbToggle::On;
 }
 
+// The host name of $host for the filter-log daemon, 'Unknown' when there is none. The daemon writes nothing while it waits,
+// so the resolver gets PFB_RDNS_WAIT and one try, and no lookup starts once the lookups of the last PFB_RDNS_PERIOD have
+// used PFB_RDNS_BUDGET (#5743). $recent is the caller's list of those lookups, first an empty array.
+function pfb_rdns_lookup(string $host, array &$recent): string {
+	$start = hrtime(TRUE);
+	while ($recent !== [] && $start - $recent[0]['end'] >= PFB_RDNS_PERIOD * 1000000000) {
+		array_shift($recent);
+	}
+	if (array_sum(array_column($recent, 'took')) >= PFB_RDNS_BUDGET * 1000000000) {
+		return 'Unknown';
+	}
+
+	// gethostbyaddr() takes no time limit; the C library reads this one. Set for the call only: other commands do not get it.
+	putenv('RES_OPTIONS=timeout:' . PFB_RDNS_WAIT . ' attempts:1');
+	$name = gethostbyaddr($host) ?: 'Unknown';
+	putenv('RES_OPTIONS');
+
+	$end = hrtime(TRUE);
+	$recent[] = array('end' => $end, 'took' => $end - $start);
+	return $name === $host ? 'Unknown' : $name;
+}
+
 // Decide the one-time upgrade seed for enable_rdns (issue #336). An EXISTING
 // install (non-empty general config) that has no enable_rdns key yet predates
 // the option and historically always resolved, so seed 'on' to preserve that.
@@ -29033,6 +29061,7 @@ function pfb_daemon_filterlog() {
 	$pfb_query	= array();
 	$resolved_host	= '';
 	$asn		= '';
+	$rdns_recent	= array();
 
 	if (file_exists('/usr/local/sbin/clog_pfb')) {
 
@@ -29384,10 +29413,7 @@ function pfb_daemon_filterlog() {
 						}
 
 						if ($pfb['rdns']) {
-							$resolved_host = gethostbyaddr($host) ?: 'Unknown';
-							if ($host == $resolved_host || $resolved_host == 'Unknown') {
-								$resolved_host = 'Unknown';
-							}
+							$resolved_host = pfb_rdns_lookup($host, $rdns_recent);
 						} else {
 							$resolved_host = 'Unknown';
 						}
