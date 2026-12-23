@@ -117,11 +117,11 @@ final class IpRangeRowTest extends TestCase
 	/** A padded range is read like an unpadded one: its remark is dropped, and a range Suppression drops is no parse error. */
 	public function testAPaddedRangeInTheAutoFormatIsReadLikeAnUnpaddedOne(): void
 	{
-		foreach (['1.9.96.0-1.9.96.255', '001.009.096.000-001.009.096.255', '1.9.96.0-001.009.096.255'] as $range) {
+		foreach (['1.9.96.0-1.9.96.255', '001.009.096.000-001.009.096.255', '1.9.96.0-001.009.096.255', '1.9.96.0 - 1.9.96.255'] as $range) {
 			$this->assertEntries(['1.9.96.0/24'], "{$range} # 8.8.8.8", 'auto');
 			$this->assertEntries(['1.9.96.0/24'], "{$range}#8.8.8.8", 'auto');
 		}
-		foreach (['192.0.2.1-192.0.2.10', '192.000.002.001-192.000.002.010'] as $range) {
+		foreach (['192.0.2.1-192.0.2.10', '192.000.002.001-192.000.002.010', '192.0.2.1 - 192.0.2.10'] as $range) {
 			$result = pfb_ip_parse_line($range, pfb_ip_regex_config() + [
 				'vtype'         => '_v4',
 				'pftype'        => 'auto',
@@ -197,6 +197,8 @@ final class IpRangeRowTest extends TestCase
 			'two addresses round a name'     => ['2a00:1450::5 some-host 2a00:1450::6', ['2a00:1450::5', '2a00:1450::6']],
 			'range'                          => ['2001:db8::1-2001:db8::5', ['2001:db8::1/128', '2001:db8::2/127', '2001:db8::4/127']],
 			'range with blanks'              => ['2001:db8::1 - 2001:db8::5', ['2001:db8::1/128', '2001:db8::2/127', '2001:db8::4/127']],
+			// Networks round a hyphen are no range.
+			'networks round a hyphen'        => ['2001:db8::1/128-2001:db8::5/128', ['2001:db8::1', '2001:db8::5/128']],
 		];
 	}
 
