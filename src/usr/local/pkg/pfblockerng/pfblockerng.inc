@@ -28598,15 +28598,18 @@ function pfb_daemon_filterlog() {
 						if (!$geoip_deferred) {
 							$db_update = "INSERT into ipcache ( host, alias, q0, q1, geoip, resolved_host ) VALUES ( :host, :alias, :q0, :q1, :geoip, :resolved_host )";
 							$db_handle = pfb_open_sqlite(7, 'Add to IP cache');
-							// issue #5478: a cache deleted since the lookup is a new file with another id; the answer may be from the earlier lists.
-							if ($db_handle && $ip_cache_id !== NULL && pfb_ip_cache_id($db_handle) === $ip_cache_id) {
+							if ($db_handle) {
 								$pfb_host	= pfb_filter($host, PFB_FILTER_HTML, 'pfb_daemon_filterlog');
 								$pfb_query[0]	= pfb_filter($pfb_query[0], PFB_FILTER_HTML, 'pfb_daemon_filterlog');
 								$pfb_query[1]	= pfb_filter($pfb_query[1], PFB_FILTER_HTML, 'pfb_daemon_filterlog');
 								$geoip		= pfb_filter($geoip, PFB_FILTER_HTML, 'pfb_daemon_filterlog');
 								$resolved_host	= pfb_filter($resolved_host, PFB_FILTER_HOSTNAME, 'pfb_daemon_filterlog', 'Unknown');
 
-								$stmt = $db_handle->prepare($db_update);
+								// issue #5478: a cache deleted since the lookup is a new file with another id; the answer may be from the earlier lists.
+								$stmt = FALSE;
+								if ($ip_cache_id !== NULL && pfb_ip_cache_id($db_handle) === $ip_cache_id) {
+									$stmt = $db_handle->prepare($db_update);
+								}
 								if ($stmt) {
 									$stmt->bindValue(':host', $host, SQLITE3_TEXT);
 									$stmt->bindValue(':alias', $pfb_alias, SQLITE3_TEXT);
