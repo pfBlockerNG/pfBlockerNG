@@ -889,6 +889,16 @@ if (isset($_POST) && !empty($_POST)) {
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
+		// issue #5519: the first entry must not give the group a Custom List whose name a source has as its Header.
+		if (isset($clists['dnsbl'][$list]['base64_idx'])) {
+			$pair_errors = pfb_custom_list_entry_errors(PfbConfig::readSection('installedpackages/pfblockerngdnsbl/config'),
+				$clists['dnsbl'][$list]['base64_idx']);
+			if (!empty($pair_errors)) {
+				$savemsg = gettext("Domain [ {$domain} ] was not added to the DNSBL Group [ {$list} ] Custom List: ") . $pair_errors[0];
+				header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
+				exit;
+			}
+		}
 
 		$descr = '';
 		if (isset($_POST['descr']) && !empty($_POST['descr'])) {
