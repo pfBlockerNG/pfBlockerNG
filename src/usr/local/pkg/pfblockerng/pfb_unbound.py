@@ -4626,7 +4626,6 @@ def pfb_apply_control_command(control_command: list[str]) -> tuple[bool, str]:
         if control_command[1] == "disable":
             control_rcd = True
             control_msg = "Python_control: DNSBL disabled"
-            pfb["python_blacklist"] = False
 
             # If duration specified, disable DNSBL Blocking for specified time in seconds
             if pfb["mod_threading"] and len(control_command) == 3 and control_command[2] != "":
@@ -4635,8 +4634,12 @@ def pfb_apply_control_command(control_command: list[str]) -> tuple[bool, str]:
                 if duration:
                     # Ensure thread is not active
                     if not python_control_thread("sleep"):
-                        # Start Thread
+                        # Off before the timer starts, so its re-enable comes after; a refused
+                        # command leaves the setting as it was (#5155).
+                        previous = pfb["python_blacklist"]
+                        pfb["python_blacklist"] = False
                         if not python_control_start_thread("sleep", python_control_sleep, duration, None):
+                            pfb["python_blacklist"] = previous
                             control_rcd = False
                             control_msg = "Python_control: DNSBL disabled: Thread failed"
                         else:
@@ -4649,6 +4652,8 @@ def pfb_apply_control_command(control_command: list[str]) -> tuple[bool, str]:
                     control_msg = "Python_control: DNSBL disabled: duration [ {} ] out of range (1-3600sec)".format(
                         control_command[2]
                     )
+            else:
+                pfb["python_blacklist"] = False
 
         elif control_command[1] == "enable":
             control_rcd = True
