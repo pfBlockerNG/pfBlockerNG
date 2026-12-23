@@ -456,6 +456,38 @@ final class V6CidrSubtractTest extends TestCase
 	}
 
 	// =========================================================================
+	// issue #5625: a network repeated in a list is carved once
+	// =========================================================================
+
+	/**
+	 * Scenario: a list writes one /32 three times (the host bits differ) and a
+	 * suppressed address is inside it.
+	 * Then the 96 networks left of that /32 are returned once, not once per row.
+	 */
+	public function testARepeatedNetworkIsCarvedOnce(): void
+	{
+		$errors = null;
+		$result = pfb_cidr_subtract_v6(['2001:db8::1/32', '2001:db8::2/32', '2001:db8::/32'], ['2001:db8::5353/128'], $errors);
+
+		$this->assertSame([], $errors);
+		$this->assertCount(96, array_unique($result), 'one /32 minus one address leaves 96 networks');
+		$this->assertCount(96, $result, 'each network left is returned once, not once per repeated row; got ' . count($result) . ' rows');
+		$this->assertFalse($this->anyCidrContains($result, '2001:db8::5353'), 'the suppressed address stays out');
+	}
+
+	/**
+	 * Scenario: a list writes a /32 twice and no suppressed address is inside it.
+	 * Then both rows are kept, as before: only a network that is carved is returned once.
+	 */
+	public function testARepeatedNetworkWithNoSuppressedAddressKeepsEachRow(): void
+	{
+		$errors = null;
+		$result = pfb_cidr_subtract_v6(['2001:db8::/32', '2001:db8::/32'], ['2001:db9::5353/128'], $errors);
+
+		$this->assertSame(['2001:db8::/32', '2001:db8::/32'], $result);
+	}
+
+	// =========================================================================
 	// pfb_suppress_file_v6 -- file-level, fail-safe publish
 	// =========================================================================
 
@@ -694,5 +726,114 @@ final class V6CidrSubtractTest extends TestCase
 		$this->assertSame($before, filemtime($file),
 			'byte-identical remainder must not republish (mtime unchanged)');
 		$this->assertFileDoesNotExist($tmp, 'skip path must unlink leftover .tmp debris');
+	}
+
+	// =========================================================================
+	// issue #5625: the member file is read in batches, and a repeated network
+	// is written once
+	// =========================================================================
+
+	/** Peak memory the call adds, in bytes. */
+	private function peakGrowth(callable $fn): int
+	{
+		gc_collect_cycles();
+		memory_reset_peak_usage();
+		$base = memory_get_usage();
+		$fn();
+		return memory_get_peak_usage() - $base;
+	}
+
+	/** 60,000 distinct IPv6 hosts, one per line, none of them suppressed. */
+	private function largeMemberList(): string
+	{
+		$rows = '';
+		for ($i = 1; $i <= 60000; $i++) {
+			$rows .= sprintf("2001:db8:%x::%x\n", intdiv($i, 65536) + 1, $i % 65536 + 1);
+		}
+		return $rows;
+	}
+
+	/**
+	 * Scenario: a member file repeats one /32 5,000 times, more than one batch,
+	 * with a suppressed address inside it, and ends with another host.
+	 * Then the file holds the 96 networks left of the /32 once, and the last host.
+	 */
+	public function testARepeatedNetworkAcrossBatchesIsPublishedOnce(): void
+	{
+		$rows = '';
+		for ($i = 1; $i <= 5000; $i++) {
+			$rows .= sprintf("2001:db8::%x/32\n", $i);
+		}
+		$file     = $this->makeTempFile($rows . "2001:db9::1\n");
+		$suppfile = $this->makeTempFile("2001:db8::5353/128\n");
+
+		$this->assertTrue(pfb_suppress_file_v6($file, $suppfile));
+
+		$lines = file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+		$this->assertCount(97, $lines, '96 networks once plus the last host; got ' . count($lines) . ' rows');
+		$this->assertCount(97, array_unique($lines));
+		$this->assertSame('2001:db9::1/128', end($lines), 'the host after the repeated rows is kept');
+	}
+
+	/**
+	 * Scenario: a member file of 60,000 hosts is suppressed.
+	 * Then the step holds a bounded batch, not the whole file: it adds less than
+	 * 8 MB of memory (reading the whole file adds about 30 MB), and every host is kept.
+	 */
+	public function testALargeMemberFileIsSuppressedInBoundedMemory(): void
+	{
+		$file     = $this->makeTempFile($this->largeMemberList());
+		$suppfile = $this->makeTempFile("2001:db9::5353/128\n");
+
+		$ok = NULL;
+		$growth = $this->peakGrowth(static function () use ($file, $suppfile, &$ok): void {
+			$ok = pfb_suppress_file_v6($file, $suppfile);
+		});
+
+		$this->assertTrue($ok);
+		$this->assertLessThan(8 * 1048576, $growth, 'suppression added ' . round($growth / 1048576, 1) . ' MB of memory');
+		$this->assertSame(60000, pfb_count_lines($file));
+	}
+
+	/**
+	 * Scenario: the update pass suppresses a 60,000-host IPv6 member list.
+	 * Then its Pre and Suppress counts are logged as before, and counting the
+	 * file does not load it: the step adds less than 8 MB of memory.
+	 */
+	public function testTheUpdatePassCountsALargeMemberFileWithoutLoadingIt(): void
+	{
+		$dir = sys_get_temp_dir() . '/pfb_v6member_' . getmypid() . '_' . uniqid();
+		$this->assertTrue(mkdir($dir));
+		$this->tmpfiles[] = "{$dir}/feedv6.txt";
+		file_put_contents("{$dir}/feedv6.txt", $this->largeMemberList());
+		$suppfile = $this->makeTempFile("2001:db9::5353/128\n");
+		$saved = [];
+		foreach (['supp', 'supp_update', 'supptxt_v6'] as $k) {
+			$saved[$k] = array_key_exists($k, $GLOBALS['pfb']) ? [$GLOBALS['pfb'][$k]] : NULL;
+		}
+		$GLOBALS['pfb']['supp']        = PfbToggle::On;
+		$GLOBALS['pfb']['supp_update'] = TRUE;
+		$GLOBALS['pfb']['supptxt_v6']  = $suppfile;
+
+		try {
+			$runonce = FALSE;
+			$growth = $this->peakGrowth(static function () use ($dir, &$runonce): void {
+				pfb_ip_suppress_member('feedv6', '_v6', $dir, TRUE, $runonce);
+			});
+
+			$log = (string) file_get_contents($GLOBALS['pfb']['log']);
+			$this->assertMatchesRegularExpression('/^feedv6 +60000 +60000 *$/m', $log, "log: {$log}");
+			$this->assertLessThan(8 * 1048576, $growth, 'the step added ' . round($growth / 1048576, 1) . ' MB of memory');
+		} finally {
+			foreach ($saved as $k => $v) {
+				if ($v === NULL) {
+					unset($GLOBALS['pfb'][$k]);
+				} else {
+					$GLOBALS['pfb'][$k] = $v[0];
+				}
+			}
+			@unlink("{$dir}/feedv6.txt");
+			@rmdir($dir);
+		}
 	}
 }
