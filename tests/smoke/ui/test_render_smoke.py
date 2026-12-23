@@ -704,9 +704,10 @@ def test_hooks_page_renders_with_the_credential_sets_column(
     try:
         helpers.config_set(smoke_vm, helpers.CFG_HOOKS_ROW + "/0/credential_sets", "smokeabsent")
         resp = webui.get(_HOOKS_PAGE)
-        markers = ('name="hook_credentials-0[]"', 'name="deleterow0"')
-        result = evaluate_render(_HOOKS_PAGE, resp.status_code, resp.text, markers)
+        result = evaluate_render(_HOOKS_PAGE, resp.status_code, resp.text, ("Hook Entries",))
         assert result.ok, f"{_HOOKS_PAGE}: {result.detail}"
+        for field in ('name="hook_credentials-0[]"', 'name="deleterow0"'):
+            assert field in resp.text, f"{_HOOKS_PAGE}: expected the hook row to hold {field}, actual: it does not"
     finally:
         helpers.clear_update_hooks(smoke_vm)
 
