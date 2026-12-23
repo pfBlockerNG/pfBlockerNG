@@ -148,4 +148,29 @@ final class AsnLookupUnknownCacheTest extends TestCase
 		$this->assertSame($first, $second, 'the cached entry gives the same value');
 		$this->assertSame(1, $this->calls(), 'iptoasn runs');
 	}
+
+	/**
+	 * Scenario: ASN entries are cached for 1 week.
+	 * Then an 'Unknown' result is looked up again after 61 minutes, and a found ASN is
+	 * still used after 6 days and looked up again after 8.
+	 */
+	public function testTheWeekSettingExpiresBothKindsOfEntry(): void
+	{
+		$this->lookup('week');
+		$this->age(61);
+		$this->lookup('week');
+		$this->assertSame(2, $this->calls(), 'after 61 minutes the Unknown is looked up again');
+
+		$db = new SQLite3($GLOBALS['pfb']['asn_cache']);
+		$this->assertTrue($db->exec('DELETE FROM asncache'));
+		$db->close();
+		putenv('PFB_TEST_ASN_OUT= ASN: 64500 | as_name: Example Net|');
+		$this->lookup('week');
+		$this->age(6 * 24 * 60);
+		$this->lookup('week');
+		$this->assertSame(3, $this->calls(), 'after 6 days the found ASN is used');
+		$this->age(2 * 24 * 60);
+		$this->lookup('week');
+		$this->assertSame(4, $this->calls(), 'after 8 days the ASN is looked up again');
+	}
 }
