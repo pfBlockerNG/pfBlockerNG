@@ -914,8 +914,8 @@ if (isset($_POST) && !empty($_POST)) {
 		if ($wl_removed) {
 			$data = '';
 			foreach ($clists['dnsblwhitelist']['data'] as $line) {
-				// Drop CNAME entries that had been whitelisted for this domain
-				if (strpos($line, "({$wl_base})") === FALSE) {
+				// Drop CNAME entries that had been whitelisted for this domain, in any letter case
+				if (stripos($line, "({$wl_base})") === FALSE) {
 					$data .= "{$line}";
 				}
 			}
@@ -961,6 +961,20 @@ if (isset($_POST) && !empty($_POST)) {
 		// Issue #37: note the reverse-direction reconciliation in the UI message.
 		if ($wl_removed) {
 			$savemsg .= gettext(' Removed [ ') . "{$wl_base}" . gettext(' ] from the DNSBL Whitelist.');
+		}
+
+		// issue #5400: a wildcard entry the chosen Block leaves, the name's own or a parent's, still whitelists the name.
+		$wl_covering = array();
+		$labels = explode('.', $domain);
+		foreach (array_keys($labels) as $i) {
+			$suffix = '.' . implode('.', array_slice($labels, $i));
+			if (isset($clists['dnsblwhitelist']['data'][$suffix])) {
+				$wl_covering[] = "[ {$suffix} ]";
+			}
+		}
+		if (!empty($wl_covering)) {
+			$savemsg .= " [ {$domain} ] is still whitelisted by " . implode(', ', $wl_covering)
+				. gettext(': delete it from the DNSBL Whitelist to block the name.');
 		}
 
 		// Reload if the Custom_List grew or the domain was stripped from the whitelist.
@@ -1375,8 +1389,8 @@ if (isset($_POST) && !empty($_POST)) {
 
 				$data = '';
 				foreach ($clists['dnsblwhitelist']['data'] as $line) {
-					// Delete any associated CNAME entries
-					if (strpos($line, "({$entry})") === FALSE) {
+					// Delete any associated CNAME entries, in any letter case
+					if (stripos($line, "({$entry})") === FALSE) {
 						$data .= "{$line}";
 					}
 				}
