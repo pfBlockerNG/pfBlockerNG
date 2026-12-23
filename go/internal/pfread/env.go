@@ -1,7 +1,6 @@
 package pfread
 
 import (
-	"cmp"
 	"errors"
 	"maps"
 	"net/netip"
@@ -167,7 +166,7 @@ func (e Env) Route(p fwsim.Packet) []fwsim.Route {
 		case pol.Action == "discard":
 			return []fwsim.Route{{ID: "ipsec/discard", Kind: fwsim.RouteNone}}
 		default:
-			return []fwsim.Route{{Why: cmp.Or(pol.Why, "ipsec")}}
+			return []fwsim.Route{pol.route()}
 		}
 	}
 	if maybe {
@@ -213,12 +212,24 @@ func groupsOf(ifconfig string) map[string][]string {
 
 // Policy is an outbound IPsec policy: what goes from Src to Dst, which IPsec takes (ipsec), drops (discard) or leaves alone (none).
 // Partial: it names a protocol or a port, or an address that cannot be read, so it may not hold what its addresses hold. An invalid
-// prefix is any address.
+// prefix is any address. Peer is the far end of a tunnel.
 type Policy struct {
 	Src, Dst netip.Prefix
 	Action   string
 	Partial  bool
-	Why      string // the route's code when IPsec takes it; "": ipsec
+	Peer     netip.Addr
+	Why      string // when IPsec takes it, a code for why pf's part in that is not known; "": pf sees it leave by enc0
+}
+
+// encOut is the interface that shows pf what IPsec takes, before it encrypts it (FreeBSD's enc(4) and ipsec4_perform_request).
+const encOut = "enc0"
+
+// route is of a packet that the policy's IPsec takes. The routing table has no part in it.
+func (pol Policy) route() fwsim.Route {
+	if pol.Why != "" {
+		return fwsim.Route{Why: pol.Why}
+	}
+	return fwsim.Route{ID: "ipsec/" + pol.Dst.String(), Kind: fwsim.RouteForward, Out: encOut, NextHop: pol.Peer}
 }
 
 // unreadPolicies stands for policies that setkey could not list: any packet may be IPsec's.
@@ -226,8 +237,8 @@ var unreadPolicies = Policy{Action: "ipsec", Why: "ipsec_unread"}
 
 // policiesOf is the outbound policies that setkey -DP lists, in its order, without those of route-based tunnels (scope=ifnet), which
 // hold only what the routing table sends into their interface. A policy that names a protocol or a port, or an address that cannot
-// be read, is Partial: it may not hold the packet while a later policy does.
-func policiesOf(setkey string) (out []Policy) {
+// be read, is Partial: it may not hold the packet while a later policy does. sas is what setkey -D lists.
+func policiesOf(setkey, sas string) (out []Policy) {
 	lines := strings.Split(setkey, "\n")
 	for i, line := range lines {
 		f := strings.Fields(line)
@@ -239,11 +250,15 @@ func policiesOf(setkey string) (out []Policy) {
 			continue
 		}
 		var scoped bool
+		var transforms []string
 		for _, l := range lines[i+1:] {
 			if !strings.HasPrefix(l, "\t") {
 				break
 			}
 			scoped = scoped || strings.Contains(l, "scope=ifnet")
+			if l = strings.TrimSpace(l); strings.Count(l, "/") >= 3 {
+				transforms = append(transforms, l)
+			}
 		}
 		if scoped {
 			continue
@@ -251,14 +266,58 @@ func policiesOf(setkey string) (out []Policy) {
 		pol := Policy{Src: prefixOf(f[0]), Dst: prefixOf(f[1]), Action: dir[len(dir)-1]}
 		whole := pol.Src.IsValid() && pol.Dst.IsValid() && f[2] == "any" && strings.HasSuffix(f[0], "[any]") && strings.HasSuffix(f[1], "[any]")
 		pol.Partial = !whole
+		if pol.Action == "ipsec" {
+			pol.Peer, pol.Why = tunnelOf(transforms, sas)
+		}
 		out = append(out, pol)
 	}
 	return out
 }
 
+// tunnelOf is the far end of the one tunnel that the transforms of a policy, such as esp/tunnel/192.0.2.1-198.51.100.2/unique:1, are, or
+// why it is not known what the kernel does. Like key_allocsa_policy it needs an SA: without one the kernel drops the packet before pf
+// sees it on enc0, and asks for one.
+func tunnelOf(transforms []string, sas string) (peer netip.Addr, why string) {
+	const unknown = "ipsec"
+	if len(transforms) != 1 {
+		return peer, unknown
+	}
+	// shortcut: transport mode takes its addresses from the packet; read them when a rule of a user is found to need it
+	f := strings.Split(transforms[0], "/")
+	src, dst, _ := strings.Cut(f[2], "-")
+	level, reqid, _ := strings.Cut(f[3], ":")
+	peer, err := netip.ParseAddr(dst)
+	if err != nil || f[1] != "tunnel" || level != "require" && level != "unique" {
+		return netip.Addr{}, unknown
+	}
+	var ends bool // the lines are of an SA between the two ends
+	var kind []string
+	for line := range strings.Lines(sas) {
+		w := strings.Fields(line)
+		switch {
+		case !strings.HasPrefix(line, "\t"):
+			kind, ends = nil, len(w) == 2 && withoutPort(w[0]) == src && withoutPort(w[1]) == dst
+		case ends && len(w) > 3 && strings.HasPrefix(w[1], "mode="):
+			kind = w
+		case ends && slices.ContainsFunc(w, func(s string) bool { return s == "state=mature" || s == "state=dying" }):
+			if kind != nil && kind[0] == f[0] && (kind[1] == "mode=tunnel" || kind[1] == "mode=any") &&
+				(reqid == "" || strings.HasPrefix(kind[3], "reqid="+reqid+"(")) {
+				return peer, ""
+			}
+		}
+	}
+	return netip.Addr{}, "ipsec_no_sa"
+}
+
+// withoutPort is setkey's address without its port.
+func withoutPort(s string) string {
+	s, _, _ = strings.Cut(s, "[")
+	return s
+}
+
 // prefixOf reads setkey's address, as 10.0.0.0/8[any] or 10.0.0.1[500]; one it cannot read is invalid, so any address.
 func prefixOf(s string) netip.Prefix {
-	s, _, _ = strings.Cut(s, "[")
+	s = withoutPort(s)
 	if p, err := netip.ParsePrefix(s); err == nil {
 		return p
 	}

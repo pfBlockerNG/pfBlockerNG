@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/fwsim"
@@ -23,16 +24,53 @@ func TestPoliciesOfSetkey(t *testing.T) {
 		"what[any] 10.0.0.0/8[any] any\n\tout ipsec\n"
 	want := []Policy{
 		{Src: netip.MustParsePrefix("192.168.1.0/24"), Dst: netip.MustParsePrefix("192.168.1.1/32"), Action: "none"},
-		{Src: netip.MustParsePrefix("192.168.1.0/24"), Dst: netip.MustParsePrefix("10.20.0.0/16"), Action: "ipsec"},
+		{Src: netip.MustParsePrefix("192.168.1.0/24"), Dst: netip.MustParsePrefix("10.20.0.0/16"), Action: "ipsec", Why: "ipsec_no_sa"},
 		{Src: netip.MustParsePrefix("fd00::/64"), Dst: netip.MustParsePrefix("fd20::5/128"), Action: "discard", Partial: true},
 		{Src: netip.MustParsePrefix("fe80::1/128"), Dst: netip.MustParsePrefix("fe80::2/128"), Action: "none"},
-		{Dst: netip.MustParsePrefix("10.0.0.0/8"), Action: "ipsec", Partial: true},
+		{Dst: netip.MustParsePrefix("10.0.0.0/8"), Action: "ipsec", Partial: true, Why: "ipsec"},
 	}
-	if got := policiesOf(out); !reflect.DeepEqual(got, want) {
+	if got := policiesOf(out, "No SAD entries.\n"); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
 	}
-	if got := policiesOf("No SPD entries.\n"); got != nil {
+	if got := policiesOf("No SPD entries.\n", "No SAD entries.\n"); got != nil {
 		t.Errorf("no entries: got %+v", got)
+	}
+}
+
+// key_allocsa_policy (FreeBSD's netipsec/key.c) takes a mature or dying SA of the policy's protocol and addresses, of its mode or of any,
+// and of its request ID when the policy has one. Without one the kernel drops the packet, unless the policy's level is use.
+func TestATunnelIsUpWithAnSAOfItsPolicy(t *testing.T) {
+	const sa = "203.0.113.1 198.51.100.2\n\tesp mode=tunnel spi=1(0x00000001) reqid=1(0x00000001)\n" +
+		"\tE: aes-cbc  00010203\n\tseq=0x00000000 replay=0 flags=0x00000040 state=mature \n\tsadb_seq=0 pid=1 refcnt=1\n"
+	const up, down = "", "ipsec_no_sa"
+	swap := func(old, new string) string { return strings.Replace(sa, old, new, 1) }
+	for _, c := range []struct {
+		name, request, sas, why string
+	}{
+		{"its own", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", sa, up},
+		{"one behind NAT", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("203.0.113.1 198.51.100.2", "203.0.113.1[4500] 198.51.100.2[4500]"), up},
+		{"one of any mode", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("mode=tunnel", "mode=any"), up},
+		{"a dying one", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("state=mature", "state=dying"), up},
+		{"a second one", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("reqid=1(", "reqid=2(") + sa, up},
+		{"without a request ID", "esp/tunnel/203.0.113.1-198.51.100.2/require", swap("reqid=1(", "reqid=2("), up},
+		{"none", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", "No SAD entries.\n", down},
+		{"one that is not ready", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("state=mature", "state=larval"), down},
+		{"another request's", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("reqid=1(", "reqid=11("), down},
+		{"the way back's", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("203.0.113.1 198.51.100.2", "198.51.100.2 203.0.113.1"), down},
+		{"another protocol's", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("\tesp mode", "\tah mode"), down},
+		{"another mode's", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1", swap("mode=tunnel", "mode=transport"), down},
+		{"a level that takes none", "esp/tunnel/203.0.113.1-198.51.100.2/use", sa, "ipsec"},
+		{"two transforms", "esp/tunnel/203.0.113.1-198.51.100.2/unique:1\n\tah/tunnel/203.0.113.1-198.51.100.2/unique:1", sa, "ipsec"},
+		{"transport", "esp/transport//unique:1", sa, "ipsec"},
+	} {
+		got := policiesOf("192.168.1.0/24[any] 10.20.0.0/16[any] any\n\tout ipsec\n\t"+c.request+"\n\tspid=2 seq=2 pid=99 scope=global \n\trefcnt=1\n", c.sas)
+		want := Policy{Src: netip.MustParsePrefix("192.168.1.0/24"), Dst: netip.MustParsePrefix("10.20.0.0/16"), Action: "ipsec", Why: c.why}
+		if c.why == up {
+			want.Peer = netip.MustParseAddr("198.51.100.2")
+		}
+		if !reflect.DeepEqual(got, []Policy{want}) {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, want)
+		}
 	}
 }
 
@@ -42,7 +80,8 @@ func TestIPsecPoliciesTakeTheRouteFromTheRoutingTable(t *testing.T) {
 	e.IPsec = []Policy{
 		{Src: lan, Dst: netip.MustParsePrefix("10.20.5.0/24"), Action: "none"}, // a bypass before the tunnel's
 		{Src: lan, Dst: netip.MustParsePrefix("10.20.6.0/24"), Action: "none", Partial: true},
-		{Src: lan, Dst: tun, Action: "ipsec"},
+		{Src: lan, Dst: netip.MustParsePrefix("10.20.7.0/24"), Action: "ipsec", Why: "ipsec_no_sa"},
+		{Src: lan, Dst: tun, Action: "ipsec", Peer: netip.MustParseAddr("198.51.100.2")},
 		{Src: lan, Dst: far, Action: "ipsec", Partial: true},
 		{Src: lan, Dst: netip.MustParsePrefix("10.40.0.0/16"), Action: "discard"},
 		{Src: lan, Dst: netip.MustParsePrefix("10.50.0.0/16"), Action: "none", Partial: true}, // nothing after it
@@ -52,7 +91,8 @@ func TestIPsecPoliciesTakeTheRouteFromTheRoutingTable(t *testing.T) {
 		src, dst string
 		want     fwsim.Route
 	}{
-		{"192.168.1.5", "10.20.1.1", fwsim.Route{Why: "ipsec"}},
+		{"192.168.1.5", "10.20.1.1", fwsim.Route{ID: "ipsec/10.20.0.0/16", Kind: fwsim.RouteForward, Out: "enc0", NextHop: netip.MustParseAddr("198.51.100.2")}},
+		{"192.168.1.5", "10.20.7.1", fwsim.Route{Why: "ipsec_no_sa"}},
 		{"192.168.1.5", "10.20.5.1", routed("10.20.5.1")},
 		{"192.168.1.5", "10.20.6.1", fwsim.Route{Why: "ipsec_maybe"}}, // the bypass may not hold it, and the tunnel's does
 		{"192.168.1.5", "10.30.1.1", fwsim.Route{Why: "ipsec_maybe"}},

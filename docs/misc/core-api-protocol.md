@@ -1869,8 +1869,11 @@ that is stopped (pfSense's setting that disables all packet filtering) applies n
 (`route/none`), as is a reject or blackhole route; a route that the kernel cannot give is a routing step with the code
 `route_socket`, and one whose interface it does not name `route_interface`. A route with several next hops (ECMP) names them all in
 `Routes`. The kernel picks one for each flow, so the code is `one_of_routes` unless all leave by one interface, where the choice
-changes neither pf's rules nor its translations. A route that an outbound IPsec policy (`setkey -DP`)
-takes has the code `ipsec`; `ipsec_maybe` when a policy that may hold the packet names a protocol, a port or an address that
+changes neither pf's rules nor its translations. What an outbound IPsec policy (`setkey -DP`)
+sends into a tunnel leaves by `enc0`, where pf sees it before it is encrypted: the route is the policy's (`ipsec/10.20.0.0/16`), with
+the far end of the tunnel as its next hop. The encrypted packet, which the firewall itself sends, is not simulated. The code is
+`ipsec_no_sa` when the tunnel has no keys (`setkey -D`), so that the kernel drops the packet and asks for them; `ipsec` when the policy
+is not of one tunnel or pf does not filter on `enc0`; `ipsec_maybe` when a policy that may hold the packet names a protocol, a port or an address that
 cannot be read, and no policy before it surely decides; and `ipsec_unread` when the policies cannot be listed. One that a
 `discard` policy drops is no route (`ipsec/discard`). A rule that tests a tag no loaded rule sets, such as Captive Portal's, which
 pf's ether rules set, has the code `tag`, and a port forward to one of pfSense's proxies on the loopback, its reflection's (tagged

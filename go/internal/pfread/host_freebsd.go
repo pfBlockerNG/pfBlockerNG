@@ -1,6 +1,7 @@
 package pfread
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"os/exec"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/fwsim"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/pfnl"
@@ -67,13 +70,26 @@ func Interfaces(ctx context.Context) (groups map[string][]string, addrs map[stri
 	return groupsOf(string(listing)), addrs, nil
 }
 
-// IPsec is the outbound IPsec policies, from setkey -DP.
+// IPsec is the outbound IPsec policies, from setkey -DP, and whether their tunnels are up, from setkey -D, which lists their keys too.
 func IPsec(ctx context.Context) ([]Policy, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "/sbin/setkey", "-DP").Output()
-	if err != nil {
-		return nil, fmt.Errorf("setkey: %w", err)
+	var out [2]string
+	for i, arg := range []string{"-DP", "-D"} {
+		b, err := exec.CommandContext(ctx, "/sbin/setkey", arg).Output()
+		if err != nil {
+			return nil, fmt.Errorf("setkey %s: %w", arg, err)
+		}
+		out[i] = string(b)
 	}
-	return policiesOf(string(out)), nil
+	policies := policiesOf(out[0], out[1])
+	// pf sees what IPsec takes on enc0 when that is up and its filter mask is 1, before the encryption alone
+	mask, err := unix.SysctlUint32("net.enc.out.ipsec_filter_mask")
+	enc, errEnc := gonet.InterfaceByName(encOut)
+	if err != nil || errEnc != nil || mask != 1 || enc.Flags&gonet.FlagUp == 0 {
+		for i := range policies {
+			policies[i].Why = cmp.Or(policies[i].Why, "ipsec")
+		}
+	}
+	return policies, nil
 }
