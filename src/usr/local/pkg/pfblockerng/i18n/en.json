@@ -115,8 +115,6 @@
 	"ip.rule_order.order_3": "| pfB_Pass/Match | pfB_Block/Reject | pfSense Pass/Match | pfSense Block/Reject |",
 	"ip.rule_order.order_4": "| pfB_Pass/Match | pfB_Block/Reject | pfSense Block/Reject | pfSense Pass/Match |",
 	"ip.rule_order.warning": "This selection can reorder all firewall rules, not just pfBlockerNG rules.",
-	"ip.rule_suffix.ar": "AR",
-	"ip.rule_suffix.autorule": "auto rule",
 	"ip.rule_suffix.help": "Select the description suffix for automatic rules. Turn off **pfBlockerNG** on **General** before changing the suffix.",
 	"ip.rule_suffix.label": "Firewall 'Auto' Rule Suffix",
 	"ip.rule_suffix.standard": "Null (no suffix)",

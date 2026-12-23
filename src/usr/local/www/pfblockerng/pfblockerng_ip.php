@@ -120,8 +120,8 @@ $options_pass_order		= [	'order_0' => pfb_text('ip.rule_order.order_0'),
 					'order_3' => pfb_text('ip.rule_order.order_3'),
 					'order_4' => pfb_text('ip.rule_order.order_4') ];
 
-$options_autorule_suffix = [ 'autorule' => pfb_text('ip.rule_suffix.autorule'), 'standard' => pfb_text('ip.rule_suffix.standard'),
-				'ar' => pfb_text('ip.rule_suffix.ar') ];
+// 'auto rule' and 'AR' are the text put on the rules, so they are not translated
+$options_autorule_suffix = [ 'autorule' => 'auto rule', 'standard' => pfb_text('ip.rule_suffix.standard'), 'ar' => 'AR' ];
 $options_suppression_cidr	= [ 'Disabled' => pfb_text('common.disabled') ] + array_combine(range(1, 17, 1), range(1, 17, 1));
 $options_suppression_cidr_v6	= [ 'Disabled' => pfb_text('common.disabled') ] + array_combine(range(1, 64, 1), range(1, 64, 1));
 
