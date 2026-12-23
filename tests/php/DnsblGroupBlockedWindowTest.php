@@ -157,6 +157,19 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 		$this->assertSame(10005, $stats['distinct']['dnsbl_stat']['dnsblgpblock'] ?? NULL, 'the cut panel names how many groups it held');
 	}
 
+	public function testAGroupNamedLikeTheDuplicateMarkerIsStillCounted(): void
+	{
+		// The marker filter (a value of "-" or "+", or one ending in " -" or " +") is for column values; a group key held
+		// the block type after it before, so it never matched a group.
+		$log = '';
+		foreach (['Trail -' => 2, '-' => 1, '+' => 1, 'Plain' => 1] as $group => $count) {
+			$log .= str_repeat(self::row('2030-01-16 09:00:00', $group), $count);
+		}
+		$groups = $this->collectLog($log, self::SINCE, [])['dnsbl_stat']['dnsblgpblock'];
+		ksort($groups, SORT_STRING);
+		$this->assertSame(['+' => 1, '-' => 1, 'Plain' => 1, 'Trail -' => 2], $groups, 'ties have no set order: compared by name');
+	}
+
 	private static function row(string $date, string $group, string $mode = 'DNSBL'): string
 	{
 		return "DNSBL-python,{$date},blocked.example,192.0.2.1,Python,{$mode}," . pfb_csv_field($group) . ",blocked.example,Feed,+,A\n";
