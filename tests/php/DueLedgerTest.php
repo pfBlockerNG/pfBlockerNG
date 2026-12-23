@@ -14,13 +14,11 @@ use PHPUnit\Framework\TestCase;
  * Functions under test:
  *   pfb_due_ledger_seeded_jitter(string $job_key, string $seed, int $max): int
  *   pfb_due_ledger_is_due_from_entry(?array $entry, int $now): bool
- *   pfb_due_ledger_read_entry(string $job_key, string $ledger_dir, float $timeout_s = 5.0,
- *                          ?bool &$unavailable = NULL): ?array
+ *   pfb_due_ledger_read_entry(string $job_key, string $ledger_dir): ?array
  *   pfb_due_ledger_write_entry(string $job_key, array $entry, string $ledger_dir): bool
  *   pfb_due_ledger_is_due(string $job_key, int $interval, int $now,
- *                          string $seed, int $jitter_max, string $ledger_dir,
- *                          float $timeout_s = 5.0): bool
- *   pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $timeout_s = 5.0): bool
+ *                          string $seed, int $jitter_max, string $ledger_dir): bool
+ *   pfb_due_ledger_is_pending(string $job_key, string $ledger_dir): bool
  *   pfb_due_ledger_set_pending(string $job_key, string $ledger_dir, float $timeout_s = 5.0,
  *                          array $io = []): void
  *   pfb_due_ledger_mark_ran(string $job_key, int $interval, int $now,
@@ -48,17 +46,15 @@ use PHPUnit\Framework\TestCase;
  *   seed='test-seed', job='dcc', max=86400  ⇒  seeded_jitter = 35079
  *   seed='test-seed', job='bl',  max=86400  ⇒  seeded_jitter = 79870
  *
- * issue #1780 F1/F2/F9 — a bounded lock acquire that EXPIRES is NOT the same as
- * "absent" or "corrupt" (NULL already means both of those to every existing
- * caller): read_entry signals it out-of-band via $unavailable, and every
- * dispatch/persistence-critical caller (is_due, is_pending, set_pending) must
- * fail closed on it ("I do not know") rather than fall into read_entry's
- * existing NULL-is-absent handling (which would otherwise make an unreadable
- * ledger look due-now / not-pending's opposite / safe-to-clobber). $timeout_s
- * is injectable end-to-end (is_due/is_pending/set_pending gained an optional
- * trailing param alongside the two low-level readers) so every expiry branch
- * below is driven deterministically with a REAL second process (pcntl_fork),
- * never a guessed sleep, mirroring PfbFlockBoundedTest.php's harness shape.
+ * Readers do not lock pfb_due_ledger.json. Writers replace that file whole by
+ * renaming a staged file under the sidecar lock pfb_due_ledger.json.lock, so a
+ * LOCK_EX held on the JSON file does not hide it. read_entry returns the
+ * on-disk entry, is_due and is_pending answer from that entry, and read_cache
+ * returns the stored document. set_pending records pending_apply and keeps
+ * last_run, next_due, and jitter; its $timeout_s bounds only the sidecar lock.
+ * An absent file and corrupt JSON still return NULL from read_entry. The
+ * contended reads below use a real second process that holds LOCK_EX until
+ * this process kills it.
  */
 final class DueLedgerTest extends TestCase
 {
@@ -90,6 +86,9 @@ final class DueLedgerTest extends TestCase
 
 	private string $dir;
 
+	/** Pid of a live lock-holder child, reaped on the way out. */
+	private ?int $lockHolderPid = NULL;
+
 	protected function setUp(): void
 	{
 		$this->dir = sys_get_temp_dir() . '/pfb_ledger_test_' . getmypid() . '_' . uniqid();
@@ -98,6 +97,9 @@ final class DueLedgerTest extends TestCase
 
 	protected function tearDown(): void
 	{
+		if ($this->lockHolderPid !== NULL) {
+			$this->releaseLockHolder($this->lockHolderPid);
+		}
 		rmdir_recursive($this->dir);
 	}
 
@@ -1032,22 +1034,27 @@ final class DueLedgerTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// issue #1780 F1/F2/F9 — lock-acquire expiry: $unavailable discrimination,
-	// and every fail-closed caller (is_due / is_pending / set_pending).
+	// A LOCK_EX on pfb_due_ledger.json does not hide or drop the on-disk answer.
+	// Writers publish by renaming a staged file under the sidecar lock.
 	// -----------------------------------------------------------------------
 
 	/**
-	 * Fork a child that opens $lockPath fresh (never an inherited fd -- a genuine
-	 * second, independent lock holder), takes LOCK_EX, signals readiness via a
-	 * marker file, holds for $holdMicros, then releases. Mirrors
-	 * PfbFlockBoundedTest::forkRealLockHolder().
-	 *
-	 * @return int the child pid (caller must pcntl_waitpid it).
+	 * Hard cap for a lock-holder child. The parent kills the child when the
+	 * read returns; this bound only reaps a child the parent never releases.
 	 */
-	private function forkRealLockHolder(string $lockPath, string $markerPath, int $holdMicros): int
+	private const LOCK_HOLD_CAP_S = 10.0;
+
+	/**
+	 * Fork a child that opens $lockPath itself, takes LOCK_EX, signals readiness
+	 * via a marker file, and holds until the parent kills it. The child exits on
+	 * its own after LOCK_HOLD_CAP_S so a stuck holder cannot hang the run.
+	 *
+	 * @return int the child pid (caller must release it).
+	 */
+	private function forkRealLockHolder(string $lockPath, string $markerPath): int
 	{
-		if (!function_exists('pcntl_fork')) {
-			$this->markTestSkipped('pcntl not available -- cannot spawn a real concurrent process for this test.');
+		if (!function_exists('pcntl_fork') || !function_exists('posix_kill')) {
+			$this->markTestSkipped('pcntl_fork() and posix_kill() are required to hold the ledger file from another process.');
 		}
 		$pid = pcntl_fork();
 		if ($pid === -1) {
@@ -1056,12 +1063,13 @@ final class DueLedgerTest extends TestCase
 		if ($pid === 0) {
 			$fp = fopen($lockPath, 'c');
 			if ($fp === FALSE || !flock($fp, LOCK_EX)) {
-				exit(1);	// never signal readiness without a REAL hold -- the parent
-					// would then run with no contention and a negative assertion
-					// ("no dispatch", "entry survived") would pass for the wrong reason
+				exit(1);
 			}
 			touch($markerPath);
-			usleep($holdMicros);
+			$deadline = microtime(TRUE) + self::LOCK_HOLD_CAP_S;
+			while (microtime(TRUE) < $deadline) {
+				usleep(20000);
+			}
 			flock($fp, LOCK_UN);
 			fclose($fp);
 			exit(0);
@@ -1074,176 +1082,215 @@ final class DueLedgerTest extends TestCase
 		$deadline = microtime(TRUE) + 2.0;
 		while (!file_exists($markerPath)) {
 			if (microtime(TRUE) >= $deadline) {
-				pcntl_waitpid($pid, $waitStatus);
-				$this->fail('child process never signalled lock acquisition (marker file never appeared) -- deadlock or fork failure?');
+				$this->releaseLockHolder($pid);
+				$this->fail('child process never signalled lock acquisition (marker file never appeared)');
 			}
 			usleep(1000);
 		}
 	}
 
 	/**
-	 * $unavailable discriminates: TRUE only on a genuine lock-acquire expiry;
-	 * FALSE on every other path (absent file, corrupt JSON, success). An
-	 * always-TRUE or always-FALSE flag must fail this test.
+	 * Kill the holder and reap it. The kernel drops its LOCK_EX on exit.
+	 */
+	private function releaseLockHolder(int $pid): void
+	{
+		if (function_exists('posix_kill')) {
+			@posix_kill($pid, SIGKILL);
+		}
+		if (function_exists('pcntl_waitpid')) {
+			pcntl_waitpid($pid, $status);
+		}
+		if ($this->lockHolderPid === $pid) {
+			$this->lockHolderPid = NULL;
+		}
+	}
+
+	/**
+	 * Run $read while another process holds LOCK_EX on pfb_due_ledger.json.
+	 * The holder stays alive for the whole call; this process kills it after.
+	 */
+	private function whileLedgerFileLocked(callable $read): mixed
+	{
+		$lockPath = $this->dir . '/pfb_due_ledger.json';
+		$markerPath = $this->dir . '/ledger_file_locked.marker';
+		$pid = $this->forkRealLockHolder($lockPath, $markerPath);
+		$this->lockHolderPid = $pid;
+		$this->waitForMarker($markerPath, $pid);
+		try {
+			return $read();
+		} finally {
+			$this->releaseLockHolder($pid);
+		}
+	}
+
+	/**
+	 * read_entry returns the entry on disk while the JSON file is locked.
 	 *
 	 * Scenario:
-	 *   Given a real second process holding LOCK_EX on pfb_due_ledger.json past
-	 *   the parent's small injected budget.
-	 *   When  read_entry runs with that small budget.
-	 *   Then  it returns NULL (same as absent) AND $unavailable = TRUE.
-	 *   And   an absent file / corrupt JSON / a genuine success all set
-	 *         $unavailable = FALSE.
+	 *   Given a dcc entry on disk, confirmed before the lock.
+	 *   When  another process holds LOCK_EX on pfb_due_ledger.json and
+	 *         read_entry('dcc', dir) runs.
+	 *   Then  the returned entry is the on-disk entry.
 	 */
-	public function testReadEntryUnavailableDiscriminatesLockTimeoutFromEveryOtherPath(): void
+	public function testReadEntryReturnsTheOnDiskEntryWhileTheFileIsLocked(): void
 	{
-		pfb_due_ledger_write_entry('dcc', [
-			'last_run' => self::NOW, 'next_due' => self::NOW + 1, 'jitter' => 0,
-		], $this->dir);
+		$entry = ['last_run' => self::NOW, 'next_due' => self::NOW + 1, 'jitter' => 0];
+		pfb_due_ledger_write_entry('dcc', $entry, $this->dir);
+		$before = pfb_due_ledger_read_entry('dcc', $this->dir);
+		$this->assertSame($entry, $before,
+			'before: expected the on-disk entry ' . json_encode($entry) . ', actual ' . json_encode($before));
 
-		$lockPath   = $this->dir . '/pfb_due_ledger.json';
-		$markerPath = $this->dir . '/read_entry_timeout.marker';
-		// Holder keeps the lock for 400ms -- well past the 150ms budget under test.
-		$pid = $this->forkRealLockHolder($lockPath, $markerPath, 400000);
-		$this->waitForMarker($markerPath, $pid);
+		$during = $this->whileLedgerFileLocked(
+			fn (): ?array => pfb_due_ledger_read_entry('dcc', $this->dir)
+		);
 
-		$unavailable = FALSE;
-		$entry = pfb_due_ledger_read_entry('dcc', $this->dir, 0.15, $unavailable);
-		pcntl_waitpid($pid, $waitStatus);
+		$this->assertSame($entry, $during,
+			'expected the on-disk entry ' . json_encode($entry)
+			. ' while the file is locked, actual ' . json_encode($during));
+	}
 
-		$this->assertNull($entry, 'an expired read must still return NULL (same as absent), never a stale/partial entry');
-		$this->assertTrue($unavailable, 'a genuine lock-acquire expiry must set $unavailable = TRUE');
-
-		// FALSE: absent ledger file (no is_file() match -- never even attempts the lock).
-		$absentDir = $this->dir . '/absent_subdir';
+	/**
+	 * An absent file and corrupt JSON still read as NULL.
+	 *
+	 * Scenario:
+	 *   Given no ledger file, and a second directory whose ledger is not JSON.
+	 *   When  read_entry runs for each.
+	 *   Then  both return NULL.
+	 */
+	public function testReadEntryReturnsNullWhenTheFileIsAbsentOrCorrupt(): void
+	{
+		$absentDir = $this->dir . '/absent';
 		mkdir($absentDir, 0777, TRUE);
-		$absentUnavailable = TRUE;	// deliberately wrong initial value
-		$absentEntry = pfb_due_ledger_read_entry('dcc', $absentDir, 5.0, $absentUnavailable);
-		$this->assertNull($absentEntry);
-		$this->assertFalse($absentUnavailable, 'an absent ledger file must never report $unavailable = TRUE');
+		$absent = pfb_due_ledger_read_entry('dcc', $absentDir);
+		$this->assertNull($absent,
+			'expected NULL for an absent file, actual ' . var_export($absent, TRUE));
 
-		// FALSE: corrupt JSON.
-		$corruptDir = $this->dir . '/corrupt_subdir';
+		$corruptDir = $this->dir . '/corrupt';
 		mkdir($corruptDir, 0777, TRUE);
 		file_put_contents($corruptDir . '/pfb_due_ledger.json', 'not valid json {{{{');
-		$corruptUnavailable = TRUE;
-		$corruptEntry = pfb_due_ledger_read_entry('dcc', $corruptDir, 5.0, $corruptUnavailable);
-		$this->assertNull($corruptEntry);
-		$this->assertFalse($corruptUnavailable, 'a corrupt JSON ledger must never report $unavailable = TRUE');
-
-		// FALSE: genuine success (the lock was released -- read the real entry).
-		$successUnavailable = TRUE;
-		$successEntry = pfb_due_ledger_read_entry('dcc', $this->dir, 5.0, $successUnavailable);
-		$this->assertNotNull($successEntry, 'the lock was released by the child above -- this read must succeed');
-		$this->assertFalse($successUnavailable, 'a successful read must never report $unavailable = TRUE');
+		$corrupt = pfb_due_ledger_read_entry('dcc', $corruptDir);
+		$this->assertNull($corrupt,
+			'expected NULL for corrupt JSON, actual ' . var_export($corrupt, TRUE));
 	}
 
 	/**
-	 * is_due() must fail CLOSED (not due) on a lock-acquire expiry, even for an
-	 * entry that IS genuinely due on disk -- the whole point of failing closed
-	 * is that the tick cannot safely confirm that on this read, so it must never
-	 * dispatch on a guess. The entry is seeded genuinely DUE (next_due in the
-	 * past) specifically so this test discriminates a real fix from a no-op:
-	 * code that merely waits out the contention and then reads the real (due)
-	 * entry would return TRUE here, not FALSE.
+	 * is_due returns TRUE for a past next_due while the JSON file is locked.
 	 *
 	 * Scenario:
-	 *   Given an entry that IS due (next_due in the past), and a real lock
-	 *   holder past is_due's injected budget.
-	 *   When  is_due() runs.
-	 *   Then  it returns FALSE (fail closed) -- NOT the TRUE the on-disk entry
-	 *         actually calls for.
+	 *   Given a dcc entry whose next_due is before now, and is_due is TRUE
+	 *         before the lock.
+	 *   When  another process holds LOCK_EX and is_due runs.
+	 *   Then  is_due is still TRUE.
 	 */
-	public function testIsDueFailsClosedOnLockTimeoutEvenWhenGenuinelyDue(): void
+	public function testIsDueReturnsTrueForAPastNextDueWhileTheFileIsLocked(): void
 	{
 		pfb_due_ledger_write_entry('dcc', [
-			'last_run' => self::NOW - self::INTERVAL_DAILY - 1, 'next_due' => self::NOW - 1, 'jitter' => 0,
+			'last_run' => self::NOW - self::INTERVAL_DAILY - 1,
+			'next_due' => self::NOW - 1,
+			'jitter'   => 0,
 		], $this->dir);
+		$before = pfb_due_ledger_is_due(
+			'dcc', self::INTERVAL_DAILY, self::NOW, self::SEED, self::MAX, $this->dir
+		);
+		$this->assertTrue($before,
+			'before: expected is_due TRUE for next_due ' . (self::NOW - 1)
+			. ', actual ' . var_export($before, TRUE));
 
-		$lockPath   = $this->dir . '/pfb_due_ledger.json';
-		$markerPath = $this->dir . '/is_due_timeout.marker';
-		$pid = $this->forkRealLockHolder($lockPath, $markerPath, 400000);
-		$this->waitForMarker($markerPath, $pid);
+		$during = $this->whileLedgerFileLocked(
+			fn (): bool => pfb_due_ledger_is_due(
+				'dcc', self::INTERVAL_DAILY, self::NOW, self::SEED, self::MAX, $this->dir
+			)
+		);
 
-		$result = pfb_due_ledger_is_due('dcc', self::INTERVAL_DAILY, self::NOW, self::SEED, self::MAX, $this->dir, 0.15);
-		pcntl_waitpid($pid, $waitStatus);
-
-		$this->assertFalse($result,
-			'is_due() must fail CLOSED (FALSE) on a lock-acquire expiry, even though the on-disk entry is '
-			. 'genuinely due -- treating an unreadable ledger as "absent" (is_due_from_entry(NULL, ...) '
-			. 'reads absent as due-now) or simply waiting out the contention and reading the real (due) '
-			. 'entry would both spuriously dispatch the job');
+		$this->assertTrue($during,
+			'expected is_due TRUE for next_due ' . (self::NOW - 1)
+			. ' at now ' . self::NOW . ' while the file is locked, actual ' . var_export($during, TRUE));
 	}
 
 	/**
-	 * is_pending() must return FALSE (not pending) on a lock-acquire expiry: an
-	 * unreadable ledger is not evidence of a pending deferred apply.
+	 * is_pending returns TRUE for a pending entry while the JSON file is locked.
 	 *
 	 * Scenario:
-	 *   Given a REAL pending entry (pending_apply=TRUE) -- so, absent lock
-	 *   contention, is_pending() would return TRUE -- and a real lock holder
-	 *   past the injected budget.
-	 *   When  is_pending() runs.
-	 *   Then  it returns FALSE (fail closed), not the TRUE the on-disk entry
-	 *         actually holds -- proving this is genuinely the lock-timeout path,
-	 *         not an accidental "never was pending" result.
+	 *   Given a cron entry with pending_apply, confirmed before the lock.
+	 *   When  another process holds LOCK_EX and is_pending runs.
+	 *   Then  is_pending is still TRUE.
 	 */
-	public function testIsPendingReturnsFalseOnLockTimeout(): void
+	public function testIsPendingReturnsTrueForAPendingEntryWhileTheFileIsLocked(): void
 	{
 		pfb_due_ledger_set_pending('cron', $this->dir);
-		$pending = pfb_due_ledger_read_entry('cron', $this->dir);
-		$this->assertTrue($pending['pending_apply'] ?? FALSE, 'precondition: the entry must genuinely be pending');
+		$before = pfb_due_ledger_is_pending('cron', $this->dir);
+		$this->assertTrue($before,
+			'before: expected is_pending TRUE, actual ' . var_export($before, TRUE));
 
-		$lockPath   = $this->dir . '/pfb_due_ledger.json';
-		$markerPath = $this->dir . '/is_pending_timeout.marker';
-		$pid = $this->forkRealLockHolder($lockPath, $markerPath, 400000);
-		$this->waitForMarker($markerPath, $pid);
+		$during = $this->whileLedgerFileLocked(
+			fn (): bool => pfb_due_ledger_is_pending('cron', $this->dir)
+		);
 
-		$result = pfb_due_ledger_is_pending('cron', $this->dir, 0.15);
-		pcntl_waitpid($pid, $waitStatus);
-
-		$this->assertFalse($result,
-			'is_pending() must return FALSE on a lock-acquire expiry, even though the on-disk entry is '
-			. 'genuinely pending_apply=TRUE -- an unreadable ledger must never be reported as pending');
+		$this->assertTrue($during,
+			'expected is_pending TRUE while the file is locked, actual ' . var_export($during, TRUE));
 	}
 
 	/**
-	 * set_pending() must ABORT (write nothing) on a lock-acquire expiry, never
-	 * fall into read_entry's "absent ⇒ NULL" branch and persist a zeroed
-	 * {last_run:0, next_due:0, jitter:0, pending_apply:TRUE} placeholder over a
-	 * REAL, intact entry that merely could not be read this instant --
-	 * write_entry's own unlocked merge-read would otherwise pick the real entry
-	 * back up off disk and stomp its next_due/last_run to 0 with the placeholder.
+	 * set_pending records pending_apply and keeps the real schedule while the
+	 * JSON file is locked.
 	 *
 	 * Scenario:
-	 *   Given a REAL entry with non-zero last_run/next_due, and a real lock
-	 *   holder past set_pending's injected budget.
-	 *   When  set_pending() runs.
-	 *   Then  the on-disk entry is BYTE-IDENTICAL afterwards -- no placeholder
-	 *         was written, the real schedule survives untouched.
+	 *   Given a cron entry with real last_run, next_due, and jitter, and no
+	 *         pending_apply, confirmed before the lock.
+	 *   When  another process holds LOCK_EX and set_pending('cron', dir) runs.
+	 *   Then  pending_apply is TRUE and last_run, next_due, and jitter are unchanged.
 	 */
-	public function testSetPendingAbortsWriteOnLockTimeoutPreservingRealEntry(): void
+	public function testSetPendingRecordsPendingApplyAndKeepsTheScheduleWhileTheFileIsLocked(): void
 	{
 		$real = ['last_run' => self::NOW, 'next_due' => self::NOW + self::INTERVAL_DAILY, 'jitter' => 4242];
 		pfb_due_ledger_write_entry('cron', $real, $this->dir);
-		$ledgerPath = $this->dir . '/pfb_due_ledger.json';
-		$before     = file_get_contents($ledgerPath);
+		$before = pfb_due_ledger_read_entry('cron', $this->dir);
+		$this->assertSame($real, $before,
+			'before: expected the real entry ' . json_encode($real) . ', actual ' . json_encode($before));
+		$this->assertArrayNotHasKey('pending_apply', $before ?? [],
+			'before: expected no pending_apply, actual ' . json_encode($before));
 
-		$markerPath = $this->dir . '/set_pending_timeout.marker';
-		$pid = $this->forkRealLockHolder($ledgerPath, $markerPath, 400000);
-		$this->waitForMarker($markerPath, $pid);
+		$this->whileLedgerFileLocked(
+			function (): void {
+				pfb_due_ledger_set_pending('cron', $this->dir);
+			}
+		);
 
-		pfb_due_ledger_set_pending('cron', $this->dir, 0.15);
-		pcntl_waitpid($pid, $waitStatus);
+		$after = pfb_due_ledger_read_entry('cron', $this->dir);
+		$this->assertTrue($after['pending_apply'] ?? FALSE,
+			'expected pending_apply TRUE, actual ' . var_export($after['pending_apply'] ?? NULL, TRUE));
+		$this->assertSame($real['last_run'], $after['last_run'] ?? NULL,
+			'expected last_run ' . $real['last_run'] . ', actual ' . var_export($after['last_run'] ?? NULL, TRUE));
+		$this->assertSame($real['next_due'], $after['next_due'] ?? NULL,
+			'expected next_due ' . $real['next_due'] . ', actual ' . var_export($after['next_due'] ?? NULL, TRUE));
+		$this->assertSame($real['jitter'], $after['jitter'] ?? NULL,
+			'expected jitter ' . $real['jitter'] . ', actual ' . var_export($after['jitter'] ?? NULL, TRUE));
+	}
 
-		$after = file_get_contents($ledgerPath);
-		$this->assertSame($before, $after,
-			'set_pending() must abort its write on a lock-acquire expiry -- the real entry must survive '
-			. 'byte-identical, never overwritten by a zeroed placeholder');
+	/**
+	 * read_cache returns the stored document while the JSON file is locked.
+	 *
+	 * Scenario:
+	 *   Given a cache document for a known generation, confirmed before the lock.
+	 *   When  another process holds LOCK_EX and read_cache runs for that generation.
+	 *   Then  the returned document is the stored one.
+	 */
+	public function testReadCacheReturnsTheStoredDocumentWhileTheFileIsLocked(): void
+	{
+		$hash = str_repeat('a', 64);
+		$entry = ['last_run' => self::NOW, 'next_due' => self::NOW + 1, 'jitter' => 7];
+		$this->assertTrue(pfb_due_ledger_write_cache(['cron' => $entry], $hash, $this->dir),
+			'before: expected the cache document to publish');
+		$before = pfb_due_ledger_read_cache($this->dir, $hash);
+		$this->assertIsArray($before,
+			'before: expected the stored document, actual ' . json_encode($before));
 
-		$entry = pfb_due_ledger_read_entry('cron', $this->dir);
-		$this->assertSame($real['next_due'], $entry['next_due'] ?? NULL,
-			'the real next_due must survive the aborted set_pending() call');
-		$this->assertArrayNotHasKey('pending_apply', $entry ?? [],
-			'set_pending() must not have applied pending_apply when it aborted');
+		$during = $this->whileLedgerFileLocked(
+			fn (): ?array => pfb_due_ledger_read_cache($this->dir, $hash)
+		);
+
+		$this->assertSame($before, $during,
+			'expected the stored document ' . json_encode($before)
+			. ' while the file is locked, actual ' . json_encode($during));
 	}
 }

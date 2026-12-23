@@ -5825,53 +5825,20 @@ function pfb_due_ledger_is_due_from_entry(?array $entry, int $now): bool
 /**
  * pfb_due_ledger_read_entry — read one job entry from the on-disk ledger.
  *
- * Returns NULL on absent file, I/O error, any corruption, OR a lock-acquire
- * timeout (fail-safe: absent is always treated as "due now" by
- * pfb_due_ledger_is_due_from_entry). Only the timeout also sets $unavailable --
- * see below, and never conflate the two.
+ * Returns NULL on an absent file, an I/O error, corruption, or a missing or
+ * malformed entry. pfb_due_ledger_is_due_from_entry treats that NULL as due now.
  *
- * issue #1780: a bounded lock acquire can also EXPIRE -- that is NOT the
- * same as "absent" (NULL already means "absent / corrupt" to every existing
- * caller), so it is signalled out-of-band via $unavailable, never via the
- * return value (the public return type/contract is unchanged, so every www/
- * consumer keeps compiling and rendering exactly as before). $unavailable is
- * set TRUE ONLY when the lock acquire itself timed out; every other path
- * (success, absent file, corrupt JSON, unreadable file) sets it FALSE. A
- * caller that gates a dispatch or persistence decision on this read MUST
- * treat $unavailable===TRUE as "I do not know" -- fail closed, never write
- * back, never treat it as "due" or "absent".
- *
- * @param string    $job_key      Job identifier (e.g. 'dcc', 'bl').
- * @param string    $ledger_dir   Directory that contains pfb_due_ledger.json.
- * @param float     $timeout_s    Bounded SH-acquire budget in seconds (issue #1780).
- * @param bool|null $unavailable  Out param: TRUE iff the lock acquire expired.
- * @return array|null             {last_run: int, next_due: int, jitter: int} or NULL.
+ * @param string $job_key     Job identifier (e.g. 'dcc', 'bl').
+ * @param string $ledger_dir  Directory that contains pfb_due_ledger.json.
+ * @return array|null         {last_run: int, next_due: int, jitter: int} or NULL.
  */
-function pfb_due_ledger_read_entry(string $job_key, string $ledger_dir, float $timeout_s = 5.0, ?bool &$unavailable = NULL): ?array
+function pfb_due_ledger_read_entry(string $job_key, string $ledger_dir): ?array
 {
-	$unavailable = FALSE;
 	$path = $ledger_dir . '/pfb_due_ledger.json';
 	if (!is_file($path)) {
 		return NULL;
 	}
-	$fp = @fopen($path, 'r');
-	if ($fp === FALSE) {
-		return NULL;
-	}
-	if (!pfb_flock_bounded($fp, LOCK_SH, $timeout_s)) {
-		fclose($fp);
-		$message = "\nADR-43: due-ledger read lock timed out [ {$path} ]";
-		if (function_exists('pfb_logger')) {
-			pfb_logger($message, 2);
-		} else {
-			logger(LOG_ERR, $message);
-		}
-		$unavailable = TRUE;
-		return NULL;
-	}
-	$raw = stream_get_contents($fp);
-	flock($fp, LOCK_UN);
-	fclose($fp);
+	$raw = @file_get_contents($path);
 	if ($raw === FALSE || $raw === '') {
 		return NULL;
 	}
@@ -6057,12 +6024,8 @@ function pfb_due_ledger_update_entry(
 	$path = $ledger_dir . '/pfb_due_ledger.json';
 	return pfb_schedule_atomic_json_publish(
 		$path,
-		static function () use ($path, $job_key, $update, $ledger_dir, $timeout_s): array {
-			$unavailable = FALSE;
-			$current = pfb_due_ledger_read_entry($job_key, $ledger_dir, $timeout_s, $unavailable);
-			if ($unavailable) {
-				throw new RuntimeException('due-ledger entry unavailable');
-			}
+		static function () use ($path, $job_key, $update, $ledger_dir): array {
+			$current = pfb_due_ledger_read_entry($job_key, $ledger_dir);
 			$data = [];
 			if (is_file($path)) {
 				$raw = @file_get_contents($path);
@@ -6107,7 +6070,7 @@ function pfb_due_ledger_write_entry(
 	);
 }
 
-function pfb_due_ledger_read_cache(string $ledger_dir, string $config_hash, float $timeout_s = 5.0): ?array
+function pfb_due_ledger_read_cache(string $ledger_dir, string $config_hash): ?array
 {
 	if (!preg_match('/^[0-9a-f]{64}$/D', $config_hash)) {
 		return NULL;
@@ -6116,16 +6079,7 @@ function pfb_due_ledger_read_cache(string $ledger_dir, string $config_hash, floa
 	if (!is_file($path)) {
 		return NULL;
 	}
-	$fp = @fopen($path, 'r');
-	if ($fp === FALSE || !pfb_flock_bounded($fp, LOCK_SH, $timeout_s)) {
-		if (is_resource($fp)) {
-			fclose($fp);
-		}
-		return NULL;
-	}
-	$raw = stream_get_contents($fp);
-	flock($fp, LOCK_UN);
-	fclose($fp);
+	$raw = @file_get_contents($path);
 	if (!is_string($raw) || $raw === '') {
 		return NULL;
 	}
@@ -7105,18 +7059,12 @@ function pfb_extras_process_begin(): bool
  * next_due ≤ $now         ⇒ TRUE (catch-up: missed window runs on the next tick).
  * next_due >  $now        ⇒ FALSE (not yet due).
  *
- * issue #1780: a lock-acquire expiry on the underlying read must fail
- * CLOSED (FALSE), never fall through to is_due_from_entry(NULL, ...)'s
- * "absent ⇒ due" rule -- an unreadable (but not actually absent) ledger must
- * never look spuriously due.
- *
  * @param string $job_key     Job identifier (e.g. 'dcc', 'bl_weekly').
  * @param int    $interval    Job cadence in seconds (for API parity; not used here).
  * @param int    $now         Current epoch timestamp (injectable in tests).
  * @param string $seed        Per-install seed (for API parity; not used here).
  * @param int    $jitter_max  Max jitter in seconds (for API parity; not used here).
  * @param string $ledger_dir  Directory that contains pfb_due_ledger.json.
- * @param float  $timeout_s   Bounded lock-acquire budget in seconds (issue #1780; injectable for tests).
  * @return bool               TRUE iff the job should run this tick.
  */
 function pfb_due_ledger_is_due(
@@ -7125,14 +7073,9 @@ function pfb_due_ledger_is_due(
 	int    $now,
 	string $seed,
 	int    $jitter_max,
-	string $ledger_dir,
-	float  $timeout_s = 5.0
+	string $ledger_dir
 ): bool {
-	$unavailable = FALSE;
-	$entry = pfb_due_ledger_read_entry($job_key, $ledger_dir, $timeout_s, $unavailable);
-	if ($unavailable) {
-		return FALSE;
-	}
+	$entry = pfb_due_ledger_read_entry($job_key, $ledger_dir);
 	return pfb_due_ledger_is_due_from_entry($entry, $now);
 }
 
@@ -7198,11 +7141,8 @@ function pfb_due_ledger_mark_ran(
  *     boundary by a fraction of a tick" case this fix targets ⇒ base = the entry's
  *     next_due, so the new next_due advances by exactly $interval every cycle.
  *
- * issue #1780: deliberately takes NO $unavailable channel, unlike its sibling
- * readers. Its own read is a best-effort ANCHOR lookup, not a dispatch or
- * persistence decision: an unreadable entry falls through to the base = $now
- * branch above, which is the same conservative catch-up-from-now the NULL case
- * already takes. There is no "looks due when it is not" collision to close here.
+ * Its own read is a best-effort ANCHOR lookup: an absent entry falls through to
+ * the base = $now branch above.
  *
  * @param string $job_key     Job identifier (e.g. 'cron').
  * @param int    $interval    Job cadence in seconds.
@@ -7444,21 +7384,13 @@ function pfb_due_ledger_set_pending(string $job_key, string $ledger_dir, float $
  * Returns TRUE iff pfb_due_ledger_set_pending() has been called for this job and
  * pfb_due_ledger_mark_ran() has not yet cleared it.
  *
- * issue #1780: a lock-acquire expiry on the underlying read must return
- * FALSE -- an unreadable ledger is not evidence of a pending deferred apply.
- *
  * @param string $job_key    Job identifier (e.g. 'cron', 'dcc', 'bl').
  * @param string $ledger_dir Directory that contains pfb_due_ledger.json.
- * @param float  $timeout_s  Bounded lock-acquire budget in seconds (issue #1780; injectable for tests).
  * @return bool              TRUE when pending_apply is set and not yet cleared.
  */
-function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $timeout_s = 5.0): bool
+function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir): bool
 {
-	$unavailable = FALSE;
-	$entry = pfb_due_ledger_read_entry($job_key, $ledger_dir, $timeout_s, $unavailable);
-	if ($unavailable) {
-		return FALSE;
-	}
+	$entry = pfb_due_ledger_read_entry($job_key, $ledger_dir);
 	return $entry !== NULL && !empty($entry['pending_apply']);
 }
 
@@ -7561,7 +7493,7 @@ function pfblockerng_tick(
 		$runtime_state = pfb_schedule_state_read($state_dir);
 		$runtime_ready = $runtime_model !== NULL && $runtime_state !== NULL;
 		if ($runtime_ready) {
-			$runtime_cache = pfb_due_ledger_read_cache($dbdir, $runtime_model['config_hash'], 5.0);
+			$runtime_cache = pfb_due_ledger_read_cache($dbdir, $runtime_model['config_hash']);
 			if ($runtime_cache !== NULL) {
 				$feed_wakeup_expected = FALSE;
 				foreach ($runtime_model['entries'] as $id => $entry) {
@@ -7603,12 +7535,11 @@ function pfblockerng_tick(
 
 	// The legacy ledger is consulted only for pending manual apply. Scheduled
 	// selection uses the refreshed runtime cache and durable schedule state.
-	$cron_unavailable = FALSE;
 	$cron_entry = NULL;
 	$cron_pending = FALSE;
 	$cron_due = FALSE;
-	$legacy_cron = pfb_due_ledger_read_entry('cron', $dbdir, 5.0, $cron_unavailable);
-	if (!$cron_unavailable && is_array($legacy_cron) && (($legacy_cron['pending_apply'] ?? FALSE) === TRUE)) {
+	$legacy_cron = pfb_due_ledger_read_entry('cron', $dbdir);
+	if (is_array($legacy_cron) && (($legacy_cron['pending_apply'] ?? FALSE) === TRUE)) {
 		$cron_entry = $legacy_cron;
 		$cron_pending = TRUE;
 	}
@@ -7617,7 +7548,7 @@ function pfblockerng_tick(
 		$cron_entry ??= ['last_run' => 0, 'next_due' => 0, 'jitter' => 0, 'pending_apply' => TRUE];
 	}
 	if ($runtime_ready && $cache_ready && $runtime_model !== NULL) {
-		$cache = pfb_due_ledger_read_cache($dbdir, $runtime_model['config_hash'], 5.0);
+		$cache = pfb_due_ledger_read_cache($dbdir, $runtime_model['config_hash']);
 		$schedule_entry = is_array($cache['cron'] ?? NULL) ? $cache['cron'] : NULL;
 		if (!$cron_pending) {
 			$cron_entry = $schedule_entry;
@@ -7672,9 +7603,9 @@ function pfblockerng_tick(
 		}
 	}
 	$extras_due = $runtime_ready && $extra_plan['due'] !== [];
-	$manual_due = !$cron_unavailable && $cron_pending && $in_win;
+	$manual_due = $cron_pending && $in_win;
 
-	if (!$cron_unavailable && $cron_pending && !$in_win) {
+	if ($cron_pending && !$in_win) {
 			logger(LOG_INFO, localize_text('Tick: feed cron deferred (outside apply window).'), LOG_PREFIX_PKG_PFBLOCKERNG);
 			pfb_sync_apply_record('waiting', 'outside the apply window', $dbdir);
 	}
@@ -7717,7 +7648,7 @@ function pfblockerng_tick(
 					is_array($pfb['schedule_cache_io'] ?? NULL) ? $pfb['schedule_cache_io'] : []
 				);
 				$runtime_cache = $runtime_ready && $cache_ready
-					? pfb_due_ledger_read_cache($dbdir, $runtime_model['config_hash'], 5.0) : NULL;
+					? pfb_due_ledger_read_cache($dbdir, $runtime_model['config_hash']) : NULL;
 				if (!$runtime_ready || !$cache_ready || !is_array($runtime_cache)) {
 					logger(LOG_NOTICE, localize_text('Tick: schedule-cache generation failed; scheduled work suppressed.'), LOG_PREFIX_PKG_PFBLOCKERNG);
 					break;
