@@ -26441,13 +26441,24 @@ function pfb_download_failure($alias, $header, $pfbfolder, $list_url, $format, $
 				pfb_logger(" {$unchecked} more {$noun} not checked for HOST:{$data['host']}\n", 2);
 			}
 
+			// issue #5655: the .txt lists only; a temp file beside a list is not a feed. A DNSBL feed
+			// (no list type) is blocked through pfB_DNSBLIP when DNSBL IP is on: read its lists too.
+			$lists = "{$pfbfolder}/*.txt";
+			if ($vtype === '') {
+				$pfbarr_caller = $GLOBALS['pfbarr'] ?? NULL;
+				$ip_folder = pfb_dnsblip_action_folder($pfb['dnsbl_ip'] ?? NULL);	// '' when DNSBL IP is off
+				$GLOBALS['pfbarr'] = $pfbarr_caller;
+				if ($ip_folder !== '') {
+					$lists .= " {$ip_folder}/DNSBLIP_v4.txt {$ip_folder}/DNSBLIP_v6.txt";
+				}
+			}
+
 			if (!empty($validate_list_final)) {
 				foreach ($validate_list_final as $ip => $host) {
 					if (is_ipaddr($ip)) {
 
 						// Query Firewall aliastables
-						// issue #5655: the .txt lists only; a temp file beside a list is not a feed
-						$result = find_reported_header($ip, "{$pfbfolder}/*.txt", FALSE);
+						$result = find_reported_header($ip, $lists, FALSE);
 						if (!empty($result) && $result[0] != 'Unknown') {
 							$log = " [ {$ip} ] Firewall IP block found in: [ {$result[0]} | {$result[1]} ] for HOST:{$host}!\n";
 							pfb_logger("{$log}", 2);
