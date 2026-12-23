@@ -674,9 +674,9 @@ EOF
 					"${pathaggregate}" "${suppresstyped}" --common "${dupfile}" >> "${tempfile2}" &&
 						"${pathaggregate}" "${tempfile2}" > "${tempfile}" && mv -f "${tempfile}" "${tempfile2}"
 					irc=$?
-					# Nothing to take out or give back: the list keeps its file as it is.
+					# Nothing to take out or give back: the list keeps its file as it is, not regrouped.
 					if [ "${irc}" -eq 0 ] && "${pathaggregate}" "${dedupfile}" | cmp -s - "${tempfile2}"; then
-						return
+						cp -f "${pfbfolder}${alias}.txt" "${tempfile2}" || irc=1
 					fi
 				fi
 				if [ "${irc}" -eq 0 ]; then
