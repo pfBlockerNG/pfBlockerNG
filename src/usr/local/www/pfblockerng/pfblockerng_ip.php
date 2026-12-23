@@ -340,9 +340,13 @@ if ($_POST) {
 		if (!$input_errors) {
 			write_config('[pfBlockerNG] save IP settings');
 			// issue #5634: a new token lets the next ASN lookup try the download at once, also for
-			// the networks cached as Unknown.
+			// the networks cached as Unknown. A new ASN cache time drops those too: their age was
+			// set for the old one.
 			if ($pfb_asn_token_post !== '') {
 				@unlink($pfb['asn_retry']);
+			}
+			if ($pfb_asn_token_post !== ''
+			    || $pconfig['asn_reporting'] !== $pfb['iconfig']['asn_reporting']) {
 				$db_handle = pfb_open_sqlite(5, 'Clear Unknown ASN cache');
 				if ($db_handle) {
 					$db_handle->exec("DELETE FROM asncache WHERE asn = 'Unknown'");

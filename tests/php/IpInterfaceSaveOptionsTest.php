@@ -98,7 +98,7 @@ final class IpInterfaceSaveOptionsTest extends TestCase
 	{
 		return pfb_test_page_eval($region, [
 			'pfb'                        => ['iconfig' => PfbConfig::readSection(self::SECTION), 'extraslog' => '/dev/null'],
-			'pconfig'                    => ['maxmind_locale' => 'en'],
+			'pconfig'                    => ['maxmind_locale' => 'en', 'asn_reporting' => 'disabled'],
 			'options_inbound_interface'  => self::OFFERED,
 			'options_outbound_interface' => self::OFFERED,
 			'options_asn_reporting'      => ['disabled' => 'Disabled'],
