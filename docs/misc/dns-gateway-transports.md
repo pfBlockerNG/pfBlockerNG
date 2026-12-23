@@ -193,7 +193,9 @@ The connection of a client the ACL refuses ends with its first message; queries 
 the client was allowed, are answered first. A TCP or DoT connection is read no further and is closed as a refused
 HTTP/1.x request's is (below); a DoH answer carries `Connection: close` (over HTTP/2: GOAWAY); a DoQ connection is
 closed with `DOQ_NO_ERROR` 500 ms after its last answer, unless the ACL allows its address again by then. A peer in
-`--doh-trusted` holds an ordinary slot and keeps its connection, which carries other clients.
+`--doh-trusted` holds an ordinary slot. Its connection carries other clients and stays open when they are named by
+`X-Forwarded-For`; when its PROXY header names the client, the connection is that client's and ends after its REFUSED
+answer, as a direct client's does.
 
 Known limit: a client that rotates its source address (many /128s of one /64, spoofed UDP sources) is held to the global
 cap only, because each address has a share of its own; the cap then bounds the gateway, and since nothing is evicted the
