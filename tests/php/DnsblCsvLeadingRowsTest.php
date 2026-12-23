@@ -211,6 +211,27 @@ final class DnsblCsvLeadingRowsTest extends TestCase
 			$cases["unknown columns led by several words {$mode->value}"] = [$wordy, $mode, 'Deny_Both', [], [], count($wordy)];
 		}
 
+		// issue #5411: a plain row with no comma above them does not turn the rows of columns into plain rows.
+		$wordyBelow = ['Seen shop.example today,http://ads.example.net/x,2026-12-01', ...$wordy];
+		foreach ([PfbDnsblParseMode::Ports, PfbDnsblParseMode::Strict, PfbDnsblParseMode::Lenient] as $mode) {
+			$cases["unknown columns below a plain row {$mode->value}"] = [
+				['mid.example.com', ...$wordyBelow, 'last.example.org'], $mode, 'Deny_Both',
+				['mid.example.com', 'last.example.org'], [], count($wordyBelow),
+			];
+		}
+		$cases['hosts rows with comma remarks below a plain row'] = [
+			['mid.example.com', ...$hosts], PfbDnsblParseMode::Ports, 'Deny_Both', ['mid.example.com', ...$hostDomains], [], 0,
+		];
+		$cases['phishtank header below a plain row'] = [[
+			'mid.example.com',
+			$ptHeader,
+			'7,http://listed.example.org/login,http://detail.example/7,2026-01-01,yes,2026-01-01,yes,Other',
+		], PfbDnsblParseMode::Lenient, 'Deny_Both', ['mid.example.com', 'listed.example.org'], [], 0];
+		$cases['bambenek row below a plain row'] = [[
+			'mid.example.com',
+			'one.example,Domain used by X,2026-12-01 10:00,http://osint.bambenekconsulting.com/manual/x.txt',
+		], PfbDnsblParseMode::Lenient, 'Deny_Both', ['mid.example.com', 'one.example'], [], 0];
+
 		$semicolon = ['ads.example.com;tag1,tag2,tag3', 'plain.example.net'];
 		$cases['semicolon columns lenient comma row first'] = [
 			$semicolon, PfbDnsblParseMode::Lenient, 'Deny_Both', ['ads.example.com', 'plain.example.net'], [], 0,
