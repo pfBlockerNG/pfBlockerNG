@@ -1,8 +1,10 @@
 package dns
 
 import (
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/pinhole"
 
 	"context"
 	"net"
@@ -138,6 +140,7 @@ type gateway struct {
 	listenerInterfaces atomic.Pointer[map[netip.Addr]string]
 	router             atomic.Pointer[forward.Router] // #4298: what the decider forwards goes through it; nil: to Unbound alone
 	records            atomic.Pointer[local.Table]    // #4298: the local records, answered before the decider; nil: none
+	pinholes           *pinhole.Table                 // #5744: the addresses each client got in a reply; nil: not tracked
 
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -154,7 +157,7 @@ type gateway struct {
 	closers []*closer // what stop() closes besides client connections: listeners, servers
 	clients map[net.Conn]struct{}
 
-	now            func() time.Time // the clock of the decider-failure log window and of the limits' log floors; a test sets it
+	now            func() time.Time // the clock of the pinholes, the decider-failure log window and the limits' log floors; a test sets it
 	deciderFailure struct {         // when decideSafely last logged a panic of the decider
 		sync.Mutex
 		logged time.Time
@@ -225,8 +228,14 @@ const (
 // screen applies what never needs the decider: no header or a response (never answered, so no reflection
 // loops), then the Resolver ACL, then DDR when it is on (issue #3583), then the DNS name's A and AAAA (issue #3694). local is
 // the address the query reached on any transport; plain says it came over plain DNS, the only transport DDR designates on
-// (it is handed no address on the others), and udp says it came as a datagram.
+// (it is handed no address on the others), and udp says it came as a datagram. The reply is ready to send.
 func (g *gateway) screen(client, local netip.Addr, plain, udp bool, wire []byte) (disposition, []byte) {
+	disp, reply := g.judge(client, local, plain, udp, wire)
+	return disp, g.replying(client, udp, wire, reply)
+}
+
+// judge is screen before its reply is made ready.
+func (g *gateway) judge(client, local netip.Addr, plain, udp bool, wire []byte) (disposition, []byte) {
 	if len(wire) < 12 || wire[2]&0x80 != 0 {
 		return discard, nil
 	}
@@ -254,6 +263,18 @@ func (g *gateway) screen(client, local netip.Addr, plain, udp bool, wire []byte)
 		return replyNow, reply
 	}
 	return toDecider, nil
+}
+
+// replying is reply as it goes to the client: what a datagram cannot hold is cut, and the addresses that are left are the
+// client's to connect to (#5744). Every reply with an address in it passes here before it is sent.
+func (g *gateway) replying(client netip.Addr, udp bool, wire, reply []byte) []byte {
+	if udp {
+		reply = decider.FitUDP(wire, reply)
+	}
+	if g.pinholes != nil && reply != nil {
+		g.pinholes.Open(client, reply, g.now())
+	}
+	return reply
 }
 
 // via is fwd (Unbound) behind the forwarder while pfB-DNS forwards itself (#4298): Unbound is then its Unbound route.
@@ -286,7 +307,7 @@ func (g *gateway) installRouter(c *forward.Config, notify func(string)) {
 }
 
 // resolve asks the decider and serves its FORWARDs through fwd. nil means the decider dropped the query; a query whose
-// 2 x timeout + grace has run out by the time the decider returns gets SERVFAIL built here.
+// 2 x timeout + grace has run out by the time the decider returns gets SERVFAIL built here. The reply is ready to send.
 func (g *gateway) resolve(ctx context.Context, client, listener netip.Addr, transport clientTransport, wire []byte, fwd forwarder) []byte {
 	ctx, cancel := context.WithTimeout(ctx, 2*g.timeout+g.grace)
 	defer cancel()
@@ -305,7 +326,7 @@ func (g *gateway) resolve(ctx context.Context, client, listener netip.Addr, tran
 	if ctx.Err() != nil {
 		return buildServfail(wire)
 	}
-	return answer
+	return g.replying(client, transport == clientUDP, wire, answer)
 }
 
 // deciderFailureLogInterval is the least time between two lines about a failed decider call: the Python decider's
