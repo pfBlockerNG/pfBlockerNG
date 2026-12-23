@@ -201,6 +201,27 @@ def test_dnsbl_whitelist_comment_control_char_stripped(
     assert _decoded(after) == expected, f"whitelist control-char not stripped: got {_decoded(after)!r}"
 
 
+def test_dnsbl_whitelist_lone_tld_with_invisible_character_after_root_dot_refused(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    dnsbl_vip_ready: None,  # noqa: ARG001
+) -> None:
+    """DNSBL ``whitelist`` save refuses ``com.`` followed by U+FE00, as it refuses ``com.``.
+
+    RED (before the fix): the custom-list check trims the root dot before the
+    character is dropped, so the row passes as a domain and is saved.
+    GREEN (after): the save shows the invalid-domain error and the field is left as it was.
+    """
+    vm = smoke_vm
+    cfg = "installedpackages/pfblockerngdnsblsettings/config/0/whitelist"
+
+    before = helpers.config_get(vm, cfg)
+    resp = webui.post(DNSBL_PAGE, {"whitelist": "com.\ufe00"}, timeout=SETTINGS_SAVE_TIMEOUT)
+    assert not looks_like_login_page(resp.text), "DNSBL POST returned the login form (session lost)"
+    assert "Customlist whitelist: Invalid Domain name entry" in resp.text, "the lone TLD row was not refused"
+    assert helpers.config_get(vm, cfg) == before, "the refused row was saved"
+
+
 def test_ip_suppression_cr_only_rows_persist_as_lf(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,

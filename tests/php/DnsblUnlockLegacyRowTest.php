@@ -71,15 +71,15 @@ final class DnsblUnlockLegacyRowTest extends TestCase
 	}
 
 	/**
-	 * The Unlocked panel keys a row as stored, so Re-Lock could not remove a row that took effect under its checked
-	 * name: a row with an invisible character after its root dot stays as stored and never unlocks the plain name.
+	 * The Unlocked panel keys a row as stored and Re-Lock posts the checked name, so a row whose checked name differs
+	 * from its stored text (an invisible character after the root dot) could never be locked again: it is dropped.
 	 */
-	public function testRowWithAnInvisibleCharacterAfterItsRootDotNeverUnlocksThePlainName(): void
+	public function testRowWithAnInvisibleCharacterAfterItsRootDotIsNeitherListedNorUnlocked(): void
 	{
-		file_put_contents($this->store, "ads.example.\u{FE00},DNSBL\n");
+		file_put_contents($this->store, "ads.example.\u{FE00},DNSBL\ntrack.example.net,DNSBL\n");
 
-		$this->assertNotContains('ads.example.', pfb_dnsbl_unlock_lines());
-		$this->assertNotContains('ads.example', pfb_dnsbl_unlock_lines());
+		$this->assertSame(['track.example.net' => 'DNSBL'], pfb_unlock('read', 'dnsbl', '', '', ''));
+		$this->assertSame(['track.example.net'], pfb_dnsbl_unlock_lines());
 	}
 
 	public function testLeadingDotRowLocksAgainFromThePanel(): void
