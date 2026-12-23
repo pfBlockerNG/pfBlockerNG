@@ -1231,25 +1231,17 @@ def _control_record_to_command(record: dict[str, Any]) -> list[str] | None:
     return command
 
 
-def pfb_control_watcher() -> None:
+def pfb_control_watcher(last_seq: int) -> None:
     """Daemon body: wait on the control channel and apply each FRESH command (seq advance)
     until the stop Event is set.
 
-    Adopts the current seq at startup WITHOUT applying (a record already on disk from a
-    prior run is not replayed), publishes it as the applied baseline, then on every change
-    reads the record, applies it iff its seq strictly advances, and republishes the
-    applied seq. Single-flight by construction (one record at a time, latest seq wins)."""
+    ``last_seq`` is the seq init read before it loaded the lists: that record is from a
+    prior run and is not replayed. Publishes it as the applied baseline, then on every
+    change reads the record, applies it iff its seq strictly advances, and republishes
+    the applied seq. Single-flight by construction (one record at a time, latest seq wins)."""
     channel = pfb["pfb_py_control"]
     watch_dir = os.path.dirname(os.path.abspath(channel)) or "."
 
-    # Baseline: adopt the seq of any record already present WITHOUT applying it -- the
-    # watcher only acts on a FUTURE advance (mirrors the reload watcher's baseline).
-    last_seq = 0
-    record = _control_read_record(channel)
-    if record is not None:
-        seq = record.get("seq")
-        if isinstance(seq, int):
-            last_seq = seq
     _control_write_applied(last_seq)
 
     def drain_and_apply() -> None:
@@ -1868,6 +1860,10 @@ def init_standard(id: int, env: module_env) -> bool:
     # writer keeps owner root, group unbound, mode 0640: root WRITES, unbound READS via
     # group -- authorization is "only root may write" (no group/other write).
     pfb["pfb_py_control"] = "pfb_py_control"
+    # issue #5559: read before the lists are, so a command sent while they are built is an advance for the watcher.
+    control_baseline = (_control_read_record(pfb["pfb_py_control"]) or {}).get("seq")
+    if not isinstance(control_baseline, int):
+        control_baseline = 0
     # PFBL-03: the APPLIED-sequence marker (mirrors pfb_py_reload.applied). After the
     # control-watcher applies a record with seq N it writes N here (atomic temp+rename),
     # so the writer can confirm execution. Host path /var/unbound/pfb_py_control.applied.
@@ -2333,7 +2329,7 @@ def init_standard(id: int, env: module_env) -> bool:
         try:
             pfb_control_stop = threading.Event()
             pfb_control_watcher_thread = threading.Thread(
-                name="pfb_control_watcher", target=pfb_control_watcher, daemon=True
+                name="pfb_control_watcher", target=pfb_control_watcher, args=(control_baseline,), daemon=True
             )
             pfb_control_watcher_thread.start()
             pfb["control_watcher"] = True

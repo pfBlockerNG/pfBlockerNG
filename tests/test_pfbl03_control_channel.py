@@ -22,6 +22,7 @@ is gated on ``pfb["mod_threading"]`` and only a test that explicitly starts it r
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import sys
 import threading
@@ -29,6 +30,7 @@ import time
 from typing import Any
 
 import pytest
+import unboundmodule
 
 import pfb_unbound as P
 
@@ -698,7 +700,6 @@ class _ControlHarness:
         monkeypatch.setattr(P, "_control_read_record", record_read)
 
     def publish(self, record: dict[str, Any]) -> None:
-        import json
         import os
 
         tmp = self.channel + ".tmp"
@@ -729,19 +730,17 @@ class _ControlHarness:
             self.read_pauses[seq] = (started, release)
         return started, release
 
-    def start(self) -> None:
-        self.thread = threading.Thread(name="pfb_control_watcher_test", target=P.pfb_control_watcher, daemon=True)
+    def start(self, last_seq: int = 0) -> None:
+        self.thread = threading.Thread(
+            name="pfb_control_watcher_test", target=P.pfb_control_watcher, args=(last_seq,), daemon=True
+        )
         self.thread.start()
 
     def wait_started(self, timeout: float = 5.0) -> None:
         """Wait until the watcher has written its startup baseline to the applied file.
 
-        The watcher writes its baseline applied marker (seq 0, or the seq of any
-        pre-existing channel record) at startup -- before entering its poll loop.
-        Commands published before this baseline is written may be treated as
-        pre-existing records (adopted without being applied) rather than fresh
-        commands to execute.  Always call this after ``start()`` and before the
-        first ``publish()`` to guarantee correct ordering under CPU contention."""
+        The watcher writes the baseline ``start()`` handed it before entering its poll
+        loop, so a test that waits here sees the state of a running, idle watcher."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.read_applied() is not None:
@@ -972,8 +971,7 @@ class TestControlWatcherLoop:
         # Given: DNSBL blocking is ON (BEFORE).
         P.pfb["python_blacklist"] = True
         h.start()
-        # Wait for the watcher's startup baseline before publishing -- prevents the
-        # command from being mistaken for a pre-existing record under CPU contention.
+        # Wait for the watcher's startup baseline before publishing.
         h.wait_started()
 
         assert P.pfb["python_blacklist"] is True  # BEFORE: still on, nothing applied.
@@ -1040,7 +1038,7 @@ class TestControlWatcherLoop:
         # would be flipped OFF. It must NOT be.
         h.publish({"seq": 9, "cmd": "disable"})
         P.pfb["python_blacklist"] = True
-        h.start()
+        h.start(last_seq=9)
         # wait_applied(9) itself is the started gate here (seq 9 = baseline): the
         # watcher adopts it and publishes it without applying the command.
         h.wait_applied(9)  # baseline adopted + published.
@@ -1069,6 +1067,69 @@ class TestControlWatcherLoop:
         assert P.pfb["python_blacklist"] is True  # ... but no side effect.
 
 
+class TestCommandSentWhileTheModuleStarts:
+    """issue #5559: a command sent after init began, and before the watcher starts, runs; an older one does not."""
+
+    @pytest.mark.parametrize(
+        ("before", "during"),
+        [
+            pytest.param(None, 1, id="first command ever, during the start"),
+            pytest.param(7, 8, id="one before and one during the start"),
+            pytest.param(7, None, id="one before the start only"),
+        ],
+    )
+    def test_only_the_command_sent_during_the_start_runs(
+        self, tmp_path: Any, monkeypatch: Any, before: int | None, during: int | None
+    ) -> None:
+        def send(seq: int, ip: str) -> None:
+            record = {"seq": seq, "cmd": "addbypass", "ip": ip}
+            (tmp_path / "pfb_py_control").write_text(json.dumps(record), encoding="utf-8")
+
+        if before is not None:
+            send(before, "192.0.2.7")
+        ini = "[MAIN]\npython_enable = true\npython_control = true\n"
+        (tmp_path / "pfb_unbound.ini").write_text(ini, encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "stderr", sys.stderr)  # init replaces it
+        monkeypatch.setattr(P, "RELOAD_POLL_INTERVAL", 0.05)
+        for key in ("mod_maxminddb_e", "mod_threading_e", "mod_sqlite3_e"):
+            P.pfb[key] = "stub"
+        P.pfb["mod_sqlite3"] = False
+        P.pfb["mod_threading"] = True
+        read_lists = P.rebuild_and_swap
+
+        def read_lists_then_send(*args: Any, **kwargs: Any) -> Any:
+            result = read_lists(*args, **kwargs)
+            if during is not None:
+                send(during, "192.0.2.8")
+            return result
+
+        monkeypatch.setattr(P, "rebuild_and_swap", read_lists_then_send)
+        looked = threading.Event()
+        read_record = P._control_read_record
+
+        def note_look(path: str) -> dict[str, Any] | None:
+            # The watcher reads again only after it has dealt with what it read before.
+            if threading.current_thread().name == "pfb_control_watcher":
+                looks.append(path)
+                if len(looks) == 3:
+                    looked.set()
+            return read_record(path)
+
+        looks: list[str] = []
+        monkeypatch.setattr(P, "_control_read_record", note_look)
+        try:
+            assert P.init_standard(0, unboundmodule.module_env()) is True
+            assert looked.wait(10.0), "the control watcher never looked at the channel"
+            bypassed = sorted(P.gpListDB)
+        finally:
+            P.deinit(0)
+
+        assert bypassed == ([] if during is None else ["192.0.2.8"])
+        last = (tmp_path / "pfb_py_control.applied").read_text(encoding="utf-8").strip()
+        assert last == str(during or before)
+
+
 # --------------------------------------------------------------------------- #
 # Permission boundary modelled at unit level: authorization is "only root may
 # write" -- the reader NEVER writes the channel, it only writes the applied
@@ -1083,7 +1144,7 @@ class TestPermissionBoundaryModel:
         h.publish({"seq": 1, "cmd": "enable"})
         import os
 
-        h.start()
+        h.start(last_seq=1)
         release: threading.Event | None = None
         try:
             h.wait_applied(1)
