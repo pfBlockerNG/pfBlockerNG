@@ -322,7 +322,7 @@ $section->addInput(new Form_Checkbox(
 		. '<ul>'
 		. '<li>Save the same setting on both nodes: where <strong>Sync Scope</strong> includes it, the primary\'s setting replaces the secondary\'s at the next sync.</li>'
 		. '<li>The <strong>pfB-DNS</strong> switch, <strong>Resolver addresses</strong> and <strong>VIP-only mode</strong> follow <strong>Sync Scope</strong>. Its help says when the receiver applies them.</li>'
-		. '<li><strong>DNS Name</strong>, <strong>SSL/TLS Certificate</strong>, the interface selections and <strong>Advanced Settings</strong> stay local.</li>'
+		. '<li><strong>DNS Name</strong>, <strong>SSL/TLS Certificate</strong>, the interface selections, <strong>Forwarding</strong> and <strong>Advanced Settings</strong> stay local.</li>'
 		. '</ul></div>');
 
 $section->addInput(new Form_Select(
@@ -759,8 +759,14 @@ include('foot.inc');
 // edits is checked 750 ms after the last key, its previous result kept, dimmed, until the answer. Saved rows are not checked on load.
 // Each row's labels name its place, after Add and Delete too.
 events.push(function() {
-	// issue #5728: a browser cannot show what is wrong with a field of a closed section, and stops the save without a word: open it
-	document.getElementById('dns_advanced_panel-body').addEventListener('invalid', function() { $(this).collapse('show'); }, true);
+	// issue #5728: a browser cannot show what is wrong with a field of a closed section, and stops the save without a word: open it,
+	// and have the browser point at the field again once it is where it stays
+	document.getElementById('dns_advanced_panel-body').addEventListener('invalid', function(event) {
+		const form = event.target.form;
+		if (!$(this).is('.in, .collapsing')) {
+			$(this).one('shown.bs.collapse', function() { form.reportValidity(); }).collapse('show');
+		}
+	}, true);
 
 	const timers = new WeakMap();
 	const pending = new WeakMap();
