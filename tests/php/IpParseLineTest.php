@@ -216,8 +216,9 @@ final class IpParseLineTest extends TestCase
 	public function testIpv6AutoCanonicalisesCommentsAndMarksSuppression(): void
 	{
 		$config = $this->config('_v6');
+		// The row is cut at the '#' and trimmed (issue #5631).
 		$this->assertLine('2001:0db8::1 # note', $config, $this->expectedResult(
-			'2001:0db8::1 ',
+			'2001:0db8::1',
 			['entries' => ['2001:db8::1']]
 		));
 		$this->assertLine('fc00::1', $this->config('_v6', 'auto', FALSE, 'on'), $this->expectedResult(
