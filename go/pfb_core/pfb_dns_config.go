@@ -62,6 +62,9 @@ func dnsConfigOf(in dnsInputs, f *dnsFacts) (*dns.Config, []string) {
 	c := &dns.Config{Port: p.Port, Listen: p.Listen, Listen53: p.Listen53, DoTListen: p.DoTListen, DoTListen853: p.DoTListen853,
 		DoHListen: p.DoHListen, DoHListen443: p.DoHListen443, DoQListen: p.DoQListen, DoQListen853: p.DoQListen853,
 		DoTPort: p.DoTPort, DoHPort: p.DoHPort, DoQPort: p.DoQPort, DoTPort6: p.DoTPort6, DoHPort6: p.DoHPort6, DoQPort6: p.DoQPort6}
+	c.Limits = dns.Limits{UDPQueries: int(s.int("udpQueries")), TCPQueries: int(s.int("tcpQueries")), MuxQueries: int(s.int("dohDoqQueries")),
+		TCPConns: int(s.int("tcpConnections")), DoHConns: int(s.int("dohConnections")), DoQConns: int(s.int("doqConnections")),
+		ConnQueries: int(s.int("connectionQueries")), Idle: time.Duration(s.int("idleTimeout")) * time.Second}
 	if p.TLS["doh"] {
 		for _, entry := range splitTokens(s.text("dohTrusted")) {
 			if pr, err := netip.ParsePrefix(entry); err == nil && !strings.Contains(entry, "%") {

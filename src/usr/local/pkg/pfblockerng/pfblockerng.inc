@@ -5586,6 +5586,35 @@ function pfb_core_pfbdns_settings(): array {
 		'transport'           => (string) PfbConfig::read('dns/pfb_dns_transport'),
 		'cacheMaxTime'        => $cache('dns/pfb_dns_cache_max', 604800),
 		'cacheSize'           => $cache('dns/pfb_dns_cache_size', 1000000),
+	] + array_combine(array_column(pfb_dns_limits(), 'field'), array_map(
+	    static fn(string $key, array $limit): int => min(max((int) PfbConfig::read("dns/{$key}"), $limit['min']), $limit['max']),
+	    array_keys(pfb_dns_limits()), pfb_dns_limits()));
+}
+
+/**
+ * issue #5728: the limits on what pfB-DNS serves at once, by stored key: the field of Core's `pfbdns` projection, whose ranges these
+ * are, and the label and help of DNS > General. The defaults are the registry's.
+ *
+ * @return array<string, array{field: string, label: string, min: int, max: int, help: string}>
+ */
+function pfb_dns_limits(): array {
+	return [
+		'pfb_dns_max_udp_queries'     => ['field' => 'udpQueries', 'label' => gettext('UDP queries at once'), 'min' => 16, 'max' => 4096,
+		    'help' => gettext('Over this limit, new UDP queries are dropped, and clients ask again.')],
+		'pfb_dns_max_tcp_queries'     => ['field' => 'tcpQueries', 'label' => gettext('TCP and DoT queries at once'), 'min' => 16, 'max' => 4096,
+		    'help' => gettext('Over this limit, new queries wait.')],
+		'pfb_dns_max_doh_doq_queries' => ['field' => 'dohDoqQueries', 'label' => gettext('DoH and DoQ queries at once'), 'min' => 16, 'max' => 4096,
+		    'help' => gettext('Over this limit, new queries wait.')],
+		'pfb_dns_max_tcp_conns'       => ['field' => 'tcpConnections', 'label' => gettext('TCP and DoT connections'), 'min' => 8, 'max' => 1024,
+		    'help' => gettext('Over this limit, new connections are refused.')],
+		'pfb_dns_max_doh_conns'       => ['field' => 'dohConnections', 'label' => gettext('DoH connections'), 'min' => 8, 'max' => 1024,
+		    'help' => gettext('Over this limit, new connections are refused.')],
+		'pfb_dns_max_doq_conns'       => ['field' => 'doqConnections', 'label' => gettext('DoQ connections'), 'min' => 8, 'max' => 1024,
+		    'help' => gettext('Over this limit, new connections are refused.')],
+		'pfb_dns_max_conn_queries'    => ['field' => 'connectionQueries', 'label' => gettext('Queries at once per connection'), 'min' => 1, 'max' => 100,
+		    'help' => gettext('For each TCP, DoT, DoH and DoQ connection. Over this limit, new queries of that connection wait.')],
+		'pfb_dns_idle_timeout'        => ['field' => 'idleTimeout', 'label' => gettext('Idle connection timeout'), 'min' => 5, 'max' => 300,
+		    'help' => gettext('Seconds before a TCP, DoT, DoH or DoQ connection without queries is closed.')],
 	];
 }
 
@@ -5738,6 +5767,23 @@ function pfb_validate_dns_forwarding_post(array $post): array {
 	}
 	if ($standalone && ($post['pfb_dns_servers'] ?? '') === 'system' && !pfb_dns_system_server_usable((string) ($post['pfb_dns_transport'] ?? ''))) {
 		$errors[] = gettext('Forwarding: Standalone mode with System DNS servers needs a server in System > General Setup.');
+	}
+	return $errors;
+}
+
+/**
+ * The DNS General page's concurrency limits (issue #5728), sanitized: each a whole number in the range of pfb_dns_limits().
+ *
+ * @param array<string, mixed> $post
+ * @return list<string>
+ */
+function pfb_validate_dns_limits_post(array $post): array {
+	$errors = [];
+	foreach (pfb_dns_limits() as $key => $limit) {
+		$value = $post[$key] ?? '';
+		if (!is_string($value) || !ctype_digit($value) || strlen($value) > 7 || (int) $value < $limit['min'] || (int) $value > $limit['max']) {
+			$errors[] = sprintf(gettext('Advanced Settings: %1$s must be a whole number from %2$d to %3$d.'), $limit['label'], $limit['min'], $limit['max']);
+		}
 	}
 	return $errors;
 }

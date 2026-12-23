@@ -2547,6 +2547,63 @@ function pfb_cfg_registry(): array
 			'sync'          => 'local',
 			'no_grandfather' => 'new key; absent reads 10000 replies cached at most',
 		],
+		// issue #5728: how much pfB-DNS serves at once; pfb_dns_limits() holds the ranges
+		'dns/pfb_dns_max_udp_queries' => [
+			'default'       => '512',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 512 UDP queries served at once, as before the setting',
+		],
+		'dns/pfb_dns_max_tcp_queries' => [
+			'default'       => '512',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 512 TCP and DoT queries served at once, as before the setting',
+		],
+		'dns/pfb_dns_max_doh_doq_queries' => [
+			'default'       => '512',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 512 DoH and DoQ queries served at once, as before the setting',
+		],
+		'dns/pfb_dns_max_tcp_conns' => [
+			'default'       => '128',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 128 TCP and DoT connections, as before the setting',
+		],
+		'dns/pfb_dns_max_doh_conns' => [
+			'default'       => '128',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 128 DoH connections, as before the setting',
+		],
+		'dns/pfb_dns_max_doq_conns' => [
+			'default'       => '128',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 128 DoQ connections, as before the setting',
+		],
+		'dns/pfb_dns_max_conn_queries' => [
+			'default'       => '32',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 32 queries at once on one connection, as before the setting',
+		],
+		'dns/pfb_dns_idle_timeout' => [
+			'default'       => '30',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 30 seconds before an idle connection is closed, as before the setting',
+		],
 
 		// -------------------------------------------------------------------
 		// issue #4071: the CrowdSec bouncer (crowdsec, docs/specs/crowdsec-integration.md D2). New section: absent reads the
