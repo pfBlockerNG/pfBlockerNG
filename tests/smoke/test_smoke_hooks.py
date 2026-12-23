@@ -15,7 +15,7 @@ same ``pfblockerng.php <scope>`` CLI the GUI/cron use, which calls
 ``sync_package_pfblockerng`` and therefore fires the hooks. We observe each hook by
 having it dump ``/usr/bin/env`` to a ``/tmp`` marker on the guest (host context, so
 readable straight back over SSH) and parsing its ``PFB_*`` vars, plus exit-code /
-timeout markers for the safety branches.
+timeout markers for the safety branches. The Starlark hook reports to an HTTP sink instead.
 
 WHAT THIS FILE AUTOMATES (ADR §7 manual-smoke checklist):
 

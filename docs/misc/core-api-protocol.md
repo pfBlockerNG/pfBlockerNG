@@ -2518,8 +2518,8 @@ pfb-core --run-hooks pre|post --hook-dir PATH [--hook-user NAME] (--settings-bac
   `--hook-dir` is the absolute folder the hook files are vetted in and run from. A `.sh` or `.py` hook runs through the
   interpreter its own `#!` line names; one whose `#!` names an absolute path to nothing is logged with that path and skipped
   (#4322). A `.star` hook runs in a pfb-core child, `pfb-core --star-script --hook PATH`, which calls its `hook(ctx)` (#4365).
-  When the one-shot runs as root, that child and all it starts run as the account `--hook-user` names, with its uid, its gid and no other
-  group, in a session of its own, and with only `PATH`, `TZ`, the locale, the proxy variables, `SSL_CERT_FILE`, `SSL_CERT_DIR` and the `PFB_*` entries of the environment
+  When the one-shot runs as root, that child runs as the account `--hook-user` names, with its uid, its gid and no other
+  group, in a session of its own, and with only `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR` and the `PFB_*` entries of the environment
   (#5107). No hook gets a descriptor the one-shot inherited. Without `--hook-user`, or with an account that does not exist or is root's, the hook is logged with the reason and skipped;
   the other hooks run. Started by any other user, the one-shot runs the hook as that user and ignores `--hook-user`. Other daemon flags are accepted and ignored. It opens no socket, takes neither `core.lock` nor the Update lock, waits for neither, and publishes nothing.
 - **stdin.** Exactly one JSON object, with only these members, each optional:

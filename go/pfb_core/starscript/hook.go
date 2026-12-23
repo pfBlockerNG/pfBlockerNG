@@ -68,13 +68,6 @@ func seconds(name string, v starlark.Value) (time.Duration, error) {
 	return time.Duration(f * float64(time.Second)), nil
 }
 
-func result(status int, key, value string) *starlark.Dict {
-	d := starlark.NewDict(2)
-	_ = d.SetKey(starlark.String("status"), starlark.MakeInt(status))
-	_ = d.SetKey(starlark.String(key), starlark.String(value))
-	return d
-}
-
 // removedRun is what to say of err, a hook's error, when the hook or a file it loads names run(), which it had until issue #5715.
 func removedRun(err error) string {
 	var list resolve.ErrorList
@@ -128,7 +121,10 @@ func httpCall(_ *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwar
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", b.Name(), err)
 	}
-	return result(resp.StatusCode, "body", string(data)), nil
+	d := starlark.NewDict(2)
+	_ = d.SetKey(starlark.String("status"), starlark.MakeInt(resp.StatusCode))
+	_ = d.SetKey(starlark.String("body"), starlark.String(data))
+	return d, nil
 }
 
 // maxSecrets is the most a hook's secrets may take on stdin.

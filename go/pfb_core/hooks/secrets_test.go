@@ -194,10 +194,10 @@ func TestASecretIsInNeitherTheCommandLineNorTheEnvironmentOfItsHook(t *testing.T
 	}
 	var seen string
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
-		seen, _ = hookProcess("hook_pre_a.star", "cmdline", "environ")
+		seen, _ = hookProcess("hook_pre_held.star", "cmdline", "environ")
 	}))
 	defer srv.Close()
-	log, _, _ := secretRun(t, [][2]string{{"hook_pre_a.star", `
+	log, _, _ := secretRun(t, [][2]string{{"hook_pre_held.star", `
 def hook(ctx):
     http.get("` + srv.URL + `")
     print("token matches=%r" % (ctx["secrets"]["telegram"]["token"] == "` + token + `"))

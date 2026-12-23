@@ -129,6 +129,21 @@ def hook(ctx):
 	}
 }
 
+// WHEN a service does not answer within a request's timeout, THEN the request fails the hook, long before the hook's own timeout. A
+// timeout that is no time is refused.
+func TestAStarlarkHooksRequestEndsAtItsTimeout(t *testing.T) {
+	if hookstest.AsUser(t) {
+		return
+	}
+	s := newHeldService(t)
+	for timeout, want := range map[string]string{"0.2": "context deadline exceeded", "0": "http.get: timeout must be a number of seconds above 0"} {
+		log := starHook(t, "pre", fmt.Sprintf("def hook(ctx):\n    http.get(%q, timeout = %s)\n", s.url, timeout), 0, hooks.Context{})
+		if !strings.Contains(log, want) || !strings.Contains(log, "exited non-zero [ 1 ]; continuing") {
+			t.Errorf("timeout %s, log:\n%s\nwant %q and a non-zero exit", timeout, log, want)
+		}
+	}
+}
+
 // A .star hook is bounded by its own timeout as a shell hook is: the child running it is killed, and the run goes on.
 func TestAStarlarkHookIsKilledAtItsTimeout(t *testing.T) {
 	if hookstest.AsUser(t) {

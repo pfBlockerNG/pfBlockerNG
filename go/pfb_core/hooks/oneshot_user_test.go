@@ -85,7 +85,7 @@ def hook(ctx):
 	defer secret.Close()
 	cmd.ExtraFiles = []*os.File{secret}
 	cmd.Env = append(os.Environ(), "HOME=/root", "ROOTS_TOKEN=secret", "HTTPS_PROXY=http://192.0.2.1:3128",
-		"no_proxy=192.0.2.2", "SSL_CERT_FILE=/ca.pem", "SSL_CERT_DIR=/ca")
+		"HTTP_PROXY=", "no_proxy=192.0.2.2", "ALL_PROXY=http://192.0.2.3", "TZ=UTC", "LANG=C", "LC_ALL=C", "SSL_CERT_FILE=/ca.pem", "SSL_CERT_DIR=/ca")
 	var log bytes.Buffer
 	cmd.Stderr = &log
 	if err := cmd.Run(); err != nil {
@@ -99,13 +99,13 @@ def hook(ctx):
 		}
 	}
 	for _, want := range []string{fmt.Sprintf("\nUid:\t%[1]s\t%[1]s\t%[1]s\t%[1]s\nGid:\t%[2]s\t%[2]s\t%[2]s\t%[2]s\n", uid, gid),
-		"\nGroups:\t" + gid + " \n", "\nPFB_WHEN=pre\n", "\nHTTPS_PROXY=http://192.0.2.1:3128\n", "\nno_proxy=192.0.2.2\n",
+		"\nGroups:\t" + gid + " \n", "\nPFB_WHEN=pre\n", "\nHTTPS_PROXY=http://192.0.2.1:3128\n", "\nHTTP_PROXY=\n", "\nno_proxy=192.0.2.2\n",
 		"\nSSL_CERT_FILE=/ca.pem\n", "\nSSL_CERT_DIR=/ca\n"} {
 		if !strings.Contains(process, want) {
 			t.Errorf("want %q in what the kernel says of the .star hook's process:\n%s", want, process)
 		}
 	}
-	for _, not := range []string{"ROOTS_TOKEN", "\nHOME=", "\nPATH="} {
+	for _, not := range []string{"ROOTS_TOKEN", "\nHOME=", "\nPATH=", "ALL_PROXY", "\nTZ=", "\nLANG=", "\nLC_ALL="} {
 		if strings.Contains(process, not) {
 			t.Errorf("%q of root's environment reached the .star hook's process:\n%s", not, process)
 		}
