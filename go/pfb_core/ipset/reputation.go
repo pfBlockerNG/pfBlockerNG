@@ -639,7 +639,7 @@ func Recompute(in RecomputeIn) RecomputeOut {
 	}
 
 	// Offender rows leave their feeds: a blocked /24 becomes one row of its highest-priority feed, and of each later one that no
-	// earlier holder of it covers; a matched one keeps its rows (first field only) and is listed in the match artifacts.
+	// earlier holder of it covers, while the rows of a later Kind go back; a matched one keeps its rows (first field only) and is listed in the match artifacts.
 	type diverted struct {
 		ip   string
 		feed int
@@ -666,8 +666,14 @@ func Recompute(in RecomputeIn) RecomputeOut {
 		w := windows[key]
 		if action[key] == "block" {
 			var holders placed
+			kind := TypedCustom
 			for _, d := range w {
-				if holders.add(in.Feeds[d.feed].Scope) {
+				kind = min(kind, in.Feeds[d.feed].Kind)
+			}
+			for _, d := range w {
+				if in.Feeds[d.feed].Kind != kind {
+					keep[d.feed] = append(keep[d.feed], d.ip)
+				} else if holders.add(in.Feeds[d.feed].Scope) {
 					keep[d.feed] = append(keep[d.feed], key+".0/24")
 				}
 			}
@@ -727,7 +733,7 @@ type PMaxOut struct {
 // PMax is the pmax verb: every /24 holding more than max rows across the deny feeds (none named "pfB..." or ending "_v6")
 // becomes one "x.y.z.0/24" row in the first feed, in byte order of name with DNSBLIP last, that held it, and in each later one
 // that held it and that no earlier holder of the row covers: a dnsbl Update publishes DNSBLIP's own rows alone, so no other
-// feed's may rest on its set (#4564). dedup is
+// feed's may rest on its set (#4564). Only the lists of the first Kind that held one take part: the rows of the others stay. dedup is
 // whether the folder is deduplicated: a row two feeds hold for two directions then counts once. The Covered rows of a list do not count. The first holder may be narrower than a later one, whose row then makes its own redundant: no address is lost.
 // A feed left empty gets the placeholder, unless placeholder is "" (none: Core's, #4038). A max below 1 is unset:
 // nothing changes and Applied is false.
@@ -768,12 +774,20 @@ func PMax(deny []Feed, master []string, max int, placeholder string, dedup bool)
 	for _, key := range offenders {
 		var holders placed
 		set := map[string]bool{key: true}
+		inside := func(r string) bool { return in24(r, set) }
+		var holding []int
+		kind := TypedCustom
 		for _, i := range scanned {
-			l := &out.Lists[i]
-			n := len(l.Lines)
-			if l.Lines = slices.DeleteFunc(l.Lines, func(r string) bool { return in24(r, set) }); len(l.Lines) == n {
+			if slices.ContainsFunc(out.Lists[i].Lines, inside) {
+				holding, kind = append(holding, i), min(kind, deny[i].Kind)
+			}
+		}
+		for _, i := range holding {
+			if deny[i].Kind != kind {
 				continue
 			}
+			l := &out.Lists[i]
+			l.Lines = slices.DeleteFunc(l.Lines, inside)
 			held = append(held, l.Name+" "+key+".")
 			if holders.add(deny[i].Scope) {
 				l.Lines = append(l.Lines, key+".0/24")
