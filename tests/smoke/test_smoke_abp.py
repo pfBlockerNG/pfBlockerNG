@@ -67,6 +67,7 @@ reason).
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Iterator
 
@@ -80,6 +81,7 @@ pytestmark = pytest.mark.smoke
 # TEST-NET-2 (RFC 5737) control answers for names a case expects to RESOLVE.
 PASS_IP = "198.51.100.60"
 PASS_IP2 = "198.51.100.61"
+CFG_CLIENT_POLICIES = f"{h.CFG_DNSBL_SETTINGS}/pfb_client_policies"
 
 
 @pytest.fixture(scope="module")
@@ -354,6 +356,77 @@ def test_abp_regex_admitted_count(deployed_vm: SmokeVM, mock_feeds: _MockFeedSer
         n_on = h.regex_admitted_count(deployed_vm)
     assert n_on == 1, f"cap ON: over-length pattern dropped at load, expected admitted 1, got {n_on!r}"
     assert n_on < n_off, f"cap must shrink the admitted count: off={n_off} on={n_on}"
+
+
+def _store_policy_regexes(vm: SmokeVM, patterns: list[str]) -> None:
+    """Store one Group Policy that is on and blocks by ``patterns`` alone, as its page does."""
+    fallthrough = ("tldWildcard", "tldAllow", "top1m", "idnMode", "cnameValidation", "noAaaa")
+    safe_search = ("safeSearch", "safeSearchYoutube", "safeSearchDoh")
+    lists = ("dnsblGroups", "permit", "deny", "permitRegex", "tldExclusions", "tldAllowList", "top1mInclusions")
+    policy = {
+        "id": "p.smoke5667",
+        "name": "Smoke5667",
+        "description": "",
+        "enabled": True,
+        "userGroups": [{"group": "g.smoke5667"}],
+        "schedule": "",
+        "scheduleLabel": "",
+        "bypassAll": False,
+        "regex": "on",
+        "denyRegex": [{"pattern": pattern} for pattern in patterns],
+        "top1mCount": 1000,
+        "idnBlockMalicious": True,
+        "idnEscalateSuspicious": False,
+        "logging": "disabled_log",
+        **{name: "fallthrough" for name in (*fallthrough, *safe_search)},
+        **{name: [] for name in (*lists, "noAaaaList", "safeSearchDohList")},
+    }
+    group = {"id": "g.smoke5667", "name": "Smoke5667", "description": "", "users": [], "aliases": []}
+    clients = {
+        "users": [],
+        "userGroups": [group | {"networks": [{"network": "192.0.2.0/24"}]}],
+        "policies": [policy],
+        "policyOnlyGroups": [],
+    }
+    result = h.php_eval(
+        vm,
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
+        f"$clients = json_decode({h._php_str(json.dumps(clients))}, TRUE);\n"
+        f"config_set_path({h._php_str(CFG_CLIENT_POLICIES)}, pfb_core_policy_clients_stored("
+        "pfb_core_table_ordered($clients, pfb_core_policy_clients_fields())));\n"
+        "write_config('pfBlockerNG smoke: store a Group Policy');\n"
+        "echo 'POLICIES ' . count(pfb_core_policy_clients_settings()['policies']);",
+    )
+    assert "POLICIES 1" in result.stdout, f"the policy is not stored: {result.stdout!r} {result.stderr!r}"
+
+
+def test_a_group_policys_regexes_are_in_the_first_updates_count(
+    deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
+) -> None:
+    """The DNSBL_Regex row counts the regexes a Group Policy blocks by, from the Update that builds them (#5667).
+
+    Baseline's feed has one regex and a policy two. The statistics are saved before pfB-DNS loads the new snapshot, so
+    the row written by this Update shows that Core counted the snapshot it built, not the one pfB-DNS still served.
+    """
+    feed_url = h.write_local_feed(
+        deployed_vm, "smoke_abp_policy.txt", f"||{h.unique_domain('abppolicy')}^\n/^base[0-9]+\\./\n"
+    )
+    spec = h.DnsblCase(aliasname="smokeabppolicy", feed_url=feed_url, header="smokeabppolicy")
+    h.clear_dnsbl_settings(deployed_vm)
+    h.unblock_egress()
+    try:
+        h.inject(deployed_vm, spec)  # it replaces the DNSBL settings, so the policy is stored after it
+        _store_policy_regexes(deployed_vm, [r"^kids[0-9]+\.", r"^games[0-9]+\."])
+        h.reload(deployed_vm, "updatednsbl")
+        reply = h.core_call(deployed_vm, "GetDNSBLStats")
+        loaded = h.regex_admitted_count(deployed_vm)
+    finally:
+        h.clear_dnsbl_settings(deployed_vm)
+        h.reset(deployed_vm)
+    assert reply["status"] == 200, reply
+    rows = {row["groupname"]: row for row in reply["body"]["groups"]}
+    assert int(rows["DNSBL_Regex"]["entries"]) == 3, rows["DNSBL_Regex"]
+    assert loaded == 3, f"pfB-DNS loaded {loaded!r} regexes once the Update ended"
 
 
 def test_abp_re2_refused_regex_dropped(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:

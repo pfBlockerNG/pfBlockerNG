@@ -5464,7 +5464,7 @@ def dnsbl_status(vm: SmokeVM) -> dict[str, Any]:
 
 
 def regex_admitted_count(vm: SmokeVM) -> int | None:
-    """The ADMITTED feed+user regex total the DNSBL_Regex alias renders (``dnsbl.regex``).
+    """The ADMITTED regex total the decider loaded (``dnsbl.regex``), the same total as the DNSBL_Regex row.
 
     The decider counts its block and allow regex lists AFTER the user REGEX load, the
     feed and Custom_List regex load AND after the opt-in static cap drops over-cap
