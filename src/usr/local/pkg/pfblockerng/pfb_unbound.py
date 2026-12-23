@@ -1626,7 +1626,8 @@ def _load_user_regex_entries(config: ConfigParser) -> list[tuple[str, str]]:
             else:
                 name = "Regex_{}".format(row_number)
             name = name.lower()
-            if name in names:
+            # A renamed row may meet a later description's name: append until free (#5154).
+            while name in names:
                 name = "{}_{}".format(name, row_number)
             names.add(name)
             entries.append((name, pattern))
