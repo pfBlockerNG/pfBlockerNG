@@ -98,6 +98,23 @@ final class AlertsCnameRowWhitelistTest extends TestCase
 	}
 
 	/**
+	 * Given  a TLD_CNAME row, whose evaluated domain is the zone that blocked the target, and an exact entry of that zone
+	 * When   it renders
+	 * Then   the zone's exact entry does not count as whitelisting the row: an exact entry does not lift a zone block
+	 */
+	public function testATldCnameRowDoesNotTakeAnExactEntryOfItsZone(): void
+	{
+		$fields = ['DNSBL-python', '2026-01-01 00:00:00', self::QUERIED, '10.0.0.9', 'Python', 'TLD_CNAME', 'DNSBL_Ads', 'example.net',
+			'AdsFeed', '+'];
+		[$supp_dom, , $found] = dnsbl_whitelist_type($fields, ['dnsblwhitelist' => ['data' => ['example.net' => "example.net\r\n"]]],
+			FALSE, TRUE, 'example.net');
+
+		$this->assertFalse($found);
+		$this->assertStringContainsString('id="DNSBLWT|add|example.net|AdsFeed|', $supp_dom);
+		$this->assertStringNotContainsString('delete_domain', $supp_dom);
+	}
+
+	/**
 	 * Given  a row of a mode without _CNAME, whose evaluated domain is the queried name
 	 * When   it renders, with the name whitelisted or not
 	 * Then   the tooltip and the trash can name the queried name, as before
