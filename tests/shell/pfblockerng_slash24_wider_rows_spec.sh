@@ -206,6 +206,16 @@ Describe "pfb_recompute() dMax and pMax keep one feed's row wider than the /24 a
 		The value "$(s24_rows ${pfbdeny}Second_v4.txt)" should equal '203.0.113.7'
 	End
 
+	It 'pMax: a /23 of the first feed stays with it, and the /24 goes to the feed that lost its hosts'
+		printf '198.51.100.0/23\n203.0.113.7\n' > "${work}/Threat_v4.orig"
+		printf '198.51.100.1\n198.51.100.2\n' > "${work}/Second_v4.orig"
+		printf '%s\n%s\n' "${work}/Threat_v4.orig" "${work}/Second_v4.orig" > "${work}/members"
+		When call silently pfb_recompute recompute v4 "${work}/members" "${work}/counts" off pmax 2
+		The status should be success
+		The value "$(s24_rows ${pfbdeny}Threat_v4.txt)" should equal '198.51.100.0/23 203.0.113.7'
+		The value "$(s24_rows ${pfbdeny}Second_v4.txt)" should equal '198.51.100.0/24'
+	End
+
 	It 'dMax (block): the /22 stays with its feed and the /24 goes to the feed that lost its hosts'
 		s24_two_feeds
 		make_geoip_stub "$pathgeoip" 'Could not find an entry for this IP address'
