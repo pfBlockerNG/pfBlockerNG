@@ -202,10 +202,11 @@ A Starlark hook (`.star`) needs no interpreter on the box: pfBlockerNG Core
 calls its `hook(ctx)`, where `ctx` holds the values below, keyed in lower case
 without `PFB_` (`ctx["trigger"]`); the flags are booleans and the changed
 aliases and groups are lists. Besides `print()`, `json` and `load()`, a hook
-gets `http.get(url, headers = {}, timeout = 30)`
-and `http.post(url, body, headers = {}, timeout = 30)`, which return
+gets `http.get(url, headers = {}, timeout = 30)` and
+`http.post(url, body, headers = {}, timeout = 30)`, which return
 `{"status", "body"}`. It cannot start a program: a shell or Python hook can.
-Shell (`.sh`) and Python (`.py`) hooks are deprecated: they need a `#!` line and the execute bit, and pfBlockerNG provides no Python.
+Shell (`.sh`) and Python (`.py`) hooks are deprecated: they need a
+`#!` line and the execute bit, and pfBlockerNG provides no Python.
 Every Starlark script, a hook or a list pre or post script, runs in a child that is stopped once it
 holds more than a quarter of the box's physical memory, at most 2 GiB (a sampled threshold, checked
 every few milliseconds, so one large allocation can pass it before the child stops); a list script
