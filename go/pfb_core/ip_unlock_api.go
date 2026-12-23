@@ -110,13 +110,16 @@ type ipHoles struct {
 	after      func(time.Duration) <-chan time.Time
 	answerWait time.Duration
 
-	mu    sync.Mutex // the pending file, seq and next
-	seq   int        // the Sets kept so far: a try drops the pending file only when no Set came after it read it
-	next  *ipRound   // the try that will read the pending file next
-	wakeC chan struct{}
-	built atomic.Bool // an Update ended, or Core started, and the unlocks are not checked since (ipUnlockRequest.built)
-	stop  context.CancelFunc
-	wg    sync.WaitGroup
+	mu   sync.Mutex // the pending file, seq, next and unpunched
+	seq  int        // the Sets kept so far: a try drops the pending file only when no Set came after it read it
+	next *ipRound   // the try that will read the pending file next
+	// the held unlocks whose punch failed in a table: a Set that names one again has it punched again.
+	// shortcut: a restarted Core forgets them and takes such a Set as done; store them if that shows, the next Update opens the tables
+	unpunched []update.IPHole
+	wakeC     chan struct{}
+	built     atomic.Bool // an Update ended, or Core started, and the unlocks are not checked since (ipUnlockRequest.built)
+	stop      context.CancelFunc
+	wg        sync.WaitGroup
 }
 
 // ipRound is one try of the pending Set: done closes once err is known.
@@ -241,11 +244,14 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 	req.Unlocks = update.LiveIPHoles(req.Unlocks, now)
 	// an expired unlock's address may be back in its table: a renewal of it is checked and punched as a new one
 	live := update.LiveIPHoles(held, now)
+	h.unpunched = slices.DeleteFunc(h.unpunched, func(o update.IPHole) bool {
+		return !slices.ContainsFunc(live, func(l update.IPHole) bool { return sameHole(l, o) })
+	})
 	for _, w := range req.Unlocks { // the flush, under the hold, works out what to punch
 		known := func(o update.IPHole) bool { return sameHole(o, w) }
 		carried := slices.ContainsFunc(prev.Punch, known)
-		if carried {
-			req.Punch = append(req.Punch, w) // a punch the queued Set has not carried out yet
+		if carried || slices.ContainsFunc(h.unpunched, known) {
+			req.Punch = append(req.Punch, w) // a punch the queued Set has not carried out yet, or one that failed
 		}
 		fresh := carried || !slices.ContainsFunc(live, known)
 		asLong := func(o update.IPHole) bool { return sameHole(o, w) && o.Expires >= w.Expires }
@@ -462,6 +468,12 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 					return back
 				}
 			}
+			h.mu.Lock()
+			h.unpunched = slices.DeleteFunc(h.unpunched, func(o update.IPHole) bool { return sameHole(o, p) })
+			if err != nil && (done > 0 || back != nil) { // it stays held
+				h.unpunched = append(h.unpunched, p)
+			}
+			h.mu.Unlock()
 			switch {
 			case err == nil:
 				open = append(open, held[i])
