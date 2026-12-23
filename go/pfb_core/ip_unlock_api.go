@@ -345,6 +345,9 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 		}
 		const kept = "Core keeps the unlock until it ends or is locked"
 		var errs []error
+		// what an unlock that ends in this loop put back, or failed to, no later one of its address puts back again (issue #5812):
+		// one that failed stays held, and its own end blocks every table it covers
+		done := slices.Clone(open)
 		for _, o := range slices.Clone(held) {
 			if slices.ContainsFunc(want, func(w update.IPHole) bool { return sameHole(w, o) }) {
 				continue
@@ -353,7 +356,9 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 				return err
 			}
 			if !slices.Contains(req.Exempt, o.Address) {
-				if err := h.restore(ctx, o, open); errors.Is(err, update.ErrStopped) {
+				err := h.restore(ctx, o, done)
+				done = append(done, o)
+				if errors.Is(err, update.ErrStopped) {
 					return err
 				} else if err != nil { // as a failed punch's put-back: held, and the rest of the Set goes on
 					if o.Expires > now.Unix() {
@@ -460,8 +465,10 @@ func (h *ipHoles) keepPunch(punch []update.IPHole) error {
 }
 
 // undo ends one temporary IP unlock at its expiry (the ledger's ipUnlockKind undo, run under its hold): when Core still holds
-// exactly that unlock, the Outpost puts the address back if a feed still lists it, and Core holds the unlock no more. An unlock
-// a Lock, an exemption or a later Unlock already replaced changes nothing.
+// exactly that unlock, the Outpost puts the address back if a feed still lists it, and Core holds the unlock no more. The address's
+// other unlocks that have ended too end with it, so that each table gets the address back once (issue #5812); their own undos then
+// find nothing. One whose put-back fails stays held for its own undo. An unlock a Lock, an exemption or a later Unlock already
+// replaced changes nothing.
 func (h *ipHoles) undo(a tempAction) error {
 	held, err := update.IPHoles(h.store)
 	if err != nil {
@@ -471,11 +478,25 @@ func (h *ipHoles) undo(a tempAction) error {
 	if !slices.Contains(held, o) {
 		return nil
 	}
-	others := slices.DeleteFunc(update.LiveIPHoles(held, clockNow()), func(x update.IPHole) bool { return x == o })
-	if err := h.restore(context.Background(), o, others); err != nil {
-		return err
+	live := update.LiveIPHoles(held, clockNow())
+	ended := []update.IPHole{o}
+	for _, x := range held {
+		if x != o && x.Address == o.Address && !slices.Contains(live, x) {
+			ended = append(ended, x)
+		}
 	}
-	return update.SetIPHoles(h.store, slices.DeleteFunc(held, func(x update.IPHole) bool { return x == o }))
+	done := slices.DeleteFunc(live, func(x update.IPHole) bool { return x == o })
+	var failed error // o's: another's is its own undo's to report
+	for _, e := range ended {
+		err := h.restore(context.Background(), e, done)
+		done = append(done, e)
+		if err == nil {
+			held = slices.DeleteFunc(held, func(x update.IPHole) bool { return x == e })
+		} else if e == o {
+			failed = err
+		}
+	}
+	return errors.Join(failed, update.SetIPHoles(h.store, held))
 }
 
 // restore has the Outpost put o's address back into each table o lifts and none of others does (update.HoleTables). One table

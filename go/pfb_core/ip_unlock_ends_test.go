@@ -1,0 +1,130 @@
+package main
+
+import (
+	"errors"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
+)
+
+// issue #5812: unlocks of one address that end together put it back into each table once.
+
+// fromTables is 192.0.2.1 unlocked from each of tables until end.
+func fromTables(end time.Time, tables ...string) []update.IPHole {
+	var out []update.IPHole
+	for _, table := range tables {
+		out = append(out, hole("192.0.2.1", table, end))
+	}
+	return out
+}
+
+// Scenario: the end of an address's unlocks from several tables puts it back into each table once, by a Lock and by the expiry.
+//
+// GIVEN 192.0.2.1 unlocked from two Deny and two Native tables with one end
+// WHEN the page locks it, or the end comes
+// THEN the Outpost restores those four and the Deny aggregate once each, and Core holds no unlock.
+func TestTheEndOfSeveralUnlocksRestoresEachTableOnce(t *testing.T) {
+	for _, by := range []string{"a Lock", "the expiry"} {
+		t.Run(by, func(t *testing.T) {
+			now := time.Unix(time.Now().Unix(), 0)
+			clk := useWallClock(t, now)
+			store := tablesStore(t)
+			tables := &fakeTables{}
+			h, l := newHoles(t, store, nil, tables, t.TempDir())
+			end := now.Add(time.Minute)
+			all := []string{"pfB_Abuse_v4", "pfB_Spam_v4", "pfB_Own_v4", "pfB_Other_v4"}
+			if _, err := h.set(ipUnlockRequest{Unlocks: fromTables(end, all...)}); err != nil {
+				t.Fatal(err)
+			}
+			n := len(tables.did())
+			if by == "a Lock" {
+				if _, err := h.set(ipUnlockRequest{Unlocks: []update.IPHole{}}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				clk.set(end)
+				waitFor(t, func() bool { return len(ledgerHolds(t, l)) == 0 }) // every row's undo has run
+			}
+			ran(t, tables, n, "restore", append(all, "pfB_Deny_Aggregated_v4")...)
+			if got := storedHoles(t, store); len(got) != 0 {
+				t.Errorf("Core holds %v, want nothing", got)
+			}
+		})
+	}
+}
+
+// Scenario: rows of one address with different ends: the first end restores what no later one lifts, the last one the rest.
+func TestUnlocksWithDifferentEndsRestoreEachTableOnce(t *testing.T) {
+	now := time.Unix(time.Now().Unix(), 0)
+	clk := useWallClock(t, now)
+	tables := &fakeTables{}
+	h, l := newHoles(t, tablesStore(t), nil, tables, t.TempDir())
+	first, last := now.Add(time.Minute), now.Add(time.Hour)
+	if _, err := h.set(ipUnlockRequest{Unlocks: append(fromTables(first, "pfB_Own_v4", "pfB_Abuse_v4"),
+		fromTables(last, "pfB_Other_v4", "pfB_Spam_v4")...)}); err != nil {
+		t.Fatal(err)
+	}
+	n := len(tables.did())
+	clk.set(first)
+	waitFor(t, func() bool { return len(ledgerHolds(t, l)) == 2 })
+	ran(t, tables, n, "restore", "pfB_Own_v4")
+	n = len(tables.did())
+	clk.set(last)
+	waitFor(t, func() bool { return len(ledgerHolds(t, l)) == 0 })
+	ran(t, tables, n, "restore", "pfB_Other_v4", "pfB_Abuse_v4", "pfB_Spam_v4", "pfB_Deny_Aggregated_v4")
+}
+
+// Scenario: one table that cannot be restored at the expiry keeps its own unlock alone, and every other table is blocked at once.
+//
+// GIVEN 192.0.2.1 unlocked from two Native tables with one end
+// WHEN the end comes and the Outpost cannot restore one of the two
+// THEN the other and the Deny tables are restored, and Core holds the failed one's unlock
+// WHEN its undo is tried again and succeeds THEN Core holds none.
+func TestOneFailedRestoreAtTheExpiryKeepsItsOwnUnlockAlone(t *testing.T) {
+	for _, failing := range []string{"pfB_Own_v4", "pfB_Other_v4"} {
+		t.Run(failing, func(t *testing.T) {
+			now := time.Unix(time.Now().Unix(), 0)
+			clk := useWallClock(t, now)
+			store := tablesStore(t)
+			tables := &fakeTables{}
+			h := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf)
+			fail := true // read and written by the ledger's undos, one at a time, and by the test between them
+			h.job = func(op, table, address string) error {
+				tables.mu.Lock()
+				failed := fail && op == "restore" && table == failing
+				tables.mu.Unlock()
+				if failed {
+					return errors.New("pfctl failed")
+				}
+				return tables.job(op, table, address)
+			}
+			startHoles(t, h, store)
+			end := now.Add(time.Minute)
+			if _, err := h.set(ipUnlockRequest{Unlocks: fromTables(end, "pfB_Own_v4", "pfB_Other_v4")}); err != nil {
+				t.Fatal(err)
+			}
+			clk.set(end)
+			retryAt := end.Add(undoRetryMin)
+			waitFor(t, func() bool { return clk.waitsFor(retryAt) && len(ledgerHolds(t, h.temp)) == 1 })
+			if got := storedHoles(t, store); !slices.Equal(got, fromTables(end, failing)) {
+				t.Errorf("Core holds %v, want the unlock from %s alone", got, failing)
+			}
+			for _, table := range []string{"pfB_Own_v4", "pfB_Other_v4", "pfB_Abuse_v4", "pfB_Spam_v4", "pfB_Deny_Aggregated_v4"} {
+				if got := slices.Contains(tables.did(), "restore "+table+" 192.0.2.1"); got != (table != failing) {
+					t.Errorf("%s restored = %v", table, got)
+				}
+			}
+			tables.mu.Lock()
+			fail = false
+			tables.mu.Unlock()
+			clk.set(retryAt)
+			waitFor(t, func() bool { return len(storedHoles(t, store)) == 0 })
+			if !slices.Contains(tables.did(), "restore "+failing+" 192.0.2.1") {
+				t.Errorf("the Outpost ran %q, want %s restored", tables.did(), failing)
+			}
+		})
+	}
+}

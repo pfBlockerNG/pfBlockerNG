@@ -2184,7 +2184,8 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   Update gate. Each new unlock is recorded in the temporary-actions ledger, with its one scheduled undo, and stored in the
   `ip-holes` resource before the Outpost's `iphole` job takes the address out of each live table and the table's alias
   file, so a Core that stops in between still puts it back. An unlock the set no longer names is put back by the `iphole`
-  job into each table whose set still covers the address, then dropped; one whose put-back fails stays held, so its undo
+  job into each table whose set still covers the address, then dropped; several of one address that end together put it back
+  into each table once (issue #5812). One whose put-back fails stays held, so its undo
   puts the address back at its expiry, and the rest of the request is still carried out. While that request is kept for another
   try, one that names the unlock again has it punched again, as some of its tables may have the address back. A failed put-back of an unlock
   that has already expired is left to its undo, which the ledger retries: it is logged, not reported in the reply. Which
@@ -2218,7 +2219,8 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
 - Every Update keeps each unexpired unlock out of every Deny set and its table's set (`ip-set/...` metadata `unlocked` names the
   addresses carved out), also a set that gets the address during the unlock, unless GeoIP or a Custom List of the set holds it. At `expires` the ledger's undo puts the address
   back, once, into each of those tables whose set still covers it, also one GeoIP or a Custom List holds it in by then; one that fails does not stop the others, and the undo is
-  retried with backoff.
+  retried with backoff. The address's other unlocks that have ended by then end with it, so each table gets the address back once (issue
+  #5812); one whose put-back fails stays held for its own undo.
 
 ### GetTemporaryIPUnlocks
 
