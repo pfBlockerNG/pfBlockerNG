@@ -7,11 +7,9 @@ import (
 	"cmp"
 	"crypto/ed25519"
 	"crypto/x509"
-	_ "embed"
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -27,12 +25,10 @@ import (
 // something an older Core lacks; a key that Core can ignore comes without a new format.
 const Format = 1
 
-//go:embed signing-key.pub.pem
-var signingKeyPEM []byte
-
+// signingKey is signing-key.pub.pem of the feeds repository.
 var signingKey = func() ed25519.PublicKey {
-	block, _ := pem.Decode(signingKeyPEM)
-	key, err := x509.ParsePKIXPublicKey(block.Bytes)
+	der, _ := base64.StdEncoding.DecodeString("MCowBQYDK2VwAyEA7ti3/82as5PTFEwfot9we/o17LqM+NX30GztJVe49Wg=")
+	key, err := x509.ParsePKIXPublicKey(der)
 	if err != nil {
 		panic(err)
 	}
