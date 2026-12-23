@@ -385,7 +385,8 @@ daemon thread (`kqueue` `EVFILT_VNODE`, mtime-poll fallback) wakes on a generati
 single ref (GIL-atomic → visible to every query thread, no torn read, no dropped queries).
 PHP writes and `fsync`s the raw set in a sibling staging directory, renames it to immutable
 `pfb_py_raw.<xxh128>`, then **atomically replaces the manifest as the sole visibility commit**.
-The sentinel flip (next integer) then notifies the watcher. After flipping, PHP **waits
+The sentinel flip (next integer) then notifies the watcher. The module reads its starting generation
+**before** it loads the lists, so a flip during its start is built too (#5498). After flipping, PHP **waits
 (bounded — `PFB_DNSBL_SWAP_WAIT`, 1800 s) for the watcher's applied-generation marker**, so a
 **confirmed** swap returns with the new lists LIVE (queries keep flowing on the old snapshot
 during the wait — still zero-downtime; this restores the "lists live on return" invariant the

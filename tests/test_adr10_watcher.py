@@ -28,6 +28,7 @@ import time
 from typing import Any
 
 import pytest
+import unboundmodule
 
 import pfb_unbound as P
 
@@ -424,24 +425,13 @@ class _Harness:
         return _snapshot(tag="gen{}.example.com".format(gen), counts=gen)
 
     def start(self) -> None:
+        # The baseline is read before the thread starts, as init does (issue #5498), so a publish()
+        # right after start() is always an advance (issue #957).
+        P.pfb["reload_baseline"] = P._reload_read_generation(self.sentinel)
         self.thread = threading.Thread(
             name="pfb_reload_watcher_test", target=P.pfb_reload_watcher, args=(self.builder,), daemon=True
         )
         self.thread.start()
-        # issue #957: block until the watcher has read its baseline generation, so a
-        # publish() immediately after start() can never race the baseline adoption --
-        # the original flake was a slow-scheduled daemon thread reading the
-        # just-published generation as its OWN baseline, so no build ever fired and
-        # wait_builds timed out. This alone fixes the primary race for every test that
-        # publishes right after start(). On timeout, stop/join the just-spawned daemon
-        # before re-raising -- callers only reach their try/finally stop_join AFTER
-        # start() returns, and an orphaned watcher could race the NEXT test's module
-        # globals (self-encapsulation rule).
-        try:
-            self.wait_sentinel_reads(1)
-        except AssertionError:
-            self.stop_join()
-            raise
 
     def publish(self, gen: int) -> None:
         _write_generation(self.sentinel, gen)
@@ -956,3 +946,62 @@ class TestAppliedMarker:
             assert h.read_applied() is None  # build failed -> marker not advanced.
         finally:
             h.stop_join()
+
+
+class TestReloadPublishedWhileTheModuleStarts:
+    """issue #5498: init reads the lists before it starts the watcher. A reload published between the two is built."""
+
+    @pytest.mark.parametrize("before", [None, 4], ids=["no reload yet", "a reload before the start"])
+    def test_it_is_built_and_then_marked_applied(self, tmp_path: Any, monkeypatch: Any, before: int | None) -> None:
+        def publish_list(domain: str) -> None:
+            _publish_lists(tmp_path, {"a.txt": 0})
+            (tmp_path / "a.txt").write_text(domain + "\n", encoding="utf-8")
+
+        sentinel = str(tmp_path / "pfb_py_reload")
+        if before is not None:
+            _write_generation(sentinel, before)
+        publish_list("old.example.com")
+        (tmp_path / "pfb_unbound.ini").write_text("[MAIN]\npython_enable = true\n", encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "stderr", sys.stderr)  # init replaces it
+        monkeypatch.setattr(P, "RELOAD_POLL_INTERVAL", 0.05)
+        monkeypatch.setattr(P, "_reload_total_ram_bytes", lambda: 8 * 1024 * 1024 * 1024)
+        for key in ("mod_maxminddb_e", "mod_threading_e", "mod_sqlite3_e"):
+            P.pfb[key] = "stub"
+        P.pfb["mod_sqlite3"] = False
+        P.pfb["mod_threading"] = True
+
+        # The watcher marks a generation once at its start and once after each swap: record what serves at each mark.
+        marks: list[tuple[int, list[str]]] = []
+        marked = threading.Event()
+        write_applied = P._reload_write_applied
+
+        def record_mark(gen: int) -> None:
+            write_applied(gen)
+            marks.append((gen, sorted(P._snapshot.data_db)))
+            if gen == 5:
+                marked.set()
+
+        monkeypatch.setattr(P, "_reload_write_applied", record_mark)
+        install = P.rebuild_and_swap
+        published = False
+
+        def install_then_publish(build: Any, **kwargs: Any) -> bool:
+            nonlocal published
+            installed = install(build, **kwargs)
+            if not published:
+                published = True
+                assert list(P._snapshot.data_db) == ["old.example.com"], "before-state: init built the old list"
+                publish_list("new.example.com")
+                _write_generation(sentinel, 5)
+            return installed
+
+        monkeypatch.setattr(P, "rebuild_and_swap", install_then_publish)
+        try:
+            assert P.init_standard(0, unboundmodule.module_env()) is True
+            assert marked.wait(10.0), "the watcher never marked generation 5"
+        finally:
+            P.deinit(0)
+
+        start_mark = [] if before is None else [(before, ["old.example.com"])]
+        assert marks == [*start_mark, (5, ["new.example.com"])]

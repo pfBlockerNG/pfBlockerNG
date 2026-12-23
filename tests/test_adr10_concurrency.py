@@ -555,6 +555,7 @@ def test_atomic_swap_no_torn_across_every_matcher_mechanism(tmp_path: Any, monke
     assert expected_gen1 != expected_gen2, "gen1/gen2 oracles identical -- not a real swap"
 
     # --- watcher + query threads ------------------------------------------------ #
+    P.pfb["reload_baseline"] = P._reload_read_generation(sentinel)  # init reads it before the lists
     watcher = threading.Thread(target=P.pfb_reload_watcher, name="pfb_reload_watcher_test", daemon=True)
     watcher.start()
 
