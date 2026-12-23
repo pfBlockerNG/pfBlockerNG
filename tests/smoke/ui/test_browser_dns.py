@@ -1018,3 +1018,49 @@ def _check_again(page: Page, webui: WebUI, screenshot_dir: Path) -> None:
     warnings = page.locator("#pfb-dns-servercheck .alert-warning").count()
     assert warnings == 0, "the warning outlived a check that answered"
     _shot(page, screenshot_dir, "pfb_dns_status")
+
+
+UDP_QUERIES = "pfb_dns_max_udp_queries"
+
+
+def test_the_advanced_settings_save_a_limit_and_name_one_out_of_range_while_their_section_is_closed(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
+) -> None:
+    """issue #5728: the concurrency limits are in a section that starts closed.
+
+    Given a hand edit of config.xml over the range of a limit, Then the field shows the value pfB-DNS serves with, the
+    most of the range.
+    When a value under the range is typed, the section closed again and the page saved, Then the page names the setting
+    and stores nothing: a browser's own check of a field it cannot show would stop the save without a word.
+    When a value in the range is saved, Then it is stored and shown.
+    """
+    page = browser_page
+    limit_cfg = helpers.dns_config_path(UDP_QUERIES)
+    restored = _read_config_paths(smoke_vm, [*SAVE_RESTORED, limit_cfg])
+    field = page.locator(f'input[name="{UDP_QUERIES}"]')
+    toggle = page.locator('a[data-toggle="collapse"][href="#dns_advanced_panel-body"]')
+    try:
+        _write_config_paths(smoke_vm, {limit_cfg: "99999"})
+        _open(page, webui, DNS_GENERAL_PAGE)
+        assert not field.is_visible(), "the Advanced Settings section must start closed"
+        toggle.click()
+        field.wait_for(state="visible", timeout=JS_TIMEOUT_MS)
+        assert field.input_value() == "4096", "a stored value over the range must show as the most pfB-DNS serves with"
+        _shot(page, screenshot_dir, "dns_general_advanced_settings")
+
+        field.fill("15")
+        toggle.click()
+        field.wait_for(state="hidden", timeout=JS_TIMEOUT_MS)
+        _save(page)
+        errors = page.locator(".input-errors").inner_text()
+        assert "UDP queries at once must be a whole number from 16 to 4096" in errors, errors
+        assert helpers.config_get(smoke_vm, limit_cfg) == "99999", "a refused save changed config.xml"
+        assert field.input_value() == "15", "the refused value must come back as posted"
+
+        field.evaluate("el => { el.value = '1024'; }")
+        _save(page)
+        assert page.locator(".input-errors").count() == 0, page.locator(".input-errors").inner_text()
+        assert helpers.config_get(smoke_vm, limit_cfg) == "1024"
+        assert field.input_value() == "1024"
+    finally:
+        _write_config_paths(smoke_vm, restored)
