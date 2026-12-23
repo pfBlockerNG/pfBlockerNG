@@ -129,7 +129,7 @@ test_smoke_3393_ipv6_deny.py::test_fw_self_outbound_v6_twin_drops_firewall_egres
 test_smoke_3393_ipv6_deny.py::test_v6_deny_rule_drops_client_egress[deny-both-floating-on] 12.55
 test_smoke_3393_ipv6_deny.py::test_v6_deny_rule_drops_client_egress[deny-outbound-floating-off] 12.67
 test_smoke_3393_ipv6_deny.py::test_v6_deny_rule_drops_client_egress[deny-outbound-floating-on] 16.19
-test_smoke_5138_simulate.py 370.66
+test_smoke_5138_simulate.py 405.32
 test_smoke_5138_simulate.py::test_a_connection_into_a_route_based_tunnel[bound-blocked] 5.21
 test_smoke_5138_simulate.py::test_a_connection_into_a_route_based_tunnel[bound] 4.50
 test_smoke_5138_simulate.py::test_a_connection_into_a_route_based_tunnel[floating] 10.02
@@ -149,6 +149,7 @@ test_smoke_5138_simulate.py::test_a_connection_into_an_ipsec_tunnel[translated] 
 test_smoke_5138_simulate.py::test_a_connection_out_of_a_route_based_tunnel[blocked] 4.65
 test_smoke_5138_simulate.py::test_a_connection_out_of_a_route_based_tunnel[passed] 4.34
 test_smoke_5138_simulate.py::test_a_connection_out_of_an_ipsec_tunnel 4.37
+test_smoke_5138_simulate.py::test_a_gateway_on_enc0_takes_a_connection_out_of_the_tunnel 6.16
 test_smoke_5138_simulate.py::test_a_port_forward_from_the_wan 1.18
 test_smoke_5138_simulate.py::test_a_route_based_tunnel_without_keys 24.19
 test_smoke_5138_simulate.py::test_a_route_with_two_next_hops_on_one_interface[ipv4] 7.34
