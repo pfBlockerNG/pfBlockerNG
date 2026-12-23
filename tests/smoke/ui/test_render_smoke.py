@@ -618,6 +618,14 @@ def test_ip_page_rule_order_help_states_the_order_zero_default(webui: WebUI) -> 
     assert _IP_ORDER_DEFAULT_LABEL in body, "the rule-order help no longer states the verbatim order_0 default label"
 
 
+def test_ip_page_reverse_dns_help_states_the_time_limits(webui: WebUI) -> None:
+    """The Reverse DNS Lookups help says how long a lookup waits and when an address is logged as Unknown (#5743)."""
+    resp = webui.get(_IP_PAGE)
+    assert resp.status_code == 200, f"GET {_IP_PAGE} -> HTTP {resp.status_code} (expected 200)"
+    for text in ("up to 3 seconds for each DNS server", "used 6 of the last 30 seconds", "<strong>Unknown</strong>"):
+        assert text in resp.text, f"the Reverse DNS Lookups help does not say {text!r}"
+
+
 def test_ip_page_renders_v6_suppression_section(webui: WebUI) -> None:
     """The IP page renders the new IPv6 Suppression section (ADR-53 Phase 6).
 

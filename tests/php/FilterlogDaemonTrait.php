@@ -386,6 +386,24 @@ trait FilterlogDaemonTrait
 			foreach ($settings as $key => $value) {
 				$pfb[$key] = str_replace('{root}', $root, $value);
 			}
+			// Scripted reverse DNS: hrtime() and gethostbyaddr() are disabled for this run and replaced. Each reading
+			// of the clock moves it on by the scripted tick, each lookup by its own time (both in ms); rdns.log lists the lookups.
+			if (is_file($root . '/rdns.json')) {
+				$GLOBALS['rdns_script'] = json_decode((string) file_get_contents($root . '/rdns.json'), TRUE);
+				$GLOBALS['rdns_clock'] = 0;
+				function hrtime($as_number = FALSE) {
+					$now = $GLOBALS['rdns_clock'];
+					$GLOBALS['rdns_clock'] += $GLOBALS['rdns_script']['tick'];
+					return 1000000 * $now;
+				}
+				function gethostbyaddr($ip) {
+					[$name, $ms] = $GLOBALS['rdns_script']['hosts'][$ip];
+					$GLOBALS['rdns_clock'] += $ms;
+					file_put_contents($GLOBALS['rdns_log'], "{$ip} " . (getenv('RES_OPTIONS') ?: 'default') . "\n", FILE_APPEND);
+					return $name;
+				}
+				$GLOBALS['rdns_log'] = $root . '/rdns.log';
+			}
 			if (!function_exists('convert_real_interface_to_friendly_descr')) {
 				function convert_real_interface_to_friendly_descr($interface) {
 					return 'LAN';
@@ -415,8 +433,9 @@ trait FilterlogDaemonTrait
 			$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8:ffff::1'];
 			pfb_daemon_filterlog();
 			PHP;
+		$disabled = is_file($root . '/rdns.json') ? ['-d', 'disable_functions=hrtime,gethostbyaddr'] : [];
 		$proc = proc_open(
-			[PHP_BINARY, '-d', 'display_errors=stderr', '-r', $code, $root, $bootstrap, $pfctl, json_encode($settings), json_encode((object) $config)],
+			[PHP_BINARY, '-d', 'display_errors=stderr', ...$disabled, '-r', $code, $root, $bootstrap, $pfctl, json_encode($settings), json_encode((object) $config)],
 			[0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
 			$pipes
 		);
