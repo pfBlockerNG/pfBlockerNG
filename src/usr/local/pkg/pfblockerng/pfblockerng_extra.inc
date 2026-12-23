@@ -9084,7 +9084,9 @@ function pfb_live_punch_plan(string $ip, iterable $table_entries): array
  * On an add failure: stop (no further adds, no deletes), best-effort
  * `-T delete` every remainder THIS call already added (its own rc is
  * ignored -- those leftovers are subsets of the still-present containing
- * entry, harmless), and return ok=FALSE. On a delete failure: stop at the
+ * entry), and return ok=FALSE. An add pfctl tallied as changing nothing
+ * ("0/1 addresses added.") is not deleted: the table held that entry
+ * before this call. On a delete failure: stop at the
  * first failure (no rollback -- entries already deleted had their remainder
  * carved in the add phase; the failed entry still blocks the host, which is
  * the fail-closed outcome).
@@ -9093,12 +9095,6 @@ function pfb_live_punch_plan(string $ip, iterable $table_entries): array
  * sync-status 'apply' ledger entry on failure, and the tick's retry sweep
  * (pfb_ip_apply_retry() -> `-T replace` from the aliasdir mirror) would
  * revert OTHER valid live punches whose stores still claim carved.
- *
- * Rollback neutrality: the best-effort rollback above may delete a remainder
- * that happens to coincide with an independent, pre-existing table member --
- * harmless, since rollback only ever runs before any delete, so a still-
- * present containing entry still covers that member until the next reload
- * restores the canonical set.
  *
  * NOT pure -- execs pfctl.
  *
@@ -9120,7 +9116,7 @@ function pfb_live_punch_apply(string $pfctl, string $table, array $plan): array 
 		$rc  = 0;
 		exec("{$pfctl} -t {$table_esc} -T add " . escapeshellarg($entry) . ' 2>&1', $out, $rc);
 		if (pfb_pfctl_op_failed('add', $rc, implode(' ', $out))) {
-			foreach ($applied as $rollback_entry) {
+			foreach (array_diff($applied, $noop) as $rollback_entry) {
 				exec("{$pfctl} -t {$table_esc} -T delete " . escapeshellarg($rollback_entry) . ' 2>&1');
 			}
 			pfb_logger('[pfb_live_punch_apply] ' . pfb_pfctl_error_message($table, 'add', $rc, implode(' ', $out)) . " entry={$entry}\n", 2);
