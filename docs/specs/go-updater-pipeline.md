@@ -196,6 +196,16 @@ not, so a daily list due outside the window was not applied until another Update
 or whitelist the `apply` Update tried and could not build keeps its last good version and is reported; it is tried again at
 its own next check or by the next Update that builds, without asking for another apply.*
 
+*Amendment 2026-12-22 (issue #5500): an `apply` Update also builds every selected Blacklist category whose provider's
+`.update` marker is there, as a scheduled Update inside the window does, besides the pending feeds. `pendingFeeds`
+selects no category: the marker is the record of a new download, so one a `Pending` decision held back is built by the `apply`
+Update the window's opening asks for (issue #5486), whose settle consumes the marker once every selected
+category of the provider was built. A category it cannot run or that fails keeps the marker and its last good list. The marker
+starts no Update: the next scheduled Update that runs builds again by it, when at least one selected category of the provider
+can run. The `apply` Update still pays `applyHeld`, so no other apply is asked for. A category without a marker is left alone.
+Before, an `apply` Update dropped the categories, so the new download stayed unused until a scheduled Update ran inside the
+window or somebody started one by hand (`go/pfb_core/update/worklist/worklist.go` `Build`).*
+
 ### 4. Locks
 
 | Lock today | Where | After |

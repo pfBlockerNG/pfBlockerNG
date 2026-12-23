@@ -1380,7 +1380,7 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 | `trigger` | Runs | Other parameters |
 |---|---|---|
 | `manual` | the feeds and Extras of `scope` (`ip`, `dnsbl` or `both`, default `both`) with `force` (`none`, `parse`, `download` or `both`, default `none`) | `scope`, `force` |
-| `apply` | the apply, with the pending feeds and every feed whose list was never published (a group a save or an HA receive added); no Extras | none: `scope` and `force` are refused |
+| `apply` | the apply, with the pending feeds, every feed whose list was never published (a group a save or an HA receive added) and the selected Blacklist categories of a provider downloaded anew; no Extras | none: `scope` and `force` are refused |
 | `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due | none: `scope` and `force` are refused |
 
 The reply is `{}` once the Update is admitted, not when it ends: read it with `GetUpdate`. A value the table does not allow
@@ -2466,7 +2466,12 @@ the window, with scheduled work and the package on; an HA receive's notice does 
 window with nothing changed builds for it, as for an owed apply. It is paid in the settle's last save of `updater.json`, by an
 apply of both scopes that succeeded, of an `apply` Update or of an Update whose build leaves no feed pending. An apply that
 defers, refuses its request or fails, a stage that fails the Update (the build or the settle), or a crash before that save
-leaves it owed, so the Update is asked for again on each quarter hour inside the window while the fault lasts. A feed,
+leaves it owed, so the Update is asked for again on each quarter hour inside the window while the fault lasts. Besides the
+pending feeds, the `apply` Update builds every selected Blacklist category whose provider's `.update` marker is there, as a
+scheduled Update inside the window does (issue #5500): a new download held back outside the window. Its settle
+consumes the marker once every selected category of the provider was built; a category it cannot run or that fails keeps the
+marker, and a category without one is left alone. Any `apply` Update does so while the package and the Blacklist categories
+are on, a page save's too. A feed, category,
 continent or whitelist the apply tried and could not build keeps its last good version and is reported, and is tried again
 at its own next check or by the next Update that builds; a feed the apply could not start (a credential set without its
 value, a folder it cannot recover) stays in `pendingFeeds`. Neither asks for another apply. On pfSense the Outpost's pending

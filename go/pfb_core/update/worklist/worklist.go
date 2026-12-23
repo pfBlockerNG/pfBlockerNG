@@ -170,11 +170,12 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 	var want func(id string) bool
 	if in.Trigger == "apply" {
 		// an apply reads the folders of the kinds it has a stage for: it runs the pending feeds, every feed whose list was never
-		// published (a group a page save or an HA receive added), and the custom lists (#3977: a page save's apply rebuilds a
-		// custom list it edited; one left as it was compares equal)
+		// published (a group a page save or an HA receive added), the custom lists (#3977: a page save's apply rebuilds a
+		// custom list it edited; one left as it was compares equal), and the Blacklist categories of a provider downloaded anew
+		// (#5500: a download the window held back)
 		want = func(id string) bool {
 			kind, _, _ := strings.Cut(id, ":")
-			return b.pending[id] || kind == "custom" || in.Stages[kind] != nil
+			return b.pending[id] || kind == "custom" || in.Stages[kind] != nil || kind == "blacklist" && in.Stages["dnsbl"] != nil
 		}
 	}
 	cands, err := b.candidates(scope, want)
@@ -187,7 +188,7 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 			if !c.feed.Custom && c.marker == "" && c.stop == "" && !b.never(c) && !fetched(c) {
 				b.pending[c.feed.ID] = true
 			}
-			if b.pending[c.feed.ID] || c.feed.Custom {
+			if b.pending[c.feed.ID] || c.feed.Custom || c.marker != "" && present(c.marker) {
 				kept = append(kept, c)
 			}
 		}
@@ -198,11 +199,15 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 	case in.Trigger == "scheduled" || in.Trigger == "retry":
 		plan = b.scheduled(cands)
 	case in.Trigger == "apply":
-		// the pending feeds, which settle adds, and the custom lists, as a pass runs them: no probe, no outcome, no Extras
+		// the pending feeds, which settle adds, the custom lists, as a pass runs them, and the categories of a new download, as
+		// the walk runs them (a stopped one carries the marker, which keeps it): no probe, no outcome, no Extras
 		plan = Plan{Decision: Now}
 		for _, c := range cands {
-			if c.feed.Custom {
+			switch {
+			case c.feed.Custom:
 				plan.Items = append(plan.Items, b.prepare(c, feedstage.Change{Force: "none"}))
+			case c.marker != "":
+				plan.Items = append(plan.Items, b.prepare(c, feedstage.Change{Verdict: feedstage.VerdictChanged, Force: "none"}))
 			}
 		}
 	case in.Force == "none" || in.Force == "parse":

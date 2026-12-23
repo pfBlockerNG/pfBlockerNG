@@ -1,0 +1,61 @@
+package worklist
+
+import (
+	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
+)
+
+// Issue #5500: a Blacklist download held back outside the apply window is built by the apply Update, as a scheduled Update
+// inside the window builds it.
+
+// Scenario: an apply builds the categories of a provider downloaded anew
+//
+//	Given published category lists of a selected provider
+//	When an apply runs without the provider's update marker, and then with it
+//	Then without it no category is run; with it both categories are built as changed, carrying the marker to consume
+func TestAnApplyBuildsTheCategoriesOfANewDownload(t *testing.T) {
+	c := newCategoryFixture(t)
+	c.publish(t)
+	in := c.in
+	in.Trigger = "apply"
+	if got := categories(build(t, in)); len(got) != 0 {
+		t.Fatalf("without a marker: categories %+v, want none: a category not downloaded anew is left alone", got)
+	}
+	writeFile(t, c.marker(), "")
+	plan := build(t, in)
+	got := categories(plan)
+	if plan.Decision != Now || len(got) != 2 {
+		t.Fatalf("with a marker: decision %q, categories %+v, want now with both categories", plan.Decision, got)
+	}
+	for name, item := range got {
+		if item.Stopped != "" || item.Change.Verdict != feedstage.VerdictChanged || item.Outcome != "" || item.Marker != c.marker() {
+			t.Errorf("%s: %+v, want changed, no outcome, the marker %q", name, item, c.marker())
+		}
+	}
+	if len(plan.PendingFeeds) != 0 {
+		t.Errorf("pending = %q, want none: a category is never a pending feed", plan.PendingFeeds)
+	}
+}
+
+// Scenario: an apply keeps the marker of a provider with a category it cannot run
+//
+//	Given a provider downloaded anew whose category ads has a name a configured DNSBL feed holds
+//	When an apply runs
+//	Then ads is in the plan, stopped and carrying the marker, so that building porn-x alone does not consume it
+func TestAnApplyKeepsTheMarkerOfACategoryItCannotRun(t *testing.T) {
+	c := newCategoryFixture(t)
+	c.publish(t)
+	writeFile(t, c.marker(), "")
+	in := c.in
+	in.Trigger = "apply"
+	in.Settings["feeds/dnsbl"] = map[string]any{"groups": []any{map[string]any{"name": "D", "action": "unbound",
+		"updateFrequency": "EveryDay", "feeds": []any{map[string]any{"header": "UT1_ads", "state": "enabled", "url": "http://d.example/x"}}}}}
+	got := categories(build(t, in))
+	if ads := got["UT1_ads"]; ads.Stopped != "feed_name_taken" || ads.Marker != c.marker() {
+		t.Errorf("UT1_ads: %+v, want stopped feed_name_taken, carrying the marker %q", ads, c.marker())
+	}
+	if porn := got["UT1_porn_x"]; porn.Stopped != "" || porn.Change.Verdict != feedstage.VerdictChanged || porn.Marker != c.marker() {
+		t.Errorf("UT1_porn_x: %+v, want changed, carrying the marker", porn)
+	}
+}
