@@ -21,6 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 JOBS = yaml.safe_load((ROOT / ".github/workflows/pkg-tagged-ingest.yml").read_text(encoding="utf-8"))["jobs"]
 RELEASED = "validate-live-pages-install"
 BETA = "validate-beta-pages-install"
+PROMOTE = "Promote a green stage or discard every other outcome"
+REPORT = "Report a failed install on a pfSense beta"
 
 
 def _leg(version: str, status: str | None) -> dict[str, Any]:
@@ -103,6 +105,7 @@ def test_a_stage_with_only_beta_versions_fails_the_gate(tmp_path: Path) -> None:
     result, outputs = _build_matrices(legs, ["edge/ce-26.10"], tmp_path)
 
     assert result.returncode != 0, result.stdout
+    assert "no released pfSense version" in result.stderr, result.stderr
     assert outputs == {}
 
 
@@ -128,7 +131,7 @@ def test_a_failed_beta_install_cannot_discard_the_stage_and_is_not_hidden() -> N
     Their result takes no part in the choice, and nothing demotes it: a failure turns the run red.
     """
     finalize = JOBS["finalize-pkg"]
-    promote = _step("finalize-pkg", "Promote a green stage or discard every other outcome")
+    promote = _step("finalize-pkg", PROMOTE)
 
     assert BETA in finalize["needs"]
     assert BETA not in promote["env"]["GATE_GREEN"]
@@ -136,11 +139,34 @@ def test_a_failed_beta_install_cannot_discard_the_stage_and_is_not_hidden() -> N
     assert "nonblocking" not in JOBS[BETA]["with"]
 
 
-def test_the_run_says_that_a_beta_is_broken_and_the_packages_are_out() -> None:
-    report = _step("finalize-pkg", "Report a failed install on a pfSense beta")
+def test_the_run_ends_red_and_says_that_the_packages_are_out() -> None:
+    report = _step("finalize-pkg", REPORT)
     result = subprocess.run(["bash", "-e", "-c", report["run"]], capture_output=True, text=True, timeout=30)
 
-    # Without always(), the step runs only after a promotion: a discard ends its own step with exit 1.
-    assert report["if"] == f"needs.{BETA}.result == 'failure'"
+    # Not only a "failure": GitHub cancels a job that hits its timeout, so a hung install ends as "cancelled".
+    assert report["if"] == f'contains(fromJSON(\'["failure", "cancelled"]\'), needs.{BETA}.result)'
+    assert result.returncode != 0
     assert result.stdout.startswith("::error::"), result.stdout
     assert "published" in result.stdout, result.stdout
+
+
+@pytest.mark.parametrize(("green", "operation"), [("true", "tagged-promote"), ("false", "tagged-discard")])
+def test_only_a_promoted_stage_reaches_the_report(green: str, operation: str, tmp_path: Path) -> None:
+    """The report says that the packages are published, so a discard has to end the job before it."""
+    steps = JOBS["finalize-pkg"]["steps"]
+    promote = _step("finalize-pkg", PROMOTE)
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/dispatch-pkg-publication.sh").write_text('echo "ran $PKG_OPERATION"\n', encoding="utf-8")
+    result = subprocess.run(
+        ["bash", "-e", "-c", promote["run"]],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"], "GATE_GREEN": green},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert f"ran {operation}" in result.stdout, result.stdout
+    assert (result.returncode == 0) == (green == "true"), result.stdout
+    assert "continue-on-error" not in promote
+    assert steps.index(promote) < steps.index(_step("finalize-pkg", REPORT))

@@ -1818,6 +1818,8 @@ Full design: ADR-39.
   pkg promotion, which commits the live catalogue and rendered website atomically.
   Every other outcome dispatches discard; failed staging never changes a live
   channel or rendered page. A catalogue NOOP skips gate and promotion.
+  Only installs on released pfSense versions decide. A failed install on a beta still
+  promotes, but the run does not end green (issue #5706).
 - **Nightly transport:** `nightly.yml` still builds and validates every BUILD result
   plus `nightly-handoff.json`, then pushes both as one OCI artifact with explicit
   pfBlockerNG media types. The authoritative locator is

@@ -158,8 +158,10 @@ jobs:
           )
           released = [row for row in matrix if row["release_blocking"] == "true"]
           beta = [row for row in matrix if row["release_blocking"] != "true"]
-          if untestable or drifted or not released:
+          if untestable or drifted:
               raise SystemExit(f"untestable={untestable} drifted={drifted} skipped={skipped} matrix={matrix}")
+          if not released:
+              raise SystemExit(f"no released pfSense version to install on: skipped={skipped} beta={beta}")
           if skipped:
               print("::warning::live gate skipped (ci:false, no smoke image): " + ", ".join(skipped))
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
@@ -283,6 +285,8 @@ jobs:
           fi
 
       - name: Report a failed install on a pfSense beta
-        if: needs.validate-beta-pages-install.result == 'failure'
+        # Not only a failure: GitHub cancels a job that hits its timeout.
+        if: contains(fromJSON('["failure", "cancelled"]'), needs.validate-beta-pages-install.result)
         run: |
-          echo "::error::the packages are published, but installing them on a pfSense beta failed: fix this urgently (see validate-beta-pages-install)"
+          echo "::error::the packages are published, but installing them on a pfSense beta failed: fix this urgently. A re-run cannot test it again, because the staged copy is gone. See validate-beta-pages-install."
+          exit 1

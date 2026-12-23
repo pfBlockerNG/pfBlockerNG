@@ -1,8 +1,9 @@
 """live_gate_matrix.py — pure matrix-building logic for the tagged ingestion
 prepare-live-gate job (issue #2389): cross-reference what the pkg-owned stage
 operation actually touched against the ci-metadata CI matrix's testable legs, so
-validate-live-pages-install fans out exactly one live-VM install test per
-(destination channel, testable varver) pair -- never more, never silently fewer.
+validate-live-pages-install and validate-beta-pages-install together fan out exactly one
+live-VM install test per (destination channel, testable varver) pair -- never more, never
+silently fewer.
 
 Import-able normally (unlike build-repo-portable.py, which is hyphen-named): this
 module is loaded BOTH by the workflow's inline ``python3 - <<'PY'`` step
@@ -62,7 +63,7 @@ def compute_live_gate_matrix(
 
     - ``matrix``: one row per (destination, CI leg) pair whose
       ``"<destination>/<varver>"`` is in ``touched`` -- the exact set of live-VM
-      install legs ``validate-live-pages-install`` fans out over. Each row carries
+      install legs the two install jobs fan out over. Each row carries
       ``channel`` (the destination), ``varver``, and the leg's own
       ``pfsense_version``/``image_name``/``mac``/``freebsd_major``/``php_version``/
       ``py_flavor``/``extra_pkgs``, and the ``release_blocking`` stamp of

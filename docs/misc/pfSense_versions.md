@@ -52,7 +52,7 @@ Observed on CE **2.8.1** box; 2.8.0 shares same base toolchain.
 > `::warning::` naming row + status so coverage cannot erode silently.
 > Predicate lives in exactly one place —
 > `scripts/resolve-legs.sh` (`RELEASE_GATE_INPUT=true`, set only by `release.yml`
-> via suites' `release_gate` input) — so PR-gate and nightly runs unaffected:
+> via suites' `release_gate` input, and by `pkg-tagged-ingest.yml`) — so PR-gate and nightly runs unaffected:
 > there, every `ci:true` row still vetoes. Prompted by v4.0.0.alpha.24, which
 > Plus 26.07 (`status: beta`, auto-activated to `ci: true` by reconcile
 > automation) vetoed over real 26.07-only defect (#1856).
