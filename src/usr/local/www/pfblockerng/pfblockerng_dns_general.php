@@ -322,7 +322,8 @@ $section->addInput(new Form_Checkbox(
 		. '<ul>'
 		. '<li>Save the same setting on both nodes: where <strong>Sync Scope</strong> includes it, the primary\'s setting replaces the secondary\'s at the next sync.</li>'
 		. '<li>The <strong>pfB-DNS</strong> switch, <strong>Resolver addresses</strong> and <strong>VIP-only mode</strong> follow <strong>Sync Scope</strong>. Its help says when the receiver applies them.</li>'
-		. '<li><strong>DNS Name</strong>, <strong>SSL/TLS Certificate</strong>, the interface selections, <strong>Forwarding</strong> and <strong>Advanced Settings</strong> stay local.</li>'
+		. '<li><strong>DNS Name</strong>, <strong>SSL/TLS Certificate</strong> and the interface selections stay local.</li>'
+		. '<li><strong>Forwarding</strong> and <strong>Advanced Settings</strong> stay local.</li>'
 		. '</ul></div>');
 
 $section->addInput(new Form_Select(
@@ -734,8 +735,9 @@ $section = new Form_Section('Advanced Settings', 'dns_advanced', COLLAPSIBLE|SEC
 $section->addInput(new Form_StaticText(
 	gettext('Limits'),
 	gettext('How much <strong>pfB-DNS</strong> serves at the same time. The defaults suit most networks.')
-		. '<div class="infoblock"><p>' . gettext('Raise a limit when a busy network reaches it. Lower it on a firewall with little memory.') . '</p>'
-		. '<p>' . gettext('<strong>Warning:</strong> Higher limits let <strong>pfB-DNS</strong> use more memory under load, many GB at the highest values.') . '</p>'
+		. '<p><span class="text-danger"><strong>Warning:</strong></span> ' . gettext('One raised limit can let clients make <strong>pfB-DNS</strong> use several GB of memory, and nothing caps the total.') . '</p>'
+		. '<div class="infoblock"><p>' . gettext('Raise a limit when a busy network reaches it.') . '</p>'
+		. '<p>' . gettext('On a firewall with little memory, lower <strong>DoH connections</strong>, <strong>DoQ connections</strong> and <strong>Queries at once per connection</strong> first: DoH and DoQ queries that wait use the most memory.') . '</p>'
 		. '<p>' . gettext('Changing a limit restarts <strong>pfB-DNS</strong>, which closes its open connections.') . '</p></div>'
 ));
 foreach (pfb_dns_limits() as $pfb_dns_field => $pfb_dns_limit) {

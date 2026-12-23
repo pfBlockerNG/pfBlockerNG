@@ -5600,9 +5600,9 @@ function pfb_dns_limits(): array {
 		'pfb_dns_max_udp_queries'     => ['field' => 'udpQueries', 'label' => gettext('UDP queries at once'), 'min' => 16, 'max' => 4096,
 		    'help' => gettext('Over this limit, new UDP queries are dropped, and clients ask again.')],
 		'pfb_dns_max_tcp_queries'     => ['field' => 'tcpQueries', 'label' => gettext('TCP and DoT queries at once'), 'min' => 16, 'max' => 4096,
-		    'help' => gettext('Over this limit, new queries wait.')],
+		    'help' => gettext('Over this limit, new queries wait, and fail if the wait is too long.')],
 		'pfb_dns_max_doh_doq_queries' => ['field' => 'dohDoqQueries', 'label' => gettext('DoH and DoQ queries at once'), 'min' => 16, 'max' => 4096,
-		    'help' => gettext('Over this limit, new queries wait.')],
+		    'help' => gettext('Over this limit, new queries wait, and fail if the wait is too long.')],
 		'pfb_dns_max_tcp_conns'       => ['field' => 'tcpConnections', 'label' => gettext('TCP and DoT connections'), 'min' => 8, 'max' => 1024,
 		    'help' => gettext('Over this limit, new connections are refused.')],
 		'pfb_dns_max_doh_conns'       => ['field' => 'dohConnections', 'label' => gettext('DoH connections'), 'min' => 8, 'max' => 1024,
@@ -5610,9 +5610,9 @@ function pfb_dns_limits(): array {
 		'pfb_dns_max_doq_conns'       => ['field' => 'doqConnections', 'label' => gettext('DoQ connections'), 'min' => 8, 'max' => 1024,
 		    'help' => gettext('Over this limit, new connections are refused.')],
 		'pfb_dns_max_conn_queries'    => ['field' => 'connectionQueries', 'label' => gettext('Queries at once per connection'), 'min' => 1, 'max' => 100,
-		    'help' => gettext('For each TCP, DoT, DoH and DoQ connection. Over this limit, new queries of that connection wait.')],
+		    'help' => gettext('Over this limit, new queries of that connection wait.')],
 		'pfb_dns_idle_timeout'        => ['field' => 'idleTimeout', 'label' => gettext('Idle connection timeout'), 'min' => 15, 'max' => 300,
-		    'help' => gettext('Seconds before a TCP, DoT, DoH or DoQ connection without queries is closed.')],
+		    'help' => gettext('Seconds before a connection without queries is closed. A reply its client does not take is dropped after about as long.')],
 	];
 }
 
