@@ -444,6 +444,13 @@ function pfb_ip_url_host(string $text): array {
 	return [$host, $numeric];
 }
 
+// Whether an address pfSense's is_ipaddrv6() takes is IPv4-mapped (::ffff:a.b.c.d): its dotted tail and what
+// follows it are set aside, so a tail with a zero-padded octet or text after it counts too (issue #5632).
+function pfb_ipv6_is_mapped_ipv4(string $address): bool {
+	$packed = @inet_pton((string) preg_replace('/(?:\d{1,3}\.){3}\d{1,3}.*$/s', '0.0.0.0', $address, 1));
+	return $packed !== FALSE && strncmp($packed, str_repeat("\0", 10) . "\xff\xff", 12) === 0;
+}
+
 /**
  * Parse one generic IP-feed line without touching run state or emitting output.
  * @param array{vtype:string,pftype:string,custom:bool,resolved?:bool,cidr_floor_v4:int|string,cidr_floor_v6:int|string,suppression:PfbToggle|string,range:string,ipv4:string,ipv6:string} $config
@@ -474,6 +481,16 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 		if ($line === '') {
 			return $result;
 		}
+	}
+
+	// pfSense's ip6_to_bin() reads a dotted IPv4 tail as one hex group, so ip_range_to_subnet_array() misreads a range
+	// written that way: on an IPv6 list an address with one is written in its eight hex groups (issue #5632). A row with
+	// a tab is left as it is; the tab columns below are not read as a range when an end keeps a dot.
+	if ($config['vtype'] == '_v6' && str_contains($line, '.') && str_contains($line, ':') && !str_contains($line, "\t")) {
+		$line = preg_replace_callback('/(?<![\w:.])[0-9a-f:]{0,30}:(?:\d{1,3}\.){3}\d{1,3}(?![\w:.])/i', static function (array $m): string {
+			$packed = @inet_pton($m[0]);
+			return $packed === FALSE ? $m[0] : implode(':', str_split(bin2hex($packed), 4));
+		}, $line) ?? $line;
 	}
 
 	$vtype       = $config['vtype'];
@@ -582,6 +599,16 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			} elseif (validate_ipv6($pfb_tab[0]) && validate_ipv6($pfb_tab[1])) {
 				$pfb_tab_family = '_v6';
 			}
+		}
+		// ip_range_to_subnet_array() cannot read an IPv6 end with a dotted tail or a zone (issue #5632): such a row is
+		// no range here. On an IPv6 list it is searched below. On an IPv4 list it is left alone as an IPv6 row, unless each
+		// end with a dot is IPv4-mapped (::ffff:a.b.c.d): that row is searched below for the IPv4 addresses it holds.
+		if ($pfb_tab_family === '_v6' && strpbrk($pfb_tab[0] . $pfb_tab[1], '.%') !== FALSE) {
+			if ($vtype == '_v4' && ((str_contains($pfb_tab[0], '.') && !pfb_ipv6_is_mapped_ipv4($pfb_tab[0])) ||
+				(str_contains($pfb_tab[1], '.') && !pfb_ipv6_is_mapped_ipv4($pfb_tab[1])))) {
+				return $result;
+			}
+			$pfb_tab_family = NULL;
 		}
 		if ($pfb_tab_family !== NULL) {
 			$a_cidr = ip_range_to_subnet_array($pfb_tab[0], $pfb_tab[1]);
@@ -721,10 +748,12 @@ function pfb_ip_parse_line(string $raw_line, array $config): array {
 			$matches = array_map(static fn(string $half): string => trim($half, ' '), explode('-', $line));
 			// ip_range_to_subnet_array() takes an end with a zone and computes networks outside the range. A row whose two
 			// halves are not both addresses or both networks is no range: it is searched below (issue #5449), as on an IPv4 list.
-			// Two networks load as such. Only blanks stand round the hyphen of a range; a tab separates columns.
+			// Two networks load as such. Only blanks stand round the hyphen of a range; a tab separates columns. An end that
+			// keeps a dot after the rewrite above is one ip_range_to_subnet_array() misreads (issue #5632): no range either.
 			$pfb_networks = substr_count($line, '/');
 			if (count($matches) == 2 && !str_contains($raw_line, "\0") && !str_contains($line, '%') &&
 			    ($pfb_networks == 0 || ($pfb_networks == 2 && str_contains($matches[0], '/') && str_contains($matches[1], '/'))) &&
+			    !str_contains($matches[0] . $matches[1], '.') &&
 			    validate_ipv6($matches[0]) && validate_ipv6($matches[1])) {
 				$a_cidr = $pfb_networks == 2 ? array_unique($matches) : ip_range_to_subnet_array($matches[0], $matches[1]);
 				if (!empty($a_cidr)) {
