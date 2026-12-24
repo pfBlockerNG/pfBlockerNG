@@ -106,6 +106,24 @@ func TestDenyGivesUpTheQueriesOfAConnectionWaitingWithItsPipelineFull(t *testing
 	}
 }
 
+// A deny of a DoT connection that is reading its next query while the decider holds an earlier one ends the session with
+// close_notify at once, not once the decider gives the query back.
+func TestDenyEndsADoTSessionReadingItsNextQueryWithCloseNotifyWhileAQueryIsHeld(t *testing.T) {
+	r := newRig(t, rigConfig{acl: "access-control: 127.0.0.0/8 allow\n"})
+	c, tap := dialTappedDoT(t, r)
+	tcpSend(t, c, buildQuery(t, 1, "held.example.", true))
+	held := r.recvQuery() // the decider holds it; the connection reads on
+
+	rewriteACL(t, r, "access-control: 127.0.0.1/32 deny\n")
+	requireHungUp(t, c, "the deny, with a query held")
+	if types := recordTypes(t, tap.bytes()); len(types) == 0 || types[len(types)-1] != tlsAlertRecord {
+		t.Fatalf("the denied DoT connection ended after %v TLS records with no alert last while the decider holds a query: "+
+			"close_notify was not sent", types)
+	}
+	r.p.drop(held.id)
+	eventually(t, "the denied connection's slot to be freed", func() bool { return r.g.tcpConns.Load() == 0 })
+}
+
 func TestDenyEndsOpenDoHConnectionsButNotATrustedFrontEnds(t *testing.T) {
 	for _, h2 := range []bool{false, true} {
 		t.Run(protoName(h2), func(t *testing.T) {
