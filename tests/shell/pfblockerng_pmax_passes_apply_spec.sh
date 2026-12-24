@@ -369,6 +369,7 @@ Describe 'the pMax follow-up when the download rewrites the live file'
 	}
 
 	It 'says so when the record cannot be rewritten, and the next Update restores every address'
+		Skip if 'root bypasses file permissions' [ "$(id -u)" -eq 0 ]
 		Skip if 'iprange is not installed' pa_no_iprange
 		When call pa_record_unwritable
 		The status should be success
