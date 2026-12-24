@@ -912,7 +912,7 @@ final class MaintenanceLogTest extends TestCase
 	// for no Update, so a pending apply no longer holds log maintenance back.
 	// -----------------------------------------------------------------------
 
-	/** A PENDING 'cron' entry asks Core for nothing and leaves log maintenance running; the flag waits for Core's apply. */
+	/** A PENDING 'cron' entry asks Core for no Update and leaves log maintenance running; the flag waits for Core's apply. */
 	public function testAPendingCronApplyAsksNothingAndLogMaintenanceRuns(): void
 	{
 		$this->seedTickPrereqs('Disabled');
@@ -938,7 +938,7 @@ final class MaintenanceLogTest extends TestCase
 				return ['status' => 200, 'body' => ['running' => FALSE], 'error' => NULL];
 			}
 		);
-		$this->assertSame(['GetUpdate'], $methods, 'Core starts the apply itself');
+		$this->assertSame(['GetFeedCatalog', 'GetUpdate'], $methods, 'two reads: Core starts the apply itself');
 		$this->assertTrue(pfb_due_ledger_is_pending('cron', $GLOBALS['pfb']['dbdir']), 'the Update that runs the apply clears the flag');
 
 		clearstatcache(TRUE, $logPath);
