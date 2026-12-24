@@ -552,7 +552,7 @@ configuration and checks it before placing it, as Andaru's apply is to do with e
 or applied.
 
 ```text
-pfb-core --check-settings [--current-settings PATH] < document
+pfb-core --check-settings [--current-settings PATH] [--list-scripts PATH] < document
 ```
 
 - **Input.** The candidate document on stdin, read to its end, as a [settings backend](#settings-backends) holds it: one JSON object,
@@ -569,7 +569,7 @@ pfb-core --check-settings [--current-settings PATH] < document
   clean or convert (a group name, a feed header, a legacy token, an integer outside its range) is accepted only where the
   settings in force hold the same value in the same place: the same field, and for a list entry the entry stored under the same
   key, each of which stands for one entry. Anywhere else it is validated as given. So an added or changed value gets the verdict and
-  the field errors `SaveSettings` gives it, except that a retired field is still dropped and a read-only projection still
+  the field errors `SaveSettings` gives it, except for the references below, and that a retired field is still dropped and a read-only projection still
   checked, where `SaveSettings` refuses both by name. The check does not know the platform either: `SaveSettings` also refuses
   an alias in a User Group or a Schedule in a Group Policy on a platform without them, and one a change adds that the platform does not hold
   (`platform_without_aliases`, `platform_without_schedules`, `missing_alias`, `missing_schedule`).
@@ -577,6 +577,20 @@ pfb-core --check-settings [--current-settings PATH] < document
   added entry, while the check leaves the stored one out and names it in `faults`, so a platform shows `faults` as well as
   `fieldErrors` before it stores the candidate. An entry a load leaves out is only named in `faults`: what else it holds is not
   validated. A field the candidate leaves out is still its default, never the value in force.
+- **References** (issue #4549). The check also refuses what Core loads and `SaveSettings` takes, and an Update finds only when it
+  runs a feed. It looks for them once every field is valid on its own. Core's own read and the API's methods do not refuse
+  them, so a node with a leftover goes on, and each Update reports it.
+  - A feed that is not `disabled`, in a group that is not `Disabled`, whose `credential` names no set of the `credentials` projection
+    (`unknown_credential_set`), or a set without a usable value for a field that the feed's `basicUser`, `basicPassword`, `url` or
+    headers name (`credential_fields_missing`): the ones an Update reports as `credential_missing`. Both are at the feed's
+    `credential`. With `--current-settings`, a set or a field that the same feed lacked in the settings in force, while it and its
+    group were on, is accepted.
+  - With `--list-scripts`, which names a file (an absolute path) with the names of the administrator's list scripts as a JSON list of strings
+    (`["ip_pre_mine.star"]`), a `preScript` or `postScript` (`unknown_list_script`) that is not the name of a script of the group's
+    type and slot, or is neither in that list nor in the `feeds.bundle` of Core's share, whose scripts need no naming. A newer
+    `feeds.bundle` in a state directory is not looked at. Only a group that is not `Disabled` and has a custom list or a feed that is not `disabled`
+    is checked. The list is what there will be with the candidate, so the settings in force excuse nothing here. Without the
+    flag no script is checked.
 - **Output.** One JSON object on stdout, `{"fieldErrors": [{"field": "dns.decisionCacheMax", "message": "...", "code": "...", "params": {...}}], "faults": [...],
   "faultCodes": [{"code": "...", "params": {...}}], "sets": [...]}`, all four lists always present: every setting at fault (`<projection>.<field>`, with the list item's path below it, each item by its
   place in the candidate, also beside entries that are left out; the
@@ -602,9 +616,10 @@ pfb-core --check-settings [--current-settings PATH] < document
   under such a name. With every document it puts in force, an imported or restored one included, checked against the one before it,
   from `{}` on, no such group can be in force. A group already in force is accepted, so a platform that took its first
   settings without this check has no such guarantee. CrowdSec's sets are not named. A document that does not pass has `"sets": []`.
-- **Exit status.** 0 when Core would load the document, and with `--current-settings` a write would take what it adds; 1 when
+- **Exit status.** 0 when Core would load the document, the references above are there, and with `--current-settings` a write would take what it adds; 1 when
   not; 2 for a usage error (any other flag or an argument), input that is not such an object (nothing on stdout, the reason on
   stderr; nothing is read past the refused value), settings in force that cannot be read or that Core would not load (likewise),
+  list-script names that cannot be read or a `feeds.bundle` of Core's share that is not valid, with `--list-scripts` (likewise),
   or a report it cannot write.
 
 ### Codes of the settings checks
@@ -641,6 +656,7 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `bypass_all_alone` | | `Bypass all permits every domain: the policy can hold nothing else that decides` |
 | `continents_incomplete` | `count` (number) | `must hold each of the {count} continents once` |
 | `credential_field_in_host` | | `a credential field can stand only after the URL's host` |
+| `credential_fields_missing` | `set` (string), `fields` (list of strings) | `the credential set "{set}" has no usable value for {fields}` |
 | `credential_set_and_own` | | `a feed has a credential set or credentials of its own, not both` |
 | `credential_set_format` | | `a feed of this format takes no credential set` |
 | `credential_set_missing` | | `headers and Basic credentials need a credential set` |
@@ -706,8 +722,10 @@ escapes a `"`, a `\` and a character that does not print, as Go's `%q` does; the
 | `reserved_value` | `value` (string) | `"{value}" is reserved` |
 | `tld_allow_tld_required` | | `TLD Allow needs at least one TLD` |
 | `top_list_tld_required` | | `TOP1M needs at least one TLD` |
+| `unknown_credential_set` | `set` (string) | `there is no credential set "{set}"` |
 | `unknown_dnsbl_group` | `group` (string) | `there is no DNSBL group "{group}"` |
 | `unknown_field` | | `no such field` |
+| `unknown_list_script` | `script` (string) | `there is no list script "{script}" for this group type and slot` |
 | `unknown_projection` | | `no such projection` |
 | `unknown_user` | | `names no User` |
 | `unknown_user_group` | | `names no User Group` |
@@ -858,7 +876,7 @@ are stored, so a secret belongs in the set. Core puts the values in place only i
 is named once, is none the download sets itself (`Host`, `Connection`, `If-None-Match`, `Range`, ...), and `Authorization`
 excludes Basic credentials. They are sent to the feed's own scheme, host and port, and to the same host after a redirect from `http` on
 port 80 to `https` on port 443; no other redirect gets them, nor does a later `http` hop. Flex does not apply to such a feed. One
-whose set is missing or lacks a value is accepted but not run: it makes no request, its last list stays, no failure is counted, and the
+whose set is missing or lacks a value is accepted (only [`--check-settings`](#checking-a-whole-settings-document-offline) refuses it) but not run: it makes no request, its last list stays, no failure is counted, and the
 Update reports the issue `credential_missing`, whose `credential` names the set and the fields. The feed stays pending, so the Update after
 the value is filled in runs it; a Reload still parses its saved download. config.xml stores these fields in the feed's row as `credential`, `basic_user`,
 `basic_password` and `headers/item`.

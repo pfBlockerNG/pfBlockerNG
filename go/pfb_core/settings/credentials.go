@@ -36,13 +36,19 @@ func credentialFields() []Field {
 	}
 }
 
-// checkCredential says why a feed cannot use a credential set as it asks to, or nil.
-func checkCredential(item map[string]any) *reason.Reason {
+// credentialTemplate is how a feed sends the values of its credential set.
+func credentialTemplate(item map[string]any) feedcred.Template {
 	t := feedcred.Template{URL: item["url"].(string), BasicUser: item["basicUser"].(string), BasicPassword: item["basicPassword"].(string)}
 	for _, h := range item["headers"].([]any) {
 		h := h.(map[string]any)
 		t.Headers = append(t.Headers, feedcred.Header{Name: h["name"].(string), Value: h["value"].(string)})
 	}
+	return t
+}
+
+// checkCredential says why a feed cannot use a credential set as it asks to, or nil.
+func checkCredential(item map[string]any) *reason.Reason {
+	t := credentialTemplate(item)
 	switch {
 	case item["credential"] == "":
 		if t.BasicUser != "" || t.BasicPassword != "" || t.Headers != nil {
