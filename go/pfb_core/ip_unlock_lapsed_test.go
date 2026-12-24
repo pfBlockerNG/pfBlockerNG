@@ -303,3 +303,73 @@ func TestCoreEndsAnUnlockThatLiftsNothingWhenItsUpdateEnds(t *testing.T) {
 		t.Errorf("the Outpost ran %q, want the address put back", got)
 	}
 }
+
+// Scenario: a Set that names an unlock while the check after an Update ends it does not bring it back.
+//
+// GIVEN 192.0.2.1 unlocked from pfB_Abuse_v4, which an Update left to Spam's Custom List alone, and the check's put-back running
+// WHEN the page sends back the unlock it read, with a new one of 198.51.100.7, and the put-back then ends
+// THEN Core answers conflict and holds the unlock of 198.51.100.7 alone, and 192.0.2.1 is not punched again.
+func TestASetSentWhileTheCheckEndsAnUnlockDoesNotBringItBack(t *testing.T) {
+	now := time.Unix(time.Now().Unix(), 0)
+	useWallClock(t, now)
+	store := tablesStore(t)
+	tables := &fakeTables{}
+	h, _ := newHoles(t, store, nil, tables, t.TempDir())
+	h.answerWait = watchdog
+	held := fromTables(now.Add(time.Hour), "pfB_Abuse_v4")
+	if _, err := h.set(ipUnlockRequest{Unlocks: held}); err != nil {
+		t.Fatal(err)
+	}
+	n := len(tables.did())
+	started, release := make(chan struct{}, 8), make(chan struct{})
+	tables.mu.Lock()
+	tables.seen = func(op, _, _ string) {
+		if op == "restore" {
+			started <- struct{}{}
+			<-release
+		}
+	}
+	tables.mu.Unlock()
+	lapse(t, store)
+	h.updated()
+	waitClosedOrSent(t, started, "the check's put-back did not start")
+
+	exp := strconv.FormatInt(held[0].Expires, 10)
+	answer := make(chan error, 1)
+	go func() {
+		_, err := ipUnlockMethods(h)["SetTemporaryIPUnlocks"].call(t.Context(), []byte(`{"unlocks":[{"address":"192.0.2.1","table":"pfB_Abuse_v4","expires":`+
+			exp+`},{"address":"198.51.100.7","table":"pfB_Clean_v4","expires":`+exp+`}]}`))
+		answer <- err
+	}()
+	waitFor(t, func() bool { _, queued, _ := h.get(); return queued }) // the Set is kept: its own check has passed
+	close(release)
+	var refused *apiError
+	if err := <-answer; !errors.As(err, &refused) || refused.Code != codeConflict || !strings.Contains(refused.Message, "192.0.2.1") {
+		t.Errorf("the Set = %v, want %s naming 192.0.2.1", err, codeConflict)
+	}
+	if got := storedHoles(t, store); !slices.Equal(got, []update.IPHole{hole("198.51.100.7", "pfB_Clean_v4", now.Add(time.Hour))}) {
+		t.Errorf("Core holds %v, want the unlock of 198.51.100.7 alone", got)
+	}
+	if got := tables.did()[n:]; slices.ContainsFunc(got, func(r string) bool { return strings.HasPrefix(r, "punch") && strings.HasSuffix(r, " 192.0.2.1") }) {
+		t.Errorf("the Outpost ran %q, want 192.0.2.1 not punched", got)
+	}
+}
+
+// Scenario: a Set that extends an unlock, carried out before the check after the Update has run, says that the unlock ended.
+func TestASetThatExtendsAnUnlockTheUpdateEndedIsAnsweredConflict(t *testing.T) {
+	now := time.Unix(time.Now().Unix(), 0)
+	useWallClock(t, now)
+	store := tablesStore(t)
+	h, _ := newHoles(t, store, nil, &fakeTables{}, t.TempDir())
+	if _, err := h.set(ipUnlockRequest{Unlocks: fromTables(now.Add(time.Hour), "pfB_Abuse_v4")}); err != nil {
+		t.Fatal(err)
+	}
+	lapse(t, store)
+	h.built.Store(true) // the Update ended, and the Set comes before the worker woke
+	if _, err := h.set(ipUnlockRequest{Unlocks: fromTables(now.Add(2*time.Hour), "pfB_Abuse_v4")}); !errors.Is(err, errIPKept) {
+		t.Errorf("set = %v, want it refused for the Custom List", err)
+	}
+	if got := storedHoles(t, store); len(got) != 0 {
+		t.Errorf("Core holds %v, want nothing", got)
+	}
+}

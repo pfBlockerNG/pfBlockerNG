@@ -89,8 +89,6 @@ type ipUnlockRequest struct {
 	Unlocks []update.IPHole `json:"unlocks"`
 	Exempt  []string        `json:"exempt,omitempty"`
 	Punch   []update.IPHole `json:"punch,omitempty"`
-
-	built bool // an Update ended since the last try: what it built may leave an unlock nothing to lift (flush)
 }
 
 // ipHoles is Core as the only writer of temporary IP unlocks (issue #1508, owner amendment 2026-12-14). A Set is checked,
@@ -117,7 +115,7 @@ type ipHoles struct {
 	// shortcut: a restarted Core forgets them and takes such a Set as done; store them if that shows, the next Update opens the tables
 	unpunched []update.IPHole
 	wakeC     chan struct{}
-	built     atomic.Bool // an Update ended, or Core started, and the unlocks are not checked since (ipUnlockRequest.built)
+	built     atomic.Bool // an Update ended, or Core started, and the unlocks are not checked since (flush)
 	stop      context.CancelFunc
 	wg        sync.WaitGroup
 }
@@ -181,15 +179,12 @@ func (h *ipHoles) run(ctx context.Context) {
 		built := h.built.Swap(false) // under mu: a Set kept after this was checked against what that Update built
 		req, ok := h.readPending()
 		h.mu.Unlock()
-		req.built = built
-		try := ok
-		if !ok && built { // without an unlock there is nothing to check, and no Hold is taken
-			held, err := update.IPHoles(h.store)
-			try = err != nil || len(held) > 0
-		}
 		var err error
-		if try {
-			err = h.flush(ctx, req)
+		if !ok && built { // no Set waits: the unlocks Core holds are checked, and without one no Hold is taken
+			req.Unlocks, err = update.IPHoles(h.store)
+		}
+		if err == nil && (ok || len(req.Unlocks) > 0) {
+			err = h.flush(ctx, req, built)
 		}
 		retry = nil
 		switch {
@@ -326,28 +321,31 @@ func sameHole(a, b update.IPHole) bool { return a.Address == b.Address && a.Tabl
 // The reply names only failures of unlocks the Set changes: an expired unlock's put-back is its undo's, which the ledger
 // retries. A ctx that ends stops it between jobs with update.ErrStopped, and the Set stays queued for the next start.
 //
-// With req.built, a wanted unlock that lifts nothing any more (update.Lapsed) ends as if the Set did not name it, and is not
-// stored when it is new. A req whose Unlocks is nil is no Set: it wants the unlocks Core holds.
-func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
+// With built, an Update ended since the last try: a wanted unlock that lifts nothing any more (update.Lapsed) ends as if the Set
+// did not name it. One Core does not hold is checked always, since Core may have ended it after set checked the Set. The reply names
+// one that is new, or that the Set gives another expiry, with errIPKept.
+func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest, built bool) error {
 	return h.temp.hold(func() error {
 		held, err := update.IPHoles(h.store)
 		if err != nil {
 			return err
 		}
-		if req.Unlocks == nil {
-			req.Unlocks = held
-		}
 		now := clockNow()
 		want, live := update.LiveIPHoles(req.Unlocks, now), update.LiveIPHoles(held, now)
-		if req.built {
-			want = slices.DeleteFunc(want, func(w update.IPHole) bool {
-				lapsed, err := update.Lapsed(h.store, w)
-				if err != nil {
-					h.logf("the temporary IP unlock of %s from %s stays, as Core cannot tell whether it still lifts a block: %v", w.Address, w.Table, err)
-				}
-				return lapsed
-			})
-		}
+		var errs []error
+		want = slices.DeleteFunc(want, func(w update.IPHole) bool {
+			if !built && slices.ContainsFunc(live, func(o update.IPHole) bool { return sameHole(o, w) }) {
+				return false
+			}
+			lapsed, err := update.Lapsed(h.store, w)
+			if err != nil {
+				h.logf("the temporary IP unlock of %s from %s stays, as Core cannot tell whether it still lifts a block: %v", w.Address, w.Table, err)
+			}
+			if lapsed && !slices.Contains(live, w) {
+				errs = append(errs, fmt.Errorf("%w: only GeoIP or a Custom List blocks %s now, so it is not unlocked from %s", errIPKept, w.Address, w.Table))
+			}
+			return lapsed
+		})
 		var punch []update.IPHole // every wanted unlock Core does not hold live yet, and those a try before kept
 		fresh := false
 		for _, w := range want {
@@ -389,7 +387,6 @@ func (h *ipHoles) flush(ctx context.Context, req ipUnlockRequest) error {
 			return update.SetIPHoles(h.store, held)
 		}
 		const kept = "Core keeps the unlock until it ends or is locked"
-		var errs []error
 		// what an unlock that ends in this loop put back, or failed to, no later one of its address puts back again (issue #5812):
 		// one that failed stays held, and its own end blocks every table it covers
 		done := slices.Clone(open)

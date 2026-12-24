@@ -194,7 +194,7 @@ func TestAStoppedCoreStopsBetweenTablesAndGoesOnAtItsNextStart(t *testing.T) {
 				cancel() // Core stops while the first job runs
 				return tables.job(op, table, address)
 			}
-			if err := h.flush(ctx, req); !errors.Is(err, update.ErrStopped) {
+			if err := h.flush(ctx, req, false); !errors.Is(err, update.ErrStopped) {
 				t.Errorf("a stopped flush = %v, want ErrStopped, which keeps the Set", err)
 			}
 			if got := tables.did(); len(got) != 1 {
@@ -204,7 +204,7 @@ func TestAStoppedCoreStopsBetweenTablesAndGoesOnAtItsNextStart(t *testing.T) {
 				t.Errorf("Core holds %v, want %v until the Set is carried out", got, held)
 			}
 			h.job = tables.job
-			if err := h.flush(t.Context(), ipUnlockRequest{Unlocks: req.Unlocks, Punch: req.Unlocks}); err != nil {
+			if err := h.flush(t.Context(), ipUnlockRequest{Unlocks: req.Unlocks, Punch: req.Unlocks}, false); err != nil {
 				t.Fatal(err)
 			}
 			for _, table := range []string{"pfB_Abuse_v4", "pfB_Spam_v4", "pfB_Deny_Aggregated_v4"} {
@@ -270,7 +270,7 @@ func TestTheRetryOfAnEndedIPUnlockOpensNothing(t *testing.T) {
 		}
 		return tables.job(op, table, address)
 	}
-	if err := h.flush(t.Context(), ipUnlockRequest{Unlocks: []update.IPHole{ended}, Punch: []update.IPHole{ended}}); err != nil {
+	if err := h.flush(t.Context(), ipUnlockRequest{Unlocks: []update.IPHole{ended}, Punch: []update.IPHole{ended}}, false); err != nil {
 		t.Fatal(err)
 	}
 	ran(t, tables, 0, "restore", "pfB_Abuse_v4", "pfB_Deny_Aggregated_v4")

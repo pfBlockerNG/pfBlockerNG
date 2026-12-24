@@ -2210,7 +2210,7 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   A restore adds the address alone, beside what a punch left of its containing entry; that alias file
   no longer matches the Outpost's cursor, so the next apply of the table fetches the full body and replaces the table. When the punch of some tables fails, the
   others stay unlocked and the unlock stays held until its end; the next Update leaves the address out of the failed ones too.
-  A request that names such an unlock again, with any `expires`, has it punched again in each table, and answers `unavailable` while one still fails
+  A request that names such an unlock again, with the same or another `expires` that Core takes (above), has it punched again in each table, and answers `unavailable` while one still fails
   (issue #5811). Core keeps in memory which unlocks these are, and those whose put-back failed: after a restart, such a request is answered as carried out.
   When every punch fails, Core has the Outpost put the
   address back at once and drops the unlock; one the job refused before it acted (exit status 2) is dropped; one whose
@@ -2228,11 +2228,13 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
   unlock it holds, and each one of a request queued behind the Update, against the sets as last built. One ends when GeoIP or a Custom List
   holds its address in every table that holds it, of its own `table` and the Deny tables: it lifts nothing any more. It ends as if a
   request left it out: the `iphole` job puts the address back into each table whose set covers it, and Core drops the unlock; a new one of
-  a queued request is not carried out. An unlock that still lifts a block in one of those tables stays, also when its own `table`
+  a queued request is not carried out, which Core logs. An unlock that still lifts a block in one of those tables stays, also when its own `table`
   blocks the address again, and so does one whose address none of them holds, as a feed can bring it back, and one Core cannot check because a set does
   not read (logged). A put-back that finds an Update running, the Outpost busy, or no Outpost is tried again with the ledger's backoff; one that fails
   otherwise is logged, and the unlock stays held until the check after the next Update, or its end. Until the check has run, `GetTemporaryIPUnlocks` still names
-  the unlock. A request that names one ended this way, as a page that read it before sends, is refused with `conflict` as a new one is. Without an unlock the check reads `ip-holes` alone.
+  the unlock. A request that names one ended this way, as a page that read it before sends, is refused with `conflict` as a new one is. When Core finds that only while it carries the request out (the
+  check was ending the unlock as the request came, or the request gives that unlock another `expires`), the answer is `conflict` too, but the rest of the request
+  has been carried out. Without an unlock the check reads `ip-holes` alone.
 
 ### GetTemporaryIPUnlocks
 
