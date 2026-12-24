@@ -214,8 +214,9 @@ func TestAnUnlockItsCustomListBlocksCannotBeExtended(t *testing.T) {
 	store := tablesStore(t)
 	tables := &fakeTables{}
 	h, _ := newHoles(t, store, nil, tables, t.TempDir())
+	other := hole("198.51.100.7", "pfB_Clean_v4", now.Add(2*time.Hour)) // its later end is not the first one's
 	set := func(end time.Time) error {
-		_, err := h.set(ipUnlockRequest{Unlocks: fromTables(end, "pfB_Abuse_v4")})
+		_, err := h.set(ipUnlockRequest{Unlocks: append(fromTables(end, "pfB_Abuse_v4"), other)})
 		return err
 	}
 	end := now.Add(time.Hour)
@@ -226,8 +227,8 @@ func TestAnUnlockItsCustomListBlocksCannotBeExtended(t *testing.T) {
 	if err := set(end.Add(time.Minute)); !errors.Is(err, errIPKept) {
 		t.Errorf("a later end = %v, want it refused for the Custom List", err)
 	}
-	if got := storedHoles(t, store); !slices.Equal(got, fromTables(end, "pfB_Abuse_v4")) {
-		t.Errorf("Core holds %v, want the unlock as it was", got)
+	if got := storedHoles(t, store); !slices.Equal(got, append(fromTables(end, "pfB_Abuse_v4"), other)) {
+		t.Errorf("Core holds %v, want the unlocks as they were", got)
 	}
 	for _, at := range []time.Time{end, end.Add(-time.Minute)} {
 		if err := set(at); err != nil {
@@ -274,6 +275,46 @@ func TestAQueuedExtensionSentBackIsTaken(t *testing.T) {
 	keepIn(t, store, "ip-set/Abuse/ipv4", "deny")
 	if _, err := h.set(longer); err != nil {
 		t.Errorf("the queued extension sent back = %v, want it taken", err)
+	}
+}
+
+// Scenario: an unlock of the queued Set that the page sends back, with a click on another address, is not checked as a new one.
+//
+// GIVEN a queued Set that unlocks 192.0.2.1, held already or not, and an Update that leaves the unlock nothing to lift, or its table
+// WHEN the page unlocks 198.51.100.7 and sends the unlock of 192.0.2.1 back
+// THEN Core takes the Set.
+func TestAQueuedUnlockSentBackDoesNotRefuseASet(t *testing.T) {
+	for name, held := range map[string]bool{"a new unlock": false, "a held one, to be punched again": true} {
+		for change, publish := range map[string]func(*testing.T, *resources.Store){
+			"its Custom List": func(t *testing.T, store *resources.Store) { keepIn(t, store, "ip-set/Abuse/ipv4", "deny") },
+			"no table": func(t *testing.T, store *resources.Store) {
+				for _, id := range []string{"ip-set/Abuse/ipv4", "ip-set/Spam/ipv4", "ip-aggregate/deny/ipv4"} {
+					dropFrom(t, store, id)
+				}
+			},
+		} {
+			t.Run(name+", now in "+change, func(t *testing.T) {
+				now := time.Unix(time.Now().Unix(), 0)
+				useWallClock(t, now)
+				store := tablesStore(t)
+				h := newIPHoles(store, filepath.Join(t.TempDir(), "ip-unlocks.pending"), t.Logf) // never started: a Set stays queued
+				h.answerWait = 0
+				if held {
+					if err := update.SetIPHoles(store, fromTables(now.Add(time.Hour), "pfB_Abuse_v4")); err != nil {
+						t.Fatal(err)
+					}
+					h.setUnpunched(fromTables(now.Add(time.Hour), "pfB_Abuse_v4")[0], true)
+				}
+				queued := fromTables(now.Add(2*time.Hour), "pfB_Abuse_v4")
+				if _, err := h.set(ipUnlockRequest{Unlocks: queued}); err != nil {
+					t.Fatal(err)
+				}
+				publish(t, store)
+				if _, err := h.set(ipUnlockRequest{Unlocks: append(queued, hole("198.51.100.7", "pfB_Clean_v4", now.Add(time.Hour)))}); err != nil {
+					t.Errorf("the Set = %v, want it taken", err)
+				}
+			})
+		}
 	}
 }
 

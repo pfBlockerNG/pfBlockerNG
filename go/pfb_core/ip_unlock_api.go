@@ -243,20 +243,21 @@ func (h *ipHoles) set(req ipUnlockRequest) (queued bool, err error) {
 	h.unpunched = slices.DeleteFunc(h.unpunched, func(o update.IPHole) bool {
 		return !slices.ContainsFunc(live, func(l update.IPHole) bool { return sameHole(l, o) })
 	})
+	// what the page may have read, and sends back with a click on another address: none of it is checked as a new unlock
+	read := slices.Concat(live, update.LiveIPHoles(prev.Unlocks, now))
 	for _, w := range req.Unlocks { // the flush, under the hold, works out what to punch
 		known := func(o update.IPHole) bool { return sameHole(o, w) }
-		carried := slices.ContainsFunc(prev.Punch, known)
-		if carried || slices.ContainsFunc(h.unpunched, known) && !slices.Contains(live, w) {
+		if slices.ContainsFunc(prev.Punch, known) || slices.ContainsFunc(h.unpunched, known) && !slices.Contains(live, w) {
 			req.Punch = append(req.Punch, w) // a punch the queued Set has not carried out yet, or the user's Unlock after one that failed
 		}
-		fresh := carried || !slices.ContainsFunc(live, known)
+		fresh := !slices.ContainsFunc(read, known)
 		asLong := func(o update.IPHole) bool { return sameHole(o, w) && o.Expires >= w.Expires }
-		if fresh || !slices.ContainsFunc(slices.Concat(live, prev.Unlocks), asLong) { // new, or longer than what the page read
+		if !slices.ContainsFunc(read, asLong) { // new, or longer than what the page read
 			kept, err := update.Kept(h.store, w.Table, w.Address)
 			if kept {
 				err = fmt.Errorf("%w: GeoIP or a Custom List in %s blocks %s", errIPKept, w.Table, w.Address)
 			}
-			covers := !fresh // no table need hold the address of one Core holds: a feed can bring it back
+			covers := !fresh // no table need hold the address of one the page read: a feed can bring it back
 			if err == nil && fresh {
 				covers, err = update.Covers(h.store, w.Table, w.Address)
 			}

@@ -2179,8 +2179,8 @@ Unlock and Lock of an IP. The page sends the whole set it wants, as for [SetTemp
 - A new unlock of an address neither the table's set nor a Deny set (as Core last built them) holds is refused with `conflict`
   ("... is not currently blocked by ..."), #1470, and so is one whose own `table` holds the address through GeoIP or a Custom
   List ("an Unlock covers the entries of feeds only ..."), before Core keeps anything: a request Core refuses leaves a queued one
-  as it was. An unlock Core holds is refused for that second reason too when the request gives it a later `expires` than the held and the
-  queued one have (issue #5811); with the same or an earlier one it is taken.
+  as it was. An unlock Core holds, or one of the queued request, is refused for that second reason alone, and only when the request gives it a later
+  `expires` than the held and the queued one have (issue #5811); with the same or an earlier one it is taken.
 - Core keeps the request in `ip-unlocks.pending` in `--state-dir` (synced to disk) first, then carries it out under the
   Update gate. Each new unlock is recorded in the temporary-actions ledger, with its one scheduled undo, and stored in the
   `ip-holes` resource before the Outpost's `iphole` job takes the address out of each live table and the table's alias
